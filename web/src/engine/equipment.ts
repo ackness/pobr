@@ -159,24 +159,30 @@ export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean
     .filter((l) => l && !BONDED_PREFIX.test(l) && !/^(?:Grants Skill:|Allocates )/i.test(l));
 }
 
-export function resolveEquipmentLines(
-  item: ParsedItemMeta,
-  lines: LineDecode[],
-  picked: Record<number, number> = {},
-) {
+export function sourceLineCount(line: LineDecode) {
+  if (line.status === "resolved") return line.source_lines ?? 1;
+  return line.raw_line?.split("\n").length ?? 1;
+}
+
+export function resolveModifierLines(lines: LineDecode[], physical: number, picked?: Record<number, number>) {
   const resolved = lines.flatMap((line, i) => {
     const choice =
       line.status === "resolved"
         ? line
-        : line.status === "ambiguous" && i in picked
+        : line.status === "ambiguous" && picked && i in picked
           ? line.candidates[picked[i]]
           : undefined;
     return choice?.slots.length ? [choice.slots] : [];
   });
+  const wrapped = lines.reduce((n, line) => n + sourceLineCount(line) - 1, 0);
+  const total = Math.max(lines.length, physical - wrapped);
+  return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
+}
+
+export function resolveEquipmentLines(item: ParsedItemMeta, lines: LineDecode[], picked?: Record<number, number>) {
   const bonded = item.runes?.some((name) => name !== "None")
     ? item.modLines?.filter((m) => m.isBonded).length ?? 0 : 0;
-  const total = Math.max(lines.length, item.implicits.length + item.explicits.length - bonded);
-  return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
+  return resolveModifierLines(lines, item.implicits.length + item.explicits.length - bonded, picked);
 }
 
 export async function decodeEquipment(

@@ -24,6 +24,13 @@ impl DamageType {
     pub const fn idx(self) -> usize {
         self as usize
     }
+
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Self::NAMES
+            .iter()
+            .position(|&s| s == name)
+            .map(|i| Self::ALL[i])
+    }
 }
 
 /// Supported locales for clipboard decoding and display keys.
@@ -59,7 +66,15 @@ pub enum SlotKind {
 impl SlotKind {
     /// Whether weapon-local attack/damage/crit/speed mods apply locally here.
     pub const fn is_weapon(self) -> bool {
-        matches!(self, Self::WeaponMain | Self::WeaponOff)
+        self.weapon_index().is_some()
+    }
+
+    pub(crate) const fn weapon_index(self) -> Option<usize> {
+        match self {
+            Self::WeaponMain => Some(0),
+            Self::WeaponOff => Some(1),
+            _ => None,
+        }
     }
 
     /// Whether armour-local defence mods apply locally here.
@@ -149,6 +164,9 @@ pub struct Provenance {
     pub mod_tags: Option<Box<str>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ring: Option<u8>,
+    /// Once per item, like augments. Count it only while the slot contributes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub counts_corrupted_item: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub augments: Option<Box<crate::Augments>>,
     /// Before equipment and tree bonuses. Present only on scaled import previews.
@@ -174,4 +192,13 @@ pub struct SourcePacket {
     pub slots: Vec<StatSlot>,
     #[serde(default)]
     pub provenance: Provenance,
+}
+
+impl SourcePacket {
+    /// A parameter of a coupled effect must occur exactly once in this source.
+    pub(crate) fn unique_value(&self, id: &str) -> Option<f64> {
+        let mut rows = self.slots.iter().filter(|s| s.stat_id == id);
+        let value = rows.next()?.value;
+        (rows.next().is_none() && value.is_finite()).then_some(value)
+    }
 }

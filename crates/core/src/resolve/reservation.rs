@@ -1,0 +1,93 @@
+//! The reserving gem determines which modifiers apply to each group.
+use super::{ResolveCtx, gems, has_ci};
+use crate::TagMask as T;
+
+pub(crate) const LORD_OF_THE_WILDS: &str = "keystone_lord_of_the_wilds";
+pub(crate) const SCOPES: [(&str, T); 5] = [
+    ("herald", T::HERALD),
+    ("aura", T::AURA),
+    ("meta", T::META),
+    ("minion", T::MINION),
+    ("companion", T::COMPANION),
+];
+
+pub(crate) fn tags(types: &[String]) -> T {
+    // Only the reserving skill supplies these tags, never the active weapon or its linked hit.
+    let mut mask = crate::calc::skill_types_to_mask(types);
+    if has_ci(types, "Persistent") && has_ci(types, "Buff") {
+        mask |= T::PERSISTENT_BUFF;
+    }
+    for (ty, tag) in SCOPES {
+        if has_ci(types, ty) {
+            mask |= tag;
+        }
+    }
+    mask
+}
+
+pub(crate) struct LifeReservation {
+    pub tags: T,
+    pub percent: f64,
+    pub efficiency: f64,
+}
+
+impl ResolveCtx<'_> {
+    // A reservation belongs to its gem group. Its quality cannot raise the efficiency of another group.
+    pub(super) fn life_reservation(
+        &self,
+        (id, level, links): &(String, u16, Vec<String>),
+        mut bonus: gems::Bonus,
+    ) -> Option<LifeReservation> {
+        let (build, pack) = (&self.out, self.pack);
+        let set = pack.primary_skill_set(id)?;
+        let waived = self.forge.is_some_and(|grant| grant.skill == id);
+        let mut added_spirit = 0.;
+        let mut convert = 0.;
+        let mut mult = 1.;
+        let quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id) {
+            build.skill_quality
+        } else {
+            build
+                .active_buff_qualities
+                .iter()
+                .find(|(k, _)| k == id)
+                .map_or(0, |(_, v)| *v)
+        };
+        for link in links {
+            let s = pack.primary_skill_set(link)?;
+            if !s.is_support {
+                if has_ci(&s.skill_types, "AppliesCurse") {
+                    added_spirit +=
+                        set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
+                }
+                continue;
+            }
+            convert += s.life_reservation_per_spirit();
+            let lv = pack.skill_level_slice(link, 0).first()?;
+            added_spirit += f64::from(lv.spirit_reservation);
+            if lv.reservation_multiplier > 0 {
+                mult *= f64::from(lv.reservation_multiplier) / 100.;
+            }
+            for (k, v) in &s.constant_stats {
+                if let Some(kind) = self.registry.gem_selector(k) {
+                    bonus.add(kind, *v as i32, set, false);
+                }
+            }
+        }
+        let base = bonus.record(pack, id, 0, *level)?.spirit_reservation;
+        if base <= 0 && added_spirit <= 0. {
+            return None;
+        }
+        let spirit = added_spirit + if waived { 0. } else { f64::from(base) };
+        let efficiency = set
+            .quality(i64::from(bonus.quality(quality)))
+            .filter(|(k, _)| *k == "base_reservation_efficiency_+%")
+            .map(|(_, v)| v)
+            .sum::<f64>();
+        (spirit >= 0. && convert > 0.).then(|| LifeReservation {
+            tags: tags(&set.skill_types) | T::LIFE,
+            percent: spirit * convert * mult,
+            efficiency,
+        })
+    }
+}

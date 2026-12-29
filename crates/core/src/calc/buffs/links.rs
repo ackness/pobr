@@ -41,16 +41,19 @@ pub(crate) fn curse_ground(set: &SkillStatSetRecord) -> Option<Ground> {
 impl LocalBonuses {
     pub fn linked(sets: &[&SkillStatSetRecord], eligible: &[bool], pack: &GamePack) -> Self {
         let mut cost_multiplier = 1.;
+        let mut support_spirit = 0.;
         let mut added_cooldown = None;
         for (s, &ok) in sets.iter().zip(eligible) {
             if ok && let Some(lv) = pack.skill_level_slice(&s.effect_id, 0).first() {
                 cost_multiplier *= lv.cost_factor();
+                support_spirit += f64::from(lv.spirit_reservation);
                 added_cooldown = added_cooldown.or_else(|| lv.granted_cooldown(s));
             }
         }
         let mut local = Self {
             added_cooldown,
             cost_multiplier: Some(cost_multiplier),
+            support_spirit,
             ..Self::default()
         };
         // A connected support can count even when it cannot modify this particular child.
@@ -58,8 +61,18 @@ impl LocalBonuses {
         local
     }
 
+    pub fn waive_base_reservation(&mut self) {
+        self.details.push(("base_spirit_reservation", 0.));
+        self.details
+            .push(("support_spirit_reservation", self.support_spirit));
+        self.count += 1;
+    }
+
     pub fn is_empty(&self) -> bool {
-        self.count == 0 && self.cosmetic == 0 && self.hit_links.is_empty()
+        self.count == 0
+            && self.cosmetic == 0
+            && self.hit_links.is_empty()
+            && self.exposure_links.is_empty()
     }
 
     pub fn bind_pairs(
@@ -136,8 +149,7 @@ impl LocalBonuses {
             return true;
         }
         // Some native stats produce coupled bonuses. Only commit a complete set.
-        let cooldown = self.added_cooldown.is_some();
-        let map = |op| local_mod(op, set, pack, v, distance, cooldown, hit);
+        let map = |op| local_mod(op, set, pack, v, distance, self, hit);
         // Skill duration and ailment duration may share a roll on a hit with no skill duration.
         let is = |op: &EffectOp, k| matches!(op, EffectOp::Mod { key, .. } if *key == k);
         let only_ailment = hit
@@ -204,9 +216,6 @@ impl LocalBonuses {
                 self.shared = true;
                 return false;
             }
-            "cannot_inflict_elemental_ailments" if has("Hit") && v == 1. => {
-                self.no_elemental_ailments = true
-            }
             _ => {
                 let Some(ops) = registry.single_ops(id) else {
                     return false;
@@ -227,6 +236,19 @@ impl LocalBonuses {
                     }
                     return false;
                 }
+                if let Some((source, _)) = link
+                    && let [
+                        EffectOp::Mod {
+                            key: K::ExposureDuration | K::ExposureEffect,
+                            req,
+                            ..
+                        },
+                    ] = ops.as_ref()
+                {
+                    self.exposure_links
+                        .push((*req, source.into(), slot.clone()));
+                    return true;
+                }
             }
         }
         self.count += 1;
@@ -240,7 +262,7 @@ fn local_mod(
     pack: &GamePack,
     roll: f64,
     distance_known: bool,
-    added_cooldown: bool,
+    local: &LocalBonuses,
     hit: bool,
 ) -> Option<(T, K, ModEntry)> {
     let EffectOp::Mod {
@@ -268,7 +290,12 @@ fn local_mod(
     {
         return None;
     }
-    let dst = if set.pack_member.is_some() && matches!(target, T::Minion | T::SupportedSkill) {
+    let dst = if *target == T::Shade
+        && super::Shade::source(set, pack)
+        && key.is_executed_on(*target, *mode, *req)
+    {
+        T::Shade
+    } else if set.pack_member.is_some() && matches!(target, T::Minion | T::SupportedSkill) {
         let ctx = CompanionPack::ATTACK;
         match (key, mode) {
             (K::Life | K::Damage | K::DamageTaken | K::Speed, M::Inc | M::More)
@@ -284,16 +311,17 @@ fn local_mod(
         && set.constant(super::OVERKILL) > 0.
         && matches!(target, T::Player | T::SupportedSkill)
     {
-        let ctx = skill_types_to_mask(&set.skill_types)
-            | TagMask::IGNITE
-            | TagMask::AILMENT
-            | TagMask::DAMAGING_AILMENT;
-        if !ctx.matches(*req, *exc)
-            || !matches!(
-                key,
-                K::AilmentEffect | K::AilmentDuration | K::AilmentFaster | K::Flag(F::CannotIgnite)
-            )
-        {
+        // The linked hit multiplier and the fixed overkill Ignite have separate scopes.
+        let scope = match key {
+            K::HitDamage if *target == T::SupportedSkill && *mode == M::More => {
+                skill_elem_mask(&set.skill_types)
+            }
+            K::AilmentEffect | K::AilmentDuration | K::AilmentFaster | K::Flag(F::CannotBuild) => {
+                TagMask::IGNITE.ailment_ctx()
+            }
+            _ => return None,
+        };
+        if !(skill_types_to_mask(&set.skill_types) | scope).matches(*req, *exc) {
             return None;
         }
         T::Player
@@ -303,29 +331,49 @@ fn local_mod(
             (
                 K::Flag(
                     F::GainAllAsColdInstead
+                    | F::MinOrMaxDamage
                     | F::AlwaysHit
                     | F::CannotCrit
-                    | F::CannotFreeze
+                    | F::IgnoreEnemyRes
+                    | F::IgnorePositiveElemRes
+                    | F::CritIgnorePositiveElemRes
+                    | F::StunToPin
+                    | F::CannotBreakArmour
                     | F::DealNoElementalDamage
                     | F::DealNoChaosDamage,
                 ),
                 M::Flag,
             ) if value == 1. => {}
-            (K::Flag(F::Contributes | F::StunToPin | F::CannotBuild), M::Flag)
+            (K::Flag(F::Contributes | F::CannotContribute | F::CannotBuild), M::Flag)
                 if value == 1.
-                    && (*key == K::Flag(F::StunToPin)
-                        || (*req & (TagMask::PIN | TagMask::ELECTROCUTE)) != TagMask::NONE) => {}
+                    && [
+                        TagMask::PIN,
+                        TagMask::ELECTROCUTE,
+                        TagMask::IGNITE,
+                        TagMask::SHOCK,
+                        TagMask::CHILL,
+                        TagMask::FREEZE,
+                    ]
+                    .into_iter()
+                    .any(|kind| {
+                        req.matches(kind, TagMask::NONE)
+                            || *key == K::Flag(F::CannotBuild)
+                                && kind.ailment_ctx().matches(*req, *exc)
+                    }) => {}
             (K::PhysicalLeech | K::HitLeech, M::Base)
                 if (ctx | TagMask::LIFE | TagMask::MANA).matches(*req, *exc) => {}
             (K::Flag(F::RetainLeech | F::ElementalLeech), M::Flag)
                 if value == 1. && ctx.matches(TagMask::ATTACK, TagMask::NONE) => {}
-            (K::AilmentEffect, M::Inc | M::More) if *req == TagMask::CHILL => {}
-            (K::Buildup, M::Inc | M::More) if *req == TagMask::FREEZE => {}
+            (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) if *req == TagMask::CHILL => {}
             (K::Buildup | K::AilmentDuration, M::Inc | M::More)
-                if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE) => {}
-            (K::Damage | K::HitDamage, M::Inc | M::More)
+                if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE) => {}
+            (K::CritChance | K::CritMult, M::Inc | M::More)
+            | (K::BaseCritChance | K::CritMult, M::Base)
+                if ctx.matches(*req, *exc) => {}
+            (K::Damage | K::HitDamage | K::ArmourBreakAmount, M::Inc | M::More)
+            | (K::ArmourBreakAmount | K::ArmourBreakFromDamage, M::Base)
             | (K::DamageMax, M::More)
-            | (K::Penetration, M::Base)
+            | (K::Penetration | K::InvertResChance, M::Base)
                 if crate::DamageType::ALL
                     .into_iter()
                     .any(|d| (ctx | TagMask::damage_ctx(d)).matches(*req, *exc)) => {}
@@ -334,13 +382,30 @@ fn local_mod(
         T::Player
     } else if matches!(target, T::Player | T::SupportedSkill) {
         let has = |ty: &str| has_ci(&set.skill_types, ty);
+        let added_cooldown = local.added_cooldown.is_some();
+        let manual = local.aura_curse.is_none();
         let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
         let applies = (match (key, mode) {
-            (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => pack
-                .skill_level_slice(&set.effect_id, 0)
-                .iter()
-                .any(crate::SkillLevelRecord::has_cost),
+            (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => {
+                manual
+                    && pack
+                        .skill_level_slice(&set.effect_id, 0)
+                        .iter()
+                        .any(crate::SkillLevelRecord::has_cost)
+            }
+            (K::ExtraLimit, M::Base) => {
+                let level = pack.skill_level_slice(&set.effect_id, 0).first();
+                let base = crate::resolve::base_values(Some(set), level);
+                value.fract() == 0.
+                    && *req != TagMask::MINION
+                    && ctx.matches(*req, *exc)
+                    && (crate::resolve::instance_limit(&set.skill_types, base).is_some()
+                        || has("Limit") && super::Shade::source(set, pack))
+            }
             (K::BannerExposure, M::Base) => has("Banner"),
+            (K::ItemChargesOnKill | K::DelayedItemChargesOnKill, M::Base) => {
+                has("Hit") && value > 0.
+            }
             (K::WarcryPower, M::More | M::Inc) => set.empowering_cry(),
             (K::ExposureDuration, M::Base) | (K::ExposureEffect, M::Inc) => has("Hit"),
             (
@@ -360,7 +425,7 @@ fn local_mod(
                 has("Cooldown") || has("AffectedByCooldownRate") || added_cooldown
             }
             (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
-            (K::MovementPenalty, M::Inc | M::More) => has("UsableWhileMoving"),
+            (K::MovementPenalty, M::Inc | M::More) => manual && has("UsableWhileMoving"),
             (K::Speed, M::Inc | M::More) => can_cast(set),
             (K::Flag(F::CannotConsumeCharges), M::Flag) if value == 1. => {
                 super::spell::charge_kind(set) != TagMask::NONE
@@ -379,8 +444,9 @@ fn local_mod(
             | (K::RemnantPickupRange | K::RemnantEffect, M::Inc | M::More) => {
                 has("GeneratesRemnants")
             }
-            (K::OnHitChance, M::Base)
+            (K::OnHitChance | K::KnockbackLimit, M::Base)
             | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
+            // This preview describes the links. It never scales a fixed overkill amount.
             (K::Damage, M::More) => {
                 has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)
             }

@@ -4,8 +4,51 @@ use super::{
     UnsupLog,
 };
 use crate::{
-    AggMode as M, ArmourOverride, BindingRegistry, ModKey as K, TagMask, TargetSel, UnitKind,
+    AggMode as M, ArmourOverride, BindingRegistry, ModKey as K, ScenarioVar, TagMask, TargetSel,
+    UnitKind,
 };
+
+pub(crate) const COINS: &str = "/AssassinCoins/";
+pub(super) const RING_GRANT: &str = "enable_ring_slot_3";
+pub(super) const COIN_GRANT: &str = "has_ascendancy_assassin_contracts";
+
+pub(crate) fn required_grant(p: &SourcePacket) -> Option<&'static str> {
+    match p.domain.slot() {
+        S::Jewellery if p.provenance.ring == Some(3) => Some(RING_GRANT),
+        S::Jewel if p.provenance.entity_id.contains(COINS) => Some(COIN_GRANT),
+        _ => None,
+    }
+}
+
+fn counts_as_gear(slot: S) -> bool {
+    !matches!(slot, S::Flask | S::Charm | S::Jewel | S::Unknown)
+}
+
+pub(crate) fn record_corruption(build: &mut BuildSpec, start: usize, slot: S) {
+    if !counts_as_gear(slot) {
+        return;
+    }
+    if let Some(first) = build.packets.get_mut(start) {
+        first.provenance.counts_corrupted_item = true;
+    } else {
+        // A corrupted base with no decoded rolls still counts.
+        let vars = &mut build.scenario.vars;
+        *vars.entry(ScenarioVar::CorruptedItems).or_default() += 1.;
+    }
+}
+
+pub(crate) fn count_corruption(build: &mut BuildSpec) {
+    let vars = &mut build.scenario.vars;
+    for p in &build.packets {
+        if p.provenance.counts_corrupted_item
+            && counts_as_gear(p.domain.slot())
+            && !p.instance_id.is_squire()
+            && p.provenance.reflection.is_none()
+        {
+            *vars.entry(ScenarioVar::CorruptedItems).or_default() += 1.;
+        }
+    }
+}
 
 const KEYS: [K; 5] = [
     K::Armour,
@@ -42,7 +85,7 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
         let ops = channels
             .iter()
             .map(|&i| {
-                crate::rules_items::m(TargetSel::SelfItem, KEYS[i], mode, unit, TagMask::NONE)
+                crate::rules_items::m(TargetSel::SelfItem, KEYS[i], (mode, unit), TagMask::NONE)
             })
             .collect();
         reg.register_single(id, ops)?;
@@ -50,25 +93,73 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn channels(id: &str) -> Option<&'static [usize]> {
+pub(crate) fn channels(id: &str) -> Option<(&'static [usize], Option<f64>)> {
     if !id.starts_with("local_") {
         return None;
     }
+    let (id, step) = match crate::rules_patterns::step_suffix(id) {
+        Some((
+            base,
+            crate::ModTag::PerStat {
+                stat: crate::StatRef::Level,
+                div,
+                ..
+            },
+        )) => (base, Some(div)),
+        _ => (id, None),
+    };
     LOCAL
         .iter()
-        .find_map(|&(key, fields)| (key == id).then_some(fields))
+        .find_map(|&(key, fields)| (key == id).then_some((fields, step)))
 }
 
-pub(crate) fn record_defences(
-    base: &BaseItemRecord,
-    out: &mut Vec<ArmourOverride>,
+pub(crate) fn record_base(
+    build: &mut BuildSpec,
     slot: S,
+    base: Option<&BaseItemRecord>,
     def: [f64; 4],
     ward: f64,
     quality: f64,
 ) {
+    if quality > 0.
+        && let Some(i) = slot.weapon_index()
+    {
+        build.weapon_quality[i] = quality;
+    }
+    let Some(base) = base else { return };
+    build.equipped_bases.push((slot, base.id.clone()));
     if ward > 0. || base.armour.is_some() && (quality > 0. || def.iter().any(|&v| v > 0.)) {
-        out.push(ArmourOverride(slot, base.id.clone(), def, ward, quality));
+        build
+            .item_armour_overrides
+            .push(ArmourOverride(slot, base.id.clone(), def, ward, quality));
+    }
+}
+
+pub(crate) fn attach_item(
+    build: &mut BuildSpec,
+    first: usize,
+    base: &BaseItemRecord,
+    quality: f64,
+    charm: Option<u8>,
+    unique: Option<bool>,
+) {
+    let packets = &mut build.packets[first..];
+    let quality = quality as u16;
+    if base.flask.is_some() && quality > 0 && (charm.is_none() || packets.is_empty()) {
+        build.flask_quality.insert(base.id.clone(), quality);
+    }
+    if base.flask.is_some_and(|f| f.life > 0 || f.mana > 0)
+        && let Some(unique) = unique
+    {
+        build.flask_unique.insert(base.id.clone(), unique);
+    }
+    for packet in packets {
+        packet.provenance.entity_id.clone_from(&base.id);
+        packet.provenance.charm = charm.map(|slot| crate::types::CharmSource {
+            slot,
+            quality,
+            unique,
+        });
     }
 }
 
@@ -85,7 +176,102 @@ pub(crate) fn mod_slot(base: &BaseItemRecord, slot: S) -> S {
     }
 }
 
+// Like a displayed defence, the header has no affix tags of its own.
+const SPIRIT: &str = "base_spirit";
+
+pub(crate) fn spirit_packet(
+    source: String,
+    slot: S,
+    values: Vec<f64>,
+    unique: Option<bool>,
+) -> SourcePacket {
+    SourcePacket {
+        instance_id: super::SourceInstanceId(source),
+        domain: SourceDomain::Item {
+            slot,
+            is_local_section: false,
+        },
+        // Preserve duplicate properties for the same validation as native packets.
+        slots: values
+            .into_iter()
+            .map(|v| super::global_slot(SPIRIT, v))
+            .collect(),
+        provenance: super::Provenance {
+            unique,
+            ..Default::default()
+        },
+    }
+}
+
 impl ResolveCtx<'_> {
+    pub(super) fn resolve_sceptres(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        let talisman = gear
+            .iter()
+            .any(|(s, b)| *s == S::WeaponMain && b.id.contains("/Talismans/"));
+        for &(slot, base) in gear.iter().filter(|(_, b)| b.id.contains("/Sceptres/")) {
+            let belongs = |p: &SourcePacket| {
+                !p.instance_id.is_squire()
+                    && p.provenance.entity_id == base.id
+                    && (p.domain.slot() == slot || p.domain.slot() == mod_slot(base, slot))
+            };
+            if talisman && slot == S::WeaponOff {
+                let key = super::reservation::LORD_OF_THE_WILDS;
+                let mut rarity = self
+                    .out
+                    .packets
+                    .iter()
+                    .filter(|p| belongs(p))
+                    .filter_map(|p| p.provenance.unique);
+                let reason = match rarity.next() {
+                    _ if super::packet_sum(&self.out.packets, key) <= 0. => {
+                        Some("requires_lord_of_the_wilds")
+                    }
+                    Some(first) if rarity.any(|v| v != first) => Some("conflicting_sceptre_rarity"),
+                    Some(true) => Some("unique_sceptre_with_talisman"),
+                    None => Some("missing_sceptre_rarity"),
+                    Some(false) => None,
+                };
+                if let Some(reason) = reason {
+                    self.unsup.log0(&base.id, key, reason);
+                }
+            }
+            let mut shown = self
+                .out
+                .packets
+                .iter()
+                .filter(|p| belongs(p))
+                .flat_map(|p| &p.slots)
+                .filter(|s| s.stat_id == SPIRIT);
+            let valid = match (shown.next(), shown.next()) {
+                (Some(s), None) if s.value >= 0. && s.value.fract() == 0. => true,
+                (None, _) => {
+                    self.unsup.log0(&base.id, SPIRIT, "missing_sceptre_spirit");
+                    false
+                }
+                _ => {
+                    self.unsup.log0(&base.id, SPIRIT, "invalid_sceptre_spirit");
+                    false
+                }
+            };
+            // The displayed value includes local modifiers. The clipboard can
+            // resolve the same wording as a global roll for an off-hand sceptre.
+            self.out.packets.retain_mut(|p| {
+                if !belongs(p) || p.slots.is_empty() {
+                    return true;
+                }
+                p.slots.retain(|s| match s.stat_id.as_str() {
+                    SPIRIT => valid,
+                    "local_spirit" | "local_spirit_+%" | "spirit_+%" => {
+                        self.out.resolved_slots += usize::from(valid);
+                        false
+                    }
+                    _ => true,
+                });
+                !p.slots.is_empty()
+            });
+        }
+    }
+
     pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)]) {
         let out = &mut self.out;
         let mut overrides = std::mem::take(&mut out.item_armour_overrides);
@@ -131,19 +317,21 @@ impl ResolveCtx<'_> {
                         out.resolved_slots += 1;
                         return false;
                     }
-                    let Some(fields) = channels(&s.stat_id) else {
+                    let Some((fields, step)) = channels(&s.stat_id) else {
                         return true;
                     };
                     if !s.value.is_finite() || (base.armour.is_none() && fields != [4]) {
                         return true;
                     }
-                    let dst = if s.stat_id.ends_with("_+%") {
+                    let dst = if s.stat_id.contains("_+%") {
                         &mut inc
                     } else {
                         &mut flat
                     };
+                    let value =
+                        step.map_or(1., |div| (f64::from(out.level) / div).floor()) * s.value;
                     for &i in fields {
-                        dst[i] += s.value;
+                        dst[i] += value;
                     }
                     out.resolved_slots += 1;
                     false

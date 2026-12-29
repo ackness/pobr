@@ -8,30 +8,15 @@ import { Switch } from "../../components/ui/Switch";
 import { ENEMY_TIERS, useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { useManualAnalysis } from "../../engine/useAnalysis";
+import type { ConditionKey, ScenarioPatch } from "../../engine/types";
 import {
-  hasExplicitZero,
-  CONDITION_KEYS,
-  PLAYER_CONDS,
-  COMBAT_CONDS,
-  ENEMY_CONDS,
-  type ScenarioPatch,
-  type ConditionKey,
-} from "../../engine/types";
+  CONDITION_GROUPS, CONDITION_KEYS, SCENARIO_VARS, variableIsSet, variableOptions,
+} from "../../lib/scenarioFields";
 import { useI18n, type TranslationKey } from "../../i18n";
 
-import { ENEMY_DAMAGE, ENEMY_FIELDS, SCENARIO_VARS, scenarioFieldLabel } from "./fields";
+import { ENEMY_DAMAGE, ENEMY_FIELDS, scenarioFieldLabel } from "./fields";
 import { EncounterEvents } from "./EncounterEvents";
 import { QuestRewards } from "./QuestRewards";
-
-const stackLimits: Partial<Record<typeof SCENARIO_VARS[number], number>> = {
-  khatal_stacks: 8, purple_flames: 10, sacrificial_flames: 3, withered_stacks: 10,
-};
-
-const conditionGroups = [
-  ["scenario.condGroupPlayer", PLAYER_CONDS],
-  ["scenario.condGroupCombat", COMBAT_CONDS],
-  ["scenario.condGroupEnemy", ENEMY_CONDS],
-] as const;
 
 const patchOps = ["set_condition", "set_scenario_var", "allocate_passive", "deallocate_passive"] as const;
 
@@ -129,7 +114,7 @@ export function ScenarioPanel() {
     [sc.conditions],
   );
   const vars = sc.vars ?? {};
-  const isSet = (k: string) => hasExplicitZero(k) ? vars[k] != null : !!vars[k];
+  const isSet = (key: string) => variableIsSet(key, vars[key]);
   const activeVarCount = SCENARIO_VARS.filter(isSet).length;
   const totalActive = activeConds.size + activeVarCount;
 
@@ -279,9 +264,7 @@ export function ScenarioPanel() {
             <p className="text-xs text-muted">{t("scenario.clockHint")}</p>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
               {visibleVars.map((key) => {
-                const optional = hasExplicitZero(key);
-                const percent = key.endsWith("_pct");
-                const max = percent ? 100 : stackLimits[key];
+                const { optional, max, step } = variableOptions(key);
                 return (
                   <label key={key} className={`rounded-app-sm px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
                     isSet(key) ? "bg-accent/50 ring-1 ring-primary/40" : "bg-surface-raised/55"
@@ -289,7 +272,7 @@ export function ScenarioPanel() {
                     <span className="text-fg wrap-anywhere">{t(`var.${key}`)}</span>
                     <Input
                       ref={focus(key)}
-                      type="number" min={0} max={max} step={optional || percent ? "any" : 1}
+                      type="number" min={0} max={max} step={step}
                       placeholder={optional ? "—" : "0"}
                       value={String(vars[key] ?? "")}
                       onValueChange={(value) => {
@@ -305,7 +288,7 @@ export function ScenarioPanel() {
           </section>
 
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-            {conditionGroups.map(([headingKey, list]) => {
+            {CONDITION_GROUPS.map(([headingKey, list]) => {
               const visible = list.filter((key) => matches(key, `cond.${key}`, activeConds.has(key)));
               if (visible.length === 0) return null;
               return (

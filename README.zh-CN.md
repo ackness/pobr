@@ -26,7 +26,7 @@ PoBR 的 Rust 计算内核通过 WebAssembly 在浏览器里运行。打开网�
 
 有些词缀，PoBR 能算得更准。比如箭袋上的「大法师的增益也适用于攻击」，实测的 PoB2 版本未能解析，PoBR 会在装备提供该词缀时计入加成。在[冰霜射击示例](docs/cli.md#check-an-archmage-quiver)里，1,000 点最大魔力带来 40% 额外闪电伤害，平均每击从 516 提升到 722.4。
 
-不同 BD 的支持程度有差异。上述 100 份样本都还有至少一项未能确认的输入。比较 DPS 前，请先看[覆盖率与词缀账本](docs/user-guide.md#read-calculation-coverage)。
+不同 BD 的支持程度有差异。比较 DPS 前，请先看[覆盖率与词缀账本](docs/user-guide.md#read-calculation-coverage)。
 
 ## 下载 CLI
 

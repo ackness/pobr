@@ -1,10 +1,13 @@
 //! Shared fixtures and one-shot evaluation for integration tests.
 use pobr_core::{
-    BuildSpec, DamageType, EvalReport, GamePack, MetricId, Session, SlotKind, SourceDomain,
-    SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
+    BuildSpec, ConditionKey, DamageType, EvalReport, GamePack, MetricId, ScenarioVar, Session,
+    SlotKind, SourceDomain, SourceInstanceId, SourcePacket, SpellSpec, StatSlot, WeaponSpec,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, LazyLock};
+
+pub const EXTRA_POISON_STACKS: &str = "number_of_additional_poison_stacks";
+const EPS: f64 = 1e-6;
 
 pub fn main_hand(phys: f64, aps: f64, crit_pct: f64) -> WeaponSpec {
     WeaponSpec {
@@ -22,6 +25,20 @@ pub fn physical(damage: f64) -> BuildSpec {
         weapons: vec![main_hand(damage, 1., 0.)],
         ..Default::default()
     }
+}
+
+pub fn equip_bow(build: &mut BuildSpec) {
+    build.equipped_bases.push((
+        SlotKind::WeaponMain,
+        "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1".into(),
+    ));
+    build.skip_base_implicits = true;
+}
+
+pub fn equip_armour(b: &mut BuildSpec, slot: SlotKind, id: &str, values: [f64; 4]) {
+    b.equipped_bases.push((slot, id.into()));
+    b.item_armour_overrides
+        .push(pobr_core::ArmourOverride(slot, id.into(), values, 0., 0.));
 }
 
 pub fn passive_build(id: &str, stats: &[(&str, f64)]) -> BuildSpec {
@@ -50,6 +67,52 @@ pub fn spell(types: &[DamageType], damage_each: f64) -> SpellSpec {
     }
 }
 
+pub fn skill(id: &str, level: u16) -> BuildSpec {
+    BuildSpec {
+        skill_level: Some((id.into(), level)),
+        ..Default::default()
+    }
+}
+
+pub fn add_passives(build: &mut BuildSpec, id: &str, stats: &[(&str, f64)]) {
+    build.packets.push(passive_pkt(id, stats));
+}
+
+pub fn add_stat(build: &mut BuildSpec, id: &str, stat: &str, value: f64) {
+    add_passives(build, id, &[(stat, value)]);
+}
+
+pub fn link_buff(build: &mut BuildSpec, buff: &str, support: &str) {
+    build
+        .active_buff_supports
+        .push((buff.into(), support.into()));
+}
+
+pub fn link_main_support(build: &mut BuildSpec, support: &str) {
+    build.linked_supports.push(support.into());
+}
+
+pub fn with_support(mut build: BuildSpec, support: &str) -> BuildSpec {
+    link_main_support(&mut build, support);
+    build
+}
+
+pub fn set_var(build: &mut BuildSpec, var: ScenarioVar, value: f64) {
+    build.scenario.vars.insert(var, value);
+}
+
+pub fn activate(build: &mut BuildSpec, condition: ConditionKey) {
+    build.scenario.conditions.insert(condition);
+}
+
+pub fn with_condition(base: &BuildSpec, condition: ConditionKey, active: bool) -> BuildSpec {
+    let mut state = base.clone();
+    if active {
+        activate(&mut state, condition);
+    }
+    state
+}
+
 pub fn level_20(id: &str) -> (String, u16) {
     (id.into(), 20)
 }
@@ -60,9 +123,14 @@ pub fn assert_complete(report: &EvalReport) {
 }
 
 #[track_caller]
-pub fn complete_metrics(report: EvalReport) -> BTreeMap<MetricId, f64> {
+pub fn checked(report: EvalReport) -> EvalReport {
     assert_complete(&report);
-    report.metrics
+    report
+}
+
+#[track_caller]
+pub fn complete_metrics(report: EvalReport) -> BTreeMap<MetricId, f64> {
+    checked(report).metrics
 }
 
 #[track_caller]
@@ -71,10 +139,88 @@ pub fn assert_rejected_stat(report: &EvalReport, reason: &str, stat_id: &str) {
 }
 
 #[track_caller]
-pub fn assert_values<const N: usize>(build: BuildSpec, cases: [(MetricId, f64, f64); N]) {
-    let metrics = complete_metrics(eval_build(build, &cases.map(|(metric, ..)| metric)));
+pub fn assert_no_unsupported_stat(report: &EvalReport, stat_id: &str) {
+    let unsupported = &report.coverage_gate.unsupported;
+    assert!(
+        !unsupported.iter().any(|u| u.stat_id == stat_id),
+        "{unsupported:?}"
+    );
+}
+
+#[track_caller]
+pub fn assert_same_unsupported(after: &EvalReport, before: &EvalReport) {
+    assert_eq!(
+        after.coverage_gate.unsupported,
+        before.coverage_gate.unsupported
+    );
+}
+
+#[track_caller]
+pub fn assert_only_reason(report: &EvalReport, reason: &str, count: usize) {
+    let entries = &report.coverage_gate.unsupported;
+    assert_eq!(entries.len(), count);
+    assert!(entries.iter().all(|u| u.reason == reason), "{entries:?}");
+}
+
+#[track_caller]
+pub fn assert_values<const N: usize>(build: BuildSpec, cases: [(MetricId, f64); N]) -> EvalReport {
+    assert_values_eps(build, cases.map(|(metric, value)| (metric, value, EPS)))
+}
+
+#[track_caller]
+pub fn assert_pack_values<const N: usize>(
+    pack: &Arc<GamePack>,
+    build: BuildSpec,
+    cases: [(MetricId, f64); N],
+) -> EvalReport {
+    let report = checked(eval_pack(pack, build, &cases.map(|(id, _)| id)));
+    for (id, value) in cases {
+        approx(report.metrics[&id], value);
+    }
+    report
+}
+
+#[track_caller]
+pub fn assert_values_eps<const N: usize>(
+    build: BuildSpec,
+    cases: [(MetricId, f64, f64); N],
+) -> EvalReport {
+    let report = checked(eval_build(build, &cases.map(|(metric, ..)| metric)));
     for (metric, expected, tolerance) in cases {
-        approx_eps(metrics[&metric], expected, tolerance);
+        approx_eps(report.metrics[&metric], expected, tolerance);
+    }
+    report
+}
+
+pub fn empty_pack() -> GamePack {
+    GamePack {
+        meta: pobr_core::PackMeta {
+            schema_version: pobr_core::PACK_SCHEMA_VERSION,
+            game_patch: "test".into(),
+            realm: "international".into(),
+            facts_sha256: "0".repeat(64),
+        },
+        stats: vec![],
+        mods: vec![],
+        csd: vec![],
+        skill_sets: vec![],
+        passives: vec![],
+        base_items: vec![],
+        skill_levels: vec![],
+        monster_levels: vec![],
+        monster_varieties: vec![],
+        minion_level_scaling: vec![],
+        class_overrides: Default::default(),
+        socket_grants: Default::default(),
+        buff_templates: Default::default(),
+        legacies: Default::default(),
+        affinities: Default::default(),
+        jewel_slots: vec![],
+        jewel_radii: Default::default(),
+        constants: Default::default(),
+        gem_effects: Default::default(),
+        specific_gems: Default::default(),
+        passive_skills: Default::default(),
     }
 }
 
@@ -169,7 +315,7 @@ pub fn approx_eps(actual: f64, expected: f64, eps: f64) {
 
 #[track_caller]
 pub fn approx(actual: f64, expected: f64) {
-    approx_eps(actual, expected, 1e-6);
+    approx_eps(actual, expected, EPS);
 }
 
 #[track_caller]
@@ -181,20 +327,35 @@ pub fn approx_strict(actual: f64, expected: f64) {
 }
 
 pub fn item_pkt(id: &str, slot: SlotKind, stats: &[(&str, f64, bool)]) -> SourcePacket {
+    let slots = stats
+        .iter()
+        .map(|&(stat_id, value, is_local)| StatSlot {
+            stat_id: stat_id.into(),
+            value,
+            is_local,
+        })
+        .collect();
+    item_with_slots(id, slot, slots)
+}
+
+pub fn item_with_slots(id: &str, slot: SlotKind, slots: Vec<StatSlot>) -> SourcePacket {
     SourcePacket {
         instance_id: SourceInstanceId(id.into()),
         domain: SourceDomain::Item {
             slot,
             is_local_section: false,
         },
-        slots: stats
-            .iter()
-            .map(|&(s, v, l)| StatSlot {
-                stat_id: s.into(),
-                value: v,
-                is_local: l,
-            })
-            .collect(),
+        slots,
         provenance: Default::default(),
+    }
+}
+
+pub fn local_roll(id: &str, slot: SlotKind, stat: &str, value: f64) -> SourcePacket {
+    SourcePacket {
+        domain: SourceDomain::Item {
+            slot,
+            is_local_section: true,
+        },
+        ..item_pkt(id, slot, &[(stat, value, true)])
     }
 }

@@ -1,10 +1,11 @@
+use std::assert_matches;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 
 use pobr_core::{
-    BuildSpec, ClipboardDecoder, GamePack, LineDecode, LocaleCode, LocalePack, MetricId, Session,
-    SlotKind,
+    BuildSpec, ClipboardDecoder, GamePack, LineDecode, LocaleCode, LocalePack, MetricId, SlotKind,
+    SourceDomain,
 };
 
 pub mod common;
@@ -118,20 +119,12 @@ fn m1_full_domains_and_referential_integrity() {
         .expect("CrushingFearPlayer level 1");
     assert_eq!(cf.base_multiplier, Some(1000));
 
-    // v3 checks: quality stats, multi-StatSet levels, support type filters, monsters & minion scaling.
-    assert!(
-        pack.skill_sets.iter().any(|s| !s.quality_stats.is_empty()),
-        "expected v3 quality_stats"
-    );
-    assert!(
-        pack.skill_levels.iter().any(|s| s.set_index > 0),
-        "expected v3 additional stat-set skill_levels"
-    );
+    assert!(pack.skill_sets.iter().any(|s| !s.quality_stats.is_empty()));
+    assert!(pack.skill_levels.iter().any(|s| s.set_index > 0));
     assert!(
         pack.skill_sets
             .iter()
-            .any(|s| s.is_support && !s.allowed_skill_types.is_empty()),
-        "expected v3 support allowed_skill_types"
+            .any(|s| s.is_support && !s.allowed_skill_types.is_empty())
     );
     assert_eq!(pack.monster_levels.len(), 100);
     assert_eq!(pack.monster_level(82).unwrap().leech_resistance, [9316; 2]);
@@ -164,18 +157,12 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
         locale.validate_against(&pack).expect("locale matches pack");
     }
 
-    // Mismatched locale pack is rejected.
-    let mut bad = tw.clone();
-    bad.meta.game_patch = "0.0.0".into();
-    assert!(bad.validate_against(&pack).is_err());
-
     let decode_weapon = |decoder: &ClipboardDecoder, text, loc| {
-        decoder
+        let rows = decoder
             .decode_block(text, loc, SlotKind::WeaponMain)
-            .unwrap_or_else(|e| panic!("decode {loc:?} weapon: {e}"))
-            .into_iter()
-            .next()
-            .expect("missing weapon line")
+            .unwrap();
+        let [line] = rows.try_into().unwrap();
+        line
     };
     let resolved_slots = |line| match line {
         LineDecode::Resolved(c) => c.slots,
@@ -187,16 +174,43 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     let en_line = decode_weapon(&en_only, "20% increased Attack Speed", LocaleCode::En);
     let en_slots = resolved_slots(en_line);
     let tw_without_loc = decode_weapon(&en_only, TW_ATTACK_SPEED, LocaleCode::ZhTw);
-    assert!(
-        matches!(tw_without_loc, LineDecode::Unmatched { .. }),
-        "without LocalePack, zh-TW must not match"
-    );
+    assert_matches!(tw_without_loc, LineDecode::Unmatched { .. });
 
     // With LocalePacks attached, zh-TW/zh-CN decoding is driven by LocalePack.
     let with_loc = ClipboardDecoder::from_pack_with_locales(&pack, &[&tw, &cn]).expect("locales");
     let tw_slots = resolved_slots(decode_weapon(&with_loc, TW_ATTACK_SPEED, LocaleCode::ZhTw));
-    assert_eq!(en_slots[0].stat_id, tw_slots[0].stat_id);
-    assert_eq!(en_slots[0].value, tw_slots[0].value);
+    assert_eq!(en_slots, tw_slots);
+
+    // The shared native roll must apply to the weapon without a locale or game pack.
+    let mut b = common::physical(100.);
+    b.packets.push(common::item_with_slots(
+        "weapon",
+        SlotKind::WeaponMain,
+        tw_slots,
+    ));
+    common::assert_values(b, [(MetricId::MainHandAps, 1.2)]);
+
+    check_mixed_import(&pack, &en_only, &with_loc);
+
+    let ward = [
+        ("Lose 50% of current Runic Ward when Effect ends to gain\n200% of that amount as Guard for 10 seconds", LocaleCode::En),
+        ("效果结束时，失去当前 50% 的符文结界，\n并获得等同于其 200% 的防卫，持续 10 秒", LocaleCode::ZhCn),
+        ("當效果結束時，失去等同於當前符文保護的50%，\n以獲得等同於該數值200%的守護，持續10秒", LocaleCode::ZhTw),
+    ].map(|(text, loc)| {
+        let decode = |lang| with_loc.decode_block(text, lang, SlotKind::Flask).unwrap();
+        let mut rows = decode(Some(loc));
+        assert_eq!(rows.len(), 1);
+        let slots = resolved_slots(rows.remove(0));
+        assert_matches!(decode(None).as_slice(), [LineDecode::Resolved(c)]
+            if c.source_locale == Some(loc) && c.source_lines == Some(2) && c.slots == slots);
+        slots
+    });
+    assert_eq!(ward[0], ward[1]);
+    assert_eq!(ward[0], ward[2]);
+    assert_eq!(
+        ward[0].iter().map(|s| s.value).collect::<Vec<_>>(),
+        [50., 200., 10000.]
+    );
 
     // Native jewel selectors follow the gem across edits and locales.
     let read = |text, loc| resolved_slots(with_loc.decode_line(text, loc, SlotKind::Jewel));
@@ -225,12 +239,65 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     jewel.slots.pop();
     common::assert_reason(&eval("SparkPlayer", 1, vec![jewel]), "unmapped_stat_id");
 
-    // Core calculation never takes or requires a LocalePack.
-    let session = Session::open(BuildSpec::default()).expect("open session");
-    let r1 = session.eval(&[MetricId::CombinedDps]);
-    let r2 = session.eval(&[MetricId::CombinedDps]);
-    assert_eq!(r1, r2);
-    common::assert_complete(&r1);
+    let mut bad = tw;
+    bad.meta.game_patch = "0.0.0".into();
+    assert!(bad.validate_against(&pack).is_err());
+}
+
+fn check_mixed_import(pack: &GamePack, en_only: &ClipboardDecoder, with_loc: &ClipboardDecoder) {
+    use LocaleCode::*;
+    let mixed = r#"<PathOfBuilding2><Build level="75" className="Witch"/>
+    <Items><Item id="1">Rarity: RARE
+Mixed
+Iron Ring
+Implicits: 0
++17 to maximum Life
+{tags:life}+50 生命上限
++31最大生命
+Unknown future modifier</Item>
+    <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#;
+    let code = pobr_core::build_export::encode_pob_xml(mixed).unwrap();
+    let import = |dec| pobr_core::import_build_code(&code, Some(pack), Some(dec)).unwrap();
+    assert_eq!(import(en_only).summary.unmatched_item_lines, 3);
+    let imported = import(with_loc);
+    assert_eq!(imported.summary.unmatched_item_lines, 1);
+    let packets = &imported.build.packets;
+    assert_eq!(packets.len(), 3);
+    let expected = [(En, 17.), (ZhCn, 50.), (ZhTw, 31.)];
+    let slot = SlotKind::Jewellery;
+    for (packet, (locale, value)) in packets.iter().zip(expected) {
+        assert_eq!(packet.domain, SourceDomain::Clipboard { locale, slot });
+        assert_eq!(packet.slots[0].stat_id, "base_maximum_life");
+        assert_eq!(packet.slots[0].value, value);
+    }
+    assert_eq!(packets[1].provenance.mod_tags.as_deref(), Some("life"));
+}
+
+#[test]
+fn shared_wording_never_selects_a_stat_or_unit_by_pack_order() {
+    use LocaleCode::*;
+    let cn = locale("POBR_NEXT_LOCALE_CN");
+    let life = cn
+        .csd
+        .iter()
+        .find(|r| r.ids == ["base_maximum_life"])
+        .unwrap();
+    let mut mana = life.clone();
+    mana.ids[0] = "base_maximum_mana".into();
+    let mut scaled = life.clone();
+    scaled.branches[0].units = vec![[10., 0.]];
+    for other in [&mana, &scaled] {
+        let pair = [(ZhCn, life), (ZhTw, other)];
+        for records in [pair, [pair[1], pair[0]]] {
+            let mut decoder = ClipboardDecoder::default();
+            for (lang, r) in records {
+                decoder.add_locale_templates(lang, std::slice::from_ref(r), &Default::default());
+            }
+            let read = |loc| decoder.decode_line("+50 生命上限", loc, SlotKind::Jewellery);
+            assert_matches!(read(None), LineDecode::Ambiguous { candidates, .. } if candidates.len() == 2);
+            assert_matches!(read(Some(ZhCn)), LineDecode::Resolved(c) if c.slots[0].value == 50.);
+        }
+    }
 }
 
 #[test]
@@ -350,10 +417,9 @@ fn planner_v1_ids_hints_and_invalid_files() {
 #[test]
 fn shared_store_pins_sessions_and_replaces_locale_templates_atomically() {
     let mut store = pobr_core::SessionStore::default();
-    let pack = input_bytes("POBR_NEXT_PACK");
     let tw = input_bytes("POBR_NEXT_LOCALE_TW");
     assert!(store.load_locale(&tw).is_err());
-    store.load_pack(&pack).unwrap();
+    store.load_pack(&input_bytes("POBR_NEXT_PACK")).unwrap();
     let id = store.open(BuildSpec::default()).unwrap();
     let original = store.get(id).unwrap().pack().unwrap().clone();
     store.load_locale(&tw).unwrap();
@@ -364,8 +430,10 @@ fn shared_store_pins_sessions_and_replaces_locale_templates_atomically() {
             SlotKind::WeaponMain,
         )
     };
-    let mut replacement = LocalePack::from_json_slice(&tw).unwrap();
-    replacement.csd.clear();
+    let mut replacement = LocalePack {
+        meta: store.locale("zh-TW").unwrap().meta.clone(),
+        ..Default::default()
+    };
     let valid = serde_json::to_vec(&replacement).unwrap();
     replacement.meta.game_patch = "mismatch".into();
     assert!(
@@ -373,10 +441,12 @@ fn shared_store_pins_sessions_and_replaces_locale_templates_atomically() {
             .load_locale(&serde_json::to_vec(&replacement).unwrap())
             .is_err()
     );
-    assert!(matches!(decode(&store), LineDecode::Resolved(_)));
+    assert_matches!(decode(&store), LineDecode::Resolved(_));
     store.load_locale(&valid).unwrap();
-    assert!(matches!(decode(&store), LineDecode::Unmatched { .. }));
-    store.load_pack(&pack).unwrap();
+    assert_matches!(decode(&store), LineDecode::Unmatched { .. });
+    store
+        .load_pack(&serde_json::to_vec(&common::empty_pack()).unwrap())
+        .unwrap();
     assert!(store.locale("zh-TW").is_none());
     assert!(std::sync::Arc::ptr_eq(
         &original,

@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::pack::GamePack;
-use crate::resolve::{UnsupLog, equipment, global_slot, strip_stat_sum};
-use crate::{BuildSpec, ConditionKey, LineDecode, UnsupportedEntry};
+use crate::resolve::{PktLog, UnsupLog, equipment, global_slot, strip_stat_sum};
+use crate::{BuildSpec, ConditionKey, LineDecode, SourceDomain, StatSlot, UnsupportedEntry};
 
 const SCALE: &str = "local_socketed_items_effect_+%";
 const AS_IF: &str = "local_item_benefit_socketable_as_if_";
@@ -78,14 +78,15 @@ impl Augments {
     // Accept raw OR final values for the whole item. Never scale an unverified subset.
     pub(crate) fn normalize(
         mut self,
-        lines: &mut [LineDecode],
-        n: usize,
+        rows: &mut [(usize, LineDecode)],
+        rune_lines: usize,
         class: u16,
         pack: &GamePack,
     ) -> Option<Box<Self>> {
-        let (runes, mods) = lines.split_at_mut_checked(n)?;
+        let end = rows.partition_point(|(line, _)| *line < rune_lines);
+        let (runes, mods) = rows.split_at_mut(end);
         let mut consumed = Vec::new();
-        for (i, line) in mods.iter().enumerate() {
+        for (_, line) in mods {
             let LineDecode::Resolved(c) = line else {
                 continue;
             };
@@ -108,7 +109,7 @@ impl Augments {
             } else {
                 continue;
             }
-            consumed.push(i);
+            consumed.push(&mut c.slots);
         }
         if consumed.is_empty() {
             return Some(Box::new(self));
@@ -116,7 +117,7 @@ impl Augments {
         let mut expected = self.grants(pack, class, false)?;
         let (mut raw, mut scaled) = (true, true);
         let mut updates = Vec::new();
-        for line in runes {
+        for (_, line) in runes {
             let LineDecode::Resolved(c) = line else {
                 return None;
             };
@@ -142,23 +143,76 @@ impl Augments {
         for (s, value) in updates {
             s.value = value;
         }
-        for i in consumed {
-            if let LineDecode::Resolved(c) = &mut mods[i] {
-                c.slots.clear();
-            }
+        for slots in consumed {
+            slots.clear();
         }
         Some(Box::new(self))
     }
 }
 
-// Bonded grants follow the current passive allocation, including temporary planner patches.
+fn tattoo(pack: &GamePack, slot: &str, name: &str) -> Option<Vec<StatSlot>> {
+    let category = match slot {
+        "Helmet Rune #1" => "helmet",
+        "Body Armour Rune #1" | "Body Armour Rune #2" => "body_armour",
+        "Gloves Rune #1" => "gloves",
+        "Boots Rune #1" => "boots",
+        _ => return None,
+    };
+    if pack.socket_grants.get(name)?.first()?.kind != "Rune"
+        || pack
+            .base_items
+            .iter()
+            .any(|b| b.name == name && b.id.contains("OlrothsLegacy"))
+    {
+        return None;
+    }
+    // The slot supplies an armour category, but there is no item to modify.
+    let socket = Augments {
+        as_if: Some(category.into()),
+        ..Augments::new(vec![name.into()])
+    };
+    let stats = socket.grants(pack, 0, false)?;
+    if stats.is_empty()
+        || stats
+            .keys()
+            .any(|id| id.starts_with("local_") || id.starts_with("dummy_"))
+    {
+        return None;
+    }
+    Some(
+        stats
+            .into_iter()
+            .map(|(id, (v, _))| global_slot(id, v))
+            .collect(),
+    )
+}
+
+// Socket grants follow the current passive allocation, including temporary planner patches.
 // Resolve them before gem levels and equipment multipliers.
 pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<UnsupportedEntry>) {
     use crate::ScenarioVar::{SocketedIdols, SocketedRunes};
-    let unlocked = strip_stat_sum(&mut build.packets, BONDED) > 0.;
-    build.resolved_slots += usize::from(unlocked);
-    let bonded = unlocked || build.scenario.conditions.contains(&ConditionKey::Bonded);
+    let mut unlock = |id| {
+        let enabled = strip_stat_sum(&mut build.packets, id) > 0.;
+        build.resolved_slots += usize::from(enabled);
+        enabled
+    };
+    let bonded = unlock(BONDED) || build.scenario.conditions.contains(&ConditionKey::Bonded);
     let (mut runes, mut idols) = (0., 0.);
+    if unlock("enable_chakras") {
+        build.rune_slots.sort_unstable();
+        for entries in build.rune_slots.chunk_by(|a, b| a.0 == b.0) {
+            let (slot, name) = &entries[0];
+            let source = format!("passive:rune:{slot}");
+            if entries.len() == 1
+                && let Some(stats) = tattoo(pack, slot, name)
+            {
+                build.packets.push_src(source, SourceDomain::Passive, stats);
+                runes += 1.;
+            } else {
+                issues.log0(source, name, "unknown_socket_grants");
+            }
+        }
+    }
     for p in &mut build.packets {
         let item = &p.provenance;
         let Some(sockets) = &item.augments else {

@@ -2,20 +2,76 @@
 //! non-recursive gain-as-extra, Lucky damage expectation, PoE2 accuracy hit chance, and
 //! zero-floored resistance penetration.
 
-use super::{DamageType, FlagId as F, ModKey as K, TagMask as T};
+use super::{DamageType, FlagId as F, ModKey as K, TagMask as T, TargetSel};
+
+impl super::ActorInputs {
+    /// One Thorns hit has its own base and no weapon, skill links or assumed event rate.
+    pub(super) fn thorns(
+        &self,
+        build: &super::BuildSpec,
+        snap: &super::StatSnapshot,
+        skill: T,
+        row: &mut std::collections::BTreeMap<String, f64>,
+    ) -> f64 {
+        let player = self.mods.view(super::TargetSel::Player, snap);
+        let chance = player.chance_on_hit(skill, T::THORNS);
+        if chance > 0. && build.can_hit() {
+            row.insert("thorns_on_hit_pct".into(), 100. * chance);
+        }
+        let p = player.global();
+        let base = DamageType::ALL.map(|dt| p.base(K::Thorns, T::element_req(dt)));
+        if base.iter().all(|&d| d <= 0.)
+            && !self.mods.ranges.iter().any(|e| {
+                e.req == T::THORNS
+                    && !e.skill_only
+                    && super::eval_tags(e.max, &e.tags, snap).is_some_and(|v| v > 0.)
+            })
+        {
+            return 0.;
+        }
+        let source = super::SettledWeapon {
+            base_min: base,
+            base_max: base,
+            ..Default::default()
+        };
+        let hit = super::resolve_5elem_hit(
+            build,
+            self,
+            snap,
+            &source,
+            T::THORNS,
+            1.,
+            Some(&super::mod_store::NO_LINKS),
+        );
+        row.insert("thorns_crit_chance".into(), hit.crit_chance);
+        p.on_damage(T::THORNS, &source, &hit.dealt, row);
+        hit.avg_hit
+    }
+}
 
 /// Keep separate damage vectors until armour and per-hit recovery caps have been applied.
 #[derive(Debug, Clone, Default)]
-struct Roll {
-    weight: f64,
-    critical: Option<f64>,
+pub(super) struct Roll {
+    pub weight: f64,
+    pub critical: Option<f64>,
+    /// Expected damage and upper bound in this outcome, before the critical multiplier.
+    pub mean: [f64; 5],
+    pub max: [f64; 5],
     hit: [f64; 5],
 }
 
 #[derive(Debug, Clone)]
 pub(super) struct DamageTaken {
     first: [Roll; 2],
-    retries: Vec<Roll>,
+    extra_rolls: Vec<Roll>,
+}
+
+pub(super) fn crit_factor(average: bool, chance: f64, multiplier: f64) -> f64 {
+    if average {
+        1. + chance * (multiplier - 1.)
+    } else {
+        1.
+    }
 }
 
 impl DamageTaken {
@@ -23,11 +79,11 @@ impl DamageTaken {
         let roll = |weight, critical| Roll {
             weight,
             critical,
-            hit: [0.; 5],
+            ..Default::default()
         };
         let mut result = Self {
             first: [roll(1. - chance, None), roll(chance, Some(mult))],
-            retries: Vec::new(),
+            extra_rolls: Vec::new(),
         };
         let mut stats = (chance, mult);
         if chance > 0. && loss > 0. {
@@ -39,7 +95,9 @@ impl DamageTaken {
             while remaining > 0. && left > 0. {
                 let extra = (mult - 1.) * remaining / 100.;
                 let weight = chance * left;
-                result.retries.push(roll(weight, Some(1. + extra)));
+                if average {
+                    result.extra_rolls.push(roll(weight, Some(1. + extra)));
+                }
                 bonus += weight * extra;
                 left -= weight;
                 remaining -= loss;
@@ -49,9 +107,76 @@ impl DamageTaken {
         }
         if !average {
             result.first = [roll(1., None), Roll::default()];
-            result.retries.clear();
         }
         (result, stats.0, stats.1)
+    }
+
+    /// An endpoint roll is independent of critical rolls and other damage types.
+    /// Keep both outcomes until all nonlinear caps and mitigation have settled.
+    pub(super) fn draw(
+        &mut self,
+        dt: DamageType,
+        min: f64,
+        max: f64,
+        lucky: f64,
+        endpoints: bool,
+    ) -> f64 {
+        let i = dt.idx();
+        let n = self.extra_rolls.len();
+        let split = endpoints && min < max;
+        if split {
+            self.extra_rolls.extend_from_within(..);
+            self.extra_rolls.extend_from_slice(&self.first);
+        }
+        let (normal, upper) = self.extra_rolls.split_at_mut(n);
+        let chance = if split { 0.5 + lucky * 0.25 } else { 0. };
+        let mean = if split {
+            min
+        } else {
+            expected_roll_prob(min, max, lucky)
+        };
+        for r in self.first.iter_mut().chain(normal) {
+            r.weight *= 1. - chance;
+            r.mean[i] = mean;
+            r.max[i] = if split { min } else { max };
+        }
+        for r in upper {
+            r.weight *= chance;
+            r.mean[i] = max;
+            r.max[i] = max;
+        }
+        mean + (max - mean) * chance
+    }
+
+    pub(super) fn mitigate(
+        &mut self,
+        source: super::ModView<'_>,
+        build: &super::BuildSpec,
+        skill: T,
+        dt: DamageType,
+        penetration: f64,
+        fixed: f64,
+    ) {
+        let enemy = source.for_target(TargetSel::Enemy);
+        let ctx = skill | T::damage_ctx(dt);
+        if dt == DamageType::Physical {
+            let resist = 1. - build.scenario.enemy_resists[0].clamp(-200., 90.) / 100.;
+            let ignore = (source.eval(K::IgnorePhysDrChance, ctx, 0.) / 100.).clamp(0., 1.);
+            let bypass = (source.base(K::IgnoreArmourChance, ctx) / 100.).clamp(0., 1.);
+            self.settle(dt, enemy, ctx, fixed, |hit, _| {
+                // Ignoring armour preserves other physical reduction, including Crush.
+                let pdr =
+                    source.snap.enemy_pdr(hit) * (1. - bypass) + source.snap.enemy_pdr(0.) * bypass;
+                hit * (1. - pdr * (1. - ignore)) * resist
+            });
+        } else {
+            let player = source.for_target(TargetSel::Player);
+            let res = player.target_resist(enemy, build, skill, dt);
+            let (normal, critical) = source.resist_multipliers(ctx, dt, res, penetration);
+            self.settle(dt, enemy, ctx, fixed, |hit, crit| {
+                hit * if crit { critical } else { normal }
+            });
+        }
     }
 
     pub(super) fn settle(
@@ -59,25 +184,25 @@ impl DamageTaken {
         dt: DamageType,
         enemy: super::ModView<'_>,
         ctx: T,
+        fixed: f64,
         f: impl Fn(f64, bool) -> f64,
     ) {
         let crit = std::cell::LazyCell::new(|| enemy.mult(K::EnemyDamageTaken, ctx | T::CRITICAL));
         let normal = enemy.mult(K::EnemyDamageTaken, ctx);
-        for roll in self.first.iter_mut().chain(&mut self.retries) {
+        for roll in self.first.iter_mut().chain(&mut self.extra_rolls) {
             if roll.weight > 0. {
-                let damage = match roll.critical {
-                    Some(m) => f(m, true) * *crit,
-                    None => f(1., false) * normal,
-                };
-                roll.hit[dt.idx()] = damage.max(0.);
+                let hit = roll.mean[dt.idx()] * roll.critical.unwrap_or(1.) + fixed;
+                let critical = roll.critical.is_some();
+                let taken = if critical { *crit } else { normal };
+                roll.hit[dt.idx()] = (f(hit, critical) * taken).max(0.);
             }
         }
     }
 
-    fn rolls(&self) -> impl Iterator<Item = &Roll> {
+    pub(super) fn rolls(&self) -> impl Iterator<Item = &Roll> {
         self.first
             .iter()
-            .chain(&self.retries)
+            .chain(&self.extra_rolls)
             .filter(|r| r.weight > 0.)
     }
 
@@ -85,11 +210,14 @@ impl DamageTaken {
         self.rolls().map(|r| r.weight * f(r.hit)).sum()
     }
 
-    pub(super) fn chances(&self, f: impl Fn(f64) -> f64) -> [f64; 2] {
+    pub(super) fn by_type(&self) -> [f64; 5] {
+        std::array::from_fn(|i| self.expected(|v| v[i]))
+    }
+
+    pub(super) fn chances(&self, f: impl Fn([f64; 5]) -> f64) -> [f64; 2] {
         let mut chances = [0.; 2];
         for roll in self.rolls() {
-            chances[usize::from(roll.critical.is_some())] +=
-                roll.weight * f(roll.critical.unwrap_or(1.));
+            chances[usize::from(roll.critical.is_some())] += roll.weight * f(roll.hit);
         }
         chances
     }
@@ -101,11 +229,13 @@ impl super::ModView<'_> {
             T::LIFE | T::MANA | T::ES if self.flag(F::ElementalLeech, ctx | kind) => {
                 T::FIRE | T::COLD | T::LIGHTNING
             }
-            T::LIFE | T::MANA | T::ES => T::PHYS,
-            T::FREEZE | T::IGNITE | T::SHOCK if self.snap.pinnacle > 0. => {
+            T::LIFE | T::MANA | T::ES | T::BLEED => T::PHYS,
+            T::FREEZE | T::IGNITE | T::SHOCK
+                if self.snap.pinnacle > 0. && !ctx.matches(T::MINION, T::NONE) =>
+            {
                 T::FIRE | T::COLD | T::LIGHTNING
             }
-            T::FREEZE => T::COLD,
+            T::FREEZE | T::CHILL => T::COLD,
             T::SHOCK => T::LIGHTNING,
             T::ELECTROCUTE if self.snap.rod > 0. => T::LIGHTNING,
             T::IGNITE => T::FIRE,
@@ -116,10 +246,11 @@ impl super::ModView<'_> {
             .into_iter()
             .zip(hit)
             .filter_map(|(dt, amount)| {
-                let tag = T::element_req(dt);
+                let tags = ctx | kind | T::damage_ctx(dt);
                 (amount > 0.
-                    && (native.matches(tag, T::NONE)
-                        || self.flag(F::Contributes, ctx | kind | tag)))
+                    && (native.matches(T::element_req(dt), T::NONE)
+                        || self.flag(F::Contributes, tags))
+                    && !self.flag(F::CannotContribute, tags))
                 .then_some(amount)
             })
             .sum()
@@ -141,6 +272,42 @@ impl super::ModView<'_> {
         }
     }
 
+    pub(crate) fn armour_break_mult(self, ctx: T) -> f64 {
+        if self.flag(F::CannotBreakArmour, ctx) {
+            return 0.;
+        }
+        self.mult(K::ArmourBreakAmount, ctx) * (1. + self.snap.mark.armour_break / 100.)
+    }
+
+    // Break from damage uses the hit the enemy took. It cannot change that same hit.
+    fn armour_break(
+        self,
+        ctx: T,
+        local: &super::LocalWeaponMods,
+        dealt: &DamageTaken,
+    ) -> (f64, Option<f64>) {
+        let [normal, critical] = [ctx, ctx | T::CRITICAL].map(|tags| self.armour_break_mult(tags));
+        let shares = DamageType::ALL.map(|dt| {
+            (self.base(K::ArmourBreakFromDamage, ctx | T::damage_ctx(dt)) + local.break_from_damage)
+                / 100.
+        });
+        let [base, bonus] = local.armour_break;
+        let flat = |tags| base + self.base(K::ArmourBreakAmount, tags);
+        let amounts = [flat(ctx), flat(ctx | T::CRITICAL) + bonus];
+        let mut amount = 0.;
+        for roll in dealt.rolls() {
+            let i = usize::from(roll.critical.is_some());
+            let scaled: f64 = roll
+                .hit
+                .iter()
+                .zip(shares)
+                .map(|(hit, pct)| hit * pct)
+                .sum();
+            amount += roll.weight * (amounts[i] + scaled) * [normal, critical][i];
+        }
+        (amount, (critical != normal).then_some(100. * critical))
+    }
+
     pub(super) fn on_damage(
         self,
         ctx: T,
@@ -151,15 +318,24 @@ impl super::ModView<'_> {
         if ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE {
             return;
         }
-        let off = if hand.slot == super::SlotKind::WeaponOff {
+        let source = if ctx == T::THORNS {
+            "thorns_"
+        } else if hand.slot == super::SlotKind::WeaponOff {
             "off_hand_"
         } else {
             ""
         };
+        let (amount, critical) = self.armour_break(ctx, &hand.lw, dealt);
+        if amount > 0. {
+            row.insert(format!("{source}armour_break_on_hit"), amount);
+        }
+        if let Some(mult) = critical {
+            row.insert(format!("{source}critical_armour_break_mult"), mult);
+        }
         let loss = self.base(K::BloodLossOnHit, ctx);
         if loss > 0. {
             row.insert(
-                format!("{off}blood_loss_on_hit"),
+                format!("{source}blood_loss_on_hit"),
                 dealt.expected(|v| v[0]) * loss / 100.,
             );
         }
@@ -199,16 +375,17 @@ impl super::ModView<'_> {
             }) * effectiveness
                 * self.leech_mult(pool)
                 / 100.;
-            row.insert(format!("{prefix}{off}{key}_leech"), amount);
+            row.insert(format!("{prefix}{source}{key}_leech"), amount);
             let speed = self.mult(K::LeechRate, pool);
             if speed > 0. && amount > 0. {
-                row.insert(format!("{key}_leech_seconds"), 1. / speed);
+                let timing = if ctx == T::THORNS { source } else { "" };
+                row.insert(format!("{timing}{key}_leech_seconds"), 1. / speed);
                 if self.flag(F::RetainLeech, pool) {
-                    row.insert(format!("{prefix}{off}retained_life_leech"), amount);
+                    row.insert(format!("{prefix}{source}retained_life_leech"), amount);
                 }
                 if self.flag(F::OverflowLeech, pool) {
                     row.insert(
-                        format!("{prefix}{off}leech_overflow"),
+                        format!("{prefix}{source}leech_overflow"),
                         amount.min(self.snap.max_life * 0.5),
                     );
                 }
@@ -238,9 +415,6 @@ pub(crate) struct ResolvedHit {
     pub(super) dealt: DamageTaken,
     /// Scaled pre-mitigation per-type average damage indexed by `DamageType::idx()`.
     pub damaging_hit: [f64; 5],
-    /// Scaled pre-mitigation per-type `[min, max]` rolls indexed by `DamageType::idx()`.
-    pub damaging_min: [f64; 5],
-    pub damaging_max: [f64; 5],
     pub hit_chance: f64,
     pub crit_chance: f64,
     pub crit_mult: f64,
@@ -251,7 +425,7 @@ pub(super) fn settle_weapon_base(
     w: &super::WeaponSpec,
     local: &super::LocalWeaponMods,
     quality: f64,
-) -> (f64, [f64; 5], [f64; 5]) {
+) -> ([f64; 5], [f64; 5]) {
     let mult = (1. + local.phys_pct / 100.).max(0.) * (1. + quality.max(0.) / 100.);
     let mut split = local.base_split;
     split[0] = 100. - split.iter().sum::<f64>();
@@ -270,15 +444,15 @@ pub(super) fn settle_weapon_base(
         };
         damage
     };
-    let lo = settle(w.base_phys_min, local.add_min);
-    let hi = settle(w.base_phys_max, local.add_max);
-    ((lo[0] + hi[0]) * 0.5, lo, hi)
+    (
+        settle(w.base_phys_min, local.add_min),
+        settle(w.base_phys_max, local.add_max),
+    )
 }
 
-/// Runs a single simultaneous conversion phase reading strictly from `input`
-/// (preventing intra-phase chaining and conversion loops).
-/// Per-source outgoing conversions exceeding 100% are proportionally normalized.
-pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) -> [f64; 5] {
+/// All destinations read the original hit. Only outgoing conversion normalizes
+/// shares above 100%. Incoming shifts can increase the total damage taken.
+pub(super) fn redistribute(input: [f64; 5], matrix: &[[f64; 5]; 5], normalize: bool) -> [f64; 5] {
     let mut out = [0.0_f64; 5];
     for (src, &amt) in input.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
         let sum: f64 = matrix[src]
@@ -286,7 +460,11 @@ pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) ->
             .enumerate()
             .filter_map(|(d, &p)| (d != src && p > 0.0).then_some(p))
             .sum();
-        let scale = if sum > 100.0 { 100.0 / sum } else { 1.0 };
+        let scale = if normalize && sum > 100.0 {
+            100.0 / sum
+        } else {
+            1.0
+        };
         let mut moved = 0.0;
         for (dst, &pct) in matrix[src].iter().enumerate() {
             if dst != src && pct > 0.0 {
@@ -303,8 +481,8 @@ pub(crate) fn apply_conversion_phase(input: [f64; 5], matrix: &[[f64; 5]; 5]) ->
 /// Applies PoE2 two-phase damage conversion followed by a single non-recursive
 /// gain-as-extra pass over the post-conversion vector.
 pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable) -> [f64; 5] {
-    let after_conv =
-        apply_conversion_phase(apply_conversion_phase(base, &table.skill), &table.global);
+    let skill = redistribute(base, &table.skill, true);
+    let after_conv = redistribute(skill, &table.global, true);
     let mut final_base = after_conv;
     for (src, &amt) in after_conv.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
         for dst in 0..5 {
@@ -320,17 +498,39 @@ pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable)
 
 /// Expected roll over `[min, max]` with probability `luck_frac` in `[0, 1]` of rolling twice
 /// and taking the higher value (`(min + max)/2` at 0, `(min + 2*max)/3` at 1).
-pub(crate) fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
+fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
     let (lo, hi) = (min.min(max).max(0.0), min.max(max).max(0.0));
     (lo + hi) * 0.5 + (hi - lo) / 6.0 * luck_frac.clamp(0.0, 1.0)
 }
 
-#[cfg(test)]
-pub(crate) fn expected_roll(min: f64, max: f64, lucky: bool) -> f64 {
-    expected_roll_prob(min, max, if lucky { 1.0 } else { 0.0 })
-}
-
 impl super::ModView<'_> {
+    /// Apply damage prohibitions to the final type, after any hit conversion.
+    pub(super) fn prohibited_damage(self, ctx: T) -> T {
+        let mut blocked = T::NONE;
+        if self.flag(F::AvatarOfFire, ctx) {
+            blocked |= T::PHYS | T::COLD | T::LIGHTNING | T::CHAOS;
+        }
+        if self.target == TargetSel::Player
+            && self.snap.elemental_archon
+            && ctx.matches(T::SPELL, T::NONE)
+        {
+            blocked |= T::PHYS | T::CHAOS;
+        }
+        if self.flag(F::DealNoElementalDamage, ctx) {
+            blocked |= T::ELEM;
+        }
+        if self.flag(F::DealNoChaosDamage, ctx) {
+            blocked |= T::CHAOS;
+        }
+        blocked
+    }
+
+    /// Ailments inherit the attacker's pre-mitigation hit. Independent DoTs use Damage alone.
+    pub(super) fn hit_damage_mult(self, ctx: T, extra_inc: f64) -> f64 {
+        let (_, inc, more, ..) = self.agg(K::HitDamage, ctx);
+        self.mult_with_inc(K::Damage, ctx, extra_inc + inc) * more.max(0.)
+    }
+
     /// A resistance set by Presence applies to hits, damage over time and allies.
     /// Hit-only penetration and resistance bypass are applied by the caller.
     pub(super) fn target_resist(
@@ -364,13 +564,7 @@ impl super::ModView<'_> {
     }
 
     /// Invert before penetration. A penetration floor or critical bypass can affect one roll only.
-    pub(super) fn resist_multipliers(
-        self,
-        ctx: T,
-        kind: DamageType,
-        res: f64,
-        local_pen: f64,
-    ) -> (f64, f64) {
+    fn resist_multipliers(self, ctx: T, kind: DamageType, res: f64, local_pen: f64) -> (f64, f64) {
         if self.flag(F::IgnoreEnemyRes, ctx) {
             return (1., 1.);
         }
@@ -416,13 +610,11 @@ impl super::ModView<'_> {
         guaranteed: bool,
     ) -> (f64, f64) {
         let s = self.snap;
-        let dex = if build.class_name.is_empty() && hand.accuracy == 0. {
-            0.
-        } else {
-            s.dexterity.max(0.)
-        };
-        let base = (6. * (s.level - 1. + dex) + hand.accuracy).max(0.);
-        let rating = self.eval(K::Accuracy, ctx, base);
+        let base = (6. * (s.level - 1. + s.dexterity.max(0.)) + hand.accuracy).max(0.);
+        let mut rating = self.eval(K::Accuracy, ctx, base);
+        if self.flag(F::DoubleAccuracy, ctx) {
+            rating *= 2.;
+        }
         let hit = if guaranteed
             || hand.always_hit
             || s.has_cond(crate::ConditionKey::EnemyPinned)
@@ -443,8 +635,8 @@ impl super::ModView<'_> {
             .filter(|&n| n > 0.)
             .map(|n| (rating / n).floor())
             .sum();
-        let base = 100. + hand.crit_mult + if s.impact.diamond { 60. } else { 0. };
-        let (flat, inc, more, _) = self.agg(K::CritMult, ctx);
+        let base = 100. + hand.crit_mult;
+        let (flat, inc, more, ..) = self.agg(K::CritMult, ctx);
         let bonus = (base + flat) * (1. + (inc + extra) / 100.) * more;
         (hit, 1. + bonus.max(0.) / 100.)
     }
@@ -479,7 +671,9 @@ impl super::StatSnapshot {
         } else {
             0.
         };
-        (phys_pdr(self.enemy_armour, hit) - crush).min(0.9)
+        let armour = self.enemy_armour;
+        let reduction = phys_pdr(armour.abs(), hit).copysign(armour);
+        (reduction - crush).min(0.9)
     }
 }
 
@@ -551,7 +745,10 @@ mod tests {
             },
             ..Default::default()
         };
-        let h1 = &evaluate_pipeline(&b1, &reg, None, vec![]).hits.hands[0].hit;
+        let h1 = &evaluate_pipeline(&b1, &reg, None, Default::default())
+            .hits
+            .hands[0]
+            .hit;
         approx(h1.damaging_hit[0], 90.0);
         approx(h1.damaging_hit[1], 90.0);
         assert!(h1.avg_hit < h1.damaging_hit.iter().sum::<f64>());
@@ -563,7 +760,10 @@ mod tests {
             },
             ..Default::default()
         };
-        let h2 = &evaluate_pipeline(&b2, &reg, None, vec![]).hits.hands[0].hit;
+        let h2 = &evaluate_pipeline(&b2, &reg, None, Default::default())
+            .hits
+            .hands[0]
+            .hit;
         approx(h2.damaging_hit[0], 100.0);
         approx(h2.crit_chance, 0.5);
         approx(h2.crit_mult, 2.0);
@@ -571,8 +771,8 @@ mod tests {
 
     #[test]
     fn expected_roll_lucky_and_penetration_floor() {
-        approx(expected_roll(10.0, 40.0, false), 25.0);
-        approx(expected_roll(10.0, 40.0, true), 30.0);
+        approx(expected_roll_prob(10.0, 40.0, 0.), 25.0);
+        approx(expected_roll_prob(10.0, 40.0, 1.), 30.0);
         approx(apply_penetration(50.0, 20.0), 30.0);
         approx(apply_penetration(50.0, 80.0), 0.0);
         approx(apply_penetration(0.0, 30.0), 0.0);

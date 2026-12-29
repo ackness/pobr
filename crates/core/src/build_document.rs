@@ -134,6 +134,7 @@ impl BuildSpec {
             base_life,
             base_mana,
             base_pool_level: Some(level),
+            base_evasion: 7.,
             weapons: Vec::new(),
             skip_base_implicits: true,
             scenario: crate::ScenarioInput {
@@ -327,14 +328,14 @@ impl BuildMeta {
             if self.items.iter().any(|(s, _)| s == slot) {
                 continue;
             }
-            let mut raw = format!("Rarity: NORMAL\n{}\nBase Type Id: {id}", base.name);
-            if kind.is_weapon() {
-                writeln!(
-                    raw,
-                    "\nQuality: {}",
-                    b.weapon_quality[usize::from(*kind == SlotKind::WeaponOff)]
-                )
-                .unwrap();
+            let rarity = if *kind == SlotKind::Flask && b.flask_unique.get(id) == Some(&true) {
+                "UNIQUE"
+            } else {
+                "NORMAL"
+            };
+            let mut raw = format!("Rarity: {rarity}\n{}\nBase Type Id: {id}", base.name);
+            if let Some(i) = kind.weapon_index() {
+                writeln!(raw, "\nQuality: {}", b.weapon_quality[i]).unwrap();
             }
             self.items.push((slot.into(), raw));
         }

@@ -1,80 +1,117 @@
 //! Compositional orthogonal stat-pattern resolver for PoE2's systematic stat grammar.
 //!
 //! Invoked ONLY when exact `BindingRegistry::single` lookup misses.
-//! Strictly fail-closed: refuses known unmodeled canaries, synthetic/bogus prefixes,
-//! and complex cross-stat scaling terms that require explicit mathematical formulas.
+//! Every modifier must consume its full scope before it can affect a calculation.
 
 use std::collections::BTreeMap;
 
 use crate::rules::{
     AggMode, ConditionKey, EffectOp, ModKey, ModTag, StatRef, TagMask, TargetSel, UnitKind,
 };
-use crate::rules_items::m;
+use crate::rules_items::{FLAT, INC, m, per};
 
-/// These outcomes belong to a live encounter. A roll or its index cannot identify the grant.
-pub(crate) fn unbound_reason(id: &str) -> &'static str {
-    if id.starts_with("support_randomise_")
-        || id.starts_with("headhunter_corruption_mod_index_X_into_random_")
-        || matches!(
-            id,
-            "local_gain_shrine_buff_every_10_seconds"
-                | "local_gain_shrine_buff_on_kill"
-                | "honourbound_blade_gain_shrine_buff_for_x_seconds_when_honourbound"
-                | "randomly_possessed_every_x_ms"
-                | "tamed_beasts_randomly_possessed_every_x_ms"
-                | "link_skills_grant_random_linked_minion_rare_monster_mods_on_kill_centiseconds"
-        )
+/// Classify only unresolved effects. A known probability or a fixed grant can
+/// still have a normal binding, regardless of the item that supplied it.
+pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
+    if id.starts_with("local_unique_jewel_alternate_tree_") {
+        "unmodeled_alternate_tree"
+    } else if id.contains("monster_mods_on_kill")
+        || id.contains("_gain_abyssal_modifier_")
+        || id.rsplit_once("_chance_%_for_").is_some_and(|(_, tail)| {
+            matches!(tail.split_once('_'), Some((n, "mod" | "mods")) if n.parse::<u16>().is_ok())
+        })
+        || id.contains("gain_shrine_buff_")
+        || id.contains("randomly_possessed_")
+        || id
+            .split('_')
+            .any(|word| matches!(word, "random" | "randomise"))
     {
         "in_game_random_effect"
+    } else if requires_history(id) || needs_recipient_state(id) {
+        "complex_mechanic"
     } else {
-        "unmapped_stat_id"
+        fallback
     }
 }
 
-/// Protected fail-closed canaries and unmodeled test stats (NEVER pattern-matched).
-const CANARY_EXACT: &[&str] = &[
-    "local_max_charges_+%",
-    "number_of_additional_projectiles",
-    "ignite_duration_+%",
-    "support_slower_projectiles_projectile_speed_+%_final",
-    "allies_in_presence_accuracy_rating",
-    "allies_in_presence_life_regeneration_rate_per_minute",
-    "base_skill_effect_duration",
-    "hit_damage_electrocute_multiplier_+%",
-    "impale_magnitude_+%",
-    "base_skill_buff_movement_speed_+%_to_apply",
-    "base_skill_buff_damage_+%_final_to_apply",
-    "skill_elemental_conflux_active_element_damage_+%_final",
-    "area_spell_skill_gem_level_+",
-    "base_chance_to_freeze_%",
-    "global_poison_on_hit",
-    "is_resummoning_minion",
-];
+// A minion's own event or life state cannot be inferred from its owner.
+// Explicit owner conditions and effects against a target still use the shared scenario.
+fn needs_recipient_state(id: &str) -> bool {
+    let Some(("minion" | "companion" | "minions" | "companions", rest)) = id.split_once('_') else {
+        return false;
+    };
+    rest.rsplit_once("_if_")
+        .and_then(|(_, event)| event.trim_prefix("have_").strip_suffix("_recently"))
+        .is_some_and(|verb| !verb.contains('_'))
+        || matches!(rest.rsplit_once("_on_"), Some((stem, "full_life" | "low_life" | "low_mana"))
+            if !stem.ends_with("_enemies") && !stem.ends_with("_you"))
+}
 
-fn is_blocked_stat(s: &str) -> bool {
-    CANARY_EXACT.contains(&s)
-        || s.starts_with("unknown_")
-        || s.starts_with("bogus_")
-        || s.starts_with("zzz_")
-        || s.starts_with("missing_")
-        || s.starts_with("imaginary_")
-        || s.starts_with("test_")
-        || s.starts_with("fake_")
-        || s.contains("gem_level_")
-        || s.contains("electrocute")
-        || s.contains("impale")
-        || s.contains("allies_in_presence_")
-        || s.starts_with("support_slower_projectiles_")
+fn requires_history(id: &str) -> bool {
+    // Neither a snapshot interval nor a Seal limit tells us what was stored at cast time.
+    let stored = id.contains("_until_moved_")
+        || id.ends_with("_snapshot_interval")
+        || id.ends_with("_maximum_snapshots")
+        || id.starts_with("seal_gain_")
+        || id.split('_').any(|w| matches!(w, "skill" | "spell"))
+            && id
+                .split('_')
+                .any(|w| matches!(w, "seal" | "seals" | "sealed"));
+    let repeated = id.contains("_every_") && id.contains("_seconds_while_")
+        || id.contains("_per_second_ever_")
+        || id.ends_with("_to_reapply_on_expiry");
+    let previous_hits = id.ends_with("_youve_been_hit_with_recently")
+        || id.ends_with("_seconds_after_being_hit")
+        || id.ends_with("_recently") && id.contains("_per_") && id.contains("_damage_taken")
+        || id.ends_with("_lost_to_enemy_hits")
+        || id.ends_with("_damage_blocked_on_block");
+    let spent_resources = id.ends_with("_when_flask_effect_ends")
+        || id.ends_with("_to_activate_expended_charms")
+        || id.contains("_if_you_have_") && id.ends_with("_infusion")
+        || id.contains("_per_active_") && id.ends_with("_consumed");
+    let triggered = id.contains("_triggers_")
+        || id.strip_circumfix("dummy_display_", "_trigger").is_some()
+        || id.contains("_triggered_on_")
+        || id.contains("_hits_trigger_")
+        || id.starts_with("consume_") && id.contains("_to_trigger_")
+        || (id.starts_with("trigger_") || id.contains("_trigger_"))
+            && ["_on_", "_when_", "_after_", "_once_every_"]
+                .iter()
+                .any(|p| id.contains(p));
+    stored || repeated || previous_hits || spent_resources || triggered
+}
+
+fn weapon_tag(word: &str) -> Option<TagMask> {
+    use TagMask as TM;
+    Some(match word {
+        "bow" | "bows" => TM::BOW,
+        "crossbow" | "crossbows" => TM::CROSSBOW,
+        "sword" | "swords" => TM::SWORD,
+        "mace" | "maces" => TM::MACE,
+        "dagger" | "daggers" => TM::DAGGER,
+        "staff" | "staves" => TM::STAFF,
+        "axe" | "axes" => TM::AXE,
+        "quarterstaff" | "quarterstaves" => TM::QUARTERSTAFF,
+        "spear" | "spears" => TM::SPEAR,
+        "flail" | "flails" => TM::FLAIL,
+        "claw" | "claws" => TM::CLAW,
+        "wand" | "wands" => TM::WAND,
+        "martial_weapon" | "martial_weapons" => TM::MARTIAL_WEAPON,
+        "melee_weapon" | "melee_weapons" => TM::MELEE_WEAPON,
+        "weapon" | "weapons" => TM::WEAPON,
+        _ => return None,
+    })
 }
 
 /// Strictly parses a qualifier prefix (everything before an orthogonal stat tail like
 /// `_damage_+%`, `_attack_speed_+%`, `_area_of_effect_+%`).
 /// Fails closed (`None`) whenever ANY token is unrecognized or unrepresented in `TagMask`,
-/// preventing qualifiers like `body_armour_grants_thorns_` or `hazard_` from matching global stats.
-fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
+/// refusing unknown scopes before they can become global bonuses.
+fn strict_prefix_tags(prefix: &str, req: TagMask) -> Option<TagMask> {
     use TagMask as TM;
     let mut t = TM::NONE;
     let mut with_weapon = false;
+    let mut typed = false;
     let mut tokens = prefix.split('_').peekable();
     while let Some(word) = tokens.next() {
         let pair = match (word, tokens.peek().copied()) {
@@ -82,30 +119,19 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             ("one", Some("handed")) => Some(TM::ONE_HAND),
             ("martial", Some("weapon" | "weapons")) => Some(TM::MARTIAL_WEAPON),
             ("shield", Some("skill" | "skills")) => Some(TM::SHIELD_SKILL),
+            ("fragment", Some("skill" | "skills")) => Some(TM::FRAGMENT),
+            ("rain", Some("skill" | "skills")) => Some(TM::RAIN),
             _ => None,
         };
         if let Some(tag) = pair {
             t |= tag;
             tokens.next();
+            if matches!(tag, TM::ONE_HAND | TM::TWO_HAND) && tokens.next_if_eq(&"melee").is_some() {
+                t |= TM::MELEE_WEAPON | TM::ATTACK;
+            }
             continue;
         }
-        let weapon = match word {
-            "bow" | "bows" => TM::BOW,
-            "crossbow" | "crossbows" => TM::CROSSBOW,
-            "sword" | "swords" => TM::SWORD,
-            "mace" | "maces" => TM::MACE,
-            "dagger" | "daggers" => TM::DAGGER,
-            "staff" | "staves" => TM::STAFF,
-            "axe" | "axes" => TM::AXE,
-            "quarterstaff" | "quarterstaves" => TM::QUARTERSTAFF,
-            "spear" | "spears" => TM::SPEAR,
-            "flail" | "flails" => TM::FLAIL,
-            "claw" | "claws" => TM::CLAW,
-            "wand" | "wands" => TM::WAND,
-            "weapon" | "weapons" => TM::WEAPON,
-            _ => TM::NONE,
-        };
-        if weapon != TM::NONE {
+        if let Some(weapon) = weapon_tag(word) {
             // A second weapon token can be part of a named skill, e.g. Lightning Spear.
             if with_weapon {
                 return None;
@@ -115,11 +141,12 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             continue;
         }
         match word {
-            // Pure grammatical glue words
-            "base" | "global" | "skill" | "skills" | "active" | "with" | "and" | "of" | "your"
-            | "for" => {}
+            "base" | "global" | "skill" | "skills" | "active" => {}
             "attack" | "attacks" => t |= TM::ATTACK,
-            "strike" | "strikes" => t |= TM::STRIKE,
+            // An element before "Strike" may name a skill rather than restrict a hit.
+            "strike" | "strikes" if t == TM::NONE || t == TM::MELEE || t == TM::ATTACK => {
+                t |= TM::STRIKE
+            }
             "spell" | "spells" | "cast" => t |= TM::SPELL,
             "melee" => t |= TM::MELEE,
             "projectile" | "projectiles" => t |= TM::PROJECTILE,
@@ -137,12 +164,11 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             "shapeshift" => t |= TM::SHAPESHIFT,
             "triggered" | "trigger" => t |= TM::TRIGGERED,
             "aura" | "auras" => t |= TM::AURA,
-            "physical" => t |= TM::PHYS,
-            "fire" => t |= TM::FIRE,
-            "cold" => t |= TM::COLD,
-            "lightning" => t |= TM::LIGHTNING,
-            "chaos" => t |= TM::CHAOS,
             "elemental" => t |= TM::ELEM,
+            _ if !typed => {
+                t |= TM::element_req(crate::DamageType::from_name(word)?);
+                typed = true;
+            }
             _ => return None,
         }
     }
@@ -150,11 +176,88 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
     if with_weapon && !t.matches(TM::SPELL, TM::NONE) {
         t |= TM::ATTACK;
     }
-    Some(t)
+    // A requirement is an intersection. Alternatives need separate effects.
+    let t = t | req;
+    (!t.matches(TM::ATTACK | TM::SPELL, TM::NONE)
+        && !t.matches(TM::ONE_HAND | TM::TWO_HAND, TM::NONE))
+    .then_some(t)
 }
 
-/// Condition-suffix decomposition: strips a known PoE2 condition suffix, looks up the base
-/// stat in `single`, and gates every modifier or conversion on the same condition.
+// A step belongs to the source state. The receiving actor is chosen by the base stat.
+pub(crate) fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
+    use crate::rules::ScenarioVar as V;
+    let (stem, tail) = id.rsplit_once("_per_")?;
+    let (div, unit) = match tail.split_once('_') {
+        Some(("five", unit)) => (5., unit),
+        Some((n, _)) if n.ends_with('%') || n.starts_with(|c: char| c.is_ascii_digit()) => {
+            let digits = n.trim_suffix('%');
+            let step = digits.parse::<std::num::NonZeroU16>().ok()?;
+            (f64::from(step.get()), tail[digits.len()..].trim_prefix("_"))
+        }
+        _ => (1., tail),
+    };
+    let tag = match unit {
+        "level" | "levels" => {
+            let base = match stem {
+                "life" => "base_maximum_life",
+                "mana" => "base_maximum_mana",
+                "energy_shield" => "base_maximum_energy_shield",
+                "spirit_+" => "base_spirit",
+                "local_hand_wraps_evasion_rating" => "local_base_evasion_rating",
+                "local_hand_wraps_energy_shield" => "local_energy_shield",
+                "local_hand_wraps_ward" => "local_ward",
+                _ => stem,
+            };
+            return Some((base, per(StatRef::Level, div)));
+        }
+        "strength" | "str" => per(StatRef::Strength, div),
+        "dexterity" | "dex" => per(StatRef::Dexterity, div),
+        "intelligence" | "int" => per(StatRef::Intelligence, div),
+        "of_your_lowest_attribute" => per(StatRef::LowestAttribute, div),
+        "max_life" => per(StatRef::MaxLife, div),
+        "%_chance_to_deflect_each_hit" => per(StatRef::DeflectChance, div),
+        "elemental_resistance_below_50%" => per(StatRef::LowElementalResists, div),
+        "shield_armour" => per(StatRef::ShieldArmour, div),
+        "shield_evasion" | "shield_evasion_rating" => per(StatRef::ShieldEvasion, div),
+        "shield_armour_and_evasion_rating" => per(StatRef::ShieldArmourOrEvasion, div),
+        "rage" => ModTag::per_var(V::Rage, div),
+        "power_charge" => ModTag::per_var(V::PowerCharges, div),
+        "endurance_charge" => ModTag::per_var(V::EnduranceCharges, div),
+        "frenzy_charge" => ModTag::per_var(V::FrenzyCharges, div),
+        "sacrificial_flame" => ModTag::per_var(V::SacrificialFlames, div),
+        "equipped_corrupted_item" => ModTag::per_var(V::CorruptedItems, div),
+        _ => return None,
+    };
+    Some((stem, tag))
+}
+
+/// Only events with an observed clock can supply arbitrary window lengths.
+fn event_window(id: &str) -> Option<(&str, ModTag)> {
+    use {crate::rules::ScenarioVar as V, ConditionKey as C};
+    let (body, time) = id.strip_suffix("_seconds")?.rsplit_once('_')?;
+    let (stem, event) = body.rsplit_once("_if_")?;
+    let (event, period) = event.rsplit_once("_in_")?;
+    if !matches!(period, "past" | "last") || time.starts_with(['0', '+']) {
+        return None;
+    }
+    let seconds = time.parse().ok()?;
+    let clock = match event {
+        "crit" | "have_crit" => V::SecondsSinceCrit,
+        "used_life_flask" => V::SecondsSinceLifeFlaskUse,
+        "used_mana_flask" | "you_have_used_a_mana_flask" => V::SecondsSinceManaFlaskUse,
+        "used_flask" => return Some((stem, C::UsedFlaskWithin(seconds).into())),
+        "consumed_power_charge" => V::SecondsSincePowerChargeConsumed,
+        "consumed_frenzy_charge" => V::SecondsSinceFrenzyChargeConsumed,
+        "energy_shield_recharge_started" => V::SecondsSinceEsRechargeStart,
+        "glory_skill_used" => V::SecondsSinceGlorySkill,
+        "lost_archon" => V::SecondsSinceArchonLost,
+        "melee_hit" => V::SecondsSinceMeleeHit,
+        _ => return None,
+    };
+    Some((stem, C::Within(clock, seconds).into()))
+}
+
+/// Apply a condition or per-stack scaling to the whole underlying effect.
 fn try_condition_suffix(
     stat_id: &str,
     single: &BTreeMap<String, Vec<EffectOp>>,
@@ -166,8 +269,24 @@ fn try_condition_suffix(
         (&["_while_stationary", "_while_not_moving"], Cond(C::WhileMoving, true)),
         (&["_while_moving"], Cond(C::WhileMoving, false)),
         (&["_while_surrounded"], Cond(C::WhileSurrounded, false)),
+        (&["_while_there_no_enemies_surrounding_you"], Cond(C::NoNearbyEnemies, false)),
+        (&["_against_full_life_enemies", "_vs_enemies_on_full_life"], Cond(C::EnemyFullLife, false)),
         (&["_if_not_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, true)),
         (&["_while_you_have_arcane_surge"], Cond(C::ArcaneSurge, false)),
+        (&["_while_archon", "_while_affected_by_archon"], Cond(C::ArchonActive, false)),
+        (&["_while_dual_wielding"], Cond(C::DualWielding, false)),
+        (&["_while_bleeding"], Cond(C::WhileBleeding, false)),
+        (&["_while_frozen"], Cond(C::WhileFrozen, false)),
+        (&["_while_shocked"], Cond(C::WhileShocked, false)),
+        (&["_while_poisoned"], Cond(C::WhilePoisoned, false)),
+        (&["_while_es_full"], Cond(C::OnFullEs, false)),
+        (&["_while_in_stealth"], Cond(C::InStealth, false)),
+        (&["_while_not_on_low_mana"], Cond(C::OnLowMana, true)),
+        (&["_if_helmet_grants_higher_armour_than_evasion"], Cond(C::HelmetArmourGtEvasion, false)),
+        (&["_if_helmet_grants_higher_evasion_than_armour"], Cond(C::HelmetEvasionGtArmour, false)),
+        (&["_if_majority_red_supports_socketed"], Cond(C::MajorityRedSupports, false)),
+        (&["_if_majority_green_supports_socketed"], Cond(C::MajorityGreenSupports, false)),
+        (&["_if_majority_blue_supports_socketed"], Cond(C::MajorityBlueSupports, false)),
         (&["_while_leeching"], Cond(C::WhileLeeching, false)),
         (&["_while_life_leeching"], Cond(C::WhileLifeLeeching, false)),
         (&["_while_energy_shield_leeching"], Cond(C::WhileEsLeeching, false)),
@@ -177,44 +296,60 @@ fn try_condition_suffix(
         (&["_when_on_full_life", "_while_on_full_life", "_on_full_life"], Cond(C::OnFullLife, false)),
         (&["_when_on_low_mana", "_while_on_low_mana", "_on_low_mana"], Cond(C::OnLowMana, false)),
         (&["_during_flask_effect", "_while_using_flask"], Cond(C::DuringFlask, false)),
+        (&["_during_mana_flask_effect"], Cond(C::DuringManaFlask, false)),
         (&["_if_have_crit_recently", "_if_crit_recently", "_if_you_have_dealt_a_critical_strike_recently"], Cond(C::CritRecently, false)),
-        (&["_if_have_crit_in_past_8_seconds"], Cond(C::Within(V::SecondsSinceCrit, 8), false)),
         (&["_if_have_not_dealt_critical_strike_recently"], Cond(C::CritRecently, true)),
         (&["_if_blocked_recently"], Cond(C::BlockedRecently, false)),
         (&["_if_hit_recently", "_if_have_been_hit_recently"], Cond(C::BeenHitRecently, false)),
-        (&["_if_stunned_recently"], Cond(C::StunnedRecently, false)),
-        (&["_if_not_been_hit_recently", "_if_you_havent_been_hit_recently"], Cond(C::NotHitRecently, false)),
-        (&["_if_used_life_flask_in_past_8_seconds"], Cond(C::Within(V::SecondsSinceLifeFlaskUse, 8), false)),
-        (&["_if_used_life_flask_in_past_10_seconds"], Cond(C::Within(V::SecondsSinceLifeFlaskUse, 10), false)),
+        (&["_if_stunned_recently", "_if_you_have_been_stunned_recently"], Cond(C::StunnedRecently, false)),
+        (&["_if_not_been_hit_recently", "_if_have_not_been_hit_recently", "_if_you_havent_been_hit_recently"], Cond(C::NotHitRecently, false)),
         (&["_while_shapeshifted"], Cond(C::Shapeshifted, false)),
         (&["_if_youve_shapeshifted_to_animal_recently"], Cond(C::ChangedToAnimalRecently, false)),
         (&["_while_missing_ward"], Cond(C::WhileMissingWard, false)),
         (&["_when_not_sprinting"], Cond(C::Sprinting, true)),
         (&["_while_sprinting"], Cond(C::Sprinting, false)),
-        (&["_while_dodge_rolling"], Cond(C::DodgeRolling, false)),
+        (&["_while_active_blocking"], Cond(C::RaisingShield, false)),
+        (&["_while_dodge_rolling", "_during_dodge_roll"], Cond(C::DodgeRolling, false)),
         (&["_if_been_heavy_stunned_recently"], Cond(C::HeavyStunnedRecently, false)),
         (&["_vs_shocked_enemies"], Cond(C::EnemyShocked, false)),
+        (&["_vs_electrocuted_enemies"], Cond(C::EnemyElectrocuted, false)),
+        (&["_vs_maimed_enemies"], Cond(C::EnemyMaimed, false)),
+        (&["_vs_enemies_affected_by_ailments"], Cond(C::EnemyAffectedByAilment, false)),
+        (&["_vs_marked_enemies"], Cond(C::EnemyMarked, false)),
+        (&["_against_pinned_enemies"], Cond(C::EnemyPinned, false)),
         (&["_if_you_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, false)),
         (&["_while_affected_by_damaging_ailment"], Cond(C::AffectedByDamagingAilment, false)),
         (&["_while_using_charm"], Cond(C::CharmActive, false)),
         (&["_while_channelling"], Cond(C::Channelling, false)),
+        (&["_while_attacking"], Cond(C::Attacking, false)),
         (&["_while_totem_active"], Cond(C::TotemActive, false)),
         (&["_while_ally_in_presence"], Cond(C::HasAllyInPresence, false)),
         (&["_vs_chilled_enemies"], Cond(C::EnemyChilled, false)),
+        (&["_vs_dazed_enemies"], Cond(C::EnemyDazed, false)),
+        (&["_vs_poisoned_enemies"], Cond(C::EnemyPoisoned, false)),
+        (&["_if_used_from_readied"], Cond(C::UsedFromReadied, false)),
+        (&["_with_skills_that_have_consumed_frenzy_charges"], ModTag::at_least(V::FrenzyChargesOnUse, 1.)),
         (&["_vs_ignited_enemies"], Cond(C::EnemyIgnited, false)),
         (&["_against_enemies_on_high_alert"], Cond(C::EnemyHighAlert, false)),
         (&["_if_used_warcry_recently"], Cond(C::UsedWarcryRecently, false)),
+        (&["_if_used_travel_skill_recently"], Cond(C::UsedTravelSkillRecently, false)),
+        (&["_if_used_a_mark_recently"], Cond(C::UsedMarkRecently, false)),
+        (&["_if_triggered_skill_recently"], Cond(C::TriggeredSkillRecently, false)),
+        (&["_if_you_have_used_a_skill_from_readied_stance_recently"], Cond(C::UsedFromReadiedRecently, false)),
+        (&["_if_enemy_stunned_with_two_handed_melee_weapon_recently"], Cond(C::StunnedWithTwoHandedMeleeRecently, false)),
+        // Unlike a recent melee attack, both projectile grants specify eight seconds.
+        (&["_if_youve_dealt_melee_hit_recently"], Cond(C::Within(V::SecondsSinceMeleeHit, 8), false)),
         (&["_if_have_stunned_an_enemy_recently"], Cond(C::StunnedEnemyRecently, false)),
+        (&["_if_enemy_shocked_recently"], Cond(C::ShockedEnemyRecently, false)),
+        (&["_if_enemy_chilled_recently"], Cond(C::ChilledEnemyRecently, false)),
+        (&["_if_enemy_ignited_recently"], Cond(C::IgnitedEnemyRecently, false)),
         (&["_vs_stunned_enemies"], Cond(C::EnemyStunned, false)),
         (&["_if_you_have_hit_an_enemy_recently", "_if_enemy_hit_recently"], Cond(C::HitEnemyRecently, false)),
-        (&["_if_enemy_killed_recently"], Cond(C::KilledRecently, false)),
-        (&["_if_used_mana_flask_in_past_8_seconds"], Cond(C::Within(V::SecondsSinceManaFlaskUse, 8), false)),
+        (&["_if_enemy_killed_recently", "_for_4_seconds_on_kill"], Cond(C::KilledRecently, false)),
         (&["_if_consumed_endurance_charge_recently"], Cond(C::ConsumedEnduranceChargeRecently, false)),
-        (&["_if_consumed_power_charge_in_past_8_seconds"], Cond(C::Within(V::SecondsSincePowerChargeConsumed, 8), false)),
         (&["_if_consumed_frenzy_charge_recently"], Cond(C::ConsumedFrenzyChargeRecently, false)),
         (&["_if_minion_died_recently"], Cond(C::Within(V::SecondsSinceMinionDeath, 4), false)),
         (&["_when_recently_broken_stealth"], Cond(C::Within(V::SecondsSinceStealthBroken, 4), false)),
-        (&["_if_glory_skill_used_in_last_20_seconds"], Cond(C::Within(V::SecondsSinceGlorySkill, 20), false)),
         (&["_against_low_life_monsters"], Cond(C::EnemyLowLife, false)),
         (&["_vs_blinded_enemies"], Cond(C::EnemyBlinded, false)),
         (&["_vs_hindered_enemies"], Cond(C::EnemyHindered, false)),
@@ -223,48 +358,113 @@ fn try_condition_suffix(
         (&["_vs_cursed_enemies"], Cond(C::EnemyCursed, false)),
         (&["_vs_frozen_enemies"], Cond(C::EnemyFrozen, false)),
         (&["_vs_bleeding_enemies"], Cond(C::EnemyBleeding, false)),
-        (&["_vs_rare_or_unique_enemies", "_vs_rare_or_unique_monsters"], Cond(C::EnemyRareOrUnique, false)),
+        (&["_vs_rare_or_unique_enemy", "_vs_rare_or_unique_enemies", "_vs_rare_or_unique_monsters"], Cond(C::EnemyRareOrUnique, false)),
         (&["_vs_unique_enemies", "_vs_unique_monsters"], Cond(C::EnemyUnique, false)),
-        (&["_if_used_flask_in_past_8_seconds"], Cond(C::UsedFlaskWithin(8), false)),
-        (&["_if_energy_shield_recharge_started_in_past_2_seconds"], Cond(C::Within(V::SecondsSinceEsRechargeStart, 2), false)),
         (&["_while_you_have_energy_shield"], ModTag::StatThresh {stat: StatRef::CurrentEsPct, op: CmpOp::Gt, val: 0.}),
         (&["_if_10_red_supports_socketed"], ModTag::at_least(V::RedSupportsSocketed, 10.)),
         (&["_if_10_green_supports_socketed"], ModTag::at_least(V::GreenSupportsSocketed, 10.)),
         (&["_if_10_blue_supports_socketed"], ModTag::at_least(V::BlueSupportsSocketed, 10.)),
     ];
-    let (stem, tag) = SUFFIXES.iter().find_map(|(aliases, tag)| {
-        aliases
-            .iter()
-            .find_map(|s| stat_id.strip_suffix(s))
-            .map(|stem| (stem, tag))
-    })?;
+    if needs_recipient_state(stat_id) {
+        return None;
+    }
+    let (stem, tag) = step_suffix(stat_id)
+        .or_else(|| event_window(stat_id))
+        .or_else(|| {
+            SUFFIXES.iter().find_map(|(aliases, tag)| {
+                aliases
+                    .iter()
+                    .find_map(|s| stat_id.strip_suffix(s))
+                    .map(|stem| (stem, tag.clone()))
+            })
+        })?;
 
-    let lookup = |k: &str| single.get(k).cloned().or_else(|| numeric(k));
-    let mut ops = lookup(stem)
+    // These unqualified and single-type increases say "with Hits" in the client.
+    // Melee damage against Frozen enemies and damage against Dazed enemies do not.
+    let hit_scope = match (stem, &tag) {
+        (
+            "damage_+%",
+            Cond(C::EnemyBlinded | C::EnemyFrozen | C::EnemyHindered | C::EnemyFullLife, false),
+        ) => Some(TagMask::NONE),
+        _ if stat_id
+            .strip_prefix(stem)
+            .is_some_and(|s| s.starts_with("_vs_")) =>
+        {
+            stem.strip_suffix("_damage_+%")
+                .and_then(crate::DamageType::from_name)
+                .map(TagMask::element_req)
+        }
+        _ => None,
+    };
+    if let Some(req) = hit_scope {
+        return qualified(
+            vec![m(TargetSel::Player, ModKey::HitDamage, INC, req)],
+            &tag,
+        );
+    }
+    qualified(base_ops(stem, single)?, &tag)
+}
+
+fn base_ops(stem: &str, single: &BTreeMap<String, Vec<EffectOp>>) -> Option<Vec<EffectOp>> {
+    let lookup = |k: &str| {
+        single
+            .get(k)
+            .cloned()
+            .or_else(|| scoped_damage(k))
+            .or_else(|| numeric(k))
+    };
+    lookup(stem)
         .or_else(|| lookup(&format!("base_{stem}")))
         .or_else(|| stem.strip_prefix("base_").and_then(lookup))
         .or_else(|| {
             lookup(match stem {
+                "immune_to_freeze_chill" => "base_immune_to_cold_ailments",
+                "cannot_be_shocked_or_ignited" => "immune_to_ignite_and_shock",
                 "penetrate_elemental_resistance_%" => "base_penetrate_elemental_resistances_%",
                 "movement_speed_+%" => "base_movement_velocity_+%",
+                "life_regeneration_per_minute_%" => "life_regeneration_rate_per_minute_%",
                 "area_of_effect_+%" => "base_skill_area_of_effect_+%",
                 "critical_hit_damage_bonus_+%" | "critical_damage_bonus_+" => {
                     "base_critical_strike_multiplier_+"
                 }
                 "max_rage_+" | "maximum_rage_+" => "maximum_rage",
+                "projectiles_fork_chance_%" => "projectile_chance_to_fork_%",
                 "armour_+%" => "physical_damage_reduction_rating_+%",
+                "evasion_+%" => "evasion_rating_+%",
+                "maximum_es_+%" => "maximum_energy_shield_+%",
+                "armour_evasion_energy_shield_+%" => "global_armour_evasion_energy_shield_+%",
                 _ => return None,
             })
-        })?;
+        })
+}
 
+fn qualified(mut ops: Vec<EffectOp>, tag: &ModTag) -> Option<Vec<EffectOp>> {
     for op in &mut ops {
+        // A step may only feed values that are settled after its source.
+        if let ModTag::PerStat { stat, .. } = tag
+            && let EffectOp::Mod { key, .. } = op
+            && (matches!(
+                key,
+                ModKey::Strength | ModKey::Dexterity | ModKey::Intelligence | ModKey::AllAttributes
+            ) || *stat == StatRef::MaxLife
+                && !matches!(key, ModKey::Damage | ModKey::CritChance | ModKey::Decay)
+                || matches!(stat, StatRef::DeflectChance | StatRef::LowElementalResists)
+                    && *key != ModKey::ArmourAppliesToElem)
+        {
+            return None;
+        }
         match op {
             EffectOp::Mod {
                 key: ModKey::Unmodeled,
                 ..
             } => return None,
             EffectOp::Mod { tags, .. } | EffectOp::ConvertOrGain { tags, .. } => {
-                tags.push(tag.clone())
+                // Per-stack duration scales the window before checking its clock.
+                if matches!(tag, ModTag::PerVar { .. } | ModTag::PerStat { .. }) {
+                    tags.insert(0, tag.clone());
+                } else {
+                    tags.push(tag.clone());
+                }
             }
             _ => return None,
         }
@@ -272,18 +472,34 @@ fn try_condition_suffix(
     Some(ops)
 }
 
+// "display" alone can still describe a hit sequence or a trigger.
+fn is_visual_stat(id: &str) -> bool {
+    id.ends_with("_art_variation")
+        || id
+            .strip_circumfix("active_skill_display_", "_variation")
+            .is_some()
+        || matches!(
+            id,
+            "hide_minion_frame" | "damage_hit_effect_index" | "mana_globe_is_lava"
+        )
+}
+
 /// Resolves systematic PoE2 stat patterns not explicitly listed in `BindingRegistry::single`.
 pub(crate) fn resolve_pattern_stat(
     stat_id: &str,
     single: &BTreeMap<String, Vec<EffectOp>>,
 ) -> Option<Vec<EffectOp>> {
-    if is_blocked_stat(stat_id) {
-        return None;
+    if let Some(grant) = stat_id.strip_prefix("body_armour_grants_") {
+        let ops = base_ops(grant.trim_prefix("x_"), single)?;
+        return qualified(ops, &ModTag::Equipped(TagMask::BODY_ARMOUR));
     }
 
     // Structural inputs and presentation markers have no direct stat contribution.
-    if stat_id.starts_with("dummy_")
-        || stat_id.starts_with("display_")
+    if is_visual_stat(stat_id)
+        || stat_id.starts_with("dummy_display_weaponmaster_")
+        // The imported equipment already has its transformed rolls and socket contents.
+        || stat_id.starts_with("dummy_display_stat_rune_")
+        || stat_id.starts_with("display_item_quantity_increases_rewards_")
         || stat_id.starts_with("local_can_only_socket_")
         || stat_id.starts_with("ascendancy_disconnected_passives_")
         || stat_id.starts_with("ascendancy_oracle_can_allocate_")
@@ -291,57 +507,235 @@ pub(crate) fn resolve_pattern_stat(
         return Some(vec![EffectOp::NoCombatEffect]);
     }
 
-    if stat_id.ends_with(['%', '+']) || stat_id.ends_with("_final") {
+    // Wielding checks either equipped hand, independently of the delivering skill.
+    if let Some((stem, weapon)) = stat_id.split_once("_while_wielding_") {
+        let tag = match weapon {
+            name if name != "weapon" && !name.ends_with('s') => weapon_tag(name)?,
+            _ => return None,
+        };
+        let ops = base_ops(stem, single)?;
+        // Player equipment cannot establish what a proxy wields.
+        for op in &ops {
+            match op {
+                EffectOp::Mod {
+                    target: TargetSel::Player,
+                    req: TagMask::NONE | TagMask::ATTACK | TagMask::SPELL,
+                    mode: AggMode::Base | AggMode::Inc,
+                    expr: crate::rules::ValueExpr::Slot(0),
+                    tags,
+                    ..
+                } if tags.is_empty() => {}
+                _ => return None,
+            }
+        }
+        return qualified(ops, &ModTag::Equipped(tag));
+    }
+
+    if stat_id.ends_with(['%', '+'])
+        || stat_id.ends_with("_final")
+        || stat_id.ends_with("_additional_projectiles")
+    {
         numeric(stat_id)
     } else {
-        try_condition_suffix(stat_id, single)
+        scoped_damage(stat_id)
+    }
+    .or_else(|| try_condition_suffix(stat_id, single))
+}
+
+// A weapon after "with" restricts the delivering hand. A skill family only
+// restricts the skill. Keep both qualifiers when there is also a condition.
+fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
+    use TagMask as T;
+    let Some((damage, scope)) = id.split_once("_with_") else {
+        return crate::rules_damage::damage_transfer(id, T::NONE)
+            .or_else(|| crate::rules_damage::contribution(id))
+            .or_else(|| crate::rules_damage::damage_taken_as(id));
+    };
+    if damage == "melee_range_+" {
+        let tag = match scope {
+            "one_handed" => T::ONE_HAND,
+            "two_handed" => T::TWO_HAND,
+            name if !name.ends_with('s') => match weapon_tag(name)? {
+                T::BOW | T::CROSSBOW | T::WAND | T::WEAPON | T::MARTIAL_WEAPON => return None,
+                tag => tag,
+            },
+            _ => return None,
+        };
+        return Some(vec![m(TargetSel::Player, ModKey::MeleeRange, FLAT, tag)]);
+    }
+    let req = match scope {
+        "attacks" | "empowered_attacks" => T::ATTACK,
+        "spells" => T::SPELL,
+        "strike_skills" => T::STRIKE,
+        "bear_skills" => T::BEAR,
+        "shield_skills" => T::SHIELD_SKILL,
+        "herald_skills" => T::HERALD,
+        "channelling_skills" => T::CHANNEL,
+        "invocated_spells" => T::INVOCATION | T::SPELL,
+        _ if let Some(kind) = scope.strip_suffix("_weapons")
+            && matches!(kind.trim_suffix("_melee"), "one_handed" | "two_handed") =>
+        {
+            strict_prefix_tags(kind, T::ATTACK)?
+        }
+        _ => {
+            // Native forms are plural weapons ("spears") or singular skills ("bow_skills").
+            let weapon = match scope.strip_suffix("_skills") {
+                Some(noun) if !noun.ends_with('s') => noun,
+                None if scope.ends_with('s') => scope,
+                _ => return None,
+            };
+            weapon_tag(weapon)? | T::ATTACK
+        }
+    };
+    let ops = match damage {
+        "damage_+%" => vec![m(TargetSel::Player, ModKey::Damage, INC, req)],
+        _ if let Some(prefix) = damage.strip_suffix("_damage_+%") => {
+            let tags = strict_prefix_tags(prefix, req)?;
+            vec![m(TargetSel::Player, ModKey::Damage, INC, tags)]
+        }
+        _ => crate::rules_damage::damage_transfer(damage, req)?,
+    };
+    if scope == "empowered_attacks" {
+        qualified(ops, &ConditionKey::EmpoweredAttack.into())
+    } else {
+        Some(ops)
     }
 }
 
+fn ailment_stat(id: &str) -> Option<EffectOp> {
+    use {ModKey as K, TagMask as T, TargetSel as Target};
+    let (stat, target, mode) = if let Some(s) = id.strip_circumfix("active_skill_", "_+%_final") {
+        (s, Target::SupportedSkill, crate::rules_items::MORE)
+    } else {
+        let s = id.trim_prefix("base_").strip_suffix("_+%")?;
+        (s, Target::Player, INC)
+    };
+    let (name, field) = stat.rsplit_once('_')?;
+    let tag = match name {
+        "bleeding" => T::BLEED,
+        "damaging_ailment" => T::DAMAGING_AILMENT,
+        "non_damaging_ailment" => T::NON_DAMAGING_AILMENT,
+        _ => T::ailment_or_pin(name)?,
+    };
+    let key = match field {
+        "duration" => K::AilmentDuration,
+        "effect" if !matches!(tag, T::FREEZE | T::PIN | T::ELECTROCUTE) => K::AilmentEffect,
+        "chance" if matches!(tag, T::SHOCK | T::IGNITE | T::BLEED | T::POISON) => K::AilmentChance,
+        _ => return None,
+    };
+    Some(m(target, key, mode, tag))
+}
+
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
-    use {AggMode as M, ModKey as K, TagMask as TM, TargetSel as T, UnitKind as U};
+    use crate::rules_items::{MORE, OVERRIDE_PCT, PERCENT, modifier};
+    use {ModKey as K, TagMask as TM, TargetSel as T};
+    // The slot enables a fixed maximum. The percentage is part of the native ID.
+    if let Some((stat, pct)) = stat_id
+        .strip_circumfix("maximum_", "%")
+        .and_then(|s| s.split_once("_is_"))
+    {
+        let key = match stat {
+            "chance_to_evade" => K::MaxEvade,
+            "physical_damage_reduction" => K::MaxPhysDamageReduction,
+            _ => return None,
+        };
+        let pct = pct
+            .parse::<u8>()
+            .ok()
+            .filter(|&n| n <= 100 && pct == n.to_string())?;
+        let value = crate::rules::ValueExpr::Const(f64::from(pct));
+        let op = modifier(
+            T::Player,
+            key,
+            OVERRIDE_PCT,
+            TM::NONE,
+            TM::NONE,
+            value,
+            vec![],
+        );
+        return Some(vec![op]);
+    }
+    if let Some(req) = crate::rules_damage::flat_taken(stat_id) {
+        return Some(vec![m(T::Player, K::DamageTaken, FLAT, req)]);
+    }
+    if let Some(op) = ailment_stat(stat_id) {
+        return Some(vec![op]);
+    }
     // List the accepted suffixes explicitly: only some families have a More variant.
     #[rustfmt::skip]
-    const TAILS: &[(&str, K, M, TM)] = &[
-        ("_cost_efficiency_+%", K::CostEfficiency, M::Inc, TM::NONE),
-        ("_reservation_efficiency_+%", K::ReservationEfficiency, M::Inc, TM::NONE),
-        ("_cooldown_speed_+%", K::CooldownRecovery, M::Inc, TM::NONE),
-        ("_cooldown_recovery_+%", K::CooldownRecovery, M::Inc, TM::NONE),
-        ("_area_of_effect_+%", K::AreaOfEffect, M::Inc, TM::NONE),
-        ("_area_of_effect_+%_final", K::AreaOfEffect, M::More, TM::NONE),
-        ("_duration_+%", K::SkillDuration, M::Inc, TM::NONE),
-        ("_duration_+%_final", K::SkillDuration, M::More, TM::NONE),
-        ("_stun_multiplier_+%", K::Buildup, M::Inc, TM::STUN),
-        ("_stun_buildup_+%", K::Buildup, M::Inc, TM::STUN),
-        ("_freeze_multiplier_+%", K::Buildup, M::Inc, TM::FREEZE),
-        ("_freeze_buildup_+%", K::Buildup, M::Inc, TM::FREEZE),
-        ("_armour_break_+%", K::ArmourBreakAmount, M::Inc, TM::NONE),
-        ("_armour_break_amount_+%", K::ArmourBreakAmount, M::Inc, TM::NONE),
-        ("_attack_speed_+%", K::Speed, M::Inc, TM::ATTACK),
-        ("_attack_speed_+%_final", K::Speed, M::More, TM::ATTACK),
-        ("_cast_speed_+%", K::Speed, M::Inc, TM::SPELL),
-        ("_cast_speed_+%_final", K::Speed, M::More, TM::SPELL),
-        ("_skill_speed_+%", K::Speed, M::Inc, TM::NONE),
-        ("_skill_speed_+%_final", K::Speed, M::More, TM::NONE),
-        ("_critical_strike_chance_+%", K::CritChance, M::Inc, TM::NONE),
-        ("_critical_strike_chance_+%_final", K::CritChance, M::More, TM::NONE),
-        ("_critical_strike_multiplier_+", K::CritMult, M::Base, TM::NONE),
-        ("_critical_hit_damage_+%", K::CritMult, M::Inc, TM::NONE),
-        ("_critical_hit_damage_bonus_+%", K::CritMult, M::Inc, TM::NONE),
-        ("_accuracy_rating_+%", K::Accuracy, M::Inc, TM::NONE),
-        ("_damage_+%", K::Damage, M::Inc, TM::NONE),
-        ("_damage_+%_final", K::Damage, M::More, TM::NONE),
+    const TAILS: &[(&str, K, (AggMode, UnitKind), TM)] = &[
+        ("_skill_limit_+", K::ExtraLimit, FLAT, TM::NONE),
+        ("_fire_X_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
+        ("_number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
+        ("_projectile_speed_+%", K::ProjectileSpeed, INC, TM::NONE),
+        ("_cost_efficiency_+%", K::CostEfficiency, INC, TM::NONE),
+        ("_reservation_efficiency_+%", K::ReservationEfficiency, INC, TM::NONE),
+        ("_cooldown_speed_+%", K::CooldownRecovery, INC, TM::NONE),
+        ("_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::NONE),
+        ("_area_of_effect_+%", K::AreaOfEffect, INC, TM::NONE),
+        ("_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::NONE),
+        ("_duration_+%", K::SkillDuration, INC, TM::NONE),
+        ("_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
+        ("_stun_multiplier_+%", K::Buildup, INC, TM::STUN),
+        ("_stun_buildup_+%", K::Buildup, INC, TM::STUN),
+        ("_freeze_multiplier_+%", K::Buildup, INC, TM::FREEZE),
+        ("_freeze_buildup_+%", K::Buildup, INC, TM::FREEZE),
+        ("_armour_break_+%", K::ArmourBreakAmount, INC, TM::NONE),
+        ("_armour_break_amount_+%", K::ArmourBreakAmount, INC, TM::NONE),
+        ("_attack_speed_+%", K::Speed, INC, TM::ATTACK),
+        ("_attack_speed_+%_final", K::Speed, MORE, TM::ATTACK),
+        ("_cast_speed_+%", K::Speed, INC, TM::SPELL),
+        ("_cast_speed_+%_final", K::Speed, MORE, TM::SPELL),
+        ("_skill_speed_+%", K::Speed, INC, TM::NONE),
+        ("_skill_speed_+%_final", K::Speed, MORE, TM::NONE),
+        ("_critical_strike_chance_+%", K::CritChance, INC, TM::NONE),
+        ("_critical_strike_chance_+%_final", K::CritChance, MORE, TM::NONE),
+        ("_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
+        ("_critical_hit_damage_+%", K::CritMult, INC, TM::NONE),
+        ("_critical_hit_damage_bonus_+%", K::CritMult, INC, TM::NONE),
+        ("_accuracy_rating_+%", K::Accuracy, INC, TM::NONE),
+        ("_hit_damage_+%", K::HitDamage, INC, TM::NONE),
+        ("_damage_+%", K::Damage, INC, TM::NONE),
+        ("_damage_+%_final", K::Damage, MORE, TM::NONE),
     ];
-    TAILS.iter().find_map(|&(suffix, key, mode, req)| {
-        let tags = strict_prefix_tags(stat_id.strip_suffix(suffix)?)?;
-        if key == K::SkillDuration && tags == TM::TRAP {
+    TAILS.iter().find_map(|&(suffix, key, kind, req)| {
+        let mut prefix = stat_id.strip_suffix(suffix)?;
+        if key == K::Buildup {
+            prefix = prefix.trim_suffix("_hit_damage");
+        }
+        // "Fire Storm" can name a single skill. Only a skill-limit suffix
+        // makes Storm and Orb unambiguous categories here.
+        let support = key == K::ExtraLimit && prefix.starts_with("support_");
+        let tags = match (key, prefix.trim_prefix("support_")) {
+            (K::ExtraLimit, "orb") => TM::ORB,
+            (K::ExtraLimit, "storm") => TM::STORM,
+            (K::ExtraLimit, scope) => strict_prefix_tags(scope, req)?,
+            (K::Damage | K::CritChance, "thorns") if !prefix.starts_with("support_") => TM::THORNS,
+            (K::CritMult, "fragment") if prefix == "fragment" => TM::FRAGMENT,
+            _ => strict_prefix_tags(prefix, req)?,
+        };
+        // Aura damage grants have recipients. A skill tag alone cannot express them.
+        if matches!(key, K::ExtraProjectiles | K::ExtraLimit) && tags == TM::NONE
+            || key == K::SkillDuration && tags == TM::TRAP
+            || key == K::Damage && tags.matches(TM::AURA, TM::NONE)
+        {
             return None;
         }
-        let owner = if stat_id.starts_with("active_skill_") {
+        let owner = if support || stat_id.starts_with("active_skill_") {
             T::SupportedSkill
         } else {
             T::Player
         };
-        Some(vec![m(owner, key, mode, U::PercentPoints, req | tags)])
+        // These scopes say "increased" despite the legacy "+" suffix. Traps use the
+        // passive description (their only current source). Greatsword still says "+% to".
+        let kind = match (key, prefix) {
+            (
+                K::CritMult,
+                "base" | "base_spell" | "attack" | "one_handed_melee" | "bow" | "crossbow"
+                | "quarterstaff" | "spear" | "flail" | "fragment" | "trap",
+            ) => INC,
+            _ => kind,
+        };
+        Some(vec![m(owner, key, kind, tags)])
     })
 }

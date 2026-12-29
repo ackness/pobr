@@ -13,10 +13,18 @@ impl super::StatSnapshot {
         if self.has_cond(C::AtMaxRage) {
             self.vars.entry(V::Rage).or_insert(self.max_rage);
         }
-        if let Some(value) = self.vars.get_mut(&V::Rage) {
-            *value = value.floor().clamp(0., self.max_rage);
-            let full = *value == self.max_rage;
-            self.set_condition(C::AtMaxRage, full);
+        let rage = self.var(V::Rage).floor().clamp(0., self.max_rage);
+        let reached = self.max_rage > 0. && rage == self.max_rage;
+        if self.vars.contains_key(&V::Rage) {
+            let lose = mods
+                .view(Player, self)
+                .flag(crate::FlagId::LoseRageAtMaximum, T::NONE);
+            let lost = if reached && lose { rage } else { 0. };
+            if lose {
+                self.skill_use.insert("rage_lost_at_max".into(), lost);
+            }
+            self.vars.insert(V::Rage, rage - lost);
+            self.set_condition(C::AtMaxRage, reached && !lose);
         }
         let p = mods.view(Player, self);
         let tag = T::TEACHINGS;
@@ -58,8 +66,12 @@ pub(super) enum Cycle {
     Motes(f64, [f64; 3]),
     Stages(Option<V>, f64, Option<f64>),
     Shrouds(f64),
-    Wither(f64),
-    Storm(f64),
+    Periodic {
+        ms: f64,
+        cap: f64,
+        peak: &'static str,
+    },
+    Value(&'static str, f64),
 }
 
 impl Cycle {
@@ -70,6 +82,7 @@ impl Cycle {
             ("wind_dancer_maximum_number_of_stages", Some(WindDancerStacks), Some("wind_dancer_stages_gained_every_x_ms")),
             ("maximum_number_of_arctic_armour_stationary_stacks", None, Some(STACK_TIME)),
             ("scavenged_plating_maximum_stacks_display", Some(ScavengedPlatingStacks), None),
+            ("skill_buff_grants_maximum_jagged_edges_+", Some(V::JaggedEdges), None),
         ];
         for (limit, var, clock) in stages {
             if let Some(&max) = stats.get(limit)
@@ -90,10 +103,26 @@ impl Cycle {
             Some(n) if *n > 0. => stats.remove(id),
             _ => None,
         };
-        take("ghost_dance_max_stacks")
-            .map(Self::Shrouds)
-            .or_else(|| take("skill_withering_presence_frequency_ms").map(Self::Wither))
-            .or_else(|| take("herald_of_thunder_storm_max_hits").map(Self::Storm))
+        for (id, field) in [
+            ("herald_of_thunder_storm_max_hits", "storm_hits"),
+            ("skill_time_of_need_gain_x_life", "life_per_repeat"),
+        ] {
+            if let Some(value) = take(id) {
+                return Some(Self::Value(field, value));
+            }
+        }
+        use crate::calc::{CRITICAL_WEAKNESS_LIMIT, WITHER_LIMIT};
+        #[rustfmt::skip]
+        let periodic = [
+            ("skill_withering_presence_frequency_ms", WITHER_LIMIT, "peak_withered_stacks"),
+            ("critical_chance_against_aura_apply_brittle_every_x_ms", CRITICAL_WEAKNESS_LIMIT, "peak_critical_weakness_stacks"),
+        ];
+        for (id, cap, peak) in periodic {
+            if let Some(ms) = take(id) {
+                return Some(Self::Periodic { ms, cap, peak });
+            }
+        }
+        take("ghost_dance_max_stacks").map(Self::Shrouds)
     }
 }
 
@@ -155,7 +184,7 @@ impl BuffInput {
 impl Cycle {
     pub(super) fn project(
         &self,
-        cooldown: Option<f64>,
+        repeat: Option<f64>,
         duration: f64,
         mut put: impl FnMut(&str, f64),
     ) {
@@ -169,7 +198,7 @@ impl Cycle {
             }
         };
         match *self {
-            Cycle::Shrouds(n) => stages(n, cooldown),
+            Cycle::Shrouds(n) => stages(n, repeat),
             Cycle::Stages(_, n, time) => stages(n, time.map(|ms| ms / 1000.)),
             Cycle::Motes(ms, caps) => {
                 put("stack_interval_seconds", ms / 1000.);
@@ -177,13 +206,10 @@ impl Cycle {
                     put(&format!("max_{name}_motes"), cap);
                 }
             }
-            Cycle::Storm(n) => put("storm_hits", n),
-            Cycle::Wither(ms) => {
+            Cycle::Value(field, n) => put(field, n),
+            Cycle::Periodic { ms, cap, peak } => {
                 put("stack_interval_seconds", ms / 1000.);
-                put(
-                    "peak_withered_stacks",
-                    (duration / ms).ceil().min(crate::calc::WITHER_LIMIT),
-                );
+                put(peak, (duration / ms).ceil().min(cap));
             }
         }
     }

@@ -71,8 +71,9 @@ test("PoB import uses the engine's active hands, group and rewards, including an
     slotItemIds: {
       "Weapon 1": "1", "Weapon 2": "2", "Weapon 1 Swap": "3", "Weapon 2 Set 3": "4",
       Helmet: "5", "Jewel 344": "6",
+      "Prospero's Coin 1": "8", "Gloves Jewel Socket 1": "9", "Squire Helmet": "10",
     },
-    vaultItems: Object.fromEntries(["1", "2", "3", "4", "5", "6", "7"].map((id) => [id, "Rarity: NORMAL\nBase " + id])),
+    vaultItems: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [String(i + 1), "Rarity: NORMAL\nBase " + (i + 1)])),
   };
   const adapter = {
     async importBuildCode() {
@@ -85,9 +86,10 @@ test("PoB import uses the engine's active hands, group and rewards, including an
     activeWeaponSet: 3, weaponSetNodes: meta.weaponSetNodes, activeSkillGroupId: "second",
     notes: "Notes", jewelSocketItemIds: { 344: "6" },
   });
-  expect(stage.slotItemIds).toEqual({ weapon2: "4", helmet: "5" });
+  expect(stage.slotItemIds).toEqual({ weapon2: "4", helmet: "5", squire_helmet: "10" });
   expect(stage.weaponSetSlotIds).toEqual([{ weapon1: "1", weapon2: "2" }, { weapon1: "3" }, { weapon2: "4" }]);
-  expect(stage.vaultItems).toHaveLength(7);
+  expect(stage.vaultItems).toHaveLength(10);
+  for (const id of ["8", "9", "10"]) expect(removeVaultItem(stage, id)).toBe(stage);
   expect(stage.vaultItems?.find((i) => i.id === "4")?.assignedSlot).toBe("weapon2");
   expect(stage.vaultItems?.find((i) => i.id === "2")?.assignedSlot).toBeUndefined();
   expect(stage.build).toEqual({
@@ -95,7 +97,7 @@ test("PoB import uses the engine's active hands, group and rewards, including an
     scenario: { ...build.scenario, enemy_ailment_threshold: ENEMY_TIER_SCENARIOS.boss.enemy_ailment_threshold },
   });
   const exported = buildDocument(stage, "Test").meta;
-  expect(exported.items).toHaveLength(6);
+  expect(exported.items).toHaveLength(9);
   expect(exported.slotItemIds).toEqual(meta.slotItemIds);
   meta.hasNativeInputs = true;
   expect((await load()).build).toEqual(build);

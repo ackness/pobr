@@ -20,7 +20,7 @@ impl ModView<'_> {
         self.eval(K::ExtraProjectiles, ctx, base + extra).max(0.)
     }
 
-    pub(super) fn projectile_speed_inc(self, ctx: T) -> f64 {
+    fn projectile_speed_inc(self, ctx: T) -> f64 {
         let mut inc = self.inc(K::ProjectileSpeed, ctx);
         let transfer = self.base(K::ProjectileSpeedFromCast, ctx);
         if transfer > 0. {
@@ -47,6 +47,7 @@ pub struct ProjectilePath {
     pub forked: bool,
     pub chained: u16,
     pub terrain_chain: bool,
+    /// Stored for round trips only. A random prefix never selects a damage path.
     pub arrow: Option<Arrow>,
 }
 
@@ -62,30 +63,41 @@ pub enum Arrow {
 }
 
 /// Per-impact effects. The number of children never multiplies single-target damage.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Impact {
     pub chains: f64,
     extra_volley: f64,
-    pub diamond: bool,
-    pub blunt: bool,
-    pub damage: f64,
-    pub hit: f64,
-}
-
-impl Default for Impact {
-    fn default() -> Self {
-        Self {
-            chains: 0.,
-            extra_volley: 0.,
-            diamond: false,
-            blunt: false,
-            damage: 1.,
-            hit: 1.,
-        }
-    }
+    pub path: Option<ProjectilePath>,
 }
 
 impl ModView<'_> {
+    pub(super) fn projectile_damage(self, ctx: T, primary: bool) -> (f64, f64) {
+        use crate::FlagId as F;
+        let mut inc = if ctx.matches(T::PROJECTILE, T::NONE) && self.flag(F::ProjSpeedToDamage, ctx)
+            || ctx.matches(T::ATTACK | T::BOW, T::NONE) && self.flag(F::ArrowSpeedToBowDamage, ctx)
+        {
+            self.projectile_speed_inc(ctx)
+        } else {
+            0.
+        };
+        let mut more = 1.;
+        // Linked secondary hits do not travel along the main projectile's path.
+        if let Some(path) = self.snap.impact.path.filter(|_| primary) {
+            for (event, occurred) in [
+                (P::AfterPierce, path.pierced > 0),
+                (P::AfterFork, path.forked),
+                (P::AfterChain, path.chained > 0 || path.terrain_chain),
+            ] {
+                if occurred {
+                    let (_, add, factor, ..) = self.agg(K::Projectile(event), ctx);
+                    inc += add;
+                    more *= factor.max(0.);
+                }
+            }
+        }
+        (inc, more)
+    }
+
     pub(super) fn impact(
         self,
         ctx: T,
@@ -123,16 +135,12 @@ impl ModView<'_> {
             0.
         };
         let cannot_chain = stat(P::CannotChain) != 0. || ctx.matches(T::NO_CHAIN, T::NONE);
-        let chains = |extra| {
-            if cannot_chain {
-                0.
-            } else {
-                self.eval(K::ProjectileChains, ctx | T::PROJECTILE, extra + bonus)
-                    .max(0.)
-                    .floor()
-            }
-        };
-        impact.chains = chains(0.);
+        if !cannot_chain {
+            impact.chains = self
+                .eval(K::ProjectileChains, ctx | T::PROJECTILE, bonus)
+                .max(0.)
+                .floor();
+        }
         if lightning && impact.chains > 0. {
             out.insert("lightning_rod_chain_budget".into(), impact.chains);
         }
@@ -142,31 +150,26 @@ impl ModView<'_> {
         else {
             return impact;
         };
-        let arrow = path.arrow.filter(|_| stat(P::RandomArrow) > 0.);
-        let budget = chains(if arrow == Some(Arrow::Crescendo) {
-            6.
-        } else {
-            0.
-        });
         let terrain = if cannot_chain || ctx.matches(T::NO_TERRAIN_CHAIN, T::NONE) {
             0.
         } else {
             stat(P::TerrainChance).clamp(0., 100.)
         };
         let chance = |s| (stat(s) / 100.).clamp(0., 1.);
-        let pierce_all = stat(P::AlwaysPierce) > 0. || arrow == Some(Arrow::Reversing);
-        let pierces = stat(P::Pierces) + stat(P::PierceChance) / 100.;
+        let can_pierce = stat(P::CannotPierce) == 0.;
+        let can_fork = stat(P::CannotFork) == 0.;
+        let pierce_all = can_pierce && stat(P::AlwaysPierce) > 0.;
+        let pierces = f64::from(can_pierce) * (stat(P::Pierces) + stat(P::PierceChance) / 100.);
         let left = pierces - f64::from(path.pierced);
-        let fork = (stat(P::Fork) + chance(P::ForkChance)).clamp(0., 1.);
-        let after_fork = path.forked && stat(P::PierceAfterFork) > 0.;
-        let remaining = budget - f64::from(path.chained);
+        let fork = (stat(P::Fork) + chance(P::ForkChance)).clamp(0., f64::from(can_fork));
+        let after_fork = can_pierce && path.forked && stat(P::PierceAfterFork) > 0.;
+        let remaining = impact.chains - f64::from(path.chained);
         let extra = if cannot_chain {
             0.
         } else {
             chance(P::ChainChance)
         };
-        if (path.arrow.is_some() && arrow.is_none() && ctx.matches(T::BOW, T::NONE))
-            || (!pierce_all && left <= -1.)
+        if (!pierce_all && left <= -1.)
             || (path.forked && (pierce_all || left >= 1. || fork == 0.))
             || (path.chained > 0
                 && (pierce_all || after_fork || left >= 1. || !path.forked && fork == 1.))
@@ -177,18 +180,7 @@ impl ModView<'_> {
                 .log0("scenario", "projectile", "impossible_projectile_path");
             return impact;
         }
-        impact.chains = budget;
-        impact.diamond = arrow == Some(Arrow::Diamond);
-        impact.blunt = arrow == Some(Arrow::Blunt);
-        if path.forked {
-            impact.damage *= self.more(K::Projectile(P::AfterFork), ctx);
-        }
-        if path.chained > 0 || path.terrain_chain {
-            impact.hit *= self.more(K::Projectile(P::AfterChain), ctx);
-        }
-        if path.pierced > 0 {
-            impact.damage *= self.more(K::Projectile(P::AfterPierce), ctx);
-        }
+        impact.path = Some(path);
         // Conditional chances at this collision, given a valid next target.
         let pierce = if pierce_all || after_fork {
             1.
@@ -208,21 +200,12 @@ impl ModView<'_> {
                 out.insert(name.into(), value);
             }
         };
-        // Splitting on the initial impact precedes all three continuations.
-        if arrow != Some(Arrow::Splinter) || path.pierced > 0 || path.forked || path.chained > 0 {
-            put("pierce_chance_pct", 100. * pierce);
-            put("fork_chance_pct", 100. * fork);
-            put("chain_chance_pct", 100. * chain);
-        }
+        put("pierce_chance_pct", 100. * pierce);
+        put("fork_chance_pct", 100. * fork);
+        put("chain_chance_pct", 100. * chain);
         put("terrain_chain_chance_pct", terrain);
-        if fork > 0. || path.forked || stat(P::ExtraFork) > 0. {
+        if can_fork && (fork > 0. || path.forked || stat(P::ExtraFork) > 0.) {
             put("projectiles_per_fork", 2. + chance(P::ExtraFork));
-        }
-        match arrow {
-            Some(Arrow::Covetous) => put("kill_item_rarity_increase_pct", 600.),
-            Some(Arrow::Splinter) => put("split_targets", 6.),
-            Some(Arrow::Reversing) => put("projectile_returns", 1.),
-            _ => {}
         }
         impact
     }

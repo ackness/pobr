@@ -65,7 +65,7 @@ struct ItemHeaderInfo {
     unique: Option<bool>,
     def: [f64; 4],
     ward: f64,
-    spirit: f64,
+    spirit: Vec<f64>,
     quality: f64,
     corrupted: bool,
     catalyst: String,
@@ -168,6 +168,15 @@ pub(crate) fn import_build_xml(
     vault_items.retain(|id, raw| !raw.is_empty() && !duplicates.contains(id.as_str()));
     let active_item_set = root.active_set(("Items", "activeItemSet", "ItemSet"))?;
     let mut build = BuildSpec::imported(decoded.level, decoded.class_name);
+    if let Some(set) = active_item_set {
+        for n in set.children("RuneSlot") {
+            if let Some(name) = n.attr("runeName").filter(|s| !matches!(*s, "" | "None")) {
+                build
+                    .rune_slots
+                    .push((n.attr("slotName").unwrap_or_default().into(), name.into()));
+            }
+        }
+    }
     build.allocated_passives = decoded.passive_nodes;
     let spec = root.active_spec()?;
     let native = root.unique_child("PoBR")?;
@@ -208,14 +217,13 @@ pub(crate) fn import_build_xml(
         &mut meta,
     )?;
     let mut seen_item_ids = BTreeSet::new();
-    let (equipped_slots, slot_jewels, squire_slots, equip_jewels, active_flasks) =
-        parse_equipped_slots(
-            active_item_set,
-            eff_ws,
-            &mut meta.slot_item_ids,
-            &mut seen_item_ids,
-            &mut unsup,
-        );
+    let (equipped_slots, slot_jewels, squire_slots, active_flasks) = parse_equipped_slots(
+        active_item_set,
+        eff_ws,
+        &mut meta.slot_item_ids,
+        &mut seen_item_ids,
+        &mut unsup,
+    );
     // Spec.nodes contains all allocations. Only the effective weapon set contributes to evaluation.
     if let Some(spec) = spec {
         let mut inactive = BTreeSet::new();
@@ -254,14 +262,19 @@ pub(crate) fn import_build_xml(
                 None
             }
         };
-    let mut corrupted_items = 0usize;
+    // Socketed jewels can grant bonuses but do not count as equipped corrupted items.
+    let mut grand_spectrums = 0usize;
+    let (mut ruby, mut emerald, mut sapphire) = (false, false, false);
+    let mut record_color = |line: &str| match line.trim().rsplit(' ').next() {
+        Some("Ruby") => ruby = true,
+        Some("Emerald") => emerald = true,
+        Some("Sapphire") => sapphire = true,
+        _ => {}
+    };
     for (slot, base_pat, id, position) in equipped_slots {
         let Some((raw, mut hdr)) = get_item(&id, "slot_item", sink.unsupported) else {
             continue;
         };
-        if hdr.corrupted && !matches!(slot, SlotKind::Flask | SlotKind::Charm) {
-            corrupted_items += 1;
-        }
         let equipped = sink.resolve_base(raw, &hdr, false, format!("slot_base:{id}"));
         if let Some(base) = equipped {
             if !base_matches_pat(base, base_pat) {
@@ -270,15 +283,10 @@ pub(crate) fn import_build_xml(
                 continue;
             }
             hdr.socket_class = Some(base.item_class);
-            equipment::record_defences(
-                base,
-                &mut build.item_armour_overrides,
-                slot,
-                hdr.def,
-                hdr.ward,
-                hdr.quality,
-            );
-            build.equipped_bases.push((slot, base.id.clone()));
+        } else if slot == SlotKind::Jewel {
+            if base_pat == equipment::COINS || pack.is_some() {
+                continue;
+            }
         } else if pack.is_none() {
             build.base_armour += hdr.def[0];
             build.base_evasion += hdr.def[1];
@@ -304,26 +312,32 @@ pub(crate) fn import_build_xml(
                 conditions.insert(ConditionKey::UsedManaFlaskRecently);
             }
         }
-        if hdr.quality > 0.0 && slot.is_weapon() {
-            build.weapon_quality[usize::from(slot == SlotKind::WeaponOff)] = hdr.quality;
+        if slot != SlotKind::Jewel {
+            equipment::record_base(&mut build, slot, equipped, hdr.def, hdr.ward, hdr.quality);
+        } else if base_pat == "/Jewels/" {
+            grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
+            raw.lines().take(5).for_each(&mut record_color);
         }
         let pkt_start = build.packets.len();
         let dslot = equipped.map_or(slot, |base| equipment::mod_slot(base, slot));
         sink.decode_item(&mut build, ItemSource::Equipped(dslot), &id, raw, &hdr)?;
-        let packets = &mut build.packets[pkt_start..];
+        if hdr.corrupted {
+            equipment::record_corruption(&mut build, pkt_start, slot);
+        }
+        if equipped.is_some_and(|b| b.id.contains("/Sceptres/")) && !hdr.spirit.is_empty() {
+            build.packets.push(equipment::spirit_packet(
+                format!("import_item_{id}_spirit"),
+                dslot,
+                hdr.spirit,
+                hdr.unique,
+            ));
+        }
         if let Some(base) = equipped {
-            crate::resolve::attach_item(
-                &mut build.flask_quality,
-                packets,
-                base,
-                hdr.quality as u16,
-                position
-                    .filter(|_| slot == SlotKind::Charm)
-                    .map(|pos| (pos, hdr.unique)),
-            );
+            let charm = position.filter(|_| slot == SlotKind::Charm);
+            equipment::attach_item(&mut build, pkt_start, base, hdr.quality, charm, hdr.unique);
         }
         if base_pat == "/Rings/" {
-            for packet in packets {
+            for packet in &mut build.packets[pkt_start..] {
                 packet.provenance.ring = position;
             }
         }
@@ -349,30 +363,6 @@ pub(crate) fn import_build_xml(
         }
         sink.decode_item(&mut build, ItemSource::Squire(slot), &id, raw, &hdr)?;
     }
-    let mut grand_spectrums = 0usize;
-    let mut get_jewel = |id: &str, prefix: &str, u: &mut Vec<UnsupportedEntry>| {
-        let (raw, hdr) = get_item(id, prefix, u)?;
-        corrupted_items += usize::from(hdr.corrupted);
-        grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
-        Some((raw, hdr))
-    };
-    let (mut ruby, mut emerald, mut sapphire) = (false, false, false);
-    let mut record_color = |line: &str| match line.trim().rsplit(' ').next() {
-        Some("Ruby") => ruby = true,
-        Some("Emerald") => emerald = true,
-        Some("Sapphire") => sapphire = true,
-        _ => {}
-    };
-    for (slot, id) in equip_jewels {
-        let Some((raw, hdr)) = get_jewel(&id, "equip_jewel", sink.unsupported) else {
-            continue;
-        };
-        if slot == SlotKind::Jewel {
-            raw.lines().take(5).for_each(&mut record_color);
-        }
-        sink.decode_item(&mut build, ItemSource::Equipped(slot), &id, raw, &hdr)?;
-    }
-
     let mut seen_sockets = BTreeMap::new();
     let tree_sockets = spec
         .into_iter()
@@ -403,7 +393,7 @@ pub(crate) fn import_build_xml(
         }
         seen_sockets.insert(nid, id.clone());
         let Some((raw, mut hdr)) =
-            get_jewel(&id, &format!("socket_jewel_item:{nid}"), sink.unsupported)
+            get_item(&id, &format!("socket_jewel_item:{nid}"), sink.unsupported)
         else {
             continue;
         };
@@ -425,6 +415,7 @@ pub(crate) fn import_build_xml(
         } else {
             raw.lines().take(5).for_each(&mut record_color);
         }
+        grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
         sink.decode_item(&mut build, ItemSource::TreeJewel(nid), &id, raw, &hdr)?;
     }
     // XML order determines packet IDs. Publish the unique sockets in node order.
@@ -439,13 +430,11 @@ pub(crate) fn import_build_xml(
             build.scenario.conditions.insert(condition);
         }
     }
-    for (key, count) in [
-        (ScenarioVar::CorruptedItems, corrupted_items),
-        (ScenarioVar::GrandSpectrumCount, grand_spectrums),
-    ] {
-        if count > 0 {
-            build.scenario.vars.insert(key, count as f64);
-        }
+    if grand_spectrums > 0 {
+        build
+            .scenario
+            .vars
+            .insert(ScenarioVar::GrandSpectrumCount, grand_spectrums as f64);
     }
 
     if !quest_lines.is_empty() {
@@ -560,29 +549,37 @@ impl<'a> ItemDecodeSink<'a> {
                 .log0(prefix, "clipboard_decoder", "missing_clipboard_decoder");
             return Ok(());
         };
-        let dom = SourceDomain::Clipboard {
-            locale: LocaleCode::En,
-            slot,
-        };
-        let mut lines = dec.decode_block(text, LocaleCode::En, slot)?;
+        let mut rows = dec.decode_rows(text, None, slot, |i| {
+            mods.get(i)
+                .is_some_and(|m| m.continues && m.row == mods[i - 1].row + 1)
+                && item.is_none_or(|(_, n)| i != n)
+        })?;
+        if let Some((_, runes)) = item {
+            rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
+        }
         let augments = item.and_then(|(hdr, n)| {
             let class = hdr.socket_class?;
             if hdr.runes.is_empty() {
                 return None;
             }
-            crate::Augments::new(hdr.runes.clone()).normalize(&mut lines, n, class, self.pack?)
+            crate::Augments::new(hdr.runes.clone()).normalize(&mut rows, n, class, self.pack?)
         });
         if let Some(pack) = self.pack {
-            explicit_effects(&mut lines, mods, pack);
+            explicit_effects(&mut rows, mods, pack);
         }
         let start = out_packets.len();
-        for (li, line) in lines.into_iter().enumerate() {
+        for (li, line) in rows {
             let (raw, pfx) = match line {
                 LineDecode::Resolved(mut cand) => {
+                    let dom = SourceDomain::Clipboard {
+                        locale: cand.source_locale.unwrap_or(LocaleCode::En),
+                        slot,
+                    };
                     if let Some((h, _)) = item {
                         let def = h.socket_class.is_none().then_some(h.def);
-                        cand.slots
-                            .retain(|s| !is_redundant_local_header_stat(&s.stat_id, def, h.spirit));
+                        cand.slots.retain(|s| {
+                            !is_redundant_local_header_stat(&s.stat_id, def, &h.spirit)
+                        });
                     }
                     if let Some(packet) =
                         self.push(out_packets, format!("{prefix}_{li}"), &dom, cand.slots)
@@ -600,6 +597,12 @@ impl<'a> ItemDecodeSink<'a> {
                     continue;
                 }
                 LineDecode::Ambiguous { raw_line, .. } => (raw_line, "ambiguous"),
+                // This crafting notice can also be the last line of a historic jewel.
+                LineDecode::Unmatched { raw_line }
+                    if item.is_some() && raw_line == "Desecration makes this item unstable" =>
+                {
+                    continue;
+                }
                 LineDecode::Unmatched { raw_line } => (raw_line, "unmatched"),
             };
             self.unmatched_item_lines += 1;
@@ -683,12 +686,8 @@ impl<'a> ItemDecodeSink<'a> {
                     legacy_pct = pct;
                 } else if let Some((key, stats)) = pack.legacies.get_key_value(t) {
                     duplicates += u32::from(legacies.insert(key, stats).is_some());
-                } else if matches!(
-                    t,
-                    "Greater Forgemark"
-                        | "Desecration makes this item unstable"
-                        | "+1 metre to Dodge Roll distance"
-                ) || t.starts_with("Bloodmarked by ")
+                } else if matches!(t, "Greater Forgemark" | "+1 metre to Dodge Roll distance")
+                    || t.starts_with("Bloodmarked by ")
                 {
                     // Audited non-combat crafting/flavor/dodge-roll item metadata.
                 } else if let ItemSource::TreeJewel(nid) = source
@@ -701,7 +700,7 @@ impl<'a> ItemDecodeSink<'a> {
                                 .map(|r| (false, r))
                         })
                     && let Some(dec) = decoder
-                    && let Ok(mut decoded) = dec.decode_block(rest, LocaleCode::En, SlotKind::Jewel)
+                    && let Ok(mut decoded) = dec.decode_block(rest, None, SlotKind::Jewel)
                     && decoded.len() == 1
                     && let LineDecode::Resolved(cand) = decoded.remove(0)
                 {
@@ -791,11 +790,16 @@ impl<'a> ItemDecodeSink<'a> {
     }
 }
 
-pub(crate) fn is_redundant_local_header_stat(s: &str, def: Option<[f64; 4]>, spirit: f64) -> bool {
-    (spirit > 0. && matches!(s, "local_spirit_+%" | "local_spirit"))
+pub(crate) fn is_redundant_local_header_stat(
+    s: &str,
+    def: Option<[f64; 4]>,
+    spirit: &[f64],
+) -> bool {
+    (matches!(spirit, [v] if *v > 0.) && matches!(s, "local_spirit_+%" | "local_spirit"))
         || def.is_some_and(|d| {
-            equipment::channels(s)
-                .is_some_and(|fields| fields.iter().all(|&i| d.get(i).is_some_and(|&v| v > 0.)))
+            equipment::channels(s).is_some_and(|(fields, _)| {
+                fields.iter().all(|&i| d.get(i).is_some_and(|&v| v > 0.))
+            })
         })
 }
 
@@ -833,6 +837,12 @@ pub(crate) const SLOTS: &[SlotSpec] = {
         (&["Arm 1", "Arm 2"], None, S::Jewellery, "/Incursion/Arm"),
         (&["Leg 1", "Leg 2"], None, S::Jewellery, "/Incursion/Leg"),
         (
+            &["Prospero's Coin 1", "Prospero's Coin 2"],
+            None,
+            S::Jewel,
+            equipment::COINS,
+        ),
+        (
             &["Flask 1", "Flask 2", "Flask 3", "Flask 4", "Flask 5"],
             None,
             S::Flask,
@@ -850,9 +860,14 @@ pub(crate) const SLOTS: &[SlotSpec] = {
 };
 
 fn parse_slot_spec(name: &str) -> Option<(Option<usize>, SlotKind, &'static str)> {
-    SLOTS
-        .iter()
-        .find_map(|&(names, ws, k, pat)| names.contains(&name).then_some((ws, k, pat)))
+    let socket = name.rsplit_once(" Jewel Socket ");
+    let host = socket.map_or(name, |(host, _)| host);
+    let &(_, ws, kind, pat) = SLOTS.iter().find(|(names, ..)| names.contains(&host))?;
+    if let Some((_, n)) = socket {
+        n.parse::<std::num::NonZeroU8>().ok()?;
+        return (kind != SlotKind::Jewel).then_some((ws, SlotKind::Jewel, "/Jewels/"));
+    }
+    Some((ws, kind, pat))
 }
 
 pub(crate) fn base_matches_pat(br: &crate::pack::BaseItemRecord, pat: &str) -> bool {
@@ -877,20 +892,9 @@ fn parse_squire_slot(name: &str) -> Option<SlotKind> {
     })
 }
 
-fn is_equip_jewel_or_coin_slot(name: &str) -> Option<SlotKind> {
-    if name.contains(" Jewel Socket ") {
-        Some(SlotKind::Jewel)
-    } else if name.starts_with("Prospero's Coin") {
-        Some(SlotKind::Charm)
-    } else {
-        None
-    }
-}
-
 type EquippedSlots = (
     Vec<(SlotKind, &'static str, String, Option<u8>)>,
     Vec<(Option<u32>, String)>,
-    Vec<(SlotKind, String)>,
     Vec<(SlotKind, String)>,
     BTreeSet<String>,
 );
@@ -932,8 +936,7 @@ fn parse_equipped_slots(
             unsup.log0(format!("slot_dup:{n}"), n, "duplicate_equip_slot");
         }
     }
-    let (mut slots, mut jewels, mut squire, mut eq_jewels) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut slots, mut jewels, mut squire) = (Vec::new(), Vec::new(), Vec::new());
     for (n, id) in raw_slots {
         if let Some(rest) = n.strip_prefix("Jewel ") {
             jewels.push((rest.trim().parse::<u32>().ok(), id));
@@ -957,13 +960,11 @@ fn parse_equipped_slots(
         } else if let Some(s) = parse_squire_slot(n) {
             bindings.insert(n.to_owned(), id.clone());
             squire.push((s, id));
-        } else if let Some(s) = is_equip_jewel_or_coin_slot(n) {
-            eq_jewels.push((s, id));
         } else {
             unsup.log0(format!("slot_unk:{n}:{id}"), n, "unknown_equip_slot");
         }
     }
-    (slots, jewels, squire, eq_jewels, active_flasks)
+    (slots, jewels, squire, active_flasks)
 }
 
 fn parse_attribute_overrides(
@@ -1060,7 +1061,11 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "Energy Shield" => info.def[2] = parse_val(v),
             "Block Chance" => info.def[3] = parse_val(v),
             "Ward" | "Runic Ward" => info.ward = parse_val(v),
-            "Spirit" => info.spirit = parse_val(v),
+            "Spirit" => {
+                if let Ok(value) = v.split_whitespace().next().unwrap_or("").parse::<u32>() {
+                    info.spirit.push(f64::from(value));
+                }
+            }
             "Rarity" => {
                 info.unique = match v {
                     "UNIQUE" | "RELIC" => Some(true),
@@ -1153,16 +1158,57 @@ fn strip_braced_tags<'a>(mut line: &'a str, mut on_tag: impl FnMut(&'a str)) -> 
 }
 
 struct ItemLine {
+    row: usize,
+    continues: bool,
     text: String,
     tags: Option<Box<str>>,
     pct: f64,
     affix: Option<usize>,
 }
 
+// Exporters can sort a wrapped modifier around other tagged rolls. Require all
+// unmatched fragments in this section to form one complete native description.
+fn rejoin_sorted_mod(
+    dec: &ClipboardDecoder,
+    slot: SlotKind,
+    rows: &mut Vec<(usize, LineDecode)>,
+    mods: &[ItemLine],
+    runes: usize,
+) {
+    let missing = |(i, line): &(usize, LineDecode)| {
+        *i >= runes && matches!(line, LineDecode::Unmatched { .. })
+    };
+    let Some(first) = rows.iter().position(missing) else {
+        return;
+    };
+    let last = rows.iter().rposition(missing).unwrap();
+    let (a, b) = (rows[first].0, rows[last].0);
+    if first == last || mods[a].row + (b - a) != mods[b].row {
+        return;
+    }
+    let mut parts = Vec::new();
+    for (i, line) in &rows[first..=last] {
+        match line {
+            LineDecode::Unmatched { raw_line } if mods[*i].continues && mods[*i].tags.is_none() => {
+                parts.push(raw_line.as_str())
+            }
+            LineDecode::Resolved(_) if !mods[*i].continues => {}
+            _ => return,
+        }
+    }
+    if parts.len() < last - first + 1
+        && let Ok(mut result) = dec.decode_block(&parts.join("\n"), None, slot)
+        && matches!(result.as_slice(), [LineDecode::Resolved(_)])
+    {
+        rows[first].1 = result.remove(0);
+        rows.retain(|row| !missing(row));
+    }
+}
+
 // Decode first so only native values scale, never numbers in the description.
-fn explicit_effects(lines: &mut [LineDecode], mods: &mut [ItemLine], pack: &GamePack) {
-    for i in 0..lines.len() {
-        let LineDecode::Resolved(c) = &lines[i] else {
+fn explicit_effects(rows: &mut [(usize, LineDecode)], mods: &mut [ItemLine], pack: &GamePack) {
+    for i in 0..rows.len() {
+        let LineDecode::Resolved(c) = &rows[i].1 else {
             continue;
         };
         let [stat] = c.slots.as_slice() else { continue };
@@ -1176,7 +1222,10 @@ fn explicit_effects(lines: &mut [LineDecode], mods: &mut [ItemLine], pack: &Game
         };
         let tag = if tag == "defence" { "defences" } else { tag };
         let mut applied = false;
-        for (m, line) in mods.iter_mut().zip(lines.iter()) {
+        for (idx, line) in rows.iter() {
+            let Some(m) = mods.get_mut(*idx) else {
+                continue;
+            };
             if m.affix.is_some()
                 && m.tags
                     .as_ref()
@@ -1191,7 +1240,7 @@ fn explicit_effects(lines: &mut [LineDecode], mods: &mut [ItemLine], pack: &Game
                 applied = true;
             }
         }
-        if applied && let LineDecode::Resolved(c) = &mut lines[i] {
+        if applied && let LineDecode::Resolved(c) = &mut rows[i].1 {
             c.slots.clear();
         }
     }
@@ -1202,13 +1251,13 @@ fn parse_item_mods_and_anoints(
     hdr: &ItemHeaderInfo,
 ) -> (Vec<ItemLine>, Vec<String>, Vec<ItemLine>) {
     let mut runes = Vec::new();
-    let (mut out, mut anoints, mut logical) = (Vec::new(), Vec::new(), Vec::<String>::new());
-    let (mut seen_end, mut non_hdr, mut can_join) = (false, 0usize, false);
-    for line in raw_text.lines().map(str::trim) {
-        if line.is_empty() || line == "--------" || is_item_header_line(line) {
-            seen_end |= ((line.is_empty() || line == "--------") && non_hdr > 0)
-                || line.starts_with("Implicits:");
-            can_join = false;
+    let (mut out, mut anoints) = (Vec::<ItemLine>::new(), Vec::new());
+    let (mut seen_end, mut non_hdr) = (false, 0usize);
+    let mut effects = [0.0, 0.0];
+    for (row, entry) in raw_text.lines().map(str::trim).enumerate() {
+        if entry.is_empty() || entry == "--------" || is_item_header_line(entry) {
+            seen_end |= ((entry.is_empty() || entry == "--------") && non_hdr > 0)
+                || entry.starts_with("Implicits:");
             continue;
         }
         if !seen_end {
@@ -1217,25 +1266,6 @@ fn parse_item_mods_and_anoints(
                 continue;
             }
         }
-        let stripped = strip_braced_tags(line, |_| {});
-        let is_cont = can_join
-            && (stripped
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_lowercase)
-                || logical.last().is_some_and(|p| {
-                    p.ends_with(" per") || p.ends_with(" of") || p.ends_with(" among")
-                }));
-        if is_cont && let Some(prev) = logical.last_mut() {
-            prev.push(' ');
-            prev.push_str(stripped);
-        } else {
-            logical.push(line.to_owned());
-        }
-        can_join = true;
-    }
-    let mut effects = [0.0, 0.0];
-    for entry in &logical {
         let (mut range, mut allowed, mut unscalable, mut tags_str) = (0.5, true, false, "");
         let (mut rune, mut affix, mut implicit) = (false, None, false);
         let line = strip_braced_tags(entry, |tag| {
@@ -1267,6 +1297,17 @@ fn parse_item_mods_and_anoints(
             }
         });
         if !allowed || line.is_empty() {
+            continue;
+        }
+        // PoB can wrap this allocation notice after the keystone name and verb.
+        if line == "without being connected to your tree"
+            && out.last().is_some_and(|prev| {
+                prev.row + 1 == row
+                    && prev.text.starts_with("Passives in Radius of ")
+                    && prev.text.ends_with(" can be Allocated")
+            })
+        {
+            out.pop();
             continue;
         }
         if line.starts_with("Bonded:") && !hdr.runes.is_empty()
@@ -1310,6 +1351,9 @@ fn parse_item_mods_and_anoints(
             &mut out
         };
         dst.push(ItemLine {
+            row,
+            // Rune exports repeat their source tags on every physical line.
+            continues: line == entry || rune,
             text: s,
             pct: if scalable
                 && hdr.catalyst_quality > 0.

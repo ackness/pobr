@@ -138,7 +138,7 @@ pub fn what_if_json(
 #[wasm_bindgen(js_name = decodeItemText)]
 pub fn decode_item_text(text: &str, locale_json: &str, slot_json: &str) -> Result<String, JsError> {
     let slot = parse(slot_json, "slot")?;
-    let locale = parse(locale_json, "locale")?;
+    let locale = parse::<pobr_core::LocaleCode>(locale_json, "locale")?;
     STATE.with_borrow(|store| {
         encode(
             store
