@@ -88,6 +88,48 @@ pub enum BuildPatch {
     },
 }
 
+const UI_DERIVED_CONDS: &[ConditionKey] = &[
+    ConditionKey::OnFullLife,
+    ConditionKey::OnLowLife,
+    ConditionKey::OnLowMana,
+    ConditionKey::Onslaught,
+    ConditionKey::DuringFlask,
+    ConditionKey::WhileLeeching,
+    ConditionKey::WhileMoving,
+    ConditionKey::Shapeshifted,
+    ConditionKey::Bonded,
+    ConditionKey::MajorityRedSupports,
+    ConditionKey::MajorityGreenSupports,
+    ConditionKey::MajorityBlueSupports,
+    ConditionKey::WhileSurrounded,
+    ConditionKey::WhilePoisoned,
+    ConditionKey::EmpoweredAttack,
+    ConditionKey::Boosted,
+    ConditionKey::BannerPlanted,
+    ConditionKey::ArcaneSurge,
+    ConditionKey::HasRage,
+    ConditionKey::HaveMomentum,
+    ConditionKey::HasAllyInPresence,
+    ConditionKey::HitEnemyRecently,
+    ConditionKey::MeleeHitRecently,
+    ConditionKey::BeenHitRecently,
+    ConditionKey::StunnedRecently,
+    ConditionKey::StunnedEnemyRecently,
+    ConditionKey::EnemyRareOrUnique,
+    ConditionKey::EnemyCursed,
+    ConditionKey::EnemyMarked,
+    ConditionKey::EnemyBleeding,
+    ConditionKey::EnemyIntimidated,
+    ConditionKey::EnemyBlinded,
+    ConditionKey::EnemyHindered,
+    ConditionKey::EnemyArmourBroken,
+    ConditionKey::EnemyLowLife,
+    ConditionKey::EnemyImmobilised,
+    ConditionKey::EnemyDebilitated,
+    ConditionKey::EnemyStunned,
+    ConditionKey::EnemyElectrocuted,
+];
+
 /// Single evaluation output always carrying honest `coverage_gate`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvalReport {
@@ -107,6 +149,9 @@ pub struct EvalReport {
     pub buff_stats: BTreeMap<String, BTreeMap<String, f64>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub self_effects: BTreeMap<String, BTreeMap<String, f64>>,
+    /// Serializable scenario conditions derived automatically from items, skills, passives, or vars.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub derived_conditions: Vec<ConditionKey>,
 }
 
 /// Compact batch evaluation output for planners, `what-if`, `verify`, and `ablate`.
@@ -249,7 +294,13 @@ impl Session {
         for patch in patches {
             apply_patch_to_build(build.to_mut(), patch);
         }
+        let explicit = build.scenario.conditions.clone();
         let mut out = self.eval_build(&mut build);
+        let derived_conditions = UI_DERIVED_CONDS
+            .iter()
+            .copied()
+            .filter(|&c| !explicit.contains(&c) && out.snapshot.has_cond(c))
+            .collect();
         let mut source_stats = BTreeMap::new();
         if include_sources {
             for p in build
@@ -280,6 +331,7 @@ impl Session {
         }
         EvalReport {
             self_effects: out.self_effects(),
+            derived_conditions,
             source_stats,
             complete: out.resolved.coverage_gate.is_complete(),
             metrics: map,

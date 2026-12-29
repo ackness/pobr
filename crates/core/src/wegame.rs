@@ -805,8 +805,15 @@ pub fn import_wegame_json(
             .enumerate()
         {
             let name = item_name(item);
-            let support = i != 0 && item["support"].as_bool().unwrap_or(true);
-            let Some(id) = import.resolve_skill(&name, support) else {
+            let (support, id) = match (i != 0, item["support"].as_bool()) {
+                (false, _) => (false, import.resolve_skill(&name, false)),
+                (true, Some(sup)) => (sup, import.resolve_skill(&name, sup)),
+                (true, None) => match import.resolve_skill(&name, true) {
+                    Some(id) => (true, Some(id)),
+                    None => (false, import.resolve_skill(&name, false)),
+                },
+            };
+            let Some(id) = id else {
                 if i == 0 {
                     import
                         .unsupported

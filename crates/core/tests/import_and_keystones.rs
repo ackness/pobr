@@ -3383,7 +3383,104 @@ fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
         approx(r.metrics[&MainHandAvgHit], 297.5 * (1. + res / 100.));
         approx(r.buff_stats[weak]["radius_m"], radius);
         assert_eq!(r.buff_stats[weak].contains_key("mana_cost"), radius == 3.1);
+        assert!(r.derived_conditions.contains(&ConditionKey::EnemyCursed));
     }
+}
+
+#[test]
+fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let war = gem_xml("WarBannerReservationPlayer", 20);
+    let defiance = gem_xml("DefianceBannerReservationPlayer", 20);
+    let legacy = gem_xml("EnduringLegacyReservationPlayer", 20) + &war;
+    let xml = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &legacy, &defiance])],
+    );
+    let mut b = import_xml(&xml, &pack, &dec).build;
+    b.scenario.apply_crit_average = false;
+    b.weapons = vec![pobr_core::WeaponSpec {
+        slot: SlotKind::WeaponMain,
+        base_phys_min: 100.,
+        base_phys_max: 100.,
+        base_aps: 1.5,
+        base_crit_pct: 5.,
+        ..Default::default()
+    }];
+    assert_eq!(
+        b.meta_links.get("WarBannerReservationPlayer"),
+        Some(&("EnduringLegacyReservationPlayer".into(), 20))
+    );
+    assert!(!b.meta_links.contains_key("DefianceBannerReservationPlayer"));
+    // +40% increased Banner Aura Effect, Inspiring Leader (+25% all res), Banner Life Regen (60%/min = 1%/s),
+    // and +1 to all Skill Gems (raises Enduring Legacy Lv20 -> Lv21: -49% aura effect, -40% area).
+    b.packets.push(passive_pkt(
+        "banner_passives",
+        &[
+            ("banner_aura_effect_+%", 40.),
+            ("base_banner_resist_all_elements_%_to_apply", 25.),
+            (
+                "base_banner_life_regeneration_rate_per_minute_%_to_apply",
+                60.,
+            ),
+            ("all_skill_gem_level_+", 1.),
+        ],
+    ));
+    let mut plain = b.clone();
+    plain.meta_links.clear();
+    let r_off = eval_pack(
+        &pack,
+        plain,
+        &[FireRes, CombinedDps, MovementSpeed, LifeRegen],
+    );
+    let r = eval_pack(&pack, b, &[FireRes, CombinedDps, MovementSpeed, LifeRegen]);
+    assert_complete(&r);
+    assert!(r.derived_conditions.contains(&ConditionKey::BannerPlanted));
+    assert!(
+        !r_off
+            .derived_conditions
+            .contains(&ConditionKey::BannerPlanted)
+    );
+    // buff_scale = 1.40 * (1 - 0.49) = 0.714; Inspiring Leader = floor(25 * 0.714) = 17% all res.
+    approx(r.metrics[&FireRes] - r_off.metrics[&FireRes], 17.);
+    // Defiance Banner is not socketed in Enduring Legacy and banner_planted is off, so movement speed stays unchanged.
+    approx(r.metrics[&MovementSpeed], r_off.metrics[&MovementSpeed]);
+    // War Banner gives floor(25 * 0.714) = 17% more attack damage & 17% increased attack speed.
+    assert!(r.metrics[&CombinedDps] > r_off.metrics[&CombinedDps] * 1.25);
+    // Banner life regen scaled by 0.714: floor(60 * 0.714) = 42%/min = 0.7%/s.
+    assert!(r.metrics[&LifeRegen] > r_off.metrics[&LifeRegen]);
+    // Area of Effect reflects -40% final at Lv21 Enduring Legacy.
+    approx(r.buff_stats["WarBannerPlayer"]["area_mult"], 60.);
+}
+
+#[test]
+fn ezomyte_standard_curses_without_radius_bonus_and_all_attacks_exerted_derives_empowered() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let weak = "ElementalWeaknessPlayer";
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let ezomyte = gem_xml("CulturalBannerEzomytePlayer", 20) + &gem_xml(weak, 20);
+    let xml = build_xml(90, "Duelist", &[&skill_set_xml(1, &[&strike, &ezomyte])]);
+    let mut b = import_xml(&xml, &pack, &dec).build;
+    b.packets.push(passive_pkt(
+        "exerted_unique",
+        &[
+            ("all_attacks_count_as_exerted", 1.),
+            ("empowered_attack_damage_+%", 50.),
+        ],
+    ));
+    let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+    assert_complete(&r);
+    assert!(r.derived_conditions.contains(&ConditionKey::EnemyCursed));
+    assert!(
+        r.derived_conditions
+            .contains(&ConditionKey::EmpoweredAttack)
+    );
 }
 
 #[test]

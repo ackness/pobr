@@ -40,7 +40,12 @@ export function syncSkillGroups(
   for (const [i, { owner, gems, links }] of projected.entries()) {
     if (!active[i].source) socketed_skills.push(...gems.map((g) => g.skillId));
     socketed_supports.push(...links);
-    if (owner && catalog?.skillById.get(owner.skillId)?.types?.includes("IsBlasphemy")) {
+    const meta = owner && catalog?.skillById.get(owner.skillId);
+    if (
+      owner &&
+      (meta?.types?.includes("IsBlasphemy") ||
+        meta?.additional_granted_effects?.includes("SupportEnduringLegacyReservationPlayer"))
+    ) {
       for (const gem of gems.slice(1)) meta_links[gem.skillId] = [owner.skillId, owner.level];
     }
   }

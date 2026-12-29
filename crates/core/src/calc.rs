@@ -700,7 +700,13 @@ pub(crate) fn evaluate_pipeline(
     } else {
         0.
     };
-    if snap.barrage_repeats > 0. {
+    if snap.barrage_repeats > 0.
+        || (ctx.matches(TagMask::ATTACK, TagMask::NONE)
+            && actors
+                .mods
+                .view(TargetSel::Player, &snap)
+                .flag(FlagId::AllAttacksExerted, TagMask::NONE))
+    {
         snap.conditions.insert(ConditionKey::EmpoweredAttack);
     }
     let player = actors.mods.view(TargetSel::Player, &snap);

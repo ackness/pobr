@@ -157,6 +157,9 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
     use crate::ScenarioVar::{SocketedIdols, SocketedRunes};
     let unlocked = strip_stat_sum(&mut build.packets, BONDED) > 0.;
     build.resolved_slots += usize::from(unlocked);
+    if unlocked {
+        build.scenario.conditions.insert(ConditionKey::Bonded);
+    }
     let bonded = unlocked || build.scenario.conditions.contains(&ConditionKey::Bonded);
     let (mut runes, mut idols) = (0., 0.);
     for p in &mut build.packets {

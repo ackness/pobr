@@ -812,6 +812,7 @@ pub enum FlagId {
     CannotConsumeCharges,
     WarcryMinimum,
     FreeWarcry,
+    AllAttacksExerted,
     ChainingLightning,
     Conduit,
 }

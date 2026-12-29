@@ -751,6 +751,10 @@ fn life_reservation(
                 added_spirit +=
                     set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
             }
+            if has_ci(&s.skill_types, "Banner") {
+                added_spirit +=
+                    set.constant("enduring_legacy_base_spirit_reservation_per_socketed_banner");
+            }
             continue;
         }
         convert += s.life_reservation_per_spirit();
@@ -2403,6 +2407,7 @@ impl<'a> ResolveCtx<'a> {
         let mut global_supports = BTreeSet::new();
         let mut seen = BTreeMap::new();
         let mut curse_count = 0;
+        let mut legacy_banner_active = false;
         let mut max_banner_mult = None::<f64>;
         let mut qual_map = BTreeMap::new();
         for (id, q) in &self.out.active_buff_qualities {
@@ -2510,7 +2515,24 @@ impl<'a> ResolveCtx<'a> {
             if has_ci(&ss.skill_types, "Shapeshift") {
                 self.out.scenario.conditions.insert(C::Shapeshifted);
             }
-            let inactive_banner = is_banner && !banner_planted;
+            let legacy = if is_banner && let Some(link) = self.out.meta_links.get(&eff) {
+                let Some((aura_pen, area_pen)) =
+                    gems.meta_support(pack, link, ss).and_then(|(_, level)| {
+                        Some((
+                            level.stat("enduring_legacy_aura_effect_+%_final")?,
+                            level.stat("enduring_legacy_banner_area_of_effect_+%_final")?,
+                        ))
+                    })
+                else {
+                    self.unsup.log0(&inst, &link.0, "invalid_meta_link");
+                    continue;
+                };
+                legacy_banner_active = true;
+                Some((aura_pen, area_pen))
+            } else {
+                None
+            };
+            let inactive_banner = is_banner && !banner_planted && legacy.is_none();
             let is_aura = has_ci(&ss.skill_types, "Aura")
                 && !is_banner
                 && !is_curse
@@ -2529,7 +2551,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let eff_aura = aura_eff + bonus.aura;
-            let buff_scale = if is_banner && banner_planted {
+            let buff_scale = if is_banner && !inactive_banner {
                 let spec = [
                     ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
                     ("base_skill_buff_attack_damage_+%_final_to_apply", war_b),
@@ -2541,7 +2563,9 @@ impl<'a> ResolveCtx<'a> {
                 .into_iter()
                 .find_map(|(k, v)| lv_rec.level_stats.iter().any(|(s, _)| s == k).then_some(v))
                 .unwrap_or(0.0);
-                let m = (1.0 + (eff_aura + gen_b + spec) / 100.0).max(0.0);
+                let legacy_mult =
+                    legacy.map_or(1.0, |(aura_pen, _)| (1.0 + aura_pen / 100.0).max(0.0));
+                let m = (1.0 + (eff_aura + gen_b + spec) / 100.0).max(0.0) * legacy_mult;
                 max_banner_mult = Some(max_banner_mult.map_or(m, |c| c.max(m)));
                 m
             } else if is_aura {
@@ -2621,6 +2645,15 @@ impl<'a> ResolveCtx<'a> {
                     }
                 }
             }
+            if let Some((_, area_pen)) = legacy {
+                local.bind(
+                    &global_slot("enduring_legacy_banner_area_of_effect_+%_final", area_pen),
+                    ss,
+                    self.registry,
+                    pack,
+                    None,
+                );
+            }
             if is_curse {
                 local.curse_inc = curse_effect
                     + bonus.curse
@@ -2630,14 +2663,16 @@ impl<'a> ResolveCtx<'a> {
                     let aura = gems.meta_support(pack, link, ss).and_then(|(_, level)| {
                         Some((
                             level.stat("support_blasphemy_curse_effect_+%_final")?,
-                            level.stat(radius)?,
+                            level.stat(radius).unwrap_or_default(),
                         ))
                     });
                     let Some((penalty, extra)) = aura else {
                         self.unsup.log0(&inst, &link.0, "invalid_meta_link");
                         continue;
                     };
-                    *all_stats.entry(radius).or_default() += extra;
+                    if extra != 0. {
+                        *all_stats.entry(radius).or_default() += extra;
+                    }
                     local.curse_inc += eff_aura;
                     local.aura_curse = Some((1. + penalty / 100.).max(0.));
                 }
@@ -2747,16 +2782,32 @@ impl<'a> ResolveCtx<'a> {
                     .log(format!("active_buff_q:{id}"), &id, f64::from(q), r);
             }
         }
-        if let Some(m) = max_banner_mult.filter(|_| banner_res_all > 0.0) {
-            let dom = SourceDomain::Skill {
-                effect_id: "BannerResistAll".into(),
-                set_id: "primary".into(),
-            };
-            let s = vec![global_slot(
-                "base_resist_all_elements_%",
-                (banner_res_all * m).floor(),
-            )];
-            self.emit("active_buff:banner_resist_all".into(), dom, s, None);
+        if legacy_banner_active {
+            self.out.scenario.conditions.insert(C::BannerPlanted);
+        }
+        if let Some(m) = max_banner_mult {
+            let res = (banner_res_all * m).floor();
+            if res > 0.0 {
+                let dom = SourceDomain::Skill {
+                    effect_id: "BannerResistAll".into(),
+                    set_id: "primary".into(),
+                };
+                let s = vec![global_slot("base_resist_all_elements_%", res)];
+                self.emit("active_buff:banner_resist_all".into(), dom, s, None);
+            }
+            let banner_life_regen = strip_stat_sum(
+                &mut self.out.packets,
+                "base_banner_life_regeneration_rate_per_minute_%_to_apply",
+            );
+            let regen = (banner_life_regen * m).floor();
+            if regen > 0.0 {
+                let dom = SourceDomain::Skill {
+                    effect_id: "BannerLifeRegen".into(),
+                    set_id: "primary".into(),
+                };
+                let s = vec![global_slot("life_regeneration_rate_per_minute_%", regen)];
+                self.emit("active_buff:banner_life_regen".into(), dom, s, None);
+            }
         }
     }
 
