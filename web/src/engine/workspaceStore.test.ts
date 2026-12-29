@@ -38,6 +38,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   stage.build.socketed_skills = ["First", "Second"];
   stage.build.skill_detached_from_meta = true;
   stage.build.linked_group_actives = ["First", "Second"];
+  stage.build.linked_group_supports = [["SupportArcaneSurgePlayer", 1]];
   stage.build.buff_group_actives = { Second: ["First", "Second"] };
   stage.build.flask_unique = { Flask: false };
   stage.build.rune_slots = [["Helmet Rune #1", "Perfect Body Rune"]];
@@ -116,6 +117,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
       { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
       { linked_group_actives: null }, { linked_group_actives: "First" }, { linked_group_actives: ["First", 1] },
+      { linked_group_supports: null }, { linked_group_supports: "Support" }, { linked_group_supports: [["Support", "1"]] },
       { skill_detached_from_meta: "true" }, { skill_detached_from_meta: 1 },
       { buff_group_actives: null }, { buff_group_actives: [] },
       { buff_group_actives: { Buff: "First" } }, { buff_group_actives: { Buff: ["First", 1] } },

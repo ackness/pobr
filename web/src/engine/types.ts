@@ -226,6 +226,7 @@ export interface BuildSpec {
   linked_supports?: string[];
   linked_support_levels?: Array<[string, number]>;
   linked_group_actives?: string[];
+  linked_group_supports?: Array<[string, number]>;
   active_buffs?: Array<[string, number]>;
   active_buff_qualities?: Array<[string, number]>;
   active_buff_supports?: Array<[string, string]>;

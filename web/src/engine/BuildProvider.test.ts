@@ -642,15 +642,22 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   expect(arcZombieBuild.linked_supports).toEqual(["SupportAncestralAidPlayer"]);
   expect(arcZombieBuild.linked_group_actives).toEqual(["ArcPlayer", "RaiseZombiePlayer"]);
 
-  // 3. Switching to a single-active group or empty selection clears `linked_group_actives`.
+  // 3. Switching to a single-active group or empty selection clears `linked_group_actives` and `linked_group_supports`.
   const soloArcGroup: ParsedSkillGroup = {
     ...pobGroups[0],
     gems: [gem("ArcPlayer", 20), gem("SupportArcaneSurgePlayer", 1, 0, true)],
   };
-  const soloArcBuild = applySkillGroupToBuild(arcSparkBuild, soloArcGroup, groupCatalog);
+  const importedArcSpark: BuildSpec = {
+    ...arcSparkBuild,
+    linked_group_supports: [["SupportArcaneSurgePlayer", 1], ["ProlongedDurationSupportPlayer", 1]],
+  };
+  const soloArcBuild = applySkillGroupToBuild(importedArcSpark, soloArcGroup, groupCatalog);
   expect(soloArcBuild.linked_supports).toEqual(["SupportArcaneSurgePlayer"]);
   expect(soloArcBuild.linked_group_actives).toBeUndefined();
-  expect(applySkillGroupToBuild(arcSparkBuild, undefined, groupCatalog).linked_group_actives).toBeUndefined();
+  expect(soloArcBuild.linked_group_supports).toBeUndefined();
+  const clearedBuild = applySkillGroupToBuild(importedArcSpark, undefined, groupCatalog);
+  expect(clearedBuild.linked_group_actives).toBeUndefined();
+  expect(clearedBuild.linked_group_supports).toBeUndefined();
 
   // 4. `syncSkillGroups` writes all group supports + `buff_group_actives` for multi-active groups,
   //    and omits/clears `buff_group_actives` for single-active groups.
@@ -740,6 +747,89 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   };
   await swapRoundTrip([true, false, false], true, false);
   await swapRoundTrip([false, true, false], false, true);
+
+  // 7. Editing, disabling, re-enabling, or weapon-swapping a skill group preserves original group
+  //    order (no curse priority flip) while keeping unrelated manual buffs in their relative position.
+  const orderCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "EnfeeblePlayer", name: "Enfeeble", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "TemporalChainsPlayer", name: "Temporal Chains", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "HeraldOfIcePlayer", name: "Herald of Ice", color: 2, is_buff: true, types: ["Buff", "Herald"] },
+      { id: "SupportMagnifiedAreaPlayerTwo", name: "Magnified Area II", color: 3, is_support: true },
+    ],
+  });
+  const enfeeble20: ParsedSkillGroup = {
+    id: "grp_enf", ...groupDefaults,
+    gems: [{ ...gem("EnfeeblePlayer", 20, 12), corrupted: true }, gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true)],
+  };
+  const enfeeble19: ParsedSkillGroup = {
+    ...enfeeble20,
+    gems: [{ ...gem("EnfeeblePlayer", 19, 12), corrupted: true }, gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true)],
+  };
+  const enfeebleDisabled: ParsedSkillGroup = { ...enfeeble19, enabled: false };
+  const tc20: ParsedSkillGroup = {
+    id: "grp_tc", ...groupDefaults,
+    gems: [gem("TemporalChainsPlayer", 20, 5)],
+  };
+  const baseWithManualAfter: BuildSpec = {
+    ...syncSkillGroups(createBlankBuild(), [enfeeble20, tc20], [enfeeble20, tc20], orderCatalog),
+    active_buffs: [["EnfeeblePlayer", 20], ["TemporalChainsPlayer", 20], ["HeraldOfIcePlayer", 20]],
+    active_buff_qualities: [["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5], ["HeraldOfIcePlayer", 10]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["HeraldOfIcePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ],
+    corrupted_buffs: ["EnfeeblePlayer", "HeraldOfIcePlayer"],
+  };
+  const editedEnf = syncSkillGroups(baseWithManualAfter, [enfeeble19, tc20], [enfeeble20, enfeeble19], orderCatalog);
+  expect(editedEnf.active_buffs).toEqual([
+    ["EnfeeblePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+    ["HeraldOfIcePlayer", 20],
+  ]);
+  expect(editedEnf.active_buff_qualities).toEqual([
+    ["EnfeeblePlayer", 12],
+    ["TemporalChainsPlayer", 5],
+    ["HeraldOfIcePlayer", 10],
+  ]);
+  expect(editedEnf.active_buff_supports).toEqual([
+    ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ["HeraldOfIcePlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
+  expect(editedEnf.corrupted_buffs).toEqual(["HeraldOfIcePlayer", "EnfeeblePlayer"]);
+
+  const disabledEnf = syncSkillGroups(editedEnf, [enfeebleDisabled, tc20], [enfeeble19, enfeebleDisabled], orderCatalog);
+  expect(disabledEnf.active_buffs).toEqual([
+    ["TemporalChainsPlayer", 20],
+    ["HeraldOfIcePlayer", 20],
+  ]);
+
+  const reenabledEnf = syncSkillGroups(disabledEnf, [enfeeble19, tc20], [enfeebleDisabled, enfeeble19], orderCatalog);
+  const freshImport = syncSkillGroups(createBlankBuild(), [enfeeble19, tc20], [enfeeble19, tc20], orderCatalog);
+  expect(reenabledEnf.active_buffs).toEqual([...freshImport.active_buffs!, ["HeraldOfIcePlayer", 20]]);
+  expect(reenabledEnf.active_buff_qualities).toEqual([...freshImport.active_buff_qualities!, ["HeraldOfIcePlayer", 10]]);
+  expect(reenabledEnf.active_buff_supports).toEqual([
+    ...freshImport.active_buff_supports!,
+    ["HeraldOfIcePlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
+
+  // Also verify manual buff placed BEFORE group buffs keeps its leading position across edits.
+  const baseWithManualBefore: BuildSpec = {
+    ...editedEnf,
+    active_buffs: [["HeraldOfIcePlayer", 20], ["EnfeeblePlayer", 20], ["TemporalChainsPlayer", 20]],
+  };
+  const editedManualBefore = syncSkillGroups(
+    baseWithManualBefore,
+    [enfeeble19, tc20],
+    [enfeeble20, enfeeble19],
+    orderCatalog,
+  );
+  expect(editedManualBefore.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["EnfeeblePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+  ]);
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
