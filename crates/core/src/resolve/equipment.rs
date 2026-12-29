@@ -116,6 +116,26 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             .collect();
         reg.register_single(id, ops)?;
     }
+    // Sceptre-local Spirit rolls are consumed by `resolve_sceptres`; bind as `SelfItem`
+    // so non-sceptre or ownerless sources fail closed via `is_executed_on`.
+    reg.register_single(
+        "local_spirit",
+        vec![crate::rules_items::m(
+            TargetSel::SelfItem,
+            K::Spirit,
+            (M::Base, UnitKind::Flat),
+            TagMask::NONE,
+        )],
+    )?;
+    reg.register_single(
+        "local_spirit_+%",
+        vec![crate::rules_items::m(
+            TargetSel::SelfItem,
+            K::Spirit,
+            (M::Inc, UnitKind::PercentPoints),
+            TagMask::NONE,
+        )],
+    )?;
     Ok(())
 }
 
@@ -447,8 +467,52 @@ fn extract_item_defence_stats(
     stats
 }
 
+pub(crate) fn non_sceptre_weapon_spirit_stat(stat_id: &str) -> Option<&'static str> {
+    match stat_id {
+        "local_spirit" => Some("base_spirit_from_equipment"),
+        "local_spirit_+%" => Some("spirit_+%"),
+        _ => None,
+    }
+}
+
+/// Clipboard decoding prefers local stats on weapons, which turns non-sceptre weapon
+/// Spirit lines (`+X to Spirit`, `X% increased/reduced Spirit`) into `local_spirit*`.
+/// Restore global IDs only on clipboard and WeGame (`wg_item:`) packets bound to an
+/// equipped non-sceptre weapon.
+fn normalize_non_sceptre_weapon_spirit(
+    packets: &mut [SourcePacket],
+    gear: &[(S, &BaseItemRecord)],
+) {
+    for pkt in packets {
+        let slot = match pkt.domain {
+            SourceDomain::Clipboard { slot, .. } => slot,
+            SourceDomain::Item { slot, .. } if pkt.instance_id.0.starts_with("wg_item:") => slot,
+            _ => continue,
+        };
+        if pkt.instance_id.is_squire() || !slot.is_weapon() {
+            continue;
+        }
+        let matched = gear.iter().any(|&(gear_slot, base)| {
+            gear_slot == slot
+                && mod_slot(base, gear_slot) == slot
+                && item_category(&base.id) != Some(ItemCategory::Sceptre)
+                && pkt.provenance.entity_id == base.id
+        });
+        if !matched {
+            continue;
+        }
+        for s in &mut pkt.slots {
+            if let Some(global_id) = non_sceptre_weapon_spirit_stat(&s.stat_id) {
+                s.stat_id = global_id.to_owned();
+                s.is_local = false;
+            }
+        }
+    }
+}
+
 impl ResolveCtx<'_> {
     pub(super) fn resolve_sceptres(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        normalize_non_sceptre_weapon_spirit(&mut self.out.packets, gear);
         let talisman = gear.iter().any(|(s, b)| {
             *s == S::WeaponMain && item_category(&b.id) == Some(ItemCategory::Talisman)
         });

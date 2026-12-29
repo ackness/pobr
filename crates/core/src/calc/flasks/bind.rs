@@ -184,6 +184,14 @@ impl Equipped<'_> {
                 r.on_use.insert("no_inherent_rage_loss".into(), 1.);
             }
             "local_flask_amount_to_recover_+%" if !charm => r.recovery += v,
+            "local_flask_life_to_recover_+%" if life => r.recovery += v,
+            "local_flask_mana_to_recover_+%" if mana => r.recovery += v,
+            "local_flask_life_to_recover_+%_final" if life => {
+                r.recovery_more.0 *= (1.0 + v / 100.0).max(0.0);
+            }
+            "local_flask_always_drinking" if !charm && v == 1.0 => {
+                r.always_drinking = true;
+            }
             "local_flask_recovery_speed_+%" if !charm => r.rate += v,
             "local_flask_recovery_amount_%_to_recover_instantly" if !charm => r.instant += v,
             "local_flask_recovers_instantly" if !charm && v == 1.0 => r.instant = 100.0,

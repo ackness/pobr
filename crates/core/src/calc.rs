@@ -515,6 +515,7 @@ pub(crate) struct ResolvedBuild {
     pub shade: Option<Shade>,
     pub(super) revival: Option<RevivalSource>,
     minion_death_delay: Option<f64>,
+    pub(super) charm_slots: f64,
     pub(super) charge_types: TagMask,
     pub(super) regulation: bool,
     pub(super) required_vars: BTreeSet<ScenarioVar>,
@@ -649,9 +650,10 @@ fn init_snapshot(
     pack: Option<&crate::GamePack>,
     skills: &crate::resolve::SkillInputs,
     ctx: TagMask,
+    charm_slots: f64,
     gate: &mut CoverageGate,
 ) -> StatSnapshot {
-    let mut initial = StatSnapshot::from_build(build, pack);
+    let mut initial = StatSnapshot::from_build(build, pack, charm_slots);
     if skills.is_detonation_hit
         || (pack.is_none()
             && crate::resolve::has_ci(&build.active_skill_types, "DetonatesAfterTime")
@@ -794,6 +796,49 @@ fn settle_barrage_and_ash(
     }
 }
 
+fn settle_impact(
+    build: &BuildSpec,
+    actors: &ActorInputs,
+    snap: &StatSnapshot,
+    ctx: TagMask,
+    skill_use: &mut BTreeMap<String, f64>,
+    gate: &mut CoverageGate,
+) -> projectiles::Impact {
+    let player = actors.mods.view(TargetSel::Player, snap);
+    let hands = actors.attack_hands();
+    let has_local_chain = build.spell_base.is_none()
+        && build.attack_base.is_none()
+        && ctx.matches(TagMask::ATTACK | TagMask::PROJECTILE, TagMask::NONE)
+        && hands.iter().any(|w| w.lw.attack_chain_chance != 0.);
+    if !has_local_chain {
+        return player.impact(ctx, &build.scenario, skill_use, gate);
+    }
+    let mut primary = None;
+    let mut impossible = false;
+    for w in hands {
+        let hand_ctx = build_skill_ctx(build, Some(w.slot));
+        let mut row = BTreeMap::new();
+        let mut hand_gate = CoverageGate::default();
+        let impact = player
+            .with_local_chain_chance(w.lw.attack_chain_chance)
+            .impact(hand_ctx, &build.scenario, &mut row, &mut hand_gate);
+        impossible |= !hand_gate.unsupported.is_empty();
+        if w.slot == SlotKind::WeaponOff && hands.len() > 1 {
+            if let Some(chain) = row.get("chain_chance_pct").copied() {
+                skill_use.insert("off_hand_chain_chance_pct".into(), chain);
+            }
+        } else {
+            skill_use.extend(row);
+            primary = Some(impact);
+        }
+    }
+    if impossible {
+        gate.unsupported
+            .log0("scenario", "projectile", "impossible_projectile_path");
+    }
+    primary.unwrap_or_default()
+}
+
 fn settle_pre_hit_state(
     pctx: PipelineCtx<'_>,
     resolved: &mut ResolvedBuild,
@@ -824,7 +869,14 @@ fn settle_pre_hit_state(
     if let Some((id, _)) = &build.skill_level {
         player.kill_charges(id, flasks, skill_use);
     }
-    snap.impact = player.impact(ctx, &build.scenario, skill_use, &mut resolved.coverage_gate);
+    snap.impact = settle_impact(
+        build,
+        actors,
+        snap,
+        ctx,
+        skill_use,
+        &mut resolved.coverage_gate,
+    );
 
     let rage_left = snap.check_requirements(&actors.mods);
     let player = actors.mods.view(TargetSel::Player, snap);
@@ -961,7 +1013,14 @@ pub(crate) fn evaluate_pipeline(
 
     let ctx = build_skill_ctx(build, None);
     let pctx = PipelineCtx { build, pack, ctx };
-    let mut initial = init_snapshot(build, pack, &skills, ctx, &mut resolved.coverage_gate);
+    let mut initial = init_snapshot(
+        build,
+        pack,
+        &skills,
+        ctx,
+        resolved.charm_slots,
+        &mut resolved.coverage_gate,
+    );
     let actors =
         actors::stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial, &skills.buffs);
     if let Some(hand) = actors
@@ -1196,6 +1255,7 @@ struct ResolveAcc {
     shade: Option<Shade>,
     revival: Option<RevivalSource>,
     minion_death_delay: Option<f64>,
+    charm_slots: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -1263,6 +1323,18 @@ impl ResolveAcc {
                 .and_then(|p| PackOrder::from_item(p, &ctx.build.scenario))
         {
             self.pack_order = Some(order);
+            return true;
+        }
+        let charm_slot_ok = match stat.stat_id.as_str() {
+            "num_charm_slots" => ctx.pkt_flags & (PKT_PLAYER | PKT_SKILL_SRC) == PKT_PLAYER,
+            "local_charm_slots" | "local_additional_charm_slots" => {
+                ctx.pkt_flags & (PKT_PLAYER | PKT_SKILL_SRC) == PKT_PLAYER
+                    && mod_store::is_belt_packet(ctx.pkt, ctx.slot, ctx.pack.is_some())
+            }
+            _ => false,
+        };
+        if charm_slot_ok {
+            self.charm_slots += stat.value;
             return true;
         }
         ctx.pkt_flags & PKT_PLAYER != 0
@@ -1518,6 +1590,7 @@ fn stage1_resolve(
         shade: acc.shade,
         revival: acc.revival,
         minion_death_delay: acc.minion_death_delay,
+        charm_slots: acc.charm_slots,
         charge_types: buffs.iter().fold(own_charges, |k, b| k | b.charge_kind),
         regulation: buffs.iter().any(|b| b.charge_interval.is_some()),
         required_vars,
@@ -1796,11 +1869,11 @@ fn resolve_5elem_hit(
     if blocked & TagMask::PHYS == TagMask::NONE {
         damaging_hit[0] += hand.unscalable_phys;
     }
-    let stun_buildup = p.buildup_with_inc(
-        skill_ctx,
-        TagMask::STUN,
-        if attack { hand.lw.stun_buildup_inc } else { 0. },
-    );
+    let local_stun_inc = if attack { hand.lw.stun_buildup_inc } else { 0. };
+    let normal_stun = p.buildup_with_inc(skill_ctx, TagMask::STUN, local_stun_inc);
+    let crit_stun =
+        p.buildup_with_inc(skill_ctx | TagMask::CRITICAL, TagMask::STUN, local_stun_inc);
+    let stun_buildup = (1. - crit_chance) * normal_stun + crit_chance * crit_stun;
     hit::ResolvedHit {
         avg_hit: dealt.expected(|v| v.iter().sum()) * hit_chance,
         dealt,
@@ -1885,6 +1958,15 @@ fn stage3_hand_hits(
         };
         if build.can_hit() {
             p.on_damage(damage, w, &hit.dealt, row);
+            let source = if w.slot == SlotKind::WeaponOff {
+                "off_hand_"
+            } else {
+                ""
+            };
+            let stun_key = format!("{source}stun_buildup_mult");
+            if let Some(entry) = row.get_mut(&stun_key) {
+                *entry = hit.stun_buildup;
+            }
         }
         HandHit {
             slot: w.slot,

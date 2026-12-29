@@ -243,3 +243,426 @@ fn e2_pre_allocation_input_bounds_reject_oversized_or_corrupt_inputs() {
     assert!(decode_build_code("").is_err());
     assert!(decode_build_code("!!!not-base64!!!").is_err());
 }
+
+#[test]
+fn local_attack_chain_chance_is_self_item_and_isolated_per_hand() {
+    use pobr_core::{
+        AggMode, BuildSpec, MetricId::*, ModKey, ProjectilePath, ProjectileStat, SourceDomain,
+        TagMask, TargetSel, WeaponSpec,
+    };
+
+    assert!(
+        ModKey::Projectile(ProjectileStat::ChainChance).is_executed_on(
+            TargetSel::SelfItem,
+            AggMode::Base,
+            TagMask::ATTACK
+        )
+    );
+    assert!(
+        !ModKey::Projectile(ProjectileStat::ChainChance).is_executed_on(
+            TargetSel::SelfItem,
+            AggMode::Inc,
+            TagMask::ATTACK
+        )
+    );
+    assert!(
+        !ModKey::Projectile(ProjectileStat::ChainChance).is_executed_on(
+            TargetSel::SelfItem,
+            AggMode::Base,
+            TagMask::NONE
+        )
+    );
+
+    let make_proj = |weapons: Vec<WeaponSpec>| {
+        let mut b = BuildSpec {
+            weapons,
+            active_skill_types: vec!["Attack".into(), "Projectile".into()],
+            ..Default::default()
+        };
+        b.scenario.projectile = Some(ProjectilePath::default());
+        b
+    };
+
+    // 1. Single weapon with local_additional_attack_chain_chance_% resolves cleanly.
+    let mut single = make_proj(vec![common::main_hand(100., 1., 5.)]);
+    single.packets.push(common::local_roll(
+        "mh_chain",
+        SlotKind::WeaponMain,
+        "local_additional_attack_chain_chance_%",
+        35.,
+    ));
+    let r_single = common::checked(common::eval_build(single.clone(), &[MainHandAvgHit]));
+    common::approx(r_single.skill_use["chain_chance_pct"], 35.);
+
+    // Missing projectile scenario fails closed with missing_scenario_input:projectile.
+    let mut no_path = single.clone();
+    no_path.scenario.projectile = None;
+    common::assert_reason(
+        &common::eval_build(no_path, &[MainHandAvgHit]),
+        "missing_scenario_input:projectile",
+    );
+
+    // Non-weapon slot (armour / passive) fails closed as unexecuted_mod_key.
+    let mut bad_slot = make_proj(vec![common::main_hand(100., 1., 5.)]);
+    bad_slot.packets.push(common::item_pkt(
+        "armour_chain",
+        SlotKind::Armour,
+        &[("local_additional_attack_chain_chance_%", 50., true)],
+    ));
+    common::assert_rejected_stat(
+        &common::eval_build(bad_slot, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "local_additional_attack_chain_chance_%",
+    );
+
+    // Spell skill fails closed even on an equipped weapon.
+    let mut spell_b = single;
+    spell_b.spell_base = Some(common::spell(&[pobr_core::DamageType::Lightning], 100.));
+    spell_b.active_skill_types = vec!["Spell".into(), "Projectile".into()];
+    common::assert_rejected_stat(
+        &common::eval_build(spell_b, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "local_additional_attack_chain_chance_%",
+    );
+
+    // 2. Dual-wield isolation: each hand keeps its own local chain chance.
+    let oh = WeaponSpec {
+        slot: SlotKind::WeaponOff,
+        base_phys_min: 100.,
+        base_phys_max: 100.,
+        base_aps: 1.,
+        base_crit_pct: 5.,
+        ..Default::default()
+    };
+    let mut dw_mh_only = make_proj(vec![common::main_hand(100., 1., 5.), oh.clone()]);
+    dw_mh_only.packets.push(common::local_roll(
+        "mh_chain",
+        SlotKind::WeaponMain,
+        "local_additional_attack_chain_chance_%",
+        100.,
+    ));
+    let r_mh = common::checked(common::eval_build(dw_mh_only, &[MainHandAvgHit]));
+    common::approx(r_mh.skill_use["chain_chance_pct"], 100.);
+    assert!(!r_mh.skill_use.contains_key("off_hand_chain_chance_pct"));
+
+    let mut dw_oh_only = make_proj(vec![common::main_hand(100., 1., 5.), oh.clone()]);
+    dw_oh_only.packets.push(common::local_roll(
+        "oh_chain",
+        SlotKind::WeaponOff,
+        "local_additional_attack_chain_chance_%",
+        60.,
+    ));
+    let r_oh = common::checked(common::eval_build(dw_oh_only, &[MainHandAvgHit]));
+    assert!(!r_oh.skill_use.contains_key("chain_chance_pct"));
+    common::approx(r_oh.skill_use["off_hand_chain_chance_pct"], 60.);
+
+    let mut dw_both = make_proj(vec![common::main_hand(100., 1., 5.), oh]);
+    dw_both.packets.extend([
+        common::local_roll(
+            "mh_chain",
+            SlotKind::WeaponMain,
+            "local_additional_attack_chain_chance_%",
+            40.,
+        ),
+        common::local_roll(
+            "oh_chain",
+            SlotKind::WeaponOff,
+            "local_additional_attack_chain_chance_%",
+            25.,
+        ),
+        common::nonlocal_pkt(
+            "global_chain",
+            SourceDomain::Passive,
+            &[("base_additional_chain_chance_%", 10.)],
+        ),
+    ]);
+    let r_both = common::checked(common::eval_build(dw_both, &[MainHandAvgHit]));
+    common::approx(r_both.skill_use["chain_chance_pct"], 50.);
+    common::approx(r_both.skill_use["off_hand_chain_chance_pct"], 35.);
+}
+
+#[test]
+fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
+    use pobr_core::{
+        Augments, BuildSpec, MetricId::*, Provenance, SourceDomain, SourcePacket,
+        build_export::encode_pob_xml, import_build_code,
+    };
+
+    let pack = load_pack();
+    let decoder = &*DECODER;
+    const VILE_ROBE: &str = "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame";
+    const NON_FOX: &str = "local_non_fox_idols_gain_additional_socketable_mods";
+
+    let import_chest = |raw: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="90" className="Witch"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{raw}</Item><ItemSet id="1"><Slot name="Body Armour" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+        );
+        let code = encode_pob_xml(&xml).unwrap();
+        import_build_code(&code, Some(&pack), Some(decoder)).unwrap()
+    };
+
+    // 1. PoB Build Code: 1x Fox Idol with 2x NON_FOX_IDOLS lines (no control stat) must fail closed.
+    let dup_pob = "Rarity: RARE\nBad Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n+50 to maximum Energy Shield";
+    let dup_imp = import_chest(dup_pob);
+    let dup_r = common::eval_pack(&pack, dup_imp.build, &[MaxEs]);
+    common::assert_reason(&dup_r, "unverified_socket_grants");
+
+    // 2. PoB Build Code: 2x Fox Idol + 2x NON_FOX_IDOLS (no control stat) normalizes cleanly.
+    let twin_pob = "Rarity: RARE\nTwin Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S S\nRune: Fox Idol\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n+50 to maximum Energy Shield";
+    let twin_imp = import_chest(twin_pob);
+    assert!(twin_imp.build.import_unsupported.is_empty());
+    common::checked(common::eval_pack(&pack, twin_imp.build, &[MaxEs]));
+
+    // 3. PoB Build Code: valid Fox Idol + Hawk Idol round-trips through JSON with +12% ColdRes.
+    let valid_pob = "Rarity: RARE\nFox Hawk Robe\nVile Robe\nEnergy Shield: 500\nSockets: S S\nRune: Fox Idol\nRune: Hawk Idol\nImplicits: 4\n{enchant}{rune}10% increased Deflection Rating\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Bonded: +12% to Cold Resistance\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n+50 to maximum Energy Shield";
+    let valid_imp = import_chest(valid_pob);
+    let r_valid = common::checked(common::eval_pack(
+        &pack,
+        valid_imp.build.clone(),
+        &[ColdRes],
+    ));
+    common::approx(r_valid.metrics[&ColdRes], -60. + 12.);
+    let rt_build: BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&valid_imp.build).unwrap()).unwrap();
+    let r_rt = common::checked(common::eval_pack(&pack, rt_build, &[ColdRes]));
+    common::approx(r_rt.metrics[&ColdRes], -60. + 12.);
+
+    // 4. Web packet path: forged `idol_bonded: true` on Hawk-Idol-only robe fails closed,
+    //    and 1x Fox Idol + 2x NON_FOX_IDOLS without control stats also fails closed.
+    let forged_aug: Augments =
+        serde_json::from_str(r#"{"names":["Hawk Idol"],"idol_bonded":true}"#).unwrap();
+    let forged_web = BuildSpec {
+        equipped_bases: vec![(SlotKind::Armour, VILE_ROBE.into())],
+        skip_base_implicits: true,
+        packets: vec![SourcePacket {
+            domain: SourceDomain::Clipboard {
+                locale: LocaleCode::En,
+                slot: SlotKind::Armour,
+            },
+            provenance: Provenance {
+                entity_id: VILE_ROBE.into(),
+                augments: Some(Box::new(forged_aug)),
+                ..Default::default()
+            },
+            ..common::item_pkt(
+                "ui_slot:bodyarmour",
+                SlotKind::Armour,
+                &[("deflection_rating_+%", 10., false)],
+            )
+        }],
+        ..Default::default()
+    };
+    let r_forged = common::eval_pack(&pack, forged_web, &[ColdRes]);
+    common::assert_reason(&r_forged, "unverified_socket_grants");
+    common::approx(r_forged.metrics[&ColdRes], 0.);
+
+    let mut fox_aug = Augments::default();
+    fox_aug.names = vec!["Fox Idol".into()];
+    let dup_web = BuildSpec {
+        equipped_bases: vec![(SlotKind::Armour, VILE_ROBE.into())],
+        skip_base_implicits: true,
+        packets: vec![
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: LocaleCode::En,
+                    slot: SlotKind::Armour,
+                },
+                provenance: Provenance {
+                    entity_id: VILE_ROBE.into(),
+                    augments: Some(Box::new(fox_aug)),
+                    ..Default::default()
+                },
+                ..common::item_pkt(
+                    "ui_slot:bodyarmour",
+                    SlotKind::Armour,
+                    &[("base_maximum_energy_shield", 50., false)],
+                )
+            },
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: LocaleCode::En,
+                    slot: SlotKind::Armour,
+                },
+                provenance: Provenance {
+                    entity_id: VILE_ROBE.into(),
+                    mod_tags: Some("".into()),
+                    ..Default::default()
+                },
+                ..common::item_pkt(
+                    "ui_slot:bodyarmour_rune",
+                    SlotKind::Armour,
+                    &[(NON_FOX, 1., true), (NON_FOX, 1., true)],
+                )
+            },
+        ],
+        ..Default::default()
+    };
+    let r_dup_web = common::eval_pack(&pack, dup_web, &[MaxEs]);
+    common::assert_reason(&r_dup_web, "unverified_socket_grants");
+}
+
+#[test]
+fn non_sceptre_weapon_clipboard_spirit_and_socket_scaling_resolve_while_native_and_orphan_fail_closed()
+ {
+    use pobr_core::{
+        Augments, BuildSpec, MetricId::*, Provenance, SourceDomain, SourcePacket,
+        build_export::encode_pob_xml, import_build_code,
+    };
+
+    let pack = load_pack();
+    let decoder = &*DECODER;
+    const GIANT_MAUL: &str = "Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace13";
+    const STRIKING_SPEAR: &str = "Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear12";
+
+    let import_weapon = |raw: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{raw}</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+        );
+        let code = encode_pob_xml(&xml).unwrap();
+        import_build_code(&code, Some(&pack), Some(decoder)).unwrap()
+    };
+
+    // 1. Striking Spear implicit `+20 to Spirit` resolves globally via equipped non-sceptre weapon.
+    let spear_raw = "Rarity: RARE\nDoom Edge\nStriking Spear\nImplicits: 2\n+20 to Spirit\nGrants Skill: Spear Throw\n+10 to Strength";
+    let spear_imp = import_weapon(spear_raw);
+    assert!(spear_imp.build.import_unsupported.is_empty());
+    common::assert_pack_values(&pack, spear_imp.build, [(Spirit, 20.)]);
+
+    // 2. Anima Quarterstaff implicit `10% increased Spirit` scales global Spirit.
+    let qstaff_raw = "Rarity: RARE\nSpirit Staff\nAnima Quarterstaff\nImplicits: 1\n10% increased Spirit\n+10 to Strength";
+    let mut qstaff_imp = import_weapon(qstaff_raw);
+    assert!(qstaff_imp.build.import_unsupported.is_empty());
+    common::add_stat(&mut qstaff_imp.build, "base", "base_spirit", 100.);
+    common::assert_pack_values(&pack, qstaff_imp.build, [(Spirit, 110.)]);
+
+    // 3. Giant Maul + 2x Soul Core of Azcapa (no control stat) grants +30 Spirit with zero issues.
+    let maul_raw = "Rarity: RARE\nAzcapa Maul\nGiant Maul\nSockets: S S\nRune: Soul Core of Azcapa\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}+30 to Spirit\n+10 to Strength";
+    let maul_imp = import_weapon(maul_raw);
+    assert!(maul_imp.build.import_unsupported.is_empty());
+    common::assert_pack_values(&pack, maul_imp.build, [(Spirit, 30.)]);
+
+    // 4. Giant Maul + Soul Core of Azcapa + 100% increased effect of Socketed Soul Cores:
+    //    both PoB Build Code (`normalize`) and Web Clipboard (`normalize_packets`, raw & pre-scaled)
+    //    scale accurately (+15 -> +30) with zero `unverified_socket_grants`.
+    let maul_scaled_raw = "Rarity: RARE\nScaled Azcapa Maul\nGiant Maul\nSockets: S\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}+15 to Spirit\n100% increased effect of Socketed Soul Cores";
+    let maul_scaled_imp = import_weapon(maul_scaled_raw);
+    assert!(
+        maul_scaled_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        maul_scaled_imp.build.import_unsupported
+    );
+    common::assert_pack_values(&pack, maul_scaled_imp.build, [(Spirit, 30.)]);
+
+    for displayed_val in [15., 30.] {
+        let mut sc_aug = Augments::default();
+        sc_aug.names = vec!["Soul Core of Azcapa".into()];
+        let web_maul = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, GIANT_MAUL.into())],
+            skip_base_implicits: true,
+            packets: vec![
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: Provenance {
+                        entity_id: GIANT_MAUL.into(),
+                        augments: Some(Box::new(sc_aug)),
+                        ..Default::default()
+                    },
+                    ..common::item_pkt(
+                        "ui_slot:weapon1",
+                        SlotKind::WeaponMain,
+                        &[("local_soul_core_effect_+%", 100., true)],
+                    )
+                },
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: Provenance {
+                        entity_id: GIANT_MAUL.into(),
+                        mod_tags: Some("".into()),
+                        ..Default::default()
+                    },
+                    ..common::item_pkt(
+                        "ui_slot:weapon1_rune",
+                        SlotKind::WeaponMain,
+                        &[("local_spirit", displayed_val, true)],
+                    )
+                },
+            ],
+            ..Default::default()
+        };
+        common::assert_pack_values(&pack, web_maul, [(Spirit, 30.)]);
+    }
+
+    // 5. Weapon socketed with Idol of the Martyr (`25% reduced Spirit`), unscaled (-25%) and scaled (-50%).
+    let martyr_raw = "Rarity: RARE\nMartyr Maul\nGiant Maul\nSockets: S\nRune: Idol of the Martyr\nImplicits: 2\n{enchant}{rune}Meta Skills gain 40% increased Energy\n{enchant}{rune}25% reduced Spirit\n+10 to Strength";
+    let mut martyr_imp = import_weapon(martyr_raw);
+    assert!(martyr_imp.build.import_unsupported.is_empty());
+    common::add_stat(&mut martyr_imp.build, "base", "base_spirit", 100.);
+    common::assert_pack_values(&pack, martyr_imp.build, [(Spirit, 75.)]);
+
+    let martyr_scaled_raw = "Rarity: RARE\nScaled Martyr Maul\nGiant Maul\nSockets: S\nRune: Idol of the Martyr\nImplicits: 2\n{enchant}{rune}Meta Skills gain 40% increased Energy\n{enchant}{rune}25% reduced Spirit\n100% increased effect of Socketed Augment Items";
+    let mut martyr_scaled_imp = import_weapon(martyr_scaled_raw);
+    assert!(
+        martyr_scaled_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        martyr_scaled_imp.build.import_unsupported
+    );
+    common::add_stat(&mut martyr_scaled_imp.build, "base", "base_spirit", 100.);
+    common::assert_pack_values(&pack, martyr_scaled_imp.build, [(Spirit, 50.)]);
+
+    // 6. Fail-closed boundary: native `SourceDomain::Item` on non-sceptre weapon, passive, armour,
+    //    and orphan `WeaponMain` clipboard packets without an equipped base all report `unexecuted_mod_key`.
+    for stat in ["local_spirit", "local_spirit_+%"] {
+        let native_weapon = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, STRIKING_SPEAR.into())],
+            skip_base_implicits: true,
+            packets: vec![
+                common::entity_item_pkt(
+                    "native_spear",
+                    SlotKind::WeaponMain,
+                    STRIKING_SPEAR,
+                    true,
+                    &[(stat, 20., true)],
+                ),
+                common::passive_pkt("base", &[("base_spirit", 100.)]),
+            ],
+            ..Default::default()
+        };
+        let r_native = common::eval_pack(&pack, native_weapon, &[Spirit]);
+        common::assert_rejected_stat(&r_native, "unexecuted_mod_key", stat);
+        common::approx(r_native.metrics[&Spirit], 100.);
+
+        let orphan_weapon = BuildSpec {
+            packets: vec![
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    ..common::item_pkt("orphan_w", SlotKind::WeaponMain, &[(stat, 20., true)])
+                },
+                common::passive_pkt("base", &[("base_spirit", 100.)]),
+            ],
+            ..Default::default()
+        };
+        let r_orphan = common::eval_pack(&pack, orphan_weapon, &[Spirit]);
+        common::assert_rejected_stat(&r_orphan, "unexecuted_mod_key", stat);
+        common::approx(r_orphan.metrics[&Spirit], 100.);
+
+        let passive_bad = BuildSpec {
+            packets: vec![
+                common::passive_pkt("p_bad", &[(stat, 20.)]),
+                common::passive_pkt("base", &[("base_spirit", 100.)]),
+            ],
+            ..Default::default()
+        };
+        let r_passive = common::eval_pack(&pack, passive_bad, &[Spirit]);
+        common::assert_rejected_stat(&r_passive, "unexecuted_mod_key", stat);
+        common::approx(r_passive.metrics[&Spirit], 100.);
+    }
+}

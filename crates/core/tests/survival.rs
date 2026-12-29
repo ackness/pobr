@@ -6,8 +6,8 @@ pub mod common;
 use common::{
     activate, add_passives, add_stat, approx, approx_eps, assert_complete, assert_only_reason,
     assert_pack, assert_pack_values, assert_reason, assert_values, assert_values_eps, checked,
-    complete_metrics, equip_armour, eval_build, link_buff, load_pack, pack_eval, passive_build,
-    passive_pkt, set_var, with_condition,
+    complete_metrics, equip_armour, eval_build, eval_pack, link_buff, load_pack, pack_eval,
+    passive_build, passive_pkt, set_var, with_condition,
 };
 
 use pobr_core::{BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
@@ -1439,7 +1439,14 @@ fn ascendancy_defences_varashta_oracle_lich_shaman_and_warbringer() {
         [(Evasion, 300.), (EsRechargeRateMult, 100.)],
     );
     activate(&mut es_conds, ConditionKey::OnLowEs);
-    assert_values(es_conds, [(Evasion, 200.), (EsRechargeRateMult, 140.)]);
+    let r_low_box = eval_build(es_conds, &[Evasion, EsRechargeRateMult]);
+    approx(r_low_box.metrics[&Evasion], 200.);
+    approx(r_low_box.metrics[&EsRechargeRateMult], 140.);
+    assert_only_reason(
+        &r_low_box,
+        "missing_scenario_input:missing_energy_shield_pct",
+        1,
+    );
 
     // At 0 max ES, OnLowEs is ineligible and phys armour bonus is 0.
     let mut no_es = djinn;
@@ -2183,4 +2190,464 @@ fn seraphs_heart_and_grim_bargain_settle_expected_mitigation_and_darkness_rates(
     activate(&mut grim, ConditionKey::CritRecently);
     let r_crit = checked(pack_eval(grim, &[MaxLife]));
     approx(r_crit.skill_use["darkness_per_second"], 3.);
+}
+
+#[test]
+fn low_es_and_not_on_low_es_defences_are_mutually_exclusive_across_inputs() {
+    use pobr_core::ScenarioVar::MissingEnergyShieldPct;
+    let phys_max_hit = |budget: f64, armour: f64| {
+        if armour <= 0. {
+            budget
+        } else {
+            (budget + (budget * budget + 0.4 * armour * budget).sqrt()) / 2.
+        }
+    };
+    let make_raw = |base_es: f64, missing: Option<f64>, low_box: bool, full_box: bool| {
+        let mut b = passive_build(
+            "es_mutex",
+            &[
+                (
+                    "defend_with_%_of_armour_while_not_on_low_energy_shield",
+                    120.,
+                ),
+                (
+                    "djinn_ascendancy_energy_shield_recharge_rate_+%_final_on_low_energy_shield",
+                    40.,
+                ),
+                ("evasion_rating_+%_while_es_full", 50.),
+            ],
+        );
+        b.base_life = 1000.;
+        b.base_es = base_es;
+        b.base_armour = 5000.;
+        b.base_evasion = 200.;
+        if let Some(pct) = missing {
+            set_var(&mut b, MissingEnergyShieldPct, pct);
+        }
+        if low_box {
+            activate(&mut b, ConditionKey::OnLowEs);
+        }
+        if full_box {
+            activate(&mut b, ConditionKey::OnFullEs);
+        }
+        eval_build(b, &[Armour, Evasion, EsRechargeRateMult, PhysMaxHit])
+    };
+    let make = |base_es: f64, missing: Option<f64>, low_box: bool, full_box: bool| {
+        checked(make_raw(base_es, missing, low_box, full_box))
+    };
+
+    // 1. Only `on_low_es` checkbox (no missing_energy_shield_pct): boolean metrics stay mutually
+    //    exclusive (140% recharge, 100% armour = 5000, 200 evasion), while continuous ES hit pools
+    //    refuse to assume 100% MaxEs and report `missing_scenario_input:missing_energy_shield_pct`.
+    let r_box = make_raw(1000., None, true, true);
+    approx(r_box.metrics[&EsRechargeRateMult], 140.);
+    approx(r_box.metrics[&Armour], 5000.);
+    approx(r_box.metrics[&Evasion], 200.);
+    approx(r_box.metrics[&PhysMaxHit], phys_max_hit(1000., 5000.));
+    assert_only_reason(
+        &r_box,
+        "missing_scenario_input:missing_energy_shield_pct",
+        1,
+    );
+    assert!(r_box.relevant_vars.contains(&MissingEnergyShieldPct));
+
+    // 2. Explicit 0% missing ES overrides `on_low_es` checkbox -> not on low ES (120% armour = 6000).
+    let r_zero = make(1000., Some(0.), true, true);
+    assert!(!r_zero.derived_conditions.contains(&ConditionKey::OnLowEs));
+    approx(r_zero.metrics[&EsRechargeRateMult], 100.);
+    approx(r_zero.metrics[&Armour], 6000.);
+    approx(r_zero.metrics[&Evasion], 300.);
+    approx(r_zero.metrics[&PhysMaxHit], phys_max_hit(2000., 6000.));
+
+    // 3. Explicit 64% missing ES (36% current ES > 35%) -> not on low ES, not full ES.
+    let r_64 = make(1000., Some(64.), true, true);
+    assert!(!r_64.derived_conditions.contains(&ConditionKey::OnLowEs));
+    approx(r_64.metrics[&EsRechargeRateMult], 100.);
+    approx(r_64.metrics[&Armour], 6000.);
+    approx(r_64.metrics[&Evasion], 200.);
+    approx(r_64.metrics[&PhysMaxHit], phys_max_hit(1360., 6000.));
+
+    // 4. Explicit 65% missing ES (35% current ES <= 35%) -> on low ES.
+    let r_65 = make(1000., Some(65.), false, true);
+    assert!(r_65.derived_conditions.contains(&ConditionKey::OnLowEs));
+    approx(r_65.metrics[&EsRechargeRateMult], 140.);
+    approx(r_65.metrics[&Armour], 5000.);
+    approx(r_65.metrics[&Evasion], 200.);
+    approx(r_65.metrics[&PhysMaxHit], phys_max_hit(1350., 5000.));
+
+    // 5. Explicit 100% missing ES (0% current ES) -> on low ES, 0 ES pool.
+    let r_100 = make(1000., Some(100.), false, true);
+    assert!(r_100.derived_conditions.contains(&ConditionKey::OnLowEs));
+    approx(r_100.metrics[&EsRechargeRateMult], 140.);
+    approx(r_100.metrics[&Armour], 5000.);
+    approx(r_100.metrics[&Evasion], 200.);
+    approx(r_100.metrics[&PhysMaxHit], phys_max_hit(1000., 5000.));
+
+    // 6. Zero max ES -> neither OnLowEs, OnFullEs, nor not_on_low_es triggers.
+    for (missing, low_box) in [(None, false), (None, true), (Some(0.), false)] {
+        let r_no_es = make(0., missing, low_box, true);
+        assert!(!r_no_es.derived_conditions.contains(&ConditionKey::OnLowEs));
+        approx(r_no_es.metrics[&EsRechargeRateMult], 100.);
+        approx(r_no_es.metrics[&Armour], 5000.);
+        approx(r_no_es.metrics[&Evasion], 200.);
+        approx(r_no_es.metrics[&PhysMaxHit], phys_max_hit(1000., 5000.));
+    }
+
+    // 7. Disciple of Varashta (nodes 56857 + 46091): toggling only `OnLowEs` must never combine
+    //    low-ES recharge with 100%-ES phys armour/pool; supplying `MissingEnergyShieldPct = 65`
+    //    restores complete, exact settlement.
+    let pack = load_pack();
+    let mut djinn = BuildSpec {
+        base_life: 1000.,
+        base_es: 2000.,
+        allocated_passives: vec![56857, 46091],
+        ..Default::default()
+    };
+    activate(&mut djinn, ConditionKey::OnLowEs);
+    let r_djinn_ambig = eval_pack(
+        &pack,
+        djinn.clone(),
+        &[Armour, FireMaxHit, PhysMaxHit, EsRechargeRateMult],
+    );
+    assert_only_reason(
+        &r_djinn_ambig,
+        "missing_scenario_input:missing_energy_shield_pct",
+        1,
+    );
+    approx(r_djinn_ambig.metrics[&EsRechargeRateMult], 140.);
+    approx(r_djinn_ambig.metrics[&Armour], 0.);
+    approx(r_djinn_ambig.metrics[&FireMaxHit], 1000.);
+    approx(r_djinn_ambig.metrics[&PhysMaxHit], 1000.);
+
+    // Even when HitPools bypasses 100% of ES, node 56857 reading CurrentEs still fails closed.
+    let mut djinn_bypass = djinn.clone();
+    add_stat(
+        &mut djinn_bypass,
+        "bypass",
+        "base_all_damage_bypass_energy_shield_%",
+        100.,
+    );
+    let r_djinn_bypass = eval_pack(&pack, djinn_bypass, &[PhysMaxHit, EsRechargeRateMult]);
+    assert_only_reason(
+        &r_djinn_bypass,
+        "missing_scenario_input:missing_energy_shield_pct",
+        1,
+    );
+    approx(r_djinn_bypass.metrics[&PhysMaxHit], 1000.);
+    approx(r_djinn_bypass.metrics[&EsRechargeRateMult], 140.);
+
+    set_var(&mut djinn, MissingEnergyShieldPct, 65.);
+    let expected_low = phys_max_hit(1700., 420.);
+    assert_pack_values(
+        &pack,
+        djinn,
+        [
+            (Armour, 0.),
+            (FireMaxHit, 1700.),
+            (PhysMaxHit, expected_low),
+            (EsRechargeRateMult, 140.),
+        ],
+    );
+}
+
+#[test]
+fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_modeled() {
+    use common::{assert_rejected_stat, entity_item_pkt, item_pkt};
+
+    let pack = load_pack();
+    let life_a = "Metadata/Items/Flasks/FourFlaskLife7";
+    let life_b = "Metadata/Items/Flasks/FourFlaskLife6";
+    let mana_a = "Metadata/Items/Flasks/FourFlaskMana7";
+    let charm_id = "Metadata/Items/Flasks/FourCharm1";
+
+    // 1. Local flask recovery mods scale ONLY their owning flask, never another flask or global mult.
+    let base_flasks = BuildSpec {
+        equipped_bases: vec![
+            (SlotKind::Flask, life_a.into()),
+            (SlotKind::Flask, life_b.into()),
+            (SlotKind::Flask, mana_a.into()),
+        ],
+        ..Default::default()
+    };
+    let r_base = checked(eval_pack(
+        &pack,
+        base_flasks.clone(),
+        &[FlaskRecoveryMult, FlaskManaRecoveryMult, ChaosRes],
+    ));
+    let mut owned = base_flasks.clone();
+    owned.packets.push(entity_item_pkt(
+        "life_a_mods",
+        SlotKind::Flask,
+        life_a,
+        true,
+        &[
+            ("local_flask_life_to_recover_+%", 20., true),
+            ("local_flask_life_to_recover_+%_final", 25., true),
+            ("local_flask_always_drinking", 1., true),
+        ],
+    ));
+    owned.packets.push(entity_item_pkt(
+        "mana_a_mods",
+        SlotKind::Flask,
+        mana_a,
+        true,
+        &[("local_flask_mana_to_recover_+%", 15., true)],
+    ));
+    add_stat(
+        &mut owned,
+        "during",
+        "chaos_resistance_+_while_using_flask",
+        20.,
+    );
+    let r_owned = checked(eval_pack(
+        &pack,
+        owned,
+        &[FlaskRecoveryMult, FlaskManaRecoveryMult, ChaosRes],
+    ));
+    approx(r_owned.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_owned.metrics[&FlaskManaRecoveryMult], 100.);
+    approx(r_owned.metrics[&ChaosRes], 20.);
+    assert!(
+        r_owned
+            .derived_conditions
+            .contains(&ConditionKey::DuringFlask)
+    );
+    approx(r_owned.flasks[0].life, r_base.flasks[0].life * 1.20 * 1.25);
+    approx(r_owned.flasks[1].life, r_base.flasks[1].life);
+    approx(r_owned.flasks[2].mana, r_base.flasks[2].mana * 1.15);
+
+    // Mismatched flask resource, armour carrying local_flask_always_drinking, charm, and orphan flask fail closed.
+    let mut wrong_mana = base_flasks.clone();
+    wrong_mana.packets.push(entity_item_pkt(
+        "mana_with_life_mod",
+        SlotKind::Flask,
+        mana_a,
+        true,
+        &[("local_flask_life_to_recover_+%", 50., true)],
+    ));
+    let r_wm = eval_pack(&pack, wrong_mana, &[FlaskRecoveryMult]);
+    assert_rejected_stat(&r_wm, "unmapped_stat_id", "local_flask_life_to_recover_+%");
+    approx(r_wm.flasks[0].life, r_base.flasks[0].life);
+
+    let mut armour_drink = BuildSpec {
+        packets: vec![
+            item_pkt(
+                "chest",
+                SlotKind::Armour,
+                &[("local_flask_always_drinking", 1., true)],
+            ),
+            passive_pkt("during", &[("chaos_resistance_+_while_using_flask", 20.)]),
+        ],
+        ..Default::default()
+    };
+    let r_ad = eval_pack(&pack, armour_drink.clone(), &[ChaosRes]);
+    assert_rejected_stat(&r_ad, "unmapped_stat_id", "local_flask_always_drinking");
+    approx(r_ad.metrics[&ChaosRes], 0.);
+    assert!(!r_ad.derived_conditions.contains(&ConditionKey::DuringFlask));
+
+    armour_drink
+        .equipped_bases
+        .push((SlotKind::Charm, charm_id.into()));
+    armour_drink.packets = vec![entity_item_pkt(
+        "charm_drink",
+        SlotKind::Charm,
+        charm_id,
+        true,
+        &[("local_flask_always_drinking", 1., true)],
+    )];
+    assert_rejected_stat(
+        &eval_pack(&pack, armour_drink, &[MaxLife]),
+        "unmapped_stat_id",
+        "local_flask_always_drinking",
+    );
+
+    let orphan_flask = BuildSpec {
+        packets: vec![item_pkt(
+            "orphan_flask",
+            SlotKind::Flask,
+            &[("local_flask_life_to_recover_+%_final", 25., true)],
+        )],
+        ..Default::default()
+    };
+    assert_rejected_stat(
+        &eval_build(orphan_flask, &[FlaskRecoveryMult]),
+        "unmapped_stat_id",
+        "local_flask_life_to_recover_+%_final",
+    );
+
+    // 2. Local spirit mods only resolve on an owning sceptre; armour/passive sources fail closed.
+    let sceptre_id = "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre1";
+    let sceptre_ok = BuildSpec {
+        equipped_bases: vec![(SlotKind::WeaponMain, sceptre_id.into())],
+        skip_base_implicits: true,
+        packets: vec![entity_item_pkt(
+            "sceptre",
+            SlotKind::WeaponMain,
+            sceptre_id,
+            false,
+            &[
+                ("base_spirit", 184., false),
+                ("local_spirit", 20., true),
+                ("local_spirit_+%", 15., true),
+            ],
+        )],
+        ..Default::default()
+    };
+    assert_pack_values(&pack, sceptre_ok, [(Spirit, 184.)]);
+
+    for (id, stat, val) in [
+        ("armour_flat_spirit", "local_spirit", 50.),
+        ("armour_pct_spirit", "local_spirit_+%", 30.),
+    ] {
+        let bad_armour = BuildSpec {
+            packets: vec![
+                item_pkt(id, SlotKind::Armour, &[(stat, val, true)]),
+                passive_pkt("base", &[("base_spirit", 100.)]),
+            ],
+            ..Default::default()
+        };
+        let r_bad = eval_pack(&pack, bad_armour, &[Spirit]);
+        assert_rejected_stat(&r_bad, "unexecuted_mod_key", stat);
+        approx(r_bad.metrics[&Spirit], 100.);
+    }
+
+    // 3. Charm slot stats are combat-modeled (never NoCombatEffect), and non-belt local slots fail closed.
+    let belt_id = "Metadata/Items/Belts/FourBelt1";
+    let mut charm_b = BuildSpec {
+        packets: vec![
+            entity_item_pkt(
+                "belt",
+                SlotKind::Jewellery,
+                belt_id,
+                true,
+                &[("local_charm_slots", 1., true)],
+            ),
+            passive_pkt("eff", &[("charm_effect_+%_per_empty_charm_slot", 10.)]),
+        ],
+        ..Default::default()
+    };
+    let r1 = checked(eval_pack(&pack, charm_b.clone(), &[CharmUtilityMult]));
+    approx(r1.metrics[&CharmUtilityMult], 110.);
+    assert_eq!(r1.coverage_gate.modeled_slots, 2);
+    assert_eq!(r1.coverage_gate.no_combat_slots, 0);
+
+    charm_b.packets[0].slots.push(pobr_core::StatSlot {
+        stat_id: "local_additional_charm_slots".into(),
+        value: 2.,
+        is_local: true,
+    });
+    let r2 = checked(eval_pack(&pack, charm_b.clone(), &[CharmUtilityMult]));
+    approx(r2.metrics[&CharmUtilityMult], 130.);
+    assert_eq!(r2.coverage_gate.modeled_slots, 3);
+    assert_eq!(r2.coverage_gate.no_combat_slots, 0);
+
+    add_stat(&mut charm_b, "passive_charm", "num_charm_slots", 2.);
+    let r3 = checked(eval_pack(&pack, charm_b.clone(), &[CharmUtilityMult]));
+    approx(r3.metrics[&CharmUtilityMult], 150.);
+    assert_eq!(r3.coverage_gate.modeled_slots, 4);
+    assert_eq!(r3.coverage_gate.no_combat_slots, 0);
+
+    // Non-belt equipment, unknown-base Amulet / WeGame Chakra, and pack-backed orphan empty
+    // entity_id Jewellery packets carrying local_additional_charm_slots all fail closed.
+    for (name, slot, entity) in [
+        (
+            "helmet_bad",
+            SlotKind::Armour,
+            "Metadata/Items/Armours/Helmets/FourHelmetInt1",
+        ),
+        ("chest_bad", SlotKind::Armour, BODY_ARMOUR),
+        (
+            "ring_bad",
+            SlotKind::Jewellery,
+            "Metadata/Items/Rings/FourRing1",
+        ),
+        ("orphan_jewellery_empty", SlotKind::Jewellery, ""),
+        ("wg_item:0:Amulet:local", SlotKind::Jewellery, ""),
+        ("wg_item:1:Chakra:local", SlotKind::Jewellery, ""),
+        ("ui_slot:amulet", SlotKind::Jewellery, ""),
+        ("ui_slot:amulet_spoof", SlotKind::Jewellery, "belt"),
+    ] {
+        let mut bad = charm_b.clone();
+        bad.packets.push(entity_item_pkt(
+            name,
+            slot,
+            entity,
+            true,
+            &[("local_additional_charm_slots", 2., true)],
+        ));
+        let r_bad = eval_pack(&pack, bad, &[CharmUtilityMult]);
+        assert_rejected_stat(&r_bad, "unmapped_stat_id", "local_additional_charm_slots");
+        approx(r_bad.metrics[&CharmUtilityMult], 150.);
+    }
+
+    // Custom `"belt"` entity_id works in both pack-backed and packless synthetic builds.
+    let custom_belt = BuildSpec {
+        packets: vec![
+            entity_item_pkt(
+                "ui_slot:belt",
+                SlotKind::Jewellery,
+                "belt",
+                true,
+                &[
+                    ("local_charm_slots", 1., true),
+                    ("local_additional_charm_slots", 1., true),
+                ],
+            ),
+            passive_pkt("eff", &[("charm_effect_+%_per_empty_charm_slot", 10.)]),
+        ],
+        ..Default::default()
+    };
+    assert_pack_values(&pack, custom_belt.clone(), [(CharmUtilityMult, 120.)]);
+    assert_values(custom_belt, [(CharmUtilityMult, 120.)]);
+}
+
+#[test]
+fn overwhelming_strike_scales_stun_buildup_by_current_hit_crit_chance_not_crit_recently() {
+    use pobr_core::WeaponSpec;
+
+    // 1. Cross-matrix: {0%, 50%, 100%} crit chance x {CritRecently off, on} on passive node 57388.
+    let pack = load_pack();
+    for (base_crit, expected_stun) in [(0., 100.), (50., 115.), (100., 130.)] {
+        for crit_recently in [false, true] {
+            let mut b = BuildSpec {
+                weapons: vec![common::main_hand(100., 1., base_crit)],
+                allocated_passives: vec![57388],
+                ..Default::default()
+            };
+            if crit_recently {
+                activate(&mut b, ConditionKey::CritRecently);
+            }
+            let r = checked(eval_pack(&pack, b, &[StunBuildup]));
+            approx(r.metrics[&StunBuildup], expected_stun);
+        }
+    }
+
+    // 2. Conditional crit chance is NOT multiplied by hit_chance (< 100% accuracy still yields 130% at 100% crit).
+    let mut low_hit = BuildSpec {
+        weapons: vec![common::main_hand(100., 1., 100.)],
+        allocated_passives: vec![57388],
+        ..Default::default()
+    };
+    low_hit.scenario.enemy_evasion = Some(5000.);
+    let r_hit = checked(eval_pack(&pack, low_hit, &[CritChance, StunBuildup]));
+    assert!(r_hit.metrics[&CritChance] < 100.);
+    approx(r_hit.metrics[&StunBuildup], 130.);
+
+    // 3. Dual-wield preserves per-hand crit weighting (MH 100% crit = 130, OH 0% crit = 100 -> mean 115).
+    let dw = BuildSpec {
+        weapons: vec![
+            common::main_hand(100., 1., 100.),
+            WeaponSpec {
+                slot: SlotKind::WeaponOff,
+                base_phys_min: 100.,
+                base_phys_max: 100.,
+                base_aps: 1.,
+                base_crit_pct: 0.,
+                ..Default::default()
+            },
+        ],
+        allocated_passives: vec![57388],
+        ..Default::default()
+    };
+    assert_pack_values(&pack, dw, [(StunBuildup, 115.)]);
 }

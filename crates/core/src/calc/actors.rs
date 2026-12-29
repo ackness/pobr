@@ -59,6 +59,7 @@ pub(crate) struct LocalWeaponMods {
     pub(super) accuracy: f64,
     pub(super) bleed_chance: f64,
     pub(super) stun_buildup_inc: f64,
+    pub(super) attack_chain_chance: f64,
     pub(super) impales_on_hit: f64,
     pub(super) corrupted_blood_on_hit_pct: f64,
     ally_rally_pct: f64,
@@ -124,6 +125,11 @@ impl LocalWeaponMods {
             ModKey::LocalBleedChance => self.bleed_chance += ev,
             ModKey::Buildup if mode == AggMode::Inc && req == (TagMask::STUN | TagMask::ATTACK) => {
                 self.stun_buildup_inc += ev;
+            }
+            ModKey::Projectile(crate::ProjectileStat::ChainChance)
+                if mode == AggMode::Base && req == TagMask::ATTACK =>
+            {
+                self.attack_chain_chance += ev;
             }
             ModKey::ImpalesOnHit if mode == AggMode::Base => self.impales_on_hit += ev,
             ModKey::CorruptedBloodOnHitPct => self.corrupted_blood_on_hit_pct += ev,
@@ -390,9 +396,7 @@ impl<'a> ActorBuildCtx<'a> {
         let flag = restriction || matches!(kind, P::Fork | P::AlwaysPierce | P::PierceAfterFork);
         let ok = match kind {
             P::ChainChance if req == TagMask::ATTACK => {
-                scope.has_weapon
-                    && self.build.attack_base.is_none()
-                    && self.build.weapons.len() == 1
+                scope.has_weapon && !scope.is_squire_pkt && self.build.attack_base.is_none()
             }
             _ => !flag || v0 == 1.,
         };
@@ -964,6 +968,16 @@ impl ActorRouter {
             return;
         }
         if *target == TargetSel::SelfItem && !local_proc {
+            if acx.init_snap.has_ambiguous_low_es()
+                && tags.iter().any(mod_store::tag_reads_current_es)
+            {
+                self.reject(
+                    bound,
+                    group,
+                    "missing_scenario_input:missing_energy_shield_pct",
+                );
+                return;
+            }
             let Some(ev) = eval_tags(val, tags, acx.init_snap) else {
                 return;
             };
@@ -1037,6 +1051,16 @@ impl ActorRouter {
         let lo = slot_val(&bound.slot_values, *min_slot);
         let hi = bound.slot_values.get(*max_slot).map_or(lo, |s| s.value);
         if *target == TargetSel::SelfItem && scope.has_weapon {
+            if acx.init_snap.has_ambiguous_low_es()
+                && tags.iter().any(mod_store::tag_reads_current_es)
+            {
+                self.reject(
+                    bound,
+                    group,
+                    "missing_scenario_input:missing_energy_shield_pct",
+                );
+                return;
+            }
             if let (Some(a), Some(b)) = (
                 eval_tags(lo, tags, acx.init_snap),
                 eval_tags(hi, tags, acx.init_snap),

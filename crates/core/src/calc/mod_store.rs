@@ -149,36 +149,37 @@ fn apply_support_majority_conds(build: &BuildSpec, conditions: &mut BTreeSet<Con
     }
 }
 
-fn is_belt_entity(entity_id: &str) -> bool {
-    // Preserve packless (`""`) and custom web (`"belt"`) belt IDs; `ItemCategory` has no `Belt`
-    // variant yet, so check the path segment directly.
-    entity_id.is_empty() || entity_id == "belt" || entity_id.rsplit('/').nth(1) == Some("Belts")
+fn is_non_belt_jewellery_source(id: &str) -> bool {
+    if id.starts_with("ui_slot:amulet") {
+        return true;
+    }
+    id.strip_prefix("wg_item:")
+        .and_then(|rest| rest.split_once(':'))
+        .is_some_and(|(_, tail)| tail.starts_with("Amulet") || tail.starts_with("Chakra"))
 }
 
-fn count_empty_charm_slots(build: &BuildSpec) -> f64 {
-    let charm_slots: f64 = build
-        .packets
-        .iter()
-        .filter(|p| !p.instance_id.is_squire())
-        .flat_map(|p| {
-            let belt =
-                p.domain.slot() == SlotKind::Jewellery && is_belt_entity(&p.provenance.entity_id);
-            p.slots
-                .iter()
-                .filter_map(move |s| match s.stat_id.as_str() {
-                    "num_charm_slots" => Some(s.value),
-                    "local_charm_slots" | "local_additional_charm_slots" if belt => Some(s.value),
-                    _ => None,
-                })
-        })
-        .sum::<f64>()
-        .clamp(0., 6.);
+pub(super) fn is_belt_packet(pkt: &crate::SourcePacket, slot: SlotKind, pack_loaded: bool) -> bool {
+    if slot != SlotKind::Jewellery
+        || pkt.provenance.ring.is_some()
+        || is_non_belt_jewellery_source(&pkt.instance_id.0)
+    {
+        return false;
+    }
+    // Reject empty `entity_id` when a GamePack is loaded so unknown-base amulets, WeGame Chakra
+    // slots, and orphan Jewellery packets fail closed; keep custom web `"belt"` and packless tests.
+    let entity = pkt.provenance.entity_id.as_str();
+    entity == "belt"
+        || entity.rsplit('/').nth(1) == Some("Belts")
+        || (!pack_loaded && entity.is_empty())
+}
+
+fn count_empty_charm_slots(build: &BuildSpec, charm_slots: f64) -> f64 {
     let equipped_charms = build
         .equipped_bases
         .iter()
         .filter(|(slot, _)| *slot == SlotKind::Charm)
         .count() as f64;
-    (charm_slots - equipped_charms).max(0.)
+    (charm_slots.clamp(0., 6.) - equipped_charms).max(0.)
 }
 
 #[inline]
@@ -198,7 +199,11 @@ pub(super) fn uses_frenzy_on_use(tags: &[ModTag]) -> bool {
 }
 
 impl StatSnapshot {
-    pub(crate) fn from_build(build: &BuildSpec, pack: Option<&crate::GamePack>) -> Self {
+    pub(crate) fn from_build(
+        build: &BuildSpec,
+        pack: Option<&crate::GamePack>,
+        charm_slots: f64,
+    ) -> Self {
         let mut conditions = build.scenario.conditions.clone();
         apply_support_majority_conds(build, &mut conditions);
         let started_shapeshifted = conditions.contains(&ConditionKey::Shapeshifted);
@@ -246,7 +251,7 @@ impl StatSnapshot {
             block_chance: build.base_block_chance,
             wielded: [SlotKind::WeaponMain, SlotKind::WeaponOff].map(|s| weapon_context(build, s)),
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
-            empty_charm_slots: count_empty_charm_slots(build),
+            empty_charm_slots: count_empty_charm_slots(build, charm_slots),
             dual_wielding: build.weapons.len() >= 2,
             started_shapeshifted,
             is_sand_disk: build.is_sand_disk,
@@ -635,6 +640,47 @@ impl StatSnapshot {
             other => has(other),
         }
     }
+
+    /// True when `OnLowEs` is asserted via boolean toggle without an explicit missing-ES
+    /// percentage, leaving continuous current-ES pools and scalings underdetermined.
+    pub(crate) fn has_ambiguous_low_es(&self) -> bool {
+        self.max_es > 0.
+            && !self.vars.contains_key(&ScenarioVar::MissingEnergyShieldPct)
+            && self.has_cond(ConditionKey::OnLowEs)
+    }
+}
+
+pub(crate) fn tag_reads_current_es(tag: &ModTag) -> bool {
+    use StatRef::{CurrentEs, CurrentEsPct};
+    matches!(
+        tag,
+        ModTag::StatThresh {
+            stat: CurrentEs | CurrentEsPct,
+            ..
+        } | ModTag::PerStat {
+            stat: CurrentEs | CurrentEsPct,
+            ..
+        } | ModTag::InvPerStat {
+            stat: CurrentEs | CurrentEsPct,
+        } | ModTag::PercentStat {
+            stat: CurrentEs | CurrentEsPct,
+            ..
+        } | ModTag::BuffGrant(CurrentEs | CurrentEsPct)
+    )
+}
+
+fn tags_active_without_current_es(
+    val: f64,
+    tags: &[ModTag],
+    snap: &StatSnapshot,
+    links: [u32; 3],
+) -> bool {
+    if !tags.iter().any(tag_reads_current_es) {
+        return false;
+    }
+    tags.iter()
+        .filter(|t| !tag_reads_current_es(t))
+        .all(|t| eval_with_links(val, std::slice::from_ref(t), snap, links).is_some())
 }
 
 /// Evaluates a composable tag chain against a modifier value and immutable snapshot.
@@ -670,6 +716,9 @@ fn eval_with_links(
     links: [u32; 3],
 ) -> Option<f64> {
     for tag in tags {
+        if snap.has_ambiguous_low_es() && tag_reads_current_es(tag) {
+            return None;
+        }
         match *tag {
             // All qualifiers must match the same item, even when either hand is eligible.
             ModTag::Equipped(slot)
@@ -830,12 +879,32 @@ impl ModStore {
         self.entries.contains_key(&(target, key))
     }
 
+    pub(crate) fn has_active_current_es_tag(&self, snap: &StatSnapshot) -> bool {
+        self.entries
+            .values()
+            .flatten()
+            .any(|e| tags_active_without_current_es(e.val, &e.tags, snap, self.connected))
+            || self.conversions.iter().any(|c| {
+                tags_active_without_current_es(
+                    c.modifier.val,
+                    &c.modifier.tags,
+                    snap,
+                    self.connected,
+                )
+            })
+            || self
+                .ranges
+                .iter()
+                .any(|r| tags_active_without_current_es(1., &r.tags, snap, self.connected))
+    }
+
     pub(crate) fn view<'a>(&'a self, target: TargetSel, snap: &'a StatSnapshot) -> ModView<'a> {
         ModView {
             store: self,
             target,
             snap,
             local: None,
+            local_attack_chain_chance: 0.,
         }
     }
 }
@@ -850,6 +919,7 @@ pub(crate) struct ModView<'a> {
     pub(super) target: TargetSel,
     pub(crate) snap: &'a StatSnapshot,
     local: Option<&'a ModStore>,
+    local_attack_chain_chance: f64,
 }
 
 impl<'a> ModView<'a> {
@@ -860,6 +930,12 @@ impl<'a> ModView<'a> {
             local: Some(local),
             ..self
         }
+    }
+
+    /// Overlay the active weapon hand's local attack chain chance during projectile impact settlement.
+    pub(super) fn with_local_chain_chance(mut self, pct: f64) -> Self {
+        self.local_attack_chain_chance = pct;
+        self
     }
 
     /// Change the recipient while retaining the same skill's linked modifiers.
@@ -1098,6 +1174,11 @@ impl<'a> ModView<'a> {
             }
         }
         if self.local.is_none() {
+            if k == ModKey::Projectile(crate::ProjectileStat::ChainChance)
+                && c.matches(TagMask::ATTACK, TagMask::NONE)
+            {
+                *base += self.local_attack_chain_chance;
+            }
             self.apply_main_skill_synthetic(k, c, base, inc, more);
         }
         if self.snap.conditions.contains(&ConditionKey::Onslaught) {
