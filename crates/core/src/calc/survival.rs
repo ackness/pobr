@@ -607,6 +607,15 @@ pub(super) fn evaluate_survival(
     } else {
         eff_es * 0.5
     };
+    let barrier = buffs
+        .iter()
+        .filter_map(|b| b.barrier(&snap).map(|(amount, _)| amount))
+        .fold(0., f64::max);
+    let (all_hits, elemental) = if v.flag(F::BarrierAllHits, none) {
+        (barrier, 0.)
+    } else {
+        (0., barrier)
+    };
     let pools = pools::HitPools {
         life: life_before_hit,
         ward: snap.ward,
@@ -621,7 +630,8 @@ pub(super) fn evaluate_survival(
         companion: BuffInput::hit_share(buffs, mods, &snap, gate),
     };
     // Only the immediate hit benefits. The debt still drains life over four seconds.
-    let [full_pool, chaos_pool] = pools.capacity(1. - delayed);
+    let capacity = |fraction| pools.capacity(fraction).map(|p| p + all_hits);
+    let [full_pool, chaos_pool] = capacity(1. - delayed);
 
     use crate::rules::{ModTag::PerStat, StatRef::DeflectChance};
     let armour_for_elem = build.scenario.armour_applies_to_elem;
@@ -718,7 +728,15 @@ pub(super) fn evaluate_survival(
                 f64::INFINITY
             }
         };
-        cost(hit[..4].iter().sum(), full) + cost(hit[4], chaos)
+        let chaos_drain = cost(hit[4], chaos);
+        let total = cost(hit[..4].iter().sum(), full) + chaos_drain;
+        if elemental == 0. {
+            return total;
+        }
+        // A shared barrier can extend the whole hit budget, but cannot protect
+        // against the physical and chaos portion even when some capacity remains.
+        let bypass = cost(hit[0], full) + chaos_drain;
+        bypass.max(total * full / (full + elemental))
     };
     let max_hits = D::ALL.map(|dt| {
         let mut unit = [0.; 5];
@@ -730,10 +748,10 @@ pub(super) fn evaluate_survival(
         if small_hit == 1. && types.next().is_none() {
             let i = dt.idx();
             let (flat, factor) = taken[i];
-            let pool = if dt == D::Chaos {
-                chaos_pool
-            } else {
-                full_pool
+            let pool = match dt {
+                D::Chaos => chaos_pool,
+                D::Physical => full_pool,
+                _ => full_pool + elemental,
             };
             let budget = pool / factor - flat;
             let hit = if i == 0 {
@@ -769,7 +787,10 @@ pub(super) fn evaluate_survival(
         if has_ci || build.scenario.incoming_chaos_hit <= 0.0 {
             (0.0, 0.0, 0.0)
         } else {
-            pools.chaos_hit(build.scenario.incoming_chaos_hit, delayed)
+            pools.chaos_hit(
+                (build.scenario.incoming_chaos_hit - all_hits).max(0.),
+                delayed,
+            )
         };
 
     let as_mult = if snap.has_cond(ConditionKey::ArcaneSurge) {
@@ -834,15 +855,19 @@ pub(super) fn evaluate_survival(
         }
         (dmg, hit)
     });
-    let companion_hit_taken = hit
+    let after_barrier = hit.map(|(_, damage)| {
+        let total = damage.iter().sum::<f64>();
+        (total - all_hits - elemental.min(damage[1..4].iter().sum())).max(0.)
+    });
+    let companion_hit_taken = after_barrier
         .filter(|_| pools.companion.0 > 0.)
-        .map(|(_, hit)| pools.redirect(hit.iter().sum()));
+        .map(|amount| pools.redirect(amount));
     let ehp = hit.and_then(|(dmg, mut hit)| {
         let chance = deflect_chance? / 100.;
         for (value, reduction) in hit.iter_mut().zip(prevented) {
             *value *= 1. - chance * reduction;
         }
-        let drain = drain_ratio(hit, pools.capacity(1.));
+        let drain = drain_ratio(hit, capacity(1.));
         let eff_block = (block_chance / 100.0) * (1.0 - block_dmg_taken);
         let hp = ((1.0 - evade_chance? / 100.0) * (1.0 - eff_block)).max(1e-9);
         Some(if drain == 0.0 {
@@ -857,13 +882,10 @@ pub(super) fn evaluate_survival(
         row.insert("max_nightguard".into(), pool.maximum);
         row.insert("nightguard_before_hit".into(), pool.available);
         row.insert("nightguard_reservation_seconds".into(), Nightguard::SECONDS);
-        if let Some((_, hit)) = hit
+        if let Some(amount) = after_barrier
             && !mana_conflict
         {
-            row.insert(
-                "nightguard_reserved_by_hit".into(),
-                pools.reserve(hit.iter().sum()),
-            );
+            row.insert("nightguard_reserved_by_hit".into(), pools.reserve(amount));
         }
     }
     let vu = mods.view(TargetSel::Player, &snap);

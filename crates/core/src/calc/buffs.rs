@@ -99,6 +99,7 @@ pub(crate) struct BuffInput {
     tags: TagMask,
     local: LocalBonuses,
     barrage: Option<[f64; 3]>,
+    barrier: Option<[f64; 3]>,
     pub(super) charge_interval: Option<f64>,
     grant: Option<TagMask>,
     demon_loss_per_minute: Option<f64>,
@@ -194,6 +195,14 @@ impl BuffInput {
         let spell = spell::Grant::take(stats, limit);
         let limit = limit.and_then(|key| stats.remove(key));
         let cycle = Cycle::take(stats);
+        let barrier = take_stats(
+            stats,
+            [
+                "aegis_unique_shield_max_value_from_%_armour_evasion",
+                "aegis_unique_shield_max_value_unscalable_cap",
+                "aegis_recharge_delay_ms",
+            ],
+        );
         let cry = warcry::Warcry::take(stats);
         let activation = marks::Activation::take(stats, &mut local, pack, level.level);
         local.count += n - stats.len();
@@ -227,6 +236,7 @@ impl BuffInput {
         if companions.is_none()
             && demon_loss_per_minute.is_none()
             && barrage.is_none()
+            && barrier.is_none()
             && charge_interval.is_none()
             && grant.is_none()
             && remnants.is_none()
@@ -248,6 +258,7 @@ impl BuffInput {
             shade,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             barrage,
+            barrier,
             spell,
             limit,
             charge_kind: spell::charge_kind(set),
@@ -304,6 +315,13 @@ impl BuffInput {
         self.remnants
             .as_mut()
             .is_some_and(|remnants| remnants.bind_colour(slot))
+    }
+
+    // Use character ratings, before any modifier to how we defend against a specific hit.
+    pub(super) fn barrier(&self, snap: &StatSnapshot) -> Option<(f64, f64)> {
+        let [pct, cap, delay] = self.barrier?;
+        let amount = (snap.armour + snap.evasion) * pct / 100.;
+        Some((amount.min(cap).max(0.), delay / 1000.))
     }
 
     // One fraction is shared by the eligible pack. Never add fractions from multiple links.
@@ -473,6 +491,15 @@ impl BuffInput {
         let p = mods
             .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
+        if let Some((capacity, seconds)) = self.barrier(snap) {
+            let key = if p.flag(crate::FlagId::BarrierAllHits, TagMask::NONE) {
+                "hit_barrier"
+            } else {
+                "elemental_barrier"
+            };
+            put(key, capacity);
+            put("barrier_recharge_seconds", seconds);
+        }
         if let Some(base) = self.limit {
             put("skill_limit", p.skill_limit(tags, base));
         }

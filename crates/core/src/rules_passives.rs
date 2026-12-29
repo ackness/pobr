@@ -280,6 +280,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("fully_broken_armour_and_sundered_armour_you_inflict_applies_to_all_damage", F::BrokenArmourHits),
         ("warbringer_overbreak_armour", F::ArmourOverbreak),
         ("base_armour_applies_to_chaos_damage", F::ArmourAppliesToChaos),
+        ("sorcery_ward_applies_to_physical_chaos", F::BarrierAllHits),
         ("lightning_resistance_does_not_apply_to_lighting_damage", F::NoLightningResForLightning),
         ("crits_have_culling_strike", F::CritCullingStrike),
         ("critical_strike_chance_cannot_be_rerolled", F::CannotRerollCrit),

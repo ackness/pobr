@@ -274,6 +274,41 @@ fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
 }
 
 #[test]
+fn a_single_barrier_covers_only_eligible_hit_damage() {
+    let Some(pack) = load_pack() else { return };
+    let id = "SorceryWardPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![common::level_20(id)],
+        base_armour: 1000.,
+        ..Default::default()
+    };
+    b.scenario.incoming_chaos_hit = 600.;
+    for (all, fire, ehp) in [
+        (0., 500., 1300.),
+        (0., 100., 1000. / 0.9),
+        (1., 100., 1300.),
+    ] {
+        let mut state = b.clone();
+        add_stat(
+            &mut state,
+            "types",
+            "sorcery_ward_applies_to_physical_chaos",
+            all,
+        );
+        state.scenario.enemy_hit_damage = Some([0., fire, 0., 0., 1000. - fire]);
+        let expected = [
+            (FireMaxHit, 1300.),
+            (ChaosMaxHit, 1000. + all * 300.),
+            (ChaosLifeTaken, 600. - all * 300.),
+            (Ehp, ehp),
+            (GuardPool, 0.),
+        ];
+        let r = assert_pack_values(&pack, state, expected);
+        approx(r.buff_stats[id]["barrier_recharge_seconds"], 6.1);
+    }
+}
+
+#[test]
 fn the_strongest_guard_only_protects_while_active() {
     let stun_mods = [
         ("gain_X_guard_on_stun", 66.),

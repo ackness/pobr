@@ -885,6 +885,7 @@ pub enum FlagId {
     NoInherentManaRegen,
     SpiritDoesNotExist,
     Nightguard,
+    BarrierAllHits,
     ArcaneSurgeToLifeRegen,
     IndomitableWill,
     ArmourAppliesToChaos,
