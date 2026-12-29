@@ -348,7 +348,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     )?;
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[
-        ("guard_on_stun_guard_duration_ms", K::BuffDuration, MILLISECONDS, TM::GUARD),
+        ("guard_on_stun_guard_duration_ms", K::GuardDuration, MILLISECONDS, TM::NONE),
         ("unique_quill_rain_damage_+%_final", K::Damage, MORE, TM::ATTACK),
         ("all_damage_gained_as_cold_instead", K::Flag(F::GainAllAsColdInstead), FLAG, TM::NONE),
         ("hits_ignore_enemy_elemental_resistances", K::Flag(F::IgnoreEnemyRes), FLAG, TM::ELEM),

@@ -838,8 +838,14 @@ impl StageOutputs {
                         ModKey::BannerExposure => {
                             conds.extend([C::BannerPlanted, C::EnemyInBanner]);
                         }
-                        ModKey::StackLimit if *req == TagMask::TEACHINGS => {
+                        ModKey::GuardPool => {
+                            conds.insert(C::GuardActive);
+                        }
+                        ModKey::StackLimit(V::MountainTeachings) => {
                             vars.extend([V::MountainTeachings, V::SecondsSinceMountainTeaching]);
+                        }
+                        ModKey::StackLimit(var) => {
+                            vars.insert(var);
                         }
                         ModKey::Flag(FlagId::GrantElementalArchon) => {
                             vars.insert(V::SecondsSinceArchonLost);
@@ -1699,8 +1705,9 @@ fn stage2_actor_inputs(
                             && slot_v(0).fract() == 0.
                     }
                     _ if *t == TargetSel::Shade => {
-                        (resolved.shade.is_some() || !is_src && granted_shade)
-                            && (*k != ModKey::ExtraLimit || roll.fract() == 0.)
+                        *k == ModKey::HitDamageRedirect
+                            || (resolved.shade.is_some() || !is_src && granted_shade)
+                                && (*k != ModKey::ExtraLimit || roll.fract() == 0.)
                     }
                     ModKey::Flag(FlagId::GrantElementalArchon)
                         if to_p && !to_m && slot_v(0) == 1. =>

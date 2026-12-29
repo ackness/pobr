@@ -686,6 +686,7 @@ struct ResolveCtx<'a> {
 pub(crate) struct SkillInputs {
     pub buffs: Vec<BuffInput>,
     pub reservations: Vec<Option<reservation::LifeReservation>>,
+    pub other_companions: usize,
 }
 
 pub(crate) fn resolve_build_with_pack(
@@ -865,9 +866,28 @@ pub(crate) fn resolve_build_with_pack(
     if let Some(enemy_level) = ctx.out.scenario.enemy_level {
         ctx.resolve_monster_level(enemy_level);
     }
+    let mut other_companions = BTreeSet::new();
+    for id in ctx
+        .out
+        .active_buffs
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .chain(ctx.out.skill_level.as_ref().map(|(id, _)| id.as_str()))
+        .chain(ctx.out.has_squire.then_some("SquireCompanionPlayer"))
+    {
+        if pack.primary_skill_set(id).is_some_and(|s| {
+            s.pack_member.is_none()
+                && has_ci(&s.skill_types, "Companion")
+                && !has_ci(&s.skill_types, "MinionsAreUndamagable")
+        }) {
+            other_companions.insert(id);
+        }
+    }
+    let other_companions = other_companions.len();
     SkillInputs {
         buffs: ctx.resolve_active_buffs(&gems),
         reservations,
+        other_companions,
     }
 }
 

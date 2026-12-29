@@ -430,23 +430,25 @@ impl ModView<'_> {
         if knockback > 0. {
             row.insert("knockback_distance_limit_m".into(), knockback);
         }
-        let elem_ctx = ctx | super::skill_elem_mask(&build.active_skill_types);
-        let life_loss = if self.flag(F::EternalLife, T::NONE) {
-            0.
-        } else {
-            self.base(K::OnUseResourceLoss, elem_ctx | T::LIFE)
+        if !self.snap.inhibited && ctx.matches(T::NONE, T::TRIGGERED | T::PROXY) {
+            let elem_ctx = ctx | super::skill_elem_mask(&build.active_skill_types);
+            let life_loss = if self.flag(F::EternalLife, T::NONE) {
+                0.
+            } else {
+                self.base(K::OnUseResourceLoss, elem_ctx | T::LIFE)
+                    .floor()
+                    .max(0.)
+            };
+            if life_loss > 0. {
+                row.insert("life_lost_on_use".into(), life_loss);
+            }
+            let es_loss = self
+                .base(K::OnUseResourceLoss, elem_ctx | T::ES)
                 .floor()
-                .max(0.)
-        };
-        if life_loss > 0. {
-            row.insert("life_lost_on_use".into(), life_loss);
-        }
-        let es_loss = self
-            .base(K::OnUseResourceLoss, elem_ctx | T::ES)
-            .floor()
-            .max(0.);
-        if es_loss > 0. {
-            row.insert("es_lost_on_use".into(), es_loss);
+                .max(0.);
+            if es_loss > 0. {
+                row.insert("es_lost_on_use".into(), es_loss);
+            }
         }
         let limit = self.base(K::LightningArrowTargets, ctx);
         if limit > 0. {

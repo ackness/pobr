@@ -465,7 +465,9 @@ impl StatSnapshot {
                     || has(C::WhileEsLeeching)
             }
             C::DualWielding => self.dual_wielding,
-            C::OnFullEs => has(cond) && self.stat(StatRef::CurrentEsPct) == 100.,
+            C::OnFullEs => {
+                has(cond) && !self.has_cond(C::OnLowEs) && self.stat(StatRef::CurrentEsPct) == 100.
+            }
             C::OnLowEs => {
                 self.max_es > 0.
                     && self

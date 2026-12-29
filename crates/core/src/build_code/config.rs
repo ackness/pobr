@@ -31,7 +31,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionLowMana", C::OnLowMana),
     ("conditionLowEnergyShield", C::OnLowEs),
     ("conditionOnConsecratedGround", C::OnConsecratedGround),
-    ("conditionTakenSavageHitRecently", C::TakenSavageHitRecently),
+    ("conditionBeenSavageHitRecently", C::TakenSavageHitRecently),
     ("conditionEnemyIgnited", C::EnemyIgnited),
     ("conditionEnemyChilled", C::EnemyChilled),
     ("conditionEnemyFrozen", C::EnemyFrozen),

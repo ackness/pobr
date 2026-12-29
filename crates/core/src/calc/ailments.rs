@@ -718,7 +718,7 @@ impl super::StageOutputs {
             put(
                 name,
                 "deflected_hit_immune",
-                f64::from(p.flag(F::DeflectedHitImmune, tag)),
+                f64::from(p.flag(F::DeflectedHitImmune, ctx)),
                 0.,
             );
             put(name, "duration_mult", 100. * duration, 100.);
@@ -757,7 +757,7 @@ impl super::StageOutputs {
             );
         }
         if p.flag(F::EternalLife, T::NONE) {
-            put("life", "locked_by_es", 1., 0.);
+            put("eternal_life", "locked_by_es", 1., 0.);
         }
         if p.immune(T::CURSE | T::ELEM) {
             put("curse", "elemental_resistance_penalty_mult", 0., 100.);

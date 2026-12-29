@@ -130,7 +130,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("heavy_stun_poise_decay_rate_+%", K::StunRecovery, INC, TM::ACTIVE_BLOCK),
         ("extra_life_loss_+%_from_corrupted_blood", K::SelfAilmentEffect, INC, TM::CORRUPTED_BLOOD),
         ("ascendancy_shaman_reactive_growth_elemental_damage_taken_+%_final", K::DamageTaken, MORE, TM::ELEM),
-        ("shade_takes_%_damage_before_you", K::HitDamageRedirect, PERCENT, TM::SHADE),
         ("companion_takes_%_damage_before_you", K::HitDamageRedirect, PERCENT, TM::COMPANION),
         ("deflection_rating_+%", K::DeflectionRating, INC, TM::NONE),
         ("additional_maximum_block_%", K::MaxBlock, (M::Cap, U::PercentPoints), TM::NONE),
@@ -331,7 +330,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     crate::rules_items::bundle(reg, T::Player, &[
         ("chance_%_to_gain_one_stone_skin_stack_on_immobilising", K::OnImmobiliseChance, PERCENT, TM::TEACHINGS, None),
-        ("stone_skin_maximum_stacks", K::StackLimit, FLAT, TM::TEACHINGS, None),
+        ("stone_skin_maximum_stacks", K::StackLimit(V::MountainTeachings), FLAT, TM::NONE, None),
         ("stone_skin_duration_ms", K::BuffDuration, MILLISECONDS, TM::TEACHINGS, None),
         ("stone_skin_grants_damage_reduction_life_threshold_%", K::SmallHitTaken, PERCENT, TM::NONE, None),
     ])?;
@@ -339,12 +338,18 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         reg,
         T::Player,
         &[
-            ("max_jade_stacks", K::StackLimit, FLAT, TM::JADE, None),
+            (
+                "max_jade_stacks",
+                K::StackLimit(V::JadeStacks),
+                FLAT,
+                TM::NONE,
+                None,
+            ),
             (
                 "buildup_jade_every_x_ms",
-                K::BuffDuration,
+                K::StackInterval(V::JadeStacks),
                 MILLISECONDS,
-                TM::JADE,
+                TM::NONE,
                 None,
             ),
             (
@@ -828,6 +833,9 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         ("charm_enemies_extra_damage_rolls_with_lightning_damage_during_effect", K::EnemyUnluckyDamageChance, PERCENT, TM::CHARM, 100., vec![Tag::Cond(C::CharmActive, false)]),
         ("enemies_you_curse_have_15%_hinder", K::HinderMagnitude, PERCENT, TM::NONE, 15., vec![Tag::Cond(C::EnemyCursedByYou, false)]),
         ("gain_accuracy_rating_equal_to_intelligence", K::Accuracy, FLAT, TM::NONE, 1., vec![per(SR::Intelligence, 1.)]),
+        // Both notables store raw value 2 with no {0} placeholder; the client grants 1x the lower stat.
+        ("ailment_threshold_+_from_lowest_of_base_boots_evasion_rating_and_armour", K::AilmentThreshold, FLAT, TM::NONE, 100., vec![percent(SR::BootsMinArmourEvasion)]),
+        ("stun_threshold_+_from_lowest_of_base_helmet_evasion_rating_and_armour", K::StunThreshold, FLAT, TM::NONE, 100., vec![percent(SR::HelmetMinArmourEvasion)]),
     ];
     for (id, key, kind, req, value, tags) in grants {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;

@@ -1288,6 +1288,15 @@ fn self_and_deflected_hit_immunities_keep_distinct_scopes() {
             .get("ignite")
             .is_some_and(|m| m.contains_key("immune"))
     );
+    // Phantom `immune_to_flammability` must not be registered.
+    common::assert_rejected_stat(
+        &eval_build(
+            passive_build("phantom", &[("immune_to_flammability", 1.)]),
+            &[SelfImmunityCount],
+        ),
+        "unmapped_stat_id",
+        "immune_to_flammability",
+    );
     // Deflected-hit immunities must never be reported as unconditional bleed/maim immunity.
     for kind in ["bleed", "maim"] {
         let row = &r.self_effects[kind];
@@ -1356,18 +1365,81 @@ fn ascendancy_defences_varashta_oracle_lich_shaman_and_warbringer() {
     );
     assert!(full.relevant_vars.contains(&MissingEnergyShieldPct));
 
-    // At 65% missing ES (35% current ES = 700), Low ES activates (+40% more recharge) and phys armour = 420.
+    // At 65% missing ES (35% current ES = 700), pool budget is 1000 + 700 = 1700,
+    // Low ES activates (+40% more recharge) and phys armour = 420.
     set_var(&mut djinn, MissingEnergyShieldPct, 65.);
-    let expected_low = (3000. + (9_000_000_f64 + 12000. * 42.).sqrt()) / 2.;
+    let expected_low = (1700. + (1700.0_f64.powi(2) + 4. * 42. * 1700.).sqrt()) / 2.;
     let low = assert_pack(
         djinn.clone(),
         [
             (Armour, 0.),
+            (FireMaxHit, 1700.),
             (PhysMaxHit, expected_low),
             (EsRechargeRateMult, 140.),
         ],
     );
     assert!(low.derived_conditions.contains(&ConditionKey::OnLowEs));
+
+    // Sacred Rituals interacts with defend-with-%-armour, double-armour-chance, and armour_applies_to_elem.
+    let mut sr = BuildSpec {
+        base_life: 1000.,
+        base_es: 2000.,
+        base_armour: 800.,
+        allocated_passives: vec![56857],
+        ..Default::default()
+    };
+    add_stat(
+        &mut sr,
+        "defend",
+        "defend_with_%_armour_while_you_have_energy_shield",
+        150.,
+    );
+    // (800 + 1200) * 1.5 = 3000 phys armour, budget = 3000.
+    let expected_def = (3000. + (9_000_000_f64 + 4. * 300. * 3000.).sqrt()) / 2.;
+    assert_pack(sr.clone(), [(Armour, 1200.), (PhysMaxHit, expected_def)]);
+    let mut sr_dbl = BuildSpec {
+        base_life: 1000.,
+        base_es: 2000.,
+        base_armour: 800.,
+        allocated_passives: vec![56857],
+        ..Default::default()
+    };
+    add_stat(
+        &mut sr_dbl,
+        "dbl",
+        "chance_to_double_armour_effect_on_hit_%",
+        50.,
+    );
+    set_physical_hit(&mut sr_dbl, 2000.);
+    sr_dbl.scenario.enemy_accuracy = Some(1000.);
+    // Normal hit with 2000 armour: 2000 * (1 - 2000 / 22000) = 2000 * 10/11.
+    // Doubled hit with 4000 armour: 2000 * (1 - 4000 / 24000) = 2000 * 5/6.
+    // EHP = 2000 / (avg_taken / 3000) = 3000 * 2 / (10/11 + 5/6).
+    let expected_ehp = 6000. / (10. / 11. + 5. / 6.);
+    assert_pack(sr_dbl.clone(), [(Ehp, expected_ehp)]);
+    sr_dbl.scenario.armour_applies_to_elem = true;
+    assert_pack(sr_dbl, [(PhysMaxHit, 3000.)]);
+
+    // OnFullEs and OnLowEs are mutually exclusive when both checkboxes are set without MissingEnergyShieldPct.
+    let mut es_conds = passive_build(
+        "es_c",
+        &[
+            ("evasion_rating_+%_while_es_full", 50.),
+            (
+                "djinn_ascendancy_energy_shield_recharge_rate_+%_final_on_low_energy_shield",
+                40.,
+            ),
+        ],
+    );
+    es_conds.base_es = 1000.;
+    es_conds.base_evasion = 200.;
+    activate(&mut es_conds, ConditionKey::OnFullEs);
+    assert_values(
+        es_conds.clone(),
+        [(Evasion, 300.), (EsRechargeRateMult, 100.)],
+    );
+    activate(&mut es_conds, ConditionKey::OnLowEs);
+    assert_values(es_conds, [(Evasion, 200.), (EsRechargeRateMult, 140.)]);
 
     // At 0 max ES, OnLowEs is ineligible and phys armour bonus is 0.
     let mut no_es = djinn;
@@ -1391,13 +1463,73 @@ fn ascendancy_defences_varashta_oracle_lich_shaman_and_warbringer() {
         ],
     );
     lich.base_es = 900.;
+    // Without Eternal Life: min(1000 + 900, 1000 / 0.1) = 1900; chaos 500 -> 450 ES, 50 life.
+    lich.scenario.incoming_chaos_hit = 500.;
+    assert_values(
+        lich.clone(),
+        [
+            (PhysMaxHit, 1900.),
+            (ChaosEsAbsorbed, 450.),
+            (ChaosLifeTaken, 50.),
+        ],
+    );
+    // CI (1 life) + 900 ES + 10% bypass: 10 without Eternal Life vs 1001 with Eternal Life.
+    let mut ci_bypass = passive_build(
+        "ci_b",
+        &[
+            ("keystone_chaos_inoculation", 1.),
+            ("base_all_damage_bypass_energy_shield_%", 10.),
+        ],
+    );
+    ci_bypass.base_es = 900.;
+    assert_values(ci_bypass.clone(), [(PhysMaxHit, 10.)]);
+    ci_bypass.allocated_passives.push(28431);
+    assert_pack(ci_bypass, [(PhysMaxHit, 1001.)]);
+
+    // With Eternal Life: 0% missing ES -> 1000 + 900/0.9 = 2000; chaos 500 -> 450 ES, 0 life.
     lich.allocated_passives.push(28431);
-    let locked = assert_pack(lich.clone(), [(PhysMaxHit, 2000.), (LifeRegen, 0.)]);
-    approx(locked.self_effects["life"]["locked_by_es"], 1.);
-    // Once ES is depleted (100% missing ES), Eternal Life turns off and normal bypass + regen apply.
+    let locked = assert_pack(
+        lich.clone(),
+        [
+            (PhysMaxHit, 2000.),
+            (LifeRegen, 0.),
+            (ChaosEsAbsorbed, 450.),
+            (ChaosLifeTaken, 0.),
+        ],
+    );
+    approx(locked.self_effects["eternal_life"]["locked_by_es"], 1.);
+    assert!(!locked.self_effects.contains_key("life"));
+    // Chaos 600 exceeds 450 / 0.9 = 500 covered by ES, so 100 spills to life.
+    let mut lich_600 = lich.clone();
+    lich_600.scenario.incoming_chaos_hit = 600.;
+    assert_pack(lich_600, [(ChaosEsAbsorbed, 450.), (ChaosLifeTaken, 100.)]);
+    // At 99% missing ES (9 ES left), Eternal Life is still active: 1000 + 9/0.9 = 1010.
+    set_var(&mut lich, MissingEnergyShieldPct, 99.);
+    let almost_empty = assert_pack(lich.clone(), [(PhysMaxHit, 1010.), (LifeRegen, 0.)]);
+    approx(
+        almost_empty.self_effects["eternal_life"]["locked_by_es"],
+        1.,
+    );
+    // Once ES is depleted (100% missing ES, 0 ES left), Eternal Life turns off and normal regen applies.
     set_var(&mut lich, MissingEnergyShieldPct, 100.);
-    let unlocked = assert_pack(lich, [(PhysMaxHit, 1810.), (LifeRegen, 50.)]);
-    assert!(!unlocked.self_effects.contains_key("life"));
+    let unlocked = assert_pack(lich, [(PhysMaxHit, 1000.), (LifeRegen, 50.)]);
+    assert!(!unlocked.self_effects.contains_key("eternal_life"));
+
+    // Eternal Life inhibits active skills with a life cost while ES > 0, and unblocks at 100% missing ES.
+    let mut lifetap = BuildSpec {
+        base_life: 2000.,
+        base_es: 500.,
+        allocated_passives: vec![28431],
+        skill_level: Some(("ArcPlayer".into(), 20)),
+        linked_supports: vec!["SupportBloodMagicPlayer".into()],
+        ..Default::default()
+    };
+    let inhibited = pack_eval(lifetap.clone(), &[CombinedDps]);
+    common::assert_rejected_stat(&inhibited, "inhibited_life_cost", "life_cost");
+    approx(inhibited.metrics[&CombinedDps], 0.);
+    set_var(&mut lifetap, MissingEnergyShieldPct, 100.);
+    let unblocked = checked(pack_eval(lifetap, &[CombinedDps]));
+    assert!(unblocked.metrics[&CombinedDps] > 0.);
 
     // Shaman — Reactive Growth (-10% less elemental damage taken modeled; Adaptation stats complex_mechanic).
     let shaman = BuildSpec {
@@ -1494,6 +1626,93 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
         r_both.buff_stats["WolfPackPlayer"]["companion_hit_taken"],
         150.,
     );
+    // Romira's Requital (10% share, 200% recoup) + passive 32799 (5%): recoup uses only the link's 10/15 share = 200.
+    let mut romira = BuildSpec {
+        allocated_passives: vec![32799],
+        active_buffs: vec![("WolfPackPlayer".into(), 20)],
+        ..Default::default()
+    };
+    set_physical_hit(&mut romira, 1000.);
+    link_buff(
+        &mut romira,
+        "WolfPackPlayer",
+        "SupportRomirasRequitalPlayer",
+    );
+    let r_romira = assert_pack(romira, [(PhysMaxHit, 1000. / 0.85)]);
+    approx(
+        r_romira.buff_stats["WolfPackPlayer"]["companion_hit_taken"],
+        150.,
+    );
+    approx(
+        r_romira.buff_stats["WolfPackPlayer"]["companion_life_recoup"],
+        200.,
+    );
+    // Two packs with Loyalty only on WolfPack + passive 32799: passive is ambiguous, Loyalty stays isolated to WolfPack.
+    let mut two_packs = BuildSpec {
+        allocated_passives: vec![32799],
+        active_buffs: vec![
+            ("WolfPackPlayer".into(), 20),
+            ("WerewolfPackPlayer".into(), 20),
+        ],
+        ..Default::default()
+    };
+    set_physical_hit(&mut two_packs, 1000.);
+    link_buff(&mut two_packs, "WolfPackPlayer", "SupportLoyaltyPlayer");
+    let r_two = pack_eval(two_packs, &[PhysMaxHit]);
+    common::assert_rejected_stat(
+        &r_two,
+        "ambiguous_companion_redirect",
+        "companion_takes_%_damage_before_you",
+    );
+    approx(r_two.metrics[&PhysMaxHit], 1000. / 0.9);
+    approx(
+        r_two.buff_stats["WolfPackPlayer"]["companion_hit_taken"],
+        100.,
+    );
+    assert!(
+        !r_two.buff_stats["WerewolfPackPlayer"].contains_key("companion_hit_taken"),
+        "unlinked pack must not inherit companion_hit_taken"
+    );
+    // WolfPack + non-pack companion (RhoaMountPlayer) + passive 32799 must be ambiguous, never routed to WolfPack.
+    let mut mixed_comp = BuildSpec {
+        allocated_passives: vec![32799],
+        active_buffs: vec![
+            ("WolfPackPlayer".into(), 20),
+            ("RhoaMountPlayer".into(), 20),
+        ],
+        ..Default::default()
+    };
+    set_physical_hit(&mut mixed_comp, 1000.);
+    let r_mixed = pack_eval(mixed_comp, &[PhysMaxHit]);
+    common::assert_rejected_stat(
+        &r_mixed,
+        "ambiguous_companion_redirect",
+        "companion_takes_%_damage_before_you",
+    );
+    approx(r_mixed.metrics[&PhysMaxHit], 1000.);
+    assert!(!r_mixed.buff_stats["WolfPackPlayer"].contains_key("companion_hit_taken"));
+    // Non-pack companion (RhoaMountPlayer) alone + passive 32799 fails closed as unmodeled_companion_redirect.
+    let mut rhoa_only = BuildSpec {
+        allocated_passives: vec![32799],
+        active_buffs: vec![("RhoaMountPlayer".into(), 20)],
+        ..Default::default()
+    };
+    let r_rhoa = pack_eval(rhoa_only.clone(), &[PhysMaxHit]);
+    common::assert_rejected_stat(
+        &r_rhoa,
+        "unmodeled_companion_redirect",
+        "companion_takes_%_damage_before_you",
+    );
+    approx(r_rhoa.metrics[&PhysMaxHit], 1000.);
+    // Same when RhoaMountPlayer is the selected main skill instead of in active_buffs.
+    rhoa_only.active_buffs.clear();
+    rhoa_only.skill_level = Some(("RhoaMountPlayer".into(), 20));
+    common::assert_rejected_stat(
+        &pack_eval(rhoa_only, &[PhysMaxHit]),
+        "unmodeled_companion_redirect",
+        "companion_takes_%_damage_before_you",
+    );
+
     comp.active_buffs.clear();
     comp.active_buff_supports.clear();
     common::assert_rejected_stat(
@@ -1530,6 +1749,11 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
             (KnockbackDistanceMult, 100.),
             (GuardPool, 0.),
         ],
+    );
+    assert!(
+        r_blk
+            .relevant_conditions
+            .contains(&ConditionKey::GuardActive)
     );
     approx(r_blk.self_effects["block"]["recovery_mult"], 140.);
     approx(r_blk.self_effects["block"]["knockback_distance_mult"], 20.);
@@ -1585,6 +1809,14 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
     let r_chaos = checked(eval_build(chaos.clone(), &[MaxLife]));
     approx(r_chaos.skill_use["life_lost_on_use"], 60.);
     approx(r_chaos.skill_use["es_lost_on_use"], 30.);
+    // Triggered or proxy chaos skills are not used directly and report no on-use loss.
+    for indirect in ["Triggered", "UsedByProxy"] {
+        let mut ind = chaos.clone();
+        ind.active_skill_types.push(indirect.into());
+        let r_ind = checked(eval_build(ind, &[MaxLife]));
+        assert!(!r_ind.skill_use.contains_key("life_lost_on_use"));
+        assert!(!r_ind.skill_use.contains_key("es_lost_on_use"));
+    }
     chaos.active_skill_types = vec!["Spell".into(), "Fire".into()];
     let r_fire = checked(eval_build(chaos, &[MaxLife]));
     assert!(!r_fire.skill_use.contains_key("life_lost_on_use"));
@@ -1657,4 +1889,25 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
         assert!(decoded.build.scenario.conditions.contains(&c));
     }
     approx(decoded.build.scenario.vars[&ScenarioVar::JadeStacks], 7.);
+
+    // Raw PoB2 XML uses `conditionBeenSavageHitRecently` (verified against PoB2 ConfigOptions.lua).
+    let raw_xml = r#"<PathOfBuilding2>
+  <Build level="90" className="Warrior"/>
+  <Config activeConfigSet="1">
+    <ConfigSet id="1">
+      <Input name="conditionBeenSavageHitRecently" boolean="true"/>
+    </ConfigSet>
+  </Config>
+</PathOfBuilding2>"#;
+    let raw_code = pobr_core::build_export::encode_pob_xml(raw_xml).expect("encode raw xml");
+    let raw_decoded =
+        import_build_code(&raw_code, Some(&pack), Some(&decoder)).expect("import raw PoB2 xml");
+    assert!(raw_decoded.build.import_unsupported.is_empty());
+    assert!(
+        raw_decoded
+            .build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::TakenSavageHitRecently)
+    );
 }

@@ -10,6 +10,7 @@ const player = {
   on_full_life: ["On Full Life", "满血时", "滿血時"],
   on_low_life: ["On Low Life", "低血时", "低血時"],
   on_low_mana: ["On Low Mana", "低蓝时", "低魔時"],
+  on_low_es: ["On Low Energy Shield", "低能量护盾时", "低能量護盾時"],
   onslaught: ["Onslaught", "猛攻", "猛攻"],
   during_flask: ["During Flask", "药剂生效中", "藥劑生效中"],
   during_mana_flask: ["During Mana Flask", "魔药生效中", "魔藥生效中"],
@@ -51,6 +52,7 @@ const player = {
   while_bleeding: ["You are bleeding", "你正在流血", "你正在流血"],
   while_poisoned: ["While poisoned", "处于中毒状态", "處於中毒狀態"],
   on_elemental_ground: ["On Elemental Ground", "处于元素地面", "處於元素地面"],
+  on_consecrated_ground: ["On Consecrated Ground", "处于奉献地面", "處於奉獻地面"],
 } satisfies Record<string, Labels>;
 
 const combat = {
@@ -65,6 +67,7 @@ const combat = {
   guard_active: ["Guard Active", "防卫生效中", "守護生效中"],
   not_hit_recently: ["Not Hit Recently", "近期未被击中", "近期未被擊中"],
   been_hit_recently: ["Been Hit Recently", "近期被击中过", "近期被擊中過"],
+  taken_savage_hit_recently: ["Taken a Savage Hit recently", "近期受到过凶蛮击中", "近期受到過殘暴打擊"],
   lost_ghost_shroud_recently: ["Lost a Ghost Shroud recently", "近期失去过鬼影缠身", "近期失去過幽魂屍布"],
   blocked_recently: ["Blocked Recently", "近期格挡过", "近期格擋過"],
   killed_recently: ["Killed Recently", "近期击杀过敌人", "近期擊殺過敵人"],
@@ -220,6 +223,7 @@ const variables = {
   mountain_teachings: ["Mountain’s Teachings stacks", "山之教诲层数", "山嶺教誨層數"],
   seconds_since_mountain_teaching: ["Since last Teaching gained (s)", "距上次获得山之教诲（秒）", "距上次獲得山嶺教誨（秒）"],
   scavenged_plating_stacks: ["Scavenged Plating", "拾荒护甲层数", "拾荒護甲層數"],
+  jade_stacks: ["Jade stacks", "青玉护身层数", "翠玉層數"],
   trinity_resonance: ["Trinity Resonance", "三相共鸣", "三相共鳴"],
   nearby_enemies: ["Enemies within 3 m", "3 米内的敌人数量", "3 公尺內的敵人數量", count],
   marked_target_enemies: ["Enemies of marked target within 6 m", "印记目标 6 米内的敌对单位数", "印記目標 6 公尺內的敵對單位數", count],

@@ -219,6 +219,7 @@ fn register_self_ailments(reg: &mut BindingRegistry) -> Result<(), String> {
     for (name, tag) in TM::OTHER_DEBUFFS {
         let id = match tag {
             TM::BLIND => cannot_be("", name),
+            TM::FLAMMABILITY => "cannot_gain_flammability".into(),
             _ => format!("immune_to_{name}"),
         };
         reg.register_single(id, vec![m(T::Player, immune, FLAT, tag)])?;
@@ -230,7 +231,6 @@ fn register_self_ailments(reg: &mut BindingRegistry) -> Result<(), String> {
         ("base_immune_to_elemental_ailments", immune, FLAT, TM::ELEM | TM::AILMENT),
         ("cannot_be_inflicted_by_corrupted_blood", immune, FLAT, TM::CORRUPTED_BLOOD),
         ("you_cannot_be_hindered", immune, FLAT, TM::HINDER),
-        ("cannot_gain_flammability", immune, FLAT, TM::FLAMMABILITY),
         ("deflected_hits_cannot_inflict_bleeding_on_self", K::Flag(F::DeflectedHitImmune), FLAG, TM::BLEED),
         ("deflected_hits_cannot_directly_inflict_maim_on_self", K::Flag(F::DeflectedHitImmune), FLAG, TM::MAIM),
         ("elemental_resistance_cannot_be_lowered_by_curses", immune, FLAT, TM::CURSE | TM::ELEM),
@@ -799,6 +799,7 @@ pub(crate) const SHADE_RULES: &[ModifierRule<'static>] = &[
     ("base_number_of_shades_limit_+", K::ExtraLimit, FLAT, TM::NONE),
     ("support_shade_maximum_life_+%_final", K::Life, MORE, TM::NONE),
     ("support_shade_all_elemental_resistance_%", K::Resist, PERCENT, TM::ELEM),
+    ("shade_takes_%_damage_before_you", K::HitDamageRedirect, PERCENT, TM::NONE),
 ];
 
 #[rustfmt::skip]
@@ -963,32 +964,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("minion_damage_+%_per_different_command_skills_used_in_last_15_seconds", K::Damage, INC, TM::MINION, Tag::per_var(V::CommandSkillsUsedRecently, 1.0)),
         ("companion_damage_+%_per_socketed_idol", K::Damage, INC, TM::COMPANION, Tag::per_var(V::SocketedIdols, 1.)),
     ])?;
-    // Both notables store raw value 2 with no {0} placeholder; the client grants 1x the lower stat.
-    for (id, key, stat) in [
-        (
-            "ailment_threshold_+_from_lowest_of_base_boots_evasion_rating_and_armour",
-            K::AilmentThreshold,
-            SR::BootsMinArmourEvasion,
-        ),
-        (
-            "stun_threshold_+_from_lowest_of_base_helmet_evasion_rating_and_armour",
-            K::StunThreshold,
-            SR::HelmetMinArmourEvasion,
-        ),
-    ] {
-        reg.register_single(
-            id,
-            vec![modifier(
-                T::Player,
-                key,
-                FLAT,
-                TM::NONE,
-                TM::NONE,
-                ValueExpr::Const(100.),
-                vec![percent(stat)],
-            )],
-        )?;
-    }
     reg.register_single(
         "gain_guard_%_of_maximum_life_for_4_seconds_on_taking_savage_hit",
         vec![mt(
