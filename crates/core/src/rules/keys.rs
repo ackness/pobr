@@ -651,8 +651,10 @@ pub enum ModKey {
 impl ModKey {
     pub fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
         let player_or_skill = matches!(target, TargetSel::Player | TargetSel::SupportedSkill);
-        if matches!(self, Self::Unmodeled)
-            || (self == Self::SelfImmunity && req == TagMask::NONE)
+        if matches!(
+            self,
+            Self::Unmodeled | Self::FlaskChargeOnKillChance | Self::Flag(FlagId::FlaskAlwaysActive)
+        ) || (self == Self::SelfImmunity && req == TagMask::NONE)
             || (self == Self::ReservationEfficiency && req.matches(TagMask::MANA, TagMask::NONE))
             || matches!(self, Self::ExtraVolleyChance(size) if size != 2 && size != 8)
             || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))

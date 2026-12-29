@@ -593,18 +593,16 @@ impl<'a> SurvivalPass<'a> {
             self.snap.conditions.remove(&ConditionKey::LightningInfused);
         }
         self.snap.surrounded_offset = self.player().base(K::SurroundedOffset, none);
-        let (all_ll, flk_alw, ci_flag, fm_ll, fl_ll) = {
+        let (all_ll, ci_flag, fm_ll, fl_ll) = {
             let vf = self.player();
             (
                 vf.flag(F::AlwaysLowLife, none),
-                vf.flag(F::FlaskAlwaysActive, none),
                 vf.flag(F::ChaosInoculation, none),
                 vf.flag(F::FullManaOnLowMana, none),
                 vf.flag(F::FullLifeOnLowLife, none),
             )
         };
         self.snap.always_low_life = all_ll;
-        self.snap.flask_always_active = flk_alw;
         if self.player().flag(F::ConstantLifeFlasks, none) {
             flasks::apply_reverie(self.build, items, &mut self.snap, self.gate);
         }

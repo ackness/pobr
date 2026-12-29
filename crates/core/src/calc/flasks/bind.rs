@@ -170,6 +170,9 @@ impl Equipped<'_> {
             "local_charges_used_+%" => r.cost += v,
             "local_charges_added_+%" => r.gain += v,
             "local_flask_gain_X_charges_every_minute" if v >= 0.0 => r.generated += v,
+            "local_%_chance_to_gain_flask_charge_on_kill" if !charm && v >= 0.0 => {
+                r.charge_on_kill += v;
+            }
             "local_charm_duration_+%" if charm => r.duration += v,
             "local_flask_duration_+%" if !charm => r.duration += v,
             "local_flask_damage_taken_goes_to_life_over_4_seconds_%_during_effect"

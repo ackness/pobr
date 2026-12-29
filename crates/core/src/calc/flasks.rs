@@ -226,6 +226,7 @@ struct Rolls {
     bloodwell_seconds: f64,
     charges_per_life_pct: f64,
     charges_per_corpse: f64,
+    charge_on_kill: f64,
     mana_overflow: bool,
     always_drinking: bool,
     low_bonus: f64,
@@ -548,6 +549,9 @@ impl Equipped<'_> {
         }
         if !charm && usable {
             let recovery = (life + mana) / 100.;
+            if r.charge_on_kill > 0. {
+                put("charge_on_kill_pct", r.charge_on_kill.min(100.));
+            }
             if r.minion > 0. {
                 put("minion_life", recovery * r.minion);
             }
@@ -623,10 +627,14 @@ impl Equipped<'_> {
             }
         }
         if r.share > 0. && usable {
-            let present = snap.has_cond(ConditionKey::HasAllyInPresence);
+            let share = if snap.has_cond(ConditionKey::HasAllyInPresence) {
+                r.share / 100.
+            } else {
+                0.
+            };
             for (key, value) in [("ally_life", life), ("ally_mana", mana)] {
                 if value > 0. {
-                    put(key, if present { value * r.share / 100. } else { 0. });
+                    put(key, value * share);
                 }
             }
         }

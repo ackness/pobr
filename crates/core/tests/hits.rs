@@ -8650,6 +8650,13 @@ fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
             M::Flag,
             T::ATTACK,
         ),
+        (K::FlaskChargeOnKillChance, S::Player, M::Base, T::FLASK),
+        (
+            K::Flag(FlagId::FlaskAlwaysActive),
+            S::Player,
+            M::Flag,
+            T::NONE,
+        ),
     ] {
         assert!(
             !key.is_executed_on(target, mode, req),
@@ -9070,6 +9077,80 @@ fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
     let r_wd_blocked = checked(run(wd_blocked));
     approx(r_wd_blocked.buff_stats[wd_hit]["bleed_chance_pct"], 0.);
     approx(r_wd_blocked.buff_stats[wd_hit]["poison_chance_pct"], 0.);
+
+    // CometPlayer + WindDancerPlayer + one-handed sword: weapon local bleed chance (25%) and
+    // global explicit poison base (40%) report `{name}_chance_pct` even without linked ailment
+    // supports, without spuriously emitting ignite/shock chance keys.
+    let mut comet_wd_bleed = with_sword(skill("CometPlayer", 20));
+    comet_wd_bleed.active_buffs.push(level_20(wd));
+    set_var(&mut comet_wd_bleed, ScenarioVar::WindDancerStacks, 3.);
+    comet_wd_bleed.packets.push(local_roll(
+        "sword_bleed",
+        WeaponMain,
+        "local_chance_to_bleed_on_hit_%",
+        25.,
+    ));
+    let r_wd_local_bleed = checked(run(comet_wd_bleed.clone()));
+    approx(r_wd_local_bleed.buff_stats[wd_hit]["bleed_chance_pct"], 25.);
+    for absent in [
+        "poison_chance_pct",
+        "ignite_chance_pct",
+        "shock_chance_pct",
+        "ignite_chance_mult",
+        "shock_chance_mult",
+    ] {
+        assert!(
+            !r_wd_local_bleed.buff_stats[wd_hit].contains_key(absent),
+            "unexpected {absent} in {:?}",
+            r_wd_local_bleed.buff_stats[wd_hit]
+        );
+    }
+    link_buff(&mut comet_wd_bleed, wd, "SupportBleedPlayer");
+    approx(
+        checked(run(comet_wd_bleed)).buff_stats[wd_hit]["bleed_chance_pct"],
+        75.,
+    );
+
+    let mut comet_wd_poison = with_sword(skill("CometPlayer", 20));
+    comet_wd_poison.active_buffs.push(level_20(wd));
+    set_var(&mut comet_wd_poison, ScenarioVar::WindDancerStacks, 3.);
+    add_stat(&mut comet_wd_poison, "global_psn", POISON_CHANCE, 40.);
+    let r_wd_global_psn = checked(run(comet_wd_poison));
+    approx(r_wd_global_psn.buff_stats[wd_hit]["poison_chance_pct"], 40.);
+    assert!(
+        !r_wd_global_psn.buff_stats[wd_hit].contains_key("bleed_chance_pct"),
+        "{:?}",
+        r_wd_global_psn.buff_stats[wd_hit]
+    );
+    assert!(!r_wd_global_psn.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
+    assert!(!r_wd_global_psn.buff_stats[wd_hit].contains_key("shock_chance_pct"));
+
+    // WindDancerPlayer + 50% weapon local stun buildup + Overwhelming Strike (node 57388):
+    // secondary hit `stun_buildup_mult` consumes crit-weighted `ResolvedHit.stun_buildup`
+    // (150% at 0% crit, 172.5% at 50% crit, 195% at 100% crit).
+    for (crit_pct, expected_stun) in [(0., 150.), (50., 172.5), (100., 195.)] {
+        let mut wd_stun = with_sword(skill("CometPlayer", 20));
+        wd_stun.allocated_passives = vec![57388];
+        wd_stun.active_buffs.push(level_20(wd));
+        set_var(&mut wd_stun, ScenarioVar::WindDancerStacks, 3.);
+        wd_stun.packets.push(local_roll(
+            "sword_stun",
+            WeaponMain,
+            "local_hit_damage_stun_multiplier_+%",
+            50.,
+        ));
+        add_stat(
+            &mut wd_stun,
+            "crit_ov",
+            "attack_crit_chance_override_%",
+            crit_pct,
+        );
+        let r_wd_stun = checked(run(wd_stun));
+        approx(
+            r_wd_stun.buff_stats[wd_hit]["stun_buildup_mult"],
+            expected_stun,
+        );
+    }
 
     // Positive MaxEs projects MissingEnergyShieldPct into relevant_vars across 0/50/100%,
     // whereas 0-ES builds omit it.

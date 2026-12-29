@@ -453,7 +453,7 @@ impl BuffInput {
         let mut reason = None;
         let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
         let result = hit.project(build, actors, snap, local, |hand, ctx, hit| {
-            p.on_damage(ctx, hand, &hit.dealt, row);
+            p.on_damage(ctx, hand, &hit, row);
             let name = if hand.slot == SlotKind::WeaponOff {
                 "off_hand_avg_hit"
             } else {
@@ -583,10 +583,11 @@ fn report_settled_buff_hit(
         let kind_ctx = kind.ailment_ctx();
         let affected = affects(K::AilmentChance, kind_ctx)
             || swapped_source(kind).is_some_and(|src| affects(K::AilmentChance, src.ailment_ctx()));
-        if !affected {
+        let explicit = has_explicit_ailment_base(p, own, tags, kind, hands);
+        if !affected && !explicit {
             continue;
         }
-        if has_explicit_ailment_base(p, own, tags, kind, hands) {
+        if explicit {
             let pct = hands
                 .iter()
                 .map(|h| hand_ailment_pct(p, snap, h, kind))

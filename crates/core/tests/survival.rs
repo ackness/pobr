@@ -2348,6 +2348,38 @@ fn low_es_and_not_on_low_es_defences_are_mutually_exclusive_across_inputs() {
             (EsRechargeRateMult, 140.),
         ],
     );
+
+    // 8. `ModTag::PerVar` / `VarThresh` reading `ScenarioVar::MissingEnergyShieldPct` directly
+    //    (e.g. `energy_shield_recharge_rate_+%_per_5%_missing_energy_shield = 3` with 1000 ES,
+    //    `OnLowEs`, and 100% ES bypass) also fails closed until `MissingEnergyShieldPct` is set.
+    let mut per_missing_es = passive_build(
+        "per_missing_es",
+        &[
+            ("base_all_damage_bypass_energy_shield_%", 100.),
+            (
+                "energy_shield_recharge_rate_+%_per_5%_missing_energy_shield",
+                3.,
+            ),
+        ],
+    );
+    per_missing_es.base_life = 1000.;
+    per_missing_es.base_es = 1000.;
+    activate(&mut per_missing_es, ConditionKey::OnLowEs);
+    let r_per_ambig = eval_build(per_missing_es.clone(), &[PhysMaxHit, EsRechargeRateMult]);
+    assert!(!r_per_ambig.complete);
+    assert_only_reason(
+        &r_per_ambig,
+        "missing_scenario_input:missing_energy_shield_pct",
+        1,
+    );
+    approx(r_per_ambig.metrics[&EsRechargeRateMult], 100.);
+
+    set_var(&mut per_missing_es, MissingEnergyShieldPct, 65.);
+    let r_per_65 = checked(eval_build(
+        per_missing_es,
+        &[PhysMaxHit, EsRechargeRateMult],
+    ));
+    approx(r_per_65.metrics[&EsRechargeRateMult], 139.);
 }
 
 #[test]
@@ -2474,6 +2506,76 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
         "unmapped_stat_id",
         "local_flask_life_to_recover_+%_final",
     );
+
+    // `local_%_chance_to_gain_flask_charge_on_kill` binds strictly to its owning equipped flask
+    // (`FlaskReport::on_use["charge_on_kill_pct"]`), keeping global `FlaskChargeOnKillChance == 0.`,
+    // and failing closed with `unmapped_stat_id` on passives, armour, charms, and orphan flasks.
+    let mut kill_flasks = base_flasks.clone();
+    kill_flasks.packets.push(entity_item_pkt(
+        "life_a_kill",
+        SlotKind::Flask,
+        life_a,
+        true,
+        &[("local_%_chance_to_gain_flask_charge_on_kill", 20., true)],
+    ));
+    kill_flasks.packets.push(entity_item_pkt(
+        "mana_a_kill",
+        SlotKind::Flask,
+        mana_a,
+        true,
+        &[("local_%_chance_to_gain_flask_charge_on_kill", 30., true)],
+    ));
+    let r_kill_ok = checked(eval_pack(&pack, kill_flasks, &[FlaskChargeOnKillChance]));
+    approx(r_kill_ok.flasks[0].on_use["charge_on_kill_pct"], 20.);
+    assert!(
+        !r_kill_ok.flasks[1]
+            .on_use
+            .contains_key("charge_on_kill_pct")
+    );
+    approx(r_kill_ok.flasks[2].on_use["charge_on_kill_pct"], 30.);
+    approx(r_kill_ok.metrics[&FlaskChargeOnKillChance], 0.);
+
+    for bad_kill_src in [
+        passive_build(
+            "passive_flask_kill",
+            &[("local_%_chance_to_gain_flask_charge_on_kill", 30.)],
+        ),
+        BuildSpec {
+            packets: vec![item_pkt(
+                "chest_flask_kill",
+                SlotKind::Armour,
+                &[("local_%_chance_to_gain_flask_charge_on_kill", 30., true)],
+            )],
+            ..Default::default()
+        },
+        BuildSpec {
+            equipped_bases: vec![(SlotKind::Charm, charm_id.into())],
+            packets: vec![entity_item_pkt(
+                "charm_flask_kill",
+                SlotKind::Charm,
+                charm_id,
+                true,
+                &[("local_%_chance_to_gain_flask_charge_on_kill", 30., true)],
+            )],
+            ..Default::default()
+        },
+        BuildSpec {
+            packets: vec![item_pkt(
+                "orphan_flask_kill",
+                SlotKind::Flask,
+                &[("local_%_chance_to_gain_flask_charge_on_kill", 30., true)],
+            )],
+            ..Default::default()
+        },
+    ] {
+        let r_bad_kill = eval_pack(&pack, bad_kill_src, &[FlaskChargeOnKillChance]);
+        assert_rejected_stat(
+            &r_bad_kill,
+            "unmapped_stat_id",
+            "local_%_chance_to_gain_flask_charge_on_kill",
+        );
+        approx(r_bad_kill.metrics[&FlaskChargeOnKillChance], 0.);
+    }
 
     // 2. Local spirit mods only resolve on an owning sceptre; armour/passive sources fail closed.
     let sceptre_id = "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre1";
