@@ -94,6 +94,11 @@ pub(crate) struct StatSnapshot {
     pub gain_all_as: [f64; 5],
     pub barrage_repeats: f64,
     pub ancestral_bonus: f64,
+    pub vampiric_boosted: bool,
+    pub started_shapeshifted: bool,
+    pub is_sand_disk: bool,
+    pub is_parry_skill: bool,
+    pub is_wind_ground_skill: bool,
     pub frenzy_double: f64,
 }
 
@@ -143,6 +148,7 @@ impl StatSnapshot {
                 }
             }
         }
+        let started_shapeshifted = conditions.contains(&ConditionKey::Shapeshifted);
         if crate::resolve::has_ci(&build.active_skill_types, "Shapeshift") {
             conditions.insert(ConditionKey::Shapeshifted);
         }
@@ -214,6 +220,15 @@ impl StatSnapshot {
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
             empty_charm_slots: (charm_slots - equipped_charms).max(0.),
             dual_wielding: build.weapons.len() >= 2,
+            started_shapeshifted,
+            is_sand_disk: build.is_sand_disk,
+            is_parry_skill: build.is_parry_skill
+                || crate::resolve::has_ci(&build.active_skill_types, "AppliesParried"),
+            is_wind_ground_skill: crate::resolve::has_ci(&build.active_skill_types, "Wind")
+                && crate::resolve::has_ci(
+                    &build.active_skill_types,
+                    "InteractsWithElementalGround",
+                ),
             conditions,
             vars: build.scenario.vars.clone(),
             enemy_distance: build.scenario.enemy_distance,
@@ -323,6 +338,7 @@ impl StatSnapshot {
             ScenarioVar::SacrificialFlames | ScenarioVar::ElementalSkillsUsedLastEightSeconds => {
                 value.floor().clamp(0., 3.)
             }
+            ScenarioVar::NearbyBuriedBlades => value.floor().clamp(0., 5.),
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,
             ScenarioVar::PlayerMaxLife => self.max_life,
@@ -481,7 +497,8 @@ impl StatSnapshot {
                     || has(C::StunnedWithTwoHandedMeleeRecently)
             }
             C::EmpoweredAttack => has(cond) || self.has_cond(C::Boosted),
-            C::Boosted => has(cond) || has(C::AncestrallyBoosted),
+            C::Boosted => has(cond) || has(C::AncestrallyBoosted) || self.vampiric_boosted,
+            C::BladePillarInPresence => has(cond) || self.var(V::NearbyBuriedBlades) >= 1.,
             C::EnemyCursed => {
                 has(cond) || has(C::EnemyCursedByYou) || self.var(V::CursesOnEnemy) >= 1.
             }
@@ -929,6 +946,31 @@ impl<'a> ModView<'a> {
             table.get_or_insert_default().gain_all_as[crate::DamageType::Lightning.idx()] +=
                 lightning;
         }
+        if self.target == TargetSel::Player && self.local.is_none() {
+            let ground_gain = self.base(ModKey::ElementalGroundGainPct, ctx);
+            if ground_gain > 0. {
+                for (dt, cond) in [
+                    (crate::DamageType::Fire, ConditionKey::EnemyOnIgnitedGround),
+                    (crate::DamageType::Cold, ConditionKey::EnemyOnChilledGround),
+                    (
+                        crate::DamageType::Lightning,
+                        ConditionKey::EnemyOnShockedGround,
+                    ),
+                ] {
+                    let weight = if self.snap.has_cond(cond) {
+                        1.
+                    } else if self.snap.is_wind_ground_skill {
+                        (self.base(ModKey::WindGroundBoostChance, TagMask::element_req(dt)) / 100.)
+                            .clamp(0., 1.)
+                    } else {
+                        0.
+                    };
+                    if weight > 0. {
+                        table.get_or_insert_default().gain_all_as[dt.idx()] += ground_gain * weight;
+                    }
+                }
+            }
+        }
         if let Some(t) = &mut table {
             t.gain_as_cold_instead = self.flag(FlagId::GainAllAsColdInstead, ctx);
         }
@@ -993,6 +1035,37 @@ impl<'a> ModView<'a> {
             match k {
                 ModKey::AreaOfEffect => inc += 25. * self.snap.ancestral_bonus,
                 ModKey::Damage => more *= 1. + 0.30 * self.snap.ancestral_bonus,
+                _ => {}
+            }
+        }
+        if self.target == TargetSel::Player && self.local.is_none() {
+            match k {
+                ModKey::Damage => {
+                    if self.snap.is_parry_skill {
+                        inc += self.inc(ModKey::ParryDamage, c);
+                    }
+                    if self.snap.is_sand_disk {
+                        more *= self.more(ModKey::SandDiskDamage, c).max(0.);
+                    }
+                    let vampiric = (self.snap.vampiric_boosted
+                        && c.matches(TagMask::ATTACK, TagMask::NONE))
+                        || (self.snap.is_sand_disk && self.flag(FlagId::VampiricSandDisks, c));
+                    if vampiric && c.matches(TagMask::PHYS, TagMask::NONE) {
+                        more *= 1.30;
+                    }
+                }
+                ModKey::AreaOfEffect if self.snap.is_sand_disk => {
+                    inc += self.inc(ModKey::SandDiskArea, c);
+                    more *= self.more(ModKey::SandDiskArea, c).max(0.);
+                }
+                ModKey::PhysicalLeech
+                    if c.matches(TagMask::ATTACK | TagMask::LIFE, TagMask::NONE)
+                        && (self.snap.vampiric_boosted
+                            || (self.snap.is_sand_disk
+                                && self.flag(FlagId::VampiricSandDisks, c))) =>
+                {
+                    base += 30.;
+                }
                 _ => {}
             }
         }
@@ -1180,6 +1253,16 @@ impl<'a> ModView<'a> {
             chance(ModKey::ChargeDoubleEffect),
             charges * chance(ModKey::ChargeRetention),
         )
+    }
+
+    pub(crate) fn charge_use_for(self, ctx: TagMask, kind: TagMask) -> (f64, f64, f64) {
+        let (real, double, left) = self.charge_use(kind);
+        let extra = if real >= 1. && ctx.matches(TagMask::ATTACK, TagMask::NONE) {
+            self.base(ModKey::ExtraChargesConsumed, ctx | kind).max(0.)
+        } else {
+            0.
+        };
+        (real + extra, double, left)
     }
 
     pub(crate) fn presence_area(self) -> f64 {

@@ -325,6 +325,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "active_buff_supports",
     "life_reserved_groups",
     "radius_jewel_grants",
+    "unique_radius_jewel_sockets",
     "use_max_charges",
 ];
 

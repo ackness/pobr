@@ -445,6 +445,7 @@ pub enum ConditionKey {
     SprintedRecently,
     EnemyUndead,
     EnemyBeast,
+    BladePillarInPresence,
     #[serde(skip)]
     DetonationHit,
 }
@@ -605,6 +606,9 @@ pub enum ScenarioVar {
     SelfCurses,
     RageSpentRecently,
     ElementalSkillsUsedLastEightSeconds,
+    NearbyBuriedBlades,
+    SecondsSinceVampiricBoost,
+    SharpenedBladesStacks,
 }
 
 impl ScenarioVar {
@@ -959,6 +963,16 @@ pub enum FlagId {
     InfiniteCurseDuration,
     SurpassingWither,
     WitherNeverExpires,
+    VampiricSandDisks,
+    VampiricBoost,
+    ProjectileNova,
+    CannotApplyParried,
+    NoRestackNonNecroticPoison,
+    SkillCannotBeStunned,
+    CannotGainRageDuringUse,
+    IgnoresProximityShield,
+    InfiniteInfusionPickupRange,
+    AutoInvocation,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1198,6 +1212,23 @@ pub enum ModKey {
     AdditionalRemnantChance,
     DuplicateRemnantPickupChance,
     ParryEffect,
+    ParryDamage,
+    FrenzyOnParryConsume,
+    ExtraChargesConsumed,
+    DefaultStanceAttackTime,
+    SandDiskArea,
+    SandDiskFinalArea,
+    SandDiskDamage,
+    ElementalGroundGainPct,
+    WindGroundBoostChance,
+    BuriedBladeLimit,
+    BuriedBladeFontRadius,
+    SpellCascadesPerSide,
+    CascadeSideArea,
+    VampiricBoostInterval,
+    SelfCorruptedBloodOnHitPct,
+    SharpenedBladesDuration,
+    JaggedGroundEffect,
     FissureChance,
     BaseFissures,
     ExtraFissures,
@@ -1325,6 +1356,7 @@ pub enum ModKey {
     LocalWeaponAccuracy,
     LocalBleedChance,
     LocalWeaponRallyPct,
+    CorruptedBloodOnHitPct,
     // Boolean flags (all executed)
     Flag(FlagId),
     /// Recognized combat stat whose mechanic is not yet executed in `calc/` (always fails closed).
@@ -1373,11 +1405,16 @@ impl ModKey {
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
             || (matches!(self, Self::GuardDuration)
                 && (req != TagMask::NONE || mode != AggMode::Base))
+            || (self == Self::CorruptedBloodOnHitPct && target != TargetSel::SelfItem)
             || matches!(
                 self,
                 Self::StackLimit(v)
-                    if !matches!(v, ScenarioVar::MountainTeachings | ScenarioVar::JadeStacks)
-                        || req != TagMask::NONE
+                    if !matches!(
+                        v,
+                        ScenarioVar::MountainTeachings
+                            | ScenarioVar::JadeStacks
+                            | ScenarioVar::SharpenedBladesStacks
+                    ) || req != TagMask::NONE
                         || mode != AggMode::Base
             )
             || matches!(
@@ -1542,6 +1579,11 @@ pub enum ValueExpr {
         cap_slot: usize,
         var: ScenarioVar,
     },
+    PerVarCappedStacks {
+        per_slot: usize,
+        max_stacks_slot: usize,
+        var: ScenarioVar,
+    },
     BasePlusPerVar {
         base_slot: usize,
         per_slot: usize,
@@ -1583,6 +1625,16 @@ impl ValueExpr {
                 cap_slot,
                 var,
             } => (get(per_slot) * lookup_var(var).floor().max(0.0)).min(get(cap_slot)),
+            Self::PerVarCappedStacks {
+                per_slot,
+                max_stacks_slot,
+                var,
+            } => {
+                get(per_slot)
+                    * lookup_var(var)
+                        .floor()
+                        .clamp(0.0, get(max_stacks_slot).max(0.0))
+            }
             Self::BasePlusPerVar {
                 base_slot,
                 per_slot,

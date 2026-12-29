@@ -70,6 +70,13 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         p.base(K::HinderMagnitude, T::NONE)
     } * p.mult(K::SlowPotency, T::HINDER)
         * enemy_debuff_mult(&snap.conditions);
+    let jagged_eff = p.mult(K::JaggedGroundEffect, T::NONE);
+    let jagged_slow = if jagged_eff != 1. {
+        // GameConstants.JaggedGroundMagnitude = -40%.
+        40. * jagged_eff * p.mult(K::SlowPotency, T::NONE) * enemy_debuff_mult(&snap.conditions)
+    } else {
+        0.
+    };
     let guaranteed =
         |tag, seconds| can_hit && snap.after_hit(seconds) && p.chance_on_hit(T::NONE, tag) >= 1.;
     let exposure =
@@ -162,6 +169,9 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     }
     if hinder > 0. {
         row.insert("hinder_slow_pct".into(), hinder);
+    }
+    if jagged_slow > 0. {
+        row.insert("jagged_ground_slow_pct".into(), jagged_slow);
     }
     if wasting {
         row.insert("abyssal_wasting_seconds".into(), wasting_time);

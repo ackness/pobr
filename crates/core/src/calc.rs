@@ -330,6 +330,13 @@ pub struct BuildSpec {
     /// Radius jewel grants `(socket_graph_id, radius, notable_only, stat_id, value)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub radius_jewel_grants: Vec<(u32, u16, bool, String, f64)>,
+    /// Tree jewel sockets whose radius grants come from a Unique Time-Lost jewel.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub unique_radius_jewel_sockets: BTreeSet<u32>,
+    #[serde(skip)]
+    pub is_sand_disk: bool,
+    #[serde(skip)]
+    pub is_parry_skill: bool,
     #[serde(default)]
     pub use_max_charges: [bool; 3],
     #[serde(skip)]
@@ -471,6 +478,9 @@ impl Default for BuildSpec {
             hit_rate_override: None,
             life_reserved_groups: Vec::new(),
             radius_jewel_grants: Vec::new(),
+            unique_radius_jewel_sockets: BTreeSet::new(),
+            is_sand_disk: false,
+            is_parry_skill: false,
             use_max_charges: [false; 3],
             boots_gloves_helmet_req_str: 0.0,
             base_chaos_dot_dps: 0.0,
@@ -757,6 +767,10 @@ impl StageOutputs {
                 C::ConsumedPowerChargeRecently => &[V::SecondsSincePowerChargeConsumed],
                 C::ConsumedFrenzyChargeRecently => &[V::SecondsSinceFrenzyChargeConsumed],
                 C::AncestrallyBoosted => &[V::SecondsSinceAncestralBoost],
+                C::BladePillarInPresence => {
+                    conds.insert(C::BladePillarInPresence);
+                    &[V::NearbyBuriedBlades]
+                }
                 C::UsedFlaskWithin(_) => {
                     &[V::SecondsSinceLifeFlaskUse, V::SecondsSinceManaFlaskUse]
                 }
@@ -838,6 +852,7 @@ impl StageOutputs {
                 use crate::rules::ValueExpr as E;
                 if let E::Periodic { var, .. }
                 | E::CappedPerVar { var, .. }
+                | E::PerVarCappedStacks { var, .. }
                 | E::BasePlusPerVar { var, .. } = *expr
                 {
                     record_var(var, conds, vars);
@@ -899,6 +914,22 @@ impl StageOutputs {
                         ModKey::CoverInAshDuration => {
                             conds.insert(C::EnemyCoveredInAsh);
                             vars.insert(V::SecondsSinceHitOnTarget);
+                        }
+                        ModKey::ElementalGroundGainPct => {
+                            conds.extend([
+                                C::EnemyOnIgnitedGround,
+                                C::EnemyOnChilledGround,
+                                C::EnemyOnShockedGround,
+                            ]);
+                        }
+                        ModKey::VampiricBoostInterval => {
+                            vars.insert(V::SecondsSinceVampiricBoost);
+                        }
+                        ModKey::DefaultStanceAttackTime => {
+                            conds.insert(C::Shapeshifted);
+                        }
+                        ModKey::ExtraChargesConsumed => {
+                            vars.insert(V::PowerCharges);
                         }
                         _ => {}
                     }
@@ -1146,11 +1177,13 @@ pub(crate) fn evaluate_pipeline(
     }
     snap.consume_charges(
         &actors.mods,
+        ctx,
         &build.active_skill_types,
         &resolved,
         &mut skill_use,
     );
     snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
+    snap.vampiric_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
     let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
     snap.barrage_repeats = if has("Barrageable")
         && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
@@ -1201,12 +1234,12 @@ pub(crate) fn evaluate_pipeline(
     }
     let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
     let usage = SkillUse::new(
+        build,
         &resolved,
         actors.mods.view(TargetSel::Player, &snap),
         &snap,
         skill_tags,
         skill_use.get("ward_cost").copied(),
-        build.scenario.enemy_ailment_threshold,
         &survival,
     );
     let hits = stage3_hand_hits(
@@ -1653,6 +1686,7 @@ pub(crate) struct LocalWeaponMods {
     bleed_chance: f64,
     pub(super) stun_buildup_inc: f64,
     pub(super) impales_on_hit: f64,
+    pub(super) corrupted_blood_on_hit_pct: f64,
     ally_rally_pct: f64,
     physical_leech: [f64; 2],
     armour_break: [f64; 2],
@@ -2023,10 +2057,71 @@ fn stage2_actor_inputs(
                     | ModKey::ArmourBreakFromDamage
                     | ModKey::Buildup
                     | ModKey::ImpalesOnHit
+                    | ModKey::CorruptedBloodOnHitPct
                     | ModKey::Flag(FlagId::AlwaysFreeze | FlagId::AlwaysIgnite)
                         if *t == TargetSel::SelfItem =>
                     {
                         !is_squire_pkt
+                    }
+                    ModKey::DefaultStanceAttackTime => {
+                        is_src && ctx.matches(TagMask::BEAR, TagMask::NONE) && slot_v(0) >= 0.
+                    }
+                    ModKey::SandDiskFinalArea => is_src && build.is_sand_disk && slot_v(0) >= 0.,
+                    ModKey::BuriedBladeLimit if *t == TargetSel::SupportedSkill => {
+                        is_src
+                            && crate::resolve::has_ci(
+                                &build.active_skill_types,
+                                "CreatesBuriedBlades",
+                            )
+                    }
+                    ModKey::BuriedBladeFontRadius => {
+                        is_src
+                            && (crate::resolve::has_ci(
+                                &build.active_skill_types,
+                                "CreatesBuriedBlades",
+                            ) || crate::resolve::has_ci(
+                                &build.active_skill_types,
+                                "BuriedBlade",
+                            ))
+                            && roll > 0.
+                    }
+                    ModKey::SpellCascadesPerSide | ModKey::CascadeSideArea => {
+                        is_src && ctx.matches(TagMask::SPELL | TagMask::CASCADABLE, TagMask::NONE)
+                    }
+                    ModKey::VampiricBoostInterval | ModKey::Flag(FlagId::VampiricBoost) => {
+                        is_src && ctx.matches(TagMask::STRIKE, TagMask::NONE)
+                    }
+                    ModKey::SharpenedBladesDuration
+                    | ModKey::StackLimit(ScenarioVar::SharpenedBladesStacks) => {
+                        is_src && ctx.matches(TagMask::MELEE, TagMask::NONE) && roll > 0.
+                    }
+                    ModKey::ElementalGroundGainPct => {
+                        is_src
+                            && crate::resolve::has_ci(
+                                &build.active_skill_types,
+                                "InteractsWithElementalGround",
+                            )
+                            && roll > 0.
+                    }
+                    ModKey::FrenzyOnParryConsume => is_src && build.can_hit() && slot_v(0) > 0.,
+                    ModKey::Flag(FlagId::ProjectileNova) => {
+                        ctx.matches(TagMask::PROJECTILE, TagMask::NONE) && slot_v(0) == 1.
+                    }
+                    ModKey::Flag(
+                        FlagId::CannotApplyParried
+                        | FlagId::SkillCannotBeStunned
+                        | FlagId::CannotGainRageDuringUse,
+                    ) => is_src && slot_v(0) == 1.,
+                    ModKey::Flag(FlagId::IgnoresProximityShield) => {
+                        is_src && build.can_hit() && slot_v(0) == 1.
+                    }
+                    ModKey::Flag(FlagId::InfiniteInfusionPickupRange) => {
+                        is_src
+                            && crate::resolve::has_ci(
+                                &build.active_skill_types,
+                                "GeneratesInfusion",
+                            )
+                            && slot_v(0) == 1.
                     }
                     ModKey::MeleeRange if *t == TargetSel::SelfItem => {
                         !is_squire_pkt
@@ -2227,6 +2322,7 @@ fn stage2_actor_inputs(
                                 lw.stun_buildup_inc += ev
                             }
                             ModKey::ImpalesOnHit if *m == AggMode::Base => lw.impales_on_hit += ev,
+                            ModKey::CorruptedBloodOnHitPct => lw.corrupted_blood_on_hit_pct += ev,
                             ModKey::LocalWeaponRallyPct => lw.ally_rally_pct += ev,
                             ModKey::ArmourBreakAmount => {
                                 lw.armour_break[usize::from(*req == TagMask::CRITICAL)] += ev
@@ -2808,7 +2904,14 @@ fn stage3_hand_hits(
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0) * usage.damage;
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
-    let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
+    let stance_time_s = if snap.started_shapeshifted {
+        0.0
+    } else {
+        p.base(ModKey::DefaultStanceAttackTime, default_ctx)
+            .max(0.0)
+    };
+    let added_attack_time_s =
+        build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0 + stance_time_s;
     let (repeat_count, repeat_damage) = p.extra_hits(default_ctx, row);
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));

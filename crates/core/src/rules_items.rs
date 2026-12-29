@@ -337,6 +337,7 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_maximum_quality_+", K::Unmodeled, FLAT, TM::NONE),
         ("local_chance_to_bleed_on_hit_%", K::LocalBleedChance, PERCENT, TM::NONE),
         ("local_chance_to_bleed_on_hit_25%", K::LocalBleedChance, PERCENT, TM::NONE),
+        ("local_inflict_%_of_physical_damage_as_corrupted_blood_on_hit", K::CorruptedBloodOnHitPct, PERCENT, TM::NONE),
         ("local_aura_grant_%_base_attack_damage_to_nearby_allies", K::LocalWeaponRallyPct, PERCENT, TM::NONE),
         ("local_chaos_penetration_%", K::Penetration, PERCENT, TM::CHAOS),
         ("local_elemental_penetration_%", K::Penetration, PERCENT, TM::ELEM),

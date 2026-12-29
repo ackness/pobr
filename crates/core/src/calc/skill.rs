@@ -144,6 +144,34 @@ impl super::StatSnapshot {
             self.ancestral_bonus = effect;
         }
     }
+
+    pub(super) fn vampiric_boost(
+        &mut self,
+        mods: &super::ModStore,
+        ctx: T,
+        types: &[String],
+        out: &mut BTreeMap<String, f64>,
+    ) {
+        use crate::{ScenarioVar as V, TargetSel, resolve::has_ci};
+        let p = mods.view(TargetSel::Player, self);
+        let interval = p.base(K::VampiricBoostInterval, ctx);
+        if interval > 0. {
+            out.insert("vampiric_boost_interval_seconds".into(), interval);
+        }
+        let timed = interval > 0.
+            && self
+                .vars
+                .get(&V::SecondsSinceVampiricBoost)
+                .is_none_or(|&t| t >= interval);
+        if !(timed || p.flag(F::VampiricBoost, ctx))
+            || !ctx.matches(T::STRIKE, T::TOTEM | T::TRIGGERED)
+            || has_ci(types, "UsedByProxy")
+        {
+            return;
+        }
+        self.vampiric_boosted = true;
+        out.insert("vampiric_boost_active".into(), 1.);
+    }
 }
 
 impl ModView<'_> {
@@ -173,6 +201,11 @@ impl ModView<'_> {
         let Some((cost, max)) = build.trigger_energy else {
             return 0.;
         };
+        let auto_inv = ctx.matches(T::INVOCATION, T::NONE) && self.flag(F::AutoInvocation, ctx);
+        let cost = if auto_inv { cost * 0.5 } else { cost };
+        if auto_inv {
+            row.insert("auto_invocation_interval_seconds".into(), 2.0);
+        }
         let maximum = max * self.mult(K::InvocationCapacity, ctx);
         let half = self.base(K::HalfEnergyChance, ctx).clamp(0., 100.) / 100.;
         let refund = self.base(K::EnergyRefundChance, ctx).clamp(0., 100.) / 100.;
@@ -526,6 +559,71 @@ impl ModView<'_> {
                 ash * self.snap.debuff_duration,
             );
         }
+        let no_rage = self.flag(F::CannotGainRageDuringUse, ctx);
+        if no_rage {
+            row.insert("cannot_gain_rage_during_use".into(), 1.);
+        }
+        if self.flag(F::CannotApplyParried, ctx) {
+            row.insert("cannot_apply_parried".into(), 1.);
+        }
+        if self.flag(F::SkillCannotBeStunned, ctx) {
+            row.insert("skill_cannot_be_stunned".into(), 1.);
+        }
+        if can_hit && self.flag(F::IgnoresProximityShield, ctx) {
+            row.insert("ignores_proximity_shield".into(), 1.);
+        }
+        if self.flag(F::InfiniteInfusionPickupRange, ctx) {
+            row.insert("infinite_infusion_pickup_range".into(), 1.);
+        }
+        let parry_frenzy = if can_hit {
+            self.base(K::FrenzyOnParryConsume, ctx)
+        } else {
+            0.
+        };
+        if parry_frenzy > 0. {
+            self.grant_charges(T::FRENZY, parry_frenzy, "on_parry_consume", |k, v| {
+                row.insert(k.into(), v);
+            });
+        }
+        if self.snap.is_sand_disk
+            || crate::resolve::has_ci(&build.active_skill_types, "CreatesSandDisk")
+        {
+            let sd_inc = self.inc(K::SandDiskArea, ctx);
+            let sd_more = self.more(K::SandDiskArea, ctx).max(0.);
+            let sd_area = if self.snap.is_sand_disk {
+                self.mult(K::AreaOfEffect, ctx | T::AREA)
+            } else {
+                self.mult_with_inc(K::AreaOfEffect, ctx | T::AREA, sd_inc) * sd_more
+            };
+            if self.snap.is_sand_disk || sd_inc != 0. || sd_more != 1. {
+                row.insert("sand_disk_area_mult".into(), 100. * sd_area);
+            }
+            if self.flag(F::VampiricSandDisks, ctx) {
+                row.insert("sand_disk_vampiric_phys_more_pct".into(), 30.);
+                row.insert("sand_disk_vampiric_life_leech_pct".into(), 30.);
+            }
+            let sd_dmg = self.more(K::SandDiskDamage, ctx).max(0.);
+            if sd_dmg != 1. {
+                row.insert("sand_disk_damage_mult".into(), 100. * sd_dmg);
+            }
+        }
+        if self.snap.is_wind_ground_skill {
+            for (dt, key) in [
+                (crate::DamageType::Fire, "wind_ignited_ground_boost_pct"),
+                (crate::DamageType::Cold, "wind_chilled_ground_boost_pct"),
+                (
+                    crate::DamageType::Lightning,
+                    "wind_shocked_ground_boost_pct",
+                ),
+            ] {
+                let ch = self
+                    .base(K::WindGroundBoostChance, T::element_req(dt))
+                    .clamp(0., 100.);
+                if ch > 0. {
+                    row.insert(key.into(), ch);
+                }
+            }
+        }
         let gain_on_hit = |tags| {
             if can_hit {
                 self.eval(K::GainOnHit, ctx | tags, 0.)
@@ -533,14 +631,21 @@ impl ModView<'_> {
                 0.
             }
         };
-        let gain = gain_on_hit(T::RAGE);
+        let gain = if no_rage { 0. } else { gain_on_hit(T::RAGE) };
         let mana = if ctx.matches(T::NONE, T::TRIGGERED) {
             self.base(K::OnUseChance, T::MANA).clamp(0., 100.)
         } else {
             0.
         };
         for (name, value) in [
-            ("rage_on_ignite", gain_on_hit(T::RAGE | T::IGNITE) - gain),
+            (
+                "rage_on_ignite",
+                if no_rage {
+                    0.
+                } else {
+                    gain_on_hit(T::RAGE | T::IGNITE) - gain
+                },
+            ),
             ("mana_gain_on_hit", gain_on_hit(T::MANA)),
             ("expected_mana_on_use", mana * self.snap.max_mana / 1000.),
             (

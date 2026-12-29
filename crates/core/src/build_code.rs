@@ -841,6 +841,9 @@ impl<'a> ItemDecodeSink<'a> {
                     for g in &mut radius_grants[grant_start..] {
                         g.1 = radius;
                     }
+                    if hdr.unique == Some(true) {
+                        build.unique_radius_jewel_sockets.insert(nid);
+                    }
                 }
                 if upgrade.is_some() {
                     for p in packets {

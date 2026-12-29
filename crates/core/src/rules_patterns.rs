@@ -13,9 +13,12 @@ use crate::rules_items::{FLAT, INC, m, per};
 /// Classify only unresolved effects. A known probability or a fixed grant can
 /// still have a normal binding, regardless of the item that supplied it.
 pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
-    if id.starts_with("local_unique_jewel_alternate_tree_") {
+    if id.starts_with("local_unique_jewel_alternate_tree_")
+        || id.starts_with("local_historic_abyss_jewel_")
+    {
         "unmodeled_alternate_tree"
-    } else if id.contains("monster_mods_on_kill")
+    } else if id == "head_hunt_without_a_corpse"
+        || id.contains("monster_mods_on_kill")
         || id.contains("_gain_abyssal_modifier_")
         || id.rsplit_once("_chance_%_for_").is_some_and(|(_, tail)| {
             matches!(tail.split_once('_'), Some((n, "mod" | "mods")) if n.parse::<u16>().is_ok())
@@ -27,7 +30,15 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
             .any(|word| matches!(word, "random" | "randomise"))
     {
         "in_game_random_effect"
-    } else if requires_history(id) || needs_recipient_state(id) {
+    } else if matches!(
+        id,
+        // Data boundary: locked game-pack.json carries only primary quality stats, not alternate Thaumaturgy quality rows.
+        "ascendancy_gemling_enable_thaumaturgy_quality_stats"
+        // Requires character-wide gem attribute-requirement weighting and unextracted Thaumaturgical Dynamism buff parameters.
+        | "ascendancy_gemling_charge_generator_buff_display"
+    ) || requires_history(id)
+        || needs_recipient_state(id)
+    {
         "complex_mechanic"
     } else {
         fallback
@@ -347,6 +358,7 @@ fn try_condition_suffix(
         (&["_while_attacking"], Cond(C::Attacking, false)),
         (&["_while_totem_active"], Cond(C::TotemActive, false)),
         (&["_while_ally_in_presence"], Cond(C::HasAllyInPresence, false)),
+        (&["_while_blade_pillar_in_presence"], Cond(C::BladePillarInPresence, false)),
         (&["_vs_chilled_enemies"], Cond(C::EnemyChilled, false)),
         (&["_vs_dazed_enemies"], Cond(C::EnemyDazed, false)),
         (&["_vs_poisoned_enemies"], Cond(C::EnemyPoisoned, false)),

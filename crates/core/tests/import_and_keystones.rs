@@ -6127,3 +6127,118 @@ fn track1c_flasks_charms_augments_equipment_and_unexecuted_fixes() {
     let raw_aff_r = checked(data.eval(raw_aff, &[MainHandAvgHit, MaxEs]));
     approx(raw_aff_r.metrics[&MainHandAvgHit], q5_hit);
 }
+
+#[test]
+fn wave2b_ritual_cadence_and_baryanic_leylines() {
+    let data = imports();
+    let select_skill = |class: &str, main, gems: &str, items: &str| {
+        let skills = skill_set_xml(main, &[gems]);
+        let xml = build_xml(90, class, &[EMPTY_TREE, &skills, items]);
+        data.xml(&xml)
+    };
+
+    // 1. Ritual Cadence (`11230`, `keystone_auto_invocation`):
+    // halves Invocation energy cost and emits 2s auto-invocation interval; leaves non-Invocation meta untouched.
+    let inv_gems = [
+        gem_xml("MetaElementalInvocationPlayer", 20),
+        gem_xml("ArcPlayer", 20),
+    ]
+    .join("\n          ");
+    let inv_base = select_skill("Sorceress", 2, &inv_gems, EMPTY_ITEMS).build;
+    let r_inv_base = data.eval(inv_base.clone(), &[MainHandAvgHit, TotalTriggerRate]);
+    assert!(
+        !r_inv_base
+            .skill_use
+            .contains_key("auto_invocation_interval_seconds")
+    );
+    let base_cost = r_inv_base.skill_use["trigger_energy_cost"];
+    assert!(base_cost > 0.);
+
+    let mut inv_rc = inv_base;
+    inv_rc.allocated_passives.push(11230);
+    let r_inv_rc = data.eval(inv_rc, &[MainHandAvgHit, TotalTriggerRate]);
+    assert_no_unsupported_stat(&r_inv_rc, "keystone_auto_invocation");
+    approx(r_inv_rc.skill_use["auto_invocation_interval_seconds"], 2.0);
+    approx(r_inv_rc.skill_use["trigger_energy_cost"], base_cost * 0.5);
+
+    let coc_gems = [
+        gem_xml("MetaCastOnCritPlayer", 20),
+        gem_xml("ArcPlayer", 20),
+    ]
+    .join("\n          ");
+    let coc_base = select_skill("Sorceress", 2, &coc_gems, EMPTY_ITEMS).build;
+    let coc_cost = data.eval(coc_base.clone(), &[MainHandAvgHit]).skill_use["trigger_energy_cost"];
+    let mut coc_rc = coc_base;
+    coc_rc.allocated_passives.push(11230);
+    let r_coc_rc = data.eval(coc_rc, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&r_coc_rc, "keystone_auto_invocation");
+    approx(r_coc_rc.skill_use["trigger_energy_cost"], coc_cost);
+    assert!(
+        !r_coc_rc
+            .skill_use
+            .contains_key("auto_invocation_interval_seconds")
+    );
+
+    // 2. Baryanic Leylines (`36891`, `ascendancy_non_unique_jewel_radius_+% = 40`):
+    // Around socket 32763: notable 19955 is at dist 338.8 (<= 840 Small),
+    // while notable 11366 is at dist 1106.9 (in (840, 1176], captured ONLY at +40% radius).
+    let make_xml = |nodes: &str, jewel_item: &str| {
+        let tree = format!(
+            r#"<Tree activeSpec="1"><Spec nodes="{nodes}">
+        <Sockets>
+          <Socket nodeId="32763" itemId="1"/>
+        </Sockets>
+      </Spec></Tree>"#
+        );
+        let skills = skill_set_xml(1, &[&gem_xml("FireballPlayer", 20)]);
+        let items = item_set_xml(&[jewel_item], r#"<ItemSet id="1"></ItemSet>"#);
+        build_xml(90, "Sorceress", &[&tree, &skills, &items])
+    };
+
+    let rare_timelost = item_roll(
+        "RARE",
+        &["Test Time-Lost", "Time-Lost Ruby", "Radius: Small"],
+        &["Notable Passive Skills in Radius also grant 10% increased Fire Damage"],
+    );
+    let rare_no_bl = data.build(&make_xml("32763,19955,11366", &rare_timelost));
+    let rare_with_bl = data.build(&make_xml("32763,19955,11366,36891", &rare_timelost));
+    assert!(rare_no_bl.unique_radius_jewel_sockets.is_empty());
+    assert!(rare_with_bl.unique_radius_jewel_sockets.is_empty());
+
+    let r_rare_no_bl = data.eval(rare_no_bl, &[MainHandAvgHit]);
+    let r_rare_with_bl = data.eval(rare_with_bl, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&r_rare_with_bl, "ascendancy_non_unique_jewel_radius_+%");
+    // Capturing the second notable (11366) adds an extra +10% increased Fire Damage.
+    assert!(
+        r_rare_with_bl.metrics[&MainHandAvgHit] > r_rare_no_bl.metrics[&MainHandAvgHit],
+        "Baryanic Leylines must expand non-unique Time-Lost jewel radius to capture notable 11366"
+    );
+
+    // Unique Time-Lost jewel (Against the Darkness) must NOT have its radius expanded by Baryanic Leylines.
+    let uniq_timelost = item_roll(
+        "UNIQUE",
+        &["Against the Darkness", "Time-Lost Diamond", "Radius: Small"],
+        &["Notable Passive Skills in Radius also grant Gain 4% of Damage as Extra Fire Damage"],
+    );
+    let uniq_xml_no_bl = make_xml("32763,19955,11366", &uniq_timelost);
+    let uniq_xml_bl = make_xml("32763,19955,11366,36891", &uniq_timelost);
+    let uniq_no_bl = data.build(&uniq_xml_no_bl);
+    let uniq_bl = data.build(&uniq_xml_bl);
+    assert!(uniq_bl.unique_radius_jewel_sockets.contains(&32763));
+
+    let r_uniq_no_bl = data.eval(uniq_no_bl, &[MainHandAvgHit]);
+    let r_uniq_bl = data.eval(uniq_bl, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&r_uniq_bl, "ascendancy_non_unique_jewel_radius_+%");
+    approx(
+        r_uniq_bl.metrics[&MainHandAvgHit],
+        r_uniq_no_bl.metrics[&MainHandAvgHit],
+    );
+
+    // Export/import round-trip preserves unique_radius_jewel_sockets and identical damage.
+    let (_, rt_uniq) = data.round_trip(&encode_pob_xml(&uniq_xml_bl));
+    assert!(rt_uniq.build.unique_radius_jewel_sockets.contains(&32763));
+    approx(
+        data.eval(rt_uniq.build, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
+        r_uniq_bl.metrics[&MainHandAvgHit],
+    );
+}
