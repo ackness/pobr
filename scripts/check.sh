@@ -121,6 +121,7 @@ build_web() {
 
 # Keep Cargo jobs sequential and finish all writes to public/ before Vite copies it.
 start_job installer check_installer
+start_job hygiene-tests python3 -I scripts/test-hygiene.py
 start_job data-tests python3 -I scripts/test-data.py
 start_job runtime python3 -I scripts/prepare-data.py "$@"
 start_job dependencies pnpm --dir web install --frozen-lockfile

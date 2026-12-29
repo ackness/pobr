@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Check staged changes, published history and unpacked release files without logging values."""
+
 from __future__ import annotations
 
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
+from collections import deque
+from contextlib import ExitStack
+from hashlib import blake2b
+from pathlib import Path
 
 EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 FORBIDDEN_PATHS = {
@@ -28,20 +32,46 @@ RULES = {
     "url-credential": rb"""(?i)https?://[^\s/:@'"]+:[^\s/@'"]+@""",
 }
 PATTERNS = [(name, re.compile(pattern)) for name, pattern in RULES.items()]
-BAD_EMAIL = re.compile(r"(?:@localhost\b|\.localdomain\b|\.local$|@[^.@]+$)", re.I)
+# Each alternative must contain at least one of these literals after unescaping.
+# Unlisted rules always run. Case-insensitive byte patterns use ASCII folding.
+REQUIRED = {
+    "home-path": (b"/home/", b"Users"),
+    "github-token": (b"ghp_", b"gho_", b"ghu_", b"ghs_", b"ghr_", b"github_pat_"),
+    "aws-key": (b"AKIA", b"ASIA"),
+    "slack-token": (b"xox",),
+    "api-key": (b"sk-", b"AIza", b"glpat-", b"npm_"),
+    "inline-credential": (b"api", b"access", b"client", b"password", b"secret"),
+    "authorization": (b"bearer", b"basic"),
+    "url-credential": (b"://",),
+}
+CHUNK_SIZE = 1 << 20
+BAD_EMAIL = re.compile(r"(?:@localhost\b|\.localdomain\b|\.local$|@[^.@]+$)", re.IGNORECASE)
 
 
 def git(*args: str) -> bytes:
     return subprocess.check_output(["git", "-C", ".", *args])
 
 
-def check_text(label: str, raw: bytes, errors: list[str]) -> None:
+def findings(raw: bytes) -> dict[str, int]:
     if b"\\" in raw:
         raw = raw.replace(b"\\\\", b"\\").replace(b"\\/", b"/")
+    folded = raw.lower()
+    lines = {}
     for rule, pattern in PATTERNS:
+        source = folded if pattern.flags & re.IGNORECASE else raw
+        if rule in REQUIRED and not any(word in source for word in REQUIRED[rule]):
+            continue
         if hit := pattern.search(raw):
-            line = raw.count(b"\n", 0, hit.start()) + 1
-            errors.append(f"[{rule}] {label}:{line} (value redacted)")
+            lines[rule] = raw.count(b"\n", 0, hit.start()) + 1
+    return lines
+
+
+def messages(label: str, lines: dict[str, int]) -> list[str]:
+    return [f"[{rule}] {label}:{lines[rule]} (value redacted)" for rule in RULES if rule in lines]
+
+
+def check_text(label: str, raw: bytes, errors: list[str]) -> None:
+    errors.extend(messages(label, findings(raw)))
 
 
 def allowed(path: str, errors: list[str]) -> bool:
@@ -49,10 +79,77 @@ def allowed(path: str, errors: list[str]) -> bool:
         errors.append("sensitive filename (value redacted)")
         return False
     for rule, pattern in FORBIDDEN_PATHS.items():
-        if re.search(pattern, path, re.I):
+        if re.search(pattern, path, re.IGNORECASE):
             errors.append(f"[{rule}] blocked path: {path}")
             return False
     return True
+
+
+def chunks(raw: bytes):
+    # No rule crosses a comma followed by a quote. Only URLs allow commas,
+    # and they exclude quotes. Both sides preserve word boundaries and escapes.
+    start = 0
+    while (comma := raw.find(b',"', start + CHUNK_SIZE)) != -1:
+        yield raw[start : comma + 1]
+        start = comma + 1
+    yield raw[start:]
+
+
+def release_files(paths: list[str], errors: list[str]):
+    for root in map(Path, paths):
+        if not root.exists() or root.is_symlink():
+            errors.append("missing or linked release input")
+            continue
+        for file in root.rglob("*") if root.is_dir() else [root]:
+            rel = file.relative_to(root.parent).as_posix()
+            if file.is_symlink():
+                errors.append(f"linked release file: {rel}")
+            elif file.is_file() and allowed(rel, errors):
+                yield rel, file.read_bytes()
+
+
+def check_files(paths: list[str], errors: list[str]) -> None:
+    cache = {}
+    reports = []
+    pending = deque()
+
+    def collect():
+        lines, offset, future = pending.popleft()
+        for rule, line in future.result().items():
+            lines.setdefault(rule, offset + line)
+
+    workers = min(12, os.cpu_count() or 1)
+    pool = None
+    size = 0
+    with ExitStack() as stack:
+        for rel, raw in release_files(paths, errors):
+            key = blake2b(raw, digest_size=16).digest()
+            reports.append((len(errors), rel, key))
+            if key in cache:
+                continue
+            size += len(raw)
+            if size < CHUNK_SIZE:
+                cache[key] = findings(raw)
+                continue
+            if pool is None:
+                from concurrent.futures import ProcessPoolExecutor
+
+                pool = stack.enter_context(ProcessPoolExecutor(max_workers=workers))
+            cache[key] = {}
+            offset = 0
+            for part in chunks(raw):
+                pending.append((cache[key], offset, pool.submit(findings, part)))
+                offset += part.count(b"\n")
+                # Bound queued payloads even on a large release tree.
+                if len(pending) >= 2 * workers:
+                    collect()
+        while pending:
+            collect()
+
+    # Insert in reverse to preserve traversal order alongside path errors.
+    for index, rel, key in reversed(reports):
+        if cache[key]:
+            errors[index:index] = messages(rel, cache[key])
 
 
 def check_email(role: str, email: bytes, errors: list[str]) -> None:
@@ -82,13 +179,21 @@ def history(errors: list[str], revisions: str) -> None:
 
 def published_master(destination: str) -> str:
     # Use the actual push destination. A local tracking ref may be stale or belong to a fork.
-    remote = subprocess.run(["git", "-C", ".", "ls-remote", "--refs", "--", destination, "refs/heads/master"],
-                            capture_output=True)
+    remote = subprocess.run(
+        ["git", "-C", ".", "ls-remote", "--refs", "--", destination, "refs/heads/master"],
+        capture_output=True,
+        check=False,
+    )
     if remote.returncode:
         raise SystemExit("Cannot verify the push destination's master branch")
     oid = remote.stdout.partition(b"\t")[0].decode("ascii")
-    if oid and subprocess.run(["git", "-C", ".", "cat-file", "-e", oid + "^{commit}"],
-                              capture_output=True).returncode == 0:
+    if (
+        oid
+        and subprocess.run(
+            ["git", "-C", ".", "cat-file", "-e", oid + "^{commit}"], capture_output=True, check=False
+        ).returncode
+        == 0
+    ):
         return oid
     return ""  # Empty remote or unknown commit. Scan all reachable history.
 
@@ -98,7 +203,7 @@ def check_tip(errors: list[str], oid: str) -> str | None:
     while (kind := git("cat-file", "-t", oid).strip()) == b"tag":
         raw = git("cat-file", "tag", oid)
         check_text("tag " + oid[:10], raw, errors)
-        tagger = re.search(rb"^tagger .*<([^<>]+)> ", raw.partition(b"\n\n")[0], re.M)
+        tagger = re.search(rb"^tagger .*<([^<>]+)> ", raw.partition(b"\n\n")[0], re.MULTILINE)
         check_email(oid[:10] + ":tagger", tagger[1] if tagger else b"", errors)
         oid = raw.splitlines()[0].removeprefix(b"object ").decode("ascii")
     if kind == b"commit":
@@ -145,18 +250,11 @@ def main(args: list[str]) -> int:
                     old = master
                 history(errors, f"{old}..{tip}" if old else tip)
         case ["files", *paths] if paths:
-            for root in map(Path, paths):
-                if not root.exists() or root.is_symlink():
-                    errors.append("missing or linked release input")
-                    continue
-                for file in root.rglob("*") if root.is_dir() else [root]:
-                    rel = file.relative_to(root.parent).as_posix()
-                    if file.is_symlink():
-                        errors.append(f"linked release file: {rel}")
-                    elif file.is_file() and allowed(rel, errors):
-                        check_text(rel, file.read_bytes(), errors)
+            check_files(paths, errors)
         case _:
-            sys.stderr.write("usage: scan-hygiene.py pre-commit | pre-push REMOTE | commit-msg FILE | tree | history [RANGE] | files PATH...\n")
+            sys.stderr.write(
+                "usage: scan-hygiene.py pre-commit | pre-push REMOTE | commit-msg FILE | tree | history [RANGE] | files PATH...\n"
+            )
             return 2
     for error in errors:
         print(error, file=sys.stderr)
