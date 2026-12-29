@@ -709,7 +709,8 @@ pub fn import_wegame_json(
                 base,
                 quality,
                 unique,
-                corrupted: item["corrupted"] == true,
+                corrupted_source: (item["corrupted"] == true)
+                    .then(|| format!("wg_item:{i}:{inv}:corrupted")),
                 ring,
                 charm,
                 augments: (!runes.is_empty()).then(|| Box::new(crate::Augments::new(runes))),

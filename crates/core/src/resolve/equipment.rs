@@ -24,16 +24,22 @@ fn counts_as_gear(slot: S) -> bool {
     !matches!(slot, S::Flask | S::Charm | S::Jewel | S::Unknown)
 }
 
-fn record_corruption(build: &mut BuildSpec, start: usize, slot: S, ring: Option<u8>) {
+fn record_corruption(
+    build: &mut BuildSpec,
+    start: usize,
+    slot: S,
+    ring: Option<u8>,
+    marker_id: String,
+) {
     if !counts_as_gear(slot) {
         return;
     }
     if let Some(first) = build.packets.get_mut(start) {
         first.provenance.counts_corrupted_item = true;
     } else if ring == Some(3) {
-        // Keep Ring 3 provenance so passive-grant gating drops it when Ring 3 is locked.
+        // Keep Ring 3 provenance under the item's source ID so passive gating and Web slot clears apply.
         build.packets.push(SourcePacket {
-            instance_id: super::SourceInstanceId(format!("corrupted_ring3:{start}")),
+            instance_id: super::SourceInstanceId(marker_id),
             domain: SourceDomain::Item {
                 slot,
                 is_local_section: false,
@@ -158,7 +164,7 @@ pub(crate) struct EquippedFinalize<'a> {
     pub base: Option<&'a BaseItemRecord>,
     pub quality: f64,
     pub unique: Option<bool>,
-    pub corrupted: bool,
+    pub corrupted_source: Option<String>,
     pub ring: Option<u8>,
     pub charm: Option<u8>,
     pub augments: Option<Box<crate::Augments>>,
@@ -179,8 +185,8 @@ pub(crate) fn finalize_equipped(build: &mut BuildSpec, item: EquippedFinalize<'_
     {
         first.provenance.augments = Some(augments);
     }
-    if item.corrupted {
-        record_corruption(build, item.start, item.slot, item.ring);
+    if let Some(marker_id) = item.corrupted_source {
+        record_corruption(build, item.start, item.slot, item.ring, marker_id);
     }
     if let Some(base) = item.base {
         attach_item(

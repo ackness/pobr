@@ -436,6 +436,19 @@ fn wegame_sceptre_augments_corrupted_ring3_and_multiline_bonded_entry() {
         "roll-less corrupted Ring3 must not write unconditional CorruptedItems"
     );
     assert!(
+        imp.build.packets.iter().any(|p| {
+            p.instance_id.0 == "wg_item:1:Ring3:corrupted"
+                && p.provenance.ring == Some(3)
+                && p.provenance.counts_corrupted_item
+        }),
+        "roll-less corrupted Ring3 must use the WeGame item source ID: {:?}",
+        imp.build
+            .packets
+            .iter()
+            .map(|p| &p.instance_id.0)
+            .collect::<Vec<_>>()
+    );
+    assert!(
         imp.build
             .packets
             .iter()

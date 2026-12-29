@@ -8,6 +8,7 @@ import {
   parseRawItemText,
   PROPERTY_RE,
   type ParsedItemMeta,
+  type ParsedModLine,
 } from "./pobXmlMeta";
 import {
   assignBasesToPaperSlots,
@@ -212,6 +213,19 @@ export function resolveModifierLines(lines: LineDecode[], physical: number, pick
   return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
 }
 
+// Only plain, uncorrupted non-unique implicits match the fixed base implicits core emits.
+function isAutomaticBaseImplicit(item: ParsedItemMeta, m: ParsedModLine): boolean {
+  return (
+    !item.corrupted &&
+    item.rarity !== "UNIQUE" &&
+    !m.isBonded &&
+    m.section === "implicit" &&
+    m.sources.length === 0 &&
+    !/\{(?:corrupted|custom)\}/i.test(m.raw) &&
+    isDecodableEquipmentLine(normalizeRollRanges(m.text))
+  );
+}
+
 export function resolveEquipmentLines(
   item: ParsedItemMeta,
   lines: LineDecode[],
@@ -222,9 +236,7 @@ export function resolveEquipmentLines(
   const bonded = item.runes?.some((name) => name !== "None")
     ? item.modLines?.filter((m) => m.isBonded).length ?? 0 : 0;
   const automatic = automaticImplicits
-    ? item.modLines?.filter(
-        (m) => !m.isBonded && m.section === "implicit" && !m.raw.startsWith("{custom}"),
-      ).length ?? 0
+    ? item.modLines?.filter((m) => isAutomaticBaseImplicit(item, m)).length ?? 0
     : 0;
   return resolveModifierLines(
     lines,

@@ -356,7 +356,7 @@ pub(crate) fn import_build_xml(
                 base: equipped,
                 quality: hdr.quality,
                 unique: hdr.unique,
-                corrupted: hdr.corrupted,
+                corrupted_source: hdr.corrupted.then(|| format!("import_item_{id}_corrupted")),
                 ring: position.filter(|_| base_pat == "/Rings/"),
                 charm: position.filter(|_| slot == SlotKind::Charm),
                 augments,

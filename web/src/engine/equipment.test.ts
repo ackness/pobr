@@ -168,6 +168,26 @@ describe("equipment comparison", () => {
     expect(build.packets).toHaveLength(6);
     expect(build.equipped_bases).toHaveLength(2);
   });
+  test("clears and replaces roll-less corrupted Ring 3 marker packets from PoB2 and WeGame imports", () => {
+    for (const [importedId, markerId] of [
+      ["2", "import_item_2_corrupted"],
+      ["wg_eq_2", "wg_item:1:Ring3:corrupted"],
+    ] as const) {
+      const build = equipped(["jewellery", ring], ["jewellery", ring2], ["jewellery", ring]);
+      build.packets = [
+        packet("ui_slot:ring1"),
+        {
+          ...packet(markerId),
+          provenance: { entity_id: ring, origin: "imported", ring: 3, counts_corrupted_item: true },
+        },
+      ];
+      const ctx = { ...engine(build), slotItemIds: { ring3: importedId } };
+      const cleared = equipmentProbe(ctx, { slot: "ring3" }).spec;
+      expect(cleared.packets?.map((p) => p.instance_id)).toEqual(["ui_slot:ring1"]);
+      const replaced = equipmentProbe(ctx, { slot: "ring3", item: whiteItem(ring2) }).spec;
+      expect(replaced.packets?.map((p) => p.instance_id)).toEqual(["ui_slot:ring1"]);
+    }
+  });
   test("keeps a sparse Ring 2 in place when Ring 1 is filled or emptied", () => {
     const build = equipped(["jewellery", ring2]);
     const ctx = { ...engine(build), slotItemIds: { ring2: "wg_eq_2" } };
@@ -525,6 +545,40 @@ describe("trade item import", () => {
       resolveEquipmentLines(stdRing, decodedStd.lines, undefined, decodedStd.splitDelta, decodedStd.automaticImplicits)
         .omitted,
     ).toBe(0);
+
+    // Mutated, corrupted, and unique implicits remain omitted under automatic base implicits so comparisons stay honest.
+    const mutatedRing = parseTradeItems(JSON.stringify(source))[0]!.item;
+    const mutatedCtx = {
+      ...engine(),
+      catalog: { baseById: new Map([[ring, ironRing]]) },
+      decodeItemText: async (text: string) =>
+        text.split("\n").map(() => ({ status: "resolved" as const, slots })),
+      evalBatch: async () => ({
+        metric_ids: ["max_life"] as const,
+        values: [100, 120],
+        complete: [true, true],
+      }),
+    };
+    const decodedMutated = await decodeEquipment(mutatedCtx, "ring1", mutatedRing, ring, "zh-CN");
+    expect(decodedMutated.automaticImplicits).toBe(true);
+    expect(decodedMutated.omitted).toBe(1);
+    const [mutatedImpact] = await evaluateEquipment(mutatedCtx, [{ slot: "ring1", item: decodedMutated }]);
+    expect(mutatedImpact!.after.complete).toBe(false);
+
+    const corruptedRing = parseTradeItems(
+      JSON.stringify({
+        ...source,
+        corrupted: true,
+        implicitMods: ["Adds 1 to 4 Physical Damage to Attacks"],
+        explicitMods: ["+10 to Strength"],
+      }),
+    )[0]!.item;
+    const decodedCorrupted = await decodeEquipment(mutatedCtx, "ring1", corruptedRing, ring, "en");
+    expect(decodedCorrupted.omitted).toBe(1);
+
+    const uniqueImplicit = uniqueDrafts(50).find((i) => i.title === "Duskblight")!;
+    const decodedUnique = await decodeEquipment(mutatedCtx, "boots", uniqueImplicit, "boots", "en");
+    expect(decodedUnique.omitted).toBe(1);
 
     // Raw clipboard pastes with an unmodeled skill grant keep it in omitted coverage diagnostics.
     const pasted = parseEquipmentText(

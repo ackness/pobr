@@ -5128,6 +5128,7 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
             "EnduringLegacyReservationPlayer",
             &[COMMUNION, "MountedChargePlayer"],
         ),
+        ("MetaCastOnCritPlayer", &[COMMUNION, "GhostDancePlayer"]),
     ];
     for &(owner, links) in bad_groups {
         let mut b = BuildSpec {
@@ -5158,6 +5159,28 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
         ..Default::default()
     };
     assert!(checked(data.eval(blas, &[LifeBeforeHit])).metrics[&LifeBeforeHit] < 1000.);
+
+    // Atziri's Communion converts a trigger meta host's Spirit reservation even with socketed spells.
+    let coc_group = [
+        gem_xml("MetaCastOnCritPlayer", 20),
+        gem_xml("CometPlayer", 20),
+        gem_xml(COMMUNION, 20),
+    ]
+    .join("\n");
+    let arc_group = gem_xml("ArcPlayer", 20);
+    let coc_xml = build_xml(
+        90,
+        "Shadow",
+        &[EMPTY_TREE, &skill_set_xml(1, &[&arc_group, &coc_group])],
+    );
+    let mut coc = data.code(&encode_pob_xml(&coc_xml)).build;
+    coc.base_life = 1000.;
+    let coc_r = checked(data.eval(coc, &[MaxLife, LifeBeforeHit]));
+    assert!(
+        coc_r.metrics[&LifeBeforeHit] < coc_r.metrics[&MaxLife],
+        "expected Cast on Critical + Comet + Atziri's Communion to reserve life: {:?}",
+        coc_r.metrics
+    );
 
     // Coverage-gate fail-closed on BuffEffect(CURSE|AURA) and unexecuted TargetSel::Minion keys.
     for stat in [
@@ -5222,6 +5245,20 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
             .scenario
             .vars
             .contains_key(&ScenarioVar::CorruptedItems)
+    );
+    assert!(
+        imp_14.build.packets.iter().any(|p| {
+            p.instance_id.0 == "import_item_2_corrupted"
+                && p.provenance.ring == Some(3)
+                && p.provenance.counts_corrupted_item
+        }),
+        "roll-less corrupted Ring 3 must use the imported item source ID: {:?}",
+        imp_14
+            .build
+            .packets
+            .iter()
+            .map(|p| &p.instance_id.0)
+            .collect::<Vec<_>>()
     );
     assert!(
         imp_14

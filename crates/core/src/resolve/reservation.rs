@@ -57,7 +57,7 @@ impl ResolveCtx<'_> {
         };
         let mut seen = BTreeSet::new();
         let mut supports = Vec::new();
-        let mut children = Vec::new();
+        let mut children: Vec<(&crate::SkillStatSetRecord, &[String])> = Vec::new();
         for link in links {
             if !seen.insert(link.as_str()) {
                 return None;
@@ -67,22 +67,24 @@ impl ResolveCtx<'_> {
                 supports.push(s);
                 continue;
             }
-            if !gems::is_meta_aura_link(pack, id, link) {
-                return None;
-            }
-            if has_ci(&s.skill_types, "AppliesCurse") {
-                added_spirit +=
-                    set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
-            }
-            if has_ci(&s.skill_types, "Banner") {
-                added_spirit +=
-                    set.constant("enduring_legacy_base_spirit_reservation_per_socketed_banner");
-            }
-            children.push(s);
-            if let Some((_, buff)) = pack.buff_set(link)
-                && buff.effect_id != s.effect_id
-            {
-                children.push(buff);
+            if gems::is_meta_aura_link(pack, id, link) {
+                if has_ci(&s.skill_types, "AppliesCurse") {
+                    added_spirit +=
+                        set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
+                }
+                if has_ci(&s.skill_types, "Banner") {
+                    added_spirit +=
+                        set.constant("enduring_legacy_base_spirit_reservation_per_socketed_banner");
+                }
+                children.push((s, &[]));
+                if let Some((_, buff)) = pack.buff_set(link)
+                    && buff.effect_id != s.effect_id
+                {
+                    children.push((buff, &[]));
+                }
+            } else {
+                let trigger_link = gems::meta_trigger_link(pack, set, s)?;
+                children.push((s, &trigger_link.added_skill_types));
             }
         }
         let (owner_ok, _) = eval_actor_rpn(&set.skill_types, &supports, false);
@@ -104,8 +106,14 @@ impl ResolveCtx<'_> {
                 accept(&child.skill_types, false);
             }
         }
-        for child in children {
-            accept(&child.skill_types, false);
+        for (child, extra_types) in children {
+            if extra_types.is_empty() {
+                accept(&child.skill_types, false);
+            } else {
+                let mut types = child.skill_types.clone();
+                types.extend_from_slice(extra_types);
+                accept(&types, false);
+            }
         }
         if eligible.iter().any(|&ok| !ok) {
             return None;

@@ -299,6 +299,18 @@ fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'
         .then_some(link)
 }
 
+pub(super) fn meta_trigger_link<'a>(
+    pack: &'a GamePack,
+    owner: &Skill,
+    target: &Skill,
+) -> Option<&'a Skill> {
+    let link = meta_link(pack, owner, target)?;
+    ((has_ci(&owner.skill_types, "TriggersOtherSkill")
+        || has_ci(&link.added_skill_types, "Triggered"))
+        && !has_ci(&owner.skill_types, "IsBlasphemy"))
+    .then_some(link)
+}
+
 pub(crate) fn is_meta_aura_link(pack: &GamePack, host: &str, target: &str) -> bool {
     let Some(owner) = pack.primary_skill_set(host) else {
         return false;
