@@ -561,7 +561,12 @@ pub(super) fn evaluate_survival(
         resists[2] = 0.;
     }
     let res90_chance = (v.base(K::TreatResistsAs90Chance, none) / 100.).clamp(0., 1.);
-    let res90 = [90., 90., if no_lit_res { 0. } else { 90. }, 90.];
+    let res90 = [
+        90.,
+        90.,
+        if no_lit_res { 0. } else { 90. },
+        if has_ci { 100. } else { 90. },
+    ];
     let max_hit_res = if res90_chance >= 1. { res90 } else { resists };
 
     let taken = D::ALL.map(|dt| {

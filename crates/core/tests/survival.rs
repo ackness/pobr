@@ -1212,6 +1212,78 @@ fn seraphs_heart_and_grim_bargain_settle_expected_mitigation_and_darkness_rates(
     approx(r_seraph.metrics[&FireMaxHit], 1000.);
     approx(r_seraph.metrics[&Ehp], 1000. * 1000. / 820.);
 
+    // Chaos Inoculation preserves 100% Chaos immunity (0 damage taken -> infinite Ehp/ChaosMaxHit)
+    // and pure Physical hit mitigation under Seraph's Heart.
+    let mut ci_base = BuildSpec {
+        base_life: 1000.,
+        base_es: 500.,
+        active_buffs: vec![level_20("GhostDancePlayer")],
+        ..passive_build("ci", &[("keystone_chaos_inoculation", 1.)])
+    };
+    ci_base.scenario.base_resistance_penalty = 0.;
+    ci_base.scenario.enemy_hit_damage = Some([0., 0., 0., 0., 1000.]);
+    let r_ci_chaos_plain = pack_eval(ci_base.clone(), &[Ehp, ChaosMaxHit, ChaosRes]);
+    let mut ci_seraph_chaos = ci_base.clone();
+    common::link_buff(
+        &mut ci_seraph_chaos,
+        "GhostDancePlayer",
+        "SupportSeraphsHeartPlayer",
+    );
+    let r_ci_chaos = pack_eval(ci_seraph_chaos.clone(), &[Ehp, ChaosMaxHit, ChaosRes]);
+    approx(r_ci_chaos.metrics[&ChaosRes], 100.);
+    approx(
+        r_ci_chaos.metrics[&ChaosMaxHit],
+        r_ci_chaos_plain.metrics[&ChaosMaxHit],
+    );
+    assert_only_reason(&r_ci_chaos, "non_finite_metric", 1);
+    assert_eq!(
+        r_ci_chaos.coverage_gate.unsupported,
+        r_ci_chaos_plain.coverage_gate.unsupported
+    );
+    assert_eq!(r_ci_chaos.metrics, r_ci_chaos_plain.metrics);
+
+    // Even at 100% TreatResistsAs90Chance, CI keeps ChaosMaxHit at 100% immunity ceiling (never 90%).
+    add_stat(
+        &mut ci_seraph_chaos,
+        "cap",
+        "support_seraphs_heart_enemy_hits_%_chance_to_treat_all_resistances_as_90%",
+        80.,
+    );
+    let r_ci_chaos_100 = pack_eval(ci_seraph_chaos, &[Ehp, ChaosMaxHit]);
+    assert_only_reason(&r_ci_chaos_100, "non_finite_metric", 1);
+    approx(
+        r_ci_chaos_100.metrics[&ChaosMaxHit],
+        r_ci_chaos_plain.metrics[&ChaosMaxHit],
+    );
+
+    // Mixed phys + chaos hit under CI + Seraph's Heart takes 0 chaos damage (finite Ehp = 501 * 1100 / 100).
+    let mut ci_mixed = ci_base.clone();
+    ci_mixed.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 1000.]);
+    common::link_buff(
+        &mut ci_mixed,
+        "GhostDancePlayer",
+        "SupportSeraphsHeartPlayer",
+    );
+    let r_ci_mixed = checked(pack_eval(ci_mixed, &[Ehp]));
+    approx(r_ci_mixed.metrics[&Ehp], 501. * 1100. / 100.);
+
+    ci_base.scenario.enemy_hit_damage = Some([200., 0., 0., 0., 0.]);
+    let r_ci_phys_plain = checked(pack_eval(ci_base.clone(), &[Ehp, PhysMaxHit]));
+    let mut ci_seraph_phys = ci_base;
+    common::link_buff(
+        &mut ci_seraph_phys,
+        "GhostDancePlayer",
+        "SupportSeraphsHeartPlayer",
+    );
+    let r_ci_phys = checked(pack_eval(ci_seraph_phys, &[Ehp, PhysMaxHit]));
+    approx(r_ci_phys.metrics[&PhysMaxHit], 501.);
+    approx(r_ci_phys.metrics[&Ehp], 501.);
+    approx(
+        r_ci_phys.metrics[&PhysMaxHit],
+        r_ci_phys_plain.metrics[&PhysMaxHit],
+    );
+    approx(r_ci_phys.metrics[&Ehp], r_ci_phys_plain.metrics[&Ehp]);
+
     // Also works when socketed on a Blasphemy curse host, and fails closed on a manual non-persistent curse.
     let mut curse_host = BuildSpec {
         base_life: 1000.,

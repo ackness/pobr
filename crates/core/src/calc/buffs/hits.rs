@@ -381,17 +381,19 @@ impl BuffInput {
                     };
                     row.insert("cull_threshold_pct".into(), threshold);
                 }
-                if affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx()) {
-                    let spread = p.base(K::IgniteSpreadRadius, tags | T::IGNITE.ailment_ctx());
-                    if can_ignite && spread > 0. {
-                        let area = p.mult(K::AreaOfEffect, tags | T::AREA);
-                        row.insert(
-                            "ignite_spread_radius_m".into(),
-                            crate::calc::area_radius(spread, area),
-                        );
-                    } else {
-                        reject_spread = true;
-                    }
+                let has_local_spread = affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx());
+                let spread = p
+                    .entries(K::IgniteSpreadRadius, tags | T::IGNITE.ailment_ctx())
+                    .filter_map(|e| p.entry_value(e))
+                    .fold(0.0_f64, f64::max);
+                if can_ignite && spread > 0. {
+                    let area = p.mult(K::AreaOfEffect, tags | T::AREA);
+                    row.insert(
+                        "ignite_spread_radius_m".into(),
+                        crate::calc::area_radius(spread, area),
+                    );
+                } else if has_local_spread {
+                    reject_spread = true;
                 }
             }
         }

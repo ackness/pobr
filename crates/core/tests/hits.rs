@@ -5883,6 +5883,38 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
     approx(r.buff_stats[rune]["rearm_chance_pct"], 40.);
     approx(r.buff_stats[rune]["expected_rearms"], 0.4);
     approx(r.buff_stats[wind]["slow_magnitude_pct"], 30. * 1.15);
+
+    // Surpassing Rearm chance > 100% (35% + 90% = 125%) is preserved without 100% clamping on both buffs and active skills.
+    let mut surpassing = banners.clone();
+    add_stat(
+        &mut surpassing,
+        "item_extra",
+        "hazard_rearm_surpassing_%_chance",
+        85.,
+    );
+    let r_surp = checked(run(surpassing));
+    approx(r_surp.buff_stats[rune]["rearm_chance_pct"], 125.);
+    approx(r_surp.buff_stats[rune]["expected_rearms"], 1.25);
+
+    let mut active_hazard = BuildSpec {
+        active_skill_types: ["Spell", "Hazard"].map(str::to_owned).into(),
+        packets: vec![common::skill_pkt(
+            "rearm",
+            "SupportRearmPlayerTwo",
+            &[("hazard_rearm_surpassing_%_chance", 35.)],
+        )],
+        ..fire_spell()
+    };
+    active_hazard.skill_level = None;
+    add_stat(
+        &mut active_hazard,
+        "item",
+        "hazard_rearm_surpassing_%_chance",
+        90.,
+    );
+    let r_active_hazard = checked(run(active_hazard));
+    approx(r_active_hazard.skill_use["rearm_chance_pct"], 125.);
+    approx(r_active_hazard.skill_use["expected_rearms"], 1.25);
     let unique = checked(run(with_condition(
         &banners,
         ConditionKey::EnemyUnique,
@@ -5952,6 +5984,22 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
     approx(ash_stats["ignite_duration_seconds"], 5. * 0.9);
     // Magnified Area II (+45% AoE): floor(15 * sqrt(1.45)) / 10 = 1.8m
     approx(ash_stats["ignite_spread_radius_m"], 1.8);
+
+    // Combining From the Ashes (ignite_proliferation_radius_15) + Wildfire takes max (1.5m), never summing to 3.0m.
+    let mut combined_spread = fire_spell();
+    combined_spread.scenario.enemy_ailment_threshold = Some(100.);
+    link_main_support(&mut combined_spread, "SupportWildfirePlayer");
+    combined_spread.active_buffs.push(level_20(ash));
+    link_buff(&mut combined_spread, ash, "SupportWildfirePlayer");
+    add_stat(
+        &mut combined_spread,
+        "amulet",
+        "ignite_proliferation_radius_15",
+        1.,
+    );
+    let r_spread = checked(run(combined_spread));
+    approx(r_spread.skill_use["ignite_spread_radius_m"], 1.5);
+    approx(r_spread.buff_stats[ash]["ignite_spread_radius_m"], 1.5);
 
     // Ineligible controls on Herald of Ash & non-Igniting Herald of Ice.
     let mut blocked_ash = ash_b;
@@ -6064,6 +6112,35 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
     assert_rejected_stat(
         &run(bad_pool),
         "unmodeled_buff_support",
+        "lose_%_of_life_es_and_mana_when_skill_is_used",
+    );
+
+    // Main-skill PoolLossOnUsePct settles on manual skills and rejects HasReservation skills (even without Persistent).
+    let mut main_pool = BuildSpec {
+        base_life: 1000.,
+        base_mana: 400.,
+        base_es: 200.,
+        ..fire_spell()
+    };
+    link_main_support(&mut main_pool, "SupportAtzirisImpatiencePlayer");
+    let r_main_pool = checked(run(main_pool.clone()));
+    approx(r_main_pool.skill_use["life_loss_on_use"], 250.);
+    approx(r_main_pool.skill_use["mana_loss_on_use"], 100.);
+    approx(r_main_pool.skill_use["es_loss_on_use"], 50.);
+
+    let mut reserved_main = BuildSpec {
+        active_skill_types: ["Spell", "HasReservation"].map(str::to_owned).into(),
+        packets: vec![common::skill_pkt(
+            "impatience",
+            "SupportAtzirisImpatiencePlayer",
+            &[("lose_%_of_life_es_and_mana_when_skill_is_used", 25.)],
+        )],
+        ..fire_spell()
+    };
+    reserved_main.skill_level = None;
+    assert_rejected_stat(
+        &run(reserved_main),
+        "unexecuted_mod_key",
         "lose_%_of_life_es_and_mana_when_skill_is_used",
     );
 

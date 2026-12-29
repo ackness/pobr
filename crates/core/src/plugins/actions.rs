@@ -345,7 +345,7 @@ impl SkillUse {
             put("es_loss_on_use", survival.max_es * frac);
         }
         if ctx.matches(T::HAZARD, T::NONE) || ctx.matches(T::TRAP, T::NONE) {
-            let rearm = p.base(K::RearmChance, ctx).clamp(0., 100.);
+            let rearm = p.base(K::RearmChance, ctx).max(0.);
             if rearm > 0. {
                 put("rearm_chance_pct", rearm);
                 put("expected_rearms", rearm / 100.);

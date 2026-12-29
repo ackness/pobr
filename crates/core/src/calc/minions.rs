@@ -106,10 +106,10 @@ impl MinionSpec {
     pub(crate) fn settle_infernal_legion(
         &self,
         mv: super::ModView<'_>,
+        build: &BuildSpec,
         actor: TagMask,
-        base_ctx: TagMask,
         max_life: f64,
-        mut put: impl FnMut(&str, f64),
+        mut put: impl FnMut(&'static str, f64),
     ) {
         let self_fire = mv.eval(ModKey::MinionSelfFireTakenPct, actor | TagMask::FIRE, 0.);
         if self_fire > 0. {
@@ -122,13 +122,13 @@ impl MinionSpec {
         }
         let legion_pct = mv.eval(ModKey::InfernalLegionLifePct, actor | TagMask::FIRE, 0.);
         if legion_pct > 0. {
-            let burn_ctx = actor | TagMask::FIRE | TagMask::ELEM | TagMask::DOT | TagMask::AREA;
-            let burn_dps = max_life * (legion_pct / 100.) * mv.mult(ModKey::Damage, burn_ctx);
+            let (burn_dps, _) =
+                mv.unscaled_ignite(build, actor | TagMask::FIRE, max_life * (legion_pct / 100.));
             put("infernal_legion_dps", burn_dps);
         }
         let legion_radius = mv.base(ModKey::InfernalLegionRadius, actor | TagMask::AREA);
         if legion_radius > 0. {
-            let burn_area = mv.mult(ModKey::AreaOfEffect, base_ctx | TagMask::AREA);
+            let burn_area = mv.mult(ModKey::AreaOfEffect, actor | TagMask::AREA);
             put(
                 "infernal_legion_radius_m",
                 super::area_radius(legion_radius, burn_area),
@@ -139,7 +139,7 @@ impl MinionSpec {
 
 impl super::ModView<'_> {
     /// Time from one death with an idle timer. Later deaths share the same timer.
-    pub(super) fn first_revive(self) -> Option<f64> {
+    pub(crate) fn first_revive(self) -> Option<f64> {
         let speed = self.mult(ModKey::RevivalSpeed, TagMask::MINION);
         (speed > 0.).then_some(8. / speed)
     }
@@ -259,7 +259,7 @@ pub(super) fn evaluate_minion(
             super::area_radius(15., splash_area),
         );
     }
-    m.settle_infernal_legion(mv, actor, base_ctx, max_life, |name, val| {
+    m.settle_infernal_legion(mv, build, actor, max_life, |name, val| {
         report.insert(name.into(), val);
     });
     let use_squire_w = m.is_squire && !actors.settled_squire_weapons.is_empty();

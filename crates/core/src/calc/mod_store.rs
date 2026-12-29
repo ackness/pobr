@@ -718,7 +718,11 @@ impl ModStore {
     }
 
     pub(crate) fn contains(&self, key: ModKey) -> bool {
-        self.entries.contains_key(&(TargetSel::Player, key))
+        self.contains_for(TargetSel::Player, key)
+    }
+
+    pub(crate) fn contains_for(&self, target: TargetSel, key: ModKey) -> bool {
+        self.entries.contains_key(&(target, key))
     }
 
     pub(crate) fn view<'a>(&'a self, target: TargetSel, snap: &'a StatSnapshot) -> ModView<'a> {
@@ -739,7 +743,7 @@ pub(super) static NO_LINKS: std::sync::LazyLock<ModStore> =
 pub(crate) struct ModView<'a> {
     store: &'a ModStore,
     pub(super) target: TargetSel,
-    pub(super) snap: &'a StatSnapshot,
+    pub(crate) snap: &'a StatSnapshot,
     local: Option<&'a ModStore>,
 }
 
@@ -758,7 +762,7 @@ impl<'a> ModView<'a> {
         Self { target, ..self }
     }
 
-    fn entry_value(self, e: &ModEntry) -> Option<f64> {
+    pub(crate) fn entry_value(self, e: &ModEntry) -> Option<f64> {
         eval_with_links(
             e.val,
             &e.tags,
@@ -801,7 +805,7 @@ impl<'a> ModView<'a> {
         30. * owner.mult(ModKey::BuffEffect, TagMask::UNHOLY_MIGHT)
     }
 
-    pub(super) fn conversions(
+    pub(crate) fn conversions(
         self,
         ctx: TagMask,
         hit: bool,

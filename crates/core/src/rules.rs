@@ -1366,6 +1366,21 @@ impl ModKey {
             }
             TargetSel::Minion if self == Self::AilmentEffect => {
                 req.matches(TagMask::CHILL, TagMask::NONE)
+                    || req != TagMask::NONE
+                        && (TagMask::MINION
+                            | TagMask::COMPANION
+                            | TagMask::FIRE
+                            | TagMask::IGNITE.ailment_ctx())
+                        .matches(req, TagMask::NONE)
+            }
+            TargetSel::Minion if self == Self::AilmentFaster => {
+                matches!(mode, AggMode::Inc | AggMode::More)
+                    && req != TagMask::NONE
+                    && (TagMask::MINION
+                        | TagMask::COMPANION
+                        | TagMask::FIRE
+                        | TagMask::IGNITE.ailment_ctx())
+                    .matches(req, TagMask::NONE)
             }
             TargetSel::Minion if self == Self::AilmentChance => {
                 req.matches(TagMask::POISON, TagMask::NONE)
@@ -1379,6 +1394,7 @@ impl ModKey {
                     T::CHILL,
                     T::FREEZE,
                     T::POISON,
+                    T::IGNITE,
                 ]
                 .into_iter()
                 .any(|kind| kind.ailment_ctx().matches(req, T::NONE))

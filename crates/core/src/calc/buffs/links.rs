@@ -73,6 +73,7 @@ impl LocalBonuses {
             && self.cosmetic == 0
             && self.hit_links.is_empty()
             && self.cost_links.is_empty()
+            && self.legion_links.is_empty()
             && self.exposure_links.is_empty()
     }
 
@@ -286,6 +287,22 @@ impl LocalBonuses {
                         self.cost_links.push((source.into(), slot.clone()));
                         return true;
                     }
+                    let is_legion_ailment = set.pack_member.is_some()
+                        && ops.iter().all(|op| {
+                            matches!(
+                                op,
+                                EffectOp::Mod {
+                                    key: K::AilmentEffect
+                                        | K::AilmentFaster
+                                        | K::Flag(F::CannotBuild),
+                                    ..
+                                }
+                            )
+                        });
+                    if is_legion_ailment {
+                        self.legion_links.push((source.into(), slot.clone()));
+                        return true;
+                    }
                 }
             }
         }
@@ -364,6 +381,15 @@ fn local_mod(
                 K::MinionSelfFireTakenPct | K::InfernalLegionLifePct | K::InfernalLegionRadius,
                 M::Base,
             ) if (actor_ctx | TagMask::FIRE | TagMask::AREA).matches(*req, *exc) => {}
+            (K::AilmentEffect | K::AilmentFaster, M::Inc | M::More)
+                if *req != TagMask::NONE
+                    && (CompanionPack::ACTOR | TagMask::FIRE | TagMask::IGNITE.ailment_ctx())
+                        .matches(*req, *exc) => {}
+            (K::Flag(F::CannotBuild), M::Flag)
+                if value == 1.
+                    && *req != TagMask::NONE
+                    && (CompanionPack::ACTOR | TagMask::FIRE | TagMask::IGNITE.ailment_ctx())
+                        .matches(*req, *exc) => {}
             (
                 K::Flag(
                     F::MeleeSplash
