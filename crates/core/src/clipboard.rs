@@ -226,22 +226,17 @@ impl ClipboardDecoder {
             let Some(vals) = match_template(tpl, &norm, skills) else {
                 continue;
             };
-            if !conditions_match(tpl, &vals) {
-                continue;
-            }
             let n = tpl.ids.len();
             let (mut slots, mut stat_ids, mut any_local) =
                 (Vec::with_capacity(n), Vec::with_capacity(n), false);
             for (i, sid) in tpl.ids.iter().enumerate() {
-                let val = if tpl.placeholder_indices.contains(&i) {
-                    vals.get(i).copied().unwrap_or(0.0)
-                } else {
-                    match tpl.conditions.get(i).map(String::as_str) {
-                        Some("0" | "0|0") => continue,
-                        Some(c) if let Ok(exact) = c.parse::<f64>() => exact,
-                        _ if tpl.placeholder_indices.is_empty() => 1.0,
-                        _ => continue,
-                    }
+                // A hidden selector can come from the branch. A displayed zero is a roll.
+                let val = match (vals[i], tpl.conditions.get(i).map(String::as_str)) {
+                    (Some(v), _) => v,
+                    (_, Some("0" | "0|0")) => continue,
+                    (_, Some(c)) if let Ok(exact) = c.parse::<f64>() => exact,
+                    _ if tpl.placeholder_indices.is_empty() => 1.0,
+                    _ => continue,
                 };
                 any_local |= tpl.is_local[i];
                 stat_ids.push(sid.clone());
@@ -266,54 +261,43 @@ impl ClipboardDecoder {
         if matches.is_empty() {
             return unm();
         }
-        // Disambiguate signed (`+18%` -> `{0:+d}`) vs unsigned override (`18%` -> `{0}`),
-        // critical for zh-CN where `冰霜抗性 +18%` and `冰霜抗性 18%` share the same words.
-        if matches.len() > 1 && norm.contains('+') {
-            let signed: Vec<_> = matches
-                .iter()
-                .filter(|c| c.template.contains(":+"))
-                .cloned()
-                .collect();
-            if !signed.is_empty() {
-                matches = signed;
-            }
+        if matches.len() > 1 {
+            // A sign can distinguish a bonus from an override even before we know the slot.
+            // Keep every tie in source order. Armour prefers local defences over global stats.
+            let signed = norm.contains('+');
+            let priority = |c: &DecodeCandidate| {
+                const DEFENCES: &str =
+                    "armour|evasion|energy_shield|physical_damage_reduction_rating|block|ward";
+                let local_defence = slot.is_armour_or_shield()
+                    && c.any_local
+                    && c.stat_ids
+                        .iter()
+                        .all(|id| DEFENCES.split('|').any(|k| id.contains(k)));
+                let fits = match slot {
+                    SlotKind::Unknown => false,
+                    s if s.is_weapon() => c.any_local,
+                    SlotKind::Charm | SlotKind::Flask => c
+                        .stat_ids
+                        .iter()
+                        .all(|id| id.contains("charm") == (slot == SlotKind::Charm)),
+                    _ => !c.any_local,
+                };
+                (signed && c.template.contains(":+"), local_defence, fits)
+            };
+            let best = matches.iter().map(priority).max().unwrap();
+            matches.retain(|c| priority(c) == best);
         }
-        let narrow = |pred: &dyn Fn(&DecodeCandidate) -> bool| -> Option<Vec<DecodeCandidate>> {
-            let v: Vec<_> = matches.iter().filter(|c| pred(c)).cloned().collect();
-            (!v.is_empty()).then_some(v)
-        };
-        let is_local_armour = |c: &DecodeCandidate| {
-            const K: &str =
-                "armour|evasion|energy_shield|physical_damage_reduction_rating|block|ward";
-            c.any_local
-                && c.stat_ids
-                    .iter()
-                    .all(|id| K.split('|').any(|k| id.contains(k)))
-        };
-        let filtered = match slot {
-            SlotKind::Unknown => matches,
-            s if s.is_weapon() => narrow(&|c| c.any_local).unwrap_or(matches),
-            s if s.is_armour_or_shield() => narrow(&is_local_armour)
-                .or_else(|| narrow(&|c| !c.any_local))
-                .unwrap_or(matches),
-            SlotKind::Charm | SlotKind::Flask => narrow(&|c| {
-                let want = slot == SlotKind::Charm;
-                c.stat_ids.iter().all(|i| i.contains("charm") == want)
-            })
-            .unwrap_or(matches),
-            _ => narrow(&|c| !c.any_local).unwrap_or(matches),
-        };
-        if filtered.len() == 1 {
-            return LineDecode::Resolved(filtered.into_iter().next().unwrap());
+        if matches.len() == 1 {
+            return LineDecode::Resolved(matches.pop().unwrap());
         }
         if slot != SlotKind::Unknown
-            && let Some(resolved) = pick_canonical_synonym(&filtered)
+            && let Some(resolved) = pick_canonical_synonym(&matches)
         {
             return LineDecode::Resolved(resolved);
         }
         LineDecode::Ambiguous {
             raw_line: raw_line.to_owned(),
-            candidates: filtered,
+            candidates: matches,
         }
     }
 }
@@ -459,27 +443,16 @@ fn compile_csd_record(
     }
 }
 
-fn conditions_match(tpl: &CompiledTemplate, vals: &[f64]) -> bool {
-    // Hidden exact selectors (e.g. a historic jewel's faction) are supplied by the
-    // branch itself. An unprinted slot before a roll is not an observed zero.
-    tpl.placeholder_indices.iter().all(|&i| {
-        let Some(tok) = tpl.conditions.get(i) else {
-            return true;
-        };
-        let v = vals[i];
-        if tok == "!0" {
-            return v != 0.;
+fn condition_matches(token: &str, value: f64) -> bool {
+    match token {
+        "#" | "" => true,
+        "!0" => value != 0.,
+        _ if let Some((lo, hi)) = token.split_once('|') => {
+            !lo.parse::<f64>().is_ok_and(|n| value < n)
+                && !hi.parse::<f64>().is_ok_and(|n| value > n)
         }
-        if tok == "#" || tok.is_empty() {
-            return true;
-        }
-        if let Some((lo, hi)) = tok.split_once('|') {
-            (lo == "#" || !lo.parse::<f64>().is_ok_and(|x| v < x))
-                && (hi == "#" || !hi.parse::<f64>().is_ok_and(|x| v > x))
-        } else {
-            !tok.parse::<f64>().is_ok_and(|ex| (v - ex).abs() > 1e-9)
-        }
-    })
+        _ => !token.parse::<f64>().is_ok_and(|n| (value - n).abs() > 1e-9),
+    }
 }
 
 /// Strips PoE2 bracket annotations like `[Attack]` or `[Armour|Physical]` -> visible label,
@@ -523,16 +496,16 @@ fn match_template(
     tpl: &CompiledTemplate,
     norm: &str,
     skills: Option<&BTreeMap<String, u16>>,
-) -> Option<Vec<f64>> {
+) -> Option<Vec<Option<f64>>> {
     let mut rest = norm.strip_prefix(tpl.literals[0].as_str())?;
-    if tpl.placeholder_indices.is_empty() {
-        return rest.is_empty().then(Vec::new);
-    }
     // Numeric-first templates share an empty prefix. Reject suffix misses before allocating.
+    if tpl.placeholder_indices.is_empty() {
+        return rest.is_empty().then(|| vec![None; tpl.ids.len()]);
+    }
     if !rest.ends_with(tpl.literals.last()?.as_str()) {
         return None;
     }
-    let mut values = vec![0.0; *tpl.placeholder_indices.iter().max()? + 1];
+    let mut values = vec![None; tpl.ids.len()];
     for (pos, &slot_idx) in tpl.placeholder_indices.iter().enumerate() {
         let next_lit = &tpl.literals[pos + 1];
         let num_str = if next_lit.is_empty() {
@@ -559,11 +532,15 @@ fn match_template(
         if !native.is_finite()
             || scale == 0.
             || (scale < 0. && num_str.trim().starts_with('+'))
-            || (tpl.placeholder_indices[..pos].contains(&slot_idx) && values[slot_idx] != native)
+            || values[slot_idx].is_some_and(|prev| prev != native)
+            || tpl
+                .conditions
+                .get(slot_idx)
+                .is_some_and(|c| !condition_matches(c, native))
         {
             return None;
         }
-        values[slot_idx] = native;
+        values[slot_idx] = Some(native);
     }
     rest.is_empty().then_some(values)
 }

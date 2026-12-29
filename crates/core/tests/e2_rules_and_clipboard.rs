@@ -200,11 +200,15 @@ fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
     }
     let pair = "Allies in your Presence gain 25% of the total Armour on your equipped Armour Items\n\
         Allies in your Presence gain 25% of the total Evasion on your equipped Armour Items";
-    assert_matches!(read(pair).as_slice(), [LineDecode::Resolved(c)] if c.slots.len() == 1 && c.slots[0].value == 25.);
+    for roll in [25., 0.] {
+        let text = pair.replace("25%", &format!("{roll}%"));
+        assert_matches!(read(&text).as_slice(), [LineDecode::Resolved(c)] if c.slots.len() == 1 && c.slots[0].value == roll);
+    }
     for split in [
         pair.replace('\n', "\n--------\n"),
         pair.replace('\n', "\n\n"),
         pair.replace("25% of the total Evasion", "33% of the total Evasion"),
+        pair.replacen("25%", "0%", 1),
     ] {
         assert_matches!(
             read(&split).as_slice(),

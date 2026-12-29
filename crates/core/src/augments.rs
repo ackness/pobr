@@ -78,14 +78,15 @@ impl Augments {
     // Accept raw OR final values for the whole item. Never scale an unverified subset.
     pub(crate) fn normalize(
         mut self,
-        lines: &mut [LineDecode],
-        n: usize,
+        rows: &mut [(usize, LineDecode)],
+        rune_lines: usize,
         class: u16,
         pack: &GamePack,
     ) -> Option<Box<Self>> {
-        let (runes, mods) = lines.split_at_mut_checked(n)?;
+        let end = rows.partition_point(|(line, _)| *line < rune_lines);
+        let (runes, mods) = rows.split_at_mut(end);
         let mut consumed = Vec::new();
-        for (i, line) in mods.iter().enumerate() {
+        for (_, line) in mods {
             let LineDecode::Resolved(c) = line else {
                 continue;
             };
@@ -108,7 +109,7 @@ impl Augments {
             } else {
                 continue;
             }
-            consumed.push(i);
+            consumed.push(&mut c.slots);
         }
         if consumed.is_empty() {
             return Some(Box::new(self));
@@ -116,7 +117,7 @@ impl Augments {
         let mut expected = self.grants(pack, class, false)?;
         let (mut raw, mut scaled) = (true, true);
         let mut updates = Vec::new();
-        for line in runes {
+        for (_, line) in runes {
             let LineDecode::Resolved(c) = line else {
                 return None;
             };
@@ -142,10 +143,8 @@ impl Augments {
         for (s, value) in updates {
             s.value = value;
         }
-        for i in consumed {
-            if let LineDecode::Resolved(c) = &mut mods[i] {
-                c.slots.clear();
-            }
+        for slots in consumed {
+            slots.clear();
         }
         Some(Box::new(self))
     }

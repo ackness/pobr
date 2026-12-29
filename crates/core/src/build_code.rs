@@ -557,20 +557,18 @@ impl<'a> ItemDecodeSink<'a> {
         if let Some((_, runes)) = item {
             rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
         }
-        let (indices, mut lines): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
         let augments = item.and_then(|(hdr, n)| {
             let class = hdr.socket_class?;
             if hdr.runes.is_empty() {
                 return None;
             }
-            let runes = indices.partition_point(|&i| i < n);
-            crate::Augments::new(hdr.runes.clone()).normalize(&mut lines, runes, class, self.pack?)
+            crate::Augments::new(hdr.runes.clone()).normalize(&mut rows, n, class, self.pack?)
         });
         if let Some(pack) = self.pack {
-            explicit_effects(&mut lines, mods, &indices, pack);
+            explicit_effects(&mut rows, mods, pack);
         }
         let start = out_packets.len();
-        for (li, line) in indices.into_iter().zip(lines) {
+        for (li, line) in rows {
             let (raw, pfx) = match line {
                 LineDecode::Resolved(mut cand) => {
                     let dom = SourceDomain::Clipboard {
@@ -1208,14 +1206,9 @@ fn rejoin_sorted_mod(
 }
 
 // Decode first so only native values scale, never numbers in the description.
-fn explicit_effects(
-    lines: &mut [LineDecode],
-    mods: &mut [ItemLine],
-    indices: &[usize],
-    pack: &GamePack,
-) {
-    for i in 0..lines.len() {
-        let LineDecode::Resolved(c) = &lines[i] else {
+fn explicit_effects(rows: &mut [(usize, LineDecode)], mods: &mut [ItemLine], pack: &GamePack) {
+    for i in 0..rows.len() {
+        let LineDecode::Resolved(c) = &rows[i].1 else {
             continue;
         };
         let [stat] = c.slots.as_slice() else { continue };
@@ -1229,8 +1222,10 @@ fn explicit_effects(
         };
         let tag = if tag == "defence" { "defences" } else { tag };
         let mut applied = false;
-        for (&idx, line) in indices.iter().zip(lines.iter()) {
-            let Some(m) = mods.get_mut(idx) else { continue };
+        for (idx, line) in rows.iter() {
+            let Some(m) = mods.get_mut(*idx) else {
+                continue;
+            };
             if m.affix.is_some()
                 && m.tags
                     .as_ref()
@@ -1245,7 +1240,7 @@ fn explicit_effects(
                 applied = true;
             }
         }
-        if applied && let LineDecode::Resolved(c) = &mut lines[i] {
+        if applied && let LineDecode::Resolved(c) = &mut rows[i].1 {
             c.slots.clear();
         }
     }
