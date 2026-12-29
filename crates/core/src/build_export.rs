@@ -354,6 +354,8 @@ pub fn export_build_code(
     en: Option<&LocalePack>,
     decoder: &ClipboardDecoder,
 ) -> Result<String, String> {
+    // Normalize multi-active group links before diffing so transient hints never leak into <PoBR>.
+    doc.build.normalize_group_links(pack);
     let (b, m) = (&doc.build, &mut doc.meta);
     (1..=100)
         .contains(&b.level)

@@ -220,13 +220,16 @@ export interface BuildSpec {
   skill_parent?: string;
   skill_quality?: number;
   skill_corrupted?: boolean;
+  skill_detached_from_meta?: boolean;
   corrupted_buffs?: string[];
   skill_set_index?: number;
   linked_supports?: string[];
   linked_support_levels?: Array<[string, number]>;
+  linked_group_actives?: string[];
   active_buffs?: Array<[string, number]>;
   active_buff_qualities?: Array<[string, number]>;
   active_buff_supports?: Array<[string, string]>;
+  buff_group_actives?: Record<string, string[]>;
   active_minion?: [string, number, number] | null;
   squire_weapons?: WeaponSpec[];
   has_squire?: boolean;
@@ -305,9 +308,11 @@ export type SimulationPatch =
       trigger_group?: BuildSpec["trigger_group"];
       skill_quality: number;
       skill_corrupted?: boolean;
+      skill_detached_from_meta?: boolean;
       skill_set_index: number;
       linked_supports: string[];
       linked_support_levels: Array<[string, number]>;
+      linked_group_actives?: string[];
       active_minion?: BuildSpec["active_minion"];
       has_squire: boolean;
     }

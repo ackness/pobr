@@ -1,129 +1,11 @@
 import { useCallback } from "react";
-import { evalSkillTypeRpn, type CatalogIndex } from "./catalog";
+import { type CatalogIndex } from "./catalog";
 import type { ParsedGemMeta, ParsedSkillGroup } from "./pobXmlMeta";
-import type { BuildSpec, SimulationPatch, UiSkillEntry } from "./types";
+import type { BuildSpec, SimulationPatch } from "./types";
 import { createEntryId } from "./workspaceStore";
 import type { UpdateStage } from "./useWorkspace";
 
 const IGNORED_ACTIVE_IDS = new Set(["ThornsPlayer", "EnemyExplode"]);
-const MINION_INHERITED_TYPES = new Set([
-  "CreatesMinion",
-  "CreatesCompanion",
-  "CreatesPackCompanion",
-  "MinionsAreUndamagable",
-]);
-// Pack companions (`WolfPackPlayer`, `WerewolfPackPlayer`, `HyenaCacklePlayer`) share melee pack minion types.
-const PACK_COMPANION_MINION_TYPES = ["Area", "Attack", "Hit", "Melee", "Strike"];
-// shortcut: ui-catalog omits minion_skill_types; upgrade once pobr-data exports minion_types and ignore_minion_types
-const NO_MINION_SKILL_TYPE_IDS = new Set([
-  "ChayulaClonePlayer",
-  "DemonMagusPlayer",
-  "HydraPlayer",
-  "SoulOfferingPlayer",
-  "SquireCompanionPlayer",
-]);
-// Positive allowlist of all tags appearing in locked game-pack `minion_skill_types` (owner-inherited tags come from `MINION_INHERITED_TYPES`).
-const POSSIBLE_MINION_SKILL_TYPES = new Set([
-  "Area",
-  "AreaSpell",
-  "Attack",
-  "AttackInPlace",
-  "Aura",
-  "Barrageable",
-  "Buff",
-  "CannotChain",
-  "Cascadable",
-  "Chains",
-  "Channel",
-  "Chaos",
-  "Cold",
-  "Cooldown",
-  "CreatesGasCloud",
-  "CreatesGroundEffect",
-  "DamageOverTime",
-  "DetonatesAfterTime",
-  "Duration",
-  "Fire",
-  "GainsStages",
-  "GroundTargetedProjectile",
-  "Hazard",
-  "Hit",
-  "Lightning",
-  "Limit",
-  "Melee",
-  "Physical",
-  "Projectile",
-  "ProjectileNoCollision",
-  "ProjectilesFromUser",
-  "ProjectilesNumberModifiersNotApplied",
-  "Rain",
-  "RangedAttack",
-  "Slam",
-  "Spell",
-  "Strike",
-  "SummonsTotem",
-  "ThresholdJewelProjectile",
-  "ThresholdJewelSpellDamage",
-  "Warcry",
-]);
-
-function matchesTypes(types: readonly string[] | undefined, sup: UiSkillEntry): boolean {
-  if (!types?.length) return false;
-  const set = new Set(types);
-  return evalSkillTypeRpn(set, sup.allowed, true) && !evalSkillTypeRpn(set, sup.excluded, false);
-}
-
-function mayMatchHiddenMinionTypes(entry: UiSkillEntry, sup: UiSkillEntry): boolean {
-  const types = entry.types;
-  if (!types?.includes("CreatesMinion") || NO_MINION_SKILL_TYPE_IDS.has(entry.id)) return false;
-  const inherited = types.filter((t) => MINION_INHERITED_TYPES.has(t));
-  if (types.includes("CreatesPackCompanion")) {
-    return matchesTypes([...PACK_COMPANION_MINION_TYPES, ...inherited], sup);
-  }
-  // `ui-catalog.json` omits `minion_skill_types`; allow only tags present on minions in the locked pack.
-  const allowed = sup.allowed;
-  const candidate = new Set(inherited);
-  for (const tok of allowed ?? []) {
-    if (POSSIBLE_MINION_SKILL_TYPES.has(tok)) candidate.add(tok);
-  }
-  if (!allowed?.includes("NOT") && !evalSkillTypeRpn(candidate, allowed, true)) return false;
-  const excl = sup.excluded;
-  return !(excl && !excl.includes("NOT") && evalSkillTypeRpn(new Set(inherited), excl, false));
-}
-
-function entryClaimsSupport(
-  entry: UiSkillEntry | undefined,
-  sup: UiSkillEntry,
-  catalog: CatalogIndex,
-  includeGrants: boolean,
-): boolean {
-  if (!entry) return false;
-  if (matchesTypes(entry.types, sup) || mayMatchHiddenMinionTypes(entry, sup)) return true;
-  if (!includeGrants) return false;
-  for (const gid of entry.additional_granted_effects ?? []) {
-    const child = catalog.skillById.get(gid);
-    if (child && !child.is_support && entryClaimsSupport(child, sup, catalog, false)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function actorClaimsSupport(
-  actorId: string,
-  sup: UiSkillEntry,
-  catalog: CatalogIndex,
-  metaLinks: BuildSpec["meta_links"],
-): boolean {
-  const primary = catalog.skillById.get(actorId);
-  if (entryClaimsSupport(primary, sup, catalog, true)) return true;
-  if (primary?.secondary_effect && primary.secondary_effect !== actorId) {
-    const sec = catalog.skillById.get(primary.secondary_effect);
-    if (entryClaimsSupport(sec, sup, catalog, true)) return true;
-  }
-  const hostId = metaLinks?.[actorId]?.[0];
-  return !!hostId && entryClaimsSupport(catalog.skillById.get(hostId), sup, catalog, false);
-}
 
 function groupMetaLinks(
   owner: ParsedGemMeta | undefined,
@@ -153,47 +35,6 @@ function groupMetaLinks(
 
 function activeSkillIds(gems: readonly ParsedGemMeta[]): string[] {
   return gems.map((g) => g.skillId).filter((id) => !!id && !IGNORED_ACTIVE_IDS.has(id));
-}
-
-function shouldKeepGroupSupport(
-  activeIds: readonly string[],
-  targetId: string,
-  supportId: string,
-  catalog: CatalogIndex | null,
-  metaLinks: BuildSpec["meta_links"],
-  opts?: {
-    isMetaHost?: boolean;
-    grantedId?: string;
-    triggerHost?: string;
-    selfMetaLinks?: BuildSpec["meta_links"];
-  },
-): boolean {
-  if (activeIds.length <= 1 || !catalog) return true;
-  const sup = catalog.skillById.get(supportId);
-  if (!sup) return true;
-  if (
-    opts?.isMetaHost &&
-    activeIds.some(
-      (other) =>
-        other !== targetId &&
-        metaLinks?.[other]?.[0] === targetId &&
-        actorClaimsSupport(other, sup, catalog, metaLinks),
-    )
-  ) {
-    return false;
-  }
-  const ownLinks = opts && "selfMetaLinks" in opts ? opts.selfMetaLinks : metaLinks;
-  const claimedBySelf =
-    actorClaimsSupport(targetId, sup, catalog, ownLinks) ||
-    (!!opts?.grantedId && actorClaimsSupport(opts.grantedId, sup, catalog, metaLinks)) ||
-    (!!opts?.triggerHost && actorClaimsSupport(opts.triggerHost, sup, catalog, metaLinks));
-  if (claimedBySelf) return true;
-  return !activeIds.some(
-    (other) =>
-      other !== targetId &&
-      other !== opts?.triggerHost &&
-      actorClaimsSupport(other, sup, catalog, metaLinks),
-  );
 }
 
 /** Returns true when a skill acts as a persistent buff, aura, herald, banner, or curse in `active_buffs`. */
@@ -248,6 +89,10 @@ export function syncSkillGroups(
   build.life_reserved_groups = prev.life_reserved_groups?.filter(keep) ?? [];
   build.active_buffs = prev.active_buffs?.filter(keep) ?? [];
   build.active_buff_supports = prev.active_buff_supports?.filter(keep) ?? [];
+  const buffGroupActives: Record<string, string[]> = {};
+  for (const [id, actives] of Object.entries(prev.buff_group_actives ?? {})) {
+    if (!ids.has(id)) buffGroupActives[id] = actives;
+  }
   for (const { owner, reservation, buffs, links, gems } of projected) {
     if (reservation && ids.has(owner.skillId)) {
       build.life_reserved_groups.push(reservation);
@@ -259,11 +104,13 @@ export function syncSkillGroups(
       if (!ids.has(id) || seen.has(id) || (meta_links[id] && meta_links[id][0] !== owner.skillId)) continue;
       seen.add(id);
       build.active_buffs.push([id, gem.level]);
-      const kept = links.filter((link) => shouldKeepGroupSupport(activeIds, id, link, catalog, meta_links));
-      build.active_buff_supports.push(...kept.map((link): [string, string] => [id, link]));
+      build.active_buff_supports.push(...links.map((link): [string, string] => [id, link]));
+      if (activeIds.length > 1) buffGroupActives[id] = activeIds;
       record(gem);
     }
   }
+  if (Object.keys(buffGroupActives).length) build.buff_group_actives = buffGroupActives;
+  else delete build.buff_group_actives;
   build.active_buff_qualities = prev.active_buff_qualities?.filter(keep) ?? [];
   build.active_buff_qualities.push(...quality);
   if (corrupted.size) build.corrupted_buffs = [...corrupted];
@@ -298,46 +145,49 @@ export function enabledActiveGem(
   return { parentId, skillId, nameSpec: skillId, level, corrupted, quality: 0, enabled: true, isSupport: false, statSetIndex: 0 };
 }
 
-function linkedSupports(
-  group: ParsedSkillGroup,
-  gem: SelectedGem,
-  catalog: CatalogIndex | null,
-  prevMetaLinks: BuildSpec["meta_links"],
-) {
-  const active = group.gems.filter((g) => !g.isSupport && g.enabled && g.skillId);
-  const activeIds = activeSkillIds(active);
-  const metaLinks = { ...prevMetaLinks, ...groupMetaLinks(active[0], active, catalog) };
-  const targetId = gem.parentId ?? gem.skillId;
-  const isMetaHost = !gem.parentId && Object.values(metaLinks).some(([h]) => h === targetId);
-  const selfMetaLinks =
-    !gem.parentId && metaLinks[targetId] && catalog?.skillById.get(targetId)?.is_curse
-      ? undefined
-      : metaLinks;
-  const gems = group.gems.filter(
-    (g) =>
-      g.isSupport &&
-      g.enabled &&
-      g.skillId &&
-      shouldKeepGroupSupport(activeIds, targetId, g.skillId, catalog, metaLinks, {
-        isMetaHost,
-        grantedId: gem.parentId ? gem.skillId : undefined,
-        triggerHost: gem.trigger?.owner[0],
-        selfMetaLinks,
-      }),
-  );
+function linkedSupports(group: ParsedSkillGroup) {
+  const activeIds = activeSkillIds(group.gems.filter((g) => !g.isSupport && g.enabled));
+  const gems = group.gems.filter((g) => g.isSupport && g.enabled && g.skillId);
   return {
     linked_supports: gems.map((g) => g.skillId),
     linked_support_levels: gems
       .filter((g) => g.level > 1)
       .map((g): [string, number] => [g.skillId, g.level]),
+    ...(activeIds.length > 1 ? { linked_group_actives: activeIds } : {}),
   };
+}
+
+function isDetachedFromMeta(
+  build: BuildSpec,
+  group: ParsedSkillGroup,
+  gem: SelectedGem,
+): boolean {
+  const host = !gem.parentId ? build.meta_links?.[gem.skillId]?.[0] : undefined;
+  if (!host) return false;
+  const activeIds = activeSkillIds(group.gems.filter((g) => !g.isSupport && g.enabled));
+  return activeIds[0] !== host;
+}
+
+export function syncDetachedMeta(
+  build: BuildSpec,
+  groups: readonly ParsedSkillGroup[],
+  activeId: string | null | undefined,
+  catalog: CatalogIndex | null,
+): BuildSpec {
+  const active = activeId ? groups.find((g) => g.id === activeId) : undefined;
+  const gem = active && enabledActiveGem(active, catalog);
+  const detached = !!(active && gem && isDetachedFromMeta(build, active, gem));
+  if (detached === !!build.skill_detached_from_meta) return build;
+  const next = { ...build };
+  if (detached) next.skill_detached_from_meta = true;
+  else delete next.skill_detached_from_meta;
+  return next;
 }
 
 export function groupFields(
   build: BuildSpec,
   group: ParsedSkillGroup,
   gem: SelectedGem,
-  catalog: CatalogIndex | null,
 ): Omit<Extract<SimulationPatch, { op: "set_skill_group" }>, "op"> {
   const squire = gem.skillId === "SquireCompanionPlayer";
   return {
@@ -346,6 +196,7 @@ export function groupFields(
     trigger_group: gem.trigger,
     skill_quality: gem.quality,
     ...(gem.corrupted || build.skill_corrupted ? { skill_corrupted: !!gem.corrupted } : {}),
+    ...(isDetachedFromMeta(build, group, gem) ? { skill_detached_from_meta: true } : {}),
     skill_set_index: gem.statSetIndex,
     active_minion: squire || gem.parentId
       ? undefined
@@ -353,7 +204,7 @@ export function groupFields(
         ? [gem.skillMinion, gem.level, gem.skillMinionSkill ?? 1]
         : build.active_minion,
     has_squire: squire || !!build.has_squire,
-    ...linkedSupports(group, gem, catalog, build.meta_links),
+    ...linkedSupports(group),
   };
 }
 
@@ -364,12 +215,18 @@ export function applySkillGroupToBuild(
 ): BuildSpec {
   const gem = group && enabledActiveGem(group, catalog);
   if (!group || !gem) {
-    return {
+    const cleared: BuildSpec = {
       ...prev, skill_level: null, skill_parent: undefined, trigger_group: undefined, skill_set_index: 0, skill_quality: 0, skill_corrupted: false, active_minion: null,
       linked_supports: [], linked_support_levels: [],
     };
+    delete cleared.linked_group_actives;
+    delete cleared.skill_detached_from_meta;
+    return cleared;
   }
-  const next: BuildSpec = { ...prev, ...groupFields(prev, group, gem, catalog) };
+  const fields = groupFields(prev, group, gem);
+  const next: BuildSpec = { ...prev, ...fields };
+  if (!fields.linked_group_actives) delete next.linked_group_actives;
+  if (!fields.skill_detached_from_meta) delete next.skill_detached_from_meta;
   if (!next.has_squire && prev.has_squire === undefined) delete next.has_squire;
   if (next.active_minion === undefined) delete next.active_minion;
   return next;
@@ -418,7 +275,9 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
           ...stage,
           skillGroups: nextGroups,
           activeSkillGroupId: shouldActivate ? grp.id : stage.activeSkillGroupId,
-          build: shouldActivate ? applySkillGroupToBuild(build, grp, catalog) : build,
+          build: shouldActivate
+            ? applySkillGroupToBuild(build, grp, catalog)
+            : syncDetachedMeta(build, nextGroups, stage.activeSkillGroupId, catalog),
         };
       });
     },
@@ -441,8 +300,13 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
         if (hasSquire(old) && !skillGroups.some(hasSquire) && !build.squire_weapons?.length) {
           build = { ...build, has_squire: false };
         }
-        if (stage.activeSkillGroupId !== id && (stage.activeSkillGroupId || build.skill_level))
-          return { ...stage, skillGroups, build };
+        if (stage.activeSkillGroupId !== id && (stage.activeSkillGroupId || build.skill_level)) {
+          return {
+            ...stage,
+            skillGroups,
+            build: syncDetachedMeta(build, skillGroups, stage.activeSkillGroupId, catalog),
+          };
+        }
 
         const available = (g: ParsedSkillGroup) => g.enabled &&
           g.sets?.[(stage.activeWeaponSet ?? 1) - 1] !== false && enabledActiveGem(g, catalog);

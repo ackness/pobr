@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pobr_core::MetricId::{
-    Armour, CombinedDps, MaxLife, MaxMana, MinionAps, MinionAvgHit, MinionDps, ShockEffect,
+    Armour, CombinedDps, MaxLife, MaxMana, MinionAps, MinionAvgHit, MinionDps, MinionMaxLife,
+    ShockEffect,
 };
 use pobr_core::{
     BuildPatch, BuildSpec, EvalReport, GamePack, MetricId, Provenance, Session, SlotKind,
@@ -254,6 +255,7 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
     check_invalid_references(&pack);
     check_equipment(&pack);
     check_lightning_passives(&pack);
+    check_pack_minion_removal_and_multi_active_ranking(&pack);
 }
 
 fn check_support_targets(pack: &Arc<GamePack>, destruction: &SupportSpec, mastery: &SupportSpec) {
@@ -756,6 +758,126 @@ fn check_lightning_passives(pack: &Arc<GamePack>) {
     assert_after(only_ranked(&shock), "1953", 0.23, 1e-6);
     assert_eq!(shock.incomplete.len(), 1);
     assert_after(&shock.incomplete[0], "5564", 0.20, 1e-6);
+}
+
+fn check_pack_minion_removal_and_multi_active_ranking(pack: &Arc<GamePack>) {
+    const WOLF: &str = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+    let make_wolf = |links: &[&str]| BuildSpec {
+        skill_level: Some(("WolfPackPlayer".into(), 20)),
+        active_minion: Some((WOLF.into(), 20, 1)),
+        linked_supports: links.iter().map(|&id| id.into()).collect(),
+        active_buffs: vec![
+            ("WolfPackPlayer".into(), 20),
+            ("WerewolfPackPlayer".into(), 20),
+        ],
+        active_buff_supports: links
+            .iter()
+            .map(|&s| ("WolfPackPlayer".into(), s.into()))
+            .chain(std::iter::once((
+                "WerewolfPackPlayer".into(),
+                "SupportMinionMasteryPlayer".into(),
+            )))
+            .collect(),
+        ..Default::default()
+    };
+
+    // Single-support WolfPackPlayer: `what_if(RemoveLinkedSupport)` and `ablate` must drop
+    // MinionMaxLife & MinionDps to the exact unlinked values while preserving sibling packs.
+    let unlinked = open(pack, make_wolf(&[])).eval(&[MinionMaxLife, MinionDps]);
+    assert!(unlinked.complete);
+    let single = open(pack, make_wolf(&["SupportMinionMasteryPlayer"]));
+    let wi = what_if(
+        &single,
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportMinionMasteryPlayer".into(),
+        }],
+        &[MinionMaxLife, MinionDps],
+    );
+    assert!(wi.complete);
+    assert_close(wi.deltas[0].after, unlinked.metrics[&MinionMaxLife], 1e-6);
+    assert_close(wi.deltas[1].after, unlinked.metrics[&MinionDps], 1e-6);
+    assert!(wi.deltas[0].delta < -100.0);
+    assert!(wi.deltas[1].delta < -10.0);
+
+    for metric in [MinionMaxLife, MinionDps] {
+        let rows = ablate(&single, metric);
+        let row = rows
+            .iter()
+            .find(|r| r.kind == "linked_support" && r.id == "SupportMinionMasteryPlayer")
+            .expect("ablate must include SupportMinionMasteryPlayer");
+        assert!(row.complete);
+        assert_close(row.without, unlinked.metrics[&metric], 1e-6);
+        assert!(row.impact > 10.0);
+    }
+
+    // Multi-support WolfPackPlayer: removing Minion Mastery leaves Added Fire active and matches
+    // an Added-Fire-only baseline, and removing both matches the unlinked baseline.
+    let fire_only =
+        open(pack, make_wolf(&["SupportAddedFireDamagePlayer"])).eval(&[MinionMaxLife, MinionDps]);
+    assert!(fire_only.complete);
+    let multi = open(
+        pack,
+        make_wolf(&["SupportMinionMasteryPlayer", "SupportAddedFireDamagePlayer"]),
+    );
+    let wi_one = what_if(
+        &multi,
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportMinionMasteryPlayer".into(),
+        }],
+        &[MinionMaxLife, MinionDps],
+    );
+    assert!(wi_one.complete);
+    assert_close(
+        wi_one.deltas[0].after,
+        fire_only.metrics[&MinionMaxLife],
+        1e-6,
+    );
+    assert_close(wi_one.deltas[1].after, fire_only.metrics[&MinionDps], 1e-6);
+    let wi_both = what_if(
+        &multi,
+        &[
+            BuildPatch::RemoveLinkedSupport {
+                id: "SupportMinionMasteryPlayer".into(),
+            },
+            BuildPatch::RemoveLinkedSupport {
+                id: "SupportAddedFireDamagePlayer".into(),
+            },
+        ],
+        &[MinionMaxLife, MinionDps],
+    );
+    assert!(wi_both.complete);
+    assert_close(
+        wi_both.deltas[0].after,
+        unlinked.metrics[&MinionMaxLife],
+        1e-6,
+    );
+    assert_close(wi_both.deltas[1].after, unlinked.metrics[&MinionDps], 1e-6);
+
+    // Web-reselected multi-active build carrying `linked_group_actives`: Session::init clears the
+    // hint after normalizing, so `rank_supports` must still reject inapplicable candidates.
+    let mut arc_spark = skill(
+        "ArcPlayer",
+        &["SupportArcaneSurgePlayer", "ProlongedDurationSupportPlayer"],
+    );
+    arc_spark.linked_group_actives = vec!["ArcPlayer".into(), "SparkPlayer".into()];
+    arc_spark.scenario.vars.insert(
+        pobr_core::ScenarioVar::SecondsSinceSupportedManaThreshold,
+        9.0,
+    );
+    let sess = open(pack, arc_spark);
+    assert!(sess.build().linked_group_actives.is_empty());
+    let rep = rank_supports(
+        &sess,
+        &[pobr_planner::SupportCandidate::Gem {
+            gem: "SupportAncestralAidPlayer".into(),
+            buffs: vec![],
+        }],
+        CombinedDps,
+        5,
+    );
+    assert!(rep.baseline_complete);
+    assert_rejected(&rep, 1);
+    assert_eq!(rep.incomplete[0].added_unsupported_count, 1);
 }
 
 #[test]

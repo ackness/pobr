@@ -105,6 +105,7 @@ export function useBuildEdits(
             delete next.skill_corrupted;
             delete next.skill_parent;
             delete next.trigger_group;
+            delete next.skill_detached_from_meta;
           }
           if (!effectId) {
             next.skill_level = null;

@@ -231,8 +231,11 @@ function validStage(s: BuildStageEntry) {
     optionalList(b.unique_radius_jewel_sockets, (v) => Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff) &&
     optionalList(b.life_reserved_groups, (v) => Array.isArray(v) && v.length === 3 &&
       isText(v[0]) && Number.isFinite(v[1]) && strings(v[2])) &&
-    optionalBoolean(b.skill_corrupted) && optionalList(b.active_buff_supports, stringPair) &&
-    [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports].every((v) => optionalList(v, isText)) &&
+    optionalBoolean(b.skill_corrupted) && optionalBoolean(b.skill_detached_from_meta) &&
+    optionalList(b.active_buff_supports, stringPair) &&
+    optionalMap(b.buff_group_actives, strings) &&
+    [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports, b.linked_group_actives]
+      .every((v) => optionalList(v, isText)) &&
     [b.linked_support_levels, b.active_buffs, b.active_buff_qualities].every((v) => optionalList(v, namedValue)) &&
     optionalList(s.weaponSetSlotIds, (set) => record(set) && optionalText(set.weapon1) && optionalText(set.weapon2) &&
       [set.w1Base, set.w2Base].every((v) => v === undefined || stringPair(v)) &&

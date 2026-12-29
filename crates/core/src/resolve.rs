@@ -208,10 +208,12 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || build.skill_set_index > 0
         || !build.linked_supports.is_empty()
         || !build.linked_support_levels.is_empty()
+        || !build.linked_group_actives.is_empty()
         || !build.meta_links.is_empty()
         || !build.active_buffs.is_empty()
         || !build.active_buff_qualities.is_empty()
         || !build.active_buff_supports.is_empty()
+        || !build.buff_group_actives.is_empty()
         || !build.life_reserved_groups.is_empty()
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()
@@ -699,6 +701,7 @@ pub(crate) fn resolve_build_with_pack(
     registry: &crate::BindingRegistry,
     unsup: &mut Vec<UnsupportedEntry>,
 ) -> SkillInputs {
+    out.normalize_group_links(pack);
     let mut ctx = ResolveCtx {
         out,
         registry,
@@ -763,8 +766,8 @@ pub(crate) fn resolve_build_with_pack(
         b.remove_buff(&id);
     }
     ctx.resolve_equipped_bases();
-    if let Some((eid, _)) = &ctx.out.skill_level
-        && let Some(set) = pack.primary_skill_set(eid)
+    if let Some((eid, _)) = ctx.out.skill_level.clone()
+        && let Some(set) = pack.primary_skill_set(&eid)
         && !set.is_support
     {
         ctx.out.active_skill_types = set.skill_types.clone();
@@ -776,33 +779,10 @@ pub(crate) fn resolve_build_with_pack(
         {
             ctx.out.skill_tags |= TagMask::AURA;
         }
-        if set.projects_buff() {
-            if set.pack_member.is_some() && ctx.out.minion.take().is_some() {
-                ctx.unsup.log0("minion", eid, "unverified_pack_member");
-            }
-            if set.pack_member.is_some() && ctx.out.active_minion.is_some() {
-                // Keep one owner for links while preserving buff supports if the caller only
-                // switched `skill_level` + `active_minion` without copying them to `linked_supports`.
-                if ctx.out.linked_supports.is_empty() {
-                    ctx.out.linked_supports = ctx
-                        .out
-                        .active_buff_supports
-                        .iter()
-                        .filter(|(id, _)| id == eid)
-                        .map(|(_, s)| s.clone())
-                        .collect();
-                }
-                ctx.out.active_buff_supports.retain(|(id, _)| id != eid);
-            } else {
-                // Keep one owner for links, even when the group is also selected for inspection.
-                ctx.out.active_buff_supports.retain(|(id, _)| id != eid);
-                ctx.out
-                    .linked_support_levels
-                    .retain(|(id, level)| *level != 1 || !ctx.out.linked_supports.contains(id));
-                ctx.out
-                    .active_buff_supports
-                    .extend(ctx.out.linked_supports.drain(..).map(|s| (eid.clone(), s)));
-            }
+        if ctx.out.is_main_meta_child() {
+            merge_meta_child_supports(ctx.out, &eid);
+        } else if set.projects_buff() && !ctx.out.is_detached_from_meta() {
+            sync_projected_buff_links(ctx.out, set, &eid, ctx.unsup);
         }
     }
     if ctx.out.minion.is_none()
@@ -1102,22 +1082,29 @@ pub(crate) fn strip_stat_sums<const N: usize>(
     packets: &mut Vec<SourcePacket>,
     keys: [&str; N],
 ) -> ([f64; N], usize) {
+    strip_stat_sums_where(packets, keys, |_| true)
+}
+
+fn strip_stat_sums_where<const N: usize>(
+    packets: &mut Vec<SourcePacket>,
+    keys: [&str; N],
+    include: impl Fn(&SourcePacket) -> bool,
+) -> ([f64; N], usize) {
     let mut sums = [0.0_f64; N];
     let mut stripped = 0usize;
     packets.retain_mut(|pkt| {
-        if pkt.instance_id.is_squire() {
+        if pkt.instance_id.is_squire() || !include(pkt) {
             return true;
         }
         let had = !pkt.slots.is_empty();
-        pkt.slots
-            .retain(|s| match keys.iter().position(|&k| k == s.stat_id) {
-                Some(i) => {
-                    sums[i] += s.value;
-                    stripped += 1;
-                    false
-                }
-                None => true,
-            });
+        pkt.slots.retain(|s| {
+            let Some(i) = keys.iter().position(|&k| k == s.stat_id) else {
+                return true;
+            };
+            sums[i] += s.value;
+            stripped += 1;
+            false
+        });
         !had || !pkt.slots.is_empty()
     });
     (sums, stripped)
@@ -1849,6 +1836,11 @@ impl<'a> ResolveCtx<'a> {
             return false;
         };
         let q = bonus.quality(out.skill_quality);
+        if out.is_main_meta_child() {
+            out.deals_no_damage = true;
+            sync_projected_buff(out, eid, rec.level, q);
+            return false;
+        }
         let selected = damage_row(pack, rec, i64::from(q));
         out.skill_hit_tags = owner.map(|s| selected.hit_tags(s, pack));
         let effect_only = owner.is_some_and(|s| selected.effect_only(s));
@@ -2032,12 +2024,9 @@ impl<'a> ResolveCtx<'a> {
             {
                 out.is_parry_skill = true;
             }
-            if owner.is_some_and(|s| s.projects_buff()) {
+            if owner.is_some_and(|s| s.projects_buff()) && !out.is_detached_from_meta() {
                 out.deals_no_damage = true;
-                out.active_buffs.retain(|(id, _)| id != eid);
-                out.active_buff_qualities.retain(|(id, _)| id != eid);
-                out.active_buffs.push((eid.to_owned(), rec.level));
-                out.active_buff_qualities.push((eid.to_owned(), q));
+                sync_projected_buff(out, eid, rec.level, q);
                 return false;
             }
             let q = i64::from(q);
@@ -2400,6 +2389,7 @@ impl<'a> ResolveCtx<'a> {
                 .out
                 .meta_links
                 .get(id)
+                .filter(|_| self.out.is_main_meta_child())
                 .map_or(id.as_str(), |(h, _)| h.as_str());
             pack.primary_skill_set(host).map(|s| s.effect_id.as_str())
         });
@@ -2838,7 +2828,14 @@ impl<'a> ResolveCtx<'a> {
     }
 
     fn strip_sums<const N: usize>(&mut self, keys: [&str; N]) -> [f64; N] {
-        let (sums, n) = strip_stat_sums(&mut self.out.packets, keys);
+        // Active-skill and linked-support packets belong only to the selected main skill,
+        // never to global buff/aura/curse modifiers consumed across `active_buffs`.
+        let targets = &self.out.packet_targets;
+        let (sums, n) = strip_stat_sums_where(&mut self.out.packets, keys, |pkt| {
+            targets
+                .get(&pkt.instance_id.0)
+                .is_none_or(|&m| m & PKT_SKILL_SRC == 0)
+        });
         self.out.resolved_slots += n;
         sums
     }
@@ -2997,7 +2994,9 @@ impl<'a> ResolveCtx<'a> {
             );
             let u = &mut *self.unsup;
             // Projected primary gems already carry their effective level and quality.
-            let projected = owner.projects_buff()
+            let projected = !self.out.is_detached_from_meta()
+                && self.out.skill_parent.is_none()
+                && (owner.projects_buff() || self.out.meta_links.contains_key(&eff))
                 && self
                     .out
                     .skill_level
@@ -3413,6 +3412,67 @@ impl<'a> ResolveCtx<'a> {
         if let Some(input) = BuffInput::new(set, level, q, &mut stats, local, pack, self.registry) {
             buffs.push(input);
         }
+    }
+}
+
+fn merge_meta_child_supports(out: &mut BuildSpec, eid: &str) {
+    // Sustained by a meta aura: merge any extra linked_supports without clobbering
+    // host-routed supports (e.g. Vitality II) or duplicating existing links.
+    out.linked_support_levels
+        .retain(|(id, level)| *level != 1 || !out.linked_supports.contains(id));
+    for sup in out.linked_supports.drain(..) {
+        let link = (eid.to_owned(), sup);
+        if !out.active_buff_supports.contains(&link) {
+            out.active_buff_supports.push(link);
+        }
+    }
+}
+
+fn sync_projected_buff_links(
+    out: &mut BuildSpec,
+    set: &crate::SkillStatSetRecord,
+    eid: &str,
+    unsup: &mut Vec<UnsupportedEntry>,
+) {
+    if set.pack_member.is_some() && out.minion.take().is_some() {
+        unsup.log0("minion", eid, "unverified_pack_member");
+    }
+    if set.pack_member.is_some() && out.active_minion.is_some() {
+        // Keep one owner for links while preserving buff supports if the caller only
+        // switched `skill_level` + `active_minion` without copying them to `linked_supports`.
+        if out.linked_supports.is_empty() {
+            out.linked_supports = out
+                .active_buff_supports
+                .iter()
+                .filter(|(id, _)| id == eid)
+                .map(|(_, s)| s.clone())
+                .collect();
+        }
+        out.active_buff_supports.retain(|(id, _)| id != eid);
+        return;
+    }
+    // Keep one owner for links, even when the group is also selected for inspection.
+    out.active_buff_supports.retain(|(id, _)| id != eid);
+    out.linked_support_levels
+        .retain(|(id, level)| *level != 1 || !out.linked_supports.contains(id));
+    out.active_buff_supports
+        .extend(out.linked_supports.drain(..).map(|s| (eid.to_owned(), s)));
+}
+
+fn sync_projected_buff(out: &mut BuildSpec, eid: &str, level: u16, quality: u16) {
+    if let Some((_, lv)) = out.active_buffs.iter_mut().find(|(id, _)| id == eid) {
+        *lv = level;
+    } else {
+        out.active_buffs.push((eid.to_owned(), level));
+    }
+    if let Some((_, cur_q)) = out
+        .active_buff_qualities
+        .iter_mut()
+        .find(|(id, _)| id == eid)
+    {
+        *cur_q = quality;
+    } else if quality > 0 {
+        out.active_buff_qualities.push((eid.to_owned(), quality));
     }
 }
 

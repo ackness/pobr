@@ -8,7 +8,7 @@ import {
   matchesSlotPacket,
   replaceSlotItem,
 } from "./presets";
-import { syncSkillGroups } from "./skillGroups";
+import { syncDetachedMeta, syncSkillGroups } from "./skillGroups";
 import type { EngineAdapter } from "./types";
 import type { UpdateStage } from "./useWorkspace";
 import type { BuildStageEntry } from "./workspaceStore";
@@ -138,6 +138,7 @@ export async function switchWeapons(
     if (stage.skillGroups?.length) {
       const changed = stage.skillGroups.filter((g) => g.sets?.[previousSet - 1] !== g.sets?.[targetSet - 1]);
       build = syncSkillGroups(build, stage.skillGroups, changed, catalog, targetSet);
+      build = syncDetachedMeta(build, stage.skillGroups, stage.activeSkillGroupId, catalog);
     }
     const scenario = (build.scenario ??= {});
     scenario.conditions = (scenario.conditions ?? []).filter(

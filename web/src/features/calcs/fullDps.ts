@@ -33,11 +33,10 @@ export async function evaluateGroups(
   evalBatch: EvalBatch,
   signal: AbortSignal,
   metrics: readonly MetricId[],
-  catalog: CatalogIndex | null,
 ) {
   if (!selected.length) return null;
   const patches: SimulationPatch[][] = selected.map(({ group, gem }) => [
-    { op: "set_skill_group", ...groupFields(build, group, gem, catalog) },
+    { op: "set_skill_group", ...groupFields(build, group, gem) },
   ]);
   const result = await evalBatch(patches, [...metrics], signal);
   if (!result) return null;
@@ -64,10 +63,9 @@ export async function fullDps(
   groups: ReturnType<typeof damageGroups>,
   evalBatch: EvalBatch,
   signal: AbortSignal,
-  catalog: CatalogIndex | null,
 ) {
   const selected = groups.filter(({ group }) => group.includeInFullDps);
-  const rows = await evaluateGroups(build, selected, evalBatch, signal, DPS_COLUMNS, catalog);
+  const rows = await evaluateGroups(build, selected, evalBatch, signal, DPS_COLUMNS);
   if (!rows) return null;
   // Combined DPS includes engine-only adjustments. Never reconstruct it from the visible components.
   const combined = DPS_COLUMNS.indexOf("combined_dps");

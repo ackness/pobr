@@ -15,7 +15,7 @@ import { Button } from "../../components/ui/Button";
 import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { isReward } from "../../engine/questRewards";
-import type { MetricId } from "../../engine/types";
+import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
@@ -79,7 +79,7 @@ function SkillDamage({ fallback }: { fallback: string }) {
   const request = useMemo(() => {
     if (!catalog || !evalReport || !others.length) return null;
     return async (signal: AbortSignal) =>
-      await evaluateGroups(build, others, evalBatch, signal, ["combined_dps", "minion_dps"], catalog) ?? [];
+      await evaluateGroups(build, others, evalBatch, signal, ["combined_dps", "minion_dps"]) ?? [];
   }, [build, catalog, evalReport, others, evalBatch]);
   const { data, error } = useAnalysis(request);
   const rows = (active ? [active, ...others] : others).map((item) => {
@@ -228,6 +228,13 @@ function RemovalImpact({ hero }: { hero: DamageMetric }) {
   );
 }
 
+export function overviewSupportCount(
+  build: Pick<BuildSpec, "linked_supports" | "supports">,
+  report?: Pick<EvalReport, "linked_supports"> | null,
+): number {
+  return (report?.linked_supports ?? build.linked_supports ?? []).length + (build.supports?.length ?? 0);
+}
+
 export function OverviewPanel() {
   const { t } = useI18n();
   const {
@@ -239,7 +246,7 @@ export function OverviewPanel() {
   const main = build.skill_level?.[0];
   const gearCount = build.equipped_bases?.length ?? 0;
   const passiveCount = build.allocated_passives?.filter((id) => !isReward(id)).length ?? 0;
-  const supportCount = (build.linked_supports?.length ?? 0) + (build.supports?.length ?? 0);
+  const supportCount = overviewSupportCount(build, report);
   const steps: [TranslationKey, WorkbenchRoute, boolean][] = [
     ["overview.guideStepClass", "build", hasContent && !!build.class_name],
     ["overview.guideStepSkill", "skills", !!main],

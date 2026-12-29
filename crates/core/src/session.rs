@@ -26,9 +26,13 @@ pub enum BuildPatch {
         skill_quality: u16,
         #[serde(default)]
         skill_corrupted: bool,
+        #[serde(default)]
+        skill_detached_from_meta: bool,
         skill_set_index: u8,
         linked_supports: Vec<String>,
         linked_support_levels: Vec<(String, u16)>,
+        #[serde(default)]
+        linked_group_actives: Vec<String>,
         active_minion: Option<(String, u16, u8)>,
         has_squire: bool,
     },
@@ -148,6 +152,10 @@ pub struct EvalReport {
     pub complete: bool,
     pub metrics: BTreeMap<MetricId, f64>,
     pub coverage_gate: CoverageGate,
+    /// Core-normalized linked supports for the active skill group (always serialized so `[]`
+    /// remains distinct from older responses omitting this field).
+    #[serde(default)]
+    pub linked_supports: Vec<String>,
     /// Resolved input slots, only requested by the interactive inspection view.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_stats: BTreeMap<String, Vec<StatSlot>>,
@@ -200,7 +208,7 @@ pub struct Session {
 }
 
 impl Session {
-    fn init(build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
+    fn init(mut build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
         static RULES: LazyLock<Result<BindingRegistry, String>> =
             LazyLock::new(build_default_registry);
         if build
@@ -208,6 +216,10 @@ impl Session {
             .is_some_and(|v| !(1..=100).contains(&v))
         {
             return Err("invalid base_pool_level".into());
+        }
+        if let Some(pack) = pack.as_deref() {
+            // Normalize multi-active group links up front so later candidate patches cannot be filtered out.
+            build.normalize_group_links(pack);
         }
         Ok(Self {
             registry: RULES.as_ref().map_err(Clone::clone)?,
@@ -305,7 +317,7 @@ impl Session {
         self.pack.as_ref()
     }
     pub fn apply_patch(&mut self, patch: &BuildPatch) {
-        apply_patch_to_build(&mut self.build, patch);
+        apply_patch_with_pack(&mut self.build, patch, self.pack.as_deref());
     }
 
     pub fn eval(&self, metrics: &[MetricId]) -> EvalReport {
@@ -349,8 +361,9 @@ impl Session {
 
     fn apply_patches(&self, patches: &[BuildPatch]) -> Cow<'_, BuildSpec> {
         let mut build = Cow::Borrowed(&self.build);
+        let pack = self.pack.as_deref();
         for patch in patches {
-            apply_patch_to_build(build.to_mut(), patch);
+            apply_patch_with_pack(build.to_mut(), patch, pack);
         }
         build
     }
@@ -363,6 +376,8 @@ impl Session {
     ) -> EvalReport {
         let mut build = self.apply_patches(patches);
         let explicit = build.scenario.conditions.clone();
+        // Capture normalized active-group supports before `eval_core` drains `projects_buff` links.
+        let linked_supports = build.linked_supports.clone();
         let (out, map) = self.eval_core(&mut build, metrics);
         let derived_conditions = UI_DERIVED_CONDS
             .iter()
@@ -387,6 +402,7 @@ impl Session {
             relevant_conditions,
             relevant_vars,
             source_stats,
+            linked_supports,
             complete: out.resolved.coverage_gate.is_complete(),
             metrics: map,
             coverage_gate: out.resolved.coverage_gate,
@@ -471,6 +487,39 @@ fn equip_base_subslot(slot: crate::types::SlotKind, base_id: &str) -> Option<&'s
         .map(|p| if p == "/Focii/" { "/Foci/" } else { p })
 }
 
+fn apply_patch_with_pack(build: &mut BuildSpec, patch: &BuildPatch, pack: Option<&GamePack>) {
+    apply_patch_to_build(build, patch);
+    let BuildPatch::SetSkillGroup {
+        skill_level,
+        skill_parent,
+        ..
+    } = patch
+    else {
+        return;
+    };
+    let Some(pack) = pack else {
+        return;
+    };
+    build.normalize_group_links(pack);
+    let skill_id = &skill_level.0;
+    if skill_parent.is_none()
+        && !build.meta_links.contains_key(skill_id)
+        && pack
+            .primary_skill_set(skill_id)
+            .is_some_and(crate::SkillStatSetRecord::projects_buff)
+    {
+        build.active_buff_supports.retain(|(bf, _)| bf != skill_id);
+        if build.active_buffs.iter().any(|(bf, _)| bf == skill_id) {
+            build.active_buff_supports.extend(
+                build
+                    .linked_supports
+                    .iter()
+                    .map(|sup| (skill_id.clone(), sup.clone())),
+            );
+        }
+    }
+}
+
 fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
     use BuildPatch as P;
     match patch {
@@ -480,9 +529,11 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             trigger_group,
             skill_quality,
             skill_corrupted,
+            skill_detached_from_meta,
             skill_set_index,
             linked_supports,
             linked_support_levels,
+            linked_group_actives,
             active_minion,
             has_squire,
         } => {
@@ -491,11 +542,13 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build.trigger_group.clone_from(trigger_group);
             build.skill_quality = *skill_quality;
             build.skill_corrupted = *skill_corrupted;
+            build.skill_detached_from_meta = *skill_detached_from_meta;
             build.skill_set_index = *skill_set_index;
             build.linked_supports.clone_from(linked_supports);
             build
                 .linked_support_levels
                 .clone_from(linked_support_levels);
+            build.linked_group_actives.clone_from(linked_group_actives);
             build.active_minion.clone_from(active_minion);
             build.has_squire = *has_squire;
         }
@@ -524,6 +577,14 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             }
             build.linked_supports.retain(|s| s != id);
             build.linked_support_levels.retain(|(s, _)| s != id);
+            if build.skill_parent.is_none()
+                && !build.is_detached_from_meta()
+                && let Some((main_id, _)) = &build.skill_level
+            {
+                build
+                    .active_buff_supports
+                    .retain(|(bf, sup)| bf != main_id || sup != id);
+            }
         }
         P::RemoveBuff { id } => build.remove_buff(id),
         P::RemoveJewel { graph_id } => {
