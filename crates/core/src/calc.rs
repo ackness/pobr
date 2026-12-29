@@ -651,6 +651,7 @@ impl StageOutputs {
                         C::EnemyShocked,
                         C::EnemyFrozen,
                         C::EnemyElectrocuted,
+                        C::EnemyElectrocutedByYou,
                     ]);
                 }
                 V::ConfluxElement
@@ -704,9 +705,11 @@ impl StageOutputs {
                         C::EnemyShocked,
                         C::EnemyFrozen,
                         C::EnemyElectrocuted,
+                        C::EnemyElectrocutedByYou,
                         C::EnemyBleeding,
+                        C::BleedAggravated,
                     ]);
-                    vars.insert(V::PoisonStacksOnEnemy);
+                    vars.extend([V::PoisonStacksOnEnemy, V::EnemyBleedAge]);
                 }
                 C::EnemyPoisoned => {
                     vars.insert(V::PoisonStacksOnEnemy);

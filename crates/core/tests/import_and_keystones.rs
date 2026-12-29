@@ -4475,6 +4475,36 @@ fn relevant_inputs_surface_referenced_conditions_and_vars_without_auto_enabling(
             .relevant_vars
             .contains(&pobr_core::ScenarioVar::MissingLifePct)
     );
+
+    // Vile Wounds (`EnemyAffectedByAilment`) surfaces bleed inputs, and Wardbound Minions surfaces MissingWardPct.
+    let mut b3 = skill("WardboundMinionsPlayer", 20);
+    b3.packets.push(passive_pkt(
+        "vile_wounds",
+        &[("hit_damage_+%_vs_enemies_affected_by_ailments", 33.)],
+    ));
+    let r3 = eval_pack(pack, b3, &[MinionDps]);
+    for cond in [
+        ConditionKey::EnemyBleeding,
+        ConditionKey::BleedAggravated,
+        ConditionKey::EnemyElectrocutedByYou,
+    ] {
+        assert!(
+            r3.relevant_conditions.contains(&cond),
+            "expected {cond:?} in {:?}",
+            r3.relevant_conditions
+        );
+    }
+    for var in [
+        ScenarioVar::PoisonStacksOnEnemy,
+        ScenarioVar::EnemyBleedAge,
+        ScenarioVar::MissingWardPct,
+    ] {
+        assert!(
+            r3.relevant_vars.contains(&var),
+            "expected {var:?} in {:?}",
+            r3.relevant_vars
+        );
+    }
 }
 
 #[test]

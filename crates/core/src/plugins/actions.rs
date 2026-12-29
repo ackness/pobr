@@ -252,8 +252,10 @@ impl Action {
                 conds.insert(ConditionKey::ShieldWallSlammed);
                 vars.extend([V::SecondsSinceShieldWallPlaced, V::ShieldWallSegmentDamage]);
             }
+            Self::Wardbound(_) => {
+                vars.insert(V::MissingWardPct);
+            }
             Self::RaiseShield(_)
-            | Self::Wardbound(_)
             | Self::Bomb(_)
             | Self::Ritual(_)
             | Self::Cores(_)
