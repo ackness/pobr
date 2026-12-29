@@ -477,14 +477,17 @@ pub(crate) fn non_sceptre_weapon_spirit_stat(stat_id: &str) -> Option<&'static s
 
 /// Clipboard decoding prefers local stats on weapons, which turns non-sceptre weapon
 /// Spirit lines (`+X to Spirit`, `X% increased/reduced Spirit`) into `local_spirit*`.
-/// Restore global IDs only on clipboard packets bound to an equipped non-sceptre weapon.
+/// Restore global IDs only on clipboard and WeGame (`wg_item:`) packets bound to an
+/// equipped non-sceptre weapon.
 fn normalize_non_sceptre_weapon_spirit(
     packets: &mut [SourcePacket],
     gear: &[(S, &BaseItemRecord)],
 ) {
     for pkt in packets {
-        let SourceDomain::Clipboard { slot, .. } = pkt.domain else {
-            continue;
+        let slot = match pkt.domain {
+            SourceDomain::Clipboard { slot, .. } => slot,
+            SourceDomain::Item { slot, .. } if pkt.instance_id.0.starts_with("wg_item:") => slot,
+            _ => continue,
         };
         if pkt.instance_id.is_squire() || !slot.is_weapon() {
             continue;
