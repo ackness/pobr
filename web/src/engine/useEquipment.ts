@@ -1,6 +1,12 @@
 import { useCallback, useRef } from "react";
 import type { Locale } from "../i18n/types";
-import { replaceJewel, swapJewels } from "./jewels";
+import {
+  equipPlacementProbe,
+  hasInvalidSinisterJewel,
+  replaceJewel,
+  swapJewels,
+  swapPlacementProbes,
+} from "./jewels";
 import { equippedItems } from "./buildExchange";
 import { type CatalogIndex } from "./catalog";
 import { findItemBase, fitsSlot, parseEquipmentText, sourceLineCount } from "./equipment";
@@ -86,6 +92,27 @@ export function useEquipment(
   const swapJewelSockets = useCallback(
     (from: number, to: number) => updateStage((stage) => swapJewels(stage, from, to)),
     [updateStage],
+  );
+  const checkJewelProbes = useCallback(
+    async (probes: Array<[BuildStageEntry["build"], number]>, signal?: AbortSignal) => {
+      for (const [spec, socket] of probes) {
+        const report = await adapter.eval(spec, ["max_life"], signal);
+        if (signal?.aborted) return false;
+        if (hasInvalidSinisterJewel(report, [socket])) return false;
+      }
+      return true;
+    },
+    [adapter],
+  );
+  const verifyJewelEquip = useCallback(
+    (node: number, item?: ParsedItemMeta, packet?: SourcePacket, omitted = 0, signal?: AbortSignal) =>
+      checkJewelProbes(equipPlacementProbe(activeStageRef.current, node, item, packet, omitted), signal),
+    [activeStageRef, checkJewelProbes],
+  );
+  const verifyJewelSwap = useCallback(
+    (from: number, to: number, signal?: AbortSignal) =>
+      checkJewelProbes(swapPlacementProbes(activeStageRef.current.build, from, to), signal),
+    [activeStageRef, checkJewelProbes],
   );
 
   const changeBase = useCallback(
@@ -244,6 +271,8 @@ export function useEquipment(
     deleteVaultItem,
     setJewelSocket,
     swapJewelSockets,
+    verifyJewelEquip,
+    verifyJewelSwap,
     equipPaperSlotBase,
     removePaperSlotBase,
     applyDecodedSlotItem,

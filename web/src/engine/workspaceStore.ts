@@ -182,7 +182,7 @@ function validItem(item: ParsedItemMeta) {
       Array.isArray(item.storedJewel.unsupported) && item.storedJewel.unsupported.every(validUnsupported))) &&
     optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) &&
     optionalList(item.runes, isText) && optionalList(item.grantedSkills, isText) &&
-    optionalText(item.sockets) && optionalText(item.importedSlot) && optionalMap(item.requirements, Number.isFinite) &&
+    optionalText(item.sockets) && optionalText(item.importedSlot) && optionalText(item.diagnosticPrefix) && optionalMap(item.requirements, Number.isFinite) &&
     (item.assignedSlot === undefined || PAPER_SLOT_MAP.has(item.assignedSlot)) &&
     [item.itemLevel, item.quality, item.levelReq, item.runeCount].every(optionalNumber) &&
     [item.corrupted, item.desecrated, item.fractured].every(isBoolean) &&

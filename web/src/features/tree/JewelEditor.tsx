@@ -48,7 +48,7 @@ export function JewelEditor({ socketId, jewel, draft, setDraft }: {
   const { t, locale } = useI18n();
   const {
     build, catalog, localeNames, translateName, vaultItems, jewelSocketItemIds,
-    decodeItemText, setJewelSocket, swapJewelSockets, notify,
+    decodeItemText, setJewelSocket, swapJewelSockets, verifyJewelEquip, verifyJewelSwap, notify,
   } = useBuild();
   const jewels = useMemo(() => {
     const equipped = new Map(Object.entries(jewelSocketItemIds).map(([id, item]) => [item, Number(id)]));
@@ -66,10 +66,24 @@ export function JewelEditor({ socketId, jewel, draft, setDraft }: {
   useLayoutEffect(() => () => pending.current?.abort(), [build, draft, socketId, decodeItemText]);
 
   const apply = async (rawText: string, item?: ParsedItemMeta) => {
+    pending.current?.abort();
+    if (item?.storedJewel) {
+      const controller = new AbortController();
+      pending.current = controller;
+      try {
+        if (!(await verifyJewelEquip(socketId, item, undefined, 0, controller.signal))) {
+          if (!controller.signal.aborted) notify(t("tree.notJewel"), "warning");
+          return;
+        }
+      } catch {
+        if (!controller.signal.aborted) notify(t("scenario.customModsFailed"), "negative");
+        return;
+      }
+      if (!controller.signal.aborted) setJewelSocket(socketId, item);
+      return;
+    }
     const raw = rawText.trim();
     if (!raw) return;
-    pending.current?.abort();
-    if (item?.storedJewel) return setJewelSocket(socketId, item);
     const parsed = item ?? parseJewelText(createEntryId("jwl"), raw);
     const base = findItemBase(parsed, catalog, localeNames);
     if (base && base.slot_group !== "jewel") return notify(t("tree.notJewel"), "warning");
@@ -86,27 +100,56 @@ export function JewelEditor({ socketId, jewel, draft, setDraft }: {
     }
     if (controller.signal.aborted) return;
     const { slots, resolved, omitted } = resolveEquipmentLines(parsed, lines);
-    setJewelSocket(socketId, parsed, {
+    const packet = {
       instance_id: `ui_jewel:${parsed.id}`,
-      domain: { kind: "clipboard", slot: "jewel", locale: language },
+      domain: { kind: "clipboard" as const, slot: "jewel" as const, locale: language },
       slots,
       provenance: {
         entity_id: parsed.title || `jewel_${socketId}`,
-        origin: "authored",
+        origin: "authored" as const,
         unique: parsed.rarity === "NORMAL" && !base ? undefined : parsed.rarity === "UNIQUE",
         raw_text: raw,
       },
-    }, omitted);
+    };
+    try {
+      if (!(await verifyJewelEquip(socketId, parsed, packet, omitted, controller.signal))) {
+        if (!controller.signal.aborted) notify(t("tree.notJewel"), "warning");
+        return;
+      }
+    } catch {
+      if (!controller.signal.aborted) notify(t("scenario.customModsFailed"), "negative");
+      return;
+    }
+    if (controller.signal.aborted) return;
+    setJewelSocket(socketId, parsed, packet, omitted);
     if (omitted) notify(t("scenario.customModsPartial", { count: resolved, skipped: omitted }), "warning");
     else notify(t("items.pasteResolved", { count: resolved }), resolved ? "positive" : "warning");
   };
 
+  const swapFrom = async (source: number) => {
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
+    try {
+      if (!(await verifyJewelSwap(source, socketId, controller.signal))) {
+        if (!controller.signal.aborted) notify(t("tree.notJewel"), "warning");
+        return;
+      }
+    } catch {
+      if (!controller.signal.aborted) notify(t("scenario.customModsFailed"), "negative");
+      return;
+    }
+    if (!controller.signal.aborted) swapJewelSockets(source, socketId);
+  };
+
+  const hasText = Boolean(jewel && (jewel.rawText || jewel.implicits.length || jewel.explicits.length));
+
   return (
     <>
-      {jewel ? (
+      {jewel && hasText ? (
         <Poe2ItemFrame item={jewel} baseId={jewel.baseTypeId} engineSlot="jewel" />
       ) : (
-        <p className="text-xs text-muted">{t(jewel === null ? "tree.jewelMissingText" : "tree.jewelEmpty")}</p>
+        <p className="text-xs text-muted">{t(jewel === undefined ? "tree.jewelEmpty" : "tree.jewelMissingText")}</p>
       )}
 
       {jewels.length > 0 ? (
@@ -123,7 +166,7 @@ export function JewelEditor({ socketId, jewel, draft, setDraft }: {
                     baseId={base?.id}
                     side="left"
                     aria-label={`${action} ${title}${source == null ? "" : ` #${source}`}`}
-                    onClick={() => source == null ? apply(item.rawText, item) : swapJewelSockets(source, socketId)}
+                    onClick={() => source == null ? void apply(item.rawText, item) : void swapFrom(source)}
                     className="flex w-full items-center gap-2 text-left cursor-pointer hover:text-primary"
                   >
                     <span className="min-w-0 flex-1">

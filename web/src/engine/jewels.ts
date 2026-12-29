@@ -1,7 +1,60 @@
+import { parseJewelText } from "./equipment";
 import type { ParsedItemMeta } from "./pobXmlMeta";
 import { cloneBuildSpec } from "./presets";
-import type { SourcePacket, UnsupportedEntry } from "./types";
-import type { BuildStageEntry } from "./workspaceStore";
+import type { BuildSpec, EvalReport, SourcePacket, UnsupportedEntry } from "./types";
+import { createEntryId, type BuildStageEntry } from "./workspaceStore";
+
+function ensureSocketAllocated(build: BuildSpec, nodes: readonly number[]): BuildSpec {
+  const allocated = new Set(build.allocated_passives ?? []);
+  let changed = false;
+  for (const id of nodes) {
+    if (!allocated.has(id)) {
+      allocated.add(id);
+      changed = true;
+    }
+  }
+  return changed ? { ...build, allocated_passives: [...allocated] } : build;
+}
+
+function copySocketPayload(build: BuildSpec, from: number, to: number): BuildSpec {
+  const next = cloneBuildSpec(build);
+  const packets = next.socketed_jewels?.find(([id]) => id === from)?.[1];
+  const anoints = next.socketed_jewel_anoints?.find(([id]) => id === from)?.[1];
+  next.socketed_jewels = (next.socketed_jewels ?? []).filter(([id]) => id !== to);
+  if (packets?.length) next.socketed_jewels.push([to, packets]);
+  if (next.socketed_jewel_anoints || anoints?.length) {
+    next.socketed_jewel_anoints = (next.socketed_jewel_anoints ?? []).filter(([id]) => id !== to);
+    if (anoints?.length) next.socketed_jewel_anoints.push([to, anoints]);
+  }
+  return ensureSocketAllocated(next, [to]);
+}
+
+export function equipPlacementProbe(
+  stage: BuildStageEntry,
+  node: number,
+  item?: ParsedItemMeta,
+  packet?: SourcePacket,
+  omitted = 0,
+): Array<[BuildSpec, number]> {
+  const next = replaceJewel(stage, node, item, packet, omitted);
+  return [[ensureSocketAllocated(next.build, [node]), node]];
+}
+
+export function swapPlacementProbes(build: BuildSpec, from: number, to: number): Array<[BuildSpec, number]> {
+  const probes: Array<[BuildSpec, number]> = [[copySocketPayload(build, from, to), to]];
+  const toOccupied =
+    (build.socketed_jewels?.some(([id, pkts]) => id === to && pkts.length > 0) ?? false) ||
+    (build.socketed_jewel_anoints?.some(([id, nodes]) => id === to && nodes.length > 0) ?? false);
+  if (toOccupied) probes.push([copySocketPayload(build, to, from), from]);
+  return probes;
+}
+
+export function hasInvalidSinisterJewel(report: EvalReport, sockets: readonly number[]): boolean {
+  const ids = new Set(sockets.flatMap((id) => [`socket_jewel:${id}`, `socket_jewel_anoint:${id}`]));
+  return report.coverage_gate.unsupported.some(
+    (u) => u.reason === "invalid_sinister_jewel" && ids.has(u.instance_id),
+  );
+}
 
 export function swapJewels(stage: BuildStageEntry, from: number, to: number) {
   const ids = { ...stage.jewelSocketItemIds };
@@ -31,22 +84,53 @@ export function replaceJewel(
   const packets = build.socketed_jewels?.find(([id]) => id === node)?.[1] ?? [];
   const anoints = build.socketed_jewel_anoints?.find(([id]) => id === node)?.[1] ?? [];
   const grants = (build.radius_jewel_grants ?? []).filter(([id]) => id === node).map(([, ...grant]) => grant);
+  const prevItem = previous ? stage.vaultItems?.find((entry) => entry.id === previous) : undefined;
+  const packetPrefixes = packets
+    .map((p) => p.instance_id.match(/^(wg_tree_jewel:\d+):(?:local|global)$/)?.[1])
+    .filter((prefix): prefix is string => Boolean(prefix));
   const belongs = ({ instance_id: key }: UnsupportedEntry) =>
     packets.some((p) => p.instance_id === key) ||
-    (previous && key.startsWith(`import_item_${previous}_`));
+    (previous !== undefined && key.startsWith(`import_item_${previous}_`)) ||
+    (prevItem?.diagnosticPrefix !== undefined && key.startsWith(prevItem.diagnosticPrefix)) ||
+    packetPrefixes.some((prefix) => key.startsWith(`${prefix}:`));
   const unsupported = build.import_unsupported?.filter(belongs) ?? [];
   if (unsupported.length) build.import_unsupported = build.import_unsupported!.filter((row) => !belongs(row));
   build.socketed_jewels = (build.socketed_jewels ?? []).filter(([id]) => id !== node);
   if (anoints.length) build.socketed_jewel_anoints = build.socketed_jewel_anoints!.filter(([id]) => id !== node);
   if (grants.length) build.radius_jewel_grants = build.radius_jewel_grants!.filter(([id]) => id !== node);
 
-  // A clipboard decode cannot recreate radius grants or anoints from the original build.
+  // A clipboard decode cannot recreate radius grants, anoints, or import diagnostics.
+  const hasPayload = packets.length > 0 || anoints.length > 0 || grants.length > 0 || unsupported.length > 0;
+  let stored = false;
   const vaultItems = (stage.vaultItems ?? []).map((entry) => {
-    if (entry.id === previous && (packets.length || anoints.length || grants.length || unsupported.length)) {
+    if (entry.id === previous && hasPayload) {
+      stored = true;
       return { ...entry, storedJewel: { packets, anoints, grants, unsupported } };
     }
     return entry.id === item?.id ? { ...entry, storedJewel: undefined } : entry;
   });
+  if (hasPayload && !stored) {
+    const raw = packets.find((p) => p.provenance?.raw_text)?.provenance?.raw_text;
+    const id = createEntryId("jwl");
+    const detached: ParsedItemMeta = raw
+      ? parseJewelText(id, raw)
+      : {
+          id,
+          rarity: "RARE",
+          title: `Jewel #${node}`,
+          baseName: "Jewel",
+          runeCount: 0,
+          corrupted: false,
+          desecrated: false,
+          fractured: false,
+          implicits: [],
+          explicits: [],
+          rawText: "",
+        };
+    if (packetPrefixes[0]) detached.diagnosticPrefix = `${packetPrefixes[0]}:`;
+    detached.storedJewel = { packets, anoints, grants, unsupported };
+    vaultItems.unshift(detached);
+  }
   if (item) {
     ids[node] = item.id;
     if (!vaultItems.some((entry) => entry.id === item.id)) vaultItems.unshift(item);
@@ -57,7 +141,7 @@ export function replaceJewel(
       });
     } else if (item.storedJewel) {
       const saved = item.storedJewel;
-      build.socketed_jewels.push([node, saved.packets]);
+      if (saved.packets.length) build.socketed_jewels.push([node, saved.packets]);
       if (saved.anoints.length) (build.socketed_jewel_anoints ??= []).push([node, saved.anoints]);
       for (const grant of saved.grants) (build.radius_jewel_grants ??= []).push([node, ...grant]);
       if (saved.unsupported.length) (build.import_unsupported ??= []).push(...saved.unsupported);

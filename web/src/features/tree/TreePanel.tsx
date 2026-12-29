@@ -288,9 +288,18 @@ export function TreePanel() {
     if (graph.bridges.includes(id)) return notify(t("tree.bridge"), "warning");
     applyNodes({ removed: [id] });
   };
+  const selectedSocketPath = socketId == null ? null : pathFor(catalog?.passiveById.get(socketId));
   const selectNode = (node: UiPassiveNode) => {
     if (node.kind === "class_start" || node.kind === "ascendancy_start") return;
-    if (node.kind === "jewel_socket" && (allocated.has(node.id) || filledSockets.has(node.id))) {
+    if (node.kind === "jewel_socket") {
+      if (!allocated.has(node.id)) {
+        const path = pathFor(node);
+        if (path?.length) return applyNodes({ added: path });
+        if (!filledSockets.has(node.id)) {
+          if (path) notify(t("tree.noPath"), "warning");
+          return;
+        }
+      }
       setSidebarOpen(true);
       setSidebarTab("attr");
       setComparison(null);
@@ -673,16 +682,23 @@ export function TreePanel() {
                           })}
                         </div>
                         <div className="flex items-center justify-between gap-2 text-xs font-medium text-fg-subtle">
-                          {t("tree.jewelSocketTitle", { id: socketId })}
-                          {jewel === undefined ? (
-                            <Button size="sm" variant="ghost" disabled={!graph} onClick={() => refundNode(socketId)}>
-                              {t("tree.mode.refund")}
-                            </Button>
-                          ) : (
-                            <Button size="sm" variant="ghost" onClick={() => setJewelSocket(socketId)}>
-                              {t("items.remove")}
-                            </Button>
-                          )}
+                          <span>{t("tree.jewelSocketTitle", { id: socketId })}</span>
+                          <div className="flex items-center gap-1">
+                            {!allocated.has(socketId) && selectedSocketPath?.length ? (
+                              <Button size="sm" variant="ghost" onClick={() => applyNodes({ added: selectedSocketPath })}>
+                                {t("passives.allocate")}
+                              </Button>
+                            ) : null}
+                            {jewel === undefined ? (
+                              <Button size="sm" variant="ghost" disabled={!graph} onClick={() => refundNode(socketId)}>
+                                {t("tree.mode.refund")}
+                              </Button>
+                            ) : (
+                              <Button size="sm" variant="ghost" onClick={() => setJewelSocket(socketId)}>
+                                {t("items.remove")}
+                              </Button>
+                            )}
+                          </div>
                         </div>
                         <JewelEditor
                           key={socketId}

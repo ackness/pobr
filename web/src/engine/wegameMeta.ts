@@ -360,7 +360,10 @@ export function parseWeGameMetadata(
     items.push(item);
     const socket = typeof entry.socket_id === "string" && /^PassiveJewel_(\d+)$/.exec(entry.socket_id);
     const gid = socket ? jewelSlotMap.get(Number(socket[1])) : undefined;
-    if (gid !== undefined) jewelSocketItemIds[gid] ??= id;
+    if (gid !== undefined && !(gid in jewelSocketItemIds)) {
+      item.diagnosticPrefix = `wg_tree_jewel:${gid}:`;
+      jewelSocketItemIds[gid] = id;
+    }
   });
   return display;
 }

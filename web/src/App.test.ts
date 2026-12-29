@@ -78,7 +78,7 @@ if (isMainThread) {
         keywords: { AffinityModifier: { term: "Affinity", definition: "Test rule" } },
         affinity_bonuses: [{ labels: ["Grants Test Affinity"], tag: "life", bonuses: ["+10 Life"] }],
       });
-      if (tree && url === "/engine/api/plan") return Response.json({ mode: "paths", paths: {}, bridges: [] });
+      if (tree && url === "/engine/api/plan") return Response.json({ mode: "paths", paths: { 2: [2] }, bridges: [] });
       if (url !== "/engine/api/eval") return new Response(null, { status: 404 });
       if (failure) return new Response("stopped", { status: 503 });
       return Response.json({
@@ -186,6 +186,20 @@ if (isMainThread) {
     await clickMain(en["items.remove"]);
     expect(sidebar.textContent).toContain(en["tree.jewelEmpty"]);
     expect(savedStage(0).build.radius_jewel_grants).toEqual([]);
+    const restored = `${en["plan.equip"]} Jewel #3`;
+    const equipBtn = [...queryAll<HTMLButtonElement>("main button")].find((b) => b.getAttribute("aria-label") === restored)!;
+    await click(equipBtn);
+    await settle();
+    expect(savedStage(0).build.radius_jewel_grants).toEqual([[3, 840, true, "additional_strength", 10]]);
+    // After Clear Tree, clicking an unallocated filled socket with a legal path allocates it.
+    await clickMain("Stone Heart");
+    await clickMain(en["tree.clearAll"]);
+    await settle();
+    expect(savedStage(0).build.allocated_passives).toEqual([]);
+    await pointer("pointerdown");
+    await pointer("pointerup");
+    await settle();
+    expect(savedStage(0).build.allocated_passives).toEqual([2]);
   } else if (recovery) {
     function blockStorage(method: "getItem" | "setItem", error: DOMException) {
       let blocked = true;

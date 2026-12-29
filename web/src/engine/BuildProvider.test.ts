@@ -216,6 +216,19 @@ test("swapping imported jewels moves socket effects together in a single undo st
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([]);
   await edit(tabs.a.setJewelSocket, 3, tabs.a.vaultItems.find((v) => v.id === "diamond"));
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([[3, [11]]]);
+
+  // Removing an unbound radius-only jewel preserves its grants in a new vault entry.
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build,
+    radius_jewel_grants: [...(tabs.a.build.radius_jewel_grants ?? []), [4, 840, false, "max_life", 15]],
+  });
+  await edit(tabs.a.setJewelSocket, 4);
+  expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  const unbound = tabs.a.vaultItems.find((v) => v.title === "Jewel #4")!;
+  expect(unbound.rawText).toBe("");
+  expect(unbound.storedJewel?.grants).toEqual([[840, false, "max_life", 15]]);
+  await edit(tabs.a.setJewelSocket, 4, unbound);
+  expect(tabs.a.build.radius_jewel_grants).toContainEqual([4, 840, false, "max_life", 15]);
 });
 
 test("unresolved jewel lines affect coverage only while the jewel is equipped", async () => {
@@ -234,6 +247,63 @@ test("unresolved jewel lines affect coverage only while the jewel is equipped", 
   expect(tabs.a.build.import_unsupported).toEqual([other]);
   await edit(tabs.a.setJewelSocket, 2, tabs.a.vaultItems[0]);
   expect(tabs.a.build.import_unsupported).toEqual(issues);
+
+  // WeGame jewels use socket-prefixed diagnostic IDs distinct from packet IDs and vault IDs.
+  const wgUnm1 = { instance_id: "wg_tree_jewel:10:unm:1", stat_id: "bad1", reason: "unmatched_item_line", value: 0 };
+  const wgUnm2 = { instance_id: "wg_tree_jewel:20:unm:2", stat_id: "bad2", reason: "unmatched_item_line", value: 0 };
+  const wg1 = { ...parseRawItemText("wg_jewel_1", "Rarity: RARE\nWgOne\nRuby"), diagnosticPrefix: "wg_tree_jewel:10:" };
+  const wg2 = { ...parseRawItemText("wg_jewel_2", "Rarity: RARE\nWgTwo\nEmerald"), diagnosticPrefix: "wg_tree_jewel:20:" };
+  await edit(tabs.a.setJewelSocket, 10, wg1, {
+    instance_id: "wg_tree_jewel:10:global", domain: { kind: "item", slot: "jewel" }, slots: [],
+  });
+  await edit(tabs.a.setJewelSocket, 20, wg2, {
+    instance_id: "wg_tree_jewel:20:global", domain: { kind: "item", slot: "jewel" }, slots: [],
+  });
+  // Make wg2 packetless while keeping its diagnostic to verify packetless WeGame removal.
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build,
+    socketed_jewels: (tabs.a.build.socketed_jewels ?? []).filter(([id]) => id !== 20),
+    import_unsupported: [other, wgUnm1, wgUnm2],
+  });
+  await edit(tabs.a.setJewelSocket, 10);
+  expect(tabs.a.build.import_unsupported).toEqual([other, wgUnm2]);
+  await edit(tabs.a.setJewelSocket, 10, tabs.a.vaultItems.find((v) => v.id === "wg_jewel_1"));
+  expect(tabs.a.build.import_unsupported).toEqual([other, wgUnm2, wgUnm1]);
+  // Swap both WeGame jewels and verify diagnostics still follow each jewel on detach/re-equip.
+  await edit(tabs.a.swapJewelSockets, 10, 20);
+  await edit(tabs.a.setJewelSocket, 20);
+  expect(tabs.a.build.import_unsupported).toEqual([other, wgUnm2]);
+  await edit(tabs.a.setJewelSocket, 10);
+  expect(tabs.a.build.import_unsupported).toEqual([other]);
+  await edit(tabs.a.setJewelSocket, 10, tabs.a.vaultItems.find((v) => v.id === "wg_jewel_2"));
+  expect(tabs.a.build.import_unsupported).toEqual([other, wgUnm2]);
+});
+
+test("jewel placement verification rejects invalid Sinister socket moves in either direction", async () => {
+  const sinisterId = 2;
+  const evalMock = mock(async (spec: BuildSpec) => {
+    const unsupported = [];
+    for (const [gid, pkts] of spec.socketed_jewels ?? []) {
+      if (gid === sinisterId && pkts.some((p) => p.provenance?.unique !== false)) {
+        unsupported.push({ instance_id: `socket_jewel:${gid}`, stat_id: "jewel", value: 0, reason: "invalid_sinister_jewel" });
+      }
+    }
+    return { ...evaluation(1), coverage_gate: { unsupported, ambiguous: [], modeled_slots: 0, no_combat_slots: 0 } };
+  });
+  await using app = createWorkbench({ eval: evalMock });
+  const tabs = await app.render(null);
+  const rare = parseRawItemText("rare", "Rarity: RARE\nRare Ruby\nRuby");
+  const unique = parseRawItemText("uniq", "Rarity: UNIQUE\nUnique Jewel\nDiamond");
+  const rarePkt = { instance_id: "r", domain: { kind: "item" as const, slot: "jewel" as const }, provenance: { entity_id: "Rare", origin: "authored" as const, unique: false }, slots: [] };
+  const uniquePkt = { instance_id: "u", domain: { kind: "item" as const, slot: "jewel" as const }, provenance: { entity_id: "Unique", origin: "authored" as const, unique: true }, slots: [] };
+  const vaultUnique = parseRawItemText("uniq2", "Rarity: UNIQUE\nVault Unique\nDiamond");
+  const vaultUniquePkt = { ...uniquePkt, instance_id: "u2" };
+  await edit(tabs.a.setJewelSocket, 1, unique, uniquePkt);
+  await edit(tabs.a.setJewelSocket, sinisterId, rare, rarePkt);
+  expect(await tabs.a.verifyJewelSwap(1, sinisterId)).toBe(false);
+  expect(await tabs.a.verifyJewelSwap(sinisterId, 1)).toBe(false);
+  expect(await tabs.a.verifyJewelEquip(sinisterId, vaultUnique, vaultUniquePkt)).toBe(false);
+  expect(await tabs.a.verifyJewelEquip(3, vaultUnique, vaultUniquePkt)).toBe(true);
 });
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {
