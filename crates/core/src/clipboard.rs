@@ -43,6 +43,8 @@ pub enum LineDecode {
 
 #[derive(Debug, Clone)]
 struct CompiledTemplate {
+    /// Numeric-first templates share an empty prefix. Cache fixed trailing bytes for early rejection.
+    suffix: Option<[u8; 4]>,
     ids: Vec<String>,
     is_local: Vec<bool>,
     raw_template: String,
@@ -208,6 +210,7 @@ impl ClipboardDecoder {
         groups: impl IntoIterator<Item = &'a Templates>,
     ) -> LineDecode {
         let norm = normalize_text(raw_line);
+        let suffix = norm.as_bytes().last_chunk().copied();
         let unm = || LineDecode::Unmatched {
             raw_line: raw_line.to_owned(),
         };
@@ -223,6 +226,9 @@ impl ClipboardDecoder {
             });
         let mut matches = Vec::<DecodeCandidate>::new();
         for (lang, skills, tpl) in templates {
+            if tpl.suffix.is_some() && tpl.suffix != suffix {
+                continue;
+            }
             let Some(vals) = match_template(tpl, &norm, skills) else {
                 continue;
             };
@@ -431,6 +437,10 @@ fn compile_csd_record(
                 .entry(locale)
                 .or_default()
                 .push(CompiledTemplate {
+                    suffix: literals
+                        .last()
+                        .and_then(|s| s.as_bytes().last_chunk())
+                        .copied(),
                     ids: rec.ids.clone(),
                     is_local: is_local.clone(),
                     raw_template: br.template.clone(),
@@ -498,7 +508,6 @@ fn match_template(
     skills: Option<&BTreeMap<String, u16>>,
 ) -> Option<Vec<Option<f64>>> {
     let mut rest = norm.strip_prefix(tpl.literals[0].as_str())?;
-    // Numeric-first templates share an empty prefix. Reject suffix misses before allocating.
     if tpl.placeholder_indices.is_empty() {
         return rest.is_empty().then(|| vec![None; tpl.ids.len()]);
     }

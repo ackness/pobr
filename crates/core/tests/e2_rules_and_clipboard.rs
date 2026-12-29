@@ -142,6 +142,8 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
         ("10% increased Attack Speed", WeaponMain, "local_attack_speed_+%", 10.),
         ("10% increased Attack Speed", Jewellery, "attack_speed_+%", 10.),
         ("10% reduced Attack Speed", Jewellery, "attack_speed_+%", -10.),
+        ("Fire Resistance is 30%", Jewellery, "fire_damage_resistance_is_%", 30.),
+        ("Monster Level: 80", SlotKind::Unknown, "map_item_level_override", 80.),
         ("Gain a Power Charge every 3 seconds while Sprinting", Jewellery, "gain_a_power_charge_every_x_ms_while_sprinting", 3000.),
         ("-1 second to base Energy Shield Recharge delay", Jewellery, "energy_shield_recharge_starts_X_ms_sooner", 1000.),
         ("Flasks gain 0.62 charges per Second", Jewellery, "generate_x_charges_for_any_flask_per_minute", 37.),
