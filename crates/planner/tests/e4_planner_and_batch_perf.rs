@@ -218,9 +218,17 @@ fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministical
     assert_eq!(ids(&report.ranked), ["minion_more"]);
     assert_eq!(ids(&report.incomplete), ["add_fire", "gain_chaos", "heft"]);
 
-    let Ok(path) = std::env::var("POBR_NEXT_PACK") else {
-        return;
-    };
+    let path = std::env::var_os("POBR_NEXT_PACK")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../web/public/data/game-pack.json")
+        });
+    assert!(
+        path.is_file(),
+        "missing runtime test data: set POBR_NEXT_PACK or run `python3 -I scripts/prepare-data.py` ({})",
+        path.display()
+    );
     let pack = {
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
         Arc::new(

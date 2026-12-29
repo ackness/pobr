@@ -5,9 +5,9 @@
 pub mod common;
 use common::{
     activate, add_passives, add_stat, approx, approx_eps, assert_complete, assert_only_reason,
-    assert_pack_values, assert_reason, assert_values, assert_values_eps, checked, complete_metrics,
-    equip_armour, eval_build, eval_pack, link_buff, load_pack, passive_build, passive_pkt, set_var,
-    with_condition,
+    assert_pack, assert_pack_values, assert_reason, assert_values, assert_values_eps, checked,
+    complete_metrics, equip_armour, eval_build, link_buff, load_pack, pack_eval, passive_build,
+    passive_pkt, set_var, with_condition,
 };
 
 use pobr_core::{BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
@@ -55,7 +55,6 @@ fn recoup_separates_damage_taken_prevented_and_recovery_speed() {
     approx(r.self_effects["es_recoup"]["physical_taken_pct"], 13.);
     approx(r.self_effects["es_recoup"]["any_taken_pct"], 3.);
 
-    let Some(pack) = load_pack() else { return };
     let mut b = passive_build(
         "scale",
         &[("aura_effect_+%", 25.), ("ailment_threshold_+%", 30.)],
@@ -73,13 +72,12 @@ fn recoup_separates_damage_taken_prevented_and_recovery_speed() {
         (LifeRegen, 50.),
         (AilmentThreshold, 500. * 1.3 * 1.75),
     ];
-    let r = assert_pack_values(&pack, b, expected);
+    let r = assert_pack(b, expected);
     approx(r.self_effects["recoup"]["recovery_mult"], 175.);
 }
 
 #[test]
 fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
-    let Some(pack) = load_pack() else { return };
     for (fire, expected) in [
         (-20., [-70., -60., -60., 0.]),
         (160., [77., 30., 30., 0.]),
@@ -95,7 +93,7 @@ fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
         b.scenario.base_resistance_penalty = -60.;
         b.allocated_passives = vec![57959, 48537];
         let keys = [FireRes, ColdRes, LightningRes, ChaosRes];
-        let m = complete_metrics(eval_pack(&pack, b, &keys));
+        let m = complete_metrics(pack_eval(b, &keys));
         assert_eq!(keys.map(|k| m[&k]), expected);
     }
 }
@@ -166,7 +164,6 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
 
 #[test]
 fn armour_grants_use_equipped_totals_before_character_multipliers() {
-    let Some(pack) = load_pack() else { return };
     let shield = "Metadata/Items/Armours/Shields/FourShieldStr1";
     let gear = [
         (
@@ -224,12 +221,12 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
         (ThornsDamage, 24., 24.),
         (Spirit, 85., 85.),
     ];
-    let run = |b| checked(eval_pack(&pack, b, &cases.map(|(metric, ..)| metric)));
+    let run = |b| checked(pack_eval(b, &cases.map(|(metric, ..)| metric)));
     let solo = run(b.clone());
     // Spiked Plates adds 100% to the existing 20% increased Thorns only.
     let mut plates = b.clone();
     plates.allocated_passives.push(20195);
-    assert_pack_values(&pack, plates, [(CombinedDps, 225.), (ThornsDamage, 44.)]);
+    assert_pack(plates, [(CombinedDps, 225.), (ThornsDamage, 44.)]);
     let grants = [
         (
             "allies_in_your_presence_gain_armour_equal_to_%_of_the_total_armour_on_your_equipped_armour_items",
@@ -257,7 +254,6 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
 #[test]
 fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
     use pobr_core::ScenarioVar as V;
-    let Some(pack) = load_pack() else { return };
     let id = "BarkskinPlayer";
     let mut b = BuildSpec {
         base_armour: 100.,
@@ -270,7 +266,7 @@ fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
     equip_armour(&mut b, SlotKind::Armour, BODY_ARMOUR, [400., 0., 0., 0.]);
     link_buff(&mut b, id, "ProlongedDurationSupportPlayerTwo");
     set_physical_hit(&mut b, 600.);
-    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[Armour, GuardPool]);
+    let run = |b: &BuildSpec| pack_eval(b.clone(), &[Armour, GuardPool]);
     let before = run(&b);
     assert_only_reason(&before, "complex_mechanic", 2);
     approx(before.metrics[&Armour], 750.);
@@ -288,7 +284,6 @@ fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
 
 #[test]
 fn a_single_barrier_covers_only_eligible_hit_damage() {
-    let Some(pack) = load_pack() else { return };
     let id = "SorceryWardPlayer";
     let mut b = BuildSpec {
         active_buffs: vec![common::level_20(id)],
@@ -316,9 +311,22 @@ fn a_single_barrier_covers_only_eligible_hit_damage() {
             (Ehp, ehp),
             (GuardPool, 0.),
         ];
-        let r = assert_pack_values(&pack, state, expected);
+        let r = assert_pack(state, expected);
         approx(r.buff_stats[id]["barrier_recharge_seconds"], 6.1);
     }
+
+    // Elemental barrier with zero remaining life/ES pool must stay finite (never NaN -> 0 -> INF).
+    let mut zero_pool = b.clone();
+    set_var(&mut zero_pool, pobr_core::ScenarioVar::MissingLifePct, 100.);
+    zero_pool.scenario.enemy_hit_damage = Some([0., 100., 0., 0., 0.]);
+    let r_elem = assert_pack(
+        zero_pool.clone(),
+        [(FireMaxHit, 300.), (PhysMaxHit, 0.), (Ehp, 300.)],
+    );
+    assert!(r_elem.metrics.values().all(|v| v.is_finite()));
+    zero_pool.scenario.enemy_hit_damage = Some([100., 100., 0., 0., 0.]);
+    let r_phys = assert_pack(zero_pool, [(Ehp, 0.), (FireMaxHit, 300.), (PhysMaxHit, 0.)]);
+    assert!(r_phys.metrics.values().all(|v| v.is_finite()));
 }
 
 #[test]
@@ -340,7 +348,6 @@ fn the_strongest_guard_only_protects_while_active() {
 
 #[test]
 fn nightguard_reserves_mitigated_damage_once_before_energy_shield_and_life() {
-    let Some(pack) = load_pack() else { return };
     let pools = [
         ("base_spirit", 100.),
         ("maximum_darkness", 5.),
@@ -363,7 +370,7 @@ fn nightguard_reserves_mitigated_damage_once_before_energy_shield_and_life() {
         GuardPool,
         Ehp,
     ];
-    let run = |b| checked(eval_pack(&pack, b, &metrics));
+    let run = |b| checked(pack_eval(b, &metrics));
     let r = run(b.clone());
     approx(r.metrics[&Spirit], 0.);
     approx(r.metrics[&GuardPool], 0.);
@@ -472,7 +479,6 @@ fn ailment_and_freeze_thresholds_keep_their_own_pools() {
 
 #[test]
 fn unwavering_stance_changes_stun_rules_and_only_the_inherent_sprint_bonus() {
-    let Some(pack) = load_pack() else { return };
     let mut b = evasion_build(4000., Some(1000.));
     add_stat(&mut b, "boots", "base_movement_velocity_+%", 20.);
     add_stat(&mut b, "sprint", "sprint_movement_speed_+%", 10.);
@@ -491,7 +497,7 @@ fn unwavering_stance_changes_stun_rules_and_only_the_inherent_sprint_bonus() {
             (StunThreshold, 1000.),
             (MovementSpeed, speed),
         ];
-        let r = assert_pack_values(&pack, state, expected);
+        let r = assert_pack(state, expected);
         assert_eq!(
             stun_effect(&r, "light_stun_chance_mult"),
             stance.then_some(0.)
@@ -505,7 +511,6 @@ fn unwavering_stance_changes_stun_rules_and_only_the_inherent_sprint_bonus() {
 
 #[test]
 fn ailment_immunities_count_distinct_kinds_and_keep_other_protections_separate() {
-    let Some(pack) = load_pack() else { return };
     let protections = [
         ("base_cannot_be_chilled_or_frozen", 1.),
         ("base_cannot_be_ignited", 0.),
@@ -517,7 +522,7 @@ fn ailment_immunities_count_distinct_kinds_and_keep_other_protections_separate()
     b.allocated_passives = vec![64770, 34617, 58894, 56388, 56112, 42347];
     add_stat(&mut b, "overlap", "base_cannot_be_frozen", 1.);
     activate(&mut b, ConditionKey::BannerPlanted);
-    let r = assert_pack_values(&pack, b.clone(), [(SelfImmunityCount, 3.)]);
+    let r = assert_pack(b.clone(), [(SelfImmunityCount, 3.)]);
     approx(
         r.self_effects["curse"]["elemental_resistance_penalty_mult"],
         0.,
@@ -540,7 +545,7 @@ fn ailment_immunities_count_distinct_kinds_and_keep_other_protections_separate()
         assert_eq!(row.contains_key("removed_on_warcry"), kind == "ignite");
     }
     activate(&mut b, ConditionKey::Shapeshifted);
-    let r = assert_pack_values(&pack, b, [(SelfImmunityCount, 4.)]);
+    let r = assert_pack(b, [(SelfImmunityCount, 4.)]);
     approx(r.self_effects["maim"]["immune"], 1.);
     approx(r.self_effects["bleed"]["immune"], 1.);
 }
@@ -577,7 +582,6 @@ fn overlapping_immunities_keep_their_own_conditions() {
 #[test]
 fn reflected_blind_expires_and_respects_full_life_immunity() {
     use pobr_core::ScenarioVar::SecondsSinceBlindingTarget;
-    let Some(pack) = load_pack() else { return };
     let mut b = common::physical(100.);
     b.allocated_passives = vec![25619, 29527, 58426];
     b.base_evasion = 100.;
@@ -597,7 +601,7 @@ fn reflected_blind_expires_and_respects_full_life_immunity() {
         if let Some(pct) = missing {
             set_var(&mut b, pobr_core::ScenarioVar::MissingLifePct, pct);
         }
-        let r = assert_pack_values(&pack, b, [(MainHandAvgHit, hit), (Evasion, evasion)]);
+        let r = assert_pack(b, [(MainHandAvgHit, hit), (Evasion, evasion)]);
         assert_eq!(
             r.self_effects.contains_key("blind"),
             missing.map_or(full, |v| v == 0.)
@@ -607,7 +611,6 @@ fn reflected_blind_expires_and_respects_full_life_immunity() {
 
 #[test]
 fn being_unaffected_suppresses_only_matching_effects_during_the_action() {
-    let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {
         allocated_passives: vec![23362, 10169],
         base_armour: 100.,
@@ -615,14 +618,14 @@ fn being_unaffected_suppresses_only_matching_effects_during_the_action() {
     };
     activate(&mut b, ConditionKey::DodgeRolledRecently);
     activate(&mut b, ConditionKey::WhileBleeding);
-    let r = checked(eval_pack(&pack, b.clone(), &[SelfImmunityCount, Armour]));
+    let r = checked(pack_eval(b.clone(), &[SelfImmunityCount, Armour]));
     approx(r.metrics[&Armour], 150.);
     approx(r.self_effects["bleed"]["effect_mult"], 0.);
     approx(r.self_effects["chill"]["effect_mult"], 75.);
     assert!(!r.self_effects.contains_key("poison"));
     add_stat(&mut b, "protection", "unaffected_by_damaging_ailments", 1.);
     activate(&mut b, ConditionKey::DodgeRolling);
-    let r = assert_pack_values(&pack, b, [(SelfImmunityCount, 0.)]);
+    let r = assert_pack(b, [(SelfImmunityCount, 0.)]);
     for kind in ["chill", "ignite", "bleed", "poison"] {
         approx(r.self_effects[kind]["effect_mult"], 0.);
     }
@@ -682,7 +685,6 @@ fn avoiding_stuns_does_not_change_the_damage_threshold() {
 
 #[test]
 fn flat_hit_adjustments_follow_the_mitigated_type_and_hit_kind() {
-    let Some(pack) = load_pack() else { return };
     let taken = [
         ("base_cold_damage_resistance_%", 50.),
         ("damage_taken_+%", 25.),
@@ -703,7 +705,7 @@ fn flat_hit_adjustments_follow_the_mitigated_type_and_hit_kind() {
             (FireMaxHit, 800.),
             (ManaRegen, 40. - 1023. / 60.),
         ];
-        assert_pack_values(&pack, hit, expected);
+        assert_pack(hit, expected);
     }
 }
 
@@ -835,7 +837,7 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
 
 #[test]
 fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
-    let Some(pack) = load_pack() else { return };
+    let pack = load_pack();
     let m90 = pack
         .monster_levels
         .iter()
@@ -1052,7 +1054,6 @@ fn timed_defences_use_hit_and_dot_phases_and_separate_recharge_from_delay() {
 #[test]
 fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
     use pobr_core::ScenarioVar::Rage;
-    let Some(pack) = load_pack() else { return };
     let mut b = passive_build("cap", &[("maximum_rage", 100.)]);
     b.allocated_passives = vec![56162, 60964];
     b.base_es = 200.;
@@ -1065,13 +1066,13 @@ fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
             (Ehp, 1200.),
             (ChaosLifeTaken, 400. - 4. * pct),
         ];
-        let r = assert_pack_values(&pack, b.clone(), expected);
+        let r = assert_pack(b.clone(), expected);
         approx(r.skill_use["chaos_hit_life_loss_per_second"], pct);
     }
     add_stat(&mut b, "ward", "base_maximum_ward", 200.);
     for (hit, loss) in [(4600., 999.), (4900., 1000.)] {
         b.scenario.incoming_chaos_hit = hit;
-        let values = complete_metrics(eval_pack(&pack, b.clone(), &[ChaosMaxHit, ChaosLifeTaken]));
+        let values = complete_metrics(pack_eval(b.clone(), &[ChaosMaxHit, ChaosLifeTaken]));
         approx(values[&ChaosLifeTaken], loss);
         approx(values[&ChaosMaxHit], 4900.);
     }
@@ -1080,7 +1081,6 @@ fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
 #[test]
 fn mountain_teachings_check_the_whole_mitigated_hit_before_damage_taken() {
     use pobr_core::ScenarioVar::*;
-    let Some(pack) = load_pack() else { return };
     let stats = [
         ("base_fire_damage_resistance_%", 50.),
         ("damage_taken_+%", 50.),
@@ -1096,7 +1096,7 @@ fn mountain_teachings_check_the_whole_mitigated_hit_before_damage_taken() {
         set_var(&mut b, SecondsSinceMountainTeaching, age);
         b.scenario.enemy_hit_damage = Some([0., 400., cold, 0., 0.]);
         let metrics = &[PhysMaxHit, Ehp, MainHandAvgHit, DotDamageTakenMult];
-        let r = checked(eval_pack(&pack, b.clone(), metrics));
+        let r = checked(pack_eval(b.clone(), metrics));
         let active = stacks > 0.;
         let hit = if active { 172.5 } else { 150. };
         approx(r.metrics[&PhysMaxHit], 1000. / 1.5);

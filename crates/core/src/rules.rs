@@ -57,9 +57,7 @@ impl TagMask {
     pub const SHIELD: Self = Self(1 << 31);
     pub const ONE_HAND: Self = Self(1 << 32);
     pub const TWO_HAND: Self = Self(1 << 33);
-    pub const HAND_WRAPS: Self = Self(1 << 34);
     pub const BODY_ARMOUR: Self = Self(1 << 35);
-    pub const BOOTS: Self = Self(1 << 36);
     pub const FOCUS: Self = Self(1 << 37);
     pub const HELMET: Self = Self(1 << 38);
     // Damage elements & ailments (bits 39..52)
@@ -1302,9 +1300,7 @@ impl ModKey {
                             | TagMask::WASTING.0
                             | TagMask::ARCHON.0
                             | TagMask::ARCANE_SURGE.0
-                            | TagMask::UNHOLY_MIGHT.0
-                            | TagMask::AURA.0
-                            | TagMask::CURSE.0))
+                            | TagMask::UNHOLY_MIGHT.0))
                         == 0))
             || (matches!(
                 self,
@@ -1353,6 +1349,12 @@ impl ModKey {
             TargetSel::Minion if self == Self::OnKillChance => {
                 req.matches(TagMask::ONSLAUGHT, TagMask::NONE)
             }
+            TargetSel::Minion if self == Self::AilmentEffect => {
+                req.matches(TagMask::CHILL, TagMask::NONE)
+            }
+            TargetSel::Minion if self == Self::AilmentChance => {
+                req.matches(TagMask::POISON, TagMask::NONE)
+            }
             TargetSel::Minion if self == Self::Flag(FlagId::CannotBuild) => {
                 use TagMask as T;
                 [
@@ -1380,14 +1382,9 @@ impl ModKey {
                     | Self::CritMult
                     | Self::Penetration
                     | Self::AreaOfEffect
-                    | Self::SkillDuration
                     | Self::MovementSpeed
-                    | Self::ReservationEfficiency
-                    | Self::AilmentChance
-                    | Self::AilmentEffect
                     | Self::Buildup
                     | Self::ChillDamage
-                    | Self::SlowPotency
                     | Self::CooldownRecovery
                     | Self::DamageTaken
                     | Self::Resist
@@ -1617,7 +1614,7 @@ pub struct CoverageGate {
 
 impl CoverageGate {
     pub(crate) fn reject(&mut self, bound: &BoundEffect, reason: &str) {
-        self.modeled_slots -= bound.slot_values.len();
+        self.modeled_slots = self.modeled_slots.saturating_sub(bound.slot_values.len());
         for s in &bound.slot_values {
             let source = bound.instance_id.0.clone();
             if reason == "unexecuted_mod_key" {

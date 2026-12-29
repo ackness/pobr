@@ -352,6 +352,7 @@ const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
         ],
     ),
     ("spirit_+%", &["local_spirit_+%"]),
+    ("immune_to_bleeding", &["base_cannot_gain_bleeding"]),
     (
         "oracle_maximum_life_+%_final",
         &[

@@ -36,6 +36,17 @@ enum Source {
 }
 
 impl Hit {
+    pub(super) fn relevant_var(&self) -> Option<ScenarioVar> {
+        match self.source {
+            Source::Intrinsic {
+                consumed: Some((_, var, _)),
+                ..
+            } => Some(var),
+            Source::Weapon(_) => Some(ScenarioVar::WindDancerStacks),
+            _ => None,
+        }
+    }
+
     pub(super) fn new(
         owner: &SkillStatSetRecord,
         level: &SkillLevelRecord,
@@ -247,7 +258,6 @@ impl BuffInput {
         }
         let links = &self.local.exposure_links;
         let source = matches!(self.debuff, Some(super::debuff::Debuff::Pulses(_)))
-            || local.contains(K::BannerExposure)
             || links.iter().any(|(tag, ..)| events & *tag != T::NONE);
         for (tag, id, slot) in links {
             if source && events.matches(*tag, T::NONE) {

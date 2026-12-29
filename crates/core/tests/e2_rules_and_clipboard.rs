@@ -10,11 +10,13 @@ use pobr_core::{
 };
 
 static DECODER: LazyLock<ClipboardDecoder> =
-    LazyLock::new(|| ClipboardDecoder::from_pack(&load_pack().expect("POBR_NEXT_PACK")));
+    LazyLock::new(|| ClipboardDecoder::from_pack(&load_pack()));
+static REGISTRY: LazyLock<pobr_core::BindingRegistry> =
+    LazyLock::new(|| build_default_registry().expect("binding registry compiles cleanly"));
 
 #[test]
 fn e2_registry_builds_without_duplicates_and_catches_partial_unknowns() {
-    let reg = build_default_registry().expect("binding registry compiles cleanly");
+    let reg = &*REGISTRY;
     assert!(reg.single_count() >= 450);
     assert!(reg.multi_count() >= 20);
 
@@ -51,8 +53,8 @@ fn e2_registry_builds_without_duplicates_and_catches_partial_unknowns() {
 
 #[test]
 fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
-    let pack = load_pack().expect("POBR_NEXT_PACK");
-    let reg = build_default_registry().expect("binding registry");
+    let pack = load_pack();
+    let reg = &*REGISTRY;
 
     // Measure every prefix and suffix. Audited non-combat rows stay outside the combat denominator.
     let mut rows_total = 0usize;
@@ -192,8 +194,7 @@ fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
         assert_eq!(last.source_lines, None);
         if text == jewel {
             let item = item_with_slots("historic", SlotKind::Jewel, first.slots.clone());
-            let registry = build_default_registry().unwrap();
-            let (_, gate) = registry.bind_packet(&item);
+            let (_, gate) = REGISTRY.bind_packet(&item);
             assert!(!gate.is_complete());
             assert!(
                 gate.unsupported

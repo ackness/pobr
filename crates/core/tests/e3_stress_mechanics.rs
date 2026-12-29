@@ -1,7 +1,7 @@
 //! E3 mechanics, batch isolation and coverage gates.
 
 pub mod common;
-use common::{approx_strict as approx, eval_build, item_pkt, jewellery, main_hand, skill_pkt};
+use common::{approx, eval_build, item_pkt, jewellery, main_hand, skill_pkt};
 use pobr_core::{
     BuildPatch, BuildSpec, ConditionKey, DualWieldMode, MetricId::*, ScenarioInput, ScenarioVar,
     Session, SkillSetInput, SlotKind, SourceInstanceId, StatOrigin, TriggerSpec, WeaponSpec,

@@ -1,6 +1,5 @@
 use std::assert_matches;
 use std::collections::BTreeSet;
-use std::env;
 use std::fs;
 
 use pobr_core::{
@@ -12,21 +11,20 @@ pub mod common;
 
 const TW_ATTACK_SPEED: &str = "增加20%攻擊速度";
 
-fn load_pack() -> std::sync::Arc<GamePack> {
-    common::load_pack().expect("POBR_NEXT_PACK")
-}
-
 fn input_bytes(id: &str) -> Vec<u8> {
-    fs::read(env::var(id).expect(id)).expect(id)
-}
-
-fn locale(id: &str) -> LocalePack {
-    LocalePack::from_json_slice(&input_bytes(id)).expect(id)
+    let file = match id {
+        "POBR_NEXT_PACK" => "game-pack.json",
+        "POBR_NEXT_LOCALE_EN" => "locale-en.json",
+        "POBR_NEXT_LOCALE_CN" => "locale-zh-CN.json",
+        "POBR_NEXT_LOCALE_TW" => "locale-zh-TW.json",
+        other => panic!("unknown data env var {other}"),
+    };
+    fs::read(common::data_path(id, file)).expect(id)
 }
 
 #[test]
 fn pack_lookups_are_independent_of_input_order() {
-    let mut pack = (*load_pack()).clone();
+    let mut pack = (*common::load_pack()).clone();
     let node = pack.passives[0].clone();
     let item = pack.base_items[0].clone();
     let modifier = pack.mods[0].clone();
@@ -57,7 +55,7 @@ fn pack_lookups_are_independent_of_input_order() {
 
 #[test]
 fn m1_full_domains_and_referential_integrity() {
-    let pack = load_pack();
+    let pack = common::load_pack();
     assert_eq!(pack.meta.schema_version, 18);
     for (id, colour) in [
         ("SupportAddedFireDamagePlayer", 1),
@@ -142,16 +140,11 @@ fn m1_full_domains_and_referential_integrity() {
 
 #[test]
 fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
-    let pack = load_pack();
-    let [en, tw, cn] = [
-        "POBR_NEXT_LOCALE_EN",
-        "POBR_NEXT_LOCALE_TW",
-        "POBR_NEXT_LOCALE_CN",
-    ]
-    .map(locale);
+    let pack = common::load_pack();
+    let [en, tw, cn] = [LocaleCode::En, LocaleCode::ZhTw, LocaleCode::ZhCn].map(common::locale);
 
     // Honest realm metadata: international facts must never be mislabeled as china.
-    for locale in [&en, &tw, &cn] {
+    for locale in [en, tw, cn] {
         assert_eq!(locale.meta.schema_version, 2);
         assert_eq!(locale.meta.realm, "international");
         locale.validate_against(&pack).expect("locale matches pack");
@@ -177,7 +170,7 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     assert_matches!(tw_without_loc, LineDecode::Unmatched { .. });
 
     // With LocalePacks attached, zh-TW/zh-CN decoding is driven by LocalePack.
-    let with_loc = ClipboardDecoder::from_pack_with_locales(&pack, &[&tw, &cn]).expect("locales");
+    let with_loc = ClipboardDecoder::from_pack_with_locales(&pack, &[tw, cn]).expect("locales");
     let tw_slots = resolved_slots(decode_weapon(&with_loc, TW_ATTACK_SPEED, LocaleCode::ZhTw));
     assert_eq!(en_slots, tw_slots);
 
@@ -239,7 +232,7 @@ fn m1_locale_pack_decoupled_from_calc_and_drives_decoding() {
     jewel.slots.pop();
     common::assert_reason(&eval("SparkPlayer", 1, vec![jewel]), "unmapped_stat_id");
 
-    let mut bad = tw;
+    let mut bad = tw.clone();
     bad.meta.game_patch = "0.0.0".into();
     assert!(bad.validate_against(&pack).is_err());
 }
@@ -271,12 +264,63 @@ Unknown future modifier</Item>
         assert_eq!(packet.slots[0].value, value);
     }
     assert_eq!(packets[1].provenance.mod_tags.as_deref(), Some("life"));
+
+    // Cross-locale synonym: "免疫流血" resolves cleanly to immune_to_bleeding (not Ambiguous).
+    let bleed = with_loc.decode_line("免疫流血", None, SlotKind::Jewellery);
+    assert_matches!(
+        bleed,
+        LineDecode::Resolved(c) if c.stat_ids == ["immune_to_bleeding"]
+    );
+}
+
+#[test]
+fn resolve_equipped_bases_rejects_duplicate_non_weapon_hand_items() {
+    let pack = common::load_pack();
+    let sword = pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/OneHandSwords/"))
+        .unwrap()
+        .id
+        .clone();
+    let shield = pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/Shields/"))
+        .unwrap()
+        .id
+        .clone();
+    let sceptre = pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/Sceptres/"))
+        .unwrap()
+        .id
+        .clone();
+    for pair in [
+        vec![
+            (SlotKind::WeaponOff, shield.clone()),
+            (SlotKind::WeaponOff, sword),
+        ],
+        vec![
+            (SlotKind::WeaponOff, sceptre.clone()),
+            (SlotKind::WeaponOff, sceptre),
+        ],
+    ] {
+        let build = BuildSpec {
+            equipped_bases: pair,
+            skip_base_implicits: true,
+            ..Default::default()
+        };
+        let r = common::eval_pack(&pack, build, &[MetricId::Armour]);
+        common::assert_reason(&r, "duplicate_weapon_slot");
+    }
 }
 
 #[test]
 fn shared_wording_never_selects_a_stat_or_unit_by_pack_order() {
     use LocaleCode::*;
-    let cn = locale("POBR_NEXT_LOCALE_CN");
+    let cn = common::locale(LocaleCode::ZhCn);
     let life = cn
         .csd
         .iter()
@@ -304,8 +348,8 @@ fn shared_wording_never_selects_a_stat_or_unit_by_pack_order() {
 fn planner_v1_ids_hints_and_invalid_files() {
     use pobr_core::{BuildDocument, export_planner_file, import_planner_file};
     use serde_json::json;
-    let pack = load_pack();
-    let en = locale("POBR_NEXT_LOCALE_EN");
+    let pack = common::load_pack();
+    let en = common::locale(LocaleCode::En);
     let source = json!({
         "name":"Test","author":"A","link":"https://example.org","description":"笔记","ascendancy":"Witch1",
         "passives":["lightning14",{"id":"duelist_class_start14_","weapon_set":2,"additional_text":"Attribute: dex","level_interval":[2,9]}],
@@ -314,9 +358,9 @@ fn planner_v1_ids_hints_and_invalid_files() {
                   "Metadata/Items/Gems/SkillGemHeraldOfAsh"],
         "inventory_slots":[{"inventory_id":"Helm1","additional_text":"A suggestion","level_interval":4}]
     });
-    let import = |s: &str| import_planner_file(s, &pack, Some(&en));
+    let import = |s: &str| import_planner_file(s, &pack, Some(en));
     let export = |build, meta| {
-        let out = export_planner_file(BuildDocument { build, meta }, &pack, Some(&en)).unwrap();
+        let out = export_planner_file(BuildDocument { build, meta }, &pack, Some(en)).unwrap();
         let data: serde_json::Value = serde_json::from_str(&out.json).unwrap();
         (out, data)
     };

@@ -312,8 +312,71 @@ impl BuffInput {
         })
     }
 
-    pub(super) fn has_banner_exposure(&self) -> bool {
-        self.local.mods.contains(K::BannerExposure)
+    pub(super) fn relevant_inputs(
+        &self,
+        conds: &mut std::collections::BTreeSet<crate::ConditionKey>,
+        vars: &mut std::collections::BTreeSet<crate::ScenarioVar>,
+    ) {
+        use {crate::ConditionKey as C, crate::ScenarioVar as V};
+        if self.local.mods.contains(K::BannerExposure) {
+            conds.extend([C::BannerPlanted, C::EnemyInBanner]);
+        }
+        if self.pack.is_some() && self.local.share > 0. {
+            vars.insert(V::MissingCompanionLifePct);
+        }
+        if self.demon_loss_per_minute.is_some() {
+            vars.insert(V::DemonFlameStacks);
+        }
+        if self.area_per_stage != 0. || self.knockback_per_stage != 0. {
+            vars.insert(V::WindDancerStacks);
+        }
+        if self.local.ally_guard > 0. {
+            conds.insert(C::HasAllyInPresence);
+        }
+        if self.local.ground.is_some() {
+            conds.insert(C::EnemyOutsideCursedGround);
+        }
+        if self.barrage.is_some() {
+            vars.insert(V::FrenzyCharges);
+        }
+        if let Some(hit) = &self.hit
+            && let Some(var) = hit.relevant_var()
+        {
+            vars.insert(var);
+        }
+        match self.debuff {
+            Some(debuff::Debuff::Pulses(_)) => {
+                vars.insert(V::FrostBombPulses);
+            }
+            Some(debuff::Debuff::Rod(_)) => {
+                vars.insert(V::SecondsSinceRodAttached);
+            }
+            None => {}
+        }
+        if let Some(remnants) = &self.remnants {
+            let purple = remnants.has_purple_flame();
+            if self.local.remnant_delay > 0. || purple {
+                vars.insert(V::SecondsSinceRemnantPickup);
+            }
+            if purple {
+                vars.insert(V::PurpleFlames);
+            }
+        }
+        if let Some(cry) = &self.cry {
+            cry.relevant_inputs(conds, vars);
+        }
+        if let Some(grant) = &self.spell {
+            vars.insert(grant.input());
+            if matches!(grant, spell::Grant::Pinnacle(_)) {
+                vars.insert(V::PowerCharges);
+            }
+        }
+        if let Some(act) = &self.activation {
+            vars.insert(act.relevant_var());
+        }
+        if let Some(cycle) = &self.cycle {
+            cycle.relevant_vars(vars);
+        }
     }
 
     pub(super) fn bind_global(&mut self, slot: &StatSlot) -> bool {

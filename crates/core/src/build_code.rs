@@ -85,7 +85,24 @@ const ITEM_HEADER_KEYS: &str = concat!(
     "Weapon Range|Crafted|Prefix|Suffix|Rune"
 );
 
+pub(crate) fn is_granted_skill_line(line: &str) -> bool {
+    line.split_once([':', '：']).is_some_and(|(k, _)| {
+        let k = k.trim();
+        k.eq_ignore_ascii_case("Grants Skill") || matches!(k, "获得技能" | "赋予技能" | "賦予技能")
+    })
+}
+
+pub(crate) fn strip_bonded_prefix(line: &str) -> Option<&str> {
+    let (tag, rest) = line.split_once([':', '：'])?;
+    let tag = tag.trim();
+    (matches!(tag, "纽带" | "羁绊" | "羈絆") || tag.eq_ignore_ascii_case("Bonded"))
+        .then(|| rest.trim_start())
+}
+
 fn is_item_header_line(line: &str) -> bool {
+    if is_granted_skill_line(line) {
+        return true;
+    }
     if let Some((key, _)) = line.split_once(':') {
         return ITEM_HEADER_KEYS.split('|').any(|k| k == key);
     }
@@ -320,27 +337,32 @@ pub(crate) fn import_build_xml(
         }
         let pkt_start = build.packets.len();
         let dslot = equipped.map_or(slot, |base| equipment::mod_slot(base, slot));
-        sink.decode_item(&mut build, ItemSource::Equipped(dslot), &id, raw, &hdr)?;
-        if hdr.corrupted {
-            equipment::record_corruption(&mut build, pkt_start, slot);
-        }
-        if equipped.is_some_and(|b| b.id.contains("/Sceptres/")) && !hdr.spirit.is_empty() {
-            build.packets.push(equipment::spirit_packet(
-                format!("import_item_{id}_spirit"),
-                dslot,
-                hdr.spirit,
-                hdr.unique,
-            ));
-        }
-        if let Some(base) = equipped {
-            let charm = position.filter(|_| slot == SlotKind::Charm);
-            equipment::attach_item(&mut build, pkt_start, base, hdr.quality, charm, hdr.unique);
-        }
-        if base_pat == "/Rings/" {
-            for packet in &mut build.packets[pkt_start..] {
-                packet.provenance.ring = position;
-            }
-        }
+        let emit_spirit =
+            equipped.is_some_and(|b| b.id.contains("/Sceptres/")) && !hdr.spirit.is_empty();
+        let augments = sink.decode_item(
+            &mut build,
+            ItemSource::Equipped(dslot),
+            &id,
+            raw,
+            &hdr,
+            emit_spirit,
+        )?;
+        equipment::finalize_equipped(
+            &mut build,
+            equipment::EquippedFinalize {
+                start: pkt_start,
+                slot,
+                mod_slot: dslot,
+                base: equipped,
+                quality: hdr.quality,
+                unique: hdr.unique,
+                corrupted: hdr.corrupted,
+                ring: position.filter(|_| base_pat == "/Rings/"),
+                charm: position.filter(|_| slot == SlotKind::Charm),
+                augments,
+                spirit: emit_spirit.then(|| (format!("import_item_{id}_spirit"), hdr.spirit)),
+            },
+        );
     }
     for (slot, id) in squire_slots {
         let Some((raw, hdr)) = get_item(&id, "squire_item", sink.unsupported) else {
@@ -361,7 +383,7 @@ pub(crate) fn import_build_xml(
                 ..Default::default()
             });
         }
-        sink.decode_item(&mut build, ItemSource::Squire(slot), &id, raw, &hdr)?;
+        sink.decode_item(&mut build, ItemSource::Squire(slot), &id, raw, &hdr, false)?;
     }
     let mut seen_sockets = BTreeMap::new();
     let tree_sockets = spec
@@ -416,7 +438,14 @@ pub(crate) fn import_build_xml(
             raw.lines().take(5).for_each(&mut record_color);
         }
         grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
-        sink.decode_item(&mut build, ItemSource::TreeJewel(nid), &id, raw, &hdr)?;
+        sink.decode_item(
+            &mut build,
+            ItemSource::TreeJewel(nid),
+            &id,
+            raw,
+            &hdr,
+            false,
+        )?;
     }
     // XML order determines packet IDs. Publish the unique sockets in node order.
     build.socketed_jewels.sort_unstable_by_key(|j| j.0);
@@ -536,28 +565,33 @@ impl<'a> ItemDecodeSink<'a> {
         &mut self,
         text: &str,
         (slot, prefix, reason_kind): (SlotKind, &str, &str),
-        item: Option<(&ItemHeaderInfo, usize)>,
+        item: Option<(&ItemHeaderInfo, usize, bool)>,
         mods: &mut [ItemLine],
         out_packets: &mut Vec<SourcePacket>,
-    ) -> Result<(), String> {
-        if text.is_empty() {
-            return Ok(());
+    ) -> Result<Option<Box<crate::Augments>>, String> {
+        if text.is_empty() || (!mods.is_empty() && mods.iter().all(|m| m.bonded)) {
+            return Ok(item.and_then(|(hdr, _, _)| {
+                (hdr.socket_class.is_some() && !hdr.runes.is_empty() && self.pack.is_some())
+                    .then(|| Box::new(crate::Augments::new(hdr.runes.clone())))
+            }));
         }
         let Some(dec) = self.decoder else {
             self.unmatched_item_lines += text.lines().count();
             self.unsupported
                 .log0(prefix, "clipboard_decoder", "missing_clipboard_decoder");
-            return Ok(());
+            return Ok(None);
         };
         let mut rows = dec.decode_rows(text, None, slot, |i| {
             mods.get(i)
-                .is_some_and(|m| m.continues && m.row == mods[i - 1].row + 1)
-                && item.is_none_or(|(_, n)| i != n)
+                .is_some_and(|m| !m.bonded && m.continues && m.row == mods[i - 1].row + 1)
+                && item.is_none_or(|(_, n, _)| i != n)
         })?;
-        if let Some((_, runes)) = item {
+        // Named sockets supply Bonded stats at evaluation time; drop matched single- and multi-line entries.
+        rows.retain(|(i, _)| mods.get(*i).is_none_or(|m| !m.bonded));
+        if let Some((_, runes, _)) = item {
             rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
         }
-        let augments = item.and_then(|(hdr, n)| {
+        let augments = item.and_then(|(hdr, n, _)| {
             let class = hdr.socket_class?;
             if hdr.runes.is_empty() {
                 return None;
@@ -567,7 +601,6 @@ impl<'a> ItemDecodeSink<'a> {
         if let Some(pack) = self.pack {
             explicit_effects(&mut rows, mods, pack);
         }
-        let start = out_packets.len();
         for (li, line) in rows {
             let (raw, pfx) = match line {
                 LineDecode::Resolved(mut cand) => {
@@ -575,11 +608,15 @@ impl<'a> ItemDecodeSink<'a> {
                         locale: cand.source_locale.unwrap_or(LocaleCode::En),
                         slot,
                     };
-                    if let Some((h, _)) = item {
+                    if let Some((h, _, emit_spirit)) = item {
                         let def = h.socket_class.is_none().then_some(h.def);
-                        cand.slots.retain(|s| {
-                            !is_redundant_local_header_stat(&s.stat_id, def, &h.spirit)
-                        });
+                        let spirit = if emit_spirit {
+                            h.spirit.as_slice()
+                        } else {
+                            &[]
+                        };
+                        cand.slots
+                            .retain(|s| !is_redundant_local_header_stat(&s.stat_id, def, spirit));
                     }
                     if let Some(packet) =
                         self.push(out_packets, format!("{prefix}_{li}"), &dom, cand.slots)
@@ -591,7 +628,7 @@ impl<'a> ItemDecodeSink<'a> {
                             }
                         }
                         if slot == SlotKind::Jewel || packet.provenance.mod_tags.is_none() {
-                            packet.provenance.unique = item.and_then(|(h, _)| h.unique);
+                            packet.provenance.unique = item.and_then(|(h, _, _)| h.unique);
                         }
                     }
                     continue;
@@ -609,10 +646,7 @@ impl<'a> ItemDecodeSink<'a> {
             let (i, r) = (format!("{prefix}_{li}"), format!("{pfx}_{reason_kind}"));
             self.unsupported.log0(i, raw, r);
         }
-        if let Some(first) = out_packets.get_mut(start) {
-            first.provenance.augments = augments;
-        }
-        Ok(())
+        Ok(augments)
     }
 
     fn decode_item(
@@ -622,7 +656,8 @@ impl<'a> ItemDecodeSink<'a> {
         item_id: &str,
         raw_text: &str,
         hdr: &ItemHeaderInfo,
-    ) -> Result<(), String> {
+        emit_spirit: bool,
+    ) -> Result<Option<Box<crate::Augments>>, String> {
         let mut jewel_anoints = Vec::new();
         let (slot, anoint_dst, out_packets) = match source {
             ItemSource::Equipped(slot) | ItemSource::Squire(slot) => {
@@ -660,7 +695,10 @@ impl<'a> ItemDecodeSink<'a> {
             build.socketed_jewel_anoints.push((nid, jewel_anoints));
         }
         if clean_mods.is_empty() && runes.is_empty() {
-            return Ok(());
+            return Ok((hdr.socket_class.is_some()
+                && !hdr.runes.is_empty()
+                && self.pack.is_some())
+            .then(|| Box::new(crate::Augments::new(hdr.runes.clone()))));
         }
         let item_dom = SourceDomain::Item {
             slot,
@@ -674,6 +712,10 @@ impl<'a> ItemDecodeSink<'a> {
             let (mut legacy_pct, mut duplicates, mut legacies) = (0., 0, BTreeMap::new());
             let decoder = self.decoder;
             for line in clean_mods {
+                if line.bonded {
+                    lines.push(line);
+                    continue;
+                }
                 let t = line.text.trim();
                 if let Some(pct) = t
                     .strip_prefix("All Mage's Legacies have ")
@@ -739,14 +781,14 @@ impl<'a> ItemDecodeSink<'a> {
             format!("import_item_{item_id}")
         };
         let out_start = out_packets.len();
-        self.decode_lines(
+        let augments = self.decode_lines(
             &lines
                 .iter()
                 .map(|m| m.text.as_str())
                 .collect::<Vec<_>>()
                 .join("\n"),
             (slot, pfx.as_str(), "item_line"),
-            Some((hdr, n)),
+            Some((hdr, n, emit_spirit)),
             &mut lines,
             out_packets,
         )?;
@@ -786,7 +828,7 @@ impl<'a> ItemDecodeSink<'a> {
                 out_packets.retain(|p| !p.slots.is_empty());
             }
         }
-        Ok(())
+        Ok(augments)
     }
 }
 
@@ -1160,6 +1202,7 @@ fn strip_braced_tags<'a>(mut line: &'a str, mut on_tag: impl FnMut(&'a str)) -> 
 struct ItemLine {
     row: usize,
     continues: bool,
+    bonded: bool,
     text: String,
     tags: Option<Box<str>>,
     pct: f64,
@@ -1310,8 +1353,7 @@ fn parse_item_mods_and_anoints(
             out.pop();
             continue;
         }
-        if line.starts_with("Bonded:") && !hdr.runes.is_empty()
-            || line.starts_with("Grants Skill:")
+        if is_granted_skill_line(line)
             || line == "Requires no charge to use"
             || line == "Cannot be used more than once per second"
             || line.ends_with(" to Maximum Quality")
@@ -1320,9 +1362,17 @@ fn parse_item_mods_and_anoints(
         {
             continue;
         }
+        let (bonded, line) = if !hdr.runes.is_empty()
+            && let Some(rest) = strip_bonded_prefix(line)
+        {
+            (true, rest)
+        } else {
+            (false, line)
+        };
         let mut s = expand_pob_ranges(line, range);
         // Socket counts are native CSD modifiers. Only named allocations are anoints.
-        if let Some(t) = s.strip_prefix("Allocates ").map(str::trim)
+        if !bonded
+            && let Some(t) = s.strip_prefix("Allocates ").map(str::trim)
             && !t.starts_with(|c: char| c.is_ascii_digit())
         {
             if !t.is_empty() {
@@ -1330,7 +1380,8 @@ fn parse_item_mods_and_anoints(
             }
             continue;
         }
-        if let Some((pct, kind)) = s.split_once("% increased Effect of ")
+        if !bonded
+            && let Some((pct, kind)) = s.split_once("% increased Effect of ")
             && let Some(i) = ["Prefixes", "Suffixes"].iter().position(|&k| k == kind)
             && let Ok(v) = pct.trim().parse::<f64>()
             && v.is_finite()
@@ -1338,7 +1389,7 @@ fn parse_item_mods_and_anoints(
             effects[i] += v;
             continue;
         }
-        if let Some(prefix) = s.strip_suffix(" per Socket filled") {
+        if !bonded && let Some(prefix) = s.strip_suffix(" per Socket filled") {
             if hdr.runes.is_empty() {
                 continue;
             }
@@ -1354,6 +1405,7 @@ fn parse_item_mods_and_anoints(
             row,
             // Rune exports repeat their source tags on every physical line.
             continues: line == entry || rune,
+            bonded,
             text: s,
             pct: if scalable
                 && hdr.catalyst_quality > 0.

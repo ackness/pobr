@@ -168,6 +168,16 @@ pub fn assert_values<const N: usize>(build: BuildSpec, cases: [(MetricId, f64); 
 }
 
 #[track_caller]
+pub fn assert_pack<const N: usize>(build: BuildSpec, cases: [(MetricId, f64); N]) -> EvalReport {
+    assert_pack_values(&load_pack(), build, cases)
+}
+
+#[track_caller]
+pub fn pack_eval(build: BuildSpec, metrics: &[MetricId]) -> EvalReport {
+    eval_pack(&load_pack(), build, metrics)
+}
+
+#[track_caller]
 pub fn assert_pack_values<const N: usize>(
     pack: &Arc<GamePack>,
     build: BuildSpec,
@@ -224,15 +234,51 @@ pub fn empty_pack() -> GamePack {
     }
 }
 
-pub fn load_pack() -> Option<Arc<GamePack>> {
-    static PACK: LazyLock<Option<Arc<GamePack>>> = LazyLock::new(|| {
-        let path = std::env::var_os("POBR_NEXT_PACK")?;
+pub fn data_path(env_var: &str, filename: &str) -> std::path::PathBuf {
+    if let Some(path) = std::env::var_os(env_var) {
+        return std::path::PathBuf::from(path);
+    }
+    let fallback = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../web/public/data")
+        .join(filename);
+    assert!(
+        fallback.is_file(),
+        "missing runtime test data: set {env_var} or run `python3 -I scripts/prepare-data.py` ({})",
+        fallback.display()
+    );
+    fallback
+}
+
+pub fn load_pack() -> Arc<GamePack> {
+    static PACK: LazyLock<Arc<GamePack>> = LazyLock::new(|| {
+        let path = data_path("POBR_NEXT_PACK", "game-pack.json");
         let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
-        Some(Arc::new(
+        Arc::new(
             GamePack::from_json_slice(&bytes).unwrap_or_else(|e| panic!("parse {path:?}: {e}")),
-        ))
+        )
     });
     PACK.clone()
+}
+
+pub fn locale(lang: pobr_core::LocaleCode) -> &'static pobr_core::LocalePack {
+    use pobr_core::LocaleCode as L;
+    static EN: LazyLock<pobr_core::LocalePack> =
+        LazyLock::new(|| load_locale("POBR_NEXT_LOCALE_EN", "locale-en.json"));
+    static CN: LazyLock<pobr_core::LocalePack> =
+        LazyLock::new(|| load_locale("POBR_NEXT_LOCALE_CN", "locale-zh-CN.json"));
+    static TW: LazyLock<pobr_core::LocalePack> =
+        LazyLock::new(|| load_locale("POBR_NEXT_LOCALE_TW", "locale-zh-TW.json"));
+    match lang {
+        L::En => &EN,
+        L::ZhCn => &CN,
+        L::ZhTw => &TW,
+    }
+}
+
+pub fn load_locale(env_var: &str, filename: &str) -> pobr_core::LocalePack {
+    let path = data_path(env_var, filename);
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("read {path:?}: {e}"));
+    pobr_core::LocalePack::from_json_slice(&bytes).unwrap_or_else(|e| panic!("parse {path:?}: {e}"))
 }
 
 #[track_caller]
@@ -316,14 +362,6 @@ pub fn approx_eps(actual: f64, expected: f64, eps: f64) {
 #[track_caller]
 pub fn approx(actual: f64, expected: f64) {
     approx_eps(actual, expected, EPS);
-}
-
-#[track_caller]
-pub fn approx_strict(actual: f64, expected: f64) {
-    assert!(
-        (actual - expected).abs() < 1e-6,
-        "expected {expected}, got {actual}"
-    );
 }
 
 pub fn item_pkt(id: &str, slot: SlotKind, stats: &[(&str, f64, bool)]) -> SourcePacket {

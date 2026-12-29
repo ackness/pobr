@@ -1,27 +1,21 @@
 pub mod common;
-use std::env;
-use std::fs;
 use std::sync::{Arc, LazyLock};
 
-use pobr_core::{ClipboardDecoder, GamePack, LocalePack, MetricId::*, Session, import_wegame_json};
+use pobr_core::{
+    ClipboardDecoder, GamePack, LocaleCode, LocalePack, MetricId::*, Session, import_wegame_json,
+};
 
-static CN: LazyLock<Option<LocalePack>> = LazyLock::new(|| {
-    let path = env::var("POBR_NEXT_LOCALE_CN").ok()?;
-    Some(LocalePack::from_json_slice(&fs::read(path).unwrap()).unwrap())
-});
 type Fixture = (Arc<GamePack>, &'static LocalePack, ClipboardDecoder);
-static DATA: LazyLock<Option<Fixture>> = LazyLock::new(|| {
-    let pack = common::load_pack()?;
-    let zh = CN.as_ref()?;
+static DATA: LazyLock<Fixture> = LazyLock::new(|| {
+    let pack = common::load_pack();
+    let zh = common::locale(LocaleCode::ZhCn);
     let dec = ClipboardDecoder::from_pack_with_locales(&pack, &[zh]).unwrap();
-    Some((pack, zh, dec))
+    (pack, zh, dec)
 });
 
 #[test]
 fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_select() {
-    let Some((pack, zh, dec)) = DATA.as_ref() else {
-        return;
-    };
+    let (pack, zh, dec) = &*DATA;
     let sample = r#"{
       "format": "wegame",
       "version": 1,
@@ -167,7 +161,7 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
         (ColdRes, -36.),
         (LightningRes, -38.),
     ] {
-        common::approx_strict(rep.metrics[&metric], value);
+        common::approx(rep.metrics[&metric], value);
     }
     assert!(rep.metrics[&BlockChance] >= 28.0);
     assert!(rep.metrics[&CombinedDps] > 0.0);
@@ -190,20 +184,25 @@ fn wegame_rejects_bad_format_and_oversized_payloads() {
     let oversized = " ".repeat(pobr_core::wegame::MAX_WEGAME_BYTES + 1);
     assert!(import(&oversized).is_err_and(|e| e.contains("payload exceeds")));
     let too_many = vec!["x"; pobr_core::clipboard::MAX_CLIPBOARD_LINES + 1];
-    let lines = serde_json::json!({
-        "format": "wegame", "version": 1, "role": {"level": 1},
-        "equipments": [{"inventoryId": "Ring", "explicitMods": too_many}]
-    });
-    assert!(import(&lines.to_string()).is_err_and(|e| e.contains("clipboard input exceeds")));
+    for filler in ["x", "插槽绑定\n", "你\n好"] {
+        let too_many = vec![filler; pobr_core::clipboard::MAX_CLIPBOARD_LINES + 1];
+        let lines = serde_json::json!({
+            "format": "wegame", "version": 1, "role": {"level": 1},
+            "equipments": [{"inventoryId": "Ring", "explicitMods": too_many}]
+        });
+        assert!(
+            import(&lines.to_string()).is_err_and(|e| e.contains("clipboard input exceeds")),
+            "expected immediate Err for {filler:?}"
+        );
+    }
+    let _ = too_many;
     assert!(import(r#"{"format":"other","version":1,"role":{"level":1}}"#).is_err());
     assert!(import(r#"{"format":"wegame","version":99,"role":{"level":1}}"#).is_err());
 }
 
 #[test]
 fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
-    let Some((pack, zh, dec)) = DATA.as_ref() else {
-        return;
-    };
+    let (pack, zh, dec) = &*DATA;
     let sample = r#"{"format":"wegame","version":1,"role":{"level":90},
       "equipments":[
         {"inventoryId":"Offhand3","grantedSkills":[{"values":[["等级 3 架盾",25]]}]},
@@ -237,15 +236,12 @@ fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
 
 #[test]
 fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
-    let (Some(pack), Some(cn), Ok(tw)) = (
+    let (pack, cn, tw) = (
         common::load_pack(),
-        CN.as_ref(),
-        env::var("POBR_NEXT_LOCALE_TW"),
-    ) else {
-        return;
-    };
-    let tw = LocalePack::from_json_slice(&fs::read(tw).unwrap()).unwrap();
-    let decoder = ClipboardDecoder::from_pack_with_locales(&pack, &[cn, &tw]).unwrap();
+        common::locale(LocaleCode::ZhCn),
+        common::locale(LocaleCode::ZhTw),
+    );
+    let decoder = ClipboardDecoder::from_pack_with_locales(&pack, &[cn, tw]).unwrap();
     let input = r#"{"format":"wegame","version":1,"role":{"level":90},"jewel_data":[
       {"socket_id":"PassiveJewel_3","jewel":{"explicitMods":[
         "+2 to Level of all Spark Skills","所有电球技能等级 +2","全部電球技能+2等級"]}},
@@ -271,9 +267,7 @@ fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
 
 #[test]
 fn wegame_keeps_flask_quality_without_mod_lines() {
-    let Some((pack, zh, dec)) = DATA.as_ref() else {
-        return;
-    };
+    let (pack, zh, dec) = &*DATA;
     let sample = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Knight"},
     "equipments":[{"inventoryId":"Flask","baseType":"Ultimate Life Flask","properties":[
       {"type":6,"values":[["+20%",1]]}
@@ -286,14 +280,12 @@ fn wegame_keeps_flask_quality_without_mod_lines() {
         "{:?}",
         report.coverage_gate.unsupported
     );
-    common::approx_strict(report.flasks[0].life, 1104.);
+    common::approx(report.flasks[0].life, 1104.);
 }
 
 #[test]
 fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
-    let Some((pack, zh, decoder)) = DATA.as_ref() else {
-        return;
-    };
+    let (pack, zh, decoder) = &*DATA;
     let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Shaman"},
     "equipments":[{"inventoryId":"Gloves","baseType":"Gold Gloves",
     "socketedItems":[{"baseType":"完美身躯符文"}],
@@ -323,9 +315,7 @@ fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
 
 #[test]
 fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
-    let Some((pack, zh, decoder)) = DATA.as_ref() else {
-        return;
-    };
+    let (pack, zh, decoder) = &*DATA;
     let input = r#"{
       "format": "wegame",
       "version": 1,
@@ -395,4 +385,75 @@ fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
         "expected unknown_linked_support, got: {:?}",
         bad_imp.build.import_unsupported
     );
+}
+
+#[test]
+fn wegame_sceptre_augments_corrupted_ring3_and_multiline_bonded_entry() {
+    use pobr_core::{BuildPatch, ScenarioVar};
+    let (pack, zh, decoder) = &*DATA;
+    // 1. Sceptre whose only mod is local spirit still keeps augments and corruption on spirit_packet,
+    //    and a multi-line Chinese Bonded entry is skipped cleanly before splitting on '\n'.
+    // 2. Roll-less corrupted Ring3 follows enable_ring_slot_3 instead of writing unconditional CorruptedItems.
+    let clean = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "骑士" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "baseType": "预兆权杖",
+          "frameType": 2,
+          "corrupted": true,
+          "properties": [{ "type": 25, "values": [["160", 1]] }],
+          "socketedItems": [{ "baseType": "蝠影雕像" }],
+          "runeMods": [
+            "纽带：召唤生物通过击中偷取生命时，\n你也会偷取相当于其偷取量 25% 的生命"
+          ],
+          "explicitMods": [{ "description": "该装备[Spirit|精魂]提高 60%" }]
+        },
+        {
+          "inventoryId": "Ring3",
+          "baseType": "金光戒指",
+          "frameType": 0,
+          "corrupted": true,
+          "explicitMods": []
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let mut imp = import_wegame_json(clean, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    assert!(
+        !imp.build
+            .scenario
+            .vars
+            .contains_key(&ScenarioVar::CorruptedItems),
+        "roll-less corrupted Ring3 must not write unconditional CorruptedItems"
+    );
+    assert!(
+        imp.build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some() && p.provenance.counts_corrupted_item),
+        "spirit-only sceptre must retain both augments and corruption marker"
+    );
+    common::add_stat(
+        &mut imp.build,
+        "corr",
+        "all_resistances_%_per_equipped_corrupted_item",
+        5.,
+    );
+    let s = Session::open_with_pack(imp.build, pack.clone()).unwrap();
+    let without_r3 = common::checked(s.eval(&[Spirit, FireRes]));
+    common::approx(without_r3.metrics[&Spirit], 160.);
+    let with_r3 = common::checked(s.eval_patched(
+        &[BuildPatch::AllocatePassive { graph_id: 34785 }],
+        &[Spirit, FireRes],
+    ));
+    common::approx(with_r3.metrics[&FireRes] - without_r3.metrics[&FireRes], 5.);
 }

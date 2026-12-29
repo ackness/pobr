@@ -114,6 +114,8 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::ConsumedCorpseRecently,
     ConditionKey::HasAllyInPresence,
     ConditionKey::HitEnemyRecently,
+    ConditionKey::CritRecently,
+    ConditionKey::KilledRecently,
     ConditionKey::MeleeHitRecently,
     ConditionKey::BeenHitRecently,
     ConditionKey::StunnedRecently,
@@ -302,18 +304,50 @@ impl Session {
         self.eval_report(patches, metrics, false)
     }
 
+    fn eval_core(
+        &self,
+        build: &mut Cow<'_, BuildSpec>,
+        metrics: &[MetricId],
+    ) -> (StageOutputs, BTreeMap<MetricId, f64>) {
+        let mut out = self.eval_build(build);
+        let mut map = BTreeMap::new();
+        for &m in metrics {
+            let val = project_metric(&out, m, build)
+                .and_then(|v| v.is_finite().then_some(v).ok_or("non_finite_metric"))
+                .unwrap_or_else(|r| {
+                    let i = if r == "non_finite_metric" {
+                        "calc"
+                    } else {
+                        "scenario"
+                    };
+                    out.resolved
+                        .coverage_gate
+                        .unsupported
+                        .log0(i, format!("{m:?}"), r);
+                    0.0
+                });
+            map.insert(m, val);
+        }
+        (out, map)
+    }
+
+    fn apply_patches(&self, patches: &[BuildPatch]) -> Cow<'_, BuildSpec> {
+        let mut build = Cow::Borrowed(&self.build);
+        for patch in patches {
+            apply_patch_to_build(build.to_mut(), patch);
+        }
+        build
+    }
+
     fn eval_report(
         &self,
         patches: &[BuildPatch],
         metrics: &[MetricId],
         include_sources: bool,
     ) -> EvalReport {
-        let mut build = Cow::Borrowed(&self.build);
-        for patch in patches {
-            apply_patch_to_build(build.to_mut(), patch);
-        }
+        let mut build = self.apply_patches(patches);
         let explicit = build.scenario.conditions.clone();
-        let mut out = self.eval_build(&mut build);
+        let (out, map) = self.eval_core(&mut build, metrics);
         let derived_conditions = UI_DERIVED_CONDS
             .iter()
             .copied()
@@ -330,24 +364,6 @@ impl Session {
             {
                 source_stats.insert(p.instance_id.0.clone(), p.slots.clone());
             }
-        }
-        let mut map = BTreeMap::new();
-        for &m in metrics {
-            let val = project_metric(&out, m, &build)
-                .and_then(|v| v.is_finite().then_some(v).ok_or("non_finite_metric"))
-                .unwrap_or_else(|r| {
-                    let i = if r == "non_finite_metric" {
-                        "calc"
-                    } else {
-                        "scenario"
-                    };
-                    out.resolved
-                        .coverage_gate
-                        .unsupported
-                        .log0(i, format!("{m:?}"), r);
-                    0.0
-                });
-            map.insert(m, val);
         }
         EvalReport {
             self_effects: out.self_effects(),
@@ -384,17 +400,23 @@ impl Session {
             Vec::with_capacity(n),
             Vec::with_capacity(n),
         );
-        let baseline = LazyCell::new(|| self.eval(metrics).coverage_gate);
+        let baseline = LazyCell::new(|| {
+            let mut b = Cow::Borrowed(&self.build);
+            self.eval_core(&mut b, metrics).0.resolved.coverage_gate
+        });
         let mut added_unsupported_counts = Vec::with_capacity(n);
         for patch_set in patches {
-            let report = self.eval_patched(patch_set, metrics);
-            values.extend(metrics.iter().map(|m| report.metrics[m]));
-            complete.push(report.complete);
-            unsupported_counts.push(report.coverage_gate.issue_count());
-            added_unsupported_counts.push(if report.complete {
+            let mut build = self.apply_patches(patch_set);
+            let (out, map) = self.eval_core(&mut build, metrics);
+            let gate = &out.resolved.coverage_gate;
+            let is_complete = gate.is_complete();
+            values.extend(metrics.iter().map(|m| map[m]));
+            complete.push(is_complete);
+            unsupported_counts.push(gate.issue_count());
+            added_unsupported_counts.push(if is_complete {
                 0
             } else {
-                report.coverage_gate.added_since(&baseline)
+                gate.added_since(&baseline)
             });
         }
         Ok(BatchEvalResult {

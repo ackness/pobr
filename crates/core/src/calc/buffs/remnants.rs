@@ -19,6 +19,10 @@ pub(super) struct Remnants {
 }
 
 impl Remnants {
+    pub(super) fn has_purple_flame(&self) -> bool {
+        self.only_flame.is_none_or(|c| c == 2) && self.flames[2] > 0.
+    }
+
     pub fn new(stats: &mut BTreeMap<&str, f64>, local: &mut LocalBonuses) -> Self {
         let n = stats.len();
         let mut take = |id: &str| stats.remove(id).unwrap_or_default();
