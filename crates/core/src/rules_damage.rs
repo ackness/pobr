@@ -1,11 +1,11 @@
 //! Closed families shared by items, passives, active skills and supports.
 
+use crate::rules::dsl::{
+    FLAG, FLAT, INC, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, per, reg_all,
+};
 use crate::rules::{
     BindingRegistry, BuffWindow, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
     ModTag as Tag, ScenarioVar as V, StatRef as SR, TagMask as TM, TargetSel as T, ValueExpr,
-};
-use crate::rules_items::{
-    FLAG, FLAT, INC, MORE, PER_MINUTE, PERCENT, m, mflag, modifier, mt, per, reg_all,
 };
 use crate::types::{DamageType as D, SlotKind};
 

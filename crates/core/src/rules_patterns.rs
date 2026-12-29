@@ -5,10 +5,10 @@
 
 use std::collections::BTreeMap;
 
+use crate::rules::dsl::{FLAT, INC, MORE, OVERRIDE_PCT, PERCENT, m, modifier, per};
 use crate::rules::{
     AggMode, ConditionKey, EffectOp, ModKey, ModTag, StatRef, TagMask, TargetSel, UnitKind,
 };
-use crate::rules_items::{FLAT, INC, m, per};
 
 /// Classify only unresolved effects. A known probability or a fixed grant can
 /// still have a normal binding, regardless of the item that supplied it.
@@ -660,7 +660,7 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
 fn ailment_stat(id: &str) -> Option<EffectOp> {
     use {ModKey as K, TagMask as T, TargetSel as Target};
     let (stat, target, mode) = if let Some(s) = id.strip_circumfix("active_skill_", "_+%_final") {
-        (s, Target::SupportedSkill, crate::rules_items::MORE)
+        (s, Target::SupportedSkill, MORE)
     } else {
         let s = id.trim_prefix("base_").strip_suffix("_+%")?;
         (s, Target::Player, INC)
@@ -682,7 +682,6 @@ fn ailment_stat(id: &str) -> Option<EffectOp> {
 }
 
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
-    use crate::rules_items::{MORE, OVERRIDE_PCT, PERCENT, modifier};
     use {ModKey as K, TagMask as TM, TargetSel as T};
     // The slot enables a fixed maximum. The percentage is part of the native ID.
     if let Some((stat, pct)) = stat_id

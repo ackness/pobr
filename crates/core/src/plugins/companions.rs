@@ -1,13 +1,25 @@
 //! A pack is one persistent skill. Its member count comes from the summoning grant.
 use std::collections::BTreeMap;
 
-use crate::calc::ModView;
-use crate::calc::buffs::{BuffInput, RECOUP};
+use crate::calc::buffs::BuffInput;
+use crate::calc::{ModStore, ModView, StatSnapshot};
 use crate::resolve::UnsupLog;
 use crate::{
-    BuildSpec, ConditionKey, CoverageGate, DamageType, FlagId, GamePack, MinionSpec, ModKey as K,
-    ScenarioInput, ScenarioVar as V, SkillStatSetRecord, TagMask, TargetSel,
+    AggMode, BuildSpec, ConditionKey, CoverageGate, DamageType, FlagId, GamePack, MinionSpec,
+    ModKey as K, ScenarioInput, ScenarioVar as V, SkillStatSetRecord, TagMask, TargetSel,
 };
+
+pub(crate) const SHARE: &str = "support_loyalty_parent_damage_takes_%_from_companion_life";
+pub(crate) const RECOUP: &str = "loyalty_%_of_redirected_damage_recouped_as_life_for_owner";
+
+/// Settled companion hit redirect target and link-vs-total split for recoup attribution.
+#[derive(Debug, Clone)]
+pub(crate) struct CompanionRedirect {
+    pub skill_id: String,
+    pub total_share: f64,
+    pub link_share: f64,
+    pub hit_taken: Option<f64>,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum RevivalSource {
@@ -60,13 +72,178 @@ impl CompanionPack {
         })
     }
 
+    pub(crate) fn accepts_local_mod(
+        key: K,
+        mode: AggMode,
+        req: TagMask,
+        exc: TagMask,
+        value: f64,
+    ) -> bool {
+        let ctx = Self::ATTACK;
+        let actor_ctx = ctx.without(TagMask::PHYS);
+        let ignite_ctx = Self::ACTOR | TagMask::FIRE | TagMask::IGNITE.ailment_ctx();
+        match (key, mode) {
+            (
+                K::Life | K::AreaOfEffect | K::DamageTaken | K::Speed | K::CullThreshold,
+                AggMode::Inc | AggMode::More,
+            ) => ctx.matches(req, exc),
+            (K::Damage | K::HitDamage, AggMode::Inc | AggMode::More) => DamageType::ALL
+                .into_iter()
+                .any(|d| (actor_ctx | TagMask::damage_ctx(d)).matches(req, exc)),
+            (K::Resist, AggMode::Base) => [TagMask::FIRE, TagMask::COLD, TagMask::LIGHTNING]
+                .into_iter()
+                .any(|element| (ctx | TagMask::ELEM | element).matches(req, exc)),
+            (K::OnHitChance, AggMode::Base) => [
+                TagMask::WITHER,
+                TagMask::MAIM,
+                TagMask::BLIND,
+                TagMask::KNOCKBACK,
+            ]
+            .into_iter()
+            .any(|kind| (actor_ctx | kind).matches(req, exc)),
+            (K::AilmentChance, AggMode::Base | AggMode::Inc | AggMode::More) => {
+                (actor_ctx | TagMask::POISON.ailment_ctx()).matches(req, exc)
+            }
+            (K::OnKillChance, AggMode::Base) => (ctx | TagMask::ONSLAUGHT).matches(req, exc),
+            (
+                K::MinionSelfFireTakenPct | K::InfernalLegionLifePct | K::InfernalLegionRadius,
+                AggMode::Base,
+            ) => (actor_ctx | TagMask::FIRE | TagMask::AREA).matches(req, exc),
+            (K::AilmentEffect | K::AilmentFaster, AggMode::Inc | AggMode::More) => {
+                req != TagMask::NONE && ignite_ctx.matches(req, exc)
+            }
+            (K::Flag(FlagId::CannotBuild), AggMode::Flag) => {
+                value == 1. && req != TagMask::NONE && ignite_ctx.matches(req, exc)
+            }
+            (
+                K::Flag(
+                    FlagId::MeleeSplash
+                    | FlagId::CullingStrike
+                    | FlagId::DealNoElementalDamage
+                    | FlagId::DealNoChaosDamage
+                    | FlagId::GainAllAsColdInstead,
+                ),
+                AggMode::Flag,
+            ) => value == 1. && ctx.matches(req, exc),
+            _ => false,
+        }
+    }
+
+    fn pack_capacity(
+        &self,
+        buff: &BuffInput,
+        mods: &ModStore,
+        snap: &StatSnapshot,
+        build: &BuildSpec,
+    ) -> f64 {
+        let view = buff.pack_minion_view(mods, snap, build);
+        let missing = snap.var(V::MissingCompanionLifePct).clamp(0., 100.);
+        self.member.max_life(view, Self::ATTACK) * self.size * (1. - missing / 100.)
+    }
+
+    // One fraction is shared by the eligible pack. Never add fractions from multiple links.
+    pub(crate) fn hit_share(
+        buffs: &[BuffInput],
+        other_companions: usize,
+        mods: &ModStore,
+        snap: &StatSnapshot,
+        build: &BuildSpec,
+        gate: &mut CoverageGate,
+    ) -> ((f64, f64), Option<CompanionRedirect>) {
+        let passive = mods
+            .view(TargetSel::Player, snap)
+            .base(K::HitDamageRedirect, TagMask::COMPANION)
+            / 100.;
+        let pack_count = buffs.iter().filter(|b| b.pack.is_some()).count();
+        let total_companions = pack_count + other_companions;
+        let mut eligible = buffs.iter().filter(|b| b.local.share > 0.);
+        if let Some(buff) = eligible.next() {
+            let Some(group) = buff.pack.as_ref().filter(|_| eligible.next().is_none()) else {
+                for b in buffs.iter().filter(|b| b.local.share > 0.) {
+                    gate.unsupported.log(
+                        &b.id,
+                        SHARE,
+                        b.local.share * 100.,
+                        "ambiguous_companion_redirect",
+                    );
+                }
+                return ((0., 0.), None);
+            };
+            let link_share = buff.local.share;
+            let total_share =
+                Self::combine_passive_share(link_share, passive, total_companions, gate);
+            gate.modeled_slots += 1;
+            return (
+                (total_share, group.pack_capacity(buff, mods, snap, build)),
+                Some(CompanionRedirect {
+                    skill_id: buff.id.clone(),
+                    total_share,
+                    link_share,
+                    hit_taken: None,
+                }),
+            );
+        }
+        if passive <= 0. {
+            return ((0., 0.), None);
+        }
+        if total_companions == 1
+            && other_companions == 0
+            && let Some((buff, group)) = buffs.iter().find_map(|b| Some((b, b.pack.as_ref()?)))
+        {
+            let total_share = passive.clamp(0., 1.);
+            return (
+                (total_share, group.pack_capacity(buff, mods, snap, build)),
+                Some(CompanionRedirect {
+                    skill_id: buff.id.clone(),
+                    total_share,
+                    link_share: 0.,
+                    hit_taken: None,
+                }),
+            );
+        }
+        let reason = match total_companions {
+            0 => "missing_companion_source",
+            1 => "unmodeled_companion_redirect",
+            _ => "ambiguous_companion_redirect",
+        };
+        gate.unsupported.log(
+            "defence",
+            "companion_takes_%_damage_before_you",
+            passive * 100.,
+            reason,
+        );
+        ((0., 0.), None)
+    }
+
+    fn combine_passive_share(
+        link_share: f64,
+        passive: f64,
+        total_companions: usize,
+        gate: &mut CoverageGate,
+    ) -> f64 {
+        if passive <= 0. {
+            return link_share;
+        }
+        if total_companions > 1 {
+            gate.unsupported.log(
+                "defence",
+                "companion_takes_%_damage_before_you",
+                passive * 100.,
+                "ambiguous_companion_redirect",
+            );
+            link_share
+        } else {
+            (link_share + passive).clamp(0., 1.)
+        }
+    }
+
     pub(crate) fn settle(
         &self,
         buff: &BuffInput,
         mv: ModView<'_>,
         build: &BuildSpec,
         order: Option<PackOrder>,
-        companion_redirect: Option<&crate::calc::buffs::CompanionRedirect>,
+        companion_redirect: Option<&CompanionRedirect>,
         gate: &mut CoverageGate,
     ) -> Vec<(&'static str, f64)> {
         let l = &buff.local;

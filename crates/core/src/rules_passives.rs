@@ -2,14 +2,14 @@
 //! Zero per-stat calc branches; `PerStat`/`InvPerStat`/`StatThresh` handle all cross-stat scaling.
 
 use crate::resolve::reservation;
+use crate::rules::dsl::{
+    FLAG, FLAT, INC, MILLISECONDS, MORE, OVERRIDE_PCT, PER_MINUTE, PERCENT, PERMYRIAD, bundle, m,
+    mflag, modifier, mt, per, percent, reg_all, reg_tagged,
+};
 use crate::rules::{
     AggMode as M, BindingRegistry, CmpOp, ConditionKey as C, FlagId as F, ModKey as K,
     ModTag as Tag, ProjectileStat as P, ScenarioVar as V, StatRef as SR, TagMask as TM,
     TargetSel as T, UnitKind as U, ValueExpr,
-};
-use crate::rules_items::{
-    FLAG, FLAT, INC, MILLISECONDS, MORE, OVERRIDE_PCT, PER_MINUTE, PERCENT, PERMYRIAD, m, mflag,
-    modifier, mt, per, percent, reg_all, reg_tagged,
 };
 
 pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -363,13 +363,13 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
 
 fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
-    crate::rules_items::bundle(reg, T::Player, &[
+    bundle(reg, T::Player, &[
         ("chance_%_to_gain_one_stone_skin_stack_on_immobilising", K::OnImmobiliseChance, PERCENT, TM::TEACHINGS, None),
         ("stone_skin_maximum_stacks", K::StackLimit(V::MountainTeachings), FLAT, TM::NONE, None),
         ("stone_skin_duration_ms", K::BuffDuration, MILLISECONDS, TM::TEACHINGS, None),
         ("stone_skin_grants_damage_reduction_life_threshold_%", K::SmallHitTaken, PERCENT, TM::NONE, None),
     ])?;
-    crate::rules_items::bundle(
+    bundle(
         reg,
         T::Player,
         &[
@@ -494,15 +494,9 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("projectiles_pierce_enemies_with_fully_broken_armour", K::Projectile(P::PierceChance), PERCENT, TM::NONE, C::EnemyArmourBroken),
         ("sand_disk_damage_+%_final_against_frozen_enemies", K::SandDiskDamage, MORE, TM::NONE, C::EnemyFrozen),
     ])?;
-    reg_all(
-        reg,
-        T::Enemy,
-        &[(
-            "notable_knockback_distance_+%_final_for_blocked_hits",
-            K::KnockbackDistance,
-            MORE,
-            TM::ACTIVE_BLOCK,
-        )],
+    reg.register_single(
+        "notable_knockback_distance_+%_final_for_blocked_hits",
+        vec![m(T::Enemy, K::KnockbackDistance, MORE, TM::ACTIVE_BLOCK)],
     )?;
     reg.register_single(
         "while_curse_is_50%_expired_curse_effect_+%",
@@ -532,15 +526,14 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
             mflag(T::Player, F::DealNoDot, TM::NONE),
         ],
     )?;
-    reg_tagged(
-        reg,
-        T::Enemy,
-        &[(
-            "withered_enemies_deal_+%_damage",
+    reg.register_single(
+        "withered_enemies_deal_+%_damage",
+        vec![mt(
+            T::Enemy,
             K::Damage,
             INC,
             TM::NONE,
-            Tag::per_var(V::WitheredStacks, 1.),
+            vec![Tag::per_var(V::WitheredStacks, 1.)],
         )],
     )?;
     #[rustfmt::skip]
@@ -932,50 +925,34 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     for (id, tag) in skill.into_iter().chain(pools) {
         reg.register_single(id, vec![m(T::Player, K::ReservationEfficiency, INC, tag)])?;
     }
-    let non_minion_efficiency = |kind, value| {
+    let efficiency = |req, exc, kind, value| {
         modifier(
             T::Player,
             K::ReservationEfficiency,
             kind,
-            TM::NONE,
-            TM::MINION,
+            req,
+            exc,
             value,
             vec![],
         )
     };
     reg.register_single(
         "reservation_efficiency_+%_of_non_minion_skills",
-        vec![non_minion_efficiency(INC, ValueExpr::Slot(0))],
+        vec![efficiency(TM::NONE, TM::MINION, INC, ValueExpr::Slot(0))],
     )?;
     const PENALTY: f64 = -50.;
     reg.register_single(
         reservation::LORD_OF_THE_WILDS,
         vec![
             fixed(K::Spirit, MORE, TM::NONE, PENALTY, vec![]),
-            non_minion_efficiency(MORE, ValueExpr::Const(PENALTY)),
+            efficiency(TM::NONE, TM::MINION, MORE, ValueExpr::Const(PENALTY)),
         ],
     )?;
     reg.register_single(
         "keystone_2_companions",
         vec![
-            modifier(
-                T::Player,
-                K::ReservationEfficiency,
-                MORE,
-                TM::COMPANION,
-                TM::NONE,
-                ValueExpr::Const(30.),
-                vec![],
-            ),
-            modifier(
-                T::Player,
-                K::ReservationEfficiency,
-                MORE,
-                TM::NONE,
-                TM::COMPANION,
-                ValueExpr::Const(-20.),
-                vec![],
-            ),
+            efficiency(TM::COMPANION, TM::NONE, MORE, ValueExpr::Const(30.)),
+            efficiency(TM::NONE, TM::COMPANION, MORE, ValueExpr::Const(-20.)),
         ],
     )?;
     reg.register_single(

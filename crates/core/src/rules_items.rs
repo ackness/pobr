@@ -1,6 +1,12 @@
 //! Finite family-expanded and exact semantic bindings using orthogonal `ModKey + TagMask + ModTag`.
 //! Zero regexes, zero control flow in rule tables; families expand deterministically over closed sets.
 
+pub use crate::rules::dsl::build_default_registry;
+use crate::rules::dsl::{
+    FLAG, FLAT, INC, MILLISECONDS, MORE, OVERRIDE_PCT, PER_MINUTE, PERCENT, PERMYRIAD, PRESENCE,
+    RECIPIENT_STATS, SHADE_RULES, bundle, mflag, modifier, mt, per, percent, reg_all, reg_tagged,
+};
+pub(crate) use crate::rules::dsl::{POWER_EVENTS, m, presence_fields};
 use crate::rules::{
     AggMode as M, BindingRegistry, Charge as Q, ConditionKey as C, EffectOp, FlagId as F,
     Glory as G, ModKey as K, ModTag as Tag, NamedBuff as NB, PluginId, ProjectileStat as P,
@@ -9,145 +15,20 @@ use crate::rules::{
 };
 use crate::types::DamageType as D;
 
-pub(crate) fn modifier(
-    target: T,
-    key: K,
-    (mode, unit): (M, U),
-    req: TM,
-    exc: TM,
-    expr: ValueExpr,
-    tags: Vec<Tag>,
-) -> EffectOp {
-    EffectOp::Mod {
-        target,
-        key,
-        mode,
-        unit,
-        req,
-        exc,
-        expr,
-        tags,
-    }
+pub(crate) fn register_items(reg: &mut BindingRegistry) -> Result<(), String> {
+    register_attribute_pool_and_defence(reg)?;
+    register_local_item_stats(reg)?;
+    crate::resolve::equipment::register(reg)?;
+    register_offence_and_skill_stats(reg)?;
+    register_self_ailments(reg)?;
+    register_glory(reg)?;
+    register_recovery_and_utility_stats(reg)?;
+    register_minion_and_ally_stats(reg)?;
+    register_conditional_and_scaling_stats(reg)?;
+    register_skill_mechanics(reg)?;
+    crate::plugins::register_actions(reg)?;
+    register_audited_no_combat_stats(reg)
 }
-
-pub(crate) fn m(target: T, key: K, kind: (M, U), req: TM) -> EffectOp {
-    mt(target, key, kind, req, vec![])
-}
-
-pub(crate) fn mt(target: T, key: K, kind: (M, U), req: TM, tags: Vec<Tag>) -> EffectOp {
-    modifier(target, key, kind, req, TM::NONE, ValueExpr::Slot(0), tags)
-}
-
-pub(crate) fn mflag(target: T, flag: F, req: TM) -> EffectOp {
-    m(target, K::Flag(flag), FLAG, req)
-}
-
-pub(crate) fn per(stat: SR, div: f64) -> Tag {
-    Tag::PerStat {
-        stat,
-        div,
-        cap: None,
-    }
-}
-
-pub(crate) fn percent(stat: SR) -> Tag {
-    Tag::PercentStat { stat, cap: None }
-}
-
-// Pair aggregation with the usual native unit. Keep exceptional units explicit.
-pub(crate) const INC: (M, U) = (M::Inc, U::PercentPoints);
-pub(crate) const MORE: (M, U) = (M::More, U::PercentPoints);
-pub(crate) const OVERRIDE_PCT: (M, U) = (M::Override, U::PercentPoints);
-pub(crate) const PERCENT: (M, U) = (M::Base, U::PercentPoints);
-pub(crate) const FLAT: (M, U) = (M::Base, U::Flat);
-pub(crate) const FLAG: (M, U) = (M::Flag, U::Flat);
-pub(crate) const PER_MINUTE: (M, U) = (M::Base, U::PerMinute);
-pub(crate) const MILLISECONDS: (M, U) = (M::Base, U::Milliseconds);
-pub(crate) const PERMYRIAD: (M, U) = (M::Base, U::Permyriad);
-
-pub(crate) type Field<'a, Extra = Option<Tag>> = (&'a str, K, (M, U), TM, Extra);
-
-/// Bind interdependent parameters from a single source, even if the native order changes.
-pub(crate) fn bundle<G: Clone + IntoIterator<Item = Tag>>(
-    reg: &mut BindingRegistry,
-    target: T,
-    fields: &[Field<'_, G>],
-) -> Result<(), String> {
-    let (names, ops) = fields
-        .iter()
-        .enumerate()
-        .map(|(i, &(name, key, kind, req, ref tag))| {
-            let op = modifier(
-                target,
-                key,
-                kind,
-                req,
-                TM::NONE,
-                ValueExpr::Slot(i),
-                tag.clone().into_iter().collect(),
-            );
-            (name.into(), op)
-        })
-        .unzip();
-    reg.register_multi(names, ops)
-}
-
-type ModifierRule<'a> = (&'a str, K, (M, U), TM);
-
-pub(crate) fn reg_all(
-    reg: &mut BindingRegistry,
-    target: T,
-    rows: &[ModifierRule<'_>],
-) -> Result<(), String> {
-    for &(id, key, kind, req) in rows {
-        reg.register_single(id, vec![m(target, key, kind, req)])?;
-    }
-    Ok(())
-}
-
-pub(crate) fn reg_tagged<G: Clone + Into<Tag>>(
-    reg: &mut BindingRegistry,
-    target: T,
-    rows: &[Field<'_, G>],
-) -> Result<(), String> {
-    for (id, key, kind, req, tag) in rows.iter().cloned() {
-        reg.register_single(id, vec![mt(target, key, kind, req, vec![tag.into()])])?;
-    }
-    Ok(())
-}
-
-/// Builds the compile-time checked default binding registry.
-pub fn build_default_registry() -> Result<BindingRegistry, String> {
-    let mut reg = BindingRegistry::new();
-    crate::rules_damage::register(&mut reg)?;
-    crate::resolve::gems::register(&mut reg)?;
-    register_attribute_pool_and_defence(&mut reg)?;
-    register_local_item_stats(&mut reg)?;
-    crate::resolve::equipment::register(&mut reg)?;
-    register_offence_and_skill_stats(&mut reg)?;
-    register_self_ailments(&mut reg)?;
-    register_glory(&mut reg)?;
-    register_recovery_and_utility_stats(&mut reg)?;
-    register_minion_and_ally_stats(&mut reg)?;
-    register_conditional_and_scaling_stats(&mut reg)?;
-    register_skill_mechanics(&mut reg)?;
-    crate::plugins::register_actions(&mut reg)?;
-    register_audited_no_combat_stats(&mut reg)?;
-    crate::rules_passives::register_passive_and_defence_rules(&mut reg)?;
-    crate::rules_supports::register_supports(&mut reg)?;
-    Ok(reg)
-}
-
-/// Only events sourced from monster power scale with the unique-monster penalty.
-pub(crate) const POWER_EVENTS: &[(&str, G)] = &[
-    ("attack_hit", G::AttackHit),
-    ("heavy_stun", G::HeavyStun),
-    ("ignite", G::Ignite),
-    ("armour_break", G::ArmourBreak),
-    ("freeze", G::Freeze),
-    ("elemental_hit", G::ElementalHit),
-    ("chaos_hit", G::ChaosHit),
-];
 
 fn register_glory(reg: &mut BindingRegistry) -> Result<(), String> {
     for &(event, key) in POWER_EVENTS {
@@ -424,7 +305,6 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("unique_cooldown_modifier_ms", K::CooldownRecovery, MILLISECONDS, TM::NONE),
         ("curses_never_expire", K::Flag(F::InfiniteCurseDuration), FLAG, TM::CURSE),
         ("fire_skills_cover_in_ash_for_x_seconds_on_hit", K::CoverInAshDuration, FLAT, TM::FIRE_SKILL),
-        ("skill_detonation_time_+%", K::DetonationTime, INC, TM::NONE),
         ("base_all_ailment_duration_+%", K::AilmentDuration, INC, TM::AILMENT),
         ("base_elemental_status_ailment_duration_+%", K::AilmentDuration, INC, TM::ELEM | TM::AILMENT),
         ("damaging_ailments_deal_damage_+%_faster", K::AilmentFaster, INC, TM::DAMAGING_AILMENT),
@@ -835,66 +715,6 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
     )
 }
 
-// A single definition drives both binding and per-recipient projections.
-type PresenceGrant = Field<'static, &'static str>;
-#[rustfmt::skip]
-const RECIPIENT_STATS: &[PresenceGrant] = &[
-    ("movement_speed_+%", K::MovementSpeed, INC, TM::MOVE, "ally_movement_speed_mult"),
-    ("damage_+%", K::Damage, INC, TM::NONE, "ally_damage_mult"),
-    ("critical_strike_chance_+%", K::CritChance, INC, TM::NONE, "ally_crit_chance_mult"),
-    ("critical_strike_multiplier_+", K::CritMult, INC, TM::NONE, "ally_crit_bonus_mult"),
-    ("attack_speed_+%", K::Speed, INC, TM::ATTACK, "ally_attack_speed_mult"),
-    ("cast_speed_+%", K::Speed, INC, TM::SPELL, "ally_cast_speed_mult"),
-];
-#[rustfmt::skip]
-const PRESENCE: &[PresenceGrant] = &[
-    ("accuracy_rating", K::Accuracy, FLAT, TM::NONE, "ally_accuracy_rating"),
-    ("life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE, "ally_life_regen"),
-    ("life_regeneration_rate_per_minute_equal_to_their_maximum_life_%", K::LifeRegenPct, PER_MINUTE, TM::NONE, "ally_life_regen_pct"),
-    ("mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE, "ally_mana_regen_mult"),
-    ("resist_all_elements_%", K::Resist, PERCENT, TM::ELEM, "ally_elemental_resist_pct"),
-    ("additional_maximum_all_elemental_resistances_%", K::MaxResist, PERCENT, TM::ELEM, "ally_max_elemental_resist_pct"),
-    ("chaos_damage_resistance_%", K::Resist, PERCENT, TM::CHAOS, "ally_chaos_resist_pct"),
-    ("glory_generation_+%", K::GloryGen, INC, TM::BANNER, "ally_glory_gen_mult"),
-    ("all_ailment_duration_on_self_+%", K::SelfAilmentDuration, INC, TM::AILMENT, "ally_self_ailment_duration_mult"),
-];
-
-/// Only grant channels with a per-recipient result count as executed.
-pub(crate) fn presence_fields() -> impl Iterator<Item = (K, M, TM, &'static str)> {
-    PRESENCE
-        .iter()
-        .chain(RECIPIENT_STATS)
-        .map(|&(_, key, (mode, _), tag, name)| (key, mode, tag, name))
-        .chain([
-            (K::Armour, M::Base, TM::NONE, "ally_armour"),
-            (K::Evasion, M::Base, TM::NONE, "ally_evasion"),
-            (K::ManaRegen, M::Base, TM::NONE, "ally_mana_regen"),
-            (K::RageRegen, M::Base, TM::NONE, "ally_rage_per_second"),
-            (
-                K::StunThreshold,
-                M::Inc,
-                TM::NONE,
-                "ally_stun_threshold_mult",
-            ),
-            (
-                K::AilmentThreshold,
-                M::Inc,
-                TM::NONE,
-                "ally_ailment_threshold_mult",
-            ),
-        ])
-}
-
-#[rustfmt::skip]
-pub(crate) const SHADE_RULES: &[ModifierRule<'static>] = &[
-    ("shade_maximum_life_+%", K::Life, INC, TM::NONE),
-    ("shade_duration_+%", K::SkillDuration, INC, TM::NONE),
-    ("base_number_of_shades_limit_+", K::ExtraLimit, FLAT, TM::NONE),
-    ("support_shade_maximum_life_+%_final", K::Life, MORE, TM::NONE),
-    ("support_shade_all_elemental_resistance_%", K::Resist, PERCENT, TM::ELEM),
-    ("shade_takes_%_damage_before_you", K::HitDamageRedirect, PERCENT, TM::NONE),
-];
-
 #[rustfmt::skip]
 fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), String> {
     reg_all(reg, T::Shade, SHADE_RULES)?;
@@ -975,6 +795,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("total_base_life_regeneration_rate_per_minute_%_granted_to_allies_in_your_presence", K::LifeRegen, PERCENT, TM::NONE, percent(SR::BaseLifeRegen)),
         ("allies_in_your_presence_gain_x_life_regen_per_second_equal_to_%_of_your_maximum_life", K::LifeRegen, FLAT, TM::NONE, percent(SR::MaxLife)),
         ("allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana", K::ManaRegen, FLAT, TM::NONE, percent(SR::MaxMana)),
+        ("allies_in_presence_have_explode_cursed_enemies_for_25%_life_as_chaos_on_kill_chance_%", K::ExplodeOnKill(25), PERCENT, TM::CHAOS, C::EnemyCursed.into()),
     ])
 }
 
@@ -1070,9 +891,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("charm_effect_+%_per_empty_charm_slot", K::CharmUtility, INC, TM::CHARM, per(SR::EmptyCharmSlots, 1.)),
         ("maximum_life_+%_per_stackable_unique_jewel", K::Life, INC, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
         ("witchhunter_chance_to_explode_enemies_for_100%_of_life_as_physical", K::ExplodeOnKill(100), PERCENT, TM::PHYS, Tag::ScaleWhen(C::EnemyUndeadOrDemon, 2.0)),
-    ])?;
-    reg_tagged(reg, T::AlliesInPresence, &[
-        ("allies_in_presence_have_explode_cursed_enemies_for_25%_life_as_chaos_on_kill_chance_%", K::ExplodeOnKill(25), PERCENT, TM::CHAOS, C::EnemyCursed),
     ])?;
     reg_tagged(reg, T::Minion, &[
         ("minion_damage_+%_per_different_command_skills_used_in_last_15_seconds", K::Damage, INC, TM::MINION, Tag::per_var(V::CommandSkillsUsedRecently, 1.0)),
