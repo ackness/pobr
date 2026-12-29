@@ -221,6 +221,190 @@ impl Augments {
         Ok(false)
     }
 
+    /// Returns the number of `NON_FOX_IDOLS` grants authorized by socketed Fox Idols for `class`.
+    fn expected_fox_idol_grants(&self, pack: &GamePack, class: u16) -> Option<usize> {
+        if !self.names.iter().any(|n| n == "Fox Idol") {
+            return Some(0);
+        }
+        let grants = self.grants(pack, class, false, false)?;
+        let raw = grants.get(NON_FOX_IDOLS).map_or(0., |&(base, _)| base);
+        (raw >= 0. && raw.fract() == 0.).then_some(raw as usize)
+    }
+
+    fn has_valid_idol_bonded(&self, pack: &GamePack, class: u16) -> bool {
+        self.expected_fox_idol_grants(pack, class)
+            .is_some_and(|n| n > 0)
+    }
+
+    fn authorize_fox_markers(
+        &mut self,
+        found_markers: usize,
+        invalid_marker: bool,
+        class: u16,
+        pack: &GamePack,
+    ) -> Result<(), Vec<String>> {
+        if invalid_marker {
+            return Err(vec![NON_FOX_IDOLS.to_owned()]);
+        }
+        if found_markers == 0 && !self.idol_bonded {
+            return Ok(());
+        }
+        let allowed = self
+            .expected_fox_idol_grants(pack, class)
+            .ok_or_else(|| vec![NON_FOX_IDOLS.to_owned()])?;
+        if allowed == 0 || found_markers > allowed {
+            return Err(vec![NON_FOX_IDOLS.to_owned()]);
+        }
+        if found_markers > 0 {
+            self.idol_bonded = true;
+        }
+        Ok(())
+    }
+
+    fn consume_expected_fox_marker(
+        &mut self,
+        expected: &mut BTreeMap<&str, (f64, f64)>,
+        stat: &StatSlot,
+    ) -> Result<bool, Vec<String>> {
+        if stat.stat_id != NON_FOX_IDOLS {
+            return Ok(false);
+        }
+        if stat.value != 1. {
+            return Err(vec![NON_FOX_IDOLS.to_owned()]);
+        }
+        let (base, _) = expected
+            .get_mut(NON_FOX_IDOLS)
+            .ok_or_else(|| vec![NON_FOX_IDOLS.to_owned()])?;
+        if *base < 1. {
+            return Err(vec![NON_FOX_IDOLS.to_owned()]);
+        }
+        *base -= 1.;
+        if *base <= 0. {
+            expected.remove(NON_FOX_IDOLS);
+        }
+        self.idol_bonded = true;
+        Ok(true)
+    }
+
+    fn normalize_unscaled_rows(
+        &mut self,
+        runes: &mut [(usize, LineDecode)],
+        class: u16,
+        pack: &GamePack,
+    ) -> Result<(), Vec<String>> {
+        let mut clear_idx = Vec::new();
+        let mut invalid = false;
+        for (idx, (_, line)) in runes.iter().enumerate() {
+            let LineDecode::Resolved(c) = line else {
+                continue;
+            };
+            for s in &c.slots {
+                if s.stat_id != NON_FOX_IDOLS {
+                    continue;
+                }
+                if c.slots.len() == 1 && s.value == 1. {
+                    clear_idx.push(idx);
+                } else {
+                    invalid = true;
+                }
+            }
+        }
+        self.authorize_fox_markers(clear_idx.len(), invalid, class, pack)?;
+        for idx in clear_idx {
+            if let LineDecode::Resolved(c) = &mut runes[idx].1 {
+                c.slots.clear();
+            }
+        }
+        Ok(())
+    }
+
+    fn normalize_unscaled_packets(
+        &mut self,
+        pkts: &mut [SourcePacket],
+        class: u16,
+        pack: &GamePack,
+    ) -> Result<(), Vec<String>> {
+        let mut clear_locs = Vec::new();
+        let mut invalid = false;
+        for (pi, pkt) in pkts.iter().enumerate() {
+            for (si, s) in pkt.slots.iter().enumerate() {
+                if s.stat_id != NON_FOX_IDOLS {
+                    continue;
+                }
+                if s.value == 1. {
+                    clear_locs.push((pi, si));
+                } else {
+                    invalid = true;
+                }
+            }
+        }
+        self.authorize_fox_markers(clear_locs.len(), invalid, class, pack)?;
+        remove_packet_slots(pkts, &clear_locs);
+        Ok(())
+    }
+
+    fn finish_expected_grants(
+        &self,
+        mut expected: BTreeMap<&str, (f64, f64)>,
+        consumed_fox: bool,
+        matched_any: bool,
+        raw_or_scaled: bool,
+        class: u16,
+        pack: &GamePack,
+    ) -> Result<(), Vec<String>> {
+        if consumed_fox {
+            expected.remove(NON_FOX_IDOLS);
+        }
+        if self.idol_bonded && !self.has_valid_idol_bonded(pack, class) {
+            return Err(vec![NON_FOX_IDOLS.to_owned()]);
+        }
+        // Only skip explicitly audited display/crafting-only hidden socket stats.
+        expected
+            .retain(|id, _| !id.starts_with("display_") && *id != "local_maximum_mods_allowed_+");
+        if !expected.is_empty() {
+            return Err(expected.into_keys().map(str::to_owned).collect());
+        }
+        if !matched_any || !raw_or_scaled {
+            return Err(Vec::new());
+        }
+        Ok(())
+    }
+
+    fn match_rune_row<'a>(
+        &mut self,
+        c: &'a mut crate::DecodeCandidate,
+        expected: &mut BTreeMap<&str, (f64, f64)>,
+        raw: &mut bool,
+        scaled: &mut bool,
+        updates: &mut Vec<(&'a mut StatSlot, f64)>,
+    ) -> Result<(usize, bool), Vec<String>> {
+        // A multi-stat description may omit implicit slots. Only scale displayed values.
+        if c.slots.len() > 1 && c.template.matches('{').count() != c.slots.len() {
+            return Err(Vec::new());
+        }
+        if let [s] = c.slots.as_slice()
+            && self.consume_expected_fox_marker(expected, s)?
+        {
+            return Ok((0, true));
+        }
+        let has_placeholder = c.template.contains('{');
+        let mut matched = 0usize;
+        for s in &mut c.slots {
+            let (base, result) = expected
+                .remove(crate::clipboard::canonical_stat(&s.stat_id))
+                .ok_or_else(Vec::new)?;
+            if has_placeholder {
+                *raw &= (s.value - base).abs() < 1e-7;
+                *scaled &= (s.value - result).abs() < 1e-7;
+                updates.push((s, result));
+            } else if s.value != base || result != base {
+                return Err(Vec::new());
+            }
+            matched += 1;
+        }
+        Ok((matched, false))
+    }
+
     // Accept raw OR final values for the whole item. Never scale an unverified subset.
     pub(crate) fn normalize(
         mut self,
@@ -244,20 +428,8 @@ impl Augments {
                 consumed.push(&mut c.slots);
             }
         }
-        let has_fox_idol = self.names.iter().any(|n| n == "Fox Idol");
         if consumed.is_empty() {
-            if has_fox_idol {
-                for (_, line) in runes {
-                    let LineDecode::Resolved(c) = line else {
-                        continue;
-                    };
-                    if matches!(c.slots.as_slice(), [s] if s.stat_id == NON_FOX_IDOLS && s.value == 1.)
-                    {
-                        self.idol_bonded = true;
-                        c.slots.clear();
-                    }
-                }
-            }
+            self.normalize_unscaled_rows(runes, class, pack)?;
             return Ok(Box::new(self));
         }
         let mut expected = self
@@ -271,51 +443,22 @@ impl Augments {
             let LineDecode::Resolved(c) = line else {
                 return Err(Vec::new());
             };
-            // A multi-stat description may omit implicit slots. Only scale displayed values.
-            if c.slots.len() > 1 && c.template.matches('{').count() != c.slots.len() {
-                return Err(Vec::new());
-            }
-            if has_fox_idol
-                && matches!(c.slots.as_slice(), [s] if s.stat_id == NON_FOX_IDOLS && s.value == 1.)
-            {
-                let (base, _) = expected.get_mut(NON_FOX_IDOLS).ok_or_else(Vec::new)?;
-                if *base < 1. {
-                    return Err(Vec::new());
-                }
-                *base -= 1.;
-                if *base <= 0. {
-                    expected.remove(NON_FOX_IDOLS);
-                }
-                self.idol_bonded = true;
+            let (matched, is_fox) =
+                self.match_rune_row(c, &mut expected, &mut raw, &mut scaled, &mut updates)?;
+            matched_runes += matched;
+            if is_fox {
                 clear_fox.push(idx);
-                continue;
-            }
-            for s in &mut c.slots {
-                let (base, result) = expected
-                    .remove(crate::clipboard::canonical_stat(&s.stat_id))
-                    .ok_or_else(Vec::new)?;
-                if c.template.contains('{') {
-                    raw &= (s.value - base).abs() < 1e-7;
-                    scaled &= (s.value - result).abs() < 1e-7;
-                    updates.push((s, result));
-                } else if s.value != base || result != base {
-                    return Err(Vec::new());
-                }
-                matched_runes += 1;
             }
         }
-        if self.idol_bonded {
-            expected.remove(NON_FOX_IDOLS);
-        }
-        // Only skip explicitly audited display/crafting-only hidden socket stats.
-        expected
-            .retain(|id, _| !id.starts_with("display_") && *id != "local_maximum_mods_allowed_+");
-        if !expected.is_empty() {
-            return Err(expected.into_keys().map(str::to_owned).collect());
-        }
-        if (matched_runes == 0 && clear_fox.is_empty()) || (!raw && !scaled) {
-            return Err(Vec::new());
-        }
+        let consumed_fox = !clear_fox.is_empty();
+        self.finish_expected_grants(
+            expected,
+            consumed_fox,
+            matched_runes > 0 || consumed_fox,
+            raw || scaled,
+            class,
+            pack,
+        )?;
         for (s, value) in updates {
             s.value = value;
         }
@@ -350,21 +493,9 @@ impl Augments {
                 }
             }
         }
-        let has_fox_idol = self.names.iter().any(|n| n == "Fox Idol");
         if control_locs.is_empty() {
-            if has_fox_idol {
-                let target_pkts = rune_packets.as_deref_mut().unwrap_or(mod_packets);
-                for pkt in target_pkts {
-                    pkt.slots.retain(|s| {
-                        if s.stat_id == NON_FOX_IDOLS && s.value == 1. {
-                            self.idol_bonded = true;
-                            false
-                        } else {
-                            true
-                        }
-                    });
-                }
-            }
+            let target_pkts = rune_packets.as_deref_mut().unwrap_or(mod_packets);
+            self.normalize_unscaled_packets(target_pkts, class, pack)?;
             return Ok((Box::new(self), 0));
         }
         let mut expected = self
@@ -382,16 +513,7 @@ impl Augments {
                 if !strict && control_locs.contains(&(pi, si)) {
                     continue;
                 }
-                if has_fox_idol && stat.stat_id == NON_FOX_IDOLS && stat.value == 1. {
-                    let (base, _) = expected.get_mut(NON_FOX_IDOLS).ok_or_else(Vec::new)?;
-                    if *base < 1. {
-                        return Err(Vec::new());
-                    }
-                    *base -= 1.;
-                    if *base <= 0. {
-                        expected.remove(NON_FOX_IDOLS);
-                    }
-                    self.idol_bonded = true;
+                if self.consume_expected_fox_marker(&mut expected, stat)? {
                     clear_fox.push((pi, si));
                     continue;
                 }
@@ -407,6 +529,7 @@ impl Augments {
         let mut matched_runes = 0usize;
         let mut updates = Vec::new();
         let mut drop_locs = clear_fox;
+        let consumed_fox = !drop_locs.is_empty();
         for (canon, locs) in grouped {
             let (base, result) = expected.remove(canon).ok_or_else(Vec::new)?;
             let sum: f64 = locs
@@ -421,38 +544,39 @@ impl Augments {
             }
             matched_runes += locs.len();
         }
-        if self.idol_bonded {
-            expected.remove(NON_FOX_IDOLS);
-        }
-        expected
-            .retain(|id, _| !id.starts_with("display_") && *id != "local_maximum_mods_allowed_+");
-        if !expected.is_empty() {
-            return Err(expected.into_keys().map(str::to_owned).collect());
-        }
-        if (matched_runes == 0 && drop_locs.is_empty()) || (!raw && !scaled) {
-            return Err(Vec::new());
-        }
+        self.finish_expected_grants(
+            expected,
+            consumed_fox,
+            matched_runes > 0 || !drop_locs.is_empty(),
+            raw || scaled,
+            class,
+            pack,
+        )?;
         for ((pi, si), value) in updates {
             target_pkts[pi].slots[si].value = value;
         }
-        let remove_indices = |pkts: &mut [crate::SourcePacket], locs: &[(usize, usize)]| {
-            for (pi, pkt) in pkts.iter_mut().enumerate() {
-                let mut si = 0usize;
-                pkt.slots.retain(|_| {
-                    let keep = !locs.contains(&(pi, si));
-                    si += 1;
-                    keep
-                });
-            }
-        };
         if strict {
-            remove_indices(target_pkts, &drop_locs);
-            remove_indices(mod_packets, &control_locs);
+            remove_packet_slots(target_pkts, &drop_locs);
+            remove_packet_slots(mod_packets, &control_locs);
         } else {
             drop_locs.extend_from_slice(&control_locs);
-            remove_indices(mod_packets, &drop_locs);
+            remove_packet_slots(mod_packets, &drop_locs);
         }
         Ok((Box::new(self), control_locs.len()))
+    }
+}
+
+fn remove_packet_slots(pkts: &mut [SourcePacket], locs: &[(usize, usize)]) {
+    if locs.is_empty() {
+        return;
+    }
+    for (pi, pkt) in pkts.iter_mut().enumerate() {
+        let mut si = 0usize;
+        pkt.slots.retain(|_| {
+            let keep = !locs.contains(&(pi, si));
+            si += 1;
+            keep
+        });
     }
 }
 
@@ -799,6 +923,10 @@ fn apply_item_augments(
         let (r, i) = count_socket_augments(&sockets.names, &p.instance_id.0, pack, bonded, issues);
         runes += r;
         idols += i;
+        if sockets.idol_bonded && !sockets.has_valid_idol_bonded(pack, base.item_class) {
+            issues.log0(&p.instance_id.0, NON_FOX_IDOLS, "unverified_socket_grants");
+            continue;
+        }
         let (missing_label, result, resolved) = if bonded {
             (
                 BONDED,
@@ -1042,5 +1170,230 @@ mod tests {
             let remaining: usize = bad.packets.iter().map(|p| p.slots.len()).sum();
             assert_eq!(remaining, expected_slots);
         }
+    }
+
+    fn fox_test_pack() -> GamePack {
+        use crate::pack::{BaseItemRecord, PackMeta, SocketGrant};
+        let mut socket_grants = BTreeMap::new();
+        socket_grants.insert(
+            "Fox Idol".to_owned(),
+            vec![
+                SocketGrant {
+                    kind: "Idol".to_owned(),
+                    category: "body_armour".to_owned(),
+                    classes: vec![24],
+                    effect_stat: None,
+                    stats: vec![(NON_FOX_IDOLS.to_owned(), 1, true)],
+                    bonded: vec![("all_skill_gem_quality_+".to_owned(), 5, true)],
+                },
+                SocketGrant {
+                    kind: "Idol".to_owned(),
+                    category: "sceptre".to_owned(),
+                    classes: vec![32],
+                    effect_stat: None,
+                    stats: vec![("presence_area_+%".to_owned(), 50, true)],
+                    bonded: vec![("minion_skill_area_of_effect_+%".to_owned(), 30, true)],
+                },
+            ],
+        );
+        socket_grants.insert(
+            "Hawk Idol".to_owned(),
+            vec![SocketGrant {
+                kind: "Idol".to_owned(),
+                category: "body_armour".to_owned(),
+                classes: vec![24],
+                effect_stat: None,
+                stats: vec![("deflection_rating_+%".to_owned(), 10, true)],
+                bonded: vec![("base_cold_damage_resistance_%".to_owned(), 12, true)],
+            }],
+        );
+        GamePack {
+            meta: PackMeta {
+                schema_version: crate::PACK_SCHEMA_VERSION,
+                game_patch: "test".to_owned(),
+                realm: "international".to_owned(),
+                facts_sha256: "0".repeat(64),
+            },
+            base_items: vec![
+                BaseItemRecord {
+                    id: "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame".to_owned(),
+                    name: "Vile Robe".to_owned(),
+                    item_class: 24,
+                    drop_level: 78,
+                    req_str: 0,
+                    weapon: None,
+                    armour: None,
+                    flask: None,
+                    implicit_mods: vec![],
+                },
+                BaseItemRecord {
+                    id: "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre1".to_owned(),
+                    name: "Omen Sceptre".to_owned(),
+                    item_class: 32,
+                    drop_level: 78,
+                    req_str: 0,
+                    weapon: None,
+                    armour: None,
+                    flask: None,
+                    implicit_mods: vec![],
+                },
+            ],
+            socket_grants,
+            stats: vec![],
+            mods: vec![],
+            csd: vec![],
+            skill_sets: vec![],
+            passives: vec![],
+            skill_levels: vec![],
+            monster_levels: vec![],
+            monster_varieties: vec![],
+            minion_level_scaling: vec![],
+            class_overrides: Default::default(),
+            buff_templates: Default::default(),
+            legacies: Default::default(),
+            affinities: Default::default(),
+            jewel_slots: vec![],
+            jewel_radii: Default::default(),
+            constants: Default::default(),
+            gem_effects: Default::default(),
+            specific_gems: Default::default(),
+            passive_skills: Default::default(),
+        }
+    }
+
+    #[test]
+    fn fox_idol_authorization_blocks_forged_idol_bonded_and_duplicate_markers() {
+        const ROBE: &str = "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame";
+        const SCEPTRE: &str = "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre1";
+        let pack = fox_test_pack();
+
+        // 1. Forged `idol_bonded: true` on Hawk Idol only (no Fox Idol) fails closed and never grants ColdRes.
+        let mut forged = item_packet("robe", ROBE, &[("deflection_rating_+%", 10.)]);
+        forged.provenance.augments = Some(Box::new(Augments {
+            names: vec!["Hawk Idol".into()],
+            idol_bonded: true,
+            ..Default::default()
+        }));
+        let mut build = BuildSpec {
+            equipped_bases: vec![(SlotKind::Armour, ROBE.into())],
+            packets: vec![forged],
+            ..Default::default()
+        };
+        let mut issues = Vec::new();
+        apply(&mut build, &pack, &mut issues);
+        assert!(
+            issues
+                .iter()
+                .any(|u| u.reason == "unverified_socket_grants" && u.stat_id == NON_FOX_IDOLS),
+            "{issues:?}"
+        );
+        assert!(
+            !build
+                .packets
+                .iter()
+                .flat_map(|p| &p.slots)
+                .any(|s| s.stat_id == "base_cold_damage_resistance_%")
+        );
+
+        // 2. Fox Idol on a Sceptre (class 32) does not authorize NON_FOX_IDOLS.
+        let mut sceptre_forged = slot_item_packet(SlotKind::WeaponMain, "sceptre", SCEPTRE, &[]);
+        sceptre_forged.provenance.augments = Some(Box::new(Augments {
+            names: vec!["Fox Idol".into()],
+            idol_bonded: true,
+            ..Default::default()
+        }));
+        let mut sceptre_build = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, SCEPTRE.into())],
+            packets: vec![sceptre_forged],
+            ..Default::default()
+        };
+        let mut sceptre_issues = Vec::new();
+        apply(&mut sceptre_build, &pack, &mut sceptre_issues);
+        assert!(
+            sceptre_issues
+                .iter()
+                .any(|u| u.reason == "unverified_socket_grants"),
+            "{sceptre_issues:?}"
+        );
+
+        // 3. No-control-stat fast path rejects 2x NON_FOX_IDOLS for 1x Fox Idol in both row and packet paths.
+        let marker_row = |idx| {
+            (
+                idx,
+                LineDecode::Resolved(crate::DecodeCandidate {
+                    source_locale: Some(crate::LocaleCode::En),
+                    template: "Other Idols".into(),
+                    stat_ids: vec![NON_FOX_IDOLS.into()],
+                    slots: vec![StatSlot {
+                        stat_id: NON_FOX_IDOLS.into(),
+                        value: 1.,
+                        is_local: true,
+                    }],
+                    any_local: true,
+                    source_lines: None,
+                }),
+            )
+        };
+        let mut dup_rows = vec![marker_row(0), marker_row(1)];
+        assert!(
+            Augments::new(vec!["Fox Idol".into()])
+                .normalize(&mut dup_rows, 2, 24, &pack)
+                .is_err()
+        );
+        let mut dup_pkts = vec![item_packet(
+            "robe",
+            ROBE,
+            &[(NON_FOX_IDOLS, 1.), (NON_FOX_IDOLS, 1.)],
+        )];
+        assert!(
+            Augments::new(vec!["Fox Idol".into()])
+                .normalize_packets(&mut dup_pkts, None, 24, &pack)
+                .is_err()
+        );
+
+        // 4. 2x Fox Idol accepts 2x NON_FOX_IDOLS without control stats, and rejects 3x.
+        let mut two_rows = vec![marker_row(0), marker_row(1)];
+        let norm_rows = Augments::new(vec!["Fox Idol".into(), "Fox Idol".into()])
+            .normalize(&mut two_rows, 2, 24, &pack)
+            .unwrap();
+        assert!(norm_rows.idol_bonded);
+        let mut three_pkts = vec![item_packet(
+            "robe",
+            ROBE,
+            &[
+                (NON_FOX_IDOLS, 1.),
+                (NON_FOX_IDOLS, 1.),
+                (NON_FOX_IDOLS, 1.),
+            ],
+        )];
+        assert!(
+            Augments::new(vec!["Fox Idol".into(), "Fox Idol".into()])
+                .normalize_packets(&mut three_pkts, None, 24, &pack)
+                .is_err()
+        );
+
+        // 5. Already-normalized round-trip (idol_bonded: true, 0 NON_FOX_IDOLS slots left)
+        //    with a valid Fox Idol + Hawk Idol passes and grants Hawk Idol's +12% ColdRes.
+        let mut roundtrip = item_packet("robe", ROBE, &[("deflection_rating_+%", 10.)]);
+        roundtrip.provenance.augments = Some(Box::new(Augments {
+            names: vec!["Fox Idol".into(), "Hawk Idol".into()],
+            idol_bonded: true,
+            ..Default::default()
+        }));
+        let mut rt_build = BuildSpec {
+            equipped_bases: vec![(SlotKind::Armour, ROBE.into())],
+            packets: vec![roundtrip],
+            ..Default::default()
+        };
+        let mut rt_issues = Vec::new();
+        apply(&mut rt_build, &pack, &mut rt_issues);
+        assert!(rt_issues.is_empty(), "{rt_issues:?}");
+        assert!(
+            rt_build
+                .packets
+                .iter()
+                .flat_map(|p| &p.slots)
+                .any(|s| s.stat_id == "base_cold_damage_resistance_%" && s.value == 12.)
+        );
     }
 }

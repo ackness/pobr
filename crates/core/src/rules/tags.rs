@@ -6,9 +6,13 @@ use crate::types::DamageType;
 
 /// 256-bit orthogonal tag mask for skills, weapons, elements, ailments, and armour slots.
 /// Matching is strictly `(ctx & req) == req && (ctx & exc) == 0`.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
-)]
+///
+/// Serializes as `[u128; 2]` (`[low, high]`). Deserialization accepts both `[u128; 2]`
+/// (full 256-bit precision in JSON) and legacy single-integer payloads (mapped to `[low, 0]`)
+/// during the 128-to-256-bit migration: `visit_u64` handles legacy JSON masks up to `u64::MAX`
+/// losslessly, `visit_u128` handles full 128-bit legacy integers in deserializers that emit
+/// `u128` directly, and lossy float fallbacks fail closed rather than dropping bits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 pub struct TagMask([u128; 2]);
 
 impl TagMask {
@@ -151,6 +155,10 @@ impl TagMask {
         .or(Self::TRIGGERED)
         .or(Self::MINION);
 
+    pub const fn from_u128(low: u128) -> Self {
+        Self([low, 0])
+    }
+
     pub const fn bit(n: u32) -> Self {
         assert!(n < 256, "TagMask bit index out of range");
         if n < 128 {
@@ -166,6 +174,10 @@ impl TagMask {
 
     pub const fn or(self, other: Self) -> Self {
         Self([self.0[0] | other.0[0], self.0[1] | other.0[1]])
+    }
+
+    pub const fn union(self, other: Self) -> Self {
+        self.or(other)
     }
 
     pub const fn and(self, other: Self) -> Self {
@@ -278,6 +290,46 @@ impl BitAndAssign for TagMask {
     }
 }
 
+impl<'de> Deserialize<'de> for TagMask {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct TagMaskVisitor;
+
+        impl<'de> serde::de::Visitor<'de> for TagMaskVisitor {
+            type Value = TagMask;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a [u128; 2] tag mask or legacy u128")
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                Ok(TagMask::from_u128(u128::from(v)))
+            }
+
+            fn visit_u128<E: serde::de::Error>(self, v: u128) -> Result<Self::Value, E> {
+                Ok(TagMask::from_u128(v))
+            }
+
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> Result<Self::Value, A::Error> {
+                let lo = seq
+                    .next_element::<u128>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(0, &self))?;
+                let hi = seq
+                    .next_element::<u128>()?
+                    .ok_or_else(|| serde::de::Error::invalid_length(1, &self))?;
+                if seq.next_element::<serde::de::IgnoredAny>()?.is_some() {
+                    return Err(serde::de::Error::invalid_length(3, &self));
+                }
+                Ok(TagMask([lo, hi]))
+            }
+        }
+
+        deserializer.deserialize_any(TagMaskVisitor)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::TagMask;
@@ -289,6 +341,15 @@ mod tests {
         assert_eq!(TagMask::ATTACK, TagMask::bit(0));
         assert_eq!(TagMask::HAZARD, TagMask::bit(34));
         assert_eq!(TagMask::IMPALE, TagMask::bit(127));
+        assert_eq!(TagMask::from_u128(1), TagMask::ATTACK);
+        assert_eq!(
+            TagMask::ATTACK.union(TagMask::IMPALE),
+            TagMask::ATTACK.or(TagMask::IMPALE)
+        );
+        assert_eq!(
+            TagMask::from_u128((1u128 << 127) | 1),
+            TagMask::ATTACK.union(TagMask::IMPALE)
+        );
 
         let hi0 = TagMask::bit(128);
         let hi_last = TagMask::bit(255);
@@ -297,7 +358,7 @@ mod tests {
         assert_ne!(TagMask::IMPALE, hi0);
         assert!(!TagMask::IMPALE.intersects(hi0));
 
-        let mut combined = TagMask::ATTACK.or(TagMask::IMPALE).or(hi0);
+        let mut combined = TagMask::ATTACK.union(TagMask::IMPALE).union(hi0);
         combined |= hi_last;
         assert_eq!(combined.count_ones(), 4);
         assert!(combined.contains(TagMask::ATTACK | hi0));
@@ -317,6 +378,46 @@ mod tests {
         let json = serde_json::to_string(&combined).unwrap();
         let roundtrip: TagMask = serde_json::from_str(&json).unwrap();
         assert_eq!(roundtrip, combined);
+    }
+
+    #[test]
+    fn tagmask_deserializes_legacy_u128_and_new_pair_formats() {
+        use serde::Deserialize;
+        use serde::de::value::{Error as ValueError, U128Deserializer};
+
+        // Legacy JSON integers up to u64::MAX map losslessly to [low, 0].
+        let small: TagMask = serde_json::from_str("1").unwrap();
+        assert_eq!(small, TagMask::ATTACK);
+        let low_mask = TagMask::ATTACK | TagMask::FIRE | TagMask::ES;
+        let low_json = serde_json::from_str::<TagMask>(&low_mask.0[0].to_string()).unwrap();
+        assert_eq!(low_json, low_mask);
+
+        // Full 128-bit legacy u128 integers map losslessly via visit_u128.
+        let legacy_u128_val = (1u128 << 127) | (1u128 << 64) | 1u128;
+        let legacy =
+            TagMask::deserialize(U128Deserializer::<ValueError>::new(legacy_u128_val)).unwrap();
+        assert_eq!(legacy, TagMask::from_u128(legacy_u128_val));
+        assert_eq!(legacy, TagMask::ATTACK | TagMask::SPEAR | TagMask::IMPALE);
+        // Standard serde_json without arbitrary_precision falls back to f64 above u64::MAX;
+        // fail closed rather than silently dropping low bits.
+        assert!(serde_json::from_str::<TagMask>(&legacy_u128_val.to_string()).is_err());
+
+        // New [u128; 2] wire format round-trips full 256-bit values (including bits >= 64 and >= 128).
+        let high = TagMask::ATTACK
+            | TagMask::SPEAR
+            | TagMask::IMPALE
+            | TagMask::bit(128)
+            | TagMask::bit(200)
+            | TagMask::bit(255);
+        let serialized = serde_json::to_string(&high).unwrap();
+        assert!(serialized.starts_with('[') && serialized.ends_with(']'));
+        let decoded: TagMask = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(decoded, high);
+
+        // Malformed lengths or negative values fail closed.
+        for bad in ["[]", "[1]", "[1, 2, 3]", "-1"] {
+            assert!(serde_json::from_str::<TagMask>(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

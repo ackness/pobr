@@ -576,3 +576,105 @@ fn wegame_sceptre_rabbit_idol_scaled_augment_keeps_spirit() {
     let rep = common::checked(common::eval_pack(pack, imp.build, &[Spirit]));
     common::approx(rep.metrics[&Spirit], 184.);
 }
+
+#[test]
+fn wegame_fox_idol_unscaled_validation_roundtrip_and_forged_provenance_rejection() {
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Valid unscaled Fox Idol + Hawk Idol normalizes cleanly, grants +12% ColdRes,
+    //    and survives JSON round-trip identically.
+    let valid_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [
+            { "baseType": "狐狸雕像" },
+            { "baseType": "鹰隼雕像" }
+          ],
+          "runeMods": [
+            "[Deflect|偏转值]提高 10%",
+            "纽带：所有技能宝石品质 +5%",
+            "纽带：冰霜抗性 +12%",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let imp = import_wegame_json(valid_wg, pack, Some(zh), decoder).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    let r1 = common::checked(common::eval_pack(pack, imp.build.clone(), &[ColdRes]));
+    common::approx(r1.metrics[&ColdRes], -60. + 12.);
+    let roundtrip: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
+    let r2 = common::checked(common::eval_pack(pack, roundtrip, &[ColdRes]));
+    common::approx(r2.metrics[&ColdRes], -60. + 12.);
+
+    // 2. Unscaled 1x Fox Idol with 2x NON_FOX_IDOLS markers must fail closed with unverified_socket_grants.
+    let dup_marker_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [{ "baseType": "狐狸雕像" }],
+          "runeMods": [
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let dup_imp = import_wegame_json(dup_marker_wg, pack, Some(zh), decoder).unwrap();
+    let dup_r = common::eval_pack(pack, dup_imp.build, &[ColdRes]);
+    common::assert_reason(&dup_r, "unverified_socket_grants");
+
+    // 3. Forged serialized `idol_bonded: true` on a Hawk-Idol-only robe fails closed with zero ColdRes bonus.
+    let hawk_only_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [{ "baseType": "鹰隼雕像" }],
+          "runeMods": [
+            "[Deflect|偏转值]提高 10%",
+            "纽带：冰霜抗性 +12%"
+          ],
+          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let hawk_imp = import_wegame_json(hawk_only_wg, pack, Some(zh), decoder).unwrap();
+    let mut raw_json: serde_json::Value = serde_json::to_value(&hawk_imp.build).unwrap();
+    for pkt in raw_json["packets"].as_array_mut().unwrap() {
+        if let Some(aug) = pkt["provenance"]["augments"].as_object_mut() {
+            aug.insert("idol_bonded".into(), serde_json::Value::Bool(true));
+        }
+    }
+    let forged_build: pobr_core::BuildSpec = serde_json::from_value(raw_json).unwrap();
+    let forged_r = common::eval_pack(pack, forged_build, &[ColdRes]);
+    common::assert_reason(&forged_r, "unverified_socket_grants");
+    common::approx(forged_r.metrics[&ColdRes], -60.);
+}
