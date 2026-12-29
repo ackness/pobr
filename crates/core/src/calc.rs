@@ -1329,7 +1329,7 @@ impl ResolveAcc {
             "num_charm_slots" => ctx.pkt_flags & (PKT_PLAYER | PKT_SKILL_SRC) == PKT_PLAYER,
             "local_charm_slots" | "local_additional_charm_slots" => {
                 ctx.pkt_flags & (PKT_PLAYER | PKT_SKILL_SRC) == PKT_PLAYER
-                    && mod_store::is_belt_packet(ctx.pkt, ctx.slot)
+                    && mod_store::is_belt_packet(ctx.pkt, ctx.slot, ctx.pack.is_some())
             }
             _ => false,
         };

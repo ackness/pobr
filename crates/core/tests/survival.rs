@@ -1439,7 +1439,14 @@ fn ascendancy_defences_varashta_oracle_lich_shaman_and_warbringer() {
         [(Evasion, 300.), (EsRechargeRateMult, 100.)],
     );
     activate(&mut es_conds, ConditionKey::OnLowEs);
-    assert_values(es_conds, [(Evasion, 200.), (EsRechargeRateMult, 140.)]);
+    let r_low_box = eval_build(es_conds, &[Evasion, EsRechargeRateMult]);
+    approx(r_low_box.metrics[&Evasion], 200.);
+    approx(r_low_box.metrics[&EsRechargeRateMult], 140.);
+    assert_only_reason(
+        &r_low_box,
+        "missing_scenario_input:missing_energy_shield_pct",
+        1,
+    );
 
     // At 0 max ES, OnLowEs is ineligible and phys armour bonus is 0.
     let mut no_es = djinn;
@@ -2195,7 +2202,7 @@ fn low_es_and_not_on_low_es_defences_are_mutually_exclusive_across_inputs() {
             (budget + (budget * budget + 0.4 * armour * budget).sqrt()) / 2.
         }
     };
-    let make = |base_es: f64, missing: Option<f64>, low_box: bool, full_box: bool| {
+    let make_raw = |base_es: f64, missing: Option<f64>, low_box: bool, full_box: bool| {
         let mut b = passive_build(
             "es_mutex",
             &[
@@ -2223,19 +2230,26 @@ fn low_es_and_not_on_low_es_defences_are_mutually_exclusive_across_inputs() {
         if full_box {
             activate(&mut b, ConditionKey::OnFullEs);
         }
-        checked(eval_build(
-            b,
-            &[Armour, Evasion, EsRechargeRateMult, PhysMaxHit],
-        ))
+        eval_build(b, &[Armour, Evasion, EsRechargeRateMult, PhysMaxHit])
+    };
+    let make = |base_es: f64, missing: Option<f64>, low_box: bool, full_box: bool| {
+        checked(make_raw(base_es, missing, low_box, full_box))
     };
 
-    // 1. Only `on_low_es` checkbox (no missing_energy_shield_pct): OnLowEs true, OnFullEs false,
-    //    not_on_low_es false -> 140% recharge, 100% armour (5000), never simultaneous 120%.
-    let r_box = make(1000., None, true, true);
+    // 1. Only `on_low_es` checkbox (no missing_energy_shield_pct): boolean metrics stay mutually
+    //    exclusive (140% recharge, 100% armour = 5000, 200 evasion), while continuous ES hit pools
+    //    refuse to assume 100% MaxEs and report `missing_scenario_input:missing_energy_shield_pct`.
+    let r_box = make_raw(1000., None, true, true);
     approx(r_box.metrics[&EsRechargeRateMult], 140.);
     approx(r_box.metrics[&Armour], 5000.);
     approx(r_box.metrics[&Evasion], 200.);
-    approx(r_box.metrics[&PhysMaxHit], phys_max_hit(2000., 5000.));
+    approx(r_box.metrics[&PhysMaxHit], phys_max_hit(1000., 5000.));
+    assert_only_reason(
+        &r_box,
+        "missing_scenario_input:missing_energy_shield_pct",
+        1,
+    );
+    assert!(r_box.relevant_vars.contains(&MissingEnergyShieldPct));
 
     // 2. Explicit 0% missing ES overrides `on_low_es` checkbox -> not on low ES (120% armour = 6000).
     let r_zero = make(1000., Some(0.), true, true);
@@ -2278,6 +2292,62 @@ fn low_es_and_not_on_low_es_defences_are_mutually_exclusive_across_inputs() {
         approx(r_no_es.metrics[&Evasion], 200.);
         approx(r_no_es.metrics[&PhysMaxHit], phys_max_hit(1000., 5000.));
     }
+
+    // 7. Disciple of Varashta (nodes 56857 + 46091): toggling only `OnLowEs` must never combine
+    //    low-ES recharge with 100%-ES phys armour/pool; supplying `MissingEnergyShieldPct = 65`
+    //    restores complete, exact settlement.
+    let pack = load_pack();
+    let mut djinn = BuildSpec {
+        base_life: 1000.,
+        base_es: 2000.,
+        allocated_passives: vec![56857, 46091],
+        ..Default::default()
+    };
+    activate(&mut djinn, ConditionKey::OnLowEs);
+    let r_djinn_ambig = eval_pack(
+        &pack,
+        djinn.clone(),
+        &[Armour, FireMaxHit, PhysMaxHit, EsRechargeRateMult],
+    );
+    assert_only_reason(
+        &r_djinn_ambig,
+        "missing_scenario_input:missing_energy_shield_pct",
+        1,
+    );
+    approx(r_djinn_ambig.metrics[&EsRechargeRateMult], 140.);
+    approx(r_djinn_ambig.metrics[&Armour], 0.);
+    approx(r_djinn_ambig.metrics[&FireMaxHit], 1000.);
+    approx(r_djinn_ambig.metrics[&PhysMaxHit], 1000.);
+
+    // Even when HitPools bypasses 100% of ES, node 56857 reading CurrentEs still fails closed.
+    let mut djinn_bypass = djinn.clone();
+    add_stat(
+        &mut djinn_bypass,
+        "bypass",
+        "base_all_damage_bypass_energy_shield_%",
+        100.,
+    );
+    let r_djinn_bypass = eval_pack(&pack, djinn_bypass, &[PhysMaxHit, EsRechargeRateMult]);
+    assert_only_reason(
+        &r_djinn_bypass,
+        "missing_scenario_input:missing_energy_shield_pct",
+        1,
+    );
+    approx(r_djinn_bypass.metrics[&PhysMaxHit], 1000.);
+    approx(r_djinn_bypass.metrics[&EsRechargeRateMult], 140.);
+
+    set_var(&mut djinn, MissingEnergyShieldPct, 65.);
+    let expected_low = phys_max_hit(1700., 420.);
+    assert_pack_values(
+        &pack,
+        djinn,
+        [
+            (Armour, 0.),
+            (FireMaxHit, 1700.),
+            (PhysMaxHit, expected_low),
+            (EsRechargeRateMult, 140.),
+        ],
+    );
 }
 
 #[test]
@@ -2477,7 +2547,8 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
     assert_eq!(r3.coverage_gate.modeled_slots, 4);
     assert_eq!(r3.coverage_gate.no_combat_slots, 0);
 
-    // Non-belt equipment carrying local_additional_charm_slots fails closed.
+    // Non-belt equipment, unknown-base Amulet / WeGame Chakra, and pack-backed orphan empty
+    // entity_id Jewellery packets carrying local_additional_charm_slots all fail closed.
     for (name, slot, entity) in [
         (
             "helmet_bad",
@@ -2490,6 +2561,11 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
             SlotKind::Jewellery,
             "Metadata/Items/Rings/FourRing1",
         ),
+        ("orphan_jewellery_empty", SlotKind::Jewellery, ""),
+        ("wg_item:0:Amulet:local", SlotKind::Jewellery, ""),
+        ("wg_item:1:Chakra:local", SlotKind::Jewellery, ""),
+        ("ui_slot:amulet", SlotKind::Jewellery, ""),
+        ("ui_slot:amulet_spoof", SlotKind::Jewellery, "belt"),
     ] {
         let mut bad = charm_b.clone();
         bad.packets.push(entity_item_pkt(
@@ -2503,6 +2579,26 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
         assert_rejected_stat(&r_bad, "unmapped_stat_id", "local_additional_charm_slots");
         approx(r_bad.metrics[&CharmUtilityMult], 150.);
     }
+
+    // Custom `"belt"` entity_id works in both pack-backed and packless synthetic builds.
+    let custom_belt = BuildSpec {
+        packets: vec![
+            entity_item_pkt(
+                "ui_slot:belt",
+                SlotKind::Jewellery,
+                "belt",
+                true,
+                &[
+                    ("local_charm_slots", 1., true),
+                    ("local_additional_charm_slots", 1., true),
+                ],
+            ),
+            passive_pkt("eff", &[("charm_effect_+%_per_empty_charm_slot", 10.)]),
+        ],
+        ..Default::default()
+    };
+    assert_pack_values(&pack, custom_belt.clone(), [(CharmUtilityMult, 120.)]);
+    assert_values(custom_belt, [(CharmUtilityMult, 120.)]);
 }
 
 #[test]

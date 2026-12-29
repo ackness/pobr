@@ -1022,15 +1022,32 @@ impl<'a> SurvivalPass<'a> {
         }
         let eternal_life = v.flag(F::EternalLife, none);
         let es_bypass = (v.eval(K::EsBypassPct, none, 0.0) / 100.0).clamp(0.0, 1.0);
+        let ambiguous_low_es = self.snap.has_ambiguous_low_es();
         let current_es = self.snap.stat(crate::rules::StatRef::CurrentEs);
+        let hit_pool_uses_es = current_es > 0. && es_bypass < 1.0;
+        let mods_use_current_es = ambiguous_low_es
+            && (self.mods.has_active_current_es_tag(&self.snap)
+                || skills
+                    .buffs
+                    .iter()
+                    .any(|b| b.local.mods.has_active_current_es_tag(&self.snap)));
         let usable_es = if eternal_life && es_bypass >= 1.0 {
             self.gate
                 .unsupported
                 .log0("survival", "eternal_life", "unmodeled_full_es_bypass");
             0.0
+        } else if ambiguous_low_es && hit_pool_uses_es {
+            0.0
         } else {
             current_es
         };
+        if ambiguous_low_es && (hit_pool_uses_es || mods_use_current_es) {
+            self.gate.unsupported.log0(
+                "scenario",
+                "missing_energy_shield_pct",
+                "missing_scenario_input:missing_energy_shield_pct",
+            );
+        }
         let guard_on = self.snap.has_cond(ConditionKey::GuardActive);
         let flask_guard = if guard_on {
             self.s.flask_guard.max(self.s.flask_potential_guard)

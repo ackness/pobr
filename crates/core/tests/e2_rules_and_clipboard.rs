@@ -500,3 +500,169 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
     let r_dup_web = common::eval_pack(&pack, dup_web, &[MaxEs]);
     common::assert_reason(&r_dup_web, "unverified_socket_grants");
 }
+
+#[test]
+fn non_sceptre_weapon_clipboard_spirit_and_socket_scaling_resolve_while_native_and_orphan_fail_closed()
+ {
+    use pobr_core::{
+        Augments, BuildSpec, MetricId::*, Provenance, SourceDomain, SourcePacket,
+        build_export::encode_pob_xml, import_build_code,
+    };
+
+    let pack = load_pack();
+    let decoder = &*DECODER;
+    const GIANT_MAUL: &str = "Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace13";
+    const STRIKING_SPEAR: &str = "Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear12";
+
+    let import_weapon = |raw: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{raw}</Item><ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+        );
+        let code = encode_pob_xml(&xml).unwrap();
+        import_build_code(&code, Some(&pack), Some(decoder)).unwrap()
+    };
+
+    // 1. Striking Spear implicit `+20 to Spirit` resolves globally via equipped non-sceptre weapon.
+    let spear_raw = "Rarity: RARE\nDoom Edge\nStriking Spear\nImplicits: 2\n+20 to Spirit\nGrants Skill: Spear Throw\n+10 to Strength";
+    let spear_imp = import_weapon(spear_raw);
+    assert!(spear_imp.build.import_unsupported.is_empty());
+    common::assert_pack_values(&pack, spear_imp.build, [(Spirit, 20.)]);
+
+    // 2. Anima Quarterstaff implicit `10% increased Spirit` scales global Spirit.
+    let qstaff_raw = "Rarity: RARE\nSpirit Staff\nAnima Quarterstaff\nImplicits: 1\n10% increased Spirit\n+10 to Strength";
+    let mut qstaff_imp = import_weapon(qstaff_raw);
+    assert!(qstaff_imp.build.import_unsupported.is_empty());
+    common::add_stat(&mut qstaff_imp.build, "base", "base_spirit", 100.);
+    common::assert_pack_values(&pack, qstaff_imp.build, [(Spirit, 110.)]);
+
+    // 3. Giant Maul + 2x Soul Core of Azcapa (no control stat) grants +30 Spirit with zero issues.
+    let maul_raw = "Rarity: RARE\nAzcapa Maul\nGiant Maul\nSockets: S S\nRune: Soul Core of Azcapa\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}+30 to Spirit\n+10 to Strength";
+    let maul_imp = import_weapon(maul_raw);
+    assert!(maul_imp.build.import_unsupported.is_empty());
+    common::assert_pack_values(&pack, maul_imp.build, [(Spirit, 30.)]);
+
+    // 4. Giant Maul + Soul Core of Azcapa + 100% increased effect of Socketed Soul Cores:
+    //    both PoB Build Code (`normalize`) and Web Clipboard (`normalize_packets`, raw & pre-scaled)
+    //    scale accurately (+15 -> +30) with zero `unverified_socket_grants`.
+    let maul_scaled_raw = "Rarity: RARE\nScaled Azcapa Maul\nGiant Maul\nSockets: S\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}+15 to Spirit\n100% increased effect of Socketed Soul Cores";
+    let maul_scaled_imp = import_weapon(maul_scaled_raw);
+    assert!(
+        maul_scaled_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        maul_scaled_imp.build.import_unsupported
+    );
+    common::assert_pack_values(&pack, maul_scaled_imp.build, [(Spirit, 30.)]);
+
+    for displayed_val in [15., 30.] {
+        let mut sc_aug = Augments::default();
+        sc_aug.names = vec!["Soul Core of Azcapa".into()];
+        let web_maul = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, GIANT_MAUL.into())],
+            skip_base_implicits: true,
+            packets: vec![
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: Provenance {
+                        entity_id: GIANT_MAUL.into(),
+                        augments: Some(Box::new(sc_aug)),
+                        ..Default::default()
+                    },
+                    ..common::item_pkt(
+                        "ui_slot:weapon1",
+                        SlotKind::WeaponMain,
+                        &[("local_soul_core_effect_+%", 100., true)],
+                    )
+                },
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: Provenance {
+                        entity_id: GIANT_MAUL.into(),
+                        mod_tags: Some("".into()),
+                        ..Default::default()
+                    },
+                    ..common::item_pkt(
+                        "ui_slot:weapon1_rune",
+                        SlotKind::WeaponMain,
+                        &[("local_spirit", displayed_val, true)],
+                    )
+                },
+            ],
+            ..Default::default()
+        };
+        common::assert_pack_values(&pack, web_maul, [(Spirit, 30.)]);
+    }
+
+    // 5. Weapon socketed with Idol of the Martyr (`25% reduced Spirit`), unscaled (-25%) and scaled (-50%).
+    let martyr_raw = "Rarity: RARE\nMartyr Maul\nGiant Maul\nSockets: S\nRune: Idol of the Martyr\nImplicits: 2\n{enchant}{rune}Meta Skills gain 40% increased Energy\n{enchant}{rune}25% reduced Spirit\n+10 to Strength";
+    let mut martyr_imp = import_weapon(martyr_raw);
+    assert!(martyr_imp.build.import_unsupported.is_empty());
+    common::add_stat(&mut martyr_imp.build, "base", "base_spirit", 100.);
+    common::assert_pack_values(&pack, martyr_imp.build, [(Spirit, 75.)]);
+
+    let martyr_scaled_raw = "Rarity: RARE\nScaled Martyr Maul\nGiant Maul\nSockets: S\nRune: Idol of the Martyr\nImplicits: 2\n{enchant}{rune}Meta Skills gain 40% increased Energy\n{enchant}{rune}25% reduced Spirit\n100% increased effect of Socketed Augment Items";
+    let mut martyr_scaled_imp = import_weapon(martyr_scaled_raw);
+    assert!(
+        martyr_scaled_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        martyr_scaled_imp.build.import_unsupported
+    );
+    common::add_stat(&mut martyr_scaled_imp.build, "base", "base_spirit", 100.);
+    common::assert_pack_values(&pack, martyr_scaled_imp.build, [(Spirit, 50.)]);
+
+    // 6. Fail-closed boundary: native `SourceDomain::Item` on non-sceptre weapon, passive, armour,
+    //    and orphan `WeaponMain` clipboard packets without an equipped base all report `unexecuted_mod_key`.
+    for stat in ["local_spirit", "local_spirit_+%"] {
+        let native_weapon = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, STRIKING_SPEAR.into())],
+            skip_base_implicits: true,
+            packets: vec![
+                common::entity_item_pkt(
+                    "native_spear",
+                    SlotKind::WeaponMain,
+                    STRIKING_SPEAR,
+                    true,
+                    &[(stat, 20., true)],
+                ),
+                common::passive_pkt("base", &[("base_spirit", 100.)]),
+            ],
+            ..Default::default()
+        };
+        let r_native = common::eval_pack(&pack, native_weapon, &[Spirit]);
+        common::assert_rejected_stat(&r_native, "unexecuted_mod_key", stat);
+        common::approx(r_native.metrics[&Spirit], 100.);
+
+        let orphan_weapon = BuildSpec {
+            packets: vec![
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    ..common::item_pkt("orphan_w", SlotKind::WeaponMain, &[(stat, 20., true)])
+                },
+                common::passive_pkt("base", &[("base_spirit", 100.)]),
+            ],
+            ..Default::default()
+        };
+        let r_orphan = common::eval_pack(&pack, orphan_weapon, &[Spirit]);
+        common::assert_rejected_stat(&r_orphan, "unexecuted_mod_key", stat);
+        common::approx(r_orphan.metrics[&Spirit], 100.);
+
+        let passive_bad = BuildSpec {
+            packets: vec![
+                common::passive_pkt("p_bad", &[(stat, 20.)]),
+                common::passive_pkt("base", &[("base_spirit", 100.)]),
+            ],
+            ..Default::default()
+        };
+        let r_passive = common::eval_pack(&pack, passive_bad, &[Spirit]);
+        common::assert_rejected_stat(&r_passive, "unexecuted_mod_key", stat);
+        common::approx(r_passive.metrics[&Spirit], 100.);
+    }
+}

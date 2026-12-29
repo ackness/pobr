@@ -968,6 +968,16 @@ impl ActorRouter {
             return;
         }
         if *target == TargetSel::SelfItem && !local_proc {
+            if acx.init_snap.has_ambiguous_low_es()
+                && tags.iter().any(mod_store::tag_reads_current_es)
+            {
+                self.reject(
+                    bound,
+                    group,
+                    "missing_scenario_input:missing_energy_shield_pct",
+                );
+                return;
+            }
             let Some(ev) = eval_tags(val, tags, acx.init_snap) else {
                 return;
             };
@@ -1041,6 +1051,16 @@ impl ActorRouter {
         let lo = slot_val(&bound.slot_values, *min_slot);
         let hi = bound.slot_values.get(*max_slot).map_or(lo, |s| s.value);
         if *target == TargetSel::SelfItem && scope.has_weapon {
+            if acx.init_snap.has_ambiguous_low_es()
+                && tags.iter().any(mod_store::tag_reads_current_es)
+            {
+                self.reject(
+                    bound,
+                    group,
+                    "missing_scenario_input:missing_energy_shield_pct",
+                );
+                return;
+            }
             if let (Some(a), Some(b)) = (
                 eval_tags(lo, tags, acx.init_snap),
                 eval_tags(hi, tags, acx.init_snap),

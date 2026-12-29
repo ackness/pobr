@@ -376,7 +376,8 @@ impl Augments {
         expected: &mut BTreeMap<&str, (f64, f64)>,
         raw: &mut bool,
         scaled: &mut bool,
-        updates: &mut Vec<(&'a mut StatSlot, f64)>,
+        non_sceptre_weapon: bool,
+        updates: &mut Vec<(&'a mut StatSlot, f64, Option<&'static str>)>,
     ) -> Result<(usize, bool), Vec<String>> {
         // A multi-stat description may omit implicit slots. Only scale displayed values.
         if c.slots.len() > 1 && c.template.matches('{').count() != c.slots.len() {
@@ -390,15 +391,16 @@ impl Augments {
         let has_placeholder = c.template.contains('{');
         let mut matched = 0usize;
         for s in &mut c.slots {
-            let (base, result) = expected
-                .remove(crate::clipboard::canonical_stat(&s.stat_id))
-                .ok_or_else(Vec::new)?;
+            let (lookup_id, global_id) = socket_stat_lookup(&s.stat_id, non_sceptre_weapon);
+            let (base, result) = expected.remove(lookup_id).ok_or_else(Vec::new)?;
             if has_placeholder {
                 *raw &= (s.value - base).abs() < 1e-7;
                 *scaled &= (s.value - result).abs() < 1e-7;
-                updates.push((s, result));
+                updates.push((s, result, global_id));
             } else if s.value != base || result != base {
                 return Err(Vec::new());
+            } else if global_id.is_some() {
+                updates.push((s, result, global_id));
             }
             matched += 1;
         }
@@ -432,6 +434,7 @@ impl Augments {
             self.normalize_unscaled_rows(runes, class, pack)?;
             return Ok(Box::new(self));
         }
+        let non_sceptre_weapon = is_non_sceptre_weapon_class(pack, class);
         let mut expected = self
             .grants(pack, class, false, false)
             .ok_or_else(Vec::new)?;
@@ -443,8 +446,14 @@ impl Augments {
             let LineDecode::Resolved(c) = line else {
                 return Err(Vec::new());
             };
-            let (matched, is_fox) =
-                self.match_rune_row(c, &mut expected, &mut raw, &mut scaled, &mut updates)?;
+            let (matched, is_fox) = self.match_rune_row(
+                c,
+                &mut expected,
+                &mut raw,
+                &mut scaled,
+                non_sceptre_weapon,
+                &mut updates,
+            )?;
             matched_runes += matched;
             if is_fox {
                 clear_fox.push(idx);
@@ -459,8 +468,12 @@ impl Augments {
             class,
             pack,
         )?;
-        for (s, value) in updates {
+        for (s, value, global_id) in updates {
             s.value = value;
+            if let Some(id) = global_id {
+                s.stat_id = id.to_owned();
+                s.is_local = false;
+            }
         }
         for idx in clear_fox {
             if let LineDecode::Resolved(c) = &mut runes[idx].1 {
@@ -498,6 +511,7 @@ impl Augments {
             self.normalize_unscaled_packets(target_pkts, class, pack)?;
             return Ok((Box::new(self), 0));
         }
+        let non_sceptre_weapon = is_non_sceptre_weapon_class(pack, class);
         let mut expected = self
             .grants(pack, class, false, false)
             .ok_or_else(Vec::new)?;
@@ -517,7 +531,7 @@ impl Augments {
                     clear_fox.push((pi, si));
                     continue;
                 }
-                let canon = crate::clipboard::canonical_stat(&stat.stat_id);
+                let (canon, _) = socket_stat_lookup(&stat.stat_id, non_sceptre_weapon);
                 if expected.contains_key(canon) {
                     grouped.entry(canon).or_default().push((pi, si));
                 } else if strict {
@@ -528,6 +542,7 @@ impl Augments {
         let (mut raw, mut scaled) = (true, true);
         let mut matched_runes = 0usize;
         let mut updates = Vec::new();
+        let mut renames = Vec::new();
         let mut drop_locs = clear_fox;
         let consumed_fox = !drop_locs.is_empty();
         for (canon, locs) in grouped {
@@ -542,6 +557,14 @@ impl Augments {
                 updates.push((locs[0], result));
                 drop_locs.extend_from_slice(&locs[1..]);
             }
+            if non_sceptre_weapon {
+                renames.extend(locs.iter().filter_map(|&loc| {
+                    equipment::non_sceptre_weapon_spirit_stat(
+                        &target_pkts[loc.0].slots[loc.1].stat_id,
+                    )
+                    .map(|id| (loc, id))
+                }));
+            }
             matched_runes += locs.len();
         }
         self.finish_expected_grants(
@@ -555,6 +578,11 @@ impl Augments {
         for ((pi, si), value) in updates {
             target_pkts[pi].slots[si].value = value;
         }
+        for ((pi, si), id) in renames {
+            let slot = &mut target_pkts[pi].slots[si];
+            slot.stat_id = id.to_owned();
+            slot.is_local = false;
+        }
         if strict {
             remove_packet_slots(target_pkts, &drop_locs);
             remove_packet_slots(mod_packets, &control_locs);
@@ -564,6 +592,31 @@ impl Augments {
         }
         Ok((Box::new(self), control_locs.len()))
     }
+}
+
+fn is_non_sceptre_weapon_class(pack: &GamePack, class: u16) -> bool {
+    let mut matched = false;
+    for b in &pack.base_items {
+        if b.item_class != class {
+            continue;
+        }
+        if !b.id.contains("/Weapons/")
+            || equipment::item_category(&b.id) == Some(equipment::ItemCategory::Sceptre)
+        {
+            return false;
+        }
+        matched = true;
+    }
+    matched
+}
+
+fn socket_stat_lookup(stat_id: &str, non_sceptre_weapon: bool) -> (&str, Option<&'static str>) {
+    if non_sceptre_weapon
+        && let Some(global_id) = equipment::non_sceptre_weapon_spirit_stat(stat_id)
+    {
+        return (global_id, Some(global_id));
+    }
+    (crate::clipboard::canonical_stat(stat_id), None)
 }
 
 fn remove_packet_slots(pkts: &mut [SourcePacket], locs: &[(usize, usize)]) {
