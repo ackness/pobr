@@ -818,7 +818,11 @@ impl BuffInput {
             put("ally_guard_seconds", l.ally_guard * duration);
             put("ally_guard_interval_seconds", 6.);
         }
-        if self.duration.is_some() || l.mods.contains(K::SkillDuration) {
+        if tags.matches(TagMask::CURSE, TagMask::NONE)
+            && p.flag(crate::FlagId::InfiniteCurseDuration, tags)
+        {
+            put("infinite_duration", 1.);
+        } else if self.duration.is_some() || l.mods.contains(K::SkillDuration) {
             put("duration_mult", 100.0 * duration);
             if let Some(ms) = self.duration {
                 put("duration_seconds", ms * duration / 1000.0);

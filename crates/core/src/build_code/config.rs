@@ -87,6 +87,11 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionShapeshiftToAnimal", C::ChangedToAnimalRecently),
     ("conditionEnemyDebilitated", C::EnemyDebilitated),
     ("conditionChannelling", C::Channelling),
+    ("conditionNoLifeFlaskUsesLeft", C::NoLifeFlaskUses),
+    ("conditionCastSpellRecently", C::CastSpellRecently),
+    ("conditionEnemyOnChilledGround", C::EnemyOnChilledGround),
+    ("conditionEnemyOnShockedGround", C::EnemyOnShockedGround),
+    ("conditionEnemyCoveredInAsh", C::EnemyCoveredInAsh),
 ];
 pub(crate) const VARS: &[(&str, V)] = &[
     ("multiplierCombo", V::Combo),
@@ -129,6 +134,11 @@ pub(crate) const EXPOSURES: [&str; 3] = [
     "conditionEnemyFireExposure",
     "conditionEnemyColdExposure",
     "conditionEnemyLightningExposure",
+];
+pub(crate) const RISING_TEMPEST: [&str; 3] = [
+    "risingTempestFire",
+    "risingTempestCold",
+    "risingTempestLightning",
 ];
 pub(crate) const MANA: &str = "multiplierCurrentManaPercentage";
 
@@ -245,6 +255,20 @@ pub(super) fn read(
         if let Some(value) = input.number(key) {
             sc.vars.insert(var, value);
         }
+    }
+    let mut tempest = None;
+    let mut tempest_ok = true;
+    for key in RISING_TEMPEST {
+        if input.nodes.contains_key(key) {
+            match input.read::<bool>(key, "boolean", |_| true) {
+                Some(on) => *tempest.get_or_insert(0.) += f64::from(on),
+                None => tempest_ok = false,
+            }
+        }
+    }
+    if tempest_ok && let Some(count) = tempest {
+        sc.vars
+            .insert(V::ElementalSkillsUsedLastEightSeconds, count);
     }
     for (i, (enable, count)) in CHARGES.into_iter().enumerate() {
         let active = input.enabled(enable);

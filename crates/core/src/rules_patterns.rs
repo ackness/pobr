@@ -60,7 +60,8 @@ fn requires_history(id: &str) -> bool {
     let repeated = id.contains("_every_") && id.contains("_seconds_while_")
         || id.contains("_per_second_ever_")
         || id.ends_with("_to_reapply_on_expiry");
-    let previous_hits = id.ends_with("_youve_been_hit_with_recently")
+    let previous_hits = id == "crushing_blow"
+        || id.ends_with("_youve_been_hit_with_recently")
         || id.ends_with("_seconds_after_being_hit")
         || id.ends_with("_recently") && id.contains("_per_") && id.contains("_damage_taken")
         || id.ends_with("_lost_to_enemy_hits")
@@ -276,6 +277,9 @@ fn try_condition_suffix(
         (&["_while_there_no_enemies_surrounding_you"], Cond(C::NoNearbyEnemies, false)),
         (&["_against_full_life_enemies", "_vs_enemies_on_full_life"], Cond(C::EnemyFullLife, false)),
         (&["_if_not_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, true)),
+        (&["_if_cast_spell_recently"], Cond(C::CastSpellRecently, false)),
+        (&["_if_not_cast_spell_recently"], Cond(C::CastSpellRecently, true)),
+        (&["_if_sprinted_recently"], Cond(C::SprintedRecently, false)),
         (&["_while_you_have_arcane_surge"], Cond(C::ArcaneSurge, false)),
         (&["_while_archon", "_while_affected_by_archon"], Cond(C::ArchonActive, false)),
         (&["_while_dual_wielding"], Cond(C::DualWielding, false)),
@@ -682,6 +686,8 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
         ("_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::NONE),
         ("_duration_+%", K::SkillDuration, INC, TM::NONE),
         ("_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
+        ("_detonation_time_+%", K::DetonationTime, INC, TM::NONE),
+        ("_detonation_time_+%_final", K::DetonationTime, MORE, TM::NONE),
         ("_stun_multiplier_+%", K::Buildup, INC, TM::STUN),
         ("_stun_buildup_+%", K::Buildup, INC, TM::STUN),
         ("_freeze_multiplier_+%", K::Buildup, INC, TM::FREEZE),

@@ -29,6 +29,8 @@ pub(crate) struct StatSnapshot {
     pub max_mana: f64,
     pub max_es: f64,
     pub ward: f64,
+    pub max_ward: f64,
+    pub detonation_time: f64,
     pub armour: f64,
     pub evasion: f64,
     pub block_chance: f64,
@@ -262,6 +264,8 @@ impl StatSnapshot {
             S::ArchonEffect => self.archon_effect,
             S::StolenSightEffect => self.stolen_sight,
             S::TargetsPierced => self.impact.path.map_or(0., |p| f64::from(p.pierced)),
+            S::MaxWard => self.max_ward,
+            S::DetonationTime => self.detonation_time,
         }
     }
 
@@ -286,7 +290,9 @@ impl StatSnapshot {
             ScenarioVar::CriticalWeaknessStacks => {
                 value.floor().clamp(0., super::CRITICAL_WEAKNESS_LIMIT)
             }
-            ScenarioVar::SacrificialFlames => value.floor().clamp(0., 3.),
+            ScenarioVar::SacrificialFlames | ScenarioVar::ElementalSkillsUsedLastEightSeconds => {
+                value.floor().clamp(0., 3.)
+            }
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,
             ScenarioVar::PlayerMaxLife => self.max_life,
@@ -457,6 +463,12 @@ impl StatSnapshot {
             }
             C::EnemyRareOrUnique => has(cond) || has(C::EnemyRare) || has(C::EnemyUnique),
             C::WhileMoving => has(cond) || has(C::Sprinting) || has(C::DodgeRolling),
+            C::SprintedRecently => {
+                has(cond) || has(C::Sprinting) || self.within(V::SecondsSinceLongSprint, 4.)
+            }
+            C::EnemyOnIgnitedGround => {
+                has(cond) || self.within(V::SecondsSinceIgnitedGroundDropped, 8.)
+            }
             C::StunnedRecently => has(cond) || has(C::HeavyStunnedRecently),
             C::WhileLeeching => {
                 has(cond)

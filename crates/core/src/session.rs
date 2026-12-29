@@ -136,6 +136,9 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::EnemyDebilitated,
     ConditionKey::EnemyStunned,
     ConditionKey::EnemyElectrocuted,
+    ConditionKey::SprintedRecently,
+    ConditionKey::EnemyOnIgnitedGround,
+    ConditionKey::EnemyCoveredInAsh,
 ];
 
 /// Single evaluation output always carrying honest `coverage_gate`.
@@ -765,13 +768,36 @@ define_metrics!(
     LifeRecoup = amount(K::LifeRecoup, T::NONE),
     ManaRecoup = amount(K::ManaRecoup, T::NONE),
     LifeLeechAmount = mult(K::LeechAmount, T::LIFE),
-    StunBuildup = player.buildup(skill, T::STUN),
+    StunBuildup = if build.deals_no_damage {
+        player.buildup(skill, T::STUN)
+    } else {
+        out.hits
+            .mean(|h| h.stun_buildup, player.buildup(skill, T::STUN))
+    },
     FreezeBuildup = out.freeze_buildup,
     ArmourBreakAmount = 100. * player.armour_break_mult(skill),
     SlowPotency = player.eval(K::SlowPotency, skill, 100.),
     MaimChance = chance(T::MAIM),
     BlindChance = chance(T::BLIND),
-    KnockbackChance = chance(T::KNOCKBACK),
+    KnockbackChance = on_hit(match out.hits.hands.as_slice() {
+        [] => player.chance_on_hit(skill, T::KNOCKBACK),
+        hands => {
+            hands
+                .iter()
+                .map(|h| {
+                    let base = player.chance_on_hit(h.ctx, T::KNOCKBACK);
+                    let crit = player.chance_on_hit(h.ctx | T::CRITICAL, T::KNOCKBACK);
+                    let q = if h.hit.hit_chance > 0. {
+                        (h.hit.crit_chance / h.hit.hit_chance).clamp(0., 1.)
+                    } else {
+                        0.
+                    };
+                    ((1. - q) * base + q * crit).clamp(0., 1.)
+                })
+                .sum::<f64>()
+                / hands.len() as f64
+        }
+    }),
     KnockbackDistanceMult = mult(K::KnockbackDistance, skill),
     CurseDelayMult = mult(K::CurseDelay, skill | T::CURSE),
     MaxWard = out.survival.max_ward,

@@ -150,6 +150,8 @@ impl TagMask {
     pub const AFTERSHOCK: Self = Self(1 << 123);
     pub const PROXY: Self = Self(1 << 124);
     pub const FLAMMABILITY: Self = Self(1 << 125);
+    pub const FIRE_SKILL: Self = Self(1 << 126);
+    pub const IMPALE: Self = Self(1 << 127);
     pub const INDIRECT: Self =
         Self(Self::PROXY.0 | Self::TOTEM.0 | Self::TRAP.0 | Self::TRIGGERED.0 | Self::MINION.0);
 
@@ -431,6 +433,19 @@ pub enum ConditionKey {
     Channelling,
     TotemActive,
     ArchonActive,
+    EnemyInYourStorm,
+    InYourStorm,
+    EnemyOnChilledGround,
+    EnemyOnIgnitedGround,
+    EnemyOnShockedGround,
+    EnemyCoveredInAsh,
+    NoLifeFlaskUses,
+    CastSpellRecently,
+    SprintedRecently,
+    EnemyUndead,
+    EnemyBeast,
+    #[serde(skip)]
+    DetonationHit,
 }
 
 /// Named numeric scenario variables referenced by scaling/threshold tags.
@@ -587,6 +602,8 @@ pub enum ScenarioVar {
     SecondsSinceLowLifeRecovery,
     MissingEnergyShieldPct,
     SelfCurses,
+    RageSpentRecently,
+    ElementalSkillsUsedLastEightSeconds,
 }
 
 impl ScenarioVar {
@@ -726,6 +743,8 @@ pub enum StatRef {
     ArchonEffect,
     StolenSightEffect,
     TargetsPierced,
+    MaxWard,
+    DetonationTime,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -931,6 +950,13 @@ pub enum FlagId {
     ChargeCycle,
     LoseRageAtMaximum,
     BlindOnShock,
+    AlwaysFreeze,
+    AlwaysIgnite,
+    IgniteDealsChaos,
+    DoubleFlammability,
+    InfiniteCurseDuration,
+    SurpassingWither,
+    WitherNeverExpires,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1270,6 +1296,13 @@ pub enum ModKey {
     BuffEffect,
     ProjectileSpeed,
     SurroundedOffset,
+    CoverInAshDuration,
+    WitherStacksOnHit,
+    WitherThresholdChance,
+    ImpalesOnHit,
+    ImpaleMagnitude,
+    CorrosionArmourBreakPct,
+    DetonationTime,
     // Item-local weapon stats settled before actor aggregation
     LocalWeaponPhysPct,
     LocalBaseSplit(DamageType),
@@ -1308,7 +1341,8 @@ impl ModKey {
                         | Self::MaxPhysDamageReduction
                         | Self::MaxAilmentMagnitude
                         | Self::ArmourDefendPct
-                ))
+                )
+                && !(self == Self::BuffDuration && req == TagMask::WITHER))
             || (matches!(self, Self::BuffEffect)
                 && (!matches!(mode, AggMode::Inc | AggMode::More)
                     || (req.0

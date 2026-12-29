@@ -2115,11 +2115,16 @@ fn linked_speed_and_damage_scale_independently_after_support_eligibility() {
     };
     let slam = "SupportSlamAftershocksPlayer";
     let rampage = compare("BearRampagePlayer", slam, 0.85, 1.);
-    assert_rejected_stat(
-        &rampage,
-        "unmapped_stat_id",
+    for id in [
         "number_of_dual_cascade_aftershocks",
-    );
+        "aftershock_damage_+%_final_from_support_dual_cascade_aftershocks",
+        "aftershock_area_of_effect_+%_final_from_support_dual_cascade_aftershocks",
+    ] {
+        common::assert_no_unsupported_stat(&rampage, id);
+    }
+    approx(rampage.skill_use["expected_repeats"], 1.);
+    approx(rampage.skill_use["repeat_damage_mult"], 65.);
+    approx(rampage.skill_use["aftershock_area_mult"], 70.);
     let fissure = compare("SunderPlayer", slam, 1., 1.);
     assert_rejected_stat(&fissure, "inapplicable_support", slam);
     let rain = compare("RainOfArrowsPlayer", "SupportTitanicArrowsPlayer", 0.7, 1.);
@@ -5851,4 +5856,564 @@ fn live_grants_and_rewinds_keep_their_source_and_independent_stats() {
             count
         );
     }
+}
+
+#[test]
+fn opening_blows_dual_wield_local_stun_and_impale_follow_each_weapon_and_condition() {
+    use ConditionKey::{EnemyFrozen, EnemyFullLife};
+    let mut b = BuildSpec {
+        weapons: vec![
+            main_hand(100., 1., 20.),
+            WeaponSpec {
+                slot: WeaponOff,
+                ..main_hand(100., 1., 20.)
+            },
+        ],
+        ..Default::default()
+    };
+    b.scenario.apply_crit_average = true;
+    add_passives(
+        &mut b,
+        "opening",
+        &[
+            ("opening_strike_critical_strike_chance_+%", 50.),
+            ("opening_strike_critical_damage_bonus_+", 40.),
+            ("opening_blows_crush_targets", 1.),
+            ("hit_damage_stun_multiplier_+%", 30.),
+        ],
+    );
+    b.packets.push(local_roll(
+        "mh_freeze",
+        WeaponMain,
+        "local_always_freeze_on_opening_strike",
+        1.,
+    ));
+    b.packets.push(local_roll(
+        "mh_stun",
+        WeaponMain,
+        "local_hit_damage_stun_multiplier_+%",
+        50.,
+    ));
+    b.packets.push(local_roll(
+        "oh_stun",
+        WeaponOff,
+        "local_hit_damage_stun_multiplier_+%",
+        20.,
+    ));
+
+    // Ineligible when EnemyFullLife is inactive: 20% crit * +100% bonus => 120.0 avg hit;
+    // dual-wield local stun buildup settles per hand (180 main, 150 off => 165 mean) with zero unexecuted_mod_key.
+    let closed = checked(eval_build(
+        b.clone(),
+        &[
+            MainHandAvgHit,
+            OffHandAvgHit,
+            CritChance,
+            CritMult,
+            StunBuildup,
+        ],
+    ));
+    approx(closed.metrics[&CritChance], 0.20);
+    approx(closed.metrics[&CritMult], 2.0);
+    approx(closed.metrics[&MainHandAvgHit], 120.);
+    approx(closed.metrics[&OffHandAvgHit], 120.);
+    approx(closed.metrics[&StunBuildup], 165.);
+    approx(closed.skill_use["stun_buildup_mult"], 180.);
+    approx(closed.skill_use["off_hand_stun_buildup_mult"], 150.);
+    assert!(!closed.skill_use.contains_key("crush_on_hit_pct"));
+    assert!(!closed.skill_use.contains_key("freeze_on_hit_pct"));
+
+    // Active Opening Blow: 30% crit * +140% bonus => 100 * (1 + 0.30 * 1.40) = 142.0;
+    // Crush applies globally while local guaranteed freeze applies only to main hand.
+    let open = checked(eval_build(
+        with_condition(&b, EnemyFullLife, true),
+        &[MainHandAvgHit, CritChance, CritMult, StunBuildup],
+    ));
+    approx(open.metrics[&CritChance], 0.30);
+    approx(open.metrics[&CritMult], 2.40);
+    approx(open.metrics[&MainHandAvgHit], 142.);
+    approx(open.metrics[&StunBuildup], 165.);
+    approx(open.skill_use["crush_on_hit_pct"], 100.);
+    approx(open.skill_use["crush_duration_seconds"], 4.);
+    approx(open.skill_use["freeze_on_hit_pct"], 100.);
+    assert!(!open.skill_use.contains_key("off_hand_freeze_on_hit_pct"));
+
+    // Spell while holding weapons never inherits local weapon stun buildup.
+    let mut caster = b.clone();
+    caster.spell_base = Some(spell(&[DamageType::Physical], 100.));
+    let spell_rep = checked(eval_build(caster, &[StunBuildup]));
+    approx(spell_rep.metrics[&StunBuildup], 130.);
+
+    // Local stun modifier on an unequipped off-hand still fails closed.
+    let mut missing_oh = b.clone();
+    missing_oh.weapons.truncate(1);
+    assert_rejected_stat(
+        &eval_build(missing_oh, &[StunBuildup]),
+        "unexecuted_mod_key",
+        "local_hit_damage_stun_multiplier_+%",
+    );
+
+    // Crushing Blow requires multi-hit Heavy Stun meter history and stays honestly gated.
+    let mut cb = physical(100.);
+    add_stat(&mut cb, "cb", "crushing_blow", 1.);
+    assert_rejected_stat(
+        &eval_build(cb, &[CombinedDps]),
+        "complex_mechanic",
+        "crushing_blow",
+    );
+
+    // Impale: 30% of pre-mitigation eligible hit damage * ImpaleMagnitude; does not inflate CombinedDps.
+    let mut imp = BuildSpec {
+        weapons: vec![
+            main_hand(100., 1., 0.),
+            WeaponSpec {
+                slot: WeaponOff,
+                ..main_hand(100., 1., 0.)
+            },
+        ],
+        ..Default::default()
+    };
+    imp.scenario.enemy_armour = Some(10_000.);
+    add_passives(
+        &mut imp,
+        "imp",
+        &[
+            ("inflict_impale_X_times_on_hit", 1.),
+            ("impale_magnitude_+%", 20.),
+            ("spell_impale_magnitude_+%", 40.),
+            ("non_skill_base_physical_damage_%_to_gain_as_cold", 50.),
+        ],
+    );
+    imp.packets.push(local_roll(
+        "mh_imp",
+        WeaponMain,
+        "local_hits_with_this_weapon_inflict_X_impales_against_frozen_enemies",
+        2.,
+    ));
+    let base_imp = checked(eval_build(imp.clone(), &[MainHandAvgHit, CombinedDps]));
+    approx(base_imp.skill_use["impale_magnitude_mult"], 120.);
+    approx(base_imp.skill_use["impales_on_hit"], 1.);
+    approx(base_imp.skill_use["off_hand_impales_on_hit"], 1.);
+    // Pre-mitigation phys is 100 (despite 10k enemy armour): 100 * 0.30 * 1.20 = 36.0; spell_impale_magnitude_+% is ineligible.
+    approx(base_imp.skill_use["impale_damage_per_stack"], 36.);
+    approx(
+        base_imp.metrics[&CombinedDps],
+        base_imp.metrics[&MainHandAvgHit],
+    );
+
+    add_stat(&mut imp, "cold_imp", "base_cold_damage_can_impale", 1.);
+    activate(&mut imp, EnemyFrozen);
+    let frozen_imp = checked(eval_build(imp, &[CombinedDps]));
+    approx(frozen_imp.skill_use["impales_on_hit"], 3.);
+    approx(frozen_imp.skill_use["off_hand_impales_on_hit"], 1.);
+    // (100 phys + 50 cold) * 0.30 * 1.20 = 54.0.
+    approx(frozen_imp.skill_use["impale_damage_per_stack"], 54.);
+
+    let spell_imp = checked(eval_build(
+        BuildSpec {
+            spell_base: Some(spell(&[DamageType::Physical], 100.)),
+            packets: vec![passive_pkt(
+                "sp_imp",
+                &[
+                    ("inflict_impale_X_times_on_hit", 1.),
+                    ("impale_magnitude_+%", 20.),
+                    ("spell_impale_magnitude_+%", 40.),
+                ],
+            )],
+            ..Default::default()
+        },
+        &[CombinedDps],
+    ));
+    approx(spell_imp.skill_use["impale_magnitude_mult"], 160.);
+    approx(spell_imp.skill_use["impale_damage_per_stack"], 48.);
+
+    // Trap and Totem hits compute Impale while still excluding player leech and local weapon procs.
+    for proxy_type in ["Trap", "Totem"] {
+        let mut proxy_imp = physical_with(
+            100.,
+            "proxy_imp",
+            &[
+                ("inflict_impale_X_times_on_hit", 2.),
+                ("impale_magnitude_+%", 50.),
+                (
+                    "base_life_leech_from_physical_attack_damage_permyriad",
+                    500.,
+                ),
+            ],
+        );
+        proxy_imp.active_skill_types = ["Attack", proxy_type].map(String::from).into();
+        proxy_imp.packets.push(local_roll(
+            "mh_imp_local",
+            WeaponMain,
+            "local_hits_with_this_weapon_inflict_X_impales_against_frozen_enemies",
+            2.,
+        ));
+        activate(&mut proxy_imp, EnemyFrozen);
+        let r_proxy = checked(eval_build(proxy_imp, &[MainHandAvgHit]));
+        approx(r_proxy.skill_use["impales_on_hit"], 2.);
+        approx(r_proxy.skill_use["impale_damage_per_stack"], 45.);
+        assert!(!r_proxy.skill_use.contains_key("unresisted_life_leech"));
+    }
+    let mut cluster = skill("ClusterTrapPlayer", 20);
+    cluster.weapons = vec![main_hand(100., 1., 0.)];
+    set_var(&mut cluster, ScenarioVar::TriggerRate, 1.);
+    let r_cluster = pack_eval(cluster, &[MainHandAvgHit]);
+    approx(r_cluster.skill_use["impales_on_hit"], 3.);
+    approx(r_cluster.skill_use["impale_magnitude_mult"], 300.);
+    approx(
+        r_cluster.skill_use["impale_damage_per_stack"],
+        r_cluster.metrics[&MainHandAvgHit] * 0.90,
+    );
+}
+
+#[test]
+fn temporalis_cooldown_floor_druidic_rage_ward_break_and_conditional_offence() {
+    use ConditionKey::*;
+    use pobr_core::ProjectilePath;
+
+    // Temporalis (`unique_cooldown_modifier_ms`): non-cooldown skill stays uncapped; cooldown skills floor at 100ms base.
+    let mut no_cd = physical_with(
+        100.,
+        "temp",
+        &[
+            ("unique_cooldown_modifier_ms", -2000.),
+            ("support_cooldown_reduction_cooldown_recovery_+%", 25.),
+        ],
+    );
+    let r_nocd = checked(eval_build(no_cd.clone(), &[CombinedAps]));
+    approx(r_nocd.metrics[&CombinedAps], 1.);
+    assert!(!r_nocd.skill_use.contains_key("interval_seconds"));
+
+    no_cd.skill_cooldown_ms = Some(3000.);
+    let r_3s = checked(eval_build(no_cd.clone(), &[CombinedAps]));
+    // (3000 - 2000)ms = 1.0s / 1.25 = 0.80s.
+    approx(r_3s.skill_use["interval_seconds"], 0.80);
+
+    no_cd.skill_cooldown_ms = Some(1500.);
+    let r_floor = checked(eval_build(no_cd.clone(), &[CombinedAps]));
+    // ((1500 - 2000).max(0) / 1000 / 1.25).max(min(1.5 / 1.25, 0.10)) = 0.10s (CDR cannot push below 100ms).
+    approx(r_floor.skill_use["interval_seconds"], 0.10);
+
+    // Sub-100ms base cooldowns stay below 100ms under negative flat modifiers, and positive flat modifiers add before CDR.
+    no_cd.skill_cooldown_ms = Some(50.);
+    let r_sub100 = checked(eval_build(no_cd, &[CombinedAps]));
+    approx(r_sub100.skill_use["interval_seconds"], 0.04);
+
+    let mut pos_cd = physical_with(
+        100.,
+        "pos_cd",
+        &[
+            ("unique_cooldown_modifier_ms", 500.),
+            ("support_cooldown_reduction_cooldown_recovery_+%", 25.),
+        ],
+    );
+    pos_cd.skill_cooldown_ms = Some(50.);
+    let r_pos = checked(eval_build(pos_cd, &[CombinedAps]));
+    approx(r_pos.skill_use["interval_seconds"], 0.44);
+
+    // Primal Hunger (`keystone_druidic_rage`): 100% more MaxRage, 1 Rage/s per 4 Rage spent recently, 0 Rage damage effect.
+    let mut rage = physical_with(
+        100.,
+        "primal",
+        &[("maximum_rage", 10.), ("keystone_druidic_rage", 1.)],
+    );
+    set_var(&mut rage, Rage, 40.);
+    set_var(&mut rage, ScenarioVar::RageSpentRecently, 15.);
+    let r_rage = checked(eval_build(rage, &[MaxRage, MainHandAvgHit]));
+    approx(r_rage.metrics[&MaxRage], 80.);
+    approx(r_rage.metrics[&MainHandAvgHit], 100.);
+    approx(r_rage.skill_use["rage_per_second"], 3.);
+
+    // Break Armour % of Maximum Ward (uses max_ward even when MissingWardPct > 0; attack-only).
+    let mut ward_break = physical_with(
+        100.,
+        "wb",
+        &[
+            ("base_maximum_ward", 500.),
+            ("break_armour_on_attack_hit_%_of_max_ward", 30.),
+        ],
+    );
+    set_var(&mut ward_break, ScenarioVar::MissingWardPct, 60.);
+    let r_wb = checked(eval_build(ward_break.clone(), &[MaxWard]));
+    approx(r_wb.metrics[&MaxWard], 500.);
+    approx(r_wb.skill_use["armour_break_on_hit"], 150.);
+    ward_break.spell_base = Some(spell(&[DamageType::Physical], 100.));
+    let r_wb_spell = checked(eval_build(ward_break, &[MaxWard]));
+    assert!(!r_wb_spell.skill_use.contains_key("armour_break_on_hit"));
+
+    // Projectiles Pierce enemies with Fully Broken Armour.
+    let mut pierce = physical_with(
+        100.,
+        "pierce_broken",
+        &[("projectiles_pierce_enemies_with_fully_broken_armour", 100.)],
+    );
+    pierce.active_skill_types = ["Attack", "Projectile"].map(String::from).into();
+    pierce.scenario.projectile = Some(ProjectilePath::default());
+    let r_unbroken = checked(eval_build(pierce.clone(), &[MainHandAvgHit]));
+    assert!(!r_unbroken.skill_use.contains_key("pierce_chance_pct"));
+    activate(&mut pierce, EnemyArmourBroken);
+    let r_broken = checked(eval_build(pierce, &[MainHandAvgHit]));
+    approx(r_broken.skill_use["pierce_chance_pct"], 100.);
+
+    // BASIC_QUARTERSTAFF has 10% base crit: 0.90 * 0.20 + 0.10 * 1.00 = 0.28; ineligible on Sword (0.20).
+    let mut qstaff = weapon_without_implicits(BASIC_QUARTERSTAFF);
+    qstaff.active_skill_types = ["Attack", "Area", "Melee"].map(String::from).into();
+    add_passives(
+        &mut qstaff,
+        "kb",
+        &[
+            ("area_skill_knockback_chance_%", 20.),
+            ("knockback_on_crit_with_quarterstaff", 1.),
+        ],
+    );
+    assert_pack(qstaff.clone(), [(KnockbackChance, 0.28)]);
+    qstaff.equipped_bases[0].1 =
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame".into();
+    assert_pack(qstaff, [(KnockbackChance, 0.20)]);
+
+    // Storm, ground, undead, no-flask, spell-AoE, and beast-companion culling conditions.
+    let mut storm_ground = BuildSpec {
+        spell_base: Some(spell(
+            &[DamageType::Fire, DamageType::Cold, DamageType::Lightning],
+            100.,
+        )),
+        packets: vec![passive_pkt(
+            "sg",
+            &[
+                ("enemies_in_your_storms_have_resist_all_elements_%", -20.),
+                ("skill_speed_+%_while_in_storm_skills_you_use_yourself", 25.),
+                ("enemies_in_chilled_ground_take_+%_fire_damage", 25.),
+                ("enemies_in_ignited_ground_take_+%_cold_damage", 25.),
+                (
+                    "all_lightning_damage_to_enemies_on_shocked_ground_can_electrocute",
+                    1.,
+                ),
+                ("spell_area_of_effect_+%_if_not_cast_spell_recently", 30.),
+                ("damage_against_undead_+%", 30.),
+            ],
+        )],
+        ..Default::default()
+    };
+    let r_sg0 = checked(eval_build(
+        storm_ground.clone(),
+        &[MainHandAvgHit, CombinedAps, AreaOfEffect],
+    ));
+    approx(r_sg0.metrics[&MainHandAvgHit], 300.);
+    approx(r_sg0.metrics[&CombinedAps], 1.);
+    approx(r_sg0.metrics[&AreaOfEffect], 130.);
+    assert!(!r_sg0.skill_use.contains_key("electrocute_buildup_hit"));
+
+    for c in [
+        EnemyInYourStorm,
+        InYourStorm,
+        EnemyOnChilledGround,
+        EnemyOnShockedGround,
+        CastSpellRecently,
+        EnemyUndead,
+    ] {
+        activate(&mut storm_ground, c);
+    }
+    set_var(
+        &mut storm_ground,
+        ScenarioVar::SecondsSinceIgnitedGroundDropped,
+        3.,
+    );
+    let r_sg1 = checked(eval_build(
+        storm_ground,
+        &[MainHandAvgHit, CombinedAps, AreaOfEffect],
+    ));
+    // Each 100 base * 1.30 (undead) = 130; -20% enemy elem res => * 1.20 = 156;
+    // Fire & Cold each take +25% => 156 * 1.25 = 195; Lightning = 156 => total 195 + 195 + 156 = 546.
+    approx(r_sg1.metrics[&MainHandAvgHit], 546.);
+    approx(r_sg1.metrics[&CombinedAps], 1.25);
+    approx(r_sg1.metrics[&AreaOfEffect], 100.);
+    approx(r_sg1.skill_use["electrocute_buildup_hit"], 156.);
+    assert!(r_sg1.derived_conditions.contains(&EnemyOnIgnitedGround));
+
+    let mut cull = physical_with(
+        65.,
+        "beast_cull",
+        &[
+            ("attack_damage_+%_when_no_remaining_life_flask_uses", 20.),
+            (
+                "culling_strike_vs_beasts_while_in_presence_of_beast_companion",
+                1.,
+            ),
+        ],
+    );
+    assert_values(cull.clone(), [(CombinedDps, 65.)]);
+    activate(&mut cull, EnemyBeast);
+    assert_values(cull.clone(), [(CombinedDps, 65.)]);
+    activate(&mut cull, NoLifeFlaskUses);
+    activate(&mut cull, CompanionInPresence);
+    // 65 * 1.20 = 78 hit DPS; normal cull threshold 35% => 78 / 0.65 = 120.0.
+    assert_values(cull, [(CombinedDps, 120.)]);
+}
+
+#[test]
+fn detonation_time_long_fuse_retreating_assault_tempestuous_tempo_and_sprinted_aftershocks() {
+    use ConditionKey::{MeleeHitRecently, SprintedRecently, Sprinting};
+
+    // Explosive Spear: set 0 is Spear Projectile (no detonation damage bonus from Long Fuse;
+    // Retreating Assault scales projectile hit when MeleeHitRecently); set 1 is Area Detonation (1.35x from Long Fuse).
+    let mut spear = skill("ExplosiveSpearPlayer", 20);
+    spear.equipped_bases = vec![(WeaponMain, BASIC_SPEAR.into())];
+    spear.scenario.projectile = Some(Default::default());
+    let base_proj = pack_eval(spear.clone(), &[MainHandAvgHit]);
+    let mut fused_proj = with_support(
+        with_support(spear.clone(), "SupportLongFusePlayerTwo"),
+        "SupportRetreatPlayerThree",
+    );
+    let r_proj0 = pack_eval(fused_proj.clone(), &[MainHandAvgHit]);
+    approx(r_proj0.skill_use["detonation_time_seconds"], 2.5 * 1.7);
+    approx(
+        r_proj0.metrics[&MainHandAvgHit],
+        base_proj.metrics[&MainHandAvgHit],
+    );
+    activate(&mut fused_proj, MeleeHitRecently);
+    let r_proj1 = pack_eval(fused_proj, &[MainHandAvgHit]);
+    approx(
+        r_proj1.metrics[&MainHandAvgHit],
+        base_proj.metrics[&MainHandAvgHit] * 1.35,
+    );
+
+    let mut explode = spear;
+    explode.skill_set_index = 1;
+    let base_exp = pack_eval(explode.clone(), &[MainHandAvgHit]);
+    let fused_exp = pack_eval(
+        with_support(explode, "SupportLongFusePlayerTwo"),
+        &[MainHandAvgHit],
+    );
+    approx(
+        fused_exp.metrics[&MainHandAvgHit],
+        base_exp.metrics[&MainHandAvgHit] * 1.35,
+    );
+
+    // Earthquake: set 0 is the initial Slam hit (must NOT receive 1.35x Long Fuse detonation damage),
+    // whereas set 1 (EarthquakeAftershockPlayer) is the delayed eruption and DOES receive 1.35x.
+    let mut eq = physical(100.);
+    eq.skill_level = Some(level_20("EarthquakePlayer"));
+    let base_eq0 = pack_eval(eq.clone(), &[MainHandAvgHit]);
+    let fused_eq0 = pack_eval(
+        with_support(eq.clone(), "SupportLongFusePlayerTwo"),
+        &[MainHandAvgHit],
+    );
+    approx(fused_eq0.skill_use["detonation_time_seconds"], 4. * 1.7);
+    approx(
+        fused_eq0.metrics[&MainHandAvgHit],
+        base_eq0.metrics[&MainHandAvgHit],
+    );
+    eq.skill_set_index = 1;
+    let base_eq1 = pack_eval(eq.clone(), &[MainHandAvgHit]);
+    let fused_eq1 = pack_eval(
+        with_support(eq, "SupportLongFusePlayerTwo"),
+        &[MainHandAvgHit],
+    );
+    approx(
+        fused_eq1.metrics[&MainHandAvgHit],
+        base_eq1.metrics[&MainHandAvgHit] * 1.35,
+    );
+
+    // Retreating Assault zeroes Melee damage (-100% more melee damage).
+    let mut melee_retreat = physical_with(
+        100.,
+        "retreat_melee",
+        &[("support_retreating_assault_melee_damage_+%_final", -100.)],
+    );
+    melee_retreat.active_skill_types = ["Attack", "Melee"].map(String::from).into();
+    assert_values(melee_retreat, [(MainHandAvgHit, 0.)]);
+
+    // Glaciated (`fragment_skill_area_of_effect_+%_per_second_of_detonation_time`) + Trap Detonation Time.
+    let mut frag = BuildSpec {
+        active_skill_types: ["Attack", "Fragment", "DetonatesAfterTime"]
+            .map(String::from)
+            .into(),
+        packets: vec![passive_pkt(
+            "frag",
+            &[
+                ("base_skill_detonation_time", 2500.),
+                (
+                    "fragment_skill_area_of_effect_+%_per_second_of_detonation_time",
+                    10.,
+                ),
+                ("trap_arming_duration_+%", -20.),
+            ],
+        )],
+        ..physical(100.)
+    };
+    // Trap reducer does not touch non-Trap Fragment: 2.5s -> floor(2.5) * 10% = +20% AoE.
+    let r_frag = checked(eval_build(frag.clone(), &[AreaOfEffect]));
+    approx(r_frag.skill_use["detonation_time_seconds"], 2.5);
+    approx(r_frag.metrics[&AreaOfEffect], 120.);
+    add_stat(&mut frag, "lf", "skill_detonation_time_+%", 70.);
+    // 2.5 * 1.7 = 4.25s -> floor(4.25) * 10% = +40% AoE.
+    let r_frag_lf = checked(eval_build(frag.clone(), &[AreaOfEffect]));
+    approx(r_frag_lf.skill_use["detonation_time_seconds"], 4.25);
+    approx(r_frag_lf.metrics[&AreaOfEffect], 140.);
+    frag.active_skill_types.push("Trap".into());
+    // With Trap tag: +70% - 20% = +50% -> 2.5 * 1.5 = 3.75s -> floor(3.75) * 10% = +30% AoE.
+    let r_trap = checked(eval_build(frag.clone(), &[AreaOfEffect]));
+    approx(r_trap.skill_use["detonation_time_seconds"], 3.75);
+    approx(r_trap.metrics[&AreaOfEffect], 130.);
+    // Conditional skill_detonation_time_+% sees derived conditions (e.g. Sprinting -> SprintedRecently).
+    add_stat(
+        &mut frag,
+        "sprint_det",
+        "skill_detonation_time_+%_if_sprinted_recently",
+        30.,
+    );
+    activate(&mut frag, Sprinting);
+    // +70% - 20% + 30% = +80% -> 2.5 * 1.8 = 4.5s -> floor(4.5) * 10% = +40% AoE.
+    let r_sprint_det = checked(eval_build(frag, &[AreaOfEffect]));
+    approx(r_sprint_det.skill_use["detonation_time_seconds"], 4.5);
+    approx(r_sprint_det.metrics[&AreaOfEffect], 140.);
+
+    // Rising Tempest (`SupportTempestuousTempoPlayer`): 12% more elemental damage per elemental type (capped at 3).
+    let mut tempo = BuildSpec {
+        spell_base: Some(spell(&[DamageType::Physical, DamageType::Cold], 100.)),
+        packets: vec![passive_pkt(
+            "tempo",
+            &[(
+                "support_elemental_damage_+%_final_per_different_elemental_skill_used_in_the_past_8_seconds",
+                12.,
+            )],
+        )],
+        ..Default::default()
+    };
+    for (used, expected) in [(0., 200.), (2., 224.), (3., 236.), (5., 236.)] {
+        set_var(
+            &mut tempo,
+            ScenarioVar::ElementalSkillsUsedLastEightSeconds,
+            used,
+        );
+        assert_values(tempo.clone(), [(MainHandAvgHit, expected)]);
+    }
+
+    // Thunderous Impact (`slam_aftershocks_+_if_sprinted_recently` & `skill_area_of_effect_+%_final_if_sprinted_recently`).
+    let mut impact = skill("TriggeredThunderousImpactPlayer", 20);
+    set_var(&mut impact, ScenarioVar::TriggerRate, 2.);
+    let r_still = pack_eval(impact.clone(), &[AreaOfEffect, CombinedDps, MainHandAvgHit]);
+    for id in [
+        "slam_aftershocks_+_if_sprinted_recently",
+        "skill_area_of_effect_+%_final_if_sprinted_recently",
+    ] {
+        common::assert_no_unsupported_stat(&r_still, id);
+    }
+    approx(r_still.metrics[&AreaOfEffect], 100.);
+    assert!(!r_still.skill_use.contains_key("expected_repeats"));
+    approx(
+        r_still.metrics[&CombinedDps],
+        2. * r_still.metrics[&MainHandAvgHit],
+    );
+
+    activate(&mut impact, Sprinting);
+    let r_sprint = pack_eval(impact, &[AreaOfEffect, CombinedDps, MainHandAvgHit]);
+    assert!(r_sprint.derived_conditions.contains(&SprintedRecently));
+    // L20 Thunderous Impact grants +70% more AoE (170%) and +2 aftershocks (3x total damage) when SprintedRecently.
+    approx(r_sprint.metrics[&AreaOfEffect], 170.);
+    approx(r_sprint.skill_use["expected_repeats"], 2.);
+    approx(
+        r_sprint.metrics[&CombinedDps],
+        2. * 3. * r_sprint.metrics[&MainHandAvgHit],
+    );
 }
