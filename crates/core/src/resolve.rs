@@ -767,6 +767,13 @@ pub(crate) fn resolve_build_with_pack(
     {
         ctx.out.active_skill_types = set.skill_types.clone();
         ctx.out.active_minion_skill_types = set.minion_skill_types.clone();
+        if set
+            .implicit_stats
+            .iter()
+            .any(|s| s == "curse_apply_as_aura")
+        {
+            ctx.out.skill_tags |= TagMask::AURA;
+        }
         if set.projects_buff() {
             if set.pack_member.is_some() && ctx.out.minion.take().is_some() {
                 ctx.unsup.log0("minion", eid, "unverified_pack_member");
@@ -2654,7 +2661,9 @@ impl<'a> ResolveCtx<'a> {
             }
             if eligible {
                 bonus.local.bind_pairs(buff, set, &mut slots);
-            } else if let Some((child, local)) = &mut bonus.granted
+            }
+            if !slots.is_empty()
+                && let Some((child, local)) = &mut bonus.granted
                 && child_links[i]
             {
                 local.bind_pairs(child, set, &mut slots);
@@ -2688,14 +2697,7 @@ impl<'a> ResolveCtx<'a> {
                         bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
                     }
                     "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
-                        if self
-                            .out
-                            .life_reserved_groups
-                            .iter()
-                            .any(|(skill, _, others)| {
-                                (skill == bf || others.iter().any(|id| id == bf))
-                                    && others.iter().any(|id| id == sup)
-                            }) => {}
+                        if self.has_life_reserved_link(bf, sup) => {}
                     _ if eligible
                         && bonus
                             .gem
@@ -2714,6 +2716,16 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         bonus
+    }
+
+    fn has_life_reserved_link(&self, bf: &str, sup: &str) -> bool {
+        self.out
+            .life_reserved_groups
+            .iter()
+            .any(|(skill, _, others)| {
+                (skill == bf || others.iter().any(|id| id == bf))
+                    && others.iter().any(|id| id == sup)
+            })
     }
 
     fn resolve_active_buffs(&mut self, gems: &gems::Bonuses) -> Vec<BuffInput> {
@@ -2786,8 +2798,7 @@ impl<'a> ResolveCtx<'a> {
             .active_buffs
             .iter()
             .any(|(e, _)| pack.buff_set(e).is_none());
-        let has_infinite_curses = packet_sum(&self.out.packets, "keystone_hex_master") > 0.
-            || packet_sum(&self.out.packets, "curses_never_expire") > 0.;
+        let has_infinite_curses = packet_sum(&self.out.packets, "curses_never_expire") > 0.;
         let half_expired_curse = packet_sum(
             &self.out.packets,
             "while_curse_is_50%_expired_curse_effect_+%",
@@ -2978,69 +2989,19 @@ impl<'a> ResolveCtx<'a> {
                 .map(|a| a.host)
                 .or(legacy.map(|(h, ..)| h))
                 .unwrap_or(owner);
-            let surge_duration_mult = bonus.local.arcane_surge_ms.map(|_| {
-                bonus
-                    .local
-                    .mods
-                    .view(
-                        crate::TargetSel::Player,
-                        &crate::calc::StatSnapshot::default(),
-                    )
-                    .mult(crate::ModKey::SkillDuration, crate::TagMask::NONE)
-            });
-            for (id, support, mut player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
-                if let Some(mult) = surge_duration_mult {
-                    for slot in &mut player {
-                        if slot.stat_id == "support_arcane_surge_base_duration_ms" {
-                            slot.value *= mult;
-                        }
-                    }
-                }
-                if let Some(prev) = global_supports.insert(&support.effect_id, &host.effect_id) {
-                    if prev != &host.effect_id {
-                        self.unsup
-                            .log0(id, &support.effect_id, "duplicate_global_support");
-                    }
-                } else if support.socket_level_cap > 0 {
-                    self.emit_scaled_link(id, support, Some(lvl), PKT_PLAYER);
-                } else {
-                    self.emit_skill(id, support, player, Some(PKT_PLAYER));
-                }
+            if !inactive_banner {
+                self.emit_buff_player_supports(
+                    &mut global_supports,
+                    &host.effect_id,
+                    lvl,
+                    bonus.player,
+                );
             }
             let grant = bonus.granted.filter(|(set, local)| {
                 !local.is_empty() || Shade::source(set, pack) || has_ci(&set.skill_types, "Hit")
             });
-            if let Some((set, mut local)) = grant {
-                if let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) {
-                    let mut stats = skill_stats(set, Some(level), q);
-                    // Parent quality can modify the entity created by its only grant.
-                    if Shade::source(set, pack) {
-                        all_stats.retain(|id, v| {
-                            !crate::rules_items::SHADE_RULES
-                                .iter()
-                                .any(|(key, ..)| key == id)
-                                || !local.bind(
-                                    &global_slot(*id, *v),
-                                    set,
-                                    self.registry,
-                                    pack,
-                                    None,
-                                )
-                        });
-                    }
-                    if let Some(input) =
-                        BuffInput::new(set, level, q, &mut stats, local, pack, self.registry)
-                    {
-                        buffs.push(input);
-                    }
-                } else {
-                    self.unsup.log(
-                        inst.clone(),
-                        &set.effect_id,
-                        f64::from(lvl),
-                        "unknown_granted_skill_level",
-                    );
-                }
+            if let Some((set, local)) = grant {
+                self.push_granted_buff(&mut buffs, &inst, lvl, q, &mut all_stats, set, local);
             }
             for id in &ss.implicit_stats {
                 if !is_metadata_implicit(id) && !IGNORED_BUFF_STATS.split('|').any(|k| k == id) {
@@ -3065,26 +3026,26 @@ impl<'a> ResolveCtx<'a> {
                     || remnants && id.starts_with("remnant_"))
                     || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, None)
             });
-            if ss.pack_member.is_some() {
-                let key = "active_skill_minion_life_+%_final";
-                if let Some(value) = all_stats.remove(key) {
-                    let slot = global_slot(key, value);
-                    if self.out.active_minion.is_some()
-                        && self
-                            .out
-                            .skill_level
-                            .as_ref()
-                            .is_some_and(|(id, _)| id == &eff)
-                    {
-                        self.emit_skill(
-                            format!("summon:{eff}"),
-                            ss,
-                            vec![slot],
-                            Some(PKT_MINION | PKT_SKILL_SRC),
-                        );
-                    } else if !local.bind(&slot, ss, self.registry, pack, None) {
-                        all_stats.insert(key, value);
-                    }
+            let minion_life = "active_skill_minion_life_+%_final";
+            if ss.pack_member.is_some()
+                && let Some(value) = all_stats.remove(minion_life)
+            {
+                let slot = global_slot(minion_life, value);
+                let is_active_minion = self.out.active_minion.is_some()
+                    && self
+                        .out
+                        .skill_level
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == &eff);
+                if is_active_minion {
+                    self.emit_skill(
+                        format!("summon:{eff}"),
+                        ss,
+                        vec![slot],
+                        Some(PKT_MINION | PKT_SKILL_SRC),
+                    );
+                } else if !local.bind(&slot, ss, self.registry, pack, None) {
+                    all_stats.insert(minion_life, value);
                 }
             }
             if let Some((_, _, area_pen)) = legacy {
@@ -3122,34 +3083,24 @@ impl<'a> ResolveCtx<'a> {
                 local.curse_inc = curse_effect
                     + bonus.curse
                     + all_stats.remove("curse_effect_+%").unwrap_or_default();
-                let expiring = aura.is_none()
-                    && !has_ci(&ss.skill_types, "Aura")
-                    && !ss.implicit_stats.iter().any(|s| s == "curse_apply_as_aura")
-                    && !has_infinite_curses;
-                let enemy_cursed = curse_applies
-                    || self.out.scenario.conditions.contains(&C::EnemyCursed)
-                    || self.out.scenario.conditions.contains(&C::EnemyCursedByYou)
-                    || self
-                        .out
-                        .scenario
-                        .vars
-                        .get(&V::CursesOnEnemy)
-                        .copied()
-                        .unwrap_or_default()
-                        >= 1.;
-                if expiring
-                    && enemy_cursed
-                    && self.out.scenario.conditions.contains(&C::CurseHalfExpired)
-                {
+                if is_expiring_enemy_curse(
+                    &self.out.scenario,
+                    ss,
+                    aura.is_some(),
+                    has_infinite_curses,
+                    curse_applies,
+                ) {
                     local.curse_inc += half_expired_curse;
                 }
-                if let Some(aura) = &aura {
-                    if aura.radius != 0. {
-                        *all_stats
-                            .entry("active_skill_base_area_of_effect_radius")
-                            .or_default() += aura.radius;
-                    }
+                if aura.is_some() {
                     local.curse_inc += eff_aura;
+                }
+                if let Some(aura) = &aura
+                    && aura.radius != 0.
+                {
+                    *all_stats
+                        .entry("active_skill_base_area_of_effect_radius")
+                        .or_default() += aura.radius;
                 }
             }
             let curse_mult = local.curse_mult(&self.out.scenario.conditions);
@@ -3180,36 +3131,17 @@ impl<'a> ResolveCtx<'a> {
                     .or_else(|| sid.strip_prefix("base_skill_aura_buff_"))
                     .and_then(|s| s.strip_suffix("_to_apply"));
                 if is_curse {
-                    let sc = (val * curse_mult).round();
-                    let res = &mut target.enemy_resists;
-                    match body {
-                        Some("all_elements_resistance_%") => {
-                            res[1..=3].iter_mut().for_each(|r| *r += sc)
-                        }
-                        Some("damage_+%_final") if damage_known => {
-                            slots.push(global_slot("enemy_damage_+%_final_from_curse", sc));
-                        }
-                        Some("fire_damage_resistance_%") => res[1] += sc,
-                        Some("cold_damage_resistance_%") => res[2] += sc,
-                        Some("lightning_damage_resistance_%") => res[3] += sc,
-                        Some("chaos_damage_resistance_%") => res[4] += sc,
-                        _ if sid == "base_temporal_chains_other_buff_time_passed_+%_to_apply" => {
-                            slots.push(global_slot(sid, sc));
-                        }
-                        _ if sid == "base_skill_buff_total_armour_-_to_grant" => {
-                            target.enemy_armour =
-                                target.enemy_armour.map(|a| (a - sc.max(0.)).max(0.));
-                        }
-                        _ if matches!(
-                            sid,
-                            "curse_delay_duration_ms"
-                                | "active_skill_base_area_of_effect_radius"
-                                | "base_skill_debuff_action_speed_+%_final_to_inflict"
-                                | "curse_repulsion_applies_X_fragility"
-                                | "repulsion_curse_when_detonated_prevent_curse_for_X_ms"
-                        ) || sid.starts_with("movement_speed_") => {}
-                        _ => u.unbound(inst.clone(), sid, val, "unmodeled_curse_stat"),
-                    }
+                    apply_curse_buff_stat(
+                        target,
+                        &mut slots,
+                        u,
+                        &inst,
+                        sid,
+                        val,
+                        body,
+                        curse_mult,
+                        damage_known,
+                    );
                 } else if let Some(body) = body {
                     if let Some(dst) = buff_grant(self.registry, body, is_banner) {
                         slots.push(global_slot(dst, scale(val)));
@@ -3315,5 +3247,127 @@ impl<'a> ResolveCtx<'a> {
             sc.enemy_ailment_threshold
                 .get_or_insert(f64::from(m.ailment_threshold));
         }
+    }
+
+    fn emit_buff_player_supports(
+        &mut self,
+        global_supports: &mut BTreeMap<&'a String, &'a String>,
+        host_id: &'a String,
+        lvl: u16,
+        player_supports: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,
+    ) {
+        for (id, support, player) in player_supports {
+            if let Some(prev) = global_supports.insert(&support.effect_id, host_id) {
+                if prev != host_id {
+                    self.unsup
+                        .log0(id, &support.effect_id, "duplicate_global_support");
+                }
+            } else if support.socket_level_cap > 0 {
+                self.emit_scaled_link(id, support, Some(lvl), PKT_PLAYER);
+            } else {
+                self.emit_skill(id, support, player, Some(PKT_PLAYER));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_granted_buff<'b>(
+        &mut self,
+        buffs: &mut Vec<BuffInput>,
+        inst: &str,
+        lvl: u16,
+        q: i64,
+        all_stats: &mut BTreeMap<&'b str, f64>,
+        set: &'a crate::SkillStatSetRecord,
+        mut local: LocalBonuses,
+    ) {
+        let pack = self.pack;
+        let Some(level) = pack.find_skill_level(&set.effect_id, 0, lvl) else {
+            self.unsup.log(
+                inst.to_owned(),
+                &set.effect_id,
+                f64::from(lvl),
+                "unknown_granted_skill_level",
+            );
+            return;
+        };
+        let mut stats = skill_stats(set, Some(level), q);
+        // Parent quality can modify the entity created by its only grant.
+        if Shade::source(set, pack) {
+            all_stats.retain(|id, v| {
+                !crate::rules_items::SHADE_RULES
+                    .iter()
+                    .any(|(key, ..)| key == id)
+                    || !local.bind(&global_slot(*id, *v), set, self.registry, pack, None)
+            });
+        }
+        if let Some(input) = BuffInput::new(set, level, q, &mut stats, local, pack, self.registry) {
+            buffs.push(input);
+        }
+    }
+}
+
+fn is_expiring_enemy_curse(
+    scenario: &crate::ScenarioInput,
+    ss: &crate::SkillStatSetRecord,
+    has_aura_link: bool,
+    has_infinite_curses: bool,
+    curse_applies: bool,
+) -> bool {
+    use crate::rules::{ConditionKey as C, ScenarioVar as V};
+    let expiring = !has_aura_link
+        && !has_ci(&ss.skill_types, "Aura")
+        && !ss.implicit_stats.iter().any(|s| s == "curse_apply_as_aura")
+        && !has_infinite_curses;
+    let enemy_cursed = curse_applies
+        || scenario.conditions.contains(&C::EnemyCursed)
+        || scenario.conditions.contains(&C::EnemyCursedByYou)
+        || scenario
+            .vars
+            .get(&V::CursesOnEnemy)
+            .copied()
+            .unwrap_or_default()
+            >= 1.;
+    expiring && enemy_cursed && scenario.conditions.contains(&C::CurseHalfExpired)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_curse_buff_stat(
+    target: &mut crate::ScenarioInput,
+    slots: &mut Vec<StatSlot>,
+    u: &mut Vec<UnsupportedEntry>,
+    inst: &str,
+    sid: &str,
+    val: f64,
+    body: Option<&str>,
+    curse_mult: f64,
+    damage_known: bool,
+) {
+    let sc = (val * curse_mult).round();
+    let res = &mut target.enemy_resists;
+    match body {
+        Some("all_elements_resistance_%") => res[1..=3].iter_mut().for_each(|r| *r += sc),
+        Some("damage_+%_final") if damage_known => {
+            slots.push(global_slot("enemy_damage_+%_final_from_curse", sc));
+        }
+        Some("fire_damage_resistance_%") => res[1] += sc,
+        Some("cold_damage_resistance_%") => res[2] += sc,
+        Some("lightning_damage_resistance_%") => res[3] += sc,
+        Some("chaos_damage_resistance_%") => res[4] += sc,
+        _ if sid == "base_temporal_chains_other_buff_time_passed_+%_to_apply" => {
+            slots.push(global_slot(sid, sc));
+        }
+        _ if sid == "base_skill_buff_total_armour_-_to_grant" => {
+            target.enemy_armour = target.enemy_armour.map(|a| (a - sc.max(0.)).max(0.));
+        }
+        _ if matches!(
+            sid,
+            "curse_delay_duration_ms"
+                | "active_skill_base_area_of_effect_radius"
+                | "base_skill_debuff_action_speed_+%_final_to_inflict"
+                | "curse_repulsion_applies_X_fragility"
+                | "repulsion_curse_when_detonated_prevent_curse_for_X_ms"
+        ) || sid.starts_with("movement_speed_") => {}
+        _ => u.unbound(inst.to_owned(), sid, val, "unmodeled_curse_stat"),
     }
 }

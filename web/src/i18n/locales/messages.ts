@@ -2364,6 +2364,11 @@ export const messages = {
     "消耗尸体半径（米）",
     "消耗屍體半徑（公尺）",
   ],
+  "local.corpse_consume_limit": [
+    "Supported corpse consumption limit",
+    "辅助消耗尸体上限",
+    "輔助消耗屍體上限",
+  ],
   "local.critical_weakness_on_hit": [
     "Critical Weakness stacks inflicted on hit",
     "击中施加的暴击弱点层数",

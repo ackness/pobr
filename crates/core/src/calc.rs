@@ -1924,55 +1924,17 @@ fn stage2_actor_inputs(
                         reject("missing_scenario_input:enemy_hit_damage");
                         continue;
                     }
+                    key if let Some(ok) =
+                        skill_support_mod_applicable(key, ctx, build, pack, is_src, slot_v(0)) =>
+                    {
+                        ok
+                    }
                     ModKey::WitherStacksOnHit
                     | ModKey::WitherThresholdChance
-                    | ModKey::CriticalWeaknessOnHit
                     | ModKey::Flag(FlagId::SurpassingWither)
                         if !build.can_hit() =>
                     {
                         false
-                    }
-                    ModKey::CursePacifyPct | ModKey::CursePacifyImmunity => {
-                        is_src
-                            && slot_v(0) > 0.
-                            && ctx.matches(TagMask::CURSE, TagMask::AURA)
-                            && !build.active_skill_types.iter().any(|t| t == "Aura")
-                    }
-                    ModKey::HexTransferTargets => {
-                        is_src && slot_v(0) > 0. && ctx.matches(TagMask::CURSE, TagMask::NONE)
-                    }
-                    ModKey::StormBaseSpeed
-                    | ModKey::StormSpeed
-                    | ModKey::Flag(FlagId::StormSpawnsAtCaster | FlagId::StormTargetsLocation) => {
-                        is_src
-                            && match *k {
-                                ModKey::StormBaseSpeed => slot_v(0) > 0.,
-                                ModKey::Flag(_) => slot_v(0) == 1.,
-                                _ => true,
-                            }
-                            && ctx.matches(TagMask::STORM, TagMask::NONE)
-                    }
-                    ModKey::CorpseConsumeRadius | ModKey::MaxCorpsesPerUse => {
-                        is_src
-                            && slot_v(0) > 0.
-                            && !["Aura", "UsedByProxy", "Persistent", "Triggered"]
-                                .iter()
-                                .any(|t| crate::resolve::has_ci(&build.active_skill_types, t))
-                    }
-                    ModKey::GroundDuration
-                    | ModKey::GroundRadiusGrowthPerSec
-                    | ModKey::GroundRadiusGrowthMax
-                    | ModKey::Flag(FlagId::GroundCannotTrigger) => {
-                        is_src
-                            && crate::resolve::has_ci(
-                                &build.active_skill_types,
-                                "CreatesGroundEffect",
-                            )
-                            && match *k {
-                                ModKey::Flag(FlagId::GroundCannotTrigger) => slot_v(0) == 1.,
-                                ModKey::GroundDuration => true,
-                                _ => slot_v(0) > 0.,
-                            }
                     }
                     ModKey::WitherThresholdChance
                         if !build
@@ -2297,7 +2259,9 @@ fn stage2_actor_inputs(
                         exc: *exc,
                         tags: tags.clone(),
                     };
-                    if local_proc || *t == TargetSel::BuffOwner {
+                    if is_buff_owned_surge(*t, *k, *req, is_src, buffs) {
+                        continue;
+                    } else if local_proc || *t == TargetSel::BuffOwner {
                         mods.add(TargetSel::Player, *k, e);
                     } else if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
                         if to_p && to_m && *k != ModKey::SkillDuration {
@@ -2511,6 +2475,72 @@ fn skill_charges(build: &BuildSpec, action: Option<Action>) -> TagMask {
         kinds |= TagMask::FRENZY;
     }
     kinds
+}
+
+fn is_aura_skill(build: &BuildSpec, pack: Option<&crate::GamePack>) -> bool {
+    crate::resolve::has_ci(&build.active_skill_types, "Aura")
+        || build.skill_tags.matches(TagMask::AURA, TagMask::NONE)
+        || pack
+            .zip(build.skill_level.as_ref())
+            .and_then(|(p, (id, _))| p.primary_skill_set(id))
+            .is_some_and(|s| s.implicit_stats.iter().any(|i| i == "curse_apply_as_aura"))
+}
+
+fn is_buff_owned_surge(
+    target: TargetSel,
+    key: ModKey,
+    req: TagMask,
+    is_src: bool,
+    buffs: &[buffs::BuffInput],
+) -> bool {
+    !is_src
+        && target == TargetSel::BuffOwner
+        && key == ModKey::Flag(FlagId::GrantArcaneSurge)
+        && req == TagMask::MANA
+        && buffs.iter().any(|b| b.local.arcane_surge_ms.is_some())
+}
+
+fn skill_support_mod_applicable(
+    key: ModKey,
+    ctx: TagMask,
+    build: &BuildSpec,
+    pack: Option<&crate::GamePack>,
+    is_src: bool,
+    v0: f64,
+) -> Option<bool> {
+    let creates_ground = crate::resolve::has_ci(&build.active_skill_types, "CreatesGroundEffect");
+    match key {
+        ModKey::CriticalWeaknessOnHit => Some(build.can_hit() && v0 > 0.),
+        ModKey::CursePacifyPct | ModKey::CursePacifyImmunity => Some(
+            is_src
+                && v0 > 0.
+                && ctx.matches(TagMask::CURSE, TagMask::AURA)
+                && !is_aura_skill(build, pack),
+        ),
+        ModKey::HexTransferTargets => {
+            Some(is_src && v0 > 0. && ctx.matches(TagMask::CURSE, TagMask::NONE))
+        }
+        ModKey::StormBaseSpeed => {
+            Some(is_src && v0 > 0. && ctx.matches(TagMask::STORM, TagMask::NONE))
+        }
+        ModKey::StormSpeed => Some(is_src && ctx.matches(TagMask::STORM, TagMask::NONE)),
+        ModKey::Flag(FlagId::StormSpawnsAtCaster | FlagId::StormTargetsLocation) => {
+            Some(is_src && v0 == 1. && ctx.matches(TagMask::STORM, TagMask::NONE))
+        }
+        ModKey::CorpseConsumeRadius | ModKey::MaxCorpsesPerUse => Some(
+            is_src
+                && v0 > 0.
+                && !["Aura", "UsedByProxy", "Persistent", "Triggered"]
+                    .iter()
+                    .any(|t| crate::resolve::has_ci(&build.active_skill_types, t)),
+        ),
+        ModKey::GroundDuration => Some(is_src && creates_ground),
+        ModKey::GroundRadiusGrowthPerSec | ModKey::GroundRadiusGrowthMax => {
+            Some(is_src && v0 > 0. && creates_ground)
+        }
+        ModKey::Flag(FlagId::GroundCannotTrigger) => Some(is_src && v0 == 1. && creates_ground),
+        _ => None,
+    }
 }
 
 pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {

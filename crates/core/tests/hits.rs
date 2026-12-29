@@ -6840,13 +6840,16 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
     approx(ew_stats["pacify_immunity_seconds"], 8.);
     approx(ew_stats["hex_transfer_targets"], 1.);
 
-    let mut hex_master_curse = curse_b.clone();
-    add_stat(&mut hex_master_curse, "hex", "curses_never_expire", 1.);
-    let r_hex_master = checked(run(hex_master_curse));
-    approx(r_hex_master.buff_stats[ew]["infinite_duration"], 1.);
-    approx(r_hex_master.buff_stats[ew]["pacify_final_pct"], 30.);
-    approx(r_hex_master.buff_stats[ew]["pacify_seconds"], 0.);
-    approx(r_hex_master.buff_stats[ew]["pacify_immunity_seconds"], 0.);
+    let mut infinite_curse = curse_b.clone();
+    add_stat(&mut infinite_curse, "inf_curse", "curses_never_expire", 1.);
+    let r_infinite_curse = checked(run(infinite_curse));
+    approx(r_infinite_curse.buff_stats[ew]["infinite_duration"], 1.);
+    approx(r_infinite_curse.buff_stats[ew]["pacify_final_pct"], 30.);
+    approx(r_infinite_curse.buff_stats[ew]["pacify_seconds"], 0.);
+    approx(
+        r_infinite_curse.buff_stats[ew]["pacify_immunity_seconds"],
+        0.,
+    );
 
     let mut aura_kalisa = fire_spell();
     aura_kalisa.active_buffs.push(level_20(ew));
@@ -6857,6 +6860,17 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
     assert_rejected_stat(
         &run(aura_kalisa),
         "unmodeled_buff_support",
+        "curse_pacify_for_final_%_of_duration",
+    );
+
+    // Main-skill curse with `curse_apply_as_aura` (no `"Aura"` in `skill_types`) also rejects pacify.
+    let mut azmeri_aura_curse = skill("AzmeriFabricationDespair", 1);
+    azmeri_aura_curse
+        .linked_supports
+        .push("SupportKalisasCrescendoPlayer".into());
+    assert_rejected_stat(
+        &run(azmeri_aura_curse),
+        "unexecuted_mod_key",
         "curse_pacify_for_final_%_of_duration",
     );
 
@@ -6877,6 +6891,21 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
     assert!(
         r_after.metrics[&HitDps] > r_before.metrics[&HitDps],
         "half-expired curse effect should increase fire hit DPS via stronger Elemental Weakness"
+    );
+
+    // Whispers of Doom (`keystone_hex_master`) grants +1 curse limit with finite duration,
+    // so `CurseHalfExpired` still applies; `curses_never_expire` suppresses it to 0 delta.
+    let mut whispers_half = half_exp.clone();
+    add_stat(&mut whispers_half, "whispers", "keystone_hex_master", 1.);
+    approx(
+        checked(run(whispers_half)).metrics[&HitDps],
+        r_after.metrics[&HitDps],
+    );
+    let mut infinite_half = half_exp.clone();
+    add_stat(&mut infinite_half, "inf", "curses_never_expire", 1.);
+    approx(
+        checked(run(infinite_half)).metrics[&HitDps],
+        r_before.metrics[&HitDps],
     );
 
     // Outside Cursed Ground with no external EnemyCursed: curse does not apply, so no boost.
@@ -6972,7 +7001,7 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
         link_buff(&mut prof, host, "SupportProfanityPlayerTwo");
         let r_prof = run(prof);
         approx(r_prof.buff_stats[report_id]["corpse_consume_radius_m"], 5.);
-        approx(r_prof.buff_stats[report_id]["max_corpses_per_use"], 10.);
+        approx(r_prof.buff_stats[report_id]["corpse_consume_limit"], 10.);
         assert_unsupported_stats(
             &r_prof,
             &["support_chaos_damage_+%_final_per_corpse_consumed_on_use"],
@@ -6994,7 +7023,7 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
         r_ed_0.coverage_gate.unsupported
     );
     approx(r_ed_0.skill_use["corpse_consume_radius_m"], 5.);
-    approx(r_ed_0.skill_use["max_corpses_per_use"], 10.);
+    approx(r_ed_0.skill_use["corpse_consume_limit"], 10.);
     assert!(
         r_ed_0
             .relevant_vars
@@ -7011,6 +7040,18 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
         run(chaos_prof).metrics[&MainHandAvgHit],
         r_ed_0.metrics[&MainHandAvgHit] * 1.50,
     );
+
+    // On Profane Ritual (`Action::Ritual`), Pervasive Profanity's corpse consume limit does not
+    // collide with or get overwritten by Ritual's own single-corpse `max_corpses_per_use`.
+    let mut ritual_prof = skill("ProfaneRitualPlayer", 20);
+    ritual_prof
+        .linked_supports
+        .push("SupportProfanityPlayerTwo".into());
+    let r_ritual_prof = checked(run(ritual_prof));
+    approx(r_ritual_prof.skill_use["ritual_limit"], 5.);
+    approx(r_ritual_prof.skill_use["max_corpses_per_use"], 1.);
+    approx(r_ritual_prof.skill_use["corpse_consume_radius_m"], 5.);
+    approx(r_ritual_prof.skill_use["corpse_consume_limit"], 10.);
 
     // 4. Herald of Ash + Ignite III applies faster_burn_% while keeping hit-only ignite chance / gain-as-extra fail-closed.
     let ash = "HeraldOfAshPlayer";
@@ -7058,6 +7099,38 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
         5.,
     );
 
+    // Totem and Trap proxy main skills also inflict and report CriticalWeaknessOnHit.
+    for proxy_skill in ["ShockwaveTotemQuakePlayer", "FreezingTrapPlayer"] {
+        let mut proxy_cw = skill(proxy_skill, 20);
+        proxy_cw.weapons = vec![main_hand(100., 1., 0.)];
+        proxy_cw.linked_supports.push("SupportAmbushPlayer".into());
+        set_var(&mut proxy_cw, ScenarioVar::TriggerRate, 1.);
+        activate(&mut proxy_cw, EnemyFullLife);
+        let r_proxy_cw = run(proxy_cw);
+        assert!(
+            !r_proxy_cw
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.instance_id.0.contains("SupportAmbushPlayer")),
+            "unexpected SupportAmbushPlayer unsupported on {proxy_skill}: {:?}",
+            r_proxy_cw.coverage_gate.unsupported
+        );
+        approx(r_proxy_cw.skill_use["critical_weakness_on_hit"], 5.);
+    }
+
+    // Persistent buff hits carrying local `ImpaleMagnitude` report `impale_magnitude_mult`.
+    let mut queen_b = fire_spell();
+    common::equip_bow(&mut queen_b);
+    queen_b
+        .active_buffs
+        .push(level_20("QueensProcessionReservationPlayer"));
+    let r_queen = run(queen_b);
+    approx(
+        r_queen.buff_stats["QueensProcessionReservationPlayer"]["impale_magnitude_mult"],
+        300.,
+    );
+
     // 6. Cooldown buffs, Morgana's Tempest, Arcane Surge + Prolonged Duration II, and Flamewalker ground supports.
     for (host, report_id) in [
         ("BarragePlayer", "BarragePlayer"),
@@ -7100,6 +7173,44 @@ fn wave2c_buff_supports_and_half_expired_curse_effect() {
         10.8,
     );
     assert!(r_tempest_surge.derived_conditions.contains(&ArcaneSurge));
+
+    // Global `skill_effect_duration_+%` scales both `arcane_surge_duration_seconds` and the
+    // derived `ConditionKey::ArcaneSurge` window identically (8.0 * 1.50 * 1.35 = 16.2s).
+    let mut global_surge = tempest_b.clone();
+    add_stat(&mut global_surge, "dur", "skill_effect_duration_+%", 50.);
+    set_var(
+        &mut global_surge,
+        ScenarioVar::SecondsSinceSupportedManaThreshold,
+        12.,
+    );
+    let r_global_surge = checked(run(global_surge.clone()));
+    approx(
+        r_global_surge.buff_stats[tempest]["arcane_surge_duration_seconds"],
+        16.2,
+    );
+    assert!(r_global_surge.derived_conditions.contains(&ArcaneSurge));
+    set_var(
+        &mut global_surge,
+        ScenarioVar::SecondsSinceSupportedManaThreshold,
+        16.21,
+    );
+    assert!(
+        !checked(run(global_surge))
+            .derived_conditions
+            .contains(&ArcaneSurge)
+    );
+
+    // Infinite curse duration only makes the curse infinite, never hiding `arcane_surge_duration_seconds`.
+    let mut inf_curse_surge = fire_spell();
+    inf_curse_surge.active_buffs.push(level_20(ew));
+    link_buff(&mut inf_curse_surge, ew, "SupportArcaneSurgePlayer");
+    add_stat(&mut inf_curse_surge, "inf", "curses_never_expire", 1.);
+    let r_inf_surge = checked(run(inf_curse_surge));
+    approx(r_inf_surge.buff_stats[ew]["infinite_duration"], 1.);
+    approx(
+        r_inf_surge.buff_stats[ew]["arcane_surge_duration_seconds"],
+        8.,
+    );
 
     link_buff(&mut tempest_b, tempest, "SupportMorganasTempestPlayer");
     let r_tempest = run(tempest_b);

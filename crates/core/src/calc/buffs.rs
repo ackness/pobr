@@ -837,71 +837,12 @@ impl BuffInput {
                 curse_duration_s = Some(s);
                 put("duration_seconds", s);
             }
-            if let Some(ms) = l.arcane_surge_ms {
-                put("arcane_surge_duration_seconds", ms * duration / 1000.0);
-            }
         }
-        if tags.matches(TagMask::CURSE, TagMask::NONE) {
-            let pacify_pct = p.base(K::CursePacifyPct, tags);
-            if pacify_pct > 0. {
-                put("pacify_final_pct", pacify_pct);
-                let seconds = if infinite_curse {
-                    0.
-                } else {
-                    curse_duration_s.unwrap_or_default() * (pacify_pct / 100.).clamp(0., 1.)
-                };
-                put("pacify_seconds", seconds);
-            }
-            let immunity = p.base(K::CursePacifyImmunity, tags);
-            if immunity > 0. {
-                put(
-                    "pacify_immunity_seconds",
-                    if infinite_curse { 0. } else { immunity },
-                );
-            }
-            let transfer = p.base(K::HexTransferTargets, tags);
-            if transfer > 0. {
-                put("hex_transfer_targets", transfer);
-            }
+        if let Some(seconds) = self.arcane_surge_seconds(mods, snap) {
+            put("arcane_surge_duration_seconds", seconds);
         }
-        let storm_speed = p.base(K::StormBaseSpeed, tags);
-        if storm_speed > 0. {
-            put(
-                "storm_travel_speed_mps",
-                storm_speed * p.mult(K::StormSpeed, tags),
-            );
-        }
-        if p.flag(crate::FlagId::StormSpawnsAtCaster, tags) {
-            put("storm_spawns_at_caster", 1.);
-        }
-        if p.flag(crate::FlagId::StormTargetsLocation, tags) {
-            put("storm_targets_location", 1.);
-        }
-        let corpse_radius = p.base(K::CorpseConsumeRadius, tags);
-        if corpse_radius > 0. {
-            put("corpse_consume_radius_m", corpse_radius);
-        }
-        let max_corpses = p.base(K::MaxCorpsesPerUse, tags);
-        if max_corpses > 0. {
-            put("max_corpses_per_use", max_corpses);
-        }
-        if self.creates_ground {
-            let ground_dur = p.mult(K::GroundDuration, tags);
-            if ground_dur != 1. {
-                put("ground_duration_mult", 100. * ground_dur);
-            }
-            if p.flag(crate::FlagId::GroundCannotTrigger, tags) {
-                put("ground_cannot_trigger", 1.);
-            }
-            let growth = p.base(K::GroundRadiusGrowthPerSec, tags);
-            if growth > 0. {
-                put("ground_radius_growth_per_s_pct", growth);
-            }
-            let cap = p.base(K::GroundRadiusGrowthMax, tags);
-            if cap > 0. {
-                put("ground_radius_growth_max_pct", cap);
-            }
-        }
+        let finite_curse_dur = (!infinite_curse).then(|| curse_duration_s.unwrap_or_default());
+        p.report_curse_storm_ground(tags, finite_curse_dur, self.creates_ground, &mut put);
         if let Some(ground) = &l.ground {
             put("curse_zone_limit", ground.limit);
             if let Some((max, seconds)) = ground.spawns {
@@ -939,5 +880,13 @@ impl BuffInput {
         gate.modeled_slots += l.count;
         gate.no_combat_slots += l.cosmetic;
         row
+    }
+
+    pub(super) fn arcane_surge_seconds(&self, mods: &ModStore, snap: &StatSnapshot) -> Option<f64> {
+        let ms = self.local.arcane_surge_ms?;
+        let p = mods
+            .view(TargetSel::Player, snap)
+            .for_skill(&self.local.mods);
+        Some(ms * p.duration_mult(self.tags) / 1000.0)
     }
 }

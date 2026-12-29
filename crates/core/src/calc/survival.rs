@@ -163,6 +163,50 @@ fn shade_redirect(
     (passive.clamp(0., 1.), first)
 }
 
+fn has_arcane_surge(
+    build: &BuildSpec,
+    mods: &super::ModStore,
+    snap: &StatSnapshot,
+    buffs: &[super::buffs::BuffInput],
+    spent: f64,
+    on_crit: f64,
+) -> bool {
+    use {FlagId as F, ModKey as K, TagMask as TM};
+    let p = mods.view(TargetSel::Player, snap);
+    if p.flag(F::GrantArcaneSurge, TM::NONE) {
+        return true;
+    }
+    let recent_crit = snap.has_cond(ConditionKey::Within(
+        crate::ScenarioVar::SecondsSinceCrit,
+        8,
+    ));
+    if on_crit == 1. && recent_crit {
+        return true;
+    }
+    if snap.max_mana <= 0. {
+        return false;
+    }
+    if spent > 0. && snap.within(crate::ScenarioVar::SecondsSinceSpendingMaxMana, 8.) {
+        return true;
+    }
+    let main_ctx =
+        super::build_skill_ctx(build, None) | super::skill_elem_mask(&build.active_skill_types);
+    let main_dur = p.duration_mult(main_ctx);
+    let main_linked = p
+        .entries(K::Flag(F::GrantArcaneSurge), TM::MANA)
+        .filter(|e| e.req == TM::MANA)
+        .any(|e| match e.tags.as_slice() {
+            [crate::ModTag::During(clock)] => snap.within(*clock, e.val * main_dur),
+            _ => p.entry_value(e).is_some_and(|v| v != 0.0),
+        });
+    main_linked
+        || buffs.iter().any(|b| {
+            b.arcane_surge_seconds(mods, snap).is_some_and(|s| {
+                snap.within(crate::ScenarioVar::SecondsSinceSupportedManaThreshold, s)
+            })
+        })
+}
+
 pub(super) fn evaluate_survival(
     build: &BuildSpec,
     actors: &ActorInputs,
@@ -454,17 +498,7 @@ pub(super) fn evaluate_survival(
         .map(|m| m.val)
         .reduce(f64::min)
         .unwrap_or_default();
-    if p.flag(F::GrantArcaneSurge, none)
-        || on_crit == 1.
-            && snap.has_cond(ConditionKey::Within(
-                crate::ScenarioVar::SecondsSinceCrit,
-                8,
-            ))
-        || (max_mana > 0.
-            && (p.flag(F::GrantArcaneSurge, TM::MANA)
-                || (spent > 0.
-                    && snap.within(crate::ScenarioVar::SecondsSinceSpendingMaxMana, 8.))))
-    {
+    if has_arcane_surge(build, mods, &snap, buffs, spent, on_crit) {
         snap.conditions.insert(ConditionKey::ArcaneSurge);
     }
     for (name, threshold) in [
