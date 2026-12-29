@@ -85,8 +85,7 @@ check_installer() {
 }
 
 build_wasm() {
-  cargo fetch --locked
-  scripts/build-wasm.sh
+  scripts/build-wasm.sh --fetch
 }
 
 check_rust_lint_native() {
@@ -163,6 +162,11 @@ package_assets() {
   start_job web-archive tar -czf "$out/pobr-web-$tag.tar.gz" -C web/dist .
   wait_jobs
 }
+
+if [[ $stage != all && $stage != rust-test && $stage != wasm-web && $# -gt 0 ]]; then
+  echo "Unexpected arguments for --stage $stage: $*" >&2
+  exit 2
+fi
 
 case "$stage" in
   hygiene)

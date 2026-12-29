@@ -35,7 +35,10 @@ def source_bytes(root):
 
 def discover_units(metadata, excluded):
     workspace = set(metadata["workspace_members"])
+    member_names = {pkg["name"] for pkg in metadata["packages"] if pkg["id"] in workspace}
     excluded_set = set(excluded)
+    if unknown := sorted(excluded_set - member_names):
+        raise SystemExit(f"Unknown excluded workspace package(s): {', '.join(unknown)}")
     units = []
 
     for pkg in sorted(metadata["packages"], key=lambda p: p["name"]):

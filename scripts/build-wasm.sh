@@ -2,9 +2,16 @@
 set -euo pipefail
 
 force=${POBR_FORCE_WASM_BUILD:-0}
+fetch=0
 args=()
 for arg in "$@"; do
-  if [[ $arg == --force ]]; then force=1; else args+=("$arg"); fi
+  if [[ $arg == --force ]]; then
+    force=1
+  elif [[ $arg == --fetch ]]; then
+    fetch=1
+  else
+    args+=("$arg")
+  fi
 done
 target="${args[0]:-web}"
 out="${args[1]:-$PWD/web/public/wasm}"
@@ -20,6 +27,10 @@ before=$(fingerprint "$out")
 if [[ $force != 1 && -f $stamp && $before == *:* && $before == "$(<"$stamp")" ]]; then
   echo "Verified cached WASM package ($target)"
   exit 0
+fi
+
+if [[ $fetch == 1 ]]; then
+  cargo fetch --locked
 fi
 
 mkdir -p target

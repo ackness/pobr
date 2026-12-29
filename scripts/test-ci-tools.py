@@ -101,6 +101,19 @@ class RustTestSharding(unittest.TestCase):
         with self.assertRaises(SystemExit):
             sharding["discover_units"](meta, [])
 
+    def test_rejects_unknown_excluded_package(self):
+        meta = {
+            "workspace_members": ["id-a"],
+            "packages": [{
+                "id": "id-a",
+                "name": "pkg-a",
+                "manifest_path": "/tmp/a/Cargo.toml",
+                "targets": [],
+            }],
+        }
+        with self.assertRaises(SystemExit):
+            sharding["discover_units"](meta, ["missing-pkg"])
+
     def test_rejects_invalid_shard_specs(self):
         for bad in ("", "1", "0/3", "4/3", "-1/3", "1/0", "a/b"):
             with self.subTest(spec=bad), self.assertRaises(SystemExit):
