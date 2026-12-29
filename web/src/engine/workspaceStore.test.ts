@@ -16,10 +16,12 @@ import {
   clearPaperSlotBase,
   createBlankBuild,
   hasBuildContent,
+  replaceSlotItem,
   selectEvalMetrics,
   setPaperSlotBase,
   setPaperSlotPacket,
 } from "./presets";
+import { decodeEquipment, equipmentProbe } from "./equipment";
 import { cleanPoeMarkup, formatDelta, formatMetricValue } from "./format";
 import { parseRawItemText } from "./pobXmlMeta";
 import type { BuildSpec } from "./types";
@@ -272,5 +274,114 @@ Corrupted`);
         "Supports [Projectile|Projectile] Skills, making their [Projectile|Projectiles] [Pierce|Pierce]",
       ),
     ).toBe("Supports Projectile Skills, making their Projectiles Pierce");
+  });
+
+  test("replaceSlotItem splits rune mods with empty mod_tags and preserves empty corrupted/augmented markers", async () => {
+    const chestId = "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame";
+    const raw = [
+      "Rarity: RARE",
+      "Fox Robe",
+      "Vile Robe",
+      "Rune: Fox Idol",
+      "Implicits: 2",
+      "{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers",
+      "{rune}Bonded: +5% to Quality of all Skills",
+      "+50 to maximum Energy Shield",
+    ].join("\n");
+    const parsed = parseRawItemText("1", raw);
+    const decoded = await decodeEquipment(
+      {
+        catalog: null,
+        build: createBlankBuild("Witch"),
+        decodeItemText: async (text) =>
+          text.split("\n").map((line) =>
+            line.includes("Other Idols")
+              ? {
+                  status: "resolved" as const,
+                  slots: [{ stat_id: "local_non_fox_idols_gain_additional_socketable_mods", value: 1, is_local: true }],
+                  stat_ids: ["local_non_fox_idols_gain_additional_socketable_mods"],
+                  template: "",
+                  any_local: true,
+                }
+              : {
+                  status: "resolved" as const,
+                  slots: [{ stat_id: "base_maximum_energy_shield", value: 50, is_local: false }],
+                  stat_ids: ["base_maximum_energy_shield"],
+                  template: "",
+                  any_local: false,
+                },
+          ),
+      },
+      "bodyarmour",
+      parsed,
+      chestId,
+      "en",
+    );
+    expect(decoded.slots).toEqual([{ stat_id: "base_maximum_energy_shield", value: 50, is_local: false }]);
+    expect(decoded.runeSlots).toEqual([
+      { stat_id: "local_non_fox_idols_gain_additional_socketable_mods", value: 1, is_local: true },
+    ]);
+    const equipped = replaceSlotItem(createBlankBuild("Witch"), "bodyarmour", undefined, undefined, decoded);
+    expect(packetIds(equipped)).toEqual(["ui_slot:bodyarmour", "ui_slot:bodyarmour_rune"]);
+    expect(equipped.packets?.[0]?.provenance.mod_tags).toBeUndefined();
+    expect(equipped.packets?.[0]?.provenance.augments?.names).toEqual(["Fox Idol"]);
+    expect(equipped.packets?.[1]?.provenance.mod_tags).toBe("");
+
+    // Probing the replacement emits add_packet for both main and rune packets, and clearing removes both.
+    const probe = equipmentProbe(
+      {
+        build: createBlankBuild("Witch"),
+        catalog: null,
+        slotItemIds: {},
+        slotItemTexts: {},
+        evalBatch: async () => null,
+        evalSpec: async () => {
+          throw new Error("unexpected evalSpec");
+        },
+      },
+      { slot: "bodyarmour", item: decoded },
+    );
+    expect(probe.patches?.filter((p) => p.op === "add_packet").map((p) => p.packet.instance_id)).toEqual([
+      "ui_slot:bodyarmour",
+      "ui_slot:bodyarmour_rune",
+    ]);
+    expect(packetIds(clearPaperSlotBase(equipped, "bodyarmour"))).toEqual([]);
+
+    // Empty-slot corrupted or augmented items keep their marker packet with `mod_tags: ""`.
+    const corruptedOnly = replaceSlotItem(createBlankBuild("Witch"), "helmet", undefined, undefined, {
+      baseId: "Metadata/Items/Armours/Helmets/FourHelmInt1",
+      rawText: "Rarity: NORMAL\nCorrupted",
+      slots: [],
+      locale: "en",
+      quality: 0,
+      corrupted: true,
+    });
+    expect(corruptedOnly.packets).toHaveLength(1);
+    expect(corruptedOnly.packets?.[0]).toMatchObject({
+      instance_id: "ui_slot:helmet",
+      slots: [],
+      provenance: { counts_corrupted_item: true, mod_tags: "" },
+    });
+
+    const augmentOnly = replaceSlotItem(createBlankBuild("Witch"), "bodyarmour", undefined, undefined, {
+      baseId: chestId,
+      rawText: "Rarity: NORMAL\nRune: Fox Idol",
+      slots: [],
+      locale: "en",
+      quality: 0,
+      runes: ["Fox Idol"],
+    });
+    expect(augmentOnly.packets).toHaveLength(1);
+    expect(augmentOnly.packets?.[0]).toMatchObject({
+      instance_id: "ui_slot:bodyarmour",
+      slots: [],
+      provenance: { augments: { names: ["Fox Idol"] }, mod_tags: "" },
+    });
+
+    // Unified on-use resource loss labels are present in messages and obsolete loss_on_use keys are removed.
+    expect(messages["local.mana_lost_on_use"]).toHaveLength(3);
+    expect("local.life_loss_on_use" in messages).toBe(false);
+    expect("local.mana_loss_on_use" in messages).toBe(false);
+    expect("local.es_loss_on_use" in messages).toBe(false);
   });
 });

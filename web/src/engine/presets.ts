@@ -374,6 +374,7 @@ export interface DecodedEquipment {
   baseId: string | null;
   rawText: string;
   slots: SourcePacket["slots"];
+  runeSlots?: SourcePacket["slots"];
   locale: Locale;
   quality: number;
   defences?: [number, number, number, number, number];
@@ -391,27 +392,42 @@ export function replaceSlotItem(
   item: DecodedEquipment,
   hints?: SlotHints,
 ): BuildSpec {
-  const { baseId, rawText, slots, locale, quality } = item;
+  const { baseId, rawText, slots, runeSlots, locale, quality } = item;
   const next = baseId ? setPaperSlotBase(build, slot, baseId, bases, undefined, hints) : build;
   const engineSlot = engineSlotForBase(slot, baseId, bases);
+  const mainSlots =
+    baseId?.includes("/Sceptres/") && item.spirit?.length && !isSquireSlot(slot)
+      ? slots.concat(item.spirit.map((value) => ({ stat_id: "base_spirit", value, is_local: false })))
+      : slots;
   const packet: SourcePacket = {
     instance_id: `ui_slot:${slot}`,
     domain: { kind: "clipboard", slot: engineSlot, locale },
-    slots,
+    slots: mainSlots,
     provenance: { entity_id: baseId ?? slot, origin: "authored", raw_text: rawText },
   };
   if (item.unique != null) packet.provenance.unique = item.unique;
   if (item.corrupted) packet.provenance.counts_corrupted_item = true;
-  if (baseId?.includes("/Sceptres/") && item.spirit?.length && !isSquireSlot(slot)) {
-    const properties = item.spirit.map((value) => ({ stat_id: "base_spirit", value, is_local: false }));
-    packet.slots = slots.concat(properties);
-  }
   if (item.runes?.length) packet.provenance.augments = { names: item.runes };
   if (/^ring[123]$/.test(slot)) packet.provenance.ring = Number(slot.slice(4));
-  if (engineSlot === "charm" && slots.length) {
+  if (engineSlot === "charm" && mainSlots.length) {
     packet.provenance.charm = { slot: Number(slot.slice(5)), quality, unique: item.unique };
   }
+  if (mainSlots.length === 0 && (packet.provenance.augments || packet.provenance.counts_corrupted_item)) {
+    packet.provenance.mod_tags = "";
+  }
   const result = setPaperSlotPacket(next, slot, packet, previousId);
+  if (runeSlots?.length) {
+    const runePacket: SourcePacket = {
+      instance_id: `ui_slot:${slot}_rune`,
+      domain: { kind: "clipboard", slot: engineSlot, locale },
+      slots: runeSlots,
+      provenance: { entity_id: baseId ?? slot, origin: "authored", mod_tags: "" },
+    };
+    if (item.unique != null) runePacket.provenance.unique = item.unique;
+    if (/^ring[123]$/.test(slot)) runePacket.provenance.ring = Number(slot.slice(4));
+    (result.packets ??= []).push(runePacket);
+    if (isSquireSlot(slot)) result.has_squire = true;
+  }
   if (baseId && !isSquireSlot(slot) && (engineSlot === "armour" || engineSlot === "shield") &&
       (quality > 0 || item.defences?.some(Boolean))) {
     const [armour, evasion, es, block, ward] = item.defences ?? [0, 0, 0, 0, 0];
@@ -419,7 +435,7 @@ export function replaceSlotItem(
     if (ward || quality) roll.push(ward, quality);
     (result.item_armour_overrides ??= []).push(roll);
   }
-  if (baseId && (engineSlot === "flask" || (engineSlot === "charm" && !slots.length)) && quality > 0) {
+  if (baseId && (engineSlot === "flask" || (engineSlot === "charm" && !mainSlots.length)) && quality > 0) {
     (result.flask_quality ??= {})[baseId] = quality;
   }
   if (baseId && engineSlot === "flask" && item.unique != null) {
@@ -465,7 +481,10 @@ export function setPaperSlotPacket(
   const instId = `ui_slot:${paperSlot}`;
   clearSlotSources(next, paperSlot, importedItemId);
   const list = next.packets ?? [];
-  if (packet && packet.slots.length > 0) {
+  const keepEmptyMarker = Boolean(
+    packet?.provenance?.augments || packet?.provenance?.counts_corrupted_item,
+  );
+  if (packet && (packet.slots.length > 0 || keepEmptyMarker)) {
     list.push({ ...packet, instance_id: instId });
     if (isSquireSlot(paperSlot)) next.has_squire = true;
   }

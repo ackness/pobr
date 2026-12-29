@@ -305,7 +305,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_ignition_chance_to_ignite_+%_final", K::AilmentChance, MORE, TM::IGNITE),
         ("support_conduction_chance_to_shock_+%_final", K::AilmentChance, MORE, TM::SHOCK),
         ("support_ignite_proliferation_radius", K::IgniteSpreadRadius, FLAT, TM::IGNITE),
-        ("lose_%_of_life_es_and_mana_when_skill_is_used", K::PoolLossOnUsePct, PERCENT, TM::NONE),
         ("skill_count_as_consuming_darkness_amount_+%_final", K::DarknessConsumed, MORE, TM::NONE),
         ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", K::Buildup, MORE, TM::FREEZE),
         ("support_overpower_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
@@ -360,6 +359,32 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             TM::LIFE,
             percent(SR::MaxLife),
         )],
+    )?;
+    reg.register_single(
+        "lose_%_of_life_es_and_mana_when_skill_is_used",
+        vec![
+            mt(
+                T::SupportedSkill,
+                K::OnUseResourceLoss,
+                PERCENT,
+                TM::LIFE,
+                vec![percent(SR::MaxLife)],
+            ),
+            mt(
+                T::SupportedSkill,
+                K::OnUseResourceLoss,
+                PERCENT,
+                TM::MANA,
+                vec![percent(SR::MaxMana)],
+            ),
+            mt(
+                T::SupportedSkill,
+                K::OnUseResourceLoss,
+                PERCENT,
+                TM::ES,
+                vec![percent(SR::MaxEs)],
+            ),
+        ],
     )?;
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[

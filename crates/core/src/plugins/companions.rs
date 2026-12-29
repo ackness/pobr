@@ -124,6 +124,9 @@ impl CompanionPack {
             .settle_infernal_legion(mv, build, Self::ACTOR, max_life, |k, v| {
                 out.push((k, v));
             });
+        self.member.settle_defences(mv, build, Self::ACTOR, |k, v| {
+            out.push((k, v));
+        });
         if attacking {
             for (name, kind) in [
                 ("minion_wither_on_hit_pct", TagMask::WITHER),

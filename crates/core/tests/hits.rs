@@ -6662,9 +6662,9 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
     link_buff(&mut pool_b, cry, "ProlongedDurationSupportPlayerTwo");
     let r_pool = checked(run(pool_b));
     let cry_stats = &r_pool.buff_stats[cry];
-    approx(cry_stats["life_loss_on_use"], 250.);
-    approx(cry_stats["mana_loss_on_use"], 100.);
-    approx(cry_stats["es_loss_on_use"], 50.);
+    approx(cry_stats["life_lost_on_use"], 250.);
+    approx(cry_stats["mana_lost_on_use"], 100.);
+    approx(cry_stats["es_lost_on_use"], 50.);
     approx(cry_stats["interval_seconds"], 3.);
 
     let mut bad_pool = fire_spell();
@@ -6680,7 +6680,7 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
         "lose_%_of_life_es_and_mana_when_skill_is_used",
     );
 
-    // Main-skill PoolLossOnUsePct settles on manual skills and rejects HasReservation skills (even without Persistent).
+    // Main-skill OnUseResourceLoss settles on manual skills and rejects HasReservation skills (even without Persistent).
     let mut main_pool = BuildSpec {
         base_life: 1000.,
         base_mana: 400.,
@@ -6689,9 +6689,9 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
     };
     link_main_support(&mut main_pool, "SupportAtzirisImpatiencePlayer");
     let r_main_pool = checked(run(main_pool.clone()));
-    approx(r_main_pool.skill_use["life_loss_on_use"], 250.);
-    approx(r_main_pool.skill_use["mana_loss_on_use"], 100.);
-    approx(r_main_pool.skill_use["es_loss_on_use"], 50.);
+    approx(r_main_pool.skill_use["life_lost_on_use"], 250.);
+    approx(r_main_pool.skill_use["mana_lost_on_use"], 100.);
+    approx(r_main_pool.skill_use["es_lost_on_use"], 50.);
 
     let mut reserved_main = BuildSpec {
         active_skill_types: ["Spell", "HasReservation"].map(str::to_owned).into(),

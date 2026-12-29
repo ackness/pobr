@@ -158,6 +158,7 @@ export function useEquipment(
       itemLocale: Locale,
       existingVaultItemId?: string,
       omitted?: number,
+      runeSlots?: SourceSlot[],
     ) => {
       const targetItemId = existingVaultItemId ?? createEntryId("itm");
       const parsedMeta = parseEquipmentText(targetItemId, rawText);
@@ -177,6 +178,7 @@ export function useEquipment(
             baseId: base?.id ?? baseId,
             rawText,
             slots,
+            runeSlots,
             locale: itemLocale,
             ...equipmentRolls(parsedMeta),
             omitted,

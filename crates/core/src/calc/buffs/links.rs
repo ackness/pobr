@@ -83,7 +83,6 @@ impl LocalBonuses {
         support: &SkillStatSetRecord,
         slots: &mut Vec<StatSlot>,
     ) {
-        use super::{RECOUP, SHARE};
         if has_ci(&owner.skill_types, "AppliesCurse")
             && self.ground.is_none()
             && let Some(g) = curse_ground(support)
@@ -123,13 +122,26 @@ impl LocalBonuses {
         if owner.pack_member.is_none() {
             return;
         }
+        Self::extract_pack_share(&mut self.share, &mut self.recoup, support, slots);
+    }
+
+    pub(crate) fn extract_pack_share(
+        share: &mut f64,
+        recoup: &mut f64,
+        support: &SkillStatSetRecord,
+        slots: &mut Vec<StatSlot>,
+    ) -> bool {
+        use super::{RECOUP, SHARE};
         let fraction = support.constant(SHARE);
-        let recoup = support.constant(RECOUP);
-        if self.share == 0. && fraction > 0. && fraction < 100. && recoup >= 0. {
-            self.share = fraction / 100.;
-            self.recoup = recoup / 100.;
+        let recoup_pct = support.constant(RECOUP);
+        if *share == 0. && fraction > 0. && fraction < 100. && recoup_pct >= 0. {
+            *share = fraction / 100.;
+            *recoup = recoup_pct / 100.;
+            let before = slots.len();
             slots.retain(|s| s.stat_id != SHARE && s.stat_id != RECOUP);
+            return slots.len() < before;
         }
+        false
     }
 
     pub(super) fn bind_ops(
@@ -504,7 +516,7 @@ fn local_mod(
                         .any(crate::SkillLevelRecord::has_cost)
                         || !has("Persistent") && !has("HasReservation") && !has("Triggered"))
             }
-            (K::PoolLossOnUsePct, M::Base) => {
+            (K::OnUseResourceLoss, M::Base) => {
                 manual
                     && !has("Persistent")
                     && !has("HasReservation")
@@ -582,6 +594,7 @@ fn local_mod(
             | TagMask::MAIM
             | TagMask::MANA
             | TagMask::LIFE
+            | TagMask::ES
             | TagMask::WARD
             | TagMask::HAZARD
             | TagMask::TRAP)

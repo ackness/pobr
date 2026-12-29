@@ -681,8 +681,12 @@ pub fn import_wegame_json(
             .map(|i| i as u8 + 1);
         let emit_spirit = base.is_some() && inv != "Chakra" && !spirit.is_empty();
         let header_spirit = if emit_spirit { spirit.as_slice() } else { &[] };
+        let mut rune_start = start;
         for (suffix, mods) in ["", ":rune"].into_iter().zip(item_mods(item)) {
             let from = build.packets.len();
+            if !suffix.is_empty() {
+                rune_start = from;
+            }
             import.decode_mod_lines(
                 mods,
                 mod_slot,
@@ -696,6 +700,46 @@ pub fn import_wegame_json(
                 packet.provenance.mod_tags = (!suffix.is_empty()).then(|| "".into());
             }
         }
+        let augments = if !runes.is_empty()
+            && let Some(base) = base
+        {
+            let (mod_pkts, rune_pkts) = build.packets[start..].split_at_mut(rune_start - start);
+            match crate::Augments::new(runes).normalize_packets(
+                mod_pkts,
+                Some(rune_pkts),
+                base.item_class,
+                pack,
+            ) {
+                Ok((aug, _)) => {
+                    let mut idx = start;
+                    while idx < build.packets.len() {
+                        if build.packets[idx].slots.is_empty() {
+                            build.packets.remove(idx);
+                        } else {
+                            idx += 1;
+                        }
+                    }
+                    Some((format!("wg_item:{i}:{inv}:augments"), aug))
+                }
+                Err(missing) => {
+                    let src = format!("wg_item:{i}:{inv}:augments");
+                    if missing.is_empty() {
+                        import
+                            .unsupported
+                            .log0(src, "socket_grants", "unverified_socket_grants");
+                    } else {
+                        for stat_id in missing {
+                            import
+                                .unsupported
+                                .log0(&src, stat_id, "unverified_socket_grants");
+                        }
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let charm = item["x"]
             .as_u64()
             .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
@@ -713,12 +757,7 @@ pub fn import_wegame_json(
                     .then(|| format!("wg_item:{i}:{inv}:corrupted")),
                 ring,
                 charm,
-                augments: (!runes.is_empty()).then(|| {
-                    (
-                        format!("wg_item:{i}:{inv}:augments"),
-                        Box::new(crate::Augments::new(runes)),
-                    )
-                }),
+                augments,
                 spirit: emit_spirit.then(|| (format!("wg_spirit:{i}:{inv}"), spirit)),
             },
         );

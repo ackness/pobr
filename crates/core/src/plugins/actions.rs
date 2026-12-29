@@ -337,13 +337,6 @@ impl SkillUse {
                 put(name, unit.normalize(v));
             }
         }
-        let loss_pct = p.base(K::PoolLossOnUsePct, ctx).clamp(0., 100.);
-        if loss_pct > 0. {
-            let frac = loss_pct / 100.;
-            put("life_loss_on_use", survival.max_life * frac);
-            put("mana_loss_on_use", survival.max_mana * frac);
-            put("es_loss_on_use", survival.max_es * frac);
-        }
         if ctx.matches(T::HAZARD, T::NONE) || ctx.matches(T::TRAP, T::NONE) {
             let rearm = p.base(K::RearmChance, ctx).max(0.);
             if rearm > 0. {

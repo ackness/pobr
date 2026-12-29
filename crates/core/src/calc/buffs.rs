@@ -122,6 +122,7 @@ pub(crate) struct BuffInput {
     knockback_per_stage: f64,
     innate_knockback: bool,
     uses: u16,
+    manual_use: bool,
     costs: Option<super::skill::SkillCosts>,
     duration: Option<f64>,
     cooldown_ms: Option<f64>,
@@ -182,11 +183,11 @@ impl BuffInput {
                 .remove("demon_transformation_cooldown_does_not_tick")
                 .is_some();
         let manual = local.aura_curse.is_none();
-        let can_pay_cost = manual
-            && (level.has_cost()
-                || !has_ci(&set.skill_types, "Persistent")
-                    && !has_ci(&set.skill_types, "HasReservation")
-                    && !has_ci(&set.skill_types, "Triggered"));
+        let manual_use = manual
+            && !has_ci(&set.skill_types, "Persistent")
+            && !has_ci(&set.skill_types, "HasReservation")
+            && !has_ci(&set.skill_types, "Triggered");
+        let can_pay_cost = manual && (level.has_cost() || manual_use);
         let costs = can_pay_cost.then(|| {
             let mut costs = super::SkillCosts::from(level);
             stats.retain(|id, v| !costs.bind(id, *v));
@@ -306,6 +307,7 @@ impl BuffInput {
                 .unwrap_or_default(),
             innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
             uses: local.added_cooldown.map_or(level.stored_uses, |(_, n)| n),
+            manual_use,
             local,
             costs,
             duration,
@@ -433,12 +435,36 @@ impl BuffInput {
         Some((amount.min(cap).max(0.), delay / 1000.))
     }
 
+    pub(crate) fn is_active_pack(&self, build: &crate::BuildSpec) -> bool {
+        self.pack.is_some()
+            && build.active_minion.is_some()
+            && build
+                .skill_level
+                .as_ref()
+                .is_some_and(|(id, _)| id == &self.id)
+    }
+
+    pub(super) fn pack_minion_view<'a>(
+        &'a self,
+        mods: &'a ModStore,
+        snap: &'a StatSnapshot,
+        build: &crate::BuildSpec,
+    ) -> super::ModView<'a> {
+        let view = mods.view(TargetSel::Minion, snap);
+        if self.is_active_pack(build) {
+            view
+        } else {
+            view.for_skill(&self.local.mods)
+        }
+    }
+
     // One fraction is shared by the eligible pack. Never add fractions from multiple links.
     pub(super) fn hit_share(
         buffs: &[Self],
         other_companions: usize,
         mods: &ModStore,
         snap: &StatSnapshot,
+        build: &crate::BuildSpec,
         gate: &mut crate::CoverageGate,
     ) -> ((f64, f64), Option<CompanionRedirect>) {
         let passive = mods
@@ -446,9 +472,7 @@ impl BuffInput {
             .base(K::HitDamageRedirect, TagMask::COMPANION)
             / 100.;
         let pack_capacity = |buff: &Self, group: &CompanionPack| {
-            let view = mods
-                .view(TargetSel::Minion, snap)
-                .for_skill(&buff.local.mods);
+            let view = buff.pack_minion_view(mods, snap, build);
             let missing = snap
                 .var(crate::ScenarioVar::MissingCompanionLifePct)
                 .clamp(0., 100.);
@@ -606,17 +630,7 @@ impl BuffInput {
             row.insert(name.to_owned(), value);
         };
         if let Some(group) = &self.pack {
-            let view = mods.view(TargetSel::Minion, snap);
-            let mv = if build.active_minion.is_some()
-                && build
-                    .skill_level
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == &self.id)
-            {
-                view
-            } else {
-                view.for_skill(&l.mods)
-            };
+            let mv = self.pack_minion_view(mods, snap, build);
             for (name, value) in group.settle(
                 self,
                 mv,
@@ -629,12 +643,22 @@ impl BuffInput {
             }
         }
         if let Some(per_minute) = self.demon_loss_per_minute {
-            let stacks = snap
-                .vars
-                .entry(crate::ScenarioVar::DemonFlameStacks)
-                .or_insert(10.);
-            *stacks = stacks.floor().clamp(0., self.demon_cap.unwrap_or(10.));
-            let loss = per_minute * *stacks / 60.;
+            let stacks = {
+                let s = snap
+                    .vars
+                    .entry(crate::ScenarioVar::DemonFlameStacks)
+                    .or_insert(10.);
+                *s = s.floor().clamp(0., self.demon_cap.unwrap_or(10.));
+                *s
+            };
+            let eternal_life = mods
+                .view(TargetSel::Player, snap)
+                .flag(crate::FlagId::EternalLife, TagMask::NONE);
+            let loss = if eternal_life {
+                0.
+            } else {
+                per_minute * stacks / 60.
+            };
             put("life_loss_per_second", loss);
             survival.net_life_per_second -= loss;
             put("net_life_per_second", survival.net_life_per_second);
@@ -666,6 +690,7 @@ impl BuffInput {
             );
         }
         let mut paid_cost = false;
+        let mut buff_inhibited = false;
         if let Some(costs) = &self.costs {
             let cost = p.costs(
                 tags,
@@ -676,6 +701,15 @@ impl BuffInput {
                 gate,
             );
             paid_cost = !cost.is_empty();
+            let life_cost = cost.get("life_cost").copied().unwrap_or_default();
+            let life_ps = cost
+                .get("life_cost_per_second")
+                .copied()
+                .unwrap_or_default();
+            if p.flag(crate::FlagId::EternalLife, TagMask::NONE) && (life_cost > 0. || life_ps > 0.)
+            {
+                buff_inhibited = true;
+            }
             for (key, value) in cost {
                 put(&key, value);
             }
@@ -688,11 +722,8 @@ impl BuffInput {
                     .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
             }
         }
-        if l.mods.contains(K::PoolLossOnUsePct) {
-            let frac = p.base(K::PoolLossOnUsePct, tags).clamp(0., 100.) / 100.;
-            put("life_loss_on_use", survival.max_life * frac);
-            put("mana_loss_on_use", survival.max_mana * frac);
-            put("es_loss_on_use", survival.max_es * frac);
+        if self.manual_use && !buff_inhibited {
+            p.settle_on_use_resource_loss(tags, &mut put);
         }
         if l.mods.contains(K::RearmChance)
             || tags.matches(TagMask::HAZARD, TagMask::NONE) && p.base(K::RearmChance, tags) > 0.

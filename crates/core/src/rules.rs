@@ -1251,7 +1251,6 @@ pub enum ModKey {
     MeleeRange,
     CooldownUses,
     LifeOnCooldown,
-    PoolLossOnUsePct,
     RearmChance,
     MinionSelfFireTakenPct,
     InfernalLegionLifePct,

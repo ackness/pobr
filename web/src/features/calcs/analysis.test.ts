@@ -6,6 +6,7 @@ import type { BuildSpec, EvalReport, SimulationPatch } from "../../engine/types"
 import type { BuildStageEntry } from "../../engine/workspaceStore";
 import { ablate, inspectSources } from "./attribution";
 import { damageGroups, DPS_COLUMNS, fullDps } from "./fullDps";
+import { REASON_LABELS } from "./sourceLabels";
 
 const gem = {
   skillId: "First",
@@ -261,4 +262,21 @@ test("cancelling attribution rejects a late batch", async () => {
   });
   await expect(ablate(sources, report, preview, controller.signal)).rejects.toThrow();
   expect(preview).toHaveBeenCalledTimes(1);
+});
+
+test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () => {
+  for (const key of [
+    "inhibited_life_cost",
+    "unmodeled_full_es_bypass",
+    "missing_shade_source",
+    "ambiguous_shade_redirect",
+    "missing_companion_source",
+    "unmodeled_companion_redirect",
+    "ambiguous_companion_redirect",
+  ]) {
+    const labels = REASON_LABELS[key];
+    expect(labels, key).toBeDefined();
+    expect(labels).toHaveLength(3);
+    for (const text of labels!) expect(text.trim().length, `${key}:${text}`).toBeGreaterThan(0);
+  }
 });

@@ -138,6 +138,38 @@ impl Augments {
         }
     }
 
+    fn consume_control(&mut self, id: &str, value: f64) -> Result<bool, ()> {
+        if let Some(target) = id.strip_prefix(AS_IF) {
+            if is_as_if(id).is_none()
+                || value != 1.
+                || self.as_if.replace(target.to_owned()).is_some()
+            {
+                return Err(());
+            }
+            return Ok(true);
+        }
+        if let Some(target) = id.strip_circumfix(SOUL_CORE_AS_WELL_PFX, SOUL_CORE_AS_WELL_SFX) {
+            if is_soul_core_as_well(id).is_none()
+                || value != 1.
+                || self.soul_core_as_well.replace(target.to_owned()).is_some()
+            {
+                return Err(());
+            }
+            return Ok(true);
+        }
+        if matches!(
+            id,
+            SCALE | "local_rune_effect_+%" | "local_soul_core_effect_+%"
+        ) {
+            if !value.is_finite() {
+                return Err(());
+            }
+            *self.effects.entry(id.to_owned()).or_default() += value;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     // Accept raw OR final values for the whole item. Never scale an unverified subset.
     pub(crate) fn normalize(
         mut self,
@@ -154,32 +186,12 @@ impl Augments {
                 continue;
             };
             let [stat] = c.slots.as_slice() else { continue };
-            let id = stat.stat_id.as_str();
-            if let Some(target) = id.strip_prefix(AS_IF) {
-                if is_as_if(id).is_none()
-                    || stat.value != 1.
-                    || self.as_if.replace(target.to_owned()).is_some()
-                {
-                    return Err(Vec::new());
-                }
-            } else if let Some(target) =
-                id.strip_circumfix(SOUL_CORE_AS_WELL_PFX, SOUL_CORE_AS_WELL_SFX)
+            if self
+                .consume_control(&stat.stat_id, stat.value)
+                .map_err(|()| Vec::new())?
             {
-                if is_soul_core_as_well(id).is_none()
-                    || stat.value != 1.
-                    || self.soul_core_as_well.replace(target.to_owned()).is_some()
-                {
-                    return Err(Vec::new());
-                }
-            } else if matches!(
-                id,
-                SCALE | "local_rune_effect_+%" | "local_soul_core_effect_+%"
-            ) {
-                *self.effects.entry(id.to_owned()).or_default() += stat.value;
-            } else {
-                continue;
+                consumed.push(&mut c.slots);
             }
-            consumed.push(&mut c.slots);
         }
         let has_fox_idol = self.names.iter().any(|n| n == "Fox Idol");
         if consumed.is_empty() {
@@ -265,6 +277,131 @@ impl Augments {
             slots.clear();
         }
         Ok(Box::new(self))
+    }
+
+    /// Normalizes augment control stats and Fox Idol's `NON_FOX_IDOLS` across decoded packets
+    /// (shared by WeGame import and `augments::apply` for `Clipboard` / `ui_slot:*` items).
+    pub(crate) fn normalize_packets(
+        mut self,
+        mod_packets: &mut [crate::SourcePacket],
+        mut rune_packets: Option<&mut [crate::SourcePacket]>,
+        class: u16,
+        pack: &GamePack,
+    ) -> Result<(Box<Self>, usize), Vec<String>> {
+        let mut control_locs = Vec::new();
+        for (pi, pkt) in mod_packets.iter().enumerate() {
+            for (si, stat) in pkt.slots.iter().enumerate() {
+                if self
+                    .consume_control(&stat.stat_id, stat.value)
+                    .map_err(|()| Vec::new())?
+                {
+                    control_locs.push((pi, si));
+                }
+            }
+        }
+        let has_fox_idol = self.names.iter().any(|n| n == "Fox Idol");
+        if control_locs.is_empty() {
+            if has_fox_idol {
+                let target_pkts = rune_packets.as_deref_mut().unwrap_or(mod_packets);
+                for pkt in target_pkts {
+                    pkt.slots.retain(|s| {
+                        if s.stat_id == NON_FOX_IDOLS && s.value == 1. {
+                            self.idol_bonded = true;
+                            false
+                        } else {
+                            true
+                        }
+                    });
+                }
+            }
+            return Ok((Box::new(self), 0));
+        }
+        let mut expected = self
+            .grants(pack, class, false, false)
+            .ok_or_else(Vec::new)?;
+        let strict = rune_packets.is_some();
+        let target_pkts: &mut [crate::SourcePacket] = match rune_packets {
+            Some(r) => r,
+            None => mod_packets,
+        };
+        let mut grouped: BTreeMap<&str, Vec<(usize, usize)>> = BTreeMap::new();
+        let mut clear_fox = Vec::new();
+        for (pi, pkt) in target_pkts.iter().enumerate() {
+            for (si, stat) in pkt.slots.iter().enumerate() {
+                if !strict && control_locs.contains(&(pi, si)) {
+                    continue;
+                }
+                if has_fox_idol && stat.stat_id == NON_FOX_IDOLS && stat.value == 1. {
+                    let (base, _) = expected.get_mut(NON_FOX_IDOLS).ok_or_else(Vec::new)?;
+                    if *base < 1. {
+                        return Err(Vec::new());
+                    }
+                    *base -= 1.;
+                    if *base <= 0. {
+                        expected.remove(NON_FOX_IDOLS);
+                    }
+                    self.idol_bonded = true;
+                    clear_fox.push((pi, si));
+                    continue;
+                }
+                let canon = crate::clipboard::canonical_stat(&stat.stat_id);
+                if expected.contains_key(canon) {
+                    grouped.entry(canon).or_default().push((pi, si));
+                } else if strict {
+                    return Err(Vec::new());
+                }
+            }
+        }
+        let (mut raw, mut scaled) = (true, true);
+        let mut matched_runes = 0usize;
+        let mut updates = Vec::new();
+        let mut drop_locs = clear_fox;
+        for (canon, locs) in grouped {
+            let (base, result) = expected.remove(canon).ok_or_else(Vec::new)?;
+            let sum: f64 = locs
+                .iter()
+                .map(|&(pi, si)| target_pkts[pi].slots[si].value)
+                .sum();
+            raw &= (sum - base).abs() < 1e-7;
+            scaled &= (sum - result).abs() < 1e-7;
+            if (sum - result).abs() >= 1e-7 {
+                updates.push((locs[0], result));
+                drop_locs.extend_from_slice(&locs[1..]);
+            }
+            matched_runes += locs.len();
+        }
+        if self.idol_bonded {
+            expected.remove(NON_FOX_IDOLS);
+        }
+        expected
+            .retain(|id, _| !id.starts_with("display_") && *id != "local_maximum_mods_allowed_+");
+        if !expected.is_empty() {
+            return Err(expected.into_keys().map(str::to_owned).collect());
+        }
+        if (matched_runes == 0 && drop_locs.is_empty()) || (!raw && !scaled) {
+            return Err(Vec::new());
+        }
+        for ((pi, si), value) in updates {
+            target_pkts[pi].slots[si].value = value;
+        }
+        let remove_indices = |pkts: &mut [crate::SourcePacket], locs: &[(usize, usize)]| {
+            for (pi, pkt) in pkts.iter_mut().enumerate() {
+                let mut si = 0usize;
+                pkt.slots.retain(|_| {
+                    let keep = !locs.contains(&(pi, si));
+                    si += 1;
+                    keep
+                });
+            }
+        };
+        if strict {
+            remove_indices(target_pkts, &drop_locs);
+            remove_indices(mod_packets, &control_locs);
+        } else {
+            drop_locs.extend_from_slice(&control_locs);
+            remove_indices(mod_packets, &drop_locs);
+        }
+        Ok((Box::new(self), control_locs.len()))
     }
 }
 
@@ -364,6 +501,83 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
         });
         !had || !p.slots.is_empty()
     });
+    // Normalize any unnormalized augment packets (e.g. Web `ui_slot:*` / `Clipboard` / What-If).
+    let mut drop_packets = Vec::new();
+    for idx in 0..build.packets.len() {
+        if build.packets[idx].instance_id.is_squire()
+            || build.packets[idx].provenance.augments.is_none()
+        {
+            continue;
+        }
+        let slot = build.packets[idx].domain.slot();
+        let entity_id = build.packets[idx].provenance.entity_id.clone();
+        let ring = build.packets[idx].provenance.ring;
+        let Some(base) = pack.base_item(&entity_id).filter(|b| {
+            build
+                .equipped_bases
+                .iter()
+                .any(|(s, id)| id == &b.id && equipment::mod_slot(b, *s) == slot)
+        }) else {
+            continue;
+        };
+        let rune_id = format!("{}_rune", build.packets[idx].instance_id.0);
+        let rune_idx = build.packets.iter().position(|p| {
+            !p.instance_id.is_squire()
+                && p.instance_id.0 == rune_id
+                && p.domain.slot() == slot
+                && p.provenance.entity_id == entity_id
+                && p.provenance.ring == ring
+        });
+        let aug = build.packets[idx].provenance.augments.take().unwrap();
+        let had_rune_slots = rune_idx.is_some_and(|ri| !build.packets[ri].slots.is_empty());
+        let norm = if let Some(ri) = rune_idx {
+            let [owner, rune] = build.packets.get_disjoint_mut([idx, ri]).unwrap();
+            aug.normalize_packets(
+                std::slice::from_mut(owner),
+                Some(std::slice::from_mut(rune)),
+                base.item_class,
+                pack,
+            )
+        } else {
+            aug.normalize_packets(
+                std::slice::from_mut(&mut build.packets[idx]),
+                None,
+                base.item_class,
+                pack,
+            )
+        };
+        match norm {
+            Ok((normalized, consumed)) => {
+                build.packets[idx].provenance.augments = Some(normalized);
+                build.resolved_slots += consumed;
+                if let Some(ri) = rune_idx
+                    && had_rune_slots
+                    && build.packets[ri].slots.is_empty()
+                {
+                    drop_packets.push(ri);
+                }
+            }
+            Err(missing) => {
+                let src = format!("{}_augments", build.packets[idx].instance_id.0);
+                if missing.is_empty() {
+                    issues.log0(src, "socket_grants", "unverified_socket_grants");
+                } else {
+                    for stat_id in missing {
+                        issues.log0(&src, stat_id, "unverified_socket_grants");
+                    }
+                }
+                if build.packets[idx].slots.is_empty() {
+                    drop_packets.push(idx);
+                }
+            }
+        }
+    }
+    if !drop_packets.is_empty() {
+        drop_packets.sort_unstable();
+        for idx in drop_packets.into_iter().rev() {
+            build.packets.remove(idx);
+        }
+    }
     let mut bonded_out = Vec::new();
     for p in &mut build.packets {
         let item = &p.provenance;

@@ -571,7 +571,7 @@ impl<'a> ItemDecodeSink<'a> {
     ) -> Result<Option<Box<crate::Augments>>, String> {
         if text.is_empty() || (!mods.is_empty() && mods.iter().all(|m| m.bonded)) {
             return Ok(item.and_then(|(hdr, _, _)| {
-                (hdr.socket_class.is_some() && !hdr.runes.is_empty() && self.pack.is_some())
+                ((hdr.socket_class.is_some() || self.pack.is_none()) && !hdr.runes.is_empty())
                     .then(|| Box::new(crate::Augments::new(hdr.runes.clone())))
             }));
         }
@@ -591,32 +591,45 @@ impl<'a> ItemDecodeSink<'a> {
         if let Some((_, runes, _)) = item {
             rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
         }
-        let augments = if let Some((hdr, n, _)) = item
-            && let Some(class) = hdr.socket_class
-            && let Some(pack) = self.pack
-        {
-            if hdr.runes.is_empty() {
-                if n == 0 {
-                    crate::Augments::strip_empty_socket_mods(&mut rows);
-                }
-                None
-            } else {
-                match crate::Augments::new(hdr.runes.clone()).normalize(&mut rows, n, class, pack) {
-                    Ok(aug) => Some(aug),
-                    Err(missing) => {
-                        let src = format!("{prefix}_augments");
-                        if missing.is_empty() {
-                            self.unsupported
-                                .log0(src, "socket_grants", "unverified_socket_grants");
-                        } else {
-                            for stat_id in missing {
-                                self.unsupported
-                                    .log0(&src, stat_id, "unverified_socket_grants");
-                            }
+        let augments = if let Some((hdr, n, _)) = item {
+            if let Some(pack) = self.pack {
+                if let Some(class) = hdr.socket_class {
+                    if hdr.runes.is_empty() {
+                        if n == 0 {
+                            crate::Augments::strip_empty_socket_mods(&mut rows);
                         }
                         None
+                    } else {
+                        match crate::Augments::new(hdr.runes.clone())
+                            .normalize(&mut rows, n, class, pack)
+                        {
+                            Ok(aug) => Some(aug),
+                            Err(missing) => {
+                                let src = format!("{prefix}_augments");
+                                if missing.is_empty() {
+                                    self.unsupported.log0(
+                                        src,
+                                        "socket_grants",
+                                        "unverified_socket_grants",
+                                    );
+                                } else {
+                                    for stat_id in missing {
+                                        self.unsupported.log0(
+                                            &src,
+                                            stat_id,
+                                            "unverified_socket_grants",
+                                        );
+                                    }
+                                }
+                                None
+                            }
+                        }
                     }
+                } else {
+                    None
                 }
+            } else {
+                (!hdr.runes.is_empty()).then(|| Box::new(crate::Augments::new(hdr.runes.clone())))
             }
         } else {
             None
@@ -718,9 +731,8 @@ impl<'a> ItemDecodeSink<'a> {
             build.socketed_jewel_anoints.push((nid, jewel_anoints));
         }
         if clean_mods.is_empty() && runes.is_empty() {
-            return Ok((hdr.socket_class.is_some()
-                && !hdr.runes.is_empty()
-                && self.pack.is_some())
+            return Ok(((hdr.socket_class.is_some() || self.pack.is_none())
+                && !hdr.runes.is_empty())
             .then(|| Box::new(crate::Augments::new(hdr.runes.clone()))));
         }
         let item_dom = SourceDomain::Item {

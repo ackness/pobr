@@ -177,6 +177,7 @@ impl StatSnapshot {
             .flat_map(|p| {
                 let belt = p.domain.slot() == SlotKind::Jewellery
                     && (p.provenance.entity_id.is_empty()
+                        || p.provenance.entity_id == "belt"
                         || p.provenance.entity_id.contains("/Belts/"));
                 p.slots
                     .iter()
