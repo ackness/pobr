@@ -11,7 +11,7 @@ out="${args[1]:-$PWD/web/public/wasm}"
 export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=build --remap-path-prefix=$PWD=source"
 
 files=(pobr_wasm{.js,.d.ts,_bg.wasm,_bg.wasm.d.ts})
-stamp=target/wasm.sha256
+stamp=${POBR_WASM_STAMP:-target/wasm.sha256}
 fingerprint() {
   python3 -IS scripts/wasm-fingerprint.py "$target" "$1" "${files[@]}"
 }
@@ -48,6 +48,7 @@ for file in "${files[@]}"; do
   mv -f "$stage/$file" "$out/$file"
 done
 if [[ $before != uncacheable && $after == *:* ]]; then
+  mkdir -p "$(dirname "$stamp")"
   printf '%s\n' "$after" > "$stage/stamp"
   mv -f "$stage/stamp" "$stamp"
 else

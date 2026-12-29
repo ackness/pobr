@@ -17,7 +17,14 @@ tar -czf "$archive" LICENSE -C "$bin" pobr
 verify=$(mktemp -d)
 trap 'rm -rf "$verify"' EXIT
 tar -xzf "$archive" -C "$verify"
-tar -xzf "$out/pobr-data-$tag.tar.gz" -C "$verify" game-pack.json
+if [[ -f "$out/pobr-data-$tag.tar.gz" ]]; then
+  tar -xzf "$out/pobr-data-$tag.tar.gz" -C "$verify" game-pack.json
+elif [[ -f web/public/data/game-pack.json ]]; then
+  cp web/public/data/game-pack.json "$verify/game-pack.json"
+else
+  echo "Missing verified game-pack.json (expected $out/pobr-data-$tag.tar.gz or web/public/data/game-pack.json)" >&2
+  exit 1
+fi
 test "$("$verify/pobr" --version)" = "pobr ${tag#v}"
 "$verify/pobr" --skill >/dev/null
 "$verify/pobr" doctor --pack "$verify/game-pack.json" --json | jq -e '.status == "ok" and .pack != null'

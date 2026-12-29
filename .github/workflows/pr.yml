@@ -8,6 +8,11 @@ on:
     branches: [master]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      force_wasm:
+        description: Force a fresh WASM build without reusing the verified output cache
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,17 +22,17 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gate:
-    name: PR gate
+  hygiene:
+    name: Hygiene & scripts
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Scan tracked files and incoming history
+      - name: Scan tracked files, incoming history, and scripts
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -35,9 +40,126 @@ jobs:
           if [[ -n $BASE && ! $BASE =~ ^0+$ ]]; then
             python3 -I .githooks/scan-hygiene.py history "$BASE..HEAD"
           fi
+          scripts/check.sh --stage hygiene
+
+  js-test:
+    name: SDK, Worker & Web tests
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.5.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.31.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26.15.1
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Typecheck SDK/Worker and run JS/TS test suites
+        run: scripts/check.sh --stage js-test
+
+  rust-lint-native:
+    name: Rust fmt & native clippy
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint-native
+          cache-all-crates: true
+      - name: Run rustfmt and native clippy
+        run: scripts/check.sh --stage rust-lint-native
+
+  rust-lint-wasm:
+    name: Rust WASM clippy & tests
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint-wasm
+          cache-all-crates: true
+      - name: Run wasm32 clippy and pobr-wasm tests
+        run: scripts/check.sh --stage rust-lint-wasm
+
+  rust-test:
+    name: Rust tests (${{ matrix.shard }}/3)
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: test-shard-${{ matrix.shard }}
+          cache-all-crates: true
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/data-import-downloads
+          key: pobr-runtime-${{ hashFiles('pipeline/data.lock.json') }}
+      - name: Run sharded workspace tests
+        env:
+          POBR_TEST_SHARD: ${{ matrix.shard }}/3
+        run: scripts/check.sh --stage rust-test
+
+  cli-release:
+    name: CLI release smoke
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: cli-release
+          cache-all-crates: true
+      - name: Build release CLI, verify stdio session, and scan binary
+        run: scripts/check.sh --stage cli-release
+
+  wasm-web:
+    name: WASM & Web bundle
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Match Swatinem/rust-cache's env on both wasm-cache hits and misses so wasm-fingerprint stays deterministic.
+      CARGO_INCREMENTAL: "0"
+      POBR_WASM_STAMP: .cache/wasm.sha256
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 12.31.0
@@ -52,12 +174,43 @@ jobs:
         with:
           tool: wasm-pack@0.15.2
           fallback: none
+      - name: Compute verified WASM cache key
+        id: wasm-key
+        if: ${{ inputs.force_wasm != true }}
+        run: |
+          export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=build --remap-path-prefix=$PWD=source"
+          key=$(python3 -IS scripts/wasm-fingerprint.py web web/public/wasm pobr_wasm.js pobr_wasm.d.ts pobr_wasm_bg.wasm pobr_wasm_bg.wasm.d.ts)
+          echo "key=${key%%:*}" >> "$GITHUB_OUTPUT"
+      - name: Restore verified WASM output cache
+        id: wasm-cache
+        if: ${{ inputs.force_wasm != true && steps.wasm-key.outputs.key != 'uncacheable' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            web/public/wasm
+            .cache/wasm.sha256
+          key: pobr-wasm-${{ runner.os }}-${{ runner.arch }}-${{ steps.wasm-key.outputs.key }}
+      - name: Restore Rust cache for WASM build
+        if: ${{ inputs.force_wasm == true || steps.wasm-cache.outputs.cache-hit != 'true' }}
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: wasm-web
+          cache-all-crates: true
+      - name: Restore wasm-pack helper binaries
+        if: ${{ inputs.force_wasm == true || steps.wasm-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/.wasm-pack
+          key: wasm-pack-tools-${{ runner.os }}-${{ runner.arch }}-0.15.2-${{ hashFiles('Cargo.lock') }}
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/data-import-downloads
           key: pobr-runtime-${{ hashFiles('pipeline/data.lock.json') }}
-      - name: Run the full suite and load the production WASM bundle
-        run: scripts/check.sh
+      - name: Build WASM, verify runtime data, and finalize the Web bundle
+        env:
+          POBR_FORCE_WASM_BUILD: ${{ inputs.force_wasm == true && '1' || '0' }}
+          POBR_PACKAGE_ASSETS: ${{ github.event_name != 'pull_request' && '1' || '0' }}
+        run: scripts/check.sh --stage wasm-web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request'
         with:
@@ -66,3 +219,15 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+
+  gate:
+    name: PR gate
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    needs: [hygiene, js-test, rust-lint-native, rust-lint-wasm, rust-test, cli-release, wasm-web]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all parallel checks succeeded
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: jq -e 'length > 0 and all(.[]; . == "success")' <<< "$RESULTS"
