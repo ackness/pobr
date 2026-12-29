@@ -312,6 +312,7 @@ pub enum ScenarioVar {
     SecondsSinceGlorySkill,
     SecondsSinceEsRechargeStart,
     SecondsSinceCrit,
+    SecondsSinceSupportedCrit,
     SecondsSinceSupportedCull,
     SecondsSinceMeleeHit,
     SecondsSincePowerChargeConsumed,

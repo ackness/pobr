@@ -1828,4 +1828,91 @@ fn track1c_minions_allies_and_presence_mechanics() {
         "unexecuted_mod_key",
         "explode_enemies_for_10%_life_as_physical_on_kill_chance_%",
     );
+
+    // (f) Background WolfPackPlayer settles minion chaos resistance and life regen/recovery rate
+    //     identically to main-skill WolfPackPlayer + active_minion (`246.51` and `25.`).
+    let mut wolf_sustain = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        packets: vec![passive_pkt(
+            "wolf_sustain_mods",
+            &[
+                ("minion_life_regeneration_rate_per_minute_%", 600.),
+                ("minion_life_recovery_rate_+%", -10.),
+                ("minion_chaos_resistance_%", 25.),
+            ],
+        )],
+        ..Default::default()
+    };
+    let r_bg_wolf = checked(eval_pack(&pack, wolf_sustain.clone(), &[CombinedDps]));
+    approx(
+        r_bg_wolf.buff_stats["WolfPackPlayer"]["minion_life_regen"],
+        246.51,
+    );
+    approx(
+        r_bg_wolf.buff_stats["WolfPackPlayer"]["minion_chaos_resist"],
+        25.,
+    );
+
+    wolf_sustain.skill_level = Some(level_20("WolfPackPlayer"));
+    wolf_sustain.active_minion = Some((WOLF_COMPANION.into(), 20, 1));
+    let r_main_wolf = checked(eval_pack(
+        &pack,
+        wolf_sustain.clone(),
+        &[MinionLifeRegen, MinionChaosResist],
+    ));
+    approx(r_main_wolf.metrics[&MinionLifeRegen], 246.51);
+    approx(r_main_wolf.metrics[&MinionChaosResist], 25.);
+    approx(
+        r_main_wolf.buff_stats["WolfPackPlayer"]["minion_life_regen"],
+        r_main_wolf.metrics[&MinionLifeRegen],
+    );
+    approx(
+        r_main_wolf.buff_stats["WolfPackPlayer"]["minion_chaos_resist"],
+        r_main_wolf.metrics[&MinionChaosResist],
+    );
+
+    let mut custom_pack = (*pack).clone();
+    let sup = custom_pack
+        .skill_sets
+        .iter_mut()
+        .find(|s| s.effect_id == "SupportElementalArmyPlayer")
+        .expect("SupportElementalArmyPlayer in game-pack");
+    sup.constant_stats = vec![
+        ("minion_chaos_resistance_%".into(), 5.),
+        ("minion_life_regeneration_rate_per_minute_%".into(), 300.),
+        ("minion_life_recovery_rate_+%".into(), 20.),
+    ];
+    let custom_pack = std::sync::Arc::new(custom_pack);
+    let mut wolf_neg_chaos = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        packets: vec![passive_pkt(
+            "neg_chaos_pres",
+            &[(
+                "companions_in_presence_base_chaos_damage_resistance_%",
+                -20.,
+            )],
+        )],
+        ..Default::default()
+    };
+    link_buff(
+        &mut wolf_neg_chaos,
+        "WolfPackPlayer",
+        "SupportElementalArmyPlayer",
+    );
+    wolf_neg_chaos
+        .scenario
+        .conditions
+        .insert(ConditionKey::CompanionInPresence);
+    let r_neg = checked(eval_pack(&custom_pack, wolf_neg_chaos, &[CombinedDps]));
+    approx(
+        r_neg.buff_stats["WolfPackPlayer"]["minion_chaos_resist"],
+        -15.,
+    );
+    // 2739 * 5% * 1.20 = 164.34.
+    approx(
+        r_neg.buff_stats["WolfPackPlayer"]["minion_life_regen"],
+        2739. * 0.05 * 1.2,
+    );
 }

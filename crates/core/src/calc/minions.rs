@@ -109,6 +109,17 @@ impl MinionSpec {
             / 3.
     }
 
+    pub(crate) fn chaos_resistance(&self, mv: super::ModView<'_>, actor: TagMask) -> f64 {
+        self.resist(mv, actor, DamageType::Chaos)
+    }
+
+    pub(crate) fn life_regen(&self, mv: super::ModView<'_>, actor: TagMask, max_life: f64) -> f64 {
+        let regen = max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.;
+        (mv.eval(ModKey::LifeRegen, actor, regen).max(0.)
+            * mv.mult(ModKey::RecoveryRate, actor | TagMask::LIFE))
+        .max(0.)
+    }
+
     pub(crate) fn settle_infernal_legion(
         &self,
         mv: super::ModView<'_>,
@@ -495,10 +506,6 @@ pub(super) fn evaluate_minion(
     if pack && order.is_some_and(|o| !o.attacks) {
         aps = 0.;
     }
-    let regen = max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.;
-    let life_regen = (mv.eval(ModKey::LifeRegen, actor, regen).max(0.)
-        * mv.mult(ModKey::RecoveryRate, actor | TagMask::LIFE))
-    .max(0.);
     let glory_gen_mult = 100.0 * mv.mult(ModKey::GloryGen, TagMask::MINION | TagMask::BANNER);
     let rage_regen = mv.eval(ModKey::RageRegen, TagMask::MINION, 0.0).max(0.0);
     MinionSummary {
@@ -506,8 +513,8 @@ pub(super) fn evaluate_minion(
         max_life,
         aps,
         elem_resist: m.elemental_resistance(mv, actor),
-        chaos_resist: m.resist(mv, actor, DamageType::Chaos),
-        life_regen,
+        chaos_resist: m.chaos_resistance(mv, actor),
+        life_regen: m.life_regen(mv, actor, max_life),
         glory_gen_mult,
         rage_regen,
     }

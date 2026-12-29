@@ -2185,6 +2185,26 @@ export const messages = {
     "点燃扩散半径（米）",
     "點燃擴散半徑（公尺）",
   ],
+  "local.ignite_chance_pct": [
+    "Chance to Ignite on hit",
+    "击中点燃几率",
+    "擊中點燃機率",
+  ],
+  "local.shock_chance_pct": [
+    "Chance to Shock on hit",
+    "击中感电几率",
+    "擊中感電機率",
+  ],
+  "local.bleed_chance_pct": [
+    "Chance to Bleed on hit",
+    "击中流血几率",
+    "擊中流血機率",
+  ],
+  "local.poison_chance_pct": [
+    "Chance to Poison on hit",
+    "击中中毒几率",
+    "擊中中毒機率",
+  ],
   "local.ignite_chance_mult": [
     "Chance to Ignite multiplier",
     "点燃几率倍率",

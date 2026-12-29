@@ -365,6 +365,12 @@ const variables = {
     "距能量護盾開始充能（秒）",
   ],
   seconds_since_crit: ["Time since critical hit (s)", "距上次暴击（秒）", "距上次暴擊（秒）"],
+  seconds_since_supported_crit: [
+    "Seconds since supported skill critically hit",
+    "距被辅助技能暴击的秒数",
+    "距被輔助技能暴擊的秒數",
+    observed,
+  ],
   seconds_since_supported_cull: ["Time since this skill culled (s)", "距此技能上次扑杀（秒）", "距此技能上次撲殺（秒）"],
   seconds_since_melee_hit: ["Time since melee hit (s)", "距上次近战命中（秒）", "距上次近戰命中（秒）"],
   seconds_since_power_charge_consumed: [
@@ -496,7 +502,7 @@ const variables = {
     "距上次低血回復（秒）",
   ],
   missing_mana_pct: ["Missing mana (%)", "已损失魔力（%）", "已損失魔力（%）", observed],
-  missing_energy_shield_pct: ["Missing energy shield (%)", "已损失能量护盾（%）", "已損失能量護盾（%）"],
+  missing_energy_shield_pct: ["Missing energy shield (%)", "已损失能量护盾（%）", "已損失能量護盾（%）", observed],
   seconds_since_runic_influx: [
     "Since Runic Influx began (s)",
     "符文涌流已持续（秒）",

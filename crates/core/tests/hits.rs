@@ -8035,29 +8035,48 @@ fn wave2b_main_supports_cascade_vampirism_sharpened_blazing_nova() {
         r_ice_base.metrics[&MainHandAvgHit],
     );
 
-    // Blazing Critical (+15% Fire gain with Attacks for 5s on Crit / CritRecently; inactive on Spells).
+    // Blazing Critical (+15% Fire gain with Attacks for 5s on supported skill Crit; inactive on global Crit or Spells).
     let mut st_bc = strike;
     link_main_support(&mut st_bc, "SupportBlazingCriticalPlayer");
+    let r_bc_idle = checked(pack_eval(st_bc.clone(), &[MainHandAvgHit]));
     approx(
-        checked(pack_eval(st_bc.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        r_bc_idle.metrics[&MainHandAvgHit],
         r_st_base.metrics[&MainHandAvgHit],
+    );
+    assert!(
+        r_bc_idle
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceSupportedCrit)
+    );
+    assert!(
+        !r_bc_idle
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceCrit)
+    );
+    assert!(
+        !r_bc_idle
+            .relevant_conditions
+            .contains(&ConditionKey::CritRecently)
     );
     let mut st_bc_recent = st_bc.clone();
     activate(&mut st_bc_recent, ConditionKey::CritRecently);
     approx(
         checked(pack_eval(st_bc_recent, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
-        r_st_base.metrics[&MainHandAvgHit] * 1.15,
-    );
-    set_var(&mut st_bc, ScenarioVar::SecondsSinceCrit, 2.);
-    approx(
-        checked(pack_eval(st_bc.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit],
-        r_st_base.metrics[&MainHandAvgHit] * 1.15,
-    );
-    set_var(&mut st_bc, ScenarioVar::SecondsSinceCrit, 5.);
-    approx(
-        checked(pack_eval(st_bc, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
         r_st_base.metrics[&MainHandAvgHit],
     );
+    let mut st_bc_global = st_bc.clone();
+    set_var(&mut st_bc_global, ScenarioVar::SecondsSinceCrit, 1.);
+    approx(
+        checked(pack_eval(st_bc_global, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        r_st_base.metrics[&MainHandAvgHit],
+    );
+    for (age, factor) in [(2., 1.15), (4.99, 1.15), (5., 1.), (5.1, 1.)] {
+        set_var(&mut st_bc, ScenarioVar::SecondsSinceSupportedCrit, age);
+        approx(
+            checked(pack_eval(st_bc.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+            r_st_base.metrics[&MainHandAvgHit] * factor,
+        );
+    }
     let arc_base =
         checked(pack_eval(skill("ArcPlayer", 20), &[MainHandAvgHit])).metrics[&MainHandAvgHit];
     let mut arc_bc = skill("ArcPlayer", 20);
@@ -8072,7 +8091,7 @@ fn wave2b_main_supports_cascade_vampirism_sharpened_blazing_nova() {
             ("support_blazing_crits_base_duration_ms", 5000.),
         ],
     ));
-    activate(&mut arc_bc, ConditionKey::CritRecently);
+    set_var(&mut arc_bc, ScenarioVar::SecondsSinceSupportedCrit, 2.);
     approx(
         checked(pack_eval(arc_bc, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
         arc_base,
@@ -8983,6 +9002,101 @@ fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
         r_queen.buff_stats["QueensProcessionReservationPlayer"]["impale_magnitude_mult"],
         300.,
     );
+
+    // Secondary hit base Poison / Bleed chance (WindDancerPlayer + one-handed sword):
+    // Poison I (40%) vs Poison II (60%), Bleed I (50%) vs Bleed III (100%), plus 0% when
+    // ineligible damage type or blocked by CannotBuild, and Contributes re-enabling elemental poison.
+    let mut wd_sword = with_sword(fire_spell());
+    wd_sword.active_buffs.push(level_20(wd));
+    set_var(&mut wd_sword, ScenarioVar::WindDancerStacks, 3.);
+    for (sup, key, expected) in [
+        ("SupportPoisonPlayer", "poison_chance_pct", 40.),
+        ("SupportPoisonPlayerTwo", "poison_chance_pct", 60.),
+        ("SupportBleedPlayer", "bleed_chance_pct", 50.),
+        ("SupportBleedPlayerThree", "bleed_chance_pct", 100.),
+    ] {
+        let mut b = wd_sword.clone();
+        link_buff(&mut b, wd, sup);
+        let r = checked(run(b));
+        approx(r.buff_stats[wd_hit][key], expected);
+    }
+    let mut wd_scaled = wd_sword.clone();
+    link_buff(&mut wd_scaled, wd, "SupportPoisonPlayer");
+    add_stat(
+        &mut wd_scaled,
+        "1h_ail",
+        "one_handed_attack_ailment_chance_+%",
+        50.,
+    );
+    approx(
+        checked(run(wd_scaled)).buff_stats[wd_hit]["poison_chance_pct"],
+        60.,
+    );
+
+    let mut wd_fire_only = wd_sword.clone();
+    add_stat(
+        &mut wd_fire_only,
+        "phys_to_fire",
+        "base_physical_damage_%_to_convert_to_fire",
+        100.,
+    );
+    link_buff(&mut wd_fire_only, wd, "SupportPoisonPlayerTwo");
+    link_buff(&mut wd_fire_only, wd, "SupportBleedPlayerThree");
+    let r_wd_no_phys = checked(run(wd_fire_only.clone()));
+    approx(r_wd_no_phys.buff_stats[wd_hit]["poison_chance_pct"], 0.);
+    approx(r_wd_no_phys.buff_stats[wd_hit]["bleed_chance_pct"], 0.);
+    add_stat(&mut wd_fire_only, "plague", "all_damage_can_poison", 1.);
+    let r_wd_plague = checked(run(wd_fire_only));
+    approx(r_wd_plague.buff_stats[wd_hit]["poison_chance_pct"], 60.);
+    approx(r_wd_plague.buff_stats[wd_hit]["bleed_chance_pct"], 0.);
+
+    let mut wd_blocked = wd_sword;
+    link_buff(&mut wd_blocked, wd, "SupportBleedPlayerThree");
+    link_buff(&mut wd_blocked, wd, "SupportPoisonPlayerTwo");
+    add_passives(
+        &mut wd_blocked,
+        "no_bld_psn",
+        &[("cannot_cause_bleeding", 1.), ("cannot_poison", 1.)],
+    );
+    let r_wd_blocked = checked(run(wd_blocked));
+    approx(r_wd_blocked.buff_stats[wd_hit]["bleed_chance_pct"], 0.);
+    approx(r_wd_blocked.buff_stats[wd_hit]["poison_chance_pct"], 0.);
+
+    // Positive MaxEs projects MissingEnergyShieldPct into relevant_vars across 0/50/100%,
+    // whereas 0-ES builds omit it.
+    let no_es = eval_build(
+        BuildSpec {
+            base_life: 1000.,
+            ..Default::default()
+        },
+        &[PhysMaxHit, MaxEs],
+    );
+    assert!(
+        !no_es
+            .relevant_vars
+            .contains(&ScenarioVar::MissingEnergyShieldPct)
+    );
+    let mut with_es = BuildSpec {
+        base_life: 1000.,
+        base_es: 1000.,
+        ..Default::default()
+    };
+    let r_es_unset = checked(eval_build(with_es.clone(), &[PhysMaxHit, MaxEs]));
+    assert!(
+        r_es_unset
+            .relevant_vars
+            .contains(&ScenarioVar::MissingEnergyShieldPct)
+    );
+    approx(r_es_unset.metrics[&PhysMaxHit], 2000.);
+    for (missing, max_hit) in [(0., 2000.), (50., 1500.), (100., 1000.)] {
+        set_var(&mut with_es, ScenarioVar::MissingEnergyShieldPct, missing);
+        let r = checked(eval_build(with_es.clone(), &[PhysMaxHit, MaxEs]));
+        assert!(
+            r.relevant_vars
+                .contains(&ScenarioVar::MissingEnergyShieldPct)
+        );
+        approx(r.metrics[&PhysMaxHit], max_hit);
+    }
 }
 
 #[test]
