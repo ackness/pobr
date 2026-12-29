@@ -609,12 +609,7 @@ impl super::ModView<'_> {
         guaranteed: bool,
     ) -> (f64, f64) {
         let s = self.snap;
-        let dex = if build.class_name.is_empty() && hand.accuracy == 0. {
-            0.
-        } else {
-            s.dexterity.max(0.)
-        };
-        let base = (6. * (s.level - 1. + dex) + hand.accuracy).max(0.);
+        let base = (6. * (s.level - 1. + s.dexterity.max(0.)) + hand.accuracy).max(0.);
         let mut rating = self.eval(K::Accuracy, ctx, base);
         if self.flag(F::DoubleAccuracy, ctx) {
             rating *= 2.;

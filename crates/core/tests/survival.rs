@@ -767,6 +767,29 @@ fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
 }
 
 #[test]
+fn primary_attributes_settle_once_before_pools_and_accuracy() {
+    // At 13% increased, 49/50/51 points become 55.37/56.50/57.63.
+    for (base, points, hit) in [(49., 55., 76.), (50., 57., 77.), (51., 58., 78.)] {
+        let mut b = common::physical(100.);
+        b.level = 1;
+        b.scenario.enemy_evasion = Some(700.);
+        let stats = [
+            ("additional_all_attributes", base),
+            ("all_attributes_+%", 13.),
+        ];
+        add_passives(&mut b, "attributes", &stats);
+        assert_values(
+            b,
+            [
+                (MaxLife, 1000. + 2. * points),
+                (MaxMana, 300. + 2. * points),
+                (MainHandAvgHit, hit),
+            ],
+        );
+    }
+}
+
+#[test]
 fn defence_conditions_use_current_es_and_the_final_life_pool() {
     let shield_mods = [
         ("additional_strength", 50.),

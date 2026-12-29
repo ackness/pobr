@@ -255,10 +255,15 @@ pub(super) fn evaluate_survival(
     .map(|f| v0.flag(f, none));
     let (cls_str, cls_dex, cls_int) = class_base_attributes(&build.class_name);
     let all_attr = v0.eval(K::AllAttributes, none, 0.0);
+    // Consumers use whole points. Multiply before dividing so 50 × 113% rounds to 57.
+    let points = |key, class: f64| {
+        let (flat, inc, more, ..) = v0.agg(key, none);
+        ((class + all_attr + flat) * (100. + inc) * more / 100.).round()
+    };
     (snap.strength, snap.dexterity, snap.intelligence) = (
-        v0.eval(K::Strength, none, cls_str + all_attr),
-        v0.eval(K::Dexterity, none, cls_dex + all_attr),
-        v0.eval(K::Intelligence, none, cls_int + all_attr),
+        points(K::Strength, cls_str),
+        points(K::Dexterity, cls_dex),
+        points(K::Intelligence, cls_int),
     );
     snap.indomitable_will = has_iw;
 

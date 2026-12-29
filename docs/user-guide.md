@@ -202,6 +202,8 @@ For a spell buff, enter the observed state in **Config**. Clearing its field rem
 
 ### Survival and recovery
 
+PoBR rounds each primary attribute to the nearest whole point after applying its modifiers. Life, Mana, Accuracy and bonuses per attribute point use that same value. A half point rounds up.
+
 **Barkskin** and **Righteous Bastion** depend on previous damage and its timing. These effects appear under **Complex to model**. Current missing Energy Shield and **Blocked Recently** cannot establish the amounts. Active Guard from other sources still applies to the hit.
 
 For **Pain Attunement**, enter the time since an enemy hit you while you were on Low Life. Its eight-second damage bonus persists after you recover. The enemy’s critical damage bonus is always 50% higher, even before the first hit.
