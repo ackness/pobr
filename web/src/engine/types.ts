@@ -208,6 +208,7 @@ export interface BuildSpec {
   socketed_jewel_anoints?: Array<[number, number[]]>;
   rune_slots?: Array<[string, string]>;
   radius_jewel_grants?: Array<[number, number, boolean, string, number]>;
+  unique_radius_jewel_sockets?: number[];
   life_reserved_groups?: Array<[string, number, string[]]>;
   use_max_charges?: [boolean, boolean, boolean];
   skill_level?: [string, number] | null;

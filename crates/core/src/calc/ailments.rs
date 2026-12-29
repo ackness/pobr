@@ -413,9 +413,14 @@ pub(super) fn compute_ailments_dot(
     // Gas clouds share a single Necrotic Poison, independent of the ordinary limit.
     let gas = build.deals_no_hit_damage
         && crate::resolve::has_ci(&build.active_skill_types, "CreatesGasCloud");
-    let limit = (1. + p.base(ModKey::PoisonStackLimit, psn_ctx))
-        .floor()
-        .max(1.);
+    let no_restack_non_necrotic = !necrotic && !gas && flag(FlagId::NoRestackNonNecroticPoison);
+    let limit = if no_restack_non_necrotic {
+        1.
+    } else {
+        (1. + p.base(ModKey::PoisonStackLimit, psn_ctx))
+            .floor()
+            .max(1.)
+    };
     let duration = |kind, base| p.ailment_duration(skill_ctx, kind, base);
     let poison_base = if flag(FlagId::PoisonUsesSkillDuration) {
         let (_, inc, more, ..) = p.agg(ModKey::SkillDuration, psn_ctx);
@@ -472,7 +477,7 @@ pub(super) fn compute_ailments_dot(
     };
     let [mut hit_bld, mut base_capped, mut base_uncapped] = [0.0_f64; 3];
     let can_poison = !cannot_poison && !prohibited(DamageType::Chaos) && !no_dot;
-    let [mut capped, mut uncapped] = [Vec::new(), Vec::new()];
+    let [mut capped, mut uncapped]: [Vec<Vec<Applications>>; 2] = [Vec::new(), Vec::new()];
     let mut poison_per_application: f64 = 0.;
     let [mut shk_eff, mut ign_ch, mut shk_ch] = [0.0_f64; 3];
 
@@ -542,7 +547,7 @@ pub(super) fn compute_ailments_dot(
             hp_base
         };
         eff_poison_ch = eff_poison_ch.max(hp_ch);
-        let bypass = !gas && (necrotic || h.ignore_poison_cap);
+        let bypass = !gas && (necrotic || (h.ignore_poison_cap && !no_restack_non_necrotic));
         if can_poison && h.base_poison_dps > 0. {
             // A supplied rate has no hit count. Keep it independent of cadence and repeats.
             let dps = h.base_poison_dps * poison[0] * psn_f * chaos * f64::from(hand_aps > 0.);
@@ -597,6 +602,16 @@ pub(super) fn compute_ailments_dot(
         }
     }
 
+    let non_necrotic_total = if no_restack_non_necrotic {
+        capped.iter().flatten().map(|r| r.count).sum::<f64>()
+    } else {
+        0.
+    };
+    if non_necrotic_total > 1. {
+        for r in capped.iter_mut().flatten() {
+            r.count /= non_necrotic_total;
+        }
+    }
     let (best, active) = strongest(if gas { 1. } else { limit }, &capped);
     let (extra, count) = strongest(f64::INFINITY, &uncapped);
     let limited = best * poison_rate * chaos * active;
@@ -897,6 +912,17 @@ impl super::StageOutputs {
             p.base(K::ResourceLoss, T::CORRUPTED_BLOOD).max(0.),
             0.,
         );
+        let cb_on_hit_pct = p
+            .base(K::SelfCorruptedBloodOnHitPct, self.hits.skill_ctx)
+            .max(0.);
+        if cb_on_hit_pct > 0. && self.can_hit && !self.hits.hands.is_empty() {
+            let gained = if p.immune(T::CORRUPTED_BLOOD) {
+                0.
+            } else {
+                self.snapshot.max_life * cb_on_hit_pct / 100.
+            };
+            put("corrupted_blood", "gained_on_hit", gained, -1.);
+        }
         let enemy = p.for_target(TargetSel::Enemy);
         put(
             "block",

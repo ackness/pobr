@@ -102,7 +102,75 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_multi(ids.clone(), vec![gain.clone()])?;
     ids.push("support_charged_shots_recover_%_mana_cost_on_use".into());
     let refund = modifier(T::SupportedSkill, K::ManaCostRefund, PERCENT, TM::ATTACK, TM::NONE, shot(2), vec![]);
-    reg.register_multi(ids, vec![gain, refund])
+    reg.register_multi(ids, vec![gain, refund])?;
+    reg.register_multi(
+        vec![
+            "support_buried_blade_fountain_melee_weapon_damage_+%_final".into(),
+            "buried_blade_damage_font_radius".into(),
+        ],
+        vec![
+            modifier(
+                T::SupportedSkill,
+                K::BuriedBladeFontRadius,
+                (M::Base, U::Decimetres),
+                TM::NONE,
+                TM::NONE,
+                ValueExpr::Slot(1),
+                vec![],
+            ),
+            modifier(
+                T::BuffOwner,
+                K::Damage,
+                MORE,
+                TM::MELEE | TM::MELEE_WEAPON,
+                TM::NONE,
+                ValueExpr::Slot(0),
+                vec![Tag::per_var(V::NearbyBuriedBlades, 1.)],
+            ),
+        ],
+    )?;
+    reg.register_multi(
+        vec![
+            "sharpened_blades_gain_%_of_damage_as_physical_on_slicing".into(),
+            "sharpened_blades_duration_ms".into(),
+            "sharpened_blades_max_stacks".into(),
+        ],
+        vec![
+            modifier(
+                T::SupportedSkill,
+                K::SharpenedBladesDuration,
+                MILLISECONDS,
+                TM::NONE,
+                TM::NONE,
+                ValueExpr::Slot(1),
+                vec![],
+            ),
+            modifier(
+                T::SupportedSkill,
+                K::StackLimit(V::SharpenedBladesStacks),
+                FLAT,
+                TM::NONE,
+                TM::NONE,
+                ValueExpr::Slot(2),
+                vec![],
+            ),
+            EffectOp::ConvertOrGain {
+                target: T::BuffOwner,
+                req: TM::NONE,
+                exc: TM::NONE,
+                from: None,
+                to: D::Physical,
+                expr: ValueExpr::PerVarCappedStacks {
+                    per_slot: 0,
+                    max_stacks_slot: 2,
+                    var: V::SharpenedBladesStacks,
+                },
+                is_gain: true,
+                window_ms: None,
+                tags: vec![],
+            },
+        ],
+    )
 }
 
 pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -343,7 +411,16 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_critical_damage_critical_strike_chance_+%_final", K::CritChance, MORE, TM::NONE),
         ("support_critical_strike_chance_+%_final", K::CritChance, MORE, TM::NONE),
         ("support_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
-        ("projectiles_nova", K::Unmodeled, PERCENT, TM::NONE),
+        ("projectiles_nova", K::Flag(F::ProjectileNova), FLAG, TM::PROJECTILE),
+        ("sand_disk_final_area_of_effect_+%_final", K::SandDiskFinalArea, PERCENT, TM::NONE),
+        ("twister_gain_%_elemental_damage_of_corresponding_type", K::ElementalGroundGainPct, PERCENT, TM::NONE),
+        ("dummy_+_maximum_number_of_blade_pillars_allowed", K::BuriedBladeLimit, FLAT, TM::NONE),
+        ("support_spell_cascade_number_of_cascades_per_side", K::SpellCascadesPerSide, FLAT, TM::SPELL | TM::CASCADABLE),
+        ("support_spell_cascade_area_of_effect_+%_for_cascade", K::CascadeSideArea, INC, TM::SPELL | TM::CASCADABLE),
+        ("support_vampiric_strikes_empower_after_x_ms", K::VampiricBoostInterval, MILLISECONDS, TM::STRIKE),
+        ("your_strikes_are_vampirically_boosted", K::Flag(F::VampiricBoost), FLAG, TM::STRIKE),
+        ("consume_parry_debuff_on_hit_to_gain_X_frenzy_charges", K::FrenzyOnParryConsume, FLAT, TM::NONE),
+        ("bear_skills_additional_base_attack_time_when_performing_from_default_stance", K::DefaultStanceAttackTime, MILLISECONDS, TM::BEAR),
         ("is_source_of_chaining_lightning_damage", K::Flag(F::ChainingLightning), FLAG, TM::NONE),
         ("gain_X_wildshard_stacks_on_cast", K::WildshardsPerCast, FLAT, TM::SPELL),
         ("spell_skill_%_chance_to_fire_8_additional_projectiles_in_nova", K::ExtraVolleyChance(8), PERCENT, TM::SPELL),
@@ -555,9 +632,41 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("poisons_you_inflict_can_stack_infintely", F::NecroticPoison),
         ("crossbow_skill_has_no_ammo", F::CrossbowNoAmmo),
         ("wither_on_hit_chance_rollovercapped", F::SurpassingWither),
+        ("base_cannot_apply_parried", F::CannotApplyParried),
+        ("skill_cannot_be_stunned", F::SkillCannotBeStunned),
+        (
+            "skill_cannot_gain_rage_during_use",
+            F::CannotGainRageDuringUse,
+        ),
+        ("ignores_proximity_shield", F::IgnoresProximityShield),
+        (
+            "infusions_have_infinite_pickup_range",
+            F::InfiniteInfusionPickupRange,
+        ),
     ] {
         reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE)])?;
     }
+    reg.register_single(
+        "active_skill_damage_+%_final_while_dual_wielding_when_ambushing",
+        vec![
+            mt(
+                T::SupportedSkill,
+                K::Damage,
+                MORE,
+                TM::NONE,
+                vec![C::DualWielding.into(), C::Ambushing.into()],
+            ),
+            modifier(
+                T::SupportedSkill,
+                K::Flag(F::SimultaneousWhenAmbushing),
+                FLAG,
+                TM::NONE,
+                TM::NONE,
+                ValueExpr::Const(1.),
+                vec![C::DualWielding.into(), C::Ambushing.into()],
+            ),
+        ],
+    )?;
     Ok(())
 }
 

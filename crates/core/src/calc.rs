@@ -330,6 +330,13 @@ pub struct BuildSpec {
     /// Radius jewel grants `(socket_graph_id, radius, notable_only, stat_id, value)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub radius_jewel_grants: Vec<(u32, u16, bool, String, f64)>,
+    /// Tree jewel sockets whose radius grants come from a Unique Time-Lost jewel.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub unique_radius_jewel_sockets: BTreeSet<u32>,
+    #[serde(skip)]
+    pub is_sand_disk: bool,
+    #[serde(skip)]
+    pub is_parry_skill: bool,
     #[serde(default)]
     pub use_max_charges: [bool; 3],
     #[serde(skip)]
@@ -471,6 +478,9 @@ impl Default for BuildSpec {
             hit_rate_override: None,
             life_reserved_groups: Vec::new(),
             radius_jewel_grants: Vec::new(),
+            unique_radius_jewel_sockets: BTreeSet::new(),
+            is_sand_disk: false,
+            is_parry_skill: false,
             use_max_charges: [false; 3],
             boots_gloves_helmet_req_str: 0.0,
             base_chaos_dot_dps: 0.0,
@@ -642,6 +652,7 @@ pub(crate) struct StageOutputs {
     pub actors: ActorInputs,
     pub snapshot: StatSnapshot,
     pub hits: HandHits,
+    pub can_hit: bool,
     pub freeze_buildup: f64,
     pub rates: Rates,
     pub ailments: AilmentsDot,
@@ -846,6 +857,7 @@ impl StageOutputs {
                 use crate::rules::ValueExpr as E;
                 if let E::Periodic { var, .. }
                 | E::CappedPerVar { var, .. }
+                | E::PerVarCappedStacks { var, .. }
                 | E::BasePlusPerVar { var, .. } = *expr
                 {
                     record_var(var, conds, vars);
@@ -948,9 +960,30 @@ impl StageOutputs {
                             conds.insert(C::EnemyCoveredInAsh);
                             vars.insert(V::SecondsSinceHitOnTarget);
                         }
+                        ModKey::ElementalGroundGainPct => {
+                            conds.extend([
+                                C::EnemyOnIgnitedGround,
+                                C::EnemyOnChilledGround,
+                                C::EnemyOnShockedGround,
+                            ]);
+                        }
+                        ModKey::VampiricBoostInterval => {
+                            vars.insert(V::SecondsSinceVampiricBoost);
+                        }
+                        ModKey::DefaultStanceAttackTime => {
+                            conds.insert(C::Shapeshifted);
+                        }
+                        ModKey::ExtraChargesConsumed => {
+                            vars.insert(V::PowerCharges);
+                        }
                         _ => {}
                     }
-                    record_tags(tags, &mut conds, &mut vars);
+                    if *key != ModKey::SandDiskDamage
+                        || build.is_sand_disk
+                        || crate::resolve::has_ci(&build.active_skill_types, "CreatesSandDisk")
+                    {
+                        record_tags(tags, &mut conds, &mut vars);
+                    }
                     record_expr(expr, &mut conds, &mut vars);
                 }
                 EffectOp::AddDamageRange {
@@ -1211,11 +1244,13 @@ pub(crate) fn evaluate_pipeline(
     }
     snap.consume_charges(
         &actors.mods,
+        ctx,
         &build.active_skill_types,
         &resolved,
         &mut skill_use,
     );
     snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
+    snap.vampiric_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
     let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
     snap.barrage_repeats = if has("Barrageable")
         && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
@@ -1266,12 +1301,12 @@ pub(crate) fn evaluate_pipeline(
     }
     let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
     let usage = SkillUse::new(
+        build,
         &resolved,
         actors.mods.view(TargetSel::Player, &snap),
         &snap,
         skill_tags,
         skill_use.get("ward_cost").copied(),
-        build.scenario.enemy_ailment_threshold,
         &survival,
     );
     let hits = stage3_hand_hits(
@@ -1283,22 +1318,32 @@ pub(crate) fn evaluate_pipeline(
         ctx,
         &mut skill_use,
     );
+    let player = actors.mods.view(TargetSel::Player, &snap);
+    let dual_wield_mode = if build.dual_wield_mode == DualWieldMode::Simultaneous
+        || snap.dual_wielding
+            && snap.has_cond(ConditionKey::Ambushing)
+            && player.flag(FlagId::SimultaneousWhenAmbushing, hits.skill_ctx)
+    {
+        DualWieldMode::Simultaneous
+    } else {
+        DualWieldMode::Alternating
+    };
     let rates = stage4_rates(
         build,
         &actors,
         &snap,
         &hits,
+        dual_wield_mode,
         &mut skill_use,
         &mut resolved.coverage_gate,
     );
     // A single use has a known hit even when its trigger frequency is unknown.
-    let hands_per_use = match build.dual_wield_mode {
+    let hands_per_use = match dual_wield_mode {
         DualWieldMode::Alternating => 1.,
         DualWieldMode::Simultaneous => hits.hands.len() as f64,
     };
     let average =
         std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
-    let player = actors.mods.view(TargetSel::Player, &snap);
     for buff in &buffs {
         let row = buff_stats.get_mut(&buff.id).expect("settled buff");
         buff.timing(player, rates.empowered_attack_ms, row);
@@ -1452,6 +1497,7 @@ pub(crate) fn evaluate_pipeline(
         actors,
         snapshot: snap,
         hits,
+        can_hit: build.can_hit(),
         rates,
         ailments,
         survival,
@@ -1718,6 +1764,7 @@ pub(crate) struct LocalWeaponMods {
     bleed_chance: f64,
     pub(super) stun_buildup_inc: f64,
     pub(super) impales_on_hit: f64,
+    pub(super) corrupted_blood_on_hit_pct: f64,
     ally_rally_pct: f64,
     pub(super) purify_chance: f64,
     physical_leech: [f64; 2],
@@ -1732,6 +1779,63 @@ pub(crate) struct LocalWeaponMods {
     no_accuracy_penalty: bool,
     add_min: [f64; 5],
     add_max: [f64; 5],
+}
+
+/// Checks skill-type and parameter eligibility for skill-scoped modifiers.
+/// Returns `None` for keys whose applicability is decided inline by `stage2_actor_inputs`.
+fn skill_mod_applicable(
+    build: &BuildSpec,
+    ctx: TagMask,
+    target: TargetSel,
+    key: ModKey,
+    is_src: bool,
+    roll: f64,
+    slot_v: impl Fn(usize) -> f64,
+) -> Option<bool> {
+    let has_type = |ty| crate::resolve::has_ci(&build.active_skill_types, ty);
+    let ok = match key {
+        ModKey::DefaultStanceAttackTime => {
+            is_src && ctx.matches(TagMask::BEAR, TagMask::NONE) && slot_v(0) >= 0.
+        }
+        ModKey::SandDiskFinalArea => is_src && build.is_sand_disk,
+        ModKey::BuriedBladeLimit if target == TargetSel::SupportedSkill => {
+            is_src && has_type("CreatesBuriedBlades")
+        }
+        ModKey::BuriedBladeFontRadius => {
+            is_src && (has_type("CreatesBuriedBlades") || has_type("BuriedBlade")) && roll > 0.
+        }
+        ModKey::SpellCascadesPerSide | ModKey::CascadeSideArea => {
+            is_src && ctx.matches(TagMask::SPELL | TagMask::CASCADABLE, TagMask::NONE)
+        }
+        ModKey::VampiricBoostInterval | ModKey::Flag(FlagId::VampiricBoost) => {
+            is_src && ctx.matches(TagMask::STRIKE, TagMask::NONE)
+        }
+        ModKey::SharpenedBladesDuration
+        | ModKey::StackLimit(ScenarioVar::SharpenedBladesStacks) => {
+            is_src && ctx.matches(TagMask::MELEE, TagMask::NONE) && slot_v(1) > 0. && slot_v(2) > 0.
+        }
+        ModKey::ElementalGroundGainPct => {
+            is_src && has_type("InteractsWithElementalGround") && roll > 0.
+        }
+        ModKey::FrenzyOnParryConsume => is_src && build.can_hit() && slot_v(0) > 0.,
+        ModKey::Flag(FlagId::ProjectileNova) => {
+            ctx.matches(TagMask::PROJECTILE, TagMask::NONE) && slot_v(0) == 1.
+        }
+        ModKey::Flag(FlagId::SimultaneousWhenAmbushing) => is_src && roll == 1.,
+        ModKey::Flag(
+            FlagId::CannotApplyParried
+            | FlagId::SkillCannotBeStunned
+            | FlagId::CannotGainRageDuringUse,
+        ) => is_src && slot_v(0) == 1.,
+        ModKey::Flag(FlagId::IgnoresProximityShield) => {
+            is_src && build.can_hit() && slot_v(0) == 1.
+        }
+        ModKey::Flag(FlagId::InfiniteInfusionPickupRange) => {
+            is_src && has_type("GeneratesInfusion") && slot_v(0) == 1.
+        }
+        _ => return None,
+    };
+    Some(ok)
 }
 
 fn stage2_actor_inputs(
@@ -1749,7 +1853,9 @@ fn stage2_actor_inputs(
     let action_limit = resolved.action.and_then(Action::limit_scope);
     let limited = resolved.limit.is_some()
         || resolved.shade.is_some_and(|s| s.limited)
-        || action_limit == Some(TagMask::NONE);
+        || action_limit == Some(TagMask::NONE)
+        || crate::resolve::has_ci(&build.active_skill_types, "CreatesBuriedBlades")
+            && crate::resolve::has_ci(&build.active_skill_types, "Limit");
     let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
     let main_has_infernal_legion = (build.minion.is_some()
         || buffs.iter().any(|b| {
@@ -1802,6 +1908,9 @@ fn stage2_actor_inputs(
     let mut rejected = None;
     let mut rejected_sources = Vec::new();
     for (slot, pkt_flags, group, bound) in &resolved.effects {
+        if rejected == Some((&bound.instance_id, group)) {
+            continue;
+        }
         let mut reject = |reason| {
             let source = (&bound.instance_id, group);
             if rejected != Some(source) {
@@ -2095,6 +2204,7 @@ fn stage2_actor_inputs(
                     | ModKey::ArmourBreakFromDamage
                     | ModKey::Buildup
                     | ModKey::ImpalesOnHit
+                    | ModKey::CorruptedBloodOnHitPct
                     | ModKey::Flag(FlagId::AlwaysFreeze | FlagId::AlwaysIgnite)
                         if *t == TargetSel::SelfItem =>
                     {
@@ -2214,7 +2324,8 @@ fn stage2_actor_inputs(
                     ModKey::BaseFissures | ModKey::ExtraFissures if is_src => {
                         ctx.matches(*req, *exc)
                     }
-                    _ => true,
+                    _ => skill_mod_applicable(build, ctx, *t, *k, is_src, roll, slot_v)
+                        .unwrap_or(true),
                 };
                 let ok = applicable
                     && match *t {
@@ -2309,6 +2420,7 @@ fn stage2_actor_inputs(
                                 lw.stun_buildup_inc += ev
                             }
                             ModKey::ImpalesOnHit if *m == AggMode::Base => lw.impales_on_hit += ev,
+                            ModKey::CorruptedBloodOnHitPct => lw.corrupted_blood_on_hit_pct += ev,
                             ModKey::LocalWeaponRallyPct => lw.ally_rally_pct += ev,
                             ModKey::LocalWeaponPurifyPct => lw.purify_chance += ev,
                             ModKey::ArmourBreakAmount => {
@@ -2904,7 +3016,14 @@ fn stage3_hand_hits(
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0) * usage.damage;
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
-    let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
+    let stance_time_s = if snap.started_shapeshifted {
+        0.0
+    } else {
+        p.base(ModKey::DefaultStanceAttackTime, default_ctx)
+            .max(0.0)
+    };
+    let added_attack_time_s =
+        build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0 + stance_time_s;
     let (repeat_count, repeat_damage) = p.extra_hits(default_ctx, row);
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
@@ -3031,6 +3150,7 @@ fn stage4_rates(
     actors: &ActorInputs,
     snap: &StatSnapshot,
     hits: &HandHits,
+    dual_wield_mode: DualWieldMode,
     row: &mut BTreeMap<String, f64>,
     gate: &mut CoverageGate,
 ) -> Rates {
@@ -3058,7 +3178,7 @@ fn stage4_rates(
         scheduled
     };
     let fixed = snap.inhibited.then_some(0.).or(triggered);
-    let alternating = hits.hands.len() == 2 && build.dual_wield_mode == DualWieldMode::Alternating;
+    let alternating = hits.hands.len() == 2 && dual_wield_mode == DualWieldMode::Alternating;
     let rate = |h: &HandHit| h.local_aps * speed(h.ctx);
     let mut combined_aps = fixed.unwrap_or_else(|| match hits.hands.as_slice() {
         [] => build

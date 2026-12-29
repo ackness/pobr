@@ -359,6 +359,14 @@ impl super::ModView<'_> {
                 dealt.expected(|v| v[0]) * loss / 100.,
             );
         }
+        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY)
+            && hand.lw.corrupted_blood_on_hit_pct > 0.
+        {
+            let cb = dealt.expected(|v| v[0]) * hand.lw.corrupted_blood_on_hit_pct / 100.;
+            if cb > 0. {
+                row.insert(format!("{source}corrupted_blood_inflicted_on_hit"), cb);
+            }
+        }
         if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY) && hand.lw.stun_buildup_inc != 0. {
             let stun = self.buildup_with_inc(ctx, T::STUN, hand.lw.stun_buildup_inc);
             if stun > 0. {

@@ -193,6 +193,7 @@ test("swapping imported jewels moves socket effects together in a single undo st
     ...tabs.a.build,
     allocated_passives: [1, 2, 3],
     radius_jewel_grants: [[1, 840, true, "damage_+%", 5]],
+    unique_radius_jewel_sockets: [1],
     socketed_jewel_anoints: [[2, [11]]],
   });
   const original = tabs.a.build;
@@ -200,6 +201,7 @@ test("swapping imported jewels moves socket effects together in a single undo st
   expect(tabs.a.jewelSocketItemIds).toEqual({ 1: "diamond", 2: "ruby" });
   expect(tabs.a.build.socketed_jewels?.map(([id, [p]]) => [id, p.instance_id])).toEqual([[2, "one"], [1, "two"]]);
   expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  expect(tabs.a.build.unique_radius_jewel_sockets).toEqual([2]);
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([[1, [11]]]);
   expect(tabs.a.build.allocated_passives).toEqual([1, 2, 3]);
   await edit(tabs.a.undo);
@@ -208,11 +210,14 @@ test("swapping imported jewels moves socket effects together in a single undo st
   await edit(tabs.a.swapJewelSockets, 1, 3);
   expect(tabs.a.jewelSocketItemIds).toEqual({ 2: "diamond", 3: "ruby" });
   expect(tabs.a.build.radius_jewel_grants?.[0][0]).toBe(3);
+  expect(tabs.a.build.unique_radius_jewel_sockets).toEqual([3]);
   await edit(tabs.a.setJewelSocket, 3);
   expect(tabs.a.build.radius_jewel_grants).toEqual([]);
+  expect(tabs.a.build.unique_radius_jewel_sockets).toEqual([]);
   const detached = tabs.a.vaultItems.find((v) => v.id === "ruby")!;
   await edit(tabs.a.setJewelSocket, 2, detached);
   expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  expect(tabs.a.build.unique_radius_jewel_sockets).toEqual([2]);
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([]);
   await edit(tabs.a.setJewelSocket, 3, tabs.a.vaultItems.find((v) => v.id === "diamond"));
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([[3, [11]]]);

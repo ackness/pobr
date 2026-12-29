@@ -107,6 +107,9 @@ impl ModView<'_> {
     ) -> Impact {
         let stat = |s| self.base(K::Projectile(s), ctx);
         let mut impact = Impact::default();
+        if ctx.matches(T::PROJECTILE, T::NONE) && self.flag(crate::FlagId::ProjectileNova, ctx) {
+            out.insert("projectiles_fire_in_nova".into(), 1.);
+        }
         if ctx.matches(T::PROJECTILE_SPEED, T::NONE) {
             let speed = self.projectile_speed(ctx);
             if speed != 1. {

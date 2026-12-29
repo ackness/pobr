@@ -491,6 +491,7 @@ pub enum ConditionKey {
     SkilledGladiator,
     GladiatorsProwess,
     RedbladeFerocity,
+    BladePillarInPresence,
     #[serde(skip)]
     EnemyBurning,
     #[serde(skip)]
@@ -661,6 +662,9 @@ pub enum ScenarioVar {
     GloryConsumedRecently,
     PuppetMasterStacks,
     SecondsSinceEnemyUnpinned,
+    NearbyBuriedBlades,
+    SecondsSinceVampiricBoost,
+    SharpenedBladesStacks,
 }
 
 impl ScenarioVar {
@@ -1019,6 +1023,17 @@ pub enum FlagId {
     SurpassingWither,
     WitherNeverExpires,
     DestroyOnKill,
+    VampiricSandDisks,
+    VampiricBoost,
+    ProjectileNova,
+    CannotApplyParried,
+    NoRestackNonNecroticPoison,
+    SkillCannotBeStunned,
+    CannotGainRageDuringUse,
+    IgnoresProximityShield,
+    InfiniteInfusionPickupRange,
+    AutoInvocation,
+    SimultaneousWhenAmbushing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1278,6 +1293,23 @@ pub enum ModKey {
     AdditionalRemnantChance,
     DuplicateRemnantPickupChance,
     ParryEffect,
+    ParryDamage,
+    FrenzyOnParryConsume,
+    ExtraChargesConsumed,
+    DefaultStanceAttackTime,
+    SandDiskArea,
+    SandDiskFinalArea,
+    SandDiskDamage,
+    ElementalGroundGainPct,
+    WindGroundBoostChance,
+    BuriedBladeLimit,
+    BuriedBladeFontRadius,
+    SpellCascadesPerSide,
+    CascadeSideArea,
+    VampiricBoostInterval,
+    SelfCorruptedBloodOnHitPct,
+    SharpenedBladesDuration,
+    JaggedGroundEffect,
     FissureChance,
     BaseFissures,
     ExtraFissures,
@@ -1405,6 +1437,7 @@ pub enum ModKey {
     LocalBleedChance,
     LocalWeaponRallyPct,
     LocalWeaponPurifyPct,
+    CorruptedBloodOnHitPct,
     // Boolean flags (all executed)
     Flag(FlagId),
     /// Recognized combat stat whose mechanic is not yet executed in `calc/` (always fails closed).
@@ -1453,6 +1486,8 @@ impl ModKey {
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
             || (matches!(self, Self::GuardDuration)
                 && (req != TagMask::NONE || mode != AggMode::Base))
+            || (self == Self::CorruptedBloodOnHitPct
+                && (target != TargetSel::SelfItem || mode != AggMode::Base))
             || matches!(
                 self,
                 Self::StackLimit(v)
@@ -1462,6 +1497,7 @@ impl ModKey {
                             | ScenarioVar::JadeStacks
                             | ScenarioVar::ValourStacks
                             | ScenarioVar::PuppetMasterStacks
+                            | ScenarioVar::SharpenedBladesStacks
                     ) || req != TagMask::NONE
                         || mode != AggMode::Base
             )
@@ -1659,7 +1695,48 @@ impl ModKey {
                             | FlagId::GainAllAsColdInstead
                     )
             ),
-            _ => true,
+            TargetSel::SelfItem => !matches!(
+                self,
+                Self::ParryDamage
+                    | Self::CascadeSideArea
+                    | Self::SandDiskDamage
+                    | Self::SandDiskArea
+                    | Self::JaggedGroundEffect
+                    | Self::FrenzyOnParryConsume
+                    | Self::ExtraChargesConsumed
+                    | Self::DefaultStanceAttackTime
+                    | Self::SandDiskFinalArea
+                    | Self::ElementalGroundGainPct
+                    | Self::WindGroundBoostChance
+                    | Self::BuriedBladeLimit
+                    | Self::BuriedBladeFontRadius
+                    | Self::SpellCascadesPerSide
+                    | Self::VampiricBoostInterval
+                    | Self::SelfCorruptedBloodOnHitPct
+                    | Self::SharpenedBladesDuration
+                    | Self::Flag(FlagId::SimultaneousWhenAmbushing)
+            ),
+            TargetSel::Player | TargetSel::SupportedSkill | TargetSel::BuffOwner => match self {
+                Self::ParryDamage | Self::CascadeSideArea => mode == AggMode::Inc,
+                Self::SandDiskDamage => mode == AggMode::More,
+                Self::SandDiskArea | Self::JaggedGroundEffect => {
+                    matches!(mode, AggMode::Inc | AggMode::More)
+                }
+                Self::FrenzyOnParryConsume
+                | Self::ExtraChargesConsumed
+                | Self::DefaultStanceAttackTime
+                | Self::SandDiskFinalArea
+                | Self::ElementalGroundGainPct
+                | Self::WindGroundBoostChance
+                | Self::BuriedBladeLimit
+                | Self::BuriedBladeFontRadius
+                | Self::SpellCascadesPerSide
+                | Self::VampiricBoostInterval
+                | Self::SelfCorruptedBloodOnHitPct
+                | Self::SharpenedBladesDuration => mode == AggMode::Base,
+                Self::Flag(FlagId::SimultaneousWhenAmbushing) => req == TagMask::NONE,
+                _ => true,
+            },
         }
     }
 }
@@ -1684,6 +1761,11 @@ pub enum ValueExpr {
     CappedPerVar {
         per_slot: usize,
         cap_slot: usize,
+        var: ScenarioVar,
+    },
+    PerVarCappedStacks {
+        per_slot: usize,
+        max_stacks_slot: usize,
         var: ScenarioVar,
     },
     BasePlusPerVar {
@@ -1727,6 +1809,16 @@ impl ValueExpr {
                 cap_slot,
                 var,
             } => (get(per_slot) * lookup_var(var).floor().max(0.0)).min(get(cap_slot)),
+            Self::PerVarCappedStacks {
+                per_slot,
+                max_stacks_slot,
+                var,
+            } => {
+                get(per_slot)
+                    * lookup_var(var)
+                        .floor()
+                        .clamp(0.0, get(max_stacks_slot).max(0.0))
+            }
             Self::BasePlusPerVar {
                 base_slot,
                 per_slot,

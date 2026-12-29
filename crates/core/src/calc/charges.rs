@@ -53,6 +53,7 @@ impl StatSnapshot {
     pub(super) fn consume_charges(
         &mut self,
         mods: &ModStore,
+        ctx: T,
         types: &[String],
         resolved: &ResolvedBuild,
         skill_use: &mut BTreeMap<String, f64>,
@@ -79,11 +80,21 @@ impl StatSnapshot {
                 }
             }
         }
-        if self.var(V::PowerCharges) >= 1.
-            && matches!(resolved.action, Some(super::Action::Power(_)))
-        {
-            self.vars.insert(V::SecondsSincePowerChargeConsumed, 0.);
-            self.conditions.insert(C::ConsumedPowerChargeRecently);
+        if self.var(V::PowerCharges) >= 1. {
+            if matches!(resolved.action, Some(super::Action::Power(_))) {
+                self.vars.insert(V::SecondsSincePowerChargeConsumed, 0.);
+                self.conditions.insert(C::ConsumedPowerChargeRecently);
+            }
+            let p = mods.view(TargetSel::Player, self);
+            if crate::resolve::has_ci(types, "SkillConsumesPowerChargesOnUse")
+                && ctx.matches(T::ATTACK | T::QUARTERSTAFF, T::SHAPESHIFT)
+                && p.base(K::ExtraChargesConsumed, ctx | T::POWER) > 0.
+            {
+                let (eff, ..) = p.charge_use_for(ctx, T::POWER);
+                if eff > 0. {
+                    skill_use.insert("effective_power_charges_consumed".into(), eff);
+                }
+            }
         }
     }
 }

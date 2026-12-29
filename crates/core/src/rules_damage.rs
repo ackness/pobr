@@ -452,19 +452,21 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
 fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     let buffs = [
-        (D::Lightning, vec![V::SecondsSinceSupportedShock, V::SecondsSinceSupportedElectrocute], None, None,
+        (D::Lightning, TM::NONE, vec![V::SecondsSinceSupportedShock, V::SecondsSinceSupportedElectrocute], None, None,
          vec!["support_innervate_buff_grant_%_added_lightning_attack_damage", "support_innervate_buff_base_duration_ms"]),
-        (D::Cold, vec![V::SecondsSinceSupportedFreeze], Some((C::EnemyUnique, 2)), Some(C::HasIceBite),
+        (D::Cold, TM::NONE, vec![V::SecondsSinceSupportedFreeze], Some((C::EnemyUnique, 2)), Some(C::HasIceBite),
          vec!["support_ice_bite_buff_grant_%_added_cold_attack_damage", "support_ice_bite_base_buff_duration", "support_ice_bite_vs_unique_buff_duration_+%_final"]),
+        (D::Fire, TM::ATTACK, vec![V::SecondsSinceCrit], None, Some(C::CritRecently),
+         vec!["support_blazing_crits_gain_%_fire_damage_with_attacks_on_critical_hit", "support_blazing_crits_base_duration_ms"]),
     ];
-    for (to, events, more, fallback, ids) in buffs {
+    for (to, req, events, more, fallback, ids) in buffs {
         let window = BuffWindow {
             events,
             duration_slot: 1,
             more,
             fallback,
         };
-        let effect = transfer(T::BuffOwner, TM::NONE, None, to, true, vec![], Some(window));
+        let effect = transfer(T::BuffOwner, req, None, to, true, vec![], Some(window));
         reg.register_multi(ids.into_iter().map(String::from).collect(), vec![effect])?;
     }
     let when = |cond| vec![Tag::Cond(cond, false)];

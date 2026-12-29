@@ -307,14 +307,16 @@ pub(crate) struct SkillUse {
 
 impl SkillUse {
     pub fn new(
+        build: &crate::BuildSpec,
         resolved: &ResolvedBuild,
         p: ModView<'_>,
         s: &StatSnapshot,
         ctx: T,
         ward_cost: Option<f64>,
-        ailment_threshold: Option<f64>,
         survival: &Survival,
     ) -> Self {
+        let types = &build.active_skill_types;
+        let ailment_threshold = build.scenario.enemy_ailment_threshold;
         let params = &resolved.active_skill_stats;
         let mut out = Self {
             speed: 1.,
@@ -325,8 +327,61 @@ impl SkillUse {
         let mut put = |id: &str, v: f64| {
             out.stats.insert(id.to_owned(), v);
         };
+        let blade_bonus = p.base(K::BuriedBladeLimit, ctx);
         if let Some(limit) = resolved.limit {
-            put("skill_limit", p.skill_limit(ctx, limit));
+            let base = if crate::resolve::has_ci(types, "BuriedBlade") {
+                limit + blade_bonus
+            } else {
+                limit
+            };
+            put("skill_limit", p.skill_limit(ctx, base));
+        }
+        if crate::resolve::has_ci(types, "CreatesBuriedBlades")
+            && !crate::resolve::has_ci(types, "BuriedBlade")
+        {
+            // TriggeredBladePillarPlayer has a base limit of 12 Buried Blades.
+            let limit = 12. + blade_bonus;
+            put(
+                "buried_blade_limit",
+                if crate::resolve::has_ci(types, "Limit") {
+                    p.skill_limit(ctx, limit)
+                } else {
+                    limit.max(0.)
+                },
+            );
+        }
+        let font_radius = p.base(K::BuriedBladeFontRadius, ctx);
+        if font_radius > 0. {
+            put("buried_blade_font_radius_m", font_radius);
+        }
+        let cascades = p.base(K::SpellCascadesPerSide, ctx);
+        if cascades > 0. {
+            put("cascades_per_side", cascades);
+            let side_area = p.inc(K::CascadeSideArea, ctx);
+            if side_area != 0. {
+                put("cascade_side_area_pct", side_area);
+            }
+        }
+        let sb_dur = p.base(K::SharpenedBladesDuration, ctx);
+        if sb_dur > 0. {
+            put("sharpened_blades_duration_seconds", sb_dur);
+        }
+        let sb_cap = p.base(K::StackLimit(V::SharpenedBladesStacks), ctx);
+        if sb_cap > 0. {
+            put("sharpened_blades_max_stacks", sb_cap);
+        }
+        if s.is_sand_disk
+            && let Some(&(base_r, _)) = params.get("active_skill_base_area_of_effect_radius")
+        {
+            let area = p.mult(K::AreaOfEffect, ctx | T::AREA);
+            put("sand_disk_radius_m", crate::calc::area_radius(base_r, area));
+            let final_pct = p.base(K::SandDiskFinalArea, ctx);
+            if final_pct != 0. {
+                put(
+                    "sand_disk_final_radius_m",
+                    crate::calc::area_radius(base_r, area * (1. + final_pct / 100.).max(0.)),
+                );
+            }
         }
         let hits = p.base(K::ObjectHitLimit, ctx);
         if hits > 0. {
@@ -361,7 +416,7 @@ impl SkillUse {
             return out;
         };
         let count = |var| s.var(var).max(0.).floor();
-        let (charges, double, left) = p.charge_use(action.charges());
+        let (charges, double, left) = p.charge_use_for(ctx, action.charges());
         // One normal-speed action is either a windup or the initial hit.
         let (first, extra, per, speed, step) = match action {
             Action::RaiseShield([ms, threshold, delay, ..]) => {

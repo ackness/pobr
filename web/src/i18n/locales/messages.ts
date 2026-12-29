@@ -2500,6 +2500,156 @@ export const messages = {
     "自施法术免除预付消耗间隔（秒）",
     "自施法術免除預付消耗間隔（秒）",
   ],
+  "local.sand_disk_area_mult": [
+    "Sand Disk area of effect",
+    "沙盘效果范围",
+    "沙盤效果範圍",
+  ],
+  "local.sand_disk_radius_m": [
+    "Sand Disk initial radius (m)",
+    "沙盘初始半径（米）",
+    "沙盤初始半徑（公尺）",
+  ],
+  "local.sand_disk_final_radius_m": [
+    "Sand Disk final radius (m)",
+    "沙盘最终半径（米）",
+    "沙盤最終半徑（公尺）",
+  ],
+  "local.sand_disk_vampiric_phys_more_pct": [
+    "Vampiric Sand Disk more Physical damage",
+    "吸血沙盘额外物理伤害总增",
+    "吸血沙盤更多物理傷害",
+  ],
+  "local.sand_disk_vampiric_life_leech_pct": [
+    "Vampiric Sand Disk Physical Life leech",
+    "吸血沙盘物理伤害生命偷取",
+    "吸血沙盤物理傷害生命偷取",
+  ],
+  "local.sand_disk_damage_mult": [
+    "Sand Disk damage multiplier",
+    "沙盘伤害倍率",
+    "沙盤傷害倍率",
+  ],
+  "local.wind_ignited_ground_boost_pct": [
+    "Wind skill Ignited Ground boost chance",
+    "风系技能视为受点燃地面强化几率",
+    "風系技能視為受點燃地面強化機率",
+  ],
+  "local.wind_chilled_ground_boost_pct": [
+    "Wind skill Chilled Ground boost chance",
+    "风系技能视为受冰缓地面强化几率",
+    "風系技能視為受冰緩地面強化機率",
+  ],
+  "local.wind_shocked_ground_boost_pct": [
+    "Wind skill Shocked Ground boost chance",
+    "风系技能视为受感电地面强化几率",
+    "風系技能視為受感電地面強化機率",
+  ],
+  "local.buried_blade_limit": [
+    "Buried Blade limit",
+    "埋葬之刃数量上限",
+    "埋葬之刃數量上限",
+  ],
+  "local.buried_blade_font_radius_m": [
+    "Buried Blade font radius (m)",
+    "埋葬之刃强化光环半径（米）",
+    "埋葬之刃強化範圍半徑（公尺）",
+  ],
+  "local.vampiric_boost_interval_seconds": [
+    "Vampiric Boost interval (s)",
+    "吸血加持间隔（秒）",
+    "吸血強化間隔（秒）",
+  ],
+  "local.vampiric_boost_active": [
+    "Vampiric Boost active",
+    "吸血加持已激活",
+    "吸血強化已啟用",
+  ],
+  "local.gained_on_hit": [
+    "Gained on hit",
+    "击中时获得",
+    "擊中時獲得",
+  ],
+  "local.sharpened_blades_duration_seconds": [
+    "Honed Edge duration (s)",
+    "磨砺刀锋增益持续时间（秒）",
+    "磨礪刀鋒增益持續時間（秒）",
+  ],
+  "local.sharpened_blades_max_stacks": [
+    "Honed Edge max stacks",
+    "磨砺刀锋最大层数",
+    "磨礪刀鋒最大層數",
+  ],
+  "local.projectiles_fire_in_nova": [
+    "Projectiles fire in a circle",
+    "投射物以环形发射",
+    "投射物以環形發射",
+  ],
+  "local.corrupted_blood_inflicted_on_hit": [
+    "Corrupted Blood inflicted on hit",
+    "击中施加的腐化之血量",
+    "擊中施加的腐化之血量",
+  ],
+  "local.jagged_ground_slow_pct": [
+    "Jagged Ground movement slow",
+    "锯齿地面移动减速",
+    "鋸齒地面移動減速",
+  ],
+  "local.cannot_apply_parried": [
+    "Cannot apply Parried",
+    "无法施加被招架",
+    "無法施加受招架",
+  ],
+  "local.frenzy_charges_on_parry_consume": [
+    "Frenzy Charges on consuming Parried",
+    "消耗被招架获得狂怒球",
+    "消耗受招架獲得狂怒球",
+  ],
+  "local.power_charges_on_parry_consume": [
+    "Power Charges on consuming Parried",
+    "消耗被招架获得暴击球",
+    "消耗受招架獲得暴擊球",
+  ],
+  "local.endurance_charges_on_parry_consume": [
+    "Endurance Charges on consuming Parried",
+    "消耗被招架获得耐力球",
+    "消耗受招架獲得耐力球",
+  ],
+  "local.random_charges_on_parry_consume": [
+    "Random extra charges on consuming Parried",
+    "消耗被招架额外随机充能球",
+    "消耗受招架額外隨機充能球",
+  ],
+  "local.effective_power_charges_consumed": [
+    "Effective Power Charges consumed",
+    "等效消耗的暴击球数",
+    "等效消耗的暴擊球數",
+  ],
+  "local.skill_cannot_be_stunned": [
+    "Skill cannot be stunned",
+    "技能无法被晕眩",
+    "技能無法被暈眩",
+  ],
+  "local.cannot_gain_rage_during_use": [
+    "Cannot gain Rage during skill use",
+    "使用期间无法获得怒火",
+    "使用期間無法獲得盛怒",
+  ],
+  "local.ignores_proximity_shield": [
+    "Ignores Proximity Shield",
+    "无视近距护盾",
+    "無視近距護盾",
+  ],
+  "local.infinite_infusion_pickup_range": [
+    "Infusions have infinite pickup range",
+    "灌注拥有无限拾取范围",
+    "灌注擁有無限拾取範圍",
+  ],
+  "local.auto_invocation_interval_seconds": [
+    "Ritual Cadence trigger interval (s)",
+    "仪式韵律自动触发间隔（秒）",
+    "儀式韻律自動觸發間隔（秒）",
+  ],
   "calcs.requiredInput": ["Set {field} in Config", "请在配置中填写「{field}」", "請在設定中填寫「{field}」"],
   "calcs.sectionUtility": ["Utility & Buildup", "实用与控制积蓄", "實用與控制積蓄"],
 

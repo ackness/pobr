@@ -139,6 +139,7 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::SprintedRecently,
     ConditionKey::EnemyOnIgnitedGround,
     ConditionKey::EnemyCoveredInAsh,
+    ConditionKey::BladePillarInPresence,
 ];
 
 /// Single evaluation output always carrying honest `coverage_gate`.
@@ -529,6 +530,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build.socketed_jewels.retain(|(g, _)| g != graph_id);
             build.socketed_jewel_anoints.retain(|(g, _)| g != graph_id);
             build.radius_jewel_grants.retain(|(g, ..)| g != graph_id);
+            build.unique_radius_jewel_sockets.remove(graph_id);
         }
         P::RemoveSquireWeapon { slot } => build.squire_weapons.retain(|w| w.slot != *slot),
         P::UnequipBaseAt { index } => {
@@ -869,7 +871,11 @@ define_metrics!(
     SelfImmunityCount = f64::from(out.ailments.self_immunities.count_ones()),
     CurseEffectOnSelf = out.survival.curse_effect_on_self,
     BlindEffect = mult(K::BlindEffect, T::BLIND).max(0.),
-    RageOnHit = gain(T::RAGE),
+    RageOnHit = if player.flag(crate::FlagId::CannotGainRageDuringUse, skill) {
+        0.
+    } else {
+        gain(T::RAGE)
+    },
     WarcryPowerMult = mult(K::WarcryPower, skill | T::WARCRY),
     ExertedAttacks = amount(K::ExertedAttacks, skill | T::WARCRY),
     GloryGenMult = mult(K::GloryGen, T::BANNER | T::GLORY),

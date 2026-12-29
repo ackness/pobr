@@ -1408,6 +1408,8 @@ impl<'a> ResolveCtx<'a> {
         };
         const SMALL: &str = "small_passives_effect_+%";
         const SOCKET: &str = "phylactery_jewel_socket_effect_+%";
+        const NON_UNIQUE_RADIUS: &str = "ascendancy_non_unique_jewel_radius_+%";
+        const LIFE_REMNANTS_GRANT: &str = "life_remnants_gain_per_globe";
         let bonus = |gid, stat: &str| {
             definition(gid)
                 .and_then(|(id, _)| pack.passive(id))
@@ -1415,6 +1417,8 @@ impl<'a> ResolveCtx<'a> {
                 .map_or(0., |(_, v)| f64::from(*v))
         };
         let bonus_pct: f64 = unique.iter().map(|&id| bonus(id, SMALL)).sum();
+        let non_unique_radius_pct: f64 =
+            unique.iter().map(|&id| bonus(id, NON_UNIQUE_RADIUS)).sum();
         // Campaign rewards have graph coordinates but are not passive tree skills.
         let tree_skill = |n: &crate::PassiveNodeRecord| {
             !n.is_keystone
@@ -1455,6 +1459,15 @@ impl<'a> ResolveCtx<'a> {
             let scope = jewel_effect(sid);
             let scales = scope.is_some();
             let notable_only = scope.unwrap_or(notable_only);
+            let is_unique = self.out.unique_radius_jewel_sockets.contains(&sock_gid)
+                || self.out.socketed_jewels.iter().any(|(g, pkts)| {
+                    *g == sock_gid && pkts.iter().any(|p| p.provenance.unique == Some(true))
+                });
+            let r = if !is_unique && non_unique_radius_pct != 0. {
+                (f64::from(radius) * (1. + non_unique_radius_pct / 100.).max(0.)).round() as i64
+            } else {
+                i64::from(radius)
+            };
             let mut count = 0u32;
             let mut incomplete = false;
             for &gid in &unique {
@@ -1472,13 +1485,13 @@ impl<'a> ResolveCtx<'a> {
                     continue;
                 };
                 let (dx, dy) = (i64::from(nx.abs_diff(x)), i64::from(ny.abs_diff(y)));
-                let r = i64::from(radius);
-                if dx <= r && dy <= r && dx * dx + dy * dy <= r * r {
-                    if scales {
-                        *radius_bonus.entry(gid).or_default() += val;
-                    } else {
-                        count += 1;
-                    }
+                if dx > r || dy > r || dx * dx + dy * dy > r * r {
+                    continue;
+                }
+                if scales {
+                    *radius_bonus.entry(gid).or_default() += val;
+                } else {
+                    count += 1;
                 }
             }
             if incomplete {
@@ -1530,8 +1543,16 @@ impl<'a> ResolveCtx<'a> {
                     if grant {
                         grants.insert(k.as_str());
                     }
+                    let life_remnants = k == LIFE_REMNANTS_GRANT
+                        && *value == 1
+                        && pack
+                            .passive_skills
+                            .get(&eff_id)
+                            .is_some_and(|(s, _)| s == "LifeRemnantsPlayer");
                     let resolved = grant
                         || (k == SOCKET || k == ZAROKH) && position.is_jewel_socket
+                        || k == NON_UNIQUE_RADIUS
+                        || life_remnants
                         || forge.is_some() && Cadigan::STATS.contains(&k.as_str());
                     self.out.resolved_slots += usize::from(resolved);
                     !resolved && k != SMALL
@@ -1984,6 +2005,14 @@ impl<'a> ResolveCtx<'a> {
             if native("skill_can_fire_arrows") {
                 out.skill_tags |= TagMask::ARROW;
             }
+            if native("is_sand_disk_stat_set") {
+                out.is_sand_disk = true;
+            }
+            if native("base_skill_applies_parry")
+                || has_ci(&out.active_skill_types, "AppliesParried")
+            {
+                out.is_parry_skill = true;
+            }
             if owner.is_some_and(|s| s.projects_buff()) {
                 out.deals_no_damage = true;
                 out.active_buffs.retain(|(id, _)| id != eid);
@@ -2098,6 +2127,13 @@ impl<'a> ResolveCtx<'a> {
                     _ => false,
                 };
                 if delivery && !out.deals_no_damage && native(&s.stat_id) {
+                    out.resolved_slots += 1;
+                    return false;
+                }
+                if s.stat_id == "is_sand_disk_stat_set"
+                    && s.value == 1.
+                    && native("is_sand_disk_stat_set")
+                {
                     out.resolved_slots += 1;
                     return false;
                 }

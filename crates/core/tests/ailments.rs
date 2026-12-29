@@ -1187,3 +1187,58 @@ fn wither_on_hit_surpassing_threshold_infinite_expiry_curses_and_corrosion_break
             .contains_key("poison_armour_break_per_second")
     );
 }
+
+#[test]
+fn wave2b_lethal_venom_blocks_non_necrotic_poison_restacking() {
+    // High APS + 50% crit chance with +2 PoisonStackLimit:
+    // Baseline stacks 3 poisons and benefits from multi-roll strongest selection.
+    let mut base = weapon_build(
+        100.,
+        &[
+            POISON_ON_HIT,
+            ("number_of_additional_poison_stacks", 2.),
+            ("critical_strike_chance_+%", 400.),
+        ],
+    );
+    base.weapons[0].base_aps = 5.0;
+    base.weapons[0].base_crit_pct = 10.0;
+    base.scenario.apply_crit_average = true;
+    let r_base = checked(eval_build(base.clone(), &[PoisonDps]));
+    approx(r_base.skill_use["poison_active_stacks"], 3.);
+
+    // Single-stack baseline with restacking allowed still selects the strongest of 10 rolls (all crits).
+    let mut one_restack = weapon_build(100., &[POISON_ON_HIT, ("critical_strike_chance_+%", 400.)]);
+    one_restack.weapons[0].base_aps = 5.0;
+    one_restack.weapons[0].base_crit_pct = 10.0;
+    one_restack.scenario.apply_crit_average = true;
+    let r_one_restack = checked(eval_build(one_restack, &[PoisonDps]));
+    approx(r_one_restack.skill_use["poison_active_stacks"], 1.);
+
+    // Lethal Venom (`cannot_poison_enemies_poisoned_by_non_necrotic_poison`):
+    // caps non-Necrotic poison at 1 stack AND removes multi-roll strongest selection (1 draw per cycle).
+    let mut lethal = base.clone();
+    lethal.packets.push(jewellery(
+        "lethal_venom",
+        &[("cannot_poison_enemies_poisoned_by_non_necrotic_poison", 1.)],
+    ));
+    let r_lethal = checked(eval_build(lethal.clone(), &[PoisonDps]));
+    approx(r_lethal.skill_use["poison_active_stacks"], 1.);
+    assert!(
+        r_lethal.metrics[&PoisonDps] < r_one_restack.metrics[&PoisonDps],
+        "blocking restacking must drop PoisonDps from best-of-10 ({}) to single-draw mean ({})",
+        r_one_restack.metrics[&PoisonDps],
+        r_lethal.metrics[&PoisonDps]
+    );
+    // Exact single-draw mean: 100 phys * 20% * (0.5 * 1.0 + 0.5 * 2.0) = 30 DPS!
+    approx(r_lethal.metrics[&PoisonDps], 30.);
+
+    // Necrotic Poison (`poisons_you_inflict_can_stack_infintely`) is NOT restricted by Lethal Venom.
+    lethal.packets.push(common::skill_pkt(
+        "necrotic",
+        "NecroticSkill",
+        &[("poisons_you_inflict_can_stack_infintely", 1.)],
+    ));
+    let r_necrotic = checked(eval_build(lethal, &[PoisonDps]));
+    assert!(r_necrotic.skill_use["poison_active_stacks"] > 1.);
+    assert!(r_necrotic.metrics[&PoisonDps] > r_base.metrics[&PoisonDps]);
+}
