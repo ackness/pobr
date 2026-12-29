@@ -124,7 +124,7 @@ Set **Enemies within 3 m** to 0 to confirm an empty area. Leave it blank if the 
 
 Use **Ally in your Presence** when the selected minion is in range. **Companion in your Presence** also satisfies ally conditions. A generic ally does not grant companion-only bonuses. **Calcs** shows what one nearby ally would receive before their own modifiers. A selected minion receives those bonuses only in range. An Accuracy grant is shown separately because the minion hit calculation does not use it.
 
-Shared base Life regeneration includes flat and percentage regeneration before rate bonuses or losses. A percentage of the ally’s Life uses their own pool. Shared Armour comes from the source item alone.
+Shared base Life regeneration includes flat and percentage regeneration before rate bonuses or losses. A percentage of the ally’s Life uses their own pool. Shared Armour comes from the source item alone. A share of main hand weapon damage includes each damage type after local modifiers and quality. Global attack bonuses and off-hand damage stay with the owner. The recipient applies the shared damage to attacks before conversion and enemy mitigation.
 
 ### Recent events and elapsed time
 

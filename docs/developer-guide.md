@@ -137,6 +137,8 @@ On equipment with decoded rolls, set `Provenance.counts_corrupted_item` once on 
 
 For defence gains, use `BaseLife`, `BaseMana` or `BaseEvasion` on `StatRef`. Energy Shield gained from another pool uses `ModKey::GainedEnergyShield` so it cannot convert again. Ward from body armour uses `ModKey::Ward` with `PerStat` on `BodyArmourAndEvasion` or `BodyEs`, replacing `WardFromBodyDef`.
 
+For a share of equipped weapon damage, use `ModTag::PercentStat` with `StatRef::MainHandDamage(damage_type)` in place of `EffectOp::CrossActorSnapshot`. Bind each eligible type to base attack damage on the recipient. The grant preview and the selected minion read the same entries.
+
 Bind flat and percentage-derived Deflection to `ModKey::DeflectionRating` with `PercentStat` for armour or evasion contributions. This replaces `DeflectionFromArmour` and `DeflectionFromEvasion`. `DeflectChanceLuck` replaces `FlagId::LuckyDeflect` and accepts either sign. Elemental armour steps use `ArmourAppliesToElem` with `PerStat` on `DeflectChance` or `LowElementalResists`, replacing `ArmourToElemPerLowRes`.
 
 To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false}`. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.

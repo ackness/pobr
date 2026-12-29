@@ -971,8 +971,8 @@ fn penetration_floors_at_zero_and_skips_non_positive_resist() {
 
 #[test]
 fn local_weapon_flat_ordering_and_no_physical_flag() {
-    let check = |local: &[_], hit, bonus| {
-        let build = BuildSpec {
+    let check = |local: &[_], hit, bonus, shared, received| {
+        let mut build = BuildSpec {
             packets: vec![
                 item_pkt("mh", WeaponMain, local),
                 jewellery(
@@ -987,9 +987,35 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
             ..physical(100.0)
         };
         assert_metrics(
-            build,
+            build.clone(),
             [(MainHandAvgHit, hit), (AllyInPresenceBonusDamage, bonus)],
         );
+        // Share every local type. Neither ring damage nor the second weapon is shared.
+        let share = "aura_grant_%_base_main_hand_attack_damage_to_nearby_allies";
+        build.packets.pop();
+        add_stat(&mut build, "share", share, 25.);
+        build.weapons.push(weapon(WeaponOff, 200., 200.));
+        build.scenario.enemy_resists[1] = 50.;
+        for (near, spell, gain) in [
+            (false, false, 0.),
+            (true, false, received),
+            (true, true, 0.),
+        ] {
+            build.minion = Some(pobr_core::MinionSpec {
+                damage_type: Some(DamageType::Physical),
+                base_damage: 100.,
+                is_spell: spell,
+                ..Default::default()
+            });
+            let b = with_condition(&build, ConditionKey::HasAllyInPresence, near);
+            assert_metrics(
+                b,
+                [
+                    (AllyInPresenceBonusDamage, shared),
+                    (MinionAvgHit, 100. + gain),
+                ],
+            );
+        }
     };
 
     // Base 100 + local flat 20 = 120; * 1.5 local inc = 180; + global flat 10 = 190.
@@ -999,13 +1025,13 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
         ("local_maximum_added_physical_damage", 20.0, true),
         ("local_physical_damage_+%", 50.0, true),
     ];
-    check(&local, 190.0, 18.0);
+    check(&local, 190.0, 18.0, 45., 45.);
     local.push((
         "local_weapon_implicit_hidden_%_base_damage_is_cold",
         25.,
         true,
     ));
-    check(&local, 177.5, 14.25);
+    check(&local, 177.5, 14.25, 41.875, 41.875);
     local.pop();
 
     // local_weapon_no_physical_damage zeroes base phys AND local added phys,
@@ -1015,7 +1041,7 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
         ("local_minimum_added_fire_damage", 30.0, true),
         ("local_maximum_added_fire_damage", 30.0, true),
     ]);
-    check(&local, 40.0, 0.0);
+    check(&local, 40.0, 0.0, 7.5, 3.75);
     let Some(pack) = load_pack() else { return };
     for (name, expected) in [
         ("Fanatic Bow", 60. * 1.2 + 46.),

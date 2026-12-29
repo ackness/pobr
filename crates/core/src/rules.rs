@@ -681,6 +681,7 @@ pub enum StatRef {
     BaseEvasion,
     MaxLife,
     BaseLifeRegen,
+    MainHandDamage(DamageType),
     MaxRage,
     MaxMana,
     CurrentMana,
@@ -1320,6 +1321,11 @@ impl ModKey {
             ),
             TargetSel::AlliesInPresence => {
                 self == Self::Flag(FlagId::GrantUnholyMight)
+                    || self == Self::Damage
+                        && mode == AggMode::Base
+                        && DamageType::ALL
+                            .into_iter()
+                            .any(|d| req == TagMask::ATTACK | TagMask::element_req(d))
                     || crate::rules_items::presence_fields()
                         .any(|(key, m, tag, _)| (self, mode, req) == (key, m, tag))
             }
@@ -1535,13 +1541,6 @@ pub enum EffectOp {
         is_gain: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         window_ms: Option<BuffWindow>,
-        #[serde(default)]
-        tags: Vec<ModTag>,
-    },
-    CrossActorSnapshot {
-        from_target: TargetSel,
-        to_target: TargetSel,
-        ratio_slot: usize,
         #[serde(default)]
         tags: Vec<ModTag>,
     },

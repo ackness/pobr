@@ -517,7 +517,6 @@ pub(crate) struct ActorInputs {
     pub settled_squire_weapons: Vec<SettledWeapon>,
     pub mods: ModStore,
     pub global_added_ranges: Vec<AddedRangeEntry>,
-    pub ally_in_presence_bonus_damage: f64,
 }
 
 impl ActorInputs {
@@ -529,7 +528,6 @@ impl ActorInputs {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SettledWeapon {
     pub slot: SlotKind,
-    pub settled_weapon_phys: f64,
     pub unscalable_phys: f64,
     pub base_min: [f64; 5],
     pub base_max: [f64; 5],
@@ -662,6 +660,14 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate.unsupported,
     );
     let actors = stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial, &skills.buffs);
+    if let Some(hand) = actors
+        .settled_weapons
+        .iter()
+        .find(|w| w.slot == SlotKind::WeaponMain)
+    {
+        initial.main_hand_damage =
+            std::array::from_fn(|i| (hand.base_min[i] + hand.base_max[i]) * 0.5);
+    }
     let (mut survival, mut snap, mut flasks) = survival::evaluate_survival(
         build,
         &actors,
@@ -1236,8 +1242,6 @@ fn stage2_actor_inputs(
     let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut squire_local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
     let mut global_added_ranges = Vec::new();
-    let mut rally_ratios = Vec::new();
-    let mut flat_ally_bonus = 0.;
     let mut rejected = None;
     for (slot, pkt_flags, group, bound) in &resolved.effects {
         let mut reject = |reason| {
@@ -1255,7 +1259,14 @@ fn stage2_actor_inputs(
         let is_squire_pkt = to_m && !to_p && !is_src;
         // A skill-local effect or another actor's equipment cannot grant a player aura.
         let grant = bound.op.modifies(TargetSel::AlliesInPresence);
-        if grant && (is_src || !to_p) {
+        if grant
+            && (!to_p
+                || is_src
+                    && !matches!(&bound.op,
+                        EffectOp::Mod { tags, .. } if matches!(tags.as_slice(),
+                            [ModTag::PercentStat { stat: crate::StatRef::MainHandDamage(_), .. }])
+                    ))
+        {
             reject("unexecuted_mod_key");
             continue;
         }
@@ -1654,7 +1665,8 @@ fn stage2_actor_inputs(
                     }
                 } else {
                     let e = mod_store::ModEntry {
-                        skill_only: *t != TargetSel::BuffOwner
+                        skill_only: !grant
+                            && *t != TargetSel::BuffOwner
                             && (is_src || *t == TargetSel::SupportedSkill),
                         mode: *m,
                         val,
@@ -1714,20 +1726,13 @@ fn stage2_actor_inputs(
                     || build.minion.is_some()
                         && (*t == TargetSel::Minion || (is_squire_pkt && *t == TargetSel::Player))
                 {
-                    let mean = (lo + hi) * 0.5;
-                    let owner = if grant {
-                        flat_ally_bonus += mean;
-                        *t
-                    } else {
-                        TargetSel::Minion
-                    };
                     mods.add(
-                        owner,
+                        if grant { *t } else { TargetSel::Minion },
                         ModKey::Damage,
                         mod_store::ModEntry {
-                            skill_only: is_src || *t == TargetSel::SupportedSkill,
+                            skill_only: is_src,
                             mode: AggMode::Base,
-                            val: mean,
+                            val: (lo + hi) * 0.5,
                             req: *req | TagMask::damage_ctx(*el),
                             exc: *exc,
                             tags: tags.clone(),
@@ -1744,16 +1749,6 @@ fn stage2_actor_inputs(
                         max: hi,
                         tags: tags.clone(),
                     });
-                }
-            }
-            EffectOp::CrossActorSnapshot {
-                from_target: TargetSel::SelfItem,
-                to_target: TargetSel::AlliesInPresence,
-                ratio_slot,
-                tags,
-            } => {
-                if let Some(eff) = eval_tags(slot_v(*ratio_slot), tags, init_snap) {
-                    rally_ratios.push(eff / 100.0);
                 }
             }
             EffectOp::ConvertOrGain {
@@ -1795,9 +1790,7 @@ fn stage2_actor_inputs(
                 );
             }
             EffectOp::GemBonus(_) => reject("missing_skill_target"),
-            EffectOp::CrossActorSnapshot { .. }
-            | EffectOp::Plugin { .. }
-            | EffectOp::NoCombatEffect => {}
+            EffectOp::Plugin { .. } | EffectOp::NoCombatEffect => {}
         }
     }
 
@@ -1823,7 +1816,6 @@ fn stage2_actor_inputs(
         }
     }
 
-    // Settle each weapon's local stats BEFORE cross-actor snapshots (Rally).
     let settle_list = |ws: &[WeaponSpec],
                        lws: &BTreeMap<SlotKind, LocalWeaponMods>,
                        quals: [f64; 2]|
@@ -1833,11 +1825,9 @@ fn stage2_actor_inputs(
             .map(|w| {
                 let lw = lws.get(&w.slot).unwrap_or(&empty);
                 let qual = w.slot.weapon_index().map_or(0., |i| quals[i]);
-                let (settled_weapon_phys, base_min, base_max) =
-                    hit::settle_weapon_base(w, lw, qual);
+                let (base_min, base_max) = hit::settle_weapon_base(w, lw, qual);
                 SettledWeapon {
                     slot: w.slot,
-                    settled_weapon_phys,
                     unscalable_phys: 0.,
                     base_min,
                     base_max,
@@ -1857,13 +1847,6 @@ fn stage2_actor_inputs(
     let settled_weapons = settle_list(&build.weapons, &local_w, build.weapon_quality);
     let settled_squire_weapons = settle_list(&build.squire_weapons, &squire_local_w, [0.0, 0.0]);
 
-    let mh_settled = settled_weapons
-        .iter()
-        .find(|w| w.slot == SlotKind::WeaponMain)
-        .map_or(0.0, |w| w.settled_weapon_phys);
-    let ally_in_presence_bonus_damage: f64 =
-        rally_ratios.iter().map(|r| mh_settled * r).sum::<f64>() + flat_ally_bonus;
-
     let attack_base = build
         .attack_base
         .as_ref()
@@ -1874,7 +1857,6 @@ fn stage2_actor_inputs(
         settled_squire_weapons,
         mods,
         global_added_ranges,
-        ally_in_presence_bonus_damage,
     }
 }
 

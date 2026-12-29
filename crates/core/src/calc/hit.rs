@@ -424,7 +424,7 @@ pub(super) fn settle_weapon_base(
     w: &super::WeaponSpec,
     local: &super::LocalWeaponMods,
     quality: f64,
-) -> (f64, [f64; 5], [f64; 5]) {
+) -> ([f64; 5], [f64; 5]) {
     let mult = (1. + local.phys_pct / 100.).max(0.) * (1. + quality.max(0.) / 100.);
     let mut split = local.base_split;
     split[0] = 100. - split.iter().sum::<f64>();
@@ -443,9 +443,10 @@ pub(super) fn settle_weapon_base(
         };
         damage
     };
-    let lo = settle(w.base_phys_min, local.add_min);
-    let hi = settle(w.base_phys_max, local.add_max);
-    ((lo[0] + hi[0]) * 0.5, lo, hi)
+    (
+        settle(w.base_phys_min, local.add_min),
+        settle(w.base_phys_max, local.add_max),
+    )
 }
 
 /// All destinations read the original hit. Only outgoing conversion normalizes

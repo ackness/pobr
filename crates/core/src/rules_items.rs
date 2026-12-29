@@ -960,20 +960,23 @@ fn register_skill_mechanics(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![Tag::Cond(C::EnemyFrozen, false)],
         )],
     )?;
-    for id in [
+    let share = |dt| {
+        mt(
+            T::AlliesInPresence,
+            K::Damage,
+            PERCENT,
+            TM::ATTACK | TM::element_req(dt),
+            vec![percent(SR::MainHandDamage(dt))],
+        )
+    };
+    reg.register_single(
         "rally_allies_in_presence_gain_%_of_main_hand_weapon_damage",
+        vec![share(D::Physical)],
+    )?;
+    reg.register_single(
         "aura_grant_%_base_main_hand_attack_damage_to_nearby_allies",
-    ] {
-        reg.register_single(
-            id,
-            vec![EffectOp::CrossActorSnapshot {
-                from_target: T::SelfItem,
-                to_target: T::AlliesInPresence,
-                ratio_slot: 0,
-                tags: vec![],
-            }],
-        )?;
-    }
+        D::ALL.map(share).into(),
+    )?;
     reg.register_single(
         "dark_effigy_fires_projectile_per_chaos_dot_on_enemy",
         vec![EffectOp::Plugin {
