@@ -490,6 +490,8 @@ fn local_mod_hit(
                     TagMask::SHOCK,
                     TagMask::CHILL,
                     TagMask::FREEZE,
+                    TagMask::BLEED,
+                    TagMask::POISON,
                 ]
                 .into_iter()
                 .any(|kind| {

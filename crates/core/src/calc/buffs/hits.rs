@@ -270,6 +270,112 @@ impl Hit {
     }
 }
 
+struct ProjectedHand {
+    ctx: T,
+    local_bleed: f64,
+    hit: crate::calc::hit::ResolvedHit,
+}
+
+fn can_inflict_ailment(
+    p: crate::calc::ModView<'_>,
+    ctx: T,
+    kind: T,
+    hit: &crate::calc::hit::ResolvedHit,
+) -> bool {
+    if hit.hit_chance <= 0.
+        || p.flag(crate::FlagId::CannotBuild, ctx | kind.ailment_ctx())
+        || p.contribution(ctx, kind, hit.damaging_hit) <= 0.
+    {
+        return false;
+    }
+    let dot_dt = match kind {
+        T::IGNITE if p.flag(crate::FlagId::IgniteDealsChaos, ctx) => Some(crate::DamageType::Chaos),
+        T::IGNITE => Some(crate::DamageType::Fire),
+        T::BLEED => Some(crate::DamageType::Physical),
+        T::POISON => Some(crate::DamageType::Chaos),
+        _ => None,
+    };
+    dot_dt.is_none_or(|dt| {
+        !p.flag(crate::FlagId::DealNoDot, ctx)
+            && !p.prohibited_damage(ctx).intersects(T::damage_ctx(dt))
+    })
+}
+
+fn ailment_mult(p: crate::calc::ModView<'_>, snap: &StatSnapshot, ctx: T, kind: T) -> f64 {
+    let kind_ctx = ctx | kind.ailment_ctx();
+    let mut mult = p.mult(K::AilmentChance, kind_ctx);
+    if kind == T::IGNITE && p.flag(crate::FlagId::DoubleFlammability, kind_ctx) {
+        mult *= 2.;
+    }
+    if kind == T::IGNITE && snap.has_cond(crate::ConditionKey::EnemyCoveredInAsh) {
+        mult *= 2.;
+    }
+    mult
+}
+
+fn hand_ailment_base(p: crate::calc::ModView<'_>, h: &ProjectedHand, kind: T) -> f64 {
+    let bleed_ctx = h.ctx | T::BLEED.ailment_ctx();
+    let poison_ctx = h.ctx | T::POISON.ailment_ctx();
+    match kind {
+        T::BLEED if p.flag(crate::FlagId::BleedBecomesPoison, h.ctx) => {
+            p.base(K::AilmentChance, poison_ctx)
+        }
+        T::BLEED => p.base(K::AilmentChance, bleed_ctx) + h.local_bleed,
+        T::POISON if p.flag(crate::FlagId::PoisonBecomesBleed, h.ctx) => {
+            p.base(K::AilmentChance, bleed_ctx) + h.local_bleed
+        }
+        T::POISON => p.base(K::AilmentChance, poison_ctx),
+        _ => p.base(K::AilmentChance, h.ctx | kind.ailment_ctx()),
+    }
+}
+
+fn hand_ailment_pct(
+    p: crate::calc::ModView<'_>,
+    snap: &StatSnapshot,
+    h: &ProjectedHand,
+    kind: T,
+) -> f64 {
+    if !can_inflict_ailment(p, h.ctx, kind, &h.hit) {
+        return 0.;
+    }
+    let base = hand_ailment_base(p, h, kind).max(0.);
+    let pct = (base * ailment_mult(p, snap, h.ctx, kind)).clamp(0., 100.);
+    if kind == T::POISON && p.flag(crate::FlagId::PoisonOnCrit, h.ctx) && h.hit.hit_chance > 0. {
+        let crit = (h.hit.crit_chance / h.hit.hit_chance).clamp(0., 1.);
+        (pct + crit * (100. - pct)).clamp(0., 100.)
+    } else {
+        pct
+    }
+}
+
+fn has_explicit_ailment_base(
+    p: crate::calc::ModView<'_>,
+    own: crate::calc::ModView<'_>,
+    tags: T,
+    kind: T,
+    hands: &[ProjectedHand],
+) -> bool {
+    let has_base_entry = |view: crate::calc::ModView<'_>, ctx: T| {
+        view.entries(K::AilmentChance, ctx)
+            .any(|e| e.mode == crate::AggMode::Base)
+    };
+    if has_base_entry(own, tags | kind.ailment_ctx()) {
+        return true;
+    }
+    if !matches!(kind, T::BLEED | T::POISON) {
+        return false;
+    }
+    hands.iter().any(|h| {
+        let source = match kind {
+            T::BLEED if p.flag(crate::FlagId::BleedBecomesPoison, h.ctx) => T::POISON,
+            T::POISON if p.flag(crate::FlagId::PoisonBecomesBleed, h.ctx) => T::BLEED,
+            _ => kind,
+        };
+        (source == T::BLEED && h.local_bleed > 0.)
+            || has_base_entry(p, h.ctx | source.ailment_ctx())
+    })
+}
+
 fn hit_ailment_events(
     p: crate::calc::ModView<'_>,
     ctx: T,
@@ -281,13 +387,8 @@ fn hit_ailment_events(
     let mut events = ctx & T::WARCRY;
     for kind in [T::IGNITE, T::SHOCK, T::FREEZE] {
         let kind_ctx = ctx | kind.ailment_ctx();
-        let chance_ok = kind == T::FREEZE
-            || !p.flag(crate::FlagId::CannotBuild, kind_ctx)
-                && p.mult(K::AilmentChance, kind_ctx) > 0.;
-        if chance_ok
-            && p.contribution(ctx, kind, result.damaging_hit) > 0.
-            && p.buildup(ctx, kind) > 0.
-        {
+        let chance_ok = kind == T::FREEZE || p.mult(K::AilmentChance, kind_ctx) > 0.;
+        if chance_ok && can_inflict_ailment(p, ctx, kind, result) && p.buildup(ctx, kind) > 0. {
             events |= kind;
         }
     }
@@ -346,6 +447,7 @@ impl BuffInput {
         };
         let tags = hit.tags;
         let mut eligible = [0.; 5];
+        let mut hands = Vec::new();
         let mut applied = false;
         let mut can_ignite = false;
         let mut reason = None;
@@ -362,10 +464,13 @@ impl BuffInput {
                 *sum += damage;
             }
             let ign_ctx = ctx | T::IGNITE.ailment_ctx();
-            can_ignite |= hit.hit_chance > 0.
-                && !p.flag(crate::FlagId::CannotBuild, ign_ctx)
-                && p.contribution(ctx, T::IGNITE, hit.damaging_hit) > 0.
+            can_ignite |= can_inflict_ailment(p, ctx, T::IGNITE, &hit)
                 && p.mult(K::AilmentChance, ign_ctx) > 0.;
+            hands.push(ProjectedHand {
+                ctx,
+                local_bleed: hand.lw.bleed_chance,
+                hit,
+            });
             applied = true;
         });
         if let Err((id, var, factor)) = result {
@@ -388,7 +493,8 @@ impl BuffInput {
         let (sources, reject_spread) = if applied {
             let own = local.view(TargetSel::Player, snap);
             let sources = p.controls(tags, eligible, true, row);
-            let reject_spread = report_settled_buff_hit(p, own, snap, tags, can_ignite, row);
+            let reject_spread =
+                report_settled_buff_hit(p, own, snap, tags, &hands, can_ignite, row);
             (sources, reject_spread)
         } else {
             (T::NONE, false)
@@ -429,6 +535,7 @@ fn report_settled_buff_hit(
     own: crate::calc::ModView<'_>,
     snap: &StatSnapshot,
     tags: T,
+    hands: &[ProjectedHand],
     can_ignite: bool,
     row: &mut BTreeMap<String, f64>,
 ) -> bool {
@@ -460,13 +567,20 @@ fn report_settled_buff_hit(
         if !affects(K::AilmentChance, kind_ctx) {
             continue;
         }
-        let blocked = p.flag(crate::FlagId::CannotBuild, tags | kind_ctx);
-        let mult = if blocked {
-            0.
+        if has_explicit_ailment_base(p, own, tags, kind, hands) {
+            let pct = hands
+                .iter()
+                .map(|h| hand_ailment_pct(p, snap, h, kind))
+                .fold(0., f64::max);
+            row.insert(format!("{name}_chance_pct"), pct);
         } else {
-            100. * p.mult(K::AilmentChance, tags | kind_ctx)
-        };
-        row.insert(format!("{name}_chance_mult"), mult);
+            let mult = hands
+                .iter()
+                .filter(|h| can_inflict_ailment(p, h.ctx, kind, &h.hit))
+                .map(|h| 100. * ailment_mult(p, snap, h.ctx, kind))
+                .fold(0., f64::max);
+            row.insert(format!("{name}_chance_mult"), mult);
+        }
     }
     if affects(K::Flag(crate::FlagId::CullingStrike), T::NONE) || affects(K::CullThreshold, T::NONE)
     {

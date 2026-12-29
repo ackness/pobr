@@ -90,9 +90,21 @@ impl CompanionPack {
             (K::Damage | K::HitDamage, AggMode::Inc | AggMode::More) => DamageType::ALL
                 .into_iter()
                 .any(|d| (actor_ctx | TagMask::damage_ctx(d)).matches(req, exc)),
-            (K::Resist, AggMode::Base) => [TagMask::FIRE, TagMask::COLD, TagMask::LIGHTNING]
-                .into_iter()
-                .any(|element| (ctx | TagMask::ELEM | element).matches(req, exc)),
+            (K::Resist, AggMode::Base | AggMode::Inc | AggMode::More)
+            | (K::MaxResist, AggMode::Base) => [
+                TagMask::FIRE,
+                TagMask::COLD,
+                TagMask::LIGHTNING,
+                TagMask::CHAOS,
+            ]
+            .into_iter()
+            .any(|kind| (ctx | TagMask::ELEM | kind).matches(req, exc)),
+            (K::LifeRegen | K::LifeRegenPct, AggMode::Base | AggMode::Inc | AggMode::More) => {
+                (ctx | TagMask::LIFE).matches(req, exc)
+            }
+            (K::RecoveryRate, AggMode::Inc | AggMode::More) => {
+                req.matches(TagMask::LIFE, TagMask::NONE) && (ctx | TagMask::LIFE).matches(req, exc)
+            }
             (K::OnHitChance, AggMode::Base) => [
                 TagMask::WITHER,
                 TagMask::MAIM,
@@ -278,6 +290,14 @@ impl CompanionPack {
             (
                 "minion_elem_resist",
                 self.member.elemental_resistance(mv, Self::ACTOR),
+            ),
+            (
+                "minion_chaos_resist",
+                self.member.chaos_resistance(mv, Self::ACTOR),
+            ),
+            (
+                "minion_life_regen",
+                self.member.life_regen(mv, Self::ACTOR, max_life),
             ),
         ];
         let movement = mv.mult(K::MovementSpeed, Self::ACTOR | TagMask::MOVE);

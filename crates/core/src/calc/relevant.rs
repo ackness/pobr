@@ -429,6 +429,9 @@ impl StageOutputs {
         if self.snapshot.has_cond(C::EnemyShocked) {
             vars.insert(V::EnemyShockEffect);
         }
+        if self.survival.max_es > 0. {
+            vars.insert(V::MissingEnergyShieldPct);
+        }
         record_flask_guards(&self.flasks, pack, &mut conds, &mut vars);
 
         (conds.into_iter().collect(), vars.into_iter().collect())
