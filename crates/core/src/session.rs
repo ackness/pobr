@@ -29,6 +29,8 @@ pub enum BuildPatch {
         skill_set_index: u8,
         linked_supports: Vec<String>,
         linked_support_levels: Vec<(String, u16)>,
+        #[serde(default)]
+        linked_group_actives: Vec<String>,
         active_minion: Option<(String, u16, u8)>,
         has_squire: bool,
     },
@@ -200,7 +202,7 @@ pub struct Session {
 }
 
 impl Session {
-    fn init(build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
+    fn init(mut build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
         static RULES: LazyLock<Result<BindingRegistry, String>> =
             LazyLock::new(build_default_registry);
         if build
@@ -208,6 +210,10 @@ impl Session {
             .is_some_and(|v| !(1..=100).contains(&v))
         {
             return Err("invalid base_pool_level".into());
+        }
+        if let Some(pack) = pack.as_deref() {
+            // Normalize multi-active group links up front so later candidate patches cannot be filtered out.
+            build.normalize_group_links(pack);
         }
         Ok(Self {
             registry: RULES.as_ref().map_err(Clone::clone)?,
@@ -305,7 +311,7 @@ impl Session {
         self.pack.as_ref()
     }
     pub fn apply_patch(&mut self, patch: &BuildPatch) {
-        apply_patch_to_build(&mut self.build, patch);
+        apply_patch_with_pack(&mut self.build, patch, self.pack.as_deref());
     }
 
     pub fn eval(&self, metrics: &[MetricId]) -> EvalReport {
@@ -349,8 +355,9 @@ impl Session {
 
     fn apply_patches(&self, patches: &[BuildPatch]) -> Cow<'_, BuildSpec> {
         let mut build = Cow::Borrowed(&self.build);
+        let pack = self.pack.as_deref();
         for patch in patches {
-            apply_patch_to_build(build.to_mut(), patch);
+            apply_patch_with_pack(build.to_mut(), patch, pack);
         }
         build
     }
@@ -471,6 +478,15 @@ fn equip_base_subslot(slot: crate::types::SlotKind, base_id: &str) -> Option<&'s
         .map(|p| if p == "/Focii/" { "/Foci/" } else { p })
 }
 
+fn apply_patch_with_pack(build: &mut BuildSpec, patch: &BuildPatch, pack: Option<&GamePack>) {
+    apply_patch_to_build(build, patch);
+    if matches!(patch, BuildPatch::SetSkillGroup { .. })
+        && let Some(pack) = pack
+    {
+        build.normalize_group_links(pack);
+    }
+}
+
 fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
     use BuildPatch as P;
     match patch {
@@ -483,6 +499,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             skill_set_index,
             linked_supports,
             linked_support_levels,
+            linked_group_actives,
             active_minion,
             has_squire,
         } => {
@@ -496,6 +513,12 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build
                 .linked_support_levels
                 .clone_from(linked_support_levels);
+            build.linked_group_actives.clone_from(linked_group_actives);
+            if skill_parent.is_none() && !build.meta_links.contains_key(&skill_level.0) {
+                build
+                    .active_buff_supports
+                    .retain(|(bf, _)| bf != &skill_level.0);
+            }
             build.active_minion.clone_from(active_minion);
             build.has_squire = *has_squire;
         }
@@ -524,6 +547,13 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             }
             build.linked_supports.retain(|s| s != id);
             build.linked_support_levels.retain(|(s, _)| s != id);
+            if build.skill_parent.is_none()
+                && let Some((main_id, _)) = &build.skill_level
+            {
+                build
+                    .active_buff_supports
+                    .retain(|(bf, sup)| bf != main_id || sup != id);
+            }
         }
         P::RemoveBuff { id } => build.remove_buff(id),
         P::RemoveJewel { graph_id } => {

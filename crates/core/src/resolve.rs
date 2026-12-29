@@ -208,10 +208,12 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || build.skill_set_index > 0
         || !build.linked_supports.is_empty()
         || !build.linked_support_levels.is_empty()
+        || !build.linked_group_actives.is_empty()
         || !build.meta_links.is_empty()
         || !build.active_buffs.is_empty()
         || !build.active_buff_qualities.is_empty()
         || !build.active_buff_supports.is_empty()
+        || !build.buff_group_actives.is_empty()
         || !build.life_reserved_groups.is_empty()
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()
@@ -699,6 +701,7 @@ pub(crate) fn resolve_build_with_pack(
     registry: &crate::BindingRegistry,
     unsup: &mut Vec<UnsupportedEntry>,
 ) -> SkillInputs {
+    out.normalize_group_links(pack);
     let mut ctx = ResolveCtx {
         out,
         registry,
@@ -776,7 +779,19 @@ pub(crate) fn resolve_build_with_pack(
         {
             ctx.out.skill_tags |= TagMask::AURA;
         }
-        if set.projects_buff() {
+        if ctx.out.skill_parent.is_none() && ctx.out.meta_links.contains_key(eid) {
+            // Sustained by a meta aura: merge any extra linked_supports without clobbering
+            // host-routed supports (e.g. Vitality II) or duplicating existing links.
+            ctx.out
+                .linked_support_levels
+                .retain(|(id, level)| *level != 1 || !ctx.out.linked_supports.contains(id));
+            for sup in ctx.out.linked_supports.drain(..) {
+                let link = (eid.clone(), sup);
+                if !ctx.out.active_buff_supports.contains(&link) {
+                    ctx.out.active_buff_supports.push(link);
+                }
+            }
+        } else if set.projects_buff() {
             if set.pack_member.is_some() && ctx.out.minion.take().is_some() {
                 ctx.unsup.log0("minion", eid, "unverified_pack_member");
             }
@@ -1849,6 +1864,11 @@ impl<'a> ResolveCtx<'a> {
             return false;
         };
         let q = bonus.quality(out.skill_quality);
+        if out.skill_parent.is_none() && out.meta_links.contains_key(eid) {
+            out.deals_no_damage = true;
+            sync_projected_buff(out, eid, rec.level, q);
+            return false;
+        }
         let selected = damage_row(pack, rec, i64::from(q));
         out.skill_hit_tags = owner.map(|s| selected.hit_tags(s, pack));
         let effect_only = owner.is_some_and(|s| selected.effect_only(s));
@@ -2034,10 +2054,7 @@ impl<'a> ResolveCtx<'a> {
             }
             if owner.is_some_and(|s| s.projects_buff()) {
                 out.deals_no_damage = true;
-                out.active_buffs.retain(|(id, _)| id != eid);
-                out.active_buff_qualities.retain(|(id, _)| id != eid);
-                out.active_buffs.push((eid.to_owned(), rec.level));
-                out.active_buff_qualities.push((eid.to_owned(), q));
+                sync_projected_buff(out, eid, rec.level, q);
                 return false;
             }
             let q = i64::from(q);
@@ -2997,7 +3014,8 @@ impl<'a> ResolveCtx<'a> {
             );
             let u = &mut *self.unsup;
             // Projected primary gems already carry their effective level and quality.
-            let projected = owner.projects_buff()
+            let projected = self.out.skill_parent.is_none()
+                && (owner.projects_buff() || self.out.meta_links.contains_key(&eff))
                 && self
                     .out
                     .skill_level
@@ -3413,6 +3431,23 @@ impl<'a> ResolveCtx<'a> {
         if let Some(input) = BuffInput::new(set, level, q, &mut stats, local, pack, self.registry) {
             buffs.push(input);
         }
+    }
+}
+
+fn sync_projected_buff(out: &mut BuildSpec, eid: &str, level: u16, quality: u16) {
+    if let Some((_, lv)) = out.active_buffs.iter_mut().find(|(id, _)| id == eid) {
+        *lv = level;
+    } else {
+        out.active_buffs.push((eid.to_owned(), level));
+    }
+    if let Some((_, cur_q)) = out
+        .active_buff_qualities
+        .iter_mut()
+        .find(|(id, _)| id == eid)
+    {
+        *cur_q = quality;
+    } else if quality > 0 {
+        out.active_buff_qualities.push((eid.to_owned(), quality));
     }
 }
 

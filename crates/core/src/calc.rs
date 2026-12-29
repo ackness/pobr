@@ -278,6 +278,10 @@ pub struct BuildSpec {
     pub skill_set_index: u8,
     pub linked_supports: Vec<String>,
     pub linked_support_levels: Vec<(String, u16)>,
+    /// Enabled active skill IDs in the main socket group when it has > 1 active skill.
+    /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_group_actives: Vec<String>,
     /// Socketed child effect -> owning meta gem and its level.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_links: BTreeMap<String, (String, u16)>,
@@ -285,6 +289,10 @@ pub struct BuildSpec {
     pub active_buff_qualities: Vec<(String, u16)>,
     /// Secondary supports linked to active persistent buffs / auras / curses `(buff_effect_id, support_effect_id)`.
     pub active_buff_supports: Vec<(String, String)>,
+    /// Enabled active skill IDs per buff socket group when it has > 1 active skill.
+    /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub buff_group_actives: BTreeMap<String, Vec<String>>,
     /// Equipped Squire weapons (`Squire Weapon 1` / `Squire Weapon 2`) fed into the Squire minion actor.
     pub squire_weapons: Vec<WeaponSpec>,
     /// True when `SquireCompanionPlayer` or Squire equipment is present on the build.
@@ -453,10 +461,12 @@ impl Default for BuildSpec {
             skill_set_index: 0,
             linked_supports: Vec::new(),
             linked_support_levels: Vec::new(),
+            linked_group_actives: Vec::new(),
             meta_links: BTreeMap::new(),
             active_buffs: Vec::new(),
             active_buff_qualities: Vec::new(),
             active_buff_supports: Vec::new(),
+            buff_group_actives: BTreeMap::new(),
             squire_weapons: Vec::new(),
             has_squire: false,
             skill_base_multiplier: None,
