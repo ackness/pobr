@@ -353,7 +353,7 @@ fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
         imp.build.meta_links.get("DefianceBannerPlayer"),
         Some(&("EnduringLegacyReservationPlayer".into(), 20))
     );
-    let rep = Session::open_with_pack(imp.build, pack)
+    let rep = Session::open_with_pack(imp.build, pack.clone())
         .unwrap()
         .eval(&[MovementSpeed, Spirit]);
     common::assert_complete(&rep);
@@ -365,4 +365,20 @@ fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
     // combined with Lamellar Mail's -4% body armour movement penalty: 115 * 0.96 = 110.4.
     common::approx(rep.metrics[&MovementSpeed], 110.4);
     common::approx(rep.metrics[&Spirit], 60.);
+
+    // An unrecognized socketed gem with omitted `support` flag must still report `unknown_linked_support`.
+    let bad = input.replace(
+        r#"{ "baseType": "抗争战旗", "properties": [{ "type": 5, "values": [["20", 0]] }] }"#,
+        r#"{ "baseType": "不存在的辅助宝石", "properties": [] }"#,
+    );
+    let bad_imp = import_wegame_json(&bad, &pack, Some(&zh), &decoder).unwrap();
+    assert!(
+        bad_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|e| e.reason == "unknown_linked_support"),
+        "expected unknown_linked_support, got: {:?}",
+        bad_imp.build.import_unsupported
+    );
 }

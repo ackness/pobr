@@ -3394,8 +3394,9 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
     };
     let strike = gem_xml("IceStrikePlayer", 20);
     let war = gem_xml("WarBannerReservationPlayer", 20);
+    let herald = gem_xml("HeraldOfAshPlayer", 20);
     let defiance = gem_xml("DefianceBannerReservationPlayer", 20);
-    let legacy = gem_xml("EnduringLegacyReservationPlayer", 20) + &war;
+    let legacy = gem_xml("EnduringLegacyReservationPlayer", 20) + &war + &herald;
     let xml = build_xml(
         90,
         "Duelist",
@@ -3415,6 +3416,7 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
         b.meta_links.get("WarBannerReservationPlayer"),
         Some(&("EnduringLegacyReservationPlayer".into(), 20))
     );
+    assert!(!b.meta_links.contains_key("HeraldOfAshPlayer"));
     assert!(!b.meta_links.contains_key("DefianceBannerReservationPlayer"));
     // +40% increased Banner Aura Effect, Inspiring Leader (+25% all res), Banner Life Regen (60%/min = 1%/s),
     // and +1 to all Skill Gems (raises Enduring Legacy Lv20 -> Lv21: -49% aura effect, -40% area).
@@ -3437,7 +3439,18 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
         plain,
         &[FireRes, CombinedDps, MovementSpeed, LifeRegen],
     );
-    let r = eval_pack(&pack, b, &[FireRes, CombinedDps, MovementSpeed, LifeRegen]);
+    let r = eval_pack(
+        &pack,
+        b.clone(),
+        &[
+            FireRes,
+            CombinedDps,
+            MovementSpeed,
+            LifeRegen,
+            MaxLife,
+            LifeBeforeHit,
+        ],
+    );
     assert_complete(&r);
     assert!(r.derived_conditions.contains(&ConditionKey::BannerPlanted));
     assert!(
@@ -3455,6 +3468,25 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
     assert!(r.metrics[&LifeRegen] > r_off.metrics[&LifeRegen]);
     // Area of Effect reflects -40% final at Lv21 Enduring Legacy.
     approx(r.buff_stats["WarBannerPlayer"]["area_mult"], 60.);
+
+    // Linking a life-reservation support to Enduring Legacy reserves life for its socketed banner's 60 Spirit.
+    let mut reserved = b;
+    reserved.life_reserved_groups.push((
+        "EnduringLegacyReservationPlayer".into(),
+        20,
+        vec![
+            "SupportAtzirisCommunionPlayer".into(),
+            "WarBannerReservationPlayer".into(),
+        ],
+    ));
+    let r_res = eval_pack(&pack, reserved, &[MaxLife, LifeBeforeHit]);
+    assert_complete(&r_res);
+    assert!(
+        r_res.metrics[&LifeBeforeHit] < r.metrics[&LifeBeforeHit],
+        "expected banner spirit reservation to convert to life reservation: {} vs {}",
+        r_res.metrics[&LifeBeforeHit],
+        r.metrics[&LifeBeforeHit]
+    );
 }
 
 #[test]

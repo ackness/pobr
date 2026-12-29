@@ -834,6 +834,8 @@ pub(crate) fn buff_stats<'a>(
     all_stats
 }
 
+pub(crate) use gems::is_meta_aura_link;
+
 #[derive(Default)]
 struct BuffBonus<'a> {
     player: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,

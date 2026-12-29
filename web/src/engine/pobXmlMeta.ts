@@ -134,6 +134,7 @@ export const PROPERTY_RE = new RegExp(
 );
 
 export const BONDED_PREFIX = /^(?:Bonded:|(?:纽带|羁绊|羈絆)[:：])\s*/i;
+export const GRANTED_SKILL_PREFIX = /^(?:Grants Skill:|(?:获得|赋予|賦予)技能\s*[:：])/i;
 
 export function equipmentRolls(item: ParsedItemMeta) {
   const values: [number, number, number, number, number] = [0, 0, 0, 0, 0];

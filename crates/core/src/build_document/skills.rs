@@ -158,18 +158,13 @@ impl BuildMeta {
         for (_, group) in enabled() {
             let mut active = group.enabled(false);
             if let Some(host) = active.next()
-                && pack
-                    .and_then(|p| p.primary_skill_set(&host.skill_id))
-                    .is_some_and(|s| {
-                        crate::resolve::has_ci(&s.skill_types, "IsBlasphemy")
-                            || s.constant(
-                                "enduring_legacy_base_spirit_reservation_per_socketed_banner",
-                            ) > 0.
-                    })
+                && let Some(pack) = pack
             {
                 for gem in active {
-                    b.meta_links
-                        .insert(gem.skill_id.clone(), (host.skill_id.clone(), host.level));
+                    if crate::resolve::is_meta_aura_link(pack, &host.skill_id, &gem.skill_id) {
+                        b.meta_links
+                            .insert(gem.skill_id.clone(), (host.skill_id.clone(), host.level));
+                    }
                 }
             }
         }

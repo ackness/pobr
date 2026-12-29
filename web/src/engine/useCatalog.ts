@@ -62,8 +62,8 @@ export function useCatalog(locale: Locale, className = "") {
       if (!alive) return;
       setLocaleNames(names);
       setDisplayPacks(displays);
-      registerArtLocaleEntries(displays["zh-CN"]?.entries);
-      registerArtLocaleEntries(displays["zh-TW"]?.entries);
+      registerArtLocaleEntries(displays["zh-CN"]?.entries, "zh-CN");
+      registerArtLocaleEntries(displays["zh-TW"]?.entries, "zh-TW");
     });
     return () => { alive = false; };
   }, [locale]);

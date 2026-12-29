@@ -1,6 +1,14 @@
 import type { useBuild } from "./BuildProvider";
 import type { CatalogIndex, LocaleNameMaps } from "./catalog";
-import { BONDED_PREFIX, detectModLocale, equipmentRolls, parseRawItemText, PROPERTY_RE, type ParsedItemMeta } from "./pobXmlMeta";
+import {
+  BONDED_PREFIX,
+  GRANTED_SKILL_PREFIX,
+  detectModLocale,
+  equipmentRolls,
+  parseRawItemText,
+  PROPERTY_RE,
+  type ParsedItemMeta,
+} from "./pobXmlMeta";
 import {
   assignBasesToPaperSlots,
   clearPaperSlotBase,
@@ -160,7 +168,8 @@ export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean
       (l) =>
         l &&
         !BONDED_PREFIX.test(l) &&
-        !/^(?:Grants Skill:|Allocates |(?:获得|赋予|賦予)技能\s*[:：]|配置\s+)/i.test(l),
+        !GRANTED_SKILL_PREFIX.test(l) &&
+        !/^(?:Allocates |配置\s+)/i.test(l),
     );
 }
 

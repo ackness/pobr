@@ -810,7 +810,10 @@ pub fn import_wegame_json(
                 (true, Some(sup)) => (sup, import.resolve_skill(&name, sup)),
                 (true, None) => match import.resolve_skill(&name, true) {
                     Some(id) => (true, Some(id)),
-                    None => (false, import.resolve_skill(&name, false)),
+                    None => match import.resolve_skill(&name, false) {
+                        Some(id) => (false, Some(id)),
+                        None => (true, None),
+                    },
                 },
             };
             let Some(id) = id else {

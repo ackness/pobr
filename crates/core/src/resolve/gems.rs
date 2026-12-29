@@ -246,6 +246,27 @@ fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'
         .then_some(link)
 }
 
+pub(crate) fn is_meta_aura_link(pack: &GamePack, host: &str, target: &str) -> bool {
+    let Some(owner) = pack.primary_skill_set(host) else {
+        return false;
+    };
+    let Some((_, buff)) = pack.buff_set(target) else {
+        return false;
+    };
+    let Some(support) = meta_link(pack, owner, buff) else {
+        return false;
+    };
+    if has_ci(&owner.skill_types, "IsBlasphemy") {
+        has_ci(&buff.skill_types, "AppliesCurse")
+    } else {
+        has_ci(&owner.skill_types, "Persistent")
+            && !has_ci(&owner.skill_types, "TriggersOtherSkill")
+            && !has_ci(&owner.skill_types, "Minion")
+            && !has_ci(&support.added_skill_types, "Triggered")
+            && has_ci(&buff.skill_types, "Banner")
+    }
+}
+
 const ENERGY_STEP: &str = "generic_ongoing_trigger_1_maximum_energy_per_Xms_total_cast_time";
 
 impl crate::TriggerGroup {

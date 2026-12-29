@@ -41,12 +41,21 @@ export function syncSkillGroups(
     if (!active[i].source) socketed_skills.push(...gems.map((g) => g.skillId));
     socketed_supports.push(...links);
     const meta = owner && catalog?.skillById.get(owner.skillId);
-    if (
-      owner &&
-      (meta?.types?.includes("IsBlasphemy") ||
-        meta?.additional_granted_effects?.includes("SupportEnduringLegacyReservationPlayer"))
-    ) {
-      for (const gem of gems.slice(1)) meta_links[gem.skillId] = [owner.skillId, owner.level];
+    const isBlasphemy = !!meta?.types?.includes("IsBlasphemy");
+    const isBannerMeta =
+      !isBlasphemy &&
+      !!meta?.types?.includes("Meta") &&
+      !!meta?.types?.includes("Persistent") &&
+      !meta?.types?.includes("TriggersOtherSkill") &&
+      !meta?.types?.includes("Minion") &&
+      meta?.additional_granted_effects?.length === 1;
+    if (owner && (isBlasphemy || isBannerMeta)) {
+      for (const gem of gems.slice(1)) {
+        const child = catalog?.skillById.get(gem.skillId);
+        if (isBlasphemy ? child?.is_curse : child?.types?.includes("Banner")) {
+          meta_links[gem.skillId] = [owner.skillId, owner.level];
+        }
+      }
     }
   }
   const build: BuildSpec = { ...prev, socketed_skills, socketed_supports };

@@ -3,7 +3,7 @@
  * Rust owns the character, skill groups and active weapon set.
  */
 
-import { BONDED_PREFIX, serializeItemRawText } from "./pobXmlMeta";
+import { BONDED_PREFIX, GRANTED_SKILL_PREFIX, serializeItemRawText } from "./pobXmlMeta";
 import type { ImportedBuild } from "./types";
 import type { CatalogIndex } from "./catalog";
 import { cleanPoeMarkup } from "./format";
@@ -222,7 +222,7 @@ export function parseApiItem(eq: Record<string, unknown>, id: string): ParsedIte
     for (const pair of Array.isArray(grant?.values) ? grant.values : []) {
       const label = cleanText(Array.isArray(pair) ? pair[0] : "");
       if (!label) continue;
-      const text = /^(?:Grants Skill:|(?:获得|赋予|賦予)技能\s*[:：])/i.test(label)
+      const text = GRANTED_SKILL_PREFIX.test(label)
         ? label
         : /[\u4e00-\u9fff]/.test(label)
           ? `获得技能: ${label}`

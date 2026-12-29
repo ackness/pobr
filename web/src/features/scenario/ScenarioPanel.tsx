@@ -169,7 +169,8 @@ export function ScenarioPanel() {
     0,
   );
   const extraTotal = extraVars.length + extraCondCount;
-  const moreExpanded = showMoreOptions || Boolean(q) || onlyActive;
+  const searching = Boolean(q);
+  const moreExpanded = showMoreOptions || searching;
 
   const renderVarField = (key: (typeof SCENARIO_VARS)[number]) => {
     const optional = hasExplicitZero(key);
@@ -415,18 +416,24 @@ export function ScenarioPanel() {
 
           {extraTotal > 0 ? (
             <section className="surface-card px-[var(--space-panel)] py-3 space-y-4">
-              <button
-                type="button"
-                aria-expanded={moreExpanded}
-                onClick={() => setShowMoreOptions((v) => !v)}
-                className="group w-full flex items-center justify-between text-xs font-semibold text-fg cursor-pointer"
-              >
-                <span>{t("scenario.moreOptionsToggle", { count: extraTotal })}</span>
-                <ChevronRightIcon
-                  className="size-4 text-muted group-aria-expanded:rotate-90 transition-transform"
-                  aria-hidden="true"
-                />
-              </button>
+              {searching ? (
+                <div className="text-xs font-semibold text-fg">
+                  {t("scenario.moreOptionsToggle", { count: extraTotal })}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  aria-expanded={showMoreOptions}
+                  onClick={() => setShowMoreOptions((v) => !v)}
+                  className="group w-full flex items-center justify-between text-xs font-semibold text-fg cursor-pointer"
+                >
+                  <span>{t("scenario.moreOptionsToggle", { count: extraTotal })}</span>
+                  <ChevronRightIcon
+                    className="size-4 text-muted group-aria-expanded:rotate-90 transition-transform"
+                    aria-hidden="true"
+                  />
+                </button>
+              )}
 
               {moreExpanded ? (
                 <div className="pt-3 border-t border-border space-y-4">

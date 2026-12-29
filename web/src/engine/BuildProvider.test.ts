@@ -347,6 +347,7 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
         additional_granted_effects: ["SupportEnduringLegacyReservationPlayer"],
       },
       { id: "WarBannerReservationPlayer", name: "War Banner", color: 4, is_buff: true, types: ["Banner"] },
+      { id: "Herald", name: "Herald", color: 1, is_buff: true, types: ["Herald"] },
       { id: "Cast", name: "Cast", color: 3, types: ["Meta", "TriggersOtherSkill"] },
       { id: "Pounce", name: "Pounce", color: 2, secondary_effect: "Predator" },
     ],
@@ -369,13 +370,13 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   expect(buff({ ...wolf, gems: [...wolf.gems, curse] }).active_buffs).toEqual([["Curse", 20]]);
   const legacyGroup: ParsedSkillGroup = {
     ...pobGroups[1],
-    gems: [gem("EnduringLegacyReservationPlayer", 20), gem("WarBannerReservationPlayer", 20)],
+    gems: [gem("EnduringLegacyReservationPlayer", 20), gem("WarBannerReservationPlayer", 20), gem("Herald", 20)],
   };
   const legacyBuild = syncSkillGroups(createBlankBuild(), [legacyGroup], [legacyGroup], index);
   expect(legacyBuild.meta_links).toEqual({
     WarBannerReservationPlayer: ["EnduringLegacyReservationPlayer", 20],
   });
-  expect(legacyBuild.active_buffs).toEqual([["WarBannerReservationPlayer", 20]]);
+  expect(legacyBuild.active_buffs).toEqual([["WarBannerReservationPlayer", 20], ["Herald", 20]]);
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
@@ -636,6 +637,21 @@ test("ScenarioPanel opens enemy details by default and displays auto-derived con
   const bannerSwitch = bannerLabel?.querySelector<HTMLElement>('[role="switch"]');
   expect(bannerSwitch?.getAttribute("aria-checked")).toBe("true");
   expect(bannerSwitch?.hasAttribute("disabled") || bannerSwitch?.getAttribute("aria-disabled") === "true").toBe(true);
+  const moreBtn = () =>
+    [...app.queryAll("button")].find((btn) =>
+      btn.textContent?.includes("More Counters & Situational Conditions"),
+    );
+  expect(moreBtn()?.getAttribute("aria-expanded")).toBe("false");
+  const searchInput = app.query<HTMLInputElement>(`input[aria-label="${en["scenario.searchConfig"]}"]`)!;
+  const setSearch = (text: string) => edit(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(searchInput, text);
+    searchInput.dispatchEvent(new window.InputEvent("input", { bubbles: true }));
+  });
+  await setSearch("Surrounded");
+  expect(moreBtn()).toBeUndefined();
+  expect([...app.queryAll("label")].some((l) => l.textContent?.trim() === en["cond.while_surrounded"])).toBe(true);
+  await setSearch("");
+  expect(moreBtn()?.getAttribute("aria-expanded")).toBe("false");
 });
 
 test("custom modifiers report skipped lines, protect earlier edits and follow the active stage", async () => {

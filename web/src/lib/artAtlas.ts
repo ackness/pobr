@@ -57,10 +57,15 @@ const manifestListeners = new Set<() => void>();
 // Reverse localized-name -> English canonical name map for unique & socketable art lookup.
 const localizedToEnglish = new Map<string, string[]>();
 const registeredEntryPacks = new WeakSet<Record<string, string>>();
-let aliasFetchStarted = false;
+const aliasPackState = new Map<string, "loading" | "loaded">();
 
-export function registerArtLocaleEntries(entries: Record<string, string> | null | undefined) {
-  if (!entries || registeredEntryPacks.has(entries)) return;
+export function registerArtLocaleEntries(
+  entries: Record<string, string> | null | undefined,
+  lang?: string,
+) {
+  if (!entries) return;
+  if (lang) aliasPackState.set(lang, "loaded");
+  if (registeredEntryPacks.has(entries)) return;
   registeredEntryPacks.add(entries);
   let added = false;
   for (const [en, localized] of Object.entries(entries)) {
@@ -83,15 +88,25 @@ export function registerArtLocaleEntries(entries: Record<string, string> | null 
 }
 
 function ensureLocalizedArtAliases() {
-  if (aliasFetchStarted || typeof fetch !== "function" || typeof window === "undefined") return;
-  aliasFetchStarted = true;
+  if (typeof fetch !== "function" || typeof window === "undefined") return;
   for (const lang of ["zh-CN", "zh-TW"] as const) {
+    if (aliasPackState.has(lang)) continue;
+    aliasPackState.set(lang, "loading");
     void fetch(`/data/display-${lang}.json`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((pack: { entries?: Record<string, string> } | null) => {
-        if (pack?.entries) registerArtLocaleEntries(pack.entries);
+      .then((res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        return res.json();
       })
-      .catch(() => {});
+      .then((pack: { entries?: Record<string, string> } | null) => {
+        if (pack?.entries) {
+          registerArtLocaleEntries(pack.entries, lang);
+        } else {
+          aliasPackState.delete(lang);
+        }
+      })
+      .catch(() => {
+        aliasPackState.delete(lang);
+      });
   }
 }
 
