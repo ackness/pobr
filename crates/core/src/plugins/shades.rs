@@ -29,6 +29,13 @@ impl Shade {
                 .is_some_and(|v| v > 0.)
     }
 
+    pub fn max_life(self, player: ModView<'_>) -> f64 {
+        player
+            .for_target(TargetSel::Shade)
+            .eval(K::Life, T::NONE, self.life)
+            .max(0.)
+    }
+
     pub fn report(self, player: ModView<'_>, ctx: T, mut put: impl FnMut(&str, f64)) {
         let shade = player.for_target(TargetSel::Shade);
         let duration =
@@ -42,10 +49,7 @@ impl Shade {
                 limit.max(0.)
             },
         );
-        put(
-            "shade_max_life",
-            shade.eval(K::Life, T::NONE, self.life).max(0.),
-        );
+        put("shade_max_life", self.max_life(player));
         put("shade_duration_seconds", 6. * duration);
         let res = shade.base(K::Resist, T::ELEM);
         if res != 0. {

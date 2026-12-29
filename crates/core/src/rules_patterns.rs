@@ -64,9 +64,13 @@ fn requires_history(id: &str) -> bool {
         || id.ends_with("_seconds_after_being_hit")
         || id.ends_with("_recently") && id.contains("_per_") && id.contains("_damage_taken")
         || id.ends_with("_lost_to_enemy_hits")
-        || id.ends_with("_damage_blocked_on_block");
+        || id.ends_with("_damage_blocked_on_block")
+        || id
+            .split('_')
+            .any(|w| matches!(w, "adaptation" | "adaptations"));
     let spent_resources = id.ends_with("_when_flask_effect_ends")
         || id.ends_with("_to_activate_expended_charms")
+        || id.contains("_after_spending_") && id.contains("_every_")
         || id.contains("_if_you_have_") && id.ends_with("_infusion")
         || id.contains("_per_active_") && id.ends_with("_consumed");
     let triggered = id.contains("_triggers_")
@@ -307,7 +311,9 @@ fn try_condition_suffix(
         (&["_if_youve_shapeshifted_to_animal_recently"], Cond(C::ChangedToAnimalRecently, false)),
         (&["_while_missing_ward"], Cond(C::WhileMissingWard, false)),
         (&["_when_not_sprinting"], Cond(C::Sprinting, true)),
-        (&["_while_sprinting"], Cond(C::Sprinting, false)),
+        (&["_while_sprinting", "_if_sprinting"], Cond(C::Sprinting, false)),
+        (&["_while_on_consecrated_ground", "_on_consecrated_ground"], Cond(C::OnConsecratedGround, false)),
+        (&["_if_taken_a_savage_hit_recently", "_if_you_have_taken_a_savage_hit_recently"], Cond(C::TakenSavageHitRecently, false)),
         (&["_while_active_blocking"], Cond(C::RaisingShield, false)),
         (&["_while_dodge_rolling", "_during_dodge_roll"], Cond(C::DodgeRolling, false)),
         (&["_if_been_heavy_stunned_recently"], Cond(C::HeavyStunnedRecently, false)),

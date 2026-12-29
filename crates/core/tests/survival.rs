@@ -1187,3 +1187,474 @@ fn flask_recovery_rate_is_independent_of_amount_and_resource() {
     ];
     assert_values_eps(build, expected);
 }
+
+#[test]
+fn conditional_defence_consecrated_ground_sprint_and_full_life_on_low_life() {
+    use pobr_core::ScenarioVar::{IncomingCritBonus, MissingLifePct};
+
+    // Sprint evasion (`Agile Sprinter`, +100% evasion while sprinting) applies only while sprinting.
+    let mut sprint = BuildSpec {
+        base_evasion: 500.,
+        allocated_passives: vec![8896],
+        ..Default::default()
+    };
+    assert_pack(sprint.clone(), [(Evasion, 500.)]);
+    activate(&mut sprint, ConditionKey::Sprinting);
+    assert_pack(sprint, [(Evasion, 1000.)]);
+
+    // Consecrated ground crit-bonus immunity activates via explicit condition or derived ground.
+    let mut cg = passive_build(
+        "cg",
+        &[
+            (
+                "self_take_no_extra_damage_from_critical_strikes_while_on_consecrated_ground",
+                1.,
+            ),
+            ("gifts_from_above_consecrated_ground_while_stationary", 1.),
+        ],
+    );
+    set_var(&mut cg, IncomingCritBonus, 100.);
+    let stationary = assert_values(
+        cg.clone(),
+        [
+            (CritDamageReduction, 100.),
+            (PhysMaxHit, 1000.),
+            (LifeRegen, 50.),
+            (CurseEffectOnSelf, 50.),
+        ],
+    );
+    assert!(
+        stationary
+            .derived_conditions
+            .contains(&ConditionKey::OnConsecratedGround)
+    );
+    let moving = with_condition(&cg, ConditionKey::WhileMoving, true);
+    assert_values(
+        moving,
+        [
+            (CritDamageReduction, 0.),
+            (PhysMaxHit, 500.),
+            (LifeRegen, 0.),
+            (CurseEffectOnSelf, 100.),
+        ],
+    );
+
+    // Full-life-while-on-low-life grants OnFullLife only on Low Life, never at mid life.
+    let mut fl = common::physical(100.);
+    add_passives(
+        &mut fl,
+        "fl",
+        &[
+            ("you_count_as_full_life_while_on_low_life", 1.),
+            ("damage_+%_when_on_full_life", 50.),
+        ],
+    );
+    set_var(&mut fl, MissingLifePct, 70.);
+    let on_low = assert_values(fl.clone(), [(MainHandAvgHit, 150.)]);
+    assert!(on_low.derived_conditions.contains(&ConditionKey::OnLowLife));
+    assert!(
+        on_low
+            .derived_conditions
+            .contains(&ConditionKey::OnFullLife)
+    );
+    set_var(&mut fl, MissingLifePct, 40.);
+    let mid_life = assert_values(fl, [(MainHandAvgHit, 100.)]);
+    assert!(
+        !mid_life
+            .derived_conditions
+            .contains(&ConditionKey::OnFullLife)
+    );
+}
+
+#[test]
+fn self_and_deflected_hit_immunities_keep_distinct_scopes() {
+    let mut b = passive_build(
+        "imm",
+        &[
+            ("you_cannot_be_hindered", 1.),
+            ("cannot_gain_flammability", 1.),
+        ],
+    );
+    // Staunch Deflection: deflected hits cannot inflict bleeding or maim on self (+8% evasion as deflection).
+    b.allocated_passives.push(34908);
+    b.base_evasion = 1000.;
+    let r = assert_pack(b, [(SelfImmunityCount, 0.)]);
+    approx(r.self_effects["deflection"]["deflection_rating"], 80.);
+    approx(r.self_effects["hinder"]["immune"], 1.);
+    approx(r.self_effects["flammability"]["immune"], 1.);
+    // Flammability immunity must never be reported as unconditional Ignite immunity.
+    assert!(
+        !r.self_effects
+            .get("ignite")
+            .is_some_and(|m| m.contains_key("immune"))
+    );
+    // Deflected-hit immunities must never be reported as unconditional bleed/maim immunity.
+    for kind in ["bleed", "maim"] {
+        let row = &r.self_effects[kind];
+        approx(row["deflected_hit_immune"], 1.);
+        assert!(!row.contains_key("immune"));
+    }
+}
+
+#[test]
+fn helmet_and_boots_lowest_armour_evasion_grant_exact_thresholds() {
+    const HELM: &str = "Metadata/Items/Armours/Helmets/FourHelmetStrDex1";
+    const BOOTS: &str = "Metadata/Items/Armours/Boots/FourBootsStrDex1";
+
+    // Strong Chin (10998) & Insulated Treads both store raw passive value 2 with 1x lowest semantics.
+    let mut hybrid = passive_build(
+        "treads",
+        &[(
+            "ailment_threshold_+_from_lowest_of_base_boots_evasion_rating_and_armour",
+            2.,
+        )],
+    );
+    hybrid.allocated_passives.push(10998);
+    equip_armour(&mut hybrid, SlotKind::Armour, HELM, [300., 180., 0., 0.]);
+    equip_armour(&mut hybrid, SlotKind::Armour, BOOTS, [120., 250., 0., 0.]);
+    assert_pack(hybrid, [(StunThreshold, 1180.), (AilmentThreshold, 620.)]);
+
+    // Pure-armour helmet and pure-evasion boots have lowest = 0 and grant zero bonus.
+    const PURE_HELM: &str = "Metadata/Items/Armours/Helmets/FourHelmetStr1";
+    const PURE_BOOTS: &str = "Metadata/Items/Armours/Boots/FourBootsDex1";
+    let mut pure = passive_build(
+        "treads",
+        &[(
+            "ailment_threshold_+_from_lowest_of_base_boots_evasion_rating_and_armour",
+            2.,
+        )],
+    );
+    pure.allocated_passives.push(10998);
+    equip_armour(&mut pure, SlotKind::Armour, PURE_HELM, [300., 0., 0., 0.]);
+    equip_armour(&mut pure, SlotKind::Armour, PURE_BOOTS, [0., 250., 0., 0.]);
+    assert_pack(pure, [(StunThreshold, 1000.), (AilmentThreshold, 500.)]);
+}
+
+#[test]
+fn ascendancy_defences_varashta_oracle_lich_shaman_and_warbringer() {
+    use pobr_core::ScenarioVar::{JadeStacks, MissingEnergyShieldPct};
+
+    // Disciple of Varashta — Sacred Rituals (60% current ES added to Armour for phys PDR only)
+    // & The Fourth Teaching (40% more ES recharge rate on Low ES).
+    let mut djinn = BuildSpec {
+        base_life: 1000.,
+        base_es: 2000.,
+        allocated_passives: vec![56857, 46091],
+        ..Default::default()
+    };
+    // Budget 3000 with 60% of 2000 ES = 1200 phys armour: h = (3000 + sqrt(9e6 + 1.44e6)) / 2.
+    let expected_full = (3000. + (9_000_000_f64 + 1_440_000.).sqrt()) / 2.;
+    let full = assert_pack(
+        djinn.clone(),
+        [
+            (Armour, 0.),
+            (FireMaxHit, 3000.),
+            (PhysMaxHit, expected_full),
+            (EsRechargeRateMult, 100.),
+            (EsRechargeDelay, 3.),
+        ],
+    );
+    assert!(full.relevant_vars.contains(&MissingEnergyShieldPct));
+
+    // At 65% missing ES (35% current ES = 700), Low ES activates (+40% more recharge) and phys armour = 420.
+    set_var(&mut djinn, MissingEnergyShieldPct, 65.);
+    let expected_low = (3000. + (9_000_000_f64 + 12000. * 42.).sqrt()) / 2.;
+    let low = assert_pack(
+        djinn.clone(),
+        [
+            (Armour, 0.),
+            (PhysMaxHit, expected_low),
+            (EsRechargeRateMult, 140.),
+        ],
+    );
+    assert!(low.derived_conditions.contains(&ConditionKey::OnLowEs));
+
+    // At 0 max ES, OnLowEs is ineligible and phys armour bonus is 0.
+    let mut no_es = djinn;
+    no_es.base_es = 0.;
+    assert_pack(no_es, [(PhysMaxHit, 1000.), (EsRechargeRateMult, 100.)]);
+
+    // Oracle — The Lesser Harm (unlucky enemy hit damage and unlucky enemy crit chance).
+    let oracle = BuildSpec {
+        allocated_passives: vec![34313],
+        ..Default::default()
+    };
+    let ro = assert_pack(oracle, [(EnemyUnluckyDamageChance, 100.)]);
+    approx(ro.skill_use["enemy_crit_chance_unlucky"], 1.);
+
+    // Lich — Eternal Life (life cannot change while you have ES; Soulless Form 10% ES bypass negated).
+    let mut lich = passive_build(
+        "lich",
+        &[
+            ("base_all_damage_bypass_energy_shield_%", 10.),
+            ("life_regeneration_rate_per_minute_%", 300.),
+        ],
+    );
+    lich.base_es = 900.;
+    lich.allocated_passives.push(28431);
+    let locked = assert_pack(lich.clone(), [(PhysMaxHit, 2000.), (LifeRegen, 0.)]);
+    approx(locked.self_effects["life"]["locked_by_es"], 1.);
+    // Once ES is depleted (100% missing ES), Eternal Life turns off and normal bypass + regen apply.
+    set_var(&mut lich, MissingEnergyShieldPct, 100.);
+    let unlocked = assert_pack(lich, [(PhysMaxHit, 1810.), (LifeRegen, 50.)]);
+    assert!(!unlocked.self_effects.contains_key("life"));
+
+    // Shaman — Reactive Growth (-10% less elemental damage taken modeled; Adaptation stats complex_mechanic).
+    let shaman = BuildSpec {
+        allocated_passives: vec![58646, 61983],
+        ..Default::default()
+    };
+    let rs = pack_eval(shaman, &[FireMaxHit, ColdMaxHit, LightningMaxHit]);
+    approx(rs.metrics[&FireMaxHit], 1000. / 0.9);
+    approx(rs.metrics[&ColdMaxHit], 1000. / 0.9);
+    approx(rs.metrics[&LightningMaxHit], 1000. / 0.9);
+    for id in [
+        "base_max_adaptations",
+        "gain_X_adaptation_matching_type_when_hit_by_elemental_damage",
+        "ascendancy_druid_shaman_elemental_damage_taken_+%_final_per_matching_adaptation",
+        "adaptation_duration_ms",
+        "double_adaptation_effect",
+    ] {
+        common::assert_rejected_stat(&rs, "complex_mechanic", id);
+    }
+
+    // Warbringer — Jade Heritage (1% PDR per stack, capped at max_jade_stacks = 10).
+    let mut jade = BuildSpec {
+        allocated_passives: vec![6127],
+        ..Default::default()
+    };
+    let r0 = assert_pack(jade.clone(), [(PhysMaxHit, 1000.)]);
+    assert!(r0.relevant_vars.contains(&JadeStacks));
+    approx(r0.skill_use["max_jade_stacks"], 10.);
+    approx(r0.skill_use["jade_buildup_seconds"], 1.);
+    set_var(&mut jade, JadeStacks, 6.);
+    assert_pack(jade.clone(), [(PhysMaxHit, 1000. / 0.94)]);
+    set_var(&mut jade, JadeStacks, 15.);
+    let rmax = assert_pack(jade, [(PhysMaxHit, 1000. / 0.90)]);
+    approx(rmax.skill_use["jade_stacks"], 10.);
+
+    // Lone Jade stat without its coupled bundle fails closed.
+    let lone = passive_build(
+        "lone",
+        &[("additional_physical_damage_reduction_%_per_jade", 1.)],
+    );
+    common::assert_rejected_stat(
+        &eval_build(lone, &[PhysMaxHit]),
+        "unmapped_stat_id",
+        "additional_physical_damage_reduction_%_per_jade",
+    );
+}
+
+#[test]
+fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
+    use pobr_core::{BuildDocument, ScenarioVar, export_build_code, import_build_code};
+
+    // Shade hit redirect (Perfect Crime: 20% of hit damage taken from nearest Shade's life).
+    let mut shade = BuildSpec {
+        allocated_passives: vec![1226],
+        active_buffs: vec![("ScapegoatPlayer".into(), 20)],
+        ..Default::default()
+    };
+    set_physical_hit(&mut shade, 1000.);
+    let r_shade = assert_pack(shade.clone(), [(PhysMaxHit, 1250.)]);
+    approx(r_shade.skill_use["shade_hit_taken"], 200.);
+    // Huge life pool saturates the Shade's 1747 life cap.
+    let mut capped = shade.clone();
+    capped.base_life = 10_000.;
+    assert_pack(capped, [(PhysMaxHit, 11_747.)]);
+    // Without a Shade source, redirect fails closed honestly.
+    shade.active_buffs.clear();
+    common::assert_rejected_stat(
+        &pack_eval(shade, &[PhysMaxHit]),
+        "missing_shade_source",
+        "shade_takes_%_damage_before_you",
+    );
+
+    // Companion hit redirect (Captivating Companionship: 5% of hit damage taken from companion pack).
+    let mut comp = BuildSpec {
+        allocated_passives: vec![32799],
+        active_buffs: vec![("WolfPackPlayer".into(), 20)],
+        ..Default::default()
+    };
+    set_physical_hit(&mut comp, 1000.);
+    let r_comp = assert_pack(comp.clone(), [(PhysMaxHit, 1000. / 0.95)]);
+    approx(
+        r_comp.buff_stats["WolfPackPlayer"]["companion_hit_taken"],
+        50.,
+    );
+    assert!(
+        r_comp
+            .relevant_vars
+            .contains(&ScenarioVar::MissingCompanionLifePct)
+    );
+    // Stacks with Loyalty (10% + 5% = 15%).
+    link_buff(&mut comp, "WolfPackPlayer", "SupportLoyaltyPlayer");
+    let r_both = assert_pack(comp.clone(), [(PhysMaxHit, 1000. / 0.85)]);
+    approx(
+        r_both.buff_stats["WolfPackPlayer"]["companion_hit_taken"],
+        150.,
+    );
+    comp.active_buffs.clear();
+    comp.active_buff_supports.clear();
+    common::assert_rejected_stat(
+        &pack_eval(comp, &[PhysMaxHit]),
+        "missing_companion_source",
+        "companion_takes_%_damage_before_you",
+    );
+
+    // Block recovery, heavy stun poise decay, blocked-hit knockback, corrupted blood & ES on block.
+    let mut blk = passive_build(
+        "blk",
+        &[
+            ("block_recovery_+%", 40.),
+            ("heavy_stun_poise_decay_rate_+%", 50.),
+            ("notable_knockback_distance_+%_final_for_blocked_hits", -80.),
+            ("extra_life_loss_+%_from_corrupted_blood", -30.),
+            ("corrupted_blood_%_max_life_removal_per_minute", 120.),
+            (
+                "recover_energy_shield_equal_to_%_of_armour_rating_over_4_seconds_on_block",
+                2.,
+            ),
+            (
+                "gain_guard_%_of_maximum_life_for_4_seconds_on_taking_savage_hit",
+                10.,
+            ),
+        ],
+    );
+    blk.base_life = 2000.;
+    blk.base_armour = 5000.;
+    let r_blk = assert_values(
+        blk.clone(),
+        [
+            (EsOnBlock, 100.),
+            (KnockbackDistanceMult, 100.),
+            (GuardPool, 0.),
+        ],
+    );
+    approx(r_blk.self_effects["block"]["recovery_mult"], 140.);
+    approx(r_blk.self_effects["block"]["knockback_distance_mult"], 20.);
+    approx(
+        r_blk.self_effects["stun"]["heavy_stun_decay_rate_mult"],
+        150.,
+    );
+    approx(r_blk.self_effects["corrupted_blood"]["effect_mult"], 70.);
+    approx(
+        r_blk.self_effects["corrupted_blood"]["removed_per_second"],
+        40.,
+    );
+    activate(&mut blk, ConditionKey::TakenSavageHitRecently);
+    let r_sav = assert_values(blk.clone(), [(GuardPool, 200.), (FireMaxHit, 2000.)]);
+    assert!(
+        r_sav
+            .derived_conditions
+            .contains(&ConditionKey::BeenHitRecently)
+    );
+    activate(&mut blk, ConditionKey::GuardActive);
+    assert_values(blk, [(GuardPool, 200.), (FireMaxHit, 2200.)]);
+
+    // SupportVanguardPlayerTwo produces zero unsupported entries (including guard_on_stun_guard_duration_ms).
+    let mut vanguard = BuildSpec {
+        skill_level: Some(("ShieldChargePlayer".into(), 20)),
+        linked_supports: vec!["SupportVanguardPlayerTwo".into()],
+        ..Default::default()
+    };
+    activate(&mut vanguard, ConditionKey::StunnedEnemyRecently);
+    let rv = pack_eval(vanguard, &[GuardPool]);
+    assert!(
+        rv.coverage_gate
+            .unsupported
+            .iter()
+            .all(|u| !u.instance_id.0.contains("SupportVanguardPlayerTwo")),
+        "unexpected unsupported SupportVanguardPlayerTwo stats: {:?}",
+        rv.coverage_gate.unsupported
+    );
+    approx(rv.metrics[&GuardPool], 66.);
+    approx(rv.skill_use["guard_duration_seconds"], 4.);
+
+    // Event Horizon (lose 3% max life & ES on chaos skill use) & Extraction (sacrifice 10% life on use).
+    let mut chaos = passive_build(
+        "eh",
+        &[(
+            "lose_%_of_life_and_energy_shield_when_you_use_a_chaos_skill",
+            3.,
+        )],
+    );
+    chaos.base_life = 2000.;
+    chaos.base_es = 1000.;
+    chaos.active_skill_types = vec!["Spell".into(), "Chaos".into()];
+    let r_chaos = checked(eval_build(chaos.clone(), &[MaxLife]));
+    approx(r_chaos.skill_use["life_lost_on_use"], 60.);
+    approx(r_chaos.skill_use["es_lost_on_use"], 30.);
+    chaos.active_skill_types = vec!["Spell".into(), "Fire".into()];
+    let r_fire = checked(eval_build(chaos, &[MaxLife]));
+    assert!(!r_fire.skill_use.contains_key("life_lost_on_use"));
+    assert!(!r_fire.skill_use.contains_key("es_lost_on_use"));
+
+    let mut ext = BuildSpec {
+        base_life: 2000.,
+        base_es: 500.,
+        skill_level: Some(("ArcPlayer".into(), 20)),
+        linked_supports: vec!["SupportExtractionPlayer".into()],
+        ..Default::default()
+    };
+    let r_ext = checked(pack_eval(ext.clone(), &[MaxLife]));
+    approx(r_ext.skill_use["life_lost_on_use"], 200.);
+    // Eternal Life locks life while ES > 0, preventing life sacrifice.
+    ext.allocated_passives.push(28431);
+    let r_ext_locked = checked(pack_eval(ext.clone(), &[MaxLife]));
+    assert!(!r_ext_locked.skill_use.contains_key("life_lost_on_use"));
+    // CI (1 max life) rounds 10% sacrifice down to 0.
+    ext.allocated_passives.clear();
+    add_stat(&mut ext, "ci", "keystone_chaos_inoculation", 1.);
+    let r_ext_ci = checked(pack_eval(ext, &[MaxLife]));
+    assert!(!r_ext_ci.skill_use.contains_key("life_lost_on_use"));
+
+    // Cumulative mana-spent ES recharge trigger is honestly complex_mechanic.
+    let recharge = passive_build(
+        "gloves",
+        &[(
+            "energy_shield_recharge_starts_after_spending_2000_mana_every_2_seconds",
+            1.,
+        )],
+    );
+    common::assert_rejected_stat(
+        &eval_build(recharge, &[EsRechargeDelay]),
+        "complex_mechanic",
+        "energy_shield_recharge_starts_after_spending_2000_mana_every_2_seconds",
+    );
+
+    // Build-code config round-trip preserves new conditions and JadeStacks.
+    let pack = load_pack();
+    let decoder = pobr_core::ClipboardDecoder::from_pack(&pack);
+    let mut cfg = BuildSpec {
+        class_name: "Warrior".into(),
+        ..Default::default()
+    };
+    cfg.scenario.conditions.extend([
+        ConditionKey::OnConsecratedGround,
+        ConditionKey::OnLowEs,
+        ConditionKey::TakenSavageHitRecently,
+    ]);
+    set_var(&mut cfg, ScenarioVar::JadeStacks, 7.);
+    let code = export_build_code(
+        BuildDocument {
+            build: cfg,
+            meta: Default::default(),
+        },
+        &pack,
+        None,
+        &decoder,
+    )
+    .expect("export build code");
+    let decoded =
+        import_build_code(&code, Some(&pack), Some(&decoder)).expect("round-trip build code");
+    assert!(decoded.build.import_unsupported.is_empty());
+    for c in [
+        ConditionKey::OnConsecratedGround,
+        ConditionKey::OnLowEs,
+        ConditionKey::TakenSavageHitRecently,
+    ] {
+        assert!(decoded.build.scenario.conditions.contains(&c));
+    }
+    approx(decoded.build.scenario.vars[&ScenarioVar::JadeStacks], 7.);
+}

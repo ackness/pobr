@@ -715,6 +715,10 @@ impl StageOutputs {
                 C::EnemyWasting => &[V::SecondsSinceHitOnTarget],
                 C::HasCharge => &[V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges],
                 C::HighMana | C::Above90PctMana => &[V::MissingManaPct],
+                C::OnLowEs => {
+                    conds.insert(C::OnLowEs);
+                    &[V::MissingEnergyShieldPct]
+                }
                 C::WhileMissingWard => &[V::MissingWardPct],
                 C::AtMaxRage | C::EnragedSkill => &[V::Rage],
                 C::UsedLifeFlaskRecently => &[V::SecondsSinceLifeFlaskUse],
@@ -789,7 +793,7 @@ impl StageOutputs {
                         StatRef::CurrentMana => {
                             vars.insert(V::MissingManaPct);
                         }
-                        StatRef::CurrentEsPct => {
+                        StatRef::CurrentEs | StatRef::CurrentEsPct => {
                             vars.insert(V::MissingEnergyShieldPct);
                         }
                         _ => {}
@@ -851,6 +855,9 @@ impl StageOutputs {
                         }
                         ModKey::Flag(FlagId::Nightguard) => {
                             vars.insert(V::ReservedNightguard);
+                        }
+                        ModKey::HitDamageRedirect if *req == TagMask::COMPANION => {
+                            vars.insert(V::MissingCompanionLifePct);
                         }
                         _ => {}
                     }
@@ -969,6 +976,7 @@ pub(crate) fn evaluate_pipeline(
         initial,
         flasks,
         &skills,
+        resolved.shade,
         &mut resolved.coverage_gate,
     );
     let buffs = skills.buffs;

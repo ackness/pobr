@@ -715,6 +715,12 @@ impl super::StageOutputs {
             };
             let avoid = avoidance(K::SelfAilmentAvoidance, ctx);
             put(name, "immune", f64::from(immune), 0.);
+            put(
+                name,
+                "deflected_hit_immune",
+                f64::from(p.flag(F::DeflectedHitImmune, tag)),
+                0.,
+            );
             put(name, "duration_mult", 100. * duration, 100.);
             put(name, "effect_mult", 100. * effect, 100.);
             put(name, "avoidance_pct", avoid, 0.);
@@ -743,19 +749,54 @@ impl super::StageOutputs {
         }
         for (name, tag) in T::OTHER_DEBUFFS {
             put(name, "immune", f64::from(p.immune(tag)), 0.);
+            put(
+                name,
+                "deflected_hit_immune",
+                f64::from(p.flag(F::DeflectedHitImmune, tag)),
+                0.,
+            );
+        }
+        if p.flag(F::EternalLife, T::NONE) {
+            put("life", "locked_by_es", 1., 0.);
         }
         if p.immune(T::CURSE | T::ELEM) {
             put("curse", "elemental_resistance_penalty_mult", 0., 100.);
         }
         for (name, field, key, tag) in [
-            ("stun", "recovery_mult", K::StunRecovery, T::NONE),
+            ("stun", "recovery_mult", K::StunRecovery, T::STUN),
+            ("block", "recovery_mult", K::StunRecovery, T::SHIELD),
+            (
+                "stun",
+                "heavy_stun_decay_rate_mult",
+                K::StunRecovery,
+                T::ACTIVE_BLOCK,
+            ),
             ("slow", "effect_mult", K::SlowEffectOnSelf, T::NONE),
             ("withered", "effect_mult", K::SelfAilmentEffect, T::WITHER),
+            (
+                "corrupted_blood",
+                "effect_mult",
+                K::SelfAilmentEffect,
+                T::CORRUPTED_BLOOD,
+            ),
             ("recoup", "recovery_mult", K::RecoupSpeed, T::NONE),
             ("armour_break", "effect_mult", K::ArmourBreakTaken, T::NONE),
         ] {
             put(name, field, 100. * p.mult(key, tag), 100.);
         }
+        put(
+            "corrupted_blood",
+            "removed_per_second",
+            p.base(K::ResourceLoss, T::CORRUPTED_BLOOD).max(0.),
+            0.,
+        );
+        let enemy = p.for_target(TargetSel::Enemy);
+        put(
+            "block",
+            "knockback_distance_mult",
+            100. * enemy.mult(K::KnockbackDistance, T::ACTIVE_BLOCK),
+            100.,
+        );
         // A prevented amount and the damage that got through have different denominators.
         for (pool, key, tag) in [
             ("life_recoup", K::LifeRecoup, T::LIFE),

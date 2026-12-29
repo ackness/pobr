@@ -27,6 +27,18 @@ impl super::StatSnapshot {
             self.set_condition(C::AtMaxRage, reached && !lose);
         }
         let p = mods.view(Player, self);
+        let jade_cap = p.base(K::StackLimit, T::JADE);
+        if jade_cap > 0. {
+            let interval = p.base(K::BuffDuration, T::JADE);
+            let stacks = self.var(V::JadeStacks).floor().clamp(0., jade_cap);
+            self.vars.insert(V::JadeStacks, stacks);
+            self.skill_use.extend([
+                ("jade_stacks".into(), stacks),
+                ("max_jade_stacks".into(), jade_cap),
+                ("jade_buildup_seconds".into(), interval),
+            ]);
+        }
+        let p = mods.view(Player, self);
         let tag = T::TEACHINGS;
         let cap = p.base(K::StackLimit, tag);
         if cap <= 0. {
