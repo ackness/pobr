@@ -107,10 +107,11 @@ fn weapon_tag(word: &str) -> Option<TagMask> {
 /// `_damage_+%`, `_attack_speed_+%`, `_area_of_effect_+%`).
 /// Fails closed (`None`) whenever ANY token is unrecognized or unrepresented in `TagMask`,
 /// refusing unknown scopes before they can become global bonuses.
-fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
+fn strict_prefix_tags(prefix: &str, req: TagMask) -> Option<TagMask> {
     use TagMask as TM;
     let mut t = TM::NONE;
     let mut with_weapon = false;
+    let mut typed = false;
     let mut tokens = prefix.split('_').peekable();
     while let Some(word) = tokens.next() {
         let pair = match (word, tokens.peek().copied()) {
@@ -140,9 +141,7 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             continue;
         }
         match word {
-            // Pure grammatical glue words
-            "base" | "global" | "skill" | "skills" | "active" | "with" | "and" | "of" | "your"
-            | "for" => {}
+            "base" | "global" | "skill" | "skills" | "active" => {}
             "attack" | "attacks" => t |= TM::ATTACK,
             // An element before "Strike" may name a skill rather than restrict a hit.
             "strike" | "strikes" if t == TM::NONE || t == TM::MELEE || t == TM::ATTACK => {
@@ -166,14 +165,22 @@ fn strict_prefix_tags(prefix: &str) -> Option<TagMask> {
             "triggered" | "trigger" => t |= TM::TRIGGERED,
             "aura" | "auras" => t |= TM::AURA,
             "elemental" => t |= TM::ELEM,
-            _ => t |= TM::element_req(crate::DamageType::from_name(word)?),
+            _ if !typed => {
+                t |= TM::element_req(crate::DamageType::from_name(word)?);
+                typed = true;
+            }
+            _ => return None,
         }
     }
     // A weapon qualifier restricts attacks. "spell_bow" instead means while wielding.
     if with_weapon && !t.matches(TM::SPELL, TM::NONE) {
         t |= TM::ATTACK;
     }
-    Some(t)
+    // A requirement is an intersection. Alternatives need separate effects.
+    let t = t | req;
+    (!t.matches(TM::ATTACK | TM::SPELL, TM::NONE)
+        && !t.matches(TM::ONE_HAND | TM::TWO_HAND, TM::NONE))
+    .then_some(t)
 }
 
 // A step belongs to the source state. The receiving actor is chosen by the base stat.
@@ -568,7 +575,7 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
         _ if let Some(kind) = scope.strip_suffix("_weapons")
             && matches!(kind.trim_suffix("_melee"), "one_handed" | "two_handed") =>
         {
-            strict_prefix_tags(kind)? | T::ATTACK
+            strict_prefix_tags(kind, T::ATTACK)?
         }
         _ => {
             // Native forms are plural weapons ("spears") or singular skills ("bow_skills").
@@ -583,11 +590,8 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
     let ops = match damage {
         "damage_+%" => vec![m(TargetSel::Player, ModKey::Damage, INC, req)],
         _ if let Some(prefix) = damage.strip_suffix("_damage_+%") => {
-            let tags = strict_prefix_tags(prefix)?;
-            if (tags | req).matches(T::SPELL | T::ATTACK, T::NONE) {
-                return None;
-            }
-            vec![m(TargetSel::Player, ModKey::Damage, INC, req | tags)]
+            let tags = strict_prefix_tags(prefix, req)?;
+            vec![m(TargetSel::Player, ModKey::Damage, INC, tags)]
         }
         _ => crate::rules_damage::damage_transfer(damage, req)?,
     };
@@ -705,10 +709,10 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
         let tags = match (key, prefix.trim_prefix("support_")) {
             (K::ExtraLimit, "orb") => TM::ORB,
             (K::ExtraLimit, "storm") => TM::STORM,
-            (K::ExtraLimit, scope) => strict_prefix_tags(scope)?,
+            (K::ExtraLimit, scope) => strict_prefix_tags(scope, req)?,
             (K::Damage | K::CritChance, "thorns") if !prefix.starts_with("support_") => TM::THORNS,
             (K::CritMult, "fragment") if prefix == "fragment" => TM::FRAGMENT,
-            _ => strict_prefix_tags(prefix)?,
+            _ => strict_prefix_tags(prefix, req)?,
         };
         // Aura damage grants have recipients. A skill tag alone cannot express them.
         if matches!(key, K::ExtraProjectiles | K::ExtraLimit) && tags == TM::NONE
@@ -732,6 +736,6 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
             ) => INC,
             _ => kind,
         };
-        Some(vec![m(owner, key, kind, req | tags)])
+        Some(vec![m(owner, key, kind, tags)])
     })
 }

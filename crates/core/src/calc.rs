@@ -1280,12 +1280,12 @@ fn stage2_actor_inputs(
         } else {
             slot
         };
-        let has_weapon = slot.is_weapon()
-            && if is_squire_pkt {
-                build.squire_weapons.iter().any(|w| w.slot == *slot)
-            } else {
-                build.weapons.iter().any(|w| w.slot == *slot)
-            };
+        let (weapons, local) = if is_squire_pkt {
+            (&build.squire_weapons, &mut squire_local_w)
+        } else {
+            (&build.weapons, &mut local_w)
+        };
+        let has_weapon = slot.is_weapon() && weapons.iter().any(|w| w.slot == *slot);
         let slot_v = |i: usize| bound.slot_values.get(i).map_or(0.0, |s| s.value);
         let roll = match &bound.op {
             EffectOp::Mod { expr, tags, .. } | EffectOp::ConvertOrGain { expr, tags, .. } => {
@@ -1613,12 +1613,7 @@ fn stage2_actor_inputs(
                     reject("unexecuted_mod_key");
                 } else if *t == TargetSel::SelfItem && !local_proc {
                     if let Some(ev) = eval_tags(val, tags, init_snap) {
-                        let dst_map = if is_squire_pkt {
-                            &mut squire_local_w
-                        } else {
-                            &mut local_w
-                        };
-                        let lw = dst_map.entry(*slot).or_default();
+                        let lw = local.entry(*slot).or_default();
                         match k {
                             ModKey::LocalWeaponPhysPct => lw.phys_pct += ev,
                             ModKey::LocalBaseSplit(dt)
@@ -1713,12 +1708,7 @@ fn stage2_actor_inputs(
                         eval_tags(lo, tags, init_snap),
                         eval_tags(hi, tags, init_snap),
                     ) {
-                        let dst_map = if is_squire_pkt {
-                            &mut squire_local_w
-                        } else {
-                            &mut local_w
-                        };
-                        let lw = dst_map.entry(*slot).or_default();
+                        let lw = local.entry(*slot).or_default();
                         lw.add_min[el.idx()] += a;
                         lw.add_max[el.idx()] += b;
                     }
