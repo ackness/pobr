@@ -278,6 +278,27 @@ fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'
         .then_some(link)
 }
 
+pub(crate) fn is_meta_aura_link(pack: &GamePack, host: &str, target: &str) -> bool {
+    let Some(owner) = pack.primary_skill_set(host) else {
+        return false;
+    };
+    let Some((_, buff)) = pack.buff_set(target) else {
+        return false;
+    };
+    let Some(support) = meta_link(pack, owner, buff) else {
+        return false;
+    };
+    if has_ci(&owner.skill_types, "IsBlasphemy") {
+        has_ci(&buff.skill_types, "AppliesCurse")
+    } else {
+        has_ci(&owner.skill_types, "Persistent")
+            && !has_ci(&owner.skill_types, "TriggersOtherSkill")
+            && !has_ci(&owner.skill_types, "Minion")
+            && !has_ci(&support.added_skill_types, "Triggered")
+            && has_ci(&buff.skill_types, "Banner")
+    }
+}
+
 const ENERGY_STEP: &str = "generic_ongoing_trigger_1_maximum_energy_per_Xms_total_cast_time";
 
 impl crate::TriggerGroup {
@@ -347,8 +368,28 @@ impl Bonuses<'_> {
             host: owner,
             skill,
             effect: (1. + row.stat("support_blasphemy_curse_effect_+%_final")? / 100.).max(0.),
-            radius: row.stat("active_skill_base_area_of_effect_radius")?,
+            radius: row
+                .stat("active_skill_base_area_of_effect_radius")
+                .unwrap_or_default(),
         })
+    }
+
+    pub(super) fn banner_aura<'a>(
+        &self,
+        pack: &'a GamePack,
+        (host, level): &(String, u16),
+        target: &Skill,
+    ) -> Option<(&'a Skill, f64, f64)> {
+        let owner = pack.primary_skill_set(host)?;
+        let support = meta_link(pack, owner, target)?;
+        let id = &support.effect_id;
+        let level = self.for_group(host).record(pack, host, 0, *level)?.level;
+        let row = pack.find_skill_level(id, 0, level)?;
+        Some((
+            owner,
+            row.stat("enduring_legacy_aura_effect_+%_final")?,
+            row.stat("enduring_legacy_banner_area_of_effect_+%_final")?,
+        ))
     }
 
     pub fn for_group(&self, id: &str) -> Bonus {

@@ -915,6 +915,7 @@ pub enum FlagId {
     CannotConsumeCharges,
     WarcryMinimum,
     FreeWarcry,
+    AllAttacksExerted,
     ChainingLightning,
     Conduit,
     ChargeCycle,
@@ -1749,6 +1750,10 @@ impl BindingRegistry {
 
     pub(crate) fn require_input(&mut self, id: &str, var: ScenarioVar) {
         self.required.insert(id.to_owned(), var);
+    }
+
+    pub(crate) fn required_var(&self, stat_id: &str) -> Option<ScenarioVar> {
+        self.required.get(stat_id).copied()
     }
 
     pub fn register_multi(

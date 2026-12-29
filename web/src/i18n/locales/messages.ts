@@ -1107,6 +1107,33 @@ export const messages = {
   "scenario.condGroupCombat": ["Recent & Buffs", "近期触发与增益", "近期觸發與增益"],
   "scenario.condGroupEnemy": ["Enemy State", "敌人状态", "敵人狀態"],
   "scenario.varsTitle": ["Charges, Stacks & Counters", "球类、层数与计数", "球類、層數與計數"],
+  "scenario.commonVarsTitle": ["Common Charges & Counters", "常用球类与层数", "常用球類與層數"],
+  "scenario.moreOptionsToggle": [
+    "More Counters & Situational Conditions ({count})",
+    "更多计数器与进阶条件 ({count})",
+    "更多計數器與進階條件 ({count})",
+  ],
+  "scenario.autoActive": ["Gear/Skill", "装备/技能", "裝備/技能"],
+  "scenario.autoActiveHint": [
+    "Enabled automatically by your equipped items, skills, or passives.",
+    "已由当前装备、技能或天赋自动生效。",
+    "已由目前裝備、技能或天賦自動生效。",
+  ],
+  "scenario.derivedSummary": [
+    "Auto-enabled by build ({count}):",
+    "当前构筑已自动生效 ({count})：",
+    "目前流派已自動生效 ({count})：",
+  ],
+  "scenario.relevantTitle": [
+    "Relevant to Your Build ({count})",
+    "当前构筑相关 ({count})",
+    "目前流派相關 ({count})",
+  ],
+  "scenario.relevantHint": [
+    "Referenced by your passives, items, or skills — enable only states that apply in combat.",
+    "由当前天赋、装备或技能引用，仅按实战情况手动开启（默认不自动勾选）。",
+    "由目前天賦、裝備或技能引用，僅依實戰情況手動開啟（預設不自動勾選）。",
+  ],
   "scenario.whatIfTitle": ["CoW What-If Simulator", "CoW 假设对比模拟器", "CoW 假設對比模擬器"],
   "scenario.whatIfDesc": [
     "Stage incremental patches and inspect before/after deltas without mutating your build.",

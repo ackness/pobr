@@ -51,7 +51,64 @@ const MANIFEST_URL = "/data/art/manifest.json";
 
 let cachedManifest: ArtManifest | null = null;
 let manifestPromise: Promise<ArtManifest | null> | null = null;
+let manifestRevision = 0;
 const manifestListeners = new Set<() => void>();
+
+// Reverse localized-name -> English canonical name map for unique & socketable art lookup.
+const localizedToEnglish = new Map<string, string[]>();
+const registeredEntryPacks = new WeakSet<Record<string, string>>();
+const aliasPackState = new Map<string, "loading" | "loaded">();
+
+export function registerArtLocaleEntries(
+  entries: Record<string, string> | null | undefined,
+  lang?: string,
+) {
+  if (!entries) return;
+  if (lang) aliasPackState.set(lang, "loaded");
+  if (registeredEntryPacks.has(entries)) return;
+  registeredEntryPacks.add(entries);
+  let added = false;
+  for (const [en, localized] of Object.entries(entries)) {
+    if (typeof localized !== "string") continue;
+    const key = localized.trim().toLowerCase();
+    if (!key) continue;
+    const list = localizedToEnglish.get(key);
+    if (!list) {
+      localizedToEnglish.set(key, [en]);
+      added = true;
+    } else if (!list.includes(en)) {
+      list.push(en);
+      added = true;
+    }
+  }
+  if (added) {
+    manifestRevision += 1;
+    notify(manifestListeners);
+  }
+}
+
+function ensureLocalizedArtAliases() {
+  if (typeof fetch !== "function" || typeof window === "undefined") return;
+  for (const lang of ["zh-CN", "zh-TW"] as const) {
+    if (aliasPackState.has(lang)) continue;
+    aliasPackState.set(lang, "loading");
+    void fetch(`/data/display-${lang}.json`)
+      .then((res) => {
+        if (!res.ok) throw new Error(String(res.status));
+        return res.json();
+      })
+      .then((pack: { entries?: Record<string, string> } | null) => {
+        if (pack?.entries) {
+          registerArtLocaleEntries(pack.entries, lang);
+        } else {
+          aliasPackState.delete(lang);
+        }
+      })
+      .catch(() => {
+        aliasPackState.delete(lang);
+      });
+  }
+}
 
 let sheetRevision = 0;
 const sheetImages = new Map<string, HTMLImageElement | "loading" | "error">();
@@ -73,6 +130,7 @@ export function loadArtManifest(): Promise<ArtManifest | null> {
       const parsed = (await res.json()) as ArtManifest;
       if (!parsed || typeof parsed.sheets !== "object") return null;
       cachedManifest = parsed;
+      manifestRevision += 1;
       notify(manifestListeners);
       return parsed;
     })
@@ -84,14 +142,15 @@ export function useArtManifest(): ArtManifest | null {
   useEffect(() => {
     void loadArtManifest();
   }, []);
-  return useSyncExternalStore(
+  useSyncExternalStore(
     (cb) => {
       manifestListeners.add(cb);
       return () => manifestListeners.delete(cb);
     },
-    () => cachedManifest,
-    () => null,
+    () => manifestRevision,
+    () => 0,
   );
+  return cachedManifest;
 }
 
 export function useArtSheetRevision(): number {
@@ -168,6 +227,16 @@ function lookupByNameOrMagicBase(
   const low = trimmed.toLowerCase();
   const exact = idx.byNameLower.get(low);
   if (exact) return exact;
+  const aliases = localizedToEnglish.get(low);
+  if (aliases) {
+    for (const en of aliases) {
+      const hit = idx.byNameLower.get(en.toLowerCase());
+      if (hit) return hit;
+    }
+  }
+  if (/[^\x00-\x7f]/.test(trimmed)) {
+    ensureLocalizedArtAliases();
+  }
   // Magic items carry prefix/suffix around the base name (e.g. "Seething Ultimate Life Flask of the Abundant")
   const padded = ` ${low} `;
   for (const [baseLower, frame] of idx.sortedNames) {
@@ -184,10 +253,21 @@ export function resolveItemSprite(
 ): ItemSpriteFrame | null {
   if (!manifest) return null;
   if (itemName) {
-    const uExact =
-      manifest.uniques?.[itemName] ??
-      getItemNameIndex(manifest).uniquesLower.get(itemName.trim().toLowerCase());
+    const trimmed = itemName.trim();
+    const low = trimmed.toLowerCase();
+    const idx = getItemNameIndex(manifest);
+    const uExact = manifest.uniques?.[trimmed] ?? idx.uniquesLower.get(low);
     if (uExact) return uExact;
+    const aliases = localizedToEnglish.get(low);
+    if (aliases) {
+      for (const en of aliases) {
+        const hit = manifest.uniques?.[en] ?? idx.uniquesLower.get(en.toLowerCase());
+        if (hit) return hit;
+      }
+    }
+    if (/[^\x00-\x7f]/.test(trimmed)) {
+      ensureLocalizedArtAliases();
+    }
   }
   if (baseId && manifest.items?.[baseId]) {
     return manifest.items[baseId]!;

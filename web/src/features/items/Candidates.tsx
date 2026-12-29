@@ -128,7 +128,12 @@ export function Candidates({
       ) : null}
       {compatible.map(({ item, price, base }, i) => {
         const result = results?.[i];
-        const sprite = resolveItemSprite(manifest, base.id, item.title, item.baseName);
+        const sprite = resolveItemSprite(
+          manifest,
+          base.id,
+          item.rarity === "UNIQUE" ? item.title : item.baseName,
+          item.baseName,
+        );
         const currency = price?.currency;
         const priceLabel =
           currency === "exalted" || currency === "divine" || currency === "chaos"
@@ -169,7 +174,7 @@ export function Candidates({
                   )}
                 </span>
               </summary>
-              <div className="mt-2">
+              <div className="mt-2.5 max-w-[26rem] mx-auto w-full">
                 <Poe2ItemFrame compact item={item} baseId={base.id} />
               </div>
             </details>

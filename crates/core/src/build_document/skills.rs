@@ -153,18 +153,18 @@ impl BuildMeta {
         if let Some(&key) = [ConditionKey::WeaponSetOne, ConditionKey::WeaponSetTwo].get(ws) {
             b.scenario.conditions.insert(key);
         }
-        // A curse sustained by a meta gem owns its links even if a manual copy appears first.
+        // A curse or banner sustained by a meta aura owns its links even if a manual copy appears first.
         let enabled = || groups.iter().enumerate().filter(|(_, g)| g.active_on(ws));
         for (_, group) in enabled() {
             let mut active = group.enabled(false);
             if let Some(host) = active.next()
-                && pack
-                    .and_then(|p| p.primary_skill_set(&host.skill_id))
-                    .is_some_and(|s| crate::resolve::has_ci(&s.skill_types, "IsBlasphemy"))
+                && let Some(pack) = pack
             {
                 for gem in active {
-                    b.meta_links
-                        .insert(gem.skill_id.clone(), (host.skill_id.clone(), host.level));
+                    if crate::resolve::is_meta_aura_link(pack, &host.skill_id, &gem.skill_id) {
+                        b.meta_links
+                            .insert(gem.skill_id.clone(), (host.skill_id.clone(), host.level));
+                    }
                 }
             }
         }

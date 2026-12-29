@@ -1,6 +1,14 @@
 import type { useBuild } from "./BuildProvider";
 import type { CatalogIndex, LocaleNameMaps } from "./catalog";
-import { BONDED_PREFIX, detectModLocale, equipmentRolls, parseRawItemText, PROPERTY_RE, type ParsedItemMeta } from "./pobXmlMeta";
+import {
+  BONDED_PREFIX,
+  GRANTED_SKILL_PREFIX,
+  detectModLocale,
+  equipmentRolls,
+  parseRawItemText,
+  PROPERTY_RE,
+  type ParsedItemMeta,
+} from "./pobXmlMeta";
 import {
   assignBasesToPaperSlots,
   clearPaperSlotBase,
@@ -74,6 +82,7 @@ export function parseEquipmentText(id: string, rawText: string) {
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter((l) => l && !clipboardField.test(l) && !PROPERTY_RE.test(l));
+  delete item.grantedSkills;
   item.title = lines.shift() ?? item.title;
   const named =
     item.rarity === "RARE" ||
@@ -143,20 +152,48 @@ function normalizeRollRanges(line: string): string {
     );
 }
 
-export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean) {
+interface EquipmentEntry {
+  text: string;
+  raw?: string;
+  tags?: string;
+  section?: "rune" | "enchant" | "implicit" | "explicit";
+  wrappedLines?: string[];
+}
+
+function isDecodableEquipmentLine(l: string): boolean {
+  return Boolean(
+    l &&
+      !BONDED_PREFIX.test(l) &&
+      !GRANTED_SKILL_PREFIX.test(l) &&
+      !/^(?:Allocates |配置\s+)/i.test(l),
+  );
+}
+
+function equipmentEntries(item: ParsedItemMeta, automaticImplicits: boolean): EquipmentEntry[] {
   // Let core supply base implicits once. Added runes and enchants are independent.
-  const lines = item.modLines?.length
-    ? item.modLines
-        .filter(
-          (m) =>
-            !m.isBonded &&
-            (!automaticImplicits || m.section !== "implicit" || m.raw.startsWith("{custom}")),
-        )
-        .map((m) => m.text)
-    : [...item.implicits, ...item.explicits];
-  return lines
-    .map(normalizeRollRanges)
-    .filter((l) => l && !BONDED_PREFIX.test(l) && !/^(?:Grants Skill:|Allocates )/i.test(l));
+  if (item.modLines?.length) {
+    return item.modLines
+      .filter(
+        (m) =>
+          !m.isBonded &&
+          (!automaticImplicits || m.section !== "implicit" || m.raw.startsWith("{custom}")),
+      )
+      .map((m) => ({
+        text: normalizeRollRanges(m.text),
+        raw: m.raw,
+        tags: m.sources.map((s) => `{${s}}`).join(""),
+        section: m.section,
+        wrappedLines: m.wrappedLines,
+      }))
+      .filter((e) => isDecodableEquipmentLine(e.text));
+  }
+  return [...item.implicits, ...item.explicits]
+    .map((l) => ({ text: normalizeRollRanges(l) }))
+    .filter((e) => isDecodableEquipmentLine(e.text));
+}
+
+export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean) {
+  return equipmentEntries(item, automaticImplicits).map((e) => e.text);
 }
 
 export function sourceLineCount(line: LineDecode) {
@@ -179,10 +216,19 @@ export function resolveModifierLines(lines: LineDecode[], physical: number, pick
   return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
 }
 
-export function resolveEquipmentLines(item: ParsedItemMeta, lines: LineDecode[], picked?: Record<number, number>) {
+export function resolveEquipmentLines(
+  item: ParsedItemMeta,
+  lines: LineDecode[],
+  picked?: Record<number, number>,
+  extraPhysical = 0,
+) {
   const bonded = item.runes?.some((name) => name !== "None")
     ? item.modLines?.filter((m) => m.isBonded).length ?? 0 : 0;
-  return resolveModifierLines(lines, item.implicits.length + item.explicits.length - bonded, picked);
+  return resolveModifierLines(
+    lines,
+    item.implicits.length + item.explicits.length - bonded + extraPhysical,
+    picked,
+  );
 }
 
 export async function decodeEquipment(
@@ -194,17 +240,61 @@ export async function decodeEquipment(
   signal?: AbortSignal,
 ) {
   const kind = engineSlotForBase(slot, baseId, engine.catalog?.baseById);
-  const text = equipmentLines(item, !!baseId && !engine.build.skip_base_implicits).join("\n");
+  const entries = equipmentEntries(item, !!baseId && !engine.build.skip_base_implicits);
+  const text = entries.map((e) => e.text).join("\n");
   const locale = detectModLocale(text, detectModLocale(item.rawText, language));
-  const lines = text ? await engine.decodeItemText(text, locale, kind, signal) : [];
+  const initial = text ? await engine.decodeItemText(text, locale, kind, signal) : [];
   signal?.throwIfAborted();
+  const lines: LineDecode[] = [];
+  let rawText = item.rawText;
+  let implicitDelta = 0;
+  let splitDelta = 0;
+  let entryIndex = 0;
+  for (const line of initial) {
+    const span = sourceLineCount(line);
+    const entry = span === 1 ? entries[entryIndex] : undefined;
+    entryIndex += span;
+    if (line.status === "unmatched" && entry?.wrappedLines && entry.wrappedLines.length > 1) {
+      const splitText = entry.wrappedLines.map(normalizeRollRanges).join("\n");
+      const splitLines = await engine.decodeItemText(
+        splitText,
+        detectModLocale(splitText, locale),
+        kind,
+        signal,
+      );
+      signal?.throwIfAborted();
+      if (splitLines.some((s) => s.status !== "unmatched")) {
+        lines.push(...splitLines);
+        splitDelta += entry.wrappedLines.length - 1;
+        if (entry.raw) {
+          const prefix = entry.tags ?? "";
+          const rawLines = rawText.split("\n");
+          const idx = rawLines.indexOf(entry.raw);
+          if (idx >= 0) {
+            rawLines.splice(idx, 1, ...entry.wrappedLines.map((p) => prefix + p));
+            rawText = rawLines.join("\n");
+            if (entry.section !== "explicit") implicitDelta += entry.wrappedLines.length - 1;
+          }
+        }
+        continue;
+      }
+    }
+    lines.push(line);
+  }
+  if (implicitDelta > 0) {
+    rawText = rawText.replace(
+      /^Implicits:\s*(\d+)/m,
+      (_, n: string) => `Implicits: ${Number(n) + implicitDelta}`,
+    );
+  }
   return {
     baseId,
-    rawText: item.rawText,
+    rawText,
     lines,
     locale,
+    splitDelta,
     ...equipmentRolls(item),
-    ...resolveEquipmentLines(item, lines),
+    ...resolveEquipmentLines(item, lines, undefined, splitDelta),
   };
 }
 

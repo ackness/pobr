@@ -57,7 +57,10 @@ export function useItemDecode(
   }>();
   const picks = selection?.source === data ? selection.picks : undefined;
   const decoded = useMemo(
-    () => (data && picks ? { ...data, ...resolveEquipmentLines(item, data.lines, picks) } : data),
+    () =>
+      data && picks
+        ? { ...data, ...resolveEquipmentLines(item, data.lines, picks, data.splitDelta) }
+        : data,
     [data, item, picks],
   );
   const choose = (index: number, candidate: number) =>

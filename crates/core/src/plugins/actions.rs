@@ -1,5 +1,5 @@
 //! Atomic stat tuples for a single skill use. Absent parameters leave the family unbound.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::StatSlot;
 use crate::calc::{ModView, ResolvedBuild, StatSnapshot, Survival};
@@ -227,6 +227,39 @@ impl Action {
             | Self::Cores(_)
             | Self::Wardbound(_)
             | Self::Bomb(_) => T::NONE,
+        }
+    }
+
+    pub(crate) fn relevant_inputs(
+        self,
+        conds: &mut BTreeSet<ConditionKey>,
+        vars: &mut BTreeSet<V>,
+    ) {
+        match self {
+            Self::Frenzy(_) => vars.extend([
+                V::FrenzyCharges,
+                V::NormalKillsDuringSkill,
+                V::MagicKillsDuringSkill,
+                V::RareOrUniqueKillsDuringSkill,
+            ]),
+            Self::Power(_) => {
+                vars.insert(V::PowerCharges);
+            }
+            Self::Flame(_) => {
+                vars.insert(V::SacrificialFlames);
+            }
+            Self::Wall(_) => {
+                conds.insert(ConditionKey::ShieldWallSlammed);
+                vars.extend([V::SecondsSinceShieldWallPlaced, V::ShieldWallSegmentDamage]);
+            }
+            Self::Wardbound(_) => {
+                vars.insert(V::MissingWardPct);
+            }
+            Self::RaiseShield(_)
+            | Self::Bomb(_)
+            | Self::Ritual(_)
+            | Self::Cores(_)
+            | Self::Wave(_) => {}
         }
     }
 }

@@ -315,4 +315,84 @@ fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
     for id in metrics {
         common::approx(b.metrics[id] - a.metrics[id], 20.);
     }
+    assert!(
+        b.derived_conditions
+            .contains(&pobr_core::ConditionKey::Bonded)
+    );
+}
+
+#[test]
+fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
+    let Some((pack, zh, decoder)) = DATA.as_ref() else {
+        return;
+    };
+    let input = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "骑士" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "name": "溃灭之阵",
+          "baseType": "层叠锁甲",
+          "typeLine": "层叠锁甲",
+          "frameType": 3,
+          "grantedSkills": [{ "values": [["等级 20 不灭传承", 25]] }],
+          "explicitMods": [
+            { "description": "[Armour|护甲]与[Evasion|闪避]提高 108%" },
+            { "description": "+60 [Spirit|精魂]" },
+            { "description": "[Presence|在场]的[Allies|友军]的[Attack|攻击]附加相当于\n你的主手武器伤害 15% 的伤害" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": [
+        {
+          "baseType": "电弧",
+          "properties": [{ "type": 5, "values": [["20", 0]] }],
+          "socketedItems": []
+        },
+        {
+          "baseType": "不灭传承",
+          "properties": [],
+          "socketedItems": [
+            { "baseType": "抗争战旗", "properties": [{ "type": 5, "values": [["20", 0]] }] }
+          ]
+        }
+      ]
+    }"#;
+    let imp = import_wegame_json(input, pack, Some(zh), decoder).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    assert_eq!(
+        imp.build.meta_links.get("DefianceBannerPlayer"),
+        Some(&("EnduringLegacyReservationPlayer".into(), 20))
+    );
+    let rep = Session::open_with_pack(imp.build, pack.clone())
+        .unwrap()
+        .eval(&[MovementSpeed, Spirit]);
+    common::assert_complete(&rep);
+    assert!(
+        rep.derived_conditions
+            .contains(&pobr_core::ConditionKey::BannerPlanted)
+    );
+    // Defiance Banner Lv20 (+30% MS) scaled by Lv20 Enduring Legacy (-50%) -> +15% MS,
+    // combined with Lamellar Mail's -4% body armour movement penalty: 115 * 0.96 = 110.4.
+    common::approx(rep.metrics[&MovementSpeed], 110.4);
+    common::approx(rep.metrics[&Spirit], 60.);
+
+    // An unrecognized socketed gem with omitted `support` flag must still report `unknown_linked_support`.
+    let bad = input.replace(
+        r#"{ "baseType": "抗争战旗", "properties": [{ "type": 5, "values": [["20", 0]] }] }"#,
+        r#"{ "baseType": "不存在的辅助宝石", "properties": [] }"#,
+    );
+    let bad_imp = import_wegame_json(&bad, pack, Some(zh), decoder).unwrap();
+    assert!(
+        bad_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|e| e.reason == "unknown_linked_support"),
+        "expected unknown_linked_support, got: {:?}",
+        bad_imp.build.import_unsupported
+    );
 }

@@ -60,6 +60,10 @@ impl ResolveCtx<'_> {
                     added_spirit +=
                         set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
                 }
+                if has_ci(&s.skill_types, "Banner") {
+                    added_spirit +=
+                        set.constant("enduring_legacy_base_spirit_reservation_per_socketed_banner");
+                }
                 continue;
             }
             convert += s.life_reservation_per_spirit();

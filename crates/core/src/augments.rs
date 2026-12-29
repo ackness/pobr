@@ -196,7 +196,11 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
         build.resolved_slots += usize::from(enabled);
         enabled
     };
-    let bonded = unlock(BONDED) || build.scenario.conditions.contains(&ConditionKey::Bonded);
+    let unlocked_bonded = unlock(BONDED);
+    if unlocked_bonded {
+        build.scenario.conditions.insert(ConditionKey::Bonded);
+    }
+    let bonded = unlocked_bonded || build.scenario.conditions.contains(&ConditionKey::Bonded);
     let (mut runes, mut idols) = (0., 0.);
     if unlock("enable_chakras") {
         build.rune_slots.sort_unstable();

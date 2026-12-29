@@ -4145,6 +4145,7 @@ fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
         let r = assert_pack_values(&data.pack, b, [(MainHandAvgHit, 297.5 * (1. + res / 100.))]);
         approx(r.buff_stats[weak]["radius_m"], radius);
         assert_eq!(r.buff_stats[weak].contains_key("mana_cost"), radius == 3.1);
+        assert!(r.derived_conditions.contains(&ConditionKey::EnemyCursed));
     }
 
     let other = "TemporalChainsPlayer";
@@ -4178,6 +4179,332 @@ fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
     let r = run(b);
     assert_reason(&r, "invalid_meta_link");
     approx(r.metrics[&LifeRegen], 0.);
+}
+
+#[test]
+fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area() {
+    let Some(imp) = imports() else {
+        return;
+    };
+    let pack = &imp.pack;
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let war = gem_xml("WarBannerReservationPlayer", 20);
+    let herald = gem_xml("HeraldOfAshPlayer", 20);
+    let defiance = gem_xml("DefianceBannerReservationPlayer", 20);
+    let legacy = gem_xml("EnduringLegacyReservationPlayer", 20) + &war + &herald;
+    let xml = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &legacy, &defiance])],
+    );
+    let mut b = imp.build(&xml);
+    b.scenario.apply_crit_average = false;
+    b.weapons = vec![pobr_core::WeaponSpec {
+        slot: SlotKind::WeaponMain,
+        base_phys_min: 100.,
+        base_phys_max: 100.,
+        base_aps: 1.5,
+        base_crit_pct: 5.,
+        ..Default::default()
+    }];
+    assert_eq!(
+        b.meta_links.get("WarBannerReservationPlayer"),
+        Some(&("EnduringLegacyReservationPlayer".into(), 20))
+    );
+    assert!(!b.meta_links.contains_key("HeraldOfAshPlayer"));
+    assert!(!b.meta_links.contains_key("DefianceBannerReservationPlayer"));
+    // +40% increased Banner Aura Effect, Inspiring Leader (+25% all res), Banner Life Regen (60%/min = 1%/s),
+    // and +1 to all Skill Gems (raises Enduring Legacy Lv20 -> Lv21: -49% aura effect, -40% area).
+    b.packets.push(passive_pkt(
+        "banner_passives",
+        &[
+            ("banner_aura_effect_+%", 40.),
+            ("base_banner_resist_all_elements_%_to_apply", 25.),
+            (
+                "base_banner_life_regeneration_rate_per_minute_%_to_apply",
+                60.,
+            ),
+            ("all_skill_gem_level_+", 1.),
+        ],
+    ));
+    let mut plain = b.clone();
+    plain.meta_links.clear();
+    let r_off = eval_pack(
+        pack,
+        plain,
+        &[FireRes, CombinedDps, MovementSpeed, LifeRegen],
+    );
+    let r = eval_pack(
+        pack,
+        b.clone(),
+        &[
+            FireRes,
+            CombinedDps,
+            MovementSpeed,
+            LifeRegen,
+            MaxLife,
+            LifeBeforeHit,
+        ],
+    );
+    assert_complete(&r);
+    assert!(r.derived_conditions.contains(&ConditionKey::BannerPlanted));
+    assert!(
+        !r_off
+            .derived_conditions
+            .contains(&ConditionKey::BannerPlanted)
+    );
+    // buff_scale = 1.40 * (1 - 0.49) = 0.714; Inspiring Leader = floor(25 * 0.714) = 17% all res.
+    approx(r.metrics[&FireRes] - r_off.metrics[&FireRes], 17.);
+    // Defiance Banner is not socketed in Enduring Legacy and banner_planted is off, so movement speed stays unchanged.
+    approx(r.metrics[&MovementSpeed], r_off.metrics[&MovementSpeed]);
+    // War Banner gives floor(25 * 0.714) = 17% more attack damage & 17% increased attack speed.
+    assert!(r.metrics[&CombinedDps] > r_off.metrics[&CombinedDps] * 1.25);
+    // Banner life regen scaled by 0.714: floor(60 * 0.714) = 42%/min = 0.7%/s.
+    assert!(r.metrics[&LifeRegen] > r_off.metrics[&LifeRegen]);
+    // Area of Effect reflects -40% final at Lv21 Enduring Legacy.
+    approx(r.buff_stats["WarBannerPlayer"]["area_mult"], 60.);
+
+    // Linking a life-reservation support to Enduring Legacy reserves life for its socketed banner's 60 Spirit.
+    let mut reserved = b;
+    reserved.life_reserved_groups.push((
+        "EnduringLegacyReservationPlayer".into(),
+        20,
+        vec![
+            "SupportAtzirisCommunionPlayer".into(),
+            "WarBannerReservationPlayer".into(),
+        ],
+    ));
+    let r_res = eval_pack(pack, reserved, &[MaxLife, LifeBeforeHit]);
+    assert_complete(&r_res);
+    assert!(
+        r_res.metrics[&LifeBeforeHit] < r.metrics[&LifeBeforeHit],
+        "expected banner spirit reservation to convert to life reservation: {} vs {}",
+        r_res.metrics[&LifeBeforeHit],
+        r.metrics[&LifeBeforeHit]
+    );
+}
+
+#[test]
+fn ezomyte_standard_curses_without_radius_bonus_and_all_attacks_exerted_derives_empowered() {
+    let Some(imp) = imports() else {
+        return;
+    };
+    let pack = &imp.pack;
+    let weak = "ElementalWeaknessPlayer";
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let ezomyte = gem_xml("CulturalBannerEzomytePlayer", 20) + &gem_xml(weak, 20);
+    let xml = build_xml(90, "Duelist", &[&skill_set_xml(1, &[&strike, &ezomyte])]);
+    let mut b = imp.build(&xml);
+    b.packets.push(passive_pkt(
+        "exerted_unique",
+        &[
+            ("all_attacks_count_as_exerted", 1.),
+            ("empowered_attack_damage_+%", 50.),
+        ],
+    ));
+    let r = eval_pack(pack, b, &[MainHandAvgHit]);
+    assert_complete(&r);
+    assert!(r.derived_conditions.contains(&ConditionKey::EnemyCursed));
+    assert!(
+        r.derived_conditions
+            .contains(&ConditionKey::EmpoweredAttack)
+    );
+}
+
+#[test]
+fn relevant_inputs_surface_referenced_conditions_and_vars_without_auto_enabling() {
+    let Some(imp) = imports() else {
+        return;
+    };
+    let pack = &imp.pack;
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let war = gem_xml("WarBannerReservationPlayer", 20);
+    let xml = build_xml(90, "Duelist", &[&skill_set_xml(1, &[&strike, &war])]);
+    let mut base = imp.build(&xml);
+    base.weapons = vec![pobr_core::WeaponSpec {
+        slot: SlotKind::WeaponMain,
+        base_phys_min: 100.,
+        base_phys_max: 100.,
+        base_aps: 1.5,
+        base_crit_pct: 5.,
+        ..Default::default()
+    }];
+    let r_plain = eval_pack(pack, base.clone(), &[MainHandAvgHit]);
+    assert_complete(&r_plain);
+    assert!(
+        r_plain
+            .relevant_conditions
+            .contains(&ConditionKey::BannerPlanted)
+    );
+    assert!(
+        !r_plain
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyShocked)
+    );
+    assert!(r_plain.relevant_vars.is_empty());
+
+    let mut b = base;
+    b.packets.push(passive_pkt(
+        "conditional_passives",
+        &[
+            ("damage_vs_shocked_enemies_+%", 40.),
+            ("surrounded_area_of_effect_+%", 25.),
+            ("projectile_damage_+%_per_power_charge", 10.),
+        ],
+    ));
+    let r_off = eval_pack(pack, b.clone(), &[MainHandAvgHit]);
+    assert_complete(&r_off);
+    for cond in [
+        ConditionKey::BannerPlanted,
+        ConditionKey::EnemyShocked,
+        ConditionKey::WhileSurrounded,
+    ] {
+        assert!(
+            r_off.relevant_conditions.contains(&cond),
+            "missing relevant condition {cond:?}: {:?}",
+            r_off.relevant_conditions
+        );
+    }
+    assert!(
+        r_off
+            .relevant_vars
+            .contains(&pobr_core::ScenarioVar::PowerCharges)
+    );
+    // Referenced combat assumptions stay OFF until toggled by the user.
+    assert!(
+        !r_off
+            .derived_conditions
+            .contains(&ConditionKey::EnemyShocked)
+    );
+    assert!(
+        !r_off
+            .derived_conditions
+            .contains(&ConditionKey::WhileSurrounded)
+    );
+    approx(
+        r_off.metrics[&MainHandAvgHit],
+        r_plain.metrics[&MainHandAvgHit],
+    );
+    assert!(serde_json::to_string(&r_off).is_ok());
+
+    // Enabling EnemyShocked surfaces EnemyShockEffect and activates the bonus damage.
+    b.scenario.conditions.insert(ConditionKey::EnemyShocked);
+    let r_on = eval_pack(pack, b, &[MainHandAvgHit]);
+    assert_complete(&r_on);
+    assert!(
+        r_on.relevant_vars
+            .contains(&pobr_core::ScenarioVar::EnemyShockEffect)
+    );
+    assert!(r_on.metrics[&MainHandAvgHit] > r_off.metrics[&MainHandAvgHit]);
+
+    // Verify action inputs, banner exposure range, electrocution scaling, StatRef ES thresholds,
+    // exact predicate clocks, and persistent required inputs after entry.
+    let eviscerate = gem_xml("EvisceratePlayer", 20);
+    let banner_refract =
+        gem_xml("WarBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayerThree", 20);
+    let xml2 = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&eviscerate, &banner_refract])],
+    );
+    let mut b2 = imp.build(&xml2);
+    b2.packets.push(passive_pkt(
+        "extra_relevant_checks",
+        &[
+            ("enemies_chaos_resistance_%_while_cursed", -10.),
+            ("armour_+%_if_hit_enemy_with_melee_attack_recently", 30.),
+            ("movement_speed_+%_if_used_a_mark_recently", 10.),
+            ("damage_+%_vs_enemies_affected_by_status_ailments", 20.),
+            ("lich_mana_cost_+%_final_if_you_have_no_energy_shield", -20.),
+            ("missing_life_%_gained_as_life_before_hit", 10.),
+        ],
+    ));
+    let r2_missing = eval_pack(pack, b2.clone(), &[MainHandAvgHit]);
+    for cond in [
+        ConditionKey::BannerPlanted,
+        ConditionKey::EnemyInBanner,
+        ConditionKey::EnemyIgnited,
+        ConditionKey::EnemyShocked,
+        ConditionKey::EnemyFrozen,
+        ConditionKey::EnemyElectrocuted,
+    ] {
+        assert!(
+            r2_missing.relevant_conditions.contains(&cond),
+            "expected {cond:?} in {:?}",
+            r2_missing.relevant_conditions
+        );
+    }
+    // Never suggest controls that do not satisfy the underlying predicate.
+    assert!(
+        !r2_missing
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyCursed)
+    );
+    assert!(
+        !r2_missing
+            .relevant_conditions
+            .contains(&ConditionKey::MeleeHitRecently)
+    );
+    assert!(
+        !r2_missing
+            .relevant_vars
+            .contains(&pobr_core::ScenarioVar::SecondsSinceMarkActivation)
+    );
+    for var in [
+        pobr_core::ScenarioVar::SecondsSinceMeleeHit,
+        pobr_core::ScenarioVar::FrenzyCharges,
+        pobr_core::ScenarioVar::NormalKillsDuringSkill,
+        pobr_core::ScenarioVar::MagicKillsDuringSkill,
+        pobr_core::ScenarioVar::RareOrUniqueKillsDuringSkill,
+        pobr_core::ScenarioVar::MissingEnergyShieldPct,
+        pobr_core::ScenarioVar::MissingLifePct,
+    ] {
+        assert!(
+            r2_missing.relevant_vars.contains(&var),
+            "expected {var:?} in {:?}",
+            r2_missing.relevant_vars
+        );
+    }
+    // Providing MissingLifePct clears the missing-input diagnostic while keeping MissingLifePct relevant.
+    b2.scenario
+        .vars
+        .insert(pobr_core::ScenarioVar::MissingLifePct, 25.);
+    let r2_filled = eval_pack(pack, b2, &[MainHandAvgHit]);
+    assert!(
+        r2_filled
+            .relevant_vars
+            .contains(&pobr_core::ScenarioVar::MissingLifePct)
+    );
+
+    // Vile Wounds (`EnemyAffectedByAilment`) surfaces bleed inputs, and Wardbound Minions surfaces MissingWardPct.
+    let mut b3 = skill("WardboundMinionsPlayer", 20);
+    b3.packets.push(passive_pkt(
+        "vile_wounds",
+        &[("hit_damage_+%_vs_enemies_affected_by_ailments", 33.)],
+    ));
+    let r3 = eval_pack(pack, b3, &[MinionDps]);
+    for cond in [
+        ConditionKey::EnemyBleeding,
+        ConditionKey::BleedAggravated,
+        ConditionKey::EnemyElectrocutedByYou,
+    ] {
+        assert!(
+            r3.relevant_conditions.contains(&cond),
+            "expected {cond:?} in {:?}",
+            r3.relevant_conditions
+        );
+    }
+    for var in [
+        ScenarioVar::PoisonStacksOnEnemy,
+        ScenarioVar::EnemyBleedAge,
+        ScenarioVar::MissingWardPct,
+    ] {
+        assert!(
+            r3.relevant_vars.contains(&var),
+            "expected {var:?} in {:?}",
+            r3.relevant_vars
+        );
+    }
 }
 
 #[test]
