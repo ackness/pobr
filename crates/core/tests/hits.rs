@@ -5387,6 +5387,43 @@ fn target_debuffs_start_after_the_event_and_use_independent_durations() {
 }
 
 #[test]
+fn melee_hit_bonuses_and_charge_effects_use_their_own_windows() {
+    use {ConditionKey as C, ScenarioVar as V};
+    // The projectile and fork lines say eight seconds despite their "recently" IDs.
+    let timed = [
+        ("damage_+%_if_consumed_frenzy_charge_in_last_6_seconds", 10.),
+        ("armour_+%_if_hit_enemy_with_melee_attack_recently", 25.),
+        (
+            "projectile_damage_+%_if_youve_dealt_melee_hit_recently",
+            30.,
+        ),
+        (
+            "projectiles_fork_chance_%_if_youve_dealt_melee_hit_recently",
+            25.,
+        ),
+    ];
+    let mut shot = physical_with(100., "windows", &timed);
+    shot.base_armour = 100.;
+    shot.active_skill_types.push("Projectile".into());
+    shot.scenario.projectile = Some(Default::default());
+    shot.scenario.conditions = [C::MeleeHitEnemyRecently, C::ConsumedFrenzyChargeRecently].into();
+    for (age, hit, armour, fork) in [
+        (None, 140., 125., Some(25.)),
+        (Some(4.), 140., 100., Some(25.)),
+        (Some(6.), 130., 100., Some(25.)),
+        (Some(8.), 100., 100., None),
+    ] {
+        if let Some(t) = age {
+            for event in [V::SecondsSinceFrenzyChargeConsumed, V::SecondsSinceMeleeHit] {
+                set_var(&mut shot, event, t);
+            }
+        }
+        let r = assert_metrics(shot.clone(), [(MainHandAvgHit, hit), (Armour, armour)]);
+        assert_eq!(r.skill_use.get("fork_chance_pct").copied(), fork);
+    }
+}
+
+#[test]
 fn explicit_clocks_override_recent_flags_without_merging_distinct_events() {
     use {ConditionKey as C, ScenarioVar as V};
     let bonuses = [

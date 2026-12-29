@@ -384,7 +384,6 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("enemies_killed_while_afflicted_by_abyssal_wasting_grant_+%_flask_charges", K::EnemyChargesGranted, INC, TM::FLASK, C::EnemyWasting),
         ("recover_%_maximum_life_on_killing_poisoned_enemy", K::LifeOnKillPct, PERCENT, TM::LIFE, C::EnemyPoisoned),
         ("recover_X_mana_on_killing_blows_which_are_critical_hits", K::ManaOnKillFlat, FLAT, TM::MANA, C::CriticalKill),
-        ("projectile_damage_+%_if_youve_dealt_melee_hit_recently", K::Damage, INC, TM::PROJECTILE, C::MeleeHitRecently),
         ("skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently", K::EsRegenFromEvasion, PER_MINUTE, TM::ES, C::LostGhostShroudRecently),
         ("life_recovery_+%_from_flasks_while_on_low_life", K::FlaskRecovery, INC, TM::FLASK | TM::LIFE, C::OnLowLife),
         ("surrounded_area_of_effect_+%", K::AreaOfEffect, INC, TM::NONE, C::WhileSurrounded),

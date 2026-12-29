@@ -197,6 +197,32 @@ pub(crate) fn step_suffix(id: &str) -> Option<(&str, ModTag)> {
     Some((stem, tag))
 }
 
+/// Only events with an observed clock can supply arbitrary window lengths.
+fn event_window(id: &str) -> Option<(&str, ModTag)> {
+    use {crate::rules::ScenarioVar as V, ConditionKey as C};
+    let (body, time) = id.strip_suffix("_seconds")?.rsplit_once('_')?;
+    let (stem, event) = body.rsplit_once("_if_")?;
+    let (event, period) = event.rsplit_once("_in_")?;
+    if !matches!(period, "past" | "last") || time.starts_with(['0', '+']) {
+        return None;
+    }
+    let seconds = time.parse().ok()?;
+    let clock = match event {
+        "crit" | "have_crit" => V::SecondsSinceCrit,
+        "used_life_flask" => V::SecondsSinceLifeFlaskUse,
+        "used_mana_flask" | "you_have_used_a_mana_flask" => V::SecondsSinceManaFlaskUse,
+        "used_flask" => return Some((stem, C::UsedFlaskWithin(seconds).into())),
+        "consumed_power_charge" => V::SecondsSincePowerChargeConsumed,
+        "consumed_frenzy_charge" => V::SecondsSinceFrenzyChargeConsumed,
+        "energy_shield_recharge_started" => V::SecondsSinceEsRechargeStart,
+        "glory_skill_used" => V::SecondsSinceGlorySkill,
+        "lost_archon" => V::SecondsSinceArchonLost,
+        "melee_hit" => V::SecondsSinceMeleeHit,
+        _ => return None,
+    };
+    Some((stem, C::Within(clock, seconds).into()))
+}
+
 /// Apply a condition or per-stack scaling to the whole underlying effect.
 fn try_condition_suffix(
     stat_id: &str,
@@ -219,6 +245,9 @@ fn try_condition_suffix(
         (&["_while_frozen"], Cond(C::WhileFrozen, false)),
         (&["_while_shocked"], Cond(C::WhileShocked, false)),
         (&["_while_poisoned"], Cond(C::WhilePoisoned, false)),
+        (&["_while_es_full"], Cond(C::OnFullEs, false)),
+        (&["_while_in_stealth"], Cond(C::InStealth, false)),
+        (&["_while_not_on_low_mana"], Cond(C::OnLowMana, true)),
         (&["_if_helmet_grants_higher_armour_than_evasion"], Cond(C::HelmetArmourGtEvasion, false)),
         (&["_if_helmet_grants_higher_evasion_than_armour"], Cond(C::HelmetEvasionGtArmour, false)),
         (&["_if_majority_red_supports_socketed"], Cond(C::MajorityRedSupports, false)),
@@ -235,14 +264,11 @@ fn try_condition_suffix(
         (&["_during_flask_effect", "_while_using_flask"], Cond(C::DuringFlask, false)),
         (&["_during_mana_flask_effect"], Cond(C::DuringManaFlask, false)),
         (&["_if_have_crit_recently", "_if_crit_recently", "_if_you_have_dealt_a_critical_strike_recently"], Cond(C::CritRecently, false)),
-        (&["_if_have_crit_in_past_8_seconds"], Cond(C::Within(V::SecondsSinceCrit, 8), false)),
         (&["_if_have_not_dealt_critical_strike_recently"], Cond(C::CritRecently, true)),
         (&["_if_blocked_recently"], Cond(C::BlockedRecently, false)),
         (&["_if_hit_recently", "_if_have_been_hit_recently"], Cond(C::BeenHitRecently, false)),
         (&["_if_stunned_recently", "_if_you_have_been_stunned_recently"], Cond(C::StunnedRecently, false)),
         (&["_if_not_been_hit_recently", "_if_have_not_been_hit_recently", "_if_you_havent_been_hit_recently"], Cond(C::NotHitRecently, false)),
-        (&["_if_used_life_flask_in_past_8_seconds"], Cond(C::Within(V::SecondsSinceLifeFlaskUse, 8), false)),
-        (&["_if_used_life_flask_in_past_10_seconds"], Cond(C::Within(V::SecondsSinceLifeFlaskUse, 10), false)),
         (&["_while_shapeshifted"], Cond(C::Shapeshifted, false)),
         (&["_if_youve_shapeshifted_to_animal_recently"], Cond(C::ChangedToAnimalRecently, false)),
         (&["_while_missing_ward"], Cond(C::WhileMissingWard, false)),
@@ -273,6 +299,12 @@ fn try_condition_suffix(
         (&["_against_enemies_on_high_alert"], Cond(C::EnemyHighAlert, false)),
         (&["_if_used_warcry_recently"], Cond(C::UsedWarcryRecently, false)),
         (&["_if_used_travel_skill_recently"], Cond(C::UsedTravelSkillRecently, false)),
+        (&["_if_used_a_mark_recently"], Cond(C::UsedMarkRecently, false)),
+        (&["_if_triggered_skill_recently"], Cond(C::TriggeredSkillRecently, false)),
+        (&["_if_you_have_used_a_skill_from_readied_stance_recently"], Cond(C::UsedFromReadiedRecently, false)),
+        (&["_if_enemy_stunned_with_two_handed_melee_weapon_recently"], Cond(C::StunnedWithTwoHandedMeleeRecently, false)),
+        // Unlike a recent melee attack, both projectile grants specify eight seconds.
+        (&["_if_youve_dealt_melee_hit_recently"], Cond(C::Within(V::SecondsSinceMeleeHit, 8), false)),
         (&["_if_have_stunned_an_enemy_recently"], Cond(C::StunnedEnemyRecently, false)),
         (&["_if_enemy_shocked_recently"], Cond(C::ShockedEnemyRecently, false)),
         (&["_if_enemy_chilled_recently"], Cond(C::ChilledEnemyRecently, false)),
@@ -280,13 +312,10 @@ fn try_condition_suffix(
         (&["_vs_stunned_enemies"], Cond(C::EnemyStunned, false)),
         (&["_if_you_have_hit_an_enemy_recently", "_if_enemy_hit_recently"], Cond(C::HitEnemyRecently, false)),
         (&["_if_enemy_killed_recently", "_for_4_seconds_on_kill"], Cond(C::KilledRecently, false)),
-        (&["_if_used_mana_flask_in_past_8_seconds"], Cond(C::Within(V::SecondsSinceManaFlaskUse, 8), false)),
         (&["_if_consumed_endurance_charge_recently"], Cond(C::ConsumedEnduranceChargeRecently, false)),
-        (&["_if_consumed_power_charge_in_past_8_seconds"], Cond(C::Within(V::SecondsSincePowerChargeConsumed, 8), false)),
         (&["_if_consumed_frenzy_charge_recently"], Cond(C::ConsumedFrenzyChargeRecently, false)),
         (&["_if_minion_died_recently"], Cond(C::Within(V::SecondsSinceMinionDeath, 4), false)),
         (&["_when_recently_broken_stealth"], Cond(C::Within(V::SecondsSinceStealthBroken, 4), false)),
-        (&["_if_glory_skill_used_in_last_20_seconds"], Cond(C::Within(V::SecondsSinceGlorySkill, 20), false)),
         (&["_against_low_life_monsters"], Cond(C::EnemyLowLife, false)),
         (&["_vs_blinded_enemies"], Cond(C::EnemyBlinded, false)),
         (&["_vs_hindered_enemies"], Cond(C::EnemyHindered, false)),
@@ -297,21 +326,21 @@ fn try_condition_suffix(
         (&["_vs_bleeding_enemies"], Cond(C::EnemyBleeding, false)),
         (&["_vs_rare_or_unique_enemy", "_vs_rare_or_unique_enemies", "_vs_rare_or_unique_monsters"], Cond(C::EnemyRareOrUnique, false)),
         (&["_vs_unique_enemies", "_vs_unique_monsters"], Cond(C::EnemyUnique, false)),
-        (&["_if_used_flask_in_past_8_seconds"], Cond(C::UsedFlaskWithin(8), false)),
-        (&["_if_energy_shield_recharge_started_in_past_2_seconds"], Cond(C::Within(V::SecondsSinceEsRechargeStart, 2), false)),
         (&["_while_you_have_energy_shield"], ModTag::StatThresh {stat: StatRef::CurrentEsPct, op: CmpOp::Gt, val: 0.}),
         (&["_if_10_red_supports_socketed"], ModTag::at_least(V::RedSupportsSocketed, 10.)),
         (&["_if_10_green_supports_socketed"], ModTag::at_least(V::GreenSupportsSocketed, 10.)),
         (&["_if_10_blue_supports_socketed"], ModTag::at_least(V::BlueSupportsSocketed, 10.)),
     ];
-    let (stem, tag) = step_suffix(stat_id).or_else(|| {
-        SUFFIXES.iter().find_map(|(aliases, tag)| {
-            aliases
-                .iter()
-                .find_map(|s| stat_id.strip_suffix(s))
-                .map(|stem| (stem, tag.clone()))
-        })
-    })?;
+    let (stem, tag) = step_suffix(stat_id)
+        .or_else(|| event_window(stat_id))
+        .or_else(|| {
+            SUFFIXES.iter().find_map(|(aliases, tag)| {
+                aliases
+                    .iter()
+                    .find_map(|s| stat_id.strip_suffix(s))
+                    .map(|stem| (stem, tag.clone()))
+            })
+        })?;
 
     // These unqualified and single-type increases say "with Hits" in the client.
     // Melee damage against Frozen enemies and damage against Dazed enemies do not.
@@ -362,6 +391,7 @@ fn base_ops(stem: &str, single: &BTreeMap<String, Vec<EffectOp>>) -> Option<Vec<
                     "base_critical_strike_multiplier_+"
                 }
                 "max_rage_+" | "maximum_rage_+" => "maximum_rage",
+                "projectiles_fork_chance_%" => "projectile_chance_to_fork_%",
                 "armour_+%" => "physical_damage_reduction_rating_+%",
                 "evasion_+%" => "evasion_rating_+%",
                 "maximum_es_+%" => "maximum_energy_shield_+%",

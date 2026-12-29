@@ -130,7 +130,7 @@ In **Config**, leave an elapsed time blank until the event occurs. Enter `0` for
 
 For Blind on Shock, enter **Since you shocked this target (s)**. An existing Shock could have come from another player. Blind uses its own duration even after Shock expires. **Slow from Presence** shows Apex of the Moment after distance, slow magnitude and enemy rarity are applied.
 
-Enter elapsed seconds in **Config** when you know when an event last happened. This overrides its **Recently** checkbox. The four-second window ends at 4.0 seconds. A longer eight-second bonus can still apply. Mark **Shocked an enemy recently** only for your own shock. The enemy’s current ailments can come from other sources. **Missing energy shield (%)** controls conditions that check remaining shield.
+Enter elapsed seconds in **Config** when you know when an event last happened. This overrides its **Recently** checkbox. The four-second window ends at 4.0 seconds. Projectile damage and Fork bonuses that require a melee hit in the past eight seconds still apply until 8.0 seconds. Mark **Shocked an enemy recently** only for your own shock. The enemy’s current ailments can come from other sources. **Missing energy shield (%)** controls conditions that check remaining shield.
 
 Intimidate and Consecrated Ground each apply once even if several sources overlap. Runic Influx alternates over 20 seconds. Without a time, hit and damage-over-time projections each use the least mitigation in the cycle. Enter elapsed seconds for a simultaneous snapshot. Enter only Khatal's Rejuvenation stacks from linked remnants collected in the last ten seconds.
 
