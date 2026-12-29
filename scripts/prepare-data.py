@@ -2,10 +2,12 @@
 """Install one verified PoBR runtime release. No client extraction or data transforms."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
 import re
+import signal
 import tempfile
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -15,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".cache/data-import-downloads"
 LOCK = ROOT / "pipeline/data.lock.json"
 DEST = ROOT / "web/public/data"
+STAMP = ROOT / "target/runtime.sha256"
 REPO = "ackness/pobr-data"
 HEX = re.compile("[a-f0-9]{64}")
 SHEET = re.compile(r"art/sheets/[a-zA-Z0-9._-]+\.webp")
@@ -90,7 +93,59 @@ def unpack(archive, out, patch):
         return game["facts_sha256"]
 
 
-def install(lock, offline=False, adopt=False):
+def installed_digest(root, pin, archive):
+    # Bind the verified tree to both the release and the validation rules used to install it.
+    digest = hashlib.sha256(Path(__file__).read_bytes())
+    info = archive.stat()
+    digest.update(json.dumps([pin, info.st_size, info.st_mtime_ns], sort_keys=True).encode())
+    remaining = 160 * 1024**2
+    for path in sorted(root.rglob("*")):
+        rel = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            raise SystemExit("Unexpected file in generated data directory")
+        if path.is_dir() and rel in ("art", "art/sheets"):
+            continue
+        if not path.is_file() or (rel not in FILES and not SHEET.fullmatch(rel)):
+            raise SystemExit("Unexpected file in generated data directory")
+        remaining -= path.stat().st_size
+        if remaining < 0:
+            raise SystemExit("Oversize generated data directory")
+        digest.update(rel.encode() + b"\0")
+        with path.open("rb") as stream:
+            digest.update(hashlib.file_digest(stream, "sha256").digest())
+    return digest.hexdigest().encode()
+
+
+def _on_sigterm(_signum, _frame):
+    raise SystemExit(143)
+
+
+@contextmanager
+def _defer_termination():
+    """Defer SIGINT/SIGTERM during directory promotion so cancellation cannot wipe the previous tree."""
+    deferred = []
+    previous = {}
+
+    def record(signum, _frame):
+        deferred.append(signum)
+
+    for sig in (signal.SIGINT, getattr(signal, "SIGTERM", None)):
+        if sig is None:
+            continue
+        try:
+            previous[sig] = signal.signal(sig, record)
+        except ValueError:
+            break
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    if deferred:
+        raise SystemExit(128 + deferred[0])
+
+
+def install(lock, offline=False, adopt=False, force=False):
     tag, sha = lock["tag"], lock["sha256"]
     patch, rev = version(tag)
     if not HEX.fullmatch(sha):
@@ -112,42 +167,50 @@ def install(lock, offline=False, adopt=False):
         with archive.open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != sha:
                 raise SystemExit("Data checksum mismatch")
+        if DEST.exists():
+            current = installed_digest(DEST, lock, archive)
+            if not (adopt or force) and archive == cached and STAMP.is_file() and STAMP.read_bytes() == current:
+                print(f"Verified cached runtime {tag}")
+                return
         out = stage / "data"
         facts = unpack(archive, out, patch)
         pin = {"tag": tag, "sha256": sha, "bytes": archive.stat().st_size, "facts_sha256": facts}
         if not adopt and pin != lock:
             raise SystemExit("Runtime lock mismatch")
+        (stage / "stamp").write_bytes(installed_digest(out, pin, archive))
+        STAMP.parent.mkdir(parents=True, exist_ok=True)
         if archive != cached:
             archive.replace(cached)
         # Keep the last working tree intact until the complete download has passed verification.
-        if DEST.exists():
-            for old in DEST.rglob("*"):
-                rel = old.relative_to(DEST).as_posix()
-                if old.is_symlink() or (old.is_file() and rel not in FILES and not SHEET.fullmatch(rel)):
-                    raise SystemExit("Unexpected file in generated data directory")
-            DEST.rename(stage / "previous")
-        try:
-            out.rename(DEST)
-            if adopt:
-                (stage / "lock").write_text(json.dumps(pin, indent=2) + "\n")
-                (stage / "lock").replace(LOCK)
-        except OSError:
+        with _defer_termination():
             if DEST.exists():
-                DEST.rename(out)
-            if (stage / "previous").exists():
-                (stage / "previous").rename(DEST)
-            raise
+                DEST.rename(stage / "previous")
+            try:
+                out.rename(DEST)
+                (stage / "stamp").replace(STAMP)
+                if adopt:
+                    (stage / "lock").write_text(json.dumps(pin, indent=2) + "\n")
+                    (stage / "lock").replace(LOCK)
+            except BaseException:
+                if DEST.exists():
+                    DEST.rename(out)
+                if (stage / "previous").exists():
+                    (stage / "previous").rename(DEST)
+                raise
     print(f"Installed {tag} from {REPO} ({pin['bytes']} bytes)")
 
 
 if __name__ == "__main__":
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _on_sigterm)
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--offline", action="store_true", help="use only a matching cached archive")
     modes.add_argument("--adopt", metavar="TAG", help="prepare a newer published data lock for review")
+    parser.add_argument("--force", action="store_true", help="unpack and validate even a verified installation")
     args = parser.parse_args()
     live = json.loads(LOCK.read_bytes())
     if args.adopt and args.adopt != live["tag"]:
         install(published(args.adopt, live["tag"]), adopt=True)
     else:
-        install(live, offline=args.offline)
+        install(live, offline=args.offline, force=args.force or bool(args.adopt))

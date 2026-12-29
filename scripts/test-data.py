@@ -1,8 +1,10 @@
 """Offline checks for the runtime installer. Never write into a real checkout or cache."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
+import signal
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -64,6 +66,42 @@ class FakeResponse:
 
 
 class Runtime(unittest.TestCase):
+    def test_only_verified_unchanged_installations_skip_unpack(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            meta, files = base_bundle()
+            archive = root / "valid.zip"
+            sha, size = write_zip(archive, files.items())
+            cached = archive.rename(root / sha)
+            pin = dict(tag="data/1.0.1.2.2-1", sha256=sha, bytes=size, facts_sha256=meta["facts_sha256"])
+            data = root / "data"
+            sheet = data / "art/sheets/a.webp"
+            with patch.dict(install.__globals__, CACHE=root, DEST=data, STAMP=root / "stamp"):
+                install(pin, offline=True)
+                os.utime(sheet, ns=(0, 0))
+                install(pin, offline=True)
+                self.assertEqual(sheet.stat().st_mtime_ns, 0)
+                with self.assertRaisesRegex(SystemExit, "lock mismatch"):
+                    install(dict(pin, facts_sha256="c" * 64), offline=True)
+                original = sheet.read_bytes()
+                sheet.write_bytes(b"x" * len(original))
+                install(pin, offline=True)
+                self.assertEqual(sheet.read_bytes(), original)
+                sheet.unlink()
+                install(pin, offline=True)
+                self.assertEqual(sheet.read_bytes(), original)
+                os.utime(sheet, ns=(0, 0))
+                install(pin, offline=True, force=True)
+                self.assertNotEqual(sheet.stat().st_mtime_ns, 0)
+                os.utime(sheet, ns=(0, 0))
+                os.utime(cached, ns=(0, 0))
+                install(pin, offline=True)
+                self.assertNotEqual(sheet.stat().st_mtime_ns, 0)
+                cached.write_bytes(b"x" * size)
+                os.utime(cached, ns=(0, 0))
+                with self.assertRaisesRegex(SystemExit, "checksum"):
+                    install(pin, offline=True)
+
     def test_patch_order(self):
         for tag in ("data/1.0.1.2.2-1", "data/1.0.1.2.1-9", "data/../bad"):
             with self.assertRaises(SystemExit):
@@ -90,7 +128,7 @@ class Runtime(unittest.TestCase):
                 ("symlink_member", [(k, v) for k, v in base_entries if k != "art/sheets/a.webp"] + [(symlink_info, b"target")], zipfile.ZIP_STORED, "Unsafe"),
                 ("oversize_member", [(k, v) for k, v in base_entries if k != "art/sheets/a.webp"] + [("art/sheets/a.webp", b"\0" * (64 * 1024**2 + 1))], zipfile.ZIP_DEFLATED, "Unsafe"),
             ]
-            with patch.dict(install.__globals__, CACHE=root, DEST=data):
+            with patch.dict(install.__globals__, CACHE=root, DEST=data, STAMP=root / "stamp"):
                 for label, entries, comp, pattern in cases:
                     with self.subTest(label):
                         archive = root / f"{label}.zip"
@@ -172,11 +210,51 @@ class Runtime(unittest.TestCase):
             sha, size = write_zip(archive, list(files.items()))
             archive.rename(root / sha)
             missing_lock = root / "nonexistent-dir" / "data.lock.json"
-            with patch.dict(install.__globals__, CACHE=root, DEST=data, LOCK=missing_lock):
+            with patch.dict(install.__globals__, CACHE=root, DEST=data, LOCK=missing_lock, STAMP=root / "stamp"):
                 with self.assertRaises(OSError):
                     install({"tag": "data/1.0.1.2.2-1", "sha256": sha}, offline=True, adopt=True)
             self.assertEqual(live.read_bytes(), b"previous")
             self.assertEqual(size, (root / sha).stat().st_size)
+
+    def test_sigterm_cleans_stage_and_preserves_live_data(self):
+        if not hasattr(signal, "SIGTERM"):
+            self.skipTest("SIGTERM unavailable")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            data = root / "data"
+            data.mkdir()
+            live = data / "game-pack.json"
+            live.write_bytes(b"previous")
+            meta, files = base_bundle()
+            archive = root / "valid.zip"
+            sha, size = write_zip(archive, list(files.items()))
+            archive.rename(root / sha)
+            pin = dict(tag="data/1.0.1.2.2-1", sha256=sha, bytes=size, facts_sha256=meta["facts_sha256"])
+
+            prev = signal.signal(signal.SIGTERM, installer["_on_sigterm"])
+            try:
+                def interrupted_unpack(arch, out, patch):
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / "partial").write_bytes(b"half")
+                    os.kill(os.getpid(), signal.SIGTERM)
+
+                with patch.dict(install.__globals__, CACHE=root, DEST=data, STAMP=root / "stamp", unpack=interrupted_unpack):
+                    with self.assertRaises(SystemExit) as ctx:
+                        install(pin, offline=True, force=True)
+                self.assertEqual(ctx.exception.code, 143)
+                self.assertEqual(live.read_bytes(), b"previous")
+                self.assertEqual(sorted(p.name for p in root.iterdir()), sorted(["data", sha]))
+
+                # Signal arriving during the promotion window finishes atomically and raises on exit.
+                body_completed = False
+                with self.assertRaises(SystemExit) as deferred_ctx:
+                    with installer["_defer_termination"]():
+                        os.kill(os.getpid(), signal.SIGTERM)
+                        body_completed = True
+                self.assertTrue(body_completed)
+                self.assertEqual(deferred_ctx.exception.code, 143)
+            finally:
+                signal.signal(signal.SIGTERM, prev)
 
 
 if __name__ == "__main__":

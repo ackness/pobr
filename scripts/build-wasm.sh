@@ -1,10 +1,55 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-target="${1:-web}"
-out="${2:-$PWD/web/public/wasm}"
-stage="$PWD/target/wasm-pkg-$target"
-export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=build --remap-path-prefix=$PWD=source"
+force=${POBR_FORCE_WASM_BUILD:-0}
+args=()
+for arg in "$@"; do
+  if [[ $arg == --force ]]; then force=1; else args+=("$arg"); fi
+done
+target="${args[0]:-web}"
+out="${args[1]:-$PWD/web/public/wasm}"
+export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$HOME=build --remap-path-prefix=$PWD=source"
+
+files=(pobr_wasm{.js,.d.ts,_bg.wasm,_bg.wasm.d.ts})
+stamp=target/wasm.sha256
+fingerprint() {
+  python3 -IS scripts/wasm-fingerprint.py "$target" "$1" "${files[@]}"
+}
+
+before=$(fingerprint "$out")
+if [[ $force != 1 && -f $stamp && $before == *:* && $before == "$(<"$stamp")" ]]; then
+  echo "Verified cached WASM package ($target)"
+  exit 0
+fi
+
+mkdir -p target
+stage=$(mktemp -d "$PWD/target/wasm-pkg.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
 wasm-pack build apps/wasm --target "$target" --release --out-dir "$stage" -- --locked --offline
+after=$(fingerprint "$stage")
+if [[ $before == uncacheable || $after == uncacheable ]]; then
+  for file in "${files[@]}"; do
+    if [[ ! -f $stage/$file || ! -s $stage/$file ]]; then
+      echo "WASM package is incomplete: missing $file" >&2
+      exit 1
+    fi
+  done
+elif [[ $after != "${before%%:*}:"* ]]; then
+  echo "WASM inputs changed during build or package is incomplete" >&2
+  exit 1
+fi
+
 mkdir -p "$out"
-cp "$stage"/pobr_wasm{.js,.d.ts,_bg.wasm,_bg.wasm.d.ts} "$out/"
+for file in "${files[@]}"; do
+  if [[ -d "$out/$file" ]]; then
+    echo "Expected a file at $out/$file" >&2
+    exit 1
+  fi
+  mv -f "$stage/$file" "$out/$file"
+done
+if [[ $before != uncacheable && $after == *:* ]]; then
+  printf '%s\n' "$after" > "$stage/stamp"
+  mv -f "$stage/stamp" "$stamp"
+else
+  rm -f "$stamp"
+fi
