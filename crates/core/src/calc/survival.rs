@@ -253,6 +253,10 @@ pub(super) fn evaluate_survival(
         F::IndomitableWill,
     ]
     .map(|f| v0.flag(f, none));
+    if has_bm {
+        snap.max_mana = 0.;
+    }
+    let v0 = mods.view(TargetSel::Player, &snap);
     let (cls_str, cls_dex, cls_int) = class_base_attributes(&build.class_name);
     let all_attr = v0.eval(K::AllAttributes, none, 0.0);
     // Consumers use whole points. Multiply before dividing so 50 × 113% rounds to 57.
@@ -742,7 +746,13 @@ pub(super) fn evaluate_survival(
         // A shared barrier can extend the whole hit budget, but cannot protect
         // against the physical and chaos portion even when some capacity remains.
         let bypass = cost(hit[0], full) + chaos_drain;
-        bypass.max(total * full / (full + elemental))
+        let barrier_drain = cost(hit[..4].iter().sum(), full + elemental)
+            + if full > 0. {
+                chaos_drain * full / (full + elemental)
+            } else {
+                0.
+            };
+        bypass.max(barrier_drain)
     };
     let max_hits = D::ALL.map(|dt| {
         let mut unit = [0.; 5];

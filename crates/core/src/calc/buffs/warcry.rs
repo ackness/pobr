@@ -20,6 +20,18 @@ pub(super) struct Warcry {
 }
 
 impl Warcry {
+    pub(super) fn relevant_inputs(
+        &self,
+        conds: &mut std::collections::BTreeSet<C>,
+        vars: &mut std::collections::BTreeSet<V>,
+    ) {
+        conds.insert(self.source);
+        vars.insert(V::WarcryPower);
+        if self.share.is_some() {
+            vars.insert(V::LinkedTargets);
+        }
+    }
+
     pub(super) fn take(stats: &mut BTreeMap<&str, f64>) -> Option<Self> {
         let (id, source, _) = GRANTS
             .into_iter()

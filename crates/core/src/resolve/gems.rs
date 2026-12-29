@@ -212,6 +212,27 @@ impl Bonus {
             self.level = self.level.saturating_add(amount);
         }
     }
+
+    pub fn add_support_stat(
+        &mut self,
+        registry: &BindingRegistry,
+        stat: &str,
+        value: f64,
+        skill: &Skill,
+        support_count: usize,
+    ) -> bool {
+        if let Some(required) = super::other_supports_required(stat) {
+            if support_count == required + 1 {
+                self.add("active", value as i32, skill, false);
+            }
+            return true;
+        }
+        let Some(kind) = registry.gem_selector(stat) else {
+            return false;
+        };
+        self.add(kind, value as i32, skill, false);
+        true
+    }
 }
 
 fn matches(kind: &str, skill: &Skill, corrupted: bool) -> bool {
@@ -278,6 +299,18 @@ fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'
         .then_some(link)
 }
 
+pub(super) fn meta_trigger_link<'a>(
+    pack: &'a GamePack,
+    owner: &Skill,
+    target: &Skill,
+) -> Option<&'a Skill> {
+    let link = meta_link(pack, owner, target)?;
+    ((has_ci(&owner.skill_types, "TriggersOtherSkill")
+        || has_ci(&link.added_skill_types, "Triggered"))
+        && !has_ci(&owner.skill_types, "IsBlasphemy"))
+    .then_some(link)
+}
+
 pub(crate) fn is_meta_aura_link(pack: &GamePack, host: &str, target: &str) -> bool {
     let Some(owner) = pack.primary_skill_set(host) else {
         return false;
@@ -296,6 +329,7 @@ pub(crate) fn is_meta_aura_link(pack: &GamePack, host: &str, target: &str) -> bo
             && !has_ci(&owner.skill_types, "Minion")
             && !has_ci(&support.added_skill_types, "Triggered")
             && has_ci(&buff.skill_types, "Banner")
+            && has_ci(&buff.skill_types, "Buff")
     }
 }
 
@@ -380,6 +414,9 @@ impl Bonuses<'_> {
         (host, level): &(String, u16),
         target: &Skill,
     ) -> Option<(&'a Skill, f64, f64)> {
+        if !has_ci(&target.skill_types, "Banner") || !has_ci(&target.skill_types, "Buff") {
+            return None;
+        }
         let owner = pack.primary_skill_set(host)?;
         let support = meta_link(pack, owner, target)?;
         let id = &support.effect_id;

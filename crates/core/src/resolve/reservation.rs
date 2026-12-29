@@ -1,5 +1,7 @@
 //! The reserving gem determines which modifiers apply to each group.
-use super::{ResolveCtx, gems, has_ci};
+use std::collections::BTreeSet;
+
+use super::{ResolveCtx, eval_actor_rpn, gems, has_ci, single_grant};
 use crate::TagMask as T;
 
 pub(crate) const LORD_OF_THE_WILDS: &str = "keystone_lord_of_the_wilds";
@@ -39,7 +41,7 @@ impl ResolveCtx<'_> {
         mut bonus: gems::Bonus,
     ) -> Option<LifeReservation> {
         let (build, pack) = (&self.out, self.pack);
-        let set = pack.primary_skill_set(id)?;
+        let set = pack.primary_skill_set(id).filter(|s| !s.is_support)?;
         let waived = self.forge.is_some_and(|grant| grant.skill == id);
         let mut added_spirit = 0.;
         let mut convert = 0.;
@@ -53,9 +55,19 @@ impl ResolveCtx<'_> {
                 .find(|(k, _)| k == id)
                 .map_or(0, |(_, v)| *v)
         };
+        let mut seen = BTreeSet::new();
+        let mut supports = Vec::new();
+        let mut children: Vec<(&crate::SkillStatSetRecord, &[String])> = Vec::new();
         for link in links {
+            if !seen.insert(link.as_str()) {
+                return None;
+            }
             let s = pack.primary_skill_set(link)?;
-            if !s.is_support {
+            if s.is_support {
+                supports.push(s);
+                continue;
+            }
+            if gems::is_meta_aura_link(pack, id, link) {
                 if has_ci(&s.skill_types, "AppliesCurse") {
                     added_spirit +=
                         set.constant("blasphemy_base_spirit_reservation_per_socketed_curse");
@@ -64,18 +76,62 @@ impl ResolveCtx<'_> {
                     added_spirit +=
                         set.constant("enduring_legacy_base_spirit_reservation_per_socketed_banner");
                 }
-                continue;
+                children.push((s, &[]));
+                if let Some((_, buff)) = pack.buff_set(link)
+                    && buff.effect_id != s.effect_id
+                {
+                    children.push((buff, &[]));
+                }
+            } else {
+                let trigger_link = gems::meta_trigger_link(pack, set, s)?;
+                children.push((s, &trigger_link.added_skill_types));
             }
-            convert += s.life_reservation_per_spirit();
-            let lv = pack.skill_level_slice(link, 0).first()?;
+        }
+        let (owner_ok, _) = eval_actor_rpn(&set.skill_types, &supports, false);
+        let mut eligible = owner_ok.clone();
+        let mut accept = |types: &[String], minion: bool| {
+            let (other, _) = eval_actor_rpn(types, &supports, minion);
+            for (ok, hit) in eligible.iter_mut().zip(other) {
+                *ok |= hit;
+            }
+        };
+        if set.pack_member.is_some() {
+            accept(&set.minion_skill_types, true);
+        }
+        if let Some((_, buff)) = pack.buff_set(id) {
+            if buff.effect_id != set.effect_id {
+                accept(&buff.skill_types, false);
+            }
+            if let Some(child) = single_grant(pack, buff) {
+                accept(&child.skill_types, false);
+            }
+        }
+        for (child, extra_types) in children {
+            if extra_types.is_empty() {
+                accept(&child.skill_types, false);
+            } else {
+                let mut types = child.skill_types.clone();
+                types.extend_from_slice(extra_types);
+                accept(&types, false);
+            }
+        }
+        if eligible.iter().any(|&ok| !ok) {
+            return None;
+        }
+        let support_count = supports.len();
+        for (s, owner_eligible) in supports.into_iter().zip(owner_ok) {
+            let life_per_spirit = s.life_reservation_per_spirit();
+            if life_per_spirit > 0. && !owner_eligible {
+                return None;
+            }
+            convert += life_per_spirit;
+            let lv = pack.skill_level_slice(&s.effect_id, 0).first()?;
             added_spirit += f64::from(lv.spirit_reservation);
             if lv.reservation_multiplier > 0 {
                 mult *= f64::from(lv.reservation_multiplier) / 100.;
             }
             for (k, v) in &s.constant_stats {
-                if let Some(kind) = self.registry.gem_selector(k) {
-                    bonus.add(kind, *v as i32, set, false);
-                }
+                bonus.add_support_stat(self.registry, k, *v, set, support_count);
             }
         }
         let base = bonus.record(pack, id, 0, *level)?.spirit_reservation;

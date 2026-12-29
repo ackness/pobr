@@ -30,7 +30,7 @@ impl super::ModView<'_> {
         let ctx = skill | TagMask::DOT;
         let mut r = self.target_resist(enemy, build, ctx, dt);
         if dt == DamageType::Physical {
-            r += 100. * self.snap.enemy_pdr(0.);
+            r += 100. * self.snap.enemy_pdr(0., 0.);
         }
         (1. - r.clamp(-200., 90.) / 100.)
             * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::damage_ctx(dt))

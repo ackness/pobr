@@ -415,7 +415,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("skill_cost_+%_final_if_blue_support_count_highest", K::Cost, MORE, TM::NONE, C::MostSupports(V::BlueSupportsSocketed)),
         ("evasion_rating_+_when_on_low_life", K::Evasion, FLAT, TM::NONE, C::OnLowLife),
         ("ailment_chance_+%_vs_rare_or_unique_enemy", K::AilmentChance, INC, TM::AILMENT, C::EnemyRareOrUnique),
-        ("while_curse_is_50%_expired_curse_effect_+%", K::BuffEffect, INC, TM::CURSE, C::EnemyCursed),
+        ("while_curse_is_50%_expired_curse_effect_+%", K::Unmodeled, INC, TM::CURSE, C::EnemyCursed),
         ("damage_+%_while_in_presence_of_companion", K::Damage, INC, TM::NONE, C::CompanionInPresence),
         ("life_recovery_rate_while_in_presence_of_companion_+%", K::RecoveryRate, INC, TM::LIFE, C::CompanionInPresence),
     ])?;

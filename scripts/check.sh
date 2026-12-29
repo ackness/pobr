@@ -4,6 +4,7 @@ set -euo pipefail
 
 for shell in sh bash; do
   "$shell" -n install.sh
+  "$shell" -n scripts/test-install.sh
   "$shell" -s -- --help < install.sh > /dev/null
   for option in --uninstall --clean --upgrade --unknown; do
     status=0
@@ -12,6 +13,7 @@ for shell in sh bash; do
     test "$status" = 2
   done
 done
+sh scripts/test-install.sh
 bash -n scripts/pages.sh
 cargo fmt --all --check
 cargo fetch --locked

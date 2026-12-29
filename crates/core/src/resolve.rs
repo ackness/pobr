@@ -1032,19 +1032,28 @@ fn valid_sockets<T>(
     valid
 }
 
-pub(crate) fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
-    let mut sum = 0.0_f64;
+pub(crate) fn strip_stat_sums<const N: usize>(
+    packets: &mut Vec<SourcePacket>,
+    keys: [&str; N],
+) -> [f64; N] {
+    let mut sums = [0.0_f64; N];
     packets.retain_mut(|pkt| {
         let had = !pkt.slots.is_empty();
-        pkt.slots.retain(|s| {
-            s.stat_id != key || {
-                sum += s.value;
-                false
-            }
-        });
+        pkt.slots
+            .retain(|s| match keys.iter().position(|&k| k == s.stat_id) {
+                Some(i) => {
+                    sums[i] += s.value;
+                    false
+                }
+                None => true,
+            });
         !had || !pkt.slots.is_empty()
     });
-    sum
+    sums
+}
+
+pub(crate) fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
+    strip_stat_sums(packets, [key])[0]
 }
 
 fn dedup_node_overrides<T: PartialEq>(
@@ -1105,6 +1114,7 @@ impl<'a> ResolveCtx<'a> {
             slots.retain(|s| {
                 let detail = !minion && crate::plugins::detail(&s.stat_id).is_some();
                 if !detail
+                    && !(minion && s.stat_id == "base_skill_effect_duration")
                     && !matches!(
                         s.stat_id.as_str(),
                         "active_skill_base_area_of_effect_radius"
@@ -1601,6 +1611,10 @@ impl<'a> ResolveCtx<'a> {
                 fail_base(self.unsup, idx, base_id, "missing_flask_properties");
                 continue;
             }
+            if slot.is_weapon() && !seen_weapon_slots.insert(slot) {
+                fail_base(self.unsup, idx, base_id, "duplicate_weapon_slot");
+                continue;
+            }
             if base.armour.is_some() || slot.is_weapon() {
                 gear.push((slot, base));
             }
@@ -1615,10 +1629,6 @@ impl<'a> ResolveCtx<'a> {
             if let Some(wp) = base.weapon
                 && slot.is_weapon()
             {
-                if !seen_weapon_slots.insert(slot) {
-                    fail_base(self.unsup, idx, base_id, "duplicate_weapon_slot");
-                    continue;
-                }
                 let mut spec = WeaponSpec {
                     slot,
                     base_phys_min: f64::from(wp.damage_min),
@@ -2598,11 +2608,6 @@ impl<'a> ResolveCtx<'a> {
                     "support_buffed_heralds_buff_effect_+%_final" if eligible && has("Herald") => {
                         bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
                     }
-                    _ if eligible && let Some(required) = other_supports_required(id) => {
-                        if count == required + 1 {
-                            bonus.gem.add("active", v as i32, owner, false)
-                        }
-                    }
                     "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
                         if self
                             .out
@@ -2612,9 +2617,10 @@ impl<'a> ResolveCtx<'a> {
                                 (skill == bf || others.iter().any(|id| id == bf))
                                     && others.iter().any(|id| id == sup)
                             }) => {}
-                    _ if eligible && let Some(kind) = self.registry.gem_selector(id) => {
-                        bonus.gem.add(kind, v as i32, owner, false)
-                    }
+                    _ if eligible
+                        && bonus
+                            .gem
+                            .add_support_stat(self.registry, id, v, owner, count) => {}
                     _ if eligible && bind(&mut bonus.local, buff) => {}
                     _ if let Some((child, local)) = &mut bonus.granted
                         && child_links[i]
@@ -2634,18 +2640,21 @@ impl<'a> ResolveCtx<'a> {
     fn resolve_active_buffs(&mut self, gems: &gems::Bonuses) -> Vec<BuffInput> {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
         // Consume banner modifiers even when no banner is active.
-        let [gen_b, def_b, war_b, dread_b, banner_res_all] = [
-            "banner_aura_effect_+%",
-            "defiance_banner_aura_effect_+%",
-            "war_banner_aura_effect_+%",
-            "dread_banner_aura_effect_+%",
-            "base_banner_resist_all_elements_%_to_apply",
-        ]
-        .map(|k| strip_stat_sum(&mut self.out.packets, k));
+        let [gen_b, def_b, war_b, dread_b, banner_res_all] = strip_stat_sums(
+            &mut self.out.packets,
+            [
+                "banner_aura_effect_+%",
+                "defiance_banner_aura_effect_+%",
+                "war_banner_aura_effect_+%",
+                "dread_banner_aura_effect_+%",
+                "base_banner_resist_all_elements_%_to_apply",
+            ],
+        );
         let mut buffs = Vec::new();
         if self.out.active_buffs.is_empty()
             && self.out.active_buff_qualities.is_empty()
             && self.out.active_buff_supports.is_empty()
+            && self.out.meta_links.is_empty()
         {
             return buffs;
         }
@@ -2671,7 +2680,14 @@ impl<'a> ResolveCtx<'a> {
                     .is_some_and(|s| has_ci(&s.skill_types, t))
             })
         };
-        let aura_eff = if has_any("Aura") || has_any("Banner") || !self.out.meta_links.is_empty() {
+        let aura_eff = if has_any("Aura")
+            || has_any("Banner")
+            || self
+                .out
+                .active_buffs
+                .iter()
+                .any(|(e, _)| self.out.meta_links.contains_key(e))
+        {
             strip_stat_sum(&mut self.out.packets, "aura_effect_+%")
         } else {
             0.0
@@ -2722,7 +2738,8 @@ impl<'a> ResolveCtx<'a> {
             if !self.project_effect(owner) {
                 continue;
             }
-            let is_banner_base = has_ci(&ss.skill_types, "Banner");
+            let is_banner_base =
+                has_ci(&ss.skill_types, "Banner") && has_ci(&ss.skill_types, "Buff");
             let (aura, legacy) = if let Some(link) = self.out.meta_links.get(&eff) {
                 if is_banner_base {
                     let Some(banner) = gems.banner_aura(pack, link, ss) else {
@@ -3077,6 +3094,16 @@ impl<'a> ResolveCtx<'a> {
                 };
                 self.unsup
                     .log(format!("active_buff_q:{id}"), &id, f64::from(q), r);
+            }
+        }
+        for (target, (host, level)) in &self.out.meta_links {
+            if !seen.contains_key(target) {
+                self.unsup.log(
+                    format!("meta_link:{target}"),
+                    host,
+                    f64::from(*level),
+                    "orphan_meta_link",
+                );
             }
         }
         if legacy_banner_active {

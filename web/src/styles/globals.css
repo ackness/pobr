@@ -42,7 +42,6 @@
 
   --space-panel: 1rem;
   --space-panel-tight: 0.75rem;
-  --space-gap: 0.875rem;
   --row-h: 2.25rem;
   --control-h: 2.25rem;
   --text-base-size: 0.9375rem;
@@ -62,7 +61,6 @@
   --rarity-magic: #9696ff;
   --rarity-rare: #e6c86e;
   --rarity-unique: #e28848;
-  --rarity-gem: #38c4b5;
   --ws-1: #38bdf8;
   --ws-1-bg: rgba(56, 189, 248, 0.16);
   --ws-1-border: rgba(56, 189, 248, 0.5);
@@ -105,7 +103,6 @@
   --rarity-magic: #4842bd;
   --rarity-rare: #705807;
   --rarity-unique: #914915;
-  --rarity-gem: #0e675e;
   --ws-1: #036399;
   --ws-1-bg: rgba(3, 99, 153, 0.10);
   --ws-1-border: rgba(3, 99, 153, 0.42);
@@ -154,7 +151,6 @@
 :root[data-density="comfortable"] {
   --space-panel: 1rem;
   --space-panel-tight: 0.75rem;
-  --space-gap: 1rem;
   --row-h: 2.5rem;
   --control-h: 2.25rem;
   --text-base-size: 0.9375rem;
@@ -163,7 +159,6 @@
 :root[data-density="compact"] {
   --space-panel: 0.75rem;
   --space-panel-tight: 0.5rem;
-  --space-gap: 0.625rem;
   --row-h: 2rem;
   --control-h: 1.95rem;
   --text-base-size: 0.875rem;

@@ -148,9 +148,15 @@ function asset<T, R>(name: string, select: (data: T) => R) {
   let cached: Promise<R | null> | undefined;
   return () => {
     if (typeof window === "undefined" || typeof fetch !== "function") return Promise.resolve(null);
-    return cached ??= fetch(`/data/${name}.json`)
-      .then(async (res) => res.ok ? select(await res.json()) : null)
-      .catch(() => null);
+    if (cached) return cached;
+    const pending = fetch(`/data/${name}.json`)
+      .then(async (res) => (res.ok ? select(await res.json()) : null))
+      .catch(() => null)
+      .then((result) => {
+        if (result === null && cached === pending) cached = undefined;
+        return result;
+      });
+    return (cached = pending);
   };
 }
 
@@ -179,6 +185,9 @@ const display = (lang: Locale) =>
 
 const simplified = display("zh-CN");
 const traditional = display("zh-TW");
+export function loadDisplayPack(lang: "zh-CN" | "zh-TW"): Promise<DisplayLocalePack | null> {
+  return lang === "zh-CN" ? simplified() : traditional();
+}
 export async function loadDisplayPacks(locale: Locale): Promise<DisplayLocaleMaps> {
   const cn = locale === "zh-CN" ? await simplified() : null;
   const tw = locale !== "en" && !cn ? await traditional() : null;

@@ -24,12 +24,33 @@ fn counts_as_gear(slot: S) -> bool {
     !matches!(slot, S::Flask | S::Charm | S::Jewel | S::Unknown)
 }
 
-pub(crate) fn record_corruption(build: &mut BuildSpec, start: usize, slot: S) {
+fn record_corruption(
+    build: &mut BuildSpec,
+    start: usize,
+    slot: S,
+    ring: Option<u8>,
+    marker_id: String,
+) {
     if !counts_as_gear(slot) {
         return;
     }
     if let Some(first) = build.packets.get_mut(start) {
         first.provenance.counts_corrupted_item = true;
+    } else if ring == Some(3) {
+        // Keep Ring 3 provenance under the item's source ID so passive gating and Web slot clears apply.
+        build.packets.push(SourcePacket {
+            instance_id: super::SourceInstanceId(marker_id),
+            domain: SourceDomain::Item {
+                slot,
+                is_local_section: false,
+            },
+            slots: Vec::new(),
+            provenance: super::Provenance {
+                counts_corrupted_item: true,
+                ring,
+                ..Default::default()
+            },
+        });
     } else {
         // A corrupted base with no decoded rolls still counts.
         let vars = &mut build.scenario.vars;
@@ -39,7 +60,7 @@ pub(crate) fn record_corruption(build: &mut BuildSpec, start: usize, slot: S) {
 
 pub(crate) fn count_corruption(build: &mut BuildSpec) {
     let vars = &mut build.scenario.vars;
-    for p in &build.packets {
+    build.packets.retain(|p| {
         if p.provenance.counts_corrupted_item
             && counts_as_gear(p.domain.slot())
             && !p.instance_id.is_squire()
@@ -47,7 +68,8 @@ pub(crate) fn count_corruption(build: &mut BuildSpec) {
         {
             *vars.entry(ScenarioVar::CorruptedItems).or_default() += 1.;
         }
-    }
+        !(p.slots.is_empty() && p.provenance.counts_corrupted_item)
+    });
 }
 
 const KEYS: [K; 5] = [
@@ -135,7 +157,55 @@ pub(crate) fn record_base(
     }
 }
 
-pub(crate) fn attach_item(
+pub(crate) struct EquippedFinalize<'a> {
+    pub start: usize,
+    pub slot: S,
+    pub mod_slot: S,
+    pub base: Option<&'a BaseItemRecord>,
+    pub quality: f64,
+    pub unique: Option<bool>,
+    pub corrupted_source: Option<String>,
+    pub ring: Option<u8>,
+    pub charm: Option<u8>,
+    pub augments: Option<Box<crate::Augments>>,
+    pub spirit: Option<(String, Vec<f64>)>,
+}
+
+/// Applies the shared post-decode lifecycle for an equipped item across PoB2 XML and WeGame:
+/// emit sceptre spirit before attaching augments and recording corruption, then bind item
+/// provenance and Ring slot gating across every packet created for this item.
+pub(crate) fn finalize_equipped(build: &mut BuildSpec, item: EquippedFinalize<'_>) {
+    if let Some((source, values)) = item.spirit {
+        build
+            .packets
+            .push(spirit_packet(source, item.mod_slot, values, item.unique));
+    }
+    if let Some(first) = build.packets.get_mut(item.start)
+        && let Some(augments) = item.augments
+    {
+        first.provenance.augments = Some(augments);
+    }
+    if let Some(marker_id) = item.corrupted_source {
+        record_corruption(build, item.start, item.slot, item.ring, marker_id);
+    }
+    if let Some(base) = item.base {
+        attach_item(
+            build,
+            item.start,
+            base,
+            item.quality,
+            item.charm,
+            item.unique,
+        );
+    }
+    if item.ring.is_some() {
+        for packet in &mut build.packets[item.start..] {
+            packet.provenance.ring = item.ring;
+        }
+    }
+}
+
+fn attach_item(
     build: &mut BuildSpec,
     first: usize,
     base: &BaseItemRecord,
@@ -179,12 +249,7 @@ pub(crate) fn mod_slot(base: &BaseItemRecord, slot: S) -> S {
 // Like a displayed defence, the header has no affix tags of its own.
 const SPIRIT: &str = "base_spirit";
 
-pub(crate) fn spirit_packet(
-    source: String,
-    slot: S,
-    values: Vec<f64>,
-    unique: Option<bool>,
-) -> SourcePacket {
+fn spirit_packet(source: String, slot: S, values: Vec<f64>, unique: Option<bool>) -> SourcePacket {
     SourcePacket {
         instance_id: super::SourceInstanceId(source),
         domain: SourceDomain::Item {

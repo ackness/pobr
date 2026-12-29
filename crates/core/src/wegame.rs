@@ -9,10 +9,12 @@ use std::collections::{BTreeMap, btree_map::Entry};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::build_code::{ImportedBuild, is_redundant_local_header_stat};
+use crate::build_code::{
+    ImportedBuild, is_granted_skill_line, is_redundant_local_header_stat, strip_bonded_prefix,
+};
 use crate::build_document::{BuildMeta, Gem};
 use crate::calc::BuildSpec;
-use crate::clipboard::{ClipboardDecoder, LineDecode};
+use crate::clipboard::{ClipboardDecoder, LineDecode, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_LINES};
 use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
 use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
@@ -331,17 +333,39 @@ impl<'a> WeGameImport<'a> {
         packets: &mut Vec<SourcePacket>,
         anoints: &mut Vec<u32>,
     ) -> Result<(), String> {
-        let decode = |text: &str| self.decoder.decode_block(text, None, slot);
-        let mut to_decode = Vec::new();
+        let mut raw_entries = Vec::new();
+        let (mut raw_lines, mut raw_bytes) = (0usize, 0usize);
         for raw in lines {
+            raw_bytes = raw_bytes.saturating_add(raw.len() + usize::from(!raw_entries.is_empty()));
+            (raw_bytes <= MAX_CLIPBOARD_BYTES)
+                .ok_or_else(|| format!("clipboard input exceeds {MAX_CLIPBOARD_BYTES} bytes"))?;
+            raw_lines = raw_lines.saturating_add(raw.split('\n').count());
+            (raw_lines <= MAX_CLIPBOARD_LINES)
+                .ok_or_else(|| format!("clipboard input exceeds {MAX_CLIPBOARD_LINES} lines"))?;
+            raw_entries.push(raw);
+        }
+        let decode = |text: &str| self.decoder.decode_block(text, None, slot);
+        let mut results = Vec::new();
+        let mut to_decode = Vec::new();
+        for raw in raw_entries {
+            // Named sockets supply Bonded stats at evaluation time; skip whole multi-line entries.
+            if has_augments
+                && raw
+                    .split('\n')
+                    .map(clean_wegame_text)
+                    .find(|l| !l.is_empty())
+                    .is_some_and(|first| strip_bonded_prefix(&first).is_some())
+            {
+                continue;
+            }
             if raw.contains('\n') {
                 let joined = clean_wegame_text(&raw.replace('\n', " "));
-                if !joined.is_empty()
-                    && let Ok(res) = decode(&joined)
-                    && matches!(res.as_slice(), [LineDecode::Resolved(_)])
-                {
-                    to_decode.push(joined);
-                    continue;
+                if !joined.is_empty() {
+                    let mut res = decode(&joined)?;
+                    if res.len() == 1 && matches!(res[0], LineDecode::Resolved(_)) {
+                        results.push(res.pop().unwrap());
+                        continue;
+                    }
                 }
             }
             for sub in raw.split('\n') {
@@ -349,17 +373,11 @@ impl<'a> WeGameImport<'a> {
                 if line.is_empty() {
                     continue;
                 }
-                // Named sockets supply Bonded stats at evaluation time.
-                if has_augments
-                    && line.split_once([':', '：']).is_some_and(|(tag, _)| {
-                        matches!(tag, "纽带" | "羁绊" | "羈絆")
-                            || tag.eq_ignore_ascii_case("Bonded")
-                    })
-                {
+                if has_augments && strip_bonded_prefix(&line).is_some() {
                     continue;
                 }
                 if line.starts_with("获得技能")
-                    || line.starts_with("Grants Skill:")
+                    || is_granted_skill_line(&line)
                     || line.starts_with("使用条件：")
                     || line == "插槽绑定"
                     || line.eq_ignore_ascii_case("Socket Bound")
@@ -388,13 +406,16 @@ impl<'a> WeGameImport<'a> {
                 to_decode.push(line);
             }
         }
-        if to_decode.is_empty() {
+        if results.is_empty() && to_decode.is_empty() {
             return Ok(());
         }
-        let block = to_decode.join("\n");
+        if !to_decode.is_empty() {
+            let block = to_decode.join("\n");
+            results.extend(decode(&block)?);
+        }
         let mut local = Vec::new();
         let mut global = Vec::new();
-        for result in decode(&block)? {
+        for result in results {
             let (line, code, reason) = match result {
                 LineDecode::Resolved(c) => {
                     for s in c.slots {
@@ -658,45 +679,44 @@ pub fn import_wegame_json(
             .iter()
             .position(|&id| inv == id)
             .map(|i| i as u8 + 1);
+        let emit_spirit = base.is_some() && inv != "Chakra" && !spirit.is_empty();
+        let header_spirit = if emit_spirit { spirit.as_slice() } else { &[] };
         for (suffix, mods) in ["", ":rune"].into_iter().zip(item_mods(item)) {
             let from = build.packets.len();
             import.decode_mod_lines(
                 mods,
                 mod_slot,
                 &format!("wg_item:{i}:{inv}{suffix}"),
-                (!runes.is_empty(), &spirit),
+                (!runes.is_empty(), header_spirit),
                 &mut build.packets,
                 &mut build.allocated_passives,
             )?;
             for packet in &mut build.packets[from..] {
                 packet.provenance.unique = unique;
-                packet.provenance.ring = ring;
                 packet.provenance.mod_tags = (!suffix.is_empty()).then(|| "".into());
             }
         }
-        if let Some(p) = build.packets.get_mut(start)
-            && !runes.is_empty()
-        {
-            p.provenance.augments = Some(Box::new(crate::Augments::new(runes)));
-        }
-        if item["corrupted"] == true {
-            equipment::record_corruption(&mut build, start, slot);
-        }
-        if let Some(base) = base {
-            if inv != "Chakra" && !spirit.is_empty() {
-                build.packets.push(equipment::spirit_packet(
-                    format!("wg_spirit:{i}:{inv}"),
-                    mod_slot,
-                    spirit,
-                    unique,
-                ));
-            }
-            let charm = item["x"]
-                .as_u64()
-                .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
-                .map(|x| (x - 1) as u8);
-            equipment::attach_item(&mut build, start, base, quality, charm, unique);
-        }
+        let charm = item["x"]
+            .as_u64()
+            .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
+            .map(|x| (x - 1) as u8);
+        equipment::finalize_equipped(
+            &mut build,
+            equipment::EquippedFinalize {
+                start,
+                slot,
+                mod_slot,
+                base,
+                quality,
+                unique,
+                corrupted_source: (item["corrupted"] == true)
+                    .then(|| format!("wg_item:{i}:{inv}:corrupted")),
+                ring,
+                charm,
+                augments: (!runes.is_empty()).then(|| Box::new(crate::Augments::new(runes))),
+                spirit: emit_spirit.then(|| (format!("wg_spirit:{i}:{inv}"), spirit)),
+            },
+        );
     }
 
     // GetJewels encodes the array either directly or as a JSON string.

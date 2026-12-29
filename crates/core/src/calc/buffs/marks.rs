@@ -60,6 +60,13 @@ pub(super) struct Activation {
 }
 
 impl Activation {
+    pub(super) fn relevant_var(&self) -> V {
+        match self.effect {
+            Effect::Elemental { clock, .. } => clock,
+            Effect::Predator { .. } => V::MarkedTargetEnemies,
+        }
+    }
+
     pub(super) fn take(
         stats: &mut BTreeMap<&str, f64>,
         local: &mut super::LocalBonuses,

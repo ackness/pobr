@@ -83,7 +83,7 @@ export function PaperDoll({
     const sprite = resolveItemSprite(
       manifest,
       baseId,
-      item?.rarity === "UNIQUE" ? item.title : item?.baseName,
+      item?.rarity === "UNIQUE" ? item.title : undefined,
       item?.baseName,
     );
     const displayName =

@@ -68,7 +68,7 @@ impl Grant {
         Some(Self::Sigil(var, params, delay))
     }
 
-    fn input(&self) -> V {
+    pub(super) fn input(&self) -> V {
         match self {
             Self::Tempest(_) => V::SecondsSinceInsideManaTempest,
             Self::Pinnacle(_) => V::SecondsSincePinnacleOfPower,

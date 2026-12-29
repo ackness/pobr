@@ -459,21 +459,27 @@ impl StatSnapshot {
             }
             C::DualWielding => self.dual_wielding,
             C::OnFullEs => has(cond) && self.stat(StatRef::CurrentEsPct) == 100.,
-            C::OnLowMana if self.vars.contains_key(&V::MissingManaPct) => {
-                self.max_mana > 0. && self.var(V::MissingManaPct) >= 65.
+            C::OnLowMana => {
+                self.max_mana > 0.
+                    && self
+                        .vars
+                        .get(&V::MissingManaPct)
+                        .map_or_else(|| has(cond), |&v| v >= 65.)
             }
             C::HighMana => {
                 self.max_mana > 0.
-                    && self.vars.get(&V::MissingManaPct).map_or_else(
+                    && (self.vars.get(&V::MissingManaPct).map_or_else(
                         || !has(C::OnLowMana) && (has(cond) || has(C::Above90PctMana)),
                         |&v| v <= 35.,
-                    )
+                    ) || self.full_mana_on_low_mana && self.has_cond(C::OnLowMana))
             }
             C::Above90PctMana => {
-                self.vars
-                    .get(&V::MissingManaPct)
-                    .map_or_else(|| has(cond), |&v| self.max_mana > 0. && v < 10.)
-                    || self.full_mana_on_low_mana && self.has_cond(C::OnLowMana)
+                self.max_mana > 0.
+                    && (self
+                        .vars
+                        .get(&V::MissingManaPct)
+                        .map_or_else(|| has(cond), |&v| v < 10.)
+                        || self.full_mana_on_low_mana && self.has_cond(C::OnLowMana))
             }
             C::OnLowLife => self.always_low_life || has(C::OnLowLife),
             C::DuringFlask => self.flask_always_active || has(C::DuringFlask),

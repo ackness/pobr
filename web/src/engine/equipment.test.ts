@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   decodeEquipment,
+  equipmentEntries,
   equipmentProbe,
-  equipmentLines,
   evaluateEquipment,
   findItemBase,
   occupiedSlots,
@@ -168,6 +168,26 @@ describe("equipment comparison", () => {
     expect(build.packets).toHaveLength(6);
     expect(build.equipped_bases).toHaveLength(2);
   });
+  test("clears and replaces roll-less corrupted Ring 3 marker packets from PoB2 and WeGame imports", () => {
+    for (const [importedId, markerId] of [
+      ["2", "import_item_2_corrupted"],
+      ["wg_eq_2", "wg_item:1:Ring3:corrupted"],
+    ] as const) {
+      const build = equipped(["jewellery", ring], ["jewellery", ring2], ["jewellery", ring]);
+      build.packets = [
+        packet("ui_slot:ring1"),
+        {
+          ...packet(markerId),
+          provenance: { entity_id: ring, origin: "imported", ring: 3, counts_corrupted_item: true },
+        },
+      ];
+      const ctx = { ...engine(build), slotItemIds: { ring3: importedId } };
+      const cleared = equipmentProbe(ctx, { slot: "ring3" }).spec;
+      expect(cleared.packets?.map((p) => p.instance_id)).toEqual(["ui_slot:ring1"]);
+      const replaced = equipmentProbe(ctx, { slot: "ring3", item: whiteItem(ring2) }).spec;
+      expect(replaced.packets?.map((p) => p.instance_id)).toEqual(["ui_slot:ring1"]);
+    }
+  });
   test("keeps a sparse Ring 2 in place when Ring 1 is filled or emptied", () => {
     const build = equipped(["jewellery", ring2]);
     const ctx = { ...engine(build), slotItemIds: { ring2: "wg_eq_2" } };
@@ -307,13 +327,13 @@ Implicits: 4
 {enchant}+5 to Dexterity
 {custom}+1 to Intelligence
 {crafted}+25% to Fire Resistance`);
-    expect(equipmentLines(item, true)).toEqual([
+    expect(equipmentEntries(item, true).map((e) => e.text)).toEqual([
       "+90 to maximum Life",
       "+5 to Dexterity",
       "+1 to Intelligence",
       "+25% to Fire Resistance",
     ]);
-    expect(equipmentLines(item, false)).toEqual([...item.implicits, ...item.explicits]);
+    expect(equipmentEntries(item, false).map((e) => e.text)).toEqual([...item.implicits, ...item.explicits]);
   });
   test("a socket stays attached to its item and its Bonded text is not a second roll", async () => {
     const raw = "Rarity: RARE\nTest\nGold Gloves\nRune: Perfect Body Rune\nImplicits: 2\n{rune}+90 to maximum Life\n{rune}Bonded: +20 to maximum Life";
@@ -491,6 +511,7 @@ describe("trade item import", () => {
       ring,
       "en",
     );
+    expect(decodedRune.omitted).toBe(0);
     const reloadedRune = parseEquipmentText("vault2", decodedRune.rawText);
     expect(reloadedRune.implicits).toEqual([
       "+10 to Strength",
@@ -498,7 +519,66 @@ describe("trade item import", () => {
       "Adds 1 to 4 Physical Damage to Attacks",
     ]);
     expect(reloadedRune.explicits).toEqual([]);
-    expect(equipmentLines(reloadedRune, true)).toEqual(["+10 to Strength", "+20 to maximum Life"]);
+    expect(equipmentEntries(reloadedRune, true).map((e) => e.text)).toEqual([
+      "+10 to Strength",
+      "+20 to maximum Life",
+    ]);
+
+    // Standard base implicit + explicit ring with automatic base implicits reports zero omitted lines.
+    const stdRing = parseTradeItems(JSON.stringify({
+      ...source,
+      runeMods: [],
+      implicitMods: ["Adds 1 to 4 Physical Damage to Attacks"],
+      explicitMods: ["+10 to Strength"],
+    }))[0]!.item;
+    const decodedStd = await decodeEquipment(
+      { catalog: null, build: createBlankBuild(), decodeItemText: ctx.decodeItemText },
+      "ring1",
+      stdRing,
+      ring,
+      "en",
+    );
+    expect(decodedStd.automaticImplicits).toBe(true);
+    expect(decodedStd.omitted).toBe(0);
+    expect(decodedStd.slots.map((s) => [s.stat_id, s.value])).toEqual([["str", 10]]);
+    expect(
+      resolveEquipmentLines(stdRing, decodedStd.lines, undefined, decodedStd.splitDelta, decodedStd.automaticImplicits)
+        .omitted,
+    ).toBe(0);
+
+    // Mutated, corrupted, and unique implicits remain omitted under automatic base implicits so comparisons stay honest.
+    const mutatedRing = parseTradeItems(JSON.stringify(source))[0]!.item;
+    const mutatedCtx = {
+      ...engine(),
+      catalog: { baseById: new Map([[ring, ironRing]]) },
+      decodeItemText: async (text: string) =>
+        text.split("\n").map(() => ({ status: "resolved" as const, slots })),
+      evalBatch: async () => ({
+        metric_ids: ["max_life"] as const,
+        values: [100, 120],
+        complete: [true, true],
+      }),
+    };
+    const decodedMutated = await decodeEquipment(mutatedCtx, "ring1", mutatedRing, ring, "zh-CN");
+    expect(decodedMutated.automaticImplicits).toBe(true);
+    expect(decodedMutated.omitted).toBe(1);
+    const [mutatedImpact] = await evaluateEquipment(mutatedCtx, [{ slot: "ring1", item: decodedMutated }]);
+    expect(mutatedImpact!.after.complete).toBe(false);
+
+    const corruptedRing = parseTradeItems(
+      JSON.stringify({
+        ...source,
+        corrupted: true,
+        implicitMods: ["Adds 1 to 4 Physical Damage to Attacks"],
+        explicitMods: ["+10 to Strength"],
+      }),
+    )[0]!.item;
+    const decodedCorrupted = await decodeEquipment(mutatedCtx, "ring1", corruptedRing, ring, "en");
+    expect(decodedCorrupted.omitted).toBe(1);
+
+    const uniqueImplicit = uniqueDrafts(50).find((i) => i.title === "Duskblight")!;
+    const decodedUnique = await decodeEquipment(mutatedCtx, "boots", uniqueImplicit, "boots", "en");
+    expect(decodedUnique.omitted).toBe(1);
 
     // Raw clipboard pastes with an unmodeled skill grant keep it in omitted coverage diagnostics.
     const pasted = parseEquipmentText(

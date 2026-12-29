@@ -7,17 +7,16 @@ use MetricId::*;
 use ScenarioVar::{Rage, TailwindStacks};
 use SlotKind::{Shield, WeaponMain, WeaponOff};
 use common::{
-    activate, add_passives, add_stat, approx_strict as approx, assert_complete, assert_reason,
-    assert_rejected, assert_rejected_stat, assert_same_unsupported, checked, complete_metrics,
-    equip_armour, eval_build, eval_pack, item_pkt, jewellery, level_20, link_buff,
-    link_main_support, load_pack, local_roll, main_hand, passive_build, passive_pkt, physical,
-    set_var, skill, spell, with_condition, with_support,
+    activate, add_passives, add_stat, approx, assert_complete, assert_pack, assert_pack_values,
+    assert_reason, assert_rejected, assert_rejected_stat, assert_same_unsupported, assert_values,
+    checked, complete_metrics, equip_armour, eval_build, eval_pack, item_pkt, jewellery, level_20,
+    link_buff, link_main_support, load_pack, local_roll, main_hand, pack_eval, passive_build,
+    passive_pkt, physical, set_var, skill, spell, with_condition, with_support,
 };
 use pobr_core::{
     ArmourOverride, BaseItemRecord, BuildSpec, ConditionKey, DamageType, EvalReport, GamePack,
     MetricId, ScenarioVar, SlotKind, SpellSpec, WeaponSpec,
 };
-use std::sync::Arc;
 
 const PHYS_LEECH: &str = "base_life_leech_from_physical_attack_damage_permyriad";
 const SKILL_PHYS_TO_FIRE: &str = "active_skill_base_physical_damage_%_to_convert_to_fire";
@@ -106,32 +105,6 @@ fn armour_override(slot: SlotKind, id: &str, armour: f64, block: f64) -> ArmourO
 }
 
 #[track_caller]
-fn assert_metrics<const N: usize>(build: BuildSpec, expected: [(MetricId, f64); N]) -> EvalReport {
-    check_metrics(expected, |ids| eval_build(build, ids))
-}
-
-#[track_caller]
-fn assert_pack_metrics<const N: usize>(
-    pack: &Arc<GamePack>,
-    build: BuildSpec,
-    expected: [(MetricId, f64); N],
-) -> EvalReport {
-    check_metrics(expected, |ids| eval_pack(pack, build, ids))
-}
-
-#[track_caller]
-fn check_metrics<const N: usize>(
-    expected: [(MetricId, f64); N],
-    eval: impl FnOnce(&[MetricId]) -> EvalReport,
-) -> EvalReport {
-    let r = checked(eval(&expected.map(|(id, _)| id)));
-    for (id, value) in expected {
-        approx(r.metrics[&id], value);
-    }
-    r
-}
-
-#[track_caller]
 fn complete_pair(id: MetricId, before: EvalReport, after: EvalReport) -> (f64, f64) {
     let before = complete_metrics(before);
     let after = complete_metrics(after);
@@ -153,29 +126,28 @@ fn assert_unsupported_stats(r: &EvalReport, expected: &[&str]) {
 
 #[track_caller]
 fn assert_hit(build: BuildSpec, expected: f64) {
-    assert_metrics(build, [(MainHandAvgHit, expected)]);
+    assert_values(build, [(MainHandAvgHit, expected)]);
 }
 
 #[track_caller]
-fn pack_metric(pack: &Arc<GamePack>, build: BuildSpec, id: MetricId) -> f64 {
-    eval_pack(pack, build, &[id]).metrics[&id]
+fn pack_metric(build: BuildSpec, id: MetricId) -> f64 {
+    pack_eval(build, &[id]).metrics[&id]
 }
 
 #[track_caller]
-fn assert_pack_hit(pack: &Arc<GamePack>, build: BuildSpec, expected: f64) -> EvalReport {
-    assert_pack_metrics(pack, build, [(MainHandAvgHit, expected)])
+fn assert_pack_hit(build: BuildSpec, expected: f64) -> EvalReport {
+    assert_pack(build, [(MainHandAvgHit, expected)])
 }
 
 #[test]
 fn weapon_damage_conditions_distinguish_empty_range_from_not_surrounded() {
     use ScenarioVar::NearbyEnemies;
-    let Some(pack) = load_pack() else { return };
     let mut b = weapon_without_implicits(BASIC_SPEAR);
     b.allocated_passives.push(9227);
     let run = |b: &BuildSpec, kind: &str| {
         let mut b = b.clone();
         b.active_skill_types.push(kind.into());
-        eval_pack(&pack, b, &[MainHandAvgHit])
+        pack_eval(b, &[MainHandAvgHit])
     };
     let hit = |b: &BuildSpec, kind| checked(run(b, kind)).metrics[&MainHandAvgHit];
     let missing = run(&b, "Projectile");
@@ -219,12 +191,11 @@ fn weapon_damage_conditions_distinguish_empty_range_from_not_surrounded() {
     approx(hit(&b, "Melee"), 5.5 * 1.25);
     b.equipped_bases.push((WeaponOff, BASIC_SPEAR.into()));
     let expected = [(MainHandAvgHit, 5.5 * 1.25), (OffHandAvgHit, 7. * 1.75)];
-    assert_pack_metrics(&pack, b, expected);
+    assert_pack(b, expected);
 }
 
 #[test]
 fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
-    let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec::default();
     common::equip_bow(&mut b);
     let bow_mods = [
@@ -234,33 +205,33 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
         ("spell_bow_damage_+%", 30.),
     ];
     add_passives(&mut b, "bow", &bow_mods);
-    assert_pack_hit(&pack, b.clone(), 7.5 * 1.2);
+    assert_pack_hit(b.clone(), 7.5 * 1.2);
     let id = "local_mana_leech_from_physical_damage_permyriad";
     b.packets
         .push(item_pkt("quiver", SlotKind::Quiver, &[(id, 1000., true)]));
-    let attack = eval_pack(&pack, b.clone(), &[]);
+    let attack = pack_eval(b.clone(), &[]);
     approx(attack.skill_use["unresisted_mana_leech"], 0.9);
     b.spell_base = fire_spell().spell_base;
-    let spell = assert_pack_hit(&pack, b.clone(), 130.);
+    let spell = assert_pack_hit(b.clone(), 130.);
     assert!(!spell.skill_use.contains_key("unresisted_mana_leech"));
     b.equipped_bases.clear();
-    assert_rejected_stat(&eval_pack(&pack, b, &[]), "unexecuted_mod_key", id);
+    assert_rejected_stat(&pack_eval(b, &[]), "unexecuted_mod_key", id);
     let mut b = weapon_without_implicits(BASIC_SPEAR);
     // +12% damage with a wand equipped, +15% spell damage with a martial weapon equipped.
     b.allocated_passives = vec![63, 5766];
     b.equipped_bases.push((WeaponOff, BASIC_WAND.into()));
-    assert_pack_hit(&pack, b.clone(), 7. * 1.12);
+    assert_pack_hit(b.clone(), 7. * 1.12);
     b.spell_base = fire_spell().spell_base;
-    assert_pack_hit(&pack, b.clone(), 127.);
+    assert_pack_hit(b.clone(), 127.);
     add_stat(&mut b, "dual", "spell_damage_+%_while_dual_wielding", 20.);
-    assert_pack_hit(&pack, b.clone(), 127.); // A wand is not a second martial weapon.
+    assert_pack_hit(b.clone(), 127.); // A wand is not a second martial weapon.
     b.equipped_bases[1].1 = BASIC_SPEAR.into();
-    assert_pack_hit(&pack, b.clone(), 135.);
+    assert_pack_hit(b.clone(), 135.);
     b.equipped_bases = vec![
         (WeaponMain, BASIC_WAND.into()),
         (WeaponOff, BASIC_SHIELD.into()),
     ];
-    assert_pack_hit(&pack, b, 112.);
+    assert_pack_hit(b, 112.);
     for id in [
         "lightning_arrow_damage_+%",
         "lightning_strike_damage_+%_final_per_power_charge",
@@ -296,7 +267,6 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
 
 #[test]
 fn weapon_class_and_hand_do_not_imply_a_melee_hit() {
-    let Some(pack) = load_pack() else { return };
     let crossbow = "Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1";
     let rapier = "one_handed_melee_critical_strike_multiplier_+";
     // Both Rapier and Crossbow Critical Damage increase the bonus. Greatsword adds to its base.
@@ -309,22 +279,21 @@ fn weapon_class_and_hand_do_not_imply_a_melee_hit() {
         let mut b = weapon_without_implicits(base);
         b.active_skill_types.push("Projectile".into());
         add_stat(&mut b, "weapon", rapier, 30.);
-        approx(pack_metric(&pack, b.clone(), CritMult), rapier_only);
+        approx(pack_metric(b.clone(), CritMult), rapier_only);
         b.weapons.clear(); // Use only the equipped base, including a wand with no attack.
         b.allocated_passives = vec![12751, 29997, 11410, 31763, 10048, 630];
-        assert_pack_metrics(&pack, b.clone(), [(MainHandAvgHit, hit), (CritMult, bonus)]);
+        assert_pack(b.clone(), [(MainHandAvgHit, hit), (CritMult, bonus)]);
         b.spell_base = fire_spell().spell_base;
-        approx(pack_metric(&pack, b, AreaOfEffect), area);
+        approx(pack_metric(b, AreaOfEffect), area);
     }
     let mut mixed = weapon_without_implicits(BASIC_STAFF);
     mixed.equipped_bases.push((WeaponOff, BASIC_SPEAR.into()));
     mixed.allocated_passives.push(11410);
-    approx(pack_metric(&pack, mixed, AreaOfEffect), 100.);
+    approx(pack_metric(mixed, AreaOfEffect), 100.);
 }
 
 #[test]
 fn wielding_checks_equipment_even_when_the_skill_uses_no_weapon() {
-    let Some(pack) = load_pack() else { return };
     let increases = [
         ("global_armour_evasion_energy_shield_+%", 50.),
         ("base_critical_strike_multiplier_+", 20.),
@@ -352,7 +321,7 @@ fn wielding_checks_equipment_even_when_the_skill_uses_no_weapon() {
         }
         b.spell_base = if spell { fire_spell().spell_base } else { None };
         b.attack_base = (!spell).then(|| vec![main_hand(10., 1., 0.)]);
-        let m = complete_metrics(eval_pack(&pack, b, &metrics));
+        let m = complete_metrics(pack_eval(b, &metrics));
         for (metric, value) in metrics.into_iter().zip(expected) {
             approx(m[&metric], value);
         }
@@ -361,7 +330,6 @@ fn wielding_checks_equipment_even_when_the_skill_uses_no_weapon() {
 
 #[test]
 fn alternating_attacks_use_each_weapons_speed_regardless_of_import_order() {
-    let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {
         weapons: vec![],
         equipped_bases: vec![
@@ -387,21 +355,20 @@ fn alternating_attacks_use_each_weapons_speed_regardless_of_import_order() {
         (HitDps, (83. + 54.5) * 3.12 * cycle),
     ];
     for _ in 0..2 {
-        assert_pack_metrics(&pack, b.clone(), expected);
+        assert_pack(b.clone(), expected);
         b.equipped_bases.reverse();
     }
 }
 
 #[test]
 fn shared_tree_positions_use_the_selected_class_effect() {
-    let Some(pack) = load_pack() else { return };
     let hit = |class: &str, nodes: &[u32]| {
         let b = BuildSpec {
             class_name: class.into(),
             allocated_passives: nodes.to_vec(),
             ..skill("LightningBoltPlayer", 20)
         };
-        pack_metric(&pack, b, MainHandAvgHit)
+        pack_metric(b, MainHandAvgHit)
     };
     let base = hit("Witch", &[]);
     assert!(base > 0.);
@@ -507,9 +474,51 @@ fn conditional_hit_modifiers_follow_the_target_and_striking_hand() {
         50.,
     ));
     dual.scenario.enemy_resists[DamageType::Cold.idx()] = 60.;
-    assert_metrics(dual.clone(), [(MainHandAvgHit, 40.), (OffHandAvgHit, 40.)]);
+    assert_values(dual.clone(), [(MainHandAvgHit, 40.), (OffHandAvgHit, 40.)]);
     activate(&mut dual, ConditionKey::EnemyFrozen);
-    assert_metrics(dual, [(MainHandAvgHit, 40.), (OffHandAvgHit, 90.)]);
+    assert_values(dual, [(MainHandAvgHit, 40.), (OffHandAvgHit, 90.)]);
+
+    // local_elemental_penetration_% is SelfItem-scoped: off-hand only, never main-hand, spells, or non-weapons.
+    let mut elem = physical_with(100., "fire", &[(SKILL_PHYS_TO_FIRE, 100.)]);
+    elem.weapons.push(weapon(WeaponOff, 100., 100.));
+    elem.packets.push(local_roll(
+        "off_elem_pen",
+        WeaponOff,
+        "local_elemental_penetration_%",
+        25.,
+    ));
+    elem.scenario.enemy_resists[DamageType::Fire.idx()] = 50.;
+    assert_values(elem.clone(), [(MainHandAvgHit, 50.), (OffHandAvgHit, 75.)]);
+
+    let mut cast = BuildSpec {
+        weapons: vec![main_hand(100., 1., 0.)],
+        spell_base: Some(spell(&[DamageType::Fire], 100.)),
+        packets: vec![local_roll(
+            "mh_elem_pen",
+            WeaponMain,
+            "local_elemental_penetration_%",
+            25.,
+        )],
+        ..Default::default()
+    };
+    cast.scenario.enemy_resists[DamageType::Fire.idx()] = 50.;
+    assert_values(cast, [(MainHandAvgHit, 50.)]);
+
+    let non_weapon = BuildSpec {
+        weapons: vec![main_hand(100., 1., 0.)],
+        packets: vec![local_roll(
+            "ring_elem_pen",
+            SlotKind::Jewellery,
+            "local_elemental_penetration_%",
+            25.,
+        )],
+        ..Default::default()
+    };
+    assert_rejected_stat(
+        &eval_build(non_weapon, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "local_elemental_penetration_%",
+    );
 }
 
 #[test]
@@ -630,7 +639,6 @@ fn armour_break_uses_each_hands_mitigated_hit_and_critical_roll() {
 
 #[test]
 fn repeats_count_full_applications_but_mitigate_their_own_damage() {
-    let Some(pack) = load_pack() else { return };
     let mut b = physical(100.);
     b.skill_level = Some(("MeleeBowPlayer".into(), 1));
     b.active_buffs.push(level_20("BarragePlayer"));
@@ -642,7 +650,7 @@ fn repeats_count_full_applications_but_mitigate_their_own_damage() {
         10.,
     );
     add_stat(&mut b, "poison", "base_chance_to_poison_on_hit_%", 100.);
-    let run = |b| checked(eval_pack(&pack, b, &[MainHandAvgHit, HitDps, PoisonDps]));
+    let run = |b| checked(pack_eval(b, &[MainHandAvgHit, HitDps, PoisonDps]));
     let r = run(b.clone());
     approx(r.metrics[&MainHandAvgHit], 50.);
     approx(r.metrics[&HitDps], 50. + 2. * 50. / 3.);
@@ -667,7 +675,7 @@ fn repeats_count_full_applications_but_mitigate_their_own_damage() {
         ];
         add_passives(&mut slam, "slams", &aftershocks);
         let metrics = [MainHandAvgHit, CombinedAps, HitDps, AreaOfEffect];
-        let r = eval_pack(&pack, slam, &metrics);
+        let r = pack_eval(slam, &metrics);
         let single = r.metrics[&MainHandAvgHit] * r.metrics[&CombinedAps];
         approx(r.metrics[&HitDps], single * (1. + count * damage / 100.));
         approx(r.metrics[&AreaOfEffect], 100.);
@@ -682,7 +690,6 @@ fn repeats_count_full_applications_but_mitigate_their_own_damage() {
 
 #[test]
 fn leech_uses_damage_taken_per_hand_and_separates_rate_from_amount() {
-    let Some(pack) = load_pack() else { return };
     let leech = [
         (PHYS_LEECH, 1000.),
         (
@@ -709,7 +716,7 @@ fn leech_uses_damage_taken_per_hand_and_separates_rate_from_amount() {
         "local_life_leech_from_physical_damage_permyriad",
         1000.,
     ));
-    let r = assert_pack_metrics(&pack, b.clone(), [(LifeLeechAmount, 120.)]);
+    let r = assert_pack(b.clone(), [(LifeLeechAmount, 120.)]);
     for (key, value) in [
         ("life_leech", 750. * 0.12 * 0.0684),
         ("off_hand_life_leech", 750. * 0.24 * 0.0684),
@@ -722,7 +729,7 @@ fn leech_uses_damage_taken_per_hand_and_separates_rate_from_amount() {
         approx(r.skill_use[key], value);
     }
     add_stat(&mut b, "block", "base_cannot_leech_mana", 1.);
-    approx(eval_pack(&pack, b, &[]).skill_use["mana_leech"], 0.);
+    approx(pack_eval(b, &[]).skill_use["mana_leech"], 0.);
 }
 
 #[test]
@@ -740,7 +747,7 @@ fn leech_caps_each_crit_outcome_and_never_uses_attack_modifiers_for_spells() {
         ..Default::default()
     });
     b.scenario.apply_crit_average = true;
-    let r = assert_metrics(b.clone(), [(MainHandAvgHit, 45000.)]);
+    let r = assert_values(b.clone(), [(MainHandAvgHit, 45000.)]);
     approx(r.skill_use["unresisted_es_leech"], 35000. * 0.2);
     assert!(!r.skill_use.contains_key("unresisted_life_leech"));
     add_stat(&mut b, "force", INEVITABLE, -50.);
@@ -748,9 +755,46 @@ fn leech_caps_each_crit_outcome_and_never_uses_attack_modifiers_for_spells() {
     for (average, hit, capped) in [(true, 48750., 37500.), (false, 30000., 30000.)] {
         b.scenario.apply_crit_average = average;
         let expected = [(MainHandAvgHit, hit), (CritChance, 1.), (CritMult, 1.625)];
-        let r = assert_metrics(b.clone(), expected);
+        let r = assert_values(b.clone(), expected);
         approx(r.skill_use["unresisted_es_leech"], capped * 0.2);
     }
+
+    // LeechToEs preserves elemental-as-life-leech contributions (src = Life, pool = ES).
+    let fire_es = [
+        (PHYS_LEECH, 1000.),
+        (SKILL_PHYS_TO_FIRE, 100.),
+        ("life_leech_also_recovers_based_on_fire_damage", 1.),
+        ("convert_all_life_leech_to_energy_shield_leech", 1.),
+    ];
+    let r_es = assert_values(
+        physical_with(1000., "fire_es", &fire_es),
+        [(MainHandAvgHit, 1000.)],
+    );
+    approx(r_es.skill_use["unresisted_es_leech"], 100.);
+    assert!(!r_es.skill_use.contains_key("unresisted_life_leech"));
+}
+
+#[test]
+fn enemy_phys_dr_combines_additively_with_armour_and_respects_ignore_phys_dr() {
+    let mut b = physical(100.);
+    b.scenario.enemy_resists[0] = 50.;
+    b.scenario.enemy_armour = Some(1000.); // 50% armour PDR vs 100 hit
+    // 50% base PDR + 50% armour PDR = 100%, clamped additively to 90% -> 10 damage.
+    assert_values(b.clone(), [(MainHandAvgHit, 10.)]);
+
+    // Crushed (-15% PDR) reduces 50% + 50% = 100% -> 85% before the 90% cap -> 15 damage.
+    let mut crushed = b.clone();
+    activate(&mut crushed, ConditionKey::EnemyCrushed);
+    assert_values(crushed, [(MainHandAvgHit, 15.)]);
+
+    // IgnorePhysDrChance = 100% ignores total physical DR including enemy_resists[0] (-> 100 damage).
+    add_stat(
+        &mut b,
+        "ignore_pdr",
+        "hits_ignore_enemy_monster_physical_damage_reduction_%_chance",
+        100.,
+    );
+    assert_values(b, [(MainHandAvgHit, 100.)]);
 }
 
 const INEVITABLE: &str =
@@ -772,7 +816,7 @@ fn critical_rolls_pass_through_armour_before_averaging() {
     let forced = 0.5 * crit + 0.25 * (armour(150.) + normal) * 1.2;
     for (pct, chance, hit) in [(0., 0., normal), (100., 1., crit), (50., 1., forced)] {
         b.weapons[0].base_crit_pct = pct;
-        assert_metrics(b.clone(), [(MainHandAvgHit, hit), (CritChance, chance)]);
+        assert_values(b.clone(), [(MainHandAvgHit, hit), (CritChance, chance)]);
     }
     b.minion = Some(pobr_core::MinionSpec {
         base_damage: 100.,
@@ -793,16 +837,15 @@ fn critical_rolls_pass_through_armour_before_averaging() {
         (CritChance, 0.5),
         (MinionDps, expected),
     ];
-    assert_metrics(b, expected);
+    assert_values(b, expected);
 }
 
 #[test]
 fn combo_damage_uses_only_the_selected_skills_expenditure() {
-    let Some(pack) = load_pack() else { return };
     let mut b = physical(100.);
     b.skill_level = Some(level_20("EarthshatterPlayer"));
     b.allocated_passives.push(25362); // 20% attack damage, plus 8% per Combo spent (up to 40%).
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, AreaOfEffect]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, AreaOfEffect]);
     let variable = "SupportCulminationPlayer";
     assert_reason(
         &run(with_support(b.clone(), variable)),
@@ -835,7 +878,6 @@ fn combo_damage_uses_only_the_selected_skills_expenditure() {
 
 #[test]
 fn combo_parts_inherit_conversion_but_only_ordinary_strikes_gain_speed() {
-    let Some(pack) = load_pack() else { return };
     let mut b = physical_with(100., "cold", &[("cold_damage_+%", 100.)]);
     b.skill_level = Some(level_20("IceStrikePlayer"));
     let repeat = "SupportCrescendoPlayerTwo";
@@ -848,7 +890,7 @@ fn combo_parts_inherit_conversion_but_only_ordinary_strikes_gain_speed() {
     ] {
         b.skill_set_index = index;
         let expected = [(MainHandAps, speed), (MainHandAvgHit, hit * 1.8)];
-        let r = assert_pack_metrics(&pack, with_support(b.clone(), link), expected);
+        let r = assert_pack(with_support(b.clone(), link), expected);
         approx(
             r.skill_use["consecutive_final_strikes"],
             1. + f64::from(link == repeat),
@@ -857,7 +899,7 @@ fn combo_parts_inherit_conversion_but_only_ordinary_strikes_gain_speed() {
     }
     b.skill_level = Some(level_20("TempestFlurryPlayer"));
     b.skill_set_index = 1;
-    let r = eval_pack(&pack, b, &[MainHandAvgHit, MainHandAps]);
+    let r = pack_eval(b, &[MainHandAvgHit, MainHandAps]);
     approx(r.metrics[&MainHandAvgHit], 140.);
     approx(r.metrics[&MainHandAps], 1.4 * 0.65);
 }
@@ -959,7 +1001,7 @@ fn enemy_gains_use_the_original_hit_before_player_mitigation() {
             (FireMaxHit, 1000. / fire),
             (Ehp, 1000. / mixed),
         ];
-        assert_metrics(b.clone(), expected);
+        assert_values(b.clone(), expected);
     }
 }
 
@@ -996,7 +1038,7 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
             ],
             ..physical(100.0)
         };
-        assert_metrics(
+        assert_values(
             build.clone(),
             [(MainHandAvgHit, hit), (AllyInPresenceBonusDamage, bonus)],
         );
@@ -1022,7 +1064,7 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
                 (AllyInPresenceBonusDamage, shared),
                 (MinionAvgHit, 100. + gain),
             ];
-            assert_metrics(b, expected);
+            assert_values(b, expected);
         }
     };
 
@@ -1050,7 +1092,7 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
         ("local_maximum_added_fire_damage", 30.0, true),
     ]);
     check(&local, 40.0, 0.0, 7.5, 3.75);
-    let Some(pack) = load_pack() else { return };
+    let pack = load_pack();
     for (name, expected) in [
         ("Fanatic Bow", 60. * 1.2 + 46.),
         ("Bolting Quarterstaff", 58. * 1.2 + 50.5),
@@ -1062,7 +1104,7 @@ fn local_weapon_flat_ordering_and_no_physical_flag() {
         b.weapon_quality[0] = 20.;
         for imported in [true, false] {
             b.skip_base_implicits = imported;
-            assert_pack_hit(&pack, b.clone(), expected);
+            assert_pack_hit(b.clone(), expected);
         }
     }
 }
@@ -1128,7 +1170,6 @@ fn broken_armour_separates_damage_taken_from_armour_removed() {
 
 #[test]
 fn secondary_hits_add_native_adjustments_except_ignored_stats() {
-    let Some(pack) = load_pack() else { return };
     // Each second hit converts all physical damage (80 + 20).
     // Only the selected set contributes hit quality, even when both declare it.
     for (skill, base, chill) in [
@@ -1139,7 +1180,7 @@ fn secondary_hits_add_native_adjustments_except_ignored_stats() {
         b.skill_level = Some(level_20(skill));
         b.skill_quality = 20;
         b.skill_set_index = 1;
-        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+        let r = pack_eval(b, &[MainHandAvgHit]);
         approx(r.metrics[&MainHandAvgHit], base * 2.);
         approx(r.skill_use["chill_effect_mult"], chill);
     }
@@ -1150,7 +1191,7 @@ fn secondary_hits_add_native_adjustments_except_ignored_stats() {
         .into();
     for (index, hit) in [(0, 140.), (1, 507.)] {
         b.skill_set_index = index;
-        let r = eval_pack(&pack, b.clone(), &[HitDps]);
+        let r = pack_eval(b.clone(), &[HitDps]);
         approx(r.metrics[&HitDps], 2. * hit * 0.7 / 1.1);
     }
     // Action quality applies once. The middle part has its own speed multiplier.
@@ -1161,7 +1202,7 @@ fn secondary_hits_add_native_adjustments_except_ignored_stats() {
         for (index, rate) in rates.into_iter().enumerate() {
             let mut b = level_20_part(id, index as u8);
             b.skill_quality = 20;
-            approx(pack_metric(&pack, b, CombinedAps), rate);
+            approx(pack_metric(b, CombinedAps), rate);
         }
     }
     // The explosion inherits the spell range. The secondary projectiles replace it.
@@ -1172,7 +1213,7 @@ fn secondary_hits_add_native_adjustments_except_ignored_stats() {
     ] {
         let mut b = level_20_part(id, index);
         b.skill_quality = 20;
-        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+        let r = pack_eval(b, &[MainHandAvgHit]);
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(
             r.active_skill_stats["active_skill_base_area_of_effect_radius"].0,
@@ -1183,7 +1224,6 @@ fn secondary_hits_add_native_adjustments_except_ignored_stats() {
 
 #[test]
 fn damage_scope_follows_the_selected_part_without_changing_the_action() {
-    let Some(pack) = load_pack() else { return };
     let bonuses = [
         ("melee_damage_+%", 10.),
         ("area_damage_+%", 20.),
@@ -1213,9 +1253,9 @@ fn damage_scope_follows_the_selected_part_without_changing_the_action() {
         b.skill_set_index = part;
         b.equipped_bases.push((Shield, BASIC_SHIELD.into()));
         set_var(&mut b, ScenarioVar::FrenzyCharges, 1.);
-        let base = eval_pack(&pack, b.clone(), &metrics);
+        let base = pack_eval(b.clone(), &metrics);
         add_passives(&mut b, "delivery", &bonuses);
-        let boosted = eval_pack(&pack, b, &metrics);
+        let boosted = pack_eval(b, &metrics);
         approx(base.metrics[&MainHandAvgHit], hit);
         approx(boosted.metrics[&MainHandAvgHit], hit * multiplier);
         for key in [CombinedAps, AreaOfEffect, ProjectileCount] {
@@ -1226,8 +1266,7 @@ fn damage_scope_follows_the_selected_part_without_changing_the_action() {
 
 #[test]
 fn shield_attacks_use_their_own_damage_type_and_defence_steps() {
-    let Some(pack) = load_pack() else { return };
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CritChance]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, CritChance]);
     let cone = (106.5 + 20. * 7.) * 2.54;
     let spray = (129. + 30. * 6.) * 6.94 * 0.5;
     for (skill_id, part, armour, evasion, expected) in [
@@ -1268,7 +1307,6 @@ fn shield_attacks_use_their_own_damage_type_and_defence_steps() {
 
 #[test]
 fn intrinsic_attack_bases_belong_to_the_use_and_each_part_has_its_own_multiplier() {
-    let Some(pack) = load_pack() else { return };
     for (id, index, base, scale, crit) in [
         ("AcidicConcoctionPlayer", 0, 320., 2.81, 0.05),
         ("AcidicConcoctionPlayer", 2, 320., 7.35, 0.05),
@@ -1278,7 +1316,7 @@ fn intrinsic_attack_bases_belong_to_the_use_and_each_part_has_its_own_multiplier
         let mut b = level_20_part(id, index);
         for weapons in [vec![], vec![main_hand(2000., 3., 25.)]] {
             b.weapons = weapons;
-            let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit, MainHandAps, CritChance]);
+            let r = pack_eval(b.clone(), &[MainHandAvgHit, MainHandAps, CritChance]);
             approx(r.metrics[&MainHandAvgHit], base * scale);
             approx(r.metrics[&MainHandAps], 0.85 * 1000. / 714.);
             approx(r.metrics[&CritChance], crit);
@@ -1288,14 +1326,12 @@ fn intrinsic_attack_bases_belong_to_the_use_and_each_part_has_its_own_multiplier
 
 #[test]
 fn m2_monster_level_armour_reduces_physical_dps() {
-    let Some(pack) = load_pack() else { return };
-
     let at_level = |level, armour, evasion| {
         let mut b = BuildSpec::default();
         b.scenario.enemy_level = Some(level);
         b.scenario.enemy_armour = armour;
         b.scenario.enemy_evasion = evasion;
-        eval_pack(&pack, b, &[CombinedDps, MainHandAvgHit])
+        pack_eval(b, &[CombinedDps, MainHandAvgHit])
     };
     let r1 = at_level(1, None, None);
     let r80 = at_level(80, None, None);
@@ -1312,7 +1348,7 @@ fn m2_monster_level_armour_reduces_physical_dps() {
 
 #[test]
 fn m2_skill_level_hit_and_aps_delta_multipliers() {
-    let Some(pack) = load_pack() else { return };
+    let pack = load_pack();
     let weapon_base = pack
         .base_items
         .iter()
@@ -1366,7 +1402,7 @@ fn m2_armour_does_not_mitigate_gain_as_extra_elemental() {
 
 #[test]
 fn m2_unknown_packless_and_invalid_inputs_fail_closed() {
-    let Some(pack) = load_pack() else { return };
+    let pack = load_pack();
     let mut build = BuildSpec {
         allocated_passives: vec![999_999_999],
         equipped_bases: vec![(WeaponMain, "Metadata/Items/DoesNotExist".into())],
@@ -1412,7 +1448,7 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
         (MainHandAvgHit, 0.25 * 50. + 0.75 * 320.),
         (OffHandAvgHit, 225.),
     ];
-    assert_metrics(lucky, expected);
+    assert_values(lucky, expected);
 
     // PoE2 hit chance: base accuracy at level 90 (no class) = -6 + 6*90 = 534.
     // Adding +466 flat accuracy => 1000 vs enemy_evasion = 1000 => raw = 1250 / 1300 = 96.15% -> 96%.
@@ -1421,7 +1457,7 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
     acc.level = 90;
     acc.weapons[0].base_crit_pct = 10.0;
     acc.scenario.enemy_evasion = Some(1000.0);
-    assert_metrics(acc.clone(), [(MainHandAvgHit, 96.0), (CritChance, 0.096)]);
+    assert_values(acc.clone(), [(MainHandAvgHit, 96.0), (CritChance, 0.096)]);
     for (distance, expected) in [(20., 96.), (55., 81.), (90., 31.), (120., 31.)] {
         acc.scenario.enemy_distance = Some(distance);
         assert_hit(acc.clone(), expected);
@@ -1429,14 +1465,14 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
     let per = "critical_hit_damage_bonus_+1%_per_X_accuracy_rating";
     let range = [("accuracy_range_penalty_+%", -50.), (per, 333.)];
     add_passives(&mut acc, "range", &range);
-    assert_metrics(acc.clone(), [(MainHandAvgHit, 81.), (CritMult, 2.03)]);
+    assert_values(acc.clone(), [(MainHandAvgHit, 81.), (CritMult, 2.03)]);
     add_stat(&mut acc, "global", "base_critical_strike_multiplier_+", 50.);
     acc.packets.push(item_pkt(
         "local",
         WeaponMain,
         &[("local_critical_strike_multiplier_+", 20., true)],
     ));
-    assert_metrics(acc.clone(), [(CritMult, 1. + 1.2 * 1.53)]);
+    assert_values(acc.clone(), [(CritMult, 1. + 1.2 * 1.53)]);
     let mut exited = acc.clone();
     add_stat(
         &mut exited,
@@ -1446,7 +1482,7 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
     );
     for (age, mult) in [(3.999, 1.88), (4., 1.53)] {
         set_var(&mut exited, ScenarioVar::SecondsSinceEnemyLeftPresence, age);
-        assert_metrics(exited.clone(), [(CritMult, 1. + 1.2 * mult)]);
+        assert_values(exited.clone(), [(CritMult, 1. + 1.2 * mult)]);
     }
     let local = "local_weapon_accuracy_is_unaffected_by_distance";
     acc.packets
@@ -1471,7 +1507,7 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
             add_passives(&mut b, "hunter", bonuses);
         }
         b.scenario.conditions.extend(rarity);
-        assert_metrics(b, [(CombinedDps, 95. / (1. - skips))]);
+        assert_values(b, [(CombinedDps, 95. / (1. - skips))]);
     }
     let buff = "support_culling_strike_threshold_+%_on_cull_for_seconds_from_code";
     for (age, skips) in [(19.99, 0.12), (20., 0.10)] {
@@ -1482,7 +1518,7 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
         );
         activate(&mut b, EnemyRare);
         set_var(&mut b, ScenarioVar::SecondsSinceSupportedCull, age);
-        assert_metrics(b, [(CombinedDps, 90. / (1. - skips))]);
+        assert_values(b, [(CombinedDps, 90. / (1. - skips))]);
     }
 
     let mut dual = physical(100.);
@@ -1504,7 +1540,7 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
         (OffHandAvgHit, 124.),
         (CombinedDps, 116.),
     ];
-    assert_metrics(dual, expected);
+    assert_values(dual, expected);
 
     // Shield armour PerStat scaling (`attack_damage_+%_per_75_armour_or_evasion_on_shield`):
     // 300 shield armour => 4 steps * 10% = +40% inc attack damage => 100 -> 140.
@@ -1523,7 +1559,6 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
 
 #[test]
 fn glory_tracks_each_skill_without_boosting_auras_from_obsolete_valour() {
-    let Some(pack) = load_pack() else { return };
     let (war, dread) = ("WarBannerPlayer", "DreadBannerPlayer");
     let mut b = BuildSpec {
         active_buffs: [war, dread].map(level_20).into(),
@@ -1534,7 +1569,7 @@ fn glory_tracks_each_skill_without_boosting_auras_from_obsolete_valour() {
     link_buff(&mut b, war, "SupportDaressosPassionPlayer");
     activate(&mut b, BannerPlanted);
     set_var(&mut b, ScenarioVar::BannerValour, 50.);
-    let r = eval_pack(&pack, b.clone(), &[MainHandAvgHit, GloryGenMult]);
+    let r = pack_eval(b.clone(), &[MainHandAvgHit, GloryGenMult]);
     approx(r.metrics[&MainHandAvgHit], 150. * 1.25);
     approx(r.metrics[&GloryGenMult], 120.);
     for (id, cost) in [(war, 50.), (dread, 100.)] {
@@ -1549,7 +1584,7 @@ fn glory_tracks_each_skill_without_boosting_auras_from_obsolete_valour() {
     assert!(!r.buff_stats[dread].contains_key("glory_per_kill"));
     activate(&mut b, ConditionKey::EnemyUnique);
     b.skill_level = Some(level_20("HammerOfTheGodsPlayer"));
-    let r = eval_pack(&pack, b, &[]);
+    let r = pack_eval(b, &[]);
     approx(r.skill_use["required_glory"], 20.);
     approx(r.skill_use["glory_per_heavy_stun_power_pct"], 100.);
     approx(r.buff_stats[war]["glory_per_attack_hit_power_pct"], 60.);
@@ -1562,10 +1597,9 @@ fn scaling_supports_read_the_socketed_level_after_gem_bonuses() {
         SecondsSinceCombustionKill, SecondsSinceSupportedElectrocute as Electrocute,
         SecondsSinceSupportedFreeze as Freeze, SecondsSinceSupportedShock as Shock,
     };
-    let Some(pack) = load_pack() else { return };
     let mut b = physical_with(100., "level", &[("all_skill_gem_level_+", 1.)]);
     assert_reason(
-        &eval_pack(&pack, b.clone(), &[MainHandAvgHit]),
+        &pack_eval(b.clone(), &[MainHandAvgHit]),
         "missing_skill_target",
     );
     let herald = "HeraldOfAshPlayer";
@@ -1573,7 +1607,7 @@ fn scaling_supports_read_the_socketed_level_after_gem_bonuses() {
     link_buff(&mut b, herald, "SupportCombustionPlayer");
     for (time, hit) in [(0., 134.), (8., 100.)] {
         set_var(&mut b, SecondsSinceCombustionKill, time);
-        assert_pack_hit(&pack, b.clone(), hit);
+        assert_pack_hit(b.clone(), hit);
     }
     let mut staff = physical(100.);
     staff.skill_level = Some(("MeleeQuarterstaffPlayer".into(), 23));
@@ -1597,23 +1631,22 @@ fn scaling_supports_read_the_socketed_level_after_gem_bonuses() {
         let mut b = with_support(staff.clone(), gem);
         b.scenario.vars.extend(times);
         b.scenario.conditions.extend(condition);
-        assert_pack_hit(&pack, b, hit);
+        assert_pack_hit(b, hit);
     }
     let mut shield = with_support(skill("ShieldChargePlayer", 20), "SupportVanguardPlayerTwo");
     activate(&mut shield, StunnedEnemyRecently);
-    approx(pack_metric(&pack, shield, GuardPool), 66.);
+    approx(pack_metric(shield, GuardPool), 66.);
 }
 
 #[test]
 fn secondary_exposure_needs_a_matching_event_on_its_own_hit() {
-    let Some(pack) = load_pack() else { return };
     let ice = "HeraldOfIcePlayer";
     let mut b = fire_spell();
     b.scenario.enemy_resists[1] = 50.;
     b.active_buffs.push(level_20(ice));
     set_var(&mut b, ScenarioVar::SecondsSinceSupportedIgnite, 0.);
     set_var(&mut b, ScenarioVar::SecondsSinceSupportedFreeze, 0.);
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit]);
     link_buff(&mut b, ice, "SupportPotentExposurePlayer");
     let mut armed = b.clone();
     common::equip_bow(&mut armed);
@@ -1623,7 +1656,7 @@ fn secondary_exposure_needs_a_matching_event_on_its_own_hit() {
     }
     approx(run(b.clone()).metrics[&MainHandAvgHit], 50.);
     common::equip_bow(&mut b);
-    assert_pack_hit(&pack, b.clone(), 89.);
+    assert_pack_hit(b.clone(), 89.);
     link_buff(&mut b, ice, "SupportColdExposurePlayer");
     let r = run(b.clone());
     assert_reason(&r, "unmodeled_buff_support");
@@ -1635,7 +1668,6 @@ fn secondary_exposure_needs_a_matching_event_on_its_own_hit() {
 
 #[test]
 fn strongest_active_exposure_applies_to_the_enemy_once() {
-    let Some(pack) = load_pack() else { return };
     let banner = "WarBannerReservationPlayer";
     let herald = "HeraldOfAshPlayer";
     let mut b = BuildSpec {
@@ -1656,7 +1688,7 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
     b.scenario.enemy_resists[1..3].fill(50.);
     b.scenario.enemy_ailment_threshold = Some(1.);
     activate(&mut b, BannerPlanted);
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, MinionDps, IgniteDps]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, MinionDps, IgniteDps]);
     let first = run(b.clone());
     approx(first.metrics[&MainHandAvgHit], 50.);
     let burn = "ignite_dps_per_100_overkill";
@@ -1700,10 +1732,9 @@ fn spell_buffs_use_paid_cost_whole_stages_and_charge_windows() {
         PowerCharges, RestorationStages, SecondsSinceInsideManaTempest as Storm,
         SecondsSincePinnacleOfPower as Power, SigilStages,
     };
-    let Some(pack) = load_pack() else { return };
     let (storm, power) = ("ManaTempestPlayer", "PinnacleOfPowerPlayer");
     let metrics = [MainHandAvgHit, IgniteDps, Armour, Evasion, MaxEs, LifeRegen];
-    let run = |b| eval_pack(&pack, b, &metrics);
+    let run = |b| pack_eval(b, &metrics);
     let mut b = skill("ArcPlayer", 20);
     b.scenario.enemy_ailment_threshold = Some(1.);
     b.active_buffs = [storm, power, "SigilOfPowerPlayer", "SacredGroundPlayer"]
@@ -1772,7 +1803,6 @@ fn spell_buffs_use_paid_cost_whole_stages_and_charge_windows() {
 #[test]
 fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     use ScenarioVar::{FrostBombPulses as Pulses, SecondsSinceRodAttached as Rod};
-    let Some(pack) = load_pack() else { return };
     let (bomb, arrow) = ("FrostBombPlayer", "ElectrocutingArrowPlayer");
     let mut b = fire_spell();
     b.scenario.enemy_level = Some(72);
@@ -1781,18 +1811,18 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     b.active_buffs.push((bomb.into(), 14));
     b.active_buff_qualities.push(level_20(bomb));
     link_buff(&mut b, bomb, "SupportPotentExposurePlayer");
-    let hit = |b| pack_metric(&pack, b, MainHandAvgHit);
+    let hit = |b| pack_metric(b, MainHandAvgHit);
     approx(hit(b.clone()), 80.);
     for (n, expected) in [(0., 89.), (1., 91.6)] {
         set_var(&mut b, Pulses, n);
         approx(hit(b.clone()), expected);
     }
     set_var(&mut b, Pulses, 20.);
-    let before = eval_pack(&pack, b.clone(), &[MainHandAvgHit]);
+    let before = pack_eval(b.clone(), &[MainHandAvgHit]);
     approx(before.metrics[&MainHandAvgHit], 128.);
     let mut extra = b.clone();
     link_buff(&mut extra, bomb, "SupportIncreaseLimitPlayer");
-    let r = eval_pack(&pack, extra, &[MainHandAvgHit]);
+    let r = pack_eval(extra, &[MainHandAvgHit]);
     assert_same_unsupported(&r, &before);
     approx(before.buff_stats[bomb]["skill_limit"], 1.);
     approx(r.buff_stats[bomb]["skill_limit"], 2.);
@@ -1800,7 +1830,7 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     activate(&mut b, ConditionKey::EnemyUnique);
     approx(hit(b.clone()), 89.);
     b.scenario.enemy_level = Some(73);
-    let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+    let r = pack_eval(b, &[MainHandAvgHit]);
     assert_reason(&r, "enemy_above_level_limit");
     approx(r.metrics[&MainHandAvgHit], 65.);
 
@@ -1827,21 +1857,17 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
         base_crit_pct: 0.,
         ..Default::default()
     });
-    let r = eval_pack(&pack, b.clone(), &[MinionDps]);
+    let r = pack_eval(b.clone(), &[MinionDps]);
     approx(r.metrics[&MinionDps], 130.);
     approx(r.skill_use["electrocute_buildup_hit"], 30.);
     activate(&mut b, ConditionKey::EnemyElectrocuted);
     approx(hit(b.clone()), 100.);
     b.active_buffs.clear();
-    assert_reason(
-        &eval_pack(&pack, b, &[MainHandAvgHit]),
-        "missing_debuff_source",
-    );
+    assert_reason(&pack_eval(b, &[MainHandAvgHit]), "missing_debuff_source");
 }
 
 #[test]
 fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
-    let Some(pack) = load_pack() else { return };
     let curse = "ElementalWeaknessPlayer";
     let barrage = "BarragePlayer";
     let expanse = "SupportExpansePlayer";
@@ -1853,7 +1879,7 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     link_buff(&mut b, curse, expanse);
     link_buff(&mut b, barrage, "SupportUhtredsConstellation");
     let run = |b, rate, uses| {
-        let r = eval_pack(&pack, b, &[CombinedAps, CooldownUses]);
+        let r = pack_eval(b, &[CombinedAps, CooldownUses]);
         approx(r.metrics[&CombinedAps], rate);
         approx(r.metrics[&CooldownUses], uses);
         r
@@ -1883,7 +1909,7 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
         let mut b = skill("CometPlayer", 20);
         b.skill_quality = 20;
         b.linked_supports.extend(support.map(String::from));
-        let r = eval_pack(&pack, b, &metrics);
+        let r = pack_eval(b, &metrics);
         let speed = casts * (1. + echoes);
         approx(r.metrics[&CombinedAps], casts);
         approx(r.metrics[&HitDps], r.metrics[&MainHandAvgHit] * speed);
@@ -1900,7 +1926,7 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
         b.active_buffs.push(level_20(id));
         link_buff(&mut b, id, wind);
     }
-    let r = checked(eval_pack(&pack, b, &[MaxLife]));
+    let r = checked(pack_eval(b, &[MaxLife]));
     let recovery = |seconds: f64| r.metrics[&MaxLife] * seconds / (0.6 * 100.);
     approx(r.skill_use["life_on_cooldown"], recovery(8.));
     for (id, seconds) in [("DemonFormPlayer", 15.), ("ConvalescenceActivePlayer", 30.)] {
@@ -1912,7 +1938,7 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     b.active_buffs = [frenzy, banner].map(level_20).into();
     add_stat(&mut b, "timer", "base_cooldown_speed_+%", 50.);
     add_stat(&mut b, "regen", "life_regeneration_rate_+%", 100.);
-    let r = assert_pack_metrics(&pack, b.clone(), [(LifeRegen, 0.)]);
+    let r = assert_pack(b.clone(), [(LifeRegen, 0.)]);
     approx(r.buff_stats[blessing]["interval_seconds"], 8.1 / 1.5);
     approx(r.buff_stats[blessing]["life_per_repeat"], 628.);
     approx(r.buff_stats[banner]["interval_seconds"], 2.1 / 1.5);
@@ -1924,7 +1950,7 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     b.active_buffs.push(level_20(pact));
     b.active_buff_qualities.push(level_20(pact));
     link_buff(&mut b, pact, wind);
-    let r = eval_pack(&pack, b, &[MaxLife]);
+    let r = pack_eval(b, &[MaxLife]);
     let seconds = 15. / (1.5 * 0.6);
     approx(r.buff_stats[pact]["area_mult"], 120.);
     approx(r.buff_stats[pact]["interval_seconds"], 2. / (1.5 * 0.6));
@@ -1938,7 +1964,6 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
 
 #[test]
 fn action_penalties_scale_equipped_speed_without_changing_normal_movement() {
-    let Some(pack) = load_pack() else { return };
     let curse = "ElementalWeaknessPlayer";
     let banner = "WarBannerPlayer";
     let mobility = "SupportMobilityPlayer";
@@ -1967,7 +1992,7 @@ fn action_penalties_scale_equipped_speed_without_changing_normal_movement() {
         link_buff(&mut b, id, mobility);
     }
     activate(&mut b, BannerPlanted);
-    let r = eval_pack(&pack, b.clone(), &[MovementSpeed]);
+    let r = pack_eval(b.clone(), &[MovementSpeed]);
     let run = 95.5 * 1.2;
     let key = "opening_movement_speed_pct";
     approx(r.metrics[&MovementSpeed], run);
@@ -1975,12 +2000,11 @@ fn action_penalties_scale_equipped_speed_without_changing_normal_movement() {
     approx(r.buff_stats[curse][key], run * (1. - 0.7 * 0.9 * 0.75));
     approx(r.buff_stats[banner][key], run);
     add_stat(&mut b, "ignore", "ignore_armour_movement_penalties", 1.);
-    approx(pack_metric(&pack, b, MovementSpeed), 120.);
+    approx(pack_metric(b, MovementSpeed), 120.);
 }
 
 #[test]
 fn cost_conversion_precedes_resource_efficiency_and_never_taxes_other_groups() {
-    let Some(pack) = load_pack() else { return };
     let curse = "ElementalWeaknessPlayer";
     let efficiency = "SupportEfficiencyPlayerTwo";
     let mut b = BuildSpec {
@@ -1996,7 +2020,7 @@ fn cost_conversion_precedes_resource_efficiency_and_never_taxes_other_groups() {
         ..skill("CometPlayer", 20)
     };
     link_buff(&mut b, curse, efficiency);
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, ManaCostEfficiency]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, ManaCostEfficiency]);
     let r = run(b.clone());
     approx(r.metrics[&ManaCostEfficiency], 175.);
     approx(r.skill_use["life_cost"], 83.);
@@ -2042,7 +2066,6 @@ fn cost_conversion_precedes_resource_efficiency_and_never_taxes_other_groups() {
 
 #[test]
 fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
-    let Some(pack) = load_pack() else { return };
     let curse = "CurseOfRepulsionPlayer";
     let run = |id, battery| {
         let speed_and_cost = [
@@ -2056,7 +2079,7 @@ fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
         if battery {
             add_stat(&mut b, "battery", "keystone_eldritch_battery", 1.);
         }
-        eval_pack(&pack, b, &[MaxLife])
+        pack_eval(b, &[MaxLife])
     };
     for (battery, scale) in [(false, 1.), (true, 2.)] {
         let v = run("VolcanoPlayer", battery);
@@ -2079,8 +2102,7 @@ fn upfront_and_ongoing_costs_share_only_their_own_resource_modifiers() {
 
 #[test]
 fn linked_speed_and_damage_scale_independently_after_support_eligibility() {
-    let Some(pack) = load_pack() else { return };
-    let run = |b| eval_pack(&pack, b, &[CombinedAps, MainHandAvgHit]);
+    let run = |b| pack_eval(b, &[CombinedAps, MainHandAvgHit]);
     let compare = |skill_id, support, speed, hit| {
         let b = skill(skill_id, 20);
         let base = run(b.clone());
@@ -2121,7 +2143,6 @@ fn linked_speed_and_damage_scale_independently_after_support_eligibility() {
 #[test]
 fn linked_damage_counts_whole_seconds_until_the_source_cap_or_reset() {
     use {ConditionKey as C, ScenarioVar::*};
-    let Some(pack) = load_pack() else { return };
     let attack = BuildSpec {
         active_skill_types: ["Attack", "Hit", "Channel"].map(String::from).into(),
         ..physical(100.)
@@ -2133,7 +2154,7 @@ fn linked_damage_counts_whole_seconds_until_the_source_cap_or_reset() {
         ("SupportStoicismPlayerTwo", StoicismSeconds, 5., 20.),
     ] {
         let mut b = with_support(attack.clone(), support);
-        assert_pack_hit(&pack, b.clone(), 100.);
+        assert_pack_hit(b.clone(), 100.);
         for (elapsed, bonus) in [
             (0.9, 0.),
             (1.9, rate),
@@ -2142,7 +2163,7 @@ fn linked_damage_counts_whole_seconds_until_the_source_cap_or_reset() {
             (30., cap),
         ] {
             set_var(&mut b, clock, elapsed);
-            assert_pack_hit(&pack, b.clone(), 100. + bonus);
+            assert_pack_hit(b.clone(), 100. + bonus);
         }
         // A recent reset still permits building up again. Rolling now resets immediately.
         set_var(&mut b, clock, 1.);
@@ -2157,7 +2178,7 @@ fn linked_damage_counts_whole_seconds_until_the_source_cap_or_reset() {
             (C::UsedTravelSkillRecently, 1.1),
         ] {
             let state = with_condition(&b, recent, true);
-            assert_pack_hit(&pack, state, (100. + rate) * scale);
+            assert_pack_hit(state, (100. + rate) * scale);
         }
         activate(&mut b, C::DodgeRolling);
         let hit = if clock == StoicismSeconds {
@@ -2165,20 +2186,19 @@ fn linked_damage_counts_whole_seconds_until_the_source_cap_or_reset() {
         } else {
             100. + rate
         };
-        assert_pack_hit(&pack, b, hit);
+        assert_pack_hit(b, hit);
     }
 }
 
 #[test]
 fn channelling_grants_defence_before_the_first_damage_increment() {
-    let Some(pack) = load_pack() else { return };
     let mut b = physical(100.);
     for support in ["SupportSteadfastPlayerTwo", "SupportBurgeonPlayerTwo"] {
         link_main_support(&mut b, support);
     }
     let run = |state: BuildSpec| {
         let metrics = [MainHandAvgHit, StunThreshold, AilmentThreshold];
-        let m = complete_metrics(eval_pack(&pack, state, &metrics));
+        let m = complete_metrics(pack_eval(state, &metrics));
         metrics.map(|k| m[&k])
     };
     assert_eq!(run(b.clone()), [100., 1000., 500.]);
@@ -2232,10 +2252,9 @@ fn linked_damage_needs_its_own_cap_or_enabled_marker() {
 
 #[test]
 fn charged_shots_share_one_cycle_and_refund_only_mana_paid() {
-    let Some(pack) = load_pack() else { return };
     let mut shot = physical(100.);
     shot.skill_level = Some(level_20("IceShotPlayer"));
-    let hit = pack_metric(&pack, shot.clone(), MainHandAvgHit);
+    let hit = pack_metric(shot.clone(), MainHandAvgHit);
     for (support, gain, cost, refund) in [
         ("SupportChargedShotsPlayer", 0.3, 44., 44.),
         ("SupportChargedShotsPlayerTwo", 0.6, 48., 0.),
@@ -2243,7 +2262,7 @@ fn charged_shots_share_one_cycle_and_refund_only_mana_paid() {
         let mut b = with_support(shot.clone(), support);
         for (n, frequency) in [(0., 1. / 3.), (2., 0.), (3., 1.), (6., 1.)] {
             set_var(&mut b, ScenarioVar::ShotNumber, n);
-            let r = assert_pack_hit(&pack, b.clone(), hit * (1. + gain * frequency));
+            let r = assert_pack_hit(b.clone(), hit * (1. + gain * frequency));
             approx(r.skill_use["mana_cost"], cost);
             approx(
                 *r.skill_use.get("mana_recovered_on_use").unwrap_or(&0.),
@@ -2251,7 +2270,7 @@ fn charged_shots_share_one_cycle_and_refund_only_mana_paid() {
             );
         }
         add_stat(&mut b, "blood", "keystone_blood_magic", 1.);
-        let r = assert_pack_hit(&pack, b, hit * (1. + gain));
+        let r = assert_pack_hit(b, hit * (1. + gain));
         approx(r.skill_use["mana_cost"], 0.);
         approx(*r.skill_use.get("mana_recovered_on_use").unwrap_or(&0.), 0.);
     }
@@ -2273,7 +2292,6 @@ fn charged_shots_share_one_cycle_and_refund_only_mana_paid() {
 #[test]
 fn mana_events_respect_their_own_windows_and_keep_nominal_costs() {
     use ScenarioVar::*;
-    let Some(pack) = load_pack() else { return };
     let siphon = "SiphonElementsPlayer";
     let mut b = BuildSpec {
         base_mana: 1000.,
@@ -2292,7 +2310,7 @@ fn mana_events_respect_their_own_windows_and_keep_nominal_costs() {
     };
     link_buff(&mut b, siphon, "SupportAtmosphericManaPlayer");
     set_var(&mut b, MissingManaPct, 99.);
-    let run = |b| eval_pack(&pack, b, &[ManaRegen]);
+    let run = |b| pack_eval(b, &[ManaRegen]);
     for (time, regen, needed) in [(0., 62.4, 0.), (4., 62.4, 173.), (8., 40., 173.)] {
         b.scenario.vars.extend([
             (SecondsSinceSpendingMaxMana, time),
@@ -2325,7 +2343,6 @@ fn mana_events_respect_their_own_windows_and_keep_nominal_costs() {
 
 #[test]
 fn infusion_pickup_does_not_consume_or_change_skill_duration() {
-    let Some(pack) = load_pack() else { return };
     let infusions = [
         ("infusion_duration_+%", 20.),
         ("additional_maximum_infusion_stacks", 1.),
@@ -2345,9 +2362,9 @@ fn infusion_pickup_does_not_consume_or_change_skill_duration() {
         (MaxColdInfusions, 6.),
         (MaxFireInfusions, 4.),
     ];
-    assert_metrics(b.clone(), expected);
+    assert_values(b.clone(), expected);
     b.skill_level = Some(level_20("ArcPlayer"));
-    let run = |b: &BuildSpec| eval_pack(&pack, b.clone(), &[MainHandAvgHit, ProjectileChains]);
+    let run = |b: &BuildSpec| pack_eval(b.clone(), &[MainHandAvgHit, ProjectileChains]);
     let hit = run(&b).metrics[&MainHandAvgHit];
     activate(
         &mut b,
@@ -2396,7 +2413,7 @@ fn infusion_pickup_does_not_consume_or_change_skill_duration() {
         approx(r.skill_use["expected_infusions_removed"], 0.75);
         for link in [blocked, "SupportInfusionInhibitionPlayer"] {
             let metrics = [CombinedDps, ProjectileCount];
-            let r = eval_pack(&pack, with_support(b.clone(), link), &metrics);
+            let r = pack_eval(with_support(b.clone(), link), &metrics);
             assert_rejected_stat(&r, "inhibited_infusion", "skill_set_index");
             approx(r.metrics[&CombinedDps], 0.);
             approx(r.metrics[&ProjectileCount], 0.);
@@ -2408,7 +2425,6 @@ fn infusion_pickup_does_not_consume_or_change_skill_duration() {
 #[test]
 fn explosions_consume_only_the_target_resource_and_never_repeat_the_weapon() {
     use ScenarioVar::{ConsumedDecay, EnemyBloodLoss};
-    let Some(pack) = load_pack() else { return };
     let (blood, decay) = ("HeraldOfBloodPlayer", "HeraldOfChayulaPlayer");
     let weapon_mods = [
         ("physical_damage_+%", 100.),
@@ -2421,7 +2437,7 @@ fn explosions_consume_only_the_target_resource_and_never_repeat_the_weapon() {
     b.active_buffs = [blood, decay].map(level_20).into();
     b.active_buff_qualities.push(level_20(blood));
     link_buff(&mut b, blood, "SupportLifeLeechPlayerThree");
-    let run = |b| eval_pack(&pack, b, &[CombinedDps, MainHandAvgHit]);
+    let run = |b| pack_eval(b, &[CombinedDps, MainHandAvgHit]);
     let missing = run(b.clone());
     for name in ["enemy_blood_loss", "consumed_decay"] {
         assert_reason(&missing, &format!("missing_scenario_input:{name}"));
@@ -2456,7 +2472,6 @@ fn explosions_consume_only_the_target_resource_and_never_repeat_the_weapon() {
 
 #[test]
 fn shield_bash_reports_block_windows_and_keeps_stun_thresholds_distinct() {
-    let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {
         equipped_bases: vec![(Shield, BASIC_SHIELD.into())],
         item_armour_overrides: vec![armour_override(Shield, BASIC_SHIELD, 1000., 25.)],
@@ -2473,7 +2488,7 @@ fn shield_bash_reports_block_windows_and_keeps_stun_thresholds_distinct() {
         MeleeRange,
         StunBuildup,
     ];
-    let run = |b| eval_pack(&pack, b, &metrics);
+    let run = |b| pack_eval(b, &metrics);
     let base = run(b.clone());
     let row = &base.skill_use;
     for (name, value) in [
@@ -2505,11 +2520,10 @@ fn shield_bash_reports_block_windows_and_keeps_stun_thresholds_distinct() {
 
 #[test]
 fn lightning_arrow_and_knockback_report_only_their_own_ranges() {
-    let Some(pack) = load_pack() else { return };
     let mut b = with_support(skill("LightningArrowPlayer", 20), "SupportKnockbackPlayer");
     common::equip_bow(&mut b);
     let metrics = [MainHandAvgHit, KnockbackChance, KnockbackDistanceMult];
-    let run = |b| eval_pack(&pack, b, &metrics);
+    let run = |b| pack_eval(b, &metrics);
     let first = run(b.clone());
     approx(first.skill_use["lightning_rod_burst_delay_seconds"], 0.1);
     approx(first.skill_use["lightning_arrow_extra_target_limit"], 4.);
@@ -2534,8 +2548,7 @@ fn lightning_arrow_and_knockback_report_only_their_own_ranges() {
 
 #[test]
 fn active_limits_follow_the_cast_and_never_repeat_the_selected_hit() {
-    let Some(pack) = load_pack() else { return };
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit]);
     for (skill, index, quality, count, hits) in [
         ("EarthshatterPlayer", 1, 0, 9., None),
         ("EarthquakePlayer", 1, 20, 6., None),
@@ -2563,7 +2576,6 @@ fn active_limits_follow_the_cast_and_never_repeat_the_selected_hit() {
 
 #[test]
 fn limits_follow_skill_types_across_active_and_linked_groups() {
-    let Some(pack) = load_pack() else { return };
     let mut b = skill("FirestormPlayer", 20);
     b.active_buffs.push(level_20("FrostBombPlayer"));
     set_var(&mut b, ScenarioVar::FrostBombPulses, 0.);
@@ -2576,24 +2588,23 @@ fn limits_follow_skill_types_across_active_and_linked_groups() {
         ("fire_storm_damage_+%", 20.),
     ];
     add_passives(&mut b, "limits", &stats);
-    let r = eval_pack(&pack, b.clone(), &[]);
+    let r = pack_eval(b.clone(), &[]);
     approx(r.skill_use["skill_limit"], 6.);
     approx(r.buff_stats["FrostBombPlayer"]["skill_limit"], 8.);
     assert_rejected_stat(&r, "unmapped_stat_id", "unknown_skill_limit_+");
     assert_rejected_stat(&r, "unmapped_stat_id", "fire_storm_damage_+%");
     b.skill_level = Some(level_20("OrbOfStormsPlayer"));
-    let r = eval_pack(&pack, b.clone(), &[]);
+    let r = pack_eval(b.clone(), &[]);
     approx(r.skill_use["skill_limit"], 4.);
     approx(r.skill_use["bolts_before_expiry"], 6.);
     b.skill_level = Some(level_20("WardboundMinionsPlayer"));
-    let r = eval_pack(&pack, b, &[]);
+    let r = pack_eval(b, &[]);
     approx(r.skill_use["wardbound_limit"], 24.);
     approx(r.buff_stats["FrostBombPlayer"]["skill_limit"], 8.);
 }
 
 #[test]
 fn instance_limits_belong_to_the_linked_skill_not_its_stages_or_other_groups() {
-    let Some(pack) = load_pack() else { return };
     let skills = [
         "SigilOfPowerPlayer",
         "SacredGroundPlayer",
@@ -2604,7 +2615,7 @@ fn instance_limits_belong_to_the_linked_skill_not_its_stages_or_other_groups() {
     for owner in skills {
         let mut linked = b.clone();
         link_buff(&mut linked, owner, "SupportIncreaseLimitPlayerTwo");
-        let r = checked(eval_pack(&pack, linked, &[]));
+        let r = checked(pack_eval(linked, &[]));
         approx(r.skill_use["ritual_limit"], 5.);
         for id in skills {
             approx(
@@ -2618,16 +2629,15 @@ fn instance_limits_belong_to_the_linked_skill_not_its_stages_or_other_groups() {
     let mark = "VoltaicMarkPlayer";
     b.active_buffs.push(level_20(mark));
     link_buff(&mut b, mark, "SupportIncreaseLimitPlayerTwo");
-    let r = eval_pack(&pack, b, &[]);
+    let r = pack_eval(b, &[]);
     assert_rejected_stat(&r, "unmodeled_buff_support", "base_limit_+");
     assert!(!r.buff_stats[mark].contains_key("skill_limit"));
 }
 
 #[test]
 fn living_bomb_limit_and_detonation_threshold_do_not_multiply_one_explosion() {
-    let Some(pack) = load_pack() else { return };
     let mut b = skill("LivingBombPlayer", 20);
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, SkillDurationSec]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, SkillDurationSec]);
     let base = run(b.clone());
     approx(base.skill_use["living_bomb_limit"], 1.);
     approx(base.skill_use["bomb_threshold_pct"], 200.);
@@ -2644,8 +2654,7 @@ fn living_bomb_limit_and_detonation_threshold_do_not_multiply_one_explosion() {
 
 #[test]
 fn corpse_consumption_uses_the_primary_limit_and_preserves_charge_events() {
-    let Some(pack) = load_pack() else { return };
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CombinedDps, SkillDurationSec]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, CombinedDps, SkillDurationSec]);
     let mut ritual = skill("ProfaneRitualPlayer", 20);
     ritual.skill_quality = 20;
     ritual.linked_supports = vec![
@@ -2703,7 +2712,6 @@ fn corpse_consumption_uses_the_primary_limit_and_preserves_charge_events() {
 
 #[test]
 fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
-    let Some(pack) = load_pack() else { return };
     for (skill, index, hit, complex) in [
         ("BitterDeadPlayer", 1, 398.5, false),
         ("SolarOrbPlayer", 1, 0., true),
@@ -2726,7 +2734,7 @@ fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
         let mut b = physical(100.);
         b.skill_level = Some(level_20(skill));
         b.skill_set_index = index;
-        let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+        let r = pack_eval(b, &[MainHandAvgHit]);
         approx(r.metrics[&MainHandAvgHit], hit);
         if complex {
             assert_reason(&r, "complex_mechanic");
@@ -2735,7 +2743,7 @@ fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
             assert!(!r.complete);
         }
     }
-    let r = assert_pack_hit(&pack, level_20_part("BitterDeadPlayer", 2), 0.);
+    let r = assert_pack_hit(level_20_part("BitterDeadPlayer", 2), 0.);
     approx(r.skill_use["chill_magnitude_hit"], (2404. + 3606.) / 2.);
     assert!(!r.skill_use.contains_key("freeze_buildup_hit"));
 
@@ -2745,7 +2753,7 @@ fn persistent_fields_do_not_turn_ailment_magnitudes_into_hits() {
         quality: 0,
         others: vec![],
     });
-    let r = eval_pack(&pack, invalid, &[MainHandAvgHit]);
+    let r = pack_eval(invalid, &[MainHandAvgHit]);
     assert_reason(&r, "invalid_trigger_group");
     assert!(!r.skill_use.contains_key("chill_magnitude_hit"));
 }
@@ -2774,7 +2782,7 @@ fn thorns_combine_ranges_and_mitigate_each_critical_outcome_outside_skill_dps() 
     let normal = 125. * (1. - 0.5 / 2.) + 15.;
     let crit = 312.5 * (1. - 0.5 / 3.5) + 37.5;
     let expected = 0.9 * normal + 0.1 * crit;
-    let r = assert_metrics(
+    let r = assert_values(
         b.clone(),
         [(ThornsDamage, expected), (CombinedDps, baseline)],
     );
@@ -2783,7 +2791,7 @@ fn thorns_combine_ranges_and_mitigate_each_critical_outcome_outside_skill_dps() 
     approx(r.skill_use["unresisted_thorns_life_leech"], expected * 0.1);
     b.spell_base = Some(spell(&[DamageType::Cold], 50.));
     add_stat(&mut b, "spell", "spell_damage_+%", 100.);
-    let r = assert_metrics(b, [(ThornsDamage, expected), (CombinedDps, 100.)]);
+    let r = assert_values(b, [(ThornsDamage, expected), (CombinedDps, 100.)]);
     assert!(!r.skill_use.contains_key("thorns_on_hit_pct"));
     // A partial range and reflected damage cannot supply an independent Thorns hit.
     let reflect = "physical_damage_to_return_to_melee_attacker";
@@ -2795,7 +2803,6 @@ fn thorns_combine_ranges_and_mitigate_each_critical_outcome_outside_skill_dps() 
 
 #[test]
 fn scavenged_plating_scales_both_endpoints_by_capped_stacks() {
-    let Some(pack) = load_pack() else { return };
     let plating = "ScavengedPlatingPlayer";
     let mut b = physical(100.);
     b.active_buffs.push(level_20(plating));
@@ -2804,14 +2811,13 @@ fn scavenged_plating_scales_both_endpoints_by_capped_stacks() {
         set_var(&mut b, ScenarioVar::ScavengedPlatingStacks, stacks);
         let thorns = (43. + 64.) / 2. * effective * 1.7;
         let expected = [(ThornsDamage, thorns), (CombinedDps, 100.)];
-        assert_pack_metrics(&pack, b.clone(), expected);
+        assert_pack(b.clone(), expected);
     }
 }
 
 #[test]
 fn secondary_hits_use_their_own_range_and_require_a_rate_only_for_events() {
-    let Some(pack) = load_pack() else { return };
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CritChance, HitDps]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, CritChance, HitDps]);
     let ice = "MidnightStarPlayer";
     let scopes = [
         ("attack_damage_+%", 500.),
@@ -2864,7 +2870,6 @@ fn secondary_hits_use_their_own_range_and_require_a_rate_only_for_events() {
 
 #[test]
 fn native_damage_over_time_uses_only_declared_scaling_and_never_borrows_a_hit() {
-    let Some(pack) = load_pack() else { return };
     let modifiers = [
         ("attack_damage_+%", 100.),
         ("spell_damage_+%", 50.),
@@ -2886,7 +2891,7 @@ fn native_damage_over_time_uses_only_declared_scaling_and_never_borrows_a_hit() 
         b.skill_level = Some(level_20(id));
         b.skill_set_index = index;
         b.scenario.enemy_resists[DamageType::Cold.idx()] = 25.;
-        let r = eval_pack(&pack, b, &[MainHandAvgHit, CombinedDps]);
+        let r = pack_eval(b, &[MainHandAvgHit, CombinedDps]);
         approx(r.metrics[&MainHandAvgHit], 0.);
         approx(r.metrics[&CombinedDps], per_minute / 60. * scale);
         approx(
@@ -2898,9 +2903,8 @@ fn native_damage_over_time_uses_only_declared_scaling_and_never_borrows_a_hit() 
 
 #[test]
 fn decay_is_a_resource_not_a_damaging_ailment() {
-    let Some(pack) = load_pack() else { return };
     let metrics = [CombinedDps, HitDps, SkillDurationSec, IgniteMult];
-    let run = |b| eval_pack(&pack, b, &metrics);
+    let run = |b| pack_eval(b, &metrics);
     let mut b = skill("ProfaneRitualPlayer", 20);
     add_stat(&mut b, "decay", "decay_inflicted_+%", 50.);
     let r = run(b.clone());
@@ -2938,13 +2942,12 @@ fn decay_is_a_resource_not_a_damaging_ailment() {
 
 #[test]
 fn current_mana_and_high_mana_scale_their_own_spell_effects() {
-    let Some(pack) = load_pack() else { return };
     let mut b = BuildSpec {
         base_mana: 1000.,
         active_buffs: vec![level_20("PyromanticPactPlayer")],
         ..skill("CometPlayer", 20)
     };
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit]);
     for low in [false, true] {
         let mut unknown = b.clone();
         if low {
@@ -2988,13 +2991,13 @@ fn step3_cooldown_reload_res_modifiers_and_survival_defences() {
     cd.weapons[0].base_aps = 4.0;
     cd.skill_cooldown_ms = Some(1000.0);
     let expected_cd_rate = 1.0 / ((0.5_f64 / 0.033).ceil() * 0.033);
-    assert_metrics(cd, [(CombinedAps, expected_cd_rate)]);
+    assert_values(cd, [(CombinedAps, expected_cd_rate)]);
 
     // Crossbow reload cycle: 2.0 APS (0.5s shot) + 1000ms reload -> 1.5s cycle -> 0.6667/s.
     let mut xbow = physical(100.0);
     xbow.weapons[0].base_aps = 2.0;
     xbow.skill_reload_time_ms = Some(1000.0);
-    assert_metrics(xbow, [(CombinedAps, 1.0 / 1.5)]);
+    assert_values(xbow, [(CombinedAps, 1.0 / 1.5)]);
 
     // Exposure changes the target's resistance. Inversion is rolled per eligible hit.
     let mut fire = fire_spell();
@@ -3078,19 +3081,18 @@ fn ward_only_absorbs_lethal_damage_and_recovery_does_not_inflate_capacity() {
             (PhysMaxHit, 1200. - 2. * missing),
             (LifeBeforeHit, 1000.),
         ];
-        let r = assert_metrics(b.clone(), expected);
+        let r = assert_values(b.clone(), expected);
         approx(r.skill_use["ward_per_second"], 24.);
         approx(r.skill_use["ward_on_block"], 40.);
         approx(r.skill_use["max_darkness"], 35.);
     }
-    let Some(pack) = load_pack() else { return };
     activate(&mut b, ConditionKey::OnLeyline);
     b.spell_base = fire_spell().spell_base;
     let remnants = "MetaRemnantsOfKalguurPlayer";
     b.active_buffs = vec![level_20(remnants), level_20("LeylinesPlayer")];
     for (missing, hit, rate) in [(100., 100., 24.), (50., 129., -5582. / 60.)] {
         set_var(&mut b, ScenarioVar::MissingWardPct, missing);
-        let r = assert_pack_hit(&pack, b.clone(), hit);
+        let r = assert_pack_hit(b.clone(), hit);
         approx(r.skill_use["ward_per_second"], rate);
         assert_eq!(r.skill_use.contains_key("ward_on_block"), rate > 0.);
         approx(
@@ -3102,7 +3104,6 @@ fn ward_only_absorbs_lethal_damage_and_recovery_does_not_inflate_capacity() {
 
 #[test]
 fn level_steps_feed_item_defences_before_quality_and_global_increases() {
-    let Some(pack) = load_pack() else { return };
     let slot = SlotKind::Armour;
     for (suffix, evasion, ward) in [("", 36., 0.), ("Verisium", 24., 12.)] {
         let id = format!("Metadata/Items/Armours/Gloves/FourGlovesDexIntAscendancy{suffix}");
@@ -3122,14 +3123,13 @@ fn level_steps_feed_item_defences_before_quality_and_global_increases() {
                 (MaxWard, ward),
                 (MaxLife, 1014. + 2. * f64::from(level)),
             ];
-            assert_pack_metrics(&pack, b.clone(), expected);
+            assert_pack(b.clone(), expected);
         }
     }
 }
 
 #[test]
 fn local_defences_and_printed_totals_feed_the_same_shield() {
-    let Some(pack) = load_pack() else { return };
     let id = "Metadata/Items/Armours/Shields/FourShieldStr6EndgameVerisium";
     let mut b = shield_wall(id);
     b.packets.push(item_pkt(
@@ -3143,7 +3143,7 @@ fn local_defences_and_printed_totals_feed_the_same_shield() {
             ("local_ward", 24., true),
         ],
     ));
-    let eval = |b| eval_pack(&pack, b, &[Armour, BlockChance, MaxWard, MainHandAvgHit]);
+    let eval = |b| pack_eval(b, &[Armour, BlockChance, MaxWard, MainHandAvgHit]);
     // (156 + 44) × 1.5 × 1.2 armour, (26 + 4) × 1.2 block, (106 + 24) × 1.2 ward.
     b.item_armour_overrides
         .push(ArmourOverride(WeaponOff, id.into(), [0.; 4], 0., 20.));
@@ -3185,7 +3185,7 @@ fn local_defences_and_printed_totals_feed_the_same_shield() {
     ));
     add_stat(&mut held, "rally", RALLY, 10.);
     let metrics = [LifeGainOnHit, AllyInPresenceBonusDamage, MainHandAvgHit];
-    let r = eval_pack(&pack, held, &metrics);
+    let r = pack_eval(held, &metrics);
     approx(r.metrics[&LifeGainOnHit], 0.);
     approx(r.metrics[&AllyInPresenceBonusDamage], 27.);
     approx(r.metrics[&MainHandAvgHit], shown.metrics[&MainHandAvgHit]);
@@ -3203,7 +3203,7 @@ fn local_defences_and_printed_totals_feed_the_same_shield() {
 
 #[test]
 fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
-    let Some(pack) = load_pack() else { return };
+    let pack = load_pack();
     let hit = |build| eval_pack(&pack, build, &[MainHandAvgHit]);
     let shield_id = &pack
         .base_items
@@ -3274,7 +3274,7 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
         "shield_wall_damage_+%_final_when_slammed",
         40.,
     );
-    assert_pack_hit(&pack, separate, base * 2.4 * 1.4);
+    assert_pack_hit(separate, base * 2.4 * 1.4);
 
     for (id, index, radius) in [
         ("BallLightningPlayer", 0, 22.),
@@ -3308,7 +3308,7 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
     ] {
         let mut b = skill(id, 20);
         b.skill_set_index = 1;
-        let crit = |b| pack_metric(&pack, b, CritChance);
+        let crit = |b| pack_metric(b, CritChance);
         approx(crit(b.clone()), chance);
         add_stat(
             &mut b,
@@ -3337,7 +3337,6 @@ fn step3_pack_quality_multi_stat_set_and_rpn_support_compat() {
 
 #[test]
 fn conditional_life_payment_uses_the_available_pool_and_whole_rage_steps() {
-    let Some(pack) = load_pack() else { return };
     let mut b = with_support(skill("SunderPlayer", 20), "SupportMedvedsFelling");
     b.base_life = 1000.;
     add_stat(
@@ -3346,7 +3345,7 @@ fn conditional_life_payment_uses_the_available_pool_and_whole_rage_steps() {
         "life_reserved_by_stat_only_for_midnight_bargain_and_infernalist_%",
         50.,
     );
-    let run = |b| eval_pack(&pack, b, &[CombinedAps, RageOnHit]);
+    let run = |b| pack_eval(b, &[CombinedAps, RageOnHit]);
     assert_reason(&run(b.clone()), "missing_scenario_input:rage");
     set_var(&mut b, Rage, 30.);
     let unknown = run(b.clone());
@@ -3389,13 +3388,12 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     add_stat(&mut surr, "helm", SURROUNDED_OFFSET, -4.0);
     assert_hit(surr, 200.0);
 
-    let Some(pack) = load_pack() else { return };
     // 2. Implicit-OR RPN: SupportRageforgedPlayerTwo (`allowed = ['Hit', 'DamageOverTime']`)
     //    must apply to a Hit skill like SunderPlayer when Rage >= 10.
-    let hit = |build| eval_pack(&pack, build, &[MainHandAvgHit]);
+    let hit = |build| pack_eval(build, &[MainHandAvgHit]);
     let mut sunder = skill("SunderPlayer", 20);
     let metrics = [SkillDurationSec, ArmourBreakAmount];
-    let debuff = eval_pack(&pack, sunder.clone(), &metrics);
+    let debuff = pack_eval(sunder.clone(), &metrics);
     approx(debuff.metrics[&SkillDurationSec], 15.);
     approx(debuff.metrics[&ArmourBreakAmount], 0.);
     approx(debuff.skill_use["last_wave_length_m"], 1.7);
@@ -3440,7 +3438,7 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
     ] {
         let mut b = skill(id, level);
         b.weapons = vec![main_hand(100., 1., 0.)];
-        let r = eval_pack(&pack, b, &[MainHandAvgHit, CombinedDps]);
+        let r = pack_eval(b, &[MainHandAvgHit, CombinedDps]);
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(r.metrics[&CombinedDps], dps);
     }
@@ -3451,7 +3449,6 @@ fn step4_rpn_implicit_or_surrounded_offset_and_chaos_dot() {
 
 #[test]
 fn granted_attacks_keep_their_own_base_and_shield_steps() {
-    let Some(pack) = load_pack() else { return };
     let mut b = physical(999.);
     let banner = "CulturalBannerKalguurPlayer";
     let rune = "CulturalBannerKalguurRunePlayer";
@@ -3459,7 +3456,7 @@ fn granted_attacks_keep_their_own_base_and_shield_steps() {
     b.active_buffs = [banner, "MagmaBarrierPlayer", "CurseOfRepulsionPlayer"]
         .map(level_20)
         .into();
-    let run = |b| checked(eval_pack(&pack, b, &[MainHandAvgHit]));
+    let run = |b| checked(pack_eval(b, &[MainHandAvgHit]));
     let r = run(b.clone());
     let hit = "main_hand_avg_hit";
     approx(r.buff_stats[rune][hit], 117.5 * 1.95);
@@ -3478,7 +3475,6 @@ fn granted_attacks_keep_their_own_base_and_shield_steps() {
 
 #[test]
 fn triggered_hits_keep_their_own_damage_and_share_an_observed_rate() {
-    let Some(pack) = load_pack() else { return };
     let metrics = [
         MainHandAvgHit,
         CritChance,
@@ -3498,7 +3494,7 @@ fn triggered_hits_keep_their_own_damage_and_share_an_observed_rate() {
             if let Some(value) = rate {
                 set_var(&mut b, ScenarioVar::TriggerRate, value);
             }
-            let r = eval_pack(&pack, b, &metrics);
+            let r = pack_eval(b, &metrics);
             assert_eq!(
                 r.coverage_gate
                     .unsupported
@@ -3519,7 +3515,7 @@ fn triggered_hits_keep_their_own_damage_and_share_an_observed_rate() {
         let mut b = skill(id, 20);
         b.weapons = vec![main_hand(100., 3., 0.), weapon(WeaponOff, 60., 60.)];
         set_var(&mut b, ScenarioVar::TriggerRate, 2.);
-        let r = eval_pack(&pack, b, &[MainHandAps, OffHandAps, HitDps]);
+        let r = pack_eval(b, &[MainHandAps, OffHandAps, HitDps]);
         for hand in [MainHandAps, OffHandAps] {
             approx(r.metrics[&hand], hand_rate);
         }
@@ -3535,7 +3531,7 @@ fn codex_audit_regressions() {
         &[("non_skill_base_elemental_damage_%_to_gain_as_fire", 20.0)],
     );
     elem_gain.spell_base = Some(spell(&[DamageType::Cold], 100.));
-    assert_metrics(elem_gain, [(CombinedDps, 120.0)]);
+    assert_values(elem_gain, [(CombinedDps, 120.0)]);
 
     // #5 Melee physical support requires PHYS (must NOT scale 100% phys->fire converted hit);
     //    Pinpoint Crit More scales base 100% crit damage bonus (2.0 -> 1.70).
@@ -3548,7 +3544,7 @@ fn codex_audit_regressions() {
         ),
     ];
     let melee_conv = physical_with(780.0, "mc", &support_mods);
-    assert_metrics(melee_conv, [(MainHandAvgHit, 780.0), (CritMult, 1.70)]);
+    assert_values(melee_conv, [(MainHandAvgHit, 780.0), (CritMult, 1.70)]);
 
     // #7 Forbid-damage flags cover DoT: base_deal_no_chaos_damage blocks poison;
     //    never_ignite blocks explicit base_ignite_dps.
@@ -3559,14 +3555,14 @@ fn codex_audit_regressions() {
     ];
     let mut no_chaos_psn = physical_with(1000.0, "forbid", &prohibitions);
     no_chaos_psn.base_ignite_dps = 500.0;
-    assert_metrics(no_chaos_psn, [(PoisonDps, 0.0), (IgniteDps, 0.0)]);
+    assert_values(no_chaos_psn, [(PoisonDps, 0.0), (IgniteDps, 0.0)]);
 
     // #8 Poison stack rate respects hit_chance and zero attack speed returns 0.0.
     let mut poison = physical_with(1000.0, "psn", &[(POISON_CHANCE, 100.0)]);
     let mut low_hit = poison.clone();
     low_hit.scenario.enemy_evasion = Some(1_000_000.0); // floors hit_chance to 5%
     // 1.0 APS * 0.05 hit_chance * 1.0 chance * 4.0s = 0.20 stacks -> 40.0 DPS (not 200.0!)
-    assert_metrics(low_hit.clone(), [(PoisonDps, 40.0)]);
+    assert_values(low_hit.clone(), [(PoisonDps, 40.0)]);
     // Raising stack cap from 1 -> 2 when expected stacks = 0.20 must remain smooth (40.0).
     add_stat(&mut low_hit, "cap", common::EXTRA_POISON_STACKS, 1.0);
     let poison_dps = |b| eval_build(b, &[PoisonDps]).metrics[&PoisonDps];
@@ -3585,7 +3581,7 @@ fn codex_audit_regressions() {
     mom.base_mana = 500.0;
     mom.base_es = 0.0;
     mom.scenario.incoming_chaos_hit = 100.0;
-    assert_metrics(mom, [(ChaosLifeTaken, 50.0), (ChaosMaxHit, 1500.0)]);
+    assert_values(mom, [(ChaosLifeTaken, 50.0), (ChaosMaxHit, 1500.0)]);
 
     // #15 CooldownRecovery More (-50%) halves cooldown-capped APS.
     let mut cd_base = physical(100.0);
@@ -3596,7 +3592,7 @@ fn codex_audit_regressions() {
     let (normal, slow) = complete_pair(CombinedAps, base, eval_build(cd_base, &[CombinedAps]));
     assert!(slow < normal * 0.55, "cooldown APS: {normal} -> {slow}");
 
-    let Some(pack) = load_pack() else { return };
+    let pack = load_pack();
     let hit = |build| eval_pack(&pack, build, &[MainHandAvgHit]);
     let dps = |build| eval_pack(&pack, build, &[CombinedDps]);
 
@@ -3664,7 +3660,7 @@ fn codex_recheck_regressions() {
     let mut crit_psn = physical_with(1000.0, "poc", &[("poison_on_critical_strike", 1.0)]);
     crit_psn.weapons[0].base_crit_pct = 100.0;
     crit_psn.scenario.enemy_evasion = Some(1_000_000.0); // floors hit_chance to 5%
-    assert_metrics(crit_psn, [(PoisonDps, 40.0)]);
+    assert_values(crit_psn, [(PoisonDps, 40.0)]);
 
     // Count each source slot once, even for repeated identical rolls and coupled ranges.
     let hybrid = "ignite_shock_chill_duration_+%";
@@ -3699,7 +3695,7 @@ fn codex_recheck_regressions() {
         assert_rejected_stat(&r, "unexecuted_mod_key", stat);
     }
 
-    let Some(pack) = load_pack() else { return };
+    let pack = load_pack();
     let dps = |build| eval_pack(&pack, build, &[CombinedDps]);
     let aps = |build| eval_pack(&pack, build, &[CombinedAps]);
     let damage_and_speed = |build| eval_pack(&pack, build, &[CombinedDps, CombinedAps]);
@@ -3778,7 +3774,7 @@ fn codex_recheck_regressions() {
     let mut gas = skill("GasArrowPlayer", 20);
     gas.allocated_passives.push(1995);
     add_stat(&mut gas, "p25", POISON_CHANCE, 25.0);
-    assert_pack_metrics(&pack, gas, [(PoisonChance, 0.30)]);
+    assert_pack_values(&pack, gas, [(PoisonChance, 0.30)]);
 
     // #8 Curse target level cap: ElementalWeaknessPlayer Lv1 (max level 20) does NOT apply vs enemy_level 82.
     let buffed_bolt = |buff| BuildSpec {
@@ -3913,7 +3909,7 @@ fn codex_recheck_regressions() {
         (MainHandAvgHit, 0.0),
         (OffHandAvgHit, 150.0),
     ];
-    assert_metrics(off_only, expected);
+    assert_values(off_only, expected);
 
     // Local weapon mods on missing WeaponOff fail closed and NEVER grant bleed/phys;
     // dual-wielding keeps local bleed isolated to the owning weapon hand.
@@ -3943,7 +3939,7 @@ fn codex_recheck_regressions() {
     dual.packets
         .push(local_roll("oh_bleed", WeaponOff, bleed, 25.0));
     // Only the off hand has local 25% bleed chance: 100 physical * 30% per second * 25%.
-    assert_metrics(dual, [(BleedDps, 7.5), (BleedDuration, 8.)]);
+    assert_values(dual, [(BleedDps, 7.5), (BleedDuration, 8.)]);
 }
 
 #[test]
@@ -3953,7 +3949,7 @@ fn doubled_accuracy_still_checks_evasion_and_does_not_stack() {
     b.weapons[0].base_crit_pct = 50.;
     b.scenario.enemy_evasion = Some(5000.);
     let check = |b: &BuildSpec, hit, crit| {
-        assert_metrics(b.clone(), [(CombinedDps, hit), (CritChance, crit)]);
+        assert_values(b.clone(), [(CombinedDps, hit), (CritChance, crit)]);
     };
     check(&b, 50., 0.25);
     let mut item = b.clone();
@@ -4125,13 +4121,13 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
         (CritChance, 0.50),
         (ShockChance, (50. / 40. * 0.25 + 1.) / 2.),
     ];
-    let hit = assert_metrics(crit_ign, expected);
+    let hit = assert_values(crit_ign, expected);
     approx(hit.skill_use["chill_magnitude_hit"], 125.);
     approx(hit.skill_use["freeze_buildup_hit"], 125.);
 
     // 3. Pack-backed checks: BarragePlayer on Barrageable vs non-Barrageable + Point Blank on projectile +
     //    auto-derived SkillLifeCost feeding SupportAtaluiBloodlettingPlayer.
-    let Some(pack) = load_pack() else { return };
+    let pack = load_pack();
     let barrage = "BarragePlayer";
     let check_barrage = |b, expected| {
         let r = eval_pack(&pack, b, &[CombinedDps, MainHandAvgHit, CombinedAps]);
@@ -4145,7 +4141,7 @@ fn wave4_deadly_poison_barrage_point_blank_crit_ignore_and_life_cost() {
     ice_shot.skill_level = Some(level_20("IceShotPlayer"));
     let mut shot = ice_shot.clone();
     shot.active_buffs.push(level_20(barrage));
-    let hit = |build| pack_metric(&pack, build, MainHandAvgHit);
+    let hit = |build| pack_metric(build, MainHandAvgHit);
     let empowered = |mut b: BuildSpec, dps_ratio| {
         let base = check_barrage(b.clone(), dps_ratio).metrics[&MainHandAvgHit];
         add_stat(&mut b, "bonus", "empowered_attack_damage_+%", 100.);
@@ -4225,7 +4221,7 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
         (MainHandAvgHit, 100.),
         (CritDamageReduction, -50.),
     ];
-    assert_metrics(pa.clone(), expected);
+    assert_values(pa.clone(), expected);
     let mut low = with_condition(&pa, ConditionKey::OnLowLife, true);
     assert_hit(low.clone(), 100.);
     activate(&mut low, ConditionKey::BeenHitRecently);
@@ -4254,7 +4250,7 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
             (MainHandAps, aps),
             (CritDamageReduction, 25.),
         ];
-        assert_metrics(b, expected);
+        assert_values(b, expected);
     }
 
     let full_life = [
@@ -4308,7 +4304,7 @@ fn wave4_ignite_flammability_beidat_pain_attunement_block_luck_pen_floor_and_par
         (MainHandAvgHit, 150. + 900. * upper),
         (ShockChance, 0.25 + 0.75 * upper),
     ];
-    assert_metrics(leo, expected);
+    assert_values(leo, expected);
 }
 
 #[test]
@@ -4424,7 +4420,7 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
         (LightningRes, 0.0),     // player lightning res ignored
         (MainHandAvgHit, 160.0), // enemy lightning res = -60% => 1.6x
     ];
-    assert_metrics(keystones, expected);
+    assert_values(keystones, expected);
 }
 
 #[test]
@@ -4444,7 +4440,7 @@ fn passive_counts_scale_in_whole_steps_and_require_paired_caps() {
             (V::AttacksUsedRecently, attacks),
             (V::MissingManaPct, missing),
         ]);
-        assert_metrics(b, [(MainHandAps, aps), (ManaRegen, regen)]);
+        assert_values(b, [(MainHandAps, aps), (ManaRegen, regen)]);
     }
     let reg = pobr_core::build_default_registry().unwrap();
     for stat in [
@@ -4462,7 +4458,7 @@ fn passive_counts_scale_in_whole_steps_and_require_paired_caps() {
 #[test]
 fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
     use ScenarioVar as V;
-    let Some(pack) = load_pack() else { return };
+    let pack = load_pack();
     let sword = pack
         .base_items
         .iter()
@@ -4522,9 +4518,8 @@ fn warcry_power_budgets_uses_but_does_not_activate_them() {
         InfernalCryEmpowered as Fire, UsedWarcryRecently, WhispersEmpowered as Chaos,
     };
     use ScenarioVar::{LinkedTargets, WarcryPower};
-    let Some(pack) = load_pack() else { return };
     let (cry, whispers) = ("InfernalCryPlayer", "WhispersOfTheDamnedPlayer");
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, CombinedAps]);
     let mut b = physical(100.);
     activate(&mut b, Fire);
     assert_reason(&run(b.clone()), "missing_warcry_source");
@@ -4619,12 +4614,11 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
         }
     }
 
-    let Some(pack) = load_pack() else { return };
     let b = BuildSpec {
         allocated_passives: vec![16, 413, 17706, 16329, 7183, 247, 989, 1973, 17133],
         ..Default::default()
     };
-    let r = eval_pack(&pack, b, &metrics);
+    let r = pack_eval(b, &metrics);
     assert!(!r.complete);
     let rejected = &r.coverage_gate.unsupported;
     assert_eq!(rejected.len(), 1);
@@ -4639,7 +4633,6 @@ fn flask_and_charm_utility_cannot_stand_in_for_recovery_amount() {
 #[test]
 fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
     use ScenarioVar::*;
-    let Some(pack) = load_pack() else { return };
     let eviscerate = "EvisceratePlayer";
     for (id, charges, kills, hits) in [
         ("FlickerStrikePlayer", 2., 0., 5.),
@@ -4657,7 +4650,7 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
             (MagicKillsDuringSkill, kills),
             (RareOrUniqueKillsDuringSkill, kills),
         ]);
-        let r = eval_pack(&pack, b.clone(), &[CombinedDps, CombinedAps]);
+        let r = pack_eval(b.clone(), &[CombinedDps, CombinedAps]);
         if hits == 0. {
             assert_eq!(r.metrics[&CombinedDps], 0.);
             assert_eq!(r.skill_use["frenzy_charges_needed"], 1.);
@@ -4666,7 +4659,7 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
         b.allocated_passives.push(24753);
         set_var(&mut b, SecondsSinceFrenzyChargeConsumed, 8.);
         add_stat(&mut b, "retain", "charge_skip_consume_chance_%", 100.);
-        let boosted = eval_pack(&pack, b, &[CombinedAps]);
+        let boosted = pack_eval(b, &[CombinedAps]);
         approx(boosted.skill_use["expected_charges_left"], charges);
         let speed = if id == eviscerate { 1.12 } else { 1. };
         approx(
@@ -4699,7 +4692,7 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
         b.scenario
             .vars
             .extend([(FrenzyCharges, n), (SecondsSinceFrenzyChargeConsumed, age)]);
-        let r = eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps, ProjectileChains]);
+        let r = pack_eval(b, &[MainHandAvgHit, CombinedAps, ProjectileChains]);
         approx(r.metrics[&MainHandAvgHit], 309. * more);
         approx(r.metrics[&CombinedAps], 0.9375 * speed);
         approx(r.metrics[&ProjectileChains], chains);
@@ -4709,7 +4702,7 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
         b.scenario
             .vars
             .extend([(FrenzyCharges, 2.), (PowerCharges, 2.)]);
-        let r = eval_pack(&pack, b, &[MainHandAvgHit, ProjectileChains]);
+        let r = pack_eval(b, &[MainHandAvgHit, ProjectileChains]);
         approx(r.metrics[&MainHandAvgHit], hit * 1.15);
         approx(r.metrics[&ProjectileChains], 0.);
         if id == "FlickerStrikePlayer" {
@@ -4722,8 +4715,7 @@ fn charge_sequences_use_whole_charges_and_kills_during_this_use() {
 #[test]
 fn ancestral_sources_share_one_boost_and_echoes_do_not_multiply_hits() {
     use ScenarioVar::*;
-    let Some(pack) = load_pack() else { return };
-    let run = |b| eval_pack(&pack, b, &[MainHandAvgHit, AreaOfEffect]);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, AreaOfEffect]);
     let slam = skill("SunderPlayer", 20);
     let base = run(slam.clone()).metrics[&MainHandAvgHit];
     let mut slam = with_support(slam, "FistOfWarSupportPlayerThree");
@@ -4793,13 +4785,12 @@ fn empowered_and_boosted_are_independent_of_ambush_and_ready_stance() {
         (ConditionKey::WhileLifeLeeching, 125., 100.),
     ] {
         b.scenario.conditions = [c].into();
-        assert_metrics(b.clone(), [(MainHandAvgHit, hit), (LifeLeechAmount, leech)]);
+        assert_values(b.clone(), [(MainHandAvgHit, hit), (LifeLeechAmount, leech)]);
     }
 }
 
 #[test]
 fn infernal_step_gains_before_striking_and_only_repeats_are_faster() {
-    let Some(pack) = load_pack() else { return };
     for (before, n) in [(0., 1.), (1., 2.), (3., 3.)] {
         let per_flame = [
             (
@@ -4815,7 +4806,7 @@ fn infernal_step_gains_before_striking_and_only_repeats_are_faster() {
         b.skill_level = Some(level_20("InfernalStepPlayer"));
         b.skill_quality = 20;
         set_var(&mut b, ScenarioVar::SacrificialFlames, before);
-        let r = eval_pack(&pack, b, &[MainHandAvgHit, CombinedAps]);
+        let r = pack_eval(b, &[MainHandAvgHit, CombinedAps]);
         let strikes = 2. + 3. * n;
         approx(r.skill_use["strikes_per_use"], strikes);
         approx(r.skill_use["fire_self_hit"], 400. * n);
@@ -4854,7 +4845,7 @@ fn extra_projectiles_count_launches_independently_of_hits() {
     let mut b = physical_with(100., "arrows", &arrows);
     b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
     for count in [8.25, 8.55] {
-        let r = assert_metrics(b.clone(), [(ProjectileCount, count), (CombinedDps, 100.)]);
+        let r = assert_values(b.clone(), [(ProjectileCount, count), (CombinedDps, 100.)]);
         approx(r.skill_use["projectile_speed_mult"], 84.);
         activate(&mut b, ConditionKey::WhileMoving);
     }
@@ -4880,7 +4871,7 @@ fn extra_projectiles_count_launches_independently_of_hits() {
             (AreaOfEffect, area),
             (FreezeBuildup, freeze),
         ];
-        let r = assert_metrics(b, expected);
+        let r = assert_values(b, expected);
         approx(r.skill_use["projectile_speed_mult"], speed);
     }
 }
@@ -4901,26 +4892,24 @@ fn arcane_surge_transfers_cast_speed_only_after_a_real_proc() {
     add_passives(&mut b, "surge", &surge);
     activate(&mut b, ConditionKey::CritRecently);
     for (aps, speed) in [(1.2, 115.), (1.5, 137.5)] {
-        let r = assert_metrics(b.clone(), [(CombinedAps, aps)]);
+        let r = assert_values(b.clone(), [(CombinedAps, aps)]);
         approx(r.skill_use["surge_on_crit_pct"], 10.);
         approx(r.skill_use["projectile_speed_mult"], speed);
         activate(&mut b, ConditionKey::ArcaneSurge);
     }
-    let Some(pack) = load_pack() else { return };
     let mut spell = skill("ProfaneRitualPlayer", 19);
     activate(&mut spell, ConditionKey::ArcaneSurge);
     add_stat(&mut spell, "attack", "base_attack_speed_+%", 100.);
-    approx(pack_metric(&pack, spell, CombinedAps), 1.15);
+    approx(pack_metric(spell, CombinedAps), 1.15);
 }
 
 #[test]
 fn wildshards_change_launches_but_not_single_target_damage() {
-    let Some(pack) = load_pack() else { return };
     let mut b = with_support(skill("ArcPlayer", 20), "SupportWildshardsPlayerThree");
     let chains = "non_projectile_chaining_lightning_skill_additional_chains";
     add_stat(&mut b, "lightning", chains, 2.);
     let metrics = [ProjectileCount, MainHandAvgHit, ProjectileChains];
-    let run = |b| eval_pack(&pack, b, &metrics);
+    let run = |b| pack_eval(b, &metrics);
     let base = run(b.clone());
     assert_reason(&base, "missing_scenario_input:wildshards");
     for (n, chance) in [(0., 0.), (2., 0.4), (6., 1.)] {
@@ -4943,7 +4932,6 @@ fn wildshards_change_launches_but_not_single_target_damage() {
 
 #[test]
 fn projectile_parts_keep_their_own_count_kind_and_collision_rules() {
-    let Some(pack) = load_pack() else { return };
     let modifiers = [
         ("number_of_additional_arrows", 1.),
         ("number_of_additional_projectiles", 2.),
@@ -4955,7 +4943,7 @@ fn projectile_parts_keep_their_own_count_kind_and_collision_rules() {
     ];
     let mut b = physical_with(100., "delivery", &modifiers);
     b.scenario.projectile = Some(Default::default());
-    let run = |b| eval_pack(&pack, b, &[ProjectileCount, MainHandAvgHit]);
+    let run = |b| pack_eval(b, &[ProjectileCount, MainHandAvgHit]);
     for (id, index, count, speed, pierce, fork) in [
         ("IceShotPlayer", 0, 4., 150., 50., 50.),
         ("IceShotPlayer", 1, 7., 120., 50., 50.),
@@ -5026,13 +5014,12 @@ fn projectile_history_gates_secondary_hits() {
     add_stat(&mut volleys, "bleed", "bleed_on_hit_with_attacks_%", 100.);
     approx(checked(run(&volleys, path)).metrics[&BleedDps], 35. * 0.30);
 
-    let Some(pack) = load_pack() else { return };
     let mut spark = skill("SparkPlayer", 20);
     common::equip_bow(&mut spark);
     add_stat(&mut spark, "spell", "spell_damage_+%", 30.);
     let herald = "HeraldOfIcePlayer";
     spark.active_buffs.push(level_20(herald));
-    let eval = |b| eval_pack(&pack, b, &[MainHandAvgHit]);
+    let eval = |b| pack_eval(b, &[MainHandAvgHit]);
     let before = eval(spark.clone());
     link_main_support(&mut spark, "SupportPiercePlayerThree");
     spark.allocated_passives = vec![27999, 45777]; // 5% and 15% increased per pierced enemy.
@@ -5072,10 +5059,9 @@ fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
     approx(r.metrics[&ProjectileChains], 2.0);
     approx(r.metrics[&MainHandAvgHit], 150.0);
 
-    let Some(pack) = load_pack() else { return };
     let mut spark = with_support(skill("SparkPlayer", 20), "SupportForkPlayer");
     spark.allocated_passives.push(9151);
-    let r = eval_pack(&pack, spark, &[ProjectileChains]);
+    let r = pack_eval(spark, &[ProjectileChains]);
     assert!(!r.complete);
     approx(r.metrics[&ProjectileChains], 0.0);
     let rejected = &r.coverage_gate.unsupported;
@@ -5145,19 +5131,17 @@ fn combat_mechanics_are_never_presentation_metadata() {
 
 #[test]
 fn display_values_never_duplicate_their_native_grants() {
-    let Some(pack) = load_pack() else { return };
     let mut b = passive_build("visuals", &[("ice_fragment_art_variation", 1.)]);
     // The parent describes the grant. Each allocated notable carries its own flat armour.
     for (node, armour) in [(9988, 0.), (49340, 200.), (60913, 400.)] {
         b.allocated_passives.push(node);
-        let r = assert_pack_metrics(&pack, b.clone(), [(Armour, armour)]);
+        let r = assert_pack(b.clone(), [(Armour, armour)]);
         assert_eq!(r.coverage_gate.no_combat_slots, 3);
     }
 }
 
 #[test]
 fn strike_range_is_per_hand_and_splash_uses_area_damage_only_on_other_targets() {
-    let Some(pack) = load_pack() else { return };
     let sword = "Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword1";
     let axe = "Metadata/Items/Weapons/OneHandWeapons/OneHandAxes/FourOneHandAxe1";
     let mut b = BuildSpec {
@@ -5176,7 +5160,7 @@ fn strike_range_is_per_hand_and_splash_uses_area_damage_only_on_other_targets() 
         ],
         ..skill("MeleePlayer", 20)
     };
-    let eval = |b| eval_pack(&pack, b, &[HitDps, MeleeRange]);
+    let eval = |b| pack_eval(b, &[HitDps, MeleeRange]);
     let base_dps = complete_metrics(eval(b.clone()))[&HitDps];
     b.allocated_passives.push(750);
     set_var(&mut b, ScenarioVar::NearbySecondaryEnemies, 3.);
@@ -5210,7 +5194,7 @@ fn on_hit_rewards_follow_the_action_and_timed_onslaught_does_not_stack() {
     let local = "local_chance_to_gain_onslaught_on_killing_blow_%";
     b.packets
         .push(item_pkt("local", WeaponMain, &[(local, 25., true)]));
-    let first = assert_metrics(b.clone(), [(LifeGainOnHit, 0.), (MainHandAps, 1.)]);
+    let first = assert_values(b.clone(), [(LifeGainOnHit, 0.), (MainHandAps, 1.)]);
     approx(first.skill_use["onslaught_on_hit_pct"], 20.);
     approx(first.skill_use["onslaught_on_kill_pct"], 25.);
     approx(first.skill_use["expected_mana_on_use"], 7.5);
@@ -5223,7 +5207,7 @@ fn on_hit_rewards_follow_the_action_and_timed_onslaught_does_not_stack() {
         .scenario
         .conditions
         .extend([C::Boosted, C::KilledRecently]);
-    assert_metrics(unrelated, [(MainHandAps, 1.)]);
+    assert_values(unrelated, [(MainHandAps, 1.)]);
     for (time, boosted, speed, movement, hit) in [
         (0., None, 1.2, 110., 100.),
         (3.5, None, 1.2, 110., 100.),
@@ -5245,7 +5229,7 @@ fn on_hit_rewards_follow_the_action_and_timed_onslaught_does_not_stack() {
             (MovementSpeed, movement),
             (LifeGainOnHit, 10.),
         ];
-        let r = assert_metrics(state, expected);
+        let r = assert_values(state, expected);
         approx(r.skill_use["mana_gain_on_hit"], 5.);
     }
     b.spell_base = fire_spell().spell_base;
@@ -5271,7 +5255,7 @@ fn specific_kills_also_trigger_ordinary_kill_windows() {
         for (age, hit, aps) in [(0., 110., 1.2), (4., 100., 1.2), (6., 100., 1.)] {
             let mut state = b.clone();
             set_var(&mut state, event, age);
-            assert_metrics(state, [(MainHandAvgHit, hit), (MainHandAps, aps)]);
+            assert_values(state, [(MainHandAvgHit, hit), (MainHandAps, aps)]);
         }
     }
 }
@@ -5346,7 +5330,6 @@ fn shocking_this_target_applies_blind_for_its_own_duration() {
 
 #[test]
 fn apex_applies_slow_potency_and_rarity_once_within_presence() {
-    let Some(pack) = load_pack() else { return };
     let mut b = passive_build("slow", &[("base_debuff_slow_magnitude_+%", 20.)]);
     b.allocated_passives.push(49049);
     for (distance, rarity, slow) in [
@@ -5357,7 +5340,7 @@ fn apex_applies_slow_potency_and_rarity_once_within_presence() {
     ] {
         b.scenario.enemy_distance = Some(distance);
         b.scenario.conditions = rarity.into_iter().collect();
-        let r = assert_pack_metrics(&pack, b.clone(), [(SlowPotency, 120.)]);
+        let r = assert_pack(b.clone(), [(SlowPotency, 120.)]);
         approx(r.skill_use["presence_slow_pct"], slow);
         assert!(!r.skill_use.contains_key("hinder_slow_pct"));
     }
@@ -5485,7 +5468,7 @@ fn melee_hit_bonuses_and_charge_effects_use_their_own_windows() {
                 set_var(&mut shot, event, t);
             }
         }
-        let r = assert_metrics(shot, [(MainHandAvgHit, hit), (Armour, armour)]);
+        let r = assert_values(shot, [(MainHandAvgHit, hit), (Armour, armour)]);
         assert_eq!(r.skill_use.get("fork_chance_pct").copied(), fork);
     }
 }
@@ -5634,7 +5617,7 @@ fn charge_scaling_preserves_the_base_operation_and_precedes_the_expiry_check() {
             (ManaRecoup, 7.),
             (ChaosLifeTaken, 100. - n * 10.),
         ];
-        assert_metrics(b.clone(), expected);
+        assert_values(b.clone(), expected);
     }
 }
 
@@ -5670,7 +5653,7 @@ fn charge_generation_is_per_minute_and_spatial_modifiers_are_independent() {
         (RemnantPickupRangeMult, 120.0),
         (DodgeRollDistanceBonus, 5.0),
     ];
-    let r = assert_metrics(utility, expected);
+    let r = assert_values(utility, expected);
     for (key, value) in [
         ("rage_when_hit", 3.),
         ("rage_on_ignite", 4.),
@@ -5688,7 +5671,7 @@ fn incoming_damage_shifts_each_original_type_once_before_mitigation() {
         ("base_fire_damage_resistance_%", 75.),
     ];
     let mut b = passive_build("shift", &shift);
-    assert_metrics(b.clone(), [(PhysMaxHit, 4000.)]);
+    assert_values(b.clone(), [(PhysMaxHit, 4000.)]);
     let overlap = [
         ("all_damage_taken_%_as_fire_damage", 20.),
         ("cold_and_lightning_hit_and_dot_damage_%_taken_as_fire", 20.),
@@ -5705,7 +5688,7 @@ fn incoming_damage_shifts_each_original_type_once_before_mitigation() {
         (ChaosMaxHit, 1000. / 0.85),
         (Ehp, 5000. / 3.175),
     ];
-    assert_metrics(b.clone(), expected);
+    assert_values(b.clone(), expected);
     let conditional = "physical_damage_taken_%_as_fire_while_affected_by_purity_of_fire";
     add_stat(&mut b, "aura", conditional, 20.);
     let r = eval_build(b, &[PhysMaxHit]);
@@ -5744,10 +5727,10 @@ fn conditional_shifts_require_the_body_armour_or_raised_shield() {
             (ColdRes, res),
             (PhysMaxHit, life / taken),
         ];
-        assert_metrics(b.clone(), expected);
+        assert_values(b.clone(), expected);
     }
     activate(&mut b, ConditionKey::RaisingShield);
-    assert_metrics(b, [(PhysMaxHit, 1426. / 0.60)]);
+    assert_values(b, [(PhysMaxHit, 1426. / 0.60)]);
 }
 
 #[test]
@@ -5779,7 +5762,6 @@ fn random_damage_types_never_become_three_simultaneous_damage_types() {
 #[test]
 fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
     use pobr_core::{Arrow::*, ProjectilePath};
-    let Some(pack) = load_pack() else { return };
     let belt = "gain_rare_monster_mods_on_kill_ms";
     let quiver = "each_arrow_fired_gains_random_perdandus_prefix";
     let deferred = [
@@ -5818,7 +5800,7 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
             ..Default::default()
         });
         let metrics = [CombinedDps, CombinedAps, ProjectileChains, StunBuildup];
-        let r = eval_pack(&pack, b.clone(), &metrics);
+        let r = pack_eval(b.clone(), &metrics);
         assert_eq!(r.coverage_gate.modeled_slots, 1);
         assert_eq!(r.coverage_gate.unsupported.len(), deferred.len() + 2);
         for id in [belt, quiver] {
@@ -5848,11 +5830,10 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
 
 #[test]
 fn live_grants_and_rewinds_keep_their_source_and_independent_stats() {
-    let Some(pack) = load_pack() else { return };
     let (source, rewind) = ("CadigansMasterworkPlayer", "TemporalRiftPlayer");
     let mut b = physical(100.);
     b.active_buffs = [source, rewind].map(level_20).into();
-    let r = eval_pack(&pack, b, &[MainHandAvgHit]);
+    let r = pack_eval(b, &[MainHandAvgHit]);
     approx(r.metrics[&MainHandAvgHit], 100.);
     approx(r.buff_stats[rewind]["interval_seconds"], 5.1);
     assert_eq!(r.coverage_gate.no_combat_slots, 3);

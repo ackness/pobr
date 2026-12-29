@@ -145,7 +145,7 @@ fn pob2_golden_defence_es_pool_max_res_and_stacked_damage_taken() {
 
 #[test]
 fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
-    let pack = common::load_pack().expect("POBR_NEXT_PACK");
+    let pack = common::load_pack();
 
     // Optional real PoB2 code audit when POBR_POB2_SAMPLE_CODE is provided.
     if let Ok(code_path) = env::var("POBR_POB2_SAMPLE_CODE") {

@@ -75,6 +75,16 @@ pub(super) enum Cycle {
 }
 
 impl Cycle {
+    pub(super) fn relevant_vars(&self, vars: &mut std::collections::BTreeSet<V>) {
+        match *self {
+            Self::Motes(..) => vars.extend(MOTES.map(|(v, _)| v)),
+            Self::Stages(Some(v), ..) => {
+                vars.insert(v);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn take(stats: &mut BTreeMap<&str, f64>) -> Option<Self> {
         use V::{ScavengedPlatingStacks, WindDancerStacks};
         #[rustfmt::skip]

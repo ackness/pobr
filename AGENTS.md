@@ -50,6 +50,9 @@ obsolete rules instead of appending history.
     result. Review functions over 100 lines for shared behavior.
   - Never mark empty/unmodelled/partial effects as complete; propagate
     `Unsupported`/`Ambiguous` (`coverage_gate`) through core, WASM, and CLI.
+    Verify a live `calc/` consumer for the exact `(TargetSel, ModKey, TagMask)`
+    before whitelisting in `is_executed_on`, and bind `local_*` item stats only
+    to `TargetSel::SelfItem` or their owning item resolver—never `TargetSel::Player`.
   - Enforce pre-allocation size/decompression limits on Build Code, clipboard,
     and stdio inputs; fail explicitly.
 - **`crates/planner`**: internal calculation deps limited to `core` public API
@@ -96,21 +99,35 @@ obsolete rules instead of appending history.
   - Report both through the coverage gate. Preserve the source and calculate
     independent modifiers. Keep missing shared inputs, unknown rules and
     parsing failures distinct from these intentional exclusions.
-- Use shared fixtures and compact tables to vary one dimension at a time.
-  Include a new combination, an ineligible case and a hand-checked value.
-  Retain distinct edge cases, tolerances and coverage diagnostics. Use offline
-  comparisons and the 100-build sample for regressions. Report parsing coverage,
-  numerical agreement and independently verified game behavior separately.
+- Gate new `ModKey`, `FlagId`, `ConditionKey`, `ScenarioVar`, `StatRef`, and
+  `PluginId` variants on affecting a real metric/combat invariant or serving a
+  stat family; route display-only animation timings and single-unique trivia
+  that cannot change build comparisons to `NoCombatEffect` or `complex_mechanic`.
+- Prefer extending the nearest domain test or reusing shared fixtures and
+  helpers in `tests/common` over duplicating setup ceremony, and fail loudly
+  when pack fixtures are missing (never `else { return }`). Prioritize clarity
+  over line count—never obscure a test or mechanic just to save lines. Include
+  a new combination, an ineligible case, and a hand-checked value; retain
+  distinct edge cases, tolerances, and coverage diagnostics. Use offline
+  comparisons and the 100-build sample for regressions, and report parsing
+  coverage, numerical agreement, and verified game behavior separately.
 
 ## Code Quality & Anti-Bloat
 - **Reuse before writing**: prefer existing functions, concepts and test harnesses.
 - **Keep files concise**: split modules by responsibility before a single file
   grows unwieldy (target <=400–500 LOC per logic file; keep pure data tables compact).
-- **Zero dual-track**: clean cutover on every design change; no `legacy`
-  fallbacks, shims, or second hand-maintained JSON truth sources.
-- **Prune every change**: review production and test growth separately.
-  Remove superseded paths and share only identical behavior. Preserve necessary
-  complexity and assertions even when doing so costs lines.
+- **Single source of truth**: clean cutover on every design change; avoid
+  `legacy` fallbacks, parallel stat-interception pipelines, and hand-maintained
+  mirrors across `resolve`, `calc`, and `web`. Share item-assembly and rule
+  pipelines rather than re-implementing them per importer; derive projections
+  (`relevant_inputs`, `derived_conditions`, UI field tables, meta-link filters,
+  backup validators) from the rule's own definition wherever possible. Update
+  codecs, backup validators, and round-trip tests in the same change when
+  adding fields to `BuildSpec`, `ScenarioInput`, or `ParsedItemMeta`.
+- **Clarity over line count**: remove duplicate pipelines, dead paths, and
+  unnecessary layers at their architectural root, and split unwieldy modules by
+  responsibility. Never sacrifice readability or introduce obscure shorthand
+  just to lower LOC; preserve necessary complexity, guards, and assertions.
 - **Keep guides current**: update the relevant [user guide](docs/user-guide.md)
   or [developer guide](docs/developer-guide.md) in the same PR as a change to
   documented workflows, interfaces, or setup. Edit the existing section, remove

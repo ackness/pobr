@@ -160,14 +160,14 @@ impl DamageTaken {
         let enemy = source.for_target(TargetSel::Enemy);
         let ctx = skill | T::damage_ctx(dt);
         if dt == DamageType::Physical {
-            let resist = 1. - build.scenario.enemy_resists[0].clamp(-200., 90.) / 100.;
+            let base = build.scenario.enemy_resists[0] / 100.;
             let ignore = (source.eval(K::IgnorePhysDrChance, ctx, 0.) / 100.).clamp(0., 1.);
             let bypass = (source.base(K::IgnoreArmourChance, ctx) / 100.).clamp(0., 1.);
             self.settle(dt, enemy, ctx, fixed, |hit, _| {
                 // Ignoring armour preserves other physical reduction, including Crush.
-                let pdr =
-                    source.snap.enemy_pdr(hit) * (1. - bypass) + source.snap.enemy_pdr(0.) * bypass;
-                hit * (1. - pdr * (1. - ignore)) * resist
+                let pdr = source.snap.enemy_pdr(hit, base) * (1. - bypass)
+                    + source.snap.enemy_pdr(0., base) * bypass;
+                hit * (1. - pdr * (1. - ignore))
             });
         } else {
             let player = source.for_target(TargetSel::Player);
@@ -371,7 +371,7 @@ impl super::ModView<'_> {
                 let total: f64 = hit.iter().sum();
                 let cap = self.snap.constants.effective_max_damage_for_leech;
                 let scale = cap / total.max(cap);
-                (total * all + self.contribution(ctx, pool, hit) * phys + hit[0] * siphon) * scale
+                (total * all + self.contribution(ctx, src, hit) * phys + hit[0] * siphon) * scale
             }) * effectiveness
                 * self.leech_mult(pool)
                 / 100.;
@@ -665,7 +665,7 @@ pub(crate) fn phys_pdr(armour: f64, hit: f64) -> f64 {
 
 impl super::StatSnapshot {
     /// Crush can push reduction below zero. Only hits get the armour term.
-    pub(super) fn enemy_pdr(&self, hit: f64) -> f64 {
+    pub(super) fn enemy_pdr(&self, hit: f64, base_pdr: f64) -> f64 {
         let crush = if self.has_cond(crate::ConditionKey::EnemyCrushed) {
             0.15
         } else {
@@ -673,7 +673,7 @@ impl super::StatSnapshot {
         };
         let armour = self.enemy_armour;
         let reduction = phys_pdr(armour.abs(), hit).copysign(armour);
-        (reduction - crush).min(0.9)
+        (base_pdr + reduction - crush).clamp(-2.0, 0.9)
     }
 }
 
