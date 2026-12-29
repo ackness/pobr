@@ -4,19 +4,56 @@ See [GitHub Releases](https://github.com/ackness/pobr/releases) for published bi
 
 ## [Unreleased]
 
-- Deploy the checked `master` website from the manual **Release** workflow, including release candidates. Install the CLI and game data on Linux or macOS using the [one-line installer](docs/cli.md#install-on-linux-or-macos).
-- 在 **Release** 中手动上线通过检查的 `master` 网页版本，候选版同样适用。Linux 和 macOS 用户可以在[工作台](https://pobr.win)复制一行命令，安装 CLI 和配套数据。
+## [0.2.0-rc.2] - 2026-12-29
 
-- Follow the [CLI guide](docs/cli.md) and the [Arc Witch example](docs/examples/arc.txt) to reproduce a calculation and preview a passive route in the Web app.
-- [中文首页](README.zh-CN.md)提供 CLI 直链、下载校验步骤和电弧女巫示例，可在命令行计算后到网页预览天赋路线。
+This is the second release candidate for the rewritten PoBR workbench. It adopts the unified PoBR Data runtime (`data/1.0.1.2.2-3`), expands shared modifier mechanics and coverage reporting, adds item keyword definitions, Abyssal Lich ascendancy variants and lossless jewel swaps, and refreshes the Config panel and light-mode UI. Back up existing workspaces before upgrading and check the coverage report before comparing damage.
 
-- Equipping a jewel from the vault recognizes 46 older Traditional Chinese Affinity names while keeping the official client names for display.
-- 从物品库重新装备珠宝时，仍能识别 46 个繁中亲和旧名称，界面继续使用客户端官方用词。
+这是新版 PoBR 工作台的第二个候选版本。本次更新切换至统一数据包（`data/1.0.1.2.2-3`），扩展共享词缀机制与覆盖报告分类，新增物品卡片术语说明、深渊巫妖升华变体与无损珠宝互换，并改进配置面板与浅色模式界面。升级前请先备份工作区，比较伤害前请先查看覆盖报告。
 
 ### Breaking changes
 
-- Source builds use one [PoBR Data](https://github.com/ackness/pobr-data) archive. Run `mise run data:prepare` after updating. The compiler now lives in the data repository. New CLI archives target Linux x86-64 and ARM64. Existing RC downloads remain available.
-- 源码构建改用统一数据包。更新后请运行 `mise run data:prepare`。编译器已移入数据仓库。后续 CLI 归档面向 Linux x86-64 和 ARM64，已发布的 RC 文件仍可下载。
+- Source builds now consume one unified [PoBR Data](https://github.com/ackness/pobr-data) runtime archive (`data/1.0.1.2.2-3`); run `mise run data:prepare` after updating. The pack compiler now lives in `ackness/pobr-data`.
+- Starting with this release, prebuilt CLI archives target Linux x86-64 and ARM64 (`pobr-v0.2.0-rc.2-{x86_64,aarch64}-unknown-linux-musl.tar.gz`). The cross-platform one-line installer (`install.sh` / `/install-cli.sh`) remains pinned to `v0.2.0-rc.1` for macOS and Linux parity, and `v0.2.0-rc.1` archives remain available.
+- Custom Rust consumers should check updated rule symbols (`ModKey::ResourceLoss`, `FlagId::CannotBuild`) and use matching v0.2.0-rc.2 CLI, WASM, and data archives together. Back up existing browser workspaces and keep original PoB2 codes when upgrading.
+- 源码构建改用统一的 [PoBR Data](https://github.com/ackness/pobr-data) 运行数据包（`data/1.0.1.2.2-3`），更新后请运行 `mise run data:prepare`，数据包编译器已迁入 `ackness/pobr-data`。
+- 本版本起预编译 CLI 归档面向 Linux x86-64 与 ARM64（`pobr-v0.2.0-rc.2-{x86_64,aarch64}-unknown-linux-musl.tar.gz`）。跨平台一键安装脚本（`install.sh` / `/install-cli.sh`）暂保持固定在 `v0.2.0-rc.1` 以兼顾 macOS 与 Linux，`v0.2.0-rc.1` 归档仍可继续下载。
+- 请配套使用同一版本的 `v0.2.0-rc.2` CLI、WASM 与数据包；升级前请备份浏览器工作区并保留原始 PoB2 构筑代码。
+
+### Getting started
+
+- For Linux CLI, extract `pobr-v0.2.0-rc.2-<target>.tar.gz` and `pobr-data-v0.2.0-rc.2.tar.gz` into one empty directory after verifying `SHA256SUMS`. Run `./pobr doctor --pack game-pack.json`, `./pobr --skill list`, or try the [Arc Witch example](https://github.com/ackness/pobr/blob/v0.2.0-rc.2/docs/examples/arc.txt) via the [CLI guide](https://github.com/ackness/pobr/blob/v0.2.0-rc.2/docs/cli.md).
+- For the browser, serve the contents of `pobr-web-v0.2.0-rc.2.tar.gz` from the web root on localhost or HTTPS, or use [pobr.win](https://pobr.win). The separate `pobr-wasm-v0.2.0-rc.2-web.tar.gz` archive is for integrations. See the [Web guide](https://github.com/ackness/pobr/blob/v0.2.0-rc.2/web/README.md).
+- Linux 命令行用户请校验 `SHA256SUMS` 后，将对应架构的 CLI 包与 `pobr-data-v0.2.0-rc.2.tar.gz` 解压到同一空目录，运行 `./pobr doctor --pack game-pack.json` 与 `./pobr --skill list`，或参考 [CLI 指南](https://github.com/ackness/pobr/blob/v0.2.0-rc.2/docs/cli.md)与[电弧女巫示例](https://github.com/ackness/pobr/blob/v0.2.0-rc.2/docs/examples/arc.txt)复现计算。
+- 网页版用户可将 `pobr-web-v0.2.0-rc.2.tar.gz` 解压到 localhost 或 HTTPS 站点根目录，或直接访问 [pobr.win](https://pobr.win)。单独的 `pobr-wasm-v0.2.0-rc.2-web.tar.gz` 供第三方集成使用。
+
+### Added
+
+- **Item card tooltips & Affinity tiers**: display official client keyword definitions (906 EN / 906 zh-CN / 905 zh-TW) and 485 tier bonuses across 97 Affinities on item cards, while recognizing 46 older Traditional Chinese Affinity spellings when re-equipping vault jewels. (#610, #618, #619)
+- **Ascendancy variants & tree jewels**: project variant ascendancy effects (such as Abyssal Lich) onto both the passive board and build evaluation/exports/comparisons, center ascendancy boards with free-start path highlights, and preview, move, or swap socketed jewels without losing imported radius grants, anoints, or WeGame/PoB coverage diagnostics. (#619)
+- **Enduring Legacy & Config workbench**: model continuously active socketed Enduring Legacy banners and `derived_conditions` / `relevant_inputs`, expand enemy settings by default, surface build-referenced inputs at the top of Config without auto-enabling them, and show auto-derived gear/skill conditions. (#613)
+- **Deployment & guides**: enable manual **Release** workflow deployment of checked `master` builds (including RCs) to [pobr.win](https://pobr.win), add `/install-cli.sh` alongside the v0.1.14 `/install.sh` redirect, and publish illustrated English and Simplified Chinese walkthroughs. (#610, #611)
+- **物品卡片术语与亲和浮层**：在物品卡片上展示官方客户端术语说明（英文 906 / 简中 906 / 繁中 905）及 97 种亲和的 485 条逐档加成；从物品库重新装备珠宝时继续兼容 46 个繁中亲和旧名称，界面保持官方用词。(#610, #618, #619)
+- **升华变体与无损珠宝互换**：支持深渊巫妖等升华变体的天赋盘布局与计算/导出/对比联动，居中展示升华盘并高亮免费起点路径；支持珠宝孔预览、移动与互换，同时保留导入的范围词缀、涂油与覆盖诊断。(#619)
+- **持久传承战旗与配置面板**：建模持久传承持续激活战旗与 `derived_conditions` / `relevant_inputs`，默认展开敌人参数，在配置页顶部展示当前构筑引用的条件/计数与装备技能自动推导状态。(#613)
+- **上线流程与文档**：支持在 **Release** 工作流中手动上线通过检查的 `master` 网页版本（含候选版）至 [pobr.win](https://pobr.win)，新增 `/install-cli.sh` 并保留旧版 `/install.sh` 重定向，补充中英文图文指南与示例构筑。(#610, #611)
+
+### Changed & Fixed
+
+- **Modifier mechanics & coverage**: expand shared native modifier rules across damage, ailments, defences, costs, supports, and minions, speed up multilingual clipboard decoding with preserved line positions and explicit zeros, and keep missing inputs, random effects (`in_game_random_effect`), and complex sequences (`complex_mechanic`) distinct in coverage reports. (#614, #615)
+- **Correctness & Sinister socket guards**: resolve `v0.2.0-rc.1..HEAD` audit findings across buff/reservation/hit/ailment scoping, unified PoB2/WeGame item finalization, base implicits, meta-link filtering, workspace backup validation, planner mastery-marker exclusion and radius-jewel socket protection, and engine-backed Sinister socket validation for packets, anoints, and radius-only jewels. (#615, #619)
+- **Light-mode contrast & localized art**: fix light-mode contrast across all 6 theme/mode presets (WCAG AA text and `>= 3:1` input borders), replace raw `<select>` elements with `NativeSelect`, resolve localized `zh-CN` / `zh-TW` unique and socketable artwork with retry handling, and refine PaperDoll/item card layout. (#612, #613, #615)
+- **Build & check performance**: deduplicate and parallelize release hygiene scans and add verified WASM/runtime caching with parallelized `scripts/check.sh` stages. (#616, #617)
+- **词缀机制与覆盖报告**：扩展伤害、异常、防御、消耗、辅助与召唤物共享原生规则，提速多语言剪贴板解码并保留换行与显式零值；在覆盖报告中区分缺失输入、无法建模的随机效果与复杂事件序列。(#614, #615)
+- **正确性修复与 Sinister 孔校验**：修复 `v0.2.0-rc.1` 之后审查发现的核心计算、光环/保留、导入组装、Web 基底隐式词缀与备份校验问题，修复天赋规划器专精标记与范围珠宝孔保护，并在核心与前端加入 Sinister 珠宝孔合法性校验。(#615, #619)
+- **浅色模式与本地化美术**：修复全部 6 套主题/明暗组合下的浅色模式对比度与原语控件，修复简/繁中暗金与镶嵌物图集匹配与失败重试，优化装备栏与物品卡片布局。(#612, #613, #615)
+- **构建与检查提速**：为卫生扫描加入内容去重与并行分块，为 WASM 与运行时数据包加入校验缓存并并行化 `scripts/check.sh` 阶段。(#616, #617)
+
+### Data & Known Limitations
+
+- Built against locked international PoE 2 patch `1.0.1.2.2` via [`ackness/pobr-data@data/1.0.1.2.2-3`](https://github.com/ackness/pobr-data/releases/tag/data/1.0.1.2.2-3) (game pack schema 18, locale schema 2, matching art atlas; numerical pack and artwork are byte-identical to revision 2 while adding client item help, source-scoped display text, and Abyssal Lich variant mappings).
+- This release remains a prerelease: in-game accuracy is not yet fully verified, and unmodeled mechanics, missing scenario inputs, random effects, and complex combat sequences are reported through the coverage gate rather than approximated.
+- 数据锁定国际服 `1.0.1.2.2` 补丁的 [`ackness/pobr-data@data/1.0.1.2.2-3`](https://github.com/ackness/pobr-data/releases/tag/data/1.0.1.2.2-3)（游戏包格式 18、语言包格式 2 及配套图集；数值包与图集与修订版 2 逐字节一致，新增官方术语、按来源区分的词缀翻译与深渊巫妖升华变体映射）。
+- 本版本仍为候选预览版：游戏内数值准确率尚未全部核验，未建模机制、缺失战斗条件、随机效果与复杂时序机制均通过覆盖报告显式标出，不会做静默估算。
 
 ## [0.2.0-rc.1] - 2026-12-27
 
