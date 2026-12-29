@@ -20,7 +20,7 @@ Check the run commit before proceeding. The workflow tests the application, buil
 | Manual **Release** with deployment enabled | Same bundle, deployed under the production lock | [pobr.win](https://pobr.win) updates to the checked `master` revision |
 | Annotated version tag | Release bundle and matching bilingual changelog | GitHub Release or prerelease, according to the tag |
 
-[Contribution checks](.github/workflows/pr.yml) run [the same script](scripts/check.sh) as `mise run check`. On GitHub, downloads use the pinned public data release. The job hashes cached inputs again on each run. Keep credentials, raw build codes, backups and private benchmark files out of artifacts and logs.
+[Contribution checks](.github/workflows/pr.yml) fan out the same stages defined in [scripts/check.sh](scripts/check.sh) across parallel runners and sharded Rust test jobs behind the required `PR gate` check, while `mise run check` runs the complete script locally. On GitHub, downloads use the pinned public data release and reuse verified caches (version tags force a fresh WASM build). Each job re-verifies cached inputs on every run. Keep credentials, raw build codes, backups and private benchmark files out of artifacts and logs.
 
 ## Prepare a downloadable version
 
@@ -43,7 +43,7 @@ New Linux release builds produce five archives (two Linux CLI tarballs plus data
 | `pobr-wasm-v<version>-web.tar.gz` | Web bindings, TypeScript declarations and WASM binary |
 | `pobr-web-v<version>.tar.gz` | Deployable site, compressed pack, atlas, Pages Worker, headers and revision metadata |
 
-Each native runner unpacks and tests its CLI against the same data archive. Bundle verification compares the browser and CLI game packs byte for byte and checks the Web revision against the run SHA. Under both dash and Bash, it installs the public CLI alongside a v0.1 fixture, runs the original v0.1 uninstaller and checks that `~/.pobr/bin/pobr doctor` still loads its own data.
+Each native runner builds in parallel with the verification workflow and smoke-tests its unpacked CLI against the locked `game-pack.json`. Bundle verification waits for both `verify` and `cli`, compares the browser and CLI game packs byte for byte and checks the Web revision against the run SHA. Under both dash and Bash, it installs the public CLI alongside a v0.1 fixture, runs the original v0.1 uninstaller and checks that `~/.pobr/bin/pobr doctor` still loads its own data.
 
 ## Check the published downloads
 
