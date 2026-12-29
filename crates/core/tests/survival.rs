@@ -1187,3 +1187,80 @@ fn flask_recovery_rate_is_independent_of_amount_and_resource() {
     ];
     assert_values_eps(build, expected);
 }
+
+#[test]
+fn seraphs_heart_and_grim_bargain_settle_expected_mitigation_and_darkness_rates() {
+    use common::{assert_rejected_stat, level_20};
+    use pobr_core::ConditionKey;
+    let mut b = BuildSpec {
+        base_life: 1000.,
+        active_buffs: vec![level_20("GhostDancePlayer")],
+        ..Default::default()
+    };
+    b.scenario.base_resistance_penalty = 0.;
+    b.scenario.enemy_hit_damage = Some([0., 1000., 0., 0., 0.]);
+    let base = checked(pack_eval(b.clone(), &[Ehp, FireMaxHit]));
+    approx(base.metrics[&FireMaxHit], 1000.);
+    approx(base.metrics[&Ehp], 1000.);
+
+    // Seraph's Heart on a persistent buff: 20% of hits treat resistances as 90% -> expected hit = 0.8*1000 + 0.2*100 = 820.
+    // Guaranteed FireMaxHit remains 1000.
+    let mut seraph = b;
+    common::link_buff(&mut seraph, "GhostDancePlayer", "SupportSeraphsHeartPlayer");
+    let r_seraph = checked(pack_eval(seraph, &[Ehp, FireMaxHit]));
+    approx(r_seraph.skill_use["resist_90_hit_chance_pct"], 20.);
+    approx(r_seraph.metrics[&FireMaxHit], 1000.);
+    approx(r_seraph.metrics[&Ehp], 1000. * 1000. / 820.);
+
+    // Also works when socketed on a Blasphemy curse host, and fails closed on a manual non-persistent curse.
+    let mut curse_host = BuildSpec {
+        base_life: 1000.,
+        active_buffs: vec![level_20("TemporalChainsPlayer")],
+        ..Default::default()
+    };
+    curse_host.scenario.base_resistance_penalty = 0.;
+    curse_host.scenario.enemy_hit_damage = Some([0., 1000., 0., 0., 0.]);
+    common::link_buff(
+        &mut curse_host,
+        "TemporalChainsPlayer",
+        "SupportSeraphsHeartPlayer",
+    );
+    let r_manual = pack_eval(curse_host.clone(), &[Ehp]);
+    assert_rejected_stat(
+        &r_manual,
+        "unmodeled_buff_support",
+        "support_seraphs_heart_enemy_hits_%_chance_to_treat_all_resistances_as_90%",
+    );
+    approx(r_manual.metrics[&Ehp], 1000.);
+    curse_host
+        .meta_links
+        .insert("TemporalChainsPlayer".into(), level_20("BlasphemyPlayer"));
+    let r_aura = checked(pack_eval(curse_host, &[Ehp]));
+    approx(r_aura.metrics[&Ehp], 1000. * 1000. / 820.);
+
+    // Grim Bargain (lv20 = +22% consumed, 20% quality = +5% -> +27% inc; 180/min = 3/s Darkness regen if CritRecently)
+    // combined with +15 flat maximum Darkness and -30% more Darkness consumed.
+    let mut grim = BuildSpec {
+        active_buffs: vec![level_20("GrimBargainPlayer")],
+        active_buff_qualities: vec![("GrimBargainPlayer".into(), 20)],
+        ..passive_build(
+            "dark",
+            &[
+                ("maximum_darkness", 15.),
+                ("skill_count_as_consuming_darkness_amount_+%_final", -30.),
+            ],
+        )
+    };
+    let r_idle = checked(pack_eval(grim.clone(), &[MaxLife]));
+    approx(r_idle.skill_use["max_darkness"], 45.);
+    assert!(!r_idle.skill_use.contains_key("darkness_per_second"));
+    approx(r_idle.skill_use["darkness_consumed_mult"], 127. * 0.7);
+    assert!(
+        r_idle
+            .relevant_conditions
+            .contains(&ConditionKey::CritRecently)
+    );
+    activate(&mut grim, ConditionKey::CritRecently);
+    let r_crit = checked(pack_eval(grim, &[MaxLife]));
+    approx(r_crit.skill_use["darkness_per_second"], 3.);
+}

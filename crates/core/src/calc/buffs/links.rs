@@ -72,6 +72,7 @@ impl LocalBonuses {
         self.count == 0
             && self.cosmetic == 0
             && self.hit_links.is_empty()
+            && self.cost_links.is_empty()
             && self.exposure_links.is_empty()
     }
 
@@ -104,6 +105,20 @@ impl LocalBonuses {
             self.charged_mark = Some(grant.clone());
             slots.clear();
         }
+        if owner.constant(super::OVERKILL) > 0. {
+            let swift =
+                support.constant("support_swift_affliction_damaging_ailment_effect_+%_final") > 0.;
+            let scouring = support.constant("support_scouring_flame_ignite_effect_+%_final") > 0.;
+            if swift || scouring {
+                let n = slots.len();
+                slots.retain(|s| match s.stat_id.as_str() {
+                    "support_rapid_decay_damage_over_time_+%_final" => !swift,
+                    "base_skill_ward_cost_as_%_of_life_and_mana_cost" => !scouring,
+                    _ => true,
+                });
+                self.count += n - slots.len();
+            }
+        }
         if owner.pack_member.is_none() {
             return;
         }
@@ -128,13 +143,12 @@ impl LocalBonuses {
         if ops.is_empty() {
             return false;
         }
-        if hit
-            && set.constant(super::OVERKILL) == 0.
+        if (hit && set.constant(super::OVERKILL) == 0. || !hit && set.pack_member.is_some())
             && ops.iter().all(|op| {
                 matches!(
                     op,
                     EffectOp::ConvertOrGain {
-                        target: T::Player | T::SupportedSkill,
+                        target: T::Player | T::Minion | T::SupportedSkill,
                         req: TagMask::NONE,
                         exc: TagMask::NONE,
                         expr: ValueExpr::Slot(0),
@@ -143,8 +157,13 @@ impl LocalBonuses {
                 )
             })
         {
+            let dst = if set.pack_member.is_some() {
+                T::Minion
+            } else {
+                T::Player
+            };
             for op in ops {
-                self.mods.add_conversion(T::Player, op, v, true);
+                self.mods.add_conversion(dst, op, v, true);
             }
             return true;
         }
@@ -236,18 +255,37 @@ impl LocalBonuses {
                     }
                     return false;
                 }
-                if let Some((source, _)) = link
-                    && let [
+                if let Some((source, _)) = link {
+                    if let [
                         EffectOp::Mod {
                             key: K::ExposureDuration | K::ExposureEffect,
                             req,
                             ..
                         },
                     ] = ops.as_ref()
-                {
-                    self.exposure_links
-                        .push((*req, source.into(), slot.clone()));
-                    return true;
+                    {
+                        self.exposure_links
+                            .push((*req, source.into(), slot.clone()));
+                        return true;
+                    }
+                    let is_cost = ops.iter().all(|op| {
+                        matches!(
+                            op,
+                            EffectOp::Mod {
+                                key: K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife,
+                                ..
+                            }
+                        )
+                    });
+                    if is_cost
+                        && !pack
+                            .skill_level_slice(&set.effect_id, 0)
+                            .iter()
+                            .any(crate::SkillLevelRecord::has_cost)
+                    {
+                        self.cost_links.push((source.into(), slot.clone()));
+                        return true;
+                    }
                 }
             }
         }
@@ -295,15 +333,47 @@ fn local_mod(
         && key.is_executed_on(*target, *mode, *req)
     {
         T::Shade
-    } else if set.pack_member.is_some() && matches!(target, T::Minion | T::SupportedSkill) {
+    } else if set.pack_member.is_some()
+        && matches!(target, T::Player | T::Minion | T::SupportedSkill)
+    {
         let ctx = CompanionPack::ATTACK;
+        let actor_ctx = TagMask(ctx.0 & !TagMask::PHYS.0);
         match (key, mode) {
-            (K::Life | K::Damage | K::DamageTaken | K::Speed, M::Inc | M::More)
-                if ctx.matches(*req, *exc) => {}
+            (
+                K::Life | K::AreaOfEffect | K::DamageTaken | K::Speed | K::CullThreshold,
+                M::Inc | M::More,
+            ) if ctx.matches(*req, *exc) => {}
+            (K::Damage | K::HitDamage, M::Inc | M::More)
+                if crate::DamageType::ALL
+                    .into_iter()
+                    .any(|d| (actor_ctx | TagMask::damage_ctx(d)).matches(*req, *exc)) => {}
             (K::Resist, M::Base)
                 if [TagMask::FIRE, TagMask::COLD, TagMask::LIGHTNING]
                     .into_iter()
                     .any(|element| (ctx | TagMask::ELEM | element).matches(*req, *exc)) => {}
+            (K::OnHitChance, M::Base)
+                if [
+                    TagMask::WITHER,
+                    TagMask::MAIM,
+                    TagMask::BLIND,
+                    TagMask::KNOCKBACK,
+                ]
+                .into_iter()
+                .any(|kind| (actor_ctx | kind).matches(*req, *exc)) => {}
+            (
+                K::MinionSelfFireTakenPct | K::InfernalLegionLifePct | K::InfernalLegionRadius,
+                M::Base,
+            ) if (actor_ctx | TagMask::FIRE | TagMask::AREA).matches(*req, *exc) => {}
+            (
+                K::Flag(
+                    F::MeleeSplash
+                    | F::CullingStrike
+                    | F::DealNoElementalDamage
+                    | F::DealNoChaosDamage
+                    | F::GainAllAsColdInstead,
+                ),
+                M::Flag,
+            ) if value == 1. && ctx.matches(*req, *exc) => {}
             _ => return None,
         }
         T::Minion
@@ -316,9 +386,11 @@ fn local_mod(
             K::HitDamage if *target == T::SupportedSkill && *mode == M::More => {
                 skill_elem_mask(&set.skill_types)
             }
-            K::AilmentEffect | K::AilmentDuration | K::AilmentFaster | K::Flag(F::CannotBuild) => {
-                TagMask::IGNITE.ailment_ctx()
-            }
+            K::AilmentEffect
+            | K::AilmentDuration
+            | K::AilmentFaster
+            | K::IgniteSpreadRadius
+            | K::Flag(F::CannotBuild) => TagMask::IGNITE.ailment_ctx(),
             _ => return None,
         };
         if !(skill_types_to_mask(&set.skill_types) | scope).matches(*req, *exc) {
@@ -340,7 +412,8 @@ fn local_mod(
                     | F::StunToPin
                     | F::CannotBreakArmour
                     | F::DealNoElementalDamage
-                    | F::DealNoChaosDamage,
+                    | F::DealNoChaosDamage
+                    | F::CullingStrike,
                 ),
                 M::Flag,
             ) if value == 1. => {}
@@ -367,9 +440,20 @@ fn local_mod(
             (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) if *req == TagMask::CHILL => {}
             (K::Buildup | K::AilmentDuration, M::Inc | M::More)
                 if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE) => {}
-            (K::CritChance | K::CritMult, M::Inc | M::More)
+            (K::CritChance | K::CritMult | K::CullThreshold, M::Inc | M::More)
             | (K::BaseCritChance | K::CritMult, M::Base)
                 if ctx.matches(*req, *exc) => {}
+            (K::IgniteSpreadRadius, M::Base)
+                if TagMask::IGNITE.ailment_ctx().matches(*req, *exc) && value > 0. => {}
+            (K::AilmentChance, M::Base | M::Inc | M::More)
+                if [
+                    TagMask::IGNITE,
+                    TagMask::SHOCK,
+                    TagMask::BLEED,
+                    TagMask::POISON,
+                ]
+                .into_iter()
+                .any(|kind| (ctx | kind.ailment_ctx()).matches(*req, *exc)) => {}
             (K::Damage | K::HitDamage | K::ArmourBreakAmount, M::Inc | M::More)
             | (K::ArmourBreakAmount | K::ArmourBreakFromDamage, M::Base)
             | (K::DamageMax, M::More)
@@ -388,11 +472,20 @@ fn local_mod(
         let applies = (match (key, mode) {
             (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => {
                 manual
-                    && pack
+                    && (pack
                         .skill_level_slice(&set.effect_id, 0)
                         .iter()
                         .any(crate::SkillLevelRecord::has_cost)
+                        || !has("Persistent") && !has("HasReservation") && !has("Triggered"))
             }
+            (K::PoolLossOnUsePct, M::Base) => {
+                manual
+                    && !has("Persistent")
+                    && !has("HasReservation")
+                    && !has("Triggered")
+                    && value > 0.
+            }
+            (K::RearmChance, M::Base) => (has("Hazard") || has("Trap")) && value > 0.,
             (K::ExtraLimit, M::Base) => {
                 let level = pack.skill_level_slice(&set.effect_id, 0).first();
                 let base = crate::resolve::base_values(Some(set), level);
@@ -433,12 +526,13 @@ fn local_mod(
             (K::ChargeRetention | K::ChargeDoubleEffect, M::Base) => {
                 super::spell::charge_kind(set) != TagMask::NONE
             }
-            (K::SlowPotency, M::Inc) => {
+            (K::SlowPotency, M::Inc | M::More) => {
                 has("AppliesCurse")
                     && pack
                         .skill_level_slice(&set.effect_id, 0)
                         .first()
                         .is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| id == SLOW))
+                    || set.constant(super::MOVE_SLOW) < 0.
             }
             (K::AdditionalRemnantChance | K::DuplicateRemnantPickupChance, M::Base)
             | (K::RemnantPickupRange | K::RemnantEffect, M::Inc | M::More) => {
@@ -462,7 +556,9 @@ fn local_mod(
             | TagMask::MAIM
             | TagMask::MANA
             | TagMask::LIFE
-            | TagMask::WARD)
+            | TagMask::WARD
+            | TagMask::HAZARD
+            | TagMask::TRAP)
             .matches(*req, *exc);
         if !applies {
             return None;

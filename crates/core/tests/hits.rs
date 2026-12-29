@@ -5852,3 +5852,320 @@ fn live_grants_and_rewinds_keep_their_source_and_independent_stats() {
         );
     }
 }
+
+#[test]
+fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // 1. Cultural Banners: Kalguur Rune (Hit + Hazard), Maraketh Whirlwind (native -30% slow),
+    // and Karui Stone (weapon slam requiring a martial weapon).
+    let (kalguur, rune) = (
+        "CulturalBannerKalguurPlayer",
+        "CulturalBannerKalguurRunePlayer",
+    );
+    let (maraketh, wind) = (
+        "CulturalBannerMarakethPlayer",
+        "CulturalBannerMarakethWhirlwindPlayer",
+    );
+    let (karui, stone) = (
+        "CulturalBannerKaruiPlayer",
+        "CulturalBannerKaruiStonePlayer",
+    );
+    let mut banners = fire_spell();
+    banners.active_buffs = [kalguur, maraketh].map(level_20).into();
+    activate(&mut banners, BannerPlanted);
+    link_buff(&mut banners, kalguur, "SupportShockPlayer");
+    link_buff(&mut banners, kalguur, "SupportRearmPlayerTwo");
+    link_buff(&mut banners, maraketh, "SupportSlowPotencyPlayer");
+    add_stat(&mut banners, "item", "hazard_rearm_surpassing_%_chance", 5.);
+    let r = checked(run(banners.clone()));
+    approx(r.buff_stats[rune]["shock_chance_mult"], 200.);
+    approx(r.buff_stats[rune]["rearm_chance_pct"], 40.);
+    approx(r.buff_stats[rune]["expected_rearms"], 0.4);
+    approx(r.buff_stats[wind]["slow_magnitude_pct"], 30. * 1.15);
+    let unique = checked(run(with_condition(
+        &banners,
+        ConditionKey::EnemyUnique,
+        true,
+    )));
+    approx(
+        unique.buff_stats[wind]["slow_magnitude_pct"],
+        30. * 1.15 * 0.5,
+    );
+
+    // Ineligible controls: Whirlwind is not a Hazard; Despair does not slow.
+    let mut bad_rearm = banners.clone();
+    link_buff(&mut bad_rearm, maraketh, "SupportRearmPlayerTwo");
+    assert_rejected_stat(
+        &run(bad_rearm),
+        "unmodeled_buff_support",
+        "hazard_rearm_surpassing_%_chance",
+    );
+    let mut bad_slow = fire_spell();
+    bad_slow.active_buffs.push(level_20("DespairPlayer"));
+    link_buff(&mut bad_slow, "DespairPlayer", "SupportSlowPotencyPlayer");
+    assert_rejected_stat(
+        &run(bad_slow),
+        "unmodeled_buff_support",
+        "base_debuff_slow_magnitude_+%",
+    );
+
+    // Karui Stone requires a martial weapon to hit.
+    let mut karui_b = fire_spell();
+    karui_b.active_buffs.push(level_20(karui));
+    activate(&mut karui_b, BannerPlanted);
+    set_var(&mut karui_b, ScenarioVar::SecondsSinceSupportedIgnite, 0.);
+    for sup in [
+        "SupportAddedFireDamagePlayer",
+        "SupportFireExposurePlayer",
+        "SupportPotentExposurePlayer",
+    ] {
+        link_buff(&mut karui_b, karui, sup);
+    }
+    assert_rejected_stat(
+        &run(karui_b.clone()),
+        "unmodeled_buff_support",
+        "exposure_effect_+%",
+    );
+    common::equip_bow(&mut karui_b);
+    let armed_karui = checked(run(karui_b));
+    assert!(armed_karui.buff_stats[stone]["main_hand_avg_hit"] > 0.);
+
+    // 2. Herald of Ash overkill Ignite: Swift Affliction II + Scouring Flame + Wildfire + Magnified Area II.
+    let ash = "HeraldOfAshPlayer";
+    let mut ash_b = fire_spell();
+    ash_b.active_buffs.push(level_20(ash));
+    for sup in [
+        "SupportSwiftAfflictionPlayerTwo",
+        "SupportScouringFlamePlayer",
+        "SupportWildfirePlayer",
+        "SupportMagnifiedAreaPlayerTwo",
+    ] {
+        link_buff(&mut ash_b, ash, sup);
+    }
+    let r_ash = checked(run(ash_b.clone()));
+    let ash_stats = &r_ash.buff_stats[ash];
+    approx(
+        ash_stats["ignite_dps_per_100_overkill"],
+        49. * 0.2 * 1.3 * 1.5,
+    );
+    approx(ash_stats["ignite_duration_seconds"], 5. * 0.9);
+    // Magnified Area II (+45% AoE): floor(15 * sqrt(1.45)) / 10 = 1.8m
+    approx(ash_stats["ignite_spread_radius_m"], 1.8);
+
+    // Ineligible controls on Herald of Ash & non-Igniting Herald of Ice.
+    let mut blocked_ash = ash_b;
+    link_buff(&mut blocked_ash, ash, "SupportElementalFocusPlayer");
+    assert_rejected_stat(
+        &run(blocked_ash),
+        "unmodeled_buff_support",
+        "support_ignite_proliferation_radius",
+    );
+    let mut acute_ash = fire_spell();
+    acute_ash.active_buffs.push(level_20(ash));
+    link_buff(&mut acute_ash, ash, "SupportSwiftAfflictionPlayerThree");
+    assert_rejected_stat(
+        &run(acute_ash),
+        "unmodeled_buff_support",
+        "support_swift_affliction_non_ailment_damage_over_time_+%_final_if_duration_below_1_second",
+    );
+    let mut cold_ice = fire_spell();
+    common::equip_bow(&mut cold_ice);
+    cold_ice.active_buffs.push(level_20("HeraldOfIcePlayer"));
+    link_buff(&mut cold_ice, "HeraldOfIcePlayer", "SupportWildfirePlayer");
+    assert_rejected_stat(
+        &run(cold_ice.clone()),
+        "unmodeled_buff_support",
+        "support_ignite_proliferation_radius",
+    );
+
+    // 3. Secondary Hit Culling Strike II & Morrigan's Insight.
+    let thunder = "HeraldOfThunderPlayer";
+    let mut cull_b = fire_spell();
+    cull_b.active_buffs.push(level_20(thunder));
+    link_buff(&mut cull_b, thunder, "SupportCullingStrikePlayerTwo");
+    assert_rejected_stat(
+        &run(cull_b.clone()),
+        "unmodeled_buff_support",
+        "culling_strike_vs_rare_or_unique_enemy",
+    );
+    common::equip_bow(&mut cull_b);
+    let normal = checked(run(cull_b.clone()));
+    approx(normal.buff_stats[thunder]["cull_threshold_pct"], 0.);
+    activate(&mut cull_b, ConditionKey::EnemyRareOrUnique);
+    set_var(&mut cull_b, ScenarioVar::SecondsSinceSupportedCull, 5.);
+    let unique_cull = checked(run(cull_b.clone()));
+    approx(
+        unique_cull.buff_stats[thunder]["cull_threshold_pct"],
+        5. * 1.2,
+    );
+    activate(&mut cull_b, ConditionKey::EnemyRare);
+    let rare_cull = checked(run(cull_b));
+    approx(
+        rare_cull.buff_stats[thunder]["cull_threshold_pct"],
+        10. * 1.2,
+    );
+
+    let mut bad_cull = fire_spell();
+    bad_cull.active_buffs.push(level_20(ash));
+    link_buff(&mut bad_cull, ash, "SupportCullingStrikePlayerTwo");
+    assert_rejected_stat(
+        &run(bad_cull),
+        "unmodeled_buff_support",
+        "culling_strike_vs_rare_or_unique_enemy",
+    );
+
+    let mut morrigan = fire_spell();
+    common::equip_bow(&mut morrigan);
+    morrigan.active_buffs.push(level_20("HeraldOfIcePlayer"));
+    let base_ice = run(morrigan.clone()).buff_stats["HeraldOfIcePlayer"]["main_hand_avg_hit"];
+    link_buff(
+        &mut morrigan,
+        "HeraldOfIcePlayer",
+        "SupportMorrigansInsight",
+    );
+    activate(&mut morrigan, ConditionKey::EnemyFrozen);
+    let r_morr = run(morrigan);
+    approx(
+        r_morr.buff_stats["HeraldOfIcePlayer"]["main_hand_avg_hit"],
+        base_ice * 1.5,
+    );
+    assert_rejected_stat(
+        &r_morr,
+        "complex_mechanic",
+        "consume_enemy_freeze_to_trigger_morrigan_ward",
+    );
+
+    // 4. Manual pool loss on use (Atziri's Impatience) & dynamic spell cost (Sigil of Power + Pyromantic Pact).
+    let cry = "WhispersOfTheDamnedPlayer";
+    let mut pool_b = BuildSpec {
+        base_life: 1000.,
+        base_mana: 400.,
+        base_es: 200.,
+        active_buffs: vec![level_20(cry)],
+        ..fire_spell()
+    };
+    link_buff(&mut pool_b, cry, "SupportAtzirisImpatiencePlayer");
+    link_buff(&mut pool_b, cry, "ProlongedDurationSupportPlayerTwo");
+    let r_pool = checked(run(pool_b));
+    let cry_stats = &r_pool.buff_stats[cry];
+    approx(cry_stats["life_loss_on_use"], 250.);
+    approx(cry_stats["mana_loss_on_use"], 100.);
+    approx(cry_stats["es_loss_on_use"], 50.);
+    approx(cry_stats["interval_seconds"], 3.);
+
+    let mut bad_pool = fire_spell();
+    bad_pool.active_buffs.push(level_20("GhostDancePlayer"));
+    link_buff(
+        &mut bad_pool,
+        "GhostDancePlayer",
+        "SupportAtzirisImpatiencePlayer",
+    );
+    assert_rejected_stat(
+        &run(bad_pool),
+        "unmodeled_buff_support",
+        "lose_%_of_life_es_and_mana_when_skill_is_used",
+    );
+
+    let sigil = "SigilOfPowerPlayer";
+    let mut sigil_b = BuildSpec {
+        base_mana: 1000.,
+        active_buffs: vec![level_20(sigil)],
+        ..fire_spell()
+    };
+    link_buff(&mut sigil_b, sigil, "SupportEfficiencyPlayerTwo");
+    assert_rejected_stat(
+        &run(sigil_b.clone()),
+        "unmodeled_buff_support",
+        "support_inspiration_cost_+%_final",
+    );
+    let mut pact = sigil_b.clone();
+    pact.active_buff_supports.clear();
+    pact.active_buffs.push(level_20("PyromanticPactPlayer"));
+    set_var(&mut pact, ScenarioVar::MissingManaPct, 0.);
+    approx(checked(run(pact)).buff_stats[sigil]["mana_cost"], 122.);
+    sigil_b.active_buffs.push(level_20("PyromanticPactPlayer"));
+    set_var(&mut sigil_b, ScenarioVar::MissingManaPct, 0.);
+    let r_sigil = checked(run(sigil_b));
+    // Level 20 Pyromantic Pact adds 12.2% of 1000 Max Mana = 122 base mana cost; Efficiency II (-40%) -> ceil(73.2) = 74.
+    approx(r_sigil.buff_stats[sigil]["mana_cost"], 74.);
+
+    // 5. Action detail metadata & complex buff stats never mask real combat mechanics.
+    let mut bear = skill("BearRampagePlayer", 20);
+    common::equip_bow(&mut bear);
+    let r_bear = run(bear);
+    approx(r_bear.skill_use["rampage_base_speed_mps"], 5.5);
+    approx(r_bear.skill_use["shapeshift_channel_offset_seconds"], 0.65);
+    assert_unsupported_stats(
+        &r_bear,
+        &[
+            "bear_skills_additional_base_attack_time_when_performing_from_default_stance",
+            "skill_cannot_gain_rage_during_use",
+        ],
+    );
+
+    let r_spark = run(skill("SparkPlayer", 20));
+    approx(r_spark.skill_use["rehit_delay_seconds"], 1.);
+    approx(r_spark.skill_use["pathing_width_m"], 2.);
+
+    let mut cascade_curse = fire_spell();
+    cascade_curse.active_buffs.push(level_20("DespairPlayer"));
+    link_buff(
+        &mut cascade_curse,
+        "DespairPlayer",
+        "SupportImpendingDoomTwoPlayer",
+    );
+    let r_doom = run(cascade_curse.clone());
+    approx(
+        r_doom.buff_stats["DespairPlayer"]["doom_blast_max_delay_seconds"],
+        0.4,
+    );
+    approx(r_doom.buff_stats["DespairPlayer"]["duration_mult"], 40.);
+    assert_rejected_stat(
+        &r_doom,
+        "complex_mechanic",
+        "trigger_doom_blast_when_curse_is_removed",
+    );
+    link_buff(
+        &mut cascade_curse,
+        "DespairPlayer",
+        "SupportSpellCascadePlayer",
+    );
+    let r_cascade = run(cascade_curse);
+    approx(
+        r_cascade.buff_stats["DespairPlayer"]["cascades_per_side"],
+        1.,
+    );
+    approx(
+        r_cascade.buff_stats["DespairPlayer"]["cascade_side_area_pct"],
+        -20.,
+    );
+    assert_rejected_stat(
+        &r_cascade,
+        "unmodeled_buff_support",
+        "support_spell_cascade_damage_+%_final",
+    );
+
+    let mut complex_buffs = fire_spell();
+    complex_buffs.active_buffs = ["AttritionPlayer", "BloodHarvestReservationPlayer"]
+        .map(level_20)
+        .into();
+    let r_complex = run(complex_buffs);
+    assert!(
+        !r_complex
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unmodeled_buff_stat"),
+        "unexpected unmodeled_buff_stat: {:?}",
+        r_complex.coverage_gate.unsupported
+    );
+    for stat in [
+        "skill_attrition_presence_max_seconds",
+        "skill_attrition_culling_strike_at_x_or_more_stacks",
+        "skill_grants_gain_blood_tithe_instead_of_recovering_life_from_leech_if_no_blood_harvest",
+        "skill_grants_lose_all_blood_tithe_when_at_x_to_gain_blood_harvest",
+    ] {
+        assert_rejected_stat(&r_complex, "complex_mechanic", stat);
+    }
+}

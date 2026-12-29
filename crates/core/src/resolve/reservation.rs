@@ -96,7 +96,8 @@ impl ResolveCtx<'_> {
             }
         };
         if set.pack_member.is_some() {
-            accept(&set.minion_skill_types, true);
+            let minion_types = super::minion_rpn_types(&set.skill_types, &set.minion_skill_types);
+            accept(&minion_types, true);
         }
         if let Some((_, buff)) = pack.buff_set(id) {
             if buff.effect_id != set.effect_id {

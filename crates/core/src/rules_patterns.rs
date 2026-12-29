@@ -53,13 +53,16 @@ fn requires_history(id: &str) -> bool {
         || id.ends_with("_snapshot_interval")
         || id.ends_with("_maximum_snapshots")
         || id.starts_with("seal_gain_")
+        || id.starts_with("skill_attrition_")
+        || id.contains("_blood_tithe_")
         || id.split('_').any(|w| matches!(w, "skill" | "spell"))
             && id
                 .split('_')
                 .any(|w| matches!(w, "seal" | "seals" | "sealed"));
     let repeated = id.contains("_every_") && id.contains("_seconds_while_")
         || id.contains("_per_second_ever_")
-        || id.ends_with("_to_reapply_on_expiry");
+        || id.ends_with("_to_reapply_on_expiry")
+        || id.ends_with("_while_undying");
     let previous_hits = id.ends_with("_youve_been_hit_with_recently")
         || id.ends_with("_seconds_after_being_hit")
         || id.ends_with("_recently") && id.contains("_per_") && id.contains("_damage_taken")
@@ -70,11 +73,13 @@ fn requires_history(id: &str) -> bool {
         || id.contains("_if_you_have_") && id.ends_with("_infusion")
         || id.contains("_per_active_") && id.ends_with("_consumed");
     let triggered = id.contains("_triggers_")
+        || id == "support_armour_explosion"
+        || id.contains("_create_orb_on_")
         || id.strip_circumfix("dummy_display_", "_trigger").is_some()
         || id.contains("_triggered_on_")
         || id.contains("_hits_trigger_")
         || id.starts_with("consume_") && id.contains("_to_trigger_")
-        || (id.starts_with("trigger_") || id.contains("_trigger_"))
+        || (id.starts_with("trigger_") || id.starts_with("triggers_") || id.contains("_trigger_"))
             && ["_on_", "_when_", "_after_", "_once_every_"]
                 .iter()
                 .any(|p| id.contains(p));

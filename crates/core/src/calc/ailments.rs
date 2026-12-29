@@ -645,6 +645,19 @@ pub(super) fn compute_ailments_dot(
             report.insert("decay_per_second".into(), per_second);
         }
     }
+    if !cannot_ignite && (!ignites.is_empty() || build.base_ignite_dps > 0.) {
+        let spread = p.base(
+            ModKey::IgniteSpreadRadius,
+            skill_ctx | TagMask::IGNITE.ailment_ctx(),
+        );
+        if spread > 0. {
+            let area = p.mult(ModKey::AreaOfEffect, skill_ctx | TagMask::AREA);
+            report.insert(
+                "ignite_spread_radius_m".into(),
+                super::area_radius(spread, area),
+            );
+        }
+    }
     // Ground from equipment never inherits links from the selected skill.
     let mut charm_ignite_dps = 0.;
     if actors.mods.contains(ModKey::GroundIgniteLifePct) {

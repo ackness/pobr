@@ -301,6 +301,18 @@ impl StatSnapshot {
             .filter(|v| *v >= 0. && v.fract() == 0.)
     }
 
+    pub(crate) fn base_cull_threshold(&self) -> f64 {
+        if self.has_cond(ConditionKey::EnemyRare) {
+            self.constants.culling_strike_rare_threshold
+        } else if self.has_cond(ConditionKey::EnemyRareOrUnique) {
+            self.constants.culling_strike_unique_threshold
+        } else if self.has_cond(ConditionKey::EnemyMagic) {
+            self.constants.culling_strike_magic_threshold
+        } else {
+            self.constants.culling_strike_normal_threshold
+        }
+    }
+
     pub(super) fn nearby_count_error(&self, tag: &ModTag) -> Option<&'static str> {
         use ConditionKey as C;
         let ModTag::Cond(cond @ (C::WhileSurrounded | C::NoNearbyEnemies), _) = tag else {
@@ -640,6 +652,33 @@ impl ModStore {
         self.entries.entry((target, key)).or_default().push(entry);
     }
 
+    pub(crate) fn collect_relevant(
+        &self,
+        conds: &mut BTreeSet<ConditionKey>,
+        vars: &mut BTreeSet<ScenarioVar>,
+    ) {
+        let all_tags = self
+            .entries
+            .values()
+            .flatten()
+            .flat_map(|e| &e.tags)
+            .chain(self.conversions.iter().flat_map(|c| &c.modifier.tags))
+            .chain(self.ranges.iter().flat_map(|r| &r.tags));
+        for tag in all_tags {
+            match tag {
+                ModTag::Cond(c, _) | ModTag::ScaleWhen(c, _) => {
+                    conds.insert(*c);
+                }
+                ModTag::VarThresh { var, .. }
+                | ModTag::PerVar { var, .. }
+                | ModTag::During(var) => {
+                    vars.insert(*var);
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub(super) fn add_conversion(
         &mut self,
         actor: TargetSel,
@@ -806,6 +845,9 @@ impl<'a> ModView<'a> {
         if lightning > 0. {
             table.get_or_insert_default().gain_all_as[crate::DamageType::Lightning.idx()] +=
                 lightning;
+        }
+        if let Some(t) = &mut table {
+            t.gain_as_cold_instead = self.flag(FlagId::GainAllAsColdInstead, ctx);
         }
         table
     }

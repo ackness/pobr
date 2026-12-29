@@ -1249,15 +1249,7 @@ pub(crate) fn evaluate_pipeline(
         0.
     };
     if cull > 0. && build.can_hit() && hit_dps > 0. {
-        let threshold = if snap.has_cond(ConditionKey::EnemyRare) {
-            snap.constants.culling_strike_rare_threshold
-        } else if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
-            snap.constants.culling_strike_unique_threshold
-        } else if snap.has_cond(ConditionKey::EnemyMagic) {
-            snap.constants.culling_strike_magic_threshold
-        } else {
-            snap.constants.culling_strike_normal_threshold
-        } * player.mult(ModKey::CullThreshold, skill_ctx);
+        let threshold = snap.base_cull_threshold() * player.mult(ModKey::CullThreshold, skill_ctx);
         skill_use.insert("cull_threshold_pct".into(), threshold);
         if threshold < 100. {
             raw_dps /= 1. - cull * threshold / 100.;
@@ -1791,8 +1783,21 @@ fn stage2_actor_inputs(
                     }
                     ModKey::UseThreshold if *req == TagMask::MANA => slot_v(0) == 100.,
                     ModKey::UseThreshold if *req == TagMask::LIFE => roll > 0.,
+                    ModKey::Flag(FlagId::MeleeSplash) if *t == TargetSel::Minion => {
+                        build.minion.as_ref().is_some_and(|m| !m.deals_no_damage) && slot_v(0) == 1.
+                    }
                     ModKey::Flag(FlagId::MeleeSplash) => {
                         !build.active_skill_types.is_empty() && slot_v(0) == 1.
+                    }
+                    ModKey::RearmChance if is_src => ctx.matches(*req, *exc) && slot_v(0) > 0.,
+                    ModKey::IgniteSpreadRadius if is_src => {
+                        (!build.deals_no_damage && build.can_hit() || build.base_ignite_dps > 0.)
+                            && slot_v(0) > 0.
+                    }
+                    ModKey::PoolLossOnUsePct if is_src => {
+                        !crate::resolve::has_ci(&build.active_skill_types, "Persistent")
+                            && !crate::resolve::has_ci(&build.active_skill_types, "Triggered")
+                            && slot_v(0) > 0.
                     }
                     ModKey::Flag(FlagId::MinOrMaxDamage) => !is_squire_pkt && roll == 1.,
                     ModKey::PhysicalLeech
@@ -1854,14 +1859,22 @@ fn stage2_actor_inputs(
                     {
                         build.minion.as_ref().is_some_and(|m| !m.deals_no_damage)
                     }
-                    ModKey::DamageTaken if *t == TargetSel::Minion => buffs.iter().any(|b| {
-                        b.pack.is_some()
-                            && (!is_src
-                                || build
-                                    .skill_level
-                                    .as_ref()
-                                    .is_some_and(|(id, _)| id == &b.id))
-                    }),
+                    ModKey::DamageTaken
+                    | ModKey::MinionSelfFireTakenPct
+                    | ModKey::InfernalLegionLifePct
+                    | ModKey::InfernalLegionRadius
+                        if *t == TargetSel::Minion =>
+                    {
+                        (*k != ModKey::DamageTaken && build.minion.is_some())
+                            || buffs.iter().any(|b| {
+                                b.pack.is_some()
+                                    && (!is_src
+                                        || build
+                                            .skill_level
+                                            .as_ref()
+                                            .is_some_and(|(id, _)| id == &b.id))
+                            })
+                    }
                     ModKey::Flag(FlagId::LoseRageAtMaximum) => !is_src && slot_v(0) == 1.,
                     ModKey::Charge(crate::rules::Charge::RandomOnMaxRage) => {
                         !is_src && slot_v(0) > 0.
@@ -2217,6 +2230,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Minion" => TM::MINION,
             "Totem" | "SummonsTotem" | "UsedByTotem" => TM::TOTEM,
             "Trap" => TM::TRAP,
+            "Hazard" => TM::HAZARD,
             "Grenade" => TM::GRENADE,
             "Curse" | "AppliesCurse" => TM::CURSE,
             "Mark" => TM::MARK,

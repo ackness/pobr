@@ -83,7 +83,7 @@ impl MinionSpec {
             .max(0.)
     }
 
-    fn resist(&self, mv: super::ModView<'_>, actor: TagMask, dt: DamageType) -> f64 {
+    pub(crate) fn resist(&self, mv: super::ModView<'_>, actor: TagMask, dt: DamageType) -> f64 {
         let elem = if dt == DamageType::Chaos {
             0.
         } else {
@@ -101,6 +101,39 @@ impl MinionSpec {
             .map(|&d| self.resist(mv, actor, d))
             .sum::<f64>()
             / 3.
+    }
+
+    pub(crate) fn settle_infernal_legion(
+        &self,
+        mv: super::ModView<'_>,
+        actor: TagMask,
+        base_ctx: TagMask,
+        max_life: f64,
+        mut put: impl FnMut(&str, f64),
+    ) {
+        let self_fire = mv.eval(ModKey::MinionSelfFireTakenPct, actor | TagMask::FIRE, 0.);
+        if self_fire > 0. {
+            let fire_res = self.resist(mv, actor, DamageType::Fire);
+            let degen = max_life
+                * (self_fire / 100.)
+                * (1. - fire_res / 100.).max(0.)
+                * mv.mult(ModKey::DamageTaken, actor | TagMask::FIRE | TagMask::DOT);
+            put("minion_self_fire_degen", degen);
+        }
+        let legion_pct = mv.eval(ModKey::InfernalLegionLifePct, actor | TagMask::FIRE, 0.);
+        if legion_pct > 0. {
+            let burn_ctx = actor | TagMask::FIRE | TagMask::ELEM | TagMask::DOT | TagMask::AREA;
+            let burn_dps = max_life * (legion_pct / 100.) * mv.mult(ModKey::Damage, burn_ctx);
+            put("infernal_legion_dps", burn_dps);
+        }
+        let legion_radius = mv.base(ModKey::InfernalLegionRadius, actor | TagMask::AREA);
+        if legion_radius > 0. {
+            let burn_area = mv.mult(ModKey::AreaOfEffect, base_ctx | TagMask::AREA);
+            put(
+                "infernal_legion_radius_m",
+                super::area_radius(legion_radius, burn_area),
+            );
+        }
     }
 }
 
@@ -209,7 +242,8 @@ pub(super) fn evaluate_minion(
     };
     let movement = mv.mult(ModKey::MovementSpeed, actor | TagMask::MOVE);
     multiplier("movement_speed", movement * 100.);
-    multiplier("area", mv.mult(ModKey::AreaOfEffect, base_ctx) * 100.);
+    let area_mult = mv.mult(ModKey::AreaOfEffect, base_ctx);
+    multiplier("area", area_mult * 100.);
     for (name, kind) in [
         ("stun_buildup", TagMask::STUN),
         ("pin_buildup", TagMask::PIN),
@@ -218,6 +252,16 @@ pub(super) fn evaluate_minion(
     ] {
         multiplier(name, mv.buildup(base_ctx, kind));
     }
+    if !m.deals_no_damage && mv.flag(FlagId::MeleeSplash, base_ctx) {
+        let splash_area = mv.mult(ModKey::AreaOfEffect, base_ctx | TagMask::AREA);
+        report.insert(
+            "minion_splash_radius_m".into(),
+            super::area_radius(15., splash_area),
+        );
+    }
+    m.settle_infernal_legion(mv, actor, base_ctx, max_life, |name, val| {
+        report.insert(name.into(), val);
+    });
     let use_squire_w = m.is_squire && !actors.settled_squire_weapons.is_empty();
     let (elem_dmgs, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {
         let n = actors.settled_squire_weapons.len() as f64;
@@ -303,6 +347,18 @@ pub(super) fn evaluate_minion(
                 100. * mv.chance_on_hit(base_ctx, TagMask::WITHER),
             ),
             (
+                "minion_maim_on_hit_pct",
+                100. * mv.chance_on_hit(base_ctx, TagMask::MAIM),
+            ),
+            (
+                "minion_blind_on_hit_pct",
+                100. * mv.chance_on_hit(base_ctx, TagMask::BLIND),
+            ),
+            (
+                "minion_knockback_on_hit_pct",
+                100. * mv.chance_on_hit(base_ctx, TagMask::KNOCKBACK),
+            ),
+            (
                 "companion_onslaught_on_kill_pct",
                 mv.base(ModKey::OnKillChance, base_ctx | TagMask::ONSLAUGHT),
             ),
@@ -310,6 +366,12 @@ pub(super) fn evaluate_minion(
             if pct > 0. {
                 report.insert(name.into(), pct.min(100.));
             }
+        }
+        if mv.flag(FlagId::CullingStrike, base_ctx) {
+            report.insert(
+                "minion_cull_threshold_pct".into(),
+                snap.base_cull_threshold() * mv.mult(ModKey::CullThreshold, base_ctx),
+            );
         }
     }
 

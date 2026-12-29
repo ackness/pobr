@@ -149,6 +149,7 @@ impl TagMask {
     pub const IMMOBILISATION: Self = Self(1 << 122);
     pub const AFTERSHOCK: Self = Self(1 << 123);
     pub const PROXY: Self = Self(1 << 124);
+    pub const HAZARD: Self = Self(1 << 125);
     pub const INDIRECT: Self =
         Self(Self::PROXY.0 | Self::TOTEM.0 | Self::TRAP.0 | Self::TRIGGERED.0 | Self::MINION.0);
 
@@ -1034,11 +1035,14 @@ pub enum ModKey {
     BlockChanceLuck,
     ArmourDefendPct,
     DoubleArmourChance,
+    TreatResistsAs90Chance,
     EsBypassPct,
     ChaosDrFromEvasion,
     WardRegen,
     ResourceLoss,
     Darkness,
+    DarknessRegen,
+    DarknessConsumed,
     FreezeThreshold,
     SelfAilmentDuration,
     SelfAilmentEffect,
@@ -1202,12 +1206,18 @@ pub enum ModKey {
     MeleeRange,
     CooldownUses,
     LifeOnCooldown,
+    PoolLossOnUsePct,
+    RearmChance,
+    MinionSelfFireTakenPct,
+    InfernalLegionLifePct,
+    InfernalLegionRadius,
     // Ailments, buildup, skill geometry, cooldowns, buffs
     AilmentChance,
     AilmentEffect,
     MaxAilmentMagnitude,
     AilmentDuration,
     AilmentFaster,
+    IgniteSpreadRadius,
     PoisonStackLimit,
     Decay,
     DecayConsumption,
@@ -1343,9 +1353,14 @@ impl ModKey {
             {
                 req & (TagMask::FREEZE | TagMask::CHILL | TagMask::POISON) != TagMask::NONE
             }
-            TargetSel::Minion if self == Self::OnHitChance => {
-                req.matches(TagMask::WITHER, TagMask::NONE)
-            }
+            TargetSel::Minion if self == Self::OnHitChance => [
+                TagMask::WITHER,
+                TagMask::MAIM,
+                TagMask::BLIND,
+                TagMask::KNOCKBACK,
+            ]
+            .into_iter()
+            .any(|kind| req.matches(kind, TagMask::NONE)),
             TargetSel::Minion if self == Self::OnKillChance => {
                 req.matches(TagMask::ONSLAUGHT, TagMask::NONE)
             }
@@ -1380,6 +1395,7 @@ impl ModKey {
                     | Self::Strength
                     | Self::CritChance
                     | Self::CritMult
+                    | Self::CullThreshold
                     | Self::Penetration
                     | Self::AreaOfEffect
                     | Self::MovementSpeed
@@ -1391,11 +1407,17 @@ impl ModKey {
                     | Self::MaxResist
                     | Self::GloryGen
                     | Self::RageRegen
+                    | Self::MinionSelfFireTakenPct
+                    | Self::InfernalLegionLifePct
+                    | Self::InfernalLegionRadius
                     | Self::Flag(
                         FlagId::DealNoElementalDamage
                             | FlagId::GrantUnholyMight
                             | FlagId::DealNoChaosDamage
                             | FlagId::CannotCrit
+                            | FlagId::MeleeSplash
+                            | FlagId::CullingStrike
+                            | FlagId::GainAllAsColdInstead
                     )
             ),
             _ => true,

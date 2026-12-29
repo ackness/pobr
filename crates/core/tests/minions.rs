@@ -1128,3 +1128,70 @@ Implicits: 0
     approx(full[&MaxLife], after[&MaxLife]);
     approx(full[&MaxMana], after[&MaxMana]);
 }
+
+#[test]
+fn wolf_pack_supports_route_damage_gain_splash_maim_cull_and_infernal_legion() {
+    use pobr_core::{ConditionKey as C, ScenarioVar as V};
+    let wolf = "WolfPackPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![level_20(wolf)],
+        ..Default::default()
+    };
+    for sup in [
+        "SupportAddedFireDamagePlayer",
+        "SupportMaimPlayer",
+        "SupportMinionMeleeSplashPlayerTwo",
+        "SupportCullingStrikePlayerTwo",
+        "SupportInfernalLegionPlayerTwo",
+    ] {
+        link_buff(&mut b, wolf, sup);
+    }
+    b.scenario
+        .conditions
+        .extend([C::EnemyRare, C::EnemyRareOrUnique]);
+    set_var(&mut b, V::SecondsSinceSupportedCull, 2.);
+    let r = checked(pack_eval(b.clone(), &[MinionDps]));
+    let row = &r.buff_stats[wolf];
+    let max_life = row["minion_max_life"];
+    assert!(max_life > 0.);
+    // Base 100% phys + 25% gained as fire = 125%.
+    approx(row["pack_damage_mult"], 125.);
+    approx(row["minion_maim_on_hit_pct"], 100.);
+    approx(row["minion_area_mult"], 120.);
+    // floor(15 * sqrt(1.2)) / 10 = 1.6m; floor(20 * sqrt(1.2)) / 10 = 2.1m.
+    approx(row["minion_splash_radius_m"], 1.6);
+    approx(row["minion_cull_threshold_pct"], 10. * 1.2);
+    // +20% fire resistance from Infernal Legion II -> 600%/min (10%/s) * (1 - 0.20) = 8%/s self fire degen.
+    approx(row["minion_elem_resist"], 20. / 3.);
+    approx(row["minion_self_fire_degen"], max_life * 0.08);
+    approx(row["infernal_legion_dps"], max_life * 0.10);
+    approx(row["infernal_legion_radius_m"], 2.1);
+
+    // Embitter converts fire gain to cold, which then takes -50% cold from Added Fire -> 100 + 25 * 0.5 = 112.5%.
+    let mut cold = b.clone();
+    link_buff(&mut cold, wolf, "SupportEmbitterPlayer");
+    let r_cold = checked(pack_eval(cold, &[MinionDps]));
+    approx(r_cold.buff_stats[wolf]["pack_damage_mult"], 112.5);
+
+    // Ineligible non-minion buff rejects minion supports; Tecrod's Revenge is classified complex_mechanic.
+    let mut bad = BuildSpec {
+        active_buffs: vec![level_20("GhostDancePlayer")],
+        ..Default::default()
+    };
+    link_buff(
+        &mut bad,
+        "GhostDancePlayer",
+        "SupportMinionMeleeSplashPlayerTwo",
+    );
+    let r_bad = pack_eval(bad, &[MaxLife]);
+    assert_rejected_stat(&r_bad, "unmodeled_buff_support", "minion_melee_splash");
+
+    let mut tecrod = b;
+    link_buff(&mut tecrod, wolf, "SupportTecrodsRevengePlayer");
+    let r_tecrod = pack_eval(tecrod, &[MinionDps]);
+    assert_rejected_stat(
+        &r_tecrod,
+        "complex_mechanic",
+        "support_last_gasp_minion_soul_eater_while_undying",
+    );
+}

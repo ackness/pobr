@@ -292,6 +292,10 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_deadly_poison_poison_effect_+%_final", K::AilmentEffect, MORE, TM::POISON),
         ("support_deep_cuts_bleeding_effect_+%_final", K::AilmentEffect, MORE, TM::BLEED),
         ("support_ignition_chance_to_ignite_+%_final", K::AilmentChance, MORE, TM::IGNITE),
+        ("support_conduction_chance_to_shock_+%_final", K::AilmentChance, MORE, TM::SHOCK),
+        ("support_ignite_proliferation_radius", K::IgniteSpreadRadius, FLAT, TM::IGNITE),
+        ("lose_%_of_life_es_and_mana_when_skill_is_used", K::PoolLossOnUsePct, PERCENT, TM::NONE),
+        ("skill_count_as_consuming_darkness_amount_+%_final", K::DarknessConsumed, MORE, TM::NONE),
         ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", K::Buildup, MORE, TM::FREEZE),
         ("support_overpower_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
         ("support_brink_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
@@ -355,6 +359,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("feeding_frenzy_minion_damage_taken_+%_final", K::DamageTaken, MORE, TM::MINION),
         ("support_minion_defensive_stance_minion_damage_taken_+%_final", K::DamageTaken, MORE, TM::MINION),
         ("support_trusty_companion_minion_life_+%_final", K::Life, MORE, TM::MINION),
+        ("minion_fire_damage_%_of_maximum_life_taken_per_minute", K::MinionSelfFireTakenPct, PER_MINUTE, TM::MINION | TM::FIRE),
+        ("support_minions_ignite_for_%_max_life", K::InfernalLegionLifePct, PERCENT, TM::MINION | TM::FIRE),
+        ("infernal_legion_minion_burning_effect_radius", K::InfernalLegionRadius, FLAT, TM::MINION | TM::AREA),
     ])?;
     #[rustfmt::skip]
     reg_all(reg, T::Enemy, &[
@@ -374,6 +381,10 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         )?;
     }
 
+    #[rustfmt::skip]
+    reg_all(reg, T::BuffOwner, &[
+        ("support_seraphs_heart_enemy_hits_%_chance_to_treat_all_resistances_as_90%", K::TreatResistsAs90Chance, PERCENT, TM::NONE),
+    ])?;
     #[rustfmt::skip]
     reg_tagged(reg, T::BuffOwner, &[
         ("support_attack_damage_spirit_cost_attack_damage_+%_on_low_life", K::Damage, INC, TM::ATTACK, Tag::Cond(C::OnLowLife, false)),
@@ -397,6 +408,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_executioner_damage_vs_enemies_on_low_life_+%_final", K::HitDamage, MORE, TM::NONE, C::EnemyLowLife),
         ("culling_strike_vs_rare_or_unique_enemy", K::Flag(F::CullingStrike), FLAG, TM::NONE, C::EnemyRareOrUnique),
         ("support_culling_strike_threshold_+%_on_cull_for_seconds_from_code", K::CullThreshold, INC, TM::NONE, C::Within(V::SecondsSinceSupportedCull, 20)),
+        ("support_morrigans_refuge_damage_+%_final_vs_frozen_enemies", K::Damage, MORE, TM::NONE, C::EnemyFrozen),
         ("support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies", K::HitDamage, MORE, TM::NONE, C::EnemyIsolated),
         ("support_spell_damage_+%_final_while_above_90%_maximum_mana", K::Damage, MORE, TM::SPELL, C::Above90PctMana),
         ("support_rigwald_attack_speed_+%_in_weapon_set_one", K::Speed, INC, TM::ATTACK, C::WeaponSetOne),

@@ -556,9 +556,13 @@ pub(super) fn evaluate_survival(
     let luck = v.base(K::DeflectChanceLuck, none);
     let deflect_chance = snap.deflect_chance.map(|pct| reroll(pct, luck));
     let raw_lit_res = resists[2];
-    if v.flag(F::NoLightningResForLightning, none) {
+    let no_lit_res = v.flag(F::NoLightningResForLightning, none);
+    if no_lit_res {
         resists[2] = 0.;
     }
+    let res90_chance = (v.base(K::TreatResistsAs90Chance, none) / 100.).clamp(0., 1.);
+    let res90 = [90., 90., if no_lit_res { 0. } else { 90. }, 90.];
+    let max_hit_res = if res90_chance >= 1. { res90 } else { resists };
 
     let taken = D::ALL.map(|dt| {
         let ctx = TM::damage_ctx(dt) | incoming_tags;
@@ -704,11 +708,11 @@ pub(super) fn evaluate_survival(
     } else {
         f64::INFINITY
     };
-    let split_hit = |dmg: [f64; 5], scale: f64| {
+    let split_hit = |dmg: [f64; 5], scale: f64, res: [f64; 4]| {
         let phys = physical.taken(phys_arm * scale, dmg[0]);
         let other: [f64; 4] = std::array::from_fn(|i| {
             let raw = dmg[i + 1];
-            let pr = raw * (1. - resists[i] / 100.).max(0.);
+            let pr = raw * (1. - res[i] / 100.).max(0.);
             Reduction::ARMOUR.taken(rating(i, scale), pr)
         });
         // The entire hit qualifies together, after mitigation and before damage taken modifiers.
@@ -775,13 +779,13 @@ pub(super) fn evaluate_survival(
             } else {
                 let j = i - 1;
                 Reduction::ARMOUR.max_hit(budget, rating(j, 1.))
-                    / (1. - resists[j] / 100.).max(1e-9)
+                    / (1. - max_hit_res[j] / 100.).max(1e-9)
             };
             return hit / damage[i].max(1e-9);
         }
         let drain = |h: f64| {
             drain_ratio(
-                split_hit(damage.map(|v| v * h), 1.),
+                split_hit(damage.map(|v| v * h), 1., max_hit_res),
                 [full_pool, chaos_pool],
             )
         };
@@ -859,12 +863,22 @@ pub(super) fn evaluate_survival(
     snap.base_life_regen = base_life_regen;
     snap.block_chance = block_chance;
     snap.lightning_resist = raw_lit_res;
+    let expected_split = |dmg: [f64; 5], scale: f64| {
+        let mut out = split_hit(dmg, scale, resists);
+        if res90_chance > 0. {
+            let capped = split_hit(dmg, scale, res90);
+            for (value, alt) in out.iter_mut().zip(capped) {
+                *value += (alt - *value) * res90_chance;
+            }
+        }
+        out
+    };
     let hit = build.scenario.enemy_hit().map(|dmg| {
         let incoming = incoming(dmg);
-        let mut hit = split_hit(incoming, 1.);
+        let mut hit = expected_split(incoming, 1.);
         // Average post-mitigation hits. Max-hit remains a guaranteed threshold.
         if double > 0. && defend > 0. && defend < 2. {
-            let second = split_hit(incoming, 2. / defend);
+            let second = expected_split(incoming, 2. / defend);
             for (value, higher) in hit.iter_mut().zip(second) {
                 *value += (higher - *value) * double;
             }
@@ -956,10 +970,23 @@ pub(super) fn evaluate_survival(
                 ward_gain(K::CharmRecovery)
             },
         ),
+        ("resist_90_hit_chance_pct", res90_chance * 100.),
         (
             "max_darkness",
-            if mods.contains(K::Darkness) {
+            if mods.contains(K::Darkness)
+                || mods.contains(K::DarknessRegen)
+                || mods.contains(K::DarknessConsumed)
+            {
                 vu.eval(K::Darkness, none, 30.)
+            } else {
+                0.
+            },
+        ),
+        ("darkness_per_second", vu.eval(K::DarknessRegen, none, 0.)),
+        (
+            "darkness_consumed_mult",
+            if mods.contains(K::DarknessConsumed) {
+                100. * vu.mult(K::DarknessConsumed, none)
             } else {
                 0.
             },

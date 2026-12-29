@@ -247,7 +247,11 @@ impl BuffInput {
                     }
                     events |= ctx & T::WARCRY;
                     for kind in [T::IGNITE, T::SHOCK, T::FREEZE] {
-                        if p.contribution(ctx, kind, result.damaging_hit) > 0.
+                        let chance_ok = kind == T::FREEZE
+                            || !p.flag(crate::FlagId::CannotBuild, ctx | kind.ailment_ctx())
+                                && p.mult(K::AilmentChance, ctx | kind.ailment_ctx()) > 0.;
+                        if chance_ok
+                            && p.contribution(ctx, kind, result.damaging_hit) > 0.
                             && p.buildup(ctx, kind) > 0.
                         {
                             events |= kind;
@@ -286,6 +290,8 @@ impl BuffInput {
             .view(TargetSel::Player, snap)
             .kill_charges(&self.id, flasks, row);
         let mut applied = false;
+        let mut can_ignite = false;
+        let mut reject_spread = false;
         let mut reason = None;
         if let Some(hit) = &self.hit {
             let tags = hit.tags;
@@ -302,6 +308,11 @@ impl BuffInput {
                 for (sum, damage) in eligible.iter_mut().zip(hit.dealt.by_type()) {
                     *sum += damage;
                 }
+                let ign_ctx = ctx | T::IGNITE.ailment_ctx();
+                can_ignite |= hit.hit_chance > 0.
+                    && !p.flag(crate::FlagId::CannotBuild, ign_ctx)
+                    && p.contribution(ctx, T::IGNITE, hit.damaging_hit) > 0.
+                    && p.mult(K::AilmentChance, ign_ctx) > 0.;
                 applied = true;
             });
             if let Err((id, var, factor)) = result {
@@ -318,6 +329,7 @@ impl BuffInput {
                 row.insert("overkill_threshold_pct".into(), threshold);
                 row.insert("ignite_dps_per_100_overkill".into(), dps);
                 row.insert("ignite_duration_seconds".into(), duration);
+                can_ignite = dps > 0.;
                 applied = true;
             }
             if applied {
@@ -343,10 +355,56 @@ impl BuffInput {
                 {
                     row.insert("freeze_buildup".into(), p.buildup(tags, T::FREEZE));
                 }
+                for (name, kind) in [
+                    ("ignite", T::IGNITE),
+                    ("shock", T::SHOCK),
+                    ("bleed", T::BLEED),
+                    ("poison", T::POISON),
+                ] {
+                    let kind_ctx = kind.ailment_ctx();
+                    if affects(K::AilmentChance, kind_ctx) {
+                        let mult = if p.flag(crate::FlagId::CannotBuild, tags | kind_ctx) {
+                            0.
+                        } else {
+                            100. * p.mult(K::AilmentChance, tags | kind_ctx)
+                        };
+                        row.insert(format!("{name}_chance_mult"), mult);
+                    }
+                }
+                if affects(K::Flag(crate::FlagId::CullingStrike), T::NONE)
+                    || affects(K::CullThreshold, T::NONE)
+                {
+                    let threshold = if p.flag(crate::FlagId::CullingStrike, tags) {
+                        snap.base_cull_threshold() * p.mult(K::CullThreshold, tags)
+                    } else {
+                        0.
+                    };
+                    row.insert("cull_threshold_pct".into(), threshold);
+                }
+                if affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx()) {
+                    let spread = p.base(K::IgniteSpreadRadius, tags | T::IGNITE.ailment_ctx());
+                    if can_ignite && spread > 0. {
+                        let area = p.mult(K::AreaOfEffect, tags | T::AREA);
+                        row.insert(
+                            "ignite_spread_radius_m".into(),
+                            crate::calc::area_radius(spread, area),
+                        );
+                    } else {
+                        reject_spread = true;
+                    }
+                }
             }
         }
         if applied {
-            gate.modeled_slots += self.local.hit_links.len() + 2 * local.ranges.len();
+            gate.modeled_slots += 2 * local.ranges.len();
+            for (id, slot) in &self.local.hit_links {
+                if reject_spread && slot.stat_id == "support_ignite_proliferation_radius" {
+                    gate.unsupported
+                        .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
+                } else {
+                    gate.modeled_slots += 1;
+                }
+            }
         } else {
             for (id, slot) in &self.local.hit_links {
                 gate.unsupported.log(
