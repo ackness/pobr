@@ -1513,6 +1513,16 @@ export const messages = {
     "当前构筑已自动生效 ({count})：",
     "目前流派已自動生效 ({count})：",
   ],
+  "scenario.relevantTitle": [
+    "Relevant to Your Build ({count})",
+    "当前构筑相关 ({count})",
+    "目前流派相關 ({count})",
+  ],
+  "scenario.relevantHint": [
+    "Referenced by your passives, items, or skills — enable only states that apply in combat.",
+    "由当前天赋、装备或技能引用，仅按实战情况手动开启（默认不自动勾选）。",
+    "由目前天賦、裝備或技能引用，僅依實戰情況手動開啟（預設不自動勾選）。",
+  ],
   "scenario.whatIfTitle": ["CoW What-If Simulator", "CoW 假设对比模拟器", "CoW 假設對比模擬器"],
   "scenario.whatIfDesc": [
     "Stage incremental patches and inspect before/after deltas without mutating your build.",

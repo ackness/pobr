@@ -241,6 +241,8 @@ export interface EvalReport {
   buff_stats?: Record<string, Record<string, number>>;
   self_effects?: Record<string, Record<string, number>>;
   derived_conditions?: string[];
+  relevant_conditions?: string[];
+  relevant_vars?: string[];
   complete: boolean;
   metrics: Partial<Record<MetricId, number>>;
   coverage_gate: CoverageGate;

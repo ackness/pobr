@@ -95,7 +95,7 @@ Treat incomplete comparisons as estimates. The engine can supply base implicits 
 
 ## Set the encounter
 
-In **Config**, choose a preset or edit the enemy stats (expanded by default alongside common charges, counters and conditions; situational options stay in the expandable section below). Conditions derived automatically from active items, skills or passives appear highlighted and active without requiring manual toggles. With an enemy level set, clear armour, evasion, accuracy or ailment threshold to use that level's defaults. Enter `0` for no armour. The tier reads **Custom** when your values differ from the presets.
+In **Config**, choose a preset or edit the enemy stats (expanded by default alongside common charges, counters and conditions; situational options stay in the expandable section below). Conditions derived automatically from active items, skills or passives appear highlighted and active without requiring manual toggles, while combat conditions and counters referenced by your passives, items or skills surface in **Relevant to Your Build** at the top without being auto-enabled. With an enemy level set, clear armour, evasion, accuracy or ailment threshold to use that level's defaults. Enter `0` for no armour. The tier reads **Custom** when your values differ from the presets.
 
 PoB2 imports use the format’s default Pinnacle boss when a versioned configuration omits its boss setting. An explicit **No** overrides that default. The number of nearby rare or unique enemies is independent of the target. Magic, rare and unique targets reduce curse, exposure and slow effects by 15%, 30% and 50% respectively.
 

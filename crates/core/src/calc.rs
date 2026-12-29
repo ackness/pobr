@@ -579,6 +579,250 @@ pub(crate) struct StageOutputs {
     pub combined_dps: f64,
 }
 
+impl StageOutputs {
+    /// Collects user-toggleable scenario conditions and numeric variables referenced by the
+    /// build's resolved effects, active banners, and missing-input diagnostics.
+    pub(crate) fn relevant_inputs(
+        &self,
+        build: &BuildSpec,
+        pack: Option<&crate::GamePack>,
+    ) -> (Vec<ConditionKey>, Vec<ScenarioVar>) {
+        use {ConditionKey as C, ScenarioVar as V};
+        let (mut conds, mut vars) = (BTreeSet::new(), BTreeSet::new());
+
+        fn record_var(var: V, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
+            match var {
+                V::FrenzyChargesOnUse => {
+                    vars.insert(V::FrenzyCharges);
+                }
+                V::EnemyElementalAilments => {
+                    conds.extend([C::EnemyIgnited, C::EnemyShocked, C::EnemyFrozen]);
+                }
+                V::ConfluxElement
+                | V::FreezeConsumed
+                | V::PlayerLevel
+                | V::PlayerInt
+                | V::PlayerMaxLife
+                | V::PlayerMaxMana
+                | V::CommandSkillsUsedRecently
+                | V::BannerValour
+                | V::CorruptedItems
+                | V::GrandSpectrumCount
+                | V::RedSupportsSocketed
+                | V::GreenSupportsSocketed
+                | V::BlueSupportsSocketed
+                | V::Combo
+                | V::TailwindStacks
+                | V::JaggedEdges
+                | V::SelfCurses => {}
+                other => {
+                    vars.insert(other);
+                }
+            }
+        }
+
+        fn record_cond(c: C, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
+            match c {
+                C::EnemyCursedByYou => {
+                    conds.insert(C::EnemyCursed);
+                }
+                C::MeleeHitEnemyRecently => {
+                    conds.insert(C::MeleeHitRecently);
+                }
+                C::EnemyPoisoned => {
+                    vars.insert(V::PoisonStacksOnEnemy);
+                }
+                C::EnemyWasting => {
+                    vars.insert(V::SecondsSinceHitOnTarget);
+                }
+                C::HasCharge => {
+                    vars.extend([V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges]);
+                }
+                C::HighMana | C::Above90PctMana => {
+                    vars.insert(V::MissingManaPct);
+                }
+                C::WhileMissingWard => {
+                    vars.insert(V::MissingWardPct);
+                }
+                C::AtMaxRage | C::EnragedSkill => {
+                    conds.insert(C::HasRage);
+                    vars.insert(V::Rage);
+                }
+                C::UsedLifeFlaskRecently => {
+                    vars.insert(V::SecondsSinceLifeFlaskUse);
+                }
+                C::UsedManaFlaskRecently => {
+                    vars.insert(V::SecondsSinceManaFlaskUse);
+                }
+                C::ConsumedPowerChargeRecently => {
+                    vars.insert(V::SecondsSincePowerChargeConsumed);
+                }
+                C::ConsumedFrenzyChargeRecently => {
+                    vars.insert(V::SecondsSinceFrenzyChargeConsumed);
+                }
+                C::UsedMarkRecently => {
+                    vars.insert(V::SecondsSinceMarkActivation);
+                }
+                C::AncestrallyBoosted => {
+                    vars.insert(V::SecondsSinceAncestralBoost);
+                }
+                C::UsedFlaskWithin(_) => {
+                    conds.insert(C::DuringFlask);
+                    vars.extend([V::SecondsSinceLifeFlaskUse, V::SecondsSinceManaFlaskUse]);
+                }
+                C::Within(var, _) => {
+                    record_var(var, conds, vars);
+                    for &(event, recent) in mod_store::RECENT {
+                        if event == var {
+                            record_cond(recent, conds, vars);
+                        }
+                    }
+                }
+                C::InfusionCollected(dt) => {
+                    let var = match dt {
+                        DamageType::Fire => Some(V::SecondsSinceFireInfusion),
+                        DamageType::Cold => Some(V::SecondsSinceColdInfusion),
+                        DamageType::Lightning => Some(V::SecondsSinceLightningInfusion),
+                        _ => None,
+                    };
+                    if let Some(v) = var {
+                        vars.insert(v);
+                    }
+                }
+                C::MostSupports(var) => {
+                    let maj = match var {
+                        V::RedSupportsSocketed => Some(C::MajorityRedSupports),
+                        V::GreenSupportsSocketed => Some(C::MajorityGreenSupports),
+                        V::BlueSupportsSocketed => Some(C::MajorityBlueSupports),
+                        _ => None,
+                    };
+                    if let Some(k) = maj {
+                        conds.insert(k);
+                    }
+                }
+                C::WeaponSetOne
+                | C::WeaponSetTwo
+                | C::DualWielding
+                | C::AffectedByHerald
+                | C::AffectedByHeraldAsh
+                | C::AffectedByHeraldIce
+                | C::AffectedByHeraldThunder
+                | C::EnemyInPresence
+                | C::EnemyCloseRange
+                | C::RaisingShield
+                | C::Attacking
+                | C::InStealth
+                | C::HelmetArmourGtEvasion
+                | C::HelmetEvasionGtArmour
+                | C::HasRubyEmerald
+                | C::HasEmeraldSapphire
+                | C::HasRubySapphire
+                | C::HasStoneSkin
+                | C::AffectedByDamagingAilment
+                | C::EnemyChilled
+                | C::EnemyHighAlert
+                | C::Channelling
+                | C::TotemActive
+                | C::ArchonActive
+                | C::ConsumedEnduranceChargeRecently => {}
+                other => {
+                    conds.insert(other);
+                }
+            }
+        }
+
+        let record_tags = |tags: &[ModTag], conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>| {
+            for tag in tags {
+                match *tag {
+                    ModTag::Cond(c, _) | ModTag::ScaleWhen(c, _) => record_cond(c, conds, vars),
+                    ModTag::VarThresh { var, .. }
+                    | ModTag::PerVar { var, .. }
+                    | ModTag::During(var) => record_var(var, conds, vars),
+                    _ => {}
+                }
+            }
+        };
+        let record_expr =
+            |expr: &crate::rules::ValueExpr, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>| {
+                use crate::rules::ValueExpr as E;
+                match *expr {
+                    E::Periodic { var, .. }
+                    | E::CappedPerVar { var, .. }
+                    | E::BasePlusPerVar { var, .. } => record_var(var, conds, vars),
+                    _ => {}
+                }
+            };
+        let record_window = |win: Option<&crate::rules::BuffWindow>,
+                             conds: &mut BTreeSet<C>,
+                             vars: &mut BTreeSet<V>| {
+            let Some(w) = win else {
+                return;
+            };
+            for &v in &w.events {
+                record_var(v, conds, vars);
+            }
+            if let Some((c, _)) = w.more {
+                record_cond(c, conds, vars);
+            }
+            if let Some(c) = w.fallback {
+                record_cond(c, conds, vars);
+            }
+        };
+
+        for (_, _, _, bound) in &self.resolved.effects {
+            match &bound.op {
+                EffectOp::Mod { expr, tags, .. } => {
+                    record_tags(tags, &mut conds, &mut vars);
+                    record_expr(expr, &mut conds, &mut vars);
+                }
+                EffectOp::AddDamageRange {
+                    window_ms, tags, ..
+                } => {
+                    record_tags(tags, &mut conds, &mut vars);
+                    record_window(window_ms.as_ref(), &mut conds, &mut vars);
+                }
+                EffectOp::ConvertOrGain {
+                    expr,
+                    window_ms,
+                    tags,
+                    ..
+                } => {
+                    record_tags(tags, &mut conds, &mut vars);
+                    record_expr(expr, &mut conds, &mut vars);
+                    record_window(window_ms.as_ref(), &mut conds, &mut vars);
+                }
+                EffectOp::CrossActorSnapshot { tags, .. } => {
+                    record_tags(tags, &mut conds, &mut vars);
+                }
+                EffectOp::Plugin { .. } | EffectOp::GemBonus(_) | EffectOp::NoCombatEffect => {}
+            }
+        }
+
+        for entry in &self.resolved.coverage_gate.unsupported {
+            if let Some(field) = entry.reason.strip_prefix("missing_scenario_input:")
+                && let Ok(var) = serde_json::from_str::<V>(&format!("\"{field}\""))
+            {
+                record_var(var, &mut conds, &mut vars);
+            }
+        }
+
+        if let Some(pack) = pack
+            && build.active_buffs.iter().any(|(eff, _)| {
+                pack.buff_set(eff)
+                    .is_some_and(|(_, ss)| crate::resolve::has_ci(&ss.skill_types, "Banner"))
+            })
+        {
+            conds.insert(C::BannerPlanted);
+        }
+
+        if self.snapshot.has_cond(C::EnemyShocked) {
+            vars.insert(V::EnemyShockEffect);
+        }
+
+        (conds.into_iter().collect(), vars.into_iter().collect())
+    }
+}
+
 impl Rates {
     fn damage_per_second(
         &self,

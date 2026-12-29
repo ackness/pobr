@@ -3516,6 +3516,92 @@ fn ezomyte_standard_curses_without_radius_bonus_and_all_attacks_exerted_derives_
 }
 
 #[test]
+fn relevant_inputs_surface_referenced_conditions_and_vars_without_auto_enabling() {
+    let Some((pack, dec)) = load_pack() else {
+        return;
+    };
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let war = gem_xml("WarBannerReservationPlayer", 20);
+    let xml = build_xml(90, "Duelist", &[&skill_set_xml(1, &[&strike, &war])]);
+    let mut base = import_xml(&xml, &pack, &dec).build;
+    base.weapons = vec![pobr_core::WeaponSpec {
+        slot: SlotKind::WeaponMain,
+        base_phys_min: 100.,
+        base_phys_max: 100.,
+        base_aps: 1.5,
+        base_crit_pct: 5.,
+        ..Default::default()
+    }];
+    let r_plain = eval_pack(&pack, base.clone(), &[MainHandAvgHit]);
+    assert_complete(&r_plain);
+    assert!(
+        r_plain
+            .relevant_conditions
+            .contains(&ConditionKey::BannerPlanted)
+    );
+    assert!(
+        !r_plain
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyShocked)
+    );
+    assert!(r_plain.relevant_vars.is_empty());
+
+    let mut b = base;
+    b.packets.push(passive_pkt(
+        "conditional_passives",
+        &[
+            ("damage_vs_shocked_enemies_+%", 40.),
+            ("surrounded_area_of_effect_+%", 25.),
+            ("projectile_damage_+%_per_power_charge", 10.),
+        ],
+    ));
+    let r_off = eval_pack(&pack, b.clone(), &[MainHandAvgHit]);
+    assert_complete(&r_off);
+    for cond in [
+        ConditionKey::BannerPlanted,
+        ConditionKey::EnemyShocked,
+        ConditionKey::WhileSurrounded,
+    ] {
+        assert!(
+            r_off.relevant_conditions.contains(&cond),
+            "missing relevant condition {cond:?}: {:?}",
+            r_off.relevant_conditions
+        );
+    }
+    assert!(
+        r_off
+            .relevant_vars
+            .contains(&pobr_core::ScenarioVar::PowerCharges)
+    );
+    // Referenced combat assumptions stay OFF until toggled by the user.
+    assert!(
+        !r_off
+            .derived_conditions
+            .contains(&ConditionKey::EnemyShocked)
+    );
+    assert!(
+        !r_off
+            .derived_conditions
+            .contains(&ConditionKey::WhileSurrounded)
+    );
+    approx(
+        r_off.metrics[&MainHandAvgHit],
+        r_plain.metrics[&MainHandAvgHit],
+    );
+    assert!(serde_json::to_string(&r_off).is_ok());
+
+    // Enabling EnemyShocked surfaces EnemyShockEffect and activates the bonus damage.
+    b.scenario.conditions.insert(ConditionKey::EnemyShocked);
+    let r_on = eval_pack(&pack, b, &[MainHandAvgHit]);
+    assert_complete(&r_on);
+    assert!(
+        r_on.relevant_vars
+            .contains(&pobr_core::ScenarioVar::EnemyShockEffect)
+    );
+    assert!(r_on.metrics[&MainHandAvgHit] > r_off.metrics[&MainHandAvgHit]);
+}
+
+#[test]
 fn cursed_ground_occupies_one_curse_only_while_the_enemy_is_inside() {
     let Some(pack) = common::load_pack() else {
         return;

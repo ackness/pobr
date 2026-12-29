@@ -80,7 +80,10 @@ export function ScenarioPanel() {
   const [onlyActive, setOnlyActive] = useState(false);
   const [showEnemyDetails, setShowEnemyDetails] = useState(true);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
-  const [editingVar, setEditingVar] = useState<{ key: string; primary: boolean } | null>(null);
+  const [editingVar, setEditingVar] = useState<{
+    key: string;
+    bucket: "relevant" | "primary" | "extra";
+  } | null>(null);
   const [focusField, setFocusField] = useState<string | null>(null);
   useEffect(() => {
     if (!configField || !scenarioFieldLabel(configField)) return;
@@ -148,6 +151,24 @@ export function ScenarioPanel() {
       ),
     [evalReport?.derived_conditions],
   );
+  const relevantConds = useMemo(
+    () =>
+      new Set<ConditionKey>(
+        (evalReport?.relevant_conditions ?? []).filter((key): key is ConditionKey =>
+          CONDITION_KEYS.includes(key as ConditionKey),
+        ),
+      ),
+    [evalReport?.relevant_conditions],
+  );
+  const relevantVars = useMemo(
+    () =>
+      new Set<(typeof SCENARIO_VARS)[number]>(
+        (evalReport?.relevant_vars ?? []).filter((key): key is (typeof SCENARIO_VARS)[number] =>
+          (SCENARIO_VARS as readonly string[]).includes(key),
+        ),
+      ),
+    [evalReport?.relevant_vars],
+  );
   const vars = sc.vars ?? {};
   const isSet = (k: string) => hasExplicitZero(k) ? vars[k] != null : !!vars[k];
   const isCondActive = (key: ConditionKey) => activeConds.has(key) || derivedConds.has(key);
@@ -159,23 +180,37 @@ export function ScenarioPanel() {
   const matches = (key: string, label: TranslationKey, active: boolean) =>
     (!onlyActive || active) && (!q || key.includes(q) || t(label).toLowerCase().includes(q));
   const visibleVars = SCENARIO_VARS.filter((key) => matches(key, `var.${key}`, isSet(key)));
-  const isPrimaryVar = (key: (typeof SCENARIO_VARS)[number]) =>
-    editingVar?.key === key
-      ? editingVar.primary
-      : COMMON_SCENARIO_VARS.has(key) || isSet(key);
+  const varBucket = (key: (typeof SCENARIO_VARS)[number]): "relevant" | "primary" | "extra" => {
+    if (editingVar?.key === key) return editingVar.bucket;
+    if (relevantVars.has(key)) return "relevant";
+    return COMMON_SCENARIO_VARS.has(key) || isSet(key) ? "primary" : "extra";
+  };
   const isPrimaryCond = (key: ConditionKey) => COMMON_CONDS.has(key) || isCondActive(key);
-  const primaryVars = visibleVars.filter(isPrimaryVar);
-  const extraVars = visibleVars.filter((key) => !isPrimaryVar(key));
+  const relevantVisibleVars = visibleVars.filter((key) => varBucket(key) === "relevant");
+  const primaryVars = visibleVars.filter((key) => varBucket(key) === "primary");
+  const extraVars = visibleVars.filter((key) => varBucket(key) === "extra");
+  const relevantVisibleConds = CONDITION_KEYS.filter(
+    (key) => relevantConds.has(key) && matches(key, `cond.${key}`, isCondActive(key)),
+  );
   const extraCondCount = conditionGroups.reduce(
     (sum, [, list]) =>
-      sum + list.filter((key) => !isPrimaryCond(key) && matches(key, `cond.${key}`, isCondActive(key))).length,
+      sum +
+      list.filter(
+        (key) =>
+          !relevantConds.has(key) &&
+          !isPrimaryCond(key) &&
+          matches(key, `cond.${key}`, isCondActive(key)),
+      ).length,
     0,
   );
   const extraTotal = extraVars.length + extraCondCount;
   const searching = Boolean(q);
   const moreExpanded = showMoreOptions || searching;
 
-  const renderVarField = (key: (typeof SCENARIO_VARS)[number], primary: boolean) => {
+  const renderVarField = (
+    key: (typeof SCENARIO_VARS)[number],
+    bucket: "relevant" | "primary" | "extra",
+  ) => {
     const optional = hasExplicitZero(key);
     const percent = key.endsWith("_pct");
     const max = percent ? 100 : stackLimits[key];
@@ -189,10 +224,10 @@ export function ScenarioPanel() {
           type="number" min={0} max={max} step={optional || percent ? "any" : 1}
           placeholder={optional ? "—" : "0"}
           value={String(vars[key] ?? "")}
-          onFocus={() => setEditingVar({ key, primary })}
+          onFocus={() => setEditingVar({ key, bucket })}
           onBlur={() => setEditingVar((cur) => (cur?.key === key ? null : cur))}
           onValueChange={(value) => {
-            setEditingVar((cur) => (cur?.key === key ? cur : { key, primary }));
+            setEditingVar((cur) => (cur?.key === key ? cur : { key, bucket }));
             const n = Math.max(0, Number(value));
             setScenarioVar(key, value !== "" && Number.isFinite(n) ? Math.min(n, max ?? n) : undefined);
           }}
@@ -202,7 +237,7 @@ export function ScenarioPanel() {
     );
   };
 
-  const renderConditionRow = (key: ConditionKey) => {
+  const renderConditionRow = (key: ConditionKey, className?: string) => {
     const manual = activeConds.has(key);
     const derived = derivedConds.has(key);
     const autoOnly = derived && !manual;
@@ -210,7 +245,7 @@ export function ScenarioPanel() {
     return (
       <div
         key={key}
-        className="flex items-center justify-between gap-2 py-2"
+        className={`flex items-center justify-between gap-2 py-2 ${className ?? ""}`}
         title={autoOnly ? t("scenario.autoActiveHint") : undefined}
       >
         <label
@@ -384,6 +419,31 @@ export function ScenarioPanel() {
             </div>
           ) : null}
 
+          {relevantVisibleVars.length > 0 || relevantVisibleConds.length > 0 ? (
+            <section className="surface-card p-[var(--space-panel)] space-y-3 border-primary/25">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="text-sm font-semibold text-fg">
+                  {t("scenario.relevantTitle", {
+                    count: relevantVisibleVars.length + relevantVisibleConds.length,
+                  })}
+                </h2>
+                <p className="text-xs text-muted">{t("scenario.relevantHint")}</p>
+              </div>
+              {relevantVisibleVars.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
+                  {relevantVisibleVars.map((key) => renderVarField(key, "relevant"))}
+                </div>
+              ) : null}
+              {relevantVisibleConds.length > 0 ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-x-6">
+                  {relevantVisibleConds.map((key) =>
+                    renderConditionRow(key, "border-b border-border/50"),
+                  )}
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           {primaryVars.length > 0 ? (
             <section className="surface-card p-[var(--space-panel)] space-y-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -393,15 +453,18 @@ export function ScenarioPanel() {
                 <p className="text-xs text-muted">{t("scenario.clockHint")}</p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
-                {primaryVars.map((key) => renderVarField(key, true))}
+                {primaryVars.map((key) => renderVarField(key, "primary"))}
               </div>
             </section>
           ) : null}
 
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
             {conditionGroups.map(([headingKey, list]) => {
-              const visible = list.filter((key) =>
-                isPrimaryCond(key) && matches(key, `cond.${key}`, isCondActive(key)),
+              const visible = list.filter(
+                (key) =>
+                  !relevantConds.has(key) &&
+                  isPrimaryCond(key) &&
+                  matches(key, `cond.${key}`, isCondActive(key)),
               );
               if (visible.length === 0) return null;
               return (
@@ -413,7 +476,7 @@ export function ScenarioPanel() {
                     {t(headingKey)}
                   </h2>
                   <div className="divide-y divide-border/60">
-                    {visible.map(renderConditionRow)}
+                    {visible.map((key) => renderConditionRow(key))}
                   </div>
                 </section>
               );
@@ -449,7 +512,7 @@ export function ScenarioPanel() {
                         {t("scenario.varsTitle")}
                       </h3>
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
-                        {extraVars.map((key) => renderVarField(key, false))}
+                        {extraVars.map((key) => renderVarField(key, "extra"))}
                       </div>
                     </div>
                   ) : null}
@@ -457,8 +520,11 @@ export function ScenarioPanel() {
                   {extraCondCount > 0 ? (
                     <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
                       {conditionGroups.map(([headingKey, list]) => {
-                        const visible = list.filter((key) =>
-                          !isPrimaryCond(key) && matches(key, `cond.${key}`, isCondActive(key)),
+                        const visible = list.filter(
+                          (key) =>
+                            !relevantConds.has(key) &&
+                            !isPrimaryCond(key) &&
+                            matches(key, `cond.${key}`, isCondActive(key)),
                         );
                         if (visible.length === 0) return null;
                         return (
@@ -467,7 +533,7 @@ export function ScenarioPanel() {
                               {t(headingKey)}
                             </h3>
                             <div className="divide-y divide-border/60">
-                              {visible.map(renderConditionRow)}
+                              {visible.map((key) => renderConditionRow(key))}
                             </div>
                           </div>
                         );

@@ -152,6 +152,12 @@ pub struct EvalReport {
     /// Serializable scenario conditions derived automatically from items, skills, passives, or vars.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived_conditions: Vec<ConditionKey>,
+    /// User-toggleable scenario conditions referenced by the build's active items, skills, or passives.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relevant_conditions: Vec<ConditionKey>,
+    /// Numeric scenario variables referenced by the build's active items, skills, or passives.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relevant_vars: Vec<ScenarioVar>,
 }
 
 /// Compact batch evaluation output for planners, `what-if`, `verify`, and `ablate`.
@@ -301,6 +307,8 @@ impl Session {
             .copied()
             .filter(|&c| !explicit.contains(&c) && out.snapshot.has_cond(c))
             .collect();
+        let (relevant_conditions, relevant_vars) =
+            out.relevant_inputs(&build, self.pack.as_deref());
         let mut source_stats = BTreeMap::new();
         if include_sources {
             for p in build
@@ -332,6 +340,8 @@ impl Session {
         EvalReport {
             self_effects: out.self_effects(),
             derived_conditions,
+            relevant_conditions,
+            relevant_vars,
             source_stats,
             complete: out.resolved.coverage_gate.is_complete(),
             metrics: map,

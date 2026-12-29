@@ -677,6 +677,41 @@ test("ScenarioPanel opens enemy details by default and displays auto-derived con
   expect(trinityInput()).not.toBe(initialInput);
 });
 
+test("ScenarioPanel surfaces build-referenced conditions and vars at the top without auto-enabling them", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(500),
+      relevant_conditions: ["enemy_shocked", "while_surrounded"],
+      relevant_vars: ["trinity_resonance"],
+    }),
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  const heading = [...app.queryAll("h2")].find((h2) =>
+    h2.textContent?.includes("Relevant to Your Build (3)"),
+  );
+  expect(heading).toBeTruthy();
+  // Each surfaced condition renders exactly once and stays unchecked/enabled by default.
+  for (const key of ["cond.enemy_shocked", "cond.while_surrounded"] as const) {
+    const labels = [...app.queryAll("label")].filter((l) => l.textContent?.trim() === en[key]);
+    expect(labels).toHaveLength(1);
+    const sw = labels[0]!.querySelector<HTMLElement>('[role="switch"]')!;
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(sw.hasAttribute("disabled")).toBe(false);
+  }
+  const trinityLabels = [...app.queryAll("label")].filter((l) =>
+    l.textContent?.includes(en["var.trinity_resonance"]),
+  );
+  expect(trinityLabels).toHaveLength(1);
+  // Toggling a surfaced condition updates scenario.conditions cleanly.
+  const shockSwitch = [...app.queryAll("label")]
+    .find((l) => l.textContent?.trim() === en["cond.enemy_shocked"])!
+    .querySelector<HTMLElement>('[role="switch"]')!;
+  await edit(() => shockSwitch.click());
+  expect(tabs.a.build.scenario?.conditions).toEqual(["enemy_shocked"]);
+});
+
 test("custom modifiers report skipped lines, protect earlier edits and follow the active stage", async () => {
   const slots = ["one", "two"].map((stat_id) => ({ stat_id, value: 3, is_local: false }));
   const resolved: LineDecode = { status: "resolved", slots, stat_ids: ["one", "two"], template: "", any_local: false };
