@@ -479,27 +479,23 @@ pub(super) fn compute_ailments_dot(
             && !cannot_ignite
             && contribution(TagMask::IGNITE, h.hit.damaging_hit) > 0.
         {
-            let rate = h.hit.hit_chance * hand_aps;
-            let overlap = if sustained {
-                rate * ignite_duration
+            if sustained {
+                let rate = h.hit.hit_chance * hand_aps;
+                let mut per_use = 0.;
+                for (count, scale) in impacts {
+                    if count <= 0. {
+                        continue;
+                    }
+                    let average = rolls()
+                        .map(|r| r.weight * flammability(r, scale))
+                        .sum::<f64>();
+                    burns.push((h, scale, average, rate * ignite_duration * count));
+                    per_use += average * count;
+                }
+                buildup_per_second += per_use * rate;
             } else {
-                f64::from(hand_aps > 0.)
-            };
-            let mut per_use = 0.;
-            for (count, scale) in impacts {
-                if count <= 0. {
-                    continue;
-                }
-                let average = rolls()
-                    .map(|r| r.weight * flammability(r, scale))
-                    .sum::<f64>();
-                burns.push((h, scale, average, overlap * count));
-                if !sustained {
-                    break;
-                }
-                per_use += average * count;
+                burns.push((h, 1., 0., f64::from(hand_aps > 0.)));
             }
-            buildup_per_second += per_use * rate;
         }
         let (hb_ch, hp_base) = ailment_chances(h.local_bleed_chance);
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);

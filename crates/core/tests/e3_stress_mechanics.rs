@@ -107,12 +107,14 @@ fn both_hands_fill_the_same_poison_limit() {
 fn both_hands_build_flammability_on_the_same_target() {
     use DualWieldMode::{Alternating, Simultaneous};
     // At 2% per hit, eight hits give 16% and sustain 5 × 0.16 Ignites.
-    for (mode, sustained, chance, dps) in [
-        (Alternating, true, 0.16, 16.),
-        (Simultaneous, true, 0.32, 20.),
-        (Simultaneous, false, 0.02, 0.4),
+    for (mode, sustained, rate, chance, dps) in [
+        (Alternating, true, None, 0.16, 16.),
+        (Simultaneous, true, None, 0.32, 20.),
+        (Simultaneous, false, None, 0.02, 0.4),
+        (Simultaneous, false, Some(0.), 0.02, 0.),
     ] {
         let mut b = dual_wield(mode, 1.);
+        b.hit_rate_override = rate;
         for w in &mut b.weapons {
             w.base_crit_pct = 0.;
         }

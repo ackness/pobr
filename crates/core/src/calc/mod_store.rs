@@ -372,10 +372,7 @@ impl StatSnapshot {
         if distance > 0.
             && let Some(&moved) = self.vars.get(&V::MetresMovedDuringSkill)
         {
-            self.conditions.remove(&C::HaveMomentum);
-            if moved >= distance {
-                self.conditions.insert(C::HaveMomentum);
-            }
+            self.set_condition(C::HaveMomentum, moved >= distance);
         }
         if cost <= 0. {
             return None;

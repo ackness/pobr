@@ -95,7 +95,9 @@ impl DamageTaken {
             while remaining > 0. && left > 0. {
                 let extra = (mult - 1.) * remaining / 100.;
                 let weight = chance * left;
-                result.extra_rolls.push(roll(weight, Some(1. + extra)));
+                if average {
+                    result.extra_rolls.push(roll(weight, Some(1. + extra)));
+                }
                 bonus += weight * extra;
                 left -= weight;
                 remaining -= loss;
@@ -105,7 +107,6 @@ impl DamageTaken {
         }
         if !average {
             result.first = [roll(1., None), Roll::default()];
-            result.extra_rolls.clear();
         }
         (result, stats.0, stats.1)
     }

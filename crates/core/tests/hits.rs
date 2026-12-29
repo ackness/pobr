@@ -745,13 +745,12 @@ fn leech_caps_each_crit_outcome_and_never_uses_attack_modifiers_for_spells() {
     assert!(!r.skill_use.contains_key("unresisted_life_leech"));
     add_stat(&mut b, "force", INEVITABLE, -50.);
     // The second roll has half bonus, later successes remain critical at zero bonus.
-    let expected = [
-        (MainHandAvgHit, 48750.),
-        (CritChance, 1.),
-        (CritMult, 1.625),
-    ];
-    let r = assert_metrics(b, expected);
-    approx(r.skill_use["unresisted_es_leech"], 37500. * 0.2);
+    for (average, hit, capped) in [(true, 48750., 37500.), (false, 30000., 30000.)] {
+        b.scenario.apply_crit_average = average;
+        let expected = [(MainHandAvgHit, hit), (CritChance, 1.), (CritMult, 1.625)];
+        let r = assert_metrics(b.clone(), expected);
+        approx(r.skill_use["unresisted_es_leech"], capped * 0.2);
+    }
 }
 
 const INEVITABLE: &str =

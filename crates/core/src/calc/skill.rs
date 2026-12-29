@@ -336,7 +336,8 @@ impl ModView<'_> {
                 (T::RAGE, "rage_cost", rage),
             ] {
                 let manual = override_life.filter(|_| resource == T::LIFE);
-                if amount <= 0. && manual.is_none() && !(upfront && resource == T::MANA) {
+                let upfront_mana = upfront && resource == T::MANA;
+                if amount <= 0. && manual.is_none() && !upfront_mana {
                     continue;
                 }
                 let mut value = manual
@@ -344,12 +345,11 @@ impl ModView<'_> {
                         self.adjusted_cost(ctx | resource, amount, source, name, gate)
                     })
                     .max(0.);
-                if resource == T::MANA {
-                    if self.flag(F::EldritchBattery, ctx) {
-                        value *= 2.;
-                    }
-                    if upfront
-                        && value > 0.
+                if resource == T::MANA && self.flag(F::EldritchBattery, ctx) {
+                    value *= 2.;
+                }
+                if upfront_mana {
+                    if value > 0.
                         && self
                             .entries(K::Flag(F::IgnoreInsufficientMana), ctx)
                             .next()
@@ -363,11 +363,11 @@ impl ModView<'_> {
                         out.insert("mana_required_to_start".into(), needed);
                     }
                     let refund = self.base(K::ManaCostRefund, ctx);
-                    if upfront && refund > 0. {
+                    if refund > 0. {
                         out.insert("mana_recovered_on_use".into(), value * refund / 100.);
                     }
                     let taken = self.base(K::SelfHitFromManaCost, ctx);
-                    if upfront && taken > 0. {
+                    if taken > 0. {
                         out.insert(
                             "physical_damage_from_mana_cost".into(),
                             (value * taken / 100.).floor(),
