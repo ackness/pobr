@@ -13,8 +13,9 @@ import { BuildProvider, useBuild } from "./BuildProvider";
 import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
 import { applySkillGroupToBuild, syncSkillGroups } from "./skillGroups";
+import { switchWeapons } from "./weaponSets";
 import { buildCatalogIndex } from "./catalog";
-import { createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
+import { createBlankStage, createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
 import type {
   BuildSpec,
   CandidatePlanReport,
@@ -515,7 +516,7 @@ const pobGroups: ParsedSkillGroup[] = [
   { id: "grp_2", ...groupDefaults,
     gems: [{ ...gem("Second", 20, 17), corrupted: true }, gem("SupportTest", 3, 0, true)] },
 ];
-test("a socketed curse keeps its own links until the aura leaves the weapon set", () => {
+test("a socketed curse keeps its own links until the aura leaves the weapon set", async () => {
   const curse = gem("Curse", 20);
   const hand = { ...pobGroups[0], gems: [curse, gem("Direct", 1, 0, true)] };
   const host: ParsedSkillGroup = { ...pobGroups[1], sets: [true, false, false],
@@ -716,6 +717,29 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   const childBuild = applySkillGroupToBuild(detachedBuild, blaspGroup, blasphemyCatalog);
   expect(childBuild.skill_detached_from_meta).toBeUndefined();
   expect(applySkillGroupToBuild(detachedBuild, undefined, blasphemyCatalog).skill_detached_from_meta).toBeUndefined();
+
+  // 6. `switchWeapons` syncs `skill_detached_from_meta` with `meta_links` across Set 1 <-> Set 2 round-trips.
+  const swapRoundTrip = async (blaspSets: [boolean, boolean, boolean], expectSet1: boolean, expectSet2: boolean) => {
+    const groups: ParsedSkillGroup[] = [{ ...blaspGroup, sets: blaspSets }, standaloneCurseGroup];
+    const initial = applySkillGroupToBuild(
+      syncSkillGroups(createBlankBuild(), groups, groups, blasphemyCatalog, 1),
+      standaloneCurseGroup,
+      blasphemyCatalog,
+    );
+    let stage = { ...createBlankStage(initial), skillGroups: groups, activeSkillGroupId: standaloneCurseGroup.id };
+    const swap = (set: 1 | 2) => switchWeapons(stage, set, blasphemyCatalog, String, "en", async () => [], (apply) => {
+      stage = apply(stage);
+    });
+    expect(stage.build.skill_detached_from_meta).toBe(expectSet1 ? true : undefined);
+    await swap(2);
+    expect(stage.build.meta_links).toEqual(expectSet2 ? { TemporalChainsPlayer: ["BlasphemyPlayer", 19] } : {});
+    expect(stage.build.skill_detached_from_meta).toBe(expectSet2 ? true : undefined);
+    await swap(1);
+    expect(stage.build.meta_links).toEqual(expectSet1 ? { TemporalChainsPlayer: ["BlasphemyPlayer", 19] } : {});
+    expect(stage.build.skill_detached_from_meta).toBe(expectSet1 ? true : undefined);
+  };
+  await swapRoundTrip([true, false, false], true, false);
+  await swapRoundTrip([false, true, false], false, true);
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
@@ -1313,10 +1337,16 @@ test("skill sets follow the calculated socket and preserve unlisted imports unti
   ]);
   await app.select("7");
   expect(tabs.a.build.skill_set_index).toBe(7);
+  await edit(tabs.a.replaceBuild, { ...tabs.a.build, skill_detached_from_meta: true });
   await edit(tabs.a.setMainSkill, "Multi", 14);
   expect(picker()!.value).toBe("7");
+  expect(tabs.a.build.skill_detached_from_meta).toBe(true);
   await edit(tabs.a.setMainSkill, "Single");
   expect(tabs.a.build.skill_set_index ?? 0).toBe(0);
+  expect(tabs.a.build.skill_detached_from_meta).toBeUndefined();
+  await edit(tabs.a.replaceBuild, { ...tabs.a.build, skill_detached_from_meta: true });
+  await edit(tabs.a.setMainSkill, null);
+  expect(tabs.a.build.skill_detached_from_meta).toBeUndefined();
 
   await edit(tabs.a.importBuildCode, pobCode);
   expect(picker()!.value).toBe("42");

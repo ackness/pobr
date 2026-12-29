@@ -168,7 +168,7 @@ function isDetachedFromMeta(
   return activeIds[0] !== host;
 }
 
-function syncDetachedMeta(
+export function syncDetachedMeta(
   build: BuildSpec,
   groups: readonly ParsedSkillGroup[],
   activeId: string | null | undefined,

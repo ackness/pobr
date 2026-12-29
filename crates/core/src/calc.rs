@@ -400,6 +400,16 @@ impl BuildSpec {
                 .is_some_and(|(id, _)| self.meta_links.contains_key(id))
     }
 
+    /// True when the selected main skill is explicitly detached from an active `meta_links` owner.
+    pub(crate) fn is_detached_from_meta(&self) -> bool {
+        self.skill_detached_from_meta
+            && self.skill_parent.is_none()
+            && self
+                .skill_level
+                .as_ref()
+                .is_some_and(|(id, _)| self.meta_links.contains_key(id))
+    }
+
     fn hit_context(&self, skill: TagMask) -> TagMask {
         use TagMask as T;
         let Some(mut hit) = self.skill_hit_tags else {

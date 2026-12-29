@@ -781,7 +781,7 @@ pub(crate) fn resolve_build_with_pack(
         }
         if ctx.out.is_main_meta_child() {
             merge_meta_child_supports(ctx.out, &eid);
-        } else if set.projects_buff() && !ctx.out.skill_detached_from_meta {
+        } else if set.projects_buff() && !ctx.out.is_detached_from_meta() {
             sync_projected_buff_links(ctx.out, set, &eid, ctx.unsup);
         }
     }
@@ -2024,7 +2024,7 @@ impl<'a> ResolveCtx<'a> {
             {
                 out.is_parry_skill = true;
             }
-            if owner.is_some_and(|s| s.projects_buff()) && !out.skill_detached_from_meta {
+            if owner.is_some_and(|s| s.projects_buff()) && !out.is_detached_from_meta() {
                 out.deals_no_damage = true;
                 sync_projected_buff(out, eid, rec.level, q);
                 return false;
@@ -2994,7 +2994,7 @@ impl<'a> ResolveCtx<'a> {
             );
             let u = &mut *self.unsup;
             // Projected primary gems already carry their effective level and quality.
-            let projected = !self.out.skill_detached_from_meta
+            let projected = !self.out.is_detached_from_meta()
                 && self.out.skill_parent.is_none()
                 && (owner.projects_buff() || self.out.meta_links.contains_key(&eff))
                 && self

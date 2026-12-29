@@ -714,7 +714,7 @@ fn normalize_linked_group(build: &mut BuildSpec, pack: &GamePack, actives: Vec<S
     let rpn = GroupRpn::from_parts(pack, &build.meta_links, active_ids, &build.linked_supports);
     let is_meta_host = granted.is_none() && build.meta_links.values().any(|(h, _)| h == target_id);
     let is_meta_child = granted.is_none()
-        && !build.skill_detached_from_meta
+        && !build.is_detached_from_meta()
         && build
             .meta_links
             .get(target_id)

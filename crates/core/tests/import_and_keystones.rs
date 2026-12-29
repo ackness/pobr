@@ -7583,6 +7583,42 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     assert_eq!(r_manual.skill_use.get("mana_cost"), None);
     assert!(r_manual.metrics[&FreezeDuration] > 4.5);
 
+    // Stale `skill_detached_from_meta: true` with empty `meta_links` must never break
+    // `projects_buff()` resolution (`WindDancerPlayer`) or `RemoveLinkedSupport` ablation.
+    let mut stale_wind = BuildSpec {
+        base_life: 1000.,
+        base_evasion: 1000.,
+        skill_level: Some(level_20("WindDancerPlayer")),
+        skill_quality: 20,
+        skill_detached_from_meta: true,
+        linked_supports: vec!["SupportVitalityPlayerTwo".into()],
+        active_buffs: vec![("WindDancerPlayer".into(), 1)],
+        active_buff_supports: buff_links(&[("WindDancerPlayer", "SupportVitalityPlayerTwo")]),
+        packets: vec![passive_pkt(
+            "bonus_wind_lv",
+            &[("all_skill_gem_level_+", 2.)],
+        )],
+        ..Default::default()
+    };
+    set_var(&mut stale_wind, ScenarioVar::WindDancerStacks, 3.);
+    let mut clean_wind = stale_wind.clone();
+    clean_wind.skill_detached_from_meta = false;
+    let r_clean_wind = checked(imp.eval(clean_wind, &[Evasion, LifeRegen]));
+    let r_stale_wind = checked(imp.eval(stale_wind.clone(), &[Evasion, LifeRegen]));
+    assert_eq!(r_stale_wind.metrics, r_clean_wind.metrics);
+    assert_eq!(r_stale_wind.buff_stats, r_clean_wind.buff_stats);
+    assert!(r_stale_wind.metrics[&Evasion] > 1000.);
+    approx(r_stale_wind.metrics[&LifeRegen], 20.);
+    let sess_stale_wind = imp.session(stale_wind);
+    let r_ablated = checked(sess_stale_wind.eval_patched(
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportVitalityPlayerTwo".into(),
+        }],
+        &[Evasion, LifeRegen],
+    ));
+    approx(r_ablated.metrics[&LifeRegen], 0.);
+    approx(r_ablated.metrics[&Evasion], r_clean_wind.metrics[&Evasion]);
+
     // 4. `export_planner_file` normalizes multi-active group links before `BuildMeta::prepare`.
     let planner_build = BuildSpec {
         class_name: "Witch".into(),

@@ -578,7 +578,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build.linked_supports.retain(|s| s != id);
             build.linked_support_levels.retain(|(s, _)| s != id);
             if build.skill_parent.is_none()
-                && !build.skill_detached_from_meta
+                && !build.is_detached_from_meta()
                 && let Some((main_id, _)) = &build.skill_level
             {
                 build
