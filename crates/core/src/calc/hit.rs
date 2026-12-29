@@ -315,9 +315,6 @@ impl super::ModView<'_> {
         dealt: &DamageTaken,
         row: &mut std::collections::BTreeMap<String, f64>,
     ) {
-        if ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE {
-            return;
-        }
         let source = if ctx == T::THORNS {
             "thorns_"
         } else if hand.slot == super::SlotKind::WeaponOff {
@@ -325,6 +322,29 @@ impl super::ModView<'_> {
         } else {
             ""
         };
+        let proxy = ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE;
+        let local_impales = if proxy { 0. } else { hand.lw.impales_on_hit };
+        let impales = (self.base(K::ImpalesOnHit, ctx) + local_impales)
+            .floor()
+            .max(0.);
+        if ctx & T::MINION == T::NONE && impales > 0. {
+            // PoE2 Impale stores 30% of pre-mitigation eligible hit damage per stack.
+            let per_stack = dealt
+                .rolls()
+                .map(|r| {
+                    r.weight * self.contribution(ctx, T::IMPALE, r.mean) * r.critical.unwrap_or(1.)
+                })
+                .sum::<f64>()
+                * 0.30
+                * self.mult(K::ImpaleMagnitude, ctx);
+            row.insert(format!("{source}impales_on_hit"), impales);
+            if per_stack > 0. {
+                row.insert(format!("{source}impale_damage_per_stack"), per_stack);
+            }
+        }
+        if proxy {
+            return;
+        }
         let (amount, critical) = self.armour_break(ctx, &hand.lw, dealt);
         if amount > 0. {
             row.insert(format!("{source}armour_break_on_hit"), amount);
@@ -347,24 +367,6 @@ impl super::ModView<'_> {
         }
         if hand.lw.always_freeze && !self.flag(F::CannotBuild, ctx | T::FREEZE.ailment_ctx()) {
             row.insert(format!("{source}freeze_on_hit_pct"), 100.);
-        }
-        let impales = (self.base(K::ImpalesOnHit, ctx) + hand.lw.impales_on_hit)
-            .floor()
-            .max(0.);
-        if impales > 0. {
-            // PoE2 Impale stores 30% of pre-mitigation eligible hit damage per stack.
-            let per_stack = dealt
-                .rolls()
-                .map(|r| {
-                    r.weight * self.contribution(ctx, T::IMPALE, r.mean) * r.critical.unwrap_or(1.)
-                })
-                .sum::<f64>()
-                * 0.30
-                * self.mult(K::ImpaleMagnitude, ctx);
-            row.insert(format!("{source}impales_on_hit"), impales);
-            if per_stack > 0. {
-                row.insert(format!("{source}impale_damage_per_stack"), per_stack);
-            }
         }
         for ((src, local), siphon) in [T::LIFE, T::MANA]
             .into_iter()

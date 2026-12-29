@@ -1057,6 +1057,38 @@ fn wither_on_hit_surpassing_threshold_infinite_expiry_curses_and_corrosion_break
             ("enemies_you_ignite_wither_does_not_expire", 1.),
         ],
     );
+    wither.scenario.enemy_ailment_threshold = None;
+    let r_no_thresh = eval_build(wither.clone(), &[MainHandAvgHit]);
+    assert!(!r_no_thresh.complete);
+    assert_eq!(
+        r_no_thresh.coverage_gate.unsupported[0].reason,
+        "missing_scenario_input:enemy_ailment_threshold"
+    );
+    wither.scenario.enemy_ailment_threshold = Some(0.);
+    assert_eq!(
+        eval_build(wither.clone(), &[MainHandAvgHit])
+            .coverage_gate
+            .unsupported[0]
+            .reason,
+        "missing_scenario_input:enemy_ailment_threshold"
+    );
+
+    // Non-hitting skills fail closed on WitherStacksOnHit, WitherThresholdChance, and SurpassingWither.
+    for stat in [
+        "apply_x_wither_on_hit",
+        "withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage",
+        "wither_on_hit_chance_rollovercapped",
+    ] {
+        let mut no_hit = spell_build(&[Chaos], 100., &[(stat, 1.)]);
+        no_hit.deals_no_hit_damage = true;
+        no_hit.scenario.enemy_ailment_threshold = Some(1000.);
+        common::assert_rejected_stat(
+            &eval_build(no_hit, &[CombinedDps]),
+            "unexecuted_mod_key",
+            stat,
+        );
+    }
+
     wither.scenario.enemy_ailment_threshold = Some(1000.);
     let r_w1 = checked(eval_build(wither.clone(), &[MainHandAvgHit]));
     // 1500 / 1000 * 175% = 262.5% => 100% chance on hit, 2.625 expected stacks with rollover, 4.0s duration.
@@ -1082,7 +1114,8 @@ fn wither_on_hit_surpassing_threshold_infinite_expiry_curses_and_corrosion_break
     approx(r_winf.skill_use["wither_infinite_duration"], 1.);
     assert!(!r_winf.skill_use.contains_key("wither_duration_seconds"));
 
-    // Ambushing Dagger Wither on Hit requires both Dagger weapon class and Ambushing condition.
+    // Ambushing Dagger Wither on Hit requires both Dagger weapon class and Ambushing condition;
+    // both wither_on_hit_pct and expected_wither_per_hit remain strictly per landed hit when hit_chance < 1.0.
     let mut dagger = weapon_build(
         100.,
         &[("withered_on_hit_%_chance_with_ambushing_dagger_skills", 50.)],
@@ -1100,6 +1133,13 @@ fn wither_on_hit_surpassing_threshold_infinite_expiry_curses_and_corrosion_break
     approx(r_amb.skill_use["wither_on_hit_pct"], 50.);
     approx(r_amb.skill_use["expected_wither_per_hit"], 0.5);
     approx(r_amb.skill_use["wither_duration_seconds"], 4.);
+
+    let mut evasive = dagger.clone();
+    evasive.scenario.enemy_evasion = Some(3000.);
+    let r_evasive = checked(pack_eval(evasive, &[MainHandAvgHit]));
+    assert!(r_evasive.metrics[&MainHandAvgHit] < r_amb.metrics[&MainHandAvgHit]);
+    approx(r_evasive.skill_use["wither_on_hit_pct"], 50.);
+    approx(r_evasive.skill_use["expected_wither_per_hit"], 0.5);
 
     dagger.equipped_bases[0].1 =
         "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame".into();

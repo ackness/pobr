@@ -487,9 +487,6 @@ impl ModView<'_> {
         if daze != 1. {
             row.insert("daze_stun_bonus_pct".into(), 50. * daze);
         }
-        if self.snap.detonation_time > 0. {
-            row.insert("detonation_time_seconds".into(), self.snap.detonation_time);
-        }
         let impale_mag = self.mult(K::ImpaleMagnitude, ctx);
         if impale_mag != 1. {
             row.insert("impale_magnitude_mult".into(), 100. * impale_mag);
@@ -719,14 +716,17 @@ impl ModView<'_> {
         let bypass = ctx.matches(T::WARCRY, T::NONE) && self.flag(F::FreeWarcry, ctx);
         let (delta_s, inc, more, ..) = self.agg(K::CooldownRecovery, ctx);
         let recovery = (1. + inc / 100.).max(0.) * more.max(0.);
-        let adjusted_ms = base_ms.filter(|&ms| ms > 0. && !bypass).map(|ms| {
-            // Flat cooldown modifiers (e.g. Temporalis) reduce base cooldown to no less than 100ms.
-            if delta_s == 0. {
-                ms
-            } else {
-                (ms + delta_s * 1000.).max(ms.min(100.))
-            }
-        });
+        let seconds = base_ms
+            .filter(|&ms| ms > 0. && !bypass && recovery > 0.)
+            .map(|ms| {
+                // Flat cooldown modifiers (e.g. Temporalis) apply before recovery, with a 100ms final floor on reductions.
+                let raw = (ms + delta_s * 1000.).max(0.) / 1000. / recovery;
+                if delta_s < 0. {
+                    raw.max((ms / 1000. / recovery).min(0.1))
+                } else {
+                    raw
+                }
+            });
         let uses = if bypass || stored == 0 {
             0.
         } else if ctx.matches(T::INSTANT, T::NONE) {
@@ -738,7 +738,7 @@ impl ModView<'_> {
         Cooldown {
             uses,
             recovery,
-            seconds: Cooldown::interval(adjusted_ms, recovery),
+            seconds,
             life_per_second: self.snap.max_life * self.base(K::LifeOnCooldown, ctx) / 100.,
         }
     }

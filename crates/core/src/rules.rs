@@ -151,7 +151,6 @@ impl TagMask {
     pub const PROXY: Self = Self(1 << 124);
     pub const FIRE_SKILL: Self = Self(1 << 125);
     pub const IMPALE: Self = Self(1 << 126);
-    pub const DETONATES: Self = Self(1 << 127);
     pub const INDIRECT: Self =
         Self(Self::PROXY.0 | Self::TOTEM.0 | Self::TRAP.0 | Self::TRIGGERED.0 | Self::MINION.0);
 
@@ -440,6 +439,8 @@ pub enum ConditionKey {
     SprintedRecently,
     EnemyUndead,
     EnemyBeast,
+    #[serde(skip)]
+    DetonationHit,
 }
 
 /// Named numeric scenario variables referenced by scaling/threshold tags.

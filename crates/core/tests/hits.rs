@@ -6026,6 +6026,44 @@ fn opening_blows_dual_wield_local_stun_and_impale_follow_each_weapon_and_conditi
     ));
     approx(spell_imp.skill_use["impale_magnitude_mult"], 160.);
     approx(spell_imp.skill_use["impale_damage_per_stack"], 48.);
+
+    // Trap and Totem hits compute Impale while still excluding player leech and local weapon procs.
+    for proxy_type in ["Trap", "Totem"] {
+        let mut proxy_imp = physical_with(
+            100.,
+            "proxy_imp",
+            &[
+                ("inflict_impale_X_times_on_hit", 2.),
+                ("impale_magnitude_+%", 50.),
+                (
+                    "base_life_leech_from_physical_attack_damage_permyriad",
+                    500.,
+                ),
+            ],
+        );
+        proxy_imp.active_skill_types = ["Attack", proxy_type].map(String::from).into();
+        proxy_imp.packets.push(local_roll(
+            "mh_imp_local",
+            WeaponMain,
+            "local_hits_with_this_weapon_inflict_X_impales_against_frozen_enemies",
+            2.,
+        ));
+        activate(&mut proxy_imp, EnemyFrozen);
+        let r_proxy = checked(eval_build(proxy_imp, &[MainHandAvgHit]));
+        approx(r_proxy.skill_use["impales_on_hit"], 2.);
+        approx(r_proxy.skill_use["impale_damage_per_stack"], 45.);
+        assert!(!r_proxy.skill_use.contains_key("unresisted_life_leech"));
+    }
+    let mut cluster = skill("ClusterTrapPlayer", 20);
+    cluster.weapons = vec![main_hand(100., 1., 0.)];
+    set_var(&mut cluster, ScenarioVar::TriggerRate, 1.);
+    let r_cluster = pack_eval(cluster, &[MainHandAvgHit]);
+    approx(r_cluster.skill_use["impales_on_hit"], 3.);
+    approx(r_cluster.skill_use["impale_magnitude_mult"], 300.);
+    approx(
+        r_cluster.skill_use["impale_damage_per_stack"],
+        r_cluster.metrics[&MainHandAvgHit] * 0.90,
+    );
 }
 
 #[test]
@@ -6052,9 +6090,26 @@ fn temporalis_cooldown_floor_druidic_rage_ward_break_and_conditional_offence() {
     approx(r_3s.skill_use["interval_seconds"], 0.80);
 
     no_cd.skill_cooldown_ms = Some(1500.);
-    let r_floor = checked(eval_build(no_cd, &[CombinedAps]));
-    // max(1500 - 2000, 100)ms = 0.10s / 1.25 = 0.08s.
-    approx(r_floor.skill_use["interval_seconds"], 0.08);
+    let r_floor = checked(eval_build(no_cd.clone(), &[CombinedAps]));
+    // ((1500 - 2000).max(0) / 1000 / 1.25).max(min(1.5 / 1.25, 0.10)) = 0.10s (CDR cannot push below 100ms).
+    approx(r_floor.skill_use["interval_seconds"], 0.10);
+
+    // Sub-100ms base cooldowns stay below 100ms under negative flat modifiers, and positive flat modifiers add before CDR.
+    no_cd.skill_cooldown_ms = Some(50.);
+    let r_sub100 = checked(eval_build(no_cd, &[CombinedAps]));
+    approx(r_sub100.skill_use["interval_seconds"], 0.04);
+
+    let mut pos_cd = physical_with(
+        100.,
+        "pos_cd",
+        &[
+            ("unique_cooldown_modifier_ms", 500.),
+            ("support_cooldown_reduction_cooldown_recovery_+%", 25.),
+        ],
+    );
+    pos_cd.skill_cooldown_ms = Some(50.);
+    let r_pos = checked(eval_build(pos_cd, &[CombinedAps]));
+    approx(r_pos.skill_use["interval_seconds"], 0.44);
 
     // Primal Hunger (`keystone_druidic_rage`): 100% more MaxRage, 1 Rage/s per 4 Rage spent recently, 0 Rage damage effect.
     let mut rage = physical_with(
@@ -6234,6 +6289,31 @@ fn detonation_time_long_fuse_retreating_assault_tempestuous_tempo_and_sprinted_a
         base_exp.metrics[&MainHandAvgHit] * 1.35,
     );
 
+    // Earthquake: set 0 is the initial Slam hit (must NOT receive 1.35x Long Fuse detonation damage),
+    // whereas set 1 (EarthquakeAftershockPlayer) is the delayed eruption and DOES receive 1.35x.
+    let mut eq = physical(100.);
+    eq.skill_level = Some(level_20("EarthquakePlayer"));
+    let base_eq0 = pack_eval(eq.clone(), &[MainHandAvgHit]);
+    let fused_eq0 = pack_eval(
+        with_support(eq.clone(), "SupportLongFusePlayerTwo"),
+        &[MainHandAvgHit],
+    );
+    approx(fused_eq0.skill_use["detonation_time_seconds"], 4. * 1.7);
+    approx(
+        fused_eq0.metrics[&MainHandAvgHit],
+        base_eq0.metrics[&MainHandAvgHit],
+    );
+    eq.skill_set_index = 1;
+    let base_eq1 = pack_eval(eq.clone(), &[MainHandAvgHit]);
+    let fused_eq1 = pack_eval(
+        with_support(eq, "SupportLongFusePlayerTwo"),
+        &[MainHandAvgHit],
+    );
+    approx(
+        fused_eq1.metrics[&MainHandAvgHit],
+        base_eq1.metrics[&MainHandAvgHit] * 1.35,
+    );
+
     // Retreating Assault zeroes Melee damage (-100% more melee damage).
     let mut melee_retreat = physical_with(
         100.,
@@ -6272,9 +6352,21 @@ fn detonation_time_long_fuse_retreating_assault_tempestuous_tempo_and_sprinted_a
     approx(r_frag_lf.metrics[&AreaOfEffect], 140.);
     frag.active_skill_types.push("Trap".into());
     // With Trap tag: +70% - 20% = +50% -> 2.5 * 1.5 = 3.75s -> floor(3.75) * 10% = +30% AoE.
-    let r_trap = checked(eval_build(frag, &[AreaOfEffect]));
+    let r_trap = checked(eval_build(frag.clone(), &[AreaOfEffect]));
     approx(r_trap.skill_use["detonation_time_seconds"], 3.75);
     approx(r_trap.metrics[&AreaOfEffect], 130.);
+    // Conditional skill_detonation_time_+% sees derived conditions (e.g. Sprinting -> SprintedRecently).
+    add_stat(
+        &mut frag,
+        "sprint_det",
+        "skill_detonation_time_+%_if_sprinted_recently",
+        30.,
+    );
+    activate(&mut frag, Sprinting);
+    // +70% - 20% + 30% = +80% -> 2.5 * 1.8 = 4.5s -> floor(4.5) * 10% = +40% AoE.
+    let r_sprint_det = checked(eval_build(frag, &[AreaOfEffect]));
+    approx(r_sprint_det.skill_use["detonation_time_seconds"], 4.5);
+    approx(r_sprint_det.metrics[&AreaOfEffect], 140.);
 
     // Rising Tempest (`SupportTempestuousTempoPlayer`): 12% more elemental damage per elemental type (capped at 3).
     let mut tempo = BuildSpec {

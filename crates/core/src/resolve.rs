@@ -686,6 +686,7 @@ struct ResolveCtx<'a> {
 pub(crate) struct SkillInputs {
     pub buffs: Vec<BuffInput>,
     pub reservations: Vec<Option<reservation::LifeReservation>>,
+    pub is_detonation_hit: bool,
 }
 
 pub(crate) fn resolve_build_with_pack(
@@ -825,8 +826,9 @@ pub(crate) fn resolve_build_with_pack(
         .iter()
         .map(|group| ctx.life_reservation(group, gems.for_group(&group.0)))
         .collect();
+    let mut is_detonation_hit = false;
     if let Some((eid, lv)) = ctx.out.skill_level.clone() {
-        ctx.resolve_skill_level(&eid, lv, gems.active);
+        is_detonation_hit = ctx.resolve_skill_level(&eid, lv, gems.active);
     } else {
         for (v, k, r) in [
             (
@@ -868,6 +870,7 @@ pub(crate) fn resolve_build_with_pack(
     SkillInputs {
         buffs: ctx.resolve_active_buffs(&gems),
         reservations,
+        is_detonation_hit,
     }
 }
 
@@ -1713,7 +1716,7 @@ impl<'a> ResolveCtx<'a> {
         }
     }
 
-    fn resolve_skill_level(&mut self, eid: &str, level: u16, bonus: gems::Bonus) {
+    fn resolve_skill_level(&mut self, eid: &str, level: u16, bonus: gems::Bonus) -> bool {
         let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
         let err = |u: &mut Vec<UnsupportedEntry>, lv: u16, v: f64, r: &str| {
             let (i, s) = (
@@ -1724,7 +1727,8 @@ impl<'a> ResolveCtx<'a> {
         };
         let owner = pack.primary_skill_set(eid);
         if owner.is_some_and(|s| s.is_support) {
-            return err(u, level, f64::from(level), "support_as_active_skill");
+            err(u, level, f64::from(level), "support_as_active_skill");
+            return false;
         }
         let set_i = out.skill_set_index;
         let row = if out.skill_parent.is_some() {
@@ -1745,7 +1749,8 @@ impl<'a> ResolveCtx<'a> {
             } else {
                 "unknown_skill_level"
             };
-            return err(u, level, f64::from(set_i), r);
+            err(u, level, f64::from(set_i), r);
+            return false;
         };
         let q = bonus.quality(out.skill_quality);
         let selected = damage_row(pack, rec, i64::from(q));
@@ -1761,6 +1766,19 @@ impl<'a> ResolveCtx<'a> {
             range,
             attack_multiplier,
         } = selected;
+        let has_det_timer = |s: &crate::SkillStatSetRecord| {
+            s.constant("base_skill_detonation_time") > 0.
+                || has_ci(&s.implicit_stats, "base_skill_detonation_time")
+        };
+        let is_detonation_hit = owner.is_some_and(|base| {
+            has_ci(&base.skill_types, "DetonatesAfterTime")
+                && !is_no_dmg_set(selected_set)
+                && (rec.set_index > 0
+                    || ((pack.skill_set(eid, 1).is_none() || has_det_timer(base))
+                        && !pack
+                            .skill_set(eid, 1)
+                            .is_some_and(|s1| !is_no_dmg_set(Some(s1)) && !has_det_timer(s1))))
+        });
         const ATTACK_MS: &str = "main_hand_base_weapon_attack_duration_ms";
         let weapon_ms = stats.get(ATTACK_MS).copied().unwrap_or_default();
         const GAS: &str = "display_fake_attack_hit_gas_poison";
@@ -1916,7 +1934,7 @@ impl<'a> ResolveCtx<'a> {
                 out.active_buff_qualities.retain(|(id, _)| id != eid);
                 out.active_buffs.push((eid.to_owned(), rec.level));
                 out.active_buff_qualities.push((eid.to_owned(), q));
-                return;
+                return false;
             }
             let q = i64::from(q);
             if out.attack_base.is_some() && weapon_ms > 0. && stats.remove(ATTACK_MS).is_some() {
@@ -2101,6 +2119,7 @@ impl<'a> ResolveCtx<'a> {
                 Some(PKT_PLAYER | PKT_SKILL_SRC | crate::calc::PKT_ACTIVE),
             );
         }
+        is_detonation_hit
     }
 
     fn resolve_minion(&mut self, skill_bonus_levels: i32) {

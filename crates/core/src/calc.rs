@@ -707,8 +707,17 @@ impl StageOutputs {
                 C::EnemyHighAlert,
                 C::TotemActive,
                 C::ConsumedEnduranceChargeRecently,
+                C::DetonationHit,
             ];
             let mapped: &[V] = match c {
+                C::SprintedRecently => {
+                    conds.extend([C::SprintedRecently, C::Sprinting]);
+                    &[V::SecondsSinceLongSprint]
+                }
+                C::EnemyOnIgnitedGround => {
+                    conds.insert(C::EnemyOnIgnitedGround);
+                    &[V::SecondsSinceIgnitedGroundDropped]
+                }
                 C::MeleeHitEnemyRecently => &[V::SecondsSinceMeleeHit],
                 C::NoNearbyEnemies => &[V::NearbyEnemies],
                 C::PaidLifeCost => &[V::SkillLifeCost, V::MissingLifePct],
@@ -948,6 +957,13 @@ pub(crate) fn evaluate_pipeline(
     resolved.coverage_gate.unsupported.extend(conflicts);
     let ctx = build_skill_ctx(build, None);
     let mut initial = StatSnapshot::from_build(build, pack);
+    if skills.is_detonation_hit
+        || (pack.is_none()
+            && crate::resolve::has_ci(&build.active_skill_types, "DetonatesAfterTime")
+            && build.hit_context(ctx).matches(TagMask::AREA, TagMask::SLAM))
+    {
+        initial.conditions.insert(ConditionKey::DetonationHit);
+    }
     if ctx.matches(TagMask::CHANNEL, TagMask::NONE)
         || initial.var(ScenarioVar::ChannellingSeconds) > 0.
     {
@@ -977,17 +993,6 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate,
     );
     snap.max_ward = survival.max_ward;
-    let det_base = actors
-        .mods
-        .view(TargetSel::Player, &snap)
-        .base(ModKey::DetonationTime, ctx);
-    if det_base > 0. {
-        snap.detonation_time = det_base
-            * actors
-                .mods
-                .view(TargetSel::Player, &snap)
-                .mult(ModKey::DetonationTime, ctx);
-    }
     let buffs = skills.buffs;
     let mut buff_stats = BTreeMap::new();
     for buff in &buffs {
@@ -1119,6 +1124,14 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate,
     );
     let rage_left = snap.check_requirements(&actors.mods);
+    let player = actors.mods.view(TargetSel::Player, &snap);
+    let det_base = player.base(ModKey::DetonationTime, ctx);
+    if det_base > 0. {
+        snap.detonation_time = det_base * player.mult(ModKey::DetonationTime, ctx);
+        if snap.detonation_time > 0. {
+            skill_use.insert("detonation_time_seconds".into(), snap.detonation_time);
+        }
+    }
     let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
     let usage = SkillUse::new(
         &resolved,
@@ -1793,6 +1806,22 @@ fn stage2_actor_inputs(
                         reject("missing_scenario_input:enemy_hit_damage");
                         continue;
                     }
+                    ModKey::WitherStacksOnHit
+                    | ModKey::WitherThresholdChance
+                    | ModKey::Flag(FlagId::SurpassingWither)
+                        if !build.can_hit() =>
+                    {
+                        false
+                    }
+                    ModKey::WitherThresholdChance
+                        if !build
+                            .scenario
+                            .enemy_ailment_threshold
+                            .is_some_and(|v| v > 0.) =>
+                    {
+                        reject("missing_scenario_input:enemy_ailment_threshold");
+                        continue;
+                    }
                     ModKey::AilmentDuration
                         if *req == TagMask::IGNITE || *req == TagMask::CHILL =>
                     {
@@ -2261,7 +2290,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Warcry" => TM::WARCRY,
             "Minion" => TM::MINION,
             "Totem" | "SummonsTotem" | "UsedByTotem" => TM::TOTEM,
-            "Trap" => TM::TRAP,
+            "Trap" | "ThrowsTrap" | "TriggeredByTrap" => TM::TRAP,
             "Grenade" => TM::GRENADE,
             "Curse" | "AppliesCurse" => TM::CURSE,
             "Mark" => TM::MARK,
@@ -2272,7 +2301,6 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Bear" => TM::BEAR,
             "Herald" => TM::HERALD,
             "Fire" => TM::FIRE_SKILL,
-            "DetonatesAfterTime" => TM::DETONATES,
             _ => TM::NONE,
         }
     })

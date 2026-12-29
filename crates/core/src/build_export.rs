@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::build_code::{
     MAX_DECODED_BYTES, MAX_ENCODED_BYTES,
-    config::{CHARGES, CONDS, ENEMY_KEYS, EXPOSURES, MANA, VARS},
+    config::{CHARGES, CONDS, ENEMY_KEYS, EXPOSURES, MANA, RISING_TEMPEST, VARS},
     import_build_xml,
 };
 use crate::{
@@ -115,6 +115,21 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         "conditionFullMana",
         s.vars.get(&V::MissingManaPct) == Some(&0.),
     );
+    if let Some(&n) = s.vars.get(&V::ElementalSkillsUsedLastEightSeconds) {
+        let count = n.floor().clamp(0., 3.) as usize;
+        if count == 0 {
+            write!(
+                xml,
+                r#"<Input name="{}" boolean="false"/>"#,
+                RISING_TEMPEST[0]
+            )
+            .unwrap();
+        } else {
+            for key in &RISING_TEMPEST[..count] {
+                flag(key, true);
+            }
+        }
+    }
     let mut num =
         |name: &str, v: f64| write!(xml, r#"<Input name="{name}" number="{v}"/>"#).unwrap();
     num("resistancePenalty", s.base_resistance_penalty);

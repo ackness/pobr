@@ -2034,6 +2034,7 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
         <Input name="usePowerCharges" boolean="true"/>
         <Input name="overridePowerCharges" number="1"/><Input name="overridePowerCharges" number="2"/>
         <Input name="useFrenzyCharges" boolean="false"/><Input name="overrideFrenzyCharges" number="3"/>
+        <Input name="risingTempestFire" boolean="true"/><Input name="risingTempestCold" boolean="bad"/>
     </Config></PathOfBuilding2>"#;
     let b = import_without_pack(bad).build;
     assert!(
@@ -2046,6 +2047,7 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
         ScenarioVar::MissingManaPct,
         ScenarioVar::PowerCharges,
         ScenarioVar::FrenzyCharges,
+        ScenarioVar::ElementalSkillsUsedLastEightSeconds,
     ] {
         assert!(!b.scenario.vars.contains_key(&v));
     }
@@ -2080,6 +2082,14 @@ Implicits: 0
     <Input name="useEnduranceCharges" boolean="true"/><Input name="multiplierCurrentManaPercentage" number="63.5"/>
     <Input name="reservedNightguard" number="120"/><Input name="multiplierCombo" number="0"/>
     <Input name="conditionUsedTravelSkillRecently" boolean="true"/>
+    <Input name="conditionNoLifeFlaskUsesLeft" boolean="true"/>
+    <Input name="conditionCastSpellRecently" boolean="true"/>
+    <Input name="conditionEnemyOnChilledGround" boolean="true"/>
+    <Input name="conditionEnemyOnShockedGround" boolean="true"/>
+    <Input name="conditionEnemyCoveredInAsh" boolean="true"/>
+    <Input name="risingTempestFire" boolean="true"/>
+    <Input name="risingTempestCold" boolean="false"/>
+    <Input name="risingTempestLightning" boolean="true"/>
     <Input name="multiplierChannelling" number="1.5"/><Input name="stoicismSeconds" number="0"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
     let unknown = xml.replace("+10 to Strength", "+999 Imaginary Unicorn Power");
@@ -2098,6 +2108,11 @@ Implicits: 0
         for flag in [
             ConditionKey::TriggeredSkillRecently,
             ConditionKey::UsedTravelSkillRecently,
+            ConditionKey::NoLifeFlaskUses,
+            ConditionKey::CastSpellRecently,
+            ConditionKey::EnemyOnChilledGround,
+            ConditionKey::EnemyOnShockedGround,
+            ConditionKey::EnemyCoveredInAsh,
         ] {
             assert!(b.scenario.conditions.contains(&flag));
         }
@@ -2111,6 +2126,7 @@ Implicits: 0
             (ScenarioVar::PowerCharges, 2.),
             (ScenarioVar::FrenzyCharges, 0.),
             (ScenarioVar::EnduranceCharges, 3.),
+            (ScenarioVar::ElementalSkillsUsedLastEightSeconds, 2.),
         ] {
             approx(b.scenario.vars[&k], v);
         }
@@ -4510,6 +4526,28 @@ fn relevant_inputs_surface_referenced_conditions_and_vars_without_auto_enabling(
             V::PriorMeleeAttacks,
             V::DemonFlameStacks,
             V::WindDancerStacks,
+        ],
+        &[],
+    );
+
+    // SprintedRecently and EnemyOnIgnitedGround surface both direct toggles and derived clocks.
+    let sprint_ground = BuildSpec {
+        packets: vec![passive_pkt(
+            "sprint_ground",
+            &[
+                ("skill_area_of_effect_+%_final_if_sprinted_recently", 25.),
+                ("enemies_in_ignited_ground_take_+%_cold_damage", 20.),
+            ],
+        )],
+        ..Default::default()
+    };
+    assert_relevant(
+        &eval_build(sprint_ground, &[MaxLife]),
+        &[C::SprintedRecently, C::Sprinting, C::EnemyOnIgnitedGround],
+        &[],
+        &[
+            V::SecondsSinceLongSprint,
+            V::SecondsSinceIgnitedGroundDropped,
         ],
         &[],
     );

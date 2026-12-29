@@ -337,7 +337,7 @@ pub(super) fn compute_ailments_dot(
         ignite_terms.2 *= 2.;
     }
     if snap.has_cond(crate::ConditionKey::EnemyCoveredInAsh) {
-        // PoE2 Cover in Ash: +100% increased Magnitude of Flammability inflicted on target.
+        // BuffDefinitions::cover_in_ash grants only flammability_magnitude_+%_inflicted_on_self = 100 (no fire damage taken in PoE2 1.0).
         ignite_terms.2 *= 2.;
     }
     let bleed_terms = ch3(bld_ctx | super::skill_elem_mask(&build.active_skill_types));
@@ -646,12 +646,14 @@ pub(super) fn compute_ailments_dot(
                 h_exp += r.weight * stacks;
             }
             ch_sum += h_ch;
-            exp_sum += h_exp * h.hit.hit_chance;
+            exp_sum += h_exp;
         }
         let n_hands = hits.hands.len() as f64;
         let (wither_ch, wither_exp) = (ch_sum / n_hands, exp_sum / n_hands);
-        if wither_exp > 0. {
+        if wither_ch > 0. {
             report.insert("wither_on_hit_pct".into(), 100. * wither_ch);
+        }
+        if wither_exp > 0. {
             report.insert("expected_wither_per_hit".into(), wither_exp);
         }
         if wither_never_expires {
