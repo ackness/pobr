@@ -266,6 +266,7 @@ class Runtime(unittest.TestCase):
         valid = dict(tag="data/1.0.1.2.2-3", sha256="a" * 64, bytes=max_bytes, facts_sha256="b" * 64)
         self.assertEqual(validate_lock(valid), "data/1.0.1.2.2-3")
         for bad in (
+            dict(valid, extra=1),
             dict(valid, tag="data/1.0.1.2.2-0"),
             dict(valid, tag="data/1.0.1.2-1"),
             dict(valid, bytes=0),

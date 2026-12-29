@@ -36,7 +36,7 @@ def version(tag):
 
 
 def validate_lock(lock):
-    if not isinstance(lock, dict):
+    if not isinstance(lock, dict) or set(lock) != {"tag", "sha256", "facts_sha256", "bytes"}:
         raise SystemExit("Invalid data lock format")
     tag = lock.get("tag")
     if not isinstance(tag, str):
