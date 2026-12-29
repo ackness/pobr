@@ -320,18 +320,35 @@ impl crate::TriggerGroup {
     }
 }
 
+pub(super) struct CurseAura<'a> {
+    pub host: &'a Skill,
+    pub skill: Skill,
+    pub effect: f64,
+    pub radius: f64,
+}
+
 impl Bonuses<'_> {
-    pub(super) fn meta_support<'a>(
+    pub(super) fn curse_aura<'a>(
         &self,
         pack: &'a GamePack,
         (host, level): &(String, u16),
         target: &Skill,
-    ) -> Option<(&'a Skill, &'a SkillLevelRecord)> {
+    ) -> Option<CurseAura<'a>> {
         let owner = pack.primary_skill_set(host)?;
         let support = meta_link(pack, owner, target)?;
         let id = &support.effect_id;
         let level = self.for_group(host).record(pack, host, 0, *level)?.level;
-        Some((support, pack.find_skill_level(id, 0, level)?))
+        let row = pack.find_skill_level(id, 0, level)?;
+        let mut skill = target.clone();
+        skill
+            .skill_types
+            .extend_from_slice(&support.added_skill_types);
+        Some(CurseAura {
+            host: owner,
+            skill,
+            effect: (1. + row.stat("support_blasphemy_curse_effect_+%_final")? / 100.).max(0.),
+            radius: row.stat("active_skill_base_area_of_effect_radius")?,
+        })
     }
 
     pub fn for_group(&self, id: &str) -> Bonus {

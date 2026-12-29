@@ -887,7 +887,7 @@ fn eval_actor_rpn(
     is_minion: bool,
 ) -> (Vec<bool>, Vec<bool>) {
     let n = sets.len();
-    if base_vec.is_empty() {
+    if n == 0 || base_vec.is_empty() {
         return (vec![!is_minion; n], vec![false; n]);
     }
     let base: BTreeSet<&str> = base_vec.iter().map(String::as_str).collect();
@@ -978,6 +978,8 @@ fn single_grant<'a>(
     pack.primary_skill_set(id).filter(|s| !s.is_support)
 }
 
+type BuffLinks<'a> = BTreeMap<&'a str, &'a crate::SkillStatSetRecord>;
+
 #[derive(Default)]
 struct BuffBonus<'a> {
     player: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,
@@ -987,15 +989,6 @@ struct BuffBonus<'a> {
     aura: f64,
     curse: f64,
     herald_mult: f64,
-}
-
-impl BuffBonus<'_> {
-    fn neutral() -> Self {
-        Self {
-            herald_mult: 1.0,
-            ..Default::default()
-        }
-    }
 }
 
 pub(crate) fn jewel_effect(stat: &str) -> Option<bool> {
@@ -2506,8 +2499,7 @@ impl<'a> ResolveCtx<'a> {
         })
     }
 
-    // Resolve each link once. A support may affect its own buff and emit player stats.
-    fn buff_bonuses(&mut self) -> BTreeMap<String, BuffBonus<'a>> {
+    fn buff_links(&mut self) -> BTreeMap<&'a str, BuffLinks<'a>> {
         let pack = self.pack;
         let mut links = BTreeMap::<&str, BTreeMap<&str, _>>::new();
         for (bf, sup) in &self.out.active_buff_supports {
@@ -2528,129 +2520,128 @@ impl<'a> ResolveCtx<'a> {
                 .log0(format!("buff_support:{bf}:{sup}"), sup, reason);
         }
 
-        let mut bonuses = BTreeMap::new();
-        let persistent = BTreeSet::from(["Persistent", "Buff"]);
-        for (bf, sups) in links {
-            let Some((owner, buff)) = pack.buff_set(bf) else {
-                continue;
+        links
+    }
+
+    // Check the projected effect and the gem that sustains it independently.
+    fn buff_bonus(
+        &mut self,
+        owner: &crate::SkillStatSetRecord,
+        buff: &crate::SkillStatSetRecord,
+        sups: BuffLinks<'a>,
+        aura: Option<&gems::CurseAura<'_>>,
+    ) -> BuffBonus<'a> {
+        let pack = self.pack;
+        let bf = owner.effect_id.as_str();
+        let has = |ty: &str| has_ci(&buff.skill_types, ty);
+        let count = sups.len();
+        let sets: Vec<_> = sups.values().copied().collect();
+        let host = aura.map(|a| eval_actor_rpn(&a.host.skill_types, &sets, false).0);
+        let (mut eligible, _) = eval_actor_rpn(&buff.skill_types, &sets, false);
+        let minion = buff.pack_member.is_some();
+        let granted_mark = owner.effect_id != buff.effect_id && buff.supported_mark();
+        if minion || owner.effect_id != buff.effect_id && !granted_mark {
+            let types = if minion {
+                &buff.minion_skill_types
+            } else {
+                &owner.skill_types
             };
-            if !self.project_effect(owner) {
+            let (other, _) = eval_actor_rpn(types, &sets, minion);
+            for (active, child) in eligible.iter_mut().zip(other) {
+                *active |= child;
+            }
+        }
+        let child = single_grant(pack, buff);
+        let granted = child.map(|s| (s, eval_actor_rpn(&s.skill_types, &sets, false).0));
+        let mut bonus = BuffBonus {
+            local: LocalBonuses::linked(&sets, &eligible, pack),
+            herald_mult: 1.,
+            ..Default::default()
+        };
+        bonus.local.aura_curse = aura.map(|a| a.effect);
+        let distance = self.out.scenario.enemy_distance.is_some();
+        for (i, ((sup, set), eligible)) in sups.into_iter().zip(eligible).enumerate() {
+            // Only links applicable to the mark affect this projection of the attack.
+            if granted_mark && !eligible {
                 continue;
             }
-            let has = |ty: &str| has_ci(&buff.skill_types, ty);
-            let mut bonus = BuffBonus::neutral();
-            let count = sups.len();
-            let sets: Vec<_> = sups.values().copied().collect();
-            let (mut eligible, _) = eval_actor_rpn(&buff.skill_types, &sets, false);
-            let minion = buff.pack_member.is_some();
-            let granted_mark = owner.effect_id != buff.effect_id && buff.supported_mark();
-            if minion || owner.effect_id != buff.effect_id && !granted_mark {
-                let types = if minion {
-                    &buff.minion_skill_types
-                } else {
-                    &owner.skill_types
+            let instance = format!("buff_support:{bf}:{sup}");
+            let level = pack.skill_level_slice(sup, 0).first();
+            let mut slots = collect_skill_slots(set, level);
+            if slots.is_empty() {
+                self.unsup.log0(instance, sup, "empty_support_effect");
+                continue;
+            }
+            if eligible {
+                bonus.local.bind_pairs(buff, set, &mut slots);
+            }
+            let mut player = Vec::new();
+            for slot in slots {
+                let (id, v) = (slot.stat_id.as_str(), slot.value);
+                if v == 0.0 {
+                    continue;
+                }
+                let bind = |local: &mut LocalBonuses, target| {
+                    local.bind(
+                        &slot,
+                        target,
+                        self.registry,
+                        pack,
+                        Some((&instance, distance)),
+                    )
                 };
-                let (other, _) = eval_actor_rpn(types, &sets, minion);
-                for (active, child) in eligible.iter_mut().zip(other) {
-                    *active |= child;
+                match id {
+                    _ if self.registry.grants_player_buff(id)
+                        && (eligible || host.as_ref().is_some_and(|ok| ok[i])) =>
+                    {
+                        player.push(slot);
+                    }
+                    "curse_effect_+%" if eligible && has("AppliesCurse") => bonus.curse += v,
+                    "aura_effect_+%" if eligible && (has("Aura") || has("Banner")) => {
+                        bonus.aura += v
+                    }
+                    "support_buffed_heralds_buff_effect_+%_final" if eligible && has("Herald") => {
+                        bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
+                    }
+                    _ if eligible && let Some(required) = other_supports_required(id) => {
+                        if count == required + 1 {
+                            bonus.gem.add("active", v as i32, owner, false)
+                        }
+                    }
+                    "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
+                        if self
+                            .out
+                            .life_reserved_groups
+                            .iter()
+                            .any(|(skill, _, others)| {
+                                (skill == bf || others.iter().any(|id| id == bf))
+                                    && others.iter().any(|id| id == sup)
+                            }) => {}
+                    _ if eligible && let Some(kind) = self.registry.gem_selector(id) => {
+                        bonus.gem.add(kind, v as i32, owner, false)
+                    }
+                    _ if eligible && bind(&mut bonus.local, buff) => {}
+                    _ if let Some((child, matched)) = &granted
+                        && matched[i]
+                        && bind(
+                            &mut bonus
+                                .granted
+                                .get_or_insert_with(|| {
+                                    (*child, LocalBonuses::linked(&sets, matched, pack))
+                                })
+                                .1,
+                            child,
+                        ) => {}
+                    _ => self
+                        .unsup
+                        .unbound(instance.clone(), id, v, "unmodeled_buff_support"),
                 }
             }
-            let child = single_grant(pack, buff);
-            let granted = child.map(|s| (s, eval_actor_rpn(&s.skill_types, &sets, false).0));
-            bonus.local = LocalBonuses::linked(&sets, &eligible, pack);
-            let distance = self.out.scenario.enemy_distance.is_some();
-            for (i, ((sup, set), eligible)) in sups.into_iter().zip(eligible).enumerate() {
-                // Only links applicable to the mark affect this projection of the attack.
-                if granted_mark && !eligible {
-                    continue;
-                }
-                let instance = format!("buff_support:{bf}:{sup}");
-                let level = pack.skill_level_slice(sup, 0).first();
-                let mut slots = collect_skill_slots(set, level);
-                if slots.is_empty() {
-                    self.unsup.log0(instance, sup, "empty_support_effect");
-                    continue;
-                }
-                if eligible {
-                    bonus.local.bind_pairs(buff, set, &mut slots);
-                }
-                let mut player = Vec::new();
-                for slot in slots {
-                    let (id, v) = (slot.stat_id.as_str(), slot.value);
-                    if v == 0.0 {
-                        continue;
-                    }
-                    let bind = |local: &mut LocalBonuses, target| {
-                        local.bind(
-                            &slot,
-                            target,
-                            self.registry,
-                            pack,
-                            Some((&instance, distance)),
-                        )
-                    };
-                    match id {
-                        // Explicit active_buffs can be sustained by another gem in the group.
-                        _ if self.registry.grants_player_buff(id)
-                            && (eligible
-                                || eval_skill_type_rpn(
-                                    &persistent,
-                                    &set.allowed_skill_types,
-                                    false,
-                                )) =>
-                        {
-                            player.push(slot);
-                        }
-                        "curse_effect_+%" if has("AppliesCurse") => bonus.curse += v,
-                        "aura_effect_+%"
-                            if has("Aura")
-                                || has("Banner")
-                                || self.out.meta_links.contains_key(bf) =>
-                        {
-                            bonus.aura += v
-                        }
-                        "support_buffed_heralds_buff_effect_+%_final" if has("Herald") => {
-                            bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
-                        }
-                        _ if eligible && let Some(required) = other_supports_required(id) => {
-                            if count == required + 1 {
-                                bonus.gem.add("active", v as i32, owner, false)
-                            }
-                        }
-                        "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
-                            if self.out.life_reserved_groups.iter().any(
-                                |(skill, _, others)| {
-                                    (skill == bf || others.iter().any(|id| id == bf))
-                                        && others.iter().any(|id| id == sup)
-                                },
-                            ) => {}
-                        _ if eligible && let Some(kind) = self.registry.gem_selector(id) => {
-                            bonus.gem.add(kind, v as i32, owner, false)
-                        }
-                        _ if eligible && bind(&mut bonus.local, buff) => {}
-                        _ if let Some((child, matched)) = &granted
-                            && matched[i]
-                            && bind(
-                                &mut bonus
-                                    .granted
-                                    .get_or_insert_with(|| {
-                                        (*child, LocalBonuses::linked(&sets, matched, pack))
-                                    })
-                                    .1,
-                                child,
-                            ) => {}
-                        _ => self
-                            .unsup
-                            .unbound(instance.clone(), id, v, "unmodeled_buff_support"),
-                    }
-                }
-                if !player.is_empty() {
-                    bonus.player.push((instance, set, player));
-                }
+            if !player.is_empty() {
+                bonus.player.push((instance, set, player));
             }
-            bonuses.insert(bf.to_owned(), bonus);
         }
-        bonuses
+        bonus
     }
 
     fn resolve_active_buffs(
@@ -2668,8 +2659,8 @@ impl<'a> ResolveCtx<'a> {
             return;
         }
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
-        let mut bonuses = self.buff_bonuses();
-        let mut global_supports = BTreeSet::new();
+        let mut links = self.buff_links();
+        let mut global_supports = BTreeMap::new();
         let mut seen = BTreeMap::new();
         let mut curse_count = 0;
         let mut max_banner_pct = None::<f64>;
@@ -2715,7 +2706,6 @@ impl<'a> ResolveCtx<'a> {
             {
                 continue;
             }
-            let bonus = bonuses.remove(&eff).unwrap_or_else(BuffBonus::neutral);
             let inst = format!("active_buff:{eff}:{base_lvl}");
             if let Some(prev) = seen.insert(eff.clone(), base_lvl) {
                 if prev != base_lvl {
@@ -2740,6 +2730,18 @@ impl<'a> ResolveCtx<'a> {
             if !self.project_effect(owner) {
                 continue;
             }
+            let aura = if let Some(link) = self.out.meta_links.get(&eff) {
+                let Some(aura) = gems.curse_aura(pack, link, ss) else {
+                    self.unsup.log0(&inst, &link.0, "invalid_meta_link");
+                    continue;
+                };
+                Some(aura)
+            } else {
+                None
+            };
+            let ss = aura.as_ref().map_or(ss, |a| &a.skill);
+            let sups = links.remove(eff.as_str()).unwrap_or_default();
+            let bonus = self.buff_bonus(owner, ss, sups, aura.as_ref());
             let u = &mut *self.unsup;
             // Projected primary gems already carry their effective level and quality.
             let projected = owner.projects_buff()
@@ -2800,7 +2802,7 @@ impl<'a> ResolveCtx<'a> {
             let q = i64::from(gem.quality(qual_map.get(&eff).copied().unwrap_or_default()));
             let mut all_stats = skill_stats(ss, Some(lv_rec), q);
             let mut eff_aura = aura_eff + bonus.aura;
-            if (is_aura || is_banner || self.out.meta_links.contains_key(&eff))
+            if (is_aura || is_banner || aura.is_some())
                 && let Some(local) = all_stats.remove("aura_effect_+%")
             {
                 eff_aura += local;
@@ -2836,11 +2838,14 @@ impl<'a> ResolveCtx<'a> {
                 }
             };
             let mut slots = Vec::new();
-            // Only a valid, active parent can grant character-wide modifiers.
+            // A single support may appear on every child of the same meta gem.
+            let host = aura.as_ref().map_or(owner, |a| a.host);
             for (id, support, player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
-                if !global_supports.insert(&support.effect_id) {
-                    self.unsup
-                        .log0(id, &support.effect_id, "duplicate_global_support");
+                if let Some(prev) = global_supports.insert(&support.effect_id, &host.effect_id) {
+                    if prev != &host.effect_id {
+                        self.unsup
+                            .log0(id, &support.effect_id, "duplicate_global_support");
+                    }
                 } else if support.socket_level_cap > 0 {
                     self.emit_scaled_link(id, support, Some(lvl), PKT_PLAYER);
                 } else {
@@ -2935,21 +2940,11 @@ impl<'a> ResolveCtx<'a> {
                 local.curse_inc = curse_effect
                     + bonus.curse
                     + all_stats.remove("curse_effect_+%").unwrap_or_default();
-                if let Some(link) = self.out.meta_links.get(&eff) {
-                    let radius = "active_skill_base_area_of_effect_radius";
-                    let aura = gems.meta_support(pack, link, ss).and_then(|(_, level)| {
-                        Some((
-                            level.stat("support_blasphemy_curse_effect_+%_final")?,
-                            level.stat(radius)?,
-                        ))
-                    });
-                    let Some((penalty, extra)) = aura else {
-                        self.unsup.log0(&inst, &link.0, "invalid_meta_link");
-                        continue;
-                    };
-                    *all_stats.entry(radius).or_default() += extra;
+                if let Some(aura) = &aura {
+                    *all_stats
+                        .entry("active_skill_base_area_of_effect_radius")
+                        .or_default() += aura.radius;
                     local.curse_inc += eff_aura;
-                    local.aura_curse = Some((1. + penalty / 100.).max(0.));
                 }
             }
             let curse_mult = local.curse_mult(&self.out.scenario.conditions);

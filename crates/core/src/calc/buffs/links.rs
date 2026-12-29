@@ -146,8 +146,7 @@ impl LocalBonuses {
             return true;
         }
         // Some native stats produce coupled bonuses. Only commit a complete set.
-        let cooldown = self.added_cooldown.is_some();
-        let map = |op| local_mod(op, set, pack, v, distance, cooldown, hit);
+        let map = |op| local_mod(op, set, pack, v, distance, self, hit);
         // Skill duration and ailment duration may share a roll on a hit with no skill duration.
         let is = |op: &EffectOp, k| matches!(op, EffectOp::Mod { key, .. } if *key == k);
         let only_ailment = hit
@@ -247,7 +246,7 @@ fn local_mod(
     pack: &GamePack,
     roll: f64,
     distance_known: bool,
-    added_cooldown: bool,
+    local: &LocalBonuses,
     hit: bool,
 ) -> Option<(T, K, ModEntry)> {
     let EffectOp::Mod {
@@ -365,12 +364,17 @@ fn local_mod(
         T::Player
     } else if matches!(target, T::Player | T::SupportedSkill) {
         let has = |ty: &str| has_ci(&set.skill_types, ty);
+        let added_cooldown = local.added_cooldown.is_some();
+        let manual = local.aura_curse.is_none();
         let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
         let applies = (match (key, mode) {
-            (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => pack
-                .skill_level_slice(&set.effect_id, 0)
-                .iter()
-                .any(crate::SkillLevelRecord::has_cost),
+            (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => {
+                manual
+                    && pack
+                        .skill_level_slice(&set.effect_id, 0)
+                        .iter()
+                        .any(crate::SkillLevelRecord::has_cost)
+            }
             (K::ExtraLimit, M::Base) => {
                 let level = pack.skill_level_slice(&set.effect_id, 0).first();
                 let base = crate::resolve::base_values(Some(set), level);
@@ -403,7 +407,7 @@ fn local_mod(
                 has("Cooldown") || has("AffectedByCooldownRate") || added_cooldown
             }
             (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
-            (K::MovementPenalty, M::Inc | M::More) => has("UsableWhileMoving"),
+            (K::MovementPenalty, M::Inc | M::More) => manual && has("UsableWhileMoving"),
             (K::Speed, M::Inc | M::More) => can_cast(set),
             (K::Flag(F::CannotConsumeCharges), M::Flag) if value == 1. => {
                 super::spell::charge_kind(set) != TagMask::NONE

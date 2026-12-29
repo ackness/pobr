@@ -1779,7 +1779,7 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         reject_metric(&xml, CombinedDps, BOLT_DPS, reason);
     }
 
-    // Both supports belong to the curse group.
+    // The curse accepts Heightened Curse. Only its persistent host accepts Vitality.
     let weakness = "ElementalWeaknessPlayer";
     let mut curse_build = BuildSpec {
         level: 50,
@@ -1792,11 +1792,21 @@ Implicits: 0--><?pi +50 to maximum Life ?>
         ..skill("LightningBoltPlayer", 20)
     };
     let metrics = &[CombinedDps, LifeRegen];
-    let base = data.eval(curse_build.clone(), metrics);
+    let manual = data.eval(curse_build.clone(), metrics);
     curse_build.active_buff_supports = buff_links(&[
         (weakness, "SupportVitalityPlayerTwo"),
         (weakness, "SupportCurseEffectPlayer"),
     ]);
+    let direct = data.eval(curse_build.clone(), metrics);
+    assert_reason(&direct, "unmodeled_buff_support");
+    approx(direct.metrics[&LifeRegen], manual.metrics[&LifeRegen]);
+    assert!(direct.metrics[&CombinedDps] > manual.metrics[&CombinedDps]);
+    curse_build
+        .meta_links
+        .insert(weakness.into(), level_20("BlasphemyPlayer"));
+    let mut unlinked = curse_build.clone();
+    unlinked.active_buff_supports.clear();
+    let base = data.eval(unlinked, metrics);
     let supported = data.eval(curse_build, metrics);
     for (metric, support) in [
         (CombinedDps, "Heightened Curse"),
@@ -4155,6 +4165,38 @@ fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
         approx(r.buff_stats[weak]["radius_m"], radius);
         assert_eq!(r.buff_stats[weak].contains_key("mana_cost"), radius == 3.1);
     }
+
+    let other = "TemporalChainsPlayer";
+    let mut b = lightning_bolt([weak, other]);
+    b.base_life = 1000.;
+    for curse in [weak, other] {
+        b.meta_links
+            .insert(curse.into(), level_20("BlasphemyPlayer"));
+        link_buff(&mut b, curse, "SupportVitalityPlayerTwo");
+    }
+    let run = |b| data.eval(b, &[LifeRegen]);
+    let shared = checked(run(b.clone()));
+    approx(shared.metrics[&LifeRegen], 20.);
+    for support in [
+        "SupportEfficiencyPlayer",
+        "SupportRapidCastingPlayer",
+        "SupportMobilityPlayer",
+        "SupportSpellEchoPlayer",
+    ] {
+        let mut linked = b.clone();
+        link_buff(&mut linked, weak, support);
+        let r = run(linked);
+        assert_rejected(&r, |u| {
+            u.instance_id.0.ends_with(support) && u.reason == "unmodeled_buff_support"
+        });
+        assert_eq!(r.buff_stats, shared.buff_stats);
+    }
+    b.meta_links.clear();
+    b.meta_links
+        .insert(weak.into(), level_20("TimeOfNeedPlayer"));
+    let r = run(b);
+    assert_reason(&r, "invalid_meta_link");
+    approx(r.metrics[&LifeRegen], 0.);
 }
 
 #[test]

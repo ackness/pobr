@@ -252,7 +252,7 @@ Life and Mana Recoup show the fraction of any hit damage taken that you recover.
 
 An enabled curse represents a target already affected after the cast delay. A curse count includes allies’ curses. Only your applied curses enable modifiers to enemies you curse. **Cursed Ground limit** counts areas. Overlapping areas of one curse take a single curse slot. Select **Enemy outside Cursed Ground** to remove only ground effects. Ordinary curses still apply, in skill order up to the curse limit.
 
-A curse socketed in Blasphemy uses its own quality and support links. The aura uses Blasphemy’s effective level for the magnitude penalty. Keep the aura enabled for a nearby target. Disable the group to evaluate a separate hand-cast copy.
+A curse socketed in Blasphemy uses its own quality. Blasphemy’s effective level sets the aura penalty and added radius. A support such as Vitality applies once to the persistent host, even with multiple curses. A hand-cast curse cannot grant that bonus. Keep the aura enabled for a nearby target. Disable the group to evaluate a separate hand-cast copy.
 
 Each Glory skill has its own cost, storage limit and generation events. **Calcs** shows Glory per eligible event. For gains based on monster power, choose **Unique enemy** to include the skill's unique-monster penalty. **Banner planted** activates banner auras. Defiance Banner grants more armour and evasion, plus increased movement speed. The reservation skill keeps its original ID and owns its granted banner and links. Old PoB2 banner Valour values no longer increase their effect.
 
