@@ -5371,7 +5371,6 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
 
     // Coverage-gate fail-closed on BuffEffect(CURSE|AURA) and unexecuted TargetSel::Minion keys.
     for stat in [
-        "while_curse_is_50%_expired_curse_effect_+%",
         "curse_effect_+%_while_moving",
         "minion_base_damaging_ailment_effect_+%",
         "base_minion_duration_+%",
@@ -6498,4 +6497,179 @@ fn wave2b_ritual_cadence_and_baryanic_leylines() {
             .unique_radius_jewel_sockets
             .is_empty()
     );
+}
+
+#[test]
+fn multi_active_skill_group_routes_rpn_exclusive_supports_and_roundtrips_half_expired_curse_config()
+{
+    let imp = imports();
+    let spark = gem_xml("SparkPlayer", 20);
+    let magus_group = gem_xml("DemonMagusPlayer", 20)
+        + &gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let xml = build_xml(
+        90,
+        "Witch",
+        &[
+            &skill_set_xml(1, &[&spark, &magus_group]),
+            r#"<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionCurseHalfExpired" boolean="true"/><Input name="corpsesConsumedOnUse" number="4"/></ConfigSet></Config>"#,
+        ],
+    );
+    let b = imp.build(&xml);
+    assert!(b.active_buff_supports.contains(&(
+        "WerewolfPackPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+    assert!(
+        !b.active_buff_supports
+            .contains(&("WerewolfPackPlayer".into(), "SupportHexBloomPlayer".into()))
+    );
+    assert!(b.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportHexBloomPlayer".into()
+    )));
+    assert!(
+        !b.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportMeatShieldPlayerTwo".into()
+        )),
+        "minion-only Meat Shield II in a multi-active group must not attach to sibling curse"
+    );
+    assert!(
+        b.scenario
+            .conditions
+            .contains(&ConditionKey::CurseHalfExpired)
+    );
+    assert_eq!(
+        b.scenario.vars.get(&ScenarioVar::CorpsesConsumedOnUse),
+        Some(&4.)
+    );
+
+    // Full `export_build_code -> import_build_code` round-trip preserves both scenario inputs and RPN routing.
+    let (_, rt) = imp.round_trip(&encode_pob_xml(&xml));
+    assert!(
+        rt.build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::CurseHalfExpired)
+    );
+    assert_eq!(
+        rt.build
+            .scenario
+            .vars
+            .get(&ScenarioVar::CorpsesConsumedOnUse),
+        Some(&4.)
+    );
+    assert!(rt.build.active_buff_supports.contains(&(
+        "WerewolfPackPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+    assert!(!rt.build.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+
+    // Multi-grant active skills: `WolfPouncePlayer` grants 3 effects (including `WolfPounceSummonWolfPlayer`),
+    // claiming `SupportMeatShieldPlayerTwo` so it does not leak onto sibling `ElementalWeaknessPlayer`.
+    let wolf_group = gem_xml("WolfPouncePlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let b_wolf = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &wolf_group])],
+    ));
+    assert!(
+        !b_wolf.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportMeatShieldPlayerTwo".into()
+        )),
+        "multi-grant WolfPouncePlayer must claim Meat Shield II away from sibling curse"
+    );
+
+    // Multi-grant active warcry (`AncestralCryPlayer`, 2 Hit grants, parent lacks Hit) claims
+    // `SupportAddedFireDamagePlayer` away from sibling `ElementalWeaknessPlayer`; and multi-grant
+    // persistent buff (`ShadowIllusionPlayer`, 2 grants including Hit `ExplodeShadowIllusionPlayer`)
+    // retains `SupportAddedFireDamagePlayer` alongside `HeraldOfAshPlayer`.
+    let cry_group = gem_xml("AncestralCryPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportAddedFireDamagePlayer", 1);
+    let b_cry = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &cry_group])],
+    ));
+    assert!(
+        !b_cry.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportAddedFireDamagePlayer".into()
+        )),
+        "multi-grant AncestralCryPlayer must claim Hit support away from sibling curse"
+    );
+    let illusion_group = gem_xml("ShadowIllusionPlayer", 20)
+        + &gem_xml("HeraldOfAshPlayer", 20)
+        + &gem_xml("SupportAddedFireDamagePlayer", 1);
+    let b_illusion = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &illusion_group])],
+    ));
+    assert!(
+        b_illusion.active_buff_supports.contains(&(
+            "ShadowIllusionPlayer".into(),
+            "SupportAddedFireDamagePlayer".into()
+        )),
+        "multi-grant ShadowIllusionPlayer must retain Hit support via ExplodeShadowIllusionPlayer"
+    );
+
+    // RPN conflicts (`matched = false, conflict = true`) must NOT be silently stripped by a sibling
+    // that matches the second support without activating the conflicting first support.
+    let conflict_group = gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("ArcPlayer", 20)
+        + &gem_xml("ProlongedDurationSupportPlayerThree", 1)
+        + &gem_xml("SupportUnleashPlayer", 1);
+    let b_conflict = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &conflict_group])],
+    ));
+    assert!(
+        b_conflict.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportUnleashPlayer".into()
+        )),
+        "RPN-conflicting support on ElementalWeaknessPlayer must not be stripped by sibling ArcPlayer"
+    );
+
+    // An active skill with empty `skill_types` must not act as a wildcard claiming incompatible supports.
+    let empty_types_group = gem_xml("DoLiterallyNothingPlayer", 1)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let b_empty_types = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &empty_types_group])],
+    ));
+    assert!(
+        b_empty_types.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportMeatShieldPlayerTwo".into()
+        )),
+        "empty-skill_types sibling must not wildcard-claim incompatible supports away from curse"
+    );
+
+    // A single-active-gem curse group with Meat Shield II still retains the link so calc fails closed.
+    let solo_curse =
+        gem_xml("ElementalWeaknessPlayer", 20) + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let b_solo = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &solo_curse])],
+    ));
+    assert!(b_solo.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
 }

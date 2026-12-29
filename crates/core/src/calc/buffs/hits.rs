@@ -335,66 +335,7 @@ impl BuffInput {
             if applied {
                 let own = local.view(TargetSel::Player, snap);
                 sources = p.controls(tags, eligible, true, row);
-                let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
-                if affects(K::ArmourBreakAmount, T::NONE)
-                    || affects(K::Flag(crate::FlagId::CannotBreakArmour), T::NONE)
-                {
-                    row.insert(
-                        "armour_break_amount".into(),
-                        100. * p.armour_break_mult(tags),
-                    );
-                }
-                if affects(K::AilmentDuration, T::FREEZE) {
-                    row.insert(
-                        "freeze_duration_seconds".into(),
-                        p.ailment_duration(tags, T::FREEZE, snap.constants.freeze_duration),
-                    );
-                }
-                if affects(K::Buildup, T::FREEZE)
-                    || affects(K::Flag(crate::FlagId::CannotBuild), T::FREEZE)
-                {
-                    row.insert("freeze_buildup".into(), p.buildup(tags, T::FREEZE));
-                }
-                for (name, kind) in [
-                    ("ignite", T::IGNITE),
-                    ("shock", T::SHOCK),
-                    ("bleed", T::BLEED),
-                    ("poison", T::POISON),
-                ] {
-                    let kind_ctx = kind.ailment_ctx();
-                    if affects(K::AilmentChance, kind_ctx) {
-                        let mult = if p.flag(crate::FlagId::CannotBuild, tags | kind_ctx) {
-                            0.
-                        } else {
-                            100. * p.mult(K::AilmentChance, tags | kind_ctx)
-                        };
-                        row.insert(format!("{name}_chance_mult"), mult);
-                    }
-                }
-                if affects(K::Flag(crate::FlagId::CullingStrike), T::NONE)
-                    || affects(K::CullThreshold, T::NONE)
-                {
-                    let threshold = if p.flag(crate::FlagId::CullingStrike, tags) {
-                        snap.base_cull_threshold() * p.mult(K::CullThreshold, tags)
-                    } else {
-                        0.
-                    };
-                    row.insert("cull_threshold_pct".into(), threshold);
-                }
-                let has_local_spread = affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx());
-                let spread = p
-                    .entries(K::IgniteSpreadRadius, tags | T::IGNITE.ailment_ctx())
-                    .filter_map(|e| p.entry_value(e))
-                    .fold(0.0_f64, f64::max);
-                if can_ignite && spread > 0. {
-                    let area = p.mult(K::AreaOfEffect, tags | T::AREA);
-                    row.insert(
-                        "ignite_spread_radius_m".into(),
-                        crate::calc::area_radius(spread, area),
-                    );
-                } else if has_local_spread {
-                    reject_spread = true;
-                }
+                reject_spread = report_settled_buff_hit(p, own, snap, tags, can_ignite, row);
             }
         }
         if applied {
@@ -418,5 +359,84 @@ impl BuffInput {
             }
         }
         sources
+    }
+}
+
+fn report_settled_buff_hit(
+    p: crate::calc::ModView<'_>,
+    own: crate::calc::ModView<'_>,
+    snap: &StatSnapshot,
+    tags: T,
+    can_ignite: bool,
+    row: &mut BTreeMap<String, f64>,
+) -> bool {
+    let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
+    if affects(K::ArmourBreakAmount, T::NONE)
+        || affects(K::Flag(crate::FlagId::CannotBreakArmour), T::NONE)
+    {
+        row.insert(
+            "armour_break_amount".into(),
+            100. * p.armour_break_mult(tags),
+        );
+    }
+    if affects(K::AilmentDuration, T::FREEZE) {
+        row.insert(
+            "freeze_duration_seconds".into(),
+            p.ailment_duration(tags, T::FREEZE, snap.constants.freeze_duration),
+        );
+    }
+    if affects(K::Buildup, T::FREEZE) || affects(K::Flag(crate::FlagId::CannotBuild), T::FREEZE) {
+        row.insert("freeze_buildup".into(), p.buildup(tags, T::FREEZE));
+    }
+    for (name, kind) in [
+        ("ignite", T::IGNITE),
+        ("shock", T::SHOCK),
+        ("bleed", T::BLEED),
+        ("poison", T::POISON),
+    ] {
+        let kind_ctx = kind.ailment_ctx();
+        if !affects(K::AilmentChance, kind_ctx) {
+            continue;
+        }
+        let blocked = p.flag(crate::FlagId::CannotBuild, tags | kind_ctx);
+        let mult = if blocked {
+            0.
+        } else {
+            100. * p.mult(K::AilmentChance, tags | kind_ctx)
+        };
+        row.insert(format!("{name}_chance_mult"), mult);
+    }
+    if affects(K::Flag(crate::FlagId::CullingStrike), T::NONE) || affects(K::CullThreshold, T::NONE)
+    {
+        let threshold = if p.flag(crate::FlagId::CullingStrike, tags) {
+            snap.base_cull_threshold() * p.mult(K::CullThreshold, tags)
+        } else {
+            0.
+        };
+        row.insert("cull_threshold_pct".into(), threshold);
+    }
+    if affects(K::ImpaleMagnitude, T::NONE) {
+        row.insert(
+            "impale_magnitude_mult".into(),
+            100. * p.mult(K::ImpaleMagnitude, tags),
+        );
+    }
+    if affects(K::CriticalWeaknessOnHit, T::NONE) && !row.contains_key("critical_weakness_on_hit") {
+        row.insert("critical_weakness_on_hit".into(), 0.);
+    }
+    let has_local_spread = affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx());
+    let spread = p
+        .entries(K::IgniteSpreadRadius, tags | T::IGNITE.ailment_ctx())
+        .filter_map(|e| p.entry_value(e))
+        .fold(0.0_f64, f64::max);
+    if can_ignite && spread > 0. {
+        let area = p.mult(K::AreaOfEffect, tags | T::AREA);
+        row.insert(
+            "ignite_spread_radius_m".into(),
+            crate::calc::area_radius(spread, area),
+        );
+        false
+    } else {
+        has_local_spread
     }
 }

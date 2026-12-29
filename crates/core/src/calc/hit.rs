@@ -342,6 +342,15 @@ impl super::ModView<'_> {
                 row.insert(format!("{source}impale_damage_per_stack"), per_stack);
             }
         }
+        if ctx & T::MINION == T::NONE {
+            let cw = self
+                .base(K::CriticalWeaknessOnHit, ctx)
+                .floor()
+                .clamp(0., super::CRITICAL_WEAKNESS_LIMIT);
+            if cw > 0. {
+                row.insert(format!("{source}critical_weakness_on_hit"), cw);
+            }
+        }
         if proxy {
             return;
         }

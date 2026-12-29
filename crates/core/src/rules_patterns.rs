@@ -116,6 +116,7 @@ fn requires_history(id: &str) -> bool {
                 | "the_wendigo_manifests_+%_faster_per_enemy_power_in_your_presence"
                 | "the_wendigo_manifestation_delay_randomisation_ms"
         )
+        || id.contains("_per_supported_skill_trigger_or_use_recently")
         || id == "support_armour_explosion"
         || id.contains("_create_orb_on_")
         || id.strip_circumfix("dummy_display_", "_trigger").is_some()

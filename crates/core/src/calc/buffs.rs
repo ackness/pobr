@@ -37,6 +37,7 @@ pub(crate) struct LocalBonuses {
     pub(crate) legion_links: Vec<(String, StatSlot)>,
     exposure_links: Vec<(TagMask, String, StatSlot)>,
     added_cooldown: Option<(f64, u16)>,
+    pub(crate) arcane_surge_ms: Option<f64>,
     cost_multiplier: Option<f64>,
     support_spirit: f64,
     pub(crate) reservation: Option<TagMask>,
@@ -123,6 +124,7 @@ pub(crate) struct BuffInput {
     area_per_stage: f64,
     knockback_per_stage: f64,
     innate_knockback: bool,
+    creates_ground: bool,
     uses: u16,
     manual_use: bool,
     costs: Option<super::skill::SkillCosts>,
@@ -308,6 +310,7 @@ impl BuffInput {
             knockback_per_stage: stat("wind_dancer_knockback_+%_final_per_stage")
                 .unwrap_or_default(),
             innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
+            creates_ground: has_ci(&set.skill_types, "CreatesGroundEffect"),
             uses: local.added_cooldown.map_or(level.stored_uses, |(_, n)| n),
             manual_use,
             local,
@@ -858,16 +861,27 @@ impl BuffInput {
             put("ally_guard_seconds", l.ally_guard * duration);
             put("ally_guard_interval_seconds", 6.);
         }
-        if tags.matches(TagMask::CURSE, TagMask::NONE)
-            && p.flag(crate::FlagId::InfiniteCurseDuration, tags)
-        {
+        let infinite_curse = tags.matches(TagMask::CURSE, TagMask::NONE)
+            && p.flag(crate::FlagId::InfiniteCurseDuration, tags);
+        let mut curse_duration_s = None;
+        if infinite_curse {
             put("infinite_duration", 1.);
-        } else if self.duration.is_some() || l.mods.contains(K::SkillDuration) {
+        } else if self.duration.is_some()
+            || l.mods.contains(K::SkillDuration)
+            || l.arcane_surge_ms.is_some()
+        {
             put("duration_mult", 100.0 * duration);
             if let Some(ms) = self.duration {
-                put("duration_seconds", ms * duration / 1000.0);
+                let s = ms * duration / 1000.0;
+                curse_duration_s = Some(s);
+                put("duration_seconds", s);
             }
         }
+        if let Some(seconds) = self.arcane_surge_seconds(mods, snap) {
+            put("arcane_surge_duration_seconds", seconds);
+        }
+        let finite_curse_dur = (!infinite_curse).then(|| curse_duration_s.unwrap_or_default());
+        p.report_curse_storm_ground(tags, finite_curse_dur, self.creates_ground, &mut put);
         if let Some(ground) = &l.ground {
             put("curse_zone_limit", ground.limit);
             if let Some((max, seconds)) = ground.spawns {
@@ -905,5 +919,13 @@ impl BuffInput {
         gate.modeled_slots += l.count;
         gate.no_combat_slots += l.cosmetic;
         row
+    }
+
+    pub(super) fn arcane_surge_seconds(&self, mods: &ModStore, snap: &StatSnapshot) -> Option<f64> {
+        let ms = self.local.arcane_surge_ms?;
+        let p = mods
+            .view(TargetSel::Player, snap)
+            .for_skill(&self.local.mods);
+        Some(ms * p.duration_mult(self.tags) / 1000.0)
     }
 }

@@ -557,9 +557,27 @@ impl ModView<'_> {
         if impale_mag != 1. {
             row.insert("impale_magnitude_mult".into(), 100. * impale_mag);
         }
-        if ctx.matches(T::CURSE, T::NONE) && self.flag(F::InfiniteCurseDuration, ctx) {
-            row.insert("infinite_duration".into(), 1.);
+        let infinite_curse =
+            ctx.matches(T::CURSE, T::NONE) && self.flag(F::InfiniteCurseDuration, ctx);
+        if ctx.matches(T::CURSE, T::NONE) {
+            let is_aura = ctx.matches(T::AURA, T::NONE)
+                || crate::resolve::has_ci(&build.active_skill_types, "Aura");
+            if infinite_curse {
+                row.insert("infinite_duration".into(), 1.);
+            } else if !is_aura {
+                let eff = self.inc(K::CurseEffect, T::CURSE);
+                if eff != 0. {
+                    row.insert("curse_effect_bonus_pct".into(), eff);
+                }
+            }
         }
+        let curse_dur =
+            (!infinite_curse).then(|| self.base(K::SkillDuration, ctx) * self.duration_mult(ctx));
+        let creates_ground =
+            crate::resolve::has_ci(&build.active_skill_types, "CreatesGroundEffect");
+        self.report_curse_storm_ground(ctx, curse_dur, creates_ground, |k, v| {
+            row.insert(k.into(), v);
+        });
         let ash = if can_hit {
             self.base(K::CoverInAshDuration, ctx)
         } else {
@@ -788,6 +806,77 @@ impl ModView<'_> {
             row.insert("free_upfront_spell_interval_seconds".into(), interval);
         }
         self.charge_events(row);
+    }
+
+    pub(super) fn report_curse_storm_ground(
+        self,
+        ctx: T,
+        curse_duration_s: Option<f64>,
+        creates_ground: bool,
+        mut put: impl FnMut(&str, f64),
+    ) {
+        if ctx.matches(T::CURSE, T::NONE) {
+            let pacify_pct = self.base(K::CursePacifyPct, ctx);
+            if pacify_pct > 0. {
+                put("pacify_final_pct", pacify_pct);
+                let dur = curse_duration_s.unwrap_or_default() * (pacify_pct / 100.).clamp(0., 1.);
+                put("pacify_seconds", dur);
+            }
+            let immunity = self.base(K::CursePacifyImmunity, ctx);
+            if immunity > 0. {
+                put(
+                    "pacify_immunity_seconds",
+                    if curse_duration_s.is_some() {
+                        immunity
+                    } else {
+                        0.
+                    },
+                );
+            }
+            let transfer = self.base(K::HexTransferTargets, ctx);
+            if transfer > 0. {
+                put("hex_transfer_targets", transfer);
+            }
+        }
+        let storm_speed = self.base(K::StormBaseSpeed, ctx);
+        if storm_speed > 0. {
+            put(
+                "storm_travel_speed_mps",
+                storm_speed * self.mult(K::StormSpeed, ctx),
+            );
+        }
+        if self.flag(F::StormSpawnsAtCaster, ctx) {
+            put("storm_spawns_at_caster", 1.);
+        }
+        if self.flag(F::StormTargetsLocation, ctx) {
+            put("storm_targets_location", 1.);
+        }
+        let corpse_radius = self.base(K::CorpseConsumeRadius, ctx);
+        if corpse_radius > 0. {
+            put("corpse_consume_radius_m", corpse_radius);
+        }
+        let corpse_limit = self.base(K::MaxCorpsesPerUse, ctx);
+        if corpse_limit > 0. {
+            put("corpse_consume_limit", corpse_limit);
+        }
+        if !creates_ground {
+            return;
+        }
+        let ground_dur = self.mult(K::GroundDuration, ctx);
+        if ground_dur != 1. {
+            put("ground_duration_mult", 100. * ground_dur);
+        }
+        if self.flag(F::GroundCannotTrigger, ctx) {
+            put("ground_cannot_trigger", 1.);
+        }
+        let growth = self.base(K::GroundRadiusGrowthPerSec, ctx);
+        if growth > 0. {
+            put("ground_radius_growth_per_s_pct", growth);
+        }
+        let cap = self.base(K::GroundRadiusGrowthMax, ctx);
+        if cap > 0. {
+            put("ground_radius_growth_max_pct", cap);
+        }
     }
 
     /// Resolve each inflicter with its own links before comparing debuffs on the target.
