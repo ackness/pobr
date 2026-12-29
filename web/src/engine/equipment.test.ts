@@ -442,5 +442,42 @@ describe("trade item import", () => {
       "+10 to Strength",
       "+20 to maximum Life",
     ]);
+
+    // Splitting a multi-line rune updates `Implicits:` so the trailing base implicit stays implicit on reload.
+    const runeItem = parseTradeItems(JSON.stringify({
+      ...source,
+      runeMods: ["+10 to Strength\n+20 to maximum Life"],
+      implicitMods: ["Adds 1 to 4 Physical Damage to Attacks"],
+      explicitMods: [],
+    }))[0]!.item;
+    const decodedRune = await decodeEquipment(
+      {
+        catalog: null,
+        build: createBlankBuild(),
+        decodeItemText: ctx.decodeItemText,
+      },
+      "ring1",
+      runeItem,
+      ring,
+      "en",
+    );
+    const reloadedRune = parseEquipmentText("vault2", decodedRune.rawText);
+    expect(reloadedRune.implicits).toEqual([
+      "+10 to Strength",
+      "+20 to maximum Life",
+      "Adds 1 to 4 Physical Damage to Attacks",
+    ]);
+    expect(reloadedRune.explicits).toEqual([]);
+    expect(equipmentLines(reloadedRune, true)).toEqual(["+10 to Strength", "+20 to maximum Life"]);
+
+    // Raw clipboard pastes with an unmodeled skill grant keep it in omitted coverage diagnostics.
+    const pasted = parseEquipmentText(
+      "paste",
+      "Rarity: Unique\nThe Fallen Formation\nIron Ring\n--------\nGrants Skill: Level 20 Enduring Legacy\n+10 to Strength",
+    );
+    expect(pasted.grantedSkills).toBeUndefined();
+    const decodedPaste = await decodeEquipment(ctx, "ring1", pasted, ring, "en");
+    expect(decodedPaste.slots.map((s) => [s.stat_id, s.value])).toEqual([["str", 10]]);
+    expect(decodedPaste.omitted).toBe(1);
   });
 });

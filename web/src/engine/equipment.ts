@@ -81,7 +81,8 @@ export function parseEquipmentText(id: string, rawText: string) {
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l && !clipboardField.test(l) && !PROPERTY_RE.test(l) && !GRANTED_SKILL_PREFIX.test(l));
+    .filter((l) => l && !clipboardField.test(l) && !PROPERTY_RE.test(l));
+  delete item.grantedSkills;
   item.title = lines.shift() ?? item.title;
   const named =
     item.rarity === "RARE" ||
@@ -253,8 +254,8 @@ export async function decodeEquipment(
           if (idx >= 0) {
             rawLines.splice(idx, 1, ...entry.wrappedLines.map((p) => prefix + p));
             rawText = rawLines.join("\n");
+            if (entry.section !== "explicit") implicitDelta += entry.wrappedLines.length - 1;
           }
-          if (entry.section === "implicit") implicitDelta += entry.wrappedLines.length - 1;
         }
         continue;
       }
