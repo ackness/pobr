@@ -94,7 +94,20 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
             id, name: id, slot_group: id.toLowerCase(), drop_level: 1,
           })),
         })
-      : new Response(null, { status: 404 }),
+      : url === "/data/locale-en.json"
+        ? Response.json({
+            csd: [
+              {
+                ids: ["additional_all_attributes"],
+                branches: [{ conditions: ["#"], template: "{0:+d} to all [Attributes|Attributes]" }],
+              },
+              {
+                ids: ["local_socketed_items_effect_+%"],
+                branches: [{ conditions: ["1|#"], template: "{0}% increased effect of Socketed Items" }],
+              },
+            ],
+          })
+        : new Response(null, { status: 404 }),
   };
   const saved = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals);
@@ -1222,4 +1235,97 @@ test("skill ranking sends all native links in one planner request without editin
   const gems = request.candidates.map((c) => (c as { gem: string }).gem);
   expect(gems.toSorted()).toEqual(["OtherSupport", "SupportTest"]);
   expect(tabs.a.build).toBe(before);
+});
+
+test("calcs attribution and coverage render CSD descriptions and separate baseline vs removal incompleteness", async () => {
+  const wgInput = JSON.stringify({
+    format: "wegame",
+    version: 1,
+    role: { level: 80, class_name: "Warrior" },
+    equipments: [
+      { inventoryId: "Amulet", baseType: "Amulet" },
+      { inventoryId: "Gloves", baseType: "Gloves" },
+    ],
+    talent_tree: {},
+    jewel_data: [],
+    skills: [],
+  });
+  await using app = createWorkbench({
+    async importWeGameJson() {
+      return importedBuild("First", pobGroups, {
+        packets: [
+          {
+            instance_id: "wg_item:0:Amulet:global",
+            domain: { kind: "item", slot: "amulet" },
+            slots: [{ stat_id: "additional_all_attributes", value: 6, is_local: false }],
+          },
+          {
+            instance_id: "wg_item:1:Gloves:local",
+            domain: { kind: "item", slot: "gloves" },
+            slots: [{ stat_id: "local_socketed_items_effect_+%", value: 60, is_local: true }],
+          },
+        ],
+      });
+    },
+    async eval() {
+      return {
+        complete: false,
+        metrics: { combined_dps: 100, max_life: 500 },
+        coverage_gate: {
+          modeled_slots: 1,
+          no_combat_slots: 0,
+          ambiguous: [],
+          unsupported: [
+            {
+              instance_id: "wg_item:1:Gloves:local",
+              stat_id: "local_socketed_items_effect_+%",
+              value: 60,
+              reason: "unmapped_stat_id",
+            },
+          ],
+        },
+        source_stats: {
+          "wg_item:0:Amulet:global": [
+            { stat_id: "additional_all_attributes", value: 6, is_local: false },
+          ],
+          "wg_item:1:Gloves:local": [
+            { stat_id: "local_socketed_items_effect_+%", value: 60, is_local: true },
+          ],
+        },
+        active_skill_stats: {},
+        trigger_rates: {},
+      };
+    },
+    async evalBatch(_build, patches, metric_ids) {
+      return {
+        metric_ids,
+        values: patches.flatMap(() => metric_ids.map((m) => (m === "max_life" ? 450 : 100))),
+        complete: patches.map(() => false),
+        unsupported_counts: patches.map(() => 1),
+        added_unsupported_counts: patches.map((ops) =>
+          ops.some((p) => p.op === "remove_packet" && p.instance_id.includes("Gloves")) ? 1 : 0,
+        ),
+      };
+    },
+  });
+  const tabs = await app.render(h(CalcsPanel));
+  await edit(tabs.a.importBuildCode, wgInput);
+  await edit(tabs.a.runEval);
+  await app.click("calcs.attribution");
+  const note = app.query('[role="note"]');
+  expect(note?.textContent).toBe(formatMessage("en", "calcs.incompleteBaseline", { count: 1 }));
+  expect(app.container.textContent).toContain("+6 to all Attributes");
+  expect(app.container.textContent).toContain("60% increased effect of Socketed Items");
+  const rows = [...app.queryAll("section > div > div")];
+  const amuletRow = rows.find((el) => el.textContent?.includes("+6 to all Attributes"))!;
+  const glovesRow = rows.find((el) => el.textContent?.includes("60% increased effect of Socketed Items"))!;
+  expect(amuletRow.textContent).not.toContain(en["plan.incomplete"]);
+  expect(amuletRow.textContent).not.toContain("+1 unmodeled after removal");
+  expect(glovesRow.textContent).toContain(formatMessage("en", "calcs.removalAddedIncomplete", { count: 1 }));
+  expect(glovesRow.textContent).not.toContain(en["plan.incomplete"]);
+
+  await app.click("calcs.tabCoverage");
+  const cell = app.query("tbody td")!;
+  expect(cell.textContent).toContain("60% increased effect of Socketed Items");
+  expect(cell.querySelector("code")?.textContent).toBe("local_socketed_items_effect_+%");
 });

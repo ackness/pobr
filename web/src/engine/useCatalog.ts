@@ -2,6 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Locale } from "../i18n/types";
 import { registerArtLocaleEntries } from "../lib/artAtlas";
 import {
+  formatStat as formatStatEntry,
+  formatStatGroup as formatStatEntries,
+  type RawStatEntry,
+} from "./statDescriptions";
+import {
   characterFor,
   displayAscendancyName,
   displayBaseName,
@@ -79,6 +84,18 @@ export function useCatalog(locale: Locale, className = "", ascendancyName = "") 
   const itemHelp = useMemo(() => localeFallbackOrder(locale).flatMap((lang) =>
     localeNames[lang].itemHelp ?? [],
   ), [localeNames, locale]);
+  const statDescriptions = useMemo(() => localeFallbackOrder(locale).flatMap((lang) =>
+    localeNames[lang].statDescriptions ?? [],
+  ), [localeNames, locale]);
+  const formatStat = useCallback(
+    (statId: string, value: number, reason?: string) =>
+      formatStatEntry(statDescriptions, statId, value, reason),
+    [statDescriptions],
+  );
+  const formatStatGroup = useCallback(
+    (stats: readonly RawStatEntry[]) => formatStatEntries(statDescriptions, stats),
+    [statDescriptions],
+  );
   const localizeSkill = useCallback(
     (effectId: string) =>
       displaySkillName(catalog?.skillById.get(effectId), effectId, locale, localeNames),
@@ -122,6 +139,7 @@ export function useCatalog(locale: Locale, className = "", ascendancyName = "") 
     localeNames,
     displayPacks,
     itemHelp,
+    statDescriptions,
     craftMods,
     socketables,
     localizeBase,
@@ -132,5 +150,7 @@ export function useCatalog(locale: Locale, className = "", ascendancyName = "") 
     translateName,
     translateMod,
     translateSupport,
+    formatStat,
+    formatStatGroup,
   };
 }

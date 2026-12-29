@@ -4,6 +4,7 @@ import { Badge } from "../../components/ui/Badge";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
+import { isRawLineReason } from "../../engine/statDescriptions";
 import { METRIC_GROUPS, type UnsupportedEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { RawBuildPanel } from "../json/RawBuildPanel";
@@ -62,8 +63,16 @@ export function CalcsPanel() {
     }
     return groups;
   }, [gate]);
-  const filteredUnsupported = (issues.get(covFilter) ?? []).filter(({ stat_id, instance_id, reason }) =>
-    !q || [stat_id, instance_id, reason].some((s) => s.toLowerCase().includes(q)));
+  const filteredUnsupported = (issues.get(covFilter) ?? [])
+    .map((entry) => ({
+      entry,
+      text: labels.formatStat(entry.stat_id, entry.value, entry.reason),
+    }))
+    .filter(({ entry, text }) =>
+      !q ||
+      [text, entry.stat_id, entry.instance_id, entry.reason, labels.instanceLabel(entry.instance_id)]
+        .some((s) => s?.toLowerCase().includes(q)),
+    );
 
   const filteredSkillStats = useMemo(() => {
     const entries = Object.entries(activeStats);
@@ -222,22 +231,40 @@ export function CalcsPanel() {
                       <th className="py-2 px-3 font-medium">{t("calcs.colSource")}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border font-mono text-[0.6875rem]">
-                    {filteredUnsupported.map((u, i) => (
-                      <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
-                        <td className="px-3 text-fg wrap-anywhere">{u.stat_id}</td>
-                        <td className="px-3 text-right tabular-nums text-primary">{u.value}</td>
-                        <td className="min-w-28 px-3 text-warning font-sans wrap-anywhere">
-                          {labels.reason(u.reason)}
-                        </td>
-                        <td
-                          className="px-3 text-muted font-sans truncate max-w-16 sm:max-w-[16rem]"
-                          title={u.instance_id}
-                        >
-                          {labels.instanceLabel(u.instance_id)}
-                        </td>
-                      </tr>
-                    ))}
+                  <tbody className="divide-y divide-border text-[0.6875rem]">
+                    {filteredUnsupported.map(({ entry: u, text }, i) => {
+                      const isRaw = isRawLineReason(u.reason);
+                      return (
+                        <tr key={i} className="hover:bg-surface-raised/50">
+                          <td className="py-1.5 px-3 text-fg wrap-anywhere">
+                            {text ? (
+                              <div className="space-y-0.5">
+                                <div className="whitespace-pre-line">{text}</div>
+                                {!isRaw && (
+                                  <code className="block font-mono text-[0.625rem] text-muted">
+                                    {u.stat_id}
+                                  </code>
+                                )}
+                              </div>
+                            ) : (
+                              <code className="font-mono">{u.stat_id}</code>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-mono tabular-nums text-primary align-top">
+                            {isRaw ? "—" : u.value}
+                          </td>
+                          <td className="min-w-28 py-1.5 px-3 text-warning wrap-anywhere align-top">
+                            {labels.reason(u.reason)}
+                          </td>
+                          <td
+                            className="py-1.5 px-3 text-muted truncate max-w-16 sm:max-w-[16rem] align-top"
+                            title={u.instance_id}
+                          >
+                            {labels.instanceLabel(u.instance_id)}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

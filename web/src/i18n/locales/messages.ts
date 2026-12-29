@@ -1225,6 +1225,21 @@ export const messages = {
     "每项变化量均为单独移除该来源后的结果，负值表示损失。不同来源的影响可能重叠。展开可查看引擎解析的属性和未建模词条。",
     "每項變化量均為單獨移除該來源後的結果，負值表示損失。不同來源的影響可能重疊。展開可查看引擎解析的屬性和未建模詞綴。",
   ],
+  "calcs.incompleteBaseline": [
+    "This build has {count} unmodeled entries; removal changes below are estimated against an incomplete baseline.",
+    "当前构筑有 {count} 项未计入，以下各来源的移除变化量均基于不完整基准估算。",
+    "目前流派有 {count} 項未計入，以下各來源的移除變化量皆以不完整基準估算。",
+  ],
+  "calcs.incompleteBaselineNoCount": [
+    "Removal changes below are estimated against an incomplete build baseline.",
+    "以下各来源的移除变化量均基于不完整构筑基准估算。",
+    "以下各來源的移除變化量皆以不完整流派基準估算。",
+  ],
+  "calcs.removalAddedIncomplete": [
+    "+{count} unmodeled after removal",
+    "移除后新增 {count} 项未计入",
+    "移除後新增 {count} 項未計入",
+  ],
   "calcs.gear": ["Equipment slots", "装备槽位", "裝備欄位"],
   "calcs.tree": ["Passive tree", "天赋树", "天賦樹"],
   "calcs.supports": ["Support gems", "辅助宝石", "輔助寶石"],

@@ -54,6 +54,8 @@ export function useSourceLabels(active: boolean) {
     translateName,
     localizeSkill,
     localizePassive,
+    formatStat,
+    formatStatGroup,
   } = useBuild();
   const index = useMemo(
     () =>
@@ -95,5 +97,5 @@ export function useSourceLabels(active: boolean) {
     }
     return REASON_LABELS[key]?.[locale === "en" ? 0 : locale === "zh-CN" ? 1 : 2] ?? key;
   }
-  return { index, report, label, instanceLabel, reason };
+  return { index, report, label, instanceLabel, reason, formatStat, formatStatGroup };
 }

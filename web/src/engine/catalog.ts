@@ -1,6 +1,11 @@
 import type { Locale } from "../i18n/types";
 import { cleanPoeMarkup, NUM_OR_RANGE_RE, RADIUS_GRANT_PREFIX } from "./format";
 import { indexItemHelp, type ItemHelpSource } from "./itemHelp";
+import {
+  indexStatDescriptions,
+  type StatDescriptionIndex,
+  type StatDescriptionSource,
+} from "./statDescriptions";
 import type {
   LineDecode,
   UiAscendancy,
@@ -21,6 +26,7 @@ interface LocaleNames {
 
 interface LocaleNamesPack extends LocaleNames {
   itemHelp?: ReturnType<typeof indexItemHelp>;
+  statDescriptions?: StatDescriptionIndex;
 }
 
 export interface DisplayLocalePack {
@@ -184,9 +190,16 @@ const sockets = asset("socketables", (data: { items: SocketableItem[] }) => data
 export const loadSocketables = async () => (await sockets()) ?? [];
 
 function names(lang: Locale) {
-  return asset(`locale-${lang}`, (pack: LocaleNames & ItemHelpSource) => {
+  return asset(`locale-${lang}`, (pack: LocaleNames & ItemHelpSource & StatDescriptionSource) => {
     const { base_items, passives, active_skills, ascendancies } = pack;
-    return { base_items, passives, active_skills, ascendancies, itemHelp: indexItemHelp(pack) };
+    return {
+      base_items,
+      passives,
+      active_skills,
+      ascendancies,
+      itemHelp: indexItemHelp(pack),
+      statDescriptions: indexStatDescriptions(pack),
+    };
   });
 }
 

@@ -18,6 +18,11 @@ import {
 } from "./catalog";
 import type { UiCatalog } from "./types";
 import { registerArtLocaleEntries, resolveItemSprite, type ArtManifest } from "../lib/artAtlas";
+import {
+  formatStat,
+  formatStatGroup,
+  indexStatDescriptions,
+} from "./statDescriptions";
 import { indexItemHelp, itemTerms } from "./itemHelp";
 
 test("item links survive rolls, aliases and locale fallback without guessing unmarked words", () => {
@@ -419,4 +424,88 @@ test("resolveItemSprite skips alias fetches for localized non-uniques with known
     if (hadWindow) (globalThis as Record<string, unknown>).window = origWindow;
     else delete (globalThis as Record<string, unknown>).window;
   }
+});
+
+test("statDescriptions renders single and compound CSD templates with units, fallback, and fail-closed guards", () => {
+  const cn = indexStatDescriptions({
+    csd: [
+      {
+        ids: ["damage_+%"],
+        branches: [{ conditions: ["1|#"], template: "周围友军的伤害提高 {0}%" }],
+      },
+      {
+        ids: ["damage_+%"],
+        branches: [
+          { conditions: ["1|#"], template: "伤害提高 {0}%" },
+          { conditions: ["#|-1"], template: "伤害降低 {0}%", units: [[-1, 0]] },
+        ],
+      },
+      {
+        ids: ["additional_all_attributes"],
+        branches: [{ conditions: ["#"], template: "{0:+d} 全[Attributes|属性]" }],
+      },
+      {
+        ids: ["physical_attack_damage_taken_+"],
+        branches: [{ conditions: ["#"], template: "[Attack|攻击]击中承受 {0:+d} [Physical|物理]伤害" }],
+      },
+      {
+        ids: ["life_regeneration_rate_per_minute_%"],
+        branches: [{ conditions: ["!0"], template: "每秒恢复 {0}% 生命上限", units: [[60, 0]] }],
+      },
+      {
+        ids: ["keystone_avatar_of_fire"],
+        branches: [{ conditions: ["1"], template: "75% 的伤害转化为火焰伤害\\n除火焰伤害外不造成其他伤害" }],
+      },
+      {
+        ids: ["minimum_added_fire_damage", "maximum_added_fire_damage"],
+        branches: [{ conditions: ["#", "#"], template: "附加 {:d} - {:d} 点火焰伤害" }],
+      },
+      {
+        ids: ["broken_template"],
+        branches: [{ conditions: ["#"], template: "Broken {0} and {1}" }],
+      },
+    ],
+  })!;
+  const en = indexStatDescriptions({
+    csd: [
+      {
+        ids: ["english_only_stat"],
+        branches: [{ conditions: ["1|10"], template: "+{0} to English Only" }],
+      },
+    ],
+  })!;
+  const sources = [cn, en];
+
+  // General stat_descriptions entry overrides earlier contextual aura wording.
+  expect(formatStat(sources, "damage_+%", 25)).toBe("伤害提高 25%");
+  expect(formatStat(sources, "damage_+%", -15)).toBe("伤害降低 15%");
+  expect(formatStat(sources, "damage_+%", 0)).toBeNull();
+
+  // Markup stripping, signed formatting, units scaling, multiline, and locale fallback.
+  expect(formatStat(sources, "additional_all_attributes", 6)).toBe("+6 全属性");
+  expect(formatStat(sources, "physical_attack_damage_taken_+", -4)).toBe("攻击击中承受 -4 物理伤害");
+  expect(formatStat(sources, "life_regeneration_rate_per_minute_%", 90)).toBe("每秒恢复 1.5% 生命上限");
+  expect(formatStat(sources, "life_regeneration_rate_per_minute_%", 0)).toBeNull();
+  expect(formatStat(sources, "keystone_avatar_of_fire", 1)).toBe("75% 的伤害转化为火焰伤害\n除火焰伤害外不造成其他伤害");
+  expect(formatStat(sources, "english_only_stat", 5)).toBe("+5 to English Only");
+  expect(formatStat(sources, "english_only_stat", 11)).toBeNull();
+  expect(formatStat(sources, "broken_template", 3)).toBeNull();
+  expect(formatStat(sources, "未匹配原文", 0, "unmatched_item_line")).toBe("未匹配原文");
+
+  // Multi-stat pairing only merges contiguous entries sharing instance_id and reason.
+  const grouped = formatStatGroup(sources, [
+    { instance_id: "ring", stat_id: "minimum_added_fire_damage", value: 12 },
+    { instance_id: "ring", stat_id: "maximum_added_fire_damage", value: 24 },
+    { instance_id: "ring", stat_id: "minimum_added_fire_damage", value: 3 },
+    { instance_id: "ring", stat_id: "maximum_added_fire_damage", value: 5, reason: "unmapped_stat_id" },
+    { instance_id: "other", stat_id: "unknown_stat", value: 7 },
+    { instance_id: "ring:unm:1", stat_id: "raw text line", value: 0, reason: "unmatched_item_line" },
+  ]);
+  expect(grouped.map((g) => [g.text, g.isRawLine, g.slots.length, g.reason])).toEqual([
+    ["附加 12 - 24 点火焰伤害", false, 2, undefined],
+    [null, false, 1, undefined],
+    [null, false, 1, "unmapped_stat_id"],
+    [null, false, 1, undefined],
+    ["raw text line", true, 1, "unmatched_item_line"],
+  ]);
 });

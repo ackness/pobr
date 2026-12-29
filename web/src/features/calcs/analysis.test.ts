@@ -240,6 +240,7 @@ test("source probes isolate sibling rings, preserve occupied sockets and preserv
     metric_ids: ["max_life", "combined_dps"],
     values: patches.flatMap((p) => [p === ring1.patches ? 473 : 500, 333]),
     complete: patches.map(() => true),
+    added_unsupported_counts: patches.map((p) => (p === buff.patches ? 2 : 0)),
   }));
   const result = await ablate(sources, report, preview, signal);
   const probes = sources.filter((s) => s.patches.length).map((s) => s.patches);
@@ -249,6 +250,8 @@ test("source probes isolate sibling rings, preserve occupied sockets and preserv
   expect(preview).toHaveBeenCalledWith(probes, ["combined_dps", "max_life"], signal);
   expect(result.get(ring1)?.deltas.max_life).toBe(-27);
   expect(result.get(ring1)?.complete).toBe(false);
+  expect(result.get(ring1)?.addedUnsupported).toBe(0);
+  expect(result.get(buff)?.addedUnsupported).toBe(2);
   expect(result.has(byInstance.get("scenario")!)).toBe(false);
 });
 
