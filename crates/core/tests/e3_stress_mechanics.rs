@@ -104,6 +104,26 @@ fn both_hands_fill_the_same_poison_limit() {
 }
 
 #[test]
+fn both_hands_build_flammability_on_the_same_target() {
+    use DualWieldMode::{Alternating, Simultaneous};
+    // At 2% per hit, eight hits give 16% and sustain 5 × 0.16 Ignites.
+    for (mode, sustained, chance, dps) in [
+        (Alternating, true, 0.16, 16.),
+        (Simultaneous, true, 0.32, 20.),
+        (Simultaneous, false, 0.02, 0.4),
+    ] {
+        let mut b = dual_wield(mode, 1.);
+        for w in &mut b.weapons {
+            w.base_crit_pct = 0.;
+        }
+        b.scenario.apply_crit_average = sustained;
+        b.scenario.enemy_ailment_threshold = Some(1000.);
+        common::add_stat(&mut b, "source", "all_damage_can_ignite", 1.);
+        common::assert_values(b, [(IgniteChance, chance), (IgniteDps, dps)]);
+    }
+}
+
+#[test]
 fn e3_case4_server_tick_cooldown_quantization_and_shared_competition() {
     let trigger = |id: &str, source_trigger_rate| TriggerSpec {
         skill_id: id.into(),

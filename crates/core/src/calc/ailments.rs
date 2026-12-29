@@ -427,7 +427,21 @@ pub(super) fn compute_ailments_dot(
         .enemy_ailment_threshold
         .map(|t| t * p.enemy_threshold_mult(TagMask::AILMENT));
     let contribution = |kind, damage| p.contribution(skill_ctx, kind, damage);
-    let [mut hit_ign, mut hit_bld, mut base_capped, mut base_uncapped] = [0.0_f64; 4];
+    let application = |r: &Roll, kind, count, scale: f64, effect: [f64; 2]| {
+        let mean = contribution(kind, r.mean);
+        let hi = if build.scenario.apply_crit_average {
+            contribution(kind, r.max)
+        } else {
+            mean
+        };
+        let strength = scale * r.critical.unwrap_or(1.) * effect[usize::from(r.critical.is_some())];
+        Applications {
+            count: count * r.weight,
+            lo: (2. * mean - hi).max(0.) * strength,
+            hi: hi * strength,
+        }
+    };
+    let [mut hit_bld, mut base_capped, mut base_uncapped] = [0.0_f64; 3];
     let can_poison = !cannot_poison && !prohibited(DamageType::Chaos) && !no_dot;
     let [mut capped, mut uncapped] = [Vec::new(), Vec::new()];
     let mut poison_per_application: f64 = 0.;
@@ -435,6 +449,13 @@ pub(super) fn compute_ailments_dot(
 
     let hand_aps = rates.hand_hit_rate;
     let impacts = [(1., 1.), (hits.repeat_count, hits.repeat_damage)];
+    let sustained = build.scenario.apply_crit_average && threshold.is_some();
+    let flammability = |r: &Roll, scale| {
+        let hit = contribution(TagMask::IGNITE, r.mean) * scale * r.critical.unwrap_or(1.);
+        buildup(hit, threshold, c.ignite_chance_multiplier, ignite_terms)
+    };
+    let mut burns = Vec::new();
+    let mut buildup_per_second = 0.;
     for h in &hits.hands {
         let crit_on_hit = if h.hit.hit_chance > 0.0 {
             (h.hit.crit_chance / h.hit.hit_chance).clamp(0.0, 1.0)
@@ -454,66 +475,31 @@ pub(super) fn compute_ailments_dot(
         };
         let factor = magnitude([1., 1.], q);
         let rolls = || h.hit.dealt.rolls();
-        let application = |r: &Roll, kind, count, scale: f64, effect: [f64; 2]| {
-            let mean = contribution(kind, r.mean);
-            let hi = if build.scenario.apply_crit_average {
-                contribution(kind, r.max)
-            } else {
-                mean
-            };
-            let strength =
-                scale * r.critical.unwrap_or(1.) * effect[usize::from(r.critical.is_some())];
-            Applications {
-                count: count * r.weight,
-                lo: (2. * mean - hi).max(0.) * strength,
-                hi: hi * strength,
-            }
-        };
         if build.can_hit()
             && !cannot_ignite
             && contribution(TagMask::IGNITE, h.hit.damaging_hit) > 0.
         {
-            // Without sustained overlap, use the probability and magnitude of one hit.
-            let (attempts, rate, overlap) =
-                if build.scenario.apply_crit_average && threshold.is_some() {
-                    let rate = h.hit.hit_chance * hand_aps;
-                    (impacts, rate, rate * ignite_duration)
-                } else {
-                    ([(1., 1.), (0., 0.)], 0., f64::from(hand_aps > 0.))
-                };
-            let flam = |r: &Roll, scale| {
-                let hit = contribution(TagMask::IGNITE, r.mean) * scale * r.critical.unwrap_or(1.);
-                buildup(hit, threshold, c.ignite_chance_multiplier, ignite_terms)
+            let rate = h.hit.hit_chance * hand_aps;
+            let overlap = if sustained {
+                rate * ignite_duration
+            } else {
+                f64::from(hand_aps > 0.)
             };
-            let flammability = attempts.map(|(count, scale)| {
-                let average = rolls().map(|r| r.weight * flam(r, scale)).sum::<f64>();
-                (count, scale, average)
-            });
-            let total = flammability.iter().map(|v| v.0 * v.2).sum::<f64>()
-                * rate
-                * c.base_flammability_duration
-                * snap.debuff_duration;
-            let groups = flammability.map(|(count, scale, average)| {
-                if count == 0. {
-                    return Vec::new();
+            let mut per_use = 0.;
+            for (count, scale) in impacts {
+                if count <= 0. {
+                    continue;
                 }
-                let other = (total - average).max(0.);
-                let mut ch = 0.;
-                let group = rolls()
-                    .map(|r| {
-                        let p = chance(flam(r, scale) + other);
-                        ch += r.weight * p;
-                        let n = overlap * count * p;
-                        application(r, TagMask::IGNITE, n, scale, ignite)
-                    })
-                    .collect();
-                if scale == 1. {
-                    ign_ch = ign_ch.max(ch);
+                let average = rolls()
+                    .map(|r| r.weight * flammability(r, scale))
+                    .sum::<f64>();
+                burns.push((h, scale, average, overlap * count));
+                if !sustained {
+                    break;
                 }
-                group
-            });
-            let (best, stacks) = strongest(1., &groups);
-            hit_ign = hit_ign.max(best * ignite_rate * ign_f * fire * stacks);
+                per_use += average * count;
+            }
+            buildup_per_second += per_use * rate;
         }
         let (hb_ch, hp_base) = ailment_chances(h.local_bleed_chance);
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
@@ -597,12 +583,36 @@ pub(super) fn compute_ailments_dot(
         report.insert("poison_dps_per_stack".into(), poison_dps / stacks);
     }
 
+    // Flammability belongs to the target. Replace the current hit's average
+    // contribution with its actual roll before testing its own Ignite chance.
+    let total = buildup_per_second * c.base_flammability_duration * snap.debuff_duration;
+    let mut ignites = Vec::new();
+    for (h, scale, average, overlap) in burns {
+        let other = (total - average).max(0.);
+        let mut ch = 0.;
+        let group = h.hit.dealt.rolls().map(|r| {
+            let p = chance(flammability(r, scale) + other);
+            ch += r.weight * p;
+            application(r, TagMask::IGNITE, overlap * p, scale, ignite)
+        });
+        ignites.push(group.collect());
+        if scale == 1. {
+            ign_ch = ign_ch.max(ch);
+        }
+    }
+    let burn = |groups: &[_]| {
+        let (best, stacks) = strongest(1., groups);
+        best * ignite_rate * ign_f * fire * stacks
+    };
     let mut ignite_dps = if cannot_ignite {
         0.0
     } else if build.base_ignite_dps > 0.0 {
         build.base_ignite_dps * ign_m * ign_f * fire
+    } else if sustained {
+        burn(&ignites)
     } else {
-        hit_ign
+        // A single-hit preview cannot accumulate across attacks or hands.
+        ignites.chunks(1).map(burn).fold(0., f64::max)
     };
     // Independent rates never borrow attack speed, critical rolls, penetration
     // or an ailment multiplier. Delivery modifiers require an explicit grant.
