@@ -865,19 +865,8 @@ pub(crate) fn resolve_build_with_pack(
     if let Some(enemy_level) = ctx.out.scenario.enemy_level {
         ctx.resolve_monster_level(enemy_level);
     }
-    let banner_meta = [
-        "banner_aura_effect_+%",
-        "defiance_banner_aura_effect_+%",
-        "war_banner_aura_effect_+%",
-        "dread_banner_aura_effect_+%",
-        "base_banner_resist_all_elements_%_to_apply",
-    ]
-    .map(|k| strip_stat_sum(&mut ctx.out.packets, k));
-    let mut buffs = Vec::new();
-    ctx.resolve_active_buffs(banner_meta, &mut buffs, &gems);
-
     SkillInputs {
-        buffs,
+        buffs: ctx.resolve_active_buffs(&gems),
         reservations,
     }
 }
@@ -2534,7 +2523,7 @@ impl<'a> ResolveCtx<'a> {
         let bf = owner.effect_id.as_str();
         let has = |ty: &str| has_ci(&buff.skill_types, ty);
         let count = sups.len();
-        let sets: Vec<_> = sups.values().copied().collect();
+        let sets: Vec<_> = sups.into_values().collect();
         let host = aura.map(|a| eval_actor_rpn(&a.host.skill_types, &sets, false).0);
         let (mut eligible, _) = eval_actor_rpn(&buff.skill_types, &sets, false);
         let minion = buff.pack_member.is_some();
@@ -2560,11 +2549,12 @@ impl<'a> ResolveCtx<'a> {
         };
         bonus.local.aura_curse = aura.map(|a| a.effect);
         let distance = self.out.scenario.enemy_distance.is_some();
-        for (i, ((sup, set), eligible)) in sups.into_iter().zip(eligible).enumerate() {
+        for (i, (set, eligible)) in sets.into_iter().zip(eligible).enumerate() {
             // Only links applicable to the mark affect this projection of the attack.
             if granted_mark && !eligible {
                 continue;
             }
+            let sup = set.effect_id.as_str();
             let instance = format!("buff_support:{bf}:{sup}");
             let level = pack.skill_level_slice(sup, 0).first();
             let mut slots = collect_skill_slots(set, level);
@@ -2636,20 +2626,25 @@ impl<'a> ResolveCtx<'a> {
         bonus
     }
 
-    fn resolve_active_buffs(
-        &mut self,
-        banner_meta: [f64; 5],
-        buffs: &mut Vec<BuffInput>,
-        gems: &gems::Bonuses,
-    ) {
-        let pack = self.pack;
+    fn resolve_active_buffs(&mut self, gems: &gems::Bonuses) -> Vec<BuffInput> {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
+        // Consume banner modifiers even when no banner is active.
+        let [gen_b, def_b, war_b, dread_b, banner_res_all] = [
+            "banner_aura_effect_+%",
+            "defiance_banner_aura_effect_+%",
+            "war_banner_aura_effect_+%",
+            "dread_banner_aura_effect_+%",
+            "base_banner_resist_all_elements_%_to_apply",
+        ]
+        .map(|k| strip_stat_sum(&mut self.out.packets, k));
+        let mut buffs = Vec::new();
         if self.out.active_buffs.is_empty()
             && self.out.active_buff_qualities.is_empty()
             && self.out.active_buff_supports.is_empty()
         {
-            return;
+            return buffs;
         }
+        let pack = self.pack;
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
         let mut links = self.buff_links();
         let mut global_supports = BTreeMap::new();
@@ -2664,7 +2659,6 @@ impl<'a> ResolveCtx<'a> {
                     .log(k, id, f64::from(*q), "conflicting_duplicate_buff");
             }
         }
-        let [gen_b, def_b, war_b, dread_b, banner_res_all] = banner_meta;
         let has_any = |t| {
             self.out.active_buffs.iter().any(|(e, _)| {
                 pack.primary_skill_set(e)
@@ -3055,6 +3049,7 @@ impl<'a> ResolveCtx<'a> {
             )];
             self.emit("active_buff:banner_resist_all".into(), dom, s, None);
         }
+        buffs
     }
 
     fn resolve_monster_level(&mut self, level: u16) {

@@ -149,12 +149,7 @@ impl Hit {
         local: &super::ModStore,
         mut apply: impl FnMut(&SettledWeapon, T, crate::calc::hit::ResolvedHit),
     ) -> Result<(), VariableDamage> {
-        let mut project = |hand: &SettledWeapon, mult| {
-            let ctx = if self.tags.matches(T::SECONDARY, T::NONE) {
-                self.tags
-            } else {
-                self.tags | weapon_context(build, hand.slot)
-            };
+        let mut project = |hand: &SettledWeapon, ctx, mult| {
             let hit = resolve_5elem_hit(
                 build,
                 actors,
@@ -193,13 +188,18 @@ impl Hit {
                         hand.base_max[4] += damage;
                     }
                 }
-                project(&hand, 1.);
+                let mut ctx = self.tags;
+                if !ctx.matches(T::SECONDARY, T::NONE) {
+                    ctx |= weapon_context(build, slot);
+                }
+                project(&hand, ctx, 1.);
             }
             Source::Weapon(per_stage) => {
                 let stages = snap.var(ScenarioVar::WindDancerStacks).floor().max(0.);
                 for hand in &actors.settled_weapons {
-                    if weapon_context(build, hand.slot).matches(T::MARTIAL_WEAPON, T::NONE) {
-                        project(hand, 1. + per_stage * stages / 100.);
+                    let weapon = weapon_context(build, hand.slot);
+                    if weapon.matches(T::MARTIAL_WEAPON, T::NONE) {
+                        project(hand, self.tags | weapon, 1. + per_stage * stages / 100.);
                     }
                 }
             }

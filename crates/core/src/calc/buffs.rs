@@ -250,7 +250,6 @@ impl BuffInput {
         if companions.is_none()
             && demon_loss_per_minute.is_none()
             && barrage.is_none()
-            && barrier.is_none()
             && charge_interval.is_none()
             && grant.is_none()
             && remnants.is_none()
@@ -258,7 +257,7 @@ impl BuffInput {
             && local.is_empty()
             && hit.is_none()
             && reservation_inc == 0.
-            && [radius, duration, cooldown_ms, delay, cast_ms]
+            && [radius, cooldown_ms, delay, cast_ms]
                 .iter()
                 .all(Option::is_none)
         {
