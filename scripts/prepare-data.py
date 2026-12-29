@@ -2,10 +2,12 @@
 """Install one verified PoBR runtime release. No client extraction or data transforms."""
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
 import re
+import signal
 import tempfile
 from urllib.error import URLError
 from urllib.request import urlopen
@@ -114,6 +116,35 @@ def installed_digest(root, pin, archive):
     return digest.hexdigest().encode()
 
 
+def _on_sigterm(_signum, _frame):
+    raise SystemExit(143)
+
+
+@contextmanager
+def _defer_termination():
+    """Defer SIGINT/SIGTERM during directory promotion so cancellation cannot wipe the previous tree."""
+    deferred = []
+    previous = {}
+
+    def record(signum, _frame):
+        deferred.append(signum)
+
+    for sig in (signal.SIGINT, getattr(signal, "SIGTERM", None)):
+        if sig is None:
+            continue
+        try:
+            previous[sig] = signal.signal(sig, record)
+        except ValueError:
+            break
+    try:
+        yield
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+    if deferred:
+        raise SystemExit(128 + deferred[0])
+
+
 def install(lock, offline=False, adopt=False, force=False):
     tag, sha = lock["tag"], lock["sha256"]
     patch, rev = version(tag)
@@ -151,24 +182,27 @@ def install(lock, offline=False, adopt=False, force=False):
         if archive != cached:
             archive.replace(cached)
         # Keep the last working tree intact until the complete download has passed verification.
-        if DEST.exists():
-            DEST.rename(stage / "previous")
-        try:
-            out.rename(DEST)
-            (stage / "stamp").replace(STAMP)
-            if adopt:
-                (stage / "lock").write_text(json.dumps(pin, indent=2) + "\n")
-                (stage / "lock").replace(LOCK)
-        except OSError:
+        with _defer_termination():
             if DEST.exists():
-                DEST.rename(out)
-            if (stage / "previous").exists():
-                (stage / "previous").rename(DEST)
-            raise
+                DEST.rename(stage / "previous")
+            try:
+                out.rename(DEST)
+                (stage / "stamp").replace(STAMP)
+                if adopt:
+                    (stage / "lock").write_text(json.dumps(pin, indent=2) + "\n")
+                    (stage / "lock").replace(LOCK)
+            except BaseException:
+                if DEST.exists():
+                    DEST.rename(out)
+                if (stage / "previous").exists():
+                    (stage / "previous").rename(DEST)
+                raise
     print(f"Installed {tag} from {REPO} ({pin['bytes']} bytes)")
 
 
 if __name__ == "__main__":
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _on_sigterm)
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--offline", action="store_true", help="use only a matching cached archive")

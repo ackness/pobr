@@ -47,7 +47,7 @@ for file in "${files[@]}"; do
   fi
   mv -f "$stage/$file" "$out/$file"
 done
-if [[ $after == *:* ]]; then
+if [[ $before != uncacheable && $after == *:* ]]; then
   printf '%s\n' "$after" > "$stage/stamp"
   mv -f "$stage/stamp" "$stamp"
 else

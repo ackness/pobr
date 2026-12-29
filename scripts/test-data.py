@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import signal
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -214,6 +215,46 @@ class Runtime(unittest.TestCase):
                     install({"tag": "data/1.0.1.2.2-1", "sha256": sha}, offline=True, adopt=True)
             self.assertEqual(live.read_bytes(), b"previous")
             self.assertEqual(size, (root / sha).stat().st_size)
+
+    def test_sigterm_cleans_stage_and_preserves_live_data(self):
+        if not hasattr(signal, "SIGTERM"):
+            self.skipTest("SIGTERM unavailable")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            data = root / "data"
+            data.mkdir()
+            live = data / "game-pack.json"
+            live.write_bytes(b"previous")
+            meta, files = base_bundle()
+            archive = root / "valid.zip"
+            sha, size = write_zip(archive, list(files.items()))
+            archive.rename(root / sha)
+            pin = dict(tag="data/1.0.1.2.2-1", sha256=sha, bytes=size, facts_sha256=meta["facts_sha256"])
+
+            prev = signal.signal(signal.SIGTERM, installer["_on_sigterm"])
+            try:
+                def interrupted_unpack(arch, out, patch):
+                    out.mkdir(parents=True, exist_ok=True)
+                    (out / "partial").write_bytes(b"half")
+                    os.kill(os.getpid(), signal.SIGTERM)
+
+                with patch.dict(install.__globals__, CACHE=root, DEST=data, STAMP=root / "stamp", unpack=interrupted_unpack):
+                    with self.assertRaises(SystemExit) as ctx:
+                        install(pin, offline=True, force=True)
+                self.assertEqual(ctx.exception.code, 143)
+                self.assertEqual(live.read_bytes(), b"previous")
+                self.assertEqual(sorted(p.name for p in root.iterdir()), sorted(["data", sha]))
+
+                # Signal arriving during the promotion window finishes atomically and raises on exit.
+                body_completed = False
+                with self.assertRaises(SystemExit) as deferred_ctx:
+                    with installer["_defer_termination"]():
+                        os.kill(os.getpid(), signal.SIGTERM)
+                        body_completed = True
+                self.assertTrue(body_completed)
+                self.assertEqual(deferred_ctx.exception.code, 143)
+            finally:
+                signal.signal(signal.SIGTERM, prev)
 
 
 if __name__ == "__main__":

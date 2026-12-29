@@ -25,11 +25,11 @@ def cargo_config_inputs():
     roots = [cargo_home, Path(".cargo"), *(p / ".cargo" for p in Path.cwd().parents)]
     queue = []
     for directory in roots:
-        for name in ("config.toml", "config"):
+        for name in ("config", "config.toml"):
             candidate = directory / name
             if candidate.is_file():
                 queue.append((candidate.resolve(), False))
-                break  # Cargo prefers config.toml over config in the same directory.
+                break  # Cargo uses the extensionless file when both exist.
 
     seen = set()
     files = set()
