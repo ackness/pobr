@@ -160,6 +160,32 @@ pub(crate) struct MinionSummary {
     pub rage_regen: f64,
 }
 
+pub(super) fn has_minion_duration(
+    build: &BuildSpec,
+    effects: &[(crate::SlotKind, u8, usize, crate::BoundEffect)],
+) -> bool {
+    build.minion.as_ref().is_some_and(|m| {
+        effects.iter().any(|(_, flags, _, bound)| {
+            matches!(
+                bound.op,
+                crate::rules::EffectOp::Mod {
+                    target,
+                    key: ModKey::SkillDuration,
+                    mode: crate::AggMode::Base,
+                    ..
+                } if target == TargetSel::Minion
+                    || (flags & (super::PKT_PLAYER | super::PKT_MINION) == super::PKT_MINION)
+                    || (!m.is_secondary
+                        && (flags & super::PKT_SKILL_SRC != 0)
+                        && bound
+                            .slot_values
+                            .iter()
+                            .any(|s| s.stat_id == "base_skill_effect_duration"))
+            )
+        })
+    })
+}
+
 pub(super) fn evaluate_minion(
     build: &BuildSpec,
     actors: &ActorInputs,
@@ -242,18 +268,20 @@ pub(super) fn evaluate_minion(
     if minion_evasion > 0. {
         report.insert("minion_evasion".into(), minion_evasion);
     }
-    let pv = mv.for_target(TargetSel::Player);
-    let skill_ctx = super::build_skill_ctx(build, None);
-    let base_dur = mv
-        .base(ModKey::SkillDuration, base_ctx)
-        .max(pv.base(ModKey::SkillDuration, skill_ctx));
+    let own_dur = mv.base(ModKey::SkillDuration, base_ctx);
+    let (base_dur, mut inc, mut more) = if m.is_secondary {
+        (own_dur, 0., 1.)
+    } else {
+        let pv = mv.for_target(TargetSel::Player);
+        let skill_ctx = super::build_skill_ctx(build, None);
+        (
+            own_dur.max(pv.base(ModKey::SkillDuration, skill_ctx)),
+            pv.inc(ModKey::SkillDuration, skill_ctx),
+            pv.more(ModKey::SkillDuration, skill_ctx),
+        )
+    };
     if base_dur > 0. {
-        let mut inc = pv.inc(ModKey::SkillDuration, skill_ctx);
-        let mut more = pv.more(ModKey::SkillDuration, skill_ctx);
-        for e in mv
-            .entries(ModKey::SkillDuration, base_ctx)
-            .filter(|e| !e.skill_only || build.deals_no_damage)
-        {
+        for e in mv.entries(ModKey::SkillDuration, base_ctx) {
             let Some(v) = mv.entry_value(e) else { continue };
             match e.mode {
                 crate::AggMode::Inc => inc += v,

@@ -164,11 +164,11 @@ impl BuffInput {
             Some(Cycle::Stages(Some(var), max, _)) => clamp(*var, *max),
             Some(Cycle::Motes(_, caps)) => {
                 let stat = "base_maximum_number_of_gemling_barrier_stacks";
-                let base = crate::resolve::strip_stat_sum(&mut b.packets, stat);
+                let (base, n) = crate::resolve::strip_stat_sum(&mut b.packets, stat);
                 if base <= 0. {
                     log.log0(&self.id, stat, "missing_mote_limit");
                 } else {
-                    b.resolved_slots += 1;
+                    b.resolved_slots += n;
                     caps.fill(base);
                 }
                 for id in &b.socketed_skills {

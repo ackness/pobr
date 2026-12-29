@@ -172,12 +172,16 @@ impl StatSnapshot {
             .iter()
             .filter(|p| !p.instance_id.is_squire())
             .flat_map(|p| {
-                let belt = p.domain.slot() == SlotKind::Jewellery;
+                let belt = p.domain.slot() == SlotKind::Jewellery
+                    && (p.provenance.entity_id.is_empty()
+                        || p.provenance.entity_id.contains("/Belts/"));
                 p.slots
                     .iter()
                     .filter_map(move |s| match s.stat_id.as_str() {
                         "num_charm_slots" => Some(s.value),
-                        "local_charm_slots" if belt => Some(s.value),
+                        "local_charm_slots" | "local_additional_charm_slots" if belt => {
+                            Some(s.value)
+                        }
                         _ => None,
                     })
             })

@@ -952,6 +952,7 @@ pub(crate) fn curse_limit(extra: f64, hex_master: bool) -> usize {
 fn packet_sum(packets: &[SourcePacket], id: &str) -> f64 {
     packets
         .iter()
+        .filter(|p| !p.instance_id.is_squire())
         .flat_map(|p| &p.slots)
         .filter(|s| s.stat_id == id)
         .map(|s| s.value)
@@ -1035,25 +1036,31 @@ fn valid_sockets<T>(
 pub(crate) fn strip_stat_sums<const N: usize>(
     packets: &mut Vec<SourcePacket>,
     keys: [&str; N],
-) -> [f64; N] {
+) -> ([f64; N], usize) {
     let mut sums = [0.0_f64; N];
+    let mut stripped = 0usize;
     packets.retain_mut(|pkt| {
+        if pkt.instance_id.is_squire() {
+            return true;
+        }
         let had = !pkt.slots.is_empty();
         pkt.slots
             .retain(|s| match keys.iter().position(|&k| k == s.stat_id) {
                 Some(i) => {
                     sums[i] += s.value;
+                    stripped += 1;
                     false
                 }
                 None => true,
             });
         !had || !pkt.slots.is_empty()
     });
-    sums
+    (sums, stripped)
 }
 
-pub(crate) fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> f64 {
-    strip_stat_sums(packets, [key])[0]
+pub(crate) fn strip_stat_sum(packets: &mut Vec<SourcePacket>, key: &str) -> (f64, usize) {
+    let ([sum], stripped) = strip_stat_sums(packets, [key]);
+    (sum, stripped)
 }
 
 fn dedup_node_overrides<T: PartialEq>(
@@ -1559,7 +1566,8 @@ impl<'a> ResolveCtx<'a> {
                 }
             });
             if !sinister(gid) {
-                strip_stat_sum(&mut pkts, VOICES);
+                let (_, n) = strip_stat_sum(&mut pkts, VOICES);
+                self.out.resolved_slots += n;
                 let pct = bonus(gid, SOCKET);
                 for p in &mut pkts {
                     equipment::scale_item(pack, p, pct, false);
@@ -1700,6 +1708,7 @@ impl<'a> ResolveCtx<'a> {
         equipment::item_bonuses(pack, self.out, false);
         self.resolve_affinities();
         self.resolve_hand_wraps(&gear);
+        self.resolve_disabled_chest(&gear);
         if !self.out.equipped_bases.is_empty() {
             self.resolve_sceptres(&gear);
             self.resolve_defences(&gear);
@@ -2643,8 +2652,8 @@ impl<'a> ResolveCtx<'a> {
 
     fn resolve_active_buffs(&mut self, gems: &gems::Bonuses) -> Vec<BuffInput> {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
-        // Consume banner and curse effect modifiers even when no banner/curse buff is active.
-        let [gen_b, def_b, war_b, dread_b, banner_res_all, curse_effect] = strip_stat_sums(
+        // Consume banner effect modifiers even when no banner buff is active.
+        let ([gen_b, def_b, war_b, dread_b, banner_res_all], stripped_banner) = strip_stat_sums(
             &mut self.out.packets,
             [
                 "banner_aura_effect_+%",
@@ -2652,15 +2661,17 @@ impl<'a> ResolveCtx<'a> {
                 "war_banner_aura_effect_+%",
                 "dread_banner_aura_effect_+%",
                 "base_banner_resist_all_elements_%_to_apply",
-                "curse_effect_+%",
             ],
         );
+        self.out.resolved_slots += stripped_banner;
         let mut buffs = Vec::new();
         if self.out.active_buffs.is_empty()
             && self.out.active_buff_qualities.is_empty()
             && self.out.active_buff_supports.is_empty()
             && self.out.meta_links.is_empty()
         {
+            let (_, n) = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
+            self.out.resolved_slots += n;
             return buffs;
         }
         let pack = self.pack;
@@ -2693,17 +2704,35 @@ impl<'a> ResolveCtx<'a> {
                 .iter()
                 .any(|(e, _)| self.out.meta_links.contains_key(e))
         {
-            strip_stat_sum(&mut self.out.packets, "aura_effect_+%")
+            let (sum, n) = strip_stat_sum(&mut self.out.packets, "aura_effect_+%");
+            self.out.resolved_slots += n;
+            sum
         } else {
             0.0
         };
+        let has_orphan_meta = self
+            .out
+            .meta_links
+            .keys()
+            .any(|t| !self.out.active_buffs.iter().any(|(e, _)| e == t));
+        let has_invalid_buff = self
+            .out
+            .active_buffs
+            .iter()
+            .any(|(e, _)| pack.buff_set(e).is_none());
         let (curse_effect, curse_limit) = if has_any("AppliesCurse") {
+            let (sum, n) = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
+            self.out.resolved_slots += n;
             let limit = curse_limit(
                 packet_sum(&self.out.packets, "number_of_additional_curses_allowed"),
                 packet_sum(&self.out.packets, "keystone_hex_master") > 0.,
             );
-            (curse_effect, limit)
+            (sum, limit)
         } else {
+            if !has_orphan_meta && !has_invalid_buff {
+                let (_, n) = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
+                self.out.resolved_slots += n;
+            }
             (0.0, 1)
         };
 
@@ -3123,10 +3152,11 @@ impl<'a> ResolveCtx<'a> {
                 let s = vec![global_slot("base_resist_all_elements_%", res)];
                 self.emit("active_buff:banner_resist_all".into(), dom, s, None);
             }
-            let banner_life_regen = strip_stat_sum(
+            let (banner_life_regen, n) = strip_stat_sum(
                 &mut self.out.packets,
                 "base_banner_life_regeneration_rate_per_minute_%_to_apply",
             );
+            self.out.resolved_slots += n;
             let regen = (banner_life_regen * pct / 100.).floor();
             if regen > 0.0 {
                 let dom = SourceDomain::Skill {

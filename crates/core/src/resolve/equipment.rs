@@ -348,8 +348,41 @@ impl ResolveCtx<'_> {
             .filter(|(_, b)| b.id.contains("/Gloves/"))
             .all(|(_, b)| b.id.contains("FourGlovesDexIntAscendancy"));
         if ok {
-            super::strip_stat_sum(&mut self.out.packets, "ascendancy_hand_wraps");
-            self.out.resolved_slots += 1;
+            let (_, n) = super::strip_stat_sum(&mut self.out.packets, "ascendancy_hand_wraps");
+            self.out.resolved_slots += n;
+        }
+    }
+
+    pub(super) fn resolve_disabled_chest(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        if super::packet_sum(&self.out.packets, "disable_chest_slot") != 1. {
+            return;
+        }
+        // The Bringer of Rain disables the Body Armour slot; fail closed if any chest is equipped.
+        let has_body = gear.iter().any(|(_, b)| b.id.contains("/BodyArmours/"))
+            || self
+                .out
+                .equipped_bases
+                .iter()
+                .any(|(_, id)| id.contains("/BodyArmours/"))
+            || self
+                .out
+                .item_armour_overrides
+                .iter()
+                .any(|o| o.1.contains("/BodyArmours/"))
+            || self.out.packets.iter().any(|p| {
+                !p.instance_id.is_squire()
+                    && (p.provenance.entity_id.contains("/BodyArmours/")
+                        || p.instance_id.0.contains("Body Armour")
+                        || p.instance_id.0.contains("BodyArmour"))
+            })
+            || self
+                .out
+                .rune_slots
+                .iter()
+                .any(|(slot, _)| slot.starts_with("Body Armour"));
+        if !has_body {
+            let (_, n) = super::strip_stat_sum(&mut self.out.packets, "disable_chest_slot");
+            self.out.resolved_slots += n;
         }
     }
 
@@ -467,11 +500,11 @@ impl ResolveCtx<'_> {
             out.base_es += es;
             out.base_ward += ward;
             if kind == S::Shield {
-                let replace = super::strip_stat_sum(
+                let (replace, n) = super::strip_stat_sum(
                     &mut out.packets,
                     "block_chance_from_equipped_shield_is_%",
                 );
-                out.resolved_slots += usize::from(replace > 0.);
+                out.resolved_slots += n;
                 out.base_block_chance =
                     out.base_block_chance
                         .max(if replace > 0. { replace } else { block });

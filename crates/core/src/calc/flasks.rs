@@ -181,6 +181,49 @@ pub(super) struct Equipped<'a> {
     rolls: Rolls,
 }
 
+pub(super) fn apply_ambrosia(
+    ambrosia: Option<(f64, f64)>,
+    flasks: &[FlaskReport],
+    pack: Option<&GamePack>,
+    snap: &mut StatSnapshot,
+    skill_use: &mut BTreeMap<String, f64>,
+    gate: &mut CoverageGate,
+) {
+    let Some((consume_pct, gain_per_charge)) = ambrosia else {
+        return;
+    };
+    let mana_flasks: Vec<_> = flasks
+        .iter()
+        .filter(|f| {
+            f.charm_slot.is_none()
+                && pack
+                    .and_then(|p| p.base_item(&f.base_id))
+                    .and_then(|b| b.flask)
+                    .is_some_and(|p| p.mana > 0)
+        })
+        .collect();
+    match mana_flasks.as_slice() {
+        [mana] => {
+            let consumed = (f64::from(mana.max_charges) * consume_pct / 100.0).floor();
+            let extra = consumed * gain_per_charge;
+            snap.ambrosia = extra;
+            if consumed > 0. {
+                skill_use.insert("ambrosia_charges_consumed".into(), consumed);
+                skill_use.insert("ambrosia_extra_lightning_pct".into(), extra);
+            }
+        }
+        [] => {}
+        _ => {
+            gate.unsupported.log0(
+                "ambrosia",
+                "consume_%_of_maximum_mana_flask_charges_on_skill_use",
+                "ambiguous_flask_base",
+            );
+            gate.modeled_slots = gate.modeled_slots.saturating_sub(2);
+        }
+    }
+}
+
 pub(super) fn equipped<'a>(
     build: &'a BuildSpec,
     pack: Option<&GamePack>,

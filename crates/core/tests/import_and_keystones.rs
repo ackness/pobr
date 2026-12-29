@@ -5665,5 +5665,279 @@ fn track1c_flasks_charms_augments_equipment_and_unexecuted_fixes() {
 
     // Idle curse_effect_+% with no active curse buff resolves cleanly (no unexecuted_mod_key).
     let idle_curse = passive_build("idle_c", &[("curse_effect_+%", 15.)]);
-    checked(data.eval(idle_curse, &[MaxLife]));
+    let idle_r = checked(data.eval(idle_curse, &[MaxLife]));
+    assert_eq!(idle_r.coverage_gate.modeled_slots, 1);
+
+    // 9. Cross-audit regressions:
+    // (a) Belt with local_charm_slots: 1 + local_additional_charm_slots: 2 (and non-belt ignored).
+    let belt_id = "Metadata/Items/Belts/FourBelt1";
+    let charm_belt = BuildSpec {
+        equipped_bases: vec![(SlotKind::Charm, charm_id.into())],
+        packets: vec![
+            SourcePacket {
+                instance_id: SourceInstanceId("belt_extra".into()),
+                domain: SourceDomain::Item {
+                    slot: SlotKind::Jewellery,
+                    is_local_section: false,
+                },
+                slots: vec![
+                    StatSlot {
+                        stat_id: "local_charm_slots".into(),
+                        value: 1.,
+                        is_local: true,
+                    },
+                    StatSlot {
+                        stat_id: "local_additional_charm_slots".into(),
+                        value: 2.,
+                        is_local: true,
+                    },
+                ],
+                provenance: Provenance {
+                    entity_id: belt_id.into(),
+                    ..Default::default()
+                },
+            },
+            SourcePacket {
+                instance_id: SourceInstanceId("ring_non_belt".into()),
+                domain: SourceDomain::Item {
+                    slot: SlotKind::Jewellery,
+                    is_local_section: false,
+                },
+                slots: vec![StatSlot {
+                    stat_id: "local_additional_charm_slots".into(),
+                    value: 3.,
+                    is_local: true,
+                }],
+                provenance: Provenance {
+                    entity_id: "Metadata/Items/Rings/FourRing1".into(),
+                    ..Default::default()
+                },
+            },
+            passive_pkt("magnum", &[("charm_effect_+%_per_empty_charm_slot", 100.)]),
+        ],
+        ..Default::default()
+    };
+    let cb_r = checked(data.eval(charm_belt, &[CharmUtilityMult]));
+    // Belt contributes 1 + 2 = 3 charm slots (Ring's 3 ignored); 3 - 1 equipped = 2 empty -> 300%.
+    approx(cb_r.metrics[&CharmUtilityMult], 300.);
+
+    // (b) disable_chest_slot (The Bringer of Rain): passes with empty chest, fails closed with chest.
+    let bor_ok = passive_build("bor", &[("disable_chest_slot", 1.)]);
+    let bor_ok_r = checked(data.eval(bor_ok, &[MaxLife]));
+    assert_eq!(bor_ok_r.coverage_gate.modeled_slots, 1);
+    let bor_bad = BuildSpec {
+        equipped_bases: vec![(
+            SlotKind::Armour,
+            "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1".into(),
+        )],
+        skip_base_implicits: true,
+        ..passive_build("bor", &[("disable_chest_slot", 1.)])
+    };
+    assert_rejected_stat(
+        &data.eval(bor_bad, &[MaxLife]),
+        "unmapped_stat_id",
+        "disable_chest_slot",
+    );
+
+    // (c) ChargeDoubleEffect: rejects unmodeled Frenzy-consuming SpearThrowPlayer / StormLancePlayer,
+    //     while SpiralVolleyPlayer and EvisceratePlayer succeed.
+    for unmodeled_skill in ["SpearThrowPlayer", "StormLancePlayer"] {
+        let mut b = BuildSpec {
+            weapons: vec![main_hand(100., 1., 0.)],
+            ..skill(unmodeled_skill, 20)
+        };
+        set_var(&mut b, ScenarioVar::FrenzyCharges, 2.);
+        link_main_support(&mut b, "SupportHeightenedChargesPlayer");
+        let r = data.eval(b, &[MainHandAvgHit]);
+        assert_rejected_stat(
+            &r,
+            "unexecuted_mod_key",
+            "chance_%_to_double_effect_of_removing_charges",
+        );
+    }
+    let mut evis = BuildSpec {
+        weapons: vec![main_hand(100., 1., 0.)],
+        ..skill("EvisceratePlayer", 20)
+    };
+    set_var(&mut evis, ScenarioVar::FrenzyCharges, 2.);
+    link_main_support(&mut evis, "SupportHeightenedChargesPlayer");
+    let evis_r = data.eval(evis, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&evis_r, "chance_%_to_double_effect_of_removing_charges");
+
+    // (d) Squire packet with curse_effect_+% must not be stripped by strip_stat_sums, and orphan
+    //     BlasphemyPlayer -> DespairPlayer meta_link / invalid active_buffs must fail closed.
+    let mut squire_curse = BuildSpec {
+        has_squire: true,
+        ..Default::default()
+    };
+    squire_curse.packets.push(SourcePacket {
+        instance_id: SourceInstanceId("import_squire_ring".into()),
+        domain: SourceDomain::Item {
+            slot: SlotKind::Jewellery,
+            is_local_section: false,
+        },
+        slots: vec![StatSlot {
+            stat_id: "curse_effect_+%".into(),
+            value: 20.,
+            is_local: false,
+        }],
+        provenance: Provenance::default(),
+    });
+    assert_rejected_stat(
+        &data.eval(squire_curse, &[MaxLife]),
+        "unexecuted_mod_key",
+        "curse_effect_+%",
+    );
+    for (buffs, reason) in [
+        (vec![], "orphan_meta_link"),
+        (vec![level_20("GhostDancePlayer")], "orphan_meta_link"),
+    ] {
+        let orphan_curse = BuildSpec {
+            active_buffs: buffs,
+            meta_links: [("DespairPlayer".into(), level_20("BlasphemyPlayer"))].into(),
+            ..passive_build("curse", &[("curse_effect_+%", 20.)])
+        };
+        let r = data.eval(orphan_curse, &[MaxLife]);
+        assert_reason(&r, reason);
+        assert_rejected_stat(&r, "unexecuted_mod_key", "curse_effect_+%");
+    }
+    let bad_buff_curse = BuildSpec {
+        active_buffs: vec![level_20("UnknownNonexistentBuff")],
+        ..passive_build("curse", &[("curse_effect_+%", 20.)])
+    };
+    let bad_buff_r = data.eval(bad_buff_curse, &[MaxLife]);
+    assert_reason(&bad_buff_r, "unknown_active_buff");
+    assert_rejected_stat(&bad_buff_r, "unexecuted_mod_key", "curse_effect_+%");
+
+    // (e) Ambrosia multi-mana-flask rolls back modeled_slots and rejects non-Hit/Triggered skills.
+    let mut amb_multi = amb.clone();
+    amb_multi.equipped_bases.push((
+        SlotKind::Flask,
+        "Metadata/Items/Flasks/FourFlaskMana7".into(),
+    ));
+    let amb_multi_r = data.eval(amb_multi, &[MainHandAvgHit]);
+    assert_reason(&amb_multi_r, "ambiguous_flask_base");
+    assert_eq!(
+        amb_multi_r.coverage_gate.modeled_slots,
+        amb_on.coverage_gate.modeled_slots - 2
+    );
+    let mut amb_triggered = amb;
+    amb_triggered.trigger_group = Some(pobr_core::TriggerGroup {
+        owner: level_20("MetaCastOnCriticalPlayer"),
+        quality: 0,
+        others: vec![],
+    });
+    assert_reason(
+        &data.eval(amb_triggered, &[MainHandAvgHit]),
+        "invalid_skill_parameters",
+    );
+
+    // (f) Augments: empty-socket Atziri's Splendour, no-`{` Soul Core, Buckler + Idol of Silk,
+    //     2x Fox Idol with +socketed effect, and Shaman + Fox Idol (no double Bonded, exact modeled_slots).
+    let spl_empty = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nImplicits: 0\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
+    let spl_empty_imp = data.code(&encode_pob_xml(&build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &gear_xml(&[("Body Armour", spl_empty)])],
+    )));
+    assert!(spl_empty_imp.build.import_unsupported.is_empty());
+    checked(data.eval(spl_empty_imp.build, &[MaxEs]));
+
+    // Socketed Atziri's Splendour with unverified socket lines must NOT silently pass.
+    let spl_bad_sock = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nSockets: S\nRune: Soul Core of Azcapa\nImplicits: 0\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
+    let spl_bad_imp = data.code(&encode_pob_xml(&build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &gear_xml(&[("Body Armour", spl_bad_sock)])],
+    )));
+    assert_reason(
+        &data.eval(spl_bad_imp.build, &[MaxEs]),
+        "unverified_socket_grants",
+    );
+
+    // Atziri's Splendour with a pure no-`{` Soul Core (`Jiquani's Thesis` as though also Boots —
+    // zero placeholder updates, only exact match) must normalize cleanly.
+    let spl_no_brace = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nSockets: S\nRune: Jiquani's Thesis\nImplicits: 2\n{enchant}{rune}Increases and Reductions to Movement Speed also\n{enchant}{rune}apply to Energy Shield Recharge Rate\nThis item gains bonuses from Socketed Soul Cores as though it was also Boots";
+    let spl_nb_imp = data.code(&encode_pob_xml(&build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &gear_xml(&[("Body Armour", spl_no_brace)])],
+    )));
+    assert!(
+        spl_nb_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        spl_nb_imp.build.import_unsupported
+    );
+    assert!(
+        spl_nb_imp
+            .build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some())
+    );
+    let spl_nb_r = data.eval(spl_nb_imp.build, &[MaxEs]);
+    assert_no_unsupported_stat(
+        &spl_nb_r,
+        "local_soul_core_gain_benefits_from_boots_as_well",
+    );
+
+    // Buckler + 60% socketed effect + Idol of Silk must NOT silently drop companions_gain_onslaught_when_you_parry.
+    let buckler_raw = "Rarity: RARE\nTest Buckler\nLeather Buckler\nEvasion: 100\nSockets: S\nRune: Idol of Silk\nImplicits: 1\n{enchant}{rune}15% increased Block chance while your Companion is in your Presence\n60% increased effect of Socketed Augment Items";
+    let buckler_imp = data.code(&encode_pob_xml(&build_xml(
+        90,
+        "Ranger",
+        &[EMPTY_TREE, &gear_xml(&[("Weapon 2", buckler_raw)])],
+    )));
+    let buckler_r = data.eval(buckler_imp.build, &[BlockChance]);
+    assert!(!buckler_r.complete);
+    assert_rejected_stat(
+        &buckler_r,
+        "unverified_socket_grants",
+        "companions_gain_onslaught_when_you_parry",
+    );
+
+    // 2x Fox Idol on a +60% socketed effect chest normalizes cleanly without error.
+    let double_fox = "Rarity: RARE\nTwin Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S S\nRune: Fox Idol\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n60% increased effect of Socketed Augment Items";
+    let df_imp = data.code(&encode_pob_xml(&build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &gear_xml(&[("Body Armour", double_fox)])],
+    )));
+    assert!(
+        df_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        df_imp.build.import_unsupported
+    );
+    checked(data.eval(df_imp.build, &[MaxEs]));
+
+    // Shaman (Bonded) + Fox Idol + Idol with combat Bonded (`Serpent Idol` -> +5% Chaos Res Bonded):
+    // Bonded is NOT doubled and modeled_slots counts Fox Idol.
+    let fox_combat = "Rarity: RARE\nFox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S S\nRune: Fox Idol\nRune: Rabbit Idol\nImplicits: 4\n{enchant}{rune}12% increased Rarity of Items found\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Bonded: 10% increased Quantity of Gold Dropped by Slain Enemies\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers";
+    let fox_imp = data.code(&encode_pob_xml(&build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &gear_xml(&[("Body Armour", fox_combat)])],
+    )));
+    let mut shaman_fox = fox_imp.build.clone();
+    shaman_fox.skill_level = Some(level_20("ArcPlayer"));
+    let non_shaman_r = checked(data.eval(shaman_fox.clone(), &[MainHandAvgHit]));
+    add_stat(
+        &mut shaman_fox,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let shaman_r = checked(data.eval(shaman_fox, &[MainHandAvgHit]));
+    // Shaman adds: 1 slot for ascendancy_shaman_gain_additional_socketable_mods + 1 slot for Fox Idol's
+    // own Bonded (+5% to Quality of all Skills), while keeping Rabbit Idol's Bonded once (not doubled).
+    assert_eq!(
+        shaman_r.coverage_gate.modeled_slots,
+        non_shaman_r.coverage_gate.modeled_slots + 2
+    );
+    // Fox Idol's Bonded (+5% quality on ArcPlayer) must apply once, matching quality=5.
+    let mut arc_q5 = fox_imp.build;
+    arc_q5.skill_level = Some(level_20("ArcPlayer"));
+    arc_q5.skill_quality = 5;
+    let q5_hit = checked(data.eval(arc_q5, &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+    approx(shaman_r.metrics[&MainHandAvgHit], q5_hit);
 }

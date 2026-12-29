@@ -591,13 +591,38 @@ impl<'a> ItemDecodeSink<'a> {
         if let Some((_, runes, _)) = item {
             rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
         }
-        let augments = item.and_then(|(hdr, n, _)| {
-            let class = hdr.socket_class?;
+        let augments = if let Some((hdr, n, _)) = item
+            && let Some(class) = hdr.socket_class
+            && let Some(pack) = self.pack
+        {
             if hdr.runes.is_empty() {
-                return None;
+                if n == 0 {
+                    crate::Augments::strip_empty_socket_mods(&mut rows);
+                }
+                None
+            } else {
+                match crate::Augments::new(hdr.runes.clone()).normalize(&mut rows, n, class, pack) {
+                    Ok(aug) => Some(aug),
+                    Err(missing) => {
+                        if missing.is_empty() {
+                            self.unsupported.log0(
+                                prefix,
+                                "socket_grants",
+                                "unverified_socket_grants",
+                            );
+                        } else {
+                            for stat_id in missing {
+                                self.unsupported
+                                    .log0(prefix, stat_id, "unverified_socket_grants");
+                            }
+                        }
+                        None
+                    }
+                }
             }
-            crate::Augments::new(hdr.runes.clone()).normalize(&mut rows, n, class, self.pack?)
-        });
+        } else {
+            None
+        };
         if let Some(pack) = self.pack {
             explicit_effects(&mut rows, mods, pack);
         }

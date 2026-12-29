@@ -1324,4 +1324,50 @@ fn track1c_minions_allies_and_presence_mechanics() {
         let b = passive_build("deferred", &[(stat, 1.)]);
         assert_rejected_stat(&eval_pack(&pack, b, &[MaxLife]), "complex_mechanic", stat);
     }
+
+    // 7. Cross-actor isolation: SparkPlayer + secondary Squire must NOT inherit Spark's duration,
+    //    must reject base_minion_duration_+% and main-skill Feeding Frenzy II, and UnearthPlayer
+    //    with Prolonged Duration II + skill-source base_minion_duration_+% must apply each once.
+    let mut spark_squire = BuildSpec {
+        skill_level: Some(level_20("SparkPlayer")),
+        has_squire: true,
+        packets: vec![skill_pkt(
+            "sup:ff2_direct",
+            "SparkPlayer",
+            &[("feeding_frenzy_minion_damage_taken_+%_final", 30.)],
+        )],
+        ..Default::default()
+    };
+    link_main_support(&mut spark_squire, "SupportFeedingFrenzyPlayerTwo");
+    add_stat(&mut spark_squire, "m_dur", "base_minion_duration_+%", 20.);
+    let ss_r = eval_pack(&pack, spark_squire, &[CombinedDps, MinionDps]);
+    assert!(!ss_r.skill_use.contains_key("minion_duration_seconds"));
+    assert!(!ss_r.skill_use.contains_key("minion_damage_taken_mult"));
+    assert_rejected_stat(&ss_r, "unexecuted_mod_key", "base_minion_duration_+%");
+    assert_rejected_stat(
+        &ss_r,
+        "unexecuted_mod_key",
+        "feeding_frenzy_minion_damage_taken_+%_final",
+    );
+    assert_reason(&ss_r, "inapplicable_support");
+
+    let mut unearth = BuildSpec {
+        skill_level: Some(level_20("UnearthPlayer")),
+        minion: Some(explicit_minion(100., 1.)),
+        packets: vec![skill_pkt(
+            "sup:mdur",
+            "UnearthPlayer",
+            &[("base_minion_duration_+%", 20.)],
+        )],
+        ..Default::default()
+    };
+    link_main_support(&mut unearth, "ProlongedDurationSupportPlayerTwo");
+    let unearth_r = eval_pack(&pack, unearth, &[CombinedDps, MinionDps]);
+    assert_no_unsupported_stat(&unearth_r, "base_minion_duration_+%");
+    assert_no_unsupported_stat(
+        &unearth_r,
+        "support_more_duration_skill_effect_duration_+%_final",
+    );
+    // 15s base * (1 + 20% inc) * (1 + 35% more) = 24.3s (each applied exactly once).
+    approx(unearth_r.skill_use["minion_duration_seconds"], 24.3);
 }

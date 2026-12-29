@@ -488,7 +488,7 @@ const PKT_REJECTED: u8 = 16;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedBuild {
-    effects: Vec<(SlotKind, u8, usize, BoundEffect)>,
+    pub(super) effects: Vec<(SlotKind, u8, usize, BoundEffect)>,
     pub post_hit: Vec<PluginId>,
     pub action: Option<Action>,
     pub ambrosia: Option<(f64, f64)>,
@@ -504,6 +504,24 @@ pub(crate) struct ResolvedBuild {
     buff_vars: BTreeSet<ScenarioVar>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub coverage_gate: CoverageGate,
+}
+
+impl ResolvedBuild {
+    pub(super) fn has_main_frenzy_var_effect(&self) -> bool {
+        self.effects.iter().any(|(_, flags, _, bound)| {
+            flags & PKT_SKILL_SRC != 0
+                && matches!(&bound.op, EffectOp::Mod { tags, .. } if tags.iter().any(|t| matches!(
+                    t,
+                    ModTag::PerVar {
+                        var: ScenarioVar::FrenzyChargesOnUse,
+                        ..
+                    } | ModTag::VarThresh {
+                        var: ScenarioVar::FrenzyChargesOnUse,
+                        ..
+                    }
+                )))
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1016,37 +1034,14 @@ pub(crate) fn evaluate_pipeline(
             skill_use.insert("life_on_minion_revive".into(), revive_life);
         }
     }
-    if let Some((consume_pct, gain_per_charge)) = resolved.ambrosia {
-        let mana_flasks: Vec<_> = flasks
-            .iter()
-            .filter(|f| {
-                f.charm_slot.is_none()
-                    && pack
-                        .and_then(|p| p.base_item(&f.base_id))
-                        .and_then(|b| b.flask)
-                        .is_some_and(|p| p.mana > 0)
-            })
-            .collect();
-        match mana_flasks.as_slice() {
-            [mana] => {
-                let consumed = (f64::from(mana.max_charges) * consume_pct / 100.0).floor();
-                let extra = consumed * gain_per_charge;
-                snap.ambrosia = extra;
-                if consumed > 0. {
-                    skill_use.insert("ambrosia_charges_consumed".into(), consumed);
-                    skill_use.insert("ambrosia_extra_lightning_pct".into(), extra);
-                }
-            }
-            [] => {}
-            _ => {
-                resolved.coverage_gate.unsupported.log0(
-                    "ambrosia",
-                    "consume_%_of_maximum_mana_flask_charges_on_skill_use",
-                    "ambiguous_flask_base",
-                );
-            }
-        }
-    }
+    flasks::apply_ambrosia(
+        resolved.ambrosia,
+        &flasks,
+        pack,
+        &mut snap,
+        &mut skill_use,
+        &mut resolved.coverage_gate,
+    );
     if let Some(delay) = resolved.minion_death_delay {
         skill_use.insert("minion_death_delay_seconds".into(), delay);
     }
@@ -1533,6 +1528,11 @@ fn stage1_resolve(
                     && pkt_flags & PKT_SKILL_SRC != 0
                     && pkt_flags & PKT_PLAYER != 0
                     && !build.deals_no_damage
+                    && crate::resolve::has_ci(&build.active_skill_types, "Hit")
+                    && build.trigger_group.is_none()
+                    && !["UsedByProxy", "Triggered", "Persistent"]
+                        .iter()
+                        .any(|t| crate::resolve::has_ci(&build.active_skill_types, t))
                     && ambrosia.is_none()
                     && let [consume, gain] = eff.slot_values.as_slice()
                     && consume.value > 0.
@@ -1627,6 +1627,9 @@ fn stage2_actor_inputs(
     buffs: &[buffs::BuffInput],
 ) -> ActorInputs {
     let granted_shade = buffs.iter().any(|b| b.shade.is_some());
+    let has_minion_dur = minions::has_minion_duration(build, &resolved.effects);
+    let main_double_charges = charges::double_effect_kinds(build, resolved, buffs, true);
+    let global_double_charges = charges::double_effect_kinds(build, resolved, buffs, false);
     let action_limit = resolved.action.and_then(Action::limit_scope);
     let limited = resolved.limit.is_some()
         || resolved.shade.is_some_and(|s| s.limited)
@@ -1858,13 +1861,21 @@ fn stage2_actor_inputs(
                                 .is_some_and(|v| v > 0.)
                                 || build.base_ignite_dps > 0. && *req == TagMask::IGNITE)
                     }
-                    ModKey::ChargeRetention | ModKey::ChargeDoubleEffect => {
+                    ModKey::ChargeRetention => {
                         let kinds = if is_src {
                             skill_charges(build, resolved.action)
-                        } else if resolved.regulation && *k == ModKey::ChargeRetention {
+                        } else if resolved.regulation {
                             TagMask::POWER | TagMask::FRENZY | TagMask::ENDURANCE
                         } else {
                             resolved.charge_types
+                        };
+                        kinds != TagMask::NONE && kinds.matches(*req, *exc)
+                    }
+                    ModKey::ChargeDoubleEffect => {
+                        let kinds = if is_src {
+                            main_double_charges
+                        } else {
+                            global_double_charges
                         };
                         kinds != TagMask::NONE && kinds.matches(*req, *exc)
                     }
@@ -1900,10 +1911,7 @@ fn stage2_actor_inputs(
                     ModKey::LocalWeaponRallyPct if *t == TargetSel::SelfItem => {
                         !is_squire_pkt && roll > 0.
                     }
-                    ModKey::SkillDuration if *t == TargetSel::Minion => {
-                        build.minion.is_some()
-                            && has_mod(ModKey::SkillDuration, TagMask::NONE, false)
-                    }
+                    ModKey::SkillDuration if *t == TargetSel::Minion => has_minion_dur,
                     ModKey::KnockbackLimit => {
                         is_src
                             && slot_v(0) > 0.
@@ -1948,7 +1956,10 @@ fn stage2_actor_inputs(
                         build.minion.as_ref().is_some_and(|m| !m.deals_no_damage)
                     }
                     ModKey::DamageTaken if *t == TargetSel::Minion => {
-                        build.minion.is_some()
+                        build
+                            .minion
+                            .as_ref()
+                            .is_some_and(|m| !is_src || !m.is_secondary)
                             || buffs.iter().any(|b| {
                                 b.pack.is_some()
                                     && (!is_src
@@ -2098,7 +2109,7 @@ fn stage2_actor_inputs(
                     if local_proc || *t == TargetSel::BuffOwner {
                         mods.add(TargetSel::Player, *k, e);
                     } else if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
-                        if to_p && to_m {
+                        if to_p && to_m && *k != ModKey::SkillDuration {
                             mods.add(TargetSel::Player, *k, e.clone());
                             mods.add(TargetSel::Minion, *k, e);
                         } else if to_p {
@@ -2265,6 +2276,7 @@ fn stage2_actor_inputs(
             .collect()
     };
     let settled_weapons = settle_list(&build.weapons, &local_w, build.weapon_quality);
+    // shortcut: dual-wield RallyAura assumes each hand stacks additively, pending in-game confirmation.
     for w in &settled_weapons {
         if w.lw.ally_rally_pct <= 0. {
             continue;

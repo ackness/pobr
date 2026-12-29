@@ -28,6 +28,26 @@ pub(super) fn grant_kind(set: &SkillStatSetRecord, pack: &GamePack) -> Option<T>
     }
 }
 
+pub(super) fn double_effect_kinds(
+    build: &super::BuildSpec,
+    resolved: &ResolvedBuild,
+    buffs: &[super::buffs::BuffInput],
+    is_src: bool,
+) -> T {
+    let mut kinds = resolved.action.map_or(T::NONE, super::Action::charges);
+    if crate::resolve::has_ci(&build.active_skill_types, "SkillConsumesFrenzyChargesOnUse")
+        && resolved.has_main_frenzy_var_effect()
+    {
+        kinds |= T::FRENZY;
+    }
+    if !is_src {
+        for b in buffs {
+            kinds |= b.charge_kind;
+        }
+    }
+    kinds
+}
+
 impl StatSnapshot {
     // Record this use only after secondary skills settle. Retained charges still count.
     pub(super) fn consume_charges(
