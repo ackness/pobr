@@ -524,20 +524,6 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   await edit(tabs.a.setScenarioVar, "frenzy_charges", 0);
   expect(tabs.a.build.use_max_charges).toEqual([true, false, true]);
   expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
-  for (const key of [
-    "seconds_since_enemy_hit_you",
-    "missing_mana_pct",
-    "reserved_nightguard",
-    "persistent_minion_types_in_presence",
-    "nearby_secondary_enemies",
-    "nearby_enemies",
-    "rage",
-  ]) {
-    await edit(tabs.a.setScenarioVar, key, 0);
-    expect(tabs.a.build.scenario?.vars?.[key]).toBe(0);
-    await edit(tabs.a.setScenarioVar, key);
-    expect(tabs.a.build.scenario?.vars?.[key]).toBeUndefined();
-  }
 
   if (!isPob) return;
   const secondGroup = tabs.a.skillGroups[1].id;
@@ -592,6 +578,19 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   expect(tabs.a.notes).toBe("keep");
 });
 
+test("optional scenario values keep an explicit zero until cleared", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+  const keys = [
+    "seconds_since_enemy_hit_you", "missing_mana_pct", "reserved_nightguard",
+    "persistent_minion_types_in_presence", "nearby_secondary_enemies", "nearby_enemies", "rage",
+  ];
+  for (const value of [0, undefined]) {
+    await edit(() => { for (const key of keys) tabs.a.setScenarioVar(key, value); });
+    for (const key of keys) expect(tabs.a.build.scenario?.vars?.[key]).toBe(value);
+  }
+});
+
 test("exact enemy rarity switches in one edit and leaves the broader condition independent", async () => {
   await using app = createWorkbench();
   const tabs = await app.render(h(ScenarioPanel));
@@ -620,7 +619,7 @@ test("wrapped modifiers stay in source order across language boundaries", async 
       }));
     },
   });
-  const tabs = await app.render(h(ScenarioPanel));
+  const tabs = await app.render(null);
   await edit(tabs.a.applyCustomMods, "First\nSecond\n力量\nLast", "en");
   expect(tabs.a.build.packets?.at(-1)?.slots.map((s) => s.stat_id)).toEqual(["First\nSecond", "力量", "Last"]);
   expect(tabs.a.build.import_unsupported ?? []).toEqual([]);
