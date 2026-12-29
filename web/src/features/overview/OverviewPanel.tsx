@@ -79,7 +79,7 @@ function SkillDamage({ fallback }: { fallback: string }) {
   const request = useMemo(() => {
     if (!catalog || !evalReport || !others.length) return null;
     return async (signal: AbortSignal) =>
-      await evaluateGroups(build, others, evalBatch, signal, ["combined_dps", "minion_dps"], catalog) ?? [];
+      await evaluateGroups(build, others, evalBatch, signal, ["combined_dps", "minion_dps"]) ?? [];
   }, [build, catalog, evalReport, others, evalBatch]);
   const { data, error } = useAnalysis(request);
   const rows = (active ? [active, ...others] : others).map((item) => {

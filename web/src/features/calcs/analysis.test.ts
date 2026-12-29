@@ -69,7 +69,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
     complete: [true, false],
     unsupported_counts: [0, 2],
   }));
-  const result = await fullDps(createBlankBuild(), groups, batch, signal, catalog);
+  const result = await fullDps(createBlankBuild(), groups, batch, signal);
   expect(batch).toHaveBeenCalledTimes(1);
   expect(batch.mock.calls[0][0]).toMatchObject([
     [
@@ -87,9 +87,11 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
         skill_level: ["Second", 21],
         linked_supports: ["S"],
         linked_support_levels: [["S", 3]],
+        linked_group_actives: ["First", "Second"],
       },
     ],
   ]);
+  expect("linked_group_actives" in batch.mock.calls[0][0][0][0]).toBe(false);
   expect(result).toEqual({
     rows: [
       { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0 },
@@ -100,7 +102,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
   });
 });
 
-test("Full DPS and evaluateGroups forward catalog to strip sibling-only supports", async () => {
+test("Full DPS and evaluateGroups forward full supports and linked_group_actives for Core RPN", async () => {
   const catalog = buildCatalogIndex({
     meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
     classes: [],
@@ -108,56 +110,85 @@ test("Full DPS and evaluateGroups forward catalog to strip sibling-only supports
     passives: [],
     minions: [],
     skills: [
-      { id: "SparkPlayer", name: "Spark", color: 3, types: ["Duration", "Hit", "Lightning", "Projectile", "Spell"] },
-      { id: "ElementalWeaknessPlayer", name: "Elemental Weakness", color: 3, is_curse: true, types: ["AppliesCurse", "Area", "Duration", "Spell"] },
-      { id: "SupportAddedFireDamagePlayer", name: "Added Fire", color: 1, is_support: true, allowed: ["Hit"] },
-      { id: "SupportHexBloomPlayer", name: "Hex Bloom", color: 3, is_support: true, allowed: ["AppliesCurse"] },
+      { id: "ArcPlayer", name: "Arc", color: 3, types: ["Hit", "Lightning", "Spell"] },
+      { id: "SparkPlayer", name: "Spark", color: 3, types: ["Duration", "Hit", "Lightning", "Spell"] },
+      { id: "RaiseZombiePlayer", name: "Raise Zombie", color: 3, is_minion: true, types: ["CreatesMinion", "Minion"] },
+      { id: "SupportArcaneSurgePlayer", name: "Arcane Surge", color: 3, is_support: true },
+      { id: "ProlongedDurationSupportPlayer", name: "Prolonged Duration", color: 3, is_support: true },
+      { id: "SupportAncestralAidPlayer", name: "Ancestral Aid", color: 1, is_support: true },
     ],
   });
-  const multiGroup: ParsedSkillGroup = {
+  const arcSpark: ParsedSkillGroup = {
     ...group,
-    id: "spark-curse",
+    id: "arc-spark",
     gems: [
+      { ...gem, skillId: "ArcPlayer" },
       { ...gem, skillId: "SparkPlayer" },
-      { ...gem, skillId: "ElementalWeaknessPlayer" },
-      { ...gem, skillId: "SupportAddedFireDamagePlayer", isSupport: true, level: 2 },
-      { ...gem, skillId: "SupportHexBloomPlayer", isSupport: true, level: 1 },
+      { ...gem, skillId: "SupportArcaneSurgePlayer", isSupport: true, level: 2 },
+      { ...gem, skillId: "ProlongedDurationSupportPlayer", isSupport: true, level: 1 },
     ],
   };
-  const selected = damageGroups([multiGroup], catalog);
+  const arcZombie: ParsedSkillGroup = {
+    ...group,
+    id: "arc-zombie",
+    gems: [
+      { ...gem, skillId: "ArcPlayer" },
+      { ...gem, skillId: "RaiseZombiePlayer" },
+      { ...gem, skillId: "SupportAncestralAidPlayer", isSupport: true, level: 1 },
+    ],
+  };
+  const selected = damageGroups([arcSpark, arcZombie], catalog);
   const fullBatch = mock(async () => ({
     metric_ids: [...DPS_COLUMNS],
-    values: [100, 0, 0, 0, 100],
-    complete: [true],
-    unsupported_counts: [0],
+    values: [100, 0, 0, 0, 100, 80, 0, 0, 0, 80],
+    complete: [true, false],
+    unsupported_counts: [0, 1],
   }));
-  await fullDps(createBlankBuild(), selected, fullBatch, signal, catalog);
+  await fullDps(createBlankBuild(), selected, fullBatch, signal);
   expect(fullBatch).toHaveBeenCalledTimes(1);
   expect(fullBatch.mock.calls[0][0]).toMatchObject([
     [
       {
         op: "set_skill_group",
-        skill_level: ["SparkPlayer", 19],
-        linked_supports: ["SupportAddedFireDamagePlayer"],
-        linked_support_levels: [["SupportAddedFireDamagePlayer", 2]],
+        skill_level: ["ArcPlayer", 19],
+        linked_supports: ["SupportArcaneSurgePlayer", "ProlongedDurationSupportPlayer"],
+        linked_support_levels: [["SupportArcaneSurgePlayer", 2]],
+        linked_group_actives: ["ArcPlayer", "SparkPlayer"],
+      },
+    ],
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["ArcPlayer", 19],
+        linked_supports: ["SupportAncestralAidPlayer"],
+        linked_group_actives: ["ArcPlayer", "RaiseZombiePlayer"],
       },
     ],
   ]);
 
   const evalBatch = mock(async () => ({
     metric_ids: ["combined_dps", "minion_dps"],
-    values: [100, 0],
-    complete: [true],
-    unsupported_counts: [0],
+    values: [100, 0, 80, 0],
+    complete: [true, false],
+    unsupported_counts: [0, 1],
   }));
-  await evaluateGroups(createBlankBuild(), selected, evalBatch, signal, ["combined_dps", "minion_dps"], catalog);
+  await evaluateGroups(createBlankBuild(), selected, evalBatch, signal, ["combined_dps", "minion_dps"]);
   expect(evalBatch).toHaveBeenCalledTimes(1);
   expect(evalBatch.mock.calls[0][0]).toMatchObject([
     [
       {
         op: "set_skill_group",
-        skill_level: ["SparkPlayer", 19],
-        linked_supports: ["SupportAddedFireDamagePlayer"],
+        skill_level: ["ArcPlayer", 19],
+        linked_supports: ["SupportArcaneSurgePlayer", "ProlongedDurationSupportPlayer"],
+        linked_group_actives: ["ArcPlayer", "SparkPlayer"],
+      },
+    ],
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["ArcPlayer", 19],
+        linked_supports: ["SupportAncestralAidPlayer"],
+        linked_group_actives: ["ArcPlayer", "RaiseZombiePlayer"],
       },
     ],
   ]);
@@ -166,16 +197,16 @@ test("Full DPS and evaluateGroups forward catalog to strip sibling-only supports
 test("no selection, missing batch API and malformed rows never produce a zero or partial sum", async () => {
   const batch = mock(async () => null);
   const build = createBlankBuild();
-  expect(await fullDps(build, [], batch, signal, null)).toBeNull();
+  expect(await fullDps(build, [], batch, signal)).toBeNull();
   expect(batch).not.toHaveBeenCalled();
   const groups = damageGroups([group], null);
-  expect(await fullDps(build, groups, batch, signal, null)).toBeNull();
+  expect(await fullDps(build, groups, batch, signal)).toBeNull();
   expect(await fullDps(build, groups, async () => ({
     metric_ids: [...DPS_COLUMNS],
     values: [1],
     complete: [true],
     unsupported_counts: [0],
-  }), signal, null)).toBeNull();
+  }), signal)).toBeNull();
 });
 
 const stat = { stat_id: "life", value: 27, is_local: false };

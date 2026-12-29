@@ -593,185 +593,66 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     expect(triggerBuild.meta_links).toEqual({});
   }
 
-  // GA2 #1: multi-active RPN routing in `syncSkillGroups` and `applySkillGroupToBuild`.
-  const rpnCatalog = buildCatalogIndex({
+  // Finding #1: Web forwards full group supports plus `linked_group_actives` / `buff_group_actives`
+  // for multi-active groups so Core `GroupRpn` is the sole authority (zero Web RPN guessing).
+  const groupCatalog = buildCatalogIndex({
     meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
     classes: [], bases: [], passives: [], minions: [], skills: [
-      {
-        id: "EnduringLegacyReservationPlayer", name: "Enduring Legacy", color: 4,
-        types: ["Buff", "HasReservation", "Meta", "OngoingSkill", "Persistent"],
-        additional_granted_effects: ["SupportEnduringLegacyReservationPlayer"],
-      },
-      {
-        id: "DreadBannerReservationPlayer", name: "Dread Banner", color: 4, is_buff: true,
-        types: ["Area", "Banner", "Buff", "Duration", "HasReservation", "OngoingSkill", "Persistent"],
-        additional_granted_effects: ["DreadBannerPlayer"],
-      },
-      {
-        id: "DreadBannerPlayer", name: "Dread Banner", color: 4,
-        types: ["Area", "Aura", "Banner", "Buff", "Duration"],
-      },
-      {
-        id: "WarBannerReservationPlayer", name: "War Banner", color: 4, is_buff: true,
-        types: ["Area", "Banner", "Buff", "Duration", "HasReservation", "OngoingSkill", "Persistent"],
-        additional_granted_effects: ["WarBannerPlayer"],
-      },
-      {
-        id: "WarBannerPlayer", name: "War Banner", color: 4,
-        types: ["Area", "Aura", "Banner", "Buff", "Duration"],
-      },
-      {
-        id: "BlasphemyPlayer", name: "Blasphemy", color: 3,
-        types: ["Area", "AreaSpell", "Aura", "Buff", "HasReservation", "IsBlasphemy", "Meta", "OngoingSkill", "Persistent"],
-        additional_granted_effects: ["SupportBlasphemyPlayer"],
-      },
-      {
-        id: "EnfeeblePlayer", name: "Enfeeble", color: 3, is_curse: true,
-        types: ["AppliesCurse", "Area", "AreaSpell", "Duration", "Spell"],
-      },
-      {
-        id: "TemporalChainsPlayer", name: "Temporal Chains", color: 3, is_curse: true,
-        types: ["AppliesCurse", "Area", "AreaSpell", "Duration", "Spell"],
-      },
-      {
-        id: "WerewolfPackPlayer", name: "Werewolf Pack", color: 2, is_buff: true, is_minion: true,
-        types: ["Companion", "CreatesCompanion", "CreatesMinion", "CreatesPackCompanion", "HasReservation", "Minion", "Persistent", "Physical"],
-      },
-      {
-        id: "ElementalWeaknessPlayer", name: "Elemental Weakness", color: 3, is_curse: true,
-        types: ["AppliesCurse", "Area", "AreaSpell", "Duration", "Spell"],
-      },
-      {
-        id: "SummonSkeletonPlayer", name: "Summon Skeleton", color: 3, is_minion: true,
-        types: ["CreatesMinion", "HasReservation", "Minion", "Persistent"],
-      },
-      {
-        id: "DemonMagusPlayer", name: "Demon Magus", color: 3, is_minion: true,
-        types: ["AttackInPlace", "Companion", "CreatesCompanion", "CreatesDemonMinion", "CreatesMinion", "HasReservation", "Meta", "Minion", "Persistent", "Singlular"],
-        additional_granted_effects: ["SupportDemonMagusPlayer"],
-      },
-      {
-        id: "FrostBombPlayer", name: "Frost Bomb", color: 3,
-        types: ["Area", "AreaSpell", "Cold", "Cooldown", "Duration", "Hit", "Spell"],
-      },
-      {
-        id: "SquireCompanionPlayer", name: "Squire Companion", color: 1, is_minion: true,
-        types: ["AttackInPlace", "Companion", "CreatesCompanion", "CreatesMinion", "HasReservation", "Meta", "Minion", "Persistent"],
-        additional_granted_effects: ["SquireCompanionSupport"],
-      },
-      {
-        id: "SunderPlayer", name: "Sunder", color: 1,
-        types: ["Area", "Attack", "Duration", "Hit", "Melee", "Slam"],
-      },
-      {
-        id: "MetaCastOnCritPlayer", name: "Cast on Critical", color: 3,
-        types: ["Buff", "GeneratesEnergy", "HasReservation", "Meta", "OngoingSkill", "Persistent", "TriggersOtherSkill"],
-      },
-      {
-        id: "SupportExpansePlayer", name: "Expanse", color: 3, is_support: true,
-        allowed: ["Area", "MinionsCanExplode"],
-        excluded: ["Cooldown", "SupportedByExpanse", "NOT", "AND", "UsedByProxy", "Triggered", "Persistent", "CannotHaveCooldown"],
-      },
-      {
-        id: "SupportVitalityPlayerTwo", name: "Vitality II", color: 1, is_support: true,
-        allowed: ["Persistent", "Buff", "AND"],
-      },
-      {
-        id: "SupportMagnifiedAreaPlayerTwo", name: "Magnified Area II", color: 3, is_support: true,
-        allowed: ["Area", "MinionsCanExplode"],
-      },
-      {
-        id: "SupportRitualisticCursePlayer", name: "Ritualistic Curse", color: 3, is_support: true,
-        allowed: ["AppliesCurse"],
-      },
-      {
-        id: "SupportMeatShieldPlayerTwo", name: "Meat Shield II", color: 3, is_support: true,
-        allowed: ["CreatesMinion"],
-        excluded: ["MinionsAreUndamagable"],
-      },
-      {
-        id: "SupportHexBloomPlayer", name: "Hex Bloom", color: 3, is_support: true,
-        allowed: ["AppliesCurse"],
-      },
-      {
-        id: "SupportAddedFireDamagePlayer", name: "Added Fire", color: 1, is_support: true,
-        allowed: ["Hit"],
-      },
-      {
-        id: "SupportPotentExposurePlayer", name: "Potent Exposure", color: 3, is_support: true,
-        allowed: ["Hit", "Spell", "DamageOverTime", "Attack"],
-      },
-      {
-        id: "SupportRapidCastingPlayerThree", name: "Rapid Casting III", color: 3, is_support: true,
-        allowed: ["Spell"],
-        excluded: ["Instant", "FixedCastTime", "NoAttackOrCastTime"],
-      },
-      {
-        id: "SupportRapidAttacksPlayerTwo", name: "Rapid Attacks II", color: 2, is_support: true,
-        allowed: ["Attack"],
-        excluded: ["Herald", "NoAttackOrCastTime"],
-      },
-      {
-        id: "SupportBoundlessEnergyPlayerTwo", name: "Boundless Energy II", color: 3, is_support: true,
-        allowed: ["GeneratesEnergy"],
-      },
+      { id: "ArcPlayer", name: "Arc", color: 3, types: ["Hit", "Lightning", "Spell"] },
+      { id: "SparkPlayer", name: "Spark", color: 3, types: ["Duration", "Hit", "Lightning", "Spell"] },
+      { id: "RaiseZombiePlayer", name: "Raise Zombie", color: 3, is_minion: true, types: ["CreatesMinion", "Minion"] },
+      { id: "WerewolfPackPlayer", name: "Werewolf Pack", color: 2, is_buff: true, is_minion: true, types: ["CreatesMinion", "Persistent"] },
+      { id: "ElementalWeaknessPlayer", name: "Elemental Weakness", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "SupportArcaneSurgePlayer", name: "Arcane Surge", color: 3, is_support: true },
+      { id: "ProlongedDurationSupportPlayer", name: "Prolonged Duration", color: 3, is_support: true },
+      { id: "SupportAncestralAidPlayer", name: "Ancestral Aid", color: 1, is_support: true },
+      { id: "SupportMeatShieldPlayerTwo", name: "Meat Shield II", color: 3, is_support: true },
+      { id: "SupportHexBloomPlayer", name: "Hex Bloom", color: 3, is_support: true },
     ],
   });
 
-  // 1. Enduring Legacy + Banners + Expanse + Vitality II (BD 42 shape).
-  const bd42Group: ParsedSkillGroup = {
+  // 1. Arc + Spark + Arcane Surge + Prolonged Duration keeps BOTH supports and sends `linked_group_actives`.
+  const arcSparkGroup: ParsedSkillGroup = {
     ...pobGroups[0],
     gems: [
-      gem("EnduringLegacyReservationPlayer", 20),
-      gem("DreadBannerReservationPlayer", 20),
-      gem("WarBannerReservationPlayer", 20),
-      gem("SupportExpansePlayer", 1, 0, true),
-      gem("SupportVitalityPlayerTwo", 1, 0, true),
+      gem("ArcPlayer", 20),
+      gem("SparkPlayer", 20),
+      gem("SupportArcaneSurgePlayer", 1, 0, true),
+      gem("ProlongedDurationSupportPlayer", 1, 0, true),
     ],
   };
-  const bd42Synced = syncSkillGroups(createBlankBuild(), [bd42Group], [bd42Group], rpnCatalog);
-  expect(bd42Synced.active_buff_supports).toEqual([
-    ["DreadBannerReservationPlayer", "SupportExpansePlayer"],
-    ["DreadBannerReservationPlayer", "SupportVitalityPlayerTwo"],
-    ["WarBannerReservationPlayer", "SupportExpansePlayer"],
-    ["WarBannerReservationPlayer", "SupportVitalityPlayerTwo"],
+  const arcSparkBuild = applySkillGroupToBuild(createBlankBuild(), arcSparkGroup, groupCatalog);
+  expect(arcSparkBuild.linked_supports).toEqual([
+    "SupportArcaneSurgePlayer",
+    "ProlongedDurationSupportPlayer",
   ]);
-  expect(applySkillGroupToBuild(bd42Synced, bd42Group, rpnCatalog).linked_supports).toEqual([]);
-  expect(
-    applySkillGroupToBuild(bd42Synced, { ...bd42Group, mainActiveSkill: 2 }, rpnCatalog).linked_supports,
-  ).toEqual(["SupportExpansePlayer", "SupportVitalityPlayerTwo"]);
-  // Unclaimed inapplicable support on meta host stays in `linked_supports` so Core fails closed.
-  const bd42WithBad = { ...bd42Group, gems: [...bd42Group.gems, gem("SupportMeatShieldPlayerTwo", 1, 0, true)] };
-  expect(applySkillGroupToBuild(bd42Synced, bd42WithBad, rpnCatalog).linked_supports).toEqual([
-    "SupportMeatShieldPlayerTwo",
-  ]);
+  expect(arcSparkBuild.linked_group_actives).toEqual(["ArcPlayer", "SparkPlayer"]);
 
-  // 2. Blasphemy + 2 Curses + Magnified Area II + Ritualistic Curse (BD 50 shape).
-  const bd50Group: ParsedSkillGroup = {
+  // 2. Arc + Raise Zombie + SupportAncestralAidPlayer keeps Ancestral Aid so Core fails closed.
+  const arcZombieGroup: ParsedSkillGroup = {
     ...pobGroups[0],
     gems: [
-      gem("BlasphemyPlayer", 20),
-      gem("EnfeeblePlayer", 20),
-      gem("TemporalChainsPlayer", 20),
-      gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true),
-      gem("SupportRitualisticCursePlayer", 1, 0, true),
+      gem("ArcPlayer", 20),
+      gem("RaiseZombiePlayer", 20),
+      gem("SupportAncestralAidPlayer", 1, 0, true),
     ],
   };
-  const bd50Synced = syncSkillGroups(createBlankBuild(), [bd50Group], [bd50Group], rpnCatalog);
-  expect(bd50Synced.active_buff_supports).toEqual([
-    ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
-    ["EnfeeblePlayer", "SupportRitualisticCursePlayer"],
-    ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
-    ["TemporalChainsPlayer", "SupportRitualisticCursePlayer"],
-  ]);
-  expect(applySkillGroupToBuild(bd50Synced, bd50Group, rpnCatalog).linked_supports).toEqual([]);
-  const bd50WithVit = { ...bd50Group, mainActiveSkill: 2, gems: [...bd50Group.gems, gem("SupportVitalityPlayerTwo", 1, 0, true)] };
-  expect(applySkillGroupToBuild(bd50Synced, bd50WithVit, rpnCatalog).linked_supports).toEqual([
-    "SupportMagnifiedAreaPlayerTwo",
-    "SupportRitualisticCursePlayer",
-  ]);
+  const arcZombieBuild = applySkillGroupToBuild(createBlankBuild(), arcZombieGroup, groupCatalog);
+  expect(arcZombieBuild.linked_supports).toEqual(["SupportAncestralAidPlayer"]);
+  expect(arcZombieBuild.linked_group_actives).toEqual(["ArcPlayer", "RaiseZombiePlayer"]);
 
-  // 3. WerewolfPack + ElementalWeakness + MeatShield II + HexBloom + AddedFire.
+  // 3. Switching to a single-active group or empty selection clears `linked_group_actives`.
+  const soloArcGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    gems: [gem("ArcPlayer", 20), gem("SupportArcaneSurgePlayer", 1, 0, true)],
+  };
+  const soloArcBuild = applySkillGroupToBuild(arcSparkBuild, soloArcGroup, groupCatalog);
+  expect(soloArcBuild.linked_supports).toEqual(["SupportArcaneSurgePlayer"]);
+  expect(soloArcBuild.linked_group_actives).toBeUndefined();
+  expect(applySkillGroupToBuild(arcSparkBuild, undefined, groupCatalog).linked_group_actives).toBeUndefined();
+
+  // 4. `syncSkillGroups` writes all group supports + `buff_group_actives` for multi-active groups,
+  //    and omits/clears `buff_group_actives` for single-active groups.
   const wolfCurseGroup: ParsedSkillGroup = {
     ...pobGroups[0],
     gems: [
@@ -779,95 +660,28 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
       gem("ElementalWeaknessPlayer", 20),
       gem("SupportMeatShieldPlayerTwo", 1, 0, true),
       gem("SupportHexBloomPlayer", 1, 0, true),
-      gem("SupportAddedFireDamagePlayer", 1, 0, true),
     ],
   };
-  const wolfSynced = syncSkillGroups(createBlankBuild(), [wolfCurseGroup], [wolfCurseGroup], rpnCatalog);
+  const wolfSynced = syncSkillGroups(createBlankBuild(), [wolfCurseGroup], [wolfCurseGroup], groupCatalog);
   expect(wolfSynced.active_buff_supports).toEqual([
     ["WerewolfPackPlayer", "SupportMeatShieldPlayerTwo"],
-    ["WerewolfPackPlayer", "SupportAddedFireDamagePlayer"],
+    ["WerewolfPackPlayer", "SupportHexBloomPlayer"],
+    ["ElementalWeaknessPlayer", "SupportMeatShieldPlayerTwo"],
     ["ElementalWeaknessPlayer", "SupportHexBloomPlayer"],
   ]);
-  expect(applySkillGroupToBuild(wolfSynced, wolfCurseGroup, rpnCatalog).linked_supports).toEqual([
-    "SupportMeatShieldPlayerTwo",
-    "SupportAddedFireDamagePlayer",
-  ]);
-  expect(
-    applySkillGroupToBuild(wolfSynced, { ...wolfCurseGroup, mainActiveSkill: 2 }, rpnCatalog).linked_supports,
-  ).toEqual(["SupportHexBloomPlayer"]);
-
-  // 4. General `is_minion` skill claims Hit supports symmetrically for both self and sibling routing,
-  //    while non-minion tags (`AppliesCurse`, `GeneratesEnergy`) are stripped to their owning sibling.
-  const skelCurseGroup: ParsedSkillGroup = {
+  expect(wolfSynced.buff_group_actives).toEqual({
+    WerewolfPackPlayer: ["WerewolfPackPlayer", "ElementalWeaknessPlayer"],
+    ElementalWeaknessPlayer: ["WerewolfPackPlayer", "ElementalWeaknessPlayer"],
+  });
+  const soloCurseGroup: ParsedSkillGroup = {
     ...pobGroups[0],
-    gems: [
-      gem("SummonSkeletonPlayer", 20),
-      gem("ElementalWeaknessPlayer", 20),
-      gem("SupportAddedFireDamagePlayer", 1, 0, true),
-      gem("SupportHexBloomPlayer", 1, 0, true),
-    ],
+    gems: [gem("ElementalWeaknessPlayer", 20), gem("SupportHexBloomPlayer", 1, 0, true)],
   };
-  const skelSynced = syncSkillGroups(createBlankBuild(), [skelCurseGroup], [skelCurseGroup], rpnCatalog);
-  expect(skelSynced.active_buff_supports).toEqual([
+  const soloCurseSynced = syncSkillGroups(wolfSynced, [soloCurseGroup], [wolfCurseGroup, soloCurseGroup], groupCatalog);
+  expect(soloCurseSynced.active_buff_supports).toEqual([
     ["ElementalWeaknessPlayer", "SupportHexBloomPlayer"],
   ]);
-  expect(applySkillGroupToBuild(skelSynced, skelCurseGroup, rpnCatalog).linked_supports).toEqual([
-    "SupportAddedFireDamagePlayer",
-  ]);
-  expect(
-    applySkillGroupToBuild(skelSynced, { ...skelCurseGroup, mainActiveSkill: 2 }, rpnCatalog).linked_supports,
-  ).toEqual(["SupportHexBloomPlayer"]);
-
-  const skelEnergyGroup: ParsedSkillGroup = {
-    ...pobGroups[0],
-    gems: [
-      gem("SummonSkeletonPlayer", 20),
-      gem("MetaCastOnCritPlayer", 20),
-      gem("SupportAddedFireDamagePlayer", 1, 0, true),
-      gem("SupportBoundlessEnergyPlayerTwo", 1, 0, true),
-    ],
-  };
-  expect(applySkillGroupToBuild(createBlankBuild(), skelEnergyGroup, rpnCatalog).linked_supports).toEqual([
-    "SupportAddedFireDamagePlayer",
-  ]);
-
-  // 5. `CreatesMinion` hosts with empty `minion_skill_types` (`DemonMagusPlayer`, `SquireCompanionPlayer`)
-  //    strip sibling-only supports when selected, while keeping unclaimed supports fail-closed.
-  const demonMagusGroup: ParsedSkillGroup = {
-    ...pobGroups[0],
-    gems: [
-      gem("DemonMagusPlayer", 20),
-      gem("FrostBombPlayer", 20),
-      gem("ElementalWeaknessPlayer", 20),
-      gem("SupportPotentExposurePlayer", 1, 0, true),
-      gem("SupportRapidCastingPlayerThree", 1, 0, true),
-    ],
-  };
-  expect(applySkillGroupToBuild(createBlankBuild(), demonMagusGroup, rpnCatalog).linked_supports).toEqual([]);
-  const demonMagusWithUnclaimed: ParsedSkillGroup = {
-    ...demonMagusGroup,
-    gems: [...demonMagusGroup.gems, gem("SupportVitalityPlayerTwo", 1, 0, true)],
-  };
-  expect(applySkillGroupToBuild(createBlankBuild(), demonMagusWithUnclaimed, rpnCatalog).linked_supports).toEqual([
-    "SupportVitalityPlayerTwo",
-  ]);
-
-  const squireGroup: ParsedSkillGroup = {
-    ...pobGroups[0],
-    gems: [
-      gem("SquireCompanionPlayer", 20),
-      gem("SunderPlayer", 20),
-      gem("SupportRapidAttacksPlayerTwo", 1, 0, true),
-    ],
-  };
-  expect(applySkillGroupToBuild(createBlankBuild(), squireGroup, rpnCatalog).linked_supports).toEqual([]);
-  const squireWithUnclaimed: ParsedSkillGroup = {
-    ...squireGroup,
-    gems: [...squireGroup.gems, gem("SupportVitalityPlayerTwo", 1, 0, true)],
-  };
-  expect(applySkillGroupToBuild(createBlankBuild(), squireWithUnclaimed, rpnCatalog).linked_supports).toEqual([
-    "SupportVitalityPlayerTwo",
-  ]);
+  expect(soloCurseSynced.buff_group_actives).toBeUndefined();
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
