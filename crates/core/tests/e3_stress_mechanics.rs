@@ -80,6 +80,30 @@ fn e3_case3_dual_wield_poison_cap_competition() {
 }
 
 #[test]
+fn both_hands_fill_the_same_poison_limit() {
+    use DualWieldMode::{Alternating, Simultaneous};
+    // At 1 APS for four seconds, alternating hands supply two 20 and two 12 DPS rolls.
+    for (mode, extra, bypass, stacks, dps) in [
+        (Alternating, 2., false, 3., 52.),
+        (Alternating, 4., false, 4., 64.),
+        (Simultaneous, 3., false, 4., 80.),
+        (Alternating, 0., true, 3., 44.),
+    ] {
+        let mut b = dual_wield(mode, 1.);
+        let off = &mut b.weapons[1];
+        off.base_phys_min = 60.;
+        off.base_phys_max = 60.;
+        off.ignore_poison_cap = bypass;
+        common::add_stat(&mut b, "chance", "global_poison_on_hit", 1.);
+        common::add_stat(&mut b, "limit", common::EXTRA_POISON_STACKS, extra);
+        let r = eval_build(b, &[PoisonDps]);
+        approx(r.skill_use["poison_active_stacks"], stacks);
+        approx(r.skill_use["poison_dps_per_stack"], dps / stacks);
+        approx(common::complete_metrics(r)[&PoisonDps], dps);
+    }
+}
+
+#[test]
 fn e3_case4_server_tick_cooldown_quantization_and_shared_competition() {
     let trigger = |id: &str, source_trigger_rate| TriggerSpec {
         skill_id: id.into(),

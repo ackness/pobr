@@ -200,9 +200,9 @@ struct Applications {
     hi: f64,
 }
 
-/// Rank a steady-state mixture of the original and repeated hits. A critical
-/// and its damage roll form one outcome, even when their ranges overlap.
-fn strongest(k: f64, groups: [Vec<Applications>; 2]) -> (f64, f64) {
+/// Rank applications on one target. Each hand and repeat has its own count,
+/// with a joint distribution of damage and critical outcomes within the group.
+fn strongest(k: f64, groups: &[Vec<Applications>]) -> (f64, f64) {
     let rolls = || groups.iter().flatten().filter(|r| r.count > 0.);
     let n: f64 = rolls().map(|r| r.count).sum();
     if n <= 0. {
@@ -267,7 +267,7 @@ fn strongest(k: f64, groups: [Vec<Applications>; 2]) -> (f64, f64) {
         // this interval contributes a known number of candidates.
         let mut certain = 0.;
         let mut possible = 0.;
-        for group in &groups {
+        for group in groups {
             let count: f64 = group.iter().map(|r| r.count).sum();
             if group.iter().all(|r| r.count == 0. || r.lo >= end) {
                 certain += count;
@@ -300,7 +300,6 @@ pub(super) fn compute_ailments_dot(
     let p = actors.mods.view(TargetSel::Player, snap);
     let c = &snap.constants;
     let ignite_rate = c.ignite_hit_damage_percent_per_minute / 6000.;
-    let poison_rate = c.poison_hit_damage_percent_per_minute / 6000.;
     let skill_ctx = hits.skill_ctx;
     let [ign_ctx, bld_ctx, psn_ctx, shk_ctx] = [
         TagMask::IGNITE,
@@ -321,6 +320,7 @@ pub(super) fn compute_ailments_dot(
         .map(|ctx| [ctx, ctx | TagMask::CRITICAL].map(|tags| p.mult(ModKey::AilmentEffect, tags)));
     let ign_m = ignite[0];
     let [ign_f, bld_f, psn_f] = [ign_ctx, bld_ctx, psn_ctx].map(faster);
+    let poison_rate = c.poison_hit_damage_percent_per_minute / 6000. * psn_f;
     let (ignite_terms, shock_terms) = (ch3(ign_ctx), ch3(shk_ctx));
     let bleed_terms = ch3(bld_ctx | super::skill_elem_mask(&build.active_skill_types));
     let poison_terms = ch3(psn_ctx);
@@ -427,7 +427,9 @@ pub(super) fn compute_ailments_dot(
         .enemy_ailment_threshold
         .map(|t| t * p.enemy_threshold_mult(TagMask::AILMENT));
     let contribution = |kind, damage| p.contribution(skill_ctx, kind, damage);
-    let [mut hit_ign, mut hit_bld, mut psn_cap_best, mut psn_uncapped] = [0.0_f64; 4];
+    let [mut hit_ign, mut hit_bld, mut base_capped, mut base_uncapped] = [0.0_f64; 4];
+    let can_poison = !cannot_poison && !prohibited(DamageType::Chaos) && !no_dot;
+    let [mut capped, mut uncapped] = [Vec::new(), Vec::new()];
     let mut poison_per_application: f64 = 0.;
     let [mut shk_eff, mut ign_ch, mut shk_ch] = [0.0_f64; 3];
 
@@ -510,7 +512,7 @@ pub(super) fn compute_ailments_dot(
                 }
                 group
             });
-            let (best, stacks) = strongest(1., groups);
+            let (best, stacks) = strongest(1., &groups);
             hit_ign = hit_ign.max(best * ignite_rate * ign_f * fire * stacks);
         }
         let (hb_ch, hp_base) = ailment_chances(h.local_bleed_chance);
@@ -529,56 +531,35 @@ pub(super) fn compute_ailments_dot(
             hp_base
         };
         eff_poison_ch = eff_poison_ch.max(hp_ch);
-        let uncapped = !gas && (necrotic || h.ignore_poison_cap);
-        let hand_psn = if cannot_poison || prohibited(DamageType::Chaos) || no_dot {
-            0.0
-        } else if h.base_poison_dps > 0.0 {
-            h.base_poison_dps * poison[0] * psn_f * chaos * f64::from(hand_aps > 0.)
-        } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
-            let scale = poison_rate * psn_f;
+        let bypass = !gas && (necrotic || h.ignore_poison_cap);
+        if can_poison && h.base_poison_dps > 0. {
+            // A supplied rate has no hit count. Keep it independent of cadence and repeats.
+            let dps = h.base_poison_dps * poison[0] * psn_f * chaos * f64::from(hand_aps > 0.);
+            if bypass {
+                base_uncapped += dps;
+            } else {
+                base_capped = base_capped.max(dps);
+            }
+        } else if can_poison && poison_dur > 0. && hp_ch > 0. && psn_hit > 0. {
             let poison_crit = if psn_crit { q / hp_ch } else { q };
             let mean = psn_hit / factor;
             poison_per_application =
-                poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
+                poison_per_application.max(mean * poison_rate * magnitude(poison, poison_crit));
             let n = hand_aps.max(0.) * h.hit.hit_chance * poison_dur;
-            let cap = if gas {
-                1.
-            } else if uncapped {
-                f64::INFINITY
-            } else {
-                limit
-            };
-            let groups = impacts.map(|(count, damage)| {
+            let groups = if bypass { &mut uncapped } else { &mut capped };
+            for (count, damage) in impacts {
                 if count == 0. {
-                    return Vec::new();
+                    continue;
                 }
-                rolls()
-                    .map(|r| {
-                        let ch = if psn_crit && q > 0. && !build.deals_no_hit_damage {
-                            if r.critical.is_some() { 1. } else { hp_base }
-                        } else {
-                            hp_ch
-                        };
-                        application(r, TagMask::POISON, n * count * ch, damage, poison)
-                    })
-                    .collect()
-            });
-            let (source, active) = strongest(cap, groups);
-            let per_stack = source * scale * chaos;
-            if per_stack * active > psn_cap_best {
-                report.insert("poison_duration_seconds".into(), poison_dur);
-                report.insert("poison_active_stacks".into(), active);
-                report.insert("poison_dps_per_stack".into(), per_stack);
-            }
-            per_stack * active
-        } else {
-            0.0
-        };
-        if hand_psn > 0.0 {
-            if uncapped {
-                psn_uncapped += hand_psn;
-            } else {
-                psn_cap_best = psn_cap_best.max(hand_psn);
+                let group = rolls().map(|r| {
+                    let ch = if psn_crit && q > 0. && !build.deals_no_hit_damage {
+                        if r.critical.is_some() { 1. } else { hp_base }
+                    } else {
+                        hp_ch
+                    };
+                    application(r, TagMask::POISON, n * count * ch, damage, poison)
+                });
+                groups.push(group.collect());
             }
         }
         if build.can_hit() && !cannot_shock {
@@ -603,6 +584,17 @@ pub(super) fn compute_ailments_dot(
                 shk_eff = shk_eff.max((c.base_shock_magnitude / 100. * effect).clamp(0., 1.));
             }
         }
+    }
+
+    let (best, active) = strongest(if gas { 1. } else { limit }, &capped);
+    let (extra, count) = strongest(f64::INFINITY, &uncapped);
+    let limited = best * poison_rate * chaos * active;
+    let poison_dps = limited.max(base_capped) + extra * poison_rate * chaos * count + base_uncapped;
+    let stacks = active + count;
+    if poison_dps > 0. && limited >= base_capped && base_uncapped == 0. && stacks > 0. {
+        report.insert("poison_duration_seconds".into(), poison_dur);
+        report.insert("poison_active_stacks".into(), stacks);
+        report.insert("poison_dps_per_stack".into(), poison_dps / stacks);
     }
 
     let mut ignite_dps = if cannot_ignite {
@@ -671,7 +663,7 @@ pub(super) fn compute_ailments_dot(
         ignite_chance: ign_ch,
         bleed_dps: hit_bld,
         bleed_chance: if cannot_bleed { 0.0 } else { eff_bleed_ch },
-        poison_dps: psn_cap_best + psn_uncapped,
+        poison_dps,
         poison_chance: if cannot_poison { 0. } else { eff_poison_ch },
         poison_per_application,
         poison_duration: poison_base,
