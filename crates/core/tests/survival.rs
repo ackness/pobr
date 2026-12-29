@@ -1578,8 +1578,8 @@ fn ascendancy_defences_varashta_oracle_lich_shaman_and_warbringer() {
 }
 
 #[test]
-fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
-    use pobr_core::{BuildDocument, ScenarioVar, export_build_code, import_build_code};
+fn shade_and_companion_redirects_respect_caps_and_isolation() {
+    use pobr_core::ScenarioVar;
 
     // Shade hit redirect (Perfect Crime: 20% of hit damage taken from nearest Shade's life).
     let mut shade = BuildSpec {
@@ -1720,7 +1720,10 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
         "missing_companion_source",
         "companion_takes_%_damage_before_you",
     );
+}
 
+#[test]
+fn block_corrupted_blood_guard_and_es_recharge_triggers_settle_defences() {
     // Block recovery, heavy stun poise decay, blocked-hit knockback, corrupted blood & ES on block.
     let mut blk = passive_build(
         "blk",
@@ -1794,6 +1797,25 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
     );
     approx(rv.metrics[&GuardPool], 66.);
     approx(rv.skill_use["guard_duration_seconds"], 4.);
+
+    // Cumulative mana-spent ES recharge trigger is honestly complex_mechanic.
+    let recharge = passive_build(
+        "gloves",
+        &[(
+            "energy_shield_recharge_starts_after_spending_2000_mana_every_2_seconds",
+            1.,
+        )],
+    );
+    common::assert_rejected_stat(
+        &eval_build(recharge, &[EsRechargeDelay]),
+        "complex_mechanic",
+        "energy_shield_recharge_starts_after_spending_2000_mana_every_2_seconds",
+    );
+}
+
+#[test]
+fn on_use_resource_loss_and_eternal_life_suppression_isolate_pools() {
+    use pobr_core::ScenarioVar;
 
     // Event Horizon (lose 3% max life & ES on chaos skill use) & Extraction (sacrifice 10% life on use).
     let mut chaos = passive_build(
@@ -1951,24 +1973,15 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
             .contains_key("ambrosia_extra_lightning_pct")
     );
     approx(r_amb_el.metrics[&CombinedDps], 0.);
+}
 
-    // Cumulative mana-spent ES recharge trigger is honestly complex_mechanic.
-    let recharge = passive_build(
-        "gloves",
-        &[(
-            "energy_shield_recharge_starts_after_spending_2000_mana_every_2_seconds",
-            1.,
-        )],
-    );
-    common::assert_rejected_stat(
-        &eval_build(recharge, &[EsRechargeDelay]),
-        "complex_mechanic",
-        "energy_shield_recharge_starts_after_spending_2000_mana_every_2_seconds",
-    );
+#[test]
+fn survival_config_roundtrip_preserves_conditions_and_jade_stacks() {
+    use pobr_core::{BuildDocument, ScenarioVar, export_build_code, import_build_code};
 
     // Build-code config round-trip preserves new conditions and JadeStacks.
     let pack = load_pack();
-    let decoder = pobr_core::ClipboardDecoder::from_pack(&pack);
+    let decoder = common::load_decoder();
     let mut cfg = BuildSpec {
         class_name: "Warrior".into(),
         ..Default::default()
@@ -1986,11 +1999,11 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
         },
         &pack,
         None,
-        &decoder,
+        decoder,
     )
     .expect("export build code");
     let decoded =
-        import_build_code(&code, Some(&pack), Some(&decoder)).expect("round-trip build code");
+        import_build_code(&code, Some(&pack), Some(decoder)).expect("round-trip build code");
     assert!(decoded.build.import_unsupported.is_empty());
     for c in [
         ConditionKey::OnConsecratedGround,
@@ -2012,7 +2025,7 @@ fn shade_and_companion_redirects_guard_block_corrupted_blood_and_use_loss() {
 </PathOfBuilding2>"#;
     let raw_code = pobr_core::build_export::encode_pob_xml(raw_xml).expect("encode raw xml");
     let raw_decoded =
-        import_build_code(&raw_code, Some(&pack), Some(&decoder)).expect("import raw PoB2 xml");
+        import_build_code(&raw_code, Some(&pack), Some(decoder)).expect("import raw PoB2 xml");
     assert!(raw_decoded.build.import_unsupported.is_empty());
     assert!(
         raw_decoded

@@ -1017,7 +1017,7 @@ fn codex_minion_and_pack_validation_regressions() {
 #[test]
 fn squire_companion_xml_import_and_equipment_calculation() {
     let pack = load_pack();
-    let decoder = pobr_core::ClipboardDecoder::from_pack(&pack);
+    let decoder = common::load_decoder();
 
     // 1. Real PoB2-style XML with Knight `SquireCompanionPlayer`, `Squire Weapon 1` (Holy Longsword),
     //    and `Squire Body Armour` (+100 Life, +40 Strength, +30% Fire Res) must calculate Squire DPS/Life/Res
@@ -1073,7 +1073,7 @@ Implicits: 0
 </PathOfBuilding2>"#;
 
     let code = pobr_core::build_export::encode_pob_xml(xml).unwrap();
-    let imp = pobr_core::import_build_code(&code, Some(&pack), Some(&decoder)).unwrap();
+    let imp = pobr_core::import_build_code(&code, Some(&pack), Some(decoder)).unwrap();
     assert!(
         imp.build.has_squire,
         "SquireCompanionPlayer + Squire slots must set has_squire"
@@ -1333,10 +1333,7 @@ fn wolf_pack_supports_route_damage_gain_splash_maim_cull_and_infernal_legion() {
 #[test]
 fn track1c_minions_allies_and_presence_mechanics() {
     use pobr_core::MetricId::*;
-    use pobr_core::{
-        ConditionKey, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot,
-        WeaponSpec,
-    };
+    use pobr_core::{ConditionKey, SlotKind, WeaponSpec};
     const FORSAKEN_SON: &str = "Metadata/Monsters/Act2/ForsakenSon";
     let pack = load_pack();
 
@@ -1361,32 +1358,18 @@ fn track1c_minions_allies_and_presence_mechanics() {
         minion: Some(explicit_minion(100., 1.)),
         ..Default::default()
     };
-    rally.packets.push(SourcePacket {
-        instance_id: SourceInstanceId("mh_rally".into()),
-        domain: SourceDomain::Item {
-            slot: SlotKind::WeaponMain,
-            is_local_section: true,
-        },
-        slots: vec![StatSlot {
-            stat_id: "local_aura_grant_%_base_attack_damage_to_nearby_allies".into(),
-            value: 12.,
-            is_local: true,
-        }],
-        provenance: Provenance::default(),
-    });
-    rally.packets.push(SourcePacket {
-        instance_id: SourceInstanceId("oh_rally".into()),
-        domain: SourceDomain::Item {
-            slot: SlotKind::WeaponOff,
-            is_local_section: true,
-        },
-        slots: vec![StatSlot {
-            stat_id: "local_aura_grant_%_base_attack_damage_to_nearby_allies".into(),
-            value: 10.,
-            is_local: true,
-        }],
-        provenance: Provenance::default(),
-    });
+    rally.packets.push(common::local_roll(
+        "mh_rally",
+        SlotKind::WeaponMain,
+        "local_aura_grant_%_base_attack_damage_to_nearby_allies",
+        12.,
+    ));
+    rally.packets.push(common::local_roll(
+        "oh_rally",
+        SlotKind::WeaponOff,
+        "local_aura_grant_%_base_attack_damage_to_nearby_allies",
+        10.,
+    ));
     let near = checked(eval_pack(
         &pack,
         common::with_condition(&rally, ConditionKey::HasAllyInPresence, true),
@@ -1657,26 +1640,14 @@ fn track1c_minions_allies_and_presence_mechanics() {
     }
 
     let no_minion_def = BuildSpec {
-        packets: vec![SourcePacket {
-            instance_id: SourceInstanceId("import_squire_def".into()),
-            domain: SourceDomain::Item {
-                slot: SlotKind::Armour,
-                is_local_section: false,
-            },
-            slots: vec![
-                StatSlot {
-                    stat_id: "physical_damage_reduction_rating_+%".into(),
-                    value: 30.,
-                    is_local: false,
-                },
-                StatSlot {
-                    stat_id: "evasion_rating_+%".into(),
-                    value: 25.,
-                    is_local: false,
-                },
+        packets: vec![common::item_pkt(
+            "import_squire_def",
+            SlotKind::Armour,
+            &[
+                ("physical_damage_reduction_rating_+%", 30., false),
+                ("evasion_rating_+%", 25., false),
             ],
-            provenance: Provenance::default(),
-        }],
+        )],
         ..Default::default()
     };
     let nmd_r = eval_pack(&pack, no_minion_def, &[MaxLife]);
@@ -1699,22 +1670,17 @@ fn track1c_minions_allies_and_presence_mechanics() {
         chest_id,
         [400., 200., 0., 0.],
     );
-    wolf_def.packets.push(SourcePacket {
-        instance_id: SourceInstanceId("chest_share".into()),
-        domain: SourceDomain::Item {
-            slot: SlotKind::Armour,
-            is_local_section: true,
-        },
-        slots: vec![StatSlot {
-            stat_id: "local_%_of_item_armour_granted_to_allies_in_presence".into(),
-            value: 50.,
-            is_local: true,
-        }],
-        provenance: Provenance {
-            entity_id: chest_id.into(),
-            ..Default::default()
-        },
-    });
+    wolf_def.packets.push(common::entity_item_pkt(
+        "chest_share",
+        SlotKind::Armour,
+        chest_id,
+        true,
+        &[(
+            "local_%_of_item_armour_granted_to_allies_in_presence",
+            50.,
+            true,
+        )],
+    ));
     let wolf_far = checked(eval_pack(&pack, wolf_def.clone(), &[Armour]));
     let base_armour = wolf_far.buff_stats["WolfPackPlayer"]["minion_armour"];
     let base_evasion = wolf_far.buff_stats["WolfPackPlayer"]["minion_evasion"];
@@ -1784,26 +1750,14 @@ fn track1c_minions_allies_and_presence_mechanics() {
     // (d) Build with no minion/pack carrying a PKT_MINION Squire packet with TargetSel::Player
     //     damage_taken_+% and maim_on_hit_% must reject both with unexecuted_mod_key.
     let no_minion_squire = BuildSpec {
-        packets: vec![SourcePacket {
-            instance_id: SourceInstanceId("import_squire_mods".into()),
-            domain: SourceDomain::Item {
-                slot: SlotKind::Armour,
-                is_local_section: false,
-            },
-            slots: vec![
-                StatSlot {
-                    stat_id: "damage_taken_+%".into(),
-                    value: 15.,
-                    is_local: false,
-                },
-                StatSlot {
-                    stat_id: "maim_on_hit_%".into(),
-                    value: 25.,
-                    is_local: false,
-                },
+        packets: vec![common::item_pkt(
+            "import_squire_mods",
+            SlotKind::Armour,
+            &[
+                ("damage_taken_+%", 15., false),
+                ("maim_on_hit_%", 25., false),
             ],
-            provenance: Provenance::default(),
-        }],
+        )],
         packet_targets: [("import_squire_mods".into(), 2)].into(),
         ..Default::default()
     };
