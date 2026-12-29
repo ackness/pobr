@@ -2093,6 +2093,201 @@ export const messages = {
     "无法造成元素异常状态",
     "無法造成元素異常狀態",
   ],
+  "local.resist_90_hit_chance_pct": [
+    "Hit chance to treat resistances as 90%",
+    "被击中时将抗性视为 90% 的几率",
+    "被擊中時將抗性視為 90% 的機率",
+  ],
+  "local.darkness_per_second": [
+    "Darkness regenerated per second",
+    "每秒黑暗回复",
+    "每秒黑暗回復",
+  ],
+  "local.darkness_consumed_mult": [
+    "Darkness counted as consumed",
+    "视为消耗的黑暗量倍率",
+    "視為消耗的黑暗量倍率",
+  ],
+  "local.ignite_spread_radius_m": [
+    "Ignite spread radius (m)",
+    "点燃扩散半径（米）",
+    "點燃擴散半徑（公尺）",
+  ],
+  "local.ignite_chance_mult": [
+    "Chance to Ignite multiplier",
+    "点燃几率倍率",
+    "點燃機率倍率",
+  ],
+  "local.shock_chance_mult": [
+    "Chance to Shock multiplier",
+    "感电几率倍率",
+    "感電機率倍率",
+  ],
+  "local.bleed_chance_mult": [
+    "Chance to Bleed multiplier",
+    "流血几率倍率",
+    "流血機率倍率",
+  ],
+  "local.poison_chance_mult": [
+    "Chance to Poison multiplier",
+    "中毒几率倍率",
+    "中毒機率倍率",
+  ],
+  "local.life_loss_on_use": ["Life lost on use", "使用时损失的生命", "使用時損失的生命"],
+  "local.mana_loss_on_use": ["Mana lost on use", "使用时损失的魔力", "使用時損失的魔力"],
+  "local.es_loss_on_use": [
+    "Energy Shield lost on use",
+    "使用时损失的能量护盾",
+    "使用時損失的能量護盾",
+  ],
+  "local.rearm_chance_pct": [
+    "Surpassing chance to rearm",
+    "重新触发的溢出几率",
+    "重新觸發的超越機率",
+  ],
+  "local.expected_rearms": [
+    "Expected rearms per placement",
+    "每次放置预计重新触发次数",
+    "每次放置預計重新觸發次數",
+  ],
+  "local.minion_splash_radius_m": [
+    "Minion splash radius (m)",
+    "召唤生物溅射半径（米）",
+    "召喚物擴散半徑（公尺）",
+  ],
+  "local.minion_self_fire_degen": [
+    "Minion self fire damage taken per second",
+    "召唤生物每秒承受的自身火焰伤害",
+    "召喚物每秒承受的自身火焰傷害",
+  ],
+  "local.infernal_legion_dps": [
+    "Infernal Legion Ignite DPS",
+    "炼狱军团点燃 DPS",
+    "煉獄軍團點燃 DPS",
+  ],
+  "local.infernal_legion_radius_m": [
+    "Infernal Legion burn radius (m)",
+    "炼狱军团灼烧半径（米）",
+    "煉獄軍團燃燒半徑（公尺）",
+  ],
+  "local.minion_maim_on_hit_pct": [
+    "Minion chance to Maim on hit",
+    "召唤生物击中瘫痪几率",
+    "召喚物擊中癱瘓機率",
+  ],
+  "local.minion_blind_on_hit_pct": [
+    "Minion chance to Blind on hit",
+    "召唤生物击中致盲几率",
+    "召喚物擊中致盲機率",
+  ],
+  "local.minion_knockback_on_hit_pct": [
+    "Minion chance to Knockback on hit",
+    "召唤生物击中击退几率",
+    "召喚物擊中擊退機率",
+  ],
+  "local.minion_cull_threshold_pct": [
+    "Minion culling strike threshold",
+    "召唤生物扑杀阈值",
+    "召喚物撲殺門檻",
+  ],
+  "local.shockwave_cooldown_seconds": [
+    "Shockwave cooldown (s)",
+    "冲击波冷却（秒）",
+    "衝擊波冷卻（秒）",
+  ],
+  "local.recall_distance_limit_m": [
+    "Recall distance limit (m)",
+    "召回距离上限（米）",
+    "召回距離上限（公尺）",
+  ],
+  "local.unscalable_fall_seconds": [
+    "Unscalable fall time (s)",
+    "固定坠落时间（秒）",
+    "固定墜落時間（秒）",
+  ],
+  "local.dash_cooldown_seconds": [
+    "Dash cooldown (s)",
+    "冲刺冷却（秒）",
+    "衝刺冷卻（秒）",
+  ],
+  "local.detonated_duration_seconds": [
+    "Detonation duration (s)",
+    "引爆持续时间（秒）",
+    "引爆持續時間（秒）",
+  ],
+  "local.detonation_beams": ["Detonation beams", "引爆光束数", "引爆光束數"],
+  "local.empower_duration_seconds": [
+    "Empower duration (s)",
+    "强化持续时间（秒）",
+    "賦能持續時間（秒）",
+  ],
+  "local.sand_disk_interval_seconds": [
+    "Sand disk interval (s)",
+    "沙盘生成间隔（秒）",
+    "沙盤生成間隔（秒）",
+  ],
+  "local.shapeshift_channel_offset_seconds": [
+    "Shapeshift minimum channel offset (s)",
+    "变形最短引导时间增量（秒）",
+    "變形最短引導時間增量（秒）",
+  ],
+  "local.rampage_base_speed_mps": [
+    "Rampage base movement speed (m/s)",
+    "狂奔基础移动速度（米/秒）",
+    "狂暴基礎移動速度（公尺/秒）",
+  ],
+  "local.minimum_target_distance_m": [
+    "Minimum target distance (m)",
+    "最小目标距离（米）",
+    "最小目標距離（公尺）",
+  ],
+  "local.rehit_delay_seconds": [
+    "Target re-hit delay (s)",
+    "同目标再次命中冷却（秒）",
+    "同目標再次命中冷卻（秒）",
+  ],
+  "local.pathing_width_m": [
+    "Projectile pathing width (m)",
+    "投射物寻路宽度（米）",
+    "投射物尋路寬度（公尺）",
+  ],
+  "local.spawn_wedge_angle_degrees": [
+    "Spawn wedge angle (°)",
+    "生成扇形角度（°）",
+    "生成扇形角度（°）",
+  ],
+  "local.created_blades": ["Blades created", "生成剑刃数", "生成劍刃數"],
+  "local.channel_cancel_lock_pct": [
+    "Channel start cancel lock (% of attack time)",
+    "引导起手锁定占攻击时间比例",
+    "引導起手鎖定佔攻擊時間比例",
+  ],
+  "local.channel_sustain_cadence_pct": [
+    "Channel sustain cadence (% of attack time)",
+    "引导维持触发占攻击时间比例",
+    "引導維持觸發佔攻擊時間比例",
+  ],
+  "local.doom_blast_max_delay_seconds": [
+    "Maximum explosion delay (s)",
+    "爆炸最大延迟（秒）",
+    "爆炸最大延遲（秒）",
+  ],
+  "local.cascades_per_side": ["Cascades per side", "每侧倾泻次数", "每側傾瀉次數"],
+  "local.cascade_side_area_pct": [
+    "Cascade side area of effect modifier",
+    "两侧倾泻范围修正",
+    "兩側傾瀉範圍修正",
+  ],
+  "local.spirit_per_socketed_curse": [
+    "Base Spirit reserved per socketed curse",
+    "每个插槽诅咒基础精魂保留",
+    "每個插槽詛咒基礎精魂保留",
+  ],
+  "local.spirit_per_socketed_banner": [
+    "Base Spirit reserved per socketed banner",
+    "每个插槽旗帜基础精魂保留",
+    "每個插槽鬥旗基礎精魂保留",
+  ],
   "calcs.requiredInput": ["Set {field} in Config", "请在配置中填写「{field}」", "請在設定中填寫「{field}」"],
   "calcs.sectionUtility": ["Utility & Buildup", "实用与控制积蓄", "實用與控制積蓄"],
 
