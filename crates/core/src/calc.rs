@@ -572,6 +572,7 @@ pub(crate) struct HandHit {
     pub ctx: TagMask,
     pub local_aps: f64,
     pub local_bleed_chance: f64,
+    pub always_ignite: bool,
     pub ignore_poison_cap: bool,
     pub base_poison_dps: f64,
 }
@@ -852,6 +853,10 @@ impl StageOutputs {
                         ModKey::Flag(FlagId::Nightguard) => {
                             vars.insert(V::ReservedNightguard);
                         }
+                        ModKey::CoverInAshDuration => {
+                            conds.insert(C::EnemyCoveredInAsh);
+                            vars.insert(V::SecondsSinceHitOnTarget);
+                        }
                         _ => {}
                     }
                     record_tags(tags, &mut conds, &mut vars);
@@ -971,6 +976,18 @@ pub(crate) fn evaluate_pipeline(
         &skills,
         &mut resolved.coverage_gate,
     );
+    snap.max_ward = survival.max_ward;
+    let det_base = actors
+        .mods
+        .view(TargetSel::Player, &snap)
+        .base(ModKey::DetonationTime, ctx);
+    if det_base > 0. {
+        snap.detonation_time = det_base
+            * actors
+                .mods
+                .view(TargetSel::Player, &snap)
+                .mult(ModKey::DetonationTime, ctx);
+    }
     let buffs = skills.buffs;
     let mut buff_stats = BTreeMap::new();
     for buff in &buffs {
@@ -1080,6 +1097,15 @@ pub(crate) fn evaluate_pipeline(
                 .flag(FlagId::AllAttacksExerted, TagMask::NONE))
     {
         snap.conditions.insert(ConditionKey::EmpoweredAttack);
+    }
+    if build.can_hit() && !snap.inhibited {
+        let ash = actors
+            .mods
+            .view(TargetSel::Player, &snap)
+            .base(ModKey::CoverInAshDuration, ctx);
+        if ash > 0. && snap.after_hit(ash * snap.debuff_duration) {
+            snap.conditions.insert(ConditionKey::EnemyCoveredInAsh);
+        }
     }
     let player = actors.mods.view(TargetSel::Player, &snap);
     player.event_rewards(ctx, build, &mut skill_use);
@@ -1523,6 +1549,8 @@ pub(crate) struct LocalWeaponMods {
     crit_mult: f64,
     accuracy: f64,
     bleed_chance: f64,
+    pub(super) stun_buildup_inc: f64,
+    pub(super) impales_on_hit: f64,
     physical_leech: [f64; 2],
     armour_break: [f64; 2],
     break_from_damage: f64,
@@ -1530,6 +1558,8 @@ pub(crate) struct LocalWeaponMods {
     min_or_max: [bool; 5],
     no_phys: bool,
     always_hit: bool,
+    pub(super) always_freeze: bool,
+    pub(super) always_ignite: bool,
     no_accuracy_penalty: bool,
     add_min: [f64; 5],
     add_max: [f64; 5],
@@ -1798,6 +1828,9 @@ fn stage2_actor_inputs(
                     ModKey::PhysicalLeech
                     | ModKey::ArmourBreakAmount
                     | ModKey::ArmourBreakFromDamage
+                    | ModKey::Buildup
+                    | ModKey::ImpalesOnHit
+                    | ModKey::Flag(FlagId::AlwaysFreeze | FlagId::AlwaysIgnite)
                         if *t == TargetSel::SelfItem =>
                     {
                         !is_squire_pkt
@@ -1931,7 +1964,6 @@ fn stage2_actor_inputs(
                         ModKey::OnKillChance
                             | ModKey::OnHitChance
                             | ModKey::GainOnHit
-                            | ModKey::Buildup
                             | ModKey::AilmentDuration
                     );
                 if local_proc && !is_squire_pkt && build.attack_base.is_some() {
@@ -1957,6 +1989,12 @@ fn stage2_actor_inputs(
                                 lw.no_phys = true
                             }
                             ModKey::Flag(FlagId::AlwaysHit) if ev != 0.0 => lw.always_hit = true,
+                            ModKey::Flag(FlagId::AlwaysFreeze) if ev != 0.0 => {
+                                lw.always_freeze = true
+                            }
+                            ModKey::Flag(FlagId::AlwaysIgnite) if ev != 0.0 => {
+                                lw.always_ignite = true
+                            }
                             ModKey::Flag(FlagId::MinOrMaxDamage) if ev == 1. => {
                                 for dt in DamageType::ALL {
                                     lw.min_or_max[dt.idx()] |=
@@ -1972,6 +2010,13 @@ fn stage2_actor_inputs(
                             ModKey::LocalWeaponAccuracy => lw.accuracy += ev,
                             ModKey::LocalWeaponCritMult => lw.crit_mult += ev,
                             ModKey::LocalBleedChance => lw.bleed_chance += ev,
+                            ModKey::Buildup
+                                if *m == AggMode::Inc
+                                    && *req == (TagMask::STUN | TagMask::ATTACK) =>
+                            {
+                                lw.stun_buildup_inc += ev
+                            }
+                            ModKey::ImpalesOnHit if *m == AggMode::Base => lw.impales_on_hit += ev,
                             ModKey::ArmourBreakAmount => {
                                 lw.armour_break[usize::from(*req == TagMask::CRITICAL)] += ev
                             }
@@ -2226,6 +2271,8 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Shapeshift" => TM::SHAPESHIFT,
             "Bear" => TM::BEAR,
             "Herald" => TM::HERALD,
+            "Fire" => TM::FIRE_SKILL,
+            "DetonatesAfterTime" => TM::DETONATES,
             _ => TM::NONE,
         }
     })
@@ -2271,6 +2318,13 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
         } else {
             TM::MELEE
         };
+    } else if build.active_skill_types.is_empty()
+        && let Some(sp) = &build.spell_base
+        && (sp.base_fire > 0.
+            || sp.base_min.is_some_and(|m| m[DamageType::Fire.idx()] > 0.)
+            || sp.base_max.is_some_and(|m| m[DamageType::Fire.idx()] > 0.))
+    {
+        ctx |= TM::FIRE_SKILL;
     }
     ctx
 }
@@ -2477,6 +2531,11 @@ fn resolve_5elem_hit(
     if blocked & TagMask::PHYS == TagMask::NONE {
         damaging_hit[0] += hand.unscalable_phys;
     }
+    let stun_buildup = p.buildup_with_inc(
+        skill_ctx,
+        TagMask::STUN,
+        if attack { hand.lw.stun_buildup_inc } else { 0. },
+    );
     hit::ResolvedHit {
         avg_hit: dealt.expected(|v| v.iter().sum()) * hit_chance,
         dealt,
@@ -2484,6 +2543,7 @@ fn resolve_5elem_hit(
         hit_chance,
         crit_chance: crit_chance * hit_chance,
         crit_mult,
+        stun_buildup,
     }
 }
 
@@ -2528,6 +2588,7 @@ fn stage3_hand_hits(
             ctx,
             local_aps: aps,
             local_bleed_chance: w.lw.bleed_chance,
+            always_ignite: w.lw.always_ignite,
             ignore_poison_cap: w.ignore_poison_cap,
             base_poison_dps: w.base_poison_dps,
         }

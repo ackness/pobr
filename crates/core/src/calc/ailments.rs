@@ -39,13 +39,19 @@ impl super::ModView<'_> {
     /// A fixed fire amount can inflict an Ignite without creating a scalable hit.
     pub(super) fn unscaled_ignite(self, build: &BuildSpec, ctx: TagMask, fire: f64) -> (f64, f64) {
         let tag = ctx | TagMask::IGNITE.ailment_ctx();
-        if [
-            FlagId::CannotBuild,
-            FlagId::DealNoElementalDamage,
-            FlagId::DealNoDot,
-        ]
-        .into_iter()
-        .any(|f| self.flag(f, tag))
+        let ignite_dt = if self.flag(FlagId::IgniteDealsChaos, ctx) {
+            DamageType::Chaos
+        } else {
+            DamageType::Fire
+        };
+        let blocked_dt = if ignite_dt == DamageType::Chaos {
+            FlagId::DealNoChaosDamage
+        } else {
+            FlagId::DealNoElementalDamage
+        };
+        if [FlagId::CannotBuild, blocked_dt, FlagId::DealNoDot]
+            .into_iter()
+            .any(|f| self.flag(f, tag))
         {
             return (0., 0.);
         }
@@ -55,7 +61,7 @@ impl super::ModView<'_> {
             * (rules.ignite_hit_damage_percent_per_minute / 6000.)
             * self.mult(ModKey::AilmentEffect, tag)
             * speed
-            * self.dot_taken(build, ctx, DamageType::Fire);
+            * self.dot_taken(build, ctx, ignite_dt);
         (
             dps,
             self.ailment_duration(ctx, TagMask::IGNITE, rules.base_ignite_duration) / speed,
@@ -68,6 +74,10 @@ impl super::ModView<'_> {
     }
 
     pub(crate) fn buildup(self, ctx: TagMask, kind: TagMask) -> f64 {
+        self.buildup_with_inc(ctx, kind, 0.)
+    }
+
+    pub(crate) fn buildup_with_inc(self, ctx: TagMask, kind: TagMask, local_inc: f64) -> f64 {
         use {FlagId as F, ModKey as K, TagMask as T};
         let swap = self.flag(F::StunToPin, ctx);
         if self.flag(F::CannotBuild, ctx | kind.ailment_ctx()) || kind == T::STUN && swap {
@@ -79,11 +89,12 @@ impl super::ModView<'_> {
         } else {
             kind
         };
-        let extra = if kind == T::ELECTROCUTE {
-            self.snap.mark.electrocute
-        } else {
-            0.
-        };
+        let extra = local_inc
+            + if kind == T::ELECTROCUTE {
+                self.snap.mark.electrocute
+            } else {
+                0.
+            };
         let mut amount = 100. * self.mult_with_inc(K::Buildup, ctx | tags, extra);
         if kind == T::FREEZE {
             amount *= 1. + self.snap.mark.freeze / 100.;
@@ -321,7 +332,14 @@ pub(super) fn compute_ailments_dot(
     let ign_m = ignite[0];
     let [ign_f, bld_f, psn_f] = [ign_ctx, bld_ctx, psn_ctx].map(faster);
     let poison_rate = c.poison_hit_damage_percent_per_minute / 6000. * psn_f;
-    let (ignite_terms, shock_terms) = (ch3(ign_ctx), ch3(shk_ctx));
+    let (mut ignite_terms, shock_terms) = (ch3(ign_ctx), ch3(shk_ctx));
+    if p.flag(FlagId::DoubleFlammability, ign_ctx) {
+        ignite_terms.2 *= 2.;
+    }
+    if snap.has_cond(crate::ConditionKey::EnemyCoveredInAsh) {
+        // PoE2 Cover in Ash: +100% increased Magnitude of Flammability inflicted on target.
+        ignite_terms.2 *= 2.;
+    }
     let bleed_terms = ch3(bld_ctx | super::skill_elem_mask(&build.active_skill_types));
     let poison_terms = ch3(psn_ctx);
     let chance = |v: f64| v.min(100.) / 100.;
@@ -343,7 +361,12 @@ pub(super) fn compute_ailments_dot(
     };
     let (mut eff_bleed_ch, mut eff_poison_ch) = ailment_chances(0.);
     let blocked = |tags| p.flag(FlagId::CannotBuild, tags);
-    let cannot_ignite = blocked(ign_ctx) || prohibited(DamageType::Fire);
+    let ignite_dt = if flag(FlagId::IgniteDealsChaos) {
+        DamageType::Chaos
+    } else {
+        DamageType::Fire
+    };
+    let cannot_ignite = blocked(ign_ctx) || prohibited(ignite_dt);
     let cannot_bleed = !build.can_hit() || blocked(bld_ctx) || prohibited(DamageType::Physical);
     let cannot_shock = blocked(shk_ctx);
     // A higher limit does not establish how many of our ailments are on the target.
@@ -422,6 +445,11 @@ pub(super) fn compute_ailments_dot(
     };
     let [fire, phys, chaos] =
         [DamageType::Fire, DamageType::Physical, DamageType::Chaos].map(taken);
+    let ignite_taken = if ignite_dt == DamageType::Chaos {
+        chaos
+    } else {
+        fire
+    };
     let threshold = build
         .scenario
         .enemy_ailment_threshold
@@ -578,6 +606,62 @@ pub(super) fn compute_ailments_dot(
         report.insert("poison_active_stacks".into(), stacks);
         report.insert("poison_dps_per_stack".into(), poison_dps / stacks);
     }
+    let corrosion = p.base(ModKey::CorrosionArmourBreakPct, skill_ctx) / 100.;
+    if poison_dps > 0. && corrosion > 0. {
+        let rate = poison_dps * corrosion * p.armour_break_mult(skill_ctx);
+        if rate > 0. {
+            report.insert("poison_armour_break_per_second".into(), rate);
+            if poison_dur > 0. {
+                report.insert("poison_armour_break_total".into(), rate * poison_dur);
+            }
+        }
+    }
+    let wither_ctx = skill_ctx | TagMask::WITHER;
+    let wither_never_expires = p.flag(FlagId::WitherNeverExpires, wither_ctx);
+    let (_, _, _, wither_base_ov, ..) = p.agg(ModKey::BuffDuration, wither_ctx);
+    let wither_dur = wither_base_ov.unwrap_or(4.)
+        * p.mult(ModKey::BuffDuration, wither_ctx)
+        * snap.debuff_duration;
+    if build.can_hit() && !hits.hands.is_empty() {
+        let flat_wither = p.base(ModKey::WitherStacksOnHit, skill_ctx).max(0.);
+        let thresh_pct = p.base(ModKey::WitherThresholdChance, skill_ctx).max(0.);
+        let surpassing = p.flag(FlagId::SurpassingWither, skill_ctx);
+        let (mut ch_sum, mut exp_sum) = (0., 0.);
+        for h in &hits.hands {
+            let on_hit_pct = p.base(ModKey::OnHitChance, h.ctx | TagMask::WITHER).max(0.);
+            let (mut h_ch, mut h_exp) = (0., 0.);
+            for r in h.hit.dealt.rolls() {
+                let chaos_hit = r.hit[DamageType::Chaos.idx()];
+                let from_thresh = threshold
+                    .filter(|&t| t > 0. && chaos_hit > 0.)
+                    .map_or(0., |t| chaos_hit / t * thresh_pct);
+                let raw = (on_hit_pct + from_thresh) / 100.;
+                let prob = if flat_wither >= 1. {
+                    1.
+                } else {
+                    raw.clamp(0., 1.)
+                };
+                let stacks = flat_wither + if surpassing { raw } else { raw.clamp(0., 1.) };
+                h_ch += r.weight * prob;
+                h_exp += r.weight * stacks;
+            }
+            ch_sum += h_ch;
+            exp_sum += h_exp * h.hit.hit_chance;
+        }
+        let n_hands = hits.hands.len() as f64;
+        let (wither_ch, wither_exp) = (ch_sum / n_hands, exp_sum / n_hands);
+        if wither_exp > 0. {
+            report.insert("wither_on_hit_pct".into(), 100. * wither_ch);
+            report.insert("expected_wither_per_hit".into(), wither_exp);
+        }
+        if wither_never_expires {
+            report.insert("wither_infinite_duration".into(), 1.);
+        } else if wither_exp > 0. || wither_base_ov.is_some() {
+            report.insert("wither_duration_seconds".into(), wither_dur);
+        }
+    } else if wither_never_expires {
+        report.insert("wither_infinite_duration".into(), 1.);
+    }
 
     // Flammability belongs to the target. Replace the current hit's average
     // contribution with its actual roll before testing its own Ignite chance.
@@ -587,7 +671,11 @@ pub(super) fn compute_ailments_dot(
         let other = (total - average).max(0.);
         let mut ch = 0.;
         let group = h.hit.dealt.rolls().map(|r| {
-            let p = chance(flammability(r, scale) + other);
+            let p = if h.always_ignite {
+                1.
+            } else {
+                chance(flammability(r, scale) + other)
+            };
             ch += r.weight * p;
             application(r, TagMask::IGNITE, overlap * p, scale, ignite)
         });
@@ -598,12 +686,12 @@ pub(super) fn compute_ailments_dot(
     }
     let burn = |groups: &[_]| {
         let (best, stacks) = strongest(1., groups);
-        best * ignite_rate * ign_f * fire * stacks
+        best * ignite_rate * ign_f * ignite_taken * stacks
     };
     let mut ignite_dps = if cannot_ignite {
         0.0
     } else if build.base_ignite_dps > 0.0 {
-        build.base_ignite_dps * ign_m * ign_f * fire
+        build.base_ignite_dps * ign_m * ign_f * ignite_taken
     } else if sustained {
         burn(&ignites)
     } else {

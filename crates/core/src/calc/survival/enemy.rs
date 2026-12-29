@@ -112,6 +112,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let crit = p.mult(K::EnemyCritChance, T::NONE);
     let cannot_inflict = p.flag(F::EnemyCannotInflictElementalAilments, T::NONE);
     let no_recharge = p.flag(F::EnemyCannotRechargeEs, T::NONE);
+    let infinite_curses = p.flag(F::InfiniteCurseDuration, T::CURSE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
     let blind_effect = p.mult(K::BlindEffect, T::BLIND);
     let stacks = snap.var(V::WitheredStacks);
@@ -142,6 +143,9 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let row = &mut snap.skill_use;
     if limit != 1 || snap.conditions.contains(&C::EnemyCursedByYou) {
         row.insert("curse_limit".into(), limit as f64);
+    }
+    if infinite_curses {
+        row.insert("curses_never_expire".into(), 1.);
     }
     if collect {
         row.insert("stealth_pickup_radius_m".into(), radius);

@@ -116,7 +116,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("faster_bleed_%", K::AilmentFaster, INC, TM::BLEED),
         ("base_chance_to_inflict_bleeding_%", K::AilmentChance, PERCENT, TM::BLEED),
         ("projectile_ailment_chance_+%", K::AilmentChance, INC, TM::PROJECTILE | TM::AILMENT),
-        ("impale_magnitude_+%", K::Unmodeled, INC, TM::PHYS),
+        ("impale_magnitude_+%", K::ImpaleMagnitude, INC, TM::NONE),
+        ("trap_arming_duration_+%", K::DetonationTime, INC, TM::TRAP),
         ("blind_effect_+%", K::BlindEffect, INC, TM::BLIND),
         ("blind_duration_+%", K::BuffDuration, INC, TM::BLIND),
         ("blind_on_shock_inflicted", K::Flag(F::BlindOnShock), FLAG, TM::NONE),
@@ -294,6 +295,28 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             mflag(T::Player, F::Nightguard, TM::NONE),
         ],
     )?;
+    reg.register_single(
+        "keystone_fire_spells_become_chaos_spells",
+        vec![
+            crate::EffectOp::ConvertOrGain {
+                target: T::Player,
+                req: TM::FIRE_SKILL | TM::SPELL,
+                exc: TM::NONE,
+                from: Some(crate::DamageType::Fire),
+                to: crate::DamageType::Chaos,
+                expr: ValueExpr::Const(100.),
+                is_gain: false,
+                window_ms: None,
+                tags: vec![],
+            },
+            mflag(
+                T::Player,
+                F::Contributes,
+                TM::FIRE_SKILL | TM::SPELL | TM::CHAOS | TM::IGNITE,
+            ),
+            mflag(T::Player, F::IgniteDealsChaos, TM::FIRE_SKILL | TM::SPELL),
+        ],
+    )?;
     register_conditions(reg)?;
     // Current default Surge duration is eight seconds, including the old minion-death ID.
     let surge = |event| {
@@ -418,7 +441,22 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("while_curse_is_50%_expired_curse_effect_+%", K::Unmodeled, INC, TM::CURSE, C::EnemyCursed),
         ("damage_+%_while_in_presence_of_companion", K::Damage, INC, TM::NONE, C::CompanionInPresence),
         ("life_recovery_rate_while_in_presence_of_companion_+%", K::RecoveryRate, INC, TM::LIFE, C::CompanionInPresence),
+        ("skill_speed_+%_while_in_storm_skills_you_use_yourself", K::Speed, INC, TM::NONE, C::InYourStorm),
+        ("all_lightning_damage_to_enemies_on_shocked_ground_can_electrocute", K::Flag(F::Contributes), FLAG, TM::LIGHTNING | TM::ELECTROCUTE, C::EnemyOnShockedGround),
+        ("attack_damage_+%_when_no_remaining_life_flask_uses", K::Damage, INC, TM::ATTACK, C::NoLifeFlaskUses),
+        ("withered_on_hit_%_chance_with_ambushing_dagger_skills", K::OnHitChance, PERCENT, TM::ATTACK | TM::DAGGER | TM::WITHER, C::Ambushing),
+        ("projectiles_pierce_enemies_with_fully_broken_armour", K::Projectile(P::PierceChance), PERCENT, TM::NONE, C::EnemyArmourBroken),
     ])?;
+    reg.register_single(
+        "culling_strike_vs_beasts_while_in_presence_of_beast_companion",
+        vec![mt(
+            T::Player,
+            K::Flag(F::CullingStrike),
+            FLAG,
+            TM::NONE,
+            vec![C::EnemyBeast.into(), C::CompanionInPresence.into()],
+        )],
+    )?;
 
     reg.register_single(
         "keystone_withering_disintegration",
@@ -448,6 +486,9 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("enemies_damage_taken_+%_while_cursed", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyCursedByYou),
         ("marked_enemy_damage_taken_+%", K::EnemyDamageTaken, INC, TM::NONE, C::EnemyMarked),
         ("marked_enemy_critical_hit_damage_taken_+%", K::EnemyDamageTaken, INC, TM::CRITICAL, C::EnemyMarked),
+        ("enemies_in_your_storms_have_resist_all_elements_%", K::EnemyResist, PERCENT, TM::ELEM, C::EnemyInYourStorm),
+        ("enemies_in_chilled_ground_take_+%_fire_damage", K::EnemyDamageTaken, INC, TM::FIRE, C::EnemyOnChilledGround),
+        ("enemies_in_ignited_ground_take_+%_cold_damage", K::EnemyDamageTaken, INC, TM::COLD, C::EnemyOnIgnitedGround),
     ])?;
     Ok(())
 }
@@ -572,6 +613,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("evasion_rating_%_to_gain_as_armour", K::Armour, PERCENT, TM::NONE, percent(SR::BaseEvasion)),
         ("attack_maximum_added_lightning_damage_%_of_maximum_mana", K::DamageMax, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),
         ("projectile_damage_+%_per_pierced_enemy", K::Projectile(P::AfterPierce), INC, TM::NONE, per(SR::TargetsPierced, 1.)),
+        ("fragment_skill_area_of_effect_+%_per_second_of_detonation_time", K::AreaOfEffect, INC, TM::FRAGMENT, per(SR::DetonationTime, 1.)),
         // These grant area bonuses while wielding, including to spells.
         ("two_handed_melee_area_damage_+%", K::Damage, INC, TM::AREA, Tag::Equipped(TM::TWO_HAND | TM::MELEE_WEAPON)),
         ("two_handed_melee_area_of_effect_+%", K::AreaOfEffect, INC, TM::NONE, Tag::Equipped(TM::TWO_HAND | TM::MELEE_WEAPON)),
@@ -735,6 +777,8 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         ("apply_debilitate_on_hit_while_emerald_sapphire_socketed", K::OnHitChance, TM::DEBILITATE, Some(C::HasEmeraldSapphire)),
         ("apply_blind_on_hit_while_ruby_sapphire_socketed", K::OnHitChance, TM::BLIND, Some(C::HasRubySapphire)),
         ("blind_on_hit_vs_enemies_on_full_life", K::OnHitChance, TM::BLIND, Some(C::EnemyFullLife)),
+        ("opening_blows_crush_targets", K::OnHitChance, TM::CRUSH, Some(C::EnemyFullLife)),
+        ("knockback_on_crit_with_quarterstaff", K::OnHitChance, TM::ATTACK | TM::QUARTERSTAFF | TM::CRITICAL | TM::KNOCKBACK, None),
         ("physical_spells_inflict_bleed", K::AilmentChance, TM::BLEED | TM::SPELL | TM::PHYS, None),
         ("support_rupture_aggravate_bleeding_on_hitting_heavy_stunned_enemy", K::OnHitChance, TM::BLEED, Some(C::EnemyHeavyStunned)),
         ("aggravate_bleeding_when_inflicted_vs_pinned_enemy", K::AggravateBleedChance, TM::BLEED, Some(C::EnemyPinned)),
@@ -822,6 +866,20 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         vec![
             mflag(T::Player, F::CannotUseCharms, TM::NONE),
             fixed(K::FlaskRecovery, MORE, TM::FLASK, 30., vec![]),
+        ],
+    )?;
+    reg.register_single(
+        "keystone_druidic_rage",
+        vec![
+            fixed(K::MaxRage, MORE, TM::NONE, 100., vec![]),
+            fixed(
+                K::RageRegen,
+                FLAT,
+                TM::NONE,
+                1.,
+                vec![Tag::per_var(V::RageSpentRecently, 4.)],
+            ),
+            fixed(K::BuffEffect, MORE, TM::RAGE, -100., vec![]),
         ],
     )?;
     let sight = [

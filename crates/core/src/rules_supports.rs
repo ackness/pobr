@@ -267,6 +267,16 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("active_skill_electrocutes_as_though_dealt_damage_+%_final", K::Buildup, MORE, TM::ELECTROCUTE),
         ("base_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
         ("base_secondary_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
+        ("base_skill_detonation_time", K::DetonationTime, MILLISECONDS, TM::NONE),
+        ("support_long_fuse_detonation_damage_+%_final", K::Damage, MORE, TM::DETONATES | TM::AREA),
+        ("support_retreating_assault_melee_damage_+%_final", K::Damage, MORE, TM::MELEE),
+        ("aftershock_area_of_effect_+%_final_from_support_dual_cascade_aftershocks", K::AreaOfEffect, MORE, TM::AFTERSHOCK),
+        ("aftershock_damage_+%_final_from_support_dual_cascade_aftershocks", K::AftershockDamage, MORE, TM::SLAM),
+        ("active_skill_withered_base_duration_ms", K::BuffDuration, (M::Override, U::Milliseconds), TM::WITHER),
+        ("support_withered_base_duration_ms", K::BuffDuration, (M::Override, U::Milliseconds), TM::WITHER),
+        ("apply_x_wither_on_hit", K::WitherStacksOnHit, FLAT, TM::NONE),
+        ("withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage", K::WitherThresholdChance, PERCENT, TM::NONE),
+        ("armour_break_for_%_of_poison_damage_over_poison_duration", K::CorrosionArmourBreakPct, PERCENT, TM::NONE),
         ("support_concentrated_effect_skill_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::NONE),
         ("support_fork_forked_projectile_damage_+%_final", K::Projectile(P::AfterFork), MORE, TM::NONE),
         ("support_pierce_projectile_damage_+%_final_if_pierced_enemy", K::Projectile(P::AfterPierce), MORE, TM::NONE),
@@ -406,6 +416,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("skills_are_usable_without_mana_cost_while_surrounded", K::Flag(F::IgnoreInsufficientMana), (M::Flag, U::PercentPoints), TM::NONE, C::WhileSurrounded),
         ("support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies", K::Damage, MORE, TM::MELEE | TM::PHYS, C::EnemyBleeding),
         ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", K::Damage, MORE, TM::PROJECTILE, C::Within(V::SecondsSinceMeleeHit, 8)),
+        ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_4_seconds", K::Damage, MORE, TM::PROJECTILE, C::MeleeHitRecently),
+        ("skill_area_of_effect_+%_final_if_sprinted_recently", K::AreaOfEffect, MORE, TM::NONE, C::SprintedRecently),
         ("shield_wall_damage_+%_final_when_slammed", K::Damage, MORE, TM::NONE, C::ShieldWallSlammed),
         ("support_charge_inhibitor_damage_+%_final_if_you_have_charge", K::Damage, MORE, TM::NONE, C::HasCharge),
         // Defy II uses (min + 2 * max) / 3 for lucky attack damage while surrounded.
@@ -481,6 +493,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ),
         ("poisons_you_inflict_can_stack_infintely", F::NecroticPoison),
         ("crossbow_skill_has_no_ammo", F::CrossbowNoAmmo),
+        ("wither_on_hit_chance_rollovercapped", F::SurpassingWither),
     ] {
         reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::NONE)])?;
     }
@@ -505,6 +518,8 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("support_slam_chance_for_one_additional_aftershock_%", K::AftershockChance, PERCENT, TM::SLAM, Tag::Scale(1.)),
         ("support_slam_chance_for_two_additional_aftershocks_%", K::AftershockChance, PERCENT, TM::SLAM, Tag::Scale(2.)),
         ("support_slam_chance_for_three_additional_aftershocks_%", K::AftershockChance, PERCENT, TM::SLAM, Tag::Scale(3.)),
+        ("number_of_dual_cascade_aftershocks", K::AftershockChance, PERCENT, TM::SLAM, Tag::Scale(100.)),
+        ("support_elemental_damage_+%_final_per_different_elemental_skill_used_in_the_past_8_seconds", K::Damage, MORE, TM::ELEM, Tag::per_var(V::ElementalSkillsUsedLastEightSeconds, 1.)),
         ("support_tempered_valour_banner_applies_%_elemental_exposure_per_1000_armour", K::BannerExposure, PERCENT, TM::BANNER, Tag::PerStat { stat: SR::Armour, div: 1000., cap: Some(50.) }),
         ("support_close_combat_attack_damage_+%_final_from_distance", K::Damage, MORE, TM::ATTACK, Tag::DistanceRamp { near: 10., far: 35., near_mult: 1., far_mult: 0. }),
         ("support_far_combat_attack_damage_+%_final_from_distance", K::Damage, MORE, TM::ATTACK, at_range.clone()),
@@ -524,5 +539,15 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("empower_barrage_number_of_barrage_repeats_per_frenzy_charge", K::BarrageRepeats, FLAT, TM::NONE, Tag::per_var(V::FrenzyCharges, 1.)),
         ("damage_+%_per_enemy_elemental_ailment", K::Damage, INC, TM::NONE, Tag::per_var(V::EnemyElementalAilments, 1.)),
     ])?;
+    reg.register_single(
+        "slam_aftershocks_+_if_sprinted_recently",
+        vec![mt(
+            T::SupportedSkill,
+            K::AftershockChance,
+            PERCENT,
+            TM::SLAM,
+            vec![Tag::Scale(100.), C::SprintedRecently.into()],
+        )],
+    )?;
     Ok(())
 }

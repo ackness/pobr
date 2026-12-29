@@ -916,3 +916,234 @@ fn rejected_pin_effect_is_not_double_rejected_and_bleed_uses_enemy_phys_res_once
     approx(r_bleed.metrics[&MainHandAvgHit], 60.);
     approx(r_bleed.metrics[&BleedDps], base_bleed * 0.6);
 }
+
+#[test]
+fn blackflame_chaos_ignite_double_flammability_cover_in_ash_and_local_opening_ignite() {
+    use pobr_core::{ConditionKey::*, ScenarioVar::*, SlotKind::*, WeaponSpec};
+
+    // Blackflame Covenant converts 100% Fire -> Chaos on Fire Spells, lets Chaos hit build Flammability,
+    // and deals Chaos Ignite DoT (mitigated by enemy Chaos res, not Fire res).
+    let mut fire_sp = spell_build(
+        &[Fire],
+        100.,
+        &[("keystone_fire_spells_become_chaos_spells", 1.)],
+    );
+    fire_sp.scenario.enemy_resists = [0., 75., 0., 0., 0.];
+    fire_sp.scenario.enemy_ailment_threshold = Some(200.);
+    let r_bf = checked(eval_build(
+        fire_sp,
+        &[MainHandAvgHit, IgniteChance, IgniteDps],
+    ));
+    // 100 Chaos hit vs 0% Chaos res = 100.0; flammability = 100/200 * 20 = 10%;
+    // single-hit expected Chaos Ignite DPS = 100 * 0.20 * 0.10 = 2.0 (not 0.5 vs 75% Fire res).
+    approx(r_bf.metrics[&MainHandAvgHit], 100.);
+    approx(r_bf.metrics[&IgniteChance], 0.10);
+    approx(r_bf.metrics[&IgniteDps], 2.);
+
+    // Ineligible: a non-Fire Chaos Spell (like Chaos Bolt) never gains Fire-Spell Chaos Flammability.
+    let mut chaos_sp = spell_build(
+        &[Chaos],
+        100.,
+        &[("keystone_fire_spells_become_chaos_spells", 1.)],
+    );
+    chaos_sp.scenario.enemy_ailment_threshold = Some(200.);
+    let r_chaos_sp = checked(eval_build(chaos_sp, &[IgniteChance, IgniteDps]));
+    approx(r_chaos_sp.metrics[&IgniteChance], 0.);
+    approx(r_chaos_sp.metrics[&IgniteDps], 0.);
+
+    // Blackflame ring (`base_ignite_deals_chaos_instead`): Fire attack hit stays Fire, Ignite deals Chaos DoT.
+    let mut ring = weapon_build(
+        100.,
+        &[
+            (
+                "active_skill_base_physical_damage_%_to_convert_to_fire",
+                100.,
+            ),
+            ("base_chance_to_ignite_%", 100.),
+            ("base_ignite_deals_chaos_instead", 1.),
+        ],
+    );
+    ring.scenario.enemy_resists = [0., 75., 0., 0., -25.];
+    let r_ring = checked(eval_build(ring, &[MainHandAvgHit, IgniteChance, IgniteDps]));
+    approx(r_ring.metrics[&MainHandAvgHit], 25.);
+    approx(r_ring.metrics[&IgniteChance], 1.);
+    // 100 pre-mitigation Fire * 0.20 * 1.25 (-25% Chaos res) = 25.0 DPS (not 5.0 vs 75% Fire res).
+    approx(r_ring.metrics[&IgniteDps], 25.);
+
+    // Doubled Flammability (`chance_to_ignite_is_doubled`, idempotent) + PoE2 Cover in Ash (+100% target Flammability).
+    let mut ash = spell_build(
+        &[Fire],
+        100.,
+        &[
+            ("chance_to_ignite_is_doubled", 1.),
+            ("fire_skills_cover_in_ash_for_x_seconds_on_hit", 4.),
+        ],
+    );
+    ash.packets.push(jewellery(
+        "dup_double",
+        &[("chance_to_ignite_is_doubled", 1.)],
+    ));
+    ash.scenario.enemy_ailment_threshold = Some(200.);
+    let r_first = checked(eval_build(ash.clone(), &[IgniteChance]));
+    // First hit before Cover in Ash lands: 10% * 2 (idempotent flag) = 20%.
+    approx(r_first.metrics[&IgniteChance], 0.20);
+    approx(r_first.skill_use["cover_in_ash_on_hit_pct"], 100.);
+    approx(r_first.skill_use["cover_in_ash_duration_seconds"], 4.);
+
+    set_var(&mut ash, SecondsSinceHitOnTarget, 2.);
+    let r_after = checked(eval_build(ash, &[IgniteChance]));
+    assert!(r_after.derived_conditions.contains(&EnemyCoveredInAsh));
+    // Subsequent hit within 4s: 10% * 2 (doubled) * 2 (Covered in Ash) = 40%.
+    approx(r_after.metrics[&IgniteChance], 0.40);
+
+    // Non-Fire skills do not inflict Cover in Ash from `fire_skills_cover_in_ash_for_x_seconds_on_hit`.
+    let non_fire = checked(eval_build(
+        spell_build(
+            &[Lightning],
+            100.,
+            &[("fire_skills_cover_in_ash_for_x_seconds_on_hit", 4.)],
+        ),
+        &[MainHandAvgHit],
+    ));
+    assert!(!non_fire.skill_use.contains_key("cover_in_ash_on_hit_pct"));
+
+    // Per-weapon `local_always_ignite_on_full_life`: only the bearing hand always ignites on full life.
+    let mut dual_ign = BuildSpec {
+        weapons: vec![
+            main_hand(100., 1., 0.),
+            WeaponSpec {
+                slot: WeaponOff,
+                ..main_hand(250., 1., 0.)
+            },
+        ],
+        packets: vec![
+            jewellery(
+                "conv",
+                &[(
+                    "active_skill_base_physical_damage_%_to_convert_to_fire",
+                    100.,
+                )],
+            ),
+            common::local_roll("mh_ign", WeaponMain, "local_always_ignite_on_full_life", 1.),
+        ],
+        ..Default::default()
+    };
+    let r_no_full = checked(eval_build(dual_ign.clone(), &[IgniteChance, IgniteDps]));
+    approx(r_no_full.metrics[&IgniteChance], 0.);
+    approx(r_no_full.metrics[&IgniteDps], 0.);
+
+    activate(&mut dual_ign, EnemyFullLife);
+    let r_full = checked(eval_build(dual_ign, &[IgniteChance, IgniteDps]));
+    approx(r_full.metrics[&IgniteChance], 1.);
+    // Only main hand (100 Fire -> 20.0 Ignite DPS) ignites; off-hand (250 Fire) has 0% ignite chance.
+    approx(r_full.metrics[&IgniteDps], 20.);
+}
+
+#[test]
+fn wither_on_hit_surpassing_threshold_infinite_expiry_curses_and_corrosion_break() {
+    use pobr_core::{ConditionKey::*, SlotKind::WeaponMain};
+
+    // Surpassing Wither from Chaos hit threshold + flat Wither stacks + overridden duration + Ignite infinite expiry.
+    let mut wither = spell_build(
+        &[Chaos],
+        1500.,
+        &[
+            (
+                "withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage",
+                175.,
+            ),
+            ("wither_on_hit_chance_rollovercapped", 1.),
+            ("support_withered_base_duration_ms", 4000.),
+            ("enemies_you_ignite_wither_does_not_expire", 1.),
+        ],
+    );
+    wither.scenario.enemy_ailment_threshold = Some(1000.);
+    let r_w1 = checked(eval_build(wither.clone(), &[MainHandAvgHit]));
+    // 1500 / 1000 * 175% = 262.5% => 100% chance on hit, 2.625 expected stacks with rollover, 4.0s duration.
+    approx(r_w1.skill_use["wither_on_hit_pct"], 100.);
+    approx(r_w1.skill_use["expected_wither_per_hit"], 2.625);
+    approx(r_w1.skill_use["wither_duration_seconds"], 4.);
+    assert!(!r_w1.skill_use.contains_key("wither_infinite_duration"));
+
+    wither.packets.push(common::skill_pkt(
+        "cb_wither",
+        "WeaponGrantedChaosboltPlayer",
+        &[
+            ("apply_x_wither_on_hit", 2.),
+            ("active_skill_withered_base_duration_ms", 10_000.),
+        ],
+    ));
+    let r_w2 = checked(eval_build(wither.clone(), &[MainHandAvgHit]));
+    approx(r_w2.skill_use["expected_wither_per_hit"], 4.625);
+    approx(r_w2.skill_use["wither_duration_seconds"], 10.);
+
+    activate(&mut wither, EnemyIgnited);
+    let r_winf = checked(eval_build(wither, &[MainHandAvgHit]));
+    approx(r_winf.skill_use["wither_infinite_duration"], 1.);
+    assert!(!r_winf.skill_use.contains_key("wither_duration_seconds"));
+
+    // Ambushing Dagger Wither on Hit requires both Dagger weapon class and Ambushing condition.
+    let mut dagger = weapon_build(
+        100.,
+        &[("withered_on_hit_%_chance_with_ambushing_dagger_skills", 50.)],
+    );
+    dagger.equipped_bases = vec![(
+        WeaponMain,
+        "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1".into(),
+    )];
+    dagger.skip_base_implicits = true;
+    let r_no_amb = checked(pack_eval(dagger.clone(), &[MainHandAvgHit]));
+    assert!(!r_no_amb.skill_use.contains_key("wither_on_hit_pct"));
+
+    activate(&mut dagger, Ambushing);
+    let r_amb = checked(pack_eval(dagger.clone(), &[MainHandAvgHit]));
+    approx(r_amb.skill_use["wither_on_hit_pct"], 50.);
+    approx(r_amb.skill_use["expected_wither_per_hit"], 0.5);
+    approx(r_amb.skill_use["wither_duration_seconds"], 4.);
+
+    dagger.equipped_bases[0].1 =
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame".into();
+    let r_sword = checked(pack_eval(dagger, &[MainHandAvgHit]));
+    assert!(!r_sword.skill_use.contains_key("wither_on_hit_pct"));
+
+    // Curses never expire (`curses_never_expire`): sets infinite_duration on Curse buffs without non-finite metrics.
+    let mut curse = weapon_build(100., &[("curses_never_expire", 1.)]);
+    curse.active_buffs = vec![level_20("DespairPlayer")];
+    let r_curse = pack_eval(curse, &[CombinedDps]);
+    approx(r_curse.skill_use["curses_never_expire"], 1.);
+    approx(r_curse.buff_stats["DespairPlayer"]["infinite_duration"], 1.);
+    assert!(!r_curse.buff_stats["DespairPlayer"].contains_key("duration_seconds"));
+
+    // Corrosion (`armour_break_for_%_of_poison_damage_over_poison_duration`): scales with Poison DPS and ArmourBreakAmount.
+    let mut corrosion = weapon_build(
+        100.,
+        &[
+            POISON_ON_HIT,
+            (
+                "armour_break_for_%_of_poison_damage_over_poison_duration",
+                30.,
+            ),
+            ("armour_break_amount_+%", 50.),
+        ],
+    );
+    let r_corr = checked(eval_build(corrosion.clone(), &[PoisonDps]));
+    let expected_rate = r_corr.metrics[&PoisonDps] * 0.30 * 1.50;
+    approx(
+        r_corr.skill_use["poison_armour_break_per_second"],
+        expected_rate,
+    );
+    approx(
+        r_corr.skill_use["poison_armour_break_total"],
+        expected_rate * r_corr.skill_use["poison_duration_seconds"],
+    );
+
+    corrosion
+        .packets
+        .push(jewellery("no_break", &[("cannot_break_armour", 1.)]));
+    let r_nobreak = checked(eval_build(corrosion, &[PoisonDps]));
+    assert!(
+        !r_nobreak
+            .skill_use
+            .contains_key("poison_armour_break_per_second")
+    );
+}

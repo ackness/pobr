@@ -57,7 +57,7 @@ pub(super) struct Roll {
     /// Expected damage and upper bound in this outcome, before the critical multiplier.
     pub mean: [f64; 5],
     pub max: [f64; 5],
-    hit: [f64; 5],
+    pub(super) hit: [f64; 5],
 }
 
 #[derive(Debug, Clone)]
@@ -229,7 +229,7 @@ impl super::ModView<'_> {
             T::LIFE | T::MANA | T::ES if self.flag(F::ElementalLeech, ctx | kind) => {
                 T::FIRE | T::COLD | T::LIGHTNING
             }
-            T::LIFE | T::MANA | T::ES | T::BLEED => T::PHYS,
+            T::LIFE | T::MANA | T::ES | T::BLEED | T::IMPALE => T::PHYS,
             T::FREEZE | T::IGNITE | T::SHOCK
                 if self.snap.pinnacle > 0. && !ctx.matches(T::MINION, T::NONE) =>
             {
@@ -339,6 +339,33 @@ impl super::ModView<'_> {
                 dealt.expected(|v| v[0]) * loss / 100.,
             );
         }
+        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY) && hand.lw.stun_buildup_inc != 0. {
+            let stun = self.buildup_with_inc(ctx, T::STUN, hand.lw.stun_buildup_inc);
+            if stun > 0. {
+                row.insert(format!("{source}stun_buildup_mult"), stun);
+            }
+        }
+        if hand.lw.always_freeze && !self.flag(F::CannotBuild, ctx | T::FREEZE.ailment_ctx()) {
+            row.insert(format!("{source}freeze_on_hit_pct"), 100.);
+        }
+        let impales = (self.base(K::ImpalesOnHit, ctx) + hand.lw.impales_on_hit)
+            .floor()
+            .max(0.);
+        if impales > 0. {
+            // PoE2 Impale stores 30% of pre-mitigation eligible hit damage per stack.
+            let per_stack = dealt
+                .rolls()
+                .map(|r| {
+                    r.weight * self.contribution(ctx, T::IMPALE, r.mean) * r.critical.unwrap_or(1.)
+                })
+                .sum::<f64>()
+                * 0.30
+                * self.mult(K::ImpaleMagnitude, ctx);
+            row.insert(format!("{source}impales_on_hit"), impales);
+            if per_stack > 0. {
+                row.insert(format!("{source}impale_damage_per_stack"), per_stack);
+            }
+        }
         for ((src, local), siphon) in [T::LIFE, T::MANA]
             .into_iter()
             .zip(hand.lw.physical_leech)
@@ -418,6 +445,7 @@ pub(crate) struct ResolvedHit {
     pub hit_chance: f64,
     pub crit_chance: f64,
     pub crit_mult: f64,
+    pub stun_buildup: f64,
 }
 
 /// A hidden split applies only to the base. Local physical rolls and quality come later.
