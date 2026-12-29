@@ -95,6 +95,14 @@ export function parseEquipmentText(id: string, rawText: string) {
   return item;
 }
 
+export function parseJewelText(id: string, rawText: string) {
+  if (/^\s*(?:(?:Rarity|Implicits|稀\s*有\s*度)\s*[:：]|--------)/im.test(rawText)) {
+    return parseEquipmentText(id, rawText);
+  }
+  // The jewel editor also accepts plain modifier lists, including their first line.
+  return { ...parseRawItemText(id, `Jewel\nImplicits: 0\n${rawText}`), rawText };
+}
+
 export function findItemBase(
   item: ParsedItemMeta,
   catalog: CatalogIndex | null,

@@ -330,6 +330,25 @@ mod tree {
     }
 
     #[test]
+    fn empty_mastery_markers_cannot_connect_branches_or_cost_points() {
+        let s = session(&[10], |nodes| {
+            let marker = node(nodes, 11);
+            marker.name = "Banner Mastery".into();
+            marker.is_notable = false;
+            marker.stats.clear();
+            marker.connections.push(22);
+            node(nodes, 30).stats.clear();
+            node(nodes, 1).stats.clear();
+        });
+        let TreeResult::Paths { paths, .. } = run(&s, scope(), TreeAction::Paths) else {
+            panic!()
+        };
+        assert_eq!(paths[&22], [20, 21, 22]);
+        assert_eq!(paths[&30], [30]);
+        assert!(!paths.contains_key(&11));
+    }
+
+    #[test]
     fn paths_stay_on_plane_ignore_quests_and_never_seed_anoints() {
         for ids in [&[500][..], &[1, 21], &[10, 500]] {
             let session = session(ids, |_| {});
@@ -412,6 +431,13 @@ mod tree {
         build.socketed_jewel_anoints.push((30, vec![500]));
         filled = Session::open_with_pack(build, filled.pack().unwrap().clone()).unwrap();
         assert!(refunds(&filled, scope()).is_empty());
+        let mut build = filled.build().clone();
+        build.socketed_jewel_anoints.clear();
+        build
+            .radius_jewel_grants
+            .push((30, 840, true, "additional_strength".into(), 10.0));
+        let radius = Session::open_with_pack(build, filled.pack().unwrap().clone()).unwrap();
+        assert!(refunds(&radius, scope()).is_empty());
         let mut protected = scope();
         protected.protected_ids.insert(20);
         assert!(refunds(&s, protected).is_empty());

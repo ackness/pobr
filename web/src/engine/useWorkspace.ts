@@ -137,8 +137,6 @@ export function useWorkspace() {
       const carry = (prev: BuildStageEntry) => {
         if (prev.importSummary !== stage.importSummary) return prev;
         if (next.notes !== stage.notes && prev.notes !== stage.notes) return prev;
-        if (next.ascendancyName !== stage.ascendancyName &&
-            prev.build.class_name !== stage.build.class_name) return prev;
         return updater(prev);
       };
       return { next, stack: { past: stack.past.map(carry), future: stack.future.map(carry) } };
@@ -230,9 +228,6 @@ export function useLibrary(
         return { ...b, activeStageId: fresh.id, stages: [...b.stages, fresh], updatedAt: fresh.updatedAt };
       });
 
-    const setText = (field: "ascendancyName" | "notes") => (value: string) =>
-      updateStage((s) => s[field] === value ? s : { ...s, [field]: value }, { pushUndo: false });
-
     return {
       selectBuild(id: string) {
         setWorkspace((ws) => ws.builds.some((b) => b.id === id) ? { ...ws, activeId: id } : ws);
@@ -279,8 +274,8 @@ export function useLibrary(
           return { ...b, stages, activeStageId: b.activeStageId === id ? stages[0]!.id : b.activeStageId };
         });
       },
-      setAscendancyName: setText("ascendancyName"),
-      setNotes: setText("notes"),
+      setNotes: (notes: string) =>
+        updateStage((s) => s.notes === notes ? s : { ...s, notes }, { pushUndo: false }),
     };
   }, [setWorkspace, updateStage, insertBuild, t]);
 

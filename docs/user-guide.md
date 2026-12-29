@@ -65,7 +65,11 @@ For a trial change, open **Config → What-If Simulator**, stage an operation, a
 
 **Items → Paste Item** checks compatible slots and compares each replacement before you equip it. For a ring, compare both slots separately.
 
-**Tree** shows the current class’s version of each passive. Search and press Enter or Shift+Enter to jump between matches. A click allocates the connected path or warns if the node is unreachable. In **Config**, set the enemy, combat conditions and counts for the encounter you want to compare. For example, enter the number of recent warcries for bonuses that scale with that count.
+On an equipment or jewel card, hover over a term with a dotted underline, focus it with Tab or tap it to open the client definition. Press Escape to close it. Affinities show the required modifier tag and the bonus for each matching item count. Terms stay plain when the data pack has no definition or the imported text has more than one possible meaning.
+
+**Tree** shows the current class’s version of each passive. Select an ascendancy to open its board at the center of the tree. **Focus Ascendancy** returns to it. The free start anchors the first path and costs no point. Search and press Enter or Shift+Enter to jump between matches. A click allocates the connected path or warns if the node is unreachable. Shared paths are gold. Weapon sets keep their numbered badges and line patterns.
+
+In **Config**, set the enemy, combat conditions and counts for the encounter you want to compare. For example, enter the number of recent warcries for bonuses that scale with that count.
 
 When pasting equipment, keep the displayed armour, evasion, energy shield, block and Runic Ward totals. Each supplied total already includes local rolls. Changing the base, quality, runes or modifiers in the editor recalculates defences from the base. Quality increases armour, evasion, energy shield and Runic Ward. On PoB imports, matching catalyst and explicit modifier bonuses add before rounding each raw value. Only tagged prefixes and suffixes receive explicit bonuses. Plain clipboard rolls already include them.
 
@@ -81,7 +85,9 @@ PoBR counts socketed Runes and Idols separately. **Runic Meridians** activates t
 
 Campaign rewards stay outside small passive bonuses and jewel radii. Each corrupted item in an active equipment slot counts once, including a third ring while its slot is unlocked. Flasks, charms, Coins and socketed jewels are excluded.
 
-In **Tree → Jewels**, Prism of Belief follows the named gem when you switch skills. On Mageblood, duplicate Legacies raise the effect of every distinct Legacy. Each grants its bonus once. Each Affinity unlocks one bonus per equipped item with a matching modifier tag. Two matching rolls on one item count once. When the tags are uncertain, Calcs flags the selection and only includes confirmed bonuses. Reimport older builds to recover the gem name and Affinity selections.
+Hover over a filled socket to inspect the jewel. Click an allocated socket to open **Tree → Jewels**. Equip a jewel from the vault, paste an item or enter one modifier per line. Selecting a jewel from another socket moves it to an empty socket or swaps the two jewels. Undo reverses the entire move. To refund a socket, remove its jewel first and choose **Refund** beside the empty socket's ID.
+
+Prism of Belief follows the named gem when you switch skills. On Mageblood, duplicate Legacies raise the effect of every distinct Legacy. Each grants its bonus once. Each Affinity unlocks one bonus per equipped item with a matching modifier tag. Two matching rolls on one item count once. When the tags are uncertain, Calcs flags the selection and only includes confirmed bonuses. Reimport older builds to recover the gem name and Affinity selections.
 
 In Traditional Chinese, saved jewels from v0.2.0-rc.1 can use older names for the same Affinity. For example, `獲得高階雷霆親和` and `獲得高階雷鳴親和` grant the same selection. The original item text stays in the vault.
 

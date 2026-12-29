@@ -1,8 +1,10 @@
-import { useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { useBuild } from "../../engine/BuildProvider";
 import { classifyAffixTier } from "../../engine/catalog";
+import { cleanPoeMarkup } from "../../engine/format";
+import { itemTerms } from "../../engine/itemHelp";
 import { useAnalysis } from "../../engine/useAnalysis";
 import {
   detectModLocale,
@@ -15,6 +17,7 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import { messages } from "../../i18n/locales/messages";
 import { LOCALES, type Locale } from "../../i18n/types";
 import { resolveItemSprite, useArtManifest, type SpriteFrame } from "../../lib/artAtlas";
+import { ItemTermHint } from "./ItemTermHint";
 
 // `.poe2-item-card` defines its own dark token scope in globals.css so the atlas stays readable in light mode.
 const CARD = "poe2-item-card text-xs";
@@ -45,7 +48,8 @@ const MOD_TAG_LABELS: Labels = {
   defences: ["Def", "防御", "防禦"],
   armour: messages["metric.armour"],
   evasion: messages["metric.evasion"],
-  energy_shield: ["ES", "护盾", "護盾"],
+  energy_shield: messages["metric.max_es"],
+  ailment: ["Ailment", "异常状态", "異常狀態"],
   attack: ["Attack", "攻击", "攻擊"],
   spell: ["Spell", "法术", "法術"],
   caster: ["Caster", "施法", "施法"],
@@ -73,7 +77,6 @@ const MOD_TAG_LABELS: Labels = {
   attribute: ["Attr", "属性", "屬性"],
   minion: ["Minion", "召唤", "召喚"],
   gem: ["Gem", "宝石", "寶石"],
-  ailment: ["Ailment", "异常", "異常"],
   bleed: ["Bleed", "流血", "流血"],
   poison: ["Poison", "中毒", "中毒"],
   ignite: ["Ignite", "点燃", "點燃"],
@@ -183,7 +186,7 @@ export function Poe2ItemFrame({
 }: Poe2ItemFrameProps) {
   const { t, locale } = useI18n();
   const manifest = useArtManifest();
-  const { craftMods, decodeItemText, translateName, translateMod, localizeBase } = useBuild();
+  const { craftMods, decodeItemText, translateName, translateMod, localizeBase, itemHelp } = useBuild();
   const [showOriginal, setShowOriginal] = useState(false);
   const { itemLevel, rarity, runes = [], properties = [] } = item;
   const groups = useMemo(() => groupMods(item), [item]);
@@ -306,6 +309,22 @@ export function Poe2ItemFrame({
     );
   }
 
+  function modText(text: string) {
+    const label = translated ? translateMod(text) : cleanPoeMarkup(text);
+    if (compact) return label;
+    const terms = itemTerms(label, text, itemHelp);
+    if (!terms.length) return label;
+    return terms.map((entry, i) => (
+      <Fragment key={entry.start}>
+        {label.slice(terms[i - 1]?.end ?? 0, entry.start)}
+        <ItemTermHint entry={entry} tag={entry.affinity && formatTagLabel(entry.affinity.tag, locale)}>
+          {label.slice(entry.start, entry.end)}
+        </ItemTermHint>
+        {i === terms.length - 1 ? label.slice(entry.end) : null}
+      </Fragment>
+    ));
+  }
+
   function modList(section: Section) {
     const lines = groups[section];
     if (!lines.length) return null;
@@ -316,7 +335,7 @@ export function Poe2ItemFrame({
         <ul className={`p-0 list-none flex flex-col ${spacing}`}>
           {lines.map(({ text, sources, modTags }, i) => {
             const key = `${text}-${i}`;
-            const label = translated ? translateMod(text) : text;
+            const label = modText(text);
             if (section !== "explicit") {
               return (
                 <li

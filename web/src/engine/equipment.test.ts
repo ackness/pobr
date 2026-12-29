@@ -7,6 +7,7 @@ import {
   findItemBase,
   occupiedSlots,
   parseEquipmentText,
+  parseJewelText,
   replacementSlots,
   resolveEquipmentLines,
 } from "./equipment";
@@ -58,6 +59,18 @@ const ring = "Metadata/Items/Rings/FourRing1";
 const ring2 = "Metadata/Items/Rings/FourRing2";
 const ironRing = { name: "Iron Ring", id: ring, slot_group: "ring" };
 const slots = [{ stat_id: "life", value: 20, is_local: false }];
+
+test("jewel pastes keep every modifier with and without a clipboard header", () => {
+  const mods = ["+10 to Strength", "8% increased Attack Speed"];
+  const text = mods.join("\n");
+  for (const header of ["", "Rarity: RARE\nStone Heart\nRuby\n--------\n", "Rarity: RARE\nStone Heart\nRuby\nImplicits: 0\n"]) {
+    const raw = header + text;
+    const jewel = parseJewelText("1", raw);
+    expect(jewel.title).toBe(header ? "Stone Heart" : "Jewel");
+    expect(jewel.explicits).toEqual(mods);
+    expect(jewel.rawText).toBe(raw);
+  }
+});
 
 describe("equipment comparison", () => {
   test("a wrapped modifier consumes both lines without covering an unrelated roll", () => {
