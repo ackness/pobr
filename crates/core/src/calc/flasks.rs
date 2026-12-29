@@ -205,6 +205,15 @@ impl ModView<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct MoreFactor(f64);
+
+impl Default for MoreFactor {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
 #[derive(Default)]
 struct Rolls {
     count: usize,
@@ -218,6 +227,7 @@ struct Rolls {
     charges_per_life_pct: f64,
     charges_per_corpse: f64,
     mana_overflow: bool,
+    always_drinking: bool,
     low_bonus: f64,
     removed: f64,
     minion: f64,
@@ -240,6 +250,7 @@ struct Rolls {
     generated: f64,
     duration: f64,
     recovery: f64,
+    recovery_more: MoreFactor,
     rate: f64,
     instant: f64,
     trigger: Option<CharmEvent>,
@@ -254,6 +265,12 @@ pub(super) struct Equipped<'a> {
     quality: u16,
     life_effect: LifeEffect,
     rolls: Rolls,
+}
+
+pub(super) fn has_always_drinking(items: &[Equipped<'_>]) -> bool {
+    items
+        .iter()
+        .any(|f| f.rolls.always_drinking && f.life_effect != LifeEffect::Disabled)
 }
 
 pub(super) fn settle_all(
@@ -461,7 +478,10 @@ impl Equipped<'_> {
         };
         let instant = instant_pct / 100.0;
         let over_time = duration * p.mult(K::RecoveryRate, tags);
-        let amount = quality * factor(r.recovery) * (instant + (1.0 - instant) * over_time);
+        let amount = quality
+            * factor(r.recovery)
+            * r.recovery_more.0
+            * (instant + (1.0 - instant) * over_time);
         let amount = amount
             * p.flask_recovery(tags)
             * if snap.has_cond(low) {

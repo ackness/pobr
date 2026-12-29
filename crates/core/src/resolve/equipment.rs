@@ -116,6 +116,26 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             .collect();
         reg.register_single(id, ops)?;
     }
+    // Sceptre-local Spirit rolls are consumed by `resolve_sceptres`; bind as `SelfItem`
+    // so non-sceptre or ownerless sources fail closed via `is_executed_on`.
+    reg.register_single(
+        "local_spirit",
+        vec![crate::rules_items::m(
+            TargetSel::SelfItem,
+            K::Spirit,
+            (M::Base, UnitKind::Flat),
+            TagMask::NONE,
+        )],
+    )?;
+    reg.register_single(
+        "local_spirit_+%",
+        vec![crate::rules_items::m(
+            TargetSel::SelfItem,
+            K::Spirit,
+            (M::Inc, UnitKind::PercentPoints),
+            TagMask::NONE,
+        )],
+    )?;
     Ok(())
 }
 

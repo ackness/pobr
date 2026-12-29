@@ -955,6 +955,9 @@ impl ModKey {
                 ) => true,
                 Self::MeleeRange => matches!(mode, AggMode::Base | AggMode::Inc),
                 Self::Buildup => mode == AggMode::Inc && req == (TagMask::STUN | TagMask::ATTACK),
+                Self::Projectile(ProjectileStat::ChainChance) => {
+                    mode == AggMode::Base && req == TagMask::ATTACK
+                }
                 Self::ImpalesOnHit => mode == AggMode::Base,
                 _ => false,
             },

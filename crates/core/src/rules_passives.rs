@@ -228,7 +228,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("hits_ignore_enemy_monster_physical_damage_reduction_%_chance", K::IgnorePhysDrChance, PERCENT, TM::PHYS),
         ("elemental_damage_reduction_%_from_evasion_rating", K::ChaosDrFromEvasion, PERCENT, TM::ELEM),
         ("chronomancer_damage_taken_+%_final", K::DamageTaken, MORE, TM::NONE),
-        ("local_spirit", K::Spirit, FLAT, TM::NONE),
         ("skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute", K::ChargesPerMinute, FLAT, TM::FLASK),
         ("energy_shield_from_helmet_+%", K::SlotEsPct, PERCENT, TM::HELMET),
         ("number_of_additional_chains_for_spell_projectiles", K::ProjectileChains, FLAT, TM::SPELL),
@@ -718,7 +717,6 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("regenerate_mana_equal_to_x%_of_life_per_minute", K::ManaRegen, PER_MINUTE, TM::NONE, percent(SR::MaxLife)),
         ("elemental_resistance_%_per_stackable_unique_jewel", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::GrandSpectrumCount, 1.0)),
         ("lich_mana_cost_+%_final_if_you_have_no_energy_shield", K::Cost, MORE, TM::MANA, Tag::StatThresh { stat: SR::CurrentEsPct, op: CmpOp::Le, val: 0.0 }),
-        ("defend_with_%_of_armour_while_not_on_low_energy_shield", K::ArmourDefendPct, OVERRIDE_PCT, TM::NONE, Tag::StatThresh { stat: SR::CurrentEsPct, op: CmpOp::Gt, val: 35.0 }),
         ("energy_shield_+_per_8_helmet_armour", K::EnergyShield, FLAT, TM::NONE, per(SR::HelmetArmour, 8.0)),
         ("damage_+%_per_1%_block_chance", K::Damage, INC, TM::NONE, per(SR::BlockChance, 1.0)),
         ("damage_+%_vs_enemies_affected_by_status_ailments", K::HitDamage, INC, TM::NONE, positive(V::EnemyElementalAilments)),
@@ -727,6 +725,16 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("ascendancy_beidats_hand_energy_shield_+_per_X_maximum_life", K::EnergyShield, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
         ("ascendancy_beidats_will_spirit_+_per_X_maximum_life", K::Spirit, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
     ])?;
+    reg.register_single(
+        "defend_with_%_of_armour_while_not_on_low_energy_shield",
+        vec![mt(
+            T::Player,
+            K::ArmourDefendPct,
+            OVERRIDE_PCT,
+            TM::NONE,
+            vec![Tag::Cond(C::OnLowEs, true), positive_stat(SR::MaxEs)],
+        )],
+    )?;
     #[rustfmt::skip]
     let per_var = [
         ("energy_shield_recharge_rate_+%_per_5%_missing_energy_shield", K::EsRechargeRate, TM::NONE, V::MissingEnergyShieldPct, 5., None),

@@ -149,36 +149,23 @@ fn apply_support_majority_conds(build: &BuildSpec, conditions: &mut BTreeSet<Con
     }
 }
 
-fn is_belt_entity(entity_id: &str) -> bool {
+pub(super) fn is_belt_packet(pkt: &crate::SourcePacket, slot: SlotKind) -> bool {
     // Preserve packless (`""`) and custom web (`"belt"`) belt IDs; `ItemCategory` has no `Belt`
-    // variant yet, so check the path segment directly.
-    entity_id.is_empty() || entity_id == "belt" || entity_id.rsplit('/').nth(1) == Some("Belts")
+    // variant yet, so check the path segment directly and exclude numbered rings.
+    slot == SlotKind::Jewellery
+        && pkt.provenance.ring.is_none()
+        && (pkt.provenance.entity_id.is_empty()
+            || pkt.provenance.entity_id == "belt"
+            || pkt.provenance.entity_id.rsplit('/').nth(1) == Some("Belts"))
 }
 
-fn count_empty_charm_slots(build: &BuildSpec) -> f64 {
-    let charm_slots: f64 = build
-        .packets
-        .iter()
-        .filter(|p| !p.instance_id.is_squire())
-        .flat_map(|p| {
-            let belt =
-                p.domain.slot() == SlotKind::Jewellery && is_belt_entity(&p.provenance.entity_id);
-            p.slots
-                .iter()
-                .filter_map(move |s| match s.stat_id.as_str() {
-                    "num_charm_slots" => Some(s.value),
-                    "local_charm_slots" | "local_additional_charm_slots" if belt => Some(s.value),
-                    _ => None,
-                })
-        })
-        .sum::<f64>()
-        .clamp(0., 6.);
+fn count_empty_charm_slots(build: &BuildSpec, charm_slots: f64) -> f64 {
     let equipped_charms = build
         .equipped_bases
         .iter()
         .filter(|(slot, _)| *slot == SlotKind::Charm)
         .count() as f64;
-    (charm_slots - equipped_charms).max(0.)
+    (charm_slots.clamp(0., 6.) - equipped_charms).max(0.)
 }
 
 #[inline]
@@ -198,7 +185,11 @@ pub(super) fn uses_frenzy_on_use(tags: &[ModTag]) -> bool {
 }
 
 impl StatSnapshot {
-    pub(crate) fn from_build(build: &BuildSpec, pack: Option<&crate::GamePack>) -> Self {
+    pub(crate) fn from_build(
+        build: &BuildSpec,
+        pack: Option<&crate::GamePack>,
+        charm_slots: f64,
+    ) -> Self {
         let mut conditions = build.scenario.conditions.clone();
         apply_support_majority_conds(build, &mut conditions);
         let started_shapeshifted = conditions.contains(&ConditionKey::Shapeshifted);
@@ -246,7 +237,7 @@ impl StatSnapshot {
             block_chance: build.base_block_chance,
             wielded: [SlotKind::WeaponMain, SlotKind::WeaponOff].map(|s| weapon_context(build, s)),
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
-            empty_charm_slots: count_empty_charm_slots(build),
+            empty_charm_slots: count_empty_charm_slots(build, charm_slots),
             dual_wielding: build.weapons.len() >= 2,
             started_shapeshifted,
             is_sand_disk: build.is_sand_disk,
@@ -836,6 +827,7 @@ impl ModStore {
             target,
             snap,
             local: None,
+            local_attack_chain_chance: 0.,
         }
     }
 }
@@ -850,6 +842,7 @@ pub(crate) struct ModView<'a> {
     pub(super) target: TargetSel,
     pub(crate) snap: &'a StatSnapshot,
     local: Option<&'a ModStore>,
+    local_attack_chain_chance: f64,
 }
 
 impl<'a> ModView<'a> {
@@ -860,6 +853,12 @@ impl<'a> ModView<'a> {
             local: Some(local),
             ..self
         }
+    }
+
+    /// Overlay the active weapon hand's local attack chain chance during projectile impact settlement.
+    pub(super) fn with_local_chain_chance(mut self, pct: f64) -> Self {
+        self.local_attack_chain_chance = pct;
+        self
     }
 
     /// Change the recipient while retaining the same skill's linked modifiers.
@@ -1098,6 +1097,11 @@ impl<'a> ModView<'a> {
             }
         }
         if self.local.is_none() {
+            if k == ModKey::Projectile(crate::ProjectileStat::ChainChance)
+                && c.matches(TagMask::ATTACK, TagMask::NONE)
+            {
+                *base += self.local_attack_chain_chance;
+            }
             self.apply_main_skill_synthetic(k, c, base, inc, more);
         }
         if self.snap.conditions.contains(&ConditionKey::Onslaught) {

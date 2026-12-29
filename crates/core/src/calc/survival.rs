@@ -608,6 +608,7 @@ impl<'a> SurvivalPass<'a> {
         if self.player().flag(F::ConstantLifeFlasks, none) {
             flasks::apply_reverie(self.build, items, &mut self.snap, self.gate);
         }
+        self.snap.flask_always_active |= flasks::has_always_drinking(items);
         self.snap.full_mana_on_low_mana = fm_ll;
         self.snap.full_life_on_low_life = fl_ll;
         if ci_flag {
