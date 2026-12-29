@@ -14,15 +14,57 @@ const MINION_INHERITED_TYPES = new Set([
 ]);
 // Pack companions (`WolfPackPlayer`, `WerewolfPackPlayer`, `HyenaCacklePlayer`) share melee pack minion types.
 const PACK_COMPANION_MINION_TYPES = ["Area", "Attack", "Hit", "Melee", "Strike"];
-// Categories never present on any minion's `minion_skill_types`, keeping hidden-minion protection conservative.
-const NON_MINION_ONLY_TYPES = new Set([
-  "AppliesCurse",
-  "Banner",
-  "Herald",
-  "Meta",
-  "Persistent",
-  "IsBlasphemy",
-  "AppliesMark",
+// shortcut: ui-catalog omits minion_skill_types; upgrade once pobr-data exports minion_types and ignore_minion_types
+const NO_MINION_SKILL_TYPE_IDS = new Set([
+  "ChayulaClonePlayer",
+  "DemonMagusPlayer",
+  "HydraPlayer",
+  "SoulOfferingPlayer",
+  "SquireCompanionPlayer",
+]);
+// Positive allowlist of all tags appearing in locked game-pack `minion_skill_types` (owner-inherited tags come from `MINION_INHERITED_TYPES`).
+const POSSIBLE_MINION_SKILL_TYPES = new Set([
+  "Area",
+  "AreaSpell",
+  "Attack",
+  "AttackInPlace",
+  "Aura",
+  "Barrageable",
+  "Buff",
+  "CannotChain",
+  "Cascadable",
+  "Chains",
+  "Channel",
+  "Chaos",
+  "Cold",
+  "Cooldown",
+  "CreatesGasCloud",
+  "CreatesGroundEffect",
+  "DamageOverTime",
+  "DetonatesAfterTime",
+  "Duration",
+  "Fire",
+  "GainsStages",
+  "GroundTargetedProjectile",
+  "Hazard",
+  "Hit",
+  "Lightning",
+  "Limit",
+  "Melee",
+  "Physical",
+  "Projectile",
+  "ProjectileNoCollision",
+  "ProjectilesFromUser",
+  "ProjectilesNumberModifiersNotApplied",
+  "Rain",
+  "RangedAttack",
+  "Slam",
+  "Spell",
+  "Strike",
+  "SummonsTotem",
+  "ThresholdJewelProjectile",
+  "ThresholdJewelSpellDamage",
+  "Warcry",
 ]);
 
 function matchesTypes(types: readonly string[] | undefined, sup: UiSkillEntry): boolean {
@@ -31,20 +73,20 @@ function matchesTypes(types: readonly string[] | undefined, sup: UiSkillEntry): 
   return evalSkillTypeRpn(set, sup.allowed, true) && !evalSkillTypeRpn(set, sup.excluded, false);
 }
 
-function mayMatchHiddenMinionTypes(types: readonly string[], sup: UiSkillEntry): boolean {
-  if (!types.includes("CreatesMinion")) return false;
+function mayMatchHiddenMinionTypes(entry: UiSkillEntry, sup: UiSkillEntry): boolean {
+  const types = entry.types;
+  if (!types?.includes("CreatesMinion") || NO_MINION_SKILL_TYPE_IDS.has(entry.id)) return false;
   const inherited = types.filter((t) => MINION_INHERITED_TYPES.has(t));
   if (types.includes("CreatesPackCompanion")) {
     return matchesTypes([...PACK_COMPANION_MINION_TYPES, ...inherited], sup);
   }
-  // `ui-catalog.json` omits `minion_skill_types`; keep any support that could match a minion unless provably non-minion.
+  // `ui-catalog.json` omits `minion_skill_types`; allow only tags present on minions in the locked pack.
   const allowed = sup.allowed;
-  if (allowed?.includes("NOT")) return true;
   const candidate = new Set(inherited);
   for (const tok of allowed ?? []) {
-    if (tok !== "AND" && tok !== "OR" && !NON_MINION_ONLY_TYPES.has(tok)) candidate.add(tok);
+    if (POSSIBLE_MINION_SKILL_TYPES.has(tok)) candidate.add(tok);
   }
-  if (!evalSkillTypeRpn(candidate, allowed, true)) return false;
+  if (!allowed?.includes("NOT") && !evalSkillTypeRpn(candidate, allowed, true)) return false;
   const excl = sup.excluded;
   return !(excl && !excl.includes("NOT") && evalSkillTypeRpn(new Set(inherited), excl, false));
 }
@@ -54,17 +96,13 @@ function entryClaimsSupport(
   sup: UiSkillEntry,
   catalog: CatalogIndex,
   includeGrants: boolean,
-  conservativeMinion: boolean,
 ): boolean {
   if (!entry) return false;
-  if (matchesTypes(entry.types, sup)) return true;
-  if (entry.types?.length && mayMatchHiddenMinionTypes(entry.types, sup)) {
-    if (conservativeMinion || entry.types.includes("CreatesPackCompanion")) return true;
-  }
+  if (matchesTypes(entry.types, sup) || mayMatchHiddenMinionTypes(entry, sup)) return true;
   if (!includeGrants) return false;
   for (const gid of entry.additional_granted_effects ?? []) {
     const child = catalog.skillById.get(gid);
-    if (child && !child.is_support && entryClaimsSupport(child, sup, catalog, false, conservativeMinion)) {
+    if (child && !child.is_support && entryClaimsSupport(child, sup, catalog, false)) {
       return true;
     }
   }
@@ -76,16 +114,15 @@ function actorClaimsSupport(
   sup: UiSkillEntry,
   catalog: CatalogIndex,
   metaLinks: BuildSpec["meta_links"],
-  conservativeMinion: boolean,
 ): boolean {
   const primary = catalog.skillById.get(actorId);
-  if (entryClaimsSupport(primary, sup, catalog, true, conservativeMinion)) return true;
+  if (entryClaimsSupport(primary, sup, catalog, true)) return true;
   if (primary?.secondary_effect && primary.secondary_effect !== actorId) {
     const sec = catalog.skillById.get(primary.secondary_effect);
-    if (entryClaimsSupport(sec, sup, catalog, true, conservativeMinion)) return true;
+    if (entryClaimsSupport(sec, sup, catalog, true)) return true;
   }
   const hostId = metaLinks?.[actorId]?.[0];
-  return !!hostId && entryClaimsSupport(catalog.skillById.get(hostId), sup, catalog, false, false);
+  return !!hostId && entryClaimsSupport(catalog.skillById.get(hostId), sup, catalog, false);
 }
 
 function groupMetaLinks(
@@ -140,22 +177,22 @@ function shouldKeepGroupSupport(
       (other) =>
         other !== targetId &&
         metaLinks?.[other]?.[0] === targetId &&
-        actorClaimsSupport(other, sup, catalog, metaLinks, true),
+        actorClaimsSupport(other, sup, catalog, metaLinks),
     )
   ) {
     return false;
   }
   const ownLinks = opts && "selfMetaLinks" in opts ? opts.selfMetaLinks : metaLinks;
   const claimedBySelf =
-    actorClaimsSupport(targetId, sup, catalog, ownLinks, true) ||
-    (!!opts?.grantedId && actorClaimsSupport(opts.grantedId, sup, catalog, metaLinks, true)) ||
-    (!!opts?.triggerHost && actorClaimsSupport(opts.triggerHost, sup, catalog, metaLinks, false));
+    actorClaimsSupport(targetId, sup, catalog, ownLinks) ||
+    (!!opts?.grantedId && actorClaimsSupport(opts.grantedId, sup, catalog, metaLinks)) ||
+    (!!opts?.triggerHost && actorClaimsSupport(opts.triggerHost, sup, catalog, metaLinks));
   if (claimedBySelf) return true;
   return !activeIds.some(
     (other) =>
       other !== targetId &&
       other !== opts?.triggerHost &&
-      actorClaimsSupport(other, sup, catalog, metaLinks, false),
+      actorClaimsSupport(other, sup, catalog, metaLinks),
   );
 }
 
@@ -222,11 +259,8 @@ export function syncSkillGroups(
       if (!ids.has(id) || seen.has(id) || (meta_links[id] && meta_links[id][0] !== owner.skillId)) continue;
       seen.add(id);
       build.active_buffs.push([id, gem.level]);
-      for (const link of links) {
-        if (shouldKeepGroupSupport(activeIds, id, link, catalog, meta_links)) {
-          build.active_buff_supports.push([id, link]);
-        }
-      }
+      const kept = links.filter((link) => shouldKeepGroupSupport(activeIds, id, link, catalog, meta_links));
+      build.active_buff_supports.push(...kept.map((link): [string, string] => [id, link]));
       record(gem);
     }
   }
@@ -303,7 +337,7 @@ export function groupFields(
   build: BuildSpec,
   group: ParsedSkillGroup,
   gem: SelectedGem,
-  catalog: CatalogIndex | null = null,
+  catalog: CatalogIndex | null,
 ): Omit<Extract<SimulationPatch, { op: "set_skill_group" }>, "op"> {
   const squire = gem.skillId === "SquireCompanionPlayer";
   return {

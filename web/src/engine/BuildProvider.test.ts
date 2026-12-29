@@ -646,6 +646,28 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
         types: ["CreatesMinion", "HasReservation", "Minion", "Persistent"],
       },
       {
+        id: "DemonMagusPlayer", name: "Demon Magus", color: 3, is_minion: true,
+        types: ["AttackInPlace", "Companion", "CreatesCompanion", "CreatesDemonMinion", "CreatesMinion", "HasReservation", "Meta", "Minion", "Persistent", "Singlular"],
+        additional_granted_effects: ["SupportDemonMagusPlayer"],
+      },
+      {
+        id: "FrostBombPlayer", name: "Frost Bomb", color: 3,
+        types: ["Area", "AreaSpell", "Cold", "Cooldown", "Duration", "Hit", "Spell"],
+      },
+      {
+        id: "SquireCompanionPlayer", name: "Squire Companion", color: 1, is_minion: true,
+        types: ["AttackInPlace", "Companion", "CreatesCompanion", "CreatesMinion", "HasReservation", "Meta", "Minion", "Persistent"],
+        additional_granted_effects: ["SquireCompanionSupport"],
+      },
+      {
+        id: "SunderPlayer", name: "Sunder", color: 1,
+        types: ["Area", "Attack", "Duration", "Hit", "Melee", "Slam"],
+      },
+      {
+        id: "MetaCastOnCritPlayer", name: "Cast on Critical", color: 3,
+        types: ["Buff", "GeneratesEnergy", "HasReservation", "Meta", "OngoingSkill", "Persistent", "TriggersOtherSkill"],
+      },
+      {
         id: "SupportExpansePlayer", name: "Expanse", color: 3, is_support: true,
         allowed: ["Area", "MinionsCanExplode"],
         excluded: ["Cooldown", "SupportedByExpanse", "NOT", "AND", "UsedByProxy", "Triggered", "Persistent", "CannotHaveCooldown"],
@@ -674,6 +696,24 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
       {
         id: "SupportAddedFireDamagePlayer", name: "Added Fire", color: 1, is_support: true,
         allowed: ["Hit"],
+      },
+      {
+        id: "SupportPotentExposurePlayer", name: "Potent Exposure", color: 3, is_support: true,
+        allowed: ["Hit", "Spell", "DamageOverTime", "Attack"],
+      },
+      {
+        id: "SupportRapidCastingPlayerThree", name: "Rapid Casting III", color: 3, is_support: true,
+        allowed: ["Spell"],
+        excluded: ["Instant", "FixedCastTime", "NoAttackOrCastTime"],
+      },
+      {
+        id: "SupportRapidAttacksPlayerTwo", name: "Rapid Attacks II", color: 2, is_support: true,
+        allowed: ["Attack"],
+        excluded: ["Herald", "NoAttackOrCastTime"],
+      },
+      {
+        id: "SupportBoundlessEnergyPlayerTwo", name: "Boundless Energy II", color: 3, is_support: true,
+        allowed: ["GeneratesEnergy"],
       },
     ],
   });
@@ -756,8 +796,8 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     applySkillGroupToBuild(wolfSynced, { ...wolfCurseGroup, mainActiveSkill: 2 }, rpnCatalog).linked_supports,
   ).toEqual(["SupportHexBloomPlayer"]);
 
-  // 4. General `is_minion` skill without `minion_skill_types` in `ui-catalog` keeps Hit support
-  //    conservatively while still stripping curse-only Hex Bloom.
+  // 4. General `is_minion` skill claims Hit supports symmetrically for both self and sibling routing,
+  //    while non-minion tags (`AppliesCurse`, `GeneratesEnergy`) are stripped to their owning sibling.
   const skelCurseGroup: ParsedSkillGroup = {
     ...pobGroups[0],
     gems: [
@@ -767,8 +807,66 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
       gem("SupportHexBloomPlayer", 1, 0, true),
     ],
   };
-  expect(applySkillGroupToBuild(createBlankBuild(), skelCurseGroup, rpnCatalog).linked_supports).toEqual([
+  const skelSynced = syncSkillGroups(createBlankBuild(), [skelCurseGroup], [skelCurseGroup], rpnCatalog);
+  expect(skelSynced.active_buff_supports).toEqual([
+    ["ElementalWeaknessPlayer", "SupportHexBloomPlayer"],
+  ]);
+  expect(applySkillGroupToBuild(skelSynced, skelCurseGroup, rpnCatalog).linked_supports).toEqual([
     "SupportAddedFireDamagePlayer",
+  ]);
+  expect(
+    applySkillGroupToBuild(skelSynced, { ...skelCurseGroup, mainActiveSkill: 2 }, rpnCatalog).linked_supports,
+  ).toEqual(["SupportHexBloomPlayer"]);
+
+  const skelEnergyGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    gems: [
+      gem("SummonSkeletonPlayer", 20),
+      gem("MetaCastOnCritPlayer", 20),
+      gem("SupportAddedFireDamagePlayer", 1, 0, true),
+      gem("SupportBoundlessEnergyPlayerTwo", 1, 0, true),
+    ],
+  };
+  expect(applySkillGroupToBuild(createBlankBuild(), skelEnergyGroup, rpnCatalog).linked_supports).toEqual([
+    "SupportAddedFireDamagePlayer",
+  ]);
+
+  // 5. `CreatesMinion` hosts with empty `minion_skill_types` (`DemonMagusPlayer`, `SquireCompanionPlayer`)
+  //    strip sibling-only supports when selected, while keeping unclaimed supports fail-closed.
+  const demonMagusGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    gems: [
+      gem("DemonMagusPlayer", 20),
+      gem("FrostBombPlayer", 20),
+      gem("ElementalWeaknessPlayer", 20),
+      gem("SupportPotentExposurePlayer", 1, 0, true),
+      gem("SupportRapidCastingPlayerThree", 1, 0, true),
+    ],
+  };
+  expect(applySkillGroupToBuild(createBlankBuild(), demonMagusGroup, rpnCatalog).linked_supports).toEqual([]);
+  const demonMagusWithUnclaimed: ParsedSkillGroup = {
+    ...demonMagusGroup,
+    gems: [...demonMagusGroup.gems, gem("SupportVitalityPlayerTwo", 1, 0, true)],
+  };
+  expect(applySkillGroupToBuild(createBlankBuild(), demonMagusWithUnclaimed, rpnCatalog).linked_supports).toEqual([
+    "SupportVitalityPlayerTwo",
+  ]);
+
+  const squireGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    gems: [
+      gem("SquireCompanionPlayer", 20),
+      gem("SunderPlayer", 20),
+      gem("SupportRapidAttacksPlayerTwo", 1, 0, true),
+    ],
+  };
+  expect(applySkillGroupToBuild(createBlankBuild(), squireGroup, rpnCatalog).linked_supports).toEqual([]);
+  const squireWithUnclaimed: ParsedSkillGroup = {
+    ...squireGroup,
+    gems: [...squireGroup.gems, gem("SupportVitalityPlayerTwo", 1, 0, true)],
+  };
+  expect(applySkillGroupToBuild(createBlankBuild(), squireWithUnclaimed, rpnCatalog).linked_supports).toEqual([
+    "SupportVitalityPlayerTwo",
   ]);
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
