@@ -110,15 +110,6 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ],
         vec![
             modifier(
-                T::BuffOwner,
-                K::Damage,
-                MORE,
-                TM::MELEE | TM::MELEE_WEAPON,
-                TM::NONE,
-                ValueExpr::Slot(0),
-                vec![Tag::per_var(V::NearbyBuriedBlades, 1.)],
-            ),
-            modifier(
                 T::SupportedSkill,
                 K::BuriedBladeFontRadius,
                 (M::Base, U::Decimetres),
@@ -126,6 +117,15 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
                 TM::NONE,
                 ValueExpr::Slot(1),
                 vec![],
+            ),
+            modifier(
+                T::BuffOwner,
+                K::Damage,
+                MORE,
+                TM::MELEE | TM::MELEE_WEAPON,
+                TM::NONE,
+                ValueExpr::Slot(0),
+                vec![Tag::per_var(V::NearbyBuriedBlades, 1.)],
             ),
         ],
     )?;
@@ -136,21 +136,6 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
             "sharpened_blades_max_stacks".into(),
         ],
         vec![
-            EffectOp::ConvertOrGain {
-                target: T::BuffOwner,
-                req: TM::NONE,
-                exc: TM::NONE,
-                from: None,
-                to: D::Physical,
-                expr: ValueExpr::PerVarCappedStacks {
-                    per_slot: 0,
-                    max_stacks_slot: 2,
-                    var: V::SharpenedBladesStacks,
-                },
-                is_gain: true,
-                window_ms: None,
-                tags: vec![],
-            },
             modifier(
                 T::SupportedSkill,
                 K::SharpenedBladesDuration,
@@ -169,6 +154,21 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
                 ValueExpr::Slot(2),
                 vec![],
             ),
+            EffectOp::ConvertOrGain {
+                target: T::BuffOwner,
+                req: TM::NONE,
+                exc: TM::NONE,
+                from: None,
+                to: D::Physical,
+                expr: ValueExpr::PerVarCappedStacks {
+                    per_slot: 0,
+                    max_stacks_slot: 2,
+                    var: V::SharpenedBladesStacks,
+                },
+                is_gain: true,
+                window_ms: None,
+                tags: vec![],
+            },
         ],
     )
 }
@@ -623,13 +623,24 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     }
     reg.register_single(
         "active_skill_damage_+%_final_while_dual_wielding_when_ambushing",
-        vec![mt(
-            T::SupportedSkill,
-            K::Damage,
-            MORE,
-            TM::NONE,
-            vec![C::DualWielding.into(), C::Ambushing.into()],
-        )],
+        vec![
+            mt(
+                T::SupportedSkill,
+                K::Damage,
+                MORE,
+                TM::NONE,
+                vec![C::DualWielding.into(), C::Ambushing.into()],
+            ),
+            modifier(
+                T::SupportedSkill,
+                K::Flag(F::SimultaneousWhenAmbushing),
+                FLAG,
+                TM::NONE,
+                TM::NONE,
+                ValueExpr::Const(1.),
+                vec![C::DualWielding.into(), C::Ambushing.into()],
+            ),
+        ],
     )?;
     Ok(())
 }

@@ -201,7 +201,8 @@ impl ModView<'_> {
         let Some((cost, max)) = build.trigger_energy else {
             return 0.;
         };
-        let auto_inv = ctx.matches(T::INVOCATION, T::NONE) && self.flag(F::AutoInvocation, ctx);
+        let auto_inv =
+            ctx.matches(T::INVOCATION | T::SPELL, T::NONE) && self.flag(F::AutoInvocation, ctx);
         let cost = if auto_inv { cost * 0.5 } else { cost };
         if auto_inv {
             row.insert("auto_invocation_interval_seconds".into(), 2.0);
@@ -656,8 +657,22 @@ impl ModView<'_> {
                 "mark_spread_pct",
                 self.base(K::OnConsumeChance, T::MARK).clamp(0., 100.),
             ),
-            ("rage_when_hit", self.base(K::RageWhenHit, ctx)),
-            ("rage_per_second", self.base(K::RageRegen, ctx)),
+            (
+                "rage_when_hit",
+                if no_rage {
+                    0.
+                } else {
+                    self.base(K::RageWhenHit, ctx)
+                },
+            ),
+            (
+                "rage_per_second",
+                if no_rage {
+                    0.
+                } else {
+                    self.base(K::RageRegen, ctx)
+                },
+            ),
             (
                 "remnant_reappears_once_seconds",
                 self.base(K::RemnantReappearTime, ctx),

@@ -602,15 +602,14 @@ pub(super) fn compute_ailments_dot(
         }
     }
 
-    if no_restack_non_necrotic {
-        let total: f64 = capped.iter().flat_map(|g| g.iter()).map(|r| r.count).sum();
-        if total > 1. {
-            let scale = 1. / total;
-            for g in &mut capped {
-                for r in g {
-                    r.count *= scale;
-                }
-            }
+    let non_necrotic_total = if no_restack_non_necrotic {
+        capped.iter().flatten().map(|r| r.count).sum::<f64>()
+    } else {
+        0.
+    };
+    if non_necrotic_total > 1. {
+        for r in capped.iter_mut().flatten() {
+            r.count /= non_necrotic_total;
         }
     }
     let (best, active) = strongest(if gas { 1. } else { limit }, &capped);
@@ -916,7 +915,7 @@ impl super::StageOutputs {
         let cb_on_hit_pct = p
             .base(K::SelfCorruptedBloodOnHitPct, self.hits.skill_ctx)
             .max(0.);
-        if cb_on_hit_pct > 0. && !self.hits.hands.is_empty() {
+        if cb_on_hit_pct > 0. && self.can_hit && !self.hits.hands.is_empty() {
             let gained = if p.immune(T::CORRUPTED_BLOOD) {
                 0.
             } else {

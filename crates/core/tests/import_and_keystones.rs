@@ -6238,7 +6238,31 @@ fn wave2b_ritual_cadence_and_baryanic_leylines() {
     let (_, rt_uniq) = data.round_trip(&encode_pob_xml(&uniq_xml_bl));
     assert!(rt_uniq.build.unique_radius_jewel_sockets.contains(&32763));
     approx(
-        data.eval(rt_uniq.build, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
+        data.eval(rt_uniq.build.clone(), &[MainHandAvgHit]).metrics[&MainHandAvgHit],
         r_uniq_bl.metrics[&MainHandAvgHit],
+    );
+
+    // Emptying unique_radius_jewel_sockets while XML still holds a UNIQUE jewel must export `[]`
+    // (never `null`) so re-import succeeds and preserves the emptied set.
+    let mut cleared = rt_uniq.build;
+    cleared.unique_radius_jewel_sockets.clear();
+    let cleared_code = export_build_code(
+        BuildDocument {
+            build: cleared,
+            meta: rt_uniq.meta.unwrap(),
+        },
+        &data.pack,
+        None,
+        &data.decoder,
+    )
+    .expect("export with cleared unique_radius_jewel_sockets must succeed");
+    let reimported_cleared =
+        import_build_code(&cleared_code, Some(&data.pack), Some(&data.decoder))
+            .expect("reimport with cleared unique_radius_jewel_sockets must not fail on null");
+    assert!(
+        reimported_cleared
+            .build
+            .unique_radius_jewel_sockets
+            .is_empty()
     );
 }

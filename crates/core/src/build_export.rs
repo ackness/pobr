@@ -384,12 +384,22 @@ pub fn export_build_code(
     let mut delta: BTreeMap<_, Value> = NATIVE_FIELDS
         .iter()
         .copied()
-        .filter(|k| {
-            before[*k] != after[*k]
-                && (*k == "linked_support_levels"
-                    || !before[*k].as_array().is_some_and(Vec::is_empty))
+        .filter_map(|k| {
+            let (b_val, a_val) = (&before[k], &after[k]);
+            if b_val == a_val {
+                return None;
+            }
+            if k == "unique_radius_jewel_sockets" && b_val.is_null() {
+                return Some((k, serde_json::json!([])));
+            }
+            if k != "linked_support_levels"
+                && (b_val.as_array().is_some_and(Vec::is_empty)
+                    || b_val.is_null() && matches!(a_val, Value::Array(_) | Value::Object(_)))
+            {
+                return None;
+            }
+            Some((k, b_val.clone()))
         })
-        .map(|k| (k, before[k].clone()))
         .collect();
     let missing: Vec<_> = b
         .import_unsupported

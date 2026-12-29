@@ -340,7 +340,15 @@ impl SkillUse {
             && !crate::resolve::has_ci(types, "BuriedBlade")
         {
             // TriggeredBladePillarPlayer has a base limit of 12 Buried Blades.
-            put("buried_blade_limit", (12. + blade_bonus).max(0.));
+            let limit = 12. + blade_bonus;
+            put(
+                "buried_blade_limit",
+                if crate::resolve::has_ci(types, "Limit") {
+                    p.skill_limit(ctx, limit)
+                } else {
+                    limit.max(0.)
+                },
+            );
         }
         let font_radius = p.base(K::BuriedBladeFontRadius, ctx);
         if font_radius > 0. {
@@ -368,7 +376,7 @@ impl SkillUse {
             let area = p.mult(K::AreaOfEffect, ctx | T::AREA);
             put("sand_disk_radius_m", crate::calc::area_radius(base_r, area));
             let final_pct = p.base(K::SandDiskFinalArea, ctx);
-            if final_pct > 0. {
+            if final_pct != 0. {
                 put(
                     "sand_disk_final_radius_m",
                     crate::calc::area_radius(base_r, area * (1. + final_pct / 100.).max(0.)),

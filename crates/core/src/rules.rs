@@ -973,6 +973,7 @@ pub enum FlagId {
     IgnoresProximityShield,
     InfiniteInfusionPickupRange,
     AutoInvocation,
+    SimultaneousWhenAmbushing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1405,7 +1406,8 @@ impl ModKey {
             || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
             || (matches!(self, Self::GuardDuration)
                 && (req != TagMask::NONE || mode != AggMode::Base))
-            || (self == Self::CorruptedBloodOnHitPct && target != TargetSel::SelfItem)
+            || (self == Self::CorruptedBloodOnHitPct
+                && (target != TargetSel::SelfItem || mode != AggMode::Base))
             || matches!(
                 self,
                 Self::StackLimit(v)
@@ -1552,7 +1554,48 @@ impl ModKey {
                             | FlagId::GainAllAsColdInstead
                     )
             ),
-            _ => true,
+            TargetSel::SelfItem => !matches!(
+                self,
+                Self::ParryDamage
+                    | Self::CascadeSideArea
+                    | Self::SandDiskDamage
+                    | Self::SandDiskArea
+                    | Self::JaggedGroundEffect
+                    | Self::FrenzyOnParryConsume
+                    | Self::ExtraChargesConsumed
+                    | Self::DefaultStanceAttackTime
+                    | Self::SandDiskFinalArea
+                    | Self::ElementalGroundGainPct
+                    | Self::WindGroundBoostChance
+                    | Self::BuriedBladeLimit
+                    | Self::BuriedBladeFontRadius
+                    | Self::SpellCascadesPerSide
+                    | Self::VampiricBoostInterval
+                    | Self::SelfCorruptedBloodOnHitPct
+                    | Self::SharpenedBladesDuration
+                    | Self::Flag(FlagId::SimultaneousWhenAmbushing)
+            ),
+            TargetSel::Player | TargetSel::SupportedSkill | TargetSel::BuffOwner => match self {
+                Self::ParryDamage | Self::CascadeSideArea => mode == AggMode::Inc,
+                Self::SandDiskDamage => mode == AggMode::More,
+                Self::SandDiskArea | Self::JaggedGroundEffect => {
+                    matches!(mode, AggMode::Inc | AggMode::More)
+                }
+                Self::FrenzyOnParryConsume
+                | Self::ExtraChargesConsumed
+                | Self::DefaultStanceAttackTime
+                | Self::SandDiskFinalArea
+                | Self::ElementalGroundGainPct
+                | Self::WindGroundBoostChance
+                | Self::BuriedBladeLimit
+                | Self::BuriedBladeFontRadius
+                | Self::SpellCascadesPerSide
+                | Self::VampiricBoostInterval
+                | Self::SelfCorruptedBloodOnHitPct
+                | Self::SharpenedBladesDuration => mode == AggMode::Base,
+                Self::Flag(FlagId::SimultaneousWhenAmbushing) => req == TagMask::NONE,
+                _ => true,
+            },
         }
     }
 }

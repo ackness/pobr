@@ -1444,6 +1444,15 @@ impl<'a> ResolveCtx<'a> {
             let scope = jewel_effect(sid);
             let scales = scope.is_some();
             let notable_only = scope.unwrap_or(notable_only);
+            let is_unique = self.out.unique_radius_jewel_sockets.contains(&sock_gid)
+                || self.out.socketed_jewels.iter().any(|(g, pkts)| {
+                    *g == sock_gid && pkts.iter().any(|p| p.provenance.unique == Some(true))
+                });
+            let r = if !is_unique && non_unique_radius_pct != 0. {
+                (f64::from(radius) * (1. + non_unique_radius_pct / 100.).max(0.)).round() as i64
+            } else {
+                i64::from(radius)
+            };
             let mut count = 0u32;
             let mut incomplete = false;
             for &gid in &unique {
@@ -1461,21 +1470,13 @@ impl<'a> ResolveCtx<'a> {
                     continue;
                 };
                 let (dx, dy) = (i64::from(nx.abs_diff(x)), i64::from(ny.abs_diff(y)));
-                let is_unique = self.out.unique_radius_jewel_sockets.contains(&sock_gid)
-                    || self.out.socketed_jewels.iter().any(|(g, pkts)| {
-                        *g == sock_gid && pkts.iter().any(|p| p.provenance.unique == Some(true))
-                    });
-                let r = if !is_unique && non_unique_radius_pct != 0. {
-                    (f64::from(radius) * (1. + non_unique_radius_pct / 100.).max(0.)).round() as i64
+                if dx > r || dy > r || dx * dx + dy * dy > r * r {
+                    continue;
+                }
+                if scales {
+                    *radius_bonus.entry(gid).or_default() += val;
                 } else {
-                    i64::from(radius)
-                };
-                if dx <= r && dy <= r && dx * dx + dy * dy <= r * r {
-                    if scales {
-                        *radius_bonus.entry(gid).or_default() += val;
-                    } else {
-                        count += 1;
-                    }
+                    count += 1;
                 }
             }
             if incomplete {

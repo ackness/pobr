@@ -14,8 +14,9 @@ use common::{
     passive_pkt, physical, set_var, skill, spell, with_condition, with_support,
 };
 use pobr_core::{
-    ArmourOverride, BaseItemRecord, BuildSpec, ConditionKey, DamageType, EvalReport, GamePack,
-    MetricId, ScenarioVar, SlotKind, SpellSpec, WeaponSpec,
+    AggMode, ArmourOverride, BaseItemRecord, BuildSpec, ConditionKey, DamageType, EvalReport,
+    FlagId, GamePack, MetricId, ModKey, ScenarioVar, SlotKind, SpellSpec, TagMask, TargetSel,
+    WeaponSpec,
 };
 
 const PHYS_LEECH: &str = "base_life_leech_from_physical_attack_damage_permyriad";
@@ -6823,17 +6824,19 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
     }
 }
 
-#[test]
-fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
-    let sword = "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame";
-    let with_sword = |mut b: BuildSpec| {
-        b.weapons = vec![main_hand(100., 1., 0.)];
-        b.equipped_bases = vec![(WeaponMain, sword.into())];
-        b.skip_base_implicits = true;
-        b
-    };
+const ENDGAME_SWORD: &str =
+    "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame";
 
-    // 1. Sand Disks (CyclonePlayer set 0 CreatesSandDisk + set 1 CycloneSandPlayer).
+fn with_sword(mut b: BuildSpec) -> BuildSpec {
+    b.weapons = vec![main_hand(100., 1., 0.)];
+    b.equipped_bases = vec![(WeaponMain, ENDGAME_SWORD.into())];
+    b.skip_base_implicits = true;
+    b
+}
+
+#[test]
+fn wave2b_sand_disks_and_blade_plunge() {
+    // CyclonePlayer set 0 (CreatesSandDisk) + set 1 (CycloneSandPlayer).
     let sd0 = with_sword(skill("CyclonePlayer", 20));
     let sd1 = with_sword(level_20_part("CyclonePlayer", 1));
     let r_sd1_base = pack_eval(sd1.clone(), &[MainHandAvgHit, AreaOfEffect]);
@@ -6843,6 +6846,33 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
     approx(r_sd1_base.skill_use["sand_disk_final_radius_m"], 1.4);
     assert!(!r_sd1_base.skill_use.contains_key("unresisted_life_leech"));
 
+    // BladePlungePlayer set 4 (BladePlungeSandDisksPlayer): base_r = 18, +100% final area.
+    let bp4 = with_sword(level_20_part("BladePlungePlayer", 4));
+    let r_bp4 = pack_eval(bp4, &[MainHandAvgHit, AreaOfEffect]);
+    approx(r_bp4.skill_use["sand_disk_radius_m"], 1.8);
+    approx(r_bp4.skill_use["sand_disk_final_radius_m"], 2.5);
+
+    // Negative sand_disk_final_area_of_effect_+%_final shrinks final radius below base radius.
+    let mut sd1_shrink = sd1.clone();
+    sd1_shrink.packets.push(common::skill_pkt(
+        "neg_final_area",
+        "CyclonePlayer",
+        &[("sand_disk_final_area_of_effect_+%_final", -200.)],
+    ));
+    let r_sd1_shrink = pack_eval(sd1_shrink, &[MainHandAvgHit]);
+    assert!(
+        !r_sd1_shrink
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "sand_disk_final_area_of_effect_+%_final")
+    );
+    assert!(
+        r_sd1_shrink.skill_use["sand_disk_final_radius_m"]
+            < r_sd1_shrink.skill_use["sand_disk_radius_m"]
+    );
+    approx(r_sd1_shrink.skill_use["sand_disk_final_radius_m"], 0.6);
+
     let sd_mods = [
         ("sand_disk_area_of_effect_+%", 50.),
         ("sand_disks_are_vampiric", 1.),
@@ -6851,6 +6881,11 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
     let mut sd1_mod = sd1.clone();
     add_passives(&mut sd1_mod, "sd", &sd_mods);
     let r_sd1_unfrozen = pack_eval(sd1_mod.clone(), &[MainHandAvgHit, AreaOfEffect]);
+    assert!(
+        r_sd1_unfrozen
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyFrozen)
+    );
     approx(r_sd1_unfrozen.metrics[&AreaOfEffect], 150.0);
     // area_radius truncates sqrt(area) to 0.01 before multiplying:
     // floor(9 * 1.22) / 10 = 1.0m; floor(9 * 1.93) / 10 = 1.7m.
@@ -6893,12 +6928,23 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
         30.,
     );
     approx(r_sd0_mod.skill_use["sand_disk_damage_mult"], 140.);
+    assert!(
+        r_sd0_mod
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyFrozen)
+    );
 
-    // Ineligible non-Sand-Disk skill is completely unaffected by Sand Disk stats.
+    // Ineligible non-Sand-Disk skill is completely unaffected and does not expose EnemyFrozen.
     let mut non_sd = skill("IceShotPlayer", 20);
     common::equip_bow(&mut non_sd);
     let base_ice = pack_eval(non_sd.clone(), &[MainHandAvgHit, AreaOfEffect]);
     add_passives(&mut non_sd, "sd", &sd_mods);
+    let mod_ice_unfrozen = pack_eval(non_sd.clone(), &[MainHandAvgHit, AreaOfEffect]);
+    assert!(
+        !mod_ice_unfrozen
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyFrozen)
+    );
     activate(&mut non_sd, ConditionKey::EnemyFrozen);
     let mod_ice = pack_eval(non_sd, &[MainHandAvgHit, AreaOfEffect]);
     approx(
@@ -6911,8 +6957,10 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
     );
     assert!(!mod_ice.skill_use.contains_key("unresisted_life_leech"));
     assert!(!mod_ice.skill_use.contains_key("sand_disk_area_mult"));
+}
 
-    // 2. Twister elemental ground gain + Wind ground empowerment chances.
+#[test]
+fn wave2b_twister_and_wind_elemental_ground() {
     let mut twister = skill("TwisterPlayer", 20);
     twister.weapons = vec![main_hand(100., 1., 0.)];
     twister.equipped_bases = vec![(WeaponMain, BASIC_SPEAR.into())];
@@ -6966,6 +7014,7 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
     // Non-Wind skill gets no wind ground boost.
     let mut non_wind = skill("IceShotPlayer", 20);
     common::equip_bow(&mut non_wind);
+    let base_ice = pack_eval(non_wind.clone(), &[MainHandAvgHit]);
     add_passives(&mut non_wind, "wind", &wind_chances);
     let r_nw = pack_eval(non_wind, &[MainHandAvgHit]);
     approx(
@@ -6973,13 +7022,15 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
         base_ice.metrics[&MainHandAvgHit],
     );
     assert!(!r_nw.skill_use.contains_key("wind_ignited_ground_boost_pct"));
+}
 
-    // 3. Buried Blades: limits, presence damage, and Galvanising Blades II.
+#[test]
+fn wave2b_buried_blades_limits_presence_and_galvanising() {
     let mut rain = with_sword(skill("RainOfSteelPlayer", 20));
     let r_rain = pack_eval(rain.clone(), &[MainHandAvgHit]);
     approx(r_rain.skill_use["buried_blade_limit"], 17.);
     rain.allocated_passives.push(32979); // +3 maximum blade pillars
-    let r_rain_p = pack_eval(rain.clone(), &[MainHandAvgHit]);
+    let r_rain_p = pack_eval(rain, &[MainHandAvgHit]);
     approx(r_rain_p.skill_use["buried_blade_limit"], 20.);
 
     let mut pillar = with_sword(skill("TriggeredBladePillarPlayer", 20));
@@ -6993,12 +7044,42 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
         15.,
     );
 
-    // damage_+%_while_blade_pillar_in_presence (passive 2993 = +12%): condition & NearbyBuriedBlades derivation.
-    let mut pres = with_sword(skill("EarthrendPlayer", 20));
-    let r_er_base = pack_eval(pres.clone(), &[MainHandAvgHit]);
+    // EarthrendPlayer (CreatesBuriedBlades + Limit) accepts Overabundance (`SupportIncreaseLimitPlayer`).
+    let er_base = with_sword(skill("EarthrendPlayer", 20));
+    let r_er_base = pack_eval(er_base.clone(), &[MainHandAvgHit]);
+    approx(r_er_base.skill_use["buried_blade_limit"], 12.);
+    let mut er_over = er_base.clone();
+    link_main_support(&mut er_over, "SupportIncreaseLimitPlayer");
+    let r_er_over = pack_eval(er_over, &[MainHandAvgHit]);
+    assert_same_unsupported(&r_er_over, &r_er_base);
+    approx(r_er_over.skill_use["buried_blade_limit"], 13.);
+
+    // BladePlungePlayer (CreatesBuriedBlades + Limit) also includes ExtraLimit on buried_blade_limit.
+    let bp_base = with_sword(skill("BladePlungePlayer", 20));
+    let r_bp_base = pack_eval(bp_base.clone(), &[MainHandAvgHit]);
+    let mut bp_over = bp_base;
+    link_main_support(&mut bp_over, "SupportIncreaseLimitPlayer");
+    let r_bp_over = pack_eval(bp_over, &[MainHandAvgHit]);
+    assert_same_unsupported(&r_bp_over, &r_bp_base);
+    approx(r_bp_over.skill_use["buried_blade_limit"], 13.);
+
+    // damage_+%_while_blade_pillar_in_presence (passive 2993 = +12%):
+    // exposes BladePillarInPresence without leaking Galvanising Blades' NearbyBuriedBlades input.
+    let mut pres = er_base;
     pres.allocated_passives.push(2993);
+    let r_pres_off = pack_eval(pres.clone(), &[MainHandAvgHit]);
+    assert!(
+        r_pres_off
+            .relevant_conditions
+            .contains(&ConditionKey::BladePillarInPresence)
+    );
+    assert!(
+        !r_pres_off
+            .relevant_vars
+            .contains(&ScenarioVar::NearbyBuriedBlades)
+    );
     approx(
-        pack_eval(pres.clone(), &[MainHandAvgHit]).metrics[&MainHandAvgHit],
+        r_pres_off.metrics[&MainHandAvgHit],
         r_er_base.metrics[&MainHandAvgHit],
     );
     let mut pres_cond = pres.clone();
@@ -7017,6 +7098,11 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
     let mut galv = with_sword(skill("EarthrendPlayer", 20));
     link_main_support(&mut galv, "SupportGalvanisingBladesPlayerTwo");
     let r_galv0 = pack_eval(galv.clone(), &[MainHandAvgHit]);
+    assert!(
+        r_galv0
+            .relevant_vars
+            .contains(&ScenarioVar::NearbyBuriedBlades)
+    );
     approx(r_galv0.skill_use["buried_blade_font_radius_m"], 2.0);
     approx(
         r_galv0.metrics[&MainHandAvgHit],
@@ -7032,6 +7118,7 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
         pack_eval(galv, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
         r_er_base.metrics[&MainHandAvgHit] * 1.20,
     );
+
     // Ranged CreatesBuriedBlades skill gets font radius but NOT melee weapon more damage.
     let mut rain_galv = with_sword(skill("RainOfSteelPlayer", 20));
     link_main_support(&mut rain_galv, "SupportGalvanisingBladesPlayerTwo");
@@ -7043,7 +7130,36 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
         r_rain.metrics[&MainHandAvgHit],
     );
 
-    // 4. Main-skill Supports: Spell Cascade, Vampirism, Sevira's Hunger, Sharpened Blades, Blazing Crits, Nova Projectiles.
+    // Ineligible non-Buried-Blade melee skill rejects raw Galvanising Blades atomically (no BuffOwner leak).
+    let engage_base = with_sword(skill("EngagePlayer", 20));
+    let r_eng_base = checked(pack_eval(engage_base.clone(), &[MainHandAvgHit]));
+    let mut eng_galv = engage_base;
+    eng_galv.packets.push(common::skill_pkt(
+        "raw_galv",
+        "SupportGalvanisingBladesPlayerTwo",
+        &[
+            (
+                "support_buried_blade_fountain_melee_weapon_damage_+%_final",
+                4.,
+            ),
+            ("buried_blade_damage_font_radius", 20.),
+        ],
+    ));
+    set_var(&mut eng_galv, ScenarioVar::NearbyBuriedBlades, 5.);
+    let r_eng_galv = pack_eval(eng_galv, &[MainHandAvgHit]);
+    assert_rejected_stat(
+        &r_eng_galv,
+        "unexecuted_mod_key",
+        "buried_blade_damage_font_radius",
+    );
+    approx(
+        r_eng_galv.metrics[&MainHandAvgHit],
+        r_eng_base.metrics[&MainHandAvgHit],
+    );
+}
+
+#[test]
+fn wave2b_main_supports_cascade_vampirism_sharpened_blazing_nova() {
     let fb = skill("FrostBombPlayer", 20);
     let r_fb_base = checked(pack_eval(fb.clone(), &[MainHandAvgHit, AreaOfEffect]));
     let mut fb_cas = fb;
@@ -7131,6 +7247,21 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
         0.,
     );
 
+    // Non-hitting poison cloud (`deals_no_hit_damage`) does not trigger self Corrupted Blood on hit.
+    let mut cloud = level_20_part("AcidicConcoctionPlayer", 1);
+    add_passives(
+        &mut cloud,
+        "self_cb",
+        &[("gain_corrupted_blood_%_maximum_life_on_hit", 10.)],
+    );
+    let r_cloud = pack_eval(cloud, &[PoisonDps]);
+    assert!(
+        !r_cloud
+            .self_effects
+            .get("corrupted_blood")
+            .is_some_and(|m| m.contains_key("gained_on_hit"))
+    );
+
     // Vampirism on non-Strike skill fails closed (both gem compatibility and raw support packet).
     let mut bad_vamp = skill("IceShotPlayer", 20);
     common::equip_bow(&mut bad_vamp);
@@ -7141,7 +7272,7 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
         "inapplicable_support",
         "SupportVampirismPlayer",
     );
-    let mut bad_vamp_raw = bad_vamp;
+    let mut bad_vamp_raw = bad_vamp.clone();
     bad_vamp_raw.packets.push(common::skill_pkt(
         "raw_vamp",
         "SupportVampirismPlayer",
@@ -7172,6 +7303,33 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
     approx(
         checked(pack_eval(st_sb, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
         r_st_base.metrics[&MainHandAvgHit] * 1.30,
+    );
+
+    // Ineligible non-Melee skill rejects raw Sharpened Blades atomically (no BuffOwner gain leak).
+    let r_ice_base = checked(pack_eval(bad_vamp.clone(), &[MainHandAvgHit]));
+    let mut ice_sb = bad_vamp;
+    ice_sb.packets.push(common::skill_pkt(
+        "raw_sb",
+        "SupportSharpenedBladesPlayer",
+        &[
+            (
+                "sharpened_blades_gain_%_of_damage_as_physical_on_slicing",
+                10.,
+            ),
+            ("sharpened_blades_duration_ms", 8000.),
+            ("sharpened_blades_max_stacks", 3.),
+        ],
+    ));
+    set_var(&mut ice_sb, ScenarioVar::SharpenedBladesStacks, 3.);
+    let r_ice_sb = pack_eval(ice_sb, &[MainHandAvgHit]);
+    assert_rejected_stat(
+        &r_ice_sb,
+        "unexecuted_mod_key",
+        "sharpened_blades_duration_ms",
+    );
+    approx(
+        r_ice_sb.metrics[&MainHandAvgHit],
+        r_ice_base.metrics[&MainHandAvgHit],
     );
 
     // Blazing Critical (+15% Fire gain with Attacks for 5s on Crit / CritRecently; inactive on Spells).
@@ -7237,7 +7395,7 @@ fn wave2b_sand_disks_wind_ground_buried_blades_and_main_supports() {
 }
 
 #[test]
-fn wave2b_weapon_stance_parry_charges_and_skill_flags() {
+fn wave2b_local_corrupted_blood_jagged_ground_and_parry() {
     // 1. local_inflict_%_of_physical_damage_as_corrupted_blood_on_hit strictly on SelfItem.
     let mut cb_wep = physical(200.);
     cb_wep.packets.push(item_pkt(
@@ -7338,19 +7496,18 @@ fn wave2b_weapon_stance_parry_charges_and_skill_flags() {
         base_np,
     );
 
-    let sword = "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame";
-    let mut engage = skill("EngagePlayer", 20);
-    engage.weapons = vec![main_hand(100., 1., 0.)];
-    engage.equipped_bases = vec![(WeaponMain, sword.into())];
-    engage.skip_base_implicits = true;
+    let mut engage = with_sword(skill("EngagePlayer", 20));
     let r_eng = checked(pack_eval(engage.clone(), &[MainHandAvgHit]));
     approx(r_eng.skill_use["cannot_apply_parried"], 1.);
     approx(r_eng.skill_use["frenzy_charges_on_parry_consume"], 3.);
     add_passives(&mut engage, "res", &[("keystone_charge_cycle", 1.)]);
     let r_eng_res = checked(pack_eval(engage, &[MainHandAvgHit]));
     approx(r_eng_res.skill_use["power_charges_on_parry_consume"], 3.);
+}
 
-    // 4. One with the Storm (`9444`): Quarterstaff skills consuming Power Charges count as +1 charge.
+#[test]
+fn wave2b_charges_bear_stance_dual_wield_ambush_and_flags() {
+    // 1. One with the Storm (`9444`): Quarterstaff non-shapeshift skills consuming Power Charges count as +1.
     let mut flicker = skill("FlickerStrikePlayer", 20);
     flicker.weapons = vec![main_hand(100., 1., 0.)];
     flicker.equipped_bases = vec![(WeaponMain, BASIC_QUARTERSTAFF.into())];
@@ -7364,7 +7521,8 @@ fn wave2b_weapon_stance_parry_charges_and_skill_flags() {
     // 1 initial + (2 + 1) effective charges * 2 = 7 strikes.
     approx(r_fl_owts.skill_use["effective_power_charges_consumed"], 3.);
     approx(r_fl_owts.skill_use["strikes_per_use"], 7.);
-    // 0 Power Charges -> no bonus consumption.
+
+    // 0 Power Charges or CannotConsumeCharges -> no effective consumption emitted.
     let mut fl_zero = flicker.clone();
     set_var(&mut fl_zero, ScenarioVar::PowerCharges, 0.);
     let r_fl_zero = checked(pack_eval(fl_zero, &[MainHandAvgHit]));
@@ -7374,9 +7532,23 @@ fn wave2b_weapon_stance_parry_charges_and_skill_flags() {
             .contains_key("effective_power_charges_consumed")
     );
     approx(r_fl_zero.skill_use["strikes_per_use"], 1.);
+
+    let mut fl_blocked = flicker.clone();
+    fl_blocked.packets.push(common::skill_pkt(
+        "no_consume",
+        "FlickerStrikePlayer",
+        &[("cannot_consume_power_frenzy_endurance_charges", 1.)],
+    ));
+    let r_fl_blocked = checked(pack_eval(fl_blocked, &[MainHandAvgHit]));
+    assert!(
+        !r_fl_blocked
+            .skill_use
+            .contains_key("effective_power_charges_consumed")
+    );
+
     // Non-Quarterstaff weapon -> no bonus consumption.
     let mut fl_sword = flicker;
-    fl_sword.equipped_bases = vec![(WeaponMain, sword.into())];
+    fl_sword.equipped_bases = vec![(WeaponMain, ENDGAME_SWORD.into())];
     let r_fl_sword = checked(pack_eval(fl_sword, &[MainHandAvgHit]));
     assert!(
         !r_fl_sword
@@ -7385,7 +7557,21 @@ fn wave2b_weapon_stance_parry_charges_and_skill_flags() {
     );
     approx(r_fl_sword.skill_use["strikes_per_use"], 5.);
 
-    // 5. BearRampagePlayer: default stance +500ms vs Shapeshifted AND skill_cannot_gain_rage_during_use.
+    // Shapeshift skill (`WyvernFlameBreathPlayer`) with Quarterstaff + 9444 must NOT gain extra Power Charge.
+    let mut wyvern = skill("WyvernFlameBreathPlayer", 20);
+    wyvern.weapons = vec![main_hand(100., 1., 0.)];
+    wyvern.equipped_bases = vec![(WeaponMain, BASIC_QUARTERSTAFF.into())];
+    wyvern.skip_base_implicits = true;
+    wyvern.allocated_passives.push(9444);
+    set_var(&mut wyvern, ScenarioVar::PowerCharges, 2.);
+    let r_wyvern = pack_eval(wyvern, &[MainHandAvgHit]);
+    assert!(
+        !r_wyvern
+            .skill_use
+            .contains_key("effective_power_charges_consumed")
+    );
+
+    // 2. BearRampagePlayer: default stance +500ms vs Shapeshifted AND skill_cannot_gain_rage_during_use.
     let mut bear = skill("BearRampagePlayer", 20);
     bear.weapons = vec![main_hand(100., 1., 0.)];
     add_passives(
@@ -7394,28 +7580,32 @@ fn wave2b_weapon_stance_parry_charges_and_skill_flags() {
         &[
             ("damage_+%_while_shapeshifted", 50.),
             ("gain_x_rage_on_melee_hit", 5.),
+            ("ceaseless_rage_base_rage_regeneration_per_minute", 60.),
+            ("gain_x_rage_when_hit", 3.),
         ],
     );
     let r_bear_def = checked(pack_eval(
         bear.clone(),
         &[MainHandAvgHit, CombinedAps, RageOnHit],
     ));
-    // Rage gain is blocked during Bear Rampage, while Shapeshifted damage bonus still applies.
+    // All rage sources are blocked during Bear Rampage, while Shapeshifted damage bonus still applies.
     approx(r_bear_def.metrics[&RageOnHit], 0.);
     assert!(!r_bear_def.skill_use.contains_key("rage_gain_on_hit"));
+    assert!(!r_bear_def.skill_use.contains_key("rage_per_second"));
+    assert!(!r_bear_def.skill_use.contains_key("rage_when_hit"));
     activate(&mut bear, ConditionKey::Shapeshifted);
     let r_bear_sh = checked(pack_eval(bear, &[MainHandAvgHit, CombinedAps]));
     approx(
         r_bear_sh.metrics[&MainHandAvgHit],
         r_bear_def.metrics[&MainHandAvgHit],
     );
-    // Removing +0.5s default-stance penalty increases APS.
     approx(
         1. / r_bear_def.metrics[&CombinedAps] - 1. / r_bear_sh.metrics[&CombinedAps],
         0.5,
     );
 
-    // 6. Dual-wielding while ambushing (`MeleeDaggerDaggerPlayer` = -30% more).
+    // 3. Dual-wielding while ambushing (`MeleeDaggerDaggerPlayer`):
+    // switches from Alternating (1.0x) to Simultaneous (2 * 0.70 = 1.40x HitDps).
     let dagger = "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1";
     let mut amb = skill("MeleeDaggerDaggerPlayer", 20);
     amb.weapons = vec![
@@ -7430,15 +7620,37 @@ fn wave2b_weapon_stance_parry_charges_and_skill_flags() {
     ];
     amb.equipped_bases = vec![(WeaponMain, dagger.into()), (WeaponOff, dagger.into())];
     amb.skip_base_implicits = true;
-    let r_amb_off = checked(pack_eval(amb.clone(), &[MainHandAvgHit]));
+    let r_amb_off = checked(pack_eval(
+        amb.clone(),
+        &[MainHandAvgHit, HitDps, CombinedDps],
+    ));
     activate(&mut amb, ConditionKey::Ambushing);
-    let r_amb_on = checked(pack_eval(amb, &[MainHandAvgHit]));
+    let r_amb_on = checked(pack_eval(amb, &[MainHandAvgHit, HitDps, CombinedDps]));
     approx(
         r_amb_on.metrics[&MainHandAvgHit],
         r_amb_off.metrics[&MainHandAvgHit] * 0.70,
     );
+    approx(r_amb_on.metrics[&HitDps], r_amb_off.metrics[&HitDps] * 1.40);
+    approx(
+        r_amb_on.metrics[&CombinedDps],
+        r_amb_off.metrics[&CombinedDps] * 1.40,
+    );
 
-    // 7. Skill flags & honest classifications.
+    // Single-dagger Ambushing is unaffected (not dual wielding).
+    let mut single_dag = skill("MeleeDaggerDaggerPlayer", 20);
+    single_dag.weapons = vec![main_hand(100., 1., 0.)];
+    single_dag.equipped_bases = vec![(WeaponMain, dagger.into())];
+    single_dag.skip_base_implicits = true;
+    let r_sd_off = checked(pack_eval(single_dag.clone(), &[MainHandAvgHit, HitDps]));
+    activate(&mut single_dag, ConditionKey::Ambushing);
+    let r_sd_on = checked(pack_eval(single_dag, &[MainHandAvgHit, HitDps]));
+    approx(
+        r_sd_on.metrics[&MainHandAvgHit],
+        r_sd_off.metrics[&MainHandAvgHit],
+    );
+    approx(r_sd_on.metrics[&HitDps], r_sd_off.metrics[&HitDps]);
+
+    // 4. Skill flags & honest classifications.
     let mut bell = skill("TempestBellPlayer", 20);
     bell.weapons = vec![main_hand(100., 1., 0.)];
     bell.equipped_bases = vec![(WeaponMain, BASIC_QUARTERSTAFF.into())];
@@ -7446,7 +7658,7 @@ fn wave2b_weapon_stance_parry_charges_and_skill_flags() {
     let r_bell = pack_eval(bell, &[MainHandAvgHit]);
     approx(r_bell.skill_use["skill_cannot_be_stunned"], 1.);
 
-    let mut inf = with_sword_basic(skill("InfernalStepPlayer", 20));
+    let mut inf = with_sword(skill("InfernalStepPlayer", 20));
     let r_inf = pack_eval(inf.clone(), &[MainHandAvgHit]);
     approx(r_inf.skill_use["ignores_proximity_shield"], 1.);
 
@@ -7514,12 +7726,86 @@ fn wave2b_weapon_stance_parry_charges_and_skill_flags() {
     );
 }
 
-fn with_sword_basic(mut b: BuildSpec) -> BuildSpec {
-    b.weapons = vec![main_hand(100., 1., 0.)];
-    b.equipped_bases = vec![(
-        WeaponMain,
-        "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame".into(),
-    )];
-    b.skip_base_implicits = true;
-    b
+#[test]
+fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
+    use {AggMode as M, ModKey as K, TagMask as T, TargetSel as S};
+    // Exact mode/target combinations accepted by live calc/ consumers.
+    assert!(K::ParryDamage.is_executed_on(S::Player, M::Inc, T::NONE));
+    assert!(K::CascadeSideArea.is_executed_on(S::SupportedSkill, M::Inc, T::SPELL));
+    assert!(K::SandDiskDamage.is_executed_on(S::Player, M::More, T::NONE));
+    assert!(K::SandDiskArea.is_executed_on(S::Player, M::Inc, T::NONE));
+    assert!(K::SandDiskArea.is_executed_on(S::Player, M::More, T::NONE));
+    assert!(K::JaggedGroundEffect.is_executed_on(S::Player, M::Inc, T::NONE));
+    assert!(K::JaggedGroundEffect.is_executed_on(S::Player, M::More, T::NONE));
+    assert!(K::CorruptedBloodOnHitPct.is_executed_on(S::SelfItem, M::Base, T::NONE));
+    assert!(K::Flag(FlagId::SimultaneousWhenAmbushing).is_executed_on(
+        S::SupportedSkill,
+        M::Flag,
+        T::NONE
+    ));
+
+    // Mismatched AggMode or TargetSel must fail closed.
+    for (key, target, mode, req) in [
+        (K::ParryDamage, S::Player, M::Base, T::NONE),
+        (K::ParryDamage, S::Player, M::More, T::NONE),
+        (K::ParryDamage, S::SelfItem, M::Inc, T::NONE),
+        (K::CascadeSideArea, S::SupportedSkill, M::Base, T::SPELL),
+        (K::CascadeSideArea, S::SupportedSkill, M::More, T::SPELL),
+        (K::SandDiskDamage, S::Player, M::Base, T::NONE),
+        (K::SandDiskDamage, S::Player, M::Inc, T::NONE),
+        (K::SandDiskArea, S::Player, M::Base, T::NONE),
+        (K::JaggedGroundEffect, S::Player, M::Base, T::NONE),
+        (K::FrenzyOnParryConsume, S::SupportedSkill, M::Inc, T::NONE),
+        (K::ExtraChargesConsumed, S::Player, M::Inc, T::POWER),
+        (
+            K::DefaultStanceAttackTime,
+            S::SupportedSkill,
+            M::More,
+            T::BEAR,
+        ),
+        (K::SandDiskFinalArea, S::SupportedSkill, M::More, T::NONE),
+        (
+            K::ElementalGroundGainPct,
+            S::SupportedSkill,
+            M::Inc,
+            T::NONE,
+        ),
+        (K::WindGroundBoostChance, S::Player, M::Inc, T::FIRE),
+        (K::BuriedBladeLimit, S::Player, M::Inc, T::NONE),
+        (K::BuriedBladeFontRadius, S::SupportedSkill, M::Inc, T::NONE),
+        (K::SpellCascadesPerSide, S::SupportedSkill, M::Inc, T::SPELL),
+        (
+            K::VampiricBoostInterval,
+            S::SupportedSkill,
+            M::Inc,
+            T::STRIKE,
+        ),
+        (K::SelfCorruptedBloodOnHitPct, S::Player, M::Inc, T::NONE),
+        (
+            K::SharpenedBladesDuration,
+            S::SupportedSkill,
+            M::Inc,
+            T::NONE,
+        ),
+        (K::SandDiskFinalArea, S::SelfItem, M::Base, T::NONE),
+        (K::CorruptedBloodOnHitPct, S::Player, M::Base, T::NONE),
+        (K::CorruptedBloodOnHitPct, S::SelfItem, M::Inc, T::NONE),
+        (
+            K::Flag(FlagId::SimultaneousWhenAmbushing),
+            S::SelfItem,
+            M::Flag,
+            T::NONE,
+        ),
+        (
+            K::Flag(FlagId::SimultaneousWhenAmbushing),
+            S::SupportedSkill,
+            M::Flag,
+            T::ATTACK,
+        ),
+    ] {
+        assert!(
+            !key.is_executed_on(target, mode, req),
+            "expected ({key:?}, {target:?}, {mode:?}, {req:?}) to be rejected"
+        );
+    }
 }

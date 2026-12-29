@@ -946,28 +946,30 @@ impl<'a> ModView<'a> {
             table.get_or_insert_default().gain_all_as[crate::DamageType::Lightning.idx()] +=
                 lightning;
         }
-        if self.target == TargetSel::Player && self.local.is_none() {
-            let ground_gain = self.base(ModKey::ElementalGroundGainPct, ctx);
-            if ground_gain > 0. {
-                for (dt, cond) in [
-                    (crate::DamageType::Fire, ConditionKey::EnemyOnIgnitedGround),
-                    (crate::DamageType::Cold, ConditionKey::EnemyOnChilledGround),
-                    (
-                        crate::DamageType::Lightning,
-                        ConditionKey::EnemyOnShockedGround,
-                    ),
-                ] {
-                    let weight = if self.snap.has_cond(cond) {
-                        1.
-                    } else if self.snap.is_wind_ground_skill {
-                        (self.base(ModKey::WindGroundBoostChance, TagMask::element_req(dt)) / 100.)
-                            .clamp(0., 1.)
-                    } else {
-                        0.
-                    };
-                    if weight > 0. {
-                        table.get_or_insert_default().gain_all_as[dt.idx()] += ground_gain * weight;
-                    }
+        let ground_gain = if self.target == TargetSel::Player && self.local.is_none() {
+            self.base(ModKey::ElementalGroundGainPct, ctx)
+        } else {
+            0.
+        };
+        if ground_gain > 0. {
+            for (dt, cond) in [
+                (crate::DamageType::Fire, ConditionKey::EnemyOnIgnitedGround),
+                (crate::DamageType::Cold, ConditionKey::EnemyOnChilledGround),
+                (
+                    crate::DamageType::Lightning,
+                    ConditionKey::EnemyOnShockedGround,
+                ),
+            ] {
+                let weight = if self.snap.has_cond(cond) {
+                    1.
+                } else if self.snap.is_wind_ground_skill {
+                    (self.base(ModKey::WindGroundBoostChance, TagMask::element_req(dt)) / 100.)
+                        .clamp(0., 1.)
+                } else {
+                    0.
+                };
+                if weight > 0. {
+                    table.get_or_insert_default().gain_all_as[dt.idx()] += ground_gain * weight;
                 }
             }
         }
@@ -1047,10 +1049,7 @@ impl<'a> ModView<'a> {
                     if self.snap.is_sand_disk {
                         more *= self.more(ModKey::SandDiskDamage, c).max(0.);
                     }
-                    let vampiric = (self.snap.vampiric_boosted
-                        && c.matches(TagMask::ATTACK, TagMask::NONE))
-                        || (self.snap.is_sand_disk && self.flag(FlagId::VampiricSandDisks, c));
-                    if vampiric && c.matches(TagMask::PHYS, TagMask::NONE) {
+                    if self.is_vampiric(c) && c.matches(TagMask::PHYS, TagMask::NONE) {
                         more *= 1.30;
                     }
                 }
@@ -1060,9 +1059,7 @@ impl<'a> ModView<'a> {
                 }
                 ModKey::PhysicalLeech
                     if c.matches(TagMask::ATTACK | TagMask::LIFE, TagMask::NONE)
-                        && (self.snap.vampiric_boosted
-                            || (self.snap.is_sand_disk
-                                && self.flag(FlagId::VampiricSandDisks, c))) =>
+                        && self.is_vampiric(c) =>
                 {
                     base += 30.;
                 }
@@ -1255,9 +1252,16 @@ impl<'a> ModView<'a> {
         )
     }
 
+    fn is_vampiric(self, c: TagMask) -> bool {
+        (self.snap.vampiric_boosted && c.matches(TagMask::ATTACK, TagMask::NONE))
+            || (self.snap.is_sand_disk && self.flag(FlagId::VampiricSandDisks, c))
+    }
+
     pub(crate) fn charge_use_for(self, ctx: TagMask, kind: TagMask) -> (f64, f64, f64) {
         let (real, double, left) = self.charge_use(kind);
-        let extra = if real >= 1. && ctx.matches(TagMask::ATTACK, TagMask::NONE) {
+        let extra = if real >= 1.
+            && ctx.matches(TagMask::ATTACK | TagMask::QUARTERSTAFF, TagMask::SHAPESHIFT)
+        {
             self.base(ModKey::ExtraChargesConsumed, ctx | kind).max(0.)
         } else {
             0.

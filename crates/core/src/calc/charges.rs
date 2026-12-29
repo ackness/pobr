@@ -87,11 +87,13 @@ impl StatSnapshot {
             }
             let p = mods.view(TargetSel::Player, self);
             if crate::resolve::has_ci(types, "SkillConsumesPowerChargesOnUse")
-                && ctx.matches(T::ATTACK | T::QUARTERSTAFF, T::NONE)
+                && ctx.matches(T::ATTACK | T::QUARTERSTAFF, T::SHAPESHIFT)
                 && p.base(K::ExtraChargesConsumed, ctx | T::POWER) > 0.
             {
                 let (eff, ..) = p.charge_use_for(ctx, T::POWER);
-                skill_use.insert("effective_power_charges_consumed".into(), eff);
+                if eff > 0. {
+                    skill_use.insert("effective_power_charges_consumed".into(), eff);
+                }
             }
         }
     }
