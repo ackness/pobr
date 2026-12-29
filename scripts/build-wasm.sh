@@ -27,7 +27,14 @@ stage=$(mktemp -d "$PWD/target/wasm-pkg.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 wasm-pack build apps/wasm --target "$target" --release --out-dir "$stage" -- --locked --offline
 after=$(fingerprint "$stage")
-if [[ $after != "${before%%:*}:"* ]]; then
+if [[ $before == uncacheable || $after == uncacheable ]]; then
+  for file in "${files[@]}"; do
+    if [[ ! -f $stage/$file || ! -s $stage/$file ]]; then
+      echo "WASM package is incomplete: missing $file" >&2
+      exit 1
+    fi
+  done
+elif [[ $after != "${before%%:*}:"* ]]; then
   echo "WASM inputs changed during build or package is incomplete" >&2
   exit 1
 fi
@@ -40,5 +47,9 @@ for file in "${files[@]}"; do
   fi
   mv -f "$stage/$file" "$out/$file"
 done
-printf '%s\n' "$after" > "$stage/stamp"
-mv -f "$stage/stamp" "$stamp"
+if [[ $after == *:* ]]; then
+  printf '%s\n' "$after" > "$stage/stamp"
+  mv -f "$stage/stamp" "$stamp"
+else
+  rm -f "$stamp"
+fi

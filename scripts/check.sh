@@ -3,17 +3,48 @@
 set -euo pipefail
 
 logs=$(mktemp -d)
-trap 'wait; rm -rf "$logs"' EXIT
 names=()
 pids=()
+interrupted=0
+
+terminate_jobs() {
+  local pid
+  for pid in "${pids[@]}"; do
+    # Each job runs in its own process group (`set -m`), so signalling -$pid stops nested children too.
+    kill -TERM -- -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+  done
+  wait 2>/dev/null || true
+}
+
+cleanup() {
+  if [[ $interrupted == 0 ]]; then
+    wait 2>/dev/null || true
+  fi
+  rm -rf "$logs"
+}
+
+on_signal() {
+  local sig=$1 code=$2
+  interrupted=1
+  trap - INT TERM
+  terminate_jobs
+  exit "$code"
+}
+
+trap cleanup EXIT
+trap 'on_signal INT 130' INT
+trap 'on_signal TERM 143' TERM
 
 start_job() {
   local name=$1
   shift
   echo "Starting $name"
+  set -m
   "$@" > "$logs/$name" 2>&1 &
+  local pid=$!
+  set +m
   names+=("$name")
-  pids+=("$!")
+  pids+=("$pid")
 }
 
 wait_jobs() {
