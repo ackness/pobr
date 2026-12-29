@@ -285,8 +285,10 @@ pub(super) fn read(
     if input.enabled("conditionEnemyCriticalWeakness")
         && (stacks.is_some() || !input.nodes.contains_key(weakness))
     {
-        sc.vars
-            .insert(V::CriticalWeaknessStacks, stacks.unwrap_or(10.));
+        sc.vars.insert(
+            V::CriticalWeaknessStacks,
+            stacks.unwrap_or(crate::calc::CRITICAL_WEAKNESS_LIMIT),
+        );
     }
     for (i, k) in EXPOSURES.into_iter().enumerate() {
         if input.enabled(k) {

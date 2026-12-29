@@ -217,6 +217,10 @@ impl BuffInput {
         );
         let cry = warcry::Warcry::take(stats);
         let activation = marks::Activation::take(stats, &mut local, pack, level.level);
+        let duration = stats
+            .remove("base_skill_effect_duration")
+            .or_else(|| stats.remove("skill_buff_grants_jagged_edge_base_buff_duration_ms"))
+            .filter(|&ms| ms > 0.);
         let repeat_ms = [
             stats.remove("base_cooldown_modifiable_repeat_interval_ms"),
             stats.remove("base_secondary_cooldown_modifiable_repeat_interval_ms"),
@@ -235,7 +239,6 @@ impl BuffInput {
                 *crate::resolve::skill_stats(explosion, Some(level), quality).get(radius_id)?;
             (radius > 0.).then_some(radius)
         });
-        let duration = stat("base_skill_effect_duration");
         let cooldown_ms = local
             .added_cooldown
             .map(|(ms, _)| ms)

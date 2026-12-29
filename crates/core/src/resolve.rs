@@ -110,7 +110,7 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "skill_buff_grants_jagged_edge_melee_attack_maximum_added_physical_damage"
 );
 const IGNORED_BUFF_STATS: &str = concat!(
-    "base_skill_effect_duration|active_skill_base_area_of_effect_radius|",
+    "active_skill_base_area_of_effect_radius|",
     "skill_desired_amount_override|skill_specific_stat_description_mode|",
     "base_deal_no_damage_over_time|",
     "skill_leylines_radius|skill_leylines_max_stages|skill_leylines_stage_gain_interval_ms|",
@@ -121,11 +121,9 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "ascendancy_cadigans_masterwork_chance_%_for_1_mod|",
     "ascendancy_cadigans_masterwork_chance_%_for_2_mods|",
     "ascendancy_cadigans_masterwork_chance_%_for_3_mods|",
-    "critical_chance_against_aura_apply_brittle_every_x_ms|",
     "herald_of_agony_poison_spread_on_kill_radius_base_magnitude_to_grant|",
     "hinder_chance_%_on_spreading_poioson|",
     "skill_spreads_each_poison_X_times_across_available_targets_when_spreading_poisons|",
-    "skill_buff_grants_jagged_edge_base_buff_duration_ms|skill_buff_grants_maximum_jagged_edges_+|",
     "temporal_rift_maximum_snapshots|temporal_rift_snapshot_interval|spell_cast_time_cannot_be_modified|skill_cannot_be_stunned|",
     "wild_beast_energy_per_hit|wild_beast_maximum_energy|",
     "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|trinity_loss_per_hit|",
@@ -3012,7 +3010,6 @@ impl<'a> ResolveCtx<'a> {
                         _ if matches!(
                             sid,
                             "curse_delay_duration_ms"
-                                | "base_skill_effect_duration"
                                 | "active_skill_base_area_of_effect_radius"
                                 | "base_skill_debuff_action_speed_+%_final_to_inflict"
                                 | "curse_repulsion_applies_X_fragility"

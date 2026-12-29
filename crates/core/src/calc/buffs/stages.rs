@@ -66,7 +66,11 @@ pub(super) enum Cycle {
     Motes(f64, [f64; 3]),
     Stages(Option<V>, f64, Option<f64>),
     Shrouds(f64),
-    Wither(f64),
+    Periodic {
+        ms: f64,
+        cap: f64,
+        peak: &'static str,
+    },
     Value(&'static str, f64),
 }
 
@@ -78,6 +82,7 @@ impl Cycle {
             ("wind_dancer_maximum_number_of_stages", Some(WindDancerStacks), Some("wind_dancer_stages_gained_every_x_ms")),
             ("maximum_number_of_arctic_armour_stationary_stacks", None, Some(STACK_TIME)),
             ("scavenged_plating_maximum_stacks_display", Some(ScavengedPlatingStacks), None),
+            ("skill_buff_grants_maximum_jagged_edges_+", Some(V::JaggedEdges), None),
         ];
         for (limit, var, clock) in stages {
             if let Some(&max) = stats.get(limit)
@@ -106,9 +111,18 @@ impl Cycle {
                 return Some(Self::Value(field, value));
             }
         }
-        take("ghost_dance_max_stacks")
-            .map(Self::Shrouds)
-            .or_else(|| take("skill_withering_presence_frequency_ms").map(Self::Wither))
+        use crate::calc::{CRITICAL_WEAKNESS_LIMIT, WITHER_LIMIT};
+        #[rustfmt::skip]
+        let periodic = [
+            ("skill_withering_presence_frequency_ms", WITHER_LIMIT, "peak_withered_stacks"),
+            ("critical_chance_against_aura_apply_brittle_every_x_ms", CRITICAL_WEAKNESS_LIMIT, "peak_critical_weakness_stacks"),
+        ];
+        for (id, cap, peak) in periodic {
+            if let Some(ms) = take(id) {
+                return Some(Self::Periodic { ms, cap, peak });
+            }
+        }
+        take("ghost_dance_max_stacks").map(Self::Shrouds)
     }
 }
 
@@ -193,12 +207,9 @@ impl Cycle {
                 }
             }
             Cycle::Value(field, n) => put(field, n),
-            Cycle::Wither(ms) => {
+            Cycle::Periodic { ms, cap, peak } => {
                 put("stack_interval_seconds", ms / 1000.);
-                put(
-                    "peak_withered_stacks",
-                    (duration / ms).ceil().min(crate::calc::WITHER_LIMIT),
-                );
+                put(peak, (duration / ms).ceil().min(cap));
             }
         }
     }

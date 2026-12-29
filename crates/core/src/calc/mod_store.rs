@@ -278,6 +278,9 @@ impl StatSnapshot {
             }
             ScenarioVar::TrinityResonance => value.clamp(0., 300.),
             ScenarioVar::WitheredStacks => value.floor().clamp(0., super::WITHER_LIMIT),
+            ScenarioVar::CriticalWeaknessStacks => {
+                value.floor().clamp(0., super::CRITICAL_WEAKNESS_LIMIT)
+            }
             ScenarioVar::SacrificialFlames => value.floor().clamp(0., 3.),
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,

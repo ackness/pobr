@@ -360,6 +360,8 @@ Each damage type contributes once per ailment, even if several modifiers allow i
 
 **Withered stacks** increase damage taken over time, up to 10 stacks. Withering Disintegration also raises chaos hit damage taken and prevents your own damage over time. Your minions keep their own restrictions.
 
+For Withering Presence and Malice, **Calcs** shows the peak overlap from each aura while the enemy remains in range. Enter the current enemy stacks separately. Other sources can contribute stacks, and a newly arrived enemy may have none.
+
 **Decay** is a resource on the target. **Calcs** separates the selected skill’s Decay per hit or per second from Chaos damage over time. For a sustained consumer, enter **Decay per second from other sources** or select **Enemy always has Decay**. The extra damage applies for the fraction of consumption covered, capped at 100%. This estimate assumes one consumer on one target.
 
 ### Conditional effects and remnants

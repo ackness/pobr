@@ -1962,6 +1962,7 @@ export const messages = {
   "local.stack_interval_seconds": ["Time per stack (s)", "每层间隔（秒）", "每層間隔（秒）"],
   "local.storm_hits": ["Attack hits that call down bolts", "可引雷的攻击击中次数", "可引雷的攻擊擊中次數"],
   "local.peak_withered_stacks": ["Peak Withered stacks from this aura", "此光环的死亡凋零峰值层数", "此光環的凋零峰值層數"],
+  "local.peak_critical_weakness_stacks": ["Peak Critical Weakness stacks from this aura", "此光环的暴击弱点峰值层数", "此光環的暴擊弱點峰值層數"],
   "local.interval_seconds": ["Interval (s)", "间隔（秒）", "間隔（秒）"],
   "local.secondary_interval_seconds": ["Secondary interval (s)", "次要效果间隔（秒）", "次要效果間隔（秒）"],
   "local.cooldown_seconds": ["Skill cooldown (s)", "技能冷却时间（秒）", "技能冷卻時間（秒）"],

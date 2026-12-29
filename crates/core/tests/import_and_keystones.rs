@@ -3611,6 +3611,37 @@ fn cadigan_affects_only_the_chosen_skills_base_reservation_and_ward_cost() {
 }
 
 #[test]
+fn buff_capacity_and_peak_overlap_are_independent_of_observed_stacks() {
+    let Some(pack) = load_pack() else { return };
+    let (edge, aura) = ("JaggedEdgePlayer", "MalicePlayer");
+    let mut b = physical(100.);
+    b.active_buffs = [edge, aura].map(level_20).into();
+    let run = |b| checked(eval_pack(&pack, b, &[MainHandAvgHit, CritChance]));
+    let peak = "peak_critical_weakness_stacks";
+    let r = run(b.clone());
+    assert_buff_stats(&r, &[(edge, "max_stacks", 21.), (aura, peak, 8.)]);
+    approx(r.metrics[&MainHandAvgHit], 100.);
+    approx(r.metrics[&CritChance], 0.);
+
+    b.active_buff_qualities = b.active_buffs.clone();
+    add_stat(&mut b, "duration", "skill_effect_duration_+%", 25.);
+    set_var(&mut b, ScenarioVar::JaggedEdges, 99.);
+    set_var(&mut b, ScenarioVar::CriticalWeaknessStacks, 4.9);
+    let r = run(b);
+    assert_buff_stats(
+        &r,
+        &[
+            (edge, "max_stacks", 23.),
+            (edge, "duration_seconds", 10.),
+            (aura, "stack_interval_seconds", 0.51),
+            (aura, peak, 10.),
+        ],
+    );
+    approx(r.metrics[&MainHandAvgHit], 100. + 23. * 3.5);
+    approx(r.metrics[&CritChance], 0.04);
+}
+
+#[test]
 fn mote_capacity_counts_enabled_active_gems_but_never_assumes_full_stacks() {
     use ScenarioVar::{DexterityMotes, IntelligenceMotes, StrengthMotes};
     let Some(data) = imports() else { return };

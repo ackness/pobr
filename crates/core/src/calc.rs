@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 const WITHER_LIMIT: f64 = 10.;
+pub(crate) const CRITICAL_WEAKNESS_LIMIT: f64 = 10.;
 
 mod ailments;
 pub(crate) mod buffs;
@@ -2099,9 +2100,7 @@ fn resolve_5elem_hit(
     } else {
         let (bc_add, _, _, bc_ov, ..) = p.agg(ModKey::BaseCritChance, skill_ctx);
         let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add;
-        let cw = snap
-            .var(ScenarioVar::CriticalWeaknessStacks)
-            .clamp(0.0, 10.0);
+        let cw = snap.var(ScenarioVar::CriticalWeaknessStacks);
         ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0., 1.)
     };
     let loss = if reroll {

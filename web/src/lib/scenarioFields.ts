@@ -208,7 +208,7 @@ const variables = {
   external_decay_per_second: ["Decay per second from other sources", "其他来源每秒施加的腐蚀", "其他來源每秒施加的衰敗"],
   consumed_decay: ["Decay consumed by the explosion", "爆炸消耗的腐蚀量", "爆炸消耗的衰敗量"],
   enemy_blood_loss: ["Blood Loss on the slain enemy", "被击杀敌人的失血量", "被擊殺敵人的失血量"],
-  critical_weakness_stacks: ["Critical Weakness", "暴击弱点层数", "暴擊弱點層數"],
+  critical_weakness_stacks: ["Critical Weakness", "暴击弱点层数", "暴擊弱點層數", { max: 10 }],
   poison_stacks_on_enemy: ["Poison Stacks", "敌人中毒层数", "敵人中毒層數"],
   poison_stacks_on_self: ["Poisons on you", "你身上的中毒层数", "你身上的中毒層數"],
   poisons_applied_recently: ["Poisons inflicted in the last 4 s", "过去 4 秒内施加中毒的次数", "過去 4 秒內施加中毒的次數"],
