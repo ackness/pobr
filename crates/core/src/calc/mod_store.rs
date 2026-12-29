@@ -697,12 +697,20 @@ impl<'a> ModView<'a> {
         )
     }
 
+    fn receives_presence(self) -> bool {
+        self.target == TargetSel::Minion && self.snap.has_cond(ConditionKey::HasAllyInPresence)
+    }
+
     pub(crate) fn entries(self, k: ModKey, c: TagMask) -> impl Iterator<Item = &'a ModEntry> {
         let key = (self.target, k);
+        let grants = self
+            .receives_presence()
+            .then_some((TargetSel::AlliesInPresence, k));
         self.store
             .entries
             .get(&key)
             .into_iter()
+            .chain(grants.and_then(|id| self.store.entries.get(&id)))
             .flatten()
             .filter(move |e| self.local.is_none() || !e.skill_only)
             .chain(
@@ -737,7 +745,8 @@ impl<'a> ModView<'a> {
             .chain(self.local.into_iter().flat_map(|m| &m.conversions))
         {
             let m = &c.modifier;
-            if c.actor != self.target || !ctx.matches(m.req, m.exc) {
+            let shared = c.actor == TargetSel::AlliesInPresence && self.receives_presence();
+            if c.actor != self.target && !shared || !ctx.matches(m.req, m.exc) {
                 continue;
             }
             let Some(pct) = self.entry_value(m).filter(|v| *v > 0.) else {

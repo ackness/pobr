@@ -122,7 +122,15 @@ impl super::ModView<'_> {
                 row.insert(name.into(), value);
             }
         };
-        put("ally_unholy_might_gain_pct", self.unholy_might_gain(), 0.);
+        let might = self.unholy_might_gain();
+        put("ally_unholy_might_gain_pct", might, 0.);
+        if let Some(extra) = self.conversions(TagMask::NONE, false) {
+            for (name, dt) in crate::rules_damage::types() {
+                let amount = extra.gain_all_as[dt.idx()];
+                let reported = if dt == DamageType::Chaos { might } else { 0. };
+                put(&format!("ally_{name}_gain_pct"), amount, reported);
+            }
+        }
         for (key, mode, tag, name) in crate::rules_items::presence_fields() {
             if mode == crate::AggMode::Inc {
                 put(name, self.mult(key, tag) * 100., 100.);

@@ -16,7 +16,7 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
         const base = key.replace(/^(ally_|unresisted_)/, "");
         const source = base === "off_hand_avg_hit" ? null : /^(off_hand|thorns)_(.+)$/.exec(base);
         const field = source?.[2] ?? base;
-        const damage = /^(physical|fire|cold|lightning|chaos)_(taken_pct|prevented_pct|dot_dps)$/.exec(field);
+        const damage = /^(physical|fire|cold|lightning|chaos)_(taken_pct|prevented_pct|dot_dps|gain_pct)$/.exec(field);
         const local = damage
           ? t(`local.${damage[2]}` as TranslationKey, { type: t(`damage.${damage[1]}` as TranslationKey) })
           : t(`local.${field}` as TranslationKey);

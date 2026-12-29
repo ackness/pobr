@@ -1555,6 +1555,15 @@ pub enum EffectOp {
     NoCombatEffect,
 }
 
+impl EffectOp {
+    pub(crate) fn modifies(&self, actor: TargetSel) -> bool {
+        matches!(self,
+            Self::Mod { target, .. } | Self::ConvertOrGain { target, .. }
+            | Self::AddDamageRange { target, .. } if *target == actor
+        )
+    }
+}
+
 /// Bound effect ready for the immutable calc stages, retaining source provenance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoundEffect {
@@ -1689,21 +1698,7 @@ impl BindingRegistry {
     }
 
     fn index_owner_grants(&mut self, ids: &[String], ops: &[EffectOp]) {
-        if ops.iter().all(|op| {
-            matches!(
-                op,
-                EffectOp::Mod {
-                    target: TargetSel::BuffOwner,
-                    ..
-                } | EffectOp::ConvertOrGain {
-                    target: TargetSel::BuffOwner,
-                    ..
-                } | EffectOp::AddDamageRange {
-                    target: TargetSel::BuffOwner,
-                    ..
-                }
-            )
-        }) {
+        if ops.iter().all(|op| op.modifies(TargetSel::BuffOwner)) {
             self.owner_grants.extend(ids.iter().cloned());
         }
     }

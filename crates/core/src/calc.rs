@@ -1253,6 +1253,12 @@ fn stage2_actor_inputs(
             (pkt_flags & PKT_SKILL_SRC) != 0,
         );
         let is_squire_pkt = to_m && !to_p && !is_src;
+        // A skill-local effect or another actor's equipment cannot grant a player aura.
+        let grant = bound.op.modifies(TargetSel::AlliesInPresence);
+        if grant && (is_src || !to_p) {
+            reject("unexecuted_mod_key");
+            continue;
+        }
         // A quiver's local attack rolls belong to the bow that fires it.
         let slot = if *slot == SlotKind::Quiver
             && matches!(bound.op, EffectOp::Mod { target: TargetSel::SelfItem, req, .. }
@@ -1521,11 +1527,6 @@ fn stage2_actor_inputs(
                         !is_src && slot_v(0) > 0.
                     }
                     ModKey::RageRetention => has_mod(ModKey::UseThreshold, TagMask::RAGE, is_src),
-                    ModKey::LifeRegen if *t == TargetSel::AlliesInPresence => {
-                        // A recipient-independent grant is calculable without a selected minion.
-                        build.minion.is_none()
-                            || init_snap.has_cond(ConditionKey::HasAllyInPresence)
-                    }
                     ModKey::AncestralInterval
                     | ModKey::AncestralUses
                     | ModKey::BoostsOnParry
@@ -1566,8 +1567,6 @@ fn stage2_actor_inputs(
                                     && is_src
                                     && matches!(k, ModKey::DamageMax))
                         }
-                        // A skill-local effect cannot grant a permanent party bonus.
-                        TargetSel::AlliesInPresence => !is_src && k.is_executed_on(*t, *m, *req),
                         other => k.is_executed_on(other, *m, *req),
                     };
                 if !ok {
@@ -1675,8 +1674,12 @@ fn stage2_actor_inputs(
                         }
                     } else {
                         add_m(*t);
-                        if build.minion.is_some() && *t == TargetSel::AlliesInPresence {
-                            add_m(TargetSel::Minion);
+                        if grant
+                            && build.minion.is_some()
+                            && !k.is_executed_on(TargetSel::Minion, *m, *req)
+                        {
+                            // The grant is known but the recipient cannot use this stat yet.
+                            reject("unexecuted_mod_key");
                         }
                     }
                 }
@@ -1707,25 +1710,29 @@ fn stage2_actor_inputs(
                         lw.add_min[el.idx()] += a;
                         lw.add_max[el.idx()] += b;
                     }
-                } else if build.minion.is_some()
-                    && (matches!(*t, TargetSel::Minion | TargetSel::AlliesInPresence)
-                        || (to_m && !to_p && !is_src && matches!(*t, TargetSel::Player)))
+                } else if grant
+                    || build.minion.is_some()
+                        && (*t == TargetSel::Minion || (is_squire_pkt && *t == TargetSel::Player))
                 {
+                    let mean = (lo + hi) * 0.5;
+                    let owner = if grant {
+                        flat_ally_bonus += mean;
+                        *t
+                    } else {
+                        TargetSel::Minion
+                    };
                     mods.add(
-                        TargetSel::Minion,
+                        owner,
                         ModKey::Damage,
                         mod_store::ModEntry {
                             skill_only: is_src || *t == TargetSel::SupportedSkill,
                             mode: AggMode::Base,
-                            val: (lo + hi) * 0.5,
+                            val: mean,
                             req: *req | TagMask::damage_ctx(*el),
                             exc: *exc,
                             tags: tags.clone(),
                         },
                     );
-                } else if *t == TargetSel::AlliesInPresence && build.minion.is_none() {
-                    // Solo player holding an ally-in-presence aura weapon (e.g. Sceptre): record into ally bonus.
-                    flat_ally_bonus += (lo + hi) * 0.5;
                 } else if check_hit(hit_p_ok(*t, *req)) {
                     global_added_ranges.push(AddedRangeEntry {
                         skill_only: *t != TargetSel::BuffOwner
@@ -1756,7 +1763,7 @@ fn stage2_actor_inputs(
                     TargetSel::Minion | TargetSel::AlliesInPresence
                         if (*req & TagMask::UNMODELED_TAGS) == TagMask::NONE =>
                     {
-                        TargetSel::Minion
+                        *target
                     }
                     TargetSel::Enemy if to_p && !to_m && *req == TagMask::NONE => TargetSel::Enemy,
                     TargetSel::Player | TargetSel::SupportedSkill

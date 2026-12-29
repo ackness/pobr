@@ -737,6 +737,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
 type PresenceGrant = Field<'static, &'static str>;
 #[rustfmt::skip]
 const PRESENCE: &[PresenceGrant] = &[
+    ("allies_in_presence_accuracy_rating", K::Accuracy, FLAT, TM::NONE, "ally_accuracy_rating"),
     ("allies_in_presence_life_regeneration_rate_per_minute", K::LifeRegen, PER_MINUTE, TM::NONE, "ally_life_regen"),
     ("allies_in_presence_life_regeneration_rate_per_minute_equal_to_their_maximum_life_%", K::LifeRegenPct, PER_MINUTE, TM::NONE, "ally_life_regen_pct"),
     ("allies_in_presence_mana_regeneration_rate_+%", K::ManaRegen, INC, TM::NONE, "ally_mana_regen_mult"),
@@ -833,9 +834,6 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         }
         reg.register_single(id, vec![grant])?;
     }
-    reg_all(reg, T::AlliesInPresence, &[
-        ("allies_in_presence_accuracy_rating", K::Accuracy, FLAT, TM::NONE),
-    ])?;
     reg.register_single("allies_in_presence_stun_and_ailment_threshold_+%", [K::StunThreshold, K::AilmentThreshold]
         .map(|key| m(T::AlliesInPresence, key, INC, TM::NONE)).into())?;
     reg.register_single("companions_gain_your_strength", vec![

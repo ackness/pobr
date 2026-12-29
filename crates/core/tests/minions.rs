@@ -8,7 +8,7 @@ use common::{
     eval_build, eval_pack, level_20, link_buff, link_main_support, load_pack, main_hand,
     passive_build, passive_pkt, physical, set_var, skill_pkt, with_support,
 };
-use pobr_core::{BuildSpec, MetricId, MinionSpec, SupportSpec};
+use pobr_core::{BuildSpec, ConditionKey::HasAllyInPresence, MetricId, MinionSpec, SupportSpec};
 
 const GORE_CHARGER: &str = "Metadata/Monsters/GoreCharger/GoreCharger";
 
@@ -110,7 +110,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     approx(scaled[&MinionAps], 1.8);
     approx(scaled[&MinionElemResist], 75.0);
 
-    use pobr_core::ConditionKey::{CompanionInPresence, HasAllyInPresence};
+    use pobr_core::ConditionKey::CompanionInPresence;
     build.minion.as_mut().unwrap().skill_types = vec!["Attack".into()];
     build.weapons = vec![main_hand(100., 1., 0.)];
     let presence_mods = [
@@ -142,6 +142,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
                 "allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana",
                 2.,
             ),
+            ("allies_in_presence_accuracy_rating", 133.),
             ("allies_in_presence_mana_regeneration_rate_+%", 50.),
             ("you_and_allies_in_presence_cast_speed_+%", 15.),
             ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
@@ -152,6 +153,7 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     for (k, v) in [
         ("ally_life_regen", 50.),
         ("ally_mana_regen", 10.),
+        ("ally_accuracy_rating", 133.),
         ("ally_mana_regen_mult", 150.),
         ("ally_cast_speed_mult", 115.),
         ("ally_stun_threshold_mult", 150.),
@@ -160,27 +162,52 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
     ] {
         approx(r.skill_use[k], v);
     }
-    add_stat(
-        &mut build,
-        "cap",
-        "allies_in_presence_additional_maximum_all_elemental_resistances_%",
-        2.,
-    );
-    for (cond, hit, regen) in [
-        (None, 150., 0.),
-        (Some(HasAllyInPresence), 170., 20.),
-        (Some(CompanionInPresence), 180., 20.),
+    let nearby = [
+        (
+            "allies_in_presence_additional_maximum_all_elemental_resistances_%",
+            2.,
+        ),
+        (
+            "allies_in_presence_attack_minimum_added_physical_damage",
+            10.,
+        ),
+        (
+            "allies_in_presence_attack_maximum_added_physical_damage",
+            30.,
+        ),
+        ("allies_in_presence_damage_%_to_gain_as_fire", 25.),
+    ];
+    add_passives(&mut build, "nearby", &nearby);
+    for (cond, hit, regen, resist, dps) in [
+        (None, 150., 0., 75., 297.),
+        (Some(HasAllyInPresence), 170., 20., 77., 297. * 1.2 * 1.25),
+        (Some(CompanionInPresence), 180., 20., 77., 297. * 1.2 * 1.25),
     ] {
         build.scenario.conditions = cond.into_iter().collect();
-        let r = eval_build(
-            build.clone(),
-            &[MainHandAvgHit, MinionDps, MinionLifeRegen, MinionElemResist],
-        );
-        approx(r.metrics[&MainHandAvgHit], hit);
-        approx(r.metrics[&MinionDps], 297.);
-        approx(r.metrics[&MinionLifeRegen], regen);
-        approx(r.metrics[&MinionElemResist], 77.);
+        let expected = [
+            (MainHandAvgHit, hit),
+            (MinionDps, dps),
+            (MinionLifeRegen, regen),
+            (MinionElemResist, resist),
+            (AllyInPresenceBonusDamage, 20.),
+        ];
+        let r = assert_values(build.clone(), expected);
+        approx(r.skill_use["ally_fire_gain_pct"], 25.);
     }
+
+    // Skill-local modifiers cannot create permanent grants, regardless of operation.
+    build.packets.pop();
+    build.packets.push(skill_pkt("local", "Attack", &nearby));
+    let r = eval_build(
+        build,
+        &[MinionDps, MinionElemResist, AllyInPresenceBonusDamage],
+    );
+    for (id, _) in nearby {
+        assert_rejected_stat(&r, "unexecuted_mod_key", id);
+    }
+    approx(r.metrics[&MinionDps], 297.);
+    approx(r.metrics[&MinionElemResist], 75.);
+    approx(r.metrics[&AllyInPresenceBonusDamage], 0.);
 }
 
 #[test]
@@ -238,6 +265,7 @@ fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
             approx(r.skill_use["ally_unholy_might_gain_pct"], minion);
         }
     };
+    common::activate(&mut build, HasAllyInPresence);
     for (mana, missing, gain) in [(149., 0., 31.2), (150., 64., 32.4), (150., 65., 0.)] {
         build.base_mana = mana;
         set_var(&mut build, pobr_core::ScenarioVar::MissingManaPct, missing);
@@ -251,6 +279,7 @@ fn unholy_might_uses_the_grantors_settled_mana_once_for_each_recipient() {
     add_passives(&mut build, "unborn", &unholy_might);
     check(&build, 42., 42., true);
     build.allocated_passives.remove(0);
+    build.scenario.conditions.clear();
     build.packets.pop();
     add_stat(&mut build, "vestment", "minions_have_unholy_might", 1.);
     check(&build, 0., 32.4, false);
@@ -274,6 +303,11 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
         "allies_in_presence_attack_speed_+%",
         50.0,
     );
+    let remote = eval_pack(&pack, build.clone(), &[MinionDps, MinionAps]).metrics;
+    for metric in [MinionAps, MinionDps] {
+        approx(remote[&metric], base[&metric]);
+    }
+    common::activate(&mut build, HasAllyInPresence);
     let boosted = eval_pack(&pack, build, &[MinionDps, MinionAps]).metrics;
     approx(boosted[&MinionAps], base[&MinionAps] * 1.5);
     assert!(boosted[&MinionDps] > base[&MinionDps] * 1.4);
@@ -792,15 +826,21 @@ fn codex_minion_and_pack_validation_regressions() {
         assert_reason(&eval_minion(build), "conflicting_minion_spec");
     }
 
-    // Unexecuted AlliesInPresence stats fail closed on minion builds.
-    for stat in [
-        "allies_in_presence_accuracy_rating",
-        "allies_in_presence_life_regeneration_rate_per_minute",
-    ] {
-        let mut build = monster(SKELETON_ARCHER, 20, 1);
-        add_stat(&mut build, "ally_unexec", stat, 600.0);
-        assert_rejected_stat(&eval_minion(build), "unexecuted_mod_key", stat);
+    // A grant can be previewed even when the recipient is outside Presence.
+    let mut archer = monster(SKELETON_ARCHER, 20, 1);
+    let regen = "allies_in_presence_life_regeneration_rate_per_minute";
+    add_stat(&mut archer, "share", regen, 600.);
+    for (near, expected) in [(false, 0.), (true, 10.)] {
+        let state = common::with_condition(&archer, HasAllyInPresence, near);
+        let r = eval_pack(&pack, state, &[MinionLifeRegen]);
+        assert_no_unsupported_stat(&r, regen);
+        approx(r.skill_use["ally_life_regen"], 10.);
+        approx(r.metrics[&MinionLifeRegen], expected);
     }
+    // No recipient accuracy model. Never certify the minion hit calculation.
+    let accuracy = "allies_in_presence_accuracy_rating";
+    add_stat(&mut archer, "ally_unexec", accuracy, 600.);
+    assert_rejected_stat(&eval_minion(archer), "unexecuted_mod_key", accuracy);
 
     // AnchoriteMother skill 4 + SupportControlledDestructionPlayer honors global_cannot_crit.
     let anchorite = |crit_avg| {

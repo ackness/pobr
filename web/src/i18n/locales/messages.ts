@@ -1423,6 +1423,8 @@ export const messages = {
   "local.ailment_threshold_mult": ["Ailment threshold", "异常状态门槛", "異常狀態門檻"],
   "local.max_elemental_resist_pct": ["Maximum elemental resistances granted", "提供的元素抗性上限", "提供的元素抗性上限"],
   "local.damage_mult": ["Damage multiplier", "伤害倍率", "傷害倍率"],
+  "local.accuracy_rating": ["Accuracy rating", "命中值", "命中值"],
+  "local.gain_pct": ["Total damage gained as {type}", "额外获得的{type}伤害总比例", "額外獲得的{type}傷害總比例"],
   "local.expected_repeats": ["Expected extra hits per use", "每次使用预计额外击中次数", "每次使用預計額外擊中次數"],
   "local.repeat_damage_mult": ["Extra hit damage multiplier", "额外击中的伤害倍率", "額外擊中的傷害倍率"],
   "local.aftershock_area_mult": ["Aftershock area of effect", "余震效果范围", "餘震效果範圍"],

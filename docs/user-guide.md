@@ -122,7 +122,9 @@ For **Armour Break**, enter the amount already removed from the target’s start
 
 Set **Enemies within 3 m** to 0 to confirm an empty area. Leave it blank if the count is unknown. A positive count below the Surrounded threshold satisfies neither condition. Turning on **While Surrounded** rules out an empty area.
 
-Use **Ally in your Presence** for an allied target in range. **Companion in your Presence** also satisfies ally conditions. A generic ally does not grant companion-only bonuses. **Calcs** shows grants before the recipient’s own modifiers. Shared base Life regeneration includes flat and percentage regeneration before rate bonuses or losses. A percentage of the ally’s Life uses their own pool. Shared Armour comes from the source item alone. Set a presence condition to include flat Life regeneration on a selected minion.
+Use **Ally in your Presence** when the selected minion is in range. **Companion in your Presence** also satisfies ally conditions. A generic ally does not grant companion-only bonuses. **Calcs** shows what one nearby ally would receive before their own modifiers. A selected minion receives those bonuses only in range. An Accuracy grant is shown separately because the minion hit calculation does not use it.
+
+Shared base Life regeneration includes flat and percentage regeneration before rate bonuses or losses. A percentage of the ally’s Life uses their own pool. Shared Armour comes from the source item alone.
 
 ### Recent events and elapsed time
 
