@@ -4,14 +4,71 @@
 
 use std::collections::BTreeSet;
 
-use crate::resolve::global_slot;
+use crate::GamePack;
 use crate::rules::PluginId;
-use crate::{GamePack, StatSlot};
 mod actions;
 pub(crate) mod archon;
 pub(crate) mod companions;
+mod shades;
+pub(crate) use shades::Shade;
 pub(crate) mod wildwood;
-pub(crate) use actions::{Action, SkillUse, detail, register_actions};
+pub(crate) use actions::{Action, CORPSES, SkillUse, detail, register_actions};
+
+/// Embrace the Night reserves damage independently of the spendable Darkness resource.
+pub(crate) struct Nightguard {
+    pub maximum: f64,
+    pub available: f64,
+}
+
+impl Nightguard {
+    pub const SECONDS: f64 = 5.;
+
+    pub fn resolve(build: &crate::BuildSpec) -> Result<Self, &'static str> {
+        let maximum = 100. + 10. * f64::from(build.level);
+        let reserved = build
+            .scenario
+            .vars
+            .get(&crate::ScenarioVar::ReservedNightguard)
+            .copied()
+            .unwrap_or_default();
+        if !(0. ..=maximum).contains(&reserved) {
+            return Err("invalid_event_input");
+        }
+        Ok(Self {
+            maximum,
+            available: maximum - reserved,
+        })
+    }
+}
+
+/// The chosen passive variant owns the grant, even when its attack uses a secondary hit set.
+#[derive(Clone, Copy)]
+pub(crate) struct Cadigan<'a> {
+    pub skill: &'a str,
+    pub ward_efficiency: f64,
+}
+
+impl<'a> Cadigan<'a> {
+    pub const MARKER: &str = "skill_is_infilitrator_stolen_kalguuran_skill";
+    pub const STATS: [&str; 2] = [
+        "infilitrator_stolen_kalguuran_skill_no_reservation",
+        "infilitrator_stolen_kalguuran_skill_ward_cost_efficiency_+%",
+    ];
+
+    pub fn grant(pack: &'a GamePack, node: &crate::PassiveNodeRecord) -> Option<Self> {
+        let (skill, _) = pack.passive_skills.get(&node.graph_id)?;
+        let owner = pack.primary_skill_set(skill)?;
+        if !owner.implicit_stats.iter().any(|id| id == Self::MARKER) {
+            return None;
+        }
+        let stat = |key| node.stats.iter().find(|(k, _)| k == key).map(|p| p.1);
+        let efficiency = stat(Self::STATS[1])?;
+        (stat(Self::STATS[0])? == 1 && efficiency > 0).then_some(Self {
+            skill,
+            ward_efficiency: f64::from(efficiency),
+        })
+    }
+}
 
 /// Without a clock, use the least mitigation independently for each threat.
 pub(crate) fn runic_influx(seconds: Option<f64>, dot: bool) -> f64 {
@@ -76,34 +133,4 @@ fn dark_effigy_target_count(input: &PostHitInput<'_>) -> PostHitDelta {
     PostHitDelta {
         projectile_count_override: Some(active.len() as u32),
     }
-}
-
-/// Resolve only the observed player version of a rare modifier. Its magnitude can
-/// differ from the monster version. The CSD gives a fixed 60 seconds, not the flag value.
-pub(crate) fn stolen_mods<'a>(
-    observed: &'a [(String, f64)],
-    pack: &GamePack,
-) -> Result<Vec<StatSlot>, (&'a str, &'static str)> {
-    let mut active = BTreeSet::new();
-    let mut grants = Vec::new();
-    for (id, age) in observed {
-        if !age.is_finite() || *age < 0. {
-            return Err((id, "invalid_elapsed_seconds"));
-        }
-        if *age >= 60. {
-            continue;
-        }
-        let Some(row) = pack.native_mod(id).filter(|m| m.is_stolen_modifier()) else {
-            return Err((id, "unknown_stolen_modifier"));
-        };
-        if !active.insert(id) {
-            return Err((id, "duplicate_stolen_modifier"));
-        }
-        grants.extend(
-            row.stats
-                .iter()
-                .map(|s| global_slot(&s.stat_id, f64::from(s.min))),
-        );
-    }
-    Ok(grants)
 }

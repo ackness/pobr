@@ -105,7 +105,12 @@ pub(in crate::calc) fn apply(
                     continue;
                 }
                 let amount = (base + n * step).min(cap);
-                snap.exposures = p.exposures(tags, [0., -amount, -amount, -amount, 0.], |_, _| {});
+                snap.exposures = p.exposures(
+                    tags,
+                    [0., -amount, -amount, -amount, 0.],
+                    Some(T::NONE),
+                    |_, _| {},
+                );
                 snap.skill_use
                     .insert("pulse_exposure_seconds".into(), ms * duration);
                 snap.skill_use.insert("pulse_exposure_pct".into(), amount);

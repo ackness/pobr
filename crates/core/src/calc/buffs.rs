@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use super::{ModStore, StatSnapshot, skill_elem_mask, skill_types_to_mask, survival::Survival};
 use crate::StatSlot;
+use crate::plugins::Shade;
 use crate::plugins::companions::CompanionPack;
 use crate::resolve::{UnsupLog, has_ci};
 use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
@@ -31,10 +32,11 @@ pub(crate) struct LocalBonuses {
     cosmetic: usize,
     mods: ModStore,
     hit_links: Vec<(String, StatSlot)>,
-    no_elemental_ailments: bool,
-    cooldown: f64,
+    exposure_links: Vec<(TagMask, String, StatSlot)>,
     added_cooldown: Option<(f64, u16)>,
     cost_multiplier: Option<f64>,
+    support_spirit: f64,
+    pub(crate) reservation: Option<TagMask>,
     death_delay: f64,
     ally_guard: f64,
     share: f64,
@@ -87,14 +89,17 @@ fn take_stats<const N: usize>(
 
 pub(crate) struct BuffInput {
     spell: Option<spell::Grant>,
+    limit: Option<f64>,
     pub(super) charge_kind: TagMask,
     pub(super) id: String,
     hit: Option<hits::Hit>,
     debuff: Option<debuff::Debuff>,
     pub(super) pack: Option<CompanionPack>,
+    pub(super) shade: Option<Shade>,
     tags: TagMask,
     local: LocalBonuses,
-    barrage_per_charge: Option<f64>,
+    barrage: Option<[f64; 3]>,
+    barrier: Option<[f64; 3]>,
     pub(super) charge_interval: Option<f64>,
     grant: Option<TagMask>,
     demon_loss_per_minute: Option<f64>,
@@ -107,7 +112,8 @@ pub(crate) struct BuffInput {
     uses: u16,
     costs: Option<super::skill::SkillCosts>,
     duration: Option<f64>,
-    interval: Option<f64>,
+    cooldown_ms: Option<f64>,
+    repeat_ms: [Option<f64>; 2],
     cycle: Option<Cycle>,
     cry: Option<warcry::Warcry>,
     activation: Option<marks::Activation>,
@@ -121,6 +127,11 @@ pub(crate) struct BuffInput {
 }
 
 impl BuffInput {
+    pub(super) fn accepts_limit(&self, req: TagMask, exc: TagMask) -> bool {
+        (self.limit.is_some() || self.shade.is_some_and(|s| s.limited))
+            && self.tags.matches(req, exc)
+    }
+
     pub fn new(
         set: &SkillStatSetRecord,
         level: &SkillLevelRecord,
@@ -136,7 +147,14 @@ impl BuffInput {
         let reservation_inc = stats
             .remove("base_reservation_efficiency_+%")
             .unwrap_or_default();
-        let barrage_per_charge = stats.remove(BARRAGE_PER_CHARGE);
+        let barrage = take_stats(
+            stats,
+            [
+                BARRAGE_PER_CHARGE,
+                "empower_barrage_cooldown_%_of_attack_time",
+                "empowered_barrage_maximum_cooldown_ms",
+            ],
+        );
         let charge_interval = stats.remove("consume_frenzy_power_and_endurance_charge_every_x_ms");
         let grant = super::charges::grant_kind(set, pack);
         if grant == Some(TagMask::ENDURANCE) {
@@ -162,15 +180,52 @@ impl BuffInput {
             stats.insert(marks::GROUND, 1.);
         }
         let n = stats.len();
+        let shade = stats
+            .get(Shade::LIFE)
+            .and_then(|v| Shade::new(&set.skill_types, *v));
+        if shade.is_some() {
+            stats.remove(Shade::LIFE);
+        }
         let debuff = debuff(set, |id| stats.get(id).copied().unwrap_or_default());
         if let Some(d) = debuff {
             stats.retain(|id, _| !d.params().0.contains(id));
         }
-        stats.retain(|id, v| !local.detail(id, *v, set));
-        let spell = spell::Grant::take(stats);
+        // Native skill modifiers (including quality) have the same scope as linked ones.
+        stats.retain(|id, v| {
+            !local.detail(id, *v, set)
+                && !registry.single_ops(id).is_some_and(|ops| {
+                    matches!(
+                        ops.as_ref(),
+                        [crate::EffectOp::Mod {
+                            key: K::CooldownRecovery | K::AreaOfEffect | K::SkillDuration,
+                            ..
+                        }]
+                    ) && local.bind_ops(set, pack, &ops, *v, false, false)
+                })
+        });
+        let limit =
+            crate::resolve::instance_limit(&set.skill_types, stats.iter().map(|(&k, &v)| (k, v)));
+        let spell = spell::Grant::take(stats, limit);
+        let limit = limit.and_then(|key| stats.remove(key));
         let cycle = Cycle::take(stats);
+        let barrier = take_stats(
+            stats,
+            [
+                "aegis_unique_shield_max_value_from_%_armour_evasion",
+                "aegis_unique_shield_max_value_unscalable_cap",
+                "aegis_recharge_delay_ms",
+            ],
+        );
         let cry = warcry::Warcry::take(stats);
         let activation = marks::Activation::take(stats, &mut local, pack, level.level);
+        let duration = stats
+            .remove("base_skill_effect_duration")
+            .or_else(|| stats.remove("skill_buff_grants_jagged_edge_base_buff_duration_ms"))
+            .filter(|&ms| ms > 0.);
+        let repeat_ms = [
+            stats.remove("base_cooldown_modifiable_repeat_interval_ms"),
+            stats.remove("base_secondary_cooldown_modifiable_repeat_interval_ms"),
+        ];
         local.count += n - stats.len();
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
@@ -181,26 +236,20 @@ impl BuffInput {
             }
             let explosion = pack.skill_set(&set.effect_id, 1)?;
             let level = pack.find_skill_level(&set.effect_id, 1, level.level)?;
-            let radius = *crate::resolve::buff_stats(explosion, level, quality).get(radius_id)?;
+            let radius =
+                *crate::resolve::skill_stats(explosion, Some(level), quality).get(radius_id)?;
             (radius > 0.).then_some(radius)
         });
-        let duration = stat("base_skill_effect_duration");
-        let interval = local
+        let cooldown_ms = local
             .added_cooldown
             .map(|(ms, _)| ms)
-            .or_else(|| stat("base_cooldown_modifiable_repeat_interval_ms"))
-            .or_else(|| stat("skill_combat_frenzy_x_ms_cooldown"))
             .or_else(|| (level.cooldown_ms > 0).then_some(f64::from(level.cooldown_ms)));
-        local.cooldown += stats
-            .get("base_cooldown_speed_+%")
-            .copied()
-            .unwrap_or_default();
         let delay = stat("curse_delay_duration_ms");
         let cast_ms = (manual && can_cast(set) && level.cast_time_ms > 0)
             .then_some(f64::from(level.cast_time_ms));
         if companions.is_none()
             && demon_loss_per_minute.is_none()
-            && barrage_per_charge.is_none()
+            && barrage.is_none()
             && charge_interval.is_none()
             && grant.is_none()
             && remnants.is_none()
@@ -208,7 +257,7 @@ impl BuffInput {
             && local.is_empty()
             && hit.is_none()
             && reservation_inc == 0.
-            && [radius, duration, interval, delay, cast_ms]
+            && [radius, cooldown_ms, delay, cast_ms]
                 .iter()
                 .all(Option::is_none)
         {
@@ -219,9 +268,12 @@ impl BuffInput {
             hit,
             debuff,
             pack: companions,
+            shade,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
-            barrage_per_charge,
+            barrage,
+            barrier,
             spell,
+            limit,
             charge_kind: spell::charge_kind(set),
             charge_interval,
             grant,
@@ -238,7 +290,8 @@ impl BuffInput {
             local,
             costs,
             duration,
-            interval,
+            cooldown_ms,
+            repeat_ms,
             cycle,
             cry,
             activation,
@@ -282,6 +335,13 @@ impl BuffInput {
             .is_some_and(|remnants| remnants.bind_colour(slot))
     }
 
+    // Use character ratings, before any modifier to how we defend against a specific hit.
+    pub(super) fn barrier(&self, snap: &StatSnapshot) -> Option<(f64, f64)> {
+        let [pct, cap, delay] = self.barrier?;
+        let amount = (snap.armour + snap.evasion) * pct / 100.;
+        Some((amount.min(cap).max(0.), delay / 1000.))
+    }
+
     // One fraction is shared by the eligible pack. Never add fractions from multiple links.
     pub(super) fn hit_share(
         buffs: &[Self],
@@ -319,15 +379,71 @@ impl BuffInput {
         (0., 0.)
     }
 
+    // Dynamic cooldowns use the empowered action's time before its own recharge or reload cap.
+    pub(super) fn timing(
+        &self,
+        player: super::ModView<'_>,
+        attack_ms: Option<f64>,
+        row: &mut BTreeMap<String, f64>,
+    ) {
+        let tags = self.tags;
+        let l = &self.local;
+        let p = player.for_skill(&l.mods);
+        let mut put = |name: &str, value| {
+            row.insert(name.to_owned(), value);
+        };
+        let base_ms = match (self.barrage, attack_ms, self.cooldown_ms) {
+            (Some([_, pct, cap]), Some(ms), Some(base)) => Some((base + ms * pct / 100.).min(cap)),
+            _ => self.cooldown_ms,
+        };
+        let cooldown = p.cooldown(tags, base_ms, self.uses);
+        if cooldown.uses > 0. {
+            put("cooldown_uses", cooldown.uses);
+        }
+        if base_ms.is_some()
+            || self.repeat_ms.iter().any(Option::is_some)
+            || cooldown.uses > 0.
+            || l.mods.contains(K::CooldownRecovery)
+        {
+            put("cooldown_recovery_mult", 100. * cooldown.recovery);
+        }
+        // A use can start a cooldown and also create an independently repeating effect.
+        let [repeat, secondary] = self
+            .repeat_ms
+            .map(|ms| super::skill::Cooldown::interval(ms, cooldown.recovery));
+        if let Some(seconds) = repeat {
+            put("interval_seconds", seconds);
+        }
+        if let Some(seconds) = secondary {
+            put("secondary_interval_seconds", seconds);
+        }
+        let timer = if self.cooldown_after_form {
+            "cooldown_after_form_seconds"
+        } else if repeat.is_some() {
+            "cooldown_seconds"
+        } else {
+            "interval_seconds"
+        };
+        cooldown.report(timer, &mut put);
+        if let Some(cycle) = &self.cycle {
+            cycle.project(
+                repeat,
+                self.duration.unwrap_or_default() * p.duration_mult(tags),
+                &mut put,
+            );
+        }
+    }
+
     pub(super) fn settle(
         &self,
-        mods: &ModStore,
+        actors: &super::ActorInputs,
         snap: &mut StatSnapshot,
         survival: &mut Survival,
         gate: &mut crate::CoverageGate,
         order: Option<crate::plugins::companions::PackOrder>,
         build: &crate::BuildSpec,
     ) -> BTreeMap<String, f64> {
+        let mods = &actors.mods;
         let tags = self.tags;
         let l = &self.local;
         let mut row: BTreeMap<_, _> = l
@@ -374,12 +490,8 @@ impl BuffInput {
                     0.
                 },
             );
-            if group.revival_speed > -100. {
-                // One death with an idle revival timer. Subsequent deaths share that timer.
-                put(
-                    "pack_first_revive",
-                    l.death_delay + 8. / (1. + group.revival_speed / 100.),
-                );
+            if let Some(seconds) = mv.first_revive() {
+                put("pack_first_revive", l.death_delay + seconds);
             }
             if l.share > 0.
                 && let Some(n) = survival.companion_hit_taken
@@ -410,11 +522,26 @@ impl BuffInput {
         let p = mods
             .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
+        if let Some((capacity, seconds)) = self.barrier(snap) {
+            let key = if p.flag(crate::FlagId::BarrierAllHits, TagMask::NONE) {
+                "hit_barrier"
+            } else {
+                "elemental_barrier"
+            };
+            put(key, capacity);
+            put("barrier_recharge_seconds", seconds);
+        }
+        if let Some(base) = self.limit {
+            put("skill_limit", p.skill_limit(tags, base));
+        }
+        if let Some(shade) = self.shade {
+            shade.report(p, tags, &mut put);
+        }
         if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
             let hit = l.mods.view(TargetSel::Player, snap);
             put(
                 "supported_elemental_hit_mult",
-                100.0 * hit.mult(K::Damage, tags),
+                100. * hit.hit_damage_mult(tags, 0.),
             );
         }
         if let Some(costs) = &self.costs {
@@ -430,11 +557,16 @@ impl BuffInput {
                 put(&key, value);
             }
         }
-        if self.reservation_inc != 0. {
-            put(
-                "reservation_efficiency_mult",
-                100. * p.mult_with_inc(K::ReservationEfficiency, tags, self.reservation_inc),
-            );
+        if self.reservation_inc != 0. || l.reservation.is_some() {
+            let owner = l.reservation.unwrap_or(tags) | TagMask::SPIRIT;
+            let efficiency = p.mult_with_inc(K::ReservationEfficiency, owner, self.reservation_inc);
+            if self.reservation_inc != 0. || efficiency != 1. {
+                put("reservation_efficiency_mult", 100. * efficiency);
+            }
+            let amount = p.mult(K::ReservationAmount, owner);
+            if amount != 1. {
+                put("reservation_amount_mult", 100. * amount);
+            }
         }
         if let Some(change) = self.movement {
             put(
@@ -467,7 +599,9 @@ impl BuffInput {
                     .clamp(0., 75.),
             );
         }
-        if l.no_elemental_ailments {
+        if self.hit.is_some()
+            && p.flag(crate::FlagId::CannotBuild, TagMask::ELEM | TagMask::AILMENT)
+        {
             put("prevent_elemental_ailments", 1.0);
         }
         if let Some(tag) = self.grant {
@@ -481,9 +615,11 @@ impl BuffInput {
         }
         p.glory(tags, &mut put);
         p.echoes(tags, &mut put);
-        let exposures = (l.mods.contains(K::ExposureDuration)
-            || l.mods.contains(K::BannerExposure))
-        .then(|| p.exposures(tags, [0.; 5], &mut put));
+        let exposures =
+            (!l.exposure_links.is_empty() || l.mods.contains(K::BannerExposure)).then(|| {
+                let events = self.exposure_events(build, actors, snap, gate);
+                p.exposures(tags, [0.; 5], Some(events), &mut put)
+            });
         let stages = snap
             .var(crate::ScenarioVar::WindDancerStacks)
             .floor()
@@ -504,6 +640,12 @@ impl BuffInput {
             );
         }
         if self.innate_knockback || l.mods.contains(K::KnockbackDistance) {
+            if l.mods.contains(K::KnockbackLimit) {
+                put(
+                    "knockback_distance_limit_m",
+                    p.base(K::KnockbackLimit, tags),
+                );
+            }
             if self.innate_knockback {
                 put("knockback_chance", 1.);
             }
@@ -536,30 +678,6 @@ impl BuffInput {
                 put("duration_seconds", ms * duration / 1000.0);
             }
         }
-        let cooldown = p.cooldown(tags, self.interval, self.uses, l.cooldown);
-        if cooldown.uses > 0. {
-            put("cooldown_uses", cooldown.uses);
-        }
-        if self.interval.is_some()
-            || cooldown.uses > 0.
-            || l.cooldown != 0.
-            || l.mods.contains(K::CooldownRecovery)
-        {
-            put("cooldown_recovery_mult", 100. * cooldown.recovery);
-        }
-        let timer = if self.cooldown_after_form {
-            "cooldown_after_form_seconds"
-        } else {
-            "interval_seconds"
-        };
-        cooldown.report(timer, &mut put);
-        if let Some(cycle) = &self.cycle {
-            cycle.project(
-                cooldown.seconds,
-                self.duration.unwrap_or_default() * duration,
-                &mut put,
-            );
-        }
         if let Some(ground) = &l.ground {
             put("curse_zone_limit", ground.limit);
             if let Some((max, seconds)) = ground.spawns {
@@ -575,7 +693,7 @@ impl BuffInput {
             }
         }
         let mut barrage_repeats = 0.;
-        if let Some(per) = self.barrage_per_charge {
+        if let Some([per, ..]) = self.barrage {
             let (charges, double, left) = p.charge_use(TagMask::FRENZY);
             barrage_repeats = charges * per * (1. + double);
             put("expected_charges_left", left);

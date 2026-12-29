@@ -157,6 +157,8 @@ fn import_code_pipes_build_and_diagnostics_into_calc() {
 fn calc_csv_reports_coverage_per_metric() {
     for (stat, reason) in [
         ("randomly_possessed_every_x_ms", "in_game_random_effect"),
+        ("gain_rare_monster_mods_on_kill_ms", "in_game_random_effect"),
+        ("trigger_elemental_storm_on_crit", "complex_mechanic"),
         (
             "missing_life_%_gained_as_life_before_hit",
             "missing_scenario_input",

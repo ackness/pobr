@@ -64,6 +64,8 @@ export interface ParsedItemMeta {
   modLines?: ParsedModLine[];
   rawText: string;
   assignedSlot?: PaperSlotId;
+  /** Original binding for an equipped item outside the paper doll and passive tree. */
+  importedSlot?: string;
 }
 
 export interface WeaponSetHandSlots {
@@ -130,7 +132,7 @@ const propertyIndex = new Map(DEFENCES.flatMap((labels, i) =>
   labels.split("|").map((label) => [label.toLowerCase(), i] as const),
 ));
 export const PROPERTY_RE = new RegExp(
-  `^(${DEFENCES.join("|")}|Physical Damage|Elemental Damage|Chaos Damage|Critical (?:Hit|Strike) Chance|Attacks per Second|Weapon Range|Charm Slots|Radius|Limited to)[:：]\\s*(.+)$`,
+  `^(${DEFENCES.join("|")}|Spirit|精魂|Physical Damage|Elemental Damage|Chaos Damage|Critical (?:Hit|Strike) Chance|Attacks per Second|Weapon Range|Charm Slots|Radius|Limited to)[:：]\\s*(.+)$`,
   "i",
 );
 
@@ -139,13 +141,15 @@ export const GRANTED_SKILL_PREFIX = /^(?:Grants Skill:|(?:获得|赋予|賦予)�
 
 export function equipmentRolls(item: ParsedItemMeta) {
   const values: [number, number, number, number, number] = [0, 0, 0, 0, 0];
+  const spirit: number[] = [];
   for (const { label, value } of item.properties ?? []) {
     const i = propertyIndex.get(label.toLowerCase());
     const n = Number.parseFloat(value.replaceAll(",", ""));
+    if (/^(Spirit|精魂)$/i.test(label) && Number.isSafeInteger(n) && n >= 0) spirit.push(n);
     if (i != null && Number.isFinite(n) && n > 0) values[i] = n;
   }
   const runes = item.runes?.filter((name) => name && name !== "None");
-  return { quality: item.quality ?? 0, unique: item.rarity === "UNIQUE", defences: values, runes };
+  return { quality: item.quality ?? 0, unique: item.rarity === "UNIQUE", corrupted: item.corrupted, defences: values, runes, spirit };
 }
 
 function parseModTags(raw: string): {

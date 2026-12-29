@@ -165,7 +165,8 @@ function validPacket(p: SourcePacket) {
   if (source !== undefined && (!isText(source?.entity_id) || !optionalText(source.origin) ||
       (source.ring != null && ![1, 2, 3].includes(source.ring)) ||
       (source.rolls !== undefined && !numbers(source.rolls, p.slots?.length)) ||
-      !optionalBoolean(source.unique) || !optionalText(source.mod_tags) || !optionalText(source.raw_text) || (source.reflection != null && !stringPair(source.reflection)))) return false;
+      !optionalBoolean(source.unique) || !optionalBoolean(source.counts_corrupted_item) ||
+      !optionalText(source.mod_tags) || !optionalText(source.raw_text) || (source.reflection != null && !stringPair(source.reflection)))) return false;
   return [p.domain.slot, p.domain.locale, p.domain.effect_id, p.domain.set_id].every(optionalText) &&
     Array.isArray(p.slots) && p.slots.every((slot) => isText(slot?.stat_id) &&
       Number.isFinite(slot.value) && optionalBoolean(slot.is_local));
@@ -174,7 +175,7 @@ function validPacket(p: SourcePacket) {
 function validItem(item: ParsedItemMeta) {
   return record(item) && strings([item.id, item.rawText, item.title, item.baseName, item.rarity]) &&
     optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) && optionalList(item.runes, isText) &&
-    optionalText(item.sockets) && optionalMap(item.requirements, Number.isFinite) &&
+    optionalText(item.sockets) && optionalText(item.importedSlot) && optionalMap(item.requirements, Number.isFinite) &&
     (item.assignedSlot === undefined || PAPER_SLOT_MAP.has(item.assignedSlot)) &&
     [item.itemLevel, item.quality, item.levelReq, item.runeCount].every(optionalNumber) &&
     [item.corrupted, item.desecrated, item.fractured].every(isBoolean) &&
@@ -206,6 +207,7 @@ function validStage(s: BuildStageEntry) {
       s.activeSkillGroupId, s.importSummary?.ascendancy_name].every(optionalText) &&
     [s.slotItemIds, s.slotItemTexts, s.jewelSocketItemIds].every((v) => optionalMap(v, isText)) &&
     optionalList(b.allocated_passives, Number.isInteger) && optionalMap(b.flask_quality, Number.isFinite) &&
+    optionalMap(b.flask_unique, isBoolean) &&
     optionalMap(b.meta_links, namedValue) && optionalMap(b.skill_nodes, Number.isInteger) &&
     (b.trigger_group === undefined || (record(b.trigger_group) && namedValue(b.trigger_group.owner) &&
       Number.isFinite(b.trigger_group.quality) && Array.isArray(b.trigger_group.others) && b.trigger_group.others.every(namedValue))) &&

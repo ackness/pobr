@@ -12,26 +12,74 @@ pub(crate) const SPECIFIC_SKILL: &str = "unique_jewel_specific_skill_level_+_ski
 const SPECIFIC_LEVEL: &str = "unique_jewel_specific_skill_level_+_level";
 
 fn named_skill<'a>(pack: &'a GamePack, packet: &SourcePacket) -> Option<&'a str> {
-    let unique = |id| {
-        let mut values = packet.slots.iter().filter(|s| s.stat_id == id);
-        let value = values.next()?.value;
-        values.next().is_none().then_some(value)
-    };
-    let key = unique(SPECIFIC_SKILL)?;
-    if key != f64::from(key as u16) || unique(SPECIFIC_LEVEL).is_none() {
+    let key = packet.unique_value(SPECIFIC_SKILL)?;
+    packet.unique_value(SPECIFIC_LEVEL)?;
+    if key != f64::from(key as u16) {
         return None;
     }
     let id = pack.specific_gems.get(&(key as u16))?;
     pack.gem_effects.get(id).map(String::as_str)
 }
 
-/// Secondary strikes inherit primary modifiers, except those explicitly ignored.
-/// Other secondary sets (spirits, explosions) are outside the attack sequence.
+pub(super) fn parts<'a>(pack: &'a GamePack, owner: &'a Skill) -> impl Iterator<Item = &'a Skill> {
+    (1..=u8::MAX).map_while(|i| pack.skill_set(&owner.effect_id, i))
+}
+
+/// A consumption flag on the parent describes eligibility. Only an explicitly
+/// infused part spends it. A generic "Infused" role needs one declared element.
+pub(super) fn infusion_part(
+    pack: &GamePack,
+    owner: &Skill,
+    selected: &Skill,
+    slots: &mut Vec<crate::StatSlot>,
+) -> Option<crate::TagMask> {
+    use crate::{DamageType as D, TagMask as T};
+    if !has_ci(&owner.skill_types, "ConsumesInfusion") {
+        return None;
+    }
+    let prefix = owner.set_id.trim_suffix("Player");
+    let element =
+        |id: &str| D::from_name(id.strip_circumfix("active_skill_consumes_a_", "_infusion")?);
+    let declared: Vec<_> = owner
+        .implicit_stats
+        .iter()
+        .filter_map(|s| element(s))
+        .collect();
+    let mut use_tag = None;
+    for part in parts(pack, owner) {
+        let Some(role) = part.set_id.trim_suffix("Player").strip_prefix(prefix) else {
+            continue;
+        };
+        let Some(name) = role
+            .strip_suffix("Infusion")
+            .or_else(|| role.split_once("Infused").map(|p| p.0))
+        else {
+            continue;
+        };
+        let Some(dt) = crate::rules_damage::ELEMENTS.into_iter().find(|&dt| {
+            if name.is_empty() {
+                declared == [dt]
+            } else {
+                name.eq_ignore_ascii_case(D::NAMES[dt.idx()])
+                    && (declared.is_empty() || declared.contains(&dt))
+            }
+        }) else {
+            continue;
+        };
+        slots.retain(|s| s.value != 1. || element(&s.stat_id) != Some(dt));
+        use_tag.get_or_insert(T::NONE);
+        if part.set_index == selected.set_index {
+            use_tag = Some(T::element_req(dt));
+        }
+    }
+    use_tag
+}
+
+/// Only routed melee steps receive the normal or final strike tags.
 pub(super) fn combo_part(
     pack: &GamePack,
     b: &mut BuildSpec,
     selected: &Skill,
-    level: u16,
     slots: &mut Vec<crate::StatSlot>,
 ) {
     use crate::TagMask as T;
@@ -54,22 +102,6 @@ pub(super) fn combo_part(
     }
     if !linked {
         return;
-    }
-    if !selected.is_primary {
-        let Some(lv) = pack.find_skill_level(id, 0, level) else {
-            return;
-        };
-        if !selected.use_set_attack_multi {
-            let Some(mult) = lv.attack_multiplier() else {
-                return;
-            };
-            b.skill_base_multiplier = Some(mult);
-        }
-        for s in super::collect_skill_slots(base, Some(lv)) {
-            if !route(&s.stat_id) && !selected.ignored_stats.contains(&s.stat_id) {
-                slots.push(s);
-            }
-        }
     }
     b.skill_tags |= if has_ci(&selected.implicit_stats, "is_final_strike") {
         T::FINAL_STRIKE
@@ -309,18 +341,55 @@ impl crate::TriggerGroup {
     }
 }
 
+pub(super) struct CurseAura<'a> {
+    pub host: &'a Skill,
+    pub skill: Skill,
+    pub effect: f64,
+    pub radius: f64,
+}
+
 impl Bonuses<'_> {
-    pub(super) fn meta_support<'a>(
+    pub(super) fn curse_aura<'a>(
         &self,
         pack: &'a GamePack,
         (host, level): &(String, u16),
         target: &Skill,
-    ) -> Option<(&'a Skill, &'a SkillLevelRecord)> {
+    ) -> Option<CurseAura<'a>> {
         let owner = pack.primary_skill_set(host)?;
         let support = meta_link(pack, owner, target)?;
         let id = &support.effect_id;
         let level = self.for_group(host).record(pack, host, 0, *level)?.level;
-        Some((support, pack.find_skill_level(id, 0, level)?))
+        let row = pack.find_skill_level(id, 0, level)?;
+        let mut skill = target.clone();
+        skill
+            .skill_types
+            .extend_from_slice(&support.added_skill_types);
+        Some(CurseAura {
+            host: owner,
+            skill,
+            effect: (1. + row.stat("support_blasphemy_curse_effect_+%_final")? / 100.).max(0.),
+            radius: row
+                .stat("active_skill_base_area_of_effect_radius")
+                .unwrap_or_default(),
+        })
+    }
+
+    pub(super) fn banner_aura<'a>(
+        &self,
+        pack: &'a GamePack,
+        (host, level): &(String, u16),
+        target: &Skill,
+    ) -> Option<(&'a Skill, f64, f64)> {
+        let owner = pack.primary_skill_set(host)?;
+        let support = meta_link(pack, owner, target)?;
+        let id = &support.effect_id;
+        let level = self.for_group(host).record(pack, host, 0, *level)?.level;
+        let row = pack.find_skill_level(id, 0, level)?;
+        Some((
+            owner,
+            row.stat("enduring_legacy_aura_effect_+%_final")?,
+            row.stat("enduring_legacy_banner_area_of_effect_+%_final")?,
+        ))
     }
 
     pub fn for_group(&self, id: &str) -> Bonus {
@@ -358,7 +427,7 @@ impl<'a> ResolveCtx<'a> {
                     | "generic_ongoing_triggerer_is_invocation_skill"
             )
         });
-        let stats = super::buff_stats(owner, base, i64::from(bonus.quality(g.quality)));
+        let stats = super::skill_stats(owner, Some(base), i64::from(bonus.quality(g.quality)));
         if let Some(&v) = stats.get("energy_generated_+%") {
             slots.push(super::global_slot("energy_generated_+%", v));
         }

@@ -2,6 +2,7 @@
 //!
 use std::collections::BTreeMap;
 
+use super::hit::Roll;
 use super::mod_store::StatSnapshot;
 use super::{ActorInputs, AilmentsDot, BuildSpec, HandHits, Rates};
 use crate::rules::{FlagId, ModKey, ScenarioVar, TagMask, TargetSel};
@@ -24,25 +25,22 @@ impl super::ModView<'_> {
         self.base(ModKey::DecayBonusDps, TagMask::DOT) * uptime
     }
 
-    fn dot_resist(self, e: Self, build: &BuildSpec, skill_ctx: TagMask, dt: DamageType) -> f64 {
-        let mut r = self.target_resist(e, build, skill_ctx | TagMask::DOT, dt);
+    fn dot_taken(self, build: &BuildSpec, skill: TagMask, dt: DamageType) -> f64 {
+        let enemy = self.for_target(TargetSel::Enemy);
+        let ctx = skill | TagMask::DOT;
+        let mut r = self.target_resist(enemy, build, ctx, dt);
         if dt == DamageType::Physical {
             r += 100. * self.snap.enemy_pdr(0.);
         }
-        1. - r.clamp(-200., 90.) / 100.
+        (1. - r.clamp(-200., 90.) / 100.)
+            * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::damage_ctx(dt))
     }
 
     /// A fixed fire amount can inflict an Ignite without creating a scalable hit.
-    pub(super) fn unscaled_ignite(
-        self,
-        enemy: Self,
-        build: &BuildSpec,
-        ctx: TagMask,
-        fire: f64,
-    ) -> (f64, f64) {
-        let tag = ctx | TagMask::IGNITE | TagMask::AILMENT | TagMask::DAMAGING_AILMENT;
+    pub(super) fn unscaled_ignite(self, build: &BuildSpec, ctx: TagMask, fire: f64) -> (f64, f64) {
+        let tag = ctx | TagMask::IGNITE.ailment_ctx();
         if [
-            FlagId::CannotIgnite,
+            FlagId::CannotBuild,
             FlagId::DealNoElementalDamage,
             FlagId::DealNoDot,
         ]
@@ -57,24 +55,22 @@ impl super::ModView<'_> {
             * (rules.ignite_hit_damage_percent_per_minute / 6000.)
             * self.mult(ModKey::AilmentEffect, tag)
             * speed
-            * self.dot_resist(enemy, build, ctx, DamageType::Fire)
-            * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::DOT | TagMask::FIRE);
+            * self.dot_taken(build, ctx, DamageType::Fire);
         (
             dps,
-            rules.base_ignite_duration
-                * self.mult(ModKey::AilmentDuration, tag)
-                * self.snap.debuff_duration
-                / speed,
+            self.ailment_duration(ctx, TagMask::IGNITE, rules.base_ignite_duration) / speed,
         )
+    }
+
+    pub(crate) fn enemy_threshold_mult(self, kind: TagMask) -> f64 {
+        self.for_target(TargetSel::Enemy)
+            .mult(ModKey::EnemyThreshold, kind)
     }
 
     pub(crate) fn buildup(self, ctx: TagMask, kind: TagMask) -> f64 {
         use {FlagId as F, ModKey as K, TagMask as T};
         let swap = self.flag(F::StunToPin, ctx);
-        if self.flag(F::CannotBuild, ctx | kind)
-            || kind == T::FREEZE && self.flag(F::CannotFreeze, ctx)
-            || kind == T::STUN && swap
-        {
+        if self.flag(F::CannotBuild, ctx | kind.ailment_ctx()) || kind == T::STUN && swap {
             return 0.;
         }
         // One query keeps generic modifiers additive and counts them only once on conversion.
@@ -83,12 +79,7 @@ impl super::ModView<'_> {
         } else {
             kind
         };
-        let blunt = tags.matches(T::STUN, T::NONE)
-            && self.snap.impact.blunt
-            && !ctx.matches(T::MINION, T::NONE);
-        let extra = if blunt {
-            600.
-        } else if kind == T::ELECTROCUTE {
+        let extra = if kind == T::ELECTROCUTE {
             self.snap.mark.electrocute
         } else {
             0.
@@ -100,8 +91,50 @@ impl super::ModView<'_> {
         if kind == T::STUN && self.snap.has_cond(crate::ConditionKey::EnemyDazed) {
             amount *= 1. + 0.5 * self.mult(K::BuffEffect, T::DAZE);
         }
-        let threshold = if kind == T::STUN { T::STUN } else { T::AILMENT };
-        amount / self.mult(K::EnemyThreshold, threshold).max(0.01)
+        amount / self.enemy_threshold_mult(kind.ailment_ctx()).max(0.01)
+    }
+
+    pub(super) fn ailment_duration(self, ctx: TagMask, kind: TagMask, base: f64) -> f64 {
+        let tags = ctx | kind.ailment_ctx();
+        if self.flag(FlagId::CannotBuild, tags) {
+            return 0.;
+        }
+        base * self.mult(ModKey::AilmentDuration, tags) * self.snap.debuff_duration
+    }
+
+    /// Chill uses damage as an input to magnitude. Immobilisation bonuses only scale Freeze.
+    pub(super) fn cold_ailments(
+        self,
+        ctx: TagMask,
+        hit: [f64; 5],
+        prefix: &str,
+        row: &mut BTreeMap<String, f64>,
+    ) {
+        use TagMask as T;
+        self.chill(ctx, self.contribution(ctx, T::CHILL, hit), prefix, row);
+        let freeze = self.contribution(ctx, T::FREEZE, hit);
+        if freeze > 0. {
+            let amount = freeze * self.buildup(ctx, T::FREEZE) / 100.;
+            if amount > 0. {
+                row.insert(format!("{prefix}freeze_buildup_hit"), amount);
+            }
+        }
+    }
+
+    pub(super) fn chill(
+        self,
+        ctx: TagMask,
+        cold: f64,
+        prefix: &str,
+        row: &mut BTreeMap<String, f64>,
+    ) {
+        let tags = ctx | TagMask::CHILL.ailment_ctx();
+        if cold > 0. && !self.flag(FlagId::CannotBuild, tags) {
+            row.insert(
+                format!("{prefix}chill_magnitude_hit"),
+                cold * self.mult(ModKey::ChillDamage, tags),
+            );
+        }
     }
 
     /// Damage eligible for buildup before the enemy threshold, not an applied state.
@@ -114,16 +147,19 @@ impl super::ModView<'_> {
     ) -> TagMask {
         use TagMask as T;
         let c = &self.snap.constants;
+        if allow_elemental {
+            self.cold_ailments(ctx, hit, "", row);
+        }
         let stun = self.mult(ModKey::AilmentDuration, ctx | T::STUN);
         if stun != 1. {
             row.insert("stun_duration_mult".into(), 100. * stun);
         }
-        let chill = ctx | T::CHILL | T::NON_DAMAGING_AILMENT | T::AILMENT;
+        let chill = ctx | T::CHILL.ailment_ctx();
         let mult = |tags| 100. * self.mult(ModKey::AilmentEffect, tags);
         let normal = mult(chill);
         let critical = mult(chill | T::CRITICAL);
         if normal != 100. || critical != normal {
-            let allowed = f64::from(allow_elemental);
+            let allowed = f64::from(allow_elemental && !self.flag(FlagId::CannotBuild, chill));
             row.insert("chill_effect_mult".into(), normal * allowed);
             if critical != normal {
                 row.insert("critical_chill_effect_mult".into(), critical * allowed);
@@ -139,19 +175,15 @@ impl super::ModView<'_> {
             ),
         ] {
             let damage = self.contribution(ctx, kind, hit);
-            if damage <= 0. || !allow_elemental && kind == T::ELECTROCUTE {
+            if damage <= 0.
+                || !allow_elemental && kind == T::ELECTROCUTE
+                || self.flag(FlagId::CannotBuild, ctx | kind.ailment_ctx())
+            {
                 continue;
             }
             sources |= kind;
             let factor = self.buildup(ctx, kind);
-            let duration = if kind == T::PIN {
-                kind
-            } else {
-                kind | T::AILMENT | T::NON_DAMAGING_AILMENT
-            };
-            let seconds = base
-                * self.mult(ModKey::AilmentDuration, ctx | duration)
-                * self.snap.debuff_duration;
+            let seconds = self.ailment_duration(ctx, kind, base);
             row.insert(format!("{label}_buildup_mult"), factor);
             row.insert(format!("{label}_buildup_hit"), damage * factor / 100.);
             row.insert(format!("{label}_duration_seconds"), seconds);
@@ -160,14 +192,94 @@ impl super::ModView<'_> {
     }
 }
 
-/// Mean of the highest k uniform rolls among n overlapping applications. Fractional
-/// overlap and the chance of a critical per winning slot are steady-state estimates.
-fn strongest(stacks: f64, cap: f64, crit: f64) -> (f64, f64) {
-    if stacks <= cap {
-        return (0.5, crit);
+/// Expected applications in the overlap window and the strength of each roll.
+#[derive(Clone, Copy)]
+struct Applications {
+    count: f64,
+    lo: f64,
+    hi: f64,
+}
+
+/// Rank applications on one target. Each hand and repeat has its own count,
+/// with a joint distribution of damage and critical outcomes within the group.
+fn strongest(k: f64, groups: &[Vec<Applications>]) -> (f64, f64) {
+    let rolls = || groups.iter().flatten().filter(|r| r.count > 0.);
+    let n: f64 = rolls().map(|r| r.count).sum();
+    if n <= 0. {
+        return (0., 0.);
     }
-    let roll = 1. - (cap + 1.) / (2. * (stacks + 1.));
-    (roll, 1. - (1. - crit).powf(stacks / cap))
+    if n <= k {
+        let total = rolls().map(|r| r.count * (r.lo + r.hi) * 0.5).sum::<f64>();
+        return (total / n, n);
+    }
+    let mut edges: Vec<_> = rolls().flat_map(|r| [r.lo, r.hi]).collect();
+    if let [lo, hi] = edges[..] {
+        return (hi - (hi - lo) * (k + 1.) / (2. * (n + 1.)), k);
+    }
+
+    // At CDF value f, exactly j rolls exceed the threshold with binomial probability p.
+    // The remaining (k - j) slots are below it. Sum their share and its integral in f.
+    let below = |f: f64| {
+        let (mut share, mut integral) = (0., 0.);
+        let mut p = f.powf(n);
+        for j in 0..k as usize {
+            if p == 0. || !p.is_finite() {
+                break;
+            }
+            let j = j as f64;
+            let fraction = (k - j) * p / k;
+            share += fraction;
+            integral += fraction * f * (k - j + 1.) / (2. * (n - j + 1.));
+            p *= (n - j) / (j + 1.) * ((1. - f) / f);
+        }
+        (share, integral)
+    };
+    // Between successive endpoints the mixture CDF is linear or constant.
+    // Integrating the share above each threshold gives the expected magnitude.
+    edges.sort_by(f64::total_cmp);
+    let mut mean = edges[0];
+    for &[start, end] in edges.array_windows() {
+        if start == end {
+            continue;
+        }
+        let cdf = |x: f64| {
+            rolls()
+                .map(|roll| {
+                    let (l, h) = (roll.lo, roll.hi);
+                    let fraction = if l == h {
+                        f64::from(start >= h)
+                    } else {
+                        ((x - l) / (h - l)).clamp(0., 1.)
+                    };
+                    roll.count * fraction
+                })
+                .sum::<f64>()
+                / n
+        };
+        let (left, right) = (cdf(start), cdf(end));
+        let (share, area) = below(left);
+        let loss = if right - left <= f64::EPSILON.sqrt() {
+            share
+        } else {
+            (below(right).1 - area) / (right - left)
+        };
+        // The mixture estimates overlaps, but a group entirely above or below
+        // this interval contributes a known number of candidates.
+        let mut certain = 0.;
+        let mut possible = 0.;
+        for group in groups {
+            let count: f64 = group.iter().map(|r| r.count).sum();
+            if group.iter().all(|r| r.count == 0. || r.lo >= end) {
+                certain += count;
+            }
+            if group.iter().any(|r| r.count > 0. && r.hi > start) {
+                possible += count;
+            }
+        }
+        let above = (k * (1. - loss)).clamp(certain, possible).min(k);
+        mean += (end - start) * above / k;
+    }
+    (mean, k)
 }
 
 fn buildup(hit: f64, threshold: Option<f64>, mult: f64, (base, inc, more): (f64, f64, f64)) -> f64 {
@@ -185,63 +297,67 @@ pub(super) fn compute_ailments_dot(
     rates: &Rates,
     report: &mut BTreeMap<String, f64>,
 ) -> AilmentsDot {
-    let (p, e) = (
-        actors.mods.view(TargetSel::Player, snap),
-        actors.mods.view(TargetSel::Enemy, snap),
-    );
+    let p = actors.mods.view(TargetSel::Player, snap);
     let c = &snap.constants;
     let ignite_rate = c.ignite_hit_damage_percent_per_minute / 6000.;
-    let poison_rate = c.poison_hit_damage_percent_per_minute / 6000.;
     let skill_ctx = hits.skill_ctx;
-    let dmg_ctx = |t| skill_ctx | TagMask::AILMENT | TagMask::DAMAGING_AILMENT | t;
-    let [ign_ctx, bld_ctx, psn_ctx] =
-        [TagMask::IGNITE, TagMask::BLEED, TagMask::POISON].map(dmg_ctx);
-    let shk_ctx = skill_ctx | TagMask::AILMENT | TagMask::SHOCK;
+    let [ign_ctx, bld_ctx, psn_ctx, shk_ctx] = [
+        TagMask::IGNITE,
+        TagMask::BLEED,
+        TagMask::POISON,
+        TagMask::SHOCK,
+    ]
+    .map(|kind| skill_ctx | kind.ailment_ctx());
     let faster = |c| {
-        let (_, inc, more, _) = p.agg(ModKey::AilmentFaster, c);
+        let (_, inc, more, ..) = p.agg(ModKey::AilmentFaster, c);
         (1.0 + inc / 100.0).max(0.01) * more.max(0.01)
     };
     let ch3 = |c| {
-        let (b, i, m, _) = p.agg(ModKey::AilmentChance, c);
+        let (b, i, m, ..) = p.agg(ModKey::AilmentChance, c);
         (b, i, m)
     };
     let [ignite, bleed, poison, shock] = [ign_ctx, bld_ctx, psn_ctx, shk_ctx]
         .map(|ctx| [ctx, ctx | TagMask::CRITICAL].map(|tags| p.mult(ModKey::AilmentEffect, tags)));
     let ign_m = ignite[0];
     let [ign_f, bld_f, psn_f] = [ign_ctx, bld_ctx, psn_ctx].map(faster);
+    let poison_rate = c.poison_hit_damage_percent_per_minute / 6000. * psn_f;
     let (ignite_terms, shock_terms) = (ch3(ign_ctx), ch3(shk_ctx));
-    let (bleed_base, bleed_inc, bleed_more) =
-        ch3(bld_ctx | super::skill_elem_mask(&build.active_skill_types));
+    let bleed_terms = ch3(bld_ctx | super::skill_elem_mask(&build.active_skill_types));
+    let poison_terms = ch3(psn_ctx);
     let chance = |v: f64| v.min(100.) / 100.;
-    let raw_poison = chance(buildup(0., None, 0., ch3(psn_ctx)));
     let flag = |f| p.flag(f, skill_ctx);
-    let [b2p, p2b, psn_crit, no_elem, no_chaos] = [
-        FlagId::BleedBecomesPoison,
-        FlagId::PoisonBecomesBleed,
-        FlagId::PoisonOnCrit,
-        FlagId::DealNoElementalDamage,
-        FlagId::DealNoChaosDamage,
-    ]
-    .map(flag);
-    let eff_bp = |local_bld: f64| {
-        let rb = chance(buildup(
-            0.,
-            None,
-            0.,
-            (bleed_base + local_bld, bleed_inc, bleed_more),
-        ));
-        match (b2p, p2b) {
-            (true, false) => (0.0, (raw_poison + rb).clamp(0.0, 1.0)),
-            (false, true) => ((rb + raw_poison).clamp(0.0, 1.0), 0.0),
-            _ => (rb, raw_poison),
-        }
+    let bleed_from_poison = flag(FlagId::BleedBecomesPoison);
+    let poison_from_bleed = flag(FlagId::PoisonBecomesBleed);
+    let psn_crit = flag(FlagId::PoisonOnCrit);
+    let damage_mask = p.prohibited_damage(skill_ctx);
+    let prohibited = |dt| damage_mask & TagMask::damage_ctx(dt) != TagMask::NONE;
+    // Both replacements read the original bases. Increases and limits stay with the destination.
+    let ailment_chances = |local: f64| {
+        let bleed = bleed_terms.0 + local;
+        let poison = poison_terms.0;
+        let apply = |base, (_, inc, more)| chance(buildup(0., None, 0., (base, inc, more)));
+        (
+            apply(if bleed_from_poison { poison } else { bleed }, bleed_terms),
+            apply(if poison_from_bleed { bleed } else { poison }, poison_terms),
+        )
     };
-    let (mut eff_bleed_ch, mut eff_poison_ch) = eff_bp(0.0);
-    let (cannot_ignite, cannot_bleed, cannot_shock) = (
-        flag(FlagId::CannotIgnite) || no_elem,
-        flag(FlagId::CannotBleed),
-        flag(FlagId::CannotShock) || no_elem,
-    );
+    let (mut eff_bleed_ch, mut eff_poison_ch) = ailment_chances(0.);
+    let blocked = |tags| p.flag(FlagId::CannotBuild, tags);
+    let cannot_ignite = blocked(ign_ctx) || prohibited(DamageType::Fire);
+    let cannot_bleed = !build.can_hit() || blocked(bld_ctx) || prohibited(DamageType::Physical);
+    let cannot_shock = blocked(shk_ctx);
+    // A higher limit does not establish how many of our ailments are on the target.
+    let chill_ctx = skill_ctx | TagMask::CHILL.ailment_ctx();
+    for (tags, key) in [(shk_ctx, "max_shocks"), (chill_ctx, "max_chills")] {
+        if !blocked(tags) && p.flag(FlagId::DoubleAilmentLimit, tags) {
+            report.insert(key.into(), 2.);
+        }
+    }
+    if !blocked(chill_ctx)
+        && let Some(cap) = p.agg(ModKey::MaxAilmentMagnitude, chill_ctx).3
+    {
+        report.insert("max_chill_magnitude_pct".into(), cap);
+    }
     // A hit can aggravate an older bleed. Only an on-infliction roll affects this new one.
     if build.can_hit() {
         let age = snap.var(ScenarioVar::EnemyBleedAge);
@@ -268,49 +384,79 @@ pub(super) fn compute_ailments_dot(
         (p.base(ModKey::AggravateBleedChance, bld_ctx) / 100.).clamp(0., 1.)
     };
     let bleed_rate = c.bleeding_hit_damage_percent_per_minute / 6000. * (1. + aggravated);
-    let poison_cap = (1.0 + p.base(ModKey::PoisonStackLimit, psn_ctx)).max(1.0);
-    let duration =
-        |base: f64, tags| base * p.mult(ModKey::AilmentDuration, tags) * snap.debuff_duration;
+    let cannot_poison = blocked(psn_ctx);
+    let necrotic = flag(FlagId::NecroticPoison);
+    // Gas clouds share a single Necrotic Poison, independent of the ordinary limit.
+    let gas = build.deals_no_hit_damage
+        && crate::resolve::has_ci(&build.active_skill_types, "CreatesGasCloud");
+    let limit = (1. + p.base(ModKey::PoisonStackLimit, psn_ctx))
+        .floor()
+        .max(1.);
+    let duration = |kind, base| p.ailment_duration(skill_ctx, kind, base);
     let poison_base = if flag(FlagId::PoisonUsesSkillDuration) {
-        let (_, inc, more, _) = p.agg(ModKey::SkillDuration, psn_ctx);
+        let (_, inc, more, ..) = p.agg(ModKey::SkillDuration, psn_ctx);
         c.base_poison_duration * p.mult_with_inc(ModKey::AilmentDuration, psn_ctx, inc) * more
     } else {
         c.base_poison_duration * p.mult(ModKey::AilmentDuration, psn_ctx)
     } / psn_f;
     let poison_dur = poison_base * snap.debuff_duration;
-    let bleed_duration = duration(c.base_bleeding_duration, bld_ctx) / bld_f;
-    let ignite_duration = duration(c.base_ignite_duration, ign_ctx) / ign_f;
+    let bleed_duration = duration(TagMask::BLEED, c.base_bleeding_duration) / bld_f;
+    let ignite_duration = duration(TagMask::IGNITE, c.base_ignite_duration) / ign_f;
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
-    let control = |tag| skill_ctx | TagMask::AILMENT | TagMask::NON_DAMAGING_AILMENT | tag;
-    let shock_duration = duration(c.base_shock_duration, control(TagMask::SHOCK));
-    let freeze_duration = duration(c.freeze_duration, control(TagMask::FREEZE));
-    let chill_duration = duration(c.base_chill_duration, control(TagMask::CHILL));
+    let shock_duration = duration(TagMask::SHOCK, c.base_shock_duration);
+    let freeze_duration = duration(TagMask::FREEZE, c.freeze_duration);
+    let chill_duration = duration(TagMask::CHILL, c.base_chill_duration);
     if ignite_duration != c.base_ignite_duration {
         report.insert("ignite_duration_seconds".into(), ignite_duration);
     }
     if chill_duration != c.base_chill_duration {
         report.insert("chill_duration_seconds".into(), chill_duration);
     }
-    let [fire_res, phys_res, chaos_res] =
-        [DamageType::Fire, DamageType::Physical, DamageType::Chaos]
-            .map(|dt| p.dot_resist(e, build, skill_ctx, dt));
     let no_dot = flag(FlagId::DealNoDot);
-    let dt_m = if no_dot {
-        0.
-    } else {
-        e.mult(ModKey::EnemyDamageTaken, skill_ctx | TagMask::DOT)
+    let taken = |dt| {
+        if no_dot {
+            0.
+        } else {
+            p.dot_taken(build, skill_ctx, dt)
+        }
     };
+    let [fire, phys, chaos] =
+        [DamageType::Fire, DamageType::Physical, DamageType::Chaos].map(taken);
     let threshold = build
         .scenario
         .enemy_ailment_threshold
-        .map(|t| t * p.mult(ModKey::EnemyThreshold, TagMask::AILMENT));
+        .map(|t| t * p.enemy_threshold_mult(TagMask::AILMENT));
     let contribution = |kind, damage| p.contribution(skill_ctx, kind, damage);
-    let [mut hit_ign, mut hit_bld, mut psn_cap_best, mut psn_uncapped] = [0.0_f64; 4];
+    let application = |r: &Roll, kind, count, scale: f64, effect: [f64; 2]| {
+        let mean = contribution(kind, r.mean);
+        let hi = if build.scenario.apply_crit_average {
+            contribution(kind, r.max)
+        } else {
+            mean
+        };
+        let strength = scale * r.critical.unwrap_or(1.) * effect[usize::from(r.critical.is_some())];
+        Applications {
+            count: count * r.weight,
+            lo: (2. * mean - hi).max(0.) * strength,
+            hi: hi * strength,
+        }
+    };
+    let [mut hit_bld, mut base_capped, mut base_uncapped] = [0.0_f64; 3];
+    let can_poison = !cannot_poison && !prohibited(DamageType::Chaos) && !no_dot;
+    let [mut capped, mut uncapped] = [Vec::new(), Vec::new()];
     let mut poison_per_application: f64 = 0.;
     let [mut shk_eff, mut ign_ch, mut shk_ch] = [0.0_f64; 3];
 
-    for (h, &aps) in hits.hands.iter().zip(&rates.per_hand_aps) {
-        let hand_aps = rates.hit_rate.unwrap_or(aps);
+    let hand_aps = rates.hand_hit_rate;
+    let impacts = [(1., 1.), (hits.repeat_count, hits.repeat_damage)];
+    let sustained = build.scenario.apply_crit_average && threshold.is_some();
+    let flammability = |r: &Roll, scale| {
+        let hit = contribution(TagMask::IGNITE, r.mean) * scale * r.critical.unwrap_or(1.);
+        buildup(hit, threshold, c.ignite_chance_multiplier, ignite_terms)
+    };
+    let mut burns = Vec::new();
+    let mut buildup_per_second = 0.;
+    for h in &hits.hands {
         let crit_on_hit = if h.hit.hit_chance > 0.0 {
             (h.hit.crit_chance / h.hit.hit_chance).clamp(0.0, 1.0)
         } else {
@@ -322,126 +468,97 @@ pub(super) fn compute_ailments_dot(
         } else {
             0.
         };
-        let magnitude = |[normal, critical]: [f64; 2], chance: f64| {
-            (1. - chance) * normal + chance * h.hit.crit_mult * critical
+        let scales = |[normal, critical]: [f64; 2]| [normal, h.hit.crit_mult * critical];
+        let magnitude = |effect, chance: f64| {
+            let [normal, critical] = scales(effect);
+            (1. - chance) * normal + chance * critical
         };
         let factor = magnitude([1., 1.], q);
-        let ignite_base = contribution(TagMask::IGNITE, h.hit.damaging_hit);
-        if !cannot_ignite && hand_aps > 0.0 && ignite_base > 0.0 {
-            if build.scenario.apply_crit_average && threshold.is_some() {
-                // PoE2 1.0 sustained Ignite: cumulative Flammability over BaseFlammabilityDuration
-                // (8s), plus strongest-active-Ignite roll selection & over-stacking crit probability
-                // over BaseIgniteDuration (5s / faster).
-                let ign_min = contribution(TagMask::IGNITE, h.hit.damaging_min);
-                let ign_max = contribution(TagMask::IGNITE, h.hit.damaging_max);
-                let raw_flam =
-                    |hit| buildup(hit, threshold, c.ignite_chance_multiplier, ignite_terms);
-                let avg_nc = (ign_min + ign_max) * 0.5;
-                let flam_nc = raw_flam(avg_nc);
-                let flam_cr = raw_flam(avg_nc * h.hit.crit_mult);
-                let avg_flam = flam_nc * (1.0 - crit_on_hit) + flam_cr * crit_on_hit;
-                let hit_rate = h.hit.hit_chance * hand_aps * hits.shotgun_mult.max(1.0);
-                let other_flam = avg_flam
-                    * (hit_rate * c.base_flammability_duration * snap.debuff_duration - 1.0)
-                        .max(0.0);
-                let ch_nc = chance(flam_nc + other_flam);
-                let ch_cr = chance(flam_cr + other_flam);
-                let ch = ch_nc * (1.0 - crit_on_hit) + ch_cr * crit_on_hit;
-                ign_ch = ign_ch.max(ch);
-                let ign_stacks = hit_rate * ch * ignite_duration;
-                let (roll_frac, ign_crit) = strongest(ign_stacks, 1., crit_on_hit);
-                let hit_roll = ign_min + (ign_max - ign_min) * roll_frac;
-                let w_nc = ch_nc * (1.0 - ign_crit);
-                let w_cr = ch_cr * ign_crit;
-                let w_sum = w_nc + w_cr;
-                if w_sum > 0.0 {
-                    let base_val = hit_roll * magnitude(ignite, w_cr / w_sum);
-                    let active_ign = ign_stacks.min(1.0);
-                    hit_ign =
-                        hit_ign.max(base_val * ignite_rate * ign_f * fire_res * dt_m * active_ign);
+        let rolls = || h.hit.dealt.rolls();
+        if build.can_hit()
+            && !cannot_ignite
+            && contribution(TagMask::IGNITE, h.hit.damaging_hit) > 0.
+        {
+            if sustained {
+                let rate = h.hit.hit_chance * hand_aps;
+                let mut per_use = 0.;
+                for (count, scale) in impacts {
+                    if count <= 0. {
+                        continue;
+                    }
+                    let average = rolls()
+                        .map(|r| r.weight * flammability(r, scale))
+                        .sum::<f64>();
+                    burns.push((h, scale, average, rate * ignite_duration * count));
+                    per_use += average * count;
                 }
+                buildup_per_second += per_use * rate;
             } else {
-                let ch = chance(buildup(
-                    ignite_base,
-                    threshold,
-                    c.ignite_chance_multiplier,
-                    ignite_terms,
-                ));
-                ign_ch = ign_ch.max(ch);
-                hit_ign = hit_ign.max(
-                    ignite_base / factor
-                        * ignite_rate
-                        * magnitude(ignite, q)
-                        * ign_f
-                        * fire_res
-                        * dt_m
-                        * ch,
-                );
+                burns.push((h, 1., 0., f64::from(hand_aps > 0.)));
             }
         }
-        let (hb_ch, hp_base) = eff_bp(h.local_bleed_chance);
+        let (hb_ch, hp_base) = ailment_chances(h.local_bleed_chance);
         eff_bleed_ch = eff_bleed_ch.max(hb_ch);
-        let bld_hit = h.hit.damaging_hit[0];
+        let bld_hit = contribution(TagMask::BLEED, h.hit.damaging_hit);
         if !cannot_bleed && hand_aps > 0.0 && hb_ch > 0.0 && bld_hit > 0.0 {
-            let dps = bld_hit / factor * bleed_rate * magnitude(bleed, q) * bld_f * phys_res * dt_m;
+            let dps = bld_hit / factor * bleed_rate * magnitude(bleed, q) * bld_f * phys;
             hit_bld = hit_bld.max(dps * hb_ch);
         }
         let psn_hit = contribution(TagMask::POISON, h.hit.damaging_hit);
-        let hp_ch = if psn_crit && crit_on_hit > 0.0 {
+        let hp_ch = if build.deals_no_hit_damage {
+            1.
+        } else if psn_crit && crit_on_hit > 0.0 {
             (hp_base + crit_on_hit * (1.0 - hp_base)).clamp(0.0, 1.0)
         } else {
             hp_base
         };
         eff_poison_ch = eff_poison_ch.max(hp_ch);
-        let hand_psn = if no_chaos || no_dot || hand_aps <= 0.0 {
-            0.0
-        } else if h.base_poison_dps > 0.0 {
-            h.base_poison_dps
-        } else if poison_dur > 0.0 && hp_ch > 0.0 && psn_hit > 0.0 {
-            let scale = poison_rate * psn_f;
+        let bypass = !gas && (necrotic || h.ignore_poison_cap);
+        if can_poison && h.base_poison_dps > 0. {
+            // A supplied rate has no hit count. Keep it independent of cadence and repeats.
+            let dps = h.base_poison_dps * poison[0] * psn_f * chaos * f64::from(hand_aps > 0.);
+            if bypass {
+                base_uncapped += dps;
+            } else {
+                base_capped = base_capped.max(dps);
+            }
+        } else if can_poison && poison_dur > 0. && hp_ch > 0. && psn_hit > 0. {
             let poison_crit = if psn_crit { q / hp_ch } else { q };
             let mean = psn_hit / factor;
             poison_per_application =
-                poison_per_application.max(mean * scale * magnitude(poison, poison_crit));
-            let applications = hand_aps * h.hit.hit_chance * hp_ch * poison_dur;
-            let source = if build.scenario.apply_crit_average {
-                let (roll, crit) = strongest(applications, poison_cap, poison_crit);
-                let lo = contribution(TagMask::POISON, h.hit.damaging_min);
-                let hi = contribution(TagMask::POISON, h.hit.damaging_max);
-                let base = mean + (hi - mean).max(0.) * (2. * roll - 1.);
-                base.clamp(lo, hi) * magnitude(poison, crit)
-            } else {
-                psn_hit * poison[0]
-            };
-            let per_stack = source * scale * chaos_res * dt_m;
-            let active = applications.min(poison_cap);
-            if per_stack * active > psn_cap_best {
-                report.insert("poison_duration_seconds".into(), poison_dur);
-                report.insert("poison_active_stacks".into(), active);
-                report.insert("poison_dps_per_stack".into(), per_stack);
-            }
-            per_stack * active
-        } else {
-            0.0
-        };
-        if hand_psn > 0.0 {
-            if h.ignore_poison_cap {
-                psn_uncapped += hand_psn;
-            } else {
-                psn_cap_best = psn_cap_best.max(hand_psn);
+                poison_per_application.max(mean * poison_rate * magnitude(poison, poison_crit));
+            let n = hand_aps.max(0.) * h.hit.hit_chance * poison_dur;
+            let groups = if bypass { &mut uncapped } else { &mut capped };
+            for (count, damage) in impacts {
+                if count == 0. {
+                    continue;
+                }
+                let group = rolls().map(|r| {
+                    let ch = if psn_crit && q > 0. && !build.deals_no_hit_damage {
+                        if r.critical.is_some() { 1. } else { hp_base }
+                    } else {
+                        hp_ch
+                    };
+                    application(r, TagMask::POISON, n * count * ch, damage, poison)
+                });
+                groups.push(group.collect());
             }
         }
-        let shk_base = contribution(TagMask::SHOCK, h.hit.damaging_hit);
-        if !cannot_shock && hand_aps > 0.0 && shk_base > 0.0 {
-            let shock_chance = |mult| {
-                chance(buildup(
-                    shk_base / factor * mult,
-                    threshold,
-                    c.shock_chance_multiplier,
-                    shock_terms,
-                ))
-            };
-            let [normal, critical] = h.hit.dealt.chances(shock_chance);
+        if build.can_hit() && !cannot_shock {
+            // Threshold and cap apply to each mitigated roll, including critical retries.
+            let [normal, critical] = h.hit.dealt.chances(|hit| {
+                let damage = contribution(TagMask::SHOCK, hit);
+                if damage > 0. {
+                    chance(buildup(
+                        damage,
+                        threshold,
+                        c.shock_chance_multiplier,
+                        shock_terms,
+                    ))
+                } else {
+                    0.
+                }
+            });
             let ch = normal + critical;
             shk_ch = shk_ch.max(ch);
             if ch > 0. {
@@ -451,38 +568,77 @@ pub(super) fn compute_ailments_dot(
         }
     }
 
+    let (best, active) = strongest(if gas { 1. } else { limit }, &capped);
+    let (extra, count) = strongest(f64::INFINITY, &uncapped);
+    let limited = best * poison_rate * chaos * active;
+    let poison_dps = limited.max(base_capped) + extra * poison_rate * chaos * count + base_uncapped;
+    let stacks = active + count;
+    if poison_dps > 0. && limited >= base_capped && base_uncapped == 0. && stacks > 0. {
+        report.insert("poison_duration_seconds".into(), poison_dur);
+        report.insert("poison_active_stacks".into(), stacks);
+        report.insert("poison_dps_per_stack".into(), poison_dps / stacks);
+    }
+
+    // Flammability belongs to the target. Replace the current hit's average
+    // contribution with its actual roll before testing its own Ignite chance.
+    let total = buildup_per_second * c.base_flammability_duration * snap.debuff_duration;
+    let mut ignites = Vec::new();
+    for (h, scale, average, overlap) in burns {
+        let other = (total - average).max(0.);
+        let mut ch = 0.;
+        let group = h.hit.dealt.rolls().map(|r| {
+            let p = chance(flammability(r, scale) + other);
+            ch += r.weight * p;
+            application(r, TagMask::IGNITE, overlap * p, scale, ignite)
+        });
+        ignites.push(group.collect());
+        if scale == 1. {
+            ign_ch = ign_ch.max(ch);
+        }
+    }
+    let burn = |groups: &[_]| {
+        let (best, stacks) = strongest(1., groups);
+        best * ignite_rate * ign_f * fire * stacks
+    };
     let mut ignite_dps = if cannot_ignite {
         0.0
     } else if build.base_ignite_dps > 0.0 {
-        build.base_ignite_dps * ign_m * ign_f * fire_res * dt_m
+        build.base_ignite_dps * ign_m * ign_f * fire
+    } else if sustained {
+        burn(&ignites)
     } else {
-        hit_ign
+        // A single-hit preview cannot accumulate across attacks or hands.
+        ignites.chunks(1).map(burn).fold(0., f64::max)
     };
-    let mut dot = TagMask::DOT | TagMask::CHAOS;
-    if build.spell_dmg_applies_to_dot {
-        dot |= TagMask::SPELL;
+    // Independent rates never borrow attack speed, critical rolls, penetration
+    // or an ailment multiplier. Delivery modifiers require an explicit grant.
+    let dot = TagMask::DOT | build.skill_dot_tags;
+    let mut skill_dot_dps = 0.;
+    for (name, kind) in crate::rules_damage::types() {
+        let mut base = p.base(ModKey::Damage, TagMask::DOT | TagMask::element_req(kind));
+        if kind == DamageType::Chaos {
+            base += build.base_chaos_dot_dps;
+        }
+        if base <= 0. || prohibited(kind) {
+            continue;
+        }
+        let element = TagMask::damage_ctx(kind);
+        if kind == DamageType::Chaos {
+            base += p.decay_bonus(report);
+        }
+        let dps = base * p.mult(ModKey::Damage, dot | element) * taken(kind);
+        report.insert(format!("{name}_dot_dps"), dps);
+        skill_dot_dps += dps.max(0.);
     }
-    let base = build.base_chaos_dot_dps + p.base(ModKey::Damage, TagMask::DOT | TagMask::CHAOS);
-    let chaos_dot_dps = if !no_chaos
-        && base > 0.
-        && !(snap.elemental_archon && skill_ctx.matches(TagMask::SPELL, TagMask::NONE))
-    {
-        let dps = (base + p.decay_bonus(report)) * p.mult(ModKey::Damage, dot) * chaos_res * dt_m;
-        report.insert("chaos_dot_dps".into(), dps);
-        dps.max(0.)
-    } else {
-        0.
-    };
     if actors.mods.contains(ModKey::Decay) {
-        let mut per_second = p.eval(ModKey::Decay, dot, 0.).max(0.);
+        let mut per_second = p.eval(ModKey::Decay, dot | TagMask::CHAOS, 0.).max(0.);
         if skill_ctx.matches(TagMask::ATTACK, TagMask::HERALD | TagMask::SPELL) && build.can_hit() {
             let per_hit = p.eval(ModKey::Decay, skill_ctx, 0.);
             if per_hit > 0. {
                 report.insert("decay_per_hit".into(), per_hit);
-                per_second += rates.damage_per_second(
-                    build,
-                    hits.hands.iter().map(|h| per_hit * h.hit.hit_chance),
-                ) * hits.shotgun_mult;
+                per_second += rates
+                    .damage_per_second(hits.hands.iter().map(|h| per_hit * h.hit.hit_chance))
+                    * (1. + hits.repeat_count);
             }
         }
         if per_second > 0. {
@@ -492,14 +648,8 @@ pub(super) fn compute_ailments_dot(
     // Ground from equipment never inherits links from the selected skill.
     let mut charm_ignite_dps = 0.;
     if actors.mods.contains(ModKey::GroundIgniteLifePct) {
-        let local = super::ModStore::default();
-        let global = p.for_skill(&local);
-        let (per_pct, _) = global.unscaled_ignite(
-            e.for_skill(&local),
-            build,
-            TagMask::NONE,
-            snap.max_life / 100.,
-        );
+        let global = p.global();
+        let (per_pct, _) = global.unscaled_ignite(build, TagMask::NONE, snap.max_life / 100.);
         let ground = |kind| (per_pct * global.base(ModKey::GroundIgniteLifePct, kind)).max(0.);
         if !global.flag(FlagId::CannotUseCharms, TagMask::NONE) {
             charm_ignite_dps = ground(TagMask::CHARM);
@@ -513,18 +663,19 @@ pub(super) fn compute_ailments_dot(
         }
     }
     AilmentsDot {
+        self_immunities: p.ailment_immunities(),
         ignite_dps,
         ignite_mult: ign_m,
         ignite_chance: ign_ch,
         bleed_dps: hit_bld,
         bleed_chance: if cannot_bleed { 0.0 } else { eff_bleed_ch },
-        poison_dps: psn_cap_best + psn_uncapped,
-        poison_chance: eff_poison_ch,
+        poison_dps,
+        poison_chance: if cannot_poison { 0. } else { eff_poison_ch },
         poison_per_application,
         poison_duration: poison_base,
         shock_effect: shk_eff,
         shock_chance: shk_ch,
-        chaos_dot_dps,
+        skill_dot_dps,
         bleed_duration,
         shock_duration,
         freeze_duration,
@@ -535,8 +686,9 @@ pub(super) fn compute_ailments_dot(
 impl super::StageOutputs {
     // A chill modifier cannot affect freeze, nor does stun recovery shorten ailments.
     pub(crate) fn self_effects(&self) -> BTreeMap<String, BTreeMap<String, f64>> {
-        use {ModKey as K, TagMask as T};
+        use {FlagId as F, ModKey as K, TagMask as T};
         let p = self.actors.mods.view(TargetSel::Player, &self.snapshot);
+        let avoidance = |key, ctx| p.base(key, ctx).clamp(0., 100.);
         let mut rows = BTreeMap::<String, BTreeMap<String, f64>>::new();
         let mut put = |name: &str, key: &str, value, neutral| {
             if value != neutral {
@@ -545,53 +697,100 @@ impl super::StageOutputs {
                     .insert(key.to_owned(), value);
             }
         };
+        let rating = self.survival.deflection_rating;
+        if rating > 0. {
+            put("deflection", "deflection_rating", rating, 0.);
+            if let Some(chance) = self.survival.deflect_chance {
+                put("deflection", "deflect_chance_pct", chance, -1.);
+            }
+        }
         for (name, tag) in T::AILMENTS {
-            let category = match tag {
-                T::BLEED | T::POISON => T::DAMAGING_AILMENT,
-                T::IGNITE => T::DAMAGING_AILMENT | T::ELEM,
-                _ => T::NON_DAMAGING_AILMENT | T::ELEM,
+            let ctx = tag.ailment_ctx();
+            let immune = self.ailments.self_immunities.matches(tag, T::NONE);
+            let duration = p.mult(K::SelfAilmentDuration, ctx);
+            let effect = if p.flag(F::UnaffectedByAilment, ctx) {
+                0.
+            } else {
+                p.mult(K::SelfAilmentEffect, ctx)
             };
-            let ctx = tag | category | T::AILMENT;
-            let mult = |k| 100. * p.mult(k, ctx);
-            put(name, "duration_mult", mult(K::SelfAilmentDuration), 100.);
-            put(name, "effect_mult", mult(K::SelfAilmentEffect), 100.);
-            let avoid = p.base(K::SelfAilmentAvoidance, ctx).clamp(0., 100.);
+            let avoid = avoidance(K::SelfAilmentAvoidance, ctx);
+            put(name, "immune", f64::from(immune), 0.);
+            put(name, "duration_mult", 100. * duration, 100.);
+            put(name, "effect_mult", 100. * effect, 100.);
             put(name, "avoidance_pct", avoid, 0.);
-            // A reflected application has its own recipient, not the enemy's active stack pool.
-            if tag == T::POISON && p.flag(FlagId::ReflectPoison, ctx) {
-                let immune = p.entries(K::SelfImmunity, ctx).any(|e| {
-                    e.req == tag && super::eval_tags(e.val, &e.tags, p.snap).is_some_and(|v| v > 0.)
-                });
-                let applies = !immune && avoid < 100. && self.ailments.poison_per_application > 0.;
-                let taken = self.ailments.poison_per_application
-                    * (1. - self.survival.resists[3] / 100.)
-                    * p.incoming_mult(ctx | T::CHAOS | T::DOT)
-                    * p.mult(K::SelfAilmentEffect, ctx);
-                put(
-                    name,
-                    "reflected_dps_per_stack",
-                    if applies { taken } else { 0. },
-                    -1.,
-                );
-                if applies {
-                    put(
-                        name,
-                        "reflected_duration_seconds",
-                        self.ailments.poison_duration * p.mult(K::SelfAilmentDuration, ctx),
-                        -1.,
-                    );
+            for (event, field) in [
+                (T::BANNER, "removed_on_banner_placement"),
+                (T::WARCRY, "removed_on_warcry"),
+            ] {
+                let removed = p.flag(F::RemoveAilment, ctx | event);
+                put(name, field, f64::from(removed), 0.);
+            }
+            // Reflection uses the player's mitigation and duration for one application.
+            if tag == T::POISON && p.flag(F::ReflectPoison, ctx) {
+                let poison = self.ailments.poison_per_application;
+                let taken = if !immune && avoid < 100. && poison > 0. {
+                    let seconds = self.ailments.poison_duration * duration;
+                    put(name, "reflected_duration_seconds", seconds, -1.);
+                    poison
+                        * (1. - self.survival.resists[3] / 100.)
+                        * p.incoming_mult(ctx | T::CHAOS | T::DOT)
+                        * effect
+                } else {
+                    0.
+                };
+                put(name, "reflected_dps_per_stack", taken, -1.);
+            }
+        }
+        for (name, tag) in T::OTHER_DEBUFFS {
+            put(name, "immune", f64::from(p.immune(tag)), 0.);
+        }
+        if p.immune(T::CURSE | T::ELEM) {
+            put("curse", "elemental_resistance_penalty_mult", 0., 100.);
+        }
+        for (name, field, key, tag) in [
+            ("stun", "recovery_mult", K::StunRecovery, T::NONE),
+            ("slow", "effect_mult", K::SlowEffectOnSelf, T::NONE),
+            ("withered", "effect_mult", K::SelfAilmentEffect, T::WITHER),
+            ("recoup", "recovery_mult", K::RecoupSpeed, T::NONE),
+            ("armour_break", "effect_mult", K::ArmourBreakTaken, T::NONE),
+        ] {
+            put(name, field, 100. * p.mult(key, tag), 100.);
+        }
+        // A prevented amount and the damage that got through have different denominators.
+        for (pool, key, tag) in [
+            ("life_recoup", K::LifeRecoup, T::LIFE),
+            ("mana_recoup", K::ManaRecoup, T::MANA),
+            ("es_recoup", K::EsRecoup, T::ES),
+        ] {
+            let base = p.base(key, T::NONE);
+            if tag == T::ES {
+                put(pool, "any_taken_pct", base, 0.);
+            }
+            let deflected = p.base(K::DeflectedRecoup, tag);
+            let channel = p.base(key, T::CHANNEL) - base;
+            put(pool, "deflected_bonus_pct", deflected, 0.);
+            put(pool, "channel_bonus_pct", channel, 0.);
+            for (name, dt) in crate::rules_damage::types() {
+                let kind = T::damage_ctx(dt);
+                for (suffix, value, neutral) in [
+                    ("taken", p.base(key, kind), base),
+                    ("prevented", p.base(K::PreventedRecoup, kind | tag), 0.),
+                ] {
+                    if value != neutral {
+                        put(pool, &format!("{name}_{suffix}_pct"), value, neutral);
+                    }
                 }
             }
         }
-        let mult = |k| 100. * p.mult(k, T::NONE);
-        put("stun", "recovery_mult", mult(K::StunRecovery), 100.);
-        put("slow", "effect_mult", mult(K::SlowEffectOnSelf), 100.);
-        put(
-            "withered",
-            "effect_mult",
-            100. * p.mult(K::SelfAilmentEffect, T::WITHER),
-            100.,
-        );
+        let stun_avoidance = avoidance(K::StunAvoidance, T::NONE);
+        put("stun", "avoidance_pct", stun_avoidance, 0.);
+        let stance = p.flag(F::UnwaveringStance, T::NONE);
+        if stance || p.flag(F::CannotBeLightStunned, T::NONE) {
+            put("stun", "light_stun_chance_mult", 0., 100.);
+        }
+        if stance && self.snapshot.has_cond(crate::ConditionKey::Sprinting) {
+            put("stun", "heavy_stun_buildup_mult", 35., 100.);
+        }
         rows
     }
 }

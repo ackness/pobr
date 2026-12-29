@@ -75,7 +75,7 @@ pub(crate) fn resolve(build: &BuildSpec, mods: &ModStore, snap: &StatSnapshot) -
         [Some(a), Some(b)] => Some(a.min(b)),
         [a, b] => a.or(b),
     };
-    let ctx = crate::calc::build_skill_ctx(build, build.weapons.first().map(|w| w.slot));
+    let ctx = crate::calc::build_skill_ctx(build, None);
     let active =
         (known || age.is_some_and(|t| t < duration)) && !ctx.matches(T::ATTACK, T::INSTANT);
     let effect = p.mult(K::BuffEffect, T::ARCHON);

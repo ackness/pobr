@@ -98,6 +98,8 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::WhileMoving,
     ConditionKey::Shapeshifted,
     ConditionKey::Bonded,
+    ConditionKey::OnLeyline,
+    ConditionKey::Channelling,
     ConditionKey::MajorityRedSupports,
     ConditionKey::MajorityGreenSupports,
     ConditionKey::MajorityBlueSupports,
@@ -109,12 +111,14 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::ArcaneSurge,
     ConditionKey::HasRage,
     ConditionKey::HaveMomentum,
+    ConditionKey::ConsumedCorpseRecently,
     ConditionKey::HasAllyInPresence,
     ConditionKey::HitEnemyRecently,
     ConditionKey::MeleeHitRecently,
     ConditionKey::BeenHitRecently,
     ConditionKey::StunnedRecently,
     ConditionKey::StunnedEnemyRecently,
+    ConditionKey::ShockedEnemyRecently,
     ConditionKey::EnemyRareOrUnique,
     ConditionKey::EnemyCursed,
     ConditionKey::EnemyMarked,
@@ -247,23 +251,31 @@ impl Session {
         {
             extra.log0("scenario", "enemy_hit_damage", "invalid_enemy_hit_damage");
         }
-        if self.pack.is_none() && has_unresolved_pack_refs(b) {
-            extra.log0("build", "game_pack", "missing_game_pack");
-        }
         extra.extend(b.import_unsupported.iter().cloned());
-        let mut buffs = Vec::new();
-        if let Some(pack) = &self.pack {
-            extra.extend(resolve_build_with_pack(
-                build.to_mut(),
-                pack,
-                self.registry,
-                &mut buffs,
-            ));
+        if self.pack.is_none() {
+            use crate::resolve::equipment;
+            if has_unresolved_pack_refs(b) {
+                extra.log0("build", "game_pack", "missing_game_pack");
+                build
+                    .to_mut()
+                    .packets
+                    .retain(|p| equipment::required_grant(p).is_none());
+            }
+            if build
+                .packets
+                .iter()
+                .any(|p| p.provenance.counts_corrupted_item)
+            {
+                equipment::count_corruption(build.to_mut());
+            }
         }
+        let skills = self.pack.as_deref().map_or_default(|pack| {
+            resolve_build_with_pack(build.to_mut(), pack, self.registry, &mut extra)
+        });
         if let Err(reason) = build.scenario.remaining_armour() {
             extra.log0("scenario", "enemy_armour_removed", reason);
         }
-        let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), buffs);
+        let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), skills);
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out
     }
@@ -487,14 +499,13 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                 let base = build.equipped_bases.remove(*index);
                 if !build.equipped_bases.contains(&base) {
                     build.flask_quality.remove(&base.1);
+                    build.flask_unique.remove(&base.1);
                     build
                         .item_armour_overrides
                         .retain(|r| r.0 != base.0 || r.1 != base.1);
                 }
-                match base.0 {
-                    crate::types::SlotKind::WeaponMain => build.weapon_quality[0] = 0.0,
-                    crate::types::SlotKind::WeaponOff => build.weapon_quality[1] = 0.0,
-                    _ => {}
+                if let Some(i) = base.0.weapon_index() {
+                    build.weapon_quality[i] = 0.;
                 }
             }
         }
@@ -538,6 +549,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                     let old = &mut build.equipped_bases[*idx].1;
                     if old != base_id {
                         build.flask_quality.remove(old);
+                        build.flask_unique.remove(old);
                         build
                             .item_armour_overrides
                             .retain(|r| r.0 != *slot || r.1 != *old);
@@ -556,6 +568,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build.equipped_bases.retain(|(s, id)| {
                 if s == slot {
                     build.flask_quality.remove(id);
+                    build.flask_unique.remove(id);
                 }
                 s != slot
             });
@@ -618,20 +631,12 @@ define_metrics!(
         let mana_flask = T::FLASK | T::MANA;
         let hand = |slot| out.hits.hands.iter().find(|h| h.slot == slot);
         let main_hand = || hand(S::WeaponMain).or_else(|| hand(S::Shield));
-        let hand_aps = |slot| {
-            out.hits
-                .hands
-                .iter()
-                .zip(&out.rates.per_hand_aps)
-                .find(|(h, _)| h.slot == slot)
-                .map_or(0.0, |(_, &a)| a)
-        };
     },
     CombinedDps = out.combined_dps,
     HitDps = out.hit_dps,
     CombinedAps = out.rates.combined_aps,
-    MainHandAps = hand_aps(S::WeaponMain),
-    OffHandAps = hand_aps(S::WeaponOff),
+    MainHandAps = main_hand().map_or(0.0, |_| out.rates.hand_aps),
+    OffHandAps = hand(S::WeaponOff).map_or(0.0, |_| out.rates.hand_aps),
     MainHandAvgHit = main_hand().map_or(0.0, |h| h.hit.avg_hit),
     OffHandAvgHit = hand(S::WeaponOff).map_or(0.0, |h| h.hit.avg_hit),
     ProjectileCount = out.hits.projectile_count,
@@ -686,7 +691,14 @@ define_metrics!(
     BlockChance = out.survival.block_chance,
     ChaosEsAbsorbed = out.survival.chaos_es_absorbed,
     ChaosLifeTaken = out.survival.chaos_life_taken,
-    AllyInPresenceBonusDamage = out.actors.ally_in_presence_bonus_damage,
+    AllyInPresenceBonusDamage = crate::DamageType::ALL
+        .into_iter()
+        .map(|dt| {
+            player
+                .for_target(TargetSel::AlliesInPresence)
+                .base(K::Damage, T::ATTACK | T::damage_ctx(dt))
+        })
+        .sum(),
     AllyOutOfPresenceBonusDamage = 0.0,
     MinionDps = out.minion.avg_hit * out.minion.aps,
     MinionAvgHit = out.minion.avg_hit,
@@ -725,21 +737,13 @@ define_metrics!(
     AilmentThreshold = out.survival.ailment_threshold,
     FreezeThreshold = out.survival.freeze_threshold,
     MaxRage = out.snapshot.max_rage,
-    CritDamageReduction = if player.flag(crate::FlagId::NoExtraCritDamageTaken, T::NONE) {
-        100.
-    } else {
-        pct(K::CritDamageReduction, T::NONE)
-    },
-    LifeRecoup = amount(K::LifeRecoup, T::PHYS),
+    CritDamageReduction = 100. * (1. - player.incoming_crit_bonus_mult()),
+    LifeRecoup = amount(K::LifeRecoup, T::NONE),
     ManaRecoup = amount(K::ManaRecoup, T::NONE),
     LifeLeechAmount = mult(K::LeechAmount, T::LIFE),
     StunBuildup = player.buildup(skill, T::STUN),
-    FreezeBuildup = out.hits.freeze_buildup,
-    ArmourBreakAmount = if player.flag(crate::FlagId::CannotBreakArmour, skill) {
-        0.
-    } else {
-        mult(K::ArmourBreakAmount, skill) * (1. + out.snapshot.mark.armour_break / 100.)
-    },
+    FreezeBuildup = out.freeze_buildup,
+    ArmourBreakAmount = 100. * player.armour_break_mult(skill),
     SlowPotency = player.eval(K::SlowPotency, skill, 100.),
     MaimChance = chance(T::MAIM),
     BlindChance = chance(T::BLIND),
@@ -747,8 +751,11 @@ define_metrics!(
     KnockbackDistanceMult = mult(K::KnockbackDistance, skill),
     CurseDelayMult = mult(K::CurseDelay, skill | T::CURSE),
     MaxWard = out.survival.max_ward,
-    ThornsDamage = amount(K::Thorns, T::THORNS),
-    ReservationEfficiency = mult(K::ReservationEfficiency, T::NONE),
+    ThornsDamage = out.thorns_damage,
+    ReservationEfficiency = mult(
+        K::ReservationEfficiency,
+        crate::resolve::reservation::tags(&build.active_skill_types) | T::SPIRIT
+    ),
     FlaskRecoveryMult = player.flask_recovery(life_flask) * 100.,
     FlaskManaRecoveryMult = player.flask_recovery(mana_flask) * 100.,
     FlaskLifeRecoveryRateMult = mult(K::FlaskRecoveryRate, life_flask),
@@ -799,19 +806,7 @@ define_metrics!(
     EsRegen = out.survival.es_regen,
     SelfAilmentDurationMult = mult(K::SelfAilmentDuration, T::AILMENT),
     SelfAilmentAvoidance = pct(K::SelfAilmentAvoidance, T::AILMENT | T::ELEM),
-    SelfImmunityCount = player
-        .base(
-            K::SelfImmunity,
-            T::AILMENT
-                | T::CHILL
-                | T::FREEZE
-                | T::IGNITE
-                | T::SHOCK
-                | T::ELECTROCUTE
-                | T::BLEED
-                | T::POISON,
-        )
-        .max(0.),
+    SelfImmunityCount = f64::from(out.ailments.self_immunities.0.count_ones()),
     CurseEffectOnSelf = out.survival.curse_effect_on_self,
     BlindEffect = mult(K::BlindEffect, T::BLIND).max(0.),
     RageOnHit = gain(T::RAGE),

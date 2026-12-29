@@ -3,19 +3,25 @@ import { formatMetricValue } from "../../engine/format";
 import type { EvalReport } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 
+type Group = [string, string, Record<string, number | string>];
+
 export function LocalStats({ report, query }: { report: EvalReport; query: string }) {
   const { build, localizeSkill, localizeBase } = useBuild();
   const { t, locale } = useI18n();
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
 
-  function section(title: string, groups: [string, string, Record<string, number | string>][]) {
+  function section(title: string, groups: Group[]) {
     const rows = groups.flatMap(([id, name, stats]) => {
       const entries = Object.entries(stats).flatMap(([key, value]) => {
         const base = key.replace(/^(ally_|unresisted_)/, "");
-        const field = base === "off_hand_avg_hit" ? base : base.replace(/^off_hand_/, "");
-        const local = t(`local.${field}` as TranslationKey);
+        const source = base === "off_hand_avg_hit" ? null : /^(off_hand|thorns)_(.+)$/.exec(base);
+        const field = source?.[2] ?? base;
+        const damage = /^(physical|fire|cold|lightning|chaos)_(taken_pct|prevented_pct|dot_dps|gain_pct)$/.exec(field);
+        const local = damage
+          ? t(`local.${damage[2]}` as TranslationKey, { type: t(`damage.${damage[1]}` as TranslationKey) })
+          : t(`local.${field}` as TranslationKey);
         let label = local ?? t(`metric.${field}` as TranslationKey) ?? key;
-        if (field !== base) label = t("local.offHand", { stat: label });
+        if (source) label = t(source[1] === "thorns" ? "local.thorns" : "local.offHand", { stat: label });
         if (base !== key) label = t(key.startsWith("ally_") ? "local.toAlly" : "local.unresisted", { stat: label });
         const text = typeof value === "string" ? value : local
           ? number.format(value) + (/_(pct|mult)$/.test(key) ? "%" : "")
@@ -49,21 +55,31 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
     {report.skill_use && section(t("local.skill_use"), [
       [selected ?? "player", selected ? localizeSkill(selected) : t("results.primaryMetrics"), report.skill_use],
     ])}
-    {section(t("local.flasks"), (report.flasks ?? []).map(
-      ({ base_index, base_id, charm_slot, trigger, triggered, life, mana, instant_pct, on_use, ...stats }) => [
-        `${base_index}:${base_id}`,
-        charm_slot ? `${t(`paper.charm${charm_slot}` as TranslationKey)} · ${localizeBase(base_id)}` : localizeBase(base_id), {
+    {section(t("local.flasks"), (report.flasks ?? []).flatMap<Group>(
+      ({ base_index, base_id, charm_slot, trigger, triggered, life, mana, instant_pct, on_use, continuous, kill_charges, ...stats }) => {
+        const key = `${base_index}:${base_id}`;
+        const label = charm_slot ? `${t(`paper.charm${charm_slot}` as TranslationKey)} · ${localizeBase(base_id)}` : localizeBase(base_id);
+        const groups: Group[] = [[key, label, {
           ...stats,
           ...on_use,
+          ...continuous,
           ...(life ? { life } : {}),
           ...(mana ? { mana } : {}),
           ...(instant_pct ? { instant_pct } : {}),
           ...(trigger ? { trigger: t(`charm.${trigger}`) + (triggered ? ` · ${t("local.triggered")}` : "") } : {}),
-        },
-      ],
+        }]];
+        for (const [skill, [now, later]] of Object.entries(kill_charges ?? {})) {
+          groups.push([`${key}:${skill}`, `${label} · ${localizeSkill(skill)}`, { charges_on_kill: now, charges_after_4s: later }]);
+        }
+        return groups;
+      },
     ))}
     {section(t("local.self_effects"), Object.entries(report.self_effects ?? {}).map(
-      ([id, stats]) => [id, t(`charm.${id}` as TranslationKey), stats],
+      ([id, stats]) => [
+        id,
+        t(`charm.${id}` as TranslationKey) ?? t(`metric.${id}` as TranslationKey) ?? t(`local.${id}` as TranslationKey) ?? id,
+        stats,
+      ],
     ))}
     {section(t("local.buffs"), Object.entries(report.buff_stats ?? {}).map(
       ([id, stats]) => [id, localizeSkill(id), stats],

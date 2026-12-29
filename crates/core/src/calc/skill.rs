@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 /// Times and speed modifiers belong to one linked skill, never to the actor's other skills.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SkillCosts {
+    /// None for skills without separate infusion parts, NONE for their ordinary part.
+    pub(crate) infusion: Option<T>,
     mana: i32,
     other: Vec<(String, i32)>,
     speed: T,
@@ -52,6 +54,25 @@ pub(crate) struct Cooldown {
 }
 
 impl Cooldown {
+    pub(super) fn interval(ms: Option<f64>, recovery: f64) -> Option<f64> {
+        ms.filter(|&ms| ms > 0. && recovery > 0.)
+            .map(|ms| ms / 1000. / recovery)
+    }
+
+    /// Only rates are tick-limited. Durations and life recovery use the exact timer.
+    pub(super) fn tick_rate(seconds: f64) -> f64 {
+        let ticks = (seconds / super::SERVER_TICK_S).ceil().max(1.);
+        1. / (ticks * super::SERVER_TICK_S)
+    }
+
+    pub(super) fn limit(self, rate: f64) -> f64 {
+        match self.seconds {
+            Some(s) => rate.min(Self::tick_rate(s)),
+            None if self.uses > 0. => 0.,
+            None => rate,
+        }
+    }
+
     pub(super) fn report(self, timer: &str, mut put: impl FnMut(&str, f64)) {
         if let Some(seconds) = self.seconds {
             put(timer, seconds);
@@ -126,6 +147,10 @@ impl super::StatSnapshot {
 }
 
 impl ModView<'_> {
+    pub(crate) fn skill_limit(self, ctx: T, base: f64) -> f64 {
+        (base + self.base(K::ExtraLimit, ctx)).max(0.)
+    }
+
     pub(super) fn trigger_rate(
         self,
         build: &super::BuildSpec,
@@ -135,6 +160,16 @@ impl ModView<'_> {
         gate: &mut crate::CoverageGate,
     ) -> f64 {
         use crate::ScenarioVar as V;
+        let input = |key| self.snap.vars.get(&key).copied().filter(|v| *v >= 0.);
+        let rate = input(V::TriggerRate).or(scheduled);
+        let mut missing = || {
+            gate.unsupported
+                .log0("scenario", "trigger_rate", V::TriggerRate.missing());
+            0.
+        };
+        if build.trigger_group.is_none() {
+            return rate.unwrap_or_else(missing);
+        }
         let Some((cost, max)) = build.trigger_energy else {
             return 0.;
         };
@@ -147,8 +182,7 @@ impl ModView<'_> {
             "expected_trigger_energy_spent".into(),
             cost * (1. - half / 2.) * (1. - refund / 2.),
         );
-        let input = |key| self.snap.vars.get(&key).copied().filter(|v| *v >= 0.);
-        if let Some(rate) = input(V::TriggerRate).or(scheduled) {
+        if let Some(rate) = rate {
             return rate;
         }
         // Automatic hosts discharge at most once per event and discard overflow.
@@ -168,9 +202,29 @@ impl ModView<'_> {
             let need = |fraction: f64| (maximum * fraction / gain).ceil().max(1.);
             return events / ((1. - refund) * need(1.) + refund * need(0.5));
         }
-        gate.unsupported
-            .log0("scenario", "trigger_rate", V::TriggerRate.missing());
-        0.
+        missing()
+    }
+
+    /// Repeats and Aftershocks have independent hit counts and damage scales.
+    pub(super) fn extra_hits(self, ctx: T, row: &mut BTreeMap<String, f64>) -> (f64, f64) {
+        let (count, key) = if ctx.matches(T::SLAM, T::NONE) {
+            let area = self.mult(K::AreaOfEffect, ctx | T::AFTERSHOCK);
+            if area != self.mult(K::AreaOfEffect, ctx) {
+                row.insert("aftershock_area_mult".into(), 100. * area);
+            }
+            (
+                self.base(K::AftershockChance, ctx).max(0.) / 100.,
+                K::AftershockDamage,
+            )
+        } else {
+            (self.snap.barrage_repeats, K::BarrageRepeatDamage)
+        };
+        let damage = self.more(key, ctx).max(0.);
+        if count > 0. {
+            row.insert("expected_repeats".into(), count);
+            row.insert("repeat_damage_mult".into(), 100. * damage);
+        }
+        (count, damage)
     }
 
     pub(super) fn echoes(self, ctx: T, mut put: impl FnMut(&str, f64)) -> f64 {
@@ -220,8 +274,10 @@ impl ModView<'_> {
         }
         // Keep ongoing amounts in integer units per minute until the final projection.
         let mut amounts = [[0.; 5]; 2];
-        amounts[0][0] = f64::from(native.mana) + self.base(K::BaseCost, ctx | T::MANA);
-        amounts[0][1] = self.base(K::BaseCost, ctx | T::LIFE);
+        amounts[0][0] = f64::from(native.mana);
+        for (i, resource) in [T::MANA, T::LIFE, T::ES].into_iter().enumerate() {
+            amounts[0][i] += self.base(K::BaseCost, ctx | resource);
+        }
         for (id, value) in &native.other {
             let rate = id.strip_suffix("PerMinute");
             let kind = rate.unwrap_or(id);
@@ -250,18 +306,23 @@ impl ModView<'_> {
         } else {
             (self.base(K::ManaCostToLife, ctx) / 100.).clamp(0., 1.)
         };
-        let extra = self.base(K::ExtraCost, ctx | T::LIFE) / 100.
-            + f64::from(self.flag(F::MatchManaCostWithLife, ctx));
-        for (i, bases) in amounts.into_iter().enumerate() {
+        let extra = self.base(K::ExtraCost, ctx | T::LIFE) / 100.;
+        let match_mana = self.flag(F::MatchManaCostWithLife, ctx);
+        for (i, mut bases) in amounts.into_iter().enumerate() {
             let upfront = i == 0;
             let override_life = life_override.filter(|_| upfront);
             if bases == [0.; 5] && override_life.is_none() {
                 continue;
             }
-            let [mana, life, es, ward, rage] = bases.map(|v| (v * factor + 1e-8).floor());
-            let life = life + (mana * fraction).round() + (mana * extra).round();
+            if match_mana {
+                bases[1] += bases[0].max(0.);
+            }
+            // Conversion and gains read the same base. Neither can feed another gain.
+            let [mana, life, es, ward, rage] = bases.map(|v| (v.max(0.) * factor + 1e-8).floor());
             let ward =
                 ward + ((life + mana) * self.base(K::ExtraCost, ctx | T::WARD) / 100.).round();
+            let life = life + (mana * fraction).round() + (mana * extra).round();
+            let mana = (mana * (1. - fraction) + 1e-8).floor();
             let speed = if upfront || native.speed == T::NONE {
                 1.
             } else {
@@ -275,7 +336,8 @@ impl ModView<'_> {
                 (T::RAGE, "rage_cost", rage),
             ] {
                 let manual = override_life.filter(|_| resource == T::LIFE);
-                if amount <= 0. && manual.is_none() && !(upfront && resource == T::MANA) {
+                let upfront_mana = upfront && resource == T::MANA;
+                if amount <= 0. && manual.is_none() && !upfront_mana {
                     continue;
                 }
                 let mut value = manual
@@ -283,10 +345,11 @@ impl ModView<'_> {
                         self.adjusted_cost(ctx | resource, amount, source, name, gate)
                     })
                     .max(0.);
-                if resource == T::MANA {
-                    value = (value * (1. - fraction)).floor();
-                    if upfront
-                        && value > 0.
+                if resource == T::MANA && self.flag(F::EldritchBattery, ctx) {
+                    value *= 2.;
+                }
+                if upfront_mana {
+                    if value > 0.
                         && self
                             .entries(K::Flag(F::IgnoreInsufficientMana), ctx)
                             .next()
@@ -300,11 +363,11 @@ impl ModView<'_> {
                         out.insert("mana_required_to_start".into(), needed);
                     }
                     let refund = self.base(K::ManaCostRefund, ctx);
-                    if upfront && refund > 0. {
+                    if refund > 0. {
                         out.insert("mana_recovered_on_use".into(), value * refund / 100.);
                     }
                     let taken = self.base(K::SelfHitFromManaCost, ctx);
-                    if upfront && taken > 0. {
+                    if taken > 0. {
                         out.insert(
                             "physical_damage_from_mana_cost".into(),
                             (value * taken / 100.).floor(),
@@ -333,7 +396,7 @@ impl ModView<'_> {
         if amount <= 0. {
             return 0.;
         }
-        let (flat, inc, more, _) = self.agg(K::Cost, tags);
+        let (flat, inc, more, ..) = self.agg(K::Cost, tags);
         let efficiency = self.mult(K::CostEfficiency, tags);
         if efficiency <= 0. {
             gate.unsupported
@@ -349,9 +412,31 @@ impl ModView<'_> {
     }
 
     /// Per-event chances are not sustained buffs. Use the actual number of eligible kills.
-    pub(super) fn event_rewards(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
+    pub(super) fn event_rewards(
+        self,
+        ctx: T,
+        build: &super::BuildSpec,
+        row: &mut BTreeMap<String, f64>,
+    ) {
         use crate::ScenarioVar as V;
+        let can_hit = build.can_hit() && !self.snap.inhibited;
         let kills = self.snap.var(V::EnemiesKilledRecently).floor().max(0.);
+        // The monster grants these extra charges. Fixed rewards from the killing skill are separate.
+        let charges = self.inc(K::EnemyChargesGranted, T::FLASK);
+        if charges != 0. {
+            row.insert("enemy_flask_charge_bonus_pct".into(), charges);
+        }
+        let knockback = self.base(K::KnockbackLimit, ctx);
+        if knockback > 0. {
+            row.insert("knockback_distance_limit_m".into(), knockback);
+        }
+        let limit = self.base(K::LightningArrowTargets, ctx);
+        if limit > 0. {
+            row.insert("lightning_arrow_extra_target_limit".into(), limit);
+            if let Some(n) = self.snap.count(V::NearbySecondaryEnemies) {
+                row.insert("lightning_arrow_extra_targets".into(), n.min(limit));
+            }
+        }
         let pool = self.leech_pool(T::LIFE);
         for (kind, event) in [
             (K::BloodLossOnKill, "on_kill"),
@@ -456,9 +541,10 @@ impl ModView<'_> {
             }
         }
         let max_chance = self.base(K::MaxRageOnGain, ctx).clamp(0., 100.) / 100.;
+        let rage = self.snap.var(V::Rage);
+        let room = self.snap.max_rage - rage;
         if max_chance > 0. {
             row.insert("max_rage_on_gain_pct".into(), 100. * max_chance);
-            let room = self.snap.max_rage - self.snap.var(V::Rage);
             if gain > 0. {
                 row.insert(
                     "expected_rage_gained".into(),
@@ -466,7 +552,28 @@ impl ModView<'_> {
                 );
             }
         }
-        let used = self.base(K::InfusionUse, ctx);
+        if gain > 0.
+            && self.flag(F::LoseRageAtMaximum, T::NONE)
+            && self.base(K::UseThreshold, T::RAGE) == 0.
+        {
+            // Both a maximum roll and a normal gain reaching the cap empty the pool.
+            row.insert(
+                "expected_rage_after_hit".into(),
+                if gain >= room {
+                    0.
+                } else {
+                    (rage + gain) * (1. - max_chance)
+                },
+            );
+        }
+        let used = build
+            .skill_costs
+            .as_ref()
+            .and_then(|c| c.infusion)
+            .map_or_else(
+                || self.base(K::InfusionUse, ctx),
+                |tag| f64::from(tag != T::NONE && !self.snap.inhibited),
+            );
         if used > 0. {
             let keep = self.base(K::InfusionRetention, ctx).clamp(0., 100.);
             row.insert(
@@ -482,6 +589,7 @@ impl ModView<'_> {
         self,
         ctx: T,
         mut values: [f64; 5],
+        events: Option<T>,
         mut put: impl FnMut(&str, f64),
     ) -> [f64; 5] {
         use crate::{ConditionKey as C, DamageType as D, ScenarioVar as V};
@@ -494,6 +602,9 @@ impl ModView<'_> {
             (T::WARCRY, V::SecondsSinceWarcryHit, "exposure_on_warcry_hit_seconds"),
         ];
         for (tag, clock, label) in triggers {
+            if events.is_some_and(|sources| sources & tag == T::NONE) {
+                continue;
+            }
             let time = self.base(K::ExposureDuration, tag);
             if time > 0. {
                 put(label, time);
@@ -510,8 +621,7 @@ impl ModView<'_> {
             }
         }
         let rarity = super::enemy_debuff_mult(&self.snap.conditions);
-        let empty = super::ModStore::default();
-        let global = self.for_skill(&empty);
+        let global = self.global();
         for element in [D::Fire, D::Cold, D::Lightning] {
             let i = element.idx();
             let tags = ctx | T::damage_ctx(element);
@@ -519,7 +629,7 @@ impl ModView<'_> {
                 values[i] = values[i].min(-granted);
             }
             let scaled = |source: ModView<'_>, value: f64| {
-                let (extra, inc, _, _) = source.agg(K::ExposureEffect, tags);
+                let (extra, inc, ..) = source.agg(K::ExposureEffect, tags);
                 (value - extra) * (1. + inc / 100.).max(0.) * rarity
             };
             if values[i] < 0. {
@@ -583,20 +693,9 @@ impl ModView<'_> {
     }
 
     /// Stored uses permit a burst but do not accelerate the next recharge.
-    pub(super) fn cooldown(
-        self,
-        ctx: T,
-        base_ms: Option<f64>,
-        stored: u16,
-        extra_recovery: f64,
-    ) -> Cooldown {
+    pub(super) fn cooldown(self, ctx: T, base_ms: Option<f64>, stored: u16) -> Cooldown {
         let bypass = ctx.matches(T::WARCRY, T::NONE) && self.flag(F::FreeWarcry, ctx);
-        let seconds = if bypass {
-            0.
-        } else {
-            base_ms.unwrap_or_default() / 1000.
-        };
-        let recovery = self.mult_with_inc(K::CooldownRecovery, ctx, extra_recovery);
+        let recovery = self.mult(K::CooldownRecovery, ctx);
         let uses = if bypass || stored == 0 {
             0.
         } else if ctx.matches(T::INSTANT, T::NONE) {
@@ -608,11 +707,7 @@ impl ModView<'_> {
         Cooldown {
             uses,
             recovery,
-            seconds: if seconds > 0. && recovery > 0. {
-                Some(seconds / recovery)
-            } else {
-                None
-            },
+            seconds: Cooldown::interval(base_ms.filter(|_| !bypass), recovery),
             life_per_second: self.snap.max_life * self.base(K::LifeOnCooldown, ctx) / 100.,
         }
     }

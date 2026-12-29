@@ -1,21 +1,25 @@
 pub mod common;
 use std::env;
 use std::fs;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use pobr_core::{ClipboardDecoder, GamePack, LocalePack, MetricId::*, Session, import_wegame_json};
 
-fn load_pack_and_zh() -> Option<(Arc<GamePack>, LocalePack, ClipboardDecoder)> {
+static CN: LazyLock<Option<LocalePack>> = LazyLock::new(|| {
+    let path = env::var("POBR_NEXT_LOCALE_CN").ok()?;
+    Some(LocalePack::from_json_slice(&fs::read(path).unwrap()).unwrap())
+});
+type Fixture = (Arc<GamePack>, &'static LocalePack, ClipboardDecoder);
+static DATA: LazyLock<Option<Fixture>> = LazyLock::new(|| {
     let pack = common::load_pack()?;
-    let cn_path = env::var("POBR_NEXT_LOCALE_CN").ok()?;
-    let zh = LocalePack::from_json_slice(&fs::read(cn_path).unwrap()).unwrap();
-    let dec = ClipboardDecoder::from_pack_with_locales(&pack, &[&zh]).unwrap();
+    let zh = CN.as_ref()?;
+    let dec = ClipboardDecoder::from_pack_with_locales(&pack, &[zh]).unwrap();
     Some((pack, zh, dec))
-}
+});
 
 #[test]
 fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_select() {
-    let Some((pack, zh, dec)) = load_pack_and_zh() else {
+    let Some((pack, zh, dec)) = DATA.as_ref() else {
         return;
     };
     let sample = r#"{
@@ -93,7 +97,7 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
       ]
     }"#;
 
-    let imp = import_wegame_json(sample, &pack, Some(&zh), &dec).expect("import wegame json");
+    let imp = import_wegame_json(sample, pack, Some(zh), dec).expect("import wegame json");
     assert_eq!(imp.summary.class_name, "Duelist");
     assert_eq!(imp.summary.ascendancy_name, "Knight");
     assert_eq!(imp.summary.level, 90);
@@ -110,6 +114,7 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
         imp.summary.main_skill
     );
     assert_eq!((imp.build.base_life, imp.build.base_mana), (1096., 390.));
+    assert_eq!(imp.build.base_evasion, 7.);
     assert!(imp.build.has_squire, "Summon Squire detected");
     assert_eq!(
         imp.build.skill_level,
@@ -146,32 +151,42 @@ fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_se
         "all signed zh-CN resist and spirit lines must resolve cleanly without ambiguity"
     );
 
-    let rep = Session::open_with_pack(imp.build, Arc::clone(&pack))
-        .unwrap()
-        .eval(&[
-            Spirit,
-            FireRes,
-            ColdRes,
-            LightningRes,
-            BlockChance,
-            CombinedDps,
-        ]);
-    // 160 rolled Spirit on Chronal Sceptre (local_spirit_+% deduplicated; campaign +100 Spirit comes from quest nodes)
-    assert!((rep.metrics[&Spirit] - 160.0).abs() < 1e-6);
-    // -60 penalty + 38 shield + 5 Ngamahu fire tattoo = -17%
-    assert!((rep.metrics[&FireRes] - (-17.0)).abs() < 1e-6);
-    assert!((rep.metrics[&ColdRes] - (-36.0)).abs() < 1e-6);
-    assert!((rep.metrics[&LightningRes] - (-38.0)).abs() < 1e-6);
+    let metrics = [
+        Spirit,
+        FireRes,
+        ColdRes,
+        LightningRes,
+        BlockChance,
+        CombinedDps,
+    ];
+    let rep = common::eval_pack(pack, imp.build, &metrics);
+    // Count the sceptre's Spirit once. Fire combines -60 penalty, 38 shield and 5 tattoo.
+    for (metric, value) in [
+        (Spirit, 160.),
+        (FireRes, -17.),
+        (ColdRes, -36.),
+        (LightningRes, -38.),
+    ] {
+        common::approx_strict(rep.metrics[&metric], value);
+    }
     assert!(rep.metrics[&BlockChance] >= 28.0);
     assert!(rep.metrics[&CombinedDps] > 0.0);
+    let mut duplicate: serde_json::Value = serde_json::from_str(sample).unwrap();
+    let props = duplicate["equipments"][0]["properties"]
+        .as_array_mut()
+        .unwrap();
+    props.push(props[1].clone());
+    let imp = import_wegame_json(&duplicate.to_string(), pack, Some(zh), dec).unwrap();
+    let r = common::eval_pack(pack, imp.build, &[Spirit]);
+    common::assert_reason(&r, "invalid_sceptre_spirit");
+    assert_eq!(r.metrics[&Spirit], 0.);
 }
 
 #[test]
 fn wegame_rejects_bad_format_and_oversized_payloads() {
-    let Some((pack, zh, dec)) = load_pack_and_zh() else {
-        return;
-    };
-    let import = |raw: &str| import_wegame_json(raw, &pack, Some(&zh), &dec);
+    let pack = common::empty_pack();
+    let dec = ClipboardDecoder::default();
+    let import = |raw: &str| import_wegame_json(raw, &pack, None, &dec);
     let oversized = " ".repeat(pobr_core::wegame::MAX_WEGAME_BYTES + 1);
     assert!(import(&oversized).is_err_and(|e| e.contains("payload exceeds")));
     let too_many = vec!["x"; pobr_core::clipboard::MAX_CLIPBOARD_LINES + 1];
@@ -186,7 +201,7 @@ fn wegame_rejects_bad_format_and_oversized_payloads() {
 
 #[test]
 fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
-    let Some((pack, zh, dec)) = load_pack_and_zh() else {
+    let Some((pack, zh, dec)) = DATA.as_ref() else {
         return;
     };
     let sample = r#"{"format":"wegame","version":1,"role":{"level":90},
@@ -198,7 +213,7 @@ fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
          "explicitMods":["火焰抗性 +38%","--------","+17 to maximum Life",
                          "unknown roll","Cannot be Knocked Back"]}
       ],"skills":[{"baseType":"架盾"}]}"#;
-    let imp = import_wegame_json(sample, &pack, Some(&zh), &dec).unwrap();
+    let imp = import_wegame_json(sample, pack, Some(zh), dec).unwrap();
     assert_eq!(
         imp.build.skill_level,
         Some(("ShieldBlockPlayer".into(), 16))
@@ -222,23 +237,22 @@ fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
 
 #[test]
 fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
-    let (Some(pack), Ok(cn), Ok(tw)) = (
+    let (Some(pack), Some(cn), Ok(tw)) = (
         common::load_pack(),
-        env::var("POBR_NEXT_LOCALE_CN"),
+        CN.as_ref(),
         env::var("POBR_NEXT_LOCALE_TW"),
     ) else {
         return;
     };
-    let [cn, tw] =
-        [cn, tw].map(|path| LocalePack::from_json_slice(&fs::read(path).unwrap()).unwrap());
-    let decoder = ClipboardDecoder::from_pack_with_locales(&pack, &[&cn, &tw]).unwrap();
+    let tw = LocalePack::from_json_slice(&fs::read(tw).unwrap()).unwrap();
+    let decoder = ClipboardDecoder::from_pack_with_locales(&pack, &[cn, &tw]).unwrap();
     let input = r#"{"format":"wegame","version":1,"role":{"level":90},"jewel_data":[
       {"socket_id":"PassiveJewel_3","jewel":{"explicitMods":[
         "+2 to Level of all Spark Skills","所有电球技能等级 +2","全部電球技能+2等級"]}},
       {"socket_id":"invalid","jewel":{}},
       {"socket_id":"PassiveJewel_3","jewel":{"explicitMods":["+10 to Strength"]}}
     ]}"#;
-    let imp = import_wegame_json(input, &pack, Some(&cn), &decoder).unwrap();
+    let imp = import_wegame_json(input, &pack, Some(cn), &decoder).unwrap();
     assert_eq!(imp.summary.unmatched_item_lines, 0);
     let reasons: Vec<_> = imp
         .build
@@ -257,27 +271,27 @@ fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
 
 #[test]
 fn wegame_keeps_flask_quality_without_mod_lines() {
-    let Some((pack, zh, dec)) = load_pack_and_zh() else {
+    let Some((pack, zh, dec)) = DATA.as_ref() else {
         return;
     };
     let sample = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Knight"},
     "equipments":[{"inventoryId":"Flask","baseType":"Ultimate Life Flask","properties":[
       {"type":6,"values":[["+20%",1]]}
     ]}],"skills":[],"talent_tree":{"hashes":[]}}"#;
-    let imp = import_wegame_json(sample, &pack, Some(&zh), &dec).unwrap();
-    let report = Session::open_with_pack(imp.build, pack).unwrap().eval(&[]);
+    let imp = import_wegame_json(sample, pack, Some(zh), dec).unwrap();
+    let report = common::eval_pack(pack, imp.build, &[]);
     assert_eq!(
         report.flasks.len(),
         1,
         "{:?}",
         report.coverage_gate.unsupported
     );
-    assert!((report.flasks[0].life - 1104.0).abs() < 1e-6);
+    common::approx_strict(report.flasks[0].life, 1104.);
 }
 
 #[test]
 fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
-    let Some((pack, zh, decoder)) = load_pack_and_zh() else {
+    let Some((pack, zh, decoder)) = DATA.as_ref() else {
         return;
     };
     let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Shaman"},
@@ -285,10 +299,10 @@ fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
     "socketedItems":[{"baseType":"完美身躯符文"}],
     "runeMods":["+90 to maximum Life","纽带：+20 to maximum Life"]}],
     "talent_tree":{"hashes":[]},"skills":[]}"#;
-    let build = import_wegame_json(input, &pack, Some(&zh), &decoder)
+    let build = import_wegame_json(input, pack, Some(zh), decoder)
         .unwrap()
         .build;
-    let s = Session::open_with_pack(build, pack).unwrap();
+    let s = Session::open_with_pack(build, pack.clone()).unwrap();
     let metrics = &[MaxLife, MaxMana];
     let (a, b) = (
         s.eval(metrics),
@@ -309,7 +323,7 @@ fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
 
 #[test]
 fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
-    let Some((pack, zh, decoder)) = load_pack_and_zh() else {
+    let Some((pack, zh, decoder)) = DATA.as_ref() else {
         return;
     };
     let input = r#"{
@@ -347,7 +361,7 @@ fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
         }
       ]
     }"#;
-    let imp = import_wegame_json(input, &pack, Some(&zh), &decoder).unwrap();
+    let imp = import_wegame_json(input, pack, Some(zh), decoder).unwrap();
     assert_eq!(imp.summary.unmatched_item_lines, 0);
     assert_eq!(
         imp.build.meta_links.get("DefianceBannerPlayer"),
@@ -371,7 +385,7 @@ fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
         r#"{ "baseType": "抗争战旗", "properties": [{ "type": 5, "values": [["20", 0]] }] }"#,
         r#"{ "baseType": "不存在的辅助宝石", "properties": [] }"#,
     );
-    let bad_imp = import_wegame_json(&bad, &pack, Some(&zh), &decoder).unwrap();
+    let bad_imp = import_wegame_json(&bad, pack, Some(zh), decoder).unwrap();
     assert!(
         bad_imp
             .build

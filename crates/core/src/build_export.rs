@@ -132,8 +132,8 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         .iter()
         .chain(&[("enemyCriticalWeaknessStacks", V::CriticalWeaknessStacks)])
     {
-        if let Some(n) = s.vars.get(&v) {
-            num(k, *n)
+        if let Some(&n) = s.vars.get(&v) {
+            num(k, n)
         }
     }
     for (i, key) in ENEMY_KEYS.split('|').enumerate() {
@@ -254,6 +254,15 @@ fn write_tree_items(
             .unwrap();
         }
     }
+    for (slot, rune) in &b.rune_slots {
+        write!(
+            slots,
+            r#"<RuneSlot slotName="{}" runeName="{}"/>"#,
+            esc(slot),
+            esc(rune)
+        )
+        .unwrap();
+    }
     xml.push_str(r#"</Sockets></Spec></Tree><Items activeItemSet="1">"#);
     for ((_, raw), id) in m.items.iter().zip(ids) {
         writeln!(xml, "<Item id=\"{}\">\n{}\n</Item>", id.unwrap(), text(raw)).unwrap();
@@ -282,6 +291,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "weapons",
     "weapon_quality",
     "flask_quality",
+    "flask_unique",
     "dual_wield_mode",
     "equipped_bases",
     "item_armour_overrides",

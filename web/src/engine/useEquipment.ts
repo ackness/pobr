@@ -2,7 +2,7 @@ import { useCallback, useRef } from "react";
 import type { Locale } from "../i18n/types";
 import { equippedItems } from "./buildExchange";
 import { type CatalogIndex } from "./catalog";
-import { findItemBase, fitsSlot, parseEquipmentText } from "./equipment";
+import { findItemBase, fitsSlot, parseEquipmentText, sourceLineCount } from "./equipment";
 import { equipmentRolls, type ParsedItemMeta } from "./pobXmlMeta";
 import {
   cloneBuildSpec,
@@ -203,34 +203,37 @@ export function useEquipment(
 
   const decodeItemText = useCallback(
     async (text: string, itemLocale: Locale, slot: SlotKind, signal?: AbortSignal) => {
-      if (!adapter.decodeItemText) {
+      const read = adapter.decodeItemText?.bind(adapter);
+      if (!read) {
         throw new Error("Item text decoding requires WASM worker or compatible API");
       }
       const lines = text.split("\n");
       const cjkIdx: number[] = [];
       const enIdx: number[] = [];
       lines.forEach((line, i) => {
-        if (!line.trim()) return;
+        if (!line.trim() || line.trimStart().startsWith("--------")) return;
         if (/[\u4e00-\u9fff]/.test(line)) cjkIdx.push(i);
         else enIdx.push(i);
       });
       if (cjkIdx.length > 0 && enIdx.length > 0) {
         const cjkLoc: Locale =
           itemLocale === "en" ? (locale === "zh-TW" ? "zh-TW" : "zh-CN") : itemLocale;
-        const [enRes, cjkRes] = await Promise.all([
-          adapter.decodeItemText(enIdx.map((i) => lines[i]!).join("\n"), "en", slot, signal),
-          adapter.decodeItemText(cjkIdx.map((i) => lines[i]!).join("\n"), cjkLoc, slot, signal),
-        ]);
+        // Keep gaps between language runs so unrelated fragments cannot form a modifier.
         const merged: LineDecode[] = [];
-        enIdx.forEach((orig, k) => {
-          if (enRes[k]) merged[orig] = enRes[k]!;
-        });
-        cjkIdx.forEach((orig, k) => {
-          if (cjkRes[k]) merged[orig] = cjkRes[k]!;
-        });
+        const decode = async (indices: number[], language: Locale) => {
+          const block = indices
+            .map((i, k) => (k > 0 && i > indices[k - 1] + 1 ? "\n" : "") + lines[i])
+            .join("\n");
+          let k = 0;
+          for (const row of await read(block, language, slot, signal)) {
+            merged[indices[k]] = row;
+            k += sourceLineCount(row);
+          }
+        };
+        await Promise.all([decode(enIdx, "en"), decode(cjkIdx, cjkLoc)]);
         return merged.filter(Boolean);
       }
-      return adapter.decodeItemText(text, itemLocale, slot, signal);
+      return read(text, itemLocale, slot, signal);
     },
     [adapter, locale],
   );

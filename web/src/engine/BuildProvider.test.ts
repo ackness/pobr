@@ -437,6 +437,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
       base_index: 1, base_id: "Charm", trigger: "freeze", triggered: true,
       max_charges: 40, charges_used: 40, uses_from_full: 1, charges_per_minute: 0,
       charge_gain_mult: 120, duration_seconds: 3, life: 0, mana: 0, instant_pct: 0,
+      kill_charges: { Buff: [6.25, 12.5] },
     }],
     source_stats: {
       "linked_support:0:SupportTest": [
@@ -493,7 +494,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
     linked_support_levels: [["SupportTest", 3]],
   });
   expect(tabs.a.evalReport?.metrics.combined_dps).toBe(123.75);
-  for (const text of ["7.21", "145%", "120%", "58%", "31%", en["charm.freeze"]]) {
+  for (const text of ["7.21", "145%", "120%", "58%", "31%", "6.25", "12.5", en["charm.freeze"]]) {
     expect(app.container.textContent).toContain(text);
   }
   await edit(tabs.a.undo);
@@ -541,11 +542,6 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   await edit(tabs.a.setScenarioVar, "frenzy_charges", 0);
   expect(tabs.a.build.use_max_charges).toEqual([true, false, true]);
   expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
-  const elapsed = "seconds_since_enemy_hit_you";
-  await edit(tabs.a.setScenarioVar, elapsed, 0);
-  expect(tabs.a.build.scenario?.vars?.[elapsed]).toBe(0);
-  await edit(tabs.a.setScenarioVar, elapsed);
-  expect(tabs.a.build.scenario?.vars?.[elapsed]).toBeUndefined();
 
   if (!isPob) return;
   const secondGroup = tabs.a.skillGroups[1].id;
@@ -598,6 +594,19 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
     await expect(importing).rejects.toThrow(en["library.importSuperseded"]);
   });
   expect(tabs.a.notes).toBe("keep");
+});
+
+test("optional scenario values keep an explicit zero until cleared", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+  const keys = [
+    "seconds_since_enemy_hit_you", "missing_mana_pct", "reserved_nightguard",
+    "persistent_minion_types_in_presence", "nearby_secondary_enemies", "nearby_enemies", "rage",
+  ];
+  for (const value of [0, undefined]) {
+    await edit(() => { for (const key of keys) tabs.a.setScenarioVar(key, value); });
+    for (const key of keys) expect(tabs.a.build.scenario?.vars?.[key]).toBe(value);
+  }
 });
 
 test("exact enemy rarity switches in one edit and leaves the broader condition independent", async () => {
@@ -710,6 +719,23 @@ test("ScenarioPanel surfaces build-referenced conditions and vars at the top wit
     .querySelector<HTMLElement>('[role="switch"]')!;
   await edit(() => shockSwitch.click());
   expect(tabs.a.build.scenario?.conditions).toEqual(["enemy_shocked"]);
+});
+
+test("wrapped modifiers stay in source order across language boundaries", async () => {
+  await using app = createWorkbench({
+    async decodeItemText(text, language) {
+      if (language === "en") expect(text).toBe("First\nSecond\n\nLast");
+      return text.split("\n\n").map((raw) => ({
+        status: "resolved" as const, source_lines: raw.split("\n").length,
+        slots: [{ stat_id: raw, value: 1, is_local: false }],
+        stat_ids: [raw], template: raw, any_local: false,
+      }));
+    },
+  });
+  const tabs = await app.render(null);
+  await edit(tabs.a.applyCustomMods, "First\nSecond\n力量\nLast", "en");
+  expect(tabs.a.build.packets?.at(-1)?.slots.map((s) => s.stat_id)).toEqual(["First\nSecond", "力量", "Last"]);
+  expect(tabs.a.build.import_unsupported ?? []).toEqual([]);
 });
 
 test("custom modifiers report skipped lines, protect earlier edits and follow the active stage", async () => {

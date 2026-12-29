@@ -196,24 +196,39 @@ export function equipmentLines(item: ParsedItemMeta, automaticImplicits: boolean
   return equipmentEntries(item, automaticImplicits).map((e) => e.text);
 }
 
-export function resolveEquipmentLines(
-  item: ParsedItemMeta,
-  lines: LineDecode[],
-  picked: Record<number, number> = {},
-) {
+export function sourceLineCount(line: LineDecode) {
+  if (line.status === "resolved") return line.source_lines ?? 1;
+  return line.raw_line?.split("\n").length ?? 1;
+}
+
+export function resolveModifierLines(lines: LineDecode[], physical: number, picked?: Record<number, number>) {
   const resolved = lines.flatMap((line, i) => {
     const choice =
       line.status === "resolved"
         ? line
-        : line.status === "ambiguous" && i in picked
+        : line.status === "ambiguous" && picked && i in picked
           ? line.candidates[picked[i]]
           : undefined;
     return choice?.slots.length ? [choice.slots] : [];
   });
+  const wrapped = lines.reduce((n, line) => n + sourceLineCount(line) - 1, 0);
+  const total = Math.max(lines.length, physical - wrapped);
+  return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
+}
+
+export function resolveEquipmentLines(
+  item: ParsedItemMeta,
+  lines: LineDecode[],
+  picked?: Record<number, number>,
+  extraPhysical = 0,
+) {
   const bonded = item.runes?.some((name) => name !== "None")
     ? item.modLines?.filter((m) => m.isBonded).length ?? 0 : 0;
-  const total = Math.max(lines.length, item.implicits.length + item.explicits.length - bonded);
-  return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
+  return resolveModifierLines(
+    lines,
+    item.implicits.length + item.explicits.length - bonded + extraPhysical,
+    picked,
+  );
 }
 
 export async function decodeEquipment(
@@ -233,9 +248,12 @@ export async function decodeEquipment(
   const lines: LineDecode[] = [];
   let rawText = item.rawText;
   let implicitDelta = 0;
-  for (let i = 0; i < initial.length; i++) {
-    const line = initial[i]!;
-    const entry = entries[i];
+  let splitDelta = 0;
+  let entryIndex = 0;
+  for (const line of initial) {
+    const span = sourceLineCount(line);
+    const entry = span === 1 ? entries[entryIndex] : undefined;
+    entryIndex += span;
     if (line.status === "unmatched" && entry?.wrappedLines && entry.wrappedLines.length > 1) {
       const splitText = entry.wrappedLines.map(normalizeRollRanges).join("\n");
       const splitLines = await engine.decodeItemText(
@@ -247,6 +265,7 @@ export async function decodeEquipment(
       signal?.throwIfAborted();
       if (splitLines.some((s) => s.status !== "unmatched")) {
         lines.push(...splitLines);
+        splitDelta += entry.wrappedLines.length - 1;
         if (entry.raw) {
           const prefix = entry.tags ?? "";
           const rawLines = rawText.split("\n");
@@ -273,8 +292,9 @@ export async function decodeEquipment(
     rawText,
     lines,
     locale,
+    splitDelta,
     ...equipmentRolls(item),
-    ...resolveEquipmentLines(item, lines),
+    ...resolveEquipmentLines(item, lines, undefined, splitDelta),
   };
 }
 

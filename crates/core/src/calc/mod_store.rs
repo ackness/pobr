@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::calc::BuildSpec;
+use crate::SlotKind;
+use crate::calc::{BuildSpec, weapon_context};
 use crate::rules::{
     AggMode, ConditionKey, FlagId, ModKey, ModTag, ScenarioVar, StatRef, TagMask, TargetSel,
 };
@@ -19,13 +20,20 @@ pub(crate) struct StatSnapshot {
     pub strength: f64,
     pub dexterity: f64,
     pub intelligence: f64,
+    pub base_life: f64,
+    pub base_mana: f64,
+    pub base_evasion: f64,
     pub max_life: f64,
+    pub base_life_regen: f64,
+    pub main_hand_damage: [f64; 5],
     pub max_mana: f64,
     pub max_es: f64,
     pub ward: f64,
     pub armour: f64,
     pub evasion: f64,
     pub block_chance: f64,
+    pub deflect_chance: Option<f64>,
+    pub low_elemental_resists: f64,
     pub spirit: f64,
     pub lightning_resist: f64,
     pub helmet_armour: f64,
@@ -38,12 +46,17 @@ pub(crate) struct StatSnapshot {
     pub body_armour: f64,
     pub body_evasion: f64,
     pub body_es: f64,
+    pub equipped: TagMask,
+    wielded: [TagMask; 2],
+    pub equipped_armour: f64,
+    pub equipped_evasion: f64,
+    pub lowest_item_evasion: f64,
+    pub lowest_item_es: f64,
     pub shield_armour: f64,
     pub shield_evasion: f64,
     pub focus_es: f64,
     pub boots_gloves_helmet_req_str: f64,
     pub indomitable_will: bool,
-    pub minion_max_life: f64,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
     pub always_low_life: bool,
@@ -52,6 +65,7 @@ pub(crate) struct StatSnapshot {
     pub conditions: BTreeSet<ConditionKey>,
     pub vars: BTreeMap<ScenarioVar, f64>,
     pub skill_use: BTreeMap<String, f64>,
+    pub inhibited: bool,
     pub impact: super::projectiles::Impact,
     pub mark: super::buffs::marks::Mark,
     pub enemy_distance: Option<f64>,
@@ -70,6 +84,7 @@ pub(crate) struct StatSnapshot {
     pub withered_pct: f64,
     pub withered_hits: TagMask,
     pub blind_penalty: f64,
+    pub reflected_blind_penalty: f64,
     pub stolen_sight: f64,
     pub gain_all_as: [f64; 5],
     pub barrage_repeats: f64,
@@ -82,6 +97,8 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
     &[
         (V::SecondsSinceCrit, C::CritRecently),
         (V::SecondsSinceKill, C::KilledRecently),
+        (V::SecondsSinceHitTaken, C::BeenHitRecently),
+        (V::SecondsSinceCorpseConsumed, C::ConsumedCorpseRecently),
         (V::SecondsSinceMeleeHit, C::MeleeHitRecently),
         (V::SecondsSinceMeleeHit, C::MeleeHitEnemyRecently),
         (
@@ -135,17 +152,9 @@ impl StatSnapshot {
         if conditions.contains(&ConditionKey::MeleeHitEnemyRecently) {
             conditions.insert(ConditionKey::MeleeHitRecently);
         }
-        for &(event, flag) in RECENT {
-            if let Some(t) = build.scenario.vars.get(&event) {
-                conditions.remove(&flag);
-                if (0.0..4.).contains(t) {
-                    conditions.insert(flag);
-                }
-            }
-        }
         use ConditionKey::{EnemyArmourBroken, EnemyArmourSundered};
         let remaining = build.scenario.remaining_armour();
-        if remaining != Ok(0.) {
+        if !remaining.is_ok_and(|armour| armour <= 0.) {
             conditions.remove(&EnemyArmourBroken);
         } else if conditions.contains(&EnemyArmourSundered) {
             conditions.insert(EnemyArmourBroken);
@@ -155,7 +164,7 @@ impl StatSnapshot {
             .base_pool_level
             .map_or(0., |base| level - f64::from(base));
         let (max_life, max_mana) = BuildSpec::grow_pools(build.base_life, build.base_mana, delta);
-        Self {
+        let mut snap = Self {
             constants: pack.map_or_default(|p| p.constants),
             enemy_armour: remaining.unwrap_or_default(),
             leech_resistance: build
@@ -170,13 +179,21 @@ impl StatSnapshot {
             armour: build.base_armour,
             evasion: build.base_evasion,
             block_chance: build.base_block_chance,
+            wielded: [SlotKind::WeaponMain, SlotKind::WeaponOff].map(|s| weapon_context(build, s)),
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
             dual_wielding: build.weapons.len() >= 2,
             conditions,
             vars: build.scenario.vars.clone(),
             enemy_distance: build.scenario.enemy_distance,
             ..Default::default()
+        };
+        for &(event, flag) in RECENT {
+            let recent = snap.within(event, 4.);
+            if recent || snap.vars.contains_key(&event) {
+                snap.set_condition(flag, recent);
+            }
         }
+        snap
     }
 
     pub(crate) fn stat(&self, stat: StatRef) -> f64 {
@@ -187,7 +204,13 @@ impl StatSnapshot {
             S::Dexterity => self.dexterity,
             S::Intelligence => self.intelligence,
             S::LowestAttribute => self.strength.min(self.dexterity).min(self.intelligence),
+            S::BaseLife => self.base_life,
+            S::BaseMana => self.base_mana,
+            S::BaseEvasion => self.base_evasion,
             S::MaxLife => self.max_life,
+            S::BaseLifeRegen => self.base_life_regen,
+            S::MainHandDamage(dt) => self.main_hand_damage[dt.idx()],
+            S::MaxRage => self.max_rage,
             S::MaxMana => self.max_mana,
             S::CurrentMana => self.max_mana * (1. - self.var(ScenarioVar::MissingManaPct) / 100.),
             S::MaxEs => self.max_es,
@@ -200,6 +223,8 @@ impl StatSnapshot {
             S::Armour => self.armour,
             S::Evasion => self.evasion,
             S::BlockChance => self.block_chance,
+            S::DeflectChance => self.deflect_chance.unwrap_or_default(),
+            S::LowElementalResists => self.low_elemental_resists,
             S::Spirit => self.spirit,
             S::HelmetArmour => self.helmet_armour,
             S::HelmetEvasion => self.helmet_evasion,
@@ -211,7 +236,12 @@ impl StatSnapshot {
             S::GlovesArmour => self.gloves_armour,
             S::BodyArmour => self.body_armour,
             S::BodyEvasion => self.body_evasion,
+            S::BodyArmourAndEvasion => self.body_armour + self.body_evasion,
             S::BodyEs => self.body_es,
+            S::EquippedArmour => self.equipped_armour,
+            S::EquippedEvasion => self.equipped_evasion,
+            S::LowestItemEvasion => self.lowest_item_evasion,
+            S::LowestItemEs => self.lowest_item_es,
             S::ShieldArmour => self.shield_armour,
             S::ShieldEvasion => self.shield_evasion,
             S::ShieldArmourOrEvasion => self.shield_armour + self.shield_evasion,
@@ -224,9 +254,9 @@ impl StatSnapshot {
                     self.max_es
                 }
             }
-            S::MinionMaxLife => self.minion_max_life,
             S::ArchonEffect => self.archon_effect,
             S::StolenSightEffect => self.stolen_sight,
+            S::TargetsPierced => self.impact.path.map_or(0., |p| f64::from(p.pierced)),
         }
     }
 
@@ -248,6 +278,9 @@ impl StatSnapshot {
             }
             ScenarioVar::TrinityResonance => value.clamp(0., 300.),
             ScenarioVar::WitheredStacks => value.floor().clamp(0., super::WITHER_LIMIT),
+            ScenarioVar::CriticalWeaknessStacks => {
+                value.floor().clamp(0., super::CRITICAL_WEAKNESS_LIMIT)
+            }
             ScenarioVar::SacrificialFlames => value.floor().clamp(0., 3.),
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,
@@ -268,6 +301,22 @@ impl StatSnapshot {
             .filter(|v| *v >= 0. && v.fract() == 0.)
     }
 
+    pub(super) fn nearby_count_error(&self, tag: &ModTag) -> Option<&'static str> {
+        use ConditionKey as C;
+        let ModTag::Cond(cond @ (C::WhileSurrounded | C::NoNearbyEnemies), _) = tag else {
+            return None;
+        };
+        // Surrounded rules out an empty area. Only an observed zero proves it is empty.
+        let key = ScenarioVar::NearbyEnemies;
+        if self.conditions.contains(&C::WhileSurrounded) || self.count(key).is_some() {
+            return None;
+        }
+        if self.vars.contains_key(&key) {
+            return Some("invalid_event_input");
+        }
+        (*cond == C::NoNearbyEnemies).then_some("missing_scenario_input:nearby_enemies")
+    }
+
     pub(super) fn ward_recovery(&self, amount: f64) -> f64 {
         if self.has_cond(ConditionKey::OnLeyline) {
             0.
@@ -283,9 +332,27 @@ impl StatSnapshot {
     }
 
     pub(crate) fn within(&self, clock: ScenarioVar, seconds: f64) -> bool {
-        self.vars
-            .get(&clock)
-            .is_some_and(|t| (0.0..seconds).contains(t))
+        use ScenarioVar as V;
+        let active = |event| {
+            self.vars
+                .get(&event)
+                .is_some_and(|t| (0.0..seconds).contains(t))
+        };
+        // A specific event proves its parent, never the reverse.
+        active(clock)
+            || match clock {
+                V::SecondsSinceKill => [
+                    V::SecondsSinceBoostedKill,
+                    V::SecondsSinceCombustionKill,
+                    V::SecondsSinceSupportedCull,
+                ]
+                .into_iter()
+                .any(active),
+                V::SecondsSinceHitTaken => {
+                    active(V::SecondsSinceEnemyHitYou) || active(V::SecondsSinceEnemyHitOnLowLife)
+                }
+                _ => false,
+            }
     }
 
     pub(super) fn enemy_rating(&self, rating: Option<f64>) -> Option<f64> {
@@ -305,10 +372,7 @@ impl StatSnapshot {
         if distance > 0.
             && let Some(&moved) = self.vars.get(&V::MetresMovedDuringSkill)
         {
-            self.conditions.remove(&C::HaveMomentum);
-            if moved >= distance {
-                self.conditions.insert(C::HaveMomentum);
-            }
+            self.set_condition(C::HaveMomentum, moved >= distance);
         }
         if cost <= 0. {
             return None;
@@ -352,6 +416,7 @@ impl StatSnapshot {
                 .any(|&v| self.has_cond(C::Within(v, t))),
             C::HasAllyInPresence => has(cond) || has(C::CompanionInPresence),
             C::BeenHitRecently => has(cond) || has(C::LostGhostShroudRecently),
+            C::NotHitRecently => has(cond) && !self.has_cond(C::BeenHitRecently),
             C::HitEnemyRecently => {
                 has(cond) || has(C::MeleeHitRecently) || self.var(V::HitsDealtRecently) >= 1.
             }
@@ -367,6 +432,11 @@ impl StatSnapshot {
             }
             C::EnemyBleeding => {
                 has(cond) || has(C::BleedAggravated) || self.var(V::EnemyBleedAge) > 0.
+            }
+            C::EnemyAffectedByAilment => {
+                self.var(V::EnemyElementalAilments) > 0.
+                    || self.has_cond(C::EnemyBleeding)
+                    || has(C::EnemyPoisoned)
             }
             C::WhilePoisoned => has(cond) || self.var(V::PoisonStacksOnSelf) >= 1.,
             C::EnemyStunned => has(cond) || has(C::EnemyHeavyStunned),
@@ -416,12 +486,18 @@ impl StatSnapshot {
             C::HelmetEvasionGtArmour => {
                 self.helmet_evasion > self.helmet_armour && self.helmet_evasion > 0.0
             }
+            C::NoNearbyEnemies => {
+                !has(C::WhileSurrounded) && self.count(V::NearbyEnemies) == Some(0.)
+            }
             C::WhileSurrounded => {
                 has(C::WhileSurrounded)
-                    || self.var(ScenarioVar::NearbyEnemies)
-                        >= (5.0 + self.surrounded_offset).max(1.0)
+                    || self
+                        .count(V::NearbyEnemies)
+                        .is_some_and(|n| n >= (5.0 + self.surrounded_offset).max(1.0))
             }
             C::HasCharge => V::CHARGES.into_iter().any(|v| self.var(v) >= 1.),
+            // A shock on this target proves a recent shock. Other targets can also qualify.
+            C::ShockedEnemyRecently => has(cond) || self.within(V::SecondsSinceShockingTarget, 4.),
             C::HasRage => self
                 .vars
                 .get(&ScenarioVar::Rage)
@@ -451,6 +527,13 @@ fn eval_with_links(
     };
     for tag in tags {
         match *tag {
+            // All qualifiers must match the same item, even when either hand is eligible.
+            ModTag::Equipped(slot)
+                if !snap.equipped.matches(slot, TagMask::NONE)
+                    && !snap.wielded.iter().any(|w| w.matches(slot, TagMask::NONE)) =>
+            {
+                return None;
+            }
             ModTag::Cond(c, neg) if snap.has_cond(c) == neg => return None,
             ModTag::VarThresh { var, op, val: t } if !op.test(snap.var(var), t) => return None,
             ModTag::StatThresh { stat, op, val: t } if !op.test(snap.stat(stat), t) => return None,
@@ -485,7 +568,8 @@ fn eval_with_links(
                 };
                 val *= near_mult + (far_mult - near_mult) * t;
             }
-            ModTag::Cond(..)
+            ModTag::Equipped(_)
+            | ModTag::Cond(..)
             | ModTag::ScaleWhen(..)
             | ModTag::VarThresh { .. }
             | ModTag::StatThresh { .. } => {}
@@ -518,11 +602,34 @@ struct Conversion {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ModStore {
     pub(super) connected: [u32; 3],
+    pub(super) ranges: Vec<super::AddedRangeEntry>,
     entries: BTreeMap<(TargetSel, ModKey), Vec<ModEntry>>,
     conversions: Vec<Conversion>,
 }
 
 impl ModStore {
+    pub(super) fn add_range(&mut self, op: &crate::EffectOp, min: f64, max: f64, skill_only: bool) {
+        let crate::EffectOp::AddDamageRange {
+            req,
+            exc,
+            element,
+            tags,
+            ..
+        } = op
+        else {
+            unreachable!()
+        };
+        self.ranges.push(super::AddedRangeEntry {
+            skill_only,
+            req: *req,
+            exc: *exc,
+            element: *element,
+            min,
+            max,
+            tags: tags.clone(),
+        });
+    }
+
     pub(crate) fn add(&mut self, target: TargetSel, key: ModKey, entry: ModEntry) {
         self.entries.entry((target, key)).or_default().push(entry);
     }
@@ -579,11 +686,14 @@ impl ModStore {
     }
 }
 
+pub(super) static NO_LINKS: std::sync::LazyLock<ModStore> =
+    std::sync::LazyLock::new(ModStore::default);
+
 /// Ergonomic read-only projection of `ModStore` bound to a fixed `(TargetSel, &StatSnapshot)`.
 #[derive(Clone, Copy)]
 pub(crate) struct ModView<'a> {
     store: &'a ModStore,
-    target: TargetSel,
+    pub(super) target: TargetSel,
     pub(super) snap: &'a StatSnapshot,
     local: Option<&'a ModStore>,
 }
@@ -598,6 +708,11 @@ impl<'a> ModView<'a> {
         }
     }
 
+    /// Change the recipient while retaining the same skill's linked modifiers.
+    pub(crate) fn for_target(self, target: TargetSel) -> Self {
+        Self { target, ..self }
+    }
+
     fn entry_value(self, e: &ModEntry) -> Option<f64> {
         eval_with_links(
             e.val,
@@ -607,12 +722,20 @@ impl<'a> ModView<'a> {
         )
     }
 
+    fn receives_presence(self) -> bool {
+        self.target == TargetSel::Minion && self.snap.has_cond(ConditionKey::HasAllyInPresence)
+    }
+
     pub(crate) fn entries(self, k: ModKey, c: TagMask) -> impl Iterator<Item = &'a ModEntry> {
         let key = (self.target, k);
+        let grants = self
+            .receives_presence()
+            .then_some((TargetSel::AlliesInPresence, k));
         self.store
             .entries
             .get(&key)
             .into_iter()
+            .chain(grants.and_then(|id| self.store.entries.get(&id)))
             .flatten()
             .filter(move |e| self.local.is_none() || !e.skill_only)
             .chain(
@@ -622,6 +745,15 @@ impl<'a> ModView<'a> {
                     .flatten(),
             )
             .filter(move |e| c.matches(e.req, e.exc))
+    }
+
+    // Overlapping grants share one buff. Its magnitude belongs to the granting player.
+    pub(super) fn unholy_might_gain(self) -> f64 {
+        if !self.flag(FlagId::GrantUnholyMight, TagMask::NONE) {
+            return 0.;
+        }
+        let owner = self.store.view(TargetSel::Player, self.snap);
+        30. * owner.mult(ModKey::BuffEffect, TagMask::UNHOLY_MIGHT)
     }
 
     pub(super) fn conversions(
@@ -638,7 +770,8 @@ impl<'a> ModView<'a> {
             .chain(self.local.into_iter().flat_map(|m| &m.conversions))
         {
             let m = &c.modifier;
-            if c.actor != self.target || !ctx.matches(m.req, m.exc) {
+            let shared = c.actor == TargetSel::AlliesInPresence && self.receives_presence();
+            if c.actor != self.target && !shared || !ctx.matches(m.req, m.exc) {
                 continue;
             }
             let Some(pct) = self.entry_value(m).filter(|v| *v > 0.) else {
@@ -654,6 +787,10 @@ impl<'a> ModView<'a> {
                 (false, None) => unreachable!(),
             }
         }
+        let chaos = self.unholy_might_gain();
+        if chaos > 0. {
+            table.get_or_insert_default().gain_all_as[crate::DamageType::Chaos.idx()] += chaos;
+        }
         let storm = if self.target == TargetSel::Player && self.local.is_none() {
             self.snap.tempest
         } else {
@@ -667,8 +804,9 @@ impl<'a> ModView<'a> {
         table
     }
 
-    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>) {
+    pub(crate) fn agg(self, k: ModKey, c: TagMask) -> (f64, f64, f64, Option<f64>, f64) {
         let (mut base, mut inc, mut more, mut ov) = (0.0, 0.0, 1.0, None);
+        let mut total = 0.;
         let mut grouped: BTreeMap<u16, f64> = BTreeMap::new();
         for e in self.entries(k, c) {
             let Some(v) = self.entry_value(e) else {
@@ -676,6 +814,7 @@ impl<'a> ModView<'a> {
             };
             match e.mode {
                 AggMode::Base | AggMode::Cap => base += v,
+                AggMode::Total => total += v,
                 AggMode::Inc => inc += v,
                 AggMode::More => more *= 1.0 + v / 100.0,
                 AggMode::GroupedMore(g) => *grouped.entry(g).or_insert(0.0) += v,
@@ -690,6 +829,14 @@ impl<'a> ModView<'a> {
             } else if self.flag(FlagId::HexMaster, c) {
                 more *= 2.;
             }
+        }
+        // Full-life immunity depends on reservation, which settles after enemy effects.
+        if self.target == TargetSel::Player
+            && matches!(k, ModKey::Accuracy | ModKey::Evasion)
+            && self.snap.reflected_blind_penalty > 0.
+            && !self.immune(TagMask::BLIND)
+        {
+            more *= 1. - self.snap.reflected_blind_penalty;
         }
         if self.target == TargetSel::Player && k == ModKey::Damage {
             if c.matches(TagMask::ELEM, TagMask::NONE) {
@@ -757,17 +904,17 @@ impl<'a> ModView<'a> {
                 _ => {}
             }
         }
-        (base, inc, more, ov)
+        (base, inc, more, ov, total)
     }
     pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base_default: f64) -> f64 {
-        let (base, inc, more, ov) = self.agg(key, ctx);
-        ov.unwrap_or((base_default + base) * (1.0 + inc / 100.0) * more)
+        let (base, inc, more, ov, total) = self.agg(key, ctx);
+        ov.unwrap_or((base_default + base) * (1.0 + inc / 100.0) * more) + total
     }
     pub(crate) fn mult(self, key: ModKey, ctx: TagMask) -> f64 {
         self.mult_with_inc(key, ctx, 0.0)
     }
     pub(crate) fn mult_with_inc(self, key: ModKey, ctx: TagMask, extra: f64) -> f64 {
-        let (_, inc, more, _) = self.agg(key, ctx);
+        let (_, inc, more, ..) = self.agg(key, ctx);
         (1.0 + (inc + extra) / 100.0).max(0.0) * more.max(0.0)
     }
     pub(crate) fn duration_mult(self, ctx: TagMask) -> f64 {
@@ -785,13 +932,87 @@ impl<'a> ModView<'a> {
     pub(crate) fn more(self, k: ModKey, c: TagMask) -> f64 {
         self.agg(k, c).2
     }
-    pub(super) fn reserved_life(self, groups: &[f64]) -> f64 {
+    // Independent Guard applications keep the strongest remaining buff.
+    pub(super) fn strongest_guard(self) -> f64 {
+        self.entries(ModKey::GuardPool, TagMask::NONE)
+            .filter_map(|e| self.entry_value(e))
+            .fold(0., f64::max)
+    }
+    pub(super) fn reserved_life(
+        self,
+        build: &BuildSpec,
+        resolved: &[Option<crate::resolve::reservation::LifeReservation>],
+        gate: &mut crate::CoverageGate,
+    ) -> f64 {
+        use crate::resolve::UnsupLog;
+        let global = self.global();
+        let groups = build.life_reserved_groups.iter().zip(resolved);
+        let reservations = groups.filter_map(|((id, level, _), group)| {
+            if let Some(g) = group {
+                let eff = global.mult_with_inc(ModKey::ReservationEfficiency, g.tags, g.efficiency);
+                if eff > 0. {
+                    return Some(g.percent * global.mult(ModKey::ReservationAmount, g.tags) / eff);
+                }
+            }
+            gate.unsupported.log(
+                "reservation",
+                id,
+                f64::from(*level),
+                "invalid_life_reservation_group",
+            );
+            None
+        });
         // Each reservation costs whole life, rounded up separately.
         self.entries(ModKey::LifeReservedPct, TagMask::NONE)
             .filter_map(|e| self.entry_value(e))
-            .chain(groups.iter().copied())
+            .chain(build.life_reservations.iter().copied())
+            .chain(reservations)
             .map(|pct| (self.snap.max_life * pct / 100. - 1e-9).ceil().max(0.))
             .sum()
+    }
+
+    pub(super) fn global(self) -> Self {
+        self.for_skill(&NO_LINKS)
+    }
+
+    pub(crate) fn incoming_crit_bonus_mult(self) -> f64 {
+        if self.flag(FlagId::NoExtraCritDamageTaken, TagMask::NONE) {
+            return 0.;
+        }
+        let reduction = self.base(ModKey::CritDamageReduction, TagMask::NONE);
+        self.for_target(TargetSel::Enemy)
+            .mult_with_inc(ModKey::CritMult, TagMask::NONE, -reduction)
+    }
+
+    pub(super) fn defence_armour(self, ctx: TagMask, gate: &mut crate::CoverageGate) -> (f64, f64) {
+        use crate::resolve::UnsupLog;
+        let double = if self.flag(FlagId::DefendWithDoubleArmour, ctx) {
+            1.
+        } else {
+            (self.base(ModKey::DoubleArmourChance, ctx) / 100.).clamp(0., 1.)
+        };
+        let mut best = None::<f64>;
+        let mut overlap = false;
+        let factors = self
+            .entries(ModKey::ArmourDefendPct, ctx)
+            .filter_map(|m| self.entry_value(m))
+            .map(|pct| pct / 100.);
+        for value in factors {
+            overlap |= best.is_some_and(|previous| previous != value);
+            best = Some(best.map_or(value, |n| n.max(value)));
+        }
+        // Absolute defence values describe the same hit. Preview the strongest,
+        // but do not certify a stacking rule the client text doesn't specify.
+        if overlap || double > 0. && best.is_some_and(|v| v != 2.) {
+            gate.unsupported
+                .log0("defence", "armour", "unverified_armour_overlap");
+        }
+        let factor = best.unwrap_or(1.).max(0.);
+        if double == 1. {
+            (factor.max(2.), 0.)
+        } else {
+            (factor, double)
+        }
     }
 
     pub(crate) fn incoming_mult(self, ctx: TagMask) -> f64 {
@@ -858,5 +1079,20 @@ impl<'a> ModView<'a> {
     pub(crate) fn flag(self, f: FlagId, c: TagMask) -> bool {
         self.entries(ModKey::Flag(f), c)
             .any(|e| self.entry_value(e).is_some_and(|v| v != 0.0))
+    }
+
+    pub(super) fn immune(self, ctx: TagMask) -> bool {
+        self.entries(ModKey::SelfImmunity, ctx)
+            .any(|e| self.entry_value(e).is_some_and(|v| v > 0.))
+    }
+
+    pub(super) fn ailment_immunities(self) -> TagMask {
+        let mut immune = TagMask::NONE;
+        for (_, tag) in TagMask::AILMENTS {
+            if self.immune(tag.ailment_ctx()) {
+                immune |= tag;
+            }
+        }
+        immune
     }
 }

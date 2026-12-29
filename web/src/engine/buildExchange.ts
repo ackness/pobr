@@ -13,21 +13,24 @@ export function pobStageMetadata({ meta }: ImportedBuild): ParsedBuildMeta {
   const slotItemIds: ParsedBuildMeta["slotItemIds"] = {};
   const weaponSetSlotIds: ParsedBuildMeta["weaponSetSlotIds"] = [{}, {}, {}];
   const jewelSocketItemIds: Record<number, string> = {};
-  const slots = new Map<string, keyof typeof slotItemIds>();
+  const slots = new Map<string, { assignedSlot?: keyof typeof slotItemIds; importedSlot?: string }>();
   for (const [slot, id] of Object.entries(meta.slotItemIds ?? {})) {
     if (slot.startsWith("Jewel ")) {
       jewelSocketItemIds[Number(slot.slice(6))] = id;
       continue;
     }
     const paper = SLOT_NAME_TO_PAPER[slot];
-    if (!paper) continue;
+    if (!paper) {
+      slots.set(id, { importedSlot: slot });
+      continue;
+    }
     if (paper === "weapon1" || paper === "weapon2") {
       const set = weaponSetForSlot(slot);
       weaponSetSlotIds[set - 1][paper] = id;
       if (set !== meta.activeWeaponSet) continue;
     }
     slotItemIds[paper] = id;
-    slots.set(id, paper);
+    slots.set(id, { assignedSlot: paper });
   }
   return {
     slotItemIds,
@@ -35,7 +38,7 @@ export function pobStageMetadata({ meta }: ImportedBuild): ParsedBuildMeta {
     jewelSocketItemIds,
     items: Object.entries(meta.vaultItems ?? {}).map(([id, raw]) => ({
       ...parseRawItemText(id, raw),
-      assignedSlot: slots.get(id),
+      ...slots.get(id),
     })),
   };
 }
@@ -67,7 +70,7 @@ export function parseBuildFile(text: string, filename: string): BuildSpec | null
 export function equippedItems(
   stage: Pick<
     BuildStageEntry,
-    "activeWeaponSet" | "slotItemIds" | "slotItemTexts" | "weaponSetSlotIds" | "jewelSocketItemIds"
+    "activeWeaponSet" | "slotItemIds" | "slotItemTexts" | "weaponSetSlotIds" | "jewelSocketItemIds" | "vaultItems"
   >,
 ) {
   const items = [];
@@ -90,6 +93,9 @@ export function equippedItems(
   }
   for (const [node, id] of Object.entries(stage.jewelSocketItemIds ?? {})) {
     items.push({ slot: `Jewel ${node}`, node, id });
+  }
+  for (const { id, importedSlot } of stage.vaultItems ?? []) {
+    if (importedSlot) items.push({ slot: importedSlot, id });
   }
   return items;
 }

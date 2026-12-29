@@ -23,11 +23,11 @@ pub(super) fn charge_kind(set: &SkillStatSetRecord) -> T {
 pub(super) enum Grant {
     Tempest([f64; 4]),
     Pinnacle([f64; 2]),
-    Sigil(V, [f64; 3], f64),
+    Sigil(V, [f64; 2], f64),
 }
 
 impl Grant {
-    pub(super) fn take(stats: &mut BTreeMap<&str, f64>) -> Option<Self> {
+    pub(super) fn take(stats: &mut BTreeMap<&str, f64>, limit: Option<&str>) -> Option<Self> {
         use super::take_stats;
         const STORM: [&str; 4] = [
             TEMPEST,
@@ -39,11 +39,7 @@ impl Grant {
             POWER,
             "elemental_power_elemental_damage_+%_final_per_power_charge",
         ];
-        const PHASES: [&str; 3] = [
-            SIGIL,
-            "base_circle_of_power_mana_%_spend_per_upgrade",
-            "base_number_of_sigil_of_power_allowed",
-        ];
+        const PHASES: [&str; 2] = [SIGIL, "base_circle_of_power_mana_%_spend_per_upgrade"];
         if let Some(v) = take_stats(stats, STORM) {
             stats.remove("do_not_apply_area_modifiers");
             return Some(Self::Tempest(v));
@@ -51,6 +47,9 @@ impl Grant {
         if let Some(v) = take_stats(stats, CHARGES) {
             stats.remove("base_skill_is_instant");
             return Some(Self::Pinnacle(v));
+        }
+        if limit != Some("base_number_of_sigil_of_power_allowed") {
+            return None;
         }
         let var = if stats.contains_key("circle_of_power_spell_damage_+%_final_per_stage") {
             V::SigilStages
@@ -141,13 +140,12 @@ pub(in crate::calc) fn apply(
                 row.insert("expected_charges_left".into(), left);
                 row.insert("more_elemental_pct".into(), snap.pinnacle);
             }
-            Grant::Sigil(_, [max, spend, limit], ms) => {
+            Grant::Sigil(_, [max, spend], ms) => {
                 row.insert(
                     "stage_mana_threshold".into(),
                     (snap.max_mana * spend / 100.).ceil(),
                 );
                 row.insert("max_stacks".into(), max);
-                row.insert("skill_limit".into(), limit);
                 row.insert("stack_interval_seconds".into(), ms / 1000.);
             }
         }

@@ -2,11 +2,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::StatSlot;
-use crate::calc::{ModView, StatSnapshot};
+use crate::calc::{ModView, ResolvedBuild, StatSnapshot, Survival};
 use crate::rules::{
     BindingRegistry, ConditionKey, EffectOp, ModKey as K, PluginId as P, ScenarioVar as V, StageId,
     TagMask as T,
 };
+
+pub(crate) const CORPSES: &str = "volatile_dead_base_number_of_corpses_to_consume";
 
 // These native offsets describe events within a use. They do not set repeat speed.
 pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
@@ -26,6 +28,20 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
         "slice_delay_ms" => ("slice_delay_seconds", Milliseconds),
         "comet_fall_time_ms" => ("impact_delay_seconds", Milliseconds),
         "aftershock_delay_ms" => ("aftershock_delay_seconds", Milliseconds),
+        "cascade_aftershock_spacing_area_%_override" => ("aftershock_spacing_pct", PercentPoints),
+        "cascade_aftershock_angle_offset_override" => ("aftershock_angle_degrees", Flat),
+        "base_minimum_channel_time_ms" => ("minimum_channel_seconds", Milliseconds),
+        "channel_skill_end_animation_duration_override_ms" => {
+            ("channel_release_seconds", Milliseconds)
+        }
+        "active_skill_override_turn_duration_ms" => ("turn_seconds", Milliseconds),
+        "time_freeze_resistance_duration_ms" => ("time_freeze_resistance_seconds", Milliseconds),
+        "skill_combat_frenzy_x_ms_cooldown" => ("interval_seconds", Milliseconds),
+        "orb_of_storms_maximum_number_of_hits" => ("bolts_before_expiry", Flat),
+        "skill_lightning_rod_burst_delay_ms_override_on_damaging_lightning_rod" => {
+            ("lightning_rod_burst_delay_seconds", Milliseconds)
+        }
+        "melee_dash_placement_added_range" => ("dash_placement_offset_m", Decimetres),
         "base_melee_dash_range" => ("base_dash_range_m", Decimetres),
         "range_backflip_conditional_distance" => ("backstep_range_m", Decimetres),
         _ => return None,
@@ -34,14 +50,45 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
 
 pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> {
     let mut group = |id, fields: &[&str]| {
-        reg.register_multi(
-            fields.iter().map(|s| s.to_string()).collect(),
-            vec![EffectOp::Plugin {
-                id,
-                stage: StageId::PostPools,
-            }],
-        )
+        let ops = vec![EffectOp::Plugin {
+            id,
+            stage: StageId::PostPools,
+        }];
+        match fields {
+            [stat] => reg.register_single(*stat, ops),
+            _ => reg.register_multi(fields.iter().map(|s| s.to_string()).collect(), ops),
+        }
     };
+    group(
+        P::ProfaneRitual,
+        &["ritual_of_power_maximum_number_of_rituals"],
+    )?;
+    group(P::CorpseCores, &[CORPSES])?;
+    group(
+        P::RaiseShield,
+        &[
+            "raise_shield_base_retaliation_duration_ms",
+            "active_block_light_stun_threshold_+%_final",
+            "active_skill_heavy_stun_decay_after_action_delay_ms",
+            "active_skill_does_not_decay_heavy_stun_during_action",
+            "always_light_stun",
+        ],
+    )?;
+    group(
+        P::WardboundMinions,
+        &[
+            "base_number_of_wardbound_minions_allowed",
+            "wardbound_minion_maximum_number_of_casts",
+            "wardbound_minions_summon_minion_for_every_X_runic_ward_spent",
+        ],
+    )?;
+    group(
+        P::LivingBomb,
+        &[
+            "living_bomb_base_number_of_bombs_allowed",
+            "living_bomb_damage_threshold_%_of_ailment_threshold",
+        ],
+    )?;
     group(
         P::FrenzyStrikes,
         &[
@@ -101,6 +148,11 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
 /// Fixed-size arrays are checked at the binding boundary, before any modifiers apply.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Action {
+    RaiseShield([f64; 5]),
+    Wardbound([f64; 3]),
+    Bomb([f64; 2]),
+    Ritual(f64),
+    Cores(f64),
     Frenzy([f64; 12]),
     Power([f64; 3]),
     Flame([f64; 6]),
@@ -119,6 +171,11 @@ impl Action {
             )
         }
         let action = match id {
+            P::RaiseShield => Self::RaiseShield(values(slots)?),
+            P::WardboundMinions => Self::Wardbound(values(slots)?),
+            P::LivingBomb => Self::Bomb(values(slots)?),
+            P::ProfaneRitual => Self::Ritual(values::<1>(slots)?[0]),
+            P::CorpseCores => Self::Cores(values::<1>(slots)?[0]),
             P::FrenzyStrikes => Self::Frenzy(values(slots)?),
             P::PowerStrikes => Self::Power(values(slots)?),
             P::FlameStrikes => Self::Flame(values(slots)?),
@@ -126,15 +183,34 @@ impl Action {
             P::ShieldWall => Self::Wall(values(slots)?),
             P::DarkEffigyTargetCount => return None,
         };
+        let positive_count = |n: f64| n >= 1. && n.fract() == 0.;
         // Require the charge locks, dismemberment and wall segment flags.
         match action {
+            Self::RaiseShield([window, threshold, delay, 1., 1.])
+                if window > 0. && threshold > -100. && delay >= 0. =>
+            {
+                Some(action)
+            }
+            Self::Wardbound(values) if values.into_iter().all(positive_count) => Some(action),
+            Self::Bomb([limit, threshold]) if positive_count(limit) && threshold > 0. => {
+                Some(action)
+            }
+            Self::Ritual(n) | Self::Cores(n) if positive_count(n) => Some(action),
             Self::Frenzy([min, per, .., 1., 1.]) if min >= 1. && per > 0. => Some(action),
             Self::Power([per, _, 1.]) if per > 0. => Some(action),
             Self::Flame([base, per, _, _, taken, 1.]) if base >= 1. && per >= 0. && taken >= 0. => {
                 Some(action)
             }
             Self::Wave([_, steps, limit]) if steps >= 1. && limit > 0. => Some(action),
-            Self::Wall([1., ..]) => Some(action),
+            Self::Wall([1., _, limit, ..]) if positive_count(limit) => Some(action),
+            _ => None,
+        }
+    }
+
+    pub fn limit_scope(self) -> Option<T> {
+        match self {
+            Self::Wardbound(_) => Some(T::MINION),
+            Self::Ritual(_) | Self::Bomb(_) | Self::Wall(_) => Some(T::NONE),
             _ => None,
         }
     }
@@ -143,7 +219,14 @@ impl Action {
         match self {
             Self::Frenzy(_) => T::FRENZY,
             Self::Power(_) => T::POWER,
-            Self::Wall(_) | Self::Wave(_) | Self::Flame(_) => T::NONE,
+            Self::RaiseShield(_)
+            | Self::Wall(_)
+            | Self::Wave(_)
+            | Self::Flame(_)
+            | Self::Ritual(_)
+            | Self::Cores(_)
+            | Self::Wardbound(_)
+            | Self::Bomb(_) => T::NONE,
         }
     }
 
@@ -169,7 +252,12 @@ impl Action {
                 conds.insert(ConditionKey::ShieldWallSlammed);
                 vars.extend([V::SecondsSinceShieldWallPlaced, V::ShieldWallSegmentDamage]);
             }
-            Self::Wave(_) => {}
+            Self::RaiseShield(_)
+            | Self::Wardbound(_)
+            | Self::Bomb(_)
+            | Self::Ritual(_)
+            | Self::Cores(_)
+            | Self::Wave(_) => {}
         }
     }
 }
@@ -183,12 +271,15 @@ pub(crate) struct SkillUse {
 
 impl SkillUse {
     pub fn new(
-        action: Option<Action>,
-        params: &BTreeMap<String, (f64, crate::StatOrigin)>,
+        resolved: &ResolvedBuild,
         p: ModView<'_>,
         s: &StatSnapshot,
         ctx: T,
+        ward_cost: Option<f64>,
+        ailment_threshold: Option<f64>,
+        survival: &Survival,
     ) -> Self {
+        let params = &resolved.active_skill_stats;
         let mut out = Self {
             speed: 1.,
             damage: 1.,
@@ -198,10 +289,20 @@ impl SkillUse {
         let mut put = |id: &str, v: f64| {
             out.stats.insert(id.to_owned(), v);
         };
+        if let Some(limit) = resolved.limit {
+            put("skill_limit", p.skill_limit(ctx, limit));
+        }
+        let hits = p.base(K::ObjectHitLimit, ctx);
+        if hits > 0. {
+            put("object_hit_limit", hits);
+        }
         for (id, &(v, _)) in params {
             if let Some((name, unit)) = detail(id) {
                 put(name, unit.normalize(v));
             }
+        }
+        if let Some(shade) = resolved.shade {
+            shade.report(p, ctx, &mut put);
         }
         if ctx.matches(T::FISSURE, T::NONE) {
             let count = p.base(K::BaseFissures, ctx).max(1.)
@@ -213,11 +314,81 @@ impl SkillUse {
                 put("extra_branches_per_fissure", branches / 100.);
             }
         }
-        let Some(action) = action else { return out };
+        let Some(action) = resolved.action else {
+            return out;
+        };
         let count = |var| s.var(var).max(0.).floor();
         let (charges, double, left) = p.charge_use(action.charges());
         // One normal-speed action is either a windup or the initial hit.
         let (first, extra, per, speed, step) = match action {
+            Action::RaiseShield([ms, threshold, delay, ..]) => {
+                put("shield_bash_window_seconds", ms / 1000.);
+                // Raising the shield trades evasion for avoidance of Heavy Stun buildup.
+                if let Some(chance) = survival.evade_chance {
+                    put("raised_heavy_stun_avoidance_pct", chance);
+                }
+                put(
+                    "raised_light_stun_threshold",
+                    survival.stun_threshold * (1. + threshold / 100.),
+                );
+                put("heavy_stun_decay_delay_after_release", delay / 1000.);
+                let cannot_stun = p.flag(crate::FlagId::CannotBuild, ctx | T::STUN);
+                put(
+                    "shield_bash_light_stun_pct",
+                    if cannot_stun { 0. } else { 100. },
+                );
+                return out;
+            }
+            Action::Wardbound([base, casts, step]) => {
+                // This is a temporary minion cap, independent of elemental skill limits.
+                let limit = p.skill_limit(T::MINION, base);
+                put("wardbound_limit", limit);
+                put("casts_per_wardbound", casts);
+                if let Some(cost) = ward_cost {
+                    // The initial payment is modified by cost efficiency. Only surplus
+                    // Ward buys additional casters, at the skill's native step.
+                    let ward = s.ward.floor();
+                    let n = if ward >= cost {
+                        1. + ((ward - cost) / step).floor()
+                    } else {
+                        0.
+                    };
+                    put("ward_spent", if n > 0. { ward } else { 0. });
+                    let summoned = n.min(limit);
+                    put("wardbound_summoned", summoned);
+                    put("wardbound_cast_limit", summoned * casts);
+                }
+                return out;
+            }
+            Action::Bomb([limit, threshold]) => {
+                put("living_bomb_limit", p.skill_limit(ctx, limit));
+                put("bomb_threshold_pct", threshold);
+                if let Some(t) = ailment_threshold.filter(|t| *t > 0.) {
+                    put(
+                        "bomb_damage_required",
+                        t * p.enemy_threshold_mult(T::AILMENT) * threshold / 100.,
+                    );
+                }
+                return out;
+            }
+            Action::Ritual(limit) | Action::Cores(limit) => {
+                let maximum = if matches!(action, Action::Ritual(_)) {
+                    put("ritual_limit", p.skill_limit(ctx, limit));
+                    p.grant_charges(T::POWER, 1., "per_ritual", &mut put);
+                    1.
+                } else {
+                    limit
+                };
+                // Retention prevents destruction, not consumption or its rewards.
+                let chance = p.base(K::CorpseRetention, ctx).clamp(0., 100.);
+                put("max_corpses_per_use", maximum);
+                put("corpse_retention_pct", chance);
+                put(
+                    "expected_corpses_destroyed_at_limit",
+                    maximum * (1. - chance / 100.),
+                );
+                return out;
+            }
             Action::Frenzy([min, per, speed, step, n, m, r, radius, growth, cap, _, _]) => {
                 if charges < min {
                     out.speed = 0.;
@@ -263,7 +434,7 @@ impl SkillUse {
                     out.damage = (1. + early / 100.).max(0.);
                 }
                 let span = length * p.mult(K::WallLength, ctx) / 10.;
-                put("max_wall_span_m", limit * span);
+                put("max_wall_span_m", p.skill_limit(ctx, limit) * span);
                 if p.flag(crate::FlagId::WallOnFissure, ctx) {
                     put("fissure_wall_length_m", span);
                 }

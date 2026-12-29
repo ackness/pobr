@@ -329,6 +329,11 @@ fn check_support_targets(pack: &Arc<GamePack>, destruction: &SupportSpec, master
         }
     };
     check_archer(&bolt, mastery, 234.6, 234.6, 1e-6);
+    let chaos = support(
+        "SupportAddedChaosDamagePlayer",
+        &[("non_skill_base_all_damage_%_to_gain_as_chaos", 20.)],
+    );
+    check_archer(&bolt, &chaos, 234.6, 234.6 * 1.2, 1e-6);
 
     // Minion Mastery on the summoning gem does propagate to the archer.
     summoner.level = 50;

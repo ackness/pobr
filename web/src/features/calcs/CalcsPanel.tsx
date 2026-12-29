@@ -14,7 +14,7 @@ import { LocalStats } from "./LocalStats";
 import { useSourceLabels } from "./sourceLabels";
 
 const filters = {
-  all: "calcs.filterAll", input: "calcs.filterInput", live: "calcs.filterLive",
+  all: "calcs.filterAll", input: "calcs.filterInput", live: "calcs.filterLive", complex: "calcs.filterComplex",
   combat: "calcs.filterCombat", flask: "calcs.filterFlaskCharm", buff: "calcs.filterBuffs", parse: "calcs.filterParse",
 } as const;
 type CoverageFilter = keyof typeof filters;
@@ -22,6 +22,7 @@ type CoverageFilter = keyof typeof filters;
 function category({ reason, stat_id }: UnsupportedEntry): CoverageFilter {
   if (reason.startsWith("missing_scenario_input:")) return "input";
   if (reason === "in_game_random_effect") return "live";
+  if (reason === "complex_mechanic") return "complex";
   if (reason.startsWith("unmodeled_buff_") || reason === "unmodeled_curse_stat" || reason === "conflicting_duplicate_buff") return "buff";
   if (reason === "unmatched_item_line" || reason === "ambiguous_item_line") return "parse";
   return /flask|charm|^local_(max_)?charges/i.test(stat_id) || reason.includes("flask") ? "flask" : "combat";

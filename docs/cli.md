@@ -43,7 +43,7 @@ max_life,1243,true,0,0
 fire_res,75,true,0,0
 ```
 
-`import-code` writes a native `BuildSpec` to stdout. Check stderr for import warnings. Repeat `--locale-pack` for mixed-language item text, and use `decode-code @arc.txt` to inspect the original document. Keep the original code if you want to edit or re-export the build later.
+`import-code` writes a native `BuildSpec` to stdout. Check stderr for import warnings. Keep PoB2 item headers and base names in English. For mixed modifier lines, add `--locale-pack locale-zh-CN.json --locale-pack locale-zh-TW.json`. The game pack already includes English templates. Use `decode-code @arc.txt` to inspect the original document and keep it for editing or export.
 
 Pass payloads as inline JSON, `@file`, or `-` for stdin (at most one payload can read stdin). To avoid a temporary file, pipe `import-code` into `calc -b -` as in the [quick start](../README.md#calculate-your-first-build). Explicit `--build` and `--pack` flags override `POBR_BUILD` and `POBR_PACK`. Native game IDs require a pack, while small builds with explicit inputs also work without one.
 
@@ -107,7 +107,7 @@ pobr calc -b @arc.json --fields source_stats,metrics --compact
 
 Dotted paths become literal output keys, such as `"metrics.max_life": 1234.0`. Use zero-based indices like `deltas.0.delta`. For a list such as `ablate`, `--fields id,impact` selects fields per row. Coverage and verification verdicts stay in the output. If no path matches a nonempty report, the command exits 2 with empty stdout. Empty lists remain `[]`.
 
-A successful command can return `complete: false`. Read `coverage_gate.unsupported` and `coverage_gate.ambiguous` on both sides of a comparison. The [coverage guide](user-guide.md#read-calculation-coverage) explains missing inputs and random effects.
+A successful command can return `complete: false`. Each `calc` CSV row repeats the coverage status and counts for the whole evaluation. Read `coverage_gate.unsupported` and `coverage_gate.ambiguous` on both sides of a comparison. The [coverage guide](user-guide.md#read-calculation-coverage) explains missing inputs and random effects.
 
 ### Exit codes
 

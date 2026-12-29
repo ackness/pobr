@@ -1,0 +1,182 @@
+//! Effects on the current enemy, evaluated before defences and player hits.
+use crate::TargetSel;
+use crate::calc::{ModStore, StatSnapshot, area_radius, enemy_debuff_mult};
+
+// A hit grants a debuff for subsequent events. Never assume a first hit has already landed.
+pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
+    use crate::{ConditionKey as C, FlagId as F, ModKey as K, ScenarioVar as V, TagMask as T};
+    // Slowing a target's timers by 75% quadruples elapsed duration.
+    snap.debuff_duration = mods
+        .view(TargetSel::Enemy, snap)
+        .mult(K::EnemyExpiry, T::NONE)
+        .max(0.25)
+        .recip();
+    let p = mods.view(TargetSel::Player, snap);
+    let limit = crate::resolve::curse_limit(
+        p.base(K::CurseLimit, T::CURSE),
+        p.flag(F::HexMaster, T::NONE),
+    );
+    if snap.has_cond(C::EnemyArmourBroken) {
+        let types = [T::FIRE, T::COLD, T::LIGHTNING, T::CHAOS]
+            .into_iter()
+            .filter(|&t| p.flag(F::BrokenArmourHits, t))
+            .fold(T::PHYS, T::union);
+        let effect = p.mult(K::BrokenArmourEffect, T::NONE);
+        let sunder = if snap.has_cond(C::EnemyArmourSundered) {
+            p.base(K::BrokenArmourEffect, T::NONE).max(25.)
+        } else {
+            0.
+        };
+        if !p.flag(F::ArmourOverbreak, T::NONE) {
+            snap.enemy_armour = 0.;
+        }
+        snap.broken_hits = (types, (25. * effect).floor() + (sunder * effect).floor());
+    }
+    let p = mods.view(TargetSel::Player, snap);
+    let collect = p.flag(F::CollectOnStealthBreak, T::NONE);
+    let radius = area_radius(40., p.presence_area());
+    let wasting = p.flag(F::WastingOnHit, T::NONE);
+    let penalty = 50. * p.mult(K::BuffEffect, T::WASTING).max(0.);
+    let wasting_time = 6. * snap.debuff_duration;
+    let active = wasting && snap.within(V::SecondsSinceHitOnTarget, wasting_time);
+    // Undistanced encounters use the in-Presence target. Distance overrides that assumption.
+    snap.set_condition(
+        C::EnemyInPresence,
+        snap.enemy_distance.is_none_or(|d| d <= radius * 10.),
+    );
+    if active {
+        snap.conditions.insert(C::EnemyWasting);
+    }
+    if snap.var(V::WitheredStacks) == 0.
+        && mods
+            .view(TargetSel::Player, snap)
+            .flag(F::WitherOnEntry, T::NONE)
+    {
+        snap.vars.insert(V::WitheredStacks, 1.);
+    }
+    let p = mods.view(TargetSel::Player, snap);
+    let blind_duration = 4. * p.mult(K::BuffDuration, T::BLIND);
+    let blind = blind_duration * snap.debuff_duration;
+    let shock_blinds = p.flag(F::BlindOnShock, T::NONE);
+    let aura = p.base(K::PresenceSlow, T::NONE);
+    let slow = if snap.has_cond(C::EnemyInPresence) {
+        aura * p.mult(K::SlowPotency, T::AURA) * enemy_debuff_mult(&snap.conditions)
+    } else {
+        0.
+    };
+    let hinder = if snap.has_cond(C::EnemyHindered) || p.flag(F::EnemyHindered, T::NONE) {
+        30.
+    } else {
+        p.base(K::HinderMagnitude, T::NONE)
+    } * p.mult(K::SlowPotency, T::HINDER)
+        * enemy_debuff_mult(&snap.conditions);
+    let guaranteed =
+        |tag, seconds| can_hit && snap.after_hit(seconds) && p.chance_on_hit(T::NONE, tag) >= 1.;
+    let exposure =
+        p.flag(F::NearbyExposure, T::NONE) || guaranteed(T::EXPOSURE, 4. * snap.debuff_duration);
+    let blind_clock = V::SecondsSinceBlindingTarget;
+    let blind_on_hit = |seconds| {
+        snap.within(blind_clock, seconds)
+            || !snap.vars.contains_key(&blind_clock) && guaranteed(T::BLIND, seconds)
+    };
+    // Only Blind inflicted with hits reflects. Enemy expiry never extends it on the player.
+    let reflected = p.flag(F::ReflectBlind, T::BLIND) && blind_on_hit(blind_duration);
+    for (state, granted) in [
+        (
+            C::EnemyBlinded,
+            p.flag(F::EnemyBlinded, T::NONE)
+                || blind_on_hit(blind)
+                || shock_blinds && snap.within(V::SecondsSinceShockingTarget, blind),
+        ),
+        (
+            C::EnemyDebilitated,
+            guaranteed(T::DEBILITATE, snap.debuff_duration)
+                || p.flag(F::WarcryDebilitate, T::NONE)
+                    && snap.within(V::SecondsSinceWarcryHit, snap.debuff_duration),
+        ),
+        (C::EnemyLowLife, p.flag(F::EnemyCountsAsLowLife, T::NONE)),
+        (C::EnemyHindered, hinder > 0.),
+        (C::EnemyIntimidated, p.flag(F::Intimidate, T::NONE)),
+    ] {
+        if granted {
+            snap.conditions.insert(state);
+        }
+    }
+    snap.global_exposure = exposure;
+    let p = mods.view(TargetSel::Player, snap);
+    let regen = p.mult_with_inc(
+        K::EnemyLifeRegen,
+        T::NONE,
+        if active { -penalty } else { 0. },
+    );
+    let crit = p.mult(K::EnemyCritChance, T::NONE);
+    let cannot_inflict = p.flag(F::EnemyCannotInflictElementalAilments, T::NONE);
+    let no_recharge = p.flag(F::EnemyCannotRechargeEs, T::NONE);
+    let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
+    let blind_effect = p.mult(K::BlindEffect, T::BLIND);
+    let stacks = snap.var(V::WitheredStacks);
+    if stacks > 0. {
+        let hits = [T::CHAOS, T::FIRE]
+            .into_iter()
+            .filter(|&t| p.flag(F::WitheredHits, t))
+            .fold(T::NONE, T::union);
+        snap.withered_pct = stacks * (5. * p.mult(K::WitheredEffect, T::NONE)).floor();
+        snap.withered_hits = hits;
+    }
+    let blind_penalty = (0.20 * blind_effect).clamp(0., 0.80);
+    if reflected {
+        snap.reflected_blind_penalty = blind_penalty;
+    }
+    if snap.has_cond(C::EnemyBlinded) {
+        snap.blind_penalty = blind_penalty;
+        if snap.has_cond(C::EnemyInPresence) && snap.var(V::BlindedEnemiesInPresence) < 1. {
+            snap.vars.insert(V::BlindedEnemiesInPresence, 1.);
+        }
+    }
+    if snap.var(V::BlindedEnemiesInPresence) >= 1. {
+        snap.stolen_sight = blind_effect;
+    }
+    if snap.has_cond(C::EnemyIntimidated) {
+        snap.intimidate_pct = intimidate;
+    }
+    let row = &mut snap.skill_use;
+    if limit != 1 || snap.conditions.contains(&C::EnemyCursedByYou) {
+        row.insert("curse_limit".into(), limit as f64);
+    }
+    if collect {
+        row.insert("stealth_pickup_radius_m".into(), radius);
+    }
+    if snap.enemy_distance.is_some() || radius != 4. {
+        row.insert("presence_radius_m".into(), radius);
+    }
+    if aura > 0. {
+        row.insert("presence_slow_pct".into(), slow);
+    }
+    if shock_blinds {
+        row.insert("blind_on_shock_seconds".into(), blind);
+    }
+    if hinder > 0. {
+        row.insert("hinder_slow_pct".into(), hinder);
+    }
+    if wasting {
+        row.insert("abyssal_wasting_seconds".into(), wasting_time);
+        row.insert("abyssal_wasting_regen_reduction_pct".into(), penalty);
+    }
+    if cannot_inflict {
+        row.insert("enemy_cannot_inflict_elemental_ailments".into(), 1.);
+    }
+    if no_recharge {
+        row.insert("enemy_es_recharge_mult".into(), 0.);
+    }
+    if blind != 4. || snap.vars.contains_key(&V::SecondsSinceBlindingTarget) {
+        row.insert("blind_duration_seconds".into(), blind);
+    }
+    for (name, multiplier) in [
+        ("enemy_life_regen_mult", regen),
+        ("enemy_crit_chance_mult", crit),
+    ] {
+        if multiplier != 1. {
+            row.insert(name.into(), 100. * multiplier.max(0.));
+        }
+    }
+}

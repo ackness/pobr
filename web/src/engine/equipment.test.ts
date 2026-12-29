@@ -60,6 +60,18 @@ const ironRing = { name: "Iron Ring", id: ring, slot_group: "ring" };
 const slots = [{ stat_id: "life", value: 20, is_local: false }];
 
 describe("equipment comparison", () => {
+  test("a wrapped modifier consumes both lines without covering an unrelated roll", () => {
+    const item = parseRawItemText("item", "Rarity: RARE\nName\nIron Ring\nImplicits: 0\nFirst\nSecond\nOther");
+    const candidate = { slots, source_lines: 2, stat_ids: ["life"], any_local: false, template: "" };
+    const last = { status: "unmatched" as const, raw_line: "Other" };
+    const picked = { status: "ambiguous" as const, raw_line: "First\nSecond", candidates: [candidate] };
+    expect(resolveEquipmentLines(item, [picked, last]).omitted).toBe(2);
+    expect(resolveEquipmentLines(item, [picked, last], { 0: 0 }).omitted).toBe(1);
+    expect(resolveEquipmentLines(item, [{ status: "resolved", ...candidate }, last])).toEqual({
+      slots, omitted: 1, resolved: 1,
+    });
+  });
+
   test("a pasted ring previews both positions and keeps only unresolved lines in coverage", async () => {
     const ctx = {
       ...engine(),
@@ -78,7 +90,7 @@ describe("equipment comparison", () => {
     expect(positions("weapon1")).toEqual(["ring1", "ring2"]);
     expect(positions("ring2")).toEqual(["ring2", "ring1"]);
     const raw =
-      "Item Class: Rings\nRarity: Rare\nName\nIron Ring\n--------\nItem Level: 80\n--------\nLife\nUnknown";
+      "Item Class: Rings\nRarity: Rare\nName\nIron Ring\n--------\nItem Level: 80\n--------\nLife\nUnknown\n--------\nCorrupted";
     const parsed = parseEquipmentText("paste", raw);
     expect(parsed.baseName).toBe(ironRing.name);
     const decoded = await decodeEquipment(ctx, "ring1", parsed, ring, "en");
@@ -94,20 +106,38 @@ describe("equipment comparison", () => {
       [60, false],
     ]);
     const { spec } = equipmentProbe(ctx, { slot: "ring2", item });
-    expect(spec.packets?.[0]).toMatchObject({ slots, provenance: { raw_text: raw, ring: 2 } });
+    expect(spec.packets?.[0]).toMatchObject({ slots, provenance: { raw_text: raw, ring: 2, counts_corrupted_item: true } });
     expect(spec.import_unsupported?.[0]).toMatchObject({ instance_id: "ui_slot:ring2", value: 1 });
     const controller = new AbortController();
     const late = decodeEquipment(ctx, "ring2", parsed, ring, "en", controller.signal);
     controller.abort();
     await expect(late).rejects.toThrow();
   });
-  test("replacing a white flask keeps its own quality and clears the old base", () => {
+  test("sceptre Spirit stays with the weapon, including an explicit zero", async () => {
+    const baseId = "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre4";
+    for (const [label, amounts] of [["Spirit", [157]], ["精魂", [0]], ["Spirit", [115, 150]]] as const) {
+      const header = amounts.map((n) => `${label}: ${n}`).join("\n");
+      const item = parseEquipmentText("1", `Rarity: NORMAL\nOmen Sceptre\n${header}\nImplicits: 0`);
+      const decoded = await decodeEquipment({ ...engine(), async decodeItemText() { return []; } }, "weapon2", item, baseId, "en");
+      const equipped = replaceSlotItem(createBlankBuild(), "weapon2", undefined, undefined, decoded);
+      expect(equipped.packets?.at(-1)).toMatchObject({
+        provenance: { entity_id: baseId, unique: false },
+        slots: amounts.map((value) => ({ stat_id: "base_spirit", value, is_local: false })),
+      });
+      const cleared = replaceSlotItem(equipped, "weapon2", undefined, undefined, whiteItem(baseId));
+      expect(cleared.packets).toEqual([]);
+    }
+  });
+  test("replacing a white flask keeps its own quality and rarity and clears the old base", () => {
     const old = "Metadata/Items/Flasks/FourFlaskLife1";
     const baseId = "Metadata/Items/Flasks/FourFlaskLife9";
     const build = equipped(["flask", old]);
     build.flask_quality = { [old]: 10 };
-    const next = replaceSlotItem(build, "flask1", undefined, undefined, whiteItem(baseId, 20));
+    build.flask_unique = { [old]: true };
+    const next = replaceSlotItem(build, "flask1", undefined, undefined, { ...whiteItem(baseId, 20), unique: false });
     expect(next.flask_quality).toEqual({ [baseId]: 20 });
+    expect(next.flask_unique).toEqual({ [baseId]: false });
+    expect(build.flask_unique).toEqual({ [old]: true });
     expect(build.flask_quality).toEqual({ [old]: 10 });
   });
   test("the sixth charm retains its own slot and quality on duplicate bases", () => {
@@ -479,5 +509,36 @@ describe("trade item import", () => {
     const decodedPaste = await decodeEquipment(ctx, "ring1", pasted, ring, "en");
     expect(decodedPaste.slots.map((s) => [s.stat_id, s.value])).toEqual([["str", 10]]);
     expect(decodedPaste.omitted).toBe(1);
+
+    // A 2-line wrapped modifier before a joined API line preserves index alignment and omission count.
+    const combined = parseTradeItems(JSON.stringify({
+      ...source,
+      runeMods: [],
+      implicitMods: [],
+      explicitMods: ["Wrapped A", "Wrapped B", "+10 to Strength\n+20 to maximum Life", "Grants Skill: Foo"],
+    }))[0]!.item;
+    const decodedCombined = await decodeEquipment(
+      {
+        catalog: null,
+        build: { ...createBlankBuild(), skip_base_implicits: true },
+        decodeItemText: async (text: string) => {
+          const rows = text.split("\n");
+          if (rows[0] === "Wrapped A" && rows[1] === "Wrapped B") {
+            return [
+              { status: "resolved" as const, source_lines: 2, slots: [{ stat_id: "wrapped", value: 1, is_local: false }] },
+              { status: "unmatched" as const, raw_line: rows[2] },
+            ];
+          }
+          return ctx.decodeItemText(text);
+        },
+      },
+      "ring1",
+      combined,
+      ring,
+      "en",
+    );
+    expect(decodedCombined.slots.map((s) => s.stat_id)).toEqual(["wrapped", "str", "life"]);
+    expect(decodedCombined.omitted).toBe(1);
+    expect(decodedCombined.splitDelta).toBe(1);
   });
 });

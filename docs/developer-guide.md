@@ -42,6 +42,10 @@ Pass a partial `BuildSpec` to `calc` or `open_session`. Unknown top-level fields
 
 PoB2 tree groups retain `skill_nodes` on import. The engine resolves the selected passive variant, drops a refunded buff from the evaluation and rejects a mismatched active grant.
 
+The optional `rune_slots` array stores PoB2 `[slotName, runeName]` pairs from the active item set. The engine resolves these separately from item sockets when the tree grants `enable_chakras`. Unverified grants, including duplicate sockets and item-local modifiers without an owning item, remain in the coverage report.
+
+Cadigan's Forge applies Ward cost efficiency only to the chosen skill. For a persistent choice, `buff_stats` reports the waived `base_spirit_reservation` and the flat `support_spirit_reservation` separately. Linked supports still contribute to reservation when Atziri's Communion converts it to life.
+
 The [HTTP Worker](../apps/worker/src/index.ts) accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value, including ambiguity. Tree rows use the same comparison against the original build.
 
 ### Plan passive paths and refunds
@@ -69,7 +73,7 @@ The [SDK](../packages/sdk/src/index.ts) and WASM share three import methods. Pas
 
 For PoB2, use `meta` alongside `build` for export. The selected skill determines `activeWeaponSet` when the saved set cannot use it. Use `slotItemIds` to look up original item text in `vaultItems`, including inactive weapon sets. Core applies campaign rewards once. The Web editor supplies missing Boss encounter defaults unless `hasNativeInputs` is true.
 
-The [one-shot CLI](cli.md#import-and-calculate) uses the same importer. `import-code` writes only `build` to stdout for `calc -b -`. You can repeat `--locale-pack`. Each locale must match the game pack. If the import has unresolved inputs, stderr receives one JSON object with `unmatched_item_lines` and `import_unsupported_count`. The build retains `import_unsupported` even with `--fields`.
+The [one-shot CLI](cli.md#import-and-calculate) uses the same importer. `import-code` writes only `build` to stdout for `calc -b -`. Repeat `--locale-pack` to add matching Chinese modifier templates. PoB2 and WeGame imports consider all loaded templates for each modifier before resolving ambiguity. Clipboard decoding uses the requested language. If the import has unresolved inputs, stderr receives one JSON object with `unmatched_item_lines` and `import_unsupported_count`. The build retains `import_unsupported` even with `--fields`.
 
 WASM accepts the serialized document without `op` in `exportBuildCode` and `exportPlannerFile`. The former returns the code directly. Parse the latter as JSON to read `json` and `warnings`. The [format tests](../crates/core/tests/m1_domains.rs) cover supported hints and rejection cases.
 
@@ -95,6 +99,8 @@ The `gem_effects` map resolves item and active skill IDs. `passive_skills` links
 
 Each stat description carries ordered `units` pairs. Multiply a displayed number by its scale and add its offset to recover the native value. Omitted units mean identity. Old packs used one sign and rate for a line, so reimport affected item text and build codes after upgrading.
 
+Item decoding returns one result per modifier. Wrapped descriptions have `source_lines` on each candidate. A single physical line omits this field. Blank lines and separators end a group. A resolved description can still contain unsupported effects, including historic jewel seeds whose passive replacements are unknown.
+
 ### Passive grants and supports
 
 The pack compiles Affinity selections by native tier and key. Each line can supply comma-separated modifier tags in `provenance.mod_tags`. Otherwise the engine uses the intersection and union of client modifier tags for the supplied `provenance.unique` rarity and flags any difference that changes an unlocked tier.
@@ -107,21 +113,41 @@ For Virtuous Barrier, `socketed_skills` lists the enabled active gems on this we
 
 ### Character and equipment
 
-Imported characters carry `base_pool_level`, the level at which `base_life` and `base_mana` were measured. Editing `level` applies +12 life and +4 mana per level before attributes and modifiers. Omit the field for fixed pools.
+Imported characters carry `base_pool_level`, the level at which `base_life` and `base_mana` were measured. Editing `level` applies +12 life and +4 mana per level before attributes and modifiers. Omit the field for fixed pools. New and imported characters start with 7 base Evasion at every level. An explicit `base_evasion` already includes this amount.
 
 For native equipment, attach `provenance.augments.names` to one packet per item using the canonical socketable names. The engine counts each socket by `SoulCoreTypes.Id` and applies Bonded grants before gem levels. Explicit counts override automatic counts. Reimport older builds to recover socket sources.
 
-An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, energy_shield, block]` and optional ward and quality. Positive displayed values take precedence. An absent value or zero uses the base with local rolls. Set the packet's `provenance.entity_id` to the base ID to distinguish armour slots. Rolled values feed both survival and shield attacks.
+An `item_armour_overrides` entry contains a slot, base ID, `[armour, evasion, energy_shield, block]` and optional ward and quality. Positive displayed values take precedence. An absent value or zero uses the base with local rolls. Set the packet's `provenance.entity_id` to the base ID to distinguish armour slots. Shield attacks use these local defences before global increases. A single combined stat adds armour and evasion before taking whole steps. Separate stats take their steps independently.
 
-The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` by base ID and use the same ID in each item's `provenance.entity_id`. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
+The game pack includes per-base data from `Flasks` and `ComponentCharges`. A missing row on an equipped flask or charm produces `missing_flask_properties`. For native builds, key `flask_quality` and `flask_unique` by base ID and use the same ID in each item's `provenance.entity_id`. Set `flask_unique` to true for unique flasks, false for other rarities and omit the entry for unknown rarity. The native export preserves this distinction even without clipboard text. Local rolls require one matching base and slot. The optional `scenario.charm_event` accepts a single event such as `"freeze"`. See [the SDK](../packages/sdk/src/index.ts) for the list.
+
+On a Sceptre, supply the displayed Spirit as one `base_spirit` stat, even when it is zero. Set the packet's `provenance.entity_id` to the equipped base ID. This value includes local rolls. Keep global Spirit modifiers on their own sources.
+
+Each flask or charm's optional `kill_charges` maps the killing skill ID to the immediate and additional four-second grants from one kill, starting empty.
 
 ### Observed events and minions
 
-To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false,"arrow":"diamond"}`. The optional arrow requires Cadiro’s Gambit. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
+For custom Rust rules, use `FlagId::CannotBuild` with the affected ailment or control tag. This replaces the separate Ignite, Shock, Bleed, Poison and Freeze flags. A restriction on the source damage uses `FlagId::CannotContribute` with both the damage type and the ailment. Equipment restrictions apply across the player's skills. A link applies only to its own skill.
+
+`WeaponSpec.base_poison_dps` and `BuildSpec.base_ignite_dps` supply base rates before ailment magnitude, speed and enemy mitigation. Each hand competes for the Poison cap after these modifiers.
+
+`ModKey::ResourceLoss` replaces `WardDrain`, `ManaDegenPct` and `RageLifeDegenPct`. Tag the resource and normalize the rate to units per second. Use `ModTag::PercentStat` for a percentage of the pool and `ModTag::PerVar` for stacks. Recovery modifiers scale regeneration before losses. A share of the player's base life regeneration references `StatRef::BaseLifeRegen`.
+
+On equipment with decoded rolls, set `Provenance.counts_corrupted_item` once on its first packet. The engine counts active items before applying equipment effects. Use `ScenarioVar::CorruptedItems` only for additional pieces without packets. Old builds with a single total continue to work.
+
+For defence gains, use `BaseLife`, `BaseMana` or `BaseEvasion` on `StatRef`. Energy Shield gained from another pool uses `ModKey::GainedEnergyShield` so it cannot convert again. Ward from body armour uses `ModKey::Ward` with `PerStat` on `BodyArmourAndEvasion` or `BodyEs`, replacing `WardFromBodyDef`.
+
+Use `AggMode::Total` for amounts added to a defence's total after increases and multipliers. Full conversions carry this amount separately to the destination's total. Keep it out of both base pools.
+
+For a share of equipped weapon damage, use `ModTag::PercentStat` with `StatRef::MainHandDamage(damage_type)` in place of `EffectOp::CrossActorSnapshot`. Bind each eligible type to base attack damage on the recipient. The grant preview and the selected minion read the same entries.
+
+Bind flat and percentage-derived Deflection to `ModKey::DeflectionRating` with `PercentStat` for armour or evasion contributions. This replaces `DeflectionFromArmour` and `DeflectionFromEvasion`. `DeflectChanceLuck` replaces `FlagId::LuckyDeflect` and accepts either sign. Elemental armour steps use `ArmourAppliesToElem` with `PerStat` on `DeflectChance` or `LowElementalResists`, replacing `ArmourToElemPerLowRes`.
+
+To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false}`. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
 
 For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.
 
-To model rare kills, supply `scenario.stolen_mods` as pairs of player modifier ID and elapsed seconds, for example `[["PlayerMonsterDamageGainedAsFire1", 3]]`. Use `[]` for no active effects. The item must be present. Repeated active IDs, invalid elapsed times and unknown active IDs invalidate the observation. The UI catalog lists direct fixed grants. Individual stats still go through normal binding and coverage checks.
+Shared missing inputs use `missing_scenario_input:<field>`. Only offer an input for this reason. Unknown live rolls (`in_game_random_effect`) and deferred event sequences (`complex_mechanic`) stay in the coverage gate. Existing saves may contain `scenario.stolen_mods` or `scenario.projectile.arrow`. These values can round-trip but have no numerical effect.
 
 For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
 
@@ -129,7 +155,9 @@ Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a 
 
 ### Reading a report
 
-Full evaluations return optional `skill_use` for the selected action, `flasks` by `equipped_bases` position, `buff_stats` by native effect ID (including uniquely identified granted skills), `self_effects` by debuff, `derived_conditions` for scenario conditions automatically enabled by equipped items, skills, passives or vars, and `relevant_conditions` / `relevant_vars` for user-controlled conditions and numeric counters referenced by the current build (without auto-enabling them). Only non-default debuff modifiers appear. `self_ailment_duration_mult` covers all ailments and `self_ailment_avoidance` covers shared elemental avoidance. A `_mult` value of 100 means unchanged, `_pct` uses percentage points, `_seconds` measures time and `radius_m` uses metres. `skill_use.strikes_per_use` and `expected_charges_left` are expectations over charge effects and can be fractional. These details are separate from the compact batch metric array.
+Independent skill damage rates appear under `skill_use` as `<damage_type>_dot_dps`. Each contributes once to `combined_dps`. For the same critical averaging as imported builds, set `scenario.apply_crit_average` to `true` when constructing a native build. Ignite overlap also requires `enemy_ailment_threshold` or `enemy_level`.
+
+Full evaluations return optional `skill_use` for the selected action, `flasks` by `equipped_bases` position, `buff_stats` by native effect ID (including uniquely identified granted skills), `self_effects` by effect, `derived_conditions` for scenario conditions automatically enabled by equipped items, skills, passives or vars, and `relevant_conditions` / `relevant_vars` for user-controlled conditions and numeric counters referenced by the current build (without auto-enabling them). Recoup groups use `*_taken_pct` for total percentages by damage type and `*_prevented_pct` for percentages of prevented damage. The common life and mana rates remain in the batch metrics. Only non-default modifiers appear. `self_ailment_duration_mult` covers all ailments and `self_ailment_avoidance` covers shared elemental avoidance. A `_mult` value of 100 means unchanged, `_pct` uses percentage points, `_seconds` measures time and `radius_m` uses metres. `skill_use.strikes_per_use` and `expected_charges_left` are expectations over charge effects and can be fractional. These details are separate from the compact batch metric array.
 
 Imported equipment can carry the preview’s original values in `provenance.rolls`. Replace the entire packet when editing a roll. The engine rebuilds bonuses and reflected lines after each edit, using `provenance.ring` (1–3) and `provenance.reflection` (modifier and source IDs). Reimport older PoB2 codes to populate these fields. Socketed augment scaling requires the matching pack and a complete set of tagged item lines. The importer accepts either raw or fully scaled values and reports unverified modifiers.
 
@@ -161,7 +189,7 @@ git -C . diff --check origin/master...HEAD
 
 [The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 binaries and checks data identity across archives. Use a manual Release from `master` for website deployments, including RCs.
 
-For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. For the optional PoB2 comparison, set `POBR_POB2_SAMPLE_CODE` to a private file outside Git. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
+For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. Set `POBR_POB2_SAMPLE_CODE` to a private file outside Git to test import and passive coverage on one real build. This test does not run PoB2. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
 
 ```sh
 data="$PWD/web/public/data"

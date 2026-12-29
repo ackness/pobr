@@ -18,10 +18,15 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionCritRecently", C::CritRecently),
     ("conditionTriggeredSkillRecently", C::TriggeredSkillRecently),
     ("conditionBeenHitRecently", C::BeenHitRecently),
+    ("conditionBlockedRecently", C::BlockedRecently),
     ("conditionMoving", C::WhileMoving),
     ("conditionSprinting", C::Sprinting),
     ("conditionInDodgeRoll", C::DodgeRolling),
     ("conditionDodgeRolledRecently", C::DodgeRolledRecently),
+    (
+        "conditionUsedTravelSkillRecently",
+        C::UsedTravelSkillRecently,
+    ),
     ("conditionLowLife", C::OnLowLife),
     ("conditionLowMana", C::OnLowMana),
     ("conditionEnemyIgnited", C::EnemyIgnited),
@@ -81,6 +86,9 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionChannelling", C::Channelling),
 ];
 pub(crate) const VARS: &[(&str, V)] = &[
+    ("multiplierCombo", V::Combo),
+    ("multiplierChannelling", V::ChannellingSeconds),
+    ("stoicismSeconds", V::StoicismSeconds),
     ("nearbySecondaryEnemyCount", V::NearbySecondaryEnemies),
     ("multiplierArmourBreak", V::EnemyArmourRemoved),
     ("multiplierWitheredStackCount", V::WitheredStacks),
@@ -92,6 +100,7 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("configResonanceCount", V::TrinityResonance),
     ("elementalConfluxElement", V::ConfluxElement),
     ("multiplierRage", V::Rage),
+    ("reservedNightguard", V::ReservedNightguard),
     ("multiplierWarcryPower", V::WarcryPower),
     ("decayInflictedPerSecond", V::ExternalDecayPerSecond),
     ("windDancerStacks", V::WindDancerStacks),
@@ -157,6 +166,7 @@ impl Inputs<'_> {
                     "enemyLevel" => (1.0..=100.0).contains(&v),
                     "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
                     MANA => (0.0..=100.0).contains(&v),
+                    "reservedNightguard" | "multiplierChannelling" | "stoicismSeconds" => v >= 0.,
                     _ if key == "multiplierNearbyRareOrUniqueEnemies"
                         || CHARGES.iter().any(|&(_, name)| key == name) =>
                     {
@@ -218,6 +228,15 @@ pub(super) fn read(
             sc.conditions.insert(cond);
         }
     }
+    for key in [
+        "conditionBlockedAttackRecently",
+        "conditionBlockedSpellRecently",
+        "conditionActiveBlockedRecently",
+    ] {
+        if input.enabled(key) {
+            sc.conditions.insert(C::BlockedRecently);
+        }
+    }
     for &(key, var) in VARS {
         if let Some(value) = input.number(key) {
             sc.vars.insert(var, value);
@@ -266,8 +285,10 @@ pub(super) fn read(
     if input.enabled("conditionEnemyCriticalWeakness")
         && (stacks.is_some() || !input.nodes.contains_key(weakness))
     {
-        sc.vars
-            .insert(V::CriticalWeaknessStacks, stacks.unwrap_or(10.));
+        sc.vars.insert(
+            V::CriticalWeaknessStacks,
+            stacks.unwrap_or(crate::calc::CRITICAL_WEAKNESS_LIMIT),
+        );
     }
     for (i, k) in EXPOSURES.into_iter().enumerate() {
         if input.enabled(k) {

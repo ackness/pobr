@@ -6,6 +6,7 @@ import type { BuildDocument } from "./buildExchange";
 import type {
   SimulationPatch,
   BuildSpec,
+  ImportedBuild,
   MetricId,
   PlanRequest,
   SlotKind,
@@ -71,11 +72,12 @@ async function loadEngine() {
 
   // English clipboard templates ship with the game pack. Names and other languages
   // are only needed by particular codecs, never by the numerical evaluator.
-  const locales = new Map<Locale, Promise<void>>();
+  const locales = new Map<Locale, Promise<void> | "ready">();
   function loadLocale(lang: Locale) {
     if (!locales.has(lang)) {
       locales.set(lang, fetchBytes(`/data/locale-${lang}.json`).then((bytes) => {
         client.loadLocalePack(bytes);
+        locales.set(lang, "ready");
       }).catch((error) => {
         locales.delete(lang);
         throw error;
@@ -83,10 +85,25 @@ async function loadEngine() {
     }
     return locales.get(lang);
   }
-  return { client, patch: meta.game_patch ?? "unknown", loadLocale };
+  const itemLocales = ["zh-CN", "zh-TW"] as const;
+  const loadItemLocales = () => Promise.all(itemLocales.map(loadLocale));
+  async function importCode(code: string) {
+    const result = client.importBuildCode(code) as ImportedBuild;
+    if (itemLocales.every((lang) => locales.get(lang) === "ready")) return result;
+    // A previous clipboard paste may have loaded only one of two matching languages.
+    const han = (s: string) => /\p{Script=Han}/u.test(s);
+    if (Object.values(result.meta.vaultItems ?? {}).some(han) ||
+        result.build.import_unsupported?.some((entry) => han(entry.stat_id))) {
+      await loadItemLocales();
+      return client.importBuildCode(code);
+    }
+    return result;
+  }
+  return { client, patch: meta.game_patch ?? "unknown", loadLocale, loadItemLocales, importCode };
 }
 
-async function dispatch(msg: WorkerCall, { client, patch, loadLocale }: Awaited<ReturnType<typeof loadEngine>>) {
+async function dispatch(msg: WorkerCall, engine: Awaited<ReturnType<typeof loadEngine>>) {
+  const { client, patch, loadLocale } = engine;
   switch (msg.op) {
     case "health":
       return { status: "ok", runtime: "pobr-wasm-worker", pack: patch, locale: activeLocale };
@@ -94,14 +111,14 @@ async function dispatch(msg: WorkerCall, { client, patch, loadLocale }: Awaited<
       activeLocale = msg.locale;
       return { ok: true };
     case "importBuildCode":
-      return client.importBuildCode(msg.code);
+      return engine.importCode(msg.code);
     case "exportBuildCode":
     case "exportPlannerFile":
       await loadLocale("en");
       return client[msg.op](msg.doc);
     case "importPlannerFile":
     case "importWeGameJson":
-      await loadLocale(msg.op === "importPlannerFile" ? "en" : "zh-CN");
+      await (msg.op === "importPlannerFile" ? loadLocale("en") : engine.loadItemLocales());
       return client[msg.op](msg.rawJson);
     case "decodeItemText":
       if (msg.locale !== "en") await loadLocale(msg.locale);

@@ -62,15 +62,66 @@ fn e3_case3_dual_wield_poison_cap_competition() {
         ..main_hand(0., 1., 5.)
     };
     for (ignore_cap, expected) in [(false, 100.0), (true, 140.0)] {
-        let build = BuildSpec {
+        let mut build = BuildSpec {
             weapons: vec![
                 weapon(SlotKind::WeaponMain, 100.0, false),
                 weapon(SlotKind::WeaponOff, 40.0, ignore_cap),
             ],
             ..Default::default()
         };
-        let report = eval_build(build, &[PoisonDps]);
-        approx(report.metrics[&PoisonDps], expected);
+        let dps = |b| eval_build(b, &[PoisonDps]).metrics[&PoisonDps];
+        approx(dps(build.clone()), expected);
+        build.scenario.enemy_resists[pobr_core::DamageType::Chaos.idx()] = 50.;
+        common::add_stat(&mut build, "speed", "faster_poison_%", 20.);
+        approx(dps(build.clone()), expected * 1.2 * 0.5);
+        common::add_stat(&mut build, "blocked", "deal_no_damage_over_time", 1.);
+        approx(dps(build), 0.);
+    }
+}
+
+#[test]
+fn both_hands_fill_the_same_poison_limit() {
+    use DualWieldMode::{Alternating, Simultaneous};
+    // At 1 APS for four seconds, alternating hands supply two 20 and two 12 DPS rolls.
+    for (mode, extra, bypass, stacks, dps) in [
+        (Alternating, 2., false, 3., 52.),
+        (Alternating, 4., false, 4., 64.),
+        (Simultaneous, 3., false, 4., 80.),
+        (Alternating, 0., true, 3., 44.),
+    ] {
+        let mut b = dual_wield(mode, 1.);
+        let off = &mut b.weapons[1];
+        off.base_phys_min = 60.;
+        off.base_phys_max = 60.;
+        off.ignore_poison_cap = bypass;
+        common::add_stat(&mut b, "chance", "global_poison_on_hit", 1.);
+        common::add_stat(&mut b, "limit", common::EXTRA_POISON_STACKS, extra);
+        let r = eval_build(b, &[PoisonDps]);
+        approx(r.skill_use["poison_active_stacks"], stacks);
+        approx(r.skill_use["poison_dps_per_stack"], dps / stacks);
+        approx(common::complete_metrics(r)[&PoisonDps], dps);
+    }
+}
+
+#[test]
+fn both_hands_build_flammability_on_the_same_target() {
+    use DualWieldMode::{Alternating, Simultaneous};
+    // At 2% per hit, eight hits give 16% and sustain 5 × 0.16 Ignites.
+    for (mode, sustained, rate, chance, dps) in [
+        (Alternating, true, None, 0.16, 16.),
+        (Simultaneous, true, None, 0.32, 20.),
+        (Simultaneous, false, None, 0.02, 0.4),
+        (Simultaneous, false, Some(0.), 0.02, 0.),
+    ] {
+        let mut b = dual_wield(mode, 1.);
+        b.hit_rate_override = rate;
+        for w in &mut b.weapons {
+            w.base_crit_pct = 0.;
+        }
+        b.scenario.apply_crit_average = sustained;
+        b.scenario.enemy_ailment_threshold = Some(1000.);
+        common::add_stat(&mut b, "source", "all_damage_can_ignite", 1.);
+        common::assert_values(b, [(IgniteChance, chance), (IgniteDps, dps)]);
     }
 }
 
@@ -171,6 +222,11 @@ fn e3_case7_dark_effigy_plugin_non_bootstrapping_and_panel_mode() {
     let zero = eval_build(build.clone(), &[ProjectileCount, CombinedDps]);
     approx(zero.metrics[&ProjectileCount], 0.0);
     approx(zero.metrics[&CombinedDps], 0.0);
+
+    common::add_stat(&mut build, "poison", "base_chance_to_poison_on_hit_%", 100.);
+    let idle = eval_build(build.clone(), &[PoisonDps, CombinedDps]);
+    approx(idle.metrics[&PoisonDps], 0.);
+    approx(idle.metrics[&CombinedDps], 0.);
 
     for (dots, explicit_enemy_poisoned, is_panel_mode, expected) in [
         (2, None, false, 2.0),

@@ -1,8 +1,7 @@
-import { Button } from "../../components/ui/Button";
 import { Input, NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { useBuild } from "../../engine/BuildProvider";
-import { ARROWS, CHARM_EVENTS, type ProjectilePath } from "../../engine/types";
+import { CHARM_EVENTS, type ProjectilePath } from "../../engine/types";
 import { useI18n } from "../../i18n";
 
 export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref<HTMLSelectElement> | undefined }) {
@@ -16,14 +15,9 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
     .filter((id) => catalog?.skillById.get(id)?.types?.includes("Mark")));
   if (sc.active_mark) marks.add(sc.active_mark);
   const conflux = "ElementalConfluxPlayer";
-  const observed = sc.stolen_mods;
   const path = sc.projectile;
-  const showArrow = path?.arrow || needs("projectile.arrow");
   const invalid = issues?.some((u) => u.reason === "impossible_projectile_path");
   const shot = (change: ProjectilePath) => updateScenario({ projectile: { ...path, ...change } });
-  const choices = catalog?.raw.stolen_mods ?? [];
-  const name = (id: string) => id.replace(/^PlayerMonster/, "").replace(/1$/, "").replace(/([a-z])([A-Z])/g, "$1 $2");
-  const save = (stolen_mods?: [string, number][]) => updateScenario({ stolen_mods });
   return <>
     {marks.size > 0 && (
       <label className="flex items-center gap-3 text-xs text-fg">
@@ -35,10 +29,10 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
         </NativeSelect>
       </label>
     )}
-    {(sc.vars?.conflux_element != null || build.active_buffs?.some(([id]) => id === conflux)) && (
+    {(needs("conflux_element") || sc.vars?.conflux_element != null || build.active_buffs?.some(([id]) => id === conflux)) && (
       <label className="flex items-center gap-3 text-xs text-fg">
-        {localizeSkill(conflux)}
-        <NativeSelect size="sm" value={sc.vars?.conflux_element ?? ""}
+        {localizeSkill(conflux)} · {t("var.conflux_element")}
+        <NativeSelect size="sm" ref={focus("conflux_element")} value={sc.vars?.conflux_element ?? ""}
           onValueChange={(value) => setScenarioVar("conflux_element", Number(value) || undefined)}>
           <option value="">{t("scenario.unknownDrops")}</option>
           {(["scenario.meanBonus", "damage.light", "damage.cold", "damage.fire"] as const).map((label, i) =>
@@ -62,24 +56,15 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
       </label>
     )}
 
-    {(path || needs("projectile") || showArrow) && (
+    {(path || needs("projectile")) && (
       <section className="surface-card space-y-2 p-3 text-xs">
-        <div className="flex flex-wrap gap-3">
-          <label className="flex flex-wrap items-center gap-2 font-semibold">{t("shot.path")}
-            <NativeSelect size="sm" ref={focus("projectile")} value={path ? "set" : ""}
-              onValueChange={(value) => updateScenario({ projectile: value ? {} : undefined })}>
-              <option value="">{t("scenario.unknownDrops")}</option>
-              <option value="set">{t("shot.specify")}</option>
-            </NativeSelect>
-          </label>
-          {showArrow && <label className="flex flex-wrap items-center gap-2">{t("shot.arrow")}
-            <NativeSelect size="sm" ref={focus("projectile.arrow")} value={path?.arrow ?? ""}
-              onValueChange={(value) => shot({ arrow: ARROWS.find((x) => x === value) })}>
-              <option value="">{t("scenario.unknownDrops")}</option>
-              {ARROWS.map((arrow) => <option key={arrow} value={arrow}>{t(`shot.${arrow}`)}</option>)}
-            </NativeSelect>
-          </label>}
-        </div>
+        <label className="flex flex-wrap items-center gap-2 font-semibold">{t("shot.path")}
+          <NativeSelect size="sm" ref={focus("projectile")} value={path ? "set" : ""}
+            onValueChange={(value) => updateScenario({ projectile: value ? {} : undefined })}>
+            <option value="">{t("scenario.unknownDrops")}</option>
+            <option value="set">{t("shot.specify")}</option>
+          </NativeSelect>
+        </label>
         {path && <>
           <p className="text-muted">{t("shot.help")}</p>
           <div className="flex flex-wrap items-center gap-3">
@@ -97,31 +82,6 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
           </div>
           {invalid && <p role="alert" className="text-warning">{t("shot.invalid")}</p>}
         </>}
-      </section>
-    )}
-    {(observed || needs("stolen_mods")) && (
-      <section className="surface-card space-y-2 p-3 text-xs">
-        <label className="flex items-center gap-3 flex-wrap">
-          <span className="font-semibold">{t("var.stolen_mods")}</span>
-          <NativeSelect size="sm" ref={focus("stolen_mods")} value={observed?.length ? "add" : observed ? "none" : ""}
-            onValueChange={(id) => {
-              save(!id ? undefined : id === "none" ? [] : [...(observed ?? []), [id, 0]]);
-            }}>
-            <option value="">{t("scenario.unknownDrops")}</option>
-            <option value="none">{t("scenario.noDrops")}</option>
-            <option value="add" disabled>{t("scenario.addDrop")}</option>
-            {choices.map((id) => <option key={id} value={id} disabled={observed?.some(([k]) => k === id)}>{name(id)}</option>)}
-          </NativeSelect>
-        </label>
-        <p className="text-muted">{t("scenario.rareKillHint")}</p>
-        {observed?.map(([id, age], i) => <div key={i} className="flex items-center gap-2">
-          <label className="flex min-w-0 flex-1 items-center justify-between gap-2">
-            <span className="truncate" title={id}>{name(id)}</span>
-            <Input type="number" min={0} step="any" value={String(age)} className="w-20 text-right tabular-nums"
-              onValueChange={(value) => save(observed.map((pair, j) => i === j ? [id, Math.max(0, +value)] : pair))} />
-          </label>
-          <Button size="sm" variant="ghost" onClick={() => save(observed.filter((_, j) => j !== i))}>{t("skills.remove")}</Button>
-        </div>)}
       </section>
     )}
   </>;

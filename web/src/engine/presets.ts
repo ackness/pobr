@@ -142,6 +142,7 @@ export function createBlankBuild(className = "Warrior"): BuildSpec {
     base_life: 28,
     base_mana: 34,
     base_pool_level: 1,
+    base_evasion: 7,
     base_es: 0,
     equipped_bases: [],
     allocated_passives: [],
@@ -312,6 +313,7 @@ export function setPaperSlotBase(
   if (old) {
     current.splice(old.index, 1);
     delete next.flask_quality?.[old.baseId];
+    delete next.flask_unique?.[old.baseId];
     if (next.item_armour_overrides) {
       next.item_armour_overrides = next.item_armour_overrides.filter(([s, id]) => s !== old.slot || id !== old.baseId);
     }
@@ -370,7 +372,9 @@ export interface DecodedEquipment {
   locale: Locale;
   quality: number;
   defences?: [number, number, number, number, number];
+  spirit?: number[];
   unique?: boolean;
+  corrupted?: boolean;
   omitted?: number;
 }
 
@@ -392,6 +396,11 @@ export function replaceSlotItem(
     provenance: { entity_id: baseId ?? slot, origin: "authored", raw_text: rawText },
   };
   if (item.unique != null) packet.provenance.unique = item.unique;
+  if (item.corrupted) packet.provenance.counts_corrupted_item = true;
+  if (baseId?.includes("/Sceptres/") && item.spirit?.length && !isSquireSlot(slot)) {
+    const properties = item.spirit.map((value) => ({ stat_id: "base_spirit", value, is_local: false }));
+    packet.slots = slots.concat(properties);
+  }
   if (item.runes?.length) packet.provenance.augments = { names: item.runes };
   if (/^ring[123]$/.test(slot)) packet.provenance.ring = Number(slot.slice(4));
   if (engineSlot === "charm" && slots.length) {
@@ -407,6 +416,9 @@ export function replaceSlotItem(
   }
   if (baseId && (engineSlot === "flask" || (engineSlot === "charm" && !slots.length)) && quality > 0) {
     (result.flask_quality ??= {})[baseId] = quality;
+  }
+  if (baseId && engineSlot === "flask" && item.unique != null) {
+    (result.flask_unique ??= {})[baseId] = item.unique;
   }
   if (item.omitted) {
     (result.import_unsupported ??= []).push({

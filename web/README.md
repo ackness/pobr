@@ -43,7 +43,7 @@ After an engine change, rebuild WASM. After a data lock change, run `mise run da
 
 ## Runtime boundaries
 
-- [BuildProvider](src/engine/BuildProvider.tsx) coordinates edits and worker requests. Keep formulas and planning inside Rust. The [message table](src/i18n/locales/messages.ts) uses English, Simplified Chinese and Traditional Chinese columns. Preserve placeholders across all three.
+- [BuildProvider](src/engine/BuildProvider.tsx) coordinates edits and worker requests. Keep formulas and planning inside Rust. The [message table](src/i18n/locales/messages.ts) includes [scenario fields](src/lib/scenarioFields.ts) in panel order. Define each field once with its input options and English, Simplified Chinese and Traditional Chinese labels. Preserve placeholders across all three.
 - The default worker downloads the pack and loads locale templates on demand. A local import stays in the browser. The [workspace store](src/engine/workspaceStore.ts) persists edits locally. Use **Builds → Back up workspace** for a portable copy.
 - Vite and [the Pages Worker](public/_worker.js) serve public share and trade requests through `/api/import/*` and `/api/trade/*`. These requests contact third parties. A static host without this worker still supports local files and pasted build codes.
 - The optional [HTTP calculation service](../apps/worker/src/index.ts) is a separate deployment. Configure its trusted base URL in **Appearance & Engine**. It receives build data and must provide `/health` and the [adapter routes](src/engine/httpAdapter.ts). Use the local engine for file exchange features that need WASM.

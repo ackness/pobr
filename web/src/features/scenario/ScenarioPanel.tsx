@@ -8,15 +8,10 @@ import { Switch } from "../../components/ui/Switch";
 import { ENEMY_TIERS, useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { useManualAnalysis } from "../../engine/useAnalysis";
+import type { ConditionKey, ScenarioPatch } from "../../engine/types";
 import {
-  hasExplicitZero,
-  CONDITION_KEYS,
-  PLAYER_CONDS,
-  COMBAT_CONDS,
-  ENEMY_CONDS,
-  type ScenarioPatch,
-  type ConditionKey,
-} from "../../engine/types";
+  CONDITION_GROUPS, CONDITION_KEYS, SCENARIO_VARS, variableIsSet, variableOptions,
+} from "../../lib/scenarioFields";
 import { useI18n, type TranslationKey } from "../../i18n";
 
 import {
@@ -24,21 +19,10 @@ import {
   COMMON_SCENARIO_VARS,
   ENEMY_DAMAGE,
   ENEMY_FIELDS,
-  SCENARIO_VARS,
   scenarioFieldLabel,
 } from "./fields";
 import { EncounterEvents } from "./EncounterEvents";
 import { QuestRewards } from "./QuestRewards";
-
-const stackLimits: Partial<Record<typeof SCENARIO_VARS[number], number>> = {
-  khatal_stacks: 8, purple_flames: 10, sacrificial_flames: 3, withered_stacks: 10,
-};
-
-const conditionGroups = [
-  ["scenario.condGroupPlayer", PLAYER_CONDS],
-  ["scenario.condGroupCombat", COMBAT_CONDS],
-  ["scenario.condGroupEnemy", ENEMY_CONDS],
-] as const;
 
 const patchOps = ["set_condition", "set_scenario_var", "allocate_passive", "deallocate_passive"] as const;
 
@@ -170,7 +154,7 @@ export function ScenarioPanel() {
     [evalReport?.relevant_vars],
   );
   const vars = sc.vars ?? {};
-  const isSet = (k: string) => hasExplicitZero(k) ? vars[k] != null : !!vars[k];
+  const isSet = (key: string) => variableIsSet(key, vars[key]);
   const isCondActive = (key: ConditionKey) => activeConds.has(key) || derivedConds.has(key);
   const activeVarCount = SCENARIO_VARS.filter(isSet).length;
   const activeCondCount = CONDITION_KEYS.filter(isCondActive).length;
@@ -192,7 +176,7 @@ export function ScenarioPanel() {
   const relevantVisibleConds = CONDITION_KEYS.filter(
     (key) => relevantConds.has(key) && matches(key, `cond.${key}`, isCondActive(key)),
   );
-  const extraCondCount = conditionGroups.reduce(
+  const extraCondCount = CONDITION_GROUPS.reduce(
     (sum, [, list]) =>
       sum +
       list.filter(
@@ -211,9 +195,7 @@ export function ScenarioPanel() {
     key: (typeof SCENARIO_VARS)[number],
     bucket: "relevant" | "primary" | "extra",
   ) => {
-    const optional = hasExplicitZero(key);
-    const percent = key.endsWith("_pct");
-    const max = percent ? 100 : stackLimits[key];
+    const { optional, max, step } = variableOptions(key);
     return (
       <label key={key} className={`rounded-app-sm px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
         isSet(key) ? "bg-accent/50 ring-1 ring-primary/40" : "bg-surface-raised/55"
@@ -221,7 +203,7 @@ export function ScenarioPanel() {
         <span className="text-fg wrap-anywhere">{t(`var.${key}`)}</span>
         <Input
           ref={focus(key)}
-          type="number" min={0} max={max} step={optional || percent ? "any" : 1}
+          type="number" min={0} max={max} step={step}
           placeholder={optional ? "—" : "0"}
           value={String(vars[key] ?? "")}
           onFocus={() => setEditingVar({ key, bucket })}
@@ -459,7 +441,7 @@ export function ScenarioPanel() {
           ) : null}
 
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-            {conditionGroups.map(([headingKey, list]) => {
+            {CONDITION_GROUPS.map(([headingKey, list]) => {
               const visible = list.filter(
                 (key) =>
                   !relevantConds.has(key) &&
@@ -519,7 +501,7 @@ export function ScenarioPanel() {
 
                   {extraCondCount > 0 ? (
                     <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-                      {conditionGroups.map(([headingKey, list]) => {
+                      {CONDITION_GROUPS.map(([headingKey, list]) => {
                         const visible = list.filter(
                           (key) =>
                             !relevantConds.has(key) &&
