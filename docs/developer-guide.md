@@ -189,6 +189,8 @@ git -C . diff --check origin/master...HEAD
 
 [The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 binaries and checks data identity across archives. Use a manual Release from `master` for website deployments, including RCs.
 
+Repeat runs verify the cached ZIP and installed files before skipping extraction. To unpack again, run `mise run data:prepare -- --force`. The WASM build checks its sources, toolchain, flags and all four published files before reusing a package. Run `mise exec -- scripts/build-wasm.sh --force` to rebuild it or set `POBR_FORCE_WASM_BUILD=1` for a full check. Both stamps live under `target/` and stay out of the release archives.
+
 For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. Set `POBR_POB2_SAMPLE_CODE` to a private file outside Git to test import and passive coverage on one real build. This test does not run PoB2. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
 
 ```sh
