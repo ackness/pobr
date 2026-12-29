@@ -854,18 +854,23 @@ fn check_pack_minion_removal_and_multi_active_ranking(pack: &Arc<GamePack>) {
     assert_close(wi_both.deltas[1].after, unlinked.metrics[&MinionDps], 1e-6);
 
     // Web-reselected multi-active build carrying `linked_group_actives`: Session::init clears the
-    // hint after normalizing, so `rank_supports` must still reject inapplicable candidates.
+    // hint after normalizing, while retaining `GroupLinkContext` so incremental `LinkSupport` /
+    // `RemoveLinkedSupport` / `rank_supports` / `what_if` recompute `GroupRpn` and fail closed.
     let mut arc_spark = skill(
         "ArcPlayer",
         &["SupportArcaneSurgePlayer", "ProlongedDurationSupportPlayer"],
     );
     arc_spark.linked_group_actives = vec!["ArcPlayer".into(), "SparkPlayer".into()];
+    arc_spark.scenario.apply_crit_average = false;
     arc_spark.scenario.vars.insert(
         pobr_core::ScenarioVar::SecondsSinceSupportedManaThreshold,
         9.0,
     );
     let sess = open(pack, arc_spark);
     assert!(sess.build().linked_group_actives.is_empty());
+    assert!(sess.build().linked_group_supports.is_empty());
+    let full_dps = sess.eval(&[CombinedDps]);
+    assert!(full_dps.complete);
     let rep = rank_supports(
         &sess,
         &[pobr_planner::SupportCandidate::Gem {
@@ -878,6 +883,119 @@ fn check_pack_minion_removal_and_multi_active_ranking(pack: &Arc<GamePack>) {
     assert!(rep.baseline_complete);
     assert_rejected(&rep, 1);
     assert_eq!(rep.incomplete[0].added_unsupported_count, 1);
+
+    // Reverse: removing Arcane Surge from `Arc + Spark + ArcaneSurge + ProlongedDuration` routes
+    // ProlongedDuration back to sibling SparkPlayer with zero spurious `inapplicable_support`.
+    let mut arc_bare = skill("ArcPlayer", &[]);
+    arc_bare.scenario.apply_crit_average = false;
+    arc_bare.scenario.vars.insert(
+        pobr_core::ScenarioVar::SecondsSinceSupportedManaThreshold,
+        9.0,
+    );
+    let bare_dps = open(pack, arc_bare).eval(&[CombinedDps]);
+    assert!(bare_dps.complete);
+    assert!(full_dps.metrics[&CombinedDps] > bare_dps.metrics[&CombinedDps] + 20.0);
+
+    let rm_surge_wi = what_if(
+        &sess,
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportArcaneSurgePlayer".into(),
+        }],
+        &[CombinedDps],
+    );
+    assert!(rm_surge_wi.complete, "{rm_surge_wi:?}");
+    assert_close(
+        rm_surge_wi.deltas[0].after,
+        bare_dps.metrics[&CombinedDps],
+        1e-6,
+    );
+    let abl_rows = ablate(&sess, CombinedDps);
+    let surge_row = abl_rows
+        .iter()
+        .find(|r| r.kind == "linked_support" && r.id == "SupportArcaneSurgePlayer")
+        .expect("ablate must include SupportArcaneSurgePlayer");
+    assert!(surge_row.complete);
+    assert_close(surge_row.without, bare_dps.metrics[&CombinedDps], 1e-6);
+
+    // Forward: `Arc + Spark + ProlongedDuration` (XML-imported form with `linked_group_supports`,
+    // plus Web-selected form with unfiltered `linked_supports`): adding `SupportArcaneSurgePlayer`
+    // via `rank_supports`, `what_if`, and `eval_batch` unlocks ProlongedDuration and matches full DPS.
+    let mut xml_arc_prolonged = skill("ArcPlayer", &[]);
+    xml_arc_prolonged.linked_group_actives = vec!["ArcPlayer".into(), "SparkPlayer".into()];
+    xml_arc_prolonged.linked_group_supports = vec![("ProlongedDurationSupportPlayer".into(), 1)];
+    xml_arc_prolonged.scenario.apply_crit_average = false;
+    xml_arc_prolonged.scenario.vars.insert(
+        pobr_core::ScenarioVar::SecondsSinceSupportedManaThreshold,
+        9.0,
+    );
+    let mut web_arc_prolonged = skill("ArcPlayer", &["ProlongedDurationSupportPlayer"]);
+    web_arc_prolonged.linked_group_actives = vec!["ArcPlayer".into(), "SparkPlayer".into()];
+    web_arc_prolonged.scenario.apply_crit_average = false;
+    web_arc_prolonged.scenario.vars.insert(
+        pobr_core::ScenarioVar::SecondsSinceSupportedManaThreshold,
+        9.0,
+    );
+    for candidate_build in [xml_arc_prolonged, web_arc_prolonged] {
+        let s = open(pack, candidate_build);
+        assert!(s.build().linked_supports.is_empty());
+        assert!(s.build().linked_group_actives.is_empty());
+        assert!(s.build().linked_group_supports.is_empty());
+        let plan = rank_supports(
+            &s,
+            &[
+                pobr_planner::SupportCandidate::Gem {
+                    gem: "SupportArcaneSurgePlayer".into(),
+                    buffs: vec![],
+                },
+                pobr_planner::SupportCandidate::Gem {
+                    gem: "SupportAncestralAidPlayer".into(),
+                    buffs: vec![],
+                },
+            ],
+            CombinedDps,
+            5,
+        );
+        assert!(plan.baseline_complete);
+        assert_close(plan.baseline, bare_dps.metrics[&CombinedDps], 1e-6);
+        assert_after(
+            only_ranked(&plan),
+            "SupportArcaneSurgePlayer",
+            full_dps.metrics[&CombinedDps],
+            1e-6,
+        );
+        assert_eq!(plan.incomplete.len(), 1);
+        assert_eq!(plan.incomplete[0].id, "SupportAncestralAidPlayer");
+        assert_eq!(plan.incomplete[0].added_unsupported_count, 1);
+
+        let link_surge = BuildPatch::LinkSupport {
+            id: "SupportArcaneSurgePlayer".into(),
+            buffs: vec![],
+        };
+        let wi = what_if(&s, std::slice::from_ref(&link_surge), &[CombinedDps]);
+        assert!(wi.complete, "{wi:?}");
+        assert_close(wi.deltas[0].after, full_dps.metrics[&CombinedDps], 1e-6);
+        let batch = s.eval_batch(&[vec![link_surge]], &[CombinedDps]).unwrap();
+        assert_eq!(batch.complete, [true]);
+        assert_close(batch.metric(0, 0), full_dps.metrics[&CombinedDps], 1e-6);
+    }
+
+    // Sibling-only candidate `SupportHexBloomPlayer` on `Arc + ElementalWeakness` stays fail-closed.
+    let mut arc_ew = skill("ArcPlayer", &[]);
+    arc_ew.linked_group_actives = vec!["ArcPlayer".into(), "ElementalWeaknessPlayer".into()];
+    arc_ew.linked_group_supports = vec![("SupportHexBloomPlayer".into(), 1)];
+    let sess_ew = open(pack, arc_ew);
+    let rep_ew = rank_supports(
+        &sess_ew,
+        &[pobr_planner::SupportCandidate::Gem {
+            gem: "SupportHexBloomPlayer".into(),
+            buffs: vec![],
+        }],
+        CombinedDps,
+        5,
+    );
+    assert!(rep_ew.baseline_complete);
+    assert_rejected(&rep_ew, 1);
+    assert_eq!(rep_ew.incomplete[0].added_unsupported_count, 1);
 }
 
 #[test]
