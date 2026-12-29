@@ -12,9 +12,10 @@ obsolete rules instead of appending history.
   boundary supports all international-realm client locales AND official China-realm
   (`zh-CN`) translations (tracking `realm` separately from `locale`; switching
   locale never changes calculated numbers or internal IDs).
-- Published tags (`data/*`, `facts/*`, `art/*`, `locale/*`, `v*`) are immutable; fix
-  forward with a new sequence. Push, PR, merge, tag, and release each require
-  explicit user authorization.
+- Published tags (`data/*` and `v*`, along with historical `facts/*`, `art/*`,
+  and `locale/*` tags on retired repositories) are immutable; fix forward with
+  a new sequence. Push, PR, merge, tag, and release each require explicit user
+  authorization.
 
 ## Modern Rust Conventions (MSRV 1.100, Edition 2024)
 - Use stable Rust 1.101 with Rust 1.100 compatible idioms: `edition = "2024"`, `rust-version = "1.100"`,
@@ -29,9 +30,12 @@ obsolete rules instead of appending history.
   `planner`, `wasm`, or `cli`.
 
 ## Architecture Boundaries (Hard)
-- **Dependency direction**: `pobr` consumes the published runtime and the
+- **Dependency direction**: `pobr` consumes only the published runtime and the
   commit-pinned Rust model from `ackness/pobr-data`. The data repository owns
   extraction, official translations, catalogs and packaging. No reverse dependency.
+  The legacy `ackness/repoe` and `ackness/poe2-zh-cn-stats` repositories have
+  been migrated into `ackness/pobr-data` and are retired (no longer used or
+  maintained).
 - **Data trust**: download into a fresh empty dir, verify locked SHA-256 and
   bounds-checked extraction (reject path traversal/symlinks) before promoting
   to the digest-addressed cache. Never derive production rules/data from PoB2.
