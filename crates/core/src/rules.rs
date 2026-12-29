@@ -445,6 +445,15 @@ pub enum ConditionKey {
     SprintedRecently,
     EnemyUndead,
     EnemyBeast,
+    EnemyDemon,
+    BloodthirstyGladiator,
+    SkilledGladiator,
+    GladiatorsProwess,
+    RedbladeFerocity,
+    #[serde(skip)]
+    EnemyBurning,
+    #[serde(skip)]
+    EnemyUndeadOrDemon,
     #[serde(skip)]
     DetonationHit,
 }
@@ -605,6 +614,12 @@ pub enum ScenarioVar {
     SelfCurses,
     RageSpentRecently,
     ElementalSkillsUsedLastEightSeconds,
+    ValourStacks,
+    DaressosDanceStacks,
+    FearIncarnateStacks,
+    GloryConsumedRecently,
+    PuppetMasterStacks,
+    SecondsSinceEnemyUnpinned,
 }
 
 impl ScenarioVar {
@@ -743,6 +758,7 @@ pub enum StatRef {
     ThresholdEsPool,
     ArchonEffect,
     StolenSightEffect,
+    PuppetMasterEffect,
     TargetsPierced,
     MaxWard,
     DetonationTime,
@@ -833,6 +849,7 @@ pub enum FlagId {
     GrantUnholyMight,
     GrantOnslaught,
     GrantElementalArchon,
+    GrantExecutioner,
     NoBuffRecovery,
     IgnoreInsufficientMana,
     ArchmageAttacks,
@@ -864,6 +881,7 @@ pub enum FlagId {
     IgnoreEnemyRes,
     EnemyNoResistance,
     CannotCrit,
+    AlwaysCrit,
     CannotRerollCrit,
     DealNoElementalDamage,
     DealNoChaosDamage,
@@ -959,6 +977,16 @@ pub enum FlagId {
     InfiniteCurseDuration,
     SurpassingWither,
     WitherNeverExpires,
+    DestroyOnKill,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NamedBuff {
+    BloodthirstyGladiator,
+    SkilledGladiator,
+    GladiatorsProwess,
+    RedbladeFerocity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -1153,8 +1181,19 @@ pub enum ModKey {
     EnemyUnluckyDamageChance,
     ManaRemnantGain,
     BuffDuration,
+    NamedBuffDuration(NamedBuff),
     StackLimit(ScenarioVar),
     StackInterval(ScenarioVar),
+    StackGain(ScenarioVar),
+    StackLoss(ScenarioVar),
+    PuppetMasterEffect,
+    GloryConsumedAttackPct,
+    RedbladePowerThreshold,
+    ExplodeOnKill(u8),
+    WarcryCorpseExplodePct,
+    OverkillSplashPct,
+    MaimAfterUnpinSeconds,
+    FreeSelfSpellInterval,
     ExtraLimit,
     ObjectHitLimit,
     CorpseRetention,
@@ -1325,6 +1364,7 @@ pub enum ModKey {
     LocalWeaponAccuracy,
     LocalBleedChance,
     LocalWeaponRallyPct,
+    LocalWeaponPurifyPct,
     // Boolean flags (all executed)
     Flag(FlagId),
     /// Recognized combat stat whose mechanic is not yet executed in `calc/` (always fails closed).
@@ -1376,8 +1416,13 @@ impl ModKey {
             || matches!(
                 self,
                 Self::StackLimit(v)
-                    if !matches!(v, ScenarioVar::MountainTeachings | ScenarioVar::JadeStacks)
-                        || req != TagMask::NONE
+                    if !matches!(
+                        v,
+                        ScenarioVar::MountainTeachings
+                            | ScenarioVar::JadeStacks
+                            | ScenarioVar::ValourStacks
+                            | ScenarioVar::PuppetMasterStacks
+                    ) || req != TagMask::NONE
                         || mode != AggMode::Base
             )
             || matches!(
@@ -1386,6 +1431,61 @@ impl ModKey {
                     if v != ScenarioVar::JadeStacks
                         || req != TagMask::NONE
                         || mode != AggMode::Base
+            )
+            || matches!(
+                self,
+                Self::StackGain(v)
+                    if target != TargetSel::Player
+                        || mode != AggMode::Base
+                        || req != TagMask::NONE
+                        || !matches!(
+                            v,
+                            ScenarioVar::ValourStacks
+                                | ScenarioVar::DaressosDanceStacks
+                                | ScenarioVar::FearIncarnateStacks
+                                | ScenarioVar::PuppetMasterStacks
+                        )
+            )
+            || matches!(
+                self,
+                Self::StackLoss(v)
+                    if target != TargetSel::Player
+                        || mode != AggMode::Base
+                        || req != TagMask::NONE
+                        || v != ScenarioVar::DaressosDanceStacks
+            )
+            || (matches!(self, Self::NamedBuffDuration(_))
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || (self == Self::PuppetMasterEffect
+                && (target != TargetSel::Player
+                    || !matches!(mode, AggMode::Inc | AggMode::More)
+                    || req != TagMask::NONE))
+            || (self == Self::GloryConsumedAttackPct
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::ATTACK))
+            || (matches!(
+                self,
+                Self::RedbladePowerThreshold | Self::WarcryCorpseExplodePct
+            ) && (target != TargetSel::Player
+                || mode != AggMode::Base
+                || req != TagMask::WARCRY))
+            || (self == Self::OverkillSplashPct
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || (self == Self::MaimAfterUnpinSeconds
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::PIN))
+            || (self == Self::FreeSelfSpellInterval
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::SPELL))
+            || (self == Self::LocalWeaponPurifyPct
+                && (target != TargetSel::SelfItem || mode != AggMode::Base || req != TagMask::NONE))
+            || matches!(
+                self,
+                Self::ExplodeOnKill(pct)
+                    if mode != AggMode::Base
+                        || !matches!(
+                            (pct, req),
+                            (10, TagMask::PHYS | TagMask::FIRE)
+                                | (25, TagMask::CHAOS)
+                                | (100, TagMask::PHYS)
+                        )
             )
         {
             return false;
@@ -1410,6 +1510,9 @@ impl ModKey {
             ),
             TargetSel::AlliesInPresence => {
                 self == Self::Flag(FlagId::GrantUnholyMight)
+                    || self == Self::ExplodeOnKill(25)
+                        && mode == AggMode::Base
+                        && req == TagMask::CHAOS
                     || self == Self::Damage
                         && mode == AggMode::Base
                         && DamageType::ALL
@@ -1505,6 +1608,7 @@ impl ModKey {
                     | Self::MinionSelfFireTakenPct
                     | Self::InfernalLegionLifePct
                     | Self::InfernalLegionRadius
+                    | Self::ExplodeOnKill(_)
                     | Self::Flag(
                         FlagId::DealNoElementalDamage
                             | FlagId::GrantUnholyMight

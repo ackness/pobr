@@ -44,6 +44,45 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         C::EnemyInPresence,
         snap.enemy_distance.is_none_or(|d| d <= radius * 10.),
     );
+    let (ferocity, clear_ferocity, maim_unpin_time) = {
+        let p = mods.view(TargetSel::Player, snap);
+        let dur = p.base(
+            K::NamedBuffDuration(crate::rules::NamedBuff::RedbladeFerocity),
+            T::NONE,
+        );
+        let thresh = p.base(K::RedbladePowerThreshold, T::WARCRY);
+        let (ferocity, clear) = if dur > 0. && thresh > 0. {
+            let buff_dur = p.mult(K::BuffDuration, T::NONE);
+            let clear = snap.vars.get(&V::WarcryPower).is_some_and(|&raw| {
+                let min = if p.flag(F::WarcryMinimum, T::WARCRY) {
+                    10.
+                } else {
+                    0.
+                };
+                (raw * p.mult(K::WarcryPower, T::WARCRY)).max(min) < thresh
+            });
+            (Some((thresh, dur * buff_dur)), clear)
+        } else {
+            (None, false)
+        };
+        let maim_unpin = p.base(K::MaimAfterUnpinSeconds, T::PIN) * snap.debuff_duration;
+        (ferocity, clear, maim_unpin)
+    };
+    if clear_ferocity {
+        snap.conditions.remove(&C::RedbladeFerocity);
+    }
+    if let Some((thresh, dur_s)) = ferocity {
+        snap.skill_use.extend([
+            ("redblade_ferocity_power_threshold".into(), thresh),
+            ("redblade_ferocity_duration_seconds".into(), dur_s),
+        ]);
+    }
+    if maim_unpin_time > 0.
+        && !snap.has_cond(C::EnemyPinned)
+        && snap.within(V::SecondsSinceEnemyUnpinned, maim_unpin_time)
+    {
+        snap.conditions.insert(C::EnemyMaimed);
+    }
     if active {
         snap.conditions.insert(C::EnemyWasting);
     }
@@ -116,6 +155,11 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let infinite_curses = p.flag(F::InfiniteCurseDuration, T::CURSE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
     let blind_effect = p.mult(K::BlindEffect, T::BLIND);
+    let double_monster_power = snap.has_cond(C::EnemyInPresence)
+        && p.entries(K::WarcryPower, T::WARCRY).any(|e| {
+            e.tags
+                .contains(&crate::ModTag::Cond(C::EnemyInPresence, false))
+        });
     let stacks = snap.var(V::WitheredStacks);
     if stacks > 0. {
         let hits = [T::CHAOS, T::FIRE]
@@ -178,6 +222,12 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     }
     if blind != 4. || snap.vars.contains_key(&V::SecondsSinceBlindingTarget) {
         row.insert("blind_duration_seconds".into(), blind);
+    }
+    if maim_unpin_time > 0. {
+        row.insert("maim_after_unpin_seconds".into(), maim_unpin_time);
+    }
+    if double_monster_power {
+        row.insert("enemy_monster_power_mult".into(), 200.);
     }
     for (name, multiplier) in [
         ("enemy_life_regen_mult", regen),

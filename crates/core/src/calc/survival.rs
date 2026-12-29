@@ -602,9 +602,19 @@ pub(super) fn evaluate_survival(
         snap.conditions.insert(ConditionKey::WhileMissingWard);
     }
     let mut uses = flasks::Uses::default();
+    let mut resource_counts = [0usize; 2];
+    for item in items.iter().filter(|f| f.slot == SlotKind::Flask) {
+        resource_counts[usize::from(item.base.mana > 0)] += 1;
+    }
     let v = mods.view(TargetSel::Player, &snap);
     for item in items {
-        item.settle(v, build.scenario.charm_event, gate, &mut uses);
+        item.settle(
+            v,
+            build.scenario.charm_event,
+            resource_counts,
+            gate,
+            &mut uses,
+        );
     }
     uses.reports.sort_unstable_by_key(|f| f.base_index);
     snap.gain_all_as[D::Physical.idx()] = uses.bloodwell;
@@ -673,12 +683,14 @@ pub(super) fn evaluate_survival(
     } else {
         current_es
     };
-    let guard_pool = v.strongest_guard().max(uses.guard);
-    let active_guard = if snap.has_cond(ConditionKey::GuardActive) {
-        guard_pool
+    let guard_on = snap.has_cond(ConditionKey::GuardActive);
+    let flask_guard = if guard_on {
+        uses.guard.max(uses.potential_guard)
     } else {
         uses.guard
     };
+    let guard_pool = v.strongest_guard().max(flask_guard);
+    let active_guard = if guard_on { guard_pool } else { uses.guard };
     let nightguard = v
         .flag(F::Nightguard, none)
         .then(|| Nightguard::resolve(build))

@@ -92,6 +92,8 @@ pub(super) struct Uses {
     // Primary recovery only, before transfers to other resources.
     recovery: [Vec<f64>; 2],
     pub guard: f64,
+    pub potential_guard: f64,
+    ambiguous_guard: [bool; 2],
     pub bloodwell: f64,
     pub life_loss: f64,
 }
@@ -156,6 +158,7 @@ struct Rolls {
     from_flask: [f64; 2],
     no_mana: bool,
     guard: f64,
+    guard_slots: usize,
     transfer: f64,
     share: f64,
     ward: f64,
@@ -175,7 +178,7 @@ pub(super) struct Equipped<'a> {
     pub(super) id: &'a str,
     pub(super) slot: SlotKind,
     pub(super) charm: Option<CharmSource>,
-    base: FlaskProps,
+    pub(super) base: FlaskProps,
     quality: u16,
     life_effect: LifeEffect,
     rolls: Rolls,
@@ -296,6 +299,7 @@ impl Equipped<'_> {
         self,
         p: ModView<'_>,
         event: Option<CharmEvent>,
+        resource_counts: [usize; 2],
         gate: &mut CoverageGate,
         uses: &mut Uses,
     ) {
@@ -458,11 +462,31 @@ impl Equipped<'_> {
             if r.rage_on_hit > 0. {
                 put("rage_when_hit", r.rage_on_hit);
             }
-            let guard = recovery * r.guard.max(0.);
-            if guard > 0. {
-                put("guard_4s", guard);
-                if snap.within(clock, 4.) {
-                    uses.guard = uses.guard.max(guard);
+            let resource_idx = usize::from(base.mana > 0);
+            if r.guard > 0. && resource_counts[resource_idx] > 1 {
+                if !std::mem::replace(&mut uses.ambiguous_guard[resource_idx], true) {
+                    let stat = if resource_idx == 1 {
+                        "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s"
+                    } else {
+                        "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use"
+                    };
+                    gate.unsupported.log(
+                        format!("base:{}:{}", self.index, self.id),
+                        stat,
+                        r.guard,
+                        "ambiguous_flask_base",
+                    );
+                    gate.modeled_slots = gate.modeled_slots.saturating_sub(r.guard_slots);
+                }
+            } else {
+                let guard = recovery * r.guard.max(0.);
+                if guard > 0. {
+                    put("guard_4s", guard);
+                    if snap.within(clock, 4.) {
+                        uses.guard = uses.guard.max(guard);
+                    } else if !snap.vars.contains_key(&clock) {
+                        uses.potential_guard = uses.potential_guard.max(guard);
+                    }
                 }
             }
             if r.ward > 0. {

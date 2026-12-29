@@ -43,6 +43,21 @@ pub(in crate::calc) fn bind_use(
     if !id.contains("flask") || value < 0. {
         return false;
     }
+    if let Some(guard_resource) = match id {
+        "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s" => Some("mana"),
+        "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use" => Some("life"),
+        _ => None,
+    } {
+        for item in items.iter_mut().filter(|f| f.slot == SlotKind::Flask) {
+            let resource = if item.base.life > 0 { "life" } else { "mana" };
+            if resource == guard_resource {
+                item.rolls.guard += value;
+                item.rolls.guard_slots += 1;
+            }
+        }
+        // Without a matching equipped flask, no flask use can occur and 0 Guard is granted.
+        return true;
+    }
     let on_corpse = id.strip_circumfix("gain_X_", "_flask_charges_on_using_corpse");
     let mut used = false;
     for item in items.iter_mut().filter(|f| f.slot == SlotKind::Flask) {
@@ -50,10 +65,6 @@ pub(in crate::calc) fn bind_use(
         let r = &mut item.rolls;
         match (id, resource) {
             _ if corpses && on_corpse == Some(resource) => r.charges_per_corpse += value,
-            ("using_mana_flask_grants_%_recovery_amount_as_guard_for_4s", "mana")
-            | ("gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use", "life") => {
-                r.guard += value
-            }
             ("life_recovery_from_flasks_also_recovers_mana_%", "life")
             | ("mana_recovery_from_flasks_also_recovers_life_%", "mana") => r.transfer += value,
             ("life_recovery_from_flasks_also_recovers_ward_%", "life") => r.ward += value,

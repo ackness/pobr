@@ -620,6 +620,35 @@ impl ModView<'_> {
                 used * (1. - keep / 100.),
             );
         }
+        if !build.deals_no_damage && !self.snap.inhibited {
+            let (explode_pct, explode_life_pct) = self.on_kill_explosions();
+            if explode_pct > 0. {
+                row.insert("explode_on_kill_pct".into(), explode_pct);
+                row.insert("explode_enemy_life_pct".into(), explode_life_pct);
+            }
+        }
+        if can_hit {
+            let overkill = self.base(K::OverkillSplashPct, T::NONE).max(0.);
+            if overkill > 0. {
+                row.insert("overkill_splash_pct".into(), overkill);
+            }
+            if self.flag(F::DestroyOnKill, T::NONE) {
+                row.insert("destroy_on_kill".into(), 1.);
+            }
+        }
+        let warcry_explode = self.base(K::WarcryCorpseExplodePct, T::WARCRY).max(0.);
+        if warcry_explode > 0. {
+            row.insert("warcry_corpse_explode_pct".into(), warcry_explode);
+        }
+        if ctx.matches(T::SPELL, T::INDIRECT)
+            && let Some(interval) = self
+                .entries(K::FreeSelfSpellInterval, ctx)
+                .filter_map(|e| self.entry_value(e))
+                .filter(|&s| s > 0.)
+                .reduce(f64::min)
+        {
+            row.insert("free_upfront_spell_interval_seconds".into(), interval);
+        }
         self.charge_events(row);
     }
 

@@ -6811,3 +6811,514 @@ fn cultural_banners_heralds_and_dynamic_buff_supports_verify_host_mechanics() {
         assert_rejected_stat(&r_complex, "complex_mechanic", stat);
     }
 }
+
+#[test]
+fn wave2a_named_buffs_stances_stacks_explosions_and_utilities() {
+    use ConditionKey::{
+        BloodthirstyGladiator, EnemyCursed, EnemyDemon, EnemyIgnited, EnemyLowLife,
+        EnemyOnIgnitedGround, EnemyPinned, EnemyUndead, EnemyUnique, GladiatorsProwess,
+        HasAllyInPresence, RedbladeFerocity, SkilledGladiator,
+    };
+    use MetricId::{
+        Armour, BleedDps, CombinedAps, CombinedDps, CritChance, Evasion, MainHandAvgHit, MinionAps,
+        MinionAvgHit, WarcryPowerMult,
+    };
+    use ScenarioVar::{
+        DaressosDanceStacks, FearIncarnateStacks, GloryConsumedRecently, PuppetMasterStacks,
+        SecondsSinceEnemyUnpinned, ValourStacks, WarcryPower,
+    };
+
+    // 1. Executioner (`T[668]`) & Fear Incarnate (`T[627]`, cap=20): cull threshold + low-life damage.
+    let mut exec = physical_with(
+        100.,
+        "exec",
+        &[
+            ("kill_enemy_on_hit_if_under_10%_life", 1.),
+            ("has_executioner_buff", 1.),
+            ("grant_fear_incarnate_stack_on_culling_enemies", 1.),
+        ],
+    );
+    // Duplicate source must not double-stack Executioner.
+    exec.packets
+        .push(jewellery("exec_dup", &[("has_executioner_buff", 1.)]));
+    activate(&mut exec, EnemyUnique);
+    set_var(&mut exec, FearIncarnateStacks, 25.);
+    let r_exec = checked(pack_eval(exec.clone(), &[MainHandAvgHit, CombinedDps]));
+    // Unique base cull = 5%; +100% (Executioner) + 20 * 10% (clamped Fear Incarnate) = +300% -> 20% cull -> 1 / 0.8 = 1.25x DPS.
+    approx(r_exec.skill_use["fear_incarnate_stacks"], 20.);
+    approx(r_exec.skill_use["max_fear_incarnate_stacks"], 20.);
+    approx(r_exec.skill_use["fear_incarnate_duration_seconds"], 10.);
+    approx(r_exec.skill_use["cull_threshold_pct"], 20.);
+    approx(r_exec.metrics[&MainHandAvgHit], 100.);
+    approx(r_exec.metrics[&CombinedDps], 125.);
+    activate(&mut exec, EnemyLowLife);
+    let r_exec_ll = checked(pack_eval(exec, &[MainHandAvgHit, CombinedDps]));
+    approx(r_exec_ll.metrics[&MainHandAvgHit], 200.);
+    approx(r_exec_ll.metrics[&CombinedDps], 250.);
+
+    // 2. Gladiator Stances (`T[676]`, `T[677]`, `T[678]`): individual bonuses + mutual exclusion under Prowess.
+    let mut glad = physical(100.);
+    glad.packets = vec![
+        item_pkt(
+            "bleed_wep",
+            SlotKind::WeaponMain,
+            &[("local_chance_to_bleed_on_hit_%", 100., true)],
+        ),
+        passive_pkt(
+            "stances",
+            &[
+                (
+                    "gain_bloodthirsty_gladiator_for_x_ms_when_enterring_blood_stance",
+                    8000.,
+                ),
+                (
+                    "gain_skilled_gladiator_for_x_ms_when_enterring_sand_stance",
+                    8000.,
+                ),
+            ],
+        ),
+    ];
+    glad.base_armour = 1000.;
+    glad.base_evasion = 1000.;
+    let base_glad = checked(pack_eval(
+        glad.clone(),
+        &[Armour, Evasion, CombinedAps, BleedDps],
+    ));
+    let base_bleed = base_glad.metrics[&BleedDps];
+    assert!(base_bleed > 0.);
+    approx(
+        base_glad.skill_use["bloodthirsty_gladiator_duration_seconds"],
+        8.,
+    );
+    approx(
+        base_glad.skill_use["skilled_gladiator_duration_seconds"],
+        8.,
+    );
+
+    // Without Master of the Arena, Blood + Sand can overlap independently.
+    let mut both_stances = glad.clone();
+    activate(&mut both_stances, BloodthirstyGladiator);
+    activate(&mut both_stances, SkilledGladiator);
+    let r_both = checked(pack_eval(
+        both_stances.clone(),
+        &[Armour, Evasion, CombinedAps, BleedDps],
+    ));
+    approx(r_both.metrics[&Armour], 1300.);
+    approx(r_both.metrics[&Evasion], 1300.);
+    approx(r_both.metrics[&CombinedAps], 1.10);
+    approx(r_both.metrics[&BleedDps], base_bleed * 1.10);
+
+    // With Master of the Arena, having both promotes to GladiatorsProwess and suppresses both individual buffs.
+    add_stat(
+        &mut both_stances,
+        "prowess",
+        "gain_gladiators_prowess_for_x_ms_when_you_have_both_bloodthirsty_gladiator_and_skilled_gladiator",
+        20000.,
+    );
+    let r_prowess = checked(pack_eval(
+        both_stances.clone(),
+        &[Armour, Evasion, CombinedAps, BleedDps],
+    ));
+    approx(
+        r_prowess.skill_use["gladiators_prowess_duration_seconds"],
+        20.,
+    );
+    approx(r_prowess.metrics[&Armour], 1300.);
+    approx(r_prowess.metrics[&Evasion], 1300.);
+    approx(r_prowess.metrics[&CombinedAps], 1.15);
+    approx(r_prowess.metrics[&BleedDps], base_bleed * 1.15);
+
+    // Direct GladiatorsProwess toggle also suppresses BloodthirstyGladiator.
+    let mut direct_prowess = glad;
+    add_stat(
+        &mut direct_prowess,
+        "prowess",
+        "gain_gladiators_prowess_for_x_ms_when_you_have_both_bloodthirsty_gladiator_and_skilled_gladiator",
+        20000.,
+    );
+    activate(&mut direct_prowess, BloodthirstyGladiator);
+    activate(&mut direct_prowess, GladiatorsProwess);
+    let r_direct = checked(pack_eval(
+        direct_prowess,
+        &[Armour, Evasion, CombinedAps, BleedDps],
+    ));
+    approx(r_direct.metrics[&Armour], 1300.);
+    approx(r_direct.metrics[&CombinedAps], 1.15);
+
+    // 3. Valour (cap=40, 1% more AR/EV per stack), Daresso's Dance (cap=10, 10% EV->Deflect + 2% speed),
+    //    and Glory Consumed Attack Damage (shared 60% cap across sources).
+    let mut stacks = physical_with(
+        100.,
+        "stacks",
+        &[
+            ("gain_X_valour_per_10_glory_consumed", 4.),
+            ("gain_x_daressos_dance_when_you_consume_a_frenzy_charge", 1.),
+            (
+                "lose_x_daressos_dance_stacks_when_you_take_damage_from_a_hit",
+                1.,
+            ),
+            (
+                "%_attack_damage_per_glory_consumed_for_6_seconds_up_to_100",
+                3.,
+            ),
+        ],
+    );
+    add_stat(
+        &mut stacks,
+        "glory_small",
+        "%_attack_damage_per_glory_consumed_for_6_seconds_up_to_100",
+        1.,
+    );
+    stacks.base_armour = 1000.;
+    stacks.base_evasion = 2000.;
+    set_var(&mut stacks, ValourStacks, 55.);
+    set_var(&mut stacks, DaressosDanceStacks, 14.);
+    set_var(&mut stacks, GloryConsumedRecently, 25.);
+    let r_stacks = checked(pack_eval(
+        stacks.clone(),
+        &[Armour, Evasion, CombinedAps, MainHandAvgHit],
+    ));
+    // Valour clamped to 40 -> 1.40x more Armour (1400) & Evasion (2800).
+    // Daresso's Dance clamped to 10 -> 100% of 2800 Evasion = 2800 Deflection Rating, +20% Speed (1.20 APS).
+    // Glory Consumed: (3% + 1%) * 25 = 100%, capped at shared 60% -> 160 avg hit.
+    approx(r_stacks.skill_use["valour_stacks"], 40.);
+    approx(r_stacks.skill_use["max_valour_stacks"], 40.);
+    approx(r_stacks.skill_use["daressos_dance_stacks"], 10.);
+    approx(r_stacks.skill_use["daressos_dance_lost_on_hit_taken"], 1.);
+    approx(r_stacks.metrics[&Armour], 1400.);
+    approx(r_stacks.metrics[&Evasion], 2800.);
+    approx(
+        r_stacks.self_effects["deflection"]["deflection_rating"],
+        2800.,
+    );
+    approx(r_stacks.metrics[&CombinedAps], 1.20);
+    approx(r_stacks.metrics[&MainHandAvgHit], 160.);
+    // Spell does not receive Glory Consumed Attack Damage.
+    let mut glory_spell = fire_spell();
+    add_stat(
+        &mut glory_spell,
+        "glory16",
+        "%_attack_damage_per_glory_consumed_for_6_seconds_up_to_100",
+        3.,
+    );
+    set_var(&mut glory_spell, GloryConsumedRecently, 20.);
+    approx(
+        checked(pack_eval(glory_spell, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        100.,
+    );
+
+    // 4. Puppet Master (`T[669]`, base cap=5 + `max_puppet_master_stacks_+`, scaled by `puppet_master_effect_+%`).
+    let mut pm = BuildSpec {
+        active_skill_types: ["Spell", "CommandsMinions"].map(String::from).into(),
+        spell_base: Some(common::spell(&[DamageType::Physical], 100.)),
+        skill_set: Some(pobr_core::SkillSetInput {
+            effect_id: "TestCommand".into(),
+            set_id: "TestCommand".into(),
+            authored_stats: vec![(
+                "movement_speed_+%_final_while_performing_action".into(),
+                -50.,
+            )],
+            inherited_stats: vec![],
+            ignored_stats: vec![],
+        }),
+        minion: Some(pobr_core::MinionSpec {
+            base_damage: 100.,
+            base_aps: 1.,
+            commanded: true,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    add_passives(
+        &mut pm,
+        "pm",
+        &[
+            (
+                "surpassing_chance_%_to_gain_1_puppeteer_stack_on_using_command_skill",
+                135.,
+            ),
+            ("max_puppet_master_stacks_+", 2.),
+            ("puppet_master_effect_+%", 50.),
+        ],
+    );
+    set_var(&mut pm, PuppetMasterStacks, 10.);
+    let r_pm = checked(pack_eval(
+        pm.clone(),
+        &[CombinedAps, MinionAvgHit, MinionAps],
+    ));
+    // Cap = 5 + 2 = 7 stacks; effect = 1.5x (truncated per template stat):
+    // Player command speed: trunc(5 * 1.5) * 7 = +49% -> 1.49 casts/s.
+    // Minion commanded dmg: trunc(10 * 1.5) * 7 = +105% -> 205.
+    // Minion speed: trunc(3 * 1.5) * 7 = +28% -> 1.28 APS.
+    // Minion move speed: trunc(2 * 1.5) * 7 = +21% -> 121%.
+    // Command opening move speed: base -50% penalty * (1 + trunc(-3 * 1.5) * 7 / 100) = -50% * 0.72 = -36% -> 64%.
+    approx(r_pm.skill_use["puppet_master_stacks"], 7.);
+    approx(r_pm.skill_use["max_puppet_master_stacks"], 7.);
+    approx(r_pm.skill_use["puppet_master_effect_mult"], 150.);
+    approx(r_pm.skill_use["puppet_master_on_command_pct"], 135.);
+    approx(r_pm.metrics[&CombinedAps], 1.49);
+    approx(r_pm.metrics[&MinionAvgHit], 205.);
+    approx(r_pm.metrics[&MinionAps], 1.28);
+    approx(r_pm.skill_use["minion_movement_speed_mult"], 121.);
+    approx(r_pm.skill_use["opening_movement_speed_pct"], 64.);
+    pm.minion.as_mut().unwrap().commanded = false;
+    approx(
+        checked(pack_eval(pm, &[MinionAvgHit])).metrics[&MinionAvgHit],
+        100.,
+    );
+
+    // 5. Redblade Banner: 2x Monster Power in Presence + Redblade Ferocity (Shield Skills always crit at >= 20 Power).
+    let mut redblade = physical(100.);
+    redblade.weapons[0].base_crit_pct = 5.;
+    redblade.active_skill_types = ["Attack", "Melee", "ShieldSkill"].map(String::from).into();
+    redblade.active_buffs = vec![level_20("InfernalCryPlayer")];
+    redblade.packets.push(item_pkt(
+        "shield",
+        SlotKind::Shield,
+        &[
+            ("enemies_in_presence_have_double_monster_power", 1., false),
+            (
+                "unique_shield_redblade_banner_warcry_power_threshold",
+                20.,
+                false,
+            ),
+            (
+                "unique_shield_redblade_banner_ferocity_duration_ms",
+                8000.,
+                false,
+            ),
+        ],
+    ));
+    set_var(&mut redblade, WarcryPower, 10.);
+    activate(&mut redblade, RedbladeFerocity);
+    let r_rb_in = checked(pack_eval(redblade.clone(), &[CritChance, WarcryPowerMult]));
+    approx(r_rb_in.metrics[&WarcryPowerMult], 200.);
+    approx(r_rb_in.skill_use["enemy_monster_power_mult"], 200.);
+    approx(r_rb_in.buff_stats["InfernalCryPlayer"]["warcry_power"], 20.);
+    approx(r_rb_in.metrics[&CritChance], 1.0);
+    // Outside Presence (6m > 4m): Monster Power is not doubled (10 < 20), clearing RedbladeFerocity.
+    let mut rb_far = redblade.clone();
+    rb_far.scenario.enemy_distance = Some(60.);
+    let r_rb_far = checked(pack_eval(rb_far, &[CritChance, WarcryPowerMult]));
+    approx(r_rb_far.metrics[&WarcryPowerMult], 100.);
+    assert!(!r_rb_far.skill_use.contains_key("enemy_monster_power_mult"));
+    approx(r_rb_far.metrics[&CritChance], 0.05);
+    // Non-Shield attack never gets Redblade Ferocity's guaranteed crit.
+    redblade.active_skill_types = ["Attack", "Melee"].map(String::from).into();
+    approx(
+        checked(pack_eval(redblade, &[CritChance])).metrics[&CritChance],
+        0.05,
+    );
+
+    // 6. Unified On-Kill / Corpse Explosions, Weapon-Local Purify Corpse & Overkill Splash.
+    let mut boom = BuildSpec {
+        weapons: vec![
+            main_hand(100., 1., 5.),
+            WeaponSpec {
+                slot: SlotKind::WeaponOff,
+                base_phys_min: 100.,
+                base_phys_max: 100.,
+                base_aps: 1.,
+                base_crit_pct: 5.,
+                ..Default::default()
+            },
+        ],
+        active_buffs: vec![level_20("InfernalCryPlayer")],
+        minion: Some(pobr_core::MinionSpec {
+            base_damage: 50.,
+            base_aps: 1.,
+            ..Default::default()
+        }),
+        packets: vec![
+            item_pkt(
+                "mh_sword",
+                SlotKind::WeaponMain,
+                &[(
+                    "local_weapon_purifies_corpse_on_killing_blow_chance_%",
+                    100.,
+                    true,
+                )],
+            ),
+            item_pkt(
+                "oh_sword",
+                SlotKind::WeaponOff,
+                &[(
+                    "local_weapon_purifies_corpse_on_killing_blow_chance_%",
+                    50.,
+                    true,
+                )],
+            ),
+            passive_pkt(
+                "explosions",
+                &[
+                    ("enemies_explode_on_kill", 1.),
+                    (
+                        "explode_burning_enemies_for_10%_life_as_fire_on_kill_chance_%",
+                        20.,
+                    ),
+                    (
+                        "explode_enemies_for_10%_life_as_physical_on_kill_chance_%",
+                        20.,
+                    ),
+                    (
+                        "witchhunter_chance_to_explode_enemies_for_100%_of_life_as_physical",
+                        10.,
+                    ),
+                    (
+                        "explode_cursed_enemies_for_25%_life_as_chaos_on_kill_chance_%",
+                        33.,
+                    ),
+                    (
+                        "allies_in_presence_have_explode_cursed_enemies_for_25%_life_as_chaos_on_kill_chance_%",
+                        33.,
+                    ),
+                    (
+                        "corpses_in_your_area_of_effect_explode_dealing_%_maximum_life_physical_damage_on_warcry",
+                        25.,
+                    ),
+                    ("overkill_damage_%_to_nearby_enemies", 30.),
+                ],
+            ),
+        ],
+        ..Default::default()
+    };
+    let r_boom_base = checked(pack_eval(boom.clone(), &[MainHandAvgHit]));
+    // Base (not burning, not cursed, not undead/demon): 20% (10% phys) + 10% (100% phys) -> 28% chance, 12% life.
+    approx(r_boom_base.skill_use["explode_on_kill_pct"], 28.);
+    approx(r_boom_base.skill_use["explode_enemy_life_pct"], 12.);
+    approx(r_boom_base.skill_use["purify_on_kill_pct"], 100.);
+    approx(r_boom_base.skill_use["off_hand_purify_on_kill_pct"], 50.);
+    assert!(
+        !r_boom_base
+            .skill_use
+            .contains_key("purify_explode_life_pct")
+    );
+    approx(r_boom_base.skill_use["warcry_corpse_explode_pct"], 25.);
+    approx(
+        r_boom_base.buff_stats["InfernalCryPlayer"]["warcry_corpse_explode_pct"],
+        25.,
+    );
+    approx(r_boom_base.skill_use["overkill_splash_pct"], 30.);
+    approx(r_boom_base.skill_use["destroy_on_kill"], 1.);
+
+    // Activate Burning (via Ignited Ground), Cursed, Ally in Presence, AND both Undead + Demon (must double once -> 20%, not 40%).
+    activate(&mut boom, EnemyOnIgnitedGround);
+    activate(&mut boom, EnemyCursed);
+    activate(&mut boom, HasAllyInPresence);
+    activate(&mut boom, EnemyUndead);
+    activate(&mut boom, EnemyDemon);
+    let r_boom_all = checked(pack_eval(boom.clone(), &[MainHandAvgHit]));
+    // Buckets: 20% (10% phys), 20% (100% phys), 20% (10% fire), 33% (25% chaos)
+    // Combined chance = 1 - 0.8 * 0.8 * 0.8 * 0.67 = 65.696%; expected life = 2 + 20 + 2 + 8.25 = 32.25%.
+    approx(r_boom_all.skill_use["explode_on_kill_pct"], 65.696);
+    approx(r_boom_all.skill_use["explode_enemy_life_pct"], 32.25);
+    approx(r_boom_all.skill_use["ally_explode_on_kill_pct"], 33.);
+    approx(r_boom_all.skill_use["ally_explode_enemy_life_pct"], 8.25);
+    approx(r_boom_all.skill_use["minion_explode_on_kill_pct"], 33.);
+    approx(r_boom_all.skill_use["minion_explode_enemy_life_pct"], 8.25);
+    approx(r_boom_all.skill_use["purify_explode_life_pct"], 10.);
+    approx(r_boom_all.skill_use["off_hand_purify_explode_life_pct"], 5.);
+
+    // Dreaming Gloom Shrine (`T[476]`) caps the (Chaos, 25%) bucket at 100%.
+    add_stat(
+        &mut boom,
+        "gloom_shrine",
+        "has_unique_chaos_shrine_effect",
+        1.,
+    );
+    activate(&mut boom, EnemyIgnited);
+    let r_shrine = checked(pack_eval(boom, &[MainHandAvgHit]));
+    approx(r_shrine.skill_use["explode_on_kill_pct"], 100.);
+    approx(r_shrine.skill_use["explode_enemy_life_pct"], 49.);
+
+    // Local weapon purify on non-weapon source MUST fail closed.
+    let mut bad_purify = physical(100.);
+    bad_purify.packets.push(jewellery(
+        "bad_ring",
+        &[(
+            "local_weapon_purifies_corpse_on_killing_blow_chance_%",
+            100.,
+        )],
+    ));
+    assert_rejected_stat(
+        &pack_eval(bad_purify, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "local_weapon_purifies_corpse_on_killing_blow_chance_%",
+    );
+
+    // 7. Sitting Duck (`pin9`), Greater Arcana free upfront spell interval, and `complex_mechanic` exclusions.
+    let mut duck = physical_with(
+        100.,
+        "duck",
+        &[
+            (
+                "enemies_are_maimed_for_x_seconds_after_becoming_unpinned",
+                4.,
+            ),
+            ("attack_damage_+%_vs_maimed_enemies", 40.),
+        ],
+    );
+    let r_duck_idle = checked(pack_eval(duck.clone(), &[MainHandAvgHit]));
+    approx(r_duck_idle.skill_use["maim_after_unpin_seconds"], 4.);
+    approx(r_duck_idle.metrics[&MainHandAvgHit], 100.);
+    set_var(&mut duck, SecondsSinceEnemyUnpinned, 2.);
+    approx(
+        checked(pack_eval(duck.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        140.,
+    );
+    let mut duck_pinned = duck.clone();
+    activate(&mut duck_pinned, EnemyPinned);
+    approx(
+        checked(pack_eval(duck_pinned, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        100.,
+    );
+    set_var(&mut duck, SecondsSinceEnemyUnpinned, 4.);
+    approx(
+        checked(pack_eval(duck, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        100.,
+    );
+
+    let mut arcana = fire_spell();
+    add_stat(
+        &mut arcana,
+        "arcana",
+        "next_spell_you_cast_yourself_ignores_upfront_skill_costs_every_x_ms",
+        7000.,
+    );
+    let r_arcana = checked(pack_eval(arcana.clone(), &[MainHandAvgHit]));
+    approx(
+        r_arcana.skill_use["free_upfront_spell_interval_seconds"],
+        7.,
+    );
+    let mut arcana_atk = physical_with(
+        100.,
+        "arcana",
+        &[(
+            "next_spell_you_cast_yourself_ignores_upfront_skill_costs_every_x_ms",
+            7000.,
+        )],
+    );
+    arcana_atk.active_skill_types = ["Attack", "Melee"].map(String::from).into();
+    assert!(
+        !checked(pack_eval(arcana_atk, &[MainHandAvgHit]))
+            .skill_use
+            .contains_key("free_upfront_spell_interval_seconds")
+    );
+
+    let deferred_w2a = [
+        "gain_X_killstreak_per_monster_power_on_kill",
+        "gain_X_reapers_touch_per_monster_power_of_slain_rare_or_unique_enemies",
+        "grant_agility_for_X_units_travelled_on_landing",
+        "enemies_in_your_presence_gain_a_stack_of_gruelling_madness_every_second",
+        "the_wendigo_manifests_every_x_seconds",
+        "has_unique_fire_shrine_effect",
+        "has_unique_cold_shrine_effect",
+    ];
+    let mut w2a_complex = physical_with(100., "ok", &[("damage_+%", 25.)]);
+    add_passives(&mut w2a_complex, "complex", &deferred_w2a.map(|s| (s, 1.)));
+    let r_w2a_complex = pack_eval(w2a_complex, &[MainHandAvgHit]);
+    approx(r_w2a_complex.metrics[&MainHandAvgHit], 125.);
+    for stat in deferred_w2a {
+        assert_rejected_stat(&r_w2a_complex, "complex_mechanic", stat);
+    }
+}

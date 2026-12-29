@@ -739,6 +739,14 @@ impl StageOutputs {
                     conds.insert(C::EnemyOnIgnitedGround);
                     &[V::SecondsSinceIgnitedGroundDropped]
                 }
+                C::EnemyBurning => {
+                    conds.extend([C::EnemyIgnited, C::EnemyOnIgnitedGround]);
+                    &[V::SecondsSinceIgnitedGroundDropped]
+                }
+                C::EnemyUndeadOrDemon => {
+                    conds.extend([C::EnemyUndead, C::EnemyDemon]);
+                    &[]
+                }
                 C::MeleeHitEnemyRecently => &[V::SecondsSinceMeleeHit],
                 C::NoNearbyEnemies => &[V::NearbyEnemies],
                 C::PaidLifeCost => &[V::SkillLifeCost, V::MissingLifePct],
@@ -875,8 +883,46 @@ impl StageOutputs {
                         ModKey::StackLimit(V::MountainTeachings) => {
                             vars.extend([V::MountainTeachings, V::SecondsSinceMountainTeaching]);
                         }
-                        ModKey::StackLimit(var) => {
+                        ModKey::StackLimit(var) | ModKey::StackGain(var) => {
                             vars.insert(var);
+                        }
+                        ModKey::PuppetMasterEffect => {
+                            vars.insert(V::PuppetMasterStacks);
+                        }
+                        ModKey::GloryConsumedAttackPct => {
+                            vars.insert(V::GloryConsumedRecently);
+                        }
+                        ModKey::NamedBuffDuration(buff) => {
+                            use crate::rules::NamedBuff as NB;
+                            match buff {
+                                NB::BloodthirstyGladiator => {
+                                    conds.insert(C::BloodthirstyGladiator);
+                                }
+                                NB::SkilledGladiator => {
+                                    conds.insert(C::SkilledGladiator);
+                                }
+                                NB::GladiatorsProwess => {
+                                    conds.insert(C::GladiatorsProwess);
+                                }
+                                NB::RedbladeFerocity => {
+                                    conds.insert(C::RedbladeFerocity);
+                                    vars.insert(V::WarcryPower);
+                                }
+                            }
+                        }
+                        ModKey::RedbladePowerThreshold => {
+                            conds.insert(C::RedbladeFerocity);
+                            vars.insert(V::WarcryPower);
+                        }
+                        ModKey::Flag(FlagId::GrantExecutioner) => {
+                            conds.insert(C::EnemyLowLife);
+                        }
+                        ModKey::MaimAfterUnpinSeconds => {
+                            conds.extend([C::EnemyMaimed, C::EnemyPinned]);
+                            vars.insert(V::SecondsSinceEnemyUnpinned);
+                        }
+                        ModKey::LocalWeaponPurifyPct => {
+                            conds.extend([C::EnemyUndead, C::EnemyDemon]);
                         }
                         ModKey::Flag(FlagId::GrantElementalArchon) => {
                             vars.insert(V::SecondsSinceArchonLost);
@@ -964,6 +1010,22 @@ impl StageOutputs {
 
         if self.snapshot.has_cond(C::EnemyShocked) {
             vars.insert(V::EnemyShockEffect);
+        }
+        for flask in &self.flasks {
+            if flask.on_use.contains_key("guard_4s") {
+                conds.insert(C::GuardActive);
+                let clock = if flask.mana > 0. && flask.life == 0.
+                    || pack
+                        .and_then(|p| p.base_item(&flask.base_id))
+                        .and_then(|b| b.flask)
+                        .is_some_and(|p| p.mana > 0)
+                {
+                    V::SecondsSinceManaFlaskUse
+                } else {
+                    V::SecondsSinceLifeFlaskUse
+                };
+                vars.insert(clock);
+            }
         }
 
         (conds.into_iter().collect(), vars.into_iter().collect())
@@ -1654,6 +1716,7 @@ pub(crate) struct LocalWeaponMods {
     pub(super) stun_buildup_inc: f64,
     pub(super) impales_on_hit: f64,
     ally_rally_pct: f64,
+    pub(super) purify_chance: f64,
     physical_leech: [f64; 2],
     armour_break: [f64; 2],
     break_from_damage: f64,
@@ -2042,6 +2105,25 @@ fn stage2_actor_inputs(
                     ModKey::LocalWeaponRallyPct if *t == TargetSel::SelfItem => {
                         !is_squire_pkt && roll > 0.
                     }
+                    ModKey::LocalWeaponPurifyPct if *t == TargetSel::SelfItem => {
+                        !is_squire_pkt && roll >= 0.
+                    }
+                    ModKey::Flag(FlagId::GrantExecutioner | FlagId::DestroyOnKill) => {
+                        !is_src && slot_v(0) == 1.
+                    }
+                    ModKey::NamedBuffDuration(_)
+                    | ModKey::StackGain(_)
+                    | ModKey::StackLoss(_)
+                    | ModKey::GloryConsumedAttackPct
+                    | ModKey::RedbladePowerThreshold
+                    | ModKey::WarcryCorpseExplodePct
+                    | ModKey::OverkillSplashPct
+                    | ModKey::MaimAfterUnpinSeconds
+                    | ModKey::FreeSelfSpellInterval => roll > 0.,
+                    ModKey::ExplodeOnKill(_) if *t == TargetSel::Minion => {
+                        build.minion.as_ref().is_some_and(|m| !m.deals_no_damage) && roll > 0.
+                    }
+                    ModKey::ExplodeOnKill(_) => roll > 0.,
                     ModKey::SkillDuration if *t == TargetSel::Minion => has_minion_dur,
                     ModKey::KnockbackLimit => {
                         is_src
@@ -2228,6 +2310,7 @@ fn stage2_actor_inputs(
                             }
                             ModKey::ImpalesOnHit if *m == AggMode::Base => lw.impales_on_hit += ev,
                             ModKey::LocalWeaponRallyPct => lw.ally_rally_pct += ev,
+                            ModKey::LocalWeaponPurifyPct => lw.purify_chance += ev,
                             ModKey::ArmourBreakAmount => {
                                 lw.armour_break[usize::from(*req == TagMask::CRITICAL)] += ev
                             }
@@ -2394,6 +2477,7 @@ fn stage2_actor_inputs(
             );
         }
     }
+    buffs::inject_actor_buffs(&mut mods, init_snap);
 
     let settle_list = |ws: &[WeaponSpec],
                        lws: &BTreeMap<SlotKind, LocalWeaponMods>,
@@ -2718,6 +2802,8 @@ fn resolve_5elem_hit(
     let reroll = !p.flag(FlagId::CannotRerollCrit, skill_ctx);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
+    } else if p.flag(FlagId::AlwaysCrit, skill_ctx) {
+        1.0
     } else {
         let (bc_add, _, _, bc_ov, ..) = p.agg(ModKey::BaseCritChance, skill_ctx);
         let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add;

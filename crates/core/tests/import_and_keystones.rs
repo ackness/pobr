@@ -3256,6 +3256,53 @@ Grants a Frenzy Charge on use"
         );
         approx(r.metrics[&GuardPool], guard);
     }
+    // `GuardActive` toggle activates the 4s flask guard when no explicit clock is set.
+    let mut guard_toggle = use_flask.clone();
+    guard_toggle
+        .scenario
+        .vars
+        .remove(&ScenarioVar::SecondsSinceManaFlaskUse);
+    approx(
+        checked(data.eval(guard_toggle.clone(), &[GuardPool])).metrics[&GuardPool],
+        0.,
+    );
+    activate(&mut guard_toggle, ConditionKey::GuardActive);
+    let r_guard_toggle = checked(data.eval(guard_toggle.clone(), &[GuardPool]));
+    approx(r_guard_toggle.metrics[&GuardPool], 341.);
+    assert!(
+        r_guard_toggle
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceManaFlaskUse)
+    );
+    // 0 mana flasks (e.g. Karui Artefacts on a Blood Magic build): modeled cleanly with 0 Guard.
+    let no_mana_flask = passive_build(
+        "karui_artefacts",
+        &[(
+            "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
+            100.,
+        )],
+    );
+    approx(
+        checked(data.eval(no_mana_flask, &[GuardPool])).metrics[&GuardPool],
+        0.,
+    );
+    // 2 distinct mana flasks: fails closed with `ambiguous_flask_base` and rolls back 1 slot.
+    let mut multi_mana = guard_toggle.clone();
+    multi_mana.equipped_bases.push((
+        SlotKind::Flask,
+        "Metadata/Items/Flasks/FourFlaskMana1".into(),
+    ));
+    let r_multi_mana = data.eval(multi_mana, &[GuardPool]);
+    assert_rejected_stat(
+        &r_multi_mana,
+        "ambiguous_flask_base",
+        "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
+    );
+    assert_eq!(r_multi_mana.metrics[&GuardPool], 0.);
+    assert_eq!(
+        r_multi_mana.coverage_gate.modeled_slots + 1,
+        r_guard_toggle.coverage_gate.modeled_slots
+    );
     b.equipped_bases
         .push((SlotKind::Flask, life.base_id.clone()));
     let duplicate = eval(&b);
