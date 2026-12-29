@@ -5,6 +5,7 @@ use super::{ModStore, StatSnapshot, skill_elem_mask, skill_types_to_mask, surviv
 use crate::StatSlot;
 use crate::plugins::Shade;
 use crate::plugins::companions::CompanionPack;
+pub(crate) use crate::plugins::companions::{CompanionRedirect, RECOUP, SHARE};
 use crate::resolve::{UnsupLog, has_ci};
 use crate::{GamePack, ModKey as K, SkillLevelRecord, SkillStatSetRecord, TagMask, TargetSel};
 
@@ -23,9 +24,6 @@ fn can_cast(set: &SkillStatSetRecord) -> bool {
         .iter()
         .any(|t| has_ci(&set.skill_types, t))
 }
-
-const SHARE: &str = "support_loyalty_parent_damage_takes_%_from_companion_life";
-pub(crate) const RECOUP: &str = "loyalty_%_of_redirected_damage_recouped_as_life_for_owner";
 
 #[derive(Default)]
 pub(crate) struct LocalBonuses {
@@ -93,15 +91,6 @@ fn take_stats<const N: usize>(
         .then(|| keys.map(|k| stats.remove(k).unwrap()))
 }
 
-/// Settled companion hit redirect target and link-vs-total split for recoup attribution.
-#[derive(Debug, Clone)]
-pub(crate) struct CompanionRedirect {
-    pub skill_id: String,
-    pub total_share: f64,
-    pub link_share: f64,
-    pub hit_taken: Option<f64>,
-}
-
 pub(crate) struct BuffInput {
     spell: Option<spell::Grant>,
     limit: Option<f64>,
@@ -109,7 +98,7 @@ pub(crate) struct BuffInput {
     pub(crate) id: String,
     hit: Option<hits::Hit>,
     debuff: Option<debuff::Debuff>,
-    pub(super) pack: Option<CompanionPack>,
+    pub(crate) pack: Option<CompanionPack>,
     pub(super) shade: Option<Shade>,
     tags: TagMask,
     pub(crate) local: LocalBonuses,
@@ -449,7 +438,7 @@ impl BuffInput {
                 .is_some_and(|(id, _)| id == &self.id)
     }
 
-    pub(super) fn pack_minion_view<'a>(
+    pub(crate) fn pack_minion_view<'a>(
         &'a self,
         mods: &'a ModStore,
         snap: &'a StatSnapshot,
@@ -463,7 +452,6 @@ impl BuffInput {
         }
     }
 
-    // One fraction is shared by the eligible pack. Never add fractions from multiple links.
     pub(super) fn hit_share(
         buffs: &[Self],
         other_companions: usize,
@@ -472,91 +460,7 @@ impl BuffInput {
         build: &crate::BuildSpec,
         gate: &mut crate::CoverageGate,
     ) -> ((f64, f64), Option<CompanionRedirect>) {
-        let passive = mods
-            .view(TargetSel::Player, snap)
-            .base(K::HitDamageRedirect, TagMask::COMPANION)
-            / 100.;
-        let pack_capacity = |buff: &Self, group: &CompanionPack| {
-            let view = buff.pack_minion_view(mods, snap, build);
-            let missing = snap
-                .var(crate::ScenarioVar::MissingCompanionLifePct)
-                .clamp(0., 100.);
-            group.member.max_life(view, CompanionPack::ATTACK) * group.size * (1. - missing / 100.)
-        };
-        let pack_count = buffs.iter().filter(|b| b.pack.is_some()).count();
-        let total_companions = pack_count + other_companions;
-        let eligible = || buffs.iter().filter(|b| b.local.share > 0.);
-        if let Some(buff) = eligible().next() {
-            if let Some(group) = &buff.pack
-                && eligible().nth(1).is_none()
-            {
-                let link_share = buff.local.share;
-                let mut total_share = link_share;
-                if passive > 0. {
-                    if total_companions > 1 {
-                        gate.unsupported.log(
-                            "defence",
-                            "companion_takes_%_damage_before_you",
-                            passive * 100.,
-                            "ambiguous_companion_redirect",
-                        );
-                    } else {
-                        total_share = (link_share + passive).clamp(0., 1.);
-                    }
-                }
-                gate.modeled_slots += 1;
-                return (
-                    (total_share, pack_capacity(buff, group)),
-                    Some(CompanionRedirect {
-                        skill_id: buff.id.clone(),
-                        total_share,
-                        link_share,
-                        hit_taken: None,
-                    }),
-                );
-            }
-            for b in eligible() {
-                gate.unsupported.log(
-                    &b.id,
-                    SHARE,
-                    b.local.share * 100.,
-                    "ambiguous_companion_redirect",
-                );
-            }
-            return ((0., 0.), None);
-        }
-        if passive > 0. {
-            if total_companions == 1
-                && other_companions == 0
-                && let Some(buff) = buffs.iter().find(|b| b.pack.is_some())
-                && let Some(group) = &buff.pack
-            {
-                let total_share = passive.clamp(0., 1.);
-                return (
-                    (total_share, pack_capacity(buff, group)),
-                    Some(CompanionRedirect {
-                        skill_id: buff.id.clone(),
-                        total_share,
-                        link_share: 0.,
-                        hit_taken: None,
-                    }),
-                );
-            }
-            let reason = if total_companions == 0 {
-                "missing_companion_source"
-            } else if total_companions == 1 {
-                "unmodeled_companion_redirect"
-            } else {
-                "ambiguous_companion_redirect"
-            };
-            gate.unsupported.log(
-                "defence",
-                "companion_takes_%_damage_before_you",
-                passive * 100.,
-                reason,
-            );
-        }
-        ((0., 0.), None)
+        CompanionPack::hit_share(buffs, other_companions, mods, snap, build, gate)
     }
 
     // Dynamic cooldowns use the empowered action's time before its own recharge or reload cap.
@@ -647,53 +551,81 @@ impl BuffInput {
                 put(name, value);
             }
         }
-        if let Some(per_minute) = self.demon_loss_per_minute {
-            let stacks = {
-                let s = snap
-                    .vars
-                    .entry(crate::ScenarioVar::DemonFlameStacks)
-                    .or_insert(10.);
-                *s = s.floor().clamp(0., self.demon_cap.unwrap_or(10.));
-                *s
-            };
-            let eternal_life = mods
-                .view(TargetSel::Player, snap)
-                .flag(crate::FlagId::EternalLife, TagMask::NONE);
-            let loss = if eternal_life {
-                0.
-            } else {
-                per_minute * stacks / 60.
-            };
-            put("life_loss_per_second", loss);
-            survival.net_life_per_second -= loss;
-            put("net_life_per_second", survival.net_life_per_second);
-            gate.modeled_slots += 1;
-        }
+        self.settle_demon_form(mods, snap, survival, gate, &mut put);
         let p = mods
             .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
-        if let Some((capacity, seconds)) = self.barrier(snap) {
-            let key = if p.flag(crate::FlagId::BarrierAllHits, TagMask::NONE) {
-                "hit_barrier"
-            } else {
-                "elemental_barrier"
-            };
-            put(key, capacity);
-            put("barrier_recharge_seconds", seconds);
+        self.settle_action_metrics(snap, p, survival.movement_speed, gate, &mut put);
+        let exposures =
+            (!l.exposure_links.is_empty() || l.mods.contains(K::BannerExposure)).then(|| {
+                let events = self.exposure_events(build, actors, snap, gate);
+                p.exposures(tags, [0.; 5], Some(events), &mut put)
+            });
+        self.settle_geometry_and_duration(mods, snap, p, &mut put);
+        let mut barrage_repeats = 0.;
+        if let Some([per, ..]) = self.barrage {
+            let (charges, double, left) = p.charge_use(TagMask::FRENZY);
+            barrage_repeats = charges * per * (1. + double);
+            put("expected_charges_left", left);
         }
-        if let Some(base) = self.limit {
-            put("skill_limit", p.skill_limit(tags, base));
+        if let Some(remnants) = &self.remnants {
+            snap.gain_all_as[crate::DamageType::Chaos.idx()] +=
+                remnants.settle(p, l, tags, survival, put);
         }
-        if let Some(shade) = self.shade {
-            shade.report(p, tags, &mut put);
+        if let Some(exposures) = exposures {
+            snap.exposures = exposures;
         }
-        if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
-            let hit = l.mods.view(TargetSel::Player, snap);
-            put(
-                "supported_elemental_hit_mult",
-                100. * hit.hit_damage_mult(tags, 0.),
-            );
-        }
+        self.mark(
+            build.scenario.active_mark.as_ref() == Some(&self.id),
+            mods,
+            snap,
+            &mut row,
+        );
+        snap.barrage_repeats += barrage_repeats;
+        gate.modeled_slots += l.count;
+        gate.no_combat_slots += l.cosmetic;
+        row
+    }
+
+    fn settle_demon_form(
+        &self,
+        mods: &ModStore,
+        snap: &mut StatSnapshot,
+        survival: &mut Survival,
+        gate: &mut crate::CoverageGate,
+        put: &mut impl FnMut(&str, f64),
+    ) {
+        let Some(per_minute) = self.demon_loss_per_minute else {
+            return;
+        };
+        let entry = snap
+            .vars
+            .entry(crate::ScenarioVar::DemonFlameStacks)
+            .or_insert(10.);
+        *entry = entry.floor().clamp(0., self.demon_cap.unwrap_or(10.));
+        let stacks = *entry;
+        let eternal_life = mods
+            .view(TargetSel::Player, snap)
+            .flag(crate::FlagId::EternalLife, TagMask::NONE);
+        let loss = if eternal_life {
+            0.
+        } else {
+            per_minute * stacks / 60.
+        };
+        put("life_loss_per_second", loss);
+        survival.net_life_per_second -= loss;
+        put("net_life_per_second", survival.net_life_per_second);
+        gate.modeled_slots += 1;
+    }
+
+    fn settle_costs_and_use(
+        &self,
+        p: super::ModView<'_>,
+        gate: &mut crate::CoverageGate,
+        put: &mut impl FnMut(&str, f64),
+    ) {
+        let tags = self.tags;
+        let l = &self.local;
         let mut paid_cost = false;
         let mut buff_inhibited = false;
         if let Some(costs) = &self.costs {
@@ -728,12 +660,48 @@ impl BuffInput {
             }
         }
         if self.manual_use && !buff_inhibited {
-            p.settle_on_use_resource_loss(tags, &mut put);
+            p.settle_on_use_resource_loss(tags, put);
         }
-        if l.mods.contains(K::RearmChance)
-            || tags.matches(TagMask::HAZARD, TagMask::NONE) && p.base(K::RearmChance, tags) > 0.
-            || tags.matches(TagMask::TRAP, TagMask::NONE) && p.base(K::RearmChance, tags) > 0.
-        {
+    }
+
+    fn settle_action_metrics(
+        &self,
+        snap: &StatSnapshot,
+        p: super::ModView<'_>,
+        movement_speed: f64,
+        gate: &mut crate::CoverageGate,
+        put: &mut impl FnMut(&str, f64),
+    ) {
+        let tags = self.tags;
+        let l = &self.local;
+        if let Some((capacity, seconds)) = self.barrier(snap) {
+            let key = if p.flag(crate::FlagId::BarrierAllHits, TagMask::NONE) {
+                "hit_barrier"
+            } else {
+                "elemental_barrier"
+            };
+            put(key, capacity);
+            put("barrier_recharge_seconds", seconds);
+        }
+        if let Some(base) = self.limit {
+            put("skill_limit", p.skill_limit(tags, base));
+        }
+        if let Some(shade) = self.shade {
+            shade.report(p, tags, &mut *put);
+        }
+        if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
+            let hit = l.mods.view(TargetSel::Player, snap);
+            put(
+                "supported_elemental_hit_mult",
+                100. * hit.hit_damage_mult(tags, 0.),
+            );
+        }
+        self.settle_costs_and_use(p, gate, put);
+        let has_rearm = l.mods.contains(K::RearmChance)
+            || (tags.matches(TagMask::HAZARD, TagMask::NONE)
+                || tags.matches(TagMask::TRAP, TagMask::NONE))
+                && p.base(K::RearmChance, tags) > 0.;
+        if has_rearm {
             let chance = p.base(K::RearmChance, tags).max(0.);
             put("rearm_chance_pct", chance);
             put("expected_rearms", chance / 100.);
@@ -752,7 +720,7 @@ impl BuffInput {
         if let Some(change) = self.movement {
             put(
                 "opening_movement_speed_pct",
-                p.opening_speed(tags, survival.movement_speed, change),
+                p.opening_speed(tags, movement_speed, change),
             );
         }
         if let Some(ms) = self.cast_ms {
@@ -788,7 +756,7 @@ impl BuffInput {
             put("prevent_elemental_ailments", 1.0);
         }
         if let Some(tag) = self.grant {
-            p.grant_charges(tag, 1., "per_trigger", &mut put);
+            p.grant_charges(tag, 1., "per_trigger", &mut *put);
             gate.modeled_slots += 1;
         }
         if let Some(ms) = self.charge_interval {
@@ -796,19 +764,25 @@ impl BuffInput {
             put("expected_charge_drain", p.charge_drain());
             gate.modeled_slots += 1;
         }
-        p.glory(tags, &mut put);
-        p.echoes(tags, &mut put);
+        p.glory(tags, &mut *put);
+        p.echoes(tags, &mut *put);
         if tags.matches(TagMask::WARCRY, TagMask::NONE) {
             let warcry_explode = p.base(K::WarcryCorpseExplodePct, TagMask::WARCRY).max(0.);
             if warcry_explode > 0. {
                 put("warcry_corpse_explode_pct", warcry_explode);
             }
         }
-        let exposures =
-            (!l.exposure_links.is_empty() || l.mods.contains(K::BannerExposure)).then(|| {
-                let events = self.exposure_events(build, actors, snap, gate);
-                p.exposures(tags, [0.; 5], Some(events), &mut put)
-            });
+    }
+
+    fn settle_geometry_and_duration(
+        &self,
+        mods: &ModStore,
+        snap: &StatSnapshot,
+        p: super::ModView<'_>,
+        put: &mut impl FnMut(&str, f64),
+    ) {
+        let tags = self.tags;
+        let l = &self.local;
         let stages = snap
             .var(crate::ScenarioVar::WindDancerStacks)
             .floor()
@@ -881,7 +855,7 @@ impl BuffInput {
             put("arcane_surge_duration_seconds", seconds);
         }
         let finite_curse_dur = (!infinite_curse).then(|| curse_duration_s.unwrap_or_default());
-        p.report_curse_storm_ground(tags, finite_curse_dur, self.creates_ground, &mut put);
+        p.report_curse_storm_ground(tags, finite_curse_dur, self.creates_ground, &mut *put);
         if let Some(ground) = &l.ground {
             put("curse_zone_limit", ground.limit);
             if let Some((max, seconds)) = ground.spawns {
@@ -896,29 +870,6 @@ impl BuffInput {
                 put("curse_delay_seconds", ms * delay / 1000.0);
             }
         }
-        let mut barrage_repeats = 0.;
-        if let Some([per, ..]) = self.barrage {
-            let (charges, double, left) = p.charge_use(TagMask::FRENZY);
-            barrage_repeats = charges * per * (1. + double);
-            put("expected_charges_left", left);
-        }
-        if let Some(remnants) = &self.remnants {
-            snap.gain_all_as[crate::DamageType::Chaos.idx()] +=
-                remnants.settle(p, l, tags, survival, put);
-        }
-        if let Some(exposures) = exposures {
-            snap.exposures = exposures;
-        }
-        self.mark(
-            build.scenario.active_mark.as_ref() == Some(&self.id),
-            mods,
-            snap,
-            &mut row,
-        );
-        snap.barrage_repeats += barrage_repeats;
-        gate.modeled_slots += l.count;
-        gate.no_combat_slots += l.cosmetic;
-        row
     }
 
     pub(super) fn arcane_surge_seconds(&self, mods: &ModStore, snap: &StatSnapshot) -> Option<f64> {

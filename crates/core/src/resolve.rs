@@ -1677,24 +1677,35 @@ impl<'a> ResolveCtx<'a> {
             u.log0(format!("base:{i}:{b}"), b, r);
         };
         let slot_ok = |slot: SlotKind, base: &BaseItemRecord| {
+            use equipment::ItemCategory as C;
             let id = base.id.as_str();
-            let has = |ks: &str| ks.split('|').any(|k| id.contains(k));
+            let cat = equipment::item_category(id);
             let is_charm =
                 (id.contains("/Flasks/") && id.contains("Charm")) || id.contains("/Charms/");
             match slot {
-                SlotKind::WeaponMain => base.weapon.is_some() || has("/Sceptres/|/Wands/|/Staves/"),
+                SlotKind::WeaponMain => {
+                    base.weapon.is_some()
+                        || matches!(cat, Some(C::Sceptre | C::Wand))
+                        || id.contains("/Staves/")
+                }
                 SlotKind::WeaponOff => {
                     base.weapon.is_some()
-                        || has("/Shields/|/Quivers/|/Foci/|/Focii/|/Sceptres/|/Wands/")
+                        || matches!(
+                            cat,
+                            Some(C::Shield | C::Quiver | C::Focus | C::Sceptre | C::Wand)
+                        )
                 }
-                SlotKind::Shield => base.armour.is_some() && id.contains("/Shields/"),
-                SlotKind::Armour => base.armour.is_some() && !id.contains("/Shields/"),
+                SlotKind::Shield => base.armour.is_some() && cat == Some(C::Shield),
+                SlotKind::Armour => base.armour.is_some() && cat != Some(C::Shield),
                 SlotKind::Jewellery => {
                     base.weapon.is_none()
                         && base.armour.is_none()
-                        && has("/Rings/|/Amulets/|/Belts/|/Incursion/Arm|/Incursion/Leg")
+                        && (matches!(cat, Some(C::Ring | C::Amulet))
+                            || ["/Belts/", "/Incursion/Arm", "/Incursion/Leg"]
+                                .iter()
+                                .any(|k| id.contains(k)))
                 }
-                SlotKind::Quiver => id.contains("/Quivers/"),
+                SlotKind::Quiver => cat == Some(C::Quiver),
                 SlotKind::Flask => id.contains("/Flasks/") && !is_charm,
                 SlotKind::Charm => is_charm,
                 SlotKind::Jewel => id.contains("/Jewels/"),
@@ -2797,28 +2808,33 @@ impl<'a> ResolveCtx<'a> {
             })
     }
 
+    fn strip_sums<const N: usize>(&mut self, keys: [&str; N]) -> [f64; N] {
+        let (sums, n) = strip_stat_sums(&mut self.out.packets, keys);
+        self.out.resolved_slots += n;
+        sums
+    }
+
+    fn strip_sum(&mut self, key: &str) -> f64 {
+        self.strip_sums([key])[0]
+    }
+
     fn resolve_active_buffs(&mut self, gems: &gems::Bonuses) -> Vec<BuffInput> {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
         // Consume banner effect modifiers even when no banner buff is active.
-        let ([gen_b, def_b, war_b, dread_b, banner_res_all], stripped_banner) = strip_stat_sums(
-            &mut self.out.packets,
-            [
-                "banner_aura_effect_+%",
-                "defiance_banner_aura_effect_+%",
-                "war_banner_aura_effect_+%",
-                "dread_banner_aura_effect_+%",
-                "base_banner_resist_all_elements_%_to_apply",
-            ],
-        );
-        self.out.resolved_slots += stripped_banner;
+        let [gen_b, def_b, war_b, dread_b, banner_res_all] = self.strip_sums([
+            "banner_aura_effect_+%",
+            "defiance_banner_aura_effect_+%",
+            "war_banner_aura_effect_+%",
+            "dread_banner_aura_effect_+%",
+            "base_banner_resist_all_elements_%_to_apply",
+        ]);
         let mut buffs = Vec::new();
         if self.out.active_buffs.is_empty()
             && self.out.active_buff_qualities.is_empty()
             && self.out.active_buff_supports.is_empty()
             && self.out.meta_links.is_empty()
         {
-            let (_, n) = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
-            self.out.resolved_slots += n;
+            self.strip_sum("curse_effect_+%");
             return buffs;
         }
         let pack = self.pack;
@@ -2837,23 +2853,21 @@ impl<'a> ResolveCtx<'a> {
                     .log(k, id, f64::from(*q), "conflicting_duplicate_buff");
             }
         }
-        let has_any = |t| {
-            self.out.active_buffs.iter().any(|(e, _)| {
+        let has_any = |out: &BuildSpec, t| {
+            out.active_buffs.iter().any(|(e, _)| {
                 pack.primary_skill_set(e)
                     .is_some_and(|s| has_ci(&s.skill_types, t))
             })
         };
-        let aura_eff = if has_any("Aura")
-            || has_any("Banner")
+        let aura_eff = if has_any(self.out, "Aura")
+            || has_any(self.out, "Banner")
             || self
                 .out
                 .active_buffs
                 .iter()
                 .any(|(e, _)| self.out.meta_links.contains_key(e))
         {
-            let (sum, n) = strip_stat_sum(&mut self.out.packets, "aura_effect_+%");
-            self.out.resolved_slots += n;
-            sum
+            self.strip_sum("aura_effect_+%")
         } else {
             0.0
         };
@@ -2872,9 +2886,8 @@ impl<'a> ResolveCtx<'a> {
             &self.out.packets,
             "while_curse_is_50%_expired_curse_effect_+%",
         );
-        let (curse_effect, curse_limit) = if has_any("AppliesCurse") {
-            let (sum, n) = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
-            self.out.resolved_slots += n;
+        let (curse_effect, curse_limit) = if has_any(self.out, "AppliesCurse") {
+            let sum = self.strip_sum("curse_effect_+%");
             let limit = curse_limit(
                 packet_sum(&self.out.packets, "number_of_additional_curses_allowed"),
                 packet_sum(&self.out.packets, "keystone_hex_master") > 0.,
@@ -2882,8 +2895,7 @@ impl<'a> ResolveCtx<'a> {
             (sum, limit)
         } else {
             if !has_orphan_meta && !has_invalid_buff {
-                let (_, n) = strip_stat_sum(&mut self.out.packets, "curse_effect_+%");
-                self.out.resolved_slots += n;
+                self.strip_sum("curse_effect_+%");
             }
             (0.0, 1)
         };
@@ -3282,11 +3294,8 @@ impl<'a> ResolveCtx<'a> {
                 let s = vec![global_slot("base_resist_all_elements_%", res)];
                 self.emit("active_buff:banner_resist_all".into(), dom, s, None);
             }
-            let (banner_life_regen, n) = strip_stat_sum(
-                &mut self.out.packets,
-                "base_banner_life_regeneration_rate_per_minute_%_to_apply",
-            );
-            self.out.resolved_slots += n;
+            let banner_life_regen =
+                self.strip_sum("base_banner_life_regeneration_rate_per_minute_%_to_apply");
             let regen = (banner_life_regen * pct / 100.).floor();
             if regen > 0.0 {
                 let dom = SourceDomain::Skill {
@@ -3368,7 +3377,7 @@ impl<'a> ResolveCtx<'a> {
         // Parent quality can modify the entity created by its only grant.
         if Shade::source(set, pack) {
             all_stats.retain(|id, v| {
-                !crate::rules_items::SHADE_RULES
+                !crate::rules::dsl::SHADE_RULES
                     .iter()
                     .any(|(key, ..)| key == id)
                     || !local.bind(&global_slot(*id, *v), set, self.registry, pack, None)

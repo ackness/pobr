@@ -256,78 +256,103 @@ impl LocalBonuses {
                 self.shared = true;
                 return false;
             }
-            _ => {
-                let Some(ops) = registry.single_ops(id) else {
-                    return false;
-                };
-                if matches!(ops.as_ref(), [EffectOp::NoCombatEffect]) {
-                    self.cosmetic += 1;
-                    return true;
-                }
-                let distance = link.is_some_and(|(_, known)| known);
-                if !self.bind_ops(set, pack, &ops, v, distance, false) {
-                    // A support roll is covered only when its owner has a real hit source.
-                    if let Some((instance, _)) = link
-                        && has("Hit")
-                        && self.bind_ops(set, pack, &ops, v, distance, true)
-                    {
-                        self.hit_links.push((instance.into(), slot.clone()));
-                        return true;
-                    }
-                    return false;
-                }
-                if let Some((source, _)) = link {
-                    if let [
-                        EffectOp::Mod {
-                            key: K::ExposureDuration | K::ExposureEffect,
-                            req,
-                            ..
-                        },
-                    ] = ops.as_ref()
-                    {
-                        self.exposure_links
-                            .push((*req, source.into(), slot.clone()));
-                        return true;
-                    }
-                    let is_cost = ops.iter().all(|op| {
-                        matches!(
-                            op,
-                            EffectOp::Mod {
-                                key: K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife,
-                                ..
-                            }
-                        )
-                    });
-                    if is_cost
-                        && !pack
-                            .skill_level_slice(&set.effect_id, 0)
-                            .iter()
-                            .any(crate::SkillLevelRecord::has_cost)
-                    {
-                        self.cost_links.push((source.into(), slot.clone()));
-                        return true;
-                    }
-                    let is_legion_ailment = set.pack_member.is_some()
-                        && ops.iter().all(|op| {
-                            matches!(
-                                op,
-                                EffectOp::Mod {
-                                    key: K::AilmentEffect
-                                        | K::AilmentFaster
-                                        | K::Flag(F::CannotBuild),
-                                    ..
-                                }
-                            )
-                        });
-                    if is_legion_ailment {
-                        self.legion_links.push((source.into(), slot.clone()));
-                        return true;
-                    }
-                }
-            }
+            _ => return self.bind_registered(slot, set, registry, pack, link),
         }
         self.count += 1;
         true
+    }
+
+    fn bind_registered(
+        &mut self,
+        slot: &StatSlot,
+        set: &SkillStatSetRecord,
+        registry: &BindingRegistry,
+        pack: &GamePack,
+        link: Option<(&str, bool)>,
+    ) -> bool {
+        let Some(ops) = registry.single_ops(&slot.stat_id) else {
+            return false;
+        };
+        if matches!(ops.as_ref(), [EffectOp::NoCombatEffect]) {
+            self.cosmetic += 1;
+            return true;
+        }
+        let distance = link.is_some_and(|(_, known)| known);
+        if !self.bind_ops(set, pack, &ops, slot.value, distance, false) {
+            // A support roll is covered only when its owner has a real hit source.
+            let Some((instance, _)) = link else {
+                return false;
+            };
+            if !has_ci(&set.skill_types, "Hit")
+                || !self.bind_ops(set, pack, &ops, slot.value, distance, true)
+            {
+                return false;
+            }
+            self.hit_links.push((instance.into(), slot.clone()));
+            return true;
+        }
+        if let Some((source, _)) = link
+            && self.record_deferred_link(source, slot, set, pack, &ops)
+        {
+            return true;
+        }
+        self.count += 1;
+        true
+    }
+
+    fn record_deferred_link(
+        &mut self,
+        source: &str,
+        slot: &StatSlot,
+        set: &SkillStatSetRecord,
+        pack: &GamePack,
+        ops: &[EffectOp],
+    ) -> bool {
+        if let [
+            EffectOp::Mod {
+                key: K::ExposureDuration | K::ExposureEffect,
+                req,
+                ..
+            },
+        ] = ops
+        {
+            self.exposure_links
+                .push((*req, source.into(), slot.clone()));
+            return true;
+        }
+        let is_cost = ops.iter().all(|op| {
+            matches!(
+                op,
+                EffectOp::Mod {
+                    key: K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife,
+                    ..
+                }
+            )
+        });
+        if is_cost
+            && !pack
+                .skill_level_slice(&set.effect_id, 0)
+                .iter()
+                .any(crate::SkillLevelRecord::has_cost)
+        {
+            self.cost_links.push((source.into(), slot.clone()));
+            return true;
+        }
+        let is_legion_ailment = set.pack_member.is_some()
+            && ops.iter().all(|op| {
+                matches!(
+                    op,
+                    EffectOp::Mod {
+                        key: K::AilmentEffect | K::AilmentFaster | K::Flag(F::CannotBuild),
+                        ..
+                    }
+                )
+            });
+        if is_legion_ailment {
+            self.legion_links.push((source.into(), slot.clone()));
+            return true;
+        }
+        false
     }
 }
 
@@ -365,290 +390,19 @@ fn local_mod(
     {
         return None;
     }
-    let dst = if *target == T::Shade
-        && super::Shade::source(set, pack)
-        && key.is_executed_on(*target, *mode, *req)
-    {
-        T::Shade
-    } else if set.pack_member.is_some()
-        && matches!(target, T::Player | T::Minion | T::SupportedSkill)
-    {
-        let ctx = CompanionPack::ATTACK;
-        let actor_ctx = ctx.without(TagMask::PHYS);
-        match (key, mode) {
-            (
-                K::Life | K::AreaOfEffect | K::DamageTaken | K::Speed | K::CullThreshold,
-                M::Inc | M::More,
-            ) if ctx.matches(*req, *exc) => {}
-            (K::Damage | K::HitDamage, M::Inc | M::More)
-                if crate::DamageType::ALL
-                    .into_iter()
-                    .any(|d| (actor_ctx | TagMask::damage_ctx(d)).matches(*req, *exc)) => {}
-            (K::Resist, M::Base)
-                if [TagMask::FIRE, TagMask::COLD, TagMask::LIGHTNING]
-                    .into_iter()
-                    .any(|element| (ctx | TagMask::ELEM | element).matches(*req, *exc)) => {}
-            (K::OnHitChance, M::Base)
-                if [
-                    TagMask::WITHER,
-                    TagMask::MAIM,
-                    TagMask::BLIND,
-                    TagMask::KNOCKBACK,
-                ]
-                .into_iter()
-                .any(|kind| (actor_ctx | kind).matches(*req, *exc)) => {}
-            (K::AilmentChance, M::Base | M::Inc | M::More)
-                if (actor_ctx | TagMask::POISON.ailment_ctx()).matches(*req, *exc) => {}
-            (K::OnKillChance, M::Base) if (ctx | TagMask::ONSLAUGHT).matches(*req, *exc) => {}
-            (
-                K::MinionSelfFireTakenPct | K::InfernalLegionLifePct | K::InfernalLegionRadius,
-                M::Base,
-            ) if (actor_ctx | TagMask::FIRE | TagMask::AREA).matches(*req, *exc) => {}
-            (K::AilmentEffect | K::AilmentFaster, M::Inc | M::More)
-                if *req != TagMask::NONE
-                    && (CompanionPack::ACTOR | TagMask::FIRE | TagMask::IGNITE.ailment_ctx())
-                        .matches(*req, *exc) => {}
-            (K::Flag(F::CannotBuild), M::Flag)
-                if value == 1.
-                    && *req != TagMask::NONE
-                    && (CompanionPack::ACTOR | TagMask::FIRE | TagMask::IGNITE.ailment_ctx())
-                        .matches(*req, *exc) => {}
-            (
-                K::Flag(
-                    F::MeleeSplash
-                    | F::CullingStrike
-                    | F::DealNoElementalDamage
-                    | F::DealNoChaosDamage
-                    | F::GainAllAsColdInstead,
-                ),
-                M::Flag,
-            ) if value == 1. && ctx.matches(*req, *exc) => {}
-            _ => return None,
+    let dst = match *target {
+        T::Shade => local_mod_shade(set, pack, *key, *mode, *req)?,
+        T::Player | T::Minion | T::SupportedSkill if set.pack_member.is_some() => {
+            local_mod_pack(*key, *mode, *req, *exc, value)?
         }
-        T::Minion
-    } else if hit
-        && set.constant(super::OVERKILL) > 0.
-        && matches!(target, T::Player | T::SupportedSkill)
-    {
-        // The linked hit multiplier and the fixed overkill Ignite have separate scopes.
-        let scope = match key {
-            K::HitDamage if *target == T::SupportedSkill && *mode == M::More => {
-                skill_elem_mask(&set.skill_types)
-            }
-            K::AilmentEffect
-            | K::AilmentDuration
-            | K::AilmentFaster
-            | K::IgniteSpreadRadius
-            | K::Flag(F::CannotBuild) => TagMask::IGNITE.ailment_ctx(),
-            _ => return None,
-        };
-        if !(skill_types_to_mask(&set.skill_types) | scope).matches(*req, *exc) {
-            return None;
+        T::Player | T::SupportedSkill if hit && set.constant(super::OVERKILL) > 0. => {
+            local_mod_overkill(set, *target, *key, *mode, *req, *exc)?
         }
-        T::Player
-    } else if hit && matches!(target, T::Player | T::SupportedSkill) {
-        let ctx = skill_types_to_mask(&set.skill_types);
-        match (key, mode) {
-            (
-                K::Flag(
-                    F::GainAllAsColdInstead
-                    | F::MinOrMaxDamage
-                    | F::AlwaysHit
-                    | F::CannotCrit
-                    | F::IgnoreEnemyRes
-                    | F::IgnorePositiveElemRes
-                    | F::CritIgnorePositiveElemRes
-                    | F::StunToPin
-                    | F::CannotBreakArmour
-                    | F::DealNoElementalDamage
-                    | F::DealNoChaosDamage
-                    | F::CullingStrike,
-                ),
-                M::Flag,
-            ) if value == 1. => {}
-            (K::Flag(F::Contributes | F::CannotContribute | F::CannotBuild), M::Flag)
-                if value == 1.
-                    && [
-                        TagMask::PIN,
-                        TagMask::ELECTROCUTE,
-                        TagMask::IGNITE,
-                        TagMask::SHOCK,
-                        TagMask::CHILL,
-                        TagMask::FREEZE,
-                    ]
-                    .into_iter()
-                    .any(|kind| {
-                        req.matches(kind, TagMask::NONE)
-                            || *key == K::Flag(F::CannotBuild)
-                                && kind.ailment_ctx().matches(*req, *exc)
-                    }) => {}
-            (K::PhysicalLeech | K::HitLeech, M::Base)
-                if (ctx | TagMask::LIFE | TagMask::MANA).matches(*req, *exc) => {}
-            (K::Flag(F::RetainLeech | F::ElementalLeech), M::Flag)
-                if value == 1. && ctx.matches(TagMask::ATTACK, TagMask::NONE) => {}
-            (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) if *req == TagMask::CHILL => {}
-            (K::Buildup | K::AilmentDuration, M::Inc | M::More)
-                if matches!(*req, TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE) => {}
-            (K::CritChance | K::CritMult | K::CullThreshold, M::Inc | M::More)
-            | (K::BaseCritChance | K::CritMult, M::Base)
-            | (K::ImpalesOnHit | K::CriticalWeaknessOnHit, M::Base)
-            | (K::ImpaleMagnitude, M::Inc | M::More)
-                if ctx.matches(*req, *exc) => {}
-            (K::IgniteSpreadRadius, M::Base)
-                if TagMask::IGNITE.ailment_ctx().matches(*req, *exc) && value > 0. => {}
-            (K::AilmentChance, M::Base | M::Inc | M::More)
-                if [
-                    TagMask::IGNITE,
-                    TagMask::SHOCK,
-                    TagMask::BLEED,
-                    TagMask::POISON,
-                ]
-                .into_iter()
-                .any(|kind| (ctx | kind.ailment_ctx()).matches(*req, *exc)) => {}
-            (K::Damage | K::HitDamage | K::ArmourBreakAmount, M::Inc | M::More)
-            | (K::ArmourBreakAmount | K::ArmourBreakFromDamage, M::Base)
-            | (K::DamageMax, M::More)
-            | (K::Penetration | K::InvertResChance, M::Base)
-                if crate::DamageType::ALL
-                    .into_iter()
-                    .any(|d| (ctx | TagMask::damage_ctx(d)).matches(*req, *exc)) => {}
-            _ => return None,
+        T::Player | T::SupportedSkill if hit => local_mod_hit(set, *key, *mode, *req, *exc, value)?,
+        T::Player | T::SupportedSkill => {
+            local_mod_player(set, pack, local, *key, *mode, *req, *exc, value)?
         }
-        T::Player
-    } else if matches!(target, T::Player | T::SupportedSkill) {
-        let has = |ty: &str| has_ci(&set.skill_types, ty);
-        let added_cooldown = local.added_cooldown.is_some();
-        let manual = local.aura_curse.is_none();
-        let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
-        let applies = (match (key, mode) {
-            (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => {
-                manual
-                    && (pack
-                        .skill_level_slice(&set.effect_id, 0)
-                        .iter()
-                        .any(crate::SkillLevelRecord::has_cost)
-                        || !has("Persistent") && !has("HasReservation") && !has("Triggered"))
-            }
-            (K::OnUseResourceLoss, M::Base) => {
-                manual
-                    && !has("Persistent")
-                    && !has("HasReservation")
-                    && !has("Triggered")
-                    && value > 0.
-            }
-            (K::RearmChance, M::Base) => (has("Hazard") || has("Trap")) && value > 0.,
-            (K::ExtraLimit, M::Base) => {
-                let level = pack.skill_level_slice(&set.effect_id, 0).first();
-                let base = crate::resolve::base_values(Some(set), level);
-                value.fract() == 0.
-                    && *req != TagMask::MINION
-                    && ctx.matches(*req, *exc)
-                    && (crate::resolve::instance_limit(&set.skill_types, base).is_some()
-                        || has("Limit") && super::Shade::source(set, pack))
-            }
-            (K::BannerExposure, M::Base) => has("Banner"),
-            (K::ItemChargesOnKill | K::DelayedItemChargesOnKill, M::Base) => {
-                has("Hit") && value > 0.
-            }
-            (K::WarcryPower, M::More | M::Inc) => set.empowering_cry(),
-            (K::ExposureDuration, M::Base) | (K::ExposureEffect, M::Inc) => has("Hit"),
-            (
-                K::Charge(crate::rules::Charge::Extra | crate::rules::Charge::ExtraRandom),
-                M::Base,
-            ) => super::super::charges::grant_kind(set, pack).is_some(),
-            (K::Glory(_), _) => set.constant("active_skill_requires_X_glory") > 0.,
-            (K::SpellEchoes | K::EchoChance, M::Base) => has("Cascadable"),
-            (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
-            (K::SkillDuration, M::Inc | M::More) => {
-                has("Duration") || local.arcane_surge_ms.is_some()
-            }
-            (K::StormBaseSpeed, M::Base) => has("Storm") && value > 0.,
-            (K::StormSpeed, M::Inc | M::More) => has("Storm"),
-            (K::Flag(F::StormSpawnsAtCaster | F::StormTargetsLocation), M::Flag) if value == 1. => {
-                has("Storm")
-            }
-            (K::CorpseConsumeRadius | K::MaxCorpsesPerUse, M::Base) => {
-                manual
-                    && !has("Aura")
-                    && !has("UsedByProxy")
-                    && !has("Persistent")
-                    && !has("Triggered")
-                    && value > 0.
-            }
-            (K::GroundDuration, M::Inc | M::More) => has("CreatesGroundEffect"),
-            (K::GroundRadiusGrowthPerSec | K::GroundRadiusGrowthMax, M::Base) => {
-                has("CreatesGroundEffect") && value > 0.
-            }
-            (K::Flag(F::GroundCannotTrigger), M::Flag) if value == 1. => has("CreatesGroundEffect"),
-            (K::CursePacifyPct | K::CursePacifyImmunity, M::Base) => {
-                manual
-                    && has("AppliesCurse")
-                    && !has("Aura")
-                    && !set
-                        .implicit_stats
-                        .iter()
-                        .any(|s| s == "curse_apply_as_aura")
-                    && value > 0.
-            }
-            (K::HexTransferTargets, M::Base) => has("AppliesCurse") && value > 0.,
-            // The type checker also considers cooldowns added by sibling supports.
-            // A repeating buff alone has no stored uses.
-            (K::CooldownUses, M::Base | M::More) | (K::LifeOnCooldown, M::Base) => {
-                !has("Instant") && (has("Cooldown") || added_cooldown)
-            }
-            (K::CooldownRecovery, M::Inc | M::More) => {
-                has("Cooldown") || has("AffectedByCooldownRate") || added_cooldown
-            }
-            (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
-            (K::MovementPenalty, M::Inc | M::More) => manual && has("UsableWhileMoving"),
-            (K::Speed, M::Inc | M::More) => can_cast(set),
-            (K::Flag(F::CannotConsumeCharges), M::Flag) if value == 1. => {
-                super::spell::charge_kind(set) != TagMask::NONE
-            }
-            (K::ChargeRetention | K::ChargeDoubleEffect, M::Base) => {
-                super::spell::charge_kind(set) != TagMask::NONE
-            }
-            (K::SlowPotency, M::Inc | M::More) => {
-                has("AppliesCurse")
-                    && pack
-                        .skill_level_slice(&set.effect_id, 0)
-                        .first()
-                        .is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| id == SLOW))
-                    || set.constant(super::MOVE_SLOW) < 0.
-            }
-            (K::AdditionalRemnantChance | K::DuplicateRemnantPickupChance, M::Base)
-            | (K::RemnantPickupRange | K::RemnantEffect, M::Inc | M::More) => {
-                has("GeneratesRemnants")
-            }
-            (K::OnHitChance | K::KnockbackLimit, M::Base)
-            | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
-            // This preview describes the links. It never scales a fixed overkill amount.
-            (K::Damage, M::More) => {
-                has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)
-            }
-            _ => false,
-        }) && (ctx
-            | super::spell::charge_kind(set)
-            | TagMask::ECHO
-            | TagMask::IGNITE
-            | TagMask::FREEZE
-            | TagMask::SHOCK
-            | TagMask::KNOCKBACK
-            | TagMask::BLIND
-            | TagMask::MAIM
-            | TagMask::MANA
-            | TagMask::LIFE
-            | TagMask::ES
-            | TagMask::WARD
-            | TagMask::HAZARD
-            | TagMask::TRAP)
-            .matches(*req, *exc);
-        if !applies {
-            return None;
-        }
-        T::Player
-    } else {
-        return None;
+        _ => return None,
     };
     let entry = ModEntry {
         skill_only: true,
@@ -659,4 +413,256 @@ fn local_mod(
         tags: tags.clone(),
     };
     Some((dst, *key, entry))
+}
+
+fn local_mod_shade(
+    set: &SkillStatSetRecord,
+    pack: &GamePack,
+    key: K,
+    mode: M,
+    req: TagMask,
+) -> Option<T> {
+    (super::Shade::source(set, pack) && key.is_executed_on(T::Shade, mode, req)).then_some(T::Shade)
+}
+
+fn local_mod_pack(key: K, mode: M, req: TagMask, exc: TagMask, value: f64) -> Option<T> {
+    CompanionPack::accepts_local_mod(key, mode, req, exc, value).then_some(T::Minion)
+}
+
+fn local_mod_overkill(
+    set: &SkillStatSetRecord,
+    target: T,
+    key: K,
+    mode: M,
+    req: TagMask,
+    exc: TagMask,
+) -> Option<T> {
+    // The linked hit multiplier and the fixed overkill Ignite have separate scopes.
+    let scope = match key {
+        K::HitDamage if target == T::SupportedSkill && mode == M::More => {
+            skill_elem_mask(&set.skill_types)
+        }
+        K::AilmentEffect
+        | K::AilmentDuration
+        | K::AilmentFaster
+        | K::IgniteSpreadRadius
+        | K::Flag(F::CannotBuild) => TagMask::IGNITE.ailment_ctx(),
+        _ => return None,
+    };
+    (skill_types_to_mask(&set.skill_types) | scope)
+        .matches(req, exc)
+        .then_some(T::Player)
+}
+
+fn local_mod_hit(
+    set: &SkillStatSetRecord,
+    key: K,
+    mode: M,
+    req: TagMask,
+    exc: TagMask,
+    value: f64,
+) -> Option<T> {
+    let ctx = skill_types_to_mask(&set.skill_types);
+    let applies = match (key, mode) {
+        (
+            K::Flag(
+                F::GainAllAsColdInstead
+                | F::MinOrMaxDamage
+                | F::AlwaysHit
+                | F::CannotCrit
+                | F::IgnoreEnemyRes
+                | F::IgnorePositiveElemRes
+                | F::CritIgnorePositiveElemRes
+                | F::StunToPin
+                | F::CannotBreakArmour
+                | F::DealNoElementalDamage
+                | F::DealNoChaosDamage
+                | F::CullingStrike,
+            ),
+            M::Flag,
+        ) => value == 1.,
+        (K::Flag(F::Contributes | F::CannotContribute | F::CannotBuild), M::Flag) => {
+            value == 1.
+                && [
+                    TagMask::PIN,
+                    TagMask::ELECTROCUTE,
+                    TagMask::IGNITE,
+                    TagMask::SHOCK,
+                    TagMask::CHILL,
+                    TagMask::FREEZE,
+                ]
+                .into_iter()
+                .any(|kind| {
+                    req.matches(kind, TagMask::NONE)
+                        || key == K::Flag(F::CannotBuild) && kind.ailment_ctx().matches(req, exc)
+                })
+        }
+        (K::PhysicalLeech | K::HitLeech, M::Base) => {
+            (ctx | TagMask::LIFE | TagMask::MANA).matches(req, exc)
+        }
+        (K::Flag(F::RetainLeech | F::ElementalLeech), M::Flag) => {
+            value == 1. && ctx.matches(TagMask::ATTACK, TagMask::NONE)
+        }
+        (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) => req == TagMask::CHILL,
+        (K::Buildup | K::AilmentDuration, M::Inc | M::More) => {
+            matches!(req, TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE)
+        }
+        (K::CritChance | K::CritMult | K::CullThreshold, M::Inc | M::More)
+        | (K::BaseCritChance | K::CritMult, M::Base)
+        | (K::ImpalesOnHit | K::CriticalWeaknessOnHit, M::Base)
+        | (K::ImpaleMagnitude, M::Inc | M::More) => ctx.matches(req, exc),
+        (K::IgniteSpreadRadius, M::Base) => {
+            TagMask::IGNITE.ailment_ctx().matches(req, exc) && value > 0.
+        }
+        (K::AilmentChance, M::Base | M::Inc | M::More) => [
+            TagMask::IGNITE,
+            TagMask::SHOCK,
+            TagMask::BLEED,
+            TagMask::POISON,
+        ]
+        .into_iter()
+        .any(|kind| (ctx | kind.ailment_ctx()).matches(req, exc)),
+        (K::Damage | K::HitDamage | K::ArmourBreakAmount, M::Inc | M::More)
+        | (K::ArmourBreakAmount | K::ArmourBreakFromDamage, M::Base)
+        | (K::DamageMax, M::More)
+        | (K::Penetration | K::InvertResChance, M::Base) => crate::DamageType::ALL
+            .into_iter()
+            .any(|d| (ctx | TagMask::damage_ctx(d)).matches(req, exc)),
+        _ => false,
+    };
+    applies.then_some(T::Player)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn local_mod_player(
+    set: &SkillStatSetRecord,
+    pack: &GamePack,
+    local: &LocalBonuses,
+    key: K,
+    mode: M,
+    req: TagMask,
+    exc: TagMask,
+    value: f64,
+) -> Option<T> {
+    let has = |ty: &str| has_ci(&set.skill_types, ty);
+    let added_cooldown = local.added_cooldown.is_some();
+    let manual = local.aura_curse.is_none();
+    let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
+    let allowed = match (key, mode) {
+        (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => {
+            manual
+                && (pack
+                    .skill_level_slice(&set.effect_id, 0)
+                    .iter()
+                    .any(crate::SkillLevelRecord::has_cost)
+                    || !has("Persistent") && !has("HasReservation") && !has("Triggered"))
+        }
+        (K::OnUseResourceLoss, M::Base) => {
+            manual
+                && !has("Persistent")
+                && !has("HasReservation")
+                && !has("Triggered")
+                && value > 0.
+        }
+        (K::RearmChance, M::Base) => (has("Hazard") || has("Trap")) && value > 0.,
+        (K::ExtraLimit, M::Base) => {
+            let level = pack.skill_level_slice(&set.effect_id, 0).first();
+            let base = crate::resolve::base_values(Some(set), level);
+            value.fract() == 0.
+                && req != TagMask::MINION
+                && ctx.matches(req, exc)
+                && (crate::resolve::instance_limit(&set.skill_types, base).is_some()
+                    || has("Limit") && super::Shade::source(set, pack))
+        }
+        (K::BannerExposure, M::Base) => has("Banner"),
+        (K::ItemChargesOnKill | K::DelayedItemChargesOnKill, M::Base) => has("Hit") && value > 0.,
+        (K::WarcryPower, M::More | M::Inc) => set.empowering_cry(),
+        (K::ExposureDuration, M::Base) | (K::ExposureEffect, M::Inc) => has("Hit"),
+        (K::Charge(crate::rules::Charge::Extra | crate::rules::Charge::ExtraRandom), M::Base) => {
+            super::super::charges::grant_kind(set, pack).is_some()
+        }
+        (K::Glory(_), _) => set.constant("active_skill_requires_X_glory") > 0.,
+        (K::SpellEchoes | K::EchoChance, M::Base) => has("Cascadable"),
+        (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
+        (K::SkillDuration, M::Inc | M::More) => has("Duration") || local.arcane_surge_ms.is_some(),
+        (K::StormBaseSpeed, M::Base) => has("Storm") && value > 0.,
+        (K::StormSpeed, M::Inc | M::More) => has("Storm"),
+        (K::Flag(F::StormSpawnsAtCaster | F::StormTargetsLocation), M::Flag) if value == 1. => {
+            has("Storm")
+        }
+        (K::CorpseConsumeRadius | K::MaxCorpsesPerUse, M::Base) => {
+            manual
+                && !has("Aura")
+                && !has("UsedByProxy")
+                && !has("Persistent")
+                && !has("Triggered")
+                && value > 0.
+        }
+        (K::GroundDuration, M::Inc | M::More) => has("CreatesGroundEffect"),
+        (K::GroundRadiusGrowthPerSec | K::GroundRadiusGrowthMax, M::Base) => {
+            has("CreatesGroundEffect") && value > 0.
+        }
+        (K::Flag(F::GroundCannotTrigger), M::Flag) if value == 1. => has("CreatesGroundEffect"),
+        (K::CursePacifyPct | K::CursePacifyImmunity, M::Base) => {
+            manual
+                && has("AppliesCurse")
+                && !has("Aura")
+                && !set
+                    .implicit_stats
+                    .iter()
+                    .any(|s| s == "curse_apply_as_aura")
+                && value > 0.
+        }
+        (K::HexTransferTargets, M::Base) => has("AppliesCurse") && value > 0.,
+        // The type checker also considers cooldowns added by sibling supports.
+        // A repeating buff alone has no stored uses.
+        (K::CooldownUses, M::Base | M::More) | (K::LifeOnCooldown, M::Base) => {
+            !has("Instant") && (has("Cooldown") || added_cooldown)
+        }
+        (K::CooldownRecovery, M::Inc | M::More) => {
+            has("Cooldown") || has("AffectedByCooldownRate") || added_cooldown
+        }
+        (K::CurseDelay, M::Inc | M::More) => has("AppliesCurse"),
+        (K::MovementPenalty, M::Inc | M::More) => manual && has("UsableWhileMoving"),
+        (K::Speed, M::Inc | M::More) => can_cast(set),
+        (K::Flag(F::CannotConsumeCharges), M::Flag) if value == 1. => {
+            super::spell::charge_kind(set) != TagMask::NONE
+        }
+        (K::ChargeRetention | K::ChargeDoubleEffect, M::Base) => {
+            super::spell::charge_kind(set) != TagMask::NONE
+        }
+        (K::SlowPotency, M::Inc | M::More) => {
+            has("AppliesCurse")
+                && pack
+                    .skill_level_slice(&set.effect_id, 0)
+                    .first()
+                    .is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| id == SLOW))
+                || set.constant(super::MOVE_SLOW) < 0.
+        }
+        (K::AdditionalRemnantChance | K::DuplicateRemnantPickupChance, M::Base)
+        | (K::RemnantPickupRange | K::RemnantEffect, M::Inc | M::More) => has("GeneratesRemnants"),
+        (K::OnHitChance | K::KnockbackLimit, M::Base)
+        | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
+        // This preview describes the links. It never scales a fixed overkill amount.
+        (K::Damage, M::More) => {
+            has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)
+        }
+        _ => false,
+    };
+    let scope = ctx
+        | super::spell::charge_kind(set)
+        | TagMask::ECHO
+        | TagMask::IGNITE
+        | TagMask::FREEZE
+        | TagMask::SHOCK
+        | TagMask::KNOCKBACK
+        | TagMask::BLIND
+        | TagMask::MAIM
+        | TagMask::MANA
+        | TagMask::LIFE
+        | TagMask::ES
+        | TagMask::WARD
+        | TagMask::HAZARD
+        | TagMask::TRAP;
+    (allowed && scope.matches(req, exc)).then_some(T::Player)
 }

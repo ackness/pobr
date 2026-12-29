@@ -1,0 +1,970 @@
+use serde::{Deserialize, Serialize};
+
+use super::{NamedBuff, ScenarioVar, TagMask};
+use crate::types::DamageType;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetSel {
+    SelfItem,
+    Player,
+    Enemy,
+    Minion,
+    Shade,
+    AlliesInPresence,
+    SupportedSkill,
+    /// A valid linked buff grants this modifier to its owner across skills.
+    BuffOwner,
+}
+
+/// Aggregation semantics for numeric modifiers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AggMode {
+    Base,
+    /// Added to the final pool. A conversion carries this separately from the scalable base.
+    Total,
+    Inc,
+    More,
+    /// Additive sum within the same group ID before applying as a single `More` multiplier.
+    GroupedMore(u16),
+    Override,
+    Flag,
+    Cap,
+}
+
+/// Explicit unit scaling applied at binding time so formulas never guess scale factors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnitKind {
+    Flat,
+    PercentPoints,
+    Permille,
+    Permyriad,
+    PerMinute,
+    Milliseconds,
+    Decimetres,
+    NegatedPercent,
+}
+
+impl UnitKind {
+    pub const fn normalize(self, raw: f64) -> f64 {
+        match self {
+            Self::Flat | Self::PercentPoints => raw,
+            Self::Permille | Self::Decimetres => raw / 10.,
+            Self::Permyriad => raw / 100.0,
+            Self::PerMinute => raw / 60.0,
+            Self::Milliseconds => raw / 1000.0,
+            Self::NegatedPercent => -raw,
+        }
+    }
+}
+
+/// Boolean engine flags (carried via `ModKey::Flag(FlagId)`); every variant is executed in `calc/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlagId {
+    ChaosInoculation,
+    EldritchBattery,
+    CannotConvertEnergyShield,
+    IronReflexes,
+    IgnoreArmourMovementPenalties,
+    BloodMagic,
+    MatchManaCostWithLife,
+    GrantArcaneSurge,
+    GrantUnholyMight,
+    GrantOnslaught,
+    GrantElementalArchon,
+    GrantExecutioner,
+    NoBuffRecovery,
+    IgnoreInsufficientMana,
+    ArchmageAttacks,
+    TempestAttacks,
+    MindOverMatter,
+    LocalWeaponNoPhys,
+    MeleeSplash,
+    WallOnFissure,
+    AlwaysHit,
+    DoubleAccuracy,
+    NoAccuracyPenalty,
+    EnemyAccuracyFalloff,
+    ProjSpeedToDamage,
+    ArrowSpeedToBowDamage,
+    Intimidate,
+    GainAllAsColdInstead,
+    ChaosResistDoubled,
+    DoublePresenceRadius,
+    CollectOnStealthBreak,
+    BleedBecomesPoison,
+    PoisonBecomesBleed,
+    PoisonOnCrit,
+    PoisonUsesSkillDuration,
+    ReflectPoison,
+    ReflectBlind,
+    LuckyDamage,
+    MinOrMaxDamage,
+    CullingStrike,
+    IgnoreEnemyRes,
+    EnemyNoResistance,
+    CannotCrit,
+    AlwaysCrit,
+    CannotRerollCrit,
+    DealNoElementalDamage,
+    DealNoChaosDamage,
+    NecroticPoison,
+    CrossbowNoAmmo,
+    GiantsBlood,
+    UnwaveringStance,
+    CannotBeLightStunned,
+    UnaffectedByAilment,
+    RemoveAilment,
+    ZealotsOath,
+    HexMaster,
+    NoCurseDelay,
+    SelfDespair,
+    CurseImmune,
+    AvatarOfFire,
+    ManaRegenToManaFlask,
+    ManaRegenAlsoWard,
+    LifeFlaskRecoversEs,
+    CannotBuild,
+    DoubleAilmentLimit,
+    Contributes,
+    CannotContribute,
+    CannotLeech,
+    ElementalLeech,
+    LeechToEs,
+    RetainLeech,
+    OverflowLeech,
+    StunToPin,
+    NoExtraCritDamageTaken,
+    RunicInflux,
+    CompanionDamageToPlayer,
+    ManaRegenToEsRecharge,
+    ConsecratedGround,
+    AlwaysLowLife,
+    CannotUseCharms,
+    DefendWithDoubleArmour,
+    CharmStartsEsRecharge,
+    EnemyLowestElemRes,
+    IgnorePositiveElemRes,
+    CritIgnorePositiveElemRes,
+    ElemPenBelowZero,
+    BrokenArmourHits,
+    ArmourOverbreak,
+    CannotBreakArmour,
+    SunderDuration,
+    FlaskAlwaysActive,
+    ConstantLifeFlasks,
+    NoInherentManaRegen,
+    SpiritDoesNotExist,
+    Nightguard,
+    BarrierAllHits,
+    ArcaneSurgeToLifeRegen,
+    IndomitableWill,
+    ArmourAppliesToChaos,
+    NearbyExposure,
+    EnemyCountsAsLowLife,
+    EnemyBlinded,
+    WarcryDebilitate,
+    WastingOnHit,
+    WitheredHits,
+    WitherOnEntry,
+    AncestralReady,
+    AlternateSlam,
+    RepeatFinalStrike,
+    DoubleAncestral,
+    DealNoDot,
+    EnemyHindered,
+    EnemyCannotInflictElementalAilments,
+    EnemyCannotRechargeEs,
+    EnemyLightningResEqualsYours,
+    NoLightningResForLightning,
+    CritCullingStrike,
+    FullManaOnLowMana,
+    FullLifeOnLowLife,
+    DeflectedHitImmune,
+    EnemyCritChanceUnlucky,
+    EternalLife,
+    CannotConsumeInfusion,
+    CannotConsumeCharges,
+    WarcryMinimum,
+    FreeWarcry,
+    AllAttacksExerted,
+    ChainingLightning,
+    Conduit,
+    ChargeCycle,
+    LoseRageAtMaximum,
+    BlindOnShock,
+    AlwaysFreeze,
+    AlwaysIgnite,
+    IgniteDealsChaos,
+    DoubleFlammability,
+    InfiniteCurseDuration,
+    SurpassingWither,
+    WitherNeverExpires,
+    DestroyOnKill,
+    VampiricSandDisks,
+    VampiricBoost,
+    ProjectileNova,
+    CannotApplyParried,
+    NoRestackNonNecroticPoison,
+    SkillCannotBeStunned,
+    CannotGainRageDuringUse,
+    IgnoresProximityShield,
+    InfiniteInfusionPickupRange,
+    AutoInvocation,
+    SimultaneousWhenAmbushing,
+    GroundCannotTrigger,
+    StormSpawnsAtCaster,
+    StormTargetsLocation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Charge {
+    Extra,
+    ExtraRandom,
+    Duration,
+    Interval,
+    PowerOnCrit,
+    PowerOnBlock,
+    PowerOnStun,
+    PowerOnInfusion,
+    RandomOnKill,
+    RandomOnMaxRage,
+    AllyOnHit,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Glory {
+    Required,
+    DoubleCapacity,
+    Retain,
+    Conserve,
+    Refund,
+    Kill,
+    HitTaken,
+    Boost,
+    Second,
+    TwoSeconds,
+    Power,
+    AttackHit,
+    HeavyStun,
+    Ignite,
+    ArmourBreak,
+    Freeze,
+    ElementalHit,
+    ChaosHit,
+}
+
+/// Modifiers along one projectile's path. Counts and probabilities use separate keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectileStat {
+    Pierces,
+    PierceChance,
+    AlwaysPierce,
+    AfterPierce,
+    Fork,
+    ForkChance,
+    ExtraFork,
+    AfterFork,
+    PierceAfterFork,
+    ChainChance,
+    AfterChain,
+    TerrainChance,
+    CannotPierce,
+    CannotFork,
+    CannotChain,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PluginId {
+    WardboundMinions,
+    LivingBomb,
+    ProfaneRitual,
+    CorpseCores,
+    DarkEffigyTargetCount,
+    FrenzyStrikes,
+    PowerStrikes,
+    FlameStrikes,
+    ShieldWall,
+    RaiseShield,
+    Wave,
+    Ambrosia,
+}
+
+/// Orthogonal modifier keys with explicit units and target contexts.
+/// Every non-`Unmodeled` variant is consumed in `calc/`; `Unmodeled` preserves schema
+/// classification while failing closed (`CoverageGate::unsupported`) during evaluation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ModKey {
+    // Pools & attributes
+    Life,
+    Mana,
+    EnergyShield,
+    Ward,
+    Spirit,
+    MaxRage,
+    Strength,
+    Dexterity,
+    Intelligence,
+    AllAttributes,
+    // Defences & mitigation (slot/element qualifiers in TagMask)
+    Armour,
+    PhysArmourBonus,
+    HitDamageRedirect,
+    Evasion,
+    BlockChance,
+    MaxBlock,
+    MaxEvade,
+    MaxPhysDamageReduction,
+    Resist,
+    MaxResist,
+    ShareResist,
+    ShareMaxResist,
+    PhysDamageReduction,
+    DamageTaken,
+    TakenAs(DamageType),
+    ArmourAppliesToElem,
+    DeflectionRating,
+    DeflectChanceLuck,
+    DeflectedDamagePct,
+    RevivalSpeed,
+    ArmourToStunThreshold,
+    EvasionToAilmentThreshold,
+    ManaBeforeLife,
+    LifeToEsPct,
+    LifeToArmourPerChaosRes,
+    GainedEnergyShield,
+    SlotArmourPct,
+    SlotEvasionPct,
+    SlotEsPct,
+    StunThreshold,
+    AilmentThreshold,
+    CritDamageReduction,
+    CurseEffectOnSelf,
+    BlockDamageTakenPct,
+    BlockChanceLuck,
+    ArmourDefendPct,
+    DoubleArmourChance,
+    TreatResistsAs90Chance,
+    EsBypassPct,
+    ChaosDrFromEvasion,
+    WardRegen,
+    ResourceLoss,
+    OnUseResourceLoss,
+    Darkness,
+    DarknessRegen,
+    DarknessConsumed,
+    FreezeThreshold,
+    SelfAilmentDuration,
+    SelfAilmentEffect,
+    StunRecovery,
+    StunAvoidance,
+    SlowEffectOnSelf,
+    SelfAilmentAvoidance,
+    SelfImmunity,
+    // Recovery & utility
+    LifeRegen,
+    LifeRegenPct,
+    EsRegenFromEvasion,
+    ManaRegen,
+    RecoveryRate,
+    LifeReservedPct,
+    MissingLifeRecoveredBeforeHit,
+    LowLifeRecovery,
+    EsRechargeDelay,
+    EsRechargeRate,
+    LifeRecoup,
+    ManaRecoup,
+    EsRecoup,
+    RecoupSpeed,
+    PreventedRecoup,
+    DeflectedRecoup,
+    LeechAmount,
+    LeechRate,
+    PhysicalLeech,
+    HitLeech,
+    BloodLossOnHit,
+    BloodLossOnKill,
+    BloodLossConsumed,
+    LifeOnKillFlat,
+    ManaOnKillFlat,
+    LifeOnKillPct,
+    ManaOnKillPct,
+    BlockRecovery,
+    GainOnHit,
+    WarcryRecoveryPct,
+    BannerRecoveryPct,
+    FlaskRecovery,
+    FlaskRecoveryRate,
+    ChargesPerMinute,
+    ItemChargesOnKill,
+    EnemyChargesGranted,
+    DelayedItemChargesOnKill,
+    ChargesUsed,
+    ItemDuration,
+    PresenceArea,
+    RemnantPickupRange,
+    DodgeRollDistance,
+    DodgeRollSpeed,
+    FlaskInstantPct,
+    FlaskChargeOnKillChance,
+    CharmUtility,
+    CharmRecovery,
+    MinionReviveRecovery,
+    CharmSpiritDuration,
+    GroundIgniteLifePct,
+    GuardPool,
+    GuardDuration,
+    MaxCharges,
+    Charge(Charge),
+    ChargeRetention,
+    ChargeDoubleEffect,
+    EnemyUnluckyDamageChance,
+    ManaRemnantGain,
+    BuffDuration,
+    NamedBuffDuration(NamedBuff),
+    StackLimit(ScenarioVar),
+    StackInterval(ScenarioVar),
+    StackGain(ScenarioVar),
+    StackLoss(ScenarioVar),
+    PuppetMasterEffect,
+    GloryConsumedAttackPct,
+    RedbladePowerThreshold,
+    ExplodeOnKill(u8),
+    WarcryCorpseExplodePct,
+    OverkillSplashPct,
+    MaimAfterUnpinSeconds,
+    FreeSelfSpellInterval,
+    ExtraLimit,
+    ObjectHitLimit,
+    CorpseRetention,
+    OnImmobiliseChance,
+    SmallHitTaken,
+    DelayedLifeLoss,
+    BuffRecovery,
+    ReservationEfficiency,
+    ReservationAmount,
+    RageWhenHit,
+    RageRegen,
+    MaxRageOnGain,
+    OnKillChance,
+    WhenHitChance,
+    OnUseChance,
+    OnConsumeChance,
+    UseThreshold,
+    AncestralInterval,
+    AncestralUses,
+    BoostsOnParry,
+    ParryBoostCooldown,
+    ParryBoostDuration,
+    EchoChance,
+    SpellEchoes,
+    RageRetention,
+    RageDecay,
+    RageLossDelay,
+    WarcryPower,
+    ExertedAttacks,
+    GloryGen,
+    Glory(Glory),
+    MetaEnergyGen,
+    InvocationCapacity,
+    HalfEnergyChance,
+    EnergyRefundChance,
+    ProjectileChains,
+    Projectile(ProjectileStat),
+    MarkEffect,
+    RemnantEffect,
+    RemnantReappearTime,
+    AdditionalRemnantChance,
+    DuplicateRemnantPickupChance,
+    ParryEffect,
+    ParryDamage,
+    FrenzyOnParryConsume,
+    ExtraChargesConsumed,
+    DefaultStanceAttackTime,
+    SandDiskArea,
+    SandDiskFinalArea,
+    SandDiskDamage,
+    ElementalGroundGainPct,
+    WindGroundBoostChance,
+    BuriedBladeLimit,
+    BuriedBladeFontRadius,
+    SpellCascadesPerSide,
+    CascadeSideArea,
+    VampiricBoostInterval,
+    SelfCorruptedBloodOnHitPct,
+    SharpenedBladesDuration,
+    JaggedGroundEffect,
+    FissureChance,
+    BaseFissures,
+    ExtraFissures,
+    FissureBranches,
+    Thorns,
+    MovementSpeed,
+    MovementPenalty,
+    // Offence (weapon/attack/spell/element/minion qualifiers in TagMask & TargetSel)
+    Damage,
+    HitDamage,
+    DamageMax,
+    ExtraDamageRollChance,
+    BarrageRepeats,
+    BarrageRepeatDamage,
+    LifeCostDamagePct,
+    Speed,
+    ReloadSpeed,
+    CrossbowBolts,
+    BaseProjectiles,
+    ExtraProjectiles,
+    ExtraProjectileChance,
+    ExtraVolleyChance(u8),
+    WildshardsPerCast,
+    NonProjectileLightningChains,
+    ProjectileSpeedFromCast,
+    AftershockChance,
+    AftershockDamage,
+    CullThreshold,
+    CritChance,
+    RerollCritLoss,
+    BaseCritChance,
+    CritMult,
+    Accuracy,
+    AccuracyPenalty,
+    AccuracyPerCritBonus,
+    Penetration,
+    IgnorePhysDrChance,
+    IgnoreArmourChance,
+    EnemyDamageTaken,
+    EnemyResist,
+    InvertResChance,
+    IntimidateChance,
+    IntimidateEffect,
+    ExtraComboChance,
+    ComboLimit,
+    MaxInfusions,
+    InfusionDuration,
+    InfusionUse,
+    InfusionRetention,
+    ExtraInfusionChance,
+    MeleeRange,
+    CooldownUses,
+    LifeOnCooldown,
+    RearmChance,
+    MinionSelfFireTakenPct,
+    InfernalLegionLifePct,
+    InfernalLegionRadius,
+    // Ailments, buildup, skill geometry, cooldowns, buffs
+    AilmentChance,
+    AilmentEffect,
+    MaxAilmentMagnitude,
+    AilmentDuration,
+    AilmentFaster,
+    IgniteSpreadRadius,
+    PoisonStackLimit,
+    Decay,
+    DecayConsumption,
+    DecayBonusDps,
+    AggravateBleedChance,
+    AggravateDelay,
+    WitheredEffect,
+    ExposureEffect,
+    ExposureDuration,
+    BannerExposure,
+    AreaOfEffect,
+    SkillDuration,
+    CurseDelay,
+    CurseLimit,
+    EnemyExpiry,
+    CostEfficiency,
+    Cost,
+    BaseCost,
+    ManaCostToLife,
+    ExtraCost,
+    ManaCostRefund,
+    SelfHitFromManaCost,
+    Buildup,
+    ChillDamage,
+    EnemyThreshold,
+    ArmourBreakAmount,
+    ArmourBreakFromDamage,
+    ArmourBreakTaken,
+    BrokenArmourEffect,
+    ArmourBreakDuration,
+    SlowPotency,
+    HinderMagnitude,
+    PresenceSlow,
+    OnHitChance,
+    KnockbackDistance,
+    KnockbackLimit,
+    LightningArrowTargets,
+    WallLength,
+    BlindEffect,
+    EnemyLifeRegen,
+    EnemyCritChance,
+    CooldownRecovery,
+    BuffEffect,
+    ProjectileSpeed,
+    SurroundedOffset,
+    CoverInAshDuration,
+    WitherStacksOnHit,
+    WitherThresholdChance,
+    CriticalWeaknessOnHit,
+    ImpalesOnHit,
+    ImpaleMagnitude,
+    CorrosionArmourBreakPct,
+    DetonationTime,
+    CurseEffect,
+    CursePacifyPct,
+    CursePacifyImmunity,
+    HexTransferTargets,
+    StormBaseSpeed,
+    StormSpeed,
+    GroundDuration,
+    GroundRadiusGrowthPerSec,
+    GroundRadiusGrowthMax,
+    CorpseConsumeRadius,
+    MaxCorpsesPerUse,
+    // Item-local weapon stats settled before actor aggregation
+    LocalWeaponPhysPct,
+    LocalBaseSplit(DamageType),
+    LocalWeaponAttackSpeedPct,
+    LocalWeaponCritFlat,
+    LocalWeaponCritPct,
+    LocalWeaponCritMult,
+    LocalWeaponAccuracy,
+    LocalBleedChance,
+    LocalWeaponRallyPct,
+    LocalWeaponPurifyPct,
+    CorruptedBloodOnHitPct,
+    // Boolean flags (all executed)
+    Flag(FlagId),
+    /// Recognized combat stat whose mechanic is not yet executed in `calc/` (always fails closed).
+    Unmodeled,
+}
+
+impl ModKey {
+    pub fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
+        if matches!(self, Self::Unmodeled)
+            || (self == Self::SelfImmunity && req == TagMask::NONE)
+            || (self == Self::ReservationEfficiency && req.matches(TagMask::MANA, TagMask::NONE))
+            || matches!(self, Self::ExtraVolleyChance(size) if size != 2 && size != 8)
+            || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
+            || mode == AggMode::Total
+                && !(target == TargetSel::Player
+                    && matches!(self, Self::Armour | Self::Evasion | Self::EnergyShield))
+            || req.intersects(TagMask::UNMODELED_TAGS)
+            || (matches!(mode, AggMode::Flag) != matches!(self, Self::Flag(_)))
+            || (matches!(mode, AggMode::Override)
+                && !matches!(
+                    self,
+                    Self::CrossbowBolts
+                        | Self::EnergyShield
+                        | Self::BaseCritChance
+                        | Self::MaxBlock
+                        | Self::MaxEvade
+                        | Self::MaxPhysDamageReduction
+                        | Self::MaxAilmentMagnitude
+                        | Self::ArmourDefendPct
+                )
+                && !(self == Self::BuffDuration && req == TagMask::WITHER))
+            || (matches!(self, Self::BuffEffect)
+                && (!matches!(mode, AggMode::Inc | AggMode::More)
+                    || !req.intersects(
+                        TagMask::RAGE
+                            | TagMask::DAZE
+                            | TagMask::WASTING
+                            | TagMask::ARCHON
+                            | TagMask::ARCANE_SURGE
+                            | TagMask::UNHOLY_MIGHT,
+                    )))
+            || (matches!(
+                self,
+                Self::FlaskRecovery | Self::FlaskRecoveryRate | Self::CharmUtility
+            ) && !matches!(mode, AggMode::Inc | AggMode::More))
+            || (matches!(self, Self::AilmentEffect) && matches!(mode, AggMode::Base))
+            || (matches!(self, Self::CurseEffect)
+                && (target != TargetSel::Player || mode != AggMode::Inc || req != TagMask::CURSE))
+            || (matches!(
+                self,
+                Self::CursePacifyPct | Self::CursePacifyImmunity | Self::HexTransferTargets
+            ) && (target != TargetSel::Player
+                || mode != AggMode::Base
+                || req != TagMask::CURSE))
+            || (matches!(self, Self::CriticalWeaknessOnHit)
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || (matches!(self, Self::StormBaseSpeed)
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::STORM))
+            || (matches!(self, Self::StormSpeed)
+                && (target != TargetSel::Player
+                    || !matches!(mode, AggMode::Inc | AggMode::More)
+                    || req != TagMask::STORM))
+            || (matches!(self, Self::GroundDuration)
+                && (target != TargetSel::Player
+                    || !matches!(mode, AggMode::Inc | AggMode::More)
+                    || req != TagMask::NONE))
+            || (matches!(
+                self,
+                Self::GroundRadiusGrowthPerSec
+                    | Self::GroundRadiusGrowthMax
+                    | Self::CorpseConsumeRadius
+                    | Self::MaxCorpsesPerUse
+            ) && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || (matches!(self, Self::GuardDuration)
+                && (req != TagMask::NONE || mode != AggMode::Base))
+            || (self == Self::CorruptedBloodOnHitPct
+                && (target != TargetSel::SelfItem || mode != AggMode::Base))
+            || matches!(
+                self,
+                Self::StackLimit(v)
+                    if !matches!(
+                        v,
+                        ScenarioVar::MountainTeachings
+                            | ScenarioVar::JadeStacks
+                            | ScenarioVar::ValourStacks
+                            | ScenarioVar::PuppetMasterStacks
+                            | ScenarioVar::SharpenedBladesStacks
+                    ) || req != TagMask::NONE
+                        || mode != AggMode::Base
+            )
+            || matches!(
+                self,
+                Self::StackInterval(v)
+                    if v != ScenarioVar::JadeStacks
+                        || req != TagMask::NONE
+                        || mode != AggMode::Base
+            )
+            || matches!(
+                self,
+                Self::StackGain(v)
+                    if target != TargetSel::Player
+                        || mode != AggMode::Base
+                        || req != TagMask::NONE
+                        || !matches!(
+                            v,
+                            ScenarioVar::ValourStacks
+                                | ScenarioVar::DaressosDanceStacks
+                                | ScenarioVar::FearIncarnateStacks
+                                | ScenarioVar::PuppetMasterStacks
+                        )
+            )
+            || matches!(
+                self,
+                Self::StackLoss(v)
+                    if target != TargetSel::Player
+                        || mode != AggMode::Base
+                        || req != TagMask::NONE
+                        || v != ScenarioVar::DaressosDanceStacks
+            )
+            || (matches!(self, Self::NamedBuffDuration(_))
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || (self == Self::PuppetMasterEffect
+                && (target != TargetSel::Player
+                    || !matches!(mode, AggMode::Inc | AggMode::More)
+                    || req != TagMask::NONE))
+            || (self == Self::GloryConsumedAttackPct
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::ATTACK))
+            || (matches!(
+                self,
+                Self::RedbladePowerThreshold | Self::WarcryCorpseExplodePct
+            ) && (target != TargetSel::Player
+                || mode != AggMode::Base
+                || req != TagMask::WARCRY))
+            || (self == Self::OverkillSplashPct
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || (self == Self::MaimAfterUnpinSeconds
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::PIN))
+            || (self == Self::FreeSelfSpellInterval
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::SPELL))
+            || (self == Self::LocalWeaponPurifyPct
+                && (target != TargetSel::SelfItem || mode != AggMode::Base || req != TagMask::NONE))
+            || matches!(
+                self,
+                Self::ExplodeOnKill(pct)
+                    if mode != AggMode::Base
+                        || !matches!(
+                            (pct, req),
+                            (10, TagMask::PHYS | TagMask::FIRE)
+                                | (25, TagMask::CHAOS)
+                                | (100, TagMask::PHYS)
+                        )
+            )
+        {
+            return false;
+        }
+        let minion_ignite = || {
+            req != TagMask::NONE
+                && (TagMask::MINION
+                    | TagMask::COMPANION
+                    | TagMask::FIRE
+                    | TagMask::IGNITE.ailment_ctx())
+                .matches(req, TagMask::NONE)
+        };
+        match target {
+            TargetSel::Shade => super::dsl::SHADE_RULES
+                .iter()
+                .any(|&(_, k, (m, _), tag)| (self, mode, req) == (k, m, tag)),
+            TargetSel::Enemy if self == Self::CritMult => {
+                req == TagMask::NONE && matches!(mode, AggMode::Inc | AggMode::More)
+            }
+            TargetSel::Enemy if self == Self::KnockbackDistance => {
+                req == TagMask::ACTIVE_BLOCK && matches!(mode, AggMode::Inc | AggMode::More)
+            }
+            TargetSel::Enemy => matches!(
+                self,
+                Self::Damage
+                    | Self::EnemyDamageTaken
+                    | Self::EnemyResist
+                    | Self::EnemyExpiry
+                    | Self::EnemyThreshold
+            ),
+            TargetSel::AlliesInPresence => {
+                self == Self::Flag(FlagId::GrantUnholyMight)
+                    || self == Self::ExplodeOnKill(25)
+                        && mode == AggMode::Base
+                        && req == TagMask::CHAOS
+                    || self == Self::Damage
+                        && mode == AggMode::Base
+                        && DamageType::ALL
+                            .into_iter()
+                            .any(|d| req == TagMask::ATTACK | TagMask::element_req(d))
+                    || super::dsl::presence_fields()
+                        .any(|(key, m, tag, _)| (self, mode, req) == (key, m, tag))
+            }
+            TargetSel::Minion
+                if matches!(
+                    self,
+                    Self::Flag(FlagId::Contributes | FlagId::CannotContribute)
+                ) =>
+            {
+                req & (TagMask::FREEZE | TagMask::CHILL | TagMask::POISON) != TagMask::NONE
+            }
+            TargetSel::Minion if self == Self::OnHitChance => [
+                TagMask::WITHER,
+                TagMask::MAIM,
+                TagMask::BLIND,
+                TagMask::KNOCKBACK,
+            ]
+            .into_iter()
+            .any(|kind| req.matches(kind, TagMask::NONE)),
+            TargetSel::Minion if self == Self::OnKillChance => {
+                req.matches(TagMask::ONSLAUGHT, TagMask::NONE)
+            }
+            TargetSel::Minion if matches!(self, Self::AilmentEffect | Self::AilmentFaster) => {
+                if self == Self::AilmentEffect {
+                    req.matches(TagMask::CHILL, TagMask::NONE) || minion_ignite()
+                } else {
+                    matches!(mode, AggMode::Inc | AggMode::More) && minion_ignite()
+                }
+            }
+            TargetSel::Minion if self == Self::AilmentChance => {
+                req.matches(TagMask::POISON, TagMask::NONE)
+            }
+            TargetSel::Minion if self == Self::RecoveryRate => {
+                req.matches(TagMask::LIFE, TagMask::NONE)
+            }
+            TargetSel::Minion if self == Self::Flag(FlagId::CannotBuild) => {
+                use TagMask as T;
+                [
+                    T::STUN,
+                    T::PIN,
+                    T::ELECTROCUTE,
+                    T::CHILL,
+                    T::FREEZE,
+                    T::POISON,
+                    T::IGNITE,
+                ]
+                .into_iter()
+                .any(|kind| kind.ailment_ctx().matches(req, T::NONE))
+            }
+            TargetSel::Minion => matches!(
+                self,
+                Self::Damage
+                    | Self::HitDamage
+                    | Self::Speed
+                    | Self::RevivalSpeed
+                    | Self::Life
+                    | Self::LifeRegen
+                    | Self::LifeRegenPct
+                    | Self::Armour
+                    | Self::Evasion
+                    | Self::SkillDuration
+                    | Self::Strength
+                    | Self::CritChance
+                    | Self::CritMult
+                    | Self::CullThreshold
+                    | Self::Penetration
+                    | Self::AreaOfEffect
+                    | Self::MovementSpeed
+                    | Self::Buildup
+                    | Self::ChillDamage
+                    | Self::CooldownRecovery
+                    | Self::DamageTaken
+                    | Self::Resist
+                    | Self::MaxResist
+                    | Self::GloryGen
+                    | Self::RageRegen
+                    | Self::MinionSelfFireTakenPct
+                    | Self::InfernalLegionLifePct
+                    | Self::InfernalLegionRadius
+                    | Self::ExplodeOnKill(_)
+                    | Self::Flag(
+                        FlagId::DealNoElementalDamage
+                            | FlagId::GrantUnholyMight
+                            | FlagId::DealNoChaosDamage
+                            | FlagId::CannotCrit
+                            | FlagId::MeleeSplash
+                            | FlagId::CullingStrike
+                            | FlagId::GainAllAsColdInstead
+                    )
+            ),
+            TargetSel::SelfItem => !matches!(
+                self,
+                Self::ParryDamage
+                    | Self::CascadeSideArea
+                    | Self::SandDiskDamage
+                    | Self::SandDiskArea
+                    | Self::JaggedGroundEffect
+                    | Self::FrenzyOnParryConsume
+                    | Self::ExtraChargesConsumed
+                    | Self::DefaultStanceAttackTime
+                    | Self::SandDiskFinalArea
+                    | Self::ElementalGroundGainPct
+                    | Self::WindGroundBoostChance
+                    | Self::BuriedBladeLimit
+                    | Self::BuriedBladeFontRadius
+                    | Self::SpellCascadesPerSide
+                    | Self::VampiricBoostInterval
+                    | Self::SelfCorruptedBloodOnHitPct
+                    | Self::SharpenedBladesDuration
+                    | Self::Flag(FlagId::SimultaneousWhenAmbushing)
+            ),
+            TargetSel::Player | TargetSel::SupportedSkill | TargetSel::BuffOwner => match self {
+                Self::ParryDamage | Self::CascadeSideArea => mode == AggMode::Inc,
+                Self::SandDiskDamage => mode == AggMode::More,
+                Self::SandDiskArea | Self::JaggedGroundEffect => {
+                    matches!(mode, AggMode::Inc | AggMode::More)
+                }
+                Self::FrenzyOnParryConsume
+                | Self::ExtraChargesConsumed
+                | Self::DefaultStanceAttackTime
+                | Self::SandDiskFinalArea
+                | Self::ElementalGroundGainPct
+                | Self::WindGroundBoostChance
+                | Self::BuriedBladeLimit
+                | Self::BuriedBladeFontRadius
+                | Self::SpellCascadesPerSide
+                | Self::VampiricBoostInterval
+                | Self::SelfCorruptedBloodOnHitPct
+                | Self::SharpenedBladesDuration => mode == AggMode::Base,
+                Self::Flag(FlagId::SimultaneousWhenAmbushing) => req == TagMask::NONE,
+                _ => true,
+            },
+        }
+    }
+}

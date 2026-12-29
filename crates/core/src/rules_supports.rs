@@ -1,13 +1,13 @@
 //! Family-expanded conversion, support gem, and conditional rules using orthogonal `ModKey + TagMask + ModTag`.
 
+use crate::rules::dsl::{
+    FLAG, FLAT, Field, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, PERMYRIAD, bundle, m, mflag,
+    modifier, mt, per, percent, reg_all, reg_tagged,
+};
 use crate::rules::{
     AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
     ModTag as Tag, ProjectileStat as P, ScenarioVar as V, StatRef as SR, TagMask as TM,
     TargetSel as T, UnitKind as U, ValueExpr,
-};
-use crate::rules_items::{
-    FLAG, FLAT, INC, MILLISECONDS, MORE, PER_MINUTE, PERCENT, PERMYRIAD, m, mflag, modifier, mt,
-    per, percent, reg_all, reg_tagged,
 };
 use crate::types::DamageType as D;
 
@@ -16,7 +16,7 @@ use crate::types::DamageType as D;
 fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
     let cap = "skill_maximum_number_of_combo_stacks";
     reg.require_input(cap, V::Combo);
-    crate::rules_items::bundle(reg, T::BuffOwner, &[
+    bundle(reg, T::BuffOwner, &[
         ("support_arcane_surge_gain_buff_on_%_of_maximum_mana_use_threshold", K::UseThreshold, PERCENT, TM::ARCANE_SURGE, None),
         ("support_arcane_surge_base_duration_ms", K::Flag(F::GrantArcaneSurge), (M::Flag, U::Milliseconds), TM::MANA, Some(Tag::During(V::SecondsSinceSupportedManaThreshold))),
     ])?;
@@ -26,12 +26,12 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.require_input(cost, V::MissingLifePct);
     let step = Tag::per_var(V::Rage, 5.);
     let paid = Tag::Cond(C::PaidLifeCost, false);
-    crate::rules_items::bundle(reg, T::SupportedSkill, &[
+    bundle(reg, T::SupportedSkill, &[
         (speed, K::Speed, INC, TM::ATTACK, [paid.clone(), step.clone()]),
         (cost, K::UseThreshold, PERCENT, TM::LIFE, [step, percent(SR::MaxLife)]),
         ("support_medveds_felling_gain_x%_of_maximum_rage_on_melee_hit", K::GainOnHit, PERCENT, TM::MELEE | TM::RAGE, [paid, percent(SR::MaxRage)]),
     ])?;
-    let mut group = |fields: &[crate::rules_items::Field<'_>]| crate::rules_items::bundle(reg, T::SupportedSkill, fields);
+    let mut group = |fields: &[Field<'_>]| bundle(reg, T::SupportedSkill, fields);
     group(&[
         ("support_combo_finisher_required_number_of_combo_stacks", K::UseThreshold, FLAT, TM::COMBO, None),
         ("support_combo_finisher_damage_+%_final", K::Damage, MORE, TM::COMBO, None),
@@ -183,6 +183,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_thorns_spirit_cost_thorns_damage_+%", K::Damage, INC, TM::THORNS),
         ("support_tempered_valour_%_armour_to_apply_to_elemental_damage", K::ArmourAppliesToElem, PERCENT, TM::ELEM),
         ("support_herbalism_life_recovery_+%_from_life_flasks", K::FlaskRecovery, INC, TM::FLASK | TM::LIFE),
+        ("support_seraphs_heart_enemy_hits_%_chance_to_treat_all_resistances_as_90%", K::TreatResistsAs90Chance, PERCENT, TM::NONE),
     ])?;
     #[rustfmt::skip]
     let windows = [
@@ -439,17 +440,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("spell_skill_%_chance_to_fire_8_additional_projectiles_in_nova", K::ExtraVolleyChance(8), PERCENT, TM::SPELL),
         ("cannot_consume_infusions", K::Flag(F::CannotConsumeInfusion), FLAG, TM::NONE),
     ])?;
-    reg_tagged(
-        reg,
-        T::SupportedSkill,
-        &[(
-            "sacrifice_%_life_on_skill_use",
-            K::OnUseResourceLoss,
-            PERCENT,
-            TM::LIFE,
-            percent(SR::MaxLife),
-        )],
-    )?;
     reg.register_single(
         "lose_%_of_life_es_and_mana_when_skill_is_used",
         vec![
@@ -519,10 +509,6 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         )?;
     }
 
-    #[rustfmt::skip]
-    reg_all(reg, T::BuffOwner, &[
-        ("support_seraphs_heart_enemy_hits_%_chance_to_treat_all_resistances_as_90%", K::TreatResistsAs90Chance, PERCENT, TM::NONE),
-    ])?;
     #[rustfmt::skip]
     reg_tagged(reg, T::BuffOwner, &[
         ("support_attack_damage_spirit_cost_attack_damage_+%_on_low_life", K::Damage, INC, TM::ATTACK, Tag::Cond(C::OnLowLife, false)),
@@ -705,6 +691,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
     };
     #[rustfmt::skip]
     reg_tagged(reg, T::SupportedSkill, &[
+        ("sacrifice_%_life_on_skill_use", K::OnUseResourceLoss, PERCENT, TM::LIFE, percent(SR::MaxLife)),
         ("support_pierce_damage_+%_final_per_pierced_target", K::Projectile(P::AfterPierce), MORE, TM::NONE, per(SR::TargetsPierced, 1.)),
         ("spiral_volley_damage_+%_final_when_frenzy_charges_consumed", K::Damage, MORE, TM::PROJECTILE, Tag::at_least(V::FrenzyChargesOnUse, 1.)),
         ("spiral_volley_damage_+%_final_per_frenzy_charge_consumed", K::Damage, MORE, TM::PROJECTILE, Tag::per_var(V::FrenzyChargesOnUse, 1.)),
