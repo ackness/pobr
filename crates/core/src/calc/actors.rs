@@ -50,18 +50,18 @@ pub(crate) struct SettledWeapon {
 pub(crate) struct LocalWeaponMods {
     pub(super) phys_pct: f64,
     pub(super) base_split: [f64; 5],
-    pub(super) aps_pct: f64,
+    aps_pct: f64,
     pub(super) range: f64,
-    pub(super) range_inc: f64,
-    pub(super) crit_pct: f64,
-    pub(super) crit_flat: f64,
+    range_inc: f64,
+    crit_pct: f64,
+    crit_flat: f64,
     pub(super) crit_mult: f64,
     pub(super) accuracy: f64,
     pub(super) bleed_chance: f64,
     pub(super) stun_buildup_inc: f64,
     pub(super) impales_on_hit: f64,
     pub(super) corrupted_blood_on_hit_pct: f64,
-    pub(super) ally_rally_pct: f64,
+    ally_rally_pct: f64,
     pub(super) purify_chance: f64,
     pub(super) physical_leech: [f64; 2],
     pub(super) armour_break: [f64; 2],
@@ -78,6 +78,13 @@ pub(crate) struct LocalWeaponMods {
 }
 
 impl LocalWeaponMods {
+    pub(super) fn always_hit() -> Self {
+        Self {
+            always_hit: true,
+            ..Default::default()
+        }
+    }
+
     /// Accumulates a `TargetSel::SelfItem` modifier onto this weapon hand.
     /// Returns `false` when the key/mode/value combination is unsupported on a local weapon.
     fn apply_mod(
@@ -662,12 +669,10 @@ impl<'a> ActorBuildCtx<'a> {
             | ModKey::OverkillSplashPct
             | ModKey::MaimAfterUnpinSeconds
             | ModKey::FreeSelfSpellInterval => roll > 0.,
-            ModKey::ExplodeOnKill(_) if target == TargetSel::Minion => {
-                self.build
-                    .minion
-                    .as_ref()
-                    .is_some_and(|m| !m.deals_no_damage)
-                    && roll > 0.
+            ModKey::ExplodeOnKill(_)
+                if target == TargetSel::Minion || (scope.to_m && !scope.to_p) =>
+            {
+                self.has_minion_target(true, scope.is_src) && roll > 0.
             }
             ModKey::ExplodeOnKill(_) => roll > 0.,
             ModKey::KnockbackLimit => {
@@ -1376,9 +1381,13 @@ fn skill_support_mod_applicable(
     }
 }
 
-fn is_aura_skill(build: &BuildSpec, pack: Option<&crate::GamePack>) -> bool {
+pub(super) fn is_aura_skill(build: &BuildSpec, pack: Option<&crate::GamePack>) -> bool {
     crate::resolve::has_ci(&build.active_skill_types, "Aura")
         || build.skill_tags.matches(TagMask::AURA, TagMask::NONE)
+        || build
+            .skill_level
+            .as_ref()
+            .is_some_and(|(id, _)| build.meta_links.contains_key(id))
         || pack
             .zip(build.skill_level.as_ref())
             .and_then(|(p, (id, _))| p.primary_skill_set(id))

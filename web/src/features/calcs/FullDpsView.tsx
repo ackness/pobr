@@ -13,9 +13,9 @@ export function FullDpsView() {
   const run = useMemo(
     () =>
       groups.some(({ group }) => group.includeInFullDps)
-        ? (signal: AbortSignal) => fullDps(build, groups, evalBatch, signal)
+        ? (signal: AbortSignal) => fullDps(build, groups, evalBatch, signal, catalog)
         : null,
-    [build, groups, evalBatch],
+    [build, groups, evalBatch, catalog],
   );
   const { data, pending, error } = useAnalysis(run);
   return (

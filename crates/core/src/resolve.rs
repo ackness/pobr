@@ -827,7 +827,8 @@ pub(crate) fn resolve_build_with_pack(
     {
         ctx.out.active_minion_skill_types = m.skill_types.clone();
     }
-    let gems = ctx.resolve_linked_supports();
+    let mut global_supports = BTreeMap::new();
+    let gems = ctx.resolve_linked_supports(&mut global_supports);
     // Resolve `use{Power,Frenzy,Endurance}Charges` flags to actual max charge counts
     // (3 + max_*_charges from passives/items) before Eviscerate/Barrage consume them.
     for (ci, (stat, var)) in [
@@ -911,7 +912,7 @@ pub(crate) fn resolve_build_with_pack(
     }
     let other_companions = other_companions.len();
     SkillInputs {
-        buffs: ctx.resolve_active_buffs(&gems),
+        buffs: ctx.resolve_active_buffs(&gems, &mut global_supports),
         reservations,
         other_companions,
         is_detonation_hit,
@@ -2380,7 +2381,10 @@ impl<'a> ResolveCtx<'a> {
         });
     }
 
-    fn resolve_linked_supports(&mut self) -> gems::Bonuses<'a> {
+    fn resolve_linked_supports(
+        &mut self,
+        global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
+    ) -> gems::Bonuses<'a> {
         let pack = self.pack;
         if self.out.linked_supports.is_empty()
             && self.out.skill_parent.is_none()
@@ -2391,6 +2395,14 @@ impl<'a> ResolveCtx<'a> {
         {
             return self.gem_bonuses();
         }
+        let main_host = self.out.skill_level.as_ref().and_then(|(id, _)| {
+            let host = self
+                .out
+                .meta_links
+                .get(id)
+                .map_or(id.as_str(), |(h, _)| h.as_str());
+            pack.primary_skill_set(host).map(|s| s.effect_id.as_str())
+        });
         let fl = |u: &mut Vec<UnsupportedEntry>, i, s: &str, v, r| {
             u.log(format!("linked_support:{i}:{s}"), s, v, r);
         };
@@ -2518,6 +2530,14 @@ impl<'a> ResolveCtx<'a> {
             } else if mask == 0 {
                 fc(u, idx, &sup.id, &s.effect_id, "inapplicable_support");
             } else {
+                if sup
+                    .packet
+                    .slots
+                    .iter()
+                    .any(|slot| self.registry.grants_player_buff(&slot.stat_id))
+                {
+                    global_supports.insert(s.effect_id.as_str(), main_host);
+                }
                 out.packet_targets
                     .insert(sup.packet.instance_id.0.clone(), mask | PKT_SKILL_SRC);
                 kept.push(sup);
@@ -2597,6 +2617,12 @@ impl<'a> ResolveCtx<'a> {
                 slot.stat_id = "supported_active_skill_gem_level_+".into();
                 all_sets.len() == required + 1
             });
+            if slots
+                .iter()
+                .any(|slot| self.registry.grants_player_buff(&slot.stat_id))
+            {
+                global_supports.insert(set.effect_id.as_str(), main_host);
+            }
             let id = format!("linked_support:{idx}:{sid}");
             self.emit_skill(id, set, slots, Some(mask | PKT_SKILL_SRC));
         }
@@ -2608,7 +2634,9 @@ impl<'a> ResolveCtx<'a> {
         for (idx, support, mask) in scaled {
             let id = format!("linked_support:{idx}:{}", support.effect_id);
             let host = gems.active.socket_level(pack, self.out);
-            self.emit_scaled_link(id, support, host, mask | PKT_SKILL_SRC);
+            if self.emit_scaled_link(id, support, host, mask | PKT_SKILL_SRC) {
+                global_supports.insert(support.effect_id.as_str(), main_host);
+            }
         }
         gems
     }
@@ -2627,23 +2655,24 @@ impl<'a> ResolveCtx<'a> {
         support: &crate::SkillStatSetRecord,
         owner: Option<u16>,
         mask: u8,
-    ) {
+    ) -> bool {
         let sid = &support.effect_id;
         let Some(row) = owner.and_then(|n| {
             self.pack
                 .find_skill_level(sid, 0, n.min(support.socket_level_cap))
         }) else {
-            return self.unsup.log0(id, sid, "missing_socketed_skill_level");
+            self.unsup.log0(id, sid, "missing_socketed_skill_level");
+            return false;
         };
         if mask & PKT_PLAYER != 0 && mask & PKT_SKILL_SRC != 0 {
             self.apply_link_level(support, row);
         }
-        self.emit_skill(
-            id,
-            support,
-            collect_skill_slots(support, Some(row)),
-            Some(mask),
-        );
+        let slots = collect_skill_slots(support, Some(row));
+        let grants_player_buff = slots
+            .iter()
+            .any(|slot| self.registry.grants_player_buff(&slot.stat_id));
+        self.emit_skill(id, support, slots, Some(mask));
+        grants_player_buff
     }
 
     // A selected attack uses its main links. Other attacks enter only for an observed target state.
@@ -2818,7 +2847,11 @@ impl<'a> ResolveCtx<'a> {
         self.strip_sums([key])[0]
     }
 
-    fn resolve_active_buffs(&mut self, gems: &gems::Bonuses) -> Vec<BuffInput> {
+    fn resolve_active_buffs(
+        &mut self,
+        gems: &gems::Bonuses,
+        global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
+    ) -> Vec<BuffInput> {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
         // Consume banner effect modifiers even when no banner buff is active.
         let [gen_b, def_b, war_b, dread_b, banner_res_all] = self.strip_sums([
@@ -2840,7 +2873,6 @@ impl<'a> ResolveCtx<'a> {
         let pack = self.pack;
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
         let mut links = self.buff_links();
-        let mut global_supports = BTreeMap::new();
         let mut seen = BTreeMap::new();
         let mut curse_count = 0;
         let mut legacy_banner_active = false;
@@ -3071,12 +3103,7 @@ impl<'a> ResolveCtx<'a> {
                 .or(legacy.map(|(h, ..)| h))
                 .unwrap_or(owner);
             if !inactive_banner {
-                self.emit_buff_player_supports(
-                    &mut global_supports,
-                    &host.effect_id,
-                    lvl,
-                    bonus.player,
-                );
+                self.emit_buff_player_supports(global_supports, &host.effect_id, lvl, bonus.player);
             }
             let grant = bonus.granted.filter(|(set, local)| {
                 !local.is_empty() || Shade::source(set, pack) || has_ci(&set.skill_types, "Hit")
@@ -3333,14 +3360,14 @@ impl<'a> ResolveCtx<'a> {
 
     fn emit_buff_player_supports(
         &mut self,
-        global_supports: &mut BTreeMap<&'a String, &'a String>,
-        host_id: &'a String,
+        global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
+        host_id: &'a str,
         lvl: u16,
         player_supports: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,
     ) {
         for (id, support, player) in player_supports {
-            if let Some(prev) = global_supports.insert(&support.effect_id, host_id) {
-                if prev != host_id {
+            if let Some(prev) = global_supports.insert(support.effect_id.as_str(), Some(host_id)) {
+                if prev != Some(host_id) {
                     self.unsup
                         .log0(id, &support.effect_id, "duplicate_global_support");
                 }

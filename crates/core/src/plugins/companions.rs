@@ -280,6 +280,10 @@ impl CompanionPack {
                 self.member.elemental_resistance(mv, Self::ACTOR),
             ),
         ];
+        let movement = mv.mult(K::MovementSpeed, Self::ACTOR | TagMask::MOVE);
+        if movement != 1. {
+            out.push(("minion_movement_speed_mult", 100. * movement));
+        }
         let area = mv.mult(K::AreaOfEffect, attack_ctx);
         if area != 1. {
             out.push(("minion_area_mult", 100. * area));
@@ -315,11 +319,19 @@ impl CompanionPack {
                 || mv.flag(FlagId::CullingStrike, attack_ctx)
             {
                 let threshold = if mv.flag(FlagId::CullingStrike, attack_ctx) {
-                    mv.snap.base_cull_threshold() * mv.mult(K::CullThreshold, attack_ctx)
+                    (mv.snap.base_cull_threshold() * mv.mult(K::CullThreshold, attack_ctx))
+                        .clamp(0., 100.)
                 } else {
                     0.
                 };
                 out.push(("minion_cull_threshold_pct", threshold));
+            }
+        }
+        if (attacking && dmg_mult > 0.) || has_legion {
+            let (explode_pct, explode_life) = mv.on_kill_explosions();
+            if explode_pct > 0. {
+                out.push(("minion_explode_on_kill_pct", explode_pct));
+                out.push(("minion_explode_enemy_life_pct", explode_life));
             }
         }
         out.push((

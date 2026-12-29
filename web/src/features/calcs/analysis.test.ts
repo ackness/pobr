@@ -1,11 +1,12 @@
 import { expect, mock, test } from "bun:test";
+import { buildCatalogIndex } from "../../engine/catalog";
 import { applySkillGroupToBuild } from "../../engine/skillGroups";
 import { createBlankBuild } from "../../engine/presets";
 import type { ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import type { BuildSpec, EvalReport, SimulationPatch } from "../../engine/types";
 import type { BuildStageEntry } from "../../engine/workspaceStore";
 import { ablate, inspectSources } from "./attribution";
-import { damageGroups, DPS_COLUMNS, fullDps } from "./fullDps";
+import { damageGroups, DPS_COLUMNS, evaluateGroups, fullDps } from "./fullDps";
 import { REASON_LABELS } from "./sourceLabels";
 
 const gem = {
@@ -39,6 +40,7 @@ test("Full DPS only includes skills available on the current weapon set", () => 
 });
 
 test("Full DPS batches selected groups once, preserves gem settings and respects engine metric order and coverage", async () => {
+  const catalog = { skillById: new Map([["Aura", { types: ["Aura"], is_buff: true }]]) };
   const groups = damageGroups(
     [
       group,
@@ -58,7 +60,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
       },
       { ...group, id: "aura", gems: [{ ...gem, skillId: "Aura" }] },
     ],
-    { skillById: new Map([["Aura", { types: ["Aura"], is_buff: true }]]) },
+    catalog,
   );
   expect(groups.map((g) => g.group.id)).toEqual(["A", "unchecked", "B"]);
   const batch = mock(async () => ({
@@ -67,7 +69,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
     complete: [true, false],
     unsupported_counts: [0, 2],
   }));
-  const result = await fullDps(createBlankBuild(), groups, batch, signal);
+  const result = await fullDps(createBlankBuild(), groups, batch, signal, catalog);
   expect(batch).toHaveBeenCalledTimes(1);
   expect(batch.mock.calls[0][0]).toMatchObject([
     [
@@ -98,19 +100,82 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
   });
 });
 
+test("Full DPS and evaluateGroups forward catalog to strip sibling-only supports", async () => {
+  const catalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [],
+    bases: [],
+    passives: [],
+    minions: [],
+    skills: [
+      { id: "SparkPlayer", name: "Spark", color: 3, types: ["Duration", "Hit", "Lightning", "Projectile", "Spell"] },
+      { id: "ElementalWeaknessPlayer", name: "Elemental Weakness", color: 3, is_curse: true, types: ["AppliesCurse", "Area", "Duration", "Spell"] },
+      { id: "SupportAddedFireDamagePlayer", name: "Added Fire", color: 1, is_support: true, allowed: ["Hit"] },
+      { id: "SupportHexBloomPlayer", name: "Hex Bloom", color: 3, is_support: true, allowed: ["AppliesCurse"] },
+    ],
+  });
+  const multiGroup: ParsedSkillGroup = {
+    ...group,
+    id: "spark-curse",
+    gems: [
+      { ...gem, skillId: "SparkPlayer" },
+      { ...gem, skillId: "ElementalWeaknessPlayer" },
+      { ...gem, skillId: "SupportAddedFireDamagePlayer", isSupport: true, level: 2 },
+      { ...gem, skillId: "SupportHexBloomPlayer", isSupport: true, level: 1 },
+    ],
+  };
+  const selected = damageGroups([multiGroup], catalog);
+  const fullBatch = mock(async () => ({
+    metric_ids: [...DPS_COLUMNS],
+    values: [100, 0, 0, 0, 100],
+    complete: [true],
+    unsupported_counts: [0],
+  }));
+  await fullDps(createBlankBuild(), selected, fullBatch, signal, catalog);
+  expect(fullBatch).toHaveBeenCalledTimes(1);
+  expect(fullBatch.mock.calls[0][0]).toMatchObject([
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["SparkPlayer", 19],
+        linked_supports: ["SupportAddedFireDamagePlayer"],
+        linked_support_levels: [["SupportAddedFireDamagePlayer", 2]],
+      },
+    ],
+  ]);
+
+  const evalBatch = mock(async () => ({
+    metric_ids: ["combined_dps", "minion_dps"],
+    values: [100, 0],
+    complete: [true],
+    unsupported_counts: [0],
+  }));
+  await evaluateGroups(createBlankBuild(), selected, evalBatch, signal, ["combined_dps", "minion_dps"], catalog);
+  expect(evalBatch).toHaveBeenCalledTimes(1);
+  expect(evalBatch.mock.calls[0][0]).toMatchObject([
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["SparkPlayer", 19],
+        linked_supports: ["SupportAddedFireDamagePlayer"],
+      },
+    ],
+  ]);
+});
+
 test("no selection, missing batch API and malformed rows never produce a zero or partial sum", async () => {
   const batch = mock(async () => null);
   const build = createBlankBuild();
-  expect(await fullDps(build, [], batch, signal)).toBeNull();
+  expect(await fullDps(build, [], batch, signal, null)).toBeNull();
   expect(batch).not.toHaveBeenCalled();
   const groups = damageGroups([group], null);
-  expect(await fullDps(build, groups, batch, signal)).toBeNull();
+  expect(await fullDps(build, groups, batch, signal, null)).toBeNull();
   expect(await fullDps(build, groups, async () => ({
     metric_ids: [...DPS_COLUMNS],
     values: [1],
     complete: [true],
     unsupported_counts: [0],
-  }), signal)).toBeNull();
+  }), signal, null)).toBeNull();
 });
 
 const stat = { stat_id: "life", value: 27, is_local: false };
@@ -273,6 +338,7 @@ test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () =
     "missing_companion_source",
     "unmodeled_companion_redirect",
     "ambiguous_companion_redirect",
+    "invalid_cull_threshold",
   ]) {
     const labels = REASON_LABELS[key];
     expect(labels, key).toBeDefined();

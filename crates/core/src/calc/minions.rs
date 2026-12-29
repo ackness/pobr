@@ -473,7 +473,8 @@ pub(super) fn evaluate_minion(
         if mv.flag(FlagId::CullingStrike, base_ctx) {
             report.insert(
                 "minion_cull_threshold_pct".into(),
-                snap.base_cull_threshold() * mv.mult(ModKey::CullThreshold, base_ctx),
+                (snap.base_cull_threshold() * mv.mult(ModKey::CullThreshold, base_ctx))
+                    .clamp(0., 100.),
             );
         }
     }

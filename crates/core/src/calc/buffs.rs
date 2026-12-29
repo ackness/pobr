@@ -766,6 +766,14 @@ impl BuffInput {
         }
         p.glory(tags, &mut *put);
         p.echoes(tags, &mut *put);
+        let cascades = p.base(K::SpellCascadesPerSide, tags);
+        if cascades > 0. {
+            put("cascades_per_side", cascades);
+            let side_area = p.inc(K::CascadeSideArea, tags);
+            if side_area != 0. {
+                put("cascade_side_area_pct", side_area);
+            }
+        }
         if tags.matches(TagMask::WARCRY, TagMask::NONE) {
             let warcry_explode = p.base(K::WarcryCorpseExplodePct, TagMask::WARCRY).max(0.);
             if warcry_explode > 0. {

@@ -583,6 +583,9 @@ fn local_mod_player(
         }
         (K::Glory(_), _) => set.constant("active_skill_requires_X_glory") > 0.,
         (K::SpellEchoes | K::EchoChance, M::Base) => has("Cascadable"),
+        (K::SpellCascadesPerSide, M::Base) | (K::CascadeSideArea, M::Inc) => {
+            has("Spell") && has("Cascadable")
+        }
         (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
         (K::SkillDuration, M::Inc | M::More) => has("Duration") || local.arcane_surge_ms.is_some(),
         (K::StormBaseSpeed, M::Base) => has("Storm") && value > 0.,
