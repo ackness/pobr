@@ -21,6 +21,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo build --locked -p pobr-wasm --target wasm32-unknown-unknown
 RUSTFLAGS="--remap-path-prefix=$HOME=build --remap-path-prefix=$PWD=source" \
   CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release -p pobr
+python3 -I scripts/test-hygiene.py
 python3 -I scripts/test-data.py
 python3 -I scripts/prepare-data.py "$@"
 
