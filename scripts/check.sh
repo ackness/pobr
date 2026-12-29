@@ -130,9 +130,11 @@ wait_jobs
 start_job rust check_rust
 start_job data-scan python3 -I .githooks/scan-hygiene.py files web/public/data
 start_job sdk check_sdk
-start_job web-tests bun test --cwd web
 start_job web-build build_web
 wait_jobs
+
+# Run web-tests after Cargo and Vite finish so Bun's 5s per-test timeout is not CPU-starved on 4-core CI runners.
+bun test --cwd web
 
 tag="v$(python3 -I scripts/release.py version)"
 out="$PWD/target/delivery"
