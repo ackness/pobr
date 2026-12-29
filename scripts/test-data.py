@@ -1,11 +1,15 @@
 """Offline checks for the runtime installer. Never write into a real checkout or cache."""
 import hashlib
+import http.server
 import json
 import os
 from pathlib import Path
 import runpy
 import signal
+import socketserver
+import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from urllib.error import URLError
@@ -255,6 +259,129 @@ class Runtime(unittest.TestCase):
                 self.assertEqual(deferred_ctx.exception.code, 143)
             finally:
                 signal.signal(signal.SIGTERM, prev)
+
+    def test_release_preflight_lock_boundaries_and_pages_guard(self):
+        validate_lock = installer["validate_lock"]
+        max_bytes = installer["MAX_ARCHIVE_BYTES"]
+        valid = dict(tag="data/1.0.1.2.2-3", sha256="a" * 64, bytes=max_bytes, facts_sha256="b" * 64)
+        self.assertEqual(validate_lock(valid), "data/1.0.1.2.2-3")
+        for bad in (
+            dict(valid, tag="data/1.0.1.2.2-0"),
+            dict(valid, tag="data/1.0.1.2-1"),
+            dict(valid, bytes=0),
+            dict(valid, bytes=True),
+            dict(valid, bytes=max_bytes + 1),
+            dict(valid, sha256="short"),
+            dict(valid, facts_sha256="Z" * 64),
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(SystemExit):
+                    validate_lock(bad)
+
+        sha = "a" * 40
+        state = {"mode": "api_429", "api_calls": 0, "ver_calls": 0}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def do_GET(self):
+                if self.path.startswith("/client/v4/"):
+                    state["api_calls"] += 1
+                    if state["mode"] == "api_429":
+                        self.send_response(429)
+                        self.end_headers()
+                        return
+                    if state["mode"] == "api_429_truncated":
+                        self.send_response(429)
+                        self.send_header("Content-Length", "50")
+                        self.end_headers()
+                        self.wfile.write(b"short")
+                        return
+                    payload = {
+                        "success": True,
+                        "result": {
+                            "production_branch": "master",
+                            "domains": ["pobr.win"],
+                            "canonical_deployment": {
+                                "id": "dep-1",
+                                "environment": "production",
+                                "deployment_trigger": {"metadata": {"commit_hash": sha}},
+                            },
+                        },
+                    }
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps(payload).encode())
+                elif self.path == "/version.json":
+                    state["ver_calls"] += 1
+                    if "Authorization" in self.headers:
+                        self.send_response(500)
+                        self.end_headers()
+                        return
+                    if state["mode"] == "cf_challenge":
+                        self.send_response(200)
+                        self.send_header("cf-mitigated", "challenge")
+                        self.end_headers()
+                        return
+                    rev = "old" if state["mode"] == "converge" and state["ver_calls"] == 1 else sha
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"revision": rev}).encode())
+                elif self.path == "/install-cli.sh":
+                    if "Authorization" in self.headers:
+                        self.send_response(500)
+                        self.end_headers()
+                        return
+                    self.send_response(200)
+                    self.end_headers()
+                    self.wfile.write(b"#!/bin/sh\n")
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+
+        pages_sh = str(Path(__file__).with_name("pages.sh"))
+        with socketserver.TCPServer(("127.0.0.1", 0), Handler) as srv:
+            port = srv.server_address[1]
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+            try:
+                with tempfile.TemporaryDirectory() as td:
+                    summary = Path(td) / "summary.md"
+                    env = {
+                        **os.environ,
+                        "CLOUDFLARE_ACCOUNT_ID": "acc",
+                        "CLOUDFLARE_API_TOKEN": "tok",
+                        "GITHUB_SHA": sha,
+                        "GITHUB_STEP_SUMMARY": str(summary),
+                        "POBR_CF_API_BASE": f"http://127.0.0.1:{port}",
+                        "POBR_PUBLIC_BASE_URL": f"http://127.0.0.1:{port}",
+                        "POBR_DEPLOY_TIMEOUT_SECS": "8",
+                        "POBR_DEPLOY_POLL_SECS": "1",
+                    }
+                    # API 429 (complete or truncated body causing curl exit 18) aborts immediately without retry.
+                    for mode in ("api_429", "api_429_truncated"):
+                        state["mode"] = mode
+                        state["api_calls"] = state["ver_calls"] = 0
+                        r1 = subprocess.run(["bash", pages_sh, "after"], env=env, capture_output=True, text=True)
+                        self.assertNotEqual(r1.returncode, 0, mode)
+                        self.assertEqual(state["api_calls"], 1, mode)
+
+                    # Public cf-mitigated challenge aborts immediately without retry.
+                    state["mode"] = "cf_challenge"
+                    state["api_calls"] = state["ver_calls"] = 0
+                    r2 = subprocess.run(["bash", pages_sh, "after"], env=env, capture_output=True, text=True)
+                    self.assertNotEqual(r2.returncode, 0)
+                    self.assertEqual(state["ver_calls"], 1)
+
+                    # Transient stale revision retries and converges.
+                    state["mode"] = "converge"
+                    state["api_calls"] = state["ver_calls"] = 0
+                    r3 = subprocess.run(["bash", pages_sh, "after"], env=env, capture_output=True, text=True)
+                    self.assertEqual(r3.returncode, 0, r3.stderr)
+                    self.assertEqual(state["ver_calls"], 2)
+                    self.assertIn("Active pobr.win deployment:", summary.read_text())
+            finally:
+                srv.shutdown()
 
 
 if __name__ == "__main__":

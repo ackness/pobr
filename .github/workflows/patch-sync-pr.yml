@@ -53,4 +53,5 @@ jobs:
             -c core.hooksPath=.githooks commit -m "$title"
           git -C . -c core.hooksPath=.githooks -c credential.helper='!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
           gh pr create --repo "$GITHUB_REPOSITORY" --head "$branch" --base master --title "$title" \
+            --label "chore" \
             --body "Verified the runtime digest and extracted the full bundle. Review the data release and the integration checks before merging."

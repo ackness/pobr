@@ -27,10 +27,10 @@ Check the run commit before proceeding. The workflow tests the application, buil
 1. Confirm the application and any [data updates](docs/cross-repo-guide.md) have merged.
 2. On a separate `release/v0.x.y` branch, change only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md`. Set the workspace version without `v`. Run `mise exec -- cargo check --workspace --offline` with dependencies already cached. Confirm the lock diff contains only workspace version changes.
 3. Move the Unreleased entries into one `## [0.x.y] - YYYY-MM-DD` section. Include `### Breaking changes`, migration steps, known limitations and English and Simplified Chinese bullets. Start a fresh Unreleased section. The release workflow extracts the dated section verbatim.
-4. Run `mise run check` and `mise exec -- actionlint .github/workflows/*.yml`. Review the diff, tags, archives and checksums. Merge the reviewed release PR with a merge commit. For a rehearsal, run **Release** on that branch with `deploy_site=false`. Verify the run SHA before proceeding.
+4. Run `mise run release:preflight`, `mise run check` and `mise exec -- actionlint .github/workflows/*.yml`. Review the diff, tags, archives and checksums. Merge the reviewed release PR with a merge commit. For a rehearsal, run **Release** on that branch with `deploy_site=false` (which also runs `scripts/release.py preflight`). Verify the run SHA before proceeding.
 5. With separate tag and publication approval, create an annotated tag on the reviewed merge commit. Check the version and existing remote tags first. Push only that new tag. Never move a published tag. A tag push triggers [Release](.github/workflows/release.yml).
 
-The workflow checks the annotated tag object and peeled commit on the remote, membership in the fetched `master` history, the workspace and lock versions, and the bilingual notes. Only the publication job receives write access to Releases. The Pages step uses the existing Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Scope the token to the intended Pages account. No browser build needs either value.
+The workflow checks the annotated tag object and peeled commit on the remote, membership in the fetched `master` history, the workspace and lock versions, and the bilingual notes, then attaches GitHub build provenance attestations (`actions/attest-build-provenance`) to `SHA256SUMS` before creating the GitHub Release. Only the publication job receives write access to Releases and attestations. The Pages step uses the existing Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Scope the token to the intended Pages account. No browser build needs either value.
 
 ## Inspect the candidate
 
@@ -53,7 +53,7 @@ Each native runner unpacks and tests its CLI against the same data archive. Bund
 
 ## Verify deployment and recover
 
-The [production check](scripts/pages.sh) verifies the Pages project, domain and production branch and records the previous deployment ID in the run summary. The [release guard](scripts/release.py) checks the selected SHA against the current remote `master` before the build and again under the Pages deployment lock. If the branch advances, start a new manual Release. After upload, the canonical production revision must match the run SHA.
+The [production check](scripts/pages.sh) verifies the Pages project, domain and production branch and records the previous deployment ID in the run summary. The [release guard](scripts/release.py) checks the selected SHA against the current remote `master` before the build and again under the Pages deployment lock. If the branch advances, start a new manual Release. After upload, it retries up to 75 seconds until both the canonical production revision and the unauthenticated public `https://pobr.win/version.json` match the run SHA (and `/install-cli.sh` serves HTTP 200), stopping immediately on HTTP 403/429.
 
 Check the run summary, [live revision](https://pobr.win/version.json) and game patch. Import the [Arc example](docs/examples/arc.txt), switch languages and inspect **Calcs**. Confirm that the install command can be copied and that `/install-cli.sh` matches the reviewed source. Keep `/install.sh` [redirected to the original v0.1 script](web/public/_redirects) for existing lifecycle commands. Use synthetic data for public proxy checks.
 
