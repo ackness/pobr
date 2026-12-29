@@ -195,9 +195,15 @@ function toModLines(item: Record<string, unknown>) {
         }
       }
       const tags = sources.map((tag) => `{${tag}}`).join("");
-      const line = text.replace(/\s*\r?\n\s*/g, " ").trim();
-      if (!line) continue;
+      const parts = text
+        .split(/\r?\n/)
+        .map((sub) => sub.trim())
+        .filter(Boolean);
+      if (!parts.length) continue;
+      const line = parts.join(" ");
       const clean = line.replace(BONDED_PREFIX, "");
+      const wrappedLines =
+        parts.length > 1 ? parts.map((sub) => sub.replace(BONDED_PREFIX, "")) : undefined;
       modLines.push({
         raw: tags + line,
         text: clean,
@@ -205,6 +211,7 @@ function toModLines(item: Record<string, unknown>) {
         sources,
         isBonded: clean !== line,
         modTags: [],
+        ...(wrappedLines ? { wrappedLines } : {}),
       });
       if (section === "explicit") explicits.push(clean);
       else implicits.push(clean);

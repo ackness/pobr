@@ -652,6 +652,29 @@ test("ScenarioPanel opens enemy details by default and displays auto-derived con
   expect([...app.queryAll("label")].some((l) => l.textContent?.trim() === en["cond.while_surrounded"])).toBe(true);
   await setSearch("");
   expect(moreBtn()?.getAttribute("aria-expanded")).toBe("false");
+  // Typing a multi-digit value into a situational counter keeps the same input DOM node until blur.
+  await edit(() => moreBtn()!.click());
+  const trinityInput = () =>
+    [...app.queryAll("label")]
+      .find((l) => l.textContent?.includes(en["var.trinity_resonance"]))
+      ?.querySelector<HTMLInputElement>("input");
+  const initialInput = trinityInput()!;
+  await edit(() => {
+    initialInput.dispatchEvent(new window.FocusEvent("focusin", { bubbles: true }));
+  });
+  for (const val of ["3", "30", "300"]) {
+    await edit(() => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(initialInput, val);
+      initialInput.dispatchEvent(new window.InputEvent("input", { bubbles: true }));
+    });
+    expect(trinityInput()).toBe(initialInput);
+  }
+  expect(tabs.a.build.scenario?.vars?.trinity_resonance).toBe(300);
+  await edit(() => {
+    initialInput.dispatchEvent(new window.FocusEvent("focusout", { bubbles: true }));
+  });
+  expect(tabs.a.build.scenario?.vars?.trinity_resonance).toBe(300);
+  expect(trinityInput()).not.toBe(initialInput);
 });
 
 test("custom modifiers report skipped lines, protect earlier edits and follow the active stage", async () => {

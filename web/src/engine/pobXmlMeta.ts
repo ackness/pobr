@@ -31,6 +31,7 @@ export interface ParsedModLine {
   sources: ModSourceTag[];
   isBonded: boolean;
   modTags: string[];
+  wrappedLines?: string[];
 }
 
 export interface ParsedItemProperty {
@@ -200,6 +201,7 @@ export function serializeItemRawText(
   if (meta.quality) lines.push(`Quality: +${meta.quality}%`);
   if (meta.sockets) lines.push(`Sockets: ${meta.sockets}`);
   for (const r of meta.runes ?? []) lines.push(`Rune: ${r}`);
+  for (const g of meta.grantedSkills ?? []) lines.push(g);
   for (const p of meta.properties ?? []) lines.push(`${p.label}: ${p.value}`);
   lines.push(`Implicits: ${impRawLines.length}`);
   for (const imp of impRawLines) lines.push(imp);
@@ -227,6 +229,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
   let fractured = false;
   let implicitCount = 0;
   const runes: string[] = [];
+  const grantedSkills: string[] = [];
   const properties: ParsedItemProperty[] = [];
 
   const headerCandidates: string[] = [];
@@ -272,6 +275,10 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     if (/^(?:Rune|Soul Core):\s*/i.test(line)) {
       const rn = line.replace(/^(?:Rune|Soul Core):\s*/i, "").trim();
       if (rn) runes.push(rn);
+      continue;
+    }
+    if (!seenImplicitsMarker && GRANTED_SKILL_PREFIX.test(line)) {
+      if (!grantedSkills.includes(line)) grantedSkills.push(line);
       continue;
     }
     const propMatch = PROPERTY_RE.exec(line);
@@ -359,6 +366,7 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     sockets,
     runeCount: Math.max(runeCount, runes.length),
     runes,
+    grantedSkills: grantedSkills.length > 0 ? grantedSkills : undefined,
     properties,
     corrupted,
     desecrated,

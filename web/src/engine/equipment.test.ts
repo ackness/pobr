@@ -393,4 +393,54 @@ describe("trade item import", () => {
     ])
       expect(() => parseTradeItems(raw)).toThrow();
   });
+  test("decodes wrapped CSD descriptions, falls back to split modifiers, and round-trips granted skills", async () => {
+    const apiItem = {
+      ...source,
+      frameType: 3,
+      name: "溃灭之阵",
+      baseType: "铁戒指",
+      grantedSkills: [{ values: [["等级 20 不灭传承", 25]] }],
+      implicitMods: [],
+      explicitMods: [
+        { description: "[Presence|在场]的[Allies|友军]的[Attack|攻击]附加相当于\n你的主手武器伤害 15% 的伤害" },
+        { description: "+10 to Strength\n+20 to maximum Life", flags: { fractured: true } },
+      ],
+    };
+    const [{ item }] = parseTradeItems(JSON.stringify(apiItem));
+    expect(item.grantedSkills).toEqual(["获得技能: 等级 20 不灭传承"]);
+    const reparsed = parseEquipmentText("equipped", item.rawText);
+    expect(reparsed.grantedSkills).toEqual(["获得技能: 等级 20 不灭传承"]);
+    expect(reparsed.explicits).toHaveLength(2);
+    const ctx = {
+      catalog: null,
+      build: { ...createBlankBuild(), skip_base_implicits: true },
+      decodeItemText: async (text: string) =>
+        text.split("\n").map((line) => {
+          if (line === "在场的友军的攻击附加相当于 你的主手武器伤害 15% 的伤害") {
+            return { status: "resolved" as const, slots: [{ stat_id: "ally_dmg", value: 15, is_local: false }] };
+          }
+          if (line === "+10 to Strength") {
+            return { status: "resolved" as const, slots: [{ stat_id: "str", value: 10, is_local: false }] };
+          }
+          if (line === "+20 to maximum Life") {
+            return { status: "resolved" as const, slots: [{ stat_id: "life", value: 20, is_local: false }] };
+          }
+          return { status: "unmatched" as const };
+        }),
+    };
+    const decoded = await decodeEquipment(ctx, "ring1", item, ring, "zh-CN");
+    expect(decoded.omitted).toBe(0);
+    expect(decoded.slots.map((s) => [s.stat_id, s.value])).toEqual([
+      ["ally_dmg", 15],
+      ["str", 10],
+      ["life", 20],
+    ]);
+    const equipped = parseEquipmentText("vault", decoded.rawText);
+    expect(equipped.grantedSkills).toEqual(["获得技能: 等级 20 不灭传承"]);
+    expect(equipped.explicits).toEqual([
+      "在场的友军的攻击附加相当于 你的主手武器伤害 15% 的伤害",
+      "+10 to Strength",
+      "+20 to maximum Life",
+    ]);
+  });
 });

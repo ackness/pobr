@@ -80,6 +80,7 @@ export function ScenarioPanel() {
   const [onlyActive, setOnlyActive] = useState(false);
   const [showEnemyDetails, setShowEnemyDetails] = useState(true);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
+  const [editingVar, setEditingVar] = useState<{ key: string; primary: boolean } | null>(null);
   const [focusField, setFocusField] = useState<string | null>(null);
   useEffect(() => {
     if (!configField || !scenarioFieldLabel(configField)) return;
@@ -159,7 +160,9 @@ export function ScenarioPanel() {
     (!onlyActive || active) && (!q || key.includes(q) || t(label).toLowerCase().includes(q));
   const visibleVars = SCENARIO_VARS.filter((key) => matches(key, `var.${key}`, isSet(key)));
   const isPrimaryVar = (key: (typeof SCENARIO_VARS)[number]) =>
-    COMMON_SCENARIO_VARS.has(key) || isSet(key);
+    editingVar?.key === key
+      ? editingVar.primary
+      : COMMON_SCENARIO_VARS.has(key) || isSet(key);
   const isPrimaryCond = (key: ConditionKey) => COMMON_CONDS.has(key) || isCondActive(key);
   const primaryVars = visibleVars.filter(isPrimaryVar);
   const extraVars = visibleVars.filter((key) => !isPrimaryVar(key));
@@ -172,7 +175,7 @@ export function ScenarioPanel() {
   const searching = Boolean(q);
   const moreExpanded = showMoreOptions || searching;
 
-  const renderVarField = (key: (typeof SCENARIO_VARS)[number]) => {
+  const renderVarField = (key: (typeof SCENARIO_VARS)[number], primary: boolean) => {
     const optional = hasExplicitZero(key);
     const percent = key.endsWith("_pct");
     const max = percent ? 100 : stackLimits[key];
@@ -186,7 +189,10 @@ export function ScenarioPanel() {
           type="number" min={0} max={max} step={optional || percent ? "any" : 1}
           placeholder={optional ? "—" : "0"}
           value={String(vars[key] ?? "")}
+          onFocus={() => setEditingVar({ key, primary })}
+          onBlur={() => setEditingVar((cur) => (cur?.key === key ? null : cur))}
           onValueChange={(value) => {
+            setEditingVar((cur) => (cur?.key === key ? cur : { key, primary }));
             const n = Math.max(0, Number(value));
             setScenarioVar(key, value !== "" && Number.isFinite(n) ? Math.min(n, max ?? n) : undefined);
           }}
@@ -387,7 +393,7 @@ export function ScenarioPanel() {
                 <p className="text-xs text-muted">{t("scenario.clockHint")}</p>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
-                {primaryVars.map(renderVarField)}
+                {primaryVars.map((key) => renderVarField(key, true))}
               </div>
             </section>
           ) : null}
@@ -443,7 +449,7 @@ export function ScenarioPanel() {
                         {t("scenario.varsTitle")}
                       </h3>
                       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
-                        {extraVars.map(renderVarField)}
+                        {extraVars.map((key) => renderVarField(key, false))}
                       </div>
                     </div>
                   ) : null}
