@@ -1,6 +1,6 @@
 import { useMemo, useRef } from "react";
 import type { Locale } from "../i18n/types";
-import { modifierCount } from "./equipment";
+import { resolveModifierLines } from "./equipment";
 import { detectModLocale } from "./pobXmlMeta";
 import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
@@ -32,15 +32,10 @@ export function useBuildEdits(
         const decoded = clean ? await decodeItemText(clean, locale, "jewellery", signal) : [];
         if (signal?.aborted || current !== customSeq.current || source !== activeStageRef.current) return null;
 
-        const resolved = decoded.flatMap((line) =>
-          line.status === "resolved" && line.slots.length ? [line.slots] : [],
-        );
         const lines = clean.split("\n").filter((line) => line.trim()).length;
-        const result = {
-          count: resolved.length,
-          skipped: modifierCount(decoded, lines) - resolved.length,
-        };
-        if (clean && !result.count) return result;
+        const { slots, resolved: count, omitted: skipped } = resolveModifierLines(decoded, lines);
+        const result = { count, skipped };
+        if (clean && !count) return result;
 
         const instance_id = "ui_custom_mods";
         const keep = (entry: { instance_id: string }) => entry.instance_id !== instance_id;
@@ -52,17 +47,17 @@ export function useBuildEdits(
         updateStage((stage) => {
           const build = { ...stage.build, packets: (stage.build.packets ?? []).filter(keep) };
           if (build.import_unsupported) build.import_unsupported = build.import_unsupported.filter(keep);
-          if (result.count) {
+          if (count) {
             build.packets.push({
               instance_id,
               domain: { kind: "clipboard", slot: "jewellery", locale },
-              slots: resolved.flat(),
+              slots,
               provenance: { entity_id: "custom_mods", origin: "authored", raw_text: clean },
             });
           }
-          if (result.skipped) {
+          if (skipped) {
             (build.import_unsupported ??= []).push({
-              instance_id, stat_id: "custom_mods", value: result.skipped, reason: "unresolved_custom_mods",
+              instance_id, stat_id: "custom_mods", value: skipped, reason: "unresolved_custom_mods",
             });
           }
           return { ...stage, customModsText: clean ? text : "", build };

@@ -207,7 +207,7 @@ function validStage(s: BuildStageEntry) {
       s.activeSkillGroupId, s.importSummary?.ascendancy_name].every(optionalText) &&
     [s.slotItemIds, s.slotItemTexts, s.jewelSocketItemIds].every((v) => optionalMap(v, isText)) &&
     optionalList(b.allocated_passives, Number.isInteger) && optionalMap(b.flask_quality, Number.isFinite) &&
-    optionalMap(b.flask_unique, (value) => typeof value === "boolean") &&
+    optionalMap(b.flask_unique, isBoolean) &&
     optionalMap(b.meta_links, namedValue) && optionalMap(b.skill_nodes, Number.isInteger) &&
     (b.trigger_group === undefined || (record(b.trigger_group) && namedValue(b.trigger_group.owner) &&
       Number.isFinite(b.trigger_group.quality) && Array.isArray(b.trigger_group.others) && b.trigger_group.others.every(namedValue))) &&

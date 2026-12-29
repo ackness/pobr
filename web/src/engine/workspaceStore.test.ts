@@ -33,6 +33,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   const [stage] = stages;
   const other = createBlankStage(stage.build, "B");
   stage.build.socketed_skills = ["First", "Second"];
+  stage.build.flask_unique = { Flask: false };
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\nImplicits: 0\n+10 to Strength");
   other.vaultItems = [item];
   stages.push(other);
@@ -70,6 +71,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { enemy_resists: {} }].map((scenario) => withBuild({ scenario })),
     ...[
       { level: 0 }, { base_pool_level: 101 }, { skill_nodes: { First: 1.5 } }, { meta_links: { First: [] } },
+      { flask_unique: { Flask: 0 } }, { flask_unique: { Flask: "false" } },
       { packets: [badPacket] }, { packets: [{ ...packet, slots: [{ stat_id: "s", value: {} }] }] },
       { packets: [{ ...packet, domain: null }] }, { import_unsupported: [null] },
       ...[{ reflection: [1, 2] }, { ring: 4 }, { rolls: ["roll"] }, { augments: { names: [1] } }].map(withProvenance),
