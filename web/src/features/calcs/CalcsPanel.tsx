@@ -31,7 +31,7 @@ function category({ reason, stat_id }: UnsupportedEntry): CoverageFilter {
 
 export function CalcsPanel() {
   const { t } = useI18n();
-  const { pinnedMetrics, hasContent, evalError } = useBuild();
+  const { pinnedMetrics, hasContent, evalError, build } = useBuild();
   const tabs = [
     ["metrics", t("calcs.tabMetrics")],
     ["full", t("calcs.fullDps")],
@@ -66,7 +66,7 @@ export function CalcsPanel() {
   const filteredUnsupported = (issues.get(covFilter) ?? [])
     .map((entry) => ({
       entry,
-      text: labels.formatStat(entry.stat_id, entry.value, entry.reason),
+      text: labels.formatStat(entry.stat_id, entry.value, entry.reason, labels.skillScope(entry.instance_id)),
     }))
     .filter(({ entry, text }) =>
       !q ||
@@ -74,13 +74,22 @@ export function CalcsPanel() {
         .some((s) => s?.toLowerCase().includes(q)),
     );
 
+  const activeSkillScope = labels.effectScope(build.skill_level?.[0]);
   const filteredSkillStats = useMemo(() => {
-    const entries = Object.entries(activeStats);
+    const entries = Object.entries(activeStats).map(([statId, [val, origin]]) => ({
+      statId,
+      val,
+      origin,
+      text: labels.formatStat(statId, val, undefined, activeSkillScope),
+    }));
     if (!q) return entries;
     return entries.filter(
-      ([k, [, src]]) => k.toLowerCase().includes(q) || src.toLowerCase().includes(q),
+      ({ statId, origin, text }) =>
+        statId.toLowerCase().includes(q) ||
+        origin.toLowerCase().includes(q) ||
+        text?.toLowerCase().includes(q),
     );
-  }, [activeStats, q]);
+  }, [activeStats, activeSkillScope, labels.formatStat, q]);
 
   return (
     <div className="space-y-5">
@@ -157,11 +166,20 @@ export function CalcsPanel() {
               <h2 className="text-sm font-semibold text-fg">
                 {t("results.activeStats")} ({filteredSkillStats.length})
               </h2>
-              <div className="max-h-72 overflow-y-auto divide-y divide-border/60 text-xs font-mono">
-                {filteredSkillStats.map(([statId, [val, origin]]) => (
-                  <div key={statId} className="flex items-center justify-between gap-3 py-1.5">
-                    <span className="text-fg truncate">{statId}</span>
-                    <div className="flex items-center gap-3 shrink-0 tabular-nums">
+              <div className="max-h-72 overflow-y-auto divide-y divide-border/60 text-xs">
+                {filteredSkillStats.map(({ statId, val, origin, text }) => (
+                  <div key={statId} className="flex items-start justify-between gap-3 py-1.5" title={statId}>
+                    <div className="min-w-0">
+                      {text ? (
+                        <>
+                          <div className="text-fg whitespace-pre-line break-words">{text}</div>
+                          <code className="block font-mono text-[0.625rem] text-muted truncate">{statId}</code>
+                        </>
+                      ) : (
+                        <code className="font-mono text-fg truncate block">{statId}</code>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
                       <span className="text-primary font-semibold">{val}</span>
                       <span className="text-[0.6875rem] text-muted">{origin}</span>
                     </div>

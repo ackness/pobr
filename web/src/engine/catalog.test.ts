@@ -450,6 +450,30 @@ test("resolveItemSprite skips alias fetches for localized non-uniques with known
 
 test("statDescriptions renders single and compound CSD templates with units, fallback, and fail-closed guards", () => {
   const cn = indexStatDescriptions({
+    specific_skill_csd: {
+      "ball_lightning": [
+        {
+          ids: ["active_skill_base_area_of_effect_radius"],
+          branches: [{ conditions: ["#"], template: "电球半径为 {0} 米", units: [[10, 0]] }],
+        },
+        {
+          ids: ["abyssal_pact_unique_stat"],
+          branches: [{ conditions: ["#"], template: "专属词条 {0}%" }],
+        },
+      ],
+      "ball_lightning/statset_1": [
+        {
+          ids: ["active_skill_base_area_of_effect_radius"],
+          branches: [{ conditions: ["#"], template: "二段爆炸半径为 {0} 米", units: [[10, 0]] }],
+        },
+      ],
+      "shockwave": [
+        {
+          ids: ["active_skill_base_area_of_effect_radius"],
+          branches: [{ conditions: ["#"], template: "震波半径为 {0} 米", units: [[10, 0]] }],
+        },
+      ],
+    },
     skill_csd: [
       {
         ids: ["damage_+%"],
@@ -518,6 +542,23 @@ test("statDescriptions renders single and compound CSD templates with units, fal
   expect(formatStat(sources, "damage_+%", 0)).toBeNull();
   expect(formatStat(sources, "support_cooldown_uses", 1)).toBe("被辅助技能拥有 +1 次冷却使用次数");
   expect(formatStat(sources, "knockback_chance", 25)).toBe("击退几率: 25%");
+
+  // Per-skill specific_skill_csd resolves statset_N -> activeId -> global; conflicting stats never leak globally.
+  expect(formatStat(sources, "active_skill_base_area_of_effect_radius", 24)).toBeNull();
+  expect(
+    formatStat(sources, "active_skill_base_area_of_effect_radius", 24, undefined, { activeId: "ball_lightning" }),
+  ).toBe("电球半径为 2.4 米");
+  expect(
+    formatStat(sources, "active_skill_base_area_of_effect_radius", 24, undefined, {
+      activeId: "ball_lightning",
+      statSetIndex: 1,
+    }),
+  ).toBe("二段爆炸半径为 2.4 米");
+  expect(
+    formatStat(sources, "active_skill_base_area_of_effect_radius", 18, undefined, { activeId: "shockwave" }),
+  ).toBe("震波半径为 1.8 米");
+  // Unambiguous specific-skill stats still resolve without an explicit skill scope.
+  expect(formatStat(sources, "abyssal_pact_unique_stat", 15)).toBe("专属词条 15%");
 
   // Markup stripping, signed formatting, units scaling, multiline, and locale fallback.
   expect(formatStat(sources, "additional_all_attributes", 6)).toBe("+6 全属性");

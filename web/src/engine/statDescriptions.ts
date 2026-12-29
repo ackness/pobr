@@ -14,12 +14,20 @@ export interface CsdRecord {
 export interface StatDescriptionSource {
   csd?: CsdRecord[];
   skill_csd?: CsdRecord[];
+  specific_skill_csd?: Record<string, CsdRecord[]>;
+}
+
+export interface SkillDescriptionScope {
+  activeId?: string;
+  statSetIndex?: number;
 }
 
 export interface StatDescriptionIndex {
   byIds: Map<string, CsdBranch[]>;
   /** Distinct multi-stat tuple lengths (>1) starting with a given stat_id, longest first. */
   multiLengths: Map<string, number[]>;
+  /** Per-skill override indexes keyed by active_id or active_id/statset_N. */
+  bySkill?: Map<string, StatDescriptionIndex>;
 }
 
 export interface RawStatEntry {
@@ -44,18 +52,11 @@ export function isRawLineReason(reason?: string): boolean {
   return !!reason && RAW_LINE_REASONS.has(reason);
 }
 
-export function indexStatDescriptions(
-  source: StatDescriptionSource | undefined,
-): StatDescriptionIndex | undefined {
-  const skillRecords = source?.skill_csd ?? [];
-  const itemRecords = source?.csd ?? [];
-  if (!skillRecords.length && !itemRecords.length) return undefined;
+function buildRecordMap(records: readonly CsdRecord[]): StatDescriptionIndex | undefined {
+  if (!records.length) return undefined;
   const byIds = new Map<string, CsdBranch[]>();
   const lengths = new Map<string, Set<number>>();
-  // Index skill_csd before general csd so general item/player descriptions win on shared IDs
-  // while skill-only stats resolve cleanly; within each array, later entries overwrite earlier
-  // contextual records (matching pobr-data's contextual-to-general ordering).
-  for (const record of [...skillRecords, ...itemRecords]) {
+  for (const record of records) {
     if (!record.ids.length || !record.branches.length) continue;
     byIds.set(record.ids.join(SEP), record.branches);
     if (record.ids.length > 1) {
@@ -74,6 +75,50 @@ export function indexStatDescriptions(
     multiLengths.set(id, [...set].sort((a, b) => b - a));
   }
   return { byIds, multiLengths };
+}
+
+function branchSignature(branches: readonly CsdBranch[]): string {
+  return branches
+    .map((b) => `${b.conditions.join(",")}|${b.template}|${(b.units ?? []).map((u) => u.join(",")).join(";")}`)
+    .join("\n");
+}
+
+export function indexStatDescriptions(
+  source: StatDescriptionSource | undefined,
+): StatDescriptionIndex | undefined {
+  const skillRecords = source?.skill_csd ?? [];
+  const itemRecords = source?.csd ?? [];
+  const specific = source?.specific_skill_csd;
+  const bySkill = new Map<string, StatDescriptionIndex>();
+  // Track tuples that appear with a single unambiguous wording across all specific-skill files
+  // so skill-specific stats still render cleanly when viewed outside a skill-scoped context.
+  const uniqueSpecific = new Map<string, { sig: string; record: CsdRecord } | null>();
+  if (specific) {
+    for (const [key, records] of Object.entries(specific)) {
+      const sub = buildRecordMap(records);
+      if (sub) bySkill.set(key, sub);
+      for (const record of records) {
+        if (!record.ids.length || !record.branches.length) continue;
+        const idKey = record.ids.join(SEP);
+        const sig = branchSignature(record.branches);
+        const prior = uniqueSpecific.get(idKey);
+        if (prior === undefined) uniqueSpecific.set(idKey, { sig, record });
+        else if (prior !== null && prior.sig !== sig) uniqueSpecific.set(idKey, null);
+      }
+    }
+  }
+  const fallbackSpecific = [...uniqueSpecific.values()]
+    .filter((entry): entry is { sig: string; record: CsdRecord } => entry !== null)
+    .map((entry) => entry.record);
+  // Precedence (lowest to highest): unambiguous specific-skill fallback < top-level skill_csd < general csd.
+  // Skill-scoped lookups check `bySkill` first before falling back to this global map.
+  const base = buildRecordMap([...fallbackSpecific, ...skillRecords, ...itemRecords]);
+  if (!base && !bySkill.size) return undefined;
+  return {
+    byIds: base?.byIds ?? new Map(),
+    multiLengths: base?.multiLengths ?? new Map(),
+    bySkill: bySkill.size ? bySkill : undefined,
+  };
 }
 
 function parseBound(raw: string): number | null {
@@ -136,14 +181,34 @@ function renderBranch(branch: CsdBranch, values: readonly number[]): string | nu
   return trimmed || null;
 }
 
+function scopedIndexes(
+  sources: readonly StatDescriptionIndex[],
+  scope?: SkillDescriptionScope,
+): readonly StatDescriptionIndex[] {
+  if (!scope?.activeId) return sources;
+  const keys =
+    scope.statSetIndex !== undefined
+      ? [`${scope.activeId}/statset_${scope.statSetIndex}`, scope.activeId]
+      : [scope.activeId];
+  const scoped: StatDescriptionIndex[] = [];
+  for (const key of keys) {
+    for (const source of sources) {
+      const sub = source.bySkill?.get(key);
+      if (sub) scoped.push(sub);
+    }
+  }
+  return scoped.length ? [...scoped, ...sources] : sources;
+}
+
 export function formatStatTuple(
   sources: readonly StatDescriptionIndex[],
   ids: readonly string[],
   values: readonly number[],
+  scope?: SkillDescriptionScope,
 ): string | null {
   if (!sources.length || !ids.length || ids.length !== values.length) return null;
   const key = ids.join(SEP);
-  for (const source of sources) {
+  for (const source of scopedIndexes(sources, scope)) {
     const branches = source.byIds.get(key);
     if (!branches) continue;
     for (const branch of branches) {
@@ -159,15 +224,18 @@ export function formatStat(
   statId: string,
   value: number,
   reason?: string,
+  scope?: SkillDescriptionScope,
 ): string | null {
   if (isRawLineReason(reason)) return statId;
-  return formatStatTuple(sources, [statId], [value]);
+  return formatStatTuple(sources, [statId], [value], scope);
 }
 
 export function formatStatGroup(
   sources: readonly StatDescriptionIndex[],
   stats: readonly RawStatEntry[],
+  scope?: SkillDescriptionScope,
 ): FormattedStatEntry[] {
+  const activeSources = scopedIndexes(sources, scope);
   const result: FormattedStatEntry[] = [];
   for (let i = 0; i < stats.length; ) {
     const head = stats[i]!;
@@ -183,7 +251,7 @@ export function formatStatGroup(
       continue;
     }
     const lengths = new Set<number>();
-    for (const source of sources) {
+    for (const source of activeSources) {
       for (const len of source.multiLengths.get(head.stat_id) ?? []) lengths.add(len);
     }
     let matched: FormattedStatEntry | null = null;
@@ -194,7 +262,7 @@ export function formatStatGroup(
         continue;
       }
       const text = formatStatTuple(
-        sources,
+        activeSources,
         slice.map((s) => s.stat_id),
         slice.map((s) => s.value),
       );
@@ -216,7 +284,7 @@ export function formatStatGroup(
     }
     result.push({
       instance_id: head.instance_id,
-      text: formatStatTuple(sources, [head.stat_id], [head.value]),
+      text: formatStatTuple(activeSources, [head.stat_id], [head.value]),
       isRawLine: false,
       reason: head.reason,
       slots: [head],

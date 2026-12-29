@@ -5,6 +5,7 @@ import {
   formatStat as formatStatEntry,
   formatStatGroup as formatStatEntries,
   type RawStatEntry,
+  type SkillDescriptionScope,
 } from "./statDescriptions";
 import {
   characterFor,
@@ -92,12 +93,13 @@ export function useCatalog(
     localeNames[lang].statDescriptions ?? [],
   ), [localeNames, locale]);
   const formatStat = useCallback(
-    (statId: string, value: number, reason?: string) =>
-      formatStatEntry(statDescriptions, statId, value, reason),
+    (statId: string, value: number, reason?: string, scope?: SkillDescriptionScope) =>
+      formatStatEntry(statDescriptions, statId, value, reason, scope),
     [statDescriptions],
   );
   const formatStatGroup = useCallback(
-    (stats: readonly RawStatEntry[]) => formatStatEntries(statDescriptions, stats),
+    (stats: readonly RawStatEntry[], scope?: SkillDescriptionScope) =>
+      formatStatEntries(statDescriptions, stats, scope),
     [statDescriptions],
   );
   const localizeSkill = useCallback(

@@ -15,7 +15,7 @@ export function AttributionView({
 }) {
   const { t } = useI18n();
   const { evalBatch, hasContent, evalError, build, localizeSkill } = useBuild();
-  const { index, report, label, reason, instanceLabel, formatStatGroup } = labels;
+  const { index, report, label, reason, instanceLabel, formatStatGroup, sourceScope } = labels;
   const run = useMemo(
     () =>
       index && report
@@ -35,7 +35,7 @@ export function AttributionView({
   const baselineIssues = report.coverage_gate.unsupported.length + report.coverage_gate.ambiguous.length;
   function row(s: Source) {
     const name = label(s);
-    const formatted = formatStatGroup(s.stats);
+    const formatted = formatStatGroup(s.stats, sourceScope(s));
     const stats =
       !query || name.toLowerCase().includes(query)
         ? formatted
