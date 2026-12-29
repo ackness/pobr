@@ -82,6 +82,29 @@ fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
 }
 
 #[test]
+fn armour_shares_apply_only_to_their_damage_type() {
+    let mut b = passive_build("shares", &[("base_armour_%_applies_to_chaos_damage", 50.)]);
+    b.base_armour = 10_000.;
+    b.scenario.enemy_hit_damage = Some([0., 0., 0., 0., 1000.]);
+    for (full, armour) in [(0., 5000.), (1., 15_000.)] {
+        let mut state = b.clone();
+        add_stat(
+            &mut state,
+            "full",
+            "base_armour_applies_to_chaos_damage",
+            full,
+        );
+        let max_hit = (1000. + (1e6_f64 + 400. * armour).sqrt()) / 2.;
+        let expected = [
+            (FireMaxHit, 1000.),
+            (ChaosMaxHit, max_hit),
+            (Ehp, 1000. + armour / 10.),
+        ];
+        assert_values(state, expected);
+    }
+}
+
+#[test]
 fn low_resistance_and_life_conversion_use_the_character_resistance() {
     let resists = [
         ("base_resist_all_elements_%", 50.),

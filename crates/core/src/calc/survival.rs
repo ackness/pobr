@@ -642,27 +642,19 @@ pub(super) fn evaluate_survival(
         gate.unsupported
             .log0("scenario", "enemy_accuracy", "missing_enemy_accuracy");
     }
-    let from_evasion = NON_PHYS.map(|dt| {
-        evasion
-            * v.eval(K::ChaosDrFromEvasion, TM::damage_ctx(dt), 0.)
-                .max(0.)
-            / 100.
-    });
-    let from_armour = NON_PHYS.map(|dt| {
-        let pct = if dt == D::Chaos {
-            if v.flag(F::ArmourAppliesToChaos, none) {
-                100.
-            } else {
-                0.
-            }
-        } else if armour_for_elem {
+    let ratings = NON_PHYS.map(|dt| {
+        let tags = TM::damage_ctx(dt);
+        let full = dt == D::Chaos && v.flag(F::ArmourAppliesToChaos, none);
+        let pct = if armour_for_elem && dt != D::Chaos {
             100.
         } else {
-            v.eval(K::ArmourAppliesToElem, TM::damage_ctx(dt), 0.)
+            v.eval(K::ArmourAppliesToElem, tags, 100. * f64::from(full))
                 .max(0.)
         };
-        armour * pct / 100.
+        let ev = v.eval(K::ChaosDrFromEvasion, tags, 0.).max(0.);
+        (armour * pct / 100., evasion * ev / 100.)
     });
+    let rating = |i: usize, scale| ratings[i].0 * scale + ratings[i].1;
     let enemy = mods.view(TargetSel::Enemy, &snap);
     let enemy_conv = enemy.conversions(none, false);
     let dealt = enemy.mult(K::Damage, none).max(0.) * crit;
@@ -697,8 +689,7 @@ pub(super) fn evaluate_survival(
         let other: [f64; 4] = std::array::from_fn(|i| {
             let raw = dmg[i + 1];
             let pr = raw * (1. - resists[i] / 100.).max(0.);
-            let a = scale * from_armour[i] + from_evasion[i];
-            Reduction::ARMOUR.taken(a, pr)
+            Reduction::ARMOUR.taken(rating(i, scale), pr)
         });
         // The entire hit qualifies together, after mitigation and before damage taken modifiers.
         let mult = if phys + other.iter().sum::<f64>() <= cutoff {
@@ -749,8 +740,8 @@ pub(super) fn evaluate_survival(
                 physical.max_hit(budget, phys_arm)
             } else {
                 let j = i - 1;
-                let arm = from_armour[j] + from_evasion[j];
-                Reduction::ARMOUR.max_hit(budget, arm) / (1. - resists[j] / 100.).max(1e-9)
+                Reduction::ARMOUR.max_hit(budget, rating(j, 1.))
+                    / (1. - resists[j] / 100.).max(1e-9)
             };
             return hit / damage[i].max(1e-9);
         }
