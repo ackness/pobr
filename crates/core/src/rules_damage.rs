@@ -99,6 +99,7 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
     reg_all(reg, T::Player, &[
         ("recoup_speed_+%", K::RecoupSpeed, INC, TM::NONE),
         ("damage_taken_goes_to_mana_%", K::ManaRecoup, PERCENT, TM::NONE),
+        ("damage_taken_goes_to_life_%", K::LifeRecoup, PERCENT, TM::NONE),
         ("damage_taken_goes_to_life_over_4_seconds_%", K::LifeRecoup, PERCENT, TM::NONE),
         ("physical_damage_taken_recouped_as_life_%", K::LifeRecoup, PERCENT, TM::PHYS),
         ("elemental_damage_taken_%_recouped_as_life", K::LifeRecoup, PERCENT, TM::ELEM),

@@ -56,6 +56,27 @@ fn recoup_separates_damage_taken_prevented_and_recovery_speed() {
     assert!(!life.contains_key("physical_taken_pct"));
     approx(r.self_effects["es_recoup"]["physical_taken_pct"], 13.);
     approx(r.self_effects["es_recoup"]["any_taken_pct"], 3.);
+
+    let Some(pack) = load_pack() else { return };
+    let mut b = passive_build(
+        "scale",
+        &[("aura_effect_+%", 25.), ("ailment_threshold_+%", 30.)],
+    );
+    b.base_life = 1000.;
+    b.active_buffs = ["WarmthPlayer", "DreadBannerPlayer"]
+        .map(common::level_20)
+        .into();
+    b.active_buff_qualities
+        .push(common::level_20("WarmthPlayer"));
+    activate(&mut b, ConditionKey::BannerPlanted);
+    let expected = [
+        (LifeRecoup, 37.),
+        (ManaRecoup, 18.),
+        (LifeRegen, 50.),
+        (AilmentThreshold, 500. * 1.3 * 1.75),
+    ];
+    let r = assert_pack_values(&pack, b, expected);
+    approx(r.self_effects["recoup"]["recovery_mult"], 175.);
 }
 
 #[test]

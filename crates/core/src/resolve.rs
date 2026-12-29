@@ -18,33 +18,25 @@ use crate::rules::{TagMask, UnsupportedEntry};
 use crate::rules_patterns::{is_visual_stat, unbound_reason};
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
-fn buff_grants(body: &str, banner: bool) -> &'static [&'static str] {
-    match body {
-        "armour_evasion_+%_final" => &[
-            "physical_damage_reduction_rating_+%_final",
-            "evasion_rating_+%_final",
-        ],
-        "movement_speed_+%" if banner => &["base_movement_velocity_+%"],
-        "fire_damage_resistance_%" => &["base_fire_damage_resistance_%"],
-        "cold_damage_resistance_%" => &["base_cold_damage_resistance_%"],
-        "lightning_damage_resistance_%" => &["base_lightning_damage_resistance_%"],
-        "chaos_damage_resistance_%" => &["base_chaos_damage_resistance_%"],
-        "all_elements_resistance_%" => &["base_resist_all_elements_%"],
-        "attack_damage_+%_final" => &["support_attack_damage_+%_final"],
-        "banner_attack_speed_+%" => &["attack_speed_+%"],
-        "banner_accuracy_+%" => &["accuracy_rating_+%"],
-        "cooldown_recovery_speed_+%" => &["base_cooldown_speed_+%"],
-        "skill_speed_+%" => &["skill_speed_+%"],
-        "total_maximum_energy_shield_+" => &["base_total_maximum_energy_shield_+"],
-        "energy_shield_recharge_rate_+%" => &["energy_shield_recharge_rate_+%"],
-        "life_regeneration_rate_per_minute" => &["base_life_regeneration_rate_per_minute"],
-        "ailment_threshold_+%_final" => &["ailment_threshold_+%"],
-        "flask_charge_per_min" => &["generate_x_charges_for_any_flask_per_minute"],
-        "additional_maximum_all_elemental_resistances_%" => {
-            &["additional_maximum_all_elemental_resistances_%"]
-        }
-        _ => &[],
-    }
+// The wrapper says who receives the grant. Reuse the stat's ordinary operation and units.
+fn buff_grant(reg: &crate::BindingRegistry, body: &str, banner: bool) -> Option<String> {
+    let name = match body {
+        "movement_speed_+%" if banner => "base_movement_velocity_+%",
+        "banner_accuracy_+%" if banner => "accuracy_rating_+%",
+        "all_elements_resistance_%" => "base_resist_all_elements_%",
+        "cooldown_recovery_speed_+%" => "base_cooldown_speed_+%",
+        "flask_charge_per_min" => "generate_x_charges_for_any_flask_per_minute",
+        "recoup_speed_%" => "recoup_speed_+%",
+        _ if banner => body.trim_prefix("banner_"),
+        _ => body,
+    };
+    [name.to_owned(), format!("base_{name}")]
+        .into_iter()
+        .find(|id| {
+            reg.single_ops(id).is_some_and(|ops| {
+                !ops.is_empty() && ops.iter().all(|op| op.modifies(crate::TargetSel::Player))
+            })
+        })
 }
 
 const CONFLUX_DAMAGE: &str = "skill_elemental_conflux_active_element_damage_+%_final";
@@ -69,9 +61,6 @@ impl crate::ScenarioInput {
                     _ => return None,
                 }
             }
-            "skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute" => {
-                "generate_x_charges_for_any_flask_per_minute"
-            }
             _ if id.starts_with("gem_barrier_")
                 || crate::rules_damage::flat_taken(id).is_some()
                 || is_visual_stat(id)
@@ -87,6 +76,7 @@ impl crate::ScenarioInput {
 
 pub(crate) use pobr_data_model::skills::{DEMON_DAMAGE, has_ci};
 const DIRECT_BUFF_STATS: &str = concat!(
+    "skill_alchemists_boon_generate_x_charges_for_any_flask_per_minute|",
     "recovery_from_flasks_applies_to_allies_in_presence_%|",
     "archmage_all_damage_%_to_gain_as_lightning_to_grant_to_non_channelling_spells_per_100_max_mana|",
     "pyromantic_pact_all_damage_%_to_gain_as_fire_to_grant_to_non_channelling_spells_per_100_current_mana|",
@@ -98,7 +88,7 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "scavenged_plating_armour_+%_final_per_stack|",
     "trinity_damage_+%_final_to_grant_per_50_resonance|",
     "trinity_skill_speed_+%_while_all_resonance_is_at_least_250_to_grant|",
-    "aura_effect_+%|remnant_effect_+%|remnant_pickup_range_+%|",
+    "remnant_effect_+%|remnant_pickup_range_+%|",
     "scavenged_plating_thorns_minimum_physical_damage|scavenged_plating_thorns_maximum_physical_damage|",
     "skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final|",
     "skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final|",
@@ -2810,7 +2800,15 @@ impl<'a> ResolveCtx<'a> {
                     }
                 }
             }
-            let eff_aura = aura_eff + bonus.aura;
+            let q = i64::from(gem.quality(qual_map.get(&eff).copied().unwrap_or_default()));
+            let mut all_stats = skill_stats(ss, Some(lv_rec), q);
+            let mut eff_aura = aura_eff + bonus.aura;
+            if (is_aura || is_banner || self.out.meta_links.contains_key(&eff))
+                && let Some(local) = all_stats.remove("aura_effect_+%")
+            {
+                eff_aura += local;
+                self.out.resolved_slots += usize::from(local != 0.);
+            }
             let buff_pct = if is_banner && banner_planted {
                 let spec = [
                     ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
@@ -2833,8 +2831,14 @@ impl<'a> ResolveCtx<'a> {
             } else {
                 100.
             };
+            let scale = |val: f64| {
+                if buff_pct == 100. {
+                    val
+                } else {
+                    (val * buff_pct / 100.).trunc()
+                }
+            };
             let mut slots = Vec::new();
-            let q = i64::from(gem.quality(qual_map.get(&eff).copied().unwrap_or_default()));
             // Only a valid, active parent can grant character-wide modifiers.
             for (id, support, player) in bonus.player.into_iter().filter(|_| !inactive_banner) {
                 if !global_supports.insert(&support.effect_id) {
@@ -2846,7 +2850,6 @@ impl<'a> ResolveCtx<'a> {
                     self.emit_skill(id, support, player, Some(PKT_PLAYER));
                 }
             }
-            let mut all_stats = skill_stats(ss, Some(lv_rec), q);
             let grant = bonus
                 .granted
                 .filter(|(_, local)| !local.is_empty())
@@ -3019,17 +3022,12 @@ impl<'a> ResolveCtx<'a> {
                         _ => u.unbound(inst.clone(), sid, val, "unmodeled_curse_stat"),
                     }
                 } else if let Some(body) = body {
-                    let sc = if buff_pct != 100. {
-                        (val * buff_pct / 100.).trunc()
+                    if let Some(dst) = buff_grant(self.registry, body, is_banner) {
+                        slots.push(global_slot(dst, scale(val)));
                     } else {
-                        val
-                    };
-                    let grants = buff_grants(body, is_banner);
-                    if grants.is_empty() {
                         u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
                     }
-                    slots.extend(grants.iter().map(|&dst| global_slot(dst, sc)));
-                } else if let Some(slot) = target.buff_slot(sid, val) {
+                } else if let Some(slot) = target.buff_slot(sid, scale(val)) {
                     slots.push(slot);
                 } else if sid == CONFLUX_DAMAGE {
                     let reason = if target.vars.contains_key(&V::ConfluxElement) {

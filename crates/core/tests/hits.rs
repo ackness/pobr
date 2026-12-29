@@ -2397,6 +2397,12 @@ fn explosions_consume_only_the_target_resource_and_never_repeat_the_weapon() {
         burst * 0.16,
     );
     approx(r.buff_stats[decay]["main_hand_avg_hit"], 123.);
+    let mut scaled = b.clone();
+    link_buff(&mut scaled, decay, "SupportBuffedHeraldPlayer");
+    let linked = checked(run(scaled));
+    approx(r.skill_use["decay_per_hit"], 108.);
+    approx(linked.skill_use["decay_per_hit"], 140.);
+    approx(linked.buff_stats[decay]["main_hand_avg_hit"], 123.);
     b.skill_level = Some(level_20("UniqueAtziriHeraldPlayer"));
     let selected = run(b);
     approx(selected.metrics[&CombinedDps], 0.);

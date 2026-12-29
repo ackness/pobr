@@ -334,7 +334,7 @@ impl SkillUse {
                 if let Some(t) = ailment_threshold.filter(|t| *t > 0.) {
                     put(
                         "bomb_damage_required",
-                        t * p.mult(K::EnemyThreshold, T::AILMENT) * threshold / 100.,
+                        t * p.enemy_threshold_mult(T::AILMENT) * threshold / 100.,
                     );
                 }
                 return out;

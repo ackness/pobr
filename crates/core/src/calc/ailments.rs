@@ -62,6 +62,11 @@ impl super::ModView<'_> {
         )
     }
 
+    pub(crate) fn enemy_threshold_mult(self, kind: TagMask) -> f64 {
+        self.for_target(TargetSel::Enemy)
+            .mult(ModKey::EnemyThreshold, kind)
+    }
+
     pub(crate) fn buildup(self, ctx: TagMask, kind: TagMask) -> f64 {
         use {FlagId as F, ModKey as K, TagMask as T};
         let swap = self.flag(F::StunToPin, ctx);
@@ -86,8 +91,7 @@ impl super::ModView<'_> {
         if kind == T::STUN && self.snap.has_cond(crate::ConditionKey::EnemyDazed) {
             amount *= 1. + 0.5 * self.mult(K::BuffEffect, T::DAZE);
         }
-        let threshold = if kind == T::STUN { T::STUN } else { T::AILMENT };
-        amount / self.mult(K::EnemyThreshold, threshold).max(0.01)
+        amount / self.enemy_threshold_mult(kind.ailment_ctx()).max(0.01)
     }
 
     pub(super) fn ailment_duration(self, ctx: TagMask, kind: TagMask, base: f64) -> f64 {
@@ -421,7 +425,7 @@ pub(super) fn compute_ailments_dot(
     let threshold = build
         .scenario
         .enemy_ailment_threshold
-        .map(|t| t * p.mult(ModKey::EnemyThreshold, TagMask::AILMENT));
+        .map(|t| t * p.enemy_threshold_mult(TagMask::AILMENT));
     let contribution = |kind, damage| p.contribution(skill_ctx, kind, damage);
     let [mut hit_ign, mut hit_bld, mut psn_cap_best, mut psn_uncapped] = [0.0_f64; 4];
     let mut poison_per_application: f64 = 0.;

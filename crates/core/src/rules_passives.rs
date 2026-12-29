@@ -193,8 +193,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("recover_%_maximum_life_when_you_place_a_banner", K::BannerRecoveryPct, PERCENT, TM::BANNER | TM::LIFE),
         ("recover_%_maximum_mana_when_you_place_a_banner", K::BannerRecoveryPct, PERCENT, TM::BANNER | TM::MANA),
         // Executed persistent buff stats routed from resolve_active_buffs
-        ("skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final", K::EnemyThreshold, MORE, TM::AILMENT),
-        ("skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final", K::EnemyThreshold, MORE, TM::STUN),
         ("skill_base_rage_effect_+%_to_apply", K::BuffEffect, INC, TM::RAGE),
         ("ceaseless_rage_base_rage_regeneration_per_minute", K::RageRegen, PER_MINUTE, TM::NONE),
         ("skill_igneous_shield_grants_block_chance_+%", K::BlockChance, INC, TM::NONE),
@@ -442,6 +440,8 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     )?;
     #[rustfmt::skip]
     reg_tagged(reg, T::Enemy, &[
+        ("skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final", K::EnemyThreshold, MORE, TM::AILMENT, C::EnemyInPresence),
+        ("skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final", K::EnemyThreshold, MORE, TM::STUN, C::EnemyInPresence),
         ("freeze_applies_cold_resistance_+", K::EnemyResist, PERCENT, TM::COLD, C::EnemyFrozen),
         ("enemies_in_presence_have_fire_resistance_%", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyInPresence),
         ("enemies_chaos_resistance_%_while_cursed", K::EnemyResist, PERCENT, TM::CHAOS, C::EnemyCursedByYou),
@@ -694,6 +694,7 @@ fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
         ("evasion_and_physical_damage_reduction_rating_+%", &[K::Evasion, K::Armour], INC, TM::NONE, None),
         ("shield_armour_evasion_energy_shield_+%", &[K::SlotArmourPct, K::SlotEvasionPct, K::SlotEsPct], PERCENT, TM::SHIELD, None),
         ("witchhunter_armour_evasion_+%_final", &defences[..2], MORE, TM::NONE, None),
+        ("armour_evasion_+%_final", &defences[..2], MORE, TM::NONE, None),
         ("armour_evasion_+%_while_leeching", &defences[..2], INC, TM::NONE, Some(Tag::Cond(C::WhileLeeching, false))),
         ("armour_and_evasion_on_low_life_+%", &defences[..2], INC, TM::NONE, Some(Tag::Cond(C::OnLowLife, false))),
         ("charge_mastery_armour_evasion_energy_shield_+%_final_with_endurance_charges", &defences, MORE, TM::NONE, Some(positive(V::EnduranceCharges))),

@@ -1322,7 +1322,11 @@ impl ModKey {
             }
             TargetSel::Enemy => matches!(
                 self,
-                Self::Damage | Self::EnemyDamageTaken | Self::EnemyResist | Self::EnemyExpiry
+                Self::Damage
+                    | Self::EnemyDamageTaken
+                    | Self::EnemyResist
+                    | Self::EnemyExpiry
+                    | Self::EnemyThreshold
             ),
             TargetSel::AlliesInPresence => {
                 self == Self::Flag(FlagId::GrantUnholyMight)

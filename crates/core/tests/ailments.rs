@@ -302,12 +302,26 @@ fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     );
     b.active_buffs.push(level_20("OverwhelmingPresencePlayer"));
     b.scenario.enemy_ailment_threshold = Some(1000.);
-    let expected = [
-        (StunBuildup, 100. / 0.75),
-        (ShockChance, 0.05 / 0.76),
-        (IgniteMult, 1.),
-    ];
-    assert_pack_values(&pack, b, expected);
+    b.minion = Some(Default::default());
+    for (quality, distance, stun, elemental) in [
+        (0, 40., 0.75, 0.76),
+        (20, 40., 0.72, 0.73),
+        (20, 41., 1., 1.),
+    ] {
+        b.active_buff_qualities = vec![("OverwhelmingPresencePlayer".into(), quality)];
+        b.scenario.enemy_distance = Some(distance);
+        let expected = [
+            (StunBuildup, 100. / stun),
+            (ShockChance, 0.05 / elemental),
+            (IgniteMult, 1.),
+        ];
+        let r = assert_pack_values(&pack, b.clone(), expected);
+        assert!(!r.skill_use.contains_key("minion_pin_buildup_mult"));
+        if distance == 40. {
+            approx(r.skill_use["minion_stun_buildup_mult"], 100. / stun);
+            approx(r.skill_use["minion_freeze_buildup_mult"], 100. / elemental);
+        }
+    }
 }
 
 #[test]
