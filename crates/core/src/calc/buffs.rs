@@ -259,6 +259,10 @@ impl BuffInput {
         })
     }
 
+    pub(super) fn has_banner_exposure(&self) -> bool {
+        self.local.mods.contains(K::BannerExposure)
+    }
+
     pub(super) fn bind_global(&mut self, slot: &StatSlot) -> bool {
         if self.demon_loss_per_minute.is_some() {
             match slot.stat_id.as_str() {

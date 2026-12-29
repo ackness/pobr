@@ -3599,6 +3599,85 @@ fn relevant_inputs_surface_referenced_conditions_and_vars_without_auto_enabling(
             .contains(&pobr_core::ScenarioVar::EnemyShockEffect)
     );
     assert!(r_on.metrics[&MainHandAvgHit] > r_off.metrics[&MainHandAvgHit]);
+
+    // Verify action inputs, banner exposure range, electrocution scaling, StatRef ES thresholds,
+    // exact predicate clocks, and persistent required inputs after entry.
+    let eviscerate = gem_xml("EvisceratePlayer", 20);
+    let banner_refract =
+        gem_xml("WarBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayerThree", 20);
+    let xml2 = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&eviscerate, &banner_refract])],
+    );
+    let mut b2 = import_xml(&xml2, &pack, &dec).build;
+    b2.packets.push(passive_pkt(
+        "extra_relevant_checks",
+        &[
+            ("enemies_chaos_resistance_%_while_cursed", -10.),
+            ("armour_+%_if_hit_enemy_with_melee_attack_recently", 30.),
+            ("movement_speed_+%_if_used_a_mark_recently", 10.),
+            ("damage_+%_vs_enemies_affected_by_status_ailments", 20.),
+            ("lich_mana_cost_+%_final_if_you_have_no_energy_shield", -20.),
+            ("missing_life_%_gained_as_life_before_hit", 10.),
+        ],
+    ));
+    let r2_missing = eval_pack(&pack, b2.clone(), &[MainHandAvgHit]);
+    for cond in [
+        ConditionKey::BannerPlanted,
+        ConditionKey::EnemyInBanner,
+        ConditionKey::EnemyIgnited,
+        ConditionKey::EnemyShocked,
+        ConditionKey::EnemyFrozen,
+        ConditionKey::EnemyElectrocuted,
+    ] {
+        assert!(
+            r2_missing.relevant_conditions.contains(&cond),
+            "expected {cond:?} in {:?}",
+            r2_missing.relevant_conditions
+        );
+    }
+    // Never suggest controls that do not satisfy the underlying predicate.
+    assert!(
+        !r2_missing
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyCursed)
+    );
+    assert!(
+        !r2_missing
+            .relevant_conditions
+            .contains(&ConditionKey::MeleeHitRecently)
+    );
+    assert!(
+        !r2_missing
+            .relevant_vars
+            .contains(&pobr_core::ScenarioVar::SecondsSinceMarkActivation)
+    );
+    for var in [
+        pobr_core::ScenarioVar::SecondsSinceMeleeHit,
+        pobr_core::ScenarioVar::FrenzyCharges,
+        pobr_core::ScenarioVar::NormalKillsDuringSkill,
+        pobr_core::ScenarioVar::MagicKillsDuringSkill,
+        pobr_core::ScenarioVar::RareOrUniqueKillsDuringSkill,
+        pobr_core::ScenarioVar::MissingEnergyShieldPct,
+        pobr_core::ScenarioVar::MissingLifePct,
+    ] {
+        assert!(
+            r2_missing.relevant_vars.contains(&var),
+            "expected {var:?} in {:?}",
+            r2_missing.relevant_vars
+        );
+    }
+    // Providing MissingLifePct clears the missing-input diagnostic while keeping MissingLifePct relevant.
+    b2.scenario
+        .vars
+        .insert(pobr_core::ScenarioVar::MissingLifePct, 25.);
+    let r2_filled = eval_pack(&pack, b2, &[MainHandAvgHit]);
+    assert!(
+        r2_filled
+            .relevant_vars
+            .contains(&pobr_core::ScenarioVar::MissingLifePct)
+    );
 }
 
 #[test]

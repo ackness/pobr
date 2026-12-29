@@ -1560,6 +1560,10 @@ impl BindingRegistry {
         Ok(())
     }
 
+    pub(crate) fn required_var(&self, stat_id: &str) -> Option<ScenarioVar> {
+        self.required.get(stat_id).copied()
+    }
+
     pub fn register_multi(
         &mut self,
         stat_ids: Vec<String>,

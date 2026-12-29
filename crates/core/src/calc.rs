@@ -453,6 +453,8 @@ pub(crate) struct ResolvedBuild {
     pub pack_order: Option<PackOrder>,
     charge_types: TagMask,
     regulation: bool,
+    required_vars: BTreeSet<ScenarioVar>,
+    banner_exposure: bool,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub coverage_gate: CoverageGate,
 }
@@ -596,7 +598,12 @@ impl StageOutputs {
                     vars.insert(V::FrenzyCharges);
                 }
                 V::EnemyElementalAilments => {
-                    conds.extend([C::EnemyIgnited, C::EnemyShocked, C::EnemyFrozen]);
+                    conds.extend([
+                        C::EnemyIgnited,
+                        C::EnemyShocked,
+                        C::EnemyFrozen,
+                        C::EnemyElectrocuted,
+                    ]);
                 }
                 V::ConfluxElement
                 | V::FreezeConsumed
@@ -621,13 +628,22 @@ impl StageOutputs {
             }
         }
 
+        fn record_stat(stat: crate::rules::StatRef, vars: &mut BTreeSet<V>) {
+            match stat {
+                crate::rules::StatRef::CurrentMana => {
+                    vars.insert(V::MissingManaPct);
+                }
+                crate::rules::StatRef::CurrentEsPct => {
+                    vars.insert(V::MissingEnergyShieldPct);
+                }
+                _ => {}
+            }
+        }
+
         fn record_cond(c: C, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
             match c {
-                C::EnemyCursedByYou => {
-                    conds.insert(C::EnemyCursed);
-                }
                 C::MeleeHitEnemyRecently => {
-                    conds.insert(C::MeleeHitRecently);
+                    vars.insert(V::SecondsSinceMeleeHit);
                 }
                 C::EnemyPoisoned => {
                     vars.insert(V::PoisonStacksOnEnemy);
@@ -660,9 +676,6 @@ impl StageOutputs {
                 C::ConsumedFrenzyChargeRecently => {
                     vars.insert(V::SecondsSinceFrenzyChargeConsumed);
                 }
-                C::UsedMarkRecently => {
-                    vars.insert(V::SecondsSinceMarkActivation);
-                }
                 C::AncestrallyBoosted => {
                     vars.insert(V::SecondsSinceAncestralBoost);
                 }
@@ -670,11 +683,13 @@ impl StageOutputs {
                     conds.insert(C::DuringFlask);
                     vars.extend([V::SecondsSinceLifeFlaskUse, V::SecondsSinceManaFlaskUse]);
                 }
-                C::Within(var, _) => {
+                C::Within(var, seconds) => {
                     record_var(var, conds, vars);
-                    for &(event, recent) in mod_store::RECENT {
-                        if event == var {
-                            record_cond(recent, conds, vars);
+                    if seconds >= 4 {
+                        for &(event, recent) in mod_store::RECENT {
+                            if event == var {
+                                record_cond(recent, conds, vars);
+                            }
                         }
                     }
                 }
@@ -700,7 +715,9 @@ impl StageOutputs {
                         conds.insert(k);
                     }
                 }
-                C::WeaponSetOne
+                C::EnemyCursedByYou
+                | C::UsedMarkRecently
+                | C::WeaponSetOne
                 | C::WeaponSetTwo
                 | C::DualWielding
                 | C::AffectedByHerald
@@ -738,6 +755,11 @@ impl StageOutputs {
                     ModTag::VarThresh { var, .. }
                     | ModTag::PerVar { var, .. }
                     | ModTag::During(var) => record_var(var, conds, vars),
+                    ModTag::StatThresh { stat, .. }
+                    | ModTag::PerStat { stat, .. }
+                    | ModTag::InvPerStat { stat }
+                    | ModTag::PercentStat { stat, .. }
+                    | ModTag::BuffGrant(stat) => record_stat(stat, vars),
                     _ => {}
                 }
             }
@@ -771,7 +793,12 @@ impl StageOutputs {
 
         for (_, _, _, bound) in &self.resolved.effects {
             match &bound.op {
-                EffectOp::Mod { expr, tags, .. } => {
+                EffectOp::Mod {
+                    key, expr, tags, ..
+                } => {
+                    if *key == ModKey::BannerExposure {
+                        conds.extend([C::BannerPlanted, C::EnemyInBanner]);
+                    }
                     record_tags(tags, &mut conds, &mut vars);
                     record_expr(expr, &mut conds, &mut vars);
                 }
@@ -798,12 +825,24 @@ impl StageOutputs {
             }
         }
 
+        if let Some(action) = self.resolved.action {
+            action.relevant_inputs(&mut conds, &mut vars);
+        }
+
+        for &var in &self.resolved.required_vars {
+            record_var(var, &mut conds, &mut vars);
+        }
+
         for entry in &self.resolved.coverage_gate.unsupported {
             if let Some(field) = entry.reason.strip_prefix("missing_scenario_input:")
                 && let Ok(var) = serde_json::from_str::<V>(&format!("\"{field}\""))
             {
                 record_var(var, &mut conds, &mut vars);
             }
+        }
+
+        if self.resolved.banner_exposure {
+            conds.extend([C::BannerPlanted, C::EnemyInBanner]);
         }
 
         if let Some(pack) = pack
@@ -1153,10 +1192,11 @@ fn stage1_resolve(
     let mut action = None;
     let mut pack_order = None;
     let mut empowered = false;
-    let (mut effects, mut post_hit, mut gate, mut seen) = (
+    let (mut effects, mut post_hit, mut gate, mut seen, mut required_vars) = (
         Vec::new(),
         Vec::new(),
         CoverageGate::default(),
+        BTreeSet::new(),
         BTreeSet::new(),
     );
     gate.modeled_slots = build.resolved_slots;
@@ -1178,6 +1218,11 @@ fn stage1_resolve(
             gate.unsupported
                 .log0(pkt.instance_id.0.clone(), "", "duplicate_instance_id");
             continue;
+        }
+        for slot in &pkt.slots {
+            if let Some(var) = registry.required_var(&slot.stat_id) {
+                required_vars.insert(var);
+            }
         }
         let slot = pkt.domain.slot();
         let b = |on, f| if on { f } else { 0 };
@@ -1291,6 +1336,8 @@ fn stage1_resolve(
                 k | b.charge_kind
             }),
         regulation: buffs.iter().any(|b| b.charge_interval.is_some()),
+        required_vars,
+        banner_exposure: buffs.iter().any(buffs::BuffInput::has_banner_exposure),
         active_skill_stats,
         coverage_gate: gate,
     }
