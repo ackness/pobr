@@ -209,7 +209,6 @@ jobs:
       - name: Build WASM, verify runtime data, and finalize the Web bundle
         env:
           POBR_FORCE_WASM_BUILD: ${{ inputs.force_wasm == true && '1' || '0' }}
-          POBR_PACKAGE_ASSETS: ${{ github.event_name != 'pull_request' && '1' || '0' }}
         run: scripts/check.sh --stage wasm-web
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request'

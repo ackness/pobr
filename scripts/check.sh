@@ -124,7 +124,7 @@ export_runtime_env() {
 
 check_rust_tests() {
   export_runtime_env
-  if [[ -n ${POBR_TEST_SHARD:-} ]]; then
+  if [[ $stage == rust-test && -n ${POBR_TEST_SHARD:-} ]]; then
     python3 -I scripts/ci-rust-tests.py --exclude pobr-wasm --shard "$POBR_TEST_SHARD"
   else
     cargo test --locked --workspace --exclude pobr-wasm
@@ -205,9 +205,7 @@ case "$stage" in
     start_job web-build build_web
     wait_jobs
 
-    if [[ ${POBR_PACKAGE_ASSETS:-0} == 1 ]]; then
-      package_assets
-    fi
+    package_assets
     ;;
   all)
     # Keep Cargo jobs sequential locally and finish all writes to public/ before Vite copies it.
