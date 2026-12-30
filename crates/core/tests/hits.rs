@@ -3505,6 +3505,42 @@ fn local_defences_and_printed_totals_feed_the_same_shield() {
     let granted = eval(b);
     approx(granted.metrics[&Armour], 1360.);
     approx(granted.skill_use["ally_armour"], 130.);
+
+    // Weapons grant flat Runic Ward globally (`base_maximum_ward`), never via `local_ward`:
+    // Arcane Archery halves Wand bonuses (-50%), while stray `local_ward` on a Wand fails closed.
+    let wand = "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWandUnique2VerisiumUnique3";
+    let mut wand_build = BuildSpec {
+        skip_base_implicits: true,
+        equipped_bases: vec![(WeaponOff, wand.into())],
+        packets: vec![
+            pobr_core::SourcePacket {
+                provenance: pobr_core::Provenance {
+                    entity_id: wand.into(),
+                    ..Default::default()
+                },
+                ..item_pkt("wand", WeaponOff, &[("base_maximum_ward", 300., false)])
+            },
+            passive_pkt(
+                "archery",
+                &[("keystone_arcane_archery", 1.), ("maximum_ward_+%", 10.)],
+            ),
+        ],
+        ..Default::default()
+    };
+    let wand_res = pack_eval(wand_build.clone(), &[MaxWard]);
+    approx(wand_res.metrics[&MaxWard], 165.);
+    assert_supported(&wand_res, "wand");
+
+    wand_build.packets[0] = pobr_core::SourcePacket {
+        provenance: pobr_core::Provenance {
+            entity_id: wand.into(),
+            ..Default::default()
+        },
+        ..item_pkt("wand_local", WeaponOff, &[("local_ward", 300., true)])
+    };
+    let stray = pack_eval(wand_build, &[MaxWard]);
+    approx(stray.metrics[&MaxWard], 0.);
+    assert_rejected_stat(&stray, "unexecuted_mod_key", "local_ward");
 }
 
 #[test]

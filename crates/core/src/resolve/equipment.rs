@@ -382,7 +382,7 @@ impl ItemDefenceStats {
         let Some((fields, step)) = channels(&s.stat_id) else {
             return false;
         };
-        if ctx.base.armour.is_none() && fields != [4] {
+        if ctx.base.armour.is_none() {
             return false;
         }
         let dst = if s.stat_id.contains("_+%") {

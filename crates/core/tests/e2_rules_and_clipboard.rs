@@ -183,6 +183,28 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
         assert_eq!(c.any_local, slot == WeaponMain);
         assert_eq!(c.slots[0].value, raw);
     }
+    let unknown_ward = DECODER.decode_line(
+        "+300 to maximum Runic Ward",
+        LocaleCode::En,
+        SlotKind::Unknown,
+    );
+    assert_matches!(unknown_ward, LineDecode::Ambiguous { ref candidates, .. } if candidates.len() >= 2);
+    for (slot, stat, is_local) in [
+        (SlotKind::WeaponMain, "base_maximum_ward", false),
+        (SlotKind::WeaponOff, "base_maximum_ward", false),
+        (Jewellery, "base_maximum_ward", false),
+        (SlotKind::Armour, "local_ward", true),
+        (SlotKind::Shield, "local_ward", true),
+    ] {
+        let LineDecode::Resolved(c) =
+            DECODER.decode_line("+300 to maximum Runic Ward", LocaleCode::En, slot)
+        else {
+            panic!("expected unique ward decode for {slot:?}");
+        };
+        assert_eq!(c.stat_ids, [stat]);
+        assert_eq!(c.any_local, is_local);
+        assert_eq!(c.slots[0].value, 300.);
+    }
     let line = "Hitting a Bleeding target Ruptures 1 second of Bleeding, reduced by 25% while dual wielding";
     let LineDecode::Resolved(c) = DECODER.decode_line(line, LocaleCode::En, Jewellery) else {
         panic!("expected two independently scaled stats");

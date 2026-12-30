@@ -271,7 +271,8 @@ impl ClipboardDecoder {
         }
         if matches.len() > 1 {
             // A sign can distinguish a bonus from an override even before we know the slot.
-            // Keep every tie in source order. Armour prefers local defences over global stats.
+            // Keep every tie in source order. Armour prefers local defences over global stats;
+            // non-armour slots never prefer armour-local defence channels (e.g. `local_ward`).
             let signed = norm.contains('+');
             let priority = |c: &DecodeCandidate| {
                 const DEFENCES: &str =
@@ -281,16 +282,25 @@ impl ClipboardDecoder {
                     && c.stat_ids
                         .iter()
                         .all(|id| DEFENCES.split('|').any(|k| id.contains(k)));
+                let armour_local = c.any_local
+                    && c.stat_ids
+                        .iter()
+                        .all(|id| crate::resolve::equipment::channels(id).is_some());
                 let fits = match slot {
                     SlotKind::Unknown => false,
-                    s if s.is_weapon() => c.any_local,
+                    s if s.is_weapon() => c.any_local && !armour_local,
                     SlotKind::Charm | SlotKind::Flask => c
                         .stat_ids
                         .iter()
                         .all(|id| id.contains("charm") == (slot == SlotKind::Charm)),
                     _ => !c.any_local,
                 };
-                (signed && c.template.contains(":+"), local_defence, fits)
+                (
+                    signed && c.template.contains(":+"),
+                    local_defence,
+                    slot == SlotKind::Unknown || slot.is_armour_or_shield() || !armour_local,
+                    fits,
+                )
             };
             let best = matches.iter().map(priority).max().unwrap();
             matches.retain(|c| priority(c) == best);
