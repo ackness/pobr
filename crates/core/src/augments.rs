@@ -1254,11 +1254,7 @@ fn per_filled_socket(id: &str) -> Option<&str> {
     })
 }
 
-fn resolve_filled_sockets(
-    build: &mut BuildSpec,
-    pack: &GamePack,
-    duplicates: &BTreeSet<AugmentSlotKey>,
-) {
+pub(crate) fn resolve_filled_sockets(build: &mut BuildSpec, pack: &GamePack) {
     // Imports may store the socket list and the explicit rolls in separate packets.
     let mut owners = BTreeMap::new();
     for (idx, p) in build.packets.iter().enumerate() {
@@ -1274,33 +1270,33 @@ fn resolve_filled_sockets(
                 .push(idx);
         }
     }
-    if owners.is_empty() {
-        return;
-    }
     let mut changes = Vec::new();
-    for p in &build.packets {
-        let Some(sockets) = &p.provenance.augments else {
-            continue;
-        };
-        if p.instance_id.is_squire()
-            || !is_item_or_clipboard(&p.domain)
-            || duplicates.contains(&augment_slot_key(p))
-        {
-            continue;
-        }
-        let key = item_socket_key(p);
-        let Some(indices) = owners.get(&key) else {
-            continue;
-        };
-        let Some(base) = equipped_base(&build.equipped_bases, pack, key.0, key.1) else {
-            continue;
-        };
-        if !sockets.names.is_empty()
-            && sockets
-                .grants(pack, base.item_class, false, false)
-                .is_some()
-        {
-            changes.extend(indices.iter().map(|&idx| (idx, sockets.names.len())));
+    if !owners.is_empty() {
+        let duplicates = find_duplicate_augment_items(&build.packets, &build.equipped_bases, pack);
+        for p in &build.packets {
+            let Some(sockets) = &p.provenance.augments else {
+                continue;
+            };
+            if p.instance_id.is_squire()
+                || !is_item_or_clipboard(&p.domain)
+                || duplicates.contains(&augment_slot_key(p))
+            {
+                continue;
+            }
+            let key = item_socket_key(p);
+            let Some(indices) = owners.get(&key) else {
+                continue;
+            };
+            let Some(base) = equipped_base(&build.equipped_bases, pack, key.0, key.1) else {
+                continue;
+            };
+            if !sockets.names.is_empty()
+                && sockets
+                    .grants(pack, base.item_class, false, false)
+                    .is_some()
+            {
+                changes.extend(indices.iter().map(|&idx| (idx, sockets.names.len())));
+            }
         }
     }
     for (idx, count) in changes {
@@ -1312,6 +1308,10 @@ fn resolve_filled_sockets(
             }
         }
     }
+    // Drop empty augment marker packets once grants and counts are applied.
+    build
+        .packets
+        .retain(|p| !(p.slots.is_empty() && p.provenance.augments.is_some()));
 }
 
 fn apply_item_augments(
@@ -1322,7 +1322,6 @@ fn apply_item_augments(
 ) -> (f64, f64) {
     let duplicates = find_duplicate_augment_items(&build.packets, &build.equipped_bases, pack);
     normalize_augment_packets(build, pack, &duplicates, issues);
-    resolve_filled_sockets(build, pack, &duplicates);
     let (mut runes, mut idols) = (0., 0.);
     let mut bonded_out = Vec::new();
     let mut reported_duplicates = BTreeSet::new();
@@ -1417,10 +1416,6 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
     for (var, n) in [(SocketedRunes, runes), (SocketedIdols, idols)] {
         build.scenario.vars.entry(var).or_insert(n);
     }
-    // Drop empty augment marker packets once grants and counts are applied.
-    build
-        .packets
-        .retain(|p| !(p.slots.is_empty() && p.provenance.augments.is_some()));
 }
 
 #[cfg(test)]

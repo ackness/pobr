@@ -4174,6 +4174,10 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
     };
     let mut b = data.gear(&[("Weapon 2", raw)]);
     check(b.clone(), "missing_sceptre_spirit");
+    let zero = raw.replace("50% increased", "100% reduced");
+    let mut zero_header = data.gear(&[("Weapon 1", &zero)]);
+    add_passives(&mut zero_header, "other", &global);
+    assert_pack_values(&data.pack, zero_header, [(Spirit, 120.)]);
     let values = [("base_spirit", 115.), ("base_spirit", 150.)];
     b.packets[0]
         .slots

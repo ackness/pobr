@@ -550,18 +550,28 @@ impl ResolveCtx<'_> {
                     self.unsup.log0(&base.id, key, reason);
                 }
             }
-            let mut shown = self
+            let rolls = self
                 .out
                 .packets
                 .iter()
                 .filter(|p| belongs(p))
-                .flat_map(|p| &p.slots)
-                .filter(|s| s.stat_id == SPIRIT);
+                .flat_map(|p| &p.slots);
+            let mut shown = rolls.clone().filter(|s| s.stat_id == SPIRIT);
             let valid = match (shown.next(), shown.next()) {
                 (Some(s), None) if s.value >= 0. && s.value.fract() == 0. => true,
+                // A zero header can be omitted. Require a local reduction that proves zero.
                 (None, _) => {
-                    self.unsup.log0(&base.id, SPIRIT, "missing_sceptre_spirit");
-                    false
+                    let reduction = rolls
+                        .filter(|s| {
+                            s.stat_id == "local_spirit_+%"
+                                || (s.stat_id == "spirit_+%" && s.value > 0.)
+                        })
+                        .map(|s| s.value)
+                        .sum::<f64>();
+                    if reduction > -100. {
+                        self.unsup.log0(&base.id, SPIRIT, "missing_sceptre_spirit");
+                    }
+                    reduction <= -100.
                 }
                 _ => {
                     self.unsup.log0(&base.id, SPIRIT, "invalid_sceptre_spirit");

@@ -2009,6 +2009,8 @@ impl<'a> ResolveCtx<'a> {
         crate::augments::apply(self.out, pack, self.unsup);
         equipment::item_bonuses(pack, self.out, false);
         self.resolve_affinities();
+        // Affinity tags belong to the native item roll, before socket multiplication.
+        crate::augments::resolve_filled_sockets(self.out, pack);
         self.resolve_hand_wraps(&gear);
         self.resolve_disabled_chest(&gear);
         if !self.out.equipped_bases.is_empty() {
