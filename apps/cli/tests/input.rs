@@ -275,11 +275,42 @@ fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
         target,
         "--metrics",
         "max_life",
+        "--fields",
+        "deltas",
         "--compact",
     ]));
     assert_eq!(diff["base_complete"], true);
     assert_eq!(diff["target_complete"], true);
     assert_eq!(diff["deltas"][0]["delta"], 150.0);
+
+    // Reject duplicate stdin payloads and non-tabular CSV on plan tree paths/route.
+    run(
+        &["plan", "tree", "power", "-b", "-", "--request", "-"],
+        b"",
+        2,
+    );
+    run(&["plan", "tree", "paths", "-b", base, "--csv"], b"", 2);
+
+    // Verify CatalogPage JSON round-trip when `colour == 0` is omitted.
+    let page = pobr_planner::CatalogPage {
+        kind: pobr_planner::CatalogKind::Skills,
+        total: 1,
+        items: vec![pobr_planner::CatalogItem {
+            id: "ArcPlayer".into(),
+            name: "Arc".into(),
+            kind: pobr_planner::CatalogKind::Skills,
+            tags: vec!["Spell".into()],
+            detail: pobr_planner::CatalogItemDetail::Skill {
+                base_id: None,
+                colour: 0,
+                allowed: vec![],
+            },
+        }],
+    };
+    let encoded = serde_json::to_string(&page).unwrap();
+    assert!(!encoded.contains("\"colour\""));
+    let decoded: pobr_planner::CatalogPage = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, page);
 
     let patch = r#"{"op":"add_packet","packet":{"instance_id":"ex","domain":{"kind":"passive"},"slots":[{"stat_id":"base_maximum_life","value":75}]}}"#;
     let applied = parse(stdout(&[

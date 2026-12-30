@@ -14,6 +14,7 @@ import {
 } from "../../engine/catalog";
 import { formatMetricValue } from "../../engine/format";
 import type { ParsedGemMeta, ParsedSkillGroup } from "../../engine/pobXmlMeta";
+import { heroDamageMetric } from "../../engine/presets";
 import {
   applySkillGroupToBuild,
   enabledActiveGem,
@@ -164,10 +165,7 @@ export function SkillEditor({
   const main = !group || group.id === activeSkillGroupId;
   const activeId = build.skill_level?.[0];
   const metrics = evalReport?.metrics;
-  const dps =
-    (metrics?.combined_dps ?? 0) < 1 && (metrics?.minion_dps ?? 0) > 0
-      ? "minion_dps"
-      : "combined_dps";
+  const dps = heroDamageMetric(metrics);
   const metric = rankMetric ?? dps;
   const targetBuffs = !main && view.buffs.length ? view.buffs : undefined;
   const request = useMemo(() => {

@@ -685,10 +685,69 @@ mod tree {
         assert_eq!(page.total, 1);
         assert_eq!(page.items[0].id, "ArcPlayer");
 
+        // Verify snake_case bare slot refs and Jewel meta slot -> JewelSocket TargetRef.
+        let mut meta = pobr_core::BuildMeta::default();
+        meta.items
+            .push(("Jewel 512".into(), "Rarity: RARE\nTest Ruby\nRuby".into()));
+        meta.items
+            .push(("Weapon 1".into(), "Rarity: RARE\nTest Wand\nWand".into()));
+        let with_meta = inspect_build(&s1, Some(&meta), None);
+        assert!(
+            with_meta
+                .gear
+                .iter()
+                .any(|g| g.target_ref == TargetRef::JewelSocket { graph_id: 512 })
+        );
+        let mut bare_weapon = base_build.clone();
+        bare_weapon
+            .equipped_bases
+            .push((pobr_core::SlotKind::WeaponMain, "Wand".into()));
+        let s_weapon = Session::open_with_pack(bare_weapon, Arc::clone(&pack)).unwrap();
+        let bare_inspect = inspect_build(&s_weapon, None, None);
+        assert_eq!(
+            bare_inspect.gear[0].target_ref,
+            TargetRef::Slot {
+                slot: "weapon_main".into()
+            }
+        );
+
         let detail = skill_detail(&pack, None, "ArcPlayer", 0, &[1, 20]).unwrap();
         assert_eq!(detail.levels.len(), 2);
         assert_eq!(detail.levels[1].base_mana_cost, 81);
         assert_eq!(detail.levels[1].spell_crit_chance_pct, Some(9.0));
         assert!(skill_detail(&pack, None, "MissingSkill", 0, &[]).is_err());
+
+        // Verify infer_from_session skips `[DNT` ascendancy starts that Graph::new rejects.
+        let mut dnt_pack = (*pack).clone();
+        dnt_pack.passives.push(PassiveNodeRecord {
+            graph_id: 900,
+            id: "Druid3Start".into(),
+            name: "[DNT] Unused".into(),
+            is_keystone: false,
+            is_notable: false,
+            is_jewel_socket: false,
+            ascendancy: Some("Druid3".into()),
+            connections: vec![901],
+            stats: vec![],
+            pos: Some((50, 50)),
+        });
+        dnt_pack.passives.push(PassiveNodeRecord {
+            graph_id: 901,
+            id: "Druid3Node".into(),
+            name: "Druid3 Node".into(),
+            is_keystone: false,
+            is_notable: true,
+            is_jewel_socket: false,
+            ascendancy: Some("Druid3".into()),
+            connections: vec![900],
+            stats: vec![],
+            pos: Some((60, 50)),
+        });
+        dnt_pack.sort_for_lookup();
+        let mut asc_build = base_build;
+        asc_build.allocated_passives.push(901);
+        let s_dnt = Session::open_with_pack(asc_build, Arc::new(dnt_pack)).unwrap();
+        let dnt_scope = TreeScope::infer_from_session(&s_dnt, None).unwrap();
+        assert_eq!(dnt_scope.ascendancy_start, None);
     }
 }

@@ -14,6 +14,7 @@ import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useBuild, type RouteParams, type WorkbenchRoute } from "../../engine/BuildProvider";
+import { heroDamageMetric } from "../../engine/presets";
 import { sourceToRoute } from "../../engine/routes";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { isReward } from "../../engine/questRewards";
@@ -35,7 +36,7 @@ const JUMPS = {
 } as const;
 
 function damageMetric(combined?: number, minion?: number) {
-  return (combined ?? 0) < 1 && (minion ?? 0) > 0 ? "minion_dps" : "combined_dps";
+  return heroDamageMetric({ combined_dps: combined, minion_dps: minion });
 }
 
 type DamageMetric = ReturnType<typeof damageMetric>;

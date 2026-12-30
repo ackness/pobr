@@ -15,7 +15,7 @@ import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
 import { ItemTermHint } from "../items/ItemTermHint";
 import { formatTagLabel } from "../items/Poe2ItemFrame";
-import { skillTags } from "./SkillControls";
+import { formatSkillTypeRpn } from "./SkillControls";
 
 const KEY_LEVELS = [1, 5, 10, 15, 19, 20, 21, 25, 30] as const;
 const ALL_LEVELS = Array.from({ length: 40 }, (_, i) => i + 1);
@@ -200,6 +200,14 @@ export function GemDetailCard({
     if (currentRow.spirit_reservation > 0) {
       pills.push(t("skills.detailsSpirit", { cost: currentRow.spirit_reservation }));
     }
+    for (const [kind, amount] of currentRow.other_costs ?? []) {
+      if (amount <= 0) continue;
+      if (kind.toLowerCase() === "life") {
+        pills.push(t("skills.detailsLife", { cost: amount }));
+      } else {
+        pills.push(`${kind} ${amount}`);
+      }
+    }
     if (currentRow.cost_multiplier > 0 && currentRow.cost_multiplier !== 100) {
       pills.push(t("skills.detailsCostMult", { pct: currentRow.cost_multiplier }));
     }
@@ -216,12 +224,22 @@ export function GemDetailCard({
     return pills;
   }, [currentRow, t]);
 
-  const allowedTags = detail?.allowed_skill_types?.length
-    ? detail.allowed_skill_types
-    : (entry?.allowed ?? []);
-  const excludedTags = detail?.excluded_skill_types?.length
-    ? detail.excluded_skill_types
-    : (entry?.excluded ?? []);
+  const allowedLabel = useMemo(
+    () =>
+      formatSkillTypeRpn(
+        detail?.allowed_skill_types?.length ? detail.allowed_skill_types : (entry?.allowed ?? []),
+        locale,
+      ),
+    [detail?.allowed_skill_types, entry?.allowed, locale],
+  );
+  const excludedLabel = useMemo(
+    () =>
+      formatSkillTypeRpn(
+        detail?.excluded_skill_types?.length ? detail.excluded_skill_types : (entry?.excluded ?? []),
+        locale,
+      ),
+    [detail?.excluded_skill_types, entry?.excluded, locale],
+  );
 
   return (
     <div
@@ -242,18 +260,18 @@ export function GemDetailCard({
         </div>
       )}
 
-      {isSupport && (allowedTags.length > 0 || excludedTags.length > 0) && (
+      {isSupport && (allowedLabel || excludedLabel) && (
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[0.6875rem] text-muted">
-          {allowedTags.length > 0 && (
+          {allowedLabel && (
             <span>
               <strong className="font-medium text-fg-subtle">{t("skills.detailsAllowed")}:</strong>{" "}
-              {skillTags(allowedTags, locale) || allowedTags.join(", ")}
+              {allowedLabel}
             </span>
           )}
-          {excludedTags.length > 0 && (
+          {excludedLabel && (
             <span>
               <strong className="font-medium text-warning">{t("skills.detailsExcluded")}:</strong>{" "}
-              {skillTags(excludedTags, locale) || excludedTags.join(", ")}
+              {excludedLabel}
             </span>
           )}
         </div>

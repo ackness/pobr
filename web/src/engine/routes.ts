@@ -1,3 +1,4 @@
+import { SLOT_NAME_TO_PAPER } from "./pobXmlMeta";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "./presets";
 import type { SlotKind, TargetRef } from "./types";
 
@@ -189,9 +190,32 @@ const SLOT_KIND_TO_PAPER: Partial<Record<SlotKind, PaperSlotId>> = {
   charm: "charm1",
 };
 
+const POB_SLOT_LOWER = new Map<string, PaperSlotId>(
+  Object.entries(SLOT_NAME_TO_PAPER).map(([name, paper]) => [name.toLowerCase(), paper]),
+);
+
+const RUST_COVERAGE_TO_FILTER: Record<string, CoverageFilter> = {
+  missing_scenario_input: "input",
+  in_game_random_effect: "live",
+  complex_mechanic: "complex",
+  unmodeled_buff: "buff",
+  item_parse: "parse",
+  parse: "parse",
+  flask_charm: "flask",
+  unmodeled_combat: "combat",
+  other: "all",
+};
+
 export function slotKindToPaperSlot(slot: SlotKind | string): PaperSlotId | null {
-  if (PAPER_SLOT_MAP.has(slot as PaperSlotId)) return slot as PaperSlotId;
-  return SLOT_KIND_TO_PAPER[slot as SlotKind] ?? null;
+  const trimmed = slot.trim();
+  if (!trimmed) return null;
+  if (PAPER_SLOT_MAP.has(trimmed as PaperSlotId)) return trimmed as PaperSlotId;
+  if (trimmed in SLOT_NAME_TO_PAPER) return SLOT_NAME_TO_PAPER[trimmed]!;
+  const lower = trimmed.toLowerCase();
+  if (PAPER_SLOT_MAP.has(lower as PaperSlotId)) return lower as PaperSlotId;
+  const pob = POB_SLOT_LOWER.get(lower);
+  if (pob) return pob;
+  return SLOT_KIND_TO_PAPER[lower as SlotKind] ?? null;
 }
 
 export function sourceToRoute(
@@ -232,6 +256,11 @@ export function sourceToRoute(
 export function targetRefToRoute(ref: TargetRef): RouteTarget | null {
   switch (ref.kind) {
     case "slot": {
+      const jewelMatch = /^jewel\s+(\d+)$/i.exec(ref.slot.trim());
+      if (jewelMatch) {
+        const socket = readPositiveInt(jewelMatch[1]!);
+        if (socket) return { route: "tree", params: { socket } };
+      }
       const slot = slotKindToPaperSlot(ref.slot);
       return slot
         ? { route: "items", params: { slot, tab: "details" } }
@@ -248,16 +277,18 @@ export function targetRefToRoute(ref: TargetRef): RouteTarget | null {
       };
     case "scenario_field":
       return { route: "config", params: sanitizeRouteParams("config", { field: ref.field }) };
-    case "coverage":
+    case "coverage": {
+      const mapped = (COVERAGE_FILTERS as readonly string[]).includes(ref.category)
+        ? (ref.category as CoverageFilter)
+        : RUST_COVERAGE_TO_FILTER[ref.category];
       return {
         route: "calcs",
         params: sanitizeRouteParams("calcs", {
           tab: "coverage",
-          filter: (COVERAGE_FILTERS as readonly string[]).includes(ref.category)
-            ? (ref.category as CoverageFilter)
-            : undefined,
+          filter: mapped,
         }),
       };
+    }
     case "source": {
       const direct = sourceToRoute(undefined, ref.instance_id);
       if (direct) return direct;

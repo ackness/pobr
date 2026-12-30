@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { characterFor, type CatalogIndex } from "./catalog";
 import { withAscendancyEffects } from "./passiveGraph";
-import { hasBuildContent } from "./presets";
+import { hasBuildContent, heroDamageMetric } from "./presets";
 import type { BuildSpec, EvalReport, MetricId } from "./types";
 import type { BuildStageEntry, SavedBuildEntry } from "./workspaceStore";
 
@@ -63,13 +63,16 @@ export function stageSummaryCacheKey(
   stage: BuildStageEntry,
   packPatch: string,
   engineMode: "wasm" | "http",
+  projectedSpec?: BuildSpec,
+  catalogReady = true,
 ): string {
-  const b = stage.build;
+  const b = projectedSpec ?? stage.build;
   const skill = b.skill_level ? `${b.skill_level[0]}:${b.skill_level[1]}` : "";
   const asc = stage.ascendancyName ?? stage.importSummary?.ascendancy_name ?? "";
   return [
     engineMode,
     packPatch,
+    catalogReady ? "1" : "0",
     stage.id,
     stage.updatedAt,
     b.class_name ?? "",
@@ -78,6 +81,7 @@ export function stageSummaryCacheKey(
     skill,
     b.equipped_bases?.length ?? 0,
     b.allocated_passives?.length ?? 0,
+    b.passive_variant_overrides?.length ?? 0,
     b.packets?.length ?? 0,
   ].join("|");
 }
@@ -92,11 +96,7 @@ function toSummaryData(report: EvalReport): CardSummaryData {
   };
 }
 
-export function cardHeroMetric(metrics: Partial<Record<MetricId, number>> | undefined) {
-  const combined = metrics?.combined_dps ?? 0;
-  const minion = metrics?.minion_dps ?? 0;
-  return combined < 1 && minion > 0 ? ("minion_dps" as const) : ("combined_dps" as const);
-}
+export const cardHeroMetric = heroDamageMetric;
 
 export function useCardSummaries({
   builds,
@@ -130,7 +130,7 @@ export function useCardSummaries({
       const stage = entry.stages.find((s) => s.id === entry.activeStageId) ?? entry.stages[0]!;
       const spec = projectStageBuild(stage, catalog);
       const isActive = entry.id === activeBuildId && stage.id === activeStageId;
-      const key = stageSummaryCacheKey(stage, packPatch, engineMode);
+      const key = stageSummaryCacheKey(stage, packPatch, engineMode, spec, !!catalog);
       const content = hasBuildContent(spec);
       return { buildId: entry.id, stage, spec, isActive, key, content };
     });
@@ -208,12 +208,15 @@ export function useCardSummaries({
           error: err instanceof Error ? err.message : String(err),
         });
       } finally {
-        setLoadingKeys((prev) => {
-          const next = new Set(prev);
-          next.delete(item.key);
-          return next;
-        });
-        setRevision((r) => r + 1);
+        if (manualController.current === ac) {
+          setLoadingKeys((prev) => {
+            if (!prev.has(item.key)) return prev;
+            const next = new Set(prev);
+            next.delete(item.key);
+            return next;
+          });
+          setRevision((r) => r + 1);
+        }
       }
     },
     [items, evalSpec],

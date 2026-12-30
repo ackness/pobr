@@ -57,6 +57,13 @@ impl TreeScope {
         };
         let start_node = marker.and_then(|key| by_marker.get(key).copied());
 
+        let positioned = pack.passives.iter().any(|n| n.pos.is_some());
+        let is_valid_asc_node = |n: &pobr_core::PassiveNodeRecord| {
+            (!positioned || n.pos.is_some())
+                && !n.name.trim().is_empty()
+                && !n.name.starts_with("[DNT")
+        };
+
         let allocated_asc = build
             .allocated_passives
             .iter()
@@ -65,10 +72,15 @@ impl TreeScope {
         let ascendancy_start = allocated_asc.and_then(|asc| {
             pack.passives
                 .iter()
-                .find(|n| n.ascendancy.as_deref() == Some(asc) && n.id.ends_with("Start"))
+                .find(|n| {
+                    n.ascendancy.as_deref() == Some(asc)
+                        && n.id.ends_with("Start")
+                        && is_valid_asc_node(n)
+                })
                 .or_else(|| {
                     pack.passives.iter().find(|n| {
                         n.ascendancy.as_deref() == Some(asc)
+                            && is_valid_asc_node(n)
                             && n.stats.is_empty()
                             && !n.is_notable
                             && !n.is_keystone

@@ -241,6 +241,35 @@ fn summarize_coverage(gate: &CoverageGate) -> CoverageSummary {
     }
 }
 
+fn slot_kind_str(slot: SlotKind) -> &'static str {
+    match slot {
+        SlotKind::WeaponMain => "weapon_main",
+        SlotKind::WeaponOff => "weapon_off",
+        SlotKind::Armour => "armour",
+        SlotKind::Shield => "shield",
+        SlotKind::Quiver => "quiver",
+        SlotKind::Jewellery => "jewellery",
+        SlotKind::Flask => "flask",
+        SlotKind::Charm => "charm",
+        SlotKind::Jewel => "jewel",
+        SlotKind::Unknown => "unknown",
+    }
+}
+
+fn target_ref_for_meta_slot(slot: &str) -> TargetRef {
+    if let Some(id_str) = slot
+        .strip_prefix("Jewel ")
+        .or_else(|| slot.strip_prefix("jewel "))
+        && let Ok(graph_id) = id_str.trim().parse::<u32>()
+        && graph_id > 0
+    {
+        return TargetRef::JewelSocket { graph_id };
+    }
+    TargetRef::Slot {
+        slot: slot.to_owned(),
+    }
+}
+
 fn first_item_title(raw_text: &str) -> String {
     let lines: Vec<_> = raw_text
         .lines()
@@ -367,7 +396,7 @@ pub fn inspect_build(
                         slot: slot.clone(),
                         label,
                         base_id: None,
-                        target_ref: TargetRef::Slot { slot: slot.clone() },
+                        target_ref: target_ref_for_meta_slot(slot),
                     }
                 })
                 .collect()
@@ -378,7 +407,7 @@ pub fn inspect_build(
                     slot: slot.clone(),
                     label: first_item_title(raw),
                     base_id: None,
-                    target_ref: TargetRef::Slot { slot: slot.clone() },
+                    target_ref: target_ref_for_meta_slot(slot),
                 })
                 .collect()
         }
@@ -388,7 +417,7 @@ pub fn inspect_build(
             .iter()
             .enumerate()
             .map(|(idx, (slot, base_id))| {
-                let slot_str = format!("{slot:?}").to_ascii_lowercase();
+                let slot_str = slot_kind_str(*slot).to_owned();
                 let label = pack
                     .and_then(|p| p.base_item(base_id))
                     .map(|b| {

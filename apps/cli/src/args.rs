@@ -273,6 +273,15 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
                 "CSV requires calc, what-if, ablate, plan, diff or catalog",
             ))
         }
+        OutputFormat::Csv
+            if opts.command == "plan"
+                && opts.operand == Some("tree")
+                && !matches!(opts.operand2, Some("power" | "refund")) =>
+        {
+            Err(bad_request(
+                "CSV for plan tree requires power or refund mode",
+            ))
+        }
         OutputFormat::Text
             if !matches!(
                 opts.command,

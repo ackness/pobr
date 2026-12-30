@@ -76,6 +76,18 @@ describe("typed workbench routes", () => {
       route: "items",
       params: { slot: "ring2", tab: "details" },
     });
+    expect(targetRefToRoute({ kind: "slot", slot: "Weapon 1" })).toEqual({
+      route: "items",
+      params: { slot: "weapon1", tab: "details" },
+    });
+    expect(targetRefToRoute({ kind: "slot", slot: "Body Armour" })).toEqual({
+      route: "items",
+      params: { slot: "bodyarmour", tab: "details" },
+    });
+    expect(targetRefToRoute({ kind: "slot", slot: "Jewel 512" })).toEqual({
+      route: "tree",
+      params: { socket: 512 },
+    });
     expect(targetRefToRoute({ kind: "passive", graph_id: 42 })).toEqual({
       route: "tree",
       params: { node: 42 },
@@ -95,6 +107,14 @@ describe("typed workbench routes", () => {
     expect(targetRefToRoute({ kind: "coverage", category: "combat" })).toEqual({
       route: "calcs",
       params: { tab: "coverage", filter: "combat" },
+    });
+    expect(targetRefToRoute({ kind: "coverage", category: "missing_scenario_input" })).toEqual({
+      route: "calcs",
+      params: { tab: "coverage", filter: "input" },
+    });
+    expect(targetRefToRoute({ kind: "coverage", category: "in_game_random_effect" })).toEqual({
+      route: "calcs",
+      params: { tab: "coverage", filter: "live" },
     });
   });
 });

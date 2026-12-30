@@ -34,7 +34,7 @@ pub enum CatalogItemDetail {
     Skill {
         #[serde(skip_serializing_if = "Option::is_none")]
         base_id: Option<String>,
-        #[serde(skip_serializing_if = "is_zero_u8")]
+        #[serde(default, skip_serializing_if = "is_zero_u8")]
         colour: u8,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         allowed: Vec<String>,
@@ -191,29 +191,27 @@ pub fn resolve_skill_name(pack: &GamePack, locale: Option<&LocalePack>, effect_i
 }
 
 fn matches_tokens(haystack: &str, tokens: &[String]) -> bool {
-    let low = haystack.to_ascii_lowercase();
+    let low = haystack.to_lowercase();
     tokens.iter().all(|tok| low.contains(tok))
 }
 
 fn matches_tags(item_tags: &[String], required: &[String]) -> bool {
-    required.iter().all(|req| {
-        item_tags
-            .iter()
-            .any(|tag| tag.eq_ignore_ascii_case(req) || tag.to_ascii_lowercase().contains(req))
-    })
+    required
+        .iter()
+        .all(|req| item_tags.iter().any(|tag| tag.to_lowercase().contains(req)))
 }
 
 fn query_tokens(query: &str) -> Vec<String> {
     query
         .split_whitespace()
-        .map(str::to_ascii_lowercase)
+        .map(str::to_lowercase)
         .filter(|s| !s.is_empty())
         .collect()
 }
 
 fn tag_filters(tags: &[String]) -> Vec<String> {
     tags.iter()
-        .map(|s| s.trim().to_ascii_lowercase())
+        .map(|s| s.trim().to_lowercase())
         .filter(|s| !s.is_empty())
         .collect()
 }

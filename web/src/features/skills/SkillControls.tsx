@@ -78,6 +78,58 @@ export function skillTags(types: string[], locale: Locale, preview = false) {
   return tags.map((tag) => SKILL_TAG_LABELS[tag]?.[index] ?? tag).join(" · ");
 }
 
+const INTERNAL_SKILL_TYPE_RE = /^(?:SupportedBy|Has[A-Z]|Consumes|Creates|CannotBeSupportedBy)/;
+
+type RpnNode = { text: string; op: "atom" | "not" | "and" | "or" } | null;
+
+/**
+ * Formats PoE2 support RPN boolean expressions (`AND` / `OR` / `NOT`) into player-readable
+ * localized tag rules. Strips internal engine bookkeeping tokens (`SupportedBy*`) and never
+ * leaks raw stack instructions.
+ */
+export function formatSkillTypeRpn(tokens: readonly string[], locale: Locale): string {
+  if (!tokens.length) return "";
+  const isZh = locale !== "en";
+  const andJoin = isZh ? " 且 " : " & ";
+  const orJoin = isZh ? " 或 " : " / ";
+  const notPrefix = isZh ? "非" : "Not ";
+
+  const wrap = (node: NonNullable<RpnNode>, parent: "not" | "and" | "or") => {
+    if (parent === "not" && (node.op === "and" || node.op === "or")) return `(${node.text})`;
+    if (parent === "and" && node.op === "or") return `(${node.text})`;
+    return node.text;
+  };
+
+  const stack: RpnNode[] = [];
+  for (const tok of tokens) {
+    if (tok === "NOT") {
+      const a = stack.pop() ?? null;
+      stack.push(a ? { text: `${notPrefix}${wrap(a, "not")}`, op: "not" } : null);
+    } else if (tok === "AND" || tok === "OR") {
+      const b = stack.pop() ?? null;
+      const a = stack.pop() ?? null;
+      if (a && b) {
+        const op = tok === "AND" ? "and" : "or";
+        const sep = op === "and" ? andJoin : orJoin;
+        stack.push({ text: `${wrap(a, op)}${sep}${wrap(b, op)}`, op });
+      } else {
+        stack.push(a ?? b);
+      }
+    } else if (INTERNAL_SKILL_TYPE_RE.test(tok)) {
+      stack.push(null);
+    } else {
+      const label = SKILL_TAG_LABELS[tok]?.[LOCALES.indexOf(locale)];
+      stack.push(label ? { text: label, op: "atom" } : null);
+    }
+  }
+
+  // Remaining items on the stack are implicitly OR'd in PoE2 support definitions.
+  const parts = stack
+    .filter((node): node is NonNullable<RpnNode> => node !== null)
+    .map((node) => node.text);
+  return [...new Set(parts)].join(orJoin);
+}
+
 export function useSkillIcon() {
   const manifest = useArtManifest();
   return (id: string | undefined, baseId?: string, size = 24) => (

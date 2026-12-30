@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { AlertTriangleIcon, ArrowUpRightIcon, BookmarkIcon, FolderOpenIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
@@ -94,9 +94,12 @@ export function ComparePanel() {
 
   const [selectedId, setSelectedId] = useState<string>(options[0]?.id ?? "");
   const [missingTarget, setMissingTarget] = useState<string | null>(null);
+  const consumedRouteSeq = useRef(0);
 
   useEffect(() => {
     if (routeIntent.route !== "compare") return;
+    if (routeIntent.seq === consumedRouteSeq.current) return;
+    consumedRouteSeq.current = routeIntent.seq;
     const requested = routeIntent.params.target;
     if (!requested) {
       setMissingTarget(null);

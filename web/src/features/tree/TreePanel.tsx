@@ -23,6 +23,7 @@ import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta } from "../../engine/format";
 import { isAllocatablePlannerNode, isVisibleTreeNode } from "../../engine/passiveGraph";
+import { heroDamageMetric } from "../../engine/presets";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
 import { CanvasItemPreview } from "../items/ItemPreview";
 import type { MetricId, TreeScope, UiPassiveNode } from "../../engine/types";
@@ -127,9 +128,7 @@ export function TreePanel() {
   const gate = evalReport?.coverage_gate;
   const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
   const metrics = evalReport?.metrics;
-  const metric = selectedMetric ?? (
-    (metrics?.combined_dps ?? 0) < 1 && (metrics?.minion_dps ?? 0) > 0 ? "minion_dps" : "combined_dps"
-  );
+  const metric = selectedMetric ?? heroDamageMetric(metrics);
 
   const [cameraCmd, setCameraCmd] = useState<TreeCameraCommand>({ kind: "fitBuild" });
   const [hover, setHover] = useState<TreeHoverState | null>(null);
@@ -309,11 +308,14 @@ export function TreePanel() {
     focusNode(area?.center.id ?? id, area?.radius);
   };
 
+  const consumedRouteSeq = useRef(0);
   useEffect(() => {
-    if (routeIntent.route !== "tree") return;
+    if (routeIntent.route !== "tree" || !catalog) return;
+    if (routeIntent.seq === consumedRouteSeq.current) return;
+    consumedRouteSeq.current = routeIntent.seq;
     const { socket, node } = routeIntent.params;
     if (socket !== undefined) {
-      const target = visibleNodes.find((n) => n.id === socket) ?? catalog?.passiveById.get(socket);
+      const target = visibleNodes.find((n) => n.id === socket) ?? catalog.passiveById.get(socket);
       if (target) {
         setSidebarOpen(true);
         setSidebarTab("attr");

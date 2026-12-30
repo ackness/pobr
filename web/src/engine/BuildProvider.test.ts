@@ -7,6 +7,7 @@ import { ComparePanel } from "../features/compare/ComparePanel";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
 import { BasePicker } from "../features/items/BasePicker";
 import { SkillsPanel } from "../features/skills/SkillsPanel";
+import { formatSkillTypeRpn } from "../features/skills/SkillControls";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
@@ -1275,14 +1276,19 @@ test("BuildProvider tolerates saved stages with null class_name or ascendancyNam
 });
 
 test("ComparePanel alerts instead of silently substituting a missing target", async () => {
-  await using app = createWorkbench();
+  await using app = createWorkbench({ eval: async () => evaluation(100) });
   const tabs = await app.render(h(ComparePanel));
   await edit(tabs.a.createBuild, "Other");
   await edit(tabs.a.navigate, "compare", { target: "missing:stage" });
   expect(app.alert()?.textContent).toContain("missing:stage");
+  // Dismissing the missing-target alert must not snap back when options change.
+  await app.click("compare.pickAvailable");
+  expect(app.alert()).toBeNull();
+  await edit(tabs.a.createStage, "Stage 2");
+  expect(app.alert()).toBeNull();
 });
 
-test("SkillsPanel deep-link inspects target group without changing activeSkillGroupId", async () => {
+test("SkillsPanel deep-link inspects target group once without reverting later edits", async () => {
   await using app = createWorkbench();
   const tabs = await app.render(h(SkillsPanel));
   await edit(tabs.a.addSkillGroup, "Multi", "Multi");
@@ -1293,5 +1299,30 @@ test("SkillsPanel deep-link inspects target group without changing activeSkillGr
   expect(tabs.a.activeSkillGroupId).toBe(groups[0]!.id);
   await edit(tabs.a.navigate, "skills", { group: groups[1]!.id });
   expect(tabs.a.activeSkillGroupId).toBe(groups[0]!.id);
-  expect(app.container.textContent).toContain("Single");
+  const inspectedRow = () => app.query<HTMLButtonElement>('button[aria-current="true"]')?.textContent ?? "";
+  expect(inspectedRow()).toContain("Single");
+  // Switching inspection back to group 0 and mutating skillGroups must not bounce back to group 1.
+  const multiRow = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.includes("Multi") && !b.hasAttribute("aria-pressed"),
+  )!;
+  await edit(() => multiRow.click());
+  expect(inspectedRow()).toContain("Multi");
+  await edit(tabs.a.toggleSkillGroupEnabled, groups[1]!.id);
+  expect(inspectedRow()).toContain("Multi");
+});
+
+test("formatSkillTypeRpn formats boolean expressions cleanly and strips internal markers", () => {
+  expect(formatSkillTypeRpn(["Spell", "Triggered", "NOT", "AND"], "en")).toBe(
+    "Spell & Not Triggered",
+  );
+  expect(formatSkillTypeRpn(["Spell", "Triggered", "NOT", "AND"], "zh-CN")).toBe(
+    "法术 且 非触发",
+  );
+  expect(
+    formatSkillTypeRpn(
+      ["ConsumesFullyBrokenArmour", "SupportedByArmourImplosion", "NOT", "AND"],
+      "en",
+    ),
+  ).toBe("");
+  expect(formatSkillTypeRpn(["Attack", "Spell", "OR"], "en")).toBe("Attack / Spell");
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangleIcon, ArrowUpRightIcon, CheckCircle2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
@@ -43,8 +43,11 @@ export function CalcsPanel() {
   const [search, setSearch] = useState("");
   const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
 
+  const consumedRouteSeq = useRef(0);
   useEffect(() => {
     if (routeIntent.route !== "calcs") return;
+    if (routeIntent.seq === consumedRouteSeq.current) return;
+    consumedRouteSeq.current = routeIntent.seq;
     if (routeIntent.params.tab && tabs.some(([id]) => id === routeIntent.params.tab)) {
       setTab(routeIntent.params.tab as (typeof tabs)[number][0]);
     }

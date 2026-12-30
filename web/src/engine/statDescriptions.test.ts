@@ -62,6 +62,46 @@ describe("statDescriptions CSD formatter", () => {
     ).toBe("Arc chains 9 additional times");
   });
 
+  test("skill_csd overrides csd while keeping complementary branches and latest precedence", () => {
+    const layered = indexStatDescriptions({
+      skill_csd: [
+        {
+          ids: ["number_of_chains"],
+          branches: [{ conditions: ["1|#"], template: "Supported Skills Chain {0:+d} times" }],
+        },
+        {
+          ids: ["number_of_chains"],
+          branches: [{ conditions: ["1|#"], template: "Chains {0:+d} times" }],
+        },
+      ],
+      csd: [
+        {
+          ids: ["number_of_chains"],
+          branches: [
+            { conditions: ["1|#"], template: "Skills Chain {0:+d} times" },
+            { conditions: ["-1"], template: "Cannot Chain" },
+          ],
+        },
+      ],
+      specific_skill_csd: {
+        arc: [
+          {
+            ids: ["number_of_chains"],
+            branches: [{ conditions: ["1|#"], template: "Arc chains {0} additional times" }],
+          },
+        ],
+      },
+    })!;
+    // Latest skill_csd wins over earlier meta/support wording and item csd, and fallbackSpecific stays last.
+    expect(formatStatTuple([layered], ["number_of_chains"], [5])).toBe("Chains +5 times");
+    // Complementary non-overlapping branch from csd is preserved rather than clobbered.
+    expect(formatStatTuple([layered], ["number_of_chains"], [-1])).toBe("Cannot Chain");
+    // Skill-scoped lookup still resolves the specific_skill_csd override first.
+    expect(formatStatTuple([layered], ["number_of_chains"], [5], { activeId: "arc" })).toBe(
+      "Arc chains 5 additional times",
+    );
+  });
+
   test("matches non-adjacent 2-stat tuples and returns null for unknown stats", () => {
     const pairs = formatStatPairs(
       [index],

@@ -98,7 +98,8 @@ export function BuildPage() {
     <option key={id} value={name}>{localizeAscendancy(id, name)}</option>
   );
 
-  const filename = activeBuildName.replace(/[^a-zA-Z0-9_-]+/g, "_") || "pobr-build";
+  const filename =
+    activeBuildName.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") || "pobr-build";
 
   async function restore(file: File) {
     setRestoring(true);

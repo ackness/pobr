@@ -44,7 +44,10 @@ function buildRecordMap(records: readonly CsdRecord[]): StatDescriptionIndex | u
   const lengths = new Map<string, Set<number>>();
   for (const record of records) {
     if (!record.ids.length || !record.branches.length) continue;
-    byIds.set(record.ids.join(SEP), record.branches);
+    const key = record.ids.join(SEP);
+    const existing = byIds.get(key);
+    if (existing) existing.push(...record.branches);
+    else byIds.set(key, [...record.branches]);
     if (record.ids.length > 1) {
       const first = record.ids[0]!;
       let set = lengths.get(first);
@@ -94,7 +97,14 @@ export function indexStatDescriptions(
   const fallbackSpecific = [...uniqueSpecific.values()]
     .filter((entry): entry is { sig: string; record: CsdRecord } => entry !== null)
     .map((entry) => entry.record);
-  const base = buildRecordMap([...fallbackSpecific, ...skillRecords, ...itemRecords]);
+  // Precedence (highest to lowest): skill_csd (latest canonical definitions first)
+  // -> item csd (latest first) -> unambiguous specific-skill fallback last.
+  // Complementary non-overlapping condition branches are appended instead of overwritten.
+  const base = buildRecordMap([
+    ...[...skillRecords].reverse(),
+    ...[...itemRecords].reverse(),
+    ...fallbackSpecific,
+  ]);
   if (!base && !bySkill.size) return undefined;
   return {
     byIds: base?.byIds ?? new Map(),

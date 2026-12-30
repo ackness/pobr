@@ -57,9 +57,9 @@ Pass payloads as inline JSON, `@file`, or `-` for stdin (at most one payload can
 | Structured coverage & input gaps | `diagnose -b @doc.json [--deep]` | Missing inputs, unsupported/ambiguous items, and optional ablation/refund hotspots with `--deep` |
 | Compare two builds | `diff -b @a.json --other @b.json` | Signed metric deltas, structural diffs (passives/bases/supports), and both sides' coverage status |
 | Apply patches & emit new build | `apply -b @build.json --patch @patches.json` | Non-destructive patch application producing a new `BuildSpec` on stdout |
-| Search official pack catalog | `catalog skills\|supports\|passives\|bases --q <text>` | Offline search with `--tags` (AND filter) and bounded pagination (`--limit`/`--offset`) |
+| Search official pack catalog | `catalog skills\|supports\|passives\|bases --q <text>` | Offline search with `--tags` (AND filter) and bounded result size (`--top`) |
 | Inspect gem & level scaling | `catalog skill <effect_id> [--levels 1,20,21]` | Gem tags, constant & quality stats, and Lv.1–40 per-level scaling table |
-| Plan passive tree changes | `plan tree <route\|power\|refund\|swap> -b @build.json` | Shortest path, node rankings, refunds, or point-neutral swaps (auto-infers class start when `--request` omits `scope`) |
+| Plan passive tree changes | `plan tree <paths\|power\|refund\|route> -b @build.json` | Shortest paths, node rankings, refunds, or budgeted route/swaps (`--reallocate`; auto-infers class start when `--request` omits `scope`) |
 
 ## Test a change without applying it
 

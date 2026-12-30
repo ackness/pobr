@@ -93,7 +93,11 @@ fn dispatch(raw_args: &[String]) -> Result<(), CliErr> {
     let env_build = env::var("POBR_BUILD").ok();
     g.build = g.build.or(env_build.as_deref());
     g.pack = g.pack.or_else(|| env::var_os("POBR_PACK").map(Into::into));
-    if g.build == Some("-") && (g.patch == Some("-") || g.candidates == Some("-")) {
+    let stdin_count = [g.build, g.other, g.patch, g.candidates, g.request]
+        .into_iter()
+        .filter(|arg| *arg == Some("-"))
+        .count();
+    if stdin_count > 1 {
         return Err(bad_request("stdin can supply only one payload"));
     }
     match g.command {

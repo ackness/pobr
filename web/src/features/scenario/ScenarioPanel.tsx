@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -29,6 +29,7 @@ const patchOps = ["set_condition", "set_scenario_var", "allocate_passive", "deal
 export function ScenarioPanel() {
   const { t, locale } = useI18n();
   const {
+    routeIntent,
     build,
     evalReport,
     configField,
@@ -69,7 +70,11 @@ export function ScenarioPanel() {
     bucket: "relevant" | "primary" | "extra";
   } | null>(null);
   const [focusField, setFocusField] = useState<string | null>(null);
+  const consumedRouteSeq = useRef(0);
   useEffect(() => {
+    if (routeIntent.route !== "config") return;
+    if (routeIntent.seq === consumedRouteSeq.current) return;
+    consumedRouteSeq.current = routeIntent.seq;
     if (!configField || !scenarioFieldLabel(configField)) return;
     setTab("options");
     setSearch("");
@@ -77,7 +82,7 @@ export function ScenarioPanel() {
     if ([...ENEMY_FIELDS, ...ENEMY_DAMAGE].some(([key]) => key === configField)) setShowEnemyDetails(true);
     if (!COMMON_SCENARIO_VARS.has(configField) && !COMMON_CONDS.has(configField)) setShowMoreOptions(true);
     setFocusField(configField);
-  }, [configField]);
+  }, [configField, routeIntent]);
 
   function focusInput(input: HTMLElement | null) {
     if (!input) return;
