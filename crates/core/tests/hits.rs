@@ -2449,6 +2449,9 @@ fn channel_hit_rates_distinguish_release_spells_and_sustained_attacks() {
     approx(storm.skill_use["hit_rate"], 1. / 0.3);
     approx(storm.metrics[&HitDps], storm.metrics[&MainHandAvgHit] / 0.3);
 
+    let staged = pack_eval(skill("CrushingEarthPlayer", 20), &metrics);
+    assert!(!staged.skill_use.contains_key("hit_rate"));
+
     let mut breath = physical(100.);
     breath.skill_level = Some(("WyvernFlameBreathPlayer".into(), 20));
     let active = pack_eval(breath, &metrics);

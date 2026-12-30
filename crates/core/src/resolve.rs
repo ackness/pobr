@@ -3843,10 +3843,13 @@ impl<'a> ResolveCtx<'a> {
         refractive.emit(self);
         if !active_banner_pcts.is_empty() {
             // Each distinct active banner applies its own buff with floor-rounded passive grants.
-            let res: f64 = active_banner_pcts
-                .iter()
-                .map(|&pct| (banner_res_all * pct / 100.).floor())
-                .sum();
+            let total = |base: f64| {
+                active_banner_pcts
+                    .iter()
+                    .map(|pct| (base * pct / 100.).floor())
+                    .sum::<f64>()
+            };
+            let res = total(banner_res_all);
             if res > 0.0 {
                 let dom = SourceDomain::Skill {
                     effect_id: "BannerResistAll".into(),
@@ -3857,10 +3860,7 @@ impl<'a> ResolveCtx<'a> {
             }
             let banner_life_regen =
                 self.strip_sum("base_banner_life_regeneration_rate_per_minute_%_to_apply");
-            let regen: f64 = active_banner_pcts
-                .iter()
-                .map(|&pct| (banner_life_regen * pct / 100.).floor())
-                .sum();
+            let regen = total(banner_life_regen);
             if regen > 0.0 {
                 let dom = SourceDomain::Skill {
                     effect_id: "BannerLifeRegen".into(),

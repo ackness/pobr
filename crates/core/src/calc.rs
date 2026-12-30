@@ -2357,6 +2357,7 @@ fn stage4_rates(
         Some(uncapped_aps)
     } else if channel
         && !sustained
+        && !crate::resolve::has_ci(&build.active_skill_types, "GainsStages")
         && skill_ctx.contains(TagMask::SPELL)
         && let Some(&(ms, _)) = resolved
             .active_skill_stats
@@ -2364,7 +2365,7 @@ fn stage4_rates(
         && ms > 0.
         && combined_aps * ms > 1000.
     {
-        // A release spell cannot deliver a fresh volley on every cast tick.
+        // One release per channel. Stage-based skills need their own delivery rule.
         Some(1000. / ms)
     } else {
         (extra_casts > 0. && build.can_hit()).then_some(combined_aps * (1. + extra_casts))
