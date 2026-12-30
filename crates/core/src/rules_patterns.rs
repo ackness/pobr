@@ -87,6 +87,7 @@ fn requires_history(id: &str) -> bool {
         || id == "gain_X_killstreak_per_monster_power_on_kill"
         || id == "gain_X_reapers_touch_per_monster_power_of_slain_rare_or_unique_enemies"
         || id == "enemies_in_your_presence_gain_a_stack_of_gruelling_madness_every_second"
+        || id == "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%"
         || id.contains("_per_second_ever_")
         || id.ends_with("_to_reapply_on_expiry")
         || id.ends_with("_while_undying");

@@ -123,7 +123,7 @@ const IGNORED_BUFF_STATS: &str = concat!(
     "wild_beast_energy_per_hit|wild_beast_maximum_energy|",
     "trinity_resonance_decay_delay_ms|trinity_resonance_loss_per_second|trinity_resonance_to_grant|trinity_loss_per_hit|",
     "base_cultural_banner_initial_spawned_object_count|",
-    "active_skill_ignite_proliferation_delay_ms|flamewalker_ignite_proliferation_radius|",
+    "active_skill_ignite_proliferation_delay_ms|",
     "active_skill_ignore_setting_aim_stance|",
     "base_osm_duration|",
     "movement_speed_+%_final_while_performing_action|movement_speed_acceleration_+%_per_second_while_performing_action|",
@@ -2806,6 +2806,8 @@ impl<'a> ResolveCtx<'a> {
                     "support_buffed_heralds_buff_effect_+%_final" if eligible && has("Herald") => {
                         bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
                     }
+                    "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown"
+                        if eligible && bonus.local.bind_overflowing_chalice(buff, pack, v) => {}
                     "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
                         if self.has_life_reserved_link(bf, sup) => {}
                     _ if eligible

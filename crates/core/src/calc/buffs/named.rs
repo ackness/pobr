@@ -76,6 +76,8 @@ pub(in crate::calc) fn inject_actor_buffs(
     mods: &mut super::ModStore,
     snap: &super::StatSnapshot,
     has_puppet_consumer: bool,
+    has_overflowing_chalice: bool,
+    buffs: &[super::BuffInput],
 ) {
     if mods.contains(K::Flag(F::GrantExecutioner)) {
         // `T[668] Executioner`: +100% cull threshold and +100% hit damage vs low-life enemies.
@@ -111,6 +113,19 @@ pub(in crate::calc) fn inject_actor_buffs(
             &[C::RedbladeFerocity.into()],
         );
     }
+
+    if has_overflowing_chalice {
+        // `BT[662]`/`BD[638] OverflowingChalice`: +120 Life/Mana flask charges/min, +30% Life/Mana flask recovery.
+        push_all(
+            mods,
+            &[
+                (TS::Player, K::ChargesPerMinute, M::Base, T::FLASK, 120.),
+                (TS::Player, K::FlaskRecovery, M::Inc, T::FLASK, 30.),
+            ],
+            &[C::OverflowingChalice.into()],
+        );
+    }
+    inject_persistent_buffs(mods, buffs);
 
     let (has_valour, has_dance, has_fear, glory_rate, has_puppet) = {
         let p = mods.view(TS::Player, snap);
@@ -184,6 +199,57 @@ pub(in crate::calc) fn inject_actor_buffs(
     }
 }
 
+fn inject_persistent_buffs(mods: &mut super::ModStore, buffs: &[super::BuffInput]) {
+    for buff in buffs {
+        if let Some([per_sec, max_seconds, cull_threshold]) = buff.attrition {
+            let max_s = max_seconds.max(0.);
+            let cull = cull_threshold.max(0.);
+            push_all(
+                mods,
+                &[(TS::Player, K::HitDamage, M::More, T::NONE, per_sec)],
+                &[
+                    C::EnemyRareOrUnique.into(),
+                    Tag::PerVar {
+                        var: V::AttritionSeconds,
+                        div: 1.,
+                        cap: Some((per_sec * max_s).max(0.)),
+                    },
+                ],
+            );
+            if max_s >= cull {
+                push_all(
+                    mods,
+                    &[(TS::Player, K::Flag(F::CullingStrike), M::Flag, T::NONE, 1.)],
+                    &[
+                        C::EnemyRareOrUnique.into(),
+                        Tag::at_least(V::AttritionSeconds, cull),
+                    ],
+                );
+            }
+        }
+        if buff.blood_harvest.is_some() {
+            // `BD[3447] blood_harvest`: Strikes are Vampirically Boosted (+30% more Phys, 30% Phys Attack Life Leech).
+            push_all(
+                mods,
+                &[(
+                    TS::Player,
+                    K::Flag(F::VampiricBoost),
+                    M::Flag,
+                    T::STRIKE,
+                    1.,
+                )],
+                &[C::BloodHarvest.into()],
+            );
+            // `BD[3445] blood_harvest_reservation`: gain Blood Tithe instead of recovering Life from Leech.
+            push_all(
+                mods,
+                &[(TS::Player, K::Flag(F::CannotLeech), M::Flag, T::LIFE, 1.)],
+                &[Tag::Cond(C::BloodHarvest, true)],
+            );
+        }
+    }
+}
+
 impl super::StatSnapshot {
     fn clamp_stacks(
         &mut self,
@@ -238,7 +304,15 @@ impl super::StatSnapshot {
         &mut self,
         mods: &super::ModStore,
         has_puppet_consumer: bool,
+        has_overflowing_chalice: bool,
+        has_blood_harvest: bool,
     ) {
+        if !has_overflowing_chalice {
+            self.conditions.remove(&C::OverflowingChalice);
+        }
+        if !has_blood_harvest {
+            self.conditions.remove(&C::BloodHarvest);
+        }
         self.max_rage = mods
             .view(TS::Player, self)
             .eval(K::MaxRage, T::NONE, self.constants.base_maximum_rage)

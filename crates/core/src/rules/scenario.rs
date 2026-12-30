@@ -194,6 +194,8 @@ pub enum ConditionKey {
     SkilledGladiator,
     GladiatorsProwess,
     RedbladeFerocity,
+    BloodHarvest,
+    OverflowingChalice,
     BladePillarInPresence,
     CurseHalfExpired,
     #[serde(skip)]
@@ -371,6 +373,8 @@ pub enum ScenarioVar {
     SecondsSinceVampiricBoost,
     SharpenedBladesStacks,
     CorpsesConsumedOnUse,
+    AttritionSeconds,
+    EsLostToHitsRecently,
 }
 
 impl ScenarioVar {
@@ -549,6 +553,7 @@ pub enum NamedBuff {
     SkilledGladiator,
     GladiatorsProwess,
     RedbladeFerocity,
+    OverflowingChalice,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

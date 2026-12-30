@@ -51,6 +51,7 @@ pub(crate) struct Cooldown {
     pub recovery: f64,
     pub seconds: Option<f64>,
     life_per_second: f64,
+    overflowing_chalice_seconds: Option<f64>,
 }
 
 impl Cooldown {
@@ -79,6 +80,9 @@ impl Cooldown {
             // Repeating buffs have no stored uses and never start a cooldown.
             if self.uses > 0. && self.life_per_second > 0. {
                 put("life_on_cooldown", self.life_per_second * seconds);
+            }
+            if let Some(chalice) = self.overflowing_chalice_seconds {
+                put("overflowing_chalice_duration_seconds", chalice);
             }
         }
     }
@@ -1011,11 +1015,19 @@ impl ModView<'_> {
             self.eval(K::CooldownUses, ctx, f64::from(stored.max(1)))
                 .max(1.)
         };
+        let chalice_ratio = self.base(
+            K::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice),
+            ctx,
+        );
+        let overflowing_chalice_seconds = seconds
+            .filter(|_| chalice_ratio > 0.)
+            .map(|s| s * chalice_ratio * self.duration_mult(ctx));
         Cooldown {
             uses,
             recovery,
             seconds,
             life_per_second: self.snap.max_life * self.base(K::LifeOnCooldown, ctx) / 100.,
+            overflowing_chalice_seconds,
         }
     }
 }

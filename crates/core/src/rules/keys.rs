@@ -567,6 +567,7 @@ pub enum ModKey {
     AilmentFaster,
     IgniteSpreadRadius,
     PoisonStackLimit,
+    PoisonReapplyChance,
     Decay,
     DecayConsumption,
     DecayBonusDps,
@@ -765,8 +766,18 @@ impl ModKey {
                         || req != TagMask::NONE
                         || v != ScenarioVar::DaressosDanceStacks
             )
-            || (matches!(self, Self::NamedBuffDuration(_))
-                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || matches!(
+                self,
+                Self::NamedBuffDuration(nb)
+                    if mode != AggMode::Base
+                        || req != TagMask::NONE
+                        || !match nb {
+                            NamedBuff::OverflowingChalice => player_or_skill,
+                            _ => target == TargetSel::Player,
+                        }
+            )
+            || (self == Self::PoisonReapplyChance
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::POISON))
             || (self == Self::PuppetMasterEffect
                 && (target != TargetSel::Player
                     || !matches!(mode, AggMode::Inc | AggMode::More)

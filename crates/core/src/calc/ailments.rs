@@ -744,21 +744,38 @@ fn settle_poison(
         }
     }
 
-    let non_necrotic_total = if no_restack_non_necrotic {
+    let reapply_p = (acx.p.base(ModKey::PoisonReapplyChance, psn_ctx) / 100.).clamp(0., 1.);
+    let non_necrotic_total = if !necrotic && !gas && (no_restack_non_necrotic || reapply_p > 0.) {
         capped.iter().flatten().map(|r| r.count).sum::<f64>()
     } else {
         0.
     };
-    if non_necrotic_total > 1. {
+    if no_restack_non_necrotic && non_necrotic_total > 1. {
         for r in capped.iter_mut().flatten() {
             r.count /= non_necrotic_total;
         }
     }
     let (best, active) = strongest(if gas { 1. } else { limit }, &capped);
     let (extra, count) = strongest(f64::INFINITY, &uncapped);
+    // `GameConstants::AssasinNecroticPoisonDurationOverrideMs = 16000` (16s unscalable duration).
+    const NECROTIC_REAPPLY_DURATION_S: f64 = 16.0;
+    let nec_stacks =
+        if !necrotic && !gas && reapply_p > 0. && non_necrotic_total > 0. && poison_dur > 0. {
+            let rate = non_necrotic_total / poison_dur;
+            let expiry_rate = if no_restack_non_necrotic {
+                rate / (1.0 + rate * poison_dur)
+            } else {
+                (active / poison_dur).min(rate)
+            };
+            reapply_p * expiry_rate * NECROTIC_REAPPLY_DURATION_S
+        } else {
+            0.
+        };
     let limited = best * poison_rate * chaos * active;
-    let poison_dps = limited.max(base_capped) + extra * poison_rate * chaos * count + base_uncapped;
-    let stacks = active + count;
+    let poison_dps = limited.max(base_capped)
+        + (extra * count + best * nec_stacks) * poison_rate * chaos
+        + base_uncapped;
+    let stacks = active + count + nec_stacks;
     if poison_dps > 0. && limited >= base_capped && base_uncapped == 0. && stacks > 0. {
         report.insert("poison_duration_seconds".into(), poison_dur);
         report.insert("poison_active_stacks".into(), stacks);

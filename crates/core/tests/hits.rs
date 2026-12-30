@@ -6818,28 +6818,19 @@ fn action_metadata_cascade_curse_and_complex_buff_mechanics() {
         "support_spell_cascade_damage_+%_final",
     );
 
-    let mut complex_buffs = fire_spell();
-    complex_buffs.active_buffs = ["AttritionPlayer", "BloodHarvestReservationPlayer"]
+    let mut modeled_buffs = fire_spell();
+    modeled_buffs.active_buffs = ["AttritionPlayer", "BloodHarvestReservationPlayer"]
         .map(level_20)
         .into();
-    let r_complex = run(complex_buffs);
-    assert!(
-        !r_complex
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unmodeled_buff_stat"),
-        "unexpected unmodeled_buff_stat: {:?}",
-        r_complex.coverage_gate.unsupported
+    let r_modeled = checked(run(modeled_buffs));
+    approx(
+        r_modeled.buff_stats["AttritionPlayer"]["attrition_max_stacks"],
+        59.,
     );
-    for stat in [
-        "skill_attrition_presence_max_seconds",
-        "skill_attrition_culling_strike_at_x_or_more_stacks",
-        "skill_grants_gain_blood_tithe_instead_of_recovering_life_from_leech_if_no_blood_harvest",
-        "skill_grants_lose_all_blood_tithe_when_at_x_to_gain_blood_harvest",
-    ] {
-        assert_rejected_stat(&r_complex, "complex_mechanic", stat);
-    }
+    approx(
+        r_modeled.buff_stats["BloodHarvestReservationPlayer"]["blood_tithe_threshold"],
+        8000.,
+    );
 }
 
 #[test]
@@ -8523,6 +8514,13 @@ fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
             M::Base,
             T::NONE,
         ),
+        (K::PoisonReapplyChance, S::Player, M::Base, T::POISON),
+        (
+            K::NamedBuffDuration(pobr_core::rules::NamedBuff::OverflowingChalice),
+            S::SupportedSkill,
+            M::Base,
+            T::NONE,
+        ),
     ] {
         assert!(
             key.is_executed_on(target, mode, req),
@@ -8554,6 +8552,27 @@ fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
         (K::CursePacifyPct, S::SelfItem, M::Base, T::CURSE),
         (K::StormBaseSpeed, S::SelfItem, M::Base, T::STORM),
         (K::CriticalWeaknessOnHit, S::SelfItem, M::Base, T::NONE),
+        (K::PoisonReapplyChance, S::Player, M::Inc, T::POISON),
+        (K::PoisonReapplyChance, S::Player, M::Base, T::NONE),
+        (K::PoisonReapplyChance, S::Minion, M::Base, T::POISON),
+        (
+            K::NamedBuffDuration(pobr_core::rules::NamedBuff::OverflowingChalice),
+            S::SelfItem,
+            M::Base,
+            T::NONE,
+        ),
+        (
+            K::NamedBuffDuration(pobr_core::rules::NamedBuff::OverflowingChalice),
+            S::Minion,
+            M::Base,
+            T::NONE,
+        ),
+        (
+            K::NamedBuffDuration(pobr_core::rules::NamedBuff::RedbladeFerocity),
+            S::SupportedSkill,
+            M::Base,
+            T::NONE,
+        ),
         (
             K::Flag(FlagId::GrantExecutioner),
             S::SelfItem,
@@ -9477,16 +9496,257 @@ fn wave2c_cooldown_arcane_surge_tempest_and_ground_supports() {
     fw_b.active_buffs.push(level_20(fw));
     link_buff(&mut fw_b, fw, "SupportPersistentGroundPlayerTwo");
     link_buff(&mut fw_b, fw, "SupportEncroachingGroundPlayer");
-    let r_fw = run(fw_b);
-    assert_unsupported_stats(
-        &r_fw,
-        &[
-            "secondary_maximum_base_fire_damage",
-            "secondary_minimum_base_fire_damage",
-        ],
-    );
+    let r_fw = checked(run(fw_b));
     approx(r_fw.buff_stats[fw]["ground_duration_mult"], 150.);
     approx(r_fw.buff_stats[fw]["ground_cannot_trigger"], 1.);
     approx(r_fw.buff_stats[fw]["ground_radius_growth_per_s_pct"], 10.);
     approx(r_fw.buff_stats[fw]["ground_radius_growth_max_pct"], 50.);
+    approx(
+        r_fw.buff_stats[fw]["ground_ignite_dps"],
+        (1172. + 1758.) * 0.5 * 0.2,
+    );
+    approx(r_fw.buff_stats[fw]["ignite_duration_seconds"], 5.);
+    approx(r_fw.buff_stats[fw]["ignite_spread_radius_m"], 2.);
+}
+
+#[test]
+fn wave3_attrition_blood_harvest_flamewalker_and_demolisher() {
+    use ConditionKey::{BloodHarvest, EnemyRareOrUnique, EnemyShocked};
+    use MetricId::{CombinedDps, MainHandAvgHit};
+    use ScenarioVar::AttritionSeconds;
+
+    let metrics = [MainHandAvgHit, CombinedDps];
+    let run = |b: BuildSpec| pack_eval(b, &metrics);
+
+    // 1. AttritionPlayer (Lv4: max=43, cull=39, per_sec=1; Q20: cull=34).
+    let base_hit = checked(run(physical(100.))).metrics[&MainHandAvgHit];
+    let mut attr = physical(100.);
+    attr.weapons[0].base_crit_pct = 0.;
+    attr.active_buffs.push(("AttritionPlayer".into(), 4));
+    let r_attr0 = checked(run(attr.clone()));
+    assert!(r_attr0.relevant_vars.contains(&AttritionSeconds));
+    assert!(r_attr0.relevant_conditions.contains(&EnemyRareOrUnique));
+    approx(r_attr0.metrics[&MainHandAvgHit], base_hit);
+    approx(
+        r_attr0.buff_stats["AttritionPlayer"]["attrition_stacks"],
+        0.,
+    );
+    approx(
+        r_attr0.buff_stats["AttritionPlayer"]["attrition_max_stacks"],
+        43.,
+    );
+    approx(
+        r_attr0.buff_stats["AttritionPlayer"]["attrition_cull_threshold_stacks"],
+        39.,
+    );
+    approx(
+        r_attr0.buff_stats["AttritionPlayer"]["attrition_hit_more_pct"],
+        0.,
+    );
+    approx(
+        r_attr0.buff_stats["AttritionPlayer"]["attrition_culling_active"],
+        0.,
+    );
+
+    // Non-rare enemy: stacks recorded, but More Hit Damage and Culling Strike stay inactive.
+    let mut attr_norm = attr.clone();
+    set_var(&mut attr_norm, AttritionSeconds, 40.);
+    let r_norm = checked(run(attr_norm));
+    approx(r_norm.metrics[&MainHandAvgHit], base_hit);
+    approx(
+        r_norm.buff_stats["AttritionPlayer"]["attrition_stacks"],
+        40.,
+    );
+    approx(
+        r_norm.buff_stats["AttritionPlayer"]["attrition_hit_more_pct"],
+        0.,
+    );
+    approx(
+        r_norm.buff_stats["AttritionPlayer"]["attrition_culling_active"],
+        0.,
+    );
+
+    // Rare/Unique enemy below cull threshold (38.9 floors to 38 < 39): +38% more hit, no cull.
+    let mut attr_mid = attr.clone();
+    activate(&mut attr_mid, EnemyRareOrUnique);
+    set_var(&mut attr_mid, AttritionSeconds, 38.9);
+    let r_mid = checked(run(attr_mid));
+    approx(r_mid.metrics[&MainHandAvgHit], base_hit * 1.38);
+    approx(r_mid.metrics[&CombinedDps], base_hit * 1.38);
+    approx(r_mid.buff_stats["AttritionPlayer"]["attrition_stacks"], 38.);
+    approx(
+        r_mid.buff_stats["AttritionPlayer"]["attrition_hit_more_pct"],
+        38.,
+    );
+    approx(
+        r_mid.buff_stats["AttritionPlayer"]["attrition_culling_active"],
+        0.,
+    );
+
+    // Above max (50 clamps to 43 >= 39): +43% more hit AND Unique Culling Strike (10% threshold -> /0.9).
+    let mut attr_cap = attr.clone();
+    activate(&mut attr_cap, EnemyRareOrUnique);
+    set_var(&mut attr_cap, AttritionSeconds, 50.);
+    let r_cap = checked(run(attr_cap));
+    approx(r_cap.metrics[&MainHandAvgHit], base_hit * 1.43);
+    approx(r_cap.buff_stats["AttritionPlayer"]["attrition_stacks"], 43.);
+    approx(
+        r_cap.buff_stats["AttritionPlayer"]["attrition_hit_more_pct"],
+        43.,
+    );
+    approx(
+        r_cap.buff_stats["AttritionPlayer"]["attrition_culling_active"],
+        1.,
+    );
+    let cull_pct = r_cap.skill_use["cull_threshold_pct"];
+    assert!(cull_pct > 0.);
+    approx(
+        r_cap.metrics[&CombinedDps],
+        base_hit * 1.43 / (1. - cull_pct / 100.),
+    );
+
+    // Quality 20 lowers cull threshold by 5 (39 -> 34): 35 stacks activates culling.
+    let mut attr_q20 = attr.clone();
+    attr_q20
+        .active_buff_qualities
+        .push(("AttritionPlayer".into(), 20));
+    activate(&mut attr_q20, EnemyRareOrUnique);
+    set_var(&mut attr_q20, AttritionSeconds, 35.);
+    let r_q20 = checked(run(attr_q20));
+    approx(
+        r_q20.buff_stats["AttritionPlayer"]["attrition_cull_threshold_stacks"],
+        34.,
+    );
+    approx(
+        r_q20.buff_stats["AttritionPlayer"]["attrition_culling_active"],
+        1.,
+    );
+
+    // Negative seconds clamp to 0 cleanly.
+    let mut attr_neg = attr;
+    activate(&mut attr_neg, EnemyRareOrUnique);
+    set_var(&mut attr_neg, AttritionSeconds, -10.);
+    let r_neg = checked(run(attr_neg));
+    approx(r_neg.metrics[&MainHandAvgHit], base_hit);
+    approx(r_neg.buff_stats["AttritionPlayer"]["attrition_stacks"], 0.);
+
+    // 2. BloodHarvestReservationPlayer (Feasting Blade, Lv19: threshold=8100, base dur=10s; Q20=11s).
+    let mut bh = with_sword(skill("EngagePlayer", 20));
+    add_passives(
+        &mut bh,
+        "leech",
+        &[
+            (
+                "base_life_leech_from_physical_attack_damage_permyriad",
+                1000.,
+            ),
+            (
+                "base_mana_leech_from_physical_attack_damage_permyriad",
+                500.,
+            ),
+        ],
+    );
+    bh.active_buffs
+        .push(("BloodHarvestReservationPlayer".into(), 19));
+    let r_bh_off = checked(run(bh.clone()));
+    assert!(r_bh_off.relevant_conditions.contains(&BloodHarvest));
+    let bh_row = &r_bh_off.buff_stats["BloodHarvestReservationPlayer"];
+    approx(bh_row["blood_tithe_threshold"], 8100.);
+    approx(bh_row["blood_harvest_duration_seconds"], 10.);
+    approx(bh_row["blood_harvest_active"], 0.);
+    assert!(!r_bh_off.skill_use.contains_key("vampiric_boost_active"));
+    // Without Blood Harvest: Life Leech is suppressed to 0, while Mana Leech stays active.
+    approx(r_bh_off.skill_use["unresisted_life_leech"], 0.);
+    assert!(!r_bh_off.skill_use.contains_key("life_leech_seconds"));
+    assert!(
+        r_bh_off
+            .skill_use
+            .get("unresisted_mana_leech")
+            .copied()
+            .unwrap_or_default()
+            > 0.
+    );
+
+    let mut bh_on = bh.clone();
+    activate(&mut bh_on, BloodHarvest);
+    bh_on
+        .active_buff_qualities
+        .push(("BloodHarvestReservationPlayer".into(), 20));
+    let r_bh_on = checked(run(bh_on));
+    let bh_on_row = &r_bh_on.buff_stats["BloodHarvestReservationPlayer"];
+    approx(bh_on_row["blood_harvest_active"], 1.);
+    approx(bh_on_row["blood_harvest_duration_seconds"], 11.);
+    approx(r_bh_on.skill_use["vampiric_boost_active"], 1.);
+    // Vampiric Boost grants +30% more Physical Damage and +30% Physical Attack Life Leech on Strikes.
+    approx(
+        r_bh_on.metrics[&MainHandAvgHit],
+        r_bh_off.metrics[&MainHandAvgHit] * 1.30,
+    );
+    approx(
+        r_bh_on.skill_use["unresisted_life_leech"],
+        r_bh_on.metrics[&MainHandAvgHit] * 0.40,
+    );
+
+    // Non-Strike skill with Blood Harvest ON does NOT receive Vampiric Boost.
+    let mut bh_spell = fire_spell();
+    bh_spell
+        .active_buffs
+        .push(("BloodHarvestReservationPlayer".into(), 19));
+    activate(&mut bh_spell, BloodHarvest);
+    let r_bh_spell = checked(run(bh_spell));
+    assert!(!r_bh_spell.skill_use.contains_key("vampiric_boost_active"));
+
+    // 3. FlamewalkerPlayer Ignited Ground (Lv19: 1011..1517 -> avg 1264, spread radius 20 dm = 2.0m).
+    let fw = "FlamewalkerPlayer";
+    let mut fw_base = fire_spell();
+    fw_base.active_buffs.push((fw.into(), 19));
+    let r_fw0 = checked(run(fw_base.clone()));
+    approx(r_fw0.buff_stats[fw]["ground_ignite_dps"], 1264. * 0.20);
+    approx(r_fw0.buff_stats[fw]["ignite_duration_seconds"], 5.);
+    approx(r_fw0.buff_stats[fw]["ignite_spread_radius_m"], 2.);
+
+    // Scales with Fire/Elemental/Area damage (+50%), Ignite Magnitude (+20%), Enemy Fire Res (25% -> 0.75),
+    // Shock's +20% Enemy Damage Taken (1.20), and AoE (Q20 = +20% AoE -> 2.1m),
+    // but NOT with Spell, Attack, or Hit-only damage modifiers (`damage_vs_shocked_enemies_+%`).
+    let mut fw_scaled = fw_base.clone();
+    fw_scaled.active_buff_qualities.push((fw.into(), 20));
+    fw_scaled.scenario.enemy_resists[1] = 25.;
+    activate(&mut fw_scaled, EnemyShocked);
+    fw_scaled.packets.push(jewellery(
+        "fw-scale",
+        &[
+            ("fire_damage_+%", 30.),
+            ("area_damage_+%", 20.),
+            ("ignite_effect_+%", 20.),
+            ("spell_damage_+%", 100.),
+            ("attack_damage_+%", 100.),
+            ("damage_vs_shocked_enemies_+%", 100.),
+        ],
+    ));
+    let r_fw_scaled = checked(run(fw_scaled));
+    approx(
+        r_fw_scaled.buff_stats[fw]["ground_ignite_dps"],
+        1264. * 1.50 * 0.20 * 1.20 * 0.75 * 1.20,
+    );
+    approx(r_fw_scaled.buff_stats[fw]["ignite_spread_radius_m"], 2.1);
+
+    // DealNoDot zeroes Flamewalker ground ignite and omits spread radius.
+    let mut fw_nodot = fw_base;
+    fw_nodot
+        .packets
+        .push(jewellery("nodot", &[("deal_no_damage_over_time", 1.)]));
+    let r_fw_nodot = checked(run(fw_nodot));
+    approx(r_fw_nodot.buff_stats[fw]["ground_ignite_dps"], 0.);
+    assert!(!r_fw_nodot.buff_stats[fw].contains_key("ignite_spread_radius_m"));
+
+    // 4. SupportUruksSmeltingPlayer cross-break stacking stat classifies as `complex_mechanic` (fail-closed).
+    let mut demo = physical(100.);
+    demo.active_buffs.push(level_20("HeraldOfIcePlayer"));
+    link_buff(&mut demo, "HeraldOfIcePlayer", "SupportUruksSmeltingPlayer");
+    let r_demo = run(demo);
+    assert_rejected_stat(
+        &r_demo,
+        "complex_mechanic",
+        "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%",
+    );
 }

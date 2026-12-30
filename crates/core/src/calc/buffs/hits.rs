@@ -33,6 +33,11 @@ enum Source {
     },
     Weapon(f64),
     Overkill(f64, f64),
+    IgnitedGround {
+        min: f64,
+        max: f64,
+        spread_radius: f64,
+    },
 }
 
 impl Hit {
@@ -62,12 +67,42 @@ impl Hit {
         }
         let raw = damage_row(pack, level, quality);
         let set = raw.set?;
-        if raw.effect_only(owner) {
+        let fire_idx = crate::DamageType::Fire.idx();
+        let ignited_ground = has("Persistent")
+            && has("DamageOverTime")
+            && has("CreatesGroundEffect")
+            && raw.range.is_some_and(|r| {
+                r.source == T::SECONDARY
+                    && r.min[fire_idx] > 0.
+                    && r.max[fire_idx] >= r.min[fire_idx]
+                    && r.min
+                        .iter()
+                        .zip(r.max)
+                        .enumerate()
+                        .all(|(i, (&lo, hi))| i == fire_idx || (lo == 0. && hi == 0.))
+            });
+        if raw.effect_only(owner) && !ignited_ground {
             return None;
         }
         let mut tags = raw.hit_tags(owner, pack);
         let mut multiplier = 1.;
-        let source = if has_ci(&set.implicit_stats, "always_ignite")
+        let source = if ignited_ground {
+            let base = raw.range?;
+            tags |= base.source;
+            stats.retain(|id, _| BaseRange::channel(id).is_none());
+            local.count += 2;
+            let spread_radius = stats
+                .remove("flamewalker_ignite_proliferation_radius")
+                .unwrap_or_else(|| owner.constant("flamewalker_ignite_proliferation_radius"));
+            if spread_radius > 0. {
+                local.count += 1;
+            }
+            Source::IgnitedGround {
+                min: base.min[fire_idx],
+                max: base.max[fire_idx],
+                spread_radius,
+            }
+        } else if has_ci(&set.implicit_stats, "always_ignite")
             && let Some(&fire) = raw
                 .stats
                 .get("herald_of_ash_%_overkill_damage_as_fire_attack_damage")
@@ -173,7 +208,7 @@ impl Hit {
             apply(hand, ctx, hit);
         };
         match self.source {
-            Source::Overkill(..) => {}
+            Source::Overkill(..) | Source::IgnitedGround { .. } => {}
             Source::Intrinsic {
                 slot,
                 base,
@@ -255,6 +290,19 @@ impl Hit {
     ) -> T {
         let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
         if let Source::Overkill(_, fire) = self.source {
+            return if p.unscaled_ignite(build, self.tags, fire).0 > 0. {
+                T::IGNITE
+            } else {
+                T::NONE
+            };
+        }
+        if let Source::IgnitedGround { min, max, .. } = self.source {
+            let fire = (min + max)
+                * 0.5
+                * p.mult(
+                    K::Damage,
+                    self.tags | T::damage_ctx(crate::DamageType::Fire),
+                );
             return if p.unscaled_ignite(build, self.tags, fire).0 > 0. {
                 T::IGNITE
             } else {
@@ -472,6 +520,32 @@ impl BuffInput {
             row.insert("ignite_duration_seconds".into(), duration);
             can_ignite = dps > 0.;
             applied = true;
+        } else if let Source::IgnitedGround {
+            min,
+            max,
+            spread_radius,
+        } = hit.source
+        {
+            // `Stats.datc64` marks `secondary_{minimum,maximum}_base_fire_damage` `IsScalable = true`,
+            // and `SS[9804]` (`FlamewalkerPlayer`) carries `Area`, `Fire`, `Hit`, `is_area_damage`,
+            // and `display_skill_deals_secondary_damage`. Scale the virtual Fire hit basis by
+            // applicable non-hit-only Damage modifiers (Fire/Elemental/Area/generic), then settle
+            // Ignite via `unscaled_ignite` (Magnitude, Faster, Duration, enemy Fire/Chaos res & DoT taken).
+            let fire = (min + max)
+                * 0.5
+                * p.mult(K::Damage, tags | T::damage_ctx(crate::DamageType::Fire));
+            let (dps, duration) = p.unscaled_ignite(build, tags, fire);
+            row.insert("ground_ignite_dps".into(), dps);
+            row.insert("ignite_duration_seconds".into(), duration);
+            can_ignite = dps > 0.;
+            if can_ignite && spread_radius > 0. {
+                let area = p.mult(K::AreaOfEffect, tags | T::AREA);
+                row.insert(
+                    "ignite_spread_radius_m".into(),
+                    crate::calc::area_radius(spread_radius, area),
+                );
+            }
+            applied = true;
         }
         let (sources, reject_spread) = if applied {
             let own = local.view(TargetSel::Player, snap);
@@ -604,7 +678,9 @@ fn report_settled_buff_hit(
         row.insert("critical_weakness_on_hit".into(), 0.);
     }
     if can_ignite && let Some(radius) = p.ignite_spread_radius(tags) {
-        row.insert("ignite_spread_radius_m".into(), radius);
+        row.entry("ignite_spread_radius_m".into())
+            .and_modify(|r| *r = r.max(radius))
+            .or_insert(radius);
         false
     } else {
         affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx())

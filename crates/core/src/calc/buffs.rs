@@ -56,6 +56,36 @@ pub(crate) struct LocalBonuses {
 }
 
 impl LocalBonuses {
+    pub(crate) fn bind_overflowing_chalice(
+        &mut self,
+        set: &SkillStatSetRecord,
+        pack: &GamePack,
+        ms_per_s: f64,
+    ) -> bool {
+        let has_cd = self.added_cooldown.is_some()
+            || pack
+                .skill_level_slice(&set.effect_id, 0)
+                .iter()
+                .any(|lv| lv.cooldown_ms > 0);
+        if !has_cd || ms_per_s <= 0. {
+            return false;
+        }
+        self.mods.add(
+            TargetSel::Player,
+            K::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice),
+            super::mod_store::ModEntry {
+                skill_only: true,
+                mode: crate::AggMode::Base,
+                val: ms_per_s / 1000.,
+                req: TagMask::NONE,
+                exc: TagMask::NONE,
+                tags: Vec::new(),
+            },
+        );
+        self.count += 1;
+        true
+    }
+
     pub(crate) fn curse_mult(
         &self,
         conditions: &std::collections::BTreeSet<crate::ConditionKey>,
@@ -91,6 +121,29 @@ fn take_stats<const N: usize>(
         .then(|| keys.map(|k| stats.remove(k).unwrap()))
 }
 
+fn take_attrition(stats: &mut BTreeMap<&str, f64>) -> Option<[f64; 3]> {
+    const KEYS: [&str; 3] = [
+        "skill_attrition_hit_damage_+%_final_vs_rare_or_unique_enemy_per_second_ever_in_presence_up_to_max",
+        "skill_attrition_presence_max_seconds",
+        "skill_attrition_culling_strike_at_x_or_more_stacks",
+    ];
+    if *stats.get(KEYS[0])? <= 0. || *stats.get(KEYS[1])? < 0. {
+        return None;
+    }
+    take_stats(stats, KEYS)
+}
+
+fn take_blood_harvest(stats: &mut BTreeMap<&str, f64>) -> Option<f64> {
+    const KEYS: [&str; 2] = [
+        "skill_grants_gain_blood_tithe_instead_of_recovering_life_from_leech_if_no_blood_harvest",
+        "skill_grants_lose_all_blood_tithe_when_at_x_to_gain_blood_harvest",
+    ];
+    if *stats.get(KEYS[0])? != 1. || *stats.get(KEYS[1])? <= 0. {
+        return None;
+    }
+    take_stats(stats, KEYS).map(|[_, threshold]| threshold)
+}
+
 pub(crate) struct BuffInput {
     spell: Option<spell::Grant>,
     limit: Option<f64>,
@@ -104,6 +157,9 @@ pub(crate) struct BuffInput {
     pub(crate) local: LocalBonuses,
     barrage: Option<[f64; 3]>,
     barrier: Option<[f64; 3]>,
+    pub(super) attrition: Option<[f64; 3]>,
+    barkskin_pct: Option<f64>,
+    pub(super) blood_harvest: Option<f64>,
     pub(super) charge_interval: Option<f64>,
     grant: Option<TagMask>,
     demon_loss_per_minute: Option<f64>,
@@ -228,6 +284,16 @@ impl BuffInput {
                 "aegis_recharge_delay_ms",
             ],
         );
+        let attrition = take_attrition(stats);
+        const BARKSKIN: &str = "barkskin_armour_to_gain_as_%_of_energy_shield_lost_to_enemy_hits";
+        let barkskin_pct = stats
+            .get(BARKSKIN)
+            .copied()
+            .filter(|&v| v > 0.)
+            .inspect(|_| {
+                stats.remove(BARKSKIN);
+            });
+        let blood_harvest = take_blood_harvest(stats);
         let cry = warcry::Warcry::take(stats);
         let activation = marks::Activation::take(stats, &mut local, pack, level.level);
         let duration = stats
@@ -285,6 +351,9 @@ impl BuffInput {
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             barrage,
             barrier,
+            attrition,
+            barkskin_pct,
+            blood_harvest,
             spell,
             limit,
             charge_kind: spell::charge_kind(set),
@@ -393,6 +462,38 @@ impl BuffInput {
         if let Some(cycle) = &self.cycle {
             cycle.relevant_vars(vars);
         }
+        if self.attrition.is_some() {
+            vars.insert(V::AttritionSeconds);
+            conds.insert(C::EnemyRareOrUnique);
+        }
+        if self.barkskin_pct.is_some() {
+            vars.insert(V::EsLostToHitsRecently);
+        }
+        if self.blood_harvest.is_some() {
+            conds.insert(C::BloodHarvest);
+        }
+        if self.has_overflowing_chalice() {
+            conds.insert(C::OverflowingChalice);
+        }
+    }
+
+    pub(super) fn has_overflowing_chalice(&self) -> bool {
+        self.cooldown_ms.is_some()
+            && self.local.mods.contains(K::NamedBuffDuration(
+                crate::rules::NamedBuff::OverflowingChalice,
+            ))
+    }
+
+    pub(super) fn has_blood_harvest(&self) -> bool {
+        self.blood_harvest.is_some()
+    }
+
+    pub(super) fn barkskin_armour(&self, snap: &StatSnapshot) -> Option<(f64, f64)> {
+        let pct = self.barkskin_pct?;
+        let raw = snap.var(crate::ScenarioVar::EsLostToHitsRecently);
+        let lost = if raw.is_finite() { raw.max(0.) } else { 0. };
+        let cap = snap.equipped_armour.max(0.);
+        Some(((lost * pct / 100.).min(cap), cap))
     }
 
     pub(super) fn bind_global(&mut self, slot: &StatSlot) -> bool {
@@ -562,6 +663,7 @@ impl BuffInput {
                 p.exposures(tags, [0.; 5], Some(events), &mut put)
             });
         self.settle_geometry_and_duration(mods, snap, p, &mut put);
+        self.settle_persistent_buffs(snap, p, &mut put);
         let mut barrage_repeats = 0.;
         if let Some([per, ..]) = self.barrage {
             let (charges, double, left) = p.charge_use(TagMask::FRENZY);
@@ -877,6 +979,49 @@ impl BuffInput {
             if let Some(ms) = self.delay {
                 put("curse_delay_seconds", ms * delay / 1000.0);
             }
+        }
+    }
+
+    fn settle_persistent_buffs(
+        &self,
+        snap: &StatSnapshot,
+        p: super::ModView<'_>,
+        put: &mut impl FnMut(&str, f64),
+    ) {
+        if let Some([per_sec, max_seconds, cull_threshold]) = self.attrition {
+            let max_s = max_seconds.max(0.);
+            let cull = cull_threshold.max(0.);
+            let raw = snap.var(crate::ScenarioVar::AttritionSeconds);
+            let stacks = if raw.is_finite() {
+                raw.floor().clamp(0., max_s)
+            } else {
+                0.
+            };
+            let rare = snap.has_cond(crate::ConditionKey::EnemyRareOrUnique);
+            put("attrition_stacks", stacks);
+            put("attrition_max_stacks", max_s);
+            put("attrition_cull_threshold_stacks", cull);
+            put(
+                "attrition_hit_more_pct",
+                if rare { per_sec * stacks } else { 0. },
+            );
+            put(
+                "attrition_culling_active",
+                f64::from(rare && stacks >= cull),
+            );
+        }
+        if let Some((gained, cap)) = self.barkskin_armour(snap) {
+            put("barkskin_armour_cap", cap);
+            put("barkskin_armour_gained", gained);
+        }
+        if let Some(threshold) = self.blood_harvest {
+            let dur_s = self.duration.unwrap_or(10_000.) / 1000. * p.duration_mult(self.tags);
+            put("blood_tithe_threshold", threshold);
+            put("blood_harvest_duration_seconds", dur_s);
+            put(
+                "blood_harvest_active",
+                f64::from(snap.has_cond(crate::ConditionKey::BloodHarvest)),
+            );
         }
     }
 

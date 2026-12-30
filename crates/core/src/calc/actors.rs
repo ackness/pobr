@@ -664,6 +664,9 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::Flag(FlagId::GrantExecutioner | FlagId::DestroyOnKill) => {
                 !scope.is_src && v0 == 1.
             }
+            ModKey::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice) => {
+                scope.is_src && roll > 0. && self.build.skill_cooldown_ms.is_some()
+            }
             ModKey::NamedBuffDuration(_)
             | ModKey::StackGain(_)
             | ModKey::StackLoss(_)
@@ -1283,10 +1286,15 @@ pub(super) fn stage2_actor_inputs(
     if let Some(grants) = router.archon {
         inject_archon_grants(&mut router.mods, grants);
     }
+    let has_overflowing_chalice = router.mods.contains(ModKey::NamedBuffDuration(
+        crate::rules::NamedBuff::OverflowingChalice,
+    )) || buffs.iter().any(|b| b.has_overflowing_chalice());
     buffs::inject_actor_buffs(
         &mut router.mods,
         init_snap,
         has_puppet_consumer(build, buffs, ctx),
+        has_overflowing_chalice,
+        buffs,
     );
 
     let settled_weapons = settle_weapons(&build.weapons, &router.local_w, build.weapon_quality);
