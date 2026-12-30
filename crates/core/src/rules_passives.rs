@@ -519,6 +519,10 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
         ("pin_stops_enemies", K::Flag(F::EnemyCannotAct), FLAG, TM::NONE, C::EnemyPinned),
+        ("bloodlust_reveal_weakness", K::Flag(F::RevealWeakness), FLAG, TM::NONE, C::EnemyRareOrUnique),
+        ("damage_+%_final_against_bloodlusting_enemies", K::Damage, MORE, TM::NONE, C::EnemyHasOpenWeakness),
+        ("movement_speed_+%_against_bloodlusting_enemies", K::MovementSpeed, INC, TM::NONE, C::OpenWeaknessInPresence),
+        ("skill_speed_+%_against_bloodlusting_enemies", K::Speed, INC, TM::NONE, C::OpenWeaknessInPresence),
         ("pinned_enemies_have_impale_magnitude_on_self_+%", K::ImpaleMagnitude, INC, TM::NONE, C::EnemyPinnedByYou),
         ("aggravate_bleeding_when_inflicted_vs_enemies_on_jagged_ground_chance_%", K::AggravateBleedChance, PERCENT, TM::BLEED, C::EnemyOnJaggedGround),
         ("pinned_enemies_have_hex_time_does_not_tick", K::Flag(F::InfiniteCurseDuration), FLAG, TM::CURSE, C::EnemyPinnedByYou),

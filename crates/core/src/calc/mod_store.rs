@@ -1223,6 +1223,12 @@ impl<'a> ModView<'a> {
         }
         if k == ModKey::Damage {
             *inc += self.strength_and_spell_increases(c);
+            // The client grants one 20% bonus for a visible open segment, regardless of overlap.
+            if self.snap.has_cond(ConditionKey::EnemyHasOpenWeakness)
+                && self.flag(FlagId::RevealWeakness, TagMask::NONE)
+            {
+                *more *= 1.2;
+            }
             if c.matches(TagMask::ELEM, TagMask::NONE) {
                 *more *= 1. + self.snap.pinnacle / 100.;
             }

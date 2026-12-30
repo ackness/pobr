@@ -2065,6 +2065,45 @@ fn gem_tags_and_corruption_follow_the_owner_and_level_only_once() {
 }
 
 #[test]
+fn target_weakness_and_presence_speed_are_independent_config_inputs() {
+    for (open, nearby, hit, aps) in [
+        (false, true, 100., 1.4),
+        (true, false, 150., 1.),
+        (true, true, 150., 1.4),
+    ] {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch"/><Config>
+            <Input name="enemyIsBoss" string="Pinnacle"/>
+            <Input name="conditionEnemyHasOpenWeakness" boolean="{open}"/>
+            <Input name="conditionOpenWeaknessEnemyPresence" boolean="{nearby}"/>
+        </Config></PathOfBuilding2>"#
+        );
+        let mut b = physical(100.);
+        b.scenario = import_without_pack(&xml).build.scenario;
+        add_passives(
+            &mut b,
+            "weakness",
+            &[
+                ("bloodlust_reveal_weakness", 1.),
+                ("damage_+%_final_against_bloodlusting_enemies", 25.),
+                ("movement_speed_+%_against_bloodlusting_enemies", 20.),
+                ("skill_speed_+%_against_bloodlusting_enemies", 40.),
+            ],
+        );
+        assert_values(
+            b.clone(),
+            [
+                (MainHandAvgHit, hit),
+                (CombinedAps, aps),
+                (MovementSpeed, if nearby { 120. } else { 100. }),
+            ],
+        );
+        b.scenario.conditions.remove(&ConditionKey::EnemyUnique);
+        assert_values(b, [(MainHandAvgHit, if open { 125. } else { 100. })]);
+    }
+}
+
+#[test]
 fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
     let bad = r#"<PathOfBuilding2><Build level="80" className="Witch"/><Config>
         <Input name="conditionLowMana" boolean="true"/>

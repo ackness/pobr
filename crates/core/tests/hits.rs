@@ -2161,6 +2161,43 @@ fn action_penalties_scale_equipped_speed_without_changing_normal_movement() {
 }
 
 #[test]
+fn overgrowth_changes_only_the_selected_plant_and_scales_expiry_inversely() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit, AreaOfEffect, SkillDurationSec]);
+    for id in ["VineArrowPlayer", "ThrashingVinesPlayer", "EntanglePlayer"] {
+        let b = skill(id, 20);
+        let before = run(b.clone());
+        let after = run(with_condition(&b, ConditionKey::PlantOvergrown, true));
+        assert_same_unsupported(&after, &before);
+        assert!(
+            after
+                .relevant_conditions
+                .contains(&ConditionKey::PlantOvergrown)
+        );
+        if id == "EntanglePlayer" {
+            approx(before.metrics[&SkillDurationSec], 8.);
+            approx(after.metrics[&SkillDurationSec], 8. / 0.75);
+        } else {
+            for metric in [MainHandAvgHit, AreaOfEffect] {
+                assert!(before.metrics[&metric] > 0., "{id} {metric:?}");
+                approx(after.metrics[&metric], 1.5 * before.metrics[&metric]);
+            }
+        }
+    }
+    let mut invalid = fire_spell();
+    invalid.active_skill_types.push("Plant".into());
+    add_stat(
+        &mut invalid,
+        "invalid",
+        "entangle_duration_speed_+%_when_wet",
+        -100.,
+    );
+    assert_reason(
+        &eval_build(invalid, &[SkillDurationSec]),
+        "invalid_effect_cycle",
+    );
+}
+
+#[test]
 fn wildsurge_scales_storm_and_plant_spells_once_and_costs_stay_local() {
     let run = |b| pack_eval(b, &[MainHandAvgHit, SkillDuration]);
     for (id, damage, duration, cost) in [

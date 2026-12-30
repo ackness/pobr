@@ -34,6 +34,9 @@ pub enum ConditionKey {
     MeleeHitRecently,
     CritRecently,
     EnemyMarked,
+    EnemyHasOpenWeakness,
+    OpenWeaknessInPresence,
+    PlantOvergrown,
     EnemyImmobilised,
     EnemyFrozen,
     EnemyFrozenByBrittleArmour,
@@ -590,6 +593,7 @@ pub enum NamedBuff {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ValueExpr {
     Slot(usize),
+    DurationFromExpiryRate(usize),
     Const(f64),
     Scale {
         slot: usize,
@@ -633,6 +637,13 @@ impl ValueExpr {
         let get = |i: usize| slots.get(i).map_or(0.0, |s| s.value);
         Some(match *self {
             Self::Slot(i) => get(i),
+            Self::DurationFromExpiryRate(i) => {
+                let rate = 100. + slots.get(i)?.value;
+                if !rate.is_finite() || rate <= 0. {
+                    return None;
+                }
+                100. * (100. / rate - 1.)
+            }
             Self::Const(c) => c,
             Self::Scale { slot, factor } => get(slot) * factor,
             Self::IfEnabled { slot, flag_slot } => match get(flag_slot) {

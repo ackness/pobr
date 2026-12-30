@@ -593,8 +593,24 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("active_skill_damage_+%_final_while_dual_wielding", K::Damage, MORE, TM::NONE, C::DualWielding),
         ("active_skill_attack_speed_+%_final_while_dual_wielding", K::Speed, MORE, TM::ATTACK, C::DualWielding),
     ])?;
+    // The fissure expires more slowly. This scales duration by the inverse rate.
+    reg.register_single(
+        "entangle_duration_speed_+%_when_wet",
+        vec![modifier(
+            T::SupportedSkill,
+            K::SkillDuration,
+            MORE,
+            TM::PLANT,
+            TM::NONE,
+            ValueExpr::DurationFromExpiryRate(0),
+            vec![C::PlantOvergrown.into()],
+        )],
+    )?;
     #[rustfmt::skip]
     reg_tagged(reg, T::SupportedSkill, &[
+        ("plant_skill_damage_+%_final_when_wet", K::Damage, MORE, TM::PLANT, C::PlantOvergrown),
+        ("vine_arrow_area_of_effect_+%_final_when_wet", K::AreaOfEffect, MORE, TM::PLANT, C::PlantOvergrown),
+        ("awakened_forest_area_of_effect_+%_final_when_wet", K::AreaOfEffect, MORE, TM::PLANT, C::PlantOvergrown),
         ("support_steadfast_stun_threshold_+%_final_while_channelling", K::StunThreshold, MORE, TM::NONE, C::Channelling),
         ("support_steadfast_ailment_threshold_+%_final_while_channelling", K::AilmentThreshold, MORE, TM::NONE, C::Channelling),
         ("empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance", K::InvertResChance, PERCENT, TM::ELEM, C::EmpoweredAttack),

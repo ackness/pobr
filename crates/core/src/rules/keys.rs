@@ -172,6 +172,7 @@ pub enum FlagId {
     NearbyExposure,
     EnemyCountsAsLowLife,
     EnemyCountsAsFullLife,
+    RevealWeakness,
     EnemyMaimed,
     EnemyCannotAct,
     EnemyBlinded,
