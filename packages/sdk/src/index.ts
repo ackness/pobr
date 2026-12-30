@@ -193,6 +193,7 @@ export interface CoverageGate {
   modeled_slots: number;
   no_combat_slots: number;
   unsupported: UnsupportedEntry[];
+  excluded?: UnsupportedEntry[];
   ambiguous: string[];
 }
 
@@ -261,6 +262,7 @@ export interface BatchEvalResult {
   values: number[];
   complete: boolean[];
   unsupported_counts: number[];
+  excluded_counts?: number[];
   added_unsupported_counts: number[];
 }
 

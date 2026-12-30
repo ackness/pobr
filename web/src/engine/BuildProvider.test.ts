@@ -2374,3 +2374,44 @@ test("ResultsRail renders safely with passives and no active skill before and af
   await pendingEval.resolve(evaluation(0));
   expect(app.container.textContent ?? "").toContain(en["overview.diagNoSkill"]);
 });
+
+test("ResultsRail distinguishes excluded-only and mixed coverage statuses without labeling excluded as unsupported", async () => {
+  const ws = createBlankWorkspace("ExcludedStatus");
+  ws.builds[0].stages[0].build = {
+    ...createBlankBuild(),
+    skill_level: ["ArcPlayer", 20],
+  };
+  let nextReport: EvalReport = {
+    ...evaluation(500),
+    complete: false,
+    coverage_gate: {
+      modeled_slots: 10,
+      no_combat_slots: 0,
+      unsupported: [],
+      excluded: [
+        { instance_id: "belt", stat_id: "gain_rare_monster_mods_on_kill_ms", value: 60000, reason: "in_game_random_effect" },
+        { instance_id: "jewel", stat_id: "local_unique_jewel_alternate_tree_seed", value: 42, reason: "unmodeled_alternate_tree" },
+      ],
+      ambiguous: [],
+    },
+  };
+  await using app = createWorkbench({ eval: async () => nextReport });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(ResultsRail));
+  await edit(tabs.a.runEval);
+  const excludedOnlyText = app.container.textContent ?? "";
+  expect(excludedOnlyText).toContain(formatMessage("en", "topbar.coverageExcluded", { count: 2 }));
+  expect(excludedOnlyText).not.toContain("Incomplete");
+
+  nextReport = {
+    ...nextReport,
+    coverage_gate: {
+      ...nextReport.coverage_gate,
+      unsupported: [{ instance_id: "ring", stat_id: "gap", value: 1, reason: "unmapped_stat_id" }],
+    },
+  };
+  await edit(tabs.a.runEval);
+  expect(app.container.textContent ?? "").toContain(
+    formatMessage("en", "topbar.coverageMixed", { unsupported: 1, excluded: 2 }),
+  );
+});

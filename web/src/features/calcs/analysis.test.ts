@@ -69,6 +69,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
     values: [205.5, 4, 3, 2, 100, 91.25, 0, 0, 1, 80],
     complete: [true, false],
     unsupported_counts: [0, 2],
+    excluded_counts: [0, 1],
   }));
   const result = await fullDps(createBlankBuild(), groups, batch, signal);
   expect(batch).toHaveBeenCalledTimes(1);
@@ -97,8 +98,8 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
   expect("linked_group_actives" in batch.mock.calls[0][0][0][0]).toBe(false);
   expect(result).toEqual({
     rows: [
-      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0 },
-      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2 },
+      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0, excluded: 0 },
+      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2, excluded: 1 },
     ],
     total: 296.75,
     complete: false,
@@ -400,6 +401,33 @@ test("inspectSources and overviewSupportCount prefer Core-normalized report.link
 
   // Older reports omitting `linked_supports` fall back cleanly to `build.linked_supports`.
   expect(overviewSupportCount(buildWithSibling, report)).toBe(2);
+
+  // Excluded coverage entries attach to their owning source with `excluded: true` separately from `unsupported`.
+  const excludedReport: EvalReport = {
+    ...subsetReport,
+    complete: false,
+    coverage_gate: {
+      modeled_slots: 1,
+      no_combat_slots: 0,
+      unsupported: [{ instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id" }],
+      excluded: [
+        { instance_id: "ring", stat_id: "gain_rare_monster_mods_on_kill_ms", value: 60000, reason: "in_game_random_effect" },
+      ],
+      ambiguous: [],
+    },
+  };
+  const ringSource = inspectBuild({ packets: [packet("ring")] }, { ring1: "ring" }, excludedReport)
+    .byInstance.get("ring")!;
+  expect(ringSource.stats).toEqual([
+    { instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id" },
+    {
+      instance_id: "ring",
+      stat_id: "gain_rare_monster_mods_on_kill_ms",
+      value: 60000,
+      reason: "in_game_random_effect",
+      excluded: true,
+    },
+  ]);
 });
 
 test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () => {

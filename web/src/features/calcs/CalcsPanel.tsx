@@ -3,6 +3,7 @@ import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
+import { coverageCounts, formatCoverageLabel } from "../../engine/coverage";
 import { formatMetricValue } from "../../engine/format";
 import { METRIC_GROUPS, type UnsupportedEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
@@ -14,15 +15,24 @@ import { LocalStats } from "./LocalStats";
 import { useSourceLabels } from "./sourceLabels";
 
 const filters = {
-  all: "calcs.filterAll", input: "calcs.filterInput", live: "calcs.filterLive", complex: "calcs.filterComplex",
-  combat: "calcs.filterCombat", flask: "calcs.filterFlaskCharm", buff: "calcs.filterBuffs", parse: "calcs.filterParse",
+  all: "calcs.filterAll",
+  input: "calcs.filterInput",
+  live: "calcs.filterLive",
+  complex: "calcs.filterComplex",
+  deferred: "calcs.filterDeferred",
+  combat: "calcs.filterCombat",
+  flask: "calcs.filterFlaskCharm",
+  buff: "calcs.filterBuffs",
+  parse: "calcs.filterParse",
 } as const;
 type CoverageFilter = keyof typeof filters;
+type LedgerEntry = UnsupportedEntry & { excluded: boolean };
 
-function category({ reason, stat_id }: UnsupportedEntry): CoverageFilter {
+function category({ reason, stat_id, excluded }: LedgerEntry): CoverageFilter {
   if (reason.startsWith("missing_scenario_input:")) return "input";
   if (reason === "in_game_random_effect") return "live";
   if (reason === "complex_mechanic") return "complex";
+  if (excluded || reason === "unmodeled_alternate_tree") return "deferred";
   if (reason.startsWith("unmodeled_buff_") || reason === "unmodeled_curse_stat" || reason === "conflicting_duplicate_buff") return "buff";
   if (reason === "unmatched_item_line" || reason === "ambiguous_item_line") return "parse";
   return /flask|charm|^local_(max_)?charges/i.test(stat_id) || reason.includes("flask") ? "flask" : "combat";
@@ -46,14 +56,18 @@ export function CalcsPanel() {
   const evalReport = labels.report;
   const metrics = evalReport?.metrics ?? {};
   const gate = evalReport?.coverage_gate;
-  const complete = evalReport?.complete;
+  const counts = coverageCounts(gate);
+  const complete = evalReport?.complete && counts.total === 0;
   const CoverageIcon = complete ? CheckCircle2Icon : AlertTriangleIcon;
   const activeStats = evalReport?.active_skill_stats ?? {};
   const q = search.trim().toLowerCase();
 
   const issues = useMemo(() => {
-    const groups = new Map<CoverageFilter, UnsupportedEntry[]>();
-    const all = gate?.unsupported ?? [];
+    const groups = new Map<CoverageFilter, LedgerEntry[]>();
+    const all: LedgerEntry[] = [
+      ...(gate?.unsupported ?? []).map((u) => ({ ...u, excluded: false })),
+      ...(gate?.excluded ?? []).map((u) => ({ ...u, excluded: true })),
+    ];
     groups.set("all", all);
     for (const issue of all) {
       const key = category(issue);
@@ -77,13 +91,9 @@ export function CalcsPanel() {
     <div className="space-y-5">
       <PanelHeader title={t("calcs.title")} description={t("calcs.desc")}>
         {gate && tab !== "full" && (
-          <Badge variant={complete ? "positive" : "warning"}>
+          <Badge variant={complete ? "positive" : counts.unsupported > 0 ? "warning" : "neutral"}>
             <CoverageIcon className="size-3.5" aria-hidden="true" />
-            {complete
-              ? t("topbar.coverageComplete")
-              : t("topbar.coverageIncomplete", {
-                  count: gate.unsupported.length + gate.ambiguous.length,
-                })}
+            {formatCoverageLabel(t, complete, counts.unsupported, counts.excluded)}
           </Badge>
         )}
       </PanelHeader>
@@ -166,7 +176,7 @@ export function CalcsPanel() {
 
       {tab === "coverage" && gate ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-3 max-w-lg">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-2xl">
             <div className="surface-card p-3 text-center">
               <div className="text-xs text-muted">{t("results.modeledSlots")}</div>
               <div className="text-xl font-semibold text-positive tabular-nums mt-1">
@@ -177,6 +187,18 @@ export function CalcsPanel() {
               <div className="text-xs text-muted">{t("results.noCombatSlots")}</div>
               <div className="text-xl font-semibold text-fg tabular-nums mt-1">
                 {gate.no_combat_slots}
+              </div>
+            </div>
+            <div className="surface-card p-3 text-center">
+              <div className="text-xs text-muted">
+                {t("results.excludedHeading", { count: counts.excluded })}
+              </div>
+              <div
+                className={`text-xl font-semibold tabular-nums mt-1 ${
+                  counts.excluded > 0 ? "text-fg-subtle" : "text-positive"
+                }`}
+              >
+                {counts.excluded}
               </div>
             </div>
             <div className="surface-card p-3 text-center">
@@ -227,7 +249,7 @@ export function CalcsPanel() {
                       <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
                         <td className="px-3 text-fg wrap-anywhere">{u.stat_id}</td>
                         <td className="px-3 text-right tabular-nums text-primary">{u.value}</td>
-                        <td className="min-w-28 px-3 text-warning font-sans wrap-anywhere">
+                        <td className={`min-w-28 px-3 font-sans wrap-anywhere ${u.excluded ? "text-fg-subtle" : "text-warning"}`}>
                           {labels.reason(u.reason)}
                         </td>
                         <td

@@ -43,7 +43,8 @@ export function AttributionView({
           );
     if (query && !stats.length && !name.toLowerCase().includes(query)) return null;
     const result = data?.get(s);
-    const unsupported = s.stats.filter((x) => x.reason).length + s.ambiguous.length;
+    const unsupported = s.stats.filter((x) => x.reason && !x.excluded).length + s.ambiguous.length;
+    const excluded = s.stats.filter((x) => x.reason && x.excluded).length;
     return (
       <div key={s.id} className="py-2">
         <details open={query ? true : undefined}>
@@ -53,6 +54,11 @@ export function AttributionView({
             {unsupported > 0 && (
               <span className="text-warning ml-2">
                 {t("results.unsupportedHeading", { count: unsupported })}
+              </span>
+            )}
+            {excluded > 0 && (
+              <span className="text-fg-subtle ml-2">
+                {t("results.excludedHeading", { count: excluded })}
               </span>
             )}
           </summary>
@@ -69,7 +75,11 @@ export function AttributionView({
                 </span>
                 <code className="break-all">{x.stat_id}</code>
                 <span className="font-mono tabular-nums">{x.value}</span>
-                {x.reason && <span className="text-warning wrap-anywhere">{reason(x.reason)}</span>}
+                {x.reason && (
+                  <span className={`${x.excluded ? "text-fg-subtle" : "text-warning"} wrap-anywhere`}>
+                    {reason(x.reason)}
+                  </span>
+                )}
               </li>
             ))}
           </ul>

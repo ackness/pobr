@@ -7,6 +7,7 @@ import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { ENEMY_TIERS, useBuild, type EnemyTierId } from "../../engine/BuildProvider";
+import { coverageCounts, formatCoverageLabel } from "../../engine/coverage";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { METRIC_IDS, type MetricId } from "../../engine/types";
@@ -163,8 +164,8 @@ export function ResultsRail() {
   const hero = (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0
     ? "minion_dps" : "combined_dps";
   const gate = report?.coverage_gate;
-  const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
-  const complete = report?.complete && !issues;
+  const { unsupported, excluded, total: issues } = coverageCounts(gate);
+  const complete = report?.complete && issues === 0;
   const status = evalError ? (
     <span className="text-negative">{t("results.errorTitle")}</span>
   ) : !report ? (
@@ -172,7 +173,9 @@ export function ResultsRail() {
   ) : complete ? (
     <span className="text-positive">{t("topbar.coverageComplete")}</span>
   ) : (
-    <span className="text-warning">{t("topbar.coverageIncomplete", { count: issues })}</span>
+    <span className={unsupported > 0 ? "text-warning" : "text-fg-subtle"}>
+      {formatCoverageLabel(t, complete, unsupported, excluded)}
+    </span>
   );
   const resistances = ([
     ["fire_res", locale === "en" ? "F" : "火", "text-[var(--color-fire)]", 75],

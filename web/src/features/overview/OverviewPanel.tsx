@@ -13,6 +13,7 @@ import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
+import { coverageCounts, formatCoverageLabel } from "../../engine/coverage";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { isReward } from "../../engine/questRewards";
 import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
@@ -323,7 +324,7 @@ export function OverviewPanel() {
     ? localizeMinion(minion, catalog?.minionById.get(minion)?.name ?? minion)
     : skill;
   const gate = report?.coverage_gate;
-  const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
+  const { unsupported, excluded, total: issues } = coverageCounts(gate);
   const complete = report?.complete && !issues;
 
   function link(route: WorkbenchRoute, text: string, color = "text-primary") {
@@ -382,7 +383,11 @@ export function OverviewPanel() {
     }), "items"]);
   }
   if (report && !complete) {
-    const text = issues ? t("overview.diagIncomplete", { count: issues }) : t("plan.incomplete");
+    const text = unsupported > 0 && excluded === 0
+      ? t("overview.diagIncomplete", { count: unsupported })
+      : issues > 0
+        ? formatCoverageLabel(t, complete, unsupported, excluded)
+        : t("plan.incomplete");
     warnings.push(["coverage", text, "calcs"]);
   }
 
@@ -482,11 +487,12 @@ export function OverviewPanel() {
               title={t("results.coverageTitle")}
               action={link("calcs", t("results.inspectCoverage"))}
             >
-              <dl className="grid grid-cols-3 gap-2 text-center">
+              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                 {([
                   ["results.modeledSlots", gate.modeled_slots, "text-positive"],
                   ["results.noCombatSlots", gate.no_combat_slots, "text-fg-subtle"],
-                  ["plan.incomplete", issues, complete ? "text-positive" : "text-warning"],
+                  ["results.excludedSlots", excluded, excluded > 0 ? "text-fg-subtle" : "text-positive"],
+                  ["plan.incomplete", unsupported, unsupported > 0 ? "text-warning" : "text-positive"],
                 ] as const).map(([key, count, color]) => (
                   <div key={key} className="rounded-app-sm bg-surface-raised/60 px-1.5 py-2">
                     <dt className="text-[0.6875rem] text-muted">{t(key)}</dt>
