@@ -366,6 +366,7 @@ pub enum ModKey {
     ArmourAppliesToElem,
     DeflectionRating,
     DeflectChanceLuck,
+    EvadeChanceLuck,
     DeflectedDamagePct,
     RevivalSpeed,
     ArmourToStunThreshold,

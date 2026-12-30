@@ -60,7 +60,6 @@ const DERIVED_CONDS: &[C] = &[
     C::AffectedByDamagingAilment,
     C::EnemyChilled,
     C::EnemyHighAlert,
-    C::TotemActive,
     C::ConsumedEnduranceChargeRecently,
     C::DetonationHit,
     C::TwoDifferentActiveOfferings,

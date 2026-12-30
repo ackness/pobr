@@ -877,6 +877,23 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
     // Unrelated metric on the same build stays complete.
     assert_complete(&eval_build(no_acc, &[MaxLife]));
 
+    let mut glancing = evasion_build(4000., Some(1000.));
+    add_passives(
+        &mut glancing,
+        "luck",
+        &[
+            ("keystone_glancing_blows", 1.),
+            ("base_deflection_rating_%_of_evasion_rating", 100.),
+            ("maximum_chance_to_evade_is_40%", 1.),
+        ],
+    );
+    let r = assert_values(glancing, [(EvadeChance, 16.)]);
+    let first = 18. / 37.;
+    approx(
+        r.self_effects["deflection"]["deflect_chance_pct"],
+        100. * first * (2. - first),
+    );
+
     // Zero evasion requires no accuracy. A player with evasion has a 95% cap.
     for (evasion, accuracy, expected) in [
         (0., None, 0.),
@@ -1358,6 +1375,55 @@ fn self_and_deflected_hit_immunities_keep_distinct_scopes() {
         approx(row["deflected_hit_immune"], 1.);
         assert!(!row.contains_key("immune"));
     }
+}
+
+#[test]
+fn slot_multipliers_preserve_other_sources_and_use_the_global_increases_once() {
+    let mut b = passive_build(
+        "slot",
+        &[
+            ("double_evasion_rating_from_gloves_helmets_boots", 1.),
+            ("halve_evasion_rating_from_body", 1.),
+            ("body_armour_evasion_rating_+%", 20.),
+            ("global_armour_evasion_energy_shield_+%", 50.),
+            (
+                "armour_from_equipped_boots_+%_final_while_totem_active",
+                50.,
+            ),
+            ("extra_damage_taken_from_crit_+%_while_totem_active", -50.),
+        ],
+    );
+    b.base_life = 1200.;
+    b.base_evasion = 100.;
+    b.skip_base_implicits = true;
+    for (id, armour, evasion) in [
+        (BODY_ARMOUR, 100., 400.),
+        (
+            "Metadata/Items/Armours/Helmets/FourHelmetStrDex1",
+            100.,
+            100.,
+        ),
+        ("Metadata/Items/Armours/Boots/FourBootsStrDex1", 200., 200.),
+        (
+            "Metadata/Items/Armours/Gloves/FourGlovesStrDex1",
+            100.,
+            300.,
+        ),
+    ] {
+        equip_armour(&mut b, SlotKind::Armour, id, [armour, evasion, 0., 0.]);
+    }
+    let ev = 100. * 1.5 + 400. * 1.7 * 0.5 + 600. * 1.5 * 2.;
+    set_var(&mut b, pobr_core::ScenarioVar::IncomingCritBonus, 100.);
+    let idle = assert_pack(
+        b.clone(),
+        [(Evasion, ev), (Armour, 750.), (FireMaxHit, 600.)],
+    );
+    assert!(
+        idle.relevant_conditions
+            .contains(&ConditionKey::TotemActive)
+    );
+    activate(&mut b, ConditionKey::TotemActive);
+    assert_pack(b, [(Evasion, ev), (Armour, 900.), (FireMaxHit, 800.)]);
 }
 
 #[test]

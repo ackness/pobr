@@ -160,6 +160,8 @@ impl TagMask {
     pub const EQUIPMENT: Self = Self::bit(136);
     pub const BONE: Self = Self::bit(137);
     pub const DEFILER: Self = Self::bit(138);
+    pub const BOOTS: Self = Self::bit(139);
+    pub const GLOVES: Self = Self::bit(140);
     pub const INDIRECT: Self = Self::PROXY
         .or(Self::TOTEM)
         .or(Self::TRAP)
@@ -363,9 +365,11 @@ mod tests {
                 | TagMask::JAGGED_GROUND
                 | TagMask::EQUIPMENT
                 | TagMask::BONE
-                | TagMask::DEFILER)
+                | TagMask::DEFILER
+                | TagMask::BOOTS
+                | TagMask::GLOVES)
                 .count_ones(),
-            11
+            13
         );
         assert_eq!(TagMask::from_u128(1), TagMask::ATTACK);
         assert_eq!(

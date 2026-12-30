@@ -398,7 +398,7 @@ struct HitPoolSetup {
 /// Cross-stage intermediate scalars (never exported directly in `Survival`).
 #[derive(Default)]
 struct SurvivalState {
-    pieces: [[f64; 3]; 4],
+    pieces: [[f64; 3]; 6],
     keys: Keystones,
     ground: bool,
     despair: bool,
@@ -511,14 +511,23 @@ impl<'a> SurvivalPass<'a> {
             return (scale(gain).max(0.), fixed.unwrap_or(pool), total);
         }
         let value = fixed.unwrap_or_else(|| {
-            const SLOTS: [TagMask; 4] = [TM::BODY_ARMOUR, TM::HELMET, TM::SHIELD, TM::FOCUS];
+            const SLOTS: [TagMask; 6] = [
+                TM::BODY_ARMOUR,
+                TM::HELMET,
+                TM::SHIELD,
+                TM::FOCUS,
+                TM::BOOTS,
+                TM::GLOVES,
+            ];
+            // Only replace the global scaling already included for this piece.
+            let global_pct = 100. + inc;
             let bonus = self
                 .s
                 .pieces
                 .into_iter()
                 .zip(SLOTS)
                 .filter(|&(p, _)| p[idx] > 0.)
-                .map(|(p, m)| p[idx] * v.eval(sk, m, 0.) / 100.)
+                .map(|(p, m)| p[idx] * (v.eval(sk, m, global_pct) - global_pct) / 100.)
                 .sum::<f64>();
             scale(pool + gain) + bonus * more
         });
@@ -586,7 +595,7 @@ impl<'a> SurvivalPass<'a> {
         [self.snap.shield_armour, self.snap.shield_evasion, _] = shield;
         self.snap.focus_es = focus[2];
         self.snap.gloves_armour = gloves[0];
-        self.s.pieces = [body, helmet, shield, focus];
+        self.s.pieces = [body, helmet, shield, focus, boots, gloves];
 
         let none = TM::NONE;
         if self.player().flag(F::Feral, none) {
@@ -1017,8 +1026,10 @@ impl<'a> SurvivalPass<'a> {
         if v.flag(F::EnemyAccuracyFalloff, none) {
             accuracy = accuracy.map(|a| v.accuracy_at_range(a, 1.));
         }
-        self.out.evade_chance = rating_chance(self.out.evasion, accuracy, 0.25, 95.)
-            .map(|pct| pct.min(v.eval(K::MaxEvade, none, 95.)));
+        self.out.evade_chance = rating_chance(self.out.evasion, accuracy, 0.25, 95.).map(|pct| {
+            let capped = pct.min(v.eval(K::MaxEvade, none, 95.));
+            reroll(capped, v.base(K::EvadeChanceLuck, none))
+        });
         self.out.deflection_rating = v.eval(K::DeflectionRating, none, 0.).max(0.);
         // The 0.5.0 curve caps the first roll. Luck changes the outcome, not the rating.
         self.snap.deflect_chance = rating_chance(self.out.deflection_rating, accuracy, 0.12, 150.);

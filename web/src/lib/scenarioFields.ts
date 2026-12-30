@@ -168,6 +168,7 @@ const enemy = {
   enemy_outside_cursed_ground: ["Enemy outside Cursed Ground", "敌人在诅咒地面之外", "敵人在詛咒地面之外"],
   enemy_has_open_weakness: ["Target has an Open Weakness", "目标弱点暴露", "目標具有開放弱點"],
   open_weakness_in_presence: ["Enemy with an Open Weakness in your Presence", "你周围有弱点暴露的敌人", "周圍敵人具有開放弱點"],
+  totem_active: ["You have a Totem", "你拥有图腾", "你擁有圖騰"],
   plant_overgrown: ["Plant is Overgrown", "植物已蔓生", "植物已過度生長"],
   enemy_marked: ["Enemy Marked", "敌人被印记", "敵人被印記"],
   enemy_bleeding: ["Enemy Bleeding", "敌人流血", "敵人流血"],

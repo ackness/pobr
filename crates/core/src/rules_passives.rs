@@ -469,6 +469,43 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         }
     }
     reg.register_single("keystone_wildsurge_incantation", wildsurge)?;
+    reg.register_single(
+        "keystone_glancing_blows",
+        vec![
+            mt(
+                T::Player,
+                K::EvadeChanceLuck,
+                FLAT,
+                TM::NONE,
+                vec![Tag::Scale(-1.)],
+            ),
+            m(T::Player, K::DeflectChanceLuck, FLAT, TM::NONE),
+        ],
+    )?;
+    reg.register_single(
+        "double_evasion_rating_from_gloves_helmets_boots",
+        [TM::HELMET, TM::GLOVES, TM::BOOTS]
+            .map(|slot| {
+                mt(
+                    T::Player,
+                    K::SlotEvasionPct,
+                    MORE,
+                    slot,
+                    vec![Tag::Scale(100.)],
+                )
+            })
+            .into(),
+    )?;
+    reg.register_single(
+        "halve_evasion_rating_from_body",
+        vec![mt(
+            T::Player,
+            K::SlotEvasionPct,
+            MORE,
+            TM::BODY_ARMOUR,
+            vec![Tag::Scale(-50.)],
+        )],
+    )?;
     register_conditions(reg)?;
     // Current default Surge duration is eight seconds, including the old minion-death ID.
     let surge = |event| {
@@ -571,6 +608,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
         ("pin_stops_enemies", K::Flag(F::EnemyCannotAct), FLAG, TM::NONE, C::EnemyPinned),
+        ("armour_from_equipped_boots_+%_final_while_totem_active", K::SlotArmourPct, MORE, TM::BOOTS, C::TotemActive),
         ("bloodlust_reveal_weakness", K::Flag(F::RevealWeakness), FLAG, TM::NONE, C::EnemyRareOrUnique),
         ("damage_+%_final_against_bloodlusting_enemies", K::Damage, MORE, TM::NONE, C::EnemyHasOpenWeakness),
         ("movement_speed_+%_against_bloodlusting_enemies", K::MovementSpeed, INC, TM::NONE, C::OpenWeaknessInPresence),
@@ -733,6 +771,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final", K::EnemyThreshold, MORE, TM::STUN, C::EnemyInPresence),
         ("ignites_apply_fire_resistance_+", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyIgnitedByYou),
         ("pinned_enemies_have_damage_+%", K::Damage, INC, TM::NONE, C::EnemyPinnedByYou),
+        ("extra_damage_taken_from_crit_+%_while_totem_active", K::CritMult, INC, TM::NONE, C::TotemActive),
         ("freeze_applies_cold_resistance_+", K::EnemyResist, PERCENT, TM::COLD, C::EnemyFrozen),
         ("enemies_in_presence_have_fire_resistance_%", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyInPresence),
         ("enemies_chaos_resistance_%_while_cursed", K::EnemyResist, PERCENT, TM::CHAOS, C::EnemyCursedByYou),
