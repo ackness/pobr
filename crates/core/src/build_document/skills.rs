@@ -25,13 +25,47 @@ impl SkillGroup {
             .flat_map(|s| &s.additional_granted_effects)
     }
 
+    fn grant_owner<'a>(&'a self, pack: Option<&'a GamePack>, sup_id: &str) -> Option<&'a Gem> {
+        let first = self.enabled(false).next()?;
+        let Some(pack) = pack else {
+            return Some(first);
+        };
+        if self.enabled(false).nth(1).is_none() {
+            return Some(first);
+        }
+        let sup_sets: Vec<_> = self
+            .enabled(true)
+            .filter_map(|s| pack.primary_skill_set(&s.skill_id))
+            .collect();
+        let Some(target_idx) = sup_sets.iter().position(|s| s.effect_id == sup_id) else {
+            return Some(first);
+        };
+        self.enabled(false)
+            .find(|gem| {
+                pack.primary_skill_set(&gem.skill_id).is_some_and(|owner| {
+                    crate::resolve::gems::expand_grant_closure(pack, owner, &sup_sets).0[target_idx]
+                })
+            })
+            .or(Some(first))
+    }
+
     fn main<'a>(&'a self, pack: Option<&'a GamePack>) -> Option<(&'a Gem, Option<&'a String>)> {
         let i = self.main_active_skill.checked_sub(1)?;
         if let Some(gem) = self.enabled(false).nth(i) {
             return Some((gem, None));
         }
-        let id = self.granted(pack).nth(i - self.enabled(false).count())?;
-        Some((self.enabled(false).next()?, Some(id)))
+        let grant_idx = i - self.enabled(false).count();
+        let (sup_id, id) = self
+            .enabled(true)
+            .filter_map(move |s| pack?.primary_skill_set(&s.skill_id))
+            .flat_map(|s| {
+                s.additional_granted_effects
+                    .iter()
+                    .map(move |g| (s.effect_id.as_str(), g))
+            })
+            .nth(grant_idx)?;
+        let owner = self.grant_owner(pack, sup_id)?;
+        Some((owner, Some(id)))
     }
 
     fn normalize_selection(&mut self) {
@@ -485,14 +519,14 @@ fn project_main_group<'a>(
         b.skill_level = Some((id.clone(), gem.level));
     }
     b.skill_corrupted = gem.corrupted;
-    let is_meta_child = granted.is_none()
-        && rpn.is_some_and(|r| {
-            b.meta_links
-                .get(id)
-                .is_some_and(|(h, _)| r.active_ids.first() == Some(&h.as_str()))
-        });
-    b.skill_detached_from_meta =
-        granted.is_none() && b.meta_links.contains_key(id) && !is_meta_child;
+    let host_id = &gem.skill_id;
+    let in_meta_host_group = rpn.is_some_and(|r| {
+        b.meta_links
+            .get(host_id)
+            .is_some_and(|(h, _)| r.active_ids.first() == Some(&h.as_str()))
+    });
+    let is_meta_child = granted.is_none() && in_meta_host_group;
+    b.skill_detached_from_meta = b.meta_links.contains_key(host_id) && !in_meta_host_group;
     let mut skip = None;
     if granted.is_none() {
         let mut active = group.enabled(false);
@@ -696,26 +730,20 @@ fn semantic_support_applies(
     }
 }
 
-fn merge_rpn_types(
+fn mark_rpn_claims(
     pack: &GamePack,
     ok: &mut [bool],
     sup_sets: &[&crate::SkillStatSetRecord],
     actor_set: &crate::SkillStatSetRecord,
     types: &[String],
-    is_minion: bool,
+    (matched, conflict): (&[bool], &[bool]),
     multi: bool,
-) -> (Vec<bool>, Vec<bool>) {
-    let n = sup_sets.len();
-    if types.is_empty() {
-        return (vec![false; n], vec![false; n]);
-    }
-    let (matched, conflict) = crate::resolve::eval_actor_rpn(types, sup_sets, is_minion);
-    for (i, (&m, &c)) in matched.iter().zip(&conflict).enumerate() {
+) {
+    for (i, (&m, &c)) in matched.iter().zip(conflict).enumerate() {
         if (m || c) && (!multi || semantic_support_applies(pack, actor_set, types, sup_sets[i])) {
             ok[i] = true;
         }
     }
-    (matched, conflict)
 }
 
 fn merge_rpn_set(
@@ -724,34 +752,16 @@ fn merge_rpn_set(
     sup_sets: &[&crate::SkillStatSetRecord],
     set: &crate::SkillStatSetRecord,
     multi: bool,
-) -> Vec<bool> {
-    let (pm, pc) = merge_rpn_types(pack, ok, sup_sets, set, &set.skill_types, false, multi);
-    if set.minion_skill_types.is_empty() {
-        return pm.into_iter().zip(pc).map(|(m, c)| m && !c).collect();
-    }
-    let minion_types = crate::resolve::minion_rpn_types(&set.skill_types, &set.minion_skill_types);
-    let (mm, mc) = merge_rpn_types(pack, ok, sup_sets, set, &minion_types, true, multi);
-    (0..sup_sets.len())
-        .map(|i| (pm[i] || mm[i]) && !pc[i] && !mc[i])
-        .collect()
-}
-
-fn expand_support_grants(
-    pack: &GamePack,
-    ok: &mut [bool],
-    sup_sets: &[&crate::SkillStatSetRecord],
-    applied: &[bool],
-    multi: bool,
 ) {
-    let children: Vec<_> = sup_sets
-        .iter()
-        .zip(applied)
-        .filter(|(_, is_applied)| **is_applied)
-        .flat_map(|(sup, _)| &sup.additional_granted_effects)
-        .filter_map(|gid| pack.primary_skill_set(gid).filter(|s| !s.is_support))
-        .collect();
-    for child in children {
-        merge_rpn_set(pack, ok, sup_sets, child, multi);
+    if !set.skill_types.is_empty() {
+        let (pm, pc) = crate::resolve::eval_actor_rpn(&set.skill_types, sup_sets, false);
+        mark_rpn_claims(pack, ok, sup_sets, set, &set.skill_types, (&pm, &pc), multi);
+    }
+    if !set.minion_skill_types.is_empty() {
+        let minion_types =
+            crate::resolve::minion_rpn_types(&set.skill_types, &set.minion_skill_types);
+        let (mm, mc) = crate::resolve::eval_actor_rpn(&minion_types, sup_sets, true);
+        mark_rpn_claims(pack, ok, sup_sets, set, &minion_types, (&mm, &mc), multi);
     }
 }
 
@@ -762,13 +772,22 @@ fn merge_rpn_set_and_grants(
     set: &crate::SkillStatSetRecord,
     multi: bool,
 ) {
-    let applied = merge_rpn_set(pack, ok, sup_sets, set, multi);
-    for gid in &set.additional_granted_effects {
-        if let Some(child) = pack.primary_skill_set(gid).filter(|s| !s.is_support) {
-            merge_rpn_set(pack, ok, sup_sets, child, multi);
-        }
-    }
-    expand_support_grants(pack, ok, sup_sets, &applied, multi);
+    crate::resolve::gems::expand_grant_closure_with(
+        pack,
+        set,
+        sup_sets,
+        |actor_set, types, matched, conflict| {
+            mark_rpn_claims(
+                pack,
+                ok,
+                sup_sets,
+                actor_set,
+                types,
+                (matched, conflict),
+                multi,
+            );
+        },
+    );
 }
 
 fn filter_active_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {

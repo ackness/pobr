@@ -1,5 +1,5 @@
 //! Gem levels and quality use the socketed gem's tags, independently of support compatibility.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{ResolveCtx, UnsupLog, eval_actor_rpn, has_ci, minion_rpn_types};
 use crate::calc::{PKT_MINION, PKT_PLAYER};
@@ -113,6 +113,106 @@ pub(super) fn combo_part(
     b.resolved_slots += before - slots.len();
 }
 
+fn enqueue_grants<'a>(
+    pack: &'a GamePack,
+    ids: &[String],
+    visited: &mut BTreeSet<&'a str>,
+    queue: &mut Vec<&'a Skill>,
+) {
+    for gid in ids {
+        if let Some(child) = pack.primary_skill_set(gid).filter(|s| !s.is_support)
+            && visited.insert(child.effect_id.as_str())
+        {
+            queue.push(child);
+        }
+    }
+}
+
+fn eval_closure_queue<'a>(
+    pack: &'a GamePack,
+    supports: &[&'a Skill],
+    mut queue: Vec<&'a Skill>,
+    mut visited: BTreeSet<&'a str>,
+    mut expanded_sups: Vec<bool>,
+    mut on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool]),
+) -> (Vec<bool>, Vec<bool>) {
+    let n = supports.len();
+    let mut claimed = vec![false; n];
+    let mut raw_conflict = vec![false; n];
+    let mut head = 0;
+    while head < queue.len() {
+        let actor = queue[head];
+        head += 1;
+        enqueue_grants(
+            pack,
+            &actor.additional_granted_effects,
+            &mut visited,
+            &mut queue,
+        );
+        let (pm, pc) = if actor.skill_types.is_empty() {
+            (vec![false; n], vec![false; n])
+        } else {
+            let res = eval_actor_rpn(&actor.skill_types, supports, false);
+            on_eval(actor, &actor.skill_types, &res.0, &res.1);
+            res
+        };
+        let (mm, mc) = if actor.minion_skill_types.is_empty() {
+            (vec![false; n], vec![false; n])
+        } else {
+            let types = minion_rpn_types(&actor.skill_types, &actor.minion_skill_types);
+            let res = eval_actor_rpn(&types, supports, true);
+            on_eval(actor, &types, &res.0, &res.1);
+            res
+        };
+        for i in 0..n {
+            let c = pc[i] || mc[i];
+            let applied = (pm[i] || mm[i]) && !c;
+            claimed[i] |= applied;
+            raw_conflict[i] |= c;
+            if applied && !expanded_sups[i] {
+                expanded_sups[i] = true;
+                enqueue_grants(
+                    pack,
+                    &supports[i].additional_granted_effects,
+                    &mut visited,
+                    &mut queue,
+                );
+            }
+        }
+    }
+    let conflict = (0..n).map(|i| raw_conflict[i] && !claimed[i]).collect();
+    (claimed, conflict)
+}
+
+/// Fixed-point support eligibility across `owner`, its native granted effects, and any
+/// non-support effects granted by newly claimed supports, invoking `on_eval` per actor.
+pub(crate) fn expand_grant_closure_with<'a>(
+    pack: &'a GamePack,
+    owner: &'a Skill,
+    supports: &[&'a Skill],
+    on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool]),
+) -> (Vec<bool>, Vec<bool>) {
+    let n = supports.len();
+    if n == 0 {
+        return (Vec::new(), Vec::new());
+    }
+    let mut visited = BTreeSet::new();
+    let mut queue = Vec::new();
+    if visited.insert(owner.effect_id.as_str()) {
+        queue.push(owner);
+    }
+    eval_closure_queue(pack, supports, queue, visited, vec![false; n], on_eval)
+}
+
+/// Fixed-point support eligibility closure for `owner` against `supports`.
+pub(crate) fn expand_grant_closure<'a>(
+    pack: &'a GamePack,
+    owner: &'a Skill,
+    supports: &[&'a Skill],
+) -> (Vec<bool>, Vec<bool>) {
+    expand_grant_closure_with(pack, owner, supports, |_, _, _, _| {})
+}
+
 /// A support can apply to the gem that owns the sockets, its granted hit, or both.
 pub(super) fn route_grant(
     pack: &GamePack,
@@ -132,14 +232,27 @@ pub(super) fn route_grant(
             return None;
         }
         pack.find_skill_level(host, 0, *level)?;
-        let (applies, _) = eval_actor_rpn(&owner.skill_types, links, false);
+        // Exclude the selected grant itself so main-skill-only supports stay off parent buffs.
+        let mut visited = BTreeSet::from([id.as_str()]);
+        let mut queue = Vec::new();
+        if visited.insert(owner.effect_id.as_str()) {
+            queue.push(owner);
+        }
+        let (applies, _) = eval_closure_queue(
+            pack,
+            links,
+            queue,
+            visited,
+            vec![false; links.len()],
+            |_, _, _, _| {},
+        );
         let i = links
             .iter()
             .enumerate()
             .position(|(i, s)| applies[i] && s.additional_granted_effects.contains(id))?;
-        Some((host, links[i], applies))
+        Some((host, owner, links[i], applies))
     };
-    let Some((host, source, applies)) = grant() else {
+    let Some((host, owner, source, mut applies)) = grant() else {
         issues.log0(
             "skill_parent",
             b.skill_parent.take().unwrap_or_default(),
@@ -148,12 +261,45 @@ pub(super) fn route_grant(
         return Vec::new();
     };
     b.fixed_trigger_rate = crate::calc::buffs::curse_ground(source).and_then(|g| g.spawn_rate());
-    if !b.active_buffs.iter().any(|(bf, _)| bf == host) {
+    if !b.active_buffs.iter().any(|(bf, _)| bf == host)
+        || (b.skill_detached_from_meta && b.meta_links.contains_key(host))
+    {
         return Vec::new();
     }
-    b.active_buff_supports.retain(|(bf, _)| bf != host);
+    let meta = b
+        .meta_links
+        .get(host)
+        .and_then(|(meta_id, _)| pack.primary_skill_set(meta_id))
+        .filter(|m| !m.skill_types.is_empty());
+    let keep_meta_only = |sup_id: &str| {
+        let Some(meta) = meta else {
+            return false;
+        };
+        let Some(sup_set) = pack.primary_skill_set(sup_id).filter(|s| s.is_support) else {
+            return false;
+        };
+        let (mm, mc) = eval_actor_rpn(&meta.skill_types, &[sup_set], false);
+        if !(mm[0] && !mc[0]) {
+            return false;
+        }
+        let (om, _) = expand_grant_closure(pack, owner, &[sup_set]);
+        !om[0]
+    };
+    b.active_buff_supports
+        .retain(|(bf, sup)| bf != host || keep_meta_only(sup));
+    if let Some(meta) = meta {
+        let (mm, mc) = eval_actor_rpn(&meta.skill_types, links, false);
+        for i in 0..links.len() {
+            applies[i] |= mm[i] && !mc[i];
+        }
+    }
     for (&s, &include) in links.iter().zip(&applies) {
-        if include {
+        if include
+            && !b
+                .active_buff_supports
+                .iter()
+                .any(|(bf, sup)| bf == host && sup == &s.effect_id)
+        {
             b.active_buff_supports
                 .push((host.clone(), s.effect_id.clone()));
         }
@@ -161,33 +307,8 @@ pub(super) fn route_grant(
     applies
 }
 
-fn eval_child_claims(
-    child: &Skill,
-    all_sets: &[&Skill],
-    claimed: &mut [bool],
-    conflict: &mut [bool],
-) {
-    let n = all_sets.len();
-    let (cpm, cpc) = if child.skill_types.is_empty() {
-        (vec![false; n], vec![false; n])
-    } else {
-        eval_actor_rpn(&child.skill_types, all_sets, false)
-    };
-    let (cmm, cmc) = if child.minion_skill_types.is_empty() {
-        (vec![false; n], vec![false; n])
-    } else {
-        let types = minion_rpn_types(&child.skill_types, &child.minion_skill_types);
-        eval_actor_rpn(&types, all_sets, true)
-    };
-    for i in 0..n {
-        let c = cpc[i] || cmc[i];
-        claimed[i] |= (cpm[i] || cmm[i]) && !c;
-        conflict[i] |= c;
-    }
-}
-
 /// A support linked to a parent skill may validly support a non-support child
-/// granted by the parent skill or by an applicable linked support.
+/// granted by the parent skill or by an applicable linked support (transitively).
 pub(super) fn granted_child_claims(
     pack: &GamePack,
     b: &BuildSpec,
@@ -196,30 +317,38 @@ pub(super) fn granted_child_claims(
     (mm, mc): (&[bool], &[bool]),
 ) -> (Vec<bool>, Vec<bool>) {
     let n = all_sets.len();
-    let (mut claimed, mut conflict) = (vec![false; n], vec![false; n]);
     if n == 0 {
-        return (claimed, conflict);
+        return (Vec::new(), Vec::new());
     }
-    let owner = b
+    let mut visited = BTreeSet::new();
+    let mut queue = Vec::new();
+    if let Some(owner) = b
         .skill_level
         .as_ref()
         .and_then(|(id, _)| pack.primary_skill_set(id))
-        .filter(|s| !s.is_support);
-    let applicable_sups = all_sets
-        .iter()
-        .enumerate()
-        .filter(|&(j, _)| !pc[j] && !mc[j] && (pm[j] || mm[j]))
-        .map(|(_, &s)| s);
-    for cid in owner
-        .into_iter()
-        .chain(applicable_sups)
-        .flat_map(|s| s.additional_granted_effects.iter())
+        .filter(|s| !s.is_support)
     {
-        if let Some(child) = pack.primary_skill_set(cid).filter(|s| !s.is_support) {
-            eval_child_claims(child, all_sets, &mut claimed, &mut conflict);
+        visited.insert(owner.effect_id.as_str());
+        enqueue_grants(
+            pack,
+            &owner.additional_granted_effects,
+            &mut visited,
+            &mut queue,
+        );
+    }
+    let mut expanded = vec![false; n];
+    for (j, &sup) in all_sets.iter().enumerate() {
+        if !pc[j] && !mc[j] && (pm[j] || mm[j]) {
+            expanded[j] = true;
+            enqueue_grants(
+                pack,
+                &sup.additional_granted_effects,
+                &mut visited,
+                &mut queue,
+            );
         }
     }
-    (claimed, conflict)
+    eval_closure_queue(pack, all_sets, queue, visited, expanded, |_, _, _, _| {})
 }
 
 #[derive(Default, Clone, Copy)]

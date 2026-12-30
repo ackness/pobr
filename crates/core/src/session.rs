@@ -316,6 +316,7 @@ impl Session {
             hydrate_projected_pack_minion_links(&mut build, pack);
             let ctx = GroupLinkContext::capture(&build, pack);
             build.normalize_linked_group_links(pack);
+            sync_projected_buff_supports(&mut build, pack);
             ctx
         });
         Ok(Self {
@@ -629,6 +630,15 @@ fn hydrate_projected_pack_minion_links(build: &mut BuildSpec, pack: &GamePack) {
     }
 }
 
+fn linked_buff_target(build: &BuildSpec) -> Option<&str> {
+    let target = build
+        .skill_parent
+        .as_deref()
+        .or_else(|| build.skill_level.as_ref().map(|(id, _)| id.as_str()))?;
+    let detached = build.skill_detached_from_meta && build.meta_links.contains_key(target);
+    (!detached).then_some(target)
+}
+
 fn remove_linked_support_has_target(
     build: &BuildSpec,
     group_ctx: Option<&GroupLinkContext>,
@@ -637,14 +647,12 @@ fn remove_linked_support_has_target(
     build.linked_supports.iter().any(|s| s == id)
         || build.linked_support_levels.iter().any(|(s, _)| s == id)
         || group_ctx.is_some_and(|ctx| ctx.has_support(id))
-        || (build.skill_parent.is_none()
-            && !build.is_detached_from_meta()
-            && build.skill_level.as_ref().is_some_and(|(main_id, _)| {
-                build
-                    .active_buff_supports
-                    .iter()
-                    .any(|(bf, sup)| bf == main_id && sup == id)
-            }))
+        || linked_buff_target(build).is_some_and(|target| {
+            build
+                .active_buff_supports
+                .iter()
+                .any(|(bf, sup)| bf == target && sup == id)
+        })
 }
 
 fn apply_group_buff_diff(
@@ -823,6 +831,11 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
             build.linked_group_supports.clear();
             build.active_minion.clone_from(active_minion);
             build.has_squire = *has_squire;
+            if let Some(parent) = skill_parent.as_deref()
+                && !(*skill_detached_from_meta && build.meta_links.contains_key(parent))
+            {
+                build.active_buff_supports.retain(|(bf, _)| bf != parent);
+            }
         }
         P::LinkSupport { id, buffs } => {
             let mut added = false;
@@ -849,13 +862,10 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
             }
             build.linked_supports.retain(|s| s != id);
             build.linked_support_levels.retain(|(s, _)| s != id);
-            if build.skill_parent.is_none()
-                && !build.is_detached_from_meta()
-                && let Some((main_id, _)) = &build.skill_level
-            {
+            if let Some(target) = linked_buff_target(build).map(str::to_owned) {
                 build
                     .active_buff_supports
-                    .retain(|(bf, sup)| bf != main_id || sup != id);
+                    .retain(|(bf, sup)| bf != &target || sup != id);
             }
         }
         P::RemoveBuff { id } => build.remove_buff(id),

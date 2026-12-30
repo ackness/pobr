@@ -1,7 +1,7 @@
 import { useCallback } from "react";
-import { type CatalogIndex } from "./catalog";
+import { evalSkillTypeRpn, type CatalogIndex } from "./catalog";
 import type { ParsedGemMeta, ParsedSkillGroup } from "./pobXmlMeta";
-import type { BuildSpec, SimulationPatch } from "./types";
+import type { BuildSpec, SimulationPatch, UiSkillEntry } from "./types";
 import { createEntryId, type BuildStageEntry } from "./workspaceStore";
 import type { UpdateStage } from "./useWorkspace";
 
@@ -321,6 +321,50 @@ export function syncSkillGroups(
 
 type SelectedGem = ParsedGemMeta & { parentId?: string; trigger?: BuildSpec["trigger_group"] };
 
+function supportMatchesActor(support: UiSkillEntry, actor: UiSkillEntry): boolean {
+  if (!actor.types?.length) return false;
+  const types = new Set(actor.types);
+  return (
+    evalSkillTypeRpn(types, support.allowed, true) &&
+    !evalSkillTypeRpn(types, support.excluded, false)
+  );
+}
+
+function activeClaimsSupport(
+  ownerId: string,
+  targetSupportId: string,
+  supports: readonly UiSkillEntry[],
+  catalog: CatalogIndex,
+): boolean {
+  const root = catalog.skillById.get(ownerId);
+  if (!root || root.is_support) return false;
+  const visited = new Set<string>([root.id]);
+  const queue: UiSkillEntry[] = [root];
+  const expanded = new Set<string>();
+  const enqueue = (ids?: readonly string[]) => {
+    for (const gid of ids ?? []) {
+      const child = catalog.skillById.get(gid);
+      if (child && !child.is_support && !visited.has(child.id)) {
+        visited.add(child.id);
+        queue.push(child);
+      }
+    }
+  };
+  for (let head = 0; head < queue.length; head++) {
+    const actor = queue[head]!;
+    enqueue(actor.additional_granted_effects);
+    for (const sup of supports) {
+      if (!supportMatchesActor(sup, actor)) continue;
+      if (sup.id === targetSupportId) return true;
+      if (!expanded.has(sup.id)) {
+        expanded.add(sup.id);
+        enqueue(sup.additional_granted_effects);
+      }
+    }
+  }
+  return false;
+}
+
 export function enabledActiveGem(
   group: ParsedSkillGroup,
   catalog: CatalogIndex | null,
@@ -338,12 +382,36 @@ export function enabledActiveGem(
   }
   // PoB2 numbers support-granted effects after the active gems.
   const granted = group.gems.flatMap((g) =>
-    g.isSupport && g.enabled ? catalog?.skillById.get(g.skillId)?.additional_granted_effects ?? [] : [],
+    g.isSupport && g.enabled
+      ? (catalog?.skillById.get(g.skillId)?.additional_granted_effects ?? []).map(
+          (skillId) => ({ supportId: g.skillId, skillId }),
+        )
+      : [],
   );
-  const skillId = granted[index - active.length];
-  if (!skillId) return;
-  const { skillId: parentId, level, corrupted } = active[0];
-  return { parentId, skillId, nameSpec: skillId, level, corrupted, quality: 0, enabled: true, isSupport: false, statSetIndex: 0 };
+  const grant = granted[index - active.length];
+  if (!grant) return;
+  const supports = catalog
+    ? group.gems
+        .filter((g) => g.isSupport && g.enabled)
+        .map((g) => catalog.skillById.get(g.skillId))
+        .filter((s): s is UiSkillEntry => !!s)
+    : [];
+  const host =
+    active.length > 1 && catalog
+      ? active.find((g) => activeClaimsSupport(g.skillId, grant.supportId, supports, catalog)) ?? active[0]
+      : active[0];
+  const { skillId: parentId, level, corrupted } = host;
+  return {
+    parentId,
+    skillId: grant.skillId,
+    nameSpec: grant.skillId,
+    level,
+    corrupted,
+    quality: 0,
+    enabled: true,
+    isSupport: false,
+    statSetIndex: 0,
+  };
 }
 
 function linkedSupports(group: ParsedSkillGroup) {
@@ -363,7 +431,8 @@ function isDetachedFromMeta(
   group: ParsedSkillGroup,
   gem: SelectedGem,
 ): boolean {
-  const host = !gem.parentId ? build.meta_links?.[gem.skillId]?.[0] : undefined;
+  const targetId = gem.parentId ?? gem.skillId;
+  const host = build.meta_links?.[targetId]?.[0];
   if (!host) return false;
   const activeIds = activeSkillIds(group.gems.filter((g) => !g.isSupport && g.enabled));
   return activeIds[0] !== host;
