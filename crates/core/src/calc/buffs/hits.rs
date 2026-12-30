@@ -357,13 +357,10 @@ fn has_explicit_ailment_base(
 ) -> bool {
     let has_base_entry = |view: crate::calc::ModView<'_>, ctx: T| {
         view.entries(K::AilmentChance, ctx)
-            .any(|e| e.mode == crate::AggMode::Base)
+            .any(|e| e.mode == crate::AggMode::Base && view.entry_value(e).is_some())
     };
     if has_base_entry(own, tags | kind.ailment_ctx()) {
         return true;
-    }
-    if !matches!(kind, T::BLEED | T::POISON) {
-        return false;
     }
     hands.iter().any(|h| {
         let source = match kind {

@@ -9125,6 +9125,79 @@ fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
     assert!(!r_wd_global_psn.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
     assert!(!r_wd_global_psn.buff_stats[wd_hit].contains_key("shock_chance_pct"));
 
+    // Secondary hits honor global explicit `base_chance_to_ignite_%` and `base_chance_to_shock_%`
+    // (including additive/multiplicative scaling), while omitting both keys when no explicit base exists.
+    let mut comet_wd_elem_no_base = with_sword(skill("CometPlayer", 20));
+    comet_wd_elem_no_base.active_buffs.push(level_20(wd));
+    set_var(
+        &mut comet_wd_elem_no_base,
+        ScenarioVar::WindDancerStacks,
+        3.,
+    );
+    add_passives(
+        &mut comet_wd_elem_no_base,
+        "elem_atk",
+        &[
+            ("attack_minimum_added_fire_damage", 100.),
+            ("attack_maximum_added_fire_damage", 100.),
+            ("attack_minimum_added_lightning_damage", 100.),
+            ("attack_maximum_added_lightning_damage", 100.),
+            ("ignite_chance_+%", 50.),
+            ("shock_chance_+%", 50.),
+        ],
+    );
+    let r_wd_elem_no_base = checked(run(comet_wd_elem_no_base));
+    for absent in [
+        "ignite_chance_pct",
+        "shock_chance_pct",
+        "ignite_chance_mult",
+        "shock_chance_mult",
+    ] {
+        assert!(
+            !r_wd_elem_no_base.buff_stats[wd_hit].contains_key(absent),
+            "unexpected {absent} in {:?}",
+            r_wd_elem_no_base.buff_stats[wd_hit]
+        );
+    }
+
+    for (base_pct, inc_pct, expected) in [(100., 0., 100.), (40., 50., 60.)] {
+        let mut comet_wd_ign = with_sword(skill("CometPlayer", 20));
+        comet_wd_ign.active_buffs.push(level_20(wd));
+        set_var(&mut comet_wd_ign, ScenarioVar::WindDancerStacks, 3.);
+        add_passives(
+            &mut comet_wd_ign,
+            "fire_ign",
+            &[
+                ("attack_minimum_added_fire_damage", 100.),
+                ("attack_maximum_added_fire_damage", 100.),
+                ("base_chance_to_ignite_%", base_pct),
+                ("ignite_chance_+%", inc_pct),
+            ],
+        );
+        let r_wd_ign = checked(run(comet_wd_ign));
+        assert!(r_wd_ign.buff_stats[wd_hit]["main_hand_avg_hit"] > 100.);
+        approx(r_wd_ign.buff_stats[wd_hit]["ignite_chance_pct"], expected);
+        assert!(!r_wd_ign.buff_stats[wd_hit].contains_key("shock_chance_pct"));
+
+        let mut comet_wd_shk = with_sword(skill("CometPlayer", 20));
+        comet_wd_shk.active_buffs.push(level_20(wd));
+        set_var(&mut comet_wd_shk, ScenarioVar::WindDancerStacks, 3.);
+        add_passives(
+            &mut comet_wd_shk,
+            "ltg_shk",
+            &[
+                ("attack_minimum_added_lightning_damage", 100.),
+                ("attack_maximum_added_lightning_damage", 100.),
+                ("base_chance_to_shock_%", base_pct),
+                ("shock_chance_+%", inc_pct),
+            ],
+        );
+        let r_wd_shk = checked(run(comet_wd_shk));
+        assert!(r_wd_shk.buff_stats[wd_hit]["main_hand_avg_hit"] > 100.);
+        approx(r_wd_shk.buff_stats[wd_hit]["shock_chance_pct"], expected);
+        assert!(!r_wd_shk.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
+    }
+
     // WindDancerPlayer + 50% weapon local stun buildup + Overwhelming Strike (node 57388):
     // secondary hit `stun_buildup_mult` consumes crit-weighted `ResolvedHit.stun_buildup`
     // (150% at 0% crit, 172.5% at 50% crit, 195% at 100% crit).
