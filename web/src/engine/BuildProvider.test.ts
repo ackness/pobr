@@ -598,8 +598,10 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     const triggerBuild = syncSkillGroups(createBlankBuild(), [triggerGroup], [triggerGroup], index);
     expect(triggerBuild.meta_links).toEqual({});
   }
+});
 
-  // Finding #1: Web forwards full group supports plus `linked_group_actives` / `buff_group_actives`
+test("multi-active skill groups forward full supports and active IDs for Core GroupRpn", () => {
+  // Web forwards full group supports plus `linked_group_actives` / `buff_group_actives`
   // for multi-active groups so Core `GroupRpn` is the sole authority (zero Web RPN guessing).
   const groupCatalog = buildCatalogIndex({
     meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
@@ -695,8 +697,9 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     ["ElementalWeaknessPlayer", "SupportHexBloomPlayer"],
   ]);
   expect(soloCurseSynced.buff_group_actives).toBeUndefined();
+});
 
-  // 5. Standalone same-name curse group alongside a Blasphemy meta group marks `skill_detached_from_meta`.
+test("standalone curse alongside Blasphemy syncs skill_detached_from_meta across selection and weapon swaps", async () => {
   const blasphemyCatalog = buildCatalogIndex({
     meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
     classes: [], bases: [], passives: [], minions: [], skills: [
@@ -752,9 +755,9 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   };
   await swapRoundTrip([true, false, false], true, false);
   await swapRoundTrip([false, true, false], false, true);
+});
 
-  // 7. Editing, disabling, re-enabling, or weapon-swapping a skill group preserves original group
-  //    order (no curse priority flip) while keeping unrelated manual buffs in their relative position.
+function buffOrderFixture() {
   const orderCatalog = buildCatalogIndex({
     meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
     classes: [], bases: [], passives: [], minions: [], skills: [
@@ -773,10 +776,26 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     gems: [{ ...gem("EnfeeblePlayer", 19, 12), corrupted: true }, gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true)],
   };
   const enfeebleDisabled: ParsedSkillGroup = { ...enfeeble19, enabled: false };
+  const enfeebleSet1: ParsedSkillGroup = { ...enfeeble19, sets: [true, false, false] };
   const tc20: ParsedSkillGroup = {
     id: "grp_tc", ...groupDefaults,
     gems: [gem("TemporalChainsPlayer", 20, 5)],
   };
+  const soloBase: BuildSpec = {
+    ...syncSkillGroups(createBlankBuild(), [enfeeble19], [enfeeble19], orderCatalog),
+    active_buffs: [["EnfeeblePlayer", 19], ["TemporalChainsPlayer", 20]],
+    active_buff_qualities: [["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ],
+  };
+  return { orderCatalog, enfeeble20, enfeeble19, enfeebleDisabled, enfeebleSet1, tc20, soloBase };
+}
+
+test("editing, disabling, re-enabling, and weapon-swapping skill groups preserve buff priority order", () => {
+  const { orderCatalog, enfeeble20, enfeeble19, enfeebleDisabled, enfeebleSet1, tc20, soloBase } =
+    buffOrderFixture();
   const baseWithManualAfter: BuildSpec = {
     ...syncSkillGroups(createBlankBuild(), [enfeeble20, tc20], [enfeeble20, tc20], orderCatalog),
     active_buffs: [["EnfeeblePlayer", 20], ["TemporalChainsPlayer", 20], ["HeraldOfIcePlayer", 20]],
@@ -838,15 +857,6 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
 
   // Single skill group + trailing manual buff: re-enabling after disabling all group buffs, or
   // swapping Weapon Set 1 -> 2 -> 1 through an empty set, restores group buffs before manual buffs.
-  const soloBase: BuildSpec = {
-    ...syncSkillGroups(createBlankBuild(), [enfeeble19], [enfeeble19], orderCatalog),
-    active_buffs: [["EnfeeblePlayer", 19], ["TemporalChainsPlayer", 20]],
-    active_buff_qualities: [["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5]],
-    active_buff_supports: [
-      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
-      ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
-    ],
-  };
   const soloDisabled = syncSkillGroups(soloBase, [enfeebleDisabled], [enfeeble19, enfeebleDisabled], orderCatalog);
   expect(soloDisabled.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
   const soloReenabled = syncSkillGroups(soloDisabled, [enfeeble19], [enfeebleDisabled, enfeeble19], orderCatalog);
@@ -857,7 +867,6 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
   ]);
 
-  const enfeebleSet1: ParsedSkillGroup = { ...enfeeble19, sets: [true, false, false] };
   const soloSet2 = syncSkillGroups(soloBase, [enfeebleSet1], [enfeebleSet1], orderCatalog, 2);
   expect(soloSet2.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
   const soloSet1 = syncSkillGroups(soloSet2, [enfeebleSet1], [enfeebleSet1], orderCatalog, 1);
@@ -867,8 +876,12 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
     ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
   ]);
+});
 
-  // GPT R3 #3a: Manual Temporal Chains placed BEFORE group Enfeeble keeps its leading curse
+test("weapon swaps and unrelated edits preserve leading and interleaved manual curses without resurrecting removed buffs", async () => {
+  const { orderCatalog, enfeeble20, enfeeble19, enfeebleSet1, soloBase } = buffOrderFixture();
+
+  // Manual Temporal Chains placed BEFORE group Enfeeble keeps its leading curse
   // priority across a weapon-set 1 -> 2 -> 1 swap via `switchWeapons`.
   const manualFirstBase: BuildSpec = {
     ...createBlankBuild(),
@@ -1112,7 +1125,41 @@ test("buff panel removal, interleaved manual curses, and weapon swaps stay consi
   expect(tabs2.a.build.meta_links).toEqual({});
 });
 
-test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its active skill group", async () => {
+const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
+  meta: {
+    mainSocketGroup: 1,
+    activeWeaponSet: 1,
+    weaponSetNodes: [[], [], []],
+    hasNativeInputs: false,
+    notes: "",
+    skillGroups,
+    vaultItems: {
+      "1": "Rarity: NORMAL\nAxe",
+      "2": "Rarity: NORMAL\nBow\nImplicits: 0\nUnrecognized modifier",
+    },
+    slotItemIds: { "Weapon 1": "1", "Weapon 1 Swap": "2" },
+  },
+  build: { ...createBlankBuild(), skill_level: [main_skill, 20] satisfies [string, number], ...fields },
+  summary: { class_name: "Warrior", main_skill, level: 80 },
+});
+
+const bundle = {
+  format: "wegame",
+  version: 1,
+  role: { level: 80, class_name: "Warrior" },
+  equipments: [
+    { inventoryId: "Weapon", baseType: "Axe" },
+    { inventoryId: "Weapon2", baseType: "Bow" },
+  ],
+  talent_tree: {},
+  jewel_data: [],
+  skills: [
+    { baseType: "First" },
+    { baseType: "中文名称", properties: [{ type: 5, values: [["21", 0]] }], socketedItems: [{ baseType: "SupportTest", support: true }] },
+  ],
+};
+
+function toggleBuffFixture() {
   const arcGroup: ParsedSkillGroup = {
     id: "grp_arc", ...groupDefaults,
     gems: [gem("ArcPlayer", 20)],
@@ -1134,8 +1181,19 @@ test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its 
       gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true),
     ],
   };
+  const expectedBlasp = {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+  };
+  return { arcGroup, enfGroup, blaspGroup, expectedBlasp };
+}
 
-  // 1. Standalone owning group (Lv19 Q10 Corrupted + Magnified Area + life-reserving support).
+test("toggleActiveBuff resyncs a standalone group-owned buff unless its owning group is disabled", async () => {
+  const { arcGroup, enfGroup } = toggleBuffFixture();
   const enfImport = importedBuild("ArcPlayer", [arcGroup, enfGroup], {
     active_buffs: [["EnfeeblePlayer", 19]],
     active_buff_qualities: [["EnfeeblePlayer", 10]],
@@ -1188,11 +1246,10 @@ test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its 
   await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
   expect(enfTabs.a.build.active_buffs).toEqual([]);
   expect(enfTabs.a.stages.find((s) => s.id === enfTabs.a.activeStageId)?.suppressedBuffs).toBeUndefined();
+});
 
-  // 2. Blasphemy owning group (Blasphemy Lv20 + Enfeeble Lv19 Q10 Corrupted + Magnified Area):
-  //    re-adding on weapon set 1 restores full projection immediately; unrelated Arc edit is a no-op;
-  //    toggling manual Enfeeble on/off on set 2 never suppresses set 1;
-  //    removing on set 1 -> switching to set 2 -> adding manual Enfeeble + editing Arc never leaks set-1 meta_links.
+test("toggleActiveBuff on a Blasphemy-owned curse resyncs meta_links without leaking across weapon sets", async () => {
+  const { arcGroup, blaspGroup, expectedBlasp } = toggleBuffFixture();
   const blaspImport = importedBuild("ArcPlayer", [arcGroup, blaspGroup], {
     active_buffs: [["EnfeeblePlayer", 19]],
     active_buff_qualities: [["EnfeeblePlayer", 10]],
@@ -1211,14 +1268,6 @@ test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its 
   expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
 
   await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
-  const expectedBlasp = {
-    active_buffs: [["EnfeeblePlayer", 19]],
-    active_buff_qualities: [["EnfeeblePlayer", 10]],
-    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
-    corrupted_buffs: ["EnfeeblePlayer"],
-    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
-    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
-  };
   expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
 
   await edit(blaspTabs.a.updateSkillGroup, "grp_arc", (g) => ({
@@ -1269,8 +1318,10 @@ test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its 
   expect(blaspTabs.a.build.corrupted_buffs).toBeUndefined();
   expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
   expect(blaspTabs.a.build.meta_links).toEqual({});
+});
 
-  // 3. Standalone main-skill Enfeeble alongside active Blasphemy restores `skill_detached_from_meta`.
+test("toggleActiveBuff on a Blasphemy-owned curse restores skill_detached_from_meta for a standalone main curse", async () => {
+  const { blaspGroup, expectedBlasp } = toggleBuffFixture();
   const standaloneMain: ParsedSkillGroup = {
     id: "grp_enf_main", ...groupDefaults,
     gems: [gem("EnfeeblePlayer", 20)],
@@ -1295,39 +1346,6 @@ test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its 
   await edit(detachedTabs.a.toggleActiveBuff, "EnfeeblePlayer");
   expect(detachedTabs.a.build).toMatchObject({ ...expectedBlasp, skill_detached_from_meta: true });
 });
-const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
-  meta: {
-    mainSocketGroup: 1,
-    activeWeaponSet: 1,
-    weaponSetNodes: [[], [], []],
-    hasNativeInputs: false,
-    notes: "",
-    skillGroups,
-    vaultItems: {
-      "1": "Rarity: NORMAL\nAxe",
-      "2": "Rarity: NORMAL\nBow\nImplicits: 0\nUnrecognized modifier",
-    },
-    slotItemIds: { "Weapon 1": "1", "Weapon 1 Swap": "2" },
-  },
-  build: { ...createBlankBuild(), skill_level: [main_skill, 20] satisfies [string, number], ...fields },
-  summary: { class_name: "Warrior", main_skill, level: 80 },
-});
-
-const bundle = {
-  format: "wegame",
-  version: 1,
-  role: { level: 80, class_name: "Warrior" },
-  equipments: [
-    { inventoryId: "Weapon", baseType: "Axe" },
-    { inventoryId: "Weapon2", baseType: "Bow" },
-  ],
-  talent_tree: {},
-  jewel_data: [],
-  skills: [
-    { baseType: "First" },
-    { baseType: "中文名称", properties: [{ type: 5, values: [["21", 0]] }], socketedItems: [{ baseType: "SupportTest", support: true }] },
-  ],
-};
 
 test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluation → undo and redo", async (format: string) => {
   const isPob = format === "PoB2";
@@ -1459,8 +1477,16 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   await edit(tabs.a.setScenarioVar, "frenzy_charges", 0);
   expect(tabs.a.build.use_max_charges).toEqual([true, false, true]);
   expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
+});
 
-  if (!isPob) return;
+test("toggling and removing skill groups updates socketed projections, reservations, and main skill selection", async () => {
+  const imported = importedBuild("First", pobGroups, {});
+  await using app = createWorkbench({
+    importBuildCode: async () => imported,
+  });
+  const tabs = await app.render(null);
+  await edit(tabs.a.importBuildCode, pobCode);
+
   const secondGroup = tabs.a.skillGroups[1].id;
   for (const skills of [["First"], ["First", "Second"]]) {
     await edit(tabs.a.toggleSkillGroupEnabled, secondGroup);
@@ -1488,8 +1514,20 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   });
   await edit(tabs.a.undo);
   expect(tabs.a.build.linked_supports).toEqual(["SupportTest"]);
+});
 
-  await edit(tabs.a.importBuildCode, new File(["  ", code, "\n"], "PoB.txt"));
+test("file imports trim build codes, create named builds, and discard superseded async imports", async () => {
+  const imported = importedBuild("First", pobGroups, {});
+  await using app = createWorkbench({
+    eval: async () => evaluation(1),
+    async importBuildCode(input: string) {
+      expect(input).toBe(pobCode);
+      return imported;
+    },
+  });
+  const tabs = await app.render(null);
+
+  await edit(tabs.a.importBuildCode, new File(["  ", pobCode, "\n"], "PoB.txt"));
   expect(tabs.a.skillGroups).toHaveLength(2);
   expect(tabs.a.build.skill_level).toEqual(imported.build.skill_level);
   const native = JSON.stringify({ ...createBlankBuild(), level: 58 });

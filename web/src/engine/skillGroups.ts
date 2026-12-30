@@ -37,6 +37,12 @@ function activeSkillIds(gems: readonly ParsedGemMeta[]): string[] {
   return gems.map((g) => g.skillId).filter((id) => !!id && !IGNORED_ACTIVE_IDS.has(id));
 }
 
+function groupActiveSkillIds(groups: readonly ParsedSkillGroup[]): string[] {
+  return groups.flatMap((g) =>
+    g.gems.filter((gem) => !gem.isSupport && gem.skillId).map((gem) => gem.skillId),
+  );
+}
+
 /** Returns true when a skill acts as a persistent buff, aura, herald, banner, or curse in `active_buffs`. */
 export function isBuffLikeSkill(skillId: string, catalog: CatalogIndex | null): boolean {
   const entry = catalog?.skillById.get(skillId);
@@ -161,11 +167,7 @@ export function recordBuffOrder(
 ): string[] {
   const current = (activeBuffs ?? []).map(([id]) => id);
   const activeSet = new Set(current);
-  const groupIds = new Set(
-    (skillGroups ?? []).flatMap((g) =>
-      g.gems.filter((gem) => !gem.isSupport && gem.skillId).map((gem) => gem.skillId),
-    ),
-  );
+  const groupIds = new Set(groupActiveSkillIds(skillGroups ?? []));
   const order: string[] = [];
   const seen = new Set<string>();
   for (const id of prevOrder ?? []) {
@@ -220,11 +222,7 @@ function nextSuppressedBuffs(
   skillGroups: readonly ParsedSkillGroup[],
 ): string[] {
   if (!prev?.length) return [];
-  const remaining = new Set(
-    skillGroups.flatMap((g) =>
-      g.gems.filter((gem) => !gem.isSupport && gem.skillId).map((gem) => gem.skillId),
-    ),
-  );
+  const remaining = new Set(groupActiveSkillIds(skillGroups));
   const reenabled = !!nextGroup?.enabled && !oldGroup.enabled;
   const supportsChanged = !!nextGroup?.enabled && supportFingerprint(oldGroup) !== supportFingerprint(nextGroup);
   return prev.filter((id) => {
@@ -260,10 +258,7 @@ export function syncSkillGroups(
     return build;
   }
   const suppressed = new Set(suppressedBuffs ?? []);
-  const allGroupIds = new Set([
-    ...groups.flatMap((g) => g.gems.filter((gem) => !gem.isSupport && gem.skillId).map((gem) => gem.skillId)),
-    ...changedIds,
-  ]);
+  const allGroupIds = new Set([...groupActiveSkillIds(groups), ...changedIds]);
   const corrupted = new Set(prev.corrupted_buffs?.filter((id) => !changedIds.has(id)));
   const quality = new Map<string, number>();
   const seen = new Set<string>();
