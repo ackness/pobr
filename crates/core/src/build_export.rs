@@ -8,7 +8,9 @@ use serde_json::Value;
 
 use crate::build_code::{
     MAX_DECODED_BYTES, MAX_ENCODED_BYTES,
-    config::{CHARGES, CONDS, ENEMY_KEYS, EXPOSURES, LIFE, MANA, RISING_TEMPEST, VARS},
+    config::{
+        CHARGES, CONDS, ENEMY_KEYS, ENEMY_PENETRATION, EXPOSURES, LIFE, MANA, RISING_TEMPEST, VARS,
+    },
     import_build_xml,
 };
 use crate::{
@@ -160,6 +162,7 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
     }
     for &(k, v) in VARS
         .iter()
+        .chain(&ENEMY_PENETRATION)
         .chain(&[("enemyCriticalWeaknessStacks", V::CriticalWeaknessStacks)])
     {
         if let Some(&n) = s.vars.get(&v) {

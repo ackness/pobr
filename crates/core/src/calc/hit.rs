@@ -755,7 +755,6 @@ pub(crate) fn apply_penetration_floor(resist: f64, pen: f64, floor: f64) -> f64 
 }
 
 /// Applies PoE2 resistance penetration with the standard zero floor (`[-200, 90]`, never below `0`).
-#[cfg(test)]
 pub(crate) fn apply_penetration(resist: f64, pen: f64) -> f64 {
     apply_penetration_floor(resist, pen, 0.0)
 }

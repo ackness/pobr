@@ -424,6 +424,7 @@ struct SurvivalState {
 }
 
 struct ResistMitigation {
+    hit_resists: [f64; 4],
     raw_lit_res: f64,
     res90: [f64; 4],
     max_hit_res: [f64; 4],
@@ -1045,18 +1046,35 @@ impl<'a> SurvivalPass<'a> {
         }
         self.out.resists = resists;
         self.s.res90_chance = (v.base(K::TreatResistsAs90Chance, none) / 100.).clamp(0., 1.);
-        let res90 = [
+        let mut res90 = [
             90.,
             90.,
             if no_lit_res { 0. } else { 90. },
             if self.s.keys.ci { 100. } else { 90. },
         ];
+        // Enemy penetration applies only to hits, after capping the player's resistances.
+        use crate::ScenarioVar as V;
+        for (i, var) in [
+            V::EnemyFirePenetration,
+            V::EnemyColdPenetration,
+            V::EnemyLightningPenetration,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let penetration = self.snap.var(var);
+            if penetration > 0. {
+                resists[i] = super::hit::apply_penetration(resists[i], penetration);
+                res90[i] = super::hit::apply_penetration(res90[i], penetration);
+            }
+        }
         let max_hit_res = if self.s.res90_chance >= 1. {
             res90
         } else {
             resists
         };
         ResistMitigation {
+            hit_resists: resists,
             raw_lit_res,
             res90,
             max_hit_res,
@@ -1284,7 +1302,7 @@ impl<'a> SurvivalPass<'a> {
             small_hit,
             cutoff,
             elemental,
-            resists: self.out.resists,
+            resists: res.hit_resists,
             res90: res.res90,
             res90_chance: self.s.res90_chance,
             max_hit_res: res.max_hit_res,

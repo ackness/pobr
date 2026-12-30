@@ -926,6 +926,55 @@ fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
 }
 
 #[test]
+fn enemy_penetration_affects_only_matching_hits_after_the_resistance_cap() {
+    use pobr_core::ScenarioVar as V;
+    let mut b = passive_build(
+        "res",
+        &[
+            ("base_fire_damage_resistance_%", 120.),
+            ("base_cold_damage_resistance_%", 1.),
+            ("base_lightning_damage_resistance_%", -10.),
+        ],
+    );
+    b.base_life = 1100.;
+    b.scenario.enemy_hit_damage = Some([0., 100., 0., 0., 0.]);
+    for var in [
+        V::EnemyFirePenetration,
+        V::EnemyColdPenetration,
+        V::EnemyLightningPenetration,
+    ] {
+        set_var(&mut b, var, 3.);
+    }
+    assert_values(
+        b.clone(),
+        [
+            (FireRes, 75.),
+            (ColdRes, 1.),
+            (LightningRes, -10.),
+            (FireMaxHit, 1100. / 0.28),
+            (ColdMaxHit, 1100.),
+            (LightningMaxHit, 1000.),
+            (ChaosMaxHit, 1100.),
+            (Ehp, 1100. / 0.28),
+        ],
+    );
+    add_stat(
+        &mut b,
+        "seraph",
+        "support_seraphs_heart_enemy_hits_%_chance_to_treat_all_resistances_as_90%",
+        100.,
+    );
+    assert_values(
+        b,
+        [
+            (FireMaxHit, 1100. / 0.13),
+            (Ehp, 1100. / 0.13),
+            (FireRes, 75.),
+        ],
+    );
+}
+
+#[test]
 fn defence_caps_bound_the_roll_before_overwhelm_and_leave_other_damage_unchanged() {
     let mut b = evasion_build(10_000., Some(0.));
     b.base_armour = 1e9;

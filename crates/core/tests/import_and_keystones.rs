@@ -2108,6 +2108,7 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
     let bad = r#"<PathOfBuilding2><Build level="80" className="Witch"/><Config>
         <Input name="conditionLowMana" boolean="true"/>
         <Input name="multiplierCurrentManaPercentage" number="101"/>
+        <Input name="enemyColdPen" number="-1"/><Placeholder name="enemyColdPen" number="3"/>
         <Input name="usePowerCharges" boolean="true"/>
         <Input name="overridePowerCharges" number="1"/><Input name="overridePowerCharges" number="2"/>
         <Input name="useFrenzyCharges" boolean="false"/><Input name="overrideFrenzyCharges" number="3"/>
@@ -2119,6 +2120,11 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
             && has_import_issue(&b, "duplicate_config_input")
     );
     assert!(b.scenario.conditions.contains(&ConditionKey::OnLowMana));
+    assert!(
+        !b.scenario
+            .vars
+            .contains_key(&ScenarioVar::EnemyColdPenetration)
+    );
     assert_eq!(b.use_max_charges, [false; 3]);
     for v in [
         ScenarioVar::MissingManaPct,
@@ -2151,6 +2157,8 @@ Implicits: 0
     <Gem skillId="SupportAcrimonyPlayer" level="2"/></Skill>
     <Skill><Gem skillId="HeraldOfAshPlayer" level="16" quality="7"/></Skill></Skills>
     <Config><Input name="enemyArmour" number="3000"/><Input name="conditionMoving" boolean="true"/>
+    <Placeholder name="enemyFirePen" number="3"/><Input name="enemyColdPen" number="5"/>
+    <Placeholder name="enemyColdPen" number="3"/><Input name="enemyLightningPen" number="0"/>
     <Input name="conditionTriggeredSkillRecently" boolean="true"/>
     <Input name="conditionBlockedAttackRecently" boolean="true"/>
     <Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="multiplierArmourBreak" number="75"/>
@@ -2196,6 +2204,9 @@ Implicits: 0
         assert_eq!(b.use_max_charges, [false, false, true]);
         for (k, v) in [
             (ScenarioVar::MissingManaPct, 36.5),
+            (ScenarioVar::EnemyFirePenetration, 3.),
+            (ScenarioVar::EnemyColdPenetration, 5.),
+            (ScenarioVar::EnemyLightningPenetration, 0.),
             (ScenarioVar::ReservedNightguard, 120.),
             (ScenarioVar::Combo, 0.),
             (ScenarioVar::ChannellingSeconds, 1.5),

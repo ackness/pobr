@@ -137,6 +137,11 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("multiplierTailwind", V::TailwindStacks),
     ("corpsesConsumedOnUse", V::CorpsesConsumedOnUse),
 ];
+pub(crate) const ENEMY_PENETRATION: [(&str, V); 3] = [
+    ("enemyFirePen", V::EnemyFirePenetration),
+    ("enemyColdPen", V::EnemyColdPenetration),
+    ("enemyLightningPen", V::EnemyLightningPenetration),
+];
 pub(crate) const ENEMY_KEYS: &str = "enemyArmour|enemyFireResist|enemyColdResist|enemyLightningResist|enemyChaosResist|enemyPhysicalDamage|enemyFireDamage|enemyColdDamage|enemyLightningDamage|enemyChaosDamage|enemyLevel|enemyEvasion|enemyDistance";
 
 pub(crate) const CHARGES: [(&str, &str); 3] = [
@@ -195,6 +200,7 @@ impl Inputs<'_> {
                     "enemyLevel" => (1.0..=100.0).contains(&v),
                     "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
                     MANA | LIFE => (0.0..=100.0).contains(&v),
+                    _ if ENEMY_PENETRATION.iter().any(|&(k, _)| k == key) => v >= 0.,
                     "reservedNightguard" | "multiplierChannelling" | "stoicismSeconds" => v >= 0.,
                     _ if key == "multiplierNearbyRareOrUniqueEnemies"
                         || key == "corpsesConsumedOnUse"
@@ -239,7 +245,9 @@ pub(super) fn read(
     }
     // A malformed explicit input must never fall back to a placeholder.
     for (name, value) in index("Placeholder") {
-        if ENEMY_KEYS.split('|').any(|k| k == name) {
+        if ENEMY_KEYS.split('|').any(|k| k == name)
+            || ENEMY_PENETRATION.iter().any(|&(key, _)| key == name)
+        {
             if value.is_none() && matches!(nodes.get(name), Some(Some(_))) {
                 errors.log0(format!("config_dup:{name}"), name, "duplicate_config_input");
             }
@@ -267,7 +275,7 @@ pub(super) fn read(
             sc.conditions.insert(C::BlockedRecently);
         }
     }
-    for &(key, var) in VARS {
+    for &(key, var) in VARS.iter().chain(&ENEMY_PENETRATION) {
         if let Some(value) = input.number(key) {
             sc.vars.insert(var, value);
         }
