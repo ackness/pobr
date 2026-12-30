@@ -1105,6 +1105,167 @@ fn check_pack_minion_removal_and_multi_active_ranking(pack: &Arc<GamePack>) {
             .iter()
             .all(|r| r.added_unsupported_count == 1)
     );
+
+    // GPT R3 #1: `what_if(RemoveLinkedSupport)` on multi-active sibling buff groups
+    // (`Arc + Wind Dancer + Vitality II` and `Arc + WolfPack + Minion Mastery`) updates sibling
+    // `active_buff_supports` in lockstep with `socketed_supports`.
+    let mut arc_wind = BuildSpec {
+        base_life: 1000.0,
+        skill_level: Some(("ArcPlayer".into(), 20)),
+        linked_group_actives: vec!["ArcPlayer".into(), "WindDancerPlayer".into()],
+        linked_group_supports: vec![("SupportVitalityPlayerTwo".into(), 1)],
+        socketed_supports: vec!["SupportVitalityPlayerTwo".into()],
+        active_buffs: vec![("WindDancerPlayer".into(), 20)],
+        active_buff_supports: vec![("WindDancerPlayer".into(), "SupportVitalityPlayerTwo".into())],
+        ..Default::default()
+    };
+    arc_wind.class_name.clear();
+    let wi_wind = what_if(
+        &open(pack, arc_wind),
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportVitalityPlayerTwo".into(),
+        }],
+        &[LifeRegen],
+    );
+    assert!(wi_wind.complete);
+    assert_close(wi_wind.deltas[0].before, 20.0, 1e-6);
+    assert_close(wi_wind.deltas[0].after, 0.0, 1e-6);
+
+    let mut blasp_enf = BuildSpec {
+        base_life: 1000.0,
+        skill_level: Some(("BlasphemyPlayer".into(), 20)),
+        linked_group_actives: vec!["BlasphemyPlayer".into(), "EnfeeblePlayer".into()],
+        linked_group_supports: vec![("SupportVitalityPlayerTwo".into(), 1)],
+        socketed_supports: vec!["SupportVitalityPlayerTwo".into()],
+        meta_links: [("EnfeeblePlayer".into(), ("BlasphemyPlayer".into(), 20))].into(),
+        active_buffs: vec![("EnfeeblePlayer".into(), 20)],
+        active_buff_supports: vec![("EnfeeblePlayer".into(), "SupportVitalityPlayerTwo".into())],
+        ..Default::default()
+    };
+    blasp_enf.class_name.clear();
+    blasp_enf.scenario.enemy_level = Some(82);
+    blasp_enf.scenario.enemy_hit_damage = Some([1000.0, 0.0, 0.0, 0.0, 0.0]);
+    let wi_blasp = what_if(
+        &open(pack, blasp_enf),
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportVitalityPlayerTwo".into(),
+        }],
+        &[LifeRegen],
+    );
+    assert!(wi_blasp.complete);
+    assert_close(wi_blasp.deltas[0].before, 20.0, 1e-6);
+    assert_close(wi_blasp.deltas[0].after, 0.0, 1e-6);
+
+    let arc_wolf = BuildSpec {
+        skill_level: Some(("ArcPlayer".into(), 20)),
+        linked_group_actives: vec!["ArcPlayer".into(), "WolfPackPlayer".into()],
+        linked_group_supports: vec![("SupportMinionMasteryPlayer".into(), 1)],
+        socketed_supports: vec!["SupportMinionMasteryPlayer".into()],
+        active_buffs: vec![("WolfPackPlayer".into(), 20)],
+        active_buff_supports: vec![("WolfPackPlayer".into(), "SupportMinionMasteryPlayer".into())],
+        ..Default::default()
+    };
+    let sess_arc_wolf = open(pack, arc_wolf);
+    let r_wolf_before = sess_arc_wolf.eval(&[CombinedDps]);
+    let r_wolf_after = sess_arc_wolf.eval_patched(
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportMinionMasteryPlayer".into(),
+        }],
+        &[CombinedDps],
+    );
+    assert!(r_wolf_before.complete && r_wolf_after.complete);
+    assert_close(
+        r_wolf_after.buff_stats["WolfPackPlayer"]["minion_max_life"],
+        unlinked.metrics[&MinionMaxLife],
+        1e-6,
+    );
+    assert!(
+        r_wolf_before.buff_stats["WolfPackPlayer"]["minion_max_life"]
+            > unlinked.metrics[&MinionMaxLife] + 200.0
+    );
+
+    // GPT R3 #2: `WolfPackPlayer` fallback links provided only via `active_buff_supports` must
+    // survive no-op `what_if(RemoveLinkedSupport)` and preserve the remaining support when removing one.
+    let wolf_fallback = BuildSpec {
+        linked_supports: vec![],
+        ..make_wolf(&["SupportMinionMasteryPlayer", "SupportAddedFireDamagePlayer"])
+    };
+    let sess_fallback = open(pack, wolf_fallback);
+    let base_fallback = sess_fallback.eval(&[MinionMaxLife, MinionDps]);
+    assert!(base_fallback.complete);
+    let wi_noop = what_if(
+        &sess_fallback,
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportHexBloomPlayer".into(),
+        }],
+        &[MinionMaxLife, MinionDps],
+    );
+    assert!(wi_noop.complete);
+    assert_close(
+        wi_noop.deltas[0].after,
+        base_fallback.metrics[&MinionMaxLife],
+        1e-6,
+    );
+    assert_close(
+        wi_noop.deltas[1].after,
+        base_fallback.metrics[&MinionDps],
+        1e-6,
+    );
+    let wi_rm_one = what_if(
+        &sess_fallback,
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportMinionMasteryPlayer".into(),
+        }],
+        &[MinionMaxLife, MinionDps],
+    );
+    assert!(wi_rm_one.complete);
+    assert_close(
+        wi_rm_one.deltas[0].after,
+        fire_only.metrics[&MinionMaxLife],
+        1e-6,
+    );
+    assert_close(
+        wi_rm_one.deltas[1].after,
+        fire_only.metrics[&MinionDps],
+        1e-6,
+    );
+
+    // GPT R3 #7: stale `linked_group_supports` missing `SupportArcaneSurgePlayer` must not alter
+    // baseline on unrelated `RemoveLinkedSupport` in `eval_batch` / `what_if`.
+    let mut stale_arc = skill(
+        "ArcPlayer",
+        &["SupportArcaneSurgePlayer", "ProlongedDurationSupportPlayer"],
+    );
+    stale_arc.socketed_supports = vec![
+        "SupportArcaneSurgePlayer".into(),
+        "ProlongedDurationSupportPlayer".into(),
+    ];
+    stale_arc.linked_group_actives = vec!["ArcPlayer".into(), "SparkPlayer".into()];
+    stale_arc.linked_group_supports = vec![("ProlongedDurationSupportPlayer".into(), 1)];
+    stale_arc.scenario.apply_crit_average = false;
+    stale_arc.scenario.vars.insert(
+        pobr_core::ScenarioVar::SecondsSinceSupportedManaThreshold,
+        9.0,
+    );
+    let sess_stale = open(pack, stale_arc);
+    let wi_stale = what_if(
+        &sess_stale,
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportHexBloomPlayer".into(),
+        }],
+        &[CombinedDps],
+    );
+    assert!(wi_stale.complete);
+    assert_close(
+        wi_stale.deltas[0].before,
+        full_dps.metrics[&CombinedDps],
+        1e-6,
+    );
+    assert_close(
+        wi_stale.deltas[0].after,
+        full_dps.metrics[&CombinedDps],
+        1e-6,
+    );
 }
 
 #[test]
