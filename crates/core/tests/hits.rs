@@ -9198,6 +9198,98 @@ fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
         assert!(!r_wd_shk.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
     }
 
+    // Zero, negative, or 0-stack PerVar explicit bases never emit spurious `{name}_chance_pct`
+    // or clobber `{name}_chance_mult` when Ignition (`SupportIgnitePlayer`) / Conduction (`SupportShockPlayer`) is linked.
+    for (stat_id, val) in [
+        ("base_chance_to_ignite_%", 0.),
+        ("base_chance_to_ignite_%", -25.),
+        ("base_chance_to_ignite_%_per_rage", 5.),
+    ] {
+        let mut wd_zero_ign = with_sword(skill("CometPlayer", 20));
+        wd_zero_ign.active_buffs.push(level_20(wd));
+        set_var(&mut wd_zero_ign, ScenarioVar::WindDancerStacks, 3.);
+        set_var(&mut wd_zero_ign, ScenarioVar::Rage, 0.);
+        add_passives(
+            &mut wd_zero_ign,
+            "zero_ign",
+            &[
+                ("attack_minimum_added_fire_damage", 100.),
+                ("attack_maximum_added_fire_damage", 100.),
+                (stat_id, val),
+            ],
+        );
+        let r_unlinked = checked(run(wd_zero_ign.clone()));
+        assert!(!r_unlinked.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
+        assert!(!r_unlinked.buff_stats[wd_hit].contains_key("ignite_chance_mult"));
+
+        link_buff(&mut wd_zero_ign, wd, "SupportIgnitePlayer");
+        let r_linked = run(wd_zero_ign);
+        assert_unsupported_stats(&r_linked, &["faster_burn_%"]);
+        assert!(!r_linked.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
+        approx(r_linked.buff_stats[wd_hit]["ignite_chance_mult"], 130.);
+    }
+    for val in [0., -25.] {
+        let mut wd_zero_shk = with_sword(skill("CometPlayer", 20));
+        wd_zero_shk.active_buffs.push(level_20(wd));
+        set_var(&mut wd_zero_shk, ScenarioVar::WindDancerStacks, 3.);
+        add_passives(
+            &mut wd_zero_shk,
+            "zero_shk",
+            &[
+                ("attack_minimum_added_lightning_damage", 100.),
+                ("attack_maximum_added_lightning_damage", 100.),
+                ("base_chance_to_shock_%", val),
+            ],
+        );
+        let r_unlinked = checked(run(wd_zero_shk.clone()));
+        assert!(!r_unlinked.buff_stats[wd_hit].contains_key("shock_chance_pct"));
+        assert!(!r_unlinked.buff_stats[wd_hit].contains_key("shock_chance_mult"));
+
+        link_buff(&mut wd_zero_shk, wd, "SupportShockPlayer");
+        let r_linked = checked(run(wd_zero_shk));
+        assert!(!r_linked.buff_stats[wd_hit].contains_key("shock_chance_pct"));
+        approx(r_linked.buff_stats[wd_hit]["shock_chance_mult"], 200.);
+    }
+
+    // Unmet conditional `base_chance_to_ignite_%_when_on_low_life` emits no `ignite_chance_pct`
+    // (preserving `ignite_chance_mult` when linked), and switches to `ignite_chance_pct` on Low Life.
+    let mut wd_cond_ign = with_sword(skill("CometPlayer", 20));
+    wd_cond_ign.active_buffs.push(level_20(wd));
+    set_var(&mut wd_cond_ign, ScenarioVar::WindDancerStacks, 3.);
+    add_passives(
+        &mut wd_cond_ign,
+        "ll_ign",
+        &[
+            ("attack_minimum_added_fire_damage", 100.),
+            ("attack_maximum_added_fire_damage", 100.),
+            ("base_chance_to_ignite_%_when_on_low_life", 50.),
+        ],
+    );
+    let r_not_ll = checked(run(wd_cond_ign.clone()));
+    assert!(!r_not_ll.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
+    assert!(!r_not_ll.buff_stats[wd_hit].contains_key("ignite_chance_mult"));
+
+    let mut wd_cond_linked = wd_cond_ign.clone();
+    link_buff(&mut wd_cond_linked, wd, "SupportIgnitePlayer");
+    let r_not_ll_linked = run(wd_cond_linked.clone());
+    assert_unsupported_stats(&r_not_ll_linked, &["faster_burn_%"]);
+    assert!(!r_not_ll_linked.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
+    approx(
+        r_not_ll_linked.buff_stats[wd_hit]["ignite_chance_mult"],
+        130.,
+    );
+
+    activate(&mut wd_cond_ign, ConditionKey::OnLowLife);
+    let r_on_ll = checked(run(wd_cond_ign));
+    approx(r_on_ll.buff_stats[wd_hit]["ignite_chance_pct"], 50.);
+    assert!(!r_on_ll.buff_stats[wd_hit].contains_key("ignite_chance_mult"));
+
+    activate(&mut wd_cond_linked, ConditionKey::OnLowLife);
+    let r_on_ll_linked = run(wd_cond_linked);
+    assert_unsupported_stats(&r_on_ll_linked, &["faster_burn_%"]);
+    approx(r_on_ll_linked.buff_stats[wd_hit]["ignite_chance_pct"], 65.);
+    assert!(!r_on_ll_linked.buff_stats[wd_hit].contains_key("ignite_chance_mult"));
+
     // WindDancerPlayer + 50% weapon local stun buildup + Overwhelming Strike (node 57388):
     // secondary hit `stun_buildup_mult` consumes crit-weighted `ResolvedHit.stun_buildup`
     // (150% at 0% crit, 172.5% at 50% crit, 195% at 100% crit).
