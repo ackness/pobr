@@ -60,7 +60,7 @@ fn base_allows_as_if(
     if base_has_implicit_redirect(pack, base, &stat_id) {
         return true;
     }
-    if unique == Some(false) {
+    if unique != Some(true) {
         return false;
     }
     // Darkness Enthroned (Fine Belt) and The Bringer of Rain (Decorated Helm -> body_armour).
@@ -83,7 +83,7 @@ fn base_allows_soul_core_as_well(
         return true;
     }
     // Atziri's Splendour (Sacrificial Regalia, including Verisium variants).
-    unique != Some(false)
+    unique == Some(true)
         && matches_base_family(
             &base.id,
             "Metadata/Items/Armours/BodyArmours/FourBodyStrDexInt2",
@@ -284,6 +284,10 @@ impl Augments {
         Ok(false)
     }
 
+    fn has_redirects(&self) -> bool {
+        self.as_if.is_some() || self.soul_core_as_well.is_some()
+    }
+
     fn base_allows_redirects(
         &self,
         pack: &GamePack,
@@ -302,13 +306,14 @@ impl Augments {
         true
     }
 
+    // Pack-level capability check for `class`; actual item rarity is verified via `base_allows_redirects`.
     fn class_allows_redirects(&self, pack: &GamePack, class: u16) -> bool {
-        if self.as_if.is_none() && self.soul_core_as_well.is_none() {
+        if !self.has_redirects() {
             return true;
         }
         pack.base_items
             .iter()
-            .any(|b| b.item_class == class && self.base_allows_redirects(pack, b, None))
+            .any(|b| b.item_class == class && self.base_allows_redirects(pack, b, Some(true)))
     }
 
     /// Returns the number of `NON_FOX_IDOLS` grants authorized by socketed Fox Idols for `class`.
@@ -524,8 +529,9 @@ impl Augments {
                 consumed.push(&mut c.slots);
             }
         }
-        let base_ok =
-            base_check.is_none_or(|(base, unique)| self.base_allows_redirects(pack, base, unique));
+        let base_ok = base_check.map_or(!self.has_redirects(), |(base, unique)| {
+            self.base_allows_redirects(pack, base, unique)
+        });
         if !base_ok || !self.class_allows_redirects(pack, class) {
             return Err(Vec::new());
         }
@@ -606,8 +612,9 @@ impl Augments {
                 }
             }
         }
-        let base_ok =
-            base_check.is_none_or(|(base, unique)| self.base_allows_redirects(pack, base, unique));
+        let base_ok = base_check.map_or(!self.has_redirects(), |(base, unique)| {
+            self.base_allows_redirects(pack, base, unique)
+        });
         if !base_ok || !self.class_allows_redirects(pack, class) {
             return Err(Vec::new());
         }
@@ -887,17 +894,30 @@ fn strip_empty_socket_category_packets(build: &mut BuildSpec) {
     }
 }
 
+fn equipped_base_count(
+    equipped_bases: &[(SlotKind, String)],
+    pack: &GamePack,
+    slot: SlotKind,
+    entity_id: &str,
+) -> usize {
+    let Some(base) = pack.base_item(entity_id) else {
+        return 0;
+    };
+    equipped_bases
+        .iter()
+        .filter(|(s, id)| id == &base.id && equipment::mod_slot(base, *s) == slot)
+        .count()
+}
+
 fn equipped_base<'a>(
     equipped_bases: &[(SlotKind, String)],
     pack: &'a GamePack,
     slot: SlotKind,
     entity_id: &str,
 ) -> Option<&'a BaseItemRecord> {
-    pack.base_item(entity_id).filter(|b| {
-        equipped_bases
-            .iter()
-            .any(|(s, id)| id == &b.id && equipment::mod_slot(b, *s) == slot)
-    })
+    (equipped_base_count(equipped_bases, pack, slot, entity_id) > 0)
+        .then(|| pack.base_item(entity_id))
+        .flatten()
 }
 
 fn log_unverified_grants(
@@ -915,23 +935,73 @@ fn log_unverified_grants(
     }
 }
 
-type OwnedSocketKey = (SlotKind, String, Option<u8>, Option<String>);
-
-fn owned_item_socket_key(p: &SourcePacket) -> OwnedSocketKey {
-    let (slot, entity_id, ring, owner) = item_socket_key(p);
-    (slot, entity_id.to_owned(), ring, owner.map(str::to_owned))
+/// Physical equipment slot identity for augment deduplication across all source prefixes.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum AugmentSlotKey {
+    WeaponMain,
+    OffHand,
+    BodyArmour,
+    Helmet,
+    Gloves,
+    Boots,
+    Amulet,
+    Belt,
+    Ring(Option<u8>),
+    Other(SlotKind, String),
 }
 
-fn find_duplicate_augment_items(packets: &[SourcePacket]) -> BTreeSet<OwnedSocketKey> {
+fn augment_slot_key(p: &SourcePacket) -> AugmentSlotKey {
+    use equipment::ItemCategory as C;
+    let slot = p.domain.slot();
+    let entity_id = p.provenance.entity_id.as_str();
+    match (slot, equipment::item_category(entity_id)) {
+        (SlotKind::WeaponMain, _) => AugmentSlotKey::WeaponMain,
+        (SlotKind::WeaponOff | SlotKind::Shield | SlotKind::Quiver, _)
+        | (SlotKind::Armour, Some(C::Focus))
+        | (SlotKind::Jewellery, Some(C::Sceptre)) => AugmentSlotKey::OffHand,
+        (SlotKind::Armour, Some(C::BodyArmour)) => AugmentSlotKey::BodyArmour,
+        (SlotKind::Armour, Some(C::Helmet)) => AugmentSlotKey::Helmet,
+        (SlotKind::Armour, Some(C::Gloves)) => AugmentSlotKey::Gloves,
+        (SlotKind::Armour, Some(C::Boots)) => AugmentSlotKey::Boots,
+        (SlotKind::Jewellery, Some(C::Amulet)) => AugmentSlotKey::Amulet,
+        (SlotKind::Jewellery, Some(C::Ring)) => AugmentSlotKey::Ring(p.provenance.ring),
+        (SlotKind::Jewellery, _) if entity_id.contains("/Belts/") => AugmentSlotKey::Belt,
+        _ => AugmentSlotKey::Other(slot, entity_id.to_owned()),
+    }
+}
+
+fn find_duplicate_augment_items(
+    packets: &[SourcePacket],
+    equipped_bases: &[(SlotKind, String)],
+    pack: &GamePack,
+) -> BTreeSet<AugmentSlotKey> {
     let mut seen = BTreeSet::new();
     let mut duplicates = BTreeSet::new();
+    let mut by_base: BTreeMap<(SlotKind, &str), Vec<AugmentSlotKey>> = BTreeMap::new();
+    let mut ring_keys = Vec::new();
     for p in packets {
         if p.instance_id.is_squire() || p.provenance.augments.is_none() {
             continue;
         }
-        let key = owned_item_socket_key(p);
+        let key = augment_slot_key(p);
         if !seen.insert(key.clone()) {
-            duplicates.insert(key);
+            duplicates.insert(key.clone());
+        }
+        if matches!(key, AugmentSlotKey::Ring(_)) {
+            ring_keys.push((p.provenance.ring, key.clone()));
+        }
+        by_base
+            .entry((p.domain.slot(), p.provenance.entity_id.as_str()))
+            .or_default()
+            .push(key);
+    }
+    if ring_keys.len() > 1 && ring_keys.iter().any(|(r, _)| !matches!(r, Some(1..=3))) {
+        duplicates.extend(ring_keys.into_iter().map(|(_, key)| key));
+    }
+    for ((slot, entity_id), keys) in by_base {
+        let limit = equipped_base_count(equipped_bases, pack, slot, entity_id).max(1);
+        if keys.len() > limit {
+            duplicates.extend(keys);
         }
     }
     duplicates
@@ -941,13 +1011,13 @@ fn normalize_augment_packet(
     build: &mut BuildSpec,
     idx: usize,
     pack: &GamePack,
-    duplicates: &BTreeSet<OwnedSocketKey>,
+    duplicates: &BTreeSet<AugmentSlotKey>,
     issues: &mut Vec<UnsupportedEntry>,
 ) -> Option<usize> {
     let pkt = &build.packets[idx];
     if pkt.instance_id.is_squire()
         || pkt.provenance.augments.is_none()
-        || duplicates.contains(&owned_item_socket_key(pkt))
+        || duplicates.contains(&augment_slot_key(pkt))
     {
         return None;
     }
@@ -1005,7 +1075,7 @@ fn normalize_augment_packet(
 fn normalize_augment_packets(
     build: &mut BuildSpec,
     pack: &GamePack,
-    duplicates: &BTreeSet<OwnedSocketKey>,
+    duplicates: &BTreeSet<AugmentSlotKey>,
     issues: &mut Vec<UnsupportedEntry>,
 ) {
     let mut drop_packets: Vec<usize> = (0..build.packets.len())
@@ -1088,7 +1158,7 @@ fn apply_item_augments(
     bonded: bool,
     issues: &mut Vec<UnsupportedEntry>,
 ) -> (f64, f64) {
-    let duplicates = find_duplicate_augment_items(&build.packets);
+    let duplicates = find_duplicate_augment_items(&build.packets, &build.equipped_bases, pack);
     normalize_augment_packets(build, pack, &duplicates, issues);
     let (mut runes, mut idols) = (0., 0.);
     let mut bonded_out = Vec::new();
@@ -1100,7 +1170,7 @@ fn apply_item_augments(
         if p.instance_id.is_squire() {
             continue;
         }
-        let key = owned_item_socket_key(p);
+        let key = augment_slot_key(p);
         if duplicates.contains(&key) {
             if reported_duplicates.insert(key) {
                 log_unverified_grants(issues, &p.instance_id.0, Vec::new());
@@ -1422,6 +1492,35 @@ mod tests {
                 bonded: vec![],
             }],
         );
+        socket_grants.insert(
+            "Adept Rune".to_owned(),
+            vec![
+                SocketGrant {
+                    kind: "Rune".to_owned(),
+                    category: "all".to_owned(),
+                    classes: vec![],
+                    effect_stat: None,
+                    stats: vec![("additional_dexterity".to_owned(), 9, true)],
+                    bonded: vec![],
+                },
+                SocketGrant {
+                    kind: "Rune".to_owned(),
+                    category: "martial_weapon".to_owned(),
+                    classes: vec![9],
+                    effect_stat: None,
+                    stats: vec![],
+                    bonded: vec![("attack_minimum_added_physical_damage".to_owned(), 6, true)],
+                },
+                SocketGrant {
+                    kind: "Rune".to_owned(),
+                    category: "armour".to_owned(),
+                    classes: vec![26, 81],
+                    effect_stat: None,
+                    stats: vec![],
+                    bonded: vec![("base_maximum_life".to_owned(), 20, true)],
+                },
+            ],
+        );
         GamePack {
             meta: PackMeta {
                 schema_version: crate::PACK_SCHEMA_VERSION,
@@ -1464,10 +1563,44 @@ mod tests {
                     implicit_mods: vec![],
                 },
                 BaseItemRecord {
+                    id: "Metadata/Items/Armours/Focii/FourFocus1".to_owned(),
+                    name: "Twig Focus".to_owned(),
+                    item_class: 81,
+                    drop_level: 1,
+                    req_str: 0,
+                    weapon: None,
+                    armour: None,
+                    flask: None,
+                    implicit_mods: vec![],
+                },
+                BaseItemRecord {
                     id: "Metadata/Items/Armours/Helmets/FourHelmetStrDex7".to_owned(),
                     name: "Decorated Helm".to_owned(),
                     item_class: 25,
                     drop_level: 65,
+                    req_str: 0,
+                    weapon: None,
+                    armour: None,
+                    flask: None,
+                    implicit_mods: vec![],
+                },
+                BaseItemRecord {
+                    id: "Metadata/Items/Armours/Shields/FourShieldStr1".to_owned(),
+                    name: "Splintered Tower Shield".to_owned(),
+                    item_class: 26,
+                    drop_level: 1,
+                    req_str: 0,
+                    weapon: None,
+                    armour: None,
+                    flask: None,
+                    implicit_mods: vec![],
+                },
+                BaseItemRecord {
+                    id: "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword1"
+                        .to_owned(),
+                    name: "Shortsword".to_owned(),
+                    item_class: 9,
+                    drop_level: 1,
                     req_str: 0,
                     weapon: None,
                     armour: None,
@@ -1811,11 +1944,11 @@ mod tests {
         bor_pkt.provenance.unique = Some(true);
         bor_pkt.provenance.augments = Some(Box::new(Augments {
             as_if: Some("body_armour".into()),
-            ..fox_hawk
+            ..fox_hawk.clone()
         }));
         let mut bor_build = BuildSpec {
             equipped_bases: vec![(SlotKind::Armour, DECORATED_HELM.into())],
-            packets: vec![bor_pkt],
+            packets: vec![bor_pkt.clone()],
             ..Default::default()
         };
         let mut bor_issues = Vec::new();
@@ -1829,6 +1962,30 @@ mod tests {
                 .any(|s| s.stat_id == "base_cold_damage_resistance_%" && s.value == 12.)
         );
 
+        // Missing rarity (`unique: None`) on unique-only redirects fails closed.
+        let mut bor_missing_rarity = bor_pkt;
+        bor_missing_rarity.provenance.unique = None;
+        let mut bor_none_build = BuildSpec {
+            equipped_bases: vec![(SlotKind::Armour, DECORATED_HELM.into())],
+            packets: vec![bor_missing_rarity],
+            ..Default::default()
+        };
+        let mut bor_none_issues = Vec::new();
+        apply(&mut bor_none_build, &pack, &mut bor_none_issues);
+        assert!(
+            bor_none_issues
+                .iter()
+                .any(|u| u.reason == "unverified_socket_grants"),
+            "{bor_none_issues:?}"
+        );
+        assert!(
+            !bor_none_build
+                .packets
+                .iter()
+                .flat_map(|p| &p.slots)
+                .any(|s| s.stat_id == "base_cold_damage_resistance_%")
+        );
+
         let mut spl_pkt = item_packet("spl", REGALIA, &[("gold_dropped_+%", 10.)]);
         spl_pkt.provenance.unique = Some(true);
         spl_pkt.provenance.augments = Some(Box::new(Augments {
@@ -1838,12 +1995,55 @@ mod tests {
         }));
         let mut spl_build = BuildSpec {
             equipped_bases: vec![(SlotKind::Armour, REGALIA.into())],
-            packets: vec![spl_pkt],
+            packets: vec![spl_pkt.clone()],
             ..Default::default()
         };
         let mut spl_issues = Vec::new();
         apply(&mut spl_build, &pack, &mut spl_issues);
         assert!(spl_issues.is_empty(), "{spl_issues:?}");
+
+        let mut spl_missing_rarity = spl_pkt;
+        spl_missing_rarity.provenance.unique = None;
+        let mut spl_none_build = BuildSpec {
+            equipped_bases: vec![(SlotKind::Armour, REGALIA.into())],
+            packets: vec![spl_missing_rarity],
+            ..Default::default()
+        };
+        let mut spl_none_issues = Vec::new();
+        apply(&mut spl_none_build, &pack, &mut spl_none_issues);
+        assert!(
+            spl_none_issues
+                .iter()
+                .any(|u| u.reason == "unverified_socket_grants"),
+            "{spl_none_issues:?}"
+        );
+
+        // Cross-source duplicate augments (`import_item_1_0_1` + `ui_slot:bodyarmour`) on one chest fail closed.
+        let mut imp_chest =
+            item_packet("import_item_1_0_1", ROBE, &[("deflection_rating_+%", 10.)]);
+        imp_chest.provenance.augments = Some(Box::new(fox_hawk.clone()));
+        let mut ui_chest = item_packet("ui_slot:bodyarmour", ROBE, &[]);
+        ui_chest.provenance.augments = Some(Box::new(fox_hawk));
+        let mut mixed_src_build = BuildSpec {
+            equipped_bases: vec![(SlotKind::Armour, ROBE.into())],
+            packets: vec![imp_chest, ui_chest],
+            ..Default::default()
+        };
+        let mut mixed_src_issues = Vec::new();
+        apply(&mut mixed_src_build, &pack, &mut mixed_src_issues);
+        assert!(
+            mixed_src_issues
+                .iter()
+                .any(|u| u.reason == "unverified_socket_grants"),
+            "{mixed_src_issues:?}"
+        );
+        assert!(
+            !mixed_src_build
+                .packets
+                .iter()
+                .flat_map(|p| &p.slots)
+                .any(|s| s.stat_id == "base_cold_damage_resistance_%")
+        );
 
         let mut corona_pkt = slot_item_packet(SlotKind::Jewellery, "amu", CORONA_AMULET, &[]);
         corona_pkt.provenance.augments = Some(Box::new(Augments {
@@ -1859,5 +2059,176 @@ mod tests {
         let mut corona_issues = Vec::new();
         apply(&mut corona_build, &pack, &mut corona_issues);
         assert!(corona_issues.is_empty(), "{corona_issues:?}");
+    }
+
+    #[test]
+    fn off_hand_augment_slot_key_blocks_cross_category_conflicts_and_preserves_dual_wield() {
+        use crate::ScenarioVar::{SocketedIdols, SocketedRunes};
+        const SHIELD: &str = "Metadata/Items/Armours/Shields/FourShieldStr1";
+        const FOCUS: &str = "Metadata/Items/Armours/Focii/FourFocus1";
+        const SWORD: &str = "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword1";
+        const SCEPTRE: &str = "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre1";
+        const BONDED_STATS: [&str; 3] = [
+            "base_maximum_life",
+            "attack_minimum_added_physical_damage",
+            "minion_skill_area_of_effect_+%",
+        ];
+
+        let pack = fox_test_pack();
+        let with_aug = |slot, id, base, grant: &str, stats: &[(&str, f64)]| {
+            let mut pkt = slot_item_packet(slot, id, base, stats);
+            pkt.provenance.augments = Some(Box::new(Augments::new(vec![grant.into()])));
+            pkt
+        };
+        let adept = &[("additional_dexterity", 9.)];
+        let fox = &[("presence_area_+%", 50.)];
+
+        // Cross-category off-hand mixes (Shield + Focus, WeaponOff + Shield, off-hand Sceptre + WeaponOff)
+        // collide on `AugmentSlotKey::OffHand`, log `unverified_socket_grants`, and emit zero bonuses.
+        let conflicts = [
+            (
+                vec![
+                    (SlotKind::WeaponOff, SHIELD.into()),
+                    (SlotKind::WeaponOff, FOCUS.into()),
+                ],
+                vec![
+                    with_aug(
+                        SlotKind::Shield,
+                        "import_item_2_0_1",
+                        SHIELD,
+                        "Adept Rune",
+                        adept,
+                    ),
+                    with_aug(
+                        SlotKind::Armour,
+                        "ui_slot:weapon2",
+                        FOCUS,
+                        "Adept Rune",
+                        adept,
+                    ),
+                ],
+            ),
+            (
+                vec![
+                    (SlotKind::WeaponOff, SWORD.into()),
+                    (SlotKind::WeaponOff, SHIELD.into()),
+                ],
+                vec![
+                    with_aug(
+                        SlotKind::WeaponOff,
+                        "ui_slot:weapon2",
+                        SWORD,
+                        "Adept Rune",
+                        adept,
+                    ),
+                    with_aug(
+                        SlotKind::Shield,
+                        "import_item_2_0_1",
+                        SHIELD,
+                        "Adept Rune",
+                        adept,
+                    ),
+                ],
+            ),
+            (
+                vec![
+                    (SlotKind::WeaponOff, SCEPTRE.into()),
+                    (SlotKind::WeaponOff, SWORD.into()),
+                ],
+                vec![
+                    with_aug(
+                        SlotKind::Jewellery,
+                        "import_item_2_0_1",
+                        SCEPTRE,
+                        "Fox Idol",
+                        fox,
+                    ),
+                    with_aug(
+                        SlotKind::WeaponOff,
+                        "ui_slot:weapon2",
+                        SWORD,
+                        "Adept Rune",
+                        adept,
+                    ),
+                ],
+            ),
+        ];
+        for (equipped_bases, packets) in conflicts {
+            let mut build = BuildSpec {
+                equipped_bases,
+                packets,
+                ..Default::default()
+            };
+            build.scenario.conditions.insert(ConditionKey::Bonded);
+            let mut issues = Vec::new();
+            apply(&mut build, &pack, &mut issues);
+            assert!(
+                issues
+                    .iter()
+                    .any(|u| u.reason == "unverified_socket_grants"),
+                "{issues:?}"
+            );
+            assert_eq!(build.scenario.vars[&SocketedRunes], 0.);
+            assert_eq!(build.scenario.vars[&SocketedIdols], 0.);
+            let has_bonded = build
+                .packets
+                .iter()
+                .flat_map(|p| &p.slots)
+                .any(|s| BONDED_STATS.contains(&s.stat_id.as_str()));
+            assert!(!has_bonded, "{:?}", build.packets);
+        }
+
+        // Dual-wielding same-base 1H swords (`WeaponMain` + `WeaponOff`) remains distinct.
+        let mut dual_swords = BuildSpec {
+            equipped_bases: vec![
+                (SlotKind::WeaponMain, SWORD.into()),
+                (SlotKind::WeaponOff, SWORD.into()),
+            ],
+            packets: vec![
+                with_aug(SlotKind::WeaponMain, "mh", SWORD, "Adept Rune", adept),
+                with_aug(SlotKind::WeaponOff, "oh", SWORD, "Adept Rune", adept),
+            ],
+            ..Default::default()
+        };
+        dual_swords.scenario.conditions.insert(ConditionKey::Bonded);
+        let mut sword_issues = Vec::new();
+        apply(&mut dual_swords, &pack, &mut sword_issues);
+        assert!(sword_issues.is_empty(), "{sword_issues:?}");
+        assert_eq!(dual_swords.scenario.vars[&SocketedRunes], 2.);
+        let phys_grants = dual_swords
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .filter(|s| s.stat_id == "attack_minimum_added_physical_damage" && s.value == 6.)
+            .count();
+        assert_eq!(phys_grants, 2);
+
+        // Main-hand + off-hand Sceptres (`WeaponMain` + `Jewellery`) remain distinct.
+        let mut dual_sceptres = BuildSpec {
+            equipped_bases: vec![
+                (SlotKind::WeaponMain, SCEPTRE.into()),
+                (SlotKind::WeaponOff, SCEPTRE.into()),
+            ],
+            packets: vec![
+                with_aug(SlotKind::WeaponMain, "mh_sc", SCEPTRE, "Fox Idol", fox),
+                with_aug(SlotKind::Jewellery, "oh_sc", SCEPTRE, "Fox Idol", fox),
+            ],
+            ..Default::default()
+        };
+        dual_sceptres
+            .scenario
+            .conditions
+            .insert(ConditionKey::Bonded);
+        let mut sceptre_issues = Vec::new();
+        apply(&mut dual_sceptres, &pack, &mut sceptre_issues);
+        assert!(sceptre_issues.is_empty(), "{sceptre_issues:?}");
+        assert_eq!(dual_sceptres.scenario.vars[&SocketedIdols], 2.);
+        let aoe_grants = dual_sceptres
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .filter(|s| s.stat_id == "minion_skill_area_of_effect_+%" && s.value == 30.)
+            .count();
+        assert_eq!(aoe_grants, 2);
     }
 }

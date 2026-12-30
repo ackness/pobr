@@ -664,6 +664,130 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         .find(|s| s.stat_id == "gold_+%_from_enemies")
         .expect("forged rune slot preserved unmutated");
     common::approx(gold_slot.value, 10.);
+
+    // 8. Cross-source duplicate chest augments (`import_item_*` + `ui_slot:bodyarmour`) fail closed
+    //    without granting or doubling Fox + Hawk ColdRes (`ColdRes` stays -60%).
+    let mut mixed_chest_build = valid_imp.build.clone();
+    let mixed_fox_hawk: Augments =
+        serde_json::from_str(r#"{"names":["Fox Idol","Hawk Idol"],"idol_bonded":true}"#).unwrap();
+    mixed_chest_build.packets.push(SourcePacket {
+        domain: SourceDomain::Clipboard {
+            locale: LocaleCode::En,
+            slot: SlotKind::Armour,
+        },
+        provenance: Provenance {
+            entity_id: VILE_ROBE.into(),
+            augments: Some(Box::new(mixed_fox_hawk)),
+            mod_tags: Some("".into()),
+            ..Default::default()
+        },
+        ..common::item_pkt("ui_slot:bodyarmour", SlotKind::Armour, &[])
+    });
+    let r_mixed_chest = common::eval_pack(&pack, mixed_chest_build, &[ColdRes]);
+    assert!(!r_mixed_chest.complete);
+    common::assert_reason(&r_mixed_chest, "unverified_socket_grants");
+    common::approx(r_mixed_chest.metrics[&ColdRes], -60.);
+
+    // 9. Missing rarity (`unique: None`) rejects unique-only redirects on `Decorated Helm` and
+    //    `Sacrificial Regalia` (`ColdRes` stays -60%), whereas all-consumed empty-marker unique
+    //    `The Bringer of Rain` preserves `unique: Some(true)` and passes across JSON round-trip.
+    const DECORATED_HELM: &str = "Metadata/Items/Armours/Helmets/FourHelmetStrDex7";
+    let bor_no_rarity = "The Bringer of Rain\nDecorated Helm\nArmour: 600\nEvasion: 600\nSockets: S S\nRune: Fox Idol\nRune: Hawk Idol\nImplicits: 4\n{enchant}{rune}10% increased Deflection Rating\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Bonded: +12% to Cold Resistance\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\nThis item gains bonuses from Socketed Items as though it was a Body Armour";
+    let bor_no_rarity_xml = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{bor_no_rarity}</Item><ItemSet id="1"><Slot name="Helmet" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+    );
+    let bor_no_rarity_imp = import_build_code(
+        &encode_pob_xml(&bor_no_rarity_xml).unwrap(),
+        Some(&pack),
+        Some(decoder),
+    )
+    .unwrap();
+    assert!(
+        bor_no_rarity_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        bor_no_rarity_imp.build.import_unsupported
+    );
+    let r_bor_no_rarity = common::eval_pack(&pack, bor_no_rarity_imp.build, &[ColdRes]);
+    assert!(!r_bor_no_rarity.complete);
+    common::assert_reason(&r_bor_no_rarity, "unverified_socket_grants");
+    common::approx(r_bor_no_rarity.metrics[&ColdRes], -60.);
+
+    let mut bor_stripped_unique = bor_imp.build.clone();
+    for pkt in &mut bor_stripped_unique.packets {
+        if pkt.provenance.entity_id == DECORATED_HELM {
+            pkt.provenance.unique = None;
+        }
+    }
+    let r_bor_stripped = common::eval_pack(&pack, bor_stripped_unique, &[ColdRes]);
+    assert!(!r_bor_stripped.complete);
+    common::assert_reason(&r_bor_stripped, "unverified_socket_grants");
+    common::approx(r_bor_stripped.metrics[&ColdRes], -60.);
+
+    let bor_all_consumed = "Rarity: UNIQUE\nThe Bringer of Rain\nDecorated Helm\nArmour: 600\nEvasion: 600\nSockets: S\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\nThis item gains bonuses from Socketed Items as though it was a Body Armour";
+    let bor_all_consumed_xml = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{bor_all_consumed}</Item><ItemSet id="1"><Slot name="Helmet" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+    );
+    let bor_empty_imp = import_build_code(
+        &encode_pob_xml(&bor_all_consumed_xml).unwrap(),
+        Some(&pack),
+        Some(decoder),
+    )
+    .unwrap();
+    assert!(bor_empty_imp.build.import_unsupported.is_empty());
+    let bor_marker = bor_empty_imp
+        .build
+        .packets
+        .iter()
+        .find(|p| p.provenance.augments.is_some())
+        .expect("empty augment marker preserved");
+    assert!(bor_marker.slots.is_empty());
+    assert_eq!(bor_marker.provenance.unique, Some(true));
+    let bor_empty_rt: BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&bor_empty_imp.build).unwrap()).unwrap();
+    common::checked(common::eval_pack(&pack, bor_empty_rt, &[ColdRes]));
+
+    // 10. Legitimate twin Grasping Rings (`ring: Some(1)` and `Some(2)`) and dual-wield same-base
+    //     1H weapons (`WeaponMain` and `WeaponOff`) pass, while claiming two ring slots against
+    //     only one equipped Grasping Ring fails closed.
+    let twin_ring_pob = "Rarity: RARE\nTwin Grasp\nGrasping Ring\nSockets: S\nRune: Glacial Rune\nImplicits: 2\n{enchant}{rune}+14% to Cold Resistance\nThis item gains bonuses from Socketed Items as though it was Gloves";
+    let forgehammer_pob = "Rarity: RARE\nSpirit Hammer\nKalguuran Forgehammer\nSockets: S\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}+15 to Spirit";
+    let twin_xml = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{twin_ring_pob}</Item><Item id="2">{twin_ring_pob}</Item><Item id="3">{forgehammer_pob}</Item><Item id="4">{forgehammer_pob}</Item><ItemSet id="1"><Slot name="Ring 1" itemId="1"/><Slot name="Ring 2" itemId="2"/><Slot name="Weapon 1" itemId="3"/><Slot name="Weapon 2" itemId="4"/></ItemSet></Items></PathOfBuilding2>"#
+    );
+    let twin_valid = import_build_code(
+        &encode_pob_xml(&twin_xml).unwrap(),
+        Some(&pack),
+        Some(decoder),
+    )
+    .unwrap();
+    assert!(
+        twin_valid.build.import_unsupported.is_empty(),
+        "{:?}",
+        twin_valid.build.import_unsupported
+    );
+    let r_twin_valid = common::checked(common::eval_pack(
+        &pack,
+        twin_valid.build.clone(),
+        &[ColdRes, Spirit],
+    ));
+    common::approx(r_twin_valid.metrics[&ColdRes], -60. + 28.);
+    common::approx(r_twin_valid.metrics[&Spirit], 30.);
+
+    // Removing one equipped Grasping Ring base while leaving both ring augment packets fails closed.
+    let mut one_ring_base = twin_valid.build;
+    let ring_pos = one_ring_base
+        .equipped_bases
+        .iter()
+        .position(|(_, id)| id.contains("/Rings/"))
+        .unwrap();
+    one_ring_base.equipped_bases.remove(ring_pos);
+    let r_one_ring = common::eval_pack(&pack, one_ring_base, &[ColdRes]);
+    assert!(!r_one_ring.complete);
+    common::assert_reason(&r_one_ring, "unverified_socket_grants");
 }
 
 #[test]

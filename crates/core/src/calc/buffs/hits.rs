@@ -355,25 +355,8 @@ fn has_explicit_ailment_base(
     kind: T,
     hands: &[ProjectedHand],
 ) -> bool {
-    let has_base_entry = |view: crate::calc::ModView<'_>, ctx: T| {
-        view.entries(K::AilmentChance, ctx)
-            .any(|e| e.mode == crate::AggMode::Base)
-    };
-    if has_base_entry(own, tags | kind.ailment_ctx()) {
-        return true;
-    }
-    if !matches!(kind, T::BLEED | T::POISON) {
-        return false;
-    }
-    hands.iter().any(|h| {
-        let source = match kind {
-            T::BLEED if p.flag(crate::FlagId::BleedBecomesPoison, h.ctx) => T::POISON,
-            T::POISON if p.flag(crate::FlagId::PoisonBecomesBleed, h.ctx) => T::BLEED,
-            _ => kind,
-        };
-        (source == T::BLEED && h.local_bleed > 0.)
-            || has_base_entry(p, h.ctx | source.ailment_ctx())
-    })
+    own.base(K::AilmentChance, tags | kind.ailment_ctx()) > 0.
+        || hands.iter().any(|h| hand_ailment_base(p, h, kind) > 0.)
 }
 
 fn hit_ailment_events(

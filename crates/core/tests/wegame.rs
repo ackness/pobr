@@ -719,6 +719,203 @@ fn wegame_fox_idol_unscaled_validation_roundtrip_and_forged_provenance_rejection
         .find(|s| s.stat_id == "gold_+%_from_enemies")
         .expect("forged WeGame rune slot preserved unmutated");
     common::approx(gold_slot.value, 10.);
+
+    // 5. Mixing WeGame chest (`wg_item:*`) and UI chest (`ui_slot:bodyarmour`) augment packets on
+    //    the same physical Body Armour slot fails closed without granting or doubling Fox + Hawk ColdRes.
+    let mut mixed_wg_ui = imp.build.clone();
+    let ui_fox_hawk: pobr_core::Augments =
+        serde_json::from_str(r#"{"names":["Fox Idol","Hawk Idol"],"idol_bonded":true}"#).unwrap();
+    mixed_wg_ui.packets.push(pobr_core::SourcePacket {
+        domain: pobr_core::SourceDomain::Clipboard {
+            locale: pobr_core::LocaleCode::En,
+            slot: pobr_core::SlotKind::Armour,
+        },
+        provenance: pobr_core::Provenance {
+            entity_id: "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame".into(),
+            augments: Some(Box::new(ui_fox_hawk)),
+            mod_tags: Some("".into()),
+            ..Default::default()
+        },
+        ..common::item_pkt("ui_slot:bodyarmour", pobr_core::SlotKind::Armour, &[])
+    });
+    let r_mixed_wg_ui = common::eval_pack(pack, mixed_wg_ui, &[ColdRes]);
+    assert!(!r_mixed_wg_ui.complete);
+    common::assert_reason(&r_mixed_wg_ui, "unverified_socket_grants");
+    common::approx(r_mixed_wg_ui.metrics[&ColdRes], -60.);
+
+    // 6. `献祭盛装` (`Sacrificial Regalia`) with missing `frameType` (`unique: None`) rejects
+    //    Atziri's Splendour redirect and preserves `10%` gold unmutated, whereas explicit
+    //    `frameType: 3` (`unique: Some(true)`) scales `10% -> 20%` and evaluates `complete == true`
+    //    across JSON round-trip.
+    let make_regalia_wg = |frame_field: &str| {
+        format!(
+            r#"{{
+              "format": "wegame",
+              "version": 1,
+              "role": {{ "level": 90, "class_name": "女巫" }},
+              "equipments": [
+                {{
+                  "inventoryId": "BodyArmour",
+                  "baseType": "献祭盛装"{frame_field},
+                  "properties": [{{ "type": 18, "values": [["700", 1]] }}],
+                  "socketedItems": [{{ "baseType": "阿兹卡帕的灵核" }}],
+                  "runeMods": ["被击败的敌人掉落的金币数量提高 10%"],
+                  "explicitMods": [
+                    {{ "description": "镶嵌的[SoulCore|灵核]效果提高 100%" }},
+                    {{ "description": "该物品如同手部装备一样从镶嵌的[SoulCore|灵核]中获得加成" }}
+                  ]
+                }}
+              ],
+              "talent_tree": {{ "hashes": [] }},
+              "skills": []
+            }}"#
+        )
+    };
+    let missing_ft_imp = import_wegame_json(&make_regalia_wg(""), pack, Some(zh), decoder).unwrap();
+    assert!(
+        missing_ft_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        missing_ft_imp.build.import_unsupported
+    );
+    let unmutated_gold = missing_ft_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("missing-frameType rune slot preserved unmutated");
+    common::approx(unmutated_gold.value, 10.);
+    let r_missing_ft = common::eval_pack(pack, missing_ft_imp.build, &[MaxEs]);
+    assert!(!r_missing_ft.complete);
+    common::assert_reason(&r_missing_ft, "unverified_socket_grants");
+
+    let unique_ft_imp = import_wegame_json(
+        &make_regalia_wg(r#", "frameType": 3"#),
+        pack,
+        Some(zh),
+        decoder,
+    )
+    .unwrap();
+    assert!(
+        unique_ft_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        unique_ft_imp.build.import_unsupported
+    );
+    let scaled_gold = unique_ft_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("unique Atziri's Splendour scaled gold slot");
+    common::approx(scaled_gold.value, 20.);
+    let unique_ft_rt: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&unique_ft_imp.build).unwrap()).unwrap();
+    common::checked(common::eval_pack(pack, unique_ft_rt, &[MaxEs]));
+
+    // 7. All-consumed unique `华饰之盔` (`The Bringer of Rain`, `frameType: 3`) preserves
+    //    `unique: Some(true)` on its empty augment marker packet, while missing `frameType` rejects.
+    let make_bor_wg = |frame_field: &str| {
+        format!(
+            r#"{{
+              "format": "wegame",
+              "version": 1,
+              "role": {{ "level": 90, "class_name": "战士" }},
+              "equipments": [
+                {{
+                  "inventoryId": "Helm",
+                  "baseType": "华饰之盔"{frame_field},
+                  "properties": [{{ "type": 16, "values": [["600", 1]] }}],
+                  "socketedItems": [
+                    {{ "baseType": "狐狸雕像" }},
+                    {{ "baseType": "鹰隼雕像" }}
+                  ],
+                  "runeMods": [
+                    "[Deflect|偏转值]提高 10%",
+                    "纽带：所有技能宝石品质 +5%",
+                    "纽带：冰霜抗性 +12%",
+                    "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+                  ],
+                  "explicitMods": [
+                    {{ "description": "此物品可作为胸甲获得镶嵌物的加成" }}
+                  ]
+                }}
+              ],
+              "talent_tree": {{ "hashes": [] }},
+              "skills": []
+            }}"#
+        )
+    };
+    let bor_none_wg = import_wegame_json(&make_bor_wg(""), pack, Some(zh), decoder).unwrap();
+    assert!(
+        bor_none_wg
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        bor_none_wg.build.import_unsupported
+    );
+    let r_bor_none = common::eval_pack(pack, bor_none_wg.build, &[ColdRes]);
+    assert!(!r_bor_none.complete);
+    common::assert_reason(&r_bor_none, "unverified_socket_grants");
+    common::approx(r_bor_none.metrics[&ColdRes], -60.);
+
+    let bor_unique_wg =
+        import_wegame_json(&make_bor_wg(r#", "frameType": 3"#), pack, Some(zh), decoder).unwrap();
+    assert!(
+        bor_unique_wg.build.import_unsupported.is_empty(),
+        "{:?}",
+        bor_unique_wg.build.import_unsupported
+    );
+    let r_bor_unique = common::checked(common::eval_pack(pack, bor_unique_wg.build, &[ColdRes]));
+    common::approx(r_bor_unique.metrics[&ColdRes], -60. + 12.);
+
+    // With Fox-Idol-only all-consumed lines, the empty marker packet preserves `unique: Some(true)`.
+    let bor_fox_only_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "战士" },
+      "equipments": [
+        {
+          "inventoryId": "Helm",
+          "baseType": "华饰之盔",
+          "frameType": 3,
+          "properties": [{ "type": 16, "values": [["600", 1]] }],
+          "socketedItems": [{ "baseType": "狐狸雕像" }],
+          "runeMods": [
+            "纽带：所有技能宝石品质 +5%",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [
+            { "description": "此物品可作为胸甲获得镶嵌物的加成" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let bor_empty_wg = import_wegame_json(bor_fox_only_wg, pack, Some(zh), decoder).unwrap();
+    assert!(
+        bor_empty_wg.build.import_unsupported.is_empty(),
+        "{:?}",
+        bor_empty_wg.build.import_unsupported
+    );
+    let wg_marker = bor_empty_wg
+        .build
+        .packets
+        .iter()
+        .find(|p| p.provenance.augments.is_some())
+        .expect("WeGame empty augment marker preserved");
+    assert!(wg_marker.slots.is_empty());
+    assert_eq!(wg_marker.provenance.unique, Some(true));
+    let bor_empty_wg_rt: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&bor_empty_wg.build).unwrap()).unwrap();
+    common::checked(common::eval_pack(pack, bor_empty_wg_rt, &[ColdRes]));
 }
 
 #[test]
