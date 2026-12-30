@@ -104,6 +104,14 @@ fn record_cond(cond: C, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
             conds.extend([C::EnemyUndead, C::EnemyDemon]);
             &[]
         }
+        C::NotHitRecently => {
+            conds.insert(cond);
+            &[V::SecondsSinceHitTaken]
+        }
+        C::HitEnemyRecently => {
+            conds.extend([cond, C::CritRecently]);
+            &[V::SecondsSinceCrit, V::HitsDealtRecently]
+        }
         C::MeleeHitEnemyRecently => &[V::SecondsSinceMeleeHit],
         C::NoNearbyEnemies => &[V::NearbyEnemies],
         C::PaidLifeCost => &[V::SkillLifeCost, V::MissingLifePct],

@@ -6017,6 +6017,33 @@ fn melee_hit_bonuses_and_charge_effects_use_their_own_windows() {
 }
 
 #[test]
+fn outgoing_critical_hits_and_incoming_hit_clocks_are_independent() {
+    use ScenarioVar::{SecondsSinceCrit, SecondsSinceHitTaken};
+    let mut b = passive_build(
+        "evasion",
+        &[
+            ("evasion_rating_+%_if_you_have_hit_an_enemy_recently", 60.),
+            ("double_evasion_rating_if_you_havent_been_hit_recently", 1.),
+        ],
+    );
+    b.base_evasion = 100.;
+    let idle = assert_values(b.clone(), [(Evasion, 100.)]);
+    assert!(idle.relevant_vars.contains(&SecondsSinceHitTaken));
+    activate(&mut b, ConditionKey::CritRecently);
+    let dealt = assert_values(b.clone(), [(Evasion, 160.)]);
+    assert!(
+        dealt
+            .derived_conditions
+            .contains(&ConditionKey::HitEnemyRecently)
+    );
+    for (outgoing, incoming, expected) in [(3.99, 4., 320.), (4., 4., 200.), (4., 3.99, 100.)] {
+        set_var(&mut b, SecondsSinceCrit, outgoing);
+        set_var(&mut b, SecondsSinceHitTaken, incoming);
+        assert_values(b.clone(), [(Evasion, expected)]);
+    }
+}
+
+#[test]
 fn explicit_clocks_override_recent_flags_without_merging_distinct_events() {
     use {ConditionKey as C, ScenarioVar as V};
     let bonuses = [

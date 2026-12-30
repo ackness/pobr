@@ -262,8 +262,14 @@ pub(super) fn read(
     let sc = &mut build.scenario;
     let mut input = Inputs { nodes, errors };
     for &(key, cond) in CONDS {
-        if input.enabled(key) {
-            sc.conditions.insert(cond);
+        match input.read::<bool>(key, "boolean", |_| true) {
+            Some(true) => {
+                sc.conditions.insert(cond);
+            }
+            Some(false) if cond == C::BeenHitRecently => {
+                sc.conditions.insert(C::NotHitRecently);
+            }
+            _ => {}
         }
     }
     for key in [

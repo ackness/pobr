@@ -557,9 +557,19 @@ impl StatSnapshot {
                     || self.var(V::EnemyHitsTakenRecently) >= 1.
                     || self.var(V::EsLostToHitsRecently) > 0.
             }
-            C::NotHitRecently => has(cond) && !self.has_cond(C::BeenHitRecently),
+            C::NotHitRecently => {
+                // A missing event clock does not prove a hit-free interval.
+                let elapsed = self
+                    .vars
+                    .get(&V::SecondsSinceHitTaken)
+                    .is_some_and(|t| t.is_finite() && *t >= 4.);
+                (has(cond) || elapsed) && !self.has_cond(C::BeenHitRecently)
+            }
             C::HitEnemyRecently => {
-                has(cond) || has(C::MeleeHitRecently) || self.var(V::HitsDealtRecently) >= 1.
+                has(cond)
+                    || has(C::CritRecently)
+                    || has(C::MeleeHitRecently)
+                    || self.var(V::HitsDealtRecently) >= 1.
             }
             C::StunnedEnemyRecently => {
                 has(cond)

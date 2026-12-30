@@ -2158,6 +2158,7 @@ Implicits: 0
     <Skill><Gem skillId="HeraldOfAshPlayer" level="16" quality="7"/></Skill></Skills>
     <Config><Input name="enemyArmour" number="3000"/><Input name="conditionMoving" boolean="true"/>
     <Placeholder name="enemyFirePen" number="3"/><Input name="enemyColdPen" number="5"/>
+    <Input name="conditionBeenHitRecently" boolean="false"/>
     <Placeholder name="enemyColdPen" number="3"/><Input name="enemyLightningPen" number="0"/>
     <Input name="conditionTriggeredSkillRecently" boolean="true"/>
     <Input name="conditionBlockedAttackRecently" boolean="true"/>
@@ -2187,6 +2188,7 @@ Implicits: 0
     let sc = &reimported.build.scenario;
     assert!(sc.conditions.contains(&ConditionKey::EnemyArmourBroken));
     assert!(sc.conditions.contains(&ConditionKey::BlockedRecently));
+    assert!(sc.conditions.contains(&ConditionKey::NotHitRecently));
     assert_eq!(sc.vars[&ScenarioVar::EnemyArmourRemoved], 75.);
     for b in [&build, &reimported.build] {
         approx(b.base_evasion, 7.);

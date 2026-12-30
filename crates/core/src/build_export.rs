@@ -88,6 +88,9 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         "None"
     };
     write!(xml, r#"<Input name="enemyIsBoss" string="{boss}"/>"#).unwrap();
+    if s.conditions.contains(&C::NotHitRecently) && !s.conditions.contains(&C::BeenHitRecently) {
+        xml.push_str(r#"<Input name="conditionBeenHitRecently" boolean="false"/>"#);
+    }
     let mut flag = |name: &str, on: bool| {
         if on {
             write!(xml, r#"<Input name="{name}" boolean="true"/>"#).unwrap()
