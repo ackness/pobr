@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use pobr_core::MetricId::{
-    Armour, CombinedDps, MaxLife, MaxMana, MinionAps, MinionAvgHit, MinionDps, MinionMaxLife,
-    ShockEffect,
+    Armour, CombinedDps, LifeRegen, MaxLife, MaxMana, MinionAps, MinionAvgHit, MinionDps,
+    MinionMaxLife, ShockEffect,
 };
 use pobr_core::{
     BuildPatch, BuildSpec, EvalReport, GamePack, MetricId, Provenance, Session, SlotKind,
@@ -996,6 +996,115 @@ fn check_pack_minion_removal_and_multi_active_ranking(pack: &Arc<GamePack>) {
     assert!(rep_ew.baseline_complete);
     assert_rejected(&rep_ew, 1);
     assert_eq!(rep_ew.incomplete[0].added_unsupported_count, 1);
+
+    // `rank_supports` with non-empty `buffs: [main_id]` targeting an active `projects_buff()` main
+    // skill must evaluate valid supports and reject inapplicable supports with `inapplicable_support`.
+    let buff_cand = |gem: &str, buff: &str| pobr_planner::SupportCandidate::Gem {
+        gem: gem.into(),
+        buffs: vec![buff.into()],
+    };
+
+    // 1. Single-active `WindDancerPlayer`.
+    let mut wind = BuildSpec {
+        base_life: 1000.0,
+        skill_level: Some(("WindDancerPlayer".into(), 20)),
+        active_buffs: vec![("WindDancerPlayer".into(), 20)],
+        ..Default::default()
+    };
+    wind.class_name.clear();
+    let wind_plan = rank_supports(
+        &open(pack, wind),
+        &[
+            buff_cand("SupportVitalityPlayerTwo", "WindDancerPlayer"),
+            buff_cand("SupportAncestralAidPlayer", "WindDancerPlayer"),
+            buff_cand("SupportHexBloomPlayer", "WindDancerPlayer"),
+        ],
+        LifeRegen,
+        5,
+    );
+    assert!(wind_plan.baseline_complete);
+    assert_close(wind_plan.baseline, 0.0, 1e-6);
+    assert_after(
+        only_ranked(&wind_plan),
+        "SupportVitalityPlayerTwo",
+        20.0,
+        1e-6,
+    );
+    assert_eq!(wind_plan.incomplete.len(), 2);
+    assert!(
+        wind_plan
+            .incomplete
+            .iter()
+            .all(|r| r.added_unsupported_count >= 1)
+    );
+
+    // 2. Multi-active `WerewolfPackPlayer + ElementalWeaknessPlayer + SupportHexBloomPlayer`.
+    const WEREWOLF: &str = "Metadata/Monsters/Werewolves/WerewolfCompanionPlayerSummoned";
+    let ww_multi = BuildSpec {
+        skill_level: Some(("WerewolfPackPlayer".into(), 20)),
+        active_minion: Some((WEREWOLF.into(), 20, 1)),
+        linked_group_actives: vec![
+            "WerewolfPackPlayer".into(),
+            "ElementalWeaknessPlayer".into(),
+        ],
+        linked_group_supports: vec![("SupportHexBloomPlayer".into(), 1)],
+        socketed_supports: vec!["SupportHexBloomPlayer".into()],
+        active_buffs: vec![
+            ("WerewolfPackPlayer".into(), 20),
+            ("ElementalWeaknessPlayer".into(), 20),
+        ],
+        active_buff_supports: vec![(
+            "ElementalWeaknessPlayer".into(),
+            "SupportHexBloomPlayer".into(),
+        )],
+        ..Default::default()
+    };
+    let ww_plan = rank_supports(
+        &open(pack, ww_multi),
+        &[
+            buff_cand("SupportMinionMasteryPlayer", "WerewolfPackPlayer"),
+            buff_cand("SupportAncestralAidPlayer", "WerewolfPackPlayer"),
+            buff_cand("SupportHexBloomPlayer", "WerewolfPackPlayer"),
+        ],
+        MinionMaxLife,
+        5,
+    );
+    assert!(ww_plan.baseline_complete);
+    let ww_ranked = only_ranked(&ww_plan);
+    assert_eq!(ww_ranked.id, "SupportMinionMasteryPlayer");
+    assert!(ww_ranked.delta > 100.0);
+    assert_eq!(ww_plan.incomplete.len(), 2);
+    assert!(
+        ww_plan
+            .incomplete
+            .iter()
+            .all(|r| r.added_unsupported_count == 1)
+    );
+
+    // 3. Already-1-support `WolfPackPlayer`.
+    let mut wolf_one = make_wolf(&["SupportAddedFireDamagePlayer"]);
+    wolf_one.socketed_supports = vec!["SupportAddedFireDamagePlayer".into()];
+    let wolf_plan = rank_supports(
+        &open(pack, wolf_one),
+        &[
+            buff_cand("SupportMinionMasteryPlayer", "WolfPackPlayer"),
+            buff_cand("SupportAncestralAidPlayer", "WolfPackPlayer"),
+            buff_cand("SupportHexBloomPlayer", "WolfPackPlayer"),
+        ],
+        MinionMaxLife,
+        5,
+    );
+    assert!(wolf_plan.baseline_complete);
+    let wolf_ranked = only_ranked(&wolf_plan);
+    assert_eq!(wolf_ranked.id, "SupportMinionMasteryPlayer");
+    assert!(wolf_ranked.delta > 100.0);
+    assert_eq!(wolf_plan.incomplete.len(), 2);
+    assert!(
+        wolf_plan
+            .incomplete
+            .iter()
+            .all(|r| r.added_unsupported_count == 1)
+    );
 }
 
 #[test]

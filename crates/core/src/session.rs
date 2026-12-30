@@ -275,6 +275,7 @@ pub struct Session {
     build: BuildSpec,
     pack: Option<Arc<GamePack>>,
     group_context: Option<GroupLinkContext>,
+    tracks_socketed_supports: bool,
 }
 
 impl Session {
@@ -287,6 +288,7 @@ impl Session {
         {
             return Err("invalid base_pool_level".into());
         }
+        let tracks_socketed_supports = !build.socketed_supports.is_empty();
         let group_context = pack.as_deref().and_then(|pack| {
             // Capture full multi-active group links before normalizing so incremental support
             // patches (`LinkSupport`/`RemoveLinkedSupport`) can recompute `GroupRpn` routing.
@@ -299,6 +301,7 @@ impl Session {
             build,
             pack,
             group_context,
+            tracks_socketed_supports,
         })
     }
     pub fn open(build: BuildSpec) -> Result<Self, String> {
@@ -394,6 +397,7 @@ impl Session {
         apply_patch_with_pack(
             &mut self.build,
             &mut self.group_context,
+            self.tracks_socketed_supports,
             patch,
             self.pack.as_deref(),
         );
@@ -446,7 +450,13 @@ impl Session {
         let mut group_ctx = self.group_context.clone();
         let pack = self.pack.as_deref();
         for patch in patches {
-            apply_patch_with_pack(build.to_mut(), &mut group_ctx, patch, pack);
+            apply_patch_with_pack(
+                build.to_mut(),
+                &mut group_ctx,
+                self.tracks_socketed_supports,
+                patch,
+                pack,
+            );
         }
         build
     }
@@ -570,20 +580,28 @@ fn equip_base_subslot(slot: crate::types::SlotKind, base_id: &str) -> Option<&'s
         .map(|p| if p == "/Focii/" { "/Foci/" } else { p })
 }
 
+fn projected_buff_main_skill<'a>(build: &'a BuildSpec, pack: &GamePack) -> Option<&'a str> {
+    let (main_id, _) = build.skill_level.as_ref()?;
+    let valid = build.skill_parent.is_none()
+        && !build.is_detached_from_meta()
+        && !build.meta_links.contains_key(main_id)
+        && pack
+            .primary_skill_set(main_id)
+            .is_some_and(crate::SkillStatSetRecord::projects_buff);
+    valid.then_some(main_id.as_str())
+}
+
+fn link_targets_main_skill(build: &BuildSpec, buffs: &[String], pack: Option<&GamePack>) -> bool {
+    buffs.is_empty()
+        || pack
+            .and_then(|pack| projected_buff_main_skill(build, pack))
+            .is_some_and(|main_id| buffs.iter().any(|b| b == main_id))
+}
+
 fn sync_projected_buff_supports(build: &mut BuildSpec, pack: &GamePack) {
-    let Some((skill_id, _)) = build.skill_level.as_ref() else {
+    let Some(skill_id) = projected_buff_main_skill(build, pack).map(str::to_owned) else {
         return;
     };
-    if build.skill_parent.is_some()
-        || build.is_detached_from_meta()
-        || build.meta_links.contains_key(skill_id)
-        || !pack
-            .primary_skill_set(skill_id)
-            .is_some_and(crate::SkillStatSetRecord::projects_buff)
-    {
-        return;
-    }
-    let skill_id = skill_id.clone();
     build.active_buff_supports.retain(|(bf, _)| bf != &skill_id);
     if !build.active_buffs.iter().any(|(bf, _)| bf == &skill_id) {
         return;
@@ -599,20 +617,48 @@ fn sync_projected_buff_supports(build: &mut BuildSpec, pack: &GamePack) {
 fn apply_patch_with_pack(
     build: &mut BuildSpec,
     group_ctx: &mut Option<GroupLinkContext>,
+    tracks_socketed_supports: bool,
     patch: &BuildPatch,
     pack: Option<&GamePack>,
 ) {
+    let link_targets_main = matches!(
+        patch,
+        BuildPatch::LinkSupport { buffs, .. } if link_targets_main_skill(build, buffs, pack)
+    );
     let was_in_group_only = matches!(
         patch,
-        BuildPatch::LinkSupport { id, buffs }
-            if buffs.is_empty()
+        BuildPatch::LinkSupport { id, .. }
+            if link_targets_main
                 && !build.linked_supports.contains(id)
                 && group_ctx.as_ref().is_some_and(|ctx| ctx.has_support(id))
     );
+    let already_linked_only_main = matches!(
+        patch,
+        BuildPatch::LinkSupport { id, buffs }
+            if link_targets_main
+                && build.linked_supports.contains(id)
+                && pack
+                    .and_then(|pack| projected_buff_main_skill(build, pack))
+                    .is_some_and(|main_id| buffs.iter().all(|b| b == main_id))
+    );
+    let was_group_only_remove = matches!(
+        patch,
+        BuildPatch::RemoveLinkedSupport { id }
+            if !build.linked_supports.contains(id)
+                && group_ctx.as_ref().is_some_and(|ctx| ctx.has_support(id))
+    );
     let socketed_len_before = build.socketed_supports.len();
-    apply_patch_to_build(build, patch);
-    if was_in_group_only && build.socketed_supports.len() > socketed_len_before {
+    apply_patch_to_build(build, patch, tracks_socketed_supports);
+    if (was_in_group_only || already_linked_only_main)
+        && build.socketed_supports.len() > socketed_len_before
+    {
         build.socketed_supports.pop();
+    }
+    if was_group_only_remove
+        && let BuildPatch::RemoveLinkedSupport { id } = patch
+        && let Some(i) = build.socketed_supports.iter().position(|v| v == id)
+    {
+        build.socketed_supports.remove(i);
     }
     let Some(pack) = pack else {
         return;
@@ -623,7 +669,10 @@ fn apply_patch_with_pack(
             build.normalize_group_links(pack);
             sync_projected_buff_supports(build, pack);
         }
-        BuildPatch::LinkSupport { id, buffs } if buffs.is_empty() => {
+        BuildPatch::LinkSupport { id, .. } if link_targets_main => {
+            if !build.linked_supports.contains(id) {
+                build.linked_supports.push(id.clone());
+            }
             if let Some(ctx) = group_ctx.as_mut() {
                 ctx.link_support(id);
                 ctx.recompute(build, pack);
@@ -641,7 +690,7 @@ fn apply_patch_with_pack(
     }
 }
 
-fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
+fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socketed_supports: bool) {
     use BuildPatch as P;
     match patch {
         P::SetSkillGroup {
@@ -687,7 +736,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                     added = true;
                 }
             }
-            if added && !build.socketed_supports.is_empty() {
+            if added && tracks_socketed_supports {
                 build.socketed_supports.push(id.clone());
             }
         }

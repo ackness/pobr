@@ -126,9 +126,9 @@ export function syncSkillGroups(
       record(gem);
     }
   }
-  const groupsLead = (prev.active_buffs?.findIndex(([id]) => allGroupIds.has(id)) ?? -1) === 0;
+  const groupsLead = (prev.active_buffs?.findIndex(([id]) => allGroupIds.has(id)) ?? -1) <= 0;
   build.life_reserved_groups = mergeOrdered(prev.life_reserved_groups, allGroupIds, groupReservations, groupsLead);
-  build.active_buffs = mergeOrdered(prev.active_buffs, allGroupIds, groupBuffs);
+  build.active_buffs = mergeOrdered(prev.active_buffs, allGroupIds, groupBuffs, groupsLead);
   build.active_buff_supports = mergeOrdered(prev.active_buff_supports, allGroupIds, groupBuffSupports, groupsLead);
   if (Object.keys(buffGroupActives).length) build.buff_group_actives = buffGroupActives;
   else delete build.buff_group_actives;

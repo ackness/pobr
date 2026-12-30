@@ -7261,6 +7261,31 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
         r_arc_no_prolonged.metrics[&CombinedDps],
     );
 
+    // Removing a sibling-only support in `group_ctx.supports` clears `socketed_supports` in lockstep,
+    // and re-linking it restores exactly one `socketed_supports` entry while failing closed on Arc.
+    assert_eq!(
+        sess_prolonged.build().socketed_supports,
+        vec!["ProlongedDurationSupportPlayer"]
+    );
+    sess_prolonged.apply_patch(&BuildPatch::RemoveLinkedSupport {
+        id: "ProlongedDurationSupportPlayer".into(),
+    });
+    assert!(sess_prolonged.build().socketed_supports.is_empty());
+    assert!(sess_prolonged.build().linked_supports.is_empty());
+    sess_prolonged.apply_patch(&BuildPatch::LinkSupport {
+        id: "ProlongedDurationSupportPlayer".into(),
+        buffs: vec![],
+    });
+    assert_eq!(
+        sess_prolonged.build().socketed_supports,
+        vec!["ProlongedDurationSupportPlayer"]
+    );
+    assert_eq!(
+        sess_prolonged.build().linked_supports,
+        vec!["ProlongedDurationSupportPlayer"]
+    );
+    assert_reason(&sess_prolonged.eval(&[CombinedDps]), "inapplicable_support");
+
     // Reverse directly from XML-imported `Arc + Spark + ArcaneSurge + ProlongedDuration`.
     let mut sess_xml_arc = imp.session(xml_arc);
     let r_xml_rm =
@@ -7619,6 +7644,203 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     approx(
         r_comet_after.buff_stats["WolfPackPlayer"]["minion_max_life"],
         expected_wolf_life,
+    );
+
+    // `LinkSupport { id, buffs: [main_id, ...] }` targeting an active `projects_buff()` main skill
+    // must sync `linked_supports`, run `GroupRpn` / `sync_projected_buff_supports`, preserve other
+    // buff targets, fail closed on inapplicable candidates, and avoid duplicating `socketed_supports`.
+    let link_buff = |id: &str, buffs: &[&str]| BuildPatch::LinkSupport {
+        id: id.into(),
+        buffs: buffs.iter().map(|&b| b.into()).collect(),
+    };
+
+    // Single-active `WindDancerPlayer`: valid support works and persists after switching away,
+    // additional non-main buff targets stay recorded, and invalid candidates fail closed.
+    let herald = gem_xml("HeraldOfIcePlayer", 20);
+    let arc_surge = gem_xml("ArcPlayer", 20) + &gem_xml("SupportArcaneSurgePlayer", 1);
+    let mut b_wind_buff = imp.build(&xml_main(
+        "Witch",
+        1,
+        &[(1, &wind), (1, &herald), (1, &arc_surge)],
+    ));
+    b_wind_buff.class_name.clear();
+    b_wind_buff.base_life = 1000.;
+    let mut sess_wind_buff = imp.session(b_wind_buff);
+    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
+        let rep =
+            sess_wind_buff.eval_patched(&[link_buff(bad, &["WindDancerPlayer"])], &[LifeRegen]);
+        let rep_empty = sess_wind_buff.eval_patched(&[link_buff(bad, &[])], &[LifeRegen]);
+        assert!(!rep.complete);
+        assert_reason(&rep, "unmodeled_buff_support");
+        assert_eq!(
+            rep.coverage_gate.unsupported,
+            rep_empty.coverage_gate.unsupported
+        );
+    }
+    sess_wind_buff.apply_patch(&link_buff(
+        "SupportVitalityPlayerTwo",
+        &["WindDancerPlayer"],
+    ));
+    assert_eq!(
+        sess_wind_buff.build().linked_supports,
+        vec!["SupportVitalityPlayerTwo"]
+    );
+    assert_eq!(
+        sess_wind_buff.build().socketed_supports,
+        vec!["SupportArcaneSurgePlayer", "SupportVitalityPlayerTwo"]
+    );
+    sess_wind_buff.apply_patch(&link_buff(
+        "SupportVitalityPlayerTwo",
+        &["WindDancerPlayer"],
+    ));
+    assert_eq!(
+        sess_wind_buff.build().socketed_supports,
+        vec!["SupportArcaneSurgePlayer", "SupportVitalityPlayerTwo"]
+    );
+    sess_wind_buff.apply_patch(&link_buff(
+        "SupportMagnifiedAreaPlayerTwo",
+        &["WindDancerPlayer", "HeraldOfIcePlayer"],
+    ));
+    assert_eq!(
+        sess_wind_buff.build().linked_supports,
+        vec!["SupportVitalityPlayerTwo", "SupportMagnifiedAreaPlayerTwo"]
+    );
+    assert!(sess_wind_buff.build().active_buff_supports.contains(&(
+        "HeraldOfIcePlayer".into(),
+        "SupportMagnifiedAreaPlayerTwo".into()
+    )));
+    let r_wind_linked = checked(sess_wind_buff.eval(&[LifeRegen]));
+    approx(r_wind_linked.metrics[&LifeRegen], 20.);
+    assert!(r_wind_linked.buff_stats["HeraldOfIcePlayer"]["area_mult"] > 100.);
+    sess_wind_buff.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    let r_wind_after = checked(sess_wind_buff.eval(&[LifeRegen]));
+    approx(r_wind_after.metrics[&LifeRegen], 20.);
+    assert!(r_wind_after.buff_stats["HeraldOfIcePlayer"]["area_mult"] > 100.);
+
+    // Multi-active `WerewolfPackPlayer + ElementalWeaknessPlayer + SupportHexBloomPlayer`:
+    // explicit `buffs: ["WerewolfPackPlayer"]` routes via `GroupRpn`, guards `socketed_supports`
+    // against duplicates, fails closed on sibling/inapplicable supports, and persists valid links.
+    const WEREWOLF_COMPANION: &str = "Metadata/Monsters/Werewolves/WerewolfCompanionPlayerSummoned";
+    let ww_gem = format!(
+        r#"<Gem skillId="WerewolfPackPlayer" level="20" skillMinion="{WEREWOLF_COMPANION}" skillMinionSkill="1" enabled="true"/>"#
+    );
+    let ww_hex =
+        ww_gem + &gem_xml("ElementalWeaknessPlayer", 20) + &gem_xml("SupportHexBloomPlayer", 1);
+    let mut sess_ww = imp.session(imp.build(&xml_main("Witch", 1, &[(1, &ww_hex), (1, &arc)])));
+    assert!(sess_ww.build().linked_supports.is_empty());
+    assert_eq!(
+        sess_ww.build().socketed_supports,
+        vec!["SupportHexBloomPlayer"]
+    );
+    let base_ww_life = checked(sess_ww.eval(&[MinionMaxLife])).metrics[&MinionMaxLife];
+    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
+        let rep =
+            sess_ww.eval_patched(&[link_buff(bad, &["WerewolfPackPlayer"])], &[MinionMaxLife]);
+        assert!(!rep.complete);
+        assert_reason(&rep, "inapplicable_support");
+    }
+    let mut sess_ww_dup = sess_ww.clone();
+    sess_ww_dup.apply_patch(&link_buff("SupportHexBloomPlayer", &["WerewolfPackPlayer"]));
+    assert_eq!(
+        sess_ww_dup.build().socketed_supports,
+        vec!["SupportHexBloomPlayer"]
+    );
+    assert_eq!(
+        sess_ww_dup.build().linked_supports,
+        vec!["SupportHexBloomPlayer"]
+    );
+    assert_reason(&sess_ww_dup.eval(&[MinionMaxLife]), "inapplicable_support");
+    sess_ww.apply_patch(&link_buff(
+        "SupportMinionMasteryPlayer",
+        &["WerewolfPackPlayer"],
+    ));
+    assert_eq!(
+        sess_ww.build().linked_supports,
+        vec!["SupportMinionMasteryPlayer"]
+    );
+    assert_eq!(
+        sess_ww.build().socketed_supports,
+        vec!["SupportHexBloomPlayer", "SupportMinionMasteryPlayer"]
+    );
+    let boosted_ww_life = checked(sess_ww.eval(&[MinionMaxLife])).metrics[&MinionMaxLife];
+    assert!(boosted_ww_life > base_ww_life + 100.);
+    sess_ww.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    approx(
+        checked(sess_ww.eval(&[CombinedDps])).buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+        boosted_ww_life,
+    );
+
+    // Without `active_minion`, `WerewolfPackPlayer` drains to `active_buff_supports` and still
+    // fails closed identically to `buffs: []` without duplicating `socketed_supports`.
+    let ww_hex_plain = gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let sess_ww_plain = imp.session(imp.build(&xml_main("Witch", 1, &[(1, &ww_hex_plain)])));
+    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
+        let rep =
+            sess_ww_plain.eval_patched(&[link_buff(bad, &["WerewolfPackPlayer"])], &[CombinedDps]);
+        let rep_empty = sess_ww_plain.eval_patched(&[link_buff(bad, &[])], &[CombinedDps]);
+        assert!(!rep.complete);
+        assert_reason(&rep, "unmodeled_buff_support");
+        assert_eq!(
+            rep.coverage_gate.unsupported,
+            rep_empty.coverage_gate.unsupported
+        );
+    }
+
+    // Already-1-support `WolfPackPlayer`: `buffs: ["WolfPackPlayer"]` appends to `linked_supports`
+    // without losing existing supports, fails closed on invalid supports, and survives group swap.
+    let wolf_fire = wolf_pack.clone() + &gem_xml("SupportAddedFireDamagePlayer", 1);
+    let wolf_two = wolf_fire.clone() + &gem_xml("SupportMinionMasteryPlayer", 1);
+    let expected_wolf_two_life = checked(imp.eval(
+        imp.build(&xml_main("Witch", 2, &[(1, &wolf_two), (1, &comet)])),
+        &[CombinedDps],
+    ))
+    .buff_stats["WolfPackPlayer"]["minion_max_life"];
+    let mut sess_wolf_one =
+        imp.session(imp.build(&xml_main("Witch", 1, &[(1, &wolf_fire), (1, &comet)])));
+    assert_eq!(
+        sess_wolf_one.build().linked_supports,
+        vec!["SupportAddedFireDamagePlayer"]
+    );
+    assert_eq!(
+        sess_wolf_one.build().socketed_supports,
+        vec!["SupportAddedFireDamagePlayer"]
+    );
+    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
+        let rep =
+            sess_wolf_one.eval_patched(&[link_buff(bad, &["WolfPackPlayer"])], &[MinionMaxLife]);
+        assert!(!rep.complete);
+        assert_reason(&rep, "inapplicable_support");
+    }
+    sess_wolf_one.apply_patch(&link_buff(
+        "SupportAddedFireDamagePlayer",
+        &["WolfPackPlayer"],
+    ));
+    assert_eq!(
+        sess_wolf_one.build().socketed_supports,
+        vec!["SupportAddedFireDamagePlayer"]
+    );
+    sess_wolf_one.apply_patch(&link_buff(
+        "SupportMinionMasteryPlayer",
+        &["WolfPackPlayer"],
+    ));
+    assert_eq!(
+        sess_wolf_one.build().linked_supports,
+        vec!["SupportAddedFireDamagePlayer", "SupportMinionMasteryPlayer"]
+    );
+    assert_eq!(
+        sess_wolf_one.build().socketed_supports,
+        vec!["SupportAddedFireDamagePlayer", "SupportMinionMasteryPlayer"]
+    );
+    approx(
+        checked(sess_wolf_one.eval(&[MinionMaxLife])).metrics[&MinionMaxLife],
+        expected_wolf_two_life,
+    );
+    sess_wolf_one.apply_patch(&set_group("CometPlayer", 20, 0, &[], &[], None, false));
+    approx(
+        checked(sess_wolf_one.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"],
+        expected_wolf_two_life,
     );
 
     // 2. `EvalReport.linked_supports` always serializes Core-normalized active-group supports

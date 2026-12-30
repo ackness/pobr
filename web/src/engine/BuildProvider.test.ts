@@ -830,6 +830,38 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     ["EnfeeblePlayer", 19],
     ["TemporalChainsPlayer", 20],
   ]);
+
+  // Single skill group + trailing manual buff: re-enabling after disabling all group buffs, or
+  // swapping Weapon Set 1 -> 2 -> 1 through an empty set, restores group buffs before manual buffs.
+  const soloBase: BuildSpec = {
+    ...syncSkillGroups(createBlankBuild(), [enfeeble19], [enfeeble19], orderCatalog),
+    active_buffs: [["EnfeeblePlayer", 19], ["TemporalChainsPlayer", 20]],
+    active_buff_qualities: [["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ],
+  };
+  const soloDisabled = syncSkillGroups(soloBase, [enfeebleDisabled], [enfeeble19, enfeebleDisabled], orderCatalog);
+  expect(soloDisabled.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
+  const soloReenabled = syncSkillGroups(soloDisabled, [enfeeble19], [enfeebleDisabled, enfeeble19], orderCatalog);
+  expect(soloReenabled.active_buffs).toEqual([["EnfeeblePlayer", 19], ["TemporalChainsPlayer", 20]]);
+  expect(soloReenabled.active_buff_qualities).toEqual([["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5]]);
+  expect(soloReenabled.active_buff_supports).toEqual([
+    ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
+
+  const enfeebleSet1: ParsedSkillGroup = { ...enfeeble19, sets: [true, false, false] };
+  const soloSet2 = syncSkillGroups(soloBase, [enfeebleSet1], [enfeebleSet1], orderCatalog, 2);
+  expect(soloSet2.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
+  const soloSet1 = syncSkillGroups(soloSet2, [enfeebleSet1], [enfeebleSet1], orderCatalog, 1);
+  expect(soloSet1.active_buffs).toEqual([["EnfeeblePlayer", 19], ["TemporalChainsPlayer", 20]]);
+  expect(soloSet1.active_buff_qualities).toEqual([["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5]]);
+  expect(soloSet1.active_buff_supports).toEqual([
+    ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
