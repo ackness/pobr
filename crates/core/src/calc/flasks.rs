@@ -2,8 +2,8 @@
 mod bind;
 mod constant;
 
-use bind::CROSS_RECOVERY;
 pub(super) use bind::bind_use;
+use bind::{CROSS_RECOVERY, WARD_GUARD_STATS};
 use constant::LifeEffect;
 pub(super) use constant::apply_reverie;
 use std::collections::{BTreeMap, BTreeSet};
@@ -168,6 +168,66 @@ impl Uses {
         }
         Some(guard)
     }
+
+    fn settle_ward_expiry_guard(
+        &mut self,
+        (index, id): (usize, &str),
+        ward_guard: [Option<f64>; 3],
+        (usable, count, eff_end): (bool, usize, f64),
+        (snap, clock): (&StatSnapshot, V),
+        gate: &mut CoverageGate,
+    ) -> Option<(f64, f64, f64)> {
+        if ward_guard == [None, None, None] {
+            return None;
+        }
+        let [Some(lose_pct), Some(gain_pct), Some(dur_ms)] = ward_guard else {
+            for (stat_id, v) in WARD_GUARD_STATS
+                .into_iter()
+                .zip(ward_guard)
+                .filter_map(|(s, v)| Some((s, v?)))
+            {
+                gate.unsupported.log(
+                    format!("base:{index}:{id}"),
+                    stat_id,
+                    v,
+                    "invalid_flask_parameters",
+                );
+                gate.modeled_slots = gate.modeled_slots.saturating_sub(1);
+            }
+            return None;
+        };
+        if !usable {
+            return None;
+        }
+        if count > 1 {
+            for (stat_id, v) in WARD_GUARD_STATS
+                .into_iter()
+                .zip([lose_pct, gain_pct, dur_ms])
+            {
+                gate.unsupported.log(
+                    format!("base:{index}:{id}"),
+                    stat_id,
+                    v,
+                    "ambiguous_flask_base",
+                );
+            }
+            gate.modeled_slots = gate.modeled_slots.saturating_sub(3);
+            return None;
+        }
+        let ward_lost = snap.ward * (lose_pct.clamp(0., 100.) / 100.);
+        let guard_gained = ward_lost * (gain_pct / 100.);
+        let guard_dur_s = dur_ms / 1000.;
+        if guard_gained > 0. {
+            match snap.vars.get(&clock) {
+                Some(t) if (eff_end..eff_end + guard_dur_s).contains(t) => {
+                    self.guard = self.guard.max(guard_gained);
+                }
+                Some(_) => {}
+                None => self.potential_guard = self.potential_guard.max(guard_gained),
+            }
+        }
+        Some((ward_lost, guard_gained, guard_dur_s))
+    }
 }
 
 impl ModView<'_> {
@@ -242,6 +302,7 @@ struct Rolls {
     no_mana: bool,
     guard: f64,
     guard_slots: usize,
+    ward_guard: [Option<f64>; 3],
     transfer: f64,
     share: f64,
     ward: f64,
@@ -284,9 +345,24 @@ pub(super) fn settle_all(
     for item in items.iter().filter(|f| f.slot == SlotKind::Flask) {
         resource_counts[usize::from(item.base.mana > 0)] += 1;
     }
+    let raw_drain = p.base(K::CharmManaDrainPct, T::CHARM);
+    let charm_mana_drain = if raw_drain > 0. {
+        raw_drain
+    } else {
+        if p.entries(K::CharmManaDrainPct, T::CHARM).next().is_some() {
+            gate.unsupported.log(
+                "charms",
+                "drain_%_max_mana_to_activate_expended_charms",
+                raw_drain,
+                "invalid_flask_parameters",
+            );
+            gate.modeled_slots = gate.modeled_slots.saturating_sub(1);
+        }
+        0.
+    };
     let mut uses = Uses::default();
     for item in items {
-        item.settle(p, event, resource_counts, gate, &mut uses);
+        item.settle(p, event, resource_counts, charm_mana_drain, gate, &mut uses);
     }
     uses.reports.sort_unstable_by_key(|f| f.base_index);
     uses
@@ -408,6 +484,7 @@ impl Equipped<'_> {
         p: ModView<'_>,
         event: Option<CharmEvent>,
         resource_counts: [usize; 2],
+        charm_mana_drain: f64,
         gate: &mut CoverageGate,
         uses: &mut Uses,
     ) {
@@ -510,6 +587,14 @@ impl Equipped<'_> {
             return;
         }
         let usable = uses_from_full > 0;
+        let eff_end = if instant_pct == 100.0 { 0.0 } else { seconds };
+        let ward_expiry = uses.settle_ward_expiry_guard(
+            (index, id),
+            r.ward_guard,
+            (usable && !charm, resource_counts[0], eff_end),
+            (snap, clock),
+            gate,
+        );
         let mut on_use = if usable { r.on_use } else { BTreeMap::new() };
         let mut put = |name: &str, value| {
             *on_use.entry(name.to_owned()).or_default() += value;
@@ -518,6 +603,12 @@ impl Equipped<'_> {
         if !charm {
             uses.recovery[usize::from(base.mana > 0)].push(life + mana);
         } else if usable {
+            if charm_mana_drain > 0. {
+                put(
+                    "expended_mana_cost",
+                    snap.max_mana * (charm_mana_drain / 100.0),
+                );
+            }
             if r.free_charm > 0. {
                 put("free_charm_chance_pct", r.free_charm.min(100.));
             }
@@ -574,6 +665,11 @@ impl Equipped<'_> {
                 gate,
             ) {
                 put("guard_4s", guard);
+            }
+            if let Some((ward_lost, guard_gained, guard_dur_s)) = ward_expiry {
+                put("ward_lost_on_expiry", ward_lost);
+                put("guard_on_expiry", guard_gained);
+                put("guard_duration_seconds", guard_dur_s);
             }
             if r.ward > 0. {
                 put("ward_recovered", snap.ward_recovery(life * r.ward / 100.));

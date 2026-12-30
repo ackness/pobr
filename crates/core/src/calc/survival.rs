@@ -414,8 +414,11 @@ struct SurvivalState {
     flask_life_loss: f64,
     flask_guard: f64,
     flask_potential_guard: f64,
+    guard_on_block: f64,
     res90_chance: f64,
     delayed: f64,
+    delayed_hit: f64,
+    delayed_hit_damage: Option<f64>,
     debt: f64,
     ward_regen: f64,
 }
@@ -1296,6 +1299,61 @@ impl<'a> SurvivalPass<'a> {
         (block_dmg_taken, prevented)
     }
 
+    fn settle_delayed_hit_and_block_guard(
+        &mut self,
+        hit: Option<([f64; 5], [f64; 5])>,
+        block_dmg_taken: f64,
+        pools: &mut pools::HitPools,
+    ) -> f64 {
+        // `AscendancySorceress2Notable4` (Phased Form): `chronomancer_damage_taken_+%_final = -30`
+        // reduces immediate hit damage to `0.70 H`; `BD[3128] chronomancer_delayed_self_damage`
+        // (`GameConstants::ChronomancerDelayedSelfDamageDelayMs = 4000`, CSD: "4 seconds after
+        // being Damaged by an Enemy Hit, take Damage equal to {0}% of that Hit's Damage") deals
+        // an extra `0.30` of that post-mitigation hit 4s later (`0.70 H + 0.21 H = 0.91 H` EHP).
+        let mut delayed_hit = self
+            .player()
+            .base(ModKey::DelayedHitDamagePct, TagMask::NONE)
+            / 100.;
+        if delayed_hit < 0.
+            || (delayed_hit == 0. && self.mods.contains(ModKey::DelayedHitDamagePct))
+        {
+            self.gate.unsupported.log0(
+                "survival",
+                "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit",
+                "invalid_delayed_hit_damage",
+            );
+            self.gate.modeled_slots = self.gate.modeled_slots.saturating_sub(1);
+            delayed_hit = 0.;
+        }
+        self.s.delayed_hit = delayed_hit;
+        if delayed_hit > 0. {
+            self.s.delayed_hit_damage =
+                hit.map(|(_, damage)| damage.iter().sum::<f64>() * delayed_hit);
+        }
+
+        // `AscendancyDuelist2Notable10_` (Righteous Bastion): 4s Guard = % of post-mitigation
+        // damage prevented on a blocked hit (`expected_enemy_hit * (1 - block_dmg_taken)`).
+        let guard_block_pct = self
+            .player()
+            .base(ModKey::GuardOnBlockPct, TagMask::NONE)
+            .max(0.);
+        if guard_block_pct <= 0. || self.out.block_chance <= 0. {
+            return delayed_hit;
+        }
+        let blocked_dmg = hit.map_or(0., |(_, damage)| {
+            damage.iter().sum::<f64>() * (1.0 - block_dmg_taken)
+        });
+        let guard_on_block = blocked_dmg * (guard_block_pct / 100.0);
+        self.s.guard_on_block = guard_on_block;
+        if guard_on_block > 0. && self.snap.has_cond(ConditionKey::BlockedRecently) {
+            self.out.guard_pool = self.out.guard_pool.max(guard_on_block);
+            if self.snap.has_cond(ConditionKey::GuardActive) {
+                pools.guard = self.out.guard_pool;
+            }
+        }
+        delayed_hit
+    }
+
     /// Stage 4: resistances, evade/deflect, hit pools, max-hits, recovery, block, and EHP.
     fn stage4_mitigation_and_recovery(
         &mut self,
@@ -1303,13 +1361,22 @@ impl<'a> SurvivalPass<'a> {
         active_shade: Option<Shade>,
     ) {
         let res = self.settle_resists_and_deflect();
-        let setup = self.build_hit_pools(skills, active_shade);
+        let mut setup = self.build_hit_pools(skills, active_shade);
         self.s.delayed = setup.delayed;
+        let model = self.build_hit_model(setup.elemental, &res);
+        let (block_dmg_taken, prevented) =
+            self.settle_recovery_and_block(setup.eternal_life, res.raw_lit_res);
+        let hit = self
+            .build
+            .scenario
+            .enemy_hit()
+            .map(|dmg| (dmg, model.expected_enemy_hit(dmg)));
+        let delayed_hit =
+            self.settle_delayed_hit_and_block_guard(hit, block_dmg_taken, &mut setup.pools);
+
         // Only the immediate hit benefits. The debt still drains life over four seconds.
         let capacity = |fraction| setup.pools.capacity(fraction).map(|p| p + setup.all_hits);
         let [full_pool, chaos_pool] = capacity(1. - setup.delayed);
-
-        let model = self.build_hit_model(setup.elemental, &res);
         self.out.max_hits = DamageType::ALL.map(|dt| model.max_hit_for(dt, full_pool, chaos_pool));
         self.out.worst_max_hit = self.out.max_hits.into_iter().fold(f64::INFINITY, f64::min);
 
@@ -1326,14 +1393,6 @@ impl<'a> SurvivalPass<'a> {
         self.out.chaos_life_taken = chaos_life_taken;
         self.s.debt = debt;
 
-        let (block_dmg_taken, prevented) =
-            self.settle_recovery_and_block(setup.eternal_life, res.raw_lit_res);
-
-        let hit = self
-            .build
-            .scenario
-            .enemy_hit()
-            .map(|dmg| (dmg, model.expected_enemy_hit(dmg)));
         let after_barrier = hit.map(|(_, damage)| {
             let total = damage.iter().sum::<f64>();
             (total - setup.all_hits - setup.elemental.min(damage[1..4].iter().sum())).max(0.)
@@ -1354,7 +1413,7 @@ impl<'a> SurvivalPass<'a> {
             for (value, reduction) in hit.iter_mut().zip(prevented) {
                 *value *= 1. - chance * reduction;
             }
-            let drain = model.drain_ratio(hit, capacity(1.));
+            let drain = model.drain_ratio(hit, capacity(1.)) * (1.0 + delayed_hit);
             let eff_block = (self.out.block_chance / 100.0) * (1.0 - block_dmg_taken);
             let hp = ((1.0 - self.out.evade_chance? / 100.0) * (1.0 - eff_block)).max(1e-9);
             Some(if drain == 0.0 {
@@ -1430,6 +1489,11 @@ impl<'a> SurvivalPass<'a> {
         let ward_gain = |key| self.snap.ward_recovery(vu.base(key, TM::WARD));
         let reports = [
             ("delayed_life_loss_pct", self.s.delayed * 100.),
+            ("delayed_hit_damage_pct", self.s.delayed_hit * 100.),
+            (
+                "delayed_hit_delay_seconds",
+                if self.s.delayed_hit > 0. { 4.0 } else { 0.0 },
+            ),
             ("chaos_hit_life_loss_per_second", self.s.debt / 4.),
             ("ward_before_hit", self.snap.ward),
             (
@@ -1437,6 +1501,7 @@ impl<'a> SurvivalPass<'a> {
                 self.snap.ward_recovery(self.s.ward_regen) - self.s.drain,
             ),
             ("ward_on_block", ward_gain(K::BlockRecovery)),
+            ("guard_on_block", self.s.guard_on_block),
             ("guard_duration_seconds", vu.base(K::GuardDuration, none)),
             (
                 "ward_on_charm_use",
@@ -1472,6 +1537,9 @@ impl<'a> SurvivalPass<'a> {
             if value != 0. || (self.out.max_ward > 0. && name == "ward_before_hit") {
                 self.snap.skill_use.insert(name.into(), value);
             }
+        }
+        if let Some(dmg) = self.s.delayed_hit_damage {
+            self.snap.skill_use.insert("delayed_hit_damage".into(), dmg);
         }
     }
 }

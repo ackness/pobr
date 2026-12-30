@@ -503,8 +503,13 @@ impl<'a> ActorBuildCtx<'a> {
         if let ModKey::Projectile(kind) = key {
             return self.check_projectile_mod(scope, kind, req, exc, v0);
         }
-        if key == ModKey::DoubleArmourChance && self.build.scenario.enemy_hit().is_none() {
-            return Applicability::Reject("missing_scenario_input:enemy_hit_damage");
+        if matches!(key, ModKey::DoubleArmourChance | ModKey::GuardOnBlockPct) {
+            if key == ModKey::GuardOnBlockPct && v0 <= 0. {
+                return Applicability::Reject("unexecuted_mod_key");
+            }
+            if self.build.scenario.enemy_hit().is_none() {
+                return Applicability::Reject("missing_scenario_input:enemy_hit_damage");
+            }
         }
         if let Some(ok) =
             skill_support_mod_applicable(key, self.ctx, self.build, self.pack, scope.is_src, v0)
