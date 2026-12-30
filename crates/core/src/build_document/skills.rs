@@ -519,14 +519,14 @@ fn project_main_group<'a>(
         b.skill_level = Some((id.clone(), gem.level));
     }
     b.skill_corrupted = gem.corrupted;
-    let is_meta_child = granted.is_none()
-        && rpn.is_some_and(|r| {
-            b.meta_links
-                .get(id)
-                .is_some_and(|(h, _)| r.active_ids.first() == Some(&h.as_str()))
-        });
-    b.skill_detached_from_meta =
-        granted.is_none() && b.meta_links.contains_key(id) && !is_meta_child;
+    let host_id = &gem.skill_id;
+    let in_meta_host_group = rpn.is_some_and(|r| {
+        b.meta_links
+            .get(host_id)
+            .is_some_and(|(h, _)| r.active_ids.first() == Some(&h.as_str()))
+    });
+    let is_meta_child = granted.is_none() && in_meta_host_group;
+    b.skill_detached_from_meta = b.meta_links.contains_key(host_id) && !in_meta_host_group;
     let mut skip = None;
     if granted.is_none() {
         let mut active = group.enabled(false);

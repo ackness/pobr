@@ -431,7 +431,8 @@ function isDetachedFromMeta(
   group: ParsedSkillGroup,
   gem: SelectedGem,
 ): boolean {
-  const host = !gem.parentId ? build.meta_links?.[gem.skillId]?.[0] : undefined;
+  const targetId = gem.parentId ?? gem.skillId;
+  const host = build.meta_links?.[targetId]?.[0];
   if (!host) return false;
   const activeIds = activeSkillIds(group.gems.filter((g) => !g.isSupport && g.enabled));
   return activeIds[0] !== host;

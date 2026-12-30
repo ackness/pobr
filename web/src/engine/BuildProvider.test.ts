@@ -2097,4 +2097,32 @@ test("enabledActiveGem matches the grant-claiming active gem in multi-active gro
   const convBuild = applySkillGroupToBuild(createBlankBuild(), convGroup, grantCatalog);
   expect(convBuild.skill_parent).toBe("ConvalescencePlayer");
   expect(convBuild.skill_level).toEqual(["TriggeredSoulbreakerPlayer", 20]);
+
+  // 4. Independent grant-host group alongside Blasphemy+Despair sets `skill_detached_from_meta`.
+  const blaspOnlyGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    id: "g-blasp",
+    mainActiveSkill: 1,
+    gems: [gem("BlasphemyPlayer", 14), gem("DespairPlayer", 15)],
+  };
+  const standaloneFrogGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    id: "g-frog",
+    mainActiveSkill: 2,
+    gems: [
+      gem("DespairPlayer", 20),
+      gem("SupportDoedresUndoingPlayer", 1, 0, true),
+      gem("SupportVitalityPlayer", 1, 0, true),
+    ],
+  };
+  const twoGroupSynced = syncSkillGroups(
+    createBlankBuild(),
+    [blaspOnlyGroup, standaloneFrogGroup],
+    [blaspOnlyGroup, standaloneFrogGroup],
+    grantCatalog,
+  );
+  const detachedFrogBuild = applySkillGroupToBuild(twoGroupSynced, standaloneFrogGroup, grantCatalog);
+  expect(detachedFrogBuild.skill_parent).toBe("DespairPlayer");
+  expect(detachedFrogBuild.skill_level).toEqual(["ChaosFrogExplosionPlayer", 20]);
+  expect(detachedFrogBuild.skill_detached_from_meta).toBe(true);
 });

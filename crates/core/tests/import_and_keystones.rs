@@ -9836,7 +9836,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
     );
     // Also verify `route_grant` preserves an existing meta-forwarded `active_buff_supports` entry
     // even when `linked_supports` only carries `SupportDoedresUndoingPlayer`.
-    let mut b_manual_meta = b_blasp_frog;
+    let mut b_manual_meta = b_blasp_frog.clone();
     b_manual_meta.linked_supports = vec!["SupportDoedresUndoingPlayer".into()];
     b_manual_meta
         .linked_support_levels
@@ -9845,6 +9845,67 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
     approx(
         r_manual_meta.metrics[&LifeRegen],
         r_blasp_frog.metrics[&LifeRegen],
+    );
+    // Removing `SupportVitalityPlayer` via `RemoveLinkedSupport` or `SetSkillGroup` must clear
+    // its stale `active_buff_supports` entry and drop `LifeRegen` back to 0.
+    let sess_bf = imp.session(b_blasp_frog.clone());
+    let r_rm_vit = checked(sess_bf.eval_patched(
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportVitalityPlayer".into(),
+        }],
+        &[CombinedDps, LifeRegen],
+    ));
+    approx(r_rm_vit.metrics[&LifeRegen], 0.);
+    let r_set_vit = checked(sess_bf.eval_patched(
+        &[BuildPatch::SetSkillGroup {
+            skill_level: level_20("ChaosFrogExplosionPlayer"),
+            skill_parent: Some("DespairPlayer".into()),
+            trigger_group: None,
+            skill_quality: 0,
+            skill_corrupted: false,
+            skill_detached_from_meta: false,
+            skill_set_index: 0,
+            linked_supports: vec!["SupportDoedresUndoingPlayer".into()],
+            linked_support_levels: Vec::new(),
+            linked_group_actives: vec!["BlasphemyPlayer".into(), "DespairPlayer".into()],
+            active_minion: None,
+            has_squire: false,
+        }],
+        &[CombinedDps, LifeRegen],
+    ));
+    approx(r_set_vit.metrics[&LifeRegen], 0.);
+
+    // Non-meta host: removing an unmodeled buff support from `ChaosFrogExplosionPlayer` clears
+    // the stale `("DespairPlayer", "SupportSwiftAfflictionPlayerTwo")` link cleanly.
+    let despair_swift = gem_xml("DespairPlayer", 20)
+        + &gem_xml("SupportDoedresUndoingPlayer", 1)
+        + &gem_xml("SupportSwiftAfflictionPlayerTwo", 1);
+    let b_despair_swift = imp.build(&xml_main(1, &[(2, &despair_swift)]));
+    let sess_ds = imp.session(b_despair_swift);
+    let r_ds_removed = checked(sess_ds.eval_patched(
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportSwiftAfflictionPlayerTwo".into(),
+        }],
+        &[CombinedDps],
+    ));
+    assert!(r_ds_removed.metrics[&CombinedDps] > 0.);
+
+    // Independent second group `[Despair (Lv20), DoedresUndoing, Vitality]` alongside
+    // Group 1 `[Blasphemy (Lv14), Despair (Lv15)]` must mark `skill_detached_from_meta = true`,
+    // keep `LifeRegen == 0.`, and fail closed on `SupportVitalityPlayer` as `inapplicable_support`.
+    let blasp_only = gem_xml("BlasphemyPlayer", 14) + &gem_xml("DespairPlayer", 15);
+    let standalone_frog = gem_xml("DespairPlayer", 20)
+        + &gem_xml("SupportDoedresUndoingPlayer", 1)
+        + &gem_xml("SupportVitalityPlayer", 1);
+    let mut b_detached_frog = imp.build(&xml_main(2, &[(1, &blasp_only), (2, &standalone_frog)]));
+    b_detached_frog.base_life = 1000.;
+    assert!(b_detached_frog.skill_detached_from_meta);
+    let r_detached_frog = imp.eval(b_detached_frog, &[CombinedDps, LifeRegen]);
+    approx(r_detached_frog.metrics[&LifeRegen], 0.);
+    assert_rejected_stat(
+        &r_detached_frog,
+        "inapplicable_support",
+        "SupportVitalityPlayer",
     );
 
     // 4b. Multi-active non-first grant host: `[UnearthPlayer (Lv10), ShieldWallPlayer (Lv20),

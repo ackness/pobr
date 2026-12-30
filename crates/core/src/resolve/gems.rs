@@ -250,9 +250,9 @@ pub(super) fn route_grant(
             .iter()
             .enumerate()
             .position(|(i, s)| applies[i] && s.additional_granted_effects.contains(id))?;
-        Some((host, links[i], applies))
+        Some((host, owner, links[i], applies))
     };
-    let Some((host, source, mut applies)) = grant() else {
+    let Some((host, owner, source, mut applies)) = grant() else {
         issues.log0(
             "skill_parent",
             b.skill_parent.take().unwrap_or_default(),
@@ -261,13 +261,33 @@ pub(super) fn route_grant(
         return Vec::new();
     };
     b.fixed_trigger_rate = crate::calc::buffs::curse_ground(source).and_then(|g| g.spawn_rate());
-    if !b.active_buffs.iter().any(|(bf, _)| bf == host) {
+    if !b.active_buffs.iter().any(|(bf, _)| bf == host)
+        || (b.skill_detached_from_meta && b.meta_links.contains_key(host))
+    {
         return Vec::new();
     }
-    if let Some((meta_id, _)) = b.meta_links.get(host)
-        && let Some(meta) = pack.primary_skill_set(meta_id)
-        && !meta.skill_types.is_empty()
-    {
+    let meta = b
+        .meta_links
+        .get(host)
+        .and_then(|(meta_id, _)| pack.primary_skill_set(meta_id))
+        .filter(|m| !m.skill_types.is_empty());
+    let keep_meta_only = |sup_id: &str| {
+        let Some(meta) = meta else {
+            return false;
+        };
+        let Some(sup_set) = pack.primary_skill_set(sup_id).filter(|s| s.is_support) else {
+            return false;
+        };
+        let (mm, mc) = eval_actor_rpn(&meta.skill_types, &[sup_set], false);
+        if !(mm[0] && !mc[0]) {
+            return false;
+        }
+        let (om, _) = expand_grant_closure(pack, owner, &[sup_set]);
+        !om[0]
+    };
+    b.active_buff_supports
+        .retain(|(bf, sup)| bf != host || keep_meta_only(sup));
+    if let Some(meta) = meta {
         let (mm, mc) = eval_actor_rpn(&meta.skill_types, links, false);
         for i in 0..links.len() {
             applies[i] |= mm[i] && !mc[i];
