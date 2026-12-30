@@ -7,7 +7,7 @@ use pobr_core::{
     decode_build_code, export_build_code, export_planner_file, import_planner_file,
     import_wegame_json,
 };
-use pobr_planner::tree::{TreeRequest, TreeScope, plan_tree};
+use pobr_planner::tree::{TreeRequest, plan_tree};
 use pobr_planner::{
     CatalogKind, CatalogQuery, SupportCandidate, apply_patches, diagnose_build, diff_builds,
     inspect_build, rank_base_items, rank_passives, rank_supports, search_catalog, skill_detail,
@@ -273,9 +273,7 @@ fn handle_stdio_line(line: &[u8], state: &mut SessionStore) -> Result<Value, Str
             mut request,
         } => {
             let session = state.get(session_id)?;
-            if request.scope.is_empty() {
-                request.scope = TreeScope::infer_from_session(session, None)?;
-            }
+            request.scope.fill_missing_from_session(session, None)?;
             value(plan_tree(session, *request)?)
         }
         PlanPassives(plan) => value(rank_passives(

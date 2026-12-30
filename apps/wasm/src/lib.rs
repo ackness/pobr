@@ -8,7 +8,7 @@ use pobr_core::{
     Session, SessionStore, decode_build_code, export_build_code, export_planner_file,
     import_planner_file, import_wegame_json,
 };
-use pobr_planner::tree::{TreeRequest, TreeScope, plan_tree};
+use pobr_planner::tree::{TreeRequest, plan_tree};
 use pobr_planner::{
     CatalogKind, CatalogQuery, SupportCandidate, apply_patches, diagnose_build, diff_builds,
     inspect_build, rank_base_items, rank_passives, rank_supports, search_catalog, skill_detail,
@@ -96,9 +96,7 @@ pub fn plan_supports(
 pub fn plan_tree_json(session_id: u32, request_json: &str) -> Result<String, JsError> {
     let mut request: TreeRequest = parse(request_json, "tree request")?;
     query(session_id, |s| {
-        if request.scope.is_empty() {
-            request.scope = TreeScope::infer_from_session(s, None)?;
-        }
+        request.scope.fill_missing_from_session(s, None)?;
         plan_tree(s, request)
     })
 }

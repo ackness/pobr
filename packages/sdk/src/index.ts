@@ -434,7 +434,7 @@ export interface SkillLevelSummary {
   spirit_reservation: number;
   cast_time_ms: number;
   attack_time_ms: number;
-  attack_speed_multiplier: number;
+  attack_speed_multiplier_pct: number;
   cooldown_ms: number;
   stored_uses: number;
   attack_multiplier?: number;

@@ -102,10 +102,37 @@ impl TreeScope {
             protected_ids: Nodes::new(),
         })
     }
+
+    /// Fill only missing tree roots/sets from `GamePack`, always preserving caller-supplied
+    /// `protected_ids` and any explicit start/weapon-set constraints.
+    pub fn fill_missing_from_session(
+        &mut self,
+        session: &Session,
+        weapon_sets: Option<&[Vec<u32>; 3]>,
+    ) -> Result<(), String> {
+        if !self.is_empty() {
+            return Ok(());
+        }
+        let inferred = Self::infer_from_session(session, weapon_sets)?;
+        if self.class_starts.is_empty() {
+            self.class_starts = inferred.class_starts;
+        }
+        if self.start_node.is_none() {
+            self.start_node = inferred.start_node;
+        }
+        if self.ascendancy_start.is_none() {
+            self.ascendancy_start = inferred.ascendancy_start;
+        }
+        if self.weapon_sets.iter().all(BTreeSet::is_empty) {
+            self.weapon_sets = inferred.weapon_sets;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Deserialize)]
 pub struct TreeRequest {
+    #[serde(default)]
     pub scope: TreeScope,
     #[serde(flatten)]
     pub action: TreeAction,

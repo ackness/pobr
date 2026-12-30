@@ -41,6 +41,7 @@ pub use pack::{
     PassiveNodeRecord, SkillLevelRecord, SkillStatSetRecord, StatRecord, WeaponProps,
 };
 pub use planner_file::{export_planner_file, import_planner_file};
+pub use resolve::base_fits_slot;
 pub use rules::{
     AggMode, BindingRegistry, BoundEffect, BuffWindow, CmpOp, ConditionKey, CoverageGate, EffectOp,
     FlagId, ModKey, ModTag, PluginId, ProjectileStat, ScenarioVar, StageId, StatRef, TagMask,

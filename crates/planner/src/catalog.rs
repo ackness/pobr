@@ -83,7 +83,8 @@ pub struct SkillLevelSummary {
     pub spirit_reservation: i32,
     pub cast_time_ms: u32,
     pub attack_time_ms: i32,
-    pub attack_speed_multiplier: i32,
+    /// Normalized attack speed multiplier percentage (e.g. raw +20 -> 120, -20 -> 80, 0 -> 100).
+    pub attack_speed_multiplier_pct: i32,
     pub cooldown_ms: i32,
     pub stored_uses: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -343,19 +344,10 @@ pub fn search_catalog(
                 if base.flask.is_some() {
                     tags.push("flask".into());
                 }
-                if let Some(slot) = req.slot {
-                    let slot_ok = match slot {
-                        SlotKind::WeaponMain | SlotKind::WeaponOff => base.weapon.is_some(),
-                        SlotKind::Armour | SlotKind::Shield => base.armour.is_some(),
-                        SlotKind::Flask | SlotKind::Charm => base.flask.is_some(),
-                        SlotKind::Jewellery
-                        | SlotKind::Quiver
-                        | SlotKind::Jewel
-                        | SlotKind::Unknown => true,
-                    };
-                    if !slot_ok {
-                        continue;
-                    }
+                if let Some(slot) = req.slot
+                    && !pobr_core::base_fits_slot(slot, base)
+                {
+                    continue;
                 }
                 if !matches_tags(&tags, &required_tags) {
                     continue;
@@ -444,7 +436,7 @@ pub fn skill_detail(
             spirit_reservation: row.spirit_reservation,
             cast_time_ms: row.cast_time_ms,
             attack_time_ms: row.attack_time_ms,
-            attack_speed_multiplier: row.attack_speed_multiplier,
+            attack_speed_multiplier_pct: (100 + row.attack_speed_multiplier).max(0),
             cooldown_ms: row.cooldown_ms,
             stored_uses: row.stored_uses,
             attack_multiplier: row.attack_multiplier(),

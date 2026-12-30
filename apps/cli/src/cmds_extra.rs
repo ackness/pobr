@@ -144,9 +144,26 @@ pub(super) fn cmd_diff(g: &Options) -> Result<(), CliErr> {
                 format!("{:.4}", d.after),
                 format!("{:+.4}", d.delta),
                 format!("{:+.2}%", d.pct_change),
+                report.base_complete.to_string(),
+                report.target_complete.to_string(),
+                report.base_unsupported_count.to_string(),
+                report.target_unsupported_count.to_string(),
             ]
         });
-        render_csv(["metric", "base", "target", "delta", "pct"], rows)
+        render_csv(
+            [
+                "metric",
+                "base",
+                "target",
+                "delta",
+                "pct",
+                "base_complete",
+                "target_complete",
+                "base_unsupported",
+                "target_unsupported",
+            ],
+            rows,
+        )
     })
 }
 
@@ -282,16 +299,16 @@ pub(super) fn cmd_plan_tree(g: &Options) -> Result<(), CliErr> {
     let (id, meta) = open_session(&mut store, g.build)?;
     let session = store.get(id).map_err(data_error)?;
     let req = if let Some(mut parsed) = parsed_req.take() {
-        if parsed.scope.is_empty() {
-            parsed.scope =
-                TreeScope::infer_from_session(session, meta.as_ref().map(|m| &m.weapon_set_nodes))
-                    .map_err(data_error)?;
-        }
+        parsed
+            .scope
+            .fill_missing_from_session(session, meta.as_ref().map(|m| &m.weapon_set_nodes))
+            .map_err(data_error)?;
         parsed
     } else {
-        let scope =
-            TreeScope::infer_from_session(session, meta.as_ref().map(|m| &m.weapon_set_nodes))
-                .map_err(data_error)?;
+        let mut scope = TreeScope::default();
+        scope
+            .fill_missing_from_session(session, meta.as_ref().map(|m| &m.weapon_set_nodes))
+            .map_err(data_error)?;
         TreeRequest {
             scope,
             action: action_from_args.unwrap(),
@@ -338,7 +355,7 @@ pub(super) fn cmd_import_planner(g: &Options) -> Result<(), CliErr> {
     if g.document {
         let doc = BuildDocument {
             build: imported.imported.build,
-            meta: imported.imported.meta.unwrap_or_default(),
+            meta: imported.meta,
         };
         g.emit_json(&doc)
     } else {
@@ -365,5 +382,10 @@ pub(super) fn cmd_export_doc(g: &Options) -> Result<(), CliErr> {
         return g.emit(&json!({ "code": code }), || format!("{code}\n"));
     }
     let exported = export_planner_file(doc, pack, en).map_err(decode_error)?;
-    g.emit_json(&exported)
+    g.emit(&exported, || {
+        for warning in &exported.warnings {
+            eprintln!("warning: planner export omitted {warning}");
+        }
+        format!("{}\n", exported.json)
+    })
 }

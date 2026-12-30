@@ -595,7 +595,7 @@ mod tree {
                 effect_id: "ArcPlayer".into(),
                 set_index: 0,
                 level: 1,
-                attack_speed_multiplier: 0,
+                attack_speed_multiplier: -20,
                 attack_time_ms: 0,
                 added_attack_time_ms: 0,
                 cast_time_ms: 1100,
@@ -615,7 +615,7 @@ mod tree {
                 effect_id: "ArcPlayer".into(),
                 set_index: 0,
                 level: 20,
-                attack_speed_multiplier: 0,
+                attack_speed_multiplier: 20,
                 attack_time_ms: 0,
                 added_attack_time_ms: 0,
                 cast_time_ms: 1100,
@@ -630,6 +630,66 @@ mod tree {
                 attack_crit_chance: None,
                 spell_crit_chance: Some(900),
                 level_stats: vec![("number_of_chains".into(), 9)],
+            },
+        ];
+        pack.base_items = vec![
+            pobr_core::BaseItemRecord {
+                id: "Metadata/Items/Armours/BodyArmours/BodyStr1".into(),
+                name: "Plate Vest".into(),
+                item_class: 1,
+                drop_level: 1,
+                req_str: 0,
+                weapon: None,
+                armour: Some(pobr_core::ArmourProps {
+                    armour: 50,
+                    evasion: 0,
+                    energy_shield: 0,
+                    ward: 0,
+                    block: 0,
+                    movement_speed_bp: 0,
+                }),
+                flask: None,
+                implicit_mods: vec![],
+            },
+            pobr_core::BaseItemRecord {
+                id: "Metadata/Items/Armours/Shields/ShieldStr1".into(),
+                name: "Splintered Tower Shield".into(),
+                item_class: 1,
+                drop_level: 1,
+                req_str: 0,
+                weapon: None,
+                armour: Some(pobr_core::ArmourProps {
+                    armour: 30,
+                    evasion: 0,
+                    energy_shield: 0,
+                    ward: 0,
+                    block: 25,
+                    movement_speed_bp: 0,
+                }),
+                flask: None,
+                implicit_mods: vec![],
+            },
+            pobr_core::BaseItemRecord {
+                id: "Metadata/Items/Quivers/Quiver1".into(),
+                name: "Broadhead Quiver".into(),
+                item_class: 1,
+                drop_level: 1,
+                req_str: 0,
+                weapon: None,
+                armour: None,
+                flask: None,
+                implicit_mods: vec![],
+            },
+            pobr_core::BaseItemRecord {
+                id: "Metadata/Items/Amulets/Amulet1".into(),
+                name: "Crimson Amulet".into(),
+                item_class: 1,
+                drop_level: 1,
+                req_str: 0,
+                weapon: None,
+                armour: None,
+                flask: None,
+                implicit_mods: vec![],
             },
         ];
         pack.sort_for_lookup();
@@ -647,6 +707,32 @@ mod tree {
         let inferred = TreeScope::infer_from_session(&s1, None).unwrap();
         assert_eq!(inferred.start_node, Some(1));
         assert!(inferred.class_starts.contains(&1));
+
+        // Caller-supplied protected_ids must be preserved when filling missing roots.
+        let mut protected_scope = TreeScope {
+            protected_ids: [10].into_iter().collect(),
+            ..Default::default()
+        };
+        protected_scope
+            .fill_missing_from_session(&s1, None)
+            .unwrap();
+        assert_eq!(protected_scope.start_node, Some(1));
+        assert!(protected_scope.protected_ids.contains(&10));
+        let refund = plan_tree(
+            &s1,
+            TreeRequest {
+                scope: protected_scope,
+                action: TreeAction::Refund { metric: LIFE },
+            },
+        )
+        .unwrap();
+        let TreeResult::Refund { rows } = refund else {
+            panic!("expected refund rows");
+        };
+        assert!(
+            rows.is_empty(),
+            "protected node 10 must not be suggested for refund"
+        );
 
         let inspected = inspect_build(&s1, None, None);
         assert_eq!(inspected.passives.notables.len(), 1);
@@ -720,8 +806,62 @@ mod tree {
             }
         );
 
+        let shields = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Bases,
+            &CatalogQuery {
+                slot: Some(pobr_core::SlotKind::Shield),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            shields
+                .items
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Splintered Tower Shield"]
+        );
+        let quivers = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Bases,
+            &CatalogQuery {
+                slot: Some(pobr_core::SlotKind::Quiver),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            quivers
+                .items
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Broadhead Quiver"]
+        );
+        let armours = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Bases,
+            &CatalogQuery {
+                slot: Some(pobr_core::SlotKind::Armour),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            armours
+                .items
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Plate Vest"]
+        );
+
         let detail = skill_detail(&pack, None, "ArcPlayer", 0, &[1, 20]).unwrap();
         assert_eq!(detail.levels.len(), 2);
+        assert_eq!(detail.levels[0].attack_speed_multiplier_pct, 80);
+        assert_eq!(detail.levels[1].attack_speed_multiplier_pct, 120);
         assert_eq!(detail.levels[1].base_mana_cost, 81);
         assert_eq!(detail.levels[1].spell_crit_chance_pct, Some(9.0));
         assert!(skill_detail(&pack, None, "MissingSkill", 0, &[]).is_err());

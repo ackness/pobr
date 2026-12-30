@@ -16,7 +16,7 @@ import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
 import { applySkillGroupToBuild, syncSkillGroups } from "./skillGroups";
 import { buildCatalogIndex } from "./catalog";
-import { createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
+import { createBlankStage, createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
 import type {
   BuildSpec,
   CandidatePlanReport,
@@ -1276,13 +1276,39 @@ test("BuildProvider tolerates saved stages with null class_name or ascendancyNam
   expect(tabs.a.ascendancyName).toBe("");
 });
 
-test("ComparePanel alerts instead of silently substituting a missing target", async () => {
-  await using app = createWorkbench({ eval: async () => evaluation(100) });
+test("ComparePanel resolves explicit deep-link target synchronously without spurious eval calls", async () => {
+  const evalSpy = mock(async (_spec: BuildSpec) => evaluation(100));
+  await using app = createWorkbench({ eval: evalSpy });
+  const stageA = createBlankStage({ ...createBlankBuild("Warrior"), level: 11 }, "Stage 1");
+  const stageB = createBlankStage({ ...createBlankBuild("Witch"), level: 88 }, "Stage 1");
+  const stageC = createBlankStage({ ...createBlankBuild("Ranger"), level: 55 }, "Stage 1");
+  window.localStorage.setItem(
+    WORKSPACE_STORAGE_KEY,
+    JSON.stringify({
+      activeId: "bd_a",
+      builds: [
+        { id: "bd_a", name: "A", updatedAt: 1, activeStageId: stageA.id, stages: [stageA] },
+        { id: "bd_b", name: "B", updatedAt: 2, activeStageId: stageB.id, stages: [stageB] },
+        { id: "bd_c", name: "C", updatedAt: 3, activeStageId: stageC.id, stages: [stageC] },
+      ],
+    }),
+  );
+
+  // 1. Missing explicit target on initial render must schedule ZERO target eval calls.
+  window.location.hash = "#/compare?target=missing:stage";
   const tabs = await app.render(h(ComparePanel));
-  await edit(tabs.a.createBuild, "Other");
+  expect(app.alert()?.textContent).toContain("missing:stage");
+  expect(evalSpy.mock.calls).toHaveLength(0);
+
+  // 2. Explicit second target must evaluate ONLY bd_c (level 55), never options[0] (bd_b, level 88).
+  await edit(tabs.a.navigate, "compare", { target: `bd_c:${stageC.id}` });
+  expect(app.alert()).toBeNull();
+  expect(evalSpy.mock.calls).toHaveLength(1);
+  expect(evalSpy.mock.calls[0]![0].level).toBe(55);
+
+  // 3. Dismissing a missing target and remounting must not bring the alert back.
   await edit(tabs.a.navigate, "compare", { target: "missing:stage" });
   expect(app.alert()?.textContent).toContain("missing:stage");
-  // Dismissing the missing-target alert must not snap back on stage changes or remounts.
   await app.click("compare.pickAvailable");
   expect(app.alert()).toBeNull();
   await edit(tabs.a.createStage, "Stage 2");

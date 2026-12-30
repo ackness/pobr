@@ -303,6 +303,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
                     | "inspect"
                     | "diagnose"
                     | "export-code"
+                    | "export-planner"
             ) =>
         {
             Err(bad_request("text output is unavailable for this command"))

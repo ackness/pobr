@@ -249,8 +249,8 @@ export function GemDetailCard({
         }),
       );
     }
-    if (currentRow.attack_speed_multiplier > 0 && currentRow.attack_speed_multiplier !== 100) {
-      pills.push(t("skills.detailsAtkSpd", { pct: currentRow.attack_speed_multiplier }));
+    if (currentRow.attack_speed_multiplier_pct !== 100) {
+      pills.push(t("skills.detailsAtkSpd", { pct: currentRow.attack_speed_multiplier_pct }));
     }
     return pills;
   }, [currentRow, t, locale]);

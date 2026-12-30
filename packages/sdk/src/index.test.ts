@@ -107,7 +107,7 @@ function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
         name: "Arc",
         is_support: false,
         support_colour: 3,
-        levels: [{ level: 20, base_mana_cost: 81, cost_multiplier: 100, reservation_multiplier: 100, spirit_reservation: 0, cast_time_ms: 1100, attack_time_ms: 0, attack_speed_multiplier: 0, cooldown_ms: 0, stored_uses: 0 }],
+        levels: [{ level: 20, base_mana_cost: 81, cost_multiplier: 100, reservation_multiplier: 100, spirit_reservation: 0, cast_time_ms: 1100, attack_time_ms: 0, attack_speed_multiplier_pct: 100, cooldown_ms: 0, stored_uses: 0 }],
       });
     },
     planSupports: (id, c, m, k) => {

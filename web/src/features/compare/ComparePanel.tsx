@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { AlertTriangleIcon, ArrowUpRightIcon, BookmarkIcon, FolderOpenIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
@@ -46,7 +46,6 @@ export function ComparePanel() {
   const { t } = useI18n();
   const {
     routeIntent,
-    consumeRouteIntent,
     navigate,
     builds,
     catalog,
@@ -94,26 +93,18 @@ export function ComparePanel() {
   }, [baseline, builds, catalog, activeBuildId, activeStageId, t, translateName]);
 
   const [selectedId, setSelectedId] = useState<string>(options[0]?.id ?? "");
-  const [missingTarget, setMissingTarget] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (routeIntent.route !== "compare") return;
-    if (!consumeRouteIntent(routeIntent.seq)) return;
-    const requested = routeIntent.params.target;
-    if (!requested) {
-      setMissingTarget(null);
-      return;
-    }
-    if (options.some((o) => o.id === requested)) {
-      setSelectedId(requested);
-      setMissingTarget(null);
-    } else {
-      // Never silently compare a different build when an explicit target is missing.
-      setMissingTarget(requested);
-    }
-  }, [routeIntent, consumeRouteIntent, options]);
+  // Resolve explicit deep-link targets synchronously before useAnalysis so the first render
+  // never schedules an evaluation for an unrelated fallback build.
+  const explicitTarget = routeIntent.route === "compare" ? routeIntent.params.target : undefined;
+  const explicitMatch = explicitTarget
+    ? options.find((o) => o.id === explicitTarget)
+    : undefined;
+  const missingTarget = explicitTarget && !explicitMatch ? explicitTarget : null;
 
-  const selected = missingTarget ? undefined : (options.find((o) => o.id === selectedId) ?? options[0]);
+  const selected = missingTarget
+    ? undefined
+    : (explicitMatch ?? options.find((o) => o.id === selectedId) ?? options[0]);
   const target = selected?.cached ? null : selected?.build;
   const analysis = useAnalysis(useMemo(() =>
     target ? (signal: AbortSignal) => evalSpec(target, signal) : null,
@@ -136,7 +127,6 @@ export function ComparePanel() {
               size="sm"
               onClick={() => {
                 const next = options[0]!.id;
-                setMissingTarget(null);
                 setSelectedId(next);
                 navigate("compare", { target: next });
               }}
