@@ -227,10 +227,12 @@ pub(crate) fn import_build_xml(
         has_native_inputs: native.is_some(),
         ..Default::default()
     };
+    let allocations = passive_weapon_sets(spec, &build.allocated_passives, &mut meta)?;
+    let item_sets = equipped_item_sets(active_item_set, spec, &allocations, pack);
     let (main_skill_name, eff_ws) = parse_skills(
         &root,
         active_item_set,
-        spec,
+        &item_sets,
         pack,
         in_demon_form,
         &mut build,
@@ -244,27 +246,7 @@ pub(crate) fn import_build_xml(
         &mut seen_item_ids,
         &mut unsup,
     );
-    // Spec.nodes contains all allocations. Only the effective weapon set contributes to evaluation.
-    if let Some(spec) = spec {
-        let mut inactive = BTreeSet::new();
-        for (i, key) in ["WeaponSet1", "WeaponSet2", "WeaponSet3"]
-            .iter()
-            .enumerate()
-        {
-            if let Some(ids) = spec.unique_child(key)?.and_then(|n| n.attr("nodes")) {
-                for token in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    let id = token
-                        .parse::<u32>()
-                        .map_err(|_| "invalid weapon set passive")?;
-                    meta.weapon_set_nodes[i].push(id);
-                    if i != eff_ws {
-                        inactive.insert(id);
-                    }
-                }
-            }
-        }
-        build.allocated_passives.retain(|n| !inactive.contains(n));
-    }
+    build.allocated_passives.retain(|n| allocations[n][eff_ws]);
     let mut sink = ItemDecodeSink {
         pack,
         decoder,
@@ -1576,10 +1558,48 @@ fn source_item_id(src: &str) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+// The selected skill can change the effective weapon set. Derive jewel grants and the
+// final passive list from the same allocations, before selecting that skill.
+fn passive_weapon_sets(
+    spec: Option<&XmlNode<'_>>,
+    nodes: &[u32],
+    meta: &mut BuildMeta,
+) -> Result<BTreeMap<u32, [bool; 3]>, String> {
+    let mut masks: BTreeMap<_, _> = nodes.iter().map(|&id| (id, [true; 3])).collect();
+    let Some(spec) = spec else { return Ok(masks) };
+    for (i, key) in ["WeaponSet1", "WeaponSet2", "WeaponSet3"]
+        .iter()
+        .enumerate()
+    {
+        let Some(ids) = spec.unique_child(key)?.and_then(|n| n.attr("nodes")) else {
+            continue;
+        };
+        for token in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let id = token
+                .parse::<u32>()
+                .map_err(|_| "invalid weapon set passive")?;
+            meta.weapon_set_nodes[i].push(id);
+            if let Some(mask) = masks.get_mut(&id) {
+                *mask = std::array::from_fn(|set| mask[set] && set == i);
+            }
+        }
+    }
+    Ok(masks)
+}
+
 fn equipped_item_sets<'a>(
     active_set: Option<&'a XmlNode<'a>>,
     spec: Option<&'a XmlNode<'a>>,
+    allocations: &BTreeMap<u32, [bool; 3]>,
+    pack: Option<&GamePack>,
 ) -> BTreeMap<&'a str, [bool; 3]> {
+    let jewel_sets = |raw: &str| {
+        let node = raw.trim().parse::<u32>().ok()?;
+        if pack.is_some_and(|p| !p.passive(node).is_some_and(|n| n.is_jewel_socket)) {
+            return None;
+        }
+        allocations.get(&node).copied()
+    };
     let mut out = BTreeMap::<&'a str, [bool; 3]>::new();
     for slot in active_set.into_iter().flat_map(|s| s.children("Slot")) {
         let Some(id) = slot.attr("itemId").filter(|i| !i.is_empty() && *i != "0") else {
@@ -1588,8 +1608,8 @@ fn equipped_item_sets<'a>(
         let Some(name) = slot.attr("name").filter(|s| !s.is_empty()) else {
             continue;
         };
-        if name.starts_with("Jewel ") || parse_squire_slot(name).is_some() {
-            out.insert(id, [true; 3]);
+        if let Some(node) = name.strip_prefix("Jewel ") {
+            out.insert(id, jewel_sets(node).unwrap_or_default());
         } else if let Some((ws, ..)) = parse_slot_spec(name) {
             let entry = out.entry(id).or_insert([false; 3]);
             if let Some(w) = ws {
@@ -1605,7 +1625,10 @@ fn equipped_item_sets<'a>(
         .flat_map(|s| s.children("Socket"))
     {
         if let Some(id) = sock.attr("itemId").filter(|i| !i.is_empty() && *i != "0") {
-            out.insert(id, [true; 3]);
+            out.insert(
+                id,
+                sock.attr("nodeId").and_then(jewel_sets).unwrap_or_default(),
+            );
         }
     }
     out
@@ -1615,7 +1638,7 @@ fn equipped_item_sets<'a>(
 fn parse_skills(
     root: &XmlNode<'_>,
     active_item_set: Option<&XmlNode<'_>>,
-    spec: Option<&XmlNode<'_>>,
+    item_sets: &BTreeMap<&str, [bool; 3]>,
     pack: Option<&GamePack>,
     in_demon_form: bool,
     build: &mut BuildSpec,
@@ -1663,7 +1686,6 @@ fn parse_skills(
                 .unwrap_or_else(|| sid.starts_with("Support") || sid.contains("SupportPlayer"))
     };
 
-    let item_sets = equipped_item_sets(active_item_set, spec);
     let mut issues = Vec::new();
     let mut implicit_levels = BTreeMap::<String, BTreeSet<String>>::new();
     for (gi, snode) in skill_set.children("Skill").enumerate() {

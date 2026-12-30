@@ -281,18 +281,54 @@ function buffLinkLabel(gem: ParsedGemMeta): string {
   return `${skillId}(lv=${level} q=${quality} corrupted=${!!corrupted} part=${statSetIndex})`;
 }
 
-function describeBuffGroupSource(
-  groupIndex: number,
-  group: ParsedSkillGroup,
-  gem: Pick<ParsedGemMeta, "level" | "quality" | "corrupted">,
-  supports: readonly string[],
-): string {
+interface BuffSource {
+  groupIdx: number;
+  group: ParsedSkillGroup;
+  gem: ParsedGemMeta;
+  supports: string[];
+  multi: boolean;
+}
+
+function describeBuffGroupSource({ groupIdx, group, gem, supports }: BuffSource): string {
   const slot = group.slot || undefined;
   const src = group.source || undefined;
   const origin = slot && src ? `${slot}(${src})` : slot ?? src ?? "socket";
   const corruptTag = gem.corrupted ? " corrupted" : "";
   const supTag = supports.length ? supports.join("+") : "none";
-  return `#${groupIndex + 1}[${origin} lv=${gem.level} q=${gem.quality}${corruptTag} sup=${supTag}]`;
+  return `#${groupIdx + 1}[${origin} lv=${gem.level} q=${gem.quality}${corruptTag} sup=${supTag}]`;
+}
+
+function compareBuffSources(
+  first: BuffSource,
+  next: BuffSource,
+  candidates: Map<string, Array<[number, ParsedSkillGroup]>>,
+  conflicts: UnsupportedEntry[],
+) {
+  const { gem, groupIdx, group, supports } = next;
+  const id = gem.skillId;
+  // Only Core can distinguish sibling-only links from genuine conflicts.
+  if (first.multi || next.multi) {
+    const pending = candidates.get(id) ?? [[first.groupIdx, first.group]];
+    pending.push([groupIdx, group]);
+    candidates.set(id, pending);
+    return;
+  }
+  if (
+    first.gem.level === gem.level &&
+    first.gem.quality === gem.quality &&
+    !!first.gem.corrupted === !!gem.corrupted &&
+    first.gem.statSetIndex === gem.statSetIndex &&
+    first.gem.skillMinion === gem.skillMinion &&
+    first.gem.skillMinionSkill === gem.skillMinionSkill &&
+    first.supports.length === supports.length &&
+    first.supports.every((link, index) => link === supports[index])
+  ) return;
+  conflicts.push({
+    instance_id: `duplicate_buff:${id}:${describeBuffGroupSource(first)} vs ${describeBuffGroupSource(next)}`,
+    stat_id: id,
+    value: gem.level,
+    reason: "conflicting_duplicate_buff",
+  });
 }
 
 // Update only changed group projections in place while preserving manual buff order and removals.
@@ -358,19 +394,17 @@ export function syncSkillGroups(
   const prevConflictIds = new Set(
     (prev.import_unsupported ?? []).filter(isDuplicateBuffDiagnostic).map((u) => u.stat_id),
   );
-  const auditConflictIds = new Set([...changedIds, ...prevConflictIds]);
-  if (!changedIds.size && !prevConflictIds.size) {
+  const auditConflictIds = new Set([...changedIds, ...prevConflictIds, ...Object.keys(prev.duplicate_buff_groups ?? {})]);
+  if (!auditConflictIds.size) {
     build.meta_links = filterMetaLinks(rawMetaLinks, prev.active_buffs);
     return build;
   }
   const allGroupIds = new Set([...groupActiveSkillIds(groups), ...changedIds]);
   const corrupted = new Set(prev.corrupted_buffs?.filter((id) => !changedIds.has(id)));
   const quality = new Map<string, number>();
-  const seen = new Map<
-    string,
-    { groupIdx: number; group: ParsedSkillGroup; gem: ParsedGemMeta; supports: string[] }
-  >();
+  const seen = new Map<string, BuffSource>();
   const dupConflicts: UnsupportedEntry[] = [];
+  const candidates = new Map<string, Array<[number, ParsedSkillGroup]>>();
   const record = (gem: ParsedGemMeta) => {
     if (gem.quality) quality.set(gem.skillId, gem.quality);
     if (gem.corrupted) corrupted.add(gem.skillId);
@@ -394,31 +428,13 @@ export function syncSkillGroups(
       const id = gem.skillId;
       if (isGroupBuffSuppressed(suppressed, group.id, id)) continue;
       if (rawMetaLinks[id] && rawMetaLinks[id][0] !== owner?.skillId) continue;
+      const current = { groupIdx, group, gem, supports: sortedLinks, multi: activeIds.length > 1 };
       const first = seen.get(id);
       if (first) {
-        if (
-          auditConflictIds.has(id) &&
-          (first.gem.level !== gem.level ||
-            first.gem.quality !== gem.quality ||
-            !!first.gem.corrupted !== !!gem.corrupted ||
-            first.gem.statSetIndex !== gem.statSetIndex ||
-            first.gem.skillMinion !== gem.skillMinion ||
-            first.gem.skillMinionSkill !== gem.skillMinionSkill ||
-            first.supports.length !== sortedLinks.length ||
-            first.supports.some((link, index) => link !== sortedLinks[index]))
-        ) {
-          const firstDesc = describeBuffGroupSource(first.groupIdx, first.group, first.gem, first.supports);
-          const dupDesc = describeBuffGroupSource(groupIdx, group, gem, sortedLinks);
-          dupConflicts.push({
-            instance_id: `duplicate_buff:${id}:${firstDesc} vs ${dupDesc}`,
-            stat_id: id,
-            value: gem.level,
-            reason: "conflicting_duplicate_buff",
-          });
-        }
+        if (auditConflictIds.has(id)) compareBuffSources(first, current, candidates, dupConflicts);
         continue;
       }
-      seen.set(id, { groupIdx, group, gem, supports: sortedLinks });
+      seen.set(id, current);
       canonicalBuffOrder.push(id);
       if (!changedIds.has(id)) continue;
       groupBuffs.push([id, gem.level]);
@@ -437,14 +453,13 @@ export function syncSkillGroups(
       }
     }
   }
-  if (auditConflictIds.size) {
-    const keptUnsup = (prev.import_unsupported ?? []).filter(
-      (u) => !(isDuplicateBuffDiagnostic(u) && auditConflictIds.has(u.stat_id)),
-    );
-    const nextUnsup = [...keptUnsup, ...dupConflicts];
-    if (nextUnsup.length) build.import_unsupported = nextUnsup;
-    else if (prev.import_unsupported !== undefined) build.import_unsupported = [];
-    else delete build.import_unsupported;
+  if (candidates.size) build.duplicate_buff_groups = Object.fromEntries(candidates);
+  else delete build.duplicate_buff_groups;
+  const keptUnsup = (prev.import_unsupported ?? []).filter(
+    (u) => !(isDuplicateBuffDiagnostic(u) && auditConflictIds.has(u.stat_id)),
+  );
+  if (keptUnsup.length || dupConflicts.length || prev.import_unsupported !== undefined) {
+    build.import_unsupported = [...keptUnsup, ...dupConflicts];
   }
   if (!changedIds.size) {
     build.meta_links = filterMetaLinks(rawMetaLinks, prev.active_buffs);

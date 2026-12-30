@@ -241,6 +241,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.active_buff_qualities.is_empty()
         || !build.active_buff_supports.is_empty()
         || !build.buff_group_actives.is_empty()
+        || !build.duplicate_buff_groups.is_empty()
         || !build.life_reserved_groups.is_empty()
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()

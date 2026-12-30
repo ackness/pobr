@@ -241,6 +241,8 @@ function validStage(s: BuildStageEntry) {
     optionalBoolean(b.skill_corrupted) && optionalBoolean(b.skill_detached_from_meta) &&
     optionalList(b.active_buff_supports, stringPair) &&
     optionalMap(b.buff_group_actives, strings) &&
+    optionalMap(b.duplicate_buff_groups, (groups) => Array.isArray(groups) && groups.length >= 2 &&
+      groups.every((v) => indexedPair(v) && v[0] >= 0 && v[0] <= 0xffff_ffff && validGroup(v[1]))) &&
     [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports, b.linked_group_actives]
       .every((v) => optionalList(v, isText)) &&
     optionalList(b.linked_group_active_gems, activeGemTuple) &&

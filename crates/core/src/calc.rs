@@ -310,6 +310,9 @@ pub struct BuildSpec {
     /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub buff_group_actives: BTreeMap<String, Vec<String>>,
+    /// Indexed duplicate groups that need native support eligibility before comparing sources.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub duplicate_buff_groups: BTreeMap<String, Vec<(u32, crate::build_document::SkillGroup)>>,
     /// Equipped Squire weapons (`Squire Weapon 1` / `Squire Weapon 2`) fed into the Squire minion actor.
     pub squire_weapons: Vec<WeaponSpec>,
     /// True when `SquireCompanionPlayer` or Squire equipment is present on the build.
@@ -507,6 +510,7 @@ impl Default for BuildSpec {
             active_buff_qualities: Vec::new(),
             active_buff_supports: Vec::new(),
             buff_group_actives: BTreeMap::new(),
+            duplicate_buff_groups: BTreeMap::new(),
             squire_weapons: Vec::new(),
             has_squire: false,
             skill_base_multiplier: None,

@@ -108,6 +108,7 @@ impl BuildSpec {
         self.active_buff_qualities.retain(|(s, _)| s != id);
         self.active_buff_supports.retain(|(s, _)| s != id);
         self.buff_group_actives.remove(id);
+        self.duplicate_buff_groups.remove(id);
         self.life_reserved_groups.retain(|(s, ..)| s != id);
         self.corrupted_buffs.remove(id);
         self.import_unsupported.retain(|u| {
@@ -119,6 +120,31 @@ impl BuildSpec {
 
     /// Filter multi-active buff-group supports using Core `GroupRpn` and clear the hint.
     pub(crate) fn normalize_buff_group_links(&mut self, pack: &GamePack) {
+        for (id, groups) in std::mem::take(&mut self.duplicate_buff_groups) {
+            if !self.active_buffs.iter().any(|(buff, _)| *buff == id) {
+                continue;
+            }
+            let mut first = None;
+            for (index, group) in &groups {
+                let Some(gem) = group.enabled(false).find(|gem| gem.skill_id == id) else {
+                    self.import_unsupported
+                        .log0(&group.id, &id, "unknown_active_buff");
+                    continue;
+                };
+                let rpn = GroupRpn::new(pack, &self.meta_links, group);
+                let current = SeenBuff {
+                    index: *index as usize,
+                    group,
+                    gem,
+                    supports: effective_buff_supports(group, Some(&rpn), &id),
+                };
+                if let Some(previous) = &first {
+                    current.check_duplicate(previous, self);
+                } else {
+                    first = Some(current);
+                }
+            }
+        }
         let buff_groups = std::mem::take(&mut self.buff_group_actives);
         normalize_buff_groups(self, pack, buff_groups);
     }
@@ -786,47 +812,67 @@ fn effective_buff_supports<'a>(
     links
 }
 
-fn describe_buff_group_source(
-    group_idx: usize,
-    group: &SkillGroup,
-    gem: &Gem,
-    sups: &[BuffLink<'_>],
-) -> String {
-    let (level, quality, corrupted) = (gem.level, gem.quality, gem.corrupted);
-    let slot = group.slot.as_deref().filter(|s| !s.is_empty());
-    let src = group.source.as_deref().filter(|s| !s.is_empty());
-    let origin = match (slot, src) {
-        (Some(sl), Some(sr)) => format!("{sl}({sr})"),
-        (Some(sl), None) => sl.to_owned(),
-        (None, Some(sr)) => sr.to_owned(),
-        (None, None) => "socket".to_owned(),
-    };
-    let corrupt_tag = if corrupted { " corrupted" } else { "" };
-    let sup_tag = if sups.is_empty() {
-        "none".to_owned()
-    } else {
-        sups.iter()
-            .map(|link| {
-                let BuffLink {
-                    id,
-                    level,
-                    quality,
-                    corrupted,
-                    part,
-                } = *link;
-                if (level, quality, corrupted, part) == (1, 0, false, 0) {
-                    id.to_owned()
-                } else {
-                    format!("{id}(lv={level} q={quality} corrupted={corrupted} part={part})")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("+")
-    };
-    format!(
-        "#{}[{origin} lv={level} q={quality}{corrupt_tag} sup={sup_tag}]",
-        group_idx + 1
-    )
+impl SeenBuff<'_> {
+    fn check_duplicate(&self, first: &Self, build: &mut BuildSpec) {
+        if same_active_gem_props(first.gem, self.gem) && first.supports == self.supports {
+            return;
+        }
+        let id = &self.gem.skill_id;
+        build.import_unsupported.log(
+            format!(
+                "duplicate_buff:{id}:{} vs {}",
+                first.describe(),
+                self.describe()
+            ),
+            id,
+            f64::from(self.gem.level),
+            "conflicting_duplicate_buff",
+        );
+    }
+
+    fn describe(&self) -> String {
+        let Self {
+            index,
+            group,
+            gem,
+            supports: sups,
+        } = self;
+        let (level, quality, corrupted) = (gem.level, gem.quality, gem.corrupted);
+        let slot = group.slot.as_deref().filter(|s| !s.is_empty());
+        let src = group.source.as_deref().filter(|s| !s.is_empty());
+        let origin = match (slot, src) {
+            (Some(sl), Some(sr)) => format!("{sl}({sr})"),
+            (Some(sl), None) => sl.to_owned(),
+            (None, Some(sr)) => sr.to_owned(),
+            (None, None) => "socket".to_owned(),
+        };
+        let corrupt_tag = if corrupted { " corrupted" } else { "" };
+        let sup_tag = if sups.is_empty() {
+            "none".to_owned()
+        } else {
+            sups.iter()
+                .map(|link| {
+                    let BuffLink {
+                        id,
+                        level,
+                        quality,
+                        corrupted,
+                        part,
+                    } = *link;
+                    if (level, quality, corrupted, part) == (1, 0, false, 0) {
+                        id.to_owned()
+                    } else {
+                        format!("{id}(lv={level} q={quality} corrupted={corrupted} part={part})")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("+")
+        };
+        format!(
+            "#{}[{origin} lv={level} q={quality}{corrupt_tag} sup={sup_tag}]",
+            index.saturating_add(1)
+        )
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -905,33 +951,20 @@ fn register_group_buff<'a>(
     {
         return false;
     }
-    let supports = effective_buff_supports(group, rpn, id);
-    let Some(first) = seen.get(id) else {
-        buffs.push(id);
-        seen.insert(
-            id,
-            SeenBuff {
-                index: group_idx,
-                group,
-                gem,
-                supports,
-            },
-        );
-        b.active_buffs.push((id.clone(), gem.level));
-        return true;
+    let current = SeenBuff {
+        index: group_idx,
+        group,
+        gem,
+        supports: effective_buff_supports(group, rpn, id),
     };
-    if !same_active_gem_props(first.gem, gem) || first.supports != supports {
-        let first_desc =
-            describe_buff_group_source(first.index, first.group, first.gem, &first.supports);
-        let dup_desc = describe_buff_group_source(group_idx, group, gem, &supports);
-        b.import_unsupported.log(
-            format!("duplicate_buff:{id}:{first_desc} vs {dup_desc}"),
-            id,
-            f64::from(gem.level),
-            "conflicting_duplicate_buff",
-        );
+    if let Some(first) = seen.get(id) {
+        current.check_duplicate(first, b);
+        return false;
     }
-    false
+    buffs.push(id);
+    seen.insert(id, current);
+    b.active_buffs.push((id.clone(), gem.level));
+    true
 }
 
 fn single_support_stat<'a>(

@@ -128,6 +128,8 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { linked_group_supports: null }, { linked_group_supports: "Support" }, { linked_group_supports: [["Support", "1"]] },
       { skill_detached_from_meta: "true" }, { skill_detached_from_meta: 1 },
       { buff_group_actives: null }, { buff_group_actives: [] },
+      { duplicate_buff_groups: { Buff: [[0, group], [1, null]] } },
+      { duplicate_buff_groups: { Buff: [[0, group], [-1, group]] } },
       { buff_group_actives: { Buff: "First" } }, { buff_group_actives: { Buff: ["First", 1] } },
       { active_buffs: [null] }, { linked_support_levels: [false] }, { passive_attribute_choices: [null] },
       { life_reserved_groups: [["Buff", 1, {}]] }, { socketed_jewel_anoints: [[1, [null]]] },

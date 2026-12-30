@@ -741,7 +741,13 @@ test("multi-active skill groups forward full supports and active IDs for Core Gr
     ...pobGroups[0],
     gems: [gem("ElementalWeaknessPlayer", 20), gem("SupportHexBloomPlayer", 1, 0, true)],
   };
-  const soloCurseSynced = syncSkillGroups(wolfSynced, [soloCurseGroup], [wolfCurseGroup, soloCurseGroup], groupCatalog);
+  const repeated = syncSkillGroups(wolfSynced, [wolfCurseGroup, soloCurseGroup], [soloCurseGroup], groupCatalog);
+  expect(repeated.import_unsupported ?? []).toEqual([]);
+  expect(repeated.duplicate_buff_groups).toEqual({
+    ElementalWeaknessPlayer: [[0, wolfCurseGroup], [1, soloCurseGroup]],
+  });
+  const soloCurseSynced = syncSkillGroups(repeated, [soloCurseGroup], [wolfCurseGroup, soloCurseGroup], groupCatalog);
+  expect(soloCurseSynced.duplicate_buff_groups).toBeUndefined();
   expect(soloCurseSynced.active_buff_supports).toEqual([
     ["ElementalWeaknessPlayer", "SupportHexBloomPlayer"],
   ]);

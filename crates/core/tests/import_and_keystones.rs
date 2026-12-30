@@ -2743,6 +2743,36 @@ fn wave4_mystic_attunement_arcane_archery_phylactery_and_timelost_radius_effect(
 }
 
 #[test]
+fn item_grant_masks_follow_allocated_jewel_sockets_and_exclude_squire_slots() {
+    let xml = r#"<PathOfBuilding2><Build level="80" mainSocketGroup="1" className="Warrior"/>
+    <Skills>
+      <Skill><Gem skillId="Main"/></Skill>
+      <Skill source="Item:1:Unallocated"><Gem skillId="Unused"/></Skill>
+      <Skill source="Item:2:Swap"><Gem skillId="Swap"/></Skill>
+      <Skill source="Item:3:Shared"><Gem skillId="Shared"/></Skill>
+      <Skill source="Item:4:Squire"><Gem skillId="SquireOnly"/></Skill>
+      <Skill set2="false" source="Item:5:Third"><Gem skillId="Third"/></Skill>
+    </Skills>
+    <Tree><Spec nodes="22,33,44"><WeaponSet2 nodes="22"/><WeaponSet3 nodes="33"/>
+      <Sockets><Socket nodeId="11" itemId="1"/><Socket nodeId="22" itemId="2"/></Sockets>
+    </Spec></Tree>
+    <Items activeItemSet="1">
+      <Item id="1">Ruby</Item><Item id="2">Ruby</Item><Item id="3">Ruby</Item>
+      <Item id="4">Sword</Item><Item id="5">Ruby</Item>
+      <ItemSet id="1">
+        <Slot name="Jewel 44" itemId="3"/><Slot name="Squire Weapon 1" itemId="4"/>
+        <Slot name="Jewel 33" itemId="5"/>
+      </ItemSet>
+    </Items></PathOfBuilding2>"#;
+    let groups = import_without_pack(xml).meta.unwrap().skill_groups;
+    assert_eq!(groups[1].sets, Some([false; 3]));
+    assert_eq!(groups[2].sets, Some([false, true, false]));
+    assert_eq!(groups[3].sets, Some([true; 3]));
+    assert_eq!(groups[4].sets, Some([false; 3]));
+    assert_eq!(groups[5].sets, Some([false; 3]));
+}
+
+#[test]
 fn import_metadata_follows_effective_skill_set_and_keeps_vault_bindings() {
     let xml = r#"<PathOfBuilding2><Build level="80" mainSocketGroup="1" className="Warrior"/>
     <Skills activeSkillSet="2"><SkillSet id="1"/><SkillSet id="2">
@@ -7173,7 +7203,38 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
         ),
     ]
     .into();
+    // The minion alone claims Meat Shield. The duplicate curse has the same effective support.
+    let mixed = imported.meta.as_ref().unwrap().skill_groups[1].clone();
+    let mut solo = mixed.clone();
+    solo.gems.retain(|gem| {
+        matches!(
+            gem.skill_id.as_str(),
+            "ElementalWeaknessPlayer" | "SupportHexBloomPlayer"
+        )
+    });
+    web_doc_build.duplicate_buff_groups.insert(
+        "ElementalWeaknessPlayer".into(),
+        vec![(1, mixed), (2, solo)],
+    );
+    let mut different = web_doc_build.clone();
+    different
+        .duplicate_buff_groups
+        .get_mut("ElementalWeaknessPlayer")
+        .unwrap()[1]
+        .1
+        .gems
+        .pop();
+    assert_rejected_stat(
+        &imp.session(different).eval(&[CombinedDps]),
+        "conflicting_duplicate_buff",
+        "ElementalWeaknessPlayer",
+    );
     let sess_buff = imp.session(web_doc_build.clone());
+    assert!(sess_buff.build().duplicate_buff_groups.is_empty());
+    assert_eq!(
+        sess_buff.build().import_unsupported,
+        imported.build.import_unsupported
+    );
     assert_eq!(
         sess_buff.build().active_buff_supports,
         imported.build.active_buff_supports
