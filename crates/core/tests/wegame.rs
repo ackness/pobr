@@ -1108,3 +1108,113 @@ fn wegame_non_sceptre_weapon_spirit_and_soul_core_scaling() {
         common::approx(rep.metrics[&Spirit], expected);
     }
 }
+
+#[test]
+fn wegame_runeseekers_call_legacy_and_empty_socket_effect_controls() {
+    use pobr_core::ConditionKey;
+
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Live-client Runeseeker's Call (`符文猎手的呼唤`) with explicit +100% rune effect,
+    //    `符文猎手的呼唤之遗产` (+65% unscalable in runeMods), 2x Perfect Desert Rune (94%),
+    //    Perfect Iron Rune (159%), Assandra's Rune of Wisdom (+2), and socketed skill gem `群星召唤`.
+    let weapon_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "德鲁伊" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "name": "符文猎手的呼唤",
+          "baseType": "符文师匠符文之叉",
+          "frameType": 3,
+          "socketedItems": [
+            { "baseType": "女巫阿桑德拉的智慧符文" },
+            { "baseType": "完美沙漠符文" },
+            { "baseType": "完美钢铁符文" },
+            { "baseType": "完美沙漠符文" },
+            { "baseType": "符文猎手的呼唤之遗产" },
+            { "baseType": "群星召唤" }
+          ],
+          "explicitMods": [
+            { "description": "该物品仅能镶嵌[Rune|符文]" },
+            { "description": "镶嵌的[Rune|符文]效果提高 100%" }
+          ],
+          "runeMods": [
+            "镶嵌的[Rune|符文]效果提高 65%",
+            "[Gain|获得]等同于94%伤害的额外[Fire|火焰]伤害",
+            "[Spell|法术]伤害提高 159%",
+            "所有[Spell|法术]技能等级 +2",
+            "[ShamanOnlyMods|羁绊]： +265 魔力上限",
+            "[ShamanOnlyMods|羁绊]： [Ignite|点燃][BuffMagnitude|强度]提高 158%",
+            "[ShamanOnlyMods|羁绊]： [Archon|执政官]间隔期的消减速度加快 79%",
+            "[ShamanOnlyMods|羁绊]： [Immobilised|不可移动]积蓄提高 39%"
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let mut imp = import_wegame_json(weapon_wg, pack, Some(zh), decoder).unwrap();
+    assert!(
+        imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    let aug = imp
+        .build
+        .packets
+        .iter()
+        .find_map(|p| p.provenance.augments.as_ref())
+        .expect("Runeseeker's Call must preserve augment provenance");
+    assert_eq!(aug.names.len(), 5);
+    assert!(
+        !imp.build
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .any(|s| s.stat_id == "local_rune_effect_+%")
+    );
+    imp.build.skill_level = Some(common::level_20("SparkPlayer"));
+    let base_r = common::checked(common::eval_pack(pack, imp.build.clone(), &[MaxMana]));
+    // JSON round-trip with Bonded enabled must add exact +265 Mana once (never double-adding +65%).
+    let mut bonded_rt: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
+    bonded_rt.scenario.conditions.insert(ConditionKey::Bonded);
+    let bonded_r = common::checked(common::eval_pack(pack, bonded_rt, &[MaxMana]));
+    common::approx(bonded_r.metrics[&MaxMana] - base_r.metrics[&MaxMana], 265.);
+
+    // 2. Empty-socket Darkness Enthroned (`夜临`) strips both +75% augment effect and as-if redirect.
+    let empty_belt_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "Belt",
+          "name": "夜临",
+          "baseType": "精致腰带",
+          "frameType": 3,
+          "socketedItems": [],
+          "explicitMods": [
+            { "description": "镶嵌的[Augment|增幅器]物品效果提高 75%" },
+            { "description": "此物品可作为手套获得镶嵌物的加成" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let belt_imp = import_wegame_json(empty_belt_wg, pack, Some(zh), decoder).unwrap();
+    assert!(belt_imp.build.import_unsupported.is_empty());
+    common::checked(common::eval_pack(pack, belt_imp.build, &[MaxLife]));
+
+    // 3. Wrongly scaled +130% in runeMods for 1x Legacy fails closed with unverified_socket_grants.
+    let bad_wg = weapon_wg.replace(
+        "镶嵌的[Rune|符文]效果提高 65%",
+        "镶嵌的[Rune|符文]效果提高 130%",
+    );
+    let bad_imp = import_wegame_json(&bad_wg, pack, Some(zh), decoder).unwrap();
+    let bad_r = common::eval_pack(pack, bad_imp.build, &[MaxMana]);
+    common::assert_reason(&bad_r, "unverified_socket_grants");
+}
