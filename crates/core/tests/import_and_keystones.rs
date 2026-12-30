@@ -3610,22 +3610,38 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
     let last = b.packets[index].slots.pop().unwrap();
     b.scenario.charm_event = Some(CharmEvent::Freeze);
     for count in 2..=4 {
-        let r = data.eval(b.clone(), &[GuardPool, MaxWard]);
-        assert_rejected_stat(
-            &r,
-            "complex_mechanic",
-            "drain_%_max_mana_to_activate_expended_charms",
-        );
-        assert_only_reason(&r, "complex_mechanic", count + 1);
-        approx(r.metrics[&GuardPool], 0.);
+        let r = data.eval(b.clone(), &[GuardPool, MaxWard, MaxMana]);
         approx(r.metrics[&MaxWard], 800.);
         approx(r.skill_use["ward_before_hit"], 600.);
         let [flask, charm] = r.flasks.as_slice() else {
             panic!()
         };
-        assert!(flask.life > 0. && !flask.on_use.contains_key("guard_on_expiry"));
-        assert!(charm.uses_from_full > 0 && !charm.on_use.contains_key("mana_spent"));
-        assert!(charm.triggered);
+        assert!(flask.life > 0.);
+        assert!(charm.uses_from_full > 0 && charm.triggered);
+        approx(
+            charm.on_use["expended_mana_cost"],
+            r.metrics[&MaxMana] * 0.20,
+        );
+        match count {
+            2 => {
+                assert!(!r.complete);
+                assert_only_reason(&r, "invalid_flask_parameters", 2);
+                approx(r.metrics[&GuardPool], 0.);
+                assert!(!flask.on_use.contains_key("guard_on_expiry"));
+            }
+            3 => {
+                assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+                approx(r.metrics[&GuardPool], 600.);
+                approx(flask.on_use["ward_lost_on_expiry"], 300.);
+                approx(flask.on_use["guard_on_expiry"], 600.);
+                approx(flask.on_use["guard_duration_seconds"], 10.);
+            }
+            _ => {
+                assert!(!r.complete);
+                assert_only_reason(&r, "complex_mechanic", 1);
+                approx(r.metrics[&GuardPool], 600.);
+            }
+        }
         b.packets[index].slots.push(last.clone());
     }
 }

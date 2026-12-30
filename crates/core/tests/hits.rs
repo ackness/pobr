@@ -5953,10 +5953,8 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
     let deferred = [
         "supported_skill_triggers_living_lightning_on_dealing_lightning_damage",
         "consume_armour_break_to_trigger_battershout_explosion",
-        "gain_X_valour_every_2_seconds_while_rare_unique_monster_in_presence",
         "evasion_rating_+_per_50_lightning_damage_taken_from_enemy_hits_recently",
         "dummy_display_blueflame_frostflame_trigger",
-        "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit",
         "skill_echoes_per_seal_broken",
         "base_maximum_seals_for_skill",
     ];
