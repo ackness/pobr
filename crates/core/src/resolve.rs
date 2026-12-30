@@ -2863,10 +2863,10 @@ impl<'a> ResolveCtx<'a> {
         grants_player_buff
     }
 
-    // A selected attack uses its main links. Other attacks enter only for an observed target state.
+    // An instance limit applies before the first pulse. Debuff settlement still requires an observed event.
     fn project_effect(&self, set: &crate::SkillStatSetRecord) -> bool {
         crate::calc::buffs::debuff_input(set).is_none_or(|v| {
-            self.out.scenario.vars.contains_key(&v)
+            (has_ci(&set.skill_types, "Limit") || self.out.scenario.vars.contains_key(&v))
                 && self
                     .out
                     .skill_level

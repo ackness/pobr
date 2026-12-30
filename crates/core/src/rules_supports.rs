@@ -366,6 +366,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("base_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
         ("base_secondary_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
         ("base_skill_detonation_time", K::DetonationTime, MILLISECONDS, TM::NONE),
+        ("support_fast_forward_detonation_time_+%_final", K::DetonationTime, MORE, TM::NONE),
+        ("support_short_fuse_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("active_skill_impale_magnitude_+%_final", K::ImpaleMagnitude, MORE, TM::NONE),
         ("support_retreating_assault_melee_damage_+%_final", K::Damage, MORE, TM::MELEE),
         // PoE2 Tectonic Slams scopes both Aftershock area and damage strictly to Supported Slams.

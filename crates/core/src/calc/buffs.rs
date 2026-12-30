@@ -248,7 +248,11 @@ impl BuffInput {
                     matches!(
                         ops.as_ref(),
                         [crate::EffectOp::Mod {
-                            key: K::CooldownRecovery | K::AreaOfEffect | K::SkillDuration,
+                            key: K::CooldownRecovery
+                                | K::AreaOfEffect
+                                | K::SkillDuration
+                                | K::DetonationTime
+                                | K::Flag(crate::FlagId::InfiniteInfusionPickupRange),
                             ..
                         }]
                     ) && local.bind_ops(set, pack, &ops, *v, false, false)
@@ -764,6 +768,15 @@ impl BuffInput {
             };
             put(key, capacity);
             put("barrier_recharge_seconds", seconds);
+        }
+        if l.mods.contains(K::DetonationTime) {
+            let time = p.base(K::DetonationTime, tags) * p.mult(K::DetonationTime, tags);
+            if time > 0. {
+                put("detonation_time_seconds", time);
+            }
+        }
+        if p.flag(crate::FlagId::InfiniteInfusionPickupRange, tags) {
+            put("infinite_infusion_pickup_range", 1.);
         }
         if let Some(base) = self.limit {
             put("skill_limit", p.skill_limit(tags, base));

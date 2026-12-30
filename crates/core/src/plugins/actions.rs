@@ -26,6 +26,7 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
         }
         "wall_expand_delay_ms" => ("wall_step_seconds", Milliseconds),
         "slice_delay_ms" => ("slice_delay_seconds", Milliseconds),
+        "spell_maximum_action_distance_+%" => ("spell_action_distance_inc_pct", PercentPoints),
         "comet_fall_time_ms" => ("impact_delay_seconds", Milliseconds),
         "aftershock_delay_ms" => ("aftershock_delay_seconds", Milliseconds),
         "cascade_aftershock_spacing_area_%_override" => ("aftershock_spacing_pct", PercentPoints),

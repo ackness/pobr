@@ -2132,6 +2132,7 @@ export const messages = {
   "local.dismembered": ["Enemies dismembered", "肢解的敌人数", "肢解的敵人數"],
   "local.wall_step_seconds": ["Wall expansion delay (s)", "墙体延展间隔（秒）", "牆體延展間隔（秒）"],
   "local.slice_delay_seconds": ["Dismemberment delay (s)", "肢解延迟（秒）", "肢解延遲（秒）"],
+  "local.spell_action_distance_inc_pct": ["Increased spell targeting range (%)", "法术施放距离提高（%）", "法術施放距離提高（%）"],
   "local.impact_delay_seconds": ["Impact delay (s)", "落地延迟（秒）", "落地延遲（秒）"],
   "local.aftershock_delay_seconds": ["Aftershock delay (s)", "余震延迟（秒）", "餘震延遲（秒）"],
   "local.aftershock_spacing_pct": ["Cascade aftershock spacing", "连锁余震间距比例", "連鎖餘震間距比例"],

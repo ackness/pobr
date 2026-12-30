@@ -582,13 +582,25 @@ fn local_mod(
         )?,
         _ => return None,
     };
+    // A linked detonation must never borrow the main skill's current part.
+    let mut tags = tags.clone();
+    let detonation = ModTag::from(crate::ConditionKey::DetonationHit);
+    if tags.contains(&detonation) {
+        if !hit
+            || !has_ci(&set.skill_types, "DetonatesAfterTime")
+            || pack.skill_set(&set.effect_id, 1).is_some()
+        {
+            return None;
+        }
+        tags.retain(|tag| *tag != detonation);
+    }
     let entry = ModEntry {
         skill_only: true,
         mode: *mode,
         val: unit.normalize(value),
         req: *req,
         exc: *exc,
-        tags: tags.clone(),
+        tags,
     };
     Some((dst, *key, entry))
 }
@@ -771,6 +783,14 @@ fn local_mod_player(
                 && value > 0.
         }
         (K::RearmChance, M::Base) => (has("Hazard") || has("Trap")) && value > 0.,
+        (K::DetonationTime, M::Base | M::Inc | M::More) => {
+            has("DetonatesAfterTime")
+                && set.constant("base_skill_detonation_time") > 0.
+                && ctx.matches(req, exc)
+        }
+        (K::Flag(F::InfiniteInfusionPickupRange), M::Flag) => {
+            has("GeneratesInfusion") && value == 1.
+        }
         (K::ExtraLimit, M::Base) => {
             let level = pack.skill_level_slice(&set.effect_id, 0).first();
             let base = crate::resolve::base_values(Some(set), level);

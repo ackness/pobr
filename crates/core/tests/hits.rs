@@ -1822,7 +1822,31 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     b.active_buff_qualities.push(level_20(bomb));
     link_buff(&mut b, bomb, "SupportPotentExposurePlayer");
     let hit = |b| pack_metric(b, MainHandAvgHit);
-    approx(hit(b.clone()), 80.);
+    let mut unobserved = b.clone();
+    add_stat(&mut unobserved, "limit", "orb_skill_limit_+", 1.);
+    link_buff(&mut unobserved, bomb, "SupportIncreaseLimitPlayer");
+    add_stat(&mut unobserved, "timer", "skill_detonation_time_+%", 25.);
+    let r = checked(pack_eval(unobserved.clone(), &[MainHandAvgHit]));
+    approx(r.metrics[&MainHandAvgHit], 80.);
+    approx(r.buff_stats[bomb]["skill_limit"], 3.);
+    approx(r.buff_stats[bomb]["detonation_time_seconds"], 5.);
+    approx(r.buff_stats[bomb]["spell_action_distance_inc_pct"], 400.);
+    approx(r.buff_stats[bomb]["infinite_infusion_pickup_range"], 1.);
+    assert!(!r.skill_use.contains_key("detonation_time_seconds"));
+    assert!(r.relevant_vars.contains(&Pulses));
+    let base_hit = r.buff_stats[bomb]["main_hand_avg_hit"];
+    assert!(base_hit > 0.);
+    for (support, time, damage) in [
+        ("SupportShortFusePlayerTwo", 1., 0.7),
+        ("SupportLongFusePlayer", 7., 1.3),
+    ] {
+        let mut linked = unobserved.clone();
+        link_buff(&mut linked, bomb, support);
+        let r = checked(pack_eval(linked, &[MainHandAvgHit]));
+        approx(r.buff_stats[bomb]["main_hand_avg_hit"], base_hit * damage);
+        approx(r.buff_stats[bomb]["detonation_time_seconds"], time);
+        approx(r.metrics[&MainHandAvgHit], 80.);
+    }
     for (n, expected) in [(0., 89.), (1., 91.6)] {
         set_var(&mut b, Pulses, n);
         approx(hit(b.clone()), expected);
