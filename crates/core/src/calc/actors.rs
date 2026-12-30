@@ -511,8 +511,19 @@ impl<'a> ActorBuildCtx<'a> {
         if let ModKey::Projectile(kind) = key {
             return self.check_projectile_mod(scope, kind, req, exc, v0);
         }
-        if key == ModKey::DoubleArmourChance && self.build.scenario.enemy_hit().is_none() {
-            return Applicability::Reject("missing_scenario_input:enemy_hit_damage");
+        if key == ModKey::DelayedHitDamagePct && scope.to_p && !(v0.is_finite() && v0 > 0.) {
+            return Applicability::Reject("invalid_delayed_hit_damage");
+        }
+        if key == ModKey::CharmManaDrainPct && scope.to_p && !(v0.is_finite() && v0 > 0.) {
+            return Applicability::Reject("invalid_flask_parameters");
+        }
+        if matches!(key, ModKey::DoubleArmourChance | ModKey::GuardOnBlockPct) {
+            if key == ModKey::GuardOnBlockPct && !(v0.is_finite() && v0 > 0.) {
+                return Applicability::Reject("unexecuted_mod_key");
+            }
+            if self.build.scenario.enemy_hit().is_none() {
+                return Applicability::Reject("missing_scenario_input:enemy_hit_damage");
+            }
         }
         if let Some(ok) =
             skill_support_mod_applicable(key, self.ctx, self.build, self.pack, scope.is_src, v0)
@@ -678,12 +689,13 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::NamedBuffDuration(_)
             | ModKey::StackGain(_)
             | ModKey::StackLoss(_)
+            | ModKey::StackInterval(ScenarioVar::ValourStacks)
             | ModKey::GloryConsumedAttackPct
             | ModKey::RedbladePowerThreshold
             | ModKey::WarcryCorpseExplodePct
             | ModKey::OverkillSplashPct
             | ModKey::MaimAfterUnpinSeconds
-            | ModKey::FreeSelfSpellInterval => roll > 0.,
+            | ModKey::FreeSelfSpellInterval => roll.is_finite() && roll > 0.,
             ModKey::ExplodeOnKill(_)
                 if target == TargetSel::Minion || (scope.to_m && !scope.to_p) =>
             {

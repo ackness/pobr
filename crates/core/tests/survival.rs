@@ -268,7 +268,7 @@ fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
     set_physical_hit(&mut b, 600.);
     let run = |b: &BuildSpec| pack_eval(b.clone(), &[Armour, GuardPool]);
     let before = run(&b);
-    assert_only_reason(&before, "complex_mechanic", 2);
+    assert_only_reason(&before, "complex_mechanic", 1);
     approx(before.metrics[&Armour], 750.);
     approx(before.metrics[&GuardPool], 0.);
     approx(before.buff_stats[id]["duration_seconds"], 8.1);
@@ -3177,4 +3177,613 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
         assert!(!bad.scenario.conditions.contains(&OnFullLife));
         assert!(!bad.scenario.conditions.contains(&OnLowLife));
     }
+}
+
+#[test]
+fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
+    use common::{assert_rejected_stat, entity_item_pkt, item_pkt, set_var};
+    use pobr_core::ScenarioVar::{MissingWardPct, SecondsSinceLifeFlaskUse};
+    use pobr_core::StatSlot;
+    use pobr_core::types::CharmSource;
+
+    let pack = load_pack();
+    let olroth_id = "Metadata/Items/Flasks/FourFlaskLife9";
+    let mana_id = "Metadata/Items/Flasks/FourFlaskMana7";
+    let charm_a = "Metadata/Items/Flasks/FourCharm1";
+    let charm_b = "Metadata/Items/Flasks/FourCharm10";
+    let olroth_tuple = [
+        (
+            "local_unique_flask_lose_%_of_current_ward_when_flask_effect_ends",
+            50.,
+            true,
+        ),
+        (
+            "local_unique_flask_gain_%_of_lost_ward_as_guard_when_flask_effect_ends",
+            200.,
+            true,
+        ),
+        (
+            "local_unique_flask_lost_ward_gained_as_guard_duration_ms_when_flask_effect_ends",
+            10_000.,
+            true,
+        ),
+    ];
+
+    let mut charm_pkt_a = entity_item_pkt(
+        "charm_a",
+        SlotKind::Charm,
+        charm_a,
+        true,
+        &[("local_flask_use_on_affected_by_freeze", 1., true)],
+    );
+    charm_pkt_a.provenance.charm = Some(CharmSource {
+        slot: 1,
+        quality: 0,
+        unique: None,
+    });
+    let mut charm_pkt_b = entity_item_pkt(
+        "charm_b",
+        SlotKind::Charm,
+        charm_b,
+        true,
+        &[("local_flask_use_on_affected_by_ignite", 1., true)],
+    );
+    charm_pkt_b.provenance.charm = Some(CharmSource {
+        slot: 2,
+        quality: 0,
+        unique: None,
+    });
+
+    // 800 max Ward at 25% missing -> 600 current Ward -> 300 lost -> 600 Guard for 10s after 3s flask duration.
+    // Mind Phylacteries (18280): 20% of settled MaxMana drained per usable charm.
+    let mut b = BuildSpec {
+        base_life: 1000.,
+        base_mana: 500.,
+        base_ward: 800.,
+        skip_base_implicits: true,
+        allocated_passives: vec![18280],
+        equipped_bases: vec![
+            (SlotKind::Flask, olroth_id.into()),
+            (SlotKind::Flask, mana_id.into()),
+            (SlotKind::Charm, charm_a.into()),
+            (SlotKind::Charm, charm_b.into()),
+        ],
+        packets: vec![
+            entity_item_pkt("olroth", SlotKind::Flask, olroth_id, true, &olroth_tuple),
+            charm_pkt_a,
+            charm_pkt_b,
+        ],
+        ..Default::default()
+    };
+    set_var(&mut b, MissingWardPct, 25.);
+
+    let r0 = checked(eval_pack(
+        &pack,
+        b.clone(),
+        &[GuardPool, MaxWard, MaxMana, PhysMaxHit],
+    ));
+    approx(r0.metrics[&MaxWard], 800.);
+    approx(r0.metrics[&GuardPool], 0.);
+    // 1000 life + 600 current ward = 1600 one-shot threshold before Guard activates.
+    approx(r0.metrics[&PhysMaxHit], 1600.);
+    assert!(r0.relevant_conditions.contains(&ConditionKey::GuardActive));
+    assert!(r0.relevant_vars.contains(&MissingWardPct));
+    assert!(r0.relevant_vars.contains(&SecondsSinceLifeFlaskUse));
+
+    let life_flask = &r0.flasks[0];
+    approx(life_flask.duration_seconds, 3.);
+    approx(life_flask.on_use["ward_lost_on_expiry"], 300.);
+    approx(life_flask.on_use["guard_on_expiry"], 600.);
+    approx(life_flask.on_use["guard_duration_seconds"], 10.);
+    assert!(!r0.flasks[1].on_use.contains_key("expended_mana_cost"));
+    let expected_charm_mana = r0.metrics[&MaxMana] * 0.20;
+    approx(
+        r0.flasks[2].on_use["expended_mana_cost"],
+        expected_charm_mana,
+    );
+    approx(
+        r0.flasks[3].on_use["expended_mana_cost"],
+        expected_charm_mana,
+    );
+
+    // Without explicit clock, `GuardActive` activates potential expiry Guard into `GuardPool` and `PhysMaxHit`.
+    let mut b_toggle = b.clone();
+    activate(&mut b_toggle, ConditionKey::GuardActive);
+    let r_toggle = checked(eval_pack(&pack, b_toggle, &[GuardPool, PhysMaxHit]));
+    approx(r_toggle.metrics[&GuardPool], 600.);
+    approx(r_toggle.metrics[&PhysMaxHit], 2200.);
+
+    // Explicit `SecondsSinceLifeFlaskUse` window is `[3.0, 13.0)`: before expiry (`2.9s`) and after (`13.0s`)
+    // grant 0 Guard even if `GuardActive` is forced on.
+    for (t, expected_guard) in [(0., 0.), (2.9, 0.), (3.0, 600.), (12.9, 600.), (13.0, 0.)] {
+        let mut timed = b.clone();
+        set_var(&mut timed, SecondsSinceLifeFlaskUse, t);
+        if expected_guard == 0. {
+            activate(&mut timed, ConditionKey::GuardActive);
+        }
+        let rt = checked(eval_pack(&pack, timed, &[GuardPool, PhysMaxHit]));
+        approx(rt.metrics[&GuardPool], expected_guard);
+        approx(rt.metrics[&PhysMaxHit], 1600. + expected_guard);
+    }
+
+    // 0 max Ward (BD#8 case) and >100% lose_pct clamp settle cleanly.
+    let mut zero_ward = b.clone();
+    zero_ward.base_ward = 0.;
+    let r_zw = checked(eval_pack(&pack, zero_ward, &[GuardPool, MaxWard]));
+    approx(r_zw.metrics[&GuardPool], 0.);
+    approx(r_zw.flasks[0].on_use["ward_lost_on_expiry"], 0.);
+    approx(r_zw.flasks[0].on_use["guard_on_expiry"], 0.);
+    approx(r_zw.flasks[0].on_use["guard_duration_seconds"], 10.);
+
+    let mut clamp_lose = b.clone();
+    clamp_lose.packets[0].slots[0].value = 150.;
+    let r_cl = checked(eval_pack(&pack, clamp_lose, &[MaxWard]));
+    approx(r_cl.flasks[0].on_use["ward_lost_on_expiry"], 600.);
+    approx(r_cl.flasks[0].on_use["guard_on_expiry"], 1200.);
+
+    // CannotUseCharms (Oasis), Blood Magic (0 MaxMana), and 0 equipped charms model Mind Phylacteries
+    // cleanly without emitting bogus charm mana costs, while Blood Magic keeps full-charge charm previews.
+    let mut oasis = b.clone();
+    add_stat(&mut oasis, "oasis", "cannot_use_charms", 1.);
+    let r_oasis = checked(eval_pack(&pack, oasis, &[MaxMana]));
+    assert!(r_oasis.flasks[2].on_use.is_empty());
+    assert!(r_oasis.flasks[3].on_use.is_empty());
+
+    let mut blood_magic = b.clone();
+    add_stat(&mut blood_magic, "bm", "keystone_blood_magic", 1.);
+    blood_magic.scenario.charm_event = Some(pobr_core::CharmEvent::Freeze);
+    let r_bm = checked(eval_pack(&pack, blood_magic, &[MaxMana]));
+    approx(r_bm.metrics[&MaxMana], 0.);
+    assert!(!r_bm.flasks[2].on_use.contains_key("expended_mana_cost"));
+    assert!(!r_bm.flasks[3].on_use.contains_key("expended_mana_cost"));
+    assert!(r_bm.flasks[2].uses_from_full > 0 && r_bm.flasks[2].duration_seconds > 0.);
+    assert!(r_bm.flasks[2].triggered && !r_bm.flasks[3].triggered);
+
+    let no_charms = BuildSpec {
+        base_mana: 400.,
+        allocated_passives: vec![18280],
+        ..Default::default()
+    };
+    let _ = checked(eval_pack(&pack, no_charms, &[MaxMana]));
+
+    // Fail-closed validation: partial Olroth tuple, duplicate slot, multi-life-flask ambiguity,
+    // non-life-flask / passive / orphan sources, and non-positive rolls.
+    for keep in 1..=2 {
+        let mut partial = b.clone();
+        partial.packets[0].slots.truncate(keep);
+        let rp = eval_pack(&pack, partial, &[GuardPool]);
+        assert_eq!(rp.coverage_gate.unsupported.len(), keep);
+        for s in &olroth_tuple[..keep] {
+            assert_rejected_stat(&rp, "invalid_flask_parameters", s.0);
+        }
+        assert!(!rp.flasks[0].on_use.contains_key("guard_on_expiry"));
+    }
+
+    let mut dup = b.clone();
+    dup.packets[0].slots.push(StatSlot {
+        stat_id: olroth_tuple[2].0.into(),
+        value: 10_000.,
+        is_local: true,
+    });
+    let r_dup = eval_pack(&pack, dup, &[GuardPool]);
+    assert_rejected_stat(&r_dup, "complex_mechanic", olroth_tuple[2].0);
+    approx(r_dup.flasks[0].on_use["guard_on_expiry"], 600.);
+
+    let mut two_life = b.clone();
+    two_life.equipped_bases.push((
+        SlotKind::Flask,
+        "Metadata/Items/Flasks/FourFlaskLife7".into(),
+    ));
+    let r_amb = eval_pack(&pack, two_life, &[GuardPool]);
+    for s in &olroth_tuple {
+        assert_rejected_stat(&r_amb, "ambiguous_flask_base", s.0);
+    }
+    approx(r_amb.metrics[&GuardPool], 0.);
+
+    for bad_src in [
+        passive_build("passive_olroth", &[(olroth_tuple[0].0, 50.)]),
+        BuildSpec {
+            equipped_bases: vec![(SlotKind::Flask, mana_id.into())],
+            packets: vec![entity_item_pkt(
+                "mana_olroth",
+                SlotKind::Flask,
+                mana_id,
+                true,
+                &[olroth_tuple[0]],
+            )],
+            ..Default::default()
+        },
+        BuildSpec {
+            packets: vec![item_pkt(
+                "orphan_olroth",
+                SlotKind::Flask,
+                &[olroth_tuple[0]],
+            )],
+            ..Default::default()
+        },
+        BuildSpec {
+            equipped_bases: vec![(SlotKind::Flask, olroth_id.into())],
+            packets: vec![entity_item_pkt(
+                "neg_olroth",
+                SlotKind::Flask,
+                olroth_id,
+                true,
+                &[(olroth_tuple[0].0, -10., true)],
+            )],
+            ..Default::default()
+        },
+    ] {
+        let rb = eval_pack(&pack, bad_src, &[GuardPool]);
+        assert_rejected_stat(&rb, "complex_mechanic", olroth_tuple[0].0);
+    }
+
+    for (bad_ward_v, bad_reason) in [
+        (0., "complex_mechanic"),
+        (-10., "complex_mechanic"),
+        (f64::NAN, "non_finite_value"),
+        (f64::INFINITY, "non_finite_value"),
+    ] {
+        let mut bad_tuple = olroth_tuple;
+        bad_tuple[1].1 = bad_ward_v;
+        let bad_olroth = BuildSpec {
+            base_ward: 800.,
+            skip_base_implicits: true,
+            equipped_bases: vec![(SlotKind::Flask, olroth_id.into())],
+            packets: vec![entity_item_pkt(
+                "bad_ward_guard",
+                SlotKind::Flask,
+                olroth_id,
+                true,
+                &bad_tuple,
+            )],
+            ..Default::default()
+        };
+        let r_bw = eval_pack(&pack, bad_olroth, &[GuardPool]);
+        assert_rejected_stat(&r_bw, bad_reason, olroth_tuple[1].0);
+        assert_rejected_stat(&r_bw, "invalid_flask_parameters", olroth_tuple[0].0);
+        assert_rejected_stat(&r_bw, "invalid_flask_parameters", olroth_tuple[2].0);
+        assert_eq!(r_bw.coverage_gate.unsupported.len(), 3);
+        assert_eq!(r_bw.coverage_gate.modeled_slots, 0);
+        assert!(!r_bw.flasks[0].on_use.contains_key("guard_on_expiry"));
+    }
+
+    let drain_stat = "drain_%_max_mana_to_activate_expended_charms";
+    for (bad_v, reason) in [
+        (0., "invalid_flask_parameters"),
+        (-20., "invalid_flask_parameters"),
+        (f64::NAN, "non_finite_value"),
+        (f64::INFINITY, "non_finite_value"),
+    ] {
+        let r_bd = eval_pack(
+            &pack,
+            passive_build("bad_drain", &[(drain_stat, bad_v)]),
+            &[MaxMana],
+        );
+        assert_only_reason(&r_bd, reason, 1);
+        assert_eq!(r_bd.coverage_gate.modeled_slots, 0);
+    }
+    let two_neg_drain = passive_build("two_neg_drain", &[(drain_stat, -10.), (drain_stat, -10.)]);
+    let r_tnd = eval_pack(&pack, two_neg_drain, &[MaxMana]);
+    assert_only_reason(&r_tnd, "invalid_flask_parameters", 2);
+    assert_eq!(r_tnd.coverage_gate.modeled_slots, 0);
+
+    let mut charm_one = entity_item_pkt(
+        "charm_one",
+        SlotKind::Charm,
+        charm_a,
+        true,
+        &[("local_flask_use_on_affected_by_freeze", 1., true)],
+    );
+    charm_one.provenance.charm = Some(CharmSource {
+        slot: 1,
+        quality: 0,
+        unique: None,
+    });
+    let mixed_drain = BuildSpec {
+        base_mana: 500.,
+        skip_base_implicits: true,
+        equipped_bases: vec![(SlotKind::Charm, charm_a.into())],
+        packets: vec![
+            passive_pkt("mixed_drain", &[(drain_stat, 20.), (drain_stat, -5.)]),
+            charm_one,
+        ],
+        ..Default::default()
+    };
+    let r_md = eval_pack(&pack, mixed_drain, &[MaxMana]);
+    assert_only_reason(&r_md, "invalid_flask_parameters", 1);
+    approx(r_md.coverage_gate.unsupported[0].value, -5.);
+    assert_eq!(r_md.coverage_gate.modeled_slots, 2);
+    approx(
+        r_md.flasks[0].on_use["expended_mana_cost"],
+        r_md.metrics[&MaxMana] * 0.20,
+    );
+}
+
+#[test]
+fn honourbound_righteous_bastion_and_chronomancer_phased_form_settle_defences_and_ehp() {
+    use common::{assert_rejected_stat, set_var};
+    use pobr_core::ScenarioVar::ValourStacks;
+
+    let pack = load_pack();
+
+    // 1. Honourbound (39210) & standalone presence Valour rate: enables +1% more Armour/Evasion per Valour
+    // and reports `valour_per_second_in_presence = val / 2` gated on Rare/Unique in Presence.
+    let mut valour_b = BuildSpec {
+        base_armour: 1000.,
+        base_evasion: 2000.,
+        skip_base_implicits: true,
+        ..passive_build(
+            "honour",
+            &[(
+                "gain_X_valour_every_2_seconds_while_rare_unique_monster_in_presence",
+                4.,
+            )],
+        )
+    };
+    set_var(&mut valour_b, ValourStacks, 25.);
+    let r_val = checked(eval_pack(&pack, valour_b.clone(), &[Armour, Evasion]));
+    approx(r_val.metrics[&Armour], 1250.);
+    approx(r_val.metrics[&Evasion], 2500.);
+    approx(r_val.skill_use["valour_stacks"], 25.);
+    approx(r_val.skill_use["max_valour_stacks"], 40.);
+    assert!(
+        !r_val
+            .skill_use
+            .contains_key("valour_per_second_in_presence")
+    );
+    assert!(r_val.relevant_vars.contains(&ValourStacks));
+    assert!(
+        r_val
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyRareOrUnique)
+    );
+
+    activate(&mut valour_b, ConditionKey::EnemyRareOrUnique);
+    let r_val_pres = checked(eval_pack(&pack, valour_b.clone(), &[Armour]));
+    approx(r_val_pres.skill_use["valour_per_second_in_presence"], 2.);
+
+    valour_b.scenario.enemy_distance = Some(100.);
+    let r_val_far = checked(eval_pack(&pack, valour_b, &[Armour]));
+    assert!(
+        !r_val_far
+            .skill_use
+            .contains_key("valour_per_second_in_presence")
+    );
+
+    let mut node_honour = BuildSpec {
+        base_armour: 1000.,
+        skip_base_implicits: true,
+        allocated_passives: vec![39210],
+        ..Default::default()
+    };
+    activate(&mut node_honour, ConditionKey::EnemyRareOrUnique);
+    set_var(&mut node_honour, ValourStacks, 50.);
+    let r_node_h = checked(eval_pack(&pack, node_honour, &[Armour]));
+    approx(r_node_h.metrics[&Armour], 1400.);
+    approx(r_node_h.skill_use["valour_per_10_glory"], 4.);
+    approx(r_node_h.skill_use["valour_per_second_in_presence"], 2.);
+
+    let valour_interval_stat =
+        "gain_X_valour_every_2_seconds_while_rare_unique_monster_in_presence";
+    for (bad_val, reason) in [
+        (0., "complex_mechanic"),
+        (-4., "complex_mechanic"),
+        (f64::NAN, "non_finite_value"),
+        (f64::INFINITY, "non_finite_value"),
+    ] {
+        let mut bad_h = BuildSpec {
+            base_armour: 1000.,
+            base_evasion: 2000.,
+            skip_base_implicits: true,
+            ..passive_build("bad_honour", &[(valour_interval_stat, bad_val)])
+        };
+        activate(&mut bad_h, ConditionKey::EnemyRareOrUnique);
+        set_var(&mut bad_h, ValourStacks, 25.);
+        let r_bh = eval_pack(&pack, bad_h, &[Armour, Evasion]);
+        assert_only_reason(&r_bh, reason, 1);
+        assert_eq!(r_bh.coverage_gate.modeled_slots, 0);
+        assert!(!r_bh.relevant_vars.contains(&ValourStacks));
+        assert!(
+            !r_bh
+                .relevant_conditions
+                .contains(&ConditionKey::EnemyRareOrUnique)
+        );
+        approx(r_bh.metrics[&Armour], 1000.);
+        approx(r_bh.metrics[&Evasion], 2000.);
+        assert!(!r_bh.skill_use.contains_key("valour_stacks"));
+        assert!(!r_bh.skill_use.contains_key("valour_per_second_in_presence"));
+    }
+    let mut stacked_honour = BuildSpec {
+        base_armour: 1000.,
+        base_evasion: 2000.,
+        skip_base_implicits: true,
+        ..passive_build(
+            "stacked_honour",
+            &[(valour_interval_stat, 4.), (valour_interval_stat, -4.)],
+        )
+    };
+    activate(&mut stacked_honour, ConditionKey::EnemyRareOrUnique);
+    set_var(&mut stacked_honour, ValourStacks, 25.);
+    let r_sh = eval_pack(&pack, stacked_honour, &[Armour, Evasion]);
+    assert_only_reason(&r_sh, "complex_mechanic", 1);
+    approx(r_sh.coverage_gate.unsupported[0].value, -4.);
+    assert_eq!(r_sh.coverage_gate.modeled_slots, 1);
+    assert!(r_sh.relevant_vars.contains(&ValourStacks));
+    approx(r_sh.metrics[&Armour], 1250.);
+    approx(r_sh.metrics[&Evasion], 2500.);
+    approx(r_sh.skill_use["valour_per_second_in_presence"], 2.);
+
+    // 2. Righteous Bastion (60095): fails closed without `enemy_hit_damage` or on non-positive roll;
+    // grants post-mitigation `blocked_dmg * pct` Guard gated on `BlockedRecently` & `GuardActive`.
+    let mut bastion = BuildSpec {
+        base_life: 1000.,
+        base_block_chance: 30.,
+        skip_base_implicits: true,
+        allocated_passives: vec![60095],
+        ..passive_build("res", &[("base_fire_damage_resistance_%", 60.)])
+    };
+    bastion.scenario.base_resistance_penalty = 0.;
+    assert_rejected_stat(
+        &eval_pack(&pack, bastion.clone(), &[GuardPool]),
+        "missing_scenario_input:enemy_hit_damage",
+        "gain_guard_equal_to_%_of_damage_blocked_on_block",
+    );
+    for (bad_guard, reason) in [
+        (0., "complex_mechanic"),
+        (-10., "complex_mechanic"),
+        (f64::NAN, "non_finite_value"),
+        (f64::INFINITY, "non_finite_value"),
+    ] {
+        let mut bad_bastion = passive_build(
+            "bad_b",
+            &[(
+                "gain_guard_equal_to_%_of_damage_blocked_on_block",
+                bad_guard,
+            )],
+        );
+        set_physical_hit(&mut bad_bastion, 500.);
+        let r_bb = eval_pack(&pack, bad_bastion, &[GuardPool]);
+        assert_only_reason(&r_bb, reason, 1);
+        assert_eq!(r_bb.coverage_gate.modeled_slots, 0);
+        approx(r_bb.metrics[&GuardPool], 0.);
+        assert!(!r_bb.skill_use.contains_key("guard_on_block"));
+    }
+
+    // 1000 incoming Fire hit at 60% Fire Res -> 400 mitigated hit -> 25% of 400 = 100 Guard on Block.
+    bastion.scenario.enemy_hit_damage = Some([0., 1000., 0., 0., 0.]);
+    let r_b0 = checked(eval_pack(&pack, bastion.clone(), &[GuardPool, FireMaxHit]));
+    approx(r_b0.skill_use["guard_on_block"], 100.);
+    approx(r_b0.metrics[&GuardPool], 0.);
+    approx(r_b0.metrics[&FireMaxHit], 2500.);
+    assert!(
+        r_b0.relevant_conditions
+            .contains(&ConditionKey::BlockedRecently)
+    );
+    assert!(
+        r_b0.relevant_conditions
+            .contains(&ConditionKey::GuardActive)
+    );
+
+    activate(&mut bastion, ConditionKey::BlockedRecently);
+    let r_b1 = checked(eval_pack(&pack, bastion.clone(), &[GuardPool, FireMaxHit]));
+    approx(r_b1.metrics[&GuardPool], 100.);
+    approx(r_b1.metrics[&FireMaxHit], 2500.);
+
+    activate(&mut bastion, ConditionKey::GuardActive);
+    let r_b2 = checked(eval_pack(&pack, bastion.clone(), &[GuardPool, FireMaxHit]));
+    approx(r_b2.metrics[&GuardPool], 100.);
+    // (1000 life + 100 guard) / 0.40 = 2750 FireMaxHit.
+    approx(r_b2.metrics[&FireMaxHit], 2750.);
+
+    // Taking 20% of blocked damage reduces prevented damage to 80% -> 400 * 0.80 * 0.25 = 80 Guard.
+    let mut partial_blk = bastion.clone();
+    add_stat(
+        &mut partial_blk,
+        "glancing",
+        "base_block_%_damage_taken",
+        20.,
+    );
+    let r_pb = checked(eval_pack(&pack, partial_blk, &[GuardPool]));
+    approx(r_pb.skill_use["guard_on_block"], 80.);
+    approx(r_pb.metrics[&GuardPool], 80.);
+
+    // Strongest Guard wins via `.max()` when paired with stun Guard.
+    add_stat(&mut bastion, "stun_g", "gain_X_guard_on_stun", 160.);
+    activate(&mut bastion, ConditionKey::StunnedEnemyRecently);
+    approx(
+        checked(eval_pack(&pack, bastion, &[GuardPool])).metrics[&GuardPool],
+        160.,
+    );
+
+    // 3. Chronomancer Phased Form (28153): 0.70 H immediate (one-shot MaxHit = 1000 / 0.70),
+    // + 0.30 * 0.70 H = 0.21 H after 4s -> 0.91 H sustained drain (EHP = 1000 / 0.91).
+    let mut chrono = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        allocated_passives: vec![28153],
+        ..Default::default()
+    };
+    let r_no_hit = checked(eval_pack(&pack, chrono.clone(), &[PhysMaxHit]));
+    approx(r_no_hit.metrics[&PhysMaxHit], 1000. / 0.70);
+    approx(r_no_hit.skill_use["delayed_hit_damage_pct"], 30.);
+    approx(r_no_hit.skill_use["delayed_hit_delay_seconds"], 4.);
+    assert!(!r_no_hit.skill_use.contains_key("delayed_hit_damage"));
+
+    chrono.scenario.enemy_accuracy = Some(1000.);
+    set_physical_hit(&mut chrono, 1000.);
+    let r_chrono = checked(eval_pack(&pack, chrono, &[PhysMaxHit, Ehp]));
+    approx(r_chrono.metrics[&PhysMaxHit], 1000. / 0.70);
+    approx(r_chrono.metrics[&Ehp], 1000. / 0.91);
+    approx(r_chrono.skill_use["delayed_hit_damage"], 210.);
+
+    // Standalone delayed-hit stat without -30% less damage taken deals 1.00 H now + 0.30 H after 4s.
+    let mut standalone_delayed = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        ..passive_build(
+            "delayed_only",
+            &[(
+                "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit",
+                30.,
+            )],
+        )
+    };
+    standalone_delayed.scenario.enemy_accuracy = Some(1000.);
+    set_physical_hit(&mut standalone_delayed, 1000.);
+    let r_sd = checked(eval_pack(&pack, standalone_delayed, &[PhysMaxHit, Ehp]));
+    approx(r_sd.metrics[&PhysMaxHit], 1000.);
+    approx(r_sd.metrics[&Ehp], 1000. / 1.30);
+    approx(r_sd.skill_use["delayed_hit_damage"], 300.);
+
+    let delayed_stat = "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit";
+    for (bad_delayed, reason) in [
+        (0., "invalid_delayed_hit_damage"),
+        (-30., "invalid_delayed_hit_damage"),
+        (f64::NAN, "non_finite_value"),
+        (f64::INFINITY, "non_finite_value"),
+    ] {
+        let mut bad_chrono = BuildSpec {
+            base_life: 1000.,
+            skip_base_implicits: true,
+            ..passive_build("bad_chrono", &[(delayed_stat, bad_delayed)])
+        };
+        bad_chrono.scenario.enemy_accuracy = Some(1000.);
+        set_physical_hit(&mut bad_chrono, 1000.);
+        let r_bc = eval_pack(&pack, bad_chrono, &[PhysMaxHit, Ehp]);
+        assert_only_reason(&r_bc, reason, 1);
+        assert_eq!(r_bc.coverage_gate.modeled_slots, 0);
+        approx(r_bc.metrics[&PhysMaxHit], 1000.);
+        approx(r_bc.metrics[&Ehp], 1000.);
+        assert!(!r_bc.skill_use.contains_key("delayed_hit_damage_pct"));
+        assert!(!r_bc.skill_use.contains_key("delayed_hit_damage"));
+    }
+    let mut two_neg_chrono = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        ..passive_build(
+            "two_neg_chrono",
+            &[(delayed_stat, -10.), (delayed_stat, -20.)],
+        )
+    };
+    two_neg_chrono.scenario.enemy_accuracy = Some(1000.);
+    set_physical_hit(&mut two_neg_chrono, 1000.);
+    let r_tnc = eval_pack(&pack, two_neg_chrono, &[PhysMaxHit, Ehp]);
+    assert_only_reason(&r_tnc, "invalid_delayed_hit_damage", 2);
+    assert_eq!(r_tnc.coverage_gate.modeled_slots, 0);
+    approx(r_tnc.metrics[&Ehp], 1000.);
+
+    let mut mixed_chrono = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        ..passive_build("mixed_chrono", &[(delayed_stat, 30.), (delayed_stat, -10.)])
+    };
+    mixed_chrono.scenario.enemy_accuracy = Some(1000.);
+    set_physical_hit(&mut mixed_chrono, 1000.);
+    let r_mc = eval_pack(&pack, mixed_chrono, &[PhysMaxHit, Ehp]);
+    assert_only_reason(&r_mc, "invalid_delayed_hit_damage", 1);
+    approx(r_mc.coverage_gate.unsupported[0].value, -10.);
+    assert_eq!(r_mc.coverage_gate.modeled_slots, 1);
+    approx(r_mc.skill_use["delayed_hit_damage_pct"], 30.);
+    approx(r_mc.skill_use["delayed_hit_damage"], 300.);
+    approx(r_mc.metrics[&Ehp], 1000. / 1.30);
 }

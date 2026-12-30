@@ -230,6 +230,18 @@ fn record_effect_key(
         ModKey::GuardPool => {
             conds.insert(C::GuardActive);
         }
+        ModKey::GuardOnBlockPct => {
+            conds.extend([C::BlockedRecently, C::GuardActive]);
+        }
+        ModKey::StackInterval(V::ValourStacks)
+            if out
+                .actors
+                .mods
+                .contains(ModKey::StackInterval(V::ValourStacks)) =>
+        {
+            vars.insert(V::ValourStacks);
+            conds.insert(C::EnemyRareOrUnique);
+        }
         ModKey::StackLimit(V::MountainTeachings) => {
             vars.extend([V::MountainTeachings, V::SecondsSinceMountainTeaching]);
         }
@@ -373,10 +385,15 @@ fn record_flask_guards(
     vars: &mut BTreeSet<V>,
 ) {
     for flask in flasks {
-        if !flask.on_use.contains_key("guard_4s") {
+        let has_4s = flask.on_use.contains_key("guard_4s");
+        let has_expiry = flask.on_use.contains_key("guard_on_expiry");
+        if !has_4s && !has_expiry {
             continue;
         }
         conds.insert(C::GuardActive);
+        if has_expiry {
+            vars.insert(V::MissingWardPct);
+        }
         let is_mana = pack
             .and_then(|p| p.base_item(&flask.base_id))
             .and_then(|b| b.flask)

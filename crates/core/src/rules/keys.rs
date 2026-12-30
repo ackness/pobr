@@ -431,10 +431,12 @@ pub enum ModKey {
     FlaskChargeOnKillChance,
     CharmUtility,
     CharmRecovery,
+    CharmManaDrainPct,
     MinionReviveRecovery,
     CharmSpiritDuration,
     GroundIgniteLifePct,
     GuardPool,
+    GuardOnBlockPct,
     GuardDuration,
     MaxCharges,
     Charge(Charge),
@@ -463,6 +465,7 @@ pub enum ModKey {
     OnImmobiliseChance,
     SmallHitTaken,
     DelayedLifeLoss,
+    DelayedHitDamagePct,
     BuffRecovery,
     ReservationEfficiency,
     ReservationAmount,
@@ -740,6 +743,10 @@ impl ModKey {
             ) && (!player_or_skill || mode != AggMode::Base || req != TagMask::NONE))
             || (matches!(self, Self::GuardDuration)
                 && (req != TagMask::NONE || mode != AggMode::Base))
+            || (matches!(self, Self::GuardOnBlockPct | Self::DelayedHitDamagePct)
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || (self == Self::CharmManaDrainPct
+                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::CHARM))
             || (self == Self::CorruptedBloodOnHitPct
                 && (target != TargetSel::SelfItem || mode != AggMode::Base))
             || matches!(
@@ -761,7 +768,8 @@ impl ModKey {
             || matches!(
                 self,
                 Self::StackInterval(v)
-                    if v != ScenarioVar::JadeStacks
+                    if target != TargetSel::Player
+                        || !matches!(v, ScenarioVar::JadeStacks | ScenarioVar::ValourStacks)
                         || req != TagMask::NONE
                         || mode != AggMode::Base
             )

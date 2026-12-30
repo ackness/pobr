@@ -275,7 +275,8 @@ pub(in crate::calc) fn inject_actor_buffs(
     let (has_valour, has_dance, has_fear, glory_rate, has_puppet) = {
         let p = mods.view(TS::Player, snap);
         (
-            p.base(K::StackGain(V::ValourStacks), T::NONE) > 0.,
+            p.base(K::StackGain(V::ValourStacks), T::NONE) > 0.
+                || p.base(K::StackInterval(V::ValourStacks), T::NONE) > 0.,
             p.base(K::StackGain(V::DaressosDanceStacks), T::NONE) > 0.,
             p.base(K::StackGain(V::FearIncarnateStacks), T::NONE) > 0.,
             p.base(K::GloryConsumedAttackPct, T::ATTACK).max(0.),
@@ -499,24 +500,37 @@ impl super::StatSnapshot {
         let buff_dur = mods.view(TS::Player, self).mult(K::BuffDuration, T::NONE);
         self.settle_gladiator_stances(mods, buff_dur);
 
-        let (valour_gain, valour_cap) = {
+        let (valour_gain, valour_presence, valour_cap, presence_dm) = {
             let p = mods.view(TS::Player, self);
             (
                 p.base(K::StackGain(V::ValourStacks), T::NONE),
+                p.base(K::StackInterval(V::ValourStacks), T::NONE),
                 p.eval(K::StackLimit(V::ValourStacks), T::NONE, 40.)
                     .floor()
                     .max(0.),
+                super::super::area_radius(40., p.presence_area()) * 10.,
             )
         };
-        if valour_gain > 0. {
+        if valour_gain > 0. || valour_presence > 0. {
             self.clamp_stacks(
                 V::ValourStacks,
                 valour_cap,
                 "valour_stacks",
                 "max_valour_stacks",
             );
-            self.skill_use
-                .insert("valour_per_10_glory".into(), valour_gain);
+            if valour_gain > 0. {
+                self.skill_use
+                    .insert("valour_per_10_glory".into(), valour_gain);
+            }
+            if valour_presence > 0.
+                && self.has_cond(C::EnemyRareOrUnique)
+                && self.enemy_distance.is_none_or(|d| d <= presence_dm)
+            {
+                self.skill_use.insert(
+                    "valour_per_second_in_presence".into(),
+                    valour_presence / 2.0,
+                );
+            }
         }
 
         let (dance_gain, dance_loss) = {

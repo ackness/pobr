@@ -100,6 +100,12 @@ pub(super) const CROSS_RECOVERY: [&str; 2] = [
     "charm_recover_mana_equal_to_x%_of_life_flask_recovery_amount",
 ];
 
+pub(super) const WARD_GUARD_STATS: [&str; 3] = [
+    "local_unique_flask_lose_%_of_current_ward_when_flask_effect_ends",
+    "local_unique_flask_gain_%_of_lost_ward_as_guard_when_flask_effect_ends",
+    "local_unique_flask_lost_ward_gained_as_guard_duration_ms_when_flask_effect_ends",
+];
+
 impl Equipped<'_> {
     pub(in crate::calc) fn bind(&mut self, slot: &StatSlot) -> bool {
         let (id, v) = (slot.stat_id.as_str(), slot.value);
@@ -109,6 +115,14 @@ impl Equipped<'_> {
         let resource = if life { "life" } else { "mana" };
         let local = |prefix: &str| !charm && id.strip_prefix(prefix) == Some(resource);
         match id {
+            _ if life
+                && v.is_finite()
+                && v > 0.
+                && let Some(i) = WARD_GUARD_STATS.iter().position(|&s| s == id)
+                && r.ward_guard[i].is_none() =>
+            {
+                r.ward_guard[i] = Some(v);
+            }
             _ if v == 1. && local("local_flask_effect_not_removed_at_full_") => {
                 r.on_use.insert(format!("persists_at_full_{resource}"), 1.);
             }
