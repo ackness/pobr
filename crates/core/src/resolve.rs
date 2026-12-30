@@ -821,11 +821,25 @@ pub(crate) fn resolve_build_with_pack(
         b.remove_buff(&id);
     }
     ctx.resolve_equipped_bases();
+    let mut shot = None;
     if let Some((eid, _)) = ctx.out.skill_level.clone()
         && let Some(set) = pack.primary_skill_set(&eid)
         && !set.is_support
     {
-        ctx.out.active_skill_types = set.skill_types.clone();
+        // The socketed ammunition owns gem bonuses and reload stats. The granted
+        // attack owns delivery, support eligibility, damage and the cost per shot.
+        if ctx.out.skill_set_index == 0
+            && ctx.out.skill_parent.is_none()
+            && has_ci(&set.skill_types, "CrossbowAmmoSkill")
+            && has_ci(&set.implicit_stats, "base_deal_no_damage")
+        {
+            shot = single_grant(pack, set).filter(|child| {
+                has_ci(&child.skill_types, "CrossbowSkill")
+                    && has_ci(&child.skill_types, "Attack")
+                    && !is_no_dmg_set(Some(child))
+            });
+        }
+        ctx.out.active_skill_types = shot.unwrap_or(set).skill_types.clone();
         ctx.out.active_minion_skill_types = set.minion_skill_types.clone();
         if set
             .implicit_stats
@@ -889,7 +903,7 @@ pub(crate) fn resolve_build_with_pack(
         .collect();
     let mut is_detonation_hit = false;
     if let Some((eid, lv)) = ctx.out.skill_level.clone() {
-        is_detonation_hit = ctx.resolve_skill_level(&eid, lv, gems.active);
+        is_detonation_hit = ctx.resolve_skill_level(&eid, lv, gems.active, shot);
     } else {
         for (v, k, r) in [
             (
@@ -1982,7 +1996,13 @@ impl<'a> ResolveCtx<'a> {
         }
     }
 
-    fn resolve_skill_level(&mut self, eid: &str, level: u16, bonus: gems::Bonus) -> bool {
+    fn resolve_skill_level(
+        &mut self,
+        eid: &str,
+        level: u16,
+        bonus: gems::Bonus,
+        shot: Option<&crate::SkillStatSetRecord>,
+    ) -> bool {
         let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
         let err = |u: &mut Vec<UnsupportedEntry>, lv: u16, v: f64, r: &str| {
             let (i, s) = (
@@ -2024,6 +2044,17 @@ impl<'a> ResolveCtx<'a> {
             sync_projected_buff(out, eid, rec.level, q);
             return false;
         }
+        let ammo = shot.and(owner).map(|set| (set, rec));
+        let (eid, owner, rec) = if let Some(attack) = shot {
+            let Some(row) = pack.find_skill_level(&attack.effect_id, 0, rec.level) else {
+                out.deals_no_damage = true;
+                err(u, rec.level, f64::from(rec.level), "unknown_skill_level");
+                return false;
+            };
+            (attack.effect_id.as_str(), Some(attack), row)
+        } else {
+            (eid, owner, rec)
+        };
         let selected = damage_row(pack, rec, i64::from(q));
         out.skill_hit_tags = owner.map(|s| selected.hit_tags(s, pack));
         let effect_only = owner.is_some_and(|s| selected.effect_only(s));
@@ -2419,6 +2450,15 @@ impl<'a> ResolveCtx<'a> {
                 id,
                 set,
                 slots,
+                Some(PKT_PLAYER | PKT_SKILL_SRC | crate::calc::PKT_ACTIVE),
+            );
+        }
+        if let Some((set, row)) = ammo {
+            let stats = skill_stats(set, Some(row), i64::from(q));
+            self.emit_skill(
+                format!("active_skill:{}:{level}", set.effect_id),
+                set,
+                skill_slots(set, Some(row), stats),
                 Some(PKT_PLAYER | PKT_SKILL_SRC | crate::calc::PKT_ACTIVE),
             );
         }

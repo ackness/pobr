@@ -11959,6 +11959,36 @@ fn crossbow_ammo_and_reload_counts_keep_their_own_windows() {
         );
     }
 
+    // Loading is non-damaging. Each shot uses the granted attack and pays
+    // the weapon reload once per magazine, including ammunition quality.
+    let metrics = [MainHandAvgHit, CombinedAps];
+    for (ammo, shot, bolts, speed) in [
+        ("GalvanicRoundsAmmoPlayer", "GalvanicRoundsPlayer", 23., 0.8),
+        ("RapidShotAmmoPlayer", "RapidShotPlayer", 100., 1.),
+    ] {
+        let mut loaded = xbow_skill(ammo, 20);
+        loaded.skill_quality = 20;
+        let mut direct = xbow_skill(shot, 20);
+        direct.skill_quality = 20;
+        let actual = eval_pack(&pack, loaded, &metrics);
+        let reference = eval_pack(&pack, direct, &metrics);
+        assert!(actual.metrics[&MainHandAvgHit] > 0.);
+        approx(
+            actual.metrics[&MainHandAvgHit],
+            reference.metrics[&MainHandAvgHit],
+        );
+        approx(
+            actual.skill_use["mana_cost"],
+            reference.skill_use["mana_cost"],
+        );
+        let reload = f64::from(xbow_base.weapon.unwrap().reload_time_ms) / 1000.;
+        let shot_time = reference.metrics[&CombinedAps].recip() - reload;
+        approx(
+            actual.metrics[&CombinedAps].recip(),
+            shot_time + reload / (bolts * speed),
+        );
+    }
+
     // GalvanicRoundsAmmoPlayer + Rapid Clip + crossbow passives settle cleanly.
     let mut ammo_build = with_support(
         xbow_skill("GalvanicRoundsAmmoPlayer", 21),
