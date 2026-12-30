@@ -122,12 +122,30 @@ impl UnsupportedEntry {
     }
 }
 
+/// Intentional exclusions routed to `CoverageGate::excluded` instead of `unsupported`.
+/// Extend this single list to classify additional out-of-scope or deferred categories.
+pub const EXCLUDED_REASONS: &[&str] = &[
+    "in_game_random_effect",
+    "complex_mechanic",
+    "unmodeled_alternate_tree",
+];
+
+/// Returns `true` when `reason` is an intentional exclusion / deferred category.
+pub fn is_excluded_reason(reason: &str) -> bool {
+    EXCLUDED_REASONS.contains(&reason)
+}
+
 /// Honest coverage report propagated through core, WASM, planner, and CLI.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CoverageGate {
     pub modeled_slots: usize,
     pub no_combat_slots: usize,
     pub unsupported: Vec<UnsupportedEntry>,
+    /// Intentionally excluded / deferred entries (unknown live rolls, deferred combat history,
+    /// alternate-tree jewel rewrites, etc.) kept distinct from engine gaps while keeping
+    /// `complete` false.
+    #[serde(default)]
+    pub excluded: Vec<UnsupportedEntry>,
     pub ambiguous: Vec<String>,
 }
 
@@ -143,21 +161,47 @@ impl CoverageGate {
                 self.unsupported.log(source, &s.stat_id, s.value, reason);
             }
         }
+        self.partition_excluded();
+    }
+
+    /// Move any intentionally excluded entries from `unsupported` into `excluded`, preserving order.
+    pub(crate) fn partition_excluded(&mut self) {
+        if !self
+            .unsupported
+            .iter()
+            .any(|e| is_excluded_reason(&e.reason))
+        {
+            return;
+        }
+        let mut keep = Vec::with_capacity(self.unsupported.len());
+        for entry in self.unsupported.drain(..) {
+            if is_excluded_reason(&entry.reason) {
+                self.excluded.push(entry);
+            } else {
+                keep.push(entry);
+            }
+        }
+        self.unsupported = keep;
+    }
+
+    /// Iterate all coverage-blocking entries (`unsupported` followed by `excluded`).
+    pub fn all_entries(&self) -> impl Iterator<Item = &UnsupportedEntry> {
+        self.unsupported.iter().chain(self.excluded.iter())
     }
 
     pub fn is_complete(&self) -> bool {
-        self.unsupported.is_empty() && self.ambiguous.is_empty()
+        self.unsupported.is_empty() && self.excluded.is_empty() && self.ambiguous.is_empty()
     }
 
     pub fn issue_count(&self) -> usize {
-        self.unsupported.len() + self.ambiguous.len()
+        self.unsupported.len() + self.excluded.len() + self.ambiguous.len()
     }
 
-    /// Count new occurrences, even if an equal number of unrelated issues disappeared.
+    /// Count new occurrences across `unsupported`, `excluded`, and `ambiguous`, even if an
+    /// equal number of unrelated issues disappeared.
     pub fn added_since(&self, before: &Self) -> usize {
         fn issues(g: &CoverageGate) -> impl Iterator<Item = (&str, Option<(&str, &str, u64)>)> {
-            g.unsupported
-                .iter()
+            g.all_entries()
                 .map(|u| {
                     (
                         u.instance_id.0.as_str(),
@@ -184,6 +228,7 @@ impl CoverageGate {
         self.modeled_slots += other.modeled_slots;
         self.no_combat_slots += other.no_combat_slots;
         self.unsupported.extend(other.unsupported);
+        self.excluded.extend(other.excluded);
         self.ambiguous.extend(other.ambiguous);
     }
 }
@@ -405,6 +450,7 @@ impl BindingRegistry {
                 u.unbound(id.0.clone(), &slot.stat_id, slot.value, "unmapped_stat_id");
             }
         }
+        gate.partition_excluded();
         (effects, gate)
     }
 }

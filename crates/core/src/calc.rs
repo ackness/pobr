@@ -1274,6 +1274,7 @@ pub(crate) fn evaluate_pipeline(
         &mut skill_use,
         &mut resolved.coverage_gate,
     );
+    resolved.coverage_gate.partition_excluded();
 
     StageOutputs {
         skill_use,

@@ -3477,7 +3477,7 @@ fn olroths_resolve_ward_expiry_guard() {
         assert_rejected_stat(&r_bw, bad_reason, olroth_tuple[1].0);
         assert_rejected_stat(&r_bw, "invalid_flask_parameters", olroth_tuple[0].0);
         assert_rejected_stat(&r_bw, "invalid_flask_parameters", olroth_tuple[2].0);
-        assert_eq!(r_bw.coverage_gate.unsupported.len(), 3);
+        assert_eq!(r_bw.coverage_gate.issue_count(), 3);
         assert_eq!(r_bw.coverage_gate.modeled_slots, 0);
         assert!(!r_bw.flasks[0].on_use.contains_key("guard_on_expiry"));
     }
@@ -3732,7 +3732,7 @@ fn honourbound_valour_in_presence() {
     set_var(&mut stacked_honour, ValourStacks, 25.);
     let r_sh = eval_pack(&pack, stacked_honour, &[Armour, Evasion]);
     assert_only_reason(&r_sh, "complex_mechanic", 1);
-    approx(r_sh.coverage_gate.unsupported[0].value, -4.);
+    approx(r_sh.coverage_gate.excluded[0].value, -4.);
     assert_eq!(r_sh.coverage_gate.modeled_slots, 1);
     assert!(r_sh.relevant_vars.contains(&ValourStacks));
     approx(r_sh.metrics[&Armour], 1250.);

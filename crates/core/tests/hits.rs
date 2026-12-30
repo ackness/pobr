@@ -5310,7 +5310,8 @@ fn combat_mechanics_are_never_presentation_metadata() {
     let mut build = passive_build("combat", &ids.map(|id| (id, 1.0)));
     add_stat(&mut build, "range", "melee_range_+", 3.0);
     let report = eval_build(build, &[MeleeRange]);
-    assert_eq!(report.coverage_gate.unsupported.len(), ids.len());
+    assert_eq!(report.coverage_gate.issue_count(), ids.len());
+    assert_eq!(report.coverage_gate.excluded.len(), 2);
     assert_eq!(report.coverage_gate.no_combat_slots, 0);
     assert_rejected_stat(&report, "in_game_random_effect", shrine);
     assert_rejected_stat(
@@ -5992,7 +5993,8 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
         let metrics = [CombinedDps, CombinedAps, ProjectileChains, StunBuildup];
         let r = pack_eval(b.clone(), &metrics);
         assert_eq!(r.coverage_gate.modeled_slots, 1);
-        assert_eq!(r.coverage_gate.unsupported.len(), deferred.len() + 2);
+        assert!(r.coverage_gate.unsupported.is_empty());
+        assert_eq!(r.coverage_gate.excluded.len(), deferred.len() + 2);
         for id in [belt, quiver] {
             assert_rejected_stat(&r, "in_game_random_effect", id);
         }
@@ -6027,7 +6029,8 @@ fn live_grants_and_rewinds_keep_their_source_and_independent_stats() {
     approx(r.metrics[&MainHandAvgHit], 100.);
     approx(r.buff_stats[rewind]["interval_seconds"], 5.1);
     assert_eq!(r.coverage_gate.no_combat_slots, 3);
-    let issues = &r.coverage_gate.unsupported;
+    assert!(r.coverage_gate.unsupported.is_empty());
+    let issues = &r.coverage_gate.excluded;
     assert_eq!(issues.len(), 5);
     for (skill, reason, count) in [
         (source, "in_game_random_effect", 3),
@@ -6041,6 +6044,39 @@ fn live_grants_and_rewinds_keep_their_source_and_independent_stats() {
             count
         );
     }
+
+    // `CoverageGate::excluded` keeps `complete == false`, counts newly added excluded items in
+    // `added_since` / `eval_batch`, and deserializes legacy JSON without `excluded`.
+    let base_sess = pobr_core::Session::open(physical(100.)).unwrap();
+    let batch = base_sess
+        .eval_batch(
+            &[
+                vec![pobr_core::BuildPatch::AddPacket {
+                    packet: passive_pkt("hh", &[("gain_rare_monster_mods_on_kill_ms", 60000.)]),
+                }],
+                vec![pobr_core::BuildPatch::AddPacket {
+                    packet: passive_pkt(
+                        "timeless",
+                        &[("local_unique_jewel_alternate_tree_seed", 42.)],
+                    ),
+                }],
+                vec![pobr_core::BuildPatch::AddPacket {
+                    packet: passive_pkt("gap", &[("unmapped_custom_stat_xyz", 1.)]),
+                }],
+            ],
+            &[MainHandAvgHit],
+        )
+        .unwrap();
+    assert_eq!(batch.complete, [false, false, false]);
+    assert_eq!(batch.unsupported_counts, [0, 0, 1]);
+    assert_eq!(batch.excluded_counts, [1, 1, 0]);
+    assert_eq!(batch.added_unsupported_counts, [1, 1, 1]);
+    let legacy_gate: pobr_core::CoverageGate = serde_json::from_str(
+        r#"{"modeled_slots":1,"no_combat_slots":0,"unsupported":[],"ambiguous":[]}"#,
+    )
+    .unwrap();
+    assert!(legacy_gate.excluded.is_empty());
+    assert!(legacy_gate.is_complete());
 }
 
 #[test]
@@ -7000,7 +7036,12 @@ fn action_metadata_cascade_curse_and_complex_buff_mechanics() {
         -20.,
     );
     common::assert_no_unsupported_stat(&r_cascade, "support_spell_cascade_damage_+%_final");
-    assert_unsupported_stats(&r_cascade, &["trigger_doom_blast_when_curse_is_removed"]);
+    common::assert_only_reason(&r_cascade, "complex_mechanic", 1);
+    assert_rejected_stat(
+        &r_cascade,
+        "complex_mechanic",
+        "trigger_doom_blast_when_curse_is_removed",
+    );
 
     let mut clean_cascade = fire_spell();
     clean_cascade.active_buffs.push(level_20("DespairPlayer"));
@@ -9052,7 +9093,12 @@ fn wave2c_warcry_supports_and_pervasive_profanity() {
     );
     let r_corrupt = run(corrupt_cry);
     approx(r_corrupt.buff_stats["InfernalCryPlayer"]["area_mult"], 70.);
-    assert_unsupported_stats(&r_corrupt, &["warcry_triggers_corrupting_cry"]);
+    common::assert_only_reason(&r_corrupt, "complex_mechanic", 1);
+    assert_rejected_stat(
+        &r_corrupt,
+        "complex_mechanic",
+        "warcry_triggers_corrupting_cry",
+    );
 
     let mut paquate = fire_spell();
     paquate.active_buffs.push(level_20("InfernalCryPlayer"));

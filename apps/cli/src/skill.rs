@@ -56,10 +56,10 @@ Without a pack, this checks the built-in rules only.
 "),
     ("calc", r#"pobr calc -b '{"base_life":1234}' --metrics max_life --fields metrics.max_life --compact
 pobr calc -b @build.json --metrics max_life,max_mana --csv
-CSV repeats the evaluation's complete flag and unsupported and ambiguous counts on every row.
+CSV repeats the evaluation's complete flag and unsupported, excluded, and ambiguous counts on every row.
 Use a partial BuildSpec. To inspect stat inputs, request --fields source_stats,metrics.
-Inspect coverage_gate.unsupported[].reason. Set missing_scenario_input fields in scenario.
-in_game_random_effect and complex_mechanic exclude unknown rolls and event sequences.
+Inspect coverage_gate.unsupported[].reason and coverage_gate.excluded[].reason. Set missing_scenario_input fields in scenario.
+coverage_gate.excluded holds intentional exclusions (in_game_random_effect, complex_mechanic, unmodeled_alternate_tree).
 These are not configuration requests. Their other modifiers still count.
 "#),
     ("explore", "Use what-if for deltas, verify for a pass/fail check and ablate for per-source impact.

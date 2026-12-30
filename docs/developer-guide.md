@@ -46,7 +46,7 @@ The optional `rune_slots` array stores PoB2 `[slotName, runeName]` pairs from th
 
 Cadigan's Forge applies Ward cost efficiency only to the chosen skill. For a persistent choice, `buff_stats` reports the waived `base_spirit_reservation` and the flat `support_spirit_reservation` separately. Linked supports still contribute to reservation when Atziri's Communion converts it to life.
 
-The [HTTP Worker](../apps/worker/src/index.ts) accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value, including ambiguity. Tree rows use the same comparison against the original build.
+The [HTTP Worker](../apps/worker/src/index.ts) accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts`, `excluded_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value across unsupported, excluded and ambiguous entries. Tree rows use the same comparison against the original build.
 
 ### Plan passive paths and refunds
 
@@ -147,7 +147,7 @@ To evaluate one projectile impact, set `scenario.projectile` to `{}` for the fir
 
 For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.
 
-Shared missing inputs use `missing_scenario_input:<field>`. Only offer an input for this reason. Unknown live rolls (`in_game_random_effect`) and deferred event sequences (`complex_mechanic`) stay in the coverage gate. Existing saves may contain `scenario.stolen_mods` or `scenario.projectile.arrow`. These values can round-trip but have no numerical effect.
+Shared missing inputs use `missing_scenario_input:<field>` in `coverage_gate.unsupported`. Only offer an input for this reason. Intentional exclusions listed in `EXCLUDED_REASONS` — unknown live rolls (`in_game_random_effect`), deferred event sequences (`complex_mechanic`), and alternate-tree jewel rewrites (`unmodeled_alternate_tree`) — are routed into `coverage_gate.excluded` while keeping `complete: false`. Existing saves may contain `scenario.stolen_mods` or `scenario.projectile.arrow`. These values can round-trip but have no numerical effect.
 
 For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
 

@@ -215,6 +215,7 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
     g.emit(&rep, || {
         let gate = &rep.coverage_gate;
         let unsupported = gate.unsupported.len();
+        let excluded = gate.excluded.len();
         let ambiguous = gate.ambiguous.len();
         if g.format == OutputFormat::Csv {
             let rows = rep.metrics.iter().map(|(&metric, value)| {
@@ -223,28 +224,40 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
                     value.to_string(),
                     rep.complete.to_string(),
                     unsupported.to_string(),
+                    excluded.to_string(),
                     ambiguous.to_string(),
                 ]
             });
             return render_csv(
-                ["metric", "value", "complete", "unsupported", "ambiguous"],
+                [
+                    "metric",
+                    "value",
+                    "complete",
+                    "unsupported",
+                    "excluded",
+                    "ambiguous",
+                ],
                 rows,
             );
         }
         let mut out = format!("complete: {}\nunsupported: {unsupported}\n", rep.complete);
-        for reason in [
-            "missing_scenario_input",
-            "in_game_random_effect",
-            "complex_mechanic",
-        ] {
-            let count = gate
-                .unsupported
-                .iter()
-                .filter(|u| u.reason.split(':').next() == Some(reason))
-                .count();
-            if count > 0 {
-                writeln!(out, "{reason}: {count}").unwrap();
-            }
+        if excluded > 0 {
+            writeln!(out, "excluded: {excluded}").unwrap();
+        }
+        let missing_inputs = gate
+            .unsupported
+            .iter()
+            .filter(|u| u.reason.split(':').next() == Some("missing_scenario_input"))
+            .count();
+        if missing_inputs > 0 {
+            writeln!(out, "missing_scenario_input: {missing_inputs}").unwrap();
+        }
+        let mut excluded_by_reason = std::collections::BTreeMap::<&str, usize>::new();
+        for u in &gate.excluded {
+            *excluded_by_reason.entry(u.reason.as_str()).or_default() += 1;
+        }
+        for (reason, count) in excluded_by_reason {
+            writeln!(out, "{reason}: {count}").unwrap();
         }
         if ambiguous > 0 {
             writeln!(out, "ambiguous: {ambiguous}").unwrap();

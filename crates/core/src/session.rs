@@ -198,6 +198,10 @@ pub struct BatchEvalResult {
     pub values: Vec<f64>,
     pub complete: Vec<bool>,
     pub unsupported_counts: Vec<usize>,
+    /// Intentionally excluded / deferred entry counts per patch (e.g. random rolls, complex
+    /// combat history, alternate-tree jewels).
+    #[serde(default)]
+    pub excluded_counts: Vec<usize>,
     /// New diagnostics compared by source, stat, reason and value, including duplicates.
     pub added_unsupported_counts: Vec<usize>,
 }
@@ -417,6 +421,7 @@ impl Session {
         }
         let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), skills);
         out.resolved.coverage_gate.unsupported.append(&mut extra);
+        out.resolved.coverage_gate.partition_excluded();
         out
     }
 
@@ -555,8 +560,9 @@ impl Session {
             .checked_mul(m)
             .filter(|&c| c <= MAX_BATCH_CELLS)
             .ok_or_else(|| format!("eval_batch cell budget exceeded ({n} x {m})"))?;
-        let (mut values, mut complete, mut unsupported_counts) = (
+        let (mut values, mut complete, mut unsupported_counts, mut excluded_counts) = (
             Vec::with_capacity(total),
+            Vec::with_capacity(n),
             Vec::with_capacity(n),
             Vec::with_capacity(n),
         );
@@ -572,7 +578,8 @@ impl Session {
             let is_complete = gate.is_complete();
             values.extend(metrics.iter().map(|m| map[m]));
             complete.push(is_complete);
-            unsupported_counts.push(gate.issue_count());
+            unsupported_counts.push(gate.unsupported.len() + gate.ambiguous.len());
+            excluded_counts.push(gate.excluded.len());
             added_unsupported_counts.push(if is_complete {
                 0
             } else {
@@ -584,6 +591,7 @@ impl Session {
             values,
             complete,
             unsupported_counts,
+            excluded_counts,
             added_unsupported_counts,
         })
     }

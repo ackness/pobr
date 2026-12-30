@@ -155,23 +155,60 @@ fn import_code_pipes_build_and_diagnostics_into_calc() {
 
 #[test]
 fn calc_csv_reports_coverage_per_metric() {
-    for (stat, reason) in [
-        ("randomly_possessed_every_x_ms", "in_game_random_effect"),
-        ("gain_rare_monster_mods_on_kill_ms", "in_game_random_effect"),
-        ("trigger_elemental_storm_on_crit", "complex_mechanic"),
+    for (stat, reason, excluded) in [
+        (
+            "randomly_possessed_every_x_ms",
+            "in_game_random_effect",
+            true,
+        ),
+        (
+            "gain_rare_monster_mods_on_kill_ms",
+            "in_game_random_effect",
+            true,
+        ),
+        ("trigger_elemental_storm_on_crit", "complex_mechanic", true),
+        (
+            "local_unique_jewel_alternate_tree_seed",
+            "unmodeled_alternate_tree",
+            true,
+        ),
         (
             "missing_life_%_gained_as_life_before_hit",
             "missing_scenario_input",
+            false,
         ),
     ] {
         let out = stdout(&["calc", "-b", &UNMAPPED.replace("unmapped", stat)]);
-        assert!(out.contains(&format!("{reason}: 1\n")));
+        assert!(out.contains(&format!("{reason}: 1\n")), "{out}");
+        if excluded {
+            assert!(out.contains("unsupported: 0\nexcluded: 1\n"), "{out}");
+        } else {
+            assert!(out.contains("unsupported: 1\n"), "{out}");
+            assert!(!out.contains("excluded:"), "{out}");
+        }
     }
     for flags in [&["--csv"][..], &["--format", "csv"]] {
         let out = stdout(&[flags, &["calc", "-b", UNMAPPED, "--metrics", "max_life"]].concat());
         assert_eq!(
             out,
-            "metric,value,complete,unsupported,ambiguous\nmax_life,1000,false,1,0\n"
+            "metric,value,complete,unsupported,excluded,ambiguous\nmax_life,1000,false,1,0,0\n"
+        );
+        let excl = stdout(
+            &[
+                flags,
+                &[
+                    "calc",
+                    "-b",
+                    &UNMAPPED.replace("unmapped", "gain_rare_monster_mods_on_kill_ms"),
+                    "--metrics",
+                    "max_life",
+                ],
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            excl,
+            "metric,value,complete,unsupported,excluded,ambiguous\nmax_life,1000,false,0,1,0\n"
         );
     }
 }

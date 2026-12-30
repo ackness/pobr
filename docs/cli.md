@@ -37,7 +37,7 @@ pobr calc -b @arc.json --metrics combined_dps,max_life,fire_res --csv
 ```
 
 ```csv
-metric,value,complete,unsupported,ambiguous
+metric,value,complete,unsupported,excluded,ambiguous
 combined_dps,235.3409090909091,true,0,0
 max_life,1243,true,0,0
 fire_res,75,true,0,0
@@ -107,7 +107,7 @@ pobr calc -b @arc.json --fields source_stats,metrics --compact
 
 Dotted paths become literal output keys, such as `"metrics.max_life": 1234.0`. Use zero-based indices like `deltas.0.delta`. For a list such as `ablate`, `--fields id,impact` selects fields per row. Coverage and verification verdicts stay in the output. If no path matches a nonempty report, the command exits 2 with empty stdout. Empty lists remain `[]`.
 
-A successful command can return `complete: false`. Each `calc` CSV row repeats the coverage status and counts for the whole evaluation. Read `coverage_gate.unsupported` and `coverage_gate.ambiguous` on both sides of a comparison. The [coverage guide](user-guide.md#read-calculation-coverage) explains missing inputs and random effects.
+A successful command can return `complete: false`. Each `calc` CSV row repeats the coverage status and unsupported, excluded, and ambiguous counts for the whole evaluation. Read `coverage_gate.unsupported`, `coverage_gate.excluded` and `coverage_gate.ambiguous` on both sides of a comparison. The [coverage guide](user-guide.md#read-calculation-coverage) explains missing inputs, random effects and deferred mechanics.
 
 ### Exit codes
 

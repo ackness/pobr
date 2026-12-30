@@ -3889,7 +3889,7 @@ fn is_shock_window_player_buff(
     };
     let (effects, gate) = registry.bind_packet(&pkt);
     !effects.is_empty()
-        && gate.unsupported.is_empty()
+        && gate.is_complete()
         && effects.iter().all(|b| match &b.op {
             crate::EffectOp::ConvertOrGain {
                 window_ms: Some(w), ..

@@ -43,9 +43,10 @@ Use **Calcs → Coverage Ledger** to see what can change the result.
 - **Needs input** links to a shared combat setting, such as current mana.
 - **Cannot model** covers unknown random outcomes such as stolen monster modifiers, random Runic modifiers, shrine buffs, arrow prefixes and a random element for damage gained or taken.
 - **Complex to model** covers effects that need combat history. Examples include the Seals stored before a cast, past resource levels for a rewind and the number of grants triggered every two seconds near a rare enemy. A current condition alone cannot establish those values.
+- **Not yet supported** covers explicitly deferred systems such as historic/alternate-tree jewel passive rewrites.
 - **Text & Jewels** shows unmatched or ambiguous item text. Check the import summary for the original lines.
 
-Effects marked **Cannot model** or **Complex to model** have no configuration link. PoBR leaves them out of totals, keeps independent modifiers on the same item and marks the result incomplete. The CLI identifies missing inputs, unknown rolls and complex effects as `missing_scenario_input:<field>`, `in_game_random_effect` and `complex_mechanic` in `coverage_gate.unsupported`.
+Effects marked **Cannot model**, **Complex to model**, or **Not yet supported** have no configuration link. PoBR leaves them out of totals, keeps independent modifiers on the same item, reports them under `coverage_gate.excluded` separately from `coverage_gate.unsupported`, and still marks `complete: false` so partial totals are never mistaken for full simulation. The CLI identifies missing inputs as `missing_scenario_input:<field>` in `coverage_gate.unsupported` and intentional exclusions (`in_game_random_effect`, `complex_mechanic`, `unmodeled_alternate_tree`) in `coverage_gate.excluded`.
 
 ## Edit and compare
 
