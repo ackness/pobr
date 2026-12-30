@@ -39,7 +39,7 @@ export function formatPct(pct: number): string {
 }
 
 export const NUM_OR_RANGE_RE = /[+-]?\(\s*[+-]?\d+(?:\.\d+)?\s*-\s*[+-]?\d+(?:\.\d+)?\s*\)|[+-]?\d+(?:\.\d+)?/g;
-export const RADIUS_GRANT_PREFIX = /^(?:(Notable|Small) Passive Skills in Radius also grant\s+|(?:范围内的(?:小型|核心)天赋额外赋予|範圍內的(?:小型|核心)天賦額外賦予)[:：]\s*)/i;
+export const RADIUS_GRANT_PREFIX = /^(?:(Notable|Small) Passive Skills in Radius also grant\s+|(?:范围内的(?:小型|核心)天赋|範圍內的(?:小型|核心)天賦)(?:(?:额外赋予|額外賦予)[:：]\s*|(?:同时提供|同時提供)\s*))/i;
 
 /** Strips PoE2 inline hyperlink/keyword markup like `[Projectile|Projectiles]` -> `Projectiles`. */
 export function cleanPoeMarkup(text: string): string {

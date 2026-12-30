@@ -992,3 +992,330 @@ fn wegame_non_sceptre_weapon_spirit_and_soul_core_scaling() {
         common::approx(rep.metrics[&Spirit], expected);
     }
 }
+
+#[test]
+fn wegame_1_0_ascendancies_slots_runic_ward_chakra_and_mages_legacy() {
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Spirit Walker (Huntress) and Assassin (Shadow) resolve in both EN and zh-CN.
+    for (raw_name, exp_class, exp_asc) in [
+        ("Spirit Walker", "Huntress", "Spirit Walker"),
+        ("灵魂行者", "Huntress", "Spirit Walker"),
+        ("Assassin", "Shadow", "Assassin"),
+        ("刺客", "Shadow", "Assassin"),
+    ] {
+        let json = serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": raw_name },
+            "equipments": [],
+            "talent_tree": { "hashes": [] },
+            "skills": []
+        });
+        let imp = import_wegame_json(&json.to_string(), pack, Some(zh), decoder).unwrap();
+        assert_eq!(imp.summary.class_name, exp_class);
+        assert_eq!(imp.summary.ascendancy_name, exp_asc);
+    }
+
+    // 2. Vaal Limbs (IncursionArm/Leg), AssassinCoins (gated on Prospero's Blade 1053),
+    //    Chakra runes (gated on Runic Meridians 39552), RunicRare/RunicUnique (frameType 13/14),
+    //    Ward (properties.type == 54), and Mage's Legacy duplicate scaling.
+    let make_build = |hashes: &[u32]| {
+        serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": "Assassin" },
+            "equipments": [
+                {
+                    "inventoryId": "Helm",
+                    "baseType": "符文隐秘之冠",
+                    "frameType": 14,
+                    "frameTypeId": "RunicUnique",
+                    "rarity": "Unique",
+                    "properties": [{ "type": 54, "name": "[Ward|符文结界]", "values": [["390", 1]] }],
+                    "explicitMods": [{ "description": "[Resistances|冰霜抗性] +20%" }]
+                },
+                {
+                    "inventoryId": "Boots",
+                    "baseType": "符文捷足便鞋",
+                    "frameType": 13,
+                    "frameTypeId": "RunicRare",
+                    "rarity": "Rare",
+                    "properties": [{ "type": 54, "name": "[Ward|符文结界]", "values": [["210", 1]] }],
+                    "explicitMods": [{ "description": "[Resistances|闪电抗性] +15%" }]
+                },
+                {
+                    "inventoryId": "Belt",
+                    "baseType": "重革腰带",
+                    "frameType": 3,
+                    "explicitMods": [
+                        { "description": "[LegacyOfQuicksilver|水银] 继承" },
+                        { "description": "[LegacyOfQuicksilver|水银] 继承" },
+                        { "description": "[LegacyOfRuby|红玉] 继承" },
+                        { "description": "你每拥有一个重复的[MagesLegacy|法师遗产]，所有[MagesLegacy|法师遗产]效果提高 50%" }
+                    ]
+                },
+                {
+                    "inventoryId": "IncursionArmLeft",
+                    "baseType": "强袭之臂",
+                    "frameType": 0,
+                    "implicitMods": [{ "description": "[Attack|攻击]速度提高 9%" }]
+                },
+                {
+                    "inventoryId": "IncursionLegLeft",
+                    "baseType": "闪避之腿",
+                    "frameType": 0,
+                    "implicitMods": [{ "description": "[Evasion|闪避值]提高 27%" }]
+                },
+                {
+                    "inventoryId": "AssassinCoins",
+                    "x": 0,
+                    "baseType": "普洛斯彼罗的硬币",
+                    "frameType": 1,
+                    "explicitMods": [{ "description": "[Resistances|火焰抗性] +12%" }]
+                },
+                {
+                    "inventoryId": "Chakra",
+                    "x": 4,
+                    "baseType": "法瑞尔的追逐符文",
+                    "frameType": 5,
+                    "frameTypeId": "Currency",
+                    "explicitMods": ["鞋子: 移动速度提高 5%"]
+                }
+            ],
+            "talent_tree": { "hashes": hashes },
+            "skills": []
+        })
+        .to_string()
+    };
+
+    // Without passive gates: Chakra & AssassinCoins stay inactive, 0 unmatched lines.
+    let gated = import_wegame_json(&make_build(&[]), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        gated.summary.unmatched_item_lines, 0,
+        "{:?}",
+        gated.build.import_unsupported
+    );
+    assert_eq!(
+        gated.build.rune_slots,
+        vec![("Boots Rune #1".into(), "Farrul's Rune of the Chase".into())]
+    );
+    let helm_pkt = gated
+        .build
+        .packets
+        .iter()
+        .find(|p| p.instance_id.0.contains(":Helm:"))
+        .expect("RunicUnique helm packet");
+    assert_eq!(helm_pkt.provenance.unique, Some(true));
+    let boots_pkt = gated
+        .build
+        .packets
+        .iter()
+        .find(|p| p.instance_id.0.contains(":Boots:"))
+        .expect("RunicRare boots packet");
+    assert_eq!(boots_pkt.provenance.unique, Some(false));
+
+    let rep_gated = common::checked(common::eval_pack(
+        pack,
+        gated.build,
+        &[
+            MaxWard,
+            FireRes,
+            ColdRes,
+            LightningRes,
+            MovementSpeed,
+            Evasion,
+        ],
+    ));
+    // 390 (RunicUnique helm) + 210 (RunicRare boots) = 600 Ward.
+    common::approx(rep_gated.metrics[&MaxWard], 600.);
+    // Legacy of Ruby scaled 1.5x -> +90% FireRes (cap 75+7=82, -60 penalty -> 30).
+    common::approx(rep_gated.metrics[&FireRes], 30.);
+    common::approx(rep_gated.metrics[&ColdRes], -40.);
+    common::approx(rep_gated.metrics[&LightningRes], -45.);
+    // Legacy of Quicksilver scaled 1.5x -> +45% MoveSpeed (no Chakra +5% yet).
+    common::approx(rep_gated.metrics[&MovementSpeed], 145.);
+    // IncursionLegLeft (+27% Evasion) on Shadow base evasion (7).
+    assert!(rep_gated.metrics[&Evasion] > 7.);
+
+    // With Prospero's Blade (1053) + Runic Meridians (39552): Coin (+12 FireRes) and Chakra (+5% MS) activate.
+    let unlocked =
+        import_wegame_json(&make_build(&[1053, 39552]), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        unlocked.summary.unmatched_item_lines, 0,
+        "{:?}",
+        unlocked.build.import_unsupported
+    );
+    let rep_unlocked = common::checked(common::eval_pack(
+        pack,
+        unlocked.build,
+        &[FireRes, MovementSpeed],
+    ));
+    common::approx(rep_unlocked.metrics[&FireRes], 42.);
+    common::approx(rep_unlocked.metrics[&MovementSpeed], 150.);
+}
+
+#[test]
+fn wegame_1_0_tree_jewel_sinister_rarity_radius_grants_and_noncombat_lines() {
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Voices in PassiveJewel_3 (41263) unlocks Sinister sockets PassiveJewel_25 (62152) and
+    //    PassiveJewel_26 (26178): rare jewel (rarity: 2) succeeds, unique jewel (rarity: 3) fails closed.
+    let make_sinister = |sinister_rarity: u32| {
+        serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": "战士" },
+            "equipments": [],
+            "talent_tree": { "hashes": [41263] },
+            "jewel_data": [
+                {
+                    "socket_id": "PassiveJewel_3",
+                    "jewel": {
+                        "name": "蓝宝石",
+                        "display_name": "天神之音",
+                        "rarity": 3,
+                        "mod_descriptions": [
+                            { "type": 0, "values": ["配置 2 个[SinisterJewelSockets|恶劣之][Jewel|珠宝]插槽"] }
+                        ]
+                    }
+                },
+                {
+                    "socket_id": "PassiveJewel_25",
+                    "jewel": {
+                        "name": "红玉",
+                        "display_name": "测试红玉",
+                        "rarity": sinister_rarity,
+                        "mod_descriptions": [
+                            { "type": 0, "values": ["[Resistances|火焰抗性] +10%"] }
+                        ]
+                    }
+                }
+            ],
+            "skills": []
+        })
+        .to_string()
+    };
+    let rare_sinister = import_wegame_json(&make_sinister(2), pack, Some(zh), decoder).unwrap();
+    let rep_rare = common::checked(common::eval_pack(pack, rare_sinister.build, &[FireRes]));
+    common::approx(rep_rare.metrics[&FireRes], -50.);
+
+    let unique_sinister = import_wegame_json(&make_sinister(3), pack, Some(zh), decoder).unwrap();
+    let rep_unique = common::eval_pack(pack, unique_sinister.build, &[FireRes]);
+    assert!(!rep_unique.complete);
+    common::assert_reason(&rep_unique, "invalid_sinister_jewel");
+    common::approx(rep_unique.metrics[&FireRes], -60.);
+
+    // 2. Radius jewel grants from `talent_tree.jewel_data` (Small=840 hits 42103 only;
+    //    upgrading to Medium=966 hits both 42103 and 22817), plus multiline From Nothing
+    //    and Controlled Metamorphosis ring exclusion.
+    let baseline = serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [],
+        "talent_tree": { "hashes": [41263, 42103, 22817] },
+        "jewel_data": [],
+        "skills": []
+    });
+    let base_imp = import_wegame_json(&baseline.to_string(), pack, Some(zh), decoder).unwrap();
+    let base_life =
+        common::checked(common::eval_pack(pack, base_imp.build, &[MaxLife])).metrics[&MaxLife];
+
+    let make_radius = |radius: u32, extra_mod: Option<&str>| {
+        let mut mods = vec!["范围内的核心天赋同时提供 +10 [Strength|力量]"];
+        if let Some(m) = extra_mod {
+            mods.push(m);
+        }
+        serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": "游侠" },
+            "equipments": [],
+            "talent_tree": {
+                "hashes": [41263, 42103, 22817],
+                "jewel_data": {
+                    "3": { "radius": radius, "type": "JewelRadiusDiamond" }
+                }
+            },
+            "jewel_data": [{
+                "socket_id": "PassiveJewel_3",
+                "jewel": {
+                    "name": "宝钻",
+                    "display_name": "抗衡黑暗",
+                    "rarity": 3,
+                    "mod_descriptions": [{ "type": 0, "values": mods }]
+                }
+            }],
+            "skills": []
+        })
+        .to_string()
+    };
+
+    // Small radius (840): 1 notable in radius (42103) -> +10 Str -> +20 MaxLife.
+    let small_imp = import_wegame_json(&make_radius(840, None), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        small_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        small_imp.build.import_unsupported
+    );
+    assert!(small_imp.build.unique_radius_jewel_sockets.contains(&41263));
+    let small_life =
+        common::checked(common::eval_pack(pack, small_imp.build, &[MaxLife])).metrics[&MaxLife];
+    common::approx(small_life - base_life, 20.);
+
+    // Upgraded to Medium (966): 2 notables in radius (42103 + 22817) -> +20 Str -> +40 MaxLife.
+    let med_imp = import_wegame_json(
+        &make_radius(840, Some("将范围升级为中型")),
+        pack,
+        Some(zh),
+        decoder,
+    )
+    .unwrap();
+    assert_eq!(
+        med_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        med_imp.build.import_unsupported
+    );
+    let med_life =
+        common::checked(common::eval_pack(pack, med_imp.build, &[MaxLife])).metrics[&MaxLife];
+    common::approx(med_life - base_life, 40.);
+
+    // 3. Multiline From Nothing and Controlled Metamorphosis allocation lines skip cleanly,
+    //    and ring jewels (`radiusMin` present) do not emit radius grants.
+    let noncombat = serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [],
+        "talent_tree": {
+            "hashes": [41263],
+            "jewel_data": {
+                "3": { "radius": 1302, "radiusMin": 1050, "type": "JewelDiamond" }
+            }
+        },
+        "jewel_data": [{
+            "socket_id": "PassiveJewel_3",
+            "jewel": {
+                "name": "宝钻",
+                "display_name": "测试珠宝",
+                "rarity": 3,
+                "mod_descriptions": [{
+                    "type": 0,
+                    "values": [
+                        "[passive_keystone_heartstopper|凝心者]范围内的天赋可以在\n未连结至天赋树的情况下配置",
+                        "未连结至天赋树的技能，仍然可以在范围内配置"
+                    ]
+                }]
+            }
+        }],
+        "skills": []
+    });
+    let nc_imp = import_wegame_json(&noncombat.to_string(), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        nc_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        nc_imp.build.import_unsupported
+    );
+    assert!(nc_imp.build.radius_jewel_grants.is_empty());
+}
