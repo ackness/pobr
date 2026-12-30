@@ -12487,9 +12487,19 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
 
     // Spells do not gain Ambushing Attack Corrupted Blood or local Ambushing Lucky Damage.
     let mut sp = fire_spell();
-    add_passives(&mut sp, "sp-cb", &[(GLOBAL_CB, 30.)]);
+    add_passives(
+        &mut sp,
+        "sp-cb",
+        &[(GLOBAL_CB, 30.), ("ambushing_skill_damage_+%", 20.)],
+    );
+    let normal = checked(eval_build(sp.clone(), &[MainHandAvgHit]));
     activate(&mut sp, ConditionKey::Ambushing);
     let r_sp = checked(eval_build(sp, &[MainHandAvgHit]));
+    approx(
+        r_sp.metrics[&MainHandAvgHit],
+        normal.metrics[&MainHandAvgHit],
+    );
+    assert!(!r_sp.relevant_conditions.contains(&ConditionKey::Ambushing));
     assert!(
         !r_sp
             .skill_use

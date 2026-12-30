@@ -206,10 +206,10 @@ pub(super) fn uses_frenzy_on_use(tags: &[ModTag]) -> bool {
 }
 
 pub(crate) fn cannot_ambush(build: &BuildSpec) -> bool {
-    build.trigger_group.is_some()
-        || ["DoesNotBreakStealth", "Totem", "Triggered", "UsedByProxy"]
-            .iter()
-            .any(|t| crate::resolve::has_ci(&build.active_skill_types, t))
+    use TagMask as T;
+    let indirect = T::SPELL | T::TOTEM | T::TRAP | T::TRIGGERED | T::PROXY | T::SECONDARY;
+    !super::build_skill_ctx(build, None).matches(T::ATTACK, indirect)
+        || crate::resolve::has_ci(&build.active_skill_types, "DoesNotBreakStealth")
 }
 
 impl StatSnapshot {
