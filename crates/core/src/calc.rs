@@ -243,16 +243,8 @@ impl StandaloneBanner {
         }
     }
 
-    pub fn legacy() -> Self {
-        Self::default()
-    }
-
     pub fn is_legacy(&self) -> bool {
-        self.level.is_none()
-            && self.quality == 0
-            && !self.corrupted
-            && self.supports.is_empty()
-            && self.group_actives.is_empty()
+        self == &Self::default()
     }
 }
 
@@ -263,16 +255,15 @@ fn serialize_standalone_banners<S>(
 where
     S: serde::Serializer,
 {
-    if !map.is_empty() && map.values().all(StandaloneBanner::is_legacy) {
-        use serde::ser::SerializeSeq;
-        let mut seq = serializer.serialize_seq(Some(map.len()))?;
-        for id in map.keys() {
-            seq.serialize_element(id)?;
-        }
-        seq.end()
-    } else {
-        map.serialize(serializer)
+    if map.is_empty() || map.values().all(|s| s.level.is_some_and(|lv| lv > 0)) {
+        return map.serialize(serializer);
     }
+    if map.values().all(StandaloneBanner::is_legacy) {
+        return serializer.collect_seq(map.keys());
+    }
+    Err(serde::ser::Error::custom(
+        "incomplete standalone banner data",
+    ))
 }
 
 fn deserialize_standalone_banners<'de, D>(
@@ -295,7 +286,7 @@ where
         {
             let mut out = BTreeMap::new();
             while let Some(id) = seq.next_element::<String>()? {
-                out.insert(id, StandaloneBanner::legacy());
+                out.insert(id, StandaloneBanner::default());
             }
             Ok(out)
         }
@@ -306,7 +297,11 @@ where
         {
             let mut out = BTreeMap::new();
             while let Some((id, spec)) = map.next_entry::<String, StandaloneBanner>()? {
-                out.insert(id, spec);
+                if spec.level.unwrap_or_default() == 0 || out.insert(id, spec).is_some() {
+                    return Err(serde::de::Error::custom(
+                        "expected a unique banner with a level",
+                    ));
+                }
             }
             Ok(out)
         }

@@ -4837,15 +4837,8 @@ fn standalone_banner_switch_preserves_source_and_session_state() {
     use pobr_core::StandaloneBanner;
 
     let imp = imports();
-    let gem = |id: &str, lv: u16, q: u16, corrupted: bool| {
-        let c = if corrupted {
-            r#" corrupted="true""#
-        } else {
-            ""
-        };
-        format!(r#"<Gem skillId="{id}" level="{lv}" quality="{q}" enabled="true"{c}/>"#)
-    };
-    let prep = |b: &mut pobr_core::BuildSpec| {
+    let war = "WarBannerReservationPlayer";
+    let prep = |b: &mut BuildSpec| {
         b.base_armour = 2000.;
         b.base_evasion = 1000.;
         b.scenario.enemy_accuracy = Some(1000.);
@@ -4857,14 +4850,13 @@ fn standalone_banner_switch_preserves_source_and_session_state() {
         ));
     };
 
-    // Source isolation: Enduring Legacy hosts uncorrupted Lv18 War Banner + Refraction II,
-    //    while standalone War Banner is corrupted Lv21 + q=20 + Refraction I + Magnified Area.
     let strike = gem_xml("IceStrikePlayer", 20);
     let legacy_host = gem_xml("EnduringLegacyReservationPlayer", 20)
-        + &gem("WarBannerReservationPlayer", 18, 10, false)
+        + r#"<Gem skillId="WarBannerReservationPlayer" level="18" quality="10" enabled="true"/>"#
         + &gem_xml("SupportRefractionPlayerTwo", 1);
-    let standalone_war = gem("WarBannerReservationPlayer", 21, 20, true)
-        + &gem_xml("SupportRefractionPlayer", 1)
+    let standalone_war = String::from(
+        r#"<Gem skillId="WarBannerReservationPlayer" level="21" quality="20" enabled="true" corrupted="true"/>"#,
+    ) + &gem_xml("SupportRefractionPlayer", 1)
         + &gem_xml("SupportMagnifiedAreaPlayer", 1);
     let xml = build_xml(
         90,
@@ -4872,50 +4864,33 @@ fn standalone_banner_switch_preserves_source_and_session_state() {
         &[&skill_set_xml(1, &[&strike, &legacy_host, &standalone_war])],
     );
     let mut b = imp.build(&xml);
-    assert_eq!(
-        b.standalone_banners.get("WarBannerReservationPlayer"),
-        Some(&StandaloneBanner::new(
-            21,
-            20,
-            true,
-            vec![
-                "SupportRefractionPlayer".into(),
-                "SupportMagnifiedAreaPlayer".into(),
-            ],
-        ))
+    let standalone = StandaloneBanner::new(
+        21,
+        20,
+        true,
+        vec![
+            "SupportRefractionPlayer".into(),
+            "SupportMagnifiedAreaPlayer".into(),
+        ],
     );
-    assert!(!b.corrupted_buffs.contains("WarBannerReservationPlayer"));
-    assert_eq!(
-        b.active_buff_qualities,
-        vec![("WarBannerReservationPlayer".into(), 10)]
-    );
+    assert_eq!(b.standalone_banners.get(war), Some(&standalone));
+    assert!(!b.corrupted_buffs.contains(war));
+    assert_eq!(b.active_buff_qualities, vec![(war.into(), 10)]);
     prep(&mut b);
 
-    // Pure standalone reference (Lv21 corrupted -> Lv22 with +1 corrupted gem level, Magnified Area +35% AoE, Refraction I).
-    let xml_pure_standalone = build_xml(
-        90,
-        "Duelist",
-        &[&skill_set_xml(1, &[&strike, &standalone_war])],
-    );
-    let mut pure_standalone = imp.build(&xml_pure_standalone);
-    prep(&mut pure_standalone);
-    pure_standalone
-        .scenario
-        .conditions
-        .insert(ConditionKey::BannerPlanted);
-    let r_pure_standalone = checked(imp.eval(pure_standalone, &[FireMaxHit, Ehp]));
+    let reference = |group: &str, planted| {
+        let xml = build_xml(90, "Duelist", &[&skill_set_xml(1, &[&strike, group])]);
+        let mut single = imp.build(&xml);
+        prep(&mut single);
+        if planted {
+            activate(&mut single, ConditionKey::BannerPlanted);
+        }
+        checked(imp.eval(single, &[FireMaxHit, Ehp]))
+    };
+    let r_pure_standalone = reference(&standalone_war, true);
+    let r_pure_host = reference(&legacy_host, false);
 
-    // Pure host reference (Lv18 uncorrupted -> Lv18, Enduring Legacy -41% AoE, Refraction II).
-    let xml_pure_host = build_xml(
-        90,
-        "Duelist",
-        &[&skill_set_xml(1, &[&strike, &legacy_host])],
-    );
-    let mut pure_host = imp.build(&xml_pure_host);
-    prep(&mut pure_host);
-    let r_pure_host = checked(imp.eval(pure_host, &[FireMaxHit, Ehp]));
-
-    // Toggle BannerPlanted OFF -> ON -> OFF inside a stateful Session.
+    // A session toggle must be reversible.
     let mut sess = imp.session(b);
     let r_off = sess.eval(&[FireMaxHit, Ehp]);
     assert_complete(&r_off);
@@ -4958,9 +4933,7 @@ fn standalone_banner_switch_preserves_source_and_session_state() {
     assert_complete(&r_restored);
     assert_eq!(r_restored.metrics, r_off.metrics);
     assert_eq!(r_restored.buff_stats, r_off.buff_stats);
-    // Hosted Enduring Legacy banner selected as main skill (`is_main_meta_child == true`)
-    //    must switch cleanly to the separate standalone copy when BannerPlanted is ON
-    //    without overwriting standalone stats or leaking host supports.
+    // Selecting the hosted gem must preserve its level while switching buff sources.
     let xml_main_host = format!(
         r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
 <Skills activeSkillSet="1"><SkillSet id="1">
@@ -4997,42 +4970,19 @@ fn standalone_banner_switch_preserves_source_and_session_state() {
         r_main_host_on.buff_stats["WarBannerPlayer"],
         r_pure_standalone.buff_stats["WarBannerPlayer"]
     );
-    // Multi-active standalone group (`group_actives`) filters sibling-only supports via Core
-    //    `GroupRpn`, clears transient `group_actives`, and exports cleanly without `<PoBR>` bloat.
-    let imported_xml = imp.xml(&xml);
+    // A sibling's support must disappear when the Web group is normalized.
+    let imported = imp.xml(&xml);
     let mut web_doc = BuildDocument {
-        build: imported_xml.build,
-        meta: imported_xml.meta.unwrap(),
+        build: imported.build,
+        meta: imported.meta.unwrap(),
     };
-    web_doc.build.standalone_banners.insert(
-        "WarBannerReservationPlayer".into(),
-        StandaloneBanner {
-            level: Some(21),
-            quality: 20,
-            corrupted: true,
-            supports: vec![
-                "SupportArcaneSurgePlayer".into(),
-                "SupportRefractionPlayer".into(),
-                "SupportMagnifiedAreaPlayer".into(),
-            ],
-            group_actives: vec!["WarBannerReservationPlayer".into(), "SparkPlayer".into()],
-        },
-    );
+    let spec = web_doc.build.standalone_banners.get_mut(war).unwrap();
+    spec.group_actives = vec![war.into(), "SparkPlayer".into()];
+    spec.supports.insert(0, "SupportArcaneSurgePlayer".into());
     let sess_web = imp.session(web_doc.build.clone());
     assert_eq!(
-        sess_web
-            .build()
-            .standalone_banners
-            .get("WarBannerReservationPlayer"),
-        Some(&StandaloneBanner::new(
-            21,
-            20,
-            true,
-            vec![
-                "SupportRefractionPlayer".into(),
-                "SupportMagnifiedAreaPlayer".into(),
-            ],
-        ))
+        sess_web.build().standalone_banners.get(war),
+        Some(&standalone)
     );
     let exported = imp.export(web_doc.clone());
     let reimported = imp.code(&exported);
@@ -5041,14 +4991,8 @@ fn standalone_banner_switch_preserves_source_and_session_state() {
         "normalized standalone_banners matching XML groups should not emit <PoBR> delta"
     );
     assert_eq!(
-        reimported
-            .build
-            .standalone_banners
-            .get("WarBannerReservationPlayer"),
-        sess_web
-            .build()
-            .standalone_banners
-            .get("WarBannerReservationPlayer")
+        reimported.build.standalone_banners.get(war),
+        Some(&standalone)
     );
     // Explicitly suppressing standalone_banners over XML groups must stay empty after round-trip.
     let mut cleared_doc = web_doc;
@@ -5150,24 +5094,16 @@ fn standalone_banner_quality_applies_to_its_own_reservation() {
     let legacy_life = gem_xml("EnduringLegacyReservationPlayer", 20)
         + &gem_xml("WarBannerReservationPlayer", 18)
         + &gem_xml("SupportAtzirisCommunionPlayer", 1);
-    let standalone_life_q0 = supported_gems("WarBannerReservationPlayer", None, COMMUNION);
-    let standalone_life_q20 = supported_gems("WarBannerReservationPlayer", Some(20), COMMUNION);
-    let b_res_q0 = imp.build(&build_xml(
-        90,
-        "Duelist",
-        &[&skill_set_xml(
-            1,
-            &[&strike, &legacy_life, &standalone_life_q0],
-        )],
-    ));
-    let mut b_res_q20 = imp.build(&build_xml(
-        90,
-        "Duelist",
-        &[&skill_set_xml(
-            1,
-            &[&strike, &legacy_life, &standalone_life_q20],
-        )],
-    ));
+    let reserved = |quality| {
+        let banner = supported_gems("WarBannerReservationPlayer", quality, COMMUNION);
+        imp.build(&build_xml(
+            90,
+            "Duelist",
+            &[&skill_set_xml(1, &[&strike, &legacy_life, &banner])],
+        ))
+    };
+    let b_res_q0 = reserved(None);
+    let mut b_res_q20 = reserved(Some(20));
     assert_eq!(b_res_q20.life_reserved_groups.len(), 2);
     let r_res_q0_off = imp.eval(b_res_q0, &[MaxLife, LifeBeforeHit]);
     let r_res_q20_off = imp.eval(b_res_q20.clone(), &[MaxLife, LifeBeforeHit]);
@@ -5206,8 +5142,16 @@ fn legacy_banner_ids_round_trip_and_keep_shared_supports() {
         &[&skill_set_xml(1, &[&strike, &legacy_vit])],
     )))
     .unwrap();
+    for invalid in [
+        r#"{"War":{}}"#,
+        r#"{"War":{"level":0}}"#,
+        r#"{"War":{"level":1},"War":{"level":2}}"#,
+    ] {
+        let json = format!(r#"{{"standalone_banners":{invalid}}}"#);
+        assert!(serde_json::from_str::<BuildSpec>(&json).is_err());
+    }
     legacy_json_val["standalone_banners"] = serde_json::json!(["WarBannerReservationPlayer"]);
-    let mut legacy_b: pobr_core::BuildSpec = serde_json::from_value(legacy_json_val).unwrap();
+    let mut legacy_b: BuildSpec = serde_json::from_value(legacy_json_val).unwrap();
     assert!(
         legacy_b
             .standalone_banners
