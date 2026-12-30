@@ -734,7 +734,9 @@ impl<'a> ItemDecodeSink<'a> {
                 (SlotKind::Jewel, &mut jewel_anoints, packets)
             }
         };
-        let (clean_mods, anoints, runes) = parse_item_mods_and_anoints(raw_text, hdr);
+        let aug_names = self.filter_runes(&hdr.runes);
+        let (clean_mods, anoints, runes) =
+            parse_item_mods_and_anoints(raw_text, hdr, aug_names.len());
         for t in &anoints {
             if let Some(p) = self.pack
                 && let Some(n) = p
@@ -761,11 +763,9 @@ impl<'a> ItemDecodeSink<'a> {
             build.socketed_jewel_anoints.push((nid, jewel_anoints));
         }
         if clean_mods.is_empty() && runes.is_empty() {
-            let names = self.filter_runes(&hdr.runes);
-            return Ok(
-                ((hdr.socket_class.is_some() || self.pack.is_none()) && !names.is_empty())
-                    .then(|| Box::new(crate::Augments::new(names))),
-            );
+            return Ok(((hdr.socket_class.is_some() || self.pack.is_none())
+                && !aug_names.is_empty())
+            .then(|| Box::new(crate::Augments::new(aug_names))));
         }
         let item_dom = SourceDomain::Item {
             slot,
@@ -1366,6 +1366,7 @@ fn explicit_effects(rows: &mut [(usize, LineDecode)], mods: &mut [ItemLine], pac
 fn parse_item_mods_and_anoints(
     raw_text: &str,
     hdr: &ItemHeaderInfo,
+    augment_sockets: usize,
 ) -> (Vec<ItemLine>, Vec<String>, Vec<ItemLine>) {
     let mut runes = Vec::new();
     let (mut out, mut anoints) = (Vec::<ItemLine>::new(), Vec::new());
@@ -1438,7 +1439,7 @@ fn parse_item_mods_and_anoints(
         {
             continue;
         }
-        let (bonded, line) = if !hdr.runes.is_empty()
+        let (bonded, line) = if augment_sockets > 0
             && let Some(rest) = strip_bonded_prefix(line)
         {
             (true, rest)
@@ -1466,10 +1467,10 @@ fn parse_item_mods_and_anoints(
             continue;
         }
         if !bonded && let Some(prefix) = s.strip_suffix(" per Socket filled") {
-            if hdr.runes.is_empty() {
+            if augment_sockets == 0 {
                 continue;
             }
-            s = scale_per_socket(prefix.trim_end(), hdr.runes.len());
+            s = scale_per_socket(prefix.trim_end(), augment_sockets);
         }
         let scalable = !unscalable && !rune;
         let dst = if rune && !unscalable && hdr.socket_class.is_some() && !hdr.runes.is_empty() {

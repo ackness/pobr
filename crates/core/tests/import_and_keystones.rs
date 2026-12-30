@@ -8634,6 +8634,81 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
         );
     }
 
+    // Skill-gem-only `Rune:` + `{enchant}{rune}Bonded:` must NOT strip the bonded line or fail
+    // open (both standalone and paired with normal mods + Shaman), and must grant zero Life.
+    let base_life = checked(imp.eval(imp.gear(&[]), &[MaxLife])).metrics[&MaxLife];
+    for bonded_xml in [
+        "Rarity: RARE\nBad Bonded Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}Bonded: +32 to maximum Life",
+        "Rarity: RARE\nBad Bonded Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}Bonded: +32 to maximum Life\n+25% to Cold Resistance",
+    ] {
+        let bad_bonded_imp = imp.gear_import(&[("Weapon 1", bonded_xml)]);
+        assert!(
+            stat_sources(&bad_bonded_imp.build, "base_maximum_life")
+                .next()
+                .is_none(),
+            "unverified Bonded line must not emit base_maximum_life"
+        );
+        assert!(
+            bad_bonded_imp
+                .build
+                .packets
+                .iter()
+                .all(|p| p.provenance.augments.is_none()),
+            "skill-gem-only item must not attach provenance.augments"
+        );
+        let r_plain = imp.eval(bad_bonded_imp.build.clone(), &[MaxLife]);
+        assert!(!r_plain.complete);
+        assert_reason(&r_plain, "unverified_socket_grants");
+        assert_reason(&r_plain, "unmatched_item_line");
+        approx(r_plain.metrics[&MaxLife], base_life);
+        let mut with_shaman = bad_bonded_imp.build;
+        add_stat(
+            &mut with_shaman,
+            "shaman",
+            "ascendancy_shaman_gain_additional_socketable_mods",
+            1.,
+        );
+        let r_shaman = imp.eval(with_shaman, &[MaxLife]);
+        assert!(!r_shaman.complete);
+        assert_reason(&r_shaman, "unverified_socket_grants");
+        assert_reason(&r_shaman, "unmatched_item_line");
+        approx(r_shaman.metrics[&MaxLife], base_life);
+    }
+
+    // `" per Socket filled"` must count only real filled augment sockets, ignoring stripped skill gems.
+    let per_socket_gem_only = "Rarity: RARE\nSocket Scale Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 0\n+30 to maximum Life per Socket filled";
+    let per_socket_gem_imp = imp.gear_import(&[("Weapon 1", per_socket_gem_only)]);
+    assert!(
+        per_socket_gem_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        per_socket_gem_imp.build.import_unsupported
+    );
+    assert!(
+        stat_sources(&per_socket_gem_imp.build, "base_maximum_life")
+            .next()
+            .is_none()
+    );
+    let r_gem_only = checked(imp.eval(per_socket_gem_imp.build, &[MaxLife]));
+    approx(r_gem_only.metrics[&MaxLife], base_life);
+
+    let per_socket_mixed = "Rarity: RARE\nSocket Scale Wand\nBone Wand\nSockets: S S\nRune: Bone Blast\nRune: Iron Rune\nImplicits: 1\n{enchant}{rune}40% increased Spell Damage\n+30 to maximum Life per Socket filled";
+    let per_socket_mixed_imp = imp.gear_import(&[("Weapon 1", per_socket_mixed)]);
+    assert!(
+        per_socket_mixed_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        per_socket_mixed_imp.build.import_unsupported
+    );
+    let mixed_socket_life: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "base_maximum_life")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(mixed_socket_life, [30.]);
+    let mixed_spell: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "spell_damage_+%")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(mixed_spell, [40.]);
+    let r_mixed_socket = checked(imp.eval(per_socket_mixed_imp.build, &[MaxLife]));
+    approx(r_mixed_socket.metrics[&MaxLife] - base_life, 30.);
+
     // 5. Negative: genuinely unknown rune names MUST still fail closed with `unknown_socket_grants`
     //    for both non-Shaman and Shaman builds.
     let unknown_raw = "Rarity: RARE\nUnknown Wand\nBone Wand\nSockets: S\nRune: Unknown Rune\nImplicits: 0\n+25% to Cold Resistance";
