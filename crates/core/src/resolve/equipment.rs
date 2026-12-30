@@ -159,6 +159,21 @@ pub(crate) fn channels(id: &str) -> Option<(&'static [usize], Option<f64>)> {
         .find_map(|&(key, fields)| (key == id).then_some((fields, step)))
 }
 
+// Each distinct Legacy grants its stats once. Extra copies scale all grants on this item.
+pub(crate) fn legacy_slots(pack: &GamePack, mut keys: Vec<&str>, pct: f64) -> Vec<super::StatSlot> {
+    let count = keys.len();
+    keys.sort_unstable();
+    keys.dedup();
+    let multiplier = (1. + (count - keys.len()) as f64 * pct / 100.).max(0.);
+    keys.into_iter()
+        .flat_map(|key| &pack.legacies[key])
+        .map(|(id, value)| {
+            let scaled = f64::from(*value) * multiplier;
+            super::global_slot(id, (scaled + scaled.signum() * 1e-9).trunc())
+        })
+        .collect()
+}
+
 pub(crate) fn record_base(
     build: &mut BuildSpec,
     slot: S,

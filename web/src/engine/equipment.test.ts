@@ -417,7 +417,9 @@ describe("trade item import", () => {
     const variants = ["one", "two"].map((id) => ({
       ...ironRing, id, name: "Runeforged Sacrificial Regalia", armour: [200, 182, 56, 0],
     }));
-    expect(findItemBase({ ...item, baseName: variants[0].name }, { raw: { bases: variants } }, names)).toBeUndefined();
+    for (const baseName of [variants[0].name, `Sturdy ${variants[0].name}`]) {
+      expect(findItemBase({ ...item, rarity: "MAGIC", baseName }, { raw: { bases: variants } }, names)).toBeUndefined();
+    }
     const alt = { ...ironRing, id: "alternate" };
     const catalog = { raw: { bases: [ironRing, alt] }, baseById: new Map([[alt.id, alt]]) };
     const named = parseRawItemText("item", serializeItemRawText({ ...item, baseTypeId: alt.id }, [], []));

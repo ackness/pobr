@@ -110,8 +110,8 @@ export function findItemBase(
 ) {
   if (item.baseTypeId !== undefined) return catalog?.baseById.get(item.baseTypeId);
   const name = item.baseName.trim().toLowerCase();
-  let best;
-  let exact: UiBaseItem | undefined;
+  let best: UiBaseItem | undefined;
+  let ambiguous = false;
   let length = 0;
   for (const base of catalog?.raw.bases ?? []) {
     if (base.id.includes("Gamble")) continue;
@@ -122,23 +122,21 @@ export function findItemBase(
     for (const label of [base.name, ...localized]) {
       if (!label) continue;
       const key = label.toLowerCase();
-      if (key === name) {
-        if (!base.armour) return base;
-        // A pasted name alone cannot identify a defensive variant.
-        if (exact && exact.id !== base.id) return;
-        exact = base;
-      }
-      if (
-        item.rarity === "MAGIC" &&
-        key.length > length &&
-        (/[一-龥]/.test(key) ? name.includes(key) : ` ${name} `.includes(` ${key} `))
-      ) {
-        length = key.length;
+      if (key.length < length) continue;
+      const matches = key === name || (item.rarity === "MAGIC" &&
+        (/[一-龥]/.test(key) ? name.includes(key) : ` ${name} `.includes(` ${key} `)));
+      if (!matches) continue;
+      if (key.length > length) {
         best = base;
+        length = key.length;
+        ambiguous = false;
+      } else if (best?.armour && best.id !== base.id) {
+        // A pasted name alone cannot identify a defensive variant.
+        ambiguous = true;
       }
     }
   }
-  return exact ?? best;
+  return ambiguous ? undefined : best;
 }
 
 export function fitsSlot(slot: PaperSlotId, base: UiBaseItem) {

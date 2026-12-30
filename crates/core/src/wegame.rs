@@ -17,7 +17,7 @@ use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_LINES};
 use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
-use crate::resolve::{PktLog, UnsupLog, equipment, global_slot, has_ci};
+use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{SlotKind, SourceDomain, SourcePacket};
 
@@ -869,7 +869,7 @@ pub fn import_wegame_json(
         let emit_spirit = base.is_some() && !spirit.is_empty();
         let header_spirit = if emit_spirit { spirit.as_slice() } else { &[] };
         let mut rune_start = start;
-        let (mut legacies, mut legacy_dups) = (BTreeMap::<&str, ()>::new(), 0u32);
+        let mut legacies = Vec::new();
         for (suffix, mods) in ["", ":rune"].into_iter().zip(item_mods(item)) {
             let from = build.packets.len();
             if !suffix.is_empty() {
@@ -879,7 +879,7 @@ pub fn import_wegame_json(
                 let mut kept = Vec::new();
                 for raw in mods {
                     if let Some(key) = match_legacy(raw, pack) {
-                        legacy_dups += u32::from(legacies.insert(key, ()).is_some());
+                        legacies.push(key);
                     } else {
                         kept.push(raw);
                     }
@@ -975,15 +975,6 @@ pub fn import_wegame_json(
                     }
                 });
             }
-            let mult = (1. + f64::from(legacy_dups) * legacy_pct / 100.).max(0.);
-            let slots: Vec<_> = legacies
-                .into_keys()
-                .flat_map(|key| &pack.legacies[key])
-                .map(|(s, v)| {
-                    let sc = f64::from(*v) * mult;
-                    global_slot(s.as_str(), (sc + sc.signum() * 1e-9).trunc())
-                })
-                .collect();
             let before_leg = build.packets.len();
             build.packets.push_src(
                 format!("wg_item:{i}:{inv}:legacy"),
@@ -991,7 +982,7 @@ pub fn import_wegame_json(
                     slot: mod_slot,
                     is_local_section: false,
                 },
-                slots,
+                equipment::legacy_slots(pack, legacies, legacy_pct),
             );
             if build.packets.len() > before_leg {
                 let packet = build.packets.last_mut().unwrap();

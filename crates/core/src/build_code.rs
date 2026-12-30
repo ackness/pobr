@@ -15,7 +15,7 @@ use crate::build_document::{BuildMeta, Gem};
 use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::pack::GamePack;
-use crate::resolve::{PktLog, UnsupLog, equipment, global_slot};
+use crate::resolve::{PktLog, UnsupLog, equipment};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{LocaleCode, SlotKind, SourceDomain, SourcePacket};
 
@@ -811,7 +811,7 @@ impl<'a> ItemDecodeSink<'a> {
         let n = runes.len();
         let mut lines = runes;
         if let Some(pack) = self.pack {
-            let (mut legacy_pct, mut duplicates, mut legacies) = (0., 0, BTreeMap::new());
+            let (mut legacy_pct, mut legacies) = (0., Vec::new());
             let decoder = self.decoder;
             for line in clean_mods {
                 if line.bonded {
@@ -828,8 +828,8 @@ impl<'a> ItemDecodeSink<'a> {
                     .filter(|v| v.is_finite())
                 {
                     legacy_pct = pct;
-                } else if let Some((key, stats)) = pack.legacies.get_key_value(t) {
-                    duplicates += u32::from(legacies.insert(key, stats).is_some());
+                } else if let Some((key, _)) = pack.legacies.get_key_value(t) {
+                    legacies.push(key.as_str());
                 } else if matches!(t, "Greater Forgemark" | "+1 metre to Dodge Roll distance")
                     || t.starts_with("Bloodmarked by ")
                 {
@@ -855,25 +855,16 @@ impl<'a> ItemDecodeSink<'a> {
                     lines.push(line);
                 }
             }
-            if !legacies.is_empty() {
-                let mult = (1. + f64::from(duplicates) * legacy_pct / 100.).max(0.);
-                let sl = legacies
-                    .into_values()
-                    .flatten()
-                    .map(|(s, v)| {
-                        let sc = f64::from(*v) * mult;
-                        global_slot(s, (sc + sc.signum() * 1e-9).trunc())
-                    })
-                    .collect();
-                if let Some(packet) = self.push(
+            if !legacies.is_empty()
+                && let Some(packet) = self.push(
                     out_packets,
                     format!("import_named_legacy_{item_id}"),
                     &item_dom,
-                    sl,
-                ) {
-                    packet.provenance.mod_tags = Some("".into());
-                    packet.provenance.unique = hdr.unique;
-                }
+                    equipment::legacy_slots(pack, legacies, legacy_pct),
+                )
+            {
+                packet.provenance.mod_tags = Some("".into());
+                packet.provenance.unique = hdr.unique;
             }
         } else {
             lines.extend(clean_mods);
