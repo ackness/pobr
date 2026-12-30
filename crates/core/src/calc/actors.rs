@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use crate::plugins::Action;
 use crate::rules::{
-    AggMode, BoundEffect, BuffWindow, ConditionKey, CoverageGate, EffectOp, FlagId, ModKey, ModTag,
-    ScenarioVar, TagMask, TargetSel, ValueExpr,
+    AdaptationStat, AggMode, BoundEffect, BuffWindow, ConditionKey, CoverageGate, EffectOp, FlagId,
+    ModKey, ModTag, ScenarioVar, TagMask, TargetSel, ValueExpr,
 };
 use crate::types::{DamageType, SlotKind, SourceInstanceId, StatSlot};
 
@@ -664,6 +664,9 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::Flag(FlagId::GrantExecutioner | FlagId::DestroyOnKill) => {
                 !scope.is_src && v0 == 1.
             }
+            ModKey::Flag(FlagId::DoubleAdaptationEffect) => !scope.is_src && (v0 == 0. || v0 == 1.),
+            ModKey::Adaptation(AdaptationStat::GainOnHit) => roll > 0.,
+            ModKey::Adaptation(AdaptationStat::Duration) if mode == AggMode::Base => roll > 0.,
             ModKey::NamedBuffDuration(_)
             | ModKey::StackGain(_)
             | ModKey::StackLoss(_)
@@ -1287,6 +1290,7 @@ pub(super) fn stage2_actor_inputs(
         &mut router.mods,
         init_snap,
         has_puppet_consumer(build, buffs, ctx),
+        &mut resolved.coverage_gate,
     );
 
     let settled_weapons = settle_weapons(&build.weapons, &router.local_w, build.weapon_quality);

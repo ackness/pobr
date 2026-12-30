@@ -2755,6 +2755,51 @@ export const messages = {
     "诅咒效果提高",
     "詛咒效果增加",
   ],
+  "local.max_adaptations": [
+    "Maximum Adaptations",
+    "适应层数上限",
+    "適應層數上限",
+  ],
+  "local.adaptation_effect_mult": [
+    "Adaptation effect",
+    "适应效果倍率",
+    "適應效果倍率",
+  ],
+  "local.adaptation_duration_seconds": [
+    "Adaptation duration (s)",
+    "适应持续时间（秒）",
+    "適應持續時間（秒）",
+  ],
+  "local.fire_adaptations": [
+    "Active Fire Adaptations",
+    "生效的火焰适应层数",
+    "生效的火焰適應層數",
+  ],
+  "local.cold_adaptations": [
+    "Active Cold Adaptations",
+    "生效的冰霜适应层数",
+    "生效的冰冷適應層數",
+  ],
+  "local.lightning_adaptations": [
+    "Active Lightning Adaptations",
+    "生效的闪电适应层数",
+    "生效的閃電適應層數",
+  ],
+  "local.adaptation_fire_damage_pct": [
+    "Increased Damage from Fire Adaptations",
+    "火焰适应提供的伤害提高",
+    "火焰適應提供的傷害增加",
+  ],
+  "local.adaptation_cold_speed_pct": [
+    "Increased Attack and Cast Speed from Cold Adaptations",
+    "冰霜适应提供的攻击与施法速度提高",
+    "冰冷適應提供的攻擊與施法速度增加",
+  ],
+  "local.adaptation_lightning_crit_pct": [
+    "Increased Critical Hit Chance from Lightning Adaptations",
+    "闪电适应提供的暴击率提高",
+    "閃電適應提供的暴擊率增加",
+  ],
   "calcs.requiredInput": ["Set {field} in Config", "请在配置中填写「{field}」", "請在設定中填寫「{field}」"],
   "calcs.sectionUtility": ["Utility & Buildup", "实用与控制积蓄", "實用與控制積蓄"],
 

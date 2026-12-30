@@ -70,6 +70,13 @@ const combat = {
   guard_active: ["Guard Active", "防卫生效中", "守護生效中"],
   not_hit_recently: ["Not Hit Recently", "近期未被击中", "近期未被擊中"],
   been_hit_recently: ["Been Hit Recently", "近期被击中过", "近期被擊中過"],
+  hit_by_fire_recently: ["Hit by Fire Damage recently", "近期受到过火焰伤害击中", "近期受到過火焰傷害擊中"],
+  hit_by_cold_recently: ["Hit by Cold Damage recently", "近期受到过冰霜伤害击中", "近期受到過冰冷傷害擊中"],
+  hit_by_lightning_recently: [
+    "Hit by Lightning Damage recently",
+    "近期受到过闪电伤害击中",
+    "近期受到過閃電傷害擊中",
+  ],
   taken_savage_hit_recently: ["Taken a Savage Hit recently", "近期受到过凶蛮击中", "近期受到過殘暴打擊"],
   lost_ghost_shroud_recently: ["Lost a Ghost Shroud recently", "近期失去过鬼影缠身", "近期失去過幽魂屍布"],
   blocked_recently: ["Blocked Recently", "近期格挡过", "近期格擋過"],
@@ -264,6 +271,9 @@ const variables = {
   seconds_since_mountain_teaching: ["Since last Teaching gained (s)", "距上次获得山之教诲（秒）", "距上次獲得山嶺教誨（秒）"],
   scavenged_plating_stacks: ["Scavenged Plating", "拾荒护甲层数", "拾荒護甲層數"],
   jade_stacks: ["Jade stacks", "青玉护身层数", "翠玉層數"],
+  fire_adaptations: ["Fire Adaptations", "火焰适应层数", "火焰適應層數"],
+  cold_adaptations: ["Cold Adaptations", "冰霜适应层数", "冰冷適應層數"],
+  lightning_adaptations: ["Lightning Adaptations", "闪电适应层数", "閃電適應層數"],
   valour_stacks: ["Valour stacks", "英勇层数", "英勇層數"],
   daressos_dance_stacks: [
     "Daresso's Dance stacks",

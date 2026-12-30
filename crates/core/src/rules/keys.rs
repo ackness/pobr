@@ -218,6 +218,7 @@ pub enum FlagId {
     GroundCannotTrigger,
     StormSpawnsAtCaster,
     StormTargetsLocation,
+    DoubleAdaptationEffect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -278,6 +279,19 @@ pub enum ProjectileStat {
     CannotPierce,
     CannotFork,
     CannotChain,
+}
+
+/// Shaman Adaptation mechanic modifiers settled in `calc/buffs/named.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdaptationStat {
+    Max,
+    GainOnHit,
+    DamageTakenPerStack,
+    Duration,
+    DamagePerFire,
+    SpeedPerCold,
+    CritPerLightning,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -434,6 +448,7 @@ pub enum ModKey {
     StackInterval(ScenarioVar),
     StackGain(ScenarioVar),
     StackLoss(ScenarioVar),
+    Adaptation(AdaptationStat),
     PuppetMasterEffect,
     GloryConsumedAttackPct,
     RedbladePowerThreshold,
@@ -767,6 +782,20 @@ impl ModKey {
             )
             || (matches!(self, Self::NamedBuffDuration(_))
                 && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || matches!(
+                self,
+                Self::Adaptation(stat)
+                    if target != TargetSel::Player
+                        || req != TagMask::NONE
+                        || match stat {
+                            AdaptationStat::Duration => {
+                                !matches!(mode, AggMode::Base | AggMode::Inc)
+                            }
+                            _ => mode != AggMode::Base,
+                        }
+            )
+            || (self == Self::Flag(FlagId::DoubleAdaptationEffect)
+                && (target != TargetSel::Player || req != TagMask::NONE))
             || (self == Self::PuppetMasterEffect
                 && (target != TargetSel::Player
                     || !matches!(mode, AggMode::Inc | AggMode::More)

@@ -1538,24 +1538,25 @@ fn ascendancy_defences_varashta_oracle_lich_shaman_and_warbringer() {
     let unblocked = checked(pack_eval(lifetap, &[CombinedDps]));
     assert!(unblocked.metrics[&CombinedDps] > 0.);
 
-    // Shaman — Reactive Growth (-10% less elemental damage taken modeled; Adaptation stats complex_mechanic).
-    let shaman = BuildSpec {
+    // Shaman — Reactive Growth + Avatar of Evolution (Adaptation family fully modeled).
+    let mut shaman = BuildSpec {
         allocated_passives: vec![58646, 61983],
         ..Default::default()
     };
-    let rs = pack_eval(shaman, &[FireMaxHit, ColdMaxHit, LightningMaxHit]);
+    let rs = checked(pack_eval(
+        shaman.clone(),
+        &[FireMaxHit, ColdMaxHit, LightningMaxHit],
+    ));
     approx(rs.metrics[&FireMaxHit], 1000. / 0.9);
     approx(rs.metrics[&ColdMaxHit], 1000. / 0.9);
     approx(rs.metrics[&LightningMaxHit], 1000. / 0.9);
-    for id in [
-        "base_max_adaptations",
-        "gain_X_adaptation_matching_type_when_hit_by_elemental_damage",
-        "ascendancy_druid_shaman_elemental_damage_taken_+%_final_per_matching_adaptation",
-        "adaptation_duration_ms",
-        "double_adaptation_effect",
-    ] {
-        common::assert_rejected_stat(&rs, "complex_mechanic", id);
-    }
+    approx(rs.skill_use["max_adaptations"], 3.);
+    approx(rs.skill_use["adaptation_effect_mult"], 200.);
+    approx(rs.skill_use["adaptation_duration_seconds"], 5.);
+    set_var(&mut shaman, pobr_core::ScenarioVar::FireAdaptations, 3.);
+    let rs_fire = checked(pack_eval(shaman, &[FireMaxHit, ColdMaxHit]));
+    approx(rs_fire.metrics[&FireMaxHit], 1000. / (0.9 * 0.4));
+    approx(rs_fire.metrics[&ColdMaxHit], 1000. / 0.9);
 
     // Warbringer — Jade Heritage (1% PDR per stack, capped at max_jade_stacks = 10).
     let mut jade = BuildSpec {
@@ -2780,4 +2781,200 @@ fn overwhelming_strike_scales_stun_buildup_by_current_hit_crit_chance_not_crit_r
         ..Default::default()
     };
     assert_pack_values(&pack, dw, [(StunBuildup, 115.)]);
+}
+
+#[test]
+fn shaman_adaptation_family_mitigation_siblings_and_invalid_stacks() {
+    use pobr_core::ScenarioVar::{ColdAdaptations, FireAdaptations, LightningAdaptations};
+
+    let pack = load_pack();
+    let base_build = |passives: &[u32]| {
+        let mut b = BuildSpec {
+            base_life: 1000.,
+            weapons: vec![common::main_hand(100., 1., 10.)],
+            allocated_passives: passives.to_vec(),
+            ..Default::default()
+        };
+        b.scenario.base_resistance_penalty = 0.;
+        b.scenario.apply_crit_average = false;
+        b
+    };
+
+    // 1. Reactive Growth (58646) untimed: base -10% less elemental damage taken + -10% per matching stack.
+    let mut rg = base_build(&[58646]);
+    let r0 = checked(eval_pack(
+        &pack,
+        rg.clone(),
+        &[FireMaxHit, ColdMaxHit, LightningMaxHit],
+    ));
+    approx(r0.skill_use["max_adaptations"], 3.);
+    approx(r0.skill_use["adaptation_effect_mult"], 100.);
+    assert!(!r0.skill_use.contains_key("adaptation_duration_seconds"));
+    assert!(!r0.skill_use.contains_key("fire_adaptations"));
+    for var in [FireAdaptations, ColdAdaptations, LightningAdaptations] {
+        assert!(r0.relevant_vars.contains(&var));
+    }
+    approx(r0.metrics[&FireMaxHit], 1000. / 0.90);
+    approx(r0.metrics[&ColdMaxHit], 1000. / 0.90);
+    approx(r0.metrics[&LightningMaxHit], 1000. / 0.90);
+
+    set_var(&mut rg, FireAdaptations, 2.);
+    set_var(&mut rg, ColdAdaptations, 1.);
+    let r_split = checked(eval_pack(
+        &pack,
+        rg,
+        &[FireMaxHit, ColdMaxHit, LightningMaxHit],
+    ));
+    approx(r_split.metrics[&FireMaxHit], 1000. / (0.90 * 0.80));
+    approx(r_split.metrics[&ColdMaxHit], 1000. / (0.90 * 0.90));
+    approx(r_split.metrics[&LightningMaxHit], 1000. / 0.90);
+    approx(r_split.skill_use["fire_adaptations"], 2.);
+    approx(r_split.skill_use["cold_adaptations"], 1.);
+    assert!(!r_split.skill_use.contains_key("lightning_adaptations"));
+
+    // 2. Reactive Growth (58646) + Avatar of Evolution (61983): 2x effect, 5s duration scaled by adaptation_duration_+%.
+    let mut evo = base_build(&[58646, 61983]);
+    add_stat(&mut evo, "dur_inc", "adaptation_duration_+%", 40.);
+    set_var(&mut evo, FireAdaptations, 3.);
+    let r_evo = checked(eval_pack(&pack, evo, &[FireMaxHit, ColdMaxHit]));
+    approx(r_evo.metrics[&FireMaxHit], 1000. / (0.90 * 0.40));
+    approx(r_evo.metrics[&ColdMaxHit], 1000. / 0.90);
+    approx(r_evo.skill_use["adaptation_effect_mult"], 200.);
+    approx(r_evo.skill_use["adaptation_duration_seconds"], 7.);
+    approx(r_evo.skill_use["fire_adaptations"], 3.);
+
+    // 3. Sibling stats: max_adaptations_+, per-element offensive bonuses (attack + spell), and -100% floor clamp.
+    let sibling_stats = [
+        ("max_adaptations_+", 3.),
+        ("damage_+%_per_fire_adaptation", 15.),
+        ("attack_and_cast_speed_+%_per_cold_adaptation", 5.),
+        ("critical_strike_chance_+%_per_lightning_adaptation", 20.),
+    ];
+    let mut sib = base_build(&[58646]);
+    add_passives(&mut sib, "sib", &sibling_stats);
+    set_var(&mut sib, FireAdaptations, 2.);
+    set_var(&mut sib, ColdAdaptations, 1.);
+    set_var(&mut sib, LightningAdaptations, 1.);
+    let r_sib = checked(eval_pack(
+        &pack,
+        sib,
+        &[MainHandAvgHit, CombinedAps, CritChance, FireMaxHit],
+    ));
+    approx(r_sib.skill_use["max_adaptations"], 6.);
+    approx(r_sib.skill_use["adaptation_fire_damage_pct"], 30.);
+    approx(r_sib.skill_use["adaptation_cold_speed_pct"], 5.);
+    approx(r_sib.skill_use["adaptation_lightning_crit_pct"], 20.);
+    approx(r_sib.metrics[&MainHandAvgHit], 130.);
+    approx(r_sib.metrics[&CombinedAps], 1.05);
+    approx(r_sib.metrics[&CritChance], 0.12);
+    approx(r_sib.metrics[&FireMaxHit], 1000. / (0.90 * 0.80));
+
+    // Verify Cold adaptation speed also applies to spells.
+    let mut spell_sib = BuildSpec {
+        spell_base: Some(common::spell(&[pobr_core::DamageType::Fire], 100.)),
+        allocated_passives: vec![58646],
+        ..Default::default()
+    };
+    add_passives(&mut spell_sib, "sib", &sibling_stats);
+    set_var(&mut spell_sib, ColdAdaptations, 2.);
+    approx(
+        checked(eval_pack(&pack, spell_sib, &[CombinedAps])).metrics[&CombinedAps],
+        1.10,
+    );
+
+    // 6 stacks x -20% = -120% clamps cleanly at -100% (incoming_mult floored to 1e-9, never negative/NaN).
+    let mut floor = base_build(&[58646, 61983]);
+    add_stat(&mut floor, "extra_cap", "max_adaptations_+", 3.);
+    set_var(&mut floor, FireAdaptations, 6.);
+    let r_floor = checked(eval_pack(&pack, floor, &[FireMaxHit]));
+    assert!(r_floor.metrics[&FireMaxHit].is_finite() && r_floor.metrics[&FireMaxHit] >= 1e11);
+
+    // 4. Fail-closed validation: over-cap, negative, fractional, and sourceless stacks reject with `invalid_event_input`.
+    for (label, vars) in [
+        (
+            "over_cap",
+            &[(FireAdaptations, 2.), (ColdAdaptations, 2.)][..],
+        ),
+        ("fractional", &[(FireAdaptations, 1.5)][..]),
+        ("negative", &[(ColdAdaptations, -1.)][..]),
+    ] {
+        let mut bad = base_build(&[58646]);
+        for &(var, val) in vars {
+            set_var(&mut bad, var, val);
+        }
+        let r_bad = eval_pack(&pack, bad, &[FireMaxHit, ColdMaxHit]);
+        assert_only_reason(&r_bad, "invalid_event_input", 1);
+        approx(r_bad.metrics[&FireMaxHit], 1000. / 0.90);
+        approx(r_bad.metrics[&ColdMaxHit], 1000. / 0.90);
+        assert!(
+            !r_bad.skill_use.contains_key("fire_adaptations"),
+            "{label} must not emit active counts"
+        );
+    }
+
+    // Without an adaptation gain source, standalone modifiers expose no ghost state and positive stacks fail closed.
+    let mut no_src = base_build(&[61983]);
+    add_passives(&mut no_src, "sib", &sibling_stats);
+    let r_no_src_zero = checked(eval_pack(&pack, no_src.clone(), &[MainHandAvgHit]));
+    approx(r_no_src_zero.metrics[&MainHandAvgHit], 100.);
+    assert!(!r_no_src_zero.skill_use.contains_key("max_adaptations"));
+    assert!(!r_no_src_zero.relevant_vars.contains(&FireAdaptations));
+
+    set_var(&mut no_src, FireAdaptations, 1.);
+    let r_no_src_bad = eval_pack(&pack, no_src, &[MainHandAvgHit]);
+    assert_only_reason(&r_no_src_bad, "invalid_event_input", 1);
+    approx(r_no_src_bad.metrics[&MainHandAvgHit], 100.);
+}
+
+#[test]
+fn adaptive_skin_grants_max_resist_per_recent_elemental_hit() {
+    use ConditionKey::{HitByColdRecently, HitByFireRecently, HitByLightningRecently};
+
+    let pack = load_pack();
+    let mut base = BuildSpec {
+        allocated_passives: vec![43250], // shaman12: Adaptive Skin (+2% max res per recent hit element)
+        ..Default::default()
+    };
+    base.scenario.base_resistance_penalty = 0.;
+    add_stat(&mut base, "res", "base_resist_all_elements_%", 100.);
+
+    // Unchecked: 75/75/75 and all three recent elemental hit conditions surface as relevant.
+    let r0 = checked(eval_pack(
+        &pack,
+        base.clone(),
+        &[FireRes, ColdRes, LightningRes],
+    ));
+    approx(r0.metrics[&FireRes], 75.);
+    approx(r0.metrics[&ColdRes], 75.);
+    approx(r0.metrics[&LightningRes], 75.);
+    for cond in [HitByFireRecently, HitByColdRecently, HitByLightningRecently] {
+        assert!(r0.relevant_conditions.contains(&cond));
+    }
+
+    // Selective activation raises only the matching element caps.
+    let mut partial = base.clone();
+    activate(&mut partial, HitByFireRecently);
+    activate(&mut partial, HitByLightningRecently);
+    assert_pack_values(
+        &pack,
+        partial,
+        [(FireRes, 77.), (ColdRes, 75.), (LightningRes, 77.)],
+    );
+
+    // Respects the 90% hard maximum resistance cap.
+    let mut capped = base;
+    add_stat(
+        &mut capped,
+        "max_all",
+        "additional_maximum_all_resistances_%",
+        14.,
+    );
+    for cond in [HitByFireRecently, HitByColdRecently, HitByLightningRecently] {
+        activate(&mut capped, cond);
+    }
+    assert_pack_values(
+        &pack,
+        capped,
+        [(FireRes, 90.), (ColdRes, 90.), (LightningRes, 90.)],
+    );
 }
