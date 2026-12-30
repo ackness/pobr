@@ -649,31 +649,109 @@ fn register_group_buff<'a>(
     false
 }
 
-fn merge_rpn_types(
-    ok: &mut [bool],
-    sup_sets: &[&crate::SkillStatSetRecord],
-    types: &[String],
-    is_minion: bool,
-) {
-    if types.is_empty() {
-        return;
+fn single_support_stat<'a>(
+    pack: &GamePack,
+    sup_set: &'a crate::SkillStatSetRecord,
+) -> Option<&'a str> {
+    if !sup_set.implicit_stats.is_empty()
+        || !sup_set.additional_granted_effects.is_empty()
+        || pack
+            .skill_level_slice(&sup_set.effect_id, 0)
+            .first()
+            .is_some_and(|lv| !lv.level_stats.is_empty())
+    {
+        return None;
     }
-    let (matched, conflict) = crate::resolve::eval_actor_rpn(types, sup_sets, is_minion);
-    for ((dst, m), c) in ok.iter_mut().zip(matched).zip(conflict) {
-        *dst |= m || c;
+    let [(id, val)] = sup_set.constant_stats.as_slice() else {
+        return None;
+    };
+    (*val != 0.).then_some(id.as_str())
+}
+
+fn semantic_support_applies(
+    pack: &GamePack,
+    actor_set: &crate::SkillStatSetRecord,
+    types: &[String],
+    sup_set: &crate::SkillStatSetRecord,
+) -> bool {
+    const MOVE_SLOW: &str = "active_skill_base_slow_debuff_movement_speed_+%_final";
+    const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
+    let has = |ty: &str| crate::resolve::has_ci(types, ty);
+    match single_support_stat(pack, sup_set) {
+        Some("base_debuff_slow_magnitude_+%") => {
+            has("Hit")
+                || has("DamageOverTime")
+                || actor_set.constant(MOVE_SLOW) < 0.
+                || pack
+                    .skill_level_slice(&actor_set.effect_id, 0)
+                    .first()
+                    .is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| id == SLOW))
+        }
+        Some("exposure_effect_+%") => {
+            has("Hit")
+                || actor_set.target_effect() == Some(pobr_data_model::skills::FROST_BOMB)
+                || has("Banner")
+        }
+        _ => true,
     }
 }
 
+fn merge_rpn_types(
+    pack: &GamePack,
+    ok: &mut [bool],
+    sup_sets: &[&crate::SkillStatSetRecord],
+    actor_set: &crate::SkillStatSetRecord,
+    types: &[String],
+    is_minion: bool,
+    multi: bool,
+) -> (Vec<bool>, Vec<bool>) {
+    let n = sup_sets.len();
+    if types.is_empty() {
+        return (vec![false; n], vec![false; n]);
+    }
+    let (matched, conflict) = crate::resolve::eval_actor_rpn(types, sup_sets, is_minion);
+    for (i, (&m, &c)) in matched.iter().zip(&conflict).enumerate() {
+        if (m || c) && (!multi || semantic_support_applies(pack, actor_set, types, sup_sets[i])) {
+            ok[i] = true;
+        }
+    }
+    (matched, conflict)
+}
+
 fn merge_rpn_set(
+    pack: &GamePack,
     ok: &mut [bool],
     sup_sets: &[&crate::SkillStatSetRecord],
     set: &crate::SkillStatSetRecord,
+    multi: bool,
+) -> Vec<bool> {
+    let (pm, pc) = merge_rpn_types(pack, ok, sup_sets, set, &set.skill_types, false, multi);
+    if set.minion_skill_types.is_empty() {
+        return pm.into_iter().zip(pc).map(|(m, c)| m && !c).collect();
+    }
+    let minion_types = crate::resolve::minion_rpn_types(&set.skill_types, &set.minion_skill_types);
+    let (mm, mc) = merge_rpn_types(pack, ok, sup_sets, set, &minion_types, true, multi);
+    (0..sup_sets.len())
+        .map(|i| (pm[i] || mm[i]) && !pc[i] && !mc[i])
+        .collect()
+}
+
+fn expand_support_grants(
+    pack: &GamePack,
+    ok: &mut [bool],
+    sup_sets: &[&crate::SkillStatSetRecord],
+    applied: &[bool],
+    multi: bool,
 ) {
-    merge_rpn_types(ok, sup_sets, &set.skill_types, false);
-    if !set.minion_skill_types.is_empty() {
-        let minion_types =
-            crate::resolve::minion_rpn_types(&set.skill_types, &set.minion_skill_types);
-        merge_rpn_types(ok, sup_sets, &minion_types, true);
+    let children: Vec<_> = sup_sets
+        .iter()
+        .zip(applied)
+        .filter(|(_, is_applied)| **is_applied)
+        .flat_map(|(sup, _)| &sup.additional_granted_effects)
+        .filter_map(|gid| pack.primary_skill_set(gid).filter(|s| !s.is_support))
+        .collect();
+    for child in children {
+        merge_rpn_set(pack, ok, sup_sets, child, multi);
     }
 }
 
@@ -682,13 +760,15 @@ fn merge_rpn_set_and_grants(
     ok: &mut [bool],
     sup_sets: &[&crate::SkillStatSetRecord],
     set: &crate::SkillStatSetRecord,
+    multi: bool,
 ) {
-    merge_rpn_set(ok, sup_sets, set);
+    let applied = merge_rpn_set(pack, ok, sup_sets, set, multi);
     for gid in &set.additional_granted_effects {
         if let Some(child) = pack.primary_skill_set(gid).filter(|s| !s.is_support) {
-            merge_rpn_set(ok, sup_sets, child);
+            merge_rpn_set(pack, ok, sup_sets, child, multi);
         }
     }
+    expand_support_grants(pack, ok, sup_sets, &applied, multi);
 }
 
 fn filter_active_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
@@ -708,17 +788,18 @@ fn actor_rpn_claims(
     let Some(primary) = pack.primary_skill_set(act_id) else {
         return ok;
     };
-    merge_rpn_set_and_grants(pack, &mut ok, sup_sets, primary);
+    let multi = group_actives.len() > 1;
+    merge_rpn_set_and_grants(pack, &mut ok, sup_sets, primary, multi);
     if let Some((_, ss)) = pack.buff_set(act_id)
         && ss.effect_id != primary.effect_id
     {
-        merge_rpn_set_and_grants(pack, &mut ok, sup_sets, ss);
+        merge_rpn_set_and_grants(pack, &mut ok, sup_sets, ss, multi);
     }
     if let Some((host, _)) = meta_links.get(act_id)
         && group_actives.first() == Some(&host.as_str())
         && let Some(h) = pack.primary_skill_set(host)
     {
-        merge_rpn_set(&mut ok, sup_sets, h);
+        merge_rpn_set(pack, &mut ok, sup_sets, h, multi);
     }
     ok
 }

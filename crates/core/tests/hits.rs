@@ -1700,7 +1700,7 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
     activate(&mut b, ConditionKey::EnemyInBanner);
     for (t, hit) in [(7.99, 89.), (8., 70.)] {
         set_var(&mut b, ScenarioVar::SecondsSinceSupportedIgnite, t);
-        let r = run(b.clone());
+        let r = checked(run(b.clone()));
         approx(r.metrics[&MainHandAvgHit], hit);
         approx(r.metrics[&MinionDps], hit);
         approx(r.metrics[&IgniteDps], hit * 0.2);
@@ -1710,7 +1710,6 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
         approx(ash["supported_elemental_hit_mult"], 60.);
         approx(ash[burn], 54. * 0.2 * 2.5 * 1.3 * hit / 100.);
         approx(ash["ignite_duration_seconds"], 5. / 1.3);
-        assert_unsupported_stats(&r, &["support_ignition_chance_to_ignite_+%_final"]);
     }
     let mut armoured = b.clone();
     add_stat(&mut b, "nearby", "enemies_in_presence_have_exposure", 1.);
@@ -2866,12 +2865,9 @@ fn secondary_hits_use_their_own_range_and_require_a_rate_only_for_events() {
     let mut cry = with_support(skill("SeismicCryPlayer", 20), echo);
     cry.weapons.clear();
     approx(run(cry).metrics[&MainHandAvgHit], 279. * 0.6);
-    let r = run(with_support(skill("InfernalCryPlayer", 20), echo));
-    assert_rejected_stat(
-        &r,
-        "unmodeled_buff_support",
-        "support_echoing_cry_damage_+%_final",
-    );
+    let r = checked(run(with_support(skill("InfernalCryPlayer", 20), echo)));
+    approx(r.buff_stats["InfernalCryPlayer"]["warcry_echoes"], 2.);
+    approx(r.buff_stats["InfernalCryPlayer"]["area_mult"], 50.);
 }
 
 #[test]
@@ -6995,10 +6991,28 @@ fn action_metadata_cascade_curse_and_complex_buff_mechanics() {
         r_cascade.buff_stats["DespairPlayer"]["cascade_side_area_pct"],
         -20.,
     );
-    assert_rejected_stat(
-        &r_cascade,
-        "unmodeled_buff_support",
-        "support_spell_cascade_damage_+%_final",
+    common::assert_no_unsupported_stat(&r_cascade, "support_spell_cascade_damage_+%_final");
+    assert_unsupported_stats(&r_cascade, &["trigger_doom_blast_when_curse_is_removed"]);
+
+    let mut clean_cascade = fire_spell();
+    clean_cascade.active_buffs.push(level_20("DespairPlayer"));
+    link_buff(
+        &mut clean_cascade,
+        "DespairPlayer",
+        "SupportSpellCascadePlayer",
+    );
+    let r_clean_cascade = checked(run(clean_cascade));
+    approx(
+        r_clean_cascade.buff_stats["DespairPlayer"]["cascades_per_side"],
+        1.,
+    );
+    approx(
+        r_clean_cascade.buff_stats["DespairPlayer"]["cascade_side_area_pct"],
+        -20.,
+    );
+    approx(
+        r_clean_cascade.buff_stats["DespairPlayer"]["area_mult"],
+        80.,
     );
 
     let mut complex_buffs = fire_spell();
@@ -8998,10 +9012,9 @@ fn wave2c_warcry_supports_and_pervasive_profanity() {
         let mut cry_b = fire_spell();
         cry_b.active_buffs.push(level_20(cry));
         link_buff(&mut cry_b, cry, "SupportEchoingCryPlayer");
-        let r_cry = run(cry_b);
+        let r_cry = checked(run(cry_b));
         approx(r_cry.buff_stats[cry]["warcry_echoes"], 2.);
         approx(r_cry.buff_stats[cry]["area_mult"], 50.);
-        assert_unsupported_stats(&r_cry, &["support_echoing_cry_damage_+%_final"]);
     }
     let mut corrupt_cry = fire_spell();
     corrupt_cry.active_buffs.push(level_20("InfernalCryPlayer"));
@@ -9052,12 +9065,13 @@ fn wave2c_warcry_supports_and_pervasive_profanity() {
         prof.active_buffs.push(level_20(host));
         set_var(&mut prof, ScenarioVar::ConsumedDecay, 100.);
         link_buff(&mut prof, host, "SupportProfanityPlayerTwo");
-        let r_prof = run(prof);
+        let r_prof = checked(run(prof));
         approx(r_prof.buff_stats[report_id]["corpse_consume_radius_m"], 5.);
         approx(r_prof.buff_stats[report_id]["corpse_consume_limit"], 10.);
-        assert_unsupported_stats(
-            &r_prof,
-            &["support_chaos_damage_+%_final_per_corpse_consumed_on_use"],
+        assert!(
+            !r_prof
+                .relevant_vars
+                .contains(&ScenarioVar::CorpsesConsumedOnUse)
         );
     }
     // On a Chaos damaging skill, Pervasive Profanity executes all 3 stats and scales with CorpsesConsumedOnUse.
@@ -9112,26 +9126,59 @@ fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
     use ConditionKey::EnemyFullLife;
     let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
 
-    // 1. Herald of Ash + Ignite III applies faster_burn_% while keeping hit-only ignite chance / gain-as-extra fail-closed.
+    // 1. Herald of Ash + Ignite III applies faster_burn_% and absorbs inert ignite chance on always_ignite,
+    //    while pure chance-only / gain-as-extra supports on Herald of Ash remain fail-closed.
     let ash = "HeraldOfAshPlayer";
     let mut ash_ig = fire_spell();
     ash_ig.active_buffs.push(level_20(ash));
     link_buff(&mut ash_ig, ash, "SupportIgnitePlayerThree");
-    let r_ash_ig = run(ash_ig);
+    let r_ash_ig = checked(run(ash_ig));
     approx(
         r_ash_ig.buff_stats[ash]["ignite_dps_per_100_overkill"],
         49. * 0.2 * 1.3,
     );
-    assert_unsupported_stats(&r_ash_ig, &["support_ignition_chance_to_ignite_+%_final"]);
 
-    let mut bad_ash_gain = fire_spell();
-    bad_ash_gain.active_buffs.push(level_20(ash));
-    link_buff(&mut bad_ash_gain, ash, "SupportAddedFireDamagePlayer");
-    assert_rejected_stat(
-        &run(bad_ash_gain),
-        "unmodeled_buff_support",
-        "non_skill_base_all_damage_%_to_gain_as_fire",
+    // Stripping `faster_burn_%` from `SupportIgnitePlayer` proves `support_ignition_chance_to_ignite_+%_final`
+    // without an active `faster_burn_%` bonus strictly fails closed on `HeraldOfAshPlayer`.
+    let mut stripped_pack = (*load_pack()).clone();
+    for s in &mut stripped_pack.skill_sets {
+        if s.effect_id == "SupportIgnitePlayer" {
+            s.constant_stats.retain(|(id, _)| id != "faster_burn_%");
+        }
+    }
+    let mut ash_no_faster = fire_spell();
+    ash_no_faster.active_buffs.push(level_20(ash));
+    link_buff(&mut ash_no_faster, ash, "SupportIgnitePlayer");
+    let r_no_faster = eval_pack(
+        &std::sync::Arc::new(stripped_pack),
+        ash_no_faster,
+        &[HitDps],
     );
+    assert_rejected_stat(
+        &r_no_faster,
+        "unmodeled_buff_support",
+        "support_ignition_chance_to_ignite_+%_final",
+    );
+
+    for (sup, rejected) in [
+        (
+            "SupportAddedFireDamagePlayer",
+            "non_skill_base_all_damage_%_to_gain_as_fire",
+        ),
+        (
+            "SupportAddedChaosDamagePlayer",
+            "non_skill_base_all_damage_%_to_gain_as_chaos",
+        ),
+        (
+            "SupportXophsPyrePlayer",
+            "non_skill_base_fire_damage_%_to_gain_as_chaos",
+        ),
+    ] {
+        let mut bad_ash = fire_spell();
+        bad_ash.active_buffs.push(level_20(ash));
+        link_buff(&mut bad_ash, ash, sup);
+        assert_rejected_stat(&run(bad_ash), "unmodeled_buff_support", rejected);
+    }
 
     // 2. Wind Dancer (`TriggeredWindDancerPlayer`) + Impale & Find Weakness (Ambush).
     let wd = "WindDancerPlayer";
@@ -9550,15 +9597,16 @@ fn wave2c_cooldown_arcane_surge_tempest_and_ground_supports() {
         let mut constel = fire_spell();
         constel.active_buffs.push(level_20(host));
         link_buff(&mut constel, host, "SupportUhtredsConstellation");
-        let r_constel = run(constel);
+        let r_constel = checked(run(constel));
         approx(r_constel.buff_stats[report_id]["cooldown_uses"], 3.);
         approx(
             r_constel.buff_stats[report_id]["cooldown_recovery_mult"],
             50.,
         );
-        assert_unsupported_stats(
-            &r_constel,
-            &["support_uhtred_damage_+%_final_per_different_cooldown_skill_in_last_8_seconds"],
+        assert!(
+            !r_constel
+                .relevant_vars
+                .contains(&ScenarioVar::CooldownSkillsUsedLastEightSeconds)
         );
     }
 
@@ -9625,17 +9673,59 @@ fn wave2c_cooldown_arcane_surge_tempest_and_ground_supports() {
     );
 
     link_buff(&mut tempest_b, tempest, "SupportMorganasTempestPlayer");
-    let r_tempest = run(tempest_b);
+    let r_tempest = checked(run(tempest_b));
     approx(r_tempest.buff_stats[tempest]["storm_travel_speed_mps"], 4.);
     approx(r_tempest.buff_stats[tempest]["storm_spawns_at_caster"], 1.);
     approx(r_tempest.buff_stats[tempest]["storm_targets_location"], 1.);
     approx(r_tempest.buff_stats[tempest]["area_mult"], 100.);
-    assert_unsupported_stats(
-        &r_tempest,
-        &[
-            "support_approaching_storms_area_of_effect_+%_final",
-            "support_storm_skill_limit_+",
-        ],
+
+    // Pure damage / unbound supports on non-damaging buffs (`bound_any == false`) remain strictly fail-closed.
+    for (sup, rejected) in [
+        (
+            "SupportChargeInhibitionPlayer",
+            "support_charge_inhibitor_damage_+%_final_if_you_have_charge",
+        ),
+        (
+            "SupportElementalArmamentPlayerTwo",
+            "support_attack_skills_elemental_damage_+%_final",
+        ),
+    ] {
+        let mut bad_tempest = fire_spell();
+        bad_tempest.active_buffs.push(level_20(tempest));
+        link_buff(&mut bad_tempest, tempest, sup);
+        assert_rejected_stat(&run(bad_tempest), "unmodeled_buff_support", rejected);
+    }
+
+    let mut bad_mobility = fire_spell();
+    bad_mobility
+        .active_buffs
+        .push(level_20("TemporalChainsPlayer"));
+    bad_mobility.meta_links.insert(
+        "TemporalChainsPlayer".into(),
+        ("BlasphemyPlayer".into(), 20),
+    );
+    link_buff(
+        &mut bad_mobility,
+        "TemporalChainsPlayer",
+        "SupportMobilityPlayer",
+    );
+    assert_rejected_stat(
+        &run(bad_mobility),
+        "unmodeled_buff_support",
+        "support_mobility_movement_speed_penalty_+%_final_while_performing_action",
+    );
+
+    let mut selfless = fire_spell();
+    selfless.active_buffs.push(level_20("IntoTheBreachPlayer"));
+    link_buff(
+        &mut selfless,
+        "IntoTheBreachPlayer",
+        "SupportSelflessRemnantsPlayer",
+    );
+    assert_rejected_stat(
+        &run(selfless),
+        "unmodeled_buff_support",
+        "remnants_affect_allies_in_presence_instead",
     );
 
     let mut firestorm = skill("FirestormPlayer", 20);
@@ -9672,4 +9762,94 @@ fn wave2c_cooldown_arcane_surge_tempest_and_ground_supports() {
     approx(r_fw.buff_stats[fw]["ground_cannot_trigger"], 1.);
     approx(r_fw.buff_stats[fw]["ground_radius_growth_per_s_pct"], 10.);
     approx(r_fw.buff_stats[fw]["ground_radius_growth_max_pct"], 50.);
+}
+
+#[test]
+fn wave3a1_charged_mark_shocked_ground_innervate_and_lightning_exposure() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit]);
+
+    // Eligible: FreezingMark / VoltaicMark + Charged Mark + Innervate + Lightning Exposure (+ Potent Exposure).
+    for mark in ["FreezingMarkPlayer", "VoltaicMarkPlayer"] {
+        let mut base = BuildSpec {
+            spell_base: Some(spell(&[DamageType::Lightning], 100.)),
+            active_buffs: vec![level_20(mark)],
+            ..Default::default()
+        };
+        for sup in [
+            "SupportChargedMarkPlayer",
+            "SupportInnervatePlayer",
+            "SupportLightningExposurePlayer",
+        ] {
+            link_buff(&mut base, mark, sup);
+        }
+
+        // t = 4.0s (< 5.0s Innervate AND < 8.0s Exposure): 100 * 1.25 (Innervate) * 1.30 (-30% Exposure) = 162.5.
+        let mut t4 = base.clone();
+        set_var(&mut t4, ScenarioVar::SecondsSinceSupportedShock, 4.);
+        let r_t4 = checked(run(t4));
+        approx(r_t4.buff_stats[mark]["exposure_on_shock_seconds"], 8.);
+        assert!(r_t4.buff_stats[mark]["shocked_ground_radius_m"] > 0.);
+        approx(r_t4.buff_stats[mark]["shocked_ground_seconds"], 6.);
+        approx(r_t4.metrics[&MainHandAvgHit], 162.5);
+
+        // t = 5.0s (Innervate expired, Exposure still active until 8.0s): 100 * 1.0 * 1.30 = 130.
+        let mut t5 = base.clone();
+        set_var(&mut t5, ScenarioVar::SecondsSinceSupportedShock, 5.);
+        let r_t5 = checked(run(t5));
+        approx(r_t5.metrics[&MainHandAvgHit], 130.);
+
+        // t = 8.0s (both expired): 100.
+        let mut t8 = base.clone();
+        set_var(&mut t8, ScenarioVar::SecondsSinceSupportedShock, 8.);
+        let r_t8 = checked(run(t8));
+        approx(r_t8.metrics[&MainHandAvgHit], 100.);
+
+        // Potent Exposure (+30% exposure effect) composes on Charged Mark + Lightning Exposure: -39% res -> 173.75 at t=4s.
+        let mut potent = base;
+        link_buff(&mut potent, mark, "SupportPotentExposurePlayer");
+        set_var(&mut potent, ScenarioVar::SecondsSinceSupportedShock, 4.);
+        let r_potent = checked(run(potent));
+        approx(r_potent.metrics[&MainHandAvgHit], 100. * 1.25 * 1.39);
+    }
+
+    // Fail-closed without SupportChargedMarkPlayer: both Innervate and Lightning Exposure reject.
+    for (sup, rejected) in [
+        (
+            "SupportInnervatePlayer",
+            "support_innervate_buff_grant_%_added_lightning_attack_damage",
+        ),
+        (
+            "SupportLightningExposurePlayer",
+            "inflict_exposure_for_x_ms_on_shock",
+        ),
+    ] {
+        let mut no_cm = fire_spell();
+        no_cm.active_buffs.push(level_20("FreezingMarkPlayer"));
+        link_buff(&mut no_cm, "FreezingMarkPlayer", sup);
+        assert_rejected_stat(&run(no_cm), "unmodeled_buff_support", rejected);
+    }
+
+    // Fail-closed WITH SupportChargedMarkPlayer: Fire Exposure (IGNITE), Ice Bite (FREEZE),
+    // and Potent Exposure without Lightning Exposure must all still reject!
+    for (sup, rejected) in [
+        (
+            "SupportFireExposurePlayer",
+            "inflict_exposure_for_x_ms_on_ignite",
+        ),
+        (
+            "SupportIceBitePlayer",
+            "support_ice_bite_buff_grant_%_added_cold_attack_damage",
+        ),
+        ("SupportPotentExposurePlayer", "exposure_effect_+%"),
+    ] {
+        let mut bad_cm = fire_spell();
+        bad_cm.active_buffs.push(level_20("FreezingMarkPlayer"));
+        link_buff(
+            &mut bad_cm,
+            "FreezingMarkPlayer",
+            "SupportChargedMarkPlayer",
+        );
+        link_buff(&mut bad_cm, "FreezingMarkPlayer", sup);
+        assert_rejected_stat(&run(bad_cm), "unmodeled_buff_support", rejected);
+    }
 }

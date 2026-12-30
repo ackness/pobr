@@ -2755,6 +2755,10 @@ impl<'a> ResolveCtx<'a> {
             ..Default::default()
         };
         bonus.local.aura_curse = aura.map(|a| a.effect);
+        let charged_ok = bonus
+            .local
+            .detect_charged_mark(buff, &sets, &eligible, pack)
+            .map_or_default(|cm| eval_actor_rpn(&cm.skill_types, &sets, false).0);
         let distance = self.out.scenario.enemy_distance.is_some();
         for (i, (set, eligible)) in sets.into_iter().zip(eligible).enumerate() {
             // Only links applicable to the mark affect this projection of the attack.
@@ -2769,16 +2773,26 @@ impl<'a> ResolveCtx<'a> {
                 self.unsup.log0(instance, sup, "empty_support_effect");
                 continue;
             }
+            let before_n = slots.len();
             if eligible {
                 bonus.local.bind_pairs(buff, set, &mut slots);
             }
+            let mut buff_bound = slots.len() < before_n;
+            let after_buff_pairs = slots.len();
             if !slots.is_empty()
                 && let Some((child, local)) = &mut bonus.granted
                 && child_links[i]
             {
                 local.bind_pairs(child, set, &mut slots);
             }
+            let mut child_bound = slots.len() < after_buff_pairs;
+            let on_charged = charged_ok.get(i).copied().unwrap_or(false);
+            let shock_buff_ok =
+                on_charged && is_shock_window_player_buff(self.registry, set, &slots);
+            let player_ok = eligible || host.as_ref().is_some_and(|ok| ok[i]) || shock_buff_ok;
+            let local_ok = eligible || on_charged;
             let mut player = Vec::new();
+            let mut pending = Vec::new();
             for slot in slots {
                 let (id, v) = (slot.stat_id.as_str(), slot.value);
                 if v == 0.0 {
@@ -2793,35 +2807,72 @@ impl<'a> ResolveCtx<'a> {
                         Some((&instance, distance)),
                     )
                 };
-                match id {
-                    _ if self.registry.grants_player_buff(id)
-                        && (eligible || host.as_ref().is_some_and(|ok| ok[i])) =>
-                    {
-                        player.push(slot);
-                    }
-                    "curse_effect_+%" if eligible && has("AppliesCurse") => bonus.curse += v,
-                    "aura_effect_+%" if eligible && (has("Aura") || has("Banner")) => {
-                        bonus.aura += v
-                    }
-                    "support_buffed_heralds_buff_effect_+%_final" if eligible && has("Herald") => {
-                        bonus.herald_mult *= (1.0 + v / 100.0).max(0.0)
-                    }
-                    "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
-                        if self.has_life_reserved_link(bf, sup) => {}
-                    _ if eligible
+                if self.registry.grants_player_buff(id) && player_ok {
+                    player.push(slot);
+                    buff_bound = true;
+                } else if id == "curse_effect_+%" && eligible && has("AppliesCurse") {
+                    bonus.curse += v;
+                    buff_bound = true;
+                } else if id == "aura_effect_+%" && eligible && (has("Aura") || has("Banner")) {
+                    bonus.aura += v;
+                    buff_bound = true;
+                } else if id == "support_buffed_heralds_buff_effect_+%_final"
+                    && eligible
+                    && has("Herald")
+                {
+                    bonus.herald_mult *= (1.0 + v / 100.0).max(0.0);
+                    buff_bound = true;
+                } else if id == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
+                    && self.has_life_reserved_link(bf, sup)
+                    || eligible
                         && bonus
                             .gem
-                            .add_support_stat(self.registry, id, v, owner, count) => {}
-                    _ if eligible && bind(&mut bonus.local, buff) => {}
-                    _ if let Some((child, local)) = &mut bonus.granted
-                        && child_links[i]
-                        && bind(local, child) => {}
-                    _ => self
-                        .unsup
-                        .unbound(instance.clone(), id, v, "unmodeled_buff_support"),
+                            .add_support_stat(self.registry, id, v, owner, count)
+                    || local_ok && bind(&mut bonus.local, buff)
+                {
+                    buff_bound = true;
+                } else if let Some((child, local)) = &mut bonus.granted
+                    && child_links[i]
+                    && bind(local, child)
+                {
+                    child_bound = true;
+                } else {
+                    pending.push(slot);
                 }
             }
-            if !player.is_empty() {
+            let player_bound = !player.is_empty();
+            let child_damages = child.is_some_and(|c| {
+                child_links[i]
+                    && (!is_no_dmg_set(Some(c))
+                        || has_ci(&c.skill_types, "Hit")
+                        || has_ci(&c.skill_types, "DamageOverTime"))
+            });
+            for slot in pending {
+                let bound_inert = (local_ok
+                    && buff_bound
+                    && !child_damages
+                    && bonus.local.bind_companion_inert(
+                        &slot,
+                        buff,
+                        self.registry,
+                        pack,
+                        player_bound,
+                    ))
+                    || bonus.granted.as_mut().is_some_and(|(child, local)| {
+                        child_links[i]
+                            && child_bound
+                            && local.bind_companion_inert(&slot, child, self.registry, pack, false)
+                    });
+                if !bound_inert {
+                    self.unsup.unbound(
+                        instance.clone(),
+                        &slot.stat_id,
+                        slot.value,
+                        "unmodeled_buff_support",
+                    );
+                }
+            }
+            if player_bound {
                 bonus.player.push((instance, set, player));
             }
         }
@@ -2870,10 +2921,12 @@ impl<'a> ResolveCtx<'a> {
             "base_banner_resist_all_elements_%_to_apply",
         ]);
         let mut buffs = Vec::new();
+        let detached_main_refractive = self.take_main_banner_refractive(global_supports);
         if self.out.active_buffs.is_empty()
             && self.out.active_buff_qualities.is_empty()
             && self.out.active_buff_supports.is_empty()
             && self.out.meta_links.is_empty()
+            && detached_main_refractive.is_empty()
         {
             self.strip_sum("curse_effect_+%");
             return buffs;
@@ -2885,6 +2938,7 @@ impl<'a> ResolveCtx<'a> {
         let mut curse_count = 0;
         let mut legacy_banner_active = false;
         let mut max_banner_pct = None::<f64>;
+        let mut refractive = RefractivePlating::default();
         let mut qual_map = BTreeMap::new();
         for (id, q) in &self.out.active_buff_qualities {
             if qual_map.insert(id.clone(), *q).is_some_and(|p| p != *q) {
@@ -3113,7 +3167,8 @@ impl<'a> ResolveCtx<'a> {
                 .or(legacy.map(|(h, ..)| h))
                 .unwrap_or(owner);
             if !inactive_banner {
-                self.emit_buff_player_supports(global_supports, &host.effect_id, lvl, bonus.player);
+                let player = refractive.extract(is_banner, &host.effect_id, bonus.player);
+                self.emit_buff_player_supports(global_supports, &host.effect_id, lvl, player);
             }
             let grant = bonus.granted.filter(|(set, local)| {
                 !local.is_empty() || Shade::source(set, pack) || has_ci(&set.skill_types, "Hit")
@@ -3321,6 +3376,12 @@ impl<'a> ResolveCtx<'a> {
         if legacy_banner_active {
             self.out.scenario.conditions.insert(C::BannerPlanted);
         }
+        if banner_planted || legacy_banner_active {
+            for (host_id, id, sup, slots) in detached_main_refractive {
+                refractive.record(host_id, id, sup, &slots);
+            }
+        }
+        refractive.emit(self);
         if let Some(pct) = max_banner_pct {
             let res = (banner_res_all * pct / 100.).floor();
             if res > 0.0 {
@@ -3366,6 +3427,85 @@ impl<'a> ResolveCtx<'a> {
             sc.enemy_ailment_threshold
                 .get_or_insert(f64::from(m.ailment_threshold));
         }
+    }
+
+    fn take_main_banner_refractive(
+        &mut self,
+        global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
+    ) -> Vec<(
+        &'a str,
+        String,
+        &'a crate::SkillStatSetRecord,
+        Vec<StatSlot>,
+    )> {
+        let pack = self.pack;
+        let Some(main_set) = self
+            .out
+            .skill_level
+            .as_ref()
+            .and_then(|(id, _)| pack.primary_skill_set(id))
+            .filter(|s| has_ci(&s.skill_types, "Banner"))
+        else {
+            return Vec::new();
+        };
+        let host_id = if self.out.is_detached_from_meta() {
+            "__detached_main_banner__"
+        } else {
+            main_set.effect_id.as_str()
+        };
+        let mut out = Vec::new();
+        let targets = &mut self.out.packet_targets;
+        let seen = &mut self.seen_ids;
+        self.out.packets.retain(|pkt| {
+            let is_skill_src = targets
+                .get(&pkt.instance_id.0)
+                .is_some_and(|&m| m & PKT_SKILL_SRC != 0);
+            let SourceDomain::Skill { effect_id, .. } = &pkt.domain else {
+                return true;
+            };
+            let Some(sup) = pack
+                .primary_skill_set(effect_id)
+                .filter(|s| is_skill_src && is_banner_refractive_plating(s, &pkt.slots))
+            else {
+                return true;
+            };
+            targets.remove(&pkt.instance_id.0);
+            seen.remove(&pkt.instance_id);
+            if global_supports.get(sup.effect_id.as_str())
+                == Some(&Some(main_set.effect_id.as_str()))
+            {
+                global_supports.remove(sup.effect_id.as_str());
+            }
+            out.push((host_id, pkt.instance_id.0.clone(), sup, pkt.slots.clone()));
+            false
+        });
+        self.out.supports.retain(|sup_spec| {
+            let by_id = pack.primary_skill_set(&sup_spec.id);
+            let by_dom = match &sup_spec.packet.domain {
+                SourceDomain::Skill { effect_id, .. } => pack.primary_skill_set(effect_id),
+                _ => None,
+            };
+            let Some(sup) = by_id
+                .or(by_dom)
+                .filter(|s| is_banner_refractive_plating(s, &sup_spec.packet.slots))
+            else {
+                return true;
+            };
+            targets.remove(&sup_spec.packet.instance_id.0);
+            if global_supports.get(sup.effect_id.as_str())
+                == Some(&Some(main_set.effect_id.as_str()))
+            {
+                global_supports.remove(sup.effect_id.as_str());
+            }
+            out.push((
+                host_id,
+                sup_spec.packet.instance_id.0.clone(),
+                sup,
+                sup_spec.packet.slots.clone(),
+            ));
+            false
+        });
+        out
     }
 
     fn emit_buff_player_supports(
@@ -3424,6 +3564,134 @@ impl<'a> ResolveCtx<'a> {
             buffs.push(input);
         }
     }
+}
+
+const REFRACT_ARMOUR_ELEM: &str = "support_tempered_valour_%_armour_to_apply_to_elemental_damage";
+const REFRACT_DEFLECT_EVA: &str = "support_tempered_valour_deflection_rating_%_of_evasion_rating";
+
+fn is_banner_refractive_plating(support: &crate::SkillStatSetRecord, slots: &[StatSlot]) -> bool {
+    has_ci(&support.allowed_skill_types, "Banner")
+        && !slots.is_empty()
+        && slots.iter().all(|s| {
+            matches!(
+                s.stat_id.as_str(),
+                REFRACT_ARMOUR_ELEM | REFRACT_DEFLECT_EVA
+            )
+        })
+}
+
+#[derive(Default)]
+struct RefractivePlating<'a> {
+    seen_hosts: BTreeSet<(&'a str, &'a str)>,
+    best: Option<(String, &'a crate::SkillStatSetRecord)>,
+    best_tier: (f64, f64),
+    max_armour_elem: f64,
+    max_deflect_eva: f64,
+    total_slots: usize,
+}
+
+impl<'a> RefractivePlating<'a> {
+    fn extract(
+        &mut self,
+        is_banner: bool,
+        host_id: &'a str,
+        player_supports: Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)>,
+    ) -> Vec<(String, &'a crate::SkillStatSetRecord, Vec<StatSlot>)> {
+        if !is_banner {
+            return player_supports;
+        }
+        let mut rest = Vec::with_capacity(player_supports.len());
+        for (id, support, slots) in player_supports {
+            if is_banner_refractive_plating(support, &slots) {
+                self.record(host_id, id, support, &slots);
+            } else {
+                rest.push((id, support, slots));
+            }
+        }
+        rest
+    }
+
+    fn record(
+        &mut self,
+        host_id: &'a str,
+        id: String,
+        support: &'a crate::SkillStatSetRecord,
+        slots: &[StatSlot],
+    ) {
+        let (mut armour, mut deflect) = (0.0_f64, 0.0_f64);
+        for s in slots {
+            match s.stat_id.as_str() {
+                REFRACT_ARMOUR_ELEM => armour += s.value,
+                REFRACT_DEFLECT_EVA => deflect += s.value,
+                _ => {}
+            }
+        }
+        self.max_armour_elem = self.max_armour_elem.max(armour);
+        self.max_deflect_eva = self.max_deflect_eva.max(deflect);
+        if self.best.is_none() || (armour, deflect) > self.best_tier {
+            self.best_tier = (armour, deflect);
+            self.best = Some((id, support));
+        }
+        if self
+            .seen_hosts
+            .insert((host_id, support.effect_id.as_str()))
+        {
+            self.total_slots += slots.len();
+        }
+    }
+
+    fn emit(self, ctx: &mut ResolveCtx<'a>) {
+        let Some((id, support)) = self.best else {
+            return;
+        };
+        let mut slots = Vec::with_capacity(2);
+        if self.max_armour_elem > 0.0 {
+            slots.push(global_slot(REFRACT_ARMOUR_ELEM, self.max_armour_elem));
+        }
+        if self.max_deflect_eva > 0.0 {
+            slots.push(global_slot(REFRACT_DEFLECT_EVA, self.max_deflect_eva));
+        }
+        ctx.out.resolved_slots += self.total_slots.saturating_sub(slots.len());
+        ctx.emit_skill(id, support, slots, Some(PKT_PLAYER));
+    }
+}
+
+fn is_shock_window_player_buff(
+    registry: &crate::BindingRegistry,
+    support: &crate::SkillStatSetRecord,
+    slots: &[StatSlot],
+) -> bool {
+    let player_slots: Vec<StatSlot> = slots
+        .iter()
+        .filter(|s| s.value != 0.0 && registry.grants_player_buff(&s.stat_id))
+        .cloned()
+        .collect();
+    if player_slots.is_empty() {
+        return false;
+    }
+    let pkt = SourcePacket {
+        instance_id: SourceInstanceId(support.effect_id.clone()),
+        domain: SourceDomain::Skill {
+            effect_id: support.effect_id.clone(),
+            set_id: support.set_id.clone(),
+        },
+        slots: player_slots,
+        provenance: Provenance::default(),
+    };
+    let (effects, gate) = registry.bind_packet(&pkt);
+    !effects.is_empty()
+        && gate.unsupported.is_empty()
+        && effects.iter().all(|b| match &b.op {
+            crate::EffectOp::ConvertOrGain {
+                window_ms: Some(w), ..
+            }
+            | crate::EffectOp::AddDamageRange {
+                window_ms: Some(w), ..
+            } => w
+                .events
+                .contains(&crate::ScenarioVar::SecondsSinceSupportedShock),
+            _ => false,
+        })
 }
 
 fn merge_meta_child_supports(out: &mut BuildSpec, eid: &str) {

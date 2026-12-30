@@ -117,11 +117,13 @@ impl LocalBonuses {
             let swift =
                 support.constant("support_swift_affliction_damaging_ailment_effect_+%_final") > 0.;
             let scouring = support.constant("support_scouring_flame_ignite_effect_+%_final") > 0.;
-            if swift || scouring {
+            let faster = support.constant("faster_burn_%") > 0.;
+            if swift || scouring || faster {
                 let n = slots.len();
                 slots.retain(|s| match s.stat_id.as_str() {
                     "support_rapid_decay_damage_over_time_+%_final" => !swift,
                     "base_skill_ward_cost_as_%_of_life_and_mana_cost" => !scouring,
+                    "support_ignition_chance_to_ignite_+%_final" => !faster,
                     _ => true,
                 });
                 self.count += n - slots.len();
@@ -218,6 +220,84 @@ impl LocalBonuses {
         }
         self.details.push((name, unit.normalize(value)));
         true
+    }
+
+    pub(crate) fn detect_charged_mark<'a>(
+        &mut self,
+        owner: &SkillStatSetRecord,
+        sets: &[&'a SkillStatSetRecord],
+        eligible: &[bool],
+        pack: &'a GamePack,
+    ) -> Option<&'a SkillStatSetRecord> {
+        if !owner.supported_mark() {
+            return None;
+        }
+        let grant = sets.iter().zip(eligible).find_map(|(s, ok)| {
+            (*ok && has_ci(&s.implicit_stats, super::marks::GROUND))
+                .then(|| crate::resolve::single_grant(pack, s))
+                .flatten()
+                .filter(|cm| {
+                    cm.constant("chance_to_trigger_shocked_ground_on_mark_activated_%") == 100.
+                        && cm.constant("base_skill_effect_duration") > 0.
+                })
+        })?;
+        self.charged_mark = Some(grant.effect_id.clone());
+        Some(grant)
+    }
+
+    pub fn bind_companion_inert(
+        &mut self,
+        slot: &StatSlot,
+        set: &SkillStatSetRecord,
+        registry: &BindingRegistry,
+        pack: &GamePack,
+        player_bound: bool,
+    ) -> bool {
+        if slot.stat_id == "support_innervate_chance_to_shock_+%_final" {
+            let ok = self.charged_mark.is_some() && player_bound;
+            self.count += usize::from(ok);
+            return ok;
+        }
+        let Some(ops) = registry.single_ops(&slot.stat_id) else {
+            return false;
+        };
+        if ops.is_empty() {
+            return false;
+        }
+        let has = |ty: &str| has_ci(&set.skill_types, ty);
+        let no_dmg =
+            crate::resolve::is_no_dmg_set(Some(set)) && !has("Hit") && !has("DamageOverTime");
+        let fixed_area = has_ci(&set.implicit_stats, "do_not_apply_area_modifiers");
+        let fixed_storm = has("Storm")
+            && !has("Limit")
+            && has_ci(
+                &set.implicit_stats,
+                "display_this_skill_cooldown_does_not_recover_during_buff",
+            )
+            && {
+                let lv = pack.skill_level_slice(&set.effect_id, 0).first();
+                let base = crate::resolve::base_values(Some(set), lv);
+                crate::resolve::instance_limit(&["Limit".into()], base).is_none()
+            };
+        let inert = ops.iter().all(|op| match op {
+            EffectOp::Mod {
+                target: T::SupportedSkill | T::Player,
+                key,
+                mode,
+                req,
+                ..
+            } => match (*key, *mode) {
+                (K::Damage | K::HitDamage, M::Inc | M::More) => no_dmg,
+                (K::AreaOfEffect, M::Inc | M::More) => fixed_area,
+                (K::ExtraLimit, M::Base) => {
+                    fixed_storm && *req == TagMask::STORM && slot.value.fract() == 0.
+                }
+                _ => false,
+            },
+            _ => false,
+        });
+        self.count += usize::from(inert);
+        inert
     }
 
     pub fn bind(
@@ -579,7 +659,10 @@ fn local_mod_player(
         (K::BannerExposure, M::Base) => has("Banner"),
         (K::ItemChargesOnKill | K::DelayedItemChargesOnKill, M::Base) => has("Hit") && value > 0.,
         (K::WarcryPower, M::More | M::Inc) => set.empowering_cry(),
-        (K::ExposureDuration, M::Base) | (K::ExposureEffect, M::Inc) => has("Hit"),
+        (K::ExposureDuration, M::Base) => {
+            has("Hit") || req == TagMask::SHOCK && local.charged_mark.is_some()
+        }
+        (K::ExposureEffect, M::Inc) => has("Hit") || local.charged_mark.is_some(),
         (K::Charge(crate::rules::Charge::Extra | crate::rules::Charge::ExtraRandom), M::Base) => {
             super::super::charges::grant_kind(set, pack).is_some()
         }

@@ -8539,3 +8539,354 @@ fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports(
         assert_reason(&rep, "inapplicable_support");
     }
 }
+
+#[test]
+fn wave3a1_multi_active_semantic_routing_and_support_granted_children() {
+    let imp = imports();
+    let spark = gem_xml("SparkPlayer", 20);
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+
+    // 1. Multi-active Blasphemy + non-slowing curse + Temporal Chains + Slow Potency (BDs #52, #77, #78):
+    //    Slow Potency routes exclusively to TemporalChainsPlayer, scaling slow_magnitude_pct by 1.15x.
+    for sibling_curse in ["ElementalWeaknessPlayer", "EnfeeblePlayer", "DespairPlayer"] {
+        let base_grp = gem_xml("BlasphemyPlayer", 20)
+            + &gem_xml(sibling_curse, 20)
+            + &gem_xml("TemporalChainsPlayer", 20);
+        let slow_grp = base_grp.clone() + &gem_xml("SupportSlowPotencyPlayer", 1);
+        let mut b_base = imp.build(&xml_main(1, &[(1, &spark), (1, &base_grp)]));
+        let mut b_slow = imp.build(&xml_main(1, &[(1, &spark), (1, &slow_grp)]));
+        b_base.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 0.]);
+        b_slow.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 0.]);
+        assert!(
+            !b_slow
+                .active_buff_supports
+                .contains(&(sibling_curse.into(), "SupportSlowPotencyPlayer".into()))
+        );
+        assert!(b_slow.active_buff_supports.contains(&(
+            "TemporalChainsPlayer".into(),
+            "SupportSlowPotencyPlayer".into()
+        )));
+        let r_base = checked(imp.eval(b_base, &[CombinedDps]));
+        let r_slow = checked(imp.eval(b_slow, &[CombinedDps]));
+        // L20 Temporal Chains (49% base) * Blasphemy L20 (0.71x): floor(49 * 0.71) = 34% vs floor(49 * 1.15 * 0.71) = 40%.
+        approx(
+            r_base.buff_stats["TemporalChainsPlayer"]["slow_magnitude_pct"],
+            34.,
+        );
+        approx(
+            r_slow.buff_stats["TemporalChainsPlayer"]["slow_magnitude_pct"],
+            40.,
+        );
+    }
+
+    // 2. Multi-active DemonMagus + FrostBomb + ElementalWeakness + PotentExposure (BDs #36, #76):
+    //    PotentExposure routes only to FrostBombPlayer, leaving ElementalWeaknessPlayer clean.
+    let magus_grp = gem_xml("DemonMagusPlayer", 20)
+        + &gem_xml("FrostBombPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportPotentExposurePlayer", 1);
+    let b_magus = imp.build(&xml_main(1, &[(1, &spark), (2, &magus_grp)]));
+    assert!(!b_magus.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportPotentExposurePlayer".into()
+    )));
+    let r_magus = checked(imp.eval(b_magus, &[CombinedDps]));
+    assert_no_unsupported_stat(&r_magus, "exposure_effect_+%");
+
+    let mut b_magus_fb = imp.build(&xml_main(2, &[(1, &spark), (2, &magus_grp)]));
+    assert_eq!(
+        b_magus_fb.linked_supports,
+        vec!["SupportPotentExposurePlayer"]
+    );
+    b_magus_fb.scenario.enemy_level = Some(70);
+    set_var(&mut b_magus_fb, ScenarioVar::FrostBombPulses, 0.);
+    let r_magus_fb = checked(imp.eval(b_magus_fb, &[CombinedDps]));
+    approx(r_magus_fb.skill_use["pulse_exposure_pct"], 30.);
+
+    // 3. Ineligible fail-closed controls:
+    //    - Multi-active Blasphemy + Enfeeble + Despair + SlowPotency (no slowing sibling) -> fail-closed!
+    //    - Standalone ElementalWeakness + PotentExposure -> fail-closed!
+    //    - Multi-active Blasphemy + Enfeeble + ElementalWeakness + PotentExposure (no exposing sibling) -> fail-closed!
+    let no_slow_grp = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("DespairPlayer", 20)
+        + &gem_xml("SupportSlowPotencyPlayer", 1);
+    let mut b_no_slow = imp.build(&xml_main(1, &[(1, &spark), (1, &no_slow_grp)]));
+    b_no_slow.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 0.]);
+    assert_rejected_stat(
+        &imp.eval(b_no_slow, &[CombinedDps]),
+        "unmodeled_buff_support",
+        "base_debuff_slow_magnitude_+%",
+    );
+
+    let solo_exp_grp =
+        gem_xml("ElementalWeaknessPlayer", 20) + &gem_xml("SupportPotentExposurePlayer", 1);
+    let b_solo_exp = imp.build(&xml_main(1, &[(1, &spark), (1, &solo_exp_grp)]));
+    assert_rejected_stat(
+        &imp.eval(b_solo_exp, &[CombinedDps]),
+        "unmodeled_buff_support",
+        "exposure_effect_+%",
+    );
+
+    let no_exp_grp = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportPotentExposurePlayer", 1);
+    let mut b_no_exp = imp.build(&xml_main(1, &[(1, &spark), (1, &no_exp_grp)]));
+    b_no_exp.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 0.]);
+    assert_rejected_stat(
+        &imp.eval(b_no_exp, &[CombinedDps]),
+        "unmodeled_buff_support",
+        "exposure_effect_+%",
+    );
+
+    // 4. Support-granted child expansion in `GroupRpn` (`merge_rpn_set_and_grants`):
+    //    `[ShieldWallPlayer, UnearthPlayer] + [SupportSkitteringStonePlayerTwo, SupportMinionInstabilityPlayer]`
+    //    retains `SupportMinionInstabilityPlayer` on `ShieldWallPlayer` via `TriggeredSkitteringStonePlayerTwo`,
+    //    and preserves `conflicting_support_types` when `SupportBrutusBrainPlayer` is also socketed.
+    let sw_unearth = gem_xml("ShieldWallPlayer", 20)
+        + &gem_xml("UnearthPlayer", 20)
+        + &gem_xml("SupportSkitteringStonePlayerTwo", 1)
+        + &gem_xml("SupportMinionInstabilityPlayer", 1);
+    let b_sw = imp.build(&xml_main(1, &[(1, &sw_unearth)]));
+    assert_eq!(
+        b_sw.linked_supports,
+        vec![
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer",
+        ]
+    );
+    let sess_sw = imp.session(b_sw);
+    assert_eq!(
+        sess_sw.build().linked_supports,
+        vec![
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer",
+        ]
+    );
+
+    let sw_conflict = sw_unearth + &gem_xml("SupportBrutusBrainPlayer", 1);
+    let b_sw_conflict = imp.build(&xml_main(1, &[(1, &sw_conflict)]));
+    assert_eq!(
+        b_sw_conflict.linked_supports,
+        vec![
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer",
+            "SupportBrutusBrainPlayer",
+        ]
+    );
+    let sess_sw_conflict = imp.session(b_sw_conflict);
+    assert_eq!(
+        sess_sw_conflict.build().linked_supports,
+        vec![
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer",
+            "SupportBrutusBrainPlayer",
+        ]
+    );
+    // Selecting the support-granted child (`mainActiveSkill=3`, `TriggeredSkitteringStonePlayerTwo`)
+    // in the multi-active group also retains both supports and triggers `conflicting_support_types`.
+    let b_sw_granted_conflict = imp.build(&xml_main(1, &[(3, &sw_conflict)]));
+    assert_reason(
+        &imp.eval(b_sw_granted_conflict, &[CombinedDps]),
+        "conflicting_support_types",
+    );
+}
+
+#[test]
+fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
+    let imp = imports();
+    let spark = gem_xml("SparkPlayer", 20);
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Mercenary" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+
+    let prep_defence = |mut b: BuildSpec, armour: f64, planted: bool| -> BuildSpec {
+        b.base_life = 1000.;
+        b.base_armour = armour;
+        b.base_evasion = 1000.;
+        b.scenario.enemy_resists = [0.; 5];
+        b.scenario.enemy_hit_damage = Some([0., 1000., 0., 0., 0.]);
+        b.scenario.enemy_accuracy = Some(1000.);
+        if planted {
+            activate(&mut b, ConditionKey::BannerPlanted);
+        }
+        b
+    };
+
+    // Baseline single Dread Banner + Refraction II (`30%` armour-to-elem, `20%` deflection-from-evasion)
+    // vs War Banner without Refraction (same two banner auras active, so banner aura bonuses match!).
+    let dread_r2 =
+        gem_xml("DreadBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayerTwo", 1);
+    let war_plain = gem_xml("WarBannerReservationPlayer", 20);
+    let war_r2 =
+        gem_xml("WarBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayerTwo", 1);
+    let war_r1 = gem_xml("WarBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayer", 1);
+    let dread_r1 =
+        gem_xml("DreadBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayer", 1);
+
+    let metrics = &[FireMaxHit, Ehp, MaxLife];
+    let b_single_r2 = prep_defence(
+        imp.build(&xml_main(
+            1,
+            &[(1, &spark), (1, &dread_r2), (1, &war_plain)],
+        )),
+        2000.,
+        true,
+    );
+    let r_single_r2 = checked(imp.eval(b_single_r2, metrics));
+    let r_single_r2_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(
+                1,
+                &[(1, &spark), (1, &dread_r2), (1, &war_plain)],
+            )),
+            0.,
+            true,
+        ),
+        &[Ehp],
+    ));
+
+    let b_no_refract = prep_defence(
+        imp.build(&xml_main(
+            1,
+            &[
+                (1, &gem_xml("DreadBannerReservationPlayer", 20)),
+                (1, &war_plain),
+            ],
+        )),
+        2000.,
+        true,
+    );
+    let r_no_refract = checked(imp.eval(b_no_refract, metrics));
+    let r_no_refract_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(
+                1,
+                &[
+                    (1, &gem_xml("DreadBannerReservationPlayer", 20)),
+                    (1, &war_plain),
+                ],
+            )),
+            0.,
+            true,
+        ),
+        &[Ehp],
+    ));
+    assert!(
+        r_single_r2.metrics[&FireMaxHit] > r_no_refract.metrics[&FireMaxHit],
+        "Refraction II must increase FireMaxHit via 30% Armour to Elemental"
+    );
+    assert!(
+        r_single_r2_deflect.metrics[&Ehp] > r_no_refract_deflect.metrics[&Ehp],
+        "Refraction II must increase Ehp at 0 Armour via 20% of Evasion as Deflection Rating"
+    );
+
+    // 1. BD #12 shape: two secondary planted Banners both linked to Refraction II -> `checked`,
+    //    exact Tier II (`30% / 20%`, never double-stacked `60% / 40%`), redundant 2 slots credited!
+    let b_dual_r2 = prep_defence(
+        imp.build(&xml_main(1, &[(1, &spark), (1, &dread_r2), (1, &war_r2)])),
+        2000.,
+        true,
+    );
+    let r_dual_r2 = checked(imp.eval(b_dual_r2, metrics));
+    approx(
+        r_dual_r2.metrics[&FireMaxHit],
+        r_single_r2.metrics[&FireMaxHit],
+    );
+    approx(r_dual_r2.metrics[&Ehp], r_single_r2.metrics[&Ehp]);
+    assert_eq!(
+        r_dual_r2.coverage_gate.modeled_slots,
+        r_single_r2.coverage_gate.modeled_slots + 2
+    );
+
+    // 2. BD #11 shape: main skill `skill_level` IS a planted Banner (`mainSocketGroup=1` Dread Banner + Refraction II)
+    //    alongside a second planted Banner (`DefianceBanner` / `WarBanner` + Refraction II) -> `checked`, exact Tier II!
+    let b_main_banner = prep_defence(
+        imp.build(&xml_main(1, &[(1, &dread_r2), (1, &war_r2)])),
+        2000.,
+        true,
+    );
+    let r_main_banner = checked(imp.eval(b_main_banner, metrics));
+    approx(
+        r_main_banner.metrics[&FireMaxHit],
+        r_single_r2.metrics[&FireMaxHit],
+    );
+    approx(r_main_banner.metrics[&Ehp], r_single_r2.metrics[&Ehp]);
+
+    // 3. Mixed tiers (Tier I + Tier II in both orders) take max tier (`30% / 20%`, never `50% / 35%` or `20% / 15%`).
+    for groups in [
+        [(1, dread_r1.as_str()), (1, war_r2.as_str())],
+        [(1, dread_r2.as_str()), (1, war_r1.as_str())],
+    ] {
+        let b_mix = prep_defence(imp.build(&xml_main(1, &groups)), 2000., true);
+        let r_mix = checked(imp.eval(b_mix, metrics));
+        approx(r_mix.metrics[&FireMaxHit], r_single_r2.metrics[&FireMaxHit]);
+        approx(r_mix.metrics[&Ehp], r_single_r2.metrics[&Ehp]);
+    }
+
+    // 4. Both Banners still preserve their full `+10` Spirit reservation per Banner (30 + 10 = 40 Spirit each).
+    let mut g_dread = communion_group("DreadBannerReservationPlayer");
+    g_dread.2.push("SupportRefractionPlayerTwo".into());
+    let mut g_war = communion_group("WarBannerReservationPlayer");
+    g_war.2.push("SupportRefractionPlayerTwo".into());
+    let mut b_res = BuildSpec {
+        base_life: 1000.,
+        active_buffs: vec![
+            level_20("DreadBannerReservationPlayer"),
+            level_20("WarBannerReservationPlayer"),
+        ],
+        active_buff_supports: g_dread
+            .2
+            .iter()
+            .map(|s| ("DreadBannerReservationPlayer".into(), s.clone()))
+            .chain(
+                g_war
+                    .2
+                    .iter()
+                    .map(|s| ("WarBannerReservationPlayer".into(), s.clone())),
+            )
+            .collect(),
+        life_reserved_groups: vec![g_dread, g_war],
+        ..Default::default()
+    };
+    activate(&mut b_res, ConditionKey::BannerPlanted);
+    // Each Banner reserves (30 + 10) * 0.66% = 26.4% of 1000 = 264 Life -> 1000 - 528 = 472 LifeBeforeHit.
+    let r_res = checked(imp.eval(b_res, &[LifeBeforeHit]));
+    approx(r_res.metrics[&LifeBeforeHit], 472.);
+
+    // 5. Unplanted Banners grant 0% Refractive Plating (`FireMaxHit` and 0-Armour `Ehp` match unplanted baseline).
+    let b_unplanted = prep_defence(
+        imp.build(&xml_main(1, &[(1, &spark), (1, &dread_r2), (1, &war_r2)])),
+        2000.,
+        false,
+    );
+    let r_unplanted = checked(imp.eval(b_unplanted, metrics));
+    let r_unplanted_plain = checked(imp.eval(
+        prep_defence(imp.build(&xml_main(1, &[(1, &spark)])), 2000., false),
+        metrics,
+    ));
+    approx(
+        r_unplanted.metrics[&FireMaxHit],
+        r_unplanted_plain.metrics[&FireMaxHit],
+    );
+    approx(r_unplanted.metrics[&Ehp], r_unplanted_plain.metrics[&Ehp]);
+}

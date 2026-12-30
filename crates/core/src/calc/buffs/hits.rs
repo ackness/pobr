@@ -389,13 +389,21 @@ impl BuffInput {
         gate: &mut CoverageGate,
     ) -> T {
         let local = &self.local.mods;
-        let events = if local.contains(K::ExposureDuration)
+        let mut events = if local.contains(K::ExposureDuration)
             && let Some(hit) = &self.hit
         {
             hit.exposure_events(build, actors, snap, local)
         } else {
             T::NONE
         };
+        if local.contains(K::ExposureDuration)
+            && self
+                .activation
+                .as_ref()
+                .is_some_and(|a| a.has_shocked_ground())
+        {
+            events |= T::SHOCK;
+        }
         let links = &self.local.exposure_links;
         let source = matches!(self.debuff, Some(super::debuff::Debuff::Pulses(_)))
             || links.iter().any(|(tag, ..)| events & *tag != T::NONE);
