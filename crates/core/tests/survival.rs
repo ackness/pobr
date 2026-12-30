@@ -5253,6 +5253,34 @@ fn global_defence_and_resource_bindings_scale_and_gate_cleanly() {
 }
 
 #[test]
+fn occupied_charm_slots_do_not_require_unambiguous_modifiers() {
+    let mut build = passive_build(
+        "slots",
+        &[
+            ("num_charm_slots", 3.),
+            ("spirit_+_per_empty_charm_slot", 50.),
+            ("charm_effect_+%_per_empty_charm_slot", 10.),
+        ],
+    );
+    let charm = (SlotKind::Charm, "Metadata/Items/Flasks/FourCharm1".into());
+    build.equipped_bases.extend([charm.clone(), charm]);
+    let metrics = [Spirit, CharmUtilityMult];
+    let unpacked = eval_build(build.clone(), &metrics);
+    assert_reason(&unpacked, "missing_game_pack");
+    build.equipped_bases.push((
+        SlotKind::Charm,
+        "Metadata/Items/Flasks/FourFlaskLife1".into(),
+    ));
+    let report = pack_eval(build, &metrics);
+    assert_reason(&report, "slot_mismatch");
+    assert_reason(&report, "ambiguous_flask_base");
+    for r in [report, unpacked] {
+        approx(r.metrics[&Spirit], 50.);
+        approx(r.metrics[&CharmUtilityMult], 110.);
+    }
+}
+
+#[test]
 fn charm_life_and_spectrum_bonuses_scale_converted_spirit() {
     let mut pools = passive_build(
         "base",

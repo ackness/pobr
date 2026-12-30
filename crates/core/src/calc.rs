@@ -1219,8 +1219,19 @@ pub(crate) fn evaluate_pipeline(
         .filter(|f| f.slot == SlotKind::Charm)
         .count()
         .min(6) as f64;
-    initial.empty_charm_slots =
-        (resolved.charm_slots.clamp(0., 6.) - initial.equipped_charms).max(0.);
+    // A charm still occupies its slot when its rolls cannot be attributed.
+    let occupied = build
+        .equipped_bases
+        .iter()
+        .filter(|(slot, id)| {
+            *slot == SlotKind::Charm
+                && pack.is_none_or(|p| {
+                    p.base_item(id)
+                        .is_some_and(|b| crate::resolve::base_fits_slot(*slot, b))
+                })
+        })
+        .count();
+    initial.empty_charm_slots = (resolved.charm_slots.clamp(0., 6.) - occupied as f64).max(0.);
     let actors =
         actors::stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial, &skills.buffs);
     if let Some(hand) = actors
