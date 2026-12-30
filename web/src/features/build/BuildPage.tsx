@@ -24,6 +24,7 @@ import {
 } from "../../engine/workspaceStore";
 import { BuildCardGrid } from "./BuildCardGrid";
 import { BuildImport } from "./BuildImport";
+import { CliHandoffDialog } from "./CliHandoffDialog";
 import { useI18n } from "../../i18n";
 
 const characterSteps = [
@@ -207,6 +208,7 @@ export function BuildPage() {
             <DownloadIcon className="size-3.5" aria-hidden="true" />
             {t("library.exportJson")}
           </Button>
+          <CliHandoffDialog filename={filename} />
           <Button
             variant="primary"
             size="sm"

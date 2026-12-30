@@ -56,8 +56,13 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const { locale, t } = useI18n();
   const routeSeq = useRef(1);
   const [routeIntent, setRouteIntent] = useState<RouteIntent>(() => readRouteIntent(1));
+  const [treeFullscreen, setTreeFullscreen] = useState(false);
   const activeRoute = routeIntent.route;
   const configField = activeRoute === "config" ? (routeIntent.params.field ?? null) : null;
+
+  useEffect(() => {
+    if (activeRoute !== "tree") setTreeFullscreen(false);
+  }, [activeRoute]);
   const [baseline, setBaseline] = useState<BaselineSnapshot | null>(null);
   const [pinnedMetrics, setPinnedMetrics] = useState<MetricId[]>(loadPinnedMetrics);
 
@@ -169,15 +174,20 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     );
   }, []);
 
+  const exportBuildDocument = useCallback(
+    () => buildDocument({ ...activeStage, build }, activeBuild.name),
+    [activeStage, build, activeBuild.name],
+  );
+
   const exportBuildCode = useCallback(async () => {
     if (!adapter.exportBuildCode) throw new Error(t("library.wasmRequired"));
-    return adapter.exportBuildCode(buildDocument({ ...activeStage, build }, activeBuild.name));
-  }, [adapter, activeStage, build, activeBuild.name, t]);
+    return adapter.exportBuildCode(exportBuildDocument());
+  }, [adapter, exportBuildDocument, t]);
 
   const exportPlannerFile = useCallback(async () => {
     if (!adapter.exportPlannerFile) throw new Error(t("library.wasmRequired"));
-    return adapter.exportPlannerFile(buildDocument({ ...activeStage, build }, activeBuild.name));
-  }, [adapter, activeStage, build, activeBuild.name, t]);
+    return adapter.exportPlannerFile(exportBuildDocument());
+  }, [adapter, exportBuildDocument, t]);
 
   const importSeq = useRef(0);
   const importBuildCode = useCallback(
@@ -226,6 +236,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   return {
     activeRoute,
     routeIntent,
+    treeFullscreen,
+    setTreeFullscreen,
     configField,
     navigate,
     setActiveRoute,
@@ -256,6 +268,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     build,
     importSummary,
     slotItemTexts,
+    exportBuildDocument,
     exportBuildCode,
     exportPlannerFile,
     importBuildCode,

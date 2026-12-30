@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRightIcon, LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
+import { ArrowUpRightIcon, ChevronDownIcon, InfoIcon, LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
@@ -7,6 +7,7 @@ import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
 import type { RouteTarget } from "../../engine/routes";
+import { GemDetailCard } from "./GemDetailCard";
 import {
   isSupportCompatibleWithSkill,
   type CatalogIndex,
@@ -153,6 +154,8 @@ export function SkillEditor({
   } = useBuild();
   const [onlyCompatible, setOnlyCompatible] = useState(true);
   const [rankMetric, setRankMetric] = useState<MetricId | null>(null);
+  const [showMainDetails, setShowMainDetails] = useState(false);
+  const [expandedGemKey, setExpandedGemKey] = useState<string | null>(null);
   const view = useMemo(
     () => inspectGroup(group, build, catalog),
     [group, build, catalog],
@@ -251,11 +254,13 @@ export function SkillEditor({
           const detail = isSupport
             ? info?.support_text && translateSupport(skillId, info.support_text)
             : `Lv.${gem.level}${gem.quality > 0 ? ` · Q${gem.quality}%` : ""}`;
+          const rowKey = `${skillId}-${index}`;
+          const expanded = expandedGemKey === rowKey;
           return (
             <div
-              key={`${skillId}-${index}`}
+              key={rowKey}
               className={cn(
-                "flex flex-wrap items-center justify-between gap-2 rounded-app-sm border px-2.5 py-2",
+                "rounded-app-sm border px-2.5 py-2 space-y-2",
                 !gem.enabled
                   ? "bg-bg/40 opacity-60"
                   : isSupport
@@ -263,77 +268,104 @@ export function SkillEditor({
                     : "border-primary/35 bg-accent/25",
               )}
             >
-              <div className="flex items-center gap-2 min-w-0 flex-1 basis-32">
-                {icon(skillId, info?.base_id)}
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="text-xs font-medium text-fg truncate"
-                      title={name}
-                    >
-                      {name}
-                    </span>
-                    {!isSupport && (
-                      <Badge
-                        variant={
-                          isBuffLikeSkill(skillId, catalog)
-                            ? "primary"
-                            : "neutral"
-                        }
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1 basis-32">
+                  {icon(skillId, info?.base_id)}
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span
+                        className="text-xs font-medium text-fg truncate"
+                        title={name}
                       >
-                        {t(gemRoleKey(info))}
-                      </Badge>
-                    )}
-                  </div>
-                  <div
-                    className="text-[0.6875rem] text-muted truncate tabular-nums"
-                    title={detail}
-                  >
-                    {detail}
+                        {name}
+                      </span>
+                      {!isSupport && (
+                        <Badge
+                          variant={
+                            isBuffLikeSkill(skillId, catalog)
+                              ? "primary"
+                              : "neutral"
+                          }
+                        >
+                          {t(gemRoleKey(info))}
+                        </Badge>
+                      )}
+                    </div>
+                    <div
+                      className="text-[0.6875rem] text-muted truncate tabular-nums"
+                      title={detail}
+                    >
+                      {detail}
+                    </div>
                   </div>
                 </div>
-              </div>
-              <div className="flex max-w-full flex-wrap items-center gap-1.5 ml-auto">
-                {!isSupport && statSetInput(gem, info)}
-                <GemInput
-                  field="level"
-                  owner={name}
-                  value={gem.level}
-                  onChange={(level) =>
-                    group
-                      ? editGem(key, { level })
-                      : setLinkedSupportLevel(skillId, level)
-                  }
-                />
-                {!isSupport && (
+                <div className="flex max-w-full flex-wrap items-center gap-1.5 ml-auto">
+                  {!isSupport && statSetInput(gem, info)}
                   <GemInput
-                    field="quality"
+                    field="level"
                     owner={name}
-                    value={gem.quality}
-                    onChange={(quality) => editGem(index, { quality })}
+                    value={gem.level}
+                    onChange={(level) =>
+                      group
+                        ? editGem(key, { level })
+                        : setLinkedSupportLevel(skillId, level)
+                    }
                   />
-                )}
-                {group && !isSupport && (
-                  <Button size="sm" variant={gem.corrupted ? "danger" : "ghost"}
-                    aria-pressed={!!gem.corrupted} aria-label={`${name} · ${t("items.corrupted")}`}
-                    onClick={() => editGem(index, { corrupted: !gem.corrupted })}>
-                    {t("items.corrupted")}
-                  </Button>
-                )}
-                {group && (
-                  <Switch
-                    aria-label={name}
-                    checked={gem.enabled}
-                    onCheckedChange={(enabled) => editGem(index, { enabled })}
+                  {!isSupport && (
+                    <GemInput
+                      field="quality"
+                      owner={name}
+                      value={gem.quality}
+                      onChange={(quality) => editGem(index, { quality })}
+                    />
+                  )}
+                  {group && !isSupport && (
+                    <Button size="sm" variant={gem.corrupted ? "danger" : "ghost"}
+                      aria-pressed={!!gem.corrupted} aria-label={`${name} · ${t("items.corrupted")}`}
+                      onClick={() => editGem(index, { corrupted: !gem.corrupted })}>
+                      {t("items.corrupted")}
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    aria-expanded={expanded}
+                    aria-label={`${t("skills.detailsToggle")} · ${name}`}
+                    title={t("skills.detailsToggle")}
+                    onClick={() => setExpandedGemKey(expanded ? null : rowKey)}
+                    className={cn(
+                      "shrink-0 p-1.5 rounded-app-sm cursor-pointer transition-colors",
+                      expanded
+                        ? "bg-accent text-primary"
+                        : "text-muted hover:text-fg hover:bg-surface-raised",
+                    )}
+                  >
+                    <InfoIcon className="size-3.5" aria-hidden="true" />
+                  </button>
+                  {group && (
+                    <Switch
+                      aria-label={name}
+                      checked={gem.enabled}
+                      onCheckedChange={(enabled) => editGem(index, { enabled })}
+                    />
+                  )}
+                  <RemoveButton
+                    name={name}
+                    onRemove={() =>
+                      group ? editGem(key, null) : toggleLinkedSupport(skillId)
+                    }
                   />
-                )}
-                <RemoveButton
-                  name={name}
-                  onRemove={() =>
-                    group ? editGem(key, null) : toggleLinkedSupport(skillId)
-                  }
-                />
+                </div>
               </div>
+              {expanded && skillId && (
+                <GemDetailCard
+                  effectId={skillId}
+                  currentLevel={gem.level}
+                  currentQuality={gem.quality}
+                  setIndex={gem.statSetIndex}
+                  isSupport={isSupport}
+                  compact
+                />
+              )}
             </div>
           );
         })}
@@ -403,20 +435,45 @@ export function SkillEditor({
         </div>
 
         {id && (
-          <div className="grid grid-cols-2 sm:grid-cols-[6rem_6rem_minmax(0,1fr)] gap-3 pt-2 border-t border-border max-w-md">
-            {fields.map(([field, fallback, setValue]) => (
-              <GemInput
-                key={field}
-                field={field}
-                value={displayed?.[field] ?? fallback}
-                onChange={(next) =>
-                  primary
-                    ? editGem(primary.index, { [field]: next })
-                    : setValue(next)
-                }
+          <div className="space-y-3 pt-2 border-t border-border">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-[6rem_6rem_minmax(0,1fr)] gap-3 max-w-md flex-1">
+                {fields.map(([field, fallback, setValue]) => (
+                  <GemInput
+                    key={field}
+                    field={field}
+                    value={displayed?.[field] ?? fallback}
+                    onChange={(next) =>
+                      primary
+                        ? editGem(primary.index, { [field]: next })
+                        : setValue(next)
+                    }
+                  />
+                ))}
+                {statSetInput(primary, entry)}
+              </div>
+              <Button
+                size="sm"
+                variant={showMainDetails ? "secondary" : "outline"}
+                aria-expanded={showMainDetails}
+                onClick={() => setShowMainDetails((v) => !v)}
+              >
+                <InfoIcon className="size-3.5" aria-hidden="true" />
+                {t(showMainDetails ? "skills.detailsClose" : "skills.detailsToggle")}
+                <ChevronDownIcon
+                  className={cn("size-3.5 transition-transform", showMainDetails && "rotate-180")}
+                  aria-hidden="true"
+                />
+              </Button>
+            </div>
+            {showMainDetails && (
+              <GemDetailCard
+                effectId={id}
+                currentLevel={displayed?.level ?? build.skill_level?.[1] ?? 20}
+                currentQuality={displayed?.quality ?? build.skill_quality ?? 0}
+                setIndex={displayed?.statSetIndex ?? build.skill_set_index ?? 0}
               />
-            ))}
-            {statSetInput(primary, entry)}
+            )}
           </div>
         )}
 

@@ -80,6 +80,7 @@ function WorkbenchShell() {
   const { t } = useI18n();
   const {
     activeRoute,
+    treeFullscreen,
     editorKey,
     setActiveRoute,
     importBuildCode,
@@ -150,6 +151,7 @@ function WorkbenchShell() {
   }, [importBuildCode, notify, setActiveRoute, t]);
 
   const panelName = t(`nav.${activeRoute}`);
+  const isTreeFullscreen = activeRoute === "tree" && treeFullscreen;
 
   return (
     <div className="min-h-dvh lg:h-dvh w-full bg-bg text-fg flex flex-col lg:overflow-hidden">
@@ -164,7 +166,7 @@ function WorkbenchShell() {
         {t("app.skipToMain")}
       </a>
 
-      <TopBar />
+      {!isTreeFullscreen && <TopBar />}
 
       {saveError && (
         <div role="alert" className="shrink-0 flex flex-wrap items-center gap-2 border-b border-warning/40 bg-surface px-3 py-2 text-xs text-warning">
@@ -180,22 +182,26 @@ function WorkbenchShell() {
       )}
 
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
-        <div
-          className="w-full lg:w-[var(--left-rail-w)] lg:shrink-0 lg:h-full min-w-0"
-          style={{ "--left-rail-w": `${leftRailWidth}px` } as React.CSSProperties}
-        >
-          <ResultsRail />
-        </div>
+        {!isTreeFullscreen && (
+          <>
+            <div
+              className="w-full lg:w-[var(--left-rail-w)] lg:shrink-0 lg:h-full min-w-0"
+              style={{ "--left-rail-w": `${leftRailWidth}px` } as React.CSSProperties}
+            >
+              <ResultsRail />
+            </div>
 
-        <ResizeHandle
-          side="left"
-          width={leftRailWidth}
-          min={LEFT_RAIL_MIN}
-          max={LEFT_RAIL_MAX}
-          defaultWidth={LEFT_RAIL_DEFAULT}
-          label={t("layout.resizeLeftRail")}
-          onChange={handleLeftRailWidth}
-        />
+            <ResizeHandle
+              side="left"
+              width={leftRailWidth}
+              min={LEFT_RAIL_MIN}
+              max={LEFT_RAIL_MAX}
+              defaultWidth={LEFT_RAIL_DEFAULT}
+              label={t("layout.resizeLeftRail")}
+              onChange={handleLeftRailWidth}
+            />
+          </>
+        )}
 
         <main
           key={activeRoute}
@@ -205,7 +211,9 @@ function WorkbenchShell() {
           tabIndex={-1}
           className={
             activeRoute === "tree"
-              ? "min-w-0 min-h-0 h-[78dvh] lg:flex-1 lg:h-full overflow-hidden relative"
+              ? isTreeFullscreen
+                ? "min-w-0 min-h-0 h-dvh flex-1 overflow-hidden relative"
+                : "min-w-0 min-h-0 h-[78dvh] lg:flex-1 lg:h-full overflow-hidden relative"
               : "flex-1 min-w-0 min-h-0 lg:overflow-y-auto px-3 sm:px-6 xl:px-8 py-4 sm:py-5"
           }
         >

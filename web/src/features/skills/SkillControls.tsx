@@ -49,6 +49,27 @@ const SKILL_TAG_LABELS: Record<string, [string, string, string]> = {
   ShieldSkill: ["Shield", "盾牌", "盾牌"],
 };
 
+const PICKER_FILTER_TAGS = [
+  "Attack",
+  "Spell",
+  "Melee",
+  "Projectile",
+  "Area",
+  "Physical",
+  "Fire",
+  "Cold",
+  "Lightning",
+  "Chaos",
+  "Minion",
+  "Duration",
+  "Aura",
+  "Curse",
+] as const;
+
+export function skillTagLabel(tag: string, locale: Locale): string {
+  return SKILL_TAG_LABELS[tag]?.[LOCALES.indexOf(locale)] ?? tag;
+}
+
 export function skillTags(types: string[], locale: Locale, preview = false) {
   const index = LOCALES.indexOf(locale);
   const tags = preview
@@ -95,17 +116,39 @@ export function SkillPicker({
   const { localizeSkill, localizeMinion } = useBuild();
   const icon = useSkillIcon();
   const [query, setQuery] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [prompt, limit] = PICKERS[kind];
   const placeholder = t(prompt);
   const first = kind === "first";
   const grid = kind === "socket" || kind === "support";
+  const supportsTagFilter = kind === "first" || kind === "group" || kind === "socket" || kind === "support";
+  const availableTags = useMemo(() => {
+    if (!supportsTagFilter || !items?.length) return [];
+    const present = new Set<string>();
+    for (const item of items) {
+      for (const tag of item.types ?? []) present.add(tag);
+    }
+    return PICKER_FILTER_TAGS.filter((tag) => present.has(tag));
+  }, [supportsTagFilter, items]);
+  const activeTags = useMemo(
+    () => selectedTags.filter((tag) => availableTags.includes(tag as (typeof PICKER_FILTER_TAGS)[number])),
+    [selectedTags, availableTags],
+  );
+  const toggleTag = (tag: string) =>
+    setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
+
   const localize = kind === "minion" ? localizeMinion : localizeSkill;
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q && !first) return [];
+    if (!q && !first && activeTags.length === 0) return [];
     const matches = [];
     for (const item of items ?? []) {
-      if (!q && !item.base_id) continue;
+      if (!q && activeTags.length === 0 && !item.base_id) continue;
+      if (
+        activeTags.length > 0 &&
+        !activeTags.every((tag) => item.types?.includes(tag))
+      )
+        continue;
       const label = localize(item.id, item.name);
       if (
         q &&
@@ -118,7 +161,7 @@ export function SkillPicker({
       if (matches.length === limit) break;
     }
     return matches;
-  }, [query, first, items, localize, kind, limit]);
+  }, [query, first, activeTags, items, localize, kind, limit]);
 
   return (
     <Command
@@ -141,6 +184,42 @@ export function SkillPicker({
           className="w-full min-w-0 h-[var(--control-h)] pl-8 pr-2 rounded-app-sm border border-border-input bg-surface-raised text-fg text-base sm:text-xs placeholder:text-muted focus:border-primary"
         />
       </div>
+      {availableTags.length > 0 && (
+        <div
+          role="group"
+          aria-label={t("skills.tagFilterLabel")}
+          className="mt-1.5 flex flex-wrap items-center gap-1"
+        >
+          {availableTags.map((tag) => {
+            const on = activeTags.includes(tag);
+            return (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggleTag(tag)}
+                className={cn(
+                  "px-2 py-0.5 rounded-full border text-[0.6875rem] cursor-pointer transition-colors",
+                  on
+                    ? "border-primary/60 bg-accent text-accent-fg font-semibold"
+                    : "border-border bg-bg/60 text-muted hover:text-fg hover:border-border-strong",
+                )}
+              >
+                {skillTagLabel(tag, locale)}
+              </button>
+            );
+          })}
+          {activeTags.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedTags([])}
+              className="px-1.5 py-0.5 text-[0.6875rem] text-muted hover:text-fg underline cursor-pointer"
+            >
+              {t("skills.tagFilterClear")}
+            </button>
+          )}
+        </div>
+      )}
       <CommandList
         className={cn(
           "mt-2 overflow-y-auto overscroll-contain empty:hidden",
