@@ -977,6 +977,9 @@ pub(crate) fn resolve_build_with_pack(
     }
 }
 
+const LIFE_TO_TOUGHNESS: &str =
+    "combined_life_+%_instead_applies_%_to_monster_difficulty_tankiness_+%";
+
 // Only a single damageable summon with an ordinary life pool can spend that
 // life directly. Squire diverts life scaling into monster tankiness instead.
 fn is_single_companion(s: &crate::SkillStatSetRecord) -> bool {
@@ -984,7 +987,7 @@ fn is_single_companion(s: &crate::SkillStatSetRecord) -> bool {
         && has_ci(&s.skill_types, "Companion")
         && has_ci(&s.skill_types, "CreatesCompanion")
         && !has_ci(&s.skill_types, "MinionsAreUndamagable")
-        && s.constant("combined_life_+%_instead_applies_%_to_monster_difficulty_tankiness_+%") == 0.
+        && s.constant(LIFE_TO_TOUGHNESS) == 0.
         && (s.constant("skill_desired_amount_override") == 1.
             || s.constant("skill_desired_initial_amount") == 1.)
 }
@@ -2391,8 +2394,7 @@ impl<'a> ResolveCtx<'a> {
             if let Some(ms) = hit_interval_ms {
                 out.hit_rate_override = Some(1000.0 / ms);
             }
-            // Companion-only base attributes (e.g. SquireCompanionPlayer's `additional_all_attributes`)
-            // belong to the companion via `resolve_squire()`, never the player's own attribute pool.
+            // The Squire's equipment requirements use its own attributes, never the player's.
             if set
                 .implicit_stats
                 .iter()
@@ -2584,22 +2586,20 @@ impl<'a> ResolveCtx<'a> {
     fn resolve_squire(&mut self) {
         let pack = self.pack;
         let sq_lvl = u16::from(self.out.level).saturating_sub(1).clamp(1, 100);
-        let ml = pack.monster_level(sq_lvl);
-        let var =
-            find_minion_variety(pack, "Metadata/Monsters/Companions/SquirePlayerSummoned").ok();
-        let life_mult = var.map_or(0.10, |v| f64::from(v.life_mult.max(0)) / 100.0);
-        let crit_bp = var.map_or(500.0, |v| f64::from(v.attack_crit_bp));
-        let base_str_life = pack
-            .find_skill_level("SquireCompanionPlayer", 0, 20)
-            .and_then(|r| {
-                r.level_stats
-                    .iter()
-                    .find_map(|(k, v)| (k == "additional_all_attributes").then(|| f64::from(*v)))
-            })
-            .unwrap_or(0.0)
-            * 2.0;
-        let base_life =
-            ml.map_or(500.0, |m| f64::from(m.ally_life.max(0)) * life_mult) + base_str_life;
+        let id = "SquireCompanionPlayer";
+        let variety = "Metadata/Monsters/Companions/SquirePlayerSummoned";
+        let Some(ml) = pack.monster_level(sq_lvl) else {
+            return self
+                .unsup
+                .log("squire", id, f64::from(sq_lvl), "unknown_monster_level");
+        };
+        let Ok(var) = find_minion_variety(pack, variety) else {
+            return self.unsup.log0("squire", variety, "unknown_minion_variety");
+        };
+        let Some(skill) = pack.primary_skill_set(id) else {
+            return self.unsup.log0("squire", id, "unknown_active_skill");
+        };
+        let base_life = (f64::from(ml.ally_life) * f64::from(var.life_mult) / 100.).floor();
         let is_main = self
             .out
             .skill_level
@@ -2610,7 +2610,9 @@ impl<'a> ResolveCtx<'a> {
             base_damage: 4.0,
             base_aps: 1.2,
             base_life,
-            base_crit_pct: crit_bp / 100.0,
+            base_crit_pct: f64::from(var.attack_crit_bp) / 100.,
+            life_to_toughness_pct: skill.constant(LIFE_TO_TOUGHNESS),
+            damage_taken_final_pct: skill.constant("active_skill_minion_damage_taken_+%_final"),
             base_elem_resist: 30.0,
             damage_type: Some(crate::types::DamageType::Physical),
             skill_types: vec![

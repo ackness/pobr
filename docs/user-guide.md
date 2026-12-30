@@ -18,7 +18,7 @@ Open [pobr.win](https://pobr.win) in a browser. Start with the [Arc Witch](examp
 2. Paste a PoB2 code, share link, WeGame bundle or in-game Build Planner v1 JSON. Open or drop a single `.build`, `.json` or plain-text `.txt` file. Press Ctrl+Enter or ⌘+Enter to submit pasted text.
 3. Review the class, main skill and unmatched item count. Check **Coverage Gate** for missing mechanics.
 
-WeGame shares show gem levels with linked bonuses included. The editor displays the base level so switching groups applies the bonus once. Check **Config** for encounter conditions. Open **Items → Squire Equipment** to fill in missing Squire gear. The Squire has separate hand, helmet, body, glove and boot slots.
+WeGame shares show gem levels with linked bonuses included. The editor displays the base level so switching groups applies the bonus once. Check **Config** for encounter conditions. Open **Items → Squire Equipment** to fill in missing Squire gear. The Squire has separate hand, helmet, body, glove and boot slots. Its Strength does not grant Life. Increases and reductions to its maximum Life modify Toughness, while flat Life and more or less Life modifiers change its Life pool. The Strength modifier readout excludes innate and socketed gem attributes.
 
 For a first comparison, leave the imported skill selected and pin the result in **Compare**. Change one piece of equipment or one passive route. Check the loss in defences alongside the damage change.
 

@@ -1551,6 +1551,7 @@ export const messages = {
     "召唤物死亡延迟（秒）",
     "召喚物死亡延遲（秒）",
   ],
+  "local.squire_added_strength": ["Squire Strength from modifiers", "词缀提供的侍从力量", "詞綴提供的侍從力量"],
   "local.minion_damage_taken_mult": ["Minion damage taken", "召唤物承受伤害", "召喚物承受傷害"],
   "local.minion_duration_seconds": ["Minion duration (s)", "召唤物持续时间（秒）", "召喚物持續時間（秒）"],
   "local.minion_armour": ["Minion armour", "召唤物护甲", "召喚物護甲"],

@@ -19,6 +19,10 @@ pub struct MinionSpec {
     #[serde(skip)]
     pub commanded: bool,
     pub base_life: f64,
+    #[serde(skip)]
+    pub life_to_toughness_pct: f64,
+    #[serde(skip)]
+    pub damage_taken_final_pct: f64,
     pub base_armour: f64,
     pub base_evasion: f64,
     pub base_crit_pct: f64,
@@ -47,6 +51,8 @@ impl Default for MinionSpec {
             cooldown_ms: None,
             commanded: false,
             base_life: 0.0,
+            life_to_toughness_pct: 0.,
+            damage_taken_final_pct: 0.,
             base_armour: 0.0,
             base_evasion: 0.0,
             base_crit_pct: 5.0,
@@ -113,9 +119,32 @@ impl MinionSpec {
     }
 
     pub(crate) fn max_life(&self, mv: super::ModView<'_>, ctx: TagMask) -> f64 {
+        if self.is_squire {
+            // Squire Strength grants no Life. Toughness replaces increases and reductions only.
+            if self.life_to_toughness_pct == 0. {
+                return mv.eval(ModKey::Life, ctx, self.base_life).max(0.);
+            }
+            let (flat, _, more, override_life, total) = mv.agg(ModKey::Life, ctx);
+            return (override_life.unwrap_or((self.base_life + flat) * more) + total).max(0.);
+        }
         let strength = mv.eval(ModKey::Strength, ctx, 0.).max(0.);
         mv.eval(ModKey::Life, ctx, self.base_life.max(0.) + strength * 2.)
             .max(0.)
+    }
+
+    fn damage_taken(&self, mv: super::ModView<'_>, life_ctx: TagMask, ctx: TagMask) -> f64 {
+        let taken =
+            mv.mult(ModKey::DamageTaken, ctx) * (1. + self.damage_taken_final_pct / 100.).max(0.);
+        if self.life_to_toughness_pct == 0. {
+            return taken;
+        }
+        let inc = mv.inc(ModKey::Life, life_ctx);
+        let toughness = inc * self.life_to_toughness_pct / 10_000.;
+        if toughness >= 0. {
+            taken / (1. + toughness)
+        } else {
+            taken * (1. - toughness)
+        }
     }
 
     pub(crate) fn resist(&self, mv: super::ModView<'_>, actor: TagMask, dt: DamageType) -> f64 {
@@ -163,7 +192,11 @@ impl MinionSpec {
             let degen = max_life
                 * (self_fire / 100.)
                 * (1. - fire_res / 100.).max(0.)
-                * mv.mult(ModKey::DamageTaken, actor | TagMask::FIRE | TagMask::DOT);
+                * self.damage_taken(
+                    mv,
+                    self.skill_context(build, actor),
+                    actor | TagMask::FIRE | TagMask::DOT,
+                );
             put("minion_self_fire_degen", degen);
         }
         let legion_pct = mv.eval(ModKey::InfernalLegionLifePct, actor | TagMask::FIRE, 0.);
@@ -451,6 +484,12 @@ pub(super) fn evaluate_minion(
     let mv = actors.mods.view(TargetSel::Minion, snap);
     let ev = mv.for_target(TargetSel::Enemy);
     let max_life = m.max_life(mv, base_ctx);
+    if m.is_squire {
+        let added = mv.eval(ModKey::Strength, base_ctx, 0.);
+        if added != 0. {
+            report.insert("squire_added_strength".into(), added);
+        }
+    }
     mv.report_ground(base_ctx, |name, value| {
         report.insert(format!("minion_{name}"), value);
     });
@@ -462,7 +501,7 @@ pub(super) fn evaluate_minion(
     let movement = mv.mult(ModKey::MovementSpeed, actor | TagMask::MOVE);
     multiplier("movement_speed", movement * 100.);
     multiplier("area", mv.mult(ModKey::AreaOfEffect, base_ctx) * 100.);
-    multiplier("damage_taken", mv.mult(ModKey::DamageTaken, actor) * 100.);
+    multiplier("damage_taken", m.damage_taken(mv, base_ctx, actor) * 100.);
     for (name, kind) in [
         ("stun_buildup", TagMask::STUN),
         ("pin_buildup", TagMask::PIN),

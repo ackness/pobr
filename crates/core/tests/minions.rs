@@ -1192,8 +1192,21 @@ Implicits: 0
     );
     approx(bare[&MinionAps], 1.2);
     approx(full[&MinionAps], 1.5);
-    // +100 Life + 40*2 Str = +180 flat Life on Squire!
-    approx(full[&MinionMaxLife] - bare[&MinionMaxLife], 180.0);
+    // The equipment grants 100 Life. Its 40 Strength belongs to the Squire's attributes.
+    approx(equipped.skill_use["squire_added_strength"], 40.);
+    approx(full[&MinionMaxLife] - bare[&MinionMaxLife], 100.);
+    approx(equipped.skill_use["minion_damage_taken_mult"], 20.);
+    let mut tough = imp.build.clone();
+    tough.level = 96;
+    add_stat(&mut tough, "size", "minions_are_gigantic", 1.);
+    for (inc, taken) in [(25., 16.), (-25., 25.)] {
+        let mut b = tough.clone();
+        add_stat(&mut b, "toughness", "companion_maximum_life_+%", inc);
+        let r = eval_pack(&pack, b, &[MinionMaxLife]);
+        // Level 95 ally life 15629, 10% base and 20% more life.
+        approx(r.metrics[&MinionMaxLife], (1562. + 100.) * 1.2);
+        approx(r.skill_use["minion_damage_taken_mult"], taken);
+    }
     // Base 30% + 30% all elem res = 60% Squire elemental resist!
     approx(bare[&MinionElemResist], 30.0);
     approx(full[&MinionElemResist], 60.0);
@@ -1616,7 +1629,7 @@ fn track1c_minions_allies_and_presence_mechanics() {
     add_stat(&mut spark_squire, "m_dur", "base_minion_duration_+%", 20.);
     let ss_r = eval_pack(&pack, spark_squire, &[CombinedDps, MinionDps]);
     assert!(!ss_r.skill_use.contains_key("minion_duration_seconds"));
-    assert!(!ss_r.skill_use.contains_key("minion_damage_taken_mult"));
+    approx(ss_r.skill_use["minion_damage_taken_mult"], 20.); // Only the Squire’s native mitigation.
     assert_rejected_stat(&ss_r, "unexecuted_mod_key", "base_minion_duration_+%");
     assert_rejected_stat(
         &ss_r,
