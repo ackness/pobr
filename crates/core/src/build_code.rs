@@ -571,6 +571,59 @@ impl<'a> ItemDecodeSink<'a> {
         dst.last_mut()
     }
 
+    fn filter_runes(&self, runes: &[String]) -> Vec<String> {
+        match self.pack {
+            Some(pack) => runes
+                .iter()
+                .filter(|r| !crate::augments::is_skill_gem_name(pack, r))
+                .cloned()
+                .collect(),
+            None => runes.to_vec(),
+        }
+    }
+
+    fn resolve_augments(
+        &mut self,
+        hdr: &ItemHeaderInfo,
+        base: Option<&crate::pack::BaseItemRecord>,
+        n: usize,
+        prefix: &str,
+        rows: &mut [(usize, LineDecode)],
+    ) -> Option<Box<crate::Augments>> {
+        let Some(pack) = self.pack else {
+            return (!hdr.runes.is_empty())
+                .then(|| Box::new(crate::Augments::new(hdr.runes.clone())));
+        };
+        let class = hdr.socket_class?;
+        let names = self.filter_runes(&hdr.runes);
+        if names.is_empty() && n == 0 {
+            crate::Augments::strip_empty_socket_mods(rows);
+            return None;
+        }
+        match crate::Augments::new(names).normalize(
+            rows,
+            n,
+            class,
+            base.map(|b| (b, hdr.unique)),
+            pack,
+        ) {
+            Ok(aug) => (!aug.names.is_empty()).then_some(aug),
+            Err(missing) => {
+                let src = format!("{prefix}_augments");
+                if missing.is_empty() {
+                    self.unsupported
+                        .log0(src, "socket_grants", "unverified_socket_grants");
+                } else {
+                    for stat_id in missing {
+                        self.unsupported
+                            .log0(&src, stat_id, "unverified_socket_grants");
+                    }
+                }
+                None
+            }
+        }
+    }
+
     fn decode_lines(
         &mut self,
         text: &str,
@@ -586,8 +639,9 @@ impl<'a> ItemDecodeSink<'a> {
     ) -> Result<Option<Box<crate::Augments>>, String> {
         if text.is_empty() || (!mods.is_empty() && mods.iter().all(|m| m.bonded)) {
             return Ok(item.and_then(|(hdr, _, _, _)| {
-                ((hdr.socket_class.is_some() || self.pack.is_none()) && !hdr.runes.is_empty())
-                    .then(|| Box::new(crate::Augments::new(hdr.runes.clone())))
+                let names = self.filter_runes(&hdr.runes);
+                ((hdr.socket_class.is_some() || self.pack.is_none()) && !names.is_empty())
+                    .then(|| Box::new(crate::Augments::new(names)))
             }));
         }
         let Some(dec) = self.decoder else {
@@ -606,53 +660,8 @@ impl<'a> ItemDecodeSink<'a> {
         if let Some((_, _, runes, _)) = item {
             rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
         }
-        let augments = if let Some((hdr, base, n, _)) = item {
-            if let Some(pack) = self.pack {
-                if let Some(class) = hdr.socket_class {
-                    if hdr.runes.is_empty() {
-                        if n == 0 {
-                            crate::Augments::strip_empty_socket_mods(&mut rows);
-                        }
-                        None
-                    } else {
-                        match crate::Augments::new(hdr.runes.clone()).normalize(
-                            &mut rows,
-                            n,
-                            class,
-                            base.map(|b| (b, hdr.unique)),
-                            pack,
-                        ) {
-                            Ok(aug) => Some(aug),
-                            Err(missing) => {
-                                let src = format!("{prefix}_augments");
-                                if missing.is_empty() {
-                                    self.unsupported.log0(
-                                        src,
-                                        "socket_grants",
-                                        "unverified_socket_grants",
-                                    );
-                                } else {
-                                    for stat_id in missing {
-                                        self.unsupported.log0(
-                                            &src,
-                                            stat_id,
-                                            "unverified_socket_grants",
-                                        );
-                                    }
-                                }
-                                None
-                            }
-                        }
-                    }
-                } else {
-                    None
-                }
-            } else {
-                (!hdr.runes.is_empty()).then(|| Box::new(crate::Augments::new(hdr.runes.clone())))
-            }
-        } else {
-            None
-        };
+        let augments = item
+            .and_then(|(hdr, base, n, _)| self.resolve_augments(hdr, base, n, prefix, &mut rows));
         if let Some(pack) = self.pack {
             explicit_effects(&mut rows, mods, pack);
         }

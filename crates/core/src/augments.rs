@@ -500,6 +500,18 @@ impl Augments {
         Ok((matched, false))
     }
 
+    fn strip_skill_gems(&mut self, pack: &GamePack) {
+        self.names.retain(|name| !is_skill_gem_name(pack, name));
+    }
+
+    fn is_empty_unconfigured(&self) -> bool {
+        self.names.is_empty()
+            && self.as_if.is_none()
+            && self.soul_core_as_well.is_none()
+            && !self.idol_bonded
+            && self.effects.is_empty()
+    }
+
     // Accept raw OR final values for the whole item. Never scale an unverified subset.
     pub(crate) fn normalize(
         mut self,
@@ -509,6 +521,7 @@ impl Augments {
         base_check: Option<(&BaseItemRecord, Option<bool>)>,
         pack: &GamePack,
     ) -> Result<Box<Self>, Vec<String>> {
+        self.strip_skill_gems(pack);
         let end = rows.partition_point(|(line, _)| *line < rune_lines);
         let (runes, mods) = rows.split_at_mut(end);
         let mut consumed = Vec::new();
@@ -595,6 +608,7 @@ impl Augments {
         base_check: Option<(&BaseItemRecord, Option<bool>)>,
         pack: &GamePack,
     ) -> Result<(Box<Self>, usize), Vec<String>> {
+        self.strip_skill_gems(pack);
         let mut control_locs = Vec::new();
         for (pi, pkt) in mod_packets.iter().enumerate() {
             for (si, stat) in pkt.slots.iter().enumerate() {
@@ -1018,6 +1032,56 @@ fn normalize_augment_packets(
     }
 }
 
+pub(crate) fn is_skill_gem_name(pack: &GamePack, name: &str) -> bool {
+    !pack.socket_grants.contains_key(name)
+        && pack
+            .base_items
+            .iter()
+            .any(|b| b.name == name && (b.id.contains("/Gems/") || b.id.contains("/Gem/")))
+}
+
+fn has_rune_sibling(packets: &[SourcePacket], idx: usize) -> bool {
+    let pkt = &packets[idx];
+    let rune_id = format!("{}_rune", pkt.instance_id.0);
+    packets.iter().any(|p| {
+        !p.instance_id.is_squire()
+            && p.provenance.augments.is_none()
+            && p.instance_id.0 == rune_id
+            && p.domain.slot() == pkt.domain.slot()
+            && p.provenance.entity_id == pkt.provenance.entity_id
+            && p.provenance.ring == pkt.provenance.ring
+            && !p.slots.is_empty()
+    })
+}
+
+// Strip non-augment skill gem names from `provenance.augments` before empty-socket and
+// Bonded/Fox-Idol resolution so direct `BuildSpec`/JSON callers match importer behavior.
+fn strip_skill_gem_augments(build: &mut BuildSpec, pack: &GamePack) {
+    let mut drop_empty = Vec::new();
+    for idx in 0..build.packets.len() {
+        if build.packets[idx].instance_id.is_squire()
+            || build.packets[idx].provenance.augments.is_none()
+        {
+            continue;
+        }
+        let has_rune = has_rune_sibling(&build.packets, idx);
+        let pkt = &mut build.packets[idx];
+        let Some(aug) = pkt.provenance.augments.as_deref_mut() else {
+            continue;
+        };
+        aug.strip_skill_gems(pack);
+        if aug.is_empty_unconfigured() && !has_rune {
+            pkt.provenance.augments = None;
+            if pkt.slots.is_empty() {
+                drop_empty.push(idx);
+            }
+        }
+    }
+    for idx in drop_empty.into_iter().rev() {
+        build.packets.remove(idx);
+    }
+}
+
 fn count_socket_augments(
     names: &[String],
     instance_id: &str,
@@ -1036,12 +1100,7 @@ fn count_socket_augments(
             Some("Rune") => runes += 1.,
             Some("Idol") => idols += 1.,
             // A code can list a skill gem in a socket. It is not an augment.
-            None if !bonded
-                && !pack
-                    .base_items
-                    .iter()
-                    .any(|b| b.name == *name && b.id.contains("/Gems/")) =>
-            {
+            None if !bonded && !is_skill_gem_name(pack, name) => {
                 issues.log0(instance_id, name, "unknown_socket_grants");
             }
             _ => {}
@@ -1177,6 +1236,7 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
     } else {
         0.
     };
+    strip_skill_gem_augments(build, pack);
     strip_empty_socket_category_packets(build);
     let (item_runes, idols) = apply_item_augments(build, pack, bonded, issues);
     runes += item_runes;

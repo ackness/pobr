@@ -8377,3 +8377,203 @@ fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_
         assert_reason(&imp.eval(bad, &[CombinedDps]), "inapplicable_support");
     }
 }
+
+#[test]
+fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lines_fail_closed() {
+    let imp = imports();
+    const BONE_WAND: &str = "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand2";
+
+    // 1. BD#67: Bone Wand with `Rune: Bone Blast` (singular `/Gem/SkillGemBoneBlast`):
+    //    both non-Shaman and Shaman (`Bonded`) resolve with zero `unknown_socket_grants`
+    //    and zero socketed runes.
+    let wand_raw = "Rarity: RARE\nRapture Branch\nBone Wand\nSockets: S\nRune: Bone Blast\nLevelReq: 0\nImplicits: 2\nGrants Skill: Level 18 Bone Blast\nGrants Skill: Level 18 Elemental Discharge\n+25% to Cold Resistance";
+    let wand_imp = imp.gear_import(&[("Weapon 1", wand_raw)]);
+    assert!(
+        wand_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        wand_imp.build.import_unsupported
+    );
+    assert!(
+        wand_imp
+            .build
+            .packets
+            .iter()
+            .all(|p| p.provenance.augments.is_none()),
+        "skill-gem-only Rune header must not attach provenance.augments"
+    );
+    let mut wand = wand_imp.build;
+    add_stat(
+        &mut wand,
+        "r",
+        "resist_all_elements_%_per_socketed_rune",
+        5.,
+    );
+    let r_plain = checked(imp.eval(wand.clone(), &[ColdRes, FireRes]));
+    approx(r_plain.metrics[&ColdRes], -60. + 25.);
+    approx(r_plain.metrics[&FireRes], -60.);
+    let mut wand_shaman = wand;
+    add_stat(
+        &mut wand_shaman,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let r_shaman = checked(imp.eval(wand_shaman, &[ColdRes, FireRes]));
+    approx(r_shaman.metrics[&ColdRes], -60. + 25.);
+    approx(r_shaman.metrics[&FireRes], -60.);
+
+    // 2. Normal Bone Wand with ONLY `Grants Skill:` implicits + `Rune: Bone Blast` (no explicit mods)
+    //    drops its empty marker packet in `augments::apply` with zero `empty_packet` or `unknown_socket_grants`.
+    let bare_wand_raw = "Rarity: NORMAL\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\nGrants Skill: Level 18 Bone Blast";
+    let mut bare_wand = imp.gear(&[("Weapon 1", bare_wand_raw)]);
+    checked(imp.eval(bare_wand.clone(), &[MaxLife]));
+    add_stat(
+        &mut bare_wand,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    checked(imp.eval(bare_wand, &[MaxLife]));
+
+    // 3. Mixed skill gem + real augment (`Rune: Bone Blast` + `Rune: Perfect Body Rune`):
+    //    skill gem is ignored, Perfect Body Rune scales (+90 -> +144), counts as 1 rune,
+    //    and Shaman `Bonded` applies cleanly (+32 Life/Mana).
+    let mixed_raw = "Rarity: RARE\nTest\nGold Gloves\nSockets: S S\nRune: Bone Blast\nRune: Perfect Body Rune\nImplicits: 1\n{enchant}{rune}+90 to maximum Life\n60% increased effect of Socketed Augment Items";
+    let mixed_imp = imp.gear_import(&[("Gloves", mixed_raw)]);
+    assert!(
+        mixed_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        mixed_imp.build.import_unsupported
+    );
+    let mut mixed = mixed_imp.build;
+    add_stat(
+        &mut mixed,
+        "r",
+        "resist_all_elements_%_per_socketed_rune",
+        5.,
+    );
+    let r_mixed = checked(imp.eval(mixed.clone(), &[MaxLife, FireRes]));
+    approx(r_mixed.metrics[&FireRes], -60. + 5.);
+    let mixed_life: Vec<_> = stat_sources(&mixed, "base_maximum_life")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(mixed_life, [144.]);
+    add_stat(
+        &mut mixed,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let r_mixed_shaman = checked(imp.eval(mixed, &[MaxLife, FireRes]));
+    approx(
+        r_mixed_shaman.metrics[&MaxLife] - r_mixed.metrics[&MaxLife],
+        32.,
+    );
+
+    // 4. Direct `BuildSpec` / `ui_slot:*` callers: skill gem stripped cleanly when no `_rune` sibling,
+    //    but unverified `_rune` sibling + control stat still fails closed with `unverified_socket_grants`.
+    let mut direct_aug = pobr_core::Augments::default();
+    direct_aug.names = vec!["Bone Blast".into()];
+    let direct_clean = BuildSpec {
+        equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
+        skip_base_implicits: true,
+        packets: vec![
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::WeaponMain,
+                },
+                provenance: pobr_core::Provenance {
+                    entity_id: BONE_WAND.into(),
+                    augments: Some(Box::new(direct_aug.clone())),
+                    ..Default::default()
+                },
+                ..item_pkt(
+                    "ui_slot:weapon1",
+                    SlotKind::WeaponMain,
+                    &[("base_cold_damage_resistance_%", 15., false)],
+                )
+            },
+            passive_pkt(
+                "shaman",
+                &[("ascendancy_shaman_gain_additional_socketable_mods", 1.)],
+            ),
+        ],
+        ..Default::default()
+    };
+    let r_direct = checked(imp.eval(direct_clean, &[ColdRes]));
+    approx(r_direct.metrics[&ColdRes], 15.);
+
+    let direct_unverified = BuildSpec {
+        equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
+        skip_base_implicits: true,
+        packets: vec![
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::WeaponMain,
+                },
+                provenance: pobr_core::Provenance {
+                    entity_id: BONE_WAND.into(),
+                    augments: Some(Box::new(direct_aug)),
+                    ..Default::default()
+                },
+                ..item_pkt(
+                    "ui_slot:weapon1",
+                    SlotKind::WeaponMain,
+                    &[("local_socketed_items_effect_+%", 60., true)],
+                )
+            },
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::WeaponMain,
+                },
+                provenance: pobr_core::Provenance {
+                    entity_id: BONE_WAND.into(),
+                    mod_tags: Some("".into()),
+                    ..Default::default()
+                },
+                ..item_pkt(
+                    "ui_slot:weapon1_rune",
+                    SlotKind::WeaponMain,
+                    &[("base_maximum_life", 90., false)],
+                )
+            },
+        ],
+        ..Default::default()
+    };
+    assert_reason(
+        &imp.eval(direct_unverified, &[MaxLife]),
+        "unverified_socket_grants",
+    );
+
+    // PoB2 XML with skill-gem-only `Rune:` + unverified `{rune}` line + control stat fails closed
+    // without discarding or scaling the `{rune}` line.
+    let unverified_xml = "Rarity: RARE\nBad Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}+90 to maximum Life\n60% increased effect of Socketed Augment Items";
+    let unverified_imp = imp.gear_import(&[("Weapon 1", unverified_xml)]);
+    assert!(has_import_issue(
+        &unverified_imp.build,
+        "unverified_socket_grants"
+    ));
+    let life_vals: Vec<_> = stat_sources(&unverified_imp.build, "base_maximum_life")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(life_vals, [90.]);
+
+    // 5. Negative: genuinely unknown rune names MUST still fail closed with `unknown_socket_grants`
+    //    for both non-Shaman and Shaman builds.
+    let unknown_raw = "Rarity: RARE\nUnknown Wand\nBone Wand\nSockets: S\nRune: Unknown Rune\nImplicits: 0\n+25% to Cold Resistance";
+    let mut unknown = imp.gear(&[("Weapon 1", unknown_raw)]);
+    assert_reason(
+        &imp.eval(unknown.clone(), &[ColdRes]),
+        "unknown_socket_grants",
+    );
+    add_stat(
+        &mut unknown,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    assert_reason(&imp.eval(unknown, &[ColdRes]), "unknown_socket_grants");
+}
