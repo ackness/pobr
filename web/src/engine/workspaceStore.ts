@@ -122,6 +122,9 @@ const optionalNumber = (v: unknown) => v == null || Number.isFinite(v);
 const strings = (v: unknown) => Array.isArray(v) && v.every(isText);
 const stringPair = (v: unknown) => strings(v) && v.length === 2;
 const namedValue = (v: unknown) => Array.isArray(v) && v.length === 2 && isText(v[0]) && Number.isFinite(v[1]);
+const activeGemTuple = (v: unknown) =>
+  Array.isArray(v) && v.length === 3 && isText(v[0]) &&
+  Number.isInteger(v[1]) && v[1] >= 0 && v[1] <= 0xffff_ffff && isBoolean(v[2]);
 const indexedPair = (v: unknown) => Array.isArray(v) && v.length === 2 && Number.isInteger(v[0]);
 const numbers = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every(Number.isFinite);
 const integers = (v: unknown) => Array.isArray(v) && v.every(Number.isInteger);
@@ -240,6 +243,7 @@ function validStage(s: BuildStageEntry) {
     optionalMap(b.buff_group_actives, strings) &&
     [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports, b.linked_group_actives]
       .every((v) => optionalList(v, isText)) &&
+    optionalList(b.linked_group_active_gems, activeGemTuple) &&
     [b.linked_support_levels, b.linked_group_supports, b.active_buffs, b.active_buff_qualities]
       .every((v) => optionalList(v, namedValue)) &&
     optionalList(s.weaponSetSlotIds, (set) => record(set) && optionalText(set.weapon1) && optionalText(set.weapon2) &&

@@ -9,6 +9,7 @@ import {
   groupProjectsBuff,
   isGroupActiveInSet,
   recordBuffOrder,
+  suppressionKey,
   syncDetachedMeta,
   syncSkillGroups,
   withBuffMeta,
@@ -155,6 +156,7 @@ export function useBuildEdits(
             delete next.skill_set_index;
             delete next.skill_corrupted;
             delete next.skill_parent;
+            delete next.linked_group_active_gems;
             delete next.trigger_group;
             delete next.skill_detached_from_meta;
           }
@@ -213,7 +215,7 @@ export function useBuildEdits(
           const idx = list.findIndex(([id]) => id === effectId);
           const ws = stage.activeWeaponSet ?? 1;
           const groups = stage.skillGroups ?? [];
-          const projectsInSet = groups.some((g) =>
+          const projectingGroups = groups.filter((g) =>
             catalog
               ? groupProjectsBuff(g, effectId, catalog, ws)
               : isGroupActiveInSet(g, ws) &&
@@ -228,12 +230,17 @@ export function useBuildEdits(
             list.splice(idx, 1);
             clearBuffSideFields(next, effectId);
             // Only suppress buffs projected by an active group in this weapon set.
-            if (projectsInSet) suppressed.add(effectId);
+            for (const g of projectingGroups) {
+              suppressed.add(suppressionKey(g.id, effectId));
+            }
             if (!inAnyGroup) buffOrder = buffOrder.filter((id) => id !== effectId);
             next.active_buffs = list;
           } else {
             list.push([effectId, Math.max(1, Math.min(40, Math.round(level)))]);
             next.active_buffs = list;
+            for (const g of projectingGroups) {
+              suppressed.delete(suppressionKey(g.id, effectId));
+            }
             suppressed.delete(effectId);
             buffOrder = recordBuffOrder(
               buffOrder.filter((id) => id !== effectId),
