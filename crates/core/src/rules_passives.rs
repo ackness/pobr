@@ -491,8 +491,36 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         let op = modifier(T::Player, key, mode, req, TM::INDIRECT, value, tags);
         reg.register_single(id, vec![op])?;
     }
+    // A party member's break does not grant effects that require your own full break.
+    #[rustfmt::skip]
+    let full_break = [
+        ("maim_enemy_on_full_armour_break", K::Flag(F::EnemyMaimed), FLAG, 1.),
+        ("enemies_you_fully_armour_break_count_as_on_full_life", K::Flag(F::EnemyCountsAsFullLife), FLAG, 1.),
+        ("broken_armour_enemies_cannot_regenerate_life", K::EnemyLifeRegen, MORE, -100.),
+    ];
+    for (id, key, mode, scale) in full_break {
+        let tags = vec![
+            C::EnemyArmourBroken.into(),
+            C::EnemyArmourBrokenByYou.into(),
+            Tag::Scale(scale),
+        ];
+        reg.register_single(id, vec![mt(T::Player, key, mode, TM::NONE, tags)])?;
+    }
+    reg.register_single(
+        "hits_ignore_enemy_monster_physical_damage_reduction_against_pinned_enemies",
+        vec![mt(
+            T::Player,
+            K::IgnorePhysDrChance,
+            PERCENT,
+            TM::PHYS,
+            vec![C::EnemyPinned.into(), Tag::Scale(100.)],
+        )],
+    )?;
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
+        ("pin_stops_enemies", K::Flag(F::EnemyCannotAct), FLAG, TM::NONE, C::EnemyPinned),
+        ("pinned_enemies_have_impale_magnitude_on_self_+%", K::ImpaleMagnitude, INC, TM::NONE, C::EnemyPinnedByYou),
+        ("aggravate_bleeding_when_inflicted_vs_enemies_on_jagged_ground_chance_%", K::AggravateBleedChance, PERCENT, TM::BLEED, C::EnemyOnJaggedGround),
         ("pinned_enemies_have_hex_time_does_not_tick", K::Flag(F::InfiniteCurseDuration), FLAG, TM::CURSE, C::EnemyPinnedByYou),
         ("empowered_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM, C::EmpoweredAttack),
         ("no_self_critical_strike_multiplier_if_red_support_count_highest", K::Flag(F::NoExtraCritDamageTaken), FLAG, TM::NONE, C::MostSupports(V::RedSupportsSocketed)),
@@ -833,6 +861,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("gain_frenzy_charge_every_x_ms_at_maximum_sacrificial_flame", K::Charge(crate::rules::Charge::Interval), MILLISECONDS, TM::FRENZY, Tag::at_least(V::SacrificialFlames, 3.)),
         ("attack_speed_+%_if_rare_or_unique_enemy_nearby", K::Speed, INC, TM::ATTACK, positive(V::NearbyRareOrUniqueEnemies)),
         ("knight_damage_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence", K::Damage, MORE, TM::NONE, Tag::VarThresh { var: V::NearbyRareOrUniqueEnemies, op: CmpOp::Eq, val: 1. }),
+        ("knight_damage_taken_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence", K::DamageTaken, MORE, TM::NONE, Tag::VarThresh { var: V::NearbyRareOrUniqueEnemies, op: CmpOp::Eq, val: 1. }),
         ("skills_gain_damage_+%_per_sockted_or_adjacent_red_support_gem", K::Damage, INC, TM::NONE, Tag::PerConnectedSupport(0)),
         ("skills_gain_skill_speed_+%_per_sockted_or_adjacent_green_support_gem", K::Speed, INC, TM::NONE, Tag::PerConnectedSupport(1)),
         ("skills_gain_critical_strike_chance_+%_per_sockted_or_adjacent_blue_support_gem", K::CritChance, INC, TM::NONE, Tag::PerConnectedSupport(2)),

@@ -84,15 +84,18 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         }
     }
     settle_redblade_ferocity(snap, mods);
-    let maim_unpin_time = mods
-        .view(TargetSel::Player, snap)
-        .base(K::MaimAfterUnpinSeconds, T::PIN)
-        * snap.debuff_duration;
-    if maim_unpin_time > 0.
-        && !snap.has_cond(C::EnemyPinned)
-        && snap.within(V::SecondsSinceEnemyUnpinned, maim_unpin_time)
+    let p = mods.view(TargetSel::Player, snap);
+    let maim_unpin_time = p.base(K::MaimAfterUnpinSeconds, T::PIN) * snap.debuff_duration;
+    let counts_as_full = p.flag(F::EnemyCountsAsFullLife, T::NONE);
+    if p.flag(F::EnemyMaimed, T::NONE)
+        || (maim_unpin_time > 0.
+            && !snap.has_cond(C::EnemyPinned)
+            && snap.within(V::SecondsSinceEnemyUnpinned, maim_unpin_time))
     {
         snap.conditions.insert(C::EnemyMaimed);
+    }
+    if counts_as_full {
+        snap.conditions.insert(C::EnemyFullLife);
     }
     if active {
         snap.conditions.insert(C::EnemyWasting);
@@ -120,6 +123,9 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         p.base(K::HinderMagnitude, T::NONE)
     } * p.mult(K::SlowPotency, T::HINDER)
         * enemy_debuff_mult(&snap.conditions);
+    let maim = snap
+        .has_cond(C::EnemyMaimed)
+        .then(|| 30. * p.mult(K::SlowPotency, T::MAIM) * enemy_debuff_mult(&snap.conditions));
     let jagged_eff = p.mult(K::JaggedGroundEffect, T::NONE);
     let jagged_slow = if jagged_eff != 1. {
         p.jagged_ground_slow()
@@ -176,6 +182,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let crit = p.mult(K::EnemyCritChance, T::NONE);
     let cannot_inflict = p.flag(F::EnemyCannotInflictElementalAilments, T::NONE);
     let no_recharge = p.flag(F::EnemyCannotRechargeEs, T::NONE);
+    let cannot_act = p.flag(F::EnemyCannotAct, T::NONE);
     let unlucky_crit = p.flag(F::EnemyCritChanceUnlucky, T::NONE);
     let infinite_curses = p.flag(F::InfiniteCurseDuration, T::CURSE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
@@ -245,6 +252,13 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     }
     let enemy_haunted = snap.has_cond(C::EnemyHaunted);
     let row = &mut snap.skill_use;
+    if cannot_act {
+        // Existing effects can still deal damage while the enemy cannot act.
+        row.insert("enemy_cannot_act".into(), 1.);
+    }
+    if let Some(slow) = maim {
+        row.insert("maim_movement_slow_pct".into(), slow);
+    }
     if limit != 1 || snap.conditions.contains(&C::EnemyCursedByYou) {
         row.insert("curse_limit".into(), limit as f64);
     }

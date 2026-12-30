@@ -683,7 +683,12 @@ impl super::ModView<'_> {
             } else {
                 self.accuracy_at_range(rating, self.mult(K::AccuracyPenalty, ctx))
             };
-            poe2_hit_chance(at_range, s.enemy_rating(build.scenario.enemy_evasion))
+            // Maim reduces Evasion only. Blind also affects enemy Accuracy.
+            let mut evasion = s.enemy_rating(build.scenario.enemy_evasion);
+            if s.has_cond(crate::ConditionKey::EnemyMaimed) {
+                evasion = evasion.map(|rating| rating * 0.85);
+            }
+            poe2_hit_chance(at_range, evasion)
         };
         let extra: f64 = self
             .entries(K::AccuracyPerCritBonus, ctx)

@@ -1180,6 +1180,75 @@ fn close_combat_distance_ramp_and_heft_scales_only_max_physical() {
 }
 
 #[test]
+fn full_break_bonuses_require_an_owned_and_complete_break() {
+    use ConditionKey::{EnemyArmourBroken, EnemyArmourBrokenByYou};
+    let mut b = physical_with(
+        100.,
+        "break",
+        &[
+            ("maim_enemy_on_full_armour_break", 1.),
+            ("broken_armour_enemies_cannot_regenerate_life", 1.),
+            ("enemies_you_fully_armour_break_count_as_on_full_life", 1.),
+            ("opening_blows_crush_targets", 1.),
+            ("enemies_in_presence_life_regeneration_+%", 20.),
+            ("accuracy_rating", 100.),
+        ],
+    );
+    b.level = 1;
+    b.scenario.enemy_armour = Some(1000.);
+    b.scenario.enemy_evasion = Some(500.);
+    activate(&mut b, EnemyArmourBroken);
+    let party = assert_values(b.clone(), [(MainHandAvgHit, 125. * 0.5)]);
+    approx(party.skill_use["enemy_life_regen_mult"], 120.);
+    assert!(!party.skill_use.contains_key("crush_on_hit_pct"));
+    assert!(party.relevant_conditions.contains(&EnemyArmourBrokenByYou));
+
+    activate(&mut b, EnemyArmourBrokenByYou);
+    set_var(&mut b, ScenarioVar::EnemyArmourRemoved, 500.);
+    let partial = checked(eval_build(b.clone(), &[MainHandAvgHit]));
+    assert!(!partial.skill_use.contains_key("maim_movement_slow_pct"));
+    approx(partial.skill_use["enemy_life_regen_mult"], 120.);
+
+    set_var(&mut b, ScenarioVar::EnemyArmourRemoved, 1000.);
+    // Maim reduces 500 Evasion to 425, raising hit chance from 50% to 55%.
+    let own = assert_values(b, [(MainHandAvgHit, 125. * 0.55)]);
+    approx(own.skill_use["enemy_life_regen_mult"], 0.);
+    approx(own.skill_use["maim_movement_slow_pct"], 30.);
+    approx(own.skill_use["crush_on_hit_pct"], 100.);
+}
+
+#[test]
+fn pin_effects_distinguish_the_source_and_preserve_existing_incoming_hits() {
+    use ConditionKey::{EnemyPinned, EnemyPinnedByYou};
+    let mut b = physical_with(
+        100.,
+        "pin",
+        &[
+            ("pin_stops_enemies", 1.),
+            (
+                "hits_ignore_enemy_monster_physical_damage_reduction_against_pinned_enemies",
+                1.,
+            ),
+            ("pinned_enemies_have_impale_magnitude_on_self_+%", 50.),
+            ("inflict_impale_X_times_on_hit", 1.),
+        ],
+    );
+    b.base_life = 1000.;
+    b.scenario.enemy_armour = Some(1000.);
+    let idle = assert_values(b.clone(), [(MainHandAvgHit, 50.)]);
+    assert!(!idle.skill_use.contains_key("enemy_cannot_act"));
+    let party = assert_values(
+        with_condition(&b, EnemyPinned, true),
+        [(MainHandAvgHit, 100.), (PhysMaxHit, 1000.)],
+    );
+    approx(party.skill_use["enemy_cannot_act"], 1.);
+    approx(party.skill_use["impale_damage_per_stack"], 30.);
+    activate(&mut b, EnemyPinnedByYou);
+    let own = assert_values(b, [(MainHandAvgHit, 100.)]);
+    approx(own.skill_use["impale_damage_per_stack"], 45.);
+}
+
+#[test]
 fn broken_armour_separates_damage_taken_from_armour_removed() {
     use ConditionKey::{EnemyArmourBroken, EnemyArmourSundered};
     use ScenarioVar::EnemyArmourRemoved;

@@ -1646,6 +1646,8 @@ export const messages = {
   "local.enemy_es_recharge_mult": ["Enemy Energy Shield recharge", "敌人能量护盾充能", "敵人能量護盾充能"],
   "local.enemy_crit_chance_mult": ["Enemy critical chance multiplier", "敌人暴击几率倍率", "敵人暴擊率倍率"],
   "local.enemy_crit_chance_unlucky": ["Enemy critical chance is unlucky", "敌人暴击率不幸", "敵人暴擊率不幸"],
+  "local.enemy_cannot_act": ["Enemy cannot act", "敌人无法行动", "敵人無法行動"],
+  "local.maim_movement_slow_pct": ["Movement slow from Maim", "瘫痪造成的移动减速", "癱瘓造成的移動減速"],
   "local.enemy_cannot_inflict_elemental_ailments": ["Enemy cannot inflict elemental ailments", "敌人无法施加元素异常状态", "敵人無法造成元素異常狀態"],
   "local.hinder_slow_pct": ["Hinder movement reduction", "缓速降低的移动速度", "阻礙降低的移動速度"],
   "local.aggravate_after_seconds": ["Existing bleed must be older than (s)", "仅使超过此秒数的流血变为恶性", "僅加劇超過此秒數的流血"],

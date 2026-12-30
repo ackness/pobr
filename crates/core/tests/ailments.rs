@@ -705,6 +705,16 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
         ("base_aggravate_bleeding_when_inflicted_chance_%", 50.),
     ];
     let mut aged = weapon_build(1000., &aggravation);
+    let mut jagged = aged.clone();
+    common::add_stat(
+        &mut jagged,
+        "ground",
+        "aggravate_bleeding_when_inflicted_vs_enemies_on_jagged_ground_chance_%",
+        20.,
+    );
+    approx(eval_all(jagged.clone()).metrics[&BleedDps], 450.);
+    common::activate(&mut jagged, pobr_core::ConditionKey::EnemyOnJaggedGround);
+    approx(eval_all(jagged).metrics[&BleedDps], 510.);
     for (age, chance) in [(1., None), (1.01, Some(&100.))] {
         set_var(&mut aged, pobr_core::ScenarioVar::EnemyBleedAge, age);
         let r = eval_all(aged.clone());

@@ -3698,6 +3698,26 @@ fn mind_phylacteries_charm_mana_drain() {
 }
 
 #[test]
+fn knight_damage_reduction_requires_exactly_one_nearby_rare_or_unique() {
+    let mut b = passive_build(
+        "knight",
+        &[(
+            "knight_damage_taken_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence",
+            -15.,
+        )],
+    );
+    b.base_life = 850.;
+    for (count, hit) in [(0., 850.), (1., 1000.), (2., 850.)] {
+        set_var(
+            &mut b,
+            pobr_core::ScenarioVar::NearbyRareOrUniqueEnemies,
+            count,
+        );
+        assert_values(b.clone(), [(PhysMaxHit, hit)]);
+    }
+}
+
+#[test]
 fn honourbound_valour_in_presence() {
     use pobr_core::ScenarioVar::ValourStacks;
 

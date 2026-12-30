@@ -149,6 +149,8 @@ For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `element
 
 Use `scenario.vars.seconds_since_sands_of_time` to select a point in the 20-second cycle. Omitting the clock leaves both modifiers unresolved. For Twister and Earthshatter, `whirlwind_stages` and `earthen_pillars` count the stages consumed and pillars present. They default to zero and cap at three and the current skill limit respectively.
 
+For bonuses that require your own full Armour Break, select both `enemy_armour_broken` and `enemy_armour_broken_by_you`. The source alone cannot turn a partial break into a full one. A pinned enemy that cannot act may still deal damage through existing effects.
+
 For Brittle Armour, enable the enemy state and its source together. `enemy_frozen_by_brittle_armour` qualifies `enemy_frozen` for armour break from physical hits. `enemy_armour_broken_by_brittle_armour` qualifies a fully broken target for extra cold damage taken from hits. A generic freeze or break alone grants neither bonus.
 
 When duplicate buff sources include a group with several active gems, Web sends the indexed candidates in `duplicate_buff_groups`. Core filters supports claimed only by sibling skills before comparing the sources. Evaluation and export consume this hint alongside `buff_group_actives`. A conflicting group remains visible in `import_unsupported`.
