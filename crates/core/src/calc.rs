@@ -1260,6 +1260,7 @@ pub(crate) fn evaluate_pipeline(
     let main = player.controls(
         ctx,
         average,
+        hands_per_use * hits.mean(|h| player.pin_damage(ctx, &h.dealt), 0.),
         build.can_hit() || build.chill_basis > 0.,
         &mut skill_use,
     );

@@ -50,6 +50,7 @@ const player = {
   weapon_set_one: ["Weapon Set 1", "武器组 1", "武器組 1"],
   weapon_set_two: ["Weapon Set 2", "武器组 2", "武器組 2"],
   while_ignited: ["You are ignited", "你被点燃", "你被點燃"],
+  while_chilled: ["You are chilled", "你受到冰缓", "你受到冰緩"],
   while_frozen: ["While Frozen", "处于冻结中", "處於冰凍中"],
   while_shocked: ["While Shocked", "处于感电中", "處於感電中"],
   while_bleeding: ["You are bleeding", "你正在流血", "你正在流血"],
@@ -422,6 +423,9 @@ const variables = {
     "距上次消耗暴擊球（秒）",
   ],
   seconds_since_corpse_consumed: ["Seconds since consuming a corpse", "消耗尸体后经过的秒数", "消耗屍體後經過的秒數"],
+  seconds_since_endurance_charge_consumed: [
+    "Time since endurance charge use (s)", "距上次消耗耐力球（秒）", "距上次消耗耐力球（秒）",
+  ],
   seconds_since_frenzy_charge_consumed: [
     "Time since frenzy charge use (s)",
     "距上次消耗狂怒球（秒）",
@@ -530,6 +534,9 @@ const variables = {
     "Enemies ignited in the last 8 seconds",
     "过去 8 秒点燃的敌人数",
     "過去 8 秒點燃的敵人數",
+  ],
+  enemies_pinned_last_eight_seconds: [
+    "Enemies pinned in the last 8 seconds", "过去 8 秒定身的敌人数", "過去 8 秒釘住的敵人數", count,
   ],
   enemies_frozen_last_eight_seconds: [
     "Enemies frozen in the last 8 seconds",

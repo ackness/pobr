@@ -602,6 +602,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_executioner_damage_vs_enemies_on_low_life_+%_final", K::HitDamage, MORE, TM::NONE, C::EnemyLowLife),
         ("culling_strike_vs_rare_or_unique_enemy", K::Flag(F::CullingStrike), FLAG, TM::NONE, C::EnemyRareOrUnique),
         ("support_culling_strike_threshold_+%_on_cull_for_seconds_from_code", K::CullThreshold, INC, TM::NONE, C::Within(V::SecondsSinceSupportedCull, 20)),
+        ("active_skill_damage_+%_final_vs_fully_broken_armour", K::Damage, MORE, TM::NONE, C::EnemyArmourBroken),
         ("support_morrigans_refuge_damage_+%_final_vs_frozen_enemies", K::Damage, MORE, TM::NONE, C::EnemyFrozen),
         ("support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies", K::HitDamage, MORE, TM::NONE, C::EnemyIsolated),
         ("support_spell_damage_+%_final_while_above_90%_maximum_mana", K::Damage, MORE, TM::SPELL, C::Above90PctMana),

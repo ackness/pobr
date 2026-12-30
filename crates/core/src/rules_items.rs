@@ -308,6 +308,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_chance_to_ignite_%", K::AilmentChance, PERCENT, TM::IGNITE),
         ("base_chance_to_shock_%", K::AilmentChance, PERCENT, TM::SHOCK),
         ("bleed_on_hit_with_attacks_%", K::AilmentChance, PERCENT, TM::ATTACK | TM::BLEED),
+        ("chance_to_poison_on_hit_with_attacks_%", K::AilmentChance, PERCENT, TM::ATTACK | TM::POISON),
         ("base_chance_to_poison_on_hit_%", K::AilmentChance, PERCENT, TM::POISON),
         ("hit_damage_freeze_multiplier_+%", K::Buildup, INC, TM::FREEZE),
         ("unique_dagger_freeze_duration_+%_final", K::AilmentDuration, MORE, TM::FREEZE),

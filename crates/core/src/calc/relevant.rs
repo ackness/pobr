@@ -121,6 +121,7 @@ fn record_cond(cond: C, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
         C::UsedLifeFlaskRecently => &[V::SecondsSinceLifeFlaskUse],
         C::UsedManaFlaskRecently => &[V::SecondsSinceManaFlaskUse],
         C::ConsumedPowerChargeRecently => &[V::SecondsSincePowerChargeConsumed],
+        C::ConsumedEnduranceChargeRecently => &[V::SecondsSinceEnduranceChargeConsumed],
         C::ConsumedFrenzyChargeRecently => &[V::SecondsSinceFrenzyChargeConsumed],
         C::AncestrallyBoosted => &[V::SecondsSinceAncestralBoost],
         C::UsedFlaskWithin(_) => &[V::SecondsSinceLifeFlaskUse, V::SecondsSinceManaFlaskUse],

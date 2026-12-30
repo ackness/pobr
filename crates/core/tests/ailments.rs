@@ -239,6 +239,28 @@ fn prohibitions_and_magnitude_follow_the_ailment_category() {
 }
 
 #[test]
+fn spell_pin_uses_only_physical_critical_rolls_and_never_counts_them_twice() {
+    let source = ("physical_spell_damage_can_pin_on_critical_hit", 1.);
+    let mut b = spell_build(&[Physical, Fire], 100., &[source]);
+    b.spell_base.as_mut().unwrap().base_crit_pct = 25.;
+    b.scenario.apply_crit_average = true;
+    let r = eval_all(b.clone());
+    approx(r.skill_use["pin_buildup_hit"], 50.);
+    let both = with_mods(
+        b.clone(),
+        "ordinary",
+        &[("support_pin_physical_damage_can_pin", 1.)],
+    );
+    approx(eval_all(both).skill_use["pin_buildup_hit"], 125.);
+    b.scenario.apply_crit_average = false;
+    assert!(!eval_all(b).skill_use.contains_key("pin_buildup_hit"));
+    let mut attack = weapon_build(100., &[source]);
+    attack.weapons[0].base_crit_pct = 100.;
+    attack.scenario.apply_crit_average = true;
+    assert!(!eval_all(attack).skill_use.contains_key("pin_buildup_hit"));
+}
+
+#[test]
 fn immobilisation_stacks_once_and_never_grants_a_control_state() {
     use pobr_core::ConditionKey::*;
     let buildup_and_duration = [
@@ -922,6 +944,91 @@ fn curse_time_only_changes_slowed_recipients() {
         approx(r.skill_use["poison_duration_seconds"], 4. / speed);
         approx(r.self_effects["poison"]["reflected_duration_seconds"], 4.);
     }
+}
+
+#[test]
+fn poison_stack_doubling_follows_flat_limits_and_observed_target_state() {
+    let mods = [
+        ("chance_to_poison_on_hit_with_attacks_%", 100.),
+        (common::EXTRA_POISON_STACKS, 1.),
+        ("double_number_of_poison_you_can_inflict", 1.),
+        ("pathfinder_poison_duration_+%_final", -50.),
+        ("poison_effect_+%_vs_non_poisoned_enemies", 60.),
+    ];
+    let mut b = weapon_build(100., &mods);
+    b.weapons[0].base_aps = 3.;
+    // Six potential applications in two seconds, capped at (1 + 1) * 2.
+    approx(eval_all(b.clone()).metrics[&PoisonDps], 128.);
+    set_var(&mut b, pobr_core::ScenarioVar::PoisonStacksOnEnemy, 1.);
+    approx(eval_all(b.clone()).metrics[&PoisonDps], 80.);
+    b.weapons[0].base_aps = 1.;
+    approx(eval_all(b).metrics[&PoisonDps], 40.);
+    approx(
+        eval_all(spell_build(&[Physical], 100., &mods)).metrics[&PoisonChance],
+        0.,
+    );
+}
+
+#[test]
+fn non_channelled_spell_bonuses_use_whole_life_steps_and_offensive_context() {
+    use pobr_core::{ConditionKey as C, ScenarioVar as V};
+    let mut b = spell_build(
+        &[Fire],
+        100.,
+        &[
+            (
+                "spell_damage_+%_per_100_max_life_with_non_channelling_skills",
+                7.,
+            ),
+            (
+                "spell_critical_strike_chance_+%_per_100_max_life_with_non_channelling_skills",
+                1.,
+            ),
+            (
+                "spell_ailment_magnitude_+%_per_100_max_life_with_non_channelling_skills",
+                3.,
+            ),
+            (
+                "critical_strike_multiplier_+_per_enemy_pinned_in_past_8_seconds",
+                10.,
+            ),
+            ("base_spirit", 29.),
+            ("spell_damage_+%_per_10_spirit", 15.),
+            ("base_chance_to_ignite_%", 100.),
+            (
+                "ignites_you_inflict_on_blinded_targets_deal_damage_+%_faster",
+                50.,
+            ),
+            ("cast_speed_+%_while_chilled", 10.),
+        ],
+    );
+    b.base_life = 1099.;
+    b.spell_base.as_mut().unwrap().base_crit_pct = 10.;
+    b.scenario.apply_crit_average = false;
+    set_var(&mut b, V::EnemiesPinnedLastEightSeconds, 7.);
+    activate(&mut b, C::WhileChilled);
+    activate(&mut b, C::EnemyBlinded);
+    assert_values(
+        b.clone(),
+        [
+            (MainHandAvgHit, 200.),
+            (CritChance, 0.11),
+            (CritMult, 2.5),
+            (IgniteDps, 78.),
+            (CombinedAps, 1.1),
+        ],
+    );
+    b.active_skill_types.push("Channel".into());
+    set_var(&mut b, V::EnemiesPinnedLastEightSeconds, 2.);
+    assert_values(
+        b,
+        [
+            (MainHandAvgHit, 130.),
+            (CritChance, 0.1),
+            (CritMult, 2.2),
+            (IgniteDps, 39.),
+        ],
+    );
 }
 
 #[test]

@@ -187,6 +187,10 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
         ("vivisection_armour_evasion_energy_shield_+%_final", -20.),
         ("vivisection_spirit_+%_final", -15.),
         ("base_spirit", 100.),
+        (
+            "recover_%_of_evasion_rating_on_equipped_items_as_life_over_4_seconds_when_you_deflect",
+            2.,
+        ),
         ("double_evasion_rating_while_sprinting", 1.),
         (
             "energy_shield_recharge_delay_+_ms_if_all_equipped_armour_items_grant_energy_shield",
@@ -241,6 +245,9 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     activate(&mut b, ConditionKey::Sprinting);
     equip_armour(&mut b, SlotKind::Shield, shield, [120., 0., 0., 0.]);
     let held = run(b);
+    for r in [&solo, &held] {
+        approx(r.skill_use["base_life_over_4s_on_deflect"], 4.);
+    }
     for (metric, chest, both) in cases {
         approx(solo.metrics[&metric], chest);
         approx(held.metrics[&metric], both);
@@ -2676,6 +2683,14 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
         value: 2.,
         is_local: true,
     });
+    let mut with_spirit = charm_b.clone();
+    add_stat(
+        &mut with_spirit,
+        "empty",
+        "spirit_+_per_empty_charm_slot",
+        40.,
+    );
+    assert_pack(with_spirit, [(Spirit, 120.)]);
     let r2 = checked(eval_pack(&pack, charm_b.clone(), &[CharmUtilityMult]));
     approx(r2.metrics[&CharmUtilityMult], 130.);
     assert_eq!(r2.coverage_gate.modeled_slots, 3);

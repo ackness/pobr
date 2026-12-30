@@ -4602,6 +4602,62 @@ fn passive_counts_scale_in_whole_steps_and_require_paired_caps() {
 }
 
 #[test]
+fn endurance_window_and_conditional_item_rolls_follow_their_own_states() {
+    use ConditionKey as C;
+    let mut b = physical(100.);
+    add_passives(
+        &mut b,
+        "states",
+        &[
+            (
+                "non_skill_base_all_damage_%_to_gain_as_fire_if_consumed_endurance_charge_in_past_8_seconds",
+                15.,
+            ),
+            (
+                "fire_damage_+%_if_consumed_endurance_charge_in_past_8_seconds",
+                18.,
+            ),
+            ("attack_speed_+%_if_have_blocked_recently", 8.),
+            ("knight_damage_+%_final_while_surrounded", 15.),
+            ("double_evasion_rating_if_you_havent_been_hit_recently", 1.),
+            ("master_of_elements_evasion_rating_+%_final", -25.),
+            ("base_dexterity", 19.),
+            ("X_life_per_4_dexterity", 1.),
+        ],
+    );
+    b.base_evasion = 200.;
+    b.base_life = 1000.;
+    assert_values(
+        b.clone(),
+        [
+            (MainHandAvgHit, 100.),
+            (CombinedAps, 1.),
+            (Evasion, 150.),
+            (MaxLife, 1004.),
+        ],
+    );
+    for state in [C::WhileSurrounded, C::BlockedRecently, C::NotHitRecently] {
+        activate(&mut b, state);
+    }
+    set_var(
+        &mut b,
+        ScenarioVar::SecondsSinceEnduranceChargeConsumed,
+        7.999,
+    );
+    assert_values(
+        b.clone(),
+        [
+            (MainHandAvgHit, (100. + 15. * 1.18) * 1.15),
+            (CombinedAps, 1.08),
+            (Evasion, 300.),
+        ],
+    );
+    set_var(&mut b, ScenarioVar::SecondsSinceEnduranceChargeConsumed, 8.);
+    activate(&mut b, C::BeenHitRecently);
+    assert_values(b, [(MainHandAvgHit, 115.), (Evasion, 150.)]);
+}
+
+#[test]
 fn real_passives_distinguish_warcry_counts_and_cap_sword_bonuses() {
     use ScenarioVar as V;
     let pack = load_pack();

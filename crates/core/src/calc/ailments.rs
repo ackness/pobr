@@ -195,11 +195,27 @@ impl ModView<'_> {
         }
     }
 
+    // Evaluate each mitigated roll once even if both ordinary and critical hits can Pin.
+    pub(super) fn pin_damage(self, ctx: TagMask, dealt: &super::hit::DamageTaken) -> f64 {
+        dealt
+            .rolls()
+            .map(|roll| {
+                let tags = if roll.critical.is_some() {
+                    ctx | TagMask::CRITICAL
+                } else {
+                    ctx
+                };
+                roll.weight * self.contribution(tags, TagMask::PIN, roll.hit)
+            })
+            .sum()
+    }
+
     /// Damage eligible for buildup before the enemy threshold, not an applied state.
     pub(super) fn controls(
         self,
         ctx: TagMask,
         hit: [f64; 5],
+        pin_damage: f64,
         allow_elemental: bool,
         row: &mut BTreeMap<String, f64>,
     ) -> TagMask {
@@ -232,7 +248,11 @@ impl ModView<'_> {
                 "electrocute",
             ),
         ] {
-            let damage = self.contribution(ctx, kind, hit);
+            let damage = if kind == T::PIN {
+                pin_damage
+            } else {
+                self.contribution(ctx, kind, hit)
+            };
             if damage <= 0.
                 || (!allow_elemental && kind == T::ELECTROCUTE)
                 || self.flag(FlagId::CannotBuild, ctx | kind.ailment_ctx())
@@ -710,9 +730,14 @@ fn settle_poison(
     let limit = if no_restack_non_necrotic {
         1.
     } else {
-        (1. + acx.p.base(ModKey::PoisonStackLimit, psn_ctx))
+        let ordinary = (1. + acx.p.base(ModKey::PoisonStackLimit, psn_ctx))
             .floor()
-            .max(1.)
+            .max(1.);
+        if acx.p.flag(FlagId::DoubleAilmentLimit, psn_ctx) {
+            ordinary * 2.
+        } else {
+            ordinary
+        }
     };
     let poison_base = if acx.flag(FlagId::PoisonUsesSkillDuration) {
         let (_, inc, more, ..) = acx.p.agg(ModKey::SkillDuration, psn_ctx);

@@ -575,7 +575,11 @@ impl BuffInput {
         }
         let (sources, reject_spread) = if applied {
             let own = local.view(TargetSel::Player, snap);
-            let sources = p.controls(tags, eligible, true, row);
+            let pin_damage = hands
+                .iter()
+                .map(|hand| p.pin_damage(hand.ctx, &hand.hit.dealt))
+                .sum();
+            let sources = p.controls(tags, eligible, pin_damage, true, row);
             let reject_spread =
                 report_settled_buff_hit(p, own, snap, tags, &hands, can_ignite, row);
             (sources, reject_spread)

@@ -121,6 +121,10 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
             V::SecondsSinceFrenzyChargeConsumed,
             C::ConsumedFrenzyChargeRecently,
         ),
+        (
+            V::SecondsSinceEnduranceChargeConsumed,
+            C::ConsumedEnduranceChargeRecently,
+        ),
         (V::SecondsSinceLifeFlaskUse, C::UsedLifeFlaskRecently),
         (V::SecondsSinceManaFlaskUse, C::UsedManaFlaskRecently),
     ]

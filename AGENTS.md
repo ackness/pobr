@@ -117,7 +117,7 @@ obsolete rules instead of appending history.
   over line count—never obscure a test or mechanic just to save lines. Include
   a new combination, an ineligible case, and a hand-checked value; retain
   distinct edge cases, tolerances, and coverage diagnostics. Use offline
-  comparisons and the 100-build sample for regressions, and report parsing
+  comparisons and the 141-build corpus for regressions, and report parsing
   coverage, numerical agreement, and verified game behavior separately.
 
 ## Code Quality & Anti-Bloat

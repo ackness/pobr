@@ -1502,6 +1502,9 @@ export const messages = {
   "local.taken_pct": ["{type} damage taken", "承受的{type}伤害", "承受的{type}傷害"],
   "local.prevented_pct": ["{type} damage prevented", "避免的{type}伤害", "避免的{type}傷害"],
   "local.channel_bonus_pct": ["Extra while channelling", "引导时额外补偿", "引導時額外補償"],
+  "local.base_life_over_4s_on_deflect": [
+    "Base Life recovered over 4 s per deflected hit", "每次偏转击中后 4 秒内的基础生命回复量", "每次偏轉擊中後 4 秒內的基礎生命回復量",
+  ],
   "local.deflected_bonus_pct": ["Extra on deflected hits", "偏转击中时额外补偿", "偏轉擊中時額外補償"],
   "local.chaos_recoup_pct": ["Prevented chaos hit damage recouped as life and mana during effect", "生效期间，击中时避免的混沌伤害补偿为生命和魔力", "生效期間，擊中時避免的混沌傷害補償為生命和魔力"],
   "local.immune": ["Immune", "免疫", "免疫"],

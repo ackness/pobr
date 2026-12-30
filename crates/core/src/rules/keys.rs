@@ -409,6 +409,7 @@ pub enum ModKey {
     EsRecoup,
     RecoupSpeed,
     PreventedRecoup,
+    LifeOnDeflect,
     DeflectedRecoup,
     LeechAmount,
     LeechRate,

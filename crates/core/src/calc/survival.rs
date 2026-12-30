@@ -1541,6 +1541,11 @@ impl<'a> SurvivalPass<'a> {
                 self.snap.ward_recovery(self.s.ward_regen) - self.s.drain,
             ),
             ("ward_on_block", ward_gain(K::BlockRecovery)),
+            // Per deflection, before recovery modifiers. No incoming event frequency is assumed.
+            (
+                "base_life_over_4s_on_deflect",
+                vu.base(K::LifeOnDeflect, TM::LIFE),
+            ),
             ("guard_on_block", self.s.guard_on_block),
             ("guard_duration_seconds", vu.base(K::GuardDuration, none)),
             (

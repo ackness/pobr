@@ -19,6 +19,20 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         reg.register_single(format!("can_apply_additional_{name}"), vec![limit])?;
         reg.register_single(format!("stormweaver_{name}_effect_+%_final"), vec![effect])?;
     }
+    reg.register_single(
+        "double_number_of_poison_you_can_inflict",
+        vec![mflag(T::Player, F::DoubleAilmentLimit, TM::POISON)],
+    )?;
+    reg.register_single(
+        "poison_effect_+%_vs_non_poisoned_enemies",
+        vec![mt(
+            T::Player,
+            K::AilmentEffect,
+            INC,
+            TM::POISON,
+            vec![Tag::Cond(C::EnemyPoisoned, true)],
+        )],
+    )?;
     // The green template grants maximum ES despite the legacy delay stat name.
     #[rustfmt::skip]
     let motes = [
@@ -148,6 +162,9 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("base_stun_recovery_+%", K::StunRecovery, INC, TM::STUN),
         ("block_recovery_+%", K::StunRecovery, INC, TM::SHIELD),
         ("heavy_stun_poise_decay_rate_+%", K::StunRecovery, INC, TM::ACTIVE_BLOCK),
+        ("master_of_elements_evasion_rating_+%_final", K::Evasion, MORE, TM::NONE),
+        ("pathfinder_poison_duration_+%_final", K::AilmentDuration, MORE, TM::POISON),
+        ("physical_spell_damage_can_pin_on_critical_hit", K::Flag(F::Contributes), FLAG, TM::PHYS | TM::SPELL | TM::CRITICAL | TM::PIN),
         ("extra_life_loss_+%_from_corrupted_blood", K::SelfAilmentEffect, INC, TM::CORRUPTED_BLOOD),
         ("ascendancy_shaman_reactive_growth_elemental_damage_taken_+%_final", K::DamageTaken, MORE, TM::ELEM),
         ("base_max_adaptations", K::Adaptation(A::Max), (M::Override, U::Flat), TM::NONE),
@@ -507,6 +524,8 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("recover_X_mana_on_killing_blows_which_are_critical_hits", K::ManaOnKillFlat, FLAT, TM::MANA, C::CriticalKill),
         ("skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently", K::EsRegenFromEvasion, PER_MINUTE, TM::ES, C::LostGhostShroudRecently),
         ("life_recovery_+%_from_flasks_while_on_low_life", K::FlaskRecovery, INC, TM::FLASK | TM::LIFE, C::OnLowLife),
+        ("knight_damage_+%_final_while_surrounded", K::Damage, MORE, TM::NONE, C::WhileSurrounded),
+        ("ignites_you_inflict_on_blinded_targets_deal_damage_+%_faster", K::AilmentFaster, INC, TM::IGNITE, C::EnemyBlinded),
         ("surrounded_area_of_effect_+%", K::AreaOfEffect, INC, TM::NONE, C::WhileSurrounded),
         ("ancestral_boosted_attack_damage_+%", K::Damage, INC, TM::ATTACK, C::AncestrallyBoosted),
         ("ancestral_boosted_area_of_effect_+%", K::AreaOfEffect, INC, TM::ATTACK, C::AncestrallyBoosted),
@@ -660,16 +679,51 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![positive_stat(SR::LowestItemEs), Tag::Scale(-1.)],
         )],
     )?;
-    reg.register_single(
-        "double_evasion_rating_while_sprinting",
-        vec![mt(
-            T::Player,
-            K::Evasion,
-            MORE,
-            TM::NONE,
-            vec![Tag::Cond(C::Sprinting, false), Tag::Scale(100.)],
-        )],
-    )?;
+    for (stat, condition) in [
+        ("double_evasion_rating_while_sprinting", C::Sprinting),
+        (
+            "double_evasion_rating_if_you_havent_been_hit_recently",
+            C::NotHitRecently,
+        ),
+    ] {
+        reg.register_single(
+            stat,
+            vec![mt(
+                T::Player,
+                K::Evasion,
+                MORE,
+                TM::NONE,
+                vec![condition.into(), Tag::Scale(100.)],
+            )],
+        )?;
+    }
+    for (stat, key) in [
+        (
+            "spell_damage_+%_per_100_max_life_with_non_channelling_skills",
+            K::Damage,
+        ),
+        (
+            "spell_critical_strike_chance_+%_per_100_max_life_with_non_channelling_skills",
+            K::CritChance,
+        ),
+        (
+            "spell_ailment_magnitude_+%_per_100_max_life_with_non_channelling_skills",
+            K::AilmentEffect,
+        ),
+    ] {
+        reg.register_single(
+            stat,
+            vec![modifier(
+                T::Player,
+                key,
+                INC,
+                TM::SPELL,
+                TM::CHANNEL,
+                ValueExpr::Slot(0),
+                vec![per(SR::MaxLife, 100.)],
+            )],
+        )?;
+    }
     let five = |v| Tag::at_least(v, 5.);
     let max_res = |mask, tags| vec![mt(T::Player, K::MaxResist, PERCENT, mask, tags)];
     for ((name, colour, element), var) in [
@@ -757,6 +811,10 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("two_handed_melee_area_of_effect_+%", K::AreaOfEffect, INC, TM::NONE, Tag::Equipped(TM::TWO_HAND | TM::MELEE_WEAPON)),
         ("damage_+%_with_shield_skills_per_2%_attack_block", K::Damage, INC, TM::SHIELD_SKILL, per(SR::BlockChance, 2.0)),
         ("gain_X_max_life_per_8_armour_on_equipped_helmet", K::Life, FLAT, TM::NONE, per(SR::HelmetArmour, 8.0)),
+        ("X_life_per_4_dexterity", K::Life, FLAT, TM::NONE, per(SR::Dexterity, 4.)),
+        ("spirit_+_per_empty_charm_slot", K::Spirit, FLAT, TM::NONE, per(SR::EmptyCharmSlots, 1.)),
+        ("spell_damage_+%_per_10_spirit", K::Damage, INC, TM::SPELL, per(SR::Spirit, 10.)),
+        ("recover_%_of_evasion_rating_on_equipped_items_as_life_over_4_seconds_when_you_deflect", K::LifeOnDeflect, FLAT, TM::LIFE, percent(SR::EquippedEvasion)),
         ("spell_damage_+%_per_100_maximum_mana", K::Damage, INC, TM::SPELL, per(SR::MaxMana, 100.0)),
         ("unholy_might_granted_magnitude_+%_per_100_maximum_mana", K::BuffEffect, INC, TM::UNHOLY_MIGHT, per(SR::MaxMana, 100.)),
         ("evasion_rating_+_per_1_helmet_energy_shield", K::Evasion, FLAT, TM::NONE, per(SR::HelmetEs, 1.0)),
@@ -823,6 +881,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("bleeding_magnitude_+%_for_each_time_you_have_hit_recently_up_to_50%", K::AilmentEffect, TM::BLEED, V::HitsDealtRecently, 1., Some(50.)),
         ("stun_threshold_+%_for_each_time_hit_recently_up_to_100%", K::StunThreshold, TM::NONE, V::EnemyHitsTakenRecently, 1.0, Some(100.0)),
         ("physical_damage_+%_per_blind_enemy_in_your_presence", K::Damage, TM::PHYS, V::BlindedEnemiesInPresence, 1.0, None),
+        ("critical_strike_multiplier_+_per_enemy_pinned_in_past_8_seconds", K::CritMult, TM::NONE, V::EnemiesPinnedLastEightSeconds, 1., Some(50.)),
         ("attack_area_of_effect_+%_per_enemy_ignited_last_8_seconds", K::AreaOfEffect, TM::ATTACK, V::EnemiesIgnitedLastEightSeconds, 1.0, Some(40.0)),
         ("skill_effect_duration_+%_per_enemy_frozen_last_8_seconds", K::SkillDuration, TM::NONE, V::EnemiesFrozenLastEightSeconds, 1.0, Some(40.0)),
         // Despite the native ID, the current client counts blocks in a ten-second window.
