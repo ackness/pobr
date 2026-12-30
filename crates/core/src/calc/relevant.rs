@@ -199,6 +199,7 @@ fn record_tags(tags: &[ModTag], conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>)
 fn record_expr(expr: &E, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
     if let E::Periodic { var, .. }
     | E::CappedPerVar { var, .. }
+    | E::PerResourceStep { var, .. }
     | E::PerVarCappedStacks { var, .. }
     | E::BasePlusPerVar { var, .. } = *expr
     {

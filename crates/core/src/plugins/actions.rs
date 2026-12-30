@@ -58,6 +58,11 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
         "bear_rampage_base_movement_speed" => ("rampage_base_speed_mps", Decimetres),
         "remote_spear_mine_minimum_target_distance" => ("minimum_target_distance_m", Decimetres),
         "spark_min_time_between_target_clearing_ms" => ("rehit_delay_seconds", Milliseconds),
+        "twister_base_movement_speed" => ("twister_base_speed_mps", Decimetres),
+        "twister_bounce_check_angle" => ("bounce_check_angle_degrees", Flat),
+        "minimum_per_projectile_spread_angle_degrees" => {
+            ("minimum_projectile_spread_degrees", Flat)
+        }
         "spark_pathing_width_bounds" => ("pathing_width_m", Decimetres),
         "sword_storm_spawn_wedge_angle" => ("spawn_wedge_angle_degrees", Flat),
         "sword_storm_number_of_blades_to_create" => ("created_blades", Flat),

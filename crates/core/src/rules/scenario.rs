@@ -351,6 +351,7 @@ pub enum ScenarioVar {
     SecondsSinceShieldWallPlaced,
     ShieldWallSegmentDamage,
     MetresMovedDuringSkill,
+    MetresMovedSinceLastUse,
     NormalKillsDuringSkill,
     MagicKillsDuringSkill,
     RareOrUniqueKillsDuringSkill,
@@ -592,6 +593,13 @@ pub enum ValueExpr {
         cap_slot: usize,
         var: ScenarioVar,
     },
+    PerResourceStep {
+        per_slot: usize,
+        rate_slot: usize,
+        cap_slot: usize,
+        step: u16,
+        var: ScenarioVar,
+    },
     PerVarCappedStacks {
         per_slot: usize,
         max_stacks_slot: usize,
@@ -638,6 +646,20 @@ impl ValueExpr {
                 cap_slot,
                 var,
             } => (get(per_slot) * lookup_var(var).floor().max(0.0)).min(get(cap_slot)),
+            Self::PerResourceStep {
+                per_slot,
+                rate_slot,
+                cap_slot,
+                step,
+                var,
+            } => {
+                let (rate, cap, distance) = (get(rate_slot), get(cap_slot), lookup_var(var));
+                if step == 0 || rate <= 0. || cap <= 0. || !distance.is_finite() || distance < 0. {
+                    return None;
+                }
+                let resource = (rate * distance).min(cap);
+                get(per_slot) * (resource / f64::from(step)).floor()
+            }
             Self::PerVarCappedStacks {
                 per_slot,
                 max_stacks_slot,

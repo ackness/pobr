@@ -7897,6 +7897,46 @@ fn wave2b_sand_disks_and_blade_plunge() {
 }
 
 #[test]
+fn movement_charge_uses_complete_steps_and_caps_before_granting_chains() {
+    let mut shot = skill("IceShotPlayer", 20);
+    common::equip_bow(&mut shot);
+    let run = |b| pack_eval(b, &[MainHandAvgHit, ProjectileChains]);
+    let base = run(shot.clone());
+    link_main_support(&mut shot, "SupportVoltPlayer");
+    let missing = run(shot.clone());
+    let moved = ScenarioVar::MetresMovedSinceLastUse;
+    assert!(missing.relevant_vars.contains(&moved));
+    assert_reason(
+        &missing,
+        "missing_scenario_input:metres_moved_since_last_use",
+    );
+    approx(
+        missing.metrics[&MainHandAvgHit],
+        base.metrics[&MainHandAvgHit],
+    );
+    for (metres, mult, chains) in [
+        (0., 1., 0.),
+        (2.49, 1., 0.),
+        (2.5, 1.1, 0.),
+        (9.99, 1.3, 0.),
+        (10., 1.4, 1.),
+        (100., 1.4, 1.),
+    ] {
+        set_var(&mut shot, moved, metres);
+        let hit = run(shot.clone());
+        assert_same_unsupported(&hit, &base);
+        approx(
+            hit.metrics[&MainHandAvgHit],
+            base.metrics[&MainHandAvgHit] * mult,
+        );
+        approx(
+            hit.metrics[&ProjectileChains],
+            base.metrics[&ProjectileChains] + chains,
+        );
+    }
+}
+
+#[test]
 fn wave2b_twister_and_wind_elemental_ground() {
     let mut twister = skill("TwisterPlayer", 20);
     twister.weapons = vec![main_hand(100., 1., 0.)];
@@ -7908,6 +7948,21 @@ fn wave2b_twister_and_wind_elemental_ground() {
             .relevant_conditions
             .contains(&ConditionKey::EnemyOnIgnitedGround)
     );
+    approx(r_tw_base.skill_use["twister_base_speed_mps"], 3.);
+    approx(r_tw_base.skill_use["bounce_check_angle_degrees"], 360.);
+    approx(
+        r_tw_base.skill_use["minimum_projectile_spread_degrees"],
+        15.,
+    );
+    let mut quality = twister.clone();
+    quality.skill_quality = 20;
+    let extra = pack_eval(quality, &[ProjectileCount, MainHandAvgHit]);
+    approx(extra.metrics[&ProjectileCount], 1.2);
+    approx(
+        extra.metrics[&MainHandAvgHit],
+        r_tw_base.metrics[&MainHandAvgHit],
+    );
+
     let mut tw_ign = twister.clone();
     activate(&mut tw_ign, ConditionKey::EnemyOnIgnitedGround);
     let r_tw_ign = pack_eval(tw_ign, &[MainHandAvgHit]);

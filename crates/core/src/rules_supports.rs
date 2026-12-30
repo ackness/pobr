@@ -14,6 +14,29 @@ use crate::types::DamageType as D;
 // All parameters of a linked effect must come from the same support instance.
 #[rustfmt::skip]
 fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
+    let movement = V::MetresMovedSinceLastUse;
+    let rate = "support_static_charge_charge_gain_per_metre";
+    reg.require_input(rate, movement);
+    let charged = |per_slot, step| ValueExpr::PerResourceStep {
+        per_slot, rate_slot: 0, cap_slot: 1, step, var: movement,
+    };
+    let projectile = TM::PROJECTILE | TM::ATTACK;
+    reg.register_multi(
+        vec![
+            rate.into(),
+            "support_static_charge_maximum_charge".into(),
+            "support_static_charge_%_damage_gained_as_lightning_per_10_charge".into(),
+            "support_static_charge_X_chains_per_40_charge".into(),
+        ],
+        vec![
+            EffectOp::ConvertOrGain {
+                target: T::SupportedSkill, req: projectile, exc: TM::NONE,
+                from: None, to: D::Lightning, expr: charged(2, 10),
+                is_gain: true, window_ms: None, tags: vec![],
+            },
+            modifier(T::SupportedSkill, K::ProjectileChains, FLAT, projectile, TM::NONE, charged(3, 40), vec![]),
+        ],
+    )?;
     let cap = "skill_maximum_number_of_combo_stacks";
     reg.require_input(cap, V::Combo);
     bundle(reg, T::BuffOwner, &[
@@ -474,6 +497,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("all_damage_gained_as_cold_instead", K::Flag(F::GainAllAsColdInstead), FLAG, TM::NONE),
         ("hits_ignore_enemy_elemental_resistances", K::Flag(F::IgnoreEnemyRes), FLAG, TM::ELEM),
         ("base_number_of_projectiles", K::BaseProjectiles, FLAT, TM::NONE),
+        ("twister_%_chance_for_additional_twister", K::ExtraProjectileChance, PERCENT, TM::PROJECTILE),
         ("number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
         ("number_of_chains", K::ProjectileChains, FLAT, TM::PROJECTILE),
         ("demon_form_grants_cast_speed_+%", K::Speed, INC, TM::SPELL),

@@ -2856,6 +2856,9 @@ export const messages = {
     "击败时传播诅咒的目标数",
     "擊殺時擴散詛咒的目標數",
   ],
+  "local.twister_base_speed_mps": ["Base twister speed (m/s)", "旋风基础速度（米/秒）", "旋風基礎速度（公尺/秒）"],
+  "local.bounce_check_angle_degrees": ["Bounce check angle (°)", "反弹检测角度（度）", "反彈偵測角度（度）"],
+  "local.minimum_projectile_spread_degrees": ["Minimum projectile separation (°)", "投射物最小夹角（度）", "投射物最小夾角（度）"],
   "local.storm_travel_speed_mps": [
     "Storm travel speed (m/s)",
     "风暴移动速度（米/秒）",

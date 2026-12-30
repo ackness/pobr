@@ -983,6 +983,8 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         // Presentation, crafting, requirements and inventory only.
         "skill_specific_stat_description_mode",
         "skill_show_decay_indicator_when_enemies_have_X_decay",
+        "visual_hit_effect_physical_is_wind",
+        "active_skill_ignore_setting_aim_stance",
         // Initial skill settings do not specify the player's active minion count.
         "skill_desired_initial_amount",
         "skill_desired_amount_override",
