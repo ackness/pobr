@@ -47,6 +47,39 @@ const SKILL_TAG_LABELS: Record<string, [string, string, string]> = {
   Buff: ["Buff", "增益", "增益"],
   Shapeshift: ["Shapeshift", "变形", "變形"],
   ShieldSkill: ["Shield", "盾牌", "盾牌"],
+  Strike: ["Strike", "打击", "打擊"],
+  DamageOverTime: ["DoT", "持续伤害", "持續傷害"],
+  DegenOnlySpellDamage: ["Spell DoT", "法术持续伤害", "法術持續傷害"],
+  Cooldown: ["Cooldown", "冷却", "冷卻"],
+  AffectedByCooldownRate: ["Cooldown", "冷却", "冷卻"],
+  AppliesCurse: ["Curse", "诅咒", "詛咒"],
+  SummonsTotem: ["Totem", "图腾", "圖騰"],
+  UsedByTotem: ["Totem", "图腾", "圖騰"],
+  CreatesMinion: ["Minion", "召唤", "召喚"],
+  CommandableMinion: ["Commandable Minion", "可指令召唤物", "可指令召喚物"],
+  Companion: ["Companion", "伙伴", "夥伴"],
+  Herald: ["Herald", "捷", "捷"],
+  Meta: ["Meta", "元技能", "元技能"],
+  Instant: ["Instant", "瞬发", "瞬發"],
+  CrossbowAmmoSkill: ["Crossbow", "弩", "弩"],
+  CrossbowSkill: ["Crossbow", "弩", "弩"],
+  Spear: ["Spear", "长矛", "長矛"],
+  RangedAttack: ["Ranged Attack", "远程攻击", "遠程攻擊"],
+  Nova: ["Nova", "新星", "新星"],
+  Plant: ["Plant", "植物", "植物"],
+  Wind: ["Wind", "风", "風"],
+  Travel: ["Travel", "位移", "位移"],
+  Chains: ["Chaining", "连锁", "連鎖"],
+  CannotChain: ["Cannot Chain", "无法连锁", "無法連鎖"],
+  Rain: ["Rain", "箭雨/降雨", "箭雨/降雨"],
+  CreatesFissure: ["Fissure", "裂隙", "裂隙"],
+  GeneratesRemnants: ["Remnant", "残片", "殘片"],
+  GeneratesCharges: ["Charge", "球/充能", "球/充能"],
+  ComboStacking: ["Combo", "连击", "連擊"],
+  Orb: ["Orb", "法球", "法球"],
+  Hazard: ["Hazard", "陷阱地形", "陷阱地形"],
+  EmpowersOtherSkill: ["Empowers Skill", "强化技能", "強化技能"],
+  TriggeredByTrap: ["Trap", "陷阱", "陷阱"],
 };
 
 const PICKER_FILTER_TAGS = [
@@ -78,14 +111,18 @@ export function skillTags(types: string[], locale: Locale, preview = false) {
   return tags.map((tag) => SKILL_TAG_LABELS[tag]?.[index] ?? tag).join(" · ");
 }
 
-const INTERNAL_SKILL_TYPE_RE = /^(?:SupportedBy|Has[A-Z]|Consumes|Creates|CannotBeSupportedBy)/;
+const INTERNAL_SKILL_TYPE_RE =
+  /^(?:SupportedBy|CannotBeSupportedBy|(?:Has|CannotHave)(?:UsageCondition|Cooldown|Seals|Reservation)$|UsedByProxy$|SkillGrantedBySupport$|SingleLevelSkill$|NoAttackOrCastTime$)/;
 
-type RpnNode = { text: string; op: "atom" | "not" | "and" | "or" } | null;
+type RpnNode =
+  | { kind: "expr"; text: string; op: "atom" | "not" | "and" | "or" }
+  | { kind: "ignore" }
+  | { kind: "unknown" };
 
 /**
  * Formats PoE2 support RPN boolean expressions (`AND` / `OR` / `NOT`) into player-readable
- * localized tag rules. Strips internal engine bookkeeping tokens (`SupportedBy*`) and never
- * leaks raw stack instructions.
+ * localized tag rules. Strips internal engine bookkeeping tokens (`SupportedBy*`) as boolean
+ * identities while refusing to relax unknown gameplay atoms in `AND`/`OR` clauses.
  */
 export function formatSkillTypeRpn(tokens: readonly string[], locale: Locale): string {
   if (!tokens.length) return "";
@@ -94,7 +131,7 @@ export function formatSkillTypeRpn(tokens: readonly string[], locale: Locale): s
   const orJoin = isZh ? " 或 " : " / ";
   const notPrefix = isZh ? "非" : "Not ";
 
-  const wrap = (node: NonNullable<RpnNode>, parent: "not" | "and" | "or") => {
+  const wrap = (node: Extract<RpnNode, { kind: "expr" }>, parent: "not" | "and" | "or") => {
     if (parent === "not" && (node.op === "and" || node.op === "or")) return `(${node.text})`;
     if (parent === "and" && node.op === "or") return `(${node.text})`;
     return node.text;
@@ -103,31 +140,94 @@ export function formatSkillTypeRpn(tokens: readonly string[], locale: Locale): s
   const stack: RpnNode[] = [];
   for (const tok of tokens) {
     if (tok === "NOT") {
-      const a = stack.pop() ?? null;
-      stack.push(a ? { text: `${notPrefix}${wrap(a, "not")}`, op: "not" } : null);
+      const a = stack.pop();
+      if (!a || a.kind === "ignore") stack.push({ kind: "ignore" });
+      else if (a.kind === "unknown") stack.push({ kind: "unknown" });
+      else stack.push({ kind: "expr", text: `${notPrefix}${wrap(a, "not")}`, op: "not" });
     } else if (tok === "AND" || tok === "OR") {
-      const b = stack.pop() ?? null;
-      const a = stack.pop() ?? null;
-      if (a && b) {
+      const b = stack.pop() ?? { kind: "ignore" as const };
+      const a = stack.pop() ?? { kind: "ignore" as const };
+      if (a.kind === "ignore") stack.push(b);
+      else if (b.kind === "ignore") stack.push(a);
+      else if (a.kind === "unknown" || b.kind === "unknown") stack.push({ kind: "unknown" });
+      else {
         const op = tok === "AND" ? "and" : "or";
         const sep = op === "and" ? andJoin : orJoin;
-        stack.push({ text: `${wrap(a, op)}${sep}${wrap(b, op)}`, op });
-      } else {
-        stack.push(a ?? b);
+        stack.push({ kind: "expr", text: `${wrap(a, op)}${sep}${wrap(b, op)}`, op });
       }
     } else if (INTERNAL_SKILL_TYPE_RE.test(tok)) {
-      stack.push(null);
+      stack.push({ kind: "ignore" });
     } else {
       const label = SKILL_TAG_LABELS[tok]?.[LOCALES.indexOf(locale)];
-      stack.push(label ? { text: label, op: "atom" } : null);
+      stack.push(label ? { kind: "expr", text: label, op: "atom" } : { kind: "unknown" });
     }
   }
 
   // Remaining items on the stack are implicitly OR'd in PoE2 support definitions.
-  const parts = stack
-    .filter((node): node is NonNullable<RpnNode> => node !== null)
-    .map((node) => node.text);
+  const parts: string[] = [];
+  for (const node of stack) {
+    if (node.kind === "ignore") continue;
+    if (node.kind === "unknown") return "";
+    parts.push(node.text);
+  }
   return [...new Set(parts)].join(orJoin);
+}
+
+const SUPPORT_TAG_ALIASES: Record<string, readonly string[]> = {
+  CrossbowAmmoSkill: ["Crossbow"],
+  CrossbowSkill: ["Crossbow"],
+  CreatesMinion: ["Minion"],
+  CommandableMinion: ["Minion"],
+  AppliesCurse: ["Curse"],
+  RangedAttack: ["Attack", "Projectile"],
+  SummonsTotem: ["Totem"],
+  UsedByTotem: ["Totem"],
+  TriggeredByTrap: ["Trap"],
+  DegenOnlySpellDamage: ["Spell"],
+  Strike: ["Melee", "Attack"],
+};
+
+/**
+ * Extracts positively referenced filter tags from a support gem's RPN `allowed` expression
+ * while excluding negated atoms and top-level `excluded` tags.
+ */
+export function extractPositiveSupportTags(
+  allowed?: readonly string[],
+  excluded?: readonly string[],
+): Set<string> {
+  const out = new Set<string>();
+  if (!allowed?.length) return out;
+
+  type AtomSet = { pos: string[]; neg: string[] };
+  const stack: AtomSet[] = [];
+  for (const tok of allowed) {
+    if (tok === "NOT") {
+      const a = stack.pop();
+      if (a) stack.push({ pos: a.neg, neg: a.pos });
+    } else if (tok === "AND" || tok === "OR") {
+      const b = stack.pop() ?? { pos: [], neg: [] };
+      const a = stack.pop() ?? { pos: [], neg: [] };
+      stack.push({ pos: [...a.pos, ...b.pos], neg: [...a.neg, ...b.neg] });
+    } else {
+      stack.push({ pos: [tok], neg: [] });
+    }
+  }
+
+  const excludedTop = new Set<string>();
+  if (excluded?.length && !excluded.includes("NOT") && !excluded.includes("AND")) {
+    for (const tok of excluded) {
+      if (tok !== "OR") excludedTop.add(tok);
+    }
+  }
+
+  for (const node of stack) {
+    for (const tok of node.pos) {
+      if (excludedTop.has(tok)) continue;
+      if ((PICKER_FILTER_TAGS as readonly string[]).includes(tok)) out.add(tok);
+      for (const alias of SUPPORT_TAG_ALIASES[tok] ?? []) out.add(alias);
+    }
+  }
+  return out;
 }
 
 export function useSkillIcon() {
@@ -151,7 +251,13 @@ const PICKERS = {
   minion: ["skills.searchMinion", 20],
 } as const;
 
-type Option = Pick<UiSkillEntry, "id" | "name" | "base_id" | "types">;
+type Option = Pick<UiSkillEntry, "id" | "name" | "base_id" | "types" | "allowed" | "excluded">;
+
+function filterTagsForOption(item: Option, kind: keyof typeof PICKERS): Set<string> {
+  if (item.types?.length) return new Set(item.types);
+  if (kind === "support") return extractPositiveSupportTags(item.allowed, item.excluded);
+  return new Set();
+}
 
 export function SkillPicker({
   kind,
@@ -174,14 +280,20 @@ export function SkillPicker({
   const first = kind === "first";
   const grid = kind === "socket" || kind === "support";
   const supportsTagFilter = kind === "first" || kind === "group" || kind === "socket" || kind === "support";
+  const itemTagMap = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    if (!supportsTagFilter || !items?.length) return map;
+    for (const item of items) map.set(item.id, filterTagsForOption(item, kind));
+    return map;
+  }, [supportsTagFilter, items, kind]);
   const availableTags = useMemo(() => {
     if (!supportsTagFilter || !items?.length) return [];
     const present = new Set<string>();
-    for (const item of items) {
-      for (const tag of item.types ?? []) present.add(tag);
+    for (const tags of itemTagMap.values()) {
+      for (const tag of tags) present.add(tag);
     }
     return PICKER_FILTER_TAGS.filter((tag) => present.has(tag));
-  }, [supportsTagFilter, items]);
+  }, [supportsTagFilter, items, itemTagMap]);
   const activeTags = useMemo(
     () => selectedTags.filter((tag) => availableTags.includes(tag as (typeof PICKER_FILTER_TAGS)[number])),
     [selectedTags, availableTags],
@@ -196,11 +308,10 @@ export function SkillPicker({
     const matches = [];
     for (const item of items ?? []) {
       if (!q && activeTags.length === 0 && !item.base_id) continue;
-      if (
-        activeTags.length > 0 &&
-        !activeTags.every((tag) => item.types?.includes(tag))
-      )
-        continue;
+      if (activeTags.length > 0) {
+        const tags = itemTagMap.get(item.id);
+        if (!tags || !activeTags.every((tag) => tags.has(tag))) continue;
+      }
       const label = localize(item.id, item.name);
       if (
         q &&

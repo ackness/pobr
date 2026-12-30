@@ -262,6 +262,15 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
             ));
         }
     }
+    if opts.command == "plan"
+        && opts.operand == Some("tree")
+        && opts.operand2.is_some()
+        && opts.request.is_some()
+    {
+        return Err(bad_request(
+            "pass either a tree mode or --request, not both",
+        ));
+    }
     match opts.format {
         OutputFormat::Csv
             if !matches!(
@@ -276,6 +285,7 @@ pub(super) fn parse(args: &[String]) -> Result<Options<'_>, CliErr> {
         OutputFormat::Csv
             if opts.command == "plan"
                 && opts.operand == Some("tree")
+                && opts.request.is_none()
                 && !matches!(opts.operand2, Some("power" | "refund")) =>
         {
             Err(bad_request(

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { EyeIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
@@ -36,6 +36,7 @@ export function ItemsPanel({
     activeBuildId,
     activeStageId,
     routeIntent,
+    consumeRouteIntent,
     build,
     catalog,
     localeNames,
@@ -64,16 +65,14 @@ export function ItemsPanel({
     if (incomingPaste) setActiveTab("paste");
   }, [incomingPaste]);
 
-  const consumedRouteSeq = useRef(0);
   useEffect(() => {
     if (routeIntent.route !== "items") return;
-    if (routeIntent.seq === consumedRouteSeq.current) return;
-    consumedRouteSeq.current = routeIntent.seq;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
     if (routeIntent.params.slot) setSelectedSlot(routeIntent.params.slot);
     if (routeIntent.params.tab && tabs.some(([id]) => id === routeIntent.params.tab)) {
       setActiveTab(routeIntent.params.tab as (typeof tabs)[number][0]);
     }
-  }, [routeIntent]);
+  }, [routeIntent, consumeRouteIntent]);
 
   const vault = useMemo(
     () => vaultItems.map((item) => ({ item, base: findItemBase(item, catalog, localeNames) })),

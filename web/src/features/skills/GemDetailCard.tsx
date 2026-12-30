@@ -13,6 +13,7 @@ import {
 import type { SkillLevelSummary } from "../../engine/types";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
+import { LOCALES, type Locale } from "../../i18n/types";
 import { ItemTermHint } from "../items/ItemTermHint";
 import { formatTagLabel } from "../items/Poe2ItemFrame";
 import { formatSkillTypeRpn } from "./SkillControls";
@@ -38,18 +39,40 @@ function mergeStats(
   constantStats: readonly [string, number][],
   levelStats: readonly [string, number][],
 ): [string, number][] {
+  // Matches pobr-core resolve.rs: additive level deltas stack onto constant base values.
   const map = new Map<string, number>();
-  for (const [id, val] of constantStats) map.set(id, val);
-  for (const [id, val] of levelStats) map.set(id, val);
+  for (const [id, val] of constantStats) map.set(id, (map.get(id) ?? 0) + val);
+  for (const [id, val] of levelStats) map.set(id, (map.get(id) ?? 0) + val);
   return [...map.entries()];
 }
 
-function rowCostLabel(row: SkillLevelSummary): string {
+const RESOURCE_LABELS: Record<string, [string, string, string]> = {
+  mana: ["Mana", "魔力", "魔力"],
+  life: ["Life", "生命", "生命"],
+  es: ["ES", "护盾", "護盾"],
+  energyshield: ["ES", "护盾", "護盾"],
+  ward: ["Ward", "结界", "結界"],
+  rage: ["Rage", "盛怒", "盛怒"],
+};
+
+export function formatOtherCost(kind: string, amount: number, locale: Locale): string {
+  const perMinute = kind.endsWith("PerMinute");
+  const withoutRate = perMinute ? kind.slice(0, -"PerMinute".length) : kind;
+  const percent = withoutRate.endsWith("Percent");
+  const rawResource = percent ? withoutRate.slice(0, -"Percent".length) : withoutRate;
+  const value = Number((perMinute ? amount / 60 : amount).toFixed(2));
+  const resource =
+    RESOURCE_LABELS[rawResource.toLowerCase()]?.[LOCALES.indexOf(locale)] ?? rawResource;
+  const unit = `${percent ? "%" : ""}${perMinute ? "/s" : ""}`;
+  return `${value}${unit} ${resource}`;
+}
+
+function rowCostLabel(row: SkillLevelSummary, locale: Locale): string {
   const parts: string[] = [];
   if (row.base_mana_cost > 0) parts.push(`${row.base_mana_cost}M`);
   if (row.spirit_reservation > 0) parts.push(`${row.spirit_reservation}S`);
   for (const [kind, amount] of row.other_costs ?? []) {
-    if (amount > 0) parts.push(`${amount} ${kind}`);
+    if (amount > 0) parts.push(formatOtherCost(kind, amount, locale));
   }
   return parts.length ? parts.join(" / ") : "—";
 }
@@ -125,6 +148,14 @@ export function GemDetailCard({
       )
     );
   }, [detail, currentLevel]);
+
+  const constantMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const [id, val] of detail?.constant_stats ?? []) {
+      map.set(id, (map.get(id) ?? 0) + val);
+    }
+    return map;
+  }, [detail]);
 
   const currentEffectLines = useMemo(() => {
     if (!detail) return [];
@@ -205,7 +236,7 @@ export function GemDetailCard({
       if (kind.toLowerCase() === "life") {
         pills.push(t("skills.detailsLife", { cost: amount }));
       } else {
-        pills.push(`${kind} ${amount}`);
+        pills.push(formatOtherCost(kind, amount, locale));
       }
     }
     if (currentRow.cost_multiplier > 0 && currentRow.cost_multiplier !== 100) {
@@ -222,7 +253,7 @@ export function GemDetailCard({
       pills.push(t("skills.detailsAtkSpd", { pct: currentRow.attack_speed_multiplier }));
     }
     return pills;
-  }, [currentRow, t]);
+  }, [currentRow, t, locale]);
 
   const allowedLabel = useMemo(
     () =>
@@ -364,7 +395,10 @@ export function GemDetailCard({
                   <tbody className="divide-y divide-border/70 bg-surface">
                     {detail.levels.map((row) => {
                       const isCurrent = row.level === currentLevel;
-                      const formatted = formatStatPairs(statDescriptions, row.level_stats ?? [], scope)
+                      const effectiveLevelStats: [string, number][] = (row.level_stats ?? []).map(
+                        ([id, val]) => [id, val + (constantMap.get(id) ?? 0)],
+                      );
+                      const formatted = formatStatPairs(statDescriptions, effectiveLevelStats, scope)
                         .map(
                           (item) =>
                             item.text ??
@@ -386,7 +420,7 @@ export function GemDetailCard({
                           </td>
                           {scalingColumns.hasCost && (
                             <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                              {rowCostLabel(row)}
+                              {rowCostLabel(row, locale)}
                             </td>
                           )}
                           {scalingColumns.hasMult && (

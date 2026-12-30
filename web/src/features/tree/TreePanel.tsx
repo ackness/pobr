@@ -80,6 +80,7 @@ export function TreePanel() {
   const { t } = useI18n();
   const {
     routeIntent,
+    consumeRouteIntent,
     treeFullscreen,
     setTreeFullscreen,
     build, catalog, evalReport, activeClass: selectedClass, activeAsc, setAscendancyName, setClassName,
@@ -308,11 +309,9 @@ export function TreePanel() {
     focusNode(area?.center.id ?? id, area?.radius);
   };
 
-  const consumedRouteSeq = useRef(0);
   useEffect(() => {
     if (routeIntent.route !== "tree" || !catalog) return;
-    if (routeIntent.seq === consumedRouteSeq.current) return;
-    consumedRouteSeq.current = routeIntent.seq;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
     const { socket, node } = routeIntent.params;
     if (socket !== undefined) {
       const target = visibleNodes.find((n) => n.id === socket) ?? catalog.passiveById.get(socket);
@@ -328,7 +327,7 @@ export function TreePanel() {
     if (node !== undefined && visibleNodes.some((n) => n.id === node)) {
       focusNode(node);
     }
-  }, [routeIntent, visibleNodes, catalog, circles, focusNode]);
+  }, [routeIntent, consumeRouteIntent, visibleNodes, catalog, circles, focusNode]);
 
   const applyNodes = ({ added = [], removed = [] }: Partial<TreePreview>) => {
     const keep = new Set(allocated);

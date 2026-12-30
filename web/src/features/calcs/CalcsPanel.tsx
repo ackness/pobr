@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangleIcon, ArrowUpRightIcon, CheckCircle2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
@@ -31,7 +31,7 @@ function category({ reason, stat_id }: UnsupportedEntry): CoverageFilter {
 
 export function CalcsPanel() {
   const { t } = useI18n();
-  const { routeIntent, navigate, pinnedMetrics, hasContent, evalError } = useBuild();
+  const { routeIntent, consumeRouteIntent, navigate, pinnedMetrics, hasContent, evalError } = useBuild();
   const tabs = [
     ["metrics", t("calcs.tabMetrics")],
     ["full", t("calcs.fullDps")],
@@ -43,11 +43,9 @@ export function CalcsPanel() {
   const [search, setSearch] = useState("");
   const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
 
-  const consumedRouteSeq = useRef(0);
   useEffect(() => {
     if (routeIntent.route !== "calcs") return;
-    if (routeIntent.seq === consumedRouteSeq.current) return;
-    consumedRouteSeq.current = routeIntent.seq;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
     if (routeIntent.params.tab && tabs.some(([id]) => id === routeIntent.params.tab)) {
       setTab(routeIntent.params.tab as (typeof tabs)[number][0]);
     }
@@ -57,7 +55,7 @@ export function CalcsPanel() {
     if (routeIntent.params.q !== undefined) {
       setSearch(routeIntent.params.q);
     }
-  }, [routeIntent]);
+  }, [routeIntent, consumeRouteIntent]);
 
   const labels = useSourceLabels(tab === "coverage" || tab === "attribution");
   const evalReport = labels.report;

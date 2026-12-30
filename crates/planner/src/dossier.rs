@@ -382,9 +382,19 @@ pub fn inspect_build(
     };
 
     let gear = if let Some(m) = meta
-        && (!m.slot_item_ids.is_empty() || !m.items.is_empty())
+        && (!m.items.is_empty() || !m.slot_item_ids.is_empty())
     {
-        if !m.slot_item_ids.is_empty() {
+        if !m.items.is_empty() {
+            m.items
+                .iter()
+                .map(|(slot, raw)| GearEntrySummary {
+                    slot: slot.clone(),
+                    label: first_item_title(raw),
+                    base_id: None,
+                    target_ref: target_ref_for_meta_slot(slot),
+                })
+                .collect()
+        } else {
             m.slot_item_ids
                 .iter()
                 .map(|(slot, item_id)| {
@@ -398,16 +408,6 @@ pub fn inspect_build(
                         base_id: None,
                         target_ref: target_ref_for_meta_slot(slot),
                     }
-                })
-                .collect()
-        } else {
-            m.items
-                .iter()
-                .map(|(slot, raw)| GearEntrySummary {
-                    slot: slot.clone(),
-                    label: first_item_title(raw),
-                    base_id: None,
-                    target_ref: target_ref_for_meta_slot(slot),
                 })
                 .collect()
         }

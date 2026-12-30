@@ -55,10 +55,17 @@ const BuildContext = createContext<BuildContextValue | null>(null);
 function useBuildState(adapterOverride?: EngineAdapter) {
   const { locale, t } = useI18n();
   const routeSeq = useRef(1);
+  const consumedRouteSeq = useRef(0);
   const [routeIntent, setRouteIntent] = useState<RouteIntent>(() => readRouteIntent(1));
   const [treeFullscreen, setTreeFullscreen] = useState(false);
   const activeRoute = routeIntent.route;
   const configField = activeRoute === "config" ? (routeIntent.params.field ?? null) : null;
+
+  const consumeRouteIntent = useCallback((seq: number): boolean => {
+    if (seq <= consumedRouteSeq.current) return false;
+    consumedRouteSeq.current = seq;
+    return true;
+  }, []);
 
   useEffect(() => {
     if (activeRoute !== "tree") setTreeFullscreen(false);
@@ -236,6 +243,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   return {
     activeRoute,
     routeIntent,
+    consumeRouteIntent,
     treeFullscreen,
     setTreeFullscreen,
     configField,

@@ -82,7 +82,7 @@ export function indexStatDescriptions(
   const uniqueSpecific = new Map<string, { sig: string; record: CsdRecord } | null>();
   if (specific) {
     for (const [key, records] of Object.entries(specific)) {
-      const sub = buildRecordMap(records);
+      const sub = buildRecordMap([...records].reverse());
       if (sub) bySkill.set(key, sub);
       for (const record of records) {
         if (!record.ids.length || !record.branches.length) continue;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { StarIcon } from "lucide-react";
 import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
@@ -114,6 +114,7 @@ export function SkillsPanel() {
   const icon = useSkillIcon();
   const {
     routeIntent,
+    consumeRouteIntent,
     build,
     catalog,
     localizeSkill,
@@ -128,11 +129,9 @@ export function SkillsPanel() {
   if (inspection && inspection.main !== activeSkillGroupId) inspect(undefined);
 
   // Deep-link arrival updates local inspection once per navigation — never mutates activeSkillGroupId.
-  const consumedRouteSeq = useRef(0);
   useEffect(() => {
     if (routeIntent.route !== "skills") return;
-    if (routeIntent.seq === consumedRouteSeq.current) return;
-    consumedRouteSeq.current = routeIntent.seq;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
     const { group: targetGroup, gem: targetGem } = routeIntent.params;
     if (!targetGroup && !targetGem) return;
     const match =
@@ -141,7 +140,7 @@ export function SkillsPanel() {
         ? skillGroups.find((g) => g.gems.some((gem) => gem.skillId === targetGem))
         : undefined);
     if (match) inspect({ main: activeSkillGroupId, id: match.id });
-  }, [routeIntent, skillGroups, activeSkillGroupId]);
+  }, [routeIntent, consumeRouteIntent, skillGroups, activeSkillGroupId]);
   const inspected =
     skillGroups.find((group) => group.id === inspection?.id) ??
     skillGroups.find((group) => group.id === activeSkillGroupId) ??

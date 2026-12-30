@@ -87,6 +87,10 @@ describe("statDescriptions CSD formatter", () => {
         arc: [
           {
             ids: ["number_of_chains"],
+            branches: [{ conditions: ["1|#"], template: "Legacy arc wording {0}" }],
+          },
+          {
+            ids: ["number_of_chains"],
             branches: [{ conditions: ["1|#"], template: "Arc chains {0} additional times" }],
           },
         ],

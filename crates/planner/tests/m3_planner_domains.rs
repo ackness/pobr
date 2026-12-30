@@ -685,18 +685,27 @@ mod tree {
         assert_eq!(page.total, 1);
         assert_eq!(page.items[0].id, "ArcPlayer");
 
-        // Verify snake_case bare slot refs and Jewel meta slot -> JewelSocket TargetRef.
+        // Verify Web-style BuildMeta (both items & slot_item_ids populated, vault_items empty)
+        // resolves real item titles from `items`, plus Jewel meta slot -> JewelSocket TargetRef.
         let mut meta = pobr_core::BuildMeta::default();
         meta.items
             .push(("Jewel 512".into(), "Rarity: RARE\nTest Ruby\nRuby".into()));
         meta.items
             .push(("Weapon 1".into(), "Rarity: RARE\nTest Wand\nWand".into()));
+        meta.slot_item_ids
+            .insert("Weapon 1".into(), "vault_id_1".into());
         let with_meta = inspect_build(&s1, Some(&meta), None);
         assert!(
             with_meta
                 .gear
                 .iter()
                 .any(|g| g.target_ref == TargetRef::JewelSocket { graph_id: 512 })
+        );
+        assert!(
+            with_meta
+                .gear
+                .iter()
+                .any(|g| g.slot == "Weapon 1" && g.label == "Test Wand · Wand")
         );
         let mut bare_weapon = base_build.clone();
         bare_weapon

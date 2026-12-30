@@ -283,13 +283,40 @@ fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
     assert_eq!(diff["target_complete"], true);
     assert_eq!(diff["deltas"][0]["delta"], 150.0);
 
-    // Reject duplicate stdin payloads and non-tabular CSV on plan tree paths/route.
+    // Reject duplicate stdin payloads, ambiguous mode + --request, and non-tabular CSV.
     run(
         &["plan", "tree", "power", "-b", "-", "--request", "-"],
         b"",
         2,
     );
     run(&["plan", "tree", "paths", "-b", base, "--csv"], b"", 2);
+    run(
+        &[
+            "plan",
+            "tree",
+            "power",
+            "-b",
+            base,
+            "--request",
+            r#"{"scope":{},"mode":"paths"}"#,
+            "--csv",
+        ],
+        b"",
+        2,
+    );
+    run(
+        &[
+            "plan",
+            "tree",
+            "-b",
+            base,
+            "--request",
+            r#"{"scope":{},"mode":"paths"}"#,
+            "--csv",
+        ],
+        b"",
+        2,
+    );
 
     // Verify CatalogPage JSON round-trip when `colour == 0` is omitted.
     let page = pobr_planner::CatalogPage {

@@ -7,7 +7,8 @@ import { ComparePanel } from "../features/compare/ComparePanel";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
 import { BasePicker } from "../features/items/BasePicker";
 import { SkillsPanel } from "../features/skills/SkillsPanel";
-import { formatSkillTypeRpn } from "../features/skills/SkillControls";
+import { formatSkillTypeRpn, SkillPicker } from "../features/skills/SkillControls";
+import { formatOtherCost } from "../features/skills/GemDetailCard";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
@@ -1281,10 +1282,11 @@ test("ComparePanel alerts instead of silently substituting a missing target", as
   await edit(tabs.a.createBuild, "Other");
   await edit(tabs.a.navigate, "compare", { target: "missing:stage" });
   expect(app.alert()?.textContent).toContain("missing:stage");
-  // Dismissing the missing-target alert must not snap back when options change.
+  // Dismissing the missing-target alert must not snap back on stage changes or remounts.
   await app.click("compare.pickAvailable");
   expect(app.alert()).toBeNull();
   await edit(tabs.a.createStage, "Stage 2");
+  await app.render(h(ComparePanel, { key: "remount" }));
   expect(app.alert()).toBeNull();
 });
 
@@ -1311,7 +1313,7 @@ test("SkillsPanel deep-link inspects target group once without reverting later e
   expect(inspectedRow()).toContain("Multi");
 });
 
-test("formatSkillTypeRpn formats boolean expressions cleanly and strips internal markers", () => {
+test("formatSkillTypeRpn formats boolean expressions cleanly and never relaxes unknown AND clauses", () => {
   expect(formatSkillTypeRpn(["Spell", "Triggered", "NOT", "AND"], "en")).toBe(
     "Spell & Not Triggered",
   );
@@ -1319,10 +1321,60 @@ test("formatSkillTypeRpn formats boolean expressions cleanly and strips internal
     "法术 且 非触发",
   );
   expect(
+    formatSkillTypeRpn(["Attack", "Hit", "OR", "Plant", "AND"], "en"),
+  ).toBe("(Attack / Hit) & Plant");
+  expect(
+    formatSkillTypeRpn(["CreatesMinion", "Persistent", "AND"], "en"),
+  ).toBe("Minion & Persistent");
+  expect(
     formatSkillTypeRpn(
-      ["ConsumesFullyBrokenArmour", "SupportedByArmourImplosion", "NOT", "AND"],
+      ["Bow", "Attack", "AND", "Spear", "Projectile", "AND", "Attack", "AND", "OR"],
       "en",
     ),
-  ).toBe("");
+  ).toBe("Bow & Attack / Spear & Projectile & Attack");
+  expect(
+    formatSkillTypeRpn(["Cooldown", "SupportedByHourglass", "NOT", "AND"], "en"),
+  ).toBe("Cooldown");
+  // Unknown gameplay token in AND must NOT relax to "Hit".
+  expect(formatSkillTypeRpn(["Hit", "UnknownCustomGameplayTag", "AND"], "en")).toBe("");
   expect(formatSkillTypeRpn(["Attack", "Spell", "OR"], "en")).toBe("Attack / Spell");
+});
+
+test("SkillPicker support mode renders and filters by positive allowed RPN tags", async () => {
+  const picked: string[] = [];
+  await using app = createWorkbench();
+  await app.render(
+    h(SkillPicker, {
+      kind: "support",
+      items: [
+        {
+          id: "SupportSpellEcho",
+          name: "Spell Echo",
+          base_id: "GemSpellEcho",
+          allowed: ["Spell", "Hit", "AND"],
+        },
+        {
+          id: "SupportMeleePhys",
+          name: "Melee Physical Damage",
+          base_id: "GemMeleePhys",
+          allowed: ["Melee", "Attack", "AND"],
+        },
+      ],
+      onPick: (id) => picked.push(id),
+    }),
+  );
+  const spellChip = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.trim() === "Spell",
+  );
+  expect(spellChip).toBeDefined();
+  await edit(() => spellChip!.click());
+  expect(app.container.textContent).toContain("SupportSpellEcho");
+  expect(app.container.textContent).not.toContain("SupportMeleePhys");
+});
+
+test("formatOtherCost converts PerMinute rates and Percent suffixes cleanly", () => {
+  expect(formatOtherCost("ManaPerMinute", 2997, "en")).toBe("49.95/s Mana");
+  expect(formatOtherCost("RagePerMinute", 240, "en")).toBe("4/s Rage");
+  expect(formatOtherCost("LifePercent", 5, "en")).toBe("5% Life");
+  expect(formatOtherCost("ESPercentPerMinute", 120, "zh-CN")).toBe("2%/s 护盾");
 });

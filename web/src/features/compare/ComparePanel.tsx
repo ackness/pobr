@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { AlertTriangleIcon, ArrowUpRightIcon, BookmarkIcon, FolderOpenIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
@@ -46,6 +46,7 @@ export function ComparePanel() {
   const { t } = useI18n();
   const {
     routeIntent,
+    consumeRouteIntent,
     navigate,
     builds,
     catalog,
@@ -94,12 +95,10 @@ export function ComparePanel() {
 
   const [selectedId, setSelectedId] = useState<string>(options[0]?.id ?? "");
   const [missingTarget, setMissingTarget] = useState<string | null>(null);
-  const consumedRouteSeq = useRef(0);
 
   useEffect(() => {
     if (routeIntent.route !== "compare") return;
-    if (routeIntent.seq === consumedRouteSeq.current) return;
-    consumedRouteSeq.current = routeIntent.seq;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
     const requested = routeIntent.params.target;
     if (!requested) {
       setMissingTarget(null);
@@ -112,7 +111,7 @@ export function ComparePanel() {
       // Never silently compare a different build when an explicit target is missing.
       setMissingTarget(requested);
     }
-  }, [routeIntent, options]);
+  }, [routeIntent, consumeRouteIntent, options]);
 
   const selected = missingTarget ? undefined : (options.find((o) => o.id === selectedId) ?? options[0]);
   const target = selected?.cached ? null : selected?.build;
@@ -136,8 +135,10 @@ export function ComparePanel() {
               variant="primary"
               size="sm"
               onClick={() => {
+                const next = options[0]!.id;
                 setMissingTarget(null);
-                setSelectedId(options[0]!.id);
+                setSelectedId(next);
+                navigate("compare", { target: next });
               }}
             >
               {t("compare.pickAvailable")}
@@ -205,7 +206,10 @@ export function ComparePanel() {
             size="sm"
             aria-label={t("compare.targetLabel")}
             value={selected.id}
-            onValueChange={setSelectedId}
+            onValueChange={(next) => {
+              setSelectedId(next);
+              navigate("compare", { target: next });
+            }}
             className="bg-surface"
           >
             {options.map((opt) => (
