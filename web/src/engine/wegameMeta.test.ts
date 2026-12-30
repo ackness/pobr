@@ -37,6 +37,7 @@ describe("WeGame & shortlink URL detection", () => {
   });
 
   test("extracts UI metadata from WeGame PoE2 1.0 object-format mods and jewel slots", async () => {
+    const body = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9";
     const bundle: WeGameBundle = {
       format: "wegame",
       version: 1,
@@ -50,6 +51,7 @@ describe("WeGame & shortlink URL detection", () => {
           ilvl: 82,
           properties: [
             { type: 6, values: [] },
+            { type: 6, name: "品质（生命词缀）", values: [["+20%", 1]] },
             { type: 6, name: "[Quality|品质]", values: [["+15%", 1]] },
             { name: "{0} / {1}", values: [["護甲", 0], ["250", 1]] },
           ],
@@ -103,7 +105,7 @@ describe("WeGame & shortlink URL detection", () => {
       raw,
       { async importWeGameJson() {
         return {
-          build: createBlankBuild("Duelist"),
+          build: { ...createBlankBuild("Duelist"), equipped_bases: [["armour", body], ["weapon_off", "shield"]] },
           summary: { class_name: "Duelist", ascendancy_name: "Knight", level: 99, main_skill: "SquireCompanionPlayer" },
           meta: {
             mainSocketGroup: 1, activeWeaponSet: 2, weaponSetNodes: [[101], [202], []],
@@ -131,6 +133,9 @@ describe("WeGame & shortlink URL detection", () => {
     expect(meta.weaponSetSlotIds).toEqual([
       { weapon1: "wg_eq_2" }, { weapon2: "wg_eq_3" }, { weapon1: "wg_eq_4" },
     ]);
+    expect(parseRawItemText("body", meta.vaultItems[0].rawText).baseTypeId).toBe(body);
+    expect(meta.vaultItems[1].baseTypeId).toBeUndefined();
+    expect(meta.vaultItems[2].baseTypeId).toBe("shield");
     expect(meta.vaultItems[0]).toMatchObject({
       quality: 15,
       runeCount: 1,

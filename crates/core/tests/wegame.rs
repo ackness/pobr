@@ -279,6 +279,45 @@ fn wegame_keeps_keyword_evidence_for_negative_resistances() {
 }
 
 #[test]
+fn wegame_variant_headers_distinguish_ward_block_and_catalysts() {
+    let (pack, zh, dec) = &*DATA;
+    for (slot, name, headers, suffix) in [
+        (
+            "Offhand",
+            "符文师匠熔铸塔盾",
+            [(15, 26), (54, 250)],
+            "FourShieldStr9VerisiumUnique1",
+        ),
+        (
+            "Offhand",
+            "庄严护卫",
+            [(16, 107), (17, 97)],
+            "FourShieldStrDexUnique1",
+        ),
+        (
+            "BodyArmour",
+            "符文贪婪锁甲",
+            [(16, 232), (17, 211)],
+            "FourBodyStrDexInt3Verisium1",
+        ),
+    ] {
+        let mut props =
+            vec![serde_json::json!({"type":6,"name":"品质（生命词缀）","values":[["+20%",1]]})];
+        props.extend(
+            headers.map(|(kind, n)| serde_json::json!({"type":kind,"values":[[n.to_string(),0]]})),
+        );
+        if name == "庄严护卫" {
+            props.push(serde_json::json!({"type":15,"values":[["28%",0]]}));
+        }
+        let input = serde_json::json!({"format":"wegame","version":1,"role":{"level":90},
+            "equipments":[{"inventoryId":slot,"baseType":name,"properties":props}]});
+        let imp = import_wegame_json(&input.to_string(), pack, Some(zh), dec).unwrap();
+        assert!(imp.build.equipped_bases[0].1.ends_with(suffix), "{name}");
+        assert_eq!(imp.build.item_armour_overrides[0].4, 0.);
+    }
+}
+
+#[test]
 fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
     let (pack, zh, dec) = &*DATA;
     let input = r#"{"format":"wegame","version":1,"role":{"level":90},

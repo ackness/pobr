@@ -111,6 +111,7 @@ export function findItemBase(
   if (item.baseTypeId !== undefined) return catalog?.baseById.get(item.baseTypeId);
   const name = item.baseName.trim().toLowerCase();
   let best;
+  let exact: UiBaseItem | undefined;
   let length = 0;
   for (const base of catalog?.raw.bases ?? []) {
     if (base.id.includes("Gamble")) continue;
@@ -121,7 +122,12 @@ export function findItemBase(
     for (const label of [base.name, ...localized]) {
       if (!label) continue;
       const key = label.toLowerCase();
-      if (key === name) return base;
+      if (key === name) {
+        if (!base.armour) return base;
+        // A pasted name alone cannot identify a defensive variant.
+        if (exact && exact.id !== base.id) return;
+        exact = base;
+      }
       if (
         item.rarity === "MAGIC" &&
         key.length > length &&
@@ -132,7 +138,7 @@ export function findItemBase(
       }
     }
   }
-  return best;
+  return exact ?? best;
 }
 
 export function fitsSlot(slot: PaperSlotId, base: UiBaseItem) {

@@ -369,13 +369,14 @@ pub(crate) fn armour_variant<'a>(
     level: u8,
     quality: f64,
     shown: [f64; 4],
+    ward: f64,
     packets: &[SourcePacket],
 ) -> Option<&'a BaseItemRecord> {
     let &first = candidates.first()?;
     if first.armour.is_none() || candidates.iter().all(|b| b.armour == first.armour) {
         return Some(first);
     }
-    if !shown[..3].iter().any(|&v| v > 0.) {
+    if ward <= 0. && !shown.iter().any(|&v| v > 0.) {
         return None;
     }
     let mut matches = candidates.iter().copied().filter(|base| {
@@ -391,7 +392,10 @@ pub(crate) fn armour_variant<'a>(
         for roll in packets.iter().flat_map(|p| &p.slots) {
             stats.consume_slot(roll, &ctx);
         }
-        stats.settle([0.; 5], quality, true)[..3] == shown[..3]
+        let native = stats.settle([0.; 5], quality, true);
+        native[..3] == shown[..3]
+            && (shown[3] == 0. || native[3] == shown[3])
+            && (ward == 0. || native[4] == ward)
     });
     let candidate = matches.next()?;
     matches.next().is_none().then_some(candidate)
@@ -452,9 +456,13 @@ impl ItemDefenceStats {
             } else {
                 1. + quality / 100.
             };
-            (self.flat[i] * (1. + self.inc[i] / 100.) * more)
-                .max(0.)
-                .round()
+            let scaled = (self.flat[i] * (100. + self.inc[i]) * more / 100.).max(0.);
+            // Block is an integer percentage. Other defences round to the nearest point.
+            if i == 3 {
+                scaled.floor()
+            } else {
+                scaled.round()
+            }
         })
     }
 }

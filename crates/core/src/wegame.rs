@@ -174,6 +174,8 @@ fn property_values(item: &Value, kind: u64) -> impl Iterator<Item = f64> {
     array_field(item, "properties")
         .iter()
         .filter(move |prop| prop["type"].as_u64() == Some(kind))
+        // Catalyst and base quality share a property type on dual-quality armour.
+        .filter(move |prop| kind != 6 || !str_field(prop, "name").contains("词缀"))
         .filter_map(|prop| leading_f64(prop["values"][0][0].as_str()?))
 }
 
@@ -700,9 +702,9 @@ pub fn import_wegame_json(
             slot = SlotKind::Charm;
         }
         let mod_slot = base.map_or(slot, |b| equipment::mod_slot(b, slot));
-        // The last four values are armour, evasion, energy shield and block in build order.
-        let [quality, defences @ ..] =
-            prop_nums(item, [6, 16, 17, 18, 15]).map(Option::unwrap_or_default);
+        let [quality, armour, evasion, es, block, ward] =
+            prop_nums(item, [6, 16, 17, 18, 15, 54]).map(Option::unwrap_or_default);
+        let defences = [armour, evasion, es, block];
         let sceptre = base.is_some_and(|b| b.id.contains("/Sceptres/"));
         let mut displayed = property_values(item, 25);
         let spirit: Vec<_> = if sceptre {
@@ -764,8 +766,14 @@ pub fn import_wegame_json(
                 packet.provenance.mod_tags = (!suffix.is_empty()).then(|| "".into());
             }
         }
-        let base =
-            equipment::armour_variant(&bases, level, quality, defences, &build.packets[start..]);
+        let base = equipment::armour_variant(
+            &bases,
+            level,
+            quality,
+            defences,
+            ward,
+            &build.packets[start..],
+        );
         if base.is_none() && !bases.is_empty() {
             import.unsupported.log0(
                 format!("wg_base:{i}:{inv}"),
@@ -778,7 +786,7 @@ pub fn import_wegame_json(
             continue;
         }
         if inv != "Chakra" {
-            equipment::record_base(&mut build, slot, base, defences, 0., quality);
+            equipment::record_base(&mut build, slot, base, defences, ward, quality);
             if base.is_none() {
                 import.unsupported.log0(
                     format!("wg_base:{i}:{inv}"),

@@ -230,6 +230,36 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
 }
 
 #[test]
+fn name_only_armour_uses_local_rolls_before_filling_missing_defences() {
+    let data = imports();
+    let roll = item_roll(
+        "RARE",
+        &[
+            "Test",
+            "Runeforged Sacrificial Regalia",
+            "Quality: +20%",
+            "Evasion: 979",
+            "Energy Shield: 303",
+        ],
+        &[
+            "+150 to Evasion Rating",
+            "+47 to maximum Energy Shield",
+            "105% increased Armour, Evasion and Energy Shield",
+        ],
+    );
+    let gear = gear_xml(&[("Body Armour", &roll)]);
+    let b = data.build(&build_xml(90, "Warrior", &[&gear]));
+    assert!(
+        b.equipped_bases[0]
+            .1
+            .ends_with("FourBodyStrDexInt2Verisium3")
+    );
+    let r = data.eval(b, &[Armour, MaxEs]);
+    approx(r.metrics[&Armour], 0.);
+    approx(r.metrics[&MaxEs], 303.);
+}
+
+#[test]
 fn import_respects_active_sets_no_double_implicit_and_unequip_unallocate_cleanup() {
     let data = imports();
     let id = "Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSwordVerisium3c";

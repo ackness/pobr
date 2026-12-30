@@ -314,13 +314,13 @@ pub(crate) fn import_build_xml(
                 conditions.insert(ConditionKey::UsedManaFlaskRecently);
             }
         }
-        if slot != SlotKind::Jewel {
-            equipment::record_base(&mut build, slot, equipped, hdr.def, hdr.ward, hdr.quality);
-        } else if base_pat == "/Jewels/" {
+        if slot == SlotKind::Jewel && base_pat == "/Jewels/" {
             grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
             raw.lines().take(5).for_each(&mut record_color);
         }
         let pkt_start = build.packets.len();
+        let anoint_start = build.allocated_passives.len();
+        let decoded_start = sink.decoded_item_packets;
         let dslot = equipped.map_or(slot, |base| equipment::mod_slot(base, slot));
         let emit_spirit =
             equipped.is_some_and(|b| b.id.contains("/Sceptres/")) && !hdr.spirit.is_empty();
@@ -332,6 +332,41 @@ pub(crate) fn import_build_xml(
             (&hdr, equipped),
             emit_spirit,
         )?;
+        // A Base Type Id is authoritative. Name-only armour needs the decoded local rolls.
+        let mut equipped = equipped;
+        if let (Some(pack), Some(first)) = (pack, equipped)
+            && first.armour.is_some()
+            && hdr.base_type.is_none()
+            && extract_item_base_name(raw) != Some(first.id.as_str())
+        {
+            let bases: Vec<_> = pack
+                .base_items
+                .iter()
+                .filter(|b| b.name == first.name && b.item_class == first.item_class)
+                .collect();
+            equipped = equipment::armour_variant(
+                &bases,
+                build.level,
+                hdr.quality,
+                hdr.def,
+                hdr.ward,
+                &build.packets[pkt_start..],
+            );
+            if equipped.is_none() {
+                sink.unsupported.log0(
+                    format!("slot_base:{id}"),
+                    &first.name,
+                    "ambiguous_base_item",
+                );
+                sink.decoded_item_packets = decoded_start;
+                build.packets.truncate(pkt_start);
+                build.allocated_passives.truncate(anoint_start);
+                continue;
+            }
+        }
+        if slot != SlotKind::Jewel {
+            equipment::record_base(&mut build, slot, equipped, hdr.def, hdr.ward, hdr.quality);
+        }
         equipment::finalize_equipped(
             &mut build,
             equipment::EquippedFinalize {

@@ -15,7 +15,7 @@ import type {
   ParsedItemProperty,
   ParsedModLine,
 } from "./pobXmlMeta";
-import { CHARM_SLOTS, type PaperSlotId } from "./presets";
+import { assignBasesToPaperSlots, CHARM_SLOTS, type PaperSlotId } from "./presets";
 
 export interface WeGameBundle {
   format: "wegame";
@@ -147,7 +147,7 @@ function extractProperties(item: Record<string, unknown>) {
       Array.isArray(pair) ? cleanText(pair[0]) : "",
     );
     if (prop.type === 6) {
-      if (quality === undefined) {
+      if (quality === undefined && !cleanText(prop.name).includes("词缀")) {
         const n = Number.parseFloat(values[0]);
         if (Number.isFinite(n)) quality = n;
       }
@@ -220,7 +220,7 @@ function toModLines(item: Record<string, unknown>) {
   return { implicits, explicits, modLines };
 }
 
-export function parseApiItem(eq: Record<string, unknown>, id: string): ParsedItemMeta {
+export function parseApiItem(eq: Record<string, unknown>, id: string, baseTypeId?: string): ParsedItemMeta {
   const typeLine = cleanText(eq.typeLine);
   const baseName = cleanText(eq.baseType) || typeLine;
   const { implicits, explicits, modLines } = toModLines(eq);
@@ -263,6 +263,7 @@ export function parseApiItem(eq: Record<string, unknown>, id: string): ParsedIte
     rarity: rarityFromFrame(eq.frameType ?? eq.frameTypeId),
     title: cleanText(eq.name) || typeLine || baseName,
     baseName,
+    baseTypeId,
     itemLevel: typeof eq.ilvl === "number" ? eq.ilvl : undefined,
     ...extractProperties(eq),
     runeCount: runes.length,
@@ -301,20 +302,25 @@ export function parseWeGameMetadata(
   bundle: WeGameBundle,
   catalog: CatalogIndex | null,
   { activeWeaponSet }: ImportedBuild["meta"],
+  equipped?: ImportedBuild["build"]["equipped_bases"],
 ): ParsedBuildMeta {
   const items: ParsedItemMeta[] = [];
   const slotItemIds: ParsedBuildMeta["slotItemIds"] = {};
   const weaponSetSlotIds: ParsedBuildMeta["weaponSetSlotIds"] = [{}, {}, {}];
 
+  const resolved = assignBasesToPaperSlots(equipped, catalog?.baseById);
   bundle.equipments.forEach((eq, idx) => {
     if (!eq || typeof eq !== "object") return;
-    const item = parseApiItem(eq, `wg_eq_${idx + 1}`);
-    items.push(item);
     const inv = typeof eq.inventoryId === "string" ? eq.inventoryId : "";
     const hand = /^(Weapon|Offhand)([23]?)$/.exec(inv);
+    const set = Number(hand?.[2] || 1);
+    const slot = hand?.[1] === "Weapon" ? "weapon1" : "weapon2";
+    const active = hand ? (set === activeWeaponSet ? slot : undefined) : paperSlots.get(inv);
+    // Keep Core's chosen variant across editing and XML export. Rings share one slot family.
+    const baseId = active && !inv.startsWith("Ring") ? resolved.get(active)?.baseId : undefined;
+    const item = parseApiItem(eq, `wg_eq_${idx + 1}`, baseId);
+    items.push(item);
     if (hand) {
-      const slot = hand[1] === "Weapon" ? "weapon1" : "weapon2";
-      const set = Number(hand[2] || 1);
       weaponSetSlotIds[set - 1][slot] ??= item.id;
       if (set !== activeWeaponSet) return;
       item.assignedSlot = slot;
