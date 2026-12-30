@@ -4,17 +4,48 @@
 
 ## Install on Linux or macOS
 
-Use Bash on x86-64 or ARM64. The [installer source](../install.sh) is public. You can also download the script in the workbench on the empty **Overview** page or under **Appearance & Engine**.
+Use Bash or POSIX `sh` on x86-64 or ARM64. The [installer source](../install.sh) is public. You can also choose a channel and copy the command or download the script in the workbench on the empty **Overview** page or under **Appearance & Engine**.
 
 ```sh
+# Latest stable v0.2+ release (default)
 curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash
+
+# Latest beta or release candidate (RC)
+curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash -s -- --channel beta
+
+# Latest development build (dev / alpha / nightly)
+curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash -s -- --channel dev
+
+# Exact v0.2+ release tag (for example, macOS binaries on v0.2.0-rc.1)
+curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash -s -- --version v0.2.0-rc.1
 ```
 
-The installer pins the checksum manifest for [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1), checks both downloads and runs `doctor` before activating the CLI. This version has binaries for all four targets. Run `export PATH="$HOME/.pobr/bin:$PATH"` to select the RC in your current shell, including when you have an older version on your PATH. To make that choice permanent, add the same line to your shell profile.
+| Channel | Tag pattern | Notes |
+| --- | --- | --- |
+| `stable` (default) | `vX.Y.Z` (`v0.2+`, non-prerelease) | Resolved from GitHub `/releases/latest`. Fails cleanly until a `v0.2+` stable release is published. |
+| `beta` (alias: `rc`) | `vX.Y.Z-rc.*`, `vX.Y.Z-beta.*`, or newer `stable` | Includes release candidates so `beta` never falls behind `stable`. |
+| `dev` | `vX.Y.Z-dev.*`, `-alpha.*`, `-nightly.*`, `-canary.*`, or newer `beta`/`stable` | Earliest pre-release builds. |
 
-- The workbench offers [install-cli.sh](https://pobr.win/install-cli.sh). Run it without arguments. The RC lives entirely under `~/.pobr/`. Leave v0.1 in place at `~/.local/bin/pobr` or use the original `/install.sh` URL to manage that installation. The two versions have separate launchers and data.
-- Run `~/.pobr/bin/pobr --version` to check the RC directly. Its launcher sets `POBR_PACK` to the bundled game pack unless you already set it. The installer prints the data directory. Keep the three language files with that pack.
-- Running the installer again verifies the installed files. To uninstall the RC, remove its managed launcher and the specific version directory printed at installation. Remove the PATH entry if you added it. Keep your own data and any other versions.
+You can also pass `POBR_CHANNEL` or `POBR_VERSION` in the environment (explicit CLI flags take precedence). The installer downloads `SHA256SUMS` from the resolved GitHub Release, verifies that the release includes a prebuilt archive for the current platform (failing without silently downgrading if absent), checks both archive digests, and runs `doctor` before activating `~/.pobr/bin/pobr`. Run `export PATH="$HOME/.pobr/bin:$PATH"` to select it in your current shell, including when you have an older version on your PATH. To make that choice permanent, add the same line to your shell profile.
+
+### Update, switch channels, or remove
+
+Re-run the installer to update in place. It remembers the last channel used in `~/.pobr/channel`, skips downloading when the active version already matches and passes local checksum + `doctor` checks (use `--force` to re-download and re-verify), atomically switches `~/.pobr/bin/pobr` on upgrade, and prunes clean previous `~/.pobr/v*-<target>` directories while leaving any directory containing extra user files untouched.
+
+```sh
+# Update using the remembered channel (or stable on a fresh install)
+curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash
+
+# Switch channels explicitly (updates the remembered channel)
+curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash -s -- --channel stable
+
+# Force re-download and re-verify the resolved version
+curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash -s -- --force
+```
+
+- The workbench offers [install-cli.sh](https://pobr.win/install-cli.sh). Pass `--channel <stable|beta|dev>`, `--version <tag>`, or `--force` as needed. Each installed version lives under `~/.pobr/<tag>-<target>/` with a shared launcher at `~/.pobr/bin/pobr`. Leave v0.1 in place at `~/.local/bin/pobr` or use the original `/install.sh` URL to manage that installation. The two versions have separate launchers and data.
+- Run `~/.pobr/bin/pobr --version` to check the active installation directly. Its launcher sets `POBR_PACK` to the bundled game pack unless you already set it. The installer prints the data directory. Keep the three language files with that pack.
+- Passing `--version <tag>` installs that exact release without changing the remembered channel. To uninstall, remove `~/.pobr/bin/pobr`, `~/.pobr/channel`, and the version directory printed at installation. Remove the PATH entry if you added it. Keep your own data and any other versions.
 - For a manual download, use `./pobr` from the directory containing the extracted files and set `export POBR_PACK="$PWD/game-pack.json"`. For a [source build](developer-guide.md#toolchain-and-pack-inputs), use `./target/debug/pobr` with `POBR_PACK="$PWD/web/public/data/game-pack.json"`.
 
 ## Check the installation
@@ -25,7 +56,7 @@ pobr doctor
 pobr --skill list --compact
 ```
 
-The first release candidate reports `0.2.0-rc.1` and patch `1.0.1.2.2`. For help with one command, run `pobr calc --help` or `pobr --skill calc`. You can also use `pobr help calc`.
+`pobr --version` reports the installed tag without the leading `v` (for example `0.2.0-rc.2`), and `pobr doctor` confirms the bundled game patch. For help with one command, run `pobr calc --help` or `pobr --skill calc`. You can also use `pobr help calc`.
 
 ## Import and calculate
 

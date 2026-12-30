@@ -662,6 +662,56 @@ fn wrapped_rolls_preserve_rune_tags_affix_scaling_and_incomplete_lines() {
 }
 
 #[test]
+fn pob_item_braced_tags_are_matched_case_insensitively() {
+    let data = imports();
+    let ring = [
+        "Rarity: RARE",
+        "Case Ring",
+        "Sapphire Ring",
+        "Catalyst: Flesh",
+        "CatalystQuality: 20",
+        "Variant: One",
+        "Variant: Two",
+        "Selected Variant: 1",
+        "Implicits: 1",
+        "{Implicit}{Prefix}{ range : 0 }+(20-30)% to Cold Resistance",
+        "{Tags:Resource,Life}{Prefix}{Range: 1}+(50-70) to maximum Life",
+        "{Suffix}+20% to Fire Resistance",
+        "{Variant:2}+(100-200) to maximum Mana",
+        "{Variant:1}{Range:1}{Range:0}+(10-20) to Strength",
+        "{Prefix}{Unscalable}+40 to Dexterity",
+        "50% increased Effect of Prefixes",
+        "50% increased Effect of Suffixes",
+    ]
+    .join("\n");
+    let doc = data.gear_import(&[("Ring 1", &ring)]);
+    assert_eq!(doc.summary.unmatched_item_lines, 0);
+    let b = &doc.build;
+
+    // { range : 0 } resolves to 20 (not midpoint 25), and {Implicit} suppresses {Prefix} scaling.
+    assert_item_stat(b, 1, "base_cold_damage_resistance_%", 20.);
+    // {Range: 1} resolves to 70, scaled by Flesh Catalyst (+20%) + Prefix Effect (+50%) = +70% -> 119.
+    assert_item_stat(b, 1, "base_maximum_life", 119.);
+    let life = b
+        .packets
+        .iter()
+        .find(|p| p.slots.iter().any(|s| s.stat_id == "base_maximum_life"))
+        .unwrap();
+    assert_eq!(life.provenance.mod_tags.as_deref(), Some("resource,life"));
+    // {Suffix} scales by +50% Suffix Effect -> 30.
+    assert_item_stat(b, 1, "base_fire_damage_resistance_%", 30.);
+    // {Variant:2} is filtered out when Selected Variant is 1.
+    assert!(
+        stat_sources(b, "base_maximum_mana").next().is_none(),
+        "unselected {{Variant:2}} line must be excluded"
+    );
+    // {Variant:1} is kept and duplicate {Range:1}{Range:0} takes the last range (0 -> 10).
+    assert_item_stat(b, 1, "additional_strength", 10.);
+    // {Unscalable} prevents Prefix Effect from scaling +40 Dexterity.
+    assert_item_stat(b, 1, "additional_dexterity", 40.);
+}
+
+#[test]
 fn voices_follows_the_parent_socket_and_native_slot_order() {
     let data = imports();
     let tree = socket_tree(344, &[1]);

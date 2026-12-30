@@ -13,10 +13,24 @@ export const messages = {
   "cli.install": ["Install PoBR CLI", "安装 PoBR CLI", "安裝 PoBR CLI"],
   "cli.script": ["Download script", "下载脚本", "下載指令碼"],
   "cli.copy": ["Copy command", "复制命令", "複製指令"],
-  "cli.hint": [
-    "Run in a terminal to install the CLI and game data for your user account.",
-    "在终端运行即可安装 CLI 和配套游戏数据，无需管理员权限。",
-    "在終端機執行即可安裝 CLI 和配套遊戲資料，無需管理員權限。",
+  "cli.channelLabel": ["CLI release channel", "CLI 发布通道", "CLI 發佈通道"],
+  "cli.channel.stable": ["Stable", "正式版", "正式版"],
+  "cli.channel.beta": ["Beta / RC", "测试版 (RC)", "測試版 (RC)"],
+  "cli.channel.dev": ["Dev", "开发版", "開發版"],
+  "cli.hint.stable": [
+    "Installs or updates the latest stable v0.2+ CLI and game data for your user account.",
+    "安装或原地更新最新的 v0.2+ 正式版 CLI 与配套游戏数据，无需管理员权限。",
+    "安裝或原地更新最新的 v0.2+ 正式版 CLI 與配套遊戲資料，無需管理員權限。",
+  ],
+  "cli.hint.beta": [
+    "Installs or updates to the latest beta/RC build (or a newer stable release).",
+    "安装或原地更新至最新的测试版/候选版（RC），若有更新的正式版则优先采用。",
+    "安裝或原地更新至最新的測試版/候選版（RC），若有更新的正式版則優先採用。",
+  ],
+  "cli.hint.dev": [
+    "Installs or updates to the latest development build (dev/alpha/nightly) or newer beta/stable.",
+    "安装或原地更新至最新的开发版（dev/alpha/nightly），若有更新的测试版或正式版则自动追平。",
+    "安裝或原地更新至最新的開發版（dev/alpha/nightly），若有更新的測試版或正式版則自動追平。",
   ],
   "cli.copied": ["Copied. Paste into your terminal to install.", "已复制，请粘贴到终端运行。", "已複製，請貼到終端機執行。"],
   "cli.manual": ["Select the command and copy it manually.", "请选中命令并手动复制。", "請選取指令並手動複製。"],

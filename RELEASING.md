@@ -49,7 +49,7 @@ Each native runner builds in parallel with the verification workflow and smoke-t
 
 1. Confirm the release is public and the prerelease flag matches the version. Compare the tag target with the reviewed commit.
 2. Download the assets into a fresh directory, verify the checksums and compare them to the reviewed bundle. Run the [CLI example](docs/cli.md#import-and-calculate) and [local Web example](web/README.md#run-the-release-candidate) using this release’s filenames.
-3. In a separate documentation change, refresh the direct links in both [English](README.md) and [Simplified Chinese](README.zh-CN.md), the Web guide and any version-specific outputs. Keep historical links tied to their original tags. Update the [installer](install.sh) pin only when the release has both Linux and macOS binaries plus matching data. Verify the archives and use the exact SHA-256 of the published `SHA256SUMS` file. The current cross-platform installer stays on v0.2.0-rc.1.
+3. In a separate documentation change, refresh the direct links in both [English](README.md) and [Simplified Chinese](README.zh-CN.md), the Web guide and any version-specific outputs. Keep historical links tied to their original tags. The [installer](install.sh) resolves published `v0.2+` releases dynamically from GitHub Releases by channel (`stable` for `vX.Y.Z`, `beta` for `-rc.*`/`-beta.*` and newer `stable`, `dev` for `-dev.*`/`-alpha.*`/`-nightly.*`/`-canary.*` and newer `beta`/`stable`), remembers the selected channel for subsequent in-place updates, skips redundant downloads when already current, prunes clean older version directories, and verifies `SHA256SUMS` for the resolved release, so no manual installer pin update is needed after publishing a tag.
 
 ## Verify deployment and recover
 
