@@ -1046,20 +1046,36 @@ fn grant_rpn_links(
     links
 }
 
-// Check every damaging granted child (including summoned minion tags) so Pass 2 does not
-// swallow companion damage stats when `single_grant` is None or player-only.
+fn has_damaging_part(pack: &GamePack, set: &crate::SkillStatSetRecord) -> bool {
+    gems::parts(pack, set).any(|s| !is_strictly_non_damaging_set(s))
+}
+
+// Check every damaging granted child (from the buff or its eligible linked supports,
+// including summoned minion tags) so Pass 2 does not swallow companion damage stats
+// unless that granted child is already the selected main skill.
 fn damaging_grant_links(
     pack: &GamePack,
     buff: &crate::SkillStatSetRecord,
     sets: &[&crate::SkillStatSetRecord],
+    support_applies: impl Fn(usize) -> bool,
+    selected_grant: Option<&str>,
 ) -> Vec<Vec<bool>> {
     if sets.is_empty() {
         return Vec::new();
     }
+    let support_grants = sets
+        .iter()
+        .enumerate()
+        .filter(|&(j, _)| support_applies(j))
+        .flat_map(|(_, s)| &s.additional_granted_effects);
     buff.additional_granted_effects
         .iter()
+        .chain(support_grants)
+        .filter(|id| selected_grant != Some(id.as_str()))
         .filter_map(|id| pack.primary_skill_set(id))
-        .filter(|s| !s.is_support && !is_strictly_non_damaging_set(s))
+        .filter(|s| {
+            !s.is_support && (!is_strictly_non_damaging_set(s) || has_damaging_part(pack, s))
+        })
         .map(|s| grant_rpn_links(s, sets))
         .collect()
 }
@@ -2802,7 +2818,21 @@ impl<'a> ResolveCtx<'a> {
         }
         let child = single_grant(pack, buff);
         let child_links = child.map_or_default(|s| eval_actor_rpn(&s.skill_types, &sets, false).0);
-        let damaging_grants = damaging_grant_links(pack, buff, &sets);
+        let selected_grant = self
+            .out
+            .skill_level
+            .as_ref()
+            .filter(|_| self.out.skill_parent.as_deref() == Some(bf))
+            .map(|(id, _)| id.as_str());
+        let damaging_grants = damaging_grant_links(
+            pack,
+            buff,
+            &sets,
+            |j| eligible[j] || child_links.get(j).copied().unwrap_or(false),
+            selected_grant,
+        );
+        let buff_part_damages = has_damaging_part(pack, buff);
+        let child_part_damages = child.is_some_and(|c| has_damaging_part(pack, c));
         let mut bonus = BuffBonus {
             local: LocalBonuses::linked(&sets, &eligible, pack),
             granted: child.map(|s| (s, LocalBonuses::linked(&sets, &child_links, pack))),
@@ -2911,6 +2941,7 @@ impl<'a> ResolveCtx<'a> {
                     && bonus.local.bind_charged_mark_shock_inert(&slot))
                     || (eligible
                         && buff_bound
+                        && !buff_part_damages
                         && !child_damages
                         && bonus
                             .local
@@ -2918,6 +2949,7 @@ impl<'a> ResolveCtx<'a> {
                     || bonus.granted.as_mut().is_some_and(|(child, local)| {
                         child_links[i]
                             && child_bound
+                            && !child_part_damages
                             && local.bind_companion_inert(&slot, child, self.registry, pack)
                     });
                 if !bound_inert {

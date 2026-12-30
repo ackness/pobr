@@ -9938,3 +9938,74 @@ fn wave3a1_wolf_pack_swift_affliction_fails_closed() {
         assert_rejected_stat(&run(b), "unmodeled_buff_support", rejected);
     }
 }
+
+#[test]
+fn wave3a1_support_granted_hit_and_multi_set_tempest_companion_guards() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit]);
+
+    // Secondary Despair + Doedre's Undoing + Concentrated Area must reject the unmodeled
+    // +30% area damage that applies to the support-granted `ChaosFrogExplosionPlayer`.
+    let mut secondary_doedre = fire_spell();
+    secondary_doedre
+        .active_buffs
+        .push(level_20("DespairPlayer"));
+    link_buff(
+        &mut secondary_doedre,
+        "DespairPlayer",
+        "SupportDoedresUndoingPlayer",
+    );
+    link_buff(
+        &mut secondary_doedre,
+        "DespairPlayer",
+        "SupportConcentratedAreaPlayer",
+    );
+    assert_rejected_stat(
+        &run(secondary_doedre),
+        "unmodeled_buff_support",
+        "support_area_concentrate_area_damage_+%_final",
+    );
+
+    // Control: when `ChaosFrogExplosionPlayer` is selected as the main skill (`skill_parent`
+    // pointing to `DespairPlayer`), its main pipeline models Concentrated Area's +30% more area
+    // damage while the Despair buff projection absorbs the companion damage stat cleanly.
+    let frog_base = BuildSpec {
+        skill_parent: Some("DespairPlayer".into()),
+        active_buffs: vec![level_20("DespairPlayer")],
+        linked_supports: vec!["SupportDoedresUndoingPlayer".into()],
+        active_buff_supports: vec![("DespairPlayer".into(), "SupportDoedresUndoingPlayer".into())],
+        ..skill("ChaosFrogExplosionPlayer", 20)
+    };
+    let r_frog_base = checked(run(frog_base.clone()));
+    assert!(r_frog_base.metrics[&MainHandAvgHit] > 200.);
+
+    let mut frog_conc = frog_base;
+    link_main_support(&mut frog_conc, "SupportConcentratedAreaPlayer");
+    link_buff(
+        &mut frog_conc,
+        "DespairPlayer",
+        "SupportConcentratedAreaPlayer",
+    );
+    let r_frog_conc = checked(run(frog_conc));
+    approx(
+        r_frog_conc.metrics[&MainHandAvgHit],
+        r_frog_base.metrics[&MainHandAvgHit] * 1.3,
+    );
+    approx(r_frog_conc.buff_stats["DespairPlayer"]["area_mult"], 50.);
+
+    // Multi-stat-set `DarkTempestPlayer` has `base_deal_no_damage` on set 0, but damaging
+    // secondary stat sets (sets 1 and 2), so Considered Casting's spell damage fails closed.
+    let mut dark_tempest = fire_spell();
+    dark_tempest
+        .active_buffs
+        .push(level_20("DarkTempestPlayer"));
+    link_buff(
+        &mut dark_tempest,
+        "DarkTempestPlayer",
+        "SupportConsideredCastingPlayer",
+    );
+    assert_rejected_stat(
+        &run(dark_tempest),
+        "unmodeled_buff_support",
+        "support_slow_cast_spell_damage_+%_final",
+    );
+}
