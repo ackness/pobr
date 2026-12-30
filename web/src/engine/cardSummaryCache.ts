@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { characterFor, type CatalogIndex } from "./catalog";
 import { withAscendancyEffects } from "./passiveGraph";
-import { hasBuildContent, heroDamageMetric } from "./presets";
+import { hasBuildContent } from "./presets";
 import type { BuildSpec, EvalReport, MetricId } from "./types";
 import type { BuildStageEntry, SavedBuildEntry } from "./workspaceStore";
 
@@ -46,8 +46,11 @@ function writeCache(key: string, entry: CacheEntry) {
   }
 }
 
-export function clearCardSummaryCache() {
-  summaryCache.clear();
+function deleteKey(prev: Set<string>, key: string): Set<string> {
+  if (!prev.has(key)) return prev;
+  const next = new Set(prev);
+  next.delete(key);
+  return next;
 }
 
 export function projectStageBuild(
@@ -95,8 +98,6 @@ function toSummaryData(report: EvalReport): CardSummaryData {
     issues,
   };
 }
-
-export const cardHeroMetric = heroDamageMetric;
 
 export function useCardSummaries({
   builds,
@@ -169,12 +170,7 @@ export function useCardSummaries({
           });
         } finally {
           if (!cancelled) {
-            setLoadingKeys((prev) => {
-              if (!prev.has(item.key)) return prev;
-              const next = new Set(prev);
-              next.delete(item.key);
-              return next;
-            });
+            setLoadingKeys((prev) => deleteKey(prev, item.key));
             setRevision((r) => r + 1);
           }
         }
@@ -216,12 +212,7 @@ export function useCardSummaries({
       } finally {
         if (manualControllers.current.get(item.key) === ac) {
           manualControllers.current.delete(item.key);
-          setLoadingKeys((prev) => {
-            if (!prev.has(item.key)) return prev;
-            const next = new Set(prev);
-            next.delete(item.key);
-            return next;
-          });
+          setLoadingKeys((prev) => deleteKey(prev, item.key));
           setRevision((r) => r + 1);
         }
       }

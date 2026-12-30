@@ -21,10 +21,6 @@ pub struct TreeScope {
 }
 
 impl TreeScope {
-    pub fn is_empty(&self) -> bool {
-        self.class_starts.is_empty() && self.start_node.is_none()
-    }
-
     /// Infer tree class starts, character start, and allocated ascendancy start from `GamePack`.
     pub fn infer_from_session(
         session: &Session,

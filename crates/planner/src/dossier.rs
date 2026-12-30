@@ -172,6 +172,20 @@ pub struct DiagnosticFinding {
     pub field: Option<String>,
 }
 
+impl DiagnosticFinding {
+    fn new(severity: Severity, code: impl Into<String>, target_ref: TargetRef) -> Self {
+        Self {
+            severity,
+            code: code.into(),
+            target_ref,
+            value: None,
+            target: None,
+            count: None,
+            field: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DiagnoseReport {
     pub complete: bool,
@@ -313,18 +327,12 @@ fn inspect_metrics_for(session: &Session) -> Vec<MetricId> {
         .collect()
 }
 
-pub fn inspect_build(
-    session: &Session,
+fn summarize_character(
+    build: &BuildSpec,
+    pack: Option<&pobr_core::GamePack>,
     meta: Option<&BuildMeta>,
-    locale: Option<&LocalePack>,
-) -> InspectReport {
-    let build = session.build();
-    let pack = session.pack();
-    let metrics_req = inspect_metrics_for(session);
-    let eval = session.eval(&metrics_req);
-    let skill_names = pack.map(|p| SkillNameIndex::build(p));
-
-    let active_asc = meta
+) -> CharacterSummary {
+    let ascendancy = meta
         .map(|m| m.ascendancy_name.trim())
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
@@ -337,19 +345,26 @@ pub fn inspect_build(
                     .find_map(|n| n.ascendancy.clone())
             })
         });
-
-    let character = CharacterSummary {
+    CharacterSummary {
         name: meta
             .map(|m| m.name.trim())
             .filter(|s| !s.is_empty())
             .map(str::to_owned),
         class_name: build.class_name.clone(),
-        ascendancy: active_asc,
+        ascendancy,
         level: build.level,
         active_weapon_set: meta.map_or(1, |m| m.active_weapon_set.max(1)),
         meta_present: meta.is_some(),
-    };
+    }
+}
 
+fn summarize_skills(
+    build: &BuildSpec,
+    pack: Option<&pobr_core::GamePack>,
+    locale: Option<&LocalePack>,
+    meta: Option<&BuildMeta>,
+) -> SkillSummary {
+    let skill_names = pack.map(SkillNameIndex::build);
     let main_skill_id = build.skill_level.as_ref().map(|(id, _)| id.clone());
     let main_skill_name = main_skill_id
         .as_deref()
@@ -357,7 +372,6 @@ pub fn inspect_build(
             (Some(p), Some(idx)) => idx.name(p, locale, id),
             _ => id.to_owned(),
         });
-    let linked_supports = build.linked_supports.clone();
     let skill_groups = meta.map_or_else(Vec::new, |m| {
         m.skill_groups
             .iter()
@@ -370,22 +384,27 @@ pub fn inspect_build(
             })
             .collect()
     });
-
-    let skills = SkillSummary {
+    SkillSummary {
         main_skill_id,
         main_skill_name,
         main_skill_level: build.skill_level.as_ref().map(|(_, lv)| *lv),
         main_skill_quality: build.skill_quality,
-        linked_supports,
+        linked_supports: build.linked_supports.clone(),
         active_buffs: build.active_buffs.clone(),
         skill_groups,
-    };
+    }
+}
 
-    let gear = if let Some(m) = meta
-        && (!m.items.is_empty() || !m.slot_item_ids.is_empty())
-    {
+fn summarize_gear(
+    build: &BuildSpec,
+    pack: Option<&pobr_core::GamePack>,
+    locale: Option<&LocalePack>,
+    meta: Option<&BuildMeta>,
+) -> Vec<GearEntrySummary> {
+    if let Some(m) = meta {
         if !m.items.is_empty() {
-            m.items
+            return m
+                .items
                 .iter()
                 .map(|(slot, raw)| GearEntrySummary {
                     slot: slot.clone(),
@@ -393,9 +412,11 @@ pub fn inspect_build(
                     base_id: None,
                     target_ref: target_ref_for_meta_slot(slot),
                 })
-                .collect()
-        } else {
-            m.slot_item_ids
+                .collect();
+        }
+        if !m.slot_item_ids.is_empty() {
+            return m
+                .slot_item_ids
                 .iter()
                 .map(|(slot, item_id)| {
                     let label = m
@@ -409,33 +430,38 @@ pub fn inspect_build(
                         target_ref: target_ref_for_meta_slot(slot),
                     }
                 })
-                .collect()
+                .collect();
         }
-    } else {
-        build
-            .equipped_bases
-            .iter()
-            .enumerate()
-            .map(|(idx, (slot, base_id))| {
-                let slot_str = slot_kind_str(*slot).to_owned();
-                let label = pack
-                    .and_then(|p| p.base_item(base_id))
-                    .map(|b| {
-                        locale
-                            .map_or(b.name.as_str(), |l| l.display_base_item(&b.id, &b.name))
-                            .to_owned()
-                    })
-                    .unwrap_or_else(|| base_id.clone());
-                GearEntrySummary {
-                    slot: format!("{slot_str}#{idx}"),
-                    label,
-                    base_id: Some(base_id.clone()),
-                    target_ref: TargetRef::Slot { slot: slot_str },
-                }
-            })
-            .collect()
-    };
+    }
+    build
+        .equipped_bases
+        .iter()
+        .enumerate()
+        .map(|(idx, (slot, base_id))| {
+            let slot_str = slot_kind_str(*slot).to_owned();
+            let label = pack
+                .and_then(|p| p.base_item(base_id))
+                .map(|b| {
+                    locale
+                        .map_or(b.name.as_str(), |l| l.display_base_item(&b.id, &b.name))
+                        .to_owned()
+                })
+                .unwrap_or_else(|| base_id.clone());
+            GearEntrySummary {
+                slot: format!("{slot_str}#{idx}"),
+                label,
+                base_id: Some(base_id.clone()),
+                target_ref: TargetRef::Slot { slot: slot_str },
+            }
+        })
+        .collect()
+}
 
+fn summarize_passives(
+    build: &BuildSpec,
+    pack: Option<&pobr_core::GamePack>,
+    locale: Option<&LocalePack>,
+) -> PassivesSummary {
     let mut ascendancy_allocated = 0;
     let mut jewel_sockets = Vec::new();
     let mut keystones = Vec::new();
@@ -452,45 +478,45 @@ pub fn inspect_build(
                 l.display_passive(&node.id, &node.name)
             })
             .to_owned();
+        let entry = |kind: &str, target_ref| PassiveEntrySummary {
+            graph_id,
+            name,
+            kind: kind.into(),
+            target_ref,
+        };
         if node.is_jewel_socket {
-            jewel_sockets.push(PassiveEntrySummary {
-                graph_id,
-                name,
-                kind: "jewel_socket".into(),
-                target_ref: TargetRef::JewelSocket { graph_id },
-            });
+            jewel_sockets.push(entry("jewel_socket", TargetRef::JewelSocket { graph_id }));
         } else if node.is_keystone {
-            keystones.push(PassiveEntrySummary {
-                graph_id,
-                name,
-                kind: "keystone".into(),
-                target_ref: TargetRef::Passive { graph_id },
-            });
+            keystones.push(entry("keystone", TargetRef::Passive { graph_id }));
         } else if node.is_notable {
-            notables.push(PassiveEntrySummary {
-                graph_id,
-                name,
-                kind: "notable".into(),
-                target_ref: TargetRef::Passive { graph_id },
-            });
+            notables.push(entry("notable", TargetRef::Passive { graph_id }));
         }
     }
-
-    let passives = PassivesSummary {
+    PassivesSummary {
         total_allocated: build.allocated_passives.len(),
         ascendancy_allocated,
         jewel_sockets,
         keystones,
         notables,
-    };
+    }
+}
 
+pub fn inspect_build(
+    session: &Session,
+    meta: Option<&BuildMeta>,
+    locale: Option<&LocalePack>,
+) -> InspectReport {
+    let build = session.build();
+    let pack = session.pack().map(|p| p.as_ref());
+    let metrics_req = inspect_metrics_for(session);
+    let eval = session.eval(&metrics_req);
     let coverage = summarize_coverage(&eval.coverage_gate);
     InspectReport {
         complete: eval.complete,
-        character,
-        skills,
-        gear,
-        passives,
+        character: summarize_character(build, pack, meta),
+        skills: summarize_skills(build, pack, locale, meta),
+        gear: summarize_gear(build, pack, locale, meta),
+        passives: summarize_passives(build, pack, locale),
         metrics: eval.metrics,
         coverage,
         coverage_gate: eval.coverage_gate,
@@ -510,18 +536,14 @@ pub fn diagnose_build(
     let mut findings = Vec::new();
 
     if build.skill_level.is_none() {
-        findings.push(DiagnosticFinding {
-            severity: Severity::Error,
-            code: "missing_main_skill".into(),
-            target_ref: TargetRef::Skill {
+        findings.push(DiagnosticFinding::new(
+            Severity::Error,
+            "missing_main_skill",
+            TargetRef::Skill {
                 skill_id: String::new(),
                 group_id: None,
             },
-            value: None,
-            target: None,
-            count: None,
-            field: None,
-        });
+        ));
     }
 
     for (metric, code, target) in [
@@ -534,15 +556,15 @@ pub fn diagnose_build(
             && value < target
         {
             findings.push(DiagnosticFinding {
-                severity: Severity::Warn,
-                code: code.into(),
-                target_ref: TargetRef::Slot {
-                    slot: "armour".into(),
-                },
                 value: Some(value),
                 target: Some(target),
-                count: None,
-                field: None,
+                ..DiagnosticFinding::new(
+                    Severity::Warn,
+                    code,
+                    TargetRef::Slot {
+                        slot: "armour".into(),
+                    },
+                )
             });
         }
     }
@@ -550,15 +572,14 @@ pub fn diagnose_build(
     let cov = summarize_coverage(&eval.coverage_gate);
     for field in &cov.missing_scenario_inputs {
         findings.push(DiagnosticFinding {
-            severity: Severity::Warn,
-            code: "missing_scenario_input".into(),
-            target_ref: TargetRef::ScenarioField {
-                field: field.clone(),
-            },
-            value: None,
-            target: None,
-            count: None,
             field: Some(field.clone()),
+            ..DiagnosticFinding::new(
+                Severity::Warn,
+                "missing_scenario_input",
+                TargetRef::ScenarioField {
+                    field: field.clone(),
+                },
+            )
         });
     }
 
@@ -571,15 +592,14 @@ pub fn diagnose_build(
         + cov.ambiguous_count;
     if non_input_issues > 0 {
         findings.push(DiagnosticFinding {
-            severity: Severity::Info,
-            code: "incomplete_coverage".into(),
-            target_ref: TargetRef::Coverage {
-                category: "all".into(),
-            },
-            value: None,
-            target: None,
             count: Some(non_input_issues),
-            field: None,
+            ..DiagnosticFinding::new(
+                Severity::Info,
+                "incomplete_coverage",
+                TargetRef::Coverage {
+                    category: "all".into(),
+                },
+            )
         });
     }
 

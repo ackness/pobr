@@ -17,13 +17,12 @@ import { PanelSearch } from "../../components/ui/Panel";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
 import {
-  cardHeroMetric,
   useCardSummaries,
   type CardSummaryState,
 } from "../../engine/cardSummaryCache";
 import { characterFor } from "../../engine/catalog";
 import { formatMetricValue } from "../../engine/format";
-import { assignBasesToPaperSlots, type PaperSlotId } from "../../engine/presets";
+import { assignBasesToPaperSlots, heroDamageMetric, type PaperSlotId } from "../../engine/presets";
 import { isReward } from "../../engine/questRewards";
 import type { BuildStageEntry, SavedBuildEntry } from "../../engine/workspaceStore";
 import { useI18n } from "../../i18n";
@@ -130,7 +129,7 @@ function MetricStrip({
   }
 
   const { metrics, complete, issues } = state.data;
-  const hero = cardHeroMetric(metrics);
+  const hero = heroDamageMetric(metrics);
   const resValues = [
     ["F", metrics.fire_res, "text-[#f97316]"],
     ["C", metrics.cold_res, "text-[#38bdf8]"],
@@ -197,6 +196,218 @@ function MetricStrip({
   );
 }
 
+interface DecoratedBuildRow {
+  entry: SavedBuildEntry;
+  stage: BuildStageEntry;
+  activeClass: ReturnType<typeof characterFor>["activeClass"];
+  activeAsc: ReturnType<typeof characterFor>["activeAsc"];
+  classLabel: string;
+  skillId: string | undefined;
+  skillName: string;
+  state: CardSummaryState;
+  heroDps: number;
+  passiveCount: number;
+  gearCount: number;
+}
+
+function BuildCard({
+  row,
+  isActive,
+  isRenaming,
+  activeStageId,
+  nameEditor,
+  manifest,
+  onStartRename,
+  onRequestDelete,
+  onCalculate,
+}: {
+  row: DecoratedBuildRow;
+  isActive: boolean;
+  isRenaming: boolean;
+  activeStageId: string;
+  nameEditor: ReactNode;
+  manifest: ReturnType<typeof useArtManifest>;
+  onStartRename: (entry: SavedBuildEntry, trigger: HTMLElement) => void;
+  onRequestDelete: (entry: SavedBuildEntry) => void;
+  onCalculate: () => void;
+}) {
+  const { t } = useI18n();
+  const {
+    catalog,
+    engineMode,
+    selectBuild,
+    duplicateBuild,
+    navigate,
+    localizeBase,
+    translateName,
+  } = useBuild();
+
+  const {
+    entry,
+    stage,
+    activeClass,
+    activeAsc,
+    classLabel,
+    skillId,
+    skillName,
+    state,
+    passiveCount,
+    gearCount,
+  } = row;
+  const skillEntry = skillId ? catalog?.skillById.get(skillId) : undefined;
+  const skillFrame = resolveSkillSprite(manifest, skillId, skillEntry?.base_id);
+  const ascFrame = resolveAscBackgroundFrame(
+    manifest,
+    activeClass?.name ?? stage.build.class_name,
+    activeAsc?.id,
+    true,
+  );
+  const thumbs = gearThumbnails(stage, catalog, manifest, localizeBase, translateName);
+  const compareTarget = `${entry.id}:${stage.id}`;
+  const canCompare = !(isActive && stage.id === activeStageId);
+
+  return (
+    <article
+      className={cn(
+        "surface-card relative overflow-hidden p-4 flex flex-col gap-3 transition-colors",
+        isActive ? "border-primary/60 bg-accent/25" : "hover:border-border-strong",
+      )}
+    >
+      {ascFrame && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute -top-2 -right-2 size-28 overflow-hidden opacity-[0.16] [mask-image:radial-gradient(circle_at_75%_25%,black_20%,transparent_72%)]"
+        >
+          <ArtSprite manifest={manifest} frame={ascFrame} size={112} />
+        </div>
+      )}
+
+      <div className="relative flex items-start justify-between gap-2 min-w-0">
+        <div className="min-w-0 flex-1">
+          {isRenaming ? (
+            nameEditor
+          ) : (
+            <Action
+              aria-pressed={isActive}
+              onClick={() => selectBuild(entry.id)}
+              className="text-left w-full cursor-pointer group"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <h3 className="text-sm font-semibold text-fg group-hover:text-primary transition-colors truncate">
+                  {translateName(entry.name)}
+                </h3>
+                {isActive && (
+                  <Badge variant="primary" className="shrink-0">
+                    {t("library.activeBadge")}
+                  </Badge>
+                )}
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted tabular-nums">
+                {classLabel && <span>{classLabel}</span>}
+                <span>Lv.{stage.build.level}</span>
+                <span>{t("library.stagesCount", { count: entry.stages.length })}</span>
+              </div>
+            </Action>
+          )}
+        </div>
+      </div>
+
+      <div className="relative flex items-center gap-2 min-w-0 text-xs">
+        {skillFrame && (
+          <ArtSprite
+            manifest={manifest}
+            frame={skillFrame}
+            size={22}
+            className="shrink-0 rounded-app-sm"
+          />
+        )}
+        <span className="font-medium text-fg truncate">
+          {skillName || t("overview.diagNoSkill")}
+        </span>
+        <span className="ml-auto shrink-0 text-[0.6875rem] text-muted tabular-nums">
+          {t("library.gearShort", { count: gearCount })} ·{" "}
+          {t("library.passivesShort", { count: passiveCount })}
+        </span>
+      </div>
+
+      <div className="relative">
+        <MetricStrip state={state} engineMode={engineMode} onCalculate={onCalculate} />
+      </div>
+
+      {thumbs.length > 0 && (
+        <div className="relative flex items-center gap-1.5 pt-0.5">
+          {thumbs.map(({ key, frame, label }) => (
+            <span
+              key={key}
+              title={label}
+              className="inline-flex items-center justify-center size-7 rounded-app-sm border border-border/80 bg-bg/70 overflow-hidden shrink-0"
+            >
+              <ArtSprite manifest={manifest} frame={frame} size={22} />
+            </span>
+          ))}
+        </div>
+      )}
+
+      {stage.notes?.trim() && (
+        <p className="relative text-[0.6875rem] text-muted truncate" title={stage.notes}>
+          {stage.notes.trim()}
+        </p>
+      )}
+
+      <div className="relative mt-auto pt-2.5 border-t border-border/70 flex flex-wrap items-center gap-1">
+        {!isActive && (
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => {
+              selectBuild(entry.id);
+              navigate("overview");
+            }}
+          >
+            {t("library.openAction")}
+          </Button>
+        )}
+        {canCompare && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => navigate("compare", { target: compareTarget })}
+          >
+            <ArrowLeftRightIcon className="size-3.5" aria-hidden="true" />
+            {t("library.compareAction")}
+          </Button>
+        )}
+        <div className="ml-auto flex items-center gap-0.5">
+          <Action
+            onClick={(event) => onStartRename(entry, event.currentTarget)}
+            title={t("library.rename")}
+            aria-label={t("library.rename")}
+            className="size-7 inline-flex items-center justify-center rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised"
+          >
+            <PencilIcon className="size-3.5" aria-hidden="true" />
+          </Action>
+          <Action
+            onClick={() => duplicateBuild(entry.id)}
+            title={t("library.duplicate")}
+            aria-label={t("library.duplicate")}
+            className="size-7 inline-flex items-center justify-center rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised"
+          >
+            <CopyIcon className="size-3.5" aria-hidden="true" />
+          </Action>
+          <Action
+            onClick={() => onRequestDelete(entry)}
+            title={t("library.delete")}
+            aria-label={t("library.delete")}
+            className="size-7 inline-flex items-center justify-center rounded-app-sm cursor-pointer text-muted hover:text-negative hover:bg-negative-bg"
+          >
+            <Trash2Icon className="size-3.5" aria-hidden="true" />
+          </Action>
+        </div>
+      </div>
+    </article>
+  );
+}
+
 export function BuildCardGrid({
   renamingBuildId,
   nameEditor,
@@ -221,12 +432,8 @@ export function BuildCardGrid({
     evalLoading,
     evalError,
     evalSpec,
-    selectBuild,
-    duplicateBuild,
-    navigate,
     localizeAscendancy,
     localizeSkill,
-    localizeBase,
     translateName,
   } = useBuild();
 
@@ -247,7 +454,7 @@ export function BuildCardGrid({
     evalSpec,
   });
 
-  const rows = useMemo(() => {
+  const rows = useMemo<DecoratedBuildRow[]>(() => {
     const q = query.trim().toLowerCase();
     const decorated = builds.map((entry) => {
       const stage = entry.stages.find((s) => s.id === entry.activeStageId) ?? entry.stages[0]!;
@@ -264,7 +471,7 @@ export function BuildCardGrid({
       const state = states.get(entry.id) ?? { status: "idle" as const };
       const heroDps =
         state.status === "ready"
-          ? (state.data.metrics[cardHeroMetric(state.data.metrics)] ?? -1)
+          ? (state.data.metrics[heroDamageMetric(state.data.metrics)] ?? -1)
           : -1;
       const passiveCount =
         stage.build.allocated_passives?.filter((id) => !isReward(id)).length ?? 0;
@@ -339,181 +546,20 @@ export function BuildCardGrid({
         <p className="text-xs text-muted py-6 text-center">{t("library.noMatches")}</p>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
-          {rows.map((row) => {
-            const {
-              entry,
-              stage,
-              activeClass,
-              activeAsc,
-              classLabel,
-              skillId,
-              skillName,
-              state,
-              passiveCount,
-              gearCount,
-            } = row;
-            const isActive = entry.id === activeBuildId;
-            const isRenaming = renamingBuildId === entry.id;
-            const skillEntry = skillId ? catalog?.skillById.get(skillId) : undefined;
-            const skillFrame = resolveSkillSprite(manifest, skillId, skillEntry?.base_id);
-            const ascFrame = resolveAscBackgroundFrame(
-              manifest,
-              activeClass?.name ?? stage.build.class_name,
-              activeAsc?.id,
-              true,
-            );
-            const thumbs = gearThumbnails(stage, catalog, manifest, localizeBase, translateName);
-            const compareTarget = `${entry.id}:${stage.id}`;
-            const canCompare = !(isActive && stage.id === activeStageId);
-
-            return (
-              <article
-                key={entry.id}
-                className={cn(
-                  "surface-card relative overflow-hidden p-4 flex flex-col gap-3 transition-colors",
-                  isActive
-                    ? "border-primary/60 bg-accent/25"
-                    : "hover:border-border-strong",
-                )}
-              >
-                {ascFrame && (
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none select-none absolute -top-2 -right-2 size-28 overflow-hidden opacity-[0.16] [mask-image:radial-gradient(circle_at_75%_25%,black_20%,transparent_72%)]"
-                  >
-                    <ArtSprite manifest={manifest} frame={ascFrame} size={112} />
-                  </div>
-                )}
-
-                <div className="relative flex items-start justify-between gap-2 min-w-0">
-                  <div className="min-w-0 flex-1">
-                    {isRenaming ? (
-                      nameEditor
-                    ) : (
-                      <Action
-                        aria-pressed={isActive}
-                        onClick={() => selectBuild(entry.id)}
-                        className="text-left w-full cursor-pointer group"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <h3 className="text-sm font-semibold text-fg group-hover:text-primary transition-colors truncate">
-                            {translateName(entry.name)}
-                          </h3>
-                          {isActive && (
-                            <Badge variant="primary" className="shrink-0">
-                              {t("library.activeBadge")}
-                            </Badge>
-                          )}
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted tabular-nums">
-                          {classLabel && <span>{classLabel}</span>}
-                          <span>Lv.{stage.build.level}</span>
-                          <span>{t("library.stagesCount", { count: entry.stages.length })}</span>
-                        </div>
-                      </Action>
-                    )}
-                  </div>
-                </div>
-
-                <div className="relative flex items-center gap-2 min-w-0 text-xs">
-                  {skillFrame && (
-                    <ArtSprite
-                      manifest={manifest}
-                      frame={skillFrame}
-                      size={22}
-                      className="shrink-0 rounded-app-sm"
-                    />
-                  )}
-                  <span className="font-medium text-fg truncate">
-                    {skillName || t("overview.diagNoSkill")}
-                  </span>
-                  <span className="ml-auto shrink-0 text-[0.6875rem] text-muted tabular-nums">
-                    {t("library.gearShort", { count: gearCount })} ·{" "}
-                    {t("library.passivesShort", { count: passiveCount })}
-                  </span>
-                </div>
-
-                <div className="relative">
-                  <MetricStrip
-                    state={state}
-                    engineMode={engineMode}
-                    onCalculate={() => void computeCard(entry.id)}
-                  />
-                </div>
-
-                {thumbs.length > 0 && (
-                  <div className="relative flex items-center gap-1.5 pt-0.5">
-                    {thumbs.map(({ key, frame, label }) => (
-                      <span
-                        key={key}
-                        title={label}
-                        className="inline-flex items-center justify-center size-7 rounded-app-sm border border-border/80 bg-bg/70 overflow-hidden shrink-0"
-                      >
-                        <ArtSprite manifest={manifest} frame={frame} size={22} />
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {stage.notes?.trim() && (
-                  <p className="relative text-[0.6875rem] text-muted truncate" title={stage.notes}>
-                    {stage.notes.trim()}
-                  </p>
-                )}
-
-                <div className="relative mt-auto pt-2.5 border-t border-border/70 flex flex-wrap items-center gap-1">
-                  {!isActive && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => {
-                        selectBuild(entry.id);
-                        navigate("overview");
-                      }}
-                    >
-                      {t("library.openAction")}
-                    </Button>
-                  )}
-                  {canCompare && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => navigate("compare", { target: compareTarget })}
-                    >
-                      <ArrowLeftRightIcon className="size-3.5" aria-hidden="true" />
-                      {t("library.compareAction")}
-                    </Button>
-                  )}
-                  <div className="ml-auto flex items-center gap-0.5">
-                    <Action
-                      onClick={(event) => onStartRename(entry, event.currentTarget)}
-                      title={t("library.rename")}
-                      aria-label={t("library.rename")}
-                      className="size-7 inline-flex items-center justify-center rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised"
-                    >
-                      <PencilIcon className="size-3.5" aria-hidden="true" />
-                    </Action>
-                    <Action
-                      onClick={() => duplicateBuild(entry.id)}
-                      title={t("library.duplicate")}
-                      aria-label={t("library.duplicate")}
-                      className="size-7 inline-flex items-center justify-center rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised"
-                    >
-                      <CopyIcon className="size-3.5" aria-hidden="true" />
-                    </Action>
-                    <Action
-                      onClick={() => onRequestDelete(entry)}
-                      title={t("library.delete")}
-                      aria-label={t("library.delete")}
-                      className="size-7 inline-flex items-center justify-center rounded-app-sm cursor-pointer text-muted hover:text-negative hover:bg-negative-bg"
-                    >
-                      <Trash2Icon className="size-3.5" aria-hidden="true" />
-                    </Action>
-                  </div>
-                </div>
-              </article>
-            );
-          })}
+          {rows.map((row) => (
+            <BuildCard
+              key={row.entry.id}
+              row={row}
+              isActive={row.entry.id === activeBuildId}
+              isRenaming={renamingBuildId === row.entry.id}
+              activeStageId={activeStageId}
+              nameEditor={nameEditor}
+              manifest={manifest}
+              onStartRename={onStartRename}
+              onRequestDelete={onRequestDelete}
+              onCalculate={() => void computeCard(row.entry.id)}
+            />
+          ))}
         </div>
       )}
     </div>

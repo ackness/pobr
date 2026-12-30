@@ -120,9 +120,6 @@ pub(super) fn cmd_diff(g: &Options) -> Result<(), CliErr> {
     let other_spec = g
         .other
         .ok_or_else(|| bad_request("missing --other <@file|json|->"))?;
-    if g.build == Some("-") && other_spec == "-" {
-        return Err(bad_request("stdin can supply only one payload"));
-    }
     let mut store = load_store(g)?;
     let (base_id, base_meta) = open_session(&mut store, g.build)?;
     let (other_id, other_meta) = open_session(&mut store, Some(other_spec))?;
@@ -246,19 +243,12 @@ pub(super) fn cmd_catalog(g: &Options) -> Result<(), CliErr> {
     })
 }
 
-pub(super) fn cmd_plan_tree(g: &Options) -> Result<(), CliErr> {
-    let mut parsed_req = if let Some(raw_req) = g.request {
-        Some(
-            serde_json::from_str::<TreeRequest>(&load_payload(raw_req)?)
-                .map_err(|e| decode_error(format!("invalid tree request json: {e}")))?,
-        )
+fn parse_tree_request(g: &Options) -> Result<TreeRequest, CliErr> {
+    let req = if let Some(raw_req) = g.request {
+        serde_json::from_str::<TreeRequest>(&load_payload(raw_req)?)
+            .map_err(|e| decode_error(format!("invalid tree request json: {e}")))?
     } else {
-        None
-    };
-
-    let action_from_args = if parsed_req.is_none() {
-        let mode = g.operand2.unwrap_or_default();
-        Some(match mode {
+        let action = match g.operand2.unwrap_or_default() {
             "paths" => TreeAction::Paths,
             "power" => TreeAction::Power {
                 metric: g.metric(),
@@ -275,45 +265,33 @@ pub(super) fn cmd_plan_tree(g: &Options) -> Result<(), CliErr> {
                     "usage: pobr plan tree <paths|power|refund|route> -b <@build> [--metric ...] [--budget N] [--request <@req.json>]",
                 ));
             }
-        })
-    } else {
-        None
+        };
+        TreeRequest {
+            scope: TreeScope::default(),
+            action,
+        }
     };
-
-    let active_action = parsed_req
-        .as_ref()
-        .map(|r| &r.action)
-        .or(action_from_args.as_ref());
-    if g.format == crate::format::OutputFormat::Csv
+    if g.format == OutputFormat::Csv
         && !matches!(
-            active_action,
-            Some(TreeAction::Power { .. } | TreeAction::Refund { .. })
+            req.action,
+            TreeAction::Power { .. } | TreeAction::Refund { .. }
         )
     {
         return Err(bad_request(
             "CSV for plan tree requires power or refund mode",
         ));
     }
+    Ok(req)
+}
 
+pub(super) fn cmd_plan_tree(g: &Options) -> Result<(), CliErr> {
+    let mut req = parse_tree_request(g)?;
     let mut store = load_store(g)?;
     let (id, meta) = open_session(&mut store, g.build)?;
     let session = store.get(id).map_err(data_error)?;
-    let req = if let Some(mut parsed) = parsed_req.take() {
-        parsed
-            .scope
-            .fill_missing_from_session(session, meta.as_ref().map(|m| &m.weapon_set_nodes))
-            .map_err(data_error)?;
-        parsed
-    } else {
-        let mut scope = TreeScope::default();
-        scope
-            .fill_missing_from_session(session, meta.as_ref().map(|m| &m.weapon_set_nodes))
-            .map_err(data_error)?;
-        TreeRequest {
-            scope,
-            action: action_from_args.unwrap(),
-        }
-    };
+    req.scope
+        .fill_missing_from_session(session, meta.as_ref().map(|m| &m.weapon_set_nodes))
+        .map_err(data_error)?;
 
     let result = plan_tree(session, req).map_err(bad_request)?;
     let top_k = g.top.unwrap_or(15);

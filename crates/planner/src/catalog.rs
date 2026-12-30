@@ -228,6 +228,170 @@ fn skill_tags(set: &SkillStatSetRecord) -> Vec<String> {
     out
 }
 
+fn search_skills(
+    pack: &GamePack,
+    locale: Option<&LocalePack>,
+    kind: CatalogKind,
+    tokens: &[String],
+    required_tags: &[String],
+) -> Vec<CatalogItem> {
+    let want_support = kind == CatalogKind::Supports;
+    let names = SkillNameIndex::build(pack);
+    let mut matched = Vec::new();
+    for set in pack
+        .skill_sets
+        .iter()
+        .filter(|s| s.is_primary && s.is_support == want_support)
+    {
+        let name = names.name(pack, locale, &set.effect_id);
+        if name.starts_with("[DNT") {
+            continue;
+        }
+        let tags = skill_tags(set);
+        if !matches_tags(&tags, required_tags) {
+            continue;
+        }
+        let blob = format!("{} {} {}", set.effect_id, name, tags.join(" "));
+        if !matches_tokens(&blob, tokens) {
+            continue;
+        }
+        matched.push(CatalogItem {
+            id: set.effect_id.clone(),
+            name,
+            kind,
+            tags,
+            detail: CatalogItemDetail::Skill {
+                base_id: names.base_id(&set.effect_id).map(str::to_owned),
+                colour: set.support_colour,
+                allowed: set.allowed_skill_types.clone(),
+            },
+        });
+    }
+    matched
+}
+
+fn search_passives(
+    pack: &GamePack,
+    locale: Option<&LocalePack>,
+    tokens: &[String],
+    required_tags: &[String],
+) -> Vec<CatalogItem> {
+    let positioned = pack.passives.iter().any(|n| n.pos.is_some());
+    let mut matched = Vec::new();
+    for node in &pack.passives {
+        if (positioned && node.pos.is_none())
+            || node.id.starts_with("QuestFlagRewardPassive")
+            || node.name.trim().is_empty()
+            || node.name.starts_with("[DNT")
+        {
+            continue;
+        }
+        let kind_tag = if node.is_keystone {
+            "keystone"
+        } else if node.is_notable {
+            "notable"
+        } else if node.is_jewel_socket {
+            "jewel_socket"
+        } else {
+            "small"
+        };
+        let mut tags = vec![kind_tag.to_owned()];
+        if let Some(asc) = &node.ascendancy {
+            tags.push("ascendancy".into());
+            tags.push(asc.clone());
+        }
+        if !matches_tags(&tags, required_tags) {
+            continue;
+        }
+        let name = locale
+            .map_or(node.name.as_str(), |l| {
+                l.display_passive(&node.id, &node.name)
+            })
+            .to_owned();
+        let stat_keys: Vec<_> = node.stats.iter().map(|(k, _)| k.as_str()).collect();
+        let blob = format!(
+            "{} {} {} {} {}",
+            node.graph_id,
+            node.id,
+            node.name,
+            name,
+            stat_keys.join(" ")
+        );
+        if !matches_tokens(&blob, tokens) {
+            continue;
+        }
+        matched.push(CatalogItem {
+            id: node.graph_id.to_string(),
+            name,
+            kind: CatalogKind::Passives,
+            tags,
+            detail: CatalogItemDetail::Passive {
+                graph_id: node.graph_id,
+                stats: node.stats.clone(),
+            },
+        });
+    }
+    matched
+}
+
+fn search_bases(
+    pack: &GamePack,
+    locale: Option<&LocalePack>,
+    slot: Option<SlotKind>,
+    tokens: &[String],
+    required_tags: &[String],
+) -> Vec<CatalogItem> {
+    let mut matched = Vec::new();
+    for base in &pack.base_items {
+        if base.name.trim().is_empty() || base.name.starts_with("[DNT") {
+            continue;
+        }
+        if let Some(slot) = slot
+            && !pobr_core::base_fits_slot(slot, base)
+        {
+            continue;
+        }
+        let mut tags = Vec::new();
+        if base.weapon.is_some() {
+            tags.push("weapon".into());
+        }
+        if base.armour.is_some() {
+            tags.push("armour".into());
+        }
+        if base.flask.is_some() {
+            tags.push("flask".into());
+        }
+        if !matches_tags(&tags, required_tags) {
+            continue;
+        }
+        let name = locale
+            .map_or(base.name.as_str(), |l| {
+                l.display_base_item(&base.id, &base.name)
+            })
+            .to_owned();
+        let blob = format!("{} {} {}", base.id, base.name, name);
+        if !matches_tokens(&blob, tokens) {
+            continue;
+        }
+        matched.push(CatalogItem {
+            id: base.id.clone(),
+            name,
+            kind: CatalogKind::Bases,
+            tags,
+            detail: CatalogItemDetail::Base {
+                drop_level: base.drop_level,
+                weapon_dps: base
+                    .weapon
+                    .map(|w| (w.damage_min, w.damage_max, w.speed_ms, w.crit_chance)),
+                armour: base
+                    .armour
+                    .map(|a| (a.armour, a.evasion, a.energy_shield, a.block)),
+            },
+        });
+    }
+    matched
+}
+
 pub fn search_catalog(
     pack: &GamePack,
     locale: Option<&LocalePack>,
@@ -238,147 +402,13 @@ pub fn search_catalog(
     let required_tags = tag_filters(&req.tags);
     let limit = req.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
 
-    let mut matched = Vec::new();
-    match kind {
+    let mut matched = match kind {
         CatalogKind::Skills | CatalogKind::Supports => {
-            let want_support = kind == CatalogKind::Supports;
-            let names = SkillNameIndex::build(pack);
-            for set in pack
-                .skill_sets
-                .iter()
-                .filter(|s| s.is_primary && s.is_support == want_support)
-            {
-                let name = names.name(pack, locale, &set.effect_id);
-                if name.starts_with("[DNT") {
-                    continue;
-                }
-                let tags = skill_tags(set);
-                if !matches_tags(&tags, &required_tags) {
-                    continue;
-                }
-                let blob = format!("{} {} {}", set.effect_id, name, tags.join(" "));
-                if !matches_tokens(&blob, &tokens) {
-                    continue;
-                }
-                matched.push(CatalogItem {
-                    id: set.effect_id.clone(),
-                    name,
-                    kind,
-                    tags,
-                    detail: CatalogItemDetail::Skill {
-                        base_id: names.base_id(&set.effect_id).map(str::to_owned),
-                        colour: set.support_colour,
-                        allowed: set.allowed_skill_types.clone(),
-                    },
-                });
-            }
+            search_skills(pack, locale, kind, &tokens, &required_tags)
         }
-        CatalogKind::Passives => {
-            let positioned = pack.passives.iter().any(|n| n.pos.is_some());
-            for node in &pack.passives {
-                if (positioned && node.pos.is_none())
-                    || node.id.starts_with("QuestFlagRewardPassive")
-                    || node.name.trim().is_empty()
-                    || node.name.starts_with("[DNT")
-                {
-                    continue;
-                }
-                let name = locale
-                    .map_or(node.name.as_str(), |l| {
-                        l.display_passive(&node.id, &node.name)
-                    })
-                    .to_owned();
-                let mut tags = Vec::new();
-                if node.is_keystone {
-                    tags.push("keystone".into());
-                } else if node.is_notable {
-                    tags.push("notable".into());
-                } else if node.is_jewel_socket {
-                    tags.push("jewel_socket".into());
-                } else {
-                    tags.push("small".into());
-                }
-                if let Some(asc) = &node.ascendancy {
-                    tags.push("ascendancy".into());
-                    tags.push(asc.clone());
-                }
-                if !matches_tags(&tags, &required_tags) {
-                    continue;
-                }
-                let stat_keys: Vec<_> = node.stats.iter().map(|(k, _)| k.as_str()).collect();
-                let blob = format!(
-                    "{} {} {} {} {}",
-                    node.graph_id,
-                    node.id,
-                    node.name,
-                    name,
-                    stat_keys.join(" ")
-                );
-                if !matches_tokens(&blob, &tokens) {
-                    continue;
-                }
-                matched.push(CatalogItem {
-                    id: node.graph_id.to_string(),
-                    name,
-                    kind,
-                    tags,
-                    detail: CatalogItemDetail::Passive {
-                        graph_id: node.graph_id,
-                        stats: node.stats.clone(),
-                    },
-                });
-            }
-        }
-        CatalogKind::Bases => {
-            for base in &pack.base_items {
-                if base.name.trim().is_empty() || base.name.starts_with("[DNT") {
-                    continue;
-                }
-                let mut tags = Vec::new();
-                if base.weapon.is_some() {
-                    tags.push("weapon".into());
-                }
-                if base.armour.is_some() {
-                    tags.push("armour".into());
-                }
-                if base.flask.is_some() {
-                    tags.push("flask".into());
-                }
-                if let Some(slot) = req.slot
-                    && !pobr_core::base_fits_slot(slot, base)
-                {
-                    continue;
-                }
-                if !matches_tags(&tags, &required_tags) {
-                    continue;
-                }
-                let name = locale
-                    .map_or(base.name.as_str(), |l| {
-                        l.display_base_item(&base.id, &base.name)
-                    })
-                    .to_owned();
-                let blob = format!("{} {} {}", base.id, base.name, name);
-                if !matches_tokens(&blob, &tokens) {
-                    continue;
-                }
-                matched.push(CatalogItem {
-                    id: base.id.clone(),
-                    name,
-                    kind,
-                    tags,
-                    detail: CatalogItemDetail::Base {
-                        drop_level: base.drop_level,
-                        weapon_dps: base
-                            .weapon
-                            .map(|w| (w.damage_min, w.damage_max, w.speed_ms, w.crit_chance)),
-                        armour: base
-                            .armour
-                            .map(|a| (a.armour, a.evasion, a.energy_shield, a.block)),
-                    },
-                });
-            }
-        }
-    }
+        CatalogKind::Passives => search_passives(pack, locale, &tokens, &required_tags),
+        CatalogKind::Bases => search_bases(pack, locale, req.slot, &tokens, &required_tags),
+    };
 
     let total = matched.len();
     matched.truncate(limit);

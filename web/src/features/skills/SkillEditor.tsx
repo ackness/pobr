@@ -29,9 +29,9 @@ import {
   RemoveButton,
   SkillPicker,
   StatSetSelect,
-  skillTags,
   useSkillIcon,
 } from "./SkillControls";
+import { skillTags } from "./skillTags";
 
 const SUPPORT_RANK_METRICS = [
   "combined_dps",

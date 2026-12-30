@@ -16,7 +16,7 @@ import { useI18n } from "../../i18n";
 import { LOCALES, type Locale } from "../../i18n/types";
 import { ItemTermHint } from "../items/ItemTermHint";
 import { formatTagLabel } from "../items/Poe2ItemFrame";
-import { formatSkillTypeRpn } from "./SkillControls";
+import { formatSkillTypeRpn } from "./skillTags";
 
 const KEY_LEVELS = [1, 5, 10, 15, 19, 20, 21, 25, 30] as const;
 const ALL_LEVELS = Array.from({ length: 40 }, (_, i) => i + 1);
@@ -35,13 +35,12 @@ function formatFallbackStat(id: string, value: number): string {
   return `${id}: ${clean}`;
 }
 
-function mergeStats(
-  constantStats: readonly [string, number][],
+function mergeWithBase(
+  base: ReadonlyMap<string, number>,
   levelStats: readonly [string, number][],
 ): [string, number][] {
   // Matches pobr-core resolve.rs: additive level deltas stack onto constant base values.
-  const map = new Map<string, number>();
-  for (const [id, val] of constantStats) map.set(id, (map.get(id) ?? 0) + val);
+  const map = new Map(base);
   for (const [id, val] of levelStats) map.set(id, (map.get(id) ?? 0) + val);
   return [...map.entries()];
 }
@@ -79,6 +78,126 @@ function rowCostLabel(row: SkillLevelSummary, locale: Locale): string {
 
 function rowCritPct(row: SkillLevelSummary): number | undefined {
   return row.spell_crit_chance_pct ?? row.attack_crit_chance_pct;
+}
+
+function ScalingTable({
+  levels,
+  currentLevel,
+  constantMap,
+  scope,
+  pending,
+  showAllLevels,
+  onToggleAllLevels,
+}: {
+  levels: readonly SkillLevelSummary[];
+  currentLevel: number;
+  constantMap: ReadonlyMap<string, number>;
+  scope: SkillDescriptionScope;
+  pending: boolean;
+  showAllLevels: boolean;
+  onToggleAllLevels: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const { statDescriptions } = useBuild();
+
+  const columns = useMemo(() => {
+    const hasCost = levels.some(
+      (r) =>
+        r.base_mana_cost > 0 ||
+        r.spirit_reservation > 0 ||
+        (r.other_costs?.some(([, v]) => v > 0) ?? false),
+    );
+    const multValues = new Set(
+      levels.map((r) => r.attack_multiplier).filter((v): v is number => v != null),
+    );
+    const critValues = new Set(
+      levels.map(rowCritPct).filter((v): v is number => v != null),
+    );
+    return {
+      hasCost,
+      hasMult: multValues.size > 0,
+      hasCrit: critValues.size > 1,
+    };
+  }, [levels]);
+
+  return (
+    <div className="space-y-2 border-t border-border/60 pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-[0.6875rem] font-semibold text-muted">
+          {t("skills.detailsScalingTitle")}
+        </span>
+        <Button size="sm" variant="ghost" disabled={pending} onClick={onToggleAllLevels}>
+          {t(showAllLevels ? "skills.detailsKeyLevels" : "skills.detailsAllLevels")}
+        </Button>
+      </div>
+
+      <div className="max-h-64 overflow-auto rounded-app-sm border border-border">
+        <table className="w-full border-collapse text-[0.6875rem] tabular-nums">
+          <thead className="sticky top-0 bg-surface-raised text-muted">
+            <tr className="border-b border-border text-left">
+              <th className="py-1.5 px-2 font-medium">{t("skills.detailsColLv")}</th>
+              {columns.hasCost && (
+                <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCost")}</th>
+              )}
+              {columns.hasMult && (
+                <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColMult")}</th>
+              )}
+              {columns.hasCrit && (
+                <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCrit")}</th>
+              )}
+              <th className="py-1.5 px-2 font-medium">{t("skills.detailsColEffects")}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/70 bg-surface">
+            {levels.map((row) => {
+              const isCurrent = row.level === currentLevel;
+              const effectiveLevelStats: [string, number][] = (row.level_stats ?? []).map(
+                ([id, val]) => [id, val + (constantMap.get(id) ?? 0)],
+              );
+              const formatted = formatStatPairs(statDescriptions, effectiveLevelStats, scope)
+                .map(
+                  (item) =>
+                    item.text ??
+                    item.ids.map((id, i) => formatFallbackStat(id, item.values[i]!)).join(", "),
+                )
+                .join(" · ");
+              const crit = rowCritPct(row);
+              return (
+                <tr
+                  key={row.level}
+                  className={cn(
+                    isCurrent
+                      ? "bg-accent/55 font-semibold text-fg"
+                      : "hover:bg-surface-raised/50 text-fg-subtle",
+                  )}
+                >
+                  <td className="py-1 px-2 font-mono whitespace-nowrap">Lv.{row.level}</td>
+                  {columns.hasCost && (
+                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                      {rowCostLabel(row, locale)}
+                    </td>
+                  )}
+                  {columns.hasMult && (
+                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                      {row.attack_multiplier != null
+                        ? `${Number((row.attack_multiplier * 100).toFixed(1))}%`
+                        : "—"}
+                    </td>
+                  )}
+                  {columns.hasCrit && (
+                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                      {crit != null ? `${Number(crit.toFixed(2))}%` : "—"}
+                    </td>
+                  )}
+                  <td className="py-1 px-2 leading-snug">{formatted || "—"}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 }
 
 export function GemDetailCard({
@@ -159,7 +278,7 @@ export function GemDetailCard({
 
   const currentEffectLines = useMemo(() => {
     if (!detail) return [];
-    const merged = mergeStats(detail.constant_stats ?? [], currentRow?.level_stats ?? []);
+    const merged = mergeWithBase(constantMap, currentRow?.level_stats ?? []);
     return formatStatPairs(statDescriptions, merged, scope).map((item) => ({
       key: item.ids.join("+"),
       text:
@@ -167,7 +286,7 @@ export function GemDetailCard({
         item.ids.map((id, i) => formatFallbackStat(id, item.values[i]!)).join(" · "),
       isFallback: item.text === null,
     }));
-  }, [detail, currentRow, statDescriptions, scope]);
+  }, [detail, constantMap, currentRow, statDescriptions, scope]);
 
   const qualityLines = useMemo(() => {
     const qStats = detail?.quality_stats ?? [];
@@ -189,27 +308,6 @@ export function GemDetailCard({
       };
     });
   }, [detail, currentQuality, statDescriptions, scope]);
-
-  const scalingColumns = useMemo(() => {
-    const rows = detail?.levels ?? [];
-    const hasCost = rows.some(
-      (r) =>
-        r.base_mana_cost > 0 ||
-        r.spirit_reservation > 0 ||
-        (r.other_costs?.some(([, v]) => v > 0) ?? false),
-    );
-    const multValues = new Set(
-      rows.map((r) => r.attack_multiplier).filter((v): v is number => v != null),
-    );
-    const critValues = new Set(
-      rows.map(rowCritPct).filter((v): v is number => v != null),
-    );
-    return {
-      hasCost,
-      hasMult: multValues.size > 0,
-      hasCrit: critValues.size > 1,
-    };
-  }, [detail]);
 
   const metaPills = useMemo(() => {
     if (!currentRow) return [];
@@ -360,91 +458,15 @@ export function GemDetailCard({
           )}
 
           {detail.levels.length > 1 && (
-            <div className="space-y-2 border-t border-border/60 pt-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[0.6875rem] font-semibold text-muted">
-                  {t("skills.detailsScalingTitle")}
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={() => setShowAllLevels((v) => !v)}
-                >
-                  {t(showAllLevels ? "skills.detailsKeyLevels" : "skills.detailsAllLevels")}
-                </Button>
-              </div>
-
-              <div className="max-h-64 overflow-auto rounded-app-sm border border-border">
-                <table className="w-full border-collapse text-[0.6875rem] tabular-nums">
-                  <thead className="sticky top-0 bg-surface-raised text-muted">
-                    <tr className="border-b border-border text-left">
-                      <th className="py-1.5 px-2 font-medium">{t("skills.detailsColLv")}</th>
-                      {scalingColumns.hasCost && (
-                        <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCost")}</th>
-                      )}
-                      {scalingColumns.hasMult && (
-                        <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColMult")}</th>
-                      )}
-                      {scalingColumns.hasCrit && (
-                        <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCrit")}</th>
-                      )}
-                      <th className="py-1.5 px-2 font-medium">{t("skills.detailsColEffects")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-border/70 bg-surface">
-                    {detail.levels.map((row) => {
-                      const isCurrent = row.level === currentLevel;
-                      const effectiveLevelStats: [string, number][] = (row.level_stats ?? []).map(
-                        ([id, val]) => [id, val + (constantMap.get(id) ?? 0)],
-                      );
-                      const formatted = formatStatPairs(statDescriptions, effectiveLevelStats, scope)
-                        .map(
-                          (item) =>
-                            item.text ??
-                            item.ids.map((id, i) => formatFallbackStat(id, item.values[i]!)).join(", "),
-                        )
-                        .join(" · ");
-                      const crit = rowCritPct(row);
-                      return (
-                        <tr
-                          key={row.level}
-                          className={cn(
-                            isCurrent
-                              ? "bg-accent/55 font-semibold text-fg"
-                              : "hover:bg-surface-raised/50 text-fg-subtle",
-                          )}
-                        >
-                          <td className="py-1 px-2 font-mono whitespace-nowrap">
-                            Lv.{row.level}
-                          </td>
-                          {scalingColumns.hasCost && (
-                            <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                              {rowCostLabel(row, locale)}
-                            </td>
-                          )}
-                          {scalingColumns.hasMult && (
-                            <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                              {row.attack_multiplier != null
-                                ? `${Number((row.attack_multiplier * 100).toFixed(1))}%`
-                                : "—"}
-                            </td>
-                          )}
-                          {scalingColumns.hasCrit && (
-                            <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                              {crit != null ? `${Number(crit.toFixed(2))}%` : "—"}
-                            </td>
-                          )}
-                          <td className="py-1 px-2 leading-snug">
-                            {formatted || "—"}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <ScalingTable
+              levels={detail.levels}
+              currentLevel={currentLevel}
+              constantMap={constantMap}
+              scope={scope}
+              pending={pending}
+              showAllLevels={showAllLevels}
+              onToggleAllLevels={() => setShowAllLevels((v) => !v)}
+            />
           )}
         </>
       ) : null}
