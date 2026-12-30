@@ -969,7 +969,7 @@ pub(crate) fn resolve_build_with_pack(
         .map(|_| ctx.companion_share);
     let other_companions = other_companions.len();
     SkillInputs {
-        buffs: ctx.resolve_active_buffs(&gems, &mut global_supports),
+        buffs: ctx.resolve_active_buffs(gems, &mut global_supports),
         reservations,
         other_companions,
         active_companion,
@@ -2762,6 +2762,9 @@ impl<'a> ResolveCtx<'a> {
         let (mm, mc) = eval_actor_rpn(&minion_types, &all_sets, true);
         let mask_of =
             |i: usize| (if pm[i] { PKT_PLAYER } else { 0 }) | (if mm[i] { PKT_MINION } else { 0 });
+        let active_count = (0..all_sets.len())
+            .filter(|&i| mask_of(i) != 0 && !pc[i] && !mc[i])
+            .count();
         // Final support types drive the hit context as well as sibling eligibility.
         for (i, set) in all_sets.iter().enumerate() {
             if pc[i] || mc[i] || !pm[i] {
@@ -2860,7 +2863,7 @@ impl<'a> ResolveCtx<'a> {
                     return true;
                 };
                 slot.stat_id = "supported_active_skill_gem_level_+".into();
-                all_sets.len() == required + 1
+                active_count == required + 1
             });
             if slots
                 .iter()
@@ -2998,7 +3001,6 @@ impl<'a> ResolveCtx<'a> {
         let pack = self.pack;
         let bf = owner.effect_id.as_str();
         let has = |ty: &str| has_ci(&buff.skill_types, ty);
-        let count = sups.len();
         let sets: Vec<_> = sups.into_values().collect();
         let host = aura
             .map(|a| a.host)
@@ -3020,6 +3022,7 @@ impl<'a> ResolveCtx<'a> {
                 *active |= child;
             }
         }
+        let count = eligible.iter().filter(|&&ok| ok).count();
         let child = projected_grant(pack, buff);
         let child_links = child.map_or_default(|s| eval_actor_rpn(&s.skill_types, &sets, false).0);
         let selected_grant = self
@@ -3260,7 +3263,7 @@ impl<'a> ResolveCtx<'a> {
         group_gem: Option<gems::Bonus>,
     ) -> gems::Bonus {
         let mut gem = group_gem.unwrap_or_default();
-        let count = sets.len();
+        let count = eligible.iter().filter(|&&ok| ok).count();
         for (i, (set, &ok)) in sets.iter().zip(eligible).enumerate() {
             let child_ok = child_links.get(i).copied().unwrap_or(false);
             if !ok && !child_ok {
@@ -3312,17 +3315,25 @@ impl<'a> ResolveCtx<'a> {
 
     fn resolve_active_buffs(
         &mut self,
-        gems: &gems::Bonuses,
+        mut gems: gems::Bonuses<'a>,
         global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
     ) -> Vec<BuffInput> {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
         // Consume banner effect modifiers even when no banner buff is active.
-        let [gen_b, def_b, war_b, dread_b, banner_res_all] = self.strip_sums([
+        let [
+            gen_b,
+            def_b,
+            war_b,
+            dread_b,
+            banner_res_all,
+            banner_life_regen,
+        ] = self.strip_sums([
             "banner_aura_effect_+%",
             "defiance_banner_aura_effect_+%",
             "war_banner_aura_effect_+%",
             "dread_banner_aura_effect_+%",
             "base_banner_resist_all_elements_%_to_apply",
+            "base_banner_life_regeneration_rate_per_minute_%_to_apply",
         ]);
         let mut buffs = Vec::new();
         let detached_main_refractive = self.take_main_banner_refractive(global_supports);
@@ -3338,6 +3349,7 @@ impl<'a> ResolveCtx<'a> {
         let pack = self.pack;
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
         let mut links = self.buff_links();
+        self.apply_meta_supports(&mut gems, &links);
         let mut seen = BTreeMap::new();
         let mut curse_count = 0;
         let mut legacy_banner_active = false;
@@ -3858,8 +3870,6 @@ impl<'a> ResolveCtx<'a> {
                 let s = vec![global_slot("base_resist_all_elements_%", res)];
                 self.emit("active_buff:banner_resist_all".into(), dom, s, None);
             }
-            let banner_life_regen =
-                self.strip_sum("base_banner_life_regeneration_rate_per_minute_%_to_apply");
             let regen = total(banner_life_regen);
             if regen > 0.0 {
                 let dom = SourceDomain::Skill {

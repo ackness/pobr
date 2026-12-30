@@ -4629,6 +4629,59 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
 }
 
 #[test]
+fn meta_banner_levels_count_only_supports_that_modify_the_host() {
+    let imp = imports();
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let group = gem_xml("EnduringLegacyReservationPlayer", 18)
+        + &gem_xml("DreadBannerReservationPlayer", 19)
+        + &gem_xml("WarBannerReservationPlayer", 19)
+        + &gem_xml("DefianceBannerReservationPlayer", 19)
+        + &gem_xml("SupportUhtredOmenPlayer", 1);
+    // A level 18 host retains 57% area, level 20 retains 59%. Expanse
+    // doubles the banners' area but cannot support the persistent host.
+    let clarity = gem_xml("SupportClarityPlayer", 1);
+    let expanse = gem_xml("SupportExpansePlayer", 1);
+    let vitality = gem_xml("SupportVitalityPlayer", 1);
+    for (links, area) in [
+        (String::new(), 57.),
+        (expanse.clone(), 114.),
+        (clarity.clone(), 59.),
+        (clarity.clone() + &expanse, 118.),
+        (clarity + &vitality, 57.),
+    ] {
+        let xml = build_xml(
+            90,
+            "Duelist",
+            &[&skill_set_xml(1, &[&strike, &(group.clone() + &links)])],
+        );
+        let r = checked(imp.eval(imp.build(&xml), &[FireRes]));
+        for banner in [
+            "DreadBannerPlayer",
+            "DefianceBannerPlayer",
+            "WarBannerPlayer",
+        ] {
+            approx(r.buff_stats[banner]["area_mult"], area);
+        }
+    }
+}
+
+#[test]
+fn banner_passives_require_an_active_banner_even_if_planted_is_checked() {
+    let mut b = passive_build(
+        "banner",
+        &[
+            (
+                "base_banner_life_regeneration_rate_per_minute_%_to_apply",
+                60.,
+            ),
+            ("base_banner_resist_all_elements_%_to_apply", 25.),
+        ],
+    );
+    activate(&mut b, ConditionKey::BannerPlanted);
+    assert_pack(b, [(FireRes, 0.), (LifeRegen, 0.)]);
+}
+
+#[test]
 fn ezomyte_standard_curses_without_radius_bonus_and_all_attacks_exerted_derives_empowered() {
     let imp = imports();
     let pack = &imp.pack;

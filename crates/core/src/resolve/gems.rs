@@ -805,6 +805,31 @@ impl<'a> ResolveCtx<'a> {
         }
     }
 
+    // Imports repeat a meta group's links on its projections. Count each support
+    // once, and only if it can modify the reserving skill itself.
+    pub(super) fn apply_meta_supports(
+        &self,
+        bonuses: &mut Bonuses<'a>,
+        links: &BTreeMap<&str, super::BuffLinks<'a>>,
+    ) {
+        let mut groups = BTreeMap::<_, super::BuffLinks>::new();
+        for (child, (host, _)) in &self.out.meta_links {
+            if let Some(supports) = links.get(child.as_str())
+                && is_meta_aura_link(self.pack, host, child)
+            {
+                groups.entry(host.as_str()).or_default().extend(supports);
+            }
+        }
+        for (host, supports) in groups {
+            let Some((owner, bonus)) = bonuses.other.get_mut(host) else {
+                continue;
+            };
+            let sets: Vec<_> = supports.into_values().collect();
+            let (eligible, _) = eval_actor_rpn(&owner.skill_types, &sets, false);
+            *bonus = self.preview_buff_gem(owner, &sets, &eligible, &[], Some(*bonus));
+        }
+    }
+
     pub(super) fn gem_bonuses(&mut self) -> Bonuses<'a> {
         let (b, pack) = (&mut *self.out, self.pack);
         let active = b

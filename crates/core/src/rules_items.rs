@@ -914,7 +914,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("enemies_you_ignite_wither_does_not_expire", K::Flag(F::WitherNeverExpires), FLAG, TM::WITHER, C::EnemyIgnited),
         ("critical_strike_damage_+%_against_enemies_with_fully_broken_armour", K::CritMult, INC, TM::NONE, C::EnemyArmourBroken),
         ("chance_to_intimidate_enemies_in_presence_on_killing_blow_%", K::IntimidateChance, PERCENT, TM::NONE, C::KilledRecently),
-        ("base_banner_life_regeneration_rate_per_minute_%_to_apply", K::LifeRegenPct, PER_MINUTE, TM::NONE, C::BannerPlanted),
         ("glory_generated_from_unique_monsters_+%_final", K::Glory(G::Power), MORE, TM::NONE, C::EnemyUnique),
         ("glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently", K::Glory(G::Second), FLAT, TM::NONE, C::UsedLifeFlaskRecently),
         ("skill_leylines_ward_degeneration_per_minute", K::ResourceLoss, PER_MINUTE, TM::WARD, C::OnLeyline),

@@ -119,7 +119,7 @@ impl ResolveCtx<'_> {
         if eligible.iter().any(|&ok| !ok) {
             return None;
         }
-        let support_count = supports.len();
+        let support_count = owner_ok.iter().filter(|&&ok| ok).count();
         for (s, owner_eligible) in supports.into_iter().zip(owner_ok) {
             let life_per_spirit = s.life_reservation_per_spirit();
             if life_per_spirit > 0. && !owner_eligible {
@@ -130,6 +130,9 @@ impl ResolveCtx<'_> {
             added_spirit += f64::from(lv.spirit_reservation);
             if lv.reservation_multiplier > 0 {
                 mult *= f64::from(lv.reservation_multiplier) / 100.;
+            }
+            if !owner_eligible {
+                continue;
             }
             for (k, v) in &s.constant_stats {
                 bonus.add_support_stat(self.registry, k, *v, set, support_count, false);
