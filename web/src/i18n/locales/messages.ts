@@ -2755,6 +2755,61 @@ export const messages = {
     "诅咒效果提高",
     "詛咒效果增加",
   ],
+  "local.attrition_stacks": [
+    "Active Attrition stacks",
+    "生效的持久鏖战层数",
+    "生效的損耗層數",
+  ],
+  "local.attrition_max_stacks": [
+    "Maximum Attrition stacks",
+    "持久鏖战层数上限",
+    "損耗層數上限",
+  ],
+  "local.attrition_cull_threshold_stacks": [
+    "Attrition Culling Strike stack threshold",
+    "持久鏖战扑杀所需层数",
+    "損耗撲殺所需層數",
+  ],
+  "local.attrition_hit_more_pct": [
+    "Attrition more Hit damage vs Rare/Unique",
+    "持久鏖战对稀有/传奇敌人击中总增",
+    "損耗對稀有/傳奇敵人擊中更多傷害",
+  ],
+  "local.attrition_culling_active": [
+    "Attrition Culling Strike active",
+    "持久鏖战扑杀已激活",
+    "損耗撲殺已啟用",
+  ],
+  "local.barkskin_armour_cap": [
+    "Barkskin Armour cap (equipped item Armour)",
+    "树肤术护甲上限（已装备护甲）",
+    "木質外膚護甲上限（已裝備護甲）",
+  ],
+  "local.barkskin_armour_gained": [
+    "Barkskin base Armour gained",
+    "树肤术获得的基础护甲",
+    "木質外膚獲得的基礎護甲",
+  ],
+  "local.blood_tithe_threshold": [
+    "Blood Tithe threshold for Blood Harvest",
+    "触发鲜血收割所需血税阈值",
+    "觸發鮮血收割所需血稅門檻",
+  ],
+  "local.blood_harvest_duration_seconds": [
+    "Blood Harvest duration (s)",
+    "鲜血收割持续时间（秒）",
+    "鮮血收割持續時間（秒）",
+  ],
+  "local.blood_harvest_active": [
+    "Blood Harvest active",
+    "鲜血收割已激活",
+    "鮮血收割已啟用",
+  ],
+  "local.overflowing_chalice_duration_seconds": [
+    "Overflowing Chalice duration (s)",
+    "满溢圣杯持续时间（秒）",
+    "滿溢聖杯持續時間（秒）",
+  ],
   "calcs.requiredInput": ["Set {field} in Config", "请在配置中填写「{field}」", "請在設定中填寫「{field}」"],
   "calcs.sectionUtility": ["Utility & Buildup", "实用与控制积蓄", "實用與控制積蓄"],
 
