@@ -2349,7 +2349,8 @@ fn minion_and_buff_melee_rage_and_armour_break_respect_recipient_and_scope() {
     let pack = load_pack();
 
     // 1. RavenousSwarmPlayer + SupportRagePlayerThree + SupportUruksSmeltingPlayer:
-    //    minion gains 5 Rage on melee hit (not the player) and breaks 1.0 * 1.7 = 1.7 Armour per hit.
+    //    minion gains 5 Rage on melee hit (not the player) and breaks Armour using
+    //    RavenousSwarmAttack's effective gem-level row (lv1: 1, lv18: 112, lv20: 127) * 1.7.
     //    SupportFeedingFrenzyPlayerTwo stays inapplicable because RavenousSwarm has MinionsAreUndamagable.
     let mut swarm = monster_with_skill("RavenousSwarm", 18, 1, "RavenousSwarmPlayer");
     link_main_support(&mut swarm, "SupportRagePlayerThree");
@@ -2369,7 +2370,21 @@ fn minion_and_buff_melee_rage_and_armour_break_respect_recipient_and_scope() {
     approx(r_swarm.metrics[&RageOnHit], 0.);
     approx(r_swarm.skill_use["minion_rage_on_hit"], 5.);
     approx(r_swarm.skill_use["minion_armour_break_mult"], 170.);
-    approx(r_swarm.skill_use["minion_armour_break_on_hit"], 1.7);
+    approx(r_swarm.skill_use["minion_armour_break_on_hit"], 112. * 1.7);
+
+    let mut swarm_lv1 = swarm.clone();
+    swarm_lv1.skill_level = Some(("RavenousSwarmPlayer".into(), 1));
+    swarm_lv1.active_minion = Some(("RavenousSwarm".into(), 1, 1));
+    approx(
+        eval_pack(&pack, swarm_lv1, &[MinionAvgHit]).skill_use["minion_armour_break_on_hit"],
+        1.7,
+    );
+    let mut swarm_lv20 = swarm.clone();
+    add_stat(&mut swarm_lv20, "lv", "minion_skill_gem_level_+", 2.);
+    approx(
+        eval_pack(&pack, swarm_lv20, &[MinionAvgHit]).skill_use["minion_armour_break_on_hit"],
+        127. * 1.7,
+    );
 
     let mut swarm_frenzy = swarm;
     link_main_support(&mut swarm_frenzy, "SupportFeedingFrenzyPlayerTwo");
@@ -2518,4 +2533,204 @@ fn minion_and_buff_melee_rage_and_armour_break_respect_recipient_and_scope() {
     assert_no_unsupported_stat(&r_zekoa, "gain_x_rage_on_melee_hit");
     approx(r_zekoa.metrics[&RageOnHit], 0.);
     approx(r_zekoa.skill_use["minion_rage_on_hit"], 5.);
+}
+
+#[test]
+fn selected_minion_grants_use_native_damage_level_and_timing() {
+    use pobr_core::{
+        GamePack, MonsterLevelRecord, MonsterVarietyRecord, SkillLevelRecord, SkillStatSetRecord,
+    };
+
+    let pack = load_pack();
+    let eval = |b| eval_pack(&pack, b, &[MinionDps, MinionAvgHit, MinionAps]);
+
+    // 1. Selected attack speed multiplier: CompanionBearMaul (+20%) on 800ms base -> 1.25 * 1.20 = 1.50 APS.
+    let bear = eval(monster_with_skill(
+        "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned",
+        20,
+        1,
+        "WildProtectorPlayer",
+    ));
+    approx(bear.metrics[&MinionAps], 1.5);
+    assert!(bear.metrics[&MinionDps] > 0.);
+
+    // 2. Per-gem-level minion spell grant (BeetleSwarmExplode, 40 rows) uses effective gem row directly
+    //    without double-scaling by MonsterLevel.minion_damage, while 2-row FireRuneFireDjinn stays on row 1.
+    let beetle_lv20 = eval(monster(
+        "Metadata/Monsters/Monsters/BeetleSwarmBeetlePlayerSummoned",
+        20,
+        1,
+    ));
+    approx(beetle_lv20.metrics[&MinionAvgHit], (245. + 489.) * 0.5);
+    approx(beetle_lv20.skill_use["minion_armour_break_on_hit"], 2459.);
+    let fire_djinn = eval(monster(
+        "Metadata/Monsters/MarakethTimeDjinn/FireDjinn",
+        20,
+        2,
+    ));
+    assert!(
+        fire_djinn.metrics[&MinionAvgHit] > 0.,
+        "2-row FireRuneFireDjinn must keep level 1 damage row instead of jumping to empty row 2"
+    );
+
+    // 3. Non-Attack minion grants without spell/secondary BaseRange deal zero damage, while
+    //    non-Attack grants with BaseRange (DeathStormSkeletonStormMageMinion) still deal damage.
+    for (variety, skill_idx) in [
+        (
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonClericPlayerSummoned_",
+            1,
+        ),
+        (
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonClericPlayerSummoned_",
+            3,
+        ),
+        (
+            "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned",
+            4,
+        ),
+        (
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonFrostMagePlayerSummoned",
+            2,
+        ),
+    ] {
+        let r = eval(monster(variety, 20, skill_idx));
+        approx(r.metrics[&MinionAvgHit], 0.);
+        approx(r.metrics[&MinionDps], 0.);
+    }
+    let storm = eval(monster(
+        "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonStormMagePlayerSummoned_",
+        20,
+        2,
+    ));
+    assert!(storm.metrics[&MinionAvgHit] > 0.);
+
+    // 4. Synthetic attack_time_ms, added_attack_time_ms (unscaled by increased speed), and attack_crit_chance.
+    let synth = std::sync::Arc::new(GamePack {
+        monster_levels: vec![MonsterLevelRecord {
+            level: 2,
+            life: 100,
+            armour: 0,
+            accuracy: 0,
+            evasion: 0,
+            damage: 10.,
+            ailment_threshold: 100,
+            ally_life: 100,
+            minion_damage: 100.,
+            leech_resistance: [0; 2],
+        }],
+        monster_varieties: vec![MonsterVarietyRecord {
+            id: "Metadata/Monsters/Test/AttackTimings".into(),
+            name: "Test".into(),
+            life_mult: 100,
+            damage_mult: 100,
+            attack_speed_ms: 1000,
+            base_damage_ignores_attack_speed: true,
+            attack_crit_bp: 500,
+            resists: [0; 4],
+            granted_effects: vec!["TestMinionStrike".into()],
+        }],
+        minion_level_scaling: vec![(1, 2)],
+        skill_sets: vec![SkillStatSetRecord {
+            effect_id: "TestMinionStrike".into(),
+            set_id: "TestMinionStrike".into(),
+            is_primary: true,
+            skill_types: vec!["Attack".into(), "Melee".into(), "Hit".into()],
+            ..Default::default()
+        }],
+        skill_levels: vec![SkillLevelRecord {
+            effect_id: "TestMinionStrike".into(),
+            set_index: 0,
+            level: 1,
+            attack_speed_multiplier: 25,
+            attack_time_ms: 500,
+            added_attack_time_ms: 200,
+            cast_time_ms: 1000,
+            cooldown_ms: 0,
+            stored_uses: 0,
+            cost_multiplier: 100,
+            base_mana_cost: 0,
+            other_costs: vec![],
+            spirit_reservation: 0,
+            reservation_multiplier: 100,
+            base_multiplier: Some(0),
+            attack_crit_chance: Some(1000),
+            spell_crit_chance: None,
+            level_stats: vec![],
+        }],
+        ..common::empty_pack()
+    });
+    let mut b = monster("Metadata/Monsters/Test/AttackTimings", 1, 1);
+    b.scenario.apply_crit_average = true;
+    add_stat(&mut b, "spd", "minion_attack_and_cast_speed_+%", 100.);
+    let r = complete_metrics(eval_pack(&synth, b, &[MinionAvgHit, MinionAps, MinionDps]));
+    // base_aps = (1000 / 500) * 1.25 = 2.5; * 2.0 (100% inc) = 5.0 -> 0.2s + 0.2s added = 0.4s -> 2.5 APS.
+    approx(r[&MinionAps], 2.5);
+    // 100 base damage * (1 + 10% crit * 100% crit bonus) = 110.
+    approx(r[&MinionAvgHit], 110.);
+    approx(r[&MinionDps], 275.);
+}
+
+#[test]
+fn minion_short_keys_preserve_export_and_bind_only_known_pairs() {
+    let pack = load_pack();
+    let eval = |b| eval_pack(&pack, b, &[MinionDps]);
+    let decoder = common::load_decoder();
+    let import_gem = |skill_id: &str, skill_minion: &str| {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" className="Witch" mainSocketGroup="1"/>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1">
+      <Gem skillId="{skill_id}" level="20" skillMinion="{skill_minion}" skillMinionSkill="1" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+</PathOfBuilding2>"#
+        );
+        let code = pobr_core::build_export::encode_pob_xml(&xml).unwrap();
+        pobr_core::import_build_code(&code, Some(&pack), Some(decoder)).unwrap()
+    };
+    for (skill_id, pob_key, want_id) in [
+        (
+            "WolfPackPlayer",
+            "WolfMinion",
+            "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned",
+        ),
+        (
+            "WildProtectorPlayer",
+            "BearCompanion",
+            "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned",
+        ),
+        (
+            "RaiseZombiePlayer",
+            "RaisedZombie",
+            "Metadata/Monsters/Zombies/PlayerSummoned/PlayerSummonedZombie_",
+        ),
+        (
+            "UnearthPlayer",
+            "UnearthBoneConstruct",
+            "Metadata/Monsters/SkeletalConstruct/BoneConstructPlayerSummoned",
+        ),
+    ] {
+        let imp = import_gem(skill_id, pob_key);
+        let gem = &imp.meta.as_ref().unwrap().skill_groups[0].gems[0];
+        assert_eq!(gem.skill_minion.as_deref(), Some(pob_key));
+        assert_eq!(
+            imp.build.active_minion.as_ref().map(|m| m.0.as_str()),
+            Some(want_id)
+        );
+        let r = eval(imp.build);
+        assert!(
+            r.metrics[&MinionDps] > 0.,
+            "{skill_id}/{pob_key} must resolve"
+        );
+    }
+    assert_reason(
+        &eval(import_gem("WildProtectorPlayer", "RaisedZombie").build),
+        "unknown_minion_variety",
+    );
+    assert_reason(
+        &eval(import_gem("WerewolfPackPlayer", "SkeletonArcherPlayerSummoned").build),
+        "mismatched_pack_member",
+    );
 }

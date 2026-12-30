@@ -158,7 +158,7 @@ impl Offering {
     ) -> Option<Self> {
         let variety_id = Self::variety(&set.effect_id)?;
         let variety = crate::resolve::find_minion_variety(pack, variety_id).ok()?;
-        let ml = crate::resolve::minion_level(pack, level.level, 0).ok()?;
+        let (_, ml) = crate::resolve::minion_level(pack, level.level, 0).ok()?;
         let base_life =
             f64::from(ml.ally_life.max(0)) * (f64::from(variety.life_mult.max(0)) / 100.);
         if stats.get("base_secondary_skill_effect_duration")

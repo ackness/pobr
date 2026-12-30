@@ -539,6 +539,57 @@ fn record_group_meta_links(b: &mut BuildSpec, pack: &GamePack, group: &SkillGrou
     }
 }
 
+// Preserve the XML key on the gem for export. Only project a known skill/key pair
+// to an actor that exists in the current client pack.
+fn decode_pob_skill_minion(pack: Option<&GamePack>, skill_id: &str, raw: &str) -> String {
+    let Some(pack) = pack else {
+        return raw.to_owned();
+    };
+    let pack_member = pack
+        .primary_skill_set(skill_id)
+        .and_then(|s| s.pack_member.as_deref());
+    let candidate = match (skill_id, raw) {
+        ("WolfPackPlayer", "WolfMinion")
+        | ("WerewolfPackPlayer", "WerewolfMinion")
+        | ("HyenaCacklePlayer", "HyenaMinion") => pack_member,
+        ("WildProtectorPlayer", "BearCompanion") => {
+            Some("Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned")
+        }
+        ("RaiseZombiePlayer", "RaisedZombie") => {
+            Some("Metadata/Monsters/Zombies/PlayerSummoned/PlayerSummonedZombie_")
+        }
+        ("UnearthPlayer", "UnearthBoneConstruct") => {
+            Some("Metadata/Monsters/SkeletalConstruct/BoneConstructPlayerSummoned")
+        }
+        ("SummonSkeletalWarriorsPlayer", "RaisedSkeletonWarriors") => {
+            Some("Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonWarriorPlayerSummoned")
+        }
+        ("SummonSkeletalReaversPlayer", "RaisedSkeletonReaver") => {
+            Some("Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonReaverPlayerSummoned")
+        }
+        ("SummonSkeletalSnipersPlayer", "RaisedSkeletonSniper") => {
+            Some("Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArcherPlayerSummoned")
+        }
+        ("SummonSkeletalClericsPlayer", "RaisedSkeletonCleric") => {
+            Some("Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonClericPlayerSummoned_")
+        }
+        ("RhoaMountPlayer", "SummonedRhoa") => {
+            Some("Metadata/Monsters/RhoaPlayerSummoned/RhoaPlayerSummoned")
+        }
+        ("ManifestWeaponPlayer", "ManifestWeapon") => {
+            Some("Metadata/Monsters/AnimatedItem/AnimatedWeaponPlayerSummoned")
+        }
+        ("SupportSkitteringStonePlayerTwo", "SkitteringStone") => {
+            Some("Metadata/Monsters/Bugbot/BugbotRockyNoEmergePlayerSummoned")
+        }
+        _ => return raw.to_owned(),
+    };
+    candidate
+        .filter(|id| pack.monster_varieties.iter().any(|v| v.id == *id))
+        .unwrap_or(raw)
+        .to_owned()
+}
+
 fn project_main_group<'a>(
     b: &mut BuildSpec,
     pack: Option<&'a GamePack>,
@@ -599,10 +650,13 @@ fn project_main_group<'a>(
         }
         b.skill_quality = gem.quality;
         b.skill_set_index = gem.stat_set_index;
-        b.active_minion = gem
-            .skill_minion
-            .clone()
-            .map(|m| (m, gem.level, gem.skill_minion_skill.unwrap_or(1)));
+        b.active_minion = gem.skill_minion.as_deref().map(|key| {
+            (
+                decode_pob_skill_minion(pack, id, key),
+                gem.level,
+                gem.skill_minion_skill.unwrap_or(1),
+            )
+        });
     }
     let is_meta_host = granted.is_none() && b.meta_links.values().any(|(h, _)| h == id);
     let trigger_host = b.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());

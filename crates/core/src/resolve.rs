@@ -687,7 +687,7 @@ pub(crate) fn minion_level(
     pack: &GamePack,
     gem: u16,
     bonus: i32,
-) -> Result<&MonsterLevelRecord, (u16, &'static str)> {
+) -> Result<(u16, &MonsterLevelRecord), (u16, &'static str)> {
     let levels = &pack.minion_level_scaling;
     let err = (gem, "unknown_minion_level_scaling");
     let lookup = |n| levels.binary_search_by_key(&n, |r| r.0).map_err(|_| err);
@@ -696,9 +696,10 @@ pub(crate) fn minion_level(
     let hi = levels.last().ok_or(err)?.0;
     let effective = i32::from(gem)
         .saturating_add(bonus)
-        .clamp(i32::from(lo), i32::from(hi));
-    let level = levels[lookup(effective as u16)?].1.clamp(1, 100);
+        .clamp(i32::from(lo), i32::from(hi)) as u16;
+    let level = levels[lookup(effective)?].1.clamp(1, 100);
     pack.monster_level(level)
+        .map(|ml| (effective, ml))
         .ok_or((level, "unknown_minion_level"))
 }
 
@@ -2534,23 +2535,31 @@ impl<'a> ResolveCtx<'a> {
         {
             return fail(f64::from(gem_lvl), "mismatched_pack_member");
         }
-        let ml = match minion_level(pack, gem_lvl, skill_bonus_levels) {
-            Ok(level) => level,
+        let (eff_gem, ml) = match minion_level(pack, gem_lvl, skill_bonus_levels) {
+            Ok(pair) => pair,
             Err((level, reason)) => return fail(f64::from(level), reason),
         };
+        let mut scaled_by_gem_level = false;
         let Some((ge_lv, ge_set)) = (match skill_idx
             .checked_sub(1)
             .and_then(|i| var.granted_effects.get(usize::from(i)))
         {
             Some(gid) => {
-                let (set, lv) = (
-                    pack.primary_skill_set(gid),
-                    pack.find_skill_level(gid, 0, 1),
-                );
+                let set = pack.primary_skill_set(gid);
+                let rows = pack.skill_level_slice(gid, 0);
+                // Only complete gem tables already encode level scaling in their damage.
+                // Short monster-tier tables retain the level-one baseline.
+                scaled_by_gem_level = rows.len() > 1
+                    && rows
+                        .iter()
+                        .map(|r| r.level)
+                        .eq(pack.minion_level_scaling.iter().map(|r| r.0));
+                let level = if scaled_by_gem_level { eff_gem } else { 1 };
+                let lv = pack.find_skill_level(gid, 0, level);
                 if set.is_none() && lv.is_none() {
                     return fail(f64::from(skill_idx), "unknown_minion_skill_effect");
                 }
-                if lv.is_none() && !pack.skill_level_slice(gid, 0).is_empty() {
+                if lv.is_none() && !rows.is_empty() {
                     return fail(f64::from(skill_idx), "unknown_minion_skill_level");
                 }
                 Some((lv, set))
@@ -2569,7 +2578,10 @@ impl<'a> ResolveCtx<'a> {
             range = BaseRange::read(&stats);
             if range.is_some() {
                 stats.retain(|id, _| BaseRange::channel(id).is_none());
-            } else if stats.keys().any(|id| BaseRange::channel(id).is_some()) {
+            } else if stats.keys().any(|id| BaseRange::channel(id).is_some())
+                || !has_ci(&set.skill_types, "Attack")
+            {
+                // Zero base_multiplier represents a 100% attack only for Attack grants.
                 deals_no_damage = true;
             }
             let mut slots = skill_slots(set, ge_lv, stats);
@@ -2612,17 +2624,43 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         if let (Some(lv), Some(base)) = (ge_lv, range) {
-            let dmgs = std::array::from_fn(|i| {
-                (base.min[i] + base.max[i]) * 0.5 * (ml.minion_damage / ml1)
-            });
+            let scale = if scaled_by_gem_level {
+                1.0
+            } else {
+                ml.minion_damage / ml1
+            };
+            let dmgs = std::array::from_fn(|i| (base.min[i] + base.max[i]) * 0.5 * scale);
             spec.base_damage = dmgs.iter().sum();
             spec.base_damages = Some(dmgs);
             spec.base_aps = rate_from_ms(lv.cast_time_ms);
             spec.base_crit_pct = lv.spell_crit_chance.map_or(5.0, |bp| f64::from(bp) / 100.0);
             spec.damage_type = D::ALL.into_iter().find(|d| dmgs[d.idx()] > 0.0);
             spec.is_spell = base.source == TagMask::SPELL;
+        } else if deals_no_damage {
+            if let Some(lv) = ge_lv
+                && ge_set.is_some_and(|s| !has_ci(&s.skill_types, "Attack"))
+            {
+                spec.base_aps = if lv.cast_time_ms > 0 {
+                    rate_from_ms(lv.cast_time_ms)
+                } else {
+                    0.0
+                };
+            }
+            spec.is_spell = ge_set.is_some_and(|s| has_ci(&s.skill_types, "Spell"));
         } else {
-            spec.base_damage *= ge_lv.and_then(|lv| lv.attack_multiplier()).unwrap_or(1.);
+            if let Some(lv) = ge_lv {
+                spec.base_damage *= lv.attack_multiplier().unwrap_or(1.);
+                if lv.attack_time_ms > 0 {
+                    spec.base_aps = rate_from_ms(lv.attack_time_ms);
+                }
+                spec.base_aps *= (1.0 + f64::from(lv.attack_speed_multiplier) / 100.0).max(0.0);
+                if lv.added_attack_time_ms > 0 {
+                    spec.added_attack_time_ms = f64::from(lv.added_attack_time_ms);
+                }
+                if let Some(bp) = lv.attack_crit_chance.filter(|&bp| bp > 0) {
+                    spec.base_crit_pct = f64::from(bp) / 100.0;
+                }
+            }
             spec.damage_type = Some(D::Physical);
         }
         self.out.minion = Some(spec);

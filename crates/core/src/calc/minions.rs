@@ -15,6 +15,8 @@ pub struct MinionSpec {
     pub base_damage: f64,
     pub base_damages: Option<[f64; 5]>,
     pub base_aps: f64,
+    #[serde(skip)]
+    pub added_attack_time_ms: f64,
     pub cooldown_ms: Option<f64>,
     #[serde(skip)]
     pub commanded: bool,
@@ -48,6 +50,7 @@ impl Default for MinionSpec {
             base_damage: 0.0,
             base_damages: None,
             base_aps: 0.0,
+            added_attack_time_ms: 0.0,
             cooldown_ms: None,
             commanded: false,
             base_life: 0.0,
@@ -666,6 +669,9 @@ pub(super) fn evaluate_minion(
     }
 
     let mut aps = base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);
+    if aps > 0.0 && m.added_attack_time_ms > 0.0 {
+        aps = 1.0 / (1.0 / aps + m.added_attack_time_ms / 1000.0);
+    }
     if aps > 0.0
         && let Some(cd_ms) = m.cooldown_ms.filter(|&c| c > 0.0)
     {

@@ -74,7 +74,7 @@ impl CompanionPack {
         pack: &GamePack,
     ) -> Option<Self> {
         let variety = crate::resolve::find_minion_variety(pack, set.pack_member.as_ref()?).ok()?;
-        let level = crate::resolve::minion_level(pack, level, 0).ok()?;
+        let (_, level) = crate::resolve::minion_level(pack, level, 0).ok()?;
         if stats.get("is_resummoning_minion") != Some(&1.) {
             return None;
         }
