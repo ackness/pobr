@@ -213,6 +213,95 @@ pub(crate) fn expand_grant_closure<'a>(
     expand_grant_closure_with(pack, owner, supports, |_, _, _, _| {})
 }
 
+/// Index of the owning active gem in `active_ids` for support-granted effect `grant_id`,
+/// using full fixed-point support closure across `skill_types`, `minion_skill_types`, and conflicts.
+pub(crate) fn resolve_grant_host_index(
+    pack: &GamePack,
+    active_ids: &[&str],
+    supports: &[&Skill],
+    grant_id: &str,
+) -> Option<usize> {
+    if active_ids.is_empty() {
+        return None;
+    }
+    let has_grant = |s: &Skill| s.additional_granted_effects.iter().any(|g| g == grant_id);
+    if !supports.iter().any(|s| has_grant(s)) {
+        return None;
+    }
+    if active_ids.len() == 1 {
+        return Some(0);
+    }
+    active_ids
+        .iter()
+        .position(|skill_id| {
+            pack.primary_skill_set(skill_id)
+                .filter(|s| !s.is_support)
+                .is_some_and(|owner| {
+                    let (claimed, _) = expand_grant_closure(pack, owner, supports);
+                    supports
+                        .iter()
+                        .enumerate()
+                        .any(|(i, s)| claimed[i] && has_grant(s))
+                })
+        })
+        .or(Some(0))
+}
+
+/// Authoritative multi-active grant host resolution shared by importers and Web/session specs.
+pub(crate) fn resolve_grant_host<'a>(
+    pack: &GamePack,
+    actives: &'a [(String, u8, bool)],
+    supports: &[&Skill],
+    grant_id: &str,
+) -> Option<&'a (String, u8, bool)> {
+    let ids: Vec<&str> = actives.iter().map(|(id, _, _)| id.as_str()).collect();
+    resolve_grant_host_index(pack, &ids, supports, grant_id).map(|i| &actives[i])
+}
+
+/// Re-resolve `skill_parent`, granted `skill_level`, `skill_corrupted`, and
+/// `skill_detached_from_meta` from `linked_group_active_gems` and clear the transient hint.
+pub(crate) fn normalize_grant_host(build: &mut BuildSpec, pack: &GamePack) {
+    let active_gems = std::mem::take(&mut build.linked_group_active_gems);
+    if build.skill_parent.is_none() || active_gems.len() <= 1 {
+        return;
+    }
+    let Some((grant_id, _)) = build.skill_level.as_ref() else {
+        return;
+    };
+    let grant_id = grant_id.clone();
+    let mut seen_sups = BTreeSet::new();
+    let support_sets: Vec<&Skill> = build
+        .linked_supports
+        .iter()
+        .map(String::as_str)
+        .chain(build.linked_group_supports.iter().map(|(s, _)| s.as_str()))
+        .filter(|sid| seen_sups.insert(*sid))
+        .filter_map(|sid| pack.primary_skill_set(sid).filter(|s| s.is_support))
+        .collect();
+    let Some((host_id, level, corrupted)) =
+        resolve_grant_host(pack, &active_gems, &support_sets, &grant_id)
+    else {
+        return;
+    };
+    build.skill_parent = Some(host_id.clone());
+    build.skill_level = Some((grant_id, u16::from(*level)));
+    build.skill_corrupted = *corrupted;
+    let first_active = build
+        .linked_group_actives
+        .iter()
+        .map(String::as_str)
+        .chain(active_gems.iter().map(|(id, _, _)| id.as_str()))
+        .find(|id| !id.is_empty() && !matches!(*id, "ThornsPlayer" | "EnemyExplode"));
+    let in_meta = build
+        .meta_links
+        .get(host_id)
+        .is_some_and(|(h, _)| first_active == Some(h.as_str()));
+    build.skill_detached_from_meta = build.meta_links.contains_key(host_id) && !in_meta;
+    if build.linked_group_actives.is_empty() {
+        build.linked_group_actives = active_gems.into_iter().map(|(id, _, _)| id).collect();
+    }
+}
+
 /// A support can apply to the gem that owns the sockets, its granted hit, or both.
 pub(super) fn route_grant(
     pack: &GamePack,

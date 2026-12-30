@@ -750,9 +750,12 @@ fn settle_poison(
     } else {
         0.
     };
-    if no_restack_non_necrotic && non_necrotic_total > 1. {
+    if no_restack_non_necrotic && non_necrotic_total > 0. {
+        // Renewal duty cycle `D / (D + 1/R) = (R*D) / (1 + R*D)` shares one expiry rate with
+        // necrotic reapplication and preserves single-draw roll weights (`active < 1 = limit`).
+        let scale = 1.0 + non_necrotic_total;
         for r in capped.iter_mut().flatten() {
-            r.count /= non_necrotic_total;
+            r.count /= scale;
         }
     }
     let (best, active) = strongest(if gas { 1. } else { limit }, &capped);
@@ -762,11 +765,7 @@ fn settle_poison(
     let nec_stacks =
         if !necrotic && !gas && reapply_p > 0. && non_necrotic_total > 0. && poison_dur > 0. {
             let rate = non_necrotic_total / poison_dur;
-            let expiry_rate = if no_restack_non_necrotic {
-                rate / (1.0 + rate * poison_dur)
-            } else {
-                (active / poison_dur).min(rate)
-            };
+            let expiry_rate = (active / poison_dur).min(rate);
             reapply_p * expiry_rate * NECROTIC_REAPPLY_DURATION_S
         } else {
             0.

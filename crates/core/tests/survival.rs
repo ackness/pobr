@@ -3316,6 +3316,7 @@ fn olroths_resolve_ward_expiry_guard() {
         &[GuardPool, MaxWard, PhysMaxHit],
     ));
     approx(r0.metrics[&MaxWard], 800.);
+    approx(r0.skill_use["ward_before_hit"], 600.);
     approx(r0.metrics[&GuardPool], 0.);
     // 1000 life + 600 current ward = 1600 one-shot threshold before Guard activates.
     approx(r0.metrics[&PhysMaxHit], 1600.);
@@ -3329,24 +3330,40 @@ fn olroths_resolve_ward_expiry_guard() {
     approx(life_flask.on_use["guard_on_expiry"], 600.);
     approx(life_flask.on_use["guard_duration_seconds"], 10.);
 
-    // Without explicit clock, `GuardActive` activates potential expiry Guard into `GuardPool` and `PhysMaxHit`.
+    // Without explicit clock, `GuardActive` activates the post-expiry snapshot: 300 Ward consumed
+    // to grant 600 Guard -> 1000 life + 300 remaining ward + 600 guard = 1900 PhysMaxHit.
     let mut b_toggle = b.clone();
     activate(&mut b_toggle, ConditionKey::GuardActive);
-    let r_toggle = checked(eval_pack(&pack, b_toggle, &[GuardPool, PhysMaxHit]));
+    let r_toggle = checked(eval_pack(
+        &pack,
+        b_toggle,
+        &[GuardPool, MaxWard, PhysMaxHit],
+    ));
+    approx(r_toggle.metrics[&MaxWard], 800.);
+    approx(r_toggle.skill_use["ward_before_hit"], 300.);
     approx(r_toggle.metrics[&GuardPool], 600.);
-    approx(r_toggle.metrics[&PhysMaxHit], 2200.);
+    approx(r_toggle.metrics[&PhysMaxHit], 1900.);
 
     // Explicit `SecondsSinceLifeFlaskUse` window is `[3.0, 13.0)`: before expiry (`2.9s`) and after (`13.0s`)
-    // grant 0 Guard even if `GuardActive` is forced on.
-    for (t, expected_guard) in [(0., 0.), (2.9, 0.), (3.0, 600.), (12.9, 600.), (13.0, 0.)] {
+    // keep 600 Ward and grant 0 Guard even if `GuardActive` is forced on; inside the window, 300 Ward is
+    // deducted and converted to 600 Guard (`1000 + 300 + 600 = 1900`).
+    for (t, expected_ward, expected_guard, expected_hit) in [
+        (0., 600., 0., 1600.),
+        (2.9, 600., 0., 1600.),
+        (3.0, 300., 600., 1900.),
+        (12.9, 300., 600., 1900.),
+        (13.0, 600., 0., 1600.),
+    ] {
         let mut timed = b.clone();
         set_var(&mut timed, SecondsSinceLifeFlaskUse, t);
         if expected_guard == 0. {
             activate(&mut timed, ConditionKey::GuardActive);
         }
-        let rt = checked(eval_pack(&pack, timed, &[GuardPool, PhysMaxHit]));
+        let rt = checked(eval_pack(&pack, timed, &[GuardPool, MaxWard, PhysMaxHit]));
+        approx(rt.metrics[&MaxWard], 800.);
+        approx(rt.skill_use["ward_before_hit"], expected_ward);
         approx(rt.metrics[&GuardPool], expected_guard);
-        approx(rt.metrics[&PhysMaxHit], 1600. + expected_guard);
+        approx(rt.metrics[&PhysMaxHit], expected_hit);
     }
 
     // 0 max Ward (BD#8 case) and >100% lose_pct clamp settle cleanly.

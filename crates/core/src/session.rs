@@ -33,6 +33,8 @@ pub enum BuildPatch {
         linked_support_levels: Vec<(String, u16)>,
         #[serde(default)]
         linked_group_actives: Vec<String>,
+        #[serde(default)]
+        linked_group_active_gems: Vec<(String, u8, bool)>,
         active_minion: Option<(String, u16, u8)>,
         has_squire: bool,
     },
@@ -310,8 +312,9 @@ impl Session {
         }
         let tracks_socketed_supports = !build.socketed_supports.is_empty();
         let group_context = pack.as_deref().and_then(|pack| {
-            // Normalize buff groups first, then hydrate pack-minion fallback links before
-            // capturing multi-active group context so incremental patches stay faithful.
+            // Resolve multi-active grant hosts and normalize buff groups first, then hydrate
+            // pack-minion fallback links before capturing multi-active group context.
+            crate::resolve::gems::normalize_grant_host(&mut build, pack);
             build.normalize_buff_group_links(pack);
             hydrate_projected_pack_minion_links(&mut build, pack);
             let ctx = GroupLinkContext::capture(&build, pack);
@@ -703,6 +706,47 @@ fn sync_projected_buff_supports(build: &mut BuildSpec, pack: &GamePack) {
     }
 }
 
+fn single_group_identity(build: &BuildSpec) -> Option<(String, bool, Option<String>)> {
+    let owner = build
+        .skill_parent
+        .as_deref()
+        .or_else(|| build.skill_level.as_ref().map(|(id, _)| id.as_str()))?;
+    let trigger_owner = build.trigger_group.as_ref().map(|tg| tg.owner.0.clone());
+    Some((
+        owner.to_owned(),
+        build.skill_detached_from_meta,
+        trigger_owner,
+    ))
+}
+
+fn apply_socketed_support_diff(
+    socketed_supports: &mut Vec<String>,
+    before: &[String],
+    after: &[String],
+) {
+    let mut delta = BTreeMap::<&str, isize>::new();
+    for sup in before {
+        *delta.entry(sup.as_str()).or_default() -= 1;
+    }
+    for sup in after {
+        *delta.entry(sup.as_str()).or_default() += 1;
+    }
+    for (sup, diff) in delta {
+        if diff < 0 {
+            let mut rem = (-diff) as usize;
+            socketed_supports.retain(|s| {
+                let drop = rem > 0 && s == sup;
+                rem -= usize::from(drop);
+                !drop
+            });
+        } else if diff > 0 {
+            for _ in 0..(diff as usize) {
+                socketed_supports.push(sup.to_owned());
+            }
+        }
+    }
+}
+
 fn apply_patch_with_pack(
     build: &mut BuildSpec,
     group_ctx: &mut Option<GroupLinkContext>,
@@ -715,6 +759,13 @@ fn apply_patch_with_pack(
     {
         return;
     }
+    let prev_set_group = matches!(patch, BuildPatch::SetSkillGroup { .. }).then(|| {
+        let prev_supports = match group_ctx.as_ref() {
+            Some(ctx) => ctx.supports.iter().map(|(s, _)| s.clone()).collect(),
+            None => build.linked_supports.clone(),
+        };
+        (prev_supports, single_group_identity(build))
+    });
     let link_targets_main = matches!(
         patch,
         BuildPatch::LinkSupport { buffs, .. } if link_targets_main_skill(build, buffs, pack)
@@ -754,13 +805,54 @@ fn apply_patch_with_pack(
     {
         build.socketed_supports.remove(i);
     }
+    if matches!(patch, BuildPatch::SetSkillGroup { .. }) {
+        if let Some(pack) = pack {
+            crate::resolve::gems::normalize_grant_host(build, pack);
+        }
+        if let Some(parent) = build.skill_parent.as_deref()
+            && !(build.skill_detached_from_meta && build.meta_links.contains_key(parent))
+        {
+            build.active_buff_supports.retain(|(bf, _)| bf != parent);
+        }
+    }
     let Some(pack) = pack else {
+        if let Some((prev_supports, prev_single)) = prev_set_group
+            && tracks_socketed_supports
+            && group_ctx.is_none()
+            && build.linked_group_actives.is_empty()
+            && prev_single.is_some()
+            && prev_single == single_group_identity(build)
+        {
+            apply_socketed_support_diff(
+                &mut build.socketed_supports,
+                &prev_supports,
+                &build.linked_supports,
+            );
+        }
         return;
     };
     match patch {
         BuildPatch::SetSkillGroup { .. } => {
             let prev_ctx = group_ctx.take();
             let next_ctx = GroupLinkContext::capture(build, pack);
+            if let Some((prev_supports, prev_single)) = prev_set_group
+                && tracks_socketed_supports
+            {
+                let same_group = match (&prev_ctx, &next_ctx) {
+                    (Some(prev), Some(next)) => prev.actives == next.actives,
+                    (None, None) => {
+                        prev_single.is_some() && prev_single == single_group_identity(build)
+                    }
+                    _ => false,
+                };
+                if same_group {
+                    apply_socketed_support_diff(
+                        &mut build.socketed_supports,
+                        &prev_supports,
+                        &build.linked_supports,
+                    );
+                }
+            }
             if let (Some(prev), Some(next)) = (&prev_ctx, &next_ctx)
                 && prev.actives == next.actives
             {
@@ -813,6 +905,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
             linked_supports,
             linked_support_levels,
             linked_group_actives,
+            linked_group_active_gems,
             active_minion,
             has_squire,
         } => {
@@ -828,14 +921,12 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
                 .linked_support_levels
                 .clone_from(linked_support_levels);
             build.linked_group_actives.clone_from(linked_group_actives);
+            build
+                .linked_group_active_gems
+                .clone_from(linked_group_active_gems);
             build.linked_group_supports.clear();
             build.active_minion.clone_from(active_minion);
             build.has_squire = *has_squire;
-            if let Some(parent) = skill_parent.as_deref()
-                && !(*skill_detached_from_meta && build.meta_links.contains_key(parent))
-            {
-                build.active_buff_supports.retain(|(bf, _)| bf != parent);
-            }
         }
         P::LinkSupport { id, buffs } => {
             let mut added = false;
