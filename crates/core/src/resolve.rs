@@ -18,6 +18,30 @@ use crate::rules::{TagMask, UnsupportedEntry};
 use crate::rules_patterns::unbound_reason;
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
 
+pub fn base_fits_slot(slot: SlotKind, base: &BaseItemRecord) -> bool {
+    let id = base.id.as_str();
+    let has = |ks: &str| ks.split('|').any(|k| id.contains(k));
+    let is_charm = (id.contains("/Flasks/") && id.contains("Charm")) || id.contains("/Charms/");
+    match slot {
+        SlotKind::WeaponMain => base.weapon.is_some() || has("/Sceptres/|/Wands/|/Staves/"),
+        SlotKind::WeaponOff => {
+            base.weapon.is_some() || has("/Shields/|/Quivers/|/Foci/|/Focii/|/Sceptres/|/Wands/")
+        }
+        SlotKind::Shield => base.armour.is_some() && id.contains("/Shields/"),
+        SlotKind::Armour => base.armour.is_some() && !id.contains("/Shields/"),
+        SlotKind::Jewellery => {
+            base.weapon.is_none()
+                && base.armour.is_none()
+                && has("/Rings/|/Amulets/|/Belts/|/Incursion/Arm|/Incursion/Leg")
+        }
+        SlotKind::Quiver => id.contains("/Quivers/"),
+        SlotKind::Flask => id.contains("/Flasks/") && !is_charm,
+        SlotKind::Charm => is_charm,
+        SlotKind::Jewel => id.contains("/Jewels/"),
+        SlotKind::Unknown => false,
+    }
+}
+
 // The wrapper says who receives the grant. Reuse the stat's ordinary operation and units.
 fn buff_grant(reg: &crate::BindingRegistry, body: &str, banner: bool) -> Option<String> {
     let name = match body {
@@ -1791,48 +1815,12 @@ impl<'a> ResolveCtx<'a> {
         let fail_base = |u: &mut Vec<UnsupportedEntry>, i, b: String, r| {
             u.log0(format!("base:{i}:{b}"), b, r);
         };
-        let slot_ok = |slot: SlotKind, base: &BaseItemRecord| {
-            use equipment::ItemCategory as C;
-            let id = base.id.as_str();
-            let cat = equipment::item_category(id);
-            let is_charm =
-                (id.contains("/Flasks/") && id.contains("Charm")) || id.contains("/Charms/");
-            match slot {
-                SlotKind::WeaponMain => {
-                    base.weapon.is_some()
-                        || matches!(cat, Some(C::Sceptre | C::Wand))
-                        || id.contains("/Staves/")
-                }
-                SlotKind::WeaponOff => {
-                    base.weapon.is_some()
-                        || matches!(
-                            cat,
-                            Some(C::Shield | C::Quiver | C::Focus | C::Sceptre | C::Wand)
-                        )
-                }
-                SlotKind::Shield => base.armour.is_some() && cat == Some(C::Shield),
-                SlotKind::Armour => base.armour.is_some() && cat != Some(C::Shield),
-                SlotKind::Jewellery => {
-                    base.weapon.is_none()
-                        && base.armour.is_none()
-                        && (matches!(cat, Some(C::Ring | C::Amulet))
-                            || ["/Belts/", "/Incursion/Arm", "/Incursion/Leg"]
-                                .iter()
-                                .any(|k| id.contains(k)))
-                }
-                SlotKind::Quiver => cat == Some(C::Quiver),
-                SlotKind::Flask => id.contains("/Flasks/") && !is_charm,
-                SlotKind::Charm => is_charm,
-                SlotKind::Jewel => id.contains("/Jewels/"),
-                SlotKind::Unknown => false,
-            }
-        };
         for (idx, (slot, base_id)) in self.out.equipped_bases.clone().into_iter().enumerate() {
             let Some(base) = pack.base_item(&base_id) else {
                 fail_base(self.unsup, idx, base_id, "unknown_base_item_id");
                 continue;
             };
-            if !slot_ok(slot, base) {
+            if !base_fits_slot(slot, base) {
                 fail_base(self.unsup, idx, base_id, "slot_mismatch");
                 continue;
             }

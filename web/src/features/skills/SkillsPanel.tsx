@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { StarIcon } from "lucide-react";
 import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
+import type { RouteTarget } from "../../engine/routes";
 import {
   SLOT_NAME_TO_PAPER,
   type ParsedSkillGroup,
@@ -112,6 +113,8 @@ export function SkillsPanel() {
   const { t, locale } = useI18n();
   const icon = useSkillIcon();
   const {
+    routeIntent,
+    consumeRouteIntent,
     build,
     catalog,
     localizeSkill,
@@ -124,6 +127,20 @@ export function SkillsPanel() {
   } = useBuild();
   const [inspection, inspect] = useState<{ main: string | null; id: string }>();
   if (inspection && inspection.main !== activeSkillGroupId) inspect(undefined);
+
+  // Deep-link arrival updates local inspection once per navigation — never mutates activeSkillGroupId.
+  useEffect(() => {
+    if (routeIntent.route !== "skills") return;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
+    const { group: targetGroup, gem: targetGem } = routeIntent.params;
+    if (!targetGroup && !targetGem) return;
+    const match =
+      (targetGroup ? skillGroups.find((g) => g.id === targetGroup) : undefined) ??
+      (targetGem
+        ? skillGroups.find((g) => g.gems.some((gem) => gem.skillId === targetGem))
+        : undefined);
+    if (match) inspect({ main: activeSkillGroupId, id: match.id });
+  }, [routeIntent, consumeRouteIntent, skillGroups, activeSkillGroupId]);
   const inspected =
     skillGroups.find((group) => group.id === inspection?.id) ??
     skillGroups.find((group) => group.id === activeSkillGroupId) ??
@@ -139,6 +156,25 @@ export function SkillsPanel() {
       });
     }
     if (group?.source?.startsWith("Tree:")) return t("skills.grantedByTree");
+  }
+
+  function sourceRoute(group?: ParsedSkillGroup): RouteTarget | null {
+    if (group?.slot) {
+      const paper = SLOT_NAME_TO_PAPER[group.slot];
+      if (paper && PAPER_SLOT_MAP.has(paper)) {
+        return { route: "items", params: { slot: paper, tab: "details" } };
+      }
+      return { route: "items", params: {} };
+    }
+    if (group?.source?.startsWith("Tree:")) {
+      const m = /^Tree:(\d+)/.exec(group.source);
+      const node = m ? Number(m[1]) : undefined;
+      return {
+        route: "tree",
+        params: node && Number.isSafeInteger(node) && node > 0 ? { node } : {},
+      };
+    }
+    return null;
   }
 
   function groupRow(group: ParsedSkillGroup) {
@@ -266,7 +302,13 @@ export function SkillsPanel() {
           </div>
           {!empty && <BuffsAndMinion />}
         </div>
-        {!empty && <SkillEditor group={inspected} source={source(inspected)} />}
+        {!empty && (
+          <SkillEditor
+            group={inspected}
+            source={source(inspected)}
+            sourceRoute={sourceRoute(inspected)}
+          />
+        )}
       </div>
     </div>
   );

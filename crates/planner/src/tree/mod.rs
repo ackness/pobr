@@ -10,7 +10,7 @@ use self::graph::{Graph, Nodes};
 use crate::rank::{Score, Scorer};
 
 /// Start markers live in the UI catalog. Edges and stats always come from GamePack.
-#[derive(Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default)]
 pub struct TreeScope {
     pub class_starts: Nodes,
@@ -20,8 +20,122 @@ pub struct TreeScope {
     pub protected_ids: Nodes,
 }
 
+impl TreeScope {
+    /// Infer tree class starts, character start, and allocated ascendancy start from `GamePack`.
+    pub fn infer_from_session(
+        session: &Session,
+        weapon_sets: Option<&[Vec<u32>; 3]>,
+    ) -> Result<Self, String> {
+        let pack = session.pack().ok_or("tree planning requires a game pack")?;
+        let mut class_starts = Nodes::new();
+        let mut by_marker = BTreeMap::<&str, u32>::new();
+        for node in &pack.passives {
+            if node.ascendancy.is_none()
+                && node.stats.is_empty()
+                && matches!(
+                    node.name.as_str(),
+                    "MARAUDER" | "WITCH" | "RANGER" | "DUELIST" | "SIX" | "TEMPLAR"
+                )
+            {
+                class_starts.insert(node.graph_id);
+                by_marker.insert(node.name.as_str(), node.graph_id);
+            }
+        }
+        let build = session.build();
+        let marker = match build.class_name.trim().to_ascii_lowercase().as_str() {
+            "marauder" | "warrior" => Some("MARAUDER"),
+            "witch" | "sorceress" => Some("WITCH"),
+            "ranger" | "huntress" => Some("RANGER"),
+            "duelist" | "mercenary" => Some("DUELIST"),
+            "shadow" | "monk" => Some("SIX"),
+            "templar" | "druid" => Some("TEMPLAR"),
+            _ => None,
+        };
+        let start_node = marker.and_then(|key| by_marker.get(key).copied());
+
+        let positioned = pack.passives.iter().any(|n| n.pos.is_some());
+        let is_valid_asc_node = |n: &pobr_core::PassiveNodeRecord| {
+            (!positioned || n.pos.is_some())
+                && !n.name.trim().is_empty()
+                && !n.name.starts_with("[DNT")
+        };
+
+        let allocated_asc = build
+            .allocated_passives
+            .iter()
+            .filter_map(|&id| pack.passive(id))
+            .find_map(|node| node.ascendancy.as_deref());
+        let ascendancy_start = allocated_asc.and_then(|asc| {
+            pack.passives
+                .iter()
+                .find(|n| {
+                    n.ascendancy.as_deref() == Some(asc)
+                        && n.id.ends_with("Start")
+                        && is_valid_asc_node(n)
+                })
+                .or_else(|| {
+                    pack.passives.iter().find(|n| {
+                        n.ascendancy.as_deref() == Some(asc)
+                            && is_valid_asc_node(n)
+                            && n.stats.is_empty()
+                            && !n.is_notable
+                            && !n.is_keystone
+                            && !n.is_jewel_socket
+                    })
+                })
+                .map(|n| n.graph_id)
+        });
+
+        let sets = weapon_sets.map_or_else(Default::default, |raw| {
+            std::array::from_fn(|i| raw[i].iter().copied().collect())
+        });
+
+        Ok(Self {
+            class_starts,
+            start_node,
+            ascendancy_start,
+            weapon_sets: sets,
+            protected_ids: Nodes::new(),
+        })
+    }
+
+    /// Fill only missing tree roots/sets from `GamePack`, always preserving caller-supplied
+    /// `protected_ids` and any explicit start/weapon-set constraints.
+    pub fn fill_missing_from_session(
+        &mut self,
+        session: &Session,
+        weapon_sets: Option<&[Vec<u32>; 3]>,
+    ) -> Result<(), String> {
+        let weapon_sets_empty = self.weapon_sets.iter().all(BTreeSet::is_empty);
+        let needs_weapon_sets = weapon_sets_empty
+            && weapon_sets.is_some_and(|raw| raw.iter().any(|set| !set.is_empty()));
+        if !self.class_starts.is_empty()
+            && self.start_node.is_some()
+            && self.ascendancy_start.is_some()
+            && !needs_weapon_sets
+        {
+            return Ok(());
+        }
+        let inferred = Self::infer_from_session(session, weapon_sets)?;
+        if self.class_starts.is_empty() {
+            self.class_starts = inferred.class_starts;
+        }
+        if self.start_node.is_none() {
+            self.start_node = inferred.start_node;
+        }
+        if self.ascendancy_start.is_none() {
+            self.ascendancy_start = inferred.ascendancy_start;
+        }
+        if weapon_sets_empty {
+            self.weapon_sets = inferred.weapon_sets;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Deserialize)]
 pub struct TreeRequest {
+    #[serde(default)]
     pub scope: TreeScope,
     #[serde(flatten)]
     pub action: TreeAction,
@@ -61,7 +175,7 @@ pub enum TreeResult {
     Route(Route),
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TreeRow {
     pub ids: Vec<u32>,
     pub delta: f64,

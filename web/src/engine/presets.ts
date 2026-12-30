@@ -492,6 +492,14 @@ export function setPaperSlotPacket(
   return next;
 }
 
+export function heroDamageMetric(
+  metrics: Partial<Record<MetricId, number>> | undefined,
+): "combined_dps" | "minion_dps" {
+  return (metrics?.combined_dps ?? 0) < 1 && (metrics?.minion_dps ?? 0) > 0
+    ? "minion_dps"
+    : "combined_dps";
+}
+
 export function applyScenarioPatches(
   build: BuildSpec,
   patches: readonly ScenarioPatch[],

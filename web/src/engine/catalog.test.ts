@@ -226,6 +226,96 @@ describe("catalog index, RPN, and localization", () => {
     });
   });
 
+  test("classifyAffixTier computes exact numeric roll range position with scale inversion", () => {
+    const mods = [
+      {
+        id: "base_maximum_life",
+        side: "P" as const,
+        tags: ["life"],
+        tiers: [
+          {
+            ilvl: 80,
+            rolls: [[100, 120] as [number, number]],
+            en: "+{0} to maximum Life",
+            cn: "+{0} 最大生命",
+            tw: "+{0} 最大生命",
+            units: [[1, 0] as [number, number]],
+          },
+        ],
+      },
+      {
+        id: "reduced_attribute_requirements",
+        side: "S" as const,
+        tags: ["attribute"],
+        tiers: [
+          {
+            ilvl: 50,
+            rolls: [[-30, -10] as [number, number]],
+            en: "{0}% reduced Attribute Requirements",
+            cn: "属性需求降低 {0}%",
+            tw: "屬性需求降低 {0}%",
+            units: [[-1, 0] as [number, number]],
+          },
+        ],
+      },
+      {
+        id: "fixed_stat",
+        side: "S" as const,
+        tags: [],
+        tiers: [
+          {
+            ilvl: 1,
+            rolls: [[5, 5] as [number, number]],
+            en: "+{0} Fixed",
+            cn: "+{0} 固定",
+            tw: "+{0} 固定",
+            units: [[1, 0] as [number, number]],
+          },
+        ],
+      },
+    ];
+    expect(
+      classifyAffixTier(
+        {
+          status: "resolved",
+          stat_ids: ["base_maximum_life"],
+          slots: [{ stat_id: "base_maximum_life", value: 115 }],
+          template: "+{0} to maximum Life",
+          any_local: false,
+        },
+        mods,
+        82,
+      )?.rollPos,
+    ).toBeCloseTo(0.75, 5);
+    // Negative scale inverts raw range [-30, -10]: -30 displays as 30% (top = 1.0).
+    expect(
+      classifyAffixTier(
+        {
+          status: "resolved",
+          stat_ids: ["reduced_attribute_requirements"],
+          slots: [{ stat_id: "reduced_attribute_requirements", value: -30 }],
+          template: "{0}% reduced Attribute Requirements",
+          any_local: false,
+        },
+        mods,
+        82,
+      )?.rollPos,
+    ).toBeCloseTo(1.0, 5);
+    expect(
+      classifyAffixTier(
+        {
+          status: "resolved",
+          stat_ids: ["fixed_stat"],
+          slots: [{ stat_id: "fixed_stat", value: 5 }],
+          template: "+{0} Fixed",
+          any_local: false,
+        },
+        mods,
+        82,
+      )?.rollPos,
+    ).toBeNull();
+  });
+
   test("indexes active, support, and buff skills", () => {
     expect(index.activeSkills.length).toBe(3);
     expect(index.supportSkills.length).toBe(2);

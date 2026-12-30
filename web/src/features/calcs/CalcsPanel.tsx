@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
-import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangleIcon, ArrowUpRightIcon, CheckCircle2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
+import { sourceToRoute } from "../../engine/routes";
 import { formatMetricValue } from "../../engine/format";
 import { METRIC_GROUPS, type UnsupportedEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
@@ -40,7 +41,7 @@ function category({ reason, stat_id, excluded }: LedgerEntry): CoverageFilter {
 
 export function CalcsPanel() {
   const { t } = useI18n();
-  const { pinnedMetrics, hasContent, evalError } = useBuild();
+  const { routeIntent, consumeRouteIntent, navigate, pinnedMetrics, hasContent, evalError } = useBuild();
   const tabs = [
     ["metrics", t("calcs.tabMetrics")],
     ["full", t("calcs.fullDps")],
@@ -51,6 +52,20 @@ export function CalcsPanel() {
   const [tab, setTab] = useState<(typeof tabs)[number][0]>("metrics");
   const [search, setSearch] = useState("");
   const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
+
+  useEffect(() => {
+    if (routeIntent.route !== "calcs") return;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
+    if (routeIntent.params.tab && tabs.some(([id]) => id === routeIntent.params.tab)) {
+      setTab(routeIntent.params.tab as (typeof tabs)[number][0]);
+    }
+    if (routeIntent.params.filter && routeIntent.params.filter in filters) {
+      setCovFilter(routeIntent.params.filter);
+    }
+    if (routeIntent.params.q !== undefined) {
+      setSearch(routeIntent.params.q);
+    }
+  }, [routeIntent, consumeRouteIntent]);
 
   const labels = useSourceLabels(tab === "coverage" || tab === "attribution");
   const evalReport = labels.report;
@@ -245,21 +260,36 @@ export function CalcsPanel() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border font-mono text-[0.6875rem]">
-                    {filteredUnsupported.map((u, i) => (
-                      <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
-                        <td className="px-3 text-fg wrap-anywhere">{u.stat_id}</td>
-                        <td className="px-3 text-right tabular-nums text-primary">{u.value}</td>
-                        <td className={`min-w-28 px-3 font-sans wrap-anywhere ${u.excluded ? "text-fg-subtle" : "text-warning"}`}>
-                          {labels.reason(u.reason)}
-                        </td>
-                        <td
-                          className="px-3 text-muted font-sans truncate max-w-16 sm:max-w-[16rem]"
-                          title={u.instance_id}
-                        >
-                          {labels.instanceLabel(u.instance_id)}
-                        </td>
-                      </tr>
-                    ))}
+                    {filteredUnsupported.map((u, i) => {
+                      const src = labels.index?.byInstance.get(u.instance_id);
+                      const dest = sourceToRoute(src, u.instance_id);
+                      return (
+                        <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
+                          <td className="px-3 text-fg wrap-anywhere">{u.stat_id}</td>
+                          <td className="px-3 text-right tabular-nums text-primary">{u.value}</td>
+                          <td className={`min-w-28 px-3 font-sans wrap-anywhere ${u.excluded ? "text-fg-subtle" : "text-warning"}`}>
+                            {labels.reason(u.reason)}
+                          </td>
+                          <td
+                            className="px-3 text-muted font-sans truncate max-w-20 sm:max-w-[16rem]"
+                            title={u.instance_id}
+                          >
+                            {dest ? (
+                              <button
+                                type="button"
+                                onClick={() => navigate(dest.route, dest.params)}
+                                className="inline-flex items-center gap-1 max-w-full text-left text-fg-subtle hover:text-primary hover:underline cursor-pointer"
+                              >
+                                <span className="truncate">{labels.instanceLabel(u.instance_id)}</span>
+                                <ArrowUpRightIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                              </button>
+                            ) : (
+                              labels.instanceLabel(u.instance_id)
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

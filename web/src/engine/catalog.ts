@@ -1,6 +1,11 @@
 import type { Locale } from "../i18n/types";
 import { cleanPoeMarkup, NUM_OR_RANGE_RE, RADIUS_GRANT_PREFIX } from "./format";
 import { indexItemHelp, type ItemHelpSource } from "./itemHelp";
+import {
+  indexStatDescriptions,
+  type StatDescriptionIndex,
+  type StatDescriptionSource,
+} from "./statDescriptions";
 import type {
   LineDecode,
   UiAscendancy,
@@ -21,6 +26,7 @@ interface LocaleNames {
 
 interface LocaleNamesPack extends LocaleNames {
   itemHelp?: ReturnType<typeof indexItemHelp>;
+  statDescriptions?: StatDescriptionIndex;
 }
 
 export interface DisplayLocalePack {
@@ -191,9 +197,16 @@ const sockets = asset("socketables", (data: { items: SocketableItem[] }) => data
 export const loadSocketables = async () => (await sockets()) ?? [];
 
 function names(lang: Locale) {
-  return asset(`locale-${lang}`, (pack: LocaleNames & ItemHelpSource) => {
+  return asset(`locale-${lang}`, (pack: LocaleNames & ItemHelpSource & StatDescriptionSource) => {
     const { base_items, passives, active_skills, ascendancies } = pack;
-    return { base_items, passives, active_skills, ascendancies, itemHelp: indexItemHelp(pack) };
+    return {
+      base_items,
+      passives,
+      active_skills,
+      ascendancies,
+      itemHelp: indexItemHelp(pack),
+      statDescriptions: indexStatDescriptions(pack),
+    };
   });
 }
 
@@ -244,6 +257,27 @@ export function formatCraftModLine(tier: CraftTier, ratio: number, locale: Local
   });
 }
 
+/**
+ * Exact normalized position `[0, 1]` of decoded roll(s) within the matched tier's range,
+ * respecting inverted display scales (`scale < 0`). Returns `null` when every roll in the
+ * tier has a fixed range (`lo === hi`).
+ */
+function rollRangePosition(tier: CraftTier, slots: readonly { value: number }[]): number | null {
+  let sum = 0;
+  let count = 0;
+  for (let n = 0; n < tier.rolls.length; n++) {
+    const [lo, hi] = tier.rolls[n]!;
+    if (hi <= lo) continue;
+    const raw = slots[n]!.value;
+    const [scale] = tier.units[n] ?? [1, 0];
+    const ratio = (raw - lo) / (hi - lo);
+    const clamped = Math.max(0, Math.min(1, scale < 0 ? 1 - ratio : ratio));
+    sum += clamped;
+    count += 1;
+  }
+  return count > 0 ? sum / count : null;
+}
+
 /** A badge requires a unique tier matching every decoded value on this base. */
 export function classifyAffixTier(line: LineDecode, mods: CraftModEntry[], level?: number) {
   if (line.status !== "resolved") return;
@@ -260,7 +294,15 @@ export function classifyAffixTier(line: LineDecode, mods: CraftModEntry[], level
         return value >= lo && value <= hi;
       })) continue;
       if (match) return;
-      match = { side, tags, tier: i + 1, total: tiers.length, ranges: craftRanges(tier), ilvl: tier.ilvl };
+      match = {
+        side,
+        tags,
+        tier: i + 1,
+        total: tiers.length,
+        ranges: craftRanges(tier),
+        ilvl: tier.ilvl,
+        rollPos: rollRangePosition(tier, line.slots),
+      };
     }
   }
   return match;

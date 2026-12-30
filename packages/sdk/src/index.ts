@@ -274,7 +274,7 @@ export interface TreeScope {
   protected_ids?: number[];
 }
 
-export type TreeRequest = { scope: TreeScope } & (
+export type TreeRequest = { scope?: Partial<TreeScope> } & (
   | { mode: "paths" }
   | { mode: "power"; metric: MetricId; include_small: boolean }
   | { mode: "refund"; metric: MetricId }
@@ -398,6 +398,176 @@ export interface WhatIfReport {
   coverage_gate: CoverageGate;
 }
 
+export type CatalogKind = "skills" | "supports" | "passives" | "bases";
+
+export interface CatalogQuery {
+  kind?: CatalogKind;
+  query?: string;
+  tags?: string[];
+  slot?: SlotKind;
+  limit?: number;
+}
+
+export interface CatalogItem {
+  id: string;
+  name: string;
+  kind: CatalogKind;
+  tags?: string[];
+  detail:
+    | { kind: "skill"; base_id?: string; colour?: number; allowed?: string[] }
+    | { kind: "passive"; graph_id: number; stats?: [string, number][] }
+    | {
+        kind: "base";
+        drop_level: number;
+        weapon_dps?: [number, number, number, number];
+        armour?: [number, number, number, number];
+      };
+}
+
+export interface CatalogPage {
+  kind: CatalogKind;
+  total: number;
+  items: CatalogItem[];
+}
+
+export interface SkillLevelSummary {
+  level: number;
+  base_mana_cost: number;
+  cost_multiplier: number;
+  reservation_multiplier: number;
+  spirit_reservation: number;
+  cast_time_ms: number;
+  attack_time_ms: number;
+  attack_speed_multiplier_pct: number;
+  cooldown_ms: number;
+  stored_uses: number;
+  attack_multiplier?: number;
+  attack_crit_chance_pct?: number;
+  spell_crit_chance_pct?: number;
+  other_costs?: [string, number][];
+  level_stats?: [string, number][];
+}
+
+export interface SkillDetailReport {
+  effect_id: string;
+  set_index: number;
+  available_sets: number[];
+  active_id?: string;
+  base_id?: string;
+  name: string;
+  is_support: boolean;
+  support_colour: number;
+  gem_tags?: string[];
+  skill_types?: string[];
+  allowed_skill_types?: string[];
+  excluded_skill_types?: string[];
+  added_skill_types?: string[];
+  constant_stats?: [string, number][];
+  quality_stats?: [string, number][];
+  levels: SkillLevelSummary[];
+}
+
+export type TargetRef =
+  | { kind: "slot"; slot: string }
+  | { kind: "passive"; graph_id: number }
+  | { kind: "jewel_socket"; graph_id: number }
+  | { kind: "skill"; skill_id: string; group_id?: string }
+  | { kind: "scenario_field"; field: string }
+  | { kind: "coverage"; category: string }
+  | { kind: "source"; instance_id: string };
+
+export interface InspectReport {
+  complete: boolean;
+  character: {
+    name?: string;
+    class_name: string;
+    ascendancy?: string;
+    level: number;
+    active_weapon_set: number;
+    meta_present: boolean;
+  };
+  skills: {
+    main_skill_id?: string;
+    main_skill_name?: string;
+    main_skill_level?: number;
+    main_skill_quality: number;
+    linked_supports: string[];
+    active_buffs: [string, number][];
+    skill_groups?: { id: string; label: string; enabled: boolean; slot?: string; gems: string[] }[];
+  };
+  gear: { slot: string; label: string; base_id?: string; target_ref: TargetRef }[];
+  passives: {
+    total_allocated: number;
+    ascendancy_allocated: number;
+    jewel_sockets: { graph_id: number; name: string; kind: string; target_ref: TargetRef }[];
+    keystones: { graph_id: number; name: string; kind: string; target_ref: TargetRef }[];
+    notables: { graph_id: number; name: string; kind: string; target_ref: TargetRef }[];
+  };
+  metrics: Partial<Record<MetricId, number>>;
+  coverage: {
+    modeled_slots: number;
+    no_combat_slots: number;
+    unsupported_count: number;
+    excluded_count?: number;
+    ambiguous_count: number;
+    missing_scenario_inputs: string[];
+    by_category: Record<string, number>;
+  };
+  coverage_gate: CoverageGate;
+}
+
+export interface DiagnosticFinding {
+  severity: "error" | "warn" | "info";
+  code: string;
+  target_ref: TargetRef;
+  value?: number;
+  target?: number;
+  count?: number;
+  field?: string;
+}
+
+export interface DiagnoseReport {
+  complete: boolean;
+  primary_damage_metric: MetricId;
+  findings: DiagnosticFinding[];
+  top_impacts?: {
+    kind: string;
+    id: string;
+    baseline: number;
+    without: number;
+    impact: number;
+    impact_pct: number;
+    complete: boolean;
+  }[];
+  refundable_passives?: TreeRow[];
+  coverage_gate: CoverageGate;
+}
+
+export interface BuildDiffReport {
+  base_complete: boolean;
+  target_complete: boolean;
+  base_unsupported_count: number;
+  target_unsupported_count: number;
+  base_excluded_count?: number;
+  target_excluded_count?: number;
+  deltas: MetricDelta[];
+  passives_added: number[];
+  passives_removed: number[];
+  bases_added: [SlotKind, string][];
+  bases_removed: [SlotKind, string][];
+  supports_added: string[];
+  supports_removed: string[];
+  buffs_added: string[];
+  buffs_removed: string[];
+  main_skill_change?: [string | null, string | null];
+}
+
+export interface ApplyPatchesReport<T = Record<string, unknown>> {
+  complete: boolean;
+  what_if: WhatIfReport;
+  build: T;
+}
+
 /** Raw wasm-bindgen module surface exported by `pobr-wasm`. */
 export interface PobrWasmBindings {
   loadPack(packBytes: Uint8Array): string;
@@ -407,6 +577,12 @@ export interface PobrWasmBindings {
   evalSession(sessionId: number, metricsJson: string): string;
   evalBatch(sessionId: number, patchesJson: string, metricsJson: string): string;
   whatIf(sessionId: number, patchesJson: string, metricsJson: string): string;
+  inspectSession(sessionId: number, metaJson: string, locale: string): string;
+  diagnoseSession(sessionId: number, metaJson: string, locale: string, deep: boolean): string;
+  diffSessions(baseSessionId: number, targetSessionId: number, metricsJson: string): string;
+  applyPatches(sessionId: number, patchesJson: string, metricsJson: string): string;
+  searchCatalog(kindJson: string, queryJson: string, locale: string): string;
+  skillDetail(effectId: string, setIndex: number, levelsJson: string, locale: string): string;
   planSupports(
     sessionId: number,
     candidatesJson: string,
@@ -460,6 +636,24 @@ export class PobrSession {
   whatIf(patches: unknown[], metrics: MetricId[]): WhatIfReport {
     return JSON.parse(
       this.wasm.whatIf(this.id, JSON.stringify(patches), JSON.stringify(metrics)),
+    );
+  }
+
+  inspect(meta?: unknown, locale = "en"): InspectReport {
+    return JSON.parse(
+      this.wasm.inspectSession(this.id, meta ? JSON.stringify(meta) : "", locale),
+    );
+  }
+
+  diagnose(meta?: unknown, locale = "en", deep = false): DiagnoseReport {
+    return JSON.parse(
+      this.wasm.diagnoseSession(this.id, meta ? JSON.stringify(meta) : "", locale, deep),
+    );
+  }
+
+  applyPatches(patches: unknown[], metrics: MetricId[] = []): ApplyPatchesReport {
+    return JSON.parse(
+      this.wasm.applyPatches(this.id, JSON.stringify(patches), JSON.stringify(metrics)),
     );
   }
 
@@ -525,6 +719,27 @@ export class PobrClient {
   openSession(build: unknown): PobrSession {
     const id = this.wasm.openSession(JSON.stringify(build));
     return new PobrSession(this.wasm, id);
+  }
+
+  diffSessions(baseId: number, targetId: number, metrics: MetricId[] = []): BuildDiffReport {
+    return JSON.parse(this.wasm.diffSessions(baseId, targetId, JSON.stringify(metrics)));
+  }
+
+  searchCatalog(kind: CatalogKind, query: CatalogQuery = {}, locale = "en"): CatalogPage {
+    return JSON.parse(
+      this.wasm.searchCatalog(JSON.stringify(kind), JSON.stringify(query), locale),
+    );
+  }
+
+  skillDetail(
+    effectId: string,
+    setIndex = 0,
+    levels: number[] = [],
+    locale = "en",
+  ): SkillDetailReport {
+    return JSON.parse(
+      this.wasm.skillDetail(effectId, setIndex, JSON.stringify(levels), locale),
+    );
   }
 
   decodeItemText(text: string, locale: LocaleCode, slot: SlotKind): unknown {

@@ -3,6 +3,7 @@ import { Button as Action } from "@ui-sdk/react/button";
 import {
   AlertTriangleIcon,
   ArrowRightIcon,
+  ArrowUpRightIcon,
   CheckCircle2Icon,
   CircleIcon,
   XIcon,
@@ -12,8 +13,10 @@ import { CliInstall } from "../../components/shared/CliInstall";
 import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
+import { useBuild, type RouteParams, type WorkbenchRoute } from "../../engine/BuildProvider";
 import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
+import { heroDamageMetric } from "../../engine/presets";
+import { sourceToRoute } from "../../engine/routes";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { isReward } from "../../engine/questRewards";
 import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
@@ -34,7 +37,7 @@ const JUMPS = {
 } as const;
 
 function damageMetric(combined?: number, minion?: number) {
-  return (combined ?? 0) < 1 && (minion ?? 0) > 0 ? "minion_dps" : "combined_dps";
+  return heroDamageMetric({ combined_dps: combined, minion_dps: minion });
 }
 
 type DamageMetric = ReturnType<typeof damageMetric>;
@@ -153,7 +156,7 @@ function SkillDamage({ fallback }: { fallback: string }) {
 
 function RemovalImpact({ hero }: { hero: DamageMetric }) {
   const { t } = useI18n();
-  const { evalBatch } = useBuild();
+  const { evalBatch, navigate } = useBuild();
   const { index, report, label } = useSourceLabels(true);
   const metrics = useMemo(() => {
     const ordered = [hero, ...ATTR_METRICS.filter((id) => id !== hero)] as const;
@@ -203,12 +206,26 @@ function RemovalImpact({ hero }: { hero: DamageMetric }) {
           const pct = base && base > 0 && dps ? 100 * dps / base : undefined;
           const changed = metrics.filter((id) => deltas[id]);
           if (!changed.length) changed.push(metrics[0]);
+          const dest = sourceToRoute(source);
           return (
             <div key={`${source.category}:${source.id}`} className="space-y-1.5 py-2.5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="font-medium">
-                  {label(source)} {!complete && <span className="text-warning">· {t("plan.incomplete")}</span>}
-                </span>
+                {dest ? (
+                  <button
+                    type="button"
+                    onClick={() => navigate(dest.route, dest.params)}
+                    className="inline-flex items-center gap-1 font-medium text-left hover:text-primary hover:underline cursor-pointer"
+                  >
+                    <span>
+                      {label(source)} {!complete && <span className="text-warning">· {t("plan.incomplete")}</span>}
+                    </span>
+                    <ArrowUpRightIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                  </button>
+                ) : (
+                  <span className="font-medium">
+                    {label(source)} {!complete && <span className="text-warning">· {t("plan.incomplete")}</span>}
+                  </span>
+                )}
                 <span className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
                   {changed.map((metric) => {
                     const value = deltas[metric]!;
@@ -243,7 +260,7 @@ export function OverviewPanel() {
   const {
     hasContent, build, catalog, ascendancyName, activeBuildName, activeStageName, enemyTier,
     baseline, importSummary, notes, localizeAscendancy, localizeSkill, localizeMinion, translateName,
-    evalReport: report, evalError, runEval, setActiveRoute,
+    evalReport: report, evalError, runEval, navigate, setActiveRoute,
   } = useBuild();
   const [dismissed, setDismissed] = useState<typeof importSummary>(null);
   const main = build.skill_level?.[0];
@@ -329,9 +346,9 @@ export function OverviewPanel() {
   const { unsupported, excluded, total: issues } = coverageCounts(gate);
   const complete = report?.complete && !issues;
 
-  function link(route: WorkbenchRoute, text: string, color = "text-primary") {
+  function link(route: WorkbenchRoute, text: string, color = "text-primary", params?: RouteParams) {
     return (
-      <Action className={`cursor-pointer font-medium hover:underline ${color}`} onClick={() => setActiveRoute(route)}>
+      <Action className={`cursor-pointer font-medium hover:underline ${color}`} onClick={() => navigate(route, params)}>
         {text} ›
       </Action>
     );
@@ -374,7 +391,7 @@ export function OverviewPanel() {
     );
   }
 
-  const warnings: [string, string, keyof typeof JUMPS][] = [];
+  const warnings: [string, string, keyof typeof JUMPS, RouteParams?][] = [];
   if (!main) warnings.push(["skill", t("overview.diagNoSkill"), "skills"]);
   for (const id of ["fire_res", "cold_res", "lightning_res", "chaos_res"] as const) {
     const value = metrics[id];
@@ -388,7 +405,7 @@ export function OverviewPanel() {
     const text = unsupported > 0 && excluded === 0
       ? t("overview.diagIncomplete", { count: unsupported })
       : formatCoverageLabel(t, complete, unsupported, excluded);
-    warnings.push(["coverage", text, "calcs"]);
+    warnings.push(["coverage", text, "calcs", { tab: "coverage" }]);
   }
 
   return (
@@ -427,6 +444,7 @@ export function OverviewPanel() {
                 coverageTone(complete, unsupported, excluded) === "neutral"
                   ? "text-fg-subtle"
                   : "text-warning",
+                { tab: "coverage" },
               )}
           </div>
           <Button
@@ -468,10 +486,10 @@ export function OverviewPanel() {
               </p>
             ) : (
               <div className="divide-y divide-border">
-                {warnings.map(([id, text, route]) => (
+                {warnings.map(([id, text, route, params]) => (
                   <Action
                     key={id}
-                    onClick={() => setActiveRoute(route)}
+                    onClick={() => navigate(route, params)}
                     className="group flex w-full flex-wrap items-center gap-x-2 gap-y-1 py-2.5 text-left cursor-pointer"
                   >
                     <AlertTriangleIcon
@@ -494,7 +512,7 @@ export function OverviewPanel() {
           {gate && (
             <Section
               title={t("results.coverageTitle")}
-              action={link("calcs", t("results.inspectCoverage"))}
+              action={link("calcs", t("results.inspectCoverage"), "text-primary", { tab: "coverage" })}
             >
               <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                 {([

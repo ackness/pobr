@@ -83,6 +83,13 @@ export function useCatalog(
   const itemHelp = useMemo(() => localeFallbackOrder(locale).flatMap((lang) =>
     localeNames[lang].itemHelp ?? [],
   ), [localeNames, locale]);
+  const statDescriptions = useMemo(
+    () =>
+      localeFallbackOrder(locale)
+        .map((lang) => localeNames[lang].statDescriptions)
+        .filter((idx): idx is NonNullable<typeof idx> => idx !== undefined),
+    [localeNames, locale],
+  );
   const localizeSkill = useCallback(
     (effectId: string) =>
       displaySkillName(catalog?.skillById.get(effectId), effectId, locale, localeNames),
@@ -126,6 +133,7 @@ export function useCatalog(
     localeNames,
     displayPacks,
     itemHelp,
+    statDescriptions,
     craftMods,
     socketables,
     localizeBase,

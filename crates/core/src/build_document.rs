@@ -23,7 +23,7 @@ pub(crate) const CLASSES: &[&str] = &[
     "Druid",
 ];
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct BuildDocument {
     pub build: BuildSpec,
     #[serde(default)]

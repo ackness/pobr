@@ -22,40 +22,54 @@ import { useSkillGroups } from "./skillGroups";
 import { importStage } from "./importBuild";
 import { useBuildEdits } from "./buildEdits";
 import { withAscendancyEffects } from "./passiveGraph";
+import {
+  buildHash,
+  parseHash,
+  sanitizeRouteParams,
+  type RouteIntent,
+  type RouteParams,
+  type WorkbenchRoute,
+} from "./routes";
+export {
+  WORKBENCH_ROUTES,
+  type RouteIntent,
+  type RouteParams,
+  type WorkbenchRoute,
+} from "./routes";
 export { isBuffLikeSkill, applySkillGroupToBuild } from "./skillGroups";
 export { ENEMY_TIERS, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 
-export const WORKBENCH_ROUTES = [
-  "overview",
-  "skills",
-  "items",
-  "tree",
-  "config",
-  "compare",
-  "calcs",
-  "build",
-] as const;
-
-export type WorkbenchRoute = (typeof WORKBENCH_ROUTES)[number];
 export interface ToastNotice {
   id: number;
   message: string;
   tone: "info" | "positive" | "warning" | "negative";
 }
 
-function readRoute() {
-  const hash = typeof window === "undefined" ? "" : window.location.hash.replace(/^#\/?/, "");
-  const path = hash.split("?", 1)[0];
-  const activeRoute = WORKBENCH_ROUTES.find((id) => id === path) ?? "overview";
-  const configField = activeRoute === "config" ? new URLSearchParams(hash.slice(path.length)).get("field") : null;
-  return { activeRoute, configField };
+function readRouteIntent(seq: number): RouteIntent {
+  const hash = typeof window === "undefined" ? "" : window.location.hash;
+  return { ...parseHash(hash), seq };
 }
 
 type BuildContextValue = ReturnType<typeof useBuildState>;
 const BuildContext = createContext<BuildContextValue | null>(null);
 function useBuildState(adapterOverride?: EngineAdapter) {
   const { locale, t } = useI18n();
-  const [{ activeRoute, configField }, setRoute] = useState(readRoute);
+  const routeSeq = useRef(1);
+  const consumedRouteSeq = useRef(0);
+  const [routeIntent, setRouteIntent] = useState<RouteIntent>(() => readRouteIntent(1));
+  const [treeFullscreen, setTreeFullscreen] = useState(false);
+  const activeRoute = routeIntent.route;
+  const configField = activeRoute === "config" ? (routeIntent.params.field ?? null) : null;
+
+  const consumeRouteIntent = useCallback((seq: number): boolean => {
+    if (seq <= consumedRouteSeq.current) return false;
+    consumedRouteSeq.current = seq;
+    return true;
+  }, []);
+
+  useEffect(() => {
+    if (activeRoute !== "tree") setTreeFullscreen(false);
+  }, [activeRoute]);
   const [baseline, setBaseline] = useState<BaselineSnapshot | null>(null);
   const [pinnedMetrics, setPinnedMetrics] = useState<MetricId[]>(loadPinnedMetrics);
 
@@ -106,19 +120,26 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   );
   const edits = useBuildEdits(workspace, equipment.decodeItemText, variant, catalog);
   const { library, insertBuild } = useLibrary(workspace, resetAnalysis);
-  const setActiveRoute = useCallback((route: WorkbenchRoute) => {
-    setRoute({ activeRoute: route, configField: null });
+  const navigate = useCallback((route: WorkbenchRoute, rawParams?: RouteParams) => {
+    const params = sanitizeRouteParams(route, rawParams);
+    const seq = ++routeSeq.current;
+    setRouteIntent({ route, params, seq });
     if (typeof window !== "undefined") {
-      const nextHash = `#/${route}`;
+      const nextHash = buildHash(route, params);
       if (window.location.hash !== nextHash) {
         window.history.replaceState(null, "", nextHash);
       }
     }
   }, []);
 
+  const setActiveRoute = useCallback(
+    (route: WorkbenchRoute) => navigate(route),
+    [navigate],
+  );
+
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onHash = () => setRoute(readRoute());
+    const onHash = () => setRouteIntent(readRouteIntent(++routeSeq.current));
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
@@ -160,15 +181,20 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     );
   }, []);
 
+  const exportBuildDocument = useCallback(
+    () => buildDocument({ ...activeStage, build }, activeBuild.name),
+    [activeStage, build, activeBuild.name],
+  );
+
   const exportBuildCode = useCallback(async () => {
     if (!adapter.exportBuildCode) throw new Error(t("library.wasmRequired"));
-    return adapter.exportBuildCode(buildDocument({ ...activeStage, build }, activeBuild.name));
-  }, [adapter, activeStage, build, activeBuild.name, t]);
+    return adapter.exportBuildCode(exportBuildDocument());
+  }, [adapter, exportBuildDocument, t]);
 
   const exportPlannerFile = useCallback(async () => {
     if (!adapter.exportPlannerFile) throw new Error(t("library.wasmRequired"));
-    return adapter.exportPlannerFile(buildDocument({ ...activeStage, build }, activeBuild.name));
-  }, [adapter, activeStage, build, activeBuild.name, t]);
+    return adapter.exportPlannerFile(exportBuildDocument());
+  }, [adapter, exportBuildDocument, t]);
 
   const importSeq = useRef(0);
   const importBuildCode = useCallback(
@@ -216,8 +242,14 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   );
   return {
     activeRoute,
+    routeIntent,
+    consumeRouteIntent,
+    treeFullscreen,
+    setTreeFullscreen,
     configField,
+    navigate,
     setActiveRoute,
+    adapter,
     ...names,
     ...library,
     ...evaluation,
@@ -244,6 +276,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     build,
     importSummary,
     slotItemTexts,
+    exportBuildDocument,
     exportBuildCode,
     exportPlannerFile,
     importBuildCode,

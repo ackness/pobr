@@ -32,16 +32,24 @@ Run pobr --skill list, pobr --skill <topic> or pobr <command> --help.
 Try pobr --skill session | pobr serve --stdio for an offline example.
 
   --version    Print the CLI version
-  doctor       Check rules and an optional --pack game-pack.json
-  calc         Evaluate a build with --metrics combined_dps,max_life
-  what-if      Compare a --patch with the unchanged baseline
-  verify       Test a change with --expect up|down|same
-  ablate       Measure the effect of removing each source
-  plan         Rank supports, passives or bases
-  decode-item  Read clipboard text with a game pack
-  decode-code  Inspect a PoB build code
-  import-code  Convert a PoB build code to BuildSpec JSON
-  serve        Process NDJSON with --stdio
+  doctor          Check rules and an optional --pack game-pack.json
+  calc            Evaluate a build with --metrics combined_dps,max_life
+  inspect         Compact build dossier with metrics, gear, passives and coverage
+  diagnose        Deterministic pre-checks (--deep adds ablation and refund hints)
+  diff            Compare two builds (-b @base --other @target)
+  what-if         Compare a --patch with the unchanged baseline
+  apply           Apply --patch CoW and output deltas plus updated BuildSpec
+  verify          Test a change with --expect up|down|same
+  ablate          Measure the effect of removing each source
+  plan            Rank supports, passives, bases or tree (paths|power|refund|route)
+  catalog         Offline search for skills, supports, passives, bases or skill levels
+  decode-item     Read clipboard text with a game pack
+  decode-code     Inspect a PoB build code
+  import-code     Convert a PoB build code to BuildSpec (--document for full BuildDocument)
+  import-planner  Convert a .build planner JSON to BuildSpec (--document for BuildDocument)
+  export-code     Export a BuildDocument JSON to a PoB build code
+  export-planner  Export a BuildDocument JSON to .build planner JSON
+  serve           Process NDJSON with --stdio
 
 Use -b/--build or POBR_BUILD for BuildSpec JSON and --pack or POBR_PACK for native IDs.
 Payloads accept inline input, @file or - for stdin. Use --offline to block live commands.
@@ -77,8 +85,41 @@ Impact is the baseline minus the value without one source. Check complete on eac
     ("plan", r#"pobr plan supports -b @build.json --candidates @links.json --metric combined_dps --top 10
 pobr plan passives -b @build.json --candidates '[123,456]' --metric max_life
 pobr plan bases -b @build.json --slot shield --candidates @base-ids.json
+pobr plan tree <paths|power|refund|route> -b @doc.json --metric combined_dps --budget 5
 Supply an array of support packets or {"gem":"<id>","buffs":[]}, passive graph IDs or base IDs.
+For `plan tree`, pass --request @tree-req.json or omit it to infer TreeScope from GamePack.
 Check baseline_complete. Only complete candidates enter ranked. Inspect incomplete separately.
+"#),
+    ("inspect", "pobr inspect -b @doc.json --json [--pack game-pack.json] [--locale-pack locale-zh-CN.json --lang zh-CN]
+Accepts either a BuildDocument ({build, meta}) or bare BuildSpec JSON.
+Returns character summary, skills, gear, key passives, primary metrics, and coverage breakdown.
+"),
+    ("diagnose", "pobr diagnose -b @doc.json --json [--deep]
+Deterministic checks for missing main skill, uncapped resists, missing scenario inputs, and coverage gaps.
+Pass --deep to include top-5 ablation impacts and lowest-cost refundable passive cuts.
+"),
+    ("diff", "pobr diff -b @base.json --other @target.json [--metrics combined_dps,ehp,max_life] [--csv|--json]
+Computes delta = target - base across metrics plus passive, base item, support, and buff diffs.
+Inspect base_complete and target_complete before interpreting deltas.
+"),
+    ("apply", "pobr apply -b @build.json --patch @changes.json --json [--metrics combined_dps,max_life]
+Statelessly applies BuildPatch[] on a CoW clone and emits both what_if deltas and the updated BuildSpec.
+"),
+    ("catalog", r#"pobr catalog <skills|supports|passives|bases> --pack game-pack.json [--q text] [--tags a,b] [--slot weapon_main] [--top 20]
+pobr catalog skill <effect_id> --pack game-pack.json [--set-index 0] [--levels 1,10,20,21] [--json|--csv]
+Offline read-only lookup over GamePack (+ optional --locale-pack and --lang).
+"#),
+    ("export", "pobr import-code @code.txt --document --pack game-pack.json > doc.json
+pobr export-code @doc.json --pack game-pack.json [--locale-pack locale-en.json]
+pobr export-planner @doc.json --pack game-pack.json [--locale-pack locale-en.json]
+Use --document on import-code / import-planner to preserve BuildMeta for export round-trips.
+"),
+    ("schema", r#"Core machine ops (identical across CLI, `serve --stdio`, and `pobr-wasm`):
+- inspect / diagnose / diff / apply_patches: accept BuildSpec (+ optional BuildMeta), emit domain TargetRef.
+- catalog: kind in [skills, supports, passives, bases], tags are AND-matched, limit capped at 100.
+- skill_detail: returns gem_tags, skill_types, constant_stats, quality_stats, and 1..40 level progression.
+- plan_tree: modes [paths, power, refund, route]; empty scope infers starts from GamePack.
+Always verify `complete` and `coverage_gate` before recommending changes.
 "#),
     ("decode-item", "pobr decode-item --pack game-pack.json --slot shield --lang zh-CN --locale-pack locale-zh-CN.json --text -
 Use en, zh-CN or zh-TW. Check each line's status for ambiguous and unmatched text.

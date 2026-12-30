@@ -1,9 +1,11 @@
 import type { ConditionKey } from "../lib/scenarioFields";
 import type { BuildDocument } from "./buildExchange";
 import type {
-  BatchEvalResult, CandidatePlanReport, CharmEvent, EvalReport, ImportedBuild as SdkImport,
-  MetricId, PlannerExport, ProjectilePath, SlotKind, SourceSlot, TreeRequest, TreeResult,
-  UnsupportedEntry, WhatIfReport,
+  BatchEvalResult, BuildDiffReport, CandidatePlanReport, CatalogItem, CatalogKind, CatalogPage,
+  CatalogQuery, CharmEvent, DiagnoseReport, DiagnosticFinding, EvalReport, ImportedBuild as SdkImport,
+  InspectReport, MetricDelta, MetricId, PlannerExport, ProjectilePath, SkillDetailReport,
+  SkillLevelSummary, SlotKind, SourceSlot, TargetRef, TreeRequest, TreeResult, UnsupportedEntry,
+  WhatIfReport,
 } from "../../../packages/sdk/src/index";
 
 export {
@@ -11,8 +13,10 @@ export {
   type TreeRow, type TreeScope,
 } from "../../../packages/sdk/src/index";
 export type {
-  BatchEvalResult, CandidatePlanReport, ConditionKey, EvalReport, MetricId, PlannerExport, ProjectilePath,
-  SlotKind, SourceSlot, TreeRequest, TreeResult, UnsupportedEntry, WhatIfReport,
+  BatchEvalResult, BuildDiffReport, CandidatePlanReport, CatalogItem, CatalogKind, CatalogPage,
+  CatalogQuery, ConditionKey, DiagnoseReport, DiagnosticFinding, EvalReport, InspectReport,
+  MetricDelta, MetricId, PlannerExport, ProjectilePath, SkillDetailReport, SkillLevelSummary,
+  SlotKind, SourceSlot, TargetRef, TreeRequest, TreeResult, UnsupportedEntry, WhatIfReport,
 };
 
 export const PRIMARY_METRICS = [
@@ -400,6 +404,32 @@ export interface EngineAdapter {
     slot: SlotKind,
     signal?: AbortSignal,
   ): Promise<LineDecode[]>;
+  inspectBuild?(
+    build: BuildSpec,
+    meta?: unknown,
+    locale?: "en" | "zh-CN" | "zh-TW",
+    signal?: AbortSignal,
+  ): Promise<InspectReport>;
+  diagnoseBuild?(
+    build: BuildSpec,
+    meta?: unknown,
+    locale?: "en" | "zh-CN" | "zh-TW",
+    deep?: boolean,
+    signal?: AbortSignal,
+  ): Promise<DiagnoseReport>;
+  searchCatalog?(
+    kind: CatalogKind,
+    query?: CatalogQuery,
+    locale?: "en" | "zh-CN" | "zh-TW",
+    signal?: AbortSignal,
+  ): Promise<CatalogPage>;
+  skillDetail?(
+    effectId: string,
+    setIndex?: number,
+    levels?: number[],
+    locale?: "en" | "zh-CN" | "zh-TW",
+    signal?: AbortSignal,
+  ): Promise<SkillDetailReport>;
   setLocale?(locale: "en" | "zh-CN" | "zh-TW"): Promise<void>;
   fetchSampleBuilds?(signal?: AbortSignal): Promise<SampleBuild[]>;
 }

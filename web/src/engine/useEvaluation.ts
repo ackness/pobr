@@ -172,6 +172,7 @@ export function useEvaluation(
     evaluation: {
       apiBase,
       setApiBase,
+      engineMode,
       engineLabel,
       healthState,
       refreshHealth: health.run,

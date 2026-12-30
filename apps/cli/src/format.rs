@@ -130,6 +130,10 @@ fn project_fields(val: &mut Value, fields: &[&str]) -> bool {
         "import_unsupported",
         "baseline_complete",
         "baseline_unsupported_count",
+        "base_complete",
+        "target_complete",
+        "base_unsupported_count",
+        "target_unsupported_count",
         "passed",
         "status",
     ] {

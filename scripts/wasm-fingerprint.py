@@ -10,6 +10,11 @@ import sys
 import tomllib
 
 
+def file_digest(path):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def digest(paths, root=Path(".")):
     result = hashlib.sha256()
     for path in sorted(paths):
@@ -88,8 +93,8 @@ def inputs(target):
     tools = {}
     for name in ("rustc", "cargo", "wasm-pack", "wasm-bindgen", "wasm-opt"):
         if path := shutil.which(name):
-            stat = os.stat(path)
-            tools[name] = (path, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            # Hash tool bytes rather than filesystem timestamps so identical CI runners share stamps.
+            tools[name] = (path, file_digest(path))
     key = [target, digest(paths), missing_optional, env, versions, tools]
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
