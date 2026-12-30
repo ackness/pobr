@@ -4,8 +4,8 @@
 use std::collections::BTreeSet;
 
 use crate::rules::{
-    BuffWindow, ConditionKey as C, EffectOp, FlagId, ModKey, ModTag, NamedBuff, ScenarioVar as V,
-    StatRef, TagMask, ValueExpr as E,
+    AdaptationStat, BuffWindow, ConditionKey as C, EffectOp, FlagId, ModKey, ModTag, NamedBuff,
+    ScenarioVar as V, StatRef, TagMask, ValueExpr as E,
 };
 use crate::types::DamageType;
 
@@ -245,6 +245,14 @@ fn record_effect_key(
             if var != V::PuppetMasterStacks && out.actors.mods.contains(ModKey::StackGain(var)) =>
         {
             vars.insert(var);
+        }
+        ModKey::Adaptation(AdaptationStat::GainOnHit)
+            if out
+                .skill_use
+                .get("max_adaptations")
+                .is_some_and(|&max| max > 0.) =>
+        {
+            vars.extend(V::ADAPTATIONS);
         }
         ModKey::GloryConsumedAttackPct => {
             vars.insert(V::GloryConsumedRecently);

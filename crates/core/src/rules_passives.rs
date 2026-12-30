@@ -7,9 +7,9 @@ use crate::rules::dsl::{
     mflag, modifier, mt, per, percent, reg_all, reg_tagged,
 };
 use crate::rules::{
-    AggMode as M, BindingRegistry, CmpOp, ConditionKey as C, FlagId as F, ModKey as K,
-    ModTag as Tag, ProjectileStat as P, ScenarioVar as V, StatRef as SR, TagMask as TM,
-    TargetSel as T, UnitKind as U, ValueExpr,
+    AdaptationStat as A, AggMode as M, BindingRegistry, CmpOp, ConditionKey as C, FlagId as F,
+    ModKey as K, ModTag as Tag, ProjectileStat as P, ScenarioVar as V, StatRef as SR,
+    TagMask as TM, TargetSel as T, UnitKind as U, ValueExpr,
 };
 
 pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> Result<(), String> {
@@ -143,6 +143,15 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("heavy_stun_poise_decay_rate_+%", K::StunRecovery, INC, TM::ACTIVE_BLOCK),
         ("extra_life_loss_+%_from_corrupted_blood", K::SelfAilmentEffect, INC, TM::CORRUPTED_BLOOD),
         ("ascendancy_shaman_reactive_growth_elemental_damage_taken_+%_final", K::DamageTaken, MORE, TM::ELEM),
+        ("base_max_adaptations", K::Adaptation(A::Max), (M::Override, U::Flat), TM::NONE),
+        ("max_adaptations_+", K::Adaptation(A::Max), (M::Total, U::Flat), TM::NONE),
+        ("gain_X_adaptation_matching_type_when_hit_by_elemental_damage", K::Adaptation(A::GainOnHit), FLAT, TM::NONE),
+        ("ascendancy_druid_shaman_elemental_damage_taken_+%_final_per_matching_adaptation", K::Adaptation(A::DamageTakenPerStack), PERCENT, TM::NONE),
+        ("adaptation_duration_ms", K::Adaptation(A::Duration), MILLISECONDS, TM::NONE),
+        ("adaptation_duration_+%", K::Adaptation(A::Duration), INC, TM::NONE),
+        ("damage_+%_per_fire_adaptation", K::Adaptation(A::DamagePerFire), PERCENT, TM::NONE),
+        ("attack_and_cast_speed_+%_per_cold_adaptation", K::Adaptation(A::SpeedPerCold), PERCENT, TM::NONE),
+        ("critical_strike_chance_+%_per_lightning_adaptation", K::Adaptation(A::CritPerLightning), PERCENT, TM::NONE),
         ("companion_takes_%_damage_before_you", K::HitDamageRedirect, PERCENT, TM::COMPANION),
         ("deflection_rating_+%", K::DeflectionRating, INC, TM::NONE),
         ("additional_maximum_block_%", K::MaxBlock, (M::Cap, U::PercentPoints), TM::NONE),
@@ -295,6 +304,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("critical_chance_vs_self_is_unlucky", F::EnemyCritChanceUnlucky),
         ("abyssal_wasting_on_hit", F::WastingOnHit),
         ("collect_all_remnants_in_presence_when_losing_stealth", F::CollectOnStealthBreak),
+        ("double_adaptation_effect", F::DoubleAdaptationEffect),
     ];
     for (id, flag) in flags {
         reg.register_single(id, vec![mflag(T::Player, flag, TM::NONE)])?;
@@ -496,6 +506,16 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     reg.register_single(
         "notable_knockback_distance_+%_final_for_blocked_hits",
         vec![m(T::Enemy, K::KnockbackDistance, MORE, TM::ACTIVE_BLOCK)],
+    )?;
+    reg.register_single(
+        "maximum_elemental_resistance_+%_of_each_elemental_damage_type_youve_been_hit_with_recently",
+        [
+            (TM::FIRE, C::HitByFireRecently),
+            (TM::COLD, C::HitByColdRecently),
+            (TM::LIGHTNING, C::HitByLightningRecently),
+        ]
+        .map(|(req, cond)| mt(T::Player, K::MaxResist, PERCENT, req, vec![cond.into()]))
+        .into(),
     )?;
     reg.register_single(
         "while_curse_is_50%_expired_curse_effect_+%",

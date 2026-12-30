@@ -20,6 +20,9 @@ pub enum ConditionKey {
     WhileMissingWard,
     NotHitRecently,
     BeenHitRecently,
+    HitByFireRecently,
+    HitByColdRecently,
+    HitByLightningRecently,
     LostGhostShroudRecently,
     BlockedRecently,
     AffectedByHerald,
@@ -371,6 +374,9 @@ pub enum ScenarioVar {
     SecondsSinceVampiricBoost,
     SharpenedBladesStacks,
     CorpsesConsumedOnUse,
+    FireAdaptations,
+    ColdAdaptations,
+    LightningAdaptations,
 }
 
 impl ScenarioVar {
@@ -388,6 +394,11 @@ impl ScenarioVar {
         Self::PowerCharges,
         Self::FrenzyCharges,
         Self::EnduranceCharges,
+    ];
+    pub(crate) const ADAPTATIONS: [Self; 3] = [
+        Self::FireAdaptations,
+        Self::ColdAdaptations,
+        Self::LightningAdaptations,
     ];
 }
 

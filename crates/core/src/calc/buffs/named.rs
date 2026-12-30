@@ -1,8 +1,9 @@
 //! Character-level named buffs, Gladiator stances, and stack counters.
 use crate::calc::mod_store::ModEntry;
+use crate::resolve::UnsupLog;
 use crate::rules::{
-    AggMode as M, ConditionKey as C, FlagId as F, ModKey as K, ModTag as Tag, NamedBuff as NB,
-    ScenarioVar as V, StatRef as SR, TagMask as T, TargetSel as TS,
+    AdaptationStat as A, AggMode as M, ConditionKey as C, CoverageGate, FlagId as F, ModKey as K,
+    ModTag as Tag, NamedBuff as NB, ScenarioVar as V, StatRef as SR, TagMask as T, TargetSel as TS,
 };
 
 type Grant = (TS, K, M, T, f64);
@@ -72,10 +73,169 @@ fn push_all(mods: &mut super::ModStore, grants: &[Grant], tags: &[Tag]) {
     }
 }
 
+const ADAPTATION_SLOTS: [(T, V, &str); 3] = [
+    (T::FIRE, V::FireAdaptations, "fire_adaptations"),
+    (T::COLD, V::ColdAdaptations, "cold_adaptations"),
+    (
+        T::LIGHTNING,
+        V::LightningAdaptations,
+        "lightning_adaptations",
+    ),
+];
+
+struct AdaptationState {
+    has_source: bool,
+    max_stacks: f64,
+    effect_mult: f64,
+    per_matching: f64,
+    duration_s: Option<f64>,
+    damage_per_fire: f64,
+    speed_per_cold: f64,
+    crit_per_lightning: f64,
+    counts: [f64; 3],
+    invalid_vars: [bool; 3],
+    invalid_total: bool,
+}
+
+impl AdaptationState {
+    fn read(mods: &super::ModStore, snap: &super::StatSnapshot) -> Self {
+        let p = mods.view(TS::Player, snap);
+        let has_source = p.base(K::Adaptation(A::GainOnHit), T::NONE) > 0.;
+        // Default Adaptation cap is 3 (`KeywordPopups`); `base_max_adaptations` overrides the base
+        // without stacking across sources, and `max_adaptations_+` adds via `AggMode::Total`.
+        let max_stacks = if has_source {
+            p.eval(K::Adaptation(A::Max), T::NONE, 3.).floor().max(0.)
+        } else {
+            0.
+        };
+        let effect_mult = if p.flag(F::DoubleAdaptationEffect, T::NONE) {
+            2.
+        } else {
+            1.
+        };
+        let per_matching = p.base(K::Adaptation(A::DamageTakenPerStack), T::NONE);
+        let dur_base = p.base(K::Adaptation(A::Duration), T::NONE);
+        // `BD[1750..1752]` (`fire/cold/lightning_adaptation`) use category 18 (not Buff category 1),
+        // so duration scales only with `adaptation_duration_+%`, not generic player buff duration.
+        let duration_s =
+            (dur_base > 0.).then(|| p.eval(K::Adaptation(A::Duration), T::NONE, 0.).max(0.));
+
+        let mut counts = [0.; 3];
+        let mut invalid_vars = [false; 3];
+        for (i, &(_, var, _)) in ADAPTATION_SLOTS.iter().enumerate() {
+            let Some(&raw) = snap.vars.get(&var) else {
+                continue;
+            };
+            if raw.is_finite() && raw >= 0. && raw.fract() == 0. {
+                counts[i] = raw;
+            } else {
+                invalid_vars[i] = true;
+            }
+        }
+        let total: f64 = counts.iter().sum();
+        let any_invalid_var = invalid_vars.iter().any(|&bad| bad);
+        let invalid_total = !any_invalid_var && total > 0. && (!has_source || total > max_stacks);
+
+        Self {
+            has_source,
+            max_stacks,
+            effect_mult,
+            per_matching,
+            duration_s,
+            damage_per_fire: p.base(K::Adaptation(A::DamagePerFire), T::NONE),
+            speed_per_cold: p.base(K::Adaptation(A::SpeedPerCold), T::NONE),
+            crit_per_lightning: p.base(K::Adaptation(A::CritPerLightning), T::NONE),
+            counts,
+            invalid_vars,
+            invalid_total,
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        !self.invalid_total && !self.invalid_vars.iter().any(|&bad| bad)
+    }
+}
+
+fn inject_adaptation(
+    mods: &mut super::ModStore,
+    snap: &super::StatSnapshot,
+    gate: &mut CoverageGate,
+) {
+    let state = AdaptationState::read(mods, snap);
+    for (bad, &(_, _, key)) in state.invalid_vars.into_iter().zip(&ADAPTATION_SLOTS) {
+        if bad {
+            gate.unsupported
+                .log0("scenario", key, "invalid_event_input");
+        }
+    }
+    if state.invalid_total {
+        gate.unsupported
+            .log0("scenario", "adaptations", "invalid_event_input");
+    }
+    if !state.has_source || !state.is_valid() {
+        return;
+    }
+
+    if state.per_matching != 0. {
+        for (&(elem, _, _), count) in ADAPTATION_SLOTS.iter().zip(state.counts) {
+            if count <= 0. {
+                continue;
+            }
+            // Clamp at -100% so excessive stacks never invert `DamageTaken` into a negative factor.
+            let pct = (state.per_matching * state.effect_mult * count).max(-100.);
+            push_all(
+                mods,
+                &[(TS::Player, K::DamageTaken, M::More, elem, pct)],
+                &[],
+            );
+        }
+    }
+
+    let [fire, cold, lightning] = state.counts;
+    if fire > 0. && state.damage_per_fire != 0. {
+        push_all(
+            mods,
+            &[(
+                TS::Player,
+                K::Damage,
+                M::Inc,
+                T::NONE,
+                state.damage_per_fire * fire,
+            )],
+            &[],
+        );
+    }
+    if cold > 0. && state.speed_per_cold != 0. {
+        let speed = state.speed_per_cold * cold;
+        push_all(
+            mods,
+            &[
+                (TS::Player, K::Speed, M::Inc, T::ATTACK, speed),
+                (TS::Player, K::Speed, M::Inc, T::SPELL, speed),
+            ],
+            &[],
+        );
+    }
+    if lightning > 0. && state.crit_per_lightning != 0. {
+        push_all(
+            mods,
+            &[(
+                TS::Player,
+                K::CritChance,
+                M::Inc,
+                T::NONE,
+                state.crit_per_lightning * lightning,
+            )],
+            &[],
+        );
+    }
+}
+
 pub(in crate::calc) fn inject_actor_buffs(
     mods: &mut super::ModStore,
     snap: &super::StatSnapshot,
     has_puppet_consumer: bool,
+    gate: &mut CoverageGate,
 ) {
     if mods.contains(K::Flag(F::GrantExecutioner)) {
         // `T[668] Executioner`: +100% cull threshold and +100% hit damage vs low-life enemies.
@@ -182,6 +342,7 @@ pub(in crate::calc) fn inject_actor_buffs(
             ],
         );
     }
+    inject_adaptation(mods, snap, gate);
 }
 
 impl super::StatSnapshot {
@@ -230,6 +391,42 @@ impl super::StatSnapshot {
         ] {
             if base_s > 0. {
                 self.skill_use.insert(name.into(), base_s * buff_dur);
+            }
+        }
+    }
+
+    fn settle_adaptation(&mut self, mods: &super::ModStore) {
+        let state = AdaptationState::read(mods, self);
+        if !state.has_source {
+            return;
+        }
+        self.skill_use
+            .insert("max_adaptations".into(), state.max_stacks);
+        self.skill_use
+            .insert("adaptation_effect_mult".into(), 100. * state.effect_mult);
+        if let Some(dur) = state.duration_s {
+            self.skill_use
+                .insert("adaptation_duration_seconds".into(), dur);
+        }
+        if !state.is_valid() {
+            return;
+        }
+        for (&(_, _, key), count) in ADAPTATION_SLOTS.iter().zip(state.counts) {
+            if count > 0. {
+                self.skill_use.insert(key.into(), count);
+            }
+        }
+        let [fire, cold, lightning] = state.counts;
+        for (key, bonus) in [
+            ("adaptation_fire_damage_pct", state.damage_per_fire * fire),
+            ("adaptation_cold_speed_pct", state.speed_per_cold * cold),
+            (
+                "adaptation_lightning_crit_pct",
+                state.crit_per_lightning * lightning,
+            ),
+        ] {
+            if bonus != 0. {
+                self.skill_use.insert(key.into(), bonus);
             }
         }
     }
@@ -387,5 +584,6 @@ impl super::StatSnapshot {
             self.skill_use
                 .insert("puppet_master_on_command_pct".into(), pm_chance);
         }
+        self.settle_adaptation(mods);
     }
 }

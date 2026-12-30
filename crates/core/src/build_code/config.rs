@@ -18,6 +18,12 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionCritRecently", C::CritRecently),
     ("conditionTriggeredSkillRecently", C::TriggeredSkillRecently),
     ("conditionBeenHitRecently", C::BeenHitRecently),
+    ("conditionHitByFireDamageRecently", C::HitByFireRecently),
+    ("conditionHitByColdDamageRecently", C::HitByColdRecently),
+    (
+        "conditionHitByLightningDamageRecently",
+        C::HitByLightningRecently,
+    ),
     ("conditionBlockedRecently", C::BlockedRecently),
     ("conditionMoving", C::WhileMoving),
     ("conditionSprinting", C::Sprinting),
@@ -143,6 +149,7 @@ pub(crate) const RISING_TEMPEST: [&str; 3] = [
     "risingTempestLightning",
 ];
 pub(crate) const MANA: &str = "multiplierCurrentManaPercentage";
+const LIFE: &str = "multiplierCurrentLifePercentage";
 
 struct Inputs<'a> {
     nodes: BTreeMap<&'a str, Option<&'a XmlNode<'a>>>,
@@ -181,7 +188,7 @@ impl Inputs<'_> {
                 && match key {
                     "enemyLevel" => (1.0..=100.0).contains(&v),
                     "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
-                    MANA => (0.0..=100.0).contains(&v),
+                    MANA | LIFE => (0.0..=100.0).contains(&v),
                     "reservedNightguard" | "multiplierChannelling" | "stoicismSeconds" => v >= 0.,
                     _ if key == "multiplierNearbyRareOrUniqueEnemies"
                         || key == "corpsesConsumedOnUse"
@@ -294,6 +301,26 @@ pub(super) fn read(
         } else {
             sc.vars.insert(V::MissingManaPct, 100. - v);
         }
+    }
+    let full_life = sc.conditions.contains(&C::OnFullLife);
+    let low_life = sc.conditions.contains(&C::OnLowLife);
+    let has_life = input.nodes.contains_key(LIFE);
+    let mut recorded_life = None;
+    if let Some(v) = input.number(LIFE) {
+        if low_life && v > 35. || full_life && v != 100. {
+            input
+                .errors
+                .log0("config_life", LIFE, "invalid_config_input");
+        } else {
+            sc.vars.insert(V::MissingLifePct, 100. - v);
+            recorded_life = Some(v);
+        }
+    }
+    if has_life && recorded_life != Some(100.) {
+        sc.conditions.remove(&C::OnFullLife);
+    }
+    if has_life && !recorded_life.is_some_and(|v| v <= 35.) {
+        sc.conditions.remove(&C::OnLowLife);
     }
     if let Some(v) = input.number("resistancePenalty") {
         sc.base_resistance_penalty = v;
