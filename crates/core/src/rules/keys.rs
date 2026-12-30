@@ -811,7 +811,10 @@ impl ModKey {
             || (self == Self::CharmManaDrainPct
                 && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::CHARM))
             || (self == Self::CorruptedBloodOnHitPct
-                && (target != TargetSel::SelfItem || mode != AggMode::Base))
+                && !(mode == AggMode::Base
+                    && ((target == TargetSel::SelfItem
+                        && matches!(req, TagMask::PHYS | TagMask::ATTACK))
+                        || (target == TargetSel::Player && req == TagMask::ATTACK))))
             || matches!(
                 self,
                 Self::StackLimit(v)
@@ -1095,7 +1098,10 @@ impl ModKey {
                     mode == AggMode::Base && req == TagMask::ATTACK
                 }
                 Self::ImpalesOnHit => mode == AggMode::Base,
-                Self::VampiricBoostInterval => mode == AggMode::Base && req == TagMask::STRIKE,
+                Self::AncestralInterval | Self::VampiricBoostInterval => {
+                    mode == AggMode::Base && req == TagMask::STRIKE
+                }
+                Self::Flag(FlagId::LuckyDamage) => req == TagMask::ATTACK,
                 Self::MovementPenalty => mode == AggMode::More && req == TagMask::READIED_STANCE,
                 Self::IgniteSpreadRadius => mode == AggMode::Base && req == TagMask::IGNITE,
                 _ => false,

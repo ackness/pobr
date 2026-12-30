@@ -89,23 +89,56 @@ impl Cooldown {
 }
 
 impl super::StatSnapshot {
+    fn boost_ready(&self, var: crate::ScenarioVar, interval: f64) -> bool {
+        interval > 0. && self.vars.get(&var).is_none_or(|&t| t >= interval)
+    }
+
+    fn local_strike_interval(
+        actors: &super::ActorInputs,
+        uses_weapon: bool,
+        ctx: T,
+        types: &[String],
+        get: impl Fn(&super::LocalWeaponMods) -> f64,
+    ) -> f64 {
+        if !uses_weapon
+            || actors.settled_weapons.len() != 1
+            || !ctx.matches(T::STRIKE, T::TOTEM | T::TRIGGERED)
+            || crate::resolve::has_ci(types, "UsedByProxy")
+        {
+            return 0.;
+        }
+        get(&actors.settled_weapons[0].lw)
+    }
+
     pub(super) fn ancestral_boost(
         &mut self,
-        mods: &super::ModStore,
+        actors: &super::ActorInputs,
+        uses_weapon: bool,
         ctx: T,
         types: &[String],
         out: &mut BTreeMap<String, f64>,
     ) {
         use crate::{ConditionKey as C, ScenarioVar as V, TargetSel, resolve::has_ci};
-        let p = mods.view(TargetSel::Player, self);
+        let p = actors.mods.view(TargetSel::Player, self);
         if ctx & (T::NORMAL_STRIKE | T::FINAL_STRIKE) != T::NONE {
             // A second finisher costs a second action. It is not a second hit per use.
             let repeat = p.flag(F::RepeatFinalStrike, ctx);
             out.insert("consecutive_final_strikes".into(), 1. + f64::from(repeat));
         }
-        let interval = p.base(K::AncestralInterval, ctx);
-        let uses = p.base(K::AncestralUses, ctx);
-        let timed = interval > 0. && uses >= 1.;
+        let local = if has_ci(types, "CannotSpiritStrike") {
+            0.
+        } else {
+            Self::local_strike_interval(actors, uses_weapon, ctx, types, |lw| lw.ancestral_interval)
+        };
+        let support_interval = p.base(K::AncestralInterval, ctx);
+        let support_timed = support_interval > 0. && p.base(K::AncestralUses, ctx) >= 1.;
+        let (timed, interval) = if support_timed {
+            (true, support_interval)
+        } else if local > 0. {
+            (true, local)
+        } else {
+            (false, 0.)
+        };
         if timed {
             out.insert("ancestral_interval_seconds".into(), interval);
         }
@@ -123,11 +156,7 @@ impl super::StatSnapshot {
                 && self.within(V::SecondsSinceParryConsumed, duration);
         }
         let alternate = p.flag(F::AlternateSlam, ctx) && self.var(V::PriorSlams).floor() % 2. == 1.;
-        let ready = timed
-            && self
-                .vars
-                .get(&V::SecondsSinceAncestralBoost)
-                .is_none_or(|&t| t >= interval);
+        let ready = timed && self.boost_ready(V::SecondsSinceAncestralBoost, interval);
         if !(ready || alternate || pending || p.flag(F::AncestralReady, ctx))
             || (ctx & (T::TOTEM | T::TRIGGERED)) != T::NONE
             || has_ci(types, "UsedByProxy")
@@ -152,25 +181,20 @@ impl super::StatSnapshot {
     pub(super) fn vampiric_boost(
         &mut self,
         actors: &super::ActorInputs,
+        uses_weapon: bool,
         ctx: T,
         types: &[String],
         out: &mut BTreeMap<String, f64>,
     ) {
         use crate::{ScenarioVar as V, TargetSel, resolve::has_ci};
         let p = actors.mods.view(TargetSel::Player, self);
-        let local = actors
-            .attack_hands()
-            .first()
-            .map_or(0., |w| w.lw.vampiric_interval);
+        let local =
+            Self::local_strike_interval(actors, uses_weapon, ctx, types, |lw| lw.vampiric_interval);
         let interval = p.base(K::VampiricBoostInterval, ctx).max(local);
         if interval > 0. {
             out.insert("vampiric_boost_interval_seconds".into(), interval);
         }
-        let timed = interval > 0.
-            && self
-                .vars
-                .get(&V::SecondsSinceVampiricBoost)
-                .is_none_or(|&t| t >= interval);
+        let timed = self.boost_ready(V::SecondsSinceVampiricBoost, interval);
         if !(timed || p.flag(F::VampiricBoost, ctx))
             || !ctx.matches(T::STRIKE, T::TOTEM | T::TRIGGERED)
             || has_ci(types, "UsedByProxy")

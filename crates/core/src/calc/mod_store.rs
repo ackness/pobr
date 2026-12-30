@@ -202,6 +202,13 @@ pub(super) fn uses_frenzy_on_use(tags: &[ModTag]) -> bool {
     })
 }
 
+pub(crate) fn cannot_ambush(build: &BuildSpec) -> bool {
+    build.trigger_group.is_some()
+        || ["DoesNotBreakStealth", "Totem", "Triggered", "UsedByProxy"]
+            .iter()
+            .any(|t| crate::resolve::has_ci(&build.active_skill_types, t))
+}
+
 impl StatSnapshot {
     pub(crate) fn from_build(
         build: &BuildSpec,
@@ -213,6 +220,10 @@ impl StatSnapshot {
         let started_shapeshifted = conditions.contains(&ConditionKey::Shapeshifted);
         if crate::resolve::has_ci(&build.active_skill_types, "Shapeshift") {
             conditions.insert(ConditionKey::Shapeshifted);
+        }
+        // Ambushing requires breaking Stealth on a directly used attack.
+        if cannot_ambush(build) {
+            conditions.remove(&ConditionKey::Ambushing);
         }
         if build.scenario.explicit_enemy_poisoned.unwrap_or_else(|| {
             build

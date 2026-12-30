@@ -68,7 +68,9 @@ pub(crate) struct LocalWeaponMods {
     pub(super) stun_buildup_inc: f64,
     pub(super) attack_chain_chance: f64,
     pub(super) impales_on_hit: f64,
-    pub(super) corrupted_blood_on_hit_pct: f64,
+    pub(super) corrupted_blood_phys_pct: f64,
+    pub(super) corrupted_blood_all_pct: f64,
+    pub(super) ancestral_interval: f64,
     pub(super) vampiric_interval: f64,
     pub(super) readied_stance_penalty_mult: Option<f64>,
     pub(super) ignite_spread_dm: f64,
@@ -79,6 +81,7 @@ pub(crate) struct LocalWeaponMods {
     pub(super) break_from_damage: f64,
     pub(super) pen: [f64; 5],
     pub(super) min_or_max: [bool; 5],
+    pub(super) lucky_damage: bool,
     pub(super) no_phys: bool,
     pub(super) always_hit: bool,
     pub(super) always_freeze: bool,
@@ -107,6 +110,9 @@ impl LocalWeaponMods {
         ev: f64,
     ) -> bool {
         match key {
+            ModKey::AncestralInterval if self.ancestral_interval == 0. && ev > 0. => {
+                self.ancestral_interval = ev
+            }
             ModKey::VampiricBoostInterval if self.vampiric_interval == 0. && ev > 0. => {
                 self.vampiric_interval = ev
             }
@@ -126,6 +132,9 @@ impl LocalWeaponMods {
                 for dt in DamageType::ALL {
                     self.min_or_max[dt.idx()] |= TagMask::damage_ctx(dt).matches(req, exc);
                 }
+            }
+            ModKey::Flag(FlagId::LuckyDamage) if req == TagMask::ATTACK && ev == 1. => {
+                self.lucky_damage = true;
             }
             ModKey::Flag(FlagId::NoAccuracyPenalty) if ev != 0. => {
                 self.no_accuracy_penalty = true;
@@ -157,7 +166,12 @@ impl LocalWeaponMods {
             {
                 self.ignite_spread_dm = self.ignite_spread_dm.max(ev);
             }
-            ModKey::CorruptedBloodOnHitPct => self.corrupted_blood_on_hit_pct += ev,
+            ModKey::CorruptedBloodOnHitPct if mode == AggMode::Base && req == TagMask::PHYS => {
+                self.corrupted_blood_phys_pct += ev;
+            }
+            ModKey::CorruptedBloodOnHitPct if mode == AggMode::Base && req == TagMask::ATTACK => {
+                self.corrupted_blood_all_pct += ev;
+            }
             ModKey::LocalWeaponRallyPct => self.ally_rally_pct += ev,
             ModKey::LocalWeaponPurifyPct => self.purify_chance += ev,
             ModKey::ArmourBreakAmount => {
@@ -616,26 +630,18 @@ impl<'a> ActorBuildCtx<'a> {
                 && v0.fract() == 0.)
                 .into();
         }
-        if key == ModKey::VampiricBoostInterval && target == TargetSel::SelfItem {
-            // The one shared timer cannot represent alternating hands or independent boosts.
-            return (!scope.is_squire_pkt
-                && self.build.attack_base.is_none()
-                && self.build.weapons.len() == 1
-                && self
-                    .ctx
-                    .matches(TagMask::STRIKE, TagMask::TOTEM | TagMask::TRIGGERED)
-                && !crate::resolve::has_ci(&self.build.active_skill_types, "UsedByProxy")
-                && !self.effects.iter().any(|(_, _, _, e)| {
-                    e.instance_id != bound.instance_id
-                        && matches!(
-                            e.op,
-                            EffectOp::Mod {
-                                key: ModKey::VampiricBoostInterval,
-                                ..
-                            }
-                        )
-                }))
-            .into();
+        if matches!(
+            key,
+            ModKey::AncestralInterval | ModKey::VampiricBoostInterval
+        ) && target == TargetSel::SelfItem
+        {
+            return self.local_strike_boost_applicable(
+                scope,
+                bound,
+                key,
+                v0,
+                key == ModKey::AncestralInterval,
+            );
         }
         if target == TargetSel::Shade {
             if key == ModKey::ExtraLimit && roll.fract() != 0. {
@@ -900,12 +906,20 @@ impl<'a> ActorBuildCtx<'a> {
                     && v0 > 0.
             }
             ModKey::Flag(FlagId::MinOrMaxDamage) => !scope.is_squire_pkt && roll == 1.,
+            ModKey::Flag(FlagId::LuckyDamage) if target == TargetSel::SelfItem => {
+                !scope.is_squire_pkt && roll == 1.
+            }
+            ModKey::CorruptedBloodOnHitPct if target == TargetSel::SelfItem => {
+                !scope.is_squire_pkt && is_pos_finite(roll)
+            }
+            ModKey::CorruptedBloodOnHitPct if target == TargetSel::Player => {
+                !scope.is_squire_pkt && !scope.is_src && is_pos_finite(roll)
+            }
             ModKey::PhysicalLeech
             | ModKey::ArmourBreakAmount
             | ModKey::ArmourBreakFromDamage
             | ModKey::Buildup
             | ModKey::ImpalesOnHit
-            | ModKey::CorruptedBloodOnHitPct
             | ModKey::Flag(FlagId::AlwaysFreeze | FlagId::AlwaysIgnite)
                 if target == TargetSel::SelfItem =>
             {
@@ -1071,6 +1085,42 @@ impl<'a> ActorBuildCtx<'a> {
             )
             .unwrap_or(true),
         }
+    }
+
+    fn local_strike_boost_applicable(
+        &self,
+        scope: PacketScope,
+        bound: &BoundEffect,
+        key: ModKey,
+        v0: f64,
+        allow_non_strike: bool,
+    ) -> Applicability {
+        if scope.is_squire_pkt || !is_pos_finite(v0) {
+            return Applicability::Reject("unexecuted_mod_key");
+        }
+        let has_type = |ty| crate::resolve::has_ci(&self.build.active_skill_types, ty);
+        let strike_eligible = self.build.spell_base.is_none()
+            && self.build.attack_base.is_none()
+            && self
+                .ctx
+                .matches(TagMask::STRIKE, TagMask::TOTEM | TagMask::TRIGGERED)
+            && !has_type("UsedByProxy")
+            && (key != ModKey::AncestralInterval || !has_type("CannotSpiritStrike"));
+        if !strike_eligible {
+            return if allow_non_strike {
+                Applicability::Allow
+            } else {
+                Applicability::Reject("unexecuted_mod_key")
+            };
+        }
+        // The one shared timer cannot represent alternating hands or independent boosts.
+        (self.build.weapons.len() == 1
+            && self.build.weapons[0].slot == scope.slot
+            && !self.effects.iter().any(|(_, _, _, e)| {
+                e.instance_id != bound.instance_id
+                    && matches!(e.op, EffectOp::Mod { key: k, .. } if k == key)
+            }))
+        .into()
     }
 
     // An unresolved native source still needs a diagnostic, even if its actor is absent.

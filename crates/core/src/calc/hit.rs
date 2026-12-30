@@ -369,12 +369,17 @@ impl super::ModView<'_> {
                 dealt.expected(|v| v[0]) * loss / 100.,
             );
         }
-        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY)
-            && hand.lw.corrupted_blood_on_hit_pct > 0.
-        {
-            let cb = dealt.expected(|v| v[0]) * hand.lw.corrupted_blood_on_hit_pct / 100.;
-            if cb > 0. {
-                row.insert(format!("{source}corrupted_blood_inflicted_on_hit"), cb);
+        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY) {
+            let phys_pct = hand.lw.corrupted_blood_phys_pct.max(0.);
+            let all_pct = (hand.lw.corrupted_blood_all_pct
+                + self.base(K::CorruptedBloodOnHitPct, ctx))
+            .max(0.);
+            if phys_pct > 0. || all_pct > 0. {
+                let cb = dealt
+                    .expected(|v| v[0] * phys_pct / 100. + v.iter().sum::<f64>() * all_pct / 100.);
+                if cb > 0. {
+                    row.insert(format!("{source}corrupted_blood_inflicted_on_hit"), cb);
+                }
             }
         }
         if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY)

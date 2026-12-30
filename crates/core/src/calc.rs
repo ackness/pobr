@@ -923,8 +923,21 @@ fn settle_pre_hit_state(
         resolved,
         skill_use,
     );
-    snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, skill_use);
-    snap.vampiric_boost(actors, ctx, &build.active_skill_types, skill_use);
+    let uses_weapon = build.spell_base.is_none() && actors.attack_base.is_none();
+    snap.ancestral_boost(
+        actors,
+        uses_weapon,
+        ctx,
+        &build.active_skill_types,
+        skill_use,
+    );
+    snap.vampiric_boost(
+        actors,
+        uses_weapon,
+        ctx,
+        &build.active_skill_types,
+        skill_use,
+    );
     settle_barrage_and_ash(build, actors, snap, ctx);
 
     let player = actors.mods.view(TargetSel::Player, snap);
@@ -1990,11 +2003,15 @@ fn resolve_5elem_hit(
             continue;
         }
         let dt_ctx = skill_ctx | TagMask::damage_ctx(dt);
-        let luck_frac = if p.flag(FlagId::LuckyDamage, dt_ctx) {
-            1.0
-        } else {
-            (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
-        };
+        let own_attack = attack
+            && !skill_ctx
+                .intersects(TagMask::TOTEM | TagMask::TRAP | TagMask::MINION | TagMask::TRIGGERED);
+        let luck_frac =
+            if (own_attack && hand.lw.lucky_damage) || p.flag(FlagId::LuckyDamage, dt_ctx) {
+                1.0
+            } else {
+                (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
+            };
         let common = p.hit_damage_mult(damage_tags | TagMask::damage_ctx(dt), projectile_inc)
             * rage_more
             * skill_base_mult

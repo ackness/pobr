@@ -339,6 +339,9 @@ fn record_effect_key(
                 C::EnemyOnShockedGround,
             ]);
         }
+        ModKey::AncestralInterval if out.skill_use.contains_key("ancestral_interval_seconds") => {
+            vars.insert(V::SecondsSinceAncestralBoost);
+        }
         ModKey::VampiricBoostInterval => {
             vars.insert(V::SecondsSinceVampiricBoost);
         }
@@ -483,6 +486,9 @@ impl StageOutputs {
             }
         }
         record_flask_guards(&self.flasks, pack, &mut conds, &mut vars);
+        if mod_store::cannot_ambush(build) {
+            conds.remove(&C::Ambushing);
+        }
 
         (conds.into_iter().collect(), vars.into_iter().collect())
     }

@@ -573,6 +573,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("boosted_skills_damage_+%", K::Damage, INC, TM::NONE, C::Boosted),
         ("ambushing_skill_damage_+%", K::Damage, INC, TM::NONE, C::Ambushing),
         ("ambushing_skill_critical_strike_damage_+%", K::CritMult, INC, TM::NONE, C::Ambushing),
+        ("ambushing_strikes_inflict_corrupted_blood_%_damage_dealt", K::CorruptedBloodOnHitPct, PERCENT, TM::ATTACK, C::Ambushing),
         ("critical_hit_chance_+%_against_enemies_entered_your_presence_recently", K::CritChance, INC, TM::NONE, C::Within(V::SecondsSinceEnemyEnteredPresence, 4)),
         ("critical_hit_damage_+%_against_enemies_exited_your_presence_recently", K::CritMult, INC, TM::NONE, C::Within(V::SecondsSinceEnemyLeftPresence, 4)),
         ("critical_strike_multiplier_+_if_gained_power_charge_recently", K::CritMult, INC, TM::NONE, C::Within(V::SecondsSincePowerChargeGained, 4)),

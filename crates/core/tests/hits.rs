@@ -9178,7 +9178,11 @@ fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
     assert!(K::SandDiskArea.is_executed_on(S::Player, M::More, T::NONE));
     assert!(K::JaggedGroundEffect.is_executed_on(S::Player, M::Inc, T::NONE));
     assert!(K::JaggedGroundEffect.is_executed_on(S::Player, M::More, T::NONE));
-    assert!(K::CorruptedBloodOnHitPct.is_executed_on(S::SelfItem, M::Base, T::NONE));
+    assert!(K::CorruptedBloodOnHitPct.is_executed_on(S::SelfItem, M::Base, T::PHYS));
+    assert!(K::CorruptedBloodOnHitPct.is_executed_on(S::SelfItem, M::Base, T::ATTACK));
+    assert!(K::CorruptedBloodOnHitPct.is_executed_on(S::Player, M::Base, T::ATTACK));
+    assert!(K::AncestralInterval.is_executed_on(S::SelfItem, M::Base, T::STRIKE));
+    assert!(K::Flag(FlagId::LuckyDamage).is_executed_on(S::SelfItem, M::Flag, T::ATTACK));
     assert!(K::Flag(FlagId::SimultaneousWhenAmbushing).is_executed_on(
         S::SupportedSkill,
         M::Flag,
@@ -9386,8 +9390,19 @@ fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
             T::NONE,
         ),
         (K::SandDiskFinalArea, S::SelfItem, M::Base, T::NONE),
+        (K::CorruptedBloodOnHitPct, S::SelfItem, M::Base, T::NONE),
         (K::CorruptedBloodOnHitPct, S::Player, M::Base, T::NONE),
         (K::CorruptedBloodOnHitPct, S::SelfItem, M::Inc, T::NONE),
+        (
+            K::CorruptedBloodOnHitPct,
+            S::SupportedSkill,
+            M::Base,
+            T::ATTACK,
+        ),
+        (K::CorruptedBloodOnHitPct, S::Minion, M::Base, T::ATTACK),
+        (K::AncestralInterval, S::SelfItem, M::Base, T::ATTACK),
+        (K::AncestralInterval, S::SelfItem, M::Inc, T::STRIKE),
+        (K::Flag(FlagId::LuckyDamage), S::SelfItem, M::Flag, T::NONE),
         (
             K::Flag(FlagId::SimultaneousWhenAmbushing),
             S::SelfItem,
@@ -12075,4 +12090,395 @@ fn crossbow_reload_ammo_bolt_pierce_and_barrage_blockers() {
             assert_rejected_stat(&r_g, "unmapped_stat_id", stat);
         }
     }
+}
+
+#[test]
+fn local_weapon_ancestral_boost_applies_only_to_actual_strike_and_owning_hand() {
+    const AKOYAN_SPEAR: &str =
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear10Endgame";
+    const TIMER: &str = "local_weapon_implicit_strikes_are_ancestral_boosted_once_every_x_ms";
+
+    // Eligible Spear Strike (`MeleeSpearPlayer`) receives the 6s Ancestral Boost on the owning spear.
+    let mut strike = skill("MeleeSpearPlayer", 20);
+    strike.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
+    let mut strike_no_imp = strike.clone();
+    strike_no_imp.skip_base_implicits = true;
+    add_passives(
+        &mut strike_no_imp,
+        "anc_bonus",
+        &[("ancestral_boosted_attack_damage_+%", 50.)],
+    );
+    let base_hit = checked(pack_eval(strike_no_imp, &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+
+    add_passives(
+        &mut strike,
+        "anc_bonus",
+        &[("ancestral_boosted_attack_damage_+%", 50.)],
+    );
+    let r_ready = checked(pack_eval(strike.clone(), &[MainHandAvgHit]));
+    approx(r_ready.skill_use["ancestral_interval_seconds"], 6.);
+    approx(r_ready.skill_use["ancestral_effect_mult"], 100.);
+    approx(r_ready.skill_use["ancestral_echoes"], 2.);
+    approx(r_ready.metrics[&MainHandAvgHit], base_hit * 1.5);
+    assert!(
+        r_ready
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceAncestralBoost)
+    );
+
+    // Cooldown (< 6s) suppresses Ancestral Boost; exact boundary (6s) and DoubleAncestral apply cleanly.
+    for (time, expected_echoes, expected_mult) in [(5.99, None, 1.), (6., Some(2.), 1.5)] {
+        let mut timed = strike.clone();
+        set_var(&mut timed, ScenarioVar::SecondsSinceAncestralBoost, time);
+        let r = checked(pack_eval(timed, &[MainHandAvgHit]));
+        approx(r.skill_use["ancestral_interval_seconds"], 6.);
+        assert_eq!(
+            r.skill_use.get("ancestral_echoes").copied(),
+            expected_echoes
+        );
+        approx(r.metrics[&MainHandAvgHit], base_hit * expected_mult);
+    }
+
+    let mut doubled = strike.clone();
+    add_passives(
+        &mut doubled,
+        "dbl",
+        &[("double_ancestral_boost_effect", 1.)],
+    );
+    let r_dbl = checked(pack_eval(doubled, &[MainHandAvgHit]));
+    approx(r_dbl.skill_use["ancestral_effect_mult"], 200.);
+    approx(r_dbl.skill_use["ancestral_echoes"], 4.);
+
+    // Non-Strike Spear attacks (BDs 89, 97, 113) and CannotSpiritStrike (`BloodHuntPlayer`) do not boost.
+    for skill_id in [
+        "LightningSpearPlayer",
+        "GlacialLancePlayer",
+        "TwisterPlayer",
+        "BloodHuntPlayer",
+    ] {
+        let mut non_strike = skill(skill_id, 20);
+        non_strike.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
+        let r = pack_eval(non_strike.clone(), &[MainHandAvgHit]);
+        assert!(
+            !r.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.stat_id == TIMER),
+            "unexpected unsupported {TIMER} on {skill_id}: {:?}",
+            r.coverage_gate.unsupported
+        );
+        assert!(!r.skill_use.contains_key("ancestral_interval_seconds"));
+        assert!(!r.skill_use.contains_key("ancestral_echoes"));
+        assert!(!r.skill_use.contains_key("ancestral_effect_mult"));
+        assert!(
+            !r.relevant_vars
+                .contains(&ScenarioVar::SecondsSinceAncestralBoost)
+        );
+        add_passives(
+            &mut non_strike,
+            "anc_bonus",
+            &[("ancestral_boosted_attack_damage_+%", 50.)],
+        );
+        let r_with_bonus = pack_eval(non_strike, &[MainHandAvgHit]);
+        approx(
+            r_with_bonus.metrics[&MainHandAvgHit],
+            r.metrics[&MainHandAvgHit],
+        );
+    }
+
+    // Fail-closed: dual-wielding on a Strike, competing AncestralInterval, non-weapon, Squire, invalid roll.
+    let mut dw_strike = strike.clone();
+    dw_strike
+        .equipped_bases
+        .push((WeaponOff, ENDGAME_SWORD.into()));
+    assert_rejected_stat(
+        &pack_eval(dw_strike, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        TIMER,
+    );
+
+    let mut competing = strike.clone();
+    link_main_support(&mut competing, "SupportAncestralCallPlayer");
+    assert_rejected_stat(
+        &pack_eval(competing, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        TIMER,
+    );
+
+    let mut bad_passive = skill("MeleeSpearPlayer", 20);
+    bad_passive.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
+    bad_passive.skip_base_implicits = true;
+    add_passives(&mut bad_passive, "bad_anc", &[(TIMER, 6000.)]);
+    assert_rejected_stat(
+        &pack_eval(bad_passive, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        TIMER,
+    );
+
+    let mut bad_squire = physical(100.);
+    bad_squire.squire_weapons.push(main_hand(50., 1., 0.));
+    bad_squire.packet_targets.insert("sq-anc".into(), 2);
+    bad_squire
+        .packets
+        .push(local_roll("sq-anc", WeaponMain, TIMER, 6000.));
+    assert_rejected_stat(
+        &eval_build(bad_squire, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        TIMER,
+    );
+
+    let mut bad_zero = skill("MeleeSpearPlayer", 20);
+    bad_zero.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
+    bad_zero.skip_base_implicits = true;
+    bad_zero
+        .packets
+        .push(local_roll("zero-anc", WeaponMain, TIMER, 0.));
+    assert_rejected_stat(
+        &pack_eval(bad_zero, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        TIMER,
+    );
+}
+
+#[test]
+fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owning_hand() {
+    const ORNATE_KNIFE: &str = "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger6Endgame";
+    const RITUAL_DAGGER: &str = "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger8Endgame";
+    const LOCAL_LUCKY: &str = "local_damage_lucky_with_ambushing_skills";
+    const GLOBAL_CB: &str = "ambushing_strikes_inflict_corrupted_blood_%_damage_dealt";
+    const LOCAL_CB: &str = "local_ambushing_strikes_inflict_corrupted_blood_%_damage_dealt";
+    const PHYS_CB: &str = "local_inflict_%_of_physical_damage_as_corrupted_blood_on_hit";
+
+    // 1. Hand-checked Lucky Ambushing damage + global Ambushing Corrupted Blood on owning hand only.
+    let dagger_spec = |slot| WeaponSpec {
+        slot,
+        base_phys_min: 100.,
+        base_phys_max: 400.,
+        base_aps: 1.,
+        base_crit_pct: 0.,
+        ..Default::default()
+    };
+    let chaos_pkt = |id, slot| {
+        item_pkt(
+            id,
+            slot,
+            &[
+                ("local_minimum_added_chaos_damage", 50., true),
+                ("local_maximum_added_chaos_damage", 200., true),
+            ],
+        )
+    };
+    let mut dw = BuildSpec {
+        weapons: vec![dagger_spec(WeaponMain), dagger_spec(WeaponOff)],
+        packets: vec![
+            chaos_pkt("mh-chaos", WeaponMain),
+            chaos_pkt("oh-chaos", WeaponOff),
+            local_roll("mh-lucky", WeaponMain, LOCAL_LUCKY, 1.),
+            item_pkt("mh-global-cb", WeaponMain, &[(GLOBAL_CB, 35., false)]),
+        ],
+        ..Default::default()
+    };
+    // Absent Ambushing context: normal roll (250 + 125 = 375), no Corrupted Blood inflicted.
+    let r_off = checked(eval_build(dw.clone(), &[MainHandAvgHit, OffHandAvgHit]));
+    approx(r_off.metrics[&MainHandAvgHit], 375.);
+    approx(r_off.metrics[&OffHandAvgHit], 375.);
+    assert!(
+        !r_off
+            .skill_use
+            .contains_key("corrupted_blood_inflicted_on_hit")
+    );
+    assert!(
+        !r_off
+            .skill_use
+            .contains_key("off_hand_corrupted_blood_inflicted_on_hit")
+    );
+    assert!(r_off.relevant_conditions.contains(&ConditionKey::Ambushing));
+
+    // With Ambushing: MainHand is Lucky ((100+800)/3 + (50+400)/3 = 450); OffHand stays 375.
+    // Global 35% Ambushing Corrupted Blood uses total dealt hit damage (Phys + Chaos) per hand.
+    activate(&mut dw, ConditionKey::Ambushing);
+    let r_on = checked(eval_build(dw, &[MainHandAvgHit, OffHandAvgHit]));
+    approx(r_on.metrics[&MainHandAvgHit], 450.);
+    approx(r_on.metrics[&OffHandAvgHit], 375.);
+    approx(
+        r_on.skill_use["corrupted_blood_inflicted_on_hit"],
+        450. * 0.35,
+    );
+    approx(
+        r_on.skill_use["off_hand_corrupted_blood_inflicted_on_hit"],
+        375. * 0.35,
+    );
+
+    // 2. Local Ambushing Corrupted Blood isolates to the owning hand and combines cleanly with Phys-only CB.
+    let mut dw_local_cb = BuildSpec {
+        weapons: vec![dagger_spec(WeaponMain), dagger_spec(WeaponOff)],
+        packets: vec![
+            chaos_pkt("mh-chaos", WeaponMain),
+            chaos_pkt("oh-chaos", WeaponOff),
+            local_roll("mh-local-cb", WeaponMain, LOCAL_CB, 20.),
+            local_roll("mh-phys-cb", WeaponMain, PHYS_CB, 50.),
+        ],
+        ..Default::default()
+    };
+    let r_no_amb_cb = checked(eval_build(dw_local_cb.clone(), &[MainHandAvgHit]));
+    // Only Phys-only 50% of 250 = 125 applies without Ambushing; OffHand gets nothing.
+    approx(
+        r_no_amb_cb.skill_use["corrupted_blood_inflicted_on_hit"],
+        125.,
+    );
+    assert!(
+        !r_no_amb_cb
+            .skill_use
+            .contains_key("off_hand_corrupted_blood_inflicted_on_hit")
+    );
+    activate(&mut dw_local_cb, ConditionKey::Ambushing);
+    let r_amb_cb = checked(eval_build(dw_local_cb, &[MainHandAvgHit]));
+    // MainHand: 50% of 250 Phys (125) + 20% of 375 total (75) = 200; OffHand stays absent.
+    approx(r_amb_cb.skill_use["corrupted_blood_inflicted_on_hit"], 200.);
+    assert!(
+        !r_amb_cb
+            .skill_use
+            .contains_key("off_hand_corrupted_blood_inflicted_on_hit")
+    );
+
+    // 3. Locked pack integration: Ornate Knife + Ritual Dagger on Viper Strike, Malice passive on Sandblast,
+    // and DoesNotBreakStealth (`EtherealKnivesPlayer`) stays unable to Ambush.
+    let mut viper = skill("ViperStrikePlayer", 20);
+    viper.equipped_bases = vec![
+        (WeaponMain, ORNATE_KNIFE.into()),
+        (WeaponOff, RITUAL_DAGGER.into()),
+    ];
+    let r_viper_off = pack_eval(viper.clone(), &[MainHandAvgHit, OffHandAvgHit]);
+    assert!(
+        !r_viper_off
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == LOCAL_LUCKY || u.stat_id == LOCAL_CB)
+    );
+    assert!(
+        !r_viper_off
+            .skill_use
+            .contains_key("off_hand_corrupted_blood_inflicted_on_hit")
+    );
+    activate(&mut viper, ConditionKey::Ambushing);
+    let r_viper_on = pack_eval(viper, &[MainHandAvgHit, OffHandAvgHit]);
+    assert!(r_viper_on.metrics[&MainHandAvgHit] > r_viper_off.metrics[&MainHandAvgHit]);
+    approx(
+        r_viper_on.metrics[&OffHandAvgHit],
+        r_viper_off.metrics[&OffHandAvgHit],
+    );
+    assert!(
+        !r_viper_on
+            .skill_use
+            .contains_key("corrupted_blood_inflicted_on_hit")
+    );
+    assert!(r_viper_on.skill_use["off_hand_corrupted_blood_inflicted_on_hit"] > 0.);
+
+    let mut sandblast = skill("SandblastPlayer", 20);
+    sandblast.equipped_bases = vec![(WeaponMain, ENDGAME_SWORD.into())];
+    sandblast.skip_base_implicits = true;
+    sandblast.allocated_passives.push(8478); // Weapon Mastery: Malice (30% Ambushing CB)
+    let r_sb_off = pack_eval(sandblast.clone(), &[MainHandAvgHit]);
+    assert!(
+        !r_sb_off
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == GLOBAL_CB)
+    );
+    assert!(
+        !r_sb_off
+            .skill_use
+            .contains_key("corrupted_blood_inflicted_on_hit")
+    );
+    activate(&mut sandblast, ConditionKey::Ambushing);
+    let r_sb_on = pack_eval(sandblast, &[MainHandAvgHit]);
+    assert!(r_sb_on.skill_use["corrupted_blood_inflicted_on_hit"] > 0.);
+
+    // Ethereal Knives (`DoesNotBreakStealth`) cannot be Ambushing even when toggled.
+    let mut ek = skill("EtherealKnivesPlayer", 20);
+    ek.equipped_bases = vec![
+        (WeaponMain, ORNATE_KNIFE.into()),
+        (WeaponOff, RITUAL_DAGGER.into()),
+    ];
+    ek.packets
+        .push(item_pkt("ek-cb-mh", WeaponMain, &[(GLOBAL_CB, 39., false)]));
+    ek.packets
+        .push(item_pkt("ek-cb-oh", WeaponOff, &[(GLOBAL_CB, 39., false)]));
+    let r_ek_off = pack_eval(ek.clone(), &[MainHandAvgHit, OffHandAvgHit]);
+    assert!(
+        !r_ek_off
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| matches!(u.stat_id.as_str(), LOCAL_LUCKY | LOCAL_CB | GLOBAL_CB))
+    );
+    assert!(
+        !r_ek_off
+            .relevant_conditions
+            .contains(&ConditionKey::Ambushing)
+    );
+    activate(&mut ek, ConditionKey::Ambushing);
+    let r_ek_on = pack_eval(ek, &[MainHandAvgHit, OffHandAvgHit]);
+    approx(
+        r_ek_on.metrics[&MainHandAvgHit],
+        r_ek_off.metrics[&MainHandAvgHit],
+    );
+    approx(
+        r_ek_on.metrics[&OffHandAvgHit],
+        r_ek_off.metrics[&OffHandAvgHit],
+    );
+    assert!(
+        !r_ek_on
+            .skill_use
+            .contains_key("corrupted_blood_inflicted_on_hit")
+    );
+    assert!(
+        !r_ek_on
+            .skill_use
+            .contains_key("off_hand_corrupted_blood_inflicted_on_hit")
+    );
+
+    // 4. Spells do not gain Ambushing Attack Corrupted Blood or local Ambushing Lucky Damage.
+    let mut sp = fire_spell();
+    add_passives(&mut sp, "sp-cb", &[(GLOBAL_CB, 30.)]);
+    activate(&mut sp, ConditionKey::Ambushing);
+    let r_sp = checked(eval_build(sp, &[MainHandAvgHit]));
+    assert!(
+        !r_sp
+            .skill_use
+            .contains_key("corrupted_blood_inflicted_on_hit")
+    );
+
+    // 5. Fail-closed: local_* on global Player passive or Squire, or non-positive/invalid values.
+    for stat in [LOCAL_LUCKY, LOCAL_CB] {
+        let mut bad_global = physical(100.);
+        add_passives(&mut bad_global, "bad-global", &[(stat, 1.)]);
+        assert_rejected_stat(
+            &eval_build(bad_global, &[MainHandAvgHit]),
+            "unexecuted_mod_key",
+            stat,
+        );
+
+        let mut bad_squire = physical(100.);
+        bad_squire.squire_weapons.push(main_hand(50., 1., 0.));
+        bad_squire.packet_targets.insert("sq-amb".into(), 2);
+        bad_squire
+            .packets
+            .push(local_roll("sq-amb", WeaponMain, stat, 1.));
+        assert_rejected_stat(
+            &eval_build(bad_squire, &[MainHandAvgHit]),
+            "unexecuted_mod_key",
+            stat,
+        );
+    }
+
+    let mut bad_zero_cb = physical(100.);
+    add_passives(&mut bad_zero_cb, "bad-zero-cb", &[(GLOBAL_CB, 0.)]);
+    assert_rejected_stat(
+        &eval_build(bad_zero_cb, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        GLOBAL_CB,
+    );
 }
