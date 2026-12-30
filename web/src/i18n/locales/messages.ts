@@ -1747,6 +1747,7 @@ export const messages = {
   "local.life_cost": ["Upfront life cost", "预付生命消耗", "預付生命消耗"],
   "local.conditional_life_cost": ["Additional life paid", "额外支付的生命", "額外支付的生命"],
   "local.delayed_life_loss_pct": ["Hit life loss deferred over 4 s", "击中导致的生命损失中延后 4 秒分摊的比例", "擊中造成的生命損失中延後 4 秒分攤的比例"],
+  "local.ehp_before_delayed_damage": ["Effective HP before delayed damage", "计入延迟伤害前的有效生命", "計入延遲傷害前的有效生命"],
   "local.delayed_hit_damage_pct": [
     "Delayed hit damage taken after delay",
     "击中受伤延后承受的该次击中伤害比例",

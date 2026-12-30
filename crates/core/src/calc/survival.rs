@@ -1541,14 +1541,28 @@ impl<'a> SurvivalPass<'a> {
             for (value, reduction) in hit.iter_mut().zip(prevented) {
                 *value *= 1. - chance * reduction;
             }
-            let drain = model.drain_ratio(hit, capacity(1.)) * (1.0 + delayed_hit);
             let eff_block = (self.out.block_chance / 100.0) * (1.0 - block_dmg_taken);
             let hp = ((1.0 - self.out.evade_chance? / 100.0) * (1.0 - eff_block)).max(1e-9);
-            Some(if drain == 0.0 {
-                f64::INFINITY
-            } else {
-                (dmg.iter().sum::<f64>() / drain) / hp
-            })
+            let incoming = dmg.iter().sum::<f64>();
+            let ehp = |drain: f64| {
+                if drain == 0. {
+                    f64::INFINITY
+                } else {
+                    (incoming / drain) / hp
+                }
+            };
+            // Compare the same expected hit before and after the deferred loss comes due.
+            if setup.delayed > 0. || delayed_hit > 0. {
+                let immediate = ehp(model.drain_ratio(hit, [full_pool, chaos_pool]));
+                if immediate.is_finite() {
+                    self.snap
+                        .skill_use
+                        .insert("ehp_before_delayed_damage".into(), immediate);
+                }
+            }
+            Some(ehp(
+                model.drain_ratio(hit, capacity(1.)) * (1.0 + delayed_hit)
+            ))
         });
 
         if let Some(pool) = setup.nightguard {

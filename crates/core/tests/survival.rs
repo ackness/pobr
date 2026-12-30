@@ -1498,6 +1498,10 @@ fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
         ];
         let r = assert_pack(b.clone(), expected);
         approx(r.skill_use["chaos_hit_life_loss_per_second"], pct);
+        approx(
+            r.skill_use["ehp_before_delayed_damage"],
+            r.metrics[&PhysMaxHit],
+        );
     }
     add_stat(&mut b, "ward", "base_maximum_ward", 200.);
     for (hit, loss) in [(4600., 999.), (4900., 1000.)] {
@@ -4416,18 +4420,24 @@ fn chronomancer_phased_form_delayed_hit_ehp() {
     approx(r_no_hit.skill_use["delayed_hit_damage_pct"], 30.);
     approx(r_no_hit.skill_use["delayed_hit_delay_seconds"], 4.);
     assert!(!r_no_hit.skill_use.contains_key("delayed_hit_damage"));
+    assert!(!r_no_hit.skill_use.contains_key("ehp_before_delayed_damage"));
 
     chrono.scenario.enemy_accuracy = Some(1000.);
     set_physical_hit(&mut chrono, 1000.);
     let r_chrono = checked(eval_pack(&pack, chrono, &[PhysMaxHit, Ehp]));
     approx(r_chrono.metrics[&PhysMaxHit], 1000. / 0.70);
     approx(r_chrono.metrics[&Ehp], 1000. / 0.91);
+    approx(
+        r_chrono.skill_use["ehp_before_delayed_damage"],
+        1000. / 0.70,
+    );
     approx(r_chrono.skill_use["delayed_hit_damage"], 210.);
 
     // Standalone delayed-hit stat without -30% less damage taken deals 1.00 H now + 0.30 H after 4s.
     let delayed_stat = "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit";
     let mut standalone_delayed = BuildSpec {
         base_life: 1000.,
+        base_block_chance: 20.,
         skip_base_implicits: true,
         ..passive_build("delayed_only", &[(delayed_stat, 30.)])
     };
@@ -4435,7 +4445,8 @@ fn chronomancer_phased_form_delayed_hit_ehp() {
     set_physical_hit(&mut standalone_delayed, 1000.);
     let r_sd = checked(eval_pack(&pack, standalone_delayed, &[PhysMaxHit, Ehp]));
     approx(r_sd.metrics[&PhysMaxHit], 1000.);
-    approx(r_sd.metrics[&Ehp], 1000. / 1.30);
+    approx(r_sd.metrics[&Ehp], 1000. / 1.30 / 0.8);
+    approx(r_sd.skill_use["ehp_before_delayed_damage"], 1000. / 0.8);
     approx(r_sd.skill_use["delayed_hit_damage"], 300.);
 
     // Conditional delayed-hit mod must not false-flag `invalid_delayed_hit_damage` when inactive,
@@ -4454,6 +4465,7 @@ fn chronomancer_phased_form_delayed_hit_ehp() {
     approx(r_cd_off.metrics[&Ehp], 1000.);
     assert!(!r_cd_off.skill_use.contains_key("delayed_hit_damage_pct"));
     assert!(!r_cd_off.skill_use.contains_key("delayed_hit_damage"));
+    assert!(!r_cd_off.skill_use.contains_key("ehp_before_delayed_damage"));
 
     activate(&mut cond_delayed, ConditionKey::WhileMoving);
     let r_cd_on = checked(eval_pack(&pack, cond_delayed, &[PhysMaxHit, Ehp]));

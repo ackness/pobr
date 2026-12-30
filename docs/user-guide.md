@@ -253,7 +253,7 @@ Enter the incoming damage before the critical bonus. Leave **Incoming critical d
 
 With **Sorcery Ward** active, maximum hit and EHP start with one full barrier. Its capacity uses your Armour and Evasion before hit-specific adjustments. Only elemental hits draw from it unless Ceremonial Ablution extends it to physical and chaos hits. All covered damage types share that capacity. For combinations with companion redirection, PoBR assumes the barrier absorbs damage first. That ordering still needs an in-game check. The skill details show the recharge delay. PoBR does not simulate refills during combat.
 
-For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP includes the life still owed over four seconds. The chaos hit example shows that loss per second separately.
+For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP includes the life still owed over four seconds. For Phased Form, EHP includes the extra damage due after four seconds. **Effective HP before delayed damage** shows the same expected hit with only its immediate cost. Both EHP values include avoidance. The chaos hit example shows deferred life loss per second separately.
 
 For Mountain’s Teachings, enter the stacks held before the hit. An optional time since the last gain expires the whole stack. Armour and resistances apply before the small-hit limit. A mixed hit must qualify as a whole. The gain per enemy Power is a forecast at the current cap.
 
