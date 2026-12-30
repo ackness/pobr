@@ -151,14 +151,18 @@ impl super::StatSnapshot {
 
     pub(super) fn vampiric_boost(
         &mut self,
-        mods: &super::ModStore,
+        actors: &super::ActorInputs,
         ctx: T,
         types: &[String],
         out: &mut BTreeMap<String, f64>,
     ) {
         use crate::{ScenarioVar as V, TargetSel, resolve::has_ci};
-        let p = mods.view(TargetSel::Player, self);
-        let interval = p.base(K::VampiricBoostInterval, ctx);
+        let p = actors.mods.view(TargetSel::Player, self);
+        let local = actors
+            .attack_hands()
+            .first()
+            .map_or(0., |w| w.lw.vampiric_interval);
+        let interval = p.base(K::VampiricBoostInterval, ctx).max(local);
         if interval > 0. {
             out.insert("vampiric_boost_interval_seconds".into(), interval);
         }

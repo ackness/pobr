@@ -1033,6 +1033,7 @@ impl ModKey {
                     mode == AggMode::Base && req == TagMask::ATTACK
                 }
                 Self::ImpalesOnHit => mode == AggMode::Base,
+                Self::VampiricBoostInterval => mode == AggMode::Base && req == TagMask::STRIKE,
                 _ => false,
             },
             TargetSel::Player | TargetSel::SupportedSkill | TargetSel::BuffOwner => match self {

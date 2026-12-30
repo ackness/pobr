@@ -8176,6 +8176,26 @@ fn wave2b_main_supports_cascade_vampirism_sharpened_blazing_nova() {
     let st_ref_leech =
         checked(pack_eval(strike_ref, &[MainHandAvgHit])).skill_use["unresisted_life_leech"];
 
+    let timer = "local_weapon_implicit_strikes_are_vampirically_boosted_once_every_x_ms";
+    let mut local = strike.clone();
+    local
+        .packets
+        .push(local_roll("sword", WeaponMain, timer, 6000.));
+    for (time, multiplier) in [(5.99, 1.), (6., 1.3)] {
+        set_var(&mut local, ScenarioVar::SecondsSinceVampiricBoost, time);
+        let result = checked(pack_eval(local.clone(), &[MainHandAvgHit]));
+        approx(
+            result.metrics[&MainHandAvgHit],
+            r_st_base.metrics[&MainHandAvgHit] * multiplier,
+        );
+    }
+    local.equipped_bases.push((WeaponOff, ENDGAME_SWORD.into()));
+    assert_rejected_stat(
+        &pack_eval(local, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        timer,
+    );
+
     let mut st_vamp = strike.clone();
     link_main_support(&mut st_vamp, "SupportVampirismPlayer");
     add_passives(

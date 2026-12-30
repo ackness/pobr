@@ -62,6 +62,7 @@ pub(crate) struct LocalWeaponMods {
     pub(super) attack_chain_chance: f64,
     pub(super) impales_on_hit: f64,
     pub(super) corrupted_blood_on_hit_pct: f64,
+    pub(super) vampiric_interval: f64,
     ally_rally_pct: f64,
     pub(super) purify_chance: f64,
     pub(super) physical_leech: [f64; 2],
@@ -97,6 +98,9 @@ impl LocalWeaponMods {
         ev: f64,
     ) -> bool {
         match key {
+            ModKey::VampiricBoostInterval if self.vampiric_interval == 0. && ev > 0. => {
+                self.vampiric_interval = ev
+            }
             ModKey::LocalWeaponPhysPct => self.phys_pct += ev,
             ModKey::LocalBaseSplit(dt)
                 if (0.0..=100.0 - self.base_split.iter().sum::<f64>()).contains(&ev) =>
@@ -544,6 +548,27 @@ impl<'a> ActorBuildCtx<'a> {
                 && v0 >= 1.
                 && v0.fract() == 0.)
                 .into();
+        }
+        if key == ModKey::VampiricBoostInterval && target == TargetSel::SelfItem {
+            // The one shared timer cannot represent alternating hands or independent boosts.
+            return (!scope.is_squire_pkt
+                && self.build.attack_base.is_none()
+                && self.build.weapons.len() == 1
+                && self
+                    .ctx
+                    .matches(TagMask::STRIKE, TagMask::TOTEM | TagMask::TRIGGERED)
+                && !crate::resolve::has_ci(&self.build.active_skill_types, "UsedByProxy")
+                && !self.effects.iter().any(|(_, _, _, e)| {
+                    e.instance_id != bound.instance_id
+                        && matches!(
+                            e.op,
+                            EffectOp::Mod {
+                                key: ModKey::VampiricBoostInterval,
+                                ..
+                            }
+                        )
+                }))
+            .into();
         }
         if target == TargetSel::Shade {
             let ok = key == ModKey::HitDamageRedirect

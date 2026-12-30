@@ -212,6 +212,7 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_critical_strike_chance_+%", K::LocalWeaponCritPct, INC, TM::NONE),
         ("local_critical_strike_multiplier_+", K::LocalWeaponCritMult, PERCENT, TM::NONE),
         ("local_accuracy_rating", K::LocalWeaponAccuracy, FLAT, TM::NONE),
+        ("local_weapon_implicit_strikes_are_vampirically_boosted_once_every_x_ms", K::VampiricBoostInterval, MILLISECONDS, TM::STRIKE),
         ("local_weapon_range_+", K::MeleeRange, FLAT, TM::NONE),
         ("local_+%_weapon_range", K::MeleeRange, INC, TM::NONE),
         ("local_weapon_no_physical_damage", K::Flag(F::LocalWeaponNoPhys), FLAG, TM::NONE),

@@ -911,7 +911,7 @@ fn settle_pre_hit_state(
         skill_use,
     );
     snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, skill_use);
-    snap.vampiric_boost(&actors.mods, ctx, &build.active_skill_types, skill_use);
+    snap.vampiric_boost(actors, ctx, &build.active_skill_types, skill_use);
     settle_barrage_and_ash(build, actors, snap, ctx);
 
     let player = actors.mods.view(TargetSel::Player, snap);
