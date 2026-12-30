@@ -28,9 +28,10 @@ function SkillControls() {
     enemyTier, setEnemyTier, setActiveRoute,
   } = useBuild();
   const activeSkillId = build.skill_level?.[0];
+  const reportSkill = evalReport?.skill_level;
   const resolvedLevel =
-    evalReport?.skill_level?.[0] === activeSkillId
-      ? evalReport.skill_level[1]
+    activeSkillId && reportSkill?.[0] === activeSkillId
+      ? reportSkill[1]
       : build.linked_group_active_gems?.length
         ? null
         : (build.skill_level?.[1] ?? 20);

@@ -2354,3 +2354,23 @@ test("ResultsRail omits placeholder grant level before Core normalizes and rende
   expect(settledText).toContain("ChaosFrogExplosionPlayer Lv.20");
   expect(settledText).not.toContain("Lv.14");
 });
+
+test("ResultsRail renders safely with passives and no active skill before and after eval", async () => {
+  const pendingEval = pendingRequest<EvalReport>();
+  const ws = createBlankWorkspace("NoSkill");
+  ws.builds[0].stages[0].build = {
+    ...createBlankBuild(),
+    skill_level: null,
+    allocated_passives: [1],
+  };
+  await using app = createWorkbench({
+    eval: mock((_build, _metrics, signal) => pendingEval.wait(signal)),
+  });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(ResultsRail));
+  await edit(() => { void tabs.a.runEval(); });
+  expect(app.container.textContent ?? "").toContain(en["overview.diagNoSkill"]);
+
+  await pendingEval.resolve(evaluation(0));
+  expect(app.container.textContent ?? "").toContain(en["overview.diagNoSkill"]);
+});
