@@ -6177,10 +6177,11 @@ fn track1c_charge_double_effect_cloud_fork_and_squire_curse_gates() {
     };
     link_main_support(&mut pba, "SupportForkPlayer");
     let pba_missing = data.eval(pba.clone(), &[PoisonDps]);
+    assert_no_unsupported_stat(&pba_missing, "projectiles_fork");
     assert_rejected_stat(
         &pba_missing,
         "missing_scenario_input:projectile",
-        "projectiles_fork",
+        "support_fork_forked_projectile_damage_+%_final",
     );
     pba.scenario.projectile = Some(pobr_core::ProjectilePath {
         forked: false,

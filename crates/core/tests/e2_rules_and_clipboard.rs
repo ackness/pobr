@@ -319,13 +319,11 @@ fn local_attack_chain_chance_is_self_item_and_isolated_per_hand() {
     let r_single = common::checked(common::eval_build(single.clone(), &[MainHandAvgHit]));
     common::approx(r_single.skill_use["chain_chance_pct"], 35.);
 
-    // Missing projectile scenario fails closed with missing_scenario_input:projectile.
+    // Missing projectile scenario reports baseline chain chance without requiring a path.
     let mut no_path = single.clone();
     no_path.scenario.projectile = None;
-    common::assert_reason(
-        &common::eval_build(no_path, &[MainHandAvgHit]),
-        "missing_scenario_input:projectile",
-    );
+    let r_no_path = common::checked(common::eval_build(no_path, &[MainHandAvgHit]));
+    common::approx(r_no_path.skill_use["chain_chance_pct"], 35.);
 
     // Non-weapon slot (armour / passive) fails closed as unexecuted_mod_key.
     let mut bad_slot = make_proj(vec![common::main_hand(100., 1., 5.)]);
