@@ -378,7 +378,10 @@ impl StatSnapshot {
             ScenarioVar::SacrificialFlames
             | ScenarioVar::ElementalSkillsUsedLastEightSeconds
             | ScenarioVar::WhirlwindStages => value.floor().clamp(0., 3.),
-            ScenarioVar::EarthenPillars => value.floor().max(0.),
+            ScenarioVar::EarthenPillars
+            | ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds
+            | ScenarioVar::CrossbowBoltsReloadedLastFourSeconds
+            | ScenarioVar::CrossbowBoltsReloadedLastEightSeconds => value.floor().max(0.),
             ScenarioVar::NearbyBuriedBlades => value.floor().clamp(0., 5.),
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,

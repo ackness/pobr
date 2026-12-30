@@ -563,6 +563,8 @@ pub enum ModKey {
     LifeCostDamagePct,
     Speed,
     ReloadSpeed,
+    InstantReloadChance,
+    CrossbowAmmoConserveChance,
     CrossbowBolts,
     BaseProjectiles,
     ExtraProjectiles,
@@ -800,6 +802,12 @@ impl ModKey {
                 && (req != TagMask::NONE || mode != AggMode::Base))
             || (matches!(self, Self::GuardOnBlockPct | Self::DelayedHitDamagePct)
                 && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::NONE))
+            || (self == Self::InstantReloadChance
+                && (!player_or_skill || mode != AggMode::Base || req != TagMask::CROSSBOW))
+            || (self == Self::CrossbowAmmoConserveChance
+                && (!player_or_skill
+                    || mode != AggMode::Base
+                    || req != (TagMask::ATTACK | TagMask::CROSSBOW)))
             || (self == Self::CharmManaDrainPct
                 && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::CHARM))
             || (self == Self::CorruptedBloodOnHitPct

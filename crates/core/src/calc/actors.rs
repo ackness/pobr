@@ -997,12 +997,19 @@ impl<'a> ActorBuildCtx<'a> {
                 scope.is_src
                     && v0 > 0.
                     && self.build.can_hit()
-                    && self.has_mod(
+                    && (self.has_mod(
                         ModKey::KnockbackDistance,
                         TagMask::NONE,
                         Some(&bound.instance_id),
-                    )
+                    ) || self.has_mod(
+                        ModKey::OnHitChance,
+                        TagMask::KNOCKBACK,
+                        Some(&bound.instance_id),
+                    ))
             }
+            ModKey::CrossbowAmmoConserveChance if scope.is_src => self
+                .ctx
+                .matches(TagMask::ATTACK | TagMask::CROSSBOW, TagMask::GRENADE),
             ModKey::LightningArrowTargets => {
                 scope.pkt_flags & PKT_ACTIVE != 0
                     && v0 > 0.

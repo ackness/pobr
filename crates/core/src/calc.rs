@@ -1759,6 +1759,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Rain" => TM::RAIN,
             "Fragment" => TM::FRAGMENT,
             "Bow" => TM::BOW,
+            "CrossbowSkill" | "CrossbowAmmoSkill" => TM::CROSSBOW,
             "Area" => TM::AREA,
             "Channel" => TM::CHANNEL,
             "Cascadable" => TM::CASCADABLE,
@@ -2193,6 +2194,7 @@ fn apply_xbow_reload_cap(
     p: ModView<'_>,
     skill_ctx: TagMask,
     combined_aps: f64,
+    row: &mut BTreeMap<String, f64>,
 ) -> f64 {
     let uses_xbow_reload = build.spell_base.is_none()
         && !p.flag(FlagId::CrossbowNoAmmo, skill_ctx)
@@ -2207,10 +2209,30 @@ fn apply_xbow_reload_cap(
     let Some(reload_ms) = build.skill_reload_time_ms.filter(|&r| r > 0.0) else {
         return combined_aps;
     };
-    let (b_add, _, _, b_ov, ..) = p.agg(ModKey::CrossbowBolts, skill_ctx | TagMask::CROSSBOW);
+    let reload_ctx = skill_ctx | TagMask::CROSSBOW;
+    let (b_add, _, _, b_ov, ..) = p.agg(ModKey::CrossbowBolts, reload_ctx);
     let bolts = (b_ov.unwrap_or(1.0) + b_add).max(1.0);
     let reload_s = (reload_ms / 1000.0) / p.mult(ModKey::ReloadSpeed, skill_ctx).max(0.01);
-    combined_aps.min(bolts / (bolts / combined_aps + reload_s))
+    let instant_pct = p
+        .base(ModKey::InstantReloadChance, reload_ctx)
+        .clamp(0.0, 100.0);
+    let conserve_pct = p
+        .base(ModKey::CrossbowAmmoConserveChance, reload_ctx)
+        .clamp(0.0, 100.0);
+    if instant_pct > 0.0 {
+        row.insert("instant_reload_chance_pct".into(), instant_pct);
+    }
+    if conserve_pct > 0.0 {
+        row.insert("ammo_conservation_chance_pct".into(), conserve_pct);
+    }
+    let expected_reload_s = reload_s * (1.0 - instant_pct / 100.0);
+    let consume_prob = 1.0 - conserve_pct / 100.0;
+    if consume_prob <= 0.0 || expected_reload_s <= 0.0 {
+        return combined_aps;
+    }
+    // Each shot consumes ammo with probability (1 - q), giving bolts / (1 - q) expected shots per clip.
+    let expected_shots = bolts / consume_prob;
+    combined_aps.min(expected_shots / (expected_shots / combined_aps + expected_reload_s))
 }
 
 fn stage4_rates(
@@ -2284,7 +2306,7 @@ fn stage4_rates(
     );
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
     if combined_aps > 0.0 && build.fixed_trigger_rate.is_none() {
-        combined_aps = apply_xbow_reload_cap(build, p, skill_ctx, combined_aps);
+        combined_aps = apply_xbow_reload_cap(build, p, skill_ctx, combined_aps, row);
         combined_aps = cooldown.limit(combined_aps);
     }
 

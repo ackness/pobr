@@ -11717,3 +11717,362 @@ fn weapon_and_slam_stats_reject_invalid_owners_and_values() {
         "weaponmaster_skills_can_only_trigger_up_to_X_buried_blades",
     );
 }
+
+#[test]
+fn innate_knockback_limits_settle_while_unverified_distance_scaling_fails_closed() {
+    let metrics = [MainHandAvgHit, KnockbackChance];
+    for (id, level, limit_m) in [
+        ("IceNovaPlayer", 21, 2.0),
+        ("CrushingEarthPlayer", 19, 12.0),
+    ] {
+        let r = pack_eval(skill(id, level), &metrics);
+        common::assert_no_unsupported_stat(&r, "generic_knockback_distance_limit");
+        approx(r.skill_use["knockback_distance_limit_m"], limit_m);
+        approx(r.metrics[&KnockbackChance], 1.0);
+        assert_rejected_stat(
+            &r,
+            "unmapped_stat_id",
+            "generic_knockback_+%_final_at_min_distance",
+        );
+        assert_rejected_stat(
+            &r,
+            "unmapped_stat_id",
+            "generic_knockback_+%_final_at_max_distance",
+        );
+    }
+
+    // Ineligible: no innate knockback (WyvernDevour) or non-damaging hit.
+    let wyvern = pack_eval(skill("WyvernDevourPlayer", 20), &metrics);
+    assert_rejected_stat(
+        &wyvern,
+        "unexecuted_mod_key",
+        "generic_knockback_distance_limit",
+    );
+    assert!(!wyvern.skill_use.contains_key("knockback_distance_limit_m"));
+
+    let mut no_hit = physical(100.0);
+    no_hit.deals_no_damage = true;
+    no_hit.packets.push(common::skill_pkt(
+        "active_skill:no_hit_kb",
+        "NoHitKb",
+        &[
+            ("global_knockback", 1.0),
+            ("generic_knockback_distance_limit", 20.0),
+        ],
+    ));
+    let r_no_hit = eval_build(no_hit, &metrics);
+    assert_rejected_stat(
+        &r_no_hit,
+        "unexecuted_mod_key",
+        "generic_knockback_distance_limit",
+    );
+    assert!(
+        !r_no_hit
+            .skill_use
+            .contains_key("knockback_distance_limit_m")
+    );
+}
+
+#[test]
+fn crossbow_reload_ammo_bolt_pierce_and_barrage_blockers() {
+    // 1. Hand-checked instant reload and ammo conservation math on a 2.0 APS, 1000ms reload cycle.
+    let mut xbow = physical(100.0);
+    xbow.weapons[0].base_aps = 2.0;
+    xbow.skill_reload_time_ms = Some(1000.0);
+    assert_values(xbow.clone(), [(CombinedAps, 1.0 / 1.5)]);
+
+    let mut instant = xbow.clone();
+    add_stat(
+        &mut instant,
+        "inst",
+        "%_chance_for_crossbow_reload_to_be_instant",
+        30.0,
+    );
+    let r_inst = checked(eval_build(instant.clone(), &[CombinedAps]));
+    approx(r_inst.metrics[&CombinedAps], 1.0 / 1.2);
+    approx(r_inst.skill_use["instant_reload_chance_pct"], 30.0);
+
+    add_stat(
+        &mut instant,
+        "inst_full",
+        "%_chance_for_crossbow_reload_to_be_instant",
+        70.0,
+    );
+    let r_inst_full = checked(eval_build(instant, &[CombinedAps]));
+    approx(r_inst_full.metrics[&CombinedAps], 2.0);
+    approx(r_inst_full.skill_use["instant_reload_chance_pct"], 100.0);
+
+    // Conditional ammo conservation requires ReloadedRecently; inactive leaves cycle unchanged.
+    let mut conserve = xbow.clone();
+    add_stat(
+        &mut conserve,
+        "reusable",
+        "crossbow_attack_%_chance_to_not_consume_ammo_if_reloaded_recently",
+        30.0,
+    );
+    let r_inactive = checked(eval_build(conserve.clone(), &[CombinedAps]));
+    assert!(
+        r_inactive
+            .relevant_conditions
+            .contains(&ConditionKey::ReloadedRecently)
+    );
+    approx(r_inactive.metrics[&CombinedAps], 1.0 / 1.5);
+    assert!(
+        !r_inactive
+            .skill_use
+            .contains_key("ammo_conservation_chance_pct")
+    );
+
+    activate(&mut conserve, ConditionKey::ReloadedRecently);
+    let r_active = checked(eval_build(conserve.clone(), &[CombinedAps]));
+    approx(r_active.metrics[&CombinedAps], 1.0 / 1.2);
+    approx(r_active.skill_use["ammo_conservation_chance_pct"], 30.0);
+
+    // Combined: 2 bolts, 50% conservation (4 expected shots), 30% instant reload (0.7s expected reload).
+    add_passives(
+        &mut conserve,
+        "combo",
+        &[
+            ("base_number_of_crossbow_bolts", 2.0),
+            ("crossbow_attack_%_chance_to_not_consume_ammo", 20.0),
+            ("%_chance_for_crossbow_reload_to_be_instant", 30.0),
+        ],
+    );
+    let r_combo = checked(eval_build(conserve, &[CombinedAps]));
+    approx(r_combo.metrics[&CombinedAps], 4.0 / 2.7);
+    approx(r_combo.skill_use["instant_reload_chance_pct"], 30.0);
+    approx(r_combo.skill_use["ammo_conservation_chance_pct"], 50.0);
+
+    // 100% ammo conservation never reloads.
+    let mut infinite_ammo = xbow;
+    add_stat(
+        &mut infinite_ammo,
+        "inf",
+        "crossbow_attack_%_chance_to_not_consume_ammo",
+        100.0,
+    );
+    let r_inf = checked(eval_build(infinite_ammo, &[CombinedAps]));
+    approx(r_inf.metrics[&CombinedAps], 2.0);
+    approx(r_inf.skill_use["ammo_conservation_chance_pct"], 100.0);
+
+    // 2. Pack crossbow, Full Salvo, Fresh Clip / Rapid Clip, and bolt pierce.
+    let pack = load_pack();
+    let xbow_base = first_crossbow(&pack).expect("pack must contain a crossbow");
+    let xbow_item = weapon_without_implicits(&xbow_base.id);
+    let xbow_skill = |id: &str, lvl| BuildSpec {
+        skill_level: Some((id.into(), lvl)),
+        ..xbow_item.clone()
+    };
+
+    // Full Salvo: scales crossbow damage by floored count, zero when unset, inert on non-crossbow.
+    let mut salvo = xbow_item.clone();
+    add_stat(
+        &mut salvo,
+        "salvo",
+        "crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds",
+        25.0,
+    );
+    let r_salvo_0 = checked(eval_pack(&pack, salvo.clone(), &[MainHandAvgHit]));
+    assert!(
+        r_salvo_0
+            .relevant_vars
+            .contains(&ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds)
+    );
+    set_var(
+        &mut salvo,
+        ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds,
+        3.9,
+    );
+    let r_salvo_3 = checked(eval_pack(&pack, salvo.clone(), &[MainHandAvgHit]));
+    approx(
+        r_salvo_3.metrics[&MainHandAvgHit],
+        r_salvo_0.metrics[&MainHandAvgHit] * 1.75,
+    );
+    set_var(
+        &mut salvo,
+        ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds,
+        -2.0,
+    );
+    approx(
+        checked(eval_pack(&pack, salvo, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        r_salvo_0.metrics[&MainHandAvgHit],
+    );
+
+    let mut non_xbow_salvo = physical(100.0);
+    add_stat(
+        &mut non_xbow_salvo,
+        "salvo",
+        "crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds",
+        25.0,
+    );
+    set_var(
+        &mut non_xbow_salvo,
+        ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds,
+        4.0,
+    );
+    assert_hit(non_xbow_salvo, 100.0);
+
+    // Fresh Clip (8s, 1%/bolt) & Rapid Clip (4s, 2%/bolt) on a real crossbow skill.
+    for (support, var, count, expected_mult) in [
+        (
+            "SupportFreshClipPlayerTwo",
+            ScenarioVar::CrossbowBoltsReloadedLastFourSeconds,
+            10.7,
+            1.20,
+        ),
+        (
+            "SupportFreshClipPlayer",
+            ScenarioVar::CrossbowBoltsReloadedLastEightSeconds,
+            12.0,
+            1.12,
+        ),
+    ] {
+        let mut clip = with_support(xbow_skill("GalvanicRoundsPlayer", 20), support);
+        let r0 = eval_pack(&pack, clip.clone(), &[MainHandAvgHit]);
+        assert!(r0.relevant_vars.contains(&var));
+        set_var(&mut clip, var, count);
+        let r1 = eval_pack(&pack, clip, &[MainHandAvgHit]);
+        approx(
+            r1.metrics[&MainHandAvgHit],
+            r0.metrics[&MainHandAvgHit] * expected_mult,
+        );
+    }
+
+    // GalvanicRoundsAmmoPlayer (BD 100) + Rapid Clip + crossbow passives settle cleanly.
+    let mut ammo_build = with_support(
+        xbow_skill("GalvanicRoundsAmmoPlayer", 21),
+        "SupportFreshClipPlayerTwo",
+    );
+    ammo_build.allocated_passives.extend([7062, 33887, 53683]);
+    let r_ammo = eval_pack(&pack, ammo_build, &[CombinedDps]);
+    for stat in [
+        "crossbow_attack_%_chance_to_not_consume_ammo_if_reloaded_recently",
+        "crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds",
+        "%_chance_for_crossbow_reload_to_be_instant",
+        "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_4_seconds",
+    ] {
+        common::assert_no_unsupported_stat(&r_ammo, stat);
+    }
+
+    // Ineligible: Ammo Conservation support fails closed on spells and grenades; Rapid Clip does not scale spells.
+    for ineligible in [
+        with_support(skill("ArcPlayer", 20), "SupportAmmoConservationPlayer"),
+        with_support(
+            xbow_skill("ExplosiveGrenadePlayer", 20),
+            "SupportAmmoConservationPlayer",
+        ),
+    ] {
+        assert_rejected_stat(
+            &eval_pack(&pack, ineligible, &[CombinedAps]),
+            "inapplicable_support",
+            "SupportAmmoConservationPlayer",
+        );
+    }
+    for mut bad_src in [
+        skill("ArcPlayer", 20),
+        xbow_skill("ExplosiveGrenadePlayer", 20),
+    ] {
+        bad_src.packets.push(common::skill_pkt(
+            "active_skill:bad_ammo",
+            "BadAmmo",
+            &[("crossbow_attack_%_chance_to_not_consume_ammo", 20.0)],
+        ));
+        assert_rejected_stat(
+            &eval_pack(&pack, bad_src, &[CombinedAps]),
+            "unexecuted_mod_key",
+            "crossbow_attack_%_chance_to_not_consume_ammo",
+        );
+    }
+    let mut spell_clip = with_support(skill("ArcPlayer", 20), "SupportFreshClipPlayerTwo");
+    assert_rejected_stat(
+        &eval_pack(&pack, spell_clip.clone(), &[MainHandAvgHit]),
+        "inapplicable_support",
+        "SupportFreshClipPlayerTwo",
+    );
+    // Direct skill-scoped Rapid Clip stat still requires TagMask::CROSSBOW.
+    spell_clip.linked_supports.clear();
+    spell_clip.packets.push(common::skill_pkt(
+        "active_skill:spell_clip",
+        "ArcPlayer",
+        &[(
+            "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_4_seconds",
+            2.0,
+        )],
+    ));
+    let spell_base = checked(eval_pack(&pack, spell_clip.clone(), &[MainHandAvgHit]));
+    set_var(
+        &mut spell_clip,
+        ScenarioVar::CrossbowBoltsReloadedLastFourSeconds,
+        10.0,
+    );
+    approx(
+        checked(eval_pack(&pack, spell_clip, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        spell_base.metrics[&MainHandAvgHit],
+    );
+
+    // 3. Crossbow bolt pierce applies to crossbow bolt skills and rejects grenades / spells.
+    let mut bolt_pierce = xbow_skill("MeleeCrossbowPlayer", 20);
+    add_stat(
+        &mut bolt_pierce,
+        "bolt_p",
+        "crossbow_bolt_additional_number_of_targets_to_pierce",
+        1.0,
+    );
+    let r_bolt = eval_pack(&pack, bolt_pierce, &[MainHandAvgHit]);
+    common::assert_no_unsupported_stat(
+        &r_bolt,
+        "crossbow_bolt_additional_number_of_targets_to_pierce",
+    );
+    approx(r_bolt.skill_use["pierce_targets"], 1.0);
+
+    // Unverified crossbow_barrage_* and base_knockback_distance stay fail-closed on BD 101.
+    for stat in [
+        "projectiles_crossbow_barrage",
+        "crossbow_barrage_attack_time_ratio_%",
+        "crossbow_barrage_recoil_per_shot",
+        "crossbow_barrage_total_recoil_buff_count",
+        "crossbow_barrage_debuff_duration_ms",
+        "base_knockback_distance",
+    ] {
+        assert_rejected_stat(&r_bolt, "unmapped_stat_id", stat);
+    }
+
+    for non_bolt in [
+        xbow_skill("ExplosiveGrenadePlayer", 20),
+        skill("ArcPlayer", 20),
+    ] {
+        let mut b = non_bolt;
+        add_stat(
+            &mut b,
+            "bolt_p",
+            "crossbow_bolt_additional_number_of_targets_to_pierce",
+            1.0,
+        );
+        assert_rejected_stat(
+            &eval_pack(&pack, b, &[MainHandAvgHit]),
+            "unexecuted_mod_key",
+            "crossbow_bolt_additional_number_of_targets_to_pierce",
+        );
+    }
+
+    // Grenades (BD 96, 99) keep crossbow_barrage_* fail-closed and ignore crossbow reload passives.
+    for grenade_id in ["OilGrenadePlayer", "ExplosiveGrenadePlayer"] {
+        let mut g = xbow_skill(grenade_id, 20);
+        add_stat(
+            &mut g,
+            "inst",
+            "%_chance_for_crossbow_reload_to_be_instant",
+            30.0,
+        );
+        let r_g = eval_pack(&pack, g, &[CombinedAps]);
+        common::assert_no_unsupported_stat(&r_g, "%_chance_for_crossbow_reload_to_be_instant");
+        assert!(!r_g.skill_use.contains_key("instant_reload_chance_pct"));
+        for stat in [
+            "projectiles_crossbow_barrage",
+            "crossbow_barrage_attack_time_ratio_%",
+            "crossbow_barrage_uses_manual_cooldown_each_time",
+        ] {
+            assert_rejected_stat(&r_g, "unmapped_stat_id", stat);
+        }
+    }
+}

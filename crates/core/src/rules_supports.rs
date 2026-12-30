@@ -508,6 +508,27 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             vec![Tag::per_var(V::EarthenPillars, 1.)],
         )],
     )?;
+    for (id, var) in [
+        (
+            "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_4_seconds",
+            V::CrossbowBoltsReloadedLastFourSeconds,
+        ),
+        (
+            "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_8_seconds",
+            V::CrossbowBoltsReloadedLastEightSeconds,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![mt(
+                T::SupportedSkill,
+                K::Damage,
+                MORE,
+                TM::CROSSBOW,
+                vec![Tag::per_var(var, 1.)],
+            )],
+        )?;
+    }
     reg.register_single(
         "lose_%_of_life_es_and_mana_when_skill_is_used",
         vec![

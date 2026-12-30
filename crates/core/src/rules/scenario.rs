@@ -97,6 +97,7 @@ pub enum ConditionKey {
     BleedAggravated,
     WhileBleeding,
     ImpaledRecently,
+    ReloadedRecently,
     EnemyArmourBroken,
     EnemyArmourBrokenByYou,
     EnemyArmourSundered,
@@ -404,6 +405,9 @@ pub enum ScenarioVar {
     EsLostToHitsRecently,
     WhirlwindStages,
     EarthenPillars,
+    CrossbowAmmoTypesFiredLastTenSeconds,
+    CrossbowBoltsReloadedLastFourSeconds,
+    CrossbowBoltsReloadedLastEightSeconds,
 }
 
 impl ScenarioVar {

@@ -2161,6 +2161,8 @@ export const messages = {
   "local.lightning_arrow_extra_target_limit": ["Lightning Arrow extra target limit", "闪电箭矢额外目标上限", "閃電箭矢額外目標上限"],
   "local.lightning_arrow_extra_targets": ["Nearby targets Lightning Arrow can reach", "闪电箭矢能波及的附近目标数", "閃電箭矢可波及的附近目標數"],
   "local.knockback_distance_limit_m": ["Knockback distance limit (m)", "击退距离上限（米）", "擊退距離上限（公尺）"],
+  "local.instant_reload_chance_pct": ["Instant reload chance (%)", "立即装填几率（%）", "立即裝填機率（%）"],
+  "local.ammo_conservation_chance_pct": ["Chance to not consume ammunition (%)", "不消耗弹药几率（%）", "不消耗彈藥機率（%）"],
   "local.shield_bash_window_seconds": ["Shield Bash window (s)", "盾击可用时间（秒）", "盾擊可用時間（秒）"],
   "local.shield_bash_light_stun_pct": ["Shield Bash chance to Light Stun on hit", "盾击命中时造成轻度眩晕的几率", "盾擊命中時造成輕度暈眩的機率"],
   "local.raised_light_stun_threshold": ["Light Stun threshold with shield raised", "架盾时的轻度眩晕门槛", "舉盾時的輕度暈眩門檻"],

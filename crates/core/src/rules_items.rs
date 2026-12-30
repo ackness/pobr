@@ -484,6 +484,19 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("all_attacks_count_as_exerted", K::Flag(F::AllAttacksExerted), FLAG, TM::NONE),
         ("nearby_enemies_chilled_on_block", K::AilmentChance, FLAT, TM::CHILL),
     ])?;
+    // Crossbow bolts exclude grenade projectiles fired from a crossbow.
+    reg.register_single(
+        "crossbow_bolt_additional_number_of_targets_to_pierce",
+        vec![modifier(
+            T::Player,
+            K::Projectile(P::Pierces),
+            FLAT,
+            TM::ATTACK | TM::CROSSBOW,
+            TM::GRENADE,
+            ValueExpr::Slot(0),
+            vec![],
+        )],
+    )?;
     reg.register_single(
         "ascendancy_spell_deja_vu_spell_%_chance_to_reoccur_an_additional_time",
         vec![modifier(

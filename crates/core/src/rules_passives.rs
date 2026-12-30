@@ -71,6 +71,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("skill_speed_+%", K::Speed, INC, TM::NONE),
         ("reload_speed_+%", K::ReloadSpeed, INC, TM::NONE),
         ("active_skill_reload_speed_+%_final", K::ReloadSpeed, MORE, TM::NONE),
+        ("%_chance_for_crossbow_reload_to_be_instant", K::InstantReloadChance, PERCENT, TM::CROSSBOW),
+        ("crossbow_attack_%_chance_to_not_consume_ammo", K::CrossbowAmmoConserveChance, PERCENT, TM::ATTACK | TM::CROSSBOW),
         ("critical_strike_multiplier_+", K::CritMult, INC, TM::NONE),
         ("gain_arcane_surge_on_crit_%_chance", K::OnHitChance, PERCENT, TM::CRITICAL | TM::ARCANE_SURGE),
         ("oracle_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll", K::RerollCritLoss, (M::Base, U::NegatedPercent), TM::NONE),
@@ -538,6 +540,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("damage_vs_shocked_enemies_+%", K::HitDamage, INC, TM::NONE, C::EnemyShocked),
         ("damage_vs_enemies_on_low_life_+%", K::HitDamage, INC, TM::NONE, C::EnemyLowLife),
         ("knockback_chance_%_against_bleeding_enemies_with_hits", K::OnHitChance, PERCENT, TM::KNOCKBACK, C::EnemyBleeding),
+        ("crossbow_attack_%_chance_to_not_consume_ammo_if_reloaded_recently", K::CrossbowAmmoConserveChance, PERCENT, TM::ATTACK | TM::CROSSBOW, C::ReloadedRecently),
         ("maim_bleeding_enemies_on_hit_%", K::OnHitChance, PERCENT, TM::ATTACK | TM::MAIM, C::EnemyBleeding),
         ("active_skill_knockback_distance_+%_final_while_dual_wielding", K::KnockbackDistance, MORE, TM::ATTACK, C::DualWielding),
         ("attack_damage_vs_bleeding_enemies_+%", K::Damage, INC, TM::ATTACK, C::EnemyBleeding),
@@ -611,6 +614,16 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("projectiles_pierce_enemies_with_fully_broken_armour", K::Projectile(P::PierceChance), PERCENT, TM::NONE, C::EnemyArmourBroken),
         ("sand_disk_damage_+%_final_against_frozen_enemies", K::SandDiskDamage, MORE, TM::NONE, C::EnemyFrozen),
     ])?;
+    reg.register_single(
+        "crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds",
+        vec![mt(
+            T::Player,
+            K::Damage,
+            INC,
+            TM::CROSSBOW,
+            vec![Tag::per_var(V::CrossbowAmmoTypesFiredLastTenSeconds, 1.)],
+        )],
+    )?;
     reg.register_single(
         "notable_knockback_distance_+%_final_for_blocked_hits",
         vec![m(T::Enemy, K::KnockbackDistance, MORE, TM::ACTIVE_BLOCK)],
