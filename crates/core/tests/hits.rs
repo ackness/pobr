@@ -3625,6 +3625,16 @@ fn local_defences_and_printed_totals_feed_the_same_shield() {
     assert_supported(&shown, "shield");
     b.allocated_passives.push(23005);
     approx(eval(b.clone()).metrics[&BlockChance], 35.);
+    // Renly's Training replaces a shield's base block and grants nothing on its own.
+    let mut unshielded = BuildSpec {
+        allocated_passives: vec![23005],
+        ..Default::default()
+    };
+    assert_pack(unshielded.clone(), [(BlockChance, 0.)]);
+    unshielded
+        .equipped_bases
+        .push((WeaponMain, BASIC_WAND.into()));
+    assert_pack(unshielded, [(BlockChance, 0.)]);
     b.allocated_passives.clear();
 
     let mut held = b.clone();

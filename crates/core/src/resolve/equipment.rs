@@ -701,7 +701,7 @@ impl ResolveCtx<'_> {
         }
     }
 
-    pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)]) {
+    pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)], shield_block: f64) {
         let out = &mut self.out;
         let uses_bgh_req_str = super::packet_sum(
             &out.packets,
@@ -741,14 +741,12 @@ impl ResolveCtx<'_> {
             out.base_es += es;
             out.base_ward += ward;
             if kind == S::Shield {
-                let (replace, n) = super::strip_stat_sum(
-                    &mut out.packets,
-                    "block_chance_from_equipped_shield_is_%",
-                );
-                out.resolved_slots += n;
-                out.base_block_chance =
-                    out.base_block_chance
-                        .max(if replace > 0. { replace } else { block });
+                let base_block = if shield_block > 0. {
+                    shield_block
+                } else {
+                    block
+                };
+                out.base_block_chance = out.base_block_chance.max(base_block);
             }
             out.item_armour_overrides.push(ArmourOverride(
                 slot,

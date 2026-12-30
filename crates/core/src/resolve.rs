@@ -2015,9 +2015,10 @@ impl<'a> ResolveCtx<'a> {
         crate::augments::resolve_filled_sockets(self.out, pack);
         self.resolve_hand_wraps(&gear);
         self.resolve_disabled_chest(&gear);
+        let shield_block = self.strip_sum("block_chance_from_equipped_shield_is_%");
         if !self.out.equipped_bases.is_empty() {
             self.resolve_sceptres(&gear);
-            self.resolve_defences(&gear);
+            self.resolve_defences(&gear, shield_block);
         }
     }
 
