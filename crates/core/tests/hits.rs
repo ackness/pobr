@@ -10008,4 +10008,28 @@ fn wave3a1_support_granted_hit_and_multi_set_tempest_companion_guards() {
         "unmodeled_buff_support",
         "support_slow_cast_spell_damage_+%_final",
     );
+
+    // When a support-granted damaging skill (`TriggeredSoulbreakerPlayer` from Soulbreaker)
+    // links through a non-damaging `single_grant` child (`ConvalescenceActivePlayer`), Pass 2's
+    // `bonus.granted` branch must also guard `!child_damages` so Profanity's chaos damage
+    // multiplier fails closed instead of being swallowed as inert.
+    let mut convalescence_soulbreaker = fire_spell();
+    convalescence_soulbreaker
+        .active_buffs
+        .push(level_20("ConvalescencePlayer"));
+    link_buff(
+        &mut convalescence_soulbreaker,
+        "ConvalescencePlayer",
+        "SupportSoulbreakerPlayer",
+    );
+    link_buff(
+        &mut convalescence_soulbreaker,
+        "ConvalescencePlayer",
+        "SupportProfanityPlayer",
+    );
+    assert_rejected_stat(
+        &run(convalescence_soulbreaker),
+        "unmodeled_buff_support",
+        "support_chaos_damage_+%_final_if_corpse_consumed_on_use",
+    );
 }

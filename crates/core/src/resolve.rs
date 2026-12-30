@@ -2950,6 +2950,7 @@ impl<'a> ResolveCtx<'a> {
                         child_links[i]
                             && child_bound
                             && !child_part_damages
+                            && !child_damages
                             && local.bind_companion_inert(&slot, child, self.registry, pack)
                     });
                 if !bound_inert {
