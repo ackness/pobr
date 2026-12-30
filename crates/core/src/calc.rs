@@ -646,6 +646,7 @@ pub(crate) struct AilmentsDot {
     pub ignite_dps: f64,
     pub ignite_mult: f64,
     pub ignite_chance: f64,
+    ignite_application: (DamageType, f64, f64),
     pub bleed_dps: f64,
     pub bleed_chance: f64,
     pub poison_dps: f64,

@@ -740,6 +740,32 @@ fn poison_sources_distinguish_hits_gas_and_spread() {
 }
 
 #[test]
+fn reflected_ignite_uses_one_application_and_the_players_fire_resistance() {
+    let mut b = spell_build(
+        &[Fire],
+        100.,
+        &[
+            ("ignites_reflected_to_self", 1.),
+            ("base_chance_to_ignite_%", 50.),
+            ("base_fire_damage_resistance_%", 25.),
+            ("base_self_ignite_duration_-%", 50.),
+            ("faster_burn_%", 25.),
+        ],
+    );
+    b.scenario.enemy_resists[Fire.idx()] = 60.;
+    let r = assert_values(b.clone(), [(IgniteDps, 5.), (FireRes, 25.)]);
+    let row = &r.self_effects["ignite"];
+    approx(row["reflected_dps_per_stack"], 20. * 1.25 * 0.75);
+    approx(row["reflected_duration_seconds"], 5. / 1.25 * 0.5);
+    let immune = with_mods(b, "immune", &[("base_cannot_be_ignited", 1.)]);
+    let blocked = assert_values(immune, [(IgniteDps, 5.)]);
+    approx(
+        blocked.self_effects["ignite"]["reflected_dps_per_stack"],
+        0.,
+    );
+}
+
+#[test]
 fn reflected_poison_uses_the_players_mitigation_and_observed_stacks() {
     use pobr_core::ScenarioVar::{PoisonStacksOnEnemy, PoisonStacksOnSelf};
     let reflected_poison = [

@@ -909,6 +909,7 @@ fn settle_wither(acx: &AilmentCtx<'_>, report: &mut BTreeMap<String, f64>) {
 }
 
 struct IgniteOutcome {
+    application: (DamageType, f64, f64),
     dps: f64,
     mult: f64,
     chance: f64,
@@ -939,7 +940,12 @@ fn settle_ignite(
         DamageType::Fire
     };
     let cannot_ignite = acx.blocked(ign_ctx) || acx.prohibited(ignite_dt);
-    let ignite_duration = acx.duration(TagMask::IGNITE, c.base_ignite_duration) / ign_f;
+    let duration = if acx.blocked(ign_ctx) {
+        0.
+    } else {
+        c.base_ignite_duration * acx.p.mult(ModKey::AilmentDuration, ign_ctx) / ign_f
+    };
+    let ignite_duration = duration * acx.snap.debuff_duration;
     if ignite_duration != c.base_ignite_duration {
         report.insert("ignite_duration_seconds".into(), ignite_duration);
     }
@@ -986,9 +992,11 @@ fn settle_ignite(
     let total = buildup_per_second * c.base_flammability_duration * acx.snap.debuff_duration;
     let mut ign_ch = 0.0_f64;
     let mut ignites = Vec::new();
+    let mut per_application = 0.0_f64;
     for (h, scale, average, overlap) in burns {
         let other = (total - average).max(0.);
         let mut ch = 0.;
+        let mut strength = 0.;
         let group = h.hit.dealt.rolls().map(|r| {
             let prob = if h.always_ignite {
                 1.
@@ -996,9 +1004,15 @@ fn settle_ignite(
                 chance_frac(flammability(r, scale) + other)
             };
             ch += r.weight * prob;
-            acx.application(r, TagMask::IGNITE, overlap * prob, scale, ignite)
+            let roll = acx.application(r, TagMask::IGNITE, overlap * prob, scale, ignite);
+            strength += r.weight * prob * (roll.lo + roll.hi) * 0.5;
+            roll
         });
         ignites.push(group.collect());
+        // Condition on an actual application, before enemy mitigation or overlap.
+        if ch > 0. && !acx.no_dot {
+            per_application = per_application.max(strength / ch * ignite_rate * ign_f);
+        }
         if scale == 1. {
             ign_ch = ign_ch.max(ch);
         }
@@ -1046,7 +1060,11 @@ fn settle_ignite(
             }
         }
     }
+    if !cannot_ignite && !acx.no_dot && acx.build.base_ignite_dps > 0. {
+        per_application = acx.build.base_ignite_dps * ign_m * ign_f;
+    }
     IgniteOutcome {
+        application: (ignite_dt, per_application, duration),
         dps: ignite_dps,
         mult: ign_m,
         chance: ign_ch,
@@ -1133,6 +1151,7 @@ pub(super) fn compute_ailments_dot(
         ignite_dps: ignite.dps,
         ignite_mult: ignite.mult,
         ignite_chance: ignite.chance,
+        ignite_application: ignite.application,
         bleed_dps,
         bleed_chance,
         poison_dps: poison.dps,
@@ -1152,7 +1171,7 @@ pub(super) fn compute_ailments_dot(
 fn record_self_ailments(
     p: ModView<'_>,
     ailments: &AilmentsDot,
-    chaos_resist: f64,
+    resists: [f64; 4],
     put: &mut impl FnMut(&str, &str, f64, f64),
 ) {
     use {FlagId as F, ModKey as K, TagMask as T};
@@ -1184,14 +1203,22 @@ fn record_self_ailments(
             put(name, field, f64::from(removed), 0.);
         }
         // Reflection uses the player's mitigation and duration for one application.
-        if tag != T::POISON || !p.flag(F::ReflectPoison, ctx) {
-            continue;
-        }
-        let poison = ailments.poison_per_application;
-        let taken = if !immune && avoid < 100. && poison > 0. {
-            let seconds = ailments.poison_duration * duration;
-            put(name, "reflected_duration_seconds", seconds, -1.);
-            poison * (1. - chaos_resist / 100.) * p.incoming_mult(ctx | T::CHAOS | T::DOT) * effect
+        let (element, damage, seconds) = match tag {
+            T::POISON if p.flag(F::ReflectPoison, ctx) => (
+                DamageType::Chaos,
+                ailments.poison_per_application,
+                ailments.poison_duration,
+            ),
+            T::IGNITE if p.flag(F::ReflectIgnite, ctx) => ailments.ignite_application,
+            _ => continue,
+        };
+        let taken = if !immune && avoid < 100. && damage > 0. {
+            put(name, "reflected_duration_seconds", seconds * duration, -1.);
+            let resist = resists[element.idx() - 1];
+            damage
+                * (1. - resist / 100.)
+                * p.incoming_mult(ctx | T::damage_ctx(element) | T::DOT)
+                * effect
         } else {
             0.
         };
@@ -1257,7 +1284,7 @@ impl super::StageOutputs {
                 put("deflection", "deflect_chance_pct", chance, -1.);
             }
         }
-        record_self_ailments(p, &self.ailments, self.survival.resists[3], &mut put);
+        record_self_ailments(p, &self.ailments, self.survival.resists, &mut put);
         for (name, tag) in T::OTHER_DEBUFFS {
             put(name, "immune", f64::from(p.immune(tag)), 0.);
             put(

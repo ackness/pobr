@@ -373,6 +373,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_bleed_chance_is_poison_chance_instead", K::Flag(F::BleedBecomesPoison), FLAG, TM::NONE),
         ("base_poison_chance_is_bleed_chance_instead", K::Flag(F::PoisonBecomesBleed), FLAG, TM::NONE),
         ("poison_on_critical_strike", K::Flag(F::PoisonOnCrit), FLAG, TM::NONE),
+        ("ignites_reflected_to_self", K::Flag(F::ReflectIgnite), FLAG, TM::IGNITE),
         ("poison_reflected_to_self", K::Flag(F::ReflectPoison), FLAG, TM::POISON),
         ("blind_reflected_to_self", K::Flag(F::ReflectBlind), FLAG, TM::BLIND),
         ("apply_anaemia_magnitude_on_hit", K::AilmentEffect, FLAT, TM::BLEED),

@@ -100,6 +100,7 @@ pub enum FlagId {
     PoisonOnCrit,
     PoisonUsesSkillDuration,
     ReflectPoison,
+    ReflectIgnite,
     ReflectBlind,
     LuckyDamage,
     MinOrMaxDamage,
