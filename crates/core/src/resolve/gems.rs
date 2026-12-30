@@ -514,6 +514,7 @@ impl Bonus {
         value: f64,
         skill: &Skill,
         support_count: usize,
+        require_match: bool,
     ) -> bool {
         if let Some(required) = super::other_supports_required(stat) {
             if support_count == required + 1 {
@@ -524,6 +525,9 @@ impl Bonus {
         let Some(kind) = registry.gem_selector(stat) else {
             return false;
         };
+        if require_match && kind != "quality" && !matches(kind, skill, false) {
+            return false;
+        }
         self.add(kind, value as i32, skill, false);
         true
     }

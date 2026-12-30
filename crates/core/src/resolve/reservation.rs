@@ -132,7 +132,7 @@ impl ResolveCtx<'_> {
                 mult *= f64::from(lv.reservation_multiplier) / 100.;
             }
             for (k, v) in &s.constant_stats {
-                bonus.add_support_stat(self.registry, k, *v, set, support_count);
+                bonus.add_support_stat(self.registry, k, *v, set, support_count, false);
             }
         }
         let base = bonus.record(pack, id, 0, *level)?.spirit_reservation;

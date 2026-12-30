@@ -434,6 +434,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_ignite_proliferation_radius", K::IgniteSpreadRadius, FLAT, TM::IGNITE),
         ("skill_count_as_consuming_darkness_amount_+%_final", K::DarknessConsumed, MORE, TM::NONE),
         ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", K::Buildup, MORE, TM::FREEZE),
+        ("support_overpower_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_overpower_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
         ("support_brink_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
         ("base_number_of_fissures", K::BaseFissures, FLAT, TM::FISSURE),

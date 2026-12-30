@@ -4598,6 +4598,45 @@ fn ezomyte_standard_curses_without_radius_bonus_and_all_attacks_exerted_derives_
         r.derived_conditions
             .contains(&ConditionKey::EmpoweredAttack)
     );
+
+    // Heightened Curse (`SupportCurseEffectPlayer`, `allowed = [AppliesCurse, IsBlasphemy]`)
+    // routes solely to the socketed curse in an Ezomyte Standard group, and fails closed without one.
+    let ezomyte_curse_eff = gem_xml("CulturalBannerEzomytePlayer", 20)
+        + &gem_xml(weak, 20)
+        + &gem_xml("SupportCurseEffectPlayer", 1);
+    let xml_eff = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &ezomyte_curse_eff])],
+    );
+    let b_eff = imp.build(&xml_eff);
+    assert!(
+        !b_eff.active_buff_supports.contains(&(
+            "CulturalBannerEzomytePlayer".into(),
+            "SupportCurseEffectPlayer".into(),
+        )),
+        "Heightened Curse must route away from Ezomyte Standard to its socketed curse: {:?}",
+        b_eff.active_buff_supports
+    );
+    assert!(
+        b_eff
+            .active_buff_supports
+            .contains(&(weak.into(), "SupportCurseEffectPlayer".into(),))
+    );
+    assert_complete(&eval_pack(pack, b_eff, &[MainHandAvgHit]));
+
+    let ezomyte_no_curse =
+        gem_xml("CulturalBannerEzomytePlayer", 20) + &gem_xml("SupportCurseEffectPlayer", 1);
+    let xml_no_curse = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &ezomyte_no_curse])],
+    );
+    assert_rejected_stat(
+        &eval_pack(pack, imp.build(&xml_no_curse), &[MainHandAvgHit]),
+        "unmodeled_buff_support",
+        "curse_effect_+%",
+    );
 }
 
 #[test]

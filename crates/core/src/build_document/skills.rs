@@ -1010,6 +1010,7 @@ fn semantic_support_applies(
                 || actor_set.target_effect() == Some(pobr_data_model::skills::FROST_BOMB)
                 || has("Banner")
         }
+        Some("curse_effect_+%") => has("AppliesCurse"),
         _ => true,
     }
 }

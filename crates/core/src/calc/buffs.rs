@@ -31,7 +31,7 @@ pub(crate) struct LocalBonuses {
     cosmetic: usize,
     pub(crate) mods: ModStore,
     hit_links: Vec<(String, StatSlot)>,
-    cost_links: Vec<(String, StatSlot)>,
+    cost_links: Vec<(String, StatSlot, bool)>,
     pub(crate) legion_links: Vec<(String, StatSlot)>,
     exposure_links: Vec<(TagMask, String, StatSlot)>,
     added_cooldown: Option<(f64, u16)>,
@@ -820,10 +820,10 @@ impl BuffInput {
                 put(&key, value);
             }
         }
-        if paid_cost {
-            gate.modeled_slots += l.cost_links.len();
-        } else {
-            for (id, slot) in &l.cost_links {
+        for (id, slot, companion) in &l.cost_links {
+            if paid_cost || *companion {
+                gate.modeled_slots += 1;
+            } else {
                 gate.unsupported
                     .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
             }

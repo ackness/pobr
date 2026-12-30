@@ -12748,3 +12748,287 @@ fn defiler_bones_buff_family() {
     let roundtrip: pobr_core::ScenarioInput = serde_json::from_str(&json).unwrap();
     assert_eq!(roundtrip, sc);
 }
+
+#[test]
+fn buff_link_granted_child_mastery_ice_bite_and_secondary_hit_supports() {
+    use ConditionKey::{Above90PctMana, EnemyIgnited, EnemyUnique};
+    let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // 1. Granted-child Mastery gem-level supports (`FrostflameReservationPlayer`, `ExplosiveTransmutationPlayer`).
+    let no_unsup = |r: pobr_core::EvalReport| {
+        assert!(
+            r.coverage_gate.unsupported.is_empty() && r.coverage_gate.ambiguous.is_empty(),
+            "{:?}",
+            r.coverage_gate
+        );
+        r
+    };
+    let ff = "FrostflameReservationPlayer";
+    let ff_hit = "TriggeredFrostflamePlayer";
+    let mut ff_b = fire_spell();
+    ff_b.active_buffs.push(level_20(ff));
+    let r_ff0 = no_unsup(run(ff_b.clone()));
+    approx(r_ff0.buff_stats[ff_hit]["main_hand_avg_hit"], 101.5);
+    link_buff(&mut ff_b, ff, "SupportColdMasteryPlayer");
+    let r_ff1 = no_unsup(run(ff_b.clone()));
+    approx(r_ff1.buff_stats[ff_hit]["main_hand_avg_hit"], 117.5);
+    link_buff(&mut ff_b, ff, "SupportFireMasteryPlayer");
+    let r_ff2 = no_unsup(run(ff_b.clone()));
+    assert!(r_ff2.buff_stats[ff_hit]["main_hand_avg_hit"] > 117.5);
+    let mut bad_ff = ff_b.clone();
+    link_buff(&mut bad_ff, ff, "SupportLightningMasteryPlayer");
+    assert_rejected_stat(
+        &run(bad_ff),
+        "unmodeled_buff_support",
+        "supported_lightning_skill_gem_level_+",
+    );
+
+    let et = "ExplosiveTransmutationPlayer";
+    let et_hit = "TriggeredExplosiveTransmutationExplosionPlayer";
+    let mut et_b = fire_spell();
+    et_b.active_buffs.push(level_20(et));
+    approx(
+        checked(run(et_b.clone())).buff_stats[et_hit]["main_hand_avg_hit"],
+        186.0,
+    );
+    link_buff(&mut et_b, et, "SupportPhysicalMasteryPlayer");
+    approx(
+        checked(run(et_b)).buff_stats[et_hit]["main_hand_avg_hit"],
+        213.5,
+    );
+    let mut et_main = skill(et, 20);
+    link_main_support(&mut et_main, "SupportPhysicalMasteryPlayer");
+    approx(
+        checked(run(et_main)).buff_stats[et_hit]["main_hand_avg_hit"],
+        213.5,
+    );
+
+    // 2. Granted-child `BuffOwner` player buff (`FrostflameReservationPlayer` + `SupportIceBitePlayerTwo`).
+    let mut ib = physical(100.);
+    ib.active_buffs.push(level_20(ff));
+    link_buff(&mut ib, ff, "SupportIceBitePlayerTwo");
+    approx(no_unsup(run(ib.clone())).metrics[&MainHandAvgHit], 100.);
+    set_var(&mut ib, ScenarioVar::SecondsSinceSupportedFreeze, 2.);
+    approx(no_unsup(run(ib.clone())).metrics[&MainHandAvgHit], 130.);
+    set_var(&mut ib, ScenarioVar::SecondsSinceSupportedFreeze, 7.);
+    approx(no_unsup(run(ib.clone())).metrics[&MainHandAvgHit], 100.);
+    activate(&mut ib, EnemyUnique);
+    approx(no_unsup(run(ib)).metrics[&MainHandAvgHit], 130.);
+
+    // Unarmed Karui Stone cannot hit, so both `SupportIceBitePlayerTwo` and `SupportElementalArmamentPlayerTwo`
+    // fail closed until a martial weapon is equipped.
+    let karui = "CulturalBannerKaruiPlayer";
+    let stone = "CulturalBannerKaruiStonePlayer";
+    let mut karui_b = fire_spell();
+    karui_b.active_buffs.push(level_20(karui));
+    link_buff(&mut karui_b, karui, "SupportIceBitePlayerTwo");
+    link_buff(&mut karui_b, karui, "SupportElementalArmamentPlayerTwo");
+    assert_rejected_stat(
+        &run(karui_b.clone()),
+        "unmodeled_buff_support",
+        "support_ice_bite_buff_grant_%_added_cold_attack_damage",
+    );
+    assert_rejected_stat(
+        &run(karui_b.clone()),
+        "unmodeled_buff_support",
+        "support_attack_skills_elemental_damage_+%_final",
+    );
+    common::equip_bow(&mut karui_b);
+    let armed_karui = checked(run(karui_b));
+    assert!(armed_karui.buff_stats[stone]["main_hand_avg_hit"] > 0.);
+
+    // 3. Tagged `ConvertOrGain` (`SupportImmolatePlayer`) & Stun buildup (`SupportStunPlayerThree`)
+    //    on eligible secondary hits, fail-closed on unarmed/spell/non-hit skills.
+    let wd = "WindDancerPlayer";
+    let wd_hit = "TriggeredWindDancerPlayer";
+    let mut wd_base = fire_spell();
+    common::equip_bow(&mut wd_base);
+    wd_base.active_buffs.push(level_20(wd));
+    set_var(&mut wd_base, ScenarioVar::WindDancerStacks, 0.);
+    let wd_avg = checked(run(wd_base.clone())).buff_stats[wd_hit]["main_hand_avg_hit"];
+
+    let mut wd_imm = wd_base.clone();
+    link_buff(&mut wd_imm, wd, "SupportImmolatePlayer");
+    let r_imm_off = checked(run(wd_imm.clone()));
+    assert!(r_imm_off.relevant_conditions.contains(&EnemyIgnited));
+    approx(r_imm_off.buff_stats[wd_hit]["main_hand_avg_hit"], wd_avg);
+    activate(&mut wd_imm, EnemyIgnited);
+    approx(
+        checked(run(wd_imm)).buff_stats[wd_hit]["main_hand_avg_hit"],
+        wd_avg * 1.3,
+    );
+
+    let mut wd_stun = wd_base.clone();
+    link_buff(&mut wd_stun, wd, "SupportStunPlayerThree");
+    let r_wd_stun = checked(run(wd_stun));
+    approx(
+        r_wd_stun.buff_stats[wd_hit]["main_hand_avg_hit"],
+        wd_avg * 0.5,
+    );
+    approx(r_wd_stun.buff_stats[wd_hit]["stun_buildup_mult"], 400.);
+
+    let mut unarmed_wd = fire_spell();
+    unarmed_wd.active_buffs.push(level_20(wd));
+    link_buff(&mut unarmed_wd, wd, "SupportImmolatePlayer");
+    link_buff(&mut unarmed_wd, wd, "SupportStunPlayerThree");
+    assert_rejected_stat(
+        &run(unarmed_wd.clone()),
+        "unmodeled_buff_support",
+        "non_skill_base_all_damage_%_to_gain_as_fire_with_attacks_vs_burning_enemies",
+    );
+    assert_rejected_stat(
+        &run(unarmed_wd),
+        "unmodeled_buff_support",
+        "support_overpower_hit_damage_stun_multiplier_+%_final",
+    );
+
+    let mut magma_imm = fire_spell();
+    magma_imm.active_buffs.push(level_20("MagmaBarrierPlayer"));
+    link_buff(
+        &mut magma_imm,
+        "MagmaBarrierPlayer",
+        "SupportImmolatePlayer",
+    );
+    assert_rejected_stat(
+        &run(magma_imm.clone()),
+        "unmodeled_buff_support",
+        "non_skill_base_all_damage_%_to_gain_as_fire_with_attacks_vs_burning_enemies",
+    );
+    common::equip_armour(
+        &mut magma_imm,
+        SlotKind::Shield,
+        "Metadata/Items/Armours/Shields/FourShieldStr1",
+        [150., 0., 0., 0.],
+    );
+    let magma_off =
+        checked(run(magma_imm.clone())).buff_stats["MagmaSprayPlayer"]["main_hand_avg_hit"];
+    activate(&mut magma_imm, EnemyIgnited);
+    approx(
+        checked(run(magma_imm)).buff_stats["MagmaSprayPlayer"]["main_hand_avg_hit"],
+        magma_off * 1.3,
+    );
+
+    let mut spell_imm = fire_spell();
+    spell_imm.active_buffs.push(level_20(ff));
+    link_buff(&mut spell_imm, ff, "SupportImmolatePlayer");
+    assert_rejected_stat(
+        &run(spell_imm),
+        "unmodeled_buff_support",
+        "non_skill_base_all_damage_%_to_gain_as_fire_with_attacks_vs_burning_enemies",
+    );
+
+    // 4. Zero-cost / non-duration companion stats and granted-mark parent cost supports.
+    let aa = "ArcticArmourPlayer";
+    let mut aa_b = fire_spell();
+    aa_b.active_buffs.push(level_20(aa));
+    link_buff(&mut aa_b, aa, "SupportZenithPlayerTwo");
+    approx(
+        checked(run(aa_b.clone())).buff_stats[aa]["main_hand_avg_hit"],
+        205.,
+    );
+    activate(&mut aa_b, Above90PctMana);
+    approx(
+        checked(run(aa_b)).buff_stats[aa]["main_hand_avg_hit"],
+        266.5,
+    );
+
+    let mut bad_war = fire_spell();
+    bad_war
+        .active_buffs
+        .push(level_20("WarBannerReservationPlayer"));
+    link_buff(
+        &mut bad_war,
+        "WarBannerReservationPlayer",
+        "SupportEfficiencyPlayerTwo",
+    );
+    assert_rejected_stat(
+        &run(bad_war),
+        "unmodeled_buff_support",
+        "support_inspiration_cost_+%_final",
+    );
+
+    let ezo = "CulturalBannerEzomytePlayer";
+    let mut ezo_lim = fire_spell();
+    ezo_lim.active_buffs.push(level_20(ezo));
+    link_buff(&mut ezo_lim, ezo, "SupportIncreaseLimitPlayerTwo");
+    approx(checked(run(ezo_lim)).buff_stats[ezo]["skill_limit"], 2.);
+
+    let mut bad_ezo_dur = fire_spell();
+    bad_ezo_dur.active_buffs.push(level_20(ezo));
+    link_buff(&mut bad_ezo_dur, ezo, "ProlongedDurationSupportPlayerTwo");
+    assert_rejected_stat(
+        &run(bad_ezo_dur),
+        "unmodeled_buff_support",
+        "support_more_duration_skill_effect_duration_+%_final",
+    );
+
+    let mut karui_lim = fire_spell();
+    karui_lim.active_buffs.push(level_20(karui));
+    link_buff(&mut karui_lim, karui, "SupportIncreaseLimitPlayerTwo");
+    let r_karui_lim = checked(run(karui_lim));
+    approx(r_karui_lim.buff_stats[karui]["skill_limit"], 2.);
+    approx(r_karui_lim.buff_stats[karui]["duration_mult"], 60.);
+
+    for buff in ["SacredGroundPlayer", "SigilOfPowerPlayer"] {
+        let mut rite = fire_spell();
+        rite.active_buffs.push(level_20(buff));
+        link_buff(&mut rite, buff, "SupportUhtredsRitePlayer");
+        approx(
+            checked(run(rite.clone())).buff_stats[buff]["overflowing_chalice_duration_seconds"],
+            10.,
+        );
+
+        let mut bad_eff = fire_spell();
+        bad_eff.active_buffs.push(level_20(buff));
+        link_buff(&mut bad_eff, buff, "SupportEfficiencyPlayerTwo");
+        assert_rejected_stat(
+            &run(bad_eff),
+            "unmodeled_buff_support",
+            "support_inspiration_cost_+%_final",
+        );
+    }
+    let mut sigil_pact = BuildSpec {
+        base_mana: 1000.,
+        active_buffs: vec![
+            level_20("SigilOfPowerPlayer"),
+            level_20("PyromanticPactPlayer"),
+        ],
+        ..fire_spell()
+    };
+    set_var(&mut sigil_pact, ScenarioVar::MissingManaPct, 0.);
+    link_buff(
+        &mut sigil_pact,
+        "SigilOfPowerPlayer",
+        "SupportUhtredsRitePlayer",
+    );
+    let cost_no_flask =
+        checked(run(sigil_pact.clone())).buff_stats["SigilOfPowerPlayer"]["mana_cost"];
+    set_var(&mut sigil_pact, ScenarioVar::SecondsSinceManaFlaskUse, 4.);
+    let cost_with_flask = checked(run(sigil_pact)).buff_stats["SigilOfPowerPlayer"]["mana_cost"];
+    assert!(cost_no_flask > 0. && cost_with_flask < cost_no_flask);
+
+    // Secondary `WolfPouncePlayer` projects only its zero-cost triggered mark; parent-attack cost
+    // supports are skipped instead of failing on `WolfPounceMarkPlayer`, while manual marks still pay them.
+    let mut wolf = fire_spell();
+    wolf.active_buffs.push(level_20("WolfPouncePlayer"));
+    link_buff(&mut wolf, "WolfPouncePlayer", "SupportBloodMagicPlayer");
+    link_buff(&mut wolf, "WolfPouncePlayer", "SupportEfficiencyPlayerTwo");
+    let _ = checked(run(wolf));
+
+    let mut manual_mark = fire_spell();
+    manual_mark
+        .active_buffs
+        .push(level_20("FreezingMarkPlayer"));
+    link_buff(
+        &mut manual_mark,
+        "FreezingMarkPlayer",
+        "SupportBloodMagicPlayer",
+    );
+    link_buff(
+        &mut manual_mark,
+        "FreezingMarkPlayer",
+        "SupportEfficiencyPlayerTwo",
+    );
+    let r_mark = checked(run(manual_mark));
+    assert!(r_mark.buff_stats["FreezingMarkPlayer"]["life_cost"] > 0.);
+}

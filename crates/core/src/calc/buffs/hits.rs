@@ -674,6 +674,10 @@ fn report_settled_buff_hit(
     if affects(K::Buildup, T::FREEZE) || affects(K::Flag(crate::FlagId::CannotBuild), T::FREEZE) {
         row.insert("freeze_buildup".into(), p.buildup(tags, T::FREEZE));
     }
+    if affects(K::Buildup, T::STUN) {
+        let stun = hands.iter().map(|h| h.hit.stun_buildup).fold(0., f64::max);
+        row.insert("stun_buildup_mult".into(), stun);
+    }
     let swapped_source = |kind: T| match kind {
         T::BLEED
             if hands

@@ -510,6 +510,7 @@ fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
         ("allies_in_presence_damage_%_to_gain_as_fire", T::AlliesInPresence, TM::NONE, None, D::Fire, vec![]),
         ("minions_deal_%_of_physical_damage_as_additional_chaos_damage", T::Minion, TM::MINION, Some(D::Physical), D::Chaos, vec![]),
         ("non_skill_base_all_damage_%_to_gain_as_fire_while_on_ground_fire_burn", T::Player, TM::NONE, None, D::Fire, when(C::OnIgnitedGround)),
+        ("non_skill_base_all_damage_%_to_gain_as_fire_with_attacks_vs_burning_enemies", T::Player, TM::ATTACK, None, D::Fire, when(C::EnemyIgnited)),
         ("physical_damage_%_to_gain_as_fire_vs_heavy_stunned", T::Player, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyHeavyStunned)),
     ];
     for (id, target, req, from, to, tags) in gains {

@@ -41,6 +41,17 @@ pub(crate) fn curse_ground(set: &SkillStatSetRecord) -> Option<Ground> {
 const CHALICE_DURATION: &str =
     "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown";
 
+fn is_cost_mod(op: &EffectOp) -> bool {
+    matches!(
+        op,
+        EffectOp::Mod {
+            target: T::SupportedSkill | T::Player,
+            key: K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife,
+            ..
+        }
+    )
+}
+
 pub(super) fn is_ignited_ground_set(set: &SkillStatSetRecord) -> bool {
     has_ci(&set.skill_types, "Hit")
         && has_ci(&set.skill_types, "Persistent")
@@ -259,17 +270,26 @@ impl LocalBonuses {
         }
         let ignited_ground = is_ignited_ground(set, pack);
         let non_hit_ignite = set.constant(super::OVERKILL) > 0. || ignited_ground;
+        let gain_ctx = if set.pack_member.is_some() {
+            skill_types_to_mask(&set.minion_skill_types) | TagMask::MINION | TagMask::COMPANION
+        } else {
+            skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types)
+        };
         if (hit && !non_hit_ignite || !hit && set.pack_member.is_some())
             && ops.iter().all(|op| {
                 matches!(
                     op,
                     EffectOp::ConvertOrGain {
                         target: T::Player | T::Minion | T::SupportedSkill,
-                        req: TagMask::NONE,
-                        exc: TagMask::NONE,
+                        req,
+                        exc,
                         expr: ValueExpr::Slot(0),
+                        window_ms: None,
+                        tags,
                         ..
-                    }
+                    } if gain_ctx.matches(*req, *exc)
+                        && (distance
+                            || !tags.iter().any(|t| matches!(t, ModTag::DistanceRamp { .. })))
                 )
             })
         {
@@ -387,6 +407,11 @@ impl LocalBonuses {
         }
         let has = |ty: &str| has_ci(&set.skill_types, ty);
         let no_dmg = crate::resolve::is_strictly_non_damaging_set(set);
+        let no_duration = !has("Duration")
+            && !has("DamageOverTime")
+            && set.constant(super::OVERKILL) == 0.
+            && self.arcane_surge_ms.is_none()
+            && !self.has_chalice_duration(set);
         let fixed_area = has_ci(&set.implicit_stats, "do_not_apply_area_modifiers");
         let fixed_storm = has("Storm")
             && !has("Limit")
@@ -408,6 +433,7 @@ impl LocalBonuses {
                 ..
             } => match (*key, *mode) {
                 (K::Damage | K::HitDamage, M::Inc | M::More) => no_dmg,
+                (K::SkillDuration, M::Inc | M::More) => no_duration && *req == TagMask::NONE,
                 (K::AreaOfEffect, M::Inc | M::More) => fixed_area,
                 (K::ExtraLimit, M::Base) => {
                     fixed_storm && *req == TagMask::STORM && slot.value.fract() == 0.
@@ -420,15 +446,52 @@ impl LocalBonuses {
         inert
     }
 
+    pub fn hit_link_count(&self) -> usize {
+        self.hit_links.len()
+    }
+
+    pub fn cost_link_count(&self) -> usize {
+        self.cost_links.len()
+    }
+
+    pub fn mark_cost_companions(&mut self, source: &str) {
+        for (id, _, companion) in &mut self.cost_links {
+            if id == source {
+                *companion = true;
+            }
+        }
+    }
+
+    pub fn is_cost_only_slots(registry: &BindingRegistry, slots: &[StatSlot]) -> bool {
+        let mut any = false;
+        for slot in slots {
+            if slot.value == 0.0 {
+                continue;
+            }
+            let Some(ops) = registry.single_ops(&slot.stat_id) else {
+                return false;
+            };
+            if ops.is_empty() || !ops.iter().all(is_cost_mod) {
+                return false;
+            }
+            any = true;
+        }
+        any
+    }
+
     pub fn bind_zero_cost_companion_inert(
         &mut self,
         slot: &StatSlot,
         set: &SkillStatSetRecord,
         registry: &BindingRegistry,
         pack: &GamePack,
+        hit_link: Option<&str>,
     ) -> bool {
-        if !has_ci(&set.skill_types, "Triggered")
-            || !has_ci(&set.skill_types, "InbuiltTrigger")
+        let zero_cost_kind = (has_ci(&set.skill_types, "Triggered")
+            && has_ci(&set.skill_types, "InbuiltTrigger"))
+            || (has_ci(&set.skill_types, "Persistent")
+                && has_ci(&set.skill_types, "HasReservation"));
+        if !zero_cost_kind
             || pack
                 .skill_level_slice(&set.effect_id, 0)
                 .iter()
@@ -450,7 +513,13 @@ impl LocalBonuses {
                     }
                 )
             });
-        self.count += usize::from(inert);
+        if inert {
+            if let Some(source) = hit_link {
+                self.hit_links.push((source.into(), slot.clone()));
+            } else {
+                self.count += 1;
+            }
+        }
         inert
     }
 
@@ -554,22 +623,14 @@ impl LocalBonuses {
                 .push((*req, source.into(), slot.clone()));
             return true;
         }
-        let is_cost = ops.iter().all(|op| {
-            matches!(
-                op,
-                EffectOp::Mod {
-                    key: K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife,
-                    ..
-                }
-            )
-        });
+        let is_cost = ops.iter().all(is_cost_mod);
         if is_cost
             && !pack
                 .skill_level_slice(&set.effect_id, 0)
                 .iter()
                 .any(crate::SkillLevelRecord::has_cost)
         {
-            self.cost_links.push((source.into(), slot.clone()));
+            self.cost_links.push((source.into(), slot.clone(), false));
             return true;
         }
         let is_legion_ailment = set.pack_member.is_some()
@@ -797,7 +858,13 @@ fn local_mod_hit(
             value == 1. && ctx.matches(TagMask::ATTACK, TagMask::NONE)
         }
         (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) => req == TagMask::CHILL,
-        (K::Buildup | K::AilmentDuration, M::Inc | M::More) => {
+        (K::Buildup, M::Inc | M::More) => {
+            matches!(
+                req,
+                TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE | TagMask::STUN
+            )
+        }
+        (K::AilmentDuration, M::Inc | M::More) => {
             matches!(req, TagMask::PIN | TagMask::ELECTROCUTE | TagMask::FREEZE)
         }
         (K::CritChance | K::CritMult | K::CullThreshold, M::Inc | M::More)
