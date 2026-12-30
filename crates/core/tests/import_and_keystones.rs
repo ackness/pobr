@@ -8577,3 +8577,86 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
     );
     assert_reason(&imp.eval(unknown, &[ColdRes]), "unknown_socket_grants");
 }
+
+#[test]
+fn crafted_zero_tag_affixes_disambiguate_affinity_while_raw_and_custom_stay_fail_closed() {
+    let imp = imports();
+    let eval_life_affinity = |boots_raw: &str| {
+        let ring_raw = "Rarity: RARE\nLife Ring\nIron Ring\nImplicits: 0\n{tags:life}{prefix}+50 to maximum Life";
+        let mut b = imp.gear(&[("Boots", boots_raw), ("Ring 1", ring_raw)]);
+        b.packets.push(SourcePacket {
+            instance_id: SourceInstanceId("conquerors_demand".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
+                value: 7.,
+                is_local: false,
+            }],
+            provenance: Default::default(),
+        });
+        imp.eval(b, &[MaxLife])
+    };
+    let baseline = {
+        let ring_raw = "Rarity: RARE\nLife Ring\nIron Ring\nImplicits: 0\n{tags:life}{prefix}+50 to maximum Life";
+        checked(imp.eval(imp.gear(&[("Ring 1", ring_raw)]), &[MaxLife])).metrics[&MaxLife]
+    };
+
+    // 1. BD#7: `Crafted: true` Vaal Greaves with zero-tag `LocalArmourAndStunThreshold5`
+    //    (`{prefix}(33-38)% increased Armour` without `{tags:...}`) resolves cleanly to 1 Life
+    //    item (+60 Life tier 1) with zero `ambiguous_affinity_tags`.
+    let crafted_boots = "\
+Rarity: RARE
+Foe Span
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Prefix: {fractured}{range:0.091}LocalIncreasedPhysicalDamageReductionRatingPercent5
+Suffix: {fractured}{range:0.75}ColdResist8
+Suffix: None
+Implicits: 0
+{tags:defences,armour}{prefix}{fractured}{range:0.090909}(68-79)% increased Armour
+{prefix}{range:0.8}(33-38)% increased Armour
+{prefix}{range:0.266667}+(64-94) to Stun Threshold
+{tags:elemental,cold,resistance}{suffix}{fractured}{range:0.75}+(31-35)% to Cold Resistance";
+    let r_crafted = checked(eval_life_affinity(crafted_boots));
+    approx(r_crafted.metrics[&MaxLife] - baseline, 60.);
+
+    // 2. Affix-header (`Prefix:` without `Crafted: true`) behaves identically.
+    let header_only_boots = crafted_boots.replace("Crafted: true\n", "");
+    let r_header = checked(eval_life_affinity(&header_only_boots));
+    approx(r_header.metrics[&MaxLife] - baseline, 60.);
+
+    // 3. Negative fail-closed counterexamples:
+    //    - Raw clipboard Rare (no `Crafted: true`, no `Prefix:`/`Suffix:`, no `{prefix}`)
+    //    - `{custom}` explicit line on a `Crafted: true` item
+    //    - Untagged `{implicit}` line on a `Crafted: true` item
+    //    ALL keep `mod_tags: None` and emit `ambiguous_affinity_tags`.
+    let raw_boots = "\
+Rarity: RARE
+Plain Boots
+Vaal Greaves
+Implicits: 0
+37% increased Armour";
+    let custom_boots = "\
+Rarity: RARE
+Custom Boots
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Implicits: 0
+{custom}{prefix}37% increased Armour";
+    let implicit_boots = "\
+Rarity: RARE
+Implicit Boots
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Implicits: 1
+{implicit}37% increased Armour";
+    for bad in [raw_boots, custom_boots, implicit_boots] {
+        assert_reason(&eval_life_affinity(bad), "ambiguous_affinity_tags");
+    }
+}

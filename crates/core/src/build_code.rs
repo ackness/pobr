@@ -68,6 +68,8 @@ struct ItemHeaderInfo {
     spirit: Vec<f64>,
     quality: f64,
     corrupted: bool,
+    crafted: bool,
+    has_affix_mods: bool,
     catalyst: String,
     catalyst_quality: f64,
     selected_variant: Option<u32>,
@@ -1186,6 +1188,10 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "CatalystQuality" => info.catalyst_quality = parse_val(v),
             "Selected Variant" => info.selected_variant = v.parse().ok(),
             "Radius" => info.radius = v.replace(' ', ""),
+            "Crafted" => info.crafted = v.eq_ignore_ascii_case("true"),
+            "Prefix" | "Suffix" if !v.is_empty() && !v.eq_ignore_ascii_case("None") => {
+                info.has_affix_mods = true
+            }
             "Rune" if !v.is_empty() && !v.eq_ignore_ascii_case("None") => {
                 info.runes.push(v.to_owned())
             }
@@ -1376,12 +1382,14 @@ fn parse_item_mods_and_anoints(
             }
         }
         let (mut range, mut allowed, mut unscalable, mut tags_str) = (0.5, true, false, "");
-        let (mut rune, mut affix, mut implicit) = (false, None, false);
+        let (mut rune, mut affix, mut implicit, mut custom) = (false, None, false, false);
         let line = strip_braced_tags(entry, |tag| {
             if tag == "rune" {
                 rune = true;
             } else if tag == "unscalable" {
                 unscalable = true;
+            } else if tag == "custom" {
+                custom = true;
             } else if matches!(tag, "implicit" | "enchant") {
                 implicit = true;
             } else if tag == "prefix" {
@@ -1467,6 +1475,13 @@ fn parse_item_mods_and_anoints(
         } else {
             &mut out
         };
+        // PoB2 omits `{tags:...}` on explicit `{prefix}`/`{suffix}` lines of crafted/affix-header
+        // items iff the native mod has zero affinity tags; preserve `Some("")` instead of `None`.
+        let zero_tag_affix = tags_str.is_empty()
+            && (hdr.crafted || hdr.has_affix_mods)
+            && affix.is_some()
+            && !implicit
+            && !custom;
         dst.push(ItemLine {
             row,
             // Rune exports repeat their source tags on every physical line.
@@ -1482,7 +1497,7 @@ fn parse_item_mods_and_anoints(
                 0.
             },
             affix: affix.filter(|_| scalable && !implicit),
-            tags: if rune {
+            tags: if rune || zero_tag_affix {
                 Some("".into())
             } else {
                 (!tags_str.is_empty()).then(|| tags_str.into())
