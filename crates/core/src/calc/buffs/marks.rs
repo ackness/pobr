@@ -60,6 +60,10 @@ pub(super) struct Activation {
 }
 
 impl Activation {
+    pub(super) fn has_shocked_ground(&self) -> bool {
+        self.ground.is_some()
+    }
+
     pub(super) fn relevant_var(&self) -> V {
         match self.effect {
             Effect::Elemental { clock, .. } => clock,

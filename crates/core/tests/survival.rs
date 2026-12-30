@@ -4011,18 +4011,10 @@ fn wave3_barkskin_and_overflowing_chalice() {
     link_buff(&mut mt, "ManaTempestPlayer", "SupportUhtredsRitePlayer");
     activate(&mut mt, ConditionKey::OverflowingChalice);
     add_stat(&mut mt, "dur", "skill_effect_duration_+%", 50.);
-    let r_mt = eval_pack(&pack, mt.clone(), &flask_metrics);
+    let r_mt = checked(eval_pack(&pack, mt.clone(), &flask_metrics));
     assert!(
         r_mt.relevant_conditions
             .contains(&ConditionKey::OverflowingChalice)
-    );
-    assert!(
-        !r_mt.coverage_gate.unsupported.iter().any(|u| {
-            u.stat_id
-                == "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown"
-        }),
-        "OverflowingChalice buff duration stat must be modeled on ManaTempestPlayer: {:?}",
-        r_mt.coverage_gate.unsupported
     );
     approx(
         r_mt.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
@@ -4036,13 +4028,14 @@ fn wave3_barkskin_and_overflowing_chalice() {
 
     // 6. SupportUhtredsRitePlayer adds `Duration` to a cooldown buff without native `Duration`,
     //    so sibling `ProlongedDurationSupportPlayerTwo` scales `overflowing_chalice_duration_seconds`
-    //    (1.0 * 1.5 * 1.35 = 2.025) regardless of BTreeMap visit order.
+    //    (1.0 * 1.5 * 1.35 = 2.025) regardless of BTreeMap visit order, and ManaTempest absorbs
+    //    the inert companion damage multiplier as a non-damaging buff.
     link_buff(
         &mut mt,
         "ManaTempestPlayer",
         "ProlongedDurationSupportPlayerTwo",
     );
-    let r_mt_dur = eval_pack(&pack, mt, &flask_metrics);
+    let r_mt_dur = checked(eval_pack(&pack, mt, &flask_metrics));
     approx(
         r_mt_dur.buff_stats["ManaTempestPlayer"]["duration_mult"],
         202.5,
@@ -4050,15 +4043,5 @@ fn wave3_barkskin_and_overflowing_chalice() {
     approx(
         r_mt_dur.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
         2.025,
-    );
-    let unsup_ids: Vec<&str> = r_mt_dur
-        .coverage_gate
-        .unsupported
-        .iter()
-        .map(|u| u.stat_id.as_str())
-        .collect();
-    assert_eq!(
-        unsup_ids,
-        vec!["support_uhtreds_chalice_damage_+%_final_if_used_life_flask_in_past_8_seconds"]
     );
 }
