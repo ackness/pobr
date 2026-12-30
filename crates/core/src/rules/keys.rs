@@ -644,6 +644,7 @@ pub enum ModKey {
     HexTransferTargets,
     StormBaseSpeed,
     StormSpeed,
+    GroundRadius,
     GroundDuration,
     GroundRadiusGrowthPerSec,
     GroundRadiusGrowthMax,
@@ -670,6 +671,25 @@ pub enum ModKey {
 impl ModKey {
     pub fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
         let player_or_skill = matches!(target, TargetSel::Player | TargetSel::SupportedSkill);
+        let ground_actor = player_or_skill || target == TargetSel::Minion;
+        match self {
+            Self::GroundRadius | Self::GroundDuration if mode == AggMode::Base => {
+                return ground_actor && req == TagMask::FREEZE;
+            }
+            Self::GroundRadius => return false,
+            Self::GroundDuration => {
+                return ground_actor
+                    && matches!(mode, AggMode::Inc | AggMode::More)
+                    && req == TagMask::NONE;
+            }
+            Self::GroundRadiusGrowthPerSec | Self::GroundRadiusGrowthMax => {
+                return ground_actor && mode == AggMode::Base && req == TagMask::NONE;
+            }
+            Self::Flag(FlagId::GroundCannotTrigger) => {
+                return ground_actor && mode == AggMode::Flag && req == TagMask::NONE;
+            }
+            _ => {}
+        }
         if matches!(
             self,
             Self::Unmodeled | Self::FlaskChargeOnKillChance | Self::Flag(FlagId::FlaskAlwaysActive)
@@ -734,17 +754,8 @@ impl ModKey {
                 && (!player_or_skill
                     || !matches!(mode, AggMode::Inc | AggMode::More)
                     || req != TagMask::STORM))
-            || (matches!(self, Self::GroundDuration)
-                && (!player_or_skill
-                    || !matches!(mode, AggMode::Inc | AggMode::More)
-                    || req != TagMask::NONE))
-            || (matches!(
-                self,
-                Self::GroundRadiusGrowthPerSec
-                    | Self::GroundRadiusGrowthMax
-                    | Self::CorpseConsumeRadius
-                    | Self::MaxCorpsesPerUse
-            ) && (!player_or_skill || mode != AggMode::Base || req != TagMask::NONE))
+            || (matches!(self, Self::CorpseConsumeRadius | Self::MaxCorpsesPerUse)
+                && (!player_or_skill || mode != AggMode::Base || req != TagMask::NONE))
             || (matches!(self, Self::GuardDuration)
                 && (req != TagMask::NONE || mode != AggMode::Base))
             || (matches!(self, Self::GuardOnBlockPct | Self::DelayedHitDamagePct)

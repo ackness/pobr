@@ -461,6 +461,56 @@ impl<'a> ActorBuildCtx<'a> {
         }
     }
 
+    fn ground_applicable(
+        &self,
+        scope: PacketScope,
+        key: ModKey,
+        req: TagMask,
+        bound: &BoundEffect,
+    ) -> bool {
+        use crate::resolve::has_ci;
+        let paired = |effect: &BoundEffect| {
+            effect.slot_values.len() == 2
+                && effect.slot_values.iter().all(|s| is_pos_finite(s.value))
+        };
+        let freeze = req == TagMask::FREEZE;
+        let valid = match key {
+            ModKey::GroundRadius | ModKey::GroundDuration if freeze => paired(bound),
+            ModKey::GroundDuration => true,
+            ModKey::Flag(FlagId::GroundCannotTrigger) => slot_val(&bound.slot_values, 0) == 1.,
+            _ => slot_val(&bound.slot_values, 0) > 0.,
+        };
+        if !scope.is_src || !valid || scope.to_p == scope.to_m {
+            return false;
+        }
+        if scope.to_p {
+            return has_ci(&self.build.active_skill_types, "CreatesGroundEffect")
+                && (!freeze || self.build.can_hit());
+        }
+        let Some(m) = self.build.minion.as_ref().filter(|m| !m.is_secondary) else {
+            return false;
+        };
+        // The summoner advertises the union of all minion actions. Only the selected
+        // hit can supply a linked ground source for this action.
+        let hit = !m.deals_no_damage && has_ci(&m.skill_types, "Hit");
+        if freeze {
+            return hit;
+        }
+        has_ci(&m.skill_types, "CreatesGroundEffect")
+            || hit
+                && self.effects.iter().any(|(_, mask, _, effect)| {
+                    mask & PKT_MINION != 0
+                        && matches!(
+                            effect.op,
+                            EffectOp::Mod {
+                                key: ModKey::GroundRadius,
+                                ..
+                            }
+                        )
+                        && paired(effect)
+                })
+    }
+
     fn check_mod_applicability(
         &self,
         scope: PacketScope,
@@ -524,6 +574,16 @@ impl<'a> ActorBuildCtx<'a> {
             if self.build.scenario.enemy_hit().is_none() {
                 return Applicability::Reject("missing_scenario_input:enemy_hit_damage");
             }
+        }
+        if matches!(
+            key,
+            ModKey::GroundRadius
+                | ModKey::GroundDuration
+                | ModKey::GroundRadiusGrowthPerSec
+                | ModKey::GroundRadiusGrowthMax
+                | ModKey::Flag(FlagId::GroundCannotTrigger)
+        ) {
+            return self.ground_applicable(scope, key, req, bound).into();
         }
         if let Some(ok) =
             skill_support_mod_applicable(key, self.ctx, self.build, self.pack, scope.is_src, v0)
@@ -1406,7 +1466,6 @@ fn skill_support_mod_applicable(
     is_src: bool,
     v0: f64,
 ) -> Option<bool> {
-    let creates_ground = crate::resolve::has_ci(&build.active_skill_types, "CreatesGroundEffect");
     match key {
         ModKey::CriticalWeaknessOnHit => Some(build.can_hit() && v0 > 0.),
         ModKey::CursePacifyPct | ModKey::CursePacifyImmunity => Some(
@@ -1432,11 +1491,6 @@ fn skill_support_mod_applicable(
                     .iter()
                     .any(|t| crate::resolve::has_ci(&build.active_skill_types, t)),
         ),
-        ModKey::GroundDuration => Some(is_src && creates_ground),
-        ModKey::GroundRadiusGrowthPerSec | ModKey::GroundRadiusGrowthMax => {
-            Some(is_src && v0 > 0. && creates_ground)
-        }
-        ModKey::Flag(FlagId::GroundCannotTrigger) => Some(is_src && v0 == 1. && creates_ground),
         _ => None,
     }
 }

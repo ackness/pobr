@@ -56,6 +56,10 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
     ])?;
     let mut group = |fields: &[Field<'_>]| bundle(reg, T::SupportedSkill, fields);
     group(&[
+        ("chilling_ice_freezing_area_base_radius", K::GroundRadius, FLAT, TM::FREEZE, None),
+        ("chilling_ice_create_chilled_ground_on_freeze_base_duration_ms", K::GroundDuration, MILLISECONDS, TM::FREEZE, None),
+    ])?;
+    group(&[
         ("support_combo_finisher_required_number_of_combo_stacks", K::UseThreshold, FLAT, TM::COMBO, None),
         ("support_combo_finisher_damage_+%_final", K::Damage, MORE, TM::COMBO, None),
     ])?;

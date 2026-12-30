@@ -863,10 +863,22 @@ impl ModView<'_> {
         if corpse_limit > 0. {
             put("corpse_consume_limit", corpse_limit);
         }
-        if !creates_ground {
-            return;
+        if creates_ground {
+            self.report_ground(ctx, put);
         }
+    }
+
+    pub(super) fn report_ground(self, ctx: T, mut put: impl FnMut(&str, f64)) {
         let ground_dur = self.mult(K::GroundDuration, ctx);
+        let radius = self.base(K::GroundRadius, ctx | T::FREEZE);
+        let seconds = self.base(K::GroundDuration, ctx | T::FREEZE);
+        if radius > 0. && seconds > 0. {
+            put(
+                "chilled_ground_on_freeze_radius_m",
+                super::area_radius(radius, self.mult(K::AreaOfEffect, ctx | T::AREA)),
+            );
+            put("chilled_ground_on_freeze_seconds", seconds * ground_dur);
+        }
         if ground_dur != 1. {
             put("ground_duration_mult", 100. * ground_dur);
         }

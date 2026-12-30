@@ -496,6 +496,37 @@ fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     assert!(cold > 0.);
     approx(base.skill_use["minion_chill_magnitude_hit"], cold * 3.);
     approx(base.skill_use["minion_freeze_buildup_hit"], cold * 3.);
+    let mut ice = with_support(b.clone(), "SupportEncroachingGroundPlayer");
+    let orphan = run(ice.clone());
+    assert_reason(&orphan, "unexecuted_mod_key");
+    assert!(
+        !orphan
+            .skill_use
+            .contains_key("minion_ground_radius_growth_per_s_pct")
+    );
+    link_main_support(&mut ice, "SupportChillingIcePlayer");
+    link_main_support(&mut ice, "SupportPersistentGroundPlayerTwo");
+    let ground = run(ice);
+    assert_same_unsupported(&ground, &base);
+    approx(
+        ground.skill_use["minion_chilled_ground_on_freeze_radius_m"],
+        3.,
+    );
+    approx(
+        ground.skill_use["minion_chilled_ground_on_freeze_seconds"],
+        12.,
+    );
+    approx(
+        ground.skill_use["minion_ground_radius_growth_per_s_pct"],
+        10.,
+    );
+    approx(ground.skill_use["minion_ground_radius_growth_max_pct"], 50.);
+    assert!(
+        !ground
+            .skill_use
+            .contains_key("chilled_ground_on_freeze_radius_m")
+    );
+
     let focused = run(with_support(b.clone(), "SupportElementalFocusPlayer"));
     assert_same_unsupported(&focused, &base);
     approx(focused.metrics[&MinionAvgHit], cold * 1.25);

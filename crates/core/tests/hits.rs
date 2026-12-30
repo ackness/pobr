@@ -9885,6 +9885,18 @@ fn wave2c_cooldown_arcane_surge_tempest_and_ground_supports() {
     approx(r_fs.skill_use["storm_travel_speed_mps"], 4.);
     approx(r_fs.skill_use["skill_limit"], 2.);
 
+    let mut ice = skill("IceShotPlayer", 20);
+    common::equip_bow(&mut ice);
+    let no_ground = run(ice.clone());
+    link_main_support(&mut ice, "SupportChillingIcePlayer");
+    let ice_ground = run(ice);
+    assert_same_unsupported(&ice_ground, &no_ground);
+    approx(
+        ice_ground.skill_use["chilled_ground_on_freeze_radius_m"],
+        3.,
+    );
+    approx(ice_ground.skill_use["chilled_ground_on_freeze_seconds"], 8.);
+
     let fw = "FlamewalkerPlayer";
     let mut fw_b = fire_spell();
     fw_b.active_buffs.push(level_20(fw));
