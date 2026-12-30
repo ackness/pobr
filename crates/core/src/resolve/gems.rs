@@ -1,7 +1,7 @@
 //! Gem levels and quality use the socketed gem's tags, independently of support compatibility.
 use std::collections::BTreeMap;
 
-use super::{ResolveCtx, UnsupLog, eval_actor_rpn, has_ci};
+use super::{ResolveCtx, UnsupLog, eval_actor_rpn, has_ci, minion_rpn_types};
 use crate::calc::{PKT_MINION, PKT_PLAYER};
 use crate::{
     BindingRegistry, BuildSpec, EffectOp, GamePack, SkillLevelRecord, SkillStatSetRecord as Skill,
@@ -159,6 +159,67 @@ pub(super) fn route_grant(
         }
     }
     applies
+}
+
+fn eval_child_claims(
+    child: &Skill,
+    all_sets: &[&Skill],
+    claimed: &mut [bool],
+    conflict: &mut [bool],
+) {
+    let n = all_sets.len();
+    let (cpm, cpc) = if child.skill_types.is_empty() {
+        (vec![false; n], vec![false; n])
+    } else {
+        eval_actor_rpn(&child.skill_types, all_sets, false)
+    };
+    let (cmm, cmc) = if child.minion_skill_types.is_empty() {
+        (vec![false; n], vec![false; n])
+    } else {
+        let types = minion_rpn_types(&child.skill_types, &child.minion_skill_types);
+        eval_actor_rpn(&types, all_sets, true)
+    };
+    for i in 0..n {
+        let c = cpc[i] || cmc[i];
+        claimed[i] |= (cpm[i] || cmm[i]) && !c;
+        conflict[i] |= c;
+    }
+}
+
+/// A support linked to a parent skill may validly support a non-support child
+/// granted by the parent skill or by an applicable linked support.
+pub(super) fn granted_child_claims(
+    pack: &GamePack,
+    b: &BuildSpec,
+    all_sets: &[&Skill],
+    (pm, pc): (&[bool], &[bool]),
+    (mm, mc): (&[bool], &[bool]),
+) -> (Vec<bool>, Vec<bool>) {
+    let n = all_sets.len();
+    let (mut claimed, mut conflict) = (vec![false; n], vec![false; n]);
+    if n == 0 {
+        return (claimed, conflict);
+    }
+    let owner = b
+        .skill_level
+        .as_ref()
+        .and_then(|(id, _)| pack.primary_skill_set(id))
+        .filter(|s| !s.is_support);
+    let applicable_sups = all_sets
+        .iter()
+        .enumerate()
+        .filter(|&(j, _)| !pc[j] && !mc[j] && (pm[j] || mm[j]))
+        .map(|(_, &s)| s);
+    for cid in owner
+        .into_iter()
+        .chain(applicable_sups)
+        .flat_map(|s| s.additional_granted_effects.iter())
+    {
+        if let Some(child) = pack.primary_skill_set(cid).filter(|s| !s.is_support) {
+            eval_child_claims(child, all_sets, &mut claimed, &mut conflict);
+        }
+    }
+    (claimed, conflict)
 }
 
 #[derive(Default, Clone, Copy)]

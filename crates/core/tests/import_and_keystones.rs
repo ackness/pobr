@@ -8172,3 +8172,208 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         ])
     );
 }
+
+#[test]
+fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_otherwise() {
+    let imp = imports();
+    let shield_id = imp
+        .pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/Shields/") && b.armour.is_some_and(|a| a.armour >= 150))
+        .expect("armour shield base")
+        .id
+        .clone();
+    let sword_id = imp
+        .pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/OneHandWeapons/OneHandSwords/") && b.weapon.is_some())
+        .expect("1h sword base")
+        .id
+        .clone();
+
+    // 1. BD#4: ShieldWallPlayer + SupportSkitteringStonePlayerTwo (grants TriggeredSkitteringStonePlayerTwo
+    //    with CreatesMinion) claims SupportMinionInstabilityPlayer without inapplicable_support,
+    //    preserves RGB support counts (Blue = 1 ties Red = 1), and does not alter ShieldWallPlayer DPS.
+    let mut sw_base = skill("ShieldWallPlayer", 20);
+    sw_base
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_base, "SupportSkitteringStonePlayerTwo");
+    let r_sw_base = imp.eval(sw_base.clone(), &[CombinedDps]);
+    assert!(
+        !r_sw_base
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "{:?}",
+        r_sw_base.coverage_gate.unsupported
+    );
+    let mut sw_child = sw_base.clone();
+    link_main_support(&mut sw_child, "SupportMinionInstabilityPlayer");
+    let r_sw_child = imp.eval(sw_child.clone(), &[CombinedDps]);
+    assert!(
+        !r_sw_child
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "{:?}",
+        r_sw_child.coverage_gate.unsupported
+    );
+    approx(
+        r_sw_child.metrics[&CombinedDps],
+        r_sw_base.metrics[&CombinedDps],
+    );
+    // Verify SupportMinionInstabilityPlayer (Blue) still counts toward socketed RGB supports:
+    // adding a majority-red passive boosts 1-Red ShieldWall, but adding Blue breaks Red majority.
+    add_stat(
+        &mut sw_base,
+        "red_maj",
+        "damage_+%_if_majority_red_supports_socketed",
+        50.,
+    );
+    add_stat(
+        &mut sw_child,
+        "red_maj",
+        "damage_+%_if_majority_red_supports_socketed",
+        50.,
+    );
+    assert!(
+        imp.eval(sw_base, &[CombinedDps]).metrics[&CombinedDps]
+            > imp.eval(sw_child, &[CombinedDps]).metrics[&CombinedDps] * 1.4
+    );
+    // Manual `pack_sups` entry (`BuildSpec.supports`) follows the same child-claim rule.
+    let mut sw_pack_sup = skill("ShieldWallPlayer", 20);
+    sw_pack_sup
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_pack_sup, "SupportSkitteringStonePlayerTwo");
+    sw_pack_sup.supports.push(pobr_core::SupportSpec {
+        id: "SupportMinionInstabilityPlayer".into(),
+        packet: skill_pkt(
+            "manual_mi",
+            "SupportMinionInstabilityPlayer",
+            &[("explode_on_low_life_%_maximum_life_to_deal", 15.)],
+        ),
+    });
+    let r_sw_pack_sup = imp.eval(sw_pack_sup, &[CombinedDps]);
+    assert!(
+        !r_sw_pack_sup
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "{:?}",
+        r_sw_pack_sup.coverage_gate.unsupported
+    );
+    approx(
+        r_sw_pack_sup.metrics[&CombinedDps],
+        r_sw_base.metrics[&CombinedDps],
+    );
+
+    // Negative: ShieldWallPlayer WITHOUT SupportSkitteringStonePlayerTwo rejects SupportMinionInstabilityPlayer.
+    let mut sw_missing_grant = skill("ShieldWallPlayer", 20);
+    sw_missing_grant
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_missing_grant, "SupportMinionInstabilityPlayer");
+    assert_reason(
+        &imp.eval(sw_missing_grant, &[CombinedDps]),
+        "inapplicable_support",
+    );
+
+    // Conflict on a granted child: SupportBrutusBrainPlayer adds MinionsAreUndamagable to
+    // TriggeredSkitteringStonePlayerTwo, conflicting with SupportMinionInstabilityPlayer.
+    let mut sw_child_conflict = skill("ShieldWallPlayer", 20);
+    sw_child_conflict
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_child_conflict, "SupportSkitteringStonePlayerTwo");
+    link_main_support(&mut sw_child_conflict, "SupportBrutusBrainPlayer");
+    link_main_support(&mut sw_child_conflict, "SupportMinionInstabilityPlayer");
+    assert_rejected_stat(
+        &imp.eval(sw_child_conflict, &[CombinedDps]),
+        "conflicting_support_types",
+        "SupportMinionInstabilityPlayer",
+    );
+
+    // 2. BD#43: RainOfSteelPlayer natively grants TriggeredBladePillarPlayerHighLimit (Duration),
+    //    so ProlongedDurationSupportPlayerTwo (Red) is claimed cleanly, contributes to RGB count,
+    //    and leaves RainOfSteelPlayer DPS untouched.
+    let mut rain_base = skill("RainOfSteelPlayer", 20);
+    rain_base
+        .equipped_bases
+        .push((SlotKind::WeaponMain, sword_id));
+    let r_rain_base = checked(imp.eval(rain_base.clone(), &[CombinedDps]));
+    let mut rain_dur = rain_base.clone();
+    link_main_support(&mut rain_dur, "ProlongedDurationSupportPlayerTwo");
+    let r_rain_dur = checked(imp.eval(rain_dur.clone(), &[CombinedDps]));
+    approx(
+        r_rain_dur.metrics[&CombinedDps],
+        r_rain_base.metrics[&CombinedDps],
+    );
+    add_stat(
+        &mut rain_dur,
+        "red_maj",
+        "damage_+%_if_majority_red_supports_socketed",
+        50.,
+    );
+    let r_rain_red = checked(imp.eval(rain_dur, &[CombinedDps]));
+    approx(
+        r_rain_red.metrics[&CombinedDps],
+        r_rain_base.metrics[&CombinedDps] * 1.5,
+    );
+
+    // 3. Negative fail-closed counterexamples:
+    //    - Inapplicable granting support (SupportSkitteringStonePlayerTwo on MeleeQuarterstaffPlayer)
+    //      MUST NOT grant its child to SupportMinionInstabilityPlayer.
+    //    - ProlongedDurationSupportPlayerTwo & SupportPerpetualChargePlayer on MeleeQuarterstaffPlayer
+    //      and SupportParryArmourBreakPlayer on ShieldBlockPlayer (Tower Shield Raise Shield)
+    //      MUST still fail closed with `inapplicable_support`.
+    let mut qs_inapp_grant = skill("MeleeQuarterstaffPlayer", 20);
+    qs_inapp_grant.weapons.push(main_hand(100., 1.5, 0.05));
+    link_main_support(&mut qs_inapp_grant, "SupportSkitteringStonePlayerTwo");
+    link_main_support(&mut qs_inapp_grant, "SupportMinionInstabilityPlayer");
+    let r_qs_grant = imp.eval(qs_inapp_grant, &[CombinedDps]);
+    let inapp_ids: Vec<_> = r_qs_grant
+        .coverage_gate
+        .unsupported
+        .iter()
+        .filter(|u| u.reason == "inapplicable_support")
+        .map(|u| u.stat_id.as_str())
+        .collect();
+    assert_eq!(
+        inapp_ids,
+        [
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer"
+        ]
+    );
+
+    for (skill_id, sup_id, needs_shield) in [
+        (
+            "MeleeQuarterstaffPlayer",
+            "ProlongedDurationSupportPlayerTwo",
+            false,
+        ),
+        (
+            "MeleeQuarterstaffPlayer",
+            "SupportPerpetualChargePlayer",
+            false,
+        ),
+        ("ShieldBlockPlayer", "SupportParryArmourBreakPlayer", true),
+    ] {
+        let mut bad = skill(skill_id, 20);
+        if needs_shield {
+            bad.equipped_bases
+                .push((SlotKind::WeaponOff, shield_id.clone()));
+        } else {
+            bad.weapons.push(main_hand(100., 1.5, 0.05));
+        }
+        link_main_support(&mut bad, sup_id);
+        assert_reason(&imp.eval(bad, &[CombinedDps]), "inapplicable_support");
+    }
+}

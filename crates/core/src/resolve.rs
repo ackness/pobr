@@ -2523,14 +2523,24 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
         }
+        let (child_claimed, child_conflict) = if trigger.is_none() && out.skill_parent.is_none() {
+            gems::granted_child_claims(pack, out, &all_sets, (&pm, &pc), (&mm, &mc))
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let linked_n = resolved_sets.len();
         for (k, (idx, sup, s)) in pack_sups.into_iter().enumerate() {
             let (i, mask) = (linked_n + k, mask_of(linked_n + k));
             if pc[i] || mc[i] {
                 fc(u, idx, &sup.id, &s.effect_id, "conflicting_support_types");
-            } else if mask == 0 {
-                fc(u, idx, &sup.id, &s.effect_id, "inapplicable_support");
-            } else {
+            } else if mask == 0 && !child_claimed.get(i).copied().unwrap_or(false) {
+                let reason = if child_conflict.get(i).copied().unwrap_or(false) {
+                    "conflicting_support_types"
+                } else {
+                    "inapplicable_support"
+                };
+                fc(u, idx, &sup.id, &s.effect_id, reason);
+            } else if mask != 0 {
                 if sup
                     .packet
                     .slots
@@ -2560,9 +2570,8 @@ impl<'a> ResolveCtx<'a> {
             }
             let mask = mask_of(i);
             if mask == 0 {
-                if !host.get(i).copied().unwrap_or(false) {
-                    fl(self.unsup, idx, &sid, 0.0, "inapplicable_support");
-                } else if trigger.is_some() {
+                let on_host = host.get(i).copied().unwrap_or(false);
+                if on_host && trigger.is_some() {
                     let instance = format!("trigger_support:{idx}:{sid}");
                     let mut slots = collect_skill_slots(set, level);
                     slots.retain(|s| {
@@ -2583,6 +2592,13 @@ impl<'a> ResolveCtx<'a> {
                         false
                     });
                     self.emit_skill(instance, set, slots, Some(PKT_PLAYER | PKT_SKILL_SRC));
+                } else if !on_host && !child_claimed.get(i).copied().unwrap_or(false) {
+                    let reason = if child_conflict.get(i).copied().unwrap_or(false) {
+                        "conflicting_support_types"
+                    } else {
+                        "inapplicable_support"
+                    };
+                    fl(self.unsup, idx, &sid, 0.0, reason);
                 }
                 continue;
             }
