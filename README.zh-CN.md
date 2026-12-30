@@ -30,13 +30,17 @@ PoBR 的 Rust 计算内核通过 WebAssembly 在浏览器里运行。打开网�
 
 ## 下载 CLI
 
-**Linux 和 macOS** 均支持 x86-64 与 ARM64。可先[查看安装脚本](install.sh)，再在终端运行这一行。
+**Linux 和 macOS** 均支持 x86-64 与 ARM64。可先[查看安装脚本](install.sh)，再在终端运行对应通道的命令。
 
 ```sh
+# 最新 v0.2+ 正式版（默认通道）
 curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash
+
+# 最新测试版 / 候选版（RC）；--channel rc 是 beta 的别名
+curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash -s -- --channel beta
 ```
 
-脚本会下载并校验 [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) 的 CLI 和配套数据，安装到 `~/.pobr/`，无需 `sudo`，也不会改动终端配置或旧版安装。运行 `export PATH="$HOME/.pobr/bin:$PATH"` 后，当前终端的 `pobr` 命令就会使用 RC 版。Windows 用户可以直接使用[网页版](https://pobr.win)。
+脚本会从 [GitHub Releases](https://github.com/ackness/pobr/releases) 自动获取所选通道（`stable`、`beta`、`dev`）或指定版本（`--version <tag>`）的 CLI 和配套数据，按 `SHA256SUMS` 校验后安装到 `~/.pobr/`，无需 `sudo`，也不会改动终端配置或旧版安装。再次运行脚本即可按上次记住的通道原地更新：已是最新版本时自动跳过下载（加 `--force` 可强制重新下载校验），升级成功后会自动清理旧版本目录。在 `v0.2.0` 正式版发布前，Linux 用户请加 `--channel beta` 安装最新 RC，macOS 预编译包可通过 `--version v0.2.0-rc.1` 获取。运行 `export PATH="$HOME/.pobr/bin:$PATH"` 后，当前终端的 `pobr` 命令即可生效。Windows 用户可以直接使用[网页版](https://pobr.win)。
 
 <details>
 <summary>手动下载和校验</summary>

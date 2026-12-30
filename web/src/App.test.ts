@@ -419,6 +419,12 @@ if (isMainThread) {
     for (const entry of entries) expect(entry.label).toBeTruthy();
     const languages = entries.find((entry) => entry.label === en["topbar.localeLabel"])!;
     const cn = languages.items!.find((item) => item.value === "zh-CN")!;
+    const channels = entries.find((entry) => entry.label === en["cli.channelLabel"])!;
+    expect(find("main code").textContent).toBe("curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash");
+    await setValue(channels.ref, "beta");
+    expect(find("main code").textContent).toContain("--channel beta");
+    await setValue(channels.ref, "dev");
+    expect(find("main code").textContent).toContain("--channel dev");
     trigger.focus();
     await key("k", true);
     await act(async () => { await import("./features/header/CommandPalette"); });
