@@ -642,6 +642,28 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         serde_json::from_str(&serde_json::to_string(&bor_imp.build).unwrap()).unwrap();
     let r_bor = common::checked(common::eval_pack(&pack, bor_rt, &[ColdRes]));
     common::approx(r_bor.metrics[&ColdRes], -60. + 12.);
+
+    // 7. Forged same-item_class redirect on a non-Atziri rare Vile Robe fails closed at import
+    //    time before mutating socketed rune values.
+    let forged_pob = "Rarity: RARE\nForged Robe\nVile Robe\nEnergy Shield: 500\nSockets: S\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}10% increased Quantity of Gold Dropped by Slain Enemies\n100% increased effect of Socketed Augment Items\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
+    let forged_imp = import_chest(forged_pob);
+    assert!(
+        forged_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        forged_imp.build.import_unsupported
+    );
+    let gold_slot = forged_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("forged rune slot preserved unmutated");
+    common::approx(gold_slot.value, 10.);
 }
 
 #[test]

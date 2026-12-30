@@ -677,6 +677,48 @@ fn wegame_fox_idol_unscaled_validation_roundtrip_and_forged_provenance_rejection
     let forged_r = common::eval_pack(pack, forged_build, &[ColdRes]);
     common::assert_reason(&forged_r, "unverified_socket_grants");
     common::approx(forged_r.metrics[&ColdRes], -60.);
+
+    // 4. Forged same-item_class redirect on rare Vile Robe fails closed at import time before
+    //    mutating socketed rune values.
+    let forged_redirect_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [{ "baseType": "阿兹卡帕的灵核" }],
+          "runeMods": ["被击败的敌人掉落的金币数量提高 10%"],
+          "explicitMods": [
+            { "description": "镶嵌的[SoulCore|灵核]效果提高 100%" },
+            { "description": "该物品如同手部装备一样从镶嵌的[SoulCore|灵核]中获得加成" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let redirect_imp = import_wegame_json(forged_redirect_wg, pack, Some(zh), decoder).unwrap();
+    assert!(
+        redirect_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        redirect_imp.build.import_unsupported
+    );
+    let gold_slot = redirect_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("forged WeGame rune slot preserved unmutated");
+    common::approx(gold_slot.value, 10.);
 }
 
 #[test]

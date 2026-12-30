@@ -506,6 +506,7 @@ impl Augments {
         rows: &mut [(usize, LineDecode)],
         rune_lines: usize,
         class: u16,
+        base_check: Option<(&BaseItemRecord, Option<bool>)>,
         pack: &GamePack,
     ) -> Result<Box<Self>, Vec<String>> {
         let end = rows.partition_point(|(line, _)| *line < rune_lines);
@@ -523,7 +524,9 @@ impl Augments {
                 consumed.push(&mut c.slots);
             }
         }
-        if !self.class_allows_redirects(pack, class) {
+        let base_ok =
+            base_check.is_none_or(|(base, unique)| self.base_allows_redirects(pack, base, unique));
+        if !base_ok || !self.class_allows_redirects(pack, class) {
             return Err(Vec::new());
         }
         if consumed.is_empty() {
@@ -585,16 +588,6 @@ impl Augments {
     /// Normalizes augment control stats and Fox Idol's `NON_FOX_IDOLS` across decoded packets
     /// (shared by WeGame import and `augments::apply` for `Clipboard` / `ui_slot:*` items).
     pub(crate) fn normalize_packets(
-        self,
-        mod_packets: &mut [crate::SourcePacket],
-        rune_packets: Option<&mut [crate::SourcePacket]>,
-        class: u16,
-        pack: &GamePack,
-    ) -> Result<(Box<Self>, usize), Vec<String>> {
-        self.normalize_packets_with_base(mod_packets, rune_packets, class, None, pack)
-    }
-
-    fn normalize_packets_with_base(
         mut self,
         mod_packets: &mut [crate::SourcePacket],
         mut rune_packets: Option<&mut [crate::SourcePacket]>,
@@ -979,7 +972,7 @@ fn normalize_augment_packet(
     let norm = match rune_idx {
         Some(ri) => {
             let [owner, rune] = build.packets.get_disjoint_mut([idx, ri]).unwrap();
-            aug.normalize_packets_with_base(
+            aug.normalize_packets(
                 std::slice::from_mut(owner),
                 Some(std::slice::from_mut(rune)),
                 item_class,
@@ -987,7 +980,7 @@ fn normalize_augment_packet(
                 pack,
             )
         }
-        None => aug.normalize_packets_with_base(
+        None => aug.normalize_packets(
             std::slice::from_mut(&mut build.packets[idx]),
             None,
             item_class,
@@ -1603,7 +1596,7 @@ mod tests {
         let mut dup_rows = vec![marker_row(0), marker_row(1)];
         assert!(
             Augments::new(vec!["Fox Idol".into()])
-                .normalize(&mut dup_rows, 2, 24, &pack)
+                .normalize(&mut dup_rows, 2, 24, None, &pack)
                 .is_err()
         );
         let mut dup_pkts = vec![item_packet(
@@ -1613,14 +1606,14 @@ mod tests {
         )];
         assert!(
             Augments::new(vec!["Fox Idol".into()])
-                .normalize_packets(&mut dup_pkts, None, 24, &pack)
+                .normalize_packets(&mut dup_pkts, None, 24, None, &pack)
                 .is_err()
         );
 
         // 4. 2x Fox Idol accepts 2x NON_FOX_IDOLS without control stats, and rejects 3x.
         let mut two_rows = vec![marker_row(0), marker_row(1)];
         let norm_rows = Augments::new(vec!["Fox Idol".into(), "Fox Idol".into()])
-            .normalize(&mut two_rows, 2, 24, &pack)
+            .normalize(&mut two_rows, 2, 24, None, &pack)
             .unwrap();
         assert!(norm_rows.idol_bonded);
         let mut three_pkts = vec![item_packet(
@@ -1634,7 +1627,7 @@ mod tests {
         )];
         assert!(
             Augments::new(vec!["Fox Idol".into(), "Fox Idol".into()])
-                .normalize_packets(&mut three_pkts, None, 24, &pack)
+                .normalize_packets(&mut three_pkts, None, 24, None, &pack)
                 .is_err()
         );
 

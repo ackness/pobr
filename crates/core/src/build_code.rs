@@ -344,7 +344,7 @@ pub(crate) fn import_build_xml(
             ItemSource::Equipped(dslot),
             &id,
             raw,
-            &hdr,
+            (&hdr, equipped),
             emit_spirit,
         )?;
         equipment::finalize_equipped(
@@ -369,8 +369,11 @@ pub(crate) fn import_build_xml(
             continue;
         };
         build.has_squire = true;
-        if slot.is_weapon()
-            && let Some(br) = sink.resolve_base(raw, &hdr, false, format!("squire_base:{id}"))
+        let squire_base = slot
+            .is_weapon()
+            .then(|| sink.resolve_base(raw, &hdr, false, format!("squire_base:{id}")))
+            .flatten();
+        if let Some(br) = squire_base
             && let Some(w) = &br.weapon
         {
             let q = 1.0 + hdr.quality.max(0.0) / 100.0;
@@ -383,7 +386,14 @@ pub(crate) fn import_build_xml(
                 ..Default::default()
             });
         }
-        sink.decode_item(&mut build, ItemSource::Squire(slot), &id, raw, &hdr, false)?;
+        sink.decode_item(
+            &mut build,
+            ItemSource::Squire(slot),
+            &id,
+            raw,
+            (&hdr, squire_base),
+            false,
+        )?;
     }
     let mut seen_sockets = BTreeMap::new();
     let tree_sockets = spec
@@ -443,7 +453,7 @@ pub(crate) fn import_build_xml(
             ItemSource::TreeJewel(nid),
             &id,
             raw,
-            &hdr,
+            (&hdr, None),
             false,
         )?;
     }
@@ -565,12 +575,17 @@ impl<'a> ItemDecodeSink<'a> {
         &mut self,
         text: &str,
         (slot, prefix, reason_kind): (SlotKind, &str, &str),
-        item: Option<(&ItemHeaderInfo, usize, bool)>,
+        item: Option<(
+            &ItemHeaderInfo,
+            Option<&crate::pack::BaseItemRecord>,
+            usize,
+            bool,
+        )>,
         mods: &mut [ItemLine],
         out_packets: &mut Vec<SourcePacket>,
     ) -> Result<Option<Box<crate::Augments>>, String> {
         if text.is_empty() || (!mods.is_empty() && mods.iter().all(|m| m.bonded)) {
-            return Ok(item.and_then(|(hdr, _, _)| {
+            return Ok(item.and_then(|(hdr, _, _, _)| {
                 ((hdr.socket_class.is_some() || self.pack.is_none()) && !hdr.runes.is_empty())
                     .then(|| Box::new(crate::Augments::new(hdr.runes.clone())))
             }));
@@ -584,14 +599,14 @@ impl<'a> ItemDecodeSink<'a> {
         let mut rows = dec.decode_rows(text, None, slot, |i| {
             mods.get(i)
                 .is_some_and(|m| !m.bonded && m.continues && m.row == mods[i - 1].row + 1)
-                && item.is_none_or(|(_, n, _)| i != n)
+                && item.is_none_or(|(_, _, n, _)| i != n)
         })?;
         // Named sockets supply Bonded stats at evaluation time; drop matched single- and multi-line entries.
         rows.retain(|(i, _)| mods.get(*i).is_none_or(|m| !m.bonded));
-        if let Some((_, runes, _)) = item {
+        if let Some((_, _, runes, _)) = item {
             rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
         }
-        let augments = if let Some((hdr, n, _)) = item {
+        let augments = if let Some((hdr, base, n, _)) = item {
             if let Some(pack) = self.pack {
                 if let Some(class) = hdr.socket_class {
                     if hdr.runes.is_empty() {
@@ -600,9 +615,13 @@ impl<'a> ItemDecodeSink<'a> {
                         }
                         None
                     } else {
-                        match crate::Augments::new(hdr.runes.clone())
-                            .normalize(&mut rows, n, class, pack)
-                        {
+                        match crate::Augments::new(hdr.runes.clone()).normalize(
+                            &mut rows,
+                            n,
+                            class,
+                            base.map(|b| (b, hdr.unique)),
+                            pack,
+                        ) {
                             Ok(aug) => Some(aug),
                             Err(missing) => {
                                 let src = format!("{prefix}_augments");
@@ -644,7 +663,7 @@ impl<'a> ItemDecodeSink<'a> {
                         locale: cand.source_locale.unwrap_or(LocaleCode::En),
                         slot,
                     };
-                    if let Some((h, _, emit_spirit)) = item {
+                    if let Some((h, _, _, emit_spirit)) = item {
                         let def = h.socket_class.is_none().then_some(h.def);
                         let spirit = if emit_spirit {
                             h.spirit.as_slice()
@@ -664,7 +683,7 @@ impl<'a> ItemDecodeSink<'a> {
                             }
                         }
                         if slot == SlotKind::Jewel || packet.provenance.mod_tags.is_none() {
-                            packet.provenance.unique = item.and_then(|(h, _, _)| h.unique);
+                            packet.provenance.unique = item.and_then(|(h, _, _, _)| h.unique);
                         }
                     }
                     continue;
@@ -691,7 +710,7 @@ impl<'a> ItemDecodeSink<'a> {
         source: ItemSource,
         item_id: &str,
         raw_text: &str,
-        hdr: &ItemHeaderInfo,
+        (hdr, base): (&ItemHeaderInfo, Option<&crate::pack::BaseItemRecord>),
         emit_spirit: bool,
     ) -> Result<Option<Box<crate::Augments>>, String> {
         let mut jewel_anoints = Vec::new();
@@ -823,7 +842,7 @@ impl<'a> ItemDecodeSink<'a> {
                 .collect::<Vec<_>>()
                 .join("\n"),
             (slot, pfx.as_str(), "item_line"),
-            Some((hdr, n, emit_spirit)),
+            Some((hdr, base, n, emit_spirit)),
             &mut lines,
             out_packets,
         )?;

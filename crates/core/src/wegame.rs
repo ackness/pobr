@@ -705,6 +705,7 @@ pub fn import_wegame_json(
                 mod_pkts,
                 Some(rune_pkts),
                 base.item_class,
+                Some((base, unique)),
                 pack,
             ) {
                 Ok((aug, _)) => Some((format!("wg_item:{i}:{inv}:augments"), aug)),
