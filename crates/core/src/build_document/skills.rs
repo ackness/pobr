@@ -25,27 +25,22 @@ impl SkillGroup {
             .flat_map(|s| &s.additional_granted_effects)
     }
 
-    fn grant_owner<'a>(&'a self, pack: Option<&'a GamePack>, sup_id: &str) -> Option<&'a Gem> {
-        let first = self.enabled(false).next()?;
+    fn grant_owner<'a>(&'a self, pack: Option<&'a GamePack>, grant_id: &str) -> Option<&'a Gem> {
+        let actives: Vec<&Gem> = self.enabled(false).collect();
+        let first = *actives.first()?;
         let Some(pack) = pack else {
             return Some(first);
         };
-        if self.enabled(false).nth(1).is_none() {
+        if actives.len() <= 1 {
             return Some(first);
         }
+        let active_ids: Vec<&str> = actives.iter().map(|g| g.skill_id.as_str()).collect();
         let sup_sets: Vec<_> = self
             .enabled(true)
-            .filter_map(|s| pack.primary_skill_set(&s.skill_id))
+            .filter_map(|s| pack.primary_skill_set(&s.skill_id).filter(|s| s.is_support))
             .collect();
-        let Some(target_idx) = sup_sets.iter().position(|s| s.effect_id == sup_id) else {
-            return Some(first);
-        };
-        self.enabled(false)
-            .find(|gem| {
-                pack.primary_skill_set(&gem.skill_id).is_some_and(|owner| {
-                    crate::resolve::gems::expand_grant_closure(pack, owner, &sup_sets).0[target_idx]
-                })
-            })
+        crate::resolve::gems::resolve_grant_host_index(pack, &active_ids, &sup_sets, grant_id)
+            .map(|i| actives[i])
             .or(Some(first))
     }
 
@@ -55,16 +50,12 @@ impl SkillGroup {
             return Some((gem, None));
         }
         let grant_idx = i - self.enabled(false).count();
-        let (sup_id, id) = self
+        let id = self
             .enabled(true)
             .filter_map(move |s| pack?.primary_skill_set(&s.skill_id))
-            .flat_map(|s| {
-                s.additional_granted_effects
-                    .iter()
-                    .map(move |g| (s.effect_id.as_str(), g))
-            })
+            .flat_map(|s| &s.additional_granted_effects)
             .nth(grant_idx)?;
-        let owner = self.grant_owner(pack, sup_id)?;
+        let owner = self.grant_owner(pack, id)?;
         Some((owner, Some(id)))
     }
 
@@ -127,8 +118,10 @@ impl BuildSpec {
         normalize_buff_groups(self, pack, buff_groups);
     }
 
-    /// Filter multi-active main-group supports using Core `GroupRpn` and clear the hints.
+    /// Resolve multi-active grant host, filter multi-active main-group supports using Core
+    /// `GroupRpn`, and clear the hints.
     pub(crate) fn normalize_linked_group_links(&mut self, pack: &GamePack) {
+        crate::resolve::gems::normalize_grant_host(self, pack);
         let linked_actives = std::mem::take(&mut self.linked_group_actives);
         self.linked_group_supports.clear();
         normalize_linked_group(self, pack, linked_actives);

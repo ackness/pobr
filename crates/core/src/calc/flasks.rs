@@ -98,6 +98,8 @@ pub(super) struct Uses {
     recovery: [Vec<f64>; 2],
     pub guard: f64,
     pub potential_guard: f64,
+    pub ward_lost: f64,
+    pub potential_ward_lost: f64,
     ambiguous_guard: [bool; 2],
     pub bloodwell: f64,
     pub life_loss: f64,
@@ -221,9 +223,13 @@ impl Uses {
             match snap.vars.get(&clock) {
                 Some(t) if (eff_end..eff_end + guard_dur_s).contains(t) => {
                     self.guard = self.guard.max(guard_gained);
+                    self.ward_lost = self.ward_lost.max(ward_lost);
                 }
                 Some(_) => {}
-                None => self.potential_guard = self.potential_guard.max(guard_gained),
+                None => {
+                    self.potential_guard = self.potential_guard.max(guard_gained);
+                    self.potential_ward_lost = self.potential_ward_lost.max(ward_lost);
+                }
             }
         }
         Some((ward_lost, guard_gained, guard_dur_s))

@@ -3612,7 +3612,10 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
     for count in 2..=4 {
         let r = data.eval(b.clone(), &[GuardPool, MaxWard, MaxMana]);
         approx(r.metrics[&MaxWard], 800.);
-        approx(r.skill_use["ward_before_hit"], 600.);
+        approx(
+            r.skill_use["ward_before_hit"],
+            if count == 2 { 600. } else { 300. },
+        );
         let [flask, charm] = r.flasks.as_slice() else {
             panic!()
         };
@@ -6989,6 +6992,7 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
         ],
         linked_support_levels: vec![],
         linked_group_actives: vec!["ArcPlayer".into(), "SparkPlayer".into()],
+        linked_group_active_gems: vec![],
         active_minion: None,
         has_squire: false,
     };
@@ -7048,6 +7052,7 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
         linked_supports: vec!["SupportAncestralAidPlayer".into()],
         linked_support_levels: vec![],
         linked_group_actives: vec!["ArcPlayer".into(), "RaiseZombiePlayer".into()],
+        linked_group_active_gems: vec![],
         active_minion: None,
         has_squire: false,
     };
@@ -7400,6 +7405,7 @@ fn remove_linked_support_and_set_skill_group_clear_pack_minion_last_support() {
             linked_supports: vec![],
             linked_support_levels: vec![],
             linked_group_actives: vec![],
+            linked_group_active_gems: vec![],
             active_minion: Some((WOLF_COMPANION.into(), 20, 1)),
             has_squire: false,
         }],
@@ -7475,6 +7481,7 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         linked_supports: supports.iter().map(|&s| s.into()).collect(),
         linked_support_levels: vec![],
         linked_group_actives: actives.iter().map(|&s| s.into()).collect(),
+        linked_group_active_gems: vec![],
         active_minion: active_minion.map(|(id, lv, idx)| (id.into(), lv, idx)),
         has_squire: false,
     };
@@ -8246,9 +8253,27 @@ fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports(
     assert!(sess_awv.build().active_buff_supports.is_empty());
     approx(checked(sess_awv.eval(&[LifeRegen])).metrics[&LifeRegen], 0.);
 
-    // Same group edited via `SetSkillGroup` with empty supports also clears sibling Vitality II.
-    let mut sess_awv_set = imp.session(b_awv.clone());
-    sess_awv_set.apply_patch(&BuildPatch::SetSkillGroup {
+    // Same group edited via `SetSkillGroup` with empty supports also clears sibling Vitality II
+    // AND updates `socketed_supports` by multiset diff (dropping 10-red-support MaxLife bonus),
+    // while keeping another group's copy intact and preserving `socketed_supports` on group switch.
+    let mut b_awv_red = b_awv.clone();
+    b_awv_red
+        .socketed_supports
+        .extend(std::iter::repeat_n("RuthlessSupportPlayer".to_owned(), 9));
+    b_awv_red.packets.push(common::jewellery(
+        "red_life_10",
+        &[("maximum_life_+%_if_10_red_supports_socketed", 10.)],
+    ));
+    let mut sess_awv_rm_red = imp.session(b_awv_red.clone());
+    let r_red_base = checked(sess_awv_rm_red.eval(&[MaxLife, LifeRegen]));
+    approx(r_red_base.metrics[&MaxLife], 1100.);
+    approx(r_red_base.metrics[&LifeRegen], 22.);
+    sess_awv_rm_red.apply_patch(&rm_vit);
+    let r_red_rm = checked(sess_awv_rm_red.eval(&[MaxLife, LifeRegen]));
+    approx(r_red_rm.metrics[&MaxLife], 1000.);
+    approx(r_red_rm.metrics[&LifeRegen], 0.);
+
+    let clear_arc_wind = BuildPatch::SetSkillGroup {
         skill_level: level_20("ArcPlayer"),
         skill_parent: None,
         trigger_group: None,
@@ -8259,13 +8284,46 @@ fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports(
         linked_supports: vec![],
         linked_support_levels: vec![],
         linked_group_actives: vec!["ArcPlayer".into(), "WindDancerPlayer".into()],
+        linked_group_active_gems: vec![],
+        active_minion: None,
+        has_squire: false,
+    };
+    let mut sess_awv_set = imp.session(b_awv_red.clone());
+    sess_awv_set.apply_patch(&clear_arc_wind);
+    assert_eq!(sess_awv_set.build().socketed_supports.len(), 9);
+    assert!(
+        !sess_awv_set
+            .build()
+            .socketed_supports
+            .iter()
+            .any(|s| s == "SupportVitalityPlayerTwo")
+    );
+    let r_red_set = checked(sess_awv_set.eval(&[MaxLife, LifeRegen]));
+    approx(r_red_set.metrics[&MaxLife], 1000.);
+    approx(r_red_set.metrics[&LifeRegen], 0.);
+
+    // Switching to a different skill group (`SparkPlayer`) via `SetSkillGroup` preserves
+    // `socketed_supports` (both groups remain socketed in gear -> MaxLife stays 1100).
+    let mut sess_awv_switch = imp.session(b_awv_red);
+    sess_awv_switch.apply_patch(&BuildPatch::SetSkillGroup {
+        skill_level: level_20("SparkPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec![],
+        linked_group_active_gems: vec![],
         active_minion: None,
         has_squire: false,
     });
-    approx(
-        checked(sess_awv_set.eval(&[LifeRegen])).metrics[&LifeRegen],
-        0.,
-    );
+    assert_eq!(sess_awv_switch.build().socketed_supports.len(), 10);
+    let r_red_switch = checked(sess_awv_switch.eval(&[MaxLife, LifeRegen]));
+    approx(r_red_switch.metrics[&MaxLife], 1100.);
+    approx(r_red_switch.metrics[&LifeRegen], 22.);
 
     // Independent support (`SupportClarityPlayer`) on `WindDancerPlayer` (added outside Group 1)
     // survives removing Group 1's Vitality II, dropping LifeRegen to 0 while keeping ManaRegen.
@@ -8293,12 +8351,11 @@ fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports(
     );
 
     // Separate `HeraldOfIcePlayer` group carrying the same support (`SupportVitalityPlayerTwo`)
-    // also keeps its own link intact when Group 1's copy is removed.
+    // also keeps its own link and socketed copy intact when Group 1's copy is removed via either
+    // `RemoveLinkedSupport` or `SetSkillGroup`.
     let herald_vit = gem_xml("HeraldOfIcePlayer", 20) + &gem_xml("SupportVitalityPlayerTwo", 1);
-    let mut sess_two_vit = imp.session(prep_regen(&xml_main(
-        1,
-        &[(1, &arc_wind_vit), (1, &herald_vit)],
-    )));
+    let b_two_vit = prep_regen(&xml_main(1, &[(1, &arc_wind_vit), (1, &herald_vit)]));
+    let mut sess_two_vit = imp.session(b_two_vit.clone());
     sess_two_vit.apply_patch(&rm_vit);
     assert_eq!(
         sess_two_vit.build().socketed_supports,
@@ -8310,6 +8367,20 @@ fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports(
     );
     approx(
         checked(sess_two_vit.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+    let mut sess_two_vit_set = imp.session(b_two_vit);
+    sess_two_vit_set.apply_patch(&clear_arc_wind);
+    assert_eq!(
+        sess_two_vit_set.build().socketed_supports,
+        vec!["SupportVitalityPlayerTwo"]
+    );
+    assert_eq!(
+        sess_two_vit_set.build().active_buff_supports,
+        buff_links(&[("HeraldOfIcePlayer", "SupportVitalityPlayerTwo")])
+    );
+    approx(
+        checked(sess_two_vit_set.eval(&[LifeRegen])).metrics[&LifeRegen],
         20.,
     );
 
@@ -9868,6 +9939,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
             linked_supports: vec!["SupportDoedresUndoingPlayer".into()],
             linked_support_levels: Vec::new(),
             linked_group_actives: vec!["BlasphemyPlayer".into(), "DespairPlayer".into()],
+            linked_group_active_gems: Vec::new(),
             active_minion: None,
             has_squire: false,
         }],
@@ -9960,6 +10032,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         linked_supports: Vec::new(),
         linked_support_levels: Vec::new(),
         linked_group_actives: Vec::new(),
+        linked_group_active_gems: Vec::new(),
         active_minion: None,
         has_squire: false,
     });
@@ -9971,5 +10044,144 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
     approx(
         r_mt_after.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
         1.35,
+    );
+
+    // 6. Shared authoritative multi-active grant host resolution via `linked_group_active_gems`:
+    //    `WolfPackPlayer Lv10 + ArcPlayer Lv20 + SupportBoneShrapnelPlayer` (`mainActiveSkill=3`)
+    //    gives `WolfPackPlayer` `Hit` via `minion_skill_types`, so Core resolves host to
+    //    `WolfPackPlayer` Lv10 (NOT `ArcPlayer` Lv20) across XML, Web `BuildSpec`, and `SetSkillGroup`.
+    let wolf_arc_bone = gem_xml("WolfPackPlayer", 10)
+        + &gem_xml("ArcPlayer", 20)
+        + &gem_xml("SupportBoneShrapnelPlayer", 1);
+    let b_xml_bone = imp.build(&xml_main(1, &[(3, &wolf_arc_bone)]));
+    assert_eq!(b_xml_bone.skill_parent.as_deref(), Some("WolfPackPlayer"));
+    assert_eq!(
+        b_xml_bone.skill_level,
+        Some(("TriggeredBoneShrapnelPlayer".into(), 10))
+    );
+    let r_xml_bone = imp.eval(b_xml_bone.clone(), &[CombinedDps]);
+    assert!(
+        !r_xml_bone
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "invalid_skill_grant"),
+        "WolfPackPlayer + SupportBoneShrapnelPlayer must not fail grant validation: {:?}",
+        r_xml_bone.coverage_gate.unsupported
+    );
+    assert!(
+        r_xml_bone
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.instance_id.0 == "active_skill:TriggeredBoneShrapnelPlayer:10")
+    );
+
+    // Web-shaped `BuildSpec` with wrong placeholder host (`ArcPlayer` Lv20) + `linked_group_active_gems`.
+    let mut b_web_bone = b_xml_bone.clone();
+    b_web_bone.skill_parent = Some("ArcPlayer".into());
+    b_web_bone.skill_level = Some(level_20("TriggeredBoneShrapnelPlayer"));
+    b_web_bone.linked_group_actives = vec!["WolfPackPlayer".into(), "ArcPlayer".into()];
+    b_web_bone.linked_group_active_gems = vec![
+        ("WolfPackPlayer".into(), 10, false),
+        ("ArcPlayer".into(), 20, false),
+    ];
+    let sess_web_bone = imp.session(b_web_bone);
+    assert!(sess_web_bone.build().linked_group_active_gems.is_empty());
+    assert_eq!(
+        sess_web_bone.build().skill_parent.as_deref(),
+        Some("WolfPackPlayer")
+    );
+    assert_eq!(
+        sess_web_bone.build().skill_level,
+        Some(("TriggeredBoneShrapnelPlayer".into(), 10))
+    );
+    let r_web_bone = sess_web_bone.eval(&[CombinedDps]);
+    approx(
+        r_web_bone.metrics[&CombinedDps],
+        r_xml_bone.metrics[&CombinedDps],
+    );
+    assert_eq!(r_web_bone.coverage_gate, r_xml_bone.coverage_gate);
+
+    // `SetSkillGroup` patch from a different active skill with placeholder `ArcPlayer` Lv20.
+    let sess_bone_patch = imp.session(imp.build(&xml_main(1, &[(2, &wolf_arc_bone)])));
+    let r_patch_bone = sess_bone_patch.eval_patched(
+        &[BuildPatch::SetSkillGroup {
+            skill_level: level_20("TriggeredBoneShrapnelPlayer"),
+            skill_parent: Some("ArcPlayer".into()),
+            trigger_group: None,
+            skill_quality: 0,
+            skill_corrupted: false,
+            skill_detached_from_meta: false,
+            skill_set_index: 0,
+            linked_supports: vec!["SupportBoneShrapnelPlayer".into()],
+            linked_support_levels: Vec::new(),
+            linked_group_actives: vec!["WolfPackPlayer".into(), "ArcPlayer".into()],
+            linked_group_active_gems: vec![
+                ("WolfPackPlayer".into(), 10, false),
+                ("ArcPlayer".into(), 20, false),
+            ],
+            active_minion: None,
+            has_squire: false,
+        }],
+        &[CombinedDps],
+    );
+    approx(
+        r_patch_bone.metrics[&CombinedDps],
+        r_xml_bone.metrics[&CombinedDps],
+    );
+    assert_eq!(r_patch_bone.coverage_gate, r_xml_bone.coverage_gate);
+
+    // `[BlasphemyPlayer Lv14, DespairPlayer Lv20 (corrupted=true), SupportDoedresUndoingPlayer]`
+    // via `SetSkillGroup` with placeholder `BlasphemyPlayer` Lv14 resolves to `DespairPlayer` Lv20
+    // (corrupted=true, detached=false), strictly exceeds Lv14 DPS, and matches XML (`complete = true`).
+    let blasp_despair_corr = gem_xml("BlasphemyPlayer", 14)
+        + r#"<Gem skillId="DespairPlayer" level="20" quality="0" corrupted="true" enabled="true"/>"#
+        + &gem_xml("SupportDoedresUndoingPlayer", 1);
+    let b_xml_bdc = imp.build(&xml_main(1, &[(3, &blasp_despair_corr)]));
+    let r_xml_bdc = checked(imp.eval(b_xml_bdc.clone(), &[CombinedDps]));
+    let mut b_lv14_bdc = b_xml_bdc;
+    b_lv14_bdc.skill_level = Some(("ChaosFrogExplosionPlayer".into(), 14));
+    let r_lv14_bdc = checked(imp.eval(b_lv14_bdc, &[CombinedDps]));
+    assert!(
+        r_xml_bdc.metrics[&CombinedDps] > r_lv14_bdc.metrics[&CombinedDps] * 1.5,
+        "Lv20 ChaosFrogExplosionPlayer ({}) must exceed Lv14 ({})",
+        r_xml_bdc.metrics[&CombinedDps],
+        r_lv14_bdc.metrics[&CombinedDps]
+    );
+    let mut sess_bdc = imp.session(imp.build(&xml_main(1, &[(1, &blasp_despair_corr)])));
+    sess_bdc.apply_patch(&BuildPatch::SetSkillGroup {
+        skill_level: ("ChaosFrogExplosionPlayer".into(), 14),
+        skill_parent: Some("BlasphemyPlayer".into()),
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: true,
+        skill_set_index: 0,
+        linked_supports: vec!["SupportDoedresUndoingPlayer".into()],
+        linked_support_levels: Vec::new(),
+        linked_group_actives: vec!["BlasphemyPlayer".into(), "DespairPlayer".into()],
+        linked_group_active_gems: vec![
+            ("BlasphemyPlayer".into(), 14, false),
+            ("DespairPlayer".into(), 20, true),
+        ],
+        active_minion: None,
+        has_squire: false,
+    });
+    assert!(sess_bdc.build().linked_group_active_gems.is_empty());
+    assert_eq!(
+        sess_bdc.build().skill_parent.as_deref(),
+        Some("DespairPlayer")
+    );
+    assert_eq!(
+        sess_bdc.build().skill_level,
+        Some(level_20("ChaosFrogExplosionPlayer"))
+    );
+    assert!(sess_bdc.build().skill_corrupted);
+    assert!(!sess_bdc.build().skill_detached_from_meta);
+    let r_set_bdc = checked(sess_bdc.eval(&[CombinedDps]));
+    approx(
+        r_set_bdc.metrics[&CombinedDps],
+        r_xml_bdc.metrics[&CombinedDps],
     );
 }

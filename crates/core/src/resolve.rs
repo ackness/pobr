@@ -209,6 +209,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.linked_supports.is_empty()
         || !build.linked_support_levels.is_empty()
         || !build.linked_group_actives.is_empty()
+        || !build.linked_group_active_gems.is_empty()
         || !build.linked_group_supports.is_empty()
         || !build.meta_links.is_empty()
         || !build.active_buffs.is_empty()

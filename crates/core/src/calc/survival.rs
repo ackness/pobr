@@ -915,6 +915,18 @@ impl<'a> SurvivalPass<'a> {
         self.s.flask_life_loss = uses.life_loss;
         self.s.flask_guard = uses.guard;
         self.s.flask_potential_guard = uses.potential_guard;
+        // Post-expiry snapshot deducts Ward consumed by Olroth's conversion (prior to later
+        // Ward restoration); outside the guard window, Ward reflects the pre-expiry baseline.
+        let ward_lost = if uses.ward_lost > 0. {
+            uses.ward_lost
+        } else if self.snap.has_cond(ConditionKey::GuardActive) && uses.potential_ward_lost > 0. {
+            uses.potential_ward_lost
+        } else {
+            0.
+        };
+        if ward_lost > 0. {
+            self.snap.ward = (self.snap.ward - ward_lost).max(0.);
+        }
         uses.reports
     }
 

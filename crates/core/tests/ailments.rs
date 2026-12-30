@@ -1215,22 +1215,24 @@ fn wave2b_lethal_venom_blocks_non_necrotic_poison_restacking() {
     approx(r_one_restack.skill_use["poison_active_stacks"], 1.);
 
     // Lethal Venom (`cannot_poison_enemies_poisoned_by_non_necrotic_poison`):
-    // caps non-Necrotic poison at 1 stack AND removes multi-roll strongest selection (1 draw per cycle).
+    // caps non-Necrotic poison at 1 renewal cycle (`R*D / (1 + R*D) = 20/21` duty cycle) AND
+    // removes multi-roll strongest selection (1 draw per cycle).
     let mut lethal = base.clone();
     lethal.packets.push(jewellery(
         "lethal_venom",
         &[("cannot_poison_enemies_poisoned_by_non_necrotic_poison", 1.)],
     ));
     let r_lethal = checked(eval_build(lethal.clone(), &[PoisonDps]));
-    approx(r_lethal.skill_use["poison_active_stacks"], 1.);
+    let expected_duty = 20.0 / 21.0;
+    approx(r_lethal.skill_use["poison_active_stacks"], expected_duty);
     assert!(
         r_lethal.metrics[&PoisonDps] < r_one_restack.metrics[&PoisonDps],
-        "blocking restacking must drop PoisonDps from best-of-10 ({}) to single-draw mean ({})",
+        "blocking restacking must drop PoisonDps from best-of-10 ({}) to single-draw renewal ({})",
         r_one_restack.metrics[&PoisonDps],
         r_lethal.metrics[&PoisonDps]
     );
-    // Exact single-draw mean: 100 phys * 20% * (0.5 * 1.0 + 0.5 * 2.0) = 30 DPS!
-    approx(r_lethal.metrics[&PoisonDps], 30.);
+    // Exact single-draw mean * duty cycle: 100 phys * 20% * (0.5 * 1.0 + 0.5 * 2.0) * (20/21).
+    approx(r_lethal.metrics[&PoisonDps], 30. * expected_duty);
 
     // Necrotic Poison (`poisons_you_inflict_can_stack_infintely`) is NOT restricted by Lethal Venom.
     lethal.packets.push(common::skill_pkt(
@@ -1248,17 +1250,45 @@ fn wave3_lethal_venom_poison_reapplication_steady_state() {
     // 1. Hand-checked closed-form renewal steady state with Lethal Venom (`AscendancyShadow1Notable3`, id 22050):
     //    faster_poison_% = 30 -> psn_f = 1.3, D = 4 / 1.3 = 40/13 s, R = 2.0/s,
     //    T = D + 1/R = 93/26 s, lambda = 26/93 expiries/s,
-    //    nec_stacks = 0.5 * (26/93) * 16 = 208/93, per_stack = 100 * 0.2 * 1.3 = 26.0,
-    //    total_stacks = 1 + 208/93 = 301/93, PoisonDps = (301/93) * 26.0.
+    //    normal_stacks = D * lambda = 80/93, nec_stacks = 0.5 * (26/93) * 16 = 208/93,
+    //    per_stack = 100 * 0.2 * 1.3 = 26.0, total_stacks = 288/93, PoisonDps = (288/93) * 26.0.
     let mut b = weapon_build(100., &[POISON_ON_HIT, (common::EXTRA_POISON_STACKS, 2.)]);
     b.weapons[0].base_aps = 2.0;
     b.weapons[0].base_crit_pct = 0.0;
     b.allocated_passives = vec![22050];
     let r = checked(pack_eval(b.clone(), &[PoisonDps]));
-    let expected_stacks = 301.0 / 93.0;
+    let expected_stacks = 288.0 / 93.0;
     approx(r.skill_use["poison_active_stacks"], expected_stacks);
     approx(r.skill_use["poison_dps_per_stack"], 26.0);
     approx(r.metrics[&PoisonDps], expected_stacks * 26.0);
+
+    // 1b. Low-frequency renewal (`R = 0.1/s`, `D = 2.0s` via `faster_poison_% = 100`):
+    //     R*D = 0.2, normal = 0.2/1.2 = 1/6, lambda = 1/12, nec = 0.5 * 16 / 12 = 2/3, total = 5/6.
+    let mut low_freq = weapon_build(
+        100.,
+        &[
+            POISON_ON_HIT,
+            ("faster_poison_%", 100.),
+            ("cannot_poison_enemies_poisoned_by_non_necrotic_poison", 1.),
+            ("non_necrotic_poison_%_chance_to_reapply_on_expiry", 50.),
+        ],
+    );
+    low_freq.weapons[0].base_aps = 0.1;
+    low_freq.weapons[0].base_crit_pct = 0.0;
+    let r_low = checked(eval_build(low_freq, &[PoisonDps]));
+    approx(r_low.skill_use["poison_active_stacks"], 5.0 / 6.0);
+    approx(r_low.skill_use["poison_dps_per_stack"], 40.0);
+    approx(r_low.metrics[&PoisonDps], (5.0 / 6.0) * 40.0);
+
+    // 1c. High-frequency renewal (`R = 50/s`, `D = 40/13 s` via passive 22050):
+    //     R*D = 2000/13, normal = 2000/2013, nec = 5200/2013, total = 7200/2013 (approaches 1 + 2.6 = 3.6).
+    let mut high_freq = b.clone();
+    high_freq.weapons[0].base_aps = 50.0;
+    let r_high = checked(pack_eval(high_freq, &[PoisonDps]));
+    let expected_high = 7200.0 / 2013.0;
+    approx(r_high.skill_use["poison_active_stacks"], expected_high);
+    approx(r_high.metrics[&PoisonDps], expected_high * 26.0);
+    assert!((r_high.skill_use["poison_active_stacks"] - 3.6).abs() < 0.03);
 
     // 2. Necrotic Poison (`poisons_you_inflict_can_stack_infintely`) produces 0 non-necrotic poisons,
     //    so expiry reapplication contributes 0 extra stacks.

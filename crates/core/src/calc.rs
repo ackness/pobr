@@ -291,6 +291,10 @@ pub struct BuildSpec {
     /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_group_actives: Vec<String>,
+    /// Enabled active gems `(skill_id, level, corrupted)` in the main socket group in group order.
+    /// Used by Core to resolve authoritative multi-active support-grant hosts and cleared on normalization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_group_active_gems: Vec<(String, u8, bool)>,
     /// All enabled supports and levels in a multi-active main socket group before `GroupRpn`
     /// filtering. Consumed by `Session` for incremental link updates and cleared on normalization.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -496,6 +500,7 @@ impl Default for BuildSpec {
             linked_supports: Vec::new(),
             linked_support_levels: Vec::new(),
             linked_group_actives: Vec::new(),
+            linked_group_active_gems: Vec::new(),
             linked_group_supports: Vec::new(),
             meta_links: BTreeMap::new(),
             active_buffs: Vec::new(),
