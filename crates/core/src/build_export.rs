@@ -416,6 +416,9 @@ pub fn export_build_code(
             if k == "unique_radius_jewel_sockets" && b_val.is_null() {
                 return Some((k, serde_json::json!([])));
             }
+            if k == "standalone_banners" && b_val.is_null() {
+                return Some((k, serde_json::json!({})));
+            }
             if k != "linked_support_levels"
                 && (b_val.as_array().is_some_and(Vec::is_empty)
                     || b_val.is_null() && matches!(a_val, Value::Array(_) | Value::Object(_)))

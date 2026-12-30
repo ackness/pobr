@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import type { CatalogIndex } from "./catalog";
 import type { ParsedGemMeta, ParsedSkillGroup } from "./pobXmlMeta";
-import type { BuildSpec, SimulationPatch, UnsupportedEntry } from "./types";
+import type { BuildSpec, SimulationPatch, StandaloneBannerSpec, UnsupportedEntry } from "./types";
 import { createEntryId, type BuildStageEntry } from "./workspaceStore";
 import type { UpdateStage } from "./useWorkspace";
 
@@ -346,7 +346,7 @@ export function syncSkillGroups(
   const rawMetaLinks: NonNullable<BuildSpec["meta_links"]> = {};
   const socketed_skills: string[] = [], socketed_supports: string[] = [];
   const activeTreeNodes: Record<string, number> = {};
-  const banners = new Set<string>();
+  const standaloneBanners = new Map<string, StandaloneBannerSpec>();
   for (const { group, effects: { owner, gems, links, buffs } } of activeEntries) {
     if (!group.source) socketed_skills.push(...gems.map((g) => g.skillId));
     socketed_supports.push(...links);
@@ -357,10 +357,22 @@ export function syncSkillGroups(
       if (node <= 0xffff_ffff) activeTreeNodes[firstGem.skillId] = node;
     }
     const groupLinks = groupMetaLinks(owner, gems, catalog);
-    for (const { skillId } of buffs) {
+    const activeIds = activeSkillIds(gems);
+    for (const gem of buffs) {
+      const { skillId } = gem;
       if (isGroupBuffSuppressed(suppressed, group.id, skillId)) continue;
-      if (!groupLinks[skillId] && catalog?.skillById.get(skillId)?.types?.includes("Banner")) {
-        banners.add(skillId);
+      if (
+        !groupLinks[skillId] &&
+        !standaloneBanners.has(skillId) &&
+        catalog?.skillById.get(skillId)?.types?.includes("Banner")
+      ) {
+        standaloneBanners.set(skillId, {
+          level: gem.level,
+          ...(gem.quality ? { quality: gem.quality } : {}),
+          ...(gem.corrupted ? { corrupted: true } : {}),
+          ...(links.length ? { supports: [...links] } : {}),
+          ...(activeIds.length > 1 ? { group_actives: activeIds } : {}),
+        });
       }
     }
     for (const [childId, metaHost] of Object.entries(groupLinks)) {
@@ -389,8 +401,10 @@ export function syncSkillGroups(
   const finish = () => {
     const metaLinks = filterMetaLinks(rawMetaLinks, build.active_buffs);
     build.meta_links = metaLinks;
-    const standalone = [...banners].filter((id) => metaLinks[id]).sort();
-    if (standalone.length) build.standalone_banners = standalone;
+    const entries = [...standaloneBanners.entries()]
+      .filter(([id]) => metaLinks[id])
+      .sort(([a], [b]) => a.localeCompare(b));
+    if (entries.length) build.standalone_banners = Object.fromEntries(entries);
     else delete build.standalone_banners;
     return build;
   };
@@ -416,6 +430,7 @@ export function syncSkillGroups(
   const corrupted = new Set(prev.corrupted_buffs?.filter((id) => !changedIds.has(id)));
   const quality = new Map<string, number>();
   const seen = new Map<string, BuffSource>();
+  const seenStandalone = new Map<string, BuffSource>();
   const dupConflicts: UnsupportedEntry[] = [];
   const candidates = new Map<string, Array<[number, ParsedSkillGroup]>>();
   const record = (gem: ParsedGemMeta) => {
@@ -440,8 +455,16 @@ export function syncSkillGroups(
     for (const gem of buffs) {
       const id = gem.skillId;
       if (isGroupBuffSuppressed(suppressed, group.id, id)) continue;
-      if (rawMetaLinks[id] && rawMetaLinks[id][0] !== owner?.skillId) continue;
       const current = { groupIdx, group, gem, supports: sortedLinks, multi: activeIds.length > 1 };
+      if (rawMetaLinks[id] && rawMetaLinks[id][0] !== owner?.skillId) {
+        if (!catalog.skillById.get(id)?.types?.includes("Banner")) continue;
+        const first = seenStandalone.get(id);
+        if (!first) seenStandalone.set(id, current);
+        else if (auditConflictIds.has(id)) {
+          compareBuffSources(first, current, candidates.has(id) ? new Map() : candidates, dupConflicts);
+        }
+        continue;
+      }
       const first = seen.get(id);
       if (first) {
         if (auditConflictIds.has(id)) compareBuffSources(first, current, candidates, dupConflicts);
@@ -457,11 +480,13 @@ export function syncSkillGroups(
     }
     if (owner && reservation && !isGroupBuffSuppressed(suppressed, group.id, owner.skillId)) {
       const ownerIsBuff = buffs.some((b) => b.skillId === owner.skillId);
-      if (!ownerIsBuff || seen.get(owner.skillId)?.group === group) {
+      const isPrimaryOwner = !ownerIsBuff || seen.get(owner.skillId)?.group === group;
+      const isStandaloneOwner = ownerIsBuff && seenStandalone.get(owner.skillId)?.group === group;
+      if (isPrimaryOwner || isStandaloneOwner) {
         canonicalReserveOrder.push(owner.skillId);
         if (changedIds.has(owner.skillId)) {
           groupReservations.push(reservation);
-          record(owner);
+          if (isPrimaryOwner) record(owner);
         }
       }
     }

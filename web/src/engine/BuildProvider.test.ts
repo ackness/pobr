@@ -651,10 +651,100 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     [standaloneWar],
     index,
   );
-  expect(dualBannerBuild.standalone_banners).toEqual(["WarBannerReservationPlayer"]);
+  expect(dualBannerBuild.standalone_banners).toEqual({
+    WarBannerReservationPlayer: { level: 20 },
+  });
   expect(
     syncSkillGroups(dualBannerBuild, [legacyGroup], [standaloneWar], index).standalone_banners,
   ).toBeUndefined();
+
+  // Standalone banner preserves full gem level, quality, corruption, supports, and multi-active
+  // sibling IDs without polluting Enduring Legacy's hosted buff fields; duplicate standalone copies
+  // fail closed, and standalone life reservations stay isolated from host quality/corruption.
+  const bannerCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      {
+        id: "EnduringLegacyReservationPlayer",
+        name: "Enduring Legacy",
+        color: 1,
+        types: ["Meta", "Persistent", "Buff"],
+        additional_granted_effects: ["SupportEnduringLegacyReservationPlayer"],
+      },
+      { id: "WarBannerReservationPlayer", name: "War Banner", color: 1, is_buff: true, types: ["Banner", "Buff", "Persistent"] },
+      { id: "SparkPlayer", name: "Spark", color: 3, types: ["Hit", "Spell"] },
+      { id: "SupportRefractionPlayerTwo", name: "Refraction II", color: 1, is_support: true },
+      { id: "SupportRefractionPlayer", name: "Refraction I", color: 1, is_support: true },
+      { id: "SupportArcaneSurgePlayer", name: "Arcane Surge", color: 3, is_support: true },
+      { id: "SupportAtzirisCommunionPlayer", name: "Atziri's Communion", color: 3, is_support: true, reserves_life: true },
+    ],
+  });
+  const hostWarGroup: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "host-war",
+    gems: [
+      gem("EnduringLegacyReservationPlayer", 20),
+      gem("WarBannerReservationPlayer", 18, 10),
+      gem("SupportRefractionPlayerTwo", 1, 0, true),
+    ],
+  };
+  const richStandaloneWar: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "rich-standalone-war",
+    gems: [
+      { ...gem("WarBannerReservationPlayer", 21, 20), corrupted: true },
+      gem("SparkPlayer", 20),
+      gem("SupportRefractionPlayer", 1, 0, true),
+      gem("SupportArcaneSurgePlayer", 1, 0, true),
+      gem("SupportAtzirisCommunionPlayer", 1, 0, true),
+    ],
+  };
+  const richDual = syncSkillGroups(
+    createBlankBuild(),
+    [hostWarGroup, richStandaloneWar],
+    [hostWarGroup, richStandaloneWar],
+    bannerCatalog,
+  );
+  expect(richDual.active_buffs).toEqual([["WarBannerReservationPlayer", 18]]);
+  expect(richDual.active_buff_qualities).toEqual([["WarBannerReservationPlayer", 10]]);
+  expect(richDual.corrupted_buffs).toBeUndefined();
+  expect(richDual.active_buff_supports).toEqual([["WarBannerReservationPlayer", "SupportRefractionPlayerTwo"]]);
+  expect(richDual.standalone_banners).toEqual({
+    WarBannerReservationPlayer: {
+      level: 21,
+      quality: 20,
+      corrupted: true,
+      supports: ["SupportRefractionPlayer", "SupportArcaneSurgePlayer", "SupportAtzirisCommunionPlayer"],
+      group_actives: ["WarBannerReservationPlayer", "SparkPlayer"],
+    },
+  });
+  expect(richDual.life_reserved_groups).toEqual([[
+    "WarBannerReservationPlayer",
+    21,
+    ["SupportRefractionPlayer", "SupportArcaneSurgePlayer", "SupportAtzirisCommunionPlayer", "SparkPlayer"],
+  ]]);
+  // Removing the meta host promotes the standalone copy and clears stale `standalone_banners`.
+  const promotedStandalone = syncSkillGroups(richDual, [richStandaloneWar], [hostWarGroup], bannerCatalog);
+  expect(promotedStandalone.standalone_banners).toBeUndefined();
+  expect(promotedStandalone.meta_links).toEqual({});
+  expect(promotedStandalone.active_buffs).toEqual([["WarBannerReservationPlayer", 21]]);
+  expect(promotedStandalone.active_buff_qualities).toEqual([["WarBannerReservationPlayer", 20]]);
+  expect(promotedStandalone.corrupted_buffs).toEqual(["WarBannerReservationPlayer"]);
+  // Conflicting duplicate standalone banners record a fail-closed conflict without conflicting against host.
+  const secondStandalone: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "second-standalone-war",
+    gems: [gem("WarBannerReservationPlayer", 19)],
+  };
+  const dupStandalone = syncSkillGroups(
+    createBlankBuild(),
+    [hostWarGroup, standaloneWar, secondStandalone],
+    [hostWarGroup, standaloneWar, secondStandalone],
+    bannerCatalog,
+  );
+  expect(dupStandalone.import_unsupported).toEqual([
+    expect.objectContaining({ stat_id: "WarBannerReservationPlayer", reason: "conflicting_duplicate_buff" }),
+  ]);
 
   for (const hostId of ["MetaCastWhenStunnedPlayer", "MetaCastWhileChannellingPlayer"]) {
     const triggerGroup: ParsedSkillGroup = {
@@ -1417,6 +1507,25 @@ test("toggleActiveBuff on a Blasphemy-owned curse restores skill_detached_from_m
 
   await edit(detachedTabs.a.toggleActiveBuff, "EnfeeblePlayer");
   expect(detachedTabs.a.build).toMatchObject({ ...expectedBlasp, skill_detached_from_meta: true });
+
+  // Removing a buff clears both rich-object and legacy-array `standalone_banners` side fields.
+  await edit(detachedTabs.a.replaceBuild, {
+    ...detachedTabs.a.build,
+    active_buffs: [["WarBannerReservationPlayer", 18]],
+    meta_links: { WarBannerReservationPlayer: ["EnduringLegacyReservationPlayer", 20] },
+    standalone_banners: { WarBannerReservationPlayer: { level: 21, quality: 20, corrupted: true } },
+  });
+  await edit(detachedTabs.a.toggleActiveBuff, "WarBannerReservationPlayer");
+  expect(detachedTabs.a.build.standalone_banners).toBeUndefined();
+
+  await edit(detachedTabs.a.replaceBuild, {
+    ...detachedTabs.a.build,
+    active_buffs: [["WarBannerReservationPlayer", 18]],
+    meta_links: { WarBannerReservationPlayer: ["EnduringLegacyReservationPlayer", 20] },
+    standalone_banners: ["WarBannerReservationPlayer"],
+  });
+  await edit(detachedTabs.a.toggleActiveBuff, "WarBannerReservationPlayer");
+  expect(detachedTabs.a.build.standalone_banners).toBeUndefined();
 });
 
 test("suppressedBuffs scopes per group across weapon sets and inactive group edits keep manual buffs", async () => {

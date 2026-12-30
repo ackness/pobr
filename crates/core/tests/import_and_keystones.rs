@@ -4597,9 +4597,9 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
         &[&skill_set_xml(1, &[&strike, &legacy_three, &war])],
     );
     let mut dual = imp.build(&xml_dual);
-    assert!(
-        dual.standalone_banners
-            .contains("WarBannerReservationPlayer")
+    assert_eq!(
+        dual.standalone_banners.get("WarBannerReservationPlayer"),
+        Some(&pobr_core::StandaloneBanner::new(20, 0, false, vec![]))
     );
     dual.packets.push(passive_pkt(
         "banner_passives",
@@ -4679,6 +4679,401 @@ fn banner_passives_require_an_active_banner_even_if_planted_is_checked() {
     );
     activate(&mut b, ConditionKey::BannerPlanted);
     assert_pack(b, [(FireRes, 0.), (LifeRegen, 0.)]);
+}
+
+#[test]
+fn standalone_banner_switch_preserves_source_and_session_state() {
+    use pobr_core::StandaloneBanner;
+
+    let imp = imports();
+    let gem = |id: &str, lv: u16, q: u16, corrupted: bool| {
+        let c = if corrupted {
+            r#" corrupted="true""#
+        } else {
+            ""
+        };
+        format!(r#"<Gem skillId="{id}" level="{lv}" quality="{q}" enabled="true"{c}/>"#)
+    };
+    let prep = |b: &mut pobr_core::BuildSpec| {
+        b.base_armour = 2000.;
+        b.base_evasion = 1000.;
+        b.scenario.enemy_accuracy = Some(1000.);
+        b.scenario.enemy_hit_damage = Some([0., 2000., 0., 0., 0.]);
+        b.scenario.base_resistance_penalty = 0.;
+        b.packets.push(passive_pkt(
+            "corrupted_gem_bonus",
+            &[("corrupted_skill_gem_level_+", 1.)],
+        ));
+    };
+
+    // Source isolation: Enduring Legacy hosts uncorrupted Lv18 War Banner + Refraction II,
+    //    while standalone War Banner is corrupted Lv21 + q=20 + Refraction I + Magnified Area.
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let legacy_host = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + &gem("WarBannerReservationPlayer", 18, 10, false)
+        + &gem_xml("SupportRefractionPlayerTwo", 1);
+    let standalone_war = gem("WarBannerReservationPlayer", 21, 20, true)
+        + &gem_xml("SupportRefractionPlayer", 1)
+        + &gem_xml("SupportMagnifiedAreaPlayer", 1);
+    let xml = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &legacy_host, &standalone_war])],
+    );
+    let mut b = imp.build(&xml);
+    assert_eq!(
+        b.standalone_banners.get("WarBannerReservationPlayer"),
+        Some(&StandaloneBanner::new(
+            21,
+            20,
+            true,
+            vec![
+                "SupportRefractionPlayer".into(),
+                "SupportMagnifiedAreaPlayer".into(),
+            ],
+        ))
+    );
+    assert!(!b.corrupted_buffs.contains("WarBannerReservationPlayer"));
+    assert_eq!(
+        b.active_buff_qualities,
+        vec![("WarBannerReservationPlayer".into(), 10)]
+    );
+    prep(&mut b);
+
+    // Pure standalone reference (Lv21 corrupted -> Lv22 with +1 corrupted gem level, Magnified Area +35% AoE, Refraction I).
+    let xml_pure_standalone = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &standalone_war])],
+    );
+    let mut pure_standalone = imp.build(&xml_pure_standalone);
+    prep(&mut pure_standalone);
+    pure_standalone
+        .scenario
+        .conditions
+        .insert(ConditionKey::BannerPlanted);
+    let r_pure_standalone = checked(imp.eval(pure_standalone, &[FireMaxHit, Ehp]));
+
+    // Pure host reference (Lv18 uncorrupted -> Lv18, Enduring Legacy -41% AoE, Refraction II).
+    let xml_pure_host = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &legacy_host])],
+    );
+    let mut pure_host = imp.build(&xml_pure_host);
+    prep(&mut pure_host);
+    let r_pure_host = checked(imp.eval(pure_host, &[FireMaxHit, Ehp]));
+
+    // Toggle BannerPlanted OFF -> ON -> OFF inside a stateful Session.
+    let mut sess = imp.session(b);
+    let r_off = sess.eval(&[FireMaxHit, Ehp]);
+    assert_complete(&r_off);
+    approx(r_off.metrics[&FireMaxHit], r_pure_host.metrics[&FireMaxHit]);
+    approx(r_off.metrics[&Ehp], r_pure_host.metrics[&Ehp]);
+    assert_eq!(
+        r_off.buff_stats["WarBannerPlayer"],
+        r_pure_host.buff_stats["WarBannerPlayer"]
+    );
+    // Lv18 base radius = 5.9m, Enduring Legacy area_mult = 59% -> 5.9 * sqrt(0.59).
+    approx(r_off.buff_stats["WarBannerPlayer"]["area_mult"], 59.);
+
+    sess.apply_patch(&BuildPatch::SetCondition {
+        condition: ConditionKey::BannerPlanted,
+        active: true,
+    });
+    let r_on = sess.eval(&[FireMaxHit, Ehp]);
+    assert_complete(&r_on);
+    // Host Refraction II must NOT leak onto planted standalone War Banner (drops to Tier I).
+    assert!(r_on.metrics[&FireMaxHit] < r_off.metrics[&FireMaxHit]);
+    approx(
+        r_on.metrics[&FireMaxHit],
+        r_pure_standalone.metrics[&FireMaxHit],
+    );
+    approx(r_on.metrics[&Ehp], r_pure_standalone.metrics[&Ehp]);
+    // Lv21 + 1 (corrupted) = Lv22 base radius = 6.3m, Magnified Area = 135% area_mult.
+    assert_eq!(
+        r_on.buff_stats["WarBannerPlayer"],
+        r_pure_standalone.buff_stats["WarBannerPlayer"]
+    );
+    approx(r_on.buff_stats["WarBannerPlayer"]["area_mult"], 135.);
+    approx(r_on.buff_stats["WarBannerPlayer"]["radius_m"], 7.3);
+
+    // Toggling BannerPlanted back OFF restores the exact Enduring Legacy host copy.
+    sess.apply_patch(&BuildPatch::SetCondition {
+        condition: ConditionKey::BannerPlanted,
+        active: false,
+    });
+    let r_restored = sess.eval(&[FireMaxHit, Ehp]);
+    assert_complete(&r_restored);
+    assert_eq!(r_restored.metrics, r_off.metrics);
+    assert_eq!(r_restored.buff_stats, r_off.buff_stats);
+    // Hosted Enduring Legacy banner selected as main skill (`is_main_meta_child == true`)
+    //    must switch cleanly to the separate standalone copy when BannerPlanted is ON
+    //    without overwriting standalone stats or leaking host supports.
+    let xml_main_host = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="2">{legacy_host}</Skill>
+  <Skill enabled="true" mainActiveSkill="1">{standalone_war}</Skill>
+</SkillSet></Skills></PathOfBuilding2>"#
+    );
+    let mut main_host_b = imp.build(&xml_main_host);
+    assert!(!main_host_b.skill_detached_from_meta);
+    assert_eq!(
+        main_host_b.skill_level,
+        Some(("WarBannerReservationPlayer".into(), 18))
+    );
+    prep(&mut main_host_b);
+    let r_main_host_off = checked(imp.eval(main_host_b.clone(), &[FireMaxHit, Ehp]));
+    approx(
+        r_main_host_off.metrics[&FireMaxHit],
+        r_pure_host.metrics[&FireMaxHit],
+    );
+    main_host_b
+        .scenario
+        .conditions
+        .insert(ConditionKey::BannerPlanted);
+    let r_main_host_on = checked(imp.eval(main_host_b, &[FireMaxHit, Ehp]));
+    assert_eq!(
+        r_main_host_on.skill_level,
+        Some(("WarBannerReservationPlayer".into(), 18))
+    );
+    approx(
+        r_main_host_on.metrics[&FireMaxHit],
+        r_pure_standalone.metrics[&FireMaxHit],
+    );
+    assert_eq!(
+        r_main_host_on.buff_stats["WarBannerPlayer"],
+        r_pure_standalone.buff_stats["WarBannerPlayer"]
+    );
+    // Multi-active standalone group (`group_actives`) filters sibling-only supports via Core
+    //    `GroupRpn`, clears transient `group_actives`, and exports cleanly without `<PoBR>` bloat.
+    let imported_xml = imp.xml(&xml);
+    let mut web_doc = BuildDocument {
+        build: imported_xml.build,
+        meta: imported_xml.meta.unwrap(),
+    };
+    web_doc.build.standalone_banners.insert(
+        "WarBannerReservationPlayer".into(),
+        StandaloneBanner {
+            level: Some(21),
+            quality: 20,
+            corrupted: true,
+            supports: vec![
+                "SupportArcaneSurgePlayer".into(),
+                "SupportRefractionPlayer".into(),
+                "SupportMagnifiedAreaPlayer".into(),
+            ],
+            group_actives: vec!["WarBannerReservationPlayer".into(), "SparkPlayer".into()],
+        },
+    );
+    let sess_web = imp.session(web_doc.build.clone());
+    assert_eq!(
+        sess_web
+            .build()
+            .standalone_banners
+            .get("WarBannerReservationPlayer"),
+        Some(&StandaloneBanner::new(
+            21,
+            20,
+            true,
+            vec![
+                "SupportRefractionPlayer".into(),
+                "SupportMagnifiedAreaPlayer".into(),
+            ],
+        ))
+    );
+    let exported = imp.export(web_doc.clone());
+    let reimported = imp.code(&exported);
+    assert!(
+        !reimported.meta.as_ref().unwrap().has_native_inputs,
+        "normalized standalone_banners matching XML groups should not emit <PoBR> delta"
+    );
+    assert_eq!(
+        reimported
+            .build
+            .standalone_banners
+            .get("WarBannerReservationPlayer"),
+        sess_web
+            .build()
+            .standalone_banners
+            .get("WarBannerReservationPlayer")
+    );
+    // Explicitly suppressing standalone_banners over XML groups must stay empty after round-trip.
+    let mut cleared_doc = web_doc;
+    cleared_doc.build.standalone_banners.clear();
+    let cleared_code = imp.export(cleared_doc);
+    let cleared_reimported = imp.code(&cleared_code);
+    assert!(cleared_reimported.build.standalone_banners.is_empty());
+    // Conflicting duplicate standalone banners and malformed non-legacy entries fail closed.
+    let standalone_dup_conflict = gem_xml("WarBannerReservationPlayer", 19);
+    let dup_b = imp.build(&build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(
+            1,
+            &[
+                &strike,
+                &legacy_host,
+                &standalone_war,
+                &standalone_dup_conflict,
+            ],
+        )],
+    ));
+    assert!(
+        dup_b
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff"
+                && u.stat_id == "WarBannerReservationPlayer")
+    );
+    let mut malformed = imp.build(&xml);
+    malformed.standalone_banners.insert(
+        "WarBannerReservationPlayer".into(),
+        StandaloneBanner {
+            level: None,
+            supports: vec!["SupportRefractionPlayer".into()],
+            ..Default::default()
+        },
+    );
+    let r_malformed = imp.eval(malformed, &[FireRes]);
+    assert!(!r_malformed.complete);
+    assert!(
+        r_malformed
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "invalid_standalone_banner")
+    );
+}
+
+#[test]
+fn hosted_banner_level_bonus_stays_with_the_remaining_banners() {
+    let imp = imports();
+    let strike = gem_xml("IceStrikePlayer", 20);
+    // Host-only Uhtred's Exodus (+3 levels) must NOT apply to planted standalone War Banner,
+    //    and partial override with a second banner in Enduring Legacy keeps Dread Banner hosted.
+    let legacy_uhtred = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + &gem_xml("WarBannerReservationPlayer", 18)
+        + &gem_xml("DreadBannerReservationPlayer", 18)
+        + &gem_xml("SupportUhtredExodusPlayer", 1);
+    let standalone_plain =
+        gem_xml("WarBannerReservationPlayer", 15) + &gem_xml("SupportMagnifiedAreaPlayer", 1);
+    let xml_partial = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(
+            1,
+            &[&strike, &legacy_uhtred, &standalone_plain],
+        )],
+    );
+    let mut partial = imp.build(&xml_partial);
+    let r_partial_off = checked(imp.eval(partial.clone(), &[FireRes]));
+    // Exodus raises both the level 18 child and the level 20 host (+3).
+    approx(
+        r_partial_off.buff_stats["WarBannerPlayer"]["area_mult"],
+        62.,
+    );
+    approx(r_partial_off.buff_stats["WarBannerPlayer"]["radius_m"], 4.8);
+    partial
+        .scenario
+        .conditions
+        .insert(ConditionKey::BannerPlanted);
+    let r_partial_on = checked(imp.eval(partial, &[FireRes]));
+    // Planted standalone War Banner uses Lv15 (56 units, NO Uhtred's Exodus!) at 135% area_mult.
+    approx(r_partial_on.buff_stats["WarBannerPlayer"]["radius_m"], 6.4);
+    // Dread Banner remains hosted by Enduring Legacy with Uhtred's Exodus (Lv21, 62% area_mult).
+    approx(
+        r_partial_on.buff_stats["DreadBannerPlayer"]["radius_m"],
+        4.8,
+    );
+}
+
+#[test]
+fn standalone_banner_quality_applies_to_its_own_reservation() {
+    let imp = imports();
+    let strike = gem_xml("IceStrikePlayer", 20);
+    // Dual life reservations: both Enduring Legacy (60 Spirit) and standalone War Banner (30 Spirit, q=20)
+    //    linked with Atziri's Communion stay active and complete across BannerPlanted OFF and ON,
+    //    and standalone quality (+10% reservation efficiency) applies even while BannerPlanted is OFF.
+    let legacy_life = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + &gem_xml("WarBannerReservationPlayer", 18)
+        + &gem_xml("SupportAtzirisCommunionPlayer", 1);
+    let standalone_life_q0 = supported_gems("WarBannerReservationPlayer", None, COMMUNION);
+    let standalone_life_q20 = supported_gems("WarBannerReservationPlayer", Some(20), COMMUNION);
+    let b_res_q0 = imp.build(&build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(
+            1,
+            &[&strike, &legacy_life, &standalone_life_q0],
+        )],
+    ));
+    let mut b_res_q20 = imp.build(&build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(
+            1,
+            &[&strike, &legacy_life, &standalone_life_q20],
+        )],
+    ));
+    assert_eq!(b_res_q20.life_reserved_groups.len(), 2);
+    let r_res_q0_off = imp.eval(b_res_q0, &[MaxLife, LifeBeforeHit]);
+    let r_res_q20_off = imp.eval(b_res_q20.clone(), &[MaxLife, LifeBeforeHit]);
+    assert_complete(&r_res_q0_off);
+    assert_complete(&r_res_q20_off);
+    assert!(
+        r_res_q20_off.metrics[&LifeBeforeHit] > r_res_q0_off.metrics[&LifeBeforeHit],
+        "standalone q=20 reservation efficiency should reserve less life even when BannerPlanted is OFF"
+    );
+    b_res_q20
+        .scenario
+        .conditions
+        .insert(ConditionKey::BannerPlanted);
+    let r_res_q20_on = checked(imp.eval(b_res_q20, &[MaxLife, LifeBeforeHit]));
+    approx(
+        r_res_q20_on.metrics[&LifeBeforeHit],
+        r_res_q20_off.metrics[&LifeBeforeHit],
+    );
+}
+
+#[test]
+fn legacy_banner_ids_round_trip_and_keep_shared_supports() {
+    let imp = imports();
+    let strike = gem_xml("IceStrikePlayer", 20);
+    use pobr_core::StandaloneBanner;
+    // Legacy serialized `standalone_banners: ["WarBannerReservationPlayer"]` array round-trips
+    //    and lifts Enduring Legacy penalty without false `duplicate_global_support` alongside
+    //    another banner sharing Vitality on Enduring Legacy.
+    let legacy_vit = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + &gem_xml("WarBannerReservationPlayer", 20)
+        + &gem_xml("DreadBannerReservationPlayer", 20)
+        + &gem_xml("SupportVitalityPlayer", 1);
+    let mut legacy_json_val = serde_json::to_value(imp.build(&build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &legacy_vit])],
+    )))
+    .unwrap();
+    legacy_json_val["standalone_banners"] = serde_json::json!(["WarBannerReservationPlayer"]);
+    let mut legacy_b: pobr_core::BuildSpec = serde_json::from_value(legacy_json_val).unwrap();
+    assert!(
+        legacy_b
+            .standalone_banners
+            .get("WarBannerReservationPlayer")
+            .is_some_and(StandaloneBanner::is_legacy)
+    );
+    assert_eq!(
+        serde_json::to_value(&legacy_b).unwrap()["standalone_banners"],
+        serde_json::json!(["WarBannerReservationPlayer"])
+    );
+    legacy_b
+        .scenario
+        .conditions
+        .insert(ConditionKey::BannerPlanted);
+    let r_legacy = checked(imp.eval(legacy_b, &[LifeRegen]));
+    approx(r_legacy.buff_stats["WarBannerPlayer"]["area_mult"], 100.);
+    approx(r_legacy.buff_stats["DreadBannerPlayer"]["area_mult"], 59.);
 }
 
 #[test]
@@ -10073,21 +10468,31 @@ fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
         r_legacy_dread_r1_deflect.metrics[&Ehp],
     );
 
-    // Turning `BannerPlanted` ON activates the detached main Dread Banner's Refraction II (+2 slots)
-    // and supersedes Enduring Legacy's area penalty (-1 slot), restoring full 100% area_mult.
+    // Turning `BannerPlanted` ON switches Dread Banner to the detached standalone copy:
+    // Enduring Legacy's Refraction I (-2 slots) and area penalty (-1 slot) are dropped,
+    // while standalone Refraction II (+2 slots) activates, restoring 100% area_mult and
+    // matching the pure standalone `r_single_r2` result.
     let r_detached_on =
         checked(imp.eval(prep_defence(b_detached_raw.clone(), 2000., true), metrics));
     assert!(r_detached_on.metrics[&FireMaxHit] > r_detached_off.metrics[&FireMaxHit]);
+    approx(
+        r_detached_on.metrics[&FireMaxHit],
+        r_single_r2.metrics[&FireMaxHit],
+    );
     approx(
         r_detached_on.buff_stats["DreadBannerPlayer"]["area_mult"],
         100.,
     );
     assert_eq!(
         r_detached_on.coverage_gate.modeled_slots,
-        r_detached_off.coverage_gate.modeled_slots + 1
+        r_detached_off.coverage_gate.modeled_slots - 1
     );
     let r_detached_on_deflect = checked(imp.eval(prep_defence(b_detached_raw, 0., true), &[Ehp]));
     assert!(r_detached_on_deflect.metrics[&Ehp] > r_detached_off_deflect.metrics[&Ehp]);
+    approx(
+        r_detached_on_deflect.metrics[&Ehp],
+        r_single_r2_deflect.metrics[&Ehp],
+    );
 
     // 6c. Direct exercise of `take_main_banner_refractive` `SupportSpec` (`out.supports`) path:
     //     - non-meta unplanted main Dread Banner + T2 `SupportSpec` alongside EnduringLegacy War Banner T1

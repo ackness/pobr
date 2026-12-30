@@ -148,6 +148,7 @@ impl BuildSpec {
         }
         let buff_groups = std::mem::take(&mut self.buff_group_actives);
         normalize_buff_groups(self, pack, buff_groups);
+        normalize_standalone_banners(self, pack);
     }
 
     /// Resolve multi-active grant host, filter multi-active main-group supports using Core
@@ -453,6 +454,7 @@ impl BuildMeta {
             }
         }
         let mut seen = BTreeMap::<_, SeenBuff<'_>>::new();
+        let mut seen_standalone = BTreeMap::<_, SeenBuff<'_>>::new();
         let mut main_name = String::new();
         for (i, group) in enabled() {
             b.socketed_supports
@@ -501,6 +503,7 @@ impl BuildMeta {
                 in_demon_form,
                 owner,
                 &mut seen,
+                &mut seen_standalone,
             );
             if let Some(gem) = owner
                 && owner_accepted
@@ -876,6 +879,13 @@ impl SeenBuff<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BuffRegistration {
+    Registered,
+    Standalone,
+    Skipped,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_group_buffs<'a>(
     b: &mut BuildSpec,
@@ -888,6 +898,7 @@ fn collect_group_buffs<'a>(
     in_demon_form: bool,
     owner: Option<&Gem>,
     seen: &mut BTreeMap<&'a String, SeenBuff<'a>>,
+    seen_standalone: &mut BTreeMap<&'a String, SeenBuff<'a>>,
 ) -> (Vec<&'a String>, bool) {
     let active = || group.enabled(false).filter(|g| !g.skill_id.is_empty());
     let mut buffs = Vec::new();
@@ -919,8 +930,22 @@ fn collect_group_buffs<'a>(
         };
         let level = pack.and_then(|p| p.find_skill_level(id, 0, gem.level));
         if secondary || set.is_buff(level, in_demon_form) {
-            if !register_group_buff(b, pack, (group_idx, group), rpn, gem, &mut buffs, seen) {
-                continue;
+            match register_group_buff(
+                b,
+                pack,
+                (group_idx, group),
+                rpn,
+                gem,
+                &mut buffs,
+                seen,
+                seen_standalone,
+            ) {
+                BuffRegistration::Registered => {}
+                BuffRegistration::Standalone => {
+                    owner_accepted |= is_owner;
+                    continue;
+                }
+                BuffRegistration::Skipped => continue,
             }
         } else if !is_owner {
             continue;
@@ -936,6 +961,7 @@ fn collect_group_buffs<'a>(
     (buffs, owner_accepted)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn register_group_buff<'a>(
     b: &mut BuildSpec,
     pack: Option<&GamePack>,
@@ -944,20 +970,21 @@ fn register_group_buff<'a>(
     gem: &'a Gem,
     buffs: &mut Vec<&'a String>,
     seen: &mut BTreeMap<&'a String, SeenBuff<'a>>,
-) -> bool {
+    seen_standalone: &mut BTreeMap<&'a String, SeenBuff<'a>>,
+) -> BuffRegistration {
     let id = &gem.skill_id;
     let first_active = group.enabled(false).find(|g| !g.skill_id.is_empty());
     if let Some((host, _)) = b.meta_links.get(id)
         && first_active.is_none_or(|g| g.skill_id != *host)
     {
-        // A standalone copy of an Enduring Legacy banner still plants at full magnitude when active.
+        // A standalone copy of an Enduring Legacy banner preserves its own gem stats and links.
         if pack
             .and_then(|p| p.buff_set(id))
             .is_some_and(|(_, ss)| crate::resolve::has_ci(&ss.skill_types, "Banner"))
         {
-            b.standalone_banners.insert(id.clone());
+            return register_standalone_banner(b, (group_idx, group), rpn, gem, seen_standalone);
         }
-        return false;
+        return BuffRegistration::Skipped;
     }
     let current = SeenBuff {
         index: group_idx,
@@ -967,12 +994,49 @@ fn register_group_buff<'a>(
     };
     if let Some(first) = seen.get(id) {
         current.check_duplicate(first, b);
-        return false;
+        return BuffRegistration::Skipped;
     }
     buffs.push(id);
     seen.insert(id, current);
     b.active_buffs.push((id.clone(), gem.level));
-    true
+    BuffRegistration::Registered
+}
+
+fn register_standalone_banner<'a>(
+    b: &mut BuildSpec,
+    (group_idx, group): (usize, &'a SkillGroup),
+    rpn: Option<&GroupRpn<'a>>,
+    gem: &'a Gem,
+    seen_standalone: &mut BTreeMap<&'a String, SeenBuff<'a>>,
+) -> BuffRegistration {
+    let id = &gem.skill_id;
+    let current = SeenBuff {
+        index: group_idx,
+        group,
+        gem,
+        supports: effective_buff_supports(group, rpn, id),
+    };
+    if let Some(first) = seen_standalone.get(id) {
+        current.check_duplicate(first, b);
+        return BuffRegistration::Skipped;
+    }
+    seen_standalone.insert(id, current);
+    let supports = rpn.map_or_else(
+        || group.enabled(true).map(|g| g.skill_id.clone()).collect(),
+        |rpn| {
+            rpn.valid_sups
+                .iter()
+                .enumerate()
+                .filter(|&(si, _)| !rpn.claimed_only_by_sibling(id, si))
+                .map(|(_, (sid, _))| (*sid).clone())
+                .collect()
+        },
+    );
+    b.standalone_banners.insert(
+        id.clone(),
+        crate::StandaloneBanner::new(gem.level, gem.quality, gem.corrupted, supports),
+    );
+    BuffRegistration::Standalone
 }
 
 fn single_support_stat<'a>(
@@ -1295,6 +1359,30 @@ fn normalize_buff_groups(
             idx += 1;
             keep
         });
+    }
+}
+
+fn normalize_standalone_banners(build: &mut BuildSpec, pack: &GamePack) {
+    let meta_links = &build.meta_links;
+    for (banner_id, spec) in &mut build.standalone_banners {
+        let actives = std::mem::take(&mut spec.group_actives);
+        if actives.is_empty() || spec.supports.is_empty() {
+            continue;
+        }
+        let active_ids = filter_active_ids(actives.iter().map(String::as_str));
+        if active_ids.len() <= 1 || !active_ids.contains(&banner_id.as_str()) {
+            continue;
+        }
+        let sup_ids = std::mem::take(&mut spec.supports);
+        let rpn = GroupRpn::from_parts(pack, meta_links, active_ids, &sup_ids);
+        spec.supports = sup_ids
+            .iter()
+            .enumerate()
+            .filter(|&(idx, _)| {
+                !rpn.link_to_valid[idx].is_some_and(|si| rpn.claimed_only_by_sibling(banner_id, si))
+            })
+            .map(|(_, s)| s.clone())
+            .collect();
     }
 }
 

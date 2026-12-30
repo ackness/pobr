@@ -237,6 +237,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.linked_group_active_gems.is_empty()
         || !build.linked_group_supports.is_empty()
         || !build.meta_links.is_empty()
+        || !build.standalone_banners.is_empty()
         || !build.active_buffs.is_empty()
         || !build.active_buff_qualities.is_empty()
         || !build.active_buff_supports.is_empty()
@@ -739,6 +740,8 @@ struct ResolveCtx<'a> {
     seen_ids: BTreeSet<SourceInstanceId>,
     forge: Option<Cadigan<'a>>,
     companion_share: (f64, f64),
+    /// True when the selected main skill is a meta-hosted banner superseded by a planted standalone copy.
+    superseded_main_banner: bool,
 }
 
 #[derive(Default)]
@@ -765,6 +768,7 @@ pub(crate) fn resolve_build_with_pack(
         seen_ids: BTreeSet::new(),
         forge: None,
         companion_share: (0., 0.),
+        superseded_main_banner: false,
     };
     let mut keep = |id: &SourceInstanceId| {
         ctx.seen_ids.insert(id.clone()) || {
@@ -821,6 +825,7 @@ pub(crate) fn resolve_build_with_pack(
         b.remove_buff(&id);
     }
     ctx.resolve_equipped_bases();
+    ctx.activate_planted_standalone_banners();
     let mut shot = None;
     if let Some((eid, _)) = ctx.out.skill_level.clone()
         && let Some(set) = pack.primary_skill_set(&eid)
@@ -848,10 +853,12 @@ pub(crate) fn resolve_build_with_pack(
         {
             ctx.out.skill_tags |= TagMask::AURA;
         }
-        if ctx.out.is_main_meta_child() {
-            merge_meta_child_supports(ctx.out, &eid);
-        } else if set.projects_buff() && !ctx.out.is_detached_from_meta() {
-            sync_projected_buff_links(ctx.out, set, &eid, ctx.unsup);
+        if !ctx.superseded_main_banner {
+            if ctx.out.is_main_meta_child() {
+                merge_meta_child_supports(ctx.out, &eid);
+            } else if set.projects_buff() && !ctx.out.is_detached_from_meta() {
+                sync_projected_buff_links(ctx.out, set, &eid, ctx.unsup);
+            }
         }
     }
     if ctx.out.minion.is_none()
@@ -2243,7 +2250,9 @@ impl<'a> ResolveCtx<'a> {
             }
             if owner.is_some_and(|s| s.projects_buff()) && !out.is_detached_from_meta() {
                 out.deals_no_damage = true;
-                sync_projected_buff(out, eid, rec.level, q);
+                if !self.superseded_main_banner {
+                    sync_projected_buff(out, eid, rec.level, q);
+                }
                 return false;
             }
             let q = i64::from(q);
@@ -2625,6 +2634,78 @@ impl<'a> ResolveCtx<'a> {
             is_squire: true,
             ..Default::default()
         });
+    }
+
+    fn activate_planted_standalone_banners(&mut self) {
+        let planted = self
+            .out
+            .scenario
+            .conditions
+            .contains(&crate::ConditionKey::BannerPlanted);
+        for (id, spec) in &self.out.standalone_banners {
+            if spec.is_legacy() {
+                continue;
+            }
+            let valid = self.out.meta_links.get(id).is_some_and(|(host, _)| {
+                is_meta_aura_link(self.pack, host, id)
+                    && self
+                        .pack
+                        .buff_set(id)
+                        .is_some_and(|(_, set)| has_ci(&set.skill_types, "Banner"))
+            });
+            let Some(level) = spec.level.filter(|&level| level > 0 && valid) else {
+                self.unsup.log0(
+                    format!("standalone_banner:{id}"),
+                    id,
+                    "invalid_standalone_banner",
+                );
+                continue;
+            };
+            if !planted {
+                continue;
+            }
+            let Some((_, buff_lv)) = self.out.active_buffs.iter_mut().find(|(b, _)| b == id) else {
+                self.unsup.log0(
+                    format!("standalone_banner:{id}"),
+                    id,
+                    "orphan_standalone_banner",
+                );
+                continue;
+            };
+            *buff_lv = level;
+            let is_main = self.out.skill_parent.is_none()
+                && self
+                    .out
+                    .skill_level
+                    .as_ref()
+                    .is_some_and(|(main_id, _)| main_id == id);
+            let was_main_meta_child = is_main && self.out.is_main_meta_child();
+            let was_detached_main = is_main && self.out.is_detached_from_meta();
+            self.out.meta_links.remove(id);
+            if was_detached_main {
+                self.out.skill_detached_from_meta = false;
+            } else if was_main_meta_child {
+                self.superseded_main_banner = true;
+                self.out.linked_supports.clear();
+                self.out.linked_support_levels.clear();
+                self.out.supports.clear();
+            }
+            self.out.active_buff_qualities.retain(|(b, _)| b != id);
+            if spec.quality > 0 {
+                self.out
+                    .active_buff_qualities
+                    .push((id.clone(), spec.quality));
+            }
+            if spec.corrupted {
+                self.out.corrupted_buffs.insert(id.clone());
+            } else {
+                self.out.corrupted_buffs.remove(id);
+            }
+            self.out.active_buff_supports.retain(|(b, _)| b != id);
+            self.out
+                .active_buff_supports
+                .extend(spec.supports.iter().cloned().map(|s| (id.clone(), s)));
+        }
     }
 
     fn main_support_host(&self) -> Option<&'a str> {
@@ -3488,6 +3569,7 @@ impl<'a> ResolveCtx<'a> {
             let sups = links.remove(eff.as_str()).unwrap_or_default();
             // Projected primary gems already carry their effective level and quality.
             let projected = !self.out.is_detached_from_meta()
+                && !self.superseded_main_banner
                 && self.out.skill_parent.is_none()
                 && (owner.projects_buff() || self.out.meta_links.contains_key(&eff))
                 && self
@@ -3568,7 +3650,12 @@ impl<'a> ResolveCtx<'a> {
                 eff_aura += local;
                 self.out.resolved_slots += usize::from(local != 0.);
             }
-            let planted_standalone = banner_planted && self.out.standalone_banners.contains(&eff);
+            let planted_standalone = banner_planted
+                && self
+                    .out
+                    .standalone_banners
+                    .get(&eff)
+                    .is_some_and(crate::StandaloneBanner::is_legacy);
             // A planted banner can be distant. Presence only locates allies relative to the caster.
             let shared = nearby
                 && ((legacy.is_some() && !planted_standalone)

@@ -857,6 +857,8 @@ impl<'a> ResolveCtx<'a> {
         if active.is_none() && !minion && bonuses.other.is_empty() {
             return bonuses;
         }
+        let active_owns_buff_corruption =
+            !b.is_detached_from_meta() && !self.superseded_main_banner;
         let mut apply = |packet: &mut SourcePacket, link: bool| {
             let id = &packet.instance_id.0;
             let target = b.packet_targets.get(id).copied().unwrap_or_default();
@@ -910,7 +912,9 @@ impl<'a> ResolveCtx<'a> {
                 }
                 if global {
                     for (id, (set, bonus)) in &mut bonuses.other {
-                        let corrupted = if active.is_some_and(|s| s.effect_id == *id) {
+                        let corrupted = if active_owns_buff_corruption
+                            && active.is_some_and(|s| s.effect_id == *id)
+                        {
                             b.skill_corrupted
                         } else {
                             b.corrupted_buffs.contains(*id)

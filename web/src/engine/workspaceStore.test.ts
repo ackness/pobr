@@ -36,7 +36,15 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   const [stage] = stages;
   const other = createBlankStage(stage.build, "B");
   stage.build.socketed_skills = ["First", "Second"];
-  stage.build.standalone_banners = ["WarBannerReservationPlayer"];
+  stage.build.standalone_banners = {
+    WarBannerReservationPlayer: {
+      level: 21,
+      quality: 20,
+      corrupted: true,
+      supports: ["SupportRefractionPlayerTwo"],
+      group_actives: ["WarBannerReservationPlayer", "SparkPlayer"],
+    },
+  };
   stage.build.skill_detached_from_meta = true;
   stage.build.linked_group_actives = ["First", "Second"];
   stage.build.linked_group_active_gems = [["First", 0, false], ["Second", 255, true]];
@@ -76,6 +84,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     id: other.id, name: "B", skillGroups: [group],
     build: {
       ...other.build, packets: [packet],
+      standalone_banners: ["WarBannerReservationPlayer"],
       scenario: { vars: { rage: 0 }, conditions: [], stolen_mods: [["Rare", 0]], enemy_hit_damage: null },
     },
   };
@@ -121,6 +130,15 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
       { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
       { standalone_banners: null }, { standalone_banners: "War" }, { standalone_banners: ["War", 1] },
+      { standalone_banners: { War: null } }, { standalone_banners: { War: {} } },
+      { standalone_banners: { War: { level: 0 } } }, { standalone_banners: { War: { level: 20.5 } } },
+      { standalone_banners: { War: { level: "20" } } },
+      { standalone_banners: { War: { level: 20, quality: -1 } } },
+      { standalone_banners: { War: { level: 20, quality: 1.5 } } },
+      { standalone_banners: { War: { level: 20, corrupted: "true" } } },
+      { standalone_banners: { War: { level: 20, supports: "Sup" } } },
+      { standalone_banners: { War: { level: 20, supports: [1] } } },
+      { standalone_banners: { War: { level: 20, group_actives: [1] } } },
       { linked_group_actives: null }, { linked_group_actives: "First" }, { linked_group_actives: ["First", 1] },
       { linked_group_active_gems: null }, { linked_group_active_gems: "First" },
       { linked_group_active_gems: [["First", 10]] }, { linked_group_active_gems: [["First", "10", false]] },

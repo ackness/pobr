@@ -208,6 +208,112 @@ pub struct ArmourOverride(
     #[serde(default)] pub f64,
 );
 
+fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
+/// Standalone banner copy that coexists with an `EnduringLegacy` copy of the same banner.
+/// When `BannerPlanted` is active, Core switches the banner to this copy before `gem_bonuses`
+/// so level, quality, corruption, and effective supports stay isolated from the meta host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StandaloneBanner {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u16>,
+    #[serde(skip_serializing_if = "is_zero_u16")]
+    pub quality: u16,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub corrupted: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub supports: Vec<String>,
+    /// Enabled active skill IDs in the standalone socket group when it has > 1 active skill.
+    /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub group_actives: Vec<String>,
+}
+
+impl StandaloneBanner {
+    pub fn new(level: u16, quality: u16, corrupted: bool, supports: Vec<String>) -> Self {
+        Self {
+            level: Some(level),
+            quality,
+            corrupted,
+            supports,
+            group_actives: Vec::new(),
+        }
+    }
+
+    pub fn legacy() -> Self {
+        Self::default()
+    }
+
+    pub fn is_legacy(&self) -> bool {
+        self.level.is_none()
+            && self.quality == 0
+            && !self.corrupted
+            && self.supports.is_empty()
+            && self.group_actives.is_empty()
+    }
+}
+
+fn serialize_standalone_banners<S>(
+    map: &BTreeMap<String, StandaloneBanner>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    if !map.is_empty() && map.values().all(StandaloneBanner::is_legacy) {
+        use serde::ser::SerializeSeq;
+        let mut seq = serializer.serialize_seq(Some(map.len()))?;
+        for id in map.keys() {
+            seq.serialize_element(id)?;
+        }
+        seq.end()
+    } else {
+        map.serialize(serializer)
+    }
+}
+
+fn deserialize_standalone_banners<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, StandaloneBanner>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Visitor;
+    impl<'de> serde::de::Visitor<'de> for Visitor {
+        type Value = BTreeMap<String, StandaloneBanner>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a map of standalone banner specs or a legacy array of banner IDs")
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            let mut out = BTreeMap::new();
+            while let Some(id) = seq.next_element::<String>()? {
+                out.insert(id, StandaloneBanner::legacy());
+            }
+            Ok(out)
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut out = BTreeMap::new();
+            while let Some((id, spec)) = map.next_entry::<String, StandaloneBanner>()? {
+                out.insert(id, spec);
+            }
+            Ok(out)
+        }
+    }
+    deserializer.deserialize_any(Visitor)
+}
+
 /// Minimal complete build specification consumed by `Session`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -302,10 +408,16 @@ pub struct BuildSpec {
     /// Socketed child effect -> owning meta gem and its level.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_links: BTreeMap<String, (String, u16)>,
-    /// Enabled standalone banner buff IDs that also appear in `meta_links`; when `BannerPlanted`
-    /// is active, the standalone planted copy supersedes Enduring Legacy's reduced-magnitude copy.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub standalone_banners: BTreeSet<String>,
+    /// Standalone banner copies that also appear in `meta_links`; when `BannerPlanted` is active,
+    /// each standalone copy supersedes Enduring Legacy's hosted copy with its own stats and links.
+    /// Deserializes legacy `["BannerId"]` arrays as bare legacy entries for backward compatibility.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "serialize_standalone_banners",
+        deserialize_with = "deserialize_standalone_banners"
+    )]
+    pub standalone_banners: BTreeMap<String, StandaloneBanner>,
     pub active_buffs: Vec<(String, u16)>,
     pub active_buff_qualities: Vec<(String, u16)>,
     /// Secondary supports linked to active persistent buffs / auras / curses `(buff_effect_id, support_effect_id)`.
@@ -510,7 +622,7 @@ impl Default for BuildSpec {
             linked_group_active_gems: Vec::new(),
             linked_group_supports: Vec::new(),
             meta_links: BTreeMap::new(),
-            standalone_banners: BTreeSet::new(),
+            standalone_banners: BTreeMap::new(),
             active_buffs: Vec::new(),
             active_buff_qualities: Vec::new(),
             active_buff_supports: Vec::new(),

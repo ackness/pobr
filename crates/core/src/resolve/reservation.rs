@@ -46,8 +46,14 @@ impl ResolveCtx<'_> {
         let mut added_spirit = 0.;
         let mut convert = 0.;
         let mut mult = 1.;
-        let quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id) {
+        let quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id)
+            && (!build.meta_links.contains_key(id) || build.is_detached_from_meta())
+        {
             build.skill_quality
+        } else if build.meta_links.contains_key(id)
+            && let Some(sb) = build.standalone_banners.get(id).filter(|s| !s.is_legacy())
+        {
+            sb.quality
         } else {
             build
                 .active_buff_qualities

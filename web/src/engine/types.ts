@@ -191,6 +191,14 @@ export interface WeaponSpec {
 
 export type ArmourOverride = [SlotKind, string, [number, number, number, number], ward?: number, quality?: number];
 
+export interface StandaloneBannerSpec {
+  level: number;
+  quality?: number;
+  corrupted?: boolean;
+  supports?: string[];
+  group_actives?: string[];
+}
+
 export interface BuildSpec {
   level: number;
   class_name?: string;
@@ -219,7 +227,7 @@ export interface BuildSpec {
   socketed_skills?: string[];
   socketed_supports?: string[];
   meta_links?: Record<string, [string, number]>;
-  standalone_banners?: string[];
+  standalone_banners?: string[] | Record<string, StandaloneBannerSpec>;
   trigger_group?: { owner: [string, number]; quality: number; others: [string, number][] };
   skill_nodes?: Record<string, number>;
   skill_parent?: string;

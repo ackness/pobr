@@ -201,6 +201,15 @@ function validItem(item: ParsedItemMeta) {
       optionalList(m.wrappedLines, isText));
 }
 
+function validStandaloneBanner(v: unknown) {
+  if (!record(v)) return false;
+  const { level, quality, corrupted, supports, group_actives } = v as Record<string, unknown>;
+  const u16 = (n: unknown) => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= 0xffff;
+  return u16(level) && level !== 0 && (quality === undefined || u16(quality)) &&
+    optionalBoolean(corrupted) && (supports === undefined || strings(supports)) &&
+    (group_actives === undefined || strings(group_actives));
+}
+
 function validGroup(g: ParsedSkillGroup) {
   return isText(g?.id) && isText(g.label) && isBoolean(g.enabled) && Number.isInteger(g.mainActiveSkill) &&
     optionalText(g.slot) && optionalText(g.source) && (g.sets == null || flags(g.sets)) &&
@@ -243,7 +252,11 @@ function validStage(s: BuildStageEntry) {
     optionalMap(b.buff_group_actives, strings) &&
     optionalMap(b.duplicate_buff_groups, (groups) => Array.isArray(groups) && groups.length >= 2 &&
       groups.every((v) => indexedPair(v) && v[0] >= 0 && v[0] <= 0xffff_ffff && validGroup(v[1]))) &&
-    [b.socketed_skills, b.socketed_supports, b.standalone_banners, b.corrupted_buffs, b.linked_supports, b.linked_group_actives]
+    (b.standalone_banners === undefined ||
+      (Array.isArray(b.standalone_banners)
+        ? b.standalone_banners.every(isText)
+        : optionalMap(b.standalone_banners, validStandaloneBanner))) &&
+    [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports, b.linked_group_actives]
       .every((v) => optionalList(v, isText)) &&
     optionalList(b.linked_group_active_gems, activeGemTuple) &&
     [b.linked_support_levels, b.linked_group_supports, b.active_buffs, b.active_buff_qualities]

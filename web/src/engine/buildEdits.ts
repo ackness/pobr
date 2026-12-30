@@ -47,9 +47,12 @@ function clearBuffSideFields(next: BuildSpec, effectId: string) {
     delete next.meta_links[effectId];
     if (next.skill_level?.[0] === effectId) delete next.skill_detached_from_meta;
   }
-  if (next.standalone_banners) {
+  if (Array.isArray(next.standalone_banners)) {
     next.standalone_banners = next.standalone_banners.filter((id) => id !== effectId);
     if (!next.standalone_banners.length) delete next.standalone_banners;
+  } else if (next.standalone_banners && effectId in next.standalone_banners) {
+    delete next.standalone_banners[effectId];
+    if (!Object.keys(next.standalone_banners).length) delete next.standalone_banners;
   }
   if (next.import_unsupported) {
     next.import_unsupported = next.import_unsupported.filter(
