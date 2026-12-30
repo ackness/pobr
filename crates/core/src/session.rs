@@ -1041,27 +1041,51 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
         }
         P::DeallocatePassive { graph_id } => build.allocated_passives.retain(|id| id != graph_id),
         P::EquipBase { slot, base_id } => {
+            let off_hand = crate::resolve::equipment::is_off_hand_slot(*slot, base_id);
             let sub = equip_base_subslot(*slot, base_id);
             let matches: Vec<usize> = build
                 .equipped_bases
                 .iter()
                 .enumerate()
                 .filter_map(|(i, (s, id))| {
-                    (*s == *slot && (sub.is_none() || equip_base_subslot(*s, id) == sub))
-                        .then_some(i)
+                    let same = if off_hand {
+                        crate::resolve::equipment::is_off_hand_slot(*s, id)
+                    } else {
+                        *s == *slot && (sub.is_none() || equip_base_subslot(*s, id) == sub)
+                    };
+                    same.then_some(i)
                 })
                 .collect();
             match matches.as_slice() {
                 [] => build.equipped_bases.push((*slot, base_id.clone())),
                 [idx] => {
-                    let old = &mut build.equipped_bases[*idx].1;
-                    if old != base_id {
-                        build.flask_quality.remove(old);
-                        build.flask_unique.remove(old);
+                    let (old_slot, old_id) = build.equipped_bases[*idx].clone();
+                    if old_slot != *slot || old_id != *base_id {
+                        build.flask_quality.remove(&old_id);
+                        build.flask_unique.remove(&old_id);
                         build
                             .item_armour_overrides
-                            .retain(|r| r.0 != *slot || r.1 != *old);
-                        old.clone_from(base_id);
+                            .retain(|r| r.0 != old_slot || r.1 != old_id);
+                        let cross_off_hand = off_hand
+                            && (old_slot != *slot
+                                || crate::resolve::equipment::item_category(&old_id)
+                                    != crate::resolve::equipment::item_category(base_id));
+                        if cross_off_hand {
+                            use crate::types::SlotKind as S;
+                            build.weapon_quality[1] = 0.0;
+                            build.weapons.retain(|w| w.slot != S::WeaponOff);
+                            build.packets.retain(|p| {
+                                p.instance_id.is_squire()
+                                    || !matches!(
+                                        p.domain,
+                                        crate::types::SourceDomain::Item { slot: ps, .. }
+                                            if (!old_id.is_empty()
+                                                && p.provenance.entity_id == old_id)
+                                                || matches!(ps, S::WeaponOff | S::Shield | S::Quiver)
+                                    )
+                            });
+                        }
+                        build.equipped_bases[*idx] = (*slot, base_id.clone());
                     }
                 }
                 _ => build.import_unsupported.log0(

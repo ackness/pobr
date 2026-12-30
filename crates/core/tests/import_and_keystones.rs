@@ -3943,6 +3943,293 @@ fn lord_of_the_wilds_checks_the_sceptre_and_reduces_only_non_minion_efficiency()
 }
 
 #[test]
+fn two_handed_weapon_and_offhand_combinations_require_their_keystones() {
+    let data = imports();
+    let eval = |b: BuildSpec| data.eval(b, &[MaxLife, MaxMana, MaxEs]);
+    let pair = |main: Option<&str>, off_slot: SlotKind, off: &str, passives: &[u32]| {
+        let mut equipped_bases = Vec::new();
+        if let Some(m) = main {
+            equipped_bases.push((SlotKind::WeaponMain, m.into()));
+        }
+        equipped_bases.push((off_slot, off.into()));
+        BuildSpec {
+            equipped_bases,
+            skip_base_implicits: true,
+            allocated_passives: passives.to_vec(),
+            ..Default::default()
+        }
+    };
+
+    const STAFF: &str = "Metadata/Items/Weapons/TwoHandWeapons/Staves/FourStaff1";
+    const QUARTERSTAFF: &str = "Metadata/Items/Weapons/TwoHandWeapons/Staves/FourQuarterstaff1";
+    const BOW: &str = "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1";
+    const CROSSBOW: &str = "Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1";
+    const TALISMAN: &str = "Metadata/Items/Weapons/TwoHandWeapons/Talismans/Talisman1";
+    const TWO_HAND_MACE: &str =
+        "Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace1";
+    const TWO_HAND_SWORD: &str =
+        "Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword1";
+    const ONE_HAND_SWORD: &str =
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword1";
+    const WAND: &str = "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1";
+    const FOCUS: &str = "Metadata/Items/Armours/Focii/FourFocus1";
+    const SHIELD: &str = "Metadata/Items/Armours/Shields/FourShieldStr1";
+    const QUIVER: &str = "Metadata/Items/Quivers/FourQuiver1";
+
+    for (main, slot, off, passives) in [
+        (Some(STAFF), SlotKind::WeaponOff, FOCUS, &[20701][..]),
+        (Some(BOW), SlotKind::WeaponOff, QUIVER, &[]),
+        (Some(BOW), SlotKind::Quiver, QUIVER, &[]),
+        (Some(BOW), SlotKind::WeaponOff, WAND, &[55208]),
+        (Some(TWO_HAND_MACE), SlotKind::WeaponOff, SHIELD, &[32349]),
+        (
+            Some(TWO_HAND_MACE),
+            SlotKind::WeaponOff,
+            TWO_HAND_SWORD,
+            &[32349],
+        ),
+        (None, SlotKind::WeaponOff, FOCUS, &[]),
+        (None, SlotKind::WeaponOff, SHIELD, &[]),
+    ] {
+        checked(eval(pair(main, slot, off, passives)));
+    }
+
+    for (main, slot, off, passives, reason) in [
+        (
+            Some(STAFF),
+            SlotKind::WeaponOff,
+            FOCUS,
+            &[][..],
+            "requires_instruments_of_power",
+        ),
+        (
+            Some(STAFF),
+            SlotKind::Armour,
+            FOCUS,
+            &[],
+            "requires_instruments_of_power",
+        ),
+        (
+            Some(QUARTERSTAFF),
+            SlotKind::WeaponOff,
+            FOCUS,
+            &[20701],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(STAFF),
+            SlotKind::WeaponOff,
+            SHIELD,
+            &[20701],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(BOW),
+            SlotKind::WeaponOff,
+            WAND,
+            &[],
+            "requires_arcane_archery",
+        ),
+        (
+            Some(BOW),
+            SlotKind::WeaponOff,
+            SHIELD,
+            &[55208],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(BOW),
+            SlotKind::WeaponOff,
+            TWO_HAND_SWORD,
+            &[32349],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(ONE_HAND_SWORD),
+            SlotKind::WeaponOff,
+            QUIVER,
+            &[],
+            "quiver_requires_bow",
+        ),
+        (
+            Some(TWO_HAND_MACE),
+            SlotKind::Quiver,
+            QUIVER,
+            &[32349],
+            "quiver_requires_bow",
+        ),
+        (
+            None,
+            SlotKind::WeaponOff,
+            QUIVER,
+            &[],
+            "quiver_requires_bow",
+        ),
+        (None, SlotKind::Quiver, QUIVER, &[], "quiver_requires_bow"),
+        (
+            Some(TWO_HAND_MACE),
+            SlotKind::WeaponOff,
+            SHIELD,
+            &[],
+            "requires_giants_blood",
+        ),
+        (
+            Some(TWO_HAND_MACE),
+            SlotKind::Shield,
+            SHIELD,
+            &[],
+            "requires_giants_blood",
+        ),
+        (
+            Some(ONE_HAND_SWORD),
+            SlotKind::WeaponOff,
+            TWO_HAND_SWORD,
+            &[],
+            "requires_giants_blood",
+        ),
+        (
+            None,
+            SlotKind::WeaponOff,
+            TWO_HAND_MACE,
+            &[],
+            "requires_giants_blood",
+        ),
+        (
+            Some(CROSSBOW),
+            SlotKind::WeaponOff,
+            SHIELD,
+            &[],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(TALISMAN),
+            SlotKind::WeaponOff,
+            FOCUS,
+            &[61942],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            None,
+            SlotKind::WeaponOff,
+            CROSSBOW,
+            &[],
+            "two_handed_weapon_in_off_hand",
+        ),
+        (
+            None,
+            SlotKind::WeaponOff,
+            BOW,
+            &[],
+            "two_handed_weapon_in_off_hand",
+        ),
+    ] {
+        assert_reason(&eval(pair(main, slot, off, passives)), reason);
+    }
+
+    // Dual 2H melee without Giant's Blood reports a single requires_giants_blood entry.
+    let dual_2h = eval(pair(
+        Some(TWO_HAND_MACE),
+        SlotKind::WeaponOff,
+        TWO_HAND_SWORD,
+        &[],
+    ));
+    assert_eq!(
+        dual_2h
+            .coverage_gate
+            .unsupported
+            .iter()
+            .filter(|u| u.reason == "requires_giants_blood")
+            .count(),
+        1
+    );
+
+    // Talisman + off-hand Sceptre stays delegated to `resolve_sceptres` (no duplicate error).
+    let talisman_sceptre = eval(pair(
+        Some(TALISMAN),
+        SlotKind::WeaponOff,
+        "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre1",
+        &[],
+    ));
+    assert!(
+        talisman_sceptre
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "requires_lord_of_the_wilds")
+            && !talisman_sceptre
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "two_handed_weapon_offhand"),
+        "{:?}",
+        talisman_sceptre.coverage_gate.unsupported
+    );
+
+    // Simultaneous off-hand aliases (`WeaponOff` + `Armour(Focus)` / `Shield` / `Quiver`) fail closed.
+    for (bases, passives) in [
+        (
+            vec![
+                (SlotKind::WeaponMain, STAFF.into()),
+                (SlotKind::WeaponOff, FOCUS.into()),
+                (SlotKind::Armour, FOCUS.into()),
+            ],
+            vec![20701],
+        ),
+        (
+            vec![
+                (SlotKind::WeaponMain, BOW.into()),
+                (SlotKind::Quiver, QUIVER.into()),
+                (SlotKind::WeaponOff, WAND.into()),
+            ],
+            vec![55208],
+        ),
+        (
+            vec![
+                (SlotKind::WeaponMain, ONE_HAND_SWORD.into()),
+                (SlotKind::Shield, SHIELD.into()),
+                (SlotKind::WeaponOff, SHIELD.into()),
+            ],
+            vec![],
+        ),
+    ] {
+        assert_reason(
+            &eval(BuildSpec {
+                equipped_bases: bases,
+                skip_base_implicits: true,
+                allocated_passives: passives,
+                ..Default::default()
+            }),
+            "duplicate_weapon_slot",
+        );
+    }
+
+    // EquipBase replaces off-hand slot aliases (`Shield`/`Quiver`) instead of stacking a second
+    // off-hand, and drops displaced off-hand stat packets and quality so metrics stay accurate.
+    let mut bow_quiver = pair(Some(BOW), SlotKind::Quiver, QUIVER, &[55208]);
+    bow_quiver.weapon_quality[1] = 20.0;
+    bow_quiver.packets.push(item_pkt(
+        "quiver_as",
+        SlotKind::Quiver,
+        &[("attack_speed_+%", 20.0, false)],
+    ));
+    let session = data.session(bow_quiver);
+    let with_quiver = checked(session.eval(&[HitDps]));
+    let swapped = checked(session.eval_patched(
+        &[BuildPatch::EquipBase {
+            slot: SlotKind::WeaponOff,
+            base_id: WAND.into(),
+        }],
+        &[HitDps],
+    ));
+    let wand_only = checked(data.eval(
+        pair(Some(BOW), SlotKind::WeaponOff, WAND, &[55208]),
+        &[HitDps],
+    ));
+    assert!(with_quiver.metrics[&HitDps] > wand_only.metrics[&HitDps]);
+    approx(swapped.metrics[&HitDps], wand_only.metrics[&HitDps]);
+}
+
+#[test]
 fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
     let reservation_mods = [
         ("reservation_efficiency_+%_of_non_minion_skills", 10.),

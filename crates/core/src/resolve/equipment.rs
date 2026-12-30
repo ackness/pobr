@@ -314,6 +314,40 @@ pub(crate) fn item_category(base_id: &str) -> Option<ItemCategory> {
     }
 }
 
+pub(crate) fn is_off_hand_slot(slot: S, base_id: &str) -> bool {
+    matches!(slot, S::WeaponOff | S::Shield | S::Quiver)
+        || item_category(base_id) == Some(ItemCategory::Focus)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TwoHandKind {
+    Bow,
+    Staff,
+    Quarterstaff,
+    GiantMelee,
+    Talisman,
+    Other,
+}
+
+fn two_hand_kind(base_id: &str) -> Option<TwoHandKind> {
+    let (_, path) = base_id.split_once("/Weapons/")?;
+    let (hand, rest) = path.split_once('/')?;
+    if !matches!(hand, "TwoHandWeapons" | "TwoHandWeapon") {
+        return None;
+    }
+    let (class, name) = rest.split_once('/')?;
+    Some(match class {
+        "Bows" => TwoHandKind::Bow,
+        "Staves" if name.contains("Quarterstaff") || name.contains("Warstaff") => {
+            TwoHandKind::Quarterstaff
+        }
+        "Staves" => TwoHandKind::Staff,
+        "TwoHandAxes" | "TwoHandMaces" | "TwoHandSwords" => TwoHandKind::GiantMelee,
+        "Talismans" => TwoHandKind::Talisman,
+        _ => TwoHandKind::Other,
+    })
+}
+
 pub(crate) fn mod_slot(base: &BaseItemRecord, slot: S) -> S {
     if slot != S::WeaponOff {
         return slot;
@@ -515,6 +549,73 @@ fn normalize_non_sceptre_weapon_spirit(
 }
 
 impl ResolveCtx<'_> {
+    /// Validate active main-hand / off-hand weapon combinations against PoE2 two-handed rules
+    /// and passive overrides. Runs before `item_bonuses` consumes `keystone_arcane_archery`.
+    pub(super) fn resolve_weapon_offhand_legality(&mut self, hands: &[(S, &BaseItemRecord)]) {
+        let main = hands
+            .iter()
+            .find(|(s, _)| *s == S::WeaponMain)
+            .map(|(_, b)| *b);
+        let main_2h = main.and_then(|b| two_hand_kind(&b.id));
+        let has_giants_blood = super::packet_sum(&self.out.packets, "keystone_giants_blood") > 0.
+            || super::packet_sum(&self.out.packets, "can_wield_2h_axe_sword_mace_in_one_hand") > 0.;
+        let has_staff_focus =
+            super::packet_sum(&self.out.packets, "can_equip_staff_with_focus") > 0.;
+        let has_arcane_archery =
+            super::packet_sum(&self.out.packets, "keystone_arcane_archery") > 0.;
+
+        for &(slot, off) in hands.iter().filter(|(s, _)| *s != S::WeaponMain) {
+            let off_cat = item_category(&off.id);
+            let violation: Option<(&str, &str)> = match two_hand_kind(&off.id) {
+                Some(TwoHandKind::GiantMelee) if !has_giants_blood => {
+                    Some(("keystone_giants_blood", "requires_giants_blood"))
+                }
+                Some(TwoHandKind::GiantMelee) => None,
+                Some(_) => Some((off.id.as_str(), "two_handed_weapon_in_off_hand")),
+                None => None,
+            }
+            .or_else(|| {
+                if off_cat == Some(ItemCategory::Quiver) && main_2h != Some(TwoHandKind::Bow) {
+                    return Some((off.id.as_str(), "quiver_requires_bow"));
+                }
+                match main_2h? {
+                    TwoHandKind::Bow => match off_cat {
+                        Some(ItemCategory::Quiver) => None,
+                        Some(ItemCategory::Wand) if has_arcane_archery => None,
+                        Some(ItemCategory::Wand) => {
+                            Some(("keystone_arcane_archery", "requires_arcane_archery"))
+                        }
+                        _ => Some((off.id.as_str(), "two_handed_weapon_offhand")),
+                    },
+                    TwoHandKind::Staff => match off_cat {
+                        Some(ItemCategory::Focus) if has_staff_focus => None,
+                        Some(ItemCategory::Focus) => Some((
+                            "can_equip_staff_with_focus",
+                            "requires_instruments_of_power",
+                        )),
+                        _ => Some((off.id.as_str(), "two_handed_weapon_offhand")),
+                    },
+                    TwoHandKind::GiantMelee => (!has_giants_blood)
+                        .then_some(("keystone_giants_blood", "requires_giants_blood")),
+                    TwoHandKind::Talisman => {
+                        // Talisman + off-hand Sceptre is validated in `resolve_sceptres`.
+                        if off_cat == Some(ItemCategory::Sceptre) && slot == S::WeaponOff {
+                            None
+                        } else {
+                            Some((off.id.as_str(), "two_handed_weapon_offhand"))
+                        }
+                    }
+                    TwoHandKind::Quarterstaff | TwoHandKind::Other => {
+                        Some((off.id.as_str(), "two_handed_weapon_offhand"))
+                    }
+                }
+            });
+            if let Some((stat_id, reason)) = violation {
+                self.unsup.log0(&off.id, stat_id, reason);
+            }
+        }
+    }
+
     pub(super) fn resolve_sceptres(&mut self, gear: &[(S, &BaseItemRecord)]) {
         normalize_non_sceptre_weapon_spirit(&mut self.out.packets, gear);
         let talisman = gear.iter().any(|(s, b)| {

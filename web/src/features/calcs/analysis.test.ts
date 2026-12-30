@@ -440,6 +440,12 @@ test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () =
     "unmodeled_companion_redirect",
     "ambiguous_companion_redirect",
     "invalid_cull_threshold",
+    "requires_instruments_of_power",
+    "requires_arcane_archery",
+    "requires_giants_blood",
+    "two_handed_weapon_offhand",
+    "two_handed_weapon_in_off_hand",
+    "quiver_requires_bow",
   ]) {
     const labels = REASON_LABELS[key];
     expect(labels, key).toBeDefined();

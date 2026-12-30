@@ -5339,6 +5339,7 @@ fn strike_range_is_per_hand_and_splash_uses_area_damage_only_on_other_targets() 
     let axe = "Metadata/Items/Weapons/OneHandWeapons/OneHandAxes/FourOneHandAxe1";
     let mut b = BuildSpec {
         equipped_bases: vec![(WeaponMain, sword.into()), (WeaponOff, axe.into())],
+        allocated_passives: vec![32349], // Giant's Blood: wield 2H sword in main hand alongside 1H axe
         packets: vec![
             item_pkt("main", WeaponMain, &[("local_+%_weapon_range", 25., true)]),
             item_pkt("off", WeaponOff, &[("local_weapon_range_+", 2., true)]),
