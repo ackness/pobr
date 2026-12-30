@@ -1356,6 +1356,22 @@ impl<'a> ModView<'a> {
         let (base, inc, more, ov, total) = self.agg(key, ctx);
         ov.unwrap_or((base_default + base) * (1.0 + inc / 100.0) * more) + total
     }
+
+    /// Recovery and regeneration increases share a sum. More and less modifiers multiply.
+    pub(crate) fn eval_regen(
+        self,
+        key: ModKey,
+        ctx: TagMask,
+        pool: TagMask,
+        base_default: f64,
+    ) -> f64 {
+        let (base, inc, more, ov, total) = self.agg(key, ctx);
+        let (_, rec_inc, rec_more, ..) = self.agg(ModKey::RecoveryRate, ctx | pool);
+        let scaled = ov.unwrap_or_else(|| {
+            (base_default + base) * (1.0 + (inc + rec_inc) / 100.0).max(0.0) * more
+        });
+        (scaled + total) * rec_more.max(0.0)
+    }
     pub(crate) fn mult(self, key: ModKey, ctx: TagMask) -> f64 {
         self.mult_with_inc(key, ctx, 0.0)
     }

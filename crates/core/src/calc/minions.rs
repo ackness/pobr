@@ -173,9 +173,8 @@ impl MinionSpec {
 
     pub(crate) fn life_regen(&self, mv: super::ModView<'_>, actor: TagMask, max_life: f64) -> f64 {
         let regen = max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.;
-        (mv.eval(ModKey::LifeRegen, actor, regen).max(0.)
-            * mv.mult(ModKey::RecoveryRate, actor | TagMask::LIFE))
-        .max(0.)
+        mv.eval_regen(ModKey::LifeRegen, actor, TagMask::LIFE, regen)
+            .max(0.)
     }
 
     pub(crate) fn settle_infernal_legion(

@@ -146,6 +146,8 @@ pub enum FlagId {
     IronGrip,
     IronWill,
     ManaRegenToEsRecharge,
+    MoveSpeedToEsRecharge,
+    EvasionAlsoReducesPhys,
     ConsecratedGround,
     AlwaysLowLife,
     CannotUseCharms,
@@ -1160,8 +1162,16 @@ impl ModKey {
                 | Self::SelfCorruptedBloodOnHitPct
                 | Self::SharpenedBladesDuration
                 | Self::ManaWaveRegenPct => mode == AggMode::Base,
+                Self::PhysArmourBonus => {
+                    target == TargetSel::Player
+                        && mode == AggMode::Base
+                        && matches!(req, TagMask::PHYS | TagMask::ELEM)
+                }
                 Self::Flag(
-                    FlagId::SimultaneousWhenAmbushing | FlagId::BleedEffectToBloodGround,
+                    FlagId::SimultaneousWhenAmbushing
+                    | FlagId::BleedEffectToBloodGround
+                    | FlagId::EvasionAlsoReducesPhys
+                    | FlagId::MoveSpeedToEsRecharge,
                 ) => req == TagMask::NONE,
                 Self::Flag(FlagId::FasterBurnAppliesToSpread) => req == TagMask::IGNITE,
                 Self::Flag(FlagId::BoneSpellConsumesDefiler) => {

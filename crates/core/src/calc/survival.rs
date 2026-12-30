@@ -229,7 +229,7 @@ struct Keystones {
 struct IncomingHitModel {
     taken: [(f64, f64); 5],
     physical: Reduction,
-    phys_arm: f64,
+    phys_rating: (f64, f64),
     ratings: [(f64, f64); 4],
     enemy_conv: Option<super::hit::ConversionTable>,
     dealt: f64,
@@ -246,6 +246,10 @@ struct IncomingHitModel {
 }
 
 impl IncomingHitModel {
+    fn phys_rating(&self, scale: f64) -> f64 {
+        self.phys_rating.0 * scale + self.phys_rating.1
+    }
+
     fn rating(&self, i: usize, scale: f64) -> f64 {
         self.ratings[i].0 * scale + self.ratings[i].1
     }
@@ -262,7 +266,7 @@ impl IncomingHitModel {
     }
 
     fn split_hit(&self, dmg: [f64; 5], scale: f64, res: [f64; 4]) -> [f64; 5] {
-        let phys = self.physical.taken(self.phys_arm * scale, dmg[0]);
+        let phys = self.physical.taken(self.phys_rating(scale), dmg[0]);
         let other: [f64; 4] = std::array::from_fn(|i| {
             let pr = dmg[i + 1] * (1. - res[i] / 100.).max(0.);
             Reduction::ARMOUR.taken(self.rating(i, scale), pr)
@@ -329,7 +333,7 @@ impl IncomingHitModel {
             };
             let budget = pool / factor - flat;
             let hit = if i == 0 {
-                self.physical.max_hit(budget, self.phys_arm)
+                self.physical.max_hit(budget, self.phys_rating(1.))
             } else {
                 let j = i - 1;
                 Reduction::ARMOUR.max_hit(budget, self.rating(j, 1.))
@@ -1303,7 +1307,11 @@ impl<'a> SurvivalPass<'a> {
                     .max(0.)
             };
             let ev = v.eval(K::ChaosDrFromEvasion, tags, 0.).max(0.);
-            (self.out.armour * pct / 100., self.out.evasion * ev / 100.)
+            let es_bonus = v.eval(K::PhysArmourBonus, tags, 0.).max(0.);
+            (
+                self.out.armour * pct / 100.,
+                self.out.evasion * ev / 100. + es_bonus,
+            )
         });
         let enemy = self.mods.view(TargetSel::Enemy, &self.snap);
         let enemy_conv = enemy.conversions(none, false);
@@ -1318,11 +1326,16 @@ impl<'a> SurvivalPass<'a> {
                 }
             }
         }
-        let es_phys_armour = v.eval(K::PhysArmourBonus, none, 0.).max(0.);
+        let es_phys_armour = v.eval(K::PhysArmourBonus, TM::PHYS, 0.).max(0.);
         let phys_arm = if armour_for_elem {
             0.0
         } else {
             (self.s.armour_raw + es_phys_armour) * self.s.defend
+        };
+        let phys_ev = if v.flag(F::EvasionAlsoReducesPhys, none) {
+            self.out.evasion
+        } else {
+            0.0
         };
         let (limit, _, small_hit, ..) = v.agg(K::SmallHitTaken, none);
         let cutoff = if limit > 0. {
@@ -1333,7 +1346,7 @@ impl<'a> SurvivalPass<'a> {
         IncomingHitModel {
             taken,
             physical,
-            phys_arm,
+            phys_rating: (phys_arm, phys_ev),
             ratings,
             enemy_conv,
             dealt,
@@ -1365,9 +1378,8 @@ impl<'a> SurvivalPass<'a> {
         let regen_pct = v.eval(K::LifeRegenPct, none, if self.s.ground { 5. } else { 0. });
         let pct_life_regen = self.out.max_life * (regen_pct / 100.);
         let base_life_regen = v.base(K::LifeRegen, none) + pct_life_regen;
-        let raw_net_life = v.eval(K::LifeRegen, none, pct_life_regen)
+        let raw_net_life = v.eval_regen(K::LifeRegen, none, TM::LIFE, pct_life_regen)
             * life_as_mult
-            * v.mult(K::RecoveryRate, TM::LIFE)
             - v.base(K::ResourceLoss, TM::LIFE).max(0.)
             - self.s.flask_life_loss;
         self.out.net_life_per_second = if eternal_life { 0.0 } else { raw_net_life };
@@ -1377,8 +1389,7 @@ impl<'a> SurvivalPass<'a> {
             self.out.max_mana * INHERENT_MANA_REGEN_FRAC_PS
         };
         let mom_m = if self.s.keys.mom { 0.5 } else { 1.0 };
-        let mana_rec_rate = v.mult(K::RecoveryRate, TM::MANA);
-        let recovery = v.eval(K::ManaRegen, none, base_mr) * mom_m * mana_as_mult * mana_rec_rate;
+        let recovery = v.eval_regen(K::ManaRegen, none, TM::MANA, base_mr) * mom_m * mana_as_mult;
         self.out.mana_regen = (recovery - v.base(K::ResourceLoss, TM::MANA).max(0.)).max(0.);
         self.s.ward_regen = v.eval(
             K::WardRegen,

@@ -1236,11 +1236,13 @@ define_metrics!(
     ManaCostEfficiency = mult(K::CostEfficiency, skill | T::MANA),
     EsRechargeDelay = out.survival.es_recharge_delay,
     EsRechargeRateMult = {
-        let extra = if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {
-            player.inc(K::ManaRegen, T::NONE)
-        } else {
-            0.
-        };
+        let mut extra = 0.;
+        if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {
+            extra += player.inc(K::ManaRegen, T::NONE);
+        }
+        if player.flag(crate::FlagId::MoveSpeedToEsRecharge, T::NONE) {
+            extra += player.inc(K::MovementSpeed, T::NONE);
+        }
         100. * player.mult_with_inc(K::EsRechargeRate, T::NONE, extra)
     },
     DodgeRollSpeedMult = mult(K::DodgeRollSpeed, T::NONE),

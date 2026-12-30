@@ -1261,16 +1261,42 @@ fn life_and_mana_regen_scaling() {
         ),
     ];
     add_passives(&mut build, "flows", &flows);
-    // Share half the base. Apply recovery to regeneration alone, then lose 20 life and 2.7 mana.
+    // Share half the base. PoE2 recovery rate stacks additively with regeneration rate
+    // (50% inc regen + 100% inc recovery = 2.5x), then lose 20 life and 2.7 mana.
     for (frozen, base) in [(false, 30.), (true, 90.)] {
         let mut b = with_condition(&build, ConditionKey::WhileFrozen, frozen);
         for (charges, mana) in [(0., 47.3), (2., 72.3)] {
             set_var(&mut b, pobr_core::ScenarioVar::PowerCharges, charges);
-            let r = assert_values(b.clone(), [(LifeRegen, base * 3. - 20.), (ManaRegen, mana)]);
+            let r = assert_values(
+                b.clone(),
+                [(LifeRegen, base * 2.5 - 20.), (ManaRegen, mana)],
+            );
             approx(r.skill_use["ally_life_regen"], base / 2.);
             assert!(!r.skill_use.contains_key("ally_life_regen_pct"));
         }
     }
+
+    // Mana recovery rate stacks additively with mana regeneration rate, while more/less
+    // multipliers (Arcane Surge, Mind Over Matter, Zerip's Serape) multiply separately.
+    let mut additive_mana = passive_build(
+        "additive_recovery",
+        &[
+            ("mana_regeneration_rate_+%", 100.),
+            ("mana_recovery_rate_+%", 50.),
+            ("base_life_regeneration_rate_per_minute", 600.),
+            ("life_regeneration_rate_+%", 50.),
+            ("life_recovery_rate_+%", 50.),
+            ("life_regeneration_rate_+%_final_from_zerips_serape", 20.),
+        ],
+    );
+    additive_mana.base_mana = 1000.;
+    // Mana: 40 * (1 + 1.0 + 0.5) = 100.
+    // Life: 10 * (1 + 0.5 + 0.5) * 1.2 = 24.
+    assert_values(additive_mana.clone(), [(ManaRegen, 100.), (LifeRegen, 24.)]);
+    activate(&mut additive_mana, ConditionKey::ArcaneSurge);
+    add_stat(&mut additive_mana, "mom", "keystone_mana_shield", 1.);
+    // Arcane Surge (+20% more) and Mind Over Matter (50% less) still multiply: 100 * 1.2 * 0.5 = 60.
+    assert_values(additive_mana, [(ManaRegen, 60.), (LifeRegen, 24.)]);
 }
 
 #[test]
@@ -4989,4 +5015,110 @@ fn feral_blood_price_and_unfaltering_faith_mechanics() {
     approx(r_uf.skill_use["dot_es_bypass_pct"], 0.);
     // Hit pool still uses 80% ES bypass: min(1000 + 1000, 1000 / 0.8) = 1250 (unchanged for hits).
     approx(r_uf.metrics[&PhysMaxHit], 1250.);
+}
+
+#[test]
+fn global_defence_and_resource_bindings_scale_and_gate_cleanly() {
+    use pobr_core::ScenarioVar::MissingEnergyShieldPct;
+
+    // Attribute thresholds and complete steps of helmet Armour use settled values.
+    let mut res = passive_build(
+        "res_thresh",
+        &[
+            ("spirit_+_if_at_least_200_strength", 25.),
+            ("spirit_+_if_at_least_200_dexterity", 25.),
+            ("spirit_+_if_at_least_200_intelligence", 25.),
+            ("gain_X_max_mana_per_3_armour_on_equipped_helmet", 1.),
+            ("additional_strength", 199.),
+            ("additional_dexterity", 200.),
+            ("additional_intelligence", 199.),
+            ("maximum_mana_+%", 50.),
+        ],
+    );
+    res.base_mana = 200.;
+    // Body armour does not count as helmet armour (ineligible).
+    res.item_armour_overrides.push(pobr_core::ArmourOverride(
+        SlotKind::Armour,
+        "Metadata/Items/Armours/BodyArmours/FourBodyStr1".into(),
+        [600., 0., 0., 0.],
+        0.,
+        0.,
+    ));
+    assert_values(
+        res.clone(),
+        [(Spirit, 25.), (MaxMana, (200. + 199. * 2.) * 1.5)],
+    );
+    // Equip a 302-armour helmet -> floor(302 / 3) = 100 base mana, and push Str/Int to 200.
+    res.item_armour_overrides.push(pobr_core::ArmourOverride(
+        SlotKind::Armour,
+        "Metadata/Items/Armours/Helmets/FourHelmetStr1".into(),
+        [302., 0., 0., 0.],
+        0.,
+        0.,
+    ));
+    add_passives(
+        &mut res,
+        "bump_attrs",
+        &[("additional_strength", 1.), ("additional_intelligence", 1.)],
+    );
+    assert_values(
+        res,
+        [(Spirit, 75.), (MaxMana, (200. + 200. * 2. + 100.) * 1.5)],
+    );
+
+    // Defending with double Armour leaves the Evasion contribution unchanged.
+    let mut dr = passive_build(
+        "es_ev_dr",
+        &[
+            (
+                "current_energy_shield_%_as_elemental_damage_reduction",
+                100.,
+            ),
+            ("evasion_rating_also_reduces_physical_damage", 1.),
+            ("defend_with_%_armour_while_you_have_energy_shield", 200.),
+        ],
+    );
+    dr.base_life = 1000.;
+    dr.base_es = 1000.;
+    dr.base_armour = 500.;
+    dr.base_evasion = 2000.;
+    dr.scenario.base_resistance_penalty = 0.;
+    // Phys rating = 500 * 2 (defend) + 2000 (evasion, not doubled) = 3000; budget = 2000.
+    let expected_phys = (2000. + (2000_f64.powi(2) + 4. * 300. * 2000.).sqrt()) / 2.;
+    // Fire rating = 1000 (current ES); budget = 2000; 0% fire res.
+    let expected_fire = (2000. + (2000_f64.powi(2) + 4. * 100. * 2000.).sqrt()) / 2.;
+    assert_values(
+        dr.clone(),
+        [
+            (Armour, 1000.),
+            (PhysMaxHit, expected_phys),
+            (FireMaxHit, expected_fire),
+            (ColdMaxHit, expected_fire),
+            (LightningMaxHit, expected_fire),
+            (ChaosMaxHit, 1500.),
+        ],
+    );
+    // Missing 50% ES drops current ES to 500 (budget 1500, elemental rating 500).
+    set_var(&mut dr, MissingEnergyShieldPct, 50.);
+    let expected_fire_half = (1500. + (1500_f64.powi(2) + 4. * 50. * 1500.).sqrt()) / 2.;
+    assert_values(dr, [(FireMaxHit, expected_fire_half)]);
+
+    // Movement speed increases also apply to ES recharge rate.
+    let mut util = passive_build(
+        "ms_es_dark",
+        &[
+            ("base_movement_velocity_+%", 30.),
+            ("energy_shield_recharge_rate_+%", 20.),
+            ("skills_count_as_consuming_darkness_amount_+%", 8.),
+        ],
+    );
+    let r_without = assert_values(util.clone(), [(EsRechargeRateMult, 120.)]);
+    approx(r_without.skill_use["darkness_consumed_mult"], 108.);
+    add_stat(
+        &mut util,
+        "ms_to_es",
+        "increases_and_reductions_to_move_speed_apply_to_es_recharge_rate",
+        1.,
+    );
+    assert_values(util, [(EsRechargeRateMult, 150.)]);
 }
