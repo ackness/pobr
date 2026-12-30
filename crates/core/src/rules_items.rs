@@ -824,6 +824,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_resummon_speed_+%_if_all_active_minions_are_companions", K::RevivalSpeed, INC, TM::MINION, C::AllMinionsAreCompanions),
         ("companions_in_presence_base_resist_all_elements_%", K::Resist, PERCENT, TM::COMPANION | TM::ELEM, C::CompanionInPresence),
         ("companions_in_presence_base_chaos_damage_resistance_%", K::Resist, PERCENT, TM::COMPANION | TM::CHAOS, C::CompanionInPresence),
+        ("companions_you_control_gain_damage_+%_against_enemies_marked_by_you", K::Damage, INC, TM::COMPANION, C::EnemyMarked),
         ("minion_damage_+%_while_you_have_at_least_two_different_active_offerings", K::Damage, INC, TM::MINION, C::TwoDifferentActiveOfferings),
     ])?;
     reg.register_single("minions_are_gigantic", [K::Life, K::Damage]
@@ -993,22 +994,29 @@ fn register_skill_mechanics(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![Tag::Cond(C::EnemyFrozen, false)],
         )],
     )?;
-    let share = |dt| {
+    let weapon_share = |target, scope, dt| {
         mt(
-            T::AlliesInPresence,
+            target,
             K::Damage,
             PERCENT,
-            TM::ATTACK | TM::element_req(dt),
+            scope | TM::ATTACK | TM::element_req(dt),
             vec![percent(SR::MainHandDamage(dt))],
         )
     };
+    let nearby = |dt| weapon_share(T::AlliesInPresence, TM::NONE, dt);
     reg.register_single(
         "rally_allies_in_presence_gain_%_of_main_hand_weapon_damage",
-        vec![share(D::Physical)],
+        vec![nearby(D::Physical)],
     )?;
     reg.register_single(
         "aura_grant_%_base_main_hand_attack_damage_to_nearby_allies",
-        D::ALL.map(share).into(),
+        D::ALL.map(nearby).into(),
+    )?;
+    reg.register_single(
+        "weapon_damage_%_granted_to_companions",
+        D::ALL
+            .map(|dt| weapon_share(T::Minion, TM::COMPANION, dt))
+            .into(),
     )?;
     reg.register_single(
         "dark_effigy_fires_projectile_per_chaos_dot_on_enemy",

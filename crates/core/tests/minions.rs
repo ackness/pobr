@@ -2782,3 +2782,90 @@ fn minion_short_keys_preserve_export_and_bind_only_known_pairs() {
         "mismatched_pack_member",
     );
 }
+
+#[test]
+fn companion_attack_bonuses_use_main_hand_damage_and_mark_state() {
+    use pobr_core::{ConditionKey::EnemyMarked, SlotKind, WeaponSpec};
+
+    let mut comp = BuildSpec {
+        weapons: vec![WeaponSpec {
+            base_phys_max: 200.,
+            ..main_hand(100., 1.2, 0.)
+        }],
+        minion: Some(MinionSpec {
+            skill_types: vec!["Attack".into(), "Companion".into()],
+            damage_type: Some(pobr_core::DamageType::Physical),
+            ..explicit_minion(100., 1.)
+        }),
+        ..Default::default()
+    };
+    comp.packets.push(common::item_pkt(
+        "mh_fire",
+        SlotKind::WeaponMain,
+        &[
+            ("local_minimum_added_fire_damage", 40., true),
+            ("local_maximum_added_fire_damage", 60., true),
+        ],
+    ));
+    comp.allocated_passives.push(765); // The Mórrigan's Balance
+    add_stat(
+        &mut comp,
+        "mark",
+        "companions_you_control_gain_damage_+%_against_enemies_marked_by_you",
+        100.,
+    );
+    // The main hand contributes 60% of 150 physical and 50 fire to the companion.
+    assert_pack(comp.clone(), [(MinionAvgHit, 220.), (CombinedDps, 240.)]);
+    comp.scenario.conditions.insert(EnemyMarked);
+    assert_pack(
+        comp.clone(),
+        [(MinionAvgHit, 440.), (MinionDps, 440.), (CombinedDps, 240.)],
+    );
+
+    let mut resisted = comp.clone();
+    resisted.scenario.enemy_resists = [0., 50., 0., 0., 0.];
+    assert_pack(resisted, [(MinionAvgHit, 410.)]);
+
+    let mut off_only = comp.clone();
+    off_only.weapons[0].slot = SlotKind::WeaponOff;
+    off_only.packets.retain(|p| p.instance_id.0 != "mh_fire");
+    assert_pack(off_only, [(MinionAvgHit, 200.)]);
+
+    let mut ordinary = comp.clone();
+    ordinary.minion.as_mut().unwrap().skill_types = vec!["Attack".into()];
+    assert_pack(ordinary, [(MinionAvgHit, 100.)]);
+
+    // The mark also applies to spells, but the weapon share does not.
+    let spell = comp.minion.as_mut().unwrap();
+    spell.is_spell = true;
+    spell.skill_types = vec!["Spell".into(), "Companion".into()];
+    assert_pack(comp, [(MinionAvgHit, 200.)]);
+}
+
+#[test]
+fn minion_area_modifiers_follow_the_granted_hits_implicit_flag() {
+    let pack = load_pack();
+    let eval = |b| eval_pack(&pack, b, &[MinionAvgHit]);
+    let wb = monster_with_skill(
+        "Metadata/Monsters/LeagueExpeditionNew/PlayerSummoned/WardboundMinionPlayerSummoned",
+        20,
+        1,
+        "WardboundMinionsPlayer",
+    );
+    let r_wb_base = checked(eval(wb.clone()));
+    let r_wb_conc = checked(eval(with_support(wb, "SupportConcentratedAreaPlayer")));
+    approx(
+        r_wb_conc.metrics[&MinionAvgHit],
+        r_wb_base.metrics[&MinionAvgHit] * 1.3,
+    );
+    approx(r_wb_conc.skill_use["minion_area_mult"], 50.);
+
+    let mut boar = monster_with_skill(GORE_CHARGER, 20, 1, "SummonBeastPlayer");
+    let r_boar_base = checked(eval(boar.clone()));
+    add_stat(&mut boar, "area_only", "area_damage_+%", 100.);
+    let r_boar_area = checked(eval(boar));
+    approx(
+        r_boar_area.metrics[&MinionAvgHit],
+        r_boar_base.metrics[&MinionAvgHit],
+    );
+}

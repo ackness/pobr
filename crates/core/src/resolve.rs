@@ -2573,10 +2573,22 @@ impl<'a> ResolveCtx<'a> {
         };
         let mut deals_no_damage = is_no_dmg_set(ge_set);
         let mut commanded = false;
+        let mut skill_types = ge_set
+            .map(|s| s.skill_types.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| self.out.active_minion_skill_types.clone());
         let mut range = None;
         if let Some(set) = ge_set {
             let id = format!("minion_skill:{minion_id}:{skill_idx}");
             let mut stats = skill_stats(set, ge_lv, 0);
+            // Some granted hits carry the area flag only on the stat set.
+            if has_ci(&set.implicit_stats, AREA_HIT)
+                && !has_ci(&set.ignored_stats, AREA_HIT)
+                && stats.get(AREA_HIT).is_none_or(|&v| v >= 0.)
+                && !has_ci(&skill_types, "Area")
+            {
+                skill_types.push("Area".into());
+            }
             range = BaseRange::read(&stats);
             if range.is_some() {
                 stats.retain(|id, _| BaseRange::channel(id).is_none());
@@ -2598,10 +2610,6 @@ impl<'a> ResolveCtx<'a> {
             }
             self.emit_skill(id, set, slots, Some(PKT_MINION | PKT_SKILL_SRC));
         }
-        let skill_types = ge_set
-            .map(|s| s.skill_types.clone())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| self.out.active_minion_skill_types.clone());
         let ml1 = pack
             .monster_levels
             .first()
