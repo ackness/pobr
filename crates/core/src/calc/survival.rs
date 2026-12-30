@@ -870,6 +870,11 @@ impl<'a> SurvivalPass<'a> {
         }
         (self.s.defend, self.s.double) = v_def.defence_armour(self.s.incoming_tags, self.gate);
         self.out.armour = self.s.armour_raw * self.s.defend;
+        if self.out.armour != self.s.armour_raw {
+            self.snap
+                .skill_use
+                .insert("armour_before_hit_modifiers".into(), self.s.armour_raw);
+        }
         self.out.evasion = evasion;
         (self.snap.armour, self.snap.evasion) = (self.s.armour_raw, evasion);
     }

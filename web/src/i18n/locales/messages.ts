@@ -1762,6 +1762,7 @@ export const messages = {
     "本次敵人擊中延後承受的傷害",
   ],
   "local.chaos_hit_life_loss_per_second": ["Life lost per second after the chaos hit", "混沌击中后每秒损失的生命", "混沌擊中後每秒損失的生命"],
+  "local.armour_before_hit_modifiers": ["Armour before hit-specific modifiers", "套用本次击中修正前的护甲", "套用本次擊中修正前的護甲"],
   "local.ward_before_hit": ["Runic Ward before hit", "击中前的符文结界", "擊中前的符文保護"],
   "local.ward_per_second": ["Net Runic Ward per second", "每秒符文结界净变化", "每秒符文保護淨變化"],
   "local.ward_on_block": ["Runic Ward recovered on block", "格挡时回复的符文结界", "格擋時回復的符文保護"],

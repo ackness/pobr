@@ -846,6 +846,10 @@ fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
         }
         let r = checked(run(state));
         approx(r.metrics[&Armour], armour);
+        assert_eq!(
+            r.skill_use.get("armour_before_hit_modifiers").copied(),
+            (armour != 10_000.).then_some(10_000.)
+        );
         approx(r.metrics[&CritDamageReduction], 50.);
         approx(r.skill_use["enemy_crit_chance_mult"], 130.);
         approx(r.metrics[&FireMaxHit], 1000. / multiplier);
