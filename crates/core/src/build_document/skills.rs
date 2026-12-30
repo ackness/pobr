@@ -82,6 +82,12 @@ impl BuildSpec {
         pack: &'a GamePack,
         node: u32,
     ) -> Option<&'a (String, Option<String>)> {
+        if pack
+            .passive(node)
+            .is_some_and(crate::is_decorative_mastery_passive)
+        {
+            return None;
+        }
         let mut variants = self
             .passive_variant_overrides
             .iter()

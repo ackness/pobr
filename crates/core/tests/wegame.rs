@@ -1318,4 +1318,38 @@ fn wegame_1_0_tree_jewel_sinister_rarity_radius_grants_and_noncombat_lines() {
         nc_imp.build.import_unsupported
     );
     assert!(nc_imp.build.radius_jewel_grants.is_empty());
+
+    // A WeGame skill_override targeting a decorative mastery node must fail closed
+    // instead of falling back to text-decoding bonus stats.
+    let mastery_ov = serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [],
+        "talent_tree": {
+            "hashes": [],
+            "skill_overrides": {
+                "50540": {
+                    "name": "Curse Mastery",
+                    "stats": ["+50 生命上限"]
+                }
+            }
+        },
+        "skills": []
+    });
+    let mov_imp = import_wegame_json(&mastery_ov.to_string(), pack, Some(zh), decoder).unwrap();
+    assert!(
+        mov_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unallocatable_passive"),
+        "{:?}",
+        mov_imp.build.import_unsupported
+    );
+    assert!(
+        mov_imp.build.packets.is_empty(),
+        "decorative mastery skill_override must not emit fallback packets: {:?}",
+        mov_imp.build.packets
+    );
 }

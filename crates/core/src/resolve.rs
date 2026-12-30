@@ -12,11 +12,37 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::calc::buffs::{BuffInput, LocalBonuses};
 use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
-use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
+use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord, PassiveNodeRecord};
 use crate::plugins::{Cadigan, Shade};
 use crate::rules::{TagMask, UnsupportedEntry};
 use crate::rules_patterns::unbound_reason;
 use crate::types::{Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
+
+/// Returns true for main-tree class-start markers (`MARAUDER`, `WITCH`, etc.).
+pub fn is_class_start_passive(node: &PassiveNodeRecord) -> bool {
+    node.ascendancy.is_none()
+        && node.stats.is_empty()
+        && !node.is_notable
+        && !node.is_keystone
+        && !node.is_jewel_socket
+        && matches!(
+            node.name.as_str(),
+            "MARAUDER" | "WITCH" | "RANGER" | "DUELIST" | "SIX" | "TEMPLAR"
+        )
+}
+
+/// Returns true for decorative statless main-tree mastery markers (PoE2 cluster center icons)
+/// that cannot be allocated, cannot bridge tree paths, and cannot count toward radius-jewel
+/// small-passive totals.
+pub fn is_decorative_mastery_passive(node: &PassiveNodeRecord) -> bool {
+    node.ascendancy.is_none()
+        && !node.is_notable
+        && !node.is_keystone
+        && !node.is_jewel_socket
+        && node.stats.is_empty()
+        && !node.id.starts_with("QuestFlagRewardPassive")
+        && !is_class_start_passive(node)
+}
 
 pub fn base_fits_slot(slot: SlotKind, base: &BaseItemRecord) -> bool {
     let id = base.id.as_str();
@@ -1466,25 +1492,42 @@ impl<'a> ResolveCtx<'a> {
         );
         for (&gid, slot) in &mut overrides {
             let Some(ov) = *slot else { continue };
-            let bad = [gid, ov].into_iter().find(|&id| pack.passive(id).is_none());
-            if let Some(id) = bad {
+            let err = [gid, ov].into_iter().find_map(|id| match pack.passive(id) {
+                None => Some((id, "unknown_passive_graph_id")),
+                Some(n) if is_decorative_mastery_passive(n) => Some((id, "unallocatable_passive")),
+                Some(_) => None,
+            });
+            if let Some((id, reason)) = err {
                 *slot = None;
                 let (i, s) = (format!("passive:{gid}"), format!("passive_graph_id:{id}"));
-                self.unsup
-                    .log(i, s, f64::from(id), "unknown_passive_graph_id");
+                self.unsup.log(i, s, f64::from(id), reason);
             }
         }
         let sinister = |gid| pack.passive(gid).is_some_and(is_sinister_socket);
         let mut allocated_set = BTreeSet::new();
-        let mut unique: Vec<u32> = self
-            .out
-            .allocated_passives
-            .iter()
-            .copied()
-            .filter(|&id| {
-                !pack.passive(id).is_some_and(is_voices_socket) && allocated_set.insert(id)
-            })
-            .collect();
+        let mut rejected_passives = BTreeSet::new();
+        let mut unique = Vec::new();
+        for &id in &self.out.allocated_passives {
+            if let Some(node) = pack.passive(id) {
+                if is_voices_socket(node) {
+                    continue;
+                }
+                if is_decorative_mastery_passive(node) {
+                    if rejected_passives.insert(id) {
+                        self.unsup.log(
+                            format!("passive:{id}"),
+                            format!("passive_graph_id:{id}"),
+                            f64::from(id),
+                            "unallocatable_passive",
+                        );
+                    }
+                    continue;
+                }
+            }
+            if allocated_set.insert(id) {
+                unique.push(id);
+            }
+        }
         let j_ok = valid_sockets(pack, &self.out.socketed_jewels, "socket_jewel", self.unsup);
         let mut active: BTreeSet<_> = j_ok
             .intersection(&allocated_set)
@@ -1521,13 +1564,19 @@ impl<'a> ResolveCtx<'a> {
         );
         for (s, gs) in std::mem::take(&mut self.out.socketed_jewel_anoints) {
             for &ag in &gs {
-                if pack.passive(ag).is_none() {
+                let reason = match pack.passive(ag) {
+                    None => Some("unknown_passive_graph_id"),
+                    Some(node) if is_decorative_mastery_passive(node) => {
+                        Some("unallocatable_passive")
+                    }
+                    Some(_) => None,
+                };
+                if let Some(reason) = reason {
                     let (i, st) = (
                         format!("socket_jewel_anoint:{s}:{ag}"),
                         format!("passive_graph_id:{ag}"),
                     );
-                    self.unsup
-                        .log(i, st, f64::from(ag), "unknown_passive_graph_id");
+                    self.unsup.log(i, st, f64::from(ag), reason);
                 }
             }
             if a_ok.contains(&s) && enabled(s) {
@@ -1540,10 +1589,11 @@ impl<'a> ResolveCtx<'a> {
                     );
                     continue;
                 }
-                unique.extend(
-                    gs.into_iter()
-                        .filter(|&id| pack.passive(id).is_some() && seen.insert(id)),
-                );
+                unique.extend(gs.into_iter().filter(|&id| {
+                    pack.passive(id)
+                        .is_some_and(|n| !is_decorative_mastery_passive(n))
+                        && seen.insert(id)
+                }));
             }
         }
         let class = pack.class_overrides.get(&self.out.class_name);
@@ -1565,12 +1615,13 @@ impl<'a> ResolveCtx<'a> {
         let bonus_pct: f64 = unique.iter().map(|&id| bonus(id, SMALL)).sum();
         let non_unique_radius_pct: f64 =
             unique.iter().map(|&id| bonus(id, NON_UNIQUE_RADIUS)).sum();
-        // Campaign rewards have graph coordinates but are not passive tree skills.
+        // Campaign rewards and class starts are not allocatable passive skills.
         let tree_skill = |n: &crate::PassiveNodeRecord| {
             !n.is_keystone
                 && !n.is_jewel_socket
                 && n.ascendancy.is_none()
                 && !n.id.starts_with("QuestFlagRewardPassive")
+                && !is_class_start_passive(n)
         };
         // Effect modifiers also scale anointed nodes. Flat grants count allocated nodes only.
         let mut radius_bonus = BTreeMap::<u32, f64>::new();

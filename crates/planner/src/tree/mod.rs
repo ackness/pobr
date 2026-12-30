@@ -30,13 +30,7 @@ impl TreeScope {
         let mut class_starts = Nodes::new();
         let mut by_marker = BTreeMap::<&str, u32>::new();
         for node in &pack.passives {
-            if node.ascendancy.is_none()
-                && node.stats.is_empty()
-                && matches!(
-                    node.name.as_str(),
-                    "MARAUDER" | "WITCH" | "RANGER" | "DUELIST" | "SIX" | "TEMPLAR"
-                )
-            {
+            if pobr_core::is_class_start_passive(node) {
                 class_starts.insert(node.graph_id);
                 by_marker.insert(node.name.as_str(), node.graph_id);
             }
