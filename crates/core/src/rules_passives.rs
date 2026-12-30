@@ -426,6 +426,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     }
     #[rustfmt::skip]
     reg_tagged(reg, T::Player, &[
+        ("pinned_enemies_have_hex_time_does_not_tick", K::Flag(F::InfiniteCurseDuration), FLAG, TM::CURSE, C::EnemyPinnedByYou),
         ("empowered_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM, C::EmpoweredAttack),
         ("no_self_critical_strike_multiplier_if_red_support_count_highest", K::Flag(F::NoExtraCritDamageTaken), FLAG, TM::NONE, C::MostSupports(V::RedSupportsSocketed)),
         ("empowered_attack_damage_+%", K::Damage, INC, TM::ATTACK, C::EmpoweredAttack),
@@ -564,6 +565,8 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     reg_tagged(reg, T::Enemy, &[
         ("skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final", K::EnemyThreshold, MORE, TM::AILMENT, C::EnemyInPresence),
         ("skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final", K::EnemyThreshold, MORE, TM::STUN, C::EnemyInPresence),
+        ("ignites_apply_fire_resistance_+", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyIgnitedByYou),
+        ("pinned_enemies_have_damage_+%", K::Damage, INC, TM::NONE, C::EnemyPinnedByYou),
         ("freeze_applies_cold_resistance_+", K::EnemyResist, PERCENT, TM::COLD, C::EnemyFrozen),
         ("enemies_in_presence_have_fire_resistance_%", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyInPresence),
         ("enemies_chaos_resistance_%_while_cursed", K::EnemyResist, PERCENT, TM::CHAOS, C::EnemyCursedByYou),
@@ -932,6 +935,21 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     for (id, key, kind, req, value, tags) in grants {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
     }
+    // Crimson Assault replaces the base duration before duration and speed modifiers.
+    reg.register_single(
+        "keystone_crimson_assault",
+        vec![
+            fixed(K::AggravateBleedChance, PERCENT, TM::BLEED, 100., vec![]),
+            fixed(K::AilmentEffect, MORE, TM::BLEED, 50., vec![]),
+            fixed(
+                K::AilmentDuration,
+                (M::Override, U::Flat),
+                TM::BLEED,
+                1.,
+                vec![],
+            ),
+        ],
+    )?;
     let hit = C::Within(V::SecondsSinceEnemyHitOnLowLife, 8);
     reg.register_single(
         "keystone_pain_attunement",

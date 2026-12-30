@@ -408,6 +408,48 @@ fn elemental_archon_clocks_give_one_spell_buff_after_resources_settle() {
 }
 
 #[test]
+fn enemy_ailment_ownership_and_player_ground_are_independent() {
+    use pobr_core::ConditionKey::*;
+    let mut fire = spell_build(
+        &[Fire],
+        100.,
+        &[
+            ("ignites_apply_fire_resistance_+", -15.),
+            (
+                "non_skill_base_all_damage_%_to_gain_as_fire_while_on_ground_fire_burn",
+                15.,
+            ),
+        ],
+    );
+    fire.scenario
+        .conditions
+        .extend([EnemyIgnited, EnemyOnIgnitedGround]);
+    assert_values(fire.clone(), [(MainHandAvgHit, 100.)]);
+    fire.scenario.conditions.clear();
+    activate(&mut fire, EnemyIgnitedByYou);
+    assert_values(fire.clone(), [(MainHandAvgHit, 115.)]);
+    activate(&mut fire, OnIgnitedGround);
+    assert_values(fire, [(MainHandAvgHit, 115. * 1.15)]);
+
+    let mut pin = weapon_build(
+        100.,
+        &[
+            ("pinned_enemies_have_damage_+%", -25.),
+            ("pinned_enemies_have_hex_time_does_not_tick", 1.),
+        ],
+    );
+    pin.active_buffs.push(level_20("DespairPlayer"));
+    activate(&mut pin, EnemyPinned);
+    let other = checked(pack_eval(pin.clone(), &[PhysMaxHit]));
+    assert!(!other.buff_stats["DespairPlayer"].contains_key("infinite_duration"));
+    pin.scenario.conditions.clear();
+    activate(&mut pin, EnemyPinnedByYou);
+    let own = checked(pack_eval(pin, &[PhysMaxHit]));
+    approx(own.buff_stats["DespairPlayer"]["infinite_duration"], 1.);
+    approx(own.metrics[&PhysMaxHit], other.metrics[&PhysMaxHit] / 0.75);
+}
+
+#[test]
 fn elemental_windows_affect_enemies_and_fire_trails_do_not_stack_ignites() {
     let duration_mods = [
         ("ignite_shock_chill_duration_+%", -40.),
@@ -560,6 +602,25 @@ fn lightning_can_ignite_and_bleed_aggravate_and_conversion_flags() {
         .packets
         .push(jewellery("lci", &[("lightning_damage_can_ignite", 1.0)]));
     approx(eval_all(b_lit).metrics[&IgniteDps], 200.0);
+
+    let crimson = weapon_build(
+        1000.,
+        &[
+            BLEED_ON_ATTACK,
+            ("keystone_crimson_assault", 1.),
+            ("bleed_duration_+%", 50.),
+            ("faster_bleed_%", 25.),
+            POISON_ON_HIT,
+        ],
+    );
+    assert_values(
+        crimson,
+        [
+            (BleedDps, 300. * 2. * 1.5 * 1.25),
+            (BleedDuration, 1.5 / 1.25),
+            (PoisonDps, 200.),
+        ],
+    );
 
     // An on-hit roll can aggravate an existing bleed, not the new one.
     use pobr_core::ConditionKey::{BleedAggravated, EnemyMoving};

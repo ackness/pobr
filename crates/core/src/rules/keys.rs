@@ -701,6 +701,9 @@ impl ModKey {
                         | Self::ArmourDefendPct
                         | Self::Adaptation(AdaptationStat::Max)
                 )
+                && !(self == Self::AilmentDuration
+                    && target == TargetSel::Player
+                    && req == TagMask::BLEED)
                 && !(self == Self::BuffDuration && req == TagMask::WITHER))
             || (matches!(self, Self::BuffEffect)
                 && (!matches!(mode, AggMode::Inc | AggMode::More)

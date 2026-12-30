@@ -613,7 +613,12 @@ fn settle_bleed(
         (acx.p.base(ModKey::AggravateBleedChance, bld_ctx) / 100.).clamp(0., 1.)
     };
     let bleed_rate = c.bleeding_hit_damage_percent_per_minute / 6000. * (1. + aggravated);
-    let bleed_duration = acx.duration(TagMask::BLEED, c.base_bleeding_duration) / bld_f;
+    let base_duration = acx
+        .p
+        .agg(ModKey::AilmentDuration, bld_ctx)
+        .3
+        .unwrap_or(c.base_bleeding_duration);
+    let bleed_duration = acx.duration(TagMask::BLEED, base_duration) / bld_f;
     let phys = acx.dot_taken(DamageType::Physical);
     let hand_aps = acx.rates.hand_hit_rate;
 

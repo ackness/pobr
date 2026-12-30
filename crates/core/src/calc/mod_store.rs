@@ -561,12 +561,14 @@ impl StatSnapshot {
             }
             C::WhilePoisoned => has(cond) || self.var(V::PoisonStacksOnSelf) >= 1.,
             C::EnemyStunned => has(cond) || has(C::EnemyHeavyStunned),
+            C::EnemyIgnited => has(cond) || has(C::EnemyIgnitedByYou),
+            C::EnemyPinned => has(cond) || has(C::EnemyPinnedByYou),
             C::EnemyElectrocuted => has(cond) || has(C::EnemyElectrocutedByYou),
             C::EnemyImmobilised => {
                 has(cond)
                     || has(C::EnemyHeavyStunned)
                     || has(C::EnemyFrozen)
-                    || has(C::EnemyPinned)
+                    || self.has_cond(C::EnemyPinned)
                     || self.has_cond(C::EnemyElectrocuted)
             }
             C::EnemyRareOrUnique => has(cond) || has(C::EnemyRare) || has(C::EnemyUnique),
@@ -577,7 +579,9 @@ impl StatSnapshot {
             C::EnemyOnIgnitedGround => {
                 has(cond) || self.within(V::SecondsSinceIgnitedGroundDropped, 8.)
             }
-            C::EnemyBurning => has(C::EnemyIgnited) || self.has_cond(C::EnemyOnIgnitedGround),
+            C::EnemyBurning => {
+                self.has_cond(C::EnemyIgnited) || self.has_cond(C::EnemyOnIgnitedGround)
+            }
             C::EnemyUndeadOrDemon => has(C::EnemyUndead) || has(C::EnemyDemon),
             C::StunnedRecently => has(cond) || has(C::HeavyStunnedRecently),
             C::WhileLeeching => {

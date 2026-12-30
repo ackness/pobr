@@ -55,6 +55,7 @@ const player = {
   while_poisoned: ["While poisoned", "处于中毒状态", "處於中毒狀態"],
   on_elemental_ground: ["On Elemental Ground", "处于元素地面", "處於元素地面"],
   on_consecrated_ground: ["On Consecrated Ground", "处于奉献地面", "處於奉獻地面"],
+  on_ignited_ground: ["On Ignited Ground", "处于点燃地面", "處於點燃地面"],
   in_your_storm: ["In your Storm", "处于你的风暴中", "處於你的風暴中"],
 } satisfies Record<string, Labels>;
 
@@ -165,6 +166,7 @@ const enemy = {
   enemy_bleeding: ["Enemy Bleeding", "敌人流血", "敵人流血"],
   enemy_moving: ["Enemy moving", "敌人正在移动", "敵人正在移動"],
   bleed_aggravated: ["Bleed aggravated", "流血已变为恶性", "流血已加劇"],
+  enemy_ignited_by_you: ["You ignited the enemy", "你点燃了敌人", "你點燃了敵人"],
   enemy_ignited: ["Enemy Ignited", "敌人被点燃", "敵人被點燃"],
   enemy_intimidated: ["Enemy Intimidated", "敌人被恐吓", "敵人被恐嚇"],
   enemy_blinded: ["Enemy Blinded", "敌人被致盲", "敵人被致盲"],
@@ -175,6 +177,7 @@ const enemy = {
   enemy_full_life: ["Enemy on full life", "敌人满血", "敵人滿血"],
   enemy_maimed: ["Enemy maimed", "敌人瘫痪", "敵人癱瘓"],
   enemy_frozen: ["Enemy Frozen", "敌人被冻结", "敵人被冰凍"],
+  enemy_pinned_by_you: ["You pinned the enemy", "你定身了敌人", "你釘住了敵人"],
   enemy_pinned: ["Enemy pinned", "敌人被定身", "敵人被釘身"],
   enemy_shocked: ["Enemy shocked", "敌人被感电", "敵人被感電"],
   enemy_electrocuted: ["Enemy electrocuted", "敌人被触电", "敵人被觸電"],
