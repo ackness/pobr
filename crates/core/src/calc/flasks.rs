@@ -346,20 +346,19 @@ pub(super) fn settle_all(
         resource_counts[usize::from(item.base.mana > 0)] += 1;
     }
     let raw_drain = p.base(K::CharmManaDrainPct, T::CHARM);
-    let charm_mana_drain = if raw_drain > 0. {
+    let charm_mana_drain = if raw_drain.is_finite() && raw_drain > 0. {
         raw_drain
     } else {
-        if p.entries(K::CharmManaDrainPct, T::CHARM).next().is_some() {
-            gate.unsupported.log(
-                "charms",
-                "drain_%_max_mana_to_activate_expended_charms",
-                raw_drain,
-                "invalid_flask_parameters",
-            );
-            gate.modeled_slots = gate.modeled_slots.saturating_sub(1);
-        }
         0.
     };
+    if charm_mana_drain == 0. && p.entries(K::CharmManaDrainPct, T::CHARM).next().is_some() {
+        gate.unsupported.log(
+            "charms",
+            "drain_%_max_mana_to_activate_expended_charms",
+            raw_drain,
+            "invalid_flask_parameters",
+        );
+    }
     let mut uses = Uses::default();
     for item in items {
         item.settle(p, event, resource_counts, charm_mana_drain, gate, &mut uses);
@@ -603,7 +602,7 @@ impl Equipped<'_> {
         if !charm {
             uses.recovery[usize::from(base.mana > 0)].push(life + mana);
         } else if usable {
-            if charm_mana_drain > 0. {
+            if charm_mana_drain > 0. && snap.max_mana > 0. {
                 put(
                     "expended_mana_cost",
                     snap.max_mana * (charm_mana_drain / 100.0),

@@ -1310,20 +1310,21 @@ impl<'a> SurvivalPass<'a> {
         // (`GameConstants::ChronomancerDelayedSelfDamageDelayMs = 4000`, CSD: "4 seconds after
         // being Damaged by an Enemy Hit, take Damage equal to {0}% of that Hit's Damage") deals
         // an extra `0.30` of that post-mitigation hit 4s later (`0.70 H + 0.21 H = 0.91 H` EHP).
-        let mut delayed_hit = self
+        let raw_delayed = self
             .player()
             .base(ModKey::DelayedHitDamagePct, TagMask::NONE)
             / 100.;
-        if delayed_hit < 0.
-            || (delayed_hit == 0. && self.mods.contains(ModKey::DelayedHitDamagePct))
-        {
+        let delayed_hit = if raw_delayed.is_finite() && raw_delayed > 0. {
+            raw_delayed
+        } else {
+            0.
+        };
+        if delayed_hit == 0. && self.mods.contains(ModKey::DelayedHitDamagePct) {
             self.gate.unsupported.log0(
                 "survival",
                 "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit",
                 "invalid_delayed_hit_damage",
             );
-            self.gate.modeled_slots = self.gate.modeled_slots.saturating_sub(1);
-            delayed_hit = 0.;
         }
         self.s.delayed_hit = delayed_hit;
         if delayed_hit > 0. {
@@ -1337,7 +1338,7 @@ impl<'a> SurvivalPass<'a> {
             .player()
             .base(ModKey::GuardOnBlockPct, TagMask::NONE)
             .max(0.);
-        if guard_block_pct <= 0. || self.out.block_chance <= 0. {
+        if !(guard_block_pct.is_finite() && guard_block_pct > 0.) || self.out.block_chance <= 0. {
             return delayed_hit;
         }
         let blocked_dmg = hit.map_or(0., |(_, damage)| {

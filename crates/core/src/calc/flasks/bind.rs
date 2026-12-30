@@ -116,6 +116,7 @@ impl Equipped<'_> {
         let local = |prefix: &str| !charm && id.strip_prefix(prefix) == Some(resource);
         match id {
             _ if life
+                && v.is_finite()
                 && v > 0.
                 && let Some(i) = WARD_GUARD_STATS.iter().position(|&s| s == id)
                 && r.ward_guard[i].is_none() =>
