@@ -266,6 +266,33 @@ fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
 }
 
 #[test]
+fn wegame_inline_level_bonus_is_applied_once_without_removing_corruption_or_quality() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Witch"},
+    "equipments":[],"talent_tree":{"hashes":[]},"skills":[{
+        "baseType":"Spark","corrupted":true,"properties":[
+            {"type":5,"values":[["24",1]]},
+            {"name":"","values":[["技能石等级（最大） 20",0]]},
+            {"name":"","values":[["由腐化 +1 等级",1]]},
+            {"type":6,"values":[["+20%",1]]},
+            {"name":"","values":[["由辅助宝石增加 5% 品质",1]]},
+            {"name":"","values":[["由辅助宝石增加 3 等级",1]]}],
+        "socketedItems":[{"baseType":"Uhtred's Exodus","support":true}]}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let gem = &imp.meta.as_ref().unwrap().skill_groups[0].gems[0];
+    assert_eq!((gem.level, gem.quality, gem.corrupted), (21, 20, true));
+    assert_eq!(imp.build.linked_supports, ["SupportUhtredExodusPlayer"]);
+    let mut plain = imp.build.clone();
+    plain.skill_level = Some(("SparkPlayer".into(), 24));
+    plain.linked_supports.clear();
+    plain.linked_support_levels.clear();
+    let hit = |build| common::eval_pack(pack, build, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
+    let expected = hit(plain);
+    assert!(expected > 0.);
+    common::approx(hit(imp.build), expected);
+}
+
+#[test]
 fn wegame_charge_wording_uses_local_flask_rolls_only() {
     use pobr_core::{LineDecode, SlotKind};
     let (pack, zh, dec) = &*DATA;

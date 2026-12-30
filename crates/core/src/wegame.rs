@@ -184,9 +184,25 @@ fn prop_nums<const N: usize>(item: &Value, kinds: [u64; N]) -> [Option<f64>; N] 
 fn support_granted_level_bonus(item: &Value) -> u16 {
     for p in array_field(item, "properties") {
         let name = clean_wegame_text(str_field(p, "name"));
-        if name.contains("由辅助宝石增加") || name.to_ascii_lowercase().contains("from support")
+        let value = p["values"][0][0].as_str().unwrap_or_default();
+        // Shares may put the entire tooltip line in the value. Quality and
+        // corruption have separate rows and remain part of the imported gem.
+        if name.is_empty()
+            && let Some(n) = value
+                .trim()
+                .strip_prefix("由辅助宝石增加")
+                .and_then(|v| v.strip_suffix("等级"))
+                .and_then(|v| v.trim().parse::<u16>().ok())
         {
-            if let Some(n) = p["values"][0][0].as_str().and_then(leading_f64) {
+            return n.min(20);
+        }
+        let lower = name.to_ascii_lowercase();
+        if (name.contains("由辅助宝石增加") || lower.contains("from support"))
+            && !name.contains("品质")
+            && !lower.contains("quality")
+            && !value.contains('%')
+        {
+            if let Some(n) = leading_f64(value) {
                 return n.clamp(0.0, 20.0) as u16;
             }
             if let Some(n) = name
