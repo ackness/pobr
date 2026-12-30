@@ -53,6 +53,7 @@ fn needs_recipient_state(id: &str) -> bool {
         "keystone_emergency_aid"
             | "totems_cannot_die_if_summoned_recently"
             | "allies_in_your_presence_share_charges_with_you"
+            | "remnants_affect_allies_in_presence_instead"
     ) {
         return true;
     }
@@ -74,6 +75,8 @@ fn requires_history(id: &str) -> bool {
         || id.ends_with("_snapshot_interval")
         || id.ends_with("_maximum_snapshots")
         || id.starts_with("seal_gain_")
+        // Unleash's damage penalty applies only to repeats from broken seals.
+        || id == "support_spell_rapid_fire_repeat_use_damage_+%_final"
         || id.contains("_blood_tithe_")
         || id.split('_').any(|w| matches!(w, "skill" | "spell"))
             && id

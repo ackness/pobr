@@ -5971,6 +5971,7 @@ fn live_outcomes_never_grant_bonuses_or_hide_the_other_rolls() {
         "dummy_display_blueflame_frostflame_trigger",
         "skill_echoes_per_seal_broken",
         "base_maximum_seals_for_skill",
+        "support_spell_rapid_fire_repeat_use_damage_+%_final",
     ];
     let mut b = physical(100.);
     b.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
@@ -9889,11 +9890,15 @@ fn wave2c_cooldown_arcane_surge_tempest_and_ground_supports() {
         "IntoTheBreachPlayer",
         "SupportSelflessRemnantsPlayer",
     );
+    let redirected = run(selfless);
     assert_rejected_stat(
-        &run(selfless),
-        "unmodeled_buff_support",
+        &redirected,
+        "complex_mechanic",
         "remnants_affect_allies_in_presence_instead",
     );
+    let flames = &redirected.buff_stats["IntoTheBreachPlayer"];
+    approx(flames["red_flame_life"], 0.);
+    approx(flames["blue_flame_mana"], 0.);
 
     let mut firestorm = skill("FirestormPlayer", 20);
     firestorm
