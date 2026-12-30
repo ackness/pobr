@@ -44,7 +44,7 @@ impl super::ActorInputs {
             Some(&super::mod_store::NO_LINKS),
         );
         row.insert("thorns_crit_chance".into(), hit.crit_chance);
-        p.on_damage(T::THORNS, &source, &hit.dealt, row);
+        p.on_damage(T::THORNS, &source, &hit, row);
         hit.avg_hit
     }
 }
@@ -312,9 +312,10 @@ impl super::ModView<'_> {
         self,
         ctx: T,
         hand: &super::SettledWeapon,
-        dealt: &DamageTaken,
+        hit: &ResolvedHit,
         row: &mut std::collections::BTreeMap<String, f64>,
     ) {
+        let dealt = &hit.dealt;
         let source = if ctx == T::THORNS {
             "thorns_"
         } else if hand.slot == super::SlotKind::WeaponOff {
@@ -376,11 +377,11 @@ impl super::ModView<'_> {
                 row.insert(format!("{source}corrupted_blood_inflicted_on_hit"), cb);
             }
         }
-        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY) && hand.lw.stun_buildup_inc != 0. {
-            let stun = self.buildup_with_inc(ctx, T::STUN, hand.lw.stun_buildup_inc);
-            if stun > 0. {
-                row.insert(format!("{source}stun_buildup_mult"), stun);
-            }
+        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY)
+            && hand.lw.stun_buildup_inc != 0.
+            && hit.stun_buildup > 0.
+        {
+            row.insert(format!("{source}stun_buildup_mult"), hit.stun_buildup);
         }
         if hand.lw.always_freeze && !self.flag(F::CannotBuild, ctx | T::FREEZE.ailment_ctx()) {
             row.insert(format!("{source}freeze_on_hit_pct"), 100.);

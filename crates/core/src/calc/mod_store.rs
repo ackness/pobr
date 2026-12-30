@@ -650,7 +650,16 @@ impl StatSnapshot {
     }
 }
 
+fn cond_reads_missing_es_pct(cond: ConditionKey) -> bool {
+    matches!(
+        cond,
+        ConditionKey::MostSupports(ScenarioVar::MissingEnergyShieldPct)
+            | ConditionKey::Within(ScenarioVar::MissingEnergyShieldPct, _)
+    )
+}
+
 pub(crate) fn tag_reads_current_es(tag: &ModTag) -> bool {
+    use ScenarioVar::MissingEnergyShieldPct;
     use StatRef::{CurrentEs, CurrentEsPct};
     matches!(
         tag,
@@ -666,6 +675,18 @@ pub(crate) fn tag_reads_current_es(tag: &ModTag) -> bool {
             stat: CurrentEs | CurrentEsPct,
             ..
         } | ModTag::BuffGrant(CurrentEs | CurrentEsPct)
+            | ModTag::VarThresh {
+                var: MissingEnergyShieldPct,
+                ..
+            }
+            | ModTag::PerVar {
+                var: MissingEnergyShieldPct,
+                ..
+            }
+            | ModTag::During(MissingEnergyShieldPct)
+    ) || matches!(
+        tag,
+        ModTag::Cond(c, _) | ModTag::ScaleWhen(c, _) if cond_reads_missing_es_pct(*c)
     )
 }
 

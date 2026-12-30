@@ -49,6 +49,31 @@ fn e2_registry_builds_without_duplicates_and_catches_partial_unknowns() {
             2
         );
     }
+    // Zero `local_*` stats in the locked game pack may bind to `TargetSel::Player`.
+    let pack = load_pack();
+    for row in pack.stats.iter().filter(|s| s.id.starts_with("local_")) {
+        let (effects, _) = reg.bind_packet(&jewellery("local_probe", &[(&row.id, 10.)]));
+        for eff in &effects {
+            let player_bound = matches!(
+                eff.op,
+                pobr_core::EffectOp::Mod {
+                    target: pobr_core::TargetSel::Player,
+                    ..
+                } | pobr_core::EffectOp::AddDamageRange {
+                    target: pobr_core::TargetSel::Player,
+                    ..
+                } | pobr_core::EffectOp::ConvertOrGain {
+                    target: pobr_core::TargetSel::Player,
+                    ..
+                }
+            );
+            assert!(
+                !player_bound,
+                "local_* stat {} must never bind to TargetSel::Player: {:?}",
+                row.id, eff.op
+            );
+        }
+    }
 }
 
 #[test]
@@ -499,6 +524,124 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
     };
     let r_dup_web = common::eval_pack(&pack, dup_web, &[MaxEs]);
     common::assert_reason(&r_dup_web, "unverified_socket_grants");
+
+    // 5. Duplicate already-normalized Fox + Hawk `provenance.augments` across `ui_slot:bodyarmour`
+    //    and `ui_slot:bodyarmour_rune` fails closed with `unverified_socket_grants` (never doubling ColdRes).
+    let norm_fox_hawk: Augments =
+        serde_json::from_str(r#"{"names":["Fox Idol","Hawk Idol"],"idol_bonded":true}"#).unwrap();
+    let single_norm_web = BuildSpec {
+        equipped_bases: vec![(SlotKind::Armour, VILE_ROBE.into())],
+        skip_base_implicits: true,
+        packets: vec![
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: LocaleCode::En,
+                    slot: SlotKind::Armour,
+                },
+                provenance: Provenance {
+                    entity_id: VILE_ROBE.into(),
+                    augments: Some(Box::new(norm_fox_hawk.clone())),
+                    ..Default::default()
+                },
+                ..common::item_pkt(
+                    "ui_slot:bodyarmour",
+                    SlotKind::Armour,
+                    &[("base_maximum_energy_shield", 50., false)],
+                )
+            },
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: LocaleCode::En,
+                    slot: SlotKind::Armour,
+                },
+                provenance: Provenance {
+                    entity_id: VILE_ROBE.into(),
+                    mod_tags: Some("".into()),
+                    ..Default::default()
+                },
+                ..common::item_pkt(
+                    "ui_slot:bodyarmour_rune",
+                    SlotKind::Armour,
+                    &[("deflection_rating_+%", 10., false)],
+                )
+            },
+        ],
+        ..Default::default()
+    };
+    let single_rt: BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&single_norm_web).unwrap()).unwrap();
+    let r_single_norm = common::checked(common::eval_pack(&pack, single_rt, &[ColdRes]));
+    common::approx(r_single_norm.metrics[&ColdRes], 12.);
+
+    let mut dup_norm_web = single_norm_web;
+    dup_norm_web.packets[1].provenance.augments = Some(Box::new(norm_fox_hawk));
+    let r_dup_norm = common::eval_pack(&pack, dup_norm_web, &[ColdRes]);
+    assert!(!r_dup_norm.complete);
+    common::assert_reason(&r_dup_norm, "unverified_socket_grants");
+    common::approx(r_dup_norm.metrics[&ColdRes], 0.);
+
+    // 6. Forged `as_if: "body_armour"` (or `soul_core_as_well: "gloves"`) on an Omen Sceptre fails closed,
+    //    whereas legitimate Atziri's Splendour (`Sacrificial Regalia`) and The Bringer of Rain (`Decorated Helm`)
+    //    remain `complete == true` across direct evaluation and JSON round-trip.
+    const OMEN_SCEPTRE: &str = "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre1";
+    for forged_json in [
+        r#"{"names":["Fox Idol","Hawk Idol"],"idol_bonded":true,"as_if":"body_armour"}"#,
+        r#"{"names":["Soul Core of Azcapa"],"soul_core_as_well":"gloves"}"#,
+    ] {
+        let forged_sceptre_aug: Augments = serde_json::from_str(forged_json).unwrap();
+        let sceptre_forged = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, OMEN_SCEPTRE.into())],
+            skip_base_implicits: true,
+            packets: vec![SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: LocaleCode::En,
+                    slot: SlotKind::WeaponMain,
+                },
+                provenance: Provenance {
+                    entity_id: OMEN_SCEPTRE.into(),
+                    augments: Some(Box::new(forged_sceptre_aug)),
+                    ..Default::default()
+                },
+                ..common::item_pkt(
+                    "ui_slot:weapon1",
+                    SlotKind::WeaponMain,
+                    &[("base_spirit", 100., false)],
+                )
+            }],
+            ..Default::default()
+        };
+        let r_sceptre_forged = common::eval_pack(&pack, sceptre_forged, &[ColdRes]);
+        assert!(!r_sceptre_forged.complete);
+        common::assert_reason(&r_sceptre_forged, "unverified_socket_grants");
+        common::approx(r_sceptre_forged.metrics[&ColdRes], 0.);
+    }
+
+    let spl_pob = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nSockets: S S\nRune: Soul Core of Azcapa\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}20% increased Quantity of Gold Dropped by Slain Enemies\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
+    let spl_imp = import_chest(spl_pob);
+    assert!(spl_imp.build.import_unsupported.is_empty());
+    let spl_rt: BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&spl_imp.build).unwrap()).unwrap();
+    common::checked(common::eval_pack(&pack, spl_rt, &[MaxEs]));
+
+    let bor_pob = "Rarity: UNIQUE\nThe Bringer of Rain\nDecorated Helm\nArmour: 600\nEvasion: 600\nSockets: S S\nRune: Fox Idol\nRune: Hawk Idol\nImplicits: 4\n{enchant}{rune}10% increased Deflection Rating\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Bonded: +12% to Cold Resistance\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\nCan't use Body Armour\nThis item gains bonuses from Socketed Items as though it was a Body Armour";
+    let bor_xml = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Warrior"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{bor_pob}</Item><ItemSet id="1"><Slot name="Helmet" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+    );
+    let bor_imp = import_build_code(
+        &encode_pob_xml(&bor_xml).unwrap(),
+        Some(&pack),
+        Some(decoder),
+    )
+    .unwrap();
+    assert!(
+        bor_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        bor_imp.build.import_unsupported
+    );
+    let bor_rt: BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&bor_imp.build).unwrap()).unwrap();
+    let r_bor = common::checked(common::eval_pack(&pack, bor_rt, &[ColdRes]));
+    common::approx(r_bor.metrics[&ColdRes], -60. + 12.);
 }
 
 #[test]

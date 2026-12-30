@@ -1992,16 +1992,7 @@ fn stage3_hand_hits(
             hit.avg_hit
         };
         if build.can_hit() {
-            p.on_damage(damage, w, &hit.dealt, row);
-            let source = if w.slot == SlotKind::WeaponOff {
-                "off_hand_"
-            } else {
-                ""
-            };
-            let stun_key = format!("{source}stun_buildup_mult");
-            if let Some(entry) = row.get_mut(&stun_key) {
-                *entry = hit.stun_buildup;
-            }
+            p.on_damage(damage, w, &hit, row);
         }
         HandHit {
             slot: w.slot,

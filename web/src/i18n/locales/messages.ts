@@ -1490,6 +1490,11 @@ export const messages = {
   "local.enemy_flask_charge_bonus_pct": ["Extra flask charges granted by this enemy", "该敌人额外给予的药剂充能", "此敵人額外給予的藥劑充能"],
   "local.base_charges_after_4s": ["Base charges 4s after a kill", "击杀 4 秒后获得的基础充能", "擊殺 4 秒後獲得的基礎充能"],
   "local.charges_on_kill": ["Charges per kill from empty", "从空充能开始，每次击杀获得的充能", "從空充能開始，每次擊殺獲得的充能"],
+  "local.charge_on_kill_pct": [
+    "Chance to gain a charge on kill",
+    "击杀获得充能几率",
+    "擊殺獲得充能機率",
+  ],
   "local.charges_after_4s": ["Additional charges 4s later", "4 秒后额外获得的充能", "4 秒後額外獲得的充能"],
   "local.rage_on_use": ["Rage gained on use", "使用时获得的怒火", "使用時獲得的盛怒"],
   "local.guard_4s": ["Guard for 4 s", "防卫值（4 秒）", "守護值（4 秒）"],
