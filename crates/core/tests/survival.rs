@@ -2978,3 +2978,113 @@ fn adaptive_skin_grants_max_resist_per_recent_elemental_hit() {
         [(FireRes, 90.), (ColdRes, 90.), (LightningRes, 90.)],
     );
 }
+
+#[test]
+fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
+    use ConditionKey::{HitByColdRecently, HitByFireRecently, HitByLightningRecently, OnFullLife};
+    use pobr_core::{
+        BuildDocument, ScenarioVar::MissingLifePct, export_build_code, import_build_code,
+    };
+
+    let pack = load_pack();
+    let decoder = common::load_decoder();
+
+    // 1. Export & re-import round-trip for all three HitBy*Recently conditions.
+    let mut cfg = BuildSpec {
+        class_name: "Druid".into(),
+        ..Default::default()
+    };
+    cfg.scenario
+        .conditions
+        .extend([HitByFireRecently, HitByColdRecently, HitByLightningRecently]);
+    let code = export_build_code(
+        BuildDocument {
+            build: cfg,
+            meta: Default::default(),
+        },
+        &pack,
+        None,
+        decoder,
+    )
+    .expect("export build code");
+    let rt = import_build_code(&code, Some(&pack), Some(decoder)).expect("round-trip build code");
+    assert!(rt.build.import_unsupported.is_empty());
+    for c in [HitByFireRecently, HitByColdRecently, HitByLightningRecently] {
+        assert!(rt.build.scenario.conditions.contains(&c));
+    }
+
+    // 2. Raw PoB2 XML: recent elemental hits + valid current life percentages.
+    let import_xml = |inputs: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="90" className="Druid"/><Config activeConfigSet="1"><ConfigSet id="1">{inputs}</ConfigSet></Config></PathOfBuilding2>"#
+        );
+        let code = pobr_core::build_export::encode_pob_xml(&xml).expect("encode xml");
+        import_build_code(&code, Some(&pack), Some(decoder))
+            .expect("import xml")
+            .build
+    };
+
+    let ok = import_xml(
+        r#"<Input name="conditionHitByFireDamageRecently" boolean="true"/>
+           <Input name="conditionHitByLightningDamageRecently" boolean="true"/>
+           <Input name="multiplierCurrentLifePercentage" number="72.5"/>"#,
+    );
+    assert!(ok.import_unsupported.is_empty());
+    assert!(ok.scenario.conditions.contains(&HitByFireRecently));
+    assert!(!ok.scenario.conditions.contains(&HitByColdRecently));
+    assert!(ok.scenario.conditions.contains(&HitByLightningRecently));
+    approx(ok.scenario.vars[&MissingLifePct], 27.5);
+
+    // Boundary combinations matching Low Life (<= 35%) and Full Life (== 100%).
+    let low_ok = import_xml(
+        r#"<Input name="conditionLowLife" boolean="true"/>
+           <Input name="multiplierCurrentLifePercentage" number="35"/>"#,
+    );
+    assert!(low_ok.import_unsupported.is_empty());
+    approx(low_ok.scenario.vars[&MissingLifePct], 65.);
+
+    let full_ok = import_xml(
+        r#"<Input name="conditionFullLife" boolean="true"/>
+           <Input name="multiplierCurrentLifePercentage" number="100"/>"#,
+    );
+    assert!(full_ok.import_unsupported.is_empty());
+    assert!(full_ok.scenario.conditions.contains(&OnFullLife));
+    approx(full_ok.scenario.vars[&MissingLifePct], 0.);
+
+    let full_only = import_xml(r#"<Input name="conditionFullLife" boolean="true"/>"#);
+    assert!(full_only.import_unsupported.is_empty());
+    assert!(full_only.scenario.conditions.contains(&OnFullLife));
+    assert!(!full_only.scenario.vars.contains_key(&MissingLifePct));
+
+    // 3. Contradictory, out-of-range, and duplicate current life inputs fail closed.
+    for (inputs, reason) in [
+        (
+            r#"<Input name="conditionLowLife" boolean="true"/><Input name="multiplierCurrentLifePercentage" number="36"/>"#,
+            "invalid_config_input",
+        ),
+        (
+            r#"<Input name="conditionFullLife" boolean="true"/><Input name="multiplierCurrentLifePercentage" number="99"/>"#,
+            "invalid_config_input",
+        ),
+        (
+            r#"<Input name="multiplierCurrentLifePercentage" number="101"/>"#,
+            "invalid_config_input",
+        ),
+        (
+            r#"<Input name="multiplierCurrentLifePercentage" number="-1"/>"#,
+            "invalid_config_input",
+        ),
+        (
+            r#"<Input name="multiplierCurrentLifePercentage" number="50"/><Input name="multiplierCurrentLifePercentage" number="60"/>"#,
+            "duplicate_config_input",
+        ),
+    ] {
+        let bad = import_xml(inputs);
+        assert!(
+            bad.import_unsupported.iter().any(|u| u.reason == reason),
+            "expected {reason} for {inputs}, got {:?}",
+            bad.import_unsupported
+        );
+        assert!(!bad.scenario.vars.contains_key(&MissingLifePct));
+    }
+}
