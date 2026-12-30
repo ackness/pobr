@@ -5180,6 +5180,19 @@ fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
     approx(r_step.skill_use["fork_chance_pct"], 65.0);
     assert!(!r_step.skill_use.contains_key("chain_chance_pct"));
 
+    // [Surpassing] overflow pierce chance (>100%) stays uncapped in baseline reporting,
+    // while an explicit collision step reports the remaining single-step probability.
+    let mut overflow = passive_build("surpassing_pierce", &[("base_chance_to_pierce_%", 150.0)]);
+    overflow.active_skill_types.push("Projectile".into());
+    let r_overflow = checked(eval_build(overflow.clone(), &[MainHandAvgHit]));
+    approx(r_overflow.skill_use["pierce_chance_pct"], 150.0);
+    overflow.scenario.projectile = Some(ProjectilePath {
+        pierced: 1,
+        ..Default::default()
+    });
+    let r_overflow_step = checked(eval_build(overflow, &[MainHandAvgHit]));
+    approx(r_overflow_step.skill_use["pierce_chance_pct"], 50.0);
+
     // Non-projectile skills and invalid flag rolls still reject base collision stats.
     let mut melee = passive_build(
         "melee_proj",

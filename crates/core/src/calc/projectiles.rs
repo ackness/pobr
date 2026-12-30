@@ -204,11 +204,8 @@ impl ModView<'_> {
         let Some(path) = path else {
             emit_common(out);
             if !pierce_all && can_pierce {
-                put_positive(
-                    out,
-                    "pierce_chance_pct",
-                    stat(P::PierceChance).clamp(0., 100.),
-                );
+                // PoE2 pierce chance is [Surpassing]: >100% overflows into extra pierces.
+                put_positive(out, "pierce_chance_pct", stat(P::PierceChance));
             }
             if can_fork && (base_fork > 0. || extra_fork > 0.) {
                 put_positive(out, "fork_chance_pct", 100. * base_fork);
