@@ -3394,6 +3394,35 @@ fn shaman_adaptation_family_mitigation_siblings_and_invalid_stacks() {
 }
 
 #[test]
+fn recent_deflections_and_charge_consumption_gate_defences() {
+    use pobr_core::ScenarioVar::SecondsSincePowerChargeConsumed;
+
+    let mut b = passive_build(
+        "recent",
+        &[
+            ("evasion_rating_+_if_you_have_deflected_a_hit_recently", 40.),
+            ("evasion_rating_+%_if_have_not_been_hit_recently", 50.),
+            ("energy_shield_+%_if_consumed_power_charge_recently", 30.),
+        ],
+    );
+    b.base_evasion = 100.;
+    b.base_es = 100.;
+    activate(&mut b, ConditionKey::NotHitRecently);
+    let r = assert_values(b.clone(), [(Evasion, 150.), (MaxEs, 100.)]);
+    assert!(
+        r.relevant_conditions
+            .contains(&ConditionKey::DeflectedHitRecently)
+    );
+    assert!(r.relevant_vars.contains(&SecondsSincePowerChargeConsumed));
+
+    activate(&mut b, ConditionKey::DeflectedHitRecently);
+    set_var(&mut b, SecondsSincePowerChargeConsumed, 3.9);
+    assert_values(b.clone(), [(Evasion, 140.), (MaxEs, 130.)]);
+    set_var(&mut b, SecondsSincePowerChargeConsumed, 4.);
+    assert_values(b, [(Evasion, 140.), (MaxEs, 100.)]);
+}
+
+#[test]
 fn adaptive_skin_grants_max_resist_per_recent_elemental_hit() {
     use ConditionKey::{HitByColdRecently, HitByFireRecently, HitByLightningRecently};
 

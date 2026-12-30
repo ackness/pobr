@@ -83,6 +83,7 @@ const combat = {
   ],
   taken_savage_hit_recently: ["Taken a Savage Hit recently", "近期受到过凶蛮击中", "近期受到過殘暴打擊"],
   lost_ghost_shroud_recently: ["Lost a Ghost Shroud recently", "近期失去过鬼影缠身", "近期失去過幽魂屍布"],
+  deflected_hit_recently: ["Deflected a Hit Recently", "近期偏转过击中", "近期偏斜過擊中"],
   blocked_recently: ["Blocked Recently", "近期格挡过", "近期格擋過"],
   killed_recently: ["Killed Recently", "近期击杀过敌人", "近期擊殺過敵人"],
   critical_kill: ["Killing blow is a critical hit", "以暴击击杀敌人", "以暴擊擊殺敵人"],

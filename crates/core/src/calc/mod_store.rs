@@ -566,6 +566,7 @@ impl StatSnapshot {
                 has(cond)
                     || has(C::LostGhostShroudRecently)
                     || has(C::TakenSavageHitRecently)
+                    || has(C::DeflectedHitRecently)
                     || has(C::HitByFireRecently)
                     || has(C::HitByColdRecently)
                     || has(C::HitByLightningRecently)

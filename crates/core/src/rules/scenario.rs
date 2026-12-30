@@ -25,6 +25,7 @@ pub enum ConditionKey {
     HitByLightningRecently,
     LostGhostShroudRecently,
     BlockedRecently,
+    DeflectedHitRecently,
     AffectedByHerald,
     AffectedByHeraldAsh,
     AffectedByHeraldIce,
