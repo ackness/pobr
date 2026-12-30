@@ -948,6 +948,7 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("attack_skills_have_added_lightning_damage_equal_to_%_of_maximum_mana", K::Damage, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),
         ("base_spirit_per_socketed_idol", K::Spirit, FLAT, TM::NONE, Tag::per_var(V::SocketedIdols, 1.)),
         ("reservation_efficiency_+%_of_skills_per_socketed_idol", K::ReservationEfficiency, INC, TM::NONE, Tag::per_var(V::SocketedIdols, 1.)),
+        ("resist_all_elements_%_per_socketed_non_idol_augment", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::SocketedNonIdolAugments, 1.)),
         ("resist_all_elements_%_per_socketed_rune", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::SocketedRunes, 1.)),
         ("recover_%_maximum_mana_on_charm_use", K::CharmRecovery, FLAT, TM::MANA, percent(SR::MaxMana)),
         ("you_gain_%_life_when_one_of_your_minions_is_revived", K::MinionReviveRecovery, FLAT, TM::LIFE, percent(SR::MaxLife)),

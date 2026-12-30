@@ -6147,6 +6147,53 @@ fn tattooed_runes_follow_the_active_set_and_the_passive() {
 }
 
 #[test]
+fn elemental_resistance_modifiers_count_items_not_lines_or_unrelated_tags() {
+    let imp = imports();
+    for (element, pair, source, first, second) in [
+        ("Fire", "Cold and Lightning", FireRes, ColdRes, LightningRes),
+        ("Cold", "Fire and Lightning", ColdRes, FireRes, LightningRes),
+        ("Lightning", "Fire and Cold", LightningRes, FireRes, ColdRes),
+    ] {
+        let ring = item_roll(
+            "UNIQUE",
+            &["Test", "Iron Ring"],
+            &[&format!(
+                "+10% to {pair} Resistances per Equipped Item with a {element} Resistance Modifier"
+            )],
+        );
+        let roll = format!("+8% to {element} Resistance");
+        let gloves = item_roll("RARE", &["Test", "Gold Gloves"], &[&roll, &roll]);
+        let helm = item_roll(
+            "RARE",
+            &["Test", "Iron Crown"],
+            &[
+                &format!("{{tags:{}}}+5 to Strength", element.to_lowercase()),
+                "{tags:resistance}+5 to Dexterity",
+            ],
+        );
+        let blank = imp.gear(&[("Gloves", &gloves), ("Helmet", &helm)]);
+        let gear = imp.gear(&[("Ring 1", &ring), ("Gloves", &gloves), ("Helmet", &helm)]);
+        let metrics = &[source, first, second];
+        let before = checked(imp.eval(blank, metrics));
+        let after = checked(imp.eval(gear, metrics));
+        approx(after.metrics[&source], before.metrics[&source]);
+        for key in [first, second] {
+            approx(after.metrics[&key], before.metrics[&key] + 10.);
+        }
+        // A rare Chaos roll can belong to a hybrid. Do not infer the missing element.
+        let uncertain = item_roll(
+            "RARE",
+            &["Test", "Iron Crown"],
+            &["+8% to Chaos Resistance"],
+        );
+        let ambiguous = imp.gear(&[("Ring 1", &ring), ("Helmet", &uncertain)]);
+        let result = imp.eval(ambiguous, metrics);
+        assert_reason(&result, "ambiguous_affinity_tags");
+        approx(result.metrics[&first], before.metrics[&first]);
+    }
+}
+
+#[test]
 fn filled_socket_modifiers_use_only_their_own_verified_item() {
     let imp = imports();
     let chest = "Rarity: UNIQUE\nTest\nSacrificial Regalia\nArmour: 100\nEvasion: 100\nEnergy Shield: 100\nSockets: S S S S\nRune: Perfect Body Rune\nRune: Rabbit Idol\nRune: Atziri's Soul Core of Vitality\nImplicits: 0";
@@ -6176,6 +6223,12 @@ fn filled_socket_modifiers_use_only_their_own_verified_item() {
     for key in [Armour, Evasion, MaxEs] {
         approx(r.metrics[&key], expected.metrics[&key]);
     }
+    // Idolatry counts two equipment runes and a Soul Core, but not the Rabbit Idol.
+    let mut idolatry = gear(chest);
+    idolatry.allocated_passives.push(56489);
+    let resist = checked(imp.eval(idolatry, &[FireRes, ChaosRes]));
+    approx(resist.metrics[&FireRes], base.metrics[&FireRes] - 12.);
+    approx(resist.metrics[&ChaosRes], base.metrics[&ChaosRes]);
     let mut invalid = build;
     for p in &mut invalid.packets {
         if let Some(aug) = &mut p.provenance.augments {

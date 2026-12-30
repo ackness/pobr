@@ -273,6 +273,7 @@ pub enum ScenarioVar {
     CriticalWeaknessStacks,
     SocketedRunes,
     SocketedIdols,
+    SocketedNonIdolAugments,
     NearbyEnemies,
     MarkedTargetEnemies,
     FrostBombPulses,

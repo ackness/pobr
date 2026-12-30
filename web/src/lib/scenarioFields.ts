@@ -368,6 +368,7 @@ const variables = {
     count,
   ],
   socketed_runes: ["Socketed Runes", "已镶嵌符文数", "已鑲嵌符文數"],
+  socketed_non_idol_augments: ["Equipped non-Idol Augments", "装备中的非雕像增幅物", "裝備中的非魔偶增幅物"],
   socketed_idols: ["Socketed Idols", "已镶嵌雕像数", "已鑲嵌魔偶數"],
   different_warcries_used_recently: [
     "Different warcries used recently",

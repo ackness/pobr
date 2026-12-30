@@ -2010,6 +2010,7 @@ impl<'a> ResolveCtx<'a> {
         crate::augments::apply(self.out, pack, self.unsup);
         equipment::item_bonuses(pack, self.out, false);
         self.resolve_affinities();
+        self.resolve_resistance_mod_counts();
         // Affinity tags belong to the native item roll, before socket multiplication.
         crate::augments::resolve_filled_sockets(self.out, pack);
         self.resolve_hand_wraps(&gear);

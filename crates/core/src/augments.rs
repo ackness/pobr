@@ -1391,8 +1391,8 @@ fn count_socket_augments(
     pack: &GamePack,
     bonded: bool,
     issues: &mut Vec<UnsupportedEntry>,
-) -> (f64, f64) {
-    let (mut runes, mut idols) = (0., 0.);
+) -> (f64, f64, f64) {
+    let (mut runes, mut idols, mut non_idols) = (0., 0., 0.);
     for name in names {
         let kind = pack
             .socket_grants
@@ -1400,7 +1400,11 @@ fn count_socket_augments(
             .and_then(|v| v.first())
             .map(|g| g.kind.as_str());
         match kind {
-            Some("Rune") => runes += 1.,
+            Some("Rune") => {
+                runes += 1.;
+                non_idols += 1.;
+            }
+            Some("SoulCore" | "AbyssalEye" | "CongealedMist") => non_idols += 1.,
             Some("Idol") => idols += 1.,
             // A code can list a skill gem in a socket. It is not an augment.
             None if !bonded && !is_skill_gem_name(pack, name) => {
@@ -1409,7 +1413,7 @@ fn count_socket_augments(
             _ => {}
         }
     }
-    (runes, idols)
+    (runes, idols, non_idols)
 }
 
 fn emit_bonded_packet(
@@ -1534,10 +1538,10 @@ fn apply_item_augments(
     pack: &GamePack,
     bonded: bool,
     issues: &mut Vec<UnsupportedEntry>,
-) -> (f64, f64) {
+) -> (f64, f64, f64) {
     let duplicates = find_duplicate_augment_items(&build.packets, &build.equipped_bases, pack);
     normalize_augment_packets(build, pack, &duplicates, issues);
-    let (mut runes, mut idols) = (0., 0.);
+    let (mut runes, mut idols, mut non_idols) = (0., 0., 0.);
     let mut bonded_out = Vec::new();
     let mut reported_duplicates = BTreeSet::new();
     for p in &mut build.packets {
@@ -1571,9 +1575,11 @@ fn apply_item_augments(
             log_unverified_grants(issues, &p.instance_id.0, Vec::new());
             continue;
         }
-        let (r, i) = count_socket_augments(&sockets.names, &p.instance_id.0, pack, bonded, issues);
+        let (r, i, n) =
+            count_socket_augments(&sockets.names, &p.instance_id.0, pack, bonded, issues);
         runes += r;
         idols += i;
+        non_idols += n;
         if sockets.idol_bonded && !sockets.has_valid_idol_bonded(pack, base.item_class) {
             issues.log0(&p.instance_id.0, NON_FOX_IDOLS, "unverified_socket_grants");
             continue;
@@ -1602,7 +1608,7 @@ fn apply_item_augments(
         }
     }
     build.packets.extend(bonded_out);
-    (runes, idols)
+    (runes, idols, non_idols)
 }
 
 // Socket grants follow the current passive allocation, including temporary planner patches.
@@ -1626,9 +1632,13 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
     };
     strip_skill_gem_augments(build, pack);
     strip_empty_socket_category_packets(build, pack);
-    let (item_runes, idols) = apply_item_augments(build, pack, bonded, issues);
+    let (item_runes, idols, non_idols) = apply_item_augments(build, pack, bonded, issues);
     runes += item_runes;
-    for (var, n) in [(SocketedRunes, runes), (SocketedIdols, idols)] {
+    for (var, n) in [
+        (SocketedRunes, runes),
+        (SocketedIdols, idols),
+        (crate::ScenarioVar::SocketedNonIdolAugments, non_idols),
+    ] {
         build.scenario.vars.entry(var).or_insert(n);
     }
 }
