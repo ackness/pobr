@@ -2,13 +2,28 @@ import { useState } from "react";
 import { CheckIcon, CopyIcon, TerminalIcon } from "lucide-react";
 import { useI18n } from "../../i18n";
 import { Button } from "../ui/Button";
+import {
+  SegmentedControl,
+  SegmentedControlIndicator,
+  SegmentedControlItem,
+} from "../ui/SegmentedControl";
 
-const script = "https://raw.githubusercontent.com/ackness/pobr/master/install.sh";
-const command = `curl -fsSL ${script} | bash`;
+const SCRIPT_URL = "https://raw.githubusercontent.com/ackness/pobr/master/install.sh";
+const CHANNELS = ["stable", "beta", "dev"] as const;
+
+export type CliChannel = (typeof CHANNELS)[number];
+
+export function cliInstallCommand(channel: CliChannel): string {
+  return channel === "stable"
+    ? `curl -fsSL ${SCRIPT_URL} | bash`
+    : `curl -fsSL ${SCRIPT_URL} | bash -s -- --channel ${channel}`;
+}
 
 export function CliInstall() {
   const { t } = useI18n();
+  const [channel, setChannel] = useState<CliChannel>("stable");
   const [status, setStatus] = useState<"copied" | "manual">();
+  const command = cliInstallCommand(channel);
 
   async function copy() {
     try {
@@ -27,9 +42,28 @@ export function CliInstall() {
           {t("cli.install")}
         </h2>
         <span className="text-muted">Linux · macOS</span>
-        <a className="ml-auto text-primary hover:underline" href={import.meta.env.DEV ? script : "/install-cli.sh"} download>
+        <a className="ml-auto text-primary hover:underline" href={import.meta.env.DEV ? SCRIPT_URL : "/install-cli.sh"} download>
           {t("cli.script")}
         </a>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <SegmentedControl
+          aria-label={t("cli.channelLabel")}
+          data-size="sm"
+          value={channel}
+          onValueChange={(value) => {
+            if (!value) return;
+            setChannel(value as CliChannel);
+            setStatus(undefined);
+          }}
+        >
+          <SegmentedControlIndicator />
+          {CHANNELS.map((option) => (
+            <SegmentedControlItem key={option} value={option}>
+              {t(`cli.channel.${option}`)}
+            </SegmentedControlItem>
+          ))}
+        </SegmentedControl>
       </div>
       <div className="flex items-center gap-2 rounded-app border border-border bg-bg p-2 pl-3">
         <code dir="ltr" className="min-w-0 grow select-all break-all text-left font-mono leading-relaxed">
@@ -40,7 +74,7 @@ export function CliInstall() {
         </Button>
       </div>
       <p role="status" className="text-muted">
-        {status === "manual" ? t("cli.manual") : status === "copied" ? t("cli.copied") : t("cli.hint")}
+        {status === "manual" ? t("cli.manual") : status === "copied" ? t("cli.copied") : t(`cli.hint.${channel}`)}
       </p>
     </section>
   );
