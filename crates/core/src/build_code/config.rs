@@ -149,7 +149,7 @@ pub(crate) const RISING_TEMPEST: [&str; 3] = [
     "risingTempestLightning",
 ];
 pub(crate) const MANA: &str = "multiplierCurrentManaPercentage";
-const LIFE: &str = "multiplierCurrentLifePercentage";
+pub(crate) const LIFE: &str = "multiplierCurrentLifePercentage";
 
 struct Inputs<'a> {
     nodes: BTreeMap<&'a str, Option<&'a XmlNode<'a>>>,

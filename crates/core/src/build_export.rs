@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::build_code::{
     MAX_DECODED_BYTES, MAX_ENCODED_BYTES,
-    config::{CHARGES, CONDS, ENEMY_KEYS, EXPOSURES, MANA, RISING_TEMPEST, VARS},
+    config::{CHARGES, CONDS, ENEMY_KEYS, EXPOSURES, LIFE, MANA, RISING_TEMPEST, VARS},
     import_build_xml,
 };
 use crate::{
@@ -91,12 +91,27 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
             write!(xml, r#"<Input name="{name}" boolean="true"/>"#).unwrap()
         }
     };
+    let cur_pct = |var: V| {
+        s.vars
+            .get(&var)
+            .copied()
+            .filter(|v| v.is_finite())
+            .map(|v| (100. - v).clamp(0., 100.))
+    };
+    let cur_mana = cur_pct(V::MissingManaPct);
+    let cur_life = cur_pct(V::MissingLifePct);
     flag(
         "conditionEnemyRareOrUnique",
         s.conditions.contains(&C::EnemyRare),
     );
     for &(k, c) in CONDS {
-        flag(k, s.conditions.contains(&c))
+        let allow = match c {
+            C::OnFullLife => cur_life.is_none_or(|v| v == 100.),
+            C::OnLowLife => cur_life.is_none_or(|v| v <= 35.),
+            C::OnLowMana => cur_mana.is_none_or(|v| v <= 35.),
+            _ => true,
+        };
+        flag(k, allow && s.conditions.contains(&c));
     }
     flag(
         "conditionEnemyCriticalWeakness",
@@ -111,10 +126,7 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
             b.use_max_charges[i] || s.vars.contains_key(&V::CHARGES[i]),
         );
     }
-    flag(
-        "conditionFullMana",
-        s.vars.get(&V::MissingManaPct) == Some(&0.),
-    );
+    flag("conditionFullMana", cur_mana == Some(100.));
     if let Some(&n) = s.vars.get(&V::ElementalSkillsUsedLastEightSeconds) {
         let count = n.floor().clamp(0., 3.) as usize;
         if count == 0 {
@@ -133,8 +145,11 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
     let mut num =
         |name: &str, v: f64| write!(xml, r#"<Input name="{name}" number="{v}"/>"#).unwrap();
     num("resistancePenalty", s.base_resistance_penalty);
-    if let Some(v) = s.vars.get(&V::MissingManaPct) {
-        num(MANA, 100. - v);
+    if let Some(v) = cur_mana {
+        num(MANA, v);
+    }
+    if let Some(v) = cur_life {
+        num(LIFE, v);
     }
     for (i, (_, key)) in CHARGES.into_iter().enumerate() {
         if !b.use_max_charges[i]
