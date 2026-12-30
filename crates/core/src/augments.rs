@@ -585,10 +585,21 @@ impl Augments {
     /// Normalizes augment control stats and Fox Idol's `NON_FOX_IDOLS` across decoded packets
     /// (shared by WeGame import and `augments::apply` for `Clipboard` / `ui_slot:*` items).
     pub(crate) fn normalize_packets(
+        self,
+        mod_packets: &mut [crate::SourcePacket],
+        rune_packets: Option<&mut [crate::SourcePacket]>,
+        class: u16,
+        pack: &GamePack,
+    ) -> Result<(Box<Self>, usize), Vec<String>> {
+        self.normalize_packets_with_base(mod_packets, rune_packets, class, None, pack)
+    }
+
+    fn normalize_packets_with_base(
         mut self,
         mod_packets: &mut [crate::SourcePacket],
         mut rune_packets: Option<&mut [crate::SourcePacket]>,
         class: u16,
+        base_check: Option<(&BaseItemRecord, Option<bool>)>,
         pack: &GamePack,
     ) -> Result<(Box<Self>, usize), Vec<String>> {
         let mut control_locs = Vec::new();
@@ -602,7 +613,9 @@ impl Augments {
                 }
             }
         }
-        if !self.class_allows_redirects(pack, class) {
+        let base_ok =
+            base_check.is_none_or(|(base, unique)| self.base_allows_redirects(pack, base, unique));
+        if !base_ok || !self.class_allows_redirects(pack, class) {
             return Err(Vec::new());
         }
         if control_locs.is_empty() {
@@ -962,29 +975,26 @@ fn normalize_augment_packet(
     });
     let aug = build.packets[idx].provenance.augments.take().unwrap();
     let had_rune_slots = rune_idx.is_some_and(|ri| !build.packets[ri].slots.is_empty());
+    let base_check = Some((base, unique));
     let norm = match rune_idx {
         Some(ri) => {
             let [owner, rune] = build.packets.get_disjoint_mut([idx, ri]).unwrap();
-            aug.normalize_packets(
+            aug.normalize_packets_with_base(
                 std::slice::from_mut(owner),
                 Some(std::slice::from_mut(rune)),
                 item_class,
+                base_check,
                 pack,
             )
         }
-        None => aug.normalize_packets(
+        None => aug.normalize_packets_with_base(
             std::slice::from_mut(&mut build.packets[idx]),
             None,
             item_class,
+            base_check,
             pack,
         ),
     };
-    let norm = norm.and_then(|(normalized, consumed)| {
-        normalized
-            .base_allows_redirects(pack, base, unique)
-            .then_some((normalized, consumed))
-            .ok_or_else(Vec::new)
-    });
     match norm {
         Ok((normalized, consumed)) => {
             build.packets[idx].provenance.augments = Some(normalized);
@@ -1738,6 +1748,66 @@ mod tests {
                 .iter()
                 .any(|u| u.reason == "unverified_socket_grants"),
             "{robe_sc_issues:?}"
+        );
+
+        // Unnormalized Vile Robe carrying `local_soul_core_gain_benefits_from_gloves_as_well` +
+        // `local_socketed_items_effect_+%` + `Soul Core of Azcapa` fails closed BEFORE mutating
+        // rune values or stripping control slots (both single-packet and split UI packets).
+        const SC_GLOVES: &str = "local_soul_core_gain_benefits_from_gloves_as_well";
+        let mut robe_raw = item_packet(
+            "robe_raw",
+            ROBE,
+            &[(SC_GLOVES, 1.), (SCALE, 100.), ("gold_dropped_+%", 10.)],
+        );
+        robe_raw.provenance.augments =
+            Some(Box::new(Augments::new(vec!["Soul Core of Azcapa".into()])));
+        let mut robe_raw_build = BuildSpec {
+            equipped_bases: vec![(SlotKind::Armour, ROBE.into())],
+            packets: vec![robe_raw],
+            ..Default::default()
+        };
+        let mut robe_raw_issues = Vec::new();
+        apply(&mut robe_raw_build, &pack, &mut robe_raw_issues);
+        assert!(
+            robe_raw_issues
+                .iter()
+                .any(|u| u.reason == "unverified_socket_grants"),
+            "{robe_raw_issues:?}"
+        );
+        assert_eq!(robe_raw_build.resolved_slots, 0);
+        assert_eq!(robe_raw_build.packets[0].slots.len(), 3);
+        assert!(
+            robe_raw_build.packets[0]
+                .slots
+                .iter()
+                .any(|s| s.stat_id == "gold_dropped_+%" && s.value == 10.)
+        );
+
+        let mut ui_robe = item_packet("ui_slot:robe", ROBE, &[(SC_GLOVES, 1.), (SCALE, 100.)]);
+        ui_robe.provenance.augments =
+            Some(Box::new(Augments::new(vec!["Soul Core of Azcapa".into()])));
+        let ui_robe_rune = item_packet("ui_slot:robe_rune", ROBE, &[("gold_dropped_+%", 10.)]);
+        let mut ui_robe_build = BuildSpec {
+            equipped_bases: vec![(SlotKind::Armour, ROBE.into())],
+            packets: vec![ui_robe, ui_robe_rune],
+            ..Default::default()
+        };
+        let mut ui_robe_issues = Vec::new();
+        apply(&mut ui_robe_build, &pack, &mut ui_robe_issues);
+        assert!(
+            ui_robe_issues
+                .iter()
+                .any(|u| u.reason == "unverified_socket_grants"),
+            "{ui_robe_issues:?}"
+        );
+        assert_eq!(ui_robe_build.resolved_slots, 0);
+        assert_eq!(ui_robe_build.packets.len(), 2);
+        assert_eq!(ui_robe_build.packets[0].slots.len(), 2);
+        assert!(
+            ui_robe_build.packets[1]
+                .slots
+                .iter()
+                .any(|s| s.stat_id == "gold_dropped_+%" && s.value == 10.)
         );
 
         const REGALIA: &str = "Metadata/Items/Armours/BodyArmours/FourBodyStrDexInt2";

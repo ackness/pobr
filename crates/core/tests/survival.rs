@@ -2507,10 +2507,18 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
         "local_flask_life_to_recover_+%_final",
     );
 
-    // `local_%_chance_to_gain_flask_charge_on_kill` binds strictly to its owning equipped flask
-    // (`FlaskReport::on_use["charge_on_kill_pct"]`), keeping global `FlaskChargeOnKillChance == 0.`,
-    // and failing closed with `unmapped_stat_id` on passives, armour, charms, and orphan flasks.
+    // `local_%_chance_to_gain_flask_charge_on_kill` (Domain 2 shared Flask/Charm mod) binds
+    // strictly to its owning equipped flask or charm (`FlaskReport::on_use["charge_on_kill_pct"]`),
+    // keeping global `FlaskChargeOnKillChance == 0.`, and failing closed with `unmapped_stat_id`
+    // on passives, armour, orphan charms, and orphan flasks.
+    let charm_other_id = "Metadata/Items/Flasks/FourCharm10";
     let mut kill_flasks = base_flasks.clone();
+    kill_flasks
+        .equipped_bases
+        .push((SlotKind::Charm, charm_id.into()));
+    kill_flasks
+        .equipped_bases
+        .push((SlotKind::Charm, charm_other_id.into()));
     kill_flasks.packets.push(entity_item_pkt(
         "life_a_kill",
         SlotKind::Flask,
@@ -2525,6 +2533,13 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
         true,
         &[("local_%_chance_to_gain_flask_charge_on_kill", 30., true)],
     ));
+    kill_flasks.packets.push(entity_item_pkt(
+        "charm_kill",
+        SlotKind::Charm,
+        charm_id,
+        true,
+        &[("local_%_chance_to_gain_flask_charge_on_kill", 34., true)],
+    ));
     let r_kill_ok = checked(eval_pack(&pack, kill_flasks, &[FlaskChargeOnKillChance]));
     approx(r_kill_ok.flasks[0].on_use["charge_on_kill_pct"], 20.);
     assert!(
@@ -2533,6 +2548,12 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
             .contains_key("charge_on_kill_pct")
     );
     approx(r_kill_ok.flasks[2].on_use["charge_on_kill_pct"], 30.);
+    approx(r_kill_ok.flasks[3].on_use["charge_on_kill_pct"], 34.);
+    assert!(
+        !r_kill_ok.flasks[4]
+            .on_use
+            .contains_key("charge_on_kill_pct")
+    );
     approx(r_kill_ok.metrics[&FlaskChargeOnKillChance], 0.);
 
     for bad_kill_src in [
@@ -2549,12 +2570,19 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
             ..Default::default()
         },
         BuildSpec {
-            equipped_bases: vec![(SlotKind::Charm, charm_id.into())],
             packets: vec![entity_item_pkt(
-                "charm_flask_kill",
+                "orphan_charm_entity_kill",
                 SlotKind::Charm,
                 charm_id,
                 true,
+                &[("local_%_chance_to_gain_flask_charge_on_kill", 34., true)],
+            )],
+            ..Default::default()
+        },
+        BuildSpec {
+            packets: vec![item_pkt(
+                "orphan_charm_kill",
+                SlotKind::Charm,
                 &[("local_%_chance_to_gain_flask_charge_on_kill", 30., true)],
             )],
             ..Default::default()

@@ -533,6 +533,9 @@ impl Equipped<'_> {
             }
         }
         if usable {
+            if r.charge_on_kill > 0. {
+                put("charge_on_kill_pct", r.charge_on_kill.min(100.));
+            }
             let room = (snap.max_rage - snap.var(V::Rage)).max(0.);
             if r.rage > 0. {
                 put("rage_on_use", if charm { room } else { room.min(r.rage) });
@@ -549,9 +552,6 @@ impl Equipped<'_> {
         }
         if !charm && usable {
             let recovery = (life + mana) / 100.;
-            if r.charge_on_kill > 0. {
-                put("charge_on_kill_pct", r.charge_on_kill.min(100.));
-            }
             if r.minion > 0. {
                 put("minion_life", recovery * r.minion);
             }
