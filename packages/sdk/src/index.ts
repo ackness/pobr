@@ -357,6 +357,7 @@ export interface ParsedGemMeta {
   statSetIndex: number;
   isSupport: boolean;
   skillMinion?: string;
+  pobMinionKey?: string;
   skillMinionSkill?: number;
 }
 

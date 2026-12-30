@@ -284,6 +284,13 @@ pub(crate) fn normalize_grant_host(build: &mut BuildSpec, pack: &GamePack) {
         return;
     };
     build.skill_parent = Some(host_id.clone());
+    if let Some((_, actor_level, _)) = &mut build.active_minion
+        && pack
+            .primary_skill_set(&grant_id)
+            .is_some_and(|s| has_ci(&s.skill_types, "CreatesMinion"))
+    {
+        *actor_level = u16::from(*level);
+    }
     build.skill_level = Some((grant_id, u16::from(*level)));
     build.skill_corrupted = *corrupted;
     let first_active = build

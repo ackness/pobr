@@ -524,6 +524,11 @@ export function syncSkillGroups(
 
 type SelectedGem = ParsedGemMeta & { parentId?: string; trigger?: BuildSpec["trigger_group"] };
 
+// The UI catalog omits hidden supports. These Meta links do not add Triggered in the locked pack.
+const NON_TRIGGER_LINKS = new Set([
+  "SupportMetaDeadeyeMarksPlayer", "SupportFeralInvocationPlayer", "SupportWeaverTrapPlayer",
+]);
+
 export function enabledActiveGem(
   group: ParsedSkillGroup,
   catalog: CatalogIndex | null,
@@ -533,22 +538,33 @@ export function enabledActiveGem(
   if (!active.length || index < 1) return active[index];
   if (index < active.length) {
     const owner = active[0];
-    if (!catalog?.skillById.get(owner.skillId)?.types?.includes("TriggersOtherSkill")) return active[index];
+    const host = catalog?.skillById.get(owner.skillId);
+    const links = host?.additional_granted_effects;
+    if (
+      !host?.types?.includes("Meta") || !host.types.includes("TriggersOtherSkill") ||
+      links?.length !== 1 || !links[0].startsWith("Support") || NON_TRIGGER_LINKS.has(links[0])
+    ) return active[index];
     const pair = (g: ParsedGemMeta): [string, number] => [g.skillId, g.level];
     return { ...active[index], trigger: {
       owner: pair(owner), quality: owner.quality, others: active.filter((_, i) => i && i !== index).map(pair),
     } };
   }
   // PoB2 numbers support-granted effects after the active gems; Core resolves multi-active hosts.
-  const granted = group.gems.flatMap((g) =>
-    g.isSupport && g.enabled ? catalog?.skillById.get(g.skillId)?.additional_granted_effects ?? [] : [],
-  );
-  const skillId = granted[index - active.length];
-  if (!skillId) return;
+  const granted = group.gems.flatMap((source) => {
+    if (!source.isSupport || !source.enabled) return [];
+    const ids = catalog?.skillById.get(source.skillId)?.additional_granted_effects ?? [];
+    return ids.map((skillId) => ({ skillId, source }));
+  });
+  const selected = granted[index - active.length];
+  if (!selected) return;
+  const { skillId, source } = selected;
+  const summons = catalog?.skillById.get(skillId)?.types?.includes("CreatesMinion");
   const { skillId: parentId, level, corrupted } = active[0];
   return {
     parentId,
     skillId,
+    skillMinion: summons ? source.skillMinion : undefined,
+    skillMinionSkill: summons ? source.skillMinionSkill : undefined,
     nameSpec: skillId,
     level,
     corrupted,
@@ -626,11 +642,11 @@ export function groupFields(
     ...(gem.corrupted || build.skill_corrupted ? { skill_corrupted: !!gem.corrupted } : {}),
     ...(isDetachedFromMeta(build, group, gem) ? { skill_detached_from_meta: true } : {}),
     skill_set_index: gem.statSetIndex,
-    active_minion: squire || gem.parentId
-      ? undefined
-      : gem.skillMinion
-        ? [gem.skillMinion, gem.level, gem.skillMinionSkill ?? 1]
-        : build.active_minion,
+    active_minion: !squire && gem.skillMinion
+      ? [gem.skillMinion, gem.level, gem.skillMinionSkill ?? 1]
+      : !squire && !gem.parentId && build.skill_level?.[0] === gem.skillId
+        ? build.active_minion
+        : undefined,
     has_squire: squire || !!build.has_squire,
     ...linkedSupports(group, !!gem.parentId),
   };

@@ -1853,6 +1853,7 @@ fn parse_skills(
                 is_support,
                 skill_minion_skill: minion_skill,
                 skill_minion: minion.map(str::to_owned),
+                pob_minion_key: None,
             });
         }
         if !missing.is_empty() {

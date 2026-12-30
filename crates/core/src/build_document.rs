@@ -85,6 +85,8 @@ pub struct Gem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_minion: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub pob_minion_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_minion_skill: Option<u8>,
 }
 
@@ -101,6 +103,7 @@ impl Gem {
             stat_set_index: 0,
             is_support,
             skill_minion: None,
+            pob_minion_key: None,
             skill_minion_skill: None,
         }
     }
@@ -243,10 +246,6 @@ impl BuildMeta {
             }
             gem.stat_set_index = b.skill_set_index;
             gem.corrupted = b.skill_corrupted;
-            if let Some((name, _, idx)) = &b.active_minion {
-                gem.skill_minion = Some(name.clone());
-                gem.skill_minion_skill = Some(*idx);
-            }
             let g = if let Some(trigger) = &b.trigger_group {
                 let (id, level) = &trigger.owner;
                 let group = self.add_group(Gem::new(id, *level, trigger.quality, false));
@@ -266,12 +265,20 @@ impl BuildMeta {
                 g.gems
                     .push(Gem::new(s, lookup(&b.linked_support_levels, s, 1), 0, true));
             }
-            if b.skill_parent.is_some() {
-                let offset = g
+            let source = if b.skill_parent.is_some() {
+                let (offset, (i, _)) = g
                     .granted(Some(pack))
-                    .position(|k| k == id)
+                    .enumerate()
+                    .find(|(_, (_, k))| *k == id)
                     .ok_or("missing skill grant")?;
                 g.main_active_skill = 2 + offset;
+                i
+            } else {
+                g.main_active_skill - 1
+            };
+            if let Some((name, _, idx)) = &b.active_minion {
+                g.gems[source].skill_minion = Some(name.clone());
+                g.gems[source].skill_minion_skill = Some(*idx);
             }
         }
         for (id, level) in &b.active_buffs {

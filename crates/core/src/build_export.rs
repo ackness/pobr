@@ -37,7 +37,7 @@ fn csv(ids: impl Iterator<Item = u32>) -> String {
     ids.map(|id| id.to_string()).collect::<Vec<_>>().join(",")
 }
 
-fn write_skills(xml: &mut String, m: &BuildMeta) {
+fn write_skills(xml: &mut String, m: &BuildMeta, pack: &GamePack) {
     xml.push_str(r#"<Skills activeSkillSet="1"><SkillSet id="1">"#);
     for group in &m.skill_groups {
         let [a, b, c] = group.sets.unwrap_or([true; 3]);
@@ -64,7 +64,7 @@ fn write_skills(xml: &mut String, m: &BuildMeta) {
             if let Some(id) = &g.gem_id {
                 write!(xml, r#" gemId="{}""#, esc(id)).unwrap();
             }
-            if let Some(name) = &g.skill_minion {
+            if let Some(name) = g.export_minion(pack) {
                 write!(
                     xml,
                     r#" skillMinion="{}" skillMinionSkill="{}""#,
@@ -397,7 +397,7 @@ pub fn export_build_code(
     }
     xml.push_str("/>");
     write_tree_items(&mut xml, b, m, m.ascendancy_id(pack, en)?, pack)?;
-    write_skills(&mut xml, m);
+    write_skills(&mut xml, m, pack);
     write_config(&mut xml, b);
     write!(xml, "<Notes>{}</Notes>", text(&m.notes)).unwrap();
     (xml.len() <= MAX_DECODED_BYTES).ok_or("build XML too large")?;

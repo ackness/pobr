@@ -177,6 +177,14 @@ test("Full DPS and evaluateGroups forward full supports and linked_group_actives
     complete: [true, false],
     unsupported_counts: [0, 1],
   }));
+  const skillMinion = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+  const wolf = { ...group, id: "wolf", gems: [{ ...gem, skillId: "WolfPackPlayer", skillMinion, pobMinionKey: "WolfMinion" }] };
+  const actors = damageGroups([wolf, arcSpark], catalog);
+  await evaluateGroups({ ...createBlankBuild(), skill_level: ["WolfPackPlayer", 19], active_minion: [skillMinion, 19, 1] },
+    actors, evalBatch, signal, ["combined_dps", "minion_dps"]);
+  expect(evalBatch.mock.calls[0][0][0][0].active_minion).toEqual([skillMinion, 19, 1]);
+  expect(evalBatch.mock.calls[0][0][1][0].active_minion).toBeUndefined();
+  evalBatch.mockClear();
   await evaluateGroups(createBlankBuild(), selected, evalBatch, signal, ["combined_dps", "minion_dps"]);
   expect(evalBatch).toHaveBeenCalledTimes(1);
   expect(evalBatch.mock.calls[0][0]).toMatchObject([

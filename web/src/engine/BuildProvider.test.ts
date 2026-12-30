@@ -604,7 +604,11 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
       { id: "WarBannerReservationPlayer", name: "War Banner", color: 4, is_buff: true, types: ["Banner"] },
       { id: "MountedChargePlayer", name: "Mounted Charge", color: 1, types: ["Attack", "Banner"] },
       { id: "Herald", name: "Herald", color: 1, is_buff: true, types: ["Herald"] },
-      { id: "Cast", name: "Cast", color: 3, types: ["Meta", "TriggersOtherSkill"] },
+      { id: "Cast", name: "Cast", color: 3, types: ["Meta", "TriggersOtherSkill"],
+        additional_granted_effects: ["SupportMetaCastOnCritPlayer"] },
+      { id: "AncestralCryPlayer", name: "Cry", color: 1, types: ["TriggersOtherSkill"] },
+      { id: "MetaFeralInvocationPlayer", name: "Feral Invocation", color: 2, types: ["Meta", "TriggersOtherSkill"],
+        additional_granted_effects: ["SupportFeralInvocationPlayer"] },
       { id: "Pounce", name: "Pounce", color: 2, secondary_effect: "Predator" },
     ],
   });
@@ -619,6 +623,10 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   const enabled = applySkillGroupToBuild(next, cast, index);
   expect(enabled.trigger_group).toEqual({ owner: ["Cast", 19], quality: 10, others: [["First", 12]] });
   expect(applySkillGroupToBuild(enabled, hand, index).trigger_group).toBeUndefined();
+  for (const owner of ["AncestralCryPlayer", "MetaFeralInvocationPlayer"]) {
+    const group = { ...host, mainActiveSkill: 2, gems: [gem(owner, 20), gem("CometPlayer", 20)] };
+    expect(applySkillGroupToBuild(enabled, group, index).trigger_group).toBeUndefined();
+  }
   const wolf = { ...host, gems: [gem("Pounce", 18, 20)] };
   const buff = (group: ParsedSkillGroup, set = 1) => syncSkillGroups({}, [group], [wolf, group], index, set);
   expect(buff(wolf).active_buff_qualities).toEqual([["Pounce", 20]]);
@@ -2268,6 +2276,18 @@ test("BuildProvider tolerates saved stages with null class_name or ascendancyNam
   expect(tabs.a.ascendancyName).toBe("");
 });
 
+test("group changes use the resolved actor and never transfer it to an unrelated skill", () => {
+  const skillMinion = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+  const wolf = { ...pobGroups[0], gems: [{
+    ...gem("WolfPackPlayer", 20), skillMinion, pobMinionKey: "WolfMinion", skillMinionSkill: 2,
+  }] };
+  const selected = applySkillGroupToBuild(createBlankBuild(), wolf, null);
+  expect(selected.active_minion).toEqual([skillMinion, 20, 2]);
+  const edited = { ...wolf, gems: [{ ...wolf.gems[0], level: 18 }] };
+  expect(applySkillGroupToBuild(selected, edited, null).active_minion).toEqual([skillMinion, 18, 2]);
+  expect(applySkillGroupToBuild(selected, pobGroups[1], null).active_minion).toBeUndefined();
+});
+
 test("multi-active support-granted groups delegate host selection to Core via linked_group_active_gems", () => {
   const grantCatalog = buildCatalogIndex({
     meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
@@ -2402,7 +2422,7 @@ test("multi-active support-granted groups delegate host selection to Core via li
     gems: [
       gem("UnearthPlayer", 10),
       gem("ShieldWallPlayer", 20),
-      gem("SupportSkitteringStonePlayer", 1, 0, true),
+      { ...gem("SupportSkitteringStonePlayer", 1, 0, true), skillMinion: "Rock", skillMinionSkill: 2 },
     ],
   };
   const shieldGem = enabledActiveGem(shieldGroup, grantCatalog)!;
@@ -2411,6 +2431,7 @@ test("multi-active support-granted groups delegate host selection to Core via li
     ["ShieldWallPlayer", 20, false],
   ]);
   const shieldBuild = applySkillGroupToBuild(createBlankBuild(), shieldGroup, grantCatalog);
+  expect(shieldBuild.active_minion).toEqual(["Rock", 10, 2]);
   expect(shieldBuild.skill_parent).toBe("UnearthPlayer");
   expect(shieldBuild.skill_level).toEqual(["TriggeredSkitteringStonePlayer", 10]);
   expect(shieldBuild.linked_group_active_gems).toEqual([

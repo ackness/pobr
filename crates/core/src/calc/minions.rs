@@ -15,7 +15,6 @@ pub struct MinionSpec {
     pub base_damage: f64,
     pub base_damages: Option<[f64; 5]>,
     pub base_aps: f64,
-    #[serde(skip)]
     pub added_attack_time_ms: f64,
     pub cooldown_ms: Option<f64>,
     #[serde(skip)]

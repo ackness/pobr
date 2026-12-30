@@ -215,7 +215,8 @@ function validGroup(g: ParsedSkillGroup) {
     optionalText(g.slot) && optionalText(g.source) && (g.sets == null || flags(g.sets)) &&
     optionalBoolean(g.includeInFullDps) &&
     Array.isArray(g.gems) && g.gems.every((gem) => isText(gem?.skillId) && isText(gem.nameSpec) &&
-      optionalText(gem.gemId) && optionalText(gem.skillMinion) && optionalNumber(gem.skillMinionSkill) &&
+      optionalText(gem.gemId) && optionalText(gem.skillMinion) && optionalText(gem.pobMinionKey) &&
+      optionalNumber(gem.skillMinionSkill) &&
       [gem.level, gem.quality, gem.statSetIndex].every(Number.isFinite) &&
       optionalBoolean(gem.corrupted) && isBoolean(gem.enabled) && isBoolean(gem.isSupport));
 }

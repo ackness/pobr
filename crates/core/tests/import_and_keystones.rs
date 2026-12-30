@@ -6190,6 +6190,14 @@ fn filled_socket_modifiers_use_only_their_own_verified_item() {
 #[test]
 fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
     let data = imports();
+    // A non-socketable slot must not consume a forged control as a verified empty socket.
+    let flask = format!("{LIFE_FLASK}\n60% increased effect of Socketed Augment Items");
+    let invalid = data.gear(&[("Flask 1", &flask)]);
+    assert_rejected_stat(
+        &data.eval(invalid, &[MaxLife]),
+        "unmapped_stat_id",
+        "local_socketed_items_effect_+%",
+    );
     let item = |rune: &str, line: &str| {
         let xml = format!(
             r#"<PathOfBuilding2><Build level="80"/><Items><Item id="1">
@@ -11048,7 +11056,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
     //     `ShieldWallPlayer` (Lv20, corrupted) as `skill_parent`, NOT `UnearthPlayer` (Lv10).
     let unearth_sw = gem_xml("UnearthPlayer", 10)
         + r#"<Gem skillId="ShieldWallPlayer" level="20" quality="0" corrupted="true" enabled="true"/>"#
-        + &gem_xml("SupportSkitteringStonePlayer", 1);
+        + r#"<Gem skillId="SupportSkitteringStonePlayer" level="1" skillMinion="SkitteringStone" skillMinionSkill="1"/>"#;
     let b_unearth_sw = imp.build(&xml_main(1, &[(3, &unearth_sw)]));
     assert_eq!(
         b_unearth_sw.skill_parent.as_deref(),
@@ -11059,6 +11067,30 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         Some(level_20("TriggeredSkitteringStonePlayer"))
     );
     assert!(b_unearth_sw.skill_corrupted);
+    let actor = "Metadata/Monsters/Bugbot/BugbotRockyNoEmergePlayerSummoned";
+    assert_eq!(b_unearth_sw.active_minion, Some((actor.into(), 20, 1)));
+    let stone = gem_xml("EarthshatterPlayer", 20)
+        + r#"<Gem skillId="SupportSkitteringStonePlayerTwo" level="1" skillMinion="SkitteringStone" skillMinionSkill="1"/>"#;
+    assert_eq!(
+        imp.build(&xml_main(1, &[(2, &stone)])).active_minion,
+        b_unearth_sw.active_minion
+    );
+    assert_eq!(imp.build(&xml_main(1, &[(1, &stone)])).active_minion, None);
+    let web = BuildSpec {
+        skill_parent: Some("UnearthPlayer".into()),
+        skill_level: Some(("TriggeredSkitteringStonePlayer".into(), 10)),
+        linked_group_active_gems: vec![
+            ("UnearthPlayer".into(), 10, false),
+            ("ShieldWallPlayer".into(), 20, true),
+        ],
+        linked_supports: vec!["SupportSkitteringStonePlayer".into()],
+        active_minion: Some((actor.into(), 10, 1)),
+        ..Default::default()
+    };
+    assert_eq!(
+        imp.session(web).build().active_minion,
+        b_unearth_sw.active_minion
+    );
 
     // 5. `Session::init` syncs `projects_buff()` main skill supports into `active_buff_supports`
     //    so a subsequent `SetSkillGroup` to `SparkPlayer` preserves `ManaTempestPlayer` duration

@@ -2659,6 +2659,15 @@ fn selected_minion_grants_use_native_damage_level_and_timing() {
         }],
         ..common::empty_pack()
     });
+    let explicit = MinionSpec {
+        added_attack_time_ms: 200.,
+        ..explicit_minion(100., 2.)
+    };
+    let encoded = serde_json::to_string(&explicit).unwrap();
+    assert_eq!(
+        serde_json::from_str::<MinionSpec>(&encoded).unwrap(),
+        explicit
+    );
     let mut b = monster("Metadata/Monsters/Test/AttackTimings", 1, 1);
     b.scenario.apply_crit_average = true;
     add_stat(&mut b, "spd", "minion_attack_and_cast_speed_+%", 100.);
@@ -2714,7 +2723,26 @@ fn minion_short_keys_preserve_export_and_bind_only_known_pairs() {
     ] {
         let imp = import_gem(skill_id, pob_key);
         let gem = &imp.meta.as_ref().unwrap().skill_groups[0].gems[0];
-        assert_eq!(gem.skill_minion.as_deref(), Some(pob_key));
+        assert_eq!(gem.skill_minion.as_deref(), Some(want_id));
+        assert_eq!(gem.pob_minion_key.as_deref(), Some(pob_key));
+        let code = pobr_core::export_build_code(
+            pobr_core::BuildDocument {
+                build: imp.build.clone(),
+                meta: imp.meta.unwrap(),
+            },
+            &pack,
+            None,
+            decoder,
+        )
+        .unwrap();
+        let exported = pobr_core::import_build_code(&code, Some(&pack), Some(decoder)).unwrap();
+        assert_eq!(exported.build.active_minion, imp.build.active_minion);
+        assert_eq!(
+            exported.meta.unwrap().skill_groups[0].gems[0]
+                .pob_minion_key
+                .as_deref(),
+            Some(pob_key)
+        );
         assert_eq!(
             imp.build.active_minion.as_ref().map(|m| m.0.as_str()),
             Some(want_id)
@@ -2723,6 +2751,26 @@ fn minion_short_keys_preserve_export_and_bind_only_known_pairs() {
         assert!(
             r.metrics[&MinionDps] > 0.,
             "{skill_id}/{pob_key} must resolve"
+        );
+    }
+    for (skill, key) in [
+        ("SummonSkeletalArsonistsPlayer", "RaisedSkeletonArsonist"),
+        ("SummonSkeletalBrutesPlayer", "RaisedSkeletonBrute"),
+        ("SummonSkeletalFrostMagesPlayer", "RaisedSkeletonFrostMage"),
+        ("SummonSkeletalStormMagesPlayer", "RaisedSkeletonStormMage"),
+        ("RagingSpiritsPlayer", "SummonedRagingSpirit"),
+        ("SummonInfernalHoundPlayer", "SummonedHellhound"),
+        ("SummonAzmerianWolfPlayer", "AzmerianWolf"),
+        ("AncestralSpiritsPlayer", "AncestralSpiritTurtle"),
+        ("AncestralSpiritsPlayer", "AncestralSpiritHulk"),
+        ("AncestralSpiritsPlayer", "AncestralSpiritWarhorn"),
+        ("SupportingFirePlayer", "TacticianMinion"),
+    ] {
+        let actor = import_gem(skill, key).build.active_minion.unwrap();
+        assert!(pack.primary_skill_set(skill).is_some(), "{skill}");
+        assert!(
+            pack.monster_varieties.iter().any(|v| v.id == actor.0),
+            "{key}"
         );
     }
     assert_reason(

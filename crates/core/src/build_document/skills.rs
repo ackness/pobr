@@ -19,10 +19,13 @@ impl SkillGroup {
     pub(super) fn granted<'a>(
         &'a self,
         pack: Option<&'a GamePack>,
-    ) -> impl Iterator<Item = &'a String> {
-        self.enabled(true)
-            .filter_map(move |s| pack?.primary_skill_set(&s.skill_id))
-            .flat_map(|s| &s.additional_granted_effects)
+    ) -> impl Iterator<Item = (usize, &'a String)> {
+        self.gems
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.enabled && g.is_support)
+            .filter_map(move |(i, g)| Some((i, pack?.primary_skill_set(&g.skill_id)?)))
+            .flat_map(|(i, s)| s.additional_granted_effects.iter().map(move |id| (i, id)))
     }
 
     fn grant_owner<'a>(&'a self, pack: Option<&'a GamePack>, grant_id: &str) -> Option<&'a Gem> {
@@ -44,19 +47,17 @@ impl SkillGroup {
             .or(Some(first))
     }
 
-    fn main<'a>(&'a self, pack: Option<&'a GamePack>) -> Option<(&'a Gem, Option<&'a String>)> {
+    fn main<'a>(
+        &'a self,
+        pack: Option<&'a GamePack>,
+    ) -> Option<(&'a Gem, &'a Gem, Option<&'a String>)> {
         let i = self.main_active_skill.checked_sub(1)?;
         if let Some(gem) = self.enabled(false).nth(i) {
-            return Some((gem, None));
+            return Some((gem, gem, None));
         }
         let grant_idx = i - self.enabled(false).count();
-        let id = self
-            .enabled(true)
-            .filter_map(move |s| pack?.primary_skill_set(&s.skill_id))
-            .flat_map(|s| &s.additional_granted_effects)
-            .nth(grant_idx)?;
-        let owner = self.grant_owner(pack, id)?;
-        Some((owner, Some(id)))
+        let (source, id) = self.granted(pack).nth(grant_idx)?;
+        Some((self.grant_owner(pack, id)?, &self.gems[source], Some(id)))
     }
 
     fn normalize_selection(&mut self) {
@@ -391,6 +392,13 @@ impl BuildMeta {
                 gem.skill_id.clone_from(id);
                 gem.resolve(pack);
             }
+            for gem in &mut g.gems {
+                if let Some(key) = gem.skill_minion.as_deref()
+                    && let Some(id) = pack.and_then(|p| pob_minion_id(p, &gem.skill_id, key))
+                {
+                    gem.pob_minion_key = gem.skill_minion.replace(id.to_owned());
+                }
+            }
         }
         let requested = if let Some(pack) = pack {
             coalesce_redundant_passive_grants(groups, b, pack, requested)
@@ -539,12 +547,8 @@ fn record_group_meta_links(b: &mut BuildSpec, pack: &GamePack, group: &SkillGrou
     }
 }
 
-// Preserve the XML key on the gem for export. Only project a known skill/key pair
-// to an actor that exists in the current client pack.
-fn decode_pob_skill_minion(pack: Option<&GamePack>, skill_id: &str, raw: &str) -> String {
-    let Some(pack) = pack else {
-        return raw.to_owned();
-    };
+// Only bind an interchange key for its owning gem and a verified client actor.
+fn pob_minion_id<'a>(pack: &'a GamePack, skill_id: &str, raw: &str) -> Option<&'a str> {
     let pack_member = pack
         .primary_skill_set(skill_id)
         .and_then(|s| s.pack_member.as_deref());
@@ -579,15 +583,57 @@ fn decode_pob_skill_minion(pack: Option<&GamePack>, skill_id: &str, raw: &str) -
         ("ManifestWeaponPlayer", "ManifestWeapon") => {
             Some("Metadata/Monsters/AnimatedItem/AnimatedWeaponPlayerSummoned")
         }
-        ("SupportSkitteringStonePlayerTwo", "SkitteringStone") => {
+        ("SummonSkeletalArsonistsPlayer", "RaisedSkeletonArsonist") => {
+            Some("Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonArsonistPlayerSummoned")
+        }
+        ("SummonSkeletalBrutesPlayer", "RaisedSkeletonBrute") => {
+            Some("Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonBrutePlayerSummoned_")
+        }
+        ("SummonSkeletalFrostMagesPlayer", "RaisedSkeletonFrostMage") => {
+            Some("Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonFrostMagePlayerSummoned")
+        }
+        ("SummonSkeletalStormMagesPlayer", "RaisedSkeletonStormMage") => {
+            Some("Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonStormMagePlayerSummoned_")
+        }
+        ("RagingSpiritsPlayer", "SummonedRagingSpirit") => {
+            Some("Metadata/Monsters/RagingSpirit/RagingSpiritPlayerSummoned")
+        }
+        ("SummonInfernalHoundPlayer", "SummonedHellhound") => {
+            Some("Metadata/Monsters/Hellhound/HellhoundPlayerSummoned")
+        }
+        ("SummonAzmerianWolfPlayer", "AzmerianWolf") => {
+            Some("Metadata/Monsters/UniqueItemMonsters/AzmerianPackleader/PackleaderWolfMinion")
+        }
+        ("AncestralSpiritsPlayer", "AncestralSpiritTurtle") => {
+            Some("Metadata/Monsters/LeagueAncestral/AncestralTurtleTotemSpirit")
+        }
+        ("AncestralSpiritsPlayer", "AncestralSpiritHulk") => {
+            Some("Metadata/Monsters/LeagueAncestral/AncestralJadeHulkTotemSpirit")
+        }
+        ("AncestralSpiritsPlayer", "AncestralSpiritWarhorn") => {
+            Some("Metadata/Monsters/LeagueAncestral/AncestralKaruiHornTotemSpirit")
+        }
+        ("SupportingFirePlayer", "TacticianMinion") => {
+            Some("Metadata/Monsters/Daemon/ArtilleryPlayer/SummonArtilleryDaemon")
+        }
+        ("SupportSkitteringStonePlayer" | "SupportSkitteringStonePlayerTwo", "SkitteringStone") => {
             Some("Metadata/Monsters/Bugbot/BugbotRockyNoEmergePlayerSummoned")
         }
-        _ => return raw.to_owned(),
+        _ => None,
     };
-    candidate
-        .filter(|id| pack.monster_varieties.iter().any(|v| v.id == *id))
-        .unwrap_or(raw)
-        .to_owned()
+    candidate.filter(|id| pack.monster_varieties.iter().any(|v| v.id == *id))
+}
+
+impl Gem {
+    pub(crate) fn export_minion(&self, pack: &GamePack) -> Option<&str> {
+        let id = self.skill_minion.as_deref()?;
+        Some(
+            self.pob_minion_key
+                .as_deref()
+                .filter(|key| pob_minion_id(pack, &self.skill_id, key) == Some(id))
+                .unwrap_or(id),
+        )
+    }
 }
 
 fn project_main_group<'a>(
@@ -598,7 +644,7 @@ fn project_main_group<'a>(
     rpn: Option<&GroupRpn<'a>>,
     main_name: &mut String,
 ) -> Option<Option<&'a String>> {
-    let Some((gem, granted)) = group.main(pack) else {
+    let Some((gem, source, granted)) = group.main(pack) else {
         if group.main_active_skill > 0 {
             b.import_unsupported.log0(
                 format!("skill_main:{group_idx}"),
@@ -650,11 +696,18 @@ fn project_main_group<'a>(
         }
         b.skill_quality = gem.quality;
         b.skill_set_index = gem.stat_set_index;
-        b.active_minion = gem.skill_minion.as_deref().map(|key| {
+    }
+    // A granted minion belongs to the granting support but scales with the host.
+    if granted.is_none()
+        || pack
+            .and_then(|p| p.primary_skill_set(id))
+            .is_some_and(|s| s.skill_types.iter().any(|t| t == "CreatesMinion"))
+    {
+        b.active_minion = source.skill_minion.as_ref().map(|key| {
             (
-                decode_pob_skill_minion(pack, id, key),
+                key.clone(),
                 gem.level,
-                gem.skill_minion_skill.unwrap_or(1),
+                source.skill_minion_skill.unwrap_or(1),
             )
         });
     }
