@@ -1177,7 +1177,7 @@ test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its 
   }));
   expect(enfTabs.a.build).toMatchObject(expectedEnf);
 
-  // Disabled owning group stays manual-only when added from the buff panel.
+  // Disabled owning group stays manual-only when added, and removing it does not suppress the group.
   await edit(enfTabs.a.toggleSkillGroupEnabled, "grp_enf");
   await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
   expect(enfTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
@@ -1185,9 +1185,13 @@ test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its 
   expect(enfTabs.a.build.active_buff_supports).toEqual([]);
   expect(enfTabs.a.build.corrupted_buffs).toBeUndefined();
   expect(enfTabs.a.build.life_reserved_groups).toEqual([]);
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(enfTabs.a.build.active_buffs).toEqual([]);
+  expect(enfTabs.a.stages.find((s) => s.id === enfTabs.a.activeStageId)?.suppressedBuffs).toBeUndefined();
 
   // 2. Blasphemy owning group (Blasphemy Lv20 + Enfeeble Lv19 Q10 Corrupted + Magnified Area):
   //    re-adding on weapon set 1 restores full projection immediately; unrelated Arc edit is a no-op;
+  //    toggling manual Enfeeble on/off on set 2 never suppresses set 1;
   //    removing on set 1 -> switching to set 2 -> adding manual Enfeeble + editing Arc never leaks set-1 meta_links.
   const blaspImport = importedBuild("ArcPlayer", [arcGroup, blaspGroup], {
     active_buffs: [["EnfeeblePlayer", 19]],
@@ -1222,6 +1226,27 @@ test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its 
     gems: g.gems.map((x) => ({ ...x, level: 19 })),
   }));
   expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+
+  // Set 1 active -> Set 2 manual Enfeeble ON then OFF -> Set 1 restores full Blasphemy projection
+  // without suppressing Enfeeble, while retaining its buffOrder anchor slot.
+  const activeBlaspStage = () =>
+    blaspTabs.a.stages.find((s) => s.id === blaspTabs.a.activeStageId);
+  await edit(blaspTabs.a.switchWeaponSet, 2);
+  expect(blaspTabs.a.build.active_buffs).toEqual([]);
+  expect(activeBlaspStage()?.suppressedBuffs).toBeUndefined();
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([]);
+  expect(activeBlaspStage()?.suppressedBuffs).toBeUndefined();
+  expect(activeBlaspStage()?.buffOrder).toEqual(["EnfeeblePlayer"]);
+
+  await edit(blaspTabs.a.switchWeaponSet, 1);
+  expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+  expect(activeBlaspStage()?.suppressedBuffs).toBeUndefined();
 
   // Set 1 removal -> Set 2 manual Enfeeble -> unrelated Arc edit must stay manual with no set-1 meta_links.
   await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");

@@ -7,6 +7,7 @@ import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyT
 import { setReward } from "./questRewards";
 import {
   groupProjectsBuff,
+  isGroupActiveInSet,
   recordBuffOrder,
   syncDetachedMeta,
   syncSkillGroups,
@@ -210,7 +211,15 @@ export function useBuildEdits(
           let next = cloneBuildSpec(stage.build);
           const list = next.active_buffs ?? [];
           const idx = list.findIndex(([id]) => id === effectId);
-          const groupOwned = (stage.skillGroups ?? []).some((g) =>
+          const ws = stage.activeWeaponSet ?? 1;
+          const groups = stage.skillGroups ?? [];
+          const projectsInSet = groups.some((g) =>
+            catalog
+              ? groupProjectsBuff(g, effectId, catalog, ws)
+              : isGroupActiveInSet(g, ws) &&
+                g.gems.some((gem) => !gem.isSupport && gem.enabled && gem.skillId === effectId),
+          );
+          const inAnyGroup = groups.some((g) =>
             g.gems.some((gem) => !gem.isSupport && gem.skillId === effectId),
           );
           const suppressed = new Set(stage.suppressedBuffs ?? []);
@@ -218,8 +227,9 @@ export function useBuildEdits(
           if (idx >= 0) {
             list.splice(idx, 1);
             clearBuffSideFields(next, effectId);
-            if (groupOwned) suppressed.add(effectId);
-            else buffOrder = buffOrder.filter((id) => id !== effectId);
+            // Only suppress buffs projected by an active group in this weapon set.
+            if (projectsInSet) suppressed.add(effectId);
+            if (!inAnyGroup) buffOrder = buffOrder.filter((id) => id !== effectId);
             next.active_buffs = list;
           } else {
             list.push([effectId, Math.max(1, Math.min(40, Math.round(level)))]);
