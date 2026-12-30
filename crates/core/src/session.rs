@@ -316,6 +316,7 @@ impl Session {
             hydrate_projected_pack_minion_links(&mut build, pack);
             let ctx = GroupLinkContext::capture(&build, pack);
             build.normalize_linked_group_links(pack);
+            sync_projected_buff_supports(&mut build, pack);
             ctx
         });
         Ok(Self {

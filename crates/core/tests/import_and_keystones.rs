@@ -9716,3 +9716,199 @@ fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
     );
     assert!(r_meta_child_spec.metrics[&FireMaxHit] > r_legacy_dread_r1.metrics[&FireMaxHit]);
 }
+
+#[test]
+fn wave3_polish_grant_closure_host_matching_and_session_init() {
+    let imp = imports();
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+
+    // 1. Fixed-point grant closure in `GroupRpn`: native grant `ConvalescencePlayer ->
+    //    ConvalescenceActivePlayer` claims `SupportSoulbreakerPlayer`, which grants
+    //    `TriggeredSoulbreakerPlayer` (`Area`), so `SupportConcentratedAreaPlayer` must NOT be
+    //    stripped from `ConvalescencePlayer` -> fails closed with `unmodeled_buff_support`.
+    let fb_convalescence = gem_xml("FireballPlayer", 20)
+        + &gem_xml("ConvalescencePlayer", 20)
+        + &gem_xml("SupportSoulbreakerPlayer", 1)
+        + &gem_xml("SupportConcentratedAreaPlayer", 1);
+    let b_fb_conv = imp.build(&xml_main(1, &[(1, &fb_convalescence)]));
+    assert!(
+        b_fb_conv.active_buff_supports.iter().any(|(bf, sup)| {
+            bf == "ConvalescencePlayer" && sup == "SupportConcentratedAreaPlayer"
+        }),
+        "ConvalescencePlayer must retain SupportConcentratedAreaPlayer via TriggeredSoulbreakerPlayer: {:?}",
+        b_fb_conv.active_buff_supports
+    );
+    let r_fb_conv = imp.eval(b_fb_conv, &[CombinedDps]);
+    assert!(!r_fb_conv.complete);
+    assert_reason(&r_fb_conv, "unmodeled_buff_support");
+
+    // 2. `route_grant` expands native grants (`ConvalescencePlayer`, `ScapegoatPlayer`,
+    //    `AncestralCryPlayer`) instead of falsely reporting `invalid_skill_grant`.
+    for (owner, support, granted) in [
+        (
+            "ConvalescencePlayer",
+            "SupportSoulbreakerPlayer",
+            "TriggeredSoulbreakerPlayer",
+        ),
+        (
+            "ScapegoatPlayer",
+            "SupportVolatileShadesPlayer",
+            "TriggeredVolatileShadesExplosionPlayer",
+        ),
+        (
+            "AncestralCryPlayer",
+            "SupportBrambleslamPlayer",
+            "TriggeredBrambleslamPlayer",
+        ),
+    ] {
+        let grp = gem_xml(owner, 20) + &gem_xml(support, 1);
+        let b_grant = imp.build(&xml_main(1, &[(2, &grp)]));
+        assert_eq!(b_grant.skill_parent.as_deref(), Some(owner));
+        assert_eq!(b_grant.skill_level, Some((granted.into(), 20)));
+        let r_grant = imp.eval(b_grant, &[CombinedDps]);
+        assert!(
+            !r_grant
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "invalid_skill_grant"),
+            "{owner} + {support} -> {granted} must not report invalid_skill_grant: {:?}",
+            r_grant.coverage_gate.unsupported
+        );
+    }
+
+    // 3. 2-hop grant closure: `ShockwaveTotemPlayer -> SupportTotemicAegisPlayer ->
+    //    TriggeredSupportTotemicAegisPlayer [CanCreateStoneElementals] ->
+    //    SupportSkitteringStonePlayer -> TriggeredSkitteringStonePlayer [CreatesMinion] ->
+    //    SupportMinionInstabilityPlayer` (zero `inapplicable_support`).
+    let mut b_2hop = skill("ShockwaveTotemPlayer", 20);
+    link_main_support(&mut b_2hop, "SupportTotemicAegisPlayer");
+    link_main_support(&mut b_2hop, "SupportSkitteringStonePlayer");
+    link_main_support(&mut b_2hop, "SupportMinionInstabilityPlayer");
+    let r_2hop = imp.eval(b_2hop, &[CombinedDps]);
+    assert!(
+        !r_2hop
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "2-hop grant chain must claim SupportMinionInstabilityPlayer cleanly: {:?}",
+        r_2hop.coverage_gate.unsupported
+    );
+
+    // 4a. Multi-active non-first grant host: `[BlasphemyPlayer (Lv14), DespairPlayer (Lv20),
+    //     SupportDoedresUndoingPlayer, SupportVitalityPlayer]` selecting `ChaosFrogExplosionPlayer`
+    //     picks `DespairPlayer` (Lv20) as `skill_parent` and preserves meta-forwarded
+    //     `SupportVitalityPlayer` through `route_grant`.
+    let blasp_despair = gem_xml("BlasphemyPlayer", 14)
+        + &gem_xml("DespairPlayer", 20)
+        + &gem_xml("SupportDoedresUndoingPlayer", 1)
+        + &gem_xml("SupportVitalityPlayer", 1);
+    let mut b_blasp_frog = imp.build(&xml_main(1, &[(3, &blasp_despair)]));
+    assert_eq!(b_blasp_frog.skill_parent.as_deref(), Some("DespairPlayer"));
+    assert_eq!(
+        b_blasp_frog.skill_level,
+        Some(level_20("ChaosFrogExplosionPlayer"))
+    );
+    assert!(
+        b_blasp_frog
+            .active_buff_supports
+            .iter()
+            .any(|(bf, sup)| bf == "DespairPlayer" && sup == "SupportVitalityPlayer")
+    );
+    b_blasp_frog.base_life = 1000.;
+    let r_blasp_frog = checked(imp.eval(b_blasp_frog.clone(), &[CombinedDps, LifeRegen]));
+    assert!(r_blasp_frog.metrics[&CombinedDps] > 0.);
+    assert!(
+        r_blasp_frog.metrics[&LifeRegen] >= 10.,
+        "DespairPlayer must retain meta-forwarded SupportVitalityPlayer regen: {:?}",
+        r_blasp_frog.metrics
+    );
+    // Also verify `route_grant` preserves an existing meta-forwarded `active_buff_supports` entry
+    // even when `linked_supports` only carries `SupportDoedresUndoingPlayer`.
+    let mut b_manual_meta = b_blasp_frog;
+    b_manual_meta.linked_supports = vec!["SupportDoedresUndoingPlayer".into()];
+    b_manual_meta
+        .linked_support_levels
+        .retain(|(s, _)| s == "SupportDoedresUndoingPlayer");
+    let r_manual_meta = checked(imp.eval(b_manual_meta, &[CombinedDps, LifeRegen]));
+    approx(
+        r_manual_meta.metrics[&LifeRegen],
+        r_blasp_frog.metrics[&LifeRegen],
+    );
+
+    // 4b. Multi-active non-first grant host: `[UnearthPlayer (Lv10), ShieldWallPlayer (Lv20),
+    //     SupportSkitteringStonePlayer]` selecting `TriggeredSkitteringStonePlayer` picks
+    //     `ShieldWallPlayer` (Lv20, corrupted) as `skill_parent`, NOT `UnearthPlayer` (Lv10).
+    let unearth_sw = gem_xml("UnearthPlayer", 10)
+        + r#"<Gem skillId="ShieldWallPlayer" level="20" quality="0" corrupted="true" enabled="true"/>"#
+        + &gem_xml("SupportSkitteringStonePlayer", 1);
+    let b_unearth_sw = imp.build(&xml_main(1, &[(3, &unearth_sw)]));
+    assert_eq!(
+        b_unearth_sw.skill_parent.as_deref(),
+        Some("ShieldWallPlayer")
+    );
+    assert_eq!(
+        b_unearth_sw.skill_level,
+        Some(level_20("TriggeredSkitteringStonePlayer"))
+    );
+    assert!(b_unearth_sw.skill_corrupted);
+
+    // 5. `Session::init` syncs `projects_buff()` main skill supports into `active_buff_supports`
+    //    so a subsequent `SetSkillGroup` to `SparkPlayer` preserves `ManaTempestPlayer` duration
+    //    scaling even when `active_buff_supports` started empty.
+    let mut mt_init = BuildSpec {
+        skill_level: Some(level_20("ManaTempestPlayer")),
+        active_buffs: vec![level_20("ManaTempestPlayer")],
+        linked_supports: vec![
+            "SupportUhtredsRitePlayer".into(),
+            "ProlongedDurationSupportPlayerTwo".into(),
+        ],
+        active_buff_supports: Vec::new(),
+        ..Default::default()
+    };
+    activate(&mut mt_init, ConditionKey::OverflowingChalice);
+    let mut sess_mt = imp.session(mt_init);
+    let r_mt_before = checked(sess_mt.eval(&[CombinedDps]));
+    approx(
+        r_mt_before.buff_stats["ManaTempestPlayer"]["duration_mult"],
+        135.,
+    );
+    approx(
+        r_mt_before.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
+        1.35,
+    );
+    sess_mt.apply_patch(&BuildPatch::SetSkillGroup {
+        skill_level: level_20("SparkPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: Vec::new(),
+        linked_support_levels: Vec::new(),
+        linked_group_actives: Vec::new(),
+        active_minion: None,
+        has_squire: false,
+    });
+    let r_mt_after = checked(sess_mt.eval(&[CombinedDps]));
+    approx(
+        r_mt_after.buff_stats["ManaTempestPlayer"]["duration_mult"],
+        135.,
+    );
+    approx(
+        r_mt_after.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
+        1.35,
+    );
+}
