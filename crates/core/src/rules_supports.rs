@@ -6,8 +6,8 @@ use crate::rules::dsl::{
 };
 use crate::rules::{
     AggMode as M, BindingRegistry, ConditionKey as C, EffectOp, FlagId as F, ModKey as K,
-    ModTag as Tag, ProjectileStat as P, ScenarioVar as V, StatRef as SR, TagMask as TM,
-    TargetSel as T, UnitKind as U, ValueExpr,
+    ModTag as Tag, NamedBuff as NB, ProjectileStat as P, ScenarioVar as V, StatRef as SR,
+    TagMask as TM, TargetSel as T, UnitKind as U, ValueExpr,
 };
 use crate::types::DamageType as D;
 
@@ -357,6 +357,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_spell_echo_number_of_echo_cascades", K::SpellEchoes, FLAT, TM::SPELL | TM::CASCADABLE),
         ("base_spell_%_chance_to_echo", K::EchoChance, PERCENT, TM::SPELL | TM::CASCADABLE),
         ("restore_%_life_on_skill_use_per_1000_ms_cooldown", K::LifeOnCooldown, PERCENT, TM::NONE),
+        ("support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown", K::NamedBuffDuration(NB::OverflowingChalice), MILLISECONDS, TM::NONE),
         ("trigger_meta_gem_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_decay_decay_inflicted_+%_final", K::Decay, MORE, TM::NONE),
         ("base_decay_to_inflict_per_minute", K::Decay, PER_MINUTE, TM::DOT),
@@ -542,6 +543,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("skills_are_usable_without_mana_cost_while_surrounded", K::Flag(F::IgnoreInsufficientMana), (M::Flag, U::PercentPoints), TM::NONE, C::WhileSurrounded),
         ("support_bloodlust_melee_physical_damage_+%_final_vs_bleeding_enemies", K::Damage, MORE, TM::MELEE | TM::PHYS, C::EnemyBleeding),
         ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_8_seconds", K::Damage, MORE, TM::PROJECTILE, C::Within(V::SecondsSinceMeleeHit, 8)),
+        ("support_uhtreds_chalice_damage_+%_final_if_used_life_flask_in_past_8_seconds", K::Damage, MORE, TM::NONE, C::Within(V::SecondsSinceLifeFlaskUse, 8)),
         ("support_retreating_assault_projectile_damage_+%_final_if_melee_hit_in_past_4_seconds", K::Damage, MORE, TM::PROJECTILE, C::MeleeHitRecently),
         ("support_long_fuse_detonation_damage_+%_final", K::Damage, MORE, TM::AREA, C::DetonationHit),
         ("skill_area_of_effect_+%_final_if_sprinted_recently", K::AreaOfEffect, MORE, TM::NONE, C::SprintedRecently),

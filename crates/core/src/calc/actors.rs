@@ -686,6 +686,10 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::Flag(FlagId::DoubleAdaptationEffect) => !scope.is_src && (v0 == 0. || v0 == 1.),
             ModKey::Adaptation(AdaptationStat::GainOnHit) => roll > 0.,
             ModKey::Adaptation(AdaptationStat::Duration) if mode == AggMode::Base => roll > 0.,
+            ModKey::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice) => {
+                scope.is_src && roll > 0. && self.build.skill_cooldown_ms.is_some()
+            }
+            ModKey::PoisonReapplyChance => !scope.is_src && roll.is_finite() && roll > 0.,
             ModKey::NamedBuffDuration(_)
             | ModKey::StackGain(_)
             | ModKey::StackLoss(_)
@@ -1306,11 +1310,16 @@ pub(super) fn stage2_actor_inputs(
     if let Some(grants) = router.archon {
         inject_archon_grants(&mut router.mods, grants);
     }
+    let has_overflowing_chalice = router.mods.contains(ModKey::NamedBuffDuration(
+        crate::rules::NamedBuff::OverflowingChalice,
+    )) || buffs.iter().any(|b| b.has_overflowing_chalice());
     buffs::inject_actor_buffs(
         &mut router.mods,
         init_snap,
         has_puppet_consumer(build, buffs, ctx),
         &mut resolved.coverage_gate,
+        has_overflowing_chalice,
+        buffs,
     );
 
     let settled_weapons = settle_weapons(&build.weapons, &router.local_w, build.weapon_quality);

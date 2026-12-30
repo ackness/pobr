@@ -1242,3 +1242,86 @@ fn wave2b_lethal_venom_blocks_non_necrotic_poison_restacking() {
     assert!(r_necrotic.skill_use["poison_active_stacks"] > 1.);
     assert!(r_necrotic.metrics[&PoisonDps] > r_base.metrics[&PoisonDps]);
 }
+
+#[test]
+fn wave3_lethal_venom_poison_reapplication_steady_state() {
+    // 1. Hand-checked closed-form renewal steady state with Lethal Venom (`AscendancyShadow1Notable3`, id 22050):
+    //    faster_poison_% = 30 -> psn_f = 1.3, D = 4 / 1.3 = 40/13 s, R = 2.0/s,
+    //    T = D + 1/R = 93/26 s, lambda = 26/93 expiries/s,
+    //    nec_stacks = 0.5 * (26/93) * 16 = 208/93, per_stack = 100 * 0.2 * 1.3 = 26.0,
+    //    total_stacks = 1 + 208/93 = 301/93, PoisonDps = (301/93) * 26.0.
+    let mut b = weapon_build(100., &[POISON_ON_HIT, (common::EXTRA_POISON_STACKS, 2.)]);
+    b.weapons[0].base_aps = 2.0;
+    b.weapons[0].base_crit_pct = 0.0;
+    b.allocated_passives = vec![22050];
+    let r = checked(pack_eval(b.clone(), &[PoisonDps]));
+    let expected_stacks = 301.0 / 93.0;
+    approx(r.skill_use["poison_active_stacks"], expected_stacks);
+    approx(r.skill_use["poison_dps_per_stack"], 26.0);
+    approx(r.metrics[&PoisonDps], expected_stacks * 26.0);
+
+    // 2. Necrotic Poison (`poisons_you_inflict_can_stack_infintely`) produces 0 non-necrotic poisons,
+    //    so expiry reapplication contributes 0 extra stacks.
+    let mut necrotic_no_reapply = weapon_build(
+        100.,
+        &[
+            POISON_ON_HIT,
+            ("faster_poison_%", 30.),
+            ("cannot_poison_enemies_poisoned_by_non_necrotic_poison", 1.),
+            ("poisons_you_inflict_can_stack_infintely", 1.),
+        ],
+    );
+    necrotic_no_reapply.weapons[0].base_aps = 2.0;
+    necrotic_no_reapply.weapons[0].base_crit_pct = 0.0;
+    let r_nec_base = checked(eval_build(necrotic_no_reapply.clone(), &[PoisonDps]));
+    necrotic_no_reapply.packets.push(jewellery(
+        "reapply",
+        &[("non_necrotic_poison_%_chance_to_reapply_on_expiry", 50.)],
+    ));
+    let r_nec_with = checked(eval_build(necrotic_no_reapply, &[PoisonDps]));
+    approx(
+        r_nec_with.metrics[&PoisonDps],
+        r_nec_base.metrics[&PoisonDps],
+    );
+    approx(
+        r_nec_with.skill_use["poison_active_stacks"],
+        r_nec_base.skill_use["poison_active_stacks"],
+    );
+
+    // 3. Gas Arrow cloud (`CreatesGasCloud` + `deals_no_hit_damage`, BD#63) inflicts cloud/necrotic
+    //    poison (0 non-necrotic poisons), so Lethal Venom's reapply chance adds 0 extra stacks and
+    //    produces zero unsupported entries from passive 22050.
+    let mut gas_base = weapon_build(100., &[("faster_poison_%", 30.)]);
+    gas_base.skill_level = Some(level_20("GasArrowPlayer"));
+    gas_base.skill_set_index = 1;
+    let r_gas_base = pack_eval(gas_base, &[PoisonDps]);
+    let mut gas_lv = weapon_build(100., &[]);
+    gas_lv.skill_level = Some(level_20("GasArrowPlayer"));
+    gas_lv.skill_set_index = 1;
+    gas_lv.allocated_passives = vec![22050];
+    let r_gas_lv = pack_eval(gas_lv, &[PoisonDps]);
+    assert!(
+        !r_gas_lv
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.instance_id.0.contains("22050")),
+        "Lethal Venom passive must have zero unsupported stats: {:?}",
+        r_gas_lv.coverage_gate.unsupported
+    );
+    approx(r_gas_lv.metrics[&PoisonDps], r_gas_base.metrics[&PoisonDps]);
+    approx(r_gas_lv.skill_use["poison_active_stacks"], 1.0);
+
+    // 4. Negative reapply chance must fail closed as `unexecuted_mod_key`.
+    let mut neg = weapon_build(100., &[POISON_ON_HIT]);
+    neg.packets.push(jewellery(
+        "neg_reapply",
+        &[("non_necrotic_poison_%_chance_to_reapply_on_expiry", -10.)],
+    ));
+    let r_neg = eval_build(neg, &[PoisonDps]);
+    common::assert_rejected_stat(
+        &r_neg,
+        "unexecuted_mod_key",
+        "non_necrotic_poison_%_chance_to_reapply_on_expiry",
+    );
+}

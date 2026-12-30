@@ -534,7 +534,16 @@ impl<'a> SurvivalPass<'a> {
         use {FlagId as F, ItemCategory as Cat, ModKey as K, TagMask as TM};
         let has_puppet =
             super::has_puppet_consumer(self.build, buffs, super::build_skill_ctx(self.build, None));
-        self.snap.settle_stacks(self.mods, has_puppet);
+        let has_overflowing_chalice = self.mods.contains(K::NamedBuffDuration(
+            crate::rules::NamedBuff::OverflowingChalice,
+        )) || buffs.iter().any(|b| b.has_overflowing_chalice());
+        let has_blood_harvest = buffs.iter().any(|b| b.has_blood_harvest());
+        self.snap.settle_stacks(
+            self.mods,
+            has_puppet,
+            has_overflowing_chalice,
+            has_blood_harvest,
+        );
         let [
             mut body,
             mut helmet,
@@ -777,8 +786,16 @@ impl<'a> SurvivalPass<'a> {
         self.snap.base_evasion = base_evasion;
         let ir = if self.s.keys.ir { base_evasion } else { 0. };
         let ar = (K::Armour, K::SlotArmourPct, 0, self.build.base_armour);
-        self.s.armour_raw =
-            self.eval_slot_defence(ar, extra_base_armour + ir, false).0 + armour_total;
+        let barkskin: f64 = skills
+            .buffs
+            .iter()
+            .filter_map(|b| b.barkskin_armour(&self.snap))
+            .map(|(gained, _)| gained)
+            .sum();
+        self.s.armour_raw = self
+            .eval_slot_defence(ar, extra_base_armour + ir + barkskin, false)
+            .0
+            + armour_total;
 
         let v_def = self.mods.view(TargetSel::Player, &self.snap);
         if self.snap.has_cond(ConditionKey::IncomingProjectileAttack) {

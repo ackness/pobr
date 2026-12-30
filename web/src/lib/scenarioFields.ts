@@ -135,6 +135,8 @@ const combat = {
   ],
   gladiators_prowess: ["Master of the Arena", "竞技场大师", "競技場大師"],
   redblade_ferocity: ["Redblade Ferocity", "红刃狂猛", "紅刃狂猛"],
+  blood_harvest: ["Blood Harvest (Feasting Blade)", "鲜血收割（噬血之刃）", "鮮血收割（狂宴之刃）"],
+  overflowing_chalice: ["Overflowing Chalice", "满溢圣杯", "滿溢聖杯"],
 } satisfies Record<string, Labels>;
 
 const enemy = {
@@ -267,6 +269,16 @@ const variables = {
   dexterity_motes: ["Dexterity Motes", "美德壁垒·敏捷层数", "高尚禦盾·敏捷層數"],
   intelligence_motes: ["Intelligence Motes", "美德壁垒·智慧层数", "高尚禦盾·智慧層數"],
   wind_dancer_stacks: ["Wind Dancer Stages", "风舞者层数", "風舞者層數"],
+  attrition_seconds: [
+    "Attrition stacks (seconds in Presence)",
+    "持久鏖战层数（存在范围内秒数）",
+    "損耗層數（存在範圍內秒數）",
+  ],
+  es_lost_to_hits_recently: [
+    "Energy Shield lost to enemy hits recently",
+    "近期受敌人击中损失的能量护盾",
+    "近期因敵人擊中損失的能量護盾",
+  ],
   mountain_teachings: ["Mountain’s Teachings stacks", "山之教诲层数", "山嶺教誨層數"],
   seconds_since_mountain_teaching: ["Since last Teaching gained (s)", "距上次获得山之教诲（秒）", "距上次獲得山嶺教誨（秒）"],
   scavenged_plating_stacks: ["Scavenged Plating", "拾荒护甲层数", "拾荒護甲層數"],

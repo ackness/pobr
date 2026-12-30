@@ -74,7 +74,6 @@ fn requires_history(id: &str) -> bool {
         || id.ends_with("_snapshot_interval")
         || id.ends_with("_maximum_snapshots")
         || id.starts_with("seal_gain_")
-        || id.starts_with("skill_attrition_")
         || id.contains("_blood_tithe_")
         || id.split('_').any(|w| matches!(w, "skill" | "spell"))
             && id
@@ -87,14 +86,13 @@ fn requires_history(id: &str) -> bool {
         || id == "gain_X_killstreak_per_monster_power_on_kill"
         || id == "gain_X_reapers_touch_per_monster_power_of_slain_rare_or_unique_enemies"
         || id == "enemies_in_your_presence_gain_a_stack_of_gruelling_madness_every_second"
+        || id == "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%"
         || id.contains("_per_second_ever_")
-        || id.ends_with("_to_reapply_on_expiry")
         || id.ends_with("_while_undying");
     let previous_hits = id == "crushing_blow"
         || id.ends_with("_youve_been_hit_with_recently")
         || id.ends_with("_seconds_after_being_hit")
         || id.ends_with("_recently") && id.contains("_per_") && id.contains("_damage_taken")
-        || id.ends_with("_lost_to_enemy_hits")
         || id.ends_with("_damage_blocked_on_block")
         || id
             .split('_')

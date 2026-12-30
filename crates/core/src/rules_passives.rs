@@ -113,6 +113,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("jagged_ground_effect_+%", K::JaggedGroundEffect, INC, TM::NONE),
         ("quarterstaff_skills_that_consume_power_charges_count_as_consuming_x_additional_power_charges", K::ExtraChargesConsumed, FLAT, TM::QUARTERSTAFF | TM::POWER),
         ("cannot_poison_enemies_poisoned_by_non_necrotic_poison", K::Flag(F::NoRestackNonNecroticPoison), FLAG, TM::NONE),
+        ("non_necrotic_poison_%_chance_to_reapply_on_expiry", K::PoisonReapplyChance, PERCENT, TM::POISON),
         ("keystone_auto_invocation", K::Flag(F::AutoInvocation), FLAG, TM::NONE),
         ("keystone_giants_blood", K::Flag(F::GiantsBlood), FLAG, TM::NONE),
         ("slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM),

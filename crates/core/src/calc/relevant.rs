@@ -282,6 +282,9 @@ fn record_effect_key(
             conds.insert(C::RedbladeFerocity);
             vars.insert(V::WarcryPower);
         }
+        ModKey::NamedBuffDuration(NamedBuff::OverflowingChalice) => {
+            conds.insert(C::OverflowingChalice);
+        }
         ModKey::Flag(FlagId::GrantExecutioner) => {
             conds.insert(C::EnemyLowLife);
         }

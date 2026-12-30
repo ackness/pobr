@@ -267,19 +267,19 @@ fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
     link_buff(&mut b, id, "ProlongedDurationSupportPlayerTwo");
     set_physical_hit(&mut b, 600.);
     let run = |b: &BuildSpec| pack_eval(b.clone(), &[Armour, GuardPool]);
-    let before = run(&b);
-    assert_only_reason(&before, "complex_mechanic", 1);
+    let before = checked(run(&b));
     approx(before.metrics[&Armour], 750.);
     approx(before.metrics[&GuardPool], 0.);
     approx(before.buff_stats[id]["duration_seconds"], 8.1);
+    approx(before.buff_stats[id]["barkskin_armour_cap"], 400.);
+    approx(before.buff_stats[id]["barkskin_armour_gained"], 0.);
     // Neither current missing ES nor having blocked recently proves a previous loss amount.
     activate(&mut b, ConditionKey::BlockedRecently);
     set_var(&mut b, V::MissingEnergyShieldPct, 50.);
     b.active_buff_qualities.push(common::level_20(id));
-    let after = run(&b);
+    let after = checked(run(&b));
     assert_eq!(after.metrics, before.metrics);
-    assert_reason(&after, "complex_mechanic");
-    assert!(!after.buff_stats[id].contains_key("armour_gained"));
+    approx(after.buff_stats[id]["barkskin_armour_gained"], 0.);
 }
 
 #[test]
@@ -3786,4 +3786,241 @@ fn honourbound_righteous_bastion_and_chronomancer_phased_form_settle_defences_an
     approx(r_mc.skill_use["delayed_hit_damage_pct"], 30.);
     approx(r_mc.skill_use["delayed_hit_damage"], 300.);
     approx(r_mc.metrics[&Ehp], 1000. / 1.30);
+}
+
+#[test]
+fn wave3_barkskin_and_overflowing_chalice() {
+    use pobr_core::ScenarioVar as V;
+
+    let pack = load_pack();
+
+    // 1. BarkskinPlayer (Lv20 = 62%, Q20 = 77%): base Armour capped at equipped_armour.
+    let bark = "BarkskinPlayer";
+    let mut b = BuildSpec {
+        base_armour: 100.,
+        base_es: 1000.,
+        skip_base_implicits: true,
+        active_buffs: vec![common::level_20(bark)],
+        ..passive_build("armour", &[("global_armour_evasion_energy_shield_+%", 50.)])
+    };
+    equip_armour(&mut b, SlotKind::Armour, BODY_ARMOUR, [400., 0., 0., 0.]);
+    let r0 = checked(eval_pack(&pack, b.clone(), &[Armour]));
+    assert!(r0.relevant_vars.contains(&V::EsLostToHitsRecently));
+    approx(r0.metrics[&Armour], 750.);
+    approx(r0.buff_stats[bark]["barkskin_armour_cap"], 400.);
+    approx(r0.buff_stats[bark]["barkskin_armour_gained"], 0.);
+    approx(r0.buff_stats[bark]["duration_seconds"], 6.);
+
+    // Uncapped gain: 500 * 62% = 310 -> (100 + 400 + 310) * 1.5 = 1215.
+    let mut b_mid = b.clone();
+    set_var(&mut b_mid, V::EsLostToHitsRecently, 500.);
+    let r_mid = checked(eval_pack(&pack, b_mid, &[Armour]));
+    approx(r_mid.buff_stats[bark]["barkskin_armour_gained"], 310.);
+    approx(r_mid.metrics[&Armour], 1215.);
+
+    // Capped at equipped_armour = 400: 1000 * 62% = 620 -> min(620, 400) = 400 -> (500 + 400) * 1.5 = 1350.
+    let mut b_cap = b.clone();
+    set_var(&mut b_cap, V::EsLostToHitsRecently, 1000.);
+    let r_cap = checked(eval_pack(&pack, b_cap, &[Armour]));
+    approx(r_cap.buff_stats[bark]["barkskin_armour_gained"], 400.);
+    approx(r_cap.metrics[&Armour], 1350.);
+
+    // Q20 adds +15% (62% -> 77%): 400 * 77% = 308 -> (500 + 308) * 1.5 = 1212.
+    let mut b_q20 = b;
+    b_q20.active_buff_qualities.push(common::level_20(bark));
+    set_var(&mut b_q20, V::EsLostToHitsRecently, 400.);
+    let r_q20 = checked(eval_pack(&pack, b_q20, &[Armour]));
+    approx(r_q20.buff_stats[bark]["barkskin_armour_gained"], 308.);
+    approx(r_q20.metrics[&Armour], 1212.);
+
+    // Zero equipped armour -> cap = 0, gained = 0.
+    let mut b_naked = BuildSpec {
+        base_armour: 100.,
+        active_buffs: vec![common::level_20(bark)],
+        ..Default::default()
+    };
+    set_var(&mut b_naked, V::EsLostToHitsRecently, 1000.);
+    let r_naked = checked(eval_pack(&pack, b_naked, &[Armour]));
+    approx(r_naked.buff_stats[bark]["barkskin_armour_cap"], 0.);
+    approx(r_naked.buff_stats[bark]["barkskin_armour_gained"], 0.);
+    approx(r_naked.metrics[&Armour], 100.);
+
+    // 2. SupportUhtredsRitePlayer / OverflowingChalice on main cooldown skill (`FrostBombPlayer`, cd=6s).
+    let flask_metrics = [
+        MainHandAvgHit,
+        FlaskRecoveryMult,
+        FlaskManaRecoveryMult,
+        LifeFlaskChargesPerMin,
+        ManaFlaskChargesPerMin,
+        CharmChargesPerMin,
+    ];
+    let mut main_cd = BuildSpec {
+        skill_level: Some(common::level_20("FrostBombPlayer")),
+        equipped_bases: vec![
+            (
+                SlotKind::Flask,
+                "Metadata/Items/Flasks/FourFlaskLife7".into(),
+            ),
+            (
+                SlotKind::Flask,
+                "Metadata/Items/Flasks/FourFlaskMana7".into(),
+            ),
+            (SlotKind::Charm, "Metadata/Items/Flasks/FourCharm1".into()),
+        ],
+        ..Default::default()
+    };
+    common::link_main_support(&mut main_cd, "SupportUhtredsRitePlayer");
+    let r_off = checked(eval_pack(&pack, main_cd.clone(), &flask_metrics));
+    assert!(
+        r_off
+            .relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    assert!(r_off.relevant_vars.contains(&V::SecondsSinceLifeFlaskUse));
+    assert!(r_off.relevant_vars.contains(&V::SecondsSinceManaFlaskUse));
+    approx(r_off.skill_use["overflowing_chalice_duration_seconds"], 6.);
+    approx(r_off.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_off.metrics[&FlaskManaRecoveryMult], 100.);
+    approx(r_off.metrics[&LifeFlaskChargesPerMin], 0.);
+    approx(r_off.metrics[&ManaFlaskChargesPerMin], 0.);
+    approx(r_off.metrics[&CharmChargesPerMin], 0.);
+
+    // OverflowingChalice ON: Life & Mana flasks gain +120/min and +30% recovery; Charm stays at 0.
+    // Exact 8s Life Flask window: 6.0s (> 4s recent, < 8s) activates +20% more damage; 8.0s does not.
+    let mut main_on = main_cd.clone();
+    activate(&mut main_on, ConditionKey::OverflowingChalice);
+    set_var(&mut main_on, V::SecondsSinceLifeFlaskUse, 6.0);
+    add_stat(&mut main_on, "dur", "skill_effect_duration_+%", 50.);
+    let r_on = checked(eval_pack(&pack, main_on, &flask_metrics));
+    approx(r_on.skill_use["overflowing_chalice_duration_seconds"], 9.);
+    approx(
+        r_on.metrics[&MainHandAvgHit],
+        r_off.metrics[&MainHandAvgHit] * 1.20,
+    );
+    approx(r_on.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_on.metrics[&FlaskManaRecoveryMult], 130.);
+    approx(r_on.metrics[&LifeFlaskChargesPerMin], 120.);
+    approx(r_on.metrics[&ManaFlaskChargesPerMin], 120.);
+    approx(r_on.metrics[&CharmChargesPerMin], 0.);
+    for flask in &r_on.flasks {
+        if flask.base_id.contains("Charm") {
+            approx(flask.charges_per_minute, 0.);
+        } else {
+            approx(flask.charges_per_minute, 120.);
+        }
+    }
+
+    let mut main_expired = main_cd;
+    set_var(&mut main_expired, V::SecondsSinceLifeFlaskUse, 8.0);
+    let r_exp = checked(eval_pack(&pack, main_expired, &[MainHandAvgHit]));
+    approx(
+        r_exp.metrics[&MainHandAvgHit],
+        r_off.metrics[&MainHandAvgHit],
+    );
+
+    // 3. Without any OverflowingChalice source, toggling ConditionKey::OverflowingChalice is stripped.
+    let mut no_source = BuildSpec {
+        equipped_bases: vec![
+            (
+                SlotKind::Flask,
+                "Metadata/Items/Flasks/FourFlaskLife7".into(),
+            ),
+            (
+                SlotKind::Flask,
+                "Metadata/Items/Flasks/FourFlaskMana7".into(),
+            ),
+        ],
+        ..Default::default()
+    };
+    activate(&mut no_source, ConditionKey::OverflowingChalice);
+    let r_none = checked(eval_pack(&pack, no_source, &flask_metrics));
+    approx(r_none.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_none.metrics[&LifeFlaskChargesPerMin], 0.);
+
+    // 4. Non-cooldown main skill rejects NamedBuffDuration(OverflowingChalice) fail-closed.
+    let mut no_cd = BuildSpec {
+        skill_level: Some(common::level_20("ArcPlayer")),
+        ..Default::default()
+    };
+    no_cd.packets.push(common::skill_pkt(
+        "sup:chalice",
+        "SupportUhtredsRitePlayer",
+        &[(
+            "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown",
+            1000.,
+        )],
+    ));
+    let r_no_cd = eval_pack(&pack, no_cd, &flask_metrics);
+    assert_reason(&r_no_cd, "unexecuted_mod_key");
+
+    // 5. Buff skill with cooldown (`ManaTempestPlayer`, cd=1s + `SupportUhtredsRitePlayer`, BD#28):
+    //    reports `overflowing_chalice_duration_seconds` and grants OverflowingChalice to flasks.
+    let mut mt = BuildSpec {
+        active_buffs: vec![common::level_20("ManaTempestPlayer")],
+        equipped_bases: vec![
+            (
+                SlotKind::Flask,
+                "Metadata/Items/Flasks/FourFlaskLife7".into(),
+            ),
+            (
+                SlotKind::Flask,
+                "Metadata/Items/Flasks/FourFlaskMana7".into(),
+            ),
+            (SlotKind::Charm, "Metadata/Items/Flasks/FourCharm1".into()),
+        ],
+        ..Default::default()
+    };
+    link_buff(&mut mt, "ManaTempestPlayer", "SupportUhtredsRitePlayer");
+    activate(&mut mt, ConditionKey::OverflowingChalice);
+    add_stat(&mut mt, "dur", "skill_effect_duration_+%", 50.);
+    let r_mt = eval_pack(&pack, mt.clone(), &flask_metrics);
+    assert!(
+        r_mt.relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    assert!(
+        !r_mt.coverage_gate.unsupported.iter().any(|u| {
+            u.stat_id
+                == "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown"
+        }),
+        "OverflowingChalice buff duration stat must be modeled on ManaTempestPlayer: {:?}",
+        r_mt.coverage_gate.unsupported
+    );
+    approx(
+        r_mt.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
+        1.5,
+    );
+    approx(r_mt.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_mt.metrics[&FlaskManaRecoveryMult], 130.);
+    approx(r_mt.metrics[&LifeFlaskChargesPerMin], 120.);
+    approx(r_mt.metrics[&ManaFlaskChargesPerMin], 120.);
+    approx(r_mt.metrics[&CharmChargesPerMin], 0.);
+
+    // 6. SupportUhtredsRitePlayer adds `Duration` to a cooldown buff without native `Duration`,
+    //    so sibling `ProlongedDurationSupportPlayerTwo` scales `overflowing_chalice_duration_seconds`
+    //    (1.0 * 1.5 * 1.35 = 2.025) regardless of BTreeMap visit order.
+    link_buff(
+        &mut mt,
+        "ManaTempestPlayer",
+        "ProlongedDurationSupportPlayerTwo",
+    );
+    let r_mt_dur = eval_pack(&pack, mt, &flask_metrics);
+    approx(
+        r_mt_dur.buff_stats["ManaTempestPlayer"]["duration_mult"],
+        202.5,
+    );
+    approx(
+        r_mt_dur.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
+        2.025,
+    );
+    let unsup_ids: Vec<&str> = r_mt_dur
+        .coverage_gate
+        .unsupported
+        .iter()
+        .map(|u| u.stat_id.as_str())
+        .collect();
+    assert_eq!(
+        unsup_ids,
+        vec!["support_uhtreds_chalice_damage_+%_final_if_used_life_flask_in_past_8_seconds"]
+    );
 }
