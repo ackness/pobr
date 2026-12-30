@@ -161,7 +161,8 @@ fn pob2_real_reference_build_passive_coverage_and_attribute_scaling() {
         };
         let rep = eval_pack(&pack, build, &[MaxLife, MaxMana, CombinedDps]);
         let handled = rep.coverage_gate.modeled_slots + rep.coverage_gate.no_combat_slots;
-        let total = handled + rep.coverage_gate.unsupported.len();
+        let total =
+            handled + rep.coverage_gate.unsupported.len() + rep.coverage_gate.excluded.len();
         assert!(total > 0);
         let pct = (handled as f64) * 100.0 / (total as f64);
         assert!(

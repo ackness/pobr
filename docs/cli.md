@@ -38,9 +38,9 @@ pobr calc -b @arc.json --metrics combined_dps,max_life,fire_res --csv
 
 ```csv
 metric,value,complete,unsupported,excluded,ambiguous
-combined_dps,235.3409090909091,true,0,0
-max_life,1243,true,0,0
-fire_res,75,true,0,0
+combined_dps,235.3409090909091,true,0,0,0
+max_life,1243,true,0,0,0
+fire_res,75,true,0,0,0
 ```
 
 `import-code` writes a native `BuildSpec` to stdout. Check stderr for import warnings. Keep PoB2 item headers and base names in English. For mixed modifier lines, add `--locale-pack locale-zh-CN.json --locale-pack locale-zh-TW.json`. The game pack already includes English templates. Use `decode-code @arc.txt` to inspect the original document and keep it for editing or export.

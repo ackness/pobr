@@ -282,6 +282,10 @@ if (isMainThread) {
       await clickMain(en[tab]);
       if (tab === "calcs.attribution") await searchStats("missing_scenario_input");
       else {
+        const expectedUnsupported = unsupported.length + 1;
+        expect(find("main").textContent).toContain(
+          formatMessage("en", "results.unsupportedHeading", { count: expectedUnsupported }),
+        );
         for (const [filter, count] of [
           ["calcs.filterLive", 1],
           ["calcs.filterComplex", 1],

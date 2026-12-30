@@ -13,7 +13,7 @@ import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useBuild, type WorkbenchRoute } from "../../engine/BuildProvider";
-import { coverageCounts, formatCoverageLabel } from "../../engine/coverage";
+import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { isReward } from "../../engine/questRewards";
 import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
@@ -94,7 +94,9 @@ function SkillDamage({ fallback }: { fallback: string }) {
     const ownsMinion = gem.skillMinion || entry?.is_minion || entry?.types?.includes("Companion");
     const metric = ownsMinion ? damageMetric(combined, minion) : "combined_dps";
     const value = metric === "minion_dps" ? minion : combined;
-    const complete = current ? evalReport?.complete : row && row.complete && !row.unsupported;
+    const complete = current
+      ? Boolean(evalReport?.complete && coverageCounts(evalReport.coverage_gate).total === 0)
+      : Boolean(row && row.complete && !row.unsupported && !row.excluded);
     const rank = complete && value !== undefined ? value : -1;
     const sprite = resolveSkillSprite(manifest, gem.skillId, entry?.base_id);
     return { group, gem, index, current, metric, value, complete, rank, sprite };
@@ -385,9 +387,7 @@ export function OverviewPanel() {
   if (report && !complete) {
     const text = unsupported > 0 && excluded === 0
       ? t("overview.diagIncomplete", { count: unsupported })
-      : issues > 0
-        ? formatCoverageLabel(t, complete, unsupported, excluded)
-        : t("plan.incomplete");
+      : formatCoverageLabel(t, complete, unsupported, excluded);
     warnings.push(["coverage", text, "calcs"]);
   }
 
@@ -418,7 +418,16 @@ export function OverviewPanel() {
           <div className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
             <span>{t("overview.importBanner")}</span>
             {link("config", t("overview.importBannerConfig"))}
-            {issues > 0 && link("calcs", t("overview.importBannerUnmodeled", { count: issues }), "text-warning")}
+            {issues > 0 &&
+              link(
+                "calcs",
+                unsupported > 0 && excluded === 0
+                  ? t("overview.importBannerUnmodeled", { count: unsupported })
+                  : formatCoverageLabel(t, complete, unsupported, excluded),
+                coverageTone(complete, unsupported, excluded) === "neutral"
+                  ? "text-fg-subtle"
+                  : "text-warning",
+              )}
           </div>
           <Button
             variant="ghost" size="icon" aria-label={t("import.close")} onClick={() => setDismissed(importSummary)}

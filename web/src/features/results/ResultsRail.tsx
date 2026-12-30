@@ -7,7 +7,7 @@ import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { ENEMY_TIERS, useBuild, type EnemyTierId } from "../../engine/BuildProvider";
-import { coverageCounts, formatCoverageLabel } from "../../engine/coverage";
+import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { METRIC_IDS, type MetricId } from "../../engine/types";
@@ -166,14 +166,15 @@ export function ResultsRail() {
   const gate = report?.coverage_gate;
   const { unsupported, excluded, total: issues } = coverageCounts(gate);
   const complete = report?.complete && issues === 0;
+  const tone = coverageTone(complete, unsupported, excluded);
   const status = evalError ? (
     <span className="text-negative">{t("results.errorTitle")}</span>
   ) : !report ? (
     <span className="text-primary">{t("results.evaluating")}</span>
-  ) : complete ? (
+  ) : tone === "positive" ? (
     <span className="text-positive">{t("topbar.coverageComplete")}</span>
   ) : (
-    <span className={unsupported > 0 ? "text-warning" : "text-fg-subtle"}>
+    <span className={tone === "neutral" ? "text-fg-subtle" : "text-warning"}>
       {formatCoverageLabel(t, complete, unsupported, excluded)}
     </span>
   );

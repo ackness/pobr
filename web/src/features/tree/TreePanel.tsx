@@ -22,7 +22,7 @@ import { cn } from "../../components/ui/cn";
 import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
-import { coverageCounts } from "../../engine/coverage";
+import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatDelta } from "../../engine/format";
 import { isAllocatablePlannerNode, isVisibleTreeNode } from "../../engine/passiveGraph";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
@@ -109,7 +109,8 @@ export function TreePanel() {
   const [includeSmall, setIncludeSmall] = useState(false);
   const [selectedMetric, setMetric] = useState<MetricId>();
   const gate = evalReport?.coverage_gate;
-  const { total: issues } = coverageCounts(gate);
+  const { unsupported, excluded, total: issues } = coverageCounts(gate);
+  const treeTone = coverageTone(evalReport?.complete, unsupported, excluded);
   const metrics = evalReport?.metrics;
   const metric = selectedMetric ?? (
     (metrics?.combined_dps ?? 0) < 1 && (metrics?.minion_dps ?? 0) > 0 ? "minion_dps" : "combined_dps"
@@ -599,8 +600,18 @@ export function TreePanel() {
               ) : null}
 
               {sidebarTab !== "attr" && issues > 0 ? (
-                <p className="text-[0.6875rem] text-warning bg-warning-bg/45 border border-warning/30 rounded-app-sm px-2.5 py-2 leading-relaxed">
-                  {t("tree.baselineUnmodeledHint", { count: issues })}
+                <p
+                  className={`text-[0.6875rem] rounded-app-sm px-2.5 py-2 leading-relaxed ${
+                    treeTone === "neutral"
+                      ? "text-fg-subtle bg-surface-raised border border-border"
+                      : "text-warning bg-warning-bg/45 border border-warning/30"
+                  }`}
+                >
+                  {excluded > 0
+                    ? t("tree.baselineCoverageHint", {
+                        status: formatCoverageLabel(t, evalReport?.complete, unsupported, excluded),
+                      })
+                    : t("tree.baselineUnmodeledHint", { count: unsupported })}
                 </p>
               ) : null}
 

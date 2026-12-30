@@ -221,10 +221,13 @@ fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
             let item = item_with_slots("historic", SlotKind::Jewel, first.slots.clone());
             let (_, gate) = REGISTRY.bind_packet(&item);
             assert!(!gate.is_complete());
+            assert!(gate.unsupported.is_empty(), "{gate:?}");
+            assert_eq!(gate.excluded.len(), first.slots.len(), "{gate:?}");
             assert!(
-                gate.unsupported
+                gate.excluded
                     .iter()
-                    .all(|u| u.reason == "unmodeled_alternate_tree")
+                    .all(|u| u.reason == "unmodeled_alternate_tree"),
+                "{gate:?}"
             );
         }
     }

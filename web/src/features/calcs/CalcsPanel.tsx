@@ -3,7 +3,7 @@ import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
-import { coverageCounts, formatCoverageLabel } from "../../engine/coverage";
+import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatMetricValue } from "../../engine/format";
 import { METRIC_GROUPS, type UnsupportedEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
@@ -91,7 +91,7 @@ export function CalcsPanel() {
     <div className="space-y-5">
       <PanelHeader title={t("calcs.title")} description={t("calcs.desc")}>
         {gate && tab !== "full" && (
-          <Badge variant={complete ? "positive" : counts.unsupported > 0 ? "warning" : "neutral"}>
+          <Badge variant={coverageTone(complete, counts.unsupported, counts.excluded)}>
             <CoverageIcon className="size-3.5" aria-hidden="true" />
             {formatCoverageLabel(t, complete, counts.unsupported, counts.excluded)}
           </Badge>
@@ -204,15 +204,15 @@ export function CalcsPanel() {
             <div className="surface-card p-3 text-center">
               <div className="text-xs text-muted">
                 {t("results.unsupportedHeading", {
-                  count: gate.unsupported.length,
+                  count: counts.unsupported,
                 })}
               </div>
               <div
                 className={`text-xl font-semibold tabular-nums mt-1 ${
-                  gate.unsupported.length > 0 ? "text-warning" : "text-positive"
+                  counts.unsupported > 0 ? "text-warning" : "text-positive"
                 }`}
               >
-                {gate.unsupported.length}
+                {counts.unsupported}
               </div>
             </div>
           </div>

@@ -7,6 +7,16 @@ export function coverageCounts(gate?: CoverageGate | null) {
   return { unsupported, excluded, total: unsupported + excluded };
 }
 
+export function coverageTone(
+  complete: boolean | undefined,
+  unsupported: number,
+  excluded: number,
+): "positive" | "neutral" | "warning" {
+  if (complete && unsupported === 0 && excluded === 0) return "positive";
+  if (excluded > 0 && unsupported === 0) return "neutral";
+  return "warning";
+}
+
 export function formatCoverageLabel(
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string,
   complete: boolean | undefined,
@@ -18,5 +28,6 @@ export function formatCoverageLabel(
     return t("topbar.coverageMixed", { unsupported, excluded });
   }
   if (excluded > 0) return t("topbar.coverageExcluded", { count: excluded });
-  return t("topbar.coverageIncomplete", { count: unsupported });
+  if (unsupported > 0) return t("topbar.coverageIncomplete", { count: unsupported });
+  return t("plan.incomplete");
 }

@@ -7064,7 +7064,11 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
     assert_eq!(batch_az.complete, [false]);
     assert_eq!(
         batch_az.unsupported_counts,
-        [r_xml_az.coverage_gate.issue_count()]
+        [r_xml_az.coverage_gate.unsupported.len() + r_xml_az.coverage_gate.ambiguous.len()]
+    );
+    assert_eq!(
+        batch_az.excluded_counts,
+        [r_xml_az.coverage_gate.excluded.len()]
     );
     approx(batch_az.metric(0, 0), r_xml_az.metrics[&CombinedDps]);
 
@@ -7530,7 +7534,14 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     );
     assert_eq!(
         batch_pounce.unsupported_counts,
-        [r_pounce_xml.coverage_gate.issue_count()]
+        [
+            r_pounce_xml.coverage_gate.unsupported.len()
+                + r_pounce_xml.coverage_gate.ambiguous.len()
+        ]
+    );
+    assert_eq!(
+        batch_pounce.excluded_counts,
+        [r_pounce_xml.coverage_gate.excluded.len()]
     );
     let r_pounce_patch =
         sess_shred.eval_patched(&[patch_pounce], &[MainHandAvgHit, ArmourBreakAmount]);

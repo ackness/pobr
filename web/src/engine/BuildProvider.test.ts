@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BuildPage } from "../features/build/BuildPage";
+import { OverviewPanel } from "../features/overview/OverviewPanel";
 import { ResultsRail } from "../features/results/ResultsRail";
 import { ComparePanel } from "../features/compare/ComparePanel";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
@@ -11,6 +12,7 @@ import { SkillsPanel } from "../features/skills/SkillsPanel";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
+import { coverageTone, formatCoverageLabel } from "./coverage";
 import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
 import {
@@ -2414,4 +2416,59 @@ test("ResultsRail distinguishes excluded-only and mixed coverage statuses withou
   expect(app.container.textContent ?? "").toContain(
     formatMessage("en", "topbar.coverageMixed", { unsupported: 1, excluded: 2 }),
   );
+
+  // Legacy/trimmed remote response (`complete: false`, `unsupported: []`, `excluded` omitted)
+  // renders warning "Incomplete", never neutral "Incomplete (0)".
+  const t = (key: TranslationKey, vars?: Record<string, string | number>) => formatMessage("en", key, vars);
+  expect(formatCoverageLabel(t, false, 0, 0)).toBe(en["plan.incomplete"]);
+  expect(coverageTone(false, 0, 0)).toBe("warning");
+  nextReport = {
+    ...evaluation(500),
+    complete: false,
+    coverage_gate: { modeled_slots: 10, no_combat_slots: 0, unsupported: [], ambiguous: [] },
+  };
+  await edit(tabs.a.runEval);
+  const legacyText = app.container.textContent ?? "";
+  expect(legacyText).toContain(en["plan.incomplete"]);
+  expect(legacyText).not.toContain("Incomplete (0)");
+  expect(app.query("span.text-warning")?.textContent).toBe(en["plan.incomplete"]);
+});
+
+test("OverviewPanel import banner separates excluded-only coverage from unmodeled stats", async () => {
+  const excludedReport: EvalReport = {
+    ...evaluation(500),
+    complete: false,
+    coverage_gate: {
+      modeled_slots: 10,
+      no_combat_slots: 0,
+      unsupported: [],
+      excluded: [
+        { instance_id: "belt", stat_id: "gain_rare_monster_mods_on_kill_ms", value: 60000, reason: "in_game_random_effect" },
+        { instance_id: "jewel", stat_id: "local_unique_jewel_alternate_tree_seed", value: 42, reason: "unmodeled_alternate_tree" },
+      ],
+      ambiguous: [],
+    },
+  };
+  await using app = createWorkbench({
+    importBuildCode: async () => ({
+      build: { ...createBlankBuild(), skill_level: ["ArcPlayer", 20] },
+      summary: {
+        level: 90,
+        class_name: "Witch",
+        ascendancy_name: "",
+        passive_count: 1,
+        main_skill: "ArcPlayer",
+        equipped_items: 1,
+        unmatched_item_lines: 0,
+      },
+      meta: { skillGroups: [], activeSkillGroupId: null, vaultItems: [], slotItemIds: {}, slotItemTexts: {}, jewelSocketItemIds: {} },
+    }),
+    eval: async () => excludedReport,
+  });
+  const tabs = await app.render(h(OverviewPanel));
+  await edit(tabs.a.importBuildCode, "dummy-code");
+  await edit(tabs.a.runEval);
+  const text = app.container.textContent ?? "";
+  expect(text).toContain(formatMessage("en", "topbar.coverageExcluded", { count: 2 }));
+  expect(text).not.toContain("unmodeled stats");
 });

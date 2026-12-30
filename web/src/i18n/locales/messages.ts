@@ -1307,6 +1307,11 @@ export const messages = {
     "当前构筑有 {count} 条词条尚未建模，对比结果不完整。",
     "目前流派有 {count} 條詞綴尚未建模，比較結果不完整。",
   ],
+  "tree.baselineCoverageHint": [
+    "Coverage: {status}. Comparisons are incomplete.",
+    "覆盖状态：{status}，对比结果不完整。",
+    "覆蓋狀態：{status}，比較結果不完整。",
+  ],
   "tree.attrSetAll": ["All {attr}", "全设{attr}", "全設{attr}"],
   "tree.routeEmpty": [
     "Choose a budget to compare routes by gain per point.",
