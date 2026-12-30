@@ -286,6 +286,10 @@ pub struct BuildSpec {
     /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_group_actives: Vec<String>,
+    /// All enabled supports and levels in a multi-active main socket group before `GroupRpn`
+    /// filtering. Consumed by `Session` for incremental link updates and cleared on normalization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_group_supports: Vec<(String, u16)>,
     /// Socketed child effect -> owning meta gem and its level.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_links: BTreeMap<String, (String, u16)>,
@@ -487,6 +491,7 @@ impl Default for BuildSpec {
             linked_supports: Vec::new(),
             linked_support_levels: Vec::new(),
             linked_group_actives: Vec::new(),
+            linked_group_supports: Vec::new(),
             meta_links: BTreeMap::new(),
             active_buffs: Vec::new(),
             active_buff_qualities: Vec::new(),

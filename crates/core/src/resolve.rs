@@ -209,6 +209,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.linked_supports.is_empty()
         || !build.linked_support_levels.is_empty()
         || !build.linked_group_actives.is_empty()
+        || !build.linked_group_supports.is_empty()
         || !build.meta_links.is_empty()
         || !build.active_buffs.is_empty()
         || !build.active_buff_qualities.is_empty()
@@ -2211,6 +2212,16 @@ impl<'a> ResolveCtx<'a> {
             out.resolved_slots += before - slots.len();
             slots.retain(|s| !costs.bind(&s.stat_id, s.value));
             out.skill_costs = Some(costs);
+            // A standalone curse coexisting with a same-ID Blasphemy aura keeps its own cast
+            // costs and active-skill links while enemy curse debuffs stay owned by `active_buffs`.
+            if out.is_detached_from_meta()
+                && (has_ci(&set.skill_types, "AppliesCurse")
+                    || owner.is_some_and(|s| has_ci(&s.skill_types, "AppliesCurse")))
+            {
+                let before = slots.len();
+                slots.retain(|s| !is_curse_buff_stat(&s.stat_id));
+                out.resolved_slots += before - slots.len();
+            }
             let id = format!("active_skill:{eid}:{level}");
             self.emit_skill(
                 id,
@@ -3498,6 +3509,34 @@ fn is_expiring_enemy_curse(
             .unwrap_or_default()
             >= 1.;
     expiring && enemy_cursed && scenario.conditions.contains(&C::CurseHalfExpired)
+}
+
+fn is_curse_buff_stat(sid: &str) -> bool {
+    matches!(
+        sid,
+        "base_temporal_chains_other_buff_time_passed_+%_to_apply"
+            | "base_skill_buff_total_armour_-_to_grant"
+            | "curse_delay_duration_ms"
+            | "curse_effect_+%"
+            | "skill_curses_cannot_apply_to_targets_above_level"
+            | "base_skill_debuff_action_speed_+%_final_to_inflict"
+            | "curse_repulsion_applies_X_fragility"
+            | "repulsion_curse_when_detonated_prevent_curse_for_X_ms"
+    ) || sid
+        .strip_prefix("base_skill_buff_")
+        .or_else(|| sid.strip_prefix("base_skill_aura_buff_"))
+        .and_then(|s| s.strip_suffix("_to_apply"))
+        .is_some_and(|body| {
+            matches!(
+                body,
+                "all_elements_resistance_%"
+                    | "damage_+%_final"
+                    | "fire_damage_resistance_%"
+                    | "cold_damage_resistance_%"
+                    | "lightning_damage_resistance_%"
+                    | "chaos_damage_resistance_%"
+            )
+        })
 }
 
 #[allow(clippy::too_many_arguments)]

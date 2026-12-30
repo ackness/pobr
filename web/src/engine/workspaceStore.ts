@@ -236,7 +236,8 @@ function validStage(s: BuildStageEntry) {
     optionalMap(b.buff_group_actives, strings) &&
     [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports, b.linked_group_actives]
       .every((v) => optionalList(v, isText)) &&
-    [b.linked_support_levels, b.active_buffs, b.active_buff_qualities].every((v) => optionalList(v, namedValue)) &&
+    [b.linked_support_levels, b.linked_group_supports, b.active_buffs, b.active_buff_qualities]
+      .every((v) => optionalList(v, namedValue)) &&
     optionalList(s.weaponSetSlotIds, (set) => record(set) && optionalText(set.weapon1) && optionalText(set.weapon2) &&
       [set.w1Base, set.w2Base].every((v) => v === undefined || stringPair(v)) &&
       optionalList(set.unsupported, validUnsupported) &&
