@@ -35,6 +35,7 @@ pub(crate) struct LocalBonuses {
     pub(crate) legion_links: Vec<(String, StatSlot)>,
     exposure_links: Vec<(TagMask, String, StatSlot)>,
     added_cooldown: Option<(f64, u16)>,
+    has_cooldown: bool,
     pub(crate) arcane_surge_ms: Option<f64>,
     chalice_duration: bool,
     cost_multiplier: Option<f64>,
@@ -57,41 +58,14 @@ pub(crate) struct LocalBonuses {
 }
 
 impl LocalBonuses {
-    pub(crate) fn has_cooldown(&self, set: &SkillStatSetRecord, pack: &GamePack) -> bool {
-        self.added_cooldown.is_some()
-            || pack
-                .skill_level_slice(&set.effect_id, 0)
-                .iter()
-                .any(|lv| lv.cooldown_ms > 0)
+    pub(super) fn can_overflowing_chalice(&self, set: &SkillStatSetRecord) -> bool {
+        self.has_cooldown
+            && !has_ci(&set.skill_types, "Triggered")
+            && !has_ci(&set.skill_types, "UsedByProxy")
     }
 
-    pub(crate) fn has_chalice_duration(&self, set: &SkillStatSetRecord, pack: &GamePack) -> bool {
-        self.chalice_duration && self.has_cooldown(set, pack)
-    }
-
-    pub(crate) fn bind_overflowing_chalice(
-        &mut self,
-        set: &SkillStatSetRecord,
-        pack: &GamePack,
-        ms_per_s: f64,
-    ) -> bool {
-        if !self.has_cooldown(set, pack) || ms_per_s <= 0. {
-            return false;
-        }
-        self.mods.add(
-            TargetSel::Player,
-            K::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice),
-            super::mod_store::ModEntry {
-                skill_only: true,
-                mode: crate::AggMode::Base,
-                val: ms_per_s / 1000.,
-                req: TagMask::NONE,
-                exc: TagMask::NONE,
-                tags: Vec::new(),
-            },
-        );
-        self.count += 1;
-        true
+    pub(super) fn has_chalice_duration(&self, set: &SkillStatSetRecord) -> bool {
+        self.chalice_duration && self.can_overflowing_chalice(set)
     }
 
     pub(crate) fn curse_mult(
@@ -492,8 +466,11 @@ impl BuffInput {
             ))
     }
 
-    pub(super) fn has_blood_harvest(&self) -> bool {
-        self.blood_harvest.is_some()
+    pub(super) fn has_active_overflowing_chalice(&self, player: super::ModView<'_>) -> bool {
+        self.has_overflowing_chalice()
+            && player
+                .for_skill(&self.local.mods)
+                .has_active_overflowing_chalice(self.tags, self.cooldown_ms)
     }
 
     pub(super) fn barkskin_armour(&self, snap: &StatSnapshot) -> Option<(f64, f64)> {
@@ -661,7 +638,6 @@ impl BuffInput {
             }
         }
         self.settle_demon_form(mods, snap, survival, gate, &mut put);
-        self.clamp_attrition(snap);
         let p = mods
             .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
@@ -962,7 +938,7 @@ impl BuffInput {
         } else if self.duration.is_some()
             || l.mods.contains(K::SkillDuration)
             || l.arcane_surge_ms.is_some()
-            || self.has_overflowing_chalice()
+            || self.has_active_overflowing_chalice(p)
         {
             put("duration_mult", 100.0 * duration);
             if let Some(ms) = self.duration {
@@ -989,20 +965,6 @@ impl BuffInput {
             if let Some(ms) = self.delay {
                 put("curse_delay_seconds", ms * delay / 1000.0);
             }
-        }
-    }
-
-    fn clamp_attrition(&self, snap: &mut StatSnapshot) {
-        if let Some([_, max_seconds, _]) = self.attrition {
-            let max_s = max_seconds.max(0.);
-            let raw = snap.var(crate::ScenarioVar::AttritionSeconds);
-            let stacks = if raw.is_finite() {
-                raw.floor().clamp(0., max_s)
-            } else {
-                0.
-            };
-            snap.vars
-                .insert(crate::ScenarioVar::AttritionSeconds, stacks);
         }
     }
 

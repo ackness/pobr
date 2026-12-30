@@ -532,18 +532,9 @@ impl<'a> SurvivalPass<'a> {
         buffs: &[BuffInput],
     ) {
         use {FlagId as F, ItemCategory as Cat, ModKey as K, TagMask as TM};
-        let has_puppet =
-            super::has_puppet_consumer(self.build, buffs, super::build_skill_ctx(self.build, None));
-        let has_overflowing_chalice = self.mods.contains(K::NamedBuffDuration(
-            crate::rules::NamedBuff::OverflowingChalice,
-        )) || buffs.iter().any(|b| b.has_overflowing_chalice());
-        let has_blood_harvest = buffs.iter().any(|b| b.has_blood_harvest());
-        self.snap.settle_stacks(
-            self.mods,
-            has_puppet,
-            has_overflowing_chalice,
-            has_blood_harvest,
-        );
+        let skill_ctx = super::build_skill_ctx(self.build, None);
+        let has_puppet = super::has_puppet_consumer(self.build, buffs, skill_ctx);
+        self.snap.settle_stacks(self.mods, buffs, has_puppet);
         let [
             mut body,
             mut helmet,
@@ -869,6 +860,7 @@ impl<'a> SurvivalPass<'a> {
     fn stage3_costs_ward_and_flasks(
         &mut self,
         items: Vec<flasks::Equipped<'_>>,
+        buffs: &[BuffInput],
     ) -> Vec<FlaskReport> {
         use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
         let none = TM::NONE;
@@ -905,6 +897,14 @@ impl<'a> SurvivalPass<'a> {
         if missing_ward > 0. && max_ward > 0. {
             self.snap.conditions.insert(ConditionKey::WhileMissingWard);
         }
+        let skill_tags = super::build_skill_ctx(self.build, None)
+            | super::skill_elem_mask(&self.build.active_skill_types);
+        self.snap.settle_overflowing_chalice(
+            self.mods,
+            buffs,
+            skill_tags,
+            self.build.skill_cooldown_ms,
+        );
         let uses = flasks::settle_all(
             items,
             self.mods.view(TargetSel::Player, &self.snap),
@@ -1327,16 +1327,17 @@ impl<'a> SurvivalPass<'a> {
         // (`GameConstants::ChronomancerDelayedSelfDamageDelayMs = 4000`, CSD: "4 seconds after
         // being Damaged by an Enemy Hit, take Damage equal to {0}% of that Hit's Damage") deals
         // an extra `0.30` of that post-mitigation hit 4s later (`0.70 H + 0.21 H = 0.91 H` EHP).
-        let raw_delayed = self
-            .player()
-            .base(ModKey::DelayedHitDamagePct, TagMask::NONE)
-            / 100.;
-        let delayed_hit = if raw_delayed.is_finite() && raw_delayed > 0. {
+        let p = self.player();
+        let raw_delayed = p.base(ModKey::DelayedHitDamagePct, TagMask::NONE) / 100.;
+        let delayed_hit = if super::is_pos_finite(raw_delayed) {
             raw_delayed
         } else {
             0.
         };
-        if delayed_hit == 0. && self.mods.contains(ModKey::DelayedHitDamagePct) {
+        let has_active_delayed = delayed_hit == 0.
+            && p.entries(ModKey::DelayedHitDamagePct, TagMask::NONE)
+                .any(|e| p.entry_value(e).is_some());
+        if has_active_delayed {
             self.gate.unsupported.log0(
                 "survival",
                 "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit",
@@ -1351,11 +1352,8 @@ impl<'a> SurvivalPass<'a> {
 
         // `AscendancyDuelist2Notable10_` (Righteous Bastion): 4s Guard = % of post-mitigation
         // damage prevented on a blocked hit (`expected_enemy_hit * (1 - block_dmg_taken)`).
-        let guard_block_pct = self
-            .player()
-            .base(ModKey::GuardOnBlockPct, TagMask::NONE)
-            .max(0.);
-        if !(guard_block_pct.is_finite() && guard_block_pct > 0.) || self.out.block_chance <= 0. {
+        let guard_block_pct = self.player().base(ModKey::GuardOnBlockPct, TagMask::NONE);
+        if !super::is_pos_finite(guard_block_pct) || self.out.block_chance <= 0. {
             return delayed_hit;
         }
         let blocked_dmg = hit.map_or(0., |(_, damage)| {
@@ -1574,7 +1572,7 @@ pub(super) fn evaluate_survival(
     let mut pass = SurvivalPass::new(build, &actors.mods, snap, gate);
     pass.stage1_equipment_and_flags(&mut items, &skills.buffs);
     pass.stage2_pools_and_defences(skills);
-    let reports = pass.stage3_costs_ward_and_flasks(items);
+    let reports = pass.stage3_costs_ward_and_flasks(items, &skills.buffs);
     pass.stage4_mitigation_and_recovery(skills, active_shade);
     pass.stage5_thresholds_and_reports();
     (pass.out, pass.snap, reports)

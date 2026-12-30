@@ -282,7 +282,12 @@ fn record_effect_key(
             conds.insert(C::RedbladeFerocity);
             vars.insert(V::WarcryPower);
         }
-        ModKey::NamedBuffDuration(NamedBuff::OverflowingChalice) => {
+        ModKey::NamedBuffDuration(NamedBuff::OverflowingChalice)
+            if out
+                .actors
+                .mods
+                .contains(ModKey::NamedBuffDuration(NamedBuff::OverflowingChalice)) =>
+        {
             conds.insert(C::OverflowingChalice);
         }
         ModKey::Flag(FlagId::GrantExecutioner) => {
@@ -459,6 +464,13 @@ impl StageOutputs {
         }
         if self.survival.max_es > 0. {
             vars.insert(V::MissingEnergyShieldPct);
+        }
+        for (_, var, label) in super::skill::EXPOSURE_TRIGGERS {
+            if self.skill_use.contains_key(label)
+                || self.buff_stats.values().any(|row| row.contains_key(label))
+            {
+                vars.insert(var);
+            }
         }
         record_flask_guards(&self.flasks, pack, &mut conds, &mut vars);
 

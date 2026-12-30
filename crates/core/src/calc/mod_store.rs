@@ -460,6 +460,15 @@ impl StatSnapshot {
             }
     }
 
+    pub(super) fn within_or_recent(&self, event: ScenarioVar, seconds: f64) -> bool {
+        self.within(event, seconds)
+            || (seconds >= 4.0
+                && !self.vars.contains_key(&event)
+                && RECENT
+                    .iter()
+                    .any(|&(clock, c)| clock == event && self.has_cond(c)))
+    }
+
     pub(super) fn enemy_rating(&self, rating: Option<f64>) -> Option<f64> {
         rating.map(|v| v * (1. - self.blind_penalty))
     }
@@ -510,12 +519,7 @@ impl StatSnapshot {
                 };
                 self.within(clock, 8.) || !self.vars.contains_key(&clock) && has(cond)
             }
-            C::Within(event, seconds) => {
-                self.within(event, f64::from(seconds))
-                    || (seconds >= 4
-                        && !self.vars.contains_key(&event)
-                        && RECENT.iter().any(|&(clock, c)| clock == event && has(c)))
-            }
+            C::Within(event, seconds) => self.within_or_recent(event, f64::from(seconds)),
             C::UsedFlaskWithin(t) => [V::SecondsSinceLifeFlaskUse, V::SecondsSinceManaFlaskUse]
                 .iter()
                 .any(|&v| self.has_cond(C::Within(v, t))),
@@ -527,6 +531,9 @@ impl StatSnapshot {
                     || has(C::HitByFireRecently)
                     || has(C::HitByColdRecently)
                     || has(C::HitByLightningRecently)
+                    || self.within(V::SecondsSinceHitTaken, 4.)
+                    || self.var(V::EnemyHitsTakenRecently) >= 1.
+                    || self.var(V::EsLostToHitsRecently) > 0.
             }
             C::NotHitRecently => has(cond) && !self.has_cond(C::BeenHitRecently),
             C::HitEnemyRecently => {
@@ -765,7 +772,7 @@ fn eval_with_links(
                 let raw = snap.stat(stat) * (val / 100.0);
                 val = cap.map_or(raw, |c| raw.min(c));
             }
-            ModTag::During(since) if !snap.within(since, val) => return None,
+            ModTag::During(since) if !snap.within_or_recent(since, val) => return None,
             ModTag::BuffGrant(stat) => val = (val * snap.stat(stat)).trunc(),
             ModTag::Scale(f) => val *= f,
             ModTag::ScaleWhen(c, factor) if snap.has_cond(c) => val *= factor,

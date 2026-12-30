@@ -3039,6 +3039,26 @@ fn adaptive_skin_grants_max_resist_per_recent_elemental_hit() {
         approx(r_hit.metrics[&Evasion], 100.);
     }
 
+    // Derived `BeenHitRecently` (from `HitByFireRecently` alone) activates >= 4s `SecondsSinceHitTaken`
+    // windows (`4000ms`), while shorter `< 4s` windows (`3000ms`) remain unproven.
+    for (duration_ms, expected_speed, expects_onslaught) in
+        [(4000., 110., true), (3000., 100., false)]
+    {
+        let mut onslaught_on_hit = passive_build(
+            "hit_onslaught",
+            &[("unique_gain_onslaught_when_hit_duration_ms", duration_ms)],
+        );
+        activate(&mut onslaught_on_hit, HitByFireRecently);
+        let r_onslaught = checked(eval_pack(&pack, onslaught_on_hit, &[MovementSpeed]));
+        assert_eq!(
+            r_onslaught
+                .derived_conditions
+                .contains(&ConditionKey::Onslaught),
+            expects_onslaught
+        );
+        approx(r_onslaught.metrics[&MovementSpeed], expected_speed);
+    }
+
     // Respects the 90% hard maximum resistance cap.
     let mut capped = base;
     add_stat(
@@ -3217,18 +3237,40 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
     }
 }
 
+fn charm_pkt(id: &str, base: &str, slot: u8, trigger_stat: &str) -> pobr_core::SourcePacket {
+    let mut pkt =
+        common::entity_item_pkt(id, SlotKind::Charm, base, true, &[(trigger_stat, 1., true)]);
+    pkt.provenance.charm = Some(pobr_core::types::CharmSource {
+        slot,
+        quality: 0,
+        unique: None,
+    });
+    pkt
+}
+
+fn life_mana_charm_bases() -> Vec<(SlotKind, String)> {
+    vec![
+        (
+            SlotKind::Flask,
+            "Metadata/Items/Flasks/FourFlaskLife7".into(),
+        ),
+        (
+            SlotKind::Flask,
+            "Metadata/Items/Flasks/FourFlaskMana7".into(),
+        ),
+        (SlotKind::Charm, "Metadata/Items/Flasks/FourCharm1".into()),
+    ]
+}
+
 #[test]
-fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
-    use common::{assert_rejected_stat, entity_item_pkt, item_pkt, set_var};
+fn olroths_resolve_ward_expiry_guard() {
+    use common::{assert_rejected_stat, entity_item_pkt, item_pkt};
     use pobr_core::ScenarioVar::{MissingWardPct, SecondsSinceLifeFlaskUse};
     use pobr_core::StatSlot;
-    use pobr_core::types::CharmSource;
 
     let pack = load_pack();
     let olroth_id = "Metadata/Items/Flasks/FourFlaskLife9";
     let mana_id = "Metadata/Items/Flasks/FourFlaskMana7";
-    let charm_a = "Metadata/Items/Flasks/FourCharm1";
-    let charm_b = "Metadata/Items/Flasks/FourCharm10";
     let olroth_tuple = [
         (
             "local_unique_flask_lose_%_of_current_ward_when_flask_effect_ends",
@@ -3247,50 +3289,23 @@ fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
         ),
     ];
 
-    let mut charm_pkt_a = entity_item_pkt(
-        "charm_a",
-        SlotKind::Charm,
-        charm_a,
-        true,
-        &[("local_flask_use_on_affected_by_freeze", 1., true)],
-    );
-    charm_pkt_a.provenance.charm = Some(CharmSource {
-        slot: 1,
-        quality: 0,
-        unique: None,
-    });
-    let mut charm_pkt_b = entity_item_pkt(
-        "charm_b",
-        SlotKind::Charm,
-        charm_b,
-        true,
-        &[("local_flask_use_on_affected_by_ignite", 1., true)],
-    );
-    charm_pkt_b.provenance.charm = Some(CharmSource {
-        slot: 2,
-        quality: 0,
-        unique: None,
-    });
-
     // 800 max Ward at 25% missing -> 600 current Ward -> 300 lost -> 600 Guard for 10s after 3s flask duration.
-    // Mind Phylacteries (18280): 20% of settled MaxMana drained per usable charm.
     let mut b = BuildSpec {
         base_life: 1000.,
         base_mana: 500.,
         base_ward: 800.,
         skip_base_implicits: true,
-        allocated_passives: vec![18280],
         equipped_bases: vec![
             (SlotKind::Flask, olroth_id.into()),
             (SlotKind::Flask, mana_id.into()),
-            (SlotKind::Charm, charm_a.into()),
-            (SlotKind::Charm, charm_b.into()),
         ],
-        packets: vec![
-            entity_item_pkt("olroth", SlotKind::Flask, olroth_id, true, &olroth_tuple),
-            charm_pkt_a,
-            charm_pkt_b,
-        ],
+        packets: vec![entity_item_pkt(
+            "olroth",
+            SlotKind::Flask,
+            olroth_id,
+            true,
+            &olroth_tuple,
+        )],
         ..Default::default()
     };
     set_var(&mut b, MissingWardPct, 25.);
@@ -3298,7 +3313,7 @@ fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
     let r0 = checked(eval_pack(
         &pack,
         b.clone(),
-        &[GuardPool, MaxWard, MaxMana, PhysMaxHit],
+        &[GuardPool, MaxWard, PhysMaxHit],
     ));
     approx(r0.metrics[&MaxWard], 800.);
     approx(r0.metrics[&GuardPool], 0.);
@@ -3313,16 +3328,6 @@ fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
     approx(life_flask.on_use["ward_lost_on_expiry"], 300.);
     approx(life_flask.on_use["guard_on_expiry"], 600.);
     approx(life_flask.on_use["guard_duration_seconds"], 10.);
-    assert!(!r0.flasks[1].on_use.contains_key("expended_mana_cost"));
-    let expected_charm_mana = r0.metrics[&MaxMana] * 0.20;
-    approx(
-        r0.flasks[2].on_use["expended_mana_cost"],
-        expected_charm_mana,
-    );
-    approx(
-        r0.flasks[3].on_use["expended_mana_cost"],
-        expected_charm_mana,
-    );
 
     // Without explicit clock, `GuardActive` activates potential expiry Guard into `GuardPool` and `PhysMaxHit`.
     let mut b_toggle = b.clone();
@@ -3359,31 +3364,6 @@ fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
     approx(r_cl.flasks[0].on_use["ward_lost_on_expiry"], 600.);
     approx(r_cl.flasks[0].on_use["guard_on_expiry"], 1200.);
 
-    // CannotUseCharms (Oasis), Blood Magic (0 MaxMana), and 0 equipped charms model Mind Phylacteries
-    // cleanly without emitting bogus charm mana costs, while Blood Magic keeps full-charge charm previews.
-    let mut oasis = b.clone();
-    add_stat(&mut oasis, "oasis", "cannot_use_charms", 1.);
-    let r_oasis = checked(eval_pack(&pack, oasis, &[MaxMana]));
-    assert!(r_oasis.flasks[2].on_use.is_empty());
-    assert!(r_oasis.flasks[3].on_use.is_empty());
-
-    let mut blood_magic = b.clone();
-    add_stat(&mut blood_magic, "bm", "keystone_blood_magic", 1.);
-    blood_magic.scenario.charm_event = Some(pobr_core::CharmEvent::Freeze);
-    let r_bm = checked(eval_pack(&pack, blood_magic, &[MaxMana]));
-    approx(r_bm.metrics[&MaxMana], 0.);
-    assert!(!r_bm.flasks[2].on_use.contains_key("expended_mana_cost"));
-    assert!(!r_bm.flasks[3].on_use.contains_key("expended_mana_cost"));
-    assert!(r_bm.flasks[2].uses_from_full > 0 && r_bm.flasks[2].duration_seconds > 0.);
-    assert!(r_bm.flasks[2].triggered && !r_bm.flasks[3].triggered);
-
-    let no_charms = BuildSpec {
-        base_mana: 400.,
-        allocated_passives: vec![18280],
-        ..Default::default()
-    };
-    let _ = checked(eval_pack(&pack, no_charms, &[MaxMana]));
-
     // Fail-closed validation: partial Olroth tuple, duplicate slot, multi-life-flask ambiguity,
     // non-life-flask / passive / orphan sources, and non-positive rolls.
     for keep in 1..=2 {
@@ -3407,7 +3387,7 @@ fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
     assert_rejected_stat(&r_dup, "complex_mechanic", olroth_tuple[2].0);
     approx(r_dup.flasks[0].on_use["guard_on_expiry"], 600.);
 
-    let mut two_life = b.clone();
+    let mut two_life = b;
     two_life.equipped_bases.push((
         SlotKind::Flask,
         "Metadata/Items/Flasks/FourFlaskLife7".into(),
@@ -3484,6 +3464,79 @@ fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
         assert_eq!(r_bw.coverage_gate.modeled_slots, 0);
         assert!(!r_bw.flasks[0].on_use.contains_key("guard_on_expiry"));
     }
+}
+
+#[test]
+fn mind_phylacteries_charm_mana_drain() {
+    let pack = load_pack();
+    let mana_id = "Metadata/Items/Flasks/FourFlaskMana7";
+    let charm_a = "Metadata/Items/Flasks/FourCharm1";
+    let charm_b = "Metadata/Items/Flasks/FourCharm10";
+
+    // Mind Phylacteries (18280): 20% of settled MaxMana drained per usable charm.
+    let b = BuildSpec {
+        base_life: 1000.,
+        base_mana: 500.,
+        skip_base_implicits: true,
+        allocated_passives: vec![18280],
+        equipped_bases: vec![
+            (SlotKind::Flask, mana_id.into()),
+            (SlotKind::Charm, charm_a.into()),
+            (SlotKind::Charm, charm_b.into()),
+        ],
+        packets: vec![
+            charm_pkt(
+                "charm_a",
+                charm_a,
+                1,
+                "local_flask_use_on_affected_by_freeze",
+            ),
+            charm_pkt(
+                "charm_b",
+                charm_b,
+                2,
+                "local_flask_use_on_affected_by_ignite",
+            ),
+        ],
+        ..Default::default()
+    };
+
+    let r0 = checked(eval_pack(&pack, b.clone(), &[MaxMana]));
+    assert!(!r0.flasks[0].on_use.contains_key("expended_mana_cost"));
+    let expected_charm_mana = r0.metrics[&MaxMana] * 0.20;
+    approx(
+        r0.flasks[1].on_use["expended_mana_cost"],
+        expected_charm_mana,
+    );
+    approx(
+        r0.flasks[2].on_use["expended_mana_cost"],
+        expected_charm_mana,
+    );
+
+    // CannotUseCharms (Oasis), Blood Magic (0 MaxMana), and 0 equipped charms model Mind Phylacteries
+    // cleanly without emitting bogus charm mana costs, while Blood Magic keeps full-charge charm previews.
+    let mut oasis = b.clone();
+    add_stat(&mut oasis, "oasis", "cannot_use_charms", 1.);
+    let r_oasis = checked(eval_pack(&pack, oasis, &[MaxMana]));
+    assert!(r_oasis.flasks[1].on_use.is_empty());
+    assert!(r_oasis.flasks[2].on_use.is_empty());
+
+    let mut blood_magic = b;
+    add_stat(&mut blood_magic, "bm", "keystone_blood_magic", 1.);
+    blood_magic.scenario.charm_event = Some(pobr_core::CharmEvent::Freeze);
+    let r_bm = checked(eval_pack(&pack, blood_magic, &[MaxMana]));
+    approx(r_bm.metrics[&MaxMana], 0.);
+    assert!(!r_bm.flasks[1].on_use.contains_key("expended_mana_cost"));
+    assert!(!r_bm.flasks[2].on_use.contains_key("expended_mana_cost"));
+    assert!(r_bm.flasks[1].uses_from_full > 0 && r_bm.flasks[1].duration_seconds > 0.);
+    assert!(r_bm.flasks[1].triggered && !r_bm.flasks[2].triggered);
+
+    let no_charms = BuildSpec {
+        base_mana: 400.,
+        allocated_passives: vec![18280],
+        ..Default::default()
+    };
+    let _ = checked(eval_pack(&pack, no_charms, &[MaxMana]));
 
     let drain_stat = "drain_%_max_mana_to_activate_expended_charms";
     for (bad_v, reason) in [
@@ -3505,25 +3558,18 @@ fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
     assert_only_reason(&r_tnd, "invalid_flask_parameters", 2);
     assert_eq!(r_tnd.coverage_gate.modeled_slots, 0);
 
-    let mut charm_one = entity_item_pkt(
-        "charm_one",
-        SlotKind::Charm,
-        charm_a,
-        true,
-        &[("local_flask_use_on_affected_by_freeze", 1., true)],
-    );
-    charm_one.provenance.charm = Some(CharmSource {
-        slot: 1,
-        quality: 0,
-        unique: None,
-    });
     let mixed_drain = BuildSpec {
         base_mana: 500.,
         skip_base_implicits: true,
         equipped_bases: vec![(SlotKind::Charm, charm_a.into())],
         packets: vec![
             passive_pkt("mixed_drain", &[(drain_stat, 20.), (drain_stat, -5.)]),
-            charm_one,
+            charm_pkt(
+                "charm_one",
+                charm_a,
+                1,
+                "local_flask_use_on_affected_by_freeze",
+            ),
         ],
         ..Default::default()
     };
@@ -3535,16 +3581,41 @@ fn olroths_resolve_ward_expiry_guard_and_mind_phylacteries_charm_mana_drain() {
         r_md.flasks[0].on_use["expended_mana_cost"],
         r_md.metrics[&MaxMana] * 0.20,
     );
+
+    // Conditional charm mana drain does not false-flag `invalid_flask_parameters` when inactive.
+    let cond_drain_stat = "drain_%_max_mana_to_activate_expended_charms_while_moving";
+    let mut cond_drain = BuildSpec {
+        base_mana: 500.,
+        skip_base_implicits: true,
+        equipped_bases: vec![(SlotKind::Charm, charm_a.into())],
+        packets: vec![
+            passive_pkt("cond_drain", &[(cond_drain_stat, 20.)]),
+            charm_pkt(
+                "charm_cond",
+                charm_a,
+                1,
+                "local_flask_use_on_affected_by_freeze",
+            ),
+        ],
+        ..Default::default()
+    };
+    let r_cd_off = checked(eval_pack(&pack, cond_drain.clone(), &[MaxMana]));
+    assert!(!r_cd_off.flasks[0].on_use.contains_key("expended_mana_cost"));
+    activate(&mut cond_drain, ConditionKey::WhileMoving);
+    let r_cd_on = checked(eval_pack(&pack, cond_drain, &[MaxMana]));
+    approx(
+        r_cd_on.flasks[0].on_use["expended_mana_cost"],
+        r_cd_on.metrics[&MaxMana] * 0.20,
+    );
 }
 
 #[test]
-fn honourbound_righteous_bastion_and_chronomancer_phased_form_settle_defences_and_ehp() {
-    use common::{assert_rejected_stat, set_var};
+fn honourbound_valour_in_presence() {
     use pobr_core::ScenarioVar::ValourStacks;
 
     let pack = load_pack();
 
-    // 1. Honourbound (39210) & standalone presence Valour rate: enables +1% more Armour/Evasion per Valour
+    // Honourbound (39210) & standalone presence Valour rate: enables +1% more Armour/Evasion per Valour
     // and reports `valour_per_second_in_presence = val / 2` gated on Rare/Unique in Presence.
     let mut valour_b = BuildSpec {
         base_armour: 1000.,
@@ -3650,8 +3721,15 @@ fn honourbound_righteous_bastion_and_chronomancer_phased_form_settle_defences_an
     approx(r_sh.metrics[&Armour], 1250.);
     approx(r_sh.metrics[&Evasion], 2500.);
     approx(r_sh.skill_use["valour_per_second_in_presence"], 2.);
+}
 
-    // 2. Righteous Bastion (60095): fails closed without `enemy_hit_damage` or on non-positive roll;
+#[test]
+fn righteous_bastion_guard_on_block() {
+    use common::assert_rejected_stat;
+
+    let pack = load_pack();
+
+    // Righteous Bastion (60095): fails closed without `enemy_hit_damage` or on non-positive roll;
     // grants post-mitigation `blocked_dmg * pct` Guard gated on `BlockedRecently` & `GuardActive`.
     let mut bastion = BuildSpec {
         base_life: 1000.,
@@ -3732,8 +3810,13 @@ fn honourbound_righteous_bastion_and_chronomancer_phased_form_settle_defences_an
         checked(eval_pack(&pack, bastion, &[GuardPool])).metrics[&GuardPool],
         160.,
     );
+}
 
-    // 3. Chronomancer Phased Form (28153): 0.70 H immediate (one-shot MaxHit = 1000 / 0.70),
+#[test]
+fn chronomancer_phased_form_delayed_hit_ehp() {
+    let pack = load_pack();
+
+    // Chronomancer Phased Form (28153): 0.70 H immediate (one-shot MaxHit = 1000 / 0.70),
     // + 0.30 * 0.70 H = 0.21 H after 4s -> 0.91 H sustained drain (EHP = 1000 / 0.91).
     let mut chrono = BuildSpec {
         base_life: 1000.,
@@ -3755,16 +3838,11 @@ fn honourbound_righteous_bastion_and_chronomancer_phased_form_settle_defences_an
     approx(r_chrono.skill_use["delayed_hit_damage"], 210.);
 
     // Standalone delayed-hit stat without -30% less damage taken deals 1.00 H now + 0.30 H after 4s.
+    let delayed_stat = "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit";
     let mut standalone_delayed = BuildSpec {
         base_life: 1000.,
         skip_base_implicits: true,
-        ..passive_build(
-            "delayed_only",
-            &[(
-                "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit",
-                30.,
-            )],
-        )
+        ..passive_build("delayed_only", &[(delayed_stat, 30.)])
     };
     standalone_delayed.scenario.enemy_accuracy = Some(1000.);
     set_physical_hit(&mut standalone_delayed, 1000.);
@@ -3773,7 +3851,30 @@ fn honourbound_righteous_bastion_and_chronomancer_phased_form_settle_defences_an
     approx(r_sd.metrics[&Ehp], 1000. / 1.30);
     approx(r_sd.skill_use["delayed_hit_damage"], 300.);
 
-    let delayed_stat = "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit";
+    // Conditional delayed-hit mod must not false-flag `invalid_delayed_hit_damage` when inactive,
+    // and applies normally once its condition is active.
+    let cond_delayed_stat =
+        "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit_while_moving";
+    let mut cond_delayed = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        ..passive_build("cond_delayed", &[(cond_delayed_stat, 30.)])
+    };
+    cond_delayed.scenario.enemy_accuracy = Some(1000.);
+    set_physical_hit(&mut cond_delayed, 1000.);
+    let r_cd_off = checked(eval_pack(&pack, cond_delayed.clone(), &[PhysMaxHit, Ehp]));
+    approx(r_cd_off.metrics[&PhysMaxHit], 1000.);
+    approx(r_cd_off.metrics[&Ehp], 1000.);
+    assert!(!r_cd_off.skill_use.contains_key("delayed_hit_damage_pct"));
+    assert!(!r_cd_off.skill_use.contains_key("delayed_hit_damage"));
+
+    activate(&mut cond_delayed, ConditionKey::WhileMoving);
+    let r_cd_on = checked(eval_pack(&pack, cond_delayed, &[PhysMaxHit, Ehp]));
+    approx(r_cd_on.metrics[&PhysMaxHit], 1000.);
+    approx(r_cd_on.metrics[&Ehp], 1000. / 1.30);
+    approx(r_cd_on.skill_use["delayed_hit_damage_pct"], 30.);
+    approx(r_cd_on.skill_use["delayed_hit_damage"], 300.);
+
     for (bad_delayed, reason) in [
         (0., "invalid_delayed_hit_damage"),
         (-30., "invalid_delayed_hit_damage"),
@@ -3827,12 +3928,12 @@ fn honourbound_righteous_bastion_and_chronomancer_phased_form_settle_defences_an
 }
 
 #[test]
-fn wave3_barkskin_and_overflowing_chalice() {
+fn wave3_barkskin_armour_from_es_lost() {
     use pobr_core::ScenarioVar as V;
 
     let pack = load_pack();
 
-    // 1. BarkskinPlayer (Lv20 = 62%, Q20 = 77%): base Armour capped at equipped_armour.
+    // BarkskinPlayer (Lv20 = 62%, Q20 = 77%): base Armour capped at equipped_armour.
     let bark = "BarkskinPlayer";
     let mut b = BuildSpec {
         base_armour: 100.,
@@ -3883,7 +3984,46 @@ fn wave3_barkskin_and_overflowing_chalice() {
     approx(r_naked.buff_stats[bark]["barkskin_armour_gained"], 0.);
     approx(r_naked.metrics[&Armour], 100.);
 
-    // 2. SupportUhtredsRitePlayer / OverflowingChalice on main cooldown skill (`FrostBombPlayer`, cd=6s).
+    // Numeric hit-taken observations (`EsLostToHitsRecently`, `EnemyHitsTakenRecently`, and `< 4s`
+    // `SecondsSinceEnemyHitYou`) derive `BeenHitRecently` and suppress `NotHitRecently`, whereas an
+    // expired `SecondsSinceHitTaken >= 4s` does not.
+    let mut bark_not_hit = BuildSpec {
+        base_evasion: 100.,
+        base_es: 1000.,
+        active_buffs: vec![common::level_20(bark)],
+        ..passive_build(
+            "not_hit_ev",
+            &[("evasion_rating_+%_if_have_not_been_hit_recently", 50.)],
+        )
+    };
+    activate(&mut bark_not_hit, ConditionKey::NotHitRecently);
+    for (var, val, expects_hit, expected_ev) in [
+        (V::EsLostToHitsRecently, 500., true, 100.),
+        (V::EnemyHitsTakenRecently, 1., true, 100.),
+        (V::SecondsSinceEnemyHitYou, 2., true, 100.),
+        (V::SecondsSinceHitTaken, 5., false, 150.),
+    ] {
+        let mut case = bark_not_hit.clone();
+        set_var(&mut case, var, val);
+        let r_case = checked(eval_pack(&pack, case, &[Evasion]));
+        assert_eq!(
+            r_case
+                .derived_conditions
+                .contains(&ConditionKey::BeenHitRecently),
+            expects_hit,
+            "unexpected BeenHitRecently derivation for ({var:?}, {val})"
+        );
+        approx(r_case.metrics[&Evasion], expected_ev);
+    }
+}
+
+#[test]
+fn wave3_overflowing_chalice_flask_buff_and_duration() {
+    use pobr_core::ScenarioVar as V;
+
+    let pack = load_pack();
+
+    // 1. SupportUhtredsRitePlayer / OverflowingChalice on main cooldown skill (`FrostBombPlayer`, cd=6s).
     let flask_metrics = [
         MainHandAvgHit,
         FlaskRecoveryMult,
@@ -3894,17 +4034,7 @@ fn wave3_barkskin_and_overflowing_chalice() {
     ];
     let mut main_cd = BuildSpec {
         skill_level: Some(common::level_20("FrostBombPlayer")),
-        equipped_bases: vec![
-            (
-                SlotKind::Flask,
-                "Metadata/Items/Flasks/FourFlaskLife7".into(),
-            ),
-            (
-                SlotKind::Flask,
-                "Metadata/Items/Flasks/FourFlaskMana7".into(),
-            ),
-            (SlotKind::Charm, "Metadata/Items/Flasks/FourCharm1".into()),
-        ],
+        equipped_bases: life_mana_charm_bases(),
         ..Default::default()
     };
     common::link_main_support(&mut main_cd, "SupportUhtredsRitePlayer");
@@ -3956,18 +4086,9 @@ fn wave3_barkskin_and_overflowing_chalice() {
         r_off.metrics[&MainHandAvgHit],
     );
 
-    // 3. Without any OverflowingChalice source, toggling ConditionKey::OverflowingChalice is stripped.
+    // 2. Without any OverflowingChalice source, toggling ConditionKey::OverflowingChalice is stripped.
     let mut no_source = BuildSpec {
-        equipped_bases: vec![
-            (
-                SlotKind::Flask,
-                "Metadata/Items/Flasks/FourFlaskLife7".into(),
-            ),
-            (
-                SlotKind::Flask,
-                "Metadata/Items/Flasks/FourFlaskMana7".into(),
-            ),
-        ],
+        equipped_bases: life_mana_charm_bases(),
         ..Default::default()
     };
     activate(&mut no_source, ConditionKey::OverflowingChalice);
@@ -3975,7 +4096,7 @@ fn wave3_barkskin_and_overflowing_chalice() {
     approx(r_none.metrics[&FlaskRecoveryMult], 100.);
     approx(r_none.metrics[&LifeFlaskChargesPerMin], 0.);
 
-    // 4. Non-cooldown main skill rejects NamedBuffDuration(OverflowingChalice) fail-closed.
+    // 3. Non-cooldown main skill rejects NamedBuffDuration(OverflowingChalice) fail-closed.
     let mut no_cd = BuildSpec {
         skill_level: Some(common::level_20("ArcPlayer")),
         ..Default::default()
@@ -3991,21 +4112,11 @@ fn wave3_barkskin_and_overflowing_chalice() {
     let r_no_cd = eval_pack(&pack, no_cd, &flask_metrics);
     assert_reason(&r_no_cd, "unexecuted_mod_key");
 
-    // 5. Buff skill with cooldown (`ManaTempestPlayer`, cd=1s + `SupportUhtredsRitePlayer`, BD#28):
+    // 4. Buff skill with cooldown (`ManaTempestPlayer`, cd=1s + `SupportUhtredsRitePlayer`, BD#28):
     //    reports `overflowing_chalice_duration_seconds` and grants OverflowingChalice to flasks.
     let mut mt = BuildSpec {
         active_buffs: vec![common::level_20("ManaTempestPlayer")],
-        equipped_bases: vec![
-            (
-                SlotKind::Flask,
-                "Metadata/Items/Flasks/FourFlaskLife7".into(),
-            ),
-            (
-                SlotKind::Flask,
-                "Metadata/Items/Flasks/FourFlaskMana7".into(),
-            ),
-            (SlotKind::Charm, "Metadata/Items/Flasks/FourCharm1".into()),
-        ],
+        equipped_bases: life_mana_charm_bases(),
         ..Default::default()
     };
     link_buff(&mut mt, "ManaTempestPlayer", "SupportUhtredsRitePlayer");
@@ -4026,7 +4137,7 @@ fn wave3_barkskin_and_overflowing_chalice() {
     approx(r_mt.metrics[&ManaFlaskChargesPerMin], 120.);
     approx(r_mt.metrics[&CharmChargesPerMin], 0.);
 
-    // 6. SupportUhtredsRitePlayer adds `Duration` to a cooldown buff without native `Duration`,
+    // 5. SupportUhtredsRitePlayer adds `Duration` to a cooldown buff without native `Duration`,
     //    so sibling `ProlongedDurationSupportPlayerTwo` scales `overflowing_chalice_duration_seconds`
     //    (1.0 * 1.5 * 1.35 = 2.025) regardless of BTreeMap visit order, and ManaTempest absorbs
     //    the inert companion damage multiplier as a non-damaging buff.
@@ -4044,4 +4155,327 @@ fn wave3_barkskin_and_overflowing_chalice() {
         r_mt_dur.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
         2.025,
     );
+
+    // 6. FreeWarcry (`warcries_bypass_cooldown`) removes a warcry's cooldown, so warcry skills
+    //    (`SeismicCryPlayer` as a main skill, and `InfernalCryPlayer` as a projected/active buff)
+    //    linked with `SupportUhtredsRitePlayer` must NOT activate ghost OverflowingChalice flask
+    //    buffs, while a non-warcry cooldown buff (`ManaTempestPlayer`) still activates it.
+    let mut seismic_main = BuildSpec {
+        skill_level: Some(common::level_20("SeismicCryPlayer")),
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    common::link_main_support(&mut seismic_main, "SupportUhtredsRitePlayer");
+    activate(&mut seismic_main, ConditionKey::OverflowingChalice);
+
+    let r_seismic_cd = eval_pack(&pack, seismic_main.clone(), &flask_metrics);
+    approx(
+        r_seismic_cd.skill_use["overflowing_chalice_duration_seconds"],
+        8.,
+    );
+    approx(r_seismic_cd.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_seismic_cd.metrics[&FlaskManaRecoveryMult], 130.);
+    approx(r_seismic_cd.metrics[&LifeFlaskChargesPerMin], 120.);
+    approx(r_seismic_cd.metrics[&ManaFlaskChargesPerMin], 120.);
+
+    let mut seismic_free = seismic_main.clone();
+    add_stat(
+        &mut seismic_free,
+        "free_cry",
+        "warcries_bypass_cooldown",
+        1.,
+    );
+    let r_seismic_free = eval_pack(&pack, seismic_free.clone(), &flask_metrics);
+    assert!(
+        !r_seismic_free
+            .skill_use
+            .contains_key("overflowing_chalice_duration_seconds")
+    );
+    approx(r_seismic_free.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_seismic_free.metrics[&FlaskManaRecoveryMult], 100.);
+    approx(r_seismic_free.metrics[&LifeFlaskChargesPerMin], 0.);
+    approx(r_seismic_free.metrics[&ManaFlaskChargesPerMin], 0.);
+    approx(r_seismic_free.metrics[&CharmChargesPerMin], 0.);
+
+    // Conditional FreeWarcry suppresses main-skill OverflowingChalice only while active.
+    let mut seismic_cond_free = seismic_main;
+    add_stat(
+        &mut seismic_cond_free,
+        "cond_free_cry",
+        "warcries_bypass_cooldown_while_moving",
+        1.,
+    );
+    let r_seismic_cond_off = eval_pack(&pack, seismic_cond_free.clone(), &flask_metrics);
+    approx(
+        r_seismic_cond_off.skill_use["overflowing_chalice_duration_seconds"],
+        8.,
+    );
+    approx(r_seismic_cond_off.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_seismic_cond_off.metrics[&LifeFlaskChargesPerMin], 120.);
+    activate(&mut seismic_cond_free, ConditionKey::WhileMoving);
+    let r_seismic_cond_on = eval_pack(&pack, seismic_cond_free, &flask_metrics);
+    assert!(
+        !r_seismic_cond_on
+            .skill_use
+            .contains_key("overflowing_chalice_duration_seconds")
+    );
+    approx(r_seismic_cond_on.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_seismic_cond_on.metrics[&LifeFlaskChargesPerMin], 0.);
+
+    // Main warcry bypassed by FreeWarcry + non-warcry cooldown buff still grants OverflowingChalice.
+    let mut seismic_free_with_mt = seismic_free;
+    seismic_free_with_mt
+        .active_buffs
+        .push(common::level_20("ManaTempestPlayer"));
+    link_buff(
+        &mut seismic_free_with_mt,
+        "ManaTempestPlayer",
+        "SupportUhtredsRitePlayer",
+    );
+    let r_seismic_mt = eval_pack(&pack, seismic_free_with_mt, &flask_metrics);
+    assert!(
+        !r_seismic_mt
+            .skill_use
+            .contains_key("overflowing_chalice_duration_seconds")
+    );
+    approx(
+        r_seismic_mt.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
+        1.,
+    );
+    approx(r_seismic_mt.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_seismic_mt.metrics[&FlaskManaRecoveryMult], 130.);
+    approx(r_seismic_mt.metrics[&LifeFlaskChargesPerMin], 120.);
+    approx(r_seismic_mt.metrics[&ManaFlaskChargesPerMin], 120.);
+
+    // `InfernalCryPlayer` (projected buff warcry as main skill or explicit `active_buffs`) with
+    // `SupportUhtredsRitePlayer` is likewise suppressed by `FreeWarcry`.
+    let mut infernal_main = BuildSpec {
+        skill_level: Some(common::level_20("InfernalCryPlayer")),
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    common::link_main_support(&mut infernal_main, "SupportUhtredsRitePlayer");
+    activate(&mut infernal_main, ConditionKey::OverflowingChalice);
+    let r_inf_cd = eval_pack(&pack, infernal_main.clone(), &flask_metrics);
+    approx(
+        r_inf_cd.buff_stats["InfernalCryPlayer"]["overflowing_chalice_duration_seconds"],
+        8.,
+    );
+    approx(r_inf_cd.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_inf_cd.metrics[&LifeFlaskChargesPerMin], 120.);
+
+    add_stat(
+        &mut infernal_main,
+        "free_cry",
+        "warcries_bypass_cooldown",
+        1.,
+    );
+    let r_inf_free = eval_pack(&pack, infernal_main.clone(), &flask_metrics);
+    assert!(
+        !r_inf_free
+            .skill_use
+            .contains_key("overflowing_chalice_duration_seconds")
+    );
+    assert!(
+        !r_inf_free.buff_stats["InfernalCryPlayer"]
+            .contains_key("overflowing_chalice_duration_seconds")
+    );
+    approx(r_inf_free.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_inf_free.metrics[&FlaskManaRecoveryMult], 100.);
+    approx(r_inf_free.metrics[&LifeFlaskChargesPerMin], 0.);
+    approx(r_inf_free.metrics[&ManaFlaskChargesPerMin], 0.);
+
+    let mut infernal_free_with_mt = infernal_main;
+    infernal_free_with_mt
+        .active_buffs
+        .push(common::level_20("ManaTempestPlayer"));
+    link_buff(
+        &mut infernal_free_with_mt,
+        "ManaTempestPlayer",
+        "SupportUhtredsRitePlayer",
+    );
+    let r_inf_mt = eval_pack(&pack, infernal_free_with_mt, &flask_metrics);
+    assert!(
+        !r_inf_mt.buff_stats["InfernalCryPlayer"]
+            .contains_key("overflowing_chalice_duration_seconds")
+    );
+    approx(
+        r_inf_mt.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
+        1.,
+    );
+    approx(r_inf_mt.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_inf_mt.metrics[&LifeFlaskChargesPerMin], 120.);
+
+    // 7. Stage 3 settlement order: Stage 2 derived `OnLowLife` (`MissingLifePct = 70.`) activates
+    //    `warcries_bypass_cooldown_while_on_low_life` and suppresses ghost `OverflowingChalice`,
+    //    whereas `keystone_blood_magic` zeroes `max_mana` in Stage 1 so toggled `OnLowMana` does
+    //    NOT falsely trigger `warcries_bypass_cooldown_while_on_low_mana`.
+    let mut seismic_low_life = BuildSpec {
+        skill_level: Some(common::level_20("SeismicCryPlayer")),
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    common::link_main_support(&mut seismic_low_life, "SupportUhtredsRitePlayer");
+    activate(&mut seismic_low_life, ConditionKey::OverflowingChalice);
+    set_var(&mut seismic_low_life, V::MissingLifePct, 70.);
+    add_stat(
+        &mut seismic_low_life,
+        "ll_free_cry",
+        "warcries_bypass_cooldown_while_on_low_life",
+        1.,
+    );
+    let r_seismic_ll = eval_pack(&pack, seismic_low_life, &flask_metrics);
+    assert!(
+        !r_seismic_ll
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.instance_id.0.contains("SupportUhtredsRitePlayer"))
+    );
+    assert!(
+        !r_seismic_ll
+            .skill_use
+            .contains_key("overflowing_chalice_duration_seconds")
+    );
+    approx(r_seismic_ll.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_seismic_ll.metrics[&FlaskManaRecoveryMult], 100.);
+    approx(r_seismic_ll.metrics[&LifeFlaskChargesPerMin], 0.);
+    approx(r_seismic_ll.metrics[&ManaFlaskChargesPerMin], 0.);
+
+    let mut seismic_bm_low_mana = BuildSpec {
+        skill_level: Some(common::level_20("SeismicCryPlayer")),
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    common::link_main_support(&mut seismic_bm_low_mana, "SupportUhtredsRitePlayer");
+    activate(&mut seismic_bm_low_mana, ConditionKey::OverflowingChalice);
+    activate(&mut seismic_bm_low_mana, ConditionKey::OnLowMana);
+    add_stat(&mut seismic_bm_low_mana, "bm", "keystone_blood_magic", 1.);
+    add_stat(
+        &mut seismic_bm_low_mana,
+        "lm_free_cry",
+        "warcries_bypass_cooldown_while_on_low_mana",
+        1.,
+    );
+    let r_seismic_bm = eval_pack(&pack, seismic_bm_low_mana, &flask_metrics);
+    assert!(
+        !r_seismic_bm
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.instance_id.0.contains("SupportUhtredsRitePlayer"))
+    );
+    approx(
+        r_seismic_bm.skill_use["overflowing_chalice_duration_seconds"],
+        8.,
+    );
+    approx(r_seismic_bm.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_seismic_bm.metrics[&FlaskManaRecoveryMult], 130.);
+    approx(r_seismic_bm.metrics[&LifeFlaskChargesPerMin], 120.);
+    approx(r_seismic_bm.metrics[&ManaFlaskChargesPerMin], 120.);
+
+    // 8. Per-resolved-level cooldown + `single_grant` routing + Triggered/UsedByProxy rejection:
+    //    Lv20 `TriggeredElementalDischargePlayer` (`cooldown_ms == 0` at Lv20, `Triggered`) fails closed.
+    let mut discharge = BuildSpec {
+        active_buffs: vec![common::level_20("TriggeredElementalDischargePlayer")],
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    link_buff(
+        &mut discharge,
+        "TriggeredElementalDischargePlayer",
+        "SupportUhtredsRitePlayer",
+    );
+    activate(&mut discharge, ConditionKey::OverflowingChalice);
+    let r_discharge = eval_pack(&pack, discharge, &flask_metrics);
+    common::assert_rejected_stat(
+        &r_discharge,
+        "unmodeled_buff_support",
+        "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown",
+    );
+    assert!(
+        !r_discharge
+            .relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    approx(r_discharge.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_discharge.metrics[&LifeFlaskChargesPerMin], 0.);
+
+    // `ConvalescencePlayer` routes `SupportUhtredsRitePlayer` to its `single_grant`
+    // (`ConvalescenceActivePlayer`, Lv20 `cooldown_ms = 30000` * `1000ms / 1000ms` = `30.0s`).
+    let mut conv = BuildSpec {
+        active_buffs: vec![common::level_20("ConvalescencePlayer")],
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    link_buff(&mut conv, "ConvalescencePlayer", "SupportUhtredsRitePlayer");
+    activate(&mut conv, ConditionKey::OverflowingChalice);
+    let r_conv = checked(eval_pack(&pack, conv, &flask_metrics));
+    assert!(
+        r_conv
+            .relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    approx(
+        r_conv.buff_stats["ConvalescenceActivePlayer"]["overflowing_chalice_duration_seconds"],
+        30.,
+    );
+    approx(r_conv.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_conv.metrics[&FlaskManaRecoveryMult], 130.);
+    approx(r_conv.metrics[&LifeFlaskChargesPerMin], 120.);
+    approx(r_conv.metrics[&ManaFlaskChargesPerMin], 120.);
+
+    // Triggered cooldown main skill (`MetaCastOnFreezePlayer` + `FrostBombPlayer`) and
+    // `UsedByProxy` cooldown buff (`MirageArcherSpawnPlayer`) reject `OverflowingChalice`
+    // and never unlock `ConditionKey::OverflowingChalice`.
+    let mut triggered_fb = BuildSpec {
+        skill_level: Some(common::level_20("FrostBombPlayer")),
+        trigger_group: Some(pobr_core::TriggerGroup {
+            owner: common::level_20("MetaCastOnFreezePlayer"),
+            quality: 0,
+            others: vec![],
+        }),
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    common::link_main_support(&mut triggered_fb, "SupportUhtredsRitePlayer");
+    activate(&mut triggered_fb, ConditionKey::OverflowingChalice);
+    let r_trig_fb = eval_pack(&pack, triggered_fb, &flask_metrics);
+    common::assert_rejected_stat(
+        &r_trig_fb,
+        "unexecuted_mod_key",
+        "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown",
+    );
+    assert!(
+        !r_trig_fb
+            .relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    approx(r_trig_fb.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_trig_fb.metrics[&LifeFlaskChargesPerMin], 0.);
+
+    let mut mirage_proxy = BuildSpec {
+        active_buffs: vec![common::level_20("MirageArcherSpawnPlayer")],
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    link_buff(
+        &mut mirage_proxy,
+        "MirageArcherSpawnPlayer",
+        "SupportUhtredsRitePlayer",
+    );
+    activate(&mut mirage_proxy, ConditionKey::OverflowingChalice);
+    let r_mirage = eval_pack(&pack, mirage_proxy, &flask_metrics);
+    common::assert_rejected_stat(
+        &r_mirage,
+        "unmodeled_buff_support",
+        "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown",
+    );
+    assert!(
+        !r_mirage
+            .relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    approx(r_mirage.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_mirage.metrics[&LifeFlaskChargesPerMin], 0.);
 }
