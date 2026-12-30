@@ -132,14 +132,12 @@ impl super::StatSnapshot {
         };
         let support_interval = p.base(K::AncestralInterval, ctx);
         let support_timed = support_interval > 0. && p.base(K::AncestralUses, ctx) >= 1.;
-        let (timed, interval) = if support_timed {
-            (true, support_interval)
-        } else if local > 0. {
-            (true, local)
+        let interval = if support_timed {
+            support_interval
         } else {
-            (false, 0.)
+            local
         };
-        if timed {
+        if interval > 0. {
             out.insert("ancestral_interval_seconds".into(), interval);
         }
         let parry = p.base(K::BoostsOnParry, ctx);
@@ -156,7 +154,7 @@ impl super::StatSnapshot {
                 && self.within(V::SecondsSinceParryConsumed, duration);
         }
         let alternate = p.flag(F::AlternateSlam, ctx) && self.var(V::PriorSlams).floor() % 2. == 1.;
-        let ready = timed && self.boost_ready(V::SecondsSinceAncestralBoost, interval);
+        let ready = self.boost_ready(V::SecondsSinceAncestralBoost, interval);
         if !(ready || alternate || pending || p.flag(F::AncestralReady, ctx))
             || (ctx & (T::TOTEM | T::TRIGGERED)) != T::NONE
             || has_ci(types, "UsedByProxy")
@@ -531,6 +529,29 @@ impl ModView<'_> {
         }
     }
 
+    fn defiler_use(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
+        use crate::ScenarioVar::DefilerStacks;
+        if !ctx.contains(T::BONE) {
+            return;
+        }
+        let gain = self.base(K::StackGain(DefilerStacks), T::NONE);
+        if gain > 0. && can_hit && self.snap.has_cond(crate::ConditionKey::EnemyRareOrUnique) {
+            row.insert("defiler_on_bone_hit_rare_unique_pct".into(), gain.min(100.));
+        }
+        let stacks = self.snap.var(DefilerStacks);
+        if stacks >= 1. && self.flag(F::BoneSpellConsumesDefiler, ctx) {
+            row.insert("defiler_consumed_on_use".into(), 1.);
+            row.insert("expected_defiler_left".into(), stacks - 1.);
+        }
+    }
+
+    pub(super) fn rage_on_hit(self, ctx: T) -> f64 {
+        if self.flag(F::CannotGainRageDuringUse, ctx) {
+            return 0.;
+        }
+        self.eval(K::GainOnHit, ctx | T::RAGE, 0.).max(0.)
+    }
+
     /// Per-event chances are not sustained buffs. Use the actual number of eligible kills.
     pub(super) fn event_rewards(
         self,
@@ -540,6 +561,7 @@ impl ModView<'_> {
     ) {
         use crate::ScenarioVar as V;
         let can_hit = build.can_hit() && !self.snap.inhibited;
+        self.defiler_use(ctx, can_hit, row);
         let kills = self.snap.var(V::EnemiesKilledRecently).floor().max(0.);
         // The monster grants these extra charges. Fixed rewards from the killing skill are separate.
         let charges = self.inc(K::EnemyChargesGranted, T::FLASK);

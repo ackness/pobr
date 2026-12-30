@@ -85,7 +85,7 @@ pub(super) mod debuff;
 mod hits;
 mod links;
 pub(crate) use debuff::{debuff, debuff_input};
-pub(crate) use links::curse_ground;
+pub(crate) use links::{SupportBindings, curse_ground};
 pub(super) mod marks;
 mod named;
 mod remnants;

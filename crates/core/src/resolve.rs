@@ -10,7 +10,7 @@ pub(crate) mod reservation;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::calc::buffs::{BuffInput, LocalBonuses};
+use crate::calc::buffs::{BuffInput, LocalBonuses, SupportBindings};
 use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord};
 use crate::plugins::{Cadigan, Shade};
@@ -3038,19 +3038,6 @@ impl<'a> ResolveCtx<'a> {
             && has_ci(&buff.skill_types, "InbuiltTrigger")
             && !has_any_cost(buff)
             && has_any_cost(owner);
-        #[derive(Default)]
-        struct BoundFlags {
-            any: bool,
-            non_cost: bool,
-            non_hit: bool,
-        }
-        impl BoundFlags {
-            fn mark(&mut self, is_hit: bool, is_cost: bool) {
-                self.any = true;
-                self.non_cost |= !is_cost;
-                self.non_hit |= !is_hit;
-            }
-        }
         for (i, (set, eligible)) in sets.into_iter().zip(eligible).enumerate() {
             // Only links applicable to the mark affect this projection of the attack.
             if granted_mark && !eligible {
@@ -3071,9 +3058,9 @@ impl<'a> ResolveCtx<'a> {
             if eligible {
                 bonus.local.bind_pairs(buff, set, &mut slots);
             }
-            let mut buff_flags = BoundFlags::default();
+            let mut buff_flags = SupportBindings::default();
             if slots.len() < before_n {
-                buff_flags.mark(false, false);
+                buff_flags.direct = true;
             }
             let after_buff_pairs = slots.len();
             let child_ok = child_links.get(i).copied().unwrap_or(false);
@@ -3083,9 +3070,9 @@ impl<'a> ResolveCtx<'a> {
             {
                 local.bind_pairs(child, set, &mut slots);
             }
-            let mut child_flags = BoundFlags::default();
+            let mut child_flags = SupportBindings::default();
             if slots.len() < after_buff_pairs {
-                child_flags.mark(false, false);
+                child_flags.direct = true;
             }
             let on_charged = charged_ok.get(i).copied().unwrap_or(false);
             let shock_buff_ok =
@@ -3115,46 +3102,28 @@ impl<'a> ResolveCtx<'a> {
                 if v == 0.0 {
                     continue;
                 }
-                let bind = |local: &mut LocalBonuses, target, flags: &mut BoundFlags| {
-                    let hit_before = local.hit_link_count();
-                    let cost_before = local.cost_link_count();
-                    if !local.bind(
-                        &slot,
-                        target,
-                        self.registry,
-                        pack,
-                        Some((&instance, distance)),
-                    ) {
-                        return false;
-                    }
-                    flags.mark(
-                        local.hit_link_count() > hit_before,
-                        local.cost_link_count() > cost_before,
-                    );
-                    true
-                };
                 if self.registry.grants_player_buff(id) && player_ok {
                     player.push(slot);
                     if eligible || !child_ok {
-                        buff_flags.mark(false, false);
+                        buff_flags.direct = true;
                     } else {
-                        child_flags.mark(false, false);
+                        child_flags.direct = true;
                     }
                 } else if id == "curse_effect_+%" && eligible && has("AppliesCurse") {
                     bonus.curse += v;
-                    buff_flags.mark(false, false);
+                    buff_flags.direct = true;
                 } else if id == "aura_effect_+%" && eligible && (has("Aura") || has("Banner")) {
                     bonus.aura += v;
-                    buff_flags.mark(false, false);
+                    buff_flags.direct = true;
                 } else if id == "offering_spells_effect_+%" && eligible && has("Offering") {
                     bonus.offering += v;
-                    buff_flags.mark(false, false);
+                    buff_flags.direct = true;
                 } else if id == "support_buffed_heralds_buff_effect_+%_final"
                     && eligible
                     && has("Herald")
                 {
                     bonus.herald_mult *= (1.0 + v / 100.0).max(0.0);
-                    buff_flags.mark(false, false);
+                    buff_flags.direct = true;
                 } else if id == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
                     && self.has_life_reserved_link(bf, sup)
                     || (eligible || child_ok)
@@ -3172,66 +3141,60 @@ impl<'a> ResolveCtx<'a> {
                         )
                 {
                     if eligible || on_charged || !child_ok {
-                        buff_flags.mark(false, false);
+                        buff_flags.direct = true;
                     } else {
-                        child_flags.mark(false, false);
+                        child_flags.direct = true;
                     }
-                } else if eligible && bind(&mut bonus.local, buff, &mut buff_flags) {
-                } else if let Some((child, local)) = &mut bonus.granted
-                    && child_ok
-                    && bind(local, child, &mut child_flags)
-                {
                 } else {
-                    pending.push(slot);
+                    let link = (instance.as_str(), distance);
+                    let bound = eligible
+                        && buff_flags.bind(
+                            &mut bonus.local,
+                            &slot,
+                            buff,
+                            self.registry,
+                            pack,
+                            link,
+                        )
+                        || child_ok
+                            && bonus.granted.as_mut().is_some_and(|(child, local)| {
+                                child_flags.bind(local, &slot, child, self.registry, pack, link)
+                            });
+                    if !bound {
+                        pending.push(slot);
+                    }
                 }
             }
-            if buff_flags.non_cost {
-                bonus.local.mark_cost_companions(&instance);
-            }
-            if child_flags.non_cost
-                && let Some((_, local)) = &mut bonus.granted
-            {
-                local.mark_cost_companions(&instance);
+            buff_flags.finish_costs(&mut bonus.local, &instance);
+            if let Some((_, local)) = &mut bonus.granted {
+                child_flags.finish_costs(local, &instance);
             }
             let player_bound = !player.is_empty();
             let child_damages = damaging_grants.iter().any(|links| links[i]);
-            let buff_hit_link = (!buff_flags.non_hit).then_some(instance.as_str());
-            let child_hit_link = (!child_flags.non_hit).then_some(instance.as_str());
             for slot in pending {
-                let bound_inert = (shock_buff_ok
+                let bound_inert = shock_buff_ok
                     && player_bound
-                    && bonus.local.bind_charged_mark_shock_inert(&slot))
-                    || (eligible
-                        && buff_flags.any
-                        && ((!buff_part_damages
-                            && !child_damages
-                            && bonus.local.bind_companion_inert(
+                    && bonus.local.bind_charged_mark_shock_inert(&slot)
+                    || eligible
+                        && buff_flags.bind_companion(
+                            &mut bonus.local,
+                            &slot,
+                            buff,
+                            self.registry,
+                            pack,
+                            (&instance, buff_part_damages || child_damages),
+                        )
+                    || child_ok
+                        && bonus.granted.as_mut().is_some_and(|(child, local)| {
+                            child_flags.bind_companion(
+                                local,
                                 &slot,
-                                buff,
+                                child,
                                 self.registry,
                                 pack,
-                            ))
-                            || bonus.local.bind_zero_cost_companion_inert(
-                                &slot,
-                                buff,
-                                self.registry,
-                                pack,
-                                buff_hit_link,
-                            )))
-                    || bonus.granted.as_mut().is_some_and(|(child, local)| {
-                        child_ok
-                            && child_flags.any
-                            && ((!child_part_damages
-                                && !child_damages
-                                && local.bind_companion_inert(&slot, child, self.registry, pack))
-                                || local.bind_zero_cost_companion_inert(
-                                    &slot,
-                                    child,
-                                    self.registry,
-                                    pack,
-                                    child_hit_link,
-                                ))
-                    });
+                                (&instance, child_part_damages || child_damages),
+                            )
+                        });
                 if !bound_inert {
                     self.unsup.unbound(
                         instance.clone(),

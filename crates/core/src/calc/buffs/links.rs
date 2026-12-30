@@ -41,6 +41,74 @@ pub(crate) fn curse_ground(set: &SkillStatSetRecord) -> Option<Ground> {
 const CHALICE_DURATION: &str =
     "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown";
 
+/// Track a support separately on its host and its granted skill. A hit-only
+/// companion roll must wait for the same hit before it counts as covered.
+#[derive(Default)]
+pub(crate) struct SupportBindings {
+    pub direct: bool,
+    hit: bool,
+    cost: bool,
+}
+
+impl SupportBindings {
+    pub fn bind(
+        &mut self,
+        local: &mut LocalBonuses,
+        slot: &StatSlot,
+        set: &SkillStatSetRecord,
+        registry: &BindingRegistry,
+        pack: &GamePack,
+        link: (&str, bool),
+    ) -> bool {
+        let hits = local.hit_links.len();
+        let costs = local.cost_links.len();
+        let cosmetic = local.cosmetic;
+        if !local.bind(slot, set, registry, pack, Some(link)) {
+            return false;
+        }
+        if local.hit_links.len() > hits {
+            self.hit = true;
+        } else if local.cost_links.len() > costs {
+            self.cost = true;
+        } else if local.cosmetic == cosmetic {
+            self.direct = true;
+        }
+        true
+    }
+
+    pub fn finish_costs(&self, local: &mut LocalBonuses, source: &str) {
+        if self.cost && (self.direct || self.hit) {
+            for (_, _, paired) in local
+                .cost_links
+                .iter_mut()
+                .rev()
+                .take_while(|(id, ..)| id == source)
+            {
+                *paired = true;
+            }
+        }
+    }
+
+    pub fn bind_companion(
+        &self,
+        local: &mut LocalBonuses,
+        slot: &StatSlot,
+        set: &SkillStatSetRecord,
+        registry: &BindingRegistry,
+        pack: &GamePack,
+        (source, damaging): (&str, bool),
+    ) -> bool {
+        if !(self.direct || self.hit || self.cost) {
+            return false;
+        }
+        if !damaging && local.bind_companion_inert(slot, set, registry, pack) {
+            return true;
+        }
+        let hit_only = self.hit && !self.direct && !self.cost;
+        local.bind_zero_cost_companion_inert(slot, set, registry, pack, hit_only.then_some(source))
+    }
+}
+
 fn is_cost_mod(op: &EffectOp) -> bool {
     matches!(
         op,
@@ -392,7 +460,7 @@ impl LocalBonuses {
         ok
     }
 
-    pub fn bind_companion_inert(
+    fn bind_companion_inert(
         &mut self,
         slot: &StatSlot,
         set: &SkillStatSetRecord,
@@ -446,22 +514,6 @@ impl LocalBonuses {
         inert
     }
 
-    pub fn hit_link_count(&self) -> usize {
-        self.hit_links.len()
-    }
-
-    pub fn cost_link_count(&self) -> usize {
-        self.cost_links.len()
-    }
-
-    pub fn mark_cost_companions(&mut self, source: &str) {
-        for (id, _, companion) in &mut self.cost_links {
-            if id == source {
-                *companion = true;
-            }
-        }
-    }
-
     pub fn is_cost_only_slots(registry: &BindingRegistry, slots: &[StatSlot]) -> bool {
         let mut any = false;
         for slot in slots {
@@ -479,7 +531,7 @@ impl LocalBonuses {
         any
     }
 
-    pub fn bind_zero_cost_companion_inert(
+    fn bind_zero_cost_companion_inert(
         &mut self,
         slot: &StatSlot,
         set: &SkillStatSetRecord,

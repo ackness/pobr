@@ -11789,88 +11789,61 @@ fn innate_knockback_limits_settle_while_unverified_distance_scaling_fails_closed
 }
 
 #[test]
-fn crossbow_reload_ammo_bolt_pierce_and_barrage_blockers() {
-    // 1. Hand-checked instant reload and ammo conservation math on a 2.0 APS, 1000ms reload cycle.
-    let mut xbow = physical(100.0);
-    xbow.weapons[0].base_aps = 2.0;
-    xbow.skill_reload_time_ms = Some(1000.0);
-    assert_values(xbow.clone(), [(CombinedAps, 1.0 / 1.5)]);
+fn crossbow_reload_time_is_paid_only_for_consumed_bolts() {
+    const INSTANT: &str = "%_chance_for_crossbow_reload_to_be_instant";
+    const CONSERVE: &str = "crossbow_attack_%_chance_to_not_consume_ammo";
+    const RECENT: &str = "crossbow_attack_%_chance_to_not_consume_ammo_if_reloaded_recently";
+    let mut xbow = physical(100.);
+    xbow.weapons[0].base_aps = 2.;
+    xbow.skill_reload_time_ms = Some(1000.);
+    let rate = |b, aps| assert_values(b, [(CombinedAps, aps)]);
+    rate(xbow.clone(), 1. / 1.5);
+    for (stat, field) in [
+        (INSTANT, "instant_reload_chance_pct"),
+        (CONSERVE, "ammo_conservation_chance_pct"),
+    ] {
+        let mut b = xbow.clone();
+        add_stat(&mut b, "first", stat, 30.);
+        approx(rate(b.clone(), 1. / 1.2).skill_use[field], 30.);
+        add_stat(&mut b, "second", stat, 70.);
+        approx(rate(b, 2.).skill_use[field], 100.);
+    }
 
-    let mut instant = xbow.clone();
-    add_stat(
-        &mut instant,
-        "inst",
-        "%_chance_for_crossbow_reload_to_be_instant",
-        30.0,
-    );
-    let r_inst = checked(eval_build(instant.clone(), &[CombinedAps]));
-    approx(r_inst.metrics[&CombinedAps], 1.0 / 1.2);
-    approx(r_inst.skill_use["instant_reload_chance_pct"], 30.0);
-
-    add_stat(
-        &mut instant,
-        "inst_full",
-        "%_chance_for_crossbow_reload_to_be_instant",
-        70.0,
-    );
-    let r_inst_full = checked(eval_build(instant, &[CombinedAps]));
-    approx(r_inst_full.metrics[&CombinedAps], 2.0);
-    approx(r_inst_full.skill_use["instant_reload_chance_pct"], 100.0);
-
-    // Conditional ammo conservation requires ReloadedRecently; inactive leaves cycle unchanged.
-    let mut conserve = xbow.clone();
-    add_stat(
-        &mut conserve,
-        "reusable",
-        "crossbow_attack_%_chance_to_not_consume_ammo_if_reloaded_recently",
-        30.0,
-    );
-    let r_inactive = checked(eval_build(conserve.clone(), &[CombinedAps]));
+    add_stat(&mut xbow, "recent", RECENT, 30.);
+    let inactive = rate(xbow.clone(), 1. / 1.5);
     assert!(
-        r_inactive
+        inactive
             .relevant_conditions
             .contains(&ConditionKey::ReloadedRecently)
     );
-    approx(r_inactive.metrics[&CombinedAps], 1.0 / 1.5);
     assert!(
-        !r_inactive
+        !inactive
             .skill_use
             .contains_key("ammo_conservation_chance_pct")
     );
+    activate(&mut xbow, ConditionKey::ReloadedRecently);
+    approx(
+        rate(xbow.clone(), 1. / 1.2).skill_use["ammo_conservation_chance_pct"],
+        30.,
+    );
 
-    activate(&mut conserve, ConditionKey::ReloadedRecently);
-    let r_active = checked(eval_build(conserve.clone(), &[CombinedAps]));
-    approx(r_active.metrics[&CombinedAps], 1.0 / 1.2);
-    approx(r_active.skill_use["ammo_conservation_chance_pct"], 30.0);
-
-    // Combined: 2 bolts, 50% conservation (4 expected shots), 30% instant reload (0.7s expected reload).
+    // Two bolts with 50% conservation yield four shots per 0.7s expected reload.
     add_passives(
-        &mut conserve,
+        &mut xbow,
         "combo",
         &[
-            ("base_number_of_crossbow_bolts", 2.0),
-            ("crossbow_attack_%_chance_to_not_consume_ammo", 20.0),
-            ("%_chance_for_crossbow_reload_to_be_instant", 30.0),
+            ("base_number_of_crossbow_bolts", 2.),
+            (CONSERVE, 20.),
+            (INSTANT, 30.),
         ],
     );
-    let r_combo = checked(eval_build(conserve, &[CombinedAps]));
-    approx(r_combo.metrics[&CombinedAps], 4.0 / 2.7);
-    approx(r_combo.skill_use["instant_reload_chance_pct"], 30.0);
-    approx(r_combo.skill_use["ammo_conservation_chance_pct"], 50.0);
+    let combined = rate(xbow, 4. / 2.7);
+    approx(combined.skill_use["instant_reload_chance_pct"], 30.);
+    approx(combined.skill_use["ammo_conservation_chance_pct"], 50.);
+}
 
-    // 100% ammo conservation never reloads.
-    let mut infinite_ammo = xbow;
-    add_stat(
-        &mut infinite_ammo,
-        "inf",
-        "crossbow_attack_%_chance_to_not_consume_ammo",
-        100.0,
-    );
-    let r_inf = checked(eval_build(infinite_ammo, &[CombinedAps]));
-    approx(r_inf.metrics[&CombinedAps], 2.0);
-    approx(r_inf.skill_use["ammo_conservation_chance_pct"], 100.0);
-
-    // 2. Pack crossbow, Full Salvo, Fresh Clip / Rapid Clip, and bolt pierce.
+#[test]
+fn crossbow_ammo_and_reload_counts_keep_their_own_windows() {
     let pack = load_pack();
     let xbow_base = first_crossbow(&pack).expect("pack must contain a crossbow");
     let xbow_item = weapon_without_implicits(&xbow_base.id);
@@ -11879,53 +11852,23 @@ fn crossbow_reload_ammo_bolt_pierce_and_barrage_blockers() {
         ..xbow_item.clone()
     };
 
-    // Full Salvo: scales crossbow damage by floored count, zero when unset, inert on non-crossbow.
+    let stat = "crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds";
+    let var = ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds;
     let mut salvo = xbow_item.clone();
-    add_stat(
-        &mut salvo,
-        "salvo",
-        "crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds",
-        25.0,
-    );
-    let r_salvo_0 = checked(eval_pack(&pack, salvo.clone(), &[MainHandAvgHit]));
-    assert!(
-        r_salvo_0
-            .relevant_vars
-            .contains(&ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds)
-    );
-    set_var(
-        &mut salvo,
-        ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds,
-        3.9,
-    );
-    let r_salvo_3 = checked(eval_pack(&pack, salvo.clone(), &[MainHandAvgHit]));
-    approx(
-        r_salvo_3.metrics[&MainHandAvgHit],
-        r_salvo_0.metrics[&MainHandAvgHit] * 1.75,
-    );
-    set_var(
-        &mut salvo,
-        ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds,
-        -2.0,
-    );
-    approx(
-        checked(eval_pack(&pack, salvo, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
-        r_salvo_0.metrics[&MainHandAvgHit],
-    );
-
-    let mut non_xbow_salvo = physical(100.0);
-    add_stat(
-        &mut non_xbow_salvo,
-        "salvo",
-        "crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds",
-        25.0,
-    );
-    set_var(
-        &mut non_xbow_salvo,
-        ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds,
-        4.0,
-    );
-    assert_hit(non_xbow_salvo, 100.0);
+    add_stat(&mut salvo, "salvo", stat, 25.);
+    let base = checked(eval_pack(&pack, salvo.clone(), &[MainHandAvgHit]));
+    assert!(base.relevant_vars.contains(&var));
+    for (count, factor) in [(3.9, 1.75), (-2., 1.)] {
+        set_var(&mut salvo, var, count);
+        assert_pack_values(
+            &pack,
+            salvo.clone(),
+            [(MainHandAvgHit, base.metrics[&MainHandAvgHit] * factor)],
+        );
+    }
+    let mut non_bow = physical_with(100., "salvo", &[(stat, 25.)]);
+    set_var(&mut non_bow, var, 4.);
+    assert_hit(non_bow, 100.);
 
     // Fresh Clip (8s, 1%/bolt) & Rapid Clip (4s, 2%/bolt) on a real crossbow skill.
     for (support, var, count, expected_mult) in [
@@ -11953,7 +11896,7 @@ fn crossbow_reload_ammo_bolt_pierce_and_barrage_blockers() {
         );
     }
 
-    // GalvanicRoundsAmmoPlayer (BD 100) + Rapid Clip + crossbow passives settle cleanly.
+    // GalvanicRoundsAmmoPlayer + Rapid Clip + crossbow passives settle cleanly.
     let mut ammo_build = with_support(
         xbow_skill("GalvanicRoundsAmmoPlayer", 21),
         "SupportFreshClipPlayerTwo",
@@ -12024,8 +11967,16 @@ fn crossbow_reload_ammo_bolt_pierce_and_barrage_blockers() {
         checked(eval_pack(&pack, spell_clip, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
         spell_base.metrics[&MainHandAvgHit],
     );
+}
 
-    // 3. Crossbow bolt pierce applies to crossbow bolt skills and rejects grenades / spells.
+#[test]
+fn crossbow_bolt_pierce_excludes_grenades_and_keeps_barrage_explicit() {
+    let pack = load_pack();
+    let base = first_crossbow(&pack).unwrap();
+    let xbow_skill = |id: &str, level| BuildSpec {
+        skill_level: Some((id.into(), level)),
+        ..weapon_without_implicits(&base.id)
+    };
     let mut bolt_pierce = xbow_skill("MeleeCrossbowPlayer", 20);
     add_stat(
         &mut bolt_pierce,
@@ -12040,7 +11991,7 @@ fn crossbow_reload_ammo_bolt_pierce_and_barrage_blockers() {
     );
     approx(r_bolt.skill_use["pierce_targets"], 1.0);
 
-    // Unverified crossbow_barrage_* and base_knockback_distance stay fail-closed on BD 101.
+    // Unverified crossbow_barrage_* and base_knockback_distance stay fail-closed on the basic bolt.
     for stat in [
         "projectiles_crossbow_barrage",
         "crossbow_barrage_attack_time_ratio_%",
@@ -12070,7 +12021,7 @@ fn crossbow_reload_ammo_bolt_pierce_and_barrage_blockers() {
         );
     }
 
-    // Grenades (BD 96, 99) keep crossbow_barrage_* fail-closed and ignore crossbow reload passives.
+    // Grenades keep crossbow_barrage_* fail-closed and ignore crossbow reload passives.
     for grenade_id in ["OilGrenadePlayer", "ExplosiveGrenadePlayer"] {
         let mut g = xbow_skill(grenade_id, 20);
         add_stat(
@@ -12187,34 +12138,23 @@ fn local_weapon_ancestral_boost_applies_only_to_actual_strike_and_owning_hand() 
     }
 
     // Fail-closed: dual-wielding on a Strike, competing AncestralInterval, non-weapon, Squire, invalid roll.
-    let mut dw_strike = strike.clone();
-    dw_strike
-        .equipped_bases
-        .push((WeaponOff, ENDGAME_SWORD.into()));
-    assert_rejected_stat(
-        &pack_eval(dw_strike, &[MainHandAvgHit]),
-        "unexecuted_mod_key",
-        TIMER,
-    );
-
+    let mut dual = strike.clone();
+    dual.equipped_bases.push((WeaponOff, ENDGAME_SWORD.into()));
     let mut competing = strike.clone();
     link_main_support(&mut competing, "SupportAncestralCallPlayer");
-    assert_rejected_stat(
-        &pack_eval(competing, &[MainHandAvgHit]),
-        "unexecuted_mod_key",
-        TIMER,
-    );
-
-    let mut bad_passive = skill("MeleeSpearPlayer", 20);
-    bad_passive.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
-    bad_passive.skip_base_implicits = true;
-    add_passives(&mut bad_passive, "bad_anc", &[(TIMER, 6000.)]);
-    assert_rejected_stat(
-        &pack_eval(bad_passive, &[MainHandAvgHit]),
-        "unexecuted_mod_key",
-        TIMER,
-    );
-
+    strike.skip_base_implicits = true;
+    let mut passive = strike.clone();
+    add_stat(&mut passive, "bad_anc", TIMER, 6000.);
+    strike
+        .packets
+        .push(local_roll("zero-anc", WeaponMain, TIMER, 0.));
+    for invalid in [dual, competing, passive, strike] {
+        assert_rejected_stat(
+            &pack_eval(invalid, &[MainHandAvgHit]),
+            "unexecuted_mod_key",
+            TIMER,
+        );
+    }
     let mut bad_squire = physical(100.);
     bad_squire.squire_weapons.push(main_hand(50., 1., 0.));
     bad_squire.packet_targets.insert("sq-anc".into(), 2);
@@ -12223,18 +12163,6 @@ fn local_weapon_ancestral_boost_applies_only_to_actual_strike_and_owning_hand() 
         .push(local_roll("sq-anc", WeaponMain, TIMER, 6000.));
     assert_rejected_stat(
         &eval_build(bad_squire, &[MainHandAvgHit]),
-        "unexecuted_mod_key",
-        TIMER,
-    );
-
-    let mut bad_zero = skill("MeleeSpearPlayer", 20);
-    bad_zero.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
-    bad_zero.skip_base_implicits = true;
-    bad_zero
-        .packets
-        .push(local_roll("zero-anc", WeaponMain, TIMER, 0.));
-    assert_rejected_stat(
-        &pack_eval(bad_zero, &[MainHandAvgHit]),
         "unexecuted_mod_key",
         TIMER,
     );
@@ -12249,7 +12177,7 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
     const LOCAL_CB: &str = "local_ambushing_strikes_inflict_corrupted_blood_%_damage_dealt";
     const PHYS_CB: &str = "local_inflict_%_of_physical_damage_as_corrupted_blood_on_hit";
 
-    // 1. Hand-checked Lucky Ambushing damage + global Ambushing Corrupted Blood on owning hand only.
+    // Hand-checked Lucky Ambushing damage + global Ambushing Corrupted Blood on owning hand only.
     let dagger_spec = |slot| WeaponSpec {
         slot,
         base_phys_min: 100.,
@@ -12309,7 +12237,7 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
         375. * 0.35,
     );
 
-    // 2. Local Ambushing Corrupted Blood isolates to the owning hand and combines cleanly with Phys-only CB.
+    // Local Ambushing Corrupted Blood isolates to the owning hand and combines cleanly with Phys-only CB.
     let mut dw_local_cb = BuildSpec {
         weapons: vec![dagger_spec(WeaponMain), dagger_spec(WeaponOff)],
         packets: vec![
@@ -12341,7 +12269,7 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
             .contains_key("off_hand_corrupted_blood_inflicted_on_hit")
     );
 
-    // 3. Locked pack integration: Ornate Knife + Ritual Dagger on Viper Strike, Malice passive on Sandblast,
+    // Locked pack integration: Ornate Knife + Ritual Dagger on Viper Strike, Malice passive on Sandblast,
     // and DoesNotBreakStealth (`EtherealKnivesPlayer`) stays unable to Ambush.
     let mut viper = skill("ViperStrikePlayer", 20);
     viper.equipped_bases = vec![
@@ -12440,7 +12368,7 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
             .contains_key("off_hand_corrupted_blood_inflicted_on_hit")
     );
 
-    // 4. Spells do not gain Ambushing Attack Corrupted Blood or local Ambushing Lucky Damage.
+    // Spells do not gain Ambushing Attack Corrupted Blood or local Ambushing Lucky Damage.
     let mut sp = fire_spell();
     add_passives(&mut sp, "sp-cb", &[(GLOBAL_CB, 30.)]);
     activate(&mut sp, ConditionKey::Ambushing);
@@ -12451,7 +12379,7 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
             .contains_key("corrupted_blood_inflicted_on_hit")
     );
 
-    // 5. Fail-closed: local_* on global Player passive or Squire, or non-positive/invalid values.
+    // Fail-closed: local_* on global Player passive or Squire, or non-positive/invalid values.
     for stat in [LOCAL_LUCKY, LOCAL_CB] {
         let mut bad_global = physical(100.);
         add_passives(&mut bad_global, "bad-global", &[(stat, 1.)]);
@@ -12483,12 +12411,8 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
     );
 }
 
-#[test]
-fn defiler_bones_buff_family() {
-    use MetricId::{CritChance, DotDamageTakenMult, Ehp, FireMaxHit, MainHandAvgHit, PhysMaxHit};
-    use ScenarioVar::DefilerStacks;
-
-    let phys_spell = |types: &[&str]| BuildSpec {
+fn defiler_spell(types: &[&str]) -> BuildSpec {
+    BuildSpec {
         base_life: 1000.,
         skip_base_implicits: true,
         active_skill_types: types.iter().map(|s| (*s).into()).collect(),
@@ -12499,11 +12423,13 @@ fn defiler_bones_buff_family() {
             ..Default::default()
         }),
         ..Default::default()
-    };
+    }
+}
 
-    // 1. Real passives 4810 (Crypt Keeper), 33229 (Bone Armour), 26563 (Bone Spike):
-    //    default unset stacks (0) grant zero combat bonus and fabricate no corpse uptime.
-    let mut non_bone = phys_spell(&["Spell", "Physical", "Hit"]);
+#[test]
+fn defiler_stacks_scale_physical_spells_and_mitigate_physical_hits() {
+    use ScenarioVar::DefilerStacks;
+    let mut non_bone = defiler_spell(&["Spell", "Physical", "Hit"]);
     non_bone.allocated_passives = vec![4810, 33229, 26563];
     let r0 = checked(pack_eval(
         non_bone.clone(),
@@ -12531,7 +12457,7 @@ fn defiler_bones_buff_family() {
             .contains(&ConditionKey::ConsumedCorpseRecently)
     );
 
-    // 2. Active Defiler on a non-Bone Physical Spell (as in builds 132/134/136/137):
+    // Active Defiler on a non-Bone Physical Spell (as in builds 132/134/136/137):
     //    10% more Physical Spell damage (constant across 1..=10 stacks) + -150 flat Physical Hit
     //    damage taken, while Bone Spike (+30% crit / consume 1) stays inactive for non-Bone spells.
     for (raw_stacks, expected_stacks) in [(1., 1.), (5., 5.), (15., 10.)] {
@@ -12560,11 +12486,12 @@ fn defiler_bones_buff_family() {
         approx(r.metrics[&Ehp], 1000. * 500. / 350.);
         assert!(!r.skill_use.contains_key("defiler_consumed_on_use"));
     }
+}
 
-    // 3. Bone Spell (native `Bone` + `Spell`, e.g. BoneCagePlayer & synthetic Bone Spell):
-    //    receives both Defiler's 10% more Physical Spell damage and Bone Spike's +30% increased
-    //    Critical Hit Chance, and reports 1 Defiler consumed on use.
-    let mut bone_spell = phys_spell(&["Bone", "Spell", "Physical", "Hit"]);
+#[test]
+fn bone_spells_consume_one_defiler_for_critical_chance() {
+    use ScenarioVar::DefilerStacks;
+    let mut bone_spell = defiler_spell(&["Bone", "Spell", "Physical", "Hit"]);
     bone_spell.allocated_passives = vec![4810, 33229, 26563];
     let r_bone_0 = checked(pack_eval(bone_spell.clone(), &[MainHandAvgHit, CritChance]));
     approx(r_bone_0.metrics[&MainHandAvgHit], 100.);
@@ -12598,7 +12525,7 @@ fn defiler_bones_buff_family() {
     approx(r_blast_2.skill_use["defiler_consumed_on_use"], 1.);
     approx(r_blast_2.skill_use["expected_defiler_left"], 1.);
 
-    // 4. Ineligible skill types: Fire Spell and Physical Attack get neither 10% more Physical
+    // Ineligible skill types: Fire Spell and Physical Attack get neither 10% more Physical
     //    Spell damage nor Bone Spike crit; non-Spell Bone skill does not trigger Bone Spike.
     let mut fire = fire_spell();
     fire.allocated_passives = vec![4810, 26563];
@@ -12615,10 +12542,11 @@ fn defiler_bones_buff_family() {
     approx(r_atk.metrics[&MainHandAvgHit], 100.);
     approx(r_atk.metrics[&CritChance], 0.10);
     assert!(!r_atk.skill_use.contains_key("defiler_consumed_on_use"));
+}
 
-    // 5. Moderate Osteomancy Affinity stats: magnitude scales Defiler's 10% more Physical Spell
-    //    damage (truncated) without scaling Bone Armour's -150 flat Physical Hit taken; max raises
-    //    cap to 12; Bone skill damage applies only to Bone skills; on-hit chance acts as a source.
+#[test]
+fn osteomancy_scales_defiler_magnitude_and_caps_stacks() {
+    use ScenarioVar::DefilerStacks;
     let affinity = [
         ("bones_buff_effect_+%", 10.),
         ("bone_skill_damage_+%", 12.),
@@ -12628,7 +12556,7 @@ fn defiler_bones_buff_family() {
             10.,
         ),
     ];
-    let mut aff_bone = phys_spell(&["Bone", "Spell", "Physical", "Hit"]);
+    let mut aff_bone = defiler_spell(&["Bone", "Spell", "Physical", "Hit"]);
     aff_bone.allocated_passives = vec![33229];
     add_passives(&mut aff_bone, "aff15", &affinity);
     set_var(&mut aff_bone, DefilerStacks, 15.);
@@ -12658,7 +12586,7 @@ fn defiler_bones_buff_family() {
         10.,
     );
 
-    let mut aff_non_bone = phys_spell(&["Spell", "Physical", "Hit"]);
+    let mut aff_non_bone = defiler_spell(&["Spell", "Physical", "Hit"]);
     add_passives(&mut aff_non_bone, "aff15", &affinity);
     activate(&mut aff_non_bone, ConditionKey::EnemyRareOrUnique);
     set_var(&mut aff_non_bone, DefilerStacks, 2.);
@@ -12669,10 +12597,12 @@ fn defiler_bones_buff_family() {
             .skill_use
             .contains_key("defiler_on_bone_hit_rare_unique_pct")
     );
+}
 
-    // 6. Fail-closed & no ghost state: without any Defiler gain source, standalone Bone Armour,
-    //    Bone Spike, max cap, or magnitude modifiers grant zero bonus and hide `DefilerStacks`.
-    let mut sourceless = phys_spell(&["Bone", "Spell", "Physical", "Hit"]);
+#[test]
+fn defiler_requires_a_source_and_valid_consumption_flags() {
+    use ScenarioVar::DefilerStacks;
+    let mut sourceless = defiler_spell(&["Bone", "Spell", "Physical", "Hit"]);
     sourceless.allocated_passives = vec![33229, 26563];
     add_passives(
         &mut sourceless,
@@ -12696,11 +12626,11 @@ fn defiler_bones_buff_family() {
         "skill_consume_bones_buff_to_gain_critical_strike_chance_+%",
         "skill_has_consumed_bones_buff_for_critical_strike_chance_+%",
     ] {
-        let mut b = phys_spell(&["Bone", "Spell", "Physical"]);
+        let mut b = defiler_spell(&["Bone", "Spell", "Physical"]);
         add_stat(&mut b, "orphan", orphan, 1.);
         assert_rejected_stat(&pack_eval(b, &[CritChance]), "unmapped_stat_id", orphan);
     }
-    let mut bad_flag = phys_spell(&["Bone", "Spell", "Physical"]);
+    let mut bad_flag = defiler_spell(&["Bone", "Spell", "Physical"]);
     add_passives(
         &mut bad_flag,
         "bad_flag",
@@ -12726,7 +12656,7 @@ fn defiler_bones_buff_family() {
         (2., "unexecuted_mod_key"),
         (f64::NAN, "non_finite_value"),
     ] {
-        let mut bad_int = phys_spell(&["Spell", "Physical"]);
+        let mut bad_int = defiler_spell(&["Spell", "Physical"]);
         add_stat(
             &mut bad_int,
             "bad_int",
@@ -12740,7 +12670,7 @@ fn defiler_bones_buff_family() {
         );
     }
 
-    // 7. ScenarioInput JSON round-trip preserves `defiler_stacks`.
+    // The scenario must survive a save and reload.
     let mut sc = pobr_core::ScenarioInput::default();
     sc.vars.insert(DefilerStacks, 4.);
     let json = serde_json::to_string(&sc).unwrap();
@@ -12750,11 +12680,11 @@ fn defiler_bones_buff_family() {
 }
 
 #[test]
-fn buff_link_granted_child_mastery_ice_bite_and_secondary_hit_supports() {
-    use ConditionKey::{Above90PctMana, EnemyIgnited, EnemyUnique};
+fn granted_skills_receive_matching_masteries_and_ice_bite() {
+    use ConditionKey::EnemyUnique;
     let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
 
-    // 1. Granted-child Mastery gem-level supports (`FrostflameReservationPlayer`, `ExplosiveTransmutationPlayer`).
+    // Granted-child Mastery gem-level supports (`FrostflameReservationPlayer`, `ExplosiveTransmutationPlayer`).
     let no_unsup = |r: pobr_core::EvalReport| {
         assert!(
             r.coverage_gate.unsupported.is_empty() && r.coverage_gate.ambiguous.is_empty(),
@@ -12803,7 +12733,7 @@ fn buff_link_granted_child_mastery_ice_bite_and_secondary_hit_supports() {
         213.5,
     );
 
-    // 2. Granted-child `BuffOwner` player buff (`FrostflameReservationPlayer` + `SupportIceBitePlayerTwo`).
+    // Granted-child `BuffOwner` player buff (`FrostflameReservationPlayer` + `SupportIceBitePlayerTwo`).
     let mut ib = physical(100.);
     ib.active_buffs.push(level_20(ff));
     link_buff(&mut ib, ff, "SupportIceBitePlayerTwo");
@@ -12836,9 +12766,13 @@ fn buff_link_granted_child_mastery_ice_bite_and_secondary_hit_supports() {
     common::equip_bow(&mut karui_b);
     let armed_karui = checked(run(karui_b));
     assert!(armed_karui.buff_stats[stone]["main_hand_avg_hit"] > 0.);
+}
 
-    // 3. Tagged `ConvertOrGain` (`SupportImmolatePlayer`) & Stun buildup (`SupportStunPlayerThree`)
-    //    on eligible secondary hits, fail-closed on unarmed/spell/non-hit skills.
+#[test]
+fn secondary_hit_supports_require_a_compatible_damage_source() {
+    use ConditionKey::EnemyIgnited;
+    let ff = "FrostflameReservationPlayer";
+    let run = |b| pack_eval(b, &[MainHandAvgHit]);
     let wd = "WindDancerPlayer";
     let wd_hit = "TriggeredWindDancerPlayer";
     let mut wd_base = fire_spell();
@@ -12916,8 +12850,13 @@ fn buff_link_granted_child_mastery_ice_bite_and_secondary_hit_supports() {
         "unmodeled_buff_support",
         "non_skill_base_all_damage_%_to_gain_as_fire_with_attacks_vs_burning_enemies",
     );
+}
 
-    // 4. Zero-cost / non-duration companion stats and granted-mark parent cost supports.
+#[test]
+fn zero_cost_and_duration_modifiers_require_a_matching_primary_effect() {
+    use ConditionKey::Above90PctMana;
+    let karui = "CulturalBannerKaruiPlayer";
+    let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
     let aa = "ArcticArmourPlayer";
     let mut aa_b = fire_spell();
     aa_b.active_buffs.push(level_20(aa));

@@ -321,12 +321,7 @@ impl super::ModView<'_> {
                 put(name, pct.min(100.));
             }
         }
-        let rage_on_hit = if self.flag(FlagId::CannotGainRageDuringUse, ctx) {
-            0.
-        } else {
-            self.eval(ModKey::GainOnHit, ctx | TagMask::RAGE, 0.)
-                .max(0.)
-        };
+        let rage_on_hit = self.rage_on_hit(ctx);
         if rage_on_hit > 0. {
             put("minion_rage_on_hit", rage_on_hit);
         }

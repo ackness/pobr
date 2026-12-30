@@ -665,13 +665,7 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::AncestralInterval | ModKey::VampiricBoostInterval
         ) && target == TargetSel::SelfItem
         {
-            return self.local_strike_boost_applicable(
-                scope,
-                bound,
-                key,
-                v0,
-                key == ModKey::AncestralInterval,
-            );
+            return self.local_strike_boost_applicable(scope, bound, key, v0);
         }
         if target == TargetSel::Shade {
             if key == ModKey::ExtraLimit && roll.fract() != 0. {
@@ -1130,7 +1124,6 @@ impl<'a> ActorBuildCtx<'a> {
         bound: &BoundEffect,
         key: ModKey,
         v0: f64,
-        allow_non_strike: bool,
     ) -> Applicability {
         if scope.is_squire_pkt || !is_pos_finite(v0) {
             return Applicability::Reject("unexecuted_mod_key");
@@ -1144,7 +1137,7 @@ impl<'a> ActorBuildCtx<'a> {
             && !has_type("UsedByProxy")
             && (key != ModKey::AncestralInterval || !has_type("CannotSpiritStrike"));
         if !strike_eligible {
-            return if allow_non_strike {
+            return if key == ModKey::AncestralInterval {
                 Applicability::Allow
             } else {
                 Applicability::Reject("unexecuted_mod_key")

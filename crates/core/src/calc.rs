@@ -902,36 +902,6 @@ fn settle_impact(
     primary.unwrap_or_default()
 }
 
-fn settle_defiler_use(
-    build: &BuildSpec,
-    actors: &ActorInputs,
-    snap: &StatSnapshot,
-    ctx: TagMask,
-    skill_use: &mut BTreeMap<String, f64>,
-) {
-    let player = actors.mods.view(TargetSel::Player, snap);
-    let on_hit = player.base(ModKey::StackGain(ScenarioVar::DefilerStacks), TagMask::NONE);
-    if on_hit > 0.
-        && ctx.matches(TagMask::BONE, TagMask::NONE)
-        && build.can_hit()
-        && snap.has_cond(ConditionKey::EnemyRareOrUnique)
-    {
-        skill_use.insert(
-            "defiler_on_bone_hit_rare_unique_pct".into(),
-            on_hit.clamp(0., 100.),
-        );
-    }
-    if ctx.matches(TagMask::BONE | TagMask::SPELL, TagMask::NONE)
-        && player.flag(FlagId::BoneSpellConsumesDefiler, ctx)
-    {
-        let stacks = snap.var(ScenarioVar::DefilerStacks);
-        if stacks >= 1. {
-            skill_use.insert("defiler_consumed_on_use".into(), 1.);
-            skill_use.insert("expected_defiler_left".into(), (stacks - 1.).max(0.));
-        }
-    }
-}
-
 fn settle_pre_hit_state(
     pctx: PipelineCtx<'_>,
     resolved: &mut ResolvedBuild,
@@ -968,7 +938,6 @@ fn settle_pre_hit_state(
         &build.active_skill_types,
         skill_use,
     );
-    settle_defiler_use(build, actors, snap, ctx, skill_use);
     settle_barrage_and_ash(build, actors, snap, ctx);
 
     let player = actors.mods.view(TargetSel::Player, snap);
@@ -2274,14 +2243,11 @@ fn apply_xbow_reload_cap(
     if conserve_pct > 0.0 {
         row.insert("ammo_conservation_chance_pct".into(), conserve_pct);
     }
-    let expected_reload_s = reload_s * (1.0 - instant_pct / 100.0);
-    let consume_prob = 1.0 - conserve_pct / 100.0;
-    if consume_prob <= 0.0 || expected_reload_s <= 0.0 {
-        return combined_aps;
-    }
-    // Each shot consumes ammo with probability (1 - q), giving bolts / (1 - q) expected shots per clip.
-    let expected_shots = bolts / consume_prob;
-    combined_aps.min(expected_shots / (expected_shots / combined_aps + expected_reload_s))
+    // A shot only contributes reload time if it uses ammo and the reload takes time.
+    let reload_per_shot = reload_s * (1. - instant_pct / 100.) * (1. - conserve_pct / 100.) / bolts;
+    (combined_aps.recip() + reload_per_shot)
+        .recip()
+        .min(combined_aps)
 }
 
 fn stage4_rates(
