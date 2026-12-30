@@ -376,6 +376,21 @@ pub(super) fn route_grant(
     };
     b.active_buff_supports
         .retain(|(bf, sup)| bf != host || keep_meta_only(sup));
+    // A second support-granted hit can also claim a main-hit link. Its eligibility
+    // alone does not make that link a modifier of the non-hitting parent.
+    if owner.additional_granted_effects.is_empty() && owner.minion_skill_types.is_empty() {
+        let direct = super::grant_rpn_links(owner, links);
+        let (selected, conflict) = eval_actor_rpn(&b.active_skill_types, links, false);
+        for (i, claim) in applies.iter_mut().enumerate() {
+            if selected[i]
+                && !conflict[i]
+                && !direct[i]
+                && links[i].additional_granted_effects.is_empty()
+            {
+                *claim = false;
+            }
+        }
+    }
     if let Some(meta) = meta {
         let (mm, mc) = eval_actor_rpn(&meta.skill_types, links, false);
         for i in 0..links.len() {

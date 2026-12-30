@@ -2287,6 +2287,28 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     let hit = run(boosted).metrics[&MainHandAvgHit];
     assert!(hit > base_hit);
     approx(hit, run(higher).metrics[&MainHandAvgHit]);
+    let mut shared_hit = triggered.clone();
+    link_main_support(&mut shared_hit, "SupportImpendingDoomTwoPlayer");
+    link_main_support(&mut shared_hit, "SupportWitheringTouchPlayer");
+    shared_hit.scenario.enemy_ailment_threshold = Some(1000.);
+    let hits = run(shared_hit);
+    assert_rejected_stat(
+        &hits,
+        "complex_mechanic",
+        "trigger_doom_blast_when_curse_is_removed",
+    );
+    assert!(
+        hits.coverage_gate.unsupported.is_empty(),
+        "{:?}",
+        hits.coverage_gate
+    );
+    approx(hits.skill_use["wither_duration_seconds"], 4.);
+    approx(
+        hits.skill_use["expected_wither_per_hit"],
+        base_hit * 1.75 / 1000.,
+    );
+    approx(hits.buff_stats["DespairPlayer"]["duration_mult"], 40.);
+
     let mut sibling = triggered.clone();
     sibling.skill_level = Some(level_20("DoomBlastPlayerTwo"));
     link_main_support(&mut sibling, "SupportImpendingDoomTwoPlayer");
