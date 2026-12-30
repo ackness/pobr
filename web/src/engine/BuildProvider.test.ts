@@ -2687,7 +2687,7 @@ test("duplicate buff conflicts stay fail-closed with source evidence across Web 
   const socketHerald: ParsedSkillGroup = {
     id: "g_herald_sock", ...groupDefaults,
     sets: [true, false, false],
-    gems: [gem("HeraldOfIcePlayer", 18), { ...gem("SupportTest", 1), isSupport: true }],
+    gems: [gem("HeraldOfIcePlayer", 18), { ...gem("SupportTest", 1), isSupport: true, statSetIndex: 0 }],
   };
   const amuletHerald: ParsedSkillGroup = {
     id: "g_herald_item", ...groupDefaults,
@@ -2774,7 +2774,7 @@ test("duplicate buff conflicts stay fail-closed with source evidence across Web 
     ...g,
     gems: [
       gem("HeraldOfIcePlayer", 18),
-      { ...gem("SupportTest", 1), isSupport: true },
+      { ...gem("SupportTest", 1), isSupport: true, statSetIndex: 0 },
       { ...gem("OtherSupport", 1), isSupport: true },
     ],
   }));
@@ -2784,11 +2784,17 @@ test("duplicate buff conflicts stay fail-closed with source evidence across Web 
     gems: [
       gem("HeraldOfIcePlayer", 18),
       { ...gem("OtherSupport", 1), isSupport: true },
-      { ...gem("SupportTest", 1), isSupport: true },
+      { ...gem("SupportTest", 1), isSupport: true, statSetIndex: 0 },
     ],
   }));
   expect(tabs.a.build.import_unsupported).toEqual([]);
   expect(tabs.a.build.life_reserved_groups).toEqual([
     ["HeraldOfIcePlayer", 18, ["SupportTest", "OtherSupport"]],
   ]);
+  await edit(tabs.a.updateSkillGroup, "g_herald_item", (g) => ({
+    ...g,
+    gems: g.gems.map((link) => link.skillId === "SupportTest" ? { ...link, level: 2 } : link),
+  }));
+  expect(tabs.a.build.import_unsupported?.[0]?.reason).toBe("conflicting_duplicate_buff");
+  expect(tabs.a.build.import_unsupported?.[0]?.instance_id).toContain("SupportTest(lv=2");
 });

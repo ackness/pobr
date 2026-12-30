@@ -1601,10 +1601,8 @@ fn volatility_on_abyssal_wasting_kill_grants_volatile_power_extra_chaos() {
 }
 
 #[test]
-fn wave5c_blood_ground_coagulation_and_local_ignite_spread_rate() {
-    use pobr_core::SlotKind::{WeaponMain, WeaponOff};
-
-    // 1. Blood Ground + Coagulation (passive 9290: +20% more Ground Surface AoE,
+fn coagulation_applies_bleed_increases_only_to_blood_ground() {
+    // Blood Ground + Coagulation (passive 9290: +20% more Ground Surface AoE,
     //    Increases/Reductions to Bleeding Magnitude also apply to Blood Ground Physical DoT).
     for (skill_id, set_idx) in [
         ("BladePlungePlayer", 3u8),
@@ -1673,8 +1671,12 @@ fn wave5c_blood_ground_coagulation_and_local_ignite_spread_rate() {
         checked(pack_eval(plain_phys_dot, &[AreaOfEffect])).metrics[&AreaOfEffect],
         120.,
     );
+}
 
-    // 2. Local Ignite proliferation (`local_ignite_proliferation_radius` = 1 -> 2.0m on striking weapon)
+#[test]
+fn ignite_spread_uses_the_igniting_weapon_and_faster_burn() {
+    use pobr_core::SlotKind::{WeaponMain, WeaponOff};
+    // Local Ignite proliferation (`local_ignite_proliferation_radius` = 1 -> 2.0m on striking weapon)
     //    and faster burn delay (`ignite_faster_burn_%_applies_to_ignite_proliferation_delay_ms` -> 0.5s / speed).
     let base_hand = |slot| pobr_core::WeaponSpec {
         slot,

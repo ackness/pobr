@@ -745,39 +745,52 @@ fn coalesce_redundant_passive_grants(
     requested
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct BuffLink<'a> {
+    id: &'a str,
+    level: u16,
+    quality: u16,
+    corrupted: bool,
+    part: u8,
+}
+
 struct SeenBuff<'a> {
     index: usize,
     group: &'a SkillGroup,
     gem: &'a Gem,
-    supports: Vec<&'a str>,
+    supports: Vec<BuffLink<'a>>,
 }
 
 fn effective_buff_supports<'a>(
     group: &'a SkillGroup,
     rpn: Option<&GroupRpn<'a>>,
     buff_id: &str,
-) -> Vec<&'a str> {
-    let mut sups: Vec<&'a str> = group
-        .enabled(true)
-        .enumerate()
-        .filter_map(|(link_idx, link)| {
-            let keep = match rpn {
-                Some(r) => r.link_to_valid[link_idx]
-                    .is_none_or(|si| !r.claimed_only_by_sibling(buff_id, si)),
-                None => true,
-            };
-            keep.then_some(link.skill_id.as_str())
-        })
-        .collect();
-    sups.sort_unstable();
-    sups
+) -> Vec<BuffLink<'a>> {
+    let mut links = Vec::new();
+    for (index, link) in group.enabled(true).enumerate() {
+        if let Some(rpn) = rpn
+            && let Some(support) = rpn.link_to_valid[index]
+            && rpn.claimed_only_by_sibling(buff_id, support)
+        {
+            continue;
+        }
+        links.push(BuffLink {
+            id: &link.skill_id,
+            level: link.level,
+            quality: link.quality,
+            corrupted: link.corrupted,
+            part: link.stat_set_index,
+        });
+    }
+    links.sort_unstable();
+    links
 }
 
 fn describe_buff_group_source(
     group_idx: usize,
     group: &SkillGroup,
     gem: &Gem,
-    sups: &[&str],
+    sups: &[BuffLink<'_>],
 ) -> String {
     let (level, quality, corrupted) = (gem.level, gem.quality, gem.corrupted);
     let slot = group.slot.as_deref().filter(|s| !s.is_empty());
@@ -792,7 +805,23 @@ fn describe_buff_group_source(
     let sup_tag = if sups.is_empty() {
         "none".to_owned()
     } else {
-        sups.join("+")
+        sups.iter()
+            .map(|link| {
+                let BuffLink {
+                    id,
+                    level,
+                    quality,
+                    corrupted,
+                    part,
+                } = *link;
+                if (level, quality, corrupted, part) == (1, 0, false, 0) {
+                    id.to_owned()
+                } else {
+                    format!("{id}(lv={level} q={quality} corrupted={corrupted} part={part})")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("+")
     };
     format!(
         "#{}[{origin} lv={level} q={quality}{corrupt_tag} sup={sup_tag}]",

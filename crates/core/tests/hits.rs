@@ -11146,12 +11146,9 @@ fn frostflame_astral_projection_and_brittle_armour_buff_supports() {
 }
 
 #[test]
-fn wave5c_earthshatter_buried_blade_cap_stance_jagged_ground_and_ball_lightning() {
+fn slam_hits_respect_pillar_blade_and_jagged_ground_limits() {
     const FORTIFIED_HAMMER: &str =
         "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame";
-    const MESSER: &str =
-        "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword9Endgame";
-
     // 1. Earthshatter quality (`earthshatter_damage_+%_final_per_spike`, +6% more Hit Damage per pillar at 20q)
     //    + Fortified Hammer (`slams_create_jagged_ground_chance_% = 25%`) + Buried Blade trigger cap.
     for set_idx in [0u8, 1u8] {
@@ -11324,8 +11321,14 @@ fn wave5c_earthshatter_buried_blade_cap_stance_jagged_ground_and_ball_lightning(
             .skill_use
             .contains_key("buried_blade_trigger_limit")
     );
+}
 
-    // 3. Local Ready Stance movement penalty (`local_readied_stance_movement_speed_penalty_+%_final` on Messer).
+#[test]
+fn ready_stance_uses_only_equipped_weapon_penalties() {
+    const MESSER: &str =
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword9Endgame";
+
+    // Local Ready Stance movement penalty (`local_readied_stance_movement_speed_penalty_+%_final` on Messer).
     let mut stance_1h = BuildSpec {
         equipped_bases: vec![(WeaponMain, MESSER.into())],
         ..skill("ReadiedStancePlayer", 1)
@@ -11360,8 +11363,11 @@ fn wave5c_earthshatter_buried_blade_cap_stance_jagged_ground_and_ball_lightning(
         r_strike_m.skill_use["readied_stance_movement_speed_pct"],
         120. * 0.625,
     );
+}
 
-    // 4. Ball Lightning infusion (`ball_lightning_infused_acceleration`, `ball_lightning_infused_burning_ground_interval_ms`).
+#[test]
+fn ball_lightning_requires_the_selected_fire_infusion() {
+    // Ball Lightning infusion (`ball_lightning_infused_acceleration`, `ball_lightning_infused_burning_ground_interval_ms`).
     let mut bl_set0 = skill("BallLightningPlayer", 20);
     bl_set0.allocated_passives.push(9290);
     let unchanged = checked(pack_eval(bl_set0.clone(), &[AreaOfEffect]));
@@ -11411,8 +11417,10 @@ fn wave5c_earthshatter_buried_blade_cap_stance_jagged_ground_and_ball_lightning(
         "unmapped_stat_id",
         "ball_lightning_infused_burning_ground_interval_ms",
     );
+}
 
-    // 5. Fail-closed boundary checks (`SelfItem` isolation, bow/spell range, invalid parameter values).
+#[test]
+fn weapon_and_slam_stats_reject_invalid_owners_and_values() {
     let mut bad_stance_ring = fire_spell();
     bad_stance_ring.packets.push(jewellery(
         "bad-stance",

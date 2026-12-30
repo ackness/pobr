@@ -275,6 +275,12 @@ function isDuplicateBuffDiagnostic(entry: UnsupportedEntry): boolean {
   );
 }
 
+function buffLinkLabel(gem: ParsedGemMeta): string {
+  const { skillId, level, quality, corrupted, statSetIndex } = gem;
+  if (level === 1 && !quality && !corrupted && !statSetIndex) return skillId;
+  return `${skillId}(lv=${level} q=${quality} corrupted=${!!corrupted} part=${statSetIndex})`;
+}
+
 function describeBuffGroupSource(
   groupIndex: number,
   group: ParsedSkillGroup,
@@ -380,7 +386,10 @@ export function syncSkillGroups(
   }
   for (const { group, groupIdx, effects: { owner, reservation, buffs, links, gems } } of activeEntries) {
     const activeIds = activeSkillIds(gems);
-    const sortedLinks = [...links].sort();
+    const sortedLinks = group.gems
+      .filter((g) => g.enabled && g.isSupport && g.skillId)
+      .map(buffLinkLabel)
+      .sort();
     for (const gem of buffs) {
       const id = gem.skillId;
       if (isGroupBuffSuppressed(suppressed, group.id, id)) continue;

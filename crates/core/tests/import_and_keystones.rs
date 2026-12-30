@@ -10313,7 +10313,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
 }
 
 #[test]
-fn wave5b_duplicate_buff_ownership_redundant_passive_grants_and_fail_closed_evidence() {
+fn passive_grant_stub_preserves_links_selection_and_full_dps() {
     let data = imports();
     let banner_tree = r#"<Tree><Spec nodes="36189"><Overrides><VariantOverride nodeId="36189" effectId="44073"/></Overrides></Spec></Tree>"#;
 
@@ -10411,8 +10411,12 @@ fn wave5b_duplicate_buff_ownership_redundant_passive_grants_and_fail_closed_evid
         "unexpected duplicate diagnostic: {:?}",
         rep_passive_conflict.coverage_gate.unsupported
     );
+}
 
-    // 2. Cuttable gems (`HeraldOfAshPlayer`) mixing a supported socket group with an unlinked
+#[test]
+fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
+    let data = imports();
+    // Cuttable gems (`HeraldOfAshPlayer`) mixing a supported socket group with an unlinked
     //    same-level item grant are ambiguous (no support-precedence guessing), fail closed with
     //    exact slot/item provenance, and round-trip cleanly without `<PoBR>` delta.
     let amulet_raw = "Rarity: RARE\nOblivion Collar\nLament Amulet\nImplicits: 1\nGrants Skill: Level 18 Herald of Ash";
@@ -10457,7 +10461,7 @@ fn wave5b_duplicate_buff_ownership_redundant_passive_grants_and_fail_closed_evid
         "HeraldOfAshPlayer",
     );
 
-    // 3. Dual weapon grants (`Weapon 1` vs `Weapon 2`) fail closed with exact weapon-slot evidence,
+    // Dual weapon grants (`Weapon 1` vs `Weapon 2`) fail closed with exact weapon-slot evidence,
     //    while stale `Item:<id>` grants from an inactive swap hand or unequipped vault item do NOT
     //    leak into the active weapon set, and inactive `Tree:` groups do NOT poison `skill_nodes`.
     let sword_19 = "Rarity: UNIQUE\nSable Edge\nCovetous Blade\nImplicits: 1\nGrants Skill: Level 19 Feasting Blade";
@@ -10542,6 +10546,19 @@ fn wave5b_duplicate_buff_ownership_redundant_passive_grants_and_fail_closed_evid
         "conflicting_duplicate_buff",
         "HeraldOfAshPlayer",
     );
+    let differing_link = xml_inactive_sources.replacen(
+        r#"skillId="SupportFireMasteryPlayer" level="1""#,
+        r#"skillId="SupportFireMasteryPlayer" level="2""#,
+        1,
+    );
+    let differing = data.build(&differing_link);
+    assert!(differing.import_unsupported.iter().any(|entry| {
+        entry.reason == "conflicting_duplicate_buff"
+            && entry
+                .instance_id
+                .0
+                .contains("SupportFireMasteryPlayer(lv=2")
+    }));
     let b_clean = data.build(&xml_inactive_sources);
     assert!(
         b_clean.skill_nodes.is_empty(),

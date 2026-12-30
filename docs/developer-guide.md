@@ -147,6 +147,10 @@ To evaluate one projectile impact, set `scenario.projectile` to `{}` for the fir
 
 For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.
 
+Use `scenario.vars.seconds_since_sands_of_time` to select a point in the 20-second cycle. Omitting the clock leaves both modifiers unresolved. For Twister and Earthshatter, `whirlwind_stages` and `earthen_pillars` count the stages consumed and pillars present. They default to zero and cap at three and the current skill limit respectively.
+
+For Brittle Armour, enable the enemy state and its source together. `enemy_frozen_by_brittle_armour` qualifies `enemy_frozen` for armour break from physical hits. `enemy_armour_broken_by_brittle_armour` qualifies a fully broken target for extra cold damage taken from hits. A generic freeze or break alone grants neither bonus.
+
 Only a resolved calculation can place a known modifier in `coverage_gate.inactive`. Recompute eligibility for each patch. Inactive entries retain the source, stat and value but count toward neither modeled slots nor blocking issues. Missing data, invalid links and unresolved effects still block completeness.
 
 Shared missing inputs use `missing_scenario_input:<field>` in `coverage_gate.unsupported`. Only offer an input for this reason. Intentional exclusions listed in `EXCLUDED_REASONS` — unknown live rolls (`in_game_random_effect`), deferred event sequences (`complex_mechanic`), and alternate-tree jewel rewrites (`unmodeled_alternate_tree`) — are routed into `coverage_gate.excluded` while keeping `complete: false`. Existing saves may contain `scenario.stolen_mods` or `scenario.projectile.arrow`. These values can round-trip but have no numerical effect.

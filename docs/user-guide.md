@@ -48,6 +48,8 @@ Use **Calcs → Coverage Ledger** to see what can change the result.
 
 **Inactive** lists known modifiers that have no target in this calculation. For example, extra Shade life applies only when you have a skill that creates Shades. Switching skills recalculates the list. These entries appear in `coverage_gate.inactive` and do not make results incomplete.
 
+If two enabled groups grant the same buff with different levels, quality or supports, inspect both sources in the ledger. Check the active weapon set and disable the unintended group. PoBR keeps the preview incomplete while the conflict remains.
+
 Effects marked **Cannot model**, **Complex to model**, or **Not yet supported** have no configuration link. PoBR leaves them out of totals, keeps independent modifiers on the same item, reports them under `coverage_gate.excluded` separately from `coverage_gate.unsupported`, and still marks `complete: false` so partial totals are never mistaken for full simulation. The CLI identifies missing inputs as `missing_scenario_input:<field>` in `coverage_gate.unsupported` and intentional exclusions (`in_game_random_effect`, `complex_mechanic`, `unmodeled_alternate_tree`) in `coverage_gate.excluded`.
 
 ## Edit and compare
