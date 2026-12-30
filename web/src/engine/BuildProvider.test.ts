@@ -1111,6 +1111,165 @@ test("buff panel removal, interleaved manual curses, and weapon swaps stay consi
   expect(tabs2.a.build.active_buffs).toEqual([]);
   expect(tabs2.a.build.meta_links).toEqual({});
 });
+
+test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its active skill group", async () => {
+  const arcGroup: ParsedSkillGroup = {
+    id: "grp_arc", ...groupDefaults,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const enfGroup: ParsedSkillGroup = {
+    id: "grp_enf", ...groupDefaults,
+    gems: [
+      { ...gem("EnfeeblePlayer", 19, 10), corrupted: true },
+      gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true),
+      gem("SupportTest", 1, 0, true),
+    ],
+  };
+  const blaspGroup: ParsedSkillGroup = {
+    id: "grp_blasp", ...groupDefaults,
+    sets: [true, false, false],
+    gems: [
+      gem("BlasphemyPlayer", 20),
+      { ...gem("EnfeeblePlayer", 19, 10), corrupted: true },
+      gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true),
+    ],
+  };
+
+  // 1. Standalone owning group (Lv19 Q10 Corrupted + Magnified Area + life-reserving support).
+  const enfImport = importedBuild("ArcPlayer", [arcGroup, enfGroup], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["EnfeeblePlayer", "SupportTest"],
+    ],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    life_reserved_groups: [["EnfeeblePlayer", 19, ["SupportMagnifiedAreaPlayerTwo", "SupportTest"]]],
+  });
+  await using enfApp = createWorkbench({ importBuildCode: async () => enfImport });
+  const enfTabs = await enfApp.render(null);
+  await edit(enfTabs.a.importBuildCode, pobCode);
+
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(enfTabs.a.build.active_buffs).toEqual([]);
+  expect(enfTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(enfTabs.a.build.active_buff_supports).toEqual([]);
+  expect(enfTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(enfTabs.a.build.life_reserved_groups).toEqual([]);
+
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  const expectedEnf = {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["EnfeeblePlayer", "SupportTest"],
+    ],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    life_reserved_groups: [["EnfeeblePlayer", 19, ["SupportMagnifiedAreaPlayerTwo", "SupportTest"]]],
+    meta_links: {},
+  };
+  expect(enfTabs.a.build).toMatchObject(expectedEnf);
+
+  await edit(enfTabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(enfTabs.a.build).toMatchObject(expectedEnf);
+
+  // Disabled owning group stays manual-only when added from the buff panel.
+  await edit(enfTabs.a.toggleSkillGroupEnabled, "grp_enf");
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(enfTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(enfTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(enfTabs.a.build.active_buff_supports).toEqual([]);
+  expect(enfTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(enfTabs.a.build.life_reserved_groups).toEqual([]);
+
+  // 2. Blasphemy owning group (Blasphemy Lv20 + Enfeeble Lv19 Q10 Corrupted + Magnified Area):
+  //    re-adding on weapon set 1 restores full projection immediately; unrelated Arc edit is a no-op;
+  //    removing on set 1 -> switching to set 2 -> adding manual Enfeeble + editing Arc never leaks set-1 meta_links.
+  const blaspImport = importedBuild("ArcPlayer", [arcGroup, blaspGroup], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+  });
+  await using blaspApp = createWorkbench({ importBuildCode: async () => blaspImport });
+  const blaspTabs = await blaspApp.render(null);
+  await edit(blaspTabs.a.importBuildCode, pobCode);
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([]);
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+  expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  const expectedBlasp = {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+  };
+  expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+
+  await edit(blaspTabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+
+  // Set 1 removal -> Set 2 manual Enfeeble -> unrelated Arc edit must stay manual with no set-1 meta_links.
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  await edit(blaspTabs.a.switchWeaponSet, 2);
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(blaspTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(blaspTabs.a.build.active_buff_supports).toEqual([]);
+  expect(blaspTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+
+  await edit(blaspTabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 18 })),
+  }));
+  expect(blaspTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(blaspTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(blaspTabs.a.build.active_buff_supports).toEqual([]);
+  expect(blaspTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+
+  // 3. Standalone main-skill Enfeeble alongside active Blasphemy restores `skill_detached_from_meta`.
+  const standaloneMain: ParsedSkillGroup = {
+    id: "grp_enf_main", ...groupDefaults,
+    gems: [gem("EnfeeblePlayer", 20)],
+  };
+  const detachedImport = importedBuild("EnfeeblePlayer", [standaloneMain, blaspGroup], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+    skill_detached_from_meta: true,
+  });
+  await using detachedApp = createWorkbench({ importBuildCode: async () => detachedImport });
+  const detachedTabs = await detachedApp.render(null);
+  await edit(detachedTabs.a.importBuildCode, pobCode);
+
+  await edit(detachedTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(detachedTabs.a.build.meta_links).toEqual({});
+  expect(detachedTabs.a.build.skill_detached_from_meta).toBeUndefined();
+
+  await edit(detachedTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(detachedTabs.a.build).toMatchObject({ ...expectedBlasp, skill_detached_from_meta: true });
+});
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
     mainSocketGroup: 1,

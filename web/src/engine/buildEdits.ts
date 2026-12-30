@@ -1,14 +1,21 @@
 import { useMemo, useRef } from "react";
 import type { Locale } from "../i18n/types";
+import type { CatalogIndex } from "./catalog";
 import { resolveModifierLines } from "./equipment";
 import { detectModLocale } from "./pobXmlMeta";
 import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
-import { recordBuffOrder, withBuffMeta } from "./skillGroups";
+import {
+  groupProjectsBuff,
+  recordBuffOrder,
+  syncDetachedMeta,
+  syncSkillGroups,
+  withBuffMeta,
+} from "./skillGroups";
 import type { BuildSpec, ConditionKey, EngineAdapter, ScenarioSpec, UiAscendancy } from "./types";
 import { variableIsSet } from "../lib/scenarioFields";
 import type { useWorkspace } from "./useWorkspace";
-import { createBlankStage } from "./workspaceStore";
+import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
 
 const EXACT_RARITIES: readonly ConditionKey[] = ["enemy_magic", "enemy_rare", "enemy_unique"];
 
@@ -36,10 +43,28 @@ function clearBuffSideFields(next: BuildSpec, effectId: string) {
   }
 }
 
+function resyncReaddedBuff(
+  build: BuildSpec,
+  stage: BuildStageEntry,
+  effectId: string,
+  catalog: CatalogIndex | null,
+  buffOrder: readonly string[],
+  suppressed: readonly string[],
+): BuildSpec {
+  const groups = stage.skillGroups;
+  if (!catalog || !groups?.length) return build;
+  const ws = stage.activeWeaponSet ?? 1;
+  const matchingGroups = groups.filter((g) => groupProjectsBuff(g, effectId, catalog, ws));
+  if (!matchingGroups.length) return build;
+  const synced = syncSkillGroups(build, groups, matchingGroups, catalog, ws, buffOrder, suppressed);
+  return syncDetachedMeta(synced, groups, stage.activeSkillGroupId, catalog);
+}
+
 export function useBuildEdits(
   { updateStage, commitBuild, activeStageRef }: ReturnType<typeof useWorkspace>,
   decodeItemText: NonNullable<EngineAdapter["decodeItemText"]>,
   variant: UiAscendancy["variant"],
+  catalog: CatalogIndex | null,
 ) {
   const customSeq = useRef(0);
   return useMemo(() => {
@@ -182,7 +207,7 @@ export function useBuildEdits(
 
       toggleActiveBuff: (effectId: string, level = 20) => {
         updateStage((stage) => {
-          const next = cloneBuildSpec(stage.build);
+          let next = cloneBuildSpec(stage.build);
           const list = next.active_buffs ?? [];
           const idx = list.findIndex(([id]) => id === effectId);
           const groupOwned = (stage.skillGroups ?? []).some((g) =>
@@ -195,16 +220,19 @@ export function useBuildEdits(
             clearBuffSideFields(next, effectId);
             if (groupOwned) suppressed.add(effectId);
             else buffOrder = buffOrder.filter((id) => id !== effectId);
+            next.active_buffs = list;
           } else {
             list.push([effectId, Math.max(1, Math.min(40, Math.round(level)))]);
+            next.active_buffs = list;
             suppressed.delete(effectId);
             buffOrder = recordBuffOrder(
               buffOrder.filter((id) => id !== effectId),
               list,
               stage.skillGroups,
             );
+            next = resyncReaddedBuff(next, stage, effectId, catalog, buffOrder, [...suppressed]);
+            buffOrder = recordBuffOrder(buffOrder, next.active_buffs, stage.skillGroups);
           }
-          next.active_buffs = list;
           return withBuffMeta({ ...stage, build: next }, buffOrder, [...suppressed]);
         });
       },
@@ -297,5 +325,5 @@ export function useBuildEdits(
         );
       },
     };
-  }, [updateStage, commitBuild, activeStageRef, decodeItemText, variant]);
+  }, [updateStage, commitBuild, activeStageRef, decodeItemText, variant, catalog]);
 }

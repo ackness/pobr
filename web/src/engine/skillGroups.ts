@@ -43,6 +43,20 @@ export function isBuffLikeSkill(skillId: string, catalog: CatalogIndex | null): 
   return !!(entry?.is_buff || entry?.is_curse);
 }
 
+export function isGroupActiveInSet(group: ParsedSkillGroup, set = 1): boolean {
+  return group.enabled && group.sets?.[set - 1] !== false;
+}
+
+export function groupProjectsBuff(
+  group: ParsedSkillGroup,
+  effectId: string,
+  catalog: CatalogIndex | null,
+  set = 1,
+): boolean {
+  return isGroupActiveInSet(group, set) &&
+    groupEffects(group, catalog).buffs.some((gem) => gem.skillId === effectId);
+}
+
 type Group = ParsedSkillGroup | null | undefined;
 type Reservation = NonNullable<BuildSpec["life_reserved_groups"]>[number];
 
@@ -229,7 +243,7 @@ export function syncSkillGroups(
   catalog: CatalogIndex | null, set = 1,
   buffOrder?: readonly string[], suppressedBuffs?: readonly string[],
 ): BuildSpec {
-  const active = groups.filter((g) => g.enabled && g.sets?.[set - 1] !== false);
+  const active = groups.filter((g) => isGroupActiveInSet(g, set));
   const projected = active.map((group) => groupEffects(group, catalog));
   const rawMetaLinks: NonNullable<BuildSpec["meta_links"]> = {};
   const socketed_skills: string[] = [], socketed_supports: string[] = [];
@@ -512,8 +526,8 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
           }, buffOrder, suppressed);
         }
 
-        const available = (g: ParsedSkillGroup) => g.enabled &&
-          g.sets?.[(stage.activeWeaponSet ?? 1) - 1] !== false && enabledActiveGem(g, catalog);
+        const available = (g: ParsedSkillGroup) =>
+          isGroupActiveInSet(g, stage.activeWeaponSet) && enabledActiveGem(g, catalog);
         const active = next && available(next) ? next : skillGroups.find(available);
         if (build.active_minion && old.gems.some((g) => g.skillMinion === build.active_minion?.[0]))
           build = { ...build, active_minion: null };
