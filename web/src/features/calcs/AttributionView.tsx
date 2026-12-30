@@ -45,8 +45,9 @@ export function AttributionView({
           );
     if (query && !stats.length && !name.toLowerCase().includes(query)) return null;
     const result = data?.get(s);
-    const unsupported = s.stats.filter((x) => x.reason && !x.excluded).length + s.ambiguous.length;
-    const excluded = s.stats.filter((x) => x.reason && x.excluded).length;
+    const unsupported = s.stats.filter((x) => x.bucket === "unsupported").length + s.ambiguous.length;
+    const excluded = s.stats.filter((x) => x.bucket === "excluded").length;
+    const inactive = s.stats.filter((x) => x.bucket === "inactive").length;
     const dest = sourceToRoute(s);
     return (
       <div key={s.id} className="py-2">
@@ -65,6 +66,11 @@ export function AttributionView({
                   {t("results.excludedHeading", { count: excluded })}
                 </span>
               )}
+              {inactive > 0 && (
+                <span className="text-fg-subtle ml-2">
+                  {t("results.inactiveHeading", { count: inactive })}
+                </span>
+              )}
             </summary>
             <ul className="max-h-64 overflow-auto divide-y divide-border/60 mt-1 text-[0.6875rem]">
               {s.ambiguous.map((id, i) => (
@@ -80,7 +86,7 @@ export function AttributionView({
                   <code className="break-all">{x.stat_id}</code>
                   <span className="font-mono tabular-nums">{x.value}</span>
                   {x.reason && (
-                    <span className={`${x.excluded ? "text-fg-subtle" : "text-warning"} wrap-anywhere`}>
+                    <span className={`${x.bucket !== "unsupported" ? "text-fg-subtle" : "text-warning"} wrap-anywhere`}>
                       {reason(x.reason)}
                     </span>
                   )}

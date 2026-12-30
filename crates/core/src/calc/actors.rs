@@ -159,6 +159,7 @@ impl LocalWeaponMods {
 enum Applicability {
     Allow,
     Skip,
+    Inactive(&'static str),
     Reject(&'static str),
 }
 
@@ -390,6 +391,9 @@ impl<'a> ActorBuildCtx<'a> {
         v0: f64,
     ) -> Applicability {
         use crate::ProjectileStat as P;
+        if kind == P::PierceChance && !self.ctx.intersects(TagMask::PROJECTILE) {
+            return Applicability::Inactive("no_projectile");
+        }
         if !self.ctx.matches(TagMask::PROJECTILE | req, exc) || self.build.deals_no_damage {
             return Applicability::Reject("unexecuted_mod_key");
         }
@@ -571,10 +575,19 @@ impl<'a> ActorBuildCtx<'a> {
             .into();
         }
         if target == TargetSel::Shade {
-            let ok = key == ModKey::HitDamageRedirect
-                || ((self.shade.is_some() || (!scope.is_src && self.granted_shade))
-                    && (key != ModKey::ExtraLimit || roll.fract() == 0.));
-            return ok.into();
+            if key == ModKey::ExtraLimit && roll.fract() != 0. {
+                return Applicability::Reject("unexecuted_mod_key");
+            }
+            if key == ModKey::HitDamageRedirect
+                || self.shade.is_some()
+                || (!scope.is_src && self.granted_shade)
+            {
+                return Applicability::Allow;
+            }
+            if !self.has_native_target("CreatesShades") {
+                return Applicability::Inactive("no_active_shade");
+            }
+            return Applicability::Reject("unexecuted_mod_key");
         }
         if key == ModKey::Flag(FlagId::GrantElementalArchon) {
             if scope.to_p && !scope.to_m && v0 == 1. {
@@ -635,6 +648,26 @@ impl<'a> ActorBuildCtx<'a> {
         }
         if let Some(ok) = self.check_minion_or_ailment_mod(scope, target, key, req, v0) {
             return ok.into();
+        }
+        if key == ModKey::ExtraLimit {
+            if self.extra_limit_applicable(scope, target, req, exc, roll) {
+                return Applicability::Allow;
+            }
+            if roll.fract() == 0.
+                && matches!(req, TagMask::ORB | TagMask::ELEM)
+                && !self.has_native_target("Limit")
+            {
+                return Applicability::Inactive("no_matching_limit");
+            }
+            return Applicability::Reject("unexecuted_mod_key");
+        }
+        if key == ModKey::AilmentDuration
+            && matches!(req, TagMask::CHILL | TagMask::IGNITE)
+            && self.build.deals_no_damage
+            && self.build.chill_basis == 0.
+            && self.build.base_ignite_dps == 0.
+        {
+            return Applicability::Inactive("no_damaging_action");
         }
         self.check_key_applicability(scope, bound, roll).into()
     }
@@ -814,7 +847,6 @@ impl<'a> ActorBuildCtx<'a> {
                     && v0.fract() == 0.
                     && self.ctx.matches(req, exc)
             }
-            ModKey::ExtraLimit => self.extra_limit_applicable(scope, target, req, exc, roll),
             ModKey::ObjectHitLimit => {
                 // Spectral bells have their own durability, but the equipment
                 // modifier explicitly applies to Tempest Bells only.
@@ -870,6 +902,16 @@ impl<'a> ActorBuildCtx<'a> {
             )
             .unwrap_or(true),
         }
+    }
+
+    // An unresolved native source still needs a diagnostic, even if its actor is absent.
+    fn has_native_target(&self, kind: &str) -> bool {
+        crate::resolve::has_ci(&self.build.active_skill_types, kind)
+            || self.build.active_buffs.iter().any(|(id, _)| {
+                self.pack
+                    .and_then(|p| p.primary_skill_set(id))
+                    .is_none_or(|s| crate::resolve::has_ci(&s.skill_types, kind))
+            })
     }
 
     fn extra_limit_applicable(
@@ -1055,6 +1097,17 @@ impl ActorRouter {
         match acx.check_mod_applicability(scope, bound, roll, &mut self.archon) {
             Applicability::Allow => {}
             Applicability::Skip => return,
+            Applicability::Inactive(reason) => {
+                if scope.pkt_flags & super::PKT_GLOBAL_ROLL != 0
+                    && matches!(target, TargetSel::Player | TargetSel::Shade)
+                    && acx.target_executes_mod(scope, *target, *key, *mode, *req)
+                {
+                    self.gate.deactivate(bound, reason);
+                } else {
+                    self.reject(bound, group, "unexecuted_mod_key");
+                }
+                return;
+            }
             Applicability::Reject(reason) => {
                 self.reject(bound, group, reason);
                 return;

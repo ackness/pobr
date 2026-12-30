@@ -1,10 +1,19 @@
-import type { CoverageGate } from "./types";
+import type { CoverageGate, UnsupportedEntry } from "./types";
 import type { TranslationKey } from "../i18n";
+
+export type LedgerEntry = UnsupportedEntry & { bucket: "unsupported" | "excluded" | "inactive" };
+
+export function coverageEntries(gate?: CoverageGate): LedgerEntry[] {
+  return (["unsupported", "excluded", "inactive"] as const).flatMap((bucket) =>
+    (gate?.[bucket] ?? []).map((entry) => ({ ...entry, bucket })),
+  );
+}
 
 export function coverageCounts(gate?: CoverageGate | null) {
   const unsupported = (gate?.unsupported.length ?? 0) + (gate?.ambiguous.length ?? 0);
   const excluded = gate?.excluded?.length ?? 0;
-  return { unsupported, excluded, total: unsupported + excluded };
+  const inactive = gate?.inactive?.length ?? 0;
+  return { unsupported, excluded, inactive, total: unsupported + excluded };
 }
 
 export function coverageTone(

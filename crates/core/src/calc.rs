@@ -553,6 +553,8 @@ pub(crate) const PKT_MINION: u8 = 2;
 pub(crate) const PKT_SKILL_SRC: u8 = 4;
 pub(crate) const PKT_ACTIVE: u8 = 8;
 pub(super) const PKT_REJECTED: u8 = 16;
+// Linked, local or coupled rolls cannot be dismissed for lacking a single target.
+const PKT_GLOBAL_ROLL: u8 = 32;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedBuild {
@@ -1629,9 +1631,17 @@ fn stage1_resolve(
             acc.bind_local_stat(local_ctx, flasks, buffs, stat)
         });
         gate.merge(pkt_gate);
-        for (group, eff) in bound {
+        let resolved_player = pkt_flags == PKT_PLAYER
+            && build.skill_hit_tags.is_some()
+            && !matches!(pkt.domain, SourceDomain::Skill { .. });
+        for (group, independent, eff) in bound {
             let EffectOp::Plugin { id, stage } = eff.op else {
-                effects.push((slot, pkt_flags, group, eff));
+                let flags = if resolved_player && independent {
+                    pkt_flags | PKT_GLOBAL_ROLL
+                } else {
+                    pkt_flags
+                };
+                effects.push((slot, flags, group, eff));
                 continue;
             };
             if !acc.bind_plugin_effect(build, pkt_flags, id, stage, &eff, &mut post_hit) {

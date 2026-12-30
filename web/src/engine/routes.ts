@@ -39,6 +39,8 @@ export const COVERAGE_FILTERS = [
   "input",
   "live",
   "complex",
+  "deferred",
+  "inactive",
   "combat",
   "flask",
   "buff",

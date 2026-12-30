@@ -2597,6 +2597,57 @@ fn active_limits_follow_the_cast_and_never_repeat_the_selected_hit() {
 }
 
 #[test]
+fn inactive_global_rolls_follow_the_selected_skill_without_hiding_invalid_inputs() {
+    let mut b = skill("ArcPlayer", 20);
+    let id = "shade_duration_+%";
+    add_passives(
+        &mut b,
+        "passive",
+        &[
+            (id, 25.),
+            ("pin_duration_+%", 20.),
+            ("orb_skill_limit_+", 1.),
+        ],
+    );
+    let session = pobr_core::Session::open_with_pack(b.clone(), load_pack()).unwrap();
+    let r = checked(session.eval(&[MaxLife]));
+    let gate = &r.coverage_gate;
+    assert_eq!(gate.issue_count(), 0);
+    assert_eq!(gate.inactive.len(), 3, "{gate:?}");
+    assert!(gate.inactive.contains(&pobr_core::UnsupportedEntry::new(
+        "passive",
+        id,
+        25.,
+        "no_active_shade"
+    )));
+    let select = |name| {
+        serde_json::from_value(serde_json::json!({
+            "op": "set_skill_group", "skill_level": [name, 20], "skill_quality": 0,
+            "skill_set_index": 0, "linked_supports": [], "linked_support_levels": [], "has_squire": false
+        }))
+        .unwrap()
+    };
+    let batch = session
+        .eval_batch(
+            &[
+                vec![],
+                vec![select("FrostBombPlayer")],
+                vec![select("UnknownPlayer")],
+            ],
+            &[MaxLife],
+        )
+        .unwrap();
+    assert_eq!(batch.inactive_counts, [3, 2, 0]);
+    assert_eq!(batch.complete, [true, true, false]);
+    assert_eq!(&batch.added_unsupported_counts[..2], &[0, 0]);
+    assert!(batch.added_unsupported_counts[2] >= 3);
+    b.import_unsupported.push(gate.inactive[0].clone());
+    let forged = pack_eval(b, &[]);
+    assert!(!forged.complete);
+    assert_eq!(forged.coverage_gate.added_since(gate), 1);
+}
+
+#[test]
 fn limits_follow_skill_types_across_active_and_linked_groups() {
     let mut b = skill("FirestormPlayer", 20);
     b.active_buffs.push(level_20("FrostBombPlayer"));
@@ -6084,6 +6135,7 @@ fn live_grants_and_rewinds_keep_their_source_and_independent_stats() {
     )
     .unwrap();
     assert!(legacy_gate.excluded.is_empty());
+    assert!(legacy_gate.inactive.is_empty());
     assert!(legacy_gate.is_complete());
 }
 

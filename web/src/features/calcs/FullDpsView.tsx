@@ -67,6 +67,9 @@ export function FullDpsView() {
                     {!row
                       ? "—"
                       : formatCoverageLabel(t, row.complete, row.unsupported, row.excluded)}
+                    {row && row.inactive > 0 && (
+                      <span className="block text-fg-subtle">{t("results.inactiveHeading", { count: row.inactive })}</span>
+                    )}
                   </td>
                 </tr>
               );

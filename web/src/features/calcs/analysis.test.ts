@@ -70,6 +70,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
     complete: [true, false],
     unsupported_counts: [0, 2],
     excluded_counts: [0, 1],
+    inactive_counts: [3, 0],
   }));
   const result = await fullDps(createBlankBuild(), groups, batch, signal);
   expect(batch).toHaveBeenCalledTimes(1);
@@ -98,8 +99,8 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
   expect("linked_group_actives" in batch.mock.calls[0][0][0][0]).toBe(false);
   expect(result).toEqual({
     rows: [
-      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0, excluded: 0 },
-      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2, excluded: 1 },
+      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0, excluded: 0, inactive: 3 },
+      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2, excluded: 1, inactive: 0 },
     ],
     total: 296.75,
     complete: false,
@@ -402,7 +403,7 @@ test("inspectSources and overviewSupportCount prefer Core-normalized report.link
   // Older reports omitting `linked_supports` fall back cleanly to `build.linked_supports`.
   expect(overviewSupportCount(buildWithSibling, report)).toBe(2);
 
-  // Excluded coverage entries attach to their owning source with `excluded: true` separately from `unsupported`.
+  // Provenance retains the coverage bucket even when sources overlap.
   const excludedReport: EvalReport = {
     ...subsetReport,
     complete: false,
@@ -410,6 +411,7 @@ test("inspectSources and overviewSupportCount prefer Core-normalized report.link
       modeled_slots: 1,
       no_combat_slots: 0,
       unsupported: [{ instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id" }],
+      inactive: [{ instance_id: "ring", stat_id: "shade_duration_+%", value: 10, reason: "no_active_shade" }],
       excluded: [
         { instance_id: "ring", stat_id: "gain_rare_monster_mods_on_kill_ms", value: 60000, reason: "in_game_random_effect" },
       ],
@@ -419,14 +421,15 @@ test("inspectSources and overviewSupportCount prefer Core-normalized report.link
   const ringSource = inspectBuild({ packets: [packet("ring")] }, { ring1: "ring" }, excludedReport)
     .byInstance.get("ring")!;
   expect(ringSource.stats).toEqual([
-    { instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id" },
+    { instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id", bucket: "unsupported" },
     {
       instance_id: "ring",
       stat_id: "gain_rare_monster_mods_on_kill_ms",
       value: 60000,
       reason: "in_game_random_effect",
-      excluded: true,
+      bucket: "excluded",
     },
+    { instance_id: "ring", stat_id: "shade_duration_+%", value: 10, reason: "no_active_shade", bucket: "inactive" },
   ]);
 });
 
@@ -434,6 +437,7 @@ test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () =
   for (const key of [
     "inhibited_life_cost",
     "unmodeled_full_es_bypass",
+    "no_active_shade", "no_control_hit", "no_matching_limit", "no_damaging_action", "no_projectile",
     "missing_shade_source",
     "ambiguous_shade_redirect",
     "missing_companion_source",

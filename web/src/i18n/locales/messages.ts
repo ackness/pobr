@@ -408,6 +408,8 @@ export const messages = {
   ],
   "results.modeledSlots": ["Modeled", "已建模", "已建模"],
   "results.noCombatSlots": ["Non-combat", "非战斗", "非戰鬥"],
+  "results.inactiveSlots": ["Inactive", "当前未生效", "目前未生效"],
+  "results.inactiveHeading": ["Inactive ({count})", "当前未生效 ({count})", "目前未生效 ({count})"],
   "results.excludedSlots": ["Excluded", "暂不支持", "暫不支援"],
   "results.excludedHeading": ["Excluded ({count})", "暂不支持 ({count})", "暫不支援 ({count})"],
   "results.unsupportedHeading": ["Unsupported ({count})", "未计入 ({count})", "未計入 ({count})"],

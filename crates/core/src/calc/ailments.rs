@@ -226,8 +226,7 @@ impl ModView<'_> {
     }
 }
 
-/// Rejects Pin/Electrocute buildup or duration links when neither the main skill nor
-/// secondary hit skills can contribute that control ailment.
+/// Global control bonuses can be inactive. A linked bonus still needs its own hit.
 pub(super) fn validate_control_sources(
     effects: &[(SlotKind, u8, usize, BoundEffect)],
     main: TagMask,
@@ -258,10 +257,15 @@ pub(super) fn validate_control_sources(
             continue;
         }
         let source = (&effect.instance_id, group);
-        if rejected != Some(source) {
-            gate.reject(effect, "missing_control_source");
-            rejected = Some(source);
+        if rejected == Some(source) {
+            continue;
         }
+        if flags & super::PKT_GLOBAL_ROLL != 0 && effect.op.modifies(TargetSel::Player) {
+            gate.deactivate(effect, "no_control_hit");
+        } else {
+            gate.reject(effect, "missing_control_source");
+        }
+        rejected = Some(source);
     }
 }
 
