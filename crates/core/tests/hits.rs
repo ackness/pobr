@@ -2449,6 +2449,16 @@ fn channel_hit_rates_distinguish_release_spells_and_sustained_attacks() {
     approx(storm.skill_use["hit_rate"], 1. / 0.3);
     approx(storm.metrics[&HitDps], storm.metrics[&MainHandAvgHit] / 0.3);
 
+    let mut charge = skill("ShieldChargePlayer", 20);
+    charge.equipped_bases.push((WeaponOff, BASIC_SHIELD.into()));
+    let charge_out = pack_eval(charge, &metrics);
+    assert!(charge_out.metrics[&CombinedAps] > 1. / 1.3);
+    approx(charge_out.skill_use["hit_rate"], 1. / 1.3);
+    approx(
+        charge_out.metrics[&HitDps],
+        charge_out.metrics[&MainHandAvgHit] / 1.3,
+    );
+
     let staged = pack_eval(skill("CrushingEarthPlayer", 20), &metrics);
     assert!(!staged.skill_use.contains_key("hit_rate"));
 
@@ -2461,6 +2471,113 @@ fn channel_hit_rates_distinguish_release_spells_and_sustained_attacks() {
     approx(
         active.metrics[&HitDps],
         active.metrics[&MainHandAvgHit] * 8.,
+    );
+}
+
+#[test]
+fn periodic_hit_intervals_preserve_usage_rate_and_avoid_repeat_overlap() {
+    let metrics = [MainHandAvgHit, OffHandAvgHit, CombinedAps, HitDps];
+
+    // Sand disks pulse at 1000/150 Hz and strike simultaneously when dual wielding.
+    for (id, part) in [("SandblastPlayer", 1), ("BladePlungePlayer", 4)] {
+        let mut b = level_20_part(id, part);
+        b.weapons = vec![
+            main_hand(100., 1.2, 5.),
+            WeaponSpec {
+                slot: WeaponOff,
+                base_phys_min: 80.,
+                base_phys_max: 80.,
+                base_aps: 1.2,
+                base_crit_pct: 5.,
+                ..Default::default()
+            },
+        ];
+        b.equipped_bases = vec![
+            (WeaponMain, ENDGAME_SWORD.into()),
+            (WeaponOff, ENDGAME_SWORD.into()),
+        ];
+        b.skip_base_implicits = true;
+        let out = pack_eval(b, &metrics);
+        let rate = 1000. / 150.;
+        assert!(out.metrics[&CombinedAps] < rate);
+        approx(out.skill_use["hit_rate"], rate);
+        approx(
+            out.metrics[&HitDps],
+            (out.metrics[&MainHandAvgHit] + out.metrics[&OffHandAvgHit]) * rate,
+        );
+        for stat in [
+            "sand_disk_hit_frequency_ms",
+            "sand_disks_use_both_hands_while_dual_wielding",
+        ] {
+            common::assert_no_unsupported_stat(&out, stat);
+        }
+    }
+
+    // Triggered periodic skills require an explicit trigger rate and then pulse at their interval.
+    let screams = skill("EternalScreamsPlayer", 20);
+    let idle = pack_eval(screams.clone(), &metrics);
+    approx(idle.skill_use["hit_rate"], 0.);
+    approx(idle.metrics[&HitDps], 0.);
+    common::assert_no_unsupported_stat(&idle, "active_skill_damage_tick_interval_ms");
+    assert_reason(&idle, "missing_scenario_input:trigger_rate");
+
+    let mut active_screams = screams;
+    set_var(&mut active_screams, ScenarioVar::TriggerRate, 1.);
+    let active = pack_eval(active_screams, &metrics);
+    approx(active.skill_use["hit_rate"], 2.);
+    approx(
+        active.metrics[&HitDps],
+        active.metrics[&MainHandAvgHit] * 2.,
+    );
+
+    // Barrage repeats multiply per-use attacks, never a periodic instance's pulse rate.
+    let mut twister = physical(100.);
+    twister.skill_level = Some(level_20("TwisterPlayer"));
+    twister.active_buffs.push(level_20("BarragePlayer"));
+    let tw = pack_eval(twister, &metrics);
+    approx(tw.skill_use["expected_repeats"], 2.);
+    approx(tw.skill_use["hit_rate"], 1.);
+    approx(tw.metrics[&HitDps], tw.metrics[&MainHandAvgHit]);
+
+    let mut ice_shot = physical(100.);
+    ice_shot.skill_level = Some(level_20("IceShotPlayer"));
+    ice_shot.active_buffs.push(level_20("BarragePlayer"));
+    let is = pack_eval(ice_shot, &metrics);
+    approx(is.skill_use["expected_repeats"], 2.);
+    let repeat_scale = is.skill_use["repeat_damage_mult"] / 100.;
+    approx(
+        is.metrics[&HitDps],
+        is.metrics[&MainHandAvgHit] * (1. + 2. * repeat_scale) * is.metrics[&CombinedAps],
+    );
+}
+
+#[test]
+fn fire_spell_base_crit_applies_only_to_fire_spells() {
+    let add_fire_crit = |id: &str| {
+        let mut b = skill(id, 20);
+        b.packets.push(item_pkt(
+            "fire-crit",
+            WeaponOff,
+            &[(
+                "fire_spell_additional_critical_strike_chance_permyriad",
+                700.,
+                false,
+            )],
+        ));
+        b
+    };
+    let fire_base = pack_eval(skill("EmberFusilladePlayer", 20), &[CritChance]);
+    let fire_boost = pack_eval(add_fire_crit("EmberFusilladePlayer"), &[CritChance]);
+    approx(
+        fire_boost.metrics[&CritChance],
+        fire_base.metrics[&CritChance] + 0.07,
+    );
+
+    let lightning_base = pack_eval(skill("LightningBoltPlayer", 20), &[CritChance]);
+    let lightning_boost = pack_eval(add_fire_crit("LightningBoltPlayer"), &[CritChance]);
+    approx(
+        lightning_boost.metrics[&CritChance],
+        lightning_base.metrics[&CritChance],
     );
 }
 

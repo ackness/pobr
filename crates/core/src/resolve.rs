@@ -2252,7 +2252,9 @@ impl<'a> ResolveCtx<'a> {
 
         if let Some(set) = selected_set {
             let native = |id: &str| part_flag(set, owner, id);
-            if native("display_skill_hits_with_both_weapons_when_dual_wielding") {
+            if native("display_skill_hits_with_both_weapons_when_dual_wielding")
+                || native("sand_disks_use_both_hands_while_dual_wielding")
+            {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             if native("skill_can_fire_arrows") {
@@ -2362,8 +2364,8 @@ impl<'a> ResolveCtx<'a> {
                 *rate *= (slots.remove(i).value / 100.).clamp(0., 1.);
                 out.resolved_slots += 1;
             }
-            // Periodic-hit skills (Twister, Ball Lightning, Tornado, Firestorm, Solar Orb, etc.)
-            // report hit DPS at `1000 / hit_interval_ms` while preserving attack/cast Speed.
+            // Only intervals of the selected hit set control its pulse rate.
+            // A secondary explosion timer on a trap never replaces its primary hit rate.
             const HIT_INTERVAL_MS_STATS: &[&str] = &[
                 "twister_hit_interval_ms",
                 "ball_lightning_base_hit_frequency_ms",
@@ -2376,6 +2378,17 @@ impl<'a> ResolveCtx<'a> {
                 "fire_storm_fireball_delay_ms",
                 "base_galvanic_field_beam_delay_ms",
                 "solar_orb_base_pulse_frequency_ms",
+                "sand_disk_hit_frequency_ms",
+                "voltaic_barrier_damage_interval_ms",
+                "active_skill_damage_tick_interval_ms",
+                "archon_of_chayula_tornado_attack_interval_ms",
+                "blade_pillar_beam_frequency_ms",
+                "cyclone_blood_coating_wave_frequency_ms",
+                "perforate_drill_hit_frequency_ms",
+                "world_cutter_sand_hit_frequency_ms",
+                "spinning_throw_hit_frequency_ms",
+                "batwing_brume_batstorm_hit_interval_ms",
+                "orb_of_storms_base_bolt_frequency_ms",
             ];
             let mut hit_interval_ms = None;
             slots.retain(|s| {
@@ -2391,6 +2404,7 @@ impl<'a> ResolveCtx<'a> {
                 if matches!(
                     s.stat_id.as_str(),
                     "is_sand_disk_stat_set"
+                        | "sand_disks_use_both_hands_while_dual_wielding"
                         | "is_triggered_sand_disk_blood_ground"
                         | "is_blood_ground_effect_dot"
                 ) && s.value == 1.
@@ -2409,10 +2423,12 @@ impl<'a> ResolveCtx<'a> {
                     out.resolved_slots += 1;
                     return false;
                 }
-                if HIT_INTERVAL_MS_STATS.contains(&s.stat_id.as_str()) {
-                    if s.value > 0.0 && hit_interval_ms.is_none() {
-                        hit_interval_ms = Some(s.value);
-                    }
+                if hit_interval_ms.is_none()
+                    && s.value > 0.0
+                    && HIT_INTERVAL_MS_STATS.contains(&s.stat_id.as_str())
+                {
+                    hit_interval_ms = Some(s.value);
+                    out.resolved_slots += 1;
                     false
                 } else {
                     true

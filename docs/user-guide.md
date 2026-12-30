@@ -331,7 +331,7 @@ If your gloves remove all Rage at maximum, enter the amount just before the loss
 
 ### Triggers, echoes and cooldowns
 
-For sustained channels, hit DPS describes the active channel. A cooldown limits how often the skill can start. It does not impose a delay between hits within a channel. For release spells without stages and with a minimum channel time, the hit rate assumes one hit per earliest release unless the skill specifies a separate hit interval. Extra projectile overlaps and time spent between channels depend on the encounter.
+For sustained channels, hit DPS describes the active channel. A cooldown limits how often the skill can start. It does not impose a delay between hits within a channel. For release channels without stages and with a minimum channel time, the hit rate assumes one hit per earliest release unless the skill specifies a separate hit interval. Periodic-hit skills report one active instance's hit interval independently of attack/cast speed or per-use repeats. Extra projectile or instance overlaps and time spent between channels depend on the encounter.
 
 For crossbow ammunition, the selected gem provides magazine capacity and reload modifiers. Its granted attack provides the hit and cost per shot. The sustained attack rate includes the expected reload time per consumed bolt.
 

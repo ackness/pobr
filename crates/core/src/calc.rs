@@ -2224,7 +2224,13 @@ fn stage3_hand_hits(
     };
     let added_attack_time_s =
         build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0 + stance_time_s;
-    let (repeat_count, repeat_damage) = p.extra_hits(default_ctx, row);
+    let (raw_repeats, repeat_damage) = p.extra_hits(default_ctx, row);
+    // Periodic hit intervals measure one active instance's pulse rate, not per-use repeats.
+    let repeat_count = if build.hit_rate_override.is_some() {
+        0.
+    } else {
+        raw_repeats
+    };
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
         let damage = build.hit_context(ctx);
@@ -2470,7 +2476,6 @@ fn stage4_rates(
     } else if channel
         && !sustained
         && !crate::resolve::has_ci(&build.active_skill_types, "GainsStages")
-        && skill_ctx.contains(TagMask::SPELL)
         && let Some(&(ms, _)) = resolved
             .active_skill_stats
             .get("base_minimum_channel_time_ms")

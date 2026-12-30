@@ -297,7 +297,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("critical_strike_chance_+%", K::CritChance, INC, TM::NONE),
         ("additional_base_critical_strike_chance", K::BaseCritChance, PERMYRIAD, TM::NONE),
         ("attack_crit_chance_override_%", K::BaseCritChance, OVERRIDE_PCT, TM::ATTACK),
-        ("fire_spell_additional_critical_strike_chance_permyriad", K::BaseCritChance, PERMYRIAD, TM::SPELL),
+        ("fire_spell_additional_critical_strike_chance_permyriad", K::BaseCritChance, PERMYRIAD, TM::FIRE_SKILL | TM::SPELL),
         ("accuracy_rating", K::Accuracy, FLAT, TM::NONE),
         ("accuracy_range_penalty_+%", K::AccuracyPenalty, INC, TM::ATTACK),
         ("distance_scaled_accuracy_rating_penalty_+%", K::AccuracyPenalty, INC, TM::ATTACK),
