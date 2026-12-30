@@ -289,6 +289,21 @@ impl ModView<'_> {
         echoes
     }
 
+    pub(super) fn spell_repeats(self, ctx: T, mut put: impl FnMut(&str, f64)) -> f64 {
+        if !ctx.matches(
+            T::SPELL | T::REPEATABLE,
+            T::TRIGGERED | T::CHANNEL | T::INSTANT | T::PROXY,
+        ) {
+            return 0.;
+        }
+        let chance = self.base(K::SpellRepeatChance, ctx).clamp(0., 100.);
+        if chance > 0. {
+            put("spell_repeat_chance_pct", chance);
+            put("expected_spell_repeats", chance / 100.);
+        }
+        chance / 100.
+    }
+
     pub(super) fn mana_context(self, ctx: T) -> T {
         if ctx.matches(T::SPELL, T::NONE)
             || (ctx.matches(T::ATTACK, T::NONE) && self.flag(F::ArchmageAttacks, ctx))
@@ -343,11 +358,18 @@ impl ModView<'_> {
             out.insert("rage_cost_delay_seconds".into(), native.rage_delay);
         }
         let factor = (support * 10_000. + 1e-8).floor() / 10_000.;
-        let fraction = if self.flag(F::BloodMagic, ctx) {
+        let to_life = if self.flag(F::BloodMagic, ctx) {
             1.
         } else {
             (self.base(K::ManaCostToLife, ctx) / 100.).clamp(0., 1.)
         };
+        let to_es = f64::from(self.flag(F::SpellsCostEs, ctx));
+        // The client describes both replacements, but gives no priority for their overlap.
+        if to_es > 0. && to_life > 0. && amounts.iter().any(|a| a[0] * factor >= 1.) {
+            gate.unsupported
+                .log0(source, "mana_cost", "unverified_cost_conversion");
+            return out;
+        }
         let extra = self.base(K::ExtraCost, ctx | T::LIFE) / 100.;
         let match_mana = self.flag(F::MatchManaCostWithLife, ctx);
         for (i, mut bases) in amounts.into_iter().enumerate() {
@@ -363,8 +385,9 @@ impl ModView<'_> {
             let [mana, life, es, ward, rage] = bases.map(|v| (v.max(0.) * factor + 1e-8).floor());
             let ward =
                 ward + ((life + mana) * self.base(K::ExtraCost, ctx | T::WARD) / 100.).round();
-            let life = life + (mana * fraction).round() + (mana * extra).round();
-            let mana = (mana * (1. - fraction) + 1e-8).floor();
+            let life = life + (mana * to_life).round() + (mana * extra).round();
+            let es = es + (mana * to_es).round();
+            let mana = (mana * (1. - to_life - to_es) + 1e-8).floor();
             let speed = if upfront || native.speed == T::NONE {
                 1.
             } else {
@@ -858,6 +881,9 @@ impl ModView<'_> {
         }
         if self.flag(F::StormTargetsLocation, ctx) {
             put("storm_targets_location", 1.);
+        }
+        if self.flag(F::NovaTargetsLocation, ctx) {
+            put("nova_targets_location", 1.);
         }
         let corpse_radius = self.base(K::CorpseConsumeRadius, ctx);
         if corpse_radius > 0. {

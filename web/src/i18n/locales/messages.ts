@@ -2604,6 +2604,111 @@ export const messages = {
     "恐惧化身持续时间（秒）",
     "恐懼化身持續時間（秒）",
   ],
+  "local.sands_of_time_skill_speed_pct": [
+    "Sands of Time Skill Speed",
+    "时之沙技能速度",
+    "時之沙技能速度",
+  ],
+  "local.sands_of_time_area_of_effect_pct": [
+    "Sands of Time Area of Effect",
+    "时之沙效果范围",
+    "時之沙效果範圍",
+  ],
+  "local.spell_repeat_chance_pct": [
+    "Spell Repeat chance",
+    "法术重复几率",
+    "法術重複機率",
+  ],
+  "local.expected_spell_repeats": [
+    "Expected extra Spell Repeats",
+    "期望额外法术重复次数",
+    "期望額外法術重複次數",
+  ],
+  "local.mysticism_more_spell_damage_pct": [
+    "Mysticism more Spell Damage",
+    "秘术法术伤害总增",
+    "秘術法術傷害總增",
+  ],
+  "local.mysticism_linger_seconds": [
+    "Mysticism linger duration (s)",
+    "秘术持续残留时间（秒）",
+    "秘術持續殘留時間（秒）",
+  ],
+  "local.mysticism_active": [
+    "Mysticism active",
+    "秘术生效",
+    "秘術生效",
+  ],
+  "local.haunted_on_blind_seconds": [
+    "Haunted duration on Blind (s)",
+    "致盲施加缠身持续时间（秒）",
+    "致盲施加纏身持續時間（秒）",
+  ],
+  "local.enemy_haunted_ailment_more_pct": [
+    "Enemy Haunted Damaging Ailment damage taken",
+    "敌人缠身承受伤害性异常状态总增",
+    "敵人纏身承受傷害性異常狀態總增",
+  ],
+  "local.volatility_on_wasting_kill": [
+    "Volatility gained on killing Abyssal Wasting enemy",
+    "击杀深渊耗损敌人获得的易爆",
+    "擊殺深淵耗損敵人獲得的易爆",
+  ],
+  "local.volatile_power_stacks": [
+    "Active Volatile Power stacks",
+    "生效的易爆之力层数",
+    "生效的易爆之力層數",
+  ],
+  "local.max_volatility_stacks": [
+    "Maximum Volatility stacks",
+    "易爆层数上限",
+    "易爆層數上限",
+  ],
+  "local.volatile_power_duration_seconds": [
+    "Volatile Power duration (s)",
+    "易爆之力持续时间（秒）",
+    "易爆之力持續時間（秒）",
+  ],
+  "local.volatile_power_extra_chaos_pct": [
+    "Volatile Power damage gained as Extra Chaos",
+    "易爆之力获得额外混沌伤害",
+    "易爆之力獲得額外混沌傷害",
+  ],
+  "local.volatility_detonation_phys_damage": [
+    "Volatility detonation Physical self-damage",
+    "易爆引爆自身物理伤害",
+    "易爆引爆自身物理傷害",
+  ],
+  "local.feral_shapeshift_melee_weapon": [
+    "Feral martial melee shapeshift active",
+    "野性近战兵器变形生效",
+    "野性近戰兵器變形生效",
+  ],
+  "local.enemy_life_reserved_pct": [
+    "Enemy minimum Life Reserved",
+    "敌人最低生命保留",
+    "敵人最低生命保留",
+  ],
+  "local.dot_cannot_bypass_es": [
+    "Damage over Time cannot bypass Energy Shield",
+    "持续伤害无法穿透能量护盾",
+    "持續傷害無法穿透能量護盾",
+  ],
+  "local.dot_es_bypass_pct": [
+    "Damage over Time Energy Shield bypass",
+    "持续伤害穿透能量护盾比例",
+    "持續傷害穿透能量護盾比例",
+  ],
+  "local.nova_targets_location": [
+    "Nova casts at target location",
+    "新星在目标位置施放",
+    "新星在目標位置施放",
+  ],
+  "local.broken_armour_applies_to_cold": [
+    "Fully Broken Armour also applies to Cold Hits",
+    "完全破甲同样作用于冰霜击中",
+    "完全破甲同樣作用於冰霜擊中",
+  ],
   "local.puppet_master_stacks": [
     "Active Puppet Master stacks",
     "生效的傀儡大师层数",

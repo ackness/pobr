@@ -1589,6 +1589,15 @@ fn skill_mod_applicable(
         ModKey::Flag(FlagId::IgnoresProximityShield) => {
             is_src && build.can_hit() && slot_v(0) == 1.
         }
+        ModKey::Flag(FlagId::SandsOfTime) => {
+            slot_v(0) == 1.
+                && slot_v(1) == 1.
+                && build
+                    .scenario
+                    .vars
+                    .get(&ScenarioVar::SecondsSinceSandsOfTime)
+                    .is_some_and(|t| t.is_finite() && *t >= 0.)
+        }
         ModKey::Flag(FlagId::InfiniteInfusionPickupRange) => {
             is_src && has_type("GeneratesInfusion") && slot_v(0) == 1.
         }
@@ -1622,6 +1631,9 @@ fn skill_support_mod_applicable(
         ModKey::StormSpeed => Some(is_src && ctx.matches(TagMask::STORM, TagMask::NONE)),
         ModKey::Flag(FlagId::StormSpawnsAtCaster | FlagId::StormTargetsLocation) => {
             Some(is_src && v0 == 1. && ctx.matches(TagMask::STORM, TagMask::NONE))
+        }
+        ModKey::Flag(FlagId::NovaTargetsLocation) => {
+            Some(is_src && v0 == 1. && ctx.matches(TagMask::NOVA, TagMask::NONE))
         }
         ModKey::CorpseConsumeRadius | ModKey::MaxCorpsesPerUse => Some(
             is_src

@@ -86,6 +86,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("projectile_speed_+%_with_crossbow_skills", K::ProjectileSpeed, INC, TM::CROSSBOW),
         ("projectile_speed_+%_with_daggers", K::ProjectileSpeed, INC, TM::DAGGER),
         // Skill-type, totem, shapeshift, grenade, thorns, trap, channel, area, banner, slam (Family 2a)
+        ("enemies_killed_while_afflicted_by_abyssal_wasting_grant_x_volatility", K::StackGain(V::VolatilePowerStacks), FLAT, TM::NONE),
         ("plant_skill_damage_+%", K::Damage, INC, TM::PLANT),
         ("plant_skill_effect_duration_+%", K::SkillDuration, INC, TM::PLANT),
         ("totem_life_+%", K::Life, INC, TM::TOTEM),
@@ -273,9 +274,33 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("active_skill_minion_movement_velocity_+%_final", K::MovementSpeed, MORE, TM::MINION | TM::MOVE),
     ])?;
 
+    reg.require_input(
+        "chronomancer_grant_cast_speed_+%",
+        V::SecondsSinceSandsOfTime,
+    );
+    // `AscendancySorceress2Notable8` (Quicksand Hourglass) pairs both stats to grant Sands of Time.
+    reg.register_multi(
+        vec![
+            "chronomancer_grant_cast_speed_+%".into(),
+            "chronomancer_grant_area_of_effect_+%".into(),
+        ],
+        vec![modifier(
+            T::Player,
+            K::Flag(F::SandsOfTime),
+            FLAG,
+            TM::NONE,
+            TM::NONE,
+            ValueExpr::IfEnabled {
+                slot: 0,
+                flag_slot: 1,
+            },
+            vec![],
+        )],
+    )?;
     #[rustfmt::skip]
     let flags = [
         ("has_alternating_damage_taken_+%_final", F::RunicInflux),
+        ("keystone_feral", F::Feral),
         ("companion_damage_increases_and_reductions_also_affects_you", F::CompanionDamageToPlayer),
         ("additive_modifiers_to_mana_regeneration_also_apply_to_energy_shield_recharge_rate", F::ManaRegenToEsRecharge),
         ("keystone_eldritch_battery", F::EldritchBattery),
@@ -463,6 +488,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("enemies_in_presence_have_no_chaos_resistance", K::Flag(F::EnemyNoResistance), FLAG, TM::CHAOS, C::EnemyInPresence),
         ("enemies_in_presence_are_blinded", K::Flag(F::EnemyBlinded), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_are_blinded_by_the_wendigo", K::Flag(F::EnemyBlinded), FLAG, TM::NONE, C::EnemyInPresence),
+        ("unique_blood_price_enemies_in_presence_have_at_least_%_life_reserved", K::EnemyLifeReservedPct, PERCENT, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_are_intimidated", K::Flag(F::Intimidate), FLAG, TM::NONE, C::EnemyInPresence),
         ("enemies_in_presence_have_no_elemental_resistances", K::Flag(F::EnemyNoResistance), FLAG, TM::ELEM, C::EnemyInPresence),
         ("enemies_in_presence_have_exposure", K::Flag(F::NearbyExposure), FLAG, TM::NONE, C::EnemyInPresence),

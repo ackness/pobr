@@ -54,6 +54,7 @@ pub(crate) struct LocalBonuses {
     mark: marks::Mark,
     charged_mark: Option<String>,
     gale_interval_ms: Option<f64>,
+    pub(crate) mysticism: Option<(f64, f64)>,
     retain: f64,
     rage: f64,
     details: Vec<(&'static str, f64)>,
@@ -538,6 +539,12 @@ impl BuffInput {
         if self.has_overflowing_chalice() {
             conds.insert(C::OverflowingChalice);
         }
+        if let Some((_, linger)) = self.local.mysticism {
+            conds.insert(C::OnFullEs);
+            if linger > 0. {
+                vars.insert(V::SecondsSinceLeavingFullEs);
+            }
+        }
     }
 
     pub(super) fn has_overflowing_chalice(&self) -> bool {
@@ -970,6 +977,7 @@ impl BuffInput {
         }
         p.glory(tags, &mut *put);
         p.echoes(tags, &mut *put);
+        p.spell_repeats(tags, &mut *put);
         let cascades = p.base(K::SpellCascadesPerSide, tags);
         if cascades > 0. {
             put("cascades_per_side", cascades);
@@ -1119,6 +1127,20 @@ impl BuffInput {
             put(
                 "blood_harvest_active",
                 f64::from(snap.has_cond(crate::ConditionKey::BloodHarvest)),
+            );
+        }
+        if let Some((more_spell, linger_s)) = self.local.mysticism {
+            put("mysticism_more_spell_damage_pct", more_spell);
+            if linger_s > 0. {
+                put("mysticism_linger_seconds", linger_s);
+            }
+            put(
+                "mysticism_active",
+                f64::from(
+                    snap.has_cond(crate::ConditionKey::OnFullEs)
+                        || snap.max_es > 0.
+                            && snap.within(crate::ScenarioVar::SecondsSinceLeavingFullEs, linger_s),
+                ),
             );
         }
     }

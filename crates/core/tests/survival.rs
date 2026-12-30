@@ -4505,3 +4505,82 @@ fn wave3_overflowing_chalice_flask_buff_and_duration() {
     approx(r_mirage.metrics[&FlaskRecoveryMult], 100.);
     approx(r_mirage.metrics[&LifeFlaskChargesPerMin], 0.);
 }
+
+#[test]
+fn feral_blood_price_and_unfaltering_faith_mechanics() {
+    // 1. Feral (`keystone_feral`): enables martial melee weapons for shapeshifting skills
+    // and strictly fails closed when dual wielding.
+    let mut feral = BuildSpec {
+        active_skill_types: vec!["Attack".into(), "Melee".into(), "Shapeshift".into()],
+        weapons: vec![common::main_hand(50., 1.4, 5.)],
+        equipped_bases: vec![(
+            SlotKind::WeaponMain,
+            "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame".into(),
+        )],
+        skip_base_implicits: true,
+        ..Default::default()
+    };
+    add_stat(&mut feral, "amulet", "keystone_feral", 1.);
+    let r_ok = checked(pack_eval(feral.clone(), &[MainHandAvgHit]));
+    approx(r_ok.skill_use["feral_shapeshift_melee_weapon"], 1.);
+
+    let mut feral_dw = feral;
+    feral_dw.weapons.push(pobr_core::WeaponSpec {
+        slot: SlotKind::WeaponOff,
+        ..common::main_hand(50., 1.4, 5.)
+    });
+    let r_dw = pack_eval(feral_dw, &[MainHandAvgHit]);
+    common::assert_rejected_stat(&r_dw, "cannot_dual_wield", "keystone_feral");
+
+    // 2. Blood Price: `blood_price_extra_blood` is verified cosmetic VFX;
+    // `unique_blood_price_enemies_in_presence_have_at_least_%_life_reserved` reserves enemy life
+    // in Presence and clears `EnemyFullLife`, disabling opening-strike full-life bonuses.
+    let mut bp = BuildSpec {
+        spell_base: Some(common::spell(&[pobr_core::DamageType::Physical], 100.)),
+        ..Default::default()
+    };
+    add_stat(&mut bp, "open", "opening_strike_damage_+%", 50.);
+    activate(&mut bp, ConditionKey::EnemyFullLife);
+    let r_full = checked(eval_build(bp.clone(), &[MainHandAvgHit]));
+    approx(r_full.metrics[&MainHandAvgHit], 150.);
+
+    add_stat(&mut bp, "helm", "blood_price_extra_blood", 1.);
+    add_stat(
+        &mut bp,
+        "helm2",
+        "unique_blood_price_enemies_in_presence_have_at_least_%_life_reserved",
+        10.,
+    );
+    // In Presence (default undistanced encounter): 10% reserved clears EnemyFullLife -> 100 avg hit.
+    let r_in = checked(eval_build(bp.clone(), &[MainHandAvgHit]));
+    approx(r_in.skill_use["enemy_life_reserved_pct"], 10.);
+    approx(r_in.metrics[&MainHandAvgHit], 100.);
+    assert_eq!(r_in.coverage_gate.no_combat_slots, 1);
+
+    // Outside Presence (enemy at 10m > 4m Presence): reservation does not apply, EnemyFullLife stays.
+    let mut bp_far = bp;
+    bp_far.scenario.enemy_distance = Some(100.);
+    let r_far = checked(eval_build(bp_far, &[MainHandAvgHit]));
+    assert!(!r_far.skill_use.contains_key("enemy_life_reserved_pct"));
+    approx(r_far.metrics[&MainHandAvgHit], 150.);
+
+    // 3. Unfaltering Faith: Damage over Time cannot bypass Energy Shield, while Hits still obey
+    // `base_all_damage_bypass_energy_shield_%`.
+    let mut uf = passive_build(
+        "uf",
+        &[
+            ("base_all_damage_bypass_energy_shield_%", 80.),
+            (
+                "unique_body_armour_unfaltering_faith_damage_over_time_does_not_bypass_energy_shield",
+                1.,
+            ),
+        ],
+    );
+    uf.base_life = 1000.;
+    uf.base_es = 1000.;
+    let r_uf = checked(eval_build(uf, &[PhysMaxHit, MaxLife, MaxEs]));
+    approx(r_uf.skill_use["dot_cannot_bypass_es"], 1.);
+    approx(r_uf.skill_use["dot_es_bypass_pct"], 0.);
+    // Hit pool still uses 80% ES bypass: min(1000 + 1000, 1000 / 0.8) = 1250 (unchanged for hits).
+    approx(r_uf.metrics[&PhysMaxHit], 1250.);
+}

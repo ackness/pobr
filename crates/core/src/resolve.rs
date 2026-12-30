@@ -3015,7 +3015,17 @@ impl<'a> ResolveCtx<'a> {
             let on_charged = charged_ok.get(i).copied().unwrap_or(false);
             let shock_buff_ok =
                 on_charged && is_shock_window_player_buff(self.registry, set, &slots);
-            let player_ok = eligible || host.as_ref().is_some_and(|ok| ok[i]) || shock_buff_ok;
+            let player_ok = if sup == "SupportBrittleArmourPlayer" {
+                // Both grants affect subsequent hits against the enemy, including other skills.
+                let can_hit = |s: &crate::SkillStatSetRecord| {
+                    has_ci(&s.skill_types, "Hit")
+                        && !is_no_dmg_set(Some(s))
+                        && (!has_ci(&s.skill_types, "Attack") || !self.out.weapons.is_empty())
+                };
+                eligible && can_hit(buff) || child.is_some_and(|s| child_links[i] && can_hit(s))
+            } else {
+                eligible || host.as_ref().is_some_and(|ok| ok[i]) || shock_buff_ok
+            };
             let mut player = Vec::new();
             let mut pending = Vec::new();
             for slot in slots {
@@ -3093,9 +3103,15 @@ impl<'a> ResolveCtx<'a> {
                     || bonus.granted.as_mut().is_some_and(|(child, local)| {
                         child_links[i]
                             && child_bound
-                            && !child_part_damages
-                            && !child_damages
-                            && local.bind_companion_inert(&slot, child, self.registry, pack)
+                            && ((!child_part_damages
+                                && !child_damages
+                                && local.bind_companion_inert(&slot, child, self.registry, pack))
+                                || local.bind_zero_cost_companion_inert(
+                                    &slot,
+                                    child,
+                                    self.registry,
+                                    pack,
+                                ))
                     });
                 if !bound_inert {
                     self.unsup.unbound(

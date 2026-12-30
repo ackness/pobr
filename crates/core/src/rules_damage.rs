@@ -176,7 +176,19 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
                 (&format!("{name}_damage_taken_goes_to_life_over_4_seconds_%"), K::LifeRecoup, PERCENT, req),
                 (&format!("life_leech_also_recovers_based_on_{name}_damage"), K::Flag(F::Contributes), FLAG, TM::LIFE | req),
             ])?;
-            reg.register_single(format!("{prefix}_{name}_damage"), vec![broken(req)])?;
+            // The cold-only stat belongs to Brittle Armour, unlike the global dual-element grant.
+            let effect = if dt == D::Cold {
+                mt(
+                    T::BuffOwner,
+                    K::Flag(F::BrokenArmourHits),
+                    FLAG,
+                    req,
+                    vec![C::EnemyArmourBrokenByBrittleArmour.into()],
+                )
+            } else {
+                broken(req)
+            };
+            reg.register_single(format!("{prefix}_{name}_damage"), vec![effect])?;
             reg.register_single(
                 format!("{name}_and_chaos_damage_resistance_%"),
                 [req, TM::CHAOS]

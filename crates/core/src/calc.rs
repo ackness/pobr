@@ -1709,6 +1709,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Area" => TM::AREA,
             "Channel" => TM::CHANNEL,
             "Cascadable" => TM::CASCADABLE,
+            "Unleashable" => TM::REPEATABLE,
             "Triggered" => TM::TRIGGERED,
             "UsedByProxy" => TM::PROXY,
             "Slam" => TM::SLAM,
@@ -1717,6 +1718,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Orb" => TM::ORB,
             "Storm" => TM::STORM,
             "Plant" => TM::PLANT,
+            "Nova" => TM::NOVA,
             "Strike" => TM::STRIKE,
             "Instant" => TM::INSTANT,
             "ActiveBlock" => TM::ACTIVE_BLOCK,
@@ -2203,6 +2205,13 @@ fn stage4_rates(
         [first, ..] => rate(first),
     });
 
+    let spell_repeats = p.spell_repeats(skill_ctx, |k, v| {
+        row.insert(k.into(), v);
+    });
+    // Each Repeat extends the use by 5% before the cooldown caps the use rate.
+    if fixed.is_none() {
+        combined_aps /= 1. + 0.05 * spell_repeats;
+    }
     let empowered_attack_ms = (snap.barrage_repeats > 0. && fixed.is_none() && combined_aps > 0.)
         .then_some(combined_aps)
         .map(|aps| 1000. / aps);
@@ -2227,12 +2236,13 @@ fn stage4_rates(
     let echoes = p.echoes(skill_ctx, |k, v| {
         row.insert(k.into(), v);
     });
+    let extra_casts = echoes + spell_repeats;
     let hit_rate = if snap.inhibited || triggered.is_some() && combined_aps == 0. {
         Some(0.)
     } else {
-        build
-            .hit_rate_override
-            .or_else(|| (echoes > 0. && build.can_hit()).then_some(combined_aps * (1. + echoes)))
+        build.hit_rate_override.or_else(|| {
+            (extra_casts > 0. && build.can_hit()).then_some(combined_aps * (1. + extra_casts))
+        })
     };
     if let Some(rate) = hit_rate {
         row.insert("hit_rate".into(), rate);

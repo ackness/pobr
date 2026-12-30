@@ -220,7 +220,12 @@ pub enum FlagId {
     GroundCannotTrigger,
     StormSpawnsAtCaster,
     StormTargetsLocation,
+    NovaTargetsLocation,
     DoubleAdaptationEffect,
+    SandsOfTime,
+    SpellsCostEs,
+    Feral,
+    DotCannotBypassEs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -463,6 +468,8 @@ pub enum ModKey {
     WarcryCorpseExplodePct,
     OverkillSplashPct,
     MaimAfterUnpinSeconds,
+    HauntedOnBlindSeconds,
+    EnemyLifeReservedPct,
     FreeSelfSpellInterval,
     ExtraLimit,
     ObjectHitLimit,
@@ -489,6 +496,7 @@ pub enum ModKey {
     ParryBoostDuration,
     EchoChance,
     SpellEchoes,
+    SpellRepeatChance,
     RageRetention,
     RageDecay,
     RageLossDelay,
@@ -784,6 +792,7 @@ impl ModKey {
                             | ScenarioVar::ValourStacks
                             | ScenarioVar::PuppetMasterStacks
                             | ScenarioVar::SharpenedBladesStacks
+                            | ScenarioVar::VolatilePowerStacks
                     ) || req != TagMask::NONE
                         || mode != AggMode::Base
             )
@@ -807,6 +816,7 @@ impl ModKey {
                                 | ScenarioVar::DaressosDanceStacks
                                 | ScenarioVar::FearIncarnateStacks
                                 | ScenarioVar::PuppetMasterStacks
+                                | ScenarioVar::VolatilePowerStacks
                         )
             )
             || matches!(
@@ -1070,6 +1080,9 @@ impl ModKey {
                 | Self::BuriedBladeLimit
                 | Self::BuriedBladeFontRadius
                 | Self::SpellCascadesPerSide
+                | Self::SpellRepeatChance
+                | Self::HauntedOnBlindSeconds
+                | Self::EnemyLifeReservedPct
                 | Self::VampiricBoostInterval
                 | Self::SelfCorruptedBloodOnHitPct
                 | Self::SharpenedBladesDuration

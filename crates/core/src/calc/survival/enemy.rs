@@ -69,6 +69,20 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         C::EnemyInPresence,
         snap.enemy_distance.is_none_or(|d| d <= radius * 10.),
     );
+    let enemy_life_reserved = {
+        let p = mods.view(TargetSel::Player, snap);
+        p.entries(K::EnemyLifeReservedPct, T::NONE)
+            .filter_map(|e| p.entry_value(e))
+            .fold(0.0_f64, f64::max)
+            .clamp(0., 100.)
+    };
+    if enemy_life_reserved > 0. {
+        // Reserved enemy life prevents the enemy from being on Full Life (`BD[2592]`).
+        snap.conditions.remove(&C::EnemyFullLife);
+        if enemy_life_reserved >= 65. {
+            snap.conditions.insert(C::EnemyLowLife);
+        }
+    }
     settle_redblade_ferocity(snap, mods);
     let maim_unpin_time = mods
         .view(TargetSel::Player, snap)
@@ -124,12 +138,20 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     };
     // Only Blind inflicted with hits reflects. Enemy expiry never extends it on the player.
     let reflected = p.flag(F::ReflectBlind, T::BLIND) && blind_on_hit(blind_duration);
+    let haunted_blind_time = p.base(K::HauntedOnBlindSeconds, T::BLIND) * snap.debuff_duration;
     for (state, granted) in [
         (
             C::EnemyBlinded,
             p.flag(F::EnemyBlinded, T::NONE)
                 || blind_on_hit(blind)
                 || shock_blinds && snap.within(V::SecondsSinceShockingTarget, blind),
+        ),
+        (
+            C::EnemyHaunted,
+            haunted_blind_time > 0.
+                && (blind_on_hit(haunted_blind_time)
+                    || shock_blinds
+                        && snap.within(V::SecondsSinceShockingTarget, haunted_blind_time)),
         ),
         (
             C::EnemyDebilitated,
@@ -159,6 +181,15 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let infinite_curses = p.flag(F::InfiniteCurseDuration, T::CURSE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
     let blind_effect = p.mult(K::BlindEffect, T::BLIND);
+    let vol_gain = p.base(K::StackGain(V::VolatilePowerStacks), T::NONE);
+    let vol_state = (vol_gain > 0.).then(|| {
+        let buff_dur = p.mult(K::BuffDuration, T::NONE);
+        let cap = p
+            .eval(K::StackLimit(V::VolatilePowerStacks), T::NONE, 200.)
+            .floor()
+            .max(0.);
+        (vol_gain, cap, buff_dur)
+    });
     let monster_power = p
         .entries(K::WarcryPower, T::WARCRY)
         .filter(|e| {
@@ -193,6 +224,27 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     if snap.has_cond(C::EnemyIntimidated) {
         snap.intimidate_pct = intimidate;
     }
+    if let Some((gain, cap, buff_dur)) = vol_state {
+        // `BD[2610] instability_fuse` (100 Phys/stack, cap 200) -> `BD[2639] instability_buff`
+        // (Volatile Power: 10s, +1% of Damage as Extra Chaos per exploded stack).
+        let stacks = snap.var(V::VolatilePowerStacks).floor().clamp(0., cap);
+        snap.vars.insert(V::VolatilePowerStacks, stacks);
+        snap.gain_all_as[crate::DamageType::Chaos.idx()] += stacks;
+        snap.skill_use
+            .insert("volatility_on_wasting_kill".into(), gain);
+        snap.skill_use
+            .insert("volatile_power_stacks".into(), stacks);
+        snap.skill_use.insert("max_volatility_stacks".into(), cap);
+        snap.skill_use
+            .insert("volatile_power_duration_seconds".into(), 10. * buff_dur);
+        if stacks > 0. {
+            snap.skill_use
+                .insert("volatile_power_extra_chaos_pct".into(), stacks);
+            snap.skill_use
+                .insert("volatility_detonation_phys_damage".into(), 100. * stacks);
+        }
+    }
+    let enemy_haunted = snap.has_cond(C::EnemyHaunted);
     let row = &mut snap.skill_use;
     if limit != 1 || snap.conditions.contains(&C::EnemyCursedByYou) {
         row.insert("curse_limit".into(), limit as f64);
@@ -233,6 +285,16 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     }
     if blind != 4. || snap.vars.contains_key(&V::SecondsSinceBlindingTarget) {
         row.insert("blind_duration_seconds".into(), blind);
+    }
+    if haunted_blind_time > 0. {
+        row.insert("haunted_on_blind_seconds".into(), haunted_blind_time);
+    }
+    if enemy_life_reserved > 0. {
+        row.insert("enemy_life_reserved_pct".into(), enemy_life_reserved);
+    }
+    if enemy_haunted {
+        // `BD[3628] haunted` / `GameConstants::HauntedMoreDamagingAilmentEffectOnSelf = 10`.
+        row.insert("enemy_haunted_ailment_more_pct".into(), 10.);
     }
     if maim_unpin_time > 0. {
         row.insert("maim_after_unpin_seconds".into(), maim_unpin_time);

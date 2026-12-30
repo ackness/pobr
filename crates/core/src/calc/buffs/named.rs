@@ -298,7 +298,18 @@ pub(in crate::calc) fn inject_actor_buffs(
             &[C::OverflowingChalice.into()],
         );
     }
-    inject_persistent_buffs(mods, buffs);
+    if mods.contains(K::Flag(F::SandsOfTime)) {
+        let (speed, area) = crate::plugins::sands_of_time(snap.var(V::SecondsSinceSandsOfTime));
+        push_all(
+            mods,
+            &[
+                (TS::Player, K::Speed, M::Inc, T::NONE, speed),
+                (TS::Player, K::AreaOfEffect, M::Inc, T::NONE, area),
+            ],
+            &[],
+        );
+    }
+    inject_persistent_buffs(mods, buffs, snap);
 
     let (has_valour, has_dance, has_fear, glory_rate, has_puppet) = {
         let p = mods.view(TS::Player, snap);
@@ -374,7 +385,11 @@ pub(in crate::calc) fn inject_actor_buffs(
     inject_adaptation(mods, snap, gate);
 }
 
-fn inject_persistent_buffs(mods: &mut super::ModStore, buffs: &[super::BuffInput]) {
+fn inject_persistent_buffs(
+    mods: &mut super::ModStore,
+    buffs: &[super::BuffInput],
+    snap: &super::StatSnapshot,
+) {
     for buff in buffs {
         if let Some([per_sec, max_seconds, cull_threshold]) = buff.attrition {
             let max_s = max_seconds.max(0.);
@@ -422,6 +437,34 @@ fn inject_persistent_buffs(mods: &mut super::ModStore, buffs: &[super::BuffInput
                 &[Tag::Cond(C::BloodHarvest, true)],
             );
         }
+    }
+    // The strongest active source wins. A lower-tier buff can expire sooner.
+    let sources = buffs.iter().filter_map(|b| b.local.mysticism);
+    let lingering = sources
+        .clone()
+        .filter(|&(_, time)| snap.within(V::SecondsSinceLeavingFullEs, time));
+    let full = [C::OnFullEs.into()];
+    let after = [
+        Tag::Cond(C::OnFullEs, true),
+        Tag::StatThresh {
+            stat: SR::MaxEs,
+            op: crate::CmpOp::Gt,
+            val: 0.,
+        },
+    ];
+    for (bonus, tags) in [
+        (sources.map(|x| x.0).reduce(f64::max), full.as_slice()),
+        (lingering.map(|x| x.0).reduce(f64::max), after.as_slice()),
+    ] {
+        let Some(more_spell) = bonus else { continue };
+        push_all(
+            mods,
+            &[
+                (TS::Player, K::Damage, M::More, T::SPELL, more_spell),
+                (TS::Player, K::Flag(F::SpellsCostEs), M::Flag, T::SPELL, 1.),
+            ],
+            tags,
+        );
     }
 }
 
@@ -716,6 +759,13 @@ impl super::StatSnapshot {
                 "puppet_master_duration_seconds".into(),
                 8. * pm_dur * buff_dur,
             );
+        }
+        if mods.view(TS::Player, self).flag(F::SandsOfTime, T::NONE) {
+            let (speed, area) = crate::plugins::sands_of_time(self.var(V::SecondsSinceSandsOfTime));
+            self.skill_use.extend([
+                ("sands_of_time_skill_speed_pct".into(), speed),
+                ("sands_of_time_area_of_effect_pct".into(), area),
+            ]);
         }
         self.settle_adaptation(mods);
     }

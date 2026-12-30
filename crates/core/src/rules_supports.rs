@@ -693,6 +693,20 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::STORM)])?;
     }
     reg.register_single(
+        "nova_skills_cast_at_target_location",
+        vec![mflag(T::SupportedSkill, F::NovaTargetsLocation, TM::NOVA)],
+    )?;
+    reg.register_single(
+        "freeze_applies_%_physical_damage_taken_as_armour_break",
+        vec![mt(
+            T::BuffOwner,
+            K::ArmourBreakFromDamage,
+            PERCENT,
+            TM::PHYS,
+            vec![C::EnemyFrozen.into(), C::EnemyFrozenByBrittleArmour.into()],
+        )],
+    )?;
+    reg.register_single(
         "active_skill_damage_+%_final_while_dual_wielding_when_ambushing",
         vec![
             mt(

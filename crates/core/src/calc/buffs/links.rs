@@ -124,6 +124,7 @@ impl LocalBonuses {
     pub fn is_empty(&self) -> bool {
         self.count == 0
             && self.cosmetic == 0
+            && self.mysticism.is_none()
             && self.hit_links.is_empty()
             && self.cost_links.is_empty()
             && self.legion_links.is_empty()
@@ -182,6 +183,39 @@ impl LocalBonuses {
                     "base_skill_ward_cost_as_%_of_life_and_mana_cost" => !scouring,
                     "support_ignition_chance_to_ignite_+%_final" => !faster,
                     _ => true,
+                });
+                self.count += n - slots.len();
+            }
+        }
+        const MYSTIC_GRANT: &str = "you_have_mysticism_while_on_full_energy_shield";
+        const MYSTIC_EFF: &str = "skill_mysticism_effect_+%";
+        const MYSTIC_LINGER: &str = "skill_mysticism_lingers_x_ms";
+        if has_ci(&owner.skill_types, "Persistent")
+            && has_ci(&owner.skill_types, "Buff")
+            && slots
+                .iter()
+                .any(|s| s.stat_id == MYSTIC_GRANT && s.value == 1.)
+        {
+            let eff = slots
+                .iter()
+                .find(|s| s.stat_id == MYSTIC_EFF)
+                .map_or(0., |s| s.value);
+            let linger_ms = slots
+                .iter()
+                .find(|s| s.stat_id == MYSTIC_LINGER)
+                .map_or(0., |s| s.value);
+            if eff.is_finite() && linger_ms.is_finite() && linger_ms >= 0. {
+                // `GameConstants::MysticismBuffMoreSpellDamage = 15`, `BD[3358] mysticism`.
+                let more_spell = 15. * (1. + eff / 100.).max(0.);
+                let linger_s = linger_ms / 1000.;
+                let prev = self.mysticism.unwrap_or((0., 0.));
+                self.mysticism = Some((prev.0.max(more_spell), prev.1.max(linger_s)));
+                let n = slots.len();
+                slots.retain(|s| {
+                    !matches!(
+                        s.stat_id.as_str(),
+                        MYSTIC_GRANT | MYSTIC_EFF | MYSTIC_LINGER
+                    )
                 });
                 self.count += n - slots.len();
             }
@@ -381,6 +415,40 @@ impl LocalBonuses {
             },
             _ => false,
         });
+        self.count += usize::from(inert);
+        inert
+    }
+
+    pub fn bind_zero_cost_companion_inert(
+        &mut self,
+        slot: &StatSlot,
+        set: &SkillStatSetRecord,
+        registry: &BindingRegistry,
+        pack: &GamePack,
+    ) -> bool {
+        if !has_ci(&set.skill_types, "Triggered")
+            || !has_ci(&set.skill_types, "InbuiltTrigger")
+            || pack
+                .skill_level_slice(&set.effect_id, 0)
+                .iter()
+                .any(crate::SkillLevelRecord::has_cost)
+        {
+            return false;
+        }
+        let Some(ops) = registry.single_ops(&slot.stat_id) else {
+            return false;
+        };
+        let inert = !ops.is_empty()
+            && ops.iter().all(|op| {
+                matches!(
+                    op,
+                    EffectOp::Mod {
+                        target: T::SupportedSkill | T::Player,
+                        key: K::Cost | K::CostEfficiency,
+                        ..
+                    }
+                )
+            });
         self.count += usize::from(inert);
         inert
     }
@@ -822,6 +890,7 @@ fn local_mod_player(
         }
         (K::Glory(_), _) => set.constant("active_skill_requires_X_glory") > 0.,
         (K::SpellEchoes | K::EchoChance, M::Base) => has("Cascadable"),
+        (K::SpellRepeatChance, M::Base) => has("Spell") && has("Unleashable"),
         (K::SpellCascadesPerSide, M::Base) | (K::CascadeSideArea, M::Inc) => {
             has("Spell") && has("Cascadable")
         }
@@ -837,6 +906,7 @@ fn local_mod_player(
         (K::Flag(F::StormSpawnsAtCaster | F::StormTargetsLocation), M::Flag) if value == 1. => {
             has("Storm")
         }
+        (K::Flag(F::NovaTargetsLocation), M::Flag) if value == 1. => has("Nova"),
         (K::CorpseConsumeRadius | K::MaxCorpsesPerUse, M::Base) => {
             manual
                 && !has("Aura")

@@ -413,6 +413,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("grant_fear_incarnate_stack_on_culling_enemies", K::StackGain(V::FearIncarnateStacks), FLAT, TM::NONE),
         ("%_attack_damage_per_glory_consumed_for_6_seconds_up_to_100", K::GloryConsumedAttackPct, PERCENT, TM::ATTACK),
         ("enemies_are_maimed_for_x_seconds_after_becoming_unpinned", K::MaimAfterUnpinSeconds, FLAT, TM::PIN),
+        ("apply_haunted_for_x_ms_on_blind", K::HauntedOnBlindSeconds, MILLISECONDS, TM::BLIND),
         ("shapeshift_form_stats_effect_+%", K::BuffEffect, INC, TM::SHAPESHIFT),
         ("gain_archon_elemental_after_spending_100%_of_your_maximum_mana", K::Flag(F::GrantElementalArchon), FLAG, TM::MANA),
         ("gain_archon_elemental_when_energy_shield_recharge_starts", K::Flag(F::GrantElementalArchon), FLAG, TM::ES),
@@ -468,6 +469,18 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("all_attacks_count_as_exerted", K::Flag(F::AllAttacksExerted), FLAG, TM::NONE),
         ("nearby_enemies_chilled_on_block", K::AilmentChance, FLAT, TM::CHILL),
     ])?;
+    reg.register_single(
+        "ascendancy_spell_deja_vu_spell_%_chance_to_reoccur_an_additional_time",
+        vec![modifier(
+            T::Player,
+            K::SpellRepeatChance,
+            PERCENT,
+            TM::SPELL | TM::REPEATABLE,
+            TM::TRIGGERED | TM::CHANNEL | TM::INSTANT | TM::PROXY,
+            ValueExpr::Slot(0),
+            vec![],
+        )],
+    )?;
     for (id, key, kind, factor) in [
         ("mana_reservation_efficiency_-2%_per_1", K::Unmodeled, INC, -2.),
         ("max_fortification_+1_per_5", K::PhysDamageReduction, (M::Cap, U::Flat), 0.2),
@@ -676,6 +689,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         // Real defence/threshold/mitigation stats
         ("base_block_%_damage_taken", K::BlockDamageTakenPct, PERCENT, TM::NONE),
         ("base_all_damage_bypass_energy_shield_%", K::EsBypassPct, PERCENT, TM::NONE),
+        ("unique_body_armour_unfaltering_faith_damage_over_time_does_not_bypass_energy_shield", K::Flag(F::DotCannotBypassEs), FLAG, TM::NONE),
         ("chaos_damage_reduction_%_from_evasion_rating", K::ChaosDrFromEvasion, PERCENT, TM::CHAOS),
         ("elemental_damage_resistance_+%", K::Resist, INC, TM::ELEM),
         ("add_%_base_armour_on_equipment_to_stun_threshold", K::ArmourToStunThreshold, PERCENT, TM::NONE),
@@ -1053,6 +1067,8 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "channel_start_lock_cancelling_scales_with_attack_speed",
         "channel_start_lock_cancelling_scales_with_cast_speed",
         "monster_no_life_es_scaling_from_rarity",
+        // `Mods.datc64: ExtraBlood` (`Stats.datc64`: Semantic 4): cosmetic gore VFX only.
+        "blood_price_extra_blood",
     ];
     // Warping runes only unlock crafting tags. Their bonded grants bind separately.
     for index in 1..=6 {

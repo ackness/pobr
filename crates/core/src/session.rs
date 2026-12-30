@@ -144,6 +144,7 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::EnemyLowLife,
     ConditionKey::EnemyImmobilised,
     ConditionKey::EnemyDebilitated,
+    ConditionKey::EnemyHaunted,
     ConditionKey::EnemyStunned,
     ConditionKey::EnemyElectrocuted,
     ConditionKey::SprintedRecently,

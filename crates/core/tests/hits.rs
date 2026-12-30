@@ -10772,3 +10772,334 @@ fn wave3a1_support_granted_hit_and_multi_set_tempest_companion_guards() {
         "support_chaos_damage_+%_final_if_corpse_consumed_on_use",
     );
 }
+
+#[test]
+fn chronomancer_sands_of_time_and_deja_vu() {
+    use pobr_core::ScenarioVar::SecondsSinceSandsOfTime;
+
+    // 1. Sands of Time (Quicksand Hourglass, passive 10731): 20s triangle wave between
+    // 60%->1% Skill Speed and 1%->60% Area of Effect.
+    let base_arc = checked(pack_eval(
+        skill("ArcPlayer", 20),
+        &[CombinedAps, HitDps, AreaOfEffect],
+    ));
+    let mut hourglass = skill("ArcPlayer", 20);
+    hourglass.allocated_passives.push(10731);
+    let missing = pack_eval(hourglass.clone(), &[CombinedAps]);
+    assert_reason(
+        &missing,
+        "missing_scenario_input:seconds_since_sands_of_time",
+    );
+    approx(
+        missing.metrics[&CombinedAps],
+        base_arc.metrics[&CombinedAps],
+    );
+    for (time, speed_pct, area_pct) in [
+        (0., 60., 1.),
+        (5., 30.5, 30.5),
+        (10., 1., 60.),
+        (15., 30.5, 30.5),
+        (20., 60., 1.),
+    ] {
+        let mut b = hourglass.clone();
+        set_var(&mut b, SecondsSinceSandsOfTime, time);
+        let r = checked(pack_eval(b, &[CombinedAps, HitDps, AreaOfEffect]));
+        assert!(r.relevant_vars.contains(&SecondsSinceSandsOfTime));
+        approx(r.skill_use["sands_of_time_skill_speed_pct"], speed_pct);
+        approx(r.skill_use["sands_of_time_area_of_effect_pct"], area_pct);
+        approx(
+            r.metrics[&CombinedAps],
+            base_arc.metrics[&CombinedAps] * (1. + speed_pct / 100.),
+        );
+        approx(r.metrics[&AreaOfEffect], 100. + area_pct);
+    }
+
+    // Half of the Sands of Time stat pair fails closed instead of granting partial bonuses.
+    let mut partial = skill("ArcPlayer", 20);
+    add_stat(&mut partial, "half", "chronomancer_grant_cast_speed_+%", 1.);
+    assert_rejected_stat(
+        &pack_eval(partial, &[CombinedAps]),
+        "unmapped_stat_id",
+        "chronomancer_grant_cast_speed_+%",
+    );
+
+    // 2. Déjà Vu (Now and Again, passive 10987): 20% Echo on Cascadable Spells and 20% Repeat on
+    // Repeatable (Unleashable) Spells.
+    // ArcPlayer is Repeatable (Unleashable) but NOT Cascadable -> +20% repeat, 0 echo.
+    let mut arc_dv = skill("ArcPlayer", 20);
+    arc_dv.allocated_passives.push(10987);
+    let r_arc = checked(pack_eval(arc_dv, &[CombinedAps, HitDps, MainHandAvgHit]));
+    approx(
+        r_arc.metrics[&CombinedAps],
+        base_arc.metrics[&CombinedAps] / 1.01,
+    );
+    approx(r_arc.skill_use["spell_repeat_chance_pct"], 20.);
+    approx(r_arc.skill_use["expected_spell_repeats"], 0.2);
+    assert!(!r_arc.skill_use.contains_key("spell_echoes"));
+    approx(
+        r_arc.metrics[&HitDps],
+        r_arc.metrics[&MainHandAvgHit] * r_arc.metrics[&CombinedAps] * 1.2,
+    );
+
+    // CometPlayer is BOTH Cascadable and Repeatable -> additive 1 + 0.2 + 0.2 = 1.4x hits/cast.
+    let mut comet_dv = skill("CometPlayer", 20);
+    comet_dv.allocated_passives.push(10987);
+    let r_comet = checked(pack_eval(comet_dv, &[CombinedAps, HitDps, MainHandAvgHit]));
+    approx(r_comet.skill_use["echo_chance_pct"], 20.);
+    approx(r_comet.skill_use["spell_echoes"], 0.2);
+    approx(r_comet.skill_use["spell_repeat_chance_pct"], 20.);
+    approx(r_comet.skill_use["expected_spell_repeats"], 0.2);
+    approx(
+        r_comet.metrics[&HitDps],
+        r_comet.metrics[&MainHandAvgHit] * r_comet.metrics[&CombinedAps] * 1.4,
+    );
+
+    // FrostBombPlayer is Cascadable but NOT Repeatable -> 0.2 echo, no repeat.
+    let mut bomb_dv = skill("FrostBombPlayer", 20);
+    bomb_dv.allocated_passives.push(10987);
+    let r_bomb = checked(pack_eval(bomb_dv, &[CombinedAps, HitDps, MainHandAvgHit]));
+    approx(r_bomb.skill_use["spell_echoes"], 0.2);
+    assert!(!r_bomb.skill_use.contains_key("spell_repeat_chance_pct"));
+
+    // Triggered repeatable spell must not repeat (and Déjà Vu itself remains cleanly modeled).
+    let mut trig_dv = skill("UniqueDuskVigilTriggeredBlazingClusterPlayer", 20);
+    trig_dv.allocated_passives.push(10987);
+    set_var(&mut trig_dv, ScenarioVar::TriggerRate, 2.);
+    let r_trig = pack_eval(trig_dv, &[CombinedAps, HitDps]);
+    assert!(!r_trig.skill_use.contains_key("spell_repeat_chance_pct"));
+    assert!(
+        !r_trig
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id.contains("deja_vu"))
+    );
+}
+
+#[test]
+fn mysticism_persistent_buff_scales_spell_damage_and_converts_mana_cost_to_es() {
+    use pobr_core::ConditionKey::OnFullEs;
+    use pobr_core::ScenarioVar::MissingEnergyShieldPct;
+
+    let breach = "IntoTheBreachPlayer";
+    let base_arc = checked(pack_eval(skill("ArcPlayer", 20), &[MainHandAvgHit]));
+    let base_mana = base_arc.skill_use["mana_cost"];
+    assert!(base_mana > 0.);
+
+    // 1. Into the Breach + Mysticism II (+35% effect -> 20.25% more Spell Damage, 0.25s linger).
+    let mut b = skill("ArcPlayer", 20);
+    b.base_es = 200.;
+    b.active_buffs.push(level_20(breach));
+    link_buff(&mut b, breach, "SupportMysticismPlayerTwo");
+    activate(&mut b, OnFullEs);
+    let r_full = checked(pack_eval(b.clone(), &[MainHandAvgHit]));
+    assert!(r_full.relevant_conditions.contains(&OnFullEs));
+    approx(
+        r_full.metrics[&MainHandAvgHit],
+        base_arc.metrics[&MainHandAvgHit] * 1.2025,
+    );
+    approx(r_full.skill_use["mana_cost"], 0.);
+    approx(r_full.skill_use["es_cost"], base_mana);
+    approx(
+        r_full.buff_stats[breach]["mysticism_more_spell_damage_pct"],
+        20.25,
+    );
+    approx(r_full.buff_stats[breach]["mysticism_linger_seconds"], 0.25);
+    approx(r_full.buff_stats[breach]["mysticism_active"], 1.);
+
+    let competing = with_support(b.clone(), "SupportBloodMagicPlayer");
+    let overlap = pack_eval(competing, &[MainHandAvgHit]);
+    assert_reason(&overlap, "unverified_cost_conversion");
+    assert!(!overlap.skill_use.contains_key("es_cost"));
+    assert!(!overlap.skill_use.contains_key("life_cost"));
+
+    // 2. Missing ES disables Mysticism (no spell damage bonus, mana cost stays Mana).
+    let mut not_full = b.clone();
+    set_var(&mut not_full, MissingEnergyShieldPct, 10.);
+    for (age, mult) in [(0.249, 1.2025), (0.25, 1.)] {
+        set_var(&mut not_full, ScenarioVar::SecondsSinceLeavingFullEs, age);
+        let linger = checked(pack_eval(not_full.clone(), &[MainHandAvgHit]));
+        approx(
+            linger.metrics[&MainHandAvgHit],
+            base_arc.metrics[&MainHandAvgHit] * mult,
+        );
+    }
+    let r_not_full = checked(pack_eval(not_full, &[MainHandAvgHit]));
+    approx(
+        r_not_full.metrics[&MainHandAvgHit],
+        base_arc.metrics[&MainHandAvgHit],
+    );
+    approx(r_not_full.skill_use["mana_cost"], base_mana);
+    assert!(!r_not_full.skill_use.contains_key("es_cost"));
+    approx(r_not_full.buff_stats[breach]["mysticism_active"], 0.);
+
+    // 3. Zero max ES cannot be on Full ES.
+    let mut no_es = b.clone();
+    no_es.base_es = 0.;
+    let r_no_es = checked(pack_eval(no_es, &[MainHandAvgHit]));
+    approx(
+        r_no_es.metrics[&MainHandAvgHit],
+        base_arc.metrics[&MainHandAvgHit],
+    );
+    approx(r_no_es.buff_stats[breach]["mysticism_active"], 0.);
+
+    // 4. Overlapping Mysticism I (15%) and Mysticism II (20.25%) across two persistent buffs
+    // take the stronger single buff without stacking multiplicatively.
+    let mut overlap = b.clone();
+    overlap.active_buffs.push(level_20("HeraldOfIcePlayer"));
+    link_buff(&mut overlap, "HeraldOfIcePlayer", "SupportMysticismPlayer");
+    let r_overlap = checked(pack_eval(overlap, &[MainHandAvgHit]));
+    approx(
+        r_overlap.metrics[&MainHandAvgHit],
+        base_arc.metrics[&MainHandAvgHit] * 1.2025,
+    );
+    approx(
+        r_overlap.buff_stats["HeraldOfIcePlayer"]["mysticism_more_spell_damage_pct"],
+        15.,
+    );
+
+    // 5. Attacks do not gain Mysticism spell damage or ES cost conversion.
+    let mut atk = skill("LightningArrowPlayer", 20);
+    common::equip_bow(&mut atk);
+    atk.base_es = 200.;
+    activate(&mut atk, OnFullEs);
+    let base_atk = checked(pack_eval(atk.clone(), &[MainHandAvgHit]));
+    assert!(base_atk.skill_use["mana_cost"] > 0.);
+    atk.active_buffs.push(level_20(breach));
+    link_buff(&mut atk, breach, "SupportMysticismPlayerTwo");
+    let r_atk = checked(pack_eval(atk, &[MainHandAvgHit]));
+    approx(
+        r_atk.metrics[&MainHandAvgHit],
+        base_atk.metrics[&MainHandAvgHit],
+    );
+    approx(
+        r_atk.skill_use["mana_cost"],
+        base_atk.skill_use["mana_cost"],
+    );
+    assert!(!r_atk.skill_use.contains_key("es_cost"));
+
+    // 6. Non-persistent-buff host fails closed.
+    let mut bad = fire_spell();
+    bad.active_buffs.push(level_20("DespairPlayer"));
+    link_buff(&mut bad, "DespairPlayer", "SupportMysticismPlayerTwo");
+    assert_rejected_stat(
+        &pack_eval(bad, &[MainHandAvgHit]),
+        "unmodeled_buff_support",
+        "you_have_mysticism_while_on_full_energy_shield",
+    );
+}
+
+#[test]
+fn frostflame_astral_projection_and_brittle_armour_buff_supports() {
+    use pobr_core::ConditionKey::{Above90PctMana, EnemyArmourBroken, EnemyFrozen};
+
+    // 1. FrostflameReservationPlayer -> TriggeredFrostflamePlayer (zero-cost InbuiltTrigger Spell Hit)
+    // + SupportZenithPlayerTwo: +30% more Spell Damage when Above90PctMana, companion mana cost
+    // efficiency is inert on the zero-cost inbuilt trigger.
+    let ff = "FrostflameReservationPlayer";
+    let ff_hit = "TriggeredFrostflamePlayer";
+    let mut base_ff = fire_spell();
+    base_ff.active_buffs.push(level_20(ff));
+    let r_ff_base = pack_eval(base_ff.clone(), &[MainHandAvgHit]);
+    assert!(r_ff_base.coverage_gate.unsupported.is_empty());
+    assert!(r_ff_base.buff_stats[ff_hit]["main_hand_avg_hit"] > 0.);
+
+    let mut zenith_ff = base_ff.clone();
+    link_buff(&mut zenith_ff, ff, "SupportZenithPlayerTwo");
+    let r_ff_low = pack_eval(zenith_ff.clone(), &[MainHandAvgHit]);
+    assert!(r_ff_low.coverage_gate.unsupported.is_empty());
+    approx(
+        r_ff_low.buff_stats[ff_hit]["main_hand_avg_hit"],
+        r_ff_base.buff_stats[ff_hit]["main_hand_avg_hit"],
+    );
+    activate(&mut zenith_ff, Above90PctMana);
+    let r_ff_high = pack_eval(zenith_ff, &[MainHandAvgHit]);
+    assert!(r_ff_high.coverage_gate.unsupported.is_empty());
+    approx(
+        r_ff_high.buff_stats[ff_hit]["main_hand_avg_hit"],
+        r_ff_base.buff_stats[ff_hit]["main_hand_avg_hit"] * 1.3,
+    );
+
+    // Neither FrostflameReservationPlayer nor TriggeredFrostflamePlayer has Area or MinionsCanExplode,
+    // so SupportConcentratedAreaPlayer strictly fails closed.
+    let mut conc_ff = base_ff;
+    link_buff(&mut conc_ff, ff, "SupportConcentratedAreaPlayer");
+    assert_rejected_stat(
+        &pack_eval(conc_ff, &[MainHandAvgHit]),
+        "unmodeled_buff_support",
+        "support_area_concentrate_area_damage_+%_final",
+    );
+
+    // 2. WhispersOfTheDamnedPlayer (Nova) + SupportAstralProjectionPlayer.
+    let whispers = "WhispersOfTheDamnedPlayer";
+    let mut astral = fire_spell();
+    astral.active_buffs.push(level_20(whispers));
+    link_buff(&mut astral, whispers, "SupportAstralProjectionPlayer");
+    let r_astral = checked(pack_eval(astral, &[MainHandAvgHit]));
+    approx(r_astral.buff_stats[whispers]["nova_targets_location"], 1.);
+
+    // Non-Nova host fails closed on Astral Projection.
+    let mut bad_astral = fire_spell();
+    bad_astral.active_buffs.push(level_20("DespairPlayer"));
+    link_buff(
+        &mut bad_astral,
+        "DespairPlayer",
+        "SupportAstralProjectionPlayer",
+    );
+    assert_rejected_stat(
+        &pack_eval(bad_astral, &[MainHandAvgHit]),
+        "unmodeled_buff_support",
+        "nova_skills_cast_at_target_location",
+    );
+
+    // 3. ShadowIllusionPlayer -> ExplodeShadowIllusionPlayer + SupportBrittleArmourPlayer.
+    let illusion = "ShadowIllusionPlayer";
+    let explode = "ExplodeShadowIllusionPlayer";
+    let mut brittle = with_sword(fire_spell());
+    brittle.active_buffs.push(level_20(illusion));
+    link_buff(&mut brittle, illusion, "SupportBrittleArmourPlayer");
+    activate(&mut brittle, EnemyFrozen);
+    let generic = checked(pack_eval(brittle.clone(), &[MainHandAvgHit]));
+    assert!(!generic.buff_stats[explode].contains_key("armour_break_on_hit"));
+    activate(&mut brittle, ConditionKey::EnemyFrozenByBrittleArmour);
+    let r_brittle = checked(pack_eval(brittle.clone(), &[MainHandAvgHit]));
+    assert!(r_brittle.buff_stats[explode]["armour_break_on_hit"] > 0.);
+
+    // Freezing via the linked explosion also lets an unrelated physical hit break armour.
+    let mut other = brittle.clone();
+    other.spell_base = Some(spell(&[DamageType::Physical], 100.));
+    let physical = checked(pack_eval(other, &[MainHandAvgHit]));
+    approx(
+        physical.skill_use["armour_break_on_hit"],
+        physical.metrics[&MainHandAvgHit],
+    );
+
+    // Unequipped Shadow Illusion has no hit -> fails closed.
+    brittle.weapons.clear();
+    brittle.equipped_bases.clear();
+    assert_rejected_stat(
+        &pack_eval(brittle, &[MainHandAvgHit]),
+        "unmodeled_buff_support",
+        "freeze_applies_%_physical_damage_taken_as_armour_break",
+    );
+
+    // Main skill with SupportBrittleArmourPlayer: Cold hits benefit from Fully Broken Armour (+25%).
+    let mut cold_main = skill("FrostboltPlayer", 20);
+    activate(&mut cold_main, EnemyArmourBroken);
+    let r_cold_base = checked(pack_eval(cold_main.clone(), &[MainHandAvgHit]));
+    link_main_support(&mut cold_main, "SupportBrittleArmourPlayer");
+    let generic = checked(pack_eval(cold_main.clone(), &[MainHandAvgHit]));
+    approx(
+        generic.metrics[&MainHandAvgHit],
+        r_cold_base.metrics[&MainHandAvgHit],
+    );
+    activate(
+        &mut cold_main,
+        ConditionKey::EnemyArmourBrokenByBrittleArmour,
+    );
+    let r_cold_brittle = checked(pack_eval(cold_main, &[MainHandAvgHit]));
+    approx(
+        r_cold_brittle.metrics[&MainHandAvgHit],
+        r_cold_base.metrics[&MainHandAvgHit] * 1.25,
+    );
+}

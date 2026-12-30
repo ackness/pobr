@@ -589,6 +589,21 @@ impl<'a> SurvivalPass<'a> {
         self.s.pieces = [body, helmet, shield, focus];
 
         let none = TM::NONE;
+        if self.player().flag(F::Feral, none) {
+            if self.snap.dual_wielding {
+                self.gate
+                    .unsupported
+                    .log0("equipment", "keystone_feral", "cannot_dual_wield");
+                self.snap.dual_wielding = false;
+            } else if skill_ctx.matches(TM::SHAPESHIFT, TM::NONE)
+                && super::weapon_context(self.build, SlotKind::WeaponMain)
+                    .matches(TM::MELEE_WEAPON, TM::NONE)
+            {
+                self.snap
+                    .skill_use
+                    .insert("feral_shapeshift_melee_weapon".into(), 1.);
+            }
+        }
         if self.player().flag(F::CannotUseCharms, none) {
             self.snap.conditions.remove(&ConditionKey::CharmActive);
         }
@@ -1510,6 +1525,7 @@ impl<'a> SurvivalPass<'a> {
         self.out.mana_remnant_gain = vu.eval(K::ManaRemnantGain, TM::MANA, 0.0).max(0.0)
             * (self.out.remnant_effect_mult / 100.0);
 
+        let dot_cannot_bypass_es = vu.flag(F::DotCannotBypassEs, none);
         let ward_gain = |key| self.snap.ward_recovery(vu.base(key, TM::WARD));
         let reports = [
             ("delayed_life_loss_pct", self.s.delayed * 100.),
@@ -1564,6 +1580,12 @@ impl<'a> SurvivalPass<'a> {
         }
         if let Some(dmg) = self.s.delayed_hit_damage {
             self.snap.skill_use.insert("delayed_hit_damage".into(), dmg);
+        }
+        if dot_cannot_bypass_es {
+            self.snap
+                .skill_use
+                .insert("dot_cannot_bypass_es".into(), 1.);
+            self.snap.skill_use.insert("dot_es_bypass_pct".into(), 0.);
         }
     }
 }

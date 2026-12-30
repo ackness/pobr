@@ -176,6 +176,8 @@ const enemy = {
   enemy_low_life: ["Enemy Low Life", "敌人低血", "敵人低血"],
   enemy_full_life: ["Enemy on full life", "敌人满血", "敵人滿血"],
   enemy_maimed: ["Enemy maimed", "敌人瘫痪", "敵人癱瘓"],
+  enemy_frozen_by_brittle_armour: ["Frozen by a skill linked to Brittle Armour", "由连接脆弱护甲辅助的技能冻结", "由串連脆弱護甲輔助的技能冰凍"],
+  enemy_armour_broken_by_brittle_armour: ["Armour fully broken by a skill linked to Brittle Armour", "由连接脆弱护甲辅助的技能完全破甲", "由串連脆弱護甲輔助的技能完全破甲"],
   enemy_frozen: ["Enemy Frozen", "敌人被冻结", "敵人被冰凍"],
   enemy_pinned_by_you: ["You pinned the enemy", "你定身了敌人", "你釘住了敵人"],
   enemy_pinned: ["Enemy pinned", "敌人被定身", "敵人被釘身"],
@@ -185,6 +187,7 @@ const enemy = {
   enemy_immobilised: ["Enemy immobilised", "敌人不可移动", "敵人遭禁錮"],
   enemy_dazed: ["Enemy dazed", "敌人陷入恍惚", "敵人陷入目眩"],
   enemy_debilitated: ["Enemy is Debilitated", "敌人处于疲惫状态", "敵人處於虛弱狀態"],
+  enemy_haunted: ["Enemy is Haunted", "敌人处于缠身状态", "敵人處於纏身狀態"],
   enemy_crushed: ["Enemy is Crushed", "敌人受到碾压", "敵人受到壓碎"],
   enemy_isolated: ["Enemy Isolated", "孤立敌人", "孤立敵人"],
   enemy_stunned: ["Enemy stunned", "敌人被晕眩", "敵人被暈眩"],
@@ -307,6 +310,12 @@ const variables = {
     "恐惧化身层数",
     "恐懼化身層數",
     { max: 20 },
+  ],
+  volatile_power_stacks: [
+    "Volatile Power stacks",
+    "易爆之力层数",
+    "易爆之力層數",
+    { max: 200 },
   ],
   puppet_master_stacks: ["Puppet Master stacks", "傀儡大师层数", "傀儡大師層數"],
   glory_consumed_recently: [
@@ -538,6 +547,16 @@ const variables = {
     "Since Runic Influx began (s)",
     "符文涌流已持续（秒）",
     "符文湧動已持續（秒）",
+  ],
+  seconds_since_leaving_full_es: [
+    "Time since leaving full Energy Shield (s)",
+    "距离脱离满能量护盾的时间（秒）",
+    "距離脫離滿能量護盾的時間（秒）",
+  ],
+  seconds_since_sands_of_time: [
+    "Since Sands of Time began (s)",
+    "时之沙已持续（秒）",
+    "時之沙已持續（秒）",
   ],
 } satisfies Record<string, Field>;
 

@@ -43,6 +43,15 @@ impl ModView<'_> {
             * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::damage_ctx(dt))
     }
 
+    fn ailment_dot_taken(self, build: &BuildSpec, skill: TagMask, dt: DamageType) -> f64 {
+        let mult = if self.snap.has_cond(crate::ConditionKey::EnemyHaunted) {
+            1.1
+        } else {
+            1.
+        };
+        self.dot_taken(build, skill, dt) * mult
+    }
+
     /// Computes the area-scaled Ignite spread radius in metres when any positive spread applies.
     pub(crate) fn ignite_spread_radius(self, ctx: TagMask) -> Option<f64> {
         let spread = self
@@ -84,7 +93,7 @@ impl ModView<'_> {
             * (rules.ignite_hit_damage_percent_per_minute / 6000.)
             * self.mult(ModKey::AilmentEffect, tag)
             * speed
-            * self.dot_taken(build, ctx, ignite_dt);
+            * self.ailment_dot_taken(build, ctx, ignite_dt);
         (
             dps,
             self.ailment_duration(ctx, TagMask::IGNITE, rules.base_ignite_duration) / speed,
@@ -468,6 +477,14 @@ impl<'a> AilmentCtx<'a> {
         }
     }
 
+    fn ailment_dot_taken(&self, dt: DamageType) -> f64 {
+        if self.no_dot {
+            0.
+        } else {
+            self.p.ailment_dot_taken(self.build, self.skill_ctx, dt)
+        }
+    }
+
     fn contribution(&self, kind: TagMask, damage: [f64; 5]) -> f64 {
         self.p.contribution(self.skill_ctx, kind, damage)
     }
@@ -623,7 +640,7 @@ fn settle_bleed(
         .3
         .unwrap_or(c.base_bleeding_duration);
     let bleed_duration = acx.duration(TagMask::BLEED, base_duration) / bld_f;
-    let phys = acx.dot_taken(DamageType::Physical);
+    let phys = acx.ailment_dot_taken(DamageType::Physical);
     let hand_aps = acx.rates.hand_hit_rate;
 
     let mut eff_bleed_ch = bp.for_local(0.).0;
@@ -689,7 +706,7 @@ fn settle_poison(
         c.base_poison_duration * acx.p.mult(ModKey::AilmentDuration, psn_ctx)
     } / psn_f;
     let poison_dur = poison_base * acx.snap.debuff_duration;
-    let chaos = acx.dot_taken(DamageType::Chaos);
+    let chaos = acx.ailment_dot_taken(DamageType::Chaos);
     let hand_aps = acx.rates.hand_hit_rate;
 
     let mut eff_chance = bp.for_local(0.).1;
@@ -953,7 +970,7 @@ fn settle_ignite(
     if ignite_duration != c.base_ignite_duration {
         report.insert("ignite_duration_seconds".into(), ignite_duration);
     }
-    let ignite_taken = acx.dot_taken(ignite_dt);
+    let ignite_taken = acx.ailment_dot_taken(ignite_dt);
 
     let flammability = |r: &Roll, scale: f64| {
         let hit = acx.contribution(TagMask::IGNITE, r.mean) * scale * r.critical.unwrap_or(1.);

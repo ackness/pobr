@@ -299,6 +299,10 @@ fn record_effect_key(
             conds.extend([C::EnemyMaimed, C::EnemyPinned]);
             vars.insert(V::SecondsSinceEnemyUnpinned);
         }
+        ModKey::HauntedOnBlindSeconds => {
+            conds.extend([C::EnemyHaunted, C::EnemyBlinded]);
+            vars.insert(V::SecondsSinceBlindingTarget);
+        }
         ModKey::LocalWeaponPurifyPct => {
             conds.extend([C::EnemyUndead, C::EnemyDemon]);
         }
@@ -313,6 +317,9 @@ fn record_effect_key(
         }
         ModKey::Flag(FlagId::RunicInflux) => {
             vars.insert(V::SecondsSinceRunicInflux);
+        }
+        ModKey::Flag(FlagId::SandsOfTime) => {
+            vars.insert(V::SecondsSinceSandsOfTime);
         }
         ModKey::Flag(FlagId::Nightguard) => {
             vars.insert(V::ReservedNightguard);

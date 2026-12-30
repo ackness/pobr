@@ -1442,3 +1442,124 @@ fn wave3_lethal_venom_poison_reapplication_steady_state() {
         "non_necrotic_poison_%_chance_to_reapply_on_expiry",
     );
 }
+
+#[test]
+fn haunted_on_blind_scales_damaging_ailments_only() {
+    use pobr_core::ConditionKey::EnemyHaunted;
+    use pobr_core::ScenarioVar::SecondsSinceBlindingTarget;
+
+    // 1. Bleed + Poison physical hit with apply_haunted_for_x_ms_on_blind = 6000ms.
+    let mut b = weapon_build(
+        100.,
+        &[
+            BLEED_ON_ATTACK,
+            POISON_ON_HIT,
+            ("apply_haunted_for_x_ms_on_blind", 6000.),
+        ],
+    );
+    let base = checked(eval_build(b.clone(), &[HitDps, BleedDps, PoisonDps]));
+    assert!(base.relevant_conditions.contains(&EnemyHaunted));
+    assert!(base.relevant_vars.contains(&SecondsSinceBlindingTarget));
+    approx(base.skill_use["haunted_on_blind_seconds"], 6.);
+    assert!(
+        !base
+            .skill_use
+            .contains_key("enemy_haunted_ailment_more_pct")
+    );
+
+    // Within 6s of blinding target -> Haunted active (+10% more Bleed & Poison, Hit unchanged).
+    set_var(&mut b, SecondsSinceBlindingTarget, 5.5);
+    let r_on = checked(eval_build(b.clone(), &[HitDps, BleedDps, PoisonDps]));
+    approx(r_on.skill_use["enemy_haunted_ailment_more_pct"], 10.);
+    approx(r_on.metrics[&HitDps], base.metrics[&HitDps]);
+    approx(r_on.metrics[&BleedDps], base.metrics[&BleedDps] * 1.1);
+    approx(r_on.metrics[&PoisonDps], base.metrics[&PoisonDps] * 1.1);
+
+    // Past 6s -> Haunted expired.
+    set_var(&mut b, SecondsSinceBlindingTarget, 6.5);
+    let r_off = checked(eval_build(b, &[BleedDps, PoisonDps]));
+    assert!(
+        !r_off
+            .skill_use
+            .contains_key("enemy_haunted_ailment_more_pct")
+    );
+    approx(r_off.metrics[&BleedDps], base.metrics[&BleedDps]);
+    approx(r_off.metrics[&PoisonDps], base.metrics[&PoisonDps]);
+
+    // 2. Non-ailment skill DoT is NOT scaled by Haunted, while Ignite IS.
+    let mut ed = common::skill("ContagionPlayer", 20);
+    let ed_base = pack_eval(ed.clone(), &[CombinedDps, HitDps]);
+    assert!(ed_base.metrics[&CombinedDps] > 0.);
+    activate(&mut ed, EnemyHaunted);
+    let ed_haunted = pack_eval(ed, &[CombinedDps, HitDps]);
+    approx(
+        ed_haunted.metrics[&CombinedDps],
+        ed_base.metrics[&CombinedDps],
+    );
+
+    let mut ign = spell_build(&[Fire], 200., &[]);
+    ign.scenario.enemy_ailment_threshold = Some(1000.);
+    let ign_base = checked(eval_build(ign.clone(), &[IgniteDps, HitDps]));
+    assert!(ign_base.metrics[&IgniteDps] > 0.);
+    activate(&mut ign, EnemyHaunted);
+    let ign_haunted = checked(eval_build(ign, &[IgniteDps, HitDps]));
+    approx(ign_haunted.metrics[&HitDps], ign_base.metrics[&HitDps]);
+    approx(
+        ign_haunted.metrics[&IgniteDps],
+        ign_base.metrics[&IgniteDps] * 1.1,
+    );
+}
+
+#[test]
+fn volatility_on_abyssal_wasting_kill_grants_volatile_power_extra_chaos() {
+    use pobr_core::ScenarioVar::{SecondsSinceHitOnTarget, VolatilePowerStacks};
+
+    let base = checked(eval_build(
+        spell_build(&[Fire], 100., &[]),
+        &[MainHandAvgHit],
+    ));
+
+    // Volatile Power from an earlier kill persists when the target changes.
+    let mut b = spell_build(
+        &[Fire],
+        100.,
+        &[(
+            "enemies_killed_while_afflicted_by_abyssal_wasting_grant_x_volatility",
+            1.,
+        )],
+    );
+    set_var(&mut b, VolatilePowerStacks, 25.);
+    let r_no_wasting = checked(eval_build(b.clone(), &[MainHandAvgHit]));
+    assert!(r_no_wasting.relevant_vars.contains(&VolatilePowerStacks));
+    approx(
+        r_no_wasting.metrics[&MainHandAvgHit],
+        base.metrics[&MainHandAvgHit] * 1.25,
+    );
+
+    // With EnemyWasting (derived via abyssal_wasting_on_hit + recent hit), 25 stacks -> +25% Extra Chaos.
+    common::add_stat(&mut b, "wasting", "abyssal_wasting_on_hit", 1.);
+    set_var(&mut b, SecondsSinceHitOnTarget, 2.);
+    let r_active = checked(eval_build(b.clone(), &[MainHandAvgHit]));
+    approx(r_active.skill_use["volatility_on_wasting_kill"], 1.);
+    approx(r_active.skill_use["volatile_power_stacks"], 25.);
+    approx(r_active.skill_use["max_volatility_stacks"], 200.);
+    approx(r_active.skill_use["volatile_power_duration_seconds"], 10.);
+    approx(r_active.skill_use["volatile_power_extra_chaos_pct"], 25.);
+    approx(
+        r_active.skill_use["volatility_detonation_phys_damage"],
+        2500.,
+    );
+    approx(
+        r_active.metrics[&MainHandAvgHit],
+        base.metrics[&MainHandAvgHit] * 1.25,
+    );
+
+    // Stacks clamp at default maximum of 200.
+    set_var(&mut b, VolatilePowerStacks, 350.);
+    let r_cap = checked(eval_build(b, &[MainHandAvgHit]));
+    approx(r_cap.skill_use["volatile_power_stacks"], 200.);
+    approx(
+        r_cap.metrics[&MainHandAvgHit],
+        base.metrics[&MainHandAvgHit] * 3.0,
+    );
+}
