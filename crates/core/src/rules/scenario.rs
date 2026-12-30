@@ -48,6 +48,7 @@ pub enum ConditionKey {
     #[serde(skip)]
     EnemyCursedByYou,
     EnemyOutsideCursedGround,
+    WhileIgnited,
     WhileFrozen,
     WhileShocked,
     WhilePoisoned,

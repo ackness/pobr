@@ -549,7 +549,43 @@ fn counterexample_faster_burn_accelerates_ignite_only_never_bleed_or_poison() {
 }
 
 #[test]
+fn player_ignite_scales_defences_and_fire_damage_independently_of_the_enemy() {
+    use pobr_core::ConditionKey::{EnemyIgnited, WhileIgnited};
+    let mut b = spell_build(
+        &[Fire],
+        100.,
+        &[
+            ("armour_+%_while_ignited", 50.),
+            ("fire_damage_+%_while_ignited", 50.),
+            ("base_maximum_fire_damage_resistance_%_while_ignited", 2.),
+            ("base_fire_damage_resistance_%", 120.),
+        ],
+    );
+    b.base_armour = 200.;
+    activate(&mut b, EnemyIgnited);
+    assert_values(
+        b.clone(),
+        [(Armour, 200.), (FireRes, 75.), (MainHandAvgHit, 100.)],
+    );
+    activate(&mut b, WhileIgnited);
+    assert_values(b, [(Armour, 300.), (FireRes, 77.), (MainHandAvgHit, 150.)]);
+}
+
+#[test]
 fn critical_magnitude_adds_to_the_same_ailment_only_on_critical_hits() {
+    for (crit, bleed, poison) in [(0., 300., 200.), (100., 900., 400.)] {
+        let mut b = weapon_build(
+            1000.,
+            &[
+                BLEED_ON_ATTACK,
+                POISON_ON_HIT,
+                ("critical_hit_bleeding_effect_+%", 50.),
+            ],
+        );
+        b.weapons[0].base_crit_pct = crit;
+        b.scenario.apply_crit_average = true;
+        assert_values(b, [(BleedDps, bleed), (PoisonDps, poison)]);
+    }
     for (crit, inc, ignite, shock) in [
         (0., 0., 200., 0.2),
         (50., 0., 500., 0.3),

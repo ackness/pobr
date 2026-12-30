@@ -49,6 +49,7 @@ const player = {
   while_surrounded: ["While Surrounded", "被包围时", "被包圍時"],
   weapon_set_one: ["Weapon Set 1", "武器组 1", "武器組 1"],
   weapon_set_two: ["Weapon Set 2", "武器组 2", "武器組 2"],
+  while_ignited: ["You are ignited", "你被点燃", "你被點燃"],
   while_frozen: ["While Frozen", "处于冻结中", "處於冰凍中"],
   while_shocked: ["While Shocked", "处于感电中", "處於感電中"],
   while_bleeding: ["You are bleeding", "你正在流血", "你正在流血"],

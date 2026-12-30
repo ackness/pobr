@@ -329,6 +329,7 @@ fn try_condition_suffix(
         (&["_while_archon", "_while_affected_by_archon"], Cond(C::ArchonActive, false)),
         (&["_while_dual_wielding"], Cond(C::DualWielding, false)),
         (&["_while_bleeding"], Cond(C::WhileBleeding, false)),
+        (&["_while_ignited"], Cond(C::WhileIgnited, false)),
         (&["_while_frozen"], Cond(C::WhileFrozen, false)),
         (&["_while_shocked"], Cond(C::WhileShocked, false)),
         (&["_while_poisoned"], Cond(C::WhilePoisoned, false)),

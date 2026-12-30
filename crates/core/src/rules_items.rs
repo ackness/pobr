@@ -299,6 +299,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("hit_damage_freeze_multiplier_+%", K::Buildup, INC, TM::FREEZE),
         ("unique_dagger_freeze_duration_+%_final", K::AilmentDuration, MORE, TM::FREEZE),
         ("ailment_effect_+%", K::AilmentEffect, INC, TM::AILMENT),
+        ("critical_hit_bleeding_effect_+%", K::AilmentEffect, INC, TM::BLEED | TM::CRITICAL),
         ("critical_hit_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::DAMAGING_AILMENT | TM::CRITICAL),
         ("spell_elemental_ailment_magnitude_+%", K::AilmentEffect, INC, TM::SPELL | TM::ELEM),
         ("non_damaging_ailment_effect_+%_with_critical_strikes", K::AilmentEffect, INC, TM::NON_DAMAGING_AILMENT | TM::CRITICAL),
