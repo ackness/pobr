@@ -1498,6 +1498,21 @@ export const messages = {
   "local.charges_after_4s": ["Additional charges 4s later", "4 秒后额外获得的充能", "4 秒後額外獲得的充能"],
   "local.rage_on_use": ["Rage gained on use", "使用时获得的怒火", "使用時獲得的盛怒"],
   "local.guard_4s": ["Guard for 4 s", "防卫值（4 秒）", "守護值（4 秒）"],
+  "local.ward_lost_on_expiry": [
+    "Runic Ward lost when effect ends",
+    "效果结束时失去的符文结界",
+    "效果結束時失去的符文保護",
+  ],
+  "local.guard_on_expiry": [
+    "Guard gained when effect ends",
+    "效果结束时获得的防卫",
+    "效果結束時獲得的守護",
+  ],
+  "local.expended_mana_cost": [
+    "Mana consumed to trigger when charges are insufficient",
+    "充能不足时触发消耗的魔力",
+    "充能不足時觸發消耗的魔力",
+  ],
   "local.overflow_mana": ["Overflow mana", "溢出魔力", "溢出魔力"],
   "local.bloodwell_gain_pct": ["Bloodwell extra physical damage", "血井额外物理伤害", "鮮血之井額外物理傷害"],
   "local.charges_from_skill": ["Charges gained from empty", "空瓶时技能回复的充能", "空瓶時技能回復的充能"],
@@ -1623,10 +1638,30 @@ export const messages = {
   "local.life_cost": ["Upfront life cost", "预付生命消耗", "預付生命消耗"],
   "local.conditional_life_cost": ["Additional life paid", "额外支付的生命", "額外支付的生命"],
   "local.delayed_life_loss_pct": ["Hit life loss deferred over 4 s", "击中导致的生命损失中延后 4 秒分摊的比例", "擊中造成的生命損失中延後 4 秒分攤的比例"],
+  "local.delayed_hit_damage_pct": [
+    "Delayed hit damage taken after delay",
+    "击中受伤延后承受的该次击中伤害比例",
+    "擊中受傷延後承受的該次擊中傷害比例",
+  ],
+  "local.delayed_hit_delay_seconds": [
+    "Delayed hit damage delay (s)",
+    "延后击中伤害触发延迟（秒）",
+    "延後擊中傷害觸發延遲（秒）",
+  ],
+  "local.delayed_hit_damage": [
+    "Delayed damage taken from enemy hit",
+    "本次敌人击中延后承受的伤害",
+    "本次敵人擊中延後承受的傷害",
+  ],
   "local.chaos_hit_life_loss_per_second": ["Life lost per second after the chaos hit", "混沌击中后每秒损失的生命", "混沌擊中後每秒損失的生命"],
   "local.ward_before_hit": ["Runic Ward before hit", "击中前的符文结界", "擊中前的符文保護"],
   "local.ward_per_second": ["Net Runic Ward per second", "每秒符文结界净变化", "每秒符文保護淨變化"],
   "local.ward_on_block": ["Runic Ward recovered on block", "格挡时回复的符文结界", "格擋時回復的符文保護"],
+  "local.guard_on_block": [
+    "Guard gained on block",
+    "格挡时获得的防卫",
+    "格擋時獲得的守護",
+  ],
   "local.ward_on_charm_use": [
     "Runic Ward per charm use",
     "使用咒符时回复的符文结界",
@@ -2399,6 +2434,11 @@ export const messages = {
     "Valour gained per 10 Glory consumed",
     "每消耗 10 点荣耀获得的英勇",
     "每消耗 10 點榮耀獲得的英勇",
+  ],
+  "local.valour_per_second_in_presence": [
+    "Valour gained per second while Rare or Unique enemy is in Presence",
+    "存在范围内有稀有或传奇敌人时每秒获得的英勇",
+    "存在範圍內有稀有或傳奇敵人時每秒獲得的英勇",
   ],
   "local.daressos_dance_stacks": [
     "Active Daresso's Dance stacks",
