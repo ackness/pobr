@@ -139,6 +139,7 @@ impl TagMask {
     pub const COMBO: Self = Self::bit(116);
     pub const ORB: Self = Self::bit(117);
     pub const STORM: Self = Self::bit(118);
+    pub const PLANT: Self = Self::bit(128);
     pub const SECONDARY: Self = Self::bit(119);
     pub const ARROW: Self = Self::bit(120);
     pub const MELEE_WEAPON: Self = Self::bit(121);

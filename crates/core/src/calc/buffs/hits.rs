@@ -482,6 +482,16 @@ impl BuffInput {
             self.record_hit_links(false, false, None, gate);
             return T::NONE;
         };
+        // Global spell damage checks the cost of this skill, not the main skill.
+        let life_cost = row.get("life_cost").copied().unwrap_or_default();
+        let mut own_cost;
+        let snap = if snap.var(ScenarioVar::SkillLifeCost) != life_cost {
+            own_cost = snap.clone();
+            own_cost.vars.insert(ScenarioVar::SkillLifeCost, life_cost);
+            &own_cost
+        } else {
+            snap
+        };
         let tags = hit.tags;
         let mut eligible = [0.; 5];
         let mut hands = Vec::new();

@@ -2038,6 +2038,58 @@ fn action_penalties_scale_equipped_speed_without_changing_normal_movement() {
 }
 
 #[test]
+fn wildsurge_scales_storm_and_plant_spells_once_and_costs_stay_local() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit, SkillDuration]);
+    for (id, damage, duration, cost) in [
+        ("ThrashingVinesPlayer", 1.8, 30., 76.),
+        ("FirestormPlayer", 1.5, 25., 74.),
+        ("ArcPlayer", 1., 100., 81.),
+    ] {
+        let mut b = skill(id, 20);
+        let before = run(b.clone());
+        add_passives(
+            &mut b,
+            "passives",
+            &[
+                ("plant_skill_damage_+%", 20.),
+                ("plant_skill_effect_duration_+%", 20.),
+                ("keystone_wildsurge_incantation", 1.),
+            ],
+        );
+        let after = run(b);
+        assert_same_unsupported(&after, &before);
+        approx(
+            after.metrics[&MainHandAvgHit],
+            before.metrics[&MainHandAvgHit] * damage,
+        );
+        approx(after.metrics[&SkillDuration], duration);
+        approx(after.skill_use["mana_cost"], cost);
+    }
+    let mut b = skill("ArcPlayer", 20);
+    let bomb = "FrostBombPlayer";
+    b.active_buffs.push(level_20(bomb));
+    let before = checked(run(b.clone()));
+    add_stat(
+        &mut b,
+        "passive",
+        "spell_damage_+%_with_spells_that_cost_life",
+        20.,
+    );
+    let free = checked(run(b.clone()));
+    assert_eq!(free.metrics, before.metrics);
+    set_var(&mut b, ScenarioVar::SkillLifeCost, 10.);
+    let paid = checked(run(b));
+    approx(
+        paid.metrics[&MainHandAvgHit],
+        before.metrics[&MainHandAvgHit] * 1.2,
+    );
+    approx(
+        paid.buff_stats[bomb]["main_hand_avg_hit"],
+        before.buff_stats[bomb]["main_hand_avg_hit"],
+    );
+}
+
+#[test]
 fn cost_conversion_precedes_resource_efficiency_and_never_taxes_other_groups() {
     let curse = "ElementalWeaknessPlayer";
     let efficiency = "SupportEfficiencyPlayerTwo";

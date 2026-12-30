@@ -86,6 +86,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("projectile_speed_+%_with_crossbow_skills", K::ProjectileSpeed, INC, TM::CROSSBOW),
         ("projectile_speed_+%_with_daggers", K::ProjectileSpeed, INC, TM::DAGGER),
         // Skill-type, totem, shapeshift, grenade, thorns, trap, channel, area, banner, slam (Family 2a)
+        ("plant_skill_damage_+%", K::Damage, INC, TM::PLANT),
+        ("plant_skill_effect_duration_+%", K::SkillDuration, INC, TM::PLANT),
         ("totem_life_+%", K::Life, INC, TM::TOTEM),
         ("base_totem_duration", K::Unmodeled, MILLISECONDS, TM::TOTEM),
         ("totem_elemental_resistance_%", K::Resist, PERCENT, TM::TOTEM | TM::ELEM),
@@ -350,6 +352,22 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
             mflag(T::Player, F::IgniteDealsChaos, TM::FIRE_SKILL | TM::SPELL),
         ],
     )?;
+    // A spell matching both native types receives Wildsurge only once.
+    let mut wildsurge = Vec::new();
+    for (kind, exclude) in [(TM::STORM, TM::NONE), (TM::PLANT, TM::STORM)] {
+        for (key, factor) in [(K::Damage, 50.), (K::Cost, -50.), (K::SkillDuration, -75.)] {
+            wildsurge.push(modifier(
+                T::Player,
+                key,
+                MORE,
+                TM::SPELL | kind,
+                exclude,
+                ValueExpr::Scale { slot: 0, factor },
+                vec![],
+            ));
+        }
+    }
+    reg.register_single("keystone_wildsurge_incantation", wildsurge)?;
     register_conditions(reg)?;
     // Current default Surge duration is eight seconds, including the old minion-death ID.
     let surge = |event| {
@@ -748,6 +766,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("energy_shield_+_per_8_helmet_armour", K::EnergyShield, FLAT, TM::NONE, per(SR::HelmetArmour, 8.0)),
         ("damage_+%_per_1%_block_chance", K::Damage, INC, TM::NONE, per(SR::BlockChance, 1.0)),
         ("damage_+%_vs_enemies_affected_by_status_ailments", K::HitDamage, INC, TM::NONE, positive(V::EnemyElementalAilments)),
+        ("spell_damage_+%_with_spells_that_cost_life", K::Damage, INC, TM::SPELL, positive(V::SkillLifeCost)),
         ("abyss_mod_spell_damage_+%_final_with_spells_that_cost_life", K::Damage, MORE, TM::SPELL, positive(V::SkillLifeCost)),
         ("ascendancy_beidats_gaze_mana_+_per_X_maximum_life", K::Mana, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
         ("ascendancy_beidats_hand_energy_shield_+_per_X_maximum_life", K::EnergyShield, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),

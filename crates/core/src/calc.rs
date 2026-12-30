@@ -1711,6 +1711,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "ComboStacking" => TM::COMBO,
             "Orb" => TM::ORB,
             "Storm" => TM::STORM,
+            "Plant" => TM::PLANT,
             "Strike" => TM::STRIKE,
             "Instant" => TM::INSTANT,
             "ActiveBlock" => TM::ACTIVE_BLOCK,
@@ -1736,7 +1737,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
     })
 }
 
-/// Builds the orthogonal 128-bit `TagMask` describing the active skill and weapon hand.
+/// Builds the orthogonal `TagMask` describing the active skill and weapon hand.
 pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
     use TagMask as TM;
     let mut ctx = skill_types_to_mask(&build.active_skill_types) | build.skill_tags;
