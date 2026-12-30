@@ -231,13 +231,28 @@ fn inject_adaptation(
     }
 }
 
+fn has_overflowing_chalice(
+    mods: &super::ModStore,
+    snap: &super::StatSnapshot,
+    buffs: &[super::BuffInput],
+    skill_tags: T,
+) -> bool {
+    let p = mods.view(TS::Player, snap);
+    let main_bypass = skill_tags.matches(T::WARCRY, T::NONE) && p.flag(F::FreeWarcry, skill_tags);
+    let main = !main_bypass
+        && super::super::is_pos_finite(
+            p.base(K::NamedBuffDuration(NB::OverflowingChalice), skill_tags),
+        );
+    main || buffs.iter().any(|b| b.has_active_overflowing_chalice(p))
+}
+
 pub(in crate::calc) fn inject_actor_buffs(
     mods: &mut super::ModStore,
     snap: &super::StatSnapshot,
+    buffs: &[super::BuffInput],
+    skill_tags: T,
     has_puppet_consumer: bool,
     gate: &mut CoverageGate,
-    has_overflowing_chalice: bool,
-    buffs: &[super::BuffInput],
 ) {
     if mods.contains(K::Flag(F::GrantExecutioner)) {
         // `T[668] Executioner`: +100% cull threshold and +100% hit damage vs low-life enemies.
@@ -274,7 +289,7 @@ pub(in crate::calc) fn inject_actor_buffs(
         );
     }
 
-    if has_overflowing_chalice {
+    if has_overflowing_chalice(mods, snap, buffs, skill_tags) {
         // `BT[662]`/`BD[638] OverflowingChalice`: +120 Life/Mana flask charges/min, +30% Life/Mana flask recovery.
         push_all(
             mods,
@@ -501,17 +516,29 @@ impl super::StatSnapshot {
     pub(in crate::calc) fn settle_stacks(
         &mut self,
         mods: &super::ModStore,
+        buffs: &[super::BuffInput],
+        skill_tags: T,
         has_puppet_consumer: bool,
-        has_overflowing_chalice: bool,
-        has_blood_harvest: bool,
     ) {
-        if !has_overflowing_chalice {
+        if !has_overflowing_chalice(mods, self, buffs, skill_tags) {
             self.conditions.remove(&C::OverflowingChalice);
         }
-        if !has_blood_harvest {
+        if !buffs.iter().any(|b| b.blood_harvest.is_some()) {
             self.conditions.remove(&C::BloodHarvest);
         }
-        if let Some(secs) = self.vars.get_mut(&V::AttritionSeconds) {
+        if let Some(max_s) = buffs
+            .iter()
+            .filter_map(|b| b.attrition.map(|[_, max_seconds, _]| max_seconds.max(0.)))
+            .reduce(f64::max)
+        {
+            let raw = self.var(V::AttritionSeconds);
+            let stacks = if raw.is_finite() {
+                raw.floor().clamp(0., max_s)
+            } else {
+                0.
+            };
+            self.vars.insert(V::AttritionSeconds, stacks);
+        } else if let Some(secs) = self.vars.get_mut(&V::AttritionSeconds) {
             *secs = if secs.is_finite() {
                 secs.floor().max(0.)
             } else {

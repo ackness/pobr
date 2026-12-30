@@ -75,7 +75,7 @@ impl LocalBonuses {
         pack: &GamePack,
         ms_per_s: f64,
     ) -> bool {
-        if !self.has_cooldown(set, pack) || ms_per_s <= 0. {
+        if !self.has_cooldown(set, pack) || !super::is_pos_finite(ms_per_s) {
             return false;
         }
         self.mods.add(
@@ -492,8 +492,18 @@ impl BuffInput {
             ))
     }
 
-    pub(super) fn has_blood_harvest(&self) -> bool {
-        self.blood_harvest.is_some()
+    pub(super) fn has_active_overflowing_chalice(&self, player: super::ModView<'_>) -> bool {
+        if !self.has_overflowing_chalice() {
+            return false;
+        }
+        let p = player.for_skill(&self.local.mods);
+        let bypass = self.tags.matches(TagMask::WARCRY, TagMask::NONE)
+            && p.flag(crate::FlagId::FreeWarcry, self.tags);
+        !bypass
+            && super::is_pos_finite(p.base(
+                K::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice),
+                self.tags,
+            ))
     }
 
     pub(super) fn barkskin_armour(&self, snap: &StatSnapshot) -> Option<(f64, f64)> {
@@ -661,7 +671,6 @@ impl BuffInput {
             }
         }
         self.settle_demon_form(mods, snap, survival, gate, &mut put);
-        self.clamp_attrition(snap);
         let p = mods
             .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
@@ -962,7 +971,7 @@ impl BuffInput {
         } else if self.duration.is_some()
             || l.mods.contains(K::SkillDuration)
             || l.arcane_surge_ms.is_some()
-            || self.has_overflowing_chalice()
+            || self.has_active_overflowing_chalice(p)
         {
             put("duration_mult", 100.0 * duration);
             if let Some(ms) = self.duration {
@@ -989,20 +998,6 @@ impl BuffInput {
             if let Some(ms) = self.delay {
                 put("curse_delay_seconds", ms * delay / 1000.0);
             }
-        }
-    }
-
-    fn clamp_attrition(&self, snap: &mut StatSnapshot) {
-        if let Some([_, max_seconds, _]) = self.attrition {
-            let max_s = max_seconds.max(0.);
-            let raw = snap.var(crate::ScenarioVar::AttritionSeconds);
-            let stacks = if raw.is_finite() {
-                raw.floor().clamp(0., max_s)
-            } else {
-                0.
-            };
-            snap.vars
-                .insert(crate::ScenarioVar::AttritionSeconds, stacks);
         }
     }
 
