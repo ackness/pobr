@@ -1527,7 +1527,7 @@ fn catalyst_matches_tags(catalyst: &str, tags: &str) -> bool {
     const MAP: &str = concat!(
         "reaver:attack|sibilant:caster|carapace:defences|flesh:life|neural:mana|",
         "adaptive:attribute|esh:lightning|tul:cold|xoph:fire|uul-netol:physical|",
-        "chayula:chaos|skittering:speed"
+        "chayula:chaos|skittering:speed|necrotic:minion"
     );
     let norm = catalyst.trim().trim_end_matches("'s");
     MAP.split('|')

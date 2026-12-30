@@ -410,6 +410,32 @@ Implicits: 0
     let rc = data.eval(imp.build, &[FireRes]);
     // 40 * 1.20 = 48 (scaled by Xoph's) + 10 ({unscalable}) = 58.
     approx(rc.metrics[&FireRes], 58.0);
+    for (quality, tag, expected) in [
+        (33, "minion,gem", 3.),
+        (34, "minion,gem", 4.),
+        (40, "gem", 3.),
+    ] {
+        let amulet = item_roll(
+            "RARE",
+            &[
+                "Test",
+                "Solar Amulet",
+                "Catalyst: Necrotic",
+                &format!("CatalystQuality: {quality}"),
+            ],
+            &[&format!(
+                "{{tags:{tag}}}{{suffix}}+3 to Level of all Minion Skills"
+            )],
+        );
+        let build = data.gear(&[("Amulet", &amulet)]);
+        let level = build
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .find(|s| s.stat_id == "minion_skill_gem_level_+")
+            .unwrap();
+        approx(level.value, expected);
+    }
     let scale = "{tags:physical}{suffix}15% increased Explicit Physical Modifier magnitudes";
     let flat = "{tags:physical_damage,physical}{prefix}{fractured}Adds 29 to 42 Physical Damage";
     for [first, second] in [[scale, flat], [flat, scale]] {
