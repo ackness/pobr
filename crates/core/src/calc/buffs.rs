@@ -35,6 +35,7 @@ pub(crate) struct LocalBonuses {
     pub(crate) legion_links: Vec<(String, StatSlot)>,
     exposure_links: Vec<(TagMask, String, StatSlot)>,
     added_cooldown: Option<(f64, u16)>,
+    has_cooldown: bool,
     pub(crate) arcane_surge_ms: Option<f64>,
     chalice_duration: bool,
     cost_multiplier: Option<f64>,
@@ -57,41 +58,14 @@ pub(crate) struct LocalBonuses {
 }
 
 impl LocalBonuses {
-    pub(crate) fn has_cooldown(&self, set: &SkillStatSetRecord, pack: &GamePack) -> bool {
-        self.added_cooldown.is_some()
-            || pack
-                .skill_level_slice(&set.effect_id, 0)
-                .iter()
-                .any(|lv| lv.cooldown_ms > 0)
+    pub(super) fn can_overflowing_chalice(&self, set: &SkillStatSetRecord) -> bool {
+        self.has_cooldown
+            && !has_ci(&set.skill_types, "Triggered")
+            && !has_ci(&set.skill_types, "UsedByProxy")
     }
 
-    pub(crate) fn has_chalice_duration(&self, set: &SkillStatSetRecord, pack: &GamePack) -> bool {
-        self.chalice_duration && self.has_cooldown(set, pack)
-    }
-
-    pub(crate) fn bind_overflowing_chalice(
-        &mut self,
-        set: &SkillStatSetRecord,
-        pack: &GamePack,
-        ms_per_s: f64,
-    ) -> bool {
-        if !self.has_cooldown(set, pack) || !super::is_pos_finite(ms_per_s) {
-            return false;
-        }
-        self.mods.add(
-            TargetSel::Player,
-            K::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice),
-            super::mod_store::ModEntry {
-                skill_only: true,
-                mode: crate::AggMode::Base,
-                val: ms_per_s / 1000.,
-                req: TagMask::NONE,
-                exc: TagMask::NONE,
-                tags: Vec::new(),
-            },
-        );
-        self.count += 1;
-        true
+    pub(super) fn has_chalice_duration(&self, set: &SkillStatSetRecord) -> bool {
+        self.chalice_duration && self.can_overflowing_chalice(set)
     }
 
     pub(crate) fn curse_mult(
@@ -414,6 +388,11 @@ impl BuffInput {
         if self.local.mods.contains(K::BannerExposure) {
             conds.extend([C::BannerPlanted, C::EnemyInBanner]);
         }
+        for (tag, var, _) in super::skill::EXPOSURE_TRIGGERS {
+            if self.local.mods.has_pos_base(K::ExposureDuration, tag) {
+                vars.insert(var);
+            }
+        }
         if self.pack.is_some() && self.local.share > 0. {
             vars.insert(V::MissingCompanionLifePct);
         }
@@ -493,17 +472,10 @@ impl BuffInput {
     }
 
     pub(super) fn has_active_overflowing_chalice(&self, player: super::ModView<'_>) -> bool {
-        if !self.has_overflowing_chalice() {
-            return false;
-        }
-        let p = player.for_skill(&self.local.mods);
-        let bypass = self.tags.matches(TagMask::WARCRY, TagMask::NONE)
-            && p.flag(crate::FlagId::FreeWarcry, self.tags);
-        !bypass
-            && super::is_pos_finite(p.base(
-                K::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice),
-                self.tags,
-            ))
+        self.has_overflowing_chalice()
+            && player
+                .for_skill(&self.local.mods)
+                .has_active_overflowing_chalice(self.tags, self.cooldown_ms)
     }
 
     pub(super) fn barkskin_armour(&self, snap: &StatSnapshot) -> Option<(f64, f64)> {

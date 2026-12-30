@@ -10064,6 +10064,47 @@ fn wave3_attrition_blood_harvest_flamewalker_and_demolisher() {
         5. * 0.90,
     );
 
+    let mut fw_exposure = fw_base.clone();
+    link_buff(&mut fw_exposure, fw, "SupportFireExposurePlayer");
+    let r_fw_exposure = checked(run(fw_exposure));
+    assert!(
+        r_fw_exposure
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceSupportedIgnite)
+    );
+    approx(
+        r_fw_exposure.buff_stats[fw]["exposure_on_ignite_seconds"],
+        8.,
+    );
+
+    let mut main_exposure = skill("ArcPlayer", 20);
+    main_exposure.scenario.enemy_ailment_threshold = Some(100.);
+    link_main_support(&mut main_exposure, "SupportLightningExposurePlayer");
+    let r_main_exp = checked(run(main_exposure));
+    assert!(
+        r_main_exp
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceSupportedShock)
+    );
+    approx(r_main_exp.skill_use["exposure_on_shock_seconds"], 8.);
+
+    let mut warcry_exposure = skill("SeismicCryPlayer", 20);
+    link_main_support(&mut warcry_exposure, "SupportExposingCryPlayer");
+    let r_warcry_exp = run(warcry_exposure);
+    assert!(
+        !r_warcry_exp
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.instance_id.0.contains("SupportExposingCryPlayer"))
+    );
+    assert!(
+        r_warcry_exp
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceWarcryHit)
+    );
+    approx(r_warcry_exp.skill_use["exposure_on_warcry_hit_seconds"], 5.);
+
     // Hit-only supports fail closed as `unmodeled_buff_support` with zero bogus metrics.
     for (sup, expected_stats) in [
         (
@@ -10154,6 +10195,27 @@ fn wave3a1_charged_mark_shocked_ground_innervate_and_lightning_exposure() {
         let r_potent = checked(run(potent));
         approx(r_potent.metrics[&MainHandAvgHit], 100. * 1.25 * 1.39);
     }
+
+    // `VoltaicMarkPlayer + SupportChargedMarkPlayer + SupportLightningExposurePlayer` (without
+    // `SupportInnervatePlayer`'s `BuffWindow`) projects `SecondsSinceSupportedShock` via `ExposureDuration`.
+    let mut voltaic_exp_only = BuildSpec {
+        spell_base: Some(spell(&[DamageType::Lightning], 100.)),
+        active_buffs: vec![level_20("VoltaicMarkPlayer")],
+        ..Default::default()
+    };
+    for sup in ["SupportChargedMarkPlayer", "SupportLightningExposurePlayer"] {
+        link_buff(&mut voltaic_exp_only, "VoltaicMarkPlayer", sup);
+    }
+    let r_voltaic_exp = checked(run(voltaic_exp_only));
+    assert!(
+        r_voltaic_exp
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceSupportedShock)
+    );
+    approx(
+        r_voltaic_exp.buff_stats["VoltaicMarkPlayer"]["exposure_on_shock_seconds"],
+        8.,
+    );
 
     // Fail-closed without SupportChargedMarkPlayer: both Innervate and Lightning Exposure reject.
     for (sup, rejected) in [

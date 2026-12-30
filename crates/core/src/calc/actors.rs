@@ -689,7 +689,12 @@ impl<'a> ActorBuildCtx<'a> {
                 is_pos_finite(roll)
             }
             ModKey::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice) => {
-                scope.is_src && is_pos_finite(roll) && self.build.skill_cooldown_ms.is_some()
+                scope.is_src
+                    && is_pos_finite(roll)
+                    && self.build.skill_cooldown_ms.is_some_and(is_pos_finite)
+                    && !has_type("Triggered")
+                    && !has_type("UsedByProxy")
+                    && self.build.trigger_group.is_none()
             }
             ModKey::PoisonReapplyChance => !scope.is_src && is_pos_finite(roll),
             ModKey::NamedBuffDuration(_)
@@ -1312,12 +1317,10 @@ pub(super) fn stage2_actor_inputs(
     if let Some(grants) = router.archon {
         inject_archon_grants(&mut router.mods, grants);
     }
-    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
     buffs::inject_actor_buffs(
         &mut router.mods,
         init_snap,
         buffs,
-        skill_tags,
         has_puppet_consumer(build, buffs, ctx),
         &mut resolved.coverage_gate,
     );

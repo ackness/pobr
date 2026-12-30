@@ -3039,6 +3039,26 @@ fn adaptive_skin_grants_max_resist_per_recent_elemental_hit() {
         approx(r_hit.metrics[&Evasion], 100.);
     }
 
+    // Derived `BeenHitRecently` (from `HitByFireRecently` alone) activates >= 4s `SecondsSinceHitTaken`
+    // windows (`4000ms`), while shorter `< 4s` windows (`3000ms`) remain unproven.
+    for (duration_ms, expected_speed, expects_onslaught) in
+        [(4000., 110., true), (3000., 100., false)]
+    {
+        let mut onslaught_on_hit = passive_build(
+            "hit_onslaught",
+            &[("unique_gain_onslaught_when_hit_duration_ms", duration_ms)],
+        );
+        activate(&mut onslaught_on_hit, HitByFireRecently);
+        let r_onslaught = checked(eval_pack(&pack, onslaught_on_hit, &[MovementSpeed]));
+        assert_eq!(
+            r_onslaught
+                .derived_conditions
+                .contains(&ConditionKey::Onslaught),
+            expects_onslaught
+        );
+        approx(r_onslaught.metrics[&MovementSpeed], expected_speed);
+    }
+
     // Respects the 90% hard maximum resistance cap.
     let mut capped = base;
     add_stat(
@@ -3963,6 +3983,38 @@ fn wave3_barkskin_armour_from_es_lost() {
     approx(r_naked.buff_stats[bark]["barkskin_armour_cap"], 0.);
     approx(r_naked.buff_stats[bark]["barkskin_armour_gained"], 0.);
     approx(r_naked.metrics[&Armour], 100.);
+
+    // Numeric hit-taken observations (`EsLostToHitsRecently`, `EnemyHitsTakenRecently`, and `< 4s`
+    // `SecondsSinceEnemyHitYou`) derive `BeenHitRecently` and suppress `NotHitRecently`, whereas an
+    // expired `SecondsSinceHitTaken >= 4s` does not.
+    let mut bark_not_hit = BuildSpec {
+        base_evasion: 100.,
+        base_es: 1000.,
+        active_buffs: vec![common::level_20(bark)],
+        ..passive_build(
+            "not_hit_ev",
+            &[("evasion_rating_+%_if_have_not_been_hit_recently", 50.)],
+        )
+    };
+    activate(&mut bark_not_hit, ConditionKey::NotHitRecently);
+    for (var, val, expects_hit, expected_ev) in [
+        (V::EsLostToHitsRecently, 500., true, 100.),
+        (V::EnemyHitsTakenRecently, 1., true, 100.),
+        (V::SecondsSinceEnemyHitYou, 2., true, 100.),
+        (V::SecondsSinceHitTaken, 5., false, 150.),
+    ] {
+        let mut case = bark_not_hit.clone();
+        set_var(&mut case, var, val);
+        let r_case = checked(eval_pack(&pack, case, &[Evasion]));
+        assert_eq!(
+            r_case
+                .derived_conditions
+                .contains(&ConditionKey::BeenHitRecently),
+            expects_hit,
+            "unexpected BeenHitRecently derivation for ({var:?}, {val})"
+        );
+        approx(r_case.metrics[&Evasion], expected_ev);
+    }
 }
 
 #[test]
@@ -4253,4 +4305,177 @@ fn wave3_overflowing_chalice_flask_buff_and_duration() {
     );
     approx(r_inf_mt.metrics[&FlaskRecoveryMult], 130.);
     approx(r_inf_mt.metrics[&LifeFlaskChargesPerMin], 120.);
+
+    // 7. Stage 3 settlement order: Stage 2 derived `OnLowLife` (`MissingLifePct = 70.`) activates
+    //    `warcries_bypass_cooldown_while_on_low_life` and suppresses ghost `OverflowingChalice`,
+    //    whereas `keystone_blood_magic` zeroes `max_mana` in Stage 1 so toggled `OnLowMana` does
+    //    NOT falsely trigger `warcries_bypass_cooldown_while_on_low_mana`.
+    let mut seismic_low_life = BuildSpec {
+        skill_level: Some(common::level_20("SeismicCryPlayer")),
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    common::link_main_support(&mut seismic_low_life, "SupportUhtredsRitePlayer");
+    activate(&mut seismic_low_life, ConditionKey::OverflowingChalice);
+    set_var(&mut seismic_low_life, V::MissingLifePct, 70.);
+    add_stat(
+        &mut seismic_low_life,
+        "ll_free_cry",
+        "warcries_bypass_cooldown_while_on_low_life",
+        1.,
+    );
+    let r_seismic_ll = eval_pack(&pack, seismic_low_life, &flask_metrics);
+    assert!(
+        !r_seismic_ll
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.instance_id.0.contains("SupportUhtredsRitePlayer"))
+    );
+    assert!(
+        !r_seismic_ll
+            .skill_use
+            .contains_key("overflowing_chalice_duration_seconds")
+    );
+    approx(r_seismic_ll.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_seismic_ll.metrics[&FlaskManaRecoveryMult], 100.);
+    approx(r_seismic_ll.metrics[&LifeFlaskChargesPerMin], 0.);
+    approx(r_seismic_ll.metrics[&ManaFlaskChargesPerMin], 0.);
+
+    let mut seismic_bm_low_mana = BuildSpec {
+        skill_level: Some(common::level_20("SeismicCryPlayer")),
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    common::link_main_support(&mut seismic_bm_low_mana, "SupportUhtredsRitePlayer");
+    activate(&mut seismic_bm_low_mana, ConditionKey::OverflowingChalice);
+    activate(&mut seismic_bm_low_mana, ConditionKey::OnLowMana);
+    add_stat(&mut seismic_bm_low_mana, "bm", "keystone_blood_magic", 1.);
+    add_stat(
+        &mut seismic_bm_low_mana,
+        "lm_free_cry",
+        "warcries_bypass_cooldown_while_on_low_mana",
+        1.,
+    );
+    let r_seismic_bm = eval_pack(&pack, seismic_bm_low_mana, &flask_metrics);
+    assert!(
+        !r_seismic_bm
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.instance_id.0.contains("SupportUhtredsRitePlayer"))
+    );
+    approx(
+        r_seismic_bm.skill_use["overflowing_chalice_duration_seconds"],
+        8.,
+    );
+    approx(r_seismic_bm.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_seismic_bm.metrics[&FlaskManaRecoveryMult], 130.);
+    approx(r_seismic_bm.metrics[&LifeFlaskChargesPerMin], 120.);
+    approx(r_seismic_bm.metrics[&ManaFlaskChargesPerMin], 120.);
+
+    // 8. Per-resolved-level cooldown + `single_grant` routing + Triggered/UsedByProxy rejection:
+    //    Lv20 `TriggeredElementalDischargePlayer` (`cooldown_ms == 0` at Lv20, `Triggered`) fails closed.
+    let mut discharge = BuildSpec {
+        active_buffs: vec![common::level_20("TriggeredElementalDischargePlayer")],
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    link_buff(
+        &mut discharge,
+        "TriggeredElementalDischargePlayer",
+        "SupportUhtredsRitePlayer",
+    );
+    activate(&mut discharge, ConditionKey::OverflowingChalice);
+    let r_discharge = eval_pack(&pack, discharge, &flask_metrics);
+    common::assert_rejected_stat(
+        &r_discharge,
+        "unmodeled_buff_support",
+        "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown",
+    );
+    assert!(
+        !r_discharge
+            .relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    approx(r_discharge.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_discharge.metrics[&LifeFlaskChargesPerMin], 0.);
+
+    // `ConvalescencePlayer` routes `SupportUhtredsRitePlayer` to its `single_grant`
+    // (`ConvalescenceActivePlayer`, Lv20 `cooldown_ms = 30000` * `1000ms / 1000ms` = `30.0s`).
+    let mut conv = BuildSpec {
+        active_buffs: vec![common::level_20("ConvalescencePlayer")],
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    link_buff(&mut conv, "ConvalescencePlayer", "SupportUhtredsRitePlayer");
+    activate(&mut conv, ConditionKey::OverflowingChalice);
+    let r_conv = checked(eval_pack(&pack, conv, &flask_metrics));
+    assert!(
+        r_conv
+            .relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    approx(
+        r_conv.buff_stats["ConvalescenceActivePlayer"]["overflowing_chalice_duration_seconds"],
+        30.,
+    );
+    approx(r_conv.metrics[&FlaskRecoveryMult], 130.);
+    approx(r_conv.metrics[&FlaskManaRecoveryMult], 130.);
+    approx(r_conv.metrics[&LifeFlaskChargesPerMin], 120.);
+    approx(r_conv.metrics[&ManaFlaskChargesPerMin], 120.);
+
+    // Triggered cooldown main skill (`MetaCastOnFreezePlayer` + `FrostBombPlayer`) and
+    // `UsedByProxy` cooldown buff (`MirageArcherSpawnPlayer`) reject `OverflowingChalice`
+    // and never unlock `ConditionKey::OverflowingChalice`.
+    let mut triggered_fb = BuildSpec {
+        skill_level: Some(common::level_20("FrostBombPlayer")),
+        trigger_group: Some(pobr_core::TriggerGroup {
+            owner: common::level_20("MetaCastOnFreezePlayer"),
+            quality: 0,
+            others: vec![],
+        }),
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    common::link_main_support(&mut triggered_fb, "SupportUhtredsRitePlayer");
+    activate(&mut triggered_fb, ConditionKey::OverflowingChalice);
+    let r_trig_fb = eval_pack(&pack, triggered_fb, &flask_metrics);
+    common::assert_rejected_stat(
+        &r_trig_fb,
+        "unexecuted_mod_key",
+        "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown",
+    );
+    assert!(
+        !r_trig_fb
+            .relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    approx(r_trig_fb.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_trig_fb.metrics[&LifeFlaskChargesPerMin], 0.);
+
+    let mut mirage_proxy = BuildSpec {
+        active_buffs: vec![common::level_20("MirageArcherSpawnPlayer")],
+        equipped_bases: life_mana_charm_bases(),
+        ..Default::default()
+    };
+    link_buff(
+        &mut mirage_proxy,
+        "MirageArcherSpawnPlayer",
+        "SupportUhtredsRitePlayer",
+    );
+    activate(&mut mirage_proxy, ConditionKey::OverflowingChalice);
+    let r_mirage = eval_pack(&pack, mirage_proxy, &flask_metrics);
+    common::assert_rejected_stat(
+        &r_mirage,
+        "unmodeled_buff_support",
+        "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown",
+    );
+    assert!(
+        !r_mirage
+            .relevant_conditions
+            .contains(&ConditionKey::OverflowingChalice)
+    );
+    approx(r_mirage.metrics[&FlaskRecoveryMult], 100.);
+    approx(r_mirage.metrics[&LifeFlaskChargesPerMin], 0.);
 }

@@ -236,21 +236,17 @@ fn has_overflowing_chalice(
     snap: &super::StatSnapshot,
     buffs: &[super::BuffInput],
     skill_tags: T,
+    main_cooldown_ms: Option<f64>,
 ) -> bool {
     let p = mods.view(TS::Player, snap);
-    let main_bypass = skill_tags.matches(T::WARCRY, T::NONE) && p.flag(F::FreeWarcry, skill_tags);
-    let main = !main_bypass
-        && super::super::is_pos_finite(
-            p.base(K::NamedBuffDuration(NB::OverflowingChalice), skill_tags),
-        );
-    main || buffs.iter().any(|b| b.has_active_overflowing_chalice(p))
+    p.has_active_overflowing_chalice(skill_tags, main_cooldown_ms)
+        || buffs.iter().any(|b| b.has_active_overflowing_chalice(p))
 }
 
 pub(in crate::calc) fn inject_actor_buffs(
     mods: &mut super::ModStore,
     snap: &super::StatSnapshot,
     buffs: &[super::BuffInput],
-    skill_tags: T,
     has_puppet_consumer: bool,
     gate: &mut CoverageGate,
 ) {
@@ -289,7 +285,9 @@ pub(in crate::calc) fn inject_actor_buffs(
         );
     }
 
-    if has_overflowing_chalice(mods, snap, buffs, skill_tags) {
+    if mods.contains(K::NamedBuffDuration(NB::OverflowingChalice))
+        || buffs.iter().any(super::BuffInput::has_overflowing_chalice)
+    {
         // `BT[662]`/`BD[638] OverflowingChalice`: +120 Life/Mana flask charges/min, +30% Life/Mana flask recovery.
         push_all(
             mods,
@@ -513,16 +511,24 @@ impl super::StatSnapshot {
         }
     }
 
-    pub(in crate::calc) fn settle_stacks(
+    pub(in crate::calc) fn settle_overflowing_chalice(
         &mut self,
         mods: &super::ModStore,
         buffs: &[super::BuffInput],
         skill_tags: T,
-        has_puppet_consumer: bool,
+        main_cooldown_ms: Option<f64>,
     ) {
-        if !has_overflowing_chalice(mods, self, buffs, skill_tags) {
+        if !has_overflowing_chalice(mods, self, buffs, skill_tags, main_cooldown_ms) {
             self.conditions.remove(&C::OverflowingChalice);
         }
+    }
+
+    pub(in crate::calc) fn settle_stacks(
+        &mut self,
+        mods: &super::ModStore,
+        buffs: &[super::BuffInput],
+        has_puppet_consumer: bool,
+    ) {
         if !buffs.iter().any(|b| b.blood_harvest.is_some()) {
             self.conditions.remove(&C::BloodHarvest);
         }

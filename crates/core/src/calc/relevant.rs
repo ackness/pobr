@@ -282,8 +282,20 @@ fn record_effect_key(
             conds.insert(C::RedbladeFerocity);
             vars.insert(V::WarcryPower);
         }
-        ModKey::NamedBuffDuration(NamedBuff::OverflowingChalice) => {
+        ModKey::NamedBuffDuration(NamedBuff::OverflowingChalice)
+            if out
+                .actors
+                .mods
+                .contains(ModKey::NamedBuffDuration(NamedBuff::OverflowingChalice)) =>
+        {
             conds.insert(C::OverflowingChalice);
+        }
+        ModKey::ExposureDuration => {
+            for (tag, var, label) in super::skill::EXPOSURE_TRIGGERS {
+                if req == tag && out.skill_use.contains_key(label) {
+                    vars.insert(var);
+                }
+            }
         }
         ModKey::Flag(FlagId::GrantExecutioner) => {
             conds.insert(C::EnemyLowLife);

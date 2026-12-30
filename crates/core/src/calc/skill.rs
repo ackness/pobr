@@ -891,16 +891,9 @@ impl ModView<'_> {
         events: Option<T>,
         mut put: impl FnMut(&str, f64),
     ) -> [f64; 5] {
-        use crate::{ConditionKey as C, DamageType as D, ScenarioVar as V};
+        use crate::{ConditionKey as C, DamageType as D};
         let mut granted = 0.0_f64;
-        #[rustfmt::skip]
-        let triggers = [
-            (T::IGNITE, V::SecondsSinceSupportedIgnite, "exposure_on_ignite_seconds"),
-            (T::SHOCK, V::SecondsSinceSupportedShock, "exposure_on_shock_seconds"),
-            (T::FREEZE, V::SecondsSinceSupportedFreeze, "exposure_on_freeze_seconds"),
-            (T::WARCRY, V::SecondsSinceWarcryHit, "exposure_on_warcry_hit_seconds"),
-        ];
-        for (tag, clock, label) in triggers {
+        for (tag, clock, label) in EXPOSURE_TRIGGERS {
             if events.is_some_and(|sources| sources & tag == T::NONE) {
                 continue;
             }
@@ -997,7 +990,7 @@ impl ModView<'_> {
         let (delta_s, inc, more, ..) = self.agg(K::CooldownRecovery, ctx);
         let recovery = (1. + inc / 100.).max(0.) * more.max(0.);
         let seconds = base_ms
-            .filter(|&ms| ms > 0. && !bypass && recovery > 0.)
+            .filter(|&ms| super::is_pos_finite(ms) && !bypass && recovery > 0.)
             .map(|ms| {
                 // Flat cooldown modifiers (e.g. Temporalis) apply before recovery, with a 100ms final floor on reductions.
                 let raw = (ms + delta_s * 1000.).max(0.) / 1000. / recovery;
@@ -1020,8 +1013,9 @@ impl ModView<'_> {
             ctx,
         );
         let overflowing_chalice_seconds = seconds
-            .filter(|_| chalice_ratio > 0.)
-            .map(|s| s * chalice_ratio * self.duration_mult(ctx));
+            .filter(|_| super::is_pos_finite(chalice_ratio))
+            .map(|s| s * chalice_ratio * self.duration_mult(ctx))
+            .filter(|&d| super::is_pos_finite(d));
         Cooldown {
             uses,
             recovery,
@@ -1030,4 +1024,33 @@ impl ModView<'_> {
             overflowing_chalice_seconds,
         }
     }
+
+    pub(super) fn has_active_overflowing_chalice(self, ctx: T, base_ms: Option<f64>) -> bool {
+        self.cooldown(ctx, base_ms, 1)
+            .overflowing_chalice_seconds
+            .is_some()
+    }
 }
+
+pub(super) const EXPOSURE_TRIGGERS: [(T, crate::ScenarioVar, &str); 4] = [
+    (
+        T::IGNITE,
+        crate::ScenarioVar::SecondsSinceSupportedIgnite,
+        "exposure_on_ignite_seconds",
+    ),
+    (
+        T::SHOCK,
+        crate::ScenarioVar::SecondsSinceSupportedShock,
+        "exposure_on_shock_seconds",
+    ),
+    (
+        T::FREEZE,
+        crate::ScenarioVar::SecondsSinceSupportedFreeze,
+        "exposure_on_freeze_seconds",
+    ),
+    (
+        T::WARCRY,
+        crate::ScenarioVar::SecondsSinceWarcryHit,
+        "exposure_on_warcry_hit_seconds",
+    ),
+];

@@ -533,10 +533,8 @@ impl<'a> SurvivalPass<'a> {
     ) {
         use {FlagId as F, ItemCategory as Cat, ModKey as K, TagMask as TM};
         let skill_ctx = super::build_skill_ctx(self.build, None);
-        let skill_tags = skill_ctx | super::skill_elem_mask(&self.build.active_skill_types);
         let has_puppet = super::has_puppet_consumer(self.build, buffs, skill_ctx);
-        self.snap
-            .settle_stacks(self.mods, buffs, skill_tags, has_puppet);
+        self.snap.settle_stacks(self.mods, buffs, has_puppet);
         let [
             mut body,
             mut helmet,
@@ -862,6 +860,7 @@ impl<'a> SurvivalPass<'a> {
     fn stage3_costs_ward_and_flasks(
         &mut self,
         items: Vec<flasks::Equipped<'_>>,
+        buffs: &[BuffInput],
     ) -> Vec<FlaskReport> {
         use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
         let none = TM::NONE;
@@ -898,6 +897,14 @@ impl<'a> SurvivalPass<'a> {
         if missing_ward > 0. && max_ward > 0. {
             self.snap.conditions.insert(ConditionKey::WhileMissingWard);
         }
+        let skill_tags = super::build_skill_ctx(self.build, None)
+            | super::skill_elem_mask(&self.build.active_skill_types);
+        self.snap.settle_overflowing_chalice(
+            self.mods,
+            buffs,
+            skill_tags,
+            self.build.skill_cooldown_ms,
+        );
         let uses = flasks::settle_all(
             items,
             self.mods.view(TargetSel::Player, &self.snap),
@@ -1565,7 +1572,7 @@ pub(super) fn evaluate_survival(
     let mut pass = SurvivalPass::new(build, &actors.mods, snap, gate);
     pass.stage1_equipment_and_flags(&mut items, &skills.buffs);
     pass.stage2_pools_and_defences(skills);
-    let reports = pass.stage3_costs_ward_and_flasks(items);
+    let reports = pass.stage3_costs_ward_and_flasks(items, &skills.buffs);
     pass.stage4_mitigation_and_recovery(skills, active_shade);
     pass.stage5_thresholds_and_reports();
     (pass.out, pass.snap, reports)

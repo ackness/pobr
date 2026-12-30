@@ -72,7 +72,12 @@ pub(super) fn is_ignited_ground(set: &SkillStatSetRecord, pack: &GamePack) -> bo
 }
 
 impl LocalBonuses {
-    pub fn linked(sets: &[&SkillStatSetRecord], eligible: &[bool], pack: &GamePack) -> Self {
+    pub fn linked(
+        sets: &[&SkillStatSetRecord],
+        eligible: &[bool],
+        base_has_cooldown: bool,
+        pack: &GamePack,
+    ) -> Self {
         let mut cost_multiplier = 1.;
         let mut support_spirit = 0.;
         let mut added_cooldown = None;
@@ -94,8 +99,10 @@ impl LocalBonuses {
                 }
             }
         }
+        let has_cooldown = added_cooldown.is_some() || base_has_cooldown;
         let mut local = Self {
             added_cooldown,
+            has_cooldown,
             arcane_surge_ms,
             chalice_duration,
             cost_multiplier: Some(cost_multiplier),
@@ -204,7 +211,8 @@ impl LocalBonuses {
         if ops.is_empty() {
             return false;
         }
-        let non_hit_ignite = set.constant(super::OVERKILL) > 0. || is_ignited_ground(set, pack);
+        let ignited_ground = is_ignited_ground(set, pack);
+        let non_hit_ignite = set.constant(super::OVERKILL) > 0. || ignited_ground;
         if (hit && !non_hit_ignite || !hit && set.pack_member.is_some())
             && ops.iter().all(|op| {
                 matches!(
@@ -230,7 +238,7 @@ impl LocalBonuses {
             return true;
         }
         // Some native stats produce coupled bonuses. Only commit a complete set.
-        let map = |op| local_mod(op, set, pack, v, distance, self, hit);
+        let map = |op| local_mod(op, set, pack, v, distance, self, hit, ignited_ground);
         // Skill duration and ailment duration may share a roll on a hit with no skill duration.
         let is = |op: &EffectOp, k| matches!(op, EffectOp::Mod { key, .. } if *key == k);
         let only_ailment = hit
@@ -501,6 +509,7 @@ impl LocalBonuses {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn local_mod(
     op: &EffectOp,
     set: &SkillStatSetRecord,
@@ -509,6 +518,7 @@ fn local_mod(
     distance_known: bool,
     local: &LocalBonuses,
     hit: bool,
+    ignited_ground: bool,
 ) -> Option<(T, K, ModEntry)> {
     let EffectOp::Mod {
         target,
@@ -543,13 +553,21 @@ fn local_mod(
         T::Player | T::SupportedSkill if hit && set.constant(super::OVERKILL) > 0. => {
             local_mod_overkill(set, *target, *key, *mode, *req, *exc)?
         }
-        T::Player | T::SupportedSkill if hit && is_ignited_ground(set, pack) => {
+        T::Player | T::SupportedSkill if hit && ignited_ground => {
             local_mod_ignited_ground(set, *key, *mode, *req, *exc, value)?
         }
         T::Player | T::SupportedSkill if hit => local_mod_hit(set, *key, *mode, *req, *exc, value)?,
-        T::Player | T::SupportedSkill => {
-            local_mod_player(set, pack, local, *key, *mode, *req, *exc, value)?
-        }
+        T::Player | T::SupportedSkill => local_mod_player(
+            set,
+            pack,
+            local,
+            *key,
+            *mode,
+            *req,
+            *exc,
+            value,
+            ignited_ground,
+        )?,
         _ => return None,
     };
     let entry = ModEntry {
@@ -717,9 +735,9 @@ fn local_mod_player(
     req: TagMask,
     exc: TagMask,
     value: f64,
+    ignited_ground: bool,
 ) -> Option<T> {
     let has = |ty: &str| has_ci(&set.skill_types, ty);
-    let ignited_ground = is_ignited_ground(set, pack);
     let real_hit = has("Hit") && !ignited_ground;
     let added_cooldown = local.added_cooldown.is_some();
     let manual = local.aura_curse.is_none();
@@ -768,10 +786,11 @@ fn local_mod_player(
             has("Spell") && has("Cascadable")
         }
         (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
+        (K::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice), M::Base) => {
+            local.can_overflowing_chalice(set) && crate::calc::is_pos_finite(value)
+        }
         (K::SkillDuration, M::Inc | M::More) => {
-            has("Duration")
-                || local.arcane_surge_ms.is_some()
-                || local.has_chalice_duration(set, pack)
+            has("Duration") || local.arcane_surge_ms.is_some() || local.has_chalice_duration(set)
         }
         (K::StormBaseSpeed, M::Base) => has("Storm") && value > 0.,
         (K::StormSpeed, M::Inc | M::More) => has("Storm"),
