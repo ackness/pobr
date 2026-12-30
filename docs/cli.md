@@ -43,9 +43,23 @@ max_life,1243,true,0,0
 fire_res,75,true,0,0
 ```
 
-`import-code` writes a native `BuildSpec` to stdout. Check stderr for import warnings. Keep PoB2 item headers and base names in English. For mixed modifier lines, add `--locale-pack locale-zh-CN.json --locale-pack locale-zh-TW.json`. The game pack already includes English templates. Use `decode-code @arc.txt` to inspect the original document and keep it for editing or export.
+`import-code` writes a native `BuildSpec` to stdout (pass `--document` to keep the full `BuildDocument` wrapper `{build, meta}` for round-trip inspection and export). Check stderr for import warnings. Keep PoB2 item headers and base names in English. For mixed modifier lines, add `--locale-pack locale-zh-CN.json --locale-pack locale-zh-TW.json`. The game pack already includes English templates. Use `decode-code @arc.txt` to inspect the original document, `import-planner @file.build` for planner JSON, and `export-code` / `export-planner` to write back out.
 
 Pass payloads as inline JSON, `@file`, or `-` for stdin (at most one payload can read stdin). To avoid a temporary file, pipe `import-code` into `calc -b -` as in the [quick start](../README.md#calculate-your-first-build). Explicit `--build` and `--pack` flags override `POBR_BUILD` and `POBR_PACK`. Native game IDs require a pack, while small builds with explicit inputs also work without one.
+
+## Inspect, diagnose, compare, and query the catalog
+
+`inspect`, `diagnose`, `diff`, and `export-*` accept either a bare `BuildSpec` or a full `BuildDocument` (`{build, meta}`).
+
+| Goal | Command | What to check |
+| --- | --- | --- |
+| Compact build summary | `inspect -b @doc.json` | Character summary, primary metrics, active skill, gear/passive counts, and domain `target_ref` entries |
+| Structured coverage & input gaps | `diagnose -b @doc.json [--deep]` | Missing inputs, unsupported/ambiguous items, and optional ablation/refund hotspots with `--deep` |
+| Compare two builds | `diff -b @a.json --other @b.json` | Signed metric deltas, structural diffs (passives/bases/supports), and both sides' coverage status |
+| Apply patches & emit new build | `apply -b @build.json --patch @patches.json` | Non-destructive patch application producing a new `BuildSpec` on stdout |
+| Search official pack catalog | `catalog skills\|supports\|passives\|bases --q <text>` | Offline search with `--tags` (AND filter) and bounded pagination (`--limit`/`--offset`) |
+| Inspect gem & level scaling | `catalog skill <effect_id> [--levels 1,20,21]` | Gem tags, constant & quality stats, and Lv.1–40 per-level scaling table |
+| Plan passive tree changes | `plan tree <route\|power\|refund\|swap> -b @build.json` | Shortest path, node rankings, refunds, or point-neutral swaps (auto-infers class start when `--request` omits `scope`) |
 
 ## Test a change without applying it
 

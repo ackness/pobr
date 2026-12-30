@@ -4,12 +4,16 @@
 use std::cell::RefCell;
 
 use pobr_core::{
-    BuildDocument, BuildPatch, ClipboardDecoder, GamePack, LocalePack, MetricId, Session,
-    SessionStore, decode_build_code, export_build_code, export_planner_file, import_planner_file,
-    import_wegame_json,
+    BuildDocument, BuildMeta, BuildPatch, ClipboardDecoder, GamePack, LocalePack, MetricId,
+    Session, SessionStore, decode_build_code, export_build_code, export_planner_file,
+    import_planner_file, import_wegame_json,
 };
-use pobr_planner::tree::{TreeRequest, plan_tree};
-use pobr_planner::{SupportCandidate, rank_base_items, rank_passives, rank_supports, what_if};
+use pobr_planner::tree::{TreeRequest, TreeScope, plan_tree};
+use pobr_planner::{
+    CatalogKind, CatalogQuery, SupportCandidate, apply_patches, diagnose_build, diff_builds,
+    inspect_build, rank_base_items, rank_passives, rank_supports, search_catalog, skill_detail,
+    what_if,
+};
 use wasm_bindgen::prelude::*;
 
 thread_local! {
@@ -90,8 +94,13 @@ pub fn plan_supports(
 
 #[wasm_bindgen(js_name = planTree)]
 pub fn plan_tree_json(session_id: u32, request_json: &str) -> Result<String, JsError> {
-    let request: TreeRequest = parse(request_json, "tree request")?;
-    query(session_id, |s| plan_tree(s, request))
+    let mut request: TreeRequest = parse(request_json, "tree request")?;
+    query(session_id, |s| {
+        if request.scope.is_empty() {
+            request.scope = TreeScope::infer_from_session(s, None)?;
+        }
+        plan_tree(s, request)
+    })
 }
 
 #[wasm_bindgen(js_name = planPassives)]
@@ -133,6 +142,109 @@ pub fn what_if_json(
     let patches: Vec<BuildPatch> = parse(patches_json, "patches")?;
     let metrics: Vec<MetricId> = parse(metrics_json, "metrics")?;
     query(session_id, |s| Ok(what_if(s, &patches, &metrics)))
+}
+
+fn optional_meta(raw: &str) -> Result<Option<BuildMeta>, JsError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "null" {
+        return Ok(None);
+    }
+    parse(trimmed, "meta").map(Some)
+}
+
+#[wasm_bindgen(js_name = inspectSession)]
+pub fn inspect_session_json(
+    session_id: u32,
+    meta_json: &str,
+    locale: &str,
+) -> Result<String, JsError> {
+    let meta = optional_meta(meta_json)?;
+    STATE.with_borrow(|store| {
+        encode(
+            store
+                .get(session_id)
+                .map(|session| inspect_build(session, meta.as_ref(), store.locale(locale))),
+        )
+    })
+}
+
+#[wasm_bindgen(js_name = diagnoseSession)]
+pub fn diagnose_session_json(
+    session_id: u32,
+    meta_json: &str,
+    locale: &str,
+    deep: bool,
+) -> Result<String, JsError> {
+    let meta = optional_meta(meta_json)?;
+    STATE.with_borrow(|store| {
+        encode(
+            store
+                .get(session_id)
+                .map(|session| diagnose_build(session, meta.as_ref(), store.locale(locale), deep)),
+        )
+    })
+}
+
+#[wasm_bindgen(js_name = diffSessions)]
+pub fn diff_sessions_json(
+    base_session_id: u32,
+    target_session_id: u32,
+    metrics_json: &str,
+) -> Result<String, JsError> {
+    let metrics: Vec<MetricId> = parse(metrics_json, "metrics")?;
+    STATE.with_borrow(|store| {
+        encode(store.get(base_session_id).and_then(|base| {
+            let target = store.get(target_session_id)?;
+            Ok(diff_builds(base, None, target, None, &metrics))
+        }))
+    })
+}
+
+#[wasm_bindgen(js_name = applyPatches)]
+pub fn apply_patches_json(
+    session_id: u32,
+    patches_json: &str,
+    metrics_json: &str,
+) -> Result<String, JsError> {
+    let patches: Vec<BuildPatch> = parse(patches_json, "patches")?;
+    let metrics: Vec<MetricId> = parse(metrics_json, "metrics")?;
+    query(session_id, |s| Ok(apply_patches(s, &patches, &metrics)))
+}
+
+#[wasm_bindgen(js_name = searchCatalog)]
+pub fn search_catalog_json(
+    kind_json: &str,
+    query_json: &str,
+    locale: &str,
+) -> Result<String, JsError> {
+    let kind: CatalogKind = parse(kind_json, "catalog kind")?;
+    let req: CatalogQuery = parse(query_json, "catalog query")?;
+    STATE.with_borrow(|store| {
+        encode(
+            store
+                .pack()
+                .map(|pack| search_catalog(pack, store.locale(locale), kind, &req)),
+        )
+    })
+}
+
+#[wasm_bindgen(js_name = skillDetail)]
+pub fn skill_detail_json(
+    effect_id: &str,
+    set_index: u8,
+    levels_json: &str,
+    locale: &str,
+) -> Result<String, JsError> {
+    let levels: Vec<u16> = if levels_json.trim().is_empty() {
+        Vec::new()
+    } else {
+        parse(levels_json, "levels")?
+    };
+    STATE.with_borrow(|store| {
+        encode(store.pack().and_then(|pack| {
+            skill_detail(pack, store.locale(locale), effect_id, set_index, &levels)
+        }))
+    })
 }
 
 #[wasm_bindgen(js_name = decodeItemText)]

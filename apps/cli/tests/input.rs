@@ -246,3 +246,77 @@ fn stdio_recovers_before_running_the_embedded_session() {
     assert_eq!(replies[3]["result"]["session_id"], 1);
     assert_eq!(replies[5]["result"]["metrics"]["max_mana"], 300.0);
 }
+
+#[test]
+fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
+    let base = r#"{"base_life":500,"base_mana":300,"class_name":"Witch","level":20}"#;
+    let target = r#"{"base_life":650,"base_mana":300,"class_name":"Witch","level":20}"#;
+
+    let inspected = parse(stdout(&["inspect", "-b", base, "--compact"]));
+    assert_eq!(inspected["complete"], true);
+    assert_eq!(inspected["character"]["class_name"], "Witch");
+    assert_eq!(inspected["metrics"]["max_life"], 514.0);
+
+    let diag = parse(stdout(&["diagnose", "-b", base, "--compact"]));
+    let codes: Vec<_> = diag["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"missing_main_skill"));
+    assert!(codes.contains(&"uncapped_fire_res"));
+
+    let diff = parse(stdout(&[
+        "diff",
+        "-b",
+        base,
+        "--other",
+        target,
+        "--metrics",
+        "max_life",
+        "--compact",
+    ]));
+    assert_eq!(diff["base_complete"], true);
+    assert_eq!(diff["target_complete"], true);
+    assert_eq!(diff["deltas"][0]["delta"], 150.0);
+
+    let patch = r#"{"op":"add_packet","packet":{"instance_id":"ex","domain":{"kind":"passive"},"slots":[{"stat_id":"base_maximum_life","value":75}]}}"#;
+    let applied = parse(stdout(&[
+        "apply",
+        "-b",
+        base,
+        "--patch",
+        patch,
+        "--metrics",
+        "max_life",
+        "--compact",
+    ]));
+    assert_eq!(applied["complete"], true);
+    assert_eq!(applied["what_if"]["deltas"][0]["delta"], 75.0);
+    assert_eq!(applied["build"]["packets"].as_array().unwrap().len(), 1);
+
+    let code = pobr_core::build_export::encode_pob_xml(
+        r#"<PathOfBuilding><Build level="18" className="Witch"/></PathOfBuilding>"#,
+    )
+    .unwrap();
+    let doc = parse(stdout(&["import-code", &code, "--document", "--compact"]));
+    assert_eq!(doc["build"]["level"], 18);
+    assert!(doc["meta"].is_object());
+    let from_doc = parse(stdout(&["inspect", "-b", &doc.to_string(), "--compact"]));
+    assert_eq!(from_doc["character"]["meta_present"], true);
+    assert_eq!(from_doc["character"]["level"], 18);
+
+    let replies = session(
+        br#"{"op":"open_session","build":{"base_life":500}}
+{"op":"open_session","build":{"base_life":620}}
+{"op":"inspect","session_id":1}
+{"op":"diagnose","session_id":1,"deep":false}
+{"op":"diff","base_session_id":1,"target_session_id":2,"metrics":["max_life"]}
+{"op":"apply_patches","session_id":1,"patches":[{"op":"add_packet","packet":{"instance_id":"p","domain":{"kind":"passive"},"slots":[{"stat_id":"base_maximum_life","value":40}]}}],"metrics":["max_life"]}"#,
+    );
+    assert!(replies.iter().all(|r| r["ok"] == true), "{replies:?}");
+    assert_eq!(replies[2]["result"]["metrics"]["max_life"], 500.0);
+    assert_eq!(replies[4]["result"]["deltas"][0]["delta"], 120.0);
+    assert_eq!(replies[5]["result"]["what_if"]["deltas"][0]["delta"], 40.0);
+}

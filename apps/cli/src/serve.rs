@@ -3,12 +3,16 @@
 use std::io::{self, BufRead, Read, Write};
 
 use pobr_core::{
-    BuildDocument, BuildPatch, BuildSpec, LocaleCode, MetricId, SessionStore, SlotKind,
+    BuildDocument, BuildMeta, BuildPatch, BuildSpec, LocaleCode, MetricId, SessionStore, SlotKind,
     decode_build_code, export_build_code, export_planner_file, import_planner_file,
     import_wegame_json,
 };
-use pobr_planner::tree::{TreeRequest, plan_tree};
-use pobr_planner::{SupportCandidate, rank_base_items, rank_passives, rank_supports, what_if};
+use pobr_planner::tree::{TreeRequest, TreeScope, plan_tree};
+use pobr_planner::{
+    CatalogKind, CatalogQuery, SupportCandidate, apply_patches, diagnose_build, diff_builds,
+    inspect_build, rank_base_items, rank_passives, rank_supports, search_catalog, skill_detail,
+    what_if,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -45,6 +49,50 @@ enum StdioReq {
         session_id: u32,
         patches: Vec<BuildPatch>,
         metrics: Vec<MetricId>,
+    },
+    Inspect {
+        session_id: u32,
+        #[serde(default)]
+        meta: Option<Box<BuildMeta>>,
+        #[serde(default)]
+        locale: Option<String>,
+    },
+    Diagnose {
+        session_id: u32,
+        #[serde(default)]
+        meta: Option<Box<BuildMeta>>,
+        #[serde(default)]
+        locale: Option<String>,
+        #[serde(default)]
+        deep: bool,
+    },
+    Diff {
+        base_session_id: u32,
+        target_session_id: u32,
+        #[serde(default)]
+        metrics: Vec<MetricId>,
+    },
+    ApplyPatches {
+        session_id: u32,
+        patches: Vec<BuildPatch>,
+        #[serde(default)]
+        metrics: Vec<MetricId>,
+    },
+    Catalog {
+        kind: CatalogKind,
+        #[serde(default)]
+        query: CatalogQuery,
+        #[serde(default)]
+        locale: Option<String>,
+    },
+    SkillDetail {
+        effect_id: String,
+        #[serde(default)]
+        set_index: u8,
+        #[serde(default)]
+        levels: Vec<u16>,
+        #[serde(default)]
+        locale: Option<String>,
     },
     PlanSupports(PlanRequest<SupportCandidate>),
     PlanTree {
@@ -156,6 +204,64 @@ fn handle_stdio_line(line: &[u8], state: &mut SessionStore) -> Result<Value, Str
             patches,
             metrics,
         } => value(what_if(state.get(session_id)?, &patches, &metrics)),
+        Inspect {
+            session_id,
+            meta,
+            locale,
+        } => value(inspect_build(
+            state.get(session_id)?,
+            meta.as_deref(),
+            locale.as_deref().and_then(|l| state.locale(l)),
+        )),
+        Diagnose {
+            session_id,
+            meta,
+            locale,
+            deep,
+        } => value(diagnose_build(
+            state.get(session_id)?,
+            meta.as_deref(),
+            locale.as_deref().and_then(|l| state.locale(l)),
+            deep,
+        )),
+        Diff {
+            base_session_id,
+            target_session_id,
+            metrics,
+        } => value(diff_builds(
+            state.get(base_session_id)?,
+            None,
+            state.get(target_session_id)?,
+            None,
+            &metrics,
+        )),
+        ApplyPatches {
+            session_id,
+            patches,
+            metrics,
+        } => value(apply_patches(state.get(session_id)?, &patches, &metrics)),
+        Catalog {
+            kind,
+            query,
+            locale,
+        } => value(search_catalog(
+            state.pack()?,
+            locale.as_deref().and_then(|l| state.locale(l)),
+            kind,
+            &query,
+        )),
+        SkillDetail {
+            effect_id,
+            set_index,
+            levels,
+            locale,
+        } => value(skill_detail(
+            state.pack()?,
+            locale.as_deref().and_then(|l| state.locale(l)),
+            &effect_id,
+            set_index,
+            &levels,
+        )?),
         PlanSupports(plan) => value(rank_supports(
             state.get(plan.session_id)?,
             &plan.candidates,
@@ -164,8 +270,14 @@ fn handle_stdio_line(line: &[u8], state: &mut SessionStore) -> Result<Value, Str
         )),
         PlanTree {
             session_id,
-            request,
-        } => value(plan_tree(state.get(session_id)?, *request)?),
+            mut request,
+        } => {
+            let session = state.get(session_id)?;
+            if request.scope.is_empty() {
+                request.scope = TreeScope::infer_from_session(session, None)?;
+            }
+            value(plan_tree(session, *request)?)
+        }
         PlanPassives(plan) => value(rank_passives(
             state.get(plan.session_id)?,
             &plan.candidates,

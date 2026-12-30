@@ -106,6 +106,32 @@ export class WasmEngineAdapter implements EngineAdapter {
   decodeItemText: NonNullable<EngineAdapter["decodeItemText"]> = (text, locale, slot, signal) =>
     this.call({ op: "decodeItemText", text, locale, slot }, signal);
 
+  inspectBuild: NonNullable<EngineAdapter["inspectBuild"]> = (build, meta, locale = "en", signal) =>
+    this.call({ op: "inspectBuild", build, meta, locale }, signal);
+
+  diagnoseBuild: NonNullable<EngineAdapter["diagnoseBuild"]> = (
+    build,
+    meta,
+    locale = "en",
+    deep = false,
+    signal,
+  ) => this.call({ op: "diagnoseBuild", build, meta, locale, deep }, signal);
+
+  searchCatalog: NonNullable<EngineAdapter["searchCatalog"]> = (
+    kind,
+    query = {},
+    locale = "en",
+    signal,
+  ) => this.call({ op: "searchCatalog", kind, query, locale }, signal);
+
+  skillDetail: NonNullable<EngineAdapter["skillDetail"]> = (
+    effectId,
+    setIndex = 0,
+    levels = [],
+    locale = "en",
+    signal,
+  ) => this.call({ op: "skillDetail", effectId, setIndex, levels, locale }, signal);
+
   exportBuildCode(doc: BuildDocument) {
     return this.call<string>({ op: "exportBuildCode", doc });
   }

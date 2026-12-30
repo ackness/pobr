@@ -46,6 +46,70 @@ function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
         deltas: [{ metric: "combined_dps", before: 100, after: 150, delta: 50, pct_change: 50 }],
       });
     },
+    inspectSession: (id, metaJson, locale) => {
+      calls.push(`inspectSession:${id}:${metaJson}:${locale}`);
+      return JSON.stringify({
+        complete: true,
+        character: { class_name: "Witch", level: 20, active_weapon_set: 1, meta_present: false },
+        skills: { main_skill_quality: 0, linked_supports: [], active_buffs: [] },
+        gear: [],
+        passives: { total_allocated: 0, ascendancy_allocated: 0, jewel_sockets: [], keystones: [], notables: [] },
+        metrics: { combined_dps: 123.4 },
+        coverage: { modeled_slots: 0, no_combat_slots: 0, unsupported_count: 0, ambiguous_count: 0, missing_scenario_inputs: [], by_category: {} },
+        coverage_gate: { modeled_slots: 0, no_combat_slots: 0, unsupported: [], ambiguous: [] },
+      });
+    },
+    diagnoseSession: (id, metaJson, locale, deep) => {
+      calls.push(`diagnoseSession:${id}:${metaJson}:${locale}:${deep}`);
+      return JSON.stringify({
+        complete: true,
+        primary_damage_metric: "combined_dps",
+        findings: [],
+        coverage_gate: { modeled_slots: 0, no_combat_slots: 0, unsupported: [], ambiguous: [] },
+      });
+    },
+    diffSessions: (baseId, targetId, metricsJson) => {
+      calls.push(`diffSessions:${baseId}:${targetId}:${metricsJson}`);
+      return JSON.stringify({
+        base_complete: true,
+        target_complete: true,
+        base_unsupported_count: 0,
+        target_unsupported_count: 0,
+        deltas: [],
+        passives_added: [],
+        passives_removed: [],
+        bases_added: [],
+        bases_removed: [],
+        supports_added: [],
+        supports_removed: [],
+        buffs_added: [],
+        buffs_removed: [],
+      });
+    },
+    applyPatches: (id, patchesJson, metricsJson) => {
+      calls.push(`applyPatches:${id}:${patchesJson}:${metricsJson}`);
+      return JSON.stringify({
+        complete: true,
+        what_if: { complete: true, deltas: [], coverage_gate: { modeled_slots: 0, no_combat_slots: 0, unsupported: [], ambiguous: [] } },
+        build: { level: 20 },
+      });
+    },
+    searchCatalog: (kindJson, queryJson, locale) => {
+      calls.push(`searchCatalog:${kindJson}:${queryJson}:${locale}`);
+      return JSON.stringify({ kind: "skills", total: 1, items: [{ id: "ArcPlayer", name: "Arc", kind: "skills", detail: { kind: "skill" } }] });
+    },
+    skillDetail: (effectId, setIndex, levelsJson, locale) => {
+      calls.push(`skillDetail:${effectId}:${setIndex}:${levelsJson}:${locale}`);
+      return JSON.stringify({
+        effect_id: effectId,
+        set_index: setIndex,
+        available_sets: [0],
+        name: "Arc",
+        is_support: false,
+        support_colour: 3,
+        levels: [{ level: 20, base_mana_cost: 81, cost_multiplier: 100, reservation_multiplier: 100, spirit_reservation: 0, cast_time_ms: 1100, attack_time_ms: 0, attack_speed_multiplier: 0, cooldown_ms: 0, stored_uses: 0 }],
+      });
+    },
     planSupports: (id, c, m, k) => {
       calls.push(`planSupports:${id}:${c}:${m}:${k}`);
       return JSON.stringify({
@@ -155,7 +219,11 @@ describe("@pobr/sdk", () => {
       expect(client[load](JSON.stringify(imported))).toEqual(imported);
     }
     expect(session.evalBatch([[]], ["combined_dps"]).added_unsupported_counts).toEqual([0]);
+    expect(session.inspect(undefined, "en").character.class_name).toBe("Witch");
+    expect(session.diagnose(undefined, "en", false).primary_damage_metric).toBe("combined_dps");
+    expect(client.searchCatalog("skills", { query: "arc" }, "en").total).toBe(1);
+    expect(client.skillDetail("ArcPlayer", 0, [20], "en").levels[0]?.base_mana_cost).toBe(81);
     expect(session.close()).toBe(true);
-    expect(calls.length).toBe(10);
+    expect(calls.length).toBe(14);
   });
 });

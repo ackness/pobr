@@ -542,4 +542,153 @@ mod tree {
             assert!(plan.added.is_empty() && plan.removed.is_empty());
         }
     }
+
+    #[test]
+    fn infer_scope_and_dossier_catalog_work_with_pack() {
+        use pobr_core::pack::{SkillLevelRecord, SkillStatSetRecord};
+        use pobr_planner::{
+            CatalogKind, CatalogQuery, TargetRef, apply_patches, diagnose_build, diff_builds,
+            inspect_build, search_catalog, skill_detail,
+        };
+
+        let mut pack = (*super::sample_pack()).clone();
+        pack.passives = vec![
+            PassiveNodeRecord {
+                graph_id: 1,
+                id: "witch595".into(),
+                name: "WITCH".into(),
+                is_keystone: false,
+                is_notable: false,
+                is_jewel_socket: false,
+                ascendancy: None,
+                connections: vec![10],
+                stats: vec![],
+                pos: Some((0, 0)),
+            },
+            PassiveNodeRecord {
+                graph_id: 10,
+                id: "notable_life".into(),
+                name: "Vitality Core".into(),
+                is_keystone: false,
+                is_notable: true,
+                is_jewel_socket: false,
+                ascendancy: None,
+                connections: vec![1],
+                stats: vec![("base_maximum_life".into(), 50)],
+                pos: Some((10, 0)),
+            },
+        ];
+        pack.skill_sets = vec![SkillStatSetRecord {
+            effect_id: "ArcPlayer".into(),
+            set_id: "ArcPlayer".into(),
+            set_index: 0,
+            is_support: false,
+            is_primary: true,
+            constant_stats: vec![("shock_effect_+%".into(), 50.0)],
+            quality_stats: vec![("number_of_chains".into(), 100)],
+            gem_tags: vec!["spell".into(), "lightning".into()],
+            skill_types: vec!["Spell".into(), "Lightning".into()],
+            ..Default::default()
+        }];
+        pack.skill_levels = vec![
+            SkillLevelRecord {
+                effect_id: "ArcPlayer".into(),
+                set_index: 0,
+                level: 1,
+                attack_speed_multiplier: 0,
+                attack_time_ms: 0,
+                added_attack_time_ms: 0,
+                cast_time_ms: 1100,
+                cooldown_ms: 0,
+                stored_uses: 0,
+                cost_multiplier: 100,
+                base_mana_cost: 8,
+                other_costs: vec![],
+                spirit_reservation: 0,
+                reservation_multiplier: 100,
+                base_multiplier: None,
+                attack_crit_chance: None,
+                spell_crit_chance: Some(900),
+                level_stats: vec![("number_of_chains".into(), 5)],
+            },
+            SkillLevelRecord {
+                effect_id: "ArcPlayer".into(),
+                set_index: 0,
+                level: 20,
+                attack_speed_multiplier: 0,
+                attack_time_ms: 0,
+                added_attack_time_ms: 0,
+                cast_time_ms: 1100,
+                cooldown_ms: 0,
+                stored_uses: 0,
+                cost_multiplier: 100,
+                base_mana_cost: 81,
+                other_costs: vec![],
+                spirit_reservation: 0,
+                reservation_multiplier: 100,
+                base_multiplier: None,
+                attack_crit_chance: None,
+                spell_crit_chance: Some(900),
+                level_stats: vec![("number_of_chains".into(), 9)],
+            },
+        ];
+        pack.sort_for_lookup();
+        let pack = Arc::new(pack);
+
+        let base_build = BuildSpec {
+            class_name: "Witch".into(),
+            level: 20,
+            base_life: 500.0,
+            allocated_passives: vec![10],
+            ..Default::default()
+        };
+        let s1 = Session::open_with_pack(base_build.clone(), Arc::clone(&pack)).unwrap();
+
+        let inferred = TreeScope::infer_from_session(&s1, None).unwrap();
+        assert_eq!(inferred.start_node, Some(1));
+        assert!(inferred.class_starts.contains(&1));
+
+        let inspected = inspect_build(&s1, None, None);
+        assert_eq!(inspected.passives.notables.len(), 1);
+        assert_eq!(
+            inspected.passives.notables[0].target_ref,
+            TargetRef::Passive { graph_id: 10 }
+        );
+
+        let diag = diagnose_build(&s1, None, None, true);
+        assert!(diag.findings.iter().any(|f| f.code == "missing_main_skill"));
+        assert!(diag.findings.iter().any(|f| f.code == "uncapped_fire_res"));
+
+        let applied = apply_patches(
+            &s1,
+            &[BuildPatch::DeallocatePassive { graph_id: 10 }],
+            &[LIFE],
+        );
+        assert!(applied.build.allocated_passives.is_empty());
+        assert_eq!(applied.what_if.deltas[0].delta, -50.0);
+
+        let s2 = Session::open_with_pack(applied.build, Arc::clone(&pack)).unwrap();
+        let diff = diff_builds(&s1, None, &s2, None, &[LIFE]);
+        assert_eq!(diff.passives_removed, vec![10]);
+        assert_eq!(diff.deltas[0].delta, -50.0);
+
+        let page = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Skills,
+            &CatalogQuery {
+                query: "arc".into(),
+                tags: vec!["lightning".into()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].id, "ArcPlayer");
+
+        let detail = skill_detail(&pack, None, "ArcPlayer", 0, &[1, 20]).unwrap();
+        assert_eq!(detail.levels.len(), 2);
+        assert_eq!(detail.levels[1].base_mana_cost, 81);
+        assert_eq!(detail.levels[1].spell_crit_chance_pct, Some(9.0));
+        assert!(skill_detail(&pack, None, "MissingSkill", 0, &[]).is_err());
+    }
 }
