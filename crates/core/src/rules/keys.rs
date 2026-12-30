@@ -684,6 +684,16 @@ pub enum ModKey {
 
 impl ModKey {
     pub fn is_executed_on(self, target: TargetSel, mode: AggMode, req: TagMask) -> bool {
+        if req == TagMask::OFFERING {
+            return mode == AggMode::Inc
+                && matches!(
+                    (target, self),
+                    (
+                        TargetSel::Player,
+                        Self::SkillDuration | Self::AreaOfEffect | Self::BuffEffect
+                    ) | (TargetSel::Minion, Self::Life)
+                );
+        }
         let player_or_skill = matches!(target, TargetSel::Player | TargetSel::SupportedSkill);
         let ground_actor = player_or_skill || target == TargetSel::Minion;
         match self {
@@ -747,8 +757,7 @@ impl ModKey {
                             | TagMask::WASTING
                             | TagMask::ARCHON
                             | TagMask::ARCANE_SURGE
-                            | TagMask::UNHOLY_MIGHT
-                            | TagMask::OFFERING,
+                            | TagMask::UNHOLY_MIGHT,
                     )))
             || (matches!(
                 self,

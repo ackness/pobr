@@ -208,8 +208,6 @@ struct ActorBuildCtx<'a> {
     skill_tags: TagMask,
     main_has_infernal_legion: bool,
     any_pack_has_infernal_legion: bool,
-    active_offerings: usize,
-    has_area_offering: bool,
 }
 
 impl<'a> ActorBuildCtx<'a> {
@@ -272,10 +270,6 @@ impl<'a> ActorBuildCtx<'a> {
             skill_tags: ctx | skill_elem_mask(&build.active_skill_types),
             main_has_infernal_legion,
             any_pack_has_infernal_legion,
-            active_offerings: buffs.iter().filter(|b| b.offering.is_some()).count(),
-            has_area_offering: buffs
-                .iter()
-                .any(|b| b.offering.is_some() && b.tags.matches(TagMask::AREA, TagMask::NONE)),
         }
     }
 
@@ -560,12 +554,19 @@ impl<'a> ActorBuildCtx<'a> {
         if req.intersects(TagMask::OFFERING)
             || tags.contains(&ModTag::from(ConditionKey::TwoDifferentActiveOfferings))
         {
-            if self.active_offerings == 0 && !self.has_native_target("Offering") {
-                return Applicability::Inactive("no_active_offering");
-            }
-            return (self.active_offerings > 0
-                && (key != ModKey::AreaOfEffect || self.has_area_offering))
+            if self.buffs.iter().any(|b| b.offering.is_some()) {
+                return (key != ModKey::AreaOfEffect
+                    || self
+                        .buffs
+                        .iter()
+                        .any(|b| b.offering.is_some() && b.tags.intersects(TagMask::AREA)))
                 .into();
+            }
+            return if self.has_native_target("Offering") {
+                Applicability::Reject("unexecuted_mod_key")
+            } else {
+                Applicability::Inactive("no_active_offering")
+            };
         }
 
         if matches!(key, ModKey::MaxEvade | ModKey::MaxPhysDamageReduction) {

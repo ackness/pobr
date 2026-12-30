@@ -8913,6 +8913,11 @@ fn wave2b_charges_bear_stance_dual_wield_ambush_and_flags() {
 #[test]
 fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
     use {AggMode as M, ModKey as K, TagMask as T, TargetSel as S};
+    assert!(K::Life.is_executed_on(S::Minion, M::Inc, T::OFFERING));
+    assert!(!K::Life.is_executed_on(S::Player, M::Inc, T::OFFERING));
+    assert!(!K::Damage.is_executed_on(S::Player, M::Inc, T::OFFERING));
+    assert!(!K::BuffEffect.is_executed_on(S::Player, M::Base, T::OFFERING));
+    assert!(!K::SkillDuration.is_executed_on(S::Player, M::Inc, T::OFFERING | T::STORM));
     // Exact mode/target combinations accepted by live calc/ consumers.
     assert!(K::ParryDamage.is_executed_on(S::Player, M::Inc, T::NONE));
     assert!(K::CascadeSideArea.is_executed_on(S::SupportedSkill, M::Inc, T::SPELL));
