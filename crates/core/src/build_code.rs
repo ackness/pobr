@@ -1404,34 +1404,37 @@ fn parse_item_mods_and_anoints(
         }
         let (mut range, mut allowed, mut unscalable, mut tags_str) = (0.5, true, false, "");
         let (mut rune, mut affix, mut implicit, mut custom) = (false, None, false, false);
-        let line = strip_braced_tags(entry, |tag| {
-            if tag == "rune" {
+        let line = strip_braced_tags(entry, |raw_tag| {
+            let tag = raw_tag.trim();
+            if tag.eq_ignore_ascii_case("rune") {
                 rune = true;
-            } else if tag == "unscalable" {
+            } else if tag.eq_ignore_ascii_case("unscalable") {
                 unscalable = true;
-            } else if tag == "custom" {
+            } else if tag.eq_ignore_ascii_case("custom") {
                 custom = true;
-            } else if matches!(tag, "implicit" | "enchant") {
+            } else if tag.eq_ignore_ascii_case("implicit") || tag.eq_ignore_ascii_case("enchant") {
                 implicit = true;
-            } else if tag == "prefix" {
+            } else if tag.eq_ignore_ascii_case("prefix") {
                 affix = Some(0);
-            } else if tag == "suffix" {
+            } else if tag.eq_ignore_ascii_case("suffix") {
                 affix.get_or_insert(1);
-            } else if let Some(rv) = tag
-                .strip_prefix("range:")
-                .and_then(|s| s.trim().parse::<f64>().ok())
-                .filter(|v| v.is_finite())
-            {
-                range = rv;
-            } else if let Some(vstr) = tag.strip_prefix("variant:")
-                && let Some(sel) = hdr.selected_variant
-            {
-                allowed = vstr
-                    .split(',')
-                    .filter_map(|t| t.trim().parse::<u32>().ok())
-                    .any(|v| v == sel);
-            } else if let Some(tstr) = tag.strip_prefix("tags:") {
-                tags_str = tstr;
+            } else if let Some((key, val)) = tag.split_once(':') {
+                let key = key.trim();
+                let val = val.trim();
+                if key.eq_ignore_ascii_case("range") {
+                    if let Some(rv) = val.parse::<f64>().ok().filter(|v| v.is_finite()) {
+                        range = rv;
+                    }
+                } else if key.eq_ignore_ascii_case("variant") {
+                    if let Some(sel) = hdr.selected_variant {
+                        allowed = val
+                            .split(',')
+                            .filter_map(|t| t.trim().parse::<u32>().ok())
+                            .any(|v| v == sel);
+                    }
+                } else if key.eq_ignore_ascii_case("tags") {
+                    tags_str = val;
+                }
             }
         });
         if !allowed || line.is_empty() {
@@ -1502,6 +1505,7 @@ fn parse_item_mods_and_anoints(
             && affix.is_some()
             && !implicit
             && !custom;
+        let tags_norm = (!tags_str.is_empty()).then(|| tags_str.to_ascii_lowercase());
         dst.push(ItemLine {
             row,
             // Rune exports repeat their source tags on every physical line.
@@ -1510,7 +1514,7 @@ fn parse_item_mods_and_anoints(
             text: s,
             pct: if scalable
                 && hdr.catalyst_quality > 0.
-                && catalyst_matches_tags(&hdr.catalyst, tags_str)
+                && catalyst_matches_tags(&hdr.catalyst, tags_norm.as_deref().unwrap_or(""))
             {
                 hdr.catalyst_quality
             } else {
@@ -1520,7 +1524,7 @@ fn parse_item_mods_and_anoints(
             tags: if rune || zero_tag_affix {
                 Some("".into())
             } else {
-                (!tags_str.is_empty()).then(|| tags_str.into())
+                tags_norm.map(String::into_boxed_str)
             },
         });
     }
