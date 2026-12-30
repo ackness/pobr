@@ -1454,7 +1454,6 @@ fn parse_item_mods_and_anoints(
         if is_granted_skill_line(line)
             || line == "Requires no charge to use"
             || line == "Cannot be used more than once per second"
-            || line.ends_with(" to Maximum Quality")
             || (line.starts_with("Passives in Radius of ")
                 && line.contains("can be Allocated without being connected"))
         {
