@@ -12,7 +12,7 @@ import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
-import { applySkillGroupToBuild, syncSkillGroups } from "./skillGroups";
+import { applySkillGroupToBuild, enabledActiveGem, syncSkillGroups } from "./skillGroups";
 import { switchWeapons } from "./weaponSets";
 import { buildCatalogIndex } from "./catalog";
 import { createBlankStage, createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
@@ -1988,4 +1988,113 @@ test("BuildProvider tolerates saved stages with null class_name or ascendancyNam
   expect(tabs.a.activeClass).toBeUndefined();
   expect(tabs.a.activeAsc).toBeUndefined();
   expect(tabs.a.ascendancyName).toBe("");
+});
+
+test("enabledActiveGem matches the grant-claiming active gem in multi-active groups", () => {
+  const grantCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      {
+        id: "BlasphemyPlayer",
+        name: "Blasphemy",
+        color: 3,
+        types: ["Aura", "Buff", "IsBlasphemy", "Meta", "Persistent"],
+        additional_granted_effects: ["SupportBlasphemyPlayer"],
+      },
+      { id: "SupportBlasphemyPlayer", name: "Blasphemy Support", color: 3, is_support: true },
+      { id: "DespairPlayer", name: "Despair", color: 3, is_curse: true, types: ["AppliesCurse", "Area", "Spell"] },
+      {
+        id: "SupportDoedresUndoingPlayer",
+        name: "Doedre's Undoing",
+        color: 3,
+        is_support: true,
+        allowed: ["AppliesCurse"],
+        additional_granted_effects: ["ChaosFrogExplosionPlayer"],
+      },
+      { id: "ChaosFrogExplosionPlayer", name: "Chaos Frog", color: 3, types: ["Area", "Hit", "SkillGrantedBySupport", "Spell"] },
+      { id: "SupportVitalityPlayer", name: "Vitality", color: 1, is_support: true, allowed: ["Persistent", "Buff", "AND"] },
+      { id: "UnearthPlayer", name: "Unearth", color: 3, types: ["Area", "Bone", "CreatesMinion", "Spell"] },
+      { id: "ShieldWallPlayer", name: "Shield Wall", color: 1, types: ["Area", "Attack", "CanCreateStoneElementals", "Wall"] },
+      {
+        id: "SupportSkitteringStonePlayer",
+        name: "Skittering Stone",
+        color: 1,
+        is_support: true,
+        allowed: ["CanCreateStoneElementals"],
+        additional_granted_effects: ["TriggeredSkitteringStonePlayer"],
+      },
+      { id: "TriggeredSkitteringStonePlayer", name: "Skittering Stone", color: 1, types: ["CreatesMinion", "SkillGrantedBySupport"] },
+      {
+        id: "ConvalescencePlayer",
+        name: "Convalescence",
+        color: 3,
+        is_buff: true,
+        types: ["Buff", "Persistent"],
+        additional_granted_effects: ["ConvalescenceActivePlayer"],
+      },
+      { id: "ConvalescenceActivePlayer", name: "Convalescence", color: 3, types: ["Buff", "Cooldown", "Duration", "Spell"] },
+      {
+        id: "SupportSoulbreakerPlayer",
+        name: "Soulbreaker",
+        color: 3,
+        is_support: true,
+        excluded: ["UsedByProxy", "Triggered", "Persistent"],
+        additional_granted_effects: ["TriggeredSoulbreakerPlayer"],
+      },
+      { id: "TriggeredSoulbreakerPlayer", name: "Soulbreaker", color: 3, types: ["Area", "Chaos", "Hit", "SkillGrantedBySupport"] },
+    ],
+  });
+
+  // 1. [BlasphemyPlayer (Lv14), DespairPlayer (Lv20, corrupted), SupportDoedresUndoingPlayer, SupportVitalityPlayer]
+  const blaspGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    mainActiveSkill: 3,
+    gems: [
+      gem("BlasphemyPlayer", 14),
+      { ...gem("DespairPlayer", 20), corrupted: true },
+      gem("SupportDoedresUndoingPlayer", 1, 0, true),
+      gem("SupportVitalityPlayer", 1, 0, true),
+    ],
+  };
+  const blaspSel = enabledActiveGem(blaspGroup, grantCatalog);
+  expect(blaspSel).toMatchObject({
+    parentId: "DespairPlayer",
+    skillId: "ChaosFrogExplosionPlayer",
+    level: 20,
+    corrupted: true,
+  });
+  const blaspSynced = syncSkillGroups(createBlankBuild(), [blaspGroup], [blaspGroup], grantCatalog);
+  const blaspBuild = applySkillGroupToBuild(blaspSynced, blaspGroup, grantCatalog);
+  expect(blaspBuild.skill_parent).toBe("DespairPlayer");
+  expect(blaspBuild.skill_level).toEqual(["ChaosFrogExplosionPlayer", 20]);
+  expect(blaspBuild.skill_corrupted).toBe(true);
+  expect(blaspBuild.meta_links).toEqual({ DespairPlayer: ["BlasphemyPlayer", 14] });
+
+  // 2. [UnearthPlayer (Lv10), ShieldWallPlayer (Lv20), SupportSkitteringStonePlayer]
+  const shieldGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    mainActiveSkill: 3,
+    gems: [
+      gem("UnearthPlayer", 10),
+      gem("ShieldWallPlayer", 20),
+      gem("SupportSkitteringStonePlayer", 1, 0, true),
+    ],
+  };
+  const shieldBuild = applySkillGroupToBuild(createBlankBuild(), shieldGroup, grantCatalog);
+  expect(shieldBuild.skill_parent).toBe("ShieldWallPlayer");
+  expect(shieldBuild.skill_level).toEqual(["TriggeredSkitteringStonePlayer", 20]);
+
+  // 3. Native grant expansion: [BlasphemyPlayer (Lv14), ConvalescencePlayer (Lv20), SupportSoulbreakerPlayer]
+  const convGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    mainActiveSkill: 3,
+    gems: [
+      gem("BlasphemyPlayer", 14),
+      gem("ConvalescencePlayer", 20),
+      gem("SupportSoulbreakerPlayer", 1, 0, true),
+    ],
+  };
+  const convBuild = applySkillGroupToBuild(createBlankBuild(), convGroup, grantCatalog);
+  expect(convBuild.skill_parent).toBe("ConvalescencePlayer");
+  expect(convBuild.skill_level).toEqual(["TriggeredSoulbreakerPlayer", 20]);
 });
