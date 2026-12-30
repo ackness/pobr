@@ -849,6 +849,92 @@ fn reflected_blind_expires_and_respects_full_life_immunity() {
 }
 
 #[test]
+fn self_blind_and_inverted_blind_scale_evasion_and_accuracy() {
+    use pobr_core::ScenarioVar::SecondsSinceBlindingTarget;
+    let mut base = common::physical(100.);
+    base.base_evasion = 1000.;
+    base.scenario.enemy_evasion = Some(5000.);
+    add_stat(&mut base, "accuracy", "accuracy_rating", 466.);
+    add_stat(&mut base, "gain", "evasion_rating_%_to_gain_as_armour", 25.);
+    // Blind modifies both ratings after base Evasion has granted Armour.
+    for (blind, invert, immune, hit, evasion) in [
+        (false, false, false, 50., 1000.),
+        (false, true, false, 50., 1000.),
+        (true, false, false, 43., 800.),
+        (true, true, false, 56., 1200.),
+        (true, true, true, 50., 1000.),
+    ] {
+        let mut b = base.clone();
+        if blind {
+            add_stat(
+                &mut b,
+                "blind",
+                "blind_from_sightless_conviction_unique",
+                1.,
+            );
+        }
+        if invert {
+            add_stat(&mut b, "invert", "effects_from_blinded_are_inverted", 1.);
+        }
+        if immune {
+            add_stat(&mut b, "immune", "cannot_be_blinded", 1.);
+        }
+        assert_values(
+            b,
+            [(MainHandAvgHit, hit), (Evasion, evasion), (Armour, 250.)],
+        );
+    }
+
+    // Stronger reflected Blind expires after four seconds. Full-life immunity suppresses both.
+    let mut combined = base;
+    add_passives(
+        &mut combined,
+        "inverted",
+        &[
+            ("blind_from_sightless_conviction_unique", 1.),
+            ("effects_from_blinded_are_inverted", 1.),
+        ],
+    );
+    combined.allocated_passives = vec![25619, 29527, 58426];
+    for (age, full, hit, evasion) in [
+        (3.99, false, 69., 1300.),
+        (4., false, 56., 1200.),
+        (3.99, true, 61., 1000.),
+    ] {
+        let mut b = with_condition(&combined, ConditionKey::OnFullLife, full);
+        set_var(&mut b, SecondsSinceBlindingTarget, age);
+        assert_pack(
+            b,
+            [(MainHandAvgHit, hit), (Evasion, evasion), (Armour, 250.)],
+        );
+    }
+}
+
+#[test]
+fn blind_flags_require_the_player_and_blind_context() {
+    use pobr_core::{AggMode, FlagId, ModKey, TagMask, TargetSel};
+    for flag in [
+        FlagId::ReflectBlind,
+        FlagId::SelfBlind,
+        FlagId::InvertSelfBlind,
+    ] {
+        let key = ModKey::Flag(flag);
+        assert!(key.is_executed_on(TargetSel::Player, AggMode::Flag, TagMask::BLIND));
+        assert!(!key.is_executed_on(TargetSel::Player, AggMode::Flag, TagMask::NONE));
+        assert!(!key.is_executed_on(TargetSel::Player, AggMode::Base, TagMask::BLIND));
+        for target in [
+            TargetSel::Minion,
+            TargetSel::Enemy,
+            TargetSel::SelfItem,
+            TargetSel::BuffOwner,
+            TargetSel::AlliesInPresence,
+        ] {
+            assert!(!key.is_executed_on(target, AggMode::Flag, TagMask::BLIND));
+        }
+    }
+}
+
+#[test]
 fn being_unaffected_suppresses_only_matching_effects_during_the_action() {
     let mut b = BuildSpec {
         allocated_passives: vec![23362, 10169],

@@ -93,7 +93,7 @@ pub(crate) struct StatSnapshot {
     pub withered_pct: f64,
     pub withered_hits: TagMask,
     pub blind_penalty: f64,
-    pub reflected_blind_penalty: f64,
+    pub self_blind_effect: f64,
     pub stolen_sight: f64,
     pub gain_all_as: [f64; 5],
     pub barrage_repeats: f64,
@@ -1259,10 +1259,10 @@ impl<'a> ModView<'a> {
     ) {
         // Full-life immunity depends on reservation, which settles after enemy effects.
         if matches!(k, ModKey::Accuracy | ModKey::Evasion)
-            && self.snap.reflected_blind_penalty > 0.
+            && self.snap.self_blind_effect != 0.
             && !self.immune(TagMask::BLIND)
         {
-            *more *= 1. - self.snap.reflected_blind_penalty;
+            *more *= 1. + self.snap.self_blind_effect;
         }
         if k == ModKey::Damage {
             *inc += self.strength_and_spell_increases(c);

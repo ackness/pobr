@@ -186,7 +186,17 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let unlucky_crit = p.flag(F::EnemyCritChanceUnlucky, T::NONE);
     let infinite_curses = p.flag(F::InfiniteCurseDuration, T::CURSE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
+    const BASE_BLIND: f64 = 0.20;
     let blind_effect = p.mult(K::BlindEffect, T::BLIND);
+    let blind_penalty = (BASE_BLIND * blind_effect).clamp(0., 0.80);
+    // Only the reflected hit scales with Blind Effect. Keep the stronger source.
+    let mut self_blind = if reflected { blind_penalty } else { 0. };
+    if p.flag(F::SelfBlind, T::BLIND) {
+        self_blind = self_blind.max(BASE_BLIND);
+    }
+    if !p.flag(F::InvertSelfBlind, T::BLIND) {
+        self_blind = -self_blind;
+    }
     let vol_gain = p.base(K::StackGain(V::VolatilePowerStacks), T::NONE);
     let vol_state = (vol_gain > 0.).then(|| {
         let buff_dur = p.mult(K::BuffDuration, T::NONE);
@@ -214,10 +224,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         snap.withered_pct = stacks * (5. * p.mult(K::WitheredEffect, T::NONE)).floor();
         snap.withered_hits = hits;
     }
-    let blind_penalty = (0.20 * blind_effect).clamp(0., 0.80);
-    if reflected {
-        snap.reflected_blind_penalty = blind_penalty;
-    }
+    snap.self_blind_effect = self_blind;
     if snap.has_cond(C::EnemyBlinded) {
         snap.blind_penalty = blind_penalty;
         if snap.has_cond(C::EnemyInPresence) && snap.var(V::BlindedEnemiesInPresence) < 1. {

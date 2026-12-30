@@ -400,6 +400,8 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("ignites_reflected_to_self", K::Flag(F::ReflectIgnite), FLAG, TM::IGNITE),
         ("poison_reflected_to_self", K::Flag(F::ReflectPoison), FLAG, TM::POISON),
         ("blind_reflected_to_self", K::Flag(F::ReflectBlind), FLAG, TM::BLIND),
+        ("blind_from_sightless_conviction_unique", K::Flag(F::SelfBlind), FLAG, TM::BLIND),
+        ("effects_from_blinded_are_inverted", K::Flag(F::InvertSelfBlind), FLAG, TM::BLIND),
         ("apply_anaemia_magnitude_on_hit", K::AilmentEffect, FLAT, TM::BLEED),
         ("decay_inflicted_+%", K::Decay, INC, TM::NONE),
         ("skill_grants_apply_X_decay_on_hit_with_non_herald_attacks", K::Decay, FLAT, TM::ATTACK),

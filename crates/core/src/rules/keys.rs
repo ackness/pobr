@@ -102,6 +102,8 @@ pub enum FlagId {
     ReflectPoison,
     ReflectIgnite,
     ReflectBlind,
+    SelfBlind,
+    InvertSelfBlind,
     LuckyDamage,
     MinOrMaxDamage,
     CullingStrike,
@@ -1176,6 +1178,9 @@ impl ModKey {
                 Self::Flag(FlagId::FasterBurnAppliesToSpread) => req == TagMask::IGNITE,
                 Self::Flag(FlagId::BoneSpellConsumesDefiler) => {
                     target == TargetSel::Player && req == (TagMask::BONE | TagMask::SPELL)
+                }
+                Self::Flag(FlagId::ReflectBlind | FlagId::SelfBlind | FlagId::InvertSelfBlind) => {
+                    target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::BLIND
                 }
                 _ => true,
             },
