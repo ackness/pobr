@@ -3439,6 +3439,21 @@ fn merge_meta_child_supports(out: &mut BuildSpec, eid: &str) {
     }
 }
 
+pub(crate) fn hydrate_pack_minion_links(
+    out: &mut BuildSpec,
+    set: &crate::SkillStatSetRecord,
+    eid: &str,
+) {
+    if set.pack_member.is_some() && out.active_minion.is_some() && out.linked_supports.is_empty() {
+        out.linked_supports = out
+            .active_buff_supports
+            .iter()
+            .filter(|(id, _)| id == eid)
+            .map(|(_, s)| s.clone())
+            .collect();
+    }
+}
+
 fn sync_projected_buff_links(
     out: &mut BuildSpec,
     set: &crate::SkillStatSetRecord,
@@ -3451,14 +3466,7 @@ fn sync_projected_buff_links(
     if set.pack_member.is_some() && out.active_minion.is_some() {
         // Keep one owner for links while preserving buff supports if the caller only
         // switched `skill_level` + `active_minion` without copying them to `linked_supports`.
-        if out.linked_supports.is_empty() {
-            out.linked_supports = out
-                .active_buff_supports
-                .iter()
-                .filter(|(id, _)| id == eid)
-                .map(|(_, s)| s.clone())
-                .collect();
-        }
+        hydrate_pack_minion_links(out, set, eid);
         out.active_buff_supports.retain(|(id, _)| id != eid);
         return;
     }

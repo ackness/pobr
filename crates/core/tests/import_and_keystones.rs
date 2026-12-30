@@ -8173,3 +8173,369 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         ])
     );
 }
+
+#[test]
+fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports() {
+    let imp = imports();
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+    const WOLF_COMPANION: &str = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+
+    // Finding #1a: `Arc + Wind Dancer + Vitality II` — removing Vitality II clears both
+    // `socketed_supports` and sibling `active_buff_supports`, dropping LifeRegen to 0 across
+    // `eval_patched`, `eval_batch`, persistent `Session`, and `SetSkillGroup`, while preserving
+    // an independent support linked to `WindDancerPlayer` (and another buff group's Vitality II).
+    let arc_wind_vit = gem_xml("ArcPlayer", 20)
+        + &gem_xml("WindDancerPlayer", 20)
+        + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let arc_wind_bare = gem_xml("ArcPlayer", 20) + &gem_xml("WindDancerPlayer", 20);
+    let prep_regen = |xml: &str| {
+        let mut b = imp.build(xml);
+        b.class_name.clear();
+        b.base_life = 1000.;
+        b
+    };
+    let b_awv = prep_regen(&xml_main(1, &[(1, &arc_wind_vit)]));
+    let r_aw_bare = checked(imp.eval(
+        prep_regen(&xml_main(1, &[(1, &arc_wind_bare)])),
+        &[LifeRegen],
+    ));
+    approx(r_aw_bare.metrics[&LifeRegen], 0.);
+    let rm_vit = BuildPatch::RemoveLinkedSupport {
+        id: "SupportVitalityPlayerTwo".into(),
+    };
+    let mut sess_awv = imp.session(b_awv.clone());
+    approx(
+        checked(sess_awv.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+    let r_awv_patch = checked(sess_awv.eval_patched(std::slice::from_ref(&rm_vit), &[LifeRegen]));
+    approx(r_awv_patch.metrics[&LifeRegen], 0.);
+    let batch_awv = sess_awv
+        .eval_batch(&[vec![rm_vit.clone()]], &[LifeRegen])
+        .unwrap();
+    assert_eq!(batch_awv.complete, [true]);
+    approx(batch_awv.metric(0, 0), 0.);
+    sess_awv.apply_patch(&rm_vit);
+    assert!(sess_awv.build().socketed_supports.is_empty());
+    assert!(sess_awv.build().active_buff_supports.is_empty());
+    approx(checked(sess_awv.eval(&[LifeRegen])).metrics[&LifeRegen], 0.);
+
+    // Same group edited via `SetSkillGroup` with empty supports also clears sibling Vitality II.
+    let mut sess_awv_set = imp.session(b_awv.clone());
+    sess_awv_set.apply_patch(&BuildPatch::SetSkillGroup {
+        skill_level: level_20("ArcPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec!["ArcPlayer".into(), "WindDancerPlayer".into()],
+        active_minion: None,
+        has_squire: false,
+    });
+    approx(
+        checked(sess_awv_set.eval(&[LifeRegen])).metrics[&LifeRegen],
+        0.,
+    );
+
+    // Independent support (`SupportClarityPlayer`) on `WindDancerPlayer` (added outside Group 1)
+    // survives removing Group 1's Vitality II, dropping LifeRegen to 0 while keeping ManaRegen.
+    let mut b_indep = prep_regen(&xml_main(1, &[(1, &arc_wind_vit)]));
+    b_indep.base_mana = 1000.;
+    let r_no_clarity = checked(imp.eval(b_indep.clone(), &[ManaRegen]));
+    b_indep
+        .active_buff_supports
+        .push(("WindDancerPlayer".into(), "SupportClarityPlayer".into()));
+    let mut sess_indep = imp.session(b_indep);
+    let r_with_clarity = checked(sess_indep.eval(&[LifeRegen, ManaRegen]));
+    approx(r_with_clarity.metrics[&LifeRegen], 20.);
+    assert!(r_with_clarity.metrics[&ManaRegen] > r_no_clarity.metrics[&ManaRegen] + 5.);
+    sess_indep.apply_patch(&rm_vit);
+    assert!(sess_indep.build().socketed_supports.is_empty());
+    assert_eq!(
+        sess_indep.build().active_buff_supports,
+        buff_links(&[("WindDancerPlayer", "SupportClarityPlayer")])
+    );
+    let r_indep = checked(sess_indep.eval(&[LifeRegen, ManaRegen]));
+    approx(r_indep.metrics[&LifeRegen], 0.);
+    approx(
+        r_indep.metrics[&ManaRegen],
+        r_with_clarity.metrics[&ManaRegen],
+    );
+
+    // Separate `HeraldOfIcePlayer` group carrying the same support (`SupportVitalityPlayerTwo`)
+    // also keeps its own link intact when Group 1's copy is removed.
+    let herald_vit = gem_xml("HeraldOfIcePlayer", 20) + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let mut sess_two_vit = imp.session(prep_regen(&xml_main(
+        1,
+        &[(1, &arc_wind_vit), (1, &herald_vit)],
+    )));
+    sess_two_vit.apply_patch(&rm_vit);
+    assert_eq!(
+        sess_two_vit.build().socketed_supports,
+        vec!["SupportVitalityPlayerTwo"]
+    );
+    assert_eq!(
+        sess_two_vit.build().active_buff_supports,
+        buff_links(&[("HeraldOfIcePlayer", "SupportVitalityPlayerTwo")])
+    );
+    approx(
+        checked(sess_two_vit.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+
+    // Finding #1b: `Blasphemy + Enfeeble + Vitality II + Magnified Area II` (both main = Blasphemy
+    // and main = Enfeeble): removing Vitality II drops LifeRegen to 0 while preserving Magnified Area.
+    let blasp_enf_both = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1)
+        + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let blasp_enf_area = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1);
+    let prep_enfeeble = |xml: &str| {
+        let mut b = prep_regen(xml);
+        b.scenario.enemy_level = Some(82);
+        b.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+        b
+    };
+    let r_be_area = checked(imp.eval(
+        prep_enfeeble(&xml_main(1, &[(1, &blasp_enf_area)])),
+        &[LifeRegen],
+    ));
+    approx(r_be_area.metrics[&LifeRegen], 0.);
+    approx(r_be_area.buff_stats["EnfeeblePlayer"]["area_mult"], 145.);
+    for main_active in [1u8, 2u8] {
+        let mut sess_be = imp.session(prep_enfeeble(&xml_main(
+            1,
+            &[(main_active, &blasp_enf_both)],
+        )));
+        approx(checked(sess_be.eval(&[LifeRegen])).metrics[&LifeRegen], 20.);
+        let batch_be = sess_be
+            .eval_batch(&[vec![rm_vit.clone()]], &[LifeRegen])
+            .unwrap();
+        assert_eq!(batch_be.complete, [true]);
+        approx(batch_be.metric(0, 0), 0.);
+        sess_be.apply_patch(&rm_vit);
+        let r_be_after = checked(sess_be.eval(&[LifeRegen]));
+        approx(r_be_after.metrics[&LifeRegen], 0.);
+        approx(r_be_after.buff_stats["EnfeeblePlayer"]["area_mult"], 145.);
+        assert_eq!(
+            sess_be.build().socketed_supports,
+            vec!["SupportMagnifiedAreaPlayerTwo"]
+        );
+        // Re-linking Vitality II restores single-counted 20 LifeRegen cleanly.
+        sess_be.apply_patch(&BuildPatch::LinkSupport {
+            id: "SupportVitalityPlayerTwo".into(),
+            buffs: vec![],
+        });
+        approx(checked(sess_be.eval(&[LifeRegen])).metrics[&LifeRegen], 20.);
+    }
+
+    // Finding #1c: `Arc + WolfPack + Minion Mastery` — removing Minion Mastery drops wolf life
+    // to exact unlinked wolf life (2978.8 -> 2739) while preserving another group's WerewolfPack.
+    let wolf_gem = format!(
+        r#"<Gem skillId="WolfPackPlayer" level="20" skillMinion="{WOLF_COMPANION}" skillMinionSkill="1" enabled="true"/>"#
+    );
+    let arc_wolf_mm =
+        gem_xml("ArcPlayer", 20) + &wolf_gem + &gem_xml("SupportMinionMasteryPlayer", 1);
+    let arc_wolf_bare = gem_xml("ArcPlayer", 20) + &wolf_gem;
+    let ww_other = gem_xml("WerewolfPackPlayer", 20) + &gem_xml("SupportMinionMasteryPlayer", 1);
+    let r_wolf_bare = checked(imp.eval(
+        imp.build(&xml_main(1, &[(1, &arc_wolf_bare), (1, &ww_other)])),
+        &[CombinedDps],
+    ));
+    let expected_bare_life = r_wolf_bare.buff_stats["WolfPackPlayer"]["minion_max_life"];
+    let expected_ww_life = r_wolf_bare.buff_stats["WerewolfPackPlayer"]["minion_max_life"];
+    let rm_mm = BuildPatch::RemoveLinkedSupport {
+        id: "SupportMinionMasteryPlayer".into(),
+    };
+    let mut sess_aw = imp.session(imp.build(&xml_main(1, &[(1, &arc_wolf_mm), (1, &ww_other)])));
+    let before_wolf_life =
+        checked(sess_aw.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"];
+    assert!(before_wolf_life > expected_bare_life + 200.);
+    let r_aw_patch = checked(sess_aw.eval_patched(std::slice::from_ref(&rm_mm), &[CombinedDps]));
+    approx(
+        r_aw_patch.buff_stats["WolfPackPlayer"]["minion_max_life"],
+        expected_bare_life,
+    );
+    approx(
+        r_aw_patch.buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+        expected_ww_life,
+    );
+    sess_aw.apply_patch(&rm_mm);
+    let r_aw_after = checked(sess_aw.eval(&[CombinedDps]));
+    approx(
+        r_aw_after.buff_stats["WolfPackPlayer"]["minion_max_life"],
+        expected_bare_life,
+    );
+    approx(
+        r_aw_after.buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+        expected_ww_life,
+    );
+
+    // Finding #2: `WolfPackPlayer` main skill + `active_minion` with supports provided ONLY via
+    // `active_buff_supports["WolfPackPlayer"]` (`linked_supports = []`):
+    // (a) removing absent `SupportHexBloomPlayer` is a no-op (preserves wolf life & DPS),
+    // (b) removing `SupportMinionMasteryPlayer` keeps `SupportAddedFireDamagePlayer`,
+    // (c) re-linking an already-present support preserves both supports.
+    let wolf_fallback = BuildSpec {
+        skill_level: Some(level_20("WolfPackPlayer")),
+        active_minion: Some((WOLF_COMPANION.into(), 20, 1)),
+        linked_supports: vec![],
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        active_buff_supports: buff_links(&[
+            ("WolfPackPlayer", "SupportMinionMasteryPlayer"),
+            ("WolfPackPlayer", "SupportAddedFireDamagePlayer"),
+        ]),
+        ..Default::default()
+    };
+    let wolf_fire_only = BuildSpec {
+        linked_supports: vec!["SupportAddedFireDamagePlayer".into()],
+        active_buff_supports: buff_links(&[("WolfPackPlayer", "SupportAddedFireDamagePlayer")]),
+        ..wolf_fallback.clone()
+    };
+    let r_fire_only = checked(imp.eval(wolf_fire_only, &[MinionMaxLife, MinionDps]));
+    let sess_wf = imp.session(wolf_fallback);
+    let r_wf_base = checked(sess_wf.eval(&[MinionMaxLife, MinionDps]));
+    assert!(r_wf_base.metrics[&MinionMaxLife] > r_fire_only.metrics[&MinionMaxLife] + 200.);
+    assert!(r_wf_base.metrics[&MinionDps] > r_fire_only.metrics[&MinionDps] + 20.);
+
+    let rm_hex = BuildPatch::RemoveLinkedSupport {
+        id: "SupportHexBloomPlayer".into(),
+    };
+    let r_wf_noop =
+        checked(sess_wf.eval_patched(std::slice::from_ref(&rm_hex), &[MinionMaxLife, MinionDps]));
+    approx(
+        r_wf_noop.metrics[&MinionMaxLife],
+        r_wf_base.metrics[&MinionMaxLife],
+    );
+    approx(r_wf_noop.metrics[&MinionDps], r_wf_base.metrics[&MinionDps]);
+    let batch_wf_noop = sess_wf
+        .eval_batch(&[vec![rm_hex.clone()]], &[MinionMaxLife, MinionDps])
+        .unwrap();
+    assert_eq!(batch_wf_noop.complete, [true]);
+    approx(
+        batch_wf_noop.metric(0, 0),
+        r_wf_base.metrics[&MinionMaxLife],
+    );
+    approx(batch_wf_noop.metric(0, 1), r_wf_base.metrics[&MinionDps]);
+
+    let r_wf_rm_one =
+        checked(sess_wf.eval_patched(std::slice::from_ref(&rm_mm), &[MinionMaxLife, MinionDps]));
+    approx(
+        r_wf_rm_one.metrics[&MinionMaxLife],
+        r_fire_only.metrics[&MinionMaxLife],
+    );
+    approx(
+        r_wf_rm_one.metrics[&MinionDps],
+        r_fire_only.metrics[&MinionDps],
+    );
+
+    for buffs in [vec![], vec!["WolfPackPlayer".into()]] {
+        let mut sess_relink = sess_wf.clone();
+        sess_relink.apply_patch(&BuildPatch::LinkSupport {
+            id: "SupportMinionMasteryPlayer".into(),
+            buffs,
+        });
+        let r_relink = checked(sess_relink.eval(&[MinionMaxLife, MinionDps]));
+        approx(
+            r_relink.metrics[&MinionMaxLife],
+            r_wf_base.metrics[&MinionMaxLife],
+        );
+        approx(r_relink.metrics[&MinionDps], r_wf_base.metrics[&MinionDps]);
+    }
+
+    // Finding #7a: stale `linked_group_supports` missing `SupportArcaneSurgePlayer` while
+    // `linked_supports` and `socketed_supports` hold both `Arcane Surge` and `Prolonged Duration`:
+    // removing unlinked `SupportHexBloomPlayer` must keep full DPS (322), and removing
+    // `SupportArcaneSurgePlayer` still routes `ProlongedDurationSupportPlayer` cleanly.
+    let mut b_stale = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        linked_supports: vec![
+            "SupportArcaneSurgePlayer".into(),
+            "ProlongedDurationSupportPlayer".into(),
+        ],
+        socketed_supports: vec![
+            "SupportArcaneSurgePlayer".into(),
+            "ProlongedDurationSupportPlayer".into(),
+        ],
+        linked_group_actives: vec!["ArcPlayer".into(), "SparkPlayer".into()],
+        linked_group_supports: vec![("ProlongedDurationSupportPlayer".into(), 1)],
+        ..Default::default()
+    };
+    b_stale.scenario.apply_crit_average = false;
+    b_stale
+        .scenario
+        .vars
+        .insert(ScenarioVar::SecondsSinceSupportedManaThreshold, 9.0);
+    let mut b_bare_arc = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        ..Default::default()
+    };
+    b_bare_arc.scenario = b_stale.scenario.clone();
+    let r_bare_arc = checked(imp.eval(b_bare_arc, &[CombinedDps]));
+    let mut sess_stale = imp.session(b_stale);
+    let r_stale_base = checked(sess_stale.eval(&[CombinedDps]));
+    assert!(r_stale_base.metrics[&CombinedDps] > r_bare_arc.metrics[&CombinedDps] + 20.);
+    let batch_stale = sess_stale
+        .eval_batch(&[vec![rm_hex.clone()]], &[CombinedDps])
+        .unwrap();
+    assert_eq!(batch_stale.complete, [true]);
+    approx(batch_stale.metric(0, 0), r_stale_base.metrics[&CombinedDps]);
+    sess_stale.apply_patch(&rm_hex);
+    approx(
+        checked(sess_stale.eval(&[CombinedDps])).metrics[&CombinedDps],
+        r_stale_base.metrics[&CombinedDps],
+    );
+    let r_stale_rm_surge = checked(sess_stale.eval_patched(
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportArcaneSurgePlayer".into(),
+        }],
+        &[CombinedDps],
+    ));
+    approx(
+        r_stale_rm_surge.metrics[&CombinedDps],
+        r_bare_arc.metrics[&CombinedDps],
+    );
+
+    // Finding #7b: an unrelated removal (whether absent or another linked support) must NEVER
+    // silently erase an existing `inapplicable_support` even when `linked_group_supports` is stale.
+    let b_stale_inapp = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        linked_supports: vec![
+            "SupportArcaneSurgePlayer".into(),
+            "SupportAncestralAidPlayer".into(),
+        ],
+        linked_group_actives: vec!["ArcPlayer".into(), "SparkPlayer".into()],
+        linked_group_supports: vec![("ProlongedDurationSupportPlayer".into(), 1)],
+        ..Default::default()
+    };
+    let sess_inapp = imp.session(b_stale_inapp);
+    assert_reason(&sess_inapp.eval(&[CombinedDps]), "inapplicable_support");
+    for patch in [
+        rm_hex,
+        BuildPatch::RemoveLinkedSupport {
+            id: "ProlongedDurationSupportPlayer".into(),
+        },
+        BuildPatch::RemoveLinkedSupport {
+            id: "SupportArcaneSurgePlayer".into(),
+        },
+    ] {
+        let rep = sess_inapp.eval_patched(std::slice::from_ref(&patch), &[CombinedDps]);
+        assert_reason(&rep, "inapplicable_support");
+    }
+}

@@ -74,6 +74,11 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
               { index: 7, set_id: "LastHit" },
             ] },
             { id: "Single", name: "Single", stat_sets: [{ index: 0, set_id: "Only" }] },
+            { id: "ArcPlayer", name: "Arc", stat_sets: [{ index: 0, set_id: "Arc" }] },
+            { id: "EnfeeblePlayer", name: "Enfeeble", is_curse: true, types: ["AppliesCurse", "Spell"] },
+            { id: "TemporalChainsPlayer", name: "Temporal Chains", is_curse: true, types: ["AppliesCurse", "Spell"] },
+            { id: "HeraldOfIcePlayer", name: "Herald of Ice", is_buff: true, types: ["Buff", "Herald"] },
+            { id: "BlasphemyPlayer", name: "Blasphemy", types: ["Aura", "Buff", "IsBlasphemy", "Meta", "Persistent"] },
             { id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true, base_id: "Test" },
             { id: "OtherSupport", name: "Other", is_support: true, base_id: "Other" },
           ],
@@ -862,6 +867,433 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
     ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
   ]);
+
+  // GPT R3 #3a: Manual Temporal Chains placed BEFORE group Enfeeble keeps its leading curse
+  // priority across a weapon-set 1 -> 2 -> 1 swap via `switchWeapons`.
+  const manualFirstBase: BuildSpec = {
+    ...createBlankBuild(),
+    active_buffs: [["TemporalChainsPlayer", 20], ["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["TemporalChainsPlayer", 5], ["EnfeeblePlayer", 12]],
+    active_buff_supports: [
+      ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ],
+  };
+  let manualFirstStage = {
+    ...createBlankStage(manualFirstBase),
+    skillGroups: [enfeebleSet1],
+    activeSkillGroupId: enfeebleSet1.id,
+  };
+  const swapManualFirst = (set: 1 | 2) =>
+    switchWeapons(manualFirstStage, set, orderCatalog, String, "en", async () => [], (apply) => {
+      manualFirstStage = apply(manualFirstStage);
+    });
+  await swapManualFirst(2);
+  expect(manualFirstStage.build.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
+  await swapManualFirst(1);
+  expect(manualFirstStage.build.active_buffs).toEqual([
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 19],
+  ]);
+  expect(manualFirstStage.build.active_buff_qualities).toEqual([
+    ["TemporalChainsPlayer", 5],
+    ["EnfeeblePlayer", 12],
+  ]);
+  expect(manualFirstStage.build.active_buff_supports).toEqual([
+    ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
+
+  // Also verify group Enfeeble placed BEFORE manual Temporal Chains still restores in original order.
+  let groupFirstStage = {
+    ...createBlankStage(soloBase),
+    skillGroups: [enfeebleSet1],
+    activeSkillGroupId: enfeebleSet1.id,
+  };
+  const swapGroupFirst = (set: 1 | 2) =>
+    switchWeapons(groupFirstStage, set, orderCatalog, String, "en", async () => [], (apply) => {
+      groupFirstStage = apply(groupFirstStage);
+    });
+  await swapGroupFirst(2);
+  expect(groupFirstStage.build.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
+  await swapGroupFirst(1);
+  expect(groupFirstStage.build.active_buffs).toEqual([
+    ["EnfeeblePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+  ]);
+
+  // GPT R3 #3b: Manual Temporal Chains interleaved BETWEEN Herald of Ice group and Enfeeble group
+  // stays at index 1 across unrelated Arc edits AND in-place Herald/Enfeeble edits.
+  const orderWithArc = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "ArcPlayer", name: "Arc", color: 3, types: ["Hit", "Lightning", "Spell"] },
+      { id: "EnfeeblePlayer", name: "Enfeeble", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "TemporalChainsPlayer", name: "Temporal Chains", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "HeraldOfIcePlayer", name: "Herald of Ice", color: 2, is_buff: true, types: ["Buff", "Herald"] },
+      { id: "SupportMagnifiedAreaPlayerTwo", name: "Magnified Area II", color: 3, is_support: true },
+    ],
+  });
+  const arc20: ParsedSkillGroup = { id: "grp_arc", ...groupDefaults, gems: [gem("ArcPlayer", 20)] };
+  const arc19: ParsedSkillGroup = { id: "grp_arc", ...groupDefaults, gems: [gem("ArcPlayer", 19)] };
+  const heraldGrp: ParsedSkillGroup = { id: "grp_hoi", ...groupDefaults, gems: [gem("HeraldOfIcePlayer", 20)] };
+  const herald19: ParsedSkillGroup = { id: "grp_hoi", ...groupDefaults, gems: [gem("HeraldOfIcePlayer", 19)] };
+  const interleavedBase: BuildSpec = {
+    ...createBlankBuild(),
+    active_buffs: [
+      ["HeraldOfIcePlayer", 20],
+      ["TemporalChainsPlayer", 20],
+      ["EnfeeblePlayer", 20],
+    ],
+    active_buff_qualities: [
+      ["TemporalChainsPlayer", 5],
+      ["EnfeeblePlayer", 12],
+    ],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+  };
+  const afterArcEdit = syncSkillGroups(
+    interleavedBase,
+    [arc19, heraldGrp, enfeeble20],
+    [arc20, arc19],
+    orderWithArc,
+  );
+  expect(afterArcEdit.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 20],
+  ]);
+  const afterHeraldEdit = syncSkillGroups(
+    afterArcEdit,
+    [arc19, herald19, enfeeble20],
+    [heraldGrp, herald19],
+    orderWithArc,
+  );
+  expect(afterHeraldEdit.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 20],
+  ]);
+  const afterEnfEdit = syncSkillGroups(
+    afterHeraldEdit,
+    [arc19, herald19, enfeeble19],
+    [enfeeble20, enfeeble19],
+    orderWithArc,
+  );
+  expect(afterEnfEdit.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 19],
+  ]);
+
+  // GPT R3 #3c: Direct `syncSkillGroups` with Enfeeble already removed from `active_buffs` must
+  // NOT resurrect Enfeeble when editing unrelated Arc group.
+  const withoutEnf: BuildSpec = {
+    ...createBlankBuild(),
+    active_buffs: [["HeraldOfIcePlayer", 20], ["TemporalChainsPlayer", 20]],
+  };
+  const afterArcWithoutEnf = syncSkillGroups(
+    withoutEnf,
+    [arc19, heraldGrp, enfeeble20],
+    [arc20, arc19],
+    orderWithArc,
+  );
+  expect(afterArcWithoutEnf.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+});
+
+test("buff panel removal, interleaved manual curses, and weapon swaps stay consistent in BuildProvider", async () => {
+  const arcGroup: ParsedSkillGroup = {
+    id: "grp_arc", ...groupDefaults,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const heraldGroup: ParsedSkillGroup = {
+    id: "grp_hoi", ...groupDefaults,
+    gems: [gem("HeraldOfIcePlayer", 20)],
+  };
+  const enfGroup: ParsedSkillGroup = {
+    id: "grp_enf", ...groupDefaults,
+    sets: [true, false, false],
+    gems: [{ ...gem("EnfeeblePlayer", 20, 10), corrupted: true }],
+  };
+  const blaspGroup: ParsedSkillGroup = {
+    id: "grp_blasp", ...groupDefaults,
+    gems: [gem("BlasphemyPlayer", 20), gem("EnfeeblePlayer", 20)],
+  };
+  const imported = importedBuild("ArcPlayer", [arcGroup, heraldGroup, enfGroup], {
+    active_buffs: [
+      ["HeraldOfIcePlayer", 20],
+      ["TemporalChainsPlayer", 20],
+      ["EnfeeblePlayer", 20],
+    ],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+  });
+  await using app = createWorkbench({
+    importBuildCode: async () => imported,
+  });
+  const tabs = await app.render(null);
+  await edit(tabs.a.importBuildCode, pobCode);
+
+  // 1. Interleaved manual Temporal Chains survives unrelated Arc edit AND weapon-set 1 -> 2 -> 1.
+  await edit(tabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 20],
+  ]);
+  await edit(tabs.a.switchWeaponSet, 2);
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+  await edit(tabs.a.switchWeaponSet, 1);
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 20],
+  ]);
+
+  // 2. Explicitly removing Enfeeble via `toggleActiveBuff` prevents unrelated Arc edits AND
+  //    weapon-set 1 -> 2 -> 1 swaps from resurrecting Enfeeble; editing Enfeeble's own group restores it.
+  await edit(tabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+  expect(tabs.a.build.corrupted_buffs).toBeUndefined();
+  await edit(tabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 18 })),
+  }));
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+  await edit(tabs.a.switchWeaponSet, 2);
+  await edit(tabs.a.switchWeaponSet, 1);
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+  await edit(tabs.a.updateSkillGroup, "grp_enf", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 19],
+  ]);
+
+  // 3. Removing a Blasphemy-linked curse via `toggleActiveBuff` also clears `meta_links` so
+  //    subsequent unrelated Arc edits never emit an orphan `meta_links` entry.
+  const blaspImport = importedBuild("ArcPlayer", [arcGroup, blaspGroup], {
+    active_buffs: [["EnfeeblePlayer", 20]],
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+  });
+  await using app2 = createWorkbench({
+    importBuildCode: async () => blaspImport,
+  });
+  const tabs2 = await app2.render(null);
+  await edit(tabs2.a.importBuildCode, pobCode);
+  await edit(tabs2.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(tabs2.a.build.active_buffs).toEqual([]);
+  expect(tabs2.a.build.meta_links).toEqual({});
+  await edit(tabs2.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(tabs2.a.build.active_buffs).toEqual([]);
+  expect(tabs2.a.build.meta_links).toEqual({});
+});
+
+test("re-adding a group-owned buff via toggleActiveBuff immediately resyncs its active skill group", async () => {
+  const arcGroup: ParsedSkillGroup = {
+    id: "grp_arc", ...groupDefaults,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const enfGroup: ParsedSkillGroup = {
+    id: "grp_enf", ...groupDefaults,
+    gems: [
+      { ...gem("EnfeeblePlayer", 19, 10), corrupted: true },
+      gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true),
+      gem("SupportTest", 1, 0, true),
+    ],
+  };
+  const blaspGroup: ParsedSkillGroup = {
+    id: "grp_blasp", ...groupDefaults,
+    sets: [true, false, false],
+    gems: [
+      gem("BlasphemyPlayer", 20),
+      { ...gem("EnfeeblePlayer", 19, 10), corrupted: true },
+      gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true),
+    ],
+  };
+
+  // 1. Standalone owning group (Lv19 Q10 Corrupted + Magnified Area + life-reserving support).
+  const enfImport = importedBuild("ArcPlayer", [arcGroup, enfGroup], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["EnfeeblePlayer", "SupportTest"],
+    ],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    life_reserved_groups: [["EnfeeblePlayer", 19, ["SupportMagnifiedAreaPlayerTwo", "SupportTest"]]],
+  });
+  await using enfApp = createWorkbench({ importBuildCode: async () => enfImport });
+  const enfTabs = await enfApp.render(null);
+  await edit(enfTabs.a.importBuildCode, pobCode);
+
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(enfTabs.a.build.active_buffs).toEqual([]);
+  expect(enfTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(enfTabs.a.build.active_buff_supports).toEqual([]);
+  expect(enfTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(enfTabs.a.build.life_reserved_groups).toEqual([]);
+
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  const expectedEnf = {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["EnfeeblePlayer", "SupportTest"],
+    ],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    life_reserved_groups: [["EnfeeblePlayer", 19, ["SupportMagnifiedAreaPlayerTwo", "SupportTest"]]],
+    meta_links: {},
+  };
+  expect(enfTabs.a.build).toMatchObject(expectedEnf);
+
+  await edit(enfTabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(enfTabs.a.build).toMatchObject(expectedEnf);
+
+  // Disabled owning group stays manual-only when added, and removing it does not suppress the group.
+  await edit(enfTabs.a.toggleSkillGroupEnabled, "grp_enf");
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(enfTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(enfTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(enfTabs.a.build.active_buff_supports).toEqual([]);
+  expect(enfTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(enfTabs.a.build.life_reserved_groups).toEqual([]);
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(enfTabs.a.build.active_buffs).toEqual([]);
+  expect(enfTabs.a.stages.find((s) => s.id === enfTabs.a.activeStageId)?.suppressedBuffs).toBeUndefined();
+
+  // 2. Blasphemy owning group (Blasphemy Lv20 + Enfeeble Lv19 Q10 Corrupted + Magnified Area):
+  //    re-adding on weapon set 1 restores full projection immediately; unrelated Arc edit is a no-op;
+  //    toggling manual Enfeeble on/off on set 2 never suppresses set 1;
+  //    removing on set 1 -> switching to set 2 -> adding manual Enfeeble + editing Arc never leaks set-1 meta_links.
+  const blaspImport = importedBuild("ArcPlayer", [arcGroup, blaspGroup], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+  });
+  await using blaspApp = createWorkbench({ importBuildCode: async () => blaspImport });
+  const blaspTabs = await blaspApp.render(null);
+  await edit(blaspTabs.a.importBuildCode, pobCode);
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([]);
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+  expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  const expectedBlasp = {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+  };
+  expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+
+  await edit(blaspTabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+
+  // Set 1 active -> Set 2 manual Enfeeble ON then OFF -> Set 1 restores full Blasphemy projection
+  // without suppressing Enfeeble, while retaining its buffOrder anchor slot.
+  const activeBlaspStage = () =>
+    blaspTabs.a.stages.find((s) => s.id === blaspTabs.a.activeStageId);
+  await edit(blaspTabs.a.switchWeaponSet, 2);
+  expect(blaspTabs.a.build.active_buffs).toEqual([]);
+  expect(activeBlaspStage()?.suppressedBuffs).toBeUndefined();
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([]);
+  expect(activeBlaspStage()?.suppressedBuffs).toBeUndefined();
+  expect(activeBlaspStage()?.buffOrder).toEqual(["EnfeeblePlayer"]);
+
+  await edit(blaspTabs.a.switchWeaponSet, 1);
+  expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+  expect(activeBlaspStage()?.suppressedBuffs).toBeUndefined();
+
+  // Set 1 removal -> Set 2 manual Enfeeble -> unrelated Arc edit must stay manual with no set-1 meta_links.
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  await edit(blaspTabs.a.switchWeaponSet, 2);
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(blaspTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(blaspTabs.a.build.active_buff_supports).toEqual([]);
+  expect(blaspTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+
+  await edit(blaspTabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 18 })),
+  }));
+  expect(blaspTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(blaspTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(blaspTabs.a.build.active_buff_supports).toEqual([]);
+  expect(blaspTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+
+  // 3. Standalone main-skill Enfeeble alongside active Blasphemy restores `skill_detached_from_meta`.
+  const standaloneMain: ParsedSkillGroup = {
+    id: "grp_enf_main", ...groupDefaults,
+    gems: [gem("EnfeeblePlayer", 20)],
+  };
+  const detachedImport = importedBuild("EnfeeblePlayer", [standaloneMain, blaspGroup], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+    skill_detached_from_meta: true,
+  });
+  await using detachedApp = createWorkbench({ importBuildCode: async () => detachedImport });
+  const detachedTabs = await detachedApp.render(null);
+  await edit(detachedTabs.a.importBuildCode, pobCode);
+
+  await edit(detachedTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(detachedTabs.a.build.meta_links).toEqual({});
+  expect(detachedTabs.a.build.skill_detached_from_meta).toBeUndefined();
+
+  await edit(detachedTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(detachedTabs.a.build).toMatchObject({ ...expectedBlasp, skill_detached_from_meta: true });
 });
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {

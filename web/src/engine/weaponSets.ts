@@ -8,7 +8,7 @@ import {
   matchesSlotPacket,
   replaceSlotItem,
 } from "./presets";
-import { syncDetachedMeta, syncSkillGroups } from "./skillGroups";
+import { recordBuffOrder, syncDetachedMeta, syncSkillGroups, withBuffMeta } from "./skillGroups";
 import type { EngineAdapter } from "./types";
 import type { UpdateStage } from "./useWorkspace";
 import type { BuildStageEntry } from "./workspaceStore";
@@ -135,10 +135,15 @@ export async function switchWeapons(
       ];
     }
 
+    let buffOrder = stage.buffOrder;
     if (stage.skillGroups?.length) {
+      const prevOrder = recordBuffOrder(stage.buffOrder, build.active_buffs, stage.skillGroups);
       const changed = stage.skillGroups.filter((g) => g.sets?.[previousSet - 1] !== g.sets?.[targetSet - 1]);
-      build = syncSkillGroups(build, stage.skillGroups, changed, catalog, targetSet);
+      build = syncSkillGroups(
+        build, stage.skillGroups, changed, catalog, targetSet, prevOrder, stage.suppressedBuffs,
+      );
       build = syncDetachedMeta(build, stage.skillGroups, stage.activeSkillGroupId, catalog);
+      buffOrder = recordBuffOrder(prevOrder, build.active_buffs, stage.skillGroups);
     }
     const scenario = (build.scenario ??= {});
     scenario.conditions = (scenario.conditions ?? []).filter(
@@ -153,7 +158,7 @@ export async function switchWeapons(
         ? { ...item, assignedSlot }
         : item;
     });
-    return {
+    return withBuffMeta({
       ...stage,
       activeWeaponSet: targetSet,
       weaponSetSlotIds,
@@ -161,6 +166,6 @@ export async function switchWeapons(
       slotItemTexts,
       vaultItems,
       build,
-    };
+    }, buffOrder, stage.suppressedBuffs);
   });
 }

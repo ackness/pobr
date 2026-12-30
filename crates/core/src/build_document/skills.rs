@@ -87,33 +87,39 @@ impl BuildSpec {
         self.corrupted_buffs.remove(id);
     }
 
-    /// Filter multi-active group supports using Core `GroupRpn` and clear the group hints.
-    pub(crate) fn normalize_group_links(&mut self, pack: &GamePack) {
+    /// Filter multi-active buff-group supports using Core `GroupRpn` and clear the hint.
+    pub(crate) fn normalize_buff_group_links(&mut self, pack: &GamePack) {
         let buff_groups = std::mem::take(&mut self.buff_group_actives);
         normalize_buff_groups(self, pack, buff_groups);
+    }
+
+    /// Filter multi-active main-group supports using Core `GroupRpn` and clear the hints.
+    pub(crate) fn normalize_linked_group_links(&mut self, pack: &GamePack) {
         let linked_actives = std::mem::take(&mut self.linked_group_actives);
         self.linked_group_supports.clear();
         normalize_linked_group(self, pack, linked_actives);
     }
 
-    /// Recompute active-group `linked_supports` and `linked_support_levels` from full group
-    /// context via Core `GroupRpn`, never stripping explicitly `pinned` candidate IDs.
-    pub(crate) fn recompute_group_links(
-        &mut self,
+    /// Filter multi-active group supports using Core `GroupRpn` and clear the group hints.
+    pub(crate) fn normalize_group_links(&mut self, pack: &GamePack) {
+        self.normalize_buff_group_links(pack);
+        self.normalize_linked_group_links(pack);
+    }
+
+    fn project_main_group_supports(
+        &self,
         pack: &GamePack,
         actives: &[String],
         supports: &[(String, u16)],
         pinned: &BTreeSet<String>,
-    ) {
+    ) -> Option<Vec<(String, u16)>> {
         if self.skill_parent.is_some() || self.trigger_group.is_some() {
-            return;
+            return None;
         }
-        let Some((main_id, _)) = self.skill_level.as_ref() else {
-            return;
-        };
+        let (main_id, _) = self.skill_level.as_ref()?;
         let active_ids = filter_active_ids(actives.iter().map(String::as_str));
         if active_ids.len() <= 1 || !active_ids.contains(&main_id.as_str()) {
-            return;
+            return None;
         }
         let rpn = GroupRpn::from_parts(
             pack,
@@ -128,30 +134,174 @@ impl BuildSpec {
                 .get(main_id)
                 .is_some_and(|(h, _)| rpn.active_ids.first() == Some(&h.as_str()));
         let mut kept = Vec::with_capacity(supports.len());
-        let mut kept_levels = Vec::new();
         for (link_idx, (sid, lv)) in supports.iter().enumerate() {
-            let skip = !pinned.contains(sid)
-                && should_skip_group_support(
-                    self,
-                    &rpn,
-                    main_id,
-                    is_meta_host,
-                    is_meta_child,
-                    None,
-                    None,
-                    link_idx,
-                    sid,
-                );
-            if skip {
-                continue;
-            }
-            kept.push(sid.clone());
-            if *lv != 1 {
-                kept_levels.push((sid.clone(), *lv));
+            let meta_owned = is_meta_host
+                && rpn.link_to_valid[link_idx].is_some_and(|si| {
+                    rpn.claimed_by_active_meta_child(
+                        &self.meta_links,
+                        main_id,
+                        si,
+                        &self.active_buffs,
+                    )
+                });
+            let skip = meta_owned
+                || (!pinned.contains(sid)
+                    && should_skip_group_support(
+                        self,
+                        &rpn,
+                        main_id,
+                        is_meta_host,
+                        is_meta_child,
+                        None,
+                        None,
+                        link_idx,
+                        sid,
+                    ));
+            if !skip {
+                kept.push((sid.clone(), *lv));
             }
         }
-        self.linked_supports = kept;
+        Some(kept)
+    }
+
+    /// True when `linked_group_supports` agrees with `current` (`linked_supports` + levels) and
+    /// produces the same normalized main-skill links via `GroupRpn`.
+    pub(crate) fn linked_group_supports_consistent(
+        &self,
+        pack: &GamePack,
+        actives: &[String],
+        current: &[(String, u16)],
+    ) -> bool {
+        if self.linked_group_supports.is_empty() {
+            return false;
+        }
+        let mut hint_counts = BTreeMap::<(&str, u16), usize>::new();
+        for (sid, lv) in &self.linked_group_supports {
+            *hint_counts.entry((sid.as_str(), *lv)).or_default() += 1;
+        }
+        for (sid, lv) in current {
+            let Some(count) = hint_counts.get_mut(&(sid.as_str(), *lv)) else {
+                return false;
+            };
+            if *count == 0 {
+                return false;
+            }
+            *count -= 1;
+        }
+        let empty = BTreeSet::new();
+        let Some(mut from_hint) =
+            self.project_main_group_supports(pack, actives, &self.linked_group_supports, &empty)
+        else {
+            return false;
+        };
+        let Some(mut from_current) =
+            self.project_main_group_supports(pack, actives, current, &empty)
+        else {
+            return false;
+        };
+        from_hint.sort();
+        from_current.sort();
+        from_hint == from_current
+    }
+
+    /// Recompute active-group `linked_supports` and `linked_support_levels` from full group
+    /// context via Core `GroupRpn`, never stripping explicitly `pinned` candidate IDs.
+    pub(crate) fn recompute_group_links(
+        &mut self,
+        pack: &GamePack,
+        actives: &[String],
+        supports: &[(String, u16)],
+        pinned: &BTreeSet<String>,
+    ) {
+        let Some(kept) = self.project_main_group_supports(pack, actives, supports, pinned) else {
+            return;
+        };
+        let group_ids: BTreeSet<&str> = supports.iter().map(|(s, _)| s.as_str()).collect();
+        let mut kept_levels: Vec<(String, u16)> = self
+            .linked_support_levels
+            .iter()
+            .filter(|(s, _)| !group_ids.contains(s.as_str()))
+            .cloned()
+            .collect();
+        let mut linked = Vec::with_capacity(kept.len());
+        for (sid, lv) in kept {
+            if lv != 1 {
+                kept_levels.push((sid.clone(), lv));
+            }
+            linked.push(sid);
+        }
+        self.linked_supports = linked;
         self.linked_support_levels = kept_levels;
+    }
+
+    /// Project group-derived `active_buff_supports` for active buffs owned by this multi-active
+    /// socket group (excluding `projects_buff()` main skills owned by `sync_projected_buff_supports`).
+    pub(crate) fn project_group_buff_supports(
+        &self,
+        pack: &GamePack,
+        actives: &[String],
+        supports: &[(String, u16)],
+        pinned: &BTreeSet<String>,
+        sibling_excluded: &BTreeSet<String>,
+    ) -> Vec<(String, String)> {
+        if self.skill_parent.is_some() || self.trigger_group.is_some() || supports.is_empty() {
+            return Vec::new();
+        }
+        let Some((main_id, _)) = self.skill_level.as_ref() else {
+            return Vec::new();
+        };
+        let active_ids = filter_active_ids(actives.iter().map(String::as_str));
+        if active_ids.len() <= 1 || !active_ids.contains(&main_id.as_str()) {
+            return Vec::new();
+        }
+        let main_projects_buff = !self.is_detached_from_meta()
+            && !self.meta_links.contains_key(main_id)
+            && pack
+                .primary_skill_set(main_id)
+                .is_some_and(crate::SkillStatSetRecord::projects_buff);
+        let main_is_meta_child = self.is_main_meta_child();
+        let targets: Vec<&str> = active_ids
+            .iter()
+            .copied()
+            .filter(|&act_id| {
+                if !self.active_buffs.iter().any(|(bf, _)| bf == act_id) {
+                    return false;
+                }
+                if act_id == main_id && (main_projects_buff || !main_is_meta_child) {
+                    return false;
+                }
+                self.meta_links
+                    .get(act_id)
+                    .is_none_or(|(host, _)| active_ids.first() == Some(&host.as_str()))
+            })
+            .collect();
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        let rpn = GroupRpn::from_parts(
+            pack,
+            &self.meta_links,
+            active_ids,
+            supports.iter().map(|(s, _)| s),
+        );
+        let mut links = Vec::new();
+        for (si, (sup_id, _)) in rpn.valid_sups.iter().enumerate() {
+            let is_pinned = pinned.contains(sup_id.as_str());
+            let excluded = sibling_excluded.contains(sup_id.as_str());
+            for &bf in &targets {
+                let skip = if excluded && bf != main_id {
+                    true
+                } else if is_pinned {
+                    !rpn.claims(bf, si)
+                } else {
+                    rpn.claimed_only_by_sibling(bf, si)
+                };
+                if !skip {
+                    links.push((bf.to_owned(), (*sup_id).clone()));
+                }
+            }
+        }
+        links
     }
 }
 
@@ -674,6 +824,22 @@ impl<'a> GroupRpn<'a> {
             && self.active_ids.iter().any(|&other| {
                 other != host_id
                     && meta_links.get(other).is_some_and(|(h, _)| h == host_id)
+                    && self.claims(other, sup_idx)
+            })
+    }
+
+    fn claimed_by_active_meta_child(
+        &self,
+        meta_links: &BTreeMap<String, (String, u16)>,
+        host_id: &str,
+        sup_idx: usize,
+        active_buffs: &[(String, u16)],
+    ) -> bool {
+        self.multi_rpn.is_some()
+            && self.active_ids.iter().any(|&other| {
+                other != host_id
+                    && meta_links.get(other).is_some_and(|(h, _)| h == host_id)
+                    && active_buffs.iter().any(|(bf, _)| bf == other)
                     && self.claims(other, sup_idx)
             })
     }

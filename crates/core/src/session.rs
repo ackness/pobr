@@ -207,10 +207,20 @@ struct GroupLinkContext {
     supports: Vec<(String, u16)>,
     /// Supports added via explicit `LinkSupport` stay fail-closed and never route away.
     pinned: BTreeSet<String>,
+    /// Supports newly introduced via explicit non-empty `buffs` must not spill to unlisted siblings.
+    sibling_excluded: BTreeSet<String>,
+}
+
+fn linked_support_level(build: &BuildSpec, sid: &str) -> u16 {
+    build
+        .linked_support_levels
+        .iter()
+        .find(|(s, _)| s == sid)
+        .map_or(1, |(_, lv)| *lv)
 }
 
 impl GroupLinkContext {
-    fn capture(build: &BuildSpec) -> Option<Self> {
+    fn capture(build: &BuildSpec, pack: &GamePack) -> Option<Self> {
         if build.skill_parent.is_some() || build.trigger_group.is_some() {
             return None;
         }
@@ -224,26 +234,21 @@ impl GroupLinkContext {
         if actives.len() <= 1 || !actives.iter().any(|id| id == main_id) {
             return None;
         }
-        let supports = if !build.linked_group_supports.is_empty() {
+        let current: Vec<(String, u16)> = build
+            .linked_supports
+            .iter()
+            .map(|sid| (sid.clone(), linked_support_level(build, sid)))
+            .collect();
+        let supports = if build.linked_group_supports_consistent(pack, &actives, &current) {
             build.linked_group_supports.clone()
         } else {
-            build
-                .linked_supports
-                .iter()
-                .map(|sid| {
-                    let lv = build
-                        .linked_support_levels
-                        .iter()
-                        .find(|(s, _)| s == sid)
-                        .map_or(1, |(_, lv)| *lv);
-                    (sid.clone(), lv)
-                })
-                .collect()
+            current
         };
         Some(Self {
             actives,
             supports,
             pinned: BTreeSet::new(),
+            sibling_excluded: BTreeSet::new(),
         })
     }
 
@@ -251,9 +256,13 @@ impl GroupLinkContext {
         self.supports.iter().any(|(s, _)| s == id)
     }
 
-    fn link_support(&mut self, id: &str) {
-        if !self.has_support(id) {
+    fn link_support(&mut self, id: &str, scoped_to_buffs: bool) {
+        let was_present = self.has_support(id);
+        if !was_present {
             self.supports.push((id.to_owned(), 1));
+            if scoped_to_buffs {
+                self.sibling_excluded.insert(id.to_owned());
+            }
         }
         self.pinned.insert(id.to_owned());
     }
@@ -261,6 +270,17 @@ impl GroupLinkContext {
     fn remove_support(&mut self, id: &str) {
         self.supports.retain(|(s, _)| s != id);
         self.pinned.remove(id);
+        self.sibling_excluded.remove(id);
+    }
+
+    fn project_buff_supports(&self, build: &BuildSpec, pack: &GamePack) -> Vec<(String, String)> {
+        build.project_group_buff_supports(
+            pack,
+            &self.actives,
+            &self.supports,
+            &self.pinned,
+            &self.sibling_excluded,
+        )
     }
 
     fn recompute(&self, build: &mut BuildSpec, pack: &GamePack) {
@@ -290,10 +310,12 @@ impl Session {
         }
         let tracks_socketed_supports = !build.socketed_supports.is_empty();
         let group_context = pack.as_deref().and_then(|pack| {
-            // Capture full multi-active group links before normalizing so incremental support
-            // patches (`LinkSupport`/`RemoveLinkedSupport`) can recompute `GroupRpn` routing.
-            let ctx = GroupLinkContext::capture(&build);
-            build.normalize_group_links(pack);
+            // Normalize buff groups first, then hydrate pack-minion fallback links before
+            // capturing multi-active group context so incremental patches stay faithful.
+            build.normalize_buff_group_links(pack);
+            hydrate_projected_pack_minion_links(&mut build, pack);
+            let ctx = GroupLinkContext::capture(&build, pack);
+            build.normalize_linked_group_links(pack);
             ctx
         });
         Ok(Self {
@@ -598,6 +620,66 @@ fn link_targets_main_skill(build: &BuildSpec, buffs: &[String], pack: Option<&Ga
             .is_some_and(|main_id| buffs.iter().any(|b| b == main_id))
 }
 
+fn hydrate_projected_pack_minion_links(build: &mut BuildSpec, pack: &GamePack) {
+    let Some(main_id) = projected_buff_main_skill(build, pack).map(str::to_owned) else {
+        return;
+    };
+    if let Some(set) = pack.primary_skill_set(&main_id) {
+        crate::resolve::hydrate_pack_minion_links(build, set, &main_id);
+    }
+}
+
+fn remove_linked_support_has_target(
+    build: &BuildSpec,
+    group_ctx: Option<&GroupLinkContext>,
+    id: &str,
+) -> bool {
+    build.linked_supports.iter().any(|s| s == id)
+        || build.linked_support_levels.iter().any(|(s, _)| s == id)
+        || group_ctx.is_some_and(|ctx| ctx.has_support(id))
+        || (build.skill_parent.is_none()
+            && !build.is_detached_from_meta()
+            && build.skill_level.as_ref().is_some_and(|(main_id, _)| {
+                build
+                    .active_buff_supports
+                    .iter()
+                    .any(|(bf, sup)| bf == main_id && sup == id)
+            }))
+}
+
+fn apply_group_buff_diff(
+    active_buff_supports: &mut Vec<(String, String)>,
+    before: &[(String, String)],
+    after: &[(String, String)],
+) {
+    let mut delta = BTreeMap::<(&str, &str), isize>::new();
+    for (bf, sup) in before {
+        *delta.entry((bf.as_str(), sup.as_str())).or_default() -= 1;
+    }
+    for (bf, sup) in after {
+        *delta.entry((bf.as_str(), sup.as_str())).or_default() += 1;
+    }
+    for ((bf, sup), diff) in delta {
+        if diff < 0 {
+            let mut rem = (-diff) as usize;
+            active_buff_supports.retain(|(b, s)| {
+                if rem > 0 && b == bf && s == sup {
+                    rem -= 1;
+                    return false;
+                }
+                true
+            });
+            continue;
+        }
+        if diff > 0 {
+            let link = (bf.to_owned(), sup.to_owned());
+            if !active_buff_supports.contains(&link) {
+                active_buff_supports.push(link);
+            }
+        }
+    }
+}
+
 fn sync_projected_buff_supports(build: &mut BuildSpec, pack: &GamePack) {
     let Some(skill_id) = projected_buff_main_skill(build, pack).map(str::to_owned) else {
         return;
@@ -621,6 +703,11 @@ fn apply_patch_with_pack(
     patch: &BuildPatch,
     pack: Option<&GamePack>,
 ) {
+    if let BuildPatch::RemoveLinkedSupport { id } = patch
+        && !remove_linked_support_has_target(build, group_ctx.as_ref(), id)
+    {
+        return;
+    }
     let link_targets_main = matches!(
         patch,
         BuildPatch::LinkSupport { buffs, .. } if link_targets_main_skill(build, buffs, pack)
@@ -665,23 +752,38 @@ fn apply_patch_with_pack(
     };
     match patch {
         BuildPatch::SetSkillGroup { .. } => {
-            *group_ctx = GroupLinkContext::capture(build);
-            build.normalize_group_links(pack);
+            let prev_ctx = group_ctx.take();
+            let next_ctx = GroupLinkContext::capture(build, pack);
+            if let (Some(prev), Some(next)) = (&prev_ctx, &next_ctx)
+                && prev.actives == next.actives
+            {
+                let before = prev.project_buff_supports(build, pack);
+                let after = next.project_buff_supports(build, pack);
+                apply_group_buff_diff(&mut build.active_buff_supports, &before, &after);
+            }
+            *group_ctx = next_ctx;
+            build.normalize_linked_group_links(pack);
             sync_projected_buff_supports(build, pack);
         }
-        BuildPatch::LinkSupport { id, .. } if link_targets_main => {
+        BuildPatch::LinkSupport { id, buffs } if link_targets_main => {
             if !build.linked_supports.contains(id) {
                 build.linked_supports.push(id.clone());
             }
             if let Some(ctx) = group_ctx.as_mut() {
-                ctx.link_support(id);
+                let before = ctx.project_buff_supports(build, pack);
+                ctx.link_support(id, !buffs.is_empty());
+                let after = ctx.project_buff_supports(build, pack);
+                apply_group_buff_diff(&mut build.active_buff_supports, &before, &after);
                 ctx.recompute(build, pack);
             }
             sync_projected_buff_supports(build, pack);
         }
         BuildPatch::RemoveLinkedSupport { id } => {
             if let Some(ctx) = group_ctx.as_mut() {
+                let before = ctx.project_buff_supports(build, pack);
                 ctx.remove_support(id);
+                let after = ctx.project_buff_supports(build, pack);
+                apply_group_buff_diff(&mut build.active_buff_supports, &before, &after);
                 ctx.recompute(build, pack);
             }
             sync_projected_buff_supports(build, pack);
