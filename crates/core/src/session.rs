@@ -1066,24 +1066,20 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
                         build
                             .item_armour_overrides
                             .retain(|r| r.0 != old_slot || r.1 != old_id);
+                        let (old_cat, new_cat) = (
+                            crate::resolve::equipment::item_category(&old_id),
+                            crate::resolve::equipment::item_category(base_id),
+                        );
                         let cross_off_hand = off_hand
-                            && (old_slot != *slot
-                                || crate::resolve::equipment::item_category(&old_id)
-                                    != crate::resolve::equipment::item_category(base_id));
+                            && (old_cat != new_cat || (old_cat.is_none() && old_slot != *slot));
                         if cross_off_hand {
-                            use crate::types::SlotKind as S;
                             build.weapon_quality[1] = 0.0;
-                            build.weapons.retain(|w| w.slot != S::WeaponOff);
-                            build.packets.retain(|p| {
-                                p.instance_id.is_squire()
-                                    || !matches!(
-                                        p.domain,
-                                        crate::types::SourceDomain::Item { slot: ps, .. }
-                                            if (!old_id.is_empty()
-                                                && p.provenance.entity_id == old_id)
-                                                || matches!(ps, S::WeaponOff | S::Shield | S::Quiver)
-                                    )
-                            });
+                            build
+                                .weapons
+                                .retain(|w| w.slot != crate::types::SlotKind::WeaponOff);
+                            build
+                                .packets
+                                .retain(|p| !crate::resolve::equipment::is_off_hand_packet(p));
                         }
                         build.equipped_bases[*idx] = (*slot, base_id.clone());
                     }
@@ -1096,14 +1092,26 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
             }
         }
         P::UnequipBase { slot } => {
-            build.item_armour_overrides.retain(|r| r.0 != *slot);
+            use crate::types::SlotKind as S;
+            let off_hand = *slot == S::WeaponOff;
+            let matches_entry = |s: S, id: &str| {
+                s == *slot || (off_hand && crate::resolve::equipment::is_off_hand_slot(s, id))
+            };
+            build
+                .item_armour_overrides
+                .retain(|r| !matches_entry(r.0, &r.1));
             build.equipped_bases.retain(|(s, id)| {
-                if s == slot {
+                let rm = matches_entry(*s, id);
+                if rm {
                     build.flask_quality.remove(id);
                     build.flask_unique.remove(id);
                 }
-                s != slot
+                !rm
             });
+            if let Some(i) = slot.weapon_index() {
+                build.weapon_quality[i] = 0.0;
+                build.weapons.retain(|w| w.slot != *slot);
+            }
         }
     }
 }

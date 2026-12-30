@@ -319,6 +319,18 @@ pub(crate) fn is_off_hand_slot(slot: S, base_id: &str) -> bool {
         || item_category(base_id) == Some(ItemCategory::Focus)
 }
 
+pub(crate) fn is_off_hand_packet(p: &SourcePacket) -> bool {
+    if p.instance_id.is_squire() {
+        return false;
+    }
+    matches!(
+        (p.domain.slot(), item_category(&p.provenance.entity_id)),
+        (S::WeaponOff | S::Shield | S::Quiver, _)
+            | (S::Armour, Some(ItemCategory::Focus))
+            | (S::Jewellery, Some(ItemCategory::Sceptre))
+    )
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TwoHandKind {
     Bow,
@@ -963,10 +975,9 @@ pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool
             .iter()
             .any(|(s, id)| *s == S::WeaponOff && item_category(id) == Some(ItemCategory::Quiver));
     let off_focus = focus != 0.
-        && build
-            .equipped_bases
-            .iter()
-            .any(|(s, id)| *s == S::WeaponOff && item_category(id) == Some(ItemCategory::Focus));
+        && build.equipped_bases.iter().any(|(s, id)| {
+            matches!(*s, S::WeaponOff | S::Armour) && item_category(id) == Some(ItemCategory::Focus)
+        });
     for p in &mut build.packets {
         if p.instance_id.is_squire() {
             continue;

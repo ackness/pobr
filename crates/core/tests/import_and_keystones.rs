@@ -4204,15 +4204,24 @@ fn two_handed_weapon_and_offhand_combinations_require_their_keystones() {
     }
 
     // EquipBase replaces off-hand slot aliases (`Shield`/`Quiver`) instead of stacking a second
-    // off-hand, and drops displaced off-hand stat packets and quality so metrics stay accurate.
-    let mut bow_quiver = pair(Some(BOW), SlotKind::Quiver, QUIVER, &[55208]);
-    bow_quiver.weapon_quality[1] = 20.0;
-    bow_quiver.packets.push(item_pkt(
-        "quiver_as",
-        SlotKind::Quiver,
-        &[("attack_speed_+%", 20.0, false)],
+    // off-hand, drops displaced Clipboard/Item off-hand packets on cross-category swaps, preserves
+    // main-hand packets when dual-wielding identical weapon bases, and keeps mods on same-category swaps.
+    let bow_xml = item_roll("NORMAL", &["Crude Bow"], &[]);
+    let quiver_xml = item_roll(
+        "RARE",
+        &["Test Quiver", "Broadhead Quiver"],
+        &["20% increased Attack Speed"],
+    );
+    let tree = r#"<Tree activeSpec="1"><Spec nodes="55208"/></Tree>"#;
+    let imported = data.build(&build_xml(
+        80,
+        "Ranger",
+        &[
+            tree,
+            &gear_xml(&[("Weapon 1", &bow_xml), ("Quiver", &quiver_xml)]),
+        ],
     ));
-    let session = data.session(bow_quiver);
+    let session = data.session(imported.clone());
     let with_quiver = checked(session.eval(&[HitDps]));
     let swapped = checked(session.eval_patched(
         &[BuildPatch::EquipBase {
@@ -4221,12 +4230,89 @@ fn two_handed_weapon_and_offhand_combinations_require_their_keystones() {
         }],
         &[HitDps],
     ));
-    let wand_only = checked(data.eval(
-        pair(Some(BOW), SlotKind::WeaponOff, WAND, &[55208]),
-        &[HitDps],
-    ));
+    let mut wand_expected = imported.clone();
+    wand_expected.equipped_bases = vec![
+        (SlotKind::WeaponMain, BOW.into()),
+        (SlotKind::WeaponOff, WAND.into()),
+    ];
+    wand_expected.packets.clear();
+    let wand_only = checked(data.eval(wand_expected, &[HitDps]));
     assert!(with_quiver.metrics[&HitDps] > wand_only.metrics[&HitDps]);
     approx(swapped.metrics[&HitDps], wand_only.metrics[&HitDps]);
+
+    // Same-category alias swap (`Quiver` -> `WeaponOff(Quiver)`) preserves existing quiver mods.
+    const QUIVER2: &str = "Metadata/Items/Quivers/FourQuiver2";
+    let same_cat = checked(session.eval_patched(
+        &[BuildPatch::EquipBase {
+            slot: SlotKind::WeaponOff,
+            base_id: QUIVER2.into(),
+        }],
+        &[HitDps],
+    ));
+    approx(same_cat.metrics[&HitDps], with_quiver.metrics[&HitDps]);
+
+    // Dual-wielding identical weapon bases + off-hand swap preserves WeaponMain packets.
+    let mut dual_same = pair(
+        Some(ONE_HAND_SWORD),
+        SlotKind::WeaponOff,
+        ONE_HAND_SWORD,
+        &[],
+    );
+    let mut mh_pkt = item_pkt(
+        "mh_str",
+        SlotKind::WeaponMain,
+        &[("additional_strength", 20.0, false)],
+    );
+    mh_pkt.provenance.entity_id = ONE_HAND_SWORD.into();
+    let mut oh_pkt = item_pkt(
+        "oh_str",
+        SlotKind::WeaponOff,
+        &[("additional_strength", 10.0, false)],
+    );
+    oh_pkt.provenance.entity_id = ONE_HAND_SWORD.into();
+    dual_same.packets.extend([mh_pkt, oh_pkt]);
+    let dual_sess = data.session(dual_same);
+    let before_swap = checked(dual_sess.eval(&[MaxLife]));
+    let after_swap = checked(dual_sess.eval_patched(
+        &[BuildPatch::EquipBase {
+            slot: SlotKind::WeaponOff,
+            base_id: SHIELD.into(),
+        }],
+        &[MaxLife],
+    ));
+    // Dropping +10 Str (-20 Life) keeps main-hand +20 Str (+40 Life).
+    approx(
+        before_swap.metrics[&MaxLife] - after_swap.metrics[&MaxLife],
+        20.0,
+    );
+
+    // `(SlotKind::Armour, Focus)` matches `(SlotKind::WeaponOff, Focus)` for Focus ES scaling & export.
+    let focus_off = checked(data.eval(
+        pair(Some(STAFF), SlotKind::WeaponOff, FOCUS, &[20701, 10881]),
+        &[MaxEs],
+    ));
+    let mut focus_armour_spec = pair(Some(STAFF), SlotKind::Armour, FOCUS, &[20701, 10881]);
+    focus_armour_spec.class_name = "Sorceress".into();
+    let focus_armour = checked(data.eval(focus_armour_spec.clone(), &[MaxEs]));
+    approx(focus_armour.metrics[&MaxEs], focus_off.metrics[&MaxEs]);
+    let exported = data.export(BuildDocument {
+        build: focus_armour_spec,
+        meta: Default::default(),
+    });
+    let reimported = data.code(&exported);
+    assert!(reimported.build.import_unsupported.is_empty());
+
+    // `UnequipBase { slot: WeaponOff }` clears off-hand slot aliases (`Quiver` / `Armour(Focus)`).
+    let unequipped = checked(
+        data.session(pair(Some(STAFF), SlotKind::Armour, FOCUS, &[]))
+            .eval_patched(
+                &[BuildPatch::UnequipBase {
+                    slot: SlotKind::WeaponOff,
+                }],
+                &[MaxLife],
+            ),
+    );
+    assert!(unequipped.complete);
 }
 
 #[test]
