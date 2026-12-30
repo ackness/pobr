@@ -761,9 +761,11 @@ impl<'a> ItemDecodeSink<'a> {
             build.socketed_jewel_anoints.push((nid, jewel_anoints));
         }
         if clean_mods.is_empty() && runes.is_empty() {
-            return Ok(((hdr.socket_class.is_some() || self.pack.is_none())
-                && !hdr.runes.is_empty())
-            .then(|| Box::new(crate::Augments::new(hdr.runes.clone()))));
+            let names = self.filter_runes(&hdr.runes);
+            return Ok(
+                ((hdr.socket_class.is_some() || self.pack.is_none()) && !names.is_empty())
+                    .then(|| Box::new(crate::Augments::new(names))),
+            );
         }
         let item_dom = SourceDomain::Item {
             slot,

@@ -544,6 +544,9 @@ impl Augments {
         }
         if consumed.is_empty() {
             self.normalize_unscaled_rows(runes, class, pack)?;
+            if self.names.is_empty() && (!runes.is_empty() || !self.is_empty_unconfigured()) {
+                return Err(Vec::new());
+            }
             return Ok(Box::new(self));
         }
         let non_sceptre_weapon = is_non_sceptre_weapon_class(pack, class);
@@ -625,9 +628,15 @@ impl Augments {
         if !base_ok || !self.class_allows_redirects(pack, class) {
             return Err(Vec::new());
         }
+        let has_rune_slots = rune_packets
+            .as_ref()
+            .is_some_and(|r| r.iter().any(|p| !p.slots.is_empty()));
         if control_locs.is_empty() {
             let target_pkts = rune_packets.as_deref_mut().unwrap_or(mod_packets);
             self.normalize_unscaled_packets(target_pkts, class, pack)?;
+            if self.names.is_empty() && (has_rune_slots || !self.is_empty_unconfigured()) {
+                return Err(Vec::new());
+            }
             return Ok((Box::new(self), 0));
         }
         let non_sceptre_weapon = is_non_sceptre_weapon_class(pack, class);
@@ -1482,6 +1491,17 @@ mod tests {
                 bonded: vec![],
             }],
         );
+        socket_grants.insert(
+            "Desert Rune".to_owned(),
+            vec![SocketGrant {
+                kind: "Rune".to_owned(),
+                category: "helmet".to_owned(),
+                classes: vec![25],
+                effect_stat: None,
+                stats: vec![("base_fire_damage_resistance_%".to_owned(), 12, true)],
+                bonded: vec![],
+            }],
+        );
         GamePack {
             meta: PackMeta {
                 schema_version: crate::PACK_SCHEMA_VERSION,
@@ -1907,7 +1927,7 @@ mod tests {
 
         let mut corona_pkt = slot_item_packet(SlotKind::Jewellery, "amu", CORONA_AMULET, &[]);
         corona_pkt.provenance.augments = Some(Box::new(Augments {
-            names: vec![],
+            names: vec!["Desert Rune".into()],
             as_if: Some("helmet".into()),
             ..Default::default()
         }));
@@ -1919,5 +1939,25 @@ mod tests {
         let mut corona_issues = Vec::new();
         apply(&mut corona_build, &pack, &mut corona_issues);
         assert!(corona_issues.is_empty(), "{corona_issues:?}");
+
+        let mut empty_corona_pkt = slot_item_packet(SlotKind::Jewellery, "amu", CORONA_AMULET, &[]);
+        empty_corona_pkt.provenance.augments = Some(Box::new(Augments {
+            names: vec![],
+            as_if: Some("helmet".into()),
+            ..Default::default()
+        }));
+        let mut empty_corona_build = BuildSpec {
+            equipped_bases: vec![(SlotKind::Jewellery, CORONA_AMULET.into())],
+            packets: vec![empty_corona_pkt],
+            ..Default::default()
+        };
+        let mut empty_corona_issues = Vec::new();
+        apply(&mut empty_corona_build, &pack, &mut empty_corona_issues);
+        assert!(
+            empty_corona_issues
+                .iter()
+                .any(|u| u.reason == "unverified_socket_grants"),
+            "{empty_corona_issues:?}"
+        );
     }
 }

@@ -8423,9 +8423,28 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
     approx(r_shaman.metrics[&FireRes], -60.);
 
     // 2. Normal Bone Wand with ONLY `Grants Skill:` implicits + `Rune: Bone Blast` (no explicit mods)
-    //    drops its empty marker packet in `augments::apply` with zero `empty_packet` or `unknown_socket_grants`.
+    //    emits zero packets and zero `provenance.augments` at import time, and evaluates cleanly.
     let bare_wand_raw = "Rarity: NORMAL\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\nGrants Skill: Level 18 Bone Blast";
-    let mut bare_wand = imp.gear(&[("Weapon 1", bare_wand_raw)]);
+    let bare_wand_imp = imp.gear_import(&[("Weapon 1", bare_wand_raw)]);
+    assert!(
+        bare_wand_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        bare_wand_imp.build.import_unsupported
+    );
+    assert!(
+        bare_wand_imp
+            .build
+            .packets
+            .iter()
+            .all(|p| p.provenance.augments.is_none()),
+        "skill-gem-only bare item must not attach provenance.augments"
+    );
+    assert!(
+        bare_wand_imp.build.packets.is_empty(),
+        "skill-gem-only bare item must not emit empty augments marker packet: {:?}",
+        bare_wand_imp.build.packets
+    );
+    let mut bare_wand = bare_wand_imp.build;
     checked(imp.eval(bare_wand.clone(), &[MaxLife]));
     add_stat(
         &mut bare_wand,
@@ -8471,7 +8490,8 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
     );
 
     // 4. Direct `BuildSpec` / `ui_slot:*` callers: skill gem stripped cleanly when no `_rune` sibling,
-    //    but unverified `_rune` sibling + control stat still fails closed with `unverified_socket_grants`.
+    //    but unverified `_rune` sibling (with or without control stat) and pre-set `effects`/`as_if`
+    //    configurations all fail closed with `unverified_socket_grants`.
     let mut direct_aug = pobr_core::Augments::default();
     direct_aug.names = vec!["Bone Blast".into()];
     let direct_clean = BuildSpec {
@@ -8504,62 +8524,115 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
     let r_direct = checked(imp.eval(direct_clean, &[ColdRes]));
     approx(r_direct.metrics[&ColdRes], 15.);
 
-    let direct_unverified = BuildSpec {
-        equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
-        skip_base_implicits: true,
-        packets: vec![
-            SourcePacket {
-                domain: SourceDomain::Clipboard {
-                    locale: pobr_core::LocaleCode::En,
-                    slot: SlotKind::WeaponMain,
+    for owner_slots in [
+        &[("local_socketed_items_effect_+%", 60., true)][..],
+        &[("base_cold_damage_resistance_%", 15., false)][..],
+    ] {
+        let direct_unverified = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
+            skip_base_implicits: true,
+            packets: vec![
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: pobr_core::LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: pobr_core::Provenance {
+                        entity_id: BONE_WAND.into(),
+                        augments: Some(Box::new(direct_aug.clone())),
+                        ..Default::default()
+                    },
+                    ..item_pkt("ui_slot:weapon1", SlotKind::WeaponMain, owner_slots)
                 },
-                provenance: pobr_core::Provenance {
-                    entity_id: BONE_WAND.into(),
-                    augments: Some(Box::new(direct_aug)),
-                    ..Default::default()
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: pobr_core::LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: pobr_core::Provenance {
+                        entity_id: BONE_WAND.into(),
+                        mod_tags: Some("".into()),
+                        ..Default::default()
+                    },
+                    ..item_pkt(
+                        "ui_slot:weapon1_rune",
+                        SlotKind::WeaponMain,
+                        &[("base_maximum_life", 90., false)],
+                    )
                 },
-                ..item_pkt(
-                    "ui_slot:weapon1",
-                    SlotKind::WeaponMain,
-                    &[("local_socketed_items_effect_+%", 60., true)],
-                )
-            },
-            SourcePacket {
-                domain: SourceDomain::Clipboard {
-                    locale: pobr_core::LocaleCode::En,
-                    slot: SlotKind::WeaponMain,
-                },
-                provenance: pobr_core::Provenance {
-                    entity_id: BONE_WAND.into(),
-                    mod_tags: Some("".into()),
-                    ..Default::default()
-                },
-                ..item_pkt(
-                    "ui_slot:weapon1_rune",
-                    SlotKind::WeaponMain,
-                    &[("base_maximum_life", 90., false)],
-                )
-            },
-        ],
-        ..Default::default()
-    };
-    assert_reason(
-        &imp.eval(direct_unverified, &[MaxLife]),
-        "unverified_socket_grants",
-    );
+            ],
+            ..Default::default()
+        };
+        assert_reason(
+            &imp.eval(direct_unverified, &[MaxLife]),
+            "unverified_socket_grants",
+        );
+    }
 
-    // PoB2 XML with skill-gem-only `Rune:` + unverified `{rune}` line + control stat fails closed
-    // without discarding or scaling the `{rune}` line.
-    let unverified_xml = "Rarity: RARE\nBad Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}+90 to maximum Life\n60% increased effect of Socketed Augment Items";
-    let unverified_imp = imp.gear_import(&[("Weapon 1", unverified_xml)]);
-    assert!(has_import_issue(
-        &unverified_imp.build,
-        "unverified_socket_grants"
-    ));
-    let life_vals: Vec<_> = stat_sources(&unverified_imp.build, "base_maximum_life")
-        .map(|(_, v)| v)
-        .collect();
-    assert_eq!(life_vals, [90.]);
+    // Direct `BuildSpec` with pre-set `effects` or `Darkness Enthroned` pre-set `as_if`
+    // plus skill-gem-only `names` must fail closed without needing a control stat slot.
+    const FINE_BELT: &str = "Metadata/Items/Belts/FourBelt11";
+    for (slot, id, base_id, unique, aug_json) in [
+        (
+            SlotKind::WeaponMain,
+            "ui_slot:weapon1",
+            BONE_WAND,
+            None,
+            r#"{"names":["Bone Blast"],"effects":{"local_socketed_items_effect_+%":60.0}}"#,
+        ),
+        (
+            SlotKind::Jewellery,
+            "ui_slot:belt",
+            FINE_BELT,
+            Some(true),
+            r#"{"names":["Bone Blast"],"as_if":"helmet"}"#,
+        ),
+    ] {
+        let preset_aug: pobr_core::Augments = serde_json::from_str(aug_json).unwrap();
+        let preset_build = BuildSpec {
+            equipped_bases: vec![(slot, base_id.into())],
+            skip_base_implicits: true,
+            packets: vec![SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot,
+                },
+                provenance: pobr_core::Provenance {
+                    entity_id: base_id.into(),
+                    unique,
+                    augments: Some(Box::new(preset_aug)),
+                    ..Default::default()
+                },
+                ..item_pkt(id, slot, &[("base_cold_damage_resistance_%", 15., false)])
+            }],
+            ..Default::default()
+        };
+        assert_reason(
+            &imp.eval(preset_build, &[ColdRes]),
+            "unverified_socket_grants",
+        );
+    }
+
+    // PoB2 XML with skill-gem-only `Rune:` + unverified `{rune}` line (with or without control stat)
+    // fails closed without discarding or scaling the `{rune}` line.
+    for unverified_xml in [
+        "Rarity: RARE\nBad Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}+90 to maximum Life\n60% increased effect of Socketed Augment Items",
+        "Rarity: RARE\nBad Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}+90 to maximum Life",
+    ] {
+        let unverified_imp = imp.gear_import(&[("Weapon 1", unverified_xml)]);
+        assert!(has_import_issue(
+            &unverified_imp.build,
+            "unverified_socket_grants"
+        ));
+        let life_vals: Vec<_> = stat_sources(&unverified_imp.build, "base_maximum_life")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(life_vals, [90.]);
+        assert_reason(
+            &imp.eval(unverified_imp.build, &[MaxLife]),
+            "unverified_socket_grants",
+        );
+    }
 
     // 5. Negative: genuinely unknown rune names MUST still fail closed with `unknown_socket_grants`
     //    for both non-Shaman and Shaman builds.
