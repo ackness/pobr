@@ -505,6 +505,7 @@ fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
     let gains = [
         ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", T::Enemy, TM::NONE, None, D::Chaos, when(C::EnemyInPresence)),
         ("enemies_in_presence_physical_damage_%_to_gain_as_fire", T::Enemy, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyInPresence)),
+        ("minion_physical_damage_%_to_gain_as_lightning", T::Minion, TM::MINION, Some(D::Physical), D::Lightning, vec![]),
         ("allies_in_presence_damage_%_to_gain_as_fire", T::AlliesInPresence, TM::NONE, None, D::Fire, vec![]),
         ("minions_deal_%_of_physical_damage_as_additional_chaos_damage", T::Minion, TM::MINION, Some(D::Physical), D::Chaos, vec![]),
         ("non_skill_base_all_damage_%_to_gain_as_fire_while_on_ground_fire_burn", T::Player, TM::NONE, None, D::Fire, when(C::OnIgnitedGround)),

@@ -1285,6 +1285,15 @@ Allocates MissingNotable";
         "harvester_minion_resummon_speed_+%_final",
     );
 
+    let spectre = indented_skills(&[
+        &bolt,
+        &gem_xml("SacrificePlayer", 20),
+        &gem_xml("SummonSpectrePlayer", 20),
+    ]);
+    let timer = checked(eval_dps(data.build(&spectre)));
+    approx(timer.skill_use["minion_first_revive"], 8. / 0.6);
+    approx(timer.metrics[&CombinedDps], BOLT_DPS);
+
     let grim_xml = indented_skills(&[&bolt, &gem_xml("GrimFeastPlayer", 20)]);
     let grim_build = data.build(&grim_xml);
     assert!(

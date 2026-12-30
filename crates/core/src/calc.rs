@@ -1461,10 +1461,26 @@ fn initial_revival_source(
     {
         return Some(RevivalSource::Active);
     }
-    buffs
-        .iter()
-        .any(|b| b.pack.is_some())
-        .then_some(RevivalSource::Pack)
+    if buffs.iter().any(|b| b.pack.is_some()) {
+        return Some(RevivalSource::Pack);
+    }
+    // A non-selected, enabled summon still uses the shared revival timer. It grants no actor stats.
+    let pack = pack?;
+    let revives = |set: &crate::SkillStatSetRecord| {
+        !set.is_support
+            && set.pack_member.is_none()
+            && crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion")
+            && ["CreatesMinion", "Persistent"]
+                .iter()
+                .all(|kind| crate::resolve::has_ci(&set.skill_types, kind))
+    };
+    (build.minion.is_none()
+        && build
+            .socketed_skills
+            .iter()
+            .filter_map(|id| pack.primary_skill_set(id))
+            .any(revives))
+    .then_some(RevivalSource::Active)
 }
 
 fn default_packet_flags(build: &BuildSpec, is_sup: bool, pkt: &SourcePacket) -> u8 {

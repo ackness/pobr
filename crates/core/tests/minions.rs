@@ -414,6 +414,7 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
             "minions_deal_%_of_physical_damage_as_additional_chaos_damage",
             20.,
         ),
+        ("minion_physical_damage_%_to_gain_as_lightning", 15.),
         ("minions_have_%_chance_to_inflict_wither_on_hit", 10.),
         ("companion_chance_to_poison_on_hit_%", 15.),
         ("companion_onslaught_on_kill_%", 50.),
@@ -431,7 +432,7 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
         }
         let life = if pet { 1200. } else { 1000. };
         let expected = [
-            (MinionDps, if cold { 200. } else { 220. }),
+            (MinionDps, if cold { 200. } else { 250. }),
             (MinionMaxLife, life),
             (MinionLifeRegen, life * 0.03),
             (CombinedDps, 100.),
