@@ -734,6 +734,54 @@ mod tree {
             "protected node 10 must not be suggested for refund"
         );
 
+        // Partial scope with only `start_node` fills missing `class_starts`.
+        let mut start_only_scope = TreeScope {
+            start_node: Some(1),
+            ..Default::default()
+        };
+        start_only_scope
+            .fill_missing_from_session(&s1, None)
+            .unwrap();
+        assert!(start_only_scope.class_starts.contains(&1));
+        assert!(
+            plan_tree(
+                &s1,
+                TreeRequest {
+                    scope: start_only_scope,
+                    action: TreeAction::Paths,
+                },
+            )
+            .is_ok()
+        );
+
+        // Partial scope with explicit roots still fills missing document `weapon_sets`
+        // so exclusive weapon-set nodes are not recommended for refund.
+        let mut roots_only_scope = TreeScope {
+            class_starts: [1].into_iter().collect(),
+            start_node: Some(1),
+            ..Default::default()
+        };
+        let doc_ws = [vec![10], vec![], vec![]];
+        roots_only_scope
+            .fill_missing_from_session(&s1, Some(&doc_ws))
+            .unwrap();
+        assert!(roots_only_scope.weapon_sets[0].contains(&10));
+        let ws_refund = plan_tree(
+            &s1,
+            TreeRequest {
+                scope: roots_only_scope,
+                action: TreeAction::Refund { metric: LIFE },
+            },
+        )
+        .unwrap();
+        let TreeResult::Refund { rows: ws_rows } = ws_refund else {
+            panic!("expected refund rows");
+        };
+        assert!(
+            ws_rows.is_empty(),
+            "weapon-set node 10 must be protected after partial scope fill"
+        );
+
         let inspected = inspect_build(&s1, None, None);
         assert_eq!(inspected.passives.notables.len(), 1);
         assert_eq!(

@@ -110,7 +110,14 @@ impl TreeScope {
         session: &Session,
         weapon_sets: Option<&[Vec<u32>; 3]>,
     ) -> Result<(), String> {
-        if !self.is_empty() {
+        let weapon_sets_empty = self.weapon_sets.iter().all(BTreeSet::is_empty);
+        let needs_weapon_sets = weapon_sets_empty
+            && weapon_sets.is_some_and(|raw| raw.iter().any(|set| !set.is_empty()));
+        if !self.class_starts.is_empty()
+            && self.start_node.is_some()
+            && self.ascendancy_start.is_some()
+            && !needs_weapon_sets
+        {
             return Ok(());
         }
         let inferred = Self::infer_from_session(session, weapon_sets)?;
@@ -123,7 +130,7 @@ impl TreeScope {
         if self.ascendancy_start.is_none() {
             self.ascendancy_start = inferred.ascendancy_start;
         }
-        if self.weapon_sets.iter().all(BTreeSet::is_empty) {
+        if weapon_sets_empty {
             self.weapon_sets = inferred.weapon_sets;
         }
         Ok(())

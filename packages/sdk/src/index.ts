@@ -270,7 +270,7 @@ export interface TreeScope {
   protected_ids?: number[];
 }
 
-export type TreeRequest = { scope: TreeScope } & (
+export type TreeRequest = { scope?: Partial<TreeScope> } & (
   | { mode: "paths" }
   | { mode: "power"; metric: MetricId; include_small: boolean }
   | { mode: "refund"; metric: MetricId }

@@ -123,7 +123,7 @@ export function useCardSummaries({
 }) {
   const [revision, setRevision] = useState(0);
   const [loadingKeys, setLoadingKeys] = useState<Set<string>>(() => new Set());
-  const manualController = useRef<AbortController | null>(null);
+  const manualControllers = useRef<Map<string, AbortController>>(new Map());
 
   const items = useMemo(() => {
     return builds.map((entry) => {
@@ -187,15 +187,21 @@ export function useCardSummaries({
     };
   }, [items, engineMode, evalSpec]);
 
-  useEffect(() => () => manualController.current?.abort(), []);
+  useEffect(
+    () => () => {
+      for (const ac of manualControllers.current.values()) ac.abort();
+      manualControllers.current.clear();
+    },
+    [],
+  );
 
   const computeCard = useCallback(
     async (buildId: string) => {
       const item = items.find((i) => i.buildId === buildId);
       if (!item || !item.content) return;
-      manualController.current?.abort();
+      manualControllers.current.get(item.key)?.abort();
       const ac = new AbortController();
-      manualController.current = ac;
+      manualControllers.current.set(item.key, ac);
       setLoadingKeys((prev) => new Set(prev).add(item.key));
       try {
         const report = await evalSpec(item.spec, ac.signal);
@@ -208,7 +214,8 @@ export function useCardSummaries({
           error: err instanceof Error ? err.message : String(err),
         });
       } finally {
-        if (manualController.current === ac) {
+        if (manualControllers.current.get(item.key) === ac) {
+          manualControllers.current.delete(item.key);
           setLoadingKeys((prev) => {
             if (!prev.has(item.key)) return prev;
             const next = new Set(prev);

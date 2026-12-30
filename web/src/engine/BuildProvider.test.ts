@@ -1404,3 +1404,43 @@ test("formatOtherCost converts PerMinute rates and Percent suffixes cleanly", ()
   expect(formatOtherCost("LifePercent", 5, "en")).toBe("5% Life");
   expect(formatOtherCost("ESPercentPerMinute", 120, "zh-CN")).toBe("2%/s 护盾");
 });
+
+test("BuildCardGrid HTTP mode calculates multiple cards independently without getting stuck loading", async () => {
+  const reqB = pendingRequest<EvalReport>();
+  const reqC = pendingRequest<EvalReport>();
+  const evalMock = mock((spec: BuildSpec, _metrics: unknown, signal?: AbortSignal) => {
+    if (spec.level === 22) return reqB.wait(signal);
+    if (spec.level === 33) return reqC.wait(signal);
+    return Promise.resolve(evaluation(50));
+  });
+  await using app = createWorkbench({ eval: evalMock });
+  const stageA = createBlankStage({ ...createBlankBuild("Warrior"), level: 11 }, "Stage 1");
+  const stageB = createBlankStage({ ...createBlankBuild("Witch"), level: 22, skill_level: ["Multi", 20] }, "Stage 1");
+  const stageC = createBlankStage({ ...createBlankBuild("Ranger"), level: 33, skill_level: ["Single", 20] }, "Stage 1");
+  window.localStorage.setItem(
+    WORKSPACE_STORAGE_KEY,
+    JSON.stringify({
+      activeId: "bd_a",
+      builds: [
+        { id: "bd_a", name: "Active", updatedAt: 1, activeStageId: stageA.id, stages: [stageA] },
+        { id: "bd_b", name: "Card B", updatedAt: 2, activeStageId: stageB.id, stages: [stageB] },
+        { id: "bd_c", name: "Card C", updatedAt: 3, activeStageId: stageC.id, stages: [stageC] },
+      ],
+    }),
+  );
+  await app.render(h(BuildPage));
+  const calcButtons = () =>
+    [...app.queryAll<HTMLButtonElement>("button")].filter(
+      (b) => b.textContent?.trim() === en["library.calcSummary"],
+    );
+  expect(calcButtons()).toHaveLength(2);
+  // Trigger Card C first, then Card B while Card C is still pending.
+  await edit(() => calcButtons()[0]!.click());
+  await edit(() => calcButtons()[0]!.click());
+  expect(app.queryAll('[aria-busy="true"]')).toHaveLength(2);
+  await reqC.resolve(evaluation(333));
+  await reqB.resolve(evaluation(222));
+  expect(app.queryAll('[aria-busy="true"]')).toHaveLength(0);
+  expect(app.container.textContent).toContain("333");
+  expect(app.container.textContent).toContain("222");
+});
