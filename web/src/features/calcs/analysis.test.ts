@@ -433,8 +433,13 @@ test("inspectSources and overviewSupportCount prefer Core-normalized report.link
   ]);
 });
 
-test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () => {
+test("Coverage reason labels resolve to non-empty trilingual text", () => {
   for (const key of [
+    "inapplicable_support",
+    "conflicting_support_types",
+    "duplicate_global_support",
+    "conflicting_duplicate_buff",
+    "unmodeled_buff_support",
     "inhibited_life_cost",
     "unmodeled_full_es_bypass",
     "no_active_shade", "no_active_minion", "no_control_hit", "no_matching_limit", "no_damaging_action", "no_projectile",
