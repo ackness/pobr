@@ -24,10 +24,16 @@ function SkillControls() {
   const { t } = useI18n();
   const manifest = useArtManifest();
   const {
-    build, catalog, localizeSkill, skillGroups, activeSkillGroupId, selectSkillGroup,
+    build, evalReport, catalog, localizeSkill, skillGroups, activeSkillGroupId, selectSkillGroup,
     enemyTier, setEnemyTier, setActiveRoute,
   } = useBuild();
   const activeSkillId = build.skill_level?.[0];
+  const resolvedLevel =
+    evalReport?.skill_level?.[0] === activeSkillId
+      ? evalReport.skill_level[1]
+      : build.linked_group_active_gems?.length
+        ? null
+        : (build.skill_level?.[1] ?? 20);
   const baseId = activeSkillId ? catalog?.skillById.get(activeSkillId)?.base_id : undefined;
   const activeSkillSprite = resolveSkillSprite(manifest, activeSkillId, baseId);
 
@@ -73,7 +79,9 @@ function SkillControls() {
               className="text-xs font-semibold text-fg hover:text-primary truncate block max-w-full text-left cursor-pointer"
             >
               {activeSkillId
-                ? `${localizeSkill(activeSkillId)} Lv.${build.skill_level?.[1] ?? 20}`
+                ? resolvedLevel != null
+                  ? `${localizeSkill(activeSkillId)} Lv.${resolvedLevel}`
+                  : localizeSkill(activeSkillId)
                 : t("overview.diagNoSkill")}
             </Action>
           )}

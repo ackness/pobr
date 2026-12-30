@@ -36,7 +36,7 @@ export async function evaluateGroups(
 ) {
   if (!selected.length) return null;
   const patches: SimulationPatch[][] = selected.map(({ group, gem }) => [
-    { op: "set_skill_group", ...groupFields(build, group, gem) },
+    { op: "set_skill_group", ...groupFields(build, group, gem), edit_active_group: false },
   ]);
   const result = await evalBatch(patches, [...metrics], signal);
   if (!result) return null;

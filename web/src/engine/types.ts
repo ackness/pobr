@@ -316,6 +316,7 @@ export type SimulationPatch =
       linked_support_levels: Array<[string, number]>;
       linked_group_actives?: string[];
       linked_group_active_gems?: Array<[string, number, boolean]>;
+      edit_active_group?: boolean;
       active_minion?: BuildSpec["active_minion"];
       has_squire: boolean;
     }

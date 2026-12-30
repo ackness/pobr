@@ -80,6 +80,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
         skill_quality: 17,
         skill_set_index: 2,
         linked_supports: [],
+        edit_active_group: false,
       },
     ],
     [
@@ -89,6 +90,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
         linked_supports: ["S"],
         linked_support_levels: [["S", 3]],
         linked_group_actives: ["First", "Second"],
+        edit_active_group: false,
       },
     ],
   ]);

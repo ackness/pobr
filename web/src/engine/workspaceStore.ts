@@ -124,7 +124,7 @@ const stringPair = (v: unknown) => strings(v) && v.length === 2;
 const namedValue = (v: unknown) => Array.isArray(v) && v.length === 2 && isText(v[0]) && Number.isFinite(v[1]);
 const activeGemTuple = (v: unknown) =>
   Array.isArray(v) && v.length === 3 && isText(v[0]) &&
-  Number.isInteger(v[1]) && v[1] >= 0 && v[1] <= 0xffff_ffff && isBoolean(v[2]);
+  Number.isInteger(v[1]) && v[1] >= 0 && v[1] <= 255 && isBoolean(v[2]);
 const indexedPair = (v: unknown) => Array.isArray(v) && v.length === 2 && Number.isInteger(v[0]);
 const numbers = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every(Number.isFinite);
 const integers = (v: unknown) => Array.isArray(v) && v.every(Number.isInteger);

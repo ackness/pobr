@@ -38,7 +38,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   stage.build.socketed_skills = ["First", "Second"];
   stage.build.skill_detached_from_meta = true;
   stage.build.linked_group_actives = ["First", "Second"];
-  stage.build.linked_group_active_gems = [["First", 10, false], ["Second", 20, true]];
+  stage.build.linked_group_active_gems = [["First", 0, false], ["Second", 255, true]];
   stage.build.linked_group_supports = [["SupportArcaneSurgePlayer", 1]];
   stage.build.buff_group_actives = { Second: ["First", "Second"] };
   stage.build.flask_unique = { Flask: false };
@@ -123,6 +123,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { linked_group_active_gems: null }, { linked_group_active_gems: "First" },
       { linked_group_active_gems: [["First", 10]] }, { linked_group_active_gems: [["First", "10", false]] },
       { linked_group_active_gems: [["First", 10.5, false]] }, { linked_group_active_gems: [["First", -1, false]] },
+      { linked_group_active_gems: [["First", 256, false]] },
       { linked_group_active_gems: [["First", 10, "false"]] }, { linked_group_active_gems: [[1, 10, false]] },
       { linked_group_supports: null }, { linked_group_supports: "Support" }, { linked_group_supports: [["Support", "1"]] },
       { skill_detached_from_meta: "true" }, { skill_detached_from_meta: 1 },

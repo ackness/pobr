@@ -3,6 +3,7 @@ import { Window } from "happy-dom";
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BuildPage } from "../features/build/BuildPage";
+import { ResultsRail } from "../features/results/ResultsRail";
 import { ComparePanel } from "../features/compare/ComparePanel";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
 import { BasePicker } from "../features/items/BasePicker";
@@ -72,6 +73,8 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
     DOMParser: dom.DOMParser,
     HTMLFieldSetElement: dom.HTMLFieldSetElement,
     MutationObserver: dom.MutationObserver,
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+    cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) => url === "/data/ui-catalog.json"
       ? Response.json({
@@ -2304,4 +2307,50 @@ test("multi-active support-granted groups delegate host selection to Core via li
   const soloArcGroup: ParsedSkillGroup = { ...pobGroups[0], gems: [gem("ArcPlayer", 20)] };
   expect(applySkillGroupToBuild(wolfArcBuild, soloArcGroup, grantCatalog).linked_group_active_gems).toBeUndefined();
   expect(applySkillGroupToBuild(wolfArcBuild, undefined, grantCatalog).linked_group_active_gems).toBeUndefined();
+});
+
+test("ResultsRail omits placeholder grant level before Core normalizes and renders EvalReport skill_level", async () => {
+  const pendingEval = pendingRequest<EvalReport>();
+  const singleBlaspGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    id: "g-blasp-single",
+    mainActiveSkill: 3,
+    gems: [
+      gem("BlasphemyPlayer", 14),
+      gem("DespairPlayer", 20),
+      gem("SupportDoedresUndoingPlayer", 1, 0, true),
+    ],
+  };
+  const baseBuild = {
+    ...createBlankBuild(),
+    skill_level: ["ChaosFrogExplosionPlayer", 14] as [string, number],
+    skill_parent: "BlasphemyPlayer",
+    linked_supports: ["SupportDoedresUndoingPlayer"],
+    linked_group_actives: ["BlasphemyPlayer", "DespairPlayer"],
+    linked_group_active_gems: [
+      ["BlasphemyPlayer", 14, false],
+      ["DespairPlayer", 20, false],
+    ] as Array<[string, number, boolean]>,
+  };
+  const ws = createBlankWorkspace("GrantLevel");
+  ws.builds[0].stages[0].build = baseBuild;
+  ws.builds[0].stages[0].skillGroups = [singleBlaspGroup];
+  ws.builds[0].stages[0].activeSkillGroupId = singleBlaspGroup.id;
+  await using app = createWorkbench({
+    eval: mock((_build, _metrics, signal) => pendingEval.wait(signal)),
+  });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(ResultsRail));
+  await edit(() => { void tabs.a.runEval(); });
+  const pendingText = app.container.textContent ?? "";
+  expect(pendingText).toContain("ChaosFrogExplosionPlayer");
+  expect(pendingText).not.toContain("Lv.14");
+
+  await pendingEval.resolve({
+    ...evaluation(2886),
+    skill_level: ["ChaosFrogExplosionPlayer", 20],
+  });
+  const settledText = app.container.textContent ?? "";
+  expect(settledText).toContain("ChaosFrogExplosionPlayer Lv.20");
+  expect(settledText).not.toContain("Lv.14");
 });

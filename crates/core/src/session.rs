@@ -35,6 +35,10 @@ pub enum BuildPatch {
         linked_group_actives: Vec<String>,
         #[serde(default)]
         linked_group_active_gems: Vec<(String, u8, bool)>,
+        /// True when editing the active group's gems in place; false (default) when selecting
+        /// another already-socketed skill group (e.g. Full DPS batch switching).
+        #[serde(default)]
+        edit_active_group: bool,
         active_minion: Option<(String, u16, u8)>,
         has_squire: bool,
     },
@@ -158,6 +162,9 @@ pub struct EvalReport {
     /// remains distinct from older responses omitting this field).
     #[serde(default)]
     pub linked_supports: Vec<String>,
+    /// Core-normalized active skill `(effect_id, level)` after multi-active grant host resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_level: Option<(String, u16)>,
     /// Resolved input slots, only requested by the interactive inspection view.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_stats: BTreeMap<String, Vec<StatSlot>>,
@@ -498,6 +505,7 @@ impl Session {
         // Capture normalized active-group supports before `eval_core` drains `projects_buff` links.
         let linked_supports = build.linked_supports.clone();
         let (out, map) = self.eval_core(&mut build, metrics);
+        let skill_level = build.skill_level.clone();
         let derived_conditions = UI_DERIVED_CONDS
             .iter()
             .copied()
@@ -522,6 +530,7 @@ impl Session {
             relevant_vars,
             source_stats,
             linked_supports,
+            skill_level,
             complete: out.resolved.coverage_gate.is_complete(),
             metrics: map,
             coverage_gate: out.resolved.coverage_gate,
@@ -759,7 +768,14 @@ fn apply_patch_with_pack(
     {
         return;
     }
-    let prev_set_group = matches!(patch, BuildPatch::SetSkillGroup { .. }).then(|| {
+    let prev_set_group = matches!(
+        patch,
+        BuildPatch::SetSkillGroup {
+            edit_active_group: true,
+            ..
+        }
+    )
+    .then(|| {
         let prev_supports = match group_ctx.as_ref() {
             Some(ctx) => ctx.supports.iter().map(|(s, _)| s.clone()).collect(),
             None => build.linked_supports.clone(),
@@ -805,11 +821,15 @@ fn apply_patch_with_pack(
     {
         build.socketed_supports.remove(i);
     }
-    if matches!(patch, BuildPatch::SetSkillGroup { .. }) {
+    if let BuildPatch::SetSkillGroup {
+        edit_active_group, ..
+    } = patch
+    {
         if let Some(pack) = pack {
             crate::resolve::gems::normalize_grant_host(build, pack);
         }
-        if let Some(parent) = build.skill_parent.as_deref()
+        if *edit_active_group
+            && let Some(parent) = build.skill_parent.as_deref()
             && !(build.skill_detached_from_meta && build.meta_links.contains_key(parent))
         {
             build.active_buff_supports.retain(|(bf, _)| bf != parent);
@@ -832,37 +852,43 @@ fn apply_patch_with_pack(
         return;
     };
     match patch {
-        BuildPatch::SetSkillGroup { .. } => {
+        BuildPatch::SetSkillGroup {
+            edit_active_group, ..
+        } => {
             let prev_ctx = group_ctx.take();
             let next_ctx = GroupLinkContext::capture(build, pack);
-            if let Some((prev_supports, prev_single)) = prev_set_group
-                && tracks_socketed_supports
-            {
-                let same_group = match (&prev_ctx, &next_ctx) {
-                    (Some(prev), Some(next)) => prev.actives == next.actives,
-                    (None, None) => {
-                        prev_single.is_some() && prev_single == single_group_identity(build)
+            if *edit_active_group {
+                if let Some((prev_supports, prev_single)) = prev_set_group
+                    && tracks_socketed_supports
+                {
+                    let same_group = match (&prev_ctx, &next_ctx) {
+                        (Some(prev), Some(next)) => prev.actives == next.actives,
+                        (None, None) => {
+                            prev_single.is_some() && prev_single == single_group_identity(build)
+                        }
+                        _ => false,
+                    };
+                    if same_group {
+                        apply_socketed_support_diff(
+                            &mut build.socketed_supports,
+                            &prev_supports,
+                            &build.linked_supports,
+                        );
                     }
-                    _ => false,
-                };
-                if same_group {
-                    apply_socketed_support_diff(
-                        &mut build.socketed_supports,
-                        &prev_supports,
-                        &build.linked_supports,
-                    );
                 }
-            }
-            if let (Some(prev), Some(next)) = (&prev_ctx, &next_ctx)
-                && prev.actives == next.actives
-            {
-                let before = prev.project_buff_supports(build, pack);
-                let after = next.project_buff_supports(build, pack);
-                apply_group_buff_diff(&mut build.active_buff_supports, &before, &after);
+                if let (Some(prev), Some(next)) = (&prev_ctx, &next_ctx)
+                    && prev.actives == next.actives
+                {
+                    let before = prev.project_buff_supports(build, pack);
+                    let after = next.project_buff_supports(build, pack);
+                    apply_group_buff_diff(&mut build.active_buff_supports, &before, &after);
+                }
             }
             *group_ctx = next_ctx;
             build.normalize_linked_group_links(pack);
-            sync_projected_buff_supports(build, pack);
+            if *edit_active_group {
+                sync_projected_buff_supports(build, pack);
+            }
         }
         BuildPatch::LinkSupport { id, buffs } if link_targets_main => {
             if !build.linked_supports.contains(id) {
@@ -906,6 +932,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
             linked_support_levels,
             linked_group_actives,
             linked_group_active_gems,
+            edit_active_group: _,
             active_minion,
             has_squire,
         } => {
