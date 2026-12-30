@@ -243,7 +243,7 @@ function validStage(s: BuildStageEntry) {
     optionalMap(b.buff_group_actives, strings) &&
     optionalMap(b.duplicate_buff_groups, (groups) => Array.isArray(groups) && groups.length >= 2 &&
       groups.every((v) => indexedPair(v) && v[0] >= 0 && v[0] <= 0xffff_ffff && validGroup(v[1]))) &&
-    [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports, b.linked_group_actives]
+    [b.socketed_skills, b.socketed_supports, b.standalone_banners, b.corrupted_buffs, b.linked_supports, b.linked_group_actives]
       .every((v) => optionalList(v, isText)) &&
     optionalList(b.linked_group_active_gems, activeGemTuple) &&
     [b.linked_support_levels, b.linked_group_supports, b.active_buffs, b.active_buff_qualities]

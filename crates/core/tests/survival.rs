@@ -7,10 +7,10 @@ use common::{
     activate, add_passives, add_stat, approx, approx_eps, assert_complete, assert_only_reason,
     assert_pack, assert_pack_values, assert_reason, assert_values, assert_values_eps, checked,
     complete_metrics, equip_armour, eval_build, eval_pack, link_buff, load_pack, pack_eval,
-    passive_build, passive_pkt, set_var, with_condition,
+    passive_build, passive_pkt, set_var, spell, with_condition,
 };
 
-use pobr_core::{BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
+use pobr_core::{BuildSpec, ConditionKey, DamageType, EvalReport, MetricId::*, SlotKind};
 
 const BODY_ARMOUR: &str = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
 
@@ -196,15 +196,26 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
     ];
     let mut b = passive_build("resists", &resists);
     b.base_armour = 10_000.;
-    // Despair leaves 20% chaos resistance. Ignoring lightning mitigation does not lower the stat.
+    // Despair leaves 20% chaos resistance. Ignoring lightning mitigation keeps the panel stat.
     let expected = [
         (MaxLife, 800.),
         (Armour, 10_400.),
+        (LightningRes, 50.),
         (ChaosRes, 20.),
         (FireMaxHit, 1600.),
         (LightningMaxHit, 800.),
     ];
     assert_values(b.clone(), expected);
+    // Player panel resistance floors at -200% even when raw negative sources go lower.
+    let mut neg = passive_build(
+        "doryani_floor",
+        &[
+            ("base_lightning_damage_resistance_%", -190.),
+            ("lightning_resistance_does_not_apply_to_lighting_damage", 1.),
+        ],
+    );
+    neg.scenario.base_resistance_penalty = -60.;
+    assert_values(neg, [(LightningRes, -200.), (LightningMaxHit, 1000.)]);
     // Convert 20% to double Armour and share the same 1000 base Life with ES.
     let es = "maximum_life_%_to_convert_to_maximum_energy_shield";
     let scaling = [
@@ -217,6 +228,73 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
         add_stat(&mut state, "split", es, pct);
         assert_values(state, [(MaxLife, life), (Armour, armour), (MaxEs, shield)]);
     }
+}
+
+#[test]
+fn no_resistance_and_max_resistance_override_follow_element_scopes() {
+    // Veil of the Night zeroes elemental panel + mitigation resistances without touching Chaos.
+    let mut veil = passive_build(
+        "veil",
+        &[
+            ("base_resist_all_elements_%", 80.),
+            ("base_chaos_damage_resistance_%", 25.),
+            ("your_elemental_resistances_do_not_exist", 1.),
+            (
+                "support_seraphs_heart_enemy_hits_%_chance_to_treat_all_resistances_as_90%",
+                100.,
+            ),
+            ("enemies_in_presence_lightning_resist_equal_to_yours", 1.),
+        ],
+    );
+    veil.spell_base = Some(spell(&[DamageType::Lightning], 100.));
+    veil.scenario.base_resistance_penalty = -60.;
+    veil.scenario.enemy_resists = [0., 0., 0., 50., 0.];
+    assert_values(
+        veil,
+        [
+            (FireRes, 0.),
+            (ColdRes, 0.),
+            (LightningRes, 0.),
+            (ChaosRes, 25.),
+            (FireMaxHit, 1000.),
+            (ChaosMaxHit, 10_000.),
+            (MainHandAvgHit, 100.), // enemy lightning res matches 0%
+        ],
+    );
+
+    // Sibling lightning-only no-resistance zeroes only Lightning.
+    let mut no_lit = passive_build(
+        "no_lit",
+        &[
+            ("base_resist_all_elements_%", 50.),
+            ("your_lightning_resistance_does_not_exist", 1.),
+        ],
+    );
+    no_lit.scenario.base_resistance_penalty = 0.;
+    assert_values(no_lit, [(FireRes, 50.), (ColdRes, 50.), (LightningRes, 0.)]);
+
+    // Loreweave overrides max resistances to 63% across Fire/Cold/Lightning/Chaos while CI keeps 100%.
+    let mut loreweave = passive_build(
+        "loreweave",
+        &[
+            ("base_resist_all_elements_%", 160.),
+            ("base_chaos_damage_resistance_%", 80.),
+            ("additional_maximum_all_elemental_resistances_%", 5.),
+            ("override_maximum_damage_resistance_%", 63.),
+        ],
+    );
+    loreweave.scenario.base_resistance_penalty = -60.;
+    assert_values(
+        loreweave.clone(),
+        [
+            (FireRes, 63.),
+            (ColdRes, 63.),
+            (LightningRes, 63.),
+            (ChaosRes, 63.),
+        ],
+    );
+    add_stat(&mut loreweave, "ci", "keystone_chaos_inoculation", 1.);
+    assert_values(loreweave, [(FireRes, 63.), (ChaosRes, 100.)]);
 }
 
 #[test]

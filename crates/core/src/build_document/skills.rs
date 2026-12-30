@@ -104,6 +104,7 @@ impl BuildSpec {
 
     pub(crate) fn remove_buff(&mut self, id: &str) {
         self.meta_links.remove(id);
+        self.standalone_banners.remove(id);
         self.active_buffs.retain(|(s, _)| s != id);
         self.active_buff_qualities.retain(|(s, _)| s != id);
         self.active_buff_supports.retain(|(s, _)| s != id);
@@ -918,7 +919,7 @@ fn collect_group_buffs<'a>(
         };
         let level = pack.and_then(|p| p.find_skill_level(id, 0, gem.level));
         if secondary || set.is_buff(level, in_demon_form) {
-            if !register_group_buff(b, group_idx, group, rpn, gem, &mut buffs, seen) {
+            if !register_group_buff(b, pack, (group_idx, group), rpn, gem, &mut buffs, seen) {
                 continue;
             }
         } else if !is_owner {
@@ -937,8 +938,8 @@ fn collect_group_buffs<'a>(
 
 fn register_group_buff<'a>(
     b: &mut BuildSpec,
-    group_idx: usize,
-    group: &'a SkillGroup,
+    pack: Option<&GamePack>,
+    (group_idx, group): (usize, &'a SkillGroup),
     rpn: Option<&GroupRpn<'a>>,
     gem: &'a Gem,
     buffs: &mut Vec<&'a String>,
@@ -949,6 +950,13 @@ fn register_group_buff<'a>(
     if let Some((host, _)) = b.meta_links.get(id)
         && first_active.is_none_or(|g| g.skill_id != *host)
     {
+        // A standalone copy of an Enduring Legacy banner still plants at full magnitude when active.
+        if pack
+            .and_then(|p| p.buff_set(id))
+            .is_some_and(|(_, ss)| crate::resolve::has_ci(&ss.skill_types, "Banner"))
+        {
+            b.standalone_banners.insert(id.clone());
+        }
         return false;
     }
     let current = SeenBuff {

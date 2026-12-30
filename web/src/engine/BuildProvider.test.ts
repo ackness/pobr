@@ -637,7 +637,24 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   expect(legacyBuild.meta_links).toEqual({
     WarBannerReservationPlayer: ["EnduringLegacyReservationPlayer", 20],
   });
+  expect(legacyBuild.standalone_banners).toBeUndefined();
   expect(legacyBuild.active_buffs).toEqual([["WarBannerReservationPlayer", 20], ["Herald", 20]]);
+
+  const standaloneWar: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "standalone-war",
+    gems: [gem("WarBannerReservationPlayer", 20)],
+  };
+  const dualBannerBuild = syncSkillGroups(
+    legacyBuild,
+    [legacyGroup, standaloneWar],
+    [standaloneWar],
+    index,
+  );
+  expect(dualBannerBuild.standalone_banners).toEqual(["WarBannerReservationPlayer"]);
+  expect(
+    syncSkillGroups(dualBannerBuild, [legacyGroup], [standaloneWar], index).standalone_banners,
+  ).toBeUndefined();
 
   for (const hostId of ["MetaCastWhenStunnedPlayer", "MetaCastWhileChannellingPlayer"]) {
     const triggerGroup: ParsedSkillGroup = {

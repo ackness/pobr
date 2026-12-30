@@ -190,6 +190,7 @@ pub enum FlagId {
     EnemyCannotRechargeEs,
     EnemyLightningResEqualsYours,
     NoLightningResForLightning,
+    NoResistance,
     CritCullingStrike,
     FullManaOnLowMana,
     FullLifeOnLowLife,
@@ -758,6 +759,7 @@ impl ModKey {
                     Self::CrossbowBolts
                         | Self::EnergyShield
                         | Self::BaseCritChance
+                        | Self::MaxResist
                         | Self::MaxBlock
                         | Self::MaxEvade
                         | Self::MaxPhysDamageReduction

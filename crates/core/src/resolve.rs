@@ -3342,7 +3342,7 @@ impl<'a> ResolveCtx<'a> {
         let mut curse_count = 0;
         let mut legacy_banner_active = false;
         let mut main_legacy_active = false;
-        let mut max_banner_pct = None::<f64>;
+        let mut active_banner_pcts = Vec::<f64>::new();
         let mut refractive = RefractivePlating::default();
         let mut qual_map = BTreeMap::new();
         for (id, q) in &self.out.active_buff_qualities {
@@ -3551,6 +3551,7 @@ impl<'a> ResolveCtx<'a> {
                 eff_aura += local;
                 self.out.resolved_slots += usize::from(local != 0.);
             }
+            let planted_standalone = banner_planted && self.out.standalone_banners.contains(&eff);
             let buff_pct = if is_banner && !inactive_banner {
                 let spec = [
                     ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
@@ -3563,10 +3564,15 @@ impl<'a> ResolveCtx<'a> {
                 .into_iter()
                 .find_map(|(k, v)| lv_rec.level_stats.iter().any(|(s, _)| s == k).then_some(v))
                 .unwrap_or(0.0);
-                let legacy_mult =
-                    legacy.map_or(1., |(_, aura_pen, _)| (1. + aura_pen / 100.).max(0.));
+                // When a standalone copy of the same banner is also planted, its unpenalized
+                // aura supersedes Enduring Legacy's reduced-magnitude copy (same banner never stacks).
+                let legacy_mult = if planted_standalone {
+                    1.
+                } else {
+                    legacy.map_or(1., |(_, aura_pen, _)| (1. + aura_pen / 100.).max(0.))
+                };
                 let m = (100. + eff_aura + gen_b + spec).max(0.) * legacy_mult;
-                max_banner_pct = Some(max_banner_pct.map_or(m, |c| c.max(m)));
+                active_banner_pcts.push(m);
                 m
             } else if is_aura {
                 (100. + eff_aura).max(0.)
@@ -3653,7 +3659,9 @@ impl<'a> ResolveCtx<'a> {
                     }
                 }
             }
-            if let Some((_, _, area_pen)) = legacy {
+            if let Some((_, _, area_pen)) = legacy
+                && !planted_standalone
+            {
                 local.bind(
                     &global_slot("enduring_legacy_banner_area_of_effect_+%_final", area_pen),
                     ss,
@@ -3833,8 +3841,12 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         refractive.emit(self);
-        if let Some(pct) = max_banner_pct {
-            let res = (banner_res_all * pct / 100.).floor();
+        if !active_banner_pcts.is_empty() {
+            // Each distinct active banner applies its own buff with floor-rounded passive grants.
+            let res: f64 = active_banner_pcts
+                .iter()
+                .map(|&pct| (banner_res_all * pct / 100.).floor())
+                .sum();
             if res > 0.0 {
                 let dom = SourceDomain::Skill {
                     effect_id: "BannerResistAll".into(),
@@ -3845,7 +3857,10 @@ impl<'a> ResolveCtx<'a> {
             }
             let banner_life_regen =
                 self.strip_sum("base_banner_life_regeneration_rate_per_minute_%_to_apply");
-            let regen = (banner_life_regen * pct / 100.).floor();
+            let regen: f64 = active_banner_pcts
+                .iter()
+                .map(|&pct| (banner_life_regen * pct / 100.).floor())
+                .sum();
             if regen > 0.0 {
                 let dom = SourceDomain::Skill {
                     effect_id: "BannerLifeRegen".into(),

@@ -425,7 +425,6 @@ struct SurvivalState {
 
 struct ResistMitigation {
     hit_resists: [f64; 4],
-    raw_lit_res: f64,
     res90: [f64; 4],
     max_hit_res: [f64; 4],
 }
@@ -483,6 +482,9 @@ impl<'a> SurvivalPass<'a> {
 
     fn uncapped_resistance(&self, view: ModView<'_>, dt: DamageType) -> f64 {
         use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
+        if view.flag(F::NoResistance, TM::damage_ctx(dt)) {
+            return 0.;
+        }
         let penalty = if dt == D::Chaos {
             0.
         } else {
@@ -504,8 +506,8 @@ impl<'a> SurvivalPass<'a> {
             return 100.;
         }
         let max_res =
-            (75. + Self::resist_eval(view, dt, K::MaxResist, K::ShareMaxResist, 0.)).clamp(0., 90.);
-        self.uncapped_resistance(view, dt).min(max_res)
+            Self::resist_eval(view, dt, K::MaxResist, K::ShareMaxResist, 75.).clamp(0., 90.);
+        self.uncapped_resistance(view, dt).clamp(-200., max_res)
     }
 
     fn refresh_uncapped_resists(&mut self) {
@@ -1072,19 +1074,24 @@ impl<'a> SurvivalPass<'a> {
         let v = self.mods.view(TargetSel::Player, &self.snap);
         let luck = v.base(K::DeflectChanceLuck, none);
         self.out.deflect_chance = self.snap.deflect_chance.map(|pct| reroll(pct, luck));
-        let raw_lit_res = resists[2];
+        // Hit-only mitigation rules leave the character sheet and offensive scaling intact.
+        self.out.resists = resists;
         let no_lit_res = v.flag(F::NoLightningResForLightning, none);
         if no_lit_res {
             resists[2] = 0.;
         }
-        self.out.resists = resists;
         self.s.res90_chance = (v.base(K::TreatResistsAs90Chance, none) / 100.).clamp(0., 1.);
-        let mut res90 = [
-            90.,
-            90.,
-            if no_lit_res { 0. } else { 90. },
-            if self.s.keys.ci { 100. } else { 90. },
-        ];
+        let mut res90 = NON_PHYS.map(|dt| {
+            if dt == DamageType::Chaos && self.s.keys.ci {
+                100.
+            } else if v.flag(F::NoResistance, TM::damage_ctx(dt))
+                || (dt == DamageType::Lightning && no_lit_res)
+            {
+                0.
+            } else {
+                90.
+            }
+        });
         // Enemy penetration applies only to hits, after capping the player's resistances.
         use crate::ScenarioVar as V;
         for (i, var) in [
@@ -1108,7 +1115,6 @@ impl<'a> SurvivalPass<'a> {
         };
         ResistMitigation {
             hit_resists: resists,
-            raw_lit_res,
             res90,
             max_hit_res,
         }
@@ -1344,11 +1350,7 @@ impl<'a> SurvivalPass<'a> {
         }
     }
 
-    fn settle_recovery_and_block(
-        &mut self,
-        eternal_life: bool,
-        raw_lit_res: f64,
-    ) -> (f64, [f64; 5]) {
+    fn settle_recovery_and_block(&mut self, eternal_life: bool) -> (f64, [f64; 5]) {
         use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
         let none = TM::NONE;
         let v = self.mods.view(TargetSel::Player, &self.snap);
@@ -1408,7 +1410,7 @@ impl<'a> SurvivalPass<'a> {
         self.out.block_chance = block_chance;
         self.snap.base_life_regen = base_life_regen;
         self.snap.block_chance = block_chance;
-        self.snap.lightning_resist = raw_lit_res;
+        self.snap.lightning_resist = self.out.resists[2];
         (block_dmg_taken, prevented)
     }
 
@@ -1476,8 +1478,7 @@ impl<'a> SurvivalPass<'a> {
         let mut setup = self.build_hit_pools(skills, active_shade);
         self.s.delayed = setup.delayed;
         let model = self.build_hit_model(setup.elemental, &res);
-        let (block_dmg_taken, prevented) =
-            self.settle_recovery_and_block(setup.eternal_life, res.raw_lit_res);
+        let (block_dmg_taken, prevented) = self.settle_recovery_and_block(setup.eternal_life);
         let hit = self
             .build
             .scenario

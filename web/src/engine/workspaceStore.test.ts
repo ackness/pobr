@@ -36,6 +36,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   const [stage] = stages;
   const other = createBlankStage(stage.build, "B");
   stage.build.socketed_skills = ["First", "Second"];
+  stage.build.standalone_banners = ["WarBannerReservationPlayer"];
   stage.build.skill_detached_from_meta = true;
   stage.build.linked_group_actives = ["First", "Second"];
   stage.build.linked_group_active_gems = [["First", 0, false], ["Second", 255, true]];
@@ -119,6 +120,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       ].map(withProvenance),
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
       { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
+      { standalone_banners: null }, { standalone_banners: "War" }, { standalone_banners: ["War", 1] },
       { linked_group_actives: null }, { linked_group_actives: "First" }, { linked_group_actives: ["First", 1] },
       { linked_group_active_gems: null }, { linked_group_active_gems: "First" },
       { linked_group_active_gems: [["First", 10]] }, { linked_group_active_gems: [["First", "10", false]] },

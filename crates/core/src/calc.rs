@@ -302,6 +302,10 @@ pub struct BuildSpec {
     /// Socketed child effect -> owning meta gem and its level.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_links: BTreeMap<String, (String, u16)>,
+    /// Enabled standalone banner buff IDs that also appear in `meta_links`; when `BannerPlanted`
+    /// is active, the standalone planted copy supersedes Enduring Legacy's reduced-magnitude copy.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub standalone_banners: BTreeSet<String>,
     pub active_buffs: Vec<(String, u16)>,
     pub active_buff_qualities: Vec<(String, u16)>,
     /// Secondary supports linked to active persistent buffs / auras / curses `(buff_effect_id, support_effect_id)`.
@@ -506,6 +510,7 @@ impl Default for BuildSpec {
             linked_group_active_gems: Vec::new(),
             linked_group_supports: Vec::new(),
             meta_links: BTreeMap::new(),
+            standalone_banners: BTreeSet::new(),
             active_buffs: Vec::new(),
             active_buff_qualities: Vec::new(),
             active_buff_supports: Vec::new(),

@@ -4778,9 +4778,10 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
         (StunThreshold, 2500.0), // 2000 life + 50% of 1000 mana
         (FlaskRecoveryMult, 130.0),
         (CharmUtilityMult, 0.0),
-        (Armour, 500.0),         // 50 spirit * 10
-        (LightningRes, 0.0),     // player lightning res ignored
-        (MainHandAvgHit, 160.0), // enemy lightning res = -60% => 1.6x
+        (Armour, 500.0),           // 50 spirit * 10
+        (LightningRes, -60.0),     // panel stat stays -60% while lightning mitigation uses 0%
+        (LightningMaxHit, 2500.0), // 2000 life + 500 ES unscaled by -60% lightning res
+        (MainHandAvgHit, 160.0),   // enemy lightning res = -60% => 1.6x
     ];
     assert_values(keystones, expected);
 }

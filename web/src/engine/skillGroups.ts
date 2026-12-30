@@ -332,6 +332,29 @@ function compareBuffSources(
 }
 
 // Update only changed group projections in place while preserving manual buff order and removals.
+function syncMetaAndStandaloneBanners(
+  build: BuildSpec,
+  rawMetaLinks: NonNullable<BuildSpec["meta_links"]>,
+  activeBuffs: BuildSpec["active_buffs"],
+  activeEntries: ReadonlyArray<{ group: ParsedSkillGroup; effects: { owner?: ParsedGemMeta; buffs: ParsedGemMeta[] } }>,
+  catalog: CatalogIndex,
+  suppressed: ReadonlySet<string>,
+): void {
+  const metaLinks = filterMetaLinks(rawMetaLinks, activeBuffs);
+  build.meta_links = metaLinks;
+  const standalone = new Set<string>();
+  for (const { group, effects: { owner, buffs } } of activeEntries) {
+    for (const gem of buffs) {
+      const id = gem.skillId;
+      if (isGroupBuffSuppressed(suppressed, group.id, id)) continue;
+      if (!metaLinks[id] || metaLinks[id][0] === owner?.skillId) continue;
+      if (catalog.skillById.get(id)?.types?.includes("Banner")) standalone.add(id);
+    }
+  }
+  if (standalone.size) build.standalone_banners = [...standalone].sort();
+  else delete build.standalone_banners;
+}
+
 export function syncSkillGroups(
   prev: BuildSpec, groups: readonly ParsedSkillGroup[], changed: readonly Group[],
   catalog: CatalogIndex | null, set = 1,
@@ -396,7 +419,7 @@ export function syncSkillGroups(
   );
   const auditConflictIds = new Set([...changedIds, ...prevConflictIds, ...Object.keys(prev.duplicate_buff_groups ?? {})]);
   if (!auditConflictIds.size) {
-    build.meta_links = filterMetaLinks(rawMetaLinks, prev.active_buffs);
+    syncMetaAndStandaloneBanners(build, rawMetaLinks, prev.active_buffs, activeEntries, catalog, suppressed);
     return build;
   }
   const allGroupIds = new Set([...groupActiveSkillIds(groups), ...changedIds]);
@@ -462,7 +485,7 @@ export function syncSkillGroups(
     build.import_unsupported = [...keptUnsup, ...dupConflicts];
   }
   if (!changedIds.size) {
-    build.meta_links = filterMetaLinks(rawMetaLinks, prev.active_buffs);
+    syncMetaAndStandaloneBanners(build, rawMetaLinks, prev.active_buffs, activeEntries, catalog, suppressed);
     return build;
   }
   const groupsLead = (prev.active_buffs?.findIndex(([id]) => allGroupIds.has(id)) ?? -1) <= 0;
@@ -484,7 +507,7 @@ export function syncSkillGroups(
   );
   if (corrupted.size) build.corrupted_buffs = [...corrupted];
   else delete build.corrupted_buffs;
-  build.meta_links = filterMetaLinks(rawMetaLinks, build.active_buffs);
+  syncMetaAndStandaloneBanners(build, rawMetaLinks, build.active_buffs, activeEntries, catalog, suppressed);
   return build;
 }
 

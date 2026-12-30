@@ -219,6 +219,7 @@ export interface BuildSpec {
   socketed_skills?: string[];
   socketed_supports?: string[];
   meta_links?: Record<string, [string, number]>;
+  standalone_banners?: string[];
   trigger_group?: { owner: [string, number]; quality: number; others: [string, number][] };
   skill_nodes?: Record<string, number>;
   skill_parent?: string;

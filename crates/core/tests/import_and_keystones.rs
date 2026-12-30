@@ -4569,7 +4569,7 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
     approx(r.buff_stats["WarBannerPlayer"]["area_mult"], 60.);
 
     // Linking a life-reservation support to Enduring Legacy reserves life for its socketed banner's 60 Spirit.
-    let mut reserved = b;
+    let mut reserved = b.clone();
     reserved.life_reserved_groups.push((
         "EnduringLegacyReservationPlayer".into(),
         20,
@@ -4586,6 +4586,46 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
         r_res.metrics[&LifeBeforeHit],
         r.metrics[&LifeBeforeHit]
     );
+
+    // Distinct active banners each grant their own floored Inspiring Leader resistance & life regen,
+    // while a standalone copy of an Enduring Legacy banner supersedes the reduced aura penalty when planted.
+    let dread = gem_xml("DreadBannerReservationPlayer", 20);
+    let legacy_three = gem_xml("EnduringLegacyReservationPlayer", 20) + &war + &dread + &defiance;
+    let xml_dual = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &legacy_three, &war])],
+    );
+    let mut dual = imp.build(&xml_dual);
+    assert!(
+        dual.standalone_banners
+            .contains("WarBannerReservationPlayer")
+    );
+    dual.packets.push(passive_pkt(
+        "banner_passives",
+        &[
+            ("banner_aura_effect_+%", 40.),
+            ("base_banner_resist_all_elements_%_to_apply", 25.),
+            (
+                "base_banner_life_regeneration_rate_per_minute_%_to_apply",
+                60.,
+            ),
+        ],
+    ));
+    dual.scenario.base_resistance_penalty = -60.;
+    // BannerPlanted OFF: 3 Enduring Legacy banners at 140% * 0.50 = 70% -> 3 * floor(25 * 0.70) = 51% all res.
+    let r_dual_off = eval_pack(pack, dual.clone(), &[FireRes, LifeRegen]);
+    assert_complete(&r_dual_off);
+    approx(r_dual_off.metrics[&FireRes], -9.);
+    approx(r_dual_off.buff_stats["WarBannerPlayer"]["area_mult"], 59.);
+    // BannerPlanted ON: standalone War Banner supersedes Enduring Legacy (140% -> floor(25 * 1.40) = 35%),
+    // while Dread + Defiance stay at 70% (17% each): 35 + 17 + 17 = 69% -> -60 + 69 = +9% fire res.
+    dual.scenario.conditions.insert(ConditionKey::BannerPlanted);
+    let r_dual_on = eval_pack(pack, dual, &[FireRes, LifeRegen]);
+    assert_complete(&r_dual_on);
+    approx(r_dual_on.metrics[&FireRes], 9.);
+    approx(r_dual_on.buff_stats["WarBannerPlayer"]["area_mult"], 100.);
+    assert!(r_dual_on.metrics[&LifeRegen] > r_dual_off.metrics[&LifeRegen]);
 }
 
 #[test]
@@ -9980,14 +10020,18 @@ fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
         r_legacy_dread_r1_deflect.metrics[&Ehp],
     );
 
-    // Turning `BannerPlanted` ON activates the detached main Dread Banner's Refraction II (30% / 20%)
-    // and credits its 2 support slots!
+    // Turning `BannerPlanted` ON activates the detached main Dread Banner's Refraction II (+2 slots)
+    // and supersedes Enduring Legacy's area penalty (-1 slot), restoring full 100% area_mult.
     let r_detached_on =
         checked(imp.eval(prep_defence(b_detached_raw.clone(), 2000., true), metrics));
     assert!(r_detached_on.metrics[&FireMaxHit] > r_detached_off.metrics[&FireMaxHit]);
+    approx(
+        r_detached_on.buff_stats["DreadBannerPlayer"]["area_mult"],
+        100.,
+    );
     assert_eq!(
         r_detached_on.coverage_gate.modeled_slots,
-        r_detached_off.coverage_gate.modeled_slots + 2
+        r_detached_off.coverage_gate.modeled_slots + 1
     );
     let r_detached_on_deflect = checked(imp.eval(prep_defence(b_detached_raw, 0., true), &[Ehp]));
     assert!(r_detached_on_deflect.metrics[&Ehp] > r_detached_off_deflect.metrics[&Ehp]);
