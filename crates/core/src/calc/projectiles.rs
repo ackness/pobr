@@ -147,41 +147,87 @@ impl ModView<'_> {
         if lightning && impact.chains > 0. {
             out.insert("lightning_rod_chain_budget".into(), impact.chains);
         }
-        let Some(path) = scenario
-            .projectile
-            .filter(|_| ctx.matches(T::PROJECTILE, T::NONE))
-        else {
+        if !ctx.matches(T::PROJECTILE, T::NONE) {
             return impact;
-        };
+        }
+        self.settle_collision(
+            ctx,
+            scenario.projectile,
+            cannot_chain,
+            &mut impact,
+            out,
+            gate,
+        );
+        impact
+    }
+
+    fn settle_collision(
+        self,
+        ctx: T,
+        path: Option<ProjectilePath>,
+        cannot_chain: bool,
+        impact: &mut Impact,
+        out: &mut BTreeMap<String, f64>,
+        gate: &mut CoverageGate,
+    ) {
+        let stat = |s| self.base(K::Projectile(s), ctx);
+        let chance = |s| (stat(s) / 100.).clamp(0., 1.);
         let terrain = if cannot_chain || ctx.matches(T::NO_TERRAIN_CHAIN, T::NONE) {
             0.
         } else {
             stat(P::TerrainChance).clamp(0., 100.)
         };
-        let chance = |s| (stat(s) / 100.).clamp(0., 1.);
         let can_pierce = stat(P::CannotPierce) == 0.;
         let can_fork = stat(P::CannotFork) == 0.;
         let pierce_all = can_pierce && stat(P::AlwaysPierce) > 0.;
         let pierces = f64::from(can_pierce) * (stat(P::Pierces) + stat(P::PierceChance) / 100.);
-        let left = pierces - f64::from(path.pierced);
-        let fork = (stat(P::Fork) + chance(P::ForkChance)).clamp(0., f64::from(can_fork));
-        let after_fork = can_pierce && path.forked && stat(P::PierceAfterFork) > 0.;
-        let remaining = impact.chains - f64::from(path.chained);
-        let extra = if cannot_chain {
+        let base_fork = (stat(P::Fork) + chance(P::ForkChance)).clamp(0., f64::from(can_fork));
+        let extra_fork = stat(P::ExtraFork);
+        let extra_chain = if cannot_chain {
             0.
         } else {
             chance(P::ChainChance)
         };
+        let pierce_after_fork = can_pierce && stat(P::PierceAfterFork) > 0.;
+        let emit_common = |out: &mut BTreeMap<String, f64>| {
+            put_positive(out, "terrain_chain_chance_pct", terrain);
+            if pierce_all {
+                out.insert("always_pierce".into(), 1.);
+            } else if can_pierce {
+                put_positive(out, "pierce_targets", stat(P::Pierces));
+            }
+            if pierce_after_fork && can_fork {
+                out.insert("pierce_after_fork".into(), 1.);
+            }
+        };
+
+        let Some(path) = path else {
+            emit_common(out);
+            if !pierce_all && can_pierce {
+                // PoE2 pierce chance is [Surpassing]: >100% overflows into extra pierces.
+                put_positive(out, "pierce_chance_pct", stat(P::PierceChance));
+            }
+            if can_fork && (base_fork > 0. || extra_fork > 0.) {
+                put_positive(out, "fork_chance_pct", 100. * base_fork);
+                put_positive(out, "projectiles_per_fork", 2. + chance(P::ExtraFork));
+            }
+            put_positive(out, "chain_chance_pct", 100. * extra_chain);
+            return;
+        };
+
+        let left = pierces - f64::from(path.pierced);
+        let after_fork = pierce_after_fork && path.forked;
+        let remaining = impact.chains - f64::from(path.chained);
         if (!pierce_all && left <= -1.)
-            || (path.forked && (pierce_all || left >= 1. || fork == 0.))
+            || (path.forked && (pierce_all || left >= 1. || base_fork == 0.))
             || (path.chained > 0
-                && (pierce_all || after_fork || left >= 1. || !path.forked && fork == 1.))
-            || remaining + extra <= -1.
+                && (pierce_all || after_fork || left >= 1. || !path.forked && base_fork == 1.))
+            || remaining + extra_chain <= -1.
             || (path.terrain_chain && terrain == 0.)
         {
             gate.unsupported
                 .log0("scenario", "projectile", "impossible_projectile_path");
-            return impact;
+            return;
         }
         impact.path = Some(path);
         // Conditional chances at this collision, given a valid next target.
@@ -195,21 +241,21 @@ impl ModView<'_> {
         let fork = if path.forked || path.chained > 0 {
             0.
         } else {
-            (1. - pierce) * fork
+            (1. - pierce) * base_fork
         };
-        let chain = (1. - pierce - fork) * (remaining + extra).clamp(0., 1.);
-        let mut put = |name: &str, value| {
-            if value > 0. {
-                out.insert(name.into(), value);
-            }
-        };
-        put("pierce_chance_pct", 100. * pierce);
-        put("fork_chance_pct", 100. * fork);
-        put("chain_chance_pct", 100. * chain);
-        put("terrain_chain_chance_pct", terrain);
-        if can_fork && (fork > 0. || path.forked || stat(P::ExtraFork) > 0.) {
-            put("projectiles_per_fork", 2. + chance(P::ExtraFork));
+        let chain = (1. - pierce - fork) * (remaining + extra_chain).clamp(0., 1.);
+        emit_common(out);
+        put_positive(out, "pierce_chance_pct", 100. * pierce);
+        put_positive(out, "fork_chance_pct", 100. * fork);
+        put_positive(out, "chain_chance_pct", 100. * chain);
+        if can_fork && (fork > 0. || path.forked || extra_fork > 0.) {
+            put_positive(out, "projectiles_per_fork", 2. + chance(P::ExtraFork));
         }
-        impact
+    }
+}
+
+fn put_positive(out: &mut BTreeMap<String, f64>, name: &str, value: f64) {
+    if value > 0. {
+        out.insert(name.into(), value);
     }
 }

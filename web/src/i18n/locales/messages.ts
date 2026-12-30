@@ -1811,6 +1811,17 @@ export const messages = {
     "每次分叉的预期投射物数量",
     "每次分裂的預期投射物數量",
   ],
+  "local.always_pierce": [
+    "Projectiles always pierce",
+    "投射物必定穿透",
+    "投射物必定穿透",
+  ],
+  "local.pierce_targets": ["Targets pierced", "穿透目标数", "穿透目標數"],
+  "local.pierce_after_fork": [
+    "Pierce after forking",
+    "分叉后必定穿透",
+    "分裂後必定穿透",
+  ],
   "local.stage_mana_threshold": ["Mana spent per stage", "每阶段所需魔力消耗", "每階段所需魔力消耗"],
   "local.skill_limit": ["Active skill instance limit", "同时生效数量上限", "同時生效數量上限"],
   "local.object_hit_limit": ["Hits the object can take", "可承受的击中次数上限", "可承受的擊中次數上限"],
