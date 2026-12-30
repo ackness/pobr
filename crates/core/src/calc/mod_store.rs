@@ -521,7 +521,12 @@ impl StatSnapshot {
                 .any(|&v| self.has_cond(C::Within(v, t))),
             C::HasAllyInPresence => has(cond) || has(C::CompanionInPresence),
             C::BeenHitRecently => {
-                has(cond) || has(C::LostGhostShroudRecently) || has(C::TakenSavageHitRecently)
+                has(cond)
+                    || has(C::LostGhostShroudRecently)
+                    || has(C::TakenSavageHitRecently)
+                    || has(C::HitByFireRecently)
+                    || has(C::HitByColdRecently)
+                    || has(C::HitByLightningRecently)
             }
             C::NotHitRecently => has(cond) && !self.has_cond(C::BeenHitRecently),
             C::HitEnemyRecently => {

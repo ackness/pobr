@@ -304,6 +304,8 @@ pub(super) fn read(
     }
     let full_life = sc.conditions.contains(&C::OnFullLife);
     let low_life = sc.conditions.contains(&C::OnLowLife);
+    let has_life = input.nodes.contains_key(LIFE);
+    let mut recorded_life = None;
     if let Some(v) = input.number(LIFE) {
         if low_life && v > 35. || full_life && v != 100. {
             input
@@ -311,7 +313,14 @@ pub(super) fn read(
                 .log0("config_life", LIFE, "invalid_config_input");
         } else {
             sc.vars.insert(V::MissingLifePct, 100. - v);
+            recorded_life = Some(v);
         }
+    }
+    if has_life && recorded_life != Some(100.) {
+        sc.conditions.remove(&C::OnFullLife);
+    }
+    if has_life && !recorded_life.is_some_and(|v| v <= 35.) {
+        sc.conditions.remove(&C::OnLowLife);
     }
     if let Some(v) = input.number("resistancePenalty") {
         sc.base_resistance_penalty = v;

@@ -2924,6 +2924,52 @@ fn shaman_adaptation_family_mitigation_siblings_and_invalid_stacks() {
     let r_no_src_bad = eval_pack(&pack, no_src, &[MainHandAvgHit]);
     assert_only_reason(&r_no_src_bad, "invalid_event_input", 1);
     approx(r_no_src_bad.metrics[&MainHandAvgHit], 100.);
+
+    // 5. Default cap = 3 when `base_max_adaptations` is absent (e.g. clipboard Prospero's Coin),
+    // and multiple `base_max_adaptations = 3` sources do not stack while `max_adaptations_+` adds.
+    let mut coin = base_build(&[]);
+    coin.packets.push(common::item_pkt(
+        "prosperos_coin",
+        SlotKind::Jewellery,
+        &[
+            (
+                "gain_X_adaptation_matching_type_when_hit_by_elemental_damage",
+                1.,
+                false,
+            ),
+            (
+                "ascendancy_druid_shaman_elemental_damage_taken_+%_final_per_matching_adaptation",
+                -5.,
+                false,
+            ),
+        ],
+    ));
+    set_var(&mut coin, FireAdaptations, 3.);
+    let r_coin = checked(eval_pack(&pack, coin.clone(), &[FireMaxHit, ColdMaxHit]));
+    approx(r_coin.skill_use["max_adaptations"], 3.);
+    approx(r_coin.skill_use["fire_adaptations"], 3.);
+    approx(r_coin.metrics[&FireMaxHit], 1000. / 0.85);
+    approx(r_coin.metrics[&ColdMaxHit], 1000.);
+
+    set_var(&mut coin, ColdAdaptations, 1.);
+    let r_coin_over = eval_pack(&pack, coin, &[FireMaxHit]);
+    assert_only_reason(&r_coin_over, "invalid_event_input", 1);
+
+    let mut two_base = base_build(&[58646]);
+    add_passives(
+        &mut two_base,
+        "second_base_and_extra",
+        &[("base_max_adaptations", 3.), ("max_adaptations_+", 2.)],
+    );
+    set_var(&mut two_base, FireAdaptations, 5.);
+    let r_two_base = checked(eval_pack(&pack, two_base.clone(), &[FireMaxHit]));
+    approx(r_two_base.skill_use["max_adaptations"], 5.);
+    approx(r_two_base.skill_use["fire_adaptations"], 5.);
+    approx(r_two_base.metrics[&FireMaxHit], 1000. / (0.90 * 0.50));
+
+    set_var(&mut two_base, ColdAdaptations, 1.);
+    let r_two_base_over = eval_pack(&pack, two_base, &[FireMaxHit]);
+    assert_only_reason(&r_two_base_over, "invalid_event_input", 1);
 }
 
 #[test]
@@ -2961,6 +3007,38 @@ fn adaptive_skin_grants_max_resist_per_recent_elemental_hit() {
         [(FireRes, 77.), (ColdRes, 75.), (LightningRes, 77.)],
     );
 
+    // Each specific elemental recent-hit condition derives parent `BeenHitRecently` and
+    // suppresses `NotHitRecently`-gated modifiers.
+    let mut not_hit = base.clone();
+    not_hit.base_evasion = 100.;
+    add_stat(
+        &mut not_hit,
+        "not_hit_ev",
+        "evasion_rating_+%_if_have_not_been_hit_recently",
+        50.,
+    );
+    activate(&mut not_hit, ConditionKey::NotHitRecently);
+    let r_unhit = checked(eval_pack(&pack, not_hit.clone(), &[Evasion]));
+    assert!(
+        !r_unhit
+            .derived_conditions
+            .contains(&ConditionKey::BeenHitRecently)
+    );
+    approx(r_unhit.metrics[&Evasion], 150.);
+
+    for cond in [HitByFireRecently, HitByColdRecently, HitByLightningRecently] {
+        let mut hit = not_hit.clone();
+        activate(&mut hit, cond);
+        let r_hit = checked(eval_pack(&pack, hit, &[Evasion]));
+        assert!(
+            r_hit
+                .derived_conditions
+                .contains(&ConditionKey::BeenHitRecently),
+            "{cond:?} must derive BeenHitRecently"
+        );
+        approx(r_hit.metrics[&Evasion], 100.);
+    }
+
     // Respects the 90% hard maximum resistance cap.
     let mut capped = base;
     add_stat(
@@ -2981,7 +3059,9 @@ fn adaptive_skin_grants_max_resist_per_recent_elemental_hit() {
 
 #[test]
 fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
-    use ConditionKey::{HitByColdRecently, HitByFireRecently, HitByLightningRecently, OnFullLife};
+    use ConditionKey::{
+        HitByColdRecently, HitByFireRecently, HitByLightningRecently, OnFullLife, OnLowLife,
+    };
     use pobr_core::{
         BuildDocument, ScenarioVar::MissingLifePct, export_build_code, import_build_code,
     };
@@ -3041,6 +3121,8 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
            <Input name="multiplierCurrentLifePercentage" number="35"/>"#,
     );
     assert!(low_ok.import_unsupported.is_empty());
+    assert!(low_ok.scenario.conditions.contains(&OnLowLife));
+    assert!(!low_ok.scenario.conditions.contains(&OnFullLife));
     approx(low_ok.scenario.vars[&MissingLifePct], 65.);
 
     let full_ok = import_xml(
@@ -3049,6 +3131,7 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
     );
     assert!(full_ok.import_unsupported.is_empty());
     assert!(full_ok.scenario.conditions.contains(&OnFullLife));
+    assert!(!full_ok.scenario.conditions.contains(&OnLowLife));
     approx(full_ok.scenario.vars[&MissingLifePct], 0.);
 
     let full_only = import_xml(r#"<Input name="conditionFullLife" boolean="true"/>"#);
@@ -3056,7 +3139,8 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
     assert!(full_only.scenario.conditions.contains(&OnFullLife));
     assert!(!full_only.scenario.vars.contains_key(&MissingLifePct));
 
-    // 3. Contradictory, out-of-range, and duplicate current life inputs fail closed.
+    // 3. Contradictory, out-of-range, and duplicate current life inputs fail closed and strip
+    // conflicting `OnFullLife` / `OnLowLife` flags.
     for (inputs, reason) in [
         (
             r#"<Input name="conditionLowLife" boolean="true"/><Input name="multiplierCurrentLifePercentage" number="36"/>"#,
@@ -3067,15 +3151,19 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
             "invalid_config_input",
         ),
         (
-            r#"<Input name="multiplierCurrentLifePercentage" number="101"/>"#,
+            r#"<Input name="conditionFullLife" boolean="true"/><Input name="multiplierCurrentLifePercentage" number="101"/>"#,
             "invalid_config_input",
         ),
         (
-            r#"<Input name="multiplierCurrentLifePercentage" number="-1"/>"#,
+            r#"<Input name="conditionLowLife" boolean="true"/><Input name="multiplierCurrentLifePercentage" number="-1"/>"#,
             "invalid_config_input",
         ),
         (
-            r#"<Input name="multiplierCurrentLifePercentage" number="50"/><Input name="multiplierCurrentLifePercentage" number="60"/>"#,
+            r#"<Input name="conditionFullLife" boolean="true"/><Input name="conditionLowLife" boolean="true"/><Input name="multiplierCurrentLifePercentage" number="100"/>"#,
+            "invalid_config_input",
+        ),
+        (
+            r#"<Input name="conditionFullLife" boolean="true"/><Input name="multiplierCurrentLifePercentage" number="50"/><Input name="multiplierCurrentLifePercentage" number="60"/>"#,
             "duplicate_config_input",
         ),
     ] {
@@ -3086,5 +3174,7 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
             bad.import_unsupported
         );
         assert!(!bad.scenario.vars.contains_key(&MissingLifePct));
+        assert!(!bad.scenario.conditions.contains(&OnFullLife));
+        assert!(!bad.scenario.conditions.contains(&OnLowLife));
     }
 }

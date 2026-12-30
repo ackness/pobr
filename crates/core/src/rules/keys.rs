@@ -675,7 +675,13 @@ impl ModKey {
             || (matches!(mode, AggMode::Cap) && !matches!(self, Self::MaxBlock))
             || mode == AggMode::Total
                 && !(target == TargetSel::Player
-                    && matches!(self, Self::Armour | Self::Evasion | Self::EnergyShield))
+                    && matches!(
+                        self,
+                        Self::Armour
+                            | Self::Evasion
+                            | Self::EnergyShield
+                            | Self::Adaptation(AdaptationStat::Max)
+                    ))
             || req.intersects(TagMask::UNMODELED_TAGS)
             || (matches!(mode, AggMode::Flag) != matches!(self, Self::Flag(_)))
             || (matches!(mode, AggMode::Override)
@@ -689,6 +695,7 @@ impl ModKey {
                         | Self::MaxPhysDamageReduction
                         | Self::MaxAilmentMagnitude
                         | Self::ArmourDefendPct
+                        | Self::Adaptation(AdaptationStat::Max)
                 )
                 && !(self == Self::BuffDuration && req == TagMask::WITHER))
             || (matches!(self, Self::BuffEffect)
@@ -788,6 +795,9 @@ impl ModKey {
                     if target != TargetSel::Player
                         || req != TagMask::NONE
                         || match stat {
+                            AdaptationStat::Max => {
+                                !matches!(mode, AggMode::Override | AggMode::Total)
+                            }
                             AdaptationStat::Duration => {
                                 !matches!(mode, AggMode::Base | AggMode::Inc)
                             }

@@ -101,7 +101,13 @@ impl AdaptationState {
     fn read(mods: &super::ModStore, snap: &super::StatSnapshot) -> Self {
         let p = mods.view(TS::Player, snap);
         let has_source = p.base(K::Adaptation(A::GainOnHit), T::NONE) > 0.;
-        let max_stacks = p.base(K::Adaptation(A::Max), T::NONE).floor().max(0.);
+        // Default Adaptation cap is 3 (`KeywordPopups`); `base_max_adaptations` overrides the base
+        // without stacking across sources, and `max_adaptations_+` adds via `AggMode::Total`.
+        let max_stacks = if has_source {
+            p.eval(K::Adaptation(A::Max), T::NONE, 3.).floor().max(0.)
+        } else {
+            0.
+        };
         let effect_mult = if p.flag(F::DoubleAdaptationEffect, T::NONE) {
             2.
         } else {
