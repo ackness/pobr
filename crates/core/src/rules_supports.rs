@@ -415,6 +415,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("restore_%_life_on_skill_use_per_1000_ms_cooldown", K::LifeOnCooldown, PERCENT, TM::NONE),
         ("support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown", K::NamedBuffDuration(NB::OverflowingChalice), MILLISECONDS, TM::NONE),
         ("trigger_meta_gem_damage_+%_final", K::Damage, MORE, TM::NONE),
+        ("skill_maximum_energy_+%", K::InvocationCapacity, INC, TM::INVOCATION),
         ("support_decay_decay_inflicted_+%_final", K::Decay, MORE, TM::NONE),
         ("base_decay_to_inflict_per_minute", K::Decay, PER_MINUTE, TM::DOT),
         ("support_pinpoint_critical_strike_chance_+%_final", K::CritChance, MORE, TM::NONE),

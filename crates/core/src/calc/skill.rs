@@ -225,7 +225,13 @@ impl ModView<'_> {
         gate: &mut crate::CoverageGate,
     ) -> f64 {
         use crate::ScenarioVar as V;
-        let input = |key| self.snap.vars.get(&key).copied().filter(|v| *v >= 0.);
+        let input = |key| {
+            self.snap
+                .vars
+                .get(&key)
+                .copied()
+                .filter(|v| v.is_finite() && *v >= 0.)
+        };
         let rate = input(V::TriggerRate).or(scheduled);
         let mut missing = || {
             gate.unsupported
@@ -253,6 +259,10 @@ impl ModView<'_> {
             "expected_trigger_energy_spent".into(),
             cost * (1. - half / 2.) * (1. - refund / 2.),
         );
+        // A host that cannot store enough energy for the spell can never trigger it.
+        if maximum <= 0. || maximum + 1e-9 < cost {
+            return 0.;
+        }
         if let Some(rate) = rate {
             return rate;
         }

@@ -2395,7 +2395,10 @@ fn stage4_rates(
         && (skill_ctx.matches(TagMask::TRIGGERED, TagMask::NONE)
             || (skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
                 && crate::resolve::has_ci(&build.active_skill_types, "Persistent")));
-    let triggered = if build.trigger_group.is_some() || event_hit {
+    let needs_trigger = build.trigger_group.is_some() || event_hit;
+    let triggered = if snap.inhibited {
+        (needs_trigger || scheduled.is_some()).then_some(0.)
+    } else if needs_trigger {
         Some(p.trigger_rate(
             build,
             skill_ctx,
@@ -2446,7 +2449,9 @@ fn stage4_rates(
     let uncapped_aps = combined_aps;
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
     if combined_aps > 0.0 && build.fixed_trigger_rate.is_none() {
-        combined_aps = apply_xbow_reload_cap(build, p, skill_ctx, combined_aps, row);
+        if fixed.is_none() {
+            combined_aps = apply_xbow_reload_cap(build, p, skill_ctx, combined_aps, row);
+        }
         combined_aps = cooldown.limit(combined_aps);
     }
 

@@ -215,6 +215,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("rage_decay_speed_+%", K::RageDecay, INC, TM::NONE),
         ("energy_generated_+%", K::MetaEnergyGen, INC, TM::TRIGGERED),
         ("active_skill_energy_generated_+%_final", K::MetaEnergyGen, MORE, TM::TRIGGERED),
+        ("ascendancy_energy_generated_+%_final", K::MetaEnergyGen, MORE, TM::TRIGGERED),
         ("remnant_effect_+%", K::RemnantEffect, INC, TM::NONE),
         ("remnants_you_create_reappear_X_ms_after_being_collected", K::RemnantReappearTime, MILLISECONDS, TM::NONE),
         ("glory_generation_+%_for_banners", K::GloryGen, INC, TM::BANNER),

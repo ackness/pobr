@@ -594,15 +594,26 @@ pub(super) struct Bonuses<'a> {
     other: BTreeMap<&'a str, (&'a Skill, Bonus)>,
 }
 
-fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'a Skill> {
+fn meta_support<'a>(pack: &'a GamePack, owner: &Skill) -> Option<&'a Skill> {
     let [id] = owner.additional_granted_effects.as_slice() else {
         return None;
     };
     let link = pack.primary_skill_set(id)?;
-    (has_ci(&owner.skill_types, "Meta")
-        && link.is_support
-        && eval_actor_rpn(&target.skill_types, &[link], false).0[0])
-        .then_some(link)
+    (has_ci(&owner.skill_types, "Meta") && link.is_support).then_some(link)
+}
+
+fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'a Skill> {
+    let link = meta_support(pack, owner)?;
+    eval_actor_rpn(&target.skill_types, &[link], false).0[0].then_some(link)
+}
+
+pub(crate) fn is_meta_trigger_host(pack: &GamePack, id: &str) -> bool {
+    let Some(owner) = pack.primary_skill_set(id) else {
+        return false;
+    };
+    has_ci(&owner.skill_types, "TriggersOtherSkill")
+        && meta_support(pack, owner)
+            .is_some_and(|link| has_ci(&link.added_skill_types, "Triggered"))
 }
 
 pub(super) fn meta_trigger_link<'a>(
@@ -753,6 +764,7 @@ impl<'a> ResolveCtx<'a> {
             self.unsup
                 .log0("trigger_group", &g.owner.0, "unknown_trigger_level");
             self.out.deals_no_damage = true;
+            self.out.trigger_energy = None;
             return;
         };
         let mut slots = super::collect_skill_slots(link, Some(support));

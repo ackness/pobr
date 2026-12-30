@@ -4590,6 +4590,130 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
 }
 
 #[test]
+fn trigger_groups_preserve_cooldowns_energy_caps_selection_and_inhibited_state() {
+    let data = imports();
+    let metrics = [
+        MainHandAvgHit,
+        CombinedAps,
+        HitDps,
+        TotalTriggerRate,
+        MetaEnergyGenMult,
+    ];
+    let load = |gems: &str| {
+        let xml = build_xml(90, "Witch", &[&skill_set_xml(2, &[gems])]);
+        let mut b = data.build(&xml);
+        b.scenario.apply_crit_average = false;
+        b
+    };
+
+    // Non-Meta `TriggersOtherSkill` first in a multi-active group must not hijack selection.
+    let non_meta = load(&(gem_xml("AncestralCryPlayer", 20) + &gem_xml("CometPlayer", 20)));
+    assert!(non_meta.trigger_group.is_none());
+    let r = data.eval(non_meta, &metrics);
+    approx(r.metrics[&MainHandAvgHit], 984.);
+    assert_no_unsupported_stat(&r, "trigger_rate");
+    assert!(
+        !r.coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "invalid_trigger_group")
+    );
+
+    // A trigger link's shorter cooldown (200ms) must not overwrite a spell's longer cooldown (6000ms).
+    let mut frost =
+        load(&(gem_xml("MetaCastOnMeleeKillPlayer", 8) + &gem_xml("FrostBombPlayer", 20)));
+    set_var(&mut frost, ScenarioVar::TriggerRate, 10.);
+    let rf = data.eval(frost, &metrics);
+    approx(rf.skill_use["interval_seconds"], 6.);
+    let frost_rate = 1. / (182. * 0.033);
+    approx(rf.metrics[&CombinedAps], frost_rate);
+    approx(rf.metrics[&TotalTriggerRate], frost_rate);
+
+    let mut comet_mk =
+        load(&(gem_xml("MetaCastOnMeleeKillPlayer", 8) + &gem_xml("CometPlayer", 20)));
+    set_var(&mut comet_mk, ScenarioVar::TriggerRate, 10.);
+    let rc = data.eval(comet_mk, &metrics);
+    approx(rc.skill_use["interval_seconds"], 0.2);
+    approx(rc.metrics[&CombinedAps], 1. / (7. * 0.033));
+
+    // Unknown trigger host level clears trigger_energy and leaves rate at 0 without asking for trigger_rate.
+    let mut bad_lv = load(&(gem_xml("MetaCastOnCritPlayer", 99) + &gem_xml("CometPlayer", 20)));
+    set_var(&mut bad_lv, ScenarioVar::TriggerRate, 2.);
+    let rb = data.eval(bad_lv, &metrics);
+    assert_reason(&rb, "unknown_trigger_level");
+    assert_no_unsupported_stat(&rb, "trigger_rate");
+    assert!(!rb.skill_use.contains_key("max_trigger_energy"));
+    approx(rb.metrics[&MainHandAvgHit], 0.);
+    approx(rb.metrics[&CombinedAps], 0.);
+    approx(rb.metrics[&TotalTriggerRate], 0.);
+
+    // Inhibited triggered spell does not emit a spurious missing trigger_rate.
+    let mut inhibited = load(
+        &(gem_xml("MetaCastOnCritPlayer", 20)
+            + &gem_xml("CometPlayer", 20)
+            + &gem_xml("SupportBloodMagicPlayer", 1)),
+    );
+    inhibited.base_es = 100.;
+    add_stat(
+        &mut inhibited,
+        "keystone",
+        "your_life_cannot_change_while_you_have_energy_shield",
+        1.,
+    );
+    let ri = data.eval(inhibited, &metrics);
+    assert_reason(&ri, "inhibited_life_cost");
+    assert_no_unsupported_stat(&ri, "trigger_rate");
+    approx(ri.metrics[&CombinedAps], 0.);
+    approx(ri.metrics[&TotalTriggerRate], 0.);
+
+    // SupportEnergyCapacitor scales Invocation max energy; capacity below cost blocks triggering.
+    let inv_cap = load(
+        &(gem_xml("MetaElementalInvocationPlayer", 20)
+            + &gem_xml("CometPlayer", 20)
+            + &gem_xml("SupportEnergyCapacitorPlayer", 1)),
+    );
+    let rcap = data.eval(inv_cap, &metrics);
+    assert_no_unsupported_stat(&rcap, "skill_maximum_energy_+%");
+    approx(rcap.skill_use["max_trigger_energy"], 900.);
+
+    let mut inv_low =
+        load(&(gem_xml("MetaElementalInvocationPlayer", 20) + &gem_xml("CometPlayer", 20)));
+    add_stat(
+        &mut inv_low,
+        "debuff",
+        "invocation_skill_maximum_energy_+%",
+        -60.,
+    );
+    let rlow_idle = data.eval(inv_low.clone(), &metrics);
+    approx(rlow_idle.skill_use["max_trigger_energy"], 200.);
+    approx(rlow_idle.skill_use["trigger_energy_cost"], 240.);
+    assert_no_unsupported_stat(&rlow_idle, "trigger_rate");
+    approx(rlow_idle.metrics[&CombinedAps], 0.);
+
+    set_var(&mut inv_low, ScenarioVar::TriggerRate, 2.);
+    let rlow = data.eval(inv_low.clone(), &metrics);
+    approx(rlow.metrics[&CombinedAps], 0.);
+    approx(rlow.metrics[&HitDps], 0.);
+    // Ritual Cadence halves cost to 120 <= 200, allowing the Invocation to trigger again.
+    inv_low.allocated_passives.push(11230);
+    let rlow_rc = data.eval(inv_low, &metrics);
+    approx(rlow_rc.skill_use["trigger_energy_cost"], 120.);
+    approx(rlow_rc.metrics[&CombinedAps], 2.);
+
+    // The Soul Springs Eternal (`ascendancy_energy_generated_+%_final`) scales Meta energy multiplicatively.
+    let mut soul =
+        load(&(gem_xml("MetaCastOnElementalAilmentPlayer", 20) + &gem_xml("CometPlayer", 20)));
+    soul.allocated_passives.push(63236);
+    set_var(&mut soul, ScenarioVar::TriggerEventsPerSecond, 3.);
+    set_var(&mut soul, ScenarioVar::TriggerEnergyPerEvent, 50.);
+    let rs = data.eval(soul, &metrics);
+    assert_no_unsupported_stat(&rs, "ascendancy_energy_generated_+%_final");
+    approx(rs.metrics[&MetaEnergyGenMult], 157. * 1.35);
+    approx(rs.skill_use["trigger_energy_gain"], 50. * 1.57 * 1.35);
+    approx(rs.metrics[&TotalTriggerRate], 1.);
+}
+
+#[test]
 fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
     let data = imports();
     let weak = "ElementalWeaknessPlayer";

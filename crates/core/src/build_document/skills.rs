@@ -578,9 +578,7 @@ fn project_main_group<'a>(
         let mut active = group.enabled(false);
         if let Some(host) = active.next()
             && group.main_active_skill > 1
-            && pack
-                .and_then(|p| p.primary_skill_set(&host.skill_id))
-                .is_some_and(|s| crate::resolve::has_ci(&s.skill_types, "TriggersOtherSkill"))
+            && pack.is_some_and(|p| crate::resolve::gems::is_meta_trigger_host(p, &host.skill_id))
         {
             let pair = |g: &Gem| (g.skill_id.clone(), g.level);
             b.trigger_group = Some(crate::TriggerGroup {
@@ -588,7 +586,7 @@ fn project_main_group<'a>(
                 quality: host.quality,
                 others: active
                     .enumerate()
-                    .filter(|(j, _)| j + 2 != group.main_active_skill)
+                    .filter(|(j, g)| j + 2 != group.main_active_skill && !g.skill_id.is_empty())
                     .map(|(_, g)| pair(g))
                     .collect(),
             });
@@ -1438,10 +1436,8 @@ fn normalize_linked_group(build: &mut BuildSpec, pack: &GamePack, actives: Vec<S
         return;
     }
     if let Some(host) = trigger_host {
-        let valid_trigger = active_ids.contains(&host)
-            && pack
-                .primary_skill_set(host)
-                .is_some_and(|s| crate::resolve::has_ci(&s.skill_types, "TriggersOtherSkill"));
+        let valid_trigger =
+            active_ids.contains(&host) && crate::resolve::gems::is_meta_trigger_host(pack, host);
         if !valid_trigger {
             return;
         }

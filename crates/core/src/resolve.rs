@@ -3037,7 +3037,10 @@ impl<'a> ResolveCtx<'a> {
 
     fn apply_link_level(&mut self, set: &crate::SkillStatSetRecord, row: &crate::SkillLevelRecord) {
         self.out.skill_cost_multiplier *= row.cost_factor();
-        if let Some((ms, uses)) = row.granted_cooldown(set) {
+        // Keep the longer cooldown when a trigger or support link grants a shorter one.
+        if let Some((ms, uses)) = row.granted_cooldown(set)
+            && self.out.skill_cooldown_ms.is_none_or(|cur| ms > cur)
+        {
             self.out.skill_cooldown_ms = Some(ms);
             self.out.skill_stored_uses = uses;
         }
