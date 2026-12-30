@@ -3068,32 +3068,6 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
 
     let pack = load_pack();
     let decoder = common::load_decoder();
-
-    // 1. Export & re-import round-trip for all three HitBy*Recently conditions.
-    let mut cfg = BuildSpec {
-        class_name: "Druid".into(),
-        ..Default::default()
-    };
-    cfg.scenario
-        .conditions
-        .extend([HitByFireRecently, HitByColdRecently, HitByLightningRecently]);
-    let code = export_build_code(
-        BuildDocument {
-            build: cfg,
-            meta: Default::default(),
-        },
-        &pack,
-        None,
-        decoder,
-    )
-    .expect("export build code");
-    let rt = import_build_code(&code, Some(&pack), Some(decoder)).expect("round-trip build code");
-    assert!(rt.build.import_unsupported.is_empty());
-    for c in [HitByFireRecently, HitByColdRecently, HitByLightningRecently] {
-        assert!(rt.build.scenario.conditions.contains(&c));
-    }
-
-    // 2. Raw PoB2 XML: recent elemental hits + valid current life percentages.
     let import_xml = |inputs: &str| {
         let xml = format!(
             r#"<PathOfBuilding2><Build level="90" className="Druid"/><Config activeConfigSet="1"><ConfigSet id="1">{inputs}</ConfigSet></Config></PathOfBuilding2>"#
@@ -3103,6 +3077,70 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
             .expect("import xml")
             .build
     };
+    let roundtrip = |build: BuildSpec| {
+        let code = export_build_code(
+            BuildDocument {
+                build,
+                meta: Default::default(),
+            },
+            &pack,
+            None,
+            decoder,
+        )
+        .expect("export build code");
+        import_build_code(&code, Some(&pack), Some(decoder)).expect("round-trip build code")
+    };
+
+    // 1. Export & re-import round-trip for HitBy*Recently and MissingLifePct combinations.
+    let mut cfg = BuildSpec {
+        class_name: "Druid".into(),
+        ..Default::default()
+    };
+    cfg.scenario
+        .conditions
+        .extend([HitByFireRecently, HitByColdRecently, HitByLightningRecently]);
+    let rt = roundtrip(cfg);
+    assert!(rt.build.import_unsupported.is_empty());
+    for c in [HitByFireRecently, HitByColdRecently, HitByLightningRecently] {
+        assert!(rt.build.scenario.conditions.contains(&c));
+    }
+
+    let pob_base = import_xml("");
+    let mut mid_life = pob_base.clone();
+    mid_life.scenario.vars.insert(MissingLifePct, 27.5);
+    let mid_rt = roundtrip(mid_life.clone());
+    assert!(!mid_rt.meta.expect("meta").has_native_inputs);
+    assert!(mid_rt.build.import_unsupported.is_empty());
+    assert_eq!(mid_rt.build.scenario.vars[&MissingLifePct], 27.5);
+
+    let mut stale_flags = mid_life;
+    stale_flags
+        .scenario
+        .conditions
+        .extend([OnFullLife, OnLowLife]);
+    let stale_rt = roundtrip(stale_flags);
+    assert!(stale_rt.build.import_unsupported.is_empty());
+    assert_eq!(stale_rt.build.scenario.vars[&MissingLifePct], 27.5);
+
+    let mut low_rt_cfg = pob_base.clone();
+    low_rt_cfg.scenario.vars.insert(MissingLifePct, 70.);
+    low_rt_cfg.scenario.conditions.insert(OnLowLife);
+    let low_rt = roundtrip(low_rt_cfg);
+    assert!(!low_rt.meta.expect("meta").has_native_inputs);
+    assert!(low_rt.build.import_unsupported.is_empty());
+    assert_eq!(low_rt.build.scenario.vars[&MissingLifePct], 70.);
+    assert!(low_rt.build.scenario.conditions.contains(&OnLowLife));
+
+    let mut full_rt_cfg = pob_base;
+    full_rt_cfg.scenario.vars.insert(MissingLifePct, 0.);
+    full_rt_cfg.scenario.conditions.insert(OnFullLife);
+    let full_rt = roundtrip(full_rt_cfg);
+    assert!(!full_rt.meta.expect("meta").has_native_inputs);
+    assert!(full_rt.build.import_unsupported.is_empty());
+    assert_eq!(full_rt.build.scenario.vars[&MissingLifePct], 0.);
+    assert!(full_rt.build.scenario.conditions.contains(&OnFullLife));
+
+    // 2. Raw PoB2 XML: recent elemental hits + valid current life percentages.
 
     let ok = import_xml(
         r#"<Input name="conditionHitByFireDamageRecently" boolean="true"/>

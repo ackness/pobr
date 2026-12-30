@@ -517,6 +517,25 @@ impl Augments {
             && self.effects.is_empty()
     }
 
+    fn redirects_allowed(
+        &self,
+        pack: &GamePack,
+        class: u16,
+        base_check: Option<(&BaseItemRecord, Option<bool>)>,
+    ) -> bool {
+        let base_ok = base_check.map_or(!self.has_redirects(), |(base, unique)| {
+            self.base_allows_redirects(pack, base, unique)
+        });
+        base_ok && self.class_allows_redirects(pack, class)
+    }
+
+    fn check_empty_unscaled(&self, has_runes: bool) -> Result<(), Vec<String>> {
+        if self.names.is_empty() && (has_runes || !self.is_empty_unconfigured()) {
+            return Err(Vec::new());
+        }
+        Ok(())
+    }
+
     // Accept raw OR final values for the whole item. Never scale an unverified subset.
     pub(crate) fn normalize(
         mut self,
@@ -542,17 +561,12 @@ impl Augments {
                 consumed.push(&mut c.slots);
             }
         }
-        let base_ok = base_check.map_or(!self.has_redirects(), |(base, unique)| {
-            self.base_allows_redirects(pack, base, unique)
-        });
-        if !base_ok || !self.class_allows_redirects(pack, class) {
+        if !self.redirects_allowed(pack, class, base_check) {
             return Err(Vec::new());
         }
         if consumed.is_empty() {
             self.normalize_unscaled_rows(runes, class, pack)?;
-            if self.names.is_empty() && (!runes.is_empty() || !self.is_empty_unconfigured()) {
-                return Err(Vec::new());
-            }
+            self.check_empty_unscaled(!runes.is_empty())?;
             return Ok(Box::new(self));
         }
         let non_sceptre_weapon = is_non_sceptre_weapon_class(pack, class);
@@ -629,10 +643,7 @@ impl Augments {
                 }
             }
         }
-        let base_ok = base_check.map_or(!self.has_redirects(), |(base, unique)| {
-            self.base_allows_redirects(pack, base, unique)
-        });
-        if !base_ok || !self.class_allows_redirects(pack, class) {
+        if !self.redirects_allowed(pack, class, base_check) {
             return Err(Vec::new());
         }
         let has_rune_slots = rune_packets
@@ -641,9 +652,7 @@ impl Augments {
         if control_locs.is_empty() {
             let target_pkts = rune_packets.as_deref_mut().unwrap_or(mod_packets);
             self.normalize_unscaled_packets(target_pkts, class, pack)?;
-            if self.names.is_empty() && (has_rune_slots || !self.is_empty_unconfigured()) {
-                return Err(Vec::new());
-            }
+            self.check_empty_unscaled(has_rune_slots)?;
             return Ok((Box::new(self), 0));
         }
         let non_sceptre_weapon = is_non_sceptre_weapon_class(pack, class);

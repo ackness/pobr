@@ -660,22 +660,21 @@ fn apply_group_buff_diff(
         *delta.entry((bf.as_str(), sup.as_str())).or_default() += 1;
     }
     for ((bf, sup), diff) in delta {
+        if diff == 0 {
+            continue;
+        }
         if diff < 0 {
             let mut rem = (-diff) as usize;
             active_buff_supports.retain(|(b, s)| {
-                if rem > 0 && b == bf && s == sup {
-                    rem -= 1;
-                    return false;
-                }
-                true
+                let drop = rem > 0 && b == bf && s == sup;
+                rem -= usize::from(drop);
+                !drop
             });
             continue;
         }
-        if diff > 0 {
-            let link = (bf.to_owned(), sup.to_owned());
-            if !active_buff_supports.contains(&link) {
-                active_buff_supports.push(link);
-            }
+        let link = (bf.to_owned(), sup.to_owned());
+        if !active_buff_supports.contains(&link) {
+            active_buff_supports.push(link);
         }
     }
 }

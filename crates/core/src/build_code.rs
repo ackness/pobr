@@ -602,27 +602,62 @@ impl<'a> ItemDecodeSink<'a> {
             crate::Augments::strip_empty_socket_mods(rows);
             return None;
         }
-        match crate::Augments::new(names).normalize(
+        let res = crate::Augments::new(names).normalize(
             rows,
             n,
             class,
             base.map(|b| (b, hdr.unique)),
             pack,
-        ) {
-            Ok(aug) => (!aug.names.is_empty()).then_some(aug),
-            Err(missing) => {
-                let src = format!("{prefix}_augments");
-                if missing.is_empty() {
-                    self.unsupported
-                        .log0(src, "socket_grants", "unverified_socket_grants");
-                } else {
-                    for stat_id in missing {
-                        self.unsupported
-                            .log0(&src, stat_id, "unverified_socket_grants");
-                    }
-                }
-                None
-            }
+        );
+        let Err(missing) = res else {
+            return res.ok().filter(|aug| !aug.names.is_empty());
+        };
+        let src = format!("{prefix}_augments");
+        if missing.is_empty() {
+            self.unsupported
+                .log0(src, "socket_grants", "unverified_socket_grants");
+            return None;
+        }
+        for stat_id in missing {
+            self.unsupported
+                .log0(&src, stat_id, "unverified_socket_grants");
+        }
+        None
+    }
+
+    fn emit_resolved_line(
+        &mut self,
+        mut cand: crate::DecodeCandidate,
+        slot: SlotKind,
+        id: String,
+        header: Option<(&ItemHeaderInfo, bool)>,
+        mod_line: Option<&mut ItemLine>,
+        out_packets: &mut Vec<SourcePacket>,
+    ) {
+        let dom = SourceDomain::Clipboard {
+            locale: cand.source_locale.unwrap_or(LocaleCode::En),
+            slot,
+        };
+        if let Some((h, emit_spirit)) = header {
+            let def = h.socket_class.is_none().then_some(h.def);
+            let spirit = if emit_spirit {
+                h.spirit.as_slice()
+            } else {
+                &[]
+            };
+            cand.slots
+                .retain(|s| !is_redundant_local_header_stat(&s.stat_id, def, spirit));
+        }
+        let Some(packet) = self.push(out_packets, id, &dom, cand.slots) else {
+            return;
+        };
+        packet.provenance.unique = header.and_then(|(h, _)| h.unique);
+        let Some(m) = mod_line else {
+            return;
+        };
+        packet.provenance.mod_tags = m.tags.take();
+        if let Some(pack) = self.pack {
+            equipment::scale_item(pack, packet, m.pct, false);
         }
     }
 
@@ -667,34 +702,18 @@ impl<'a> ItemDecodeSink<'a> {
         if let Some(pack) = self.pack {
             explicit_effects(&mut rows, mods, pack);
         }
+        let header = item.map(|(h, _, _, emit_spirit)| (h, emit_spirit));
         for (li, line) in rows {
             let (raw, pfx) = match line {
-                LineDecode::Resolved(mut cand) => {
-                    let dom = SourceDomain::Clipboard {
-                        locale: cand.source_locale.unwrap_or(LocaleCode::En),
+                LineDecode::Resolved(cand) => {
+                    self.emit_resolved_line(
+                        cand,
                         slot,
-                    };
-                    if let Some((h, _, _, emit_spirit)) = item {
-                        let def = h.socket_class.is_none().then_some(h.def);
-                        let spirit = if emit_spirit {
-                            h.spirit.as_slice()
-                        } else {
-                            &[]
-                        };
-                        cand.slots
-                            .retain(|s| !is_redundant_local_header_stat(&s.stat_id, def, spirit));
-                    }
-                    if let Some(packet) =
-                        self.push(out_packets, format!("{prefix}_{li}"), &dom, cand.slots)
-                    {
-                        if let Some(m) = mods.get_mut(li) {
-                            packet.provenance.mod_tags = m.tags.take();
-                            if let Some(pack) = self.pack {
-                                equipment::scale_item(pack, packet, m.pct, false);
-                            }
-                        }
-                        packet.provenance.unique = item.and_then(|(h, _, _, _)| h.unique);
-                    }
+                        format!("{prefix}_{li}"),
+                        header,
+                        mods.get_mut(li),
+                        out_packets,
+                    );
                     continue;
                 }
                 LineDecode::Ambiguous { raw_line, .. } => (raw_line, "ambiguous"),
