@@ -10311,3 +10311,249 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         r_xml_bdc.metrics[&CombinedDps],
     );
 }
+
+#[test]
+fn wave5b_duplicate_buff_ownership_redundant_passive_grants_and_fail_closed_evidence() {
+    let data = imports();
+    let banner_tree = r#"<Tree><Spec nodes="36189"><Overrides><VariantOverride nodeId="36189" effectId="44073"/></Overrides></Spec></Tree>"#;
+
+    // 1. Passive-only `CulturalBannerVaalPlayer` (`Bannerlord` Tree:36189) split across a supported
+    //    untagged socket group and an unlinked `Tree:36189` stub coalesces cleanly in either order,
+    //    preserves `mainSocketGroup` after removal, excludes the passive grant from `socketed_skills`,
+    //    round-trips without `<PoBR>` delta, and deactivates when node 36189 is refunded.
+    for reversed in [false, true] {
+        let supported = format!(
+            r#"<Skill{}><Gem skillId="CulturalBannerVaalPlayer" level="20" quality="0"/>
+               <Gem skillId="SupportIncreaseLimitPlayerTwo" level="1"/>
+               <Gem skillId="ProlongedDurationSupportPlayerTwo" level="1"/>
+               <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/></Skill>"#,
+            if reversed {
+                r#" source="Tree:36189""#
+            } else {
+                ""
+            }
+        );
+        let stub = format!(
+            r#"<Skill{} includeInFullDPS="true"><Gem skillId="CulturalBannerVaalPlayer" level="20" quality="0" corrupted="false"/></Skill>"#,
+            if reversed {
+                ""
+            } else {
+                r#" source="Tree:36189""#
+            }
+        );
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="90" className="Duelist" ascendClassName="Duelist2" mainSocketGroup="3"/>
+            {banner_tree}
+            <Skills>{supported}{stub}<Skill><Gem skillId="SunderPlayer" level="20"/></Skill></Skills>
+            {EMPTY_ITEMS}</PathOfBuilding2>"#
+        );
+        let code = encode_pob_xml(&xml);
+        let (b, reimported) = data.round_trip(&code);
+        assert_eq!(b.skill_level, Some(level_20("SunderPlayer")));
+        assert_eq!(b.socketed_skills, ["SunderPlayer"]);
+        assert_eq!(b.skill_nodes.get("CulturalBannerVaalPlayer"), Some(&36189));
+        assert_eq!(b.active_buffs, [level_20("CulturalBannerVaalPlayer")]);
+        assert!(
+            !b.import_unsupported
+                .iter()
+                .any(|u| u.reason == "conflicting_duplicate_buff"),
+            "provably redundant passive-only grant stub must not fail closed: {:?}",
+            b.import_unsupported
+        );
+        let meta = reimported.meta.as_ref().unwrap();
+        assert_eq!(meta.skill_groups.len(), 2);
+        assert_eq!(meta.main_socket_group, 2);
+        assert_eq!(meta.skill_groups[0].source.as_deref(), Some("Tree:36189"));
+        assert!(meta.skill_groups[0].include_in_full_dps);
+        assert_eq!(reimported.build.socketed_skills, ["SunderPlayer"]);
+        assert_eq!(reimported.build.import_unsupported, b.import_unsupported);
+
+        let active_rep = checked(data.eval(b, &[CombinedDps]));
+        assert!(
+            active_rep
+                .buff_stats
+                .contains_key("CulturalBannerVaalPlayer")
+        );
+        let mut refunded = reimported.build;
+        refunded.allocated_passives.clear();
+        let refunded_rep = checked(data.eval(refunded, &[CombinedDps]));
+        assert!(
+            !refunded_rep
+                .buff_stats
+                .contains_key("CulturalBannerVaalPlayer")
+        );
+    }
+
+    // Counterexample 1a: Passive-only copies that differ in level or both carry distinct supports
+    // are NOT redundant and must stay fail-closed with exact source evidence.
+    let xml_passive_conflict = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" ascendClassName="Duelist2" mainSocketGroup="1"/>
+        {banner_tree}
+        <Skills>
+          <Skill><Gem skillId="SunderPlayer" level="20"/></Skill>
+          <Skill><Gem skillId="CulturalBannerVaalPlayer" level="20" quality="0"/>
+            <Gem skillId="ProlongedDurationSupportPlayerTwo" level="1"/></Skill>
+          <Skill source="Tree:36189"><Gem skillId="CulturalBannerVaalPlayer" level="18" quality="0"/></Skill>
+        </Skills>{EMPTY_ITEMS}</PathOfBuilding2>"#
+    );
+    let rep_passive_conflict = data.eval(data.build(&xml_passive_conflict), &[CombinedDps]);
+    assert_rejected_stat(
+        &rep_passive_conflict,
+        "conflicting_duplicate_buff",
+        "CulturalBannerVaalPlayer",
+    );
+    assert!(
+        rep_passive_conflict.coverage_gate.unsupported.iter().any(|u| {
+            u.reason == "conflicting_duplicate_buff"
+                && u.instance_id.0
+                    == "duplicate_buff:CulturalBannerVaalPlayer:#2[socket lv=20 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Tree:36189 lv=18 q=0 sup=none]"
+        }),
+        "unexpected duplicate diagnostic: {:?}",
+        rep_passive_conflict.coverage_gate.unsupported
+    );
+
+    // 2. Cuttable gems (`HeraldOfAshPlayer`) mixing a supported socket group with an unlinked
+    //    same-level item grant are ambiguous (no support-precedence guessing), fail closed with
+    //    exact slot/item provenance, and round-trip cleanly without `<PoBR>` delta.
+    let amulet_raw = "Rarity: RARE\nOblivion Collar\nLament Amulet\nImplicits: 1\nGrants Skill: Level 18 Herald of Ash";
+    let xml_ambig_item = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+        {EMPTY_TREE}
+        <Skills>
+          <Skill set1="true" set2="false" set3="false"><Gem skillId="SunderPlayer" level="20"/></Skill>
+          <Skill set1="true" set2="false" set3="false">
+            <Gem skillId="HeraldOfAshPlayer" level="18" quality="0"/>
+            <Gem skillId="SupportFireMasteryPlayer" level="1"/>
+            <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>
+          </Skill>
+          <Skill set1="true" set2="false" set3="false" slot="Amulet" source="Item:18:Oblivion Collar, Lament Amulet">
+            <Gem skillId="HeraldOfAshPlayer" level="18" quality="0" corrupted="false"/>
+          </Skill>
+        </Skills>
+        <Items activeItemSet="1" weaponSet="2">
+          <Item id="18">{amulet_raw}</Item>
+          <ItemSet id="1" weaponSet="2"><Slot name="Amulet" itemId="18"/></ItemSet>
+        </Items></PathOfBuilding2>"#
+    );
+    let code_ambig = encode_pob_xml(&xml_ambig_item);
+    let (b_ambig, reimp_ambig) = data.round_trip(&code_ambig);
+    let expected_inst = "duplicate_buff:HeraldOfAshPlayer:#2[socket lv=18 q=0 sup=SupportFireMasteryPlayer+SupportMagnifiedAreaPlayerTwo] vs #3[Amulet(Item:18:Oblivion Collar, Lament Amulet) lv=18 q=0 sup=none]";
+    assert!(
+        b_ambig
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff" && u.instance_id.0 == expected_inst),
+        "expected exact item-grant conflict evidence, got {:?}",
+        b_ambig.import_unsupported
+    );
+    assert_eq!(
+        reimp_ambig.build.import_unsupported,
+        b_ambig.import_unsupported
+    );
+    let rep_ambig = data.eval(b_ambig, &[CombinedDps]);
+    assert_rejected_stat(
+        &rep_ambig,
+        "conflicting_duplicate_buff",
+        "HeraldOfAshPlayer",
+    );
+
+    // 3. Dual weapon grants (`Weapon 1` vs `Weapon 2`) fail closed with exact weapon-slot evidence,
+    //    while stale `Item:<id>` grants from an inactive swap hand or unequipped vault item do NOT
+    //    leak into the active weapon set, and inactive `Tree:` groups do NOT poison `skill_nodes`.
+    let sword_19 = "Rarity: UNIQUE\nSable Edge\nCovetous Blade\nImplicits: 1\nGrants Skill: Level 19 Feasting Blade";
+    let sword_18 = "Rarity: UNIQUE\nSable Edge\nCovetous Blade\nImplicits: 1\nGrants Skill: Level 18 Feasting Blade";
+    let xml_dual_weapons = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+        {EMPTY_TREE}
+        <Skills>
+          <Skill set1="true" set2="false" set3="false"><Gem skillId="SunderPlayer" level="20"/></Skill>
+          <Skill set1="true" set2="false" set3="false" slot="Weapon 1" source="Item:7:Sable Edge, Covetous Blade">
+            <Gem skillId="BloodHarvestReservationPlayer" level="19" quality="0" corrupted="false"/>
+            <Gem skillId="ProlongedDurationSupportPlayerTwo" level="1"/>
+          </Skill>
+          <Skill set1="true" set2="false" set3="false" slot="Weapon 2" source="Item:11:Sable Edge, Covetous Blade">
+            <Gem skillId="BloodHarvestReservationPlayer" level="18" quality="0" corrupted="false"/>
+          </Skill>
+        </Skills>
+        <Items activeItemSet="1" weaponSet="1">
+          <Item id="7">{sword_19}</Item>
+          <Item id="11">{sword_18}</Item>
+          <ItemSet id="1" weaponSet="1">
+            <Slot name="Weapon 1" itemId="7"/>
+            <Slot name="Weapon 2" itemId="11"/>
+          </ItemSet>
+        </Items></PathOfBuilding2>"#
+    );
+    let mut sess_dual = data.session(data.build(&xml_dual_weapons));
+    let rep_dual = sess_dual.eval(&[CombinedDps]);
+    assert!(
+        rep_dual.coverage_gate.unsupported.iter().any(|u| {
+            u.reason == "conflicting_duplicate_buff"
+                && u.stat_id == "BloodHarvestReservationPlayer"
+                && u.instance_id.0
+                    == "duplicate_buff:BloodHarvestReservationPlayer:#2[Weapon 1(Item:7:Sable Edge, Covetous Blade) lv=19 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Weapon 2(Item:11:Sable Edge, Covetous Blade) lv=18 q=0 sup=none]"
+        }),
+        "unexpected dual-weapon conflict diagnostic: {:?}",
+        rep_dual.coverage_gate.unsupported
+    );
+    // `RemoveBuff` clears the group duplicate-buff diagnostic for that buff.
+    sess_dual.apply_patch(&BuildPatch::RemoveBuff {
+        id: "BloodHarvestReservationPlayer".into(),
+    });
+    assert!(
+        !sess_dual
+            .eval(&[CombinedDps])
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff")
+    );
+
+    let xml_inactive_sources = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+        {EMPTY_TREE}
+        <Skills>
+          <Skill><Gem skillId="SunderPlayer" level="20"/></Skill>
+          <Skill><Gem skillId="HeraldOfAshPlayer" level="18" quality="0"/>
+            <Gem skillId="SupportFireMasteryPlayer" level="1"/>
+            <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>
+            <Gem skillId="SupportAtzirisCommunionPlayer" level="1"/>
+          </Skill>
+          <Skill><Gem skillId="HeraldOfAshPlayer" level="18" quality="0" nameSpec="火焰之捷"/>
+            <Gem skillId="SupportAtzirisCommunionPlayer" level="1"/>
+            <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>
+            <Gem skillId="SupportFireMasteryPlayer" level="1"/>
+          </Skill>
+          <Skill source="Item:2:Swap Sword"><Gem skillId="HeraldOfAshPlayer" level="12" quality="0"/></Skill>
+          <Skill source="Item:5:Vault Amulet"><Gem skillId="HeraldOfAshPlayer" level="10" quality="0"/></Skill>
+          <Skill enabled="false" source="Tree:notanumber"><Gem skillId="HeraldOfAshPlayer" level="18"/></Skill>
+          <Skill set1="false" set2="true" set3="false" source="Tree:15622"><Gem skillId="HeraldOfAshPlayer" level="18"/></Skill>
+        </Skills>
+        <Items activeItemSet="1" weaponSet="1">
+          <Item id="2">{amulet_raw}</Item>
+          <Item id="5">{amulet_raw}</Item>
+          <ItemSet id="1" weaponSet="1"><Slot name="Weapon 1 Swap" itemId="2"/></ItemSet>
+        </Items></PathOfBuilding2>"#
+    );
+    let differing_part =
+        xml_inactive_sources.replace(r#"nameSpec="火焰之捷""#, r#"statSetIndex="2""#);
+    assert_rejected_stat(
+        &eval_pack(&data.pack, data.build(&differing_part), &[CombinedDps]),
+        "conflicting_duplicate_buff",
+        "HeraldOfAshPlayer",
+    );
+    let b_clean = data.build(&xml_inactive_sources);
+    assert!(
+        b_clean.skill_nodes.is_empty(),
+        "inactive Tree: groups must not populate skill_nodes: {:?}",
+        b_clean.skill_nodes
+    );
+    assert_eq!(
+        b_clean.life_reserved_groups.len(),
+        1,
+        "identical duplicate buff groups must not double-reserve life: {:?}",
+        b_clean.life_reserved_groups
+    );
+    let rep_clean = checked(data.eval(b_clean, &[CombinedDps, MaxLife]));
+    assert!(rep_clean.buff_stats.contains_key("HeraldOfAshPlayer"));
+}

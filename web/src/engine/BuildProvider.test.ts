@@ -2678,3 +2678,117 @@ test("BuildCardGrid HTTP mode calculates multiple cards independently without ge
   expect(app.container.textContent).toContain("333");
   expect(app.container.textContent).toContain("222");
 });
+
+test("duplicate buff conflicts stay fail-closed with source evidence across Web edits, weapon swaps, and export roundtrip", async () => {
+  const mainGroup: ParsedSkillGroup = {
+    id: "g_main", ...groupDefaults,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const socketHerald: ParsedSkillGroup = {
+    id: "g_herald_sock", ...groupDefaults,
+    sets: [true, false, false],
+    gems: [gem("HeraldOfIcePlayer", 18), { ...gem("SupportTest", 1), isSupport: true }],
+  };
+  const amuletHerald: ParsedSkillGroup = {
+    id: "g_herald_item", ...groupDefaults,
+    slot: "Amulet",
+    source: "Item:18:Oblivion Collar, Lament Amulet",
+    sets: [true, false, false],
+    gems: [gem("HeraldOfIcePlayer", 14)],
+  };
+  const set2TreeBuff: ParsedSkillGroup = {
+    id: "g_tree_set2", ...groupDefaults,
+    source: "Tree:36189",
+    sets: [false, true, false],
+    gems: [gem("HeraldOfIcePlayer", 20)],
+  };
+  const expectedConflict = (g1: number, g2: number) => ({
+    instance_id: `duplicate_buff:HeraldOfIcePlayer:#${g1}[socket lv=18 q=0 sup=SupportTest] vs #${g2}[Amulet(Item:18:Oblivion Collar, Lament Amulet) lv=14 q=0 sup=none]`,
+    stat_id: "HeraldOfIcePlayer",
+    value: 14,
+    reason: "conflicting_duplicate_buff",
+  });
+
+  const initial = importedBuild(
+    "ArcPlayer",
+    [mainGroup, socketHerald, amuletHerald, set2TreeBuff],
+    {
+      active_buffs: [["HeraldOfIcePlayer", 18]],
+      active_buff_supports: [["HeraldOfIcePlayer", "SupportTest"]],
+      life_reserved_groups: [["HeraldOfIcePlayer", 18, ["SupportTest"]]],
+      import_unsupported: [expectedConflict(2, 3)],
+    },
+  );
+  let lastExportedDoc: unknown;
+  await using app = createWorkbench({
+    importBuildCode: async () => initial,
+    exportBuildCode: async (doc) => {
+      lastExportedDoc = doc;
+      return "exported_code";
+    },
+  });
+  const tabs = await app.render(null);
+  await edit(tabs.a.importBuildCode, pobCode);
+  expect(tabs.a.build.import_unsupported).toEqual([expectedConflict(2, 3)]);
+  expect(tabs.a.build.skill_nodes).toBeUndefined();
+
+  // Weapon swap to Set 2 deactivates both Set 1 copies, clears the duplicate-buff conflict while
+  // keeping Set 2's own weapon diagnostic intact, and activates Set 2's Tree:36189 node.
+  await edit(tabs.a.switchWeaponSet, 2);
+  expect(tabs.a.build.import_unsupported).toEqual([
+    {
+      instance_id: "ui_slot:weapon1",
+      reason: "unresolved_item_lines",
+      stat_id: "item_lines",
+      value: 1,
+    },
+  ]);
+  expect(tabs.a.build.active_buffs).toEqual([["HeraldOfIcePlayer", 20]]);
+  expect(tabs.a.build.life_reserved_groups).toEqual([]);
+  expect(tabs.a.build.skill_nodes).toEqual({ HeraldOfIcePlayer: 36189 });
+
+  // Swapping back to Set 1 restores the fail-closed conflict with exact source evidence and single life reservation.
+  await edit(tabs.a.switchWeaponSet, 1);
+  expect(tabs.a.build.import_unsupported).toEqual([expectedConflict(2, 3)]);
+  expect(tabs.a.build.life_reserved_groups).toEqual([["HeraldOfIcePlayer", 18, ["SupportTest"]]]);
+  expect(tabs.a.build.skill_nodes).toBeUndefined();
+
+  // Removing the leading main group renumbers the surviving conflict indices (#2 vs #3 -> #1 vs #2) for clean roundtrip.
+  await edit(tabs.a.removeSkillGroup, "g_main");
+  expect(tabs.a.build.import_unsupported).toEqual([expectedConflict(1, 2)]);
+  expect(await tabs.a.exportBuildCode()).toBe("exported_code");
+  expect((lastExportedDoc as { build: BuildSpec }).build.import_unsupported).toEqual([
+    expectedConflict(1, 2),
+  ]);
+
+  // Suppressing the active buff via toggleActiveBuff clears the duplicate diagnostic; toggling back restores it.
+  await edit(tabs.a.toggleActiveBuff, "HeraldOfIcePlayer");
+  expect(tabs.a.build.import_unsupported).toEqual([]);
+  await edit(tabs.a.toggleActiveBuff, "HeraldOfIcePlayer", 18);
+  expect(tabs.a.build.import_unsupported).toEqual([expectedConflict(1, 2)]);
+
+  // Disabling the conflicting item-grant group resolves the conflict cleanly; matching supports in any order do not conflict.
+  await edit(tabs.a.toggleSkillGroupEnabled, "g_herald_item");
+  expect(tabs.a.build.import_unsupported).toEqual([]);
+  await edit(tabs.a.updateSkillGroup, "g_herald_sock", (g) => ({
+    ...g,
+    gems: [
+      gem("HeraldOfIcePlayer", 18),
+      { ...gem("SupportTest", 1), isSupport: true },
+      { ...gem("OtherSupport", 1), isSupport: true },
+    ],
+  }));
+  await edit(tabs.a.updateSkillGroup, "g_herald_item", (g) => ({
+    ...g,
+    enabled: true,
+    gems: [
+      gem("HeraldOfIcePlayer", 18),
+      { ...gem("OtherSupport", 1), isSupport: true },
+      { ...gem("SupportTest", 1), isSupport: true },
+    ],
+  }));
+  expect(tabs.a.build.import_unsupported).toEqual([]);
+  expect(tabs.a.build.life_reserved_groups).toEqual([
+    ["HeraldOfIcePlayer", 18, ["SupportTest", "OtherSupport"]],
+  ]);
+});

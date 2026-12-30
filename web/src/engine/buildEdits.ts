@@ -43,6 +43,16 @@ function clearBuffSideFields(next: BuildSpec, effectId: string) {
     delete next.meta_links[effectId];
     if (next.skill_level?.[0] === effectId) delete next.skill_detached_from_meta;
   }
+  if (next.import_unsupported) {
+    next.import_unsupported = next.import_unsupported.filter(
+      (u) =>
+        !(
+          u.reason === "conflicting_duplicate_buff" &&
+          u.instance_id.startsWith("duplicate_buff:") &&
+          u.stat_id === effectId
+        ),
+    );
+  }
 }
 
 function resyncReaddedBuff(

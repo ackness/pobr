@@ -294,9 +294,17 @@ impl BuildMeta {
                 g.gems.push(Gem::new(s, 1, 0, true));
             }
         }
+        let mut assigned_tree: std::collections::BTreeSet<String> = self
+            .skill_groups
+            .iter()
+            .filter(|g| g.source.as_deref().is_some_and(|s| s.starts_with("Tree:")))
+            .filter_map(|g| g.gems.first().map(|gem| gem.skill_id.clone()))
+            .collect();
         for group in &mut self.skill_groups {
-            if let Some(gem) = group.gems.first()
+            if group.source.is_none()
+                && let Some(gem) = group.gems.first()
                 && let Some(node) = b.skill_nodes.get(&gem.skill_id)
+                && assigned_tree.insert(gem.skill_id.clone())
             {
                 group.source = Some(format!("Tree:{node}"));
             }

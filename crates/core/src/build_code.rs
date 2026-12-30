@@ -230,6 +230,7 @@ pub(crate) fn import_build_xml(
     let (main_skill_name, eff_ws) = parse_skills(
         &root,
         active_item_set,
+        spec,
         pack,
         in_demon_form,
         &mut build,
@@ -1569,9 +1570,52 @@ fn parse_nn<T: std::str::FromStr>(
     })
 }
 
+fn source_item_id(src: &str) -> Option<&str> {
+    src.strip_prefix("Item:")
+        .and_then(|rest| rest.split(':').next())
+        .filter(|id| !id.is_empty())
+}
+
+fn equipped_item_sets<'a>(
+    active_set: Option<&'a XmlNode<'a>>,
+    spec: Option<&'a XmlNode<'a>>,
+) -> BTreeMap<&'a str, [bool; 3]> {
+    let mut out = BTreeMap::<&'a str, [bool; 3]>::new();
+    for slot in active_set.into_iter().flat_map(|s| s.children("Slot")) {
+        let Some(id) = slot.attr("itemId").filter(|i| !i.is_empty() && *i != "0") else {
+            continue;
+        };
+        let Some(name) = slot.attr("name").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if name.starts_with("Jewel ") || parse_squire_slot(name).is_some() {
+            out.insert(id, [true; 3]);
+        } else if let Some((ws, ..)) = parse_slot_spec(name) {
+            let entry = out.entry(id).or_insert([false; 3]);
+            if let Some(w) = ws {
+                entry[w] = true;
+            } else {
+                *entry = [true; 3];
+            }
+        }
+    }
+    for sock in spec
+        .into_iter()
+        .flat_map(|s| s.children("Sockets"))
+        .flat_map(|s| s.children("Socket"))
+    {
+        if let Some(id) = sock.attr("itemId").filter(|i| !i.is_empty() && *i != "0") {
+            out.insert(id, [true; 3]);
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
 fn parse_skills(
     root: &XmlNode<'_>,
     active_item_set: Option<&XmlNode<'_>>,
+    spec: Option<&XmlNode<'_>>,
     pack: Option<&GamePack>,
     in_demon_form: bool,
     build: &mut BuildSpec,
@@ -1619,8 +1663,9 @@ fn parse_skills(
                 .unwrap_or_else(|| sid.starts_with("Support") || sid.contains("SupportPlayer"))
     };
 
+    let item_sets = equipped_item_sets(active_item_set, spec);
     let mut issues = Vec::new();
-    let mut implicit_levels = BTreeMap::<usize, BTreeSet<String>>::new();
+    let mut implicit_levels = BTreeMap::<String, BTreeSet<String>>::new();
     for (gi, snode) in skill_set.children("Skill").enumerate() {
         let mut flag = |a: &str, d: bool| match snode.attr(a) {
             None => d,
@@ -1636,7 +1681,15 @@ fn parse_skills(
             flag("set1", true),
             flag("set2", true),
         );
-        let mask = [s1, s2, flag("set3", s1 && s2)];
+        let mut mask = [s1, s2, flag("set3", s1 && s2)];
+        if let Some(item_id) = snode.attr("source").and_then(source_item_id)
+            && meta.vault_items.contains_key(item_id)
+        {
+            let equipped = item_sets.get(item_id).copied().unwrap_or([false; 3]);
+            for (bit, eq) in mask.iter_mut().zip(equipped) {
+                *bit &= eq;
+            }
+        }
         let mut main_idx = 1;
         let mut missing = Vec::new();
         if let Some(s) = snode.non_nil("mainActiveSkill") {
@@ -1648,10 +1701,11 @@ fn parse_skills(
                 }
             }
         }
+        let group_id = format!("grp_{}", gi + 1);
         let group = meta
             .skill_groups
             .push_mut(crate::build_document::SkillGroup {
-                id: format!("grp_{}", gi + 1),
+                id: group_id.clone(),
                 label: snode.attr("label").unwrap_or_default().into(),
                 slot: snode.attr("slot").map(str::to_owned),
                 source: snode.attr("source").map(str::to_owned),
@@ -1736,7 +1790,7 @@ fn parse_skills(
             };
             if enabled && is_support && raw_lvl.is_none() {
                 implicit_levels
-                    .entry(gi + 1)
+                    .entry(group_id.clone())
                     .or_default()
                     .insert(sid.clone());
             }
@@ -1755,13 +1809,15 @@ fn parse_skills(
             });
         }
         if !missing.is_empty() {
-            issues.push((gi, missing));
+            issues.push((group_id, missing));
         }
     }
 
     let (name, ws) = meta.project_skills(build, pack, main_grp, in_demon_form);
-    for (i, errors) in issues {
-        if meta.skill_groups[i].active_on(ws) {
+    for (gid, errors) in issues {
+        if let Some(i) = meta.skill_groups.iter().position(|g| g.id == gid)
+            && meta.skill_groups[i].active_on(ws)
+        {
             for (mi, (name, r)) in errors.into_iter().enumerate() {
                 build
                     .import_unsupported
@@ -1770,7 +1826,12 @@ fn parse_skills(
         }
     }
     // Omitted support levels select the first native row, which can be above level one.
-    if let Some(implicit) = implicit_levels.get(&meta.main_socket_group) {
+    if let Some(implicit) = meta
+        .main_socket_group
+        .checked_sub(1)
+        .and_then(|i| meta.skill_groups.get(i))
+        .and_then(|g| implicit_levels.get(&g.id))
+    {
         build
             .linked_support_levels
             .retain(|(id, _)| !implicit.contains(id));

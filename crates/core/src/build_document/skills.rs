@@ -110,6 +110,11 @@ impl BuildSpec {
         self.buff_group_actives.remove(id);
         self.life_reserved_groups.retain(|(s, ..)| s != id);
         self.corrupted_buffs.remove(id);
+        self.import_unsupported.retain(|u| {
+            !(u.reason == "conflicting_duplicate_buff"
+                && u.stat_id == id
+                && u.instance_id.0.starts_with("duplicate_buff:"))
+        });
     }
 
     /// Filter multi-active buff-group supports using Core `GroupRpn` and clear the hint.
@@ -344,25 +349,26 @@ impl BuildMeta {
         let groups = &mut self.skill_groups;
         for g in groups.iter_mut() {
             g.normalize_selection();
-            if let Some(node) = g.source.as_deref().and_then(|s| s.strip_prefix("Tree:"))
+            if let Some(pack) = pack
+                && let Some(Ok(node)) = g
+                    .source
+                    .as_deref()
+                    .and_then(|s| s.strip_prefix("Tree:"))
+                    .map(str::parse::<u32>)
                 && let Some(gem) = g.gems.first_mut()
                 && !gem.is_support
+                && let Some((id, alias)) = b.tree_skill(pack, node)
+                && alias.as_ref() == Some(&gem.skill_id)
             {
-                let Ok(node) = node.parse() else {
-                    b.import_unsupported
-                        .log0(&g.id, &gem.skill_id, "invalid_skill_grant");
-                    continue;
-                };
-                if let Some(pack) = pack
-                    && let Some((id, alias)) = b.tree_skill(pack, node)
-                    && alias.as_ref() == Some(&gem.skill_id)
-                {
-                    gem.skill_id.clone_from(id);
-                    gem.resolve(pack);
-                }
-                b.skill_nodes.insert(gem.skill_id.clone(), node);
+                gem.skill_id.clone_from(id);
+                gem.resolve(pack);
             }
         }
+        let requested = if let Some(pack) = pack {
+            coalesce_redundant_passive_grants(groups, b, pack, requested)
+        } else {
+            requested
+        };
         let available = |g: &SkillGroup| {
             g.enabled
                 && g.sets.is_none_or(|s| s.contains(&true))
@@ -400,12 +406,26 @@ impl BuildMeta {
         }
         // A curse or banner sustained by a meta aura owns its links even if a manual copy appears first.
         let enabled = || groups.iter().enumerate().filter(|(_, g)| g.active_on(ws));
+        for (_, g) in enabled() {
+            if let Some(raw_node) = g.source.as_deref().and_then(|s| s.strip_prefix("Tree:"))
+                && let Some(gem) = g.gems.first()
+                && !gem.is_support
+                && gem.enabled
+            {
+                let Ok(node) = raw_node.parse() else {
+                    b.import_unsupported
+                        .log0(&g.id, &gem.skill_id, "invalid_skill_grant");
+                    continue;
+                };
+                b.skill_nodes.insert(gem.skill_id.clone(), node);
+            }
+        }
         if let Some(pack) = pack {
             for (_, group) in enabled() {
                 record_group_meta_links(b, pack, group);
             }
         }
-        let mut seen = BTreeMap::<_, (_, &SkillGroup)>::new();
+        let mut seen = BTreeMap::<_, SeenBuff<'_>>::new();
         let mut main_name = String::new();
         for (i, group) in enabled() {
             b.socketed_supports
@@ -433,15 +453,6 @@ impl BuildMeta {
                         .is_some_and(|s| s.life_reservation_per_spirit() > 0.)
                 })
             });
-            if let Some(gem) = owner {
-                let others = group
-                    .enabled(true)
-                    .chain(active().skip(1))
-                    .map(|g| g.skill_id.clone())
-                    .collect();
-                b.life_reserved_groups
-                    .push((gem.skill_id.clone(), gem.level, others));
-            }
 
             // A socketed skill replaces a meta gem's default secondary effect.
             let secondary = active().nth(1).is_none()
@@ -452,17 +463,29 @@ impl BuildMeta {
                             .is_some()
                     })
                 });
-            let buffs = collect_group_buffs(
+            let (buffs, owner_accepted) = collect_group_buffs(
                 b,
                 pack,
                 i,
                 group,
+                rpn.as_ref(),
                 skip,
                 secondary,
                 in_demon_form,
                 owner,
                 &mut seen,
             );
+            if let Some(gem) = owner
+                && owner_accepted
+            {
+                let others = group
+                    .enabled(true)
+                    .chain(active().skip(1))
+                    .map(|g| g.skill_id.clone())
+                    .collect();
+                b.life_reserved_groups
+                    .push((gem.skill_id.clone(), gem.level, others));
+            }
             if (skip.is_none() || secondary || !buffs.is_empty())
                 && let Some(rpn) = rpn.as_ref()
             {
@@ -590,24 +613,217 @@ fn project_main_group<'a>(
     Some(skip)
 }
 
+fn is_passive_only_skill(pack: &GamePack, skill_id: &str) -> bool {
+    // The calling site has already verified the passive node and its variant.
+    let Some(set) = pack.primary_skill_set(skill_id) else {
+        return false;
+    };
+    let in_specific_gems = pack
+        .specific_gems
+        .values()
+        .any(|gid| pack.gem_effects.get(gid).is_some_and(|id| id == skill_id));
+    let has_attr_tag = set
+        .gem_tags
+        .iter()
+        .any(|t| matches!(t.as_str(), "strength" | "dexterity" | "intelligence"));
+    !in_specific_gems && !has_attr_tag
+}
+
+fn sole_active_gem(g: &SkillGroup) -> Option<&Gem> {
+    let mut non_sups = g.gems.iter().filter(|gem| !gem.is_support);
+    let first = non_sups
+        .next()
+        .filter(|gem| gem.enabled && !gem.skill_id.is_empty())?;
+    non_sups.next().is_none().then_some(first)
+}
+
+fn same_active_gem_props(a: &Gem, b: &Gem) -> bool {
+    a.skill_id == b.skill_id
+        && a.level == b.level
+        && a.quality == b.quality
+        && a.corrupted == b.corrupted
+        && a.stat_set_index == b.stat_set_index
+        && a.skill_minion == b.skill_minion
+        && a.skill_minion_skill == b.skill_minion_skill
+}
+
+/// Coalesces a passive-only skill (`pack.passive_skills`, non-cuttable) when character export
+/// splits the single grant into one `source: None` group and one unlinked `Tree:<node>` stub
+/// with identical gem properties and weapon-set mask.
+fn coalesce_redundant_passive_grants(
+    groups: &mut Vec<SkillGroup>,
+    b: &BuildSpec,
+    pack: &GamePack,
+    mut requested: Option<usize>,
+) -> Option<usize> {
+    let mut mentions = BTreeMap::<String, Vec<usize>>::new();
+    for (idx, g) in groups.iter().enumerate() {
+        for gem in g
+            .gems
+            .iter()
+            .filter(|gem| !gem.is_support && !gem.skill_id.is_empty())
+        {
+            let list = mentions.entry(gem.skill_id.clone()).or_default();
+            if list.last() != Some(&idx) {
+                list.push(idx);
+            }
+        }
+    }
+    let mut transfer = Vec::<(usize, String)>::new();
+    let mut dropped = BTreeMap::<usize, usize>::new();
+    for (skill_id, indices) in mentions {
+        let [first, second] = indices.as_slice() else {
+            continue;
+        };
+        let (g1, g2) = (&groups[*first], &groups[*second]);
+        if !g1.enabled
+            || !g2.enabled
+            || g1.main_active_skill != 1
+            || g2.main_active_skill != 1
+            || g1.slot.is_some()
+            || g2.slot.is_some()
+            || g1.sets != g2.sets
+        {
+            continue;
+        }
+        let (Some(gem1), Some(gem2)) = (sole_active_gem(g1), sole_active_gem(g2)) else {
+            continue;
+        };
+        if !same_active_gem_props(gem1, gem2) {
+            continue;
+        }
+        let ((tree_idx, tree_grp), (bare_idx, bare_grp)) = match (&g1.source, &g2.source) {
+            (Some(s), None) if s.starts_with("Tree:") => ((*first, g1), (*second, g2)),
+            (None, Some(s)) if s.starts_with("Tree:") => ((*second, g2), (*first, g1)),
+            _ => continue,
+        };
+        let Some(Ok(node)) = tree_grp
+            .source
+            .as_deref()
+            .and_then(|s| s.strip_prefix("Tree:"))
+            .map(str::parse::<u32>)
+        else {
+            continue;
+        };
+        if !b
+            .tree_skill(pack, node)
+            .is_some_and(|(id, _)| id == &skill_id)
+            || !is_passive_only_skill(pack, &skill_id)
+        {
+            continue;
+        }
+        if tree_grp.gems.len() == 1 {
+            transfer.push((bare_idx, format!("Tree:{node}")));
+            dropped.insert(tree_idx, bare_idx);
+        } else if bare_grp.gems.len() == 1 {
+            dropped.insert(bare_idx, tree_idx);
+        }
+    }
+    if dropped.is_empty() {
+        return requested;
+    }
+    for (dst, src) in transfer {
+        groups[dst].source = Some(src);
+    }
+    for (&src, &dst) in &dropped {
+        groups[dst].include_in_full_dps |= groups[src].include_in_full_dps;
+    }
+    if let Some(req) = requested
+        && req >= 1
+        && req <= groups.len()
+    {
+        let target_old = dropped.get(&(req - 1)).copied().unwrap_or(req - 1);
+        let removed_before = dropped.keys().filter(|&&k| k < target_old).count();
+        requested = Some(target_old + 1 - removed_before);
+    }
+    let mut idx = 0usize;
+    groups.retain(|_| {
+        let keep = !dropped.contains_key(&idx);
+        idx += 1;
+        keep
+    });
+    requested
+}
+
+struct SeenBuff<'a> {
+    index: usize,
+    group: &'a SkillGroup,
+    gem: &'a Gem,
+    supports: Vec<&'a str>,
+}
+
+fn effective_buff_supports<'a>(
+    group: &'a SkillGroup,
+    rpn: Option<&GroupRpn<'a>>,
+    buff_id: &str,
+) -> Vec<&'a str> {
+    let mut sups: Vec<&'a str> = group
+        .enabled(true)
+        .enumerate()
+        .filter_map(|(link_idx, link)| {
+            let keep = match rpn {
+                Some(r) => r.link_to_valid[link_idx]
+                    .is_none_or(|si| !r.claimed_only_by_sibling(buff_id, si)),
+                None => true,
+            };
+            keep.then_some(link.skill_id.as_str())
+        })
+        .collect();
+    sups.sort_unstable();
+    sups
+}
+
+fn describe_buff_group_source(
+    group_idx: usize,
+    group: &SkillGroup,
+    gem: &Gem,
+    sups: &[&str],
+) -> String {
+    let (level, quality, corrupted) = (gem.level, gem.quality, gem.corrupted);
+    let slot = group.slot.as_deref().filter(|s| !s.is_empty());
+    let src = group.source.as_deref().filter(|s| !s.is_empty());
+    let origin = match (slot, src) {
+        (Some(sl), Some(sr)) => format!("{sl}({sr})"),
+        (Some(sl), None) => sl.to_owned(),
+        (None, Some(sr)) => sr.to_owned(),
+        (None, None) => "socket".to_owned(),
+    };
+    let corrupt_tag = if corrupted { " corrupted" } else { "" };
+    let sup_tag = if sups.is_empty() {
+        "none".to_owned()
+    } else {
+        sups.join("+")
+    };
+    format!(
+        "#{}[{origin} lv={level} q={quality}{corrupt_tag} sup={sup_tag}]",
+        group_idx + 1
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_group_buffs<'a>(
     b: &mut BuildSpec,
     pack: Option<&GamePack>,
     group_idx: usize,
     group: &'a SkillGroup,
+    rpn: Option<&GroupRpn<'a>>,
     skip: Option<&String>,
     secondary: bool,
     in_demon_form: bool,
     owner: Option<&Gem>,
-    seen: &mut BTreeMap<&'a String, ((u16, u16, bool), &'a SkillGroup)>,
-) -> Vec<&'a String> {
+    seen: &mut BTreeMap<&'a String, SeenBuff<'a>>,
+) -> (Vec<&'a String>, bool) {
     let active = || group.enabled(false).filter(|g| !g.skill_id.is_empty());
     let mut buffs = Vec::new();
+    let mut owner_accepted = false;
     for gem in active() {
         let id = &gem.skill_id;
-        if skip == Some(id) && !secondary || matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode")
-        {
+        let is_owner = owner.is_some_and(|g| g.skill_id == *id);
+        if skip == Some(id) && !secondary {
+            owner_accepted |= is_owner;
+            continue;
+        }
+        if matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode") {
             continue;
         }
         b.has_squire |= id == "SquireCompanionPlayer";
@@ -627,12 +843,13 @@ fn collect_group_buffs<'a>(
         };
         let level = pack.and_then(|p| p.find_skill_level(id, 0, gem.level));
         if secondary || set.is_buff(level, in_demon_form) {
-            if !register_group_buff(b, group_idx, group, gem, &mut buffs, seen) {
+            if !register_group_buff(b, group_idx, group, rpn, gem, &mut buffs, seen) {
                 continue;
             }
-        } else if owner.is_none_or(|g| g.skill_id != *id) {
+        } else if !is_owner {
             continue;
         }
+        owner_accepted |= is_owner;
         if gem.corrupted {
             b.corrupted_buffs.insert(id.clone());
         }
@@ -640,16 +857,17 @@ fn collect_group_buffs<'a>(
             b.active_buff_qualities.push((id.clone(), gem.quality));
         }
     }
-    buffs
+    (buffs, owner_accepted)
 }
 
 fn register_group_buff<'a>(
     b: &mut BuildSpec,
     group_idx: usize,
     group: &'a SkillGroup,
+    rpn: Option<&GroupRpn<'a>>,
     gem: &'a Gem,
     buffs: &mut Vec<&'a String>,
-    seen: &mut BTreeMap<&'a String, ((u16, u16, bool), &'a SkillGroup)>,
+    seen: &mut BTreeMap<&'a String, SeenBuff<'a>>,
 ) -> bool {
     let id = &gem.skill_id;
     let first_active = group.enabled(false).find(|g| !g.skill_id.is_empty());
@@ -658,16 +876,27 @@ fn register_group_buff<'a>(
     {
         return false;
     }
-    let props = (gem.level, gem.quality, gem.corrupted);
-    let Some(&(prev, other)) = seen.get(id) else {
+    let supports = effective_buff_supports(group, rpn, id);
+    let Some(first) = seen.get(id) else {
         buffs.push(id);
-        seen.insert(id, (props, group));
+        seen.insert(
+            id,
+            SeenBuff {
+                index: group_idx,
+                group,
+                gem,
+                supports,
+            },
+        );
         b.active_buffs.push((id.clone(), gem.level));
         return true;
     };
-    if prev != props || group.enabled(true).ne(other.enabled(true)) {
+    if !same_active_gem_props(first.gem, gem) || first.supports != supports {
+        let first_desc =
+            describe_buff_group_source(first.index, first.group, first.gem, &first.supports);
+        let dup_desc = describe_buff_group_source(group_idx, group, gem, &supports);
         b.import_unsupported.log(
-            format!("duplicate_buff:{group_idx}:{id}"),
+            format!("duplicate_buff:{id}:{first_desc} vs {dup_desc}"),
             id,
             f64::from(gem.level),
             "conflicting_duplicate_buff",
