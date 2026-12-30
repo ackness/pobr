@@ -163,6 +163,45 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
 }
 
 #[test]
+fn spirit_from_body_armour_rounds_each_defence_and_keeps_non_equipment_grants() {
+    let ev = "+1_spirit_per_X_evasion_rating_on_body_armour";
+    let es = "+1_spirit_per_X_energy_shield_on_body_armour";
+    let mut b = passive_build(
+        "base",
+        &[
+            ("base_spirit", 100.),
+            (ev, 20.),
+            (es, 8.),
+            ("global_armour_evasion_energy_shield_+%", 100.),
+        ],
+    );
+    b.skip_base_implicits = true;
+    equip_armour(&mut b, SlotKind::Armour, BODY_ARMOUR, [0., 219., 103., 0.]);
+    b.packets.push(common::jewellery(
+        "amulet",
+        &[("base_spirit", 30.), ("spirit_+%", 20.)],
+    ));
+    b.packets.push(common::item_pkt(
+        "jewel",
+        SlotKind::Jewel,
+        &[("base_spirit", 5., false)],
+    ));
+    b.packets
+        .push(common::jewellery("ring", &[("base_spirit", -10.)]));
+    // 10 from Evasion and 12 from ES, before global defence multipliers.
+    assert_pack(b.clone(), [(Spirit, 147. * 1.2)]);
+    add_stat(
+        &mut b,
+        "restricted",
+        "cannot_gain_spirit_from_equipment",
+        1.,
+    );
+    assert_pack(b.clone(), [(Spirit, 117.)]);
+    add_stat(&mut b, "invalid", ev, 0.);
+    common::assert_rejected_stat(&pack_eval(b, &[Spirit]), "unexecuted_mod_key", ev);
+}
+
+#[test]
 fn armour_grants_use_equipped_totals_before_character_multipliers() {
     let shield = "Metadata/Items/Armours/Shields/FourShieldStr1";
     let gear = [
@@ -2640,7 +2679,15 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
         )],
         ..Default::default()
     };
-    assert_pack_values(&pack, sceptre_ok, [(Spirit, 184.)]);
+    assert_pack_values(&pack, sceptre_ok.clone(), [(Spirit, 184.)]);
+    let mut restricted = sceptre_ok;
+    add_stat(
+        &mut restricted,
+        "restricted",
+        "cannot_gain_spirit_from_equipment",
+        1.,
+    );
+    assert_pack_values(&pack, restricted, [(Spirit, 0.)]);
 
     for (id, stat, val) in [
         ("armour_flat_spirit", "local_spirit", 50.),

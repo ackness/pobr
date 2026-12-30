@@ -267,6 +267,50 @@ fn weapon_qualifiers_separate_attacks_from_spells_while_wielding() {
 }
 
 #[test]
+fn iron_keystones_replace_life_once_and_transfer_only_additive_spell_damage() {
+    let rolls = [
+        ("base_strength", 53.),
+        ("keystone_iron_grip", 1.),
+        ("keystone_iron_will", 1.),
+        ("damage_+%", 20.),
+        ("spell_damage_+%", 40.),
+        ("spell_damage_+%", -10.),
+        ("wand_mod_all_spell_damage_+%_final", 50.),
+        ("minimum_added_fire_damage_to_attacks_per_25_strength", 5.),
+        ("maximum_added_fire_damage_to_attacks_per_25_strength", 10.),
+        ("gain_accuracy_rating_equal_to_strength", 1.),
+        ("critical_hit_damage_bonus_+1%_per_X_accuracy_rating", 25.),
+    ];
+    let mut b = physical_with(100., "stats", &rolls);
+    b.base_life = 1000.;
+    b.level = 1;
+    assert_values(
+        b.clone(),
+        [
+            (MaxLife, 1000.),
+            (MainHandAvgHit, 115. * 1.2),
+            (CritMult, 2.02),
+        ],
+    );
+    b.active_skill_types.push("Projectile".into());
+    assert_hit(b.clone(), 115. * 1.46);
+    let transfer = "additive_spell_damage_modifiers_apply_to_attack_damage";
+    add_stat(&mut b, "transfer", transfer, 1.);
+    assert_hit(b.clone(), 115. * 2.02);
+    b.active_skill_types.clear();
+    assert_hit(b, 115. * 1.76);
+    let mut spell = fire_spell();
+    add_passives(&mut spell, "stats", &rolls);
+    add_stat(&mut spell, "transfer", transfer, 1.);
+    assert_hit(spell, 100. * 1.76 * 1.5);
+    for id in ["keystone_iron_grip", "keystone_iron_will"] {
+        let mut single = physical_with(100., "one", &[("base_strength", 53.), (id, 1.)]);
+        single.base_life = 1000.;
+        assert_values(single, [(MaxLife, 1000.), (MainHandAvgHit, 100.)]);
+    }
+}
+
+#[test]
 fn weapon_class_and_hand_do_not_imply_a_melee_hit() {
     let crossbow = "Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1";
     let rapier = "one_handed_melee_critical_strike_multiplier_+";
@@ -1139,6 +1183,16 @@ fn close_combat_distance_ramp_and_heft_scales_only_max_physical() {
 fn broken_armour_separates_damage_taken_from_armour_removed() {
     use ConditionKey::{EnemyArmourBroken, EnemyArmourSundered};
     use ScenarioVar::EnemyArmourRemoved;
+    let mut fire = fire_spell();
+    fire.packets.push(common::skill_pkt(
+        "active",
+        "LeapSlamPlayer",
+        &[("active_skill_damage_+%_final_vs_fully_broken_armour", 20.)],
+    ));
+    assert_hit(fire.clone(), 100.);
+    activate(&mut fire, EnemyArmourBroken);
+    assert_hit(fire, 120.);
+
     let mut b = physical(100.);
     b.scenario.enemy_armour = Some(1500.);
     assert_hit(b.clone(), 40.);

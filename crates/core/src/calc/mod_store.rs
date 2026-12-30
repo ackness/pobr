@@ -1182,6 +1182,29 @@ impl<'a> ModView<'a> {
         }
     }
 
+    fn strength_and_spell_increases(self, ctx: TagMask) -> f64 {
+        use TagMask as T;
+        let transfer =
+            ctx.matches(T::ATTACK, T::SPELL) && self.flag(FlagId::SpellDamageToAttacks, T::NONE);
+        let per_two = (self.snap.strength.max(0.) / 2.).floor();
+        let mut inc = 0.;
+        if ctx.contains(T::ATTACK | T::PROJECTILE) && self.flag(FlagId::IronGrip, T::NONE) {
+            inc += per_two;
+        }
+        if (ctx.contains(T::SPELL) || transfer) && self.flag(FlagId::IronWill, T::NONE) {
+            inc += per_two;
+        }
+        if transfer {
+            // Keep the attack's element and exclusions. Generic increases already applied once.
+            inc += self
+                .entries(ModKey::Damage, ctx | T::SPELL)
+                .filter(|e| !e.skill_only && e.mode == AggMode::Inc && e.req.contains(T::SPELL))
+                .filter_map(|e| self.entry_value(e))
+                .sum::<f64>();
+        }
+        inc
+    }
+
     #[inline]
     fn apply_player_synthetic(
         self,
@@ -1199,6 +1222,7 @@ impl<'a> ModView<'a> {
             *more *= 1. - self.snap.reflected_blind_penalty;
         }
         if k == ModKey::Damage {
+            *inc += self.strength_and_spell_increases(c);
             if c.matches(TagMask::ELEM, TagMask::NONE) {
                 *more *= 1. + self.snap.pinnacle / 100.;
             }

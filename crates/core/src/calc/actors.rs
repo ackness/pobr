@@ -575,6 +575,10 @@ impl<'a> ActorBuildCtx<'a> {
         };
         let v0 = slot_val(&bound.slot_values, 0);
 
+        if !is_pos_finite(roll) && tags.iter().any(|t| matches!(t, ModTag::InvPerStat { .. })) {
+            return Applicability::Reject("unexecuted_mod_key");
+        }
+
         if req.intersects(TagMask::OFFERING)
             || tags.contains(&ModTag::from(ConditionKey::TwoDifferentActiveOfferings))
         {
@@ -1328,13 +1332,27 @@ impl ActorRouter {
             return;
         }
 
+        // Preserve penalties and passive grants based on equipment, even when gear cannot grant Spirit.
+        let mut required = *req;
+        if *key == ModKey::Spirit
+            && val > 0.
+            && (scope.slot.is_weapon()
+                || scope.slot.is_armour_or_shield()
+                || matches!(scope.slot, SlotKind::Quiver | SlotKind::Jewellery)
+                || bound
+                    .slot_values
+                    .iter()
+                    .any(|s| s.stat_id == "base_spirit_from_equipment"))
+        {
+            required |= TagMask::EQUIPMENT;
+        }
         let entry = mod_store::ModEntry {
             skill_only: !scope.grant
                 && *target != TargetSel::BuffOwner
                 && (scope.is_src || *target == TargetSel::SupportedSkill),
             mode: *mode,
             val,
-            req: *req,
+            req: required,
             exc: *exc,
             tags: tags.clone(),
         };

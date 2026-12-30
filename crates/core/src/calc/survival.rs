@@ -697,7 +697,13 @@ impl<'a> SurvivalPass<'a> {
         let none = TM::NONE;
         let v1 = self.player();
         let (life_base, life_inc, life_more, ..) = v1.agg(K::Life, none);
-        let life_per_str = if self.s.keys.gb { 1.0 } else { 2.0 };
+        let life_per_str = if v1.flag(F::IronGrip, none) || v1.flag(F::IronWill, none) {
+            0.
+        } else if self.s.keys.gb {
+            1.
+        } else {
+            2.
+        };
         let total_base_life =
             (self.snap.max_life + self.snap.strength.max(0.0) * life_per_str + life_base).max(0.0);
         // Both destinations draw from the same unscaled pool. Only the remainder scales as Life.
@@ -783,7 +789,12 @@ impl<'a> SurvivalPass<'a> {
         self.out.spirit = if self.player().flag(F::SpiritDoesNotExist, none) {
             0.0
         } else {
-            self.player().eval(K::Spirit, none, 0.0).max(0.0)
+            let sources = if self.player().flag(F::CannotGainEquipmentSpirit, none) {
+                none
+            } else {
+                TM::EQUIPMENT
+            };
+            self.player().eval(K::Spirit, sources, 0.0).max(0.0)
         };
         self.snap.spirit = self.out.spirit;
 
