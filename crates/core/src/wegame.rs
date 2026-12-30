@@ -4,7 +4,7 @@
 //! `zh-CN` item/jewel lines directly through [`ClipboardDecoder`] + [`LocalePack`]
 //! and resolves bases, gems, passives, and `PassiveJewel_<n>` sockets from [`GamePack`].
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, HashMap, btree_map::Entry};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -505,6 +505,10 @@ fn collect_granted_skill_levels(item: &Value, levels: &mut BTreeMap<String, u16>
     }
 }
 
+fn is_socketed_gem(item: &Value) -> bool {
+    item["frameType"] == 4 || item["frameTypeId"] == "Gem"
+}
+
 fn weapon_set(inv: &str) -> Option<u8> {
     match inv {
         "Weapon" | "Offhand" => Some(1),
@@ -623,10 +627,21 @@ pub fn import_wegame_json(
     }
 
     let mut granted_levels = BTreeMap::new();
+    let mut grants = HashMap::<&Value, [usize; 2]>::new();
     for (i, item) in share.equipments.iter().enumerate() {
         let inv = str_field(item, "inventoryId");
-        let binding = match weapon_set(inv) {
-            Some(ws) if ws != active_ws => continue,
+        let set = weapon_set(inv);
+        let inactive = set.is_some_and(|ws| ws != active_ws);
+        for gem in array_field(item, "socketedItems")
+            .iter()
+            .filter(|g| is_socketed_gem(g))
+        {
+            grants.entry(gem).or_default()[usize::from(inactive)] += 1;
+        }
+        if inactive {
+            continue;
+        }
+        let binding = match set {
             Some(_) if inv.starts_with("Weapon") => Some((SlotKind::WeaponMain, "/Weapons/")),
             Some(_) => Some((SlotKind::WeaponOff, "")),
             None => shared_slot(inv),
@@ -665,7 +680,7 @@ pub fn import_wegame_json(
 
         let mut runes = Vec::new();
         for (si, sub) in array_field(item, "socketedItems").iter().enumerate() {
-            if sub["frameType"] == 4 || sub["frameTypeId"] == "Gem" {
+            if is_socketed_gem(sub) {
                 continue;
             }
             let name = item_name(sub);
@@ -845,9 +860,24 @@ pub fn import_wegame_json(
     }
 
     // WeGame reports the displayed level, including any bonus from linked supports.
-    for (si, skill) in share.skills.iter().enumerate() {
-        for (i, item) in std::iter::once(skill)
-            .chain(array_field(skill, "socketedItems"))
+    for (si, mut skill) in share.skills.into_iter().enumerate() {
+        // Equipment grants reappear in skills with null inventory coordinates.
+        // Match entire copies one to one, keeping active grants first on ties.
+        if let Some(fields) = skill.as_object_mut() {
+            fields.retain(|key, v| {
+                !v.is_null() || !matches!(key.as_str(), "inventoryId" | "x" | "y")
+            });
+        }
+        if let Some([active, inactive]) = grants.get_mut(&skill) {
+            if *active > 0 {
+                *active -= 1;
+            } else if *inactive > 0 {
+                *inactive -= 1;
+                continue;
+            }
+        }
+        for (i, item) in std::iter::once(&skill)
+            .chain(array_field(&skill, "socketedItems"))
             .enumerate()
         {
             let name = item_name(item);

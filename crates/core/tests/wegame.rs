@@ -235,6 +235,30 @@ fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
 }
 
 #[test]
+fn wegame_filters_only_matching_inactive_weapon_grants() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+      "equipments":[
+        {"inventoryId":"Weapon","socketedItems":[{"frameType":4,"baseType":"Discipline"}]},
+        {"inventoryId":"Weapon2","socketedItems":[
+          {"frameType":4,"baseType":"Discipline"},
+          {"frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]}]}
+      ],"skills":[
+        {"inventoryId":null,"x":null,"y":null,"frameType":4,"baseType":"Discipline"},
+        {"frameType":4,"baseType":"Discipline"},
+        {"inventoryId":"SkillSlots","frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]},
+        {"frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["17",0]]}]},
+        {"inventoryId":null,"frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]}
+      ]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let groups = imp.meta.unwrap().skill_groups;
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[0].gems[0].skill_id, "DisciplinePlayer");
+    assert_eq!(groups[1].gems[0].level, 15);
+    assert_eq!(groups[2].gems[0].level, 17);
+}
+
+#[test]
 fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
     let (pack, cn, tw) = (
         common::load_pack(),
