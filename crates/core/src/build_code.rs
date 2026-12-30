@@ -68,6 +68,8 @@ struct ItemHeaderInfo {
     spirit: Vec<f64>,
     quality: f64,
     corrupted: bool,
+    crafted: bool,
+    has_affix_mods: bool,
     catalyst: String,
     catalyst_quality: f64,
     selected_variant: Option<u32>,
@@ -571,6 +573,59 @@ impl<'a> ItemDecodeSink<'a> {
         dst.last_mut()
     }
 
+    fn filter_runes(&self, runes: &[String]) -> Vec<String> {
+        match self.pack {
+            Some(pack) => runes
+                .iter()
+                .filter(|r| !crate::augments::is_skill_gem_name(pack, r))
+                .cloned()
+                .collect(),
+            None => runes.to_vec(),
+        }
+    }
+
+    fn resolve_augments(
+        &mut self,
+        hdr: &ItemHeaderInfo,
+        base: Option<&crate::pack::BaseItemRecord>,
+        n: usize,
+        prefix: &str,
+        rows: &mut [(usize, LineDecode)],
+    ) -> Option<Box<crate::Augments>> {
+        let Some(pack) = self.pack else {
+            return (!hdr.runes.is_empty())
+                .then(|| Box::new(crate::Augments::new(hdr.runes.clone())));
+        };
+        let class = hdr.socket_class?;
+        let names = self.filter_runes(&hdr.runes);
+        if names.is_empty() && n == 0 {
+            crate::Augments::strip_empty_socket_mods(rows);
+            return None;
+        }
+        match crate::Augments::new(names).normalize(
+            rows,
+            n,
+            class,
+            base.map(|b| (b, hdr.unique)),
+            pack,
+        ) {
+            Ok(aug) => (!aug.names.is_empty()).then_some(aug),
+            Err(missing) => {
+                let src = format!("{prefix}_augments");
+                if missing.is_empty() {
+                    self.unsupported
+                        .log0(src, "socket_grants", "unverified_socket_grants");
+                } else {
+                    for stat_id in missing {
+                        self.unsupported
+                            .log0(&src, stat_id, "unverified_socket_grants");
+                    }
+                }
+                None
+            }
+        }
+    }
+
     fn decode_lines(
         &mut self,
         text: &str,
@@ -586,8 +641,9 @@ impl<'a> ItemDecodeSink<'a> {
     ) -> Result<Option<Box<crate::Augments>>, String> {
         if text.is_empty() || (!mods.is_empty() && mods.iter().all(|m| m.bonded)) {
             return Ok(item.and_then(|(hdr, _, _, _)| {
-                ((hdr.socket_class.is_some() || self.pack.is_none()) && !hdr.runes.is_empty())
-                    .then(|| Box::new(crate::Augments::new(hdr.runes.clone())))
+                let names = self.filter_runes(&hdr.runes);
+                ((hdr.socket_class.is_some() || self.pack.is_none()) && !names.is_empty())
+                    .then(|| Box::new(crate::Augments::new(names)))
             }));
         }
         let Some(dec) = self.decoder else {
@@ -606,53 +662,8 @@ impl<'a> ItemDecodeSink<'a> {
         if let Some((_, _, runes, _)) = item {
             rejoin_sorted_mod(dec, slot, &mut rows, mods, runes);
         }
-        let augments = if let Some((hdr, base, n, _)) = item {
-            if let Some(pack) = self.pack {
-                if let Some(class) = hdr.socket_class {
-                    if hdr.runes.is_empty() {
-                        if n == 0 {
-                            crate::Augments::strip_empty_socket_mods(&mut rows);
-                        }
-                        None
-                    } else {
-                        match crate::Augments::new(hdr.runes.clone()).normalize(
-                            &mut rows,
-                            n,
-                            class,
-                            base.map(|b| (b, hdr.unique)),
-                            pack,
-                        ) {
-                            Ok(aug) => Some(aug),
-                            Err(missing) => {
-                                let src = format!("{prefix}_augments");
-                                if missing.is_empty() {
-                                    self.unsupported.log0(
-                                        src,
-                                        "socket_grants",
-                                        "unverified_socket_grants",
-                                    );
-                                } else {
-                                    for stat_id in missing {
-                                        self.unsupported.log0(
-                                            &src,
-                                            stat_id,
-                                            "unverified_socket_grants",
-                                        );
-                                    }
-                                }
-                                None
-                            }
-                        }
-                    }
-                } else {
-                    None
-                }
-            } else {
-                (!hdr.runes.is_empty()).then(|| Box::new(crate::Augments::new(hdr.runes.clone())))
-            }
-        } else {
-            None
-        };
+        let augments = item
+            .and_then(|(hdr, base, n, _)| self.resolve_augments(hdr, base, n, prefix, &mut rows));
         if let Some(pack) = self.pack {
             explicit_effects(&mut rows, mods, pack);
         }
@@ -721,7 +732,9 @@ impl<'a> ItemDecodeSink<'a> {
                 (SlotKind::Jewel, &mut jewel_anoints, packets)
             }
         };
-        let (clean_mods, anoints, runes) = parse_item_mods_and_anoints(raw_text, hdr);
+        let aug_names = self.filter_runes(&hdr.runes);
+        let (clean_mods, anoints, runes) =
+            parse_item_mods_and_anoints(raw_text, hdr, aug_names.len());
         for t in &anoints {
             if let Some(p) = self.pack
                 && let Some(n) = p
@@ -749,8 +762,8 @@ impl<'a> ItemDecodeSink<'a> {
         }
         if clean_mods.is_empty() && runes.is_empty() {
             return Ok(((hdr.socket_class.is_some() || self.pack.is_none())
-                && !hdr.runes.is_empty())
-            .then(|| Box::new(crate::Augments::new(hdr.runes.clone()))));
+                && !aug_names.is_empty())
+            .then(|| Box::new(crate::Augments::new(aug_names))));
         }
         let item_dom = SourceDomain::Item {
             slot,
@@ -1176,6 +1189,10 @@ fn extract_item_header_info(raw_text: &str) -> ItemHeaderInfo {
             "CatalystQuality" => info.catalyst_quality = parse_val(v),
             "Selected Variant" => info.selected_variant = v.parse().ok(),
             "Radius" => info.radius = v.replace(' ', ""),
+            "Crafted" => info.crafted = v.eq_ignore_ascii_case("true"),
+            "Prefix" | "Suffix" if !v.is_empty() && !v.eq_ignore_ascii_case("None") => {
+                info.has_affix_mods = true
+            }
             "Rune" if !v.is_empty() && !v.eq_ignore_ascii_case("None") => {
                 info.runes.push(v.to_owned())
             }
@@ -1348,6 +1365,7 @@ fn explicit_effects(rows: &mut [(usize, LineDecode)], mods: &mut [ItemLine], pac
 fn parse_item_mods_and_anoints(
     raw_text: &str,
     hdr: &ItemHeaderInfo,
+    augment_sockets: usize,
 ) -> (Vec<ItemLine>, Vec<String>, Vec<ItemLine>) {
     let mut runes = Vec::new();
     let (mut out, mut anoints) = (Vec::<ItemLine>::new(), Vec::new());
@@ -1366,12 +1384,14 @@ fn parse_item_mods_and_anoints(
             }
         }
         let (mut range, mut allowed, mut unscalable, mut tags_str) = (0.5, true, false, "");
-        let (mut rune, mut affix, mut implicit) = (false, None, false);
+        let (mut rune, mut affix, mut implicit, mut custom) = (false, None, false, false);
         let line = strip_braced_tags(entry, |tag| {
             if tag == "rune" {
                 rune = true;
             } else if tag == "unscalable" {
                 unscalable = true;
+            } else if tag == "custom" {
+                custom = true;
             } else if matches!(tag, "implicit" | "enchant") {
                 implicit = true;
             } else if tag == "prefix" {
@@ -1418,7 +1438,7 @@ fn parse_item_mods_and_anoints(
         {
             continue;
         }
-        let (bonded, line) = if !hdr.runes.is_empty()
+        let (bonded, line) = if augment_sockets > 0
             && let Some(rest) = strip_bonded_prefix(line)
         {
             (true, rest)
@@ -1446,10 +1466,10 @@ fn parse_item_mods_and_anoints(
             continue;
         }
         if !bonded && let Some(prefix) = s.strip_suffix(" per Socket filled") {
-            if hdr.runes.is_empty() {
+            if augment_sockets == 0 {
                 continue;
             }
-            s = scale_per_socket(prefix.trim_end(), hdr.runes.len());
+            s = scale_per_socket(prefix.trim_end(), augment_sockets);
         }
         let scalable = !unscalable && !rune;
         let dst = if rune && !unscalable && hdr.socket_class.is_some() && !hdr.runes.is_empty() {
@@ -1457,6 +1477,13 @@ fn parse_item_mods_and_anoints(
         } else {
             &mut out
         };
+        // PoB2 omits `{tags:...}` on explicit `{prefix}`/`{suffix}` lines of crafted/affix-header
+        // items iff the native mod has zero affinity tags; preserve `Some("")` instead of `None`.
+        let zero_tag_affix = tags_str.is_empty()
+            && (hdr.crafted || hdr.has_affix_mods)
+            && affix.is_some()
+            && !implicit
+            && !custom;
         dst.push(ItemLine {
             row,
             // Rune exports repeat their source tags on every physical line.
@@ -1472,7 +1499,7 @@ fn parse_item_mods_and_anoints(
                 0.
             },
             affix: affix.filter(|_| scalable && !implicit),
-            tags: if rune {
+            tags: if rune || zero_tag_affix {
                 Some("".into())
             } else {
                 (!tags_str.is_empty()).then(|| tags_str.into())

@@ -8555,3 +8555,639 @@ fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports(
         assert_reason(&rep, "inapplicable_support");
     }
 }
+
+#[test]
+fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_otherwise() {
+    let imp = imports();
+    let shield_id = imp
+        .pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/Shields/") && b.armour.is_some_and(|a| a.armour >= 150))
+        .expect("armour shield base")
+        .id
+        .clone();
+    let sword_id = imp
+        .pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/OneHandWeapons/OneHandSwords/") && b.weapon.is_some())
+        .expect("1h sword base")
+        .id
+        .clone();
+
+    // 1. BD#4: ShieldWallPlayer + SupportSkitteringStonePlayerTwo (grants TriggeredSkitteringStonePlayerTwo
+    //    with CreatesMinion) claims SupportMinionInstabilityPlayer without inapplicable_support,
+    //    preserves RGB support counts (Blue = 1 ties Red = 1), and does not alter ShieldWallPlayer DPS.
+    let mut sw_base = skill("ShieldWallPlayer", 20);
+    sw_base
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_base, "SupportSkitteringStonePlayerTwo");
+    let r_sw_base = imp.eval(sw_base.clone(), &[CombinedDps]);
+    assert!(
+        !r_sw_base
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "{:?}",
+        r_sw_base.coverage_gate.unsupported
+    );
+    let mut sw_child = sw_base.clone();
+    link_main_support(&mut sw_child, "SupportMinionInstabilityPlayer");
+    let r_sw_child = imp.eval(sw_child.clone(), &[CombinedDps]);
+    assert!(
+        !r_sw_child
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "{:?}",
+        r_sw_child.coverage_gate.unsupported
+    );
+    approx(
+        r_sw_child.metrics[&CombinedDps],
+        r_sw_base.metrics[&CombinedDps],
+    );
+    // Verify SupportMinionInstabilityPlayer (Blue) still counts toward socketed RGB supports:
+    // adding a majority-red passive boosts 1-Red ShieldWall, but adding Blue breaks Red majority.
+    add_stat(
+        &mut sw_base,
+        "red_maj",
+        "damage_+%_if_majority_red_supports_socketed",
+        50.,
+    );
+    add_stat(
+        &mut sw_child,
+        "red_maj",
+        "damage_+%_if_majority_red_supports_socketed",
+        50.,
+    );
+    assert!(
+        imp.eval(sw_base, &[CombinedDps]).metrics[&CombinedDps]
+            > imp.eval(sw_child, &[CombinedDps]).metrics[&CombinedDps] * 1.4
+    );
+    // Manual `pack_sups` entry (`BuildSpec.supports`) follows the same child-claim rule.
+    let mut sw_pack_sup = skill("ShieldWallPlayer", 20);
+    sw_pack_sup
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_pack_sup, "SupportSkitteringStonePlayerTwo");
+    sw_pack_sup.supports.push(pobr_core::SupportSpec {
+        id: "SupportMinionInstabilityPlayer".into(),
+        packet: skill_pkt(
+            "manual_mi",
+            "SupportMinionInstabilityPlayer",
+            &[("explode_on_low_life_%_maximum_life_to_deal", 15.)],
+        ),
+    });
+    let r_sw_pack_sup = imp.eval(sw_pack_sup, &[CombinedDps]);
+    assert!(
+        !r_sw_pack_sup
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "{:?}",
+        r_sw_pack_sup.coverage_gate.unsupported
+    );
+    approx(
+        r_sw_pack_sup.metrics[&CombinedDps],
+        r_sw_base.metrics[&CombinedDps],
+    );
+
+    // Negative: ShieldWallPlayer WITHOUT SupportSkitteringStonePlayerTwo rejects SupportMinionInstabilityPlayer.
+    let mut sw_missing_grant = skill("ShieldWallPlayer", 20);
+    sw_missing_grant
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_missing_grant, "SupportMinionInstabilityPlayer");
+    assert_reason(
+        &imp.eval(sw_missing_grant, &[CombinedDps]),
+        "inapplicable_support",
+    );
+
+    // Conflict on a granted child: SupportBrutusBrainPlayer adds MinionsAreUndamagable to
+    // TriggeredSkitteringStonePlayerTwo, conflicting with SupportMinionInstabilityPlayer.
+    let mut sw_child_conflict = skill("ShieldWallPlayer", 20);
+    sw_child_conflict
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_child_conflict, "SupportSkitteringStonePlayerTwo");
+    link_main_support(&mut sw_child_conflict, "SupportBrutusBrainPlayer");
+    link_main_support(&mut sw_child_conflict, "SupportMinionInstabilityPlayer");
+    assert_rejected_stat(
+        &imp.eval(sw_child_conflict, &[CombinedDps]),
+        "conflicting_support_types",
+        "SupportMinionInstabilityPlayer",
+    );
+
+    // 2. BD#43: RainOfSteelPlayer natively grants TriggeredBladePillarPlayerHighLimit (Duration),
+    //    so ProlongedDurationSupportPlayerTwo (Red) is claimed cleanly, contributes to RGB count,
+    //    and leaves RainOfSteelPlayer DPS untouched.
+    let mut rain_base = skill("RainOfSteelPlayer", 20);
+    rain_base
+        .equipped_bases
+        .push((SlotKind::WeaponMain, sword_id));
+    let r_rain_base = checked(imp.eval(rain_base.clone(), &[CombinedDps]));
+    let mut rain_dur = rain_base.clone();
+    link_main_support(&mut rain_dur, "ProlongedDurationSupportPlayerTwo");
+    let r_rain_dur = checked(imp.eval(rain_dur.clone(), &[CombinedDps]));
+    approx(
+        r_rain_dur.metrics[&CombinedDps],
+        r_rain_base.metrics[&CombinedDps],
+    );
+    add_stat(
+        &mut rain_dur,
+        "red_maj",
+        "damage_+%_if_majority_red_supports_socketed",
+        50.,
+    );
+    let r_rain_red = checked(imp.eval(rain_dur, &[CombinedDps]));
+    approx(
+        r_rain_red.metrics[&CombinedDps],
+        r_rain_base.metrics[&CombinedDps] * 1.5,
+    );
+
+    // 3. Negative fail-closed counterexamples:
+    //    - Inapplicable granting support (SupportSkitteringStonePlayerTwo on MeleeQuarterstaffPlayer)
+    //      MUST NOT grant its child to SupportMinionInstabilityPlayer.
+    //    - ProlongedDurationSupportPlayerTwo & SupportPerpetualChargePlayer on MeleeQuarterstaffPlayer
+    //      and SupportParryArmourBreakPlayer on ShieldBlockPlayer (Tower Shield Raise Shield)
+    //      MUST still fail closed with `inapplicable_support`.
+    let mut qs_inapp_grant = skill("MeleeQuarterstaffPlayer", 20);
+    qs_inapp_grant.weapons.push(main_hand(100., 1.5, 0.05));
+    link_main_support(&mut qs_inapp_grant, "SupportSkitteringStonePlayerTwo");
+    link_main_support(&mut qs_inapp_grant, "SupportMinionInstabilityPlayer");
+    let r_qs_grant = imp.eval(qs_inapp_grant, &[CombinedDps]);
+    let inapp_ids: Vec<_> = r_qs_grant
+        .coverage_gate
+        .unsupported
+        .iter()
+        .filter(|u| u.reason == "inapplicable_support")
+        .map(|u| u.stat_id.as_str())
+        .collect();
+    assert_eq!(
+        inapp_ids,
+        [
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer"
+        ]
+    );
+
+    for (skill_id, sup_id, needs_shield) in [
+        (
+            "MeleeQuarterstaffPlayer",
+            "ProlongedDurationSupportPlayerTwo",
+            false,
+        ),
+        (
+            "MeleeQuarterstaffPlayer",
+            "SupportPerpetualChargePlayer",
+            false,
+        ),
+        ("ShieldBlockPlayer", "SupportParryArmourBreakPlayer", true),
+    ] {
+        let mut bad = skill(skill_id, 20);
+        if needs_shield {
+            bad.equipped_bases
+                .push((SlotKind::WeaponOff, shield_id.clone()));
+        } else {
+            bad.weapons.push(main_hand(100., 1.5, 0.05));
+        }
+        link_main_support(&mut bad, sup_id);
+        assert_reason(&imp.eval(bad, &[CombinedDps]), "inapplicable_support");
+    }
+}
+
+#[test]
+fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lines_fail_closed() {
+    let imp = imports();
+    const BONE_WAND: &str = "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand2";
+
+    // 1. BD#67: Bone Wand with `Rune: Bone Blast` (singular `/Gem/SkillGemBoneBlast`):
+    //    both non-Shaman and Shaman (`Bonded`) resolve with zero `unknown_socket_grants`
+    //    and zero socketed runes.
+    let wand_raw = "Rarity: RARE\nRapture Branch\nBone Wand\nSockets: S\nRune: Bone Blast\nLevelReq: 0\nImplicits: 2\nGrants Skill: Level 18 Bone Blast\nGrants Skill: Level 18 Elemental Discharge\n+25% to Cold Resistance";
+    let wand_imp = imp.gear_import(&[("Weapon 1", wand_raw)]);
+    assert!(
+        wand_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        wand_imp.build.import_unsupported
+    );
+    assert!(
+        wand_imp
+            .build
+            .packets
+            .iter()
+            .all(|p| p.provenance.augments.is_none()),
+        "skill-gem-only Rune header must not attach provenance.augments"
+    );
+    let mut wand = wand_imp.build;
+    add_stat(
+        &mut wand,
+        "r",
+        "resist_all_elements_%_per_socketed_rune",
+        5.,
+    );
+    let r_plain = checked(imp.eval(wand.clone(), &[ColdRes, FireRes]));
+    approx(r_plain.metrics[&ColdRes], -60. + 25.);
+    approx(r_plain.metrics[&FireRes], -60.);
+    let mut wand_shaman = wand;
+    add_stat(
+        &mut wand_shaman,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let r_shaman = checked(imp.eval(wand_shaman, &[ColdRes, FireRes]));
+    approx(r_shaman.metrics[&ColdRes], -60. + 25.);
+    approx(r_shaman.metrics[&FireRes], -60.);
+
+    // 2. Normal Bone Wand with ONLY `Grants Skill:` implicits + `Rune: Bone Blast` (no explicit mods)
+    //    emits zero packets and zero `provenance.augments` at import time, and evaluates cleanly.
+    let bare_wand_raw = "Rarity: NORMAL\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\nGrants Skill: Level 18 Bone Blast";
+    let bare_wand_imp = imp.gear_import(&[("Weapon 1", bare_wand_raw)]);
+    assert!(
+        bare_wand_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        bare_wand_imp.build.import_unsupported
+    );
+    assert!(
+        bare_wand_imp
+            .build
+            .packets
+            .iter()
+            .all(|p| p.provenance.augments.is_none()),
+        "skill-gem-only bare item must not attach provenance.augments"
+    );
+    assert!(
+        bare_wand_imp.build.packets.is_empty(),
+        "skill-gem-only bare item must not emit empty augments marker packet: {:?}",
+        bare_wand_imp.build.packets
+    );
+    let mut bare_wand = bare_wand_imp.build;
+    checked(imp.eval(bare_wand.clone(), &[MaxLife]));
+    add_stat(
+        &mut bare_wand,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    checked(imp.eval(bare_wand, &[MaxLife]));
+
+    // 3. Mixed skill gem + real augment (`Rune: Bone Blast` + `Rune: Perfect Body Rune`):
+    //    skill gem is ignored, Perfect Body Rune scales (+90 -> +144), counts as 1 rune,
+    //    and Shaman `Bonded` applies cleanly (+32 Life/Mana).
+    let mixed_raw = "Rarity: RARE\nTest\nGold Gloves\nSockets: S S\nRune: Bone Blast\nRune: Perfect Body Rune\nImplicits: 1\n{enchant}{rune}+90 to maximum Life\n60% increased effect of Socketed Augment Items";
+    let mixed_imp = imp.gear_import(&[("Gloves", mixed_raw)]);
+    assert!(
+        mixed_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        mixed_imp.build.import_unsupported
+    );
+    let mut mixed = mixed_imp.build;
+    add_stat(
+        &mut mixed,
+        "r",
+        "resist_all_elements_%_per_socketed_rune",
+        5.,
+    );
+    let r_mixed = checked(imp.eval(mixed.clone(), &[MaxLife, FireRes]));
+    approx(r_mixed.metrics[&FireRes], -60. + 5.);
+    let mixed_life: Vec<_> = stat_sources(&mixed, "base_maximum_life")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(mixed_life, [144.]);
+    add_stat(
+        &mut mixed,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let r_mixed_shaman = checked(imp.eval(mixed, &[MaxLife, FireRes]));
+    approx(
+        r_mixed_shaman.metrics[&MaxLife] - r_mixed.metrics[&MaxLife],
+        32.,
+    );
+
+    // 4. Direct `BuildSpec` / `ui_slot:*` callers: skill gem stripped cleanly when no `_rune` sibling,
+    //    but unverified `_rune` sibling (with or without control stat) and pre-set `effects`/`as_if`
+    //    configurations all fail closed with `unverified_socket_grants`.
+    let mut direct_aug = pobr_core::Augments::default();
+    direct_aug.names = vec!["Bone Blast".into()];
+    let direct_clean = BuildSpec {
+        equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
+        skip_base_implicits: true,
+        packets: vec![
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::WeaponMain,
+                },
+                provenance: pobr_core::Provenance {
+                    entity_id: BONE_WAND.into(),
+                    augments: Some(Box::new(direct_aug.clone())),
+                    ..Default::default()
+                },
+                ..item_pkt(
+                    "ui_slot:weapon1",
+                    SlotKind::WeaponMain,
+                    &[("base_cold_damage_resistance_%", 15., false)],
+                )
+            },
+            passive_pkt(
+                "shaman",
+                &[("ascendancy_shaman_gain_additional_socketable_mods", 1.)],
+            ),
+        ],
+        ..Default::default()
+    };
+    let r_direct = checked(imp.eval(direct_clean, &[ColdRes]));
+    approx(r_direct.metrics[&ColdRes], 15.);
+
+    for owner_slots in [
+        &[("local_socketed_items_effect_+%", 60., true)][..],
+        &[("base_cold_damage_resistance_%", 15., false)][..],
+    ] {
+        let direct_unverified = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
+            skip_base_implicits: true,
+            packets: vec![
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: pobr_core::LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: pobr_core::Provenance {
+                        entity_id: BONE_WAND.into(),
+                        augments: Some(Box::new(direct_aug.clone())),
+                        ..Default::default()
+                    },
+                    ..item_pkt("ui_slot:weapon1", SlotKind::WeaponMain, owner_slots)
+                },
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: pobr_core::LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: pobr_core::Provenance {
+                        entity_id: BONE_WAND.into(),
+                        mod_tags: Some("".into()),
+                        ..Default::default()
+                    },
+                    ..item_pkt(
+                        "ui_slot:weapon1_rune",
+                        SlotKind::WeaponMain,
+                        &[("base_maximum_life", 90., false)],
+                    )
+                },
+            ],
+            ..Default::default()
+        };
+        assert_reason(
+            &imp.eval(direct_unverified, &[MaxLife]),
+            "unverified_socket_grants",
+        );
+    }
+
+    // Direct `BuildSpec` with pre-set `effects` or `Darkness Enthroned` pre-set `as_if`
+    // plus skill-gem-only `names` must fail closed without needing a control stat slot.
+    const FINE_BELT: &str = "Metadata/Items/Belts/FourBelt11";
+    for (slot, id, base_id, unique, aug_json) in [
+        (
+            SlotKind::WeaponMain,
+            "ui_slot:weapon1",
+            BONE_WAND,
+            None,
+            r#"{"names":["Bone Blast"],"effects":{"local_socketed_items_effect_+%":60.0}}"#,
+        ),
+        (
+            SlotKind::Jewellery,
+            "ui_slot:belt",
+            FINE_BELT,
+            Some(true),
+            r#"{"names":["Bone Blast"],"as_if":"helmet"}"#,
+        ),
+    ] {
+        let preset_aug: pobr_core::Augments = serde_json::from_str(aug_json).unwrap();
+        let preset_build = BuildSpec {
+            equipped_bases: vec![(slot, base_id.into())],
+            skip_base_implicits: true,
+            packets: vec![SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot,
+                },
+                provenance: pobr_core::Provenance {
+                    entity_id: base_id.into(),
+                    unique,
+                    augments: Some(Box::new(preset_aug)),
+                    ..Default::default()
+                },
+                ..item_pkt(id, slot, &[("base_cold_damage_resistance_%", 15., false)])
+            }],
+            ..Default::default()
+        };
+        assert_reason(
+            &imp.eval(preset_build, &[ColdRes]),
+            "unverified_socket_grants",
+        );
+    }
+
+    // PoB2 XML with skill-gem-only `Rune:` + unverified `{rune}` line (with or without control stat)
+    // fails closed without discarding or scaling the `{rune}` line.
+    for unverified_xml in [
+        "Rarity: RARE\nBad Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}+90 to maximum Life\n60% increased effect of Socketed Augment Items",
+        "Rarity: RARE\nBad Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}+90 to maximum Life",
+    ] {
+        let unverified_imp = imp.gear_import(&[("Weapon 1", unverified_xml)]);
+        assert!(has_import_issue(
+            &unverified_imp.build,
+            "unverified_socket_grants"
+        ));
+        let life_vals: Vec<_> = stat_sources(&unverified_imp.build, "base_maximum_life")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(life_vals, [90.]);
+        assert_reason(
+            &imp.eval(unverified_imp.build, &[MaxLife]),
+            "unverified_socket_grants",
+        );
+    }
+
+    // Skill-gem-only `Rune:` + `{enchant}{rune}Bonded:` must NOT strip the bonded line or fail
+    // open (both standalone and paired with normal mods + Shaman), and must grant zero Life.
+    let base_life = checked(imp.eval(imp.gear(&[]), &[MaxLife])).metrics[&MaxLife];
+    for bonded_xml in [
+        "Rarity: RARE\nBad Bonded Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}Bonded: +32 to maximum Life",
+        "Rarity: RARE\nBad Bonded Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}Bonded: +32 to maximum Life\n+25% to Cold Resistance",
+    ] {
+        let bad_bonded_imp = imp.gear_import(&[("Weapon 1", bonded_xml)]);
+        assert!(
+            stat_sources(&bad_bonded_imp.build, "base_maximum_life")
+                .next()
+                .is_none(),
+            "unverified Bonded line must not emit base_maximum_life"
+        );
+        assert!(
+            bad_bonded_imp
+                .build
+                .packets
+                .iter()
+                .all(|p| p.provenance.augments.is_none()),
+            "skill-gem-only item must not attach provenance.augments"
+        );
+        let r_plain = imp.eval(bad_bonded_imp.build.clone(), &[MaxLife]);
+        assert!(!r_plain.complete);
+        assert_reason(&r_plain, "unverified_socket_grants");
+        assert_reason(&r_plain, "unmatched_item_line");
+        approx(r_plain.metrics[&MaxLife], base_life);
+        let mut with_shaman = bad_bonded_imp.build;
+        add_stat(
+            &mut with_shaman,
+            "shaman",
+            "ascendancy_shaman_gain_additional_socketable_mods",
+            1.,
+        );
+        let r_shaman = imp.eval(with_shaman, &[MaxLife]);
+        assert!(!r_shaman.complete);
+        assert_reason(&r_shaman, "unverified_socket_grants");
+        assert_reason(&r_shaman, "unmatched_item_line");
+        approx(r_shaman.metrics[&MaxLife], base_life);
+    }
+
+    // `" per Socket filled"` must count only real filled augment sockets, ignoring stripped skill gems.
+    let per_socket_gem_only = "Rarity: RARE\nSocket Scale Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 0\n+30 to maximum Life per Socket filled";
+    let per_socket_gem_imp = imp.gear_import(&[("Weapon 1", per_socket_gem_only)]);
+    assert!(
+        per_socket_gem_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        per_socket_gem_imp.build.import_unsupported
+    );
+    assert!(
+        stat_sources(&per_socket_gem_imp.build, "base_maximum_life")
+            .next()
+            .is_none()
+    );
+    let r_gem_only = checked(imp.eval(per_socket_gem_imp.build, &[MaxLife]));
+    approx(r_gem_only.metrics[&MaxLife], base_life);
+
+    let per_socket_mixed = "Rarity: RARE\nSocket Scale Wand\nBone Wand\nSockets: S S\nRune: Bone Blast\nRune: Iron Rune\nImplicits: 1\n{enchant}{rune}40% increased Spell Damage\n+30 to maximum Life per Socket filled";
+    let per_socket_mixed_imp = imp.gear_import(&[("Weapon 1", per_socket_mixed)]);
+    assert!(
+        per_socket_mixed_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        per_socket_mixed_imp.build.import_unsupported
+    );
+    let mixed_socket_life: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "base_maximum_life")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(mixed_socket_life, [30.]);
+    let mixed_spell: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "spell_damage_+%")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(mixed_spell, [40.]);
+    let r_mixed_socket = checked(imp.eval(per_socket_mixed_imp.build, &[MaxLife]));
+    approx(r_mixed_socket.metrics[&MaxLife] - base_life, 30.);
+
+    // 5. Negative: genuinely unknown rune names MUST still fail closed with `unknown_socket_grants`
+    //    for both non-Shaman and Shaman builds.
+    let unknown_raw = "Rarity: RARE\nUnknown Wand\nBone Wand\nSockets: S\nRune: Unknown Rune\nImplicits: 0\n+25% to Cold Resistance";
+    let mut unknown = imp.gear(&[("Weapon 1", unknown_raw)]);
+    assert_reason(
+        &imp.eval(unknown.clone(), &[ColdRes]),
+        "unknown_socket_grants",
+    );
+    add_stat(
+        &mut unknown,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    assert_reason(&imp.eval(unknown, &[ColdRes]), "unknown_socket_grants");
+}
+
+#[test]
+fn crafted_zero_tag_affixes_disambiguate_affinity_while_raw_and_custom_stay_fail_closed() {
+    let imp = imports();
+    let eval_life_affinity = |boots_raw: &str| {
+        let ring_raw = "Rarity: RARE\nLife Ring\nIron Ring\nImplicits: 0\n{tags:life}{prefix}+50 to maximum Life";
+        let mut b = imp.gear(&[("Boots", boots_raw), ("Ring 1", ring_raw)]);
+        b.packets.push(SourcePacket {
+            instance_id: SourceInstanceId("conquerors_demand".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
+                value: 7.,
+                is_local: false,
+            }],
+            provenance: Default::default(),
+        });
+        imp.eval(b, &[MaxLife])
+    };
+    let baseline = {
+        let ring_raw = "Rarity: RARE\nLife Ring\nIron Ring\nImplicits: 0\n{tags:life}{prefix}+50 to maximum Life";
+        checked(imp.eval(imp.gear(&[("Ring 1", ring_raw)]), &[MaxLife])).metrics[&MaxLife]
+    };
+
+    // 1. BD#7: `Crafted: true` Vaal Greaves with zero-tag `LocalArmourAndStunThreshold5`
+    //    (`{prefix}(33-38)% increased Armour` without `{tags:...}`) resolves cleanly to 1 Life
+    //    item (+60 Life tier 1) with zero `ambiguous_affinity_tags`.
+    let crafted_boots = "\
+Rarity: RARE
+Foe Span
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Prefix: {fractured}{range:0.091}LocalIncreasedPhysicalDamageReductionRatingPercent5
+Suffix: {fractured}{range:0.75}ColdResist8
+Suffix: None
+Implicits: 0
+{tags:defences,armour}{prefix}{fractured}{range:0.090909}(68-79)% increased Armour
+{prefix}{range:0.8}(33-38)% increased Armour
+{prefix}{range:0.266667}+(64-94) to Stun Threshold
+{tags:elemental,cold,resistance}{suffix}{fractured}{range:0.75}+(31-35)% to Cold Resistance";
+    let r_crafted = checked(eval_life_affinity(crafted_boots));
+    approx(r_crafted.metrics[&MaxLife] - baseline, 60.);
+
+    // 2. Affix-header (`Prefix:` without `Crafted: true`) behaves identically.
+    let header_only_boots = crafted_boots.replace("Crafted: true\n", "");
+    let r_header = checked(eval_life_affinity(&header_only_boots));
+    approx(r_header.metrics[&MaxLife] - baseline, 60.);
+
+    // 3. Negative fail-closed counterexamples:
+    //    - Raw clipboard Rare (no `Crafted: true`, no `Prefix:`/`Suffix:`, no `{prefix}`)
+    //    - `{custom}` explicit line on a `Crafted: true` item
+    //    - Untagged `{implicit}` line on a `Crafted: true` item
+    //    ALL keep `mod_tags: None` and emit `ambiguous_affinity_tags`.
+    let raw_boots = "\
+Rarity: RARE
+Plain Boots
+Vaal Greaves
+Implicits: 0
+37% increased Armour";
+    let custom_boots = "\
+Rarity: RARE
+Custom Boots
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Implicits: 0
+{custom}{prefix}37% increased Armour";
+    let implicit_boots = "\
+Rarity: RARE
+Implicit Boots
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Implicits: 1
+{implicit}37% increased Armour";
+    for bad in [raw_boots, custom_boots, implicit_boots] {
+        assert_reason(&eval_life_affinity(bad), "ambiguous_affinity_tags");
+    }
+}
