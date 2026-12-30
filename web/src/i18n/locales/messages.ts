@@ -2636,6 +2636,34 @@ export const messages = {
     "恐惧化身持续时间（秒）",
     "恐懼化身持續時間（秒）",
   ],
+  "local.defiler_stacks": ["Active Defiler stacks", "生效的亵渎层数", "生效的褻瀆者層數"],
+  "local.max_defiler_stacks": ["Maximum Defiler stacks", "亵渎层数上限", "褻瀆者層數上限"],
+  "local.defiler_effect_mult": ["Defiler Magnitude", "亵渎强度倍率", "褻瀆者幅度倍率"],
+  "local.defiler_corpse_interval_seconds": [
+    "Corpse consumption interval for Defiler (s)",
+    "消耗灵柩获得亵渎间隔（秒）",
+    "消耗屍體獲得褻瀆者間隔（秒）",
+  ],
+  "local.defiler_on_bone_hit_rare_unique_pct": [
+    "Chance to gain Defiler on Rare or Unique Bone Hit",
+    "骸骨技能击中稀有或传奇获得亵渎几率",
+    "骸骨技能擊中稀有或傳奇獲得褻瀆者機率",
+  ],
+  "local.defiler_lost_on_physical_hit": [
+    "Defiler lost when hit by Physical Damage",
+    "受到物理击中伤害时失去的亵渎",
+    "承受物理擊中傷害時失去的褻瀆者",
+  ],
+  "local.defiler_consumed_on_use": [
+    "Defiler consumed on Bone Spell use",
+    "施放骸骨法术消耗的亵渎",
+    "施放骸骨法術消耗的褻瀆者",
+  ],
+  "local.expected_defiler_left": [
+    "Expected Defiler remaining after use",
+    "施放后预期剩余亵渎",
+    "施放後預期剩餘褻瀆者",
+  ],
   "local.sands_of_time_skill_speed_pct": [
     "Sands of Time Skill Speed",
     "时之沙技能速度",

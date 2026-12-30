@@ -82,6 +82,7 @@ pub(crate) struct StatSnapshot {
     pub elemental_archon: bool,
     pub archon_effect: f64,
     pub puppet_master_effect: f64,
+    pub defiler_effect: f64,
     pub intimidate_pct: f64,
     pub enemy_armour: f64,
     pub leech_resistance: Option<[u16; 2]>,
@@ -281,6 +282,7 @@ impl StatSnapshot {
             vars: build.scenario.vars.clone(),
             enemy_distance: build.scenario.enemy_distance,
             puppet_master_effect: 1.,
+            defiler_effect: 1.,
             ..Default::default()
         };
         for &(event, flag) in RECENT {
@@ -357,6 +359,7 @@ impl StatSnapshot {
             S::ArchonEffect => self.archon_effect,
             S::StolenSightEffect => self.stolen_sight,
             S::PuppetMasterEffect => self.puppet_master_effect,
+            S::DefilerEffect => self.defiler_effect,
             S::TargetsPierced => self.impact.path.map_or(0., |p| f64::from(p.pierced)),
             S::MaxWard => self.max_ward,
             S::DetonationTime => self.detonation_time,

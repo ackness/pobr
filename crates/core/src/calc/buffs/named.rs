@@ -311,7 +311,7 @@ pub(in crate::calc) fn inject_actor_buffs(
     }
     inject_persistent_buffs(mods, buffs, snap);
 
-    let (has_valour, has_dance, has_fear, glory_rate, has_puppet) = {
+    let (has_valour, has_dance, has_fear, glory_rate, has_puppet, has_defiler) = {
         let p = mods.view(TS::Player, snap);
         (
             p.base(K::StackGain(V::ValourStacks), T::NONE) > 0.
@@ -320,6 +320,8 @@ pub(in crate::calc) fn inject_actor_buffs(
             p.base(K::StackGain(V::FearIncarnateStacks), T::NONE) > 0.,
             p.base(K::GloryConsumedAttackPct, T::ATTACK).max(0.),
             has_puppet_consumer && p.base(K::StackGain(V::PuppetMasterStacks), T::NONE) > 0.,
+            p.base(K::StackInterval(V::DefilerStacks), T::NONE) > 0.
+                || p.base(K::StackGain(V::DefilerStacks), T::NONE) > 0.,
         )
     };
     if has_valour {
@@ -379,6 +381,18 @@ pub(in crate::calc) fn inject_actor_buffs(
             &[
                 Tag::BuffGrant(SR::PuppetMasterEffect),
                 Tag::per_var(V::PuppetMasterStacks, 1.),
+            ],
+        );
+    }
+    if has_defiler {
+        // `KeywordPopups[Defiler]`: having any amount of Defiler grants 10% more Physical Spell
+        // damage (scaled by `bones_buff_effect_+%`, independent of stack count).
+        push_all(
+            mods,
+            &[(TS::Player, K::Damage, M::More, T::SPELL | T::PHYS, 10.)],
+            &[
+                Tag::at_least(V::DefilerStacks, 1.),
+                Tag::BuffGrant(SR::DefilerEffect),
             ],
         );
     }
@@ -476,11 +490,56 @@ impl super::StatSnapshot {
         active_key: &'static str,
         max_key: &'static str,
     ) -> f64 {
-        let stacks = self.var(var).floor().clamp(0., cap);
+        let raw = self.var(var);
+        let stacks = if raw.is_finite() {
+            raw.floor().clamp(0., cap)
+        } else {
+            0.
+        };
         self.vars.insert(var, stacks);
         self.skill_use
             .extend([(active_key.into(), stacks), (max_key.into(), cap)]);
         stacks
+    }
+
+    fn settle_defiler(&mut self, mods: &super::ModStore) {
+        let (interval, gain, loss, cap, effect) = {
+            let p = mods.view(TS::Player, self);
+            (
+                p.base(K::StackInterval(V::DefilerStacks), T::NONE),
+                p.base(K::StackGain(V::DefilerStacks), T::NONE),
+                p.base(K::StackLoss(V::DefilerStacks), T::NONE),
+                // `KeywordPopups[Defiler]`: base maximum is 10 Defiler.
+                p.eval(K::StackLimit(V::DefilerStacks), T::NONE, 10.)
+                    .floor()
+                    .max(0.),
+                p.mult(K::BuffEffect, T::DEFILER).max(0.),
+            )
+        };
+        if interval > 0. || gain > 0. {
+            self.defiler_effect = effect;
+            self.clamp_stacks(
+                V::DefilerStacks,
+                cap,
+                "defiler_stacks",
+                "max_defiler_stacks",
+            );
+            if effect != 1. {
+                self.skill_use
+                    .insert("defiler_effect_mult".into(), 100. * effect);
+            }
+            if interval > 0. {
+                self.skill_use
+                    .insert("defiler_corpse_interval_seconds".into(), 3.);
+            }
+        } else {
+            self.vars.remove(&V::DefilerStacks);
+            self.defiler_effect = 0.;
+        }
+        if loss > 0. {
+            self.skill_use
+                .insert("defiler_lost_on_physical_hit".into(), loss);
+        }
     }
 
     fn settle_gladiator_stances(&mut self, mods: &super::ModStore, buff_dur: f64) {
@@ -767,6 +826,7 @@ impl super::StatSnapshot {
                 ("sands_of_time_area_of_effect_pct".into(), area),
             ]);
         }
+        self.settle_defiler(mods);
         self.settle_adaptation(mods);
     }
 }

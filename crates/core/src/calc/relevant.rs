@@ -251,13 +251,21 @@ fn record_effect_key(
         ModKey::StackLimit(V::JadeStacks) => {
             vars.insert(V::JadeStacks);
         }
+        ModKey::StackInterval(V::DefilerStacks) if out.skill_use.contains_key("defiler_stacks") => {
+            vars.insert(V::DefilerStacks);
+        }
+        ModKey::StackGain(V::DefilerStacks) if out.skill_use.contains_key("defiler_stacks") => {
+            vars.insert(V::DefilerStacks);
+            conds.insert(C::EnemyRareOrUnique);
+        }
         ModKey::StackGain(V::PuppetMasterStacks)
             if out.skill_use.contains_key("puppet_master_stacks") =>
         {
             vars.insert(V::PuppetMasterStacks);
         }
         ModKey::StackGain(var)
-            if var != V::PuppetMasterStacks && out.actors.mods.contains(ModKey::StackGain(var)) =>
+            if !matches!(var, V::PuppetMasterStacks | V::DefilerStacks)
+                && out.actors.mods.contains(ModKey::StackGain(var)) =>
         {
             vars.insert(var);
         }
@@ -488,6 +496,9 @@ impl StageOutputs {
         record_flask_guards(&self.flasks, pack, &mut conds, &mut vars);
         if mod_store::cannot_ambush(build) {
             conds.remove(&C::Ambushing);
+        }
+        if !self.skill_use.contains_key("defiler_stacks") {
+            vars.remove(&V::DefilerStacks);
         }
 
         (conds.into_iter().collect(), vars.into_iter().collect())

@@ -902,6 +902,36 @@ fn settle_impact(
     primary.unwrap_or_default()
 }
 
+fn settle_defiler_use(
+    build: &BuildSpec,
+    actors: &ActorInputs,
+    snap: &StatSnapshot,
+    ctx: TagMask,
+    skill_use: &mut BTreeMap<String, f64>,
+) {
+    let player = actors.mods.view(TargetSel::Player, snap);
+    let on_hit = player.base(ModKey::StackGain(ScenarioVar::DefilerStacks), TagMask::NONE);
+    if on_hit > 0.
+        && ctx.matches(TagMask::BONE, TagMask::NONE)
+        && build.can_hit()
+        && snap.has_cond(ConditionKey::EnemyRareOrUnique)
+    {
+        skill_use.insert(
+            "defiler_on_bone_hit_rare_unique_pct".into(),
+            on_hit.clamp(0., 100.),
+        );
+    }
+    if ctx.matches(TagMask::BONE | TagMask::SPELL, TagMask::NONE)
+        && player.flag(FlagId::BoneSpellConsumesDefiler, ctx)
+    {
+        let stacks = snap.var(ScenarioVar::DefilerStacks);
+        if stacks >= 1. {
+            skill_use.insert("defiler_consumed_on_use".into(), 1.);
+            skill_use.insert("expected_defiler_left".into(), (stacks - 1.).max(0.));
+        }
+    }
+}
+
 fn settle_pre_hit_state(
     pctx: PipelineCtx<'_>,
     resolved: &mut ResolvedBuild,
@@ -938,6 +968,7 @@ fn settle_pre_hit_state(
         &build.active_skill_types,
         skill_use,
     );
+    settle_defiler_use(build, actors, snap, ctx, skill_use);
     settle_barrage_and_ash(build, actors, snap, ctx);
 
     let player = actors.mods.view(TargetSel::Player, snap);
@@ -1786,6 +1817,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Orb" => TM::ORB,
             "Storm" => TM::STORM,
             "Plant" => TM::PLANT,
+            "Bone" => TM::BONE,
             "Nova" => TM::NOVA,
             "Strike" => TM::STRIKE,
             "Instant" => TM::INSTANT,

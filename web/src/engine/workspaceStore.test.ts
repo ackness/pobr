@@ -44,7 +44,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   stage.build.flask_unique = { Flask: false };
   stage.build.rune_slots = [["Helmet Rune #1", "Perfect Body Rune"]];
   stage.build.unique_radius_jewel_sockets = [32763];
-  stage.build.scenario = { enemy_distance: 15 };
+  stage.build.scenario = { enemy_distance: 15, vars: { defiler_stacks: 3 } };
   stage.buffOrder = ["TemporalChainsPlayer", "EnfeeblePlayer"];
   stage.suppressedBuffs = ["g1:TemporalChainsPlayer", "EnfeeblePlayer"];
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\n获得技能: 等级 20 不灭传承\nImplicits: 0\n+10 to Strength");

@@ -1021,6 +1021,13 @@ impl<'a> ActorBuildCtx<'a> {
                     && self.build.trigger_group.is_none()
             }
             ModKey::PoisonReapplyChance => !scope.is_src && is_pos_finite(roll),
+            ModKey::StackInterval(ScenarioVar::DefilerStacks) => !scope.is_src && v0 == 1.,
+            ModKey::StackLimit(ScenarioVar::DefilerStacks) => !scope.is_src,
+            ModKey::StackGain(ScenarioVar::DefilerStacks)
+            | ModKey::StackLoss(ScenarioVar::DefilerStacks) => !scope.is_src && is_pos_finite(roll),
+            ModKey::Flag(FlagId::BoneSpellConsumesDefiler) => {
+                !scope.is_src && (roll == 0. || roll == 1.)
+            }
             ModKey::NamedBuffDuration(_)
             | ModKey::StackGain(_)
             | ModKey::StackLoss(_)

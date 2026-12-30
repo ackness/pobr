@@ -345,6 +345,7 @@ const variables = {
     "易爆之力層數",
     { max: 200 },
   ],
+  defiler_stacks: ["Defiler stacks", "亵渎层数", "褻瀆者層數"],
   puppet_master_stacks: ["Puppet Master stacks", "傀儡大师层数", "傀儡大師層數"],
   glory_consumed_recently: [
     "Glory consumed in the last 6 s",

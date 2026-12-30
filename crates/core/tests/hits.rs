@@ -12482,3 +12482,269 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
         GLOBAL_CB,
     );
 }
+
+#[test]
+fn defiler_bones_buff_family() {
+    use MetricId::{CritChance, DotDamageTakenMult, Ehp, FireMaxHit, MainHandAvgHit, PhysMaxHit};
+    use ScenarioVar::DefilerStacks;
+
+    let phys_spell = |types: &[&str]| BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        active_skill_types: types.iter().map(|s| (*s).into()).collect(),
+        spell_base: Some(pobr_core::SpellSpec {
+            base_phys: 100.,
+            base_cast_rate: 1.,
+            base_crit_pct: 10.,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    // 1. Real passives 4810 (Crypt Keeper), 33229 (Bone Armour), 26563 (Bone Spike):
+    //    default unset stacks (0) grant zero combat bonus and fabricate no corpse uptime.
+    let mut non_bone = phys_spell(&["Spell", "Physical", "Hit"]);
+    non_bone.allocated_passives = vec![4810, 33229, 26563];
+    let r0 = checked(pack_eval(
+        non_bone.clone(),
+        &[
+            MainHandAvgHit,
+            CritChance,
+            PhysMaxHit,
+            FireMaxHit,
+            DotDamageTakenMult,
+        ],
+    ));
+    approx(r0.metrics[&MainHandAvgHit], 100.);
+    approx(r0.metrics[&CritChance], 0.10);
+    approx(r0.metrics[&PhysMaxHit], 1000.);
+    approx(r0.metrics[&FireMaxHit], 1000.);
+    approx(r0.metrics[&DotDamageTakenMult], 100.);
+    approx(r0.skill_use["defiler_stacks"], 0.);
+    approx(r0.skill_use["max_defiler_stacks"], 10.);
+    approx(r0.skill_use["defiler_corpse_interval_seconds"], 3.);
+    approx(r0.skill_use["defiler_lost_on_physical_hit"], 1.);
+    assert!(!r0.skill_use.contains_key("defiler_consumed_on_use"));
+    assert!(r0.relevant_vars.contains(&DefilerStacks));
+    assert!(
+        !r0.derived_conditions
+            .contains(&ConditionKey::ConsumedCorpseRecently)
+    );
+
+    // 2. Active Defiler on a non-Bone Physical Spell (as in builds 132/134/136/137):
+    //    10% more Physical Spell damage (constant across 1..=10 stacks) + -150 flat Physical Hit
+    //    damage taken, while Bone Spike (+30% crit / consume 1) stays inactive for non-Bone spells.
+    for (raw_stacks, expected_stacks) in [(1., 1.), (5., 5.), (15., 10.)] {
+        let mut active = non_bone.clone();
+        set_var(&mut active, DefilerStacks, raw_stacks);
+        active.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
+        let r = checked(pack_eval(
+            active,
+            &[
+                MainHandAvgHit,
+                CritChance,
+                PhysMaxHit,
+                FireMaxHit,
+                DotDamageTakenMult,
+                Ehp,
+            ],
+        ));
+        approx(r.skill_use["defiler_stacks"], expected_stacks);
+        approx(r.skill_use["max_defiler_stacks"], 10.);
+        approx(r.metrics[&MainHandAvgHit], 110.);
+        approx(r.metrics[&CritChance], 0.10);
+        approx(r.metrics[&PhysMaxHit], 1150.);
+        approx(r.metrics[&FireMaxHit], 1000.);
+        approx(r.metrics[&DotDamageTakenMult], 100.);
+        // 500 phys hit - 150 flat = 350 taken -> EHP = 1000 / (350 / 500).
+        approx(r.metrics[&Ehp], 1000. * 500. / 350.);
+        assert!(!r.skill_use.contains_key("defiler_consumed_on_use"));
+    }
+
+    // 3. Bone Spell (native `Bone` + `Spell`, e.g. BoneCagePlayer & synthetic Bone Spell):
+    //    receives both Defiler's 10% more Physical Spell damage and Bone Spike's +30% increased
+    //    Critical Hit Chance, and reports 1 Defiler consumed on use.
+    let mut bone_spell = phys_spell(&["Bone", "Spell", "Physical", "Hit"]);
+    bone_spell.allocated_passives = vec![4810, 33229, 26563];
+    let r_bone_0 = checked(pack_eval(bone_spell.clone(), &[MainHandAvgHit, CritChance]));
+    approx(r_bone_0.metrics[&MainHandAvgHit], 100.);
+    approx(r_bone_0.metrics[&CritChance], 0.10);
+    assert!(!r_bone_0.skill_use.contains_key("defiler_consumed_on_use"));
+
+    for (stacks, left) in [(1., 0.), (4., 3.)] {
+        let mut active_bone = bone_spell.clone();
+        set_var(&mut active_bone, DefilerStacks, stacks);
+        let r = checked(pack_eval(active_bone, &[MainHandAvgHit, CritChance]));
+        approx(r.metrics[&MainHandAvgHit], 110.);
+        approx(r.metrics[&CritChance], 0.13);
+        approx(r.skill_use["defiler_consumed_on_use"], 1.);
+        approx(r.skill_use["expected_defiler_left"], left);
+    }
+
+    // Real pack Bone Spell (`BoneBlastPlayer`) maps native `"Bone"` skill type to `TagMask::BONE`.
+    let mut blast = skill("BoneBlastPlayer", 20);
+    blast.allocated_passives = vec![4810, 26563];
+    let r_blast_0 = checked(pack_eval(blast.clone(), &[MainHandAvgHit, CritChance]));
+    set_var(&mut blast, DefilerStacks, 2.);
+    let r_blast_2 = checked(pack_eval(blast, &[MainHandAvgHit, CritChance]));
+    approx(
+        r_blast_2.metrics[&MainHandAvgHit],
+        r_blast_0.metrics[&MainHandAvgHit] * 1.10,
+    );
+    approx(
+        r_blast_2.metrics[&CritChance],
+        r_blast_0.metrics[&CritChance] * 1.30,
+    );
+    approx(r_blast_2.skill_use["defiler_consumed_on_use"], 1.);
+    approx(r_blast_2.skill_use["expected_defiler_left"], 1.);
+
+    // 4. Ineligible skill types: Fire Spell and Physical Attack get neither 10% more Physical
+    //    Spell damage nor Bone Spike crit; non-Spell Bone skill does not trigger Bone Spike.
+    let mut fire = fire_spell();
+    fire.allocated_passives = vec![4810, 26563];
+    set_var(&mut fire, DefilerStacks, 3.);
+    let r_fire = checked(pack_eval(fire, &[MainHandAvgHit]));
+    approx(r_fire.metrics[&MainHandAvgHit], 100.);
+
+    let mut phys_atk = physical(100.);
+    phys_atk.weapons[0].base_crit_pct = 10.;
+    phys_atk.active_skill_types = ["Attack", "Bone", "Physical"].map(String::from).into();
+    phys_atk.allocated_passives = vec![4810, 26563];
+    set_var(&mut phys_atk, DefilerStacks, 3.);
+    let r_atk = checked(pack_eval(phys_atk, &[MainHandAvgHit, CritChance]));
+    approx(r_atk.metrics[&MainHandAvgHit], 100.);
+    approx(r_atk.metrics[&CritChance], 0.10);
+    assert!(!r_atk.skill_use.contains_key("defiler_consumed_on_use"));
+
+    // 5. Moderate Osteomancy Affinity stats: magnitude scales Defiler's 10% more Physical Spell
+    //    damage (truncated) without scaling Bone Armour's -150 flat Physical Hit taken; max raises
+    //    cap to 12; Bone skill damage applies only to Bone skills; on-hit chance acts as a source.
+    let affinity = [
+        ("bones_buff_effect_+%", 10.),
+        ("bone_skill_damage_+%", 12.),
+        ("maximum_bones_buff_+", 2.),
+        (
+            "chance_%_to_gain_bones_buff_on_hitting_rare_or_unique_with_bone_skill",
+            10.,
+        ),
+    ];
+    let mut aff_bone = phys_spell(&["Bone", "Spell", "Physical", "Hit"]);
+    aff_bone.allocated_passives = vec![33229];
+    add_passives(&mut aff_bone, "aff15", &affinity);
+    set_var(&mut aff_bone, DefilerStacks, 15.);
+    let r_aff_norm = checked(pack_eval(aff_bone.clone(), &[MainHandAvgHit, PhysMaxHit]));
+    approx(r_aff_norm.skill_use["defiler_stacks"], 12.);
+    approx(r_aff_norm.skill_use["max_defiler_stacks"], 12.);
+    approx(r_aff_norm.skill_use["defiler_effect_mult"], 110.);
+    // 100 * 1.12 (bone skill inc) * 1.11 (trunc(10 * 1.10) = 11% more Phys Spell).
+    approx(r_aff_norm.metrics[&MainHandAvgHit], 100. * 1.12 * 1.11);
+    approx(r_aff_norm.metrics[&PhysMaxHit], 1150.);
+    assert!(
+        !r_aff_norm
+            .skill_use
+            .contains_key("defiler_on_bone_hit_rare_unique_pct")
+    );
+    assert!(r_aff_norm.relevant_vars.contains(&DefilerStacks));
+    assert!(
+        r_aff_norm
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyRareOrUnique)
+    );
+
+    activate(&mut aff_bone, ConditionKey::EnemyRareOrUnique);
+    let r_aff_rare = checked(pack_eval(aff_bone, &[MainHandAvgHit]));
+    approx(
+        r_aff_rare.skill_use["defiler_on_bone_hit_rare_unique_pct"],
+        10.,
+    );
+
+    let mut aff_non_bone = phys_spell(&["Spell", "Physical", "Hit"]);
+    add_passives(&mut aff_non_bone, "aff15", &affinity);
+    activate(&mut aff_non_bone, ConditionKey::EnemyRareOrUnique);
+    set_var(&mut aff_non_bone, DefilerStacks, 2.);
+    let r_aff_nb = checked(pack_eval(aff_non_bone, &[MainHandAvgHit]));
+    approx(r_aff_nb.metrics[&MainHandAvgHit], 111.);
+    assert!(
+        !r_aff_nb
+            .skill_use
+            .contains_key("defiler_on_bone_hit_rare_unique_pct")
+    );
+
+    // 6. Fail-closed & no ghost state: without any Defiler gain source, standalone Bone Armour,
+    //    Bone Spike, max cap, or magnitude modifiers grant zero bonus and hide `DefilerStacks`.
+    let mut sourceless = phys_spell(&["Bone", "Spell", "Physical", "Hit"]);
+    sourceless.allocated_passives = vec![33229, 26563];
+    add_passives(
+        &mut sourceless,
+        "no_src",
+        &[("maximum_bones_buff_+", 2.), ("bones_buff_effect_+%", 50.)],
+    );
+    set_var(&mut sourceless, DefilerStacks, 5.);
+    let r_src = checked(pack_eval(
+        sourceless,
+        &[MainHandAvgHit, CritChance, PhysMaxHit],
+    ));
+    approx(r_src.metrics[&MainHandAvgHit], 100.);
+    approx(r_src.metrics[&CritChance], 0.10);
+    approx(r_src.metrics[&PhysMaxHit], 1000.);
+    assert!(!r_src.skill_use.contains_key("defiler_stacks"));
+    assert!(!r_src.skill_use.contains_key("defiler_consumed_on_use"));
+    assert!(!r_src.relevant_vars.contains(&DefilerStacks));
+
+    // Orphaned Bone Spike stats and invalid flag / interval values fail closed.
+    for orphan in [
+        "skill_consume_bones_buff_to_gain_critical_strike_chance_+%",
+        "skill_has_consumed_bones_buff_for_critical_strike_chance_+%",
+    ] {
+        let mut b = phys_spell(&["Bone", "Spell", "Physical"]);
+        add_stat(&mut b, "orphan", orphan, 1.);
+        assert_rejected_stat(&pack_eval(b, &[CritChance]), "unmapped_stat_id", orphan);
+    }
+    let mut bad_flag = phys_spell(&["Bone", "Spell", "Physical"]);
+    add_passives(
+        &mut bad_flag,
+        "bad_flag",
+        &[
+            (
+                "skill_consume_bones_buff_to_gain_critical_strike_chance_+%",
+                30.,
+            ),
+            (
+                "skill_has_consumed_bones_buff_for_critical_strike_chance_+%",
+                2.,
+            ),
+        ],
+    );
+    assert_rejected_stat(
+        &pack_eval(bad_flag, &[CritChance]),
+        "invalid_skill_flag",
+        "skill_consume_bones_buff_to_gain_critical_strike_chance_+%",
+    );
+    for (bad_val, reason) in [
+        (0., "unexecuted_mod_key"),
+        (-1., "unexecuted_mod_key"),
+        (2., "unexecuted_mod_key"),
+        (f64::NAN, "non_finite_value"),
+    ] {
+        let mut bad_int = phys_spell(&["Spell", "Physical"]);
+        add_stat(
+            &mut bad_int,
+            "bad_int",
+            "consume_nearby_corpse_every_3_seconds_to_gain_bones_buff",
+            bad_val,
+        );
+        assert_rejected_stat(
+            &pack_eval(bad_int, &[MainHandAvgHit]),
+            reason,
+            "consume_nearby_corpse_every_3_seconds_to_gain_bones_buff",
+        );
+    }
+
+    // 7. ScenarioInput JSON round-trip preserves `defiler_stacks`.
+    let mut sc = pobr_core::ScenarioInput::default();
+    sc.vars.insert(DefilerStacks, 4.);
+    let json = serde_json::to_string(&sc).unwrap();
+    assert!(json.contains("\"defiler_stacks\":4.0"));
+    let roundtrip: pobr_core::ScenarioInput = serde_json::from_str(&json).unwrap();
+    assert_eq!(roundtrip, sc);
+}

@@ -236,6 +236,7 @@ pub enum FlagId {
     DotCannotBypassEs,
     BleedEffectToBloodGround,
     FasterBurnAppliesToSpread,
+    BoneSpellConsumesDefiler,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -775,7 +776,8 @@ impl ModKey {
                             | TagMask::WASTING
                             | TagMask::ARCHON
                             | TagMask::ARCANE_SURGE
-                            | TagMask::UNHOLY_MIGHT,
+                            | TagMask::UNHOLY_MIGHT
+                            | TagMask::DEFILER,
                     )))
             || (matches!(
                 self,
@@ -829,6 +831,7 @@ impl ModKey {
                             | ScenarioVar::PuppetMasterStacks
                             | ScenarioVar::SharpenedBladesStacks
                             | ScenarioVar::VolatilePowerStacks
+                            | ScenarioVar::DefilerStacks
                     ) || req != TagMask::NONE
                         || mode != AggMode::Base
             )
@@ -836,7 +839,12 @@ impl ModKey {
                 self,
                 Self::StackInterval(v)
                     if target != TargetSel::Player
-                        || !matches!(v, ScenarioVar::JadeStacks | ScenarioVar::ValourStacks)
+                        || !matches!(
+                            v,
+                            ScenarioVar::JadeStacks
+                                | ScenarioVar::ValourStacks
+                                | ScenarioVar::DefilerStacks
+                        )
                         || req != TagMask::NONE
                         || mode != AggMode::Base
             )
@@ -853,6 +861,7 @@ impl ModKey {
                                 | ScenarioVar::FearIncarnateStacks
                                 | ScenarioVar::PuppetMasterStacks
                                 | ScenarioVar::VolatilePowerStacks
+                                | ScenarioVar::DefilerStacks
                         )
             )
             || matches!(
@@ -861,7 +870,10 @@ impl ModKey {
                     if target != TargetSel::Player
                         || mode != AggMode::Base
                         || req != TagMask::NONE
-                        || v != ScenarioVar::DaressosDanceStacks
+                        || !matches!(
+                            v,
+                            ScenarioVar::DaressosDanceStacks | ScenarioVar::DefilerStacks
+                        )
             )
             || matches!(
                 self,
@@ -1149,6 +1161,9 @@ impl ModKey {
                     FlagId::SimultaneousWhenAmbushing | FlagId::BleedEffectToBloodGround,
                 ) => req == TagMask::NONE,
                 Self::Flag(FlagId::FasterBurnAppliesToSpread) => req == TagMask::IGNITE,
+                Self::Flag(FlagId::BoneSpellConsumesDefiler) => {
+                    target == TargetSel::Player && req == (TagMask::BONE | TagMask::SPELL)
+                }
                 _ => true,
             },
         }

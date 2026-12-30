@@ -105,6 +105,12 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("enemies_killed_while_afflicted_by_abyssal_wasting_grant_x_volatility", K::StackGain(V::VolatilePowerStacks), FLAT, TM::NONE),
         ("plant_skill_damage_+%", K::Damage, INC, TM::PLANT),
         ("plant_skill_effect_duration_+%", K::SkillDuration, INC, TM::PLANT),
+        ("bone_skill_damage_+%", K::Damage, INC, TM::BONE),
+        ("bones_buff_effect_+%", K::BuffEffect, INC, TM::DEFILER),
+        ("maximum_bones_buff_+", K::StackLimit(V::DefilerStacks), FLAT, TM::NONE),
+        ("consume_nearby_corpse_every_3_seconds_to_gain_bones_buff", K::StackInterval(V::DefilerStacks), FLAT, TM::NONE),
+        ("chance_%_to_gain_bones_buff_on_hitting_rare_or_unique_with_bone_skill", K::StackGain(V::DefilerStacks), PERCENT, TM::NONE),
+        ("lose_x_bones_buff_when_hit_with_physical_damage", K::StackLoss(V::DefilerStacks), FLAT, TM::NONE),
         ("totem_life_+%", K::Life, INC, TM::TOTEM),
         ("base_totem_duration", K::Unmodeled, MILLISECONDS, TM::TOTEM),
         ("totem_elemental_resistance_%", K::Resist, PERCENT, TM::TOTEM | TM::ELEM),
@@ -297,6 +303,50 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("active_skill_minion_movement_velocity_+%_final", K::MovementSpeed, MORE, TM::MINION | TM::MOVE),
     ])?;
 
+    // `physical_witch8` (Bone Armour): flat Physical hit damage taken while Defiler is active.
+    reg.register_single(
+        "bones_buff_physical_damage_taken_+",
+        vec![mt(
+            T::Player,
+            K::DamageTaken,
+            FLAT,
+            TM::PHYS,
+            vec![Tag::at_least(V::DefilerStacks, 1.)],
+        )],
+    )?;
+    // `physical_witch12` (Bone Spike): paired flag + Bone Spell crit bonus consuming 1 Defiler.
+    reg.register_multi(
+        vec![
+            "skill_consume_bones_buff_to_gain_critical_strike_chance_+%".into(),
+            "skill_has_consumed_bones_buff_for_critical_strike_chance_+%".into(),
+        ],
+        vec![
+            modifier(
+                T::Player,
+                K::CritChance,
+                INC,
+                TM::BONE | TM::SPELL,
+                TM::NONE,
+                ValueExpr::IfEnabled {
+                    slot: 0,
+                    flag_slot: 1,
+                },
+                vec![Tag::at_least(V::DefilerStacks, 1.)],
+            ),
+            modifier(
+                T::Player,
+                K::Flag(F::BoneSpellConsumesDefiler),
+                FLAG,
+                TM::BONE | TM::SPELL,
+                TM::NONE,
+                ValueExpr::IfEnabled {
+                    slot: 1,
+                    flag_slot: 1,
+                },
+                vec![],
+            ),
+        ],
+    )?;
     reg.require_input(
         "chronomancer_grant_cast_speed_+%",
         V::SecondsSinceSandsOfTime,
