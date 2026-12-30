@@ -590,6 +590,8 @@ pub enum ModKey {
     Accuracy,
     AccuracyPenalty,
     AccuracyPerCritBonus,
+    ExcessHitToCritPct,
+    WeaponItemAccuracyToPhysPct,
     Penetration,
     IgnorePhysDrChance,
     IgnoreArmourChance,
@@ -915,8 +917,16 @@ impl ModKey {
                 && (target != TargetSel::Player
                     || !matches!(mode, AggMode::Inc | AggMode::More)
                     || req != TagMask::NONE))
-            || (self == Self::GloryConsumedAttackPct
-                && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::ATTACK))
+            || (matches!(
+                self,
+                Self::GloryConsumedAttackPct | Self::ExcessHitToCritPct
+            ) && (target != TargetSel::Player
+                || mode != AggMode::Base
+                || req != TagMask::ATTACK))
+            || (self == Self::WeaponItemAccuracyToPhysPct
+                && (target != TargetSel::Player
+                    || mode != AggMode::Base
+                    || req != (TagMask::ATTACK | TagMask::WEAPON)))
             || (matches!(
                 self,
                 Self::RedbladePowerThreshold | Self::WarcryCorpseExplodePct

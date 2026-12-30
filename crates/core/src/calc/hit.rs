@@ -669,32 +669,16 @@ impl super::ModView<'_> {
         hand: &super::LocalWeaponMods,
         ctx: super::TagMask,
         guaranteed: bool,
-    ) -> (f64, f64) {
+    ) -> (f64, f64, f64) {
         let s = self.snap;
         let base = (6. * (s.level - 1. + s.dexterity.max(0.)) + hand.accuracy).max(0.);
         let mut rating = self.eval(K::Accuracy, ctx, base);
         if self.flag(F::DoubleAccuracy, ctx) {
             rating *= 2.;
         }
-        let hit = if guaranteed
-            || hand.always_hit
-            || s.has_cond(crate::ConditionKey::EnemyPinned)
-            || self.flag(F::AlwaysHit, ctx)
-        {
-            1.
-        } else {
-            let at_range = if hand.no_accuracy_penalty || self.flag(F::NoAccuracyPenalty, ctx) {
-                rating
-            } else {
-                self.accuracy_at_range(rating, self.mult(K::AccuracyPenalty, ctx))
-            };
-            // Maim reduces Evasion only. Blind also affects enemy Accuracy.
-            let mut evasion = s.enemy_rating(build.scenario.enemy_evasion);
-            if s.has_cond(crate::ConditionKey::EnemyMaimed) {
-                evasion = evasion.map(|rating| rating * 0.85);
-            }
-            poe2_hit_chance(at_range, evasion)
-        };
+        let (hit, excess_hit_pct) =
+            self.attack_hit_and_excess(build, hand, ctx, rating, guaranteed);
+        let excess_crit_pct = excess_hit_pct * self.base(K::ExcessHitToCritPct, ctx).max(0.) / 100.;
         let extra: f64 = self
             .entries(K::AccuracyPerCritBonus, ctx)
             .filter_map(|e| super::eval_tags(e.val, &e.tags, s))
@@ -704,20 +688,56 @@ impl super::ModView<'_> {
         let base = 100. + hand.crit_mult;
         let (flat, inc, more, ..) = self.agg(K::CritMult, ctx);
         let bonus = (base + flat) * (1. + (inc + extra) / 100.) * more;
-        (hit, 1. + bonus.max(0.) / 100.)
+        (hit, excess_crit_pct, 1. + bonus.max(0.) / 100.)
+    }
+
+    fn attack_hit_and_excess(
+        self,
+        build: &super::BuildSpec,
+        hand: &super::LocalWeaponMods,
+        ctx: super::TagMask,
+        rating: f64,
+        guaranteed: bool,
+    ) -> (f64, f64) {
+        if guaranteed {
+            return (1., 0.);
+        }
+        let s = self.snap;
+        let at_range = if hand.no_accuracy_penalty || self.flag(F::NoAccuracyPenalty, ctx) {
+            rating
+        } else {
+            self.accuracy_at_range(rating, self.mult(K::AccuracyPenalty, ctx))
+        };
+        // Maim reduces Evasion only. Blind also affects enemy Accuracy.
+        let mut evasion = s.enemy_rating(build.scenario.enemy_evasion);
+        if s.has_cond(crate::ConditionKey::EnemyMaimed) {
+            evasion = evasion.map(|r| r * 0.85);
+        }
+        let uncapped_pct = poe2_uncapped_hit_pct(at_range, evasion);
+        let cannot_evade = hand.always_hit
+            || s.has_cond(crate::ConditionKey::EnemyPinned)
+            || self.flag(F::AlwaysHit, ctx);
+        let hit = if cannot_evade {
+            1.
+        } else {
+            uncapped_pct.min(100.) / 100.
+        };
+        (hit, (uncapped_pct - 100.).max(0.))
     }
 }
 
-/// PoE2 offensive-side attack hit chance (`acc * 1.25 / (acc + eva * 0.3)` clamped to `[0.05, 1.0]`).
-fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>) -> f64 {
-    let Some(eva) = enemy_evasion.filter(|&e| e > 0.0) else {
-        return 1.0;
+/// Uncapped PoE2 offensive attack hit chance in percentage points (`[5, 125]`), or `100`
+/// when enemy evasion is unconfigured.
+fn poe2_uncapped_hit_pct(accuracy: f64, enemy_evasion: Option<f64>) -> f64 {
+    let Some(eva) = enemy_evasion.filter(|&e| e >= 0. && e.is_finite()) else {
+        return 100.;
     };
-    if accuracy <= 0.0 {
-        return 0.05;
+    if accuracy <= 0. {
+        return if eva == 0. { 100. } else { 5. };
     }
-    let clamped = (accuracy * 1.25 / (accuracy + eva * 0.3)).clamp(0.05, 1.0);
-    (clamped * 100.).round() / 100.
+    (accuracy * 1.25 / (accuracy + eva * 0.3) * 100.0)
+        .round()
+        .clamp(5.0, 125.0)
 }
 
 /// Armour's contribution before additive reductions and the 90% cap.

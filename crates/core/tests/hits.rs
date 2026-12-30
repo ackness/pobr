@@ -9774,6 +9774,34 @@ fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
             M::Flag,
             T::NONE,
         ),
+        (K::ExcessHitToCritPct, S::SelfItem, M::Base, T::ATTACK),
+        (K::ExcessHitToCritPct, S::Minion, M::Base, T::ATTACK),
+        (K::ExcessHitToCritPct, S::Player, M::Inc, T::ATTACK),
+        (K::ExcessHitToCritPct, S::Player, M::Base, T::NONE),
+        (
+            K::WeaponItemAccuracyToPhysPct,
+            S::SelfItem,
+            M::Base,
+            T::ATTACK | T::WEAPON,
+        ),
+        (
+            K::WeaponItemAccuracyToPhysPct,
+            S::Minion,
+            M::Base,
+            T::ATTACK | T::WEAPON,
+        ),
+        (
+            K::WeaponItemAccuracyToPhysPct,
+            S::Player,
+            M::Inc,
+            T::ATTACK | T::WEAPON,
+        ),
+        (
+            K::WeaponItemAccuracyToPhysPct,
+            S::Player,
+            M::Base,
+            T::ATTACK,
+        ),
     ] {
         assert!(
             !key.is_executed_on(target, mode, req),
@@ -13496,4 +13524,167 @@ fn zero_cost_and_duration_modifiers_require_a_matching_primary_effect() {
     );
     let r_mark = checked(run(manual_mark));
     assert!(r_mark.buff_stats["FreezingMarkPlayer"]["life_cost"] > 0.);
+}
+
+const EXCESS_CRIT: &str = "gain_additional_crit_chance_from_%_chance_to_hit_over_100";
+const WEAPON_ACC_PHYS: &str = "real_weapon_attack_added_physical_damage_%_of_weapon_item_accuracy";
+const AKOYAN_SPEAR: &str = "Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear10Endgame";
+
+#[test]
+fn excess_hit_chance_adds_base_crit_only_for_attacks() {
+    // At 6000 accuracy vs 1200 evasion, 118% hit gives (8 + 18 * 0.25) * 1.5 = 18.75% crit.
+    let mut atk = physical_with(
+        100.,
+        "crit_passives",
+        &[
+            ("accuracy_rating", 5466.),
+            ("critical_strike_chance_+%", 50.),
+            (EXCESS_CRIT, 25.),
+        ],
+    );
+    atk.level = 90;
+    atk.weapons[0].base_crit_pct = 8.;
+    atk.scenario.apply_crit_average = true;
+    atk.scenario.enemy_evasion = Some(1200.);
+    assert_values(
+        atk.clone(),
+        [(CritChance, 0.1875), (MainHandAvgHit, 118.75)],
+    );
+
+    // Range reduces the excess first and then the chance to hit.
+    for (distance, evasion, crit) in [
+        (55., Some(1200.), 0.16875),
+        (90., Some(1200.), 0.12 * 0.78),
+        (0., Some(50.), 0.21375),
+        (0., Some(0.), 0.21375),
+        (0., None, 0.12),
+    ] {
+        let mut b = atk.clone();
+        b.scenario.enemy_distance = Some(distance);
+        b.scenario.enemy_evasion = evasion;
+        assert_values(b, [(CritChance, crit)]);
+    }
+    let mut ranged = atk.clone();
+    ranged.scenario.enemy_distance = Some(90.);
+    ranged.packets.push(item_pkt(
+        "no_pen",
+        WeaponMain,
+        &[("local_weapon_accuracy_is_unaffected_by_distance", 1., true)],
+    ));
+    assert_values(ranged, [(CritChance, 0.1875)]);
+
+    // Pinning prevents misses but cannot create extra accuracy.
+    activate(&mut atk, ConditionKey::EnemyPinned);
+    assert_values(atk.clone(), [(CritChance, 0.1875)]);
+    atk.scenario.enemy_evasion = Some(50000.);
+    assert_values(atk, [(CritChance, 0.12), (MainHandAvgHit, 112.)]);
+
+    let mut spell = fire_spell();
+    spell.level = 90;
+    spell.scenario.enemy_evasion = Some(100.);
+    spell.spell_base.as_mut().unwrap().base_crit_pct = 10.;
+    add_passives(
+        &mut spell,
+        "spell_amazon",
+        &[("accuracy_rating", 6000.), (EXCESS_CRIT, 25.)],
+    );
+    assert_values(spell, [(CritChance, 0.10)]);
+
+    for (stat, bad_val) in [(EXCESS_CRIT, 0.), (WEAPON_ACC_PHYS, -10.)] {
+        let mut bad = physical(100.);
+        add_stat(&mut bad, "bad_roll", stat, bad_val);
+        assert_rejected_stat(
+            &eval_build(bad, &[MainHandAvgHit]),
+            "unexecuted_mod_key",
+            stat,
+        );
+    }
+}
+
+#[test]
+fn penetrate_adds_only_the_attacking_weapons_accuracy_before_conversion() {
+    // Each hand adds 25% of its local accuracy, then converts 80% to lightning at 1.5x.
+    let mut dw = BuildSpec {
+        weapons: vec![
+            weapon(WeaponMain, 100., 100.),
+            weapon(WeaponOff, 100., 100.),
+        ],
+        packets: vec![
+            item_pkt(
+                "mh_acc",
+                WeaponMain,
+                &[("local_accuracy_rating", 400., true)],
+            ),
+            item_pkt("oh_acc", WeaponOff, &[("local_accuracy_rating", 80., true)]),
+        ],
+        ..Default::default()
+    };
+    add_passives(
+        &mut dw,
+        "pen_conv",
+        &[
+            ("accuracy_rating", 1000.),
+            ("base_dexterity", 200.),
+            (WEAPON_ACC_PHYS, 25.),
+            (
+                "active_skill_base_physical_damage_%_to_convert_to_lightning",
+                80.,
+            ),
+            ("lightning_damage_+%", 50.),
+        ],
+    );
+    assert_values(dw, [(MainHandAvgHit, 280.), (OffHandAvgHit, 168.)]);
+
+    // Equipping a weapon does not give its accuracy bonus to spells or intrinsic attacks.
+    let pack = load_pack();
+    for mut non_weapon in [skill("ArcPlayer", 20), skill("AcidicConcoctionPlayer", 20)] {
+        non_weapon.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
+        non_weapon.skip_base_implicits = true;
+        non_weapon.weapons = vec![main_hand(100., 1., 5.)];
+        non_weapon.packets.push(item_pkt(
+            "spear_acc",
+            WeaponMain,
+            &[("local_accuracy_rating", 600., true)],
+        ));
+        let before =
+            eval_pack(&pack, non_weapon.clone(), &[MainHandAvgHit]).metrics[&MainHandAvgHit];
+        add_stat(&mut non_weapon, "pen", WEAPON_ACC_PHYS, 25.);
+        let after = eval_pack(&pack, non_weapon, &[MainHandAvgHit]);
+        common::assert_no_unsupported_stat(&after, WEAPON_ACC_PHYS);
+        approx(after.metrics[&MainHandAvgHit], before);
+    }
+}
+
+#[test]
+fn amazon_notables_apply_to_lightning_spear() {
+    let pack = load_pack();
+    let mut spear = skill("LightningSpearPlayer", 21);
+    spear.level = 95;
+    spear.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
+    spear.skip_base_implicits = true;
+    spear.packets.push(item_pkt(
+        "spear_mods",
+        WeaponMain,
+        &[
+            ("local_accuracy_rating", 698., true),
+            ("local_critical_strike_chance_+%", 23., true),
+        ],
+    ));
+    add_passives(
+        &mut spear,
+        "global_acc_crit",
+        &[
+            ("accuracy_rating", 4000.),
+            ("critical_strike_chance_+%", 65.),
+        ],
+    );
+    spear.scenario.enemy_evasion = Some(1175.);
+    let base_spear = eval_pack(&pack, spear.clone(), &[MainHandAvgHit, CritChance]);
+    spear.allocated_passives.extend([9294, 41008]);
+    let amazon_spear = eval_pack(&pack, spear, &[MainHandAvgHit, CritChance]);
+    for stat in [EXCESS_CRIT, WEAPON_ACC_PHYS] {
+        common::assert_no_unsupported_stat(&amazon_spear, stat);
+    }
+    assert!(amazon_spear.metrics[&CritChance] > base_spear.metrics[&CritChance] + 0.06);
+    assert!(amazon_spear.metrics[&MainHandAvgHit] > base_spear.metrics[&MainHandAvgHit] * 1.5);
 }

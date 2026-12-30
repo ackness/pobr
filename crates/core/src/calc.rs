@@ -2023,6 +2023,15 @@ fn resolve_5elem_hit(
         base_min[dt.idx()] += flat;
         base_max[dt.idx()] += flat + flat_max;
     }
+    // Amazon Penetrate adds flat Physical damage from the attacking weapon's own Accuracy Rating.
+    if attack && hand.lw.accuracy > 0.0 && skill_ctx.contains(TagMask::WEAPON) {
+        let added = hand.lw.accuracy
+            * p.base(ModKey::WeaponItemAccuracyToPhysPct, skill_ctx)
+                .max(0.0)
+            / 100.0;
+        base_min[0] += added;
+        base_max[0] += added;
+    }
 
     let mut conv = p
         .conversions(
@@ -2078,7 +2087,8 @@ fn resolve_5elem_hit(
 
     // A non-hitting poison cloud borrows attack damage without an accuracy check.
     let guaranteed = !attack || local.is_none() && build.deals_no_hit_damage;
-    let (hit_chance, crit_mult) = p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
+    let (hit_chance, excess_crit_pct, crit_mult) =
+        p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
     let reroll = !p.flag(FlagId::CannotRerollCrit, skill_ctx);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
@@ -2086,7 +2096,7 @@ fn resolve_5elem_hit(
         1.0
     } else {
         let (bc_add, _, _, bc_ov, ..) = p.agg(ModKey::BaseCritChance, skill_ctx);
-        let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add;
+        let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add + excess_crit_pct;
         let cw = snap.var(ScenarioVar::CriticalWeaknessStacks);
         ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0., 1.)
     };

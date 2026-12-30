@@ -967,6 +967,9 @@ impl<'a> ActorBuildCtx<'a> {
                         .is_some_and(|m| m.mana_wave.is_some())
             }
             ModKey::AccuracyPerCritBonus => v0 > 0.,
+            ModKey::ExcessHitToCritPct | ModKey::WeaponItemAccuracyToPhysPct => {
+                !scope.is_src && is_pos_finite(roll)
+            }
             ModKey::RevivalSpeed | ModKey::MinionReviveRecovery => {
                 self.revival.is_some() && !scope.is_src
             }

@@ -78,6 +78,8 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("oracle_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll", K::RerollCritLoss, (M::Base, U::NegatedPercent), TM::NONE),
         ("attack_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll", K::RerollCritLoss, (M::Base, U::NegatedPercent), TM::ATTACK),
         ("accuracy_rating_+%", K::Accuracy, INC, TM::NONE),
+        ("gain_additional_crit_chance_from_%_chance_to_hit_over_100", K::ExcessHitToCritPct, PERCENT, TM::ATTACK),
+        ("real_weapon_attack_added_physical_damage_%_of_weapon_item_accuracy", K::WeaponItemAccuracyToPhysPct, PERCENT, TM::ATTACK | TM::WEAPON),
         ("ailment_chance_+%", K::AilmentChance, INC, TM::NONE),
         ("block_chance_+%", K::BlockChance, INC, TM::NONE),
         ("base_physical_damage_reduction_%", K::PhysDamageReduction, PERCENT, TM::NONE),
