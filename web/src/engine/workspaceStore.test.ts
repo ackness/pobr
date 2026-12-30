@@ -38,6 +38,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   stage.build.socketed_skills = ["First", "Second"];
   stage.build.skill_detached_from_meta = true;
   stage.build.linked_group_actives = ["First", "Second"];
+  stage.build.linked_group_active_gems = [["First", 10, false], ["Second", 20, true]];
   stage.build.linked_group_supports = [["SupportArcaneSurgePlayer", 1]];
   stage.build.buff_group_actives = { Second: ["First", "Second"] };
   stage.build.flask_unique = { Flask: false };
@@ -45,7 +46,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   stage.build.unique_radius_jewel_sockets = [32763];
   stage.build.scenario = { enemy_distance: 15 };
   stage.buffOrder = ["TemporalChainsPlayer", "EnfeeblePlayer"];
-  stage.suppressedBuffs = ["EnfeeblePlayer"];
+  stage.suppressedBuffs = ["g1:TemporalChainsPlayer", "EnfeeblePlayer"];
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\n获得技能: 等级 20 不灭传承\nImplicits: 0\n+10 to Strength");
   item.modLines![0]!.wrappedLines = ["+10 to Strength"];
   item.storedJewel = {
@@ -119,6 +120,10 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
       { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
       { linked_group_actives: null }, { linked_group_actives: "First" }, { linked_group_actives: ["First", 1] },
+      { linked_group_active_gems: null }, { linked_group_active_gems: "First" },
+      { linked_group_active_gems: [["First", 10]] }, { linked_group_active_gems: [["First", "10", false]] },
+      { linked_group_active_gems: [["First", 10.5, false]] }, { linked_group_active_gems: [["First", -1, false]] },
+      { linked_group_active_gems: [["First", 10, "false"]] }, { linked_group_active_gems: [[1, 10, false]] },
       { linked_group_supports: null }, { linked_group_supports: "Support" }, { linked_group_supports: [["Support", "1"]] },
       { skill_detached_from_meta: "true" }, { skill_detached_from_meta: 1 },
       { buff_group_actives: null }, { buff_group_actives: [] },

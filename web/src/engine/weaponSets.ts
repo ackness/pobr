@@ -8,7 +8,13 @@ import {
   matchesSlotPacket,
   replaceSlotItem,
 } from "./presets";
-import { recordBuffOrder, syncDetachedMeta, syncSkillGroups, withBuffMeta } from "./skillGroups";
+import {
+  isGroupActiveInSet,
+  recordBuffOrder,
+  syncDetachedMeta,
+  syncSkillGroups,
+  withBuffMeta,
+} from "./skillGroups";
 import type { EngineAdapter } from "./types";
 import type { UpdateStage } from "./useWorkspace";
 import type { BuildStageEntry } from "./workspaceStore";
@@ -128,7 +134,7 @@ function applyWeaponSwitch(
   if (stage.skillGroups?.length) {
     const prevOrder = recordBuffOrder(stage.buffOrder, build.active_buffs, stage.skillGroups);
     const changed = stage.skillGroups.filter(
-      (g) => g.sets?.[previousSet - 1] !== g.sets?.[targetSet - 1],
+      (g) => isGroupActiveInSet(g, previousSet) !== isGroupActiveInSet(g, targetSet),
     );
     build = syncSkillGroups(
       build, stage.skillGroups, changed, catalog, targetSet, prevOrder, stage.suppressedBuffs,

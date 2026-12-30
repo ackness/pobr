@@ -226,6 +226,7 @@ export interface BuildSpec {
   linked_supports?: string[];
   linked_support_levels?: Array<[string, number]>;
   linked_group_actives?: string[];
+  linked_group_active_gems?: Array<[string, number, boolean]>;
   linked_group_supports?: Array<[string, number]>;
   active_buffs?: Array<[string, number]>;
   active_buff_qualities?: Array<[string, number]>;
@@ -314,6 +315,7 @@ export type SimulationPatch =
       linked_supports: string[];
       linked_support_levels: Array<[string, number]>;
       linked_group_actives?: string[];
+      linked_group_active_gems?: Array<[string, number, boolean]>;
       active_minion?: BuildSpec["active_minion"];
       has_squire: boolean;
     }

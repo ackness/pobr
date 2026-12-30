@@ -12,7 +12,14 @@ import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
-import { applySkillGroupToBuild, enabledActiveGem, syncSkillGroups } from "./skillGroups";
+import {
+  applySkillGroupToBuild,
+  enabledActiveGem,
+  groupFields,
+  isGroupBuffSuppressed,
+  suppressionKey,
+  syncSkillGroups,
+} from "./skillGroups";
 import { switchWeapons } from "./weaponSets";
 import { buildCatalogIndex } from "./catalog";
 import { createBlankStage, createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
@@ -1347,6 +1354,103 @@ test("toggleActiveBuff on a Blasphemy-owned curse restores skill_detached_from_m
   expect(detachedTabs.a.build).toMatchObject({ ...expectedBlasp, skill_detached_from_meta: true });
 });
 
+test("suppressedBuffs scopes per group across weapon sets and inactive group edits keep manual buffs", async () => {
+  // Helper compatibility: scoped keys and legacy bare IDs both match, without cross-group leakage.
+  expect(suppressionKey("g1", "EnfeeblePlayer")).toBe("g1:EnfeeblePlayer");
+  const scopedSet = new Set(["g1:EnfeeblePlayer"]);
+  expect(isGroupBuffSuppressed(scopedSet, "g1", "EnfeeblePlayer")).toBe(true);
+  expect(isGroupBuffSuppressed(scopedSet, "g2", "EnfeeblePlayer")).toBe(false);
+  const legacySet = new Set(["EnfeeblePlayer"]);
+  expect(isGroupBuffSuppressed(legacySet, "g1", "EnfeeblePlayer")).toBe(true);
+  expect(isGroupBuffSuppressed(legacySet, "g2", "EnfeeblePlayer")).toBe(true);
+
+  const arcGroup: ParsedSkillGroup = {
+    id: "grp_arc", ...groupDefaults,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const set1Enf: ParsedSkillGroup = {
+    id: "g1", ...groupDefaults,
+    sets: [true, false, false],
+    gems: [gem("EnfeeblePlayer", 19)],
+  };
+  const set2Enf: ParsedSkillGroup = {
+    id: "g2", ...groupDefaults,
+    sets: [false, true, false],
+    gems: [gem("EnfeeblePlayer", 20)],
+  };
+
+  // Counterexample 1: Suppressing Group 1's Enfeeble on Set 1 must NOT suppress Group 2's Enfeeble on Set 2.
+  const dualImport = importedBuild("ArcPlayer", [arcGroup, set1Enf, set2Enf], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+  });
+  await using dualApp = createWorkbench({ importBuildCode: async () => dualImport });
+  const dualTabs = await dualApp.render(null);
+  await edit(dualTabs.a.importBuildCode, pobCode);
+  const activeDualStage = () =>
+    dualTabs.a.stages.find((s) => s.id === dualTabs.a.activeStageId);
+
+  await edit(dualTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(dualTabs.a.build.active_buffs).toEqual([]);
+  expect(activeDualStage()?.suppressedBuffs).toEqual(["g1:EnfeeblePlayer"]);
+
+  await edit(dualTabs.a.switchWeaponSet, 2);
+  expect(dualTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(activeDualStage()?.suppressedBuffs).toEqual(["g1:EnfeeblePlayer"]);
+
+  // Editing g2 on Set 2 never drops g1's suppression on Set 1.
+  await edit(dualTabs.a.updateSkillGroup, "g2", (g) => ({ ...g, label: "Set 2 Curse" }));
+  expect(dualTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(activeDualStage()?.suppressedBuffs).toEqual(["g1:EnfeeblePlayer"]);
+
+  await edit(dualTabs.a.switchWeaponSet, 1);
+  expect(dualTabs.a.build.active_buffs).toEqual([]);
+  expect(activeDualStage()?.suppressedBuffs).toEqual(["g1:EnfeeblePlayer"]);
+
+  // Editing g1's gem level on Set 1 clears g1:EnfeeblePlayer and restores its projection.
+  await edit(dualTabs.a.updateSkillGroup, "g1", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 18 })),
+  }));
+  expect(dualTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 18]]);
+  expect(activeDualStage()?.suppressedBuffs).toBeUndefined();
+
+  // Counterexample 2: Editing an inactive Set 1 group while on Set 2 must NOT delete manual Enfeeble Lv15.
+  const disabledSet1: ParsedSkillGroup = {
+    id: "g_disabled", ...groupDefaults,
+    enabled: false,
+    sets: [true, false, false],
+    gems: [gem("TemporalChainsPlayer", 19)],
+  };
+  const soloImport = importedBuild("ArcPlayer", [arcGroup, set1Enf, disabledSet1], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+  });
+  await using soloApp = createWorkbench({ importBuildCode: async () => soloImport });
+  const soloTabs = await soloApp.render(null);
+  await edit(soloTabs.a.importBuildCode, pobCode);
+
+  await edit(soloTabs.a.switchWeaponSet, 2);
+  expect(soloTabs.a.build.active_buffs).toEqual([]);
+  await edit(soloTabs.a.toggleActiveBuff, "EnfeeblePlayer", 15);
+  await edit(soloTabs.a.toggleActiveBuff, "TemporalChainsPlayer", 12);
+  expect(soloTabs.a.build.active_buffs).toEqual([
+    ["EnfeeblePlayer", 15],
+    ["TemporalChainsPlayer", 12],
+  ]);
+
+  await edit(soloTabs.a.updateSkillGroup, "g1", (g) => ({ ...g, label: "Set 1 Only" }));
+  expect(soloTabs.a.build.active_buffs).toEqual([
+    ["EnfeeblePlayer", 15],
+    ["TemporalChainsPlayer", 12],
+  ]);
+
+  // Disabled per-set group also never clobbers manual Temporal Chains across weapon swaps.
+  await edit(soloTabs.a.switchWeaponSet, 1);
+  expect(soloTabs.a.build.active_buffs).toEqual([
+    ["EnfeeblePlayer", 19],
+    ["TemporalChainsPlayer", 12],
+  ]);
+});
+
 test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluation → undo and redo", async (format: string) => {
   const isPob = format === "PoB2";
   const [code, first, second, packet] = isPob
@@ -1990,10 +2094,20 @@ test("BuildProvider tolerates saved stages with null class_name or ascendancyNam
   expect(tabs.a.ascendancyName).toBe("");
 });
 
-test("enabledActiveGem matches the grant-claiming active gem in multi-active groups", () => {
+test("multi-active support-granted groups delegate host selection to Core via linked_group_active_gems", () => {
   const grantCatalog = buildCatalogIndex({
     meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
     classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "WolfPackPlayer", name: "Wolf Pack", color: 2, is_buff: true, is_minion: true, types: ["CreatesMinion", "Persistent"] },
+      { id: "ArcPlayer", name: "Arc", color: 3, types: ["Hit", "Lightning", "Spell"] },
+      {
+        id: "SupportBoneShrapnelPlayer",
+        name: "Bone Shrapnel",
+        color: 1,
+        is_support: true,
+        additional_granted_effects: ["TriggeredBoneShrapnelPlayer"],
+      },
+      { id: "TriggeredBoneShrapnelPlayer", name: "Bone Shrapnel", color: 1, types: ["Area", "Hit", "SkillGrantedBySupport"] },
       {
         id: "BlasphemyPlayer",
         name: "Blasphemy",
@@ -2045,7 +2159,37 @@ test("enabledActiveGem matches the grant-claiming active gem in multi-active gro
     ],
   });
 
-  // 1. [BlasphemyPlayer (Lv14), DespairPlayer (Lv20, corrupted), SupportDoedresUndoingPlayer, SupportVitalityPlayer]
+  // 1. [WolfPackPlayer (Lv10), ArcPlayer (Lv20), SupportBoneShrapnelPlayer] forwards exact active gem tuples.
+  const wolfArcGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    mainActiveSkill: 3,
+    gems: [
+      gem("WolfPackPlayer", 10),
+      gem("ArcPlayer", 20),
+      gem("SupportBoneShrapnelPlayer", 1, 0, true),
+    ],
+  };
+  const wolfArcGem = enabledActiveGem(wolfArcGroup, grantCatalog)!;
+  expect(wolfArcGem).toMatchObject({
+    parentId: "WolfPackPlayer",
+    skillId: "TriggeredBoneShrapnelPlayer",
+    level: 10,
+  });
+  expect(groupFields(createBlankBuild(), wolfArcGroup, wolfArcGem)).toMatchObject({
+    skill_level: ["TriggeredBoneShrapnelPlayer", 10],
+    skill_parent: "WolfPackPlayer",
+    linked_supports: ["SupportBoneShrapnelPlayer"],
+    linked_group_actives: ["WolfPackPlayer", "ArcPlayer"],
+    linked_group_active_gems: [["WolfPackPlayer", 10, false], ["ArcPlayer", 20, false]],
+  });
+  const wolfArcBuild = applySkillGroupToBuild(createBlankBuild(), wolfArcGroup, grantCatalog);
+  expect(wolfArcBuild.linked_group_actives).toEqual(["WolfPackPlayer", "ArcPlayer"]);
+  expect(wolfArcBuild.linked_group_active_gems).toEqual([
+    ["WolfPackPlayer", 10, false],
+    ["ArcPlayer", 20, false],
+  ]);
+
+  // 2. [BlasphemyPlayer (Lv14), DespairPlayer (Lv20, corrupted), SupportDoedresUndoingPlayer, SupportVitalityPlayer]
   const blaspGroup: ParsedSkillGroup = {
     ...pobGroups[0],
     mainActiveSkill: 3,
@@ -2056,21 +2200,28 @@ test("enabledActiveGem matches the grant-claiming active gem in multi-active gro
       gem("SupportVitalityPlayer", 1, 0, true),
     ],
   };
-  const blaspSel = enabledActiveGem(blaspGroup, grantCatalog);
+  const blaspSel = enabledActiveGem(blaspGroup, grantCatalog)!;
   expect(blaspSel).toMatchObject({
-    parentId: "DespairPlayer",
+    parentId: "BlasphemyPlayer",
     skillId: "ChaosFrogExplosionPlayer",
-    level: 20,
-    corrupted: true,
+    level: 14,
   });
   const blaspSynced = syncSkillGroups(createBlankBuild(), [blaspGroup], [blaspGroup], grantCatalog);
+  expect(groupFields(blaspSynced, blaspGroup, blaspSel).linked_group_active_gems).toEqual([
+    ["BlasphemyPlayer", 14, false],
+    ["DespairPlayer", 20, true],
+  ]);
   const blaspBuild = applySkillGroupToBuild(blaspSynced, blaspGroup, grantCatalog);
-  expect(blaspBuild.skill_parent).toBe("DespairPlayer");
-  expect(blaspBuild.skill_level).toEqual(["ChaosFrogExplosionPlayer", 20]);
-  expect(blaspBuild.skill_corrupted).toBe(true);
+  expect(blaspBuild.skill_parent).toBe("BlasphemyPlayer");
+  expect(blaspBuild.skill_level).toEqual(["ChaosFrogExplosionPlayer", 14]);
+  expect(blaspBuild.linked_group_actives).toEqual(["BlasphemyPlayer", "DespairPlayer"]);
+  expect(blaspBuild.linked_group_active_gems).toEqual([
+    ["BlasphemyPlayer", 14, false],
+    ["DespairPlayer", 20, true],
+  ]);
   expect(blaspBuild.meta_links).toEqual({ DespairPlayer: ["BlasphemyPlayer", 14] });
 
-  // 2. [UnearthPlayer (Lv10), ShieldWallPlayer (Lv20), SupportSkitteringStonePlayer]
+  // 3. [UnearthPlayer (Lv10), ShieldWallPlayer (Lv20), SupportSkitteringStonePlayer]
   const shieldGroup: ParsedSkillGroup = {
     ...pobGroups[0],
     mainActiveSkill: 3,
@@ -2080,11 +2231,20 @@ test("enabledActiveGem matches the grant-claiming active gem in multi-active gro
       gem("SupportSkitteringStonePlayer", 1, 0, true),
     ],
   };
+  const shieldGem = enabledActiveGem(shieldGroup, grantCatalog)!;
+  expect(groupFields(createBlankBuild(), shieldGroup, shieldGem).linked_group_active_gems).toEqual([
+    ["UnearthPlayer", 10, false],
+    ["ShieldWallPlayer", 20, false],
+  ]);
   const shieldBuild = applySkillGroupToBuild(createBlankBuild(), shieldGroup, grantCatalog);
-  expect(shieldBuild.skill_parent).toBe("ShieldWallPlayer");
-  expect(shieldBuild.skill_level).toEqual(["TriggeredSkitteringStonePlayer", 20]);
+  expect(shieldBuild.skill_parent).toBe("UnearthPlayer");
+  expect(shieldBuild.skill_level).toEqual(["TriggeredSkitteringStonePlayer", 10]);
+  expect(shieldBuild.linked_group_active_gems).toEqual([
+    ["UnearthPlayer", 10, false],
+    ["ShieldWallPlayer", 20, false],
+  ]);
 
-  // 3. Native grant expansion: [BlasphemyPlayer (Lv14), ConvalescencePlayer (Lv20), SupportSoulbreakerPlayer]
+  // 4. Native grant expansion: [BlasphemyPlayer (Lv14), ConvalescencePlayer (Lv20), SupportSoulbreakerPlayer]
   const convGroup: ParsedSkillGroup = {
     ...pobGroups[0],
     mainActiveSkill: 3,
@@ -2095,10 +2255,12 @@ test("enabledActiveGem matches the grant-claiming active gem in multi-active gro
     ],
   };
   const convBuild = applySkillGroupToBuild(createBlankBuild(), convGroup, grantCatalog);
-  expect(convBuild.skill_parent).toBe("ConvalescencePlayer");
-  expect(convBuild.skill_level).toEqual(["TriggeredSoulbreakerPlayer", 20]);
+  expect(convBuild.linked_group_active_gems).toEqual([
+    ["BlasphemyPlayer", 14, false],
+    ["ConvalescencePlayer", 20, false],
+  ]);
 
-  // 4. Independent grant-host group alongside Blasphemy+Despair sets `skill_detached_from_meta`.
+  // 5. Single-active grant group sets `skill_detached_from_meta` directly and clears stale `linked_group_active_gems`.
   const blaspOnlyGroup: ParsedSkillGroup = {
     ...pobGroups[0],
     id: "g-blasp",
@@ -2121,8 +2283,25 @@ test("enabledActiveGem matches the grant-claiming active gem in multi-active gro
     [blaspOnlyGroup, standaloneFrogGroup],
     grantCatalog,
   );
-  const detachedFrogBuild = applySkillGroupToBuild(twoGroupSynced, standaloneFrogGroup, grantCatalog);
+  const detachedFrogBuild = applySkillGroupToBuild(
+    { ...twoGroupSynced, linked_group_active_gems: wolfArcBuild.linked_group_active_gems },
+    standaloneFrogGroup,
+    grantCatalog,
+  );
   expect(detachedFrogBuild.skill_parent).toBe("DespairPlayer");
   expect(detachedFrogBuild.skill_level).toEqual(["ChaosFrogExplosionPlayer", 20]);
   expect(detachedFrogBuild.skill_detached_from_meta).toBe(true);
+  expect(detachedFrogBuild.linked_group_active_gems).toBeUndefined();
+
+  // 6. Switching to a non-grant multi-active skill, single-active skill, or empty selection clears `linked_group_active_gems`.
+  const nonGrantMultiGroup: ParsedSkillGroup = { ...wolfArcGroup, mainActiveSkill: 2 };
+  const nonGrantMultiGem = enabledActiveGem(nonGrantMultiGroup, grantCatalog)!;
+  expect("linked_group_active_gems" in groupFields(wolfArcBuild, nonGrantMultiGroup, nonGrantMultiGem)).toBe(false);
+  const nonGrantMultiBuild = applySkillGroupToBuild(wolfArcBuild, nonGrantMultiGroup, grantCatalog);
+  expect(nonGrantMultiBuild.linked_group_actives).toEqual(["WolfPackPlayer", "ArcPlayer"]);
+  expect(nonGrantMultiBuild.linked_group_active_gems).toBeUndefined();
+
+  const soloArcGroup: ParsedSkillGroup = { ...pobGroups[0], gems: [gem("ArcPlayer", 20)] };
+  expect(applySkillGroupToBuild(wolfArcBuild, soloArcGroup, grantCatalog).linked_group_active_gems).toBeUndefined();
+  expect(applySkillGroupToBuild(wolfArcBuild, undefined, grantCatalog).linked_group_active_gems).toBeUndefined();
 });
