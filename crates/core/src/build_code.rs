@@ -1786,6 +1786,15 @@ fn parse_skills(
                     miss(m, "invalid_minion_skill_index")
                 })
             });
+            let stat_set_node = |target: &str| {
+                gnode
+                    .children("StatSetIndex")
+                    .find(|c| c.attr("grantedEffect") == Some(target))
+            };
+            // Crossbow ammo gems store stat set selection on their granted attack effect.
+            let shot_id = pack
+                .and_then(|p| crate::resolve::crossbow_ammo_attack(p, p.primary_skill_set(&sid)?))
+                .map(|shot| shot.effect_id.as_str());
             let set_index = if gnode.non_nil("statSetIndex").is_some() {
                 parse_nn(
                     gnode,
@@ -1795,9 +1804,9 @@ fn parse_skills(
                 )
                 .get()
                     - 1
-            } else if let Some(ssi) = gnode
-                .children("StatSetIndex")
-                .find(|c| c.attr("grantedEffect") == Some(sid.as_str()))
+            } else if let Some(ssi) = shot_id
+                .and_then(stat_set_node)
+                .or_else(|| stat_set_node(&sid))
             {
                 parse_nn(
                     ssi,

@@ -485,6 +485,7 @@ impl StatSnapshot {
                 V::SecondsSinceHitTaken => {
                     active(V::SecondsSinceEnemyHitYou) || active(V::SecondsSinceEnemyHitOnLowLife)
                 }
+                V::SecondsSinceCrit => active(V::SecondsSinceSupportedCrit),
                 _ => false,
             }
     }
@@ -535,6 +536,14 @@ impl StatSnapshot {
         }
     }
 
+    fn not_recent(&self, neg: ConditionKey, pos: ConditionKey, clock: Option<ScenarioVar>) -> bool {
+        // A missing event clock does not prove an event-free interval.
+        let elapsed = clock
+            .and_then(|v| self.vars.get(&v))
+            .is_some_and(|t| t.is_finite() && *t >= 4.);
+        (self.conditions.contains(&neg) || elapsed) && !self.has_cond(pos)
+    }
+
     pub(crate) fn has_cond(&self, cond: ConditionKey) -> bool {
         use {ConditionKey as C, ScenarioVar as V};
         let has = |c| self.conditions.contains(&c);
@@ -565,13 +574,12 @@ impl StatSnapshot {
                     || self.var(V::EsLostToHitsRecently) > 0.
             }
             C::NotHitRecently => {
-                // A missing event clock does not prove a hit-free interval.
-                let elapsed = self
-                    .vars
-                    .get(&V::SecondsSinceHitTaken)
-                    .is_some_and(|t| t.is_finite() && *t >= 4.);
-                (has(cond) || elapsed) && !self.has_cond(C::BeenHitRecently)
+                self.not_recent(cond, C::BeenHitRecently, Some(V::SecondsSinceHitTaken))
             }
+            C::CritRecently => has(cond) || self.within(V::SecondsSinceCrit, 4.),
+            C::NotCritRecently => self.not_recent(cond, C::CritRecently, Some(V::SecondsSinceCrit)),
+            C::NotCastSpellRecently => self.not_recent(cond, C::CastSpellRecently, None),
+            C::NotDodgeRolledRecently => self.not_recent(cond, C::DodgeRolledRecently, None),
             C::HitEnemyRecently => {
                 has(cond)
                     || has(C::CritRecently)

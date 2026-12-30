@@ -108,6 +108,10 @@ fn record_cond(cond: C, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
             conds.insert(cond);
             &[V::SecondsSinceHitTaken]
         }
+        C::NotCritRecently => {
+            conds.insert(cond);
+            &[V::SecondsSinceCrit]
+        }
         C::HitEnemyRecently => {
             conds.extend([cond, C::CritRecently]);
             &[V::SecondsSinceCrit, V::HitsDealtRecently]

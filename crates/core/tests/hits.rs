@@ -6104,6 +6104,106 @@ fn outgoing_critical_hits_and_incoming_hit_clocks_are_independent() {
 }
 
 #[test]
+fn negative_recent_event_conditions_require_explicit_proof_or_expired_clock() {
+    use ConditionKey as C;
+    use ScenarioVar::{SecondsSinceCrit, SecondsSinceSupportedCrit};
+
+    let base = BuildSpec {
+        spell_base: Some(spell(&[DamageType::Fire], 100.)),
+        base_evasion: 100.,
+        packets: vec![passive_pkt(
+            "neg_recent",
+            &[
+                (
+                    "critical_strike_multiplier_+_if_have_not_dealt_critical_strike_recently",
+                    40.,
+                ),
+                ("spell_area_of_effect_+%_if_not_cast_spell_recently", 30.),
+                ("evasion_rating_+%_if_not_dodge_rolled_recently", 50.),
+            ],
+        )],
+        ..Default::default()
+    };
+
+    // Absent state must not grant any negative recent-event bonus, while surfacing relevant inputs.
+    let absent = assert_values(
+        base.clone(),
+        [(CritMult, 2.0), (AreaOfEffect, 100.), (Evasion, 100.)],
+    );
+    for cond in [
+        C::NotCritRecently,
+        C::NotCastSpellRecently,
+        C::NotDodgeRolledRecently,
+    ] {
+        assert!(
+            absent.relevant_conditions.contains(&cond),
+            "missing {cond:?}"
+        );
+    }
+    assert!(absent.relevant_vars.contains(&SecondsSinceCrit));
+
+    // Compact state matrix: explicit false (Not*), explicit true (positive), conflict (positive wins).
+    for (conds, crit, aoe, evasion) in [
+        (&[C::NotCritRecently][..], 2.4, 100., 100.),
+        (&[C::CritRecently][..], 2.0, 100., 100.),
+        (&[C::NotCritRecently, C::CritRecently][..], 2.0, 100., 100.),
+        (&[C::NotCastSpellRecently][..], 2.0, 130., 100.),
+        (&[C::CastSpellRecently][..], 2.0, 100., 100.),
+        (
+            &[C::NotCastSpellRecently, C::CastSpellRecently][..],
+            2.0,
+            100.,
+            100.,
+        ),
+        (&[C::NotDodgeRolledRecently][..], 2.0, 100., 150.),
+        (
+            &[C::NotDodgeRolledRecently, C::DodgeRolling][..],
+            2.0,
+            100.,
+            150.,
+        ),
+        (&[C::DodgeRolledRecently][..], 2.0, 100., 100.),
+        (
+            &[C::NotDodgeRolledRecently, C::DodgeRolledRecently][..],
+            2.0,
+            100.,
+            100.,
+        ),
+    ] {
+        let mut b = base.clone();
+        b.scenario.conditions.extend(conds.iter().copied());
+        assert_values(
+            b,
+            [(CritMult, crit), (AreaOfEffect, aoe), (Evasion, evasion)],
+        );
+    }
+
+    // Timer boundary & conflicts for SecondsSinceCrit / SecondsSinceSupportedCrit.
+    for (explicit_neg, vars, expected_crit) in [
+        (false, &[(SecondsSinceCrit, 3.99)][..], 2.0),
+        (false, &[(SecondsSinceCrit, 4.0)][..], 2.4),
+        (false, &[(SecondsSinceCrit, -1.0)][..], 2.0),
+        (false, &[(SecondsSinceCrit, f64::NAN)][..], 2.0),
+        (false, &[(SecondsSinceCrit, f64::INFINITY)][..], 2.0),
+        (true, &[(SecondsSinceCrit, 3.99)][..], 2.0),
+        (true, &[(SecondsSinceCrit, 4.0)][..], 2.4),
+        (true, &[(SecondsSinceSupportedCrit, 2.0)][..], 2.0),
+        (
+            false,
+            &[(SecondsSinceCrit, 5.0), (SecondsSinceSupportedCrit, 2.0)][..],
+            2.0,
+        ),
+        (false, &[(SecondsSinceSupportedCrit, 5.0)][..], 2.0),
+    ] {
+        let mut b = with_condition(&base, C::NotCritRecently, explicit_neg);
+        for &(var, val) in vars {
+            set_var(&mut b, var, val);
+        }
+        assert_values(b, [(CritMult, expected_crit)]);
+    }
+}
+
+#[test]
 fn explicit_clocks_override_recent_flags_without_merging_distinct_events() {
     use {ConditionKey as C, ScenarioVar as V};
     let bonuses = [
@@ -6860,8 +6960,15 @@ fn temporalis_cooldown_floor_druidic_rage_ward_break_and_conditional_offence() {
     ));
     approx(r_sg0.metrics[&MainHandAvgHit], 300.);
     approx(r_sg0.metrics[&CombinedAps], 1.);
-    approx(r_sg0.metrics[&AreaOfEffect], 130.);
+    approx(r_sg0.metrics[&AreaOfEffect], 100.);
+    assert!(r_sg0.relevant_conditions.contains(&NotCastSpellRecently));
     assert!(!r_sg0.skill_use.contains_key("electrocute_buildup_hit"));
+
+    activate(&mut storm_ground, NotCastSpellRecently);
+    approx(
+        checked(eval_build(storm_ground.clone(), &[AreaOfEffect])).metrics[&AreaOfEffect],
+        130.,
+    );
 
     for c in [
         EnemyInYourStorm,
@@ -12010,6 +12117,140 @@ fn crossbow_ammo_and_reload_counts_keep_their_own_windows() {
         approx(
             actual.metrics[&CombinedAps].recip(),
             shot_time + reload / (bolts * speed),
+        );
+    }
+
+    // Nonzero stat sets on crossbow ammo select the granted attack's part while
+    // keeping ammo reload stats, attack timing, shot cost, and support types.
+    for (ammo, shot, set_index, bolts, speed) in [
+        (
+            "FragmentationRoundsAmmoPlayer",
+            "FragmentationRoundsPlayer",
+            1u8,
+            1.,
+            1.,
+        ),
+        (
+            "GalvanicRoundsAmmoPlayer",
+            "GalvanicRoundsPlayer",
+            1u8,
+            23.,
+            0.8,
+        ),
+    ] {
+        let mut loaded = xbow_skill(ammo, 20);
+        loaded.skill_quality = 20;
+        loaded.skill_set_index = set_index;
+        let mut direct = xbow_skill(shot, 20);
+        direct.skill_quality = 20;
+        direct.skill_set_index = set_index;
+        let actual = eval_pack(&pack, loaded.clone(), &metrics);
+        let reference = eval_pack(&pack, direct, &metrics);
+        assert!(actual.metrics[&MainHandAvgHit] > 0.);
+        approx(
+            actual.metrics[&MainHandAvgHit],
+            reference.metrics[&MainHandAvgHit],
+        );
+        approx(
+            actual.skill_use["mana_cost"],
+            reference.skill_use["mana_cost"],
+        );
+        let reload = f64::from(xbow_base.weapon.unwrap().reload_time_ms) / 1000.;
+        let shot_time = reference.metrics[&CombinedAps].recip() - reload;
+        approx(
+            actual.metrics[&CombinedAps].recip(),
+            shot_time + reload / (bolts * speed),
+        );
+        let set0 = eval_pack(&pack, xbow_skill(ammo, 20), &[MainHandAvgHit]);
+        if ammo == "FragmentationRoundsAmmoPlayer" {
+            assert!(actual.metrics[&MainHandAvgHit] > set0.metrics[&MainHandAvgHit] * 10.);
+        }
+        let supported = with_support(loaded, "SupportFreshClipPlayerTwo");
+        let r_sup = eval_pack(&pack, supported, &[MainHandAvgHit]);
+        assert!(
+            !r_sup
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|e| e.reason == "inapplicable_support"),
+            "nonzero ammo stat set must keep granted attack support eligibility: {:?}",
+            r_sup.coverage_gate.unsupported
+        );
+    }
+
+    // Invalid stat set indices and invalid levels on crossbow ammo fail closed.
+    for (ammo, level, set_index, reason) in [
+        (
+            "FragmentationRoundsAmmoPlayer",
+            20,
+            5,
+            "unknown_skill_set_index",
+        ),
+        (
+            "ArmourPiercingBoltsAmmoPlayer",
+            20,
+            1,
+            "unknown_skill_set_index",
+        ),
+        (
+            "FragmentationRoundsAmmoPlayer",
+            99,
+            1,
+            "unknown_skill_level",
+        ),
+    ] {
+        let mut bad = xbow_skill(ammo, level);
+        bad.skill_set_index = set_index;
+        let r = eval_pack(&pack, bad, &[MainHandAvgHit, CombinedDps]);
+        assert_reason(&r, reason);
+        approx(r.metrics[&MainHandAvgHit], 0.);
+        approx(r.metrics[&CombinedDps], 0.);
+    }
+
+    // `crossbow_skill_gem_level_+` matches native CrossbowAmmoSkill and CrossbowSkill
+    // (including basic crossbow attack and nonzero sets), excluding unrelated skills/selectors.
+    for (id, set_index) in [
+        ("FragmentationRoundsAmmoPlayer", 0u8),
+        ("FragmentationRoundsAmmoPlayer", 1u8),
+        ("MeleeCrossbowPlayer", 0u8),
+    ] {
+        let mut base = xbow_skill(id, 20);
+        base.skill_set_index = set_index;
+        let mut boosted = base.clone();
+        add_stat(&mut boosted, "cb_lv", "crossbow_skill_gem_level_+", 2.);
+        let mut lv22 = xbow_skill(id, 22);
+        lv22.skill_set_index = set_index;
+        let r_base = eval_pack(&pack, base.clone(), &[MainHandAvgHit]);
+        let r_boosted = eval_pack(&pack, boosted, &[MainHandAvgHit]);
+        let r_lv22 = eval_pack(&pack, lv22, &[MainHandAvgHit]);
+        assert!(r_boosted.metrics[&MainHandAvgHit] > r_base.metrics[&MainHandAvgHit]);
+        approx(
+            r_boosted.metrics[&MainHandAvgHit],
+            r_lv22.metrics[&MainHandAvgHit],
+        );
+        for unrelated_stat in ["bow_skill_gem_level_+", "grenade_skill_gem_level_+"] {
+            let mut other = base.clone();
+            add_stat(&mut other, "other_lv", unrelated_stat, 2.);
+            approx(
+                eval_pack(&pack, other, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
+                r_base.metrics[&MainHandAvgHit],
+            );
+        }
+    }
+    for unrelated_skill in [
+        xbow_skill("ExplosiveGrenadePlayer", 20),
+        BuildSpec {
+            skill_level: Some(level_20("LightningArrowPlayer")),
+            weapons: vec![main_hand(100., 1., 0.)],
+            ..Default::default()
+        },
+        skill("ArcPlayer", 20),
+    ] {
+        let mut boosted = unrelated_skill.clone();
+        add_stat(&mut boosted, "cb_lv", "crossbow_skill_gem_level_+", 2.);
+        approx(
+            eval_pack(&pack, boosted, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
+            eval_pack(&pack, unrelated_skill, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
         );
     }
 

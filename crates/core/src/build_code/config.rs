@@ -106,6 +106,24 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionEnemyCoveredInAsh", C::EnemyCoveredInAsh),
     ("conditionCurseHalfExpired", C::CurseHalfExpired),
 ];
+pub(crate) const NEGATED_RECENT_CONDS: &[(&str, C, C)] = &[
+    (
+        "conditionBeenHitRecently",
+        C::BeenHitRecently,
+        C::NotHitRecently,
+    ),
+    ("conditionCritRecently", C::CritRecently, C::NotCritRecently),
+    (
+        "conditionCastSpellRecently",
+        C::CastSpellRecently,
+        C::NotCastSpellRecently,
+    ),
+    (
+        "conditionDodgeRolledRecently",
+        C::DodgeRolledRecently,
+        C::NotDodgeRolledRecently,
+    ),
+];
 pub(crate) const VARS: &[(&str, V)] = &[
     ("multiplierCombo", V::Combo),
     ("multiplierChannelling", V::ChannellingSeconds),
@@ -266,10 +284,15 @@ pub(super) fn read(
             Some(true) => {
                 sc.conditions.insert(cond);
             }
-            Some(false) if cond == C::BeenHitRecently => {
-                sc.conditions.insert(C::NotHitRecently);
+            Some(false) => {
+                if let Some(&(_, _, neg)) = NEGATED_RECENT_CONDS
+                    .iter()
+                    .find(|&&(_, pos, _)| pos == cond)
+                {
+                    sc.conditions.insert(neg);
+                }
             }
-            _ => {}
+            None => {}
         }
     }
     for key in [

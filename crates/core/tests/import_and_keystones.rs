@@ -2265,6 +2265,69 @@ Implicits: 0
     assert!(decoded.raw_items.contains(&raw[2]));
     let copy = data.code(&code).build;
     assert_eq!(copy, build);
+    let mut b_false = data.build(
+        r#"<PathOfBuilding2><Build level="90" className="Witch"/><Config activeConfigSet="1"><ConfigSet id="1">
+            <Input name="conditionBeenHitRecently" boolean="false"/>
+            <Input name="conditionCritRecently" boolean="false"/>
+            <Input name="conditionCastSpellRecently" boolean="false"/>
+            <Input name="conditionDodgeRolledRecently" boolean="false"/>
+        </ConfigSet></Config></PathOfBuilding2>"#,
+    );
+    for (pos, neg) in [
+        (ConditionKey::BeenHitRecently, ConditionKey::NotHitRecently),
+        (ConditionKey::CritRecently, ConditionKey::NotCritRecently),
+        (
+            ConditionKey::CastSpellRecently,
+            ConditionKey::NotCastSpellRecently,
+        ),
+        (
+            ConditionKey::DodgeRolledRecently,
+            ConditionKey::NotDodgeRolledRecently,
+        ),
+    ] {
+        assert!(b_false.scenario.conditions.contains(&neg));
+        assert!(!b_false.scenario.conditions.contains(&pos));
+    }
+    let rt_false = data.code(&data.export(BuildDocument {
+        build: b_false.clone(),
+        meta: Default::default(),
+    }));
+    assert!(!rt_false.meta.expect("meta").has_native_inputs);
+    assert!(rt_false.build.import_unsupported.is_empty());
+    assert_eq!(
+        rt_false.build.scenario.conditions,
+        b_false.scenario.conditions
+    );
+
+    // Absent keys stay unset; positive + negative conflict exports boolean="true" cleanly without duplicates.
+    let absent = data.build(
+        r#"<PathOfBuilding2><Build level="90" className="Witch"/><Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>"#,
+    );
+    for c in [
+        ConditionKey::NotHitRecently,
+        ConditionKey::BeenHitRecently,
+        ConditionKey::NotCritRecently,
+        ConditionKey::CritRecently,
+        ConditionKey::NotCastSpellRecently,
+        ConditionKey::CastSpellRecently,
+        ConditionKey::NotDodgeRolledRecently,
+        ConditionKey::DodgeRolledRecently,
+    ] {
+        assert!(!absent.scenario.conditions.contains(&c));
+    }
+    b_false.scenario.conditions.extend([
+        ConditionKey::BeenHitRecently,
+        ConditionKey::CritRecently,
+        ConditionKey::CastSpellRecently,
+        ConditionKey::DodgeRolledRecently,
+    ]);
+    let conflict_code = data.export(BuildDocument {
+        build: b_false,
+        meta: Default::default(),
+    });
+    let conflict_rt = data.code(&conflict_code);
+    assert!(conflict_rt.build.import_unsupported.is_empty());
+
     let metrics = [MaxLife, MaxMana, CombinedDps, FireRes];
     let eval = |b| data.eval(b, &metrics).metrics;
     let expected = eval(build);
@@ -2327,6 +2390,74 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     link_main_support(&mut extended, "SupportSwiftAfflictionPlayerTwo");
     let r = data.eval(extended, &[PoisonDps]);
     approx(r.skill_use["poison_duration_seconds"], 4. * 2.2 * 0.9);
+
+    // Crossbow ammo gems store stat set selection on their granted attack effect.
+    let xbow = item_roll("NORMAL", &["Makeshift Crossbow"], &[]);
+    let xbow_gear = gear_xml(&[("Weapon 1", &xbow)]);
+    let ammo_xml = |children: &str| {
+        format!(
+            r#"<Gem skillId="FragmentationRoundsAmmoPlayer" level="20" quality="20" enabled="true" statSetIndex="nil">{children}</Gem>"#
+        )
+    };
+    let ammo_set1 = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(
+            r#"<StatSetIndex grantedEffect="FragmentationRoundsAmmoPlayer" index="1"/>
+               <StatSetIndex grantedEffect="FragmentationRoundsPlayer" index="2"/>"#,
+        ),
+        &xbow_gear,
+    )
+    .build;
+    assert_eq!(
+        ammo_set1.skill_level,
+        Some(level_20("FragmentationRoundsAmmoPlayer"))
+    );
+    assert_eq!(ammo_set1.skill_set_index, 1);
+    let ammo_set0 = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(r#"<StatSetIndex grantedEffect="Unrelated" index="2"/>"#),
+        &xbow_gear,
+    )
+    .build;
+    assert_eq!(ammo_set0.skill_set_index, 0);
+    let shot_only = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(r#"<StatSetIndex grantedEffect="FragmentationRoundsPlayer" index="2"/>"#),
+        &xbow_gear,
+    )
+    .build;
+    assert_eq!(shot_only.skill_set_index, 1);
+    let rep_set1 = data.eval(ammo_set1, &[MainHandAvgHit, CombinedDps]);
+    let rep_set0 = data.eval(ammo_set0, &[MainHandAvgHit, CombinedDps]);
+    assert!(rep_set1.metrics[&MainHandAvgHit] > rep_set0.metrics[&MainHandAvgHit] * 10.);
+    approx(
+        rep_set1.skill_use["mana_cost"],
+        rep_set0.skill_use["mana_cost"],
+    );
+    let bad_set = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(r#"<StatSetIndex grantedEffect="FragmentationRoundsPlayer" index="9"/>"#),
+        &xbow_gear,
+    )
+    .build;
+    assert_eq!(bad_set.skill_set_index, 8);
+    let rep_bad = data.eval(bad_set, &[MainHandAvgHit, CombinedDps]);
+    assert_reason(&rep_bad, "unknown_skill_set_index");
+    approx(rep_bad.metrics[&CombinedDps], 0.);
+    let invalid_set = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(r#"<StatSetIndex grantedEffect="FragmentationRoundsPlayer" index="0"/>"#),
+        &xbow_gear,
+    )
+    .build;
+    let rep_invalid = data.eval(invalid_set, &[MainHandAvgHit, CombinedDps]);
+    assert_reason(&rep_invalid, "invalid_skill_set_index");
+    approx(rep_invalid.metrics[&CombinedDps], 0.);
 
     // Despair stays active while its granted explosion triggers twice per 250 ms.
     let despair = |main, support: &str| {

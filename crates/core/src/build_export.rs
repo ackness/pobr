@@ -9,7 +9,8 @@ use serde_json::Value;
 use crate::build_code::{
     MAX_DECODED_BYTES, MAX_ENCODED_BYTES,
     config::{
-        CHARGES, CONDS, ENEMY_KEYS, ENEMY_PENETRATION, EXPOSURES, LIFE, MANA, RISING_TEMPEST, VARS,
+        CHARGES, CONDS, ENEMY_KEYS, ENEMY_PENETRATION, EXPOSURES, LIFE, MANA, NEGATED_RECENT_CONDS,
+        RISING_TEMPEST, VARS,
     },
     import_build_xml,
 };
@@ -88,8 +89,10 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         "None"
     };
     write!(xml, r#"<Input name="enemyIsBoss" string="{boss}"/>"#).unwrap();
-    if s.conditions.contains(&C::NotHitRecently) && !s.conditions.contains(&C::BeenHitRecently) {
-        xml.push_str(r#"<Input name="conditionBeenHitRecently" boolean="false"/>"#);
+    for &(key, pos, neg) in NEGATED_RECENT_CONDS {
+        if s.conditions.contains(&neg) && !s.conditions.contains(&pos) {
+            write!(xml, r#"<Input name="{key}" boolean="false"/>"#).unwrap();
+        }
     }
     let mut flag = |name: &str, on: bool| {
         if on {

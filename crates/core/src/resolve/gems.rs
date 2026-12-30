@@ -533,10 +533,18 @@ impl Bonus {
     }
 }
 
+fn matches_type(kind: &str, types: &[String]) -> bool {
+    if kind == "crossbow" {
+        has_ci(types, "CrossbowSkill") || has_ci(types, "CrossbowAmmoSkill")
+    } else {
+        has_ci(types, kind)
+    }
+}
+
 fn matches(kind: &str, skill: &Skill, corrupted: bool) -> bool {
     let has = |tag: &str| {
         if skill.gem_tags.is_empty() || matches!(tag, "bow" | "crossbow") {
-            has_ci(&skill.skill_types, tag)
+            matches_type(tag, &skill.skill_types)
         } else {
             has_ci(&skill.gem_tags, tag)
         }
@@ -903,7 +911,7 @@ impl<'a> ResolveCtx<'a> {
                         Some(s) => matches(kind, s, b.skill_corrupted),
                         None => {
                             matches!(kind, "all" | "minion")
-                                || has_ci(&b.active_minion_skill_types, kind)
+                                || matches_type(kind, &b.active_minion_skill_types)
                         }
                     };
                     if matched {

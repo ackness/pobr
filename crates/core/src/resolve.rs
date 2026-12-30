@@ -833,16 +833,8 @@ pub(crate) fn resolve_build_with_pack(
     {
         // The socketed ammunition owns gem bonuses and reload stats. The granted
         // attack owns delivery, support eligibility, damage and the cost per shot.
-        if ctx.out.skill_set_index == 0
-            && ctx.out.skill_parent.is_none()
-            && has_ci(&set.skill_types, "CrossbowAmmoSkill")
-            && has_ci(&set.implicit_stats, "base_deal_no_damage")
-        {
-            shot = single_grant(pack, set).filter(|child| {
-                has_ci(&child.skill_types, "CrossbowSkill")
-                    && has_ci(&child.skill_types, "Attack")
-                    && !is_no_dmg_set(Some(child))
-            });
+        if ctx.out.skill_parent.is_none() {
+            shot = crossbow_ammo_attack(pack, set);
         }
         ctx.out.active_skill_types = shot.unwrap_or(set).skill_types.clone();
         ctx.out.active_minion_skill_types = set.minion_skill_types.clone();
@@ -1112,6 +1104,25 @@ pub(crate) fn single_grant<'a>(
         return None;
     };
     pack.primary_skill_set(id).filter(|s| !s.is_support)
+}
+
+/// Socketed crossbow ammo owns gem scaling and reload stats while its single
+/// granted `CrossbowSkill` attack owns stat sets, delivery, timing, and cost.
+pub(crate) fn crossbow_ammo_attack<'a>(
+    pack: &'a GamePack,
+    set: &crate::SkillStatSetRecord,
+) -> Option<&'a crate::SkillStatSetRecord> {
+    if set.is_support
+        || !has_ci(&set.skill_types, "CrossbowAmmoSkill")
+        || !has_ci(&set.implicit_stats, "base_deal_no_damage")
+    {
+        return None;
+    }
+    single_grant(pack, set).filter(|child| {
+        has_ci(&child.skill_types, "CrossbowSkill")
+            && has_ci(&child.skill_types, "Attack")
+            && !is_no_dmg_set(Some(child))
+    })
 }
 
 // A non-damaging spawn and its explosion are separate grants. Only project a
@@ -2027,6 +2038,7 @@ impl<'a> ResolveCtx<'a> {
             return false;
         }
         let set_i = out.skill_set_index;
+        let base_set = if shot.is_some() { 0 } else { set_i };
         let row = if out.skill_parent.is_some() {
             let cap = owner.map_or(0, |s| s.socket_level_cap);
             let copied = if cap == 0 {
@@ -2036,16 +2048,16 @@ impl<'a> ResolveCtx<'a> {
             };
             copied.and_then(|lv| pack.find_skill_level(eid, set_i, lv))
         } else {
-            bonus.record(pack, eid, set_i, level)
+            bonus.record(pack, eid, base_set, level)
         };
         let Some(rec) = row else {
             out.deals_no_damage = true;
-            let r = if set_i > 0 {
+            let r = if base_set > 0 {
                 "unknown_skill_set_index"
             } else {
                 "unknown_skill_level"
             };
-            err(u, level, f64::from(set_i), r);
+            err(u, level, f64::from(base_set), r);
             return false;
         };
         let q = bonus.quality(out.skill_quality);
@@ -2056,9 +2068,15 @@ impl<'a> ResolveCtx<'a> {
         }
         let ammo = shot.and(owner).map(|set| (set, rec));
         let (eid, owner, rec) = if let Some(attack) = shot {
-            let Some(row) = pack.find_skill_level(&attack.effect_id, 0, rec.level) else {
+            let Some(row) = pack.find_skill_level(&attack.effect_id, set_i, rec.level) else {
                 out.deals_no_damage = true;
-                err(u, rec.level, f64::from(rec.level), "unknown_skill_level");
+                let (lv, v, r) =
+                    if set_i > 0 && pack.skill_level_slice(&attack.effect_id, set_i).is_empty() {
+                        (level, f64::from(set_i), "unknown_skill_set_index")
+                    } else {
+                        (rec.level, f64::from(rec.level), "unknown_skill_level")
+                    };
+                err(u, lv, v, r);
                 return false;
             };
             (attack.effect_id.as_str(), Some(attack), row)
