@@ -682,9 +682,7 @@ impl<'a> ItemDecodeSink<'a> {
                                 equipment::scale_item(pack, packet, m.pct, false);
                             }
                         }
-                        if slot == SlotKind::Jewel || packet.provenance.mod_tags.is_none() {
-                            packet.provenance.unique = item.and_then(|(h, _, _, _)| h.unique);
-                        }
+                        packet.provenance.unique = item.and_then(|(h, _, _, _)| h.unique);
                     }
                     continue;
                 }
@@ -824,6 +822,7 @@ impl<'a> ItemDecodeSink<'a> {
                     sl,
                 ) {
                     packet.provenance.mod_tags = Some("".into());
+                    packet.provenance.unique = hdr.unique;
                 }
             }
         } else {

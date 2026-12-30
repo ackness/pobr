@@ -207,6 +207,7 @@ pub(crate) fn finalize_equipped(build: &mut BuildSpec, item: EquippedFinalize<'_
     if let Some((source, augments)) = item.augments {
         if let Some(first) = build.packets.get_mut(item.start) {
             first.provenance.augments = Some(augments);
+            first.provenance.unique = item.unique;
         } else {
             // Preserve augment provenance when normalization consumed every item line.
             build.packets.push(SourcePacket {
@@ -265,6 +266,9 @@ fn attach_item(
     }
     for packet in packets {
         packet.provenance.entity_id.clone_from(&base.id);
+        if packet.provenance.unique.is_none() {
+            packet.provenance.unique = unique;
+        }
         packet.provenance.charm = charm.map(|slot| crate::types::CharmSource {
             slot,
             quality,
