@@ -831,3 +831,85 @@ fn non_sceptre_weapon_clipboard_spirit_and_socket_scaling_resolve_while_native_a
         common::approx(r_passive.metrics[&Spirit], 100.);
     }
 }
+
+#[test]
+fn winters_bite_legacy_and_native_opening_blow_freeze_lines_decode_locally() {
+    use pobr_core::{
+        ConditionKey::EnemyFullLife, MetricId::MainHandAvgHit, build_export::encode_pob_xml,
+        import_build_code,
+    };
+
+    let pack = load_pack();
+    let decoder = &*DECODER;
+    for line in [
+        "Freezes targets with Opening Blows, no more than once per enemy",
+        "Freezes targets with Opening Blows",
+    ] {
+        for slot in [SlotKind::WeaponMain, SlotKind::Unknown] {
+            let decoded = decoder.decode_line(line, LocaleCode::En, slot);
+            let LineDecode::Resolved(cand) = decoded else {
+                panic!("expected resolved candidate for {line:?} on {slot:?}, got {decoded:?}");
+            };
+            assert!(cand.any_local);
+            assert_eq!(
+                cand.slots,
+                [StatSlot {
+                    stat_id: "local_always_freeze_on_opening_strike".into(),
+                    value: 1.0,
+                    is_local: true,
+                }]
+            );
+        }
+    }
+    // Packs without the stat do not register the legacy alias.
+    let mut stripped = (*pack).clone();
+    stripped
+        .stats
+        .retain(|s| s.id != "local_always_freeze_on_opening_strike");
+    stripped.csd.retain(|r| {
+        !r.ids
+            .iter()
+            .any(|id| id == "local_always_freeze_on_opening_strike")
+    });
+    let empty_dec = ClipboardDecoder::from_pack(&stripped);
+    assert_matches!(
+        empty_dec.decode_line(
+            "Freezes targets with Opening Blows",
+            LocaleCode::En,
+            SlotKind::WeaponMain
+        ),
+        LineDecode::Unmatched { .. }
+    );
+
+    // Full PoB2 XML import of Winter's Bite (legacy wording) grants Opening Blow guaranteed Freeze.
+    let xml = r#"<PathOfBuilding2>
+      <Build level="90" className="Witch"/>
+      <Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: UNIQUE
+Winter's Bite
+Glass Shank
+Implicits: 0
+{tags:elemental,cold,ailment}Freezes targets with Opening Blows
+        </Item>
+        <ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp = import_build_code(&encode_pob_xml(xml).unwrap(), Some(&pack), Some(decoder)).unwrap();
+    assert!(
+        imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    let mut b = imp.build;
+    b.skill_level = Some(common::level_20("MeleeDaggerPlayer"));
+    let closed = common::checked(common::eval_pack(&pack, b.clone(), &[MainHandAvgHit]));
+    assert!(!closed.skill_use.contains_key("freeze_on_hit_pct"));
+    let open = common::checked(common::eval_pack(
+        &pack,
+        common::with_condition(&b, EnemyFullLife, true),
+        &[MainHandAvgHit],
+    ));
+    common::approx(open.skill_use["freeze_on_hit_pct"], 100.0);
+}
