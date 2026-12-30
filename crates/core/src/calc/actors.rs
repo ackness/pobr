@@ -1137,11 +1137,8 @@ impl<'a> ActorBuildCtx<'a> {
             && !has_type("UsedByProxy")
             && (key != ModKey::AncestralInterval || !has_type("CannotSpiritStrike"));
         if !strike_eligible {
-            return if key == ModKey::AncestralInterval {
-                Applicability::Allow
-            } else {
-                Applicability::Reject("unexecuted_mod_key")
-            };
+            // Neither local strike timer grants a boost to an unrelated skill.
+            return Applicability::Allow;
         }
         // The one shared timer cannot represent alternating hands or independent boosts.
         (self.build.weapons.len() == 1

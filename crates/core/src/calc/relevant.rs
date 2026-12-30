@@ -361,7 +361,11 @@ fn record_effect_key(
         ModKey::AncestralInterval if out.skill_use.contains_key("ancestral_interval_seconds") => {
             vars.insert(V::SecondsSinceAncestralBoost);
         }
-        ModKey::VampiricBoostInterval => {
+        ModKey::VampiricBoostInterval
+            if out
+                .skill_use
+                .contains_key("vampiric_boost_interval_seconds") =>
+        {
             vars.insert(V::SecondsSinceVampiricBoost);
         }
         ModKey::DefaultStanceAttackTime => {
@@ -460,6 +464,13 @@ impl StageOutputs {
             record_effect(self, build, &bound.op, &mut conds, &mut vars);
         }
 
+        let player = self
+            .actors
+            .mods
+            .view(crate::TargetSel::Player, &self.snapshot);
+        if player.flag(FlagId::RevealWeakness, TagMask::NONE) {
+            conds.insert(C::EnemyHasOpenWeakness);
+        }
         if let Some(action) = self.resolved.action {
             action.relevant_inputs(&mut conds, &mut vars);
         }

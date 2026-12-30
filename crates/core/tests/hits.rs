@@ -8776,6 +8776,29 @@ fn wave2b_main_supports_cascade_vampirism_sharpened_blazing_nova() {
         checked(pack_eval(strike_ref, &[MainHandAvgHit])).skill_use["unresisted_life_leech"];
 
     let timer = "local_weapon_implicit_strikes_are_vampirically_boosted_once_every_x_ms";
+    let mut caster = skill("SparkPlayer", 20);
+    caster.equipped_bases.push((
+        WeaponMain,
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword14Endgame".into(),
+    ));
+    let cast = pack_eval(caster, &[MainHandAvgHit]);
+    assert!(
+        !cast
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == timer)
+    );
+    assert!(
+        !cast
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceVampiricBoost)
+    );
+    assert!(
+        !cast
+            .skill_use
+            .contains_key("vampiric_boost_interval_seconds")
+    );
     let mut local = strike.clone();
     local
         .packets

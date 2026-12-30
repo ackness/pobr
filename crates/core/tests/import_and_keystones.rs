@@ -2099,7 +2099,23 @@ fn target_weakness_and_presence_speed_are_independent_config_inputs() {
             ],
         );
         b.scenario.conditions.remove(&ConditionKey::EnemyUnique);
-        assert_values(b, [(MainHandAvgHit, if open { 125. } else { 100. })]);
+        assert_values(b, [(MainHandAvgHit, hit)]);
+    }
+    let mut inflicted = physical(100.);
+    activate(&mut inflicted, ConditionKey::EnemyHasOpenWeakness);
+    assert_values(inflicted, [(MainHandAvgHit, 120.)]);
+    let mut reveal = physical(100.);
+    add_stat(&mut reveal, "reveal", "bloodlust_reveal_weakness", 1.);
+    for rare in [false, true] {
+        if rare {
+            activate(&mut reveal, ConditionKey::EnemyRare);
+        }
+        let r = assert_values(reveal.clone(), [(MainHandAvgHit, 100.)]);
+        assert_eq!(
+            r.relevant_conditions
+                .contains(&ConditionKey::EnemyHasOpenWeakness),
+            rare
+        );
     }
 }
 
