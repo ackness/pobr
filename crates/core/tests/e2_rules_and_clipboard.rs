@@ -1038,3 +1038,113 @@ Implicits: 0
     ));
     common::approx(open.skill_use["freeze_on_hit_pct"], 100.0);
 }
+
+#[test]
+fn maximum_quality_cap_mods_are_no_combat_effect_across_clipboard_pob_and_bases() {
+    use pobr_core::{
+        BuildSpec, LineDecode, LocaleCode, MetricId::*, SlotKind, build_export::encode_pob_xml,
+        import_build_code,
+    };
+
+    let pack = load_pack();
+    let decoder = &*DECODER;
+
+    // Both unsigned ("20% to Maximum Quality") and signed ("+20% to Maximum Quality")
+    // plus the legacy "Maximum Quality is 50%" form decode cleanly to native stats.
+    for (line, expected_id, expected_val) in [
+        ("20% to Maximum Quality", "local_maximum_quality_+", 20.0),
+        ("+20% to Maximum Quality", "local_maximum_quality_+", 20.0),
+        ("Maximum Quality is 50%", "local_maximum_quality_is_%", 50.0),
+    ] {
+        let LineDecode::Resolved(cand) =
+            decoder.decode_line(line, LocaleCode::En, SlotKind::Jewellery)
+        else {
+            panic!("expected {line:?} to resolve via native CSD");
+        };
+        assert_eq!(cand.slots.len(), 1);
+        assert_eq!(cand.slots[0].stat_id, expected_id);
+        common::approx(cand.slots[0].value, expected_val);
+    }
+
+    // PoB2 XML import with signed, unsigned/fractured, and legacy "Maximum Quality is X%"
+    // lines decodes all three via native CSD (not silently skipped) as NoCombatEffect.
+    let xml = r#"<PathOfBuilding2>
+      <Build level="90" className="Witch"/>
+      <Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: RARE
+Test Ring
+Breach Ring
+Quality: 30
+Implicits: 1
++20% to Maximum Quality
+{prefix}{fractured}{custom}20% to Maximum Quality
+Maximum Quality is 50%
++50 to maximum Life
+        </Item>
+        <ItemSet id="1"><Slot name="Ring 1" itemId="1"/></ItemSet>
+      </Items>
+    </PathOfBuilding2>"#;
+    let imp = import_build_code(&encode_pob_xml(xml).unwrap(), Some(&pack), Some(decoder)).unwrap();
+    assert!(
+        imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    let rep = common::checked(common::eval_pack(&pack, imp.build, &[MaxLife]));
+    assert_eq!(rep.coverage_gate.no_combat_slots, 3);
+
+    // Direct native base evaluation: Breach Ring completes cleanly without unsupported entries,
+    // while Greatbow keeps its unmodeled projectile_attack_range_+% penalty honest.
+    let mut breach_base = BuildSpec::default();
+    breach_base.equipped_bases.push((
+        SlotKind::Jewellery,
+        "Metadata/Items/Rings/FourRingBreach".into(),
+    ));
+    let breach_rep = common::checked(common::eval_pack(&pack, breach_base, &[MaxLife]));
+    assert_eq!(breach_rep.coverage_gate.no_combat_slots, 1);
+
+    let mut greatbow = BuildSpec::default();
+    greatbow.equipped_bases.push((
+        SlotKind::WeaponMain,
+        "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow12".into(),
+    ));
+    let greatbow_rep = common::eval_pack(&pack, greatbow, &[MaxLife]);
+    assert!(
+        !greatbow_rep
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_maximum_quality_+"),
+        "local_maximum_quality_+ should not fail closed: {:?}",
+        greatbow_rep.coverage_gate.unsupported
+    );
+    assert!(
+        greatbow_rep
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "projectile_attack_range_+%"),
+        "Greatbow range penalty must remain honestly unsupported: {:?}",
+        greatbow_rep.coverage_gate.unsupported
+    );
+
+    // Both stats record strictly as NoCombatEffect without altering combat metrics.
+    let baseline = common::checked(common::eval_pack(&pack, BuildSpec::default(), &[MaxLife]));
+    let mut with_caps = BuildSpec::default();
+    with_caps.packets.push(common::item_pkt(
+        "max_qual_caps",
+        SlotKind::Jewellery,
+        &[
+            ("local_maximum_quality_+", 20.0, true),
+            ("local_maximum_quality_is_%", 40.0, true),
+        ],
+    ));
+    let capped = common::checked(common::eval_pack(&pack, with_caps, &[MaxLife]));
+    common::approx(capped.metrics[&MaxLife], baseline.metrics[&MaxLife]);
+    assert_eq!(
+        capped.coverage_gate.no_combat_slots,
+        baseline.coverage_gate.no_combat_slots + 2
+    );
+}
