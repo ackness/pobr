@@ -36,6 +36,8 @@ pub(crate) struct StatSnapshot {
     pub block_chance: f64,
     pub deflect_chance: Option<f64>,
     pub low_elemental_resists: f64,
+    /// `[fire, cold, lightning, chaos]`
+    pub uncapped_resists: [f64; 4],
     pub spirit: f64,
     pub lightning_resist: f64,
     pub helmet_armour: f64,
@@ -326,6 +328,11 @@ impl StatSnapshot {
             S::BlockChance => self.block_chance,
             S::DeflectChance => self.deflect_chance.unwrap_or_default(),
             S::LowElementalResists => self.low_elemental_resists,
+            S::UncappedResist(dt) => dt
+                .idx()
+                .checked_sub(1)
+                .and_then(|i| self.uncapped_resists.get(i).copied())
+                .unwrap_or(0.0),
             S::Spirit => self.spirit,
             S::HelmetArmour => self.helmet_armour,
             S::HelmetEvasion => self.helmet_evasion,

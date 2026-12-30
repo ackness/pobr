@@ -90,6 +90,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("modifiers_to_fire_resistance_also_apply_to_cold_lightning_resistance_at_%_value", K::ShareResist, PERCENT, TM::FIRE),
         ("base_physical_damage_reduction_rating_no_display", K::Armour, FLAT, TM::NONE),
         ("body_armour_+%", K::SlotArmourPct, PERCENT, TM::BODY_ARMOUR),
+        ("ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final", K::SlotArmourPct, MORE, TM::BODY_ARMOUR),
         ("body_armour_evasion_rating_+%", K::SlotEvasionPct, PERCENT, TM::BODY_ARMOUR),
         ("energy_shield_from_focus_+%", K::SlotEsPct, PERCENT, TM::FOCUS),
         ("maximum_life_%_to_convert_to_maximum_energy_shield", K::LifeToEsPct, PERCENT, TM::NONE),

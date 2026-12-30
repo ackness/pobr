@@ -466,34 +466,51 @@ impl<'a> SurvivalPass<'a> {
         self.mods.view(TargetSel::Player, &self.snap)
     }
 
-    fn resistance(&self, view: ModView<'_>, dt: DamageType) -> f64 {
-        use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
-        if dt == D::Chaos && self.s.keys.ci {
-            return 100.;
-        }
-        let ctx = TM::damage_ctx(dt);
-        let eval = |key, share, base| {
-            let copy = match dt {
-                D::Cold | D::Lightning => {
-                    view.base(key, TM::FIRE) * view.base(share, TM::FIRE) / 100.
-                }
-                _ => 0.,
-            };
-            view.eval(key, ctx, base + copy)
+    fn resist_eval(
+        view: ModView<'_>,
+        dt: DamageType,
+        key: ModKey,
+        share: ModKey,
+        base: f64,
+    ) -> f64 {
+        use {DamageType as D, TagMask as TM};
+        let copy = match dt {
+            D::Cold | D::Lightning => view.base(key, TM::FIRE) * view.base(share, TM::FIRE) / 100.,
+            _ => 0.,
         };
+        view.eval(key, TM::damage_ctx(dt), base + copy)
+    }
+
+    fn uncapped_resistance(&self, view: ModView<'_>, dt: DamageType) -> f64 {
+        use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
         let penalty = if dt == D::Chaos {
             0.
         } else {
             self.build.scenario.base_resistance_penalty
         };
-        let mut r = eval(K::Resist, K::ShareResist, penalty);
+        let mut r = Self::resist_eval(view, dt, K::Resist, K::ShareResist, penalty);
         if dt == D::Chaos && self.s.despair {
             r -= (0.30 * self.out.curse_effect_on_self).floor();
         }
         if dt == D::Chaos && view.flag(F::ChaosResistDoubled, TM::NONE) {
             r *= 2.;
         }
-        r.min((75. + eval(K::MaxResist, K::ShareMaxResist, 0.)).clamp(0., 90.))
+        r
+    }
+
+    fn resistance(&self, view: ModView<'_>, dt: DamageType) -> f64 {
+        use {DamageType as D, ModKey as K};
+        if dt == D::Chaos && self.s.keys.ci {
+            return 100.;
+        }
+        let max_res =
+            (75. + Self::resist_eval(view, dt, K::MaxResist, K::ShareMaxResist, 0.)).clamp(0., 90.);
+        self.uncapped_resistance(view, dt).min(max_res)
+    }
+
+    fn refresh_uncapped_resists(&mut self) {
+        let view = self.player();
+        self.snap.uncapped_resists = NON_PHYS.map(|dt| self.uncapped_resistance(view, dt));
     }
 
     fn eval_slot_defence(
@@ -772,6 +789,7 @@ impl<'a> SurvivalPass<'a> {
         }
 
         // Stat gains use original base pools. Newly gained or converted ES cannot feed Battery.
+        self.refresh_uncapped_resists();
         let mana = self.snap.max_mana + self.snap.intelligence.max(0.) * 2.;
         self.snap.base_mana = if self.s.keys.bm {
             0.
@@ -795,6 +813,7 @@ impl<'a> SurvivalPass<'a> {
         self.out.max_mana = max_mana;
 
         self.settle_surge_and_archon(&skills.buffs, max_mana);
+        self.refresh_uncapped_resists();
 
         self.out.spirit = if self.player().flag(F::SpiritDoesNotExist, none) {
             0.0
@@ -811,7 +830,16 @@ impl<'a> SurvivalPass<'a> {
         let ev = (K::Evasion, K::SlotEvasionPct, 1, self.build.base_evasion);
         let (evasion, base_evasion, armour_total) = self.eval_slot_defence(ev, 0., self.s.keys.ir);
         self.snap.base_evasion = base_evasion;
-        let ir = if self.s.keys.ir { base_evasion } else { 0. };
+        let ir = if self.s.keys.ir && base_evasion > 0. {
+            // Converted piece evasion becomes piece armour so slot-specific armour modifiers apply.
+            for piece in &mut self.s.pieces {
+                piece[0] += piece[1];
+                piece[1] = 0.;
+            }
+            base_evasion
+        } else {
+            0.
+        };
         let ar = (K::Armour, K::SlotArmourPct, 0, self.build.base_armour);
         let barkskin: f64 = skills
             .buffs

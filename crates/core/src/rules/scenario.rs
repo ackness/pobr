@@ -486,6 +486,7 @@ pub enum StatRef {
     BlockChance,
     DeflectChance,
     LowElementalResists,
+    UncappedResist(DamageType),
     Spirit,
     HelmetArmour,
     HelmetEvasion,

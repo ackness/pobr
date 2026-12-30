@@ -96,6 +96,63 @@ fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
         let m = complete_metrics(pack_eval(b, &keys));
         assert_eq!(keys.map(|k| m[&k]), expected);
     }
+
+    // Uncapped resistance scaling uses post-transfer pre-cap totals, clamps negative uncapped
+    // resists at zero, and keeps Chaos Inoculation immunity distinct from uncapped chaos resist.
+    let uncapped_mods = [
+        ("armour_increased_by_uncapped_fire_resistance", 1.),
+        ("energy_shield_increased_by_uncapped_cold_resistance", 1.),
+        (
+            "evasion_rating_increased_by_uncapped_lightning_resistance",
+            1.,
+        ),
+        (
+            "ailment_threshold_increased_by_uncapped_chaos_resistance",
+            1.,
+        ),
+    ];
+    let make = |fire, cold, chaos, ci| {
+        let mut b = passive_build("uncapped", &uncapped_mods);
+        b.base_life = 1000.;
+        b.base_armour = 100.;
+        b.base_es = 100.;
+        b.base_evasion = 100.;
+        b.scenario.base_resistance_penalty = -60.;
+        b.allocated_passives = vec![57959, 48537];
+        add_passives(
+            &mut b,
+            "res",
+            &[
+                ("base_fire_damage_resistance_%", fire),
+                ("base_cold_damage_resistance_%", cold),
+                ("base_resist_all_elements_%", 10.),
+                ("base_chaos_damage_resistance_%", chaos),
+                ("keystone_chaos_inoculation", f64::from(u8::from(ci))),
+            ],
+        );
+        b
+    };
+    // Coal Stoker transfers 50% of Fire (+150%) to Cold/Lightning: uncapped [250, 120, 100, 40].
+    assert_pack(
+        make(300., 20., 40., false),
+        [
+            (Armour, 350.),
+            (MaxEs, 220.),
+            (Evasion, 200.),
+            (AilmentThreshold, 700.),
+        ],
+    );
+    // Negative uncapped elemental resists clamp at 0%; CI immunity does not add 100% uncapped chaos.
+    assert_pack(
+        make(0., 0., 0., true),
+        [
+            (ChaosRes, 100.),
+            (Armour, 100.),
+            (MaxEs, 100.),
+            (Evasion, 100.),
+            (AilmentThreshold, 500.),
+        ],
+    );
 }
 
 #[test]
@@ -1473,6 +1530,32 @@ fn slot_multipliers_preserve_other_sources_and_use_the_global_increases_once() {
     );
     activate(&mut b, ConditionKey::TotemActive);
     assert_pack(b, [(Evasion, ev), (Armour, 900.), (FireMaxHit, 800.)]);
+
+    // Stone Skin scales Body Armour's slot increase, and Iron Reflexes carries converted piece
+    // evasion into slot armour modifiers while dropping source-stat evasion multipliers.
+    let mut ir = passive_build(
+        "stone_skin_ir",
+        &[
+            ("physical_damage_reduction_rating_+%", 50.),
+            ("body_armour_+%", 80.),
+            (
+                "ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final",
+                50.,
+            ),
+            ("body_armour_evasion_rating_+%", 100.),
+        ],
+    );
+    ir.skip_base_implicits = true;
+    equip_armour(&mut ir, SlotKind::Armour, BODY_ARMOUR, [200., 100., 0., 0.]);
+    equip_armour(
+        &mut ir,
+        SlotKind::Armour,
+        "Metadata/Items/Armours/Helmets/FourHelmetStrDex1",
+        [100., 50., 0., 0.],
+    );
+    assert_pack(ir.clone(), [(Armour, 840.), (Evasion, 250.)]);
+    add_passives(&mut ir, "ir", &[("keystone_iron_reflexes", 1.)]);
+    assert_pack(ir, [(Armour, 1260.), (Evasion, 0.)]);
 }
 
 #[test]
