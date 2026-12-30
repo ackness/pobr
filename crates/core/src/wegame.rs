@@ -262,21 +262,26 @@ impl<'a> WeGameImport<'a> {
         import
     }
 
-    fn resolve_base(&self, name: &str, slot_pat: &str) -> Option<&'a BaseItemRecord> {
-        let outside_slot = |b: &&BaseItemRecord| !b.id.contains(slot_pat);
-        self.localized_ids
+    fn base_candidates(&self, name: &str, slot_pat: &str) -> Vec<&'a BaseItemRecord> {
+        let mut bases: Vec<_> = self
+            .localized_ids
             .get(name)
             .into_iter()
             .flatten()
             .filter_map(|id| self.pack.base_item(id))
-            .min_by_key(outside_slot)
-            .or_else(|| {
+            .collect();
+        if bases.is_empty() {
+            bases.extend(
                 self.pack
                     .base_items
                     .iter()
-                    .filter(|b| b.name.eq_ignore_ascii_case(name))
-                    .min_by_key(outside_slot)
-            })
+                    .filter(|b| b.name.eq_ignore_ascii_case(name)),
+            );
+        }
+        if bases.iter().any(|b| b.id.contains(slot_pat)) {
+            bases.retain(|b| b.id.contains(slot_pat));
+        }
+        bases
     }
 
     fn resolve_skill(&self, name: &str, support: bool) -> Option<&'a str> {
@@ -651,7 +656,8 @@ pub fn import_wegame_json(
             continue;
         };
         let base_name = item_name(item);
-        let base = import.resolve_base(&base_name, pat);
+        let bases = import.base_candidates(&base_name, pat);
+        let base = bases.first().copied();
         if slot == SlotKind::Flask && base.is_some_and(|b| b.id.contains("Charm")) {
             slot = SlotKind::Charm;
         }
@@ -666,25 +672,17 @@ pub fn import_wegame_json(
         } else {
             displayed.next().filter(|&v| v > 0.).into_iter().collect()
         };
-        if inv != "Chakra" {
-            equipment::record_base(&mut build, slot, base, defences, 0., quality);
-            if base.is_none() {
-                import.unsupported.log0(
-                    format!("wg_base:{i}:{inv}"),
-                    base_name,
-                    "unknown_base_item",
-                );
-            }
-        }
         let utility = matches!(slot, SlotKind::Flask | SlotKind::Charm);
 
+        let item_start = build.packets.len();
+        let anoint_start = build.allocated_passives.len();
         let mut runes = Vec::new();
         for (si, sub) in array_field(item, "socketedItems").iter().enumerate() {
             if is_socketed_gem(sub) {
                 continue;
             }
             let name = item_name(sub);
-            let socket = import.resolve_base(&name, "/Jewels/");
+            let socket = import.base_candidates(&name, "/Jewels/").first().copied();
             if socket.is_some_and(|b| b.id.contains("/Jewels/")) {
                 import.decode_mod_lines(
                     item_mods(sub).into_iter().flatten(),
@@ -726,6 +724,29 @@ pub fn import_wegame_json(
             for packet in &mut build.packets[from..] {
                 packet.provenance.unique = unique;
                 packet.provenance.mod_tags = (!suffix.is_empty()).then(|| "".into());
+            }
+        }
+        let base =
+            equipment::armour_variant(&bases, level, quality, defences, &build.packets[start..]);
+        if base.is_none() && !bases.is_empty() {
+            import.unsupported.log0(
+                format!("wg_base:{i}:{inv}"),
+                base_name,
+                "ambiguous_base_item",
+            );
+            import.decoded -= build.packets.len() - item_start;
+            build.packets.truncate(item_start);
+            build.allocated_passives.truncate(anoint_start);
+            continue;
+        }
+        if inv != "Chakra" {
+            equipment::record_base(&mut build, slot, base, defences, 0., quality);
+            if base.is_none() {
+                import.unsupported.log0(
+                    format!("wg_base:{i}:{inv}"),
+                    base_name,
+                    "unknown_base_item",
+                );
             }
         }
         let augments = if !runes.is_empty()

@@ -362,7 +362,52 @@ struct ItemDefenceStats {
     req_str_inc: f64,
 }
 
+// A zero header can mean an absent defence. Use the complete local roll to distinguish
+// variants before falling back to native defences for omitted values.
+pub(crate) fn armour_variant<'a>(
+    candidates: &[&'a BaseItemRecord],
+    level: u8,
+    quality: f64,
+    shown: [f64; 4],
+    packets: &[SourcePacket],
+) -> Option<&'a BaseItemRecord> {
+    let &first = candidates.first()?;
+    if first.armour.is_none() || candidates.iter().all(|b| b.armour == first.armour) {
+        return Some(first);
+    }
+    if !shown[..3].iter().any(|&v| v > 0.) {
+        return None;
+    }
+    let mut matches = candidates.iter().copied().filter(|base| {
+        if base.item_class != first.item_class || base.armour.is_none() {
+            return false;
+        }
+        let ctx = DefenceExtractCtx {
+            base,
+            level: f64::from(level),
+            allow_req_convert: false,
+        };
+        let mut stats = ItemDefenceStats::new(base);
+        for roll in packets.iter().flat_map(|p| &p.slots) {
+            stats.consume_slot(roll, &ctx);
+        }
+        stats.settle([0.; 5], quality, true)[..3] == shown[..3]
+    });
+    let candidate = matches.next()?;
+    matches.next().is_none().then_some(candidate)
+}
+
 impl ItemDefenceStats {
+    fn new(base: &BaseItemRecord) -> Self {
+        let a = base.armour.unwrap_or_default();
+        Self {
+            flat: [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from),
+            inc: [0.; 5],
+            ally_armour_share: 0.,
+            req_str_inc: 0.,
+        }
+    }
+
     fn consume_slot(&mut self, s: &crate::StatSlot, ctx: &DefenceExtractCtx<'_>) -> bool {
         if !s.value.is_finite() {
             return false;
@@ -444,13 +489,7 @@ fn extract_item_defence_stats(
     unique_slot: bool,
     ctx: &DefenceExtractCtx<'_>,
 ) -> ItemDefenceStats {
-    let a = ctx.base.armour.unwrap_or_default();
-    let mut stats = ItemDefenceStats {
-        flat: [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from),
-        inc: [0.; 5],
-        ally_armour_share: 0.,
-        req_str_inc: 0.,
-    };
+    let mut stats = ItemDefenceStats::new(ctx.base);
     out.packets.retain_mut(|p| {
         let src = p.domain.slot();
         let id = &p.provenance.entity_id;

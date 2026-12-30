@@ -259,6 +259,32 @@ fn wegame_filters_only_matching_inactive_weapon_grants() {
 }
 
 #[test]
+fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+        "equipments":[{"inventoryId":"BodyArmour","baseType":"符文献祭盛装",
+        "properties":[{"type":6,"values":[["+20%",1]]},{"type":17,"values":[["979",1]]},
+                      {"type":18,"values":[["303",1]]}],
+        "explicitMods":["+150 点闪避值","+47 能量护盾上限","护甲、闪避和能量护盾提高 105%"]}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let id = &imp.build.equipped_bases[0].1;
+    assert!(id.ends_with("FourBodyStrDexInt2Verisium3"));
+    assert!(
+        imp.build
+            .packets
+            .iter()
+            .all(|p| &p.provenance.entity_id == id)
+    );
+    let bad = import_wegame_json(&input.replace("979", "900"), pack, Some(zh), dec).unwrap();
+    assert!(bad.build.equipped_bases.is_empty());
+    assert!(bad.build.packets.is_empty());
+    assert_eq!(
+        bad.build.import_unsupported[0].reason,
+        "ambiguous_base_item"
+    );
+}
+
+#[test]
 fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
     let (pack, cn, tw) = (
         common::load_pack(),
