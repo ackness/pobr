@@ -100,9 +100,13 @@ obsolete rules instead of appending history.
   - **Complex to model** (`complex_mechanic`, 比较复杂的建模) covers effects
     needing a sequence of events or numerous dedicated inputs. Defer these
     effects instead of approximating them or growing the scenario form.
-  - Report both through the coverage gate. Preserve the source and calculate
-    independent modifiers. Keep missing shared inputs, unknown rules and
-    parsing failures distinct from these intentional exclusions.
+  - **Deferred / Not yet supported** (`unmodeled_alternate_tree`, etc.) covers
+    explicitly out-of-scope systems such as historic/alternate-tree jewel rewrites.
+  - Route these intentional exclusions into `coverage_gate.excluded` (centralized
+    in `EXCLUDED_REASONS`) rather than `coverage_gate.unsupported`, while keeping
+    `complete: false` and `added_since` tracking intact. Preserve the source and
+    calculate independent modifiers. Keep missing shared inputs, unknown rules and
+    parsing failures in `coverage_gate.unsupported`.
 - Gate new `ModKey`, `FlagId`, `ConditionKey`, `ScenarioVar`, `StatRef`, and
   `PluginId` variants on affecting a real metric/combat invariant or serving a
   stat family; route display-only animation timings and single-unique trivia

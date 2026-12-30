@@ -2,7 +2,7 @@
 use super::{BuildMeta, Gem, SkillGroup};
 use crate::resolve::UnsupLog;
 use crate::{BuildSpec, ConditionKey, GamePack};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 impl SkillGroup {
     pub(crate) fn active_on(&self, ws: usize) -> bool {
@@ -25,13 +25,38 @@ impl SkillGroup {
             .flat_map(|s| &s.additional_granted_effects)
     }
 
+    fn grant_owner<'a>(&'a self, pack: Option<&'a GamePack>, grant_id: &str) -> Option<&'a Gem> {
+        let actives: Vec<&Gem> = self.enabled(false).collect();
+        let first = *actives.first()?;
+        let Some(pack) = pack else {
+            return Some(first);
+        };
+        if actives.len() <= 1 {
+            return Some(first);
+        }
+        let active_ids: Vec<&str> = actives.iter().map(|g| g.skill_id.as_str()).collect();
+        let sup_sets: Vec<_> = self
+            .enabled(true)
+            .filter_map(|s| pack.primary_skill_set(&s.skill_id).filter(|s| s.is_support))
+            .collect();
+        crate::resolve::gems::resolve_grant_host_index(pack, &active_ids, &sup_sets, grant_id)
+            .map(|i| actives[i])
+            .or(Some(first))
+    }
+
     fn main<'a>(&'a self, pack: Option<&'a GamePack>) -> Option<(&'a Gem, Option<&'a String>)> {
         let i = self.main_active_skill.checked_sub(1)?;
         if let Some(gem) = self.enabled(false).nth(i) {
             return Some((gem, None));
         }
-        let id = self.granted(pack).nth(i - self.enabled(false).count())?;
-        Some((self.enabled(false).next()?, Some(id)))
+        let grant_idx = i - self.enabled(false).count();
+        let id = self
+            .enabled(true)
+            .filter_map(move |s| pack?.primary_skill_set(&s.skill_id))
+            .flat_map(|s| &s.additional_granted_effects)
+            .nth(grant_idx)?;
+        let owner = self.grant_owner(pack, id)?;
+        Some((owner, Some(id)))
     }
 
     fn normalize_selection(&mut self) {
@@ -82,8 +107,228 @@ impl BuildSpec {
         self.active_buffs.retain(|(s, _)| s != id);
         self.active_buff_qualities.retain(|(s, _)| s != id);
         self.active_buff_supports.retain(|(s, _)| s != id);
+        self.buff_group_actives.remove(id);
         self.life_reserved_groups.retain(|(s, ..)| s != id);
         self.corrupted_buffs.remove(id);
+    }
+
+    /// Filter multi-active buff-group supports using Core `GroupRpn` and clear the hint.
+    pub(crate) fn normalize_buff_group_links(&mut self, pack: &GamePack) {
+        let buff_groups = std::mem::take(&mut self.buff_group_actives);
+        normalize_buff_groups(self, pack, buff_groups);
+    }
+
+    /// Resolve multi-active grant host, filter multi-active main-group supports using Core
+    /// `GroupRpn`, and clear the hints.
+    pub(crate) fn normalize_linked_group_links(&mut self, pack: &GamePack) {
+        crate::resolve::gems::normalize_grant_host(self, pack);
+        let linked_actives = std::mem::take(&mut self.linked_group_actives);
+        self.linked_group_supports.clear();
+        normalize_linked_group(self, pack, linked_actives);
+    }
+
+    /// Filter multi-active group supports using Core `GroupRpn` and clear the group hints.
+    pub(crate) fn normalize_group_links(&mut self, pack: &GamePack) {
+        self.normalize_buff_group_links(pack);
+        self.normalize_linked_group_links(pack);
+    }
+
+    fn project_main_group_supports(
+        &self,
+        pack: &GamePack,
+        actives: &[String],
+        supports: &[(String, u16)],
+        pinned: &BTreeSet<String>,
+    ) -> Option<Vec<(String, u16)>> {
+        if self.skill_parent.is_some() || self.trigger_group.is_some() {
+            return None;
+        }
+        let (main_id, _) = self.skill_level.as_ref()?;
+        let active_ids = filter_active_ids(actives.iter().map(String::as_str));
+        if active_ids.len() <= 1 || !active_ids.contains(&main_id.as_str()) {
+            return None;
+        }
+        let rpn = GroupRpn::from_parts(
+            pack,
+            &self.meta_links,
+            active_ids,
+            supports.iter().map(|(s, _)| s),
+        );
+        let is_meta_host = self.meta_links.values().any(|(h, _)| h == main_id);
+        let is_meta_child = !self.is_detached_from_meta()
+            && self
+                .meta_links
+                .get(main_id)
+                .is_some_and(|(h, _)| rpn.active_ids.first() == Some(&h.as_str()));
+        let mut kept = Vec::with_capacity(supports.len());
+        for (link_idx, (sid, lv)) in supports.iter().enumerate() {
+            let meta_owned = is_meta_host
+                && rpn.link_to_valid[link_idx].is_some_and(|si| {
+                    rpn.claimed_by_active_meta_child(
+                        &self.meta_links,
+                        main_id,
+                        si,
+                        &self.active_buffs,
+                    )
+                });
+            let skip = meta_owned
+                || (!pinned.contains(sid)
+                    && should_skip_group_support(
+                        self,
+                        &rpn,
+                        main_id,
+                        is_meta_host,
+                        is_meta_child,
+                        None,
+                        None,
+                        link_idx,
+                        sid,
+                    ));
+            if !skip {
+                kept.push((sid.clone(), *lv));
+            }
+        }
+        Some(kept)
+    }
+
+    /// True when `linked_group_supports` agrees with `current` (`linked_supports` + levels) and
+    /// produces the same normalized main-skill links via `GroupRpn`.
+    pub(crate) fn linked_group_supports_consistent(
+        &self,
+        pack: &GamePack,
+        actives: &[String],
+        current: &[(String, u16)],
+    ) -> bool {
+        if self.linked_group_supports.is_empty() {
+            return false;
+        }
+        let mut hint_counts = BTreeMap::<(&str, u16), usize>::new();
+        for (sid, lv) in &self.linked_group_supports {
+            *hint_counts.entry((sid.as_str(), *lv)).or_default() += 1;
+        }
+        for (sid, lv) in current {
+            let Some(count) = hint_counts.get_mut(&(sid.as_str(), *lv)) else {
+                return false;
+            };
+            if *count == 0 {
+                return false;
+            }
+            *count -= 1;
+        }
+        let empty = BTreeSet::new();
+        let Some(mut from_hint) =
+            self.project_main_group_supports(pack, actives, &self.linked_group_supports, &empty)
+        else {
+            return false;
+        };
+        let Some(mut from_current) =
+            self.project_main_group_supports(pack, actives, current, &empty)
+        else {
+            return false;
+        };
+        from_hint.sort();
+        from_current.sort();
+        from_hint == from_current
+    }
+
+    /// Recompute active-group `linked_supports` and `linked_support_levels` from full group
+    /// context via Core `GroupRpn`, never stripping explicitly `pinned` candidate IDs.
+    pub(crate) fn recompute_group_links(
+        &mut self,
+        pack: &GamePack,
+        actives: &[String],
+        supports: &[(String, u16)],
+        pinned: &BTreeSet<String>,
+    ) {
+        let Some(kept) = self.project_main_group_supports(pack, actives, supports, pinned) else {
+            return;
+        };
+        let group_ids: BTreeSet<&str> = supports.iter().map(|(s, _)| s.as_str()).collect();
+        let mut kept_levels: Vec<(String, u16)> = self
+            .linked_support_levels
+            .iter()
+            .filter(|(s, _)| !group_ids.contains(s.as_str()))
+            .cloned()
+            .collect();
+        let mut linked = Vec::with_capacity(kept.len());
+        for (sid, lv) in kept {
+            if lv != 1 {
+                kept_levels.push((sid.clone(), lv));
+            }
+            linked.push(sid);
+        }
+        self.linked_supports = linked;
+        self.linked_support_levels = kept_levels;
+    }
+
+    /// Project group-derived `active_buff_supports` for active buffs owned by this multi-active
+    /// socket group (excluding `projects_buff()` main skills owned by `sync_projected_buff_supports`).
+    pub(crate) fn project_group_buff_supports(
+        &self,
+        pack: &GamePack,
+        actives: &[String],
+        supports: &[(String, u16)],
+        pinned: &BTreeSet<String>,
+        sibling_excluded: &BTreeSet<String>,
+    ) -> Vec<(String, String)> {
+        if self.skill_parent.is_some() || self.trigger_group.is_some() || supports.is_empty() {
+            return Vec::new();
+        }
+        let Some((main_id, _)) = self.skill_level.as_ref() else {
+            return Vec::new();
+        };
+        let active_ids = filter_active_ids(actives.iter().map(String::as_str));
+        if active_ids.len() <= 1 || !active_ids.contains(&main_id.as_str()) {
+            return Vec::new();
+        }
+        let main_projects_buff = !self.is_detached_from_meta()
+            && !self.meta_links.contains_key(main_id)
+            && pack
+                .primary_skill_set(main_id)
+                .is_some_and(crate::SkillStatSetRecord::projects_buff);
+        let main_is_meta_child = self.is_main_meta_child();
+        let targets: Vec<&str> = active_ids
+            .iter()
+            .copied()
+            .filter(|&act_id| {
+                if !self.active_buffs.iter().any(|(bf, _)| bf == act_id) {
+                    return false;
+                }
+                if act_id == main_id && (main_projects_buff || !main_is_meta_child) {
+                    return false;
+                }
+                self.meta_links
+                    .get(act_id)
+                    .is_none_or(|(host, _)| active_ids.first() == Some(&host.as_str()))
+            })
+            .collect();
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        let rpn = GroupRpn::from_parts(
+            pack,
+            &self.meta_links,
+            active_ids,
+            supports.iter().map(|(s, _)| s),
+        );
+        let mut links = Vec::new();
+        for (si, (sup_id, _)) in rpn.valid_sups.iter().enumerate() {
+            let is_pinned = pinned.contains(sup_id.as_str());
+            let excluded = sibling_excluded.contains(sup_id.as_str());
+            for &bf in &targets {
+                let skip = if excluded && bf != main_id {
+                    true
+                } else if is_pinned {
+                    !rpn.claims(bf, si)
+                } else {
+                    rpn.claimed_only_by_sibling(bf, si)
+                };
+                if !skip {
+                    links.push((bf.to_owned(), (*sup_id).clone()));
+                }
+            }
+        }
+        links
     }
 }
 
@@ -155,17 +400,9 @@ impl BuildMeta {
         }
         // A curse or banner sustained by a meta aura owns its links even if a manual copy appears first.
         let enabled = || groups.iter().enumerate().filter(|(_, g)| g.active_on(ws));
-        for (_, group) in enabled() {
-            let mut active = group.enabled(false);
-            if let Some(host) = active.next()
-                && let Some(pack) = pack
-            {
-                for gem in active {
-                    if crate::resolve::is_meta_aura_link(pack, &host.skill_id, &gem.skill_id) {
-                        b.meta_links
-                            .insert(gem.skill_id.clone(), (host.skill_id.clone(), host.level));
-                    }
-                }
+        if let Some(pack) = pack {
+            for (_, group) in enabled() {
+                record_group_meta_links(b, pack, group);
             }
         }
         let mut seen = BTreeMap::<_, (_, &SkillGroup)>::new();
@@ -173,65 +410,15 @@ impl BuildMeta {
         for (i, group) in enabled() {
             b.socketed_supports
                 .extend(group.enabled(true).map(|g| g.skill_id.clone()));
+            let rpn = pack.map(|p| GroupRpn::new(p, &b.meta_links, group));
             let mut skip = None;
             if selected == Some(i) {
-                let Some((gem, granted)) = group.main(pack) else {
-                    if group.main_active_skill > 0 {
-                        issues.log0(
-                            format!("skill_main:{i}"),
-                            group.main_active_skill.to_string(),
-                            "invalid_main_active_skill",
-                        );
-                    }
+                let Some(selected_skip) =
+                    project_main_group(b, pack, i, group, rpn.as_ref(), &mut main_name)
+                else {
                     continue;
                 };
-                main_name.clone_from(granted.unwrap_or(&gem.name_spec));
-                b.skill_parent = granted.map(|_| gem.skill_id.clone());
-                let id = granted.unwrap_or(&gem.skill_id);
-                if !id.is_empty() {
-                    b.has_squire |= id == "SquireCompanionPlayer";
-                    b.skill_level = Some((id.clone(), gem.level));
-                }
-                b.skill_corrupted = gem.corrupted;
-                if granted.is_none() {
-                    let mut active = group.enabled(false);
-                    if let Some(host) = active.next()
-                        && group.main_active_skill > 1
-                        && pack
-                            .and_then(|p| p.primary_skill_set(&host.skill_id))
-                            .is_some_and(|s| {
-                                crate::resolve::has_ci(&s.skill_types, "TriggersOtherSkill")
-                            })
-                    {
-                        let pair = |g: &Gem| (g.skill_id.clone(), g.level);
-                        b.trigger_group = Some(crate::TriggerGroup {
-                            owner: pair(host),
-                            quality: host.quality,
-                            others: active
-                                .enumerate()
-                                .filter(|(i, _)| i + 2 != group.main_active_skill)
-                                .map(|(_, g)| pair(g))
-                                .collect(),
-                        });
-                    }
-                    if !pack
-                        .and_then(|p| p.primary_skill_set(id))
-                        .is_some_and(crate::SkillStatSetRecord::projects_buff)
-                    {
-                        skip = Some(id);
-                    }
-                    b.skill_quality = gem.quality;
-                    b.skill_set_index = gem.stat_set_index;
-                    b.active_minion = gem
-                        .skill_minion
-                        .clone()
-                        .map(|m| (m, gem.level, gem.skill_minion_skill.unwrap_or(1)));
-                }
-                for link in group.enabled(true) {
-                    b.linked_supports.push(link.skill_id.clone());
-                    b.linked_support_levels
-                        .push((link.skill_id.clone(), link.level));
-                }
+                skip = selected_skip;
             }
 
             // A meta gem can own a reservation even when its socketed curses own the buffs.
@@ -265,79 +452,684 @@ impl BuildMeta {
                             .is_some()
                     })
                 });
-            let mut buffs = Vec::new();
-            for gem in active() {
-                let id = &gem.skill_id;
-                if skip == Some(id) && !secondary
-                    || matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode")
-                {
-                    continue;
-                }
-                b.has_squire |= id == "SquireCompanionPlayer";
-                let Some(set) = pack.and_then(|p| p.primary_skill_set(id)) else {
-                    let why = if pack.is_none() {
-                        "missing_game_pack"
-                    } else {
-                        "unknown_secondary_skill"
-                    };
-                    issues.log(
-                        format!("secondary_skill:{i}:{id}"),
-                        id,
-                        f64::from(gem.level),
-                        why,
-                    );
-                    continue;
-                };
-                let level = pack.and_then(|p| p.find_skill_level(id, 0, gem.level));
-                if secondary || set.is_buff(level, in_demon_form) {
-                    if let Some((host, _)) = b.meta_links.get(id)
-                        && active().next().is_none_or(|g| g.skill_id != *host)
-                    {
-                        continue;
-                    }
-                    let props = (gem.level, gem.quality, gem.corrupted);
-                    if let Some(&(prev, other)) = seen.get(id) {
-                        if prev != props || group.enabled(true).ne(other.enabled(true)) {
-                            issues.log(
-                                format!("duplicate_buff:{i}:{id}"),
-                                id,
-                                f64::from(gem.level),
-                                "conflicting_duplicate_buff",
-                            );
-                        }
-                        continue;
-                    }
-                    buffs.push(id);
-                    seen.insert(id, (props, group));
-                    b.active_buffs.push((id.clone(), gem.level));
-                } else if owner.is_none_or(|g| g.skill_id != *id) {
-                    continue;
-                }
-                if gem.corrupted {
-                    b.corrupted_buffs.insert(id.clone());
-                }
-                if gem.quality > 0 {
-                    b.active_buff_qualities.push((id.clone(), gem.quality));
-                }
-            }
-            if (skip.is_none() || secondary)
-                && let Some(p) = pack
+            let buffs = collect_group_buffs(
+                b,
+                pack,
+                i,
+                group,
+                skip,
+                secondary,
+                in_demon_form,
+                owner,
+                &mut seen,
+            );
+            if (skip.is_none() || secondary || !buffs.is_empty())
+                && let Some(rpn) = rpn.as_ref()
             {
-                for (si, link) in group.enabled(true).enumerate() {
-                    let id = &link.skill_id;
-                    if p.primary_skill_set(id).is_none() {
-                        issues.log0(
-                            format!("secondary_support:{i}:{si}:{id}"),
-                            id,
-                            "unknown_linked_support",
-                        );
-                    } else {
-                        b.active_buff_supports
-                            .extend(buffs.iter().map(|&bf| (bf.clone(), id.clone())));
-                    }
-                }
+                attach_group_buff_supports(b, i, group, &buffs, rpn, selected != Some(i));
             }
         }
         (main_name, ws)
+    }
+}
+
+fn record_group_meta_links(b: &mut BuildSpec, pack: &GamePack, group: &SkillGroup) {
+    let mut active = group.enabled(false);
+    let Some(host) = active.next() else {
+        return;
+    };
+    for gem in active {
+        if crate::resolve::is_meta_aura_link(pack, &host.skill_id, &gem.skill_id) {
+            b.meta_links
+                .insert(gem.skill_id.clone(), (host.skill_id.clone(), host.level));
+        }
+    }
+}
+
+fn project_main_group<'a>(
+    b: &mut BuildSpec,
+    pack: Option<&'a GamePack>,
+    group_idx: usize,
+    group: &'a SkillGroup,
+    rpn: Option<&GroupRpn<'a>>,
+    main_name: &mut String,
+) -> Option<Option<&'a String>> {
+    let Some((gem, granted)) = group.main(pack) else {
+        if group.main_active_skill > 0 {
+            b.import_unsupported.log0(
+                format!("skill_main:{group_idx}"),
+                group.main_active_skill.to_string(),
+                "invalid_main_active_skill",
+            );
+        }
+        return None;
+    };
+    main_name.clone_from(granted.unwrap_or(&gem.name_spec));
+    b.skill_parent = granted.map(|_| gem.skill_id.clone());
+    let id = granted.unwrap_or(&gem.skill_id);
+    if !id.is_empty() {
+        b.has_squire |= id == "SquireCompanionPlayer";
+        b.skill_level = Some((id.clone(), gem.level));
+    }
+    b.skill_corrupted = gem.corrupted;
+    let host_id = &gem.skill_id;
+    let in_meta_host_group = rpn.is_some_and(|r| {
+        b.meta_links
+            .get(host_id)
+            .is_some_and(|(h, _)| r.active_ids.first() == Some(&h.as_str()))
+    });
+    let is_meta_child = granted.is_none() && in_meta_host_group;
+    b.skill_detached_from_meta = b.meta_links.contains_key(host_id) && !in_meta_host_group;
+    let mut skip = None;
+    if granted.is_none() {
+        let mut active = group.enabled(false);
+        if let Some(host) = active.next()
+            && group.main_active_skill > 1
+            && pack
+                .and_then(|p| p.primary_skill_set(&host.skill_id))
+                .is_some_and(|s| crate::resolve::has_ci(&s.skill_types, "TriggersOtherSkill"))
+        {
+            let pair = |g: &Gem| (g.skill_id.clone(), g.level);
+            b.trigger_group = Some(crate::TriggerGroup {
+                owner: pair(host),
+                quality: host.quality,
+                others: active
+                    .enumerate()
+                    .filter(|(j, _)| j + 2 != group.main_active_skill)
+                    .map(|(_, g)| pair(g))
+                    .collect(),
+            });
+        }
+        let projects_buff = pack
+            .and_then(|p| p.primary_skill_set(id))
+            .is_some_and(crate::SkillStatSetRecord::projects_buff);
+        if !projects_buff && !is_meta_child {
+            skip = Some(id);
+        }
+        b.skill_quality = gem.quality;
+        b.skill_set_index = gem.stat_set_index;
+        b.active_minion = gem
+            .skill_minion
+            .clone()
+            .map(|m| (m, gem.level, gem.skill_minion_skill.unwrap_or(1)));
+    }
+    let is_meta_host = granted.is_none() && b.meta_links.values().any(|(h, _)| h == id);
+    let trigger_host = b.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());
+    let group_actives = filter_active_ids(group.enabled(false).map(|g| g.skill_id.as_str()));
+    if group_actives.len() > 1 && granted.is_none() && b.trigger_group.is_none() {
+        b.linked_group_actives = group_actives.into_iter().map(str::to_owned).collect();
+        b.linked_group_supports = group
+            .enabled(true)
+            .map(|g| (g.skill_id.clone(), g.level))
+            .collect();
+    }
+    let granted_claims = granted
+        .zip(pack)
+        .zip(rpn)
+        .and_then(|((gid, p), r)| r.granted_claims(p, &b.meta_links, gid));
+    for (link_idx, link) in group.enabled(true).enumerate() {
+        if let Some(r) = rpn
+            && let Some(si) = r.link_to_valid[link_idx]
+            && (is_meta_child
+                || skip_main_support(
+                    r,
+                    &b.meta_links,
+                    gem.skill_id.as_str(),
+                    is_meta_host,
+                    trigger_host,
+                    granted_claims.as_deref(),
+                    si,
+                ))
+        {
+            continue;
+        }
+        b.linked_supports.push(link.skill_id.clone());
+        b.linked_support_levels
+            .push((link.skill_id.clone(), link.level));
+    }
+    Some(skip)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_group_buffs<'a>(
+    b: &mut BuildSpec,
+    pack: Option<&GamePack>,
+    group_idx: usize,
+    group: &'a SkillGroup,
+    skip: Option<&String>,
+    secondary: bool,
+    in_demon_form: bool,
+    owner: Option<&Gem>,
+    seen: &mut BTreeMap<&'a String, ((u16, u16, bool), &'a SkillGroup)>,
+) -> Vec<&'a String> {
+    let active = || group.enabled(false).filter(|g| !g.skill_id.is_empty());
+    let mut buffs = Vec::new();
+    for gem in active() {
+        let id = &gem.skill_id;
+        if skip == Some(id) && !secondary || matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode")
+        {
+            continue;
+        }
+        b.has_squire |= id == "SquireCompanionPlayer";
+        let Some(set) = pack.and_then(|p| p.primary_skill_set(id)) else {
+            let why = if pack.is_none() {
+                "missing_game_pack"
+            } else {
+                "unknown_secondary_skill"
+            };
+            b.import_unsupported.log(
+                format!("secondary_skill:{group_idx}:{id}"),
+                id,
+                f64::from(gem.level),
+                why,
+            );
+            continue;
+        };
+        let level = pack.and_then(|p| p.find_skill_level(id, 0, gem.level));
+        if secondary || set.is_buff(level, in_demon_form) {
+            if !register_group_buff(b, group_idx, group, gem, &mut buffs, seen) {
+                continue;
+            }
+        } else if owner.is_none_or(|g| g.skill_id != *id) {
+            continue;
+        }
+        if gem.corrupted {
+            b.corrupted_buffs.insert(id.clone());
+        }
+        if gem.quality > 0 {
+            b.active_buff_qualities.push((id.clone(), gem.quality));
+        }
+    }
+    buffs
+}
+
+fn register_group_buff<'a>(
+    b: &mut BuildSpec,
+    group_idx: usize,
+    group: &'a SkillGroup,
+    gem: &'a Gem,
+    buffs: &mut Vec<&'a String>,
+    seen: &mut BTreeMap<&'a String, ((u16, u16, bool), &'a SkillGroup)>,
+) -> bool {
+    let id = &gem.skill_id;
+    let first_active = group.enabled(false).find(|g| !g.skill_id.is_empty());
+    if let Some((host, _)) = b.meta_links.get(id)
+        && first_active.is_none_or(|g| g.skill_id != *host)
+    {
+        return false;
+    }
+    let props = (gem.level, gem.quality, gem.corrupted);
+    let Some(&(prev, other)) = seen.get(id) else {
+        buffs.push(id);
+        seen.insert(id, (props, group));
+        b.active_buffs.push((id.clone(), gem.level));
+        return true;
+    };
+    if prev != props || group.enabled(true).ne(other.enabled(true)) {
+        b.import_unsupported.log(
+            format!("duplicate_buff:{group_idx}:{id}"),
+            id,
+            f64::from(gem.level),
+            "conflicting_duplicate_buff",
+        );
+    }
+    false
+}
+
+fn single_support_stat<'a>(
+    pack: &GamePack,
+    sup_set: &'a crate::SkillStatSetRecord,
+) -> Option<&'a str> {
+    if !sup_set.implicit_stats.is_empty()
+        || !sup_set.additional_granted_effects.is_empty()
+        || pack
+            .skill_level_slice(&sup_set.effect_id, 0)
+            .first()
+            .is_some_and(|lv| !lv.level_stats.is_empty())
+    {
+        return None;
+    }
+    let [(id, val)] = sup_set.constant_stats.as_slice() else {
+        return None;
+    };
+    (*val != 0.).then_some(id.as_str())
+}
+
+fn semantic_support_applies(
+    pack: &GamePack,
+    actor_set: &crate::SkillStatSetRecord,
+    types: &[String],
+    sup_set: &crate::SkillStatSetRecord,
+) -> bool {
+    const MOVE_SLOW: &str = "active_skill_base_slow_debuff_movement_speed_+%_final";
+    const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
+    let has = |ty: &str| crate::resolve::has_ci(types, ty);
+    match single_support_stat(pack, sup_set) {
+        Some("base_debuff_slow_magnitude_+%") => {
+            has("Hit")
+                || has("DamageOverTime")
+                || actor_set.constant(MOVE_SLOW) < 0.
+                || pack
+                    .skill_level_slice(&actor_set.effect_id, 0)
+                    .first()
+                    .is_some_and(|lv| lv.level_stats.iter().any(|(id, _)| id == SLOW))
+        }
+        Some("exposure_effect_+%") => {
+            has("Hit")
+                || actor_set.target_effect() == Some(pobr_data_model::skills::FROST_BOMB)
+                || has("Banner")
+        }
+        _ => true,
+    }
+}
+
+fn mark_rpn_claims(
+    pack: &GamePack,
+    ok: &mut [bool],
+    sup_sets: &[&crate::SkillStatSetRecord],
+    actor_set: &crate::SkillStatSetRecord,
+    types: &[String],
+    (matched, conflict): (&[bool], &[bool]),
+    multi: bool,
+) {
+    for (i, (&m, &c)) in matched.iter().zip(conflict).enumerate() {
+        if (m || c) && (!multi || semantic_support_applies(pack, actor_set, types, sup_sets[i])) {
+            ok[i] = true;
+        }
+    }
+}
+
+fn merge_rpn_set(
+    pack: &GamePack,
+    ok: &mut [bool],
+    sup_sets: &[&crate::SkillStatSetRecord],
+    set: &crate::SkillStatSetRecord,
+    multi: bool,
+) {
+    if !set.skill_types.is_empty() {
+        let (pm, pc) = crate::resolve::eval_actor_rpn(&set.skill_types, sup_sets, false);
+        mark_rpn_claims(pack, ok, sup_sets, set, &set.skill_types, (&pm, &pc), multi);
+    }
+    if !set.minion_skill_types.is_empty() {
+        let minion_types =
+            crate::resolve::minion_rpn_types(&set.skill_types, &set.minion_skill_types);
+        let (mm, mc) = crate::resolve::eval_actor_rpn(&minion_types, sup_sets, true);
+        mark_rpn_claims(pack, ok, sup_sets, set, &minion_types, (&mm, &mc), multi);
+    }
+}
+
+fn merge_rpn_set_and_grants(
+    pack: &GamePack,
+    ok: &mut [bool],
+    sup_sets: &[&crate::SkillStatSetRecord],
+    set: &crate::SkillStatSetRecord,
+    multi: bool,
+) {
+    crate::resolve::gems::expand_grant_closure_with(
+        pack,
+        set,
+        sup_sets,
+        |actor_set, types, matched, conflict| {
+            mark_rpn_claims(
+                pack,
+                ok,
+                sup_sets,
+                actor_set,
+                types,
+                (matched, conflict),
+                multi,
+            );
+        },
+    );
+}
+
+fn filter_active_ids<'a>(ids: impl IntoIterator<Item = &'a str>) -> Vec<&'a str> {
+    ids.into_iter()
+        .filter(|id| !id.is_empty() && !matches!(*id, "ThornsPlayer" | "EnemyExplode"))
+        .collect()
+}
+
+fn actor_rpn_claims(
+    pack: &GamePack,
+    meta_links: &BTreeMap<String, (String, u16)>,
+    group_actives: &[&str],
+    act_id: &str,
+    sup_sets: &[&crate::SkillStatSetRecord],
+) -> Vec<bool> {
+    let mut ok = vec![false; sup_sets.len()];
+    let Some(primary) = pack.primary_skill_set(act_id) else {
+        return ok;
+    };
+    let multi = group_actives.len() > 1;
+    merge_rpn_set_and_grants(pack, &mut ok, sup_sets, primary, multi);
+    if let Some((_, ss)) = pack.buff_set(act_id)
+        && ss.effect_id != primary.effect_id
+    {
+        merge_rpn_set_and_grants(pack, &mut ok, sup_sets, ss, multi);
+    }
+    if let Some((host, _)) = meta_links.get(act_id)
+        && group_actives.first() == Some(&host.as_str())
+        && let Some(h) = pack.primary_skill_set(host)
+    {
+        merge_rpn_set(pack, &mut ok, sup_sets, h, multi);
+    }
+    ok
+}
+
+struct GroupRpn<'a> {
+    active_ids: Vec<&'a str>,
+    valid_sups: Vec<(&'a String, &'a crate::SkillStatSetRecord)>,
+    link_to_valid: Vec<Option<usize>>,
+    multi_rpn: Option<BTreeMap<&'a str, Vec<bool>>>,
+}
+
+impl<'a> GroupRpn<'a> {
+    fn from_parts(
+        pack: &'a GamePack,
+        meta_links: &BTreeMap<String, (String, u16)>,
+        active_ids: Vec<&'a str>,
+        support_ids: impl IntoIterator<Item = &'a String>,
+    ) -> Self {
+        let mut valid_sups = Vec::new();
+        let mut link_to_valid = Vec::new();
+        for sid in support_ids {
+            if let Some(set) = pack.primary_skill_set(sid) {
+                link_to_valid.push(Some(valid_sups.len()));
+                valid_sups.push((sid, set));
+            } else {
+                link_to_valid.push(None);
+            }
+        }
+        let multi_rpn = (active_ids.len() > 1 && !valid_sups.is_empty()).then(|| {
+            let sup_sets: Vec<_> = valid_sups.iter().map(|(_, s)| *s).collect();
+            active_ids
+                .iter()
+                .map(|&id| {
+                    (
+                        id,
+                        actor_rpn_claims(pack, meta_links, &active_ids, id, &sup_sets),
+                    )
+                })
+                .collect()
+        });
+        Self {
+            active_ids,
+            valid_sups,
+            link_to_valid,
+            multi_rpn,
+        }
+    }
+
+    fn new(
+        pack: &'a GamePack,
+        meta_links: &BTreeMap<String, (String, u16)>,
+        group: &'a SkillGroup,
+    ) -> Self {
+        let active_ids = filter_active_ids(group.enabled(false).map(|g| g.skill_id.as_str()));
+        Self::from_parts(
+            pack,
+            meta_links,
+            active_ids,
+            group.enabled(true).map(|g| &g.skill_id),
+        )
+    }
+
+    fn granted_claims(
+        &self,
+        pack: &GamePack,
+        meta_links: &BTreeMap<String, (String, u16)>,
+        gid: &str,
+    ) -> Option<Vec<bool>> {
+        self.multi_rpn.as_ref()?;
+        let sup_sets: Vec<_> = self.valid_sups.iter().map(|(_, s)| *s).collect();
+        Some(actor_rpn_claims(
+            pack,
+            meta_links,
+            &self.active_ids,
+            gid,
+            &sup_sets,
+        ))
+    }
+
+    fn claims(&self, id: &str, sup_idx: usize) -> bool {
+        self.multi_rpn
+            .as_ref()
+            .and_then(|rpn| rpn.get(id))
+            .is_some_and(|v| v[sup_idx])
+    }
+
+    fn claimed_only_by_sibling(&self, actor_id: &str, sup_idx: usize) -> bool {
+        self.multi_rpn.is_some()
+            && !self.claims(actor_id, sup_idx)
+            && self
+                .active_ids
+                .iter()
+                .any(|&other| other != actor_id && self.claims(other, sup_idx))
+    }
+
+    fn claimed_by_meta_child(
+        &self,
+        meta_links: &BTreeMap<String, (String, u16)>,
+        host_id: &str,
+        sup_idx: usize,
+    ) -> bool {
+        self.multi_rpn.is_some()
+            && self.active_ids.iter().any(|&other| {
+                other != host_id
+                    && meta_links.get(other).is_some_and(|(h, _)| h == host_id)
+                    && self.claims(other, sup_idx)
+            })
+    }
+
+    fn claimed_by_active_meta_child(
+        &self,
+        meta_links: &BTreeMap<String, (String, u16)>,
+        host_id: &str,
+        sup_idx: usize,
+        active_buffs: &[(String, u16)],
+    ) -> bool {
+        self.multi_rpn.is_some()
+            && self.active_ids.iter().any(|&other| {
+                other != host_id
+                    && meta_links.get(other).is_some_and(|(h, _)| h == host_id)
+                    && active_buffs.iter().any(|(bf, _)| bf == other)
+                    && self.claims(other, sup_idx)
+            })
+    }
+}
+
+fn skip_main_support(
+    rpn: &GroupRpn<'_>,
+    meta_links: &BTreeMap<String, (String, u16)>,
+    main_id: &str,
+    is_meta_host: bool,
+    trigger_host: Option<&str>,
+    granted_claims: Option<&[bool]>,
+    sup_idx: usize,
+) -> bool {
+    if rpn.multi_rpn.is_none() {
+        return false;
+    }
+    if is_meta_host && rpn.claimed_by_meta_child(meta_links, main_id, sup_idx) {
+        return true;
+    }
+    let main_claims = rpn.claims(main_id, sup_idx)
+        || granted_claims.is_some_and(|v| v[sup_idx])
+        || trigger_host.is_some_and(|h| rpn.claims(h, sup_idx));
+    !main_claims
+        && rpn.active_ids.iter().any(|&other| {
+            other != main_id && Some(other) != trigger_host && rpn.claims(other, sup_idx)
+        })
+}
+
+fn normalize_buff_groups(
+    build: &mut BuildSpec,
+    pack: &GamePack,
+    buff_groups: BTreeMap<String, Vec<String>>,
+) {
+    if buff_groups.is_empty() || build.active_buff_supports.is_empty() {
+        return;
+    }
+    for (buff_id, actives) in buff_groups {
+        let active_ids = filter_active_ids(actives.iter().map(String::as_str));
+        if active_ids.len() <= 1 || !active_ids.contains(&buff_id.as_str()) {
+            continue;
+        }
+        let sup_ids: Vec<String> = build
+            .active_buff_supports
+            .iter()
+            .filter(|(bf, _)| bf == &buff_id)
+            .map(|(_, s)| s.clone())
+            .collect();
+        if sup_ids.is_empty() {
+            continue;
+        }
+        let rpn = GroupRpn::from_parts(pack, &build.meta_links, active_ids, &sup_ids);
+        let mut idx = 0usize;
+        build.active_buff_supports.retain(|(bf, _)| {
+            if bf != &buff_id {
+                return true;
+            }
+            let keep =
+                !rpn.link_to_valid[idx].is_some_and(|si| rpn.claimed_only_by_sibling(&buff_id, si));
+            idx += 1;
+            keep
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn should_skip_group_support(
+    build: &BuildSpec,
+    rpn: &GroupRpn<'_>,
+    target_id: &str,
+    is_meta_host: bool,
+    is_meta_child: bool,
+    trigger_host: Option<&str>,
+    granted_claims: Option<&[bool]>,
+    link_idx: usize,
+    sid: &str,
+) -> bool {
+    let already_routed = is_meta_child
+        && build
+            .active_buff_supports
+            .iter()
+            .any(|(bf, s)| bf == target_id && s == sid);
+    rpn.link_to_valid[link_idx].is_some_and(|si| {
+        already_routed
+            || skip_main_support(
+                rpn,
+                &build.meta_links,
+                target_id,
+                is_meta_host,
+                trigger_host,
+                granted_claims,
+                si,
+            )
+    })
+}
+
+fn normalize_linked_group(build: &mut BuildSpec, pack: &GamePack, actives: Vec<String>) {
+    let Some((main_id, _)) = build.skill_level.as_ref() else {
+        return;
+    };
+    if build.linked_supports.is_empty() || actives.len() <= 1 {
+        return;
+    }
+    let active_ids = filter_active_ids(actives.iter().map(String::as_str));
+    if active_ids.len() <= 1 {
+        return;
+    }
+    let target_id = build.skill_parent.as_deref().unwrap_or(main_id.as_str());
+    if !active_ids.contains(&target_id) {
+        return;
+    }
+    let granted = build.skill_parent.as_deref().map(|_| main_id.as_str());
+    let trigger_host = build.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());
+    if granted.is_some() && trigger_host.is_some() {
+        return;
+    }
+    if let Some(host) = trigger_host {
+        let valid_trigger = active_ids.contains(&host)
+            && pack
+                .primary_skill_set(host)
+                .is_some_and(|s| crate::resolve::has_ci(&s.skill_types, "TriggersOtherSkill"));
+        if !valid_trigger {
+            return;
+        }
+    }
+    if let Some(gid) = granted {
+        let valid_grant = build.linked_supports.iter().any(|sid| {
+            pack.primary_skill_set(sid).is_some_and(|s| {
+                s.is_support && s.additional_granted_effects.iter().any(|g| g == gid)
+            })
+        });
+        if !valid_grant {
+            return;
+        }
+    }
+    let rpn = GroupRpn::from_parts(pack, &build.meta_links, active_ids, &build.linked_supports);
+    let is_meta_host = granted.is_none() && build.meta_links.values().any(|(h, _)| h == target_id);
+    let is_meta_child = granted.is_none()
+        && !build.is_detached_from_meta()
+        && build
+            .meta_links
+            .get(target_id)
+            .is_some_and(|(h, _)| rpn.active_ids.first() == Some(&h.as_str()));
+    let granted_claims = granted.and_then(|gid| rpn.granted_claims(pack, &build.meta_links, gid));
+    let mut kept = Vec::with_capacity(build.linked_supports.len());
+    let mut removed = BTreeSet::new();
+    for (link_idx, sid) in build.linked_supports.iter().enumerate() {
+        let skip = should_skip_group_support(
+            build,
+            &rpn,
+            target_id,
+            is_meta_host,
+            is_meta_child,
+            trigger_host,
+            granted_claims.as_deref(),
+            link_idx,
+            sid,
+        );
+        if skip {
+            removed.insert(sid.clone());
+        } else {
+            kept.push(sid.clone());
+        }
+    }
+    build.linked_supports = kept;
+    if !removed.is_empty() {
+        build
+            .linked_support_levels
+            .retain(|(s, _)| !removed.contains(s) || build.linked_supports.contains(s));
+    }
+}
+
+fn attach_group_buff_supports(
+    b: &mut BuildSpec,
+    group_idx: usize,
+    group: &SkillGroup,
+    buffs: &[&String],
+    rpn: &GroupRpn<'_>,
+    log_unknown: bool,
+) {
+    if log_unknown {
+        for (si, link) in group.enabled(true).enumerate() {
+            if rpn.link_to_valid[si].is_none() {
+                b.import_unsupported.log0(
+                    format!("secondary_support:{group_idx}:{si}:{}", link.skill_id),
+                    &link.skill_id,
+                    "unknown_linked_support",
+                );
+            }
+        }
+    }
+    for (si, (id, _)) in rpn.valid_sups.iter().enumerate() {
+        for &bf in buffs {
+            if rpn.claimed_only_by_sibling(bf, si) {
+                continue;
+            }
+            b.active_buff_supports.push((bf.clone(), (*id).clone()));
+        }
     }
 }

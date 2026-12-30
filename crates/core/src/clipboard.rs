@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::pack::{CsdRecord, GamePack};
+use crate::pack::{CsdBranch, CsdRecord, GamePack};
 use crate::types::{LocaleCode, SlotKind, StatSlot};
 
 pub const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
@@ -67,7 +67,9 @@ pub struct ClipboardDecoder {
 impl ClipboardDecoder {
     pub fn from_pack(pack: &GamePack) -> Self {
         let mut decoder = Self::default();
-        decoder.add_locale_templates(LocaleCode::En, &pack.csd, &pack_local_map(pack));
+        let local_map = pack_local_map(pack);
+        decoder.add_locale_templates(LocaleCode::En, &pack.csd, &local_map);
+        decoder.add_locale_templates(LocaleCode::En, &legacy_en_csd(&local_map), &local_map);
         decoder.skill_names(pack, LocaleCode::En, None);
         decoder
     }
@@ -325,6 +327,22 @@ fn pack_local_map(pack: &GamePack) -> BTreeMap<&str, bool> {
         .iter()
         .map(|s| (s.id.as_str(), s.is_local))
         .collect()
+}
+
+// PoB2 exports pre-1.0.1.x English wording for Winter's Bite without the once-per-enemy clause.
+fn legacy_en_csd(local_map: &BTreeMap<&str, bool>) -> Vec<CsdRecord> {
+    if !local_map.contains_key("local_always_freeze_on_opening_strike") {
+        return Vec::new();
+    }
+    vec![CsdRecord {
+        ids: vec!["local_always_freeze_on_opening_strike".into()],
+        lang: None,
+        branches: vec![CsdBranch {
+            conditions: vec!["#".into()],
+            template: "Freezes targets with Opening Blows".into(),
+            units: Vec::new(),
+        }],
+    }]
 }
 
 // Exact semantic synonym families with identical CSD wording in PoE2 1.0.1.2.2

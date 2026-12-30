@@ -12,6 +12,7 @@ import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
+import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import type { JewelCircle } from "../../engine/jewelRadius";
 import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
 import { isReward } from "../../engine/questRewards";
@@ -241,6 +242,9 @@ export function TreeSidebar({
   } = useBuild();
 
   const needsMetric = sidebarTab === "route" || sidebarTab === "power";
+  const { unsupported, excluded, total: coverageIssues } = coverageCounts(evalReport?.coverage_gate);
+  const totalIssues = Math.max(issues, coverageIssues);
+  const treeTone = coverageTone(evalReport?.complete, unsupported, excluded);
 
   return (
     <>
@@ -289,9 +293,19 @@ export function TreeSidebar({
             </label>
           ) : null}
 
-          {needsMetric && issues > 0 ? (
-            <p className="text-[0.6875rem] text-warning bg-warning-bg/45 border border-warning/30 rounded-app-sm px-2.5 py-2 leading-relaxed">
-              {t("tree.baselineUnmodeledHint", { count: issues })}
+          {needsMetric && totalIssues > 0 ? (
+            <p
+              className={`text-[0.6875rem] rounded-app-sm px-2.5 py-2 leading-relaxed ${
+                treeTone === "neutral"
+                  ? "text-fg-subtle bg-surface-raised border border-border"
+                  : "text-warning bg-warning-bg/45 border border-warning/30"
+              }`}
+            >
+              {excluded > 0
+                ? t("tree.baselineCoverageHint", {
+                    status: formatCoverageLabel(t, evalReport?.complete, unsupported, excluded),
+                  })
+                : t("tree.baselineUnmodeledHint", { count: unsupported || totalIssues })}
             </p>
           ) : null}
 

@@ -15,7 +15,9 @@ pub(super) const COIN_GRANT: &str = "has_ascendancy_assassin_contracts";
 pub(crate) fn required_grant(p: &SourcePacket) -> Option<&'static str> {
     match p.domain.slot() {
         S::Jewellery if p.provenance.ring == Some(3) => Some(RING_GRANT),
-        S::Jewel if p.provenance.entity_id.contains(COINS) => Some(COIN_GRANT),
+        S::Jewel if item_category(&p.provenance.entity_id) == Some(ItemCategory::AssassinCoin) => {
+            Some(COIN_GRANT)
+        }
         _ => None,
     }
 }
@@ -68,7 +70,9 @@ pub(crate) fn count_corruption(build: &mut BuildSpec) {
         {
             *vars.entry(ScenarioVar::CorruptedItems).or_default() += 1.;
         }
-        !(p.slots.is_empty() && p.provenance.counts_corrupted_item)
+        !(p.slots.is_empty()
+            && p.provenance.counts_corrupted_item
+            && p.provenance.augments.is_none())
     });
 }
 
@@ -112,6 +116,26 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
             .collect();
         reg.register_single(id, ops)?;
     }
+    // Sceptre-local Spirit rolls are consumed by `resolve_sceptres`; bind as `SelfItem`
+    // so non-sceptre or ownerless sources fail closed via `is_executed_on`.
+    reg.register_single(
+        "local_spirit",
+        vec![crate::rules_items::m(
+            TargetSel::SelfItem,
+            K::Spirit,
+            (M::Base, UnitKind::Flat),
+            TagMask::NONE,
+        )],
+    )?;
+    reg.register_single(
+        "local_spirit_+%",
+        vec![crate::rules_items::m(
+            TargetSel::SelfItem,
+            K::Spirit,
+            (M::Inc, UnitKind::PercentPoints),
+            TagMask::NONE,
+        )],
+    )?;
     Ok(())
 }
 
@@ -167,7 +191,7 @@ pub(crate) struct EquippedFinalize<'a> {
     pub corrupted_source: Option<String>,
     pub ring: Option<u8>,
     pub charm: Option<u8>,
-    pub augments: Option<Box<crate::Augments>>,
+    pub augments: Option<(String, Box<crate::Augments>)>,
     pub spirit: Option<(String, Vec<f64>)>,
 }
 
@@ -180,10 +204,27 @@ pub(crate) fn finalize_equipped(build: &mut BuildSpec, item: EquippedFinalize<'_
             .packets
             .push(spirit_packet(source, item.mod_slot, values, item.unique));
     }
-    if let Some(first) = build.packets.get_mut(item.start)
-        && let Some(augments) = item.augments
-    {
-        first.provenance.augments = Some(augments);
+    if let Some((source, augments)) = item.augments {
+        if let Some(first) = build.packets.get_mut(item.start) {
+            first.provenance.augments = Some(augments);
+            first.provenance.unique = item.unique;
+        } else {
+            // Preserve augment provenance when normalization consumed every item line.
+            build.packets.push(SourcePacket {
+                instance_id: super::SourceInstanceId(source),
+                domain: SourceDomain::Item {
+                    slot: item.mod_slot,
+                    is_local_section: false,
+                },
+                slots: Vec::new(),
+                provenance: super::Provenance {
+                    augments: Some(augments),
+                    unique: item.unique,
+                    mod_tags: Some("".into()),
+                    ..Default::default()
+                },
+            });
+        }
     }
     if let Some(marker_id) = item.corrupted_source {
         record_corruption(build, item.start, item.slot, item.ring, marker_id);
@@ -225,6 +266,9 @@ fn attach_item(
     }
     for packet in packets {
         packet.provenance.entity_id.clone_from(&base.id);
+        if packet.provenance.unique.is_none() {
+            packet.provenance.unique = unique;
+        }
         packet.provenance.charm = charm.map(|slot| crate::types::CharmSource {
             slot,
             quality,
@@ -233,15 +277,52 @@ fn attach_item(
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ItemCategory {
+    Quiver,
+    Shield,
+    Focus,
+    Sceptre,
+    Talisman,
+    BodyArmour,
+    Helmet,
+    Gloves,
+    Boots,
+    Ring,
+    Amulet,
+    Wand,
+    AssassinCoin,
+}
+
+pub(crate) fn item_category(base_id: &str) -> Option<ItemCategory> {
+    use ItemCategory::*;
+    match base_id.rsplit('/').nth(1)? {
+        "Quivers" => Some(Quiver),
+        "Shields" => Some(Shield),
+        "Foci" | "Focii" => Some(Focus),
+        "Sceptres" => Some(Sceptre),
+        "Talismans" => Some(Talisman),
+        "BodyArmours" => Some(BodyArmour),
+        "Helmets" => Some(Helmet),
+        "Gloves" => Some(Gloves),
+        "Boots" => Some(Boots),
+        "Rings" => Some(Ring),
+        "Amulets" => Some(Amulet),
+        "Wands" => Some(Wand),
+        "AssassinCoins" => Some(AssassinCoin),
+        _ => None,
+    }
+}
+
 pub(crate) fn mod_slot(base: &BaseItemRecord, slot: S) -> S {
     if slot != S::WeaponOff {
         return slot;
     }
-    match base.id.rsplit('/').nth(1) {
-        Some("Quivers") => S::Quiver,
-        Some("Shields") => S::Shield,
-        Some("Foci" | "Focii") => S::Armour,
-        Some("Sceptres") => S::Jewellery,
+    match item_category(&base.id) {
+        Some(ItemCategory::Quiver) => S::Quiver,
+        Some(ItemCategory::Shield) => S::Shield,
+        Some(ItemCategory::Focus) => S::Armour,
+        Some(ItemCategory::Sceptre) => S::Jewellery,
         _ => slot,
     }
 }
@@ -268,12 +349,181 @@ fn spirit_packet(source: String, slot: S, values: Vec<f64>, unique: Option<bool>
     }
 }
 
+struct DefenceExtractCtx<'a> {
+    base: &'a BaseItemRecord,
+    level: f64,
+    allow_req_convert: bool,
+}
+
+struct ItemDefenceStats {
+    flat: [f64; 5],
+    inc: [f64; 5],
+    ally_armour_share: f64,
+    req_str_inc: f64,
+}
+
+impl ItemDefenceStats {
+    fn consume_slot(&mut self, s: &crate::StatSlot, ctx: &DefenceExtractCtx<'_>) -> bool {
+        if !s.value.is_finite() {
+            return false;
+        }
+        match s.stat_id.as_str() {
+            "local_strength_requirement_+%" => {
+                self.req_str_inc += s.value;
+                return true;
+            }
+            "local_requirements_%_to_convert_to_strength" if ctx.allow_req_convert => return true,
+            "local_%_of_item_armour_granted_to_allies_in_presence" if ctx.base.armour.is_some() => {
+                self.ally_armour_share += s.value;
+                return true;
+            }
+            _ => {}
+        }
+        let Some((fields, step)) = channels(&s.stat_id) else {
+            return false;
+        };
+        if ctx.base.armour.is_none() && fields != [4] {
+            return false;
+        }
+        let dst = if s.stat_id.contains("_+%") {
+            &mut self.inc
+        } else {
+            &mut self.flat
+        };
+        let value = step.map_or(1., |div| (ctx.level / div).floor()) * s.value;
+        for &i in fields {
+            dst[i] += value;
+        }
+        true
+    }
+
+    fn settle(&self, shown: [f64; 5], quality: f64, has_armour: bool) -> [f64; 5] {
+        std::array::from_fn(|i| {
+            if shown[i] > 0. {
+                return shown[i];
+            }
+            let more = if i == 3 || !has_armour {
+                1.
+            } else {
+                1. + quality / 100.
+            };
+            (self.flat[i] * (1. + self.inc[i] / 100.) * more)
+                .max(0.)
+                .round()
+        })
+    }
+}
+
+fn take_valid_armour_override(
+    overrides: &mut Vec<ArmourOverride>,
+    slot: S,
+    base: &BaseItemRecord,
+    unsup: &mut Vec<crate::UnsupportedEntry>,
+) -> ([f64; 5], f64) {
+    let Some(i) = overrides.iter().position(|v| v.0 == slot && v.1 == base.id) else {
+        return ([0.; 5], 0.);
+    };
+    let ArmourOverride(_, _, values, ward, quality) = overrides.swap_remove(i);
+    let shown = [values[0], values[1], values[2], values[3], ward];
+    if shown
+        .iter()
+        .chain([&quality])
+        .any(|v| !v.is_finite() || *v < 0.)
+        || (base.armour.is_none() && values != [0.; 4])
+    {
+        unsup.log0(&base.id, "defences", "invalid_armour_override");
+        return ([0.; 5], 0.);
+    }
+    (shown, quality)
+}
+
+fn extract_item_defence_stats(
+    out: &mut BuildSpec,
+    slot: S,
+    kind: S,
+    unique_slot: bool,
+    ctx: &DefenceExtractCtx<'_>,
+) -> ItemDefenceStats {
+    let a = ctx.base.armour.unwrap_or_default();
+    let mut stats = ItemDefenceStats {
+        flat: [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from),
+        inc: [0.; 5],
+        ally_armour_share: 0.,
+        req_str_inc: 0.,
+    };
+    out.packets.retain_mut(|p| {
+        let src = p.domain.slot();
+        let id = &p.provenance.entity_id;
+        if (src != kind && src != slot)
+            || p.slots.is_empty()
+            || !(id == &ctx.base.id || unique_slot && id.is_empty())
+            || p.instance_id.is_squire()
+        {
+            return true;
+        }
+        p.slots.retain(|s| {
+            let consumed = stats.consume_slot(s, ctx);
+            out.resolved_slots += usize::from(consumed);
+            !consumed
+        });
+        !p.slots.is_empty()
+    });
+    stats
+}
+
+pub(crate) fn non_sceptre_weapon_spirit_stat(stat_id: &str) -> Option<&'static str> {
+    match stat_id {
+        "local_spirit" => Some("base_spirit_from_equipment"),
+        "local_spirit_+%" => Some("spirit_+%"),
+        _ => None,
+    }
+}
+
+/// Clipboard decoding prefers local stats on weapons, which turns non-sceptre weapon
+/// Spirit lines (`+X to Spirit`, `X% increased/reduced Spirit`) into `local_spirit*`.
+/// Restore global IDs only on clipboard and WeGame (`wg_item:`) packets bound to an
+/// equipped non-sceptre weapon.
+fn normalize_non_sceptre_weapon_spirit(
+    packets: &mut [SourcePacket],
+    gear: &[(S, &BaseItemRecord)],
+) {
+    for pkt in packets {
+        let slot = match pkt.domain {
+            SourceDomain::Clipboard { slot, .. } => slot,
+            SourceDomain::Item { slot, .. } if pkt.instance_id.0.starts_with("wg_item:") => slot,
+            _ => continue,
+        };
+        if pkt.instance_id.is_squire() || !slot.is_weapon() {
+            continue;
+        }
+        let matched = gear.iter().any(|&(gear_slot, base)| {
+            gear_slot == slot
+                && mod_slot(base, gear_slot) == slot
+                && item_category(&base.id) != Some(ItemCategory::Sceptre)
+                && pkt.provenance.entity_id == base.id
+        });
+        if !matched {
+            continue;
+        }
+        for s in &mut pkt.slots {
+            if let Some(global_id) = non_sceptre_weapon_spirit_stat(&s.stat_id) {
+                s.stat_id = global_id.to_owned();
+                s.is_local = false;
+            }
+        }
+    }
+}
+
 impl ResolveCtx<'_> {
     pub(super) fn resolve_sceptres(&mut self, gear: &[(S, &BaseItemRecord)]) {
-        let talisman = gear
+        normalize_non_sceptre_weapon_spirit(&mut self.out.packets, gear);
+        let talisman = gear.iter().any(|(s, b)| {
+            *s == S::WeaponMain && item_category(&b.id) == Some(ItemCategory::Talisman)
+        });
+        for &(slot, base) in gear
             .iter()
-            .any(|(s, b)| *s == S::WeaponMain && b.id.contains("/Talismans/"));
-        for &(slot, base) in gear.iter().filter(|(_, b)| b.id.contains("/Sceptres/")) {
+            .filter(|(_, b)| item_category(&b.id) == Some(ItemCategory::Sceptre))
+        {
             let belongs = |p: &SourcePacket| {
                 !p.instance_id.is_squire()
                     && p.provenance.entity_id == base.id
@@ -337,100 +587,93 @@ impl ResolveCtx<'_> {
         }
     }
 
+    pub(super) fn resolve_hand_wraps(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        if super::packet_sum(&self.out.packets, "ascendancy_hand_wraps") != 1. {
+            return;
+        }
+        // Way of the Stonefist transforms equipped gloves to Fists of Stone with transformed
+        // explicits. Only resolve when no untransformed gloves are equipped.
+        let ok = gear
+            .iter()
+            .filter(|(_, b)| item_category(&b.id) == Some(ItemCategory::Gloves))
+            .all(|(_, b)| b.id.contains("FourGlovesDexIntAscendancy"));
+        if ok {
+            let (_, n) = super::strip_stat_sum(&mut self.out.packets, "ascendancy_hand_wraps");
+            self.out.resolved_slots += n;
+        }
+    }
+
+    pub(super) fn resolve_disabled_chest(&mut self, gear: &[(S, &BaseItemRecord)]) {
+        if super::packet_sum(&self.out.packets, "disable_chest_slot") != 1. {
+            return;
+        }
+        // The Bringer of Rain disables the Body Armour slot; fail closed if any chest is equipped.
+        let is_body = |id: &str| item_category(id) == Some(ItemCategory::BodyArmour);
+        let has_body = gear.iter().any(|(_, b)| is_body(&b.id))
+            || self.out.equipped_bases.iter().any(|(_, id)| is_body(id))
+            || self.out.item_armour_overrides.iter().any(|o| is_body(&o.1))
+            || self.out.packets.iter().any(|p| {
+                !p.instance_id.is_squire()
+                    && (is_body(&p.provenance.entity_id)
+                        || p.instance_id.0.contains("Body Armour")
+                        || p.instance_id.0.contains("BodyArmour"))
+            })
+            || self
+                .out
+                .rune_slots
+                .iter()
+                .any(|(slot, _)| slot.starts_with("Body Armour"));
+        if !has_body {
+            let (_, n) = super::strip_stat_sum(&mut self.out.packets, "disable_chest_slot");
+            self.out.resolved_slots += n;
+        }
+    }
+
     pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)]) {
         let out = &mut self.out;
+        let uses_bgh_req_str = super::packet_sum(
+            &out.packets,
+            "armour_+_from_%_strength_requirements_from_boots_gloves_helmets",
+        ) > 0.;
         let mut overrides = std::mem::take(&mut out.item_armour_overrides);
         for &(slot, base) in gear {
-            let a = base.armour.unwrap_or_default();
-            let mut shown = [0.; 5];
-            let mut quality = 0.;
-            if let Some(i) = overrides.iter().position(|v| v.0 == slot && v.1 == base.id) {
-                let ArmourOverride(_, _, values, ward, q) = overrides.swap_remove(i);
-                shown[..4].copy_from_slice(&values);
-                shown[4] = ward;
-                quality = q;
-                if shown.iter().chain([&q]).any(|v| !v.is_finite() || *v < 0.)
-                    || base.armour.is_none() && values != [0.; 4]
-                {
-                    self.unsup
-                        .log0(&base.id, "defences", "invalid_armour_override");
-                    shown = [0.; 5];
-                    quality = 0.;
-                }
-            }
-            let mut flat = [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from);
-            let mut inc = [0.; 5];
-            let mut share = 0.;
+            let is_bgh = slot == S::Armour
+                && matches!(
+                    item_category(&base.id),
+                    Some(ItemCategory::Boots | ItemCategory::Gloves | ItemCategory::Helmet)
+                );
+            let (shown, quality) =
+                take_valid_armour_override(&mut overrides, slot, base, self.unsup);
             let kind = mod_slot(base, slot);
-            let unique = gear.iter().filter(|(s, b)| mod_slot(b, *s) == kind).count() == 1;
-            out.packets.retain_mut(|p| {
-                let src = p.domain.slot();
-                let id = &p.provenance.entity_id;
-                if (src != kind && src != slot)
-                    || p.slots.is_empty()
-                    || !(id == &base.id || unique && id.is_empty())
-                    || p.instance_id.is_squire()
-                {
-                    return true;
-                }
-                p.slots.retain(|s| {
-                    if s.stat_id == "local_%_of_item_armour_granted_to_allies_in_presence"
-                        && base.armour.is_some()
-                        && s.value.is_finite()
-                    {
-                        share += s.value;
-                        out.resolved_slots += 1;
-                        return false;
-                    }
-                    let Some((fields, step)) = channels(&s.stat_id) else {
-                        return true;
-                    };
-                    if !s.value.is_finite() || (base.armour.is_none() && fields != [4]) {
-                        return true;
-                    }
-                    let dst = if s.stat_id.contains("_+%") {
-                        &mut inc
-                    } else {
-                        &mut flat
-                    };
-                    let value =
-                        step.map_or(1., |div| (f64::from(out.level) / div).floor()) * s.value;
-                    for &i in fields {
-                        dst[i] += value;
-                    }
-                    out.resolved_slots += 1;
-                    false
-                });
-                !p.slots.is_empty()
-            });
-            for (i, d) in flat.iter_mut().enumerate() {
-                let more = if i == 3 || base.armour.is_none() {
-                    1.
-                } else {
-                    1. + quality / 100.
-                };
-                *d = if shown[i] > 0. {
-                    shown[i]
-                } else {
-                    (*d * (1. + inc[i] / 100.) * more).max(0.).round()
-                };
+            let unique_slot = gear.iter().filter(|(s, b)| mod_slot(b, *s) == kind).count() == 1;
+            let ctx = DefenceExtractCtx {
+                base,
+                level: f64::from(out.level),
+                allow_req_convert: !is_bgh || !uses_bgh_req_str,
+            };
+            let stats = extract_item_defence_stats(out, slot, kind, unique_slot, &ctx);
+            if is_bgh && base.req_str > 0 {
+                out.boots_gloves_helmet_req_str +=
+                    (f64::from(base.req_str) * (1. + stats.req_str_inc / 100.).max(0.)).floor();
             }
-            let [armour, evasion, es, block, ward] = flat;
+            let [armour, evasion, es, block, ward] =
+                stats.settle(shown, quality, base.armour.is_some());
             if base.armour.is_none() && ward == 0. {
                 continue;
             }
+            let a = base.armour.unwrap_or_default();
             out.armour_movement_bp = out.armour_movement_bp.saturating_add(a.movement_speed_bp);
-            out.ally_armour += armour * share / 100.;
+            out.ally_armour += armour * stats.ally_armour_share / 100.;
             out.base_armour += armour;
             out.base_evasion += evasion;
             out.base_es += es;
             out.base_ward += ward;
             if kind == S::Shield {
-                let replace = super::strip_stat_sum(
+                let (replace, n) = super::strip_stat_sum(
                     &mut out.packets,
                     "block_chance_from_equipped_shield_is_%",
                 );
-                out.resolved_slots += usize::from(replace > 0.);
+                out.resolved_slots += n;
                 out.base_block_chance =
                     out.base_block_chance
                         .max(if replace > 0. { replace } else { block });
@@ -504,7 +747,7 @@ fn reflect_ring(build: &mut BuildSpec, preview: bool) {
     let rings = build
         .equipped_bases
         .iter()
-        .filter(|(s, id)| *s == S::Jewellery && id.contains("/Rings/"));
+        .filter(|(s, id)| *s == S::Jewellery && item_category(id) == Some(ItemCategory::Ring));
     let equipped = |p: &SourcePacket| rings.clone().any(|(_, id)| id == &p.provenance.entity_id);
     if !equipped(owner) || rings.clone().count() < 2 {
         return;
@@ -540,6 +783,16 @@ pub(crate) fn scalable(pack: &GamePack, id: &str) -> bool {
 }
 
 pub(crate) fn scale_item(pack: &GamePack, packet: &mut SourcePacket, pct: f64, preview: bool) {
+    scale_item_filtered(pack, packet, pct, preview, false);
+}
+
+fn scale_item_filtered(
+    pack: &GamePack,
+    packet: &mut SourcePacket,
+    pct: f64,
+    preview: bool,
+    skip_local_defences: bool,
+) {
     if pct == 0. {
         return;
     }
@@ -547,6 +800,9 @@ pub(crate) fn scale_item(pack: &GamePack, packet: &mut SourcePacket, pct: f64, p
         packet.provenance.rolls = packet.slots.iter().map(|s| s.value).collect();
     }
     for s in &mut packet.slots {
+        if skip_local_defences && channels(&s.stat_id).is_some() {
+            continue;
+        }
         if scalable(pack, &s.stat_id) {
             let v = s.value * (100. + pct).max(0.) / 100.;
             s.value = if s.value.fract() == 0. { v.trunc() } else { v };
@@ -556,7 +812,7 @@ pub(crate) fn scale_item(pack: &GamePack, packet: &mut SourcePacket, pct: f64, p
 
 pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool) {
     reflect_ring(build, preview);
-    let (mut rings, mut amulet, mut quiver, mut archery) = ([0.; 3], 0., 0., false);
+    let (mut rings, mut amulet, mut quiver, mut focus, mut archery) = ([0.; 3], 0., 0., 0., false);
     let mut effect = |stat: &str, v: f64| {
         match stat {
             "equipped_ring1_effect_of_bonuses_+%" => rings[0] += v,
@@ -569,6 +825,7 @@ pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool
             }
             "keystone_arcane_archery" if v == 1. => archery = true,
             "quiver_mod_effect_+%" => quiver += v,
+            "focus_mod_effect_+%" => focus += v,
             _ => return false,
         }
         true
@@ -596,21 +853,29 @@ pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool
         });
         !p.slots.is_empty()
     });
-    if rings == [0.; 3] && amulet == 0. && quiver == 0. && !archery {
+    if rings == [0.; 3] && amulet == 0. && quiver == 0. && focus == 0. && !archery {
         return;
     }
     let off_quiver = quiver != 0.
         && build
             .equipped_bases
             .iter()
-            .any(|(s, id)| *s == S::WeaponOff && id.contains("/Quivers/"));
+            .any(|(s, id)| *s == S::WeaponOff && item_category(id) == Some(ItemCategory::Quiver));
+    let off_focus = focus != 0.
+        && build
+            .equipped_bases
+            .iter()
+            .any(|(s, id)| *s == S::WeaponOff && item_category(id) == Some(ItemCategory::Focus));
     for p in &mut build.packets {
         if p.instance_id.is_squire() {
             continue;
         }
         let item = &p.provenance;
+        let cat = item_category(&item.entity_id);
+        let is_focus = cat == Some(ItemCategory::Focus)
+            || (off_focus && p.domain.slot() == S::WeaponOff && item.entity_id.is_empty());
         let pct = match p.domain.slot() {
-            S::Jewellery if item.ring.is_some() || item.entity_id.contains("/Rings/") => {
+            S::Jewellery if item.ring.is_some() || cat == Some(ItemCategory::Ring) => {
                 rings[2]
                     + match item.ring {
                         Some(1) => rings[0],
@@ -618,12 +883,13 @@ pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool
                         _ => 0.,
                     }
             }
-            S::Jewellery if item.entity_id.contains("/Amulets/") => amulet,
+            S::Jewellery if cat == Some(ItemCategory::Amulet) => amulet,
             S::Quiver => quiver,
             S::WeaponOff if off_quiver => quiver,
-            S::WeaponMain | S::WeaponOff if archery && item.entity_id.contains("/Wands/") => -50.,
+            S::Armour | S::WeaponOff if is_focus => focus,
+            S::WeaponMain | S::WeaponOff if archery && cat == Some(ItemCategory::Wand) => -50.,
             _ => continue,
         };
-        scale_item(pack, p, pct, preview);
+        scale_item_filtered(pack, p, pct, preview, is_focus);
     }
 }

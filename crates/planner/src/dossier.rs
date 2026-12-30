@@ -132,6 +132,8 @@ pub struct CoverageSummary {
     pub modeled_slots: usize,
     pub no_combat_slots: usize,
     pub unsupported_count: usize,
+    #[serde(default)]
+    pub excluded_count: usize,
     pub ambiguous_count: usize,
     pub missing_scenario_inputs: Vec<String>,
     pub by_category: BTreeMap<String, usize>,
@@ -204,6 +206,10 @@ pub struct BuildDiffReport {
     pub target_complete: bool,
     pub base_unsupported_count: usize,
     pub target_unsupported_count: usize,
+    #[serde(default)]
+    pub base_excluded_count: usize,
+    #[serde(default)]
+    pub target_excluded_count: usize,
     pub deltas: Vec<MetricDelta>,
     pub passives_added: Vec<u32>,
     pub passives_removed: Vec<u32>,
@@ -231,10 +237,6 @@ fn summarize_coverage(gate: &CoverageGate) -> CoverageSummary {
         let cat = if let Some(field) = entry.reason.strip_prefix("missing_scenario_input:") {
             missing.insert(field.to_owned());
             "missing_scenario_input"
-        } else if entry.reason == "in_game_random_effect" {
-            "in_game_random_effect"
-        } else if entry.reason == "complex_mechanic" {
-            "complex_mechanic"
         } else if matches!(
             entry.reason.as_str(),
             "unmatched_item_line" | "ambiguous_item_line"
@@ -245,10 +247,14 @@ fn summarize_coverage(gate: &CoverageGate) -> CoverageSummary {
         };
         *by_category.entry(cat.to_owned()).or_default() += 1;
     }
+    for entry in &gate.excluded {
+        *by_category.entry(entry.reason.clone()).or_default() += 1;
+    }
     CoverageSummary {
         modeled_slots: gate.modeled_slots,
         no_combat_slots: gate.no_combat_slots,
         unsupported_count: gate.unsupported.len(),
+        excluded_count: gate.excluded.len(),
         ambiguous_count: gate.ambiguous.len(),
         missing_scenario_inputs: missing.into_iter().collect(),
         by_category,
@@ -589,6 +595,7 @@ pub fn diagnose_build(
             .get("missing_scenario_input")
             .copied()
             .unwrap_or(0)
+        + cov.excluded_count
         + cov.ambiguous_count;
     if non_input_issues > 0 {
         findings.push(DiagnosticFinding {
@@ -701,6 +708,8 @@ pub fn diff_builds(
         target_complete: b.complete,
         base_unsupported_count: a.coverage_gate.unsupported.len(),
         target_unsupported_count: b.coverage_gate.unsupported.len(),
+        base_excluded_count: a.coverage_gate.excluded.len(),
+        target_excluded_count: b.coverage_gate.excluded.len(),
         deltas,
         passives_added,
         passives_removed,

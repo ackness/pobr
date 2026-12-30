@@ -30,8 +30,33 @@ pub(in crate::calc) fn bind_use(
         }
         return true;
     }
+    if id == "charms_%_chance_to_not_consume_charges" && value >= 0. {
+        let mut used = false;
+        for charm in items.iter_mut().filter(|f| f.slot == SlotKind::Charm) {
+            if charm.rolls.retain + value < 100. {
+                charm.rolls.retain += value;
+                used = true;
+            }
+        }
+        return used;
+    }
     if !id.contains("flask") || value < 0. {
         return false;
+    }
+    if let Some(guard_resource) = match id {
+        "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s" => Some("mana"),
+        "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use" => Some("life"),
+        _ => None,
+    } {
+        for item in items.iter_mut().filter(|f| f.slot == SlotKind::Flask) {
+            let resource = if item.base.life > 0 { "life" } else { "mana" };
+            if resource == guard_resource {
+                item.rolls.guard += value;
+                item.rolls.guard_slots += 1;
+            }
+        }
+        // Without a matching equipped flask, no flask use can occur and 0 Guard is granted.
+        return true;
     }
     let on_corpse = id.strip_circumfix("gain_X_", "_flask_charges_on_using_corpse");
     let mut used = false;
@@ -40,13 +65,12 @@ pub(in crate::calc) fn bind_use(
         let r = &mut item.rolls;
         match (id, resource) {
             _ if corpses && on_corpse == Some(resource) => r.charges_per_corpse += value,
-            ("using_mana_flask_grants_%_recovery_amount_as_guard_for_4s", "mana")
-            | ("gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use", "life") => {
-                r.guard += value
-            }
             ("life_recovery_from_flasks_also_recovers_mana_%", "life")
             | ("mana_recovery_from_flasks_also_recovers_life_%", "mana") => r.transfer += value,
             ("life_recovery_from_flasks_also_recovers_ward_%", "life") => r.ward += value,
+            ("life_recovery_from_flasks_applies_to_companions", "life") if value == 1. => {
+                r.companion_life = true
+            }
             ("rage_gained_on_life_flask_use", "life") => r.rage += value,
             ("gain_x_rage_on_life_flask_effect_ended_if_at_least_200_strength", "life") => {
                 r.rage_on_expiry += value
@@ -76,6 +100,12 @@ pub(super) const CROSS_RECOVERY: [&str; 2] = [
     "charm_recover_mana_equal_to_x%_of_life_flask_recovery_amount",
 ];
 
+pub(super) const WARD_GUARD_STATS: [&str; 3] = [
+    "local_unique_flask_lose_%_of_current_ward_when_flask_effect_ends",
+    "local_unique_flask_gain_%_of_lost_ward_as_guard_when_flask_effect_ends",
+    "local_unique_flask_lost_ward_gained_as_guard_duration_ms_when_flask_effect_ends",
+];
+
 impl Equipped<'_> {
     pub(in crate::calc) fn bind(&mut self, slot: &StatSlot) -> bool {
         let (id, v) = (slot.stat_id.as_str(), slot.value);
@@ -85,6 +115,14 @@ impl Equipped<'_> {
         let resource = if life { "life" } else { "mana" };
         let local = |prefix: &str| !charm && id.strip_prefix(prefix) == Some(resource);
         match id {
+            _ if life
+                && v.is_finite()
+                && v > 0.
+                && let Some(i) = WARD_GUARD_STATS.iter().position(|&s| s == id)
+                && r.ward_guard[i].is_none() =>
+            {
+                r.ward_guard[i] = Some(v);
+            }
             _ if v == 1. && local("local_flask_effect_not_removed_at_full_") => {
                 r.on_use.insert(format!("persists_at_full_{resource}"), 1.);
             }
@@ -146,8 +184,31 @@ impl Equipped<'_> {
             "local_charges_used_+%" => r.cost += v,
             "local_charges_added_+%" => r.gain += v,
             "local_flask_gain_X_charges_every_minute" if v >= 0.0 => r.generated += v,
+            "local_%_chance_to_gain_flask_charge_on_kill" if v >= 0.0 => {
+                r.charge_on_kill += v;
+            }
             "local_charm_duration_+%" if charm => r.duration += v,
+            "local_flask_duration_+%" if !charm => r.duration += v,
+            "local_flask_damage_taken_goes_to_life_over_4_seconds_%_during_effect"
+                if !charm && v > 0. =>
+            {
+                r.life_recoup += v
+            }
+            "local_flask_gain_x_rage_when_hit_during_effect" if !charm && v > 0. => {
+                r.rage_on_hit += v
+            }
+            "local_flask_no_inherent_rage_loss_during_effect" if !charm && v == 1. => {
+                r.on_use.insert("no_inherent_rage_loss".into(), 1.);
+            }
             "local_flask_amount_to_recover_+%" if !charm => r.recovery += v,
+            "local_flask_life_to_recover_+%" if life => r.recovery += v,
+            "local_flask_mana_to_recover_+%" if mana => r.recovery += v,
+            "local_flask_life_to_recover_+%_final" if life => {
+                r.recovery_more.0 *= (1.0 + v / 100.0).max(0.0);
+            }
+            "local_flask_always_drinking" if !charm && v == 1.0 => {
+                r.always_drinking = true;
+            }
             "local_flask_recovery_speed_+%" if !charm => r.rate += v,
             "local_flask_recovery_amount_%_to_recover_instantly" if !charm => r.instant += v,
             "local_flask_recovers_instantly" if !charm && v == 1.0 => r.instant = 100.0,

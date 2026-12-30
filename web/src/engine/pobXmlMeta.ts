@@ -74,6 +74,7 @@ export interface ParsedItemMeta {
     anoints: number[];
     grants: [radius: number, notable: boolean, stat: string, value: number][];
     unsupported: UnsupportedEntry[];
+    uniqueRadius?: boolean;
   };
 }
 

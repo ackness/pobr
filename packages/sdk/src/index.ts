@@ -193,6 +193,7 @@ export interface CoverageGate {
   modeled_slots: number;
   no_combat_slots: number;
   unsupported: UnsupportedEntry[];
+  excluded?: UnsupportedEntry[];
   ambiguous: string[];
 }
 
@@ -239,6 +240,8 @@ export interface FlaskReport {
 }
 
 export interface EvalReport {
+  linked_supports?: string[];
+  skill_level?: [string, number];
   skill_use?: Record<string, number>;
   flasks?: FlaskReport[];
   buff_stats?: Record<string, Record<string, number>>;
@@ -259,6 +262,7 @@ export interface BatchEvalResult {
   values: number[];
   complete: boolean[];
   unsupported_counts: number[];
+  excluded_counts?: number[];
   added_unsupported_counts: number[];
 }
 
@@ -504,6 +508,7 @@ export interface InspectReport {
     modeled_slots: number;
     no_combat_slots: number;
     unsupported_count: number;
+    excluded_count?: number;
     ambiguous_count: number;
     missing_scenario_inputs: string[];
     by_category: Record<string, number>;
@@ -543,6 +548,8 @@ export interface BuildDiffReport {
   target_complete: boolean;
   base_unsupported_count: number;
   target_unsupported_count: number;
+  base_excluded_count?: number;
+  target_excluded_count?: number;
   deltas: MetricDelta[];
   passives_added: number[];
   passives_removed: number[];

@@ -24,6 +24,10 @@ export interface BuildStageEntry extends NamedEntry {
   /** Rich multi-group skill metadata parsed from PoB2 XML or created in Skills panel. */
   skillGroups?: ParsedSkillGroup[];
   activeSkillGroupId?: string | null;
+  /** Remembered relative buff order across group toggles and weapon-set swaps. */
+  buffOrder?: string[];
+  /** Group-owned buff IDs explicitly removed from Active Buffs until their group is edited. */
+  suppressedBuffs?: string[];
   /** Rich PoE2 item cards (rarity, name, sockets, raw text) for PaperDoll & Item Vault. */
   vaultItems?: ParsedItemMeta[];
   slotItemIds?: Partial<Record<PaperSlotId, string>>;
@@ -118,6 +122,9 @@ const optionalNumber = (v: unknown) => v == null || Number.isFinite(v);
 const strings = (v: unknown) => Array.isArray(v) && v.every(isText);
 const stringPair = (v: unknown) => strings(v) && v.length === 2;
 const namedValue = (v: unknown) => Array.isArray(v) && v.length === 2 && isText(v[0]) && Number.isFinite(v[1]);
+const activeGemTuple = (v: unknown) =>
+  Array.isArray(v) && v.length === 3 && isText(v[0]) &&
+  Number.isInteger(v[1]) && v[1] >= 0 && v[1] <= 255 && isBoolean(v[2]);
 const indexedPair = (v: unknown) => Array.isArray(v) && v.length === 2 && Number.isInteger(v[0]);
 const numbers = (v: unknown, length: number) => Array.isArray(v) && v.length === length && v.every(Number.isFinite);
 const integers = (v: unknown) => Array.isArray(v) && v.every(Number.isInteger);
@@ -157,6 +164,7 @@ function validPacket(p: SourcePacket) {
   const source = p.provenance;
   const augments = source?.augments;
   if (augments != null && (!strings(augments.names) || !optionalText(augments.as_if) ||
+      !optionalText(augments.soul_core_as_well) || !optionalBoolean(augments.idol_bonded) ||
       !optionalMap(augments.effects, Number.isFinite))) return false;
   const charm = source?.charm;
   if (charm != null && (!Number.isInteger(charm.slot) || charm.slot < 1 || charm.slot > 6 ||
@@ -179,7 +187,8 @@ function validItem(item: ParsedItemMeta) {
       integers(item.storedJewel.anoints) &&
       Array.isArray(item.storedJewel.grants) && item.storedJewel.grants.every((g) =>
         Array.isArray(g) && g.length === 4 && Number.isFinite(g[0]) && isBoolean(g[1]) && isText(g[2]) && Number.isFinite(g[3])) &&
-      Array.isArray(item.storedJewel.unsupported) && item.storedJewel.unsupported.every(validUnsupported))) &&
+      Array.isArray(item.storedJewel.unsupported) && item.storedJewel.unsupported.every(validUnsupported) &&
+      optionalBoolean(item.storedJewel.uniqueRadius))) &&
     optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) &&
     optionalList(item.runes, isText) && optionalList(item.grantedSkills, isText) &&
     optionalText(item.sockets) && optionalText(item.importedSlot) && optionalText(item.diagnosticPrefix) && optionalMap(item.requirements, Number.isFinite) &&
@@ -226,16 +235,23 @@ function validStage(s: BuildStageEntry) {
     optionalList(b.supports, (support) => isText(support?.id) && validPacket(support.packet)) &&
     optionalList(b.socketed_jewels, (v) => indexedPair(v) && Array.isArray(v[1]) && v[1].every(validPacket)) &&
     optionalList(b.socketed_jewel_anoints, (v) => indexedPair(v) && integers(v[1])) &&
+    optionalList(b.unique_radius_jewel_sockets, (v) => Number.isInteger(v) && v >= 0 && v <= 0xffff_ffff) &&
     optionalList(b.life_reserved_groups, (v) => Array.isArray(v) && v.length === 3 &&
       isText(v[0]) && Number.isFinite(v[1]) && strings(v[2])) &&
-    optionalBoolean(b.skill_corrupted) && optionalList(b.active_buff_supports, stringPair) &&
-    [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports].every((v) => optionalList(v, isText)) &&
-    [b.linked_support_levels, b.active_buffs, b.active_buff_qualities].every((v) => optionalList(v, namedValue)) &&
+    optionalBoolean(b.skill_corrupted) && optionalBoolean(b.skill_detached_from_meta) &&
+    optionalList(b.active_buff_supports, stringPair) &&
+    optionalMap(b.buff_group_actives, strings) &&
+    [b.socketed_skills, b.socketed_supports, b.corrupted_buffs, b.linked_supports, b.linked_group_actives]
+      .every((v) => optionalList(v, isText)) &&
+    optionalList(b.linked_group_active_gems, activeGemTuple) &&
+    [b.linked_support_levels, b.linked_group_supports, b.active_buffs, b.active_buff_qualities]
+      .every((v) => optionalList(v, namedValue)) &&
     optionalList(s.weaponSetSlotIds, (set) => record(set) && optionalText(set.weapon1) && optionalText(set.weapon2) &&
       [set.w1Base, set.w2Base].every((v) => v === undefined || stringPair(v)) &&
       optionalList(set.unsupported, validUnsupported) &&
       optionalList(set.w1Packets, validPacket) && optionalList(set.w2Packets, validPacket)) &&
     optionalList(s.weaponSetNodes, integers) &&
+    optionalList(s.buffOrder, isText) && optionalList(s.suppressedBuffs, isText) &&
     optionalList(s.vaultItems, validItem) && optionalList(s.skillGroups, validGroup);
 }
 

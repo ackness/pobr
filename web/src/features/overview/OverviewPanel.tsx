@@ -14,11 +14,12 @@ import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useBuild, type RouteParams, type WorkbenchRoute } from "../../engine/BuildProvider";
+import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { heroDamageMetric } from "../../engine/presets";
 import { sourceToRoute } from "../../engine/routes";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { isReward } from "../../engine/questRewards";
-import type { MetricId } from "../../engine/types";
+import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
@@ -96,7 +97,9 @@ function SkillDamage({ fallback }: { fallback: string }) {
     const ownsMinion = gem.skillMinion || entry?.is_minion || entry?.types?.includes("Companion");
     const metric = ownsMinion ? damageMetric(combined, minion) : "combined_dps";
     const value = metric === "minion_dps" ? minion : combined;
-    const complete = current ? evalReport?.complete : row && row.complete && !row.unsupported;
+    const complete = current
+      ? Boolean(evalReport?.complete && coverageCounts(evalReport.coverage_gate).total === 0)
+      : Boolean(row && row.complete && !row.unsupported && !row.excluded);
     const rank = complete && value !== undefined ? value : -1;
     const sprite = resolveSkillSprite(manifest, gem.skillId, entry?.base_id);
     return { group, gem, index, current, metric, value, complete, rank, sprite };
@@ -245,6 +248,13 @@ function RemovalImpact({ hero }: { hero: DamageMetric }) {
   );
 }
 
+export function overviewSupportCount(
+  build: Pick<BuildSpec, "linked_supports" | "supports">,
+  report?: Pick<EvalReport, "linked_supports"> | null,
+): number {
+  return (report?.linked_supports ?? build.linked_supports ?? []).length + (build.supports?.length ?? 0);
+}
+
 export function OverviewPanel() {
   const { t } = useI18n();
   const {
@@ -256,7 +266,7 @@ export function OverviewPanel() {
   const main = build.skill_level?.[0];
   const gearCount = build.equipped_bases?.length ?? 0;
   const passiveCount = build.allocated_passives?.filter((id) => !isReward(id)).length ?? 0;
-  const supportCount = (build.linked_supports?.length ?? 0) + (build.supports?.length ?? 0);
+  const supportCount = overviewSupportCount(build, report);
   const steps: [TranslationKey, WorkbenchRoute, boolean][] = [
     ["overview.guideStepClass", "build", hasContent && !!build.class_name],
     ["overview.guideStepSkill", "skills", !!main],
@@ -333,7 +343,7 @@ export function OverviewPanel() {
     ? localizeMinion(minion, catalog?.minionById.get(minion)?.name ?? minion)
     : skill;
   const gate = report?.coverage_gate;
-  const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
+  const { unsupported, excluded, total: issues } = coverageCounts(gate);
   const complete = report?.complete && !issues;
 
   function link(route: WorkbenchRoute, text: string, color = "text-primary", params?: RouteParams) {
@@ -392,7 +402,9 @@ export function OverviewPanel() {
     }), "items"]);
   }
   if (report && !complete) {
-    const text = issues ? t("overview.diagIncomplete", { count: issues }) : t("plan.incomplete");
+    const text = unsupported > 0 && excluded === 0
+      ? t("overview.diagIncomplete", { count: unsupported })
+      : formatCoverageLabel(t, complete, unsupported, excluded);
     warnings.push(["coverage", text, "calcs", { tab: "coverage" }]);
   }
 
@@ -423,7 +435,17 @@ export function OverviewPanel() {
           <div className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
             <span>{t("overview.importBanner")}</span>
             {link("config", t("overview.importBannerConfig"))}
-            {issues > 0 && link("calcs", t("overview.importBannerUnmodeled", { count: issues }), "text-warning", { tab: "coverage" })}
+            {issues > 0 &&
+              link(
+                "calcs",
+                unsupported > 0 && excluded === 0
+                  ? t("overview.importBannerUnmodeled", { count: unsupported })
+                  : formatCoverageLabel(t, complete, unsupported, excluded),
+                coverageTone(complete, unsupported, excluded) === "neutral"
+                  ? "text-fg-subtle"
+                  : "text-warning",
+                { tab: "coverage" },
+              )}
           </div>
           <Button
             variant="ghost" size="icon" aria-label={t("import.close")} onClick={() => setDismissed(importSummary)}
@@ -492,11 +514,12 @@ export function OverviewPanel() {
               title={t("results.coverageTitle")}
               action={link("calcs", t("results.inspectCoverage"), "text-primary", { tab: "coverage" })}
             >
-              <dl className="grid grid-cols-3 gap-2 text-center">
+              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                 {([
                   ["results.modeledSlots", gate.modeled_slots, "text-positive"],
                   ["results.noCombatSlots", gate.no_combat_slots, "text-fg-subtle"],
-                  ["plan.incomplete", issues, complete ? "text-positive" : "text-warning"],
+                  ["results.excludedSlots", excluded, excluded > 0 ? "text-fg-subtle" : "text-positive"],
+                  ["plan.incomplete", unsupported, unsupported > 0 ? "text-warning" : "text-positive"],
                 ] as const).map(([key, count, color]) => (
                   <div key={key} className="rounded-app-sm bg-surface-raised/60 px-1.5 py-2">
                     <dt className="text-[0.6875rem] text-muted">{t(key)}</dt>

@@ -2,6 +2,31 @@
 use crate::TargetSel;
 use crate::calc::{ModStore, StatSnapshot, area_radius, enemy_debuff_mult};
 
+fn settle_redblade_ferocity(snap: &mut StatSnapshot, mods: &ModStore) {
+    use crate::{ConditionKey as C, ModKey as K, ScenarioVar as V, TagMask as T, rules::NamedBuff};
+    let (dur, thresh, clear) = {
+        let p = mods.view(TargetSel::Player, snap);
+        let dur = p.base(K::NamedBuffDuration(NamedBuff::RedbladeFerocity), T::NONE);
+        let thresh = p.base(K::RedbladePowerThreshold, T::WARCRY);
+        if dur <= 0. || thresh <= 0. {
+            snap.conditions.remove(&C::RedbladeFerocity);
+            return;
+        }
+        let clear = snap
+            .vars
+            .get(&V::WarcryPower)
+            .is_some_and(|&raw| p.warcry_power(raw, T::WARCRY) < thresh);
+        (dur * p.mult(K::BuffDuration, T::NONE), thresh, clear)
+    };
+    if clear {
+        snap.conditions.remove(&C::RedbladeFerocity);
+    }
+    snap.skill_use.extend([
+        ("redblade_ferocity_power_threshold".into(), thresh),
+        ("redblade_ferocity_duration_seconds".into(), dur),
+    ]);
+}
+
 // A hit grants a debuff for subsequent events. Never assume a first hit has already landed.
 pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     use crate::{ConditionKey as C, FlagId as F, ModKey as K, ScenarioVar as V, TagMask as T};
@@ -20,7 +45,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         let types = [T::FIRE, T::COLD, T::LIGHTNING, T::CHAOS]
             .into_iter()
             .filter(|&t| p.flag(F::BrokenArmourHits, t))
-            .fold(T::PHYS, T::union);
+            .fold(T::PHYS, T::or);
         let effect = p.mult(K::BrokenArmourEffect, T::NONE);
         let sunder = if snap.has_cond(C::EnemyArmourSundered) {
             p.base(K::BrokenArmourEffect, T::NONE).max(25.)
@@ -44,6 +69,17 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         C::EnemyInPresence,
         snap.enemy_distance.is_none_or(|d| d <= radius * 10.),
     );
+    settle_redblade_ferocity(snap, mods);
+    let maim_unpin_time = mods
+        .view(TargetSel::Player, snap)
+        .base(K::MaimAfterUnpinSeconds, T::PIN)
+        * snap.debuff_duration;
+    if maim_unpin_time > 0.
+        && !snap.has_cond(C::EnemyPinned)
+        && snap.within(V::SecondsSinceEnemyUnpinned, maim_unpin_time)
+    {
+        snap.conditions.insert(C::EnemyMaimed);
+    }
     if active {
         snap.conditions.insert(C::EnemyWasting);
     }
@@ -70,6 +106,13 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         p.base(K::HinderMagnitude, T::NONE)
     } * p.mult(K::SlowPotency, T::HINDER)
         * enemy_debuff_mult(&snap.conditions);
+    let jagged_eff = p.mult(K::JaggedGroundEffect, T::NONE);
+    let jagged_slow = if jagged_eff != 1. {
+        // GameConstants.JaggedGroundMagnitude = -40%.
+        40. * jagged_eff * p.mult(K::SlowPotency, T::NONE) * enemy_debuff_mult(&snap.conditions)
+    } else {
+        0.
+    };
     let guaranteed =
         |tag, seconds| can_hit && snap.after_hit(seconds) && p.chance_on_hit(T::NONE, tag) >= 1.;
     let exposure =
@@ -112,14 +155,25 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let crit = p.mult(K::EnemyCritChance, T::NONE);
     let cannot_inflict = p.flag(F::EnemyCannotInflictElementalAilments, T::NONE);
     let no_recharge = p.flag(F::EnemyCannotRechargeEs, T::NONE);
+    let unlucky_crit = p.flag(F::EnemyCritChanceUnlucky, T::NONE);
+    let infinite_curses = p.flag(F::InfiniteCurseDuration, T::CURSE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
     let blind_effect = p.mult(K::BlindEffect, T::BLIND);
+    let monster_power = p
+        .entries(K::WarcryPower, T::WARCRY)
+        .filter(|e| {
+            e.mode == crate::AggMode::More
+                && e.tags
+                    .contains(&crate::ModTag::Cond(C::EnemyInPresence, false))
+        })
+        .filter_map(|e| p.entry_value(e))
+        .fold(1., |acc, v| acc * (1. + v / 100.).max(0.));
     let stacks = snap.var(V::WitheredStacks);
     if stacks > 0. {
         let hits = [T::CHAOS, T::FIRE]
             .into_iter()
             .filter(|&t| p.flag(F::WitheredHits, t))
-            .fold(T::NONE, T::union);
+            .fold(T::NONE, T::or);
         snap.withered_pct = stacks * (5. * p.mult(K::WitheredEffect, T::NONE)).floor();
         snap.withered_hits = hits;
     }
@@ -143,6 +197,9 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     if limit != 1 || snap.conditions.contains(&C::EnemyCursedByYou) {
         row.insert("curse_limit".into(), limit as f64);
     }
+    if infinite_curses {
+        row.insert("curses_never_expire".into(), 1.);
+    }
     if collect {
         row.insert("stealth_pickup_radius_m".into(), radius);
     }
@@ -158,6 +215,9 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     if hinder > 0. {
         row.insert("hinder_slow_pct".into(), hinder);
     }
+    if jagged_slow > 0. {
+        row.insert("jagged_ground_slow_pct".into(), jagged_slow);
+    }
     if wasting {
         row.insert("abyssal_wasting_seconds".into(), wasting_time);
         row.insert("abyssal_wasting_regen_reduction_pct".into(), penalty);
@@ -168,10 +228,17 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     if no_recharge {
         row.insert("enemy_es_recharge_mult".into(), 0.);
     }
+    if unlucky_crit {
+        row.insert("enemy_crit_chance_unlucky".into(), 1.);
+    }
     if blind != 4. || snap.vars.contains_key(&V::SecondsSinceBlindingTarget) {
         row.insert("blind_duration_seconds".into(), blind);
     }
+    if maim_unpin_time > 0. {
+        row.insert("maim_after_unpin_seconds".into(), maim_unpin_time);
+    }
     for (name, multiplier) in [
+        ("enemy_monster_power_mult", monster_power),
         ("enemy_life_regen_mult", regen),
         ("enemy_crit_chance_mult", crit),
     ] {

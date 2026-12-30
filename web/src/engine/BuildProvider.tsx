@@ -118,7 +118,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     localizeBase,
     locale,
   );
-  const edits = useBuildEdits(workspace, equipment.decodeItemText, variant);
+  const edits = useBuildEdits(workspace, equipment.decodeItemText, variant, catalog);
   const { library, insertBuild } = useLibrary(workspace, resetAnalysis);
   const navigate = useCallback((route: WorkbenchRoute, rawParams?: RouteParams) => {
     const params = sanitizeRouteParams(route, rawParams);

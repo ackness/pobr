@@ -5,10 +5,17 @@ import { useI18n } from "../../i18n";
 import { scenarioFieldLabel } from "../scenario/fields";
 import { inspectSources, type Source } from "./attribution";
 
-const REASON_LABELS: Record<string, [string, string, string]> = {
+export const REASON_LABELS: Record<string, [string, string, string]> = {
   in_game_random_effect: ["Cannot model an unknown in-game roll", "无法建模，游戏内随机结果未知", "無法建模，遊戲內隨機結果未知"],
   complex_mechanic: ["Complex to model, requires combat history", "比较复杂的建模，需追踪战斗过程", "較複雜的建模，需追蹤戰鬥過程"],
   inhibited_infusion: ["A support prevents the infusion this part requires", "辅助效果禁止消耗此技能阶段所需的灌注", "輔助效果禁止消耗此技能階段所需的灌注"],
+  inhibited_life_cost: ["Eternal Life prevents paying life costs while you have Energy Shield", "拥有能量护盾时，永恒的生命阻止支付生命消耗", "擁有能量護盾時，永生阻止支付生命消耗"],
+  unmodeled_full_es_bypass: ["Eternal Life with 100% Energy Shield bypass is not modeled", "暂未建模永恒的生命搭配 100% 穿透能量护盾", "暫未建模永生搭配 100% 穿透能量護盾"],
+  missing_shade_source: ["No active Shade skill to take redirected damage", "缺少可分担伤害的幽影技能", "缺少可分擔傷害的幽影技能"],
+  ambiguous_shade_redirect: ["Multiple Shade skills cannot share one damage redirect", "多个幽影技能同时存在，无法确定伤害分担目标", "多個幽影技能同時存在，無法確定傷害分擔目標"],
+  missing_companion_source: ["No active Companion to take redirected damage", "缺少可分担伤害的伙伴", "缺少可分擔傷害的夥伴"],
+  unmodeled_companion_redirect: ["Damage redirect to this Companion is not modeled", "暂未建模向该伙伴分担的伤害", "暫未建模向該夥伴分擔的傷害"],
+  ambiguous_companion_redirect: ["Multiple Companions cannot share one damage redirect", "多个伙伴同时存在，无法确定伤害分担目标", "多個夥伴同時存在，無法確定傷害分擔目標"],
   unmapped_stat_id: ["Unmapped stat", "未建规则映射", "未建規則映射"],
   ambiguous_affinity_tags: ["Item tags cannot confirm the next Affinity tier", "装备标签不足以确认下一档亲和", "裝備標籤不足以確認下一階親和"],
   missing_affinity_selection: ["Reimport to recover the Affinity selection", "请重新导入以恢复亲和选择", "請重新匯入以還原親和選擇"],
@@ -16,6 +23,7 @@ const REASON_LABELS: Record<string, [string, string, string]> = {
   missing_mote_limit: ["Missing Essence of Virtue", "缺少美德壁垒的升华来源", "缺少高尚禦盾的昇華來源"],
   orphan_socket_grants: ["Augments have no equipped base", "增幅物缺少已装备的底材", "增幅物缺少已裝備的基底"],
   unknown_socket_grants: ["Cannot verify socket bonuses", "无法确认插槽加成", "無法確認插槽加成"],
+  unverified_socket_grants: ["Cannot verify socketed augment bonuses", "无法验证插槽增幅物加成", "無法驗證插槽增幅物加成"],
   missing_flask_source: ["Required flask missing", "缺少对应药剂", "缺少對應藥劑"],
   missing_flask_rarity: ["Life Flask rarity is unknown", "缺少生命药剂的稀有度", "缺少生命藥劑的稀有度"],
   conflicting_flask_rarity: ["Conflicting Life Flask rarities", "生命药剂稀有度信息冲突", "生命藥劑稀有度資訊衝突"],
@@ -35,6 +43,7 @@ const REASON_LABELS: Record<string, [string, string, string]> = {
   unmodeled_alternate_tree: ["Jewel changes to the passive tree are not simulated", "尚未模拟该珠宝对天赋树的改写", "尚未模擬此珠寶對天賦樹的改寫"],
   unmodeled_nightguard_mana_order: ["Nightguard excluded when mana also takes damage before life", "魔力先于生命承伤时，暂不计入夜卫防护", "魔力先於生命承受傷害時，暫不計入夜禦防護"],
   invalid_event_input: ["Invalid event amount or elapsed time", "事件数值或经过的时间无效", "事件數值或經過的時間無效"],
+  invalid_cull_threshold: ["Guaranteed culling threshold reaches 100% of enemy life", "必杀斩杀阈值达到敌人 100% 生命，缺少血量输入时稳态 DPS 无界", "必殺斬殺門檻達到敵人 100% 生命，缺少血量輸入時穩態 DPS 無界"],
   unverified_armour_overlap: ["Multiple armour defence values apply. Preview uses the highest.", "多种护甲防御比例同时生效，暂按最高值预览", "多種護甲防禦比例同時生效，暫以最高值預覽"],
   unmodeled_curse_stat: ["Curse stat", "诅咒额外属性", "詛咒額外屬性"],
   unmatched_item_line: ["Unmatched text", "文本未匹配", "文字未匹配"],

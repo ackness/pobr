@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useBuild } from "../../engine/BuildProvider";
+import { coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatMetricValue } from "../../engine/format";
 import { useI18n } from "../../i18n";
 import { damageGroups, DPS_COLUMNS, fullDps } from "./fullDps";
@@ -54,12 +55,18 @@ export function FullDpsView() {
                       {formatMetricValue(m, row?.values[i])}
                     </td>
                   ))}
-                  <td className={row && !row.complete ? "text-warning" : ""}>
+                  <td
+                    className={
+                      row && !row.complete
+                        ? coverageTone(row.complete, row.unsupported, row.excluded) === "neutral"
+                          ? "text-fg-subtle"
+                          : "text-warning"
+                        : ""
+                    }
+                  >
                     {!row
                       ? "—"
-                      : row.complete
-                        ? t("topbar.coverageComplete")
-                        : t("topbar.coverageIncomplete", { count: row.unsupported })}
+                      : formatCoverageLabel(t, row.complete, row.unsupported, row.excluded)}
                   </td>
                 </tr>
               );

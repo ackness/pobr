@@ -212,6 +212,7 @@ export interface BuildSpec {
   socketed_jewel_anoints?: Array<[number, number[]]>;
   rune_slots?: Array<[string, string]>;
   radius_jewel_grants?: Array<[number, number, boolean, string, number]>;
+  unique_radius_jewel_sockets?: number[];
   life_reserved_groups?: Array<[string, number, string[]]>;
   use_max_charges?: [boolean, boolean, boolean];
   skill_level?: [string, number] | null;
@@ -223,13 +224,18 @@ export interface BuildSpec {
   skill_parent?: string;
   skill_quality?: number;
   skill_corrupted?: boolean;
+  skill_detached_from_meta?: boolean;
   corrupted_buffs?: string[];
   skill_set_index?: number;
   linked_supports?: string[];
   linked_support_levels?: Array<[string, number]>;
+  linked_group_actives?: string[];
+  linked_group_active_gems?: Array<[string, number, boolean]>;
+  linked_group_supports?: Array<[string, number]>;
   active_buffs?: Array<[string, number]>;
   active_buff_qualities?: Array<[string, number]>;
   active_buff_supports?: Array<[string, string]>;
+  buff_group_actives?: Record<string, string[]>;
   active_minion?: [string, number, number] | null;
   squire_weapons?: WeaponSpec[];
   has_squire?: boolean;
@@ -255,7 +261,13 @@ export interface SourceDomain {
 
 export interface SourceProvenance {
   counts_corrupted_item?: boolean;
-  augments?: { names: string[]; as_if?: string; effects?: Record<string, number> };
+  augments?: {
+    names: string[];
+    as_if?: string;
+    soul_core_as_well?: string;
+    idol_bonded?: boolean;
+    effects?: Record<string, number>;
+  };
   charm?: { slot: number; quality: number; unique?: boolean };
   ring?: number;
   rolls?: number[];
@@ -302,9 +314,13 @@ export type SimulationPatch =
       trigger_group?: BuildSpec["trigger_group"];
       skill_quality: number;
       skill_corrupted?: boolean;
+      skill_detached_from_meta?: boolean;
       skill_set_index: number;
       linked_supports: string[];
       linked_support_levels: Array<[string, number]>;
+      linked_group_actives?: string[];
+      linked_group_active_gems?: Array<[string, number, boolean]>;
+      edit_active_group?: boolean;
       active_minion?: BuildSpec["active_minion"];
       has_squire: boolean;
     }

@@ -469,4 +469,526 @@ fn wegame_sceptre_augments_corrupted_ring3_and_multiline_bonded_entry() {
         &[Spirit, FireRes],
     ));
     common::approx(with_r3.metrics[&FireRes] - without_r3.metrics[&FireRes], 5.);
+
+    // 3. WeGame JSON import of Fox Idol + Hawk Idol + socketed effect + Conqueror's Demand
+    //    normalizes augments, grants Hawk Idol's scaled Bonded Cold Res, and avoids affinity ambiguity.
+    let fox_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [
+            { "baseType": "狐狸雕像" },
+            { "baseType": "鹰隼雕像" }
+          ],
+          "runeMods": [
+            "[Deflect|偏转值]提高 16%",
+            "纽带：所有技能宝石品质 +5%",
+            "纽带：冰霜抗性 +12%",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [
+            { "description": "+50 [Life|生命]上限" },
+            { "description": "镶嵌的[Augment|增幅器]物品效果提高 60%" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let mut fox_imp = import_wegame_json(fox_wg, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        fox_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        fox_imp.build.import_unsupported
+    );
+    let attack_tag = pack.affinities.tags["attack"];
+    let assault_key =
+        pack.affinities.choices["unique_jewel_conquerors_demand_lesser_affinity_selection"]
+            .iter()
+            .find(|(_, grant)| grant.tag == attack_tag)
+            .map(|(&key, _)| f64::from(key))
+            .expect("Lesser Assault Affinity");
+    fox_imp.build.packets.push(pobr_core::SourcePacket {
+        instance_id: pobr_core::SourceInstanceId("jewel_aff".into()),
+        domain: pobr_core::SourceDomain::Item {
+            slot: pobr_core::SlotKind::Jewel,
+            is_local_section: false,
+        },
+        slots: vec![pobr_core::StatSlot {
+            stat_id: "unique_jewel_conquerors_demand_lesser_affinity_selection".into(),
+            value: assault_key,
+            is_local: false,
+        }],
+        provenance: Default::default(),
+    });
+    let fox_rep = common::checked(
+        Session::open_with_pack(fox_imp.build, pack.clone())
+            .unwrap()
+            .eval(&[ColdRes, MaxEs]),
+    );
+    // Hawk Idol Bonded (+12% Cold Res) scaled by +60% socketed augment effect -> trunc(12 * 1.6) = +19%
+    // on top of the imported -60% elemental resistance penalty.
+    common::approx(fox_rep.metrics[&ColdRes], -60. + 19.);
+}
+
+#[test]
+fn wegame_sceptre_rabbit_idol_scaled_augment_keeps_spirit() {
+    let (pack, zh, decoder) = &*DATA;
+    // Rabbit Idol ("狡兔雕像" in zh-CN) grants +15% local Spirit on sceptres;
+    // scaled by +60% augment effect -> +24%. Must normalize before stripping local_spirit_+%!
+    let sample = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "骑士" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "baseType": "预兆权杖",
+          "frameType": 2,
+          "properties": [{ "type": 25, "values": [["184", 1]] }],
+          "socketedItems": [{ "baseType": "狡兔雕像" }],
+          "runeMods": ["该装备[Spirit|精魂]提高 24%"],
+          "explicitMods": ["镶嵌的[Augment|增幅器]物品效果提高 60%"]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let imp = import_wegame_json(sample, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    assert!(
+        imp.build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some()),
+        "scaled Rabbit Idol sceptre must retain normalized augments"
+    );
+    let rep = common::checked(common::eval_pack(pack, imp.build, &[Spirit]));
+    common::approx(rep.metrics[&Spirit], 184.);
+}
+
+#[test]
+fn wegame_fox_idol_unscaled_validation_roundtrip_and_forged_provenance_rejection() {
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Valid unscaled Fox Idol + Hawk Idol normalizes cleanly, grants +12% ColdRes,
+    //    and survives JSON round-trip identically.
+    let valid_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [
+            { "baseType": "狐狸雕像" },
+            { "baseType": "鹰隼雕像" }
+          ],
+          "runeMods": [
+            "[Deflect|偏转值]提高 10%",
+            "纽带：所有技能宝石品质 +5%",
+            "纽带：冰霜抗性 +12%",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let imp = import_wegame_json(valid_wg, pack, Some(zh), decoder).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    let r1 = common::checked(common::eval_pack(pack, imp.build.clone(), &[ColdRes]));
+    common::approx(r1.metrics[&ColdRes], -60. + 12.);
+    let roundtrip: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
+    let r2 = common::checked(common::eval_pack(pack, roundtrip, &[ColdRes]));
+    common::approx(r2.metrics[&ColdRes], -60. + 12.);
+
+    // 2. Unscaled 1x Fox Idol with 2x NON_FOX_IDOLS markers must fail closed with unverified_socket_grants.
+    let dup_marker_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [{ "baseType": "狐狸雕像" }],
+          "runeMods": [
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let dup_imp = import_wegame_json(dup_marker_wg, pack, Some(zh), decoder).unwrap();
+    let dup_r = common::eval_pack(pack, dup_imp.build, &[ColdRes]);
+    common::assert_reason(&dup_r, "unverified_socket_grants");
+
+    // 3. Forged serialized `idol_bonded: true` on a Hawk-Idol-only robe fails closed with zero ColdRes bonus.
+    let hawk_only_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [{ "baseType": "鹰隼雕像" }],
+          "runeMods": [
+            "[Deflect|偏转值]提高 10%",
+            "纽带：冰霜抗性 +12%"
+          ],
+          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let hawk_imp = import_wegame_json(hawk_only_wg, pack, Some(zh), decoder).unwrap();
+    let mut raw_json: serde_json::Value = serde_json::to_value(&hawk_imp.build).unwrap();
+    for pkt in raw_json["packets"].as_array_mut().unwrap() {
+        if let Some(aug) = pkt["provenance"]["augments"].as_object_mut() {
+            aug.insert("idol_bonded".into(), serde_json::Value::Bool(true));
+        }
+    }
+    let forged_build: pobr_core::BuildSpec = serde_json::from_value(raw_json).unwrap();
+    let forged_r = common::eval_pack(pack, forged_build, &[ColdRes]);
+    common::assert_reason(&forged_r, "unverified_socket_grants");
+    common::approx(forged_r.metrics[&ColdRes], -60.);
+
+    // 4. Forged same-item_class redirect on rare Vile Robe fails closed at import time before
+    //    mutating socketed rune values.
+    let forged_redirect_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [{ "baseType": "阿兹卡帕的灵核" }],
+          "runeMods": ["被击败的敌人掉落的金币数量提高 10%"],
+          "explicitMods": [
+            { "description": "镶嵌的[SoulCore|灵核]效果提高 100%" },
+            { "description": "该物品如同手部装备一样从镶嵌的[SoulCore|灵核]中获得加成" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let redirect_imp = import_wegame_json(forged_redirect_wg, pack, Some(zh), decoder).unwrap();
+    assert!(
+        redirect_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        redirect_imp.build.import_unsupported
+    );
+    let gold_slot = redirect_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("forged WeGame rune slot preserved unmutated");
+    common::approx(gold_slot.value, 10.);
+
+    // 5. Mixing WeGame chest (`wg_item:*`) and UI chest (`ui_slot:bodyarmour`) augment packets on
+    //    the same physical Body Armour slot fails closed without granting or doubling Fox + Hawk ColdRes.
+    let mut mixed_wg_ui = imp.build.clone();
+    let ui_fox_hawk: pobr_core::Augments =
+        serde_json::from_str(r#"{"names":["Fox Idol","Hawk Idol"],"idol_bonded":true}"#).unwrap();
+    mixed_wg_ui.packets.push(pobr_core::SourcePacket {
+        domain: pobr_core::SourceDomain::Clipboard {
+            locale: pobr_core::LocaleCode::En,
+            slot: pobr_core::SlotKind::Armour,
+        },
+        provenance: pobr_core::Provenance {
+            entity_id: "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame".into(),
+            augments: Some(Box::new(ui_fox_hawk)),
+            mod_tags: Some("".into()),
+            ..Default::default()
+        },
+        ..common::item_pkt("ui_slot:bodyarmour", pobr_core::SlotKind::Armour, &[])
+    });
+    let r_mixed_wg_ui = common::eval_pack(pack, mixed_wg_ui, &[ColdRes]);
+    assert!(!r_mixed_wg_ui.complete);
+    common::assert_reason(&r_mixed_wg_ui, "unverified_socket_grants");
+    common::approx(r_mixed_wg_ui.metrics[&ColdRes], -60.);
+
+    // 6. `献祭盛装` (`Sacrificial Regalia`) with missing `frameType` (`unique: None`) rejects
+    //    Atziri's Splendour redirect and preserves `10%` gold unmutated, whereas explicit
+    //    `frameType: 3` (`unique: Some(true)`) scales `10% -> 20%` and evaluates `complete == true`
+    //    across JSON round-trip.
+    let make_regalia_wg = |frame_field: &str| {
+        format!(
+            r#"{{
+              "format": "wegame",
+              "version": 1,
+              "role": {{ "level": 90, "class_name": "女巫" }},
+              "equipments": [
+                {{
+                  "inventoryId": "BodyArmour",
+                  "baseType": "献祭盛装"{frame_field},
+                  "properties": [{{ "type": 18, "values": [["700", 1]] }}],
+                  "socketedItems": [{{ "baseType": "阿兹卡帕的灵核" }}],
+                  "runeMods": ["被击败的敌人掉落的金币数量提高 10%"],
+                  "explicitMods": [
+                    {{ "description": "镶嵌的[SoulCore|灵核]效果提高 100%" }},
+                    {{ "description": "该物品如同手部装备一样从镶嵌的[SoulCore|灵核]中获得加成" }}
+                  ]
+                }}
+              ],
+              "talent_tree": {{ "hashes": [] }},
+              "skills": []
+            }}"#
+        )
+    };
+    let missing_ft_imp = import_wegame_json(&make_regalia_wg(""), pack, Some(zh), decoder).unwrap();
+    assert!(
+        missing_ft_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        missing_ft_imp.build.import_unsupported
+    );
+    let unmutated_gold = missing_ft_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("missing-frameType rune slot preserved unmutated");
+    common::approx(unmutated_gold.value, 10.);
+    let r_missing_ft = common::eval_pack(pack, missing_ft_imp.build, &[MaxEs]);
+    assert!(!r_missing_ft.complete);
+    common::assert_reason(&r_missing_ft, "unverified_socket_grants");
+
+    let unique_ft_imp = import_wegame_json(
+        &make_regalia_wg(r#", "frameType": 3"#),
+        pack,
+        Some(zh),
+        decoder,
+    )
+    .unwrap();
+    assert!(
+        unique_ft_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        unique_ft_imp.build.import_unsupported
+    );
+    let scaled_gold = unique_ft_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("unique Atziri's Splendour scaled gold slot");
+    common::approx(scaled_gold.value, 20.);
+    let unique_ft_rt: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&unique_ft_imp.build).unwrap()).unwrap();
+    common::checked(common::eval_pack(pack, unique_ft_rt, &[MaxEs]));
+
+    // 7. All-consumed unique `华饰之盔` (`The Bringer of Rain`, `frameType: 3`) preserves
+    //    `unique: Some(true)` on its empty augment marker packet, while missing `frameType` rejects.
+    let make_bor_wg = |frame_field: &str| {
+        format!(
+            r#"{{
+              "format": "wegame",
+              "version": 1,
+              "role": {{ "level": 90, "class_name": "战士" }},
+              "equipments": [
+                {{
+                  "inventoryId": "Helm",
+                  "baseType": "华饰之盔"{frame_field},
+                  "properties": [{{ "type": 16, "values": [["600", 1]] }}],
+                  "socketedItems": [
+                    {{ "baseType": "狐狸雕像" }},
+                    {{ "baseType": "鹰隼雕像" }}
+                  ],
+                  "runeMods": [
+                    "[Deflect|偏转值]提高 10%",
+                    "纽带：所有技能宝石品质 +5%",
+                    "纽带：冰霜抗性 +12%",
+                    "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+                  ],
+                  "explicitMods": [
+                    {{ "description": "此物品可作为胸甲获得镶嵌物的加成" }}
+                  ]
+                }}
+              ],
+              "talent_tree": {{ "hashes": [] }},
+              "skills": []
+            }}"#
+        )
+    };
+    let bor_none_wg = import_wegame_json(&make_bor_wg(""), pack, Some(zh), decoder).unwrap();
+    assert!(
+        bor_none_wg
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        bor_none_wg.build.import_unsupported
+    );
+    let r_bor_none = common::eval_pack(pack, bor_none_wg.build, &[ColdRes]);
+    assert!(!r_bor_none.complete);
+    common::assert_reason(&r_bor_none, "unverified_socket_grants");
+    common::approx(r_bor_none.metrics[&ColdRes], -60.);
+
+    let bor_unique_wg =
+        import_wegame_json(&make_bor_wg(r#", "frameType": 3"#), pack, Some(zh), decoder).unwrap();
+    assert!(
+        bor_unique_wg.build.import_unsupported.is_empty(),
+        "{:?}",
+        bor_unique_wg.build.import_unsupported
+    );
+    let r_bor_unique = common::checked(common::eval_pack(pack, bor_unique_wg.build, &[ColdRes]));
+    common::approx(r_bor_unique.metrics[&ColdRes], -60. + 12.);
+
+    // With Fox-Idol-only all-consumed lines, the empty marker packet preserves `unique: Some(true)`.
+    let bor_fox_only_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "战士" },
+      "equipments": [
+        {
+          "inventoryId": "Helm",
+          "baseType": "华饰之盔",
+          "frameType": 3,
+          "properties": [{ "type": 16, "values": [["600", 1]] }],
+          "socketedItems": [{ "baseType": "狐狸雕像" }],
+          "runeMods": [
+            "纽带：所有技能宝石品质 +5%",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [
+            { "description": "此物品可作为胸甲获得镶嵌物的加成" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let bor_empty_wg = import_wegame_json(bor_fox_only_wg, pack, Some(zh), decoder).unwrap();
+    assert!(
+        bor_empty_wg.build.import_unsupported.is_empty(),
+        "{:?}",
+        bor_empty_wg.build.import_unsupported
+    );
+    let wg_marker = bor_empty_wg
+        .build
+        .packets
+        .iter()
+        .find(|p| p.provenance.augments.is_some())
+        .expect("WeGame empty augment marker preserved");
+    assert!(wg_marker.slots.is_empty());
+    assert_eq!(wg_marker.provenance.unique, Some(true));
+    let bor_empty_wg_rt: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&bor_empty_wg.build).unwrap()).unwrap();
+    common::checked(common::eval_pack(pack, bor_empty_wg_rt, &[ColdRes]));
+}
+
+#[test]
+fn wegame_non_sceptre_weapon_spirit_and_soul_core_scaling() {
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Striking Spear implicit `+20 [Spirit|精魂]` resolves globally on WeGame import.
+    let spear = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "骑士" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "baseType": "精标长矛",
+          "frameType": 2,
+          "implicitMods": ["+20 [Spirit|精魂]"],
+          "explicitMods": []
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let spear_imp = import_wegame_json(spear, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        spear_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        spear_imp.build.import_unsupported
+    );
+    let spear_rep = common::checked(common::eval_pack(pack, spear_imp.build, &[Spirit]));
+    common::approx(spear_rep.metrics[&Spirit], 20.);
+
+    // 2. Giant Maul + Soul Core of Azcapa: unscaled yields 15, scaled (+100% Soul Core effect)
+    //    yields 30 for both raw (`+15`) and pre-scaled (`+30`) displayed rune lines.
+    for (explicit, rune, expected) in [
+        ("", "+15 [Spirit|精魂]", 15.),
+        (
+            r#""镶嵌的[SoulCore|灵核]效果提高 100%""#,
+            "+15 [Spirit|精魂]",
+            30.,
+        ),
+        (
+            r#""镶嵌的[SoulCore|灵核]效果提高 100%""#,
+            "+30 [Spirit|精魂]",
+            30.,
+        ),
+    ] {
+        let maul = format!(
+            r#"{{
+              "format": "wegame",
+              "version": 1,
+              "role": {{ "level": 90, "class_name": "骑士" }},
+              "equipments": [
+                {{
+                  "inventoryId": "Weapon",
+                  "baseType": "伟岸巨锤",
+                  "frameType": 2,
+                  "socketedItems": [{{ "baseType": "阿兹卡帕的灵核" }}],
+                  "runeMods": ["{rune}"],
+                  "explicitMods": [{explicit}]
+                }}
+              ],
+              "talent_tree": {{ "hashes": [] }},
+              "skills": []
+            }}"#
+        );
+        let imp = import_wegame_json(&maul, pack, Some(zh), decoder).unwrap();
+        assert_eq!(
+            imp.summary.unmatched_item_lines, 0,
+            "{:?}",
+            imp.build.import_unsupported
+        );
+        let rep = common::checked(common::eval_pack(pack, imp.build, &[Spirit]));
+        common::approx(rep.metrics[&Spirit], expected);
+    }
 }

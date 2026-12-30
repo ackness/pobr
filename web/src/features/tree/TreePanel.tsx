@@ -21,6 +21,7 @@ import { cn } from "../../components/ui/cn";
 import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
+import { coverageCounts } from "../../engine/coverage";
 import { formatDelta } from "../../engine/format";
 import { isAllocatablePlannerNode, isVisibleTreeNode } from "../../engine/passiveGraph";
 import { heroDamageMetric } from "../../engine/presets";
@@ -127,7 +128,7 @@ export function TreePanel() {
   const [includeSmall, setIncludeSmall] = useState(false);
   const [selectedMetric, setMetric] = useState<MetricId>();
   const gate = evalReport?.coverage_gate;
-  const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
+  const { total: issues } = coverageCounts(gate);
   const metrics = evalReport?.metrics;
   const metric = selectedMetric ?? heroDamageMetric(metrics);
 

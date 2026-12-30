@@ -1017,7 +1017,7 @@ fn codex_minion_and_pack_validation_regressions() {
 #[test]
 fn squire_companion_xml_import_and_equipment_calculation() {
     let pack = load_pack();
-    let decoder = pobr_core::ClipboardDecoder::from_pack(&pack);
+    let decoder = common::load_decoder();
 
     // 1. Real PoB2-style XML with Knight `SquireCompanionPlayer`, `Squire Weapon 1` (Holy Longsword),
     //    and `Squire Body Armour` (+100 Life, +40 Strength, +30% Fire Res) must calculate Squire DPS/Life/Res
@@ -1073,7 +1073,7 @@ Implicits: 0
 </PathOfBuilding2>"#;
 
     let code = pobr_core::build_export::encode_pob_xml(xml).unwrap();
-    let imp = pobr_core::import_build_code(&code, Some(&pack), Some(&decoder)).unwrap();
+    let imp = pobr_core::import_build_code(&code, Some(&pack), Some(decoder)).unwrap();
     assert!(
         imp.build.has_squire,
         "SquireCompanionPlayer + Squire slots must set has_squire"
@@ -1127,4 +1127,792 @@ Implicits: 0
     let after = eval_pack(&pack, sq_main, &[MaxLife, MaxMana]).metrics;
     approx(full[&MaxLife], after[&MaxLife]);
     approx(full[&MaxMana], after[&MaxMana]);
+}
+
+#[test]
+fn wolf_pack_supports_route_damage_gain_splash_maim_cull_and_infernal_legion() {
+    use pobr_core::{ConditionKey as C, ScenarioVar as V};
+    let wolf = "WolfPackPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![level_20(wolf)],
+        ..Default::default()
+    };
+    for sup in [
+        "SupportAddedFireDamagePlayer",
+        "SupportMaimPlayer",
+        "SupportMinionMeleeSplashPlayerTwo",
+        "SupportCullingStrikePlayerTwo",
+        "SupportInfernalLegionPlayerTwo",
+    ] {
+        link_buff(&mut b, wolf, sup);
+    }
+    b.scenario
+        .conditions
+        .extend([C::EnemyRare, C::EnemyRareOrUnique]);
+    set_var(&mut b, V::SecondsSinceSupportedCull, 2.);
+    let r = checked(pack_eval(b.clone(), &[MinionDps]));
+    let row = &r.buff_stats[wolf];
+    let max_life = row["minion_max_life"];
+    assert!(max_life > 0.);
+    // Base 100% phys + 25% gained as fire = 125%.
+    approx(row["pack_damage_mult"], 125.);
+    approx(row["minion_maim_on_hit_pct"], 100.);
+    approx(row["minion_area_mult"], 120.);
+    // floor(15 * sqrt(1.2)) / 10 = 1.6m; floor(20 * sqrt(1.2)) / 10 = 2.1m.
+    approx(row["minion_splash_radius_m"], 1.6);
+    approx(row["minion_cull_threshold_pct"], 10. * 1.2);
+    // +20% fire resistance from Infernal Legion II -> 600%/min (10%/s) * (1 - 0.20) = 8%/s self fire degen.
+    // Equivalent base Fire hit = 10% of max_life -> base Ignite DPS = 10% * 20%/s = 2%/s of max_life at 0% enemy Fire resist.
+    approx(row["minion_elem_resist"], 20. / 3.);
+    approx(row["minion_self_fire_degen"], max_life * 0.08);
+    approx(row["infernal_legion_dps"], max_life * 0.02);
+    approx(row["infernal_legion_radius_m"], 2.1);
+
+    // 50% enemy Fire resistance halves Infernal Legion Ignite DPS; Searing Flame (+50% more Ignite effect)
+    // and minion damaging ailment effect (+25% inc) scale Ignite DPS properly.
+    let mut fire_res_50 = b.clone();
+    fire_res_50.scenario.enemy_resists[1] = 50.;
+    let r_res50 = checked(pack_eval(fire_res_50, &[MinionDps]));
+    approx(
+        r_res50.buff_stats[wolf]["infernal_legion_dps"],
+        max_life * 0.01,
+    );
+
+    let mut scaled_legion = b.clone();
+    link_buff(&mut scaled_legion, wolf, "SupportDeadlyIgnitesPlayer");
+    add_stat(
+        &mut scaled_legion,
+        "passive",
+        "minion_base_damaging_ailment_effect_+%",
+        25.,
+    );
+    let r_scaled = checked(pack_eval(scaled_legion, &[MinionDps]));
+    approx(
+        r_scaled.buff_stats[wolf]["infernal_legion_dps"],
+        max_life * 0.02 * 1.25 * 1.5,
+    );
+    approx(r_scaled.buff_stats[wolf]["pack_damage_mult"], 125. * 0.9);
+
+    // Without Infernal Legion, Searing Flame's Ignite effect on Wolf Pack fails closed.
+    let mut no_legion = BuildSpec {
+        active_buffs: vec![level_20(wolf)],
+        ..Default::default()
+    };
+    link_buff(&mut no_legion, wolf, "SupportDeadlyIgnitesPlayer");
+    assert_rejected_stat(
+        &pack_eval(no_legion, &[MinionDps]),
+        "unmodeled_buff_support",
+        "support_stronger_ignites_ignite_effect_+%_final",
+    );
+
+    // Melee/attack damage & AoE modifiers scale the melee strike without contaminating Infernal Legion DPS or burn radius.
+    let mut melee_boosted = b.clone();
+    link_buff(&mut melee_boosted, wolf, "SupportMeleePhysicalDamagePlayer");
+    let r_melee = checked(pack_eval(melee_boosted, &[MinionDps]));
+    assert!(r_melee.buff_stats[wolf]["pack_damage_mult"] > row["pack_damage_mult"]);
+    approx(
+        r_melee.buff_stats[wolf]["infernal_legion_dps"],
+        row["infernal_legion_dps"],
+    );
+    approx(
+        r_melee.buff_stats[wolf]["infernal_legion_radius_m"],
+        row["infernal_legion_radius_m"],
+    );
+
+    let mut active_legion = BuildSpec {
+        minion: Some(MinionSpec {
+            base_life: 2000.,
+            skill_types: ["Attack", "Melee", "Strike", "Area"]
+                .map(str::to_owned)
+                .into(),
+            ..explicit_minion(100., 1.)
+        }),
+        supports: vec![SupportSpec {
+            id: "legion".into(),
+            packet: skill_pkt(
+                "legion",
+                "legion",
+                &[
+                    ("support_minions_ignite_for_%_max_life", 10.),
+                    ("infernal_legion_minion_burning_effect_radius", 20.),
+                ],
+            ),
+        }],
+        ..Default::default()
+    };
+    let base_active = checked(pack_eval(active_legion.clone(), &[MinionDps, MinionAvgHit]));
+    approx(base_active.skill_use["infernal_legion_dps"], 2000. * 0.02);
+    approx(base_active.skill_use["infernal_legion_radius_m"], 2.0);
+    active_legion.supports.push(SupportSpec {
+        id: "melee_only".into(),
+        packet: skill_pkt(
+            "melee_only",
+            "melee_only",
+            &[
+                ("active_skill_melee_damage_+%_final", 80.),
+                ("active_skill_melee_area_of_effect_+%_final", 100.),
+                ("minion_melee_splash", 1.),
+            ],
+        ),
+    });
+    let boosted_active = checked(pack_eval(active_legion, &[MinionDps, MinionAvgHit]));
+    approx(
+        boosted_active.metrics[&MinionAvgHit],
+        base_active.metrics[&MinionAvgHit] * 1.8,
+    );
+    // Splash radius reflects +100% melee AoE: floor(15 * sqrt(2.0)) / 10 = 2.1m, while Infernal Legion stays 2.0m & 40 DPS.
+    approx(boosted_active.skill_use["minion_splash_radius_m"], 2.1);
+    approx(
+        boosted_active.skill_use["infernal_legion_dps"],
+        2000. * 0.02,
+    );
+    approx(boosted_active.skill_use["infernal_legion_radius_m"], 2.0);
+
+    // Non-Strike melee minion does NOT gain minion_splash_radius_m from global belt minion_melee_splash,
+    // whereas non-minion main skill + WolfPackPlayer + global belt minion_melee_splash outputs 1.5m.
+    let mut non_strike = BuildSpec {
+        minion: Some(MinionSpec {
+            base_life: 1000.,
+            skill_types: ["Attack", "Melee", "Area"].map(str::to_owned).into(),
+            ..explicit_minion(100., 1.)
+        }),
+        ..passive_build("belt", &[("minion_melee_splash", 1.)])
+    };
+    let r_non_strike = checked(pack_eval(non_strike.clone(), &[MinionDps]));
+    assert!(
+        !r_non_strike
+            .skill_use
+            .contains_key("minion_splash_radius_m")
+    );
+    non_strike
+        .minion
+        .as_mut()
+        .unwrap()
+        .skill_types
+        .push("Strike".into());
+    let r_strike = checked(pack_eval(non_strike, &[MinionDps]));
+    approx(r_strike.skill_use["minion_splash_radius_m"], 1.5);
+
+    let belt_pack = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20(wolf)],
+        ..passive_build("belt_splash", &[("minion_melee_splash", 1.)])
+    };
+    let r_belt_pack = checked(pack_eval(belt_pack, &[MainHandAvgHit]));
+    approx(r_belt_pack.buff_stats[wolf]["minion_splash_radius_m"], 1.5);
+
+    // Embitter converts fire gain to cold, which then takes -50% cold from Added Fire -> 100 + 25 * 0.5 = 112.5%.
+    let mut cold = b.clone();
+    link_buff(&mut cold, wolf, "SupportEmbitterPlayer");
+    let r_cold = checked(pack_eval(cold, &[MinionDps]));
+    approx(r_cold.buff_stats[wolf]["pack_damage_mult"], 112.5);
+
+    // Ineligible non-minion buff rejects minion supports; Tecrod's Revenge is classified complex_mechanic.
+    let mut bad = BuildSpec {
+        active_buffs: vec![level_20("GhostDancePlayer")],
+        ..Default::default()
+    };
+    link_buff(
+        &mut bad,
+        "GhostDancePlayer",
+        "SupportMinionMeleeSplashPlayerTwo",
+    );
+    let r_bad = pack_eval(bad, &[MaxLife]);
+    assert_rejected_stat(&r_bad, "unmodeled_buff_support", "minion_melee_splash");
+
+    let mut tecrod = b;
+    link_buff(&mut tecrod, wolf, "SupportTecrodsRevengePlayer");
+    let r_tecrod = pack_eval(tecrod, &[MinionDps]);
+    assert_rejected_stat(
+        &r_tecrod,
+        "complex_mechanic",
+        "support_last_gasp_minion_soul_eater_while_undying",
+    );
+}
+
+#[test]
+fn track1c_minions_allies_and_presence_mechanics() {
+    use pobr_core::MetricId::*;
+    use pobr_core::{ConditionKey, SlotKind, WeaponSpec};
+    const FORSAKEN_SON: &str = "Metadata/Monsters/Act2/ForsakenSon";
+    let pack = load_pack();
+
+    // 1. Local weapon Rally Aura: each hand contributes its own settled weapon damage.
+    let mut rally = BuildSpec {
+        weapons: vec![
+            WeaponSpec {
+                slot: SlotKind::WeaponMain,
+                base_phys_min: 200.,
+                base_phys_max: 200.,
+                base_aps: 1.,
+                ..Default::default()
+            },
+            WeaponSpec {
+                slot: SlotKind::WeaponOff,
+                base_phys_min: 100.,
+                base_phys_max: 100.,
+                base_aps: 1.,
+                ..Default::default()
+            },
+        ],
+        minion: Some(explicit_minion(100., 1.)),
+        ..Default::default()
+    };
+    rally.packets.push(common::local_roll(
+        "mh_rally",
+        SlotKind::WeaponMain,
+        "local_aura_grant_%_base_attack_damage_to_nearby_allies",
+        12.,
+    ));
+    rally.packets.push(common::local_roll(
+        "oh_rally",
+        SlotKind::WeaponOff,
+        "local_aura_grant_%_base_attack_damage_to_nearby_allies",
+        10.,
+    ));
+    let near = checked(eval_pack(
+        &pack,
+        common::with_condition(&rally, ConditionKey::HasAllyInPresence, true),
+        &[MinionAvgHit],
+    ));
+    // 100 base + 12% of 200 (24) + 10% of 100 (10) = 134.
+    approx(near.metrics[&MinionAvgHit], 134.);
+    // Ineligible: local weapon rally aura on a non-weapon fails closed.
+    let bad_rally = passive_build(
+        "bad_rally",
+        &[(
+            "local_aura_grant_%_base_attack_damage_to_nearby_allies",
+            12.,
+        )],
+    );
+    assert_rejected_stat(
+        &eval_pack(&pack, bad_rally, &[MaxLife]),
+        "unexecuted_mod_key",
+        "local_aura_grant_%_base_attack_damage_to_nearby_allies",
+    );
+
+    // 2. Companion presence resist, minion life recovery rate, and ally armour/evasion sharing.
+    let mut comp = BuildSpec {
+        minion: Some(MinionSpec {
+            base_life: 1000.,
+            base_armour: 50.,
+            base_evasion: 40.,
+            base_elem_resist: 30.,
+            skill_types: vec!["Companion".into(), "Attack".into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    common::equip_armour(
+        &mut comp,
+        SlotKind::Armour,
+        "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1",
+        [400., 200., 0., 0.],
+    );
+    comp.skip_base_implicits = true;
+    add_passives(
+        &mut comp,
+        "comp_stats",
+        &[
+            ("companions_in_presence_base_resist_all_elements_%", -20.),
+            ("minion_life_regeneration_rate_per_minute_%", 600.),
+            ("minion_life_recovery_rate_+%", -10.),
+            (
+                "allies_in_your_presence_gain_armour_and_evasion_rating_equal_to_%_of_respective_stats_from_your_armour_items",
+                25.,
+            ),
+        ],
+    );
+    let far_r = checked(eval_pack(
+        &pack,
+        comp.clone(),
+        &[MinionElemResist, MinionLifeRegen],
+    ));
+    approx(far_r.metrics[&MinionElemResist], 30.);
+    // 10% of 1000 = 100 * 0.90 = 90.
+    approx(far_r.metrics[&MinionLifeRegen], 90.);
+    approx(far_r.skill_use["minion_armour"], 50.);
+    approx(far_r.skill_use["minion_evasion"], 40.);
+    let near_r = checked(eval_pack(
+        &pack,
+        common::with_condition(&comp, ConditionKey::CompanionInPresence, true),
+        &[MinionElemResist, MinionLifeRegen],
+    ));
+    approx(near_r.metrics[&MinionElemResist], 10.);
+    // 50 + 25% of 400 = 150; 40 + 25% of 200 = 90.
+    approx(near_r.skill_use["minion_armour"], 150.);
+    approx(near_r.skill_use["minion_evasion"], 90.);
+
+    // 3. Last Gasp, Meat Shield damage taken, and life recovery on minion revive.
+    let mut spectre = monster_with_skill(FORSAKEN_SON, 20, 1, "SummonSpectrePlayer");
+    spectre.base_life = 1000.;
+    link_main_support(&mut spectre, "SupportLastGaspPlayer");
+    link_main_support(&mut spectre, "SupportMeatShieldPlayerTwo");
+    add_stat(
+        &mut spectre,
+        "revive",
+        "you_gain_%_life_when_one_of_your_minions_is_revived",
+        2.,
+    );
+    let sr = checked(eval_pack(&pack, spectre, &[MaxLife, MinionDps]));
+    approx(sr.skill_use["minion_death_delay_seconds"], 4.);
+    approx(sr.skill_use["minion_first_revive"], 12.);
+    approx(sr.skill_use["minion_damage_taken_mult"], 60.);
+    approx(sr.skill_use["life_on_minion_revive"], 20.);
+    // Ineligible: revive life recovery without a reviving minion fails closed.
+    let no_revive = passive_build(
+        "no_rev",
+        &[("you_gain_%_life_when_one_of_your_minions_is_revived", 2.)],
+    );
+    assert_rejected_stat(
+        &eval_pack(&pack, no_revive, &[MaxLife]),
+        "unexecuted_mod_key",
+        "you_gain_%_life_when_one_of_your_minions_is_revived",
+    );
+
+    // 4. Wardbound Minions: base_minion_duration_+% and Feeding Frenzy II damage taken.
+    let mut wardbound = BuildSpec {
+        skill_level: Some(level_20("WardboundMinionsPlayer")),
+        base_ward: 100.,
+        minion: Some(explicit_minion(100., 1.)),
+        ..Default::default()
+    };
+    link_main_support(&mut wardbound, "SupportFeedingFrenzyPlayerTwo");
+    add_stat(&mut wardbound, "dur", "base_minion_duration_+%", 20.);
+    let wr = checked(eval_pack(&pack, wardbound, &[MinionDps]));
+    // 15s base * 1.20 = 18s; Feeding Frenzy II = +30% more damage taken -> 130%.
+    approx(wr.skill_use["minion_duration_seconds"], 18.);
+    approx(wr.skill_use["minion_damage_taken_mult"], 130.);
+
+    // 5. Trusted Kinship (`keystone_2_companions`): 30% more companion efficiency, 20% less non-companion.
+    let mut kinship = BuildSpec {
+        skill_level: Some(level_20("WolfPackPlayer")),
+        active_buffs: vec![level_20("HeraldOfAshPlayer")],
+        ..Default::default()
+    };
+    let base_k = checked(eval_pack(&pack, kinship.clone(), &[ReservationEfficiency]));
+    approx(base_k.metrics[&ReservationEfficiency], 100.);
+    add_stat(&mut kinship, "kin", "keystone_2_companions", 1.);
+    let with_k = checked(eval_pack(&pack, kinship.clone(), &[ReservationEfficiency]));
+    approx(with_k.metrics[&ReservationEfficiency], 130.);
+    kinship.skill_level = Some(level_20("HeraldOfAshPlayer"));
+    let non_comp = checked(eval_pack(&pack, kinship, &[ReservationEfficiency]));
+    approx(non_comp.metrics[&ReservationEfficiency], 80.);
+
+    // 6. Deferred multi-actor / timeline stats classify honestly as complex_mechanic.
+    for stat in [
+        "keystone_emergency_aid",
+        "totems_cannot_die_if_summoned_recently",
+        "allies_in_your_presence_share_charges_with_you",
+    ] {
+        let b = passive_build("deferred", &[(stat, 1.)]);
+        assert_rejected_stat(&eval_pack(&pack, b, &[MaxLife]), "complex_mechanic", stat);
+    }
+
+    // 7. Cross-actor isolation: SparkPlayer + secondary Squire must NOT inherit Spark's duration,
+    //    must reject base_minion_duration_+% and main-skill Feeding Frenzy II, and UnearthPlayer
+    //    with Prolonged Duration II + skill-source base_minion_duration_+% must apply each once.
+    let mut spark_squire = BuildSpec {
+        skill_level: Some(level_20("SparkPlayer")),
+        has_squire: true,
+        packets: vec![skill_pkt(
+            "sup:ff2_direct",
+            "SparkPlayer",
+            &[("feeding_frenzy_minion_damage_taken_+%_final", 30.)],
+        )],
+        ..Default::default()
+    };
+    link_main_support(&mut spark_squire, "SupportFeedingFrenzyPlayerTwo");
+    add_stat(&mut spark_squire, "m_dur", "base_minion_duration_+%", 20.);
+    let ss_r = eval_pack(&pack, spark_squire, &[CombinedDps, MinionDps]);
+    assert!(!ss_r.skill_use.contains_key("minion_duration_seconds"));
+    assert!(!ss_r.skill_use.contains_key("minion_damage_taken_mult"));
+    assert_rejected_stat(&ss_r, "unexecuted_mod_key", "base_minion_duration_+%");
+    assert_rejected_stat(
+        &ss_r,
+        "unexecuted_mod_key",
+        "feeding_frenzy_minion_damage_taken_+%_final",
+    );
+    assert_reason(&ss_r, "inapplicable_support");
+
+    let mut unearth = BuildSpec {
+        skill_level: Some(level_20("UnearthPlayer")),
+        minion: Some(explicit_minion(100., 1.)),
+        packets: vec![skill_pkt(
+            "sup:mdur",
+            "UnearthPlayer",
+            &[("base_minion_duration_+%", 20.)],
+        )],
+        ..Default::default()
+    };
+    link_main_support(&mut unearth, "ProlongedDurationSupportPlayerTwo");
+    let unearth_r = eval_pack(&pack, unearth, &[CombinedDps, MinionDps]);
+    assert_no_unsupported_stat(&unearth_r, "base_minion_duration_+%");
+    assert_no_unsupported_stat(
+        &unearth_r,
+        "support_more_duration_skill_effect_duration_+%_final",
+    );
+    // 15s base * (1 + 20% inc) * (1 + 35% more) = 24.3s (each applied exactly once).
+    approx(unearth_r.skill_use["minion_duration_seconds"], 24.3);
+
+    // 8. Global Audit #1 regressions:
+    // (a) WolfPackPlayer in active_buffs with Loyalty + Last Gasp + Minion Mastery (+1 level -> higher life)
+    //     keeps identical PhysMaxHit, Ehp, companion_hit_taken, pack_first_revive, minion_max_life, and complete
+    //     when inspected as skill_level = WolfPackPlayer with active_minion (both with and without linked_supports).
+    const WOLF_COMPANION: &str = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+    let mut wolf_base = BuildSpec {
+        base_life: 1000.,
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    wolf_base.scenario.enemy_accuracy = Some(1000.);
+    wolf_base.scenario.enemy_hit_damage = Some([500., 0., 0., 0., 0.]);
+    for sup in [
+        "SupportLoyaltyPlayer",
+        "SupportLastGaspPlayer",
+        "SupportMinionMasteryPlayer",
+    ] {
+        link_buff(&mut wolf_base, "WolfPackPlayer", sup);
+    }
+    let comet_r = checked(eval_pack(&pack, wolf_base.clone(), &[PhysMaxHit, Ehp]));
+    let mut wolf_main_from_buff = wolf_base.clone();
+    wolf_main_from_buff.skill_level = Some(level_20("WolfPackPlayer"));
+    wolf_main_from_buff.active_minion = Some((WOLF_COMPANION.into(), 20, 1));
+    let mut wolf_main_linked = wolf_main_from_buff.clone();
+    for sup in [
+        "SupportLoyaltyPlayer",
+        "SupportLastGaspPlayer",
+        "SupportMinionMasteryPlayer",
+    ] {
+        link_main_support(&mut wolf_main_linked, sup);
+    }
+    for candidate in [wolf_main_from_buff, wolf_main_linked] {
+        let r = checked(eval_pack(
+            &pack,
+            candidate,
+            &[PhysMaxHit, Ehp, MinionMaxLife],
+        ));
+        approx(r.metrics[&PhysMaxHit], comet_r.metrics[&PhysMaxHit]);
+        approx(r.metrics[&Ehp], comet_r.metrics[&Ehp]);
+        for key in [
+            "companion_hit_taken",
+            "pack_first_revive",
+            "minion_max_life",
+        ] {
+            approx(
+                r.buff_stats["WolfPackPlayer"][key],
+                comet_r.buff_stats["WolfPackPlayer"][key],
+            );
+        }
+        approx(
+            r.metrics[&MinionMaxLife],
+            comet_r.buff_stats["WolfPackPlayer"]["minion_max_life"],
+        );
+    }
+
+    // (b) SparkPlayer + secondary Squire rejects main-skill minion_melee_splash & minion on-hit/on-kill/ailment
+    //     chances, no-minion build rejects minion armour/evasion, and WolfPackPlayer reports minion_armour
+    //     (including local_%_of_item_armour_granted_to_allies_in_presence) & minion_evasion.
+    let spark_squire_mods = BuildSpec {
+        skill_level: Some(level_20("SparkPlayer")),
+        has_squire: true,
+        packets: vec![skill_pkt(
+            "sup:spark_minion_leak",
+            "SparkPlayer",
+            &[
+                ("minion_melee_splash", 1.),
+                ("minions_have_%_chance_to_inflict_wither_on_hit", 25.),
+                ("companion_onslaught_on_kill_%", 20.),
+                ("companion_chance_to_poison_on_hit_%", 15.),
+            ],
+        )],
+        ..Default::default()
+    };
+    let ssm_r = eval_pack(&pack, spark_squire_mods, &[CombinedDps, MinionDps]);
+    for stat in [
+        "minion_melee_splash",
+        "minions_have_%_chance_to_inflict_wither_on_hit",
+        "companion_onslaught_on_kill_%",
+        "companion_chance_to_poison_on_hit_%",
+    ] {
+        assert_rejected_stat(&ssm_r, "unexecuted_mod_key", stat);
+    }
+
+    let no_minion_def = BuildSpec {
+        packets: vec![common::item_pkt(
+            "import_squire_def",
+            SlotKind::Armour,
+            &[
+                ("physical_damage_reduction_rating_+%", 30., false),
+                ("evasion_rating_+%", 25., false),
+            ],
+        )],
+        ..Default::default()
+    };
+    let nmd_r = eval_pack(&pack, no_minion_def, &[MaxLife]);
+    assert_rejected_stat(
+        &nmd_r,
+        "unexecuted_mod_key",
+        "physical_damage_reduction_rating_+%",
+    );
+    assert_rejected_stat(&nmd_r, "unexecuted_mod_key", "evasion_rating_+%");
+
+    let chest_id = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
+    let mut wolf_def = BuildSpec {
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        skip_base_implicits: true,
+        ..Default::default()
+    };
+    common::equip_armour(
+        &mut wolf_def,
+        SlotKind::Armour,
+        chest_id,
+        [400., 200., 0., 0.],
+    );
+    wolf_def.packets.push(common::entity_item_pkt(
+        "chest_share",
+        SlotKind::Armour,
+        chest_id,
+        true,
+        &[(
+            "local_%_of_item_armour_granted_to_allies_in_presence",
+            50.,
+            true,
+        )],
+    ));
+    let wolf_far = checked(eval_pack(&pack, wolf_def.clone(), &[Armour]));
+    let base_armour = wolf_far.buff_stats["WolfPackPlayer"]["minion_armour"];
+    let base_evasion = wolf_far.buff_stats["WolfPackPlayer"]["minion_evasion"];
+    assert!(base_armour > 0. && base_evasion > 0.);
+    let wolf_near = checked(eval_pack(
+        &pack,
+        common::with_condition(&wolf_def, ConditionKey::CompanionInPresence, true),
+        &[Armour],
+    ));
+    // 50% of 400 chest armour = +200 ally_armour granted in presence.
+    approx(
+        wolf_near.buff_stats["WolfPackPlayer"]["minion_armour"],
+        base_armour + 200.,
+    );
+    approx(
+        wolf_near.buff_stats["WolfPackPlayer"]["minion_evasion"],
+        base_evasion,
+    );
+
+    // (c) WolfPackPlayer linked with SupportPoisonPlayer + passive companion_onslaught_on_kill_%:
+    //     both CometPlayer main skill and WolfPackPlayer + active_minion return complete == true
+    //     with identical buff_stats["WolfPackPlayer"] proc chances.
+    let mut wolf_procs = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    link_buff(&mut wolf_procs, "WolfPackPlayer", "SupportPoisonPlayer");
+    add_stat(
+        &mut wolf_procs,
+        "onslaught",
+        "companion_onslaught_on_kill_%",
+        25.,
+    );
+    let comet_procs = checked(eval_pack(&pack, wolf_procs.clone(), &[CombinedDps]));
+    approx(
+        comet_procs.buff_stats["WolfPackPlayer"]["minion_poison_on_hit_pct"],
+        40.,
+    );
+    approx(
+        comet_procs.buff_stats["WolfPackPlayer"]["companion_onslaught_on_kill_pct"],
+        25.,
+    );
+
+    let mut wolf_main_procs = wolf_procs;
+    wolf_main_procs.skill_level = Some(level_20("WolfPackPlayer"));
+    wolf_main_procs.active_minion = Some((WOLF_COMPANION.into(), 20, 1));
+    let mut wolf_main_procs_linked = wolf_main_procs.clone();
+    link_main_support(&mut wolf_main_procs_linked, "SupportPoisonPlayer");
+    for candidate in [wolf_main_procs, wolf_main_procs_linked] {
+        let r = checked(eval_pack(&pack, candidate, &[MinionDps]));
+        for key in [
+            "minion_poison_on_hit_pct",
+            "companion_onslaught_on_kill_pct",
+        ] {
+            approx(
+                r.buff_stats["WolfPackPlayer"][key],
+                comet_procs.buff_stats["WolfPackPlayer"][key],
+            );
+            approx(
+                r.skill_use[key],
+                comet_procs.buff_stats["WolfPackPlayer"][key],
+            );
+        }
+    }
+
+    // (d) Build with no minion/pack carrying a PKT_MINION Squire packet with TargetSel::Player
+    //     damage_taken_+% and maim_on_hit_% must reject both with unexecuted_mod_key.
+    let no_minion_squire = BuildSpec {
+        packets: vec![common::item_pkt(
+            "import_squire_mods",
+            SlotKind::Armour,
+            &[
+                ("damage_taken_+%", 15., false),
+                ("maim_on_hit_%", 25., false),
+            ],
+        )],
+        packet_targets: [("import_squire_mods".into(), 2)].into(),
+        ..Default::default()
+    };
+    let nms_r = eval_pack(&pack, no_minion_squire, &[MaxLife]);
+    assert!(!nms_r.complete);
+    assert_rejected_stat(&nms_r, "unexecuted_mod_key", "damage_taken_+%");
+    assert_rejected_stat(&nms_r, "unexecuted_mod_key", "maim_on_hit_%");
+
+    // (e) GA2 #3: WolfPackPlayer settles ally presence chaos explosion and PuppetMaster minion
+    //     movement speed in `buff_stats["WolfPackPlayer"]`, while a no-damage minion rejects
+    //     minion/Squire `ExplodeOnKill` fail-closed.
+    let mut wolf_boom = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    wolf_boom.packets.push(passive_pkt(
+        "wolf_boom_pm",
+        &[
+            (
+                "allies_in_presence_have_explode_cursed_enemies_for_25%_life_as_chaos_on_kill_chance_%",
+                33.,
+            ),
+            (
+                "surpassing_chance_%_to_gain_1_puppeteer_stack_on_using_command_skill",
+                100.,
+            ),
+            ("max_puppet_master_stacks_+", 2.),
+            ("puppet_master_effect_+%", 50.),
+        ],
+    ));
+    wolf_boom
+        .scenario
+        .conditions
+        .extend([ConditionKey::HasAllyInPresence, ConditionKey::EnemyCursed]);
+    wolf_boom
+        .scenario
+        .vars
+        .insert(pobr_core::ScenarioVar::PuppetMasterStacks, 7.);
+    let r_wolf_boom = checked(eval_pack(&pack, wolf_boom, &[CombinedDps]));
+    let ws = &r_wolf_boom.buff_stats["WolfPackPlayer"];
+    approx(ws["minion_explode_on_kill_pct"], 33.);
+    approx(ws["minion_explode_enemy_life_pct"], 8.25);
+    // 7 stacks * 2% * 1.5 PuppetMaster effect = +21% movement speed -> 121%.
+    approx(ws["minion_movement_speed_mult"], 121.);
+
+    let squire_no_dmg = BuildSpec {
+        minion: Some(MinionSpec {
+            deals_no_damage: true,
+            ..Default::default()
+        }),
+        packets: vec![common::item_pkt(
+            "squire_explode",
+            SlotKind::WeaponMain,
+            &[(
+                "explode_enemies_for_10%_life_as_physical_on_kill_chance_%",
+                20.,
+                false,
+            )],
+        )],
+        packet_targets: [("squire_explode".into(), 2)].into(),
+        ..Default::default()
+    };
+    let r_no_dmg = eval_pack(&pack, squire_no_dmg, &[MaxLife]);
+    assert!(!r_no_dmg.complete);
+    assert_rejected_stat(
+        &r_no_dmg,
+        "unexecuted_mod_key",
+        "explode_enemies_for_10%_life_as_physical_on_kill_chance_%",
+    );
+
+    // (f) Background WolfPackPlayer settles minion chaos resistance and life regen/recovery rate
+    //     identically to main-skill WolfPackPlayer + active_minion (`246.51` and `25.`).
+    let mut wolf_sustain = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        packets: vec![passive_pkt(
+            "wolf_sustain_mods",
+            &[
+                ("minion_life_regeneration_rate_per_minute_%", 600.),
+                ("minion_life_recovery_rate_+%", -10.),
+                ("minion_chaos_resistance_%", 25.),
+            ],
+        )],
+        ..Default::default()
+    };
+    let r_bg_wolf = checked(eval_pack(&pack, wolf_sustain.clone(), &[CombinedDps]));
+    approx(
+        r_bg_wolf.buff_stats["WolfPackPlayer"]["minion_life_regen"],
+        246.51,
+    );
+    approx(
+        r_bg_wolf.buff_stats["WolfPackPlayer"]["minion_chaos_resist"],
+        25.,
+    );
+
+    wolf_sustain.skill_level = Some(level_20("WolfPackPlayer"));
+    wolf_sustain.active_minion = Some((WOLF_COMPANION.into(), 20, 1));
+    let r_main_wolf = checked(eval_pack(
+        &pack,
+        wolf_sustain.clone(),
+        &[MinionLifeRegen, MinionChaosResist],
+    ));
+    approx(r_main_wolf.metrics[&MinionLifeRegen], 246.51);
+    approx(r_main_wolf.metrics[&MinionChaosResist], 25.);
+    approx(
+        r_main_wolf.buff_stats["WolfPackPlayer"]["minion_life_regen"],
+        r_main_wolf.metrics[&MinionLifeRegen],
+    );
+    approx(
+        r_main_wolf.buff_stats["WolfPackPlayer"]["minion_chaos_resist"],
+        r_main_wolf.metrics[&MinionChaosResist],
+    );
+
+    let mut custom_pack = (*pack).clone();
+    let sup = custom_pack
+        .skill_sets
+        .iter_mut()
+        .find(|s| s.effect_id == "SupportElementalArmyPlayer")
+        .expect("SupportElementalArmyPlayer in game-pack");
+    sup.constant_stats = vec![
+        ("minion_chaos_resistance_%".into(), 5.),
+        ("minion_life_regeneration_rate_per_minute_%".into(), 300.),
+        ("minion_life_recovery_rate_+%".into(), 20.),
+    ];
+    let custom_pack = std::sync::Arc::new(custom_pack);
+    let mut wolf_neg_chaos = BuildSpec {
+        skill_level: Some(level_20("CometPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        packets: vec![passive_pkt(
+            "neg_chaos_pres",
+            &[(
+                "companions_in_presence_base_chaos_damage_resistance_%",
+                -20.,
+            )],
+        )],
+        ..Default::default()
+    };
+    link_buff(
+        &mut wolf_neg_chaos,
+        "WolfPackPlayer",
+        "SupportElementalArmyPlayer",
+    );
+    wolf_neg_chaos
+        .scenario
+        .conditions
+        .insert(ConditionKey::CompanionInPresence);
+    let r_neg = checked(eval_pack(&custom_pack, wolf_neg_chaos, &[CombinedDps]));
+    approx(
+        r_neg.buff_stats["WolfPackPlayer"]["minion_chaos_resist"],
+        -15.,
+    );
+    // 2739 * 5% * 1.20 = 164.34.
+    approx(
+        r_neg.buff_stats["WolfPackPlayer"]["minion_life_regen"],
+        2739. * 0.05 * 1.2,
+    );
 }

@@ -5,17 +5,20 @@
 
 use std::collections::BTreeMap;
 
+use crate::rules::dsl::{FLAT, INC, MORE, OVERRIDE_PCT, PERCENT, m, modifier, per};
 use crate::rules::{
     AggMode, ConditionKey, EffectOp, ModKey, ModTag, StatRef, TagMask, TargetSel, UnitKind,
 };
-use crate::rules_items::{FLAT, INC, m, per};
 
 /// Classify only unresolved effects. A known probability or a fixed grant can
 /// still have a normal binding, regardless of the item that supplied it.
 pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
-    if id.starts_with("local_unique_jewel_alternate_tree_") {
+    if id.starts_with("local_unique_jewel_alternate_tree_")
+        || id.starts_with("local_historic_abyss_jewel_")
+    {
         "unmodeled_alternate_tree"
-    } else if id.contains("monster_mods_on_kill")
+    } else if id == "head_hunt_without_a_corpse"
+        || id.contains("monster_mods_on_kill")
         || id.contains("_gain_abyssal_modifier_")
         || id.rsplit_once("_chance_%_for_").is_some_and(|(_, tail)| {
             matches!(tail.split_once('_'), Some((n, "mod" | "mods")) if n.parse::<u16>().is_ok())
@@ -27,7 +30,15 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
             .any(|word| matches!(word, "random" | "randomise"))
     {
         "in_game_random_effect"
-    } else if requires_history(id) || needs_recipient_state(id) {
+    } else if matches!(
+        id,
+        // Data boundary: locked game-pack.json carries only primary quality stats, not alternate Thaumaturgy quality rows.
+        "ascendancy_gemling_enable_thaumaturgy_quality_stats"
+        // Requires character-wide gem attribute-requirement weighting and unextracted Thaumaturgical Dynamism buff parameters.
+        | "ascendancy_gemling_charge_generator_buff_display"
+    ) || requires_history(id)
+        || needs_recipient_state(id)
+    {
         "complex_mechanic"
     } else {
         fallback
@@ -37,6 +48,14 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
 // A minion's own event or life state cannot be inferred from its owner.
 // Explicit owner conditions and effects against a target still use the shared scenario.
 fn needs_recipient_state(id: &str) -> bool {
+    if matches!(
+        id,
+        "keystone_emergency_aid"
+            | "totems_cannot_die_if_summoned_recently"
+            | "allies_in_your_presence_share_charges_with_you"
+    ) {
+        return true;
+    }
     let Some(("minion" | "companion" | "minions" | "companions", rest)) = id.split_once('_') else {
         return false;
     };
@@ -49,32 +68,60 @@ fn needs_recipient_state(id: &str) -> bool {
 
 fn requires_history(id: &str) -> bool {
     // Neither a snapshot interval nor a Seal limit tells us what was stored at cast time.
+    // Agility (`BD[3450]`, `templates=[]`) grants Sprinting benefits for a travel-distance budget after an airborne leap landing.
     let stored = id.contains("_until_moved_")
+        || id == "grant_agility_for_X_units_travelled_on_landing"
         || id.ends_with("_snapshot_interval")
         || id.ends_with("_maximum_snapshots")
         || id.starts_with("seal_gain_")
+        || id.contains("_blood_tithe_")
         || id.split('_').any(|w| matches!(w, "skill" | "spell"))
             && id
                 .split('_')
                 .any(|w| matches!(w, "seal" | "seals" | "sealed"));
+    // Killstreak (`BD[327]`, `stats=[]`) unlocks 11 C++-hardcoded zone kill milestones across an 8s reset timer.
+    // Reaper's Touch (`BD[3325]`/`T[706]`, `stats=[]`) spends stacks from prior Rare/Unique kills to instant-kill Normal/Magic targets.
+    // Gruelling Madness (`BD[3090]`, `templates=[]`) ramps enemy slow potency at 1/s in presence and decays at 1/2s.
     let repeated = id.contains("_every_") && id.contains("_seconds_while_")
+        || id == "gain_X_killstreak_per_monster_power_on_kill"
+        || id == "gain_X_reapers_touch_per_monster_power_of_slain_rare_or_unique_enemies"
+        || id == "enemies_in_your_presence_gain_a_stack_of_gruelling_madness_every_second"
+        || id == "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%"
         || id.contains("_per_second_ever_")
-        || id.ends_with("_to_reapply_on_expiry");
-    let previous_hits = id.ends_with("_youve_been_hit_with_recently")
+        || id.ends_with("_while_undying");
+    let previous_hits = id == "crushing_blow"
+        || id.ends_with("_youve_been_hit_with_recently")
         || id.ends_with("_seconds_after_being_hit")
         || id.ends_with("_recently") && id.contains("_per_") && id.contains("_damage_taken")
-        || id.ends_with("_lost_to_enemy_hits")
-        || id.ends_with("_damage_blocked_on_block");
+        || id.ends_with("_damage_blocked_on_block")
+        || id
+            .split('_')
+            .any(|w| matches!(w, "adaptation" | "adaptations"));
     let spent_resources = id.ends_with("_when_flask_effect_ends")
         || id.ends_with("_to_activate_expended_charms")
+        || id.contains("_after_spending_") && id.contains("_every_")
         || id.contains("_if_you_have_") && id.ends_with("_infusion")
         || id.contains("_per_active_") && id.ends_with("_consumed");
+    // Guiding Palm Fire/Cold/Lightning Shrines (`T[473]`/`T[474]`/`T[475]`) have 0 gain-as-element and cast periodic spells.
+    // The Bodach (`Mod[4427]`) manifests every `X`s +- 500ms delay to cast random `GSHauntedWendigo*` monster spells.
     let triggered = id.contains("_triggers_")
+        || matches!(
+            id,
+            "has_unique_fire_shrine_effect"
+                | "has_unique_cold_shrine_effect"
+                | "has_unique_lightning_shrine_effect"
+                | "the_wendigo_manifests_every_x_seconds"
+                | "the_wendigo_manifests_+%_faster_per_enemy_power_in_your_presence"
+                | "the_wendigo_manifestation_delay_randomisation_ms"
+        )
+        || id.contains("_per_supported_skill_trigger_or_use_recently")
+        || id == "support_armour_explosion"
+        || id.contains("_create_orb_on_")
         || id.strip_circumfix("dummy_display_", "_trigger").is_some()
         || id.contains("_triggered_on_")
         || id.contains("_hits_trigger_")
         || id.starts_with("consume_") && id.contains("_to_trigger_")
-        || (id.starts_with("trigger_") || id.contains("_trigger_"))
+        || (id.starts_with("trigger_") || id.starts_with("triggers_") || id.contains("_trigger_"))
             && ["_on_", "_when_", "_after_", "_once_every_"]
                 .iter()
                 .any(|p| id.contains(p));
@@ -272,6 +319,9 @@ fn try_condition_suffix(
         (&["_while_there_no_enemies_surrounding_you"], Cond(C::NoNearbyEnemies, false)),
         (&["_against_full_life_enemies", "_vs_enemies_on_full_life"], Cond(C::EnemyFullLife, false)),
         (&["_if_not_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, true)),
+        (&["_if_cast_spell_recently"], Cond(C::CastSpellRecently, false)),
+        (&["_if_not_cast_spell_recently"], Cond(C::CastSpellRecently, true)),
+        (&["_if_sprinted_recently"], Cond(C::SprintedRecently, false)),
         (&["_while_you_have_arcane_surge"], Cond(C::ArcaneSurge, false)),
         (&["_while_archon", "_while_affected_by_archon"], Cond(C::ArchonActive, false)),
         (&["_while_dual_wielding"], Cond(C::DualWielding, false)),
@@ -307,7 +357,9 @@ fn try_condition_suffix(
         (&["_if_youve_shapeshifted_to_animal_recently"], Cond(C::ChangedToAnimalRecently, false)),
         (&["_while_missing_ward"], Cond(C::WhileMissingWard, false)),
         (&["_when_not_sprinting"], Cond(C::Sprinting, true)),
-        (&["_while_sprinting"], Cond(C::Sprinting, false)),
+        (&["_while_sprinting", "_if_sprinting"], Cond(C::Sprinting, false)),
+        (&["_while_on_consecrated_ground", "_on_consecrated_ground"], Cond(C::OnConsecratedGround, false)),
+        (&["_if_taken_a_savage_hit_recently", "_if_you_have_taken_a_savage_hit_recently"], Cond(C::TakenSavageHitRecently, false)),
         (&["_while_active_blocking"], Cond(C::RaisingShield, false)),
         (&["_while_dodge_rolling", "_during_dodge_roll"], Cond(C::DodgeRolling, false)),
         (&["_if_been_heavy_stunned_recently"], Cond(C::HeavyStunnedRecently, false)),
@@ -324,6 +376,7 @@ fn try_condition_suffix(
         (&["_while_attacking"], Cond(C::Attacking, false)),
         (&["_while_totem_active"], Cond(C::TotemActive, false)),
         (&["_while_ally_in_presence"], Cond(C::HasAllyInPresence, false)),
+        (&["_while_blade_pillar_in_presence"], Cond(C::BladePillarInPresence, false)),
         (&["_vs_chilled_enemies"], Cond(C::EnemyChilled, false)),
         (&["_vs_dazed_enemies"], Cond(C::EnemyDazed, false)),
         (&["_vs_poisoned_enemies"], Cond(C::EnemyPoisoned, false)),
@@ -605,7 +658,7 @@ fn scoped_damage(id: &str) -> Option<Vec<EffectOp>> {
 fn ailment_stat(id: &str) -> Option<EffectOp> {
     use {ModKey as K, TagMask as T, TargetSel as Target};
     let (stat, target, mode) = if let Some(s) = id.strip_circumfix("active_skill_", "_+%_final") {
-        (s, Target::SupportedSkill, crate::rules_items::MORE)
+        (s, Target::SupportedSkill, MORE)
     } else {
         let s = id.trim_prefix("base_").strip_suffix("_+%")?;
         (s, Target::Player, INC)
@@ -627,7 +680,6 @@ fn ailment_stat(id: &str) -> Option<EffectOp> {
 }
 
 fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
-    use crate::rules_items::{MORE, OVERRIDE_PCT, PERCENT, modifier};
     use {ModKey as K, TagMask as TM, TargetSel as T};
     // The slot enables a fixed maximum. The percentage is part of the native ID.
     if let Some((stat, pct)) = stat_id
@@ -676,6 +728,8 @@ fn numeric(stat_id: &str) -> Option<Vec<EffectOp>> {
         ("_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::NONE),
         ("_duration_+%", K::SkillDuration, INC, TM::NONE),
         ("_duration_+%_final", K::SkillDuration, MORE, TM::NONE),
+        ("_detonation_time_+%", K::DetonationTime, INC, TM::NONE),
+        ("_detonation_time_+%_final", K::DetonationTime, MORE, TM::NONE),
         ("_stun_multiplier_+%", K::Buildup, INC, TM::STUN),
         ("_stun_buildup_+%", K::Buildup, INC, TM::STUN),
         ("_freeze_multiplier_+%", K::Buildup, INC, TM::FREEZE),

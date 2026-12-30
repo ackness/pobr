@@ -28,21 +28,41 @@ pub(super) fn grant_kind(set: &SkillStatSetRecord, pack: &GamePack) -> Option<T>
     }
 }
 
+pub(super) fn double_effect_kinds(
+    build: &super::BuildSpec,
+    resolved: &ResolvedBuild,
+    buffs: &[super::buffs::BuffInput],
+    is_src: bool,
+) -> T {
+    let mut kinds = resolved.action.map_or(T::NONE, super::Action::charges);
+    if crate::resolve::has_ci(&build.active_skill_types, "SkillConsumesFrenzyChargesOnUse")
+        && resolved.has_main_frenzy_var_effect()
+    {
+        kinds |= T::FRENZY;
+    }
+    if !is_src {
+        for b in buffs {
+            kinds |= b.charge_kind;
+        }
+    }
+    kinds
+}
+
 impl StatSnapshot {
     // Record this use only after secondary skills settle. Retained charges still count.
     pub(super) fn consume_charges(
         &mut self,
         mods: &ModStore,
+        ctx: T,
         types: &[String],
         resolved: &ResolvedBuild,
+        skill_use: &mut BTreeMap<String, f64>,
     ) {
-        if mods
-            .view(TargetSel::Player, self)
-            .flag(F::CannotConsumeCharges, T::NONE)
-        {
+        let p = mods.view(TargetSel::Player, self);
+        if p.flag(F::CannotConsumeCharges, T::NONE) {
             return;
         }
-        let count = self.var(V::FrenzyCharges).floor();
+        let (count, double, left) = p.charge_use(T::FRENZY);
         if count >= 1.
             && crate::resolve::has_ci(types, "SkillConsumesFrenzyChargesOnUse")
             && resolved
@@ -53,12 +73,28 @@ impl StatSnapshot {
             self.vars.insert(V::FrenzyChargesOnUse, count);
             self.vars.insert(V::SecondsSinceFrenzyChargeConsumed, 0.);
             self.conditions.insert(C::ConsumedFrenzyChargeRecently);
+            if resolved.action.map_or(T::NONE, super::Action::charges) == T::NONE {
+                self.frenzy_double = double;
+                if left > 0. || double > 0. {
+                    skill_use.insert("expected_charges_left".into(), left);
+                }
+            }
         }
-        if self.var(V::PowerCharges) >= 1.
-            && matches!(resolved.action, Some(super::Action::Power(_)))
-        {
-            self.vars.insert(V::SecondsSincePowerChargeConsumed, 0.);
-            self.conditions.insert(C::ConsumedPowerChargeRecently);
+        if self.var(V::PowerCharges) >= 1. {
+            if matches!(resolved.action, Some(super::Action::Power(_))) {
+                self.vars.insert(V::SecondsSincePowerChargeConsumed, 0.);
+                self.conditions.insert(C::ConsumedPowerChargeRecently);
+            }
+            let p = mods.view(TargetSel::Player, self);
+            if crate::resolve::has_ci(types, "SkillConsumesPowerChargesOnUse")
+                && ctx.matches(T::ATTACK | T::QUARTERSTAFF, T::SHAPESHIFT)
+                && p.base(K::ExtraChargesConsumed, ctx | T::POWER) > 0.
+            {
+                let (eff, ..) = p.charge_use_for(ctx, T::POWER);
+                if eff > 0. {
+                    skill_use.insert("effective_power_charges_consumed".into(), eff);
+                }
+            }
         }
     }
 }

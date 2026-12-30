@@ -21,6 +21,7 @@ import {
   type CardSummaryState,
 } from "../../engine/cardSummaryCache";
 import { characterFor } from "../../engine/catalog";
+import { coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatMetricValue } from "../../engine/format";
 import { assignBasesToPaperSlots, heroDamageMetric, type PaperSlotId } from "../../engine/presets";
 import { isReward } from "../../engine/questRewards";
@@ -128,7 +129,8 @@ function MetricStrip({
     );
   }
 
-  const { metrics, complete, issues } = state.data;
+  const { metrics, complete, issues, excluded } = state.data;
+  const tone = coverageTone(complete, issues, excluded);
   const hero = heroDamageMetric(metrics);
   const resValues = [
     ["F", metrics.fire_res, "text-[#f97316]"],
@@ -179,17 +181,19 @@ function MetricStrip({
         <span
           className={cn(
             "inline-flex items-center gap-1 font-medium",
-            complete ? "text-positive" : "text-warning",
+            tone === "positive"
+              ? "text-positive"
+              : tone === "neutral"
+                ? "text-fg-subtle"
+                : "text-warning",
           )}
         >
-          {complete ? (
+          {tone === "positive" ? (
             <CheckCircle2Icon className="size-3 shrink-0" aria-hidden="true" />
           ) : (
             <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
           )}
-          {complete
-            ? t("topbar.coverageComplete")
-            : t("topbar.coverageIncomplete", { count: issues })}
+          {formatCoverageLabel(t, complete, issues, excluded)}
         </span>
       </div>
     </div>

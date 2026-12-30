@@ -32,7 +32,7 @@ enum StdioReq {
     },
     ApplyPatch {
         session_id: u32,
-        patch: BuildPatch,
+        patch: Box<BuildPatch>,
     },
     Eval {
         session_id: u32,

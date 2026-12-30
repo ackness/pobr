@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { characterFor, type CatalogIndex } from "./catalog";
+import { coverageCounts } from "./coverage";
 import { withAscendancyEffects } from "./passiveGraph";
 import { hasBuildContent } from "./presets";
 import type { BuildSpec, EvalReport, MetricId } from "./types";
@@ -9,6 +10,7 @@ export interface CardSummaryData {
   metrics: Partial<Record<MetricId, number>>;
   complete: boolean;
   issues: number;
+  excluded: number;
 }
 
 export type CardSummaryState =
@@ -90,12 +92,12 @@ export function stageSummaryCacheKey(
 }
 
 function toSummaryData(report: EvalReport): CardSummaryData {
-  const gate = report.coverage_gate;
-  const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
+  const { unsupported, excluded, total } = coverageCounts(report.coverage_gate);
   return {
     metrics: report.metrics,
-    complete: report.complete && issues === 0,
-    issues,
+    complete: report.complete && total === 0,
+    issues: unsupported,
+    excluded,
   };
 }
 

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::build_code::{
     MAX_DECODED_BYTES, MAX_ENCODED_BYTES,
-    config::{CHARGES, CONDS, ENEMY_KEYS, EXPOSURES, MANA, VARS},
+    config::{CHARGES, CONDS, ENEMY_KEYS, EXPOSURES, LIFE, MANA, RISING_TEMPEST, VARS},
     import_build_xml,
 };
 use crate::{
@@ -91,12 +91,27 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
             write!(xml, r#"<Input name="{name}" boolean="true"/>"#).unwrap()
         }
     };
+    let cur_pct = |var: V| {
+        s.vars
+            .get(&var)
+            .copied()
+            .filter(|v| v.is_finite())
+            .map(|v| (100. - v).clamp(0., 100.))
+    };
+    let cur_mana = cur_pct(V::MissingManaPct);
+    let cur_life = cur_pct(V::MissingLifePct);
     flag(
         "conditionEnemyRareOrUnique",
         s.conditions.contains(&C::EnemyRare),
     );
     for &(k, c) in CONDS {
-        flag(k, s.conditions.contains(&c))
+        let allow = match c {
+            C::OnFullLife => cur_life.is_none_or(|v| v == 100.),
+            C::OnLowLife => cur_life.is_none_or(|v| v <= 35.),
+            C::OnLowMana => cur_mana.is_none_or(|v| v <= 35.),
+            _ => true,
+        };
+        flag(k, allow && s.conditions.contains(&c));
     }
     flag(
         "conditionEnemyCriticalWeakness",
@@ -111,15 +126,30 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
             b.use_max_charges[i] || s.vars.contains_key(&V::CHARGES[i]),
         );
     }
-    flag(
-        "conditionFullMana",
-        s.vars.get(&V::MissingManaPct) == Some(&0.),
-    );
+    flag("conditionFullMana", cur_mana == Some(100.));
+    if let Some(&n) = s.vars.get(&V::ElementalSkillsUsedLastEightSeconds) {
+        let count = n.floor().clamp(0., 3.) as usize;
+        if count == 0 {
+            write!(
+                xml,
+                r#"<Input name="{}" boolean="false"/>"#,
+                RISING_TEMPEST[0]
+            )
+            .unwrap();
+        } else {
+            for key in &RISING_TEMPEST[..count] {
+                flag(key, true);
+            }
+        }
+    }
     let mut num =
         |name: &str, v: f64| write!(xml, r#"<Input name="{name}" number="{v}"/>"#).unwrap();
     num("resistancePenalty", s.base_resistance_penalty);
-    if let Some(v) = s.vars.get(&V::MissingManaPct) {
-        num(MANA, 100. - v);
+    if let Some(v) = cur_mana {
+        num(MANA, v);
+    }
+    if let Some(v) = cur_life {
+        num(LIFE, v);
     }
     for (i, (_, key)) in CHARGES.into_iter().enumerate() {
         if !b.use_max_charges[i]
@@ -310,6 +340,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "active_buff_supports",
     "life_reserved_groups",
     "radius_jewel_grants",
+    "unique_radius_jewel_sockets",
     "use_max_charges",
 ];
 
@@ -338,6 +369,8 @@ pub fn export_build_code(
     en: Option<&LocalePack>,
     decoder: &ClipboardDecoder,
 ) -> Result<String, String> {
+    // Normalize multi-active group links before diffing so transient hints never leak into <PoBR>.
+    doc.build.normalize_group_links(pack);
     let (b, m) = (&doc.build, &mut doc.meta);
     (1..=100)
         .contains(&b.level)
@@ -368,12 +401,22 @@ pub fn export_build_code(
     let mut delta: BTreeMap<_, Value> = NATIVE_FIELDS
         .iter()
         .copied()
-        .filter(|k| {
-            before[*k] != after[*k]
-                && (*k == "linked_support_levels"
-                    || !before[*k].as_array().is_some_and(Vec::is_empty))
+        .filter_map(|k| {
+            let (b_val, a_val) = (&before[k], &after[k]);
+            if b_val == a_val {
+                return None;
+            }
+            if k == "unique_radius_jewel_sockets" && b_val.is_null() {
+                return Some((k, serde_json::json!([])));
+            }
+            if k != "linked_support_levels"
+                && (b_val.as_array().is_some_and(Vec::is_empty)
+                    || b_val.is_null() && matches!(a_val, Value::Array(_) | Value::Object(_)))
+            {
+                return None;
+            }
+            Some((k, b_val.clone()))
         })
-        .map(|k| (k, before[k].clone()))
         .collect();
     let missing: Vec<_> = b
         .import_unsupported

@@ -96,13 +96,7 @@ pub(in crate::calc) fn empower(
             row.insert("linked_loss_pct".into(), loss);
         }
         let power = snap.vars.get(&V::WarcryPower).map(|&raw| {
-            // The client description has a literal floor, independent of the flag's stored value.
-            let min = if p.flag(crate::FlagId::WarcryMinimum, tags) {
-                10.
-            } else {
-                0.
-            };
-            let n = (raw * p.mult(K::WarcryPower, tags)).max(min);
+            let n = p.warcry_power(raw, tags);
             let base = (n.min(cry.cap) / cry.step).floor().max(f64::from(n > 0.));
             let uses = if n > 0. {
                 (base + p.base(K::ExertedAttacks, tags)) / (1. - l.retain)

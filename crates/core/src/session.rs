@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::cell::LazyCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, LazyLock};
 
 use serde::{Deserialize, Serialize};
@@ -26,9 +26,19 @@ pub enum BuildPatch {
         skill_quality: u16,
         #[serde(default)]
         skill_corrupted: bool,
+        #[serde(default)]
+        skill_detached_from_meta: bool,
         skill_set_index: u8,
         linked_supports: Vec<String>,
         linked_support_levels: Vec<(String, u16)>,
+        #[serde(default)]
+        linked_group_actives: Vec<String>,
+        #[serde(default)]
+        linked_group_active_gems: Vec<(String, u8, bool)>,
+        /// True when editing the active group's gems in place; false (default) when selecting
+        /// another already-socketed skill group (e.g. Full DPS batch switching).
+        #[serde(default)]
+        edit_active_group: bool,
         active_minion: Option<(String, u16, u8)>,
         has_squire: bool,
     },
@@ -92,6 +102,8 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::OnFullLife,
     ConditionKey::OnLowLife,
     ConditionKey::OnLowMana,
+    ConditionKey::OnLowEs,
+    ConditionKey::OnConsecratedGround,
     ConditionKey::Onslaught,
     ConditionKey::DuringFlask,
     ConditionKey::WhileLeeching,
@@ -134,6 +146,10 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::EnemyDebilitated,
     ConditionKey::EnemyStunned,
     ConditionKey::EnemyElectrocuted,
+    ConditionKey::SprintedRecently,
+    ConditionKey::EnemyOnIgnitedGround,
+    ConditionKey::EnemyCoveredInAsh,
+    ConditionKey::BladePillarInPresence,
 ];
 
 /// Single evaluation output always carrying honest `coverage_gate`.
@@ -142,6 +158,13 @@ pub struct EvalReport {
     pub complete: bool,
     pub metrics: BTreeMap<MetricId, f64>,
     pub coverage_gate: CoverageGate,
+    /// Core-normalized linked supports for the active skill group (always serialized so `[]`
+    /// remains distinct from older responses omitting this field).
+    #[serde(default)]
+    pub linked_supports: Vec<String>,
+    /// Core-normalized active skill `(effect_id, level)` after multi-active grant host resolution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_level: Option<(String, u16)>,
     /// Resolved input slots, only requested by the interactive inspection view.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_stats: BTreeMap<String, Vec<StatSlot>>,
@@ -175,6 +198,10 @@ pub struct BatchEvalResult {
     pub values: Vec<f64>,
     pub complete: Vec<bool>,
     pub unsupported_counts: Vec<usize>,
+    /// Intentionally excluded / deferred entry counts per patch (e.g. random rolls, complex
+    /// combat history, alternate-tree jewels).
+    #[serde(default)]
+    pub excluded_counts: Vec<usize>,
     /// New diagnostics compared by source, stat, reason and value, including duplicates.
     pub added_unsupported_counts: Vec<usize>,
 }
@@ -185,16 +212,107 @@ impl BatchEvalResult {
     }
 }
 
+/// Preserved multi-active socket group context so incremental `LinkSupport` and
+/// `RemoveLinkedSupport` patches can recompute `GroupRpn` routing faithfully.
+#[derive(Debug, Clone)]
+struct GroupLinkContext {
+    actives: Vec<String>,
+    supports: Vec<(String, u16)>,
+    /// Supports added via explicit `LinkSupport` stay fail-closed and never route away.
+    pinned: BTreeSet<String>,
+    /// Supports newly introduced via explicit non-empty `buffs` must not spill to unlisted siblings.
+    sibling_excluded: BTreeSet<String>,
+}
+
+fn linked_support_level(build: &BuildSpec, sid: &str) -> u16 {
+    build
+        .linked_support_levels
+        .iter()
+        .find(|(s, _)| s == sid)
+        .map_or(1, |(_, lv)| *lv)
+}
+
+impl GroupLinkContext {
+    fn capture(build: &BuildSpec, pack: &GamePack) -> Option<Self> {
+        if build.skill_parent.is_some() || build.trigger_group.is_some() {
+            return None;
+        }
+        let (main_id, _) = build.skill_level.as_ref()?;
+        let actives: Vec<String> = build
+            .linked_group_actives
+            .iter()
+            .filter(|id| !id.is_empty() && !matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode"))
+            .cloned()
+            .collect();
+        if actives.len() <= 1 || !actives.iter().any(|id| id == main_id) {
+            return None;
+        }
+        let current: Vec<(String, u16)> = build
+            .linked_supports
+            .iter()
+            .map(|sid| (sid.clone(), linked_support_level(build, sid)))
+            .collect();
+        let supports = if build.linked_group_supports_consistent(pack, &actives, &current) {
+            build.linked_group_supports.clone()
+        } else {
+            current
+        };
+        Some(Self {
+            actives,
+            supports,
+            pinned: BTreeSet::new(),
+            sibling_excluded: BTreeSet::new(),
+        })
+    }
+
+    fn has_support(&self, id: &str) -> bool {
+        self.supports.iter().any(|(s, _)| s == id)
+    }
+
+    fn link_support(&mut self, id: &str, scoped_to_buffs: bool) {
+        let was_present = self.has_support(id);
+        if !was_present {
+            self.supports.push((id.to_owned(), 1));
+            if scoped_to_buffs {
+                self.sibling_excluded.insert(id.to_owned());
+            }
+        }
+        self.pinned.insert(id.to_owned());
+    }
+
+    fn remove_support(&mut self, id: &str) {
+        self.supports.retain(|(s, _)| s != id);
+        self.pinned.remove(id);
+        self.sibling_excluded.remove(id);
+    }
+
+    fn project_buff_supports(&self, build: &BuildSpec, pack: &GamePack) -> Vec<(String, String)> {
+        build.project_group_buff_supports(
+            pack,
+            &self.actives,
+            &self.supports,
+            &self.pinned,
+            &self.sibling_excluded,
+        )
+    }
+
+    fn recompute(&self, build: &mut BuildSpec, pack: &GamePack) {
+        build.recompute_group_links(pack, &self.actives, &self.supports, &self.pinned);
+    }
+}
+
 /// Stateful build session exposing only the stable public primitives.
 #[derive(Debug, Clone)]
 pub struct Session {
     registry: &'static BindingRegistry,
     build: BuildSpec,
     pack: Option<Arc<GamePack>>,
+    group_context: Option<GroupLinkContext>,
+    tracks_socketed_supports: bool,
 }
 
 impl Session {
-    fn init(build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
+    fn init(mut build: BuildSpec, pack: Option<Arc<GamePack>>) -> Result<Self, String> {
         static RULES: LazyLock<Result<BindingRegistry, String>> =
             LazyLock::new(build_default_registry);
         if build
@@ -203,10 +321,24 @@ impl Session {
         {
             return Err("invalid base_pool_level".into());
         }
+        let tracks_socketed_supports = !build.socketed_supports.is_empty();
+        let group_context = pack.as_deref().and_then(|pack| {
+            // Resolve multi-active grant hosts and normalize buff groups first, then hydrate
+            // pack-minion fallback links before capturing multi-active group context.
+            crate::resolve::gems::normalize_grant_host(&mut build, pack);
+            build.normalize_buff_group_links(pack);
+            hydrate_projected_pack_minion_links(&mut build, pack);
+            let ctx = GroupLinkContext::capture(&build, pack);
+            build.normalize_linked_group_links(pack);
+            sync_projected_buff_supports(&mut build, pack);
+            ctx
+        });
         Ok(Self {
             registry: RULES.as_ref().map_err(Clone::clone)?,
             build,
             pack,
+            group_context,
+            tracks_socketed_supports,
         })
     }
     pub fn open(build: BuildSpec) -> Result<Self, String> {
@@ -270,6 +402,16 @@ impl Session {
             {
                 equipment::count_corruption(build.to_mut());
             }
+            if build
+                .packets
+                .iter()
+                .any(|p| p.slots.is_empty() && p.provenance.augments.is_some())
+            {
+                build
+                    .to_mut()
+                    .packets
+                    .retain(|p| !(p.slots.is_empty() && p.provenance.augments.is_some()));
+            }
         }
         let skills = self.pack.as_deref().map_or_default(|pack| {
             resolve_build_with_pack(build.to_mut(), pack, self.registry, &mut extra)
@@ -279,6 +421,7 @@ impl Session {
         }
         let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), skills);
         out.resolved.coverage_gate.unsupported.append(&mut extra);
+        out.resolved.coverage_gate.partition_excluded();
         out
     }
 
@@ -289,7 +432,13 @@ impl Session {
         self.pack.as_ref()
     }
     pub fn apply_patch(&mut self, patch: &BuildPatch) {
-        apply_patch_to_build(&mut self.build, patch);
+        apply_patch_with_pack(
+            &mut self.build,
+            &mut self.group_context,
+            self.tracks_socketed_supports,
+            patch,
+            self.pack.as_deref(),
+        );
     }
 
     pub fn eval(&self, metrics: &[MetricId]) -> EvalReport {
@@ -332,9 +481,20 @@ impl Session {
     }
 
     fn apply_patches(&self, patches: &[BuildPatch]) -> Cow<'_, BuildSpec> {
+        if patches.is_empty() {
+            return Cow::Borrowed(&self.build);
+        }
         let mut build = Cow::Borrowed(&self.build);
+        let mut group_ctx = self.group_context.clone();
+        let pack = self.pack.as_deref();
         for patch in patches {
-            apply_patch_to_build(build.to_mut(), patch);
+            apply_patch_with_pack(
+                build.to_mut(),
+                &mut group_ctx,
+                self.tracks_socketed_supports,
+                patch,
+                pack,
+            );
         }
         build
     }
@@ -347,7 +507,10 @@ impl Session {
     ) -> EvalReport {
         let mut build = self.apply_patches(patches);
         let explicit = build.scenario.conditions.clone();
+        // Capture normalized active-group supports before `eval_core` drains `projects_buff` links.
+        let linked_supports = build.linked_supports.clone();
         let (out, map) = self.eval_core(&mut build, metrics);
+        let skill_level = build.skill_level.clone();
         let derived_conditions = UI_DERIVED_CONDS
             .iter()
             .copied()
@@ -371,6 +534,8 @@ impl Session {
             relevant_conditions,
             relevant_vars,
             source_stats,
+            linked_supports,
+            skill_level,
             complete: out.resolved.coverage_gate.is_complete(),
             metrics: map,
             coverage_gate: out.resolved.coverage_gate,
@@ -395,8 +560,9 @@ impl Session {
             .checked_mul(m)
             .filter(|&c| c <= MAX_BATCH_CELLS)
             .ok_or_else(|| format!("eval_batch cell budget exceeded ({n} x {m})"))?;
-        let (mut values, mut complete, mut unsupported_counts) = (
+        let (mut values, mut complete, mut unsupported_counts, mut excluded_counts) = (
             Vec::with_capacity(total),
+            Vec::with_capacity(n),
             Vec::with_capacity(n),
             Vec::with_capacity(n),
         );
@@ -412,7 +578,8 @@ impl Session {
             let is_complete = gate.is_complete();
             values.extend(metrics.iter().map(|m| map[m]));
             complete.push(is_complete);
-            unsupported_counts.push(gate.issue_count());
+            unsupported_counts.push(gate.unsupported.len() + gate.ambiguous.len());
+            excluded_counts.push(gate.excluded.len());
             added_unsupported_counts.push(if is_complete {
                 0
             } else {
@@ -424,6 +591,7 @@ impl Session {
             values,
             complete,
             unsupported_counts,
+            excluded_counts,
             added_unsupported_counts,
         })
     }
@@ -455,7 +623,309 @@ fn equip_base_subslot(slot: crate::types::SlotKind, base_id: &str) -> Option<&'s
         .map(|p| if p == "/Focii/" { "/Foci/" } else { p })
 }
 
-fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
+fn projected_buff_main_skill<'a>(build: &'a BuildSpec, pack: &GamePack) -> Option<&'a str> {
+    let (main_id, _) = build.skill_level.as_ref()?;
+    let valid = build.skill_parent.is_none()
+        && !build.is_detached_from_meta()
+        && !build.meta_links.contains_key(main_id)
+        && pack
+            .primary_skill_set(main_id)
+            .is_some_and(crate::SkillStatSetRecord::projects_buff);
+    valid.then_some(main_id.as_str())
+}
+
+fn link_targets_main_skill(build: &BuildSpec, buffs: &[String], pack: Option<&GamePack>) -> bool {
+    buffs.is_empty()
+        || pack
+            .and_then(|pack| projected_buff_main_skill(build, pack))
+            .is_some_and(|main_id| buffs.iter().any(|b| b == main_id))
+}
+
+fn hydrate_projected_pack_minion_links(build: &mut BuildSpec, pack: &GamePack) {
+    let Some(main_id) = projected_buff_main_skill(build, pack).map(str::to_owned) else {
+        return;
+    };
+    if let Some(set) = pack.primary_skill_set(&main_id) {
+        crate::resolve::hydrate_pack_minion_links(build, set, &main_id);
+    }
+}
+
+fn linked_buff_target(build: &BuildSpec) -> Option<&str> {
+    let target = build
+        .skill_parent
+        .as_deref()
+        .or_else(|| build.skill_level.as_ref().map(|(id, _)| id.as_str()))?;
+    let detached = build.skill_detached_from_meta && build.meta_links.contains_key(target);
+    (!detached).then_some(target)
+}
+
+fn remove_linked_support_has_target(
+    build: &BuildSpec,
+    group_ctx: Option<&GroupLinkContext>,
+    id: &str,
+) -> bool {
+    build.linked_supports.iter().any(|s| s == id)
+        || build.linked_support_levels.iter().any(|(s, _)| s == id)
+        || group_ctx.is_some_and(|ctx| ctx.has_support(id))
+        || linked_buff_target(build).is_some_and(|target| {
+            build
+                .active_buff_supports
+                .iter()
+                .any(|(bf, sup)| bf == target && sup == id)
+        })
+}
+
+fn apply_group_buff_diff(
+    active_buff_supports: &mut Vec<(String, String)>,
+    before: &[(String, String)],
+    after: &[(String, String)],
+) {
+    let mut delta = BTreeMap::<(&str, &str), isize>::new();
+    for (bf, sup) in before {
+        *delta.entry((bf.as_str(), sup.as_str())).or_default() -= 1;
+    }
+    for (bf, sup) in after {
+        *delta.entry((bf.as_str(), sup.as_str())).or_default() += 1;
+    }
+    for ((bf, sup), diff) in delta {
+        if diff == 0 {
+            continue;
+        }
+        if diff < 0 {
+            let mut rem = (-diff) as usize;
+            active_buff_supports.retain(|(b, s)| {
+                let drop = rem > 0 && b == bf && s == sup;
+                rem -= usize::from(drop);
+                !drop
+            });
+            continue;
+        }
+        let link = (bf.to_owned(), sup.to_owned());
+        if !active_buff_supports.contains(&link) {
+            active_buff_supports.push(link);
+        }
+    }
+}
+
+fn sync_projected_buff_supports(build: &mut BuildSpec, pack: &GamePack) {
+    let Some(skill_id) = projected_buff_main_skill(build, pack).map(str::to_owned) else {
+        return;
+    };
+    build.active_buff_supports.retain(|(bf, _)| bf != &skill_id);
+    if !build.active_buffs.iter().any(|(bf, _)| bf == &skill_id) {
+        return;
+    }
+    for sup in &build.linked_supports {
+        let link = (skill_id.clone(), sup.clone());
+        if !build.active_buff_supports.contains(&link) {
+            build.active_buff_supports.push(link);
+        }
+    }
+}
+
+fn single_group_identity(build: &BuildSpec) -> Option<(String, bool, Option<String>)> {
+    let owner = build
+        .skill_parent
+        .as_deref()
+        .or_else(|| build.skill_level.as_ref().map(|(id, _)| id.as_str()))?;
+    let trigger_owner = build.trigger_group.as_ref().map(|tg| tg.owner.0.clone());
+    Some((
+        owner.to_owned(),
+        build.skill_detached_from_meta,
+        trigger_owner,
+    ))
+}
+
+fn apply_socketed_support_diff(
+    socketed_supports: &mut Vec<String>,
+    before: &[String],
+    after: &[String],
+) {
+    let mut delta = BTreeMap::<&str, isize>::new();
+    for sup in before {
+        *delta.entry(sup.as_str()).or_default() -= 1;
+    }
+    for sup in after {
+        *delta.entry(sup.as_str()).or_default() += 1;
+    }
+    for (sup, diff) in delta {
+        if diff < 0 {
+            let mut rem = (-diff) as usize;
+            socketed_supports.retain(|s| {
+                let drop = rem > 0 && s == sup;
+                rem -= usize::from(drop);
+                !drop
+            });
+        } else if diff > 0 {
+            for _ in 0..(diff as usize) {
+                socketed_supports.push(sup.to_owned());
+            }
+        }
+    }
+}
+
+fn apply_patch_with_pack(
+    build: &mut BuildSpec,
+    group_ctx: &mut Option<GroupLinkContext>,
+    tracks_socketed_supports: bool,
+    patch: &BuildPatch,
+    pack: Option<&GamePack>,
+) {
+    if let BuildPatch::RemoveLinkedSupport { id } = patch
+        && !remove_linked_support_has_target(build, group_ctx.as_ref(), id)
+    {
+        return;
+    }
+    let prev_set_group = matches!(
+        patch,
+        BuildPatch::SetSkillGroup {
+            edit_active_group: true,
+            ..
+        }
+    )
+    .then(|| {
+        let prev_supports = match group_ctx.as_ref() {
+            Some(ctx) => ctx.supports.iter().map(|(s, _)| s.clone()).collect(),
+            None => build.linked_supports.clone(),
+        };
+        (prev_supports, single_group_identity(build))
+    });
+    let link_targets_main = matches!(
+        patch,
+        BuildPatch::LinkSupport { buffs, .. } if link_targets_main_skill(build, buffs, pack)
+    );
+    let was_in_group_only = matches!(
+        patch,
+        BuildPatch::LinkSupport { id, .. }
+            if link_targets_main
+                && !build.linked_supports.contains(id)
+                && group_ctx.as_ref().is_some_and(|ctx| ctx.has_support(id))
+    );
+    let already_linked_only_main = matches!(
+        patch,
+        BuildPatch::LinkSupport { id, buffs }
+            if link_targets_main
+                && build.linked_supports.contains(id)
+                && pack
+                    .and_then(|pack| projected_buff_main_skill(build, pack))
+                    .is_some_and(|main_id| buffs.iter().all(|b| b == main_id))
+    );
+    let was_group_only_remove = matches!(
+        patch,
+        BuildPatch::RemoveLinkedSupport { id }
+            if !build.linked_supports.contains(id)
+                && group_ctx.as_ref().is_some_and(|ctx| ctx.has_support(id))
+    );
+    let socketed_len_before = build.socketed_supports.len();
+    apply_patch_to_build(build, patch, tracks_socketed_supports);
+    if (was_in_group_only || already_linked_only_main)
+        && build.socketed_supports.len() > socketed_len_before
+    {
+        build.socketed_supports.pop();
+    }
+    if was_group_only_remove
+        && let BuildPatch::RemoveLinkedSupport { id } = patch
+        && let Some(i) = build.socketed_supports.iter().position(|v| v == id)
+    {
+        build.socketed_supports.remove(i);
+    }
+    if let BuildPatch::SetSkillGroup {
+        edit_active_group, ..
+    } = patch
+    {
+        if let Some(pack) = pack {
+            crate::resolve::gems::normalize_grant_host(build, pack);
+        }
+        if *edit_active_group
+            && let Some(parent) = build.skill_parent.as_deref()
+            && !(build.skill_detached_from_meta && build.meta_links.contains_key(parent))
+        {
+            build.active_buff_supports.retain(|(bf, _)| bf != parent);
+        }
+    }
+    let Some(pack) = pack else {
+        if let Some((prev_supports, prev_single)) = prev_set_group
+            && tracks_socketed_supports
+            && group_ctx.is_none()
+            && build.linked_group_actives.is_empty()
+            && prev_single.is_some()
+            && prev_single == single_group_identity(build)
+        {
+            apply_socketed_support_diff(
+                &mut build.socketed_supports,
+                &prev_supports,
+                &build.linked_supports,
+            );
+        }
+        return;
+    };
+    match patch {
+        BuildPatch::SetSkillGroup {
+            edit_active_group, ..
+        } => {
+            let prev_ctx = group_ctx.take();
+            let next_ctx = GroupLinkContext::capture(build, pack);
+            if *edit_active_group {
+                if let Some((prev_supports, prev_single)) = prev_set_group
+                    && tracks_socketed_supports
+                {
+                    let same_group = match (&prev_ctx, &next_ctx) {
+                        (Some(prev), Some(next)) => prev.actives == next.actives,
+                        (None, None) => {
+                            prev_single.is_some() && prev_single == single_group_identity(build)
+                        }
+                        _ => false,
+                    };
+                    if same_group {
+                        apply_socketed_support_diff(
+                            &mut build.socketed_supports,
+                            &prev_supports,
+                            &build.linked_supports,
+                        );
+                    }
+                }
+                if let (Some(prev), Some(next)) = (&prev_ctx, &next_ctx)
+                    && prev.actives == next.actives
+                {
+                    let before = prev.project_buff_supports(build, pack);
+                    let after = next.project_buff_supports(build, pack);
+                    apply_group_buff_diff(&mut build.active_buff_supports, &before, &after);
+                }
+            }
+            *group_ctx = next_ctx;
+            build.normalize_linked_group_links(pack);
+            if *edit_active_group {
+                sync_projected_buff_supports(build, pack);
+            }
+        }
+        BuildPatch::LinkSupport { id, buffs } if link_targets_main => {
+            if !build.linked_supports.contains(id) {
+                build.linked_supports.push(id.clone());
+            }
+            if let Some(ctx) = group_ctx.as_mut() {
+                let before = ctx.project_buff_supports(build, pack);
+                ctx.link_support(id, !buffs.is_empty());
+                let after = ctx.project_buff_supports(build, pack);
+                apply_group_buff_diff(&mut build.active_buff_supports, &before, &after);
+                ctx.recompute(build, pack);
+            }
+            sync_projected_buff_supports(build, pack);
+        }
+        BuildPatch::RemoveLinkedSupport { id } => {
+            if let Some(ctx) = group_ctx.as_mut() {
+                let before = ctx.project_buff_supports(build, pack);
+                ctx.remove_support(id);
+                let after = ctx.project_buff_supports(build, pack);
+                apply_group_buff_diff(&mut build.active_buff_supports, &before, &after);
+                ctx.recompute(build, pack);
+            }
+            sync_projected_buff_supports(build, pack);
+        }
+        _ => {}
+    }
+}
+
+fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socketed_supports: bool) {
     use BuildPatch as P;
     match patch {
         P::SetSkillGroup {
@@ -464,9 +934,13 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             trigger_group,
             skill_quality,
             skill_corrupted,
+            skill_detached_from_meta,
             skill_set_index,
             linked_supports,
             linked_support_levels,
+            linked_group_actives,
+            linked_group_active_gems,
+            edit_active_group: _,
             active_minion,
             has_squire,
         } => {
@@ -475,11 +949,17 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             build.trigger_group.clone_from(trigger_group);
             build.skill_quality = *skill_quality;
             build.skill_corrupted = *skill_corrupted;
+            build.skill_detached_from_meta = *skill_detached_from_meta;
             build.skill_set_index = *skill_set_index;
             build.linked_supports.clone_from(linked_supports);
             build
                 .linked_support_levels
                 .clone_from(linked_support_levels);
+            build.linked_group_actives.clone_from(linked_group_actives);
+            build
+                .linked_group_active_gems
+                .clone_from(linked_group_active_gems);
+            build.linked_group_supports.clear();
             build.active_minion.clone_from(active_minion);
             build.has_squire = *has_squire;
         }
@@ -496,7 +976,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
                     added = true;
                 }
             }
-            if added && !build.socketed_supports.is_empty() {
+            if added && tracks_socketed_supports {
                 build.socketed_supports.push(id.clone());
             }
         }
@@ -508,12 +988,18 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch) {
             }
             build.linked_supports.retain(|s| s != id);
             build.linked_support_levels.retain(|(s, _)| s != id);
+            if let Some(target) = linked_buff_target(build).map(str::to_owned) {
+                build
+                    .active_buff_supports
+                    .retain(|(bf, sup)| bf != &target || sup != id);
+            }
         }
         P::RemoveBuff { id } => build.remove_buff(id),
         P::RemoveJewel { graph_id } => {
             build.socketed_jewels.retain(|(g, _)| g != graph_id);
             build.socketed_jewel_anoints.retain(|(g, _)| g != graph_id);
             build.radius_jewel_grants.retain(|(g, ..)| g != graph_id);
+            build.unique_radius_jewel_sockets.remove(graph_id);
         }
         P::RemoveSquireWeapon { slot } => build.squire_weapons.retain(|w| w.slot != *slot),
         P::UnequipBaseAt { index } => {
@@ -763,13 +1249,36 @@ define_metrics!(
     LifeRecoup = amount(K::LifeRecoup, T::NONE),
     ManaRecoup = amount(K::ManaRecoup, T::NONE),
     LifeLeechAmount = mult(K::LeechAmount, T::LIFE),
-    StunBuildup = player.buildup(skill, T::STUN),
+    StunBuildup = if build.deals_no_damage {
+        player.buildup(skill, T::STUN)
+    } else {
+        out.hits
+            .mean(|h| h.stun_buildup, player.buildup(skill, T::STUN))
+    },
     FreezeBuildup = out.freeze_buildup,
     ArmourBreakAmount = 100. * player.armour_break_mult(skill),
     SlowPotency = player.eval(K::SlowPotency, skill, 100.),
     MaimChance = chance(T::MAIM),
     BlindChance = chance(T::BLIND),
-    KnockbackChance = chance(T::KNOCKBACK),
+    KnockbackChance = on_hit(match out.hits.hands.as_slice() {
+        [] => player.chance_on_hit(skill, T::KNOCKBACK),
+        hands => {
+            hands
+                .iter()
+                .map(|h| {
+                    let base = player.chance_on_hit(h.ctx, T::KNOCKBACK);
+                    let crit = player.chance_on_hit(h.ctx | T::CRITICAL, T::KNOCKBACK);
+                    let q = if h.hit.hit_chance > 0. {
+                        (h.hit.crit_chance / h.hit.hit_chance).clamp(0., 1.)
+                    } else {
+                        0.
+                    };
+                    ((1. - q) * base + q * crit).clamp(0., 1.)
+                })
+                .sum::<f64>()
+                / hands.len() as f64
+        }
+    }),
     KnockbackDistanceMult = mult(K::KnockbackDistance, skill),
     CurseDelayMult = mult(K::CurseDelay, skill | T::CURSE),
     MaxWard = out.survival.max_ward,
@@ -828,10 +1337,14 @@ define_metrics!(
     EsRegen = out.survival.es_regen,
     SelfAilmentDurationMult = mult(K::SelfAilmentDuration, T::AILMENT),
     SelfAilmentAvoidance = pct(K::SelfAilmentAvoidance, T::AILMENT | T::ELEM),
-    SelfImmunityCount = f64::from(out.ailments.self_immunities.0.count_ones()),
+    SelfImmunityCount = f64::from(out.ailments.self_immunities.count_ones()),
     CurseEffectOnSelf = out.survival.curse_effect_on_self,
     BlindEffect = mult(K::BlindEffect, T::BLIND).max(0.),
-    RageOnHit = gain(T::RAGE),
+    RageOnHit = if player.flag(crate::FlagId::CannotGainRageDuringUse, skill) {
+        0.
+    } else {
+        gain(T::RAGE)
+    },
     WarcryPowerMult = mult(K::WarcryPower, skill | T::WARCRY),
     ExertedAttacks = amount(K::ExertedAttacks, skill | T::WARCRY),
     GloryGenMult = mult(K::GloryGen, T::BANNER | T::GLORY),

@@ -79,6 +79,9 @@ pub(super) fn cmd_inspect(g: &Options) -> Result<(), CliErr> {
             report.gear.len(),
             report.coverage.unsupported_count
         );
+        if report.coverage.excluded_count > 0 {
+            writeln!(out, "excluded: {}", report.coverage.excluded_count).unwrap();
+        }
         if let Some(asc) = &report.character.ascendancy {
             writeln!(out, "ascendancy: {asc}").unwrap();
         }

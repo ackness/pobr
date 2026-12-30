@@ -7,9 +7,10 @@ use common::{
     activate, add_passives, add_stat, approx, approx_eps, assert_complete,
     assert_no_unsupported_stat, assert_only_reason, assert_pack, assert_pack_values, assert_reason,
     assert_rejected, assert_rejected_stat, assert_values, assert_values_eps, checked,
-    complete_metrics, eval_build, eval_pack, item_pkt, level_20, link_buff, link_main_support,
-    load_pack, local_roll, main_hand, nonlocal_pkt, pack_eval, passive_build, passive_pkt,
-    physical, set_var, skill, skill_pkt, spell, with_condition, with_support,
+    complete_metrics, entity_item_pkt, eval_build, eval_pack, item_pkt, level_20, link_buff,
+    link_main_support, load_decoder, load_pack, local_roll, main_hand, nonlocal_pkt, pack_eval,
+    passive_build, passive_pkt, physical, set_var, skill, skill_pkt, spell, with_condition,
+    with_support,
 };
 use std::sync::{Arc, LazyLock};
 
@@ -34,14 +35,13 @@ fn has_import_issue(build: &BuildSpec, reason: &str) -> bool {
 
 struct Imports {
     pack: Arc<GamePack>,
-    decoder: ClipboardDecoder,
+    decoder: &'static ClipboardDecoder,
 }
 
 fn imports() -> &'static Imports {
-    static DATA: LazyLock<Imports> = LazyLock::new(|| {
-        let pack = load_pack();
-        let decoder = ClipboardDecoder::from_pack(&pack);
-        Imports { pack, decoder }
+    static DATA: LazyLock<Imports> = LazyLock::new(|| Imports {
+        pack: load_pack(),
+        decoder: load_decoder(),
     });
     &DATA
 }
@@ -49,7 +49,7 @@ fn imports() -> &'static Imports {
 impl Imports {
     #[track_caller]
     fn code(&self, code: &str) -> ImportedBuild {
-        import_build_code(code, Some(&self.pack), Some(&self.decoder)).unwrap()
+        import_build_code(code, Some(&self.pack), Some(self.decoder)).unwrap()
     }
 
     #[track_caller]
@@ -63,13 +63,18 @@ impl Imports {
     }
 
     #[track_caller]
+    fn gear_import(&self, items: &[(&str, &str)]) -> ImportedBuild {
+        self.xml(&build_xml(80, "Witch", &[EMPTY_TREE, &gear_xml(items)]))
+    }
+
+    #[track_caller]
     fn gear(&self, items: &[(&str, &str)]) -> BuildSpec {
-        self.build(&build_xml(80, "Witch", &[EMPTY_TREE, &gear_xml(items)]))
+        self.gear_import(items).build
     }
 
     #[track_caller]
     fn export(&self, document: BuildDocument) -> String {
-        export_build_code(document, &self.pack, None, &self.decoder).unwrap()
+        export_build_code(document, &self.pack, None, self.decoder).unwrap()
     }
 
     #[track_caller]
@@ -903,7 +908,7 @@ Iron Greatsword
     let data = imports();
     let pack = data.pack.clone();
     let imported =
-        import_build_code(&code, Some(&pack), Some(&data.decoder)).expect("import succeeds");
+        import_build_code(&code, Some(&pack), Some(data.decoder)).expect("import succeeds");
     assert!((1..=100).contains(&imported.summary.level));
     assert!(!imported.summary.class_name.is_empty());
     assert_eq!(imported.build.level, imported.summary.level);
@@ -1068,7 +1073,7 @@ fn codex_import_fail_closed_regressions() {
 
     let data = imports();
     let reject_xml = |xml: &str| {
-        let result = import_build_code(&encode_pob_xml(xml), Some(&data.pack), Some(&data.decoder));
+        let result = import_build_code(&encode_pob_xml(xml), Some(&data.pack), Some(data.decoder));
         assert!(result.is_err(), "expected XML import to fail for {xml:?}");
     };
     let eval_xml = |xml: &str, metrics: &[MetricId]| data.eval(data.build(xml), metrics);
@@ -2034,6 +2039,7 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
         <Input name="usePowerCharges" boolean="true"/>
         <Input name="overridePowerCharges" number="1"/><Input name="overridePowerCharges" number="2"/>
         <Input name="useFrenzyCharges" boolean="false"/><Input name="overrideFrenzyCharges" number="3"/>
+        <Input name="risingTempestFire" boolean="true"/><Input name="risingTempestCold" boolean="bad"/>
     </Config></PathOfBuilding2>"#;
     let b = import_without_pack(bad).build;
     assert!(
@@ -2046,6 +2052,7 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
         ScenarioVar::MissingManaPct,
         ScenarioVar::PowerCharges,
         ScenarioVar::FrenzyCharges,
+        ScenarioVar::ElementalSkillsUsedLastEightSeconds,
     ] {
         assert!(!b.scenario.vars.contains_key(&v));
     }
@@ -2080,6 +2087,14 @@ Implicits: 0
     <Input name="useEnduranceCharges" boolean="true"/><Input name="multiplierCurrentManaPercentage" number="63.5"/>
     <Input name="reservedNightguard" number="120"/><Input name="multiplierCombo" number="0"/>
     <Input name="conditionUsedTravelSkillRecently" boolean="true"/>
+    <Input name="conditionNoLifeFlaskUsesLeft" boolean="true"/>
+    <Input name="conditionCastSpellRecently" boolean="true"/>
+    <Input name="conditionEnemyOnChilledGround" boolean="true"/>
+    <Input name="conditionEnemyOnShockedGround" boolean="true"/>
+    <Input name="conditionEnemyCoveredInAsh" boolean="true"/>
+    <Input name="risingTempestFire" boolean="true"/>
+    <Input name="risingTempestCold" boolean="false"/>
+    <Input name="risingTempestLightning" boolean="true"/>
     <Input name="multiplierChannelling" number="1.5"/><Input name="stoicismSeconds" number="0"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
     let unknown = xml.replace("+10 to Strength", "+999 Imaginary Unicorn Power");
@@ -2098,6 +2113,11 @@ Implicits: 0
         for flag in [
             ConditionKey::TriggeredSkillRecently,
             ConditionKey::UsedTravelSkillRecently,
+            ConditionKey::NoLifeFlaskUses,
+            ConditionKey::CastSpellRecently,
+            ConditionKey::EnemyOnChilledGround,
+            ConditionKey::EnemyOnShockedGround,
+            ConditionKey::EnemyCoveredInAsh,
         ] {
             assert!(b.scenario.conditions.contains(&flag));
         }
@@ -2111,6 +2131,7 @@ Implicits: 0
             (ScenarioVar::PowerCharges, 2.),
             (ScenarioVar::FrenzyCharges, 0.),
             (ScenarioVar::EnduranceCharges, 3.),
+            (ScenarioVar::ElementalSkillsUsedLastEightSeconds, 2.),
         ] {
             approx(b.scenario.vars[&k], v);
         }
@@ -2415,6 +2436,42 @@ Upgrades Radius to Medium
     assert_no_unsupported_stat(&upgraded, "local_jewel_display_radius_change");
     let notable_effect = "local_jewel_notable_passive_in_radius_effect_+%";
     assert_no_unsupported_stat(&upgraded, notable_effect);
+    // An upgraded Time-Lost jewel with zero radius-grant lines still strips the display marker.
+    let plain_upgrade = xml.replace(radius, &format!("{radius}\nUpgrades Radius to Medium"));
+    let plain_jewel = data.eval(data.build(&plain_upgrade), &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&plain_jewel, "local_jewel_display_radius_change");
+    // Unrecognized or conflicting display radius values must remain fail-closed.
+    let mut invalid_radius = data.build(&xml);
+    add_stat(
+        &mut invalid_radius,
+        "jewel",
+        "local_jewel_display_radius_change",
+        4.,
+    );
+    let r_invalid = data.eval(invalid_radius, &[MainHandAvgHit]);
+    assert!(
+        r_invalid
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_jewel_display_radius_change" && u.value == 4.),
+        "expected unrecognized local_jewel_display_radius_change=4 to fail closed: {:?}",
+        r_invalid.coverage_gate.unsupported
+    );
+    let dup_upgrade = xml.replace(
+        radius,
+        &format!("{radius}\nUpgrades Radius to Medium\nUpgrades Radius to Large"),
+    );
+    let r_dup = data.eval(data.build(&dup_upgrade), &[MainHandAvgHit]);
+    assert!(
+        r_dup
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_jewel_display_radius_change"),
+        "expected duplicate radius upgrade to fail closed: {:?}",
+        r_dup.coverage_gate.unsupported
+    );
     for condition in [
         ConditionKey::DuringFlask,
         ConditionKey::UsedLifeFlaskRecently,
@@ -3204,6 +3261,108 @@ Grants a Frenzy Charge on use"
         );
         approx(r.metrics[&GuardPool], guard);
     }
+    // Explicit expired clock (`4s >= 4s`) must NOT falsely activate flask guard even with `GuardActive = true`.
+    let mut expired_with_toggle = use_flask.clone();
+    activate(&mut expired_with_toggle, ConditionKey::GuardActive);
+    approx(
+        checked(data.eval(expired_with_toggle, &[GuardPool])).metrics[&GuardPool],
+        0.,
+    );
+    // `GuardActive` toggle activates the 4s flask guard when no explicit clock is set.
+    let mut guard_toggle = use_flask.clone();
+    guard_toggle
+        .scenario
+        .vars
+        .remove(&ScenarioVar::SecondsSinceManaFlaskUse);
+    approx(
+        checked(data.eval(guard_toggle.clone(), &[GuardPool])).metrics[&GuardPool],
+        0.,
+    );
+    activate(&mut guard_toggle, ConditionKey::GuardActive);
+    let r_guard_toggle = checked(data.eval(guard_toggle.clone(), &[GuardPool]));
+    approx(r_guard_toggle.metrics[&GuardPool], 341.);
+    assert!(
+        r_guard_toggle
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceManaFlaskUse)
+    );
+    // Independent `GuardPool` sources (`gain_X_guard_on_stun`) take the maximum rather than summing.
+    for (stun_guard, expected) in [(200., 341.), (500., 500.)] {
+        let mut combined_guard = guard_toggle.clone();
+        activate(&mut combined_guard, ConditionKey::StunnedEnemyRecently);
+        add_stat(
+            &mut combined_guard,
+            "stun_guard",
+            "gain_X_guard_on_stun",
+            stun_guard,
+        );
+        approx(
+            checked(data.eval(combined_guard, &[GuardPool])).metrics[&GuardPool],
+            expected,
+        );
+    }
+    // 0 mana flasks (e.g. Karui Artefacts on a Blood Magic build): modeled cleanly with 0 Guard.
+    let no_mana_flask = passive_build(
+        "karui_artefacts",
+        &[(
+            "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
+            100.,
+        )],
+    );
+    approx(
+        checked(data.eval(no_mana_flask, &[GuardPool])).metrics[&GuardPool],
+        0.,
+    );
+    // 2 distinct mana flasks: fails closed with `ambiguous_flask_base` and rolls back 1 slot.
+    let mut multi_mana = guard_toggle.clone();
+    multi_mana.equipped_bases.push((
+        SlotKind::Flask,
+        "Metadata/Items/Flasks/FourFlaskMana1".into(),
+    ));
+    let r_multi_mana = data.eval(multi_mana, &[GuardPool]);
+    assert_rejected_stat(
+        &r_multi_mana,
+        "ambiguous_flask_base",
+        "using_mana_flask_grants_%_recovery_amount_as_guard_for_4s",
+    );
+    assert_eq!(r_multi_mana.metrics[&GuardPool], 0.);
+    assert_eq!(
+        r_multi_mana.coverage_gate.modeled_slots + 1,
+        r_guard_toggle.coverage_gate.modeled_slots
+    );
+    // Life flask Guard: 1 life flask grants 50% of life recovery; 2 distinct life flasks fail closed with `ambiguous_flask_base`.
+    let mut single_life_guard = b.clone();
+    activate(&mut single_life_guard, ConditionKey::GuardActive);
+    add_stat(
+        &mut single_life_guard,
+        "life_guard",
+        "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use",
+        50.,
+    );
+    let r_single_life = checked(data.eval(single_life_guard.clone(), &[GuardPool]));
+    let expected_life_guard =
+        0.50 * expect_flask(&r_single_life, |f| f.base_id == life.base_id).life;
+    assert!(expected_life_guard > 0.);
+    approx(r_single_life.metrics[&GuardPool], expected_life_guard);
+    let extra_life_base = if life.base_id.ends_with('1') {
+        "Metadata/Items/Flasks/FourFlaskLife2"
+    } else {
+        "Metadata/Items/Flasks/FourFlaskLife1"
+    };
+    single_life_guard
+        .equipped_bases
+        .push((SlotKind::Flask, extra_life_base.into()));
+    let r_multi_life = data.eval(single_life_guard, &[GuardPool]);
+    assert_rejected_stat(
+        &r_multi_life,
+        "ambiguous_flask_base",
+        "gain_%_of_total_life_recovery_as_guard_for_4_seconds_on_life_flask_use",
+    );
+    assert_eq!(r_multi_life.metrics[&GuardPool], 0.);
+    assert_eq!(
+        r_multi_life.coverage_gate.modeled_slots + 1,
+        r_single_life.coverage_gate.modeled_slots
+    );
     b.equipped_bases
         .push((SlotKind::Flask, life.base_id.clone()));
     let duplicate = eval(&b);
@@ -3451,22 +3610,41 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
     let last = b.packets[index].slots.pop().unwrap();
     b.scenario.charm_event = Some(CharmEvent::Freeze);
     for count in 2..=4 {
-        let r = data.eval(b.clone(), &[GuardPool, MaxWard]);
-        assert_rejected_stat(
-            &r,
-            "complex_mechanic",
-            "drain_%_max_mana_to_activate_expended_charms",
-        );
-        assert_only_reason(&r, "complex_mechanic", count + 1);
-        approx(r.metrics[&GuardPool], 0.);
+        let r = data.eval(b.clone(), &[GuardPool, MaxWard, MaxMana]);
         approx(r.metrics[&MaxWard], 800.);
-        approx(r.skill_use["ward_before_hit"], 600.);
+        approx(
+            r.skill_use["ward_before_hit"],
+            if count == 2 { 600. } else { 300. },
+        );
         let [flask, charm] = r.flasks.as_slice() else {
             panic!()
         };
-        assert!(flask.life > 0. && !flask.on_use.contains_key("guard_on_expiry"));
-        assert!(charm.uses_from_full > 0 && !charm.on_use.contains_key("mana_spent"));
-        assert!(charm.triggered);
+        assert!(flask.life > 0.);
+        assert!(charm.uses_from_full > 0 && charm.triggered);
+        approx(
+            charm.on_use["expended_mana_cost"],
+            r.metrics[&MaxMana] * 0.20,
+        );
+        match count {
+            2 => {
+                assert!(!r.complete);
+                assert_only_reason(&r, "invalid_flask_parameters", 2);
+                approx(r.metrics[&GuardPool], 0.);
+                assert!(!flask.on_use.contains_key("guard_on_expiry"));
+            }
+            3 => {
+                assert!(r.complete, "{:?}", r.coverage_gate.unsupported);
+                approx(r.metrics[&GuardPool], 600.);
+                approx(flask.on_use["ward_lost_on_expiry"], 300.);
+                approx(flask.on_use["guard_on_expiry"], 600.);
+                approx(flask.on_use["guard_duration_seconds"], 10.);
+            }
+            _ => {
+                assert!(!r.complete);
+                assert_only_reason(&r, "complex_mechanic", 1);
+                approx(r.metrics[&GuardPool], 600.);
+            }
+        }
         b.packets[index].slots.push(last.clone());
     }
 }
@@ -4514,6 +4692,28 @@ fn relevant_inputs_surface_referenced_conditions_and_vars_without_auto_enabling(
         &[],
     );
 
+    // SprintedRecently and EnemyOnIgnitedGround surface both direct toggles and derived clocks.
+    let sprint_ground = BuildSpec {
+        packets: vec![passive_pkt(
+            "sprint_ground",
+            &[
+                ("skill_area_of_effect_+%_final_if_sprinted_recently", 25.),
+                ("enemies_in_ignited_ground_take_+%_cold_damage", 20.),
+            ],
+        )],
+        ..Default::default()
+    };
+    assert_relevant(
+        &eval_build(sprint_ground, &[MaxLife]),
+        &[C::SprintedRecently, C::Sprinting, C::EnemyOnIgnitedGround],
+        &[],
+        &[
+            V::SecondsSinceLongSprint,
+            V::SecondsSinceIgnitedGroundDropped,
+        ],
+        &[],
+    );
+
     // UI_DERIVED_CONDS includes CritRecently and KilledRecently.
     let mut derived_b = BuildSpec::default();
     set_var(&mut derived_b, V::SecondsSinceCrit, 1.);
@@ -5195,7 +5395,6 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
 
     // Coverage-gate fail-closed on BuffEffect(CURSE|AURA) and unexecuted TargetSel::Minion keys.
     for stat in [
-        "while_curse_is_50%_expired_curse_effect_+%",
         "curse_effect_+%_while_moving",
         "minion_base_damaging_ailment_effect_+%",
         "base_minion_duration_+%",
@@ -5294,7 +5493,7 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
     ));
     approx(r3_on.metrics[&FireRes] - base14.metrics[&FireRes], 5.);
 
-    let packless = import_build_code(&code_14, None, Some(&data.decoder)).unwrap();
+    let packless = import_build_code(&code_14, None, Some(data.decoder)).unwrap();
     assert!(
         packless
             .build
@@ -5342,4 +5541,4718 @@ fn review_regressions_import_reservation_coverage_mana_and_meta() {
         assert_reason(&r, "orphan_meta_link");
         assert_rejected_stat(&r, "unexecuted_mod_key", "aura_effect_+%");
     }
+}
+
+#[test]
+fn track1c_charms_blood_of_the_warrior_and_ambrosia() {
+    let data = imports();
+
+    // 1. Magnum Opus empty charm slots, charm charge retention, and mana recovery on charm use.
+    let charm_id = "Metadata/Items/Flasks/FourCharm1";
+    let belt_id = "Metadata/Items/Belts/FourBelt1";
+    let mut charm_b = BuildSpec {
+        base_mana: 1000.,
+        equipped_bases: vec![(SlotKind::Charm, charm_id.into())],
+        packets: vec![
+            entity_item_pkt(
+                "belt",
+                SlotKind::Jewellery,
+                belt_id,
+                false,
+                &[("local_charm_slots", 2., true)],
+            ),
+            passive_pkt(
+                "charms",
+                &[
+                    ("num_charm_slots", 2.),
+                    ("charm_effect_+%_per_empty_charm_slot", 100.),
+                    ("charms_%_chance_to_not_consume_charges", 20.),
+                    ("recover_%_maximum_mana_on_charm_use", 5.),
+                ],
+            ),
+        ],
+        ..Default::default()
+    };
+    let cr = checked(data.eval(charm_b.clone(), &[CharmUtilityMult]));
+    // 4 total slots - 1 equipped charm = 3 empty -> +300% -> 400% utility mult.
+    approx(cr.metrics[&CharmUtilityMult], 400.);
+    approx(cr.skill_use["mana_on_charm_use"], 50.);
+    let c_rep = &cr.flasks[0];
+    approx(
+        c_rep.on_use["expected_uses_from_full"],
+        f64::from(c_rep.uses_from_full) / 0.8,
+    );
+    // Ineligible: CannotUseCharms suppresses mana_on_charm_use.
+    add_stat(&mut charm_b, "oasis", "keystone_oasis", 1.);
+    let blocked = checked(data.eval(charm_b, &[CharmUtilityMult]));
+    assert!(!blocked.skill_use.contains_key("mana_on_charm_use"));
+
+    // Belt with local_charm_slots: 1 + local_additional_charm_slots: 2 (non-belt rejected).
+    let charm_belt = BuildSpec {
+        equipped_bases: vec![(SlotKind::Charm, charm_id.into())],
+        packets: vec![
+            entity_item_pkt(
+                "belt_extra",
+                SlotKind::Jewellery,
+                belt_id,
+                false,
+                &[
+                    ("local_charm_slots", 1., true),
+                    ("local_additional_charm_slots", 2., true),
+                ],
+            ),
+            entity_item_pkt(
+                "ring_non_belt",
+                SlotKind::Jewellery,
+                "Metadata/Items/Rings/FourRing1",
+                false,
+                &[("local_additional_charm_slots", 3., true)],
+            ),
+            passive_pkt("magnum", &[("charm_effect_+%_per_empty_charm_slot", 100.)]),
+        ],
+        ..Default::default()
+    };
+    let cb_r = data.eval(charm_belt, &[CharmUtilityMult]);
+    // Belt contributes 1 + 2 = 3 charm slots (Ring's 3 rejected); 3 - 1 equipped = 2 empty -> 300%.
+    assert_rejected_stat(&cb_r, "unmapped_stat_id", "local_additional_charm_slots");
+    approx(cb_r.metrics[&CharmUtilityMult], 300.);
+
+    // Web custom belt (`entity_id == "belt"`) is also recognized for EmptyCharmSlots.
+    let web_belt = BuildSpec {
+        equipped_bases: vec![(SlotKind::Charm, charm_id.into())],
+        packets: vec![
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::Jewellery,
+                },
+                ..entity_item_pkt(
+                    "ui_slot:belt",
+                    SlotKind::Jewellery,
+                    "belt",
+                    false,
+                    &[
+                        ("local_charm_slots", 1., true),
+                        ("local_additional_charm_slots", 2., true),
+                    ],
+                )
+            },
+            passive_pkt("magnum", &[("charm_effect_+%_per_empty_charm_slot", 100.)]),
+        ],
+        ..Default::default()
+    };
+    approx(
+        checked(data.eval(web_belt, &[CharmUtilityMult])).metrics[&CharmUtilityMult],
+        300.,
+    );
+
+    // 2. Local Blood of the Warrior flask mods + companion life flask sharing (strictly on owning flask).
+    let life_flask = "Metadata/Items/Flasks/FourFlaskLife7";
+    let mut war_flask = BuildSpec {
+        equipped_bases: vec![(SlotKind::Flask, life_flask.into())],
+        packets: vec![
+            entity_item_pkt(
+                "botw",
+                SlotKind::Flask,
+                life_flask,
+                true,
+                &[
+                    ("local_flask_duration_+%", 50., true),
+                    (
+                        "local_flask_damage_taken_goes_to_life_over_4_seconds_%_during_effect",
+                        24.,
+                        true,
+                    ),
+                    ("local_flask_gain_x_rage_when_hit_during_effect", 4., true),
+                    ("local_flask_no_inherent_rage_loss_during_effect", 1., true),
+                ],
+            ),
+            passive_pkt(
+                "comp_flask",
+                &[("life_recovery_from_flasks_applies_to_companions", 1.)],
+            ),
+        ],
+        ..Default::default()
+    };
+    let fr = checked(data.eval(war_flask.clone(), &[MaxLife]));
+    let f0 = &fr.flasks[0];
+    approx(f0.duration_seconds, 7.5);
+    approx(f0.on_use["life_recoup_pct"], 24.);
+    approx(f0.on_use["rage_when_hit"], 4.);
+    approx(f0.on_use["no_inherent_rage_loss"], 1.);
+    approx(f0.on_use["companion_life"], f0.life);
+    // Ineligible: local flask duration on passive fails closed.
+    war_flask.packets.push(passive_pkt(
+        "bad_local",
+        &[("local_flask_duration_+%", 20.)],
+    ));
+    assert_rejected_stat(
+        &data.eval(war_flask, &[MaxLife]),
+        "unmapped_stat_id",
+        "local_flask_duration_+%",
+    );
+
+    // 3. Ambrosia II coupled pair with Anemic Flask (200 max charges * 35% = 70 consumed -> +70% extra lightning).
+    let anemic = "Metadata/Items/Flasks/FourFlaskManaUnique1";
+    let mut amb = BuildSpec {
+        weapons: vec![main_hand(100., 1., 0.)],
+        equipped_bases: vec![(SlotKind::Flask, anemic.into())],
+        packets: vec![entity_item_pkt(
+            "anemic",
+            SlotKind::Flask,
+            anemic,
+            true,
+            &[("local_max_charges_+%", 300., true)],
+        )],
+        ..skill("SunderPlayer", 20)
+    };
+    let amb_base = checked(data.eval(amb.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+    link_main_support(&mut amb, "SupportAmbrosiaPlayerTwo");
+    let amb_on = checked(data.eval(amb.clone(), &[MainHandAvgHit]));
+    approx(amb_on.skill_use["ambrosia_charges_consumed"], 70.);
+    approx(amb_on.skill_use["ambrosia_extra_lightning_pct"], 70.);
+    approx(amb_on.metrics[&MainHandAvgHit], amb_base * 1.70);
+    // Ineligible/empty mana flask -> 0% extra lightning, still complete.
+    let mut amb_none = amb.clone();
+    amb_none.equipped_bases.clear();
+    amb_none.packets.clear();
+    let amb_zero = checked(data.eval(amb_none, &[MainHandAvgHit]));
+    approx(amb_zero.metrics[&MainHandAvgHit], amb_base);
+
+    // Ambrosia multi-mana-flask rolls back modeled_slots and rejects non-Hit/Triggered skills.
+    let mut amb_multi = amb.clone();
+    amb_multi.equipped_bases.push((
+        SlotKind::Flask,
+        "Metadata/Items/Flasks/FourFlaskMana7".into(),
+    ));
+    let amb_multi_r = data.eval(amb_multi, &[MainHandAvgHit]);
+    assert_reason(&amb_multi_r, "ambiguous_flask_base");
+    assert_eq!(
+        amb_multi_r.coverage_gate.modeled_slots,
+        amb_on.coverage_gate.modeled_slots - 2
+    );
+    let mut amb_triggered = amb;
+    amb_triggered.trigger_group = Some(pobr_core::TriggerGroup {
+        owner: level_20("MetaCastOnCriticalPlayer"),
+        quality: 0,
+        others: vec![],
+    });
+    assert_reason(
+        &data.eval(amb_triggered, &[MainHandAvgHit]),
+        "invalid_skill_parameters",
+    );
+}
+
+#[test]
+fn track1c_equipment_hand_wraps_disabled_chest_focus_and_bgh_req() {
+    use pobr_core::StatSlot;
+    let data = imports();
+
+    // 1. Way of the Stonefist (`ascendancy_hand_wraps`): resolves for Fists of Stone, rejects normal gloves.
+    let hw_ok = BuildSpec {
+        equipped_bases: vec![(
+            SlotKind::Armour,
+            "Metadata/Items/Armours/Gloves/FourGlovesDexIntAscendancy".into(),
+        )],
+        skip_base_implicits: true,
+        ..passive_build("hw", &[("ascendancy_hand_wraps", 1.)])
+    };
+    checked(data.eval(hw_ok, &[MaxLife]));
+    let hw_bad = BuildSpec {
+        equipped_bases: vec![(
+            SlotKind::Armour,
+            "Metadata/Items/Armours/Gloves/FourGlovesInt7".into(),
+        )],
+        skip_base_implicits: true,
+        ..passive_build("hw", &[("ascendancy_hand_wraps", 1.)])
+    };
+    assert_rejected_stat(
+        &data.eval(hw_bad, &[MaxLife]),
+        "unmapped_stat_id",
+        "ascendancy_hand_wraps",
+    );
+
+    // 2. disable_chest_slot (The Bringer of Rain): passes with empty chest, fails closed with chest.
+    let bor_ok = passive_build("bor", &[("disable_chest_slot", 1.)]);
+    let bor_ok_r = checked(data.eval(bor_ok, &[MaxLife]));
+    assert_eq!(bor_ok_r.coverage_gate.modeled_slots, 1);
+    let bor_bad = BuildSpec {
+        equipped_bases: vec![(
+            SlotKind::Armour,
+            "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1".into(),
+        )],
+        skip_base_implicits: true,
+        ..passive_build("bor", &[("disable_chest_slot", 1.)])
+    };
+    assert_rejected_stat(
+        &data.eval(bor_bad, &[MaxLife]),
+        "unmapped_stat_id",
+        "disable_chest_slot",
+    );
+
+    // 3. focus_mod_effect_+% (-50% / +50%) scales Focus explicit bonuses without altering Focus base ES.
+    let focus_raw = "Rarity: RARE\nTest Barrier\nTasalian Focus\nEnergy Shield: 300\nImplicits: 0\n20% more Spell Damage\n+40 to maximum Life";
+    let mut focus_b = data.gear(&[("Weapon 2", focus_raw)]);
+    focus_b.skill_level = Some(level_20("ArcPlayer"));
+    focus_b.base_life = 1000.;
+    let f_base = checked(data.eval(focus_b.clone(), &[MaxLife, MaxEs, MainHandAvgHit]));
+    add_stat(&mut focus_b, "f_mod", "focus_mod_effect_+%", -50.);
+    let f_half = checked(data.eval(focus_b, &[MaxLife, MaxEs, MainHandAvgHit]));
+    approx(f_base.metrics[&MaxEs], f_half.metrics[&MaxEs]);
+    approx(f_base.metrics[&MaxLife] - f_half.metrics[&MaxLife], 20.);
+    approx(
+        f_half.metrics[&MainHandAvgHit] / f_base.metrics[&MainHandAvgHit],
+        1.10 / 1.20,
+    );
+
+    // 4. local_strength_requirement_+% scales BootsGlovesHelmetReqStr; conversion fails closed if used on BGH.
+    let boots_id = "Metadata/Items/Armours/Boots/FourBootsStr5"; // req_str = 45
+    let mut req_b = BuildSpec {
+        equipped_bases: vec![(SlotKind::Armour, boots_id.into())],
+        skip_base_implicits: true,
+        packets: vec![
+            entity_item_pkt(
+                "boots_req",
+                SlotKind::Armour,
+                boots_id,
+                true,
+                &[("local_strength_requirement_+%", 50., true)],
+            ),
+            passive_pkt(
+                "bgh",
+                &[(
+                    "armour_+_from_%_strength_requirements_from_boots_gloves_helmets",
+                    100.,
+                )],
+            ),
+        ],
+        ..Default::default()
+    };
+    let req_r = checked(data.eval(req_b.clone(), &[Armour]));
+    // 133 base armour + floor(45 * 1.5) = 133 + 67 = 200.
+    approx(req_r.metrics[&Armour], 200.);
+    // Adding local_requirements_%_to_convert_to_strength on BGH while BGH scaling is active fails closed.
+    req_b.packets[0].slots.push(StatSlot {
+        stat_id: "local_requirements_%_to_convert_to_strength".into(),
+        value: 40.,
+        is_local: true,
+    });
+    assert_rejected_stat(
+        &data.eval(req_b, &[Armour]),
+        "unmapped_stat_id",
+        "local_requirements_%_to_convert_to_strength",
+    );
+}
+
+#[test]
+fn track1c_socketed_augments_fox_idol_and_affinity_isolation() {
+    use pobr_core::Provenance;
+    let data = imports();
+
+    // 1. Augments: Serle's Triumph hidden stat + Atziri's Splendour Soul Core as-well + Fox Idol non-Fox Bonded.
+    let boots_raw = "Rarity: RARE\nTest Slippers\nLuxurious Slippers\nEnergy Shield: 200\nSockets: S S\nRune: Serle's Triumph\nRune: Tecrod's Gaze\nImplicits: 2\n{enchant}{rune}+1 Suffix Modifier allowed\n{enchant}{rune}16% increased Movement Speed when on Low Life\n60% increased effect of Socketed Augment Items";
+    let spl_raw = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nSockets: S S\nRune: Soul Core of Azcapa\nRune: Soul Core of Azcapa\nImplicits: 1\n{enchant}{rune}20% increased Quantity of Gold Dropped by Slain Enemies\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
+    let fox_raw = "Rarity: RARE\nFox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S S\nRune: Fox Idol\nRune: Rabbit Idol\nImplicits: 4\n{enchant}{rune}12% increased Rarity of Items found\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Bonded: 10% increased Quantity of Gold Dropped by Slain Enemies\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers";
+    for (slot, raw) in [
+        ("Boots", boots_raw),
+        ("Body Armour", spl_raw),
+        ("Body Armour", fox_raw),
+    ] {
+        let imp = data.gear_import(&[(slot, raw)]);
+        assert_eq!(imp.summary.unmatched_item_lines, 0);
+        checked(data.eval(imp.build, &[MaxEs, MovementSpeed]));
+    }
+
+    // 2. Empty-socket Atziri's Splendour, unverified socket lines, no-`{` Soul Core, and Buckler + Idol of Silk.
+    let spl_empty = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nImplicits: 0\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
+    let spl_empty_imp = data.gear_import(&[("Body Armour", spl_empty)]);
+    assert!(spl_empty_imp.build.import_unsupported.is_empty());
+    checked(data.eval(spl_empty_imp.build, &[MaxEs]));
+
+    // Socketed Atziri's Splendour with unverified socket lines must NOT silently pass.
+    let spl_bad_sock = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nSockets: S\nRune: Soul Core of Azcapa\nImplicits: 0\nThis item gains bonuses from Socketed Soul Cores as though it was also Gloves";
+    let spl_bad_r = data.eval(data.gear(&[("Body Armour", spl_bad_sock)]), &[MaxEs]);
+    assert_reason(&spl_bad_r, "unverified_socket_grants");
+    assert!(
+        spl_bad_r
+            .coverage_gate
+            .unsupported
+            .iter()
+            .filter(|u| u.reason == "unverified_socket_grants")
+            .all(|u| u.instance_id.0 == "import_item_1_augments")
+    );
+
+    // Atziri's Splendour with a pure no-`{` Soul Core (`Jiquani's Thesis` as though also Boots —
+    // zero placeholder updates, only exact match) must normalize cleanly.
+    let spl_no_brace = "Rarity: UNIQUE\nAtziri's Splendour\nSacrificial Regalia\nArmour: 300\nEvasion: 300\nEnergy Shield: 700\nSockets: S\nRune: Jiquani's Thesis\nImplicits: 2\n{enchant}{rune}Increases and Reductions to Movement Speed also\n{enchant}{rune}apply to Energy Shield Recharge Rate\nThis item gains bonuses from Socketed Soul Cores as though it was also Boots";
+    let spl_nb_imp = data.gear_import(&[("Body Armour", spl_no_brace)]);
+    assert!(
+        spl_nb_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        spl_nb_imp.build.import_unsupported
+    );
+    assert!(
+        spl_nb_imp
+            .build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some())
+    );
+    let spl_nb_r = data.eval(spl_nb_imp.build, &[MaxEs]);
+    assert_no_unsupported_stat(
+        &spl_nb_r,
+        "local_soul_core_gain_benefits_from_boots_as_well",
+    );
+
+    // Buckler + 60% socketed effect + Idol of Silk must NOT silently drop companions_gain_onslaught_when_you_parry.
+    let buckler_raw = "Rarity: RARE\nTest Buckler\nLeather Buckler\nEvasion: 100\nSockets: S\nRune: Idol of Silk\nImplicits: 1\n{enchant}{rune}15% increased Block chance while your Companion is in your Presence\n60% increased effect of Socketed Augment Items";
+    let buckler_r = data.eval(data.gear(&[("Weapon 2", buckler_raw)]), &[BlockChance]);
+    assert!(!buckler_r.complete);
+    assert_rejected_stat(
+        &buckler_r,
+        "unverified_socket_grants",
+        "companions_gain_onslaught_when_you_parry",
+    );
+    assert!(buckler_r.coverage_gate.unsupported.iter().any(|u| {
+        u.reason == "unverified_socket_grants"
+            && u.stat_id == "companions_gain_onslaught_when_you_parry"
+            && u.instance_id.0 == "import_item_1_augments"
+    }));
+
+    // 3. 2x Fox Idol on a +60% socketed effect chest normalizes cleanly, preserves augment
+    //    provenance even when every line is consumed, counts both Idols, and applies Shaman Bonded.
+    let double_fox = "Rarity: RARE\nTwin Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S S\nRune: Fox Idol\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n60% increased effect of Socketed Augment Items";
+    let df_imp = data.gear_import(&[("Body Armour", double_fox)]);
+    assert!(
+        df_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        df_imp.build.import_unsupported
+    );
+    assert!(
+        df_imp
+            .build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some())
+    );
+    let df_no_pack = Session::open(df_imp.build.clone()).unwrap().eval(&[MaxEs]);
+    assert!(
+        !df_no_pack
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "empty_packet"),
+        "{:?}",
+        df_no_pack.coverage_gate.unsupported
+    );
+    let mut df_spirit = df_imp.build.clone();
+    add_stat(
+        &mut df_spirit,
+        "idol_spirit",
+        "base_spirit_per_socketed_idol",
+        10.,
+    );
+    let df_spirit_r = checked(data.eval(df_spirit, &[Spirit, MaxEs]));
+    approx(df_spirit_r.metrics[&Spirit], 20.);
+    let mut df_arc = df_imp.build.clone();
+    df_arc.skill_level = Some(level_20("ArcPlayer"));
+    let df_non_shaman = checked(data.eval(df_arc.clone(), &[MainHandAvgHit]));
+    let mut df_shaman = df_arc.clone();
+    add_stat(
+        &mut df_shaman,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let df_shaman_r = checked(data.eval(df_shaman, &[MainHandAvgHit]));
+    assert_eq!(
+        df_shaman_r.coverage_gate.modeled_slots,
+        df_non_shaman.coverage_gate.modeled_slots + 2
+    );
+    let mut df_q16 = df_arc;
+    df_q16.skill_quality = 16;
+    let q16_hit = checked(data.eval(df_q16, &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+    approx(df_shaman_r.metrics[&MainHandAvgHit], q16_hit);
+
+    // Shaman (Bonded) + Fox Idol + Rabbit Idol: Bonded is NOT doubled and modeled_slots counts Fox Idol.
+    let fox_build = data.gear(&[("Body Armour", fox_raw)]);
+    let mut shaman_fox = fox_build.clone();
+    shaman_fox.skill_level = Some(level_20("ArcPlayer"));
+    let non_shaman_r = checked(data.eval(shaman_fox.clone(), &[MainHandAvgHit]));
+    add_stat(
+        &mut shaman_fox,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let shaman_r = checked(data.eval(shaman_fox, &[MainHandAvgHit]));
+    // Shaman adds: 1 slot for ascendancy_shaman_gain_additional_socketable_mods + 1 slot for Fox Idol's
+    // own Bonded (+5% to Quality of all Skills), while keeping Rabbit Idol's Bonded once (not doubled).
+    assert_eq!(
+        shaman_r.coverage_gate.modeled_slots,
+        non_shaman_r.coverage_gate.modeled_slots + 2
+    );
+    // Fox Idol's Bonded (+5% quality on ArcPlayer) must apply once, matching quality=5.
+    let mut arc_q5 = fox_build;
+    arc_q5.skill_level = Some(level_20("ArcPlayer"));
+    arc_q5.skill_quality = 5;
+    let q5_hit = checked(data.eval(arc_q5, &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+    approx(shaman_r.metrics[&MainHandAvgHit], q5_hit);
+
+    // 4. Socketed Bonded grants must NEVER pollute Affinity modifier tag inference (neither on an
+    //    empty augment marker packet like `double_fox` nor on a `mod_tags: None` native item packet).
+    let attack_tag = data.pack.affinities.tags["attack"];
+    let assault_key =
+        data.pack.affinities.choices["unique_jewel_conquerors_demand_lesser_affinity_selection"]
+            .iter()
+            .find(|(_, grant)| grant.tag == attack_tag)
+            .map(|(&key, _)| f64::from(key))
+            .expect("Lesser Assault Affinity");
+    let add_aff_jewel = |build: &mut BuildSpec| {
+        build.packets.push(item_pkt(
+            "jewel_aff",
+            SlotKind::Jewel,
+            &[(
+                "unique_jewel_conquerors_demand_lesser_affinity_selection",
+                assault_key,
+                false,
+            )],
+        ));
+    };
+    let mut df_aff = df_imp.build.clone();
+    df_aff.skill_level = Some(level_20("ArcPlayer"));
+    add_stat(
+        &mut df_aff,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    add_aff_jewel(&mut df_aff);
+    let df_aff_r = checked(data.eval(df_aff, &[MainHandAvgHit]));
+    approx(df_aff_r.metrics[&MainHandAvgHit], q16_hit);
+
+    // Plain untagged native ES mod (`mod_tags: None`) + Fox Idol: Bonded `all_skill_gem_quality_+`
+    // is emitted on a separate `mod_tags: Some("")` packet so it never triggers `ambiguous_affinity_tags`.
+    let raw_fox = "Rarity: RARE\nPlain Fox Robe\nVile Robe\nEnergy Shield: 500\nSockets: S\nRune: Fox Idol\nImplicits: 2\n{enchant}{rune}Bonded: +5% to Quality of all Skills\n{enchant}{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers\n+50 to maximum Energy Shield";
+    let mut raw_aff = data.gear(&[("Body Armour", raw_fox)]);
+    raw_aff.skill_level = Some(level_20("ArcPlayer"));
+    add_stat(
+        &mut raw_aff,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    add_aff_jewel(&mut raw_aff);
+    let raw_aff_r = checked(data.eval(raw_aff, &[MainHandAvgHit, MaxEs]));
+    approx(raw_aff_r.metrics[&MainHandAvgHit], q5_hit);
+
+    // Web/What-If `Clipboard` (`ui_slot:*` + `ui_slot:*_rune`) Fox Idol + Hawk Idol + socketed effect +
+    // Conqueror's Demand normalizes cleanly through `augments::apply` with zero affinity ambiguity.
+    let vile_robe = "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame";
+    let mut ui_aug = pobr_core::Augments::default();
+    ui_aug.names = vec!["Fox Idol".into(), "Hawk Idol".into()];
+    let mut ui_fox = BuildSpec {
+        equipped_bases: vec![(SlotKind::Armour, vile_robe.into())],
+        skip_base_implicits: true,
+        packets: vec![
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::Armour,
+                },
+                provenance: Provenance {
+                    entity_id: vile_robe.into(),
+                    augments: Some(Box::new(ui_aug)),
+                    ..Default::default()
+                },
+                ..item_pkt(
+                    "ui_slot:bodyarmour",
+                    SlotKind::Armour,
+                    &[
+                        ("base_maximum_energy_shield", 50., false),
+                        ("local_socketed_items_effect_+%", 60., true),
+                    ],
+                )
+            },
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::Armour,
+                },
+                provenance: Provenance {
+                    entity_id: vile_robe.into(),
+                    mod_tags: Some("".into()),
+                    ..Default::default()
+                },
+                ..item_pkt(
+                    "ui_slot:bodyarmour_rune",
+                    SlotKind::Armour,
+                    &[
+                        (
+                            "local_non_fox_idols_gain_additional_socketable_mods",
+                            1.,
+                            true,
+                        ),
+                        ("deflection_rating_+%", 10., false),
+                    ],
+                )
+            },
+        ],
+        ..Default::default()
+    };
+    add_aff_jewel(&mut ui_fox);
+    let ui_fox_r = checked(data.eval(ui_fox, &[ColdRes, MaxEs]));
+    // Hawk Idol Bonded (+12% Cold Res) scaled by +60% socketed effect -> trunc(12 * 1.6) = 19%.
+    approx(ui_fox_r.metrics[&ColdRes], 19.);
+
+    // `pack: None` import of an item with `Rune:` + `Bonded:` retains `provenance.augments`
+    // so `Session::open` without a pack fails closed with `missing_game_pack`.
+    let no_pack_code = encode_pob_xml(&build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &gear_xml(&[("Body Armour", raw_fox)])],
+    ));
+    let no_pack_imp = pobr_core::import_build_code(&no_pack_code, None, Some(data.decoder))
+        .expect("import no pack");
+    assert!(
+        no_pack_imp
+            .build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some()),
+        "pack: None import must preserve provenance.augments"
+    );
+    let no_pack_r = Session::open(no_pack_imp.build).unwrap().eval(&[MaxEs]);
+    assert!(!no_pack_r.complete);
+    assert_reason(&no_pack_r, "missing_game_pack");
+    assert!(
+        !no_pack_r
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "empty_packet"),
+        "{:?}",
+        no_pack_r.coverage_gate.unsupported
+    );
+}
+
+#[test]
+fn track1c_charge_double_effect_cloud_fork_and_squire_curse_gates() {
+    let data = imports();
+
+    // 1. Spiral Volley Frenzy charge doubling & ChargeDoubleEffect host gates.
+    let mut sv = BuildSpec {
+        weapons: vec![main_hand(100., 1., 0.)],
+        ..skill("SpiralVolleyPlayer", 20)
+    };
+    set_var(&mut sv, ScenarioVar::FrenzyCharges, 2.);
+    let sv_base = data.eval(sv.clone(), &[MainHandAvgHit]).metrics[&MainHandAvgHit];
+    link_main_support(&mut sv, "SupportHeightenedChargesPlayer");
+    add_stat(
+        &mut sv,
+        "de",
+        "chance_%_to_double_effect_of_removing_frenzy_charges",
+        50.,
+    );
+    let sv_dbl = data.eval(sv, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&sv_dbl, "chance_%_to_double_effect_of_removing_charges");
+    assert_no_unsupported_stat(
+        &sv_dbl,
+        "chance_%_to_double_effect_of_removing_frenzy_charges",
+    );
+    // Normal: (1 + 1.0) * (1 + 1.2) = 4.4; 75% double: (1 + 1.75) * (1 + 2.1) = 8.525.
+    approx(sv_dbl.metrics[&MainHandAvgHit] / sv_base, 8.525 / 4.4);
+
+    // ChargeDoubleEffect rejects unmodeled Frenzy-consuming SpearThrowPlayer / StormLancePlayer,
+    // while SpiralVolleyPlayer and EvisceratePlayer succeed.
+    for unmodeled_skill in ["SpearThrowPlayer", "StormLancePlayer"] {
+        let mut b = BuildSpec {
+            weapons: vec![main_hand(100., 1., 0.)],
+            ..skill(unmodeled_skill, 20)
+        };
+        set_var(&mut b, ScenarioVar::FrenzyCharges, 2.);
+        link_main_support(&mut b, "SupportHeightenedChargesPlayer");
+        let r = data.eval(b, &[MainHandAvgHit]);
+        assert_rejected_stat(
+            &r,
+            "unexecuted_mod_key",
+            "chance_%_to_double_effect_of_removing_charges",
+        );
+    }
+    let mut evis = BuildSpec {
+        weapons: vec![main_hand(100., 1., 0.)],
+        ..skill("EvisceratePlayer", 20)
+    };
+    set_var(&mut evis, ScenarioVar::FrenzyCharges, 2.);
+    link_main_support(&mut evis, "SupportHeightenedChargesPlayer");
+    let evis_r = data.eval(evis, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&evis_r, "chance_%_to_double_effect_of_removing_charges");
+
+    // 2. Poisonburst Arrow cloud projectiles + SupportForkPlayer.
+    let mut pba = BuildSpec {
+        weapons: vec![main_hand(100., 1., 0.)],
+        skill_set_index: 1,
+        ..skill("PoisonBurstArrowPlayer", 20)
+    };
+    link_main_support(&mut pba, "SupportForkPlayer");
+    let pba_missing = data.eval(pba.clone(), &[PoisonDps]);
+    assert_no_unsupported_stat(&pba_missing, "projectiles_fork");
+    assert_rejected_stat(
+        &pba_missing,
+        "missing_scenario_input:projectile",
+        "support_fork_forked_projectile_damage_+%_final",
+    );
+    pba.scenario.projectile = Some(pobr_core::ProjectilePath {
+        forked: false,
+        ..Default::default()
+    });
+    let pba_plain_r = data.eval(pba.clone(), &[PoisonDps]);
+    assert_no_unsupported_stat(&pba_plain_r, "projectiles_fork");
+    assert_no_unsupported_stat(
+        &pba_plain_r,
+        "support_fork_forked_projectile_damage_+%_final",
+    );
+    let pba_plain = pba_plain_r.metrics[&PoisonDps];
+    pba.scenario.projectile = Some(pobr_core::ProjectilePath {
+        forked: true,
+        ..Default::default()
+    });
+    let pba_forked_r = data.eval(pba, &[PoisonDps]);
+    assert_no_unsupported_stat(&pba_forked_r, "projectiles_fork");
+    assert_no_unsupported_stat(
+        &pba_forked_r,
+        "support_fork_forked_projectile_damage_+%_final",
+    );
+    approx(pba_forked_r.metrics[&PoisonDps], pba_plain * 0.70);
+
+    // 3. Idle curse_effect_+% resolves cleanly, while Squire packets, orphan meta_links, and unknown
+    //    active_buffs fail closed.
+    let idle_curse = passive_build("idle_c", &[("curse_effect_+%", 15.)]);
+    let idle_r = checked(data.eval(idle_curse, &[MaxLife]));
+    assert_eq!(idle_r.coverage_gate.modeled_slots, 1);
+
+    let mut squire_curse = BuildSpec {
+        has_squire: true,
+        ..Default::default()
+    };
+    squire_curse.packets.push(item_pkt(
+        "import_squire_ring",
+        SlotKind::Jewellery,
+        &[("curse_effect_+%", 20., false)],
+    ));
+    assert_rejected_stat(
+        &data.eval(squire_curse, &[MaxLife]),
+        "unexecuted_mod_key",
+        "curse_effect_+%",
+    );
+    for (buffs, reason) in [
+        (vec![], "orphan_meta_link"),
+        (vec![level_20("GhostDancePlayer")], "orphan_meta_link"),
+    ] {
+        let orphan_curse = BuildSpec {
+            active_buffs: buffs,
+            meta_links: [("DespairPlayer".into(), level_20("BlasphemyPlayer"))].into(),
+            ..passive_build("curse", &[("curse_effect_+%", 20.)])
+        };
+        let r = data.eval(orphan_curse, &[MaxLife]);
+        assert_reason(&r, reason);
+        assert_rejected_stat(&r, "unexecuted_mod_key", "curse_effect_+%");
+    }
+    let bad_buff_curse = BuildSpec {
+        active_buffs: vec![level_20("UnknownNonexistentBuff")],
+        ..passive_build("curse", &[("curse_effect_+%", 20.)])
+    };
+    let bad_buff_r = data.eval(bad_buff_curse, &[MaxLife]);
+    assert_reason(&bad_buff_r, "unknown_active_buff");
+    assert_rejected_stat(&bad_buff_r, "unexecuted_mod_key", "curse_effect_+%");
+}
+
+#[test]
+fn wave2b_ritual_cadence_and_baryanic_leylines() {
+    let data = imports();
+    let select_skill = |class: &str, main, gems: &str, items: &str| {
+        let skills = skill_set_xml(main, &[gems]);
+        let xml = build_xml(90, class, &[EMPTY_TREE, &skills, items]);
+        data.xml(&xml)
+    };
+
+    // 1. Ritual Cadence (`11230`, `keystone_auto_invocation`):
+    // halves Invocation energy cost and emits 2s auto-invocation interval; leaves non-Invocation meta untouched.
+    let inv_gems = [
+        gem_xml("MetaElementalInvocationPlayer", 20),
+        gem_xml("ArcPlayer", 20),
+    ]
+    .join("\n          ");
+    let inv_base = select_skill("Sorceress", 2, &inv_gems, EMPTY_ITEMS).build;
+    let r_inv_base = data.eval(inv_base.clone(), &[MainHandAvgHit, TotalTriggerRate]);
+    assert!(
+        !r_inv_base
+            .skill_use
+            .contains_key("auto_invocation_interval_seconds")
+    );
+    let base_cost = r_inv_base.skill_use["trigger_energy_cost"];
+    assert!(base_cost > 0.);
+
+    let mut inv_rc = inv_base;
+    inv_rc.allocated_passives.push(11230);
+    let r_inv_rc = data.eval(inv_rc, &[MainHandAvgHit, TotalTriggerRate]);
+    assert_no_unsupported_stat(&r_inv_rc, "keystone_auto_invocation");
+    approx(r_inv_rc.skill_use["auto_invocation_interval_seconds"], 2.0);
+    approx(r_inv_rc.skill_use["trigger_energy_cost"], base_cost * 0.5);
+
+    let coc_gems = [
+        gem_xml("MetaCastOnCritPlayer", 20),
+        gem_xml("ArcPlayer", 20),
+    ]
+    .join("\n          ");
+    let coc_base = select_skill("Sorceress", 2, &coc_gems, EMPTY_ITEMS).build;
+    let coc_cost = data.eval(coc_base.clone(), &[MainHandAvgHit]).skill_use["trigger_energy_cost"];
+    let mut coc_rc = coc_base;
+    coc_rc.allocated_passives.push(11230);
+    let r_coc_rc = data.eval(coc_rc, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&r_coc_rc, "keystone_auto_invocation");
+    approx(r_coc_rc.skill_use["trigger_energy_cost"], coc_cost);
+    assert!(
+        !r_coc_rc
+            .skill_use
+            .contains_key("auto_invocation_interval_seconds")
+    );
+
+    // 2. Baryanic Leylines (`36891`, `ascendancy_non_unique_jewel_radius_+% = 40`):
+    // Around socket 32763: notable 19955 is at dist 338.8 (<= 840 Small),
+    // while notable 11366 is at dist 1106.9 (in (840, 1176], captured ONLY at +40% radius).
+    let make_xml = |nodes: &str, jewel_item: &str| {
+        let tree = format!(
+            r#"<Tree activeSpec="1"><Spec nodes="{nodes}">
+        <Sockets>
+          <Socket nodeId="32763" itemId="1"/>
+        </Sockets>
+      </Spec></Tree>"#
+        );
+        let skills = skill_set_xml(1, &[&gem_xml("FireballPlayer", 20)]);
+        let items = item_set_xml(&[jewel_item], r#"<ItemSet id="1"></ItemSet>"#);
+        build_xml(90, "Sorceress", &[&tree, &skills, &items])
+    };
+
+    let rare_timelost = item_roll(
+        "RARE",
+        &["Test Time-Lost", "Time-Lost Ruby", "Radius: Small"],
+        &["Notable Passive Skills in Radius also grant 10% increased Fire Damage"],
+    );
+    let rare_no_bl = data.build(&make_xml("32763,19955,11366", &rare_timelost));
+    let rare_with_bl = data.build(&make_xml("32763,19955,11366,36891", &rare_timelost));
+    assert!(rare_no_bl.unique_radius_jewel_sockets.is_empty());
+    assert!(rare_with_bl.unique_radius_jewel_sockets.is_empty());
+
+    let r_rare_no_bl = data.eval(rare_no_bl, &[MainHandAvgHit]);
+    let r_rare_with_bl = data.eval(rare_with_bl, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&r_rare_with_bl, "ascendancy_non_unique_jewel_radius_+%");
+    // Capturing the second notable (11366) adds an extra +10% increased Fire Damage.
+    assert!(
+        r_rare_with_bl.metrics[&MainHandAvgHit] > r_rare_no_bl.metrics[&MainHandAvgHit],
+        "Baryanic Leylines must expand non-unique Time-Lost jewel radius to capture notable 11366"
+    );
+
+    // Unique Time-Lost jewel (Against the Darkness) must NOT have its radius expanded by Baryanic Leylines.
+    let uniq_timelost = item_roll(
+        "UNIQUE",
+        &["Against the Darkness", "Time-Lost Diamond", "Radius: Small"],
+        &["Notable Passive Skills in Radius also grant Gain 4% of Damage as Extra Fire Damage"],
+    );
+    let uniq_xml_no_bl = make_xml("32763,19955,11366", &uniq_timelost);
+    let uniq_xml_bl = make_xml("32763,19955,11366,36891", &uniq_timelost);
+    let uniq_no_bl = data.build(&uniq_xml_no_bl);
+    let uniq_bl = data.build(&uniq_xml_bl);
+    assert!(uniq_bl.unique_radius_jewel_sockets.contains(&32763));
+
+    let r_uniq_no_bl = data.eval(uniq_no_bl, &[MainHandAvgHit]);
+    let r_uniq_bl = data.eval(uniq_bl, &[MainHandAvgHit]);
+    assert_no_unsupported_stat(&r_uniq_bl, "ascendancy_non_unique_jewel_radius_+%");
+    approx(
+        r_uniq_bl.metrics[&MainHandAvgHit],
+        r_uniq_no_bl.metrics[&MainHandAvgHit],
+    );
+
+    // Export/import round-trip preserves unique_radius_jewel_sockets and identical damage.
+    let (_, rt_uniq) = data.round_trip(&encode_pob_xml(&uniq_xml_bl));
+    assert!(rt_uniq.build.unique_radius_jewel_sockets.contains(&32763));
+    approx(
+        data.eval(rt_uniq.build.clone(), &[MainHandAvgHit]).metrics[&MainHandAvgHit],
+        r_uniq_bl.metrics[&MainHandAvgHit],
+    );
+
+    // Emptying unique_radius_jewel_sockets while XML still holds a UNIQUE jewel must export `[]`
+    // (never `null`) so re-import succeeds and preserves the emptied set.
+    let mut cleared = rt_uniq.build;
+    cleared.unique_radius_jewel_sockets.clear();
+    let cleared_code = export_build_code(
+        BuildDocument {
+            build: cleared,
+            meta: rt_uniq.meta.unwrap(),
+        },
+        &data.pack,
+        None,
+        data.decoder,
+    )
+    .expect("export with cleared unique_radius_jewel_sockets must succeed");
+    let reimported_cleared = import_build_code(&cleared_code, Some(&data.pack), Some(data.decoder))
+        .expect("reimport with cleared unique_radius_jewel_sockets must not fail on null");
+    assert!(
+        reimported_cleared
+            .build
+            .unique_radius_jewel_sockets
+            .is_empty()
+    );
+}
+
+#[test]
+fn multi_active_skill_group_routes_rpn_exclusive_supports_and_roundtrips_half_expired_curse_config()
+{
+    let imp = imports();
+    let spark = gem_xml("SparkPlayer", 20);
+    let magus_group = gem_xml("DemonMagusPlayer", 20)
+        + &gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let xml = build_xml(
+        90,
+        "Witch",
+        &[
+            &skill_set_xml(1, &[&spark, &magus_group]),
+            r#"<Config activeConfigSet="1"><ConfigSet id="1"><Input name="conditionCurseHalfExpired" boolean="true"/><Input name="corpsesConsumedOnUse" number="4"/></ConfigSet></Config>"#,
+        ],
+    );
+    let b = imp.build(&xml);
+    assert!(b.active_buff_supports.contains(&(
+        "WerewolfPackPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+    assert!(
+        !b.active_buff_supports
+            .contains(&("WerewolfPackPlayer".into(), "SupportHexBloomPlayer".into()))
+    );
+    assert!(b.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportHexBloomPlayer".into()
+    )));
+    assert!(
+        !b.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportMeatShieldPlayerTwo".into()
+        )),
+        "minion-only Meat Shield II in a multi-active group must not attach to sibling curse"
+    );
+    assert!(
+        b.scenario
+            .conditions
+            .contains(&ConditionKey::CurseHalfExpired)
+    );
+    assert_eq!(
+        b.scenario.vars.get(&ScenarioVar::CorpsesConsumedOnUse),
+        Some(&4.)
+    );
+
+    // Full `export_build_code -> import_build_code` round-trip preserves both scenario inputs and RPN routing.
+    let (_, rt) = imp.round_trip(&encode_pob_xml(&xml));
+    assert!(
+        rt.build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::CurseHalfExpired)
+    );
+    assert_eq!(
+        rt.build
+            .scenario
+            .vars
+            .get(&ScenarioVar::CorpsesConsumedOnUse),
+        Some(&4.)
+    );
+    assert!(rt.build.active_buff_supports.contains(&(
+        "WerewolfPackPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+    assert!(!rt.build.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+
+    // Multi-grant active skills: `WolfPouncePlayer` grants 3 effects (including `WolfPounceSummonWolfPlayer`),
+    // claiming `SupportMeatShieldPlayerTwo` so it does not leak onto sibling `ElementalWeaknessPlayer`.
+    let wolf_group = gem_xml("WolfPouncePlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let b_wolf = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &wolf_group])],
+    ));
+    assert!(
+        !b_wolf.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportMeatShieldPlayerTwo".into()
+        )),
+        "multi-grant WolfPouncePlayer must claim Meat Shield II away from sibling curse"
+    );
+
+    // Multi-grant active warcry (`AncestralCryPlayer`, 2 Hit grants, parent lacks Hit) claims
+    // `SupportAddedFireDamagePlayer` away from sibling `ElementalWeaknessPlayer`; and multi-grant
+    // persistent buff (`ShadowIllusionPlayer`, 2 grants including Hit `ExplodeShadowIllusionPlayer`)
+    // retains `SupportAddedFireDamagePlayer` alongside `HeraldOfAshPlayer`.
+    let cry_group = gem_xml("AncestralCryPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportAddedFireDamagePlayer", 1);
+    let b_cry = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &cry_group])],
+    ));
+    assert!(
+        !b_cry.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportAddedFireDamagePlayer".into()
+        )),
+        "multi-grant AncestralCryPlayer must claim Hit support away from sibling curse"
+    );
+    let illusion_group = gem_xml("ShadowIllusionPlayer", 20)
+        + &gem_xml("HeraldOfAshPlayer", 20)
+        + &gem_xml("SupportAddedFireDamagePlayer", 1);
+    let b_illusion = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &illusion_group])],
+    ));
+    assert!(
+        b_illusion.active_buff_supports.contains(&(
+            "ShadowIllusionPlayer".into(),
+            "SupportAddedFireDamagePlayer".into()
+        )),
+        "multi-grant ShadowIllusionPlayer must retain Hit support via ExplodeShadowIllusionPlayer"
+    );
+
+    // RPN conflicts (`matched = false, conflict = true`) must NOT be silently stripped by a sibling
+    // that matches the second support without activating the conflicting first support.
+    let conflict_group = gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("ArcPlayer", 20)
+        + &gem_xml("ProlongedDurationSupportPlayerThree", 1)
+        + &gem_xml("SupportUnleashPlayer", 1);
+    let b_conflict = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &conflict_group])],
+    ));
+    assert!(
+        b_conflict.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportUnleashPlayer".into()
+        )),
+        "RPN-conflicting support on ElementalWeaknessPlayer must not be stripped by sibling ArcPlayer"
+    );
+
+    // An active skill with empty `skill_types` must not act as a wildcard claiming incompatible supports.
+    let empty_types_group = gem_xml("DoLiterallyNothingPlayer", 1)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let b_empty_types = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &empty_types_group])],
+    ));
+    assert!(
+        b_empty_types.active_buff_supports.contains(&(
+            "ElementalWeaknessPlayer".into(),
+            "SupportMeatShieldPlayerTwo".into()
+        )),
+        "empty-skill_types sibling must not wildcard-claim incompatible supports away from curse"
+    );
+
+    // A single-active-gem curse group with Meat Shield II still retains the link so calc fails closed.
+    let solo_curse =
+        gem_xml("ElementalWeaknessPlayer", 20) + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let b_solo = imp.build(&build_xml(
+        90,
+        "Witch",
+        &[&skill_set_xml(1, &[&spark, &solo_curse])],
+    ));
+    assert!(b_solo.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+
+    // GA2 #1: selecting a multi-active group as `mainSocketGroup` (including switching
+    // `mainActiveSkill`) must preserve RPN routing, numeric outputs, and `coverage_gate`,
+    // while keeping truly inapplicable supports fail-closed.
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" class="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+    let eval_group = |xml: &str| {
+        let mut b = imp.build(xml);
+        b.base_life = 1000.;
+        b.scenario.apply_crit_average = false;
+        b.scenario.enemy_level = Some(82);
+        b.scenario.enemy_resists = [0., 50., 50., 50., 0.];
+        eval_pack(
+            &imp.pack,
+            b,
+            &[CombinedDps, LifeRegen, FireRes, MaxLife, MinionDps],
+        )
+    };
+
+    // 1. `magus_group`: mainSocketGroup=1 (Spark) vs mainSocketGroup=2 (WerewolfPack, mainActiveSkill=2).
+    let r_magus_other = checked(eval_group(&xml_main(1, &[(1, &spark), (1, &magus_group)])));
+    let r_magus_wolf = checked(eval_group(&xml_main(2, &[(1, &spark), (2, &magus_group)])));
+    assert_eq!(
+        r_magus_wolf.buff_stats["WerewolfPackPlayer"],
+        r_magus_other.buff_stats["WerewolfPackPlayer"]
+    );
+    assert_eq!(
+        r_magus_wolf.buff_stats["ElementalWeaknessPlayer"],
+        r_magus_other.buff_stats["ElementalWeaknessPlayer"]
+    );
+    assert_eq!(
+        r_magus_wolf.coverage_gate.unsupported,
+        r_magus_other.coverage_gate.unsupported
+    );
+    let b_magus_host = imp.build(&xml_main(2, &[(1, &spark), (1, &magus_group)]));
+    assert_eq!(
+        b_magus_host.linked_supports,
+        vec!["SupportMeatShieldPlayerTwo".to_owned()]
+    );
+    assert!(b_magus_host.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportHexBloomPlayer".into()
+    )));
+    let b_magus_curse = imp.build(&xml_main(2, &[(1, &spark), (3, &magus_group)]));
+    assert_eq!(
+        b_magus_curse.linked_supports,
+        vec!["SupportHexBloomPlayer".to_owned()]
+    );
+    assert!(b_magus_curse.active_buff_supports.contains(&(
+        "WerewolfPackPlayer".into(),
+        "SupportMeatShieldPlayerTwo".into()
+    )));
+
+    // 2. `[WerewolfPackPlayer, ElementalWeaknessPlayer, SupportMeatShieldPlayerTwo, SupportHexBloomPlayer]`:
+    //    `projects_buff() == true` main skill must not leak sibling Hex Bloom (with or without `active_minion`),
+    //    and an unclaimed support (`SupportVitalityPlayerTwo`) still fails closed.
+    let pack_curse = gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let r_pc_other = checked(eval_group(&xml_main(1, &[(1, &spark), (1, &pack_curse)])));
+    let r_pc_main = checked(eval_group(&xml_main(2, &[(1, &spark), (1, &pack_curse)])));
+    assert_eq!(
+        r_pc_main.buff_stats["WerewolfPackPlayer"],
+        r_pc_other.buff_stats["WerewolfPackPlayer"]
+    );
+    assert_eq!(
+        r_pc_main.buff_stats["ElementalWeaknessPlayer"],
+        r_pc_other.buff_stats["ElementalWeaknessPlayer"]
+    );
+    assert_eq!(
+        r_pc_main.coverage_gate.unsupported,
+        r_pc_other.coverage_gate.unsupported
+    );
+    let mut b_pc_minion = imp.build(&xml_main(2, &[(1, &spark), (1, &pack_curse)]));
+    b_pc_minion.active_minion = Some((
+        "Metadata/Monsters/Werewolves/WerewolfCompanionPlayerSummoned".into(),
+        20,
+        1,
+    ));
+    let r_pc_minion = checked(eval_pack(&imp.pack, b_pc_minion, &[MinionDps]));
+    assert_eq!(
+        r_pc_minion.buff_stats["WerewolfPackPlayer"],
+        r_pc_other.buff_stats["WerewolfPackPlayer"]
+    );
+    assert_eq!(
+        r_pc_minion.buff_stats["ElementalWeaknessPlayer"],
+        r_pc_other.buff_stats["ElementalWeaknessPlayer"]
+    );
+    let pack_curse_bad = pack_curse + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let r_pc_bad = eval_group(&xml_main(2, &[(1, &spark), (1, &pack_curse_bad)]));
+    assert!(!r_pc_bad.complete);
+
+    // 3. BD 42 shape: Enduring Legacy + 3 Banners + Expanse + Vitality II.
+    //    Selecting group 2 with `mainActiveSkill` on host (1) or any banner (2..=4) must agree
+    //    with group 1 on all metrics, buff_stats, and coverage_gate (Vitality II counted once).
+    let bd42 = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + &gem_xml("DreadBannerReservationPlayer", 20)
+        + &gem_xml("WarBannerReservationPlayer", 20)
+        + &gem_xml("DefianceBannerReservationPlayer", 20)
+        + &gem_xml("SupportExpansePlayer", 1)
+        + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let r_bd42_other = checked(eval_group(&xml_main(1, &[(1, &spark), (1, &bd42)])));
+    approx(r_bd42_other.metrics[&LifeRegen], 20.);
+    for banner in [
+        "DreadBannerPlayer",
+        "WarBannerPlayer",
+        "DefianceBannerPlayer",
+    ] {
+        assert!(
+            r_bd42_other.buff_stats[banner]["area_mult"] > 100.,
+            "Expanse must apply to {banner}"
+        );
+    }
+    for active_idx in [1u8, 2, 3, 4] {
+        let r_bd42_main = checked(eval_group(&xml_main(
+            2,
+            &[(1, &spark), (active_idx, &bd42)],
+        )));
+        approx(
+            r_bd42_main.metrics[&LifeRegen],
+            r_bd42_other.metrics[&LifeRegen],
+        );
+        approx(
+            r_bd42_main.metrics[&FireRes],
+            r_bd42_other.metrics[&FireRes],
+        );
+        assert_eq!(r_bd42_main.buff_stats, r_bd42_other.buff_stats);
+        assert_eq!(
+            r_bd42_main.coverage_gate.unsupported,
+            r_bd42_other.coverage_gate.unsupported
+        );
+    }
+    // Truly inapplicable support in BD 42 group still fails closed on the selected host.
+    let bd42_bad = bd42.clone() + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let r_bd42_bad = eval_group(&xml_main(2, &[(1, &spark), (1, &bd42_bad)]));
+    assert_reason(&r_bd42_bad, "inapplicable_support");
+
+    // 4. BD 50 shape: Blasphemy + Enfeeble + Temporal Chains + Magnified Area II + Ritualistic Curse.
+    let bd50 = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("TemporalChainsPlayer", 20)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1)
+        + &gem_xml("SupportRitualisticCursePlayer", 1);
+    let r_bd50_other = checked(eval_group(&xml_main(1, &[(1, &spark), (1, &bd50)])));
+    let r_bd50_host = checked(eval_group(&xml_main(2, &[(1, &spark), (1, &bd50)])));
+    assert_eq!(r_bd50_host.buff_stats, r_bd50_other.buff_stats);
+    assert_eq!(
+        r_bd50_host.coverage_gate.unsupported,
+        r_bd50_other.coverage_gate.unsupported
+    );
+    assert!(r_bd50_host.buff_stats["EnfeeblePlayer"]["area_mult"] > 100.);
+    assert!(r_bd50_host.buff_stats["TemporalChainsPlayer"]["curse_delay_mult"] > 100.);
+    // Switching `mainActiveSkill` to Enfeeble (2) retains both curses in `active_buffs` (no `orphan_meta_link`),
+    // and keeps Vitality II off Enfeeble's `linked_supports` while applying it once via Blasphemy.
+    let bd50_vit = bd50.clone() + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let b_bd50_enfeeble = imp.build(&xml_main(2, &[(1, &spark), (2, &bd50_vit)]));
+    assert!(
+        b_bd50_enfeeble
+            .active_buffs
+            .iter()
+            .any(|(id, _)| id == "EnfeeblePlayer")
+    );
+    assert!(
+        b_bd50_enfeeble.linked_supports.is_empty(),
+        "meta-linked curse child must not duplicate buff supports into linked_supports: {:?}",
+        b_bd50_enfeeble.linked_supports
+    );
+    let r_bd50_enfeeble = eval_group(&xml_main(2, &[(1, &spark), (2, &bd50_vit)]));
+    assert!(!r_bd50_enfeeble.coverage_gate.unsupported.iter().any(|u| {
+        matches!(
+            u.reason.as_str(),
+            "orphan_meta_link" | "inapplicable_support" | "duplicate_global_support"
+        )
+    }));
+    approx(r_bd50_enfeeble.metrics[&LifeRegen], 20.);
+    // Finding #3: selecting a Blasphemy-sustained curse child must never double-apply curse
+    // effects, emit active casting mana cost / unmapped action stats, or bypass curse order/limit.
+    let eval_blasphemy = |xml: &str, extra_spell_levels: f64| {
+        let mut b = imp.build(xml);
+        b.base_life = 1000.;
+        b.scenario.enemy_level = Some(82);
+        if extra_spell_levels > 0. {
+            b.packets.push(passive_pkt(
+                "bonus_spell_lv",
+                &[("spell_skill_gem_level_+", extra_spell_levels)],
+            ));
+        }
+        eval_pack(&imp.pack, b, &[FreezeDuration, ShockDuration, LifeRegen])
+    };
+    let blasp_tc = gem_xml("BlasphemyPlayer", 20) + &gem_xml("TemporalChainsPlayer", 20);
+    for extra_lv in [0., 2.] {
+        let r_host = checked(eval_blasphemy(
+            &xml_main(2, &[(1, &spark), (1, &blasp_tc)]),
+            extra_lv,
+        ));
+        let r_child = checked(eval_blasphemy(
+            &xml_main(2, &[(1, &spark), (2, &blasp_tc)]),
+            extra_lv,
+        ));
+        approx(
+            r_child.metrics[&FreezeDuration],
+            r_host.metrics[&FreezeDuration],
+        );
+        approx(
+            r_child.metrics[&ShockDuration],
+            r_host.metrics[&ShockDuration],
+        );
+        assert!(r_host.metrics[&FreezeDuration] > 4.5 && r_host.metrics[&FreezeDuration] < 5.5);
+        assert!(r_host.metrics[&ShockDuration] > 9.0 && r_host.metrics[&ShockDuration] < 11.0);
+        assert_eq!(r_child.skill_use.get("mana_cost"), None);
+        assert_eq!(
+            r_child.skill_use.get("mana_cost"),
+            r_host.skill_use.get("mana_cost")
+        );
+        assert_eq!(r_child.buff_stats, r_host.buff_stats);
+        assert_eq!(
+            r_child.coverage_gate.unsupported,
+            r_host.coverage_gate.unsupported
+        );
+    }
+    // Enfeeble occupies the default curse limit (1); selecting Temporal Chains (index 3) must
+    // preserve buff order so Temporal Chains stays capped and does not extend freeze/shock.
+    let blasp_two = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("TemporalChainsPlayer", 20);
+    let r_two_host = checked(eval_blasphemy(
+        &xml_main(2, &[(1, &spark), (1, &blasp_two)]),
+        0.,
+    ));
+    for active_idx in [2u8, 3] {
+        let r_two_child = checked(eval_blasphemy(
+            &xml_main(2, &[(1, &spark), (active_idx, &blasp_two)]),
+            0.,
+        ));
+        approx(r_two_child.metrics[&FreezeDuration], 4.0);
+        approx(r_two_child.metrics[&ShockDuration], 8.0);
+        approx(
+            r_two_child.metrics[&FreezeDuration],
+            r_two_host.metrics[&FreezeDuration],
+        );
+        approx(
+            r_two_child.metrics[&ShockDuration],
+            r_two_host.metrics[&ShockDuration],
+        );
+        assert_eq!(r_two_child.skill_use.get("mana_cost"), None);
+        assert_eq!(r_two_child.buff_stats, r_two_host.buff_stats);
+        assert_eq!(
+            r_two_child.coverage_gate.unsupported,
+            r_two_host.coverage_gate.unsupported
+        );
+    }
+    let bd50_bad = bd50 + &gem_xml("SupportMeatShieldPlayerTwo", 1);
+    let r_bd50_bad = eval_group(&xml_main(2, &[(1, &spark), (1, &bd50_bad)]));
+    assert_reason(&r_bd50_bad, "inapplicable_support");
+    let r_bd50_bad_child = eval_group(&xml_main(2, &[(1, &spark), (3, &bd50_bad)]));
+    assert!(!r_bd50_bad_child.complete);
+
+    // 5. Unknown support in a selected multi-active group is reported by `resolve_linked_supports`
+    //    without a duplicate `secondary_support:*` entry from `attach_group_buff_supports`.
+    let bd42_unk = bd42 + &gem_xml("SupportNonexistentFooPlayer", 1);
+    let r_bd42_unk_sel = eval_group(&xml_main(2, &[(1, &spark), (1, &bd42_unk)]));
+    assert!(r_bd42_unk_sel.coverage_gate.unsupported.iter().any(|u| {
+        u.instance_id.0.starts_with("linked_support:")
+            && u.stat_id == "SupportNonexistentFooPlayer"
+            && u.reason == "unknown_linked_support"
+    }));
+    assert!(!r_bd42_unk_sel.coverage_gate.unsupported.iter().any(|u| {
+        u.instance_id.0.starts_with("secondary_support:")
+            && u.stat_id == "SupportNonexistentFooPlayer"
+    }));
+    let r_bd42_unk_other = eval_group(&xml_main(1, &[(1, &spark), (1, &bd42_unk)]));
+    assert!(r_bd42_unk_other.coverage_gate.unsupported.iter().any(|u| {
+        u.instance_id.0.starts_with("secondary_support:")
+            && u.stat_id == "SupportNonexistentFooPlayer"
+            && u.reason == "unknown_linked_support"
+    }));
+
+    // 6. Manual `BuildSpec` attaching the same `grants_player_buff` support on both `linked_supports`
+    //    and `active_buff_supports` deduplicates via shared `global_supports` (never doubles LifeRegen).
+    let mut manual_same_host = BuildSpec {
+        base_life: 1000.,
+        skill_level: Some(level_20("EnduringLegacyReservationPlayer")),
+        linked_supports: vec!["SupportVitalityPlayerTwo".into()],
+        active_buffs: vec![level_20("DreadBannerReservationPlayer")],
+        meta_links: [(
+            "DreadBannerReservationPlayer".into(),
+            level_20("EnduringLegacyReservationPlayer"),
+        )]
+        .into(),
+        ..Default::default()
+    };
+    link_buff(
+        &mut manual_same_host,
+        "DreadBannerReservationPlayer",
+        "SupportVitalityPlayerTwo",
+    );
+    let r_same = checked(eval_pack(&imp.pack, manual_same_host, &[LifeRegen]));
+    approx(r_same.metrics[&LifeRegen], 20.);
+
+    let mut manual_diff_host = BuildSpec {
+        base_life: 1000.,
+        skill_level: Some(level_20("EnduringLegacyReservationPlayer")),
+        linked_supports: vec!["SupportVitalityPlayerTwo".into()],
+        active_buffs: vec![level_20("WindDancerPlayer")],
+        ..Default::default()
+    };
+    link_buff(
+        &mut manual_diff_host,
+        "WindDancerPlayer",
+        "SupportVitalityPlayerTwo",
+    );
+    let r_diff = eval_pack(&imp.pack, manual_diff_host, &[LifeRegen]);
+    approx(r_diff.metrics[&LifeRegen], 20.);
+    assert_reason(&r_diff, "duplicate_global_support");
+}
+
+#[test]
+fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate_checks() {
+    let imp = imports();
+    let spark = gem_xml("SparkPlayer", 20);
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+
+    // Counterexample 1: Arc + Spark + Arcane Surge + Prolonged Duration (`seconds_since_supported_mana_threshold = 9`).
+    // Arcane Surge adds `Duration` in RPN round 2 so Prolonged Duration stays active on Arc.
+    let arc_spark = gem_xml("ArcPlayer", 20)
+        + &gem_xml("SparkPlayer", 20)
+        + &gem_xml("SupportArcaneSurgePlayer", 1)
+        + &gem_xml("ProlongedDurationSupportPlayer", 1);
+    let mut xml_arc = imp.build(&xml_main(1, &[(1, &arc_spark)]));
+    xml_arc.scenario.apply_crit_average = false;
+    xml_arc
+        .scenario
+        .vars
+        .insert(ScenarioVar::SecondsSinceSupportedManaThreshold, 9.0);
+    let r_xml_arc = checked(imp.eval(xml_arc.clone(), &[CombinedDps]));
+
+    let mut arc_no_prolonged = xml_arc.clone();
+    arc_no_prolonged
+        .linked_supports
+        .retain(|s| s != "ProlongedDurationSupportPlayer");
+    arc_no_prolonged
+        .linked_support_levels
+        .retain(|(s, _)| s != "ProlongedDurationSupportPlayer");
+    let r_arc_no_prolonged = checked(imp.eval(arc_no_prolonged, &[CombinedDps]));
+    assert!(
+        r_xml_arc.metrics[&CombinedDps] > r_arc_no_prolonged.metrics[&CombinedDps] + 20.0,
+        "ProlongedDuration must keep Arcane Surge active at t=9s: with={} without={}",
+        r_xml_arc.metrics[&CombinedDps],
+        r_arc_no_prolonged.metrics[&CombinedDps]
+    );
+
+    // Simulated Web re-selection carries full group supports + `linked_group_actives`.
+    let mut web_arc = xml_arc.clone();
+    web_arc.linked_supports = vec![
+        "SupportArcaneSurgePlayer".into(),
+        "ProlongedDurationSupportPlayer".into(),
+    ];
+    web_arc.linked_support_levels.clear();
+    web_arc.linked_group_actives = vec!["ArcPlayer".into(), "SparkPlayer".into()];
+    let sess_web_arc = imp.session(web_arc.clone());
+    assert_eq!(
+        sess_web_arc.build().linked_supports,
+        xml_arc.linked_supports
+    );
+    assert!(sess_web_arc.build().linked_group_actives.is_empty());
+    let r_web_arc = checked(sess_web_arc.eval(&[CombinedDps]));
+    approx(
+        r_web_arc.metrics[&CombinedDps],
+        r_xml_arc.metrics[&CombinedDps],
+    );
+    assert_eq!(r_web_arc.coverage_gate, r_xml_arc.coverage_gate);
+
+    // `eval_batch([SetSkillGroup])` from another baseline group must match 100%.
+    let mut base_spark = imp.build(&xml_main(2, &[(1, &arc_spark), (1, &spark)]));
+    base_spark.scenario.apply_crit_average = false;
+    base_spark
+        .scenario
+        .vars
+        .insert(ScenarioVar::SecondsSinceSupportedManaThreshold, 9.0);
+    let sess_base = imp.session(base_spark);
+    let patch_arc = BuildPatch::SetSkillGroup {
+        skill_level: level_20("ArcPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![
+            "SupportArcaneSurgePlayer".into(),
+            "ProlongedDurationSupportPlayer".into(),
+        ],
+        linked_support_levels: vec![],
+        linked_group_actives: vec!["ArcPlayer".into(), "SparkPlayer".into()],
+        linked_group_active_gems: vec![],
+        edit_active_group: false,
+        active_minion: None,
+        has_squire: false,
+    };
+    let batch_arc = sess_base
+        .eval_batch(&[vec![patch_arc]], &[CombinedDps])
+        .unwrap();
+    assert_eq!(batch_arc.complete, [true]);
+    assert_eq!(batch_arc.unsupported_counts, [0]);
+    approx(batch_arc.metric(0, 0), r_xml_arc.metrics[&CombinedDps]);
+
+    // Session::init already cleared `linked_group_actives`, so testing inapplicable candidates via
+    // `LinkSupport` must fail closed instead of silently filtering them out.
+    let r_cand_bad = sess_web_arc.eval_patched(
+        &[BuildPatch::LinkSupport {
+            id: "SupportAncestralAidPlayer".into(),
+            buffs: vec![],
+        }],
+        &[CombinedDps],
+    );
+    assert_reason(&r_cand_bad, "inapplicable_support");
+
+    // Counterexample 2: Arc + Raise Zombie + SupportAncestralAidPlayer (`ignore_minion_types = true`).
+    // Neither Arc nor Raise Zombie claims Ancestral Aid, so Core keeps it fail-closed everywhere.
+    let arc_zombie = gem_xml("ArcPlayer", 20)
+        + &gem_xml("RaiseZombiePlayer", 20)
+        + &gem_xml("SupportAncestralAidPlayer", 1);
+    let mut xml_az = imp.build(&xml_main(1, &[(1, &arc_zombie)]));
+    xml_az.scenario.apply_crit_average = false;
+    let r_xml_az = imp.eval(xml_az.clone(), &[CombinedDps]);
+    assert_reason(&r_xml_az, "inapplicable_support");
+
+    let mut web_az = xml_az.clone();
+    web_az.linked_supports = vec!["SupportAncestralAidPlayer".into()];
+    web_az.linked_support_levels.clear();
+    web_az.linked_group_actives = vec!["ArcPlayer".into(), "RaiseZombiePlayer".into()];
+    let sess_web_az = imp.session(web_az);
+    assert_eq!(sess_web_az.build().linked_supports, xml_az.linked_supports);
+    let r_web_az = sess_web_az.eval(&[CombinedDps]);
+    assert!(!r_web_az.complete);
+    approx(
+        r_web_az.metrics[&CombinedDps],
+        r_xml_az.metrics[&CombinedDps],
+    );
+    assert_eq!(
+        r_web_az.coverage_gate.unsupported,
+        r_xml_az.coverage_gate.unsupported
+    );
+
+    let patch_az = BuildPatch::SetSkillGroup {
+        skill_level: level_20("ArcPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec!["SupportAncestralAidPlayer".into()],
+        linked_support_levels: vec![],
+        linked_group_actives: vec!["ArcPlayer".into(), "RaiseZombiePlayer".into()],
+        linked_group_active_gems: vec![],
+        edit_active_group: false,
+        active_minion: None,
+        has_squire: false,
+    };
+    let batch_az = sess_base
+        .eval_batch(&[vec![patch_az]], &[CombinedDps])
+        .unwrap();
+    assert_eq!(batch_az.complete, [false]);
+    assert_eq!(
+        batch_az.unsupported_counts,
+        [r_xml_az.coverage_gate.unsupported.len() + r_xml_az.coverage_gate.ambiguous.len()]
+    );
+    assert_eq!(
+        batch_az.excluded_counts,
+        [r_xml_az.coverage_gate.excluded.len()]
+    );
+    approx(batch_az.metric(0, 0), r_xml_az.metrics[&CombinedDps]);
+
+    // Buff group normalization (`buff_group_actives`) + `export_build_code` hygiene:
+    // Web sends unfiltered supports + `buff_group_actives`; Core normalizes identically to XML
+    // import and never leaks `linked_group_actives` or `buff_group_actives` into `<PoBR>`.
+    let wolf_curse = gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let imported = imp.xml(&xml_main(1, &[(1, &arc_spark), (1, &wolf_curse)]));
+    let mut web_doc_build = imported.build.clone();
+    web_doc_build.linked_supports = vec![
+        "SupportArcaneSurgePlayer".into(),
+        "ProlongedDurationSupportPlayer".into(),
+    ];
+    web_doc_build.linked_group_actives = vec!["ArcPlayer".into(), "SparkPlayer".into()];
+    web_doc_build.active_buff_supports = vec![
+        (
+            "WerewolfPackPlayer".into(),
+            "SupportMeatShieldPlayerTwo".into(),
+        ),
+        ("WerewolfPackPlayer".into(), "SupportHexBloomPlayer".into()),
+        (
+            "ElementalWeaknessPlayer".into(),
+            "SupportMeatShieldPlayerTwo".into(),
+        ),
+        (
+            "ElementalWeaknessPlayer".into(),
+            "SupportHexBloomPlayer".into(),
+        ),
+    ];
+    web_doc_build.buff_group_actives = [
+        (
+            "WerewolfPackPlayer".into(),
+            vec![
+                "WerewolfPackPlayer".into(),
+                "ElementalWeaknessPlayer".into(),
+            ],
+        ),
+        (
+            "ElementalWeaknessPlayer".into(),
+            vec![
+                "WerewolfPackPlayer".into(),
+                "ElementalWeaknessPlayer".into(),
+            ],
+        ),
+    ]
+    .into();
+    let sess_buff = imp.session(web_doc_build.clone());
+    assert_eq!(
+        sess_buff.build().active_buff_supports,
+        imported.build.active_buff_supports
+    );
+    assert!(sess_buff.build().buff_group_actives.is_empty());
+    assert!(sess_buff.build().linked_group_actives.is_empty());
+    assert!(sess_buff.build().linked_group_supports.is_empty());
+
+    let exported = imp.export(BuildDocument {
+        build: web_doc_build.clone(),
+        meta: imported.meta.clone().unwrap(),
+    });
+    let reimported = imp.code(&exported);
+    assert!(
+        !reimported.meta.as_ref().unwrap().has_native_inputs,
+        "export_build_code must normalize multi-active links before diffing so no <PoBR> override is emitted"
+    );
+    assert_eq!(
+        reimported.build.linked_supports,
+        imported.build.linked_supports
+    );
+    assert_eq!(
+        reimported.build.active_buff_supports,
+        imported.build.active_buff_supports
+    );
+    assert_eq!(
+        reimported.build.linked_group_actives,
+        imported.build.linked_group_actives
+    );
+    assert_eq!(
+        reimported.build.linked_group_supports,
+        imported.build.linked_group_supports
+    );
+    assert!(reimported.build.buff_group_actives.is_empty());
+    let sess_reimp = imp.session(reimported.build);
+    assert!(sess_reimp.build().linked_group_actives.is_empty());
+    assert!(sess_reimp.build().linked_group_supports.is_empty());
+
+    // Exporting a single-active synthetic BuildDocument carrying stale `linked_group_supports`
+    // must normalize and never leak `linked_group_supports` into `<PoBR>` or re-imported BuildSpec.
+    let mut single_doc_build = web_doc_build;
+    single_doc_build.base_life = 777.;
+    single_doc_build.linked_group_supports = vec![
+        ("SupportArcaneSurgePlayer".into(), 1),
+        ("ProlongedDurationSupportPlayer".into(), 1),
+    ];
+    let exported_synth = imp.export(BuildDocument {
+        build: single_doc_build,
+        meta: pobr_core::BuildMeta::default(),
+    });
+    let reimported_synth = imp.code(&exported_synth);
+    assert!(reimported_synth.meta.as_ref().unwrap().has_native_inputs);
+    assert!(reimported_synth.build.linked_group_actives.is_empty());
+    assert!(reimported_synth.build.linked_group_supports.is_empty());
+
+    // Incremental `LinkSupport` / `RemoveLinkedSupport` on multi-active groups must preserve and
+    // recompute `GroupRpn` context while keeping newly added inapplicable candidates fail-closed.
+    let arc_spark_prolonged = gem_xml("ArcPlayer", 20)
+        + &gem_xml("SparkPlayer", 20)
+        + &gem_xml("ProlongedDurationSupportPlayer", 1);
+    let mut xml_prolonged = imp.build(&xml_main(1, &[(1, &arc_spark_prolonged)]));
+    xml_prolonged.scenario.apply_crit_average = false;
+    xml_prolonged
+        .scenario
+        .vars
+        .insert(ScenarioVar::SecondsSinceSupportedManaThreshold, 9.0);
+    assert!(xml_prolonged.linked_supports.is_empty());
+    assert_eq!(
+        xml_prolonged.linked_group_actives,
+        vec!["ArcPlayer", "SparkPlayer"]
+    );
+    assert_eq!(
+        xml_prolonged.linked_group_supports,
+        vec![("ProlongedDurationSupportPlayer".into(), 1)]
+    );
+    let mut sess_prolonged = imp.session(xml_prolonged);
+    assert!(sess_prolonged.build().linked_supports.is_empty());
+    assert!(sess_prolonged.build().linked_group_actives.is_empty());
+    assert!(sess_prolonged.build().linked_group_supports.is_empty());
+    let r_base_prolonged = checked(sess_prolonged.eval(&[CombinedDps]));
+    approx(
+        r_base_prolonged.metrics[&CombinedDps],
+        r_arc_no_prolonged.metrics[&CombinedDps],
+    );
+
+    let link_surge = BuildPatch::LinkSupport {
+        id: "SupportArcaneSurgePlayer".into(),
+        buffs: vec![],
+    };
+    let r_patched_surge =
+        checked(sess_prolonged.eval_patched(std::slice::from_ref(&link_surge), &[CombinedDps]));
+    approx(
+        r_patched_surge.metrics[&CombinedDps],
+        r_xml_arc.metrics[&CombinedDps],
+    );
+    let batch_surge = sess_prolonged
+        .eval_batch(&[vec![link_surge.clone()]], &[CombinedDps])
+        .unwrap();
+    assert_eq!(batch_surge.complete, [true]);
+    assert_eq!(batch_surge.unsupported_counts, [0]);
+    approx(batch_surge.metric(0, 0), r_xml_arc.metrics[&CombinedDps]);
+
+    // Fail-closed candidate guard on `Arc + Spark + ProlongedDuration` and `Arc + ElementalWeakness`.
+    let r_bad_ancestral = sess_prolonged.eval_patched(
+        &[BuildPatch::LinkSupport {
+            id: "SupportAncestralAidPlayer".into(),
+            buffs: vec![],
+        }],
+        &[CombinedDps],
+    );
+    assert_reason(&r_bad_ancestral, "inapplicable_support");
+
+    let arc_ew = gem_xml("ArcPlayer", 20) + &gem_xml("ElementalWeaknessPlayer", 20);
+    let mut b_arc_ew = imp.build(&xml_main(1, &[(1, &arc_ew)]));
+    b_arc_ew.scenario.apply_crit_average = false;
+    let sess_arc_ew = imp.session(b_arc_ew);
+    let r_bad_hex = sess_arc_ew.eval_patched(
+        &[BuildPatch::LinkSupport {
+            id: "SupportHexBloomPlayer".into(),
+            buffs: vec![],
+        }],
+        &[CombinedDps],
+    );
+    assert_reason(&r_bad_hex, "inapplicable_support");
+
+    // Even when `SupportHexBloomPlayer` is already socketed for sibling `ElementalWeaknessPlayer`,
+    // explicitly testing `LinkSupport("SupportHexBloomPlayer")` on `ArcPlayer` must fail closed.
+    let arc_ew_hex = arc_ew + &gem_xml("SupportHexBloomPlayer", 1);
+    let mut b_arc_ew_hex = imp.build(&xml_main(1, &[(1, &arc_ew_hex)]));
+    b_arc_ew_hex.scenario.apply_crit_average = false;
+    let sess_arc_ew_hex = imp.session(b_arc_ew_hex);
+    assert!(sess_arc_ew_hex.build().linked_supports.is_empty());
+    let r_bad_hex_existing = sess_arc_ew_hex.eval_patched(
+        &[BuildPatch::LinkSupport {
+            id: "SupportHexBloomPlayer".into(),
+            buffs: vec![],
+        }],
+        &[CombinedDps],
+    );
+    assert_reason(&r_bad_hex_existing, "inapplicable_support");
+
+    // Stateful `apply_patch(LinkSupport)` followed by reverse `RemoveLinkedSupport`:
+    // unlocking ProlongedDuration gives full 322 DPS; removing ArcaneSurge routes ProlongedDuration
+    // back to sibling SparkPlayer with zero spurious `inapplicable_support`.
+    sess_prolonged.apply_patch(&link_surge);
+    let r_stateful_surge = checked(sess_prolonged.eval(&[CombinedDps]));
+    approx(
+        r_stateful_surge.metrics[&CombinedDps],
+        r_xml_arc.metrics[&CombinedDps],
+    );
+    let rm_surge = BuildPatch::RemoveLinkedSupport {
+        id: "SupportArcaneSurgePlayer".into(),
+    };
+    let batch_rm = sess_prolonged
+        .eval_batch(&[vec![rm_surge.clone()]], &[CombinedDps])
+        .unwrap();
+    assert_eq!(batch_rm.complete, [true]);
+    assert_eq!(batch_rm.unsupported_counts, [0]);
+    approx(
+        batch_rm.metric(0, 0),
+        r_arc_no_prolonged.metrics[&CombinedDps],
+    );
+    sess_prolonged.apply_patch(&rm_surge);
+    assert!(sess_prolonged.build().linked_supports.is_empty());
+    let r_after_rm = checked(sess_prolonged.eval(&[CombinedDps]));
+    approx(
+        r_after_rm.metrics[&CombinedDps],
+        r_arc_no_prolonged.metrics[&CombinedDps],
+    );
+
+    // Removing a sibling-only support in `group_ctx.supports` clears `socketed_supports` in lockstep,
+    // and re-linking it restores exactly one `socketed_supports` entry while failing closed on Arc.
+    assert_eq!(
+        sess_prolonged.build().socketed_supports,
+        vec!["ProlongedDurationSupportPlayer"]
+    );
+    sess_prolonged.apply_patch(&BuildPatch::RemoveLinkedSupport {
+        id: "ProlongedDurationSupportPlayer".into(),
+    });
+    assert!(sess_prolonged.build().socketed_supports.is_empty());
+    assert!(sess_prolonged.build().linked_supports.is_empty());
+    sess_prolonged.apply_patch(&BuildPatch::LinkSupport {
+        id: "ProlongedDurationSupportPlayer".into(),
+        buffs: vec![],
+    });
+    assert_eq!(
+        sess_prolonged.build().socketed_supports,
+        vec!["ProlongedDurationSupportPlayer"]
+    );
+    assert_eq!(
+        sess_prolonged.build().linked_supports,
+        vec!["ProlongedDurationSupportPlayer"]
+    );
+    assert_reason(&sess_prolonged.eval(&[CombinedDps]), "inapplicable_support");
+
+    // Reverse directly from XML-imported `Arc + Spark + ArcaneSurge + ProlongedDuration`.
+    let mut sess_xml_arc = imp.session(xml_arc);
+    let r_xml_rm =
+        checked(sess_xml_arc.eval_patched(std::slice::from_ref(&rm_surge), &[CombinedDps]));
+    approx(
+        r_xml_rm.metrics[&CombinedDps],
+        r_arc_no_prolonged.metrics[&CombinedDps],
+    );
+    sess_xml_arc.apply_patch(&rm_surge);
+    assert!(sess_xml_arc.build().linked_supports.is_empty());
+    let r_xml_rm_stateful = checked(sess_xml_arc.eval(&[CombinedDps]));
+    approx(
+        r_xml_rm_stateful.metrics[&CombinedDps],
+        r_arc_no_prolonged.metrics[&CombinedDps],
+    );
+
+    // Safety guard: stale `linked_group_actives` not containing the active skill must not filter.
+    let mut stale = imp.build(&xml_main(1, &[(1, &gem_xml("ArcPlayer", 20))]));
+    stale.linked_supports = vec!["SupportHexBloomPlayer".into()];
+    stale.linked_group_actives = vec!["SparkPlayer".into(), "ElementalWeaknessPlayer".into()];
+    let r_stale = imp.eval(stale, &[CombinedDps]);
+    assert_reason(&r_stale, "inapplicable_support");
+}
+
+#[test]
+fn remove_linked_support_and_set_skill_group_clear_pack_minion_last_support() {
+    let imp = imports();
+    const WOLF_COMPANION: &str = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+    let wolf_gem = format!(
+        r#"<Gem skillId="WolfPackPlayer" level="20" skillMinion="{WOLF_COMPANION}" skillMinionSkill="1" enabled="true"/>"#
+    );
+    let sibling_pack =
+        gem_xml("WerewolfPackPlayer", 20) + &gem_xml("SupportMinionMasteryPlayer", 1);
+    let build_wolf_xml = |supports: &[&str]| -> String {
+        let sups: String = supports.iter().map(|s| gem_xml(s, 1)).collect();
+        let wolf_group = format!("{wolf_gem}{sups}");
+        build_xml(
+            90,
+            "Witch",
+            &[&skill_set_xml(1, &[&wolf_group, &sibling_pack])],
+        )
+    };
+
+    // Single-support WolfPackPlayer + sibling WerewolfPackPlayer sharing SupportMinionMasteryPlayer.
+    let b_one = imp.build(&build_wolf_xml(&["SupportMinionMasteryPlayer"]));
+    let b_zero = imp.build(&build_wolf_xml(&[]));
+    let r_one = checked(imp.eval(b_one.clone(), &[MinionMaxLife, MinionDps]));
+    let r_zero = checked(imp.eval(b_zero, &[MinionMaxLife, MinionDps]));
+    assert!(r_one.metrics[&MinionMaxLife] > r_zero.metrics[&MinionMaxLife] + 100.0);
+    assert!(r_one.metrics[&MinionDps] > r_zero.metrics[&MinionDps] + 10.0);
+
+    let rm_mastery = BuildPatch::RemoveLinkedSupport {
+        id: "SupportMinionMasteryPlayer".into(),
+    };
+    let mut sess = imp.session(b_one.clone());
+    let batch = sess
+        .eval_batch(&[vec![rm_mastery.clone()]], &[MinionMaxLife, MinionDps])
+        .unwrap();
+    assert_eq!(batch.complete, [true]);
+    approx(batch.metric(0, 0), r_zero.metrics[&MinionMaxLife]);
+    approx(batch.metric(0, 1), r_zero.metrics[&MinionDps]);
+
+    sess.apply_patch(&rm_mastery);
+    assert!(sess.build().linked_supports.is_empty());
+    assert!(
+        sess.build().active_buff_supports.contains(&(
+            "WerewolfPackPlayer".into(),
+            "SupportMinionMasteryPlayer".into()
+        )),
+        "removing main skill support must preserve sibling group's same-named support"
+    );
+    let r_after = checked(sess.eval(&[MinionMaxLife, MinionDps]));
+    approx(
+        r_after.metrics[&MinionMaxLife],
+        r_zero.metrics[&MinionMaxLife],
+    );
+    approx(r_after.metrics[&MinionDps], r_zero.metrics[&MinionDps]);
+    approx(
+        r_after.buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+        r_one.buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+    );
+
+    // Explicit empty `SetSkillGroup` on WolfPackPlayer must also clear its supports instead of
+    // resurrecting them from `active_buff_supports`.
+    let sess_set = imp.session(b_one);
+    let r_set_empty = checked(sess_set.eval_patched(
+        &[BuildPatch::SetSkillGroup {
+            skill_level: level_20("WolfPackPlayer"),
+            skill_parent: None,
+            trigger_group: None,
+            skill_quality: 0,
+            skill_corrupted: false,
+            skill_detached_from_meta: false,
+            skill_set_index: 0,
+            linked_supports: vec![],
+            linked_support_levels: vec![],
+            linked_group_actives: vec![],
+            linked_group_active_gems: vec![],
+            edit_active_group: true,
+            active_minion: Some((WOLF_COMPANION.into(), 20, 1)),
+            has_squire: false,
+        }],
+        &[MinionMaxLife, MinionDps],
+    ));
+    approx(
+        r_set_empty.metrics[&MinionMaxLife],
+        r_zero.metrics[&MinionMaxLife],
+    );
+    approx(r_set_empty.metrics[&MinionDps], r_zero.metrics[&MinionDps]);
+    approx(
+        r_set_empty.buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+        r_one.buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+    );
+
+    // Multi-support WolfPackPlayer: removing one support, then removing the final support, both
+    // match fresh XML imports identically.
+    let b_two = imp.build(&build_wolf_xml(&[
+        "SupportMinionMasteryPlayer",
+        "SupportAddedFireDamagePlayer",
+    ]));
+    let b_fire_only = imp.build(&build_wolf_xml(&["SupportAddedFireDamagePlayer"]));
+    let r_fire_only = checked(imp.eval(b_fire_only, &[MinionMaxLife, MinionDps]));
+    let mut sess_two = imp.session(b_two);
+    sess_two.apply_patch(&rm_mastery);
+    let r_step1 = checked(sess_two.eval(&[MinionMaxLife, MinionDps]));
+    approx(
+        r_step1.metrics[&MinionMaxLife],
+        r_fire_only.metrics[&MinionMaxLife],
+    );
+    approx(r_step1.metrics[&MinionDps], r_fire_only.metrics[&MinionDps]);
+
+    sess_two.apply_patch(&BuildPatch::RemoveLinkedSupport {
+        id: "SupportAddedFireDamagePlayer".into(),
+    });
+    let r_step2 = checked(sess_two.eval(&[MinionMaxLife, MinionDps]));
+    approx(
+        r_step2.metrics[&MinionMaxLife],
+        r_zero.metrics[&MinionMaxLife],
+    );
+    approx(r_step2.metrics[&MinionDps], r_zero.metrics[&MinionDps]);
+}
+
+#[test]
+fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates_standalone_curses()
+{
+    let imp = imports();
+    let xml_main = |class: &str, main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="{class}" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+    let set_group = |skill_id: &str,
+                     level: u16,
+                     quality: u16,
+                     supports: &[&str],
+                     actives: &[&str],
+                     active_minion: Option<(&str, u16, u8)>,
+                     detached: bool| BuildPatch::SetSkillGroup {
+        skill_level: (skill_id.into(), level),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: quality,
+        skill_corrupted: false,
+        skill_detached_from_meta: detached,
+        skill_set_index: 0,
+        linked_supports: supports.iter().map(|&s| s.into()).collect(),
+        linked_support_levels: vec![],
+        linked_group_actives: actives.iter().map(|&s| s.into()).collect(),
+        linked_group_active_gems: vec![],
+        edit_active_group: false,
+        active_minion: active_minion.map(|(id, lv, idx)| (id.into(), lv, idx)),
+        has_squire: false,
+    };
+
+    // 1a. `projects_buff() == false` secondary-effect skill (`WolfPouncePlayer` + `SupportMarkForDeathPlayer`):
+    //     `eval_batch([SetSkillGroup(WolfPouncePlayer)])` from `WolfShredPlayer` matches XML `mainSocketGroup=2`.
+    let shred = gem_xml("WolfShredPlayer", 20);
+    let pounce = gem_xml("WolfPouncePlayer", 20) + &gem_xml("SupportMarkForDeathPlayer", 1);
+    let prep_pounce = |main_group: usize| {
+        let mut b = imp.build(&xml_main("Druid", main_group, &[(1, &shred), (1, &pounce)]));
+        b.weapons = vec![main_hand(100., 1.5, 5.)];
+        b.scenario.apply_crit_average = false;
+        b.scenario.active_mark = Some("WolfPounceMarkPlayer".into());
+        set_var(&mut b, ScenarioVar::MarkedTargetEnemies, 8.);
+        b
+    };
+    let r_pounce_xml = imp.eval(prep_pounce(2), &[MainHandAvgHit, ArmourBreakAmount]);
+    approx(r_pounce_xml.metrics[&ArmourBreakAmount], 130.);
+    let sess_shred = imp.session(prep_pounce(1));
+    let patch_pounce = set_group(
+        "WolfPouncePlayer",
+        20,
+        0,
+        &["SupportMarkForDeathPlayer"],
+        &[],
+        None,
+        false,
+    );
+    let batch_pounce = sess_shred
+        .eval_batch(
+            &[vec![patch_pounce.clone()]],
+            &[MainHandAvgHit, ArmourBreakAmount],
+        )
+        .unwrap();
+    approx(
+        batch_pounce.metric(0, 0),
+        r_pounce_xml.metrics[&MainHandAvgHit],
+    );
+    approx(
+        batch_pounce.metric(0, 1),
+        r_pounce_xml.metrics[&ArmourBreakAmount],
+    );
+    assert_eq!(
+        batch_pounce.unsupported_counts,
+        [
+            r_pounce_xml.coverage_gate.unsupported.len()
+                + r_pounce_xml.coverage_gate.ambiguous.len()
+        ]
+    );
+    assert_eq!(
+        batch_pounce.excluded_counts,
+        [r_pounce_xml.coverage_gate.excluded.len()]
+    );
+    let r_pounce_patch =
+        sess_shred.eval_patched(&[patch_pounce], &[MainHandAvgHit, ArmourBreakAmount]);
+    approx(r_pounce_patch.metrics[&ArmourBreakAmount], 130.);
+    assert_eq!(r_pounce_patch.buff_stats, r_pounce_xml.buff_stats);
+    assert_eq!(r_pounce_patch.coverage_gate, r_pounce_xml.coverage_gate);
+
+    // 1b. `projects_buff() == false` self-cast curse (`DespairPlayer` + `SupportRitualisticCursePlayer`):
+    //     `eval_batch` / `eval_patched` with `SetSkillGroup(DespairPlayer)` must keep its buff supports.
+    let arc = gem_xml("ArcPlayer", 20);
+    let despair = gem_xml("DespairPlayer", 20) + &gem_xml("SupportRitualisticCursePlayer", 1);
+    let b_arc_despair = imp.build(&xml_main("Witch", 1, &[(1, &arc), (1, &despair)]));
+    let sess_arc = imp.session(b_arc_despair);
+    let r_arc_base = checked(sess_arc.eval(&[CombinedDps]));
+    assert!(r_arc_base.buff_stats["DespairPlayer"]["area_mult"] > 100.);
+    assert!(r_arc_base.buff_stats["DespairPlayer"]["curse_delay_mult"] > 100.);
+    let patch_despair = set_group(
+        "DespairPlayer",
+        20,
+        0,
+        &["SupportRitualisticCursePlayer"],
+        &[],
+        None,
+        false,
+    );
+    let batch_despair = sess_arc
+        .eval_batch(&[vec![patch_despair.clone()]], &[CombinedDps])
+        .unwrap();
+    let r_despair_patch = sess_arc.eval_patched(&[patch_despair], &[CombinedDps]);
+    approx(
+        batch_despair.metric(0, 0),
+        r_despair_patch.metrics[&CombinedDps],
+    );
+    assert_eq!(
+        r_despair_patch.buff_stats["DespairPlayer"],
+        r_arc_base.buff_stats["DespairPlayer"]
+    );
+
+    // 1c. Stateful `Session`: `SetSkillGroup` on `projects_buff()` writes normalized supports back
+    //     into `active_buff_supports` (surviving later switches) and explicit empty clears them.
+    let wind = gem_xml("WindDancerPlayer", 20);
+    let mut b_stateful = imp.build(&xml_main("Witch", 1, &[(1, &arc), (1, &wind)]));
+    b_stateful.class_name.clear();
+    b_stateful.base_life = 1000.;
+    let edit_group =
+        |skill_id: &str, level: u16, supports: &[&str], active_minion: Option<(&str, u16, u8)>| {
+            let mut patch = set_group(skill_id, level, 0, supports, &[], active_minion, false);
+            if let BuildPatch::SetSkillGroup {
+                edit_active_group, ..
+            } = &mut patch
+            {
+                *edit_active_group = true;
+            }
+            patch
+        };
+    let mut sess_stateful = imp.session(b_stateful);
+    sess_stateful.apply_patch(&edit_group(
+        "WindDancerPlayer",
+        20,
+        &["SupportVitalityPlayerTwo"],
+        None,
+    ));
+    approx(
+        checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+    sess_stateful.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    approx(
+        checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+    sess_stateful.apply_patch(&edit_group("WindDancerPlayer", 20, &[], None));
+    approx(
+        checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
+        0.,
+    );
+    sess_stateful.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    approx(
+        checked(sess_stateful.eval(&[LifeRegen])).metrics[&LifeRegen],
+        0.,
+    );
+
+    // Also verify `WolfPackPlayer` (pack minion `projects_buff() == true`) preserves and clears cleanly.
+    const WOLF_COMPANION: &str = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+    let wolf_pack = format!(
+        r#"<Gem skillId="WolfPackPlayer" level="20" skillMinion="{WOLF_COMPANION}" skillMinionSkill="1" enabled="true"/>"#
+    );
+    let mut sess_wolf =
+        imp.session(imp.build(&xml_main("Witch", 1, &[(1, &arc), (1, &wolf_pack)])));
+    let base_wolf_life =
+        checked(sess_wolf.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"];
+    sess_wolf.apply_patch(&edit_group(
+        "WolfPackPlayer",
+        20,
+        &["SupportMinionMasteryPlayer"],
+        Some((WOLF_COMPANION, 20, 1)),
+    ));
+    sess_wolf.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    let boosted_wolf_life =
+        checked(sess_wolf.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"];
+    assert!(
+        boosted_wolf_life > base_wolf_life + 100.,
+        "WolfPackPlayer buff support must survive switching to Arc: base={base_wolf_life} boosted={boosted_wolf_life}"
+    );
+    sess_wolf.apply_patch(&edit_group(
+        "WolfPackPlayer",
+        20,
+        &[],
+        Some((WOLF_COMPANION, 20, 1)),
+    ));
+    approx(
+        checked(sess_wolf.eval(&[MinionMaxLife])).metrics[&MinionMaxLife],
+        base_wolf_life,
+    );
+
+    // `LinkSupport` on unlinked `WolfPackPlayer` must also sync into `active_buff_supports` so
+    // switching away to `CometPlayer` preserves the exact boosted life of a fresh import.
+    let comet = gem_xml("CometPlayer", 20);
+    let wolf_with_mastery = wolf_pack.clone() + &gem_xml("SupportMinionMasteryPlayer", 1);
+    let r_wolf_fresh = checked(imp.eval(
+        imp.build(&xml_main(
+            "Witch",
+            2,
+            &[(1, &wolf_with_mastery), (1, &comet)],
+        )),
+        &[CombinedDps],
+    ));
+    let expected_wolf_life = r_wolf_fresh.buff_stats["WolfPackPlayer"]["minion_max_life"];
+    let mut sess_wolf_link =
+        imp.session(imp.build(&xml_main("Witch", 1, &[(1, &wolf_pack), (1, &comet)])));
+    let r_wolf_before = checked(sess_wolf_link.eval(&[MinionMaxLife]));
+    assert!(expected_wolf_life > r_wolf_before.metrics[&MinionMaxLife] + 100.);
+    sess_wolf_link.apply_patch(&BuildPatch::LinkSupport {
+        id: "SupportMinionMasteryPlayer".into(),
+        buffs: vec![],
+    });
+    let r_wolf_linked = checked(sess_wolf_link.eval(&[MinionMaxLife]));
+    approx(r_wolf_linked.metrics[&MinionMaxLife], expected_wolf_life);
+    sess_wolf_link.apply_patch(&set_group("CometPlayer", 20, 0, &[], &[], None, false));
+    let r_comet_after = checked(sess_wolf_link.eval(&[CombinedDps]));
+    approx(
+        r_comet_after.buff_stats["WolfPackPlayer"]["minion_max_life"],
+        expected_wolf_life,
+    );
+
+    // `LinkSupport { id, buffs: [main_id, ...] }` targeting an active `projects_buff()` main skill
+    // must sync `linked_supports`, run `GroupRpn` / `sync_projected_buff_supports`, preserve other
+    // buff targets, fail closed on inapplicable candidates, and avoid duplicating `socketed_supports`.
+    let link_buff = |id: &str, buffs: &[&str]| BuildPatch::LinkSupport {
+        id: id.into(),
+        buffs: buffs.iter().map(|&b| b.into()).collect(),
+    };
+
+    // Single-active `WindDancerPlayer`: valid support works and persists after switching away,
+    // additional non-main buff targets stay recorded, and invalid candidates fail closed.
+    let herald = gem_xml("HeraldOfIcePlayer", 20);
+    let arc_surge = gem_xml("ArcPlayer", 20) + &gem_xml("SupportArcaneSurgePlayer", 1);
+    let mut b_wind_buff = imp.build(&xml_main(
+        "Witch",
+        1,
+        &[(1, &wind), (1, &herald), (1, &arc_surge)],
+    ));
+    b_wind_buff.class_name.clear();
+    b_wind_buff.base_life = 1000.;
+    let mut sess_wind_buff = imp.session(b_wind_buff);
+    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
+        let rep =
+            sess_wind_buff.eval_patched(&[link_buff(bad, &["WindDancerPlayer"])], &[LifeRegen]);
+        let rep_empty = sess_wind_buff.eval_patched(&[link_buff(bad, &[])], &[LifeRegen]);
+        assert!(!rep.complete);
+        assert_reason(&rep, "unmodeled_buff_support");
+        assert_eq!(
+            rep.coverage_gate.unsupported,
+            rep_empty.coverage_gate.unsupported
+        );
+    }
+    sess_wind_buff.apply_patch(&link_buff(
+        "SupportVitalityPlayerTwo",
+        &["WindDancerPlayer"],
+    ));
+    assert_eq!(
+        sess_wind_buff.build().linked_supports,
+        vec!["SupportVitalityPlayerTwo"]
+    );
+    assert_eq!(
+        sess_wind_buff.build().socketed_supports,
+        vec!["SupportArcaneSurgePlayer", "SupportVitalityPlayerTwo"]
+    );
+    sess_wind_buff.apply_patch(&link_buff(
+        "SupportVitalityPlayerTwo",
+        &["WindDancerPlayer"],
+    ));
+    assert_eq!(
+        sess_wind_buff.build().socketed_supports,
+        vec!["SupportArcaneSurgePlayer", "SupportVitalityPlayerTwo"]
+    );
+    sess_wind_buff.apply_patch(&link_buff(
+        "SupportMagnifiedAreaPlayerTwo",
+        &["WindDancerPlayer", "HeraldOfIcePlayer"],
+    ));
+    assert_eq!(
+        sess_wind_buff.build().linked_supports,
+        vec!["SupportVitalityPlayerTwo", "SupportMagnifiedAreaPlayerTwo"]
+    );
+    assert!(sess_wind_buff.build().active_buff_supports.contains(&(
+        "HeraldOfIcePlayer".into(),
+        "SupportMagnifiedAreaPlayerTwo".into()
+    )));
+    let r_wind_linked = checked(sess_wind_buff.eval(&[LifeRegen]));
+    approx(r_wind_linked.metrics[&LifeRegen], 20.);
+    assert!(r_wind_linked.buff_stats["HeraldOfIcePlayer"]["area_mult"] > 100.);
+    sess_wind_buff.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    let r_wind_after = checked(sess_wind_buff.eval(&[LifeRegen]));
+    approx(r_wind_after.metrics[&LifeRegen], 20.);
+    assert!(r_wind_after.buff_stats["HeraldOfIcePlayer"]["area_mult"] > 100.);
+
+    // Multi-active `WerewolfPackPlayer + ElementalWeaknessPlayer + SupportHexBloomPlayer`:
+    // explicit `buffs: ["WerewolfPackPlayer"]` routes via `GroupRpn`, guards `socketed_supports`
+    // against duplicates, fails closed on sibling/inapplicable supports, and persists valid links.
+    const WEREWOLF_COMPANION: &str = "Metadata/Monsters/Werewolves/WerewolfCompanionPlayerSummoned";
+    let ww_gem = format!(
+        r#"<Gem skillId="WerewolfPackPlayer" level="20" skillMinion="{WEREWOLF_COMPANION}" skillMinionSkill="1" enabled="true"/>"#
+    );
+    let ww_hex =
+        ww_gem + &gem_xml("ElementalWeaknessPlayer", 20) + &gem_xml("SupportHexBloomPlayer", 1);
+    let mut sess_ww = imp.session(imp.build(&xml_main("Witch", 1, &[(1, &ww_hex), (1, &arc)])));
+    assert!(sess_ww.build().linked_supports.is_empty());
+    assert_eq!(
+        sess_ww.build().socketed_supports,
+        vec!["SupportHexBloomPlayer"]
+    );
+    let base_ww_life = checked(sess_ww.eval(&[MinionMaxLife])).metrics[&MinionMaxLife];
+    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
+        let rep =
+            sess_ww.eval_patched(&[link_buff(bad, &["WerewolfPackPlayer"])], &[MinionMaxLife]);
+        assert!(!rep.complete);
+        assert_reason(&rep, "inapplicable_support");
+    }
+    let mut sess_ww_dup = sess_ww.clone();
+    sess_ww_dup.apply_patch(&link_buff("SupportHexBloomPlayer", &["WerewolfPackPlayer"]));
+    assert_eq!(
+        sess_ww_dup.build().socketed_supports,
+        vec!["SupportHexBloomPlayer"]
+    );
+    assert_eq!(
+        sess_ww_dup.build().linked_supports,
+        vec!["SupportHexBloomPlayer"]
+    );
+    assert_reason(&sess_ww_dup.eval(&[MinionMaxLife]), "inapplicable_support");
+    sess_ww.apply_patch(&link_buff(
+        "SupportMinionMasteryPlayer",
+        &["WerewolfPackPlayer"],
+    ));
+    assert_eq!(
+        sess_ww.build().linked_supports,
+        vec!["SupportMinionMasteryPlayer"]
+    );
+    assert_eq!(
+        sess_ww.build().socketed_supports,
+        vec!["SupportHexBloomPlayer", "SupportMinionMasteryPlayer"]
+    );
+    let boosted_ww_life = checked(sess_ww.eval(&[MinionMaxLife])).metrics[&MinionMaxLife];
+    assert!(boosted_ww_life > base_ww_life + 100.);
+    sess_ww.apply_patch(&set_group("ArcPlayer", 20, 0, &[], &[], None, false));
+    approx(
+        checked(sess_ww.eval(&[CombinedDps])).buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+        boosted_ww_life,
+    );
+
+    // Without `active_minion`, `WerewolfPackPlayer` drains to `active_buff_supports` and still
+    // fails closed identically to `buffs: []` without duplicating `socketed_supports`.
+    let ww_hex_plain = gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let sess_ww_plain = imp.session(imp.build(&xml_main("Witch", 1, &[(1, &ww_hex_plain)])));
+    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
+        let rep =
+            sess_ww_plain.eval_patched(&[link_buff(bad, &["WerewolfPackPlayer"])], &[CombinedDps]);
+        let rep_empty = sess_ww_plain.eval_patched(&[link_buff(bad, &[])], &[CombinedDps]);
+        assert!(!rep.complete);
+        assert_reason(&rep, "unmodeled_buff_support");
+        assert_eq!(
+            rep.coverage_gate.unsupported,
+            rep_empty.coverage_gate.unsupported
+        );
+    }
+
+    // Already-1-support `WolfPackPlayer`: `buffs: ["WolfPackPlayer"]` appends to `linked_supports`
+    // without losing existing supports, fails closed on invalid supports, and survives group swap.
+    let wolf_fire = wolf_pack.clone() + &gem_xml("SupportAddedFireDamagePlayer", 1);
+    let wolf_two = wolf_fire.clone() + &gem_xml("SupportMinionMasteryPlayer", 1);
+    let expected_wolf_two_life = checked(imp.eval(
+        imp.build(&xml_main("Witch", 2, &[(1, &wolf_two), (1, &comet)])),
+        &[CombinedDps],
+    ))
+    .buff_stats["WolfPackPlayer"]["minion_max_life"];
+    let mut sess_wolf_one =
+        imp.session(imp.build(&xml_main("Witch", 1, &[(1, &wolf_fire), (1, &comet)])));
+    assert_eq!(
+        sess_wolf_one.build().linked_supports,
+        vec!["SupportAddedFireDamagePlayer"]
+    );
+    assert_eq!(
+        sess_wolf_one.build().socketed_supports,
+        vec!["SupportAddedFireDamagePlayer"]
+    );
+    for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
+        let rep =
+            sess_wolf_one.eval_patched(&[link_buff(bad, &["WolfPackPlayer"])], &[MinionMaxLife]);
+        assert!(!rep.complete);
+        assert_reason(&rep, "inapplicable_support");
+    }
+    sess_wolf_one.apply_patch(&link_buff(
+        "SupportAddedFireDamagePlayer",
+        &["WolfPackPlayer"],
+    ));
+    assert_eq!(
+        sess_wolf_one.build().socketed_supports,
+        vec!["SupportAddedFireDamagePlayer"]
+    );
+    sess_wolf_one.apply_patch(&link_buff(
+        "SupportMinionMasteryPlayer",
+        &["WolfPackPlayer"],
+    ));
+    assert_eq!(
+        sess_wolf_one.build().linked_supports,
+        vec!["SupportAddedFireDamagePlayer", "SupportMinionMasteryPlayer"]
+    );
+    assert_eq!(
+        sess_wolf_one.build().socketed_supports,
+        vec!["SupportAddedFireDamagePlayer", "SupportMinionMasteryPlayer"]
+    );
+    approx(
+        checked(sess_wolf_one.eval(&[MinionMaxLife])).metrics[&MinionMaxLife],
+        expected_wolf_two_life,
+    );
+    sess_wolf_one.apply_patch(&set_group("CometPlayer", 20, 0, &[], &[], None, false));
+    approx(
+        checked(sess_wolf_one.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"],
+        expected_wolf_two_life,
+    );
+
+    // 2. `EvalReport.linked_supports` always serializes Core-normalized active-group supports
+    //    (captured before `projects_buff` drains them, and emitting `[]` when empty).
+    let wolf_curse = gem_xml("WerewolfPackPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportMeatShieldPlayerTwo", 1)
+        + &gem_xml("SupportHexBloomPlayer", 1);
+    let mut b_wc = imp.build(&xml_main("Witch", 1, &[(1, &wolf_curse)]));
+    b_wc.linked_supports = vec![
+        "SupportMeatShieldPlayerTwo".into(),
+        "SupportHexBloomPlayer".into(),
+    ];
+    b_wc.linked_group_actives = vec![
+        "WerewolfPackPlayer".into(),
+        "ElementalWeaknessPlayer".into(),
+    ];
+    let r_wc = checked(imp.eval(b_wc, &[CombinedDps]));
+    assert_eq!(r_wc.linked_supports, vec!["SupportMeatShieldPlayerTwo"]);
+
+    let bd50 = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1)
+        + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let mut b_meta_child = imp.build(&xml_main("Witch", 1, &[(2, &bd50)]));
+    b_meta_child.base_life = 1000.;
+    b_meta_child.scenario.enemy_level = Some(82);
+    b_meta_child.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    b_meta_child.linked_supports = vec![
+        "SupportMagnifiedAreaPlayerTwo".into(),
+        "SupportVitalityPlayerTwo".into(),
+    ];
+    b_meta_child.linked_group_actives = vec!["BlasphemyPlayer".into(), "EnfeeblePlayer".into()];
+    let r_meta_child = checked(imp.eval(b_meta_child, &[LifeRegen]));
+    assert!(r_meta_child.linked_supports.is_empty());
+    let json_meta_child = serde_json::to_value(&r_meta_child).unwrap();
+    assert_eq!(json_meta_child["linked_supports"], serde_json::json!([]));
+
+    let mut b_meta_host = imp.build(&xml_main("Witch", 1, &[(1, &bd50)]));
+    b_meta_host.base_life = 1000.;
+    b_meta_host.scenario.enemy_level = Some(82);
+    b_meta_host.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    b_meta_host.linked_supports = vec![
+        "SupportMagnifiedAreaPlayerTwo".into(),
+        "SupportVitalityPlayerTwo".into(),
+    ];
+    b_meta_host.linked_group_actives = vec!["BlasphemyPlayer".into(), "EnfeeblePlayer".into()];
+    let r_meta_host = checked(imp.eval(b_meta_host, &[LifeRegen]));
+    assert!(r_meta_host.linked_supports.is_empty());
+    assert_eq!(
+        serde_json::to_value(&r_meta_host).unwrap()["linked_supports"],
+        serde_json::json!([])
+    );
+
+    // 3. Separate standalone self-cast curse group sharing an ID with a Blasphemy meta child:
+    //    selecting Group 2 must NEVER pollute Group 1's Blasphemy aura with Lv20/quality/supports.
+    let spark = gem_xml("SparkPlayer", 20);
+    let blasp_tc15 = gem_xml("BlasphemyPlayer", 19)
+        + &gem_xml("TemporalChainsPlayer", 15)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1);
+    let standalone_tc20 =
+        r#"<Gem skillId="TemporalChainsPlayer" level="20" quality="20" enabled="true"/>"#
+            .to_owned()
+            + &gem_xml("SupportRitualisticCursePlayer", 1);
+    let eval_dual = |main_group: usize, main_active_g1: u8, extra_spell_lv: f64| {
+        let mut b = imp.build(&xml_main(
+            "Witch",
+            main_group,
+            &[
+                (main_active_g1, &blasp_tc15),
+                (1, &standalone_tc20),
+                (1, &spark),
+            ],
+        ));
+        b.scenario.enemy_level = Some(70);
+        if extra_spell_lv > 0. {
+            b.packets.push(passive_pkt(
+                "bonus_spell_lv",
+                &[("spell_skill_gem_level_+", extra_spell_lv)],
+            ));
+        }
+        let report = imp.eval(b.clone(), &[FreezeDuration, ShockDuration]);
+        (b, report)
+    };
+    for extra_lv in [0., 2.] {
+        let (_, r_spark_base) = eval_dual(3, 1, extra_lv);
+        let r_spark_base = checked(r_spark_base);
+        let (b_standalone, r_standalone) = eval_dual(2, 1, extra_lv);
+        let r_standalone = checked(r_standalone);
+        assert!(b_standalone.skill_detached_from_meta);
+        assert_eq!(
+            b_standalone.linked_supports,
+            vec!["SupportRitualisticCursePlayer"]
+        );
+        assert_eq!(
+            r_standalone.linked_supports,
+            vec!["SupportRitualisticCursePlayer"]
+        );
+        let mana_cost = r_standalone
+            .skill_use
+            .get("mana_cost")
+            .copied()
+            .expect("standalone self-cast TemporalChains must preserve active cast mana cost");
+        if extra_lv == 0. {
+            approx(mana_cost, 178.);
+            approx(r_standalone.metrics[&FreezeDuration], 4. / 0.85);
+        } else {
+            assert!(
+                mana_cost > 178.,
+                "expected scaled lv22 mana cost, got {mana_cost}"
+            );
+        }
+        approx(
+            r_standalone.metrics[&FreezeDuration],
+            r_spark_base.metrics[&FreezeDuration],
+        );
+        approx(
+            r_standalone.metrics[&ShockDuration],
+            r_spark_base.metrics[&ShockDuration],
+        );
+        assert_eq!(
+            r_standalone.buff_stats["TemporalChainsPlayer"],
+            r_spark_base.buff_stats["TemporalChainsPlayer"],
+            "standalone self-cast TemporalChains must not pollute Blasphemy aura (extra_lv={extra_lv})"
+        );
+        approx(
+            r_standalone.buff_stats["TemporalChainsPlayer"]["curse_delay_mult"],
+            100.,
+        );
+        approx(
+            r_standalone.buff_stats["TemporalChainsPlayer"]["area_mult"],
+            145.,
+        );
+        let (b_child, r_child) = eval_dual(1, 2, extra_lv);
+        let r_child = checked(r_child);
+        assert!(!b_child.skill_detached_from_meta);
+        assert!(b_child.linked_supports.is_empty());
+        assert!(r_child.linked_supports.is_empty());
+        assert_eq!(r_child.skill_use.get("mana_cost"), None);
+        assert_eq!(
+            r_child.buff_stats["TemporalChainsPlayer"],
+            r_spark_base.buff_stats["TemporalChainsPlayer"]
+        );
+    }
+    // Preceding Enfeeble occupying the 1-curse cap: selecting standalone TemporalChains must NOT
+    // bypass the curse limit (FreezeDuration stays 4.0s, never 5.333s) while keeping cast cost.
+    let enfeeble = gem_xml("EnfeeblePlayer", 20);
+    let eval_capped = |main_group: usize| {
+        let mut b = imp.build(&xml_main(
+            "Witch",
+            main_group,
+            &[
+                (1, &enfeeble),
+                (1, &blasp_tc15),
+                (1, &standalone_tc20),
+                (1, &spark),
+            ],
+        ));
+        b.scenario.enemy_level = Some(70);
+        checked(imp.eval(b, &[FreezeDuration, ShockDuration]))
+    };
+    let r_capped_spark = eval_capped(4);
+    let r_capped_standalone = eval_capped(3);
+    approx(r_capped_spark.metrics[&FreezeDuration], 4.0);
+    approx(r_capped_standalone.metrics[&FreezeDuration], 4.0);
+    approx(
+        r_capped_standalone.metrics[&ShockDuration],
+        r_capped_spark.metrics[&ShockDuration],
+    );
+    approx(r_capped_standalone.skill_use["mana_cost"], 178.);
+
+    // Inapplicable linked support on standalone Group 2 still fails closed honestly.
+    let standalone_tc_bad = standalone_tc20.clone() + &gem_xml("SupportAncestralAidPlayer", 1);
+    let mut b_standalone_bad = imp.build(&xml_main(
+        "Witch",
+        2,
+        &[(1, &blasp_tc15), (1, &standalone_tc_bad), (1, &spark)],
+    ));
+    b_standalone_bad.scenario.enemy_level = Some(70);
+    assert_reason(
+        &imp.eval(b_standalone_bad, &[FreezeDuration]),
+        "inapplicable_support",
+    );
+
+    // Selecting standalone Group 2 via `SetSkillGroup` with `skill_detached_from_meta = true` matches XML.
+    let (b_spark_dual, r_spark_dual) = eval_dual(3, 1, 0.);
+    let r_spark_dual = checked(r_spark_dual);
+    let sess_dual = imp.session(b_spark_dual);
+    let r_patch_standalone = checked(sess_dual.eval_patched(
+        &[set_group(
+            "TemporalChainsPlayer",
+            20,
+            20,
+            &["SupportRitualisticCursePlayer"],
+            &[],
+            None,
+            true,
+        )],
+        &[FreezeDuration, ShockDuration],
+    ));
+    approx(r_patch_standalone.skill_use["mana_cost"], 178.);
+    approx(
+        r_patch_standalone.metrics[&FreezeDuration],
+        r_spark_dual.metrics[&FreezeDuration],
+    );
+    approx(
+        r_patch_standalone.metrics[&ShockDuration],
+        r_spark_dual.metrics[&ShockDuration],
+    );
+    assert_eq!(
+        r_patch_standalone.buff_stats["TemporalChainsPlayer"],
+        r_spark_dual.buff_stats["TemporalChainsPlayer"]
+    );
+    // Direct manual `BuildSpec` with `meta_links` and default `skill_detached_from_meta == false`
+    // retains meta-child behavior unchanged.
+    let manual_meta_child = BuildSpec {
+        skill_level: Some(level_20("TemporalChainsPlayer")),
+        active_buffs: vec![level_20("TemporalChainsPlayer")],
+        meta_links: [("TemporalChainsPlayer".into(), level_20("BlasphemyPlayer"))].into(),
+        scenario: ScenarioInput {
+            enemy_level: Some(82),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let r_manual = checked(imp.eval(manual_meta_child, &[FreezeDuration]));
+    assert_eq!(r_manual.skill_use.get("mana_cost"), None);
+    assert!(r_manual.metrics[&FreezeDuration] > 4.5);
+
+    // Stale `skill_detached_from_meta: true` with empty `meta_links` must never break
+    // `projects_buff()` resolution (`WindDancerPlayer`) or `RemoveLinkedSupport` ablation.
+    let mut stale_wind = BuildSpec {
+        base_life: 1000.,
+        base_evasion: 1000.,
+        skill_level: Some(level_20("WindDancerPlayer")),
+        skill_quality: 20,
+        skill_detached_from_meta: true,
+        linked_supports: vec!["SupportVitalityPlayerTwo".into()],
+        active_buffs: vec![("WindDancerPlayer".into(), 1)],
+        active_buff_supports: buff_links(&[("WindDancerPlayer", "SupportVitalityPlayerTwo")]),
+        packets: vec![passive_pkt(
+            "bonus_wind_lv",
+            &[("all_skill_gem_level_+", 2.)],
+        )],
+        ..Default::default()
+    };
+    set_var(&mut stale_wind, ScenarioVar::WindDancerStacks, 3.);
+    let mut clean_wind = stale_wind.clone();
+    clean_wind.skill_detached_from_meta = false;
+    let r_clean_wind = checked(imp.eval(clean_wind, &[Evasion, LifeRegen]));
+    let r_stale_wind = checked(imp.eval(stale_wind.clone(), &[Evasion, LifeRegen]));
+    assert_eq!(r_stale_wind.metrics, r_clean_wind.metrics);
+    assert_eq!(r_stale_wind.buff_stats, r_clean_wind.buff_stats);
+    assert!(r_stale_wind.metrics[&Evasion] > 1000.);
+    approx(r_stale_wind.metrics[&LifeRegen], 20.);
+    let sess_stale_wind = imp.session(stale_wind);
+    let r_ablated = checked(sess_stale_wind.eval_patched(
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportVitalityPlayerTwo".into(),
+        }],
+        &[Evasion, LifeRegen],
+    ));
+    approx(r_ablated.metrics[&LifeRegen], 0.);
+    approx(r_ablated.metrics[&Evasion], r_clean_wind.metrics[&Evasion]);
+
+    // 4. `export_planner_file` normalizes multi-active group links before `BuildMeta::prepare`.
+    let planner_build = BuildSpec {
+        class_name: "Witch".into(),
+        skill_level: Some(level_20("ArcPlayer")),
+        linked_supports: vec![
+            "SupportArcaneSurgePlayer".into(),
+            "SupportHexBloomPlayer".into(),
+        ],
+        linked_group_actives: vec!["ArcPlayer".into(), "ElementalWeaknessPlayer".into()],
+        linked_group_supports: vec![
+            ("SupportArcaneSurgePlayer".into(), 1),
+            ("SupportHexBloomPlayer".into(), 1),
+        ],
+        active_buffs: vec![
+            level_20("WerewolfPackPlayer"),
+            level_20("ElementalWeaknessPlayer"),
+        ],
+        active_buff_supports: buff_links(&[
+            ("WerewolfPackPlayer", "SupportMeatShieldPlayerTwo"),
+            ("WerewolfPackPlayer", "SupportHexBloomPlayer"),
+            ("ElementalWeaknessPlayer", "SupportMeatShieldPlayerTwo"),
+            ("ElementalWeaknessPlayer", "SupportHexBloomPlayer"),
+        ]),
+        buff_group_actives: [
+            (
+                "WerewolfPackPlayer".into(),
+                vec![
+                    "WerewolfPackPlayer".into(),
+                    "ElementalWeaknessPlayer".into(),
+                ],
+            ),
+            (
+                "ElementalWeaknessPlayer".into(),
+                vec![
+                    "WerewolfPackPlayer".into(),
+                    "ElementalWeaknessPlayer".into(),
+                ],
+            ),
+        ]
+        .into(),
+        ..Default::default()
+    };
+    let exported = pobr_core::export_planner_file(
+        BuildDocument {
+            build: planner_build,
+            meta: pobr_core::BuildMeta::default(),
+        },
+        &imp.pack,
+        None,
+    )
+    .unwrap();
+    assert!(!exported.json.contains("linked_group_supports"));
+    let reimported = pobr_core::import_planner_file(&exported.json, &imp.pack, None).unwrap();
+    assert!(reimported.imported.build.linked_group_supports.is_empty());
+    assert_eq!(
+        reimported.imported.build.linked_supports,
+        vec!["SupportArcaneSurgePlayer"]
+    );
+    assert_eq!(
+        reimported.imported.build.active_buff_supports,
+        buff_links(&[
+            ("WerewolfPackPlayer", "SupportMeatShieldPlayerTwo"),
+            ("ElementalWeaknessPlayer", "SupportHexBloomPlayer"),
+        ])
+    );
+}
+
+#[test]
+fn multi_active_sibling_buff_removal_wolfpack_fallback_and_stale_group_supports() {
+    let imp = imports();
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+    const WOLF_COMPANION: &str = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+
+    // Finding #1a: `Arc + Wind Dancer + Vitality II` — removing Vitality II clears both
+    // `socketed_supports` and sibling `active_buff_supports`, dropping LifeRegen to 0 across
+    // `eval_patched`, `eval_batch`, persistent `Session`, and `SetSkillGroup`, while preserving
+    // an independent support linked to `WindDancerPlayer` (and another buff group's Vitality II).
+    let arc_wind_vit = gem_xml("ArcPlayer", 20)
+        + &gem_xml("WindDancerPlayer", 20)
+        + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let arc_wind_bare = gem_xml("ArcPlayer", 20) + &gem_xml("WindDancerPlayer", 20);
+    let prep_regen = |xml: &str| {
+        let mut b = imp.build(xml);
+        b.class_name.clear();
+        b.base_life = 1000.;
+        b
+    };
+    let b_awv = prep_regen(&xml_main(1, &[(1, &arc_wind_vit)]));
+    let r_aw_bare = checked(imp.eval(
+        prep_regen(&xml_main(1, &[(1, &arc_wind_bare)])),
+        &[LifeRegen],
+    ));
+    approx(r_aw_bare.metrics[&LifeRegen], 0.);
+    let rm_vit = BuildPatch::RemoveLinkedSupport {
+        id: "SupportVitalityPlayerTwo".into(),
+    };
+    let mut sess_awv = imp.session(b_awv.clone());
+    approx(
+        checked(sess_awv.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+    let r_awv_patch = checked(sess_awv.eval_patched(std::slice::from_ref(&rm_vit), &[LifeRegen]));
+    approx(r_awv_patch.metrics[&LifeRegen], 0.);
+    let batch_awv = sess_awv
+        .eval_batch(&[vec![rm_vit.clone()]], &[LifeRegen])
+        .unwrap();
+    assert_eq!(batch_awv.complete, [true]);
+    approx(batch_awv.metric(0, 0), 0.);
+    sess_awv.apply_patch(&rm_vit);
+    assert!(sess_awv.build().socketed_supports.is_empty());
+    assert!(sess_awv.build().active_buff_supports.is_empty());
+    approx(checked(sess_awv.eval(&[LifeRegen])).metrics[&LifeRegen], 0.);
+
+    // Same group edited via `SetSkillGroup` with empty supports also clears sibling Vitality II
+    // AND updates `socketed_supports` by multiset diff (dropping 10-red-support MaxLife bonus),
+    // while keeping another group's copy intact and preserving `socketed_supports` on group switch.
+    let mut b_awv_red = b_awv.clone();
+    b_awv_red
+        .socketed_supports
+        .extend(std::iter::repeat_n("RuthlessSupportPlayer".to_owned(), 9));
+    b_awv_red.packets.push(common::jewellery(
+        "red_life_10",
+        &[("maximum_life_+%_if_10_red_supports_socketed", 10.)],
+    ));
+    let mut sess_awv_rm_red = imp.session(b_awv_red.clone());
+    let r_red_base = checked(sess_awv_rm_red.eval(&[MaxLife, LifeRegen]));
+    approx(r_red_base.metrics[&MaxLife], 1100.);
+    approx(r_red_base.metrics[&LifeRegen], 22.);
+    sess_awv_rm_red.apply_patch(&rm_vit);
+    let r_red_rm = checked(sess_awv_rm_red.eval(&[MaxLife, LifeRegen]));
+    approx(r_red_rm.metrics[&MaxLife], 1000.);
+    approx(r_red_rm.metrics[&LifeRegen], 0.);
+
+    let clear_arc_wind = BuildPatch::SetSkillGroup {
+        skill_level: level_20("ArcPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec!["ArcPlayer".into(), "WindDancerPlayer".into()],
+        linked_group_active_gems: vec![],
+        edit_active_group: true,
+        active_minion: None,
+        has_squire: false,
+    };
+    let mut sess_awv_set = imp.session(b_awv_red.clone());
+    sess_awv_set.apply_patch(&clear_arc_wind);
+    assert_eq!(sess_awv_set.build().socketed_supports.len(), 9);
+    assert!(
+        !sess_awv_set
+            .build()
+            .socketed_supports
+            .iter()
+            .any(|s| s == "SupportVitalityPlayerTwo")
+    );
+    let r_red_set = checked(sess_awv_set.eval(&[MaxLife, LifeRegen]));
+    approx(r_red_set.metrics[&MaxLife], 1000.);
+    approx(r_red_set.metrics[&LifeRegen], 0.);
+
+    // Switching to a different skill group (`SparkPlayer`) via `SetSkillGroup` (`edit_active_group: false`)
+    // preserves `socketed_supports` (both groups remain socketed in gear -> MaxLife stays 1100).
+    let mut sess_awv_switch = imp.session(b_awv_red);
+    sess_awv_switch.apply_patch(&BuildPatch::SetSkillGroup {
+        skill_level: level_20("SparkPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec![],
+        linked_group_active_gems: vec![],
+        edit_active_group: false,
+        active_minion: None,
+        has_squire: false,
+    });
+    assert_eq!(sess_awv_switch.build().socketed_supports.len(), 10);
+    let r_red_switch = checked(sess_awv_switch.eval(&[MaxLife, LifeRegen]));
+    approx(r_red_switch.metrics[&MaxLife], 1100.);
+    approx(r_red_switch.metrics[&LifeRegen], 22.);
+
+    // Switching between two distinct groups that share the SAME skill (`Arc Lv20 + Brutality`
+    // vs `Arc Lv15` with no supports, plus 9 other red supports) via `SetSkillGroup`
+    // (`edit_active_group: false`) must NOT subtract Brutality from `socketed_supports` (MaxLife stays 1100).
+    let arc20_red = gem_xml("ArcPlayer", 20) + &gem_xml("SupportBrutalityPlayer", 1);
+    let arc15_plain = gem_xml("ArcPlayer", 15);
+    let mut b_two_arcs = prep_regen(&xml_main(1, &[(1, &arc20_red), (1, &arc15_plain)]));
+    b_two_arcs
+        .socketed_supports
+        .extend(std::iter::repeat_n("RuthlessSupportPlayer".to_string(), 9));
+    b_two_arcs.packets.push(common::jewellery(
+        "red_ten_two_arcs",
+        &[("maximum_life_+%_if_10_red_supports_socketed", 10.)],
+    ));
+    let mut sess_two_arcs = imp.session(b_two_arcs);
+    approx(
+        checked(sess_two_arcs.eval(&[MaxLife])).metrics[&MaxLife],
+        1100.,
+    );
+    sess_two_arcs.apply_patch(&BuildPatch::SetSkillGroup {
+        skill_level: ("ArcPlayer".into(), 15),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec![],
+        linked_group_active_gems: vec![],
+        edit_active_group: false,
+        active_minion: None,
+        has_squire: false,
+    });
+    assert_eq!(sess_two_arcs.build().socketed_supports.len(), 10);
+    approx(
+        checked(sess_two_arcs.eval(&[MaxLife])).metrics[&MaxLife],
+        1100.,
+    );
+
+    // Independent support (`SupportClarityPlayer`) on `WindDancerPlayer` (added outside Group 1)
+    // survives removing Group 1's Vitality II, dropping LifeRegen to 0 while keeping ManaRegen.
+    let mut b_indep = prep_regen(&xml_main(1, &[(1, &arc_wind_vit)]));
+    b_indep.base_mana = 1000.;
+    let r_no_clarity = checked(imp.eval(b_indep.clone(), &[ManaRegen]));
+    b_indep
+        .active_buff_supports
+        .push(("WindDancerPlayer".into(), "SupportClarityPlayer".into()));
+    let mut sess_indep = imp.session(b_indep);
+    let r_with_clarity = checked(sess_indep.eval(&[LifeRegen, ManaRegen]));
+    approx(r_with_clarity.metrics[&LifeRegen], 20.);
+    assert!(r_with_clarity.metrics[&ManaRegen] > r_no_clarity.metrics[&ManaRegen] + 5.);
+    sess_indep.apply_patch(&rm_vit);
+    assert!(sess_indep.build().socketed_supports.is_empty());
+    assert_eq!(
+        sess_indep.build().active_buff_supports,
+        buff_links(&[("WindDancerPlayer", "SupportClarityPlayer")])
+    );
+    let r_indep = checked(sess_indep.eval(&[LifeRegen, ManaRegen]));
+    approx(r_indep.metrics[&LifeRegen], 0.);
+    approx(
+        r_indep.metrics[&ManaRegen],
+        r_with_clarity.metrics[&ManaRegen],
+    );
+
+    // Separate `HeraldOfIcePlayer` group carrying the same support (`SupportVitalityPlayerTwo`)
+    // also keeps its own link and socketed copy intact when Group 1's copy is removed via either
+    // `RemoveLinkedSupport` or `SetSkillGroup`.
+    let herald_vit = gem_xml("HeraldOfIcePlayer", 20) + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let b_two_vit = prep_regen(&xml_main(1, &[(1, &arc_wind_vit), (1, &herald_vit)]));
+    let mut sess_two_vit = imp.session(b_two_vit.clone());
+    sess_two_vit.apply_patch(&rm_vit);
+    assert_eq!(
+        sess_two_vit.build().socketed_supports,
+        vec!["SupportVitalityPlayerTwo"]
+    );
+    assert_eq!(
+        sess_two_vit.build().active_buff_supports,
+        buff_links(&[("HeraldOfIcePlayer", "SupportVitalityPlayerTwo")])
+    );
+    approx(
+        checked(sess_two_vit.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+    let mut sess_two_vit_set = imp.session(b_two_vit);
+    sess_two_vit_set.apply_patch(&clear_arc_wind);
+    assert_eq!(
+        sess_two_vit_set.build().socketed_supports,
+        vec!["SupportVitalityPlayerTwo"]
+    );
+    assert_eq!(
+        sess_two_vit_set.build().active_buff_supports,
+        buff_links(&[("HeraldOfIcePlayer", "SupportVitalityPlayerTwo")])
+    );
+    approx(
+        checked(sess_two_vit_set.eval(&[LifeRegen])).metrics[&LifeRegen],
+        20.,
+    );
+
+    // Finding #1b: `Blasphemy + Enfeeble + Vitality II + Magnified Area II` (both main = Blasphemy
+    // and main = Enfeeble): removing Vitality II drops LifeRegen to 0 while preserving Magnified Area.
+    let blasp_enf_both = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1)
+        + &gem_xml("SupportVitalityPlayerTwo", 1);
+    let blasp_enf_area = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("SupportMagnifiedAreaPlayerTwo", 1);
+    let prep_enfeeble = |xml: &str| {
+        let mut b = prep_regen(xml);
+        b.scenario.enemy_level = Some(82);
+        b.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+        b
+    };
+    let r_be_area = checked(imp.eval(
+        prep_enfeeble(&xml_main(1, &[(1, &blasp_enf_area)])),
+        &[LifeRegen],
+    ));
+    approx(r_be_area.metrics[&LifeRegen], 0.);
+    approx(r_be_area.buff_stats["EnfeeblePlayer"]["area_mult"], 145.);
+    for main_active in [1u8, 2u8] {
+        let mut sess_be = imp.session(prep_enfeeble(&xml_main(
+            1,
+            &[(main_active, &blasp_enf_both)],
+        )));
+        approx(checked(sess_be.eval(&[LifeRegen])).metrics[&LifeRegen], 20.);
+        let batch_be = sess_be
+            .eval_batch(&[vec![rm_vit.clone()]], &[LifeRegen])
+            .unwrap();
+        assert_eq!(batch_be.complete, [true]);
+        approx(batch_be.metric(0, 0), 0.);
+        sess_be.apply_patch(&rm_vit);
+        let r_be_after = checked(sess_be.eval(&[LifeRegen]));
+        approx(r_be_after.metrics[&LifeRegen], 0.);
+        approx(r_be_after.buff_stats["EnfeeblePlayer"]["area_mult"], 145.);
+        assert_eq!(
+            sess_be.build().socketed_supports,
+            vec!["SupportMagnifiedAreaPlayerTwo"]
+        );
+        // Re-linking Vitality II restores single-counted 20 LifeRegen cleanly.
+        sess_be.apply_patch(&BuildPatch::LinkSupport {
+            id: "SupportVitalityPlayerTwo".into(),
+            buffs: vec![],
+        });
+        approx(checked(sess_be.eval(&[LifeRegen])).metrics[&LifeRegen], 20.);
+    }
+
+    // Finding #1c: `Arc + WolfPack + Minion Mastery` — removing Minion Mastery drops wolf life
+    // to exact unlinked wolf life (2978.8 -> 2739) while preserving another group's WerewolfPack.
+    let wolf_gem = format!(
+        r#"<Gem skillId="WolfPackPlayer" level="20" skillMinion="{WOLF_COMPANION}" skillMinionSkill="1" enabled="true"/>"#
+    );
+    let arc_wolf_mm =
+        gem_xml("ArcPlayer", 20) + &wolf_gem + &gem_xml("SupportMinionMasteryPlayer", 1);
+    let arc_wolf_bare = gem_xml("ArcPlayer", 20) + &wolf_gem;
+    let ww_other = gem_xml("WerewolfPackPlayer", 20) + &gem_xml("SupportMinionMasteryPlayer", 1);
+    let r_wolf_bare = checked(imp.eval(
+        imp.build(&xml_main(1, &[(1, &arc_wolf_bare), (1, &ww_other)])),
+        &[CombinedDps],
+    ));
+    let expected_bare_life = r_wolf_bare.buff_stats["WolfPackPlayer"]["minion_max_life"];
+    let expected_ww_life = r_wolf_bare.buff_stats["WerewolfPackPlayer"]["minion_max_life"];
+    let rm_mm = BuildPatch::RemoveLinkedSupport {
+        id: "SupportMinionMasteryPlayer".into(),
+    };
+    let mut sess_aw = imp.session(imp.build(&xml_main(1, &[(1, &arc_wolf_mm), (1, &ww_other)])));
+    let before_wolf_life =
+        checked(sess_aw.eval(&[CombinedDps])).buff_stats["WolfPackPlayer"]["minion_max_life"];
+    assert!(before_wolf_life > expected_bare_life + 200.);
+    let r_aw_patch = checked(sess_aw.eval_patched(std::slice::from_ref(&rm_mm), &[CombinedDps]));
+    approx(
+        r_aw_patch.buff_stats["WolfPackPlayer"]["minion_max_life"],
+        expected_bare_life,
+    );
+    approx(
+        r_aw_patch.buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+        expected_ww_life,
+    );
+    sess_aw.apply_patch(&rm_mm);
+    let r_aw_after = checked(sess_aw.eval(&[CombinedDps]));
+    approx(
+        r_aw_after.buff_stats["WolfPackPlayer"]["minion_max_life"],
+        expected_bare_life,
+    );
+    approx(
+        r_aw_after.buff_stats["WerewolfPackPlayer"]["minion_max_life"],
+        expected_ww_life,
+    );
+
+    // Finding #2: `WolfPackPlayer` main skill + `active_minion` with supports provided ONLY via
+    // `active_buff_supports["WolfPackPlayer"]` (`linked_supports = []`):
+    // (a) removing absent `SupportHexBloomPlayer` is a no-op (preserves wolf life & DPS),
+    // (b) removing `SupportMinionMasteryPlayer` keeps `SupportAddedFireDamagePlayer`,
+    // (c) re-linking an already-present support preserves both supports.
+    let wolf_fallback = BuildSpec {
+        skill_level: Some(level_20("WolfPackPlayer")),
+        active_minion: Some((WOLF_COMPANION.into(), 20, 1)),
+        linked_supports: vec![],
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        active_buff_supports: buff_links(&[
+            ("WolfPackPlayer", "SupportMinionMasteryPlayer"),
+            ("WolfPackPlayer", "SupportAddedFireDamagePlayer"),
+        ]),
+        ..Default::default()
+    };
+    let wolf_fire_only = BuildSpec {
+        linked_supports: vec!["SupportAddedFireDamagePlayer".into()],
+        active_buff_supports: buff_links(&[("WolfPackPlayer", "SupportAddedFireDamagePlayer")]),
+        ..wolf_fallback.clone()
+    };
+    let r_fire_only = checked(imp.eval(wolf_fire_only, &[MinionMaxLife, MinionDps]));
+    let sess_wf = imp.session(wolf_fallback);
+    let r_wf_base = checked(sess_wf.eval(&[MinionMaxLife, MinionDps]));
+    assert!(r_wf_base.metrics[&MinionMaxLife] > r_fire_only.metrics[&MinionMaxLife] + 200.);
+    assert!(r_wf_base.metrics[&MinionDps] > r_fire_only.metrics[&MinionDps] + 20.);
+
+    let rm_hex = BuildPatch::RemoveLinkedSupport {
+        id: "SupportHexBloomPlayer".into(),
+    };
+    let r_wf_noop =
+        checked(sess_wf.eval_patched(std::slice::from_ref(&rm_hex), &[MinionMaxLife, MinionDps]));
+    approx(
+        r_wf_noop.metrics[&MinionMaxLife],
+        r_wf_base.metrics[&MinionMaxLife],
+    );
+    approx(r_wf_noop.metrics[&MinionDps], r_wf_base.metrics[&MinionDps]);
+    let batch_wf_noop = sess_wf
+        .eval_batch(&[vec![rm_hex.clone()]], &[MinionMaxLife, MinionDps])
+        .unwrap();
+    assert_eq!(batch_wf_noop.complete, [true]);
+    approx(
+        batch_wf_noop.metric(0, 0),
+        r_wf_base.metrics[&MinionMaxLife],
+    );
+    approx(batch_wf_noop.metric(0, 1), r_wf_base.metrics[&MinionDps]);
+
+    let r_wf_rm_one =
+        checked(sess_wf.eval_patched(std::slice::from_ref(&rm_mm), &[MinionMaxLife, MinionDps]));
+    approx(
+        r_wf_rm_one.metrics[&MinionMaxLife],
+        r_fire_only.metrics[&MinionMaxLife],
+    );
+    approx(
+        r_wf_rm_one.metrics[&MinionDps],
+        r_fire_only.metrics[&MinionDps],
+    );
+
+    for buffs in [vec![], vec!["WolfPackPlayer".into()]] {
+        let mut sess_relink = sess_wf.clone();
+        sess_relink.apply_patch(&BuildPatch::LinkSupport {
+            id: "SupportMinionMasteryPlayer".into(),
+            buffs,
+        });
+        let r_relink = checked(sess_relink.eval(&[MinionMaxLife, MinionDps]));
+        approx(
+            r_relink.metrics[&MinionMaxLife],
+            r_wf_base.metrics[&MinionMaxLife],
+        );
+        approx(r_relink.metrics[&MinionDps], r_wf_base.metrics[&MinionDps]);
+    }
+
+    // Finding #7a: stale `linked_group_supports` missing `SupportArcaneSurgePlayer` while
+    // `linked_supports` and `socketed_supports` hold both `Arcane Surge` and `Prolonged Duration`:
+    // removing unlinked `SupportHexBloomPlayer` must keep full DPS (322), and removing
+    // `SupportArcaneSurgePlayer` still routes `ProlongedDurationSupportPlayer` cleanly.
+    let mut b_stale = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        linked_supports: vec![
+            "SupportArcaneSurgePlayer".into(),
+            "ProlongedDurationSupportPlayer".into(),
+        ],
+        socketed_supports: vec![
+            "SupportArcaneSurgePlayer".into(),
+            "ProlongedDurationSupportPlayer".into(),
+        ],
+        linked_group_actives: vec!["ArcPlayer".into(), "SparkPlayer".into()],
+        linked_group_supports: vec![("ProlongedDurationSupportPlayer".into(), 1)],
+        ..Default::default()
+    };
+    b_stale.scenario.apply_crit_average = false;
+    b_stale
+        .scenario
+        .vars
+        .insert(ScenarioVar::SecondsSinceSupportedManaThreshold, 9.0);
+    let mut b_bare_arc = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        ..Default::default()
+    };
+    b_bare_arc.scenario = b_stale.scenario.clone();
+    let r_bare_arc = checked(imp.eval(b_bare_arc, &[CombinedDps]));
+    let mut sess_stale = imp.session(b_stale);
+    let r_stale_base = checked(sess_stale.eval(&[CombinedDps]));
+    assert!(r_stale_base.metrics[&CombinedDps] > r_bare_arc.metrics[&CombinedDps] + 20.);
+    let batch_stale = sess_stale
+        .eval_batch(&[vec![rm_hex.clone()]], &[CombinedDps])
+        .unwrap();
+    assert_eq!(batch_stale.complete, [true]);
+    approx(batch_stale.metric(0, 0), r_stale_base.metrics[&CombinedDps]);
+    sess_stale.apply_patch(&rm_hex);
+    approx(
+        checked(sess_stale.eval(&[CombinedDps])).metrics[&CombinedDps],
+        r_stale_base.metrics[&CombinedDps],
+    );
+    let r_stale_rm_surge = checked(sess_stale.eval_patched(
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportArcaneSurgePlayer".into(),
+        }],
+        &[CombinedDps],
+    ));
+    approx(
+        r_stale_rm_surge.metrics[&CombinedDps],
+        r_bare_arc.metrics[&CombinedDps],
+    );
+
+    // Finding #7b: an unrelated removal (whether absent or another linked support) must NEVER
+    // silently erase an existing `inapplicable_support` even when `linked_group_supports` is stale.
+    let b_stale_inapp = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        linked_supports: vec![
+            "SupportArcaneSurgePlayer".into(),
+            "SupportAncestralAidPlayer".into(),
+        ],
+        linked_group_actives: vec!["ArcPlayer".into(), "SparkPlayer".into()],
+        linked_group_supports: vec![("ProlongedDurationSupportPlayer".into(), 1)],
+        ..Default::default()
+    };
+    let sess_inapp = imp.session(b_stale_inapp);
+    assert_reason(&sess_inapp.eval(&[CombinedDps]), "inapplicable_support");
+    for patch in [
+        rm_hex,
+        BuildPatch::RemoveLinkedSupport {
+            id: "ProlongedDurationSupportPlayer".into(),
+        },
+        BuildPatch::RemoveLinkedSupport {
+            id: "SupportArcaneSurgePlayer".into(),
+        },
+    ] {
+        let rep = sess_inapp.eval_patched(std::slice::from_ref(&patch), &[CombinedDps]);
+        assert_reason(&rep, "inapplicable_support");
+    }
+}
+
+#[test]
+fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_otherwise() {
+    let imp = imports();
+    let shield_id = imp
+        .pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/Shields/") && b.armour.is_some_and(|a| a.armour >= 150))
+        .expect("armour shield base")
+        .id
+        .clone();
+    let sword_id = imp
+        .pack
+        .base_items
+        .iter()
+        .find(|b| b.id.contains("/OneHandWeapons/OneHandSwords/") && b.weapon.is_some())
+        .expect("1h sword base")
+        .id
+        .clone();
+
+    // 1. BD#4: ShieldWallPlayer + SupportSkitteringStonePlayerTwo (grants TriggeredSkitteringStonePlayerTwo
+    //    with CreatesMinion) claims SupportMinionInstabilityPlayer without inapplicable_support,
+    //    preserves RGB support counts (Blue = 1 ties Red = 1), and does not alter ShieldWallPlayer DPS.
+    let mut sw_base = skill("ShieldWallPlayer", 20);
+    sw_base
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_base, "SupportSkitteringStonePlayerTwo");
+    let r_sw_base = imp.eval(sw_base.clone(), &[CombinedDps]);
+    assert!(
+        !r_sw_base
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "{:?}",
+        r_sw_base.coverage_gate.unsupported
+    );
+    let mut sw_child = sw_base.clone();
+    link_main_support(&mut sw_child, "SupportMinionInstabilityPlayer");
+    let r_sw_child = imp.eval(sw_child.clone(), &[CombinedDps]);
+    assert!(
+        !r_sw_child
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "{:?}",
+        r_sw_child.coverage_gate.unsupported
+    );
+    approx(
+        r_sw_child.metrics[&CombinedDps],
+        r_sw_base.metrics[&CombinedDps],
+    );
+    // Verify SupportMinionInstabilityPlayer (Blue) still counts toward socketed RGB supports:
+    // adding a majority-red passive boosts 1-Red ShieldWall, but adding Blue breaks Red majority.
+    add_stat(
+        &mut sw_base,
+        "red_maj",
+        "damage_+%_if_majority_red_supports_socketed",
+        50.,
+    );
+    add_stat(
+        &mut sw_child,
+        "red_maj",
+        "damage_+%_if_majority_red_supports_socketed",
+        50.,
+    );
+    assert!(
+        imp.eval(sw_base, &[CombinedDps]).metrics[&CombinedDps]
+            > imp.eval(sw_child, &[CombinedDps]).metrics[&CombinedDps] * 1.4
+    );
+    // Manual `pack_sups` entry (`BuildSpec.supports`) follows the same child-claim rule.
+    let mut sw_pack_sup = skill("ShieldWallPlayer", 20);
+    sw_pack_sup
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_pack_sup, "SupportSkitteringStonePlayerTwo");
+    sw_pack_sup.supports.push(pobr_core::SupportSpec {
+        id: "SupportMinionInstabilityPlayer".into(),
+        packet: skill_pkt(
+            "manual_mi",
+            "SupportMinionInstabilityPlayer",
+            &[("explode_on_low_life_%_maximum_life_to_deal", 15.)],
+        ),
+    });
+    let r_sw_pack_sup = imp.eval(sw_pack_sup, &[CombinedDps]);
+    assert!(
+        !r_sw_pack_sup
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "{:?}",
+        r_sw_pack_sup.coverage_gate.unsupported
+    );
+    approx(
+        r_sw_pack_sup.metrics[&CombinedDps],
+        r_sw_base.metrics[&CombinedDps],
+    );
+
+    // Negative: ShieldWallPlayer WITHOUT SupportSkitteringStonePlayerTwo rejects SupportMinionInstabilityPlayer.
+    let mut sw_missing_grant = skill("ShieldWallPlayer", 20);
+    sw_missing_grant
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_missing_grant, "SupportMinionInstabilityPlayer");
+    assert_reason(
+        &imp.eval(sw_missing_grant, &[CombinedDps]),
+        "inapplicable_support",
+    );
+
+    // Conflict on a granted child: SupportBrutusBrainPlayer adds MinionsAreUndamagable to
+    // TriggeredSkitteringStonePlayerTwo, conflicting with SupportMinionInstabilityPlayer.
+    let mut sw_child_conflict = skill("ShieldWallPlayer", 20);
+    sw_child_conflict
+        .equipped_bases
+        .push((SlotKind::WeaponOff, shield_id.clone()));
+    link_main_support(&mut sw_child_conflict, "SupportSkitteringStonePlayerTwo");
+    link_main_support(&mut sw_child_conflict, "SupportBrutusBrainPlayer");
+    link_main_support(&mut sw_child_conflict, "SupportMinionInstabilityPlayer");
+    assert_rejected_stat(
+        &imp.eval(sw_child_conflict, &[CombinedDps]),
+        "conflicting_support_types",
+        "SupportMinionInstabilityPlayer",
+    );
+
+    // 2. BD#43: RainOfSteelPlayer natively grants TriggeredBladePillarPlayerHighLimit (Duration),
+    //    so ProlongedDurationSupportPlayerTwo (Red) is claimed cleanly, contributes to RGB count,
+    //    and leaves RainOfSteelPlayer DPS untouched.
+    let mut rain_base = skill("RainOfSteelPlayer", 20);
+    rain_base
+        .equipped_bases
+        .push((SlotKind::WeaponMain, sword_id));
+    let r_rain_base = checked(imp.eval(rain_base.clone(), &[CombinedDps]));
+    let mut rain_dur = rain_base.clone();
+    link_main_support(&mut rain_dur, "ProlongedDurationSupportPlayerTwo");
+    let r_rain_dur = checked(imp.eval(rain_dur.clone(), &[CombinedDps]));
+    approx(
+        r_rain_dur.metrics[&CombinedDps],
+        r_rain_base.metrics[&CombinedDps],
+    );
+    add_stat(
+        &mut rain_dur,
+        "red_maj",
+        "damage_+%_if_majority_red_supports_socketed",
+        50.,
+    );
+    let r_rain_red = checked(imp.eval(rain_dur, &[CombinedDps]));
+    approx(
+        r_rain_red.metrics[&CombinedDps],
+        r_rain_base.metrics[&CombinedDps] * 1.5,
+    );
+
+    // 3. Negative fail-closed counterexamples:
+    //    - Inapplicable granting support (SupportSkitteringStonePlayerTwo on MeleeQuarterstaffPlayer)
+    //      MUST NOT grant its child to SupportMinionInstabilityPlayer.
+    //    - ProlongedDurationSupportPlayerTwo & SupportPerpetualChargePlayer on MeleeQuarterstaffPlayer
+    //      and SupportParryArmourBreakPlayer on ShieldBlockPlayer (Tower Shield Raise Shield)
+    //      MUST still fail closed with `inapplicable_support`.
+    let mut qs_inapp_grant = skill("MeleeQuarterstaffPlayer", 20);
+    qs_inapp_grant.weapons.push(main_hand(100., 1.5, 0.05));
+    link_main_support(&mut qs_inapp_grant, "SupportSkitteringStonePlayerTwo");
+    link_main_support(&mut qs_inapp_grant, "SupportMinionInstabilityPlayer");
+    let r_qs_grant = imp.eval(qs_inapp_grant, &[CombinedDps]);
+    let inapp_ids: Vec<_> = r_qs_grant
+        .coverage_gate
+        .unsupported
+        .iter()
+        .filter(|u| u.reason == "inapplicable_support")
+        .map(|u| u.stat_id.as_str())
+        .collect();
+    assert_eq!(
+        inapp_ids,
+        [
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer"
+        ]
+    );
+
+    for (skill_id, sup_id, needs_shield) in [
+        (
+            "MeleeQuarterstaffPlayer",
+            "ProlongedDurationSupportPlayerTwo",
+            false,
+        ),
+        (
+            "MeleeQuarterstaffPlayer",
+            "SupportPerpetualChargePlayer",
+            false,
+        ),
+        ("ShieldBlockPlayer", "SupportParryArmourBreakPlayer", true),
+    ] {
+        let mut bad = skill(skill_id, 20);
+        if needs_shield {
+            bad.equipped_bases
+                .push((SlotKind::WeaponOff, shield_id.clone()));
+        } else {
+            bad.weapons.push(main_hand(100., 1.5, 0.05));
+        }
+        link_main_support(&mut bad, sup_id);
+        assert_reason(&imp.eval(bad, &[CombinedDps]), "inapplicable_support");
+    }
+}
+
+#[test]
+fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lines_fail_closed() {
+    let imp = imports();
+    const BONE_WAND: &str = "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand2";
+
+    // 1. BD#67: Bone Wand with `Rune: Bone Blast` (singular `/Gem/SkillGemBoneBlast`):
+    //    both non-Shaman and Shaman (`Bonded`) resolve with zero `unknown_socket_grants`
+    //    and zero socketed runes.
+    let wand_raw = "Rarity: RARE\nRapture Branch\nBone Wand\nSockets: S\nRune: Bone Blast\nLevelReq: 0\nImplicits: 2\nGrants Skill: Level 18 Bone Blast\nGrants Skill: Level 18 Elemental Discharge\n+25% to Cold Resistance";
+    let wand_imp = imp.gear_import(&[("Weapon 1", wand_raw)]);
+    assert!(
+        wand_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        wand_imp.build.import_unsupported
+    );
+    assert!(
+        wand_imp
+            .build
+            .packets
+            .iter()
+            .all(|p| p.provenance.augments.is_none()),
+        "skill-gem-only Rune header must not attach provenance.augments"
+    );
+    let mut wand = wand_imp.build;
+    add_stat(
+        &mut wand,
+        "r",
+        "resist_all_elements_%_per_socketed_rune",
+        5.,
+    );
+    let r_plain = checked(imp.eval(wand.clone(), &[ColdRes, FireRes]));
+    approx(r_plain.metrics[&ColdRes], -60. + 25.);
+    approx(r_plain.metrics[&FireRes], -60.);
+    let mut wand_shaman = wand;
+    add_stat(
+        &mut wand_shaman,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let r_shaman = checked(imp.eval(wand_shaman, &[ColdRes, FireRes]));
+    approx(r_shaman.metrics[&ColdRes], -60. + 25.);
+    approx(r_shaman.metrics[&FireRes], -60.);
+
+    // 2. Normal Bone Wand with ONLY `Grants Skill:` implicits + `Rune: Bone Blast` (no explicit mods)
+    //    emits zero packets and zero `provenance.augments` at import time, and evaluates cleanly.
+    let bare_wand_raw = "Rarity: NORMAL\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\nGrants Skill: Level 18 Bone Blast";
+    let bare_wand_imp = imp.gear_import(&[("Weapon 1", bare_wand_raw)]);
+    assert!(
+        bare_wand_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        bare_wand_imp.build.import_unsupported
+    );
+    assert!(
+        bare_wand_imp
+            .build
+            .packets
+            .iter()
+            .all(|p| p.provenance.augments.is_none()),
+        "skill-gem-only bare item must not attach provenance.augments"
+    );
+    assert!(
+        bare_wand_imp.build.packets.is_empty(),
+        "skill-gem-only bare item must not emit empty augments marker packet: {:?}",
+        bare_wand_imp.build.packets
+    );
+    let mut bare_wand = bare_wand_imp.build;
+    checked(imp.eval(bare_wand.clone(), &[MaxLife]));
+    add_stat(
+        &mut bare_wand,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    checked(imp.eval(bare_wand, &[MaxLife]));
+
+    // 3. Mixed skill gem + real augment (`Rune: Bone Blast` + `Rune: Perfect Body Rune`):
+    //    skill gem is ignored, Perfect Body Rune scales (+90 -> +144), counts as 1 rune,
+    //    and Shaman `Bonded` applies cleanly (+32 Life/Mana).
+    let mixed_raw = "Rarity: RARE\nTest\nGold Gloves\nSockets: S S\nRune: Bone Blast\nRune: Perfect Body Rune\nImplicits: 1\n{enchant}{rune}+90 to maximum Life\n60% increased effect of Socketed Augment Items";
+    let mixed_imp = imp.gear_import(&[("Gloves", mixed_raw)]);
+    assert!(
+        mixed_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        mixed_imp.build.import_unsupported
+    );
+    let mut mixed = mixed_imp.build;
+    add_stat(
+        &mut mixed,
+        "r",
+        "resist_all_elements_%_per_socketed_rune",
+        5.,
+    );
+    let r_mixed = checked(imp.eval(mixed.clone(), &[MaxLife, FireRes]));
+    approx(r_mixed.metrics[&FireRes], -60. + 5.);
+    let mixed_life: Vec<_> = stat_sources(&mixed, "base_maximum_life")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(mixed_life, [144.]);
+    add_stat(
+        &mut mixed,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    let r_mixed_shaman = checked(imp.eval(mixed, &[MaxLife, FireRes]));
+    approx(
+        r_mixed_shaman.metrics[&MaxLife] - r_mixed.metrics[&MaxLife],
+        32.,
+    );
+
+    // 4. Direct `BuildSpec` / `ui_slot:*` callers: skill gem stripped cleanly when no `_rune` sibling,
+    //    but unverified `_rune` sibling (with or without control stat) and pre-set `effects`/`as_if`
+    //    configurations all fail closed with `unverified_socket_grants`.
+    let mut direct_aug = pobr_core::Augments::default();
+    direct_aug.names = vec!["Bone Blast".into()];
+    let direct_clean = BuildSpec {
+        equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
+        skip_base_implicits: true,
+        packets: vec![
+            SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot: SlotKind::WeaponMain,
+                },
+                provenance: pobr_core::Provenance {
+                    entity_id: BONE_WAND.into(),
+                    augments: Some(Box::new(direct_aug.clone())),
+                    ..Default::default()
+                },
+                ..item_pkt(
+                    "ui_slot:weapon1",
+                    SlotKind::WeaponMain,
+                    &[("base_cold_damage_resistance_%", 15., false)],
+                )
+            },
+            passive_pkt(
+                "shaman",
+                &[("ascendancy_shaman_gain_additional_socketable_mods", 1.)],
+            ),
+        ],
+        ..Default::default()
+    };
+    let r_direct = checked(imp.eval(direct_clean, &[ColdRes]));
+    approx(r_direct.metrics[&ColdRes], 15.);
+
+    for owner_slots in [
+        &[("local_socketed_items_effect_+%", 60., true)][..],
+        &[("base_cold_damage_resistance_%", 15., false)][..],
+    ] {
+        let direct_unverified = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, BONE_WAND.into())],
+            skip_base_implicits: true,
+            packets: vec![
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: pobr_core::LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: pobr_core::Provenance {
+                        entity_id: BONE_WAND.into(),
+                        augments: Some(Box::new(direct_aug.clone())),
+                        ..Default::default()
+                    },
+                    ..item_pkt("ui_slot:weapon1", SlotKind::WeaponMain, owner_slots)
+                },
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: pobr_core::LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: pobr_core::Provenance {
+                        entity_id: BONE_WAND.into(),
+                        mod_tags: Some("".into()),
+                        ..Default::default()
+                    },
+                    ..item_pkt(
+                        "ui_slot:weapon1_rune",
+                        SlotKind::WeaponMain,
+                        &[("base_maximum_life", 90., false)],
+                    )
+                },
+            ],
+            ..Default::default()
+        };
+        assert_reason(
+            &imp.eval(direct_unverified, &[MaxLife]),
+            "unverified_socket_grants",
+        );
+    }
+
+    // Direct `BuildSpec` with pre-set `effects` or `Darkness Enthroned` pre-set `as_if`
+    // plus skill-gem-only `names` must fail closed without needing a control stat slot.
+    const FINE_BELT: &str = "Metadata/Items/Belts/FourBelt11";
+    for (slot, id, base_id, unique, aug_json) in [
+        (
+            SlotKind::WeaponMain,
+            "ui_slot:weapon1",
+            BONE_WAND,
+            None,
+            r#"{"names":["Bone Blast"],"effects":{"local_socketed_items_effect_+%":60.0}}"#,
+        ),
+        (
+            SlotKind::Jewellery,
+            "ui_slot:belt",
+            FINE_BELT,
+            Some(true),
+            r#"{"names":["Bone Blast"],"as_if":"helmet"}"#,
+        ),
+    ] {
+        let preset_aug: pobr_core::Augments = serde_json::from_str(aug_json).unwrap();
+        let preset_build = BuildSpec {
+            equipped_bases: vec![(slot, base_id.into())],
+            skip_base_implicits: true,
+            packets: vec![SourcePacket {
+                domain: SourceDomain::Clipboard {
+                    locale: pobr_core::LocaleCode::En,
+                    slot,
+                },
+                provenance: pobr_core::Provenance {
+                    entity_id: base_id.into(),
+                    unique,
+                    augments: Some(Box::new(preset_aug)),
+                    ..Default::default()
+                },
+                ..item_pkt(id, slot, &[("base_cold_damage_resistance_%", 15., false)])
+            }],
+            ..Default::default()
+        };
+        assert_reason(
+            &imp.eval(preset_build, &[ColdRes]),
+            "unverified_socket_grants",
+        );
+    }
+
+    // PoB2 XML with skill-gem-only `Rune:` + unverified `{rune}` line (with or without control stat)
+    // fails closed without discarding or scaling the `{rune}` line.
+    for unverified_xml in [
+        "Rarity: RARE\nBad Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}+90 to maximum Life\n60% increased effect of Socketed Augment Items",
+        "Rarity: RARE\nBad Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}+90 to maximum Life",
+    ] {
+        let unverified_imp = imp.gear_import(&[("Weapon 1", unverified_xml)]);
+        assert!(has_import_issue(
+            &unverified_imp.build,
+            "unverified_socket_grants"
+        ));
+        let life_vals: Vec<_> = stat_sources(&unverified_imp.build, "base_maximum_life")
+            .map(|(_, v)| v)
+            .collect();
+        assert_eq!(life_vals, [90.]);
+        assert_reason(
+            &imp.eval(unverified_imp.build, &[MaxLife]),
+            "unverified_socket_grants",
+        );
+    }
+
+    // Skill-gem-only `Rune:` + `{enchant}{rune}Bonded:` must NOT strip the bonded line or fail
+    // open (both standalone and paired with normal mods + Shaman), and must grant zero Life.
+    let base_life = checked(imp.eval(imp.gear(&[]), &[MaxLife])).metrics[&MaxLife];
+    for bonded_xml in [
+        "Rarity: RARE\nBad Bonded Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}Bonded: +32 to maximum Life",
+        "Rarity: RARE\nBad Bonded Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 1\n{enchant}{rune}Bonded: +32 to maximum Life\n+25% to Cold Resistance",
+    ] {
+        let bad_bonded_imp = imp.gear_import(&[("Weapon 1", bonded_xml)]);
+        assert!(
+            stat_sources(&bad_bonded_imp.build, "base_maximum_life")
+                .next()
+                .is_none(),
+            "unverified Bonded line must not emit base_maximum_life"
+        );
+        assert!(
+            bad_bonded_imp
+                .build
+                .packets
+                .iter()
+                .all(|p| p.provenance.augments.is_none()),
+            "skill-gem-only item must not attach provenance.augments"
+        );
+        let r_plain = imp.eval(bad_bonded_imp.build.clone(), &[MaxLife]);
+        assert!(!r_plain.complete);
+        assert_reason(&r_plain, "unverified_socket_grants");
+        assert_reason(&r_plain, "unmatched_item_line");
+        approx(r_plain.metrics[&MaxLife], base_life);
+        let mut with_shaman = bad_bonded_imp.build;
+        add_stat(
+            &mut with_shaman,
+            "shaman",
+            "ascendancy_shaman_gain_additional_socketable_mods",
+            1.,
+        );
+        let r_shaman = imp.eval(with_shaman, &[MaxLife]);
+        assert!(!r_shaman.complete);
+        assert_reason(&r_shaman, "unverified_socket_grants");
+        assert_reason(&r_shaman, "unmatched_item_line");
+        approx(r_shaman.metrics[&MaxLife], base_life);
+    }
+
+    // `" per Socket filled"` must count only real filled augment sockets, ignoring stripped skill gems.
+    let per_socket_gem_only = "Rarity: RARE\nSocket Scale Wand\nBone Wand\nSockets: S\nRune: Bone Blast\nImplicits: 0\n+30 to maximum Life per Socket filled";
+    let per_socket_gem_imp = imp.gear_import(&[("Weapon 1", per_socket_gem_only)]);
+    assert!(
+        per_socket_gem_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        per_socket_gem_imp.build.import_unsupported
+    );
+    assert!(
+        stat_sources(&per_socket_gem_imp.build, "base_maximum_life")
+            .next()
+            .is_none()
+    );
+    let r_gem_only = checked(imp.eval(per_socket_gem_imp.build, &[MaxLife]));
+    approx(r_gem_only.metrics[&MaxLife], base_life);
+
+    let per_socket_mixed = "Rarity: RARE\nSocket Scale Wand\nBone Wand\nSockets: S S\nRune: Bone Blast\nRune: Iron Rune\nImplicits: 1\n{enchant}{rune}40% increased Spell Damage\n+30 to maximum Life per Socket filled";
+    let per_socket_mixed_imp = imp.gear_import(&[("Weapon 1", per_socket_mixed)]);
+    assert!(
+        per_socket_mixed_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        per_socket_mixed_imp.build.import_unsupported
+    );
+    let mixed_socket_life: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "base_maximum_life")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(mixed_socket_life, [30.]);
+    let mixed_spell: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "spell_damage_+%")
+        .map(|(_, v)| v)
+        .collect();
+    assert_eq!(mixed_spell, [40.]);
+    let r_mixed_socket = checked(imp.eval(per_socket_mixed_imp.build, &[MaxLife]));
+    approx(r_mixed_socket.metrics[&MaxLife] - base_life, 30.);
+
+    // 5. Negative: genuinely unknown rune names MUST still fail closed with `unknown_socket_grants`
+    //    for both non-Shaman and Shaman builds.
+    let unknown_raw = "Rarity: RARE\nUnknown Wand\nBone Wand\nSockets: S\nRune: Unknown Rune\nImplicits: 0\n+25% to Cold Resistance";
+    let mut unknown = imp.gear(&[("Weapon 1", unknown_raw)]);
+    assert_reason(
+        &imp.eval(unknown.clone(), &[ColdRes]),
+        "unknown_socket_grants",
+    );
+    add_stat(
+        &mut unknown,
+        "shaman",
+        "ascendancy_shaman_gain_additional_socketable_mods",
+        1.,
+    );
+    assert_reason(&imp.eval(unknown, &[ColdRes]), "unknown_socket_grants");
+}
+
+#[test]
+fn crafted_zero_tag_affixes_disambiguate_affinity_while_raw_and_custom_stay_fail_closed() {
+    let imp = imports();
+    let eval_life_affinity = |boots_raw: &str| {
+        let ring_raw = "Rarity: RARE\nLife Ring\nIron Ring\nImplicits: 0\n{tags:life}{prefix}+50 to maximum Life";
+        let mut b = imp.gear(&[("Boots", boots_raw), ("Ring 1", ring_raw)]);
+        b.packets.push(SourcePacket {
+            instance_id: SourceInstanceId("conquerors_demand".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
+                value: 7.,
+                is_local: false,
+            }],
+            provenance: Default::default(),
+        });
+        imp.eval(b, &[MaxLife])
+    };
+    let baseline = {
+        let ring_raw = "Rarity: RARE\nLife Ring\nIron Ring\nImplicits: 0\n{tags:life}{prefix}+50 to maximum Life";
+        checked(imp.eval(imp.gear(&[("Ring 1", ring_raw)]), &[MaxLife])).metrics[&MaxLife]
+    };
+
+    // 1. BD#7: `Crafted: true` Vaal Greaves with zero-tag `LocalArmourAndStunThreshold5`
+    //    (`{prefix}(33-38)% increased Armour` without `{tags:...}`) resolves cleanly to 1 Life
+    //    item (+60 Life tier 1) with zero `ambiguous_affinity_tags`.
+    let crafted_boots = "\
+Rarity: RARE
+Foe Span
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Prefix: {fractured}{range:0.091}LocalIncreasedPhysicalDamageReductionRatingPercent5
+Suffix: {fractured}{range:0.75}ColdResist8
+Suffix: None
+Implicits: 0
+{tags:defences,armour}{prefix}{fractured}{range:0.090909}(68-79)% increased Armour
+{prefix}{range:0.8}(33-38)% increased Armour
+{prefix}{range:0.266667}+(64-94) to Stun Threshold
+{tags:elemental,cold,resistance}{suffix}{fractured}{range:0.75}+(31-35)% to Cold Resistance";
+    let r_crafted = checked(eval_life_affinity(crafted_boots));
+    approx(r_crafted.metrics[&MaxLife] - baseline, 60.);
+
+    // 2. Affix-header (`Prefix:` without `Crafted: true`) behaves identically.
+    let header_only_boots = crafted_boots.replace("Crafted: true\n", "");
+    let r_header = checked(eval_life_affinity(&header_only_boots));
+    approx(r_header.metrics[&MaxLife] - baseline, 60.);
+
+    // 3. Negative fail-closed counterexamples:
+    //    - Raw clipboard Rare (no `Crafted: true`, no `Prefix:`/`Suffix:`, no `{prefix}`)
+    //    - `{custom}` explicit line on a `Crafted: true` item
+    //    - Untagged `{implicit}` line on a `Crafted: true` item
+    //    ALL keep `mod_tags: None` and emit `ambiguous_affinity_tags`.
+    let raw_boots = "\
+Rarity: RARE
+Plain Boots
+Vaal Greaves
+Implicits: 0
+37% increased Armour";
+    let custom_boots = "\
+Rarity: RARE
+Custom Boots
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Implicits: 0
+{custom}{prefix}37% increased Armour";
+    let implicit_boots = "\
+Rarity: RARE
+Implicit Boots
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Implicits: 1
+{implicit}37% increased Armour";
+    for bad in [raw_boots, custom_boots, implicit_boots] {
+        assert_reason(&eval_life_affinity(bad), "ambiguous_affinity_tags");
+    }
+}
+
+#[test]
+fn wave3a1_multi_active_semantic_routing_and_support_granted_children() {
+    let imp = imports();
+    let spark = gem_xml("SparkPlayer", 20);
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+
+    // 1. Multi-active Blasphemy + non-slowing curse + Temporal Chains + Slow Potency (BDs #52, #77, #78):
+    //    Slow Potency routes exclusively to TemporalChainsPlayer, scaling slow_magnitude_pct by 1.15x.
+    for sibling_curse in ["ElementalWeaknessPlayer", "EnfeeblePlayer", "DespairPlayer"] {
+        let base_grp = gem_xml("BlasphemyPlayer", 20)
+            + &gem_xml(sibling_curse, 20)
+            + &gem_xml("TemporalChainsPlayer", 20);
+        let slow_grp = base_grp.clone() + &gem_xml("SupportSlowPotencyPlayer", 1);
+        let mut b_base = imp.build(&xml_main(1, &[(1, &spark), (1, &base_grp)]));
+        let mut b_slow = imp.build(&xml_main(1, &[(1, &spark), (1, &slow_grp)]));
+        b_base.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 0.]);
+        b_slow.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 0.]);
+        assert!(
+            !b_slow
+                .active_buff_supports
+                .contains(&(sibling_curse.into(), "SupportSlowPotencyPlayer".into()))
+        );
+        assert!(b_slow.active_buff_supports.contains(&(
+            "TemporalChainsPlayer".into(),
+            "SupportSlowPotencyPlayer".into()
+        )));
+        let r_base = checked(imp.eval(b_base, &[CombinedDps]));
+        let r_slow = checked(imp.eval(b_slow, &[CombinedDps]));
+        // L20 Temporal Chains (49% base) * Blasphemy L20 (0.71x): floor(49 * 0.71) = 34% vs floor(49 * 1.15 * 0.71) = 40%.
+        approx(
+            r_base.buff_stats["TemporalChainsPlayer"]["slow_magnitude_pct"],
+            34.,
+        );
+        approx(
+            r_slow.buff_stats["TemporalChainsPlayer"]["slow_magnitude_pct"],
+            40.,
+        );
+    }
+
+    // 2. Multi-active DemonMagus + FrostBomb + ElementalWeakness + PotentExposure (BDs #36, #76):
+    //    PotentExposure routes only to FrostBombPlayer, leaving ElementalWeaknessPlayer clean.
+    let magus_grp = gem_xml("DemonMagusPlayer", 20)
+        + &gem_xml("FrostBombPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportPotentExposurePlayer", 1);
+    let b_magus = imp.build(&xml_main(1, &[(1, &spark), (2, &magus_grp)]));
+    assert!(!b_magus.active_buff_supports.contains(&(
+        "ElementalWeaknessPlayer".into(),
+        "SupportPotentExposurePlayer".into()
+    )));
+    let r_magus = checked(imp.eval(b_magus, &[CombinedDps]));
+    assert_no_unsupported_stat(&r_magus, "exposure_effect_+%");
+
+    let mut b_magus_fb = imp.build(&xml_main(2, &[(1, &spark), (2, &magus_grp)]));
+    assert_eq!(
+        b_magus_fb.linked_supports,
+        vec!["SupportPotentExposurePlayer"]
+    );
+    b_magus_fb.scenario.enemy_level = Some(70);
+    set_var(&mut b_magus_fb, ScenarioVar::FrostBombPulses, 0.);
+    let r_magus_fb = checked(imp.eval(b_magus_fb, &[CombinedDps]));
+    approx(r_magus_fb.skill_use["pulse_exposure_pct"], 30.);
+
+    // 3. Ineligible fail-closed controls:
+    //    - Multi-active Blasphemy + Enfeeble + Despair + SlowPotency (no slowing sibling) -> fail-closed!
+    //    - Standalone ElementalWeakness + PotentExposure -> fail-closed!
+    //    - Multi-active Blasphemy + Enfeeble + ElementalWeakness + PotentExposure (no exposing sibling) -> fail-closed!
+    let no_slow_grp = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("DespairPlayer", 20)
+        + &gem_xml("SupportSlowPotencyPlayer", 1);
+    let mut b_no_slow = imp.build(&xml_main(1, &[(1, &spark), (1, &no_slow_grp)]));
+    b_no_slow.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 0.]);
+    assert_rejected_stat(
+        &imp.eval(b_no_slow, &[CombinedDps]),
+        "unmodeled_buff_support",
+        "base_debuff_slow_magnitude_+%",
+    );
+
+    let solo_exp_grp =
+        gem_xml("ElementalWeaknessPlayer", 20) + &gem_xml("SupportPotentExposurePlayer", 1);
+    let b_solo_exp = imp.build(&xml_main(1, &[(1, &spark), (1, &solo_exp_grp)]));
+    assert_rejected_stat(
+        &imp.eval(b_solo_exp, &[CombinedDps]),
+        "unmodeled_buff_support",
+        "exposure_effect_+%",
+    );
+
+    let no_exp_grp = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("EnfeeblePlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml("SupportPotentExposurePlayer", 1);
+    let mut b_no_exp = imp.build(&xml_main(1, &[(1, &spark), (1, &no_exp_grp)]));
+    b_no_exp.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 0.]);
+    assert_rejected_stat(
+        &imp.eval(b_no_exp, &[CombinedDps]),
+        "unmodeled_buff_support",
+        "exposure_effect_+%",
+    );
+
+    // 4. Support-granted child expansion in `GroupRpn` (`merge_rpn_set_and_grants`):
+    //    `[ShieldWallPlayer, UnearthPlayer] + [SupportSkitteringStonePlayerTwo, SupportMinionInstabilityPlayer]`
+    //    retains `SupportMinionInstabilityPlayer` on `ShieldWallPlayer` via `TriggeredSkitteringStonePlayerTwo`,
+    //    and preserves `conflicting_support_types` when `SupportBrutusBrainPlayer` is also socketed.
+    let sw_unearth = gem_xml("ShieldWallPlayer", 20)
+        + &gem_xml("UnearthPlayer", 20)
+        + &gem_xml("SupportSkitteringStonePlayerTwo", 1)
+        + &gem_xml("SupportMinionInstabilityPlayer", 1);
+    let b_sw = imp.build(&xml_main(1, &[(1, &sw_unearth)]));
+    assert_eq!(
+        b_sw.linked_supports,
+        vec![
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer",
+        ]
+    );
+    let sess_sw = imp.session(b_sw);
+    assert_eq!(
+        sess_sw.build().linked_supports,
+        vec![
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer",
+        ]
+    );
+
+    let sw_conflict = sw_unearth + &gem_xml("SupportBrutusBrainPlayer", 1);
+    let b_sw_conflict = imp.build(&xml_main(1, &[(1, &sw_conflict)]));
+    assert_eq!(
+        b_sw_conflict.linked_supports,
+        vec![
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer",
+            "SupportBrutusBrainPlayer",
+        ]
+    );
+    let sess_sw_conflict = imp.session(b_sw_conflict);
+    assert_eq!(
+        sess_sw_conflict.build().linked_supports,
+        vec![
+            "SupportSkitteringStonePlayerTwo",
+            "SupportMinionInstabilityPlayer",
+            "SupportBrutusBrainPlayer",
+        ]
+    );
+    // Selecting the support-granted child (`mainActiveSkill=3`, `TriggeredSkitteringStonePlayerTwo`)
+    // in the multi-active group also retains both supports and triggers `conflicting_support_types`.
+    let b_sw_granted_conflict = imp.build(&xml_main(1, &[(3, &sw_conflict)]));
+    assert_reason(
+        &imp.eval(b_sw_granted_conflict, &[CombinedDps]),
+        "conflicting_support_types",
+    );
+}
+
+#[test]
+fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
+    let imp = imports();
+    let spark = gem_xml("SparkPlayer", 20);
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Mercenary" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+
+    let prep_defence = |mut b: BuildSpec, armour: f64, planted: bool| -> BuildSpec {
+        b.base_life = 1000.;
+        b.base_armour = armour;
+        b.base_evasion = 1000.;
+        b.scenario.enemy_resists = [0.; 5];
+        b.scenario.enemy_hit_damage = Some([0., 1000., 0., 0., 0.]);
+        b.scenario.enemy_accuracy = Some(1000.);
+        if planted {
+            activate(&mut b, ConditionKey::BannerPlanted);
+        }
+        b
+    };
+
+    // Baseline single Dread Banner + Refraction II (`30%` armour-to-elem, `20%` deflection-from-evasion)
+    // vs War Banner without Refraction (same two banner auras active, so banner aura bonuses match!).
+    let dread_r2 =
+        gem_xml("DreadBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayerTwo", 1);
+    let war_plain = gem_xml("WarBannerReservationPlayer", 20);
+    let war_r2 =
+        gem_xml("WarBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayerTwo", 1);
+    let war_r1 = gem_xml("WarBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayer", 1);
+    let dread_r1 =
+        gem_xml("DreadBannerReservationPlayer", 20) + &gem_xml("SupportRefractionPlayer", 1);
+
+    let metrics = &[FireMaxHit, Ehp, MaxLife];
+    let b_single_r2 = prep_defence(
+        imp.build(&xml_main(
+            1,
+            &[(1, &spark), (1, &dread_r2), (1, &war_plain)],
+        )),
+        2000.,
+        true,
+    );
+    let r_single_r2 = checked(imp.eval(b_single_r2, metrics));
+    let r_single_r2_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(
+                1,
+                &[(1, &spark), (1, &dread_r2), (1, &war_plain)],
+            )),
+            0.,
+            true,
+        ),
+        &[Ehp],
+    ));
+
+    let b_no_refract = prep_defence(
+        imp.build(&xml_main(
+            1,
+            &[
+                (1, &gem_xml("DreadBannerReservationPlayer", 20)),
+                (1, &war_plain),
+            ],
+        )),
+        2000.,
+        true,
+    );
+    let r_no_refract = checked(imp.eval(b_no_refract, metrics));
+    let r_no_refract_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(
+                1,
+                &[
+                    (1, &gem_xml("DreadBannerReservationPlayer", 20)),
+                    (1, &war_plain),
+                ],
+            )),
+            0.,
+            true,
+        ),
+        &[Ehp],
+    ));
+    assert!(
+        r_single_r2.metrics[&FireMaxHit] > r_no_refract.metrics[&FireMaxHit],
+        "Refraction II must increase FireMaxHit via 30% Armour to Elemental"
+    );
+    assert!(
+        r_single_r2_deflect.metrics[&Ehp] > r_no_refract_deflect.metrics[&Ehp],
+        "Refraction II must increase Ehp at 0 Armour via 20% of Evasion as Deflection Rating"
+    );
+
+    // 1. BD #12 shape: two secondary planted Banners both linked to Refraction II -> `checked`,
+    //    exact Tier II (`30% / 20%`, never double-stacked `60% / 40%`), redundant 2 slots credited!
+    let b_dual_r2 = prep_defence(
+        imp.build(&xml_main(1, &[(1, &spark), (1, &dread_r2), (1, &war_r2)])),
+        2000.,
+        true,
+    );
+    let r_dual_r2 = checked(imp.eval(b_dual_r2, metrics));
+    approx(
+        r_dual_r2.metrics[&FireMaxHit],
+        r_single_r2.metrics[&FireMaxHit],
+    );
+    approx(r_dual_r2.metrics[&Ehp], r_single_r2.metrics[&Ehp]);
+    assert_eq!(
+        r_dual_r2.coverage_gate.modeled_slots,
+        r_single_r2.coverage_gate.modeled_slots + 2
+    );
+
+    // 2. BD #11 shape: main skill `skill_level` IS a planted Banner (`mainSocketGroup=1` Dread Banner + Refraction II)
+    //    alongside a second planted Banner (`DefianceBanner` / `WarBanner` + Refraction II) -> `checked`, exact Tier II!
+    let b_main_banner = prep_defence(
+        imp.build(&xml_main(1, &[(1, &dread_r2), (1, &war_r2)])),
+        2000.,
+        true,
+    );
+    let r_main_banner = checked(imp.eval(b_main_banner, metrics));
+    approx(
+        r_main_banner.metrics[&FireMaxHit],
+        r_single_r2.metrics[&FireMaxHit],
+    );
+    approx(r_main_banner.metrics[&Ehp], r_single_r2.metrics[&Ehp]);
+
+    // 3. Mixed tiers (Tier I + Tier II in both orders) take max tier (`30% / 20%`, never `50% / 35%` or `20% / 15%`).
+    for groups in [
+        [(1, dread_r1.as_str()), (1, war_r2.as_str())],
+        [(1, dread_r2.as_str()), (1, war_r1.as_str())],
+    ] {
+        let b_mix = prep_defence(imp.build(&xml_main(1, &groups)), 2000., true);
+        let r_mix = checked(imp.eval(b_mix, metrics));
+        approx(r_mix.metrics[&FireMaxHit], r_single_r2.metrics[&FireMaxHit]);
+        approx(r_mix.metrics[&Ehp], r_single_r2.metrics[&Ehp]);
+    }
+
+    // 4. Both Banners still preserve their full `+10` Spirit reservation per Banner (30 + 10 = 40 Spirit each).
+    let mut g_dread = communion_group("DreadBannerReservationPlayer");
+    g_dread.2.push("SupportRefractionPlayerTwo".into());
+    let mut g_war = communion_group("WarBannerReservationPlayer");
+    g_war.2.push("SupportRefractionPlayerTwo".into());
+    let mut b_res = BuildSpec {
+        base_life: 1000.,
+        active_buffs: vec![
+            level_20("DreadBannerReservationPlayer"),
+            level_20("WarBannerReservationPlayer"),
+        ],
+        active_buff_supports: g_dread
+            .2
+            .iter()
+            .map(|s| ("DreadBannerReservationPlayer".into(), s.clone()))
+            .chain(
+                g_war
+                    .2
+                    .iter()
+                    .map(|s| ("WarBannerReservationPlayer".into(), s.clone())),
+            )
+            .collect(),
+        life_reserved_groups: vec![g_dread, g_war],
+        ..Default::default()
+    };
+    activate(&mut b_res, ConditionKey::BannerPlanted);
+    // Each Banner reserves (30 + 10) * 0.66% = 26.4% of 1000 = 264 Life -> 1000 - 528 = 472 LifeBeforeHit.
+    let r_res = checked(imp.eval(b_res, &[LifeBeforeHit]));
+    approx(r_res.metrics[&LifeBeforeHit], 472.);
+
+    // 5. Unplanted Banners grant 0% Refractive Plating (`FireMaxHit` and 0-Armour `Ehp` match unplanted baseline).
+    let b_unplanted = prep_defence(
+        imp.build(&xml_main(1, &[(1, &spark), (1, &dread_r2), (1, &war_r2)])),
+        2000.,
+        false,
+    );
+    let r_unplanted = checked(imp.eval(b_unplanted, metrics));
+    let r_unplanted_plain = checked(imp.eval(
+        prep_defence(imp.build(&xml_main(1, &[(1, &spark)])), 2000., false),
+        metrics,
+    ));
+    approx(
+        r_unplanted.metrics[&FireMaxHit],
+        r_unplanted_plain.metrics[&FireMaxHit],
+    );
+    approx(r_unplanted.metrics[&Ehp], r_unplanted_plain.metrics[&Ehp]);
+
+    // 6. `BannerPlanted` OFF + `EnduringLegacy` hosting Banner A with Tier I Refraction (20% / 15%)
+    //    alongside unplanted Banner B with Tier II Refraction (30% / 20%) must ONLY apply Tier I,
+    //    both via ordinary `active_buffs` and via `take_main_banner_refractive`!
+    let legacy_war_r1 = gem_xml("EnduringLegacyReservationPlayer", 20) + &war_r1;
+    let legacy_dread_r1 = gem_xml("EnduringLegacyReservationPlayer", 20) + &dread_r1;
+    let r_legacy_war_r1 = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(1, &[(1, &spark), (1, &legacy_war_r1)])),
+            2000.,
+            false,
+        ),
+        metrics,
+    ));
+    let r_legacy_war_r1_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(1, &[(1, &spark), (1, &legacy_war_r1)])),
+            0.,
+            false,
+        ),
+        &[Ehp],
+    ));
+    assert!(r_legacy_war_r1.metrics[&FireMaxHit] > r_unplanted_plain.metrics[&FireMaxHit]);
+    assert!(r_legacy_war_r1.metrics[&FireMaxHit] < r_single_r2.metrics[&FireMaxHit]);
+    assert!(r_legacy_war_r1_deflect.metrics[&Ehp] > r_no_refract_deflect.metrics[&Ehp]);
+    assert!(r_legacy_war_r1_deflect.metrics[&Ehp] < r_single_r2_deflect.metrics[&Ehp]);
+
+    // 6a. Ordinary `active_buffs` unplanted T2 Dread Banner alongside EnduringLegacy T1 War Banner.
+    let r_buf_t1_vs_unplanted_t2 = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(
+                1,
+                &[(1, &spark), (1, &legacy_war_r1), (1, &dread_r2)],
+            )),
+            2000.,
+            false,
+        ),
+        metrics,
+    ));
+    approx(
+        r_buf_t1_vs_unplanted_t2.metrics[&FireMaxHit],
+        r_legacy_war_r1.metrics[&FireMaxHit],
+    );
+    let r_buf_t1_vs_unplanted_t2_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(
+                1,
+                &[(1, &spark), (1, &legacy_war_r1), (1, &dread_r2)],
+            )),
+            0.,
+            false,
+        ),
+        &[Ehp],
+    ));
+    approx(
+        r_buf_t1_vs_unplanted_t2_deflect.metrics[&Ehp],
+        r_legacy_war_r1_deflect.metrics[&Ehp],
+    );
+
+    // 6b. Direct exercise of `take_main_banner_refractive` non-empty `linked_supports` packet path:
+    //     detached main Dread Banner + Refraction II (`skill_detached_from_meta == true`) coexisting
+    //     with EnduringLegacy + Dread Banner + Refraction I.
+    let r_legacy_dread_r1 = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(1, &[(1, &spark), (1, &legacy_dread_r1)])),
+            2000.,
+            false,
+        ),
+        metrics,
+    ));
+    let r_legacy_dread_r1_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(1, &[(1, &spark), (1, &legacy_dread_r1)])),
+            0.,
+            false,
+        ),
+        &[Ehp],
+    ));
+    let b_detached_raw = imp.build(&xml_main(1, &[(1, &dread_r2), (1, &legacy_dread_r1)]));
+    assert!(b_detached_raw.skill_detached_from_meta);
+    assert_eq!(
+        b_detached_raw.linked_supports,
+        vec!["SupportRefractionPlayerTwo"]
+    );
+
+    let r_detached_off =
+        checked(imp.eval(prep_defence(b_detached_raw.clone(), 2000., false), metrics));
+    approx(
+        r_detached_off.metrics[&FireMaxHit],
+        r_legacy_dread_r1.metrics[&FireMaxHit],
+    );
+    assert_eq!(
+        r_detached_off.buff_stats["DreadBannerPlayer"],
+        r_legacy_dread_r1.buff_stats["DreadBannerPlayer"]
+    );
+    let r_detached_off_deflect =
+        checked(imp.eval(prep_defence(b_detached_raw.clone(), 0., false), &[Ehp]));
+    approx(
+        r_detached_off_deflect.metrics[&Ehp],
+        r_legacy_dread_r1_deflect.metrics[&Ehp],
+    );
+
+    // Turning `BannerPlanted` ON activates the detached main Dread Banner's Refraction II (30% / 20%)
+    // and credits its 2 support slots!
+    let r_detached_on =
+        checked(imp.eval(prep_defence(b_detached_raw.clone(), 2000., true), metrics));
+    assert!(r_detached_on.metrics[&FireMaxHit] > r_detached_off.metrics[&FireMaxHit]);
+    assert_eq!(
+        r_detached_on.coverage_gate.modeled_slots,
+        r_detached_off.coverage_gate.modeled_slots + 2
+    );
+    let r_detached_on_deflect = checked(imp.eval(prep_defence(b_detached_raw, 0., true), &[Ehp]));
+    assert!(r_detached_on_deflect.metrics[&Ehp] > r_detached_off_deflect.metrics[&Ehp]);
+
+    // 6c. Direct exercise of `take_main_banner_refractive` `SupportSpec` (`out.supports`) path:
+    //     - non-meta unplanted main Dread Banner + T2 `SupportSpec` alongside EnduringLegacy War Banner T1
+    //       stays at T1 when `BannerPlanted` is OFF and upgrades to T2 (+2 modeled slots) when ON;
+    //     - `is_main_meta_child()` main Dread Banner + T2 `SupportSpec` cleans `main_host` (`EnduringLegacy`)
+    //       and activates T2 via `main_legacy_active` even when `BannerPlanted` is OFF.
+    let refract_two_spec = || pobr_core::SupportSpec {
+        id: "SupportRefractionPlayerTwo".into(),
+        packet: skill_pkt(
+            "custom_refract_two",
+            "SupportRefractionPlayerTwo",
+            &[
+                (
+                    "support_tempered_valour_%_armour_to_apply_to_elemental_damage",
+                    30.,
+                ),
+                (
+                    "support_tempered_valour_deflection_rating_%_of_evasion_rating",
+                    20.,
+                ),
+            ],
+        ),
+    };
+    let dread_plain = gem_xml("DreadBannerReservationPlayer", 20);
+    let b_spec_base = imp.build(&xml_main(1, &[(1, &dread_plain), (1, &legacy_war_r1)]));
+    let r_spec_base_off =
+        checked(imp.eval(prep_defence(b_spec_base.clone(), 2000., false), metrics));
+    let r_spec_base_on = checked(imp.eval(prep_defence(b_spec_base, 2000., true), metrics));
+    let mut b_spec_vs_legacy = imp.build(&xml_main(1, &[(1, &dread_plain), (1, &legacy_war_r1)]));
+    b_spec_vs_legacy.supports.push(refract_two_spec());
+    let r_spec_off = checked(imp.eval(
+        prep_defence(b_spec_vs_legacy.clone(), 2000., false),
+        metrics,
+    ));
+    approx(
+        r_spec_off.metrics[&FireMaxHit],
+        r_legacy_war_r1.metrics[&FireMaxHit],
+    );
+    assert_eq!(
+        r_spec_off.coverage_gate.modeled_slots,
+        r_spec_base_off.coverage_gate.modeled_slots
+    );
+    let r_spec_on = checked(imp.eval(prep_defence(b_spec_vs_legacy, 2000., true), metrics));
+    assert!(r_spec_on.metrics[&FireMaxHit] > r_spec_off.metrics[&FireMaxHit]);
+    assert!(r_spec_on.buff_stats.contains_key("DreadBannerPlayer"));
+    assert_eq!(
+        r_spec_on.coverage_gate.modeled_slots,
+        r_spec_base_on.coverage_gate.modeled_slots + 2
+    );
+
+    let legacy_dread_plain = gem_xml("EnduringLegacyReservationPlayer", 20) + &dread_plain;
+    let mut b_meta_child_spec = imp.build(&xml_main(1, &[(2, &legacy_dread_plain)]));
+    b_meta_child_spec.supports.push(refract_two_spec());
+    let r_meta_child_spec =
+        checked(imp.eval(prep_defence(b_meta_child_spec, 2000., false), metrics));
+    assert!(
+        r_meta_child_spec
+            .buff_stats
+            .contains_key("DreadBannerPlayer")
+    );
+    assert!(r_meta_child_spec.metrics[&FireMaxHit] > r_legacy_dread_r1.metrics[&FireMaxHit]);
+}
+
+#[test]
+fn wave3_polish_grant_closure_host_matching_and_session_init() {
+    let imp = imports();
+    let xml_main = |main_group: usize, groups: &[(u8, &str)]| -> String {
+        let skills: String = groups
+            .iter()
+            .map(|(main, gems)| {
+                format!(r#"<Skill enabled="true" mainActiveSkill="{main}">{gems}</Skill>"#)
+            })
+            .collect();
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="{main_group}"/><Skills activeSkillSet="1"><SkillSet id="1">{skills}</SkillSet></Skills></PathOfBuilding2>"#
+        )
+    };
+
+    // 1. Fixed-point grant closure in `GroupRpn`: native grant `ConvalescencePlayer ->
+    //    ConvalescenceActivePlayer` claims `SupportSoulbreakerPlayer`, which grants
+    //    `TriggeredSoulbreakerPlayer` (`Area`), so `SupportConcentratedAreaPlayer` must NOT be
+    //    stripped from `ConvalescencePlayer` -> fails closed with `unmodeled_buff_support`.
+    let fb_convalescence = gem_xml("FireballPlayer", 20)
+        + &gem_xml("ConvalescencePlayer", 20)
+        + &gem_xml("SupportSoulbreakerPlayer", 1)
+        + &gem_xml("SupportConcentratedAreaPlayer", 1);
+    let b_fb_conv = imp.build(&xml_main(1, &[(1, &fb_convalescence)]));
+    assert!(
+        b_fb_conv.active_buff_supports.iter().any(|(bf, sup)| {
+            bf == "ConvalescencePlayer" && sup == "SupportConcentratedAreaPlayer"
+        }),
+        "ConvalescencePlayer must retain SupportConcentratedAreaPlayer via TriggeredSoulbreakerPlayer: {:?}",
+        b_fb_conv.active_buff_supports
+    );
+    let r_fb_conv = imp.eval(b_fb_conv, &[CombinedDps]);
+    assert!(!r_fb_conv.complete);
+    assert_reason(&r_fb_conv, "unmodeled_buff_support");
+
+    // 2. `route_grant` expands native grants (`ConvalescencePlayer`, `ScapegoatPlayer`,
+    //    `AncestralCryPlayer`) instead of falsely reporting `invalid_skill_grant`.
+    for (owner, support, granted) in [
+        (
+            "ConvalescencePlayer",
+            "SupportSoulbreakerPlayer",
+            "TriggeredSoulbreakerPlayer",
+        ),
+        (
+            "ScapegoatPlayer",
+            "SupportVolatileShadesPlayer",
+            "TriggeredVolatileShadesExplosionPlayer",
+        ),
+        (
+            "AncestralCryPlayer",
+            "SupportBrambleslamPlayer",
+            "TriggeredBrambleslamPlayer",
+        ),
+    ] {
+        let grp = gem_xml(owner, 20) + &gem_xml(support, 1);
+        let b_grant = imp.build(&xml_main(1, &[(2, &grp)]));
+        assert_eq!(b_grant.skill_parent.as_deref(), Some(owner));
+        assert_eq!(b_grant.skill_level, Some((granted.into(), 20)));
+        let r_grant = imp.eval(b_grant, &[CombinedDps]);
+        assert!(
+            !r_grant
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "invalid_skill_grant"),
+            "{owner} + {support} -> {granted} must not report invalid_skill_grant: {:?}",
+            r_grant.coverage_gate.unsupported
+        );
+    }
+
+    // 3. 2-hop grant closure: `ShockwaveTotemPlayer -> SupportTotemicAegisPlayer ->
+    //    TriggeredSupportTotemicAegisPlayer [CanCreateStoneElementals] ->
+    //    SupportSkitteringStonePlayer -> TriggeredSkitteringStonePlayer [CreatesMinion] ->
+    //    SupportMinionInstabilityPlayer` (zero `inapplicable_support`).
+    let mut b_2hop = skill("ShockwaveTotemPlayer", 20);
+    link_main_support(&mut b_2hop, "SupportTotemicAegisPlayer");
+    link_main_support(&mut b_2hop, "SupportSkitteringStonePlayer");
+    link_main_support(&mut b_2hop, "SupportMinionInstabilityPlayer");
+    let r_2hop = imp.eval(b_2hop, &[CombinedDps]);
+    assert!(
+        !r_2hop
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "inapplicable_support"),
+        "2-hop grant chain must claim SupportMinionInstabilityPlayer cleanly: {:?}",
+        r_2hop.coverage_gate.unsupported
+    );
+
+    // 4a. Multi-active non-first grant host: `[BlasphemyPlayer (Lv14), DespairPlayer (Lv20),
+    //     SupportDoedresUndoingPlayer, SupportVitalityPlayer]` selecting `ChaosFrogExplosionPlayer`
+    //     picks `DespairPlayer` (Lv20) as `skill_parent` and preserves meta-forwarded
+    //     `SupportVitalityPlayer` through `route_grant`.
+    let blasp_despair = gem_xml("BlasphemyPlayer", 14)
+        + &gem_xml("DespairPlayer", 20)
+        + &gem_xml("SupportDoedresUndoingPlayer", 1)
+        + &gem_xml("SupportVitalityPlayer", 1);
+    let mut b_blasp_frog = imp.build(&xml_main(1, &[(3, &blasp_despair)]));
+    assert_eq!(b_blasp_frog.skill_parent.as_deref(), Some("DespairPlayer"));
+    assert_eq!(
+        b_blasp_frog.skill_level,
+        Some(level_20("ChaosFrogExplosionPlayer"))
+    );
+    assert!(
+        b_blasp_frog
+            .active_buff_supports
+            .iter()
+            .any(|(bf, sup)| bf == "DespairPlayer" && sup == "SupportVitalityPlayer")
+    );
+    b_blasp_frog.base_life = 1000.;
+    let r_blasp_frog = checked(imp.eval(b_blasp_frog.clone(), &[CombinedDps, LifeRegen]));
+    assert!(r_blasp_frog.metrics[&CombinedDps] > 0.);
+    assert!(
+        r_blasp_frog.metrics[&LifeRegen] >= 10.,
+        "DespairPlayer must retain meta-forwarded SupportVitalityPlayer regen: {:?}",
+        r_blasp_frog.metrics
+    );
+    // Also verify `route_grant` preserves an existing meta-forwarded `active_buff_supports` entry
+    // even when `linked_supports` only carries `SupportDoedresUndoingPlayer`.
+    let mut b_manual_meta = b_blasp_frog.clone();
+    b_manual_meta.linked_supports = vec!["SupportDoedresUndoingPlayer".into()];
+    b_manual_meta
+        .linked_support_levels
+        .retain(|(s, _)| s == "SupportDoedresUndoingPlayer");
+    let r_manual_meta = checked(imp.eval(b_manual_meta, &[CombinedDps, LifeRegen]));
+    approx(
+        r_manual_meta.metrics[&LifeRegen],
+        r_blasp_frog.metrics[&LifeRegen],
+    );
+    // Removing `SupportVitalityPlayer` via `RemoveLinkedSupport` or `SetSkillGroup` must clear
+    // its stale `active_buff_supports` entry and drop `LifeRegen` back to 0.
+    let sess_bf = imp.session(b_blasp_frog.clone());
+    let r_rm_vit = checked(sess_bf.eval_patched(
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportVitalityPlayer".into(),
+        }],
+        &[CombinedDps, LifeRegen],
+    ));
+    approx(r_rm_vit.metrics[&LifeRegen], 0.);
+    let r_set_vit = checked(sess_bf.eval_patched(
+        &[BuildPatch::SetSkillGroup {
+            skill_level: level_20("ChaosFrogExplosionPlayer"),
+            skill_parent: Some("DespairPlayer".into()),
+            trigger_group: None,
+            skill_quality: 0,
+            skill_corrupted: false,
+            skill_detached_from_meta: false,
+            skill_set_index: 0,
+            linked_supports: vec!["SupportDoedresUndoingPlayer".into()],
+            linked_support_levels: Vec::new(),
+            linked_group_actives: vec!["BlasphemyPlayer".into(), "DespairPlayer".into()],
+            linked_group_active_gems: Vec::new(),
+            edit_active_group: true,
+            active_minion: None,
+            has_squire: false,
+        }],
+        &[CombinedDps, LifeRegen],
+    ));
+    approx(r_set_vit.metrics[&LifeRegen], 0.);
+
+    // Non-meta host: removing an unmodeled buff support from `ChaosFrogExplosionPlayer` clears
+    // the stale `("DespairPlayer", "SupportSwiftAfflictionPlayerTwo")` link cleanly.
+    let despair_swift = gem_xml("DespairPlayer", 20)
+        + &gem_xml("SupportDoedresUndoingPlayer", 1)
+        + &gem_xml("SupportSwiftAfflictionPlayerTwo", 1);
+    let b_despair_swift = imp.build(&xml_main(1, &[(2, &despair_swift)]));
+    let sess_ds = imp.session(b_despair_swift);
+    let r_ds_removed = checked(sess_ds.eval_patched(
+        &[BuildPatch::RemoveLinkedSupport {
+            id: "SupportSwiftAfflictionPlayerTwo".into(),
+        }],
+        &[CombinedDps],
+    ));
+    assert!(r_ds_removed.metrics[&CombinedDps] > 0.);
+
+    // Independent second group `[Despair (Lv20), DoedresUndoing, Vitality]` alongside
+    // Group 1 `[Blasphemy (Lv14), Despair (Lv15)]` must mark `skill_detached_from_meta = true`,
+    // keep `LifeRegen == 0.`, and fail closed on `SupportVitalityPlayer` as `inapplicable_support`.
+    let blasp_only = gem_xml("BlasphemyPlayer", 14) + &gem_xml("DespairPlayer", 15);
+    let standalone_frog = gem_xml("DespairPlayer", 20)
+        + &gem_xml("SupportDoedresUndoingPlayer", 1)
+        + &gem_xml("SupportVitalityPlayer", 1);
+    let mut b_detached_frog = imp.build(&xml_main(2, &[(1, &blasp_only), (2, &standalone_frog)]));
+    b_detached_frog.base_life = 1000.;
+    assert!(b_detached_frog.skill_detached_from_meta);
+    let r_detached_frog = imp.eval(b_detached_frog, &[CombinedDps, LifeRegen]);
+    approx(r_detached_frog.metrics[&LifeRegen], 0.);
+    assert_rejected_stat(
+        &r_detached_frog,
+        "inapplicable_support",
+        "SupportVitalityPlayer",
+    );
+
+    // 4b. Multi-active non-first grant host: `[UnearthPlayer (Lv10), ShieldWallPlayer (Lv20),
+    //     SupportSkitteringStonePlayer]` selecting `TriggeredSkitteringStonePlayer` picks
+    //     `ShieldWallPlayer` (Lv20, corrupted) as `skill_parent`, NOT `UnearthPlayer` (Lv10).
+    let unearth_sw = gem_xml("UnearthPlayer", 10)
+        + r#"<Gem skillId="ShieldWallPlayer" level="20" quality="0" corrupted="true" enabled="true"/>"#
+        + &gem_xml("SupportSkitteringStonePlayer", 1);
+    let b_unearth_sw = imp.build(&xml_main(1, &[(3, &unearth_sw)]));
+    assert_eq!(
+        b_unearth_sw.skill_parent.as_deref(),
+        Some("ShieldWallPlayer")
+    );
+    assert_eq!(
+        b_unearth_sw.skill_level,
+        Some(level_20("TriggeredSkitteringStonePlayer"))
+    );
+    assert!(b_unearth_sw.skill_corrupted);
+
+    // 5. `Session::init` syncs `projects_buff()` main skill supports into `active_buff_supports`
+    //    so a subsequent `SetSkillGroup` to `SparkPlayer` preserves `ManaTempestPlayer` duration
+    //    scaling even when `active_buff_supports` started empty.
+    let mut mt_init = BuildSpec {
+        skill_level: Some(level_20("ManaTempestPlayer")),
+        active_buffs: vec![level_20("ManaTempestPlayer")],
+        linked_supports: vec![
+            "SupportUhtredsRitePlayer".into(),
+            "ProlongedDurationSupportPlayerTwo".into(),
+        ],
+        active_buff_supports: Vec::new(),
+        ..Default::default()
+    };
+    activate(&mut mt_init, ConditionKey::OverflowingChalice);
+    let mut sess_mt = imp.session(mt_init);
+    let r_mt_before = checked(sess_mt.eval(&[CombinedDps]));
+    approx(
+        r_mt_before.buff_stats["ManaTempestPlayer"]["duration_mult"],
+        135.,
+    );
+    approx(
+        r_mt_before.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
+        1.35,
+    );
+    sess_mt.apply_patch(&BuildPatch::SetSkillGroup {
+        skill_level: level_20("SparkPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: Vec::new(),
+        linked_support_levels: Vec::new(),
+        linked_group_actives: Vec::new(),
+        linked_group_active_gems: Vec::new(),
+        edit_active_group: false,
+        active_minion: None,
+        has_squire: false,
+    });
+    let r_mt_after = checked(sess_mt.eval(&[CombinedDps]));
+    approx(
+        r_mt_after.buff_stats["ManaTempestPlayer"]["duration_mult"],
+        135.,
+    );
+    approx(
+        r_mt_after.buff_stats["ManaTempestPlayer"]["overflowing_chalice_duration_seconds"],
+        1.35,
+    );
+
+    // 6. Shared authoritative multi-active grant host resolution via `linked_group_active_gems`:
+    //    `WolfPackPlayer Lv10 + ArcPlayer Lv20 + SupportBoneShrapnelPlayer` (`mainActiveSkill=3`)
+    //    gives `WolfPackPlayer` `Hit` via `minion_skill_types`, so Core resolves host to
+    //    `WolfPackPlayer` Lv10 (NOT `ArcPlayer` Lv20) across XML, Web `BuildSpec`, and `SetSkillGroup`.
+    let wolf_arc_bone = gem_xml("WolfPackPlayer", 10)
+        + &gem_xml("ArcPlayer", 20)
+        + &gem_xml("SupportBoneShrapnelPlayer", 1);
+    let b_xml_bone = imp.build(&xml_main(1, &[(3, &wolf_arc_bone)]));
+    assert_eq!(b_xml_bone.skill_parent.as_deref(), Some("WolfPackPlayer"));
+    assert_eq!(
+        b_xml_bone.skill_level,
+        Some(("TriggeredBoneShrapnelPlayer".into(), 10))
+    );
+    let r_xml_bone = imp.eval(b_xml_bone.clone(), &[CombinedDps]);
+    assert!(
+        !r_xml_bone
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "invalid_skill_grant"),
+        "WolfPackPlayer + SupportBoneShrapnelPlayer must not fail grant validation: {:?}",
+        r_xml_bone.coverage_gate.unsupported
+    );
+    assert!(
+        r_xml_bone
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.instance_id.0 == "active_skill:TriggeredBoneShrapnelPlayer:10")
+    );
+
+    // Web-shaped `BuildSpec` with wrong placeholder host (`ArcPlayer` Lv20) + `linked_group_active_gems`.
+    let mut b_web_bone = b_xml_bone.clone();
+    b_web_bone.skill_parent = Some("ArcPlayer".into());
+    b_web_bone.skill_level = Some(level_20("TriggeredBoneShrapnelPlayer"));
+    b_web_bone.linked_group_actives = vec!["WolfPackPlayer".into(), "ArcPlayer".into()];
+    b_web_bone.linked_group_active_gems = vec![
+        ("WolfPackPlayer".into(), 10, false),
+        ("ArcPlayer".into(), 20, false),
+    ];
+    let sess_web_bone = imp.session(b_web_bone);
+    assert!(sess_web_bone.build().linked_group_active_gems.is_empty());
+    assert_eq!(
+        sess_web_bone.build().skill_parent.as_deref(),
+        Some("WolfPackPlayer")
+    );
+    assert_eq!(
+        sess_web_bone.build().skill_level,
+        Some(("TriggeredBoneShrapnelPlayer".into(), 10))
+    );
+    let r_web_bone = sess_web_bone.eval(&[CombinedDps]);
+    approx(
+        r_web_bone.metrics[&CombinedDps],
+        r_xml_bone.metrics[&CombinedDps],
+    );
+    assert_eq!(r_web_bone.coverage_gate, r_xml_bone.coverage_gate);
+
+    // `SetSkillGroup` patch from a different active skill with placeholder `ArcPlayer` Lv20.
+    let sess_bone_patch = imp.session(imp.build(&xml_main(1, &[(2, &wolf_arc_bone)])));
+    let r_patch_bone = sess_bone_patch.eval_patched(
+        &[BuildPatch::SetSkillGroup {
+            skill_level: level_20("TriggeredBoneShrapnelPlayer"),
+            skill_parent: Some("ArcPlayer".into()),
+            trigger_group: None,
+            skill_quality: 0,
+            skill_corrupted: false,
+            skill_detached_from_meta: false,
+            skill_set_index: 0,
+            linked_supports: vec!["SupportBoneShrapnelPlayer".into()],
+            linked_support_levels: Vec::new(),
+            linked_group_actives: vec!["WolfPackPlayer".into(), "ArcPlayer".into()],
+            linked_group_active_gems: vec![
+                ("WolfPackPlayer".into(), 10, false),
+                ("ArcPlayer".into(), 20, false),
+            ],
+            edit_active_group: false,
+            active_minion: None,
+            has_squire: false,
+        }],
+        &[CombinedDps],
+    );
+    assert_eq!(
+        r_patch_bone.skill_level,
+        Some(("TriggeredBoneShrapnelPlayer".into(), 10))
+    );
+    approx(
+        r_patch_bone.metrics[&CombinedDps],
+        r_xml_bone.metrics[&CombinedDps],
+    );
+    assert_eq!(r_patch_bone.coverage_gate, r_xml_bone.coverage_gate);
+
+    // `[BlasphemyPlayer Lv14, DespairPlayer Lv20 (corrupted=true), SupportDoedresUndoingPlayer]`
+    // via `SetSkillGroup` with placeholder `BlasphemyPlayer` Lv14 resolves to `DespairPlayer` Lv20
+    // (corrupted=true, detached=false), strictly exceeds Lv14 DPS, and matches XML (`complete = true`).
+    let blasp_despair_corr = gem_xml("BlasphemyPlayer", 14)
+        + r#"<Gem skillId="DespairPlayer" level="20" quality="0" corrupted="true" enabled="true"/>"#
+        + &gem_xml("SupportDoedresUndoingPlayer", 1);
+    let b_xml_bdc = imp.build(&xml_main(1, &[(3, &blasp_despair_corr)]));
+    let r_xml_bdc = checked(imp.eval(b_xml_bdc.clone(), &[CombinedDps]));
+    let mut b_lv14_bdc = b_xml_bdc;
+    b_lv14_bdc.skill_level = Some(("ChaosFrogExplosionPlayer".into(), 14));
+    let r_lv14_bdc = checked(imp.eval(b_lv14_bdc, &[CombinedDps]));
+    assert!(
+        r_xml_bdc.metrics[&CombinedDps] > r_lv14_bdc.metrics[&CombinedDps] * 1.5,
+        "Lv20 ChaosFrogExplosionPlayer ({}) must exceed Lv14 ({})",
+        r_xml_bdc.metrics[&CombinedDps],
+        r_lv14_bdc.metrics[&CombinedDps]
+    );
+    let mut sess_bdc = imp.session(imp.build(&xml_main(1, &[(1, &blasp_despair_corr)])));
+    sess_bdc.apply_patch(&BuildPatch::SetSkillGroup {
+        skill_level: ("ChaosFrogExplosionPlayer".into(), 14),
+        skill_parent: Some("BlasphemyPlayer".into()),
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: true,
+        skill_set_index: 0,
+        linked_supports: vec!["SupportDoedresUndoingPlayer".into()],
+        linked_support_levels: Vec::new(),
+        linked_group_actives: vec!["BlasphemyPlayer".into(), "DespairPlayer".into()],
+        linked_group_active_gems: vec![
+            ("BlasphemyPlayer".into(), 14, false),
+            ("DespairPlayer".into(), 20, true),
+        ],
+        edit_active_group: false,
+        active_minion: None,
+        has_squire: false,
+    });
+    assert!(sess_bdc.build().linked_group_active_gems.is_empty());
+    assert_eq!(
+        sess_bdc.build().skill_parent.as_deref(),
+        Some("DespairPlayer")
+    );
+    assert_eq!(
+        sess_bdc.build().skill_level,
+        Some(level_20("ChaosFrogExplosionPlayer"))
+    );
+    assert!(sess_bdc.build().skill_corrupted);
+    assert!(!sess_bdc.build().skill_detached_from_meta);
+    let r_set_bdc = checked(sess_bdc.eval(&[CombinedDps]));
+    assert_eq!(
+        r_set_bdc.skill_level,
+        Some(level_20("ChaosFrogExplosionPlayer"))
+    );
+    approx(
+        r_set_bdc.metrics[&CombinedDps],
+        r_xml_bdc.metrics[&CombinedDps],
+    );
 }

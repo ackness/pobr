@@ -44,7 +44,7 @@ impl super::ActorInputs {
             Some(&super::mod_store::NO_LINKS),
         );
         row.insert("thorns_crit_chance".into(), hit.crit_chance);
-        p.on_damage(T::THORNS, &source, &hit.dealt, row);
+        p.on_damage(T::THORNS, &source, &hit, row);
         hit.avg_hit
     }
 }
@@ -57,7 +57,7 @@ pub(super) struct Roll {
     /// Expected damage and upper bound in this outcome, before the critical multiplier.
     pub mean: [f64; 5],
     pub max: [f64; 5],
-    hit: [f64; 5],
+    pub(super) hit: [f64; 5],
 }
 
 #[derive(Debug, Clone)]
@@ -229,7 +229,7 @@ impl super::ModView<'_> {
             T::LIFE | T::MANA | T::ES if self.flag(F::ElementalLeech, ctx | kind) => {
                 T::FIRE | T::COLD | T::LIGHTNING
             }
-            T::LIFE | T::MANA | T::ES | T::BLEED => T::PHYS,
+            T::LIFE | T::MANA | T::ES | T::BLEED | T::IMPALE => T::PHYS,
             T::FREEZE | T::IGNITE | T::SHOCK
                 if self.snap.pinnacle > 0. && !ctx.matches(T::MINION, T::NONE) =>
             {
@@ -312,12 +312,10 @@ impl super::ModView<'_> {
         self,
         ctx: T,
         hand: &super::SettledWeapon,
-        dealt: &DamageTaken,
+        hit: &ResolvedHit,
         row: &mut std::collections::BTreeMap<String, f64>,
     ) {
-        if ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE {
-            return;
-        }
+        let dealt = &hit.dealt;
         let source = if ctx == T::THORNS {
             "thorns_"
         } else if hand.slot == super::SlotKind::WeaponOff {
@@ -325,6 +323,38 @@ impl super::ModView<'_> {
         } else {
             ""
         };
+        let proxy = ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE;
+        let local_impales = if proxy { 0. } else { hand.lw.impales_on_hit };
+        let impales = (self.base(K::ImpalesOnHit, ctx) + local_impales)
+            .floor()
+            .max(0.);
+        if ctx & T::MINION == T::NONE && impales > 0. {
+            // PoE2 Impale stores 30% of pre-mitigation eligible hit damage per stack.
+            let per_stack = dealt
+                .rolls()
+                .map(|r| {
+                    r.weight * self.contribution(ctx, T::IMPALE, r.mean) * r.critical.unwrap_or(1.)
+                })
+                .sum::<f64>()
+                * 0.30
+                * self.mult(K::ImpaleMagnitude, ctx);
+            row.insert(format!("{source}impales_on_hit"), impales);
+            if per_stack > 0. {
+                row.insert(format!("{source}impale_damage_per_stack"), per_stack);
+            }
+        }
+        if ctx & T::MINION == T::NONE {
+            let cw = self
+                .base(K::CriticalWeaknessOnHit, ctx)
+                .floor()
+                .clamp(0., super::CRITICAL_WEAKNESS_LIMIT);
+            if cw > 0. {
+                row.insert(format!("{source}critical_weakness_on_hit"), cw);
+            }
+        }
+        if proxy {
+            return;
+        }
         let (amount, critical) = self.armour_break(ctx, &hand.lw, dealt);
         if amount > 0. {
             row.insert(format!("{source}armour_break_on_hit"), amount);
@@ -338,6 +368,31 @@ impl super::ModView<'_> {
                 format!("{source}blood_loss_on_hit"),
                 dealt.expected(|v| v[0]) * loss / 100.,
             );
+        }
+        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY)
+            && hand.lw.corrupted_blood_on_hit_pct > 0.
+        {
+            let cb = dealt.expected(|v| v[0]) * hand.lw.corrupted_blood_on_hit_pct / 100.;
+            if cb > 0. {
+                row.insert(format!("{source}corrupted_blood_inflicted_on_hit"), cb);
+            }
+        }
+        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY)
+            && hand.lw.stun_buildup_inc != 0.
+            && hit.stun_buildup > 0.
+        {
+            row.insert(format!("{source}stun_buildup_mult"), hit.stun_buildup);
+        }
+        if hand.lw.always_freeze && !self.flag(F::CannotBuild, ctx | T::FREEZE.ailment_ctx()) {
+            row.insert(format!("{source}freeze_on_hit_pct"), 100.);
+        }
+        if ctx != T::THORNS && ctx.matches(T::ATTACK, T::SPELL) && hand.lw.purify_chance > 0. {
+            let purify = hand.lw.purify_chance.clamp(0., 100.);
+            row.insert(format!("{source}purify_on_kill_pct"), purify);
+            if self.snap.has_cond(crate::ConditionKey::EnemyUndeadOrDemon) {
+                // `GameConstants::PurifiedCorpseExplodeLifePercent = 10`.
+                row.insert(format!("{source}purify_explode_life_pct"), purify * 0.10);
+            }
         }
         for ((src, local), siphon) in [T::LIFE, T::MANA]
             .into_iter()
@@ -418,6 +473,7 @@ pub(crate) struct ResolvedHit {
     pub hit_chance: f64,
     pub crit_chance: f64,
     pub crit_mult: f64,
+    pub stun_buildup: f64,
 }
 
 /// A hidden split applies only to the base. Local physical rolls and quality come later.
@@ -505,7 +561,7 @@ fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
 
 impl super::ModView<'_> {
     /// Apply damage prohibitions to the final type, after any hit conversion.
-    pub(super) fn prohibited_damage(self, ctx: T) -> T {
+    pub(crate) fn prohibited_damage(self, ctx: T) -> T {
         let mut blocked = T::NONE;
         if self.flag(F::AvatarOfFire, ctx) {
             blocked |= T::PHYS | T::COLD | T::LIGHTNING | T::CHAOS;
@@ -526,7 +582,7 @@ impl super::ModView<'_> {
     }
 
     /// Ailments inherit the attacker's pre-mitigation hit. Independent DoTs use Damage alone.
-    pub(super) fn hit_damage_mult(self, ctx: T, extra_inc: f64) -> f64 {
+    pub(crate) fn hit_damage_mult(self, ctx: T, extra_inc: f64) -> f64 {
         let (_, inc, more, ..) = self.agg(K::HitDamage, ctx);
         self.mult_with_inc(K::Damage, ctx, extra_inc + inc) * more.max(0.)
     }

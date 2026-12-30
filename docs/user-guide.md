@@ -43,9 +43,10 @@ Use **Calcs → Coverage Ledger** to see what can change the result.
 - **Needs input** links to a shared combat setting, such as current mana.
 - **Cannot model** covers unknown random outcomes such as stolen monster modifiers, random Runic modifiers, shrine buffs, arrow prefixes and a random element for damage gained or taken.
 - **Complex to model** covers effects that need combat history. Examples include the Seals stored before a cast, past resource levels for a rewind and the number of grants triggered every two seconds near a rare enemy. A current condition alone cannot establish those values.
+- **Not yet supported** covers explicitly deferred systems such as historic/alternate-tree jewel passive rewrites.
 - **Text & Jewels** shows unmatched or ambiguous item text. Check the import summary for the original lines.
 
-Effects marked **Cannot model** or **Complex to model** have no configuration link. PoBR leaves them out of totals, keeps independent modifiers on the same item and marks the result incomplete. The CLI identifies missing inputs, unknown rolls and complex effects as `missing_scenario_input:<field>`, `in_game_random_effect` and `complex_mechanic` in `coverage_gate.unsupported`.
+Effects marked **Cannot model**, **Complex to model**, or **Not yet supported** have no configuration link. PoBR leaves them out of totals, keeps independent modifiers on the same item, reports them under `coverage_gate.excluded` separately from `coverage_gate.unsupported`, and still marks `complete: false` so partial totals are never mistaken for full simulation. The CLI identifies missing inputs as `missing_scenario_input:<field>` in `coverage_gate.unsupported` and intentional exclusions (`in_game_random_effect`, `complex_mechanic`, `unmodeled_alternate_tree`) in `coverage_gate.excluded`.
 
 ## Edit and compare
 
@@ -138,7 +139,7 @@ In **Config**, leave an elapsed time blank until the event occurs. Enter `0` for
 
 For Blind on Shock, enter **Since you shocked this target (s)**. An existing Shock could have come from another player. Blind uses its own duration even after Shock expires. **Slow from Presence** shows Apex of the Moment after distance, slow magnitude and enemy rarity are applied.
 
-Enter elapsed seconds in **Config** when you know when an event last happened. This overrides its **Recently** checkbox. The four-second window ends at 4.0 seconds. Projectile damage and Fork bonuses that require a melee hit in the past eight seconds still apply until 8.0 seconds. Mark **Shocked an enemy recently** only for your own shock. The enemy’s current ailments can come from other sources. **Missing energy shield (%)** controls conditions that check remaining shield.
+Enter elapsed seconds in **Config** when you know when an event last happened. This overrides its **Recently** checkbox. The four-second window ends at 4.0 seconds. Projectile damage and Fork bonuses that require a melee hit in the past eight seconds still apply until 8.0 seconds. Mark **Shocked an enemy recently** only for your own shock. The enemy’s current ailments can come from other sources. **Missing energy shield (%)** sets the current Energy Shield pool before a hit and controls conditions that check remaining shield.
 
 Intimidate and Consecrated Ground each apply once even if several sources overlap. Runic Influx alternates over 20 seconds. Without a time, hit and damage-over-time projections each use the least mitigation in the cycle. Enter elapsed seconds for a simultaneous snapshot. Enter only Khatal's Rejuvenation stacks from linked remnants collected in the last ten seconds.
 
