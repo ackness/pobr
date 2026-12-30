@@ -52,20 +52,35 @@ impl ModView<'_> {
         self.dot_taken(build, skill, dt) * mult
     }
 
-    /// Computes the area-scaled Ignite spread radius in metres when any positive spread applies.
-    pub(crate) fn ignite_spread_radius(self, ctx: TagMask) -> Option<f64> {
+    /// Computes the area-scaled Ignite spread radius in metres, combining global/support and
+    /// weapon-local spread sources (`max` wins without summing).
+    pub(crate) fn ignite_spread_radius_with_local(
+        self,
+        ctx: TagMask,
+        local_dm: f64,
+    ) -> Option<f64> {
         let spread = self
             .entries(
                 ModKey::IgniteSpreadRadius,
                 ctx | TagMask::IGNITE.ailment_ctx(),
             )
             .filter_map(|e| self.entry_value(e))
-            .fold(0.0_f64, f64::max);
+            .fold(local_dm, f64::max);
         if spread <= 0. {
             return None;
         }
         let area = self.mult(ModKey::AreaOfEffect, ctx | TagMask::AREA);
         Some(super::area_radius(spread, area))
+    }
+
+    /// Computes the effective Ignite proliferation delay in seconds when faster burn applies to spread.
+    pub(crate) fn ignite_spread_delay(self, ctx: TagMask) -> Option<f64> {
+        let tag = ctx | TagMask::IGNITE.ailment_ctx();
+        if !self.flag(FlagId::FasterBurnAppliesToSpread, tag) {
+            return None;
+        }
+        let speed = self.mult(ModKey::AilmentFaster, tag).max(0.01);
+        Some(0.5 / speed)
     }
 
     /// A fixed fire amount can inflict an Ignite without creating a scalable hit.
@@ -1014,7 +1029,9 @@ fn settle_ignite(
     let mut ign_ch = 0.0_f64;
     let mut ignites = Vec::new();
     let mut per_application = 0.0_f64;
+    let mut local_spread_dm = 0.0_f64;
     for (h, scale, average, overlap) in burns {
+        local_spread_dm = local_spread_dm.max(h.local_ignite_spread_dm);
         let other = (total - average).max(0.);
         let mut ch = 0.;
         let mut strength = 0.;
@@ -1055,9 +1072,14 @@ fn settle_ignite(
 
     if !cannot_ignite
         && (!ignites.is_empty() || acx.build.base_ignite_dps > 0.)
-        && let Some(radius) = acx.p.ignite_spread_radius(acx.skill_ctx)
+        && let Some(radius) = acx
+            .p
+            .ignite_spread_radius_with_local(acx.skill_ctx, local_spread_dm)
     {
         report.insert("ignite_spread_radius_m".into(), radius);
+        if acx.p.flag(FlagId::FasterBurnAppliesToSpread, ign_ctx) {
+            report.insert("ignite_spread_delay_seconds".into(), 0.5 / ign_f);
+        }
     }
 
     // Ground from equipment never inherits links from the selected skill.
@@ -1112,7 +1134,20 @@ fn settle_skill_dots_and_decay(acx: &AilmentCtx<'_>, report: &mut BTreeMap<Strin
         if kind == DamageType::Chaos {
             base += acx.p.decay_bonus(report);
         }
-        let dps = base * acx.p.mult(ModKey::Damage, dot | element) * acx.dot_taken(kind);
+        let extra_inc = if kind == DamageType::Physical
+            && dot.contains(TagMask::BLOOD_GROUND)
+            && acx.p.flag(FlagId::BleedEffectToBloodGround, TagMask::NONE)
+        {
+            acx.p
+                .inc(ModKey::AilmentEffect, dot | TagMask::BLEED.ailment_ctx())
+        } else {
+            0.
+        };
+        let dps = base
+            * acx
+                .p
+                .mult_with_inc(ModKey::Damage, dot | element, extra_inc)
+            * acx.dot_taken(kind);
         report.insert(format!("{name}_dot_dps"), dps);
         skill_dot_dps += dps.max(0.);
     }

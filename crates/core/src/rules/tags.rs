@@ -152,6 +152,11 @@ impl TagMask {
     pub const REPEATABLE: Self = Self::bit(128);
     pub const NOVA: Self = Self::bit(129);
     pub const PLANT: Self = Self::bit(130);
+    pub const MAIN_HAND: Self = Self::bit(131);
+    pub const GROUND: Self = Self::bit(132);
+    pub const READIED_STANCE: Self = Self::bit(133);
+    pub const BLOOD_GROUND: Self = Self::bit(134);
+    pub const JAGGED_GROUND: Self = Self::bit(135);
     pub const INDIRECT: Self = Self::PROXY
         .or(Self::TOTEM)
         .or(Self::TRAP)
@@ -345,8 +350,16 @@ mod tests {
         assert_eq!(TagMask::HAZARD, TagMask::bit(34));
         assert_eq!(TagMask::IMPALE, TagMask::bit(127));
         assert_eq!(
-            (TagMask::REPEATABLE | TagMask::NOVA | TagMask::PLANT).count_ones(),
-            3
+            (TagMask::REPEATABLE
+                | TagMask::NOVA
+                | TagMask::PLANT
+                | TagMask::MAIN_HAND
+                | TagMask::GROUND
+                | TagMask::READIED_STANCE
+                | TagMask::BLOOD_GROUND
+                | TagMask::JAGGED_GROUND)
+                .count_ones(),
+            8
         );
         assert_eq!(TagMask::from_u128(1), TagMask::ATTACK);
         assert_eq!(

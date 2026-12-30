@@ -8095,11 +8095,19 @@ fn wave2b_twister_and_wind_elemental_ground() {
     twister.weapons = vec![main_hand(100., 1., 0.)];
     twister.equipped_bases = vec![(WeaponMain, BASIC_SPEAR.into())];
     twister.skip_base_implicits = true;
-    let r_tw_base = pack_eval(twister.clone(), &[MainHandAvgHit]);
+    let r_tw_base = checked(pack_eval(
+        twister.clone(),
+        &[MainHandAvgHit, ProjectileCount, MeleeRange],
+    ));
     assert!(
         r_tw_base
             .relevant_conditions
             .contains(&ConditionKey::EnemyOnIgnitedGround)
+    );
+    assert!(
+        r_tw_base
+            .relevant_vars
+            .contains(&ScenarioVar::WhirlwindStages)
     );
     approx(r_tw_base.skill_use["twister_base_speed_mps"], 3.);
     approx(r_tw_base.skill_use["bounce_check_angle_degrees"], 360.);
@@ -8107,9 +8115,37 @@ fn wave2b_twister_and_wind_elemental_ground() {
         r_tw_base.skill_use["minimum_projectile_spread_degrees"],
         15.,
     );
+    approx(r_tw_base.skill_use["multiple_charges_per_action"], 1.);
+    // BASIC_SPEAR base range 15 dm + main_hand_weapon_range_+ 65 dm = 80 dm (8.0 m).
+    approx(r_tw_base.metrics[&MeleeRange], 80.);
+    approx(r_tw_base.skill_use["main_strike_range_m"], 8.);
+    approx(r_tw_base.metrics[&ProjectileCount], 1.);
+
+    // Dual-wielding spears applies main_hand_weapon_range_+ only to WeaponMain, never WeaponOff.
+    let mut tw_dw = twister.clone();
+    tw_dw.equipped_bases.push((WeaponOff, BASIC_SPEAR.into()));
+    let r_tw_dw = checked(pack_eval(tw_dw, &[MeleeRange]));
+    approx(r_tw_dw.skill_use["main_strike_range_m"], 8.);
+    approx(r_tw_dw.skill_use["off_strike_range_m"], 1.5);
+
+    // Whirlwind stages (0..=3): +1 projectile and +80% more damage per stage, clamped at 3 stages.
+    for (stages, expected_proj, expected_mult) in [(0., 1., 1.0), (2., 3., 2.6), (5., 4., 3.4)] {
+        let mut tw_stage = twister.clone();
+        set_var(&mut tw_stage, ScenarioVar::WhirlwindStages, stages);
+        let r_stage = checked(pack_eval(
+            tw_stage,
+            &[MainHandAvgHit, ProjectileCount, CombinedDps],
+        ));
+        approx(r_stage.metrics[&ProjectileCount], expected_proj);
+        approx(
+            r_stage.metrics[&MainHandAvgHit],
+            r_tw_base.metrics[&MainHandAvgHit] * expected_mult,
+        );
+    }
+
     let mut quality = twister.clone();
     quality.skill_quality = 20;
-    let extra = pack_eval(quality, &[ProjectileCount, MainHandAvgHit]);
+    let extra = checked(pack_eval(quality, &[ProjectileCount, MainHandAvgHit]));
     approx(extra.metrics[&ProjectileCount], 1.2);
     approx(
         extra.metrics[&MainHandAvgHit],
@@ -8118,7 +8154,7 @@ fn wave2b_twister_and_wind_elemental_ground() {
 
     let mut tw_ign = twister.clone();
     activate(&mut tw_ign, ConditionKey::EnemyOnIgnitedGround);
-    let r_tw_ign = pack_eval(tw_ign, &[MainHandAvgHit]);
+    let r_tw_ign = checked(pack_eval(tw_ign, &[MainHandAvgHit]));
     approx(
         r_tw_ign.metrics[&MainHandAvgHit],
         r_tw_base.metrics[&MainHandAvgHit] * 1.50,
@@ -8140,7 +8176,7 @@ fn wave2b_twister_and_wind_elemental_ground() {
     ];
     let mut tw_wind = twister;
     add_passives(&mut tw_wind, "wind", &wind_chances);
-    let r_tw_wind = pack_eval(tw_wind.clone(), &[MainHandAvgHit]);
+    let r_tw_wind = checked(pack_eval(tw_wind.clone(), &[MainHandAvgHit]));
     // Expected extra elemental gain: 50% * (0.40 + 0.30 + 0.20) = 45%.
     approx(
         r_tw_wind.metrics[&MainHandAvgHit],
@@ -8152,7 +8188,7 @@ fn wave2b_twister_and_wind_elemental_ground() {
     // Active Ignited Ground overrides Fire weight to 1.0 without double-counting: 50% * (1.0 + 0.3 + 0.2) = 75%.
     activate(&mut tw_wind, ConditionKey::EnemyOnIgnitedGround);
     approx(
-        pack_eval(tw_wind, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
+        checked(pack_eval(tw_wind, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
         r_tw_base.metrics[&MainHandAvgHit] * 1.75,
     );
 
@@ -11106,5 +11142,354 @@ fn frostflame_astral_projection_and_brittle_armour_buff_supports() {
     approx(
         r_cold_brittle.metrics[&MainHandAvgHit],
         r_cold_base.metrics[&MainHandAvgHit] * 1.25,
+    );
+}
+
+#[test]
+fn wave5c_earthshatter_buried_blade_cap_stance_jagged_ground_and_ball_lightning() {
+    const FORTIFIED_HAMMER: &str =
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/FourOneHandMace8Endgame";
+    const MESSER: &str =
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword9Endgame";
+
+    // 1. Earthshatter quality (`earthshatter_damage_+%_final_per_spike`, +6% more Hit Damage per pillar at 20q)
+    //    + Fortified Hammer (`slams_create_jagged_ground_chance_% = 25%`) + Buried Blade trigger cap.
+    for set_idx in [0u8, 1u8] {
+        let mut es = BuildSpec {
+            skill_set_index: set_idx,
+            skill_quality: 20,
+            equipped_bases: vec![(WeaponMain, FORTIFIED_HAMMER.into())],
+            ..skill("EarthshatterPlayer", 20)
+        };
+        let r0 = checked(pack_eval(es.clone(), &[MainHandAvgHit, CombinedDps]));
+        assert!(r0.relevant_vars.contains(&ScenarioVar::EarthenPillars));
+        approx(r0.skill_use["skill_limit"], 9.);
+        approx(r0.skill_use["jagged_ground_chance_pct"], 25.);
+        approx(r0.skill_use["jagged_ground_duration_seconds"], 4.);
+        approx(r0.skill_use["jagged_ground_slow_pct"], 40.);
+
+        // 5 active pillars -> 1 + 5 * 0.06 = 1.30x Hit Damage; 12 pillars clamps to Lv20 limit 9 -> 1.54x.
+        set_var(&mut es, ScenarioVar::EarthenPillars, 5.);
+        let r5 = checked(pack_eval(es.clone(), &[MainHandAvgHit]));
+        approx(
+            r5.metrics[&MainHandAvgHit],
+            r0.metrics[&MainHandAvgHit] * 1.30,
+        );
+
+        set_var(&mut es, ScenarioVar::EarthenPillars, 12.);
+        let r9 = checked(pack_eval(es.clone(), &[MainHandAvgHit]));
+        approx(
+            r9.metrics[&MainHandAvgHit],
+            r0.metrics[&MainHandAvgHit] * 1.54,
+        );
+
+        // Overabundance (`SupportIncreaseLimitPlayer`, +1 limit -> 10 pillars) raises the dynamic pillar cap.
+        let mut es_over_0 = with_support(es.clone(), "SupportIncreaseLimitPlayer");
+        set_var(&mut es_over_0, ScenarioVar::EarthenPillars, 0.);
+        let r_over_0 = checked(pack_eval(es_over_0, &[MainHandAvgHit]));
+        approx(r_over_0.skill_use["skill_limit"], 10.);
+        let es_over_12 = with_support(es, "SupportIncreaseLimitPlayer");
+        let r_over_12 = checked(pack_eval(es_over_12, &[MainHandAvgHit]));
+        approx(
+            r_over_12.metrics[&MainHandAvgHit],
+            r_over_0.metrics[&MainHandAvgHit] * 1.60,
+        );
+    }
+
+    // Lv1 Earthshatter has spike_slam_max_spikes = 5, clamping EarthenPillars = 9 to 5 (1.30x).
+    let mut es_l1 = BuildSpec {
+        skill_quality: 20,
+        equipped_bases: vec![(WeaponMain, FORTIFIED_HAMMER.into())],
+        ..skill("EarthshatterPlayer", 1)
+    };
+    let r_l1_0 = checked(pack_eval(es_l1.clone(), &[MainHandAvgHit]));
+    approx(r_l1_0.skill_use["skill_limit"], 5.);
+    set_var(&mut es_l1, ScenarioVar::EarthenPillars, 9.);
+    let r_l1_9 = checked(pack_eval(es_l1.clone(), &[MainHandAvgHit]));
+    approx(
+        r_l1_9.metrics[&MainHandAvgHit],
+        r_l1_0.metrics[&MainHandAvgHit] * 1.30,
+    );
+
+    // HitDamage MORE scales Hits (1.30x at 5 pillars) without scaling non-hit skill DoT.
+    let mut es_dot = es_l1;
+    es_dot.base_chaos_dot_dps = 100.;
+    set_var(&mut es_dot, ScenarioVar::EarthenPillars, 0.);
+    let rd0 = checked(pack_eval(es_dot.clone(), &[MainHandAvgHit]));
+    set_var(&mut es_dot, ScenarioVar::EarthenPillars, 5.);
+    let rd5 = checked(pack_eval(es_dot, &[MainHandAvgHit]));
+    approx(
+        rd5.metrics[&MainHandAvgHit],
+        rd0.metrics[&MainHandAvgHit] * 1.30,
+    );
+    approx(rd0.skill_use["chaos_dot_dps"], 100.);
+    approx(rd5.skill_use["chaos_dot_dps"], 100.);
+
+    // Jagged ground effect and slow potency scale Slam Jagged Ground slow; non-Slams & CannotCreateJaggedGround omit them.
+    let mut es_jag = BuildSpec {
+        equipped_bases: vec![(WeaponMain, FORTIFIED_HAMMER.into())],
+        ..skill("EarthshatterPlayer", 20)
+    };
+    add_passives(
+        &mut es_jag,
+        "jag-scale",
+        &[
+            ("jagged_ground_effect_+%", 15.),
+            ("jagged_ground_duration_+%", 40.),
+            ("base_debuff_slow_magnitude_+%", 10.),
+        ],
+    );
+    let r_es_jag = checked(pack_eval(es_jag, &[MainHandAvgHit]));
+    approx(r_es_jag.skill_use["jagged_ground_duration_seconds"], 5.6);
+    approx(r_es_jag.skill_use["jagged_ground_slow_pct"], 50.6);
+
+    let shield_wall = BuildSpec {
+        equipped_bases: vec![
+            (WeaponMain, FORTIFIED_HAMMER.into()),
+            (Shield, BASIC_SHIELD.into()),
+        ],
+        ..skill("ShieldWallPlayer", 20)
+    };
+    let r_sw = checked(pack_eval(shield_wall, &[MainHandAvgHit]));
+    assert!(!r_sw.skill_use.contains_key("jagged_ground_chance_pct"));
+    assert!(
+        !r_sw
+            .skill_use
+            .contains_key("jagged_ground_duration_seconds")
+    );
+
+    let mut quake = BuildSpec {
+        equipped_bases: vec![(WeaponMain, FORTIFIED_HAMMER.into())],
+        ..skill("ShockwaveTotemQuakePlayer", 20)
+    };
+    let r_quake = pack_eval(quake.clone(), &[MainHandAvgHit]);
+    assert!(!r_quake.skill_use.contains_key("jagged_ground_chance_pct"));
+
+    // 2. Buried Blade trigger cap (`weaponmaster_skills_can_only_trigger_up_to_X_buried_blades`, Blackguard Training 19496).
+    let mut es_bb = BuildSpec {
+        allocated_passives: vec![19496],
+        equipped_bases: vec![(WeaponMain, FORTIFIED_HAMMER.into())],
+        ..skill("EarthshatterPlayer", 20)
+    };
+    let r_es_bb = pack_eval(es_bb.clone(), &[MainHandAvgHit]);
+    common::assert_no_unsupported_stat(
+        &r_es_bb,
+        "weaponmaster_skills_can_only_trigger_up_to_X_buried_blades",
+    );
+    approx(r_es_bb.skill_use["buried_blade_trigger_limit"], 5.);
+    add_stat(
+        &mut es_bb,
+        "tighter-cap",
+        "weaponmaster_skills_can_only_trigger_up_to_X_buried_blades",
+        3.,
+    );
+    approx(
+        pack_eval(es_bb, &[MainHandAvgHit]).skill_use["buried_blade_trigger_limit"],
+        3.,
+    );
+
+    let mut rain_bb = with_sword(skill("RainOfSteelPlayer", 20));
+    add_stat(
+        &mut rain_bb,
+        "bb-cap",
+        "weaponmaster_skills_can_only_trigger_up_to_X_buried_blades",
+        5.,
+    );
+    let r_rain_bb = pack_eval(rain_bb, &[MainHandAvgHit]);
+    approx(r_rain_bb.skill_use["buried_blade_limit"], 17.);
+    approx(r_rain_bb.skill_use["buried_blade_trigger_limit"], 5.);
+
+    // Proxy/totem slam and unrelated spell do not emit buried_blade_trigger_limit.
+    add_stat(
+        &mut quake,
+        "bb-cap",
+        "weaponmaster_skills_can_only_trigger_up_to_X_buried_blades",
+        5.,
+    );
+    assert!(
+        !pack_eval(quake, &[MainHandAvgHit])
+            .skill_use
+            .contains_key("buried_blade_trigger_limit")
+    );
+    let mut arc_bb = skill("ArcPlayer", 20);
+    add_stat(
+        &mut arc_bb,
+        "bb-cap",
+        "weaponmaster_skills_can_only_trigger_up_to_X_buried_blades",
+        5.,
+    );
+    let r_arc_bb = checked(pack_eval(arc_bb, &[MainHandAvgHit]));
+    assert!(
+        !r_arc_bb
+            .skill_use
+            .contains_key("buried_blade_trigger_limit")
+    );
+
+    // 3. Local Ready Stance movement penalty (`local_readied_stance_movement_speed_penalty_+%_final` on Messer).
+    let mut stance_1h = BuildSpec {
+        equipped_bases: vec![(WeaponMain, MESSER.into())],
+        ..skill("ReadiedStancePlayer", 1)
+    };
+    let r_st_1h = checked(pack_eval(stance_1h.clone(), &[MovementSpeed]));
+    // Base -50% penalty * (1 - 0.25) = -37.5% -> 62.5% opening movement speed.
+    approx(r_st_1h.skill_use["opening_movement_speed_pct"], 62.5);
+    assert!(
+        !r_st_1h
+            .skill_use
+            .contains_key("readied_stance_movement_speed_pct")
+    );
+
+    // Dual-wielding two Messers multiplies penalty reductions across hands: -50% * 0.75 * 0.75 = -28.125% -> 71.875%.
+    stance_1h.equipped_bases.push((WeaponOff, MESSER.into()));
+    let r_st_dw = checked(pack_eval(stance_1h, &[MovementSpeed]));
+    approx(r_st_dw.skill_use["opening_movement_speed_pct"], 71.875);
+
+    // Non-stance active skill with Messer reports `readied_stance_movement_speed_pct` scaled by movement speed.
+    let mut strike_messer = BuildSpec {
+        equipped_bases: vec![(WeaponMain, MESSER.into())],
+        ..skill("ArcPlayer", 20)
+    };
+    add_stat(
+        &mut strike_messer,
+        "boots",
+        "base_movement_velocity_+%",
+        20.,
+    );
+    let r_strike_m = checked(pack_eval(strike_messer, &[MovementSpeed]));
+    approx(
+        r_strike_m.skill_use["readied_stance_movement_speed_pct"],
+        120. * 0.625,
+    );
+
+    // 4. Ball Lightning infusion (`ball_lightning_infused_acceleration`, `ball_lightning_infused_burning_ground_interval_ms`).
+    let mut bl_set0 = skill("BallLightningPlayer", 20);
+    bl_set0.allocated_passives.push(9290);
+    let unchanged = checked(pack_eval(bl_set0.clone(), &[AreaOfEffect]));
+    approx(unchanged.metrics[&AreaOfEffect], 100.);
+    let r_bl0 = checked(pack_eval(bl_set0, &[MainHandAvgHit]));
+    assert!(
+        !r_bl0
+            .skill_use
+            .contains_key("infused_projectile_acceleration")
+    );
+    assert!(
+        !r_bl0
+            .skill_use
+            .contains_key("infused_ignited_ground_interval_seconds")
+    );
+
+    let bl_set1 = level_20_part("BallLightningPlayer", 1);
+    let r_bl1 = checked(pack_eval(bl_set1.clone(), &[MainHandAvgHit]));
+    approx(r_bl1.skill_use["infused_projectile_acceleration"], -25.);
+    approx(
+        r_bl1.skill_use["infused_ignited_ground_interval_seconds"],
+        0.35,
+    );
+
+    let bl_inhib = with_support(bl_set1, "SupportFireInhibitionPlayer");
+    let r_bl_inhib = pack_eval(bl_inhib, &[MainHandAvgHit]);
+    assert_rejected_stat(&r_bl_inhib, "inhibited_infusion", "skill_set_index");
+    assert!(
+        !r_bl_inhib
+            .skill_use
+            .contains_key("infused_projectile_acceleration")
+    );
+    assert!(
+        !r_bl_inhib
+            .skill_use
+            .contains_key("infused_ignited_ground_interval_seconds")
+    );
+
+    let mut bad_bl_arc = skill("ArcPlayer", 20);
+    bad_bl_arc.packets.push(common::skill_pkt(
+        "active_skill:bad-bl",
+        "ArcPlayer",
+        &[("ball_lightning_infused_burning_ground_interval_ms", 350.)],
+    ));
+    assert_rejected_stat(
+        &pack_eval(bad_bl_arc, &[MainHandAvgHit]),
+        "unmapped_stat_id",
+        "ball_lightning_infused_burning_ground_interval_ms",
+    );
+
+    // 5. Fail-closed boundary checks (`SelfItem` isolation, bow/spell range, invalid parameter values).
+    let mut bad_stance_ring = fire_spell();
+    bad_stance_ring.packets.push(jewellery(
+        "bad-stance",
+        &[("local_readied_stance_movement_speed_penalty_+%_final", -25.)],
+    ));
+    assert_rejected_stat(
+        &eval_build(bad_stance_ring, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "local_readied_stance_movement_speed_penalty_+%_final",
+    );
+
+    let mut bad_stance_squire = physical(100.);
+    bad_stance_squire
+        .squire_weapons
+        .push(main_hand(50., 1., 0.));
+    bad_stance_squire
+        .packet_targets
+        .insert("sq-stance".into(), 2);
+    bad_stance_squire.packets.push(local_roll(
+        "sq-stance",
+        WeaponMain,
+        "local_readied_stance_movement_speed_penalty_+%_final",
+        -25.,
+    ));
+    assert_rejected_stat(
+        &eval_build(bad_stance_squire, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "local_readied_stance_movement_speed_penalty_+%_final",
+    );
+
+    let mut bad_range_spell = skill("ArcPlayer", 20);
+    bad_range_spell.packets.push(common::skill_pkt(
+        "active_skill:extra",
+        "ArcPlayer",
+        &[("main_hand_weapon_range_+", 65.)],
+    ));
+    assert_rejected_stat(
+        &pack_eval(bad_range_spell, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "main_hand_weapon_range_+",
+    );
+
+    let mut bad_earthshatter_mod = fire_spell();
+    bad_earthshatter_mod.packets.push(common::skill_pkt(
+        "bad-es",
+        "FireSpell",
+        &[("earthshatter_damage_+%_final_per_spike", 6.)],
+    ));
+    assert_rejected_stat(
+        &eval_build(bad_earthshatter_mod, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "earthshatter_damage_+%_final_per_spike",
+    );
+
+    let mut bad_jagged_zero = physical(100.);
+    add_stat(
+        &mut bad_jagged_zero,
+        "bad-jag",
+        "slams_create_jagged_ground_chance_%",
+        0.,
+    );
+    assert_rejected_stat(
+        &eval_build(bad_jagged_zero, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "slams_create_jagged_ground_chance_%",
+    );
+
+    let mut bad_bb_frac = physical(100.);
+    add_stat(
+        &mut bad_bb_frac,
+        "bad-bb",
+        "weaponmaster_skills_can_only_trigger_up_to_X_buried_blades",
+        2.5,
+    );
+    assert_rejected_stat(
+        &eval_build(bad_bb_frac, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "weaponmaster_skills_can_only_trigger_up_to_X_buried_blades",
     );
 }

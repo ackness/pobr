@@ -30,6 +30,13 @@ impl ActorInputs {
     pub(super) fn attack_hands(&self) -> &[SettledWeapon] {
         self.attack_base.as_deref().unwrap_or(&self.settled_weapons)
     }
+
+    pub(super) fn readied_stance_penalty_mult(&self) -> Option<f64> {
+        self.settled_weapons
+            .iter()
+            .filter_map(|w| w.lw.readied_stance_penalty_mult)
+            .reduce(|a, b| a * b)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -63,6 +70,8 @@ pub(crate) struct LocalWeaponMods {
     pub(super) impales_on_hit: f64,
     pub(super) corrupted_blood_on_hit_pct: f64,
     pub(super) vampiric_interval: f64,
+    pub(super) readied_stance_penalty_mult: Option<f64>,
+    pub(super) ignite_spread_dm: f64,
     ally_rally_pct: f64,
     pub(super) purify_chance: f64,
     pub(super) physical_leech: [f64; 2],
@@ -136,6 +145,18 @@ impl LocalWeaponMods {
                 self.attack_chain_chance += ev;
             }
             ModKey::ImpalesOnHit if mode == AggMode::Base => self.impales_on_hit += ev,
+            ModKey::MovementPenalty
+                if mode == AggMode::More && req == TagMask::READIED_STANCE && ev > -100. =>
+            {
+                let next = (1. + ev / 100.).max(0.);
+                self.readied_stance_penalty_mult =
+                    Some(self.readied_stance_penalty_mult.unwrap_or(1.) * next);
+            }
+            ModKey::IgniteSpreadRadius
+                if mode == AggMode::Base && req == TagMask::IGNITE && ev > 0. =>
+            {
+                self.ignite_spread_dm = self.ignite_spread_dm.max(ev);
+            }
             ModKey::CorruptedBloodOnHitPct => self.corrupted_blood_on_hit_pct += ev,
             ModKey::LocalWeaponRallyPct => self.ally_rally_pct += ev,
             ModKey::LocalWeaponPurifyPct => self.purify_chance += ev,
@@ -493,6 +514,9 @@ impl<'a> ActorBuildCtx<'a> {
             effect.slot_values.len() == 2
                 && effect.slot_values.iter().all(|s| is_pos_finite(s.value))
         };
+        if key == ModKey::GroundDuration && req == TagMask::JAGGED_GROUND {
+            return !scope.is_src && scope.to_p;
+        }
         let freeze = req == TagMask::FREEZE;
         let valid = match key {
             ModKey::GroundRadius | ModKey::GroundDuration if freeze => paired(bound),
@@ -768,6 +792,42 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::BaseProjectiles | ModKey::ExtraProjectiles if req == TagMask::NONE => {
                 self.ctx.matches(TagMask::PROJECTILE_NUMBER, TagMask::NONE)
             }
+            ModKey::ExtraProjectiles
+                if target == TargetSel::SupportedSkill && req == TagMask::PROJECTILE =>
+            {
+                scope.is_src
+                    && v0 == 1.
+                    && !self.build.deals_no_damage
+                    && self.ctx.matches(
+                        TagMask::PROJECTILE | TagMask::PROJECTILE_NUMBER,
+                        TagMask::FIXED_PROJECTILES,
+                    )
+            }
+            ModKey::HitDamage
+                if target == TargetSel::SupportedSkill
+                    && req == (TagMask::SLAM | TagMask::FISSURE) =>
+            {
+                scope.is_src
+                    && v0 >= 0.
+                    && self.build.can_hit()
+                    && self.ctx.matches(req, exc)
+                    && self.limited
+            }
+            ModKey::MeleeRange
+                if target == TargetSel::SupportedSkill && req == TagMask::MAIN_HAND =>
+            {
+                scope.is_src
+                    && v0 > 0.
+                    && !self.build.deals_no_damage
+                    && self.build.spell_base.is_none()
+                    && self.build.attack_base.is_none()
+                    && self.ctx.matches(req, exc)
+                    && self
+                        .build
+                        .weapons
+                        .iter()
+                        .any(|w| w.slot == SlotKind::WeaponMain && w.base_range_dm > 0)
+            }
             ModKey::ProjectileSpeed | ModKey::ProjectileSpeedFromCast if mode != AggMode::Inc => {
                 self.ctx.matches(TagMask::PROJECTILE_SPEED, TagMask::NONE)
             }
@@ -807,6 +867,19 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::UseThreshold if req == TagMask::MANA => v0 == 100.,
             ModKey::UseThreshold if req == TagMask::LIFE => roll > 0.,
             ModKey::RearmChance if scope.is_src => self.ctx.matches(req, exc) && v0 > 0.,
+            ModKey::IgniteSpreadRadius if target == TargetSel::SelfItem => {
+                !scope.is_squire_pkt && v0 == 1.
+            }
+            ModKey::MovementPenalty if target == TargetSel::SelfItem => {
+                !scope.is_squire_pkt
+                    && v0.is_finite()
+                    && v0 != 0.
+                    && v0 > -100.
+                    && self
+                        .pack
+                        .and_then(|p| p.primary_skill_set("ReadiedStancePlayer"))
+                        .is_some_and(|s| s.constant(super::ACTION_MOVEMENT) < 0.)
+            }
             ModKey::IgniteSpreadRadius if scope.is_src => {
                 ((!self.build.deals_no_damage && self.build.can_hit())
                     || self.build.base_ignite_dps > 0.)
@@ -857,8 +930,30 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::LocalWeaponPurifyPct if target == TargetSel::SelfItem => {
                 !scope.is_squire_pkt && roll >= 0.
             }
-            ModKey::Flag(FlagId::GrantExecutioner | FlagId::DestroyOnKill) => {
-                !scope.is_src && v0 == 1.
+            ModKey::Flag(
+                FlagId::GrantExecutioner
+                | FlagId::DestroyOnKill
+                | FlagId::BleedEffectToBloodGround
+                | FlagId::FasterBurnAppliesToSpread,
+            ) => !scope.is_src && v0 == 1.,
+            ModKey::BuriedBladeTriggerLimit => {
+                v0 >= 1.
+                    && v0.fract() == 0.
+                    && (!scope.is_src
+                        || has_type("CreatesBuriedBlades")
+                        || has_type("BuriedBlade")
+                        || (!self.build.deals_no_damage
+                            && self.ctx.matches(
+                                TagMask::SLAM,
+                                TagMask::TOTEM | TagMask::TRIGGERED | TagMask::PROXY,
+                            )))
+            }
+            ModKey::JaggedGroundChance => {
+                is_pos_finite(roll)
+                    && (!scope.is_src
+                        || (!self.build.deals_no_damage
+                            && self.ctx.matches(TagMask::SLAM, TagMask::NONE)
+                            && !has_type("CannotCreateJaggedGround")))
             }
             ModKey::Flag(FlagId::DoubleAdaptationEffect) => !scope.is_src && (v0 == 0. || v0 == 1.),
             ModKey::Adaptation(AdaptationStat::GainOnHit) => is_pos_finite(roll),
@@ -1687,7 +1782,11 @@ pub(crate) fn has_puppet_consumer(
 pub(crate) fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
     use TagMask as TM;
     let mut ctx = if build.weapons.iter().any(|w| w.slot == weapon_slot) {
-        TM::WEAPON
+        if weapon_slot == SlotKind::WeaponMain {
+            TM::WEAPON | TM::MAIN_HAND
+        } else {
+            TM::WEAPON
+        }
     } else {
         TM::NONE
     };

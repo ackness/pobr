@@ -371,9 +371,10 @@ impl StatSnapshot {
                 value.floor().clamp(0., super::CRITICAL_WEAKNESS_LIMIT)
             }
             ScenarioVar::CorpsesConsumedOnUse => value.floor().clamp(0., 10.),
-            ScenarioVar::SacrificialFlames | ScenarioVar::ElementalSkillsUsedLastEightSeconds => {
-                value.floor().clamp(0., 3.)
-            }
+            ScenarioVar::SacrificialFlames
+            | ScenarioVar::ElementalSkillsUsedLastEightSeconds
+            | ScenarioVar::WhirlwindStages => value.floor().clamp(0., 3.),
+            ScenarioVar::EarthenPillars => value.floor().max(0.),
             ScenarioVar::NearbyBuriedBlades => value.floor().clamp(0., 5.),
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,

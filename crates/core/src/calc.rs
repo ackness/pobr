@@ -626,6 +626,7 @@ pub(crate) struct HandHit {
     pub ctx: TagMask,
     pub local_aps: f64,
     pub local_bleed_chance: f64,
+    pub local_ignite_spread_dm: f64,
     pub always_ignite: bool,
     pub ignore_poison_cap: bool,
     pub base_poison_dps: f64,
@@ -937,6 +938,18 @@ fn settle_pre_hit_state(
     );
 
     let rage_left = snap.check_requirements(&actors.mods);
+    let player = actors.mods.view(TargetSel::Player, snap);
+    if let Some(limit) = resolved.limit
+        && ctx.matches(TagMask::SLAM | TagMask::FISSURE, TagMask::NONE)
+        && let Some(&raw) = snap.vars.get(&ScenarioVar::EarthenPillars)
+    {
+        let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
+        let max_pillars = player.skill_limit(skill_tags, limit);
+        snap.vars.insert(
+            ScenarioVar::EarthenPillars,
+            raw.floor().clamp(0., max_pillars),
+        );
+    }
     let player = actors.mods.view(TargetSel::Player, snap);
     let det_base = player.base(ModKey::DetonationTime, ctx);
     if det_base > 0. {
@@ -1271,10 +1284,29 @@ pub(crate) fn evaluate_pipeline(
     };
     rates.cooldown.report("interval_seconds", &mut put);
     player.glory(ctx, put);
+    let ready_mult = actors.readied_stance_penalty_mult();
     if let Some(&(base, _)) = resolved.active_skill_stats.get(ACTION_MOVEMENT) {
+        let local_mult = if skill_tags.contains(TagMask::READIED_STANCE) {
+            ready_mult.unwrap_or(1.)
+        } else {
+            1.
+        };
         skill_use.insert(
             "opening_movement_speed_pct".into(),
-            player.opening_speed(skill_tags, survival.movement_speed, base),
+            player.opening_speed(skill_tags, survival.movement_speed, base * local_mult),
+        );
+    }
+    if let Some(mult) = ready_mult
+        && !skill_tags.contains(TagMask::READIED_STANCE)
+        && let Some(stance) = pack.and_then(|p| p.primary_skill_set("ReadiedStancePlayer"))
+    {
+        skill_use.insert(
+            "readied_stance_movement_speed_pct".into(),
+            player.opening_speed(
+                TagMask::CHANNEL | TagMask::READIED_STANCE,
+                survival.movement_speed,
+                stance.constant(ACTION_MOVEMENT) * mult,
+            ),
         );
     }
     let melee_range = compute_melee_range(build, &actors, player, ctx, &mut skill_use);
@@ -1730,6 +1762,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "UsedByProxy" => TM::PROXY,
             "Slam" => TM::SLAM,
             "CreatesFissure" => TM::FISSURE,
+            "ReadiedStance" => TM::READIED_STANCE,
             "ComboStacking" => TM::COMBO,
             "Orb" => TM::ORB,
             "Storm" => TM::STORM,
@@ -1765,6 +1798,11 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
 pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
     use TagMask as TM;
     let mut ctx = skill_types_to_mask(&build.active_skill_types) | build.skill_tags;
+    if crate::resolve::has_ci(&build.active_skill_types, "CreatesGroundEffect")
+        && !crate::resolve::has_ci(&build.active_skill_types, "Hit")
+    {
+        ctx |= TM::GROUND;
+    }
     if build.trigger_group.is_some() {
         ctx |= TM::TRIGGERED;
     }
@@ -2067,6 +2105,7 @@ fn stage3_hand_hits(
             ctx,
             local_aps: aps,
             local_bleed_chance: w.lw.bleed_chance,
+            local_ignite_spread_dm: w.lw.ignite_spread_dm,
             always_ignite: w.lw.always_ignite,
             ignore_poison_cap: w.ignore_poison_cap,
             base_poison_dps: w.base_poison_dps,

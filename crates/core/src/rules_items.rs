@@ -216,6 +216,7 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_weapon_implicit_strikes_are_vampirically_boosted_once_every_x_ms", K::VampiricBoostInterval, MILLISECONDS, TM::STRIKE),
         ("local_weapon_range_+", K::MeleeRange, FLAT, TM::NONE),
         ("local_+%_weapon_range", K::MeleeRange, INC, TM::NONE),
+        ("local_readied_stance_movement_speed_penalty_+%_final", K::MovementPenalty, MORE, TM::READIED_STANCE),
         ("local_weapon_no_physical_damage", K::Flag(F::LocalWeaponNoPhys), FLAG, TM::NONE),
         ("local_always_hit", K::Flag(F::AlwaysHit), FLAG, TM::NONE),
         ("local_weapon_accuracy_is_unaffected_by_distance", K::Flag(F::NoAccuracyPenalty), FLAG, TM::NONE),
@@ -249,7 +250,19 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_always_ignite_on_full_life", K::Flag(F::AlwaysIgnite), FLAG, TM::ATTACK, C::EnemyFullLife),
         ("local_hits_with_this_weapon_inflict_X_impales_against_frozen_enemies", K::ImpalesOnHit, FLAT, TM::ATTACK, C::EnemyFrozen),
         ("local_display_socketed_gems_damage_+%_final_while_on_low_life", K::Unmodeled, MORE, TM::NONE, C::OnLowLife),
-    ])
+    ])?;
+    reg.register_single(
+        "local_ignite_proliferation_radius",
+        vec![modifier(
+            T::SelfItem,
+            K::IgniteSpreadRadius,
+            FLAT,
+            TM::IGNITE,
+            TM::NONE,
+            ValueExpr::Const(20.),
+            vec![],
+        )],
+    )
 }
 
 #[rustfmt::skip]
@@ -829,6 +842,10 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
     ])?;
     reg.register_single("ignite_proliferation_radius_15", vec![
         modifier(T::Player, K::IgniteSpreadRadius, FLAT, TM::IGNITE, TM::NONE, ValueExpr::Const(15.), vec![]),
+    ])?;
+    reg_all(reg, T::Player, &[
+        ("slams_create_jagged_ground_chance_%", K::JaggedGroundChance, PERCENT, TM::SLAM),
+        ("ignite_faster_burn_%_applies_to_ignite_proliferation_delay_ms", K::Flag(F::FasterBurnAppliesToSpread), FLAG, TM::IGNITE),
     ])?;
     reg_tagged(reg, T::Player, &[
         ("charm_gain_onslaught_during_effect", K::Flag(F::GrantOnslaught), FLAG, TM::NONE, C::CharmActive),

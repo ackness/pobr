@@ -183,6 +183,13 @@ impl super::StatSnapshot {
 }
 
 impl ModView<'_> {
+    pub(super) fn jagged_ground_slow(self) -> f64 {
+        // GameConstants.JaggedGroundMagnitude is -40%.
+        40. * self.mult(K::JaggedGroundEffect, T::NONE)
+            * self.mult(K::SlowPotency, T::NONE)
+            * super::enemy_debuff_mult(&self.snap.conditions)
+    }
+
     pub(crate) fn skill_limit(self, ctx: T, base: f64) -> f64 {
         (base + self.base(K::ExtraLimit, ctx)).max(0.)
     }
@@ -824,6 +831,25 @@ impl ModView<'_> {
             }
         }
         let active_types = &build.active_skill_types;
+        let chance = self.base(K::JaggedGroundChance, ctx).clamp(0., 100.);
+        let creates_jagged = chance > 0.
+            && !build.deals_no_damage
+            && !self.snap.inhibited
+            && ctx.contains(T::SLAM)
+            && !crate::resolve::has_ci(active_types, "CannotCreateJaggedGround");
+        if creates_jagged {
+            row.insert("jagged_ground_chance_pct".into(), chance);
+            row.insert("jagged_ground_slow_pct".into(), self.jagged_ground_slow());
+        }
+        let duration = if creates_jagged {
+            self.mult(K::GroundDuration, ctx | T::JAGGED_GROUND)
+        } else {
+            self.global().mult(K::GroundDuration, T::JAGGED_GROUND)
+        };
+        if creates_jagged || duration != 1. {
+            // GameConstants.JaggedGroundBaseDurationMs is 4000.
+            row.insert("jagged_ground_duration_seconds".into(), 4. * duration);
+        }
         if !self.snap.inhibited
             && ctx.matches(T::SPELL, T::INDIRECT)
             && !crate::resolve::has_ci(active_types, "Persistent")
@@ -905,7 +931,10 @@ impl ModView<'_> {
         if radius > 0. && seconds > 0. {
             put(
                 "chilled_ground_on_freeze_radius_m",
-                super::area_radius(radius, self.mult(K::AreaOfEffect, ctx | T::AREA)),
+                super::area_radius(
+                    radius,
+                    self.mult(K::AreaOfEffect, ctx | T::AREA | T::GROUND),
+                ),
             );
             put("chilled_ground_on_freeze_seconds", seconds * ground_dur);
         }

@@ -310,6 +310,7 @@ impl Hit {
 struct ProjectedHand {
     ctx: T,
     local_bleed: f64,
+    local_ignite_spread_dm: f64,
     hit: crate::calc::hit::ResolvedHit,
 }
 
@@ -511,11 +512,17 @@ impl BuffInput {
                 *sum += damage;
             }
             let ign_ctx = ctx | T::IGNITE.ailment_ctx();
-            can_ignite |= can_inflict_ailment(p, ctx, T::IGNITE, &hit)
+            let hand_can_ignite = can_inflict_ailment(p, ctx, T::IGNITE, &hit)
                 && p.mult(K::AilmentChance, ign_ctx) > 0.;
+            can_ignite |= hand_can_ignite;
             hands.push(ProjectedHand {
                 ctx,
                 local_bleed: hand.lw.bleed_chance,
+                local_ignite_spread_dm: if hand_can_ignite {
+                    hand.lw.ignite_spread_dm
+                } else {
+                    0.
+                },
                 hit,
             });
             applied = true;
@@ -560,6 +567,9 @@ impl BuffInput {
                     "ignite_spread_radius_m".into(),
                     crate::calc::area_radius(spread_radius, area),
                 );
+                if let Some(delay) = p.ignite_spread_delay(tags) {
+                    row.insert("ignite_spread_delay_seconds".into(), delay);
+                }
             }
             applied = true;
         }
@@ -613,10 +623,19 @@ fn report_settled_buff_hit(
     row: &mut BTreeMap<String, f64>,
 ) -> bool {
     let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
-    let reject_spread = if can_ignite && let Some(radius) = p.ignite_spread_radius(tags) {
+    let local_spread_dm = hands
+        .iter()
+        .map(|h| h.local_ignite_spread_dm)
+        .fold(0.0_f64, f64::max);
+    let reject_spread = if can_ignite
+        && let Some(radius) = p.ignite_spread_radius_with_local(tags, local_spread_dm)
+    {
         row.entry("ignite_spread_radius_m".into())
             .and_modify(|r| *r = r.max(radius))
             .or_insert(radius);
+        if let Some(delay) = p.ignite_spread_delay(tags) {
+            row.insert("ignite_spread_delay_seconds".into(), delay);
+        }
         false
     } else {
         affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx())

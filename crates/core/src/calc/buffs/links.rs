@@ -304,7 +304,8 @@ impl LocalBonuses {
     }
 
     pub(super) fn detail(&mut self, id: &str, value: f64, set: &SkillStatSetRecord) -> bool {
-        let Some((name, unit)) = crate::plugins::detail(id) else {
+        // Buff links have no selected infusion part.
+        let Some((name, unit)) = crate::plugins::detail(id, value, false) else {
             return false;
         };
         if name == "cooldown_bypass_rage"

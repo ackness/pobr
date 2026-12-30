@@ -122,8 +122,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         * enemy_debuff_mult(&snap.conditions);
     let jagged_eff = p.mult(K::JaggedGroundEffect, T::NONE);
     let jagged_slow = if jagged_eff != 1. {
-        // GameConstants.JaggedGroundMagnitude = -40%.
-        40. * jagged_eff * p.mult(K::SlowPotency, T::NONE) * enemy_debuff_mult(&snap.conditions)
+        p.jagged_ground_slow()
     } else {
         0.
     };

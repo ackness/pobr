@@ -1599,3 +1599,224 @@ fn volatility_on_abyssal_wasting_kill_grants_volatile_power_extra_chaos() {
         base.metrics[&MainHandAvgHit] * 3.0,
     );
 }
+
+#[test]
+fn wave5c_blood_ground_coagulation_and_local_ignite_spread_rate() {
+    use pobr_core::SlotKind::{WeaponMain, WeaponOff};
+
+    // 1. Blood Ground + Coagulation (passive 9290: +20% more Ground Surface AoE,
+    //    Increases/Reductions to Bleeding Magnitude also apply to Blood Ground Physical DoT).
+    for (skill_id, set_idx) in [
+        ("BladePlungePlayer", 3u8),
+        ("TriggeredSandDiskBloodGroundPlayer", 0u8),
+    ] {
+        let mut bg = BuildSpec {
+            skill_set_index: set_idx,
+            ..common::skill(skill_id, 20)
+        };
+        if skill_id == "TriggeredSandDiskBloodGroundPlayer" {
+            common::set_var(&mut bg, pobr_core::ScenarioVar::TriggerRate, 1.0);
+        }
+        let r_base = pack_eval(bg.clone(), &[CombinedDps, AreaOfEffect]);
+        if skill_id == "TriggeredSandDiskBloodGroundPlayer" {
+            assert_complete(&r_base);
+        }
+        let base_dot = r_base.skill_use["physical_dot_dps"];
+        assert!(base_dot > 0.);
+        approx(r_base.metrics[&AreaOfEffect], 100.);
+
+        // Allocate passive 9290 (`Coagulation`) and add +50% bleed inc, +30% generic ailment inc,
+        // +50% MORE bleed magnitude (Deep Cuts), and +100% critical damaging ailment inc.
+        // Only unconditional/non-crit Inc applies: 1 + (50 + 30) / 100 = 1.80x DoT, and 120% Ground AoE.
+        bg.allocated_passives = vec![9290];
+        bg.packets.push(jewellery(
+            "bleed-mods",
+            &[
+                ("bleeding_effect_+%", 50.),
+                ("ailment_effect_+%", 30.),
+                ("support_deep_cuts_bleeding_effect_+%_final", 50.),
+                ("critical_hit_damaging_ailment_effect_+%", 100.),
+            ],
+        ));
+        let r_coag = pack_eval(bg, &[CombinedDps, AreaOfEffect]);
+        common::assert_same_unsupported(&r_coag, &r_base);
+        approx(r_coag.metrics[&AreaOfEffect], 120.);
+        approx(r_coag.skill_use["physical_dot_dps"], base_dot * 1.80);
+        approx(
+            r_coag.metrics[&CombinedDps],
+            r_coag.skill_use["physical_dot_dps"],
+        );
+    }
+
+    // Non-blood-ground Physical DoT and non-ground skills do NOT receive Blood Ground scaling or Ground Surface AoE.
+    let mut plain_phys_dot = BuildSpec {
+        allocated_passives: vec![9290],
+        packet_targets: [("active_skill:plain-dot".into(), 13)].into(),
+        packets: vec![
+            common::skill_pkt(
+                "active_skill:plain-dot",
+                "PlainDot",
+                &[("base_physical_damage_to_deal_per_minute", 6000.)],
+            ),
+            jewellery("bleed-inc", &[("bleeding_effect_+%", 100.)]),
+        ],
+        ..Default::default()
+    };
+    let r_plain_dot = checked(pack_eval(
+        plain_phys_dot.clone(),
+        &[CombinedDps, AreaOfEffect],
+    ));
+    approx(r_plain_dot.skill_use["physical_dot_dps"], 100.);
+    approx(r_plain_dot.metrics[&AreaOfEffect], 100.);
+    plain_phys_dot.active_skill_types = vec!["CreatesGroundEffect".into()];
+    approx(
+        checked(pack_eval(plain_phys_dot, &[AreaOfEffect])).metrics[&AreaOfEffect],
+        120.,
+    );
+
+    // 2. Local Ignite proliferation (`local_ignite_proliferation_radius` = 1 -> 2.0m on striking weapon)
+    //    and faster burn delay (`ignite_faster_burn_%_applies_to_ignite_proliferation_delay_ms` -> 0.5s / speed).
+    let base_hand = |slot| pobr_core::WeaponSpec {
+        slot,
+        base_aps: 1.,
+        ..Default::default()
+    };
+    let local_fire_pkt = |id: &str, slot, with_spread: bool| {
+        let mut stats = vec![
+            ("local_minimum_added_fire_damage", 100., true),
+            ("local_maximum_added_fire_damage", 100., true),
+        ];
+        if with_spread {
+            stats.push(("local_ignite_proliferation_radius", 1., true));
+        }
+        common::entity_item_pkt(id, slot, "", true, &stats)
+    };
+    let mut tribal = BuildSpec {
+        weapons: vec![base_hand(WeaponMain)],
+        packets: vec![
+            local_fire_pkt("tribal-local", WeaponMain, true),
+            jewellery(
+                "tribal-global",
+                &[
+                    (
+                        "ignite_faster_burn_%_applies_to_ignite_proliferation_delay_ms",
+                        1.,
+                    ),
+                    ("faster_burn_%", 100.),
+                ],
+            ),
+        ],
+        ..Default::default()
+    };
+    tribal.scenario.enemy_ailment_threshold = Some(100.);
+    let r_tribal = checked(eval_build(tribal.clone(), &[IgniteDps]));
+    approx(r_tribal.skill_use["ignite_spread_radius_m"], 2.0);
+    approx(r_tribal.skill_use["ignite_spread_delay_seconds"], 0.25);
+
+    // Combining 2.0m local spread with 1.5m global spread takes max (2.0m), scaled by +44% AoE (sqrt(1.44) = 1.2 -> 2.4m).
+    let mut tribal_aoe = tribal.clone();
+    tribal_aoe.packets.push(jewellery(
+        "aoe-and-15",
+        &[
+            ("ignite_proliferation_radius_15", 1.),
+            ("base_skill_area_of_effect_+%", 44.),
+        ],
+    ));
+    let r_tribal_aoe = checked(eval_build(tribal_aoe, &[IgniteDps]));
+    approx(r_tribal_aoe.skill_use["ignite_spread_radius_m"], 2.4);
+
+    // Dual-wield hand isolation: if WeaponMain with local spread deals only Physical (0 Ignite contribution)
+    // and WeaponOff deals Fire without local spread, the off-hand hit does NOT borrow WeaponMain's local spread.
+    let mut dw_isolated = BuildSpec {
+        weapons: vec![main_hand(100., 1., 0.), base_hand(WeaponOff)],
+        packets: vec![
+            common::local_roll(
+                "mh-local",
+                WeaponMain,
+                "local_ignite_proliferation_radius",
+                1.,
+            ),
+            local_fire_pkt("oh-fire", WeaponOff, false),
+        ],
+        ..Default::default()
+    };
+    dw_isolated.scenario.enemy_ailment_threshold = Some(100.);
+    let r_dw_iso = checked(eval_build(dw_isolated, &[IgniteDps]));
+    assert!(r_dw_iso.metrics[&IgniteDps] > 0.);
+    assert!(!r_dw_iso.skill_use.contains_key("ignite_spread_radius_m"));
+    assert!(
+        !r_dw_iso
+            .skill_use
+            .contains_key("ignite_spread_delay_seconds")
+    );
+
+    // Spell isolation: a Fire Spell while holding the local-spread weapon does NOT inherit weapon-local Ignite spread.
+    let mut spell_iso = BuildSpec {
+        spell_base: Some(spell(&[Fire], 100.)),
+        weapons: vec![base_hand(WeaponMain)],
+        packets: vec![local_fire_pkt("mh-local", WeaponMain, true)],
+        ..Default::default()
+    };
+    spell_iso.scenario.enemy_ailment_threshold = Some(100.);
+    let r_spell_iso = checked(eval_build(spell_iso, &[IgniteDps]));
+    assert!(!r_spell_iso.skill_use.contains_key("ignite_spread_radius_m"));
+
+    // Active Flamewalker Ignited Ground buff also reports scaled `ignite_spread_delay_seconds` when faster-burn spread is active.
+    let mut fw_delay = spell_build(
+        &[Fire],
+        100.,
+        &[
+            (
+                "ignite_faster_burn_%_applies_to_ignite_proliferation_delay_ms",
+                1.,
+            ),
+            ("faster_burn_%", 100.),
+        ],
+    );
+    fw_delay.active_buffs.push(("FlamewalkerPlayer".into(), 19));
+    let r_fw_delay = checked(pack_eval(fw_delay, &[MainHandAvgHit]));
+    approx(
+        r_fw_delay.buff_stats["FlamewalkerPlayer"]["ignite_spread_radius_m"],
+        2.0,
+    );
+    approx(
+        r_fw_delay.buff_stats["FlamewalkerPlayer"]["ignite_spread_delay_seconds"],
+        0.25,
+    );
+
+    // Non-weapon, Squire, and invalid-value `local_ignite_proliferation_radius` fail closed as `unexecuted_mod_key`.
+    let mut bad_squire = physical(100.);
+    bad_squire.squire_weapons.push(base_hand(WeaponMain));
+    bad_squire.packet_targets.insert("sq-spread".into(), 2);
+    bad_squire.packets.push(common::local_roll(
+        "sq-spread",
+        WeaponMain,
+        "local_ignite_proliferation_radius",
+        1.,
+    ));
+    common::assert_rejected_stat(
+        &eval_build(bad_squire, &[IgniteDps]),
+        "unexecuted_mod_key",
+        "local_ignite_proliferation_radius",
+    );
+
+    let bad_ring = spell_build(&[Fire], 100., &[("local_ignite_proliferation_radius", 1.)]);
+    common::assert_rejected_stat(
+        &eval_build(bad_ring, &[IgniteDps]),
+        "unexecuted_mod_key",
+        "local_ignite_proliferation_radius",
+    );
+
+    let mut bad_val = physical(100.);
+    bad_val.packets.push(common::local_roll(
+        "bad-local-spread",
+        WeaponMain,
+        "local_ignite_proliferation_radius",
+        2.,
+    ));
+    common::assert_rejected_stat(
+        &eval_build(bad_val, &[IgniteDps]),
+        "unexecuted_mod_key",
+        "local_ignite_proliferation_radius",
+    );
+}

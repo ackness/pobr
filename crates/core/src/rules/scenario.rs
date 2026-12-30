@@ -394,6 +394,8 @@ pub enum ScenarioVar {
     LightningAdaptations,
     AttritionSeconds,
     EsLostToHitsRecently,
+    WhirlwindStages,
+    EarthenPillars,
 }
 
 impl ScenarioVar {

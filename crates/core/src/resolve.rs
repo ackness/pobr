@@ -361,15 +361,32 @@ fn part_flag(
             && owner.is_some_and(|s| has_ci(&s.implicit_stats, id))
 }
 
+fn is_blood_ground_set(
+    set: &crate::SkillStatSetRecord,
+    owner: Option<&crate::SkillStatSetRecord>,
+) -> bool {
+    const ART: &str = "ground_blood_art_variation";
+    set.constant(ART) == 1020.0
+        || (!set.is_primary
+            && !has_ci(&set.ignored_stats, ART)
+            && owner.is_some_and(|s| s.constant(ART) == 1020.0))
+        || part_flag(set, owner, "is_blood_ground_effect_dot")
+        || part_flag(set, owner, "is_triggered_sand_disk_blood_ground")
+}
+
 fn dot_tags(set: &crate::SkillStatSetRecord, owner: Option<&crate::SkillStatSetRecord>) -> TagMask {
-    [
+    let mut tags = [
         (SPELL_DOT, TagMask::SPELL),
         (PROJECTILE_DOT, TagMask::PROJECTILE),
         (AREA_HIT, TagMask::AREA),
     ]
     .into_iter()
     .filter(|(id, _)| part_flag(set, owner, id))
-    .fold(TagMask::NONE, |mask, (_, tag)| mask | tag)
+    .fold(TagMask::NONE, |mask, (_, tag)| mask | tag);
+    if is_blood_ground_set(set, owner) {
+        tags |= TagMask::BLOOD_GROUND;
+    }
+    tags
 }
 
 const AREA_HIT: &str = "is_area_damage";
@@ -1368,9 +1385,11 @@ impl<'a> ResolveCtx<'a> {
         // Spatial and movement parameters belong to the selected skill, not the character.
         // Keep separate names for a minion and its owner's simultaneous active skill.
         let minion = id.starts_with("minion_skill:");
+        let consumes_infusion = has_ci(&self.out.active_skill_types, "ConsumesInfusion");
         if minion || id.starts_with("active_skill:") {
             slots.retain(|s| {
-                let detail = !minion && crate::plugins::detail(&s.stat_id).is_some();
+                let detail = !minion
+                    && crate::plugins::detail(&s.stat_id, s.value, consumes_infusion).is_some();
                 if !detail
                     && !(minion && s.stat_id == "base_skill_effect_duration")
                     && !matches!(
@@ -2252,6 +2271,12 @@ impl<'a> ResolveCtx<'a> {
             // Some spells pair a primary hit with a separate debuff on the same target.
             if native_dot {
                 out.skill_dot_tags = dot_tags(set, owner);
+                // A skill can create ground on a different part. Keep its hit radius independent.
+                if out.skill_dot_tags.contains(TagMask::BLOOD_GROUND)
+                    || (effect_only && has_ci(&out.active_skill_types, "CreatesGroundEffect"))
+                {
+                    out.skill_tags |= TagMask::GROUND;
+                }
             }
             if rec.set_index == 0
                 && out.spell_base.is_some()
@@ -2301,9 +2326,13 @@ impl<'a> ResolveCtx<'a> {
                     out.resolved_slots += 1;
                     return false;
                 }
-                if s.stat_id == "is_sand_disk_stat_set"
-                    && s.value == 1.
-                    && native("is_sand_disk_stat_set")
+                if matches!(
+                    s.stat_id.as_str(),
+                    "is_sand_disk_stat_set"
+                        | "is_triggered_sand_disk_blood_ground"
+                        | "is_blood_ground_effect_dot"
+                ) && s.value == 1.
+                    && native(&s.stat_id)
                 {
                     out.resolved_slots += 1;
                     return false;

@@ -226,6 +226,8 @@ pub enum FlagId {
     SpellsCostEs,
     Feral,
     DotCannotBypassEs,
+    BleedEffectToBloodGround,
+    FasterBurnAppliesToSpread,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -526,6 +528,7 @@ pub enum ModKey {
     ElementalGroundGainPct,
     WindGroundBoostChance,
     BuriedBladeLimit,
+    BuriedBladeTriggerLimit,
     BuriedBladeFontRadius,
     SpellCascadesPerSide,
     CascadeSideArea,
@@ -533,6 +536,7 @@ pub enum ModKey {
     SelfCorruptedBloodOnHitPct,
     SharpenedBladesDuration,
     JaggedGroundEffect,
+    JaggedGroundChance,
     FissureChance,
     BaseFissures,
     ExtraFissures,
@@ -701,6 +705,9 @@ impl ModKey {
                 return ground_actor && req == TagMask::FREEZE;
             }
             Self::GroundRadius => return false,
+            Self::GroundDuration if req == TagMask::JAGGED_GROUND => {
+                return target == TargetSel::Player && mode == AggMode::Inc;
+            }
             Self::GroundDuration => {
                 return ground_actor
                     && matches!(mode, AggMode::Inc | AggMode::More)
@@ -1072,6 +1079,8 @@ impl ModKey {
                 }
                 Self::ImpalesOnHit => mode == AggMode::Base,
                 Self::VampiricBoostInterval => mode == AggMode::Base && req == TagMask::STRIKE,
+                Self::MovementPenalty => mode == AggMode::More && req == TagMask::READIED_STANCE,
+                Self::IgniteSpreadRadius => mode == AggMode::Base && req == TagMask::IGNITE,
                 _ => false,
             },
             TargetSel::Player | TargetSel::SupportedSkill | TargetSel::BuffOwner => match self {
@@ -1080,6 +1089,8 @@ impl ModKey {
                 Self::SandDiskArea | Self::JaggedGroundEffect => {
                     matches!(mode, AggMode::Inc | AggMode::More)
                 }
+                Self::BuriedBladeTriggerLimit => mode == AggMode::Base && req == TagMask::NONE,
+                Self::JaggedGroundChance => mode == AggMode::Base && req == TagMask::SLAM,
                 Self::FrenzyOnParryConsume
                 | Self::ExtraChargesConsumed
                 | Self::DefaultStanceAttackTime
@@ -1096,7 +1107,10 @@ impl ModKey {
                 | Self::SelfCorruptedBloodOnHitPct
                 | Self::SharpenedBladesDuration
                 | Self::ManaWaveRegenPct => mode == AggMode::Base,
-                Self::Flag(FlagId::SimultaneousWhenAmbushing) => req == TagMask::NONE,
+                Self::Flag(
+                    FlagId::SimultaneousWhenAmbushing | FlagId::BleedEffectToBloodGround,
+                ) => req == TagMask::NONE,
+                Self::Flag(FlagId::FasterBurnAppliesToSpread) => req == TagMask::IGNITE,
                 _ => true,
             },
         }

@@ -228,6 +228,8 @@ const variables = {
   seconds_since_ancestral_boost: ["Since last Ancestral Boost (s, blank if ready)", "距上次先祖加持（秒，就绪留空）", "距上次先祖強化（秒，就緒留空）"],
   seconds_since_vampiric_boost: ["Since last Vampiric Boost (s, blank if ready)", "距上次吸血加持（秒，就绪留空）", "距上次吸血強化（秒，就緒留空）"],
   nearby_buried_blades: ["Supported Buried Blades within 2 m (0–5)", "2 米内受辅助的埋葬之刃数量（0–5）", "2 公尺內受輔助的埋葬之刃數量（0–5）", { max: 5, step: 1 }],
+  whirlwind_stages: ["Consumed Whirlwind stages (0–3)", "消耗的旋风斩阶段数（0–3）", "消耗的旋風斬階段數（0–3）", { ...count, max: 3 }],
+  earthen_pillars: ["Active Earthen Pillars", "在场的土柱数量", "在場的土柱數量", count],
   sharpened_blades_stacks: ["Honed Edge stacks (Sharpened Blades)", "磨砺刀锋层数", "磨礪刀鋒層數", { max: 3, step: 1 }],
   seconds_since_rare_heavy_stun: ["First attack after heavy stunning a rare or unique (s)", "重晕稀有或传奇敌人后至首次攻击（秒）", "重暈稀有或傳奇敵人後至首次攻擊（秒）"],
   seconds_since_parry_consumed: ["First Strike or Slam after consuming Parried (s)", "消耗被招架后至首次打击或猛击（秒）", "消耗受招架後至首次打擊或重擊（秒）"],

@@ -1723,6 +1723,11 @@ export const messages = {
     "其他敵人的擴散擊中總秒傷",
   ],
   "local.opening_movement_speed_pct": ["Movement at the start of use", "起手时移动速度", "起手時移動速度"],
+  "local.readied_stance_movement_speed_pct": [
+    "Movement speed in Ready Stance",
+    "预备姿态下移动速度",
+    "準備姿態下移動速度",
+  ],
   "local.surge_on_crit_pct": ["Arcane Surge chance on critical hit", "暴击获得秘术增强的几率", "暴擊獲得秘能波動的機率"],
   "local.surge_mana_threshold": ["Mana spent for Arcane Surge", "秘术增强所需魔力消耗", "秘能波動所需魔力消耗"],
   "local.linked_surge_mana_threshold": [
@@ -2354,6 +2359,11 @@ export const messages = {
     "点燃扩散半径（米）",
     "點燃擴散半徑（公尺）",
   ],
+  "local.ignite_spread_delay_seconds": [
+    "Ignite spread delay (s)",
+    "点燃扩散延迟（秒）",
+    "點燃擴散延遲（秒）",
+  ],
   "local.ignite_chance_pct": [
     "Chance to Ignite on hit",
     "击中点燃几率",
@@ -2909,6 +2919,11 @@ export const messages = {
     "埋葬之刃数量上限",
     "埋葬之刃數量上限",
   ],
+  "local.buried_blade_trigger_limit": [
+    "Maximum Buried Blades triggered per use",
+    "单次技能最多触发埋葬之刃数",
+    "單次技能最多觸發埋葬之刃數",
+  ],
   "local.buried_blade_font_radius_m": [
     "Buried Blade font radius (m)",
     "埋葬之刃强化光环半径（米）",
@@ -2953,6 +2968,16 @@ export const messages = {
     "Jagged Ground movement slow",
     "锯齿地面移动减速",
     "鋸齒地面移動減速",
+  ],
+  "local.jagged_ground_chance_pct": [
+    "Chance to create Jagged Ground",
+    "生成锯齿地面几率",
+    "生成鋸齒地面機率",
+  ],
+  "local.jagged_ground_duration_seconds": [
+    "Jagged Ground duration (s)",
+    "锯齿地面持续时间（秒）",
+    "鋸齒地面持續時間（秒）",
   ],
   "local.cannot_apply_parried": [
     "Cannot apply Parried",
@@ -3050,6 +3075,21 @@ export const messages = {
     "擊殺時擴散詛咒的目標數",
   ],
   "local.twister_base_speed_mps": ["Base twister speed (m/s)", "旋风基础速度（米/秒）", "旋風基礎速度（公尺/秒）"],
+  "local.multiple_charges_per_action": [
+    "Can add multiple charges per action",
+    "单次动作可叠加多层充能",
+    "單次動作可疊加多層充能",
+  ],
+  "local.infused_projectile_acceleration": [
+    "Infused projectile acceleration",
+    "灌注投射物加速度",
+    "灌注投射物加速度",
+  ],
+  "local.infused_ignited_ground_interval_seconds": [
+    "Infused Ignited Ground interval (s)",
+    "灌注点燃地面生成间隔（秒）",
+    "灌注點燃地面生成間隔（秒）",
+  ],
   "local.bounce_check_angle_degrees": ["Bounce check angle (°)", "反弹检测角度（度）", "反彈偵測角度（度）"],
   "local.minimum_projectile_spread_degrees": ["Minimum projectile separation (°)", "投射物最小夹角（度）", "投射物最小夾角（度）"],
   "local.storm_travel_speed_mps": [

@@ -11,8 +11,15 @@ use crate::rules::{
 pub(crate) const CORPSES: &str = "volatile_dead_base_number_of_corpses_to_consume";
 
 // These native offsets describe events within a use. They do not set repeat speed.
-pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
+pub(crate) fn detail(
+    id: &str,
+    value: f64,
+    infused: bool,
+) -> Option<(&'static str, crate::UnitKind)> {
     use crate::UnitKind::{Decimetres, Flat, Milliseconds, PercentPoints};
+    if !value.is_finite() {
+        return None;
+    }
     Some(match id {
         "infernal_cry_explosion_delay_ms" => ("combust_delay_seconds", Milliseconds),
         "base_warcry_echo_X_times" => ("warcry_echoes", Flat),
@@ -79,6 +86,15 @@ pub(crate) fn detail(id: &str) -> Option<(&'static str, crate::UnitKind)> {
         }
         "enduring_legacy_base_spirit_reservation_per_socketed_banner" => {
             ("spirit_per_socketed_banner", Flat)
+        }
+        "skill_can_add_multiple_charges_per_action" if value == 1. => {
+            ("multiple_charges_per_action", Flat)
+        }
+        "ball_lightning_infused_acceleration" if infused && value != 0. => {
+            ("infused_projectile_acceleration", Flat)
+        }
+        "ball_lightning_infused_burning_ground_interval_ms" if infused && value > 0. => {
+            ("infused_ignited_ground_interval_seconds", Milliseconds)
         }
         _ => return None,
     })
@@ -356,6 +372,18 @@ impl SkillUse {
         if font_radius > 0. {
             put("buried_blade_font_radius_m", font_radius);
         }
+        let triggers_buried_blades = crate::resolve::has_ci(types, "CreatesBuriedBlades")
+            || crate::resolve::has_ci(types, "BuriedBlade")
+            || (!build.deals_no_damage && ctx.matches(T::SLAM, T::TOTEM | T::TRIGGERED | T::PROXY));
+        if triggers_buried_blades
+            && let Some(cap) = p
+                .entries(K::BuriedBladeTriggerLimit, ctx)
+                .filter_map(|e| p.entry_value(e))
+                .filter(|&n| n >= 1.)
+                .reduce(f64::min)
+        {
+            put("buried_blade_trigger_limit", cap);
+        }
         let cascades = p.base(K::SpellCascadesPerSide, ctx);
         if cascades > 0. {
             put("cascades_per_side", cascades);
@@ -389,8 +417,14 @@ impl SkillUse {
         if hits > 0. {
             put("object_hit_limit", hits);
         }
+        let infused = build
+            .skill_costs
+            .as_ref()
+            .and_then(|c| c.infusion)
+            .is_some_and(|t| t != T::NONE)
+            && !s.inhibited;
         for (id, &(v, _)) in params {
-            if let Some((name, unit)) = detail(id) {
+            if let Some((name, unit)) = detail(id, v, infused) {
                 put(name, unit.normalize(v));
             }
         }

@@ -197,6 +197,32 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
                 tags: vec![],
             },
         ],
+    )?;
+    reg.register_multi(
+        vec![
+            "twister_consumes_wind_storm".into(),
+            "twister_damage_+%_final_per_whirling_slash_stage".into(),
+        ],
+        vec![
+            modifier(
+                T::SupportedSkill,
+                K::ExtraProjectiles,
+                FLAT,
+                TM::PROJECTILE,
+                TM::NONE,
+                ValueExpr::Slot(0),
+                vec![Tag::per_var(V::WhirlwindStages, 1.)],
+            ),
+            modifier(
+                T::SupportedSkill,
+                K::Damage,
+                MORE,
+                TM::PROJECTILE,
+                TM::NONE,
+                ValueExpr::Slot(1),
+                vec![Tag::per_var(V::WhirlwindStages, 1.)],
+            ),
+        ],
     )
 }
 
@@ -418,6 +444,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("generic_knockback_distance_limit", K::KnockbackLimit, (M::Base, U::Decimetres), TM::NONE),
         ("lightning_arrow_maximum_number_of_extra_targets", K::LightningArrowTargets, FLAT, TM::PROJECTILE),
         ("melee_strike_bonus_attack_distance", K::MeleeRange, FLAT, TM::MELEE),
+        ("main_hand_weapon_range_+", K::MeleeRange, FLAT, TM::MAIN_HAND),
         ("support_arms_length_knockback_distance_+%_final", K::KnockbackDistance, MORE, TM::NONE),
         ("support_focus_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("support_ritual_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
@@ -471,6 +498,16 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("spell_skill_%_chance_to_fire_8_additional_projectiles_in_nova", K::ExtraVolleyChance(8), PERCENT, TM::SPELL),
         ("cannot_consume_infusions", K::Flag(F::CannotConsumeInfusion), FLAG, TM::NONE),
     ])?;
+    reg.register_single(
+        "earthshatter_damage_+%_final_per_spike",
+        vec![mt(
+            T::SupportedSkill,
+            K::HitDamage,
+            MORE,
+            TM::SLAM | TM::FISSURE,
+            vec![Tag::per_var(V::EarthenPillars, 1.)],
+        )],
+    )?;
     reg.register_single(
         "lose_%_of_life_es_and_mana_when_skill_is_used",
         vec![
