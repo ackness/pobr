@@ -185,6 +185,24 @@ export const messages = {
   ],
   "library.activeBadge": ["Active", "当前", "目前"],
   "library.namePlaceholder": ["Build name…", "BD 名称…", "流派名稱…"],
+  "library.searchPlaceholder": ["Filter builds by name, class, or skill…", "按名称、职业或技能筛选 BD…", "依名稱、職業或技能篩選流派…"],
+  "library.sortLabel": ["Sort", "排序", "排序"],
+  "library.sortUpdated": ["Recently updated", "最近修改", "最近更新"],
+  "library.sortName": ["Name", "名称", "名稱"],
+  "library.sortLevel": ["Level", "等级", "等級"],
+  "library.sortDps": ["DPS", "DPS", "DPS"],
+  "library.noMatches": ["No builds match this filter.", "没有符合筛选条件的 BD。", "沒有符合篩選條件的流派。"],
+  "library.openAction": ["Open", "打开", "開啟"],
+  "library.compareAction": ["Compare", "对比", "對比"],
+  "library.calcSummary": ["Calculate", "计算", "計算"],
+  "library.summaryPending": ["Calculating…", "计算中…", "計算中…"],
+  "library.summaryEmpty": ["Blank build", "空白构筑", "空白流派"],
+  "library.summaryHttpHint": ["Not calculated", "未计算", "未計算"],
+  "library.confirmTitle": ["Confirm action", "确认操作", "確認操作"],
+  "library.confirmCancel": ["Cancel", "取消", "取消"],
+  "library.confirmAction": ["Confirm", "确认", "確認"],
+  "library.passivesShort": ["{count} pts", "{count} 天赋", "{count} 天賦"],
+  "library.gearShort": ["{count} gear", "{count} 装备", "{count} 裝備"],
 
   /* Enemy Tiers */
   "enemyTier.custom": ["Custom", "自定义", "自訂"],
@@ -1194,6 +1212,13 @@ export const messages = {
   "compare.passivesRemoved": ["-{count} removed", "-{count} 移除", "-{count} 移除"],
   "compare.itemsDiff": ["Equipment Diff", "装备差异", "裝備差異"],
   "compare.noDiff": ["Identical", "完全一致", "完全一致"],
+  "compare.missingTarget": [
+    "Requested comparison target ({target}) was not found or matches the active stage.",
+    "指定的对比目标（{target}）不存在，或与当前阶段相同。",
+    "指定的對比目標（{target}）不存在，或與目前階段相同。",
+  ],
+  "compare.pickAvailable": ["Compare another build", "选择其他对比目标", "選擇其他對比目標"],
+  "calcs.jumpSource": ["Open source", "定位来源", "定位來源"],
 
   /* Calcs & Coverage */
   "calcs.title": ["Calculations", "计算", "計算"],

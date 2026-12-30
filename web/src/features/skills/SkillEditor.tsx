@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
-import { LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
+import { ArrowUpRightIcon, LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
+import type { RouteTarget } from "../../engine/routes";
 import {
   isSupportCompatibleWithSkill,
   type CatalogIndex,
@@ -124,13 +125,16 @@ function inspectGroup(
 export function SkillEditor({
   group,
   source,
+  sourceRoute,
 }: {
   group?: ParsedSkillGroup;
   source?: string;
+  sourceRoute?: RouteTarget | null;
 }) {
   const { t, locale } = useI18n();
   const icon = useSkillIcon();
   const {
+    navigate,
     build,
     catalog,
     evalReport,
@@ -361,13 +365,24 @@ export function SkillEditor({
                     {t("skills.setAsMain")}
                   </Button>
                 )}
-                {source && (
-                  <Badge className="max-w-full">
-                    <span className="truncate" title={source}>
-                      {source}
-                    </span>
-                  </Badge>
-                )}
+                {source &&
+                  (sourceRoute ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate(sourceRoute.route, sourceRoute.params)}
+                      title={source}
+                      className="inline-flex items-center gap-1 rounded-app-sm border border-border bg-surface-raised px-2 py-0.5 text-[0.6875rem] font-medium text-fg-subtle hover:border-primary/60 hover:text-primary cursor-pointer transition-colors max-w-full"
+                    >
+                      <span className="truncate">{source}</span>
+                      <ArrowUpRightIcon className="size-3 shrink-0" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <Badge className="max-w-full">
+                      <span className="truncate" title={source}>
+                        {source}
+                      </span>
+                    </Badge>
+                  ))}
               </div>
               {entry?.types && (
                 <div className="text-[0.6875rem] text-muted mt-0.5 truncate">

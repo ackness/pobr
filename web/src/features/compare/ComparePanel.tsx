@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAnalysis } from "../../engine/useAnalysis";
-import { BookmarkIcon, FolderOpenIcon, LoaderCircleIcon } from "lucide-react";
+import { AlertTriangleIcon, ArrowUpRightIcon, BookmarkIcon, FolderOpenIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { PanelHeader } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
+import { slotKindToPaperSlot } from "../../engine/routes";
 import { characterFor } from "../../engine/catalog";
 import { withAscendancyEffects } from "../../engine/passiveGraph";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
@@ -44,6 +45,8 @@ interface CompareOption {
 export function ComparePanel() {
   const { t } = useI18n();
   const {
+    routeIntent,
+    navigate,
     builds,
     catalog,
     activeBuildId,
@@ -90,13 +93,61 @@ export function ComparePanel() {
   }, [baseline, builds, catalog, activeBuildId, activeStageId, t, translateName]);
 
   const [selectedId, setSelectedId] = useState<string>(options[0]?.id ?? "");
-  const selected = options.find((o) => o.id === selectedId) ?? options[0];
+  const [missingTarget, setMissingTarget] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (routeIntent.route !== "compare") return;
+    const requested = routeIntent.params.target;
+    if (!requested) {
+      setMissingTarget(null);
+      return;
+    }
+    if (options.some((o) => o.id === requested)) {
+      setSelectedId(requested);
+      setMissingTarget(null);
+    } else {
+      // Never silently compare a different build when an explicit target is missing.
+      setMissingTarget(requested);
+    }
+  }, [routeIntent, options]);
+
+  const selected = missingTarget ? undefined : (options.find((o) => o.id === selectedId) ?? options[0]);
   const target = selected?.cached ? null : selected?.build;
   const analysis = useAnalysis(useMemo(() =>
     target ? (signal: AbortSignal) => evalSpec(target, signal) : null,
     [target, evalSpec],
   ));
   const targetReport = selected?.cached ?? analysis.data;
+
+  if (missingTarget) {
+    return (
+      <div className="max-w-xl mx-auto py-12 text-center space-y-4">
+        <AlertTriangleIcon className="mx-auto size-7 text-warning" aria-hidden="true" />
+        <h1 className="text-xl font-semibold text-fg">{t("compare.title")}</h1>
+        <p role="alert" className="text-xs text-warning leading-relaxed wrap-anywhere">
+          {t("compare.missingTarget", { target: missingTarget })}
+        </p>
+        <div className="flex items-center justify-center gap-2">
+          {options.length > 0 && (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => {
+                setMissingTarget(null);
+                setSelectedId(options[0]!.id);
+              }}
+            >
+              {t("compare.pickAvailable")}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" onClick={() => setActiveRoute("build")}>
+            <FolderOpenIcon className="size-3.5" aria-hidden="true" />
+            {t("compare.goLibrary")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   if (!selected) {
     return (
@@ -268,16 +319,28 @@ export function ComparePanel() {
             {addedPassives.length === 0 && removedPassives.length === 0 ? (
               <p className="text-xs text-muted">{t("compare.noDiff")}</p>
             ) : (
-              <div className="space-y-2 max-h-60 overflow-y-auto text-xs">
+              <div className="space-y-1 max-h-60 overflow-y-auto text-xs">
                 {addedPassives.map((id) => (
-                  <div key={`+${id}`} className="text-positive">
-                    + {localizePassive(id)}
-                  </div>
+                  <button
+                    key={`+${id}`}
+                    type="button"
+                    onClick={() => navigate("tree", { node: id })}
+                    className="flex w-full items-center justify-between gap-2 rounded-app-sm px-1.5 py-0.5 text-left text-positive hover:bg-surface-raised cursor-pointer"
+                  >
+                    <span className="truncate">+ {localizePassive(id)}</span>
+                    <ArrowUpRightIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
                 ))}
                 {removedPassives.map((id) => (
-                  <div key={`-${id}`} className="text-negative">
-                    - {localizePassive(id)}
-                  </div>
+                  <button
+                    key={`-${id}`}
+                    type="button"
+                    onClick={() => navigate("tree", { node: id })}
+                    className="flex w-full items-center justify-between gap-2 rounded-app-sm px-1.5 py-0.5 text-left text-negative hover:bg-surface-raised cursor-pointer"
+                  >
+                    <span className="truncate">- {localizePassive(id)}</span>
+                    <ArrowUpRightIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
                 ))}
               </div>
             )}
@@ -290,17 +353,35 @@ export function ComparePanel() {
             {addedBases.length === 0 && removedBases.length === 0 ? (
               <p className="text-xs text-muted">{t("compare.noDiff")}</p>
             ) : (
-              <div className="space-y-1.5 text-xs">
-                {addedBases.map(([s, b], i) => (
-                  <div key={`+b${i}`} className="text-positive">
-                    + [{t(`slot.${s}` as TranslationKey)}] {localizeBase(b)}
-                  </div>
-                ))}
-                {removedBases.map(([s, b], i) => (
-                  <div key={`-b${i}`} className="text-negative">
-                    - [{t(`slot.${s}` as TranslationKey)}] {localizeBase(b)}
-                  </div>
-                ))}
+              <div className="space-y-1 text-xs">
+                {addedBases.map(([s, b], i) => {
+                  const paper = slotKindToPaperSlot(s);
+                  return (
+                    <button
+                      key={`+b${i}`}
+                      type="button"
+                      onClick={() => navigate("items", paper ? { slot: paper, tab: "details" } : undefined)}
+                      className="flex w-full items-center justify-between gap-2 rounded-app-sm px-1.5 py-0.5 text-left text-positive hover:bg-surface-raised cursor-pointer"
+                    >
+                      <span className="truncate">+ [{t(`slot.${s}` as TranslationKey)}] {localizeBase(b)}</span>
+                      <ArrowUpRightIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+                    </button>
+                  );
+                })}
+                {removedBases.map(([s, b], i) => {
+                  const paper = slotKindToPaperSlot(s);
+                  return (
+                    <button
+                      key={`-b${i}`}
+                      type="button"
+                      onClick={() => navigate("items", paper ? { slot: paper, tab: "details" } : undefined)}
+                      className="flex w-full items-center justify-between gap-2 rounded-app-sm px-1.5 py-0.5 text-left text-negative hover:bg-surface-raised cursor-pointer"
+                    >
+                      <span className="truncate">- [{t(`slot.${s}` as TranslationKey)}] {localizeBase(b)}</span>
+                      <ArrowUpRightIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+                    </button>
+                  );
+                })}
               </div>
             )}
           </section>

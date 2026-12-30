@@ -35,6 +35,7 @@ export function ItemsPanel({
   const {
     activeBuildId,
     activeStageId,
+    routeIntent,
     build,
     catalog,
     localeNames,
@@ -62,6 +63,14 @@ export function ItemsPanel({
   useEffect(() => {
     if (incomingPaste) setActiveTab("paste");
   }, [incomingPaste]);
+
+  useEffect(() => {
+    if (routeIntent.route !== "items") return;
+    if (routeIntent.params.slot) setSelectedSlot(routeIntent.params.slot);
+    if (routeIntent.params.tab && tabs.some(([id]) => id === routeIntent.params.tab)) {
+      setActiveTab(routeIntent.params.tab as (typeof tabs)[number][0]);
+    }
+  }, [routeIntent]);
 
   const vault = useMemo(
     () => vaultItems.map((item) => ({ item, base: findItemBase(item, catalog, localeNames) })),

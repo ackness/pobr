@@ -77,6 +77,7 @@ function readStoredTreeSideWidth(): number {
 export function TreePanel() {
   const { t } = useI18n();
   const {
+    routeIntent,
     build, catalog, evalReport, activeClass: selectedClass, activeAsc, setAscendancyName, setClassName,
     localizePassive, localizeAscendancy, translateName, translateMod, displayPacks,
     weaponSetNodes, setPassiveNodes, setAttributeChoice, setJewelSocket,
@@ -275,6 +276,25 @@ export function TreePanel() {
     setComparison(source && area && area !== source ? { source, area } : null);
     focusNode(area?.center.id ?? id, area?.radius);
   };
+
+  useEffect(() => {
+    if (routeIntent.route !== "tree") return;
+    const { socket, node } = routeIntent.params;
+    if (socket !== undefined) {
+      const target = visibleNodes.find((n) => n.id === socket) ?? catalog?.passiveById.get(socket);
+      if (target) {
+        setSidebarOpen(true);
+        setSidebarTab("attr");
+        selectSocket(socket);
+        setComparison(null);
+        focusNode(socket, circles.get(socket)?.radius);
+      }
+      return;
+    }
+    if (node !== undefined && visibleNodes.some((n) => n.id === node)) {
+      focusNode(node);
+    }
+  }, [routeIntent, visibleNodes, catalog, circles, focusNode]);
 
   const applyNodes = ({ added = [], removed = [] }: Partial<TreePreview>) => {
     const keep = new Set(allocated);

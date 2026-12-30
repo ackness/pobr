@@ -58,12 +58,26 @@ const en = MESSAGES.en;
 function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   const adapter = { health: async () => ({ status: "ok" }), ...overrides } as EngineAdapter;
   const dom = new Window();
-  const globals = {
+  Object.assign(dom.HTMLElement.prototype, {
+    showPopover() {},
+    hidePopover() {},
+    checkVisibility: () => true,
+    getClientRects: () => [new dom.DOMRect(0, 0, 20, 20)],
+  });
+  const globals: Record<string, unknown> = {
     window: dom,
     document: dom.document,
     DOMParser: dom.DOMParser,
-    HTMLFieldSetElement: dom.HTMLFieldSetElement,
-    MutationObserver: dom.MutationObserver,
+    ...Object.fromEntries(
+      [
+        "Node", "NodeFilter", "Element", "DOMRect", "ShadowRoot", "MutationObserver",
+        "ResizeObserver", "KeyboardEvent", "MouseEvent", "Event",
+        ...Object.keys(dom).filter((key) => /^HTML\w*Element$/.test(key)),
+      ].map((key) => [key, Reflect.get(dom, key)]),
+    ),
+    getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+    cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) => url === "/data/ui-catalog.json"
       ? Response.json({
@@ -99,6 +113,7 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   const saved = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals);
   const container = document.createElement("div");
+  document.body.appendChild(container);
   const root = createRoot(container);
   const tabs: Record<string, ReturnType<typeof useBuild>> = {};
   function Probe({ id, panel }: { id: string; panel: ReactNode }) {
@@ -127,6 +142,7 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   });
   async function close() {
     await edit(() => root.unmount());
+    container.remove();
     await dom.happyDOM.close();
     for (const key of Object.keys(globals)) {
       if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
@@ -326,9 +342,16 @@ test("jewel placement verification rejects invalid Sinister socket moves in eith
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {
   await using app = workspaceTabs();
-  const remove = (index: number) => app.queryAll<HTMLButtonElement>(
-    `button[aria-label="${en["library.delete"]}"]`,
-  )[index].click();
+  const deleteButtons = () =>
+    app.queryAll<HTMLButtonElement>(`button[aria-label="${en["library.delete"]}"]`);
+  const confirmDialog = (accept: boolean) =>
+    edit(() => {
+      const label = accept ? en["library.confirmAction"] : en["library.confirmCancel"];
+      const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.trim() === label);
+      expect(btn).toBeDefined();
+      btn!.click();
+    });
   const tabs = await app.open();
   const first = tabs.a.activeStageId;
   await edit(tabs.a.createStage, "B");
@@ -338,11 +361,13 @@ test("workspace changes keep undo and redo with the active build and stage", asy
     tabs.a.undo();
   });
   expect(tabs.a.build.level).toBe(20);
-  window.confirm = () => false;
-  await edit(remove, 1);
+  // Build card delete is index 0; stages follow below (index 1 = Stage 1, index 2 = B).
+  await edit(() => deleteButtons()[2].click());
+  await confirmDialog(false);
   expect(tabs.a.canUndo && tabs.a.canRedo).toBe(true);
-  window.confirm = () => true;
-  await edit(() => { remove(1); tabs.a.redo(); });
+  await edit(() => deleteButtons()[2].click());
+  await confirmDialog(true);
+  await edit(() => tabs.a.redo());
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
   expect(tabs.a.activeStageId).toBe(first);
   expect(tabs.a.stages.map((s) => s.id)).toEqual([first]);
@@ -352,8 +377,8 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   expect(tabs.a.build.level).toBe(42);
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
   await edit(tabs.a.deleteBuild, tabs.a.activeBuildId);
-  window.confirm = () => false;
-  await edit(remove, 0);
+  await edit(() => deleteButtons()[0].click());
+  await confirmDialog(false);
   expect(tabs.a.build.level).toBe(42);
 });
 
@@ -433,7 +458,6 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
   const tabs = await app.open();
   await edit(tabs.a.setLevel, 42);
   await app.open(["a", "b"]);
-  window.confirm = () => true;
   const read = Promise.withResolvers<string>();
   await app.restore({ size: 1, text: () => read.promise } as Blob);
   const id = kind === "remote" ? "b" : "a";
@@ -443,6 +467,12 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
   await edit(() => {
     if (kind === "batched") tabs.a.setNotes(id);
     read.resolve(workspaceBackup(createBlankWorkspace("late")));
+  });
+  await edit(() => {
+    const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((b) => b.textContent?.trim() === en["library.confirmAction"]);
+    expect(btn).toBeDefined();
+    btn!.click();
   });
   if (kind === "batched") expect(storedNotes(0, 0)).toBe(id);
   else expect(stored()).toBe(saved);
@@ -488,9 +518,15 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
   await app.click("workspace.backup");
   await edit(tabs.a.setLevel, 42);
   for (const action of ["cancel", "full", "restore"]) {
-    window.confirm = () => action !== "cancel";
     if (action === "full") app.failNextSave();
     await app.restore(download.mock.calls[0][0] as Blob);
+    await edit(() => {
+      const label = action === "cancel" ? en["library.confirmCancel"] : en["library.confirmAction"];
+      const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.trim() === label);
+      expect(btn).toBeDefined();
+      btn!.click();
+    });
     expect(tabs.a.canUndo).toBe(action !== "restore");
     expect(tabs.a.saveError).toBe(action === "restore" ? null : "conflict");
     if (action !== "restore") expect(stored()).toBe(original);
@@ -1236,4 +1272,26 @@ test("BuildProvider tolerates saved stages with null class_name or ascendancyNam
   expect(tabs.a.activeClass).toBeUndefined();
   expect(tabs.a.activeAsc).toBeUndefined();
   expect(tabs.a.ascendancyName).toBe("");
+});
+
+test("ComparePanel alerts instead of silently substituting a missing target", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(h(ComparePanel));
+  await edit(tabs.a.createBuild, "Other");
+  await edit(tabs.a.navigate, "compare", { target: "missing:stage" });
+  expect(app.alert()?.textContent).toContain("missing:stage");
+});
+
+test("SkillsPanel deep-link inspects target group without changing activeSkillGroupId", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(h(SkillsPanel));
+  await edit(tabs.a.addSkillGroup, "Multi", "Multi");
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  const groups = tabs.a.skillGroups;
+  expect(groups).toHaveLength(2);
+  await edit(tabs.a.selectSkillGroup, groups[0]!.id);
+  expect(tabs.a.activeSkillGroupId).toBe(groups[0]!.id);
+  await edit(tabs.a.navigate, "skills", { group: groups[1]!.id });
+  expect(tabs.a.activeSkillGroupId).toBe(groups[0]!.id);
+  expect(app.container.textContent).toContain("Single");
 });

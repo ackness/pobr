@@ -307,6 +307,38 @@ export function resolveSocketSprite(
     sockets?.[item.baseName] ?? resolveItemSprite(manifest, item.baseTypeId, item.title, item.baseName);
 }
 
+export function resolveAscBackgroundKey(
+  className?: string,
+  ascId?: string,
+  fallbackToClass = false,
+): string | undefined {
+  if (ascId) {
+    if (ascId === "Witch3b") return "classWitch:Class4";
+    const m = /^([A-Za-z]+)(\d+)$/.exec(ascId);
+    if (m) return `class${m[1]}:Class${m[2]}`;
+    if (className) return `class${className}:Class1`;
+  }
+  if (fallbackToClass && className) return `class${className}:Class0`;
+  return undefined;
+}
+
+export function resolveAscBackgroundFrame(
+  manifest: ArtManifest | null,
+  className?: string,
+  ascId?: string,
+  fallbackToClass = true,
+): SpriteFrame | null {
+  const bgs = manifest?.tree?.backgrounds;
+  if (!bgs) return null;
+  const key = resolveAscBackgroundKey(className, ascId, fallbackToClass);
+  if (key && bgs[key]) return bgs[key]!;
+  if (fallbackToClass && className) {
+    const baseKey = `class${className}:Class0`;
+    if (bgs[baseKey]) return bgs[baseKey]!;
+  }
+  return null;
+}
+
 export function resolveTreeFrame(
   manifest: ArtManifest | null,
   kind: string,
