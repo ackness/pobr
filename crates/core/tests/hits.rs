@@ -9800,6 +9800,18 @@ fn wave2c_cooldown_arcane_surge_tempest_and_ground_supports() {
         8.,
     );
 
+    let mut gale = fire_spell();
+    gale.active_buffs.push(level_20(tempest));
+    link_buff(&mut gale, tempest, "SupportLundarasGalePlayer");
+    link_buff(&mut gale, tempest, "SupportCooldownRecoveryPlayerTwo");
+    let timed = checked(run(gale));
+    approx(
+        timed.buff_stats[tempest]["gale_interval_seconds"],
+        2.5 / 1.4,
+    );
+    approx(timed.buff_stats[tempest]["interval_seconds"], 1. / 1.4);
+    approx(timed.metrics[&MainHandAvgHit], 100.);
+
     link_buff(&mut tempest_b, tempest, "SupportMorganasTempestPlayer");
     let r_tempest = checked(run(tempest_b));
     approx(r_tempest.buff_stats[tempest]["storm_travel_speed_mps"], 4.);
@@ -10507,6 +10519,28 @@ fn wave3a1_support_granted_hit_and_multi_set_tempest_companion_guards() {
         r_frog_base.metrics[&MainHandAvgHit] * 1.3,
     );
     approx(r_frog_conc.buff_stats["DespairPlayer"]["area_mult"], 50.);
+
+    for (owner, explosion) in [
+        ("ShadowIllusionPlayer", "ExplodeShadowIllusionPlayer"),
+        ("VoidIllusionPlayer", "ExplodeVoidIllusionPlayer"),
+    ] {
+        let mut illusion = with_sword(fire_spell());
+        illusion.active_buffs.push(level_20(owner));
+        link_buff(&mut illusion, owner, "SupportAddedColdDamagePlayer");
+        let hit = checked(run(illusion.clone()));
+        approx(
+            hit.buff_stats[explosion]["main_hand_avg_hit"],
+            (35. + 74.) * 0.5 * 12.68 * 1.25,
+        );
+        approx(hit.metrics[&MainHandAvgHit], 100.);
+        illusion.weapons.clear();
+        illusion.equipped_bases.clear();
+        assert_rejected_stat(
+            &run(illusion),
+            "unmodeled_buff_support",
+            "non_skill_base_all_damage_%_to_gain_as_cold",
+        );
+    }
 
     // Multi-stat-set `DarkTempestPlayer` has `base_deal_no_damage` on set 0, but damaging
     // secondary stat sets (sets 1 and 2), so Considered Casting's spell damage fails closed.

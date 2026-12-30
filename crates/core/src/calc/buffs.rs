@@ -52,6 +52,7 @@ pub(crate) struct LocalBonuses {
     shared: bool,
     mark: marks::Mark,
     charged_mark: Option<String>,
+    gale_interval_ms: Option<f64>,
     retain: f64,
     rage: f64,
     details: Vec<(&'static str, f64)>,
@@ -586,6 +587,11 @@ impl BuffInput {
         }
         if let Some(seconds) = secondary {
             put("secondary_interval_seconds", seconds);
+        }
+        if let Some(seconds) =
+            super::skill::Cooldown::interval(l.gale_interval_ms, cooldown.recovery)
+        {
+            put("gale_interval_seconds", seconds);
         }
         let timer = if self.cooldown_after_form {
             "cooldown_after_form_seconds"

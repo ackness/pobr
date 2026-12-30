@@ -149,6 +149,18 @@ impl LocalBonuses {
             self.count += n - slots.len();
             self.ground = Some(g);
         }
+        const GALE: &str = "support_lundaras_gale_base_repeat_interval_ms";
+        const RECOVERY: &str =
+            "support_lundaras_gale_cooldown_recovery_modifiers_also_apply_to_repeat_interval";
+        if has_ci(&owner.skill_types, "Storm")
+            && self.gale_interval_ms.is_none()
+            && let Some(interval) = slots.iter().find(|s| s.stat_id == GALE && s.value > 0.)
+            && slots.iter().any(|s| s.stat_id == RECOVERY && s.value == 1.)
+        {
+            self.gale_interval_ms = Some(interval.value);
+            self.count += 2;
+            slots.retain(|s| !matches!(s.stat_id.as_str(), GALE | RECOVERY));
+        }
         if owner.supported_mark()
             && let [grant] = support.additional_granted_effects.as_slice()
             && let [s] = slots.as_slice()

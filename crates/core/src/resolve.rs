@@ -1049,6 +1049,30 @@ pub(crate) fn single_grant<'a>(
     pack.primary_skill_set(id).filter(|s| !s.is_support)
 }
 
+// A non-damaging spawn and its explosion are separate grants. Only project a
+// unique hit when every sibling is known to have no damaging parts of its own.
+fn projected_grant<'a>(
+    pack: &'a GamePack,
+    set: &crate::SkillStatSetRecord,
+) -> Option<&'a crate::SkillStatSetRecord> {
+    if set.additional_granted_effects.len() <= 1 {
+        return single_grant(pack, set);
+    }
+    let mut hit = None;
+    for id in &set.additional_granted_effects {
+        let child = pack.primary_skill_set(id)?;
+        if child.is_support || !child.additional_granted_effects.is_empty() {
+            return None;
+        }
+        if has_ci(&child.skill_types, "Hit") && hit.is_none() {
+            hit = Some(child);
+        } else if !is_strictly_non_damaging_set(child) || has_damaging_part(pack, child) {
+            return None;
+        }
+    }
+    hit
+}
+
 fn grant_rpn_links(
     set: &crate::SkillStatSetRecord,
     sets: &[&crate::SkillStatSetRecord],
@@ -2890,7 +2914,7 @@ impl<'a> ResolveCtx<'a> {
                 *active |= child;
             }
         }
-        let child = single_grant(pack, buff);
+        let child = projected_grant(pack, buff);
         let child_links = child.map_or_default(|s| eval_actor_rpn(&s.skill_types, &sets, false).0);
         let selected_grant = self
             .out

@@ -1,7 +1,7 @@
 //! The reserving gem determines which modifiers apply to each group.
 use std::collections::BTreeSet;
 
-use super::{ResolveCtx, eval_actor_rpn, gems, has_ci, single_grant};
+use super::{ResolveCtx, eval_actor_rpn, gems, has_ci, projected_grant};
 use crate::TagMask as T;
 
 pub(crate) const LORD_OF_THE_WILDS: &str = "keystone_lord_of_the_wilds";
@@ -103,7 +103,7 @@ impl ResolveCtx<'_> {
             if buff.effect_id != set.effect_id {
                 accept(&buff.skill_types, false);
             }
-            if let Some(child) = single_grant(pack, buff) {
+            if let Some(child) = projected_grant(pack, buff) {
                 accept(&child.skill_types, false);
             }
         }

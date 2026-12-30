@@ -2199,6 +2199,7 @@ export const messages = {
   "local.peak_withered_stacks": ["Peak Withered stacks from this aura", "此光环的死亡凋零峰值层数", "此光環的凋零峰值層數"],
   "local.peak_critical_weakness_stacks": ["Peak Critical Weakness stacks from this aura", "此光环的暴击弱点峰值层数", "此光環的暴擊弱點峰值層數"],
   "local.interval_seconds": ["Interval (s)", "间隔（秒）", "間隔（秒）"],
+  "local.gale_interval_seconds": ["Gale trigger interval (s)", "烈风触发间隔（秒）", "烈風觸發間隔（秒）"],
   "local.secondary_interval_seconds": ["Secondary interval (s)", "次要效果间隔（秒）", "次要效果間隔（秒）"],
   "local.cooldown_seconds": ["Skill cooldown (s)", "技能冷却时间（秒）", "技能冷卻時間（秒）"],
   "local.spawn_limit": ["Total spawn limit", "同时存在数量上限", "同時存在數量上限"],
