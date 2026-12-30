@@ -307,6 +307,7 @@ impl ClipboardDecoder {
             // Keep every tie in source order. Armour prefers local defences over global stats;
             // non-armour slots never prefer armour-local defence channels (e.g. `local_ward`).
             let signed = norm.contains('+');
+            let annotated = keywords(raw_line).next().is_some();
             let priority = |c: &DecodeCandidate| {
                 const DEFENCES: &str =
                     "armour|evasion|energy_shield|physical_damage_reduction_rating|block|ward";
@@ -335,6 +336,7 @@ impl ClipboardDecoder {
                     fits,
                     slot == SlotKind::Flask
                         && c.stat_ids.iter().all(|id| id.contains("local_flask_")),
+                    annotated && keywords(raw_line).eq(keywords(&c.template)),
                 )
             };
             let best = matches.iter().map(priority).max().unwrap();
@@ -527,6 +529,14 @@ fn condition_matches(token: &str, value: f64) -> bool {
         }
         _ => !token.parse::<f64>().is_ok_and(|n| (value - n).abs() > 1e-9),
     }
+}
+
+// A signed roll and a fixed override can render identically after stripping markup.
+fn keywords(text: &str) -> impl Iterator<Item = &str> {
+    text.split('[')
+        .skip(1)
+        .filter_map(|s| s.split_once(']').map(|(key, _)| key))
+        .filter(|s| s.contains('|'))
 }
 
 /// Strips PoE2 bracket annotations like `[Attack]` or `[Armour|Physical]` -> visible label,

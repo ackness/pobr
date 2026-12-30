@@ -443,7 +443,12 @@ impl<'a> WeGameImport<'a> {
                     anoints.push(gid);
                     continue;
                 }
-                to_decode.push(line);
+                // Keep native keyword links until the decoder has broken any template ties.
+                to_decode.push(if sub.contains('[') && !sub.contains('<') {
+                    sub.trim().to_owned()
+                } else {
+                    line
+                });
             }
         }
         if results.is_empty() && to_decode.is_empty() {
@@ -471,8 +476,11 @@ impl<'a> WeGameImport<'a> {
                 LineDecode::Unmatched { raw_line } => (raw_line, "unm", "unmatched_item_line"),
             };
             self.unmatched += 1;
-            self.unsupported
-                .log0(format!("{prefix}:{code}:{}", self.unmatched), line, reason);
+            self.unsupported.log0(
+                format!("{prefix}:{code}:{}", self.unmatched),
+                clean_wegame_text(&line),
+                reason,
+            );
         }
         let start = packets.len();
         for (kind, slots) in [("local", local), ("global", global)] {

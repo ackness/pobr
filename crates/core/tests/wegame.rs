@@ -259,6 +259,26 @@ fn wegame_filters_only_matching_inactive_weapon_grants() {
 }
 
 #[test]
+fn wegame_keeps_keyword_evidence_for_negative_resistances() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+        "equipments":[{"inventoryId":"Offhand","baseType":"精巧纹章盾",
+        "explicitMods":["[Resistances|火焰抗性] -10%","火焰抗性 -9%","[Other|火焰抗性] -12%"]}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let slots = &imp.build.packets[0].slots;
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].stat_id, "base_fire_damage_resistance_%");
+    assert_eq!(slots[0].value, -10.);
+    assert_eq!(imp.summary.unmatched_item_lines, 2);
+    assert!(
+        imp.build
+            .import_unsupported
+            .iter()
+            .all(|u| u.reason == "ambiguous_item_line")
+    );
+}
+
+#[test]
 fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
     let (pack, zh, dec) = &*DATA;
     let input = r#"{"format":"wegame","version":1,"role":{"level":90},
