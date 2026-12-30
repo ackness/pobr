@@ -944,6 +944,15 @@ impl ModKey {
             TargetSel::Minion if self == Self::AilmentChance => {
                 req.matches(TagMask::POISON, TagMask::NONE)
             }
+            TargetSel::Minion if self == Self::ManaRegen => {
+                matches!(mode, AggMode::Base | AggMode::Inc) && req == TagMask::NONE
+            }
+            TargetSel::Minion if matches!(self, Self::StunThreshold | Self::AilmentThreshold) => {
+                mode == AggMode::Inc && req == TagMask::NONE
+            }
+            TargetSel::Minion if self == Self::SelfAilmentDuration => {
+                mode == AggMode::Inc && req == TagMask::AILMENT
+            }
             TargetSel::Minion if self == Self::RecoveryRate => {
                 req.matches(TagMask::LIFE, TagMask::NONE)
             }

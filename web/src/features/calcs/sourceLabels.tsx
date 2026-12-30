@@ -36,6 +36,7 @@ export const REASON_LABELS: Record<string, [string, string, string]> = {
   conflicting_sceptre_rarity: ["Conflicting Sceptre rarities", "权杖稀有度信息冲突", "權杖稀有度資訊衝突"],
   ambiguous_flask_base: ["Cannot identify a unique flask or charm", "无法确定对应药剂或咒符", "無法確定對應藥劑或護符"],
   no_control_hit: ["No hit builds up this effect", "当前没有能累积此效果的击中", "目前沒有能累積此效果的擊中"],
+  no_active_minion: ["No active minion", "当前没有召唤物", "目前沒有召喚物"],
   no_active_shade: ["No active skill creates Shades", "当前没有技能生成幽影", "目前沒有技能生成幽影"],
   no_projectile: ["The selected skill has no projectile", "所选技能没有投射物", "所選技能沒有投射物"],
   no_matching_limit: ["No matching skill has an instance limit", "没有符合条件且有数量上限的技能", "沒有符合條件且有數量上限的技能"],

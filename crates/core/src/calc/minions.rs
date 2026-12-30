@@ -185,6 +185,31 @@ impl MinionSpec {
         actor: TagMask,
         mut put: impl FnMut(&'static str, f64),
     ) {
+        // The pack does not supply base mana regeneration or ailment thresholds.
+        // Keep their multipliers separate from the known flat amount granted.
+        for (name, key, tag) in [
+            ("minion_mana_regen_mult", ModKey::ManaRegen, actor),
+            ("minion_stun_threshold_mult", ModKey::StunThreshold, actor),
+            (
+                "minion_ailment_threshold_mult",
+                ModKey::AilmentThreshold,
+                actor,
+            ),
+            (
+                "minion_self_ailment_duration_mult",
+                ModKey::SelfAilmentDuration,
+                actor | TagMask::AILMENT,
+            ),
+        ] {
+            let factor = mv.mult(key, tag);
+            if factor != 1. {
+                put(name, 100. * factor);
+            }
+        }
+        let extra_mana = mv.eval(ModKey::ManaRegen, actor, 0.);
+        if extra_mana != 0. {
+            put("minion_added_mana_regen", extra_mana);
+        }
         let ally_armour = if mv.receives_presence() {
             build.ally_armour
         } else {

@@ -437,7 +437,7 @@ test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () =
   for (const key of [
     "inhibited_life_cost",
     "unmodeled_full_es_bypass",
-    "no_active_shade", "no_control_hit", "no_matching_limit", "no_damaging_action", "no_projectile",
+    "no_active_shade", "no_active_minion", "no_control_hit", "no_matching_limit", "no_damaging_action", "no_projectile",
     "missing_shade_source",
     "ambiguous_shade_redirect",
     "missing_companion_source",

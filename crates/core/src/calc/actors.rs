@@ -647,6 +647,18 @@ impl<'a> ActorBuildCtx<'a> {
             return Applicability::Reject("missing_scenario_input:enemy_ailment_threshold");
         }
         if let Some(ok) = self.check_minion_or_ailment_mod(scope, target, key, req, v0) {
+            if !ok
+                && target == TargetSel::Minion
+                && key == ModKey::AilmentEffect
+                && req == TagMask::DAMAGING_AILMENT
+                && !self.has_minion_target(false, false)
+                && self.build.active_minion.is_none()
+                && !self.build.has_squire
+                && !self.has_native_target("Minion")
+                && !self.has_native_target("CreatesMinion")
+            {
+                return Applicability::Inactive("no_active_minion");
+            }
             return ok.into();
         }
         if key == ModKey::ExtraLimit {
@@ -1099,7 +1111,10 @@ impl ActorRouter {
             Applicability::Skip => return,
             Applicability::Inactive(reason) => {
                 if scope.pkt_flags & super::PKT_GLOBAL_ROLL != 0
-                    && matches!(target, TargetSel::Player | TargetSel::Shade)
+                    && matches!(
+                        target,
+                        TargetSel::Player | TargetSel::Shade | TargetSel::Minion
+                    )
                     && acx.target_executes_mod(scope, *target, *key, *mode, *req)
                 {
                     self.gate.deactivate(bound, reason);

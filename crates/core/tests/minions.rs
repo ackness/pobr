@@ -144,13 +144,33 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             "allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana",
             2.,
         ),
-        ("allies_in_presence_accuracy_rating", 133.),
         ("allies_in_presence_mana_regeneration_rate_+%", 50.),
         ("you_and_allies_in_presence_cast_speed_+%", 15.),
         ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
         ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
     ];
     add_passives(&mut solo, "share", &shared);
+    let mut recipient = solo.clone();
+    recipient.minion = Some(explicit_minion(100., 1.));
+    let outside = checked(eval_build(recipient.clone(), &[MinionDps]));
+    recipient.scenario.conditions.insert(HasAllyInPresence);
+    let inside = checked(eval_build(recipient, &[MinionDps]));
+    for (field, expected) in [
+        ("minion_mana_regen_mult", 150.),
+        ("minion_added_mana_regen", 15.),
+        ("minion_stun_threshold_mult", 150.),
+        ("minion_ailment_threshold_mult", 150.),
+        ("minion_self_ailment_duration_mult", 50.),
+    ] {
+        assert!(!outside.skill_use.contains_key(field));
+        approx(inside.skill_use[field], expected);
+    }
+    add_stat(
+        &mut solo,
+        "accuracy",
+        "allies_in_presence_accuracy_rating",
+        133.,
+    );
     let r = assert_values(solo, [(LifeRegen, 0.)]);
     for (k, v) in [
         ("ally_life_regen", 50.),
@@ -1249,6 +1269,18 @@ fn wolf_pack_supports_route_damage_gain_splash_maim_cull_and_infernal_legion() {
         max_life * 0.02 * 1.25 * 1.5,
     );
     approx(r_scaled.buff_stats[wolf]["pack_damage_mult"], 125. * 0.9);
+
+    let mut empty = common::skill("ArcPlayer", 20);
+    let effect = "minion_base_damaging_ailment_effect_+%";
+    add_stat(&mut empty, "passive", effect, 25.);
+    let r = checked(pack_eval(empty.clone(), &[MinionDps]));
+    assert_eq!(r.coverage_gate.inactive[0].reason, "no_active_minion");
+    empty.active_buffs.push(level_20(wolf));
+    assert_rejected_stat(
+        &pack_eval(empty, &[MinionDps]),
+        "unexecuted_mod_key",
+        effect,
+    );
 
     // Without Infernal Legion, Searing Flame's Ignite effect on Wolf Pack fails closed.
     let mut no_legion = BuildSpec {
