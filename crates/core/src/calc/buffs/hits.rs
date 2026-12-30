@@ -655,6 +655,16 @@ fn report_settled_buff_hit(
             100. * p.armour_break_mult(tags),
         );
     }
+    if affects(K::GainOnHit, T::RAGE) {
+        let gain = if p.flag(crate::FlagId::CannotGainRageDuringUse, tags) {
+            0.
+        } else {
+            p.eval(K::GainOnHit, tags | T::RAGE, 0.).max(0.)
+        };
+        if gain > 0. {
+            row.insert("rage_on_hit".into(), gain);
+        }
+    }
     if affects(K::AilmentDuration, T::FREEZE) {
         row.insert(
             "freeze_duration_seconds".into(),

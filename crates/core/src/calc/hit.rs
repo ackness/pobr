@@ -280,7 +280,7 @@ impl super::ModView<'_> {
     }
 
     // Break from damage uses the hit the enemy took. It cannot change that same hit.
-    fn armour_break(
+    pub(super) fn armour_break(
         self,
         ctx: T,
         local: &super::LocalWeaponMods,

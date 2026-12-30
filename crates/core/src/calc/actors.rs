@@ -489,6 +489,36 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::OnHitChance | ModKey::OnKillChance | ModKey::AilmentChance if minion_scoped => {
                 Some(self.has_minion_target(true, scope.is_src))
             }
+            ModKey::GainOnHit if target == TargetSel::Minion || scope.to_m => {
+                let scope_req = req.without(TagMask::RAGE);
+                let active_ok = self.build.minion.as_ref().is_some_and(|m| {
+                    !m.deals_no_damage
+                        && (!scope.is_src || !m.is_secondary)
+                        && m.skill_context(self.build, TagMask::MINION)
+                            .matches(scope_req, TagMask::NONE)
+                });
+                let pack_ok = self.buffs.iter().any(|b| {
+                    b.pack.is_some()
+                        && (!scope.is_src
+                            || self
+                                .build
+                                .skill_level
+                                .as_ref()
+                                .is_some_and(|(id, _)| id == &b.id))
+                        && crate::plugins::companions::CompanionPack::ATTACK
+                            .matches(scope_req, TagMask::NONE)
+                });
+                Some(v0 > 0. && req.matches(TagMask::RAGE, TagMask::NONE) && (active_ok || pack_ok))
+            }
+            ModKey::ArmourBreakAmount if target == TargetSel::Minion || scope.to_m => {
+                Some(self.has_minion_target(true, scope.is_src))
+            }
+            ModKey::ArmourBreakFromDamage if target == TargetSel::Minion || scope.to_m => Some(
+                self.build
+                    .minion
+                    .as_ref()
+                    .is_some_and(|m| !m.deals_no_damage && (!scope.is_src || !m.is_secondary)),
+            ),
             ModKey::MinionInstabilityPct if minion_scoped => {
                 let damageable = self.build.minion.as_ref().is_some_and(|m| {
                     m.base_life > 0.

@@ -807,6 +807,11 @@ fn local_mod_hit(
         (K::IgniteSpreadRadius, M::Base) => {
             TagMask::IGNITE.ailment_ctx().matches(req, exc) && value > 0.
         }
+        (K::GainOnHit, M::Base) => {
+            value > 0.
+                && (req == TagMask::RAGE || req == (TagMask::MELEE | TagMask::RAGE))
+                && (ctx | TagMask::RAGE).matches(req, exc)
+        }
         (K::AilmentChance, M::Base | M::Inc | M::More) => [
             TagMask::IGNITE,
             TagMask::SHOCK,

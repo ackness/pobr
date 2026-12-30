@@ -2330,3 +2330,179 @@ fn water_djinn_mana_wave_sacrifice_and_grim_feast() {
     let grow = &r_grim.buff_stats["GrimFeastPlayer"];
     approx(grow["grim_remnant_life_stored_pct"], 40.0 * 1.4);
 }
+
+#[test]
+fn minion_and_buff_melee_rage_and_armour_break_respect_recipient_and_scope() {
+    let pack = load_pack();
+
+    // 1. RavenousSwarmPlayer + SupportRagePlayerThree + SupportUruksSmeltingPlayer:
+    //    minion gains 5 Rage on melee hit (not the player) and breaks 1.0 * 1.7 = 1.7 Armour per hit.
+    //    SupportFeedingFrenzyPlayerTwo stays inapplicable because RavenousSwarm has MinionsAreUndamagable.
+    let mut swarm = monster_with_skill("RavenousSwarm", 18, 1, "RavenousSwarmPlayer");
+    link_main_support(&mut swarm, "SupportRagePlayerThree");
+    link_main_support(&mut swarm, "SupportUruksSmeltingPlayer");
+    let r_swarm = eval_pack(&pack, swarm.clone(), &[MinionAvgHit, RageOnHit]);
+    assert_no_unsupported_stat(&r_swarm, "gain_x_rage_on_melee_hit");
+    assert_no_unsupported_stat(&r_swarm, "apply_X_armour_break_on_hit");
+    assert_no_unsupported_stat(
+        &r_swarm,
+        "support_increased_armour_break_armour_break_amount_+%_final",
+    );
+    assert_rejected_stat(
+        &r_swarm,
+        "complex_mechanic",
+        "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%",
+    );
+    approx(r_swarm.metrics[&RageOnHit], 0.);
+    approx(r_swarm.skill_use["minion_rage_on_hit"], 5.);
+    approx(r_swarm.skill_use["minion_armour_break_mult"], 170.);
+    approx(r_swarm.skill_use["minion_armour_break_on_hit"], 1.7);
+
+    let mut swarm_frenzy = swarm;
+    link_main_support(&mut swarm_frenzy, "SupportFeedingFrenzyPlayerTwo");
+    assert_rejected_stat(
+        &eval_pack(&pack, swarm_frenzy, &[MinionAvgHit]),
+        "inapplicable_support",
+        "SupportFeedingFrenzyPlayerTwo",
+    );
+
+    // 2. WildProtectorPlayer with resolved CompanionBearPlayerSummoned (skill 1: CompanionBearMaul):
+    //    executes melee Rage-on-hit, native 5% + passive 20% physical Armour Break * 1.7, and 5% redirect.
+    const BEAR: &str = "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned";
+    let mut bear = monster_with_skill(BEAR, 20, 1, "WildProtectorPlayer");
+    bear.base_life = 2000.;
+    bear.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    link_main_support(&mut bear, "SupportRagePlayerThree");
+    link_main_support(&mut bear, "SupportUruksSmeltingPlayer");
+    add_passives(
+        &mut bear,
+        "bear_mods",
+        &[
+            ("companion_takes_%_damage_before_you", 5.),
+            (
+                "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+                20.,
+            ),
+        ],
+    );
+    let r_bear = eval_pack(&pack, bear.clone(), &[MinionAvgHit, PhysMaxHit, RageOnHit]);
+    assert_no_unsupported_stat(&r_bear, "gain_x_rage_on_melee_hit");
+    assert_no_unsupported_stat(&r_bear, "armour_break_damage_%_dealt_as_armour_break");
+    assert_no_unsupported_stat(
+        &r_bear,
+        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+    );
+    assert_no_unsupported_stat(&r_bear, "companion_takes_%_damage_before_you");
+    assert_rejected_stat(
+        &r_bear,
+        "complex_mechanic",
+        "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%",
+    );
+    approx(r_bear.metrics[&RageOnHit], 0.);
+    approx(r_bear.skill_use["minion_rage_on_hit"], 5.);
+    approx(r_bear.skill_use["minion_armour_break_mult"], 170.);
+    approx(
+        r_bear.skill_use["minion_armour_break_on_hit"],
+        r_bear.metrics[&MinionAvgHit] * 0.25 * 1.7,
+    );
+    approx(r_bear.skill_use["companion_hit_taken"], 50.);
+
+    // Ineligible bear actions (skill 3 Warcry deals_no_damage; skill 4 Leap is non-Melee Spell)
+    // and unresolved active_minion ("BearCompanion") must fail closed.
+    for (mid, skill_idx) in [(BEAR, 3), (BEAR, 4), ("BearCompanion", 1)] {
+        let mut bad = monster_with_skill(mid, 20, skill_idx, "WildProtectorPlayer");
+        link_main_support(&mut bad, "SupportRagePlayerThree");
+        let r_bad = eval_pack(&pack, bad, &[MinionAvgHit, RageOnHit]);
+        assert_rejected_stat(&r_bad, "unexecuted_mod_key", "gain_x_rage_on_melee_hit");
+        assert!(!r_bad.skill_use.contains_key("minion_rage_on_hit"));
+    }
+
+    // 3. CompanionPack (WolfPackPlayer) as active buff AND as main skill with unresolved WolfMinion:
+    //    executes melee Rage-on-hit and Armour Break multiplier, while rejecting physical-% Armour Break.
+    let mut wolf_buff = BuildSpec {
+        skill_level: Some(level_20("SparkPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    link_buff(&mut wolf_buff, "WolfPackPlayer", "SupportRagePlayerThree");
+    let r_wb = checked(eval_pack(&pack, wolf_buff.clone(), &[RageOnHit]));
+    approx(r_wb.metrics[&RageOnHit], 0.);
+    approx(r_wb.buff_stats["WolfPackPlayer"]["minion_rage_on_hit"], 5.);
+
+    add_stat(
+        &mut wolf_buff,
+        "pack_break_from_dmg",
+        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+        20.,
+    );
+    assert_rejected_stat(
+        &eval_pack(&pack, wolf_buff, &[RageOnHit]),
+        "unexecuted_mod_key",
+        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+    );
+
+    let mut wolf_main = monster_with_skill("WolfMinion", 20, 1, "WolfPackPlayer");
+    wolf_main.active_buffs.push(level_20("WolfPackPlayer"));
+    link_main_support(&mut wolf_main, "SupportRagePlayerThree");
+    link_main_support(&mut wolf_main, "SupportUruksSmeltingPlayer");
+    let r_wm = eval_pack(&pack, wolf_main, &[RageOnHit]);
+    assert_no_unsupported_stat(&r_wm, "gain_x_rage_on_melee_hit");
+    assert_no_unsupported_stat(
+        &r_wm,
+        "support_increased_armour_break_armour_break_amount_+%_final",
+    );
+    approx(r_wm.buff_stats["WolfPackPlayer"]["minion_rage_on_hit"], 5.);
+    approx(
+        r_wm.buff_stats["WolfPackPlayer"]["minion_armour_break_mult"],
+        170.,
+    );
+
+    // 4. Player granted Melee buff hit (MagmaBarrierPlayer -> MagmaSprayPlayer) + SupportRagePlayerTwo:
+    //    reports rage_on_hit = 5 on the granted hit without polluting an unrelated main skill,
+    //    and fails closed without a shield or on a non-Melee buff hit.
+    let shield_id = "Metadata/Items/Armours/Shields/FourShieldStr1";
+    let mut magma = BuildSpec {
+        skill_level: Some(level_20("SparkPlayer")),
+        active_buffs: vec![level_20("MagmaBarrierPlayer")],
+        ..Default::default()
+    };
+    common::equip_armour(
+        &mut magma,
+        pobr_core::SlotKind::Shield,
+        shield_id,
+        [150., 0., 0., 25.],
+    );
+    link_buff(&mut magma, "MagmaBarrierPlayer", "SupportRagePlayerTwo");
+    let r_magma = checked(eval_pack(&pack, magma.clone(), &[RageOnHit]));
+    approx(r_magma.metrics[&RageOnHit], 0.);
+    approx(r_magma.buff_stats["MagmaSprayPlayer"]["rage_on_hit"], 5.);
+
+    magma.equipped_bases.clear();
+    magma.item_armour_overrides.clear();
+    assert_rejected_stat(
+        &eval_pack(&pack, magma, &[RageOnHit]),
+        "unmodeled_buff_support",
+        "gain_x_rage_on_melee_hit",
+    );
+
+    let mut ice = physical(100.);
+    ice.active_buffs.push(level_20("HeraldOfIcePlayer"));
+    link_buff(&mut ice, "HeraldOfIcePlayer", "SupportRagePlayerTwo");
+    let r_ice = eval_pack(&pack, ice, &[RageOnHit]);
+    assert_rejected_stat(&r_ice, "unmodeled_buff_support", "gain_x_rage_on_melee_hit");
+    assert!(!r_ice.buff_stats["HeraldOfIcePlayer"].contains_key("rage_on_hit"));
+
+    // 5. Tamed melee companion (QuadrillaBossMinion2 skill 1) + SupportRagePlayerThree:
+    //    executes minion_rage_on_hit = 5 without leaking onto the player.
+    let mut zekoa = monster_with_skill(
+        "Metadata/Monsters/Quadrilla/QuadrillaBossMinion2",
+        20,
+        1,
+        "TameBeastPlayer",
+    );
+    link_main_support(&mut zekoa, "SupportRagePlayerThree");
+    let r_zekoa = eval_pack(&pack, zekoa, &[MinionAvgHit, RageOnHit]);
+    assert_no_unsupported_stat(&r_zekoa, "gain_x_rage_on_melee_hit");
+    approx(r_zekoa.metrics[&RageOnHit], 0.);
+    approx(r_zekoa.skill_use["minion_rage_on_hit"], 5.);
+}

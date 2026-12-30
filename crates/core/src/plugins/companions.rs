@@ -140,6 +140,14 @@ impl CompanionPack {
                 (actor_ctx | TagMask::POISON.ailment_ctx()).matches(req, exc)
             }
             (K::OnKillChance, AggMode::Base) => (ctx | TagMask::ONSLAUGHT).matches(req, exc),
+            (K::GainOnHit, AggMode::Base) => {
+                value > 0.
+                    && (req == TagMask::RAGE || req == (TagMask::MELEE | TagMask::RAGE))
+                    && (ctx | TagMask::RAGE).matches(req, exc)
+            }
+            (K::ArmourBreakAmount, AggMode::Base | AggMode::Inc | AggMode::More) => {
+                req == TagMask::NONE && ctx.matches(req, exc)
+            }
             (
                 K::MinionSelfFireTakenPct | K::InfernalLegionLifePct | K::InfernalLegionRadius,
                 AggMode::Base,
@@ -374,6 +382,7 @@ impl CompanionPack {
         });
         if attacking && dmg_mult > 0. {
             mv.settle_minion_hit_procs(attack_ctx, hit_dmgs, |k, v| out.push((k, v)));
+            mv.report_minion_armour_break(attack_ctx, None, |k, v| out.push((k, v)));
             if l.mods
                 .contains_for(TargetSel::Minion, K::Flag(FlagId::CullingStrike))
                 || l.mods.contains_for(TargetSel::Minion, K::CullThreshold)

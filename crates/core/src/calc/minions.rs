@@ -321,6 +321,38 @@ impl super::ModView<'_> {
                 put(name, pct.min(100.));
             }
         }
+        let rage_on_hit = if self.flag(FlagId::CannotGainRageDuringUse, ctx) {
+            0.
+        } else {
+            self.eval(ModKey::GainOnHit, ctx | TagMask::RAGE, 0.)
+                .max(0.)
+        };
+        if rage_on_hit > 0. {
+            put("minion_rage_on_hit", rage_on_hit);
+        }
+    }
+
+    pub(crate) fn report_minion_armour_break(
+        self,
+        ctx: TagMask,
+        dealt_break: Option<f64>,
+        mut put: impl FnMut(&'static str, f64),
+    ) {
+        let break_mult = self.armour_break_mult(ctx);
+        let break_on_hit = dealt_break
+            .unwrap_or_else(|| self.base(ModKey::ArmourBreakAmount, ctx).max(0.) * break_mult);
+        if break_mult != 1.
+            && (break_on_hit > 0.
+                || self
+                    .entries(ModKey::ArmourBreakAmount, ctx)
+                    .next()
+                    .is_some())
+        {
+            put("minion_armour_break_mult", 100. * break_mult);
+        }
+        if break_on_hit > 0. {
+            put("minion_armour_break_on_hit", break_on_hit);
+        }
     }
 
     /// Grants to one nearby ally, before that ally's own stats and modifiers.
@@ -587,6 +619,12 @@ pub(super) fn evaluate_minion(
         }
     }
     if !m.deals_no_damage {
+        let dealt_break = mv
+            .armour_break(base_ctx, &super::LocalWeaponMods::default(), &dealt)
+            .0;
+        mv.report_minion_armour_break(base_ctx, Some(dealt_break), |name, val| {
+            report.insert(name.into(), val);
+        });
         let (explode_pct, explode_life) = mv.on_kill_explosions();
         if explode_pct > 0. {
             report.insert("minion_explode_on_kill_pct".into(), explode_pct);

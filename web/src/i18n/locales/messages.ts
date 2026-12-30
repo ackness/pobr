@@ -2461,6 +2461,21 @@ export const messages = {
     "召唤生物扑杀阈值",
     "召喚物撲殺門檻",
   ],
+  "local.minion_rage_on_hit": [
+    "Minion Rage on hit",
+    "召唤生物击中获得怒火",
+    "召喚物擊中獲得盛怒",
+  ],
+  "local.minion_armour_break_mult": [
+    "Minion armour break multiplier",
+    "召唤生物破甲倍率",
+    "召喚物破甲倍率",
+  ],
+  "local.minion_armour_break_on_hit": [
+    "Minion armour break per hit",
+    "召唤生物每次击中破甲量",
+    "召喚物每次擊中破甲量",
+  ],
   "local.shockwave_cooldown_seconds": [
     "Shockwave cooldown (s)",
     "冲击波冷却（秒）",

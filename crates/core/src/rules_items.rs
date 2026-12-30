@@ -800,7 +800,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_base_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::DAMAGING_AILMENT),
         ("minion_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::MINION),
         ("minion_chance_to_fire_1_additional_projectile_%_with_rollover", K::Unmodeled, PERCENT, TM::MINION),
-        ("minion_armour_break_physical_damage_%_dealt_as_armour_break", K::Unmodeled, PERCENT, TM::MINION),
+        ("minion_armour_break_physical_damage_%_dealt_as_armour_break", K::ArmourBreakFromDamage, PERCENT, TM::MINION | TM::PHYS),
         ("minion_melee_splash", K::Flag(F::MeleeSplash), FLAG, TM::MINION | TM::MELEE | TM::STRIKE),
         ("minions_are_gigantic_if_have_revived_recently", K::Unmodeled, FLAG, TM::MINION),
         ("base_minion_duration_+%", K::SkillDuration, INC, TM::MINION),
