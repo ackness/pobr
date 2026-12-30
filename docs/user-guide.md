@@ -329,6 +329,10 @@ If your gloves remove all Rage at maximum, enter the amount just before the loss
 
 ### Triggers, echoes and cooldowns
 
+For sustained channels, hit DPS describes the active channel. A cooldown limits how often the skill can start. It does not impose a delay between hits within a channel. For release spells with a minimum channel time, the hit rate assumes one hit per earliest release unless the skill specifies a separate hit interval. Extra projectile overlaps and time spent between channels depend on the encounter.
+
+For crossbow ammunition, the selected gem provides magazine capacity and reload modifiers. Its granted attack provides the hit and cost per shot. The sustained attack rate includes the expected reload time per consumed bolt.
+
 For a triggered attack or spell, enter **Observed triggers of this skill per second** in **Config**. Enter 0 for an idle skill. Without an observed or calculated rate, DPS stays incomplete. You can still inspect a single hit, including its Chill magnitude, Freeze buildup and chance to inflict ailments. For example, Thunderous Impact needs the number of landings that trigger it each second.
 
 An automatic trigger gem can also use regular, equal events. Supply **Energy events per second** and **Base energy per event** before energy gain modifiers. Each event can trigger the group once. Excess energy is lost. For Invocations or mixed events, use the observed rate.

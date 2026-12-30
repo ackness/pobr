@@ -1253,7 +1253,7 @@ pub(crate) fn evaluate_pipeline(
         &hits,
         dual_wield_mode,
         &mut skill_use,
-        &mut resolved.coverage_gate,
+        &mut resolved,
     );
 
     // A single use has a known hit even when its trigger frequency is unknown.
@@ -2257,7 +2257,7 @@ fn stage4_rates(
     hits: &HandHits,
     dual_wield_mode: DualWieldMode,
     row: &mut BTreeMap<String, f64>,
-    gate: &mut CoverageGate,
+    resolved: &mut ResolvedBuild,
 ) -> Rates {
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = hits.skill_ctx;
@@ -2278,7 +2278,13 @@ fn stage4_rates(
             || (skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
                 && crate::resolve::has_ci(&build.active_skill_types, "Persistent")));
     let triggered = if build.trigger_group.is_some() || event_hit {
-        Some(p.trigger_rate(build, skill_ctx, scheduled, row, gate))
+        Some(p.trigger_rate(
+            build,
+            skill_ctx,
+            scheduled,
+            row,
+            &mut resolved.coverage_gate,
+        ))
     } else {
         scheduled
     };
@@ -2319,6 +2325,7 @@ fn stage4_rates(
             .skill_stored_uses
             .max(u16::from(build.skill_cooldown_ms.is_some())),
     );
+    let uncapped_aps = combined_aps;
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
     if combined_aps > 0.0 && build.fixed_trigger_rate.is_none() {
         combined_aps = apply_xbow_reload_cap(build, p, skill_ctx, combined_aps, row);
@@ -2334,12 +2341,28 @@ fn stage4_rates(
         row.insert(k.into(), v);
     });
     let extra_casts = echoes + spell_repeats;
+    let channel = fixed.is_none() && build.can_hit() && skill_ctx.contains(TagMask::CHANNEL);
+    let sustained = channel && crate::resolve::has_ci(&build.active_skill_types, "Sustained");
     let hit_rate = if snap.inhibited || triggered.is_some() && combined_aps == 0. {
         Some(0.)
+    } else if build.hit_rate_override.is_some() {
+        build.hit_rate_override
+    } else if sustained && uncapped_aps > combined_aps {
+        // Cooldown limits new activations, not hits within a sustained channel.
+        Some(uncapped_aps)
+    } else if channel
+        && !sustained
+        && skill_ctx.contains(TagMask::SPELL)
+        && let Some(&(ms, _)) = resolved
+            .active_skill_stats
+            .get("base_minimum_channel_time_ms")
+        && ms > 0.
+        && combined_aps * ms > 1000.
+    {
+        // A release spell cannot deliver a fresh volley on every cast tick.
+        Some(1000. / ms)
     } else {
-        build.hit_rate_override.or_else(|| {
-            (extra_casts > 0. && build.can_hit()).then_some(combined_aps * (1. + extra_casts))
-        })
+        (extra_casts > 0. && build.can_hit()).then_some(combined_aps * (1. + extra_casts))
     };
     if let Some(rate) = hit_rate {
         row.insert("hit_rate".into(), rate);

@@ -2442,6 +2442,26 @@ fn linked_damage_counts_whole_seconds_until_the_source_cap_or_reset() {
 }
 
 #[test]
+fn channel_hit_rates_distinguish_release_spells_and_sustained_attacks() {
+    let metrics = [MainHandAvgHit, CombinedAps, HitDps];
+    let storm = pack_eval(skill("BonestormPlayer", 20), &metrics);
+    approx(storm.metrics[&CombinedAps], 8.);
+    approx(storm.skill_use["hit_rate"], 1. / 0.3);
+    approx(storm.metrics[&HitDps], storm.metrics[&MainHandAvgHit] / 0.3);
+
+    let mut breath = physical(100.);
+    breath.skill_level = Some(("WyvernFlameBreathPlayer".into(), 20));
+    let active = pack_eval(breath, &metrics);
+    assert!(active.metrics[&CombinedAps] <= 1. / 6.);
+    approx(active.skill_use["hit_rate"], 8.);
+    assert!(active.metrics[&MainHandAvgHit] > 0.);
+    approx(
+        active.metrics[&HitDps],
+        active.metrics[&MainHandAvgHit] * 8.,
+    );
+}
+
+#[test]
 fn channelling_grants_defence_before_the_first_damage_increment() {
     let mut b = physical(100.);
     for support in ["SupportSteadfastPlayerTwo", "SupportBurgeonPlayerTwo"] {
