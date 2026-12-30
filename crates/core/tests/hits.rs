@@ -5041,36 +5041,206 @@ fn projectile_history_gates_secondary_hits() {
 
 #[test]
 fn fork_pierce_and_chance_modifiers_do_not_grant_chains() {
-    let unsupported = [
-        FORK,
-        "projectile_chance_to_fork_%",
-        EXTRA_FORK,
+    use pobr_core::ProjectilePath;
+
+    // 1. Path-dependent projectile damage modifiers still fail closed without scenario.projectile.
+    let path_dependent = [
         FORK_DAMAGE,
-        "always_pierce",
-        "base_chance_to_pierce_%",
-        "projectile_base_number_of_targets_to_pierce",
-        "arrow_base_number_of_targets_to_pierce",
-        "base_additional_chain_chance_%",
-        "local_additional_attack_chain_chance_%",
-        "projectile_chance_to_chain_1_extra_time_from_terrain_%",
+        "support_chain_hit_damage_+%_final_after_chaining",
+        "support_pierce_projectile_damage_+%_final_if_pierced_enemy",
+        "support_pierce_damage_+%_final_per_pierced_target",
+        "projectile_damage_+%_per_pierced_enemy",
     ];
-    let mut b = passive_build("chains", &[("number_of_chains", 2.0)]);
-    b.active_skill_types.push("Projectile".into());
-    add_passives(&mut b, "other", &unsupported.map(|s| (s, 25.0)));
-    let r = eval_build(b, &[ProjectileChains, MainHandAvgHit]);
-    assert_unsupported_stats(&r, &unsupported);
+    let mut gated = passive_build("chains", &[("number_of_chains", 2.0)]);
+    gated.active_skill_types.push("Projectile".into());
+    add_passives(&mut gated, "path_dmg", &path_dependent.map(|s| (s, 25.0)));
+    let r = eval_build(gated, &[ProjectileChains, MainHandAvgHit]);
+    for id in path_dependent {
+        assert_rejected_stat(&r, "missing_scenario_input:projectile", id);
+    }
     approx(r.metrics[&ProjectileChains], 2.0);
     approx(r.metrics[&MainHandAvgHit], 150.0);
 
+    // 2. Base collision modifiers model cleanly without scenario.projectile, report baseline
+    //    collision fields, and never inflate ProjectileChains or MainHandAvgHit.
+    let mut base = passive_build("chains", &[("number_of_chains", 2.0)]);
+    base.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
+    add_passives(
+        &mut base,
+        "base_collision",
+        &[
+            (FORK, 1.0),
+            ("projectile_chance_to_fork_%", 25.0),
+            (EXTRA_FORK, 20.0),
+            ("projectile_base_number_of_targets_to_pierce", 1.0),
+            ("arrow_base_number_of_targets_to_pierce", 2.0),
+            ("base_chance_to_pierce_%", 35.0),
+            ("arrows_always_pierce_after_forking", 1.0),
+            ("base_additional_chain_chance_%", 25.0),
+            (
+                "projectile_chance_to_chain_1_extra_time_from_terrain_%",
+                40.0,
+            ),
+        ],
+    );
+    let r_base = checked(eval_build(
+        base.clone(),
+        &[ProjectileChains, MainHandAvgHit],
+    ));
+    approx(r_base.metrics[&ProjectileChains], 2.0);
+    approx(r_base.metrics[&MainHandAvgHit], 150.0);
+    approx(r_base.skill_use["pierce_targets"], 3.0);
+    approx(r_base.skill_use["pierce_chance_pct"], 35.0);
+    approx(r_base.skill_use["fork_chance_pct"], 100.0);
+    approx(r_base.skill_use["projectiles_per_fork"], 2.2);
+    approx(r_base.skill_use["pierce_after_fork"], 1.0);
+    approx(r_base.skill_use["chain_chance_pct"], 25.0);
+    approx(r_base.skill_use["terrain_chain_chance_pct"], 40.0);
+    assert!(!r_base.skill_use.contains_key("always_pierce"));
+
+    let mut local_chain = base.clone();
+    local_chain.packets.push(common::local_roll(
+        "mh_chain",
+        WeaponMain,
+        "local_additional_attack_chain_chance_%",
+        15.0,
+    ));
+    let r_local = checked(eval_build(local_chain, &[ProjectileChains, MainHandAvgHit]));
+    approx(r_local.metrics[&ProjectileChains], 2.0);
+    approx(r_local.metrics[&MainHandAvgHit], 150.0);
+    approx(r_local.skill_use["chain_chance_pct"], 40.0);
+
+    // AlwaysPierce supersedes finite pierce counts/chance in baseline reporting.
+    let mut always = base.clone();
+    add_stat(&mut always, "ap", "always_pierce", 1.0);
+    let r_always = checked(eval_build(
+        always.clone(),
+        &[ProjectileChains, MainHandAvgHit],
+    ));
+    approx(r_always.metrics[&ProjectileChains], 2.0);
+    approx(r_always.metrics[&MainHandAvgHit], 150.0);
+    approx(r_always.skill_use["always_pierce"], 1.0);
+    assert!(!r_always.skill_use.contains_key("pierce_targets"));
+    assert!(!r_always.skill_use.contains_key("pierce_chance_pct"));
+
+    // Restrictions suppress corresponding baseline collision fields.
+    let mut restricted = always.clone();
+    add_passives(
+        &mut restricted,
+        "restrict",
+        &[
+            ("cannot_pierce", 1.0),
+            ("projectiles_cannot_fork", 1.0),
+            ("base_projectiles_cannot_chain", 1.0),
+        ],
+    );
+    let r_restricted = checked(eval_build(restricted, &[ProjectileChains, MainHandAvgHit]));
+    approx(r_restricted.metrics[&ProjectileChains], 0.0);
+    for key in [
+        "always_pierce",
+        "pierce_targets",
+        "pierce_chance_pct",
+        "fork_chance_pct",
+        "projectiles_per_fork",
+        "pierce_after_fork",
+        "chain_chance_pct",
+        "terrain_chain_chance_pct",
+    ] {
+        assert!(
+            !r_restricted.skill_use.contains_key(key),
+            "unexpected {key}"
+        );
+    }
+
+    // Explicit scenario.projectile still validates impossible paths and emits step overrides.
+    let mut with_path = always;
+    with_path.scenario.projectile = Some(ProjectilePath {
+        forked: true,
+        ..Default::default()
+    });
+    let r_impossible = eval_build(with_path, &[ProjectileChains, MainHandAvgHit]);
+    assert_reason(&r_impossible, "impossible_projectile_path");
+    for key in [
+        "always_pierce",
+        "pierce_chance_pct",
+        "fork_chance_pct",
+        "chain_chance_pct",
+        "terrain_chain_chance_pct",
+    ] {
+        assert!(!r_impossible.skill_use.contains_key(key), "stale {key}");
+    }
+
+    let mut step = base;
+    step.scenario.projectile = Some(ProjectilePath {
+        pierced: 3,
+        ..Default::default()
+    });
+    let r_step = checked(eval_build(step, &[ProjectileChains, MainHandAvgHit]));
+    approx(r_step.skill_use["pierce_chance_pct"], 35.0);
+    approx(r_step.skill_use["fork_chance_pct"], 65.0);
+    assert!(!r_step.skill_use.contains_key("chain_chance_pct"));
+
+    // Non-projectile skills and invalid flag rolls still reject base collision stats.
+    let mut melee = passive_build(
+        "melee_proj",
+        &[
+            (FORK, 1.0),
+            ("always_pierce", 1.0),
+            (
+                "projectile_chance_to_chain_1_extra_time_from_terrain_%",
+                40.0,
+            ),
+        ],
+    );
+    melee.active_skill_types = vec!["Attack".into(), "Melee".into()];
+    let r_melee = eval_build(melee, &[MainHandAvgHit]);
+    for id in [
+        FORK,
+        "always_pierce",
+        "projectile_chance_to_chain_1_extra_time_from_terrain_%",
+    ] {
+        assert_rejected_stat(&r_melee, "unexecuted_mod_key", id);
+    }
+
+    let mut bad_flag = passive_build(
+        "bad_flag",
+        &[
+            (FORK, 25.0),
+            ("always_pierce", 25.0),
+            ("arrow_base_number_of_targets_to_pierce", 1.0),
+            ("arrows_always_pierce_after_forking", 1.0),
+        ],
+    );
+    bad_flag.active_skill_types = vec!["Spell".into(), "Projectile".into()];
+    let r_bad_flag = eval_build(bad_flag, &[MainHandAvgHit]);
+    for id in [
+        FORK,
+        "always_pierce",
+        "arrow_base_number_of_targets_to_pierce",
+        "arrows_always_pierce_after_forking",
+    ] {
+        assert_rejected_stat(&r_bad_flag, "unexecuted_mod_key", id);
+    }
+
+    // 3. SupportForkPlayer on SparkPlayer + passive 9151: base Fork/ExtraFork model cleanly,
+    //    while path-dependent AfterFork (FORK_DAMAGE) stays gated on missing_scenario_input:projectile.
     let mut spark = with_support(skill("SparkPlayer", 20), "SupportForkPlayer");
     spark.allocated_passives.push(9151);
     let r = pack_eval(spark, &[ProjectileChains]);
     assert!(!r.complete);
     approx(r.metrics[&ProjectileChains], 0.0);
-    let rejected = &r.coverage_gate.unsupported;
-    for id in [EXTRA_FORK, FORK, FORK_DAMAGE] {
-        assert!(rejected.iter().any(|u| u.stat_id == id), "{rejected:?}");
-    }
+    common::assert_no_unsupported_stat(&r, FORK);
+    common::assert_no_unsupported_stat(&r, EXTRA_FORK);
+    assert_rejected_stat(&r, "missing_scenario_input:projectile", FORK_DAMAGE);
+    approx(r.skill_use["fork_chance_pct"], 100.0);
+    assert!(r.skill_use["projectiles_per_fork"] > 2.0);
+
+    // 4. Intrinsic gem always_pierce (Explosive Spear) resolves without scenario.projectile.
+    let mut spear = skill("ExplosiveSpearPlayer", 20);
+    spear.equipped_bases = vec![(WeaponMain, BASIC_SPEAR.into())];
+    let r_spear = pack_eval(spear, &[MainHandAvgHit]);
+    common::assert_no_unsupported_stat(&r_spear, "always_pierce");
+    approx(r_spear.skill_use["always_pierce"], 1.0);
 }
 
 #[test]

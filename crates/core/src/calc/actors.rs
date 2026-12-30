@@ -389,11 +389,19 @@ impl<'a> ActorBuildCtx<'a> {
         if !self.ctx.matches(TagMask::PROJECTILE | req, exc) || self.build.deals_no_damage {
             return Applicability::Reject("unexecuted_mod_key");
         }
-        let restriction = matches!(kind, P::CannotPierce | P::CannotFork | P::CannotChain);
-        if !restriction && self.build.scenario.projectile.is_none() {
+        let path_dependent = matches!(kind, P::AfterPierce | P::AfterFork | P::AfterChain);
+        if path_dependent && self.build.scenario.projectile.is_none() {
             return Applicability::Reject("missing_scenario_input:projectile");
         }
-        let flag = restriction || matches!(kind, P::Fork | P::AlwaysPierce | P::PierceAfterFork);
+        let flag = matches!(
+            kind,
+            P::CannotPierce
+                | P::CannotFork
+                | P::CannotChain
+                | P::Fork
+                | P::AlwaysPierce
+                | P::PierceAfterFork
+        );
         let ok = match kind {
             P::ChainChance if req == TagMask::ATTACK => {
                 scope.has_weapon && !scope.is_squire_pkt && self.build.attack_base.is_none()
