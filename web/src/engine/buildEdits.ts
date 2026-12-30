@@ -4,12 +4,37 @@ import { resolveModifierLines } from "./equipment";
 import { detectModLocale } from "./pobXmlMeta";
 import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
+import { recordBuffOrder, withBuffMeta } from "./skillGroups";
 import type { BuildSpec, ConditionKey, EngineAdapter, ScenarioSpec, UiAscendancy } from "./types";
 import { variableIsSet } from "../lib/scenarioFields";
 import type { useWorkspace } from "./useWorkspace";
 import { createBlankStage } from "./workspaceStore";
 
 const EXACT_RARITIES: readonly ConditionKey[] = ["enemy_magic", "enemy_rare", "enemy_unique"];
+
+function clearBuffSideFields(next: BuildSpec, effectId: string) {
+  if (next.life_reserved_groups) {
+    next.life_reserved_groups = next.life_reserved_groups.filter(([id]) => id !== effectId);
+  }
+  if (next.active_buff_qualities) {
+    next.active_buff_qualities = next.active_buff_qualities.filter(([id]) => id !== effectId);
+  }
+  if (next.active_buff_supports) {
+    next.active_buff_supports = next.active_buff_supports.filter(([id]) => id !== effectId);
+  }
+  if (next.corrupted_buffs) {
+    next.corrupted_buffs = next.corrupted_buffs.filter((id) => id !== effectId);
+    if (!next.corrupted_buffs.length) delete next.corrupted_buffs;
+  }
+  if (next.buff_group_actives && effectId in next.buff_group_actives) {
+    delete next.buff_group_actives[effectId];
+    if (!Object.keys(next.buff_group_actives).length) delete next.buff_group_actives;
+  }
+  if (next.meta_links && effectId in next.meta_links) {
+    delete next.meta_links[effectId];
+    if (next.skill_level?.[0] === effectId) delete next.skill_detached_from_meta;
+  }
+}
 
 export function useBuildEdits(
   { updateStage, commitBuild, activeStageRef }: ReturnType<typeof useWorkspace>,
@@ -89,7 +114,7 @@ export function useBuildEdits(
         updateStage(
           (stage) =>
             name === undefined
-              ? { ...stage, build: cloneBuildSpec(next), importSummary: null }
+              ? withBuffMeta({ ...stage, build: cloneBuildSpec(next), importSummary: null })
               : { ...createBlankStage(next, stage.name), id: stage.id },
           { pushUndo: true, buildName: name },
         );
@@ -156,27 +181,31 @@ export function useBuildEdits(
       },
 
       toggleActiveBuff: (effectId: string, level = 20) => {
-        edit((next) => {
+        updateStage((stage) => {
+          const next = cloneBuildSpec(stage.build);
           const list = next.active_buffs ?? [];
           const idx = list.findIndex(([id]) => id === effectId);
+          const groupOwned = (stage.skillGroups ?? []).some((g) =>
+            g.gems.some((gem) => !gem.isSupport && gem.skillId === effectId),
+          );
+          const suppressed = new Set(stage.suppressedBuffs ?? []);
+          let buffOrder = recordBuffOrder(stage.buffOrder, list, stage.skillGroups);
           if (idx >= 0) {
             list.splice(idx, 1);
-            if (next.life_reserved_groups)
-              next.life_reserved_groups = next.life_reserved_groups.filter(([id]) => id !== effectId);
-            if (next.active_buff_qualities) {
-              next.active_buff_qualities = next.active_buff_qualities.filter(
-                ([id]) => id !== effectId,
-              );
-            }
-            if (next.active_buff_supports) {
-              next.active_buff_supports = next.active_buff_supports.filter(
-                ([id]) => id !== effectId,
-              );
-            }
+            clearBuffSideFields(next, effectId);
+            if (groupOwned) suppressed.add(effectId);
+            else buffOrder = buffOrder.filter((id) => id !== effectId);
           } else {
             list.push([effectId, Math.max(1, Math.min(40, Math.round(level)))]);
+            suppressed.delete(effectId);
+            buffOrder = recordBuffOrder(
+              buffOrder.filter((id) => id !== effectId),
+              list,
+              stage.skillGroups,
+            );
           }
           next.active_buffs = list;
+          return withBuffMeta({ ...stage, build: next }, buffOrder, [...suppressed]);
         });
       },
 

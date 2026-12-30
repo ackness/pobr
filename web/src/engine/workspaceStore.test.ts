@@ -44,6 +44,8 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   stage.build.rune_slots = [["Helmet Rune #1", "Perfect Body Rune"]];
   stage.build.unique_radius_jewel_sockets = [32763];
   stage.build.scenario = { enemy_distance: 15 };
+  stage.buffOrder = ["TemporalChainsPlayer", "EnfeeblePlayer"];
+  stage.suppressedBuffs = ["EnfeeblePlayer"];
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\n获得技能: 等级 20 不灭传承\nImplicits: 0\n+10 to Strength");
   item.modLines![0]!.wrappedLines = ["+10 to Strength"];
   item.storedJewel = {
@@ -128,6 +130,8 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { unique_radius_jewel_sockets: [0x1_0000_0000] }, { unique_radius_jewel_sockets: ["32763"] },
     ].map(withBuild),
     { ...other, weaponSetSlotIds: [{}, { w1Packets: [badPacket] }, {}] },
+    { ...other, buffOrder: null }, { ...other, buffOrder: [1] },
+    { ...other, suppressedBuffs: "EnfeeblePlayer" }, { ...other, suppressedBuffs: [false] },
     { ...other, skillGroups: [{ ...group, sets: [true, false] }] },
     ...[{ level: {} }, { nameSpec: [] }, { enabled: "false" }, { corrupted: null }].map(withGem),
     ...[{ properties: [null] }, { runes: {} }, { grantedSkills: [1] }, { grantedSkills: "Grants Skill: X" },

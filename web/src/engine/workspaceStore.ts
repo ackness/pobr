@@ -24,6 +24,10 @@ export interface BuildStageEntry extends NamedEntry {
   /** Rich multi-group skill metadata parsed from PoB2 XML or created in Skills panel. */
   skillGroups?: ParsedSkillGroup[];
   activeSkillGroupId?: string | null;
+  /** Remembered relative buff order across group toggles and weapon-set swaps. */
+  buffOrder?: string[];
+  /** Group-owned buff IDs explicitly removed from Active Buffs until their group is edited. */
+  suppressedBuffs?: string[];
   /** Rich PoE2 item cards (rarity, name, sockets, raw text) for PaperDoll & Item Vault. */
   vaultItems?: ParsedItemMeta[];
   slotItemIds?: Partial<Record<PaperSlotId, string>>;
@@ -243,6 +247,7 @@ function validStage(s: BuildStageEntry) {
       optionalList(set.unsupported, validUnsupported) &&
       optionalList(set.w1Packets, validPacket) && optionalList(set.w2Packets, validPacket)) &&
     optionalList(s.weaponSetNodes, integers) &&
+    optionalList(s.buffOrder, isText) && optionalList(s.suppressedBuffs, isText) &&
     optionalList(s.vaultItems, validItem) && optionalList(s.skillGroups, validGroup);
 }
 
