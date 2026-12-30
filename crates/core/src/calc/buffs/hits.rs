@@ -416,6 +416,15 @@ fn hit_ailment_events(
 }
 
 impl BuffInput {
+    pub(in crate::calc) fn has_ignite_duration(&self) -> bool {
+        self.hit.as_ref().is_some_and(|hit| {
+            matches!(
+                hit.source,
+                Source::Overkill(..) | Source::IgnitedGround { .. }
+            )
+        })
+    }
+
     // Test the possible events before applying any resistance change from this source.
     // A prior event still requires the corresponding timer in the encounter.
     pub(super) fn exposure_events(

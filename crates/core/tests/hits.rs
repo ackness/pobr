@@ -6860,6 +6860,19 @@ fn herald_of_ash_overkill_ignite_and_spread_verify_host_mechanics() {
     // Magnified Area II (+45% AoE): floor(15 * sqrt(1.45)) / 10 = 1.8m
     approx(ash_stats["ignite_spread_radius_m"], 1.8);
 
+    // A non-damaging main skill does not disable a separate Herald's burn.
+    let mut secondary = skill("IntoTheBreachPlayer", 20);
+    add_stat(&mut secondary, "passive", "ignite_duration_+%", 20.);
+    let before = checked(run(secondary.clone()));
+    assert_eq!(
+        before.coverage_gate.inactive[0].stat_id,
+        "ignite_duration_+%"
+    );
+    secondary.active_buffs.push(level_20(ash));
+    let after = checked(run(secondary));
+    assert!(after.coverage_gate.inactive.is_empty());
+    approx(after.buff_stats[ash]["ignite_duration_seconds"], 6.);
+
     // Combining From the Ashes (ignite_proliferation_radius_15) + Wildfire takes max (1.5m), never summing to 3.0m.
     let mut combined_spread = fire_spell();
     combined_spread.scenario.enemy_ailment_threshold = Some(100.);

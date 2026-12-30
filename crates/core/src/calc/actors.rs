@@ -673,13 +673,20 @@ impl<'a> ActorBuildCtx<'a> {
             }
             return Applicability::Reject("unexecuted_mod_key");
         }
-        if key == ModKey::AilmentDuration
-            && matches!(req, TagMask::CHILL | TagMask::IGNITE)
-            && self.build.deals_no_damage
-            && self.build.chill_basis == 0.
-            && self.build.base_ignite_dps == 0.
-        {
-            return Applicability::Inactive("no_damaging_action");
+        if key == ModKey::AilmentDuration && matches!(req, TagMask::CHILL | TagMask::IGNITE) {
+            if req == TagMask::IGNITE
+                && target == TargetSel::Player
+                && !scope.is_src
+                && self.buffs.iter().any(buffs::BuffInput::has_ignite_duration)
+            {
+                return Applicability::Allow;
+            }
+            if self.build.deals_no_damage
+                && self.build.chill_basis == 0.
+                && self.build.base_ignite_dps == 0.
+            {
+                return Applicability::Inactive("no_damaging_action");
+            }
         }
         self.check_key_applicability(scope, bound, roll).into()
     }
