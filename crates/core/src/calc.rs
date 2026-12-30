@@ -1093,6 +1093,20 @@ pub(crate) fn evaluate_pipeline(
     );
     snap.max_ward = survival.max_ward;
 
+    if let Some((_, recoup)) = skills.active_companion
+        && let Some(redirect) = &survival.companion_redirect
+        && build
+            .skill_level
+            .as_ref()
+            .is_some_and(|(id, _)| id == &redirect.skill_id)
+    {
+        resolved
+            .buff_vars
+            .insert(ScenarioVar::MissingCompanionLifePct);
+        redirect.report(recoup, &mut resolved.coverage_gate, |k, v| {
+            snap.skill_use.insert(k.into(), v);
+        });
+    }
     let buffs = skills.buffs;
     let mut buff_stats = BTreeMap::new();
     for buff in &buffs {

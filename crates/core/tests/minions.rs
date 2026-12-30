@@ -296,6 +296,32 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
     assert!(base[&MinionDps] > 0.0);
     assert!(base[&MinionAps] > 0.9);
 
+    let mut linked = with_support(build.clone(), "SupportRomirasRequitalPlayer");
+    let share = |b| pack_eval(b, &[MinionMaxLife, PhysMaxHit]);
+    linked.scenario.enemy_level = None;
+    assert_reason(&share(linked.clone()), "missing_companion_hit");
+    linked.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    let missing = pobr_core::ScenarioVar::MissingCompanionLifePct;
+    let full = checked(share(linked.clone()));
+    assert!(full.relevant_vars.contains(&missing));
+    approx(full.metrics[&MinionMaxLife], 1929.5 * 0.7);
+    approx(full.skill_use["companion_hit_taken"], 100.);
+    approx(full.skill_use["companion_life_recoup"], 200.);
+    let mut competing = linked.clone();
+    competing.active_buffs.push(level_20("WolfPackPlayer"));
+    link_buff(&mut competing, "WolfPackPlayer", "SupportLoyaltyPlayer");
+    let conflict = share(competing);
+    assert_reason(&conflict, "ambiguous_companion_redirect");
+    approx(conflict.metrics[&PhysMaxHit], 1000.);
+    assert!(!conflict.skill_use.contains_key("companion_hit_taken"));
+
+    set_var(&mut linked, missing, 99.);
+    let hurt = checked(share(linked));
+    let cap = 1929.5 * 0.7 * 0.01;
+    approx(hurt.skill_use["companion_hit_taken"], cap);
+    approx(hurt.skill_use["companion_life_recoup"], cap * 2.);
+    approx(hurt.metrics[&PhysMaxHit], 1000. + cap);
+
     // Allies-in-presence attack speed must boost the resolved minion actor.
     add_stat(
         &mut build,

@@ -1126,14 +1126,10 @@ impl<'a> SurvivalPass<'a> {
         } else {
             (0., barrier)
         };
-        let (companion_slot, companion_redirect) = BuffInput::hit_share(
-            &skills.buffs,
-            skills.other_companions,
-            self.mods,
-            &self.snap,
-            self.build,
-            self.gate,
-        );
+        let (companion_slot, companion_redirect) =
+            crate::plugins::companions::CompanionPack::hit_share(
+                skills, self.mods, &self.snap, self.build, self.gate,
+            );
         self.out.companion_redirect = companion_redirect;
         let shade_slot = shade_redirect(
             &skills.buffs,

@@ -189,10 +189,10 @@ impl LocalBonuses {
         if owner.pack_member.is_none() {
             return;
         }
-        Self::extract_pack_share(&mut self.share, &mut self.recoup, support, slots);
+        Self::extract_companion_share(&mut self.share, &mut self.recoup, support, slots);
     }
 
-    pub(crate) fn extract_pack_share(
+    pub(crate) fn extract_companion_share(
         share: &mut f64,
         recoup: &mut f64,
         support: &SkillStatSetRecord,

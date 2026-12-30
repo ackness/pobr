@@ -719,7 +719,7 @@ struct ResolveCtx<'a> {
     unsup: &'a mut Vec<UnsupportedEntry>,
     seen_ids: BTreeSet<SourceInstanceId>,
     forge: Option<Cadigan<'a>>,
-    pack_share: (f64, f64),
+    companion_share: (f64, f64),
 }
 
 #[derive(Default)]
@@ -727,6 +727,7 @@ pub(crate) struct SkillInputs {
     pub buffs: Vec<BuffInput>,
     pub reservations: Vec<Option<reservation::LifeReservation>>,
     pub other_companions: usize,
+    pub active_companion: Option<(f64, f64)>,
     pub is_detonation_hit: bool,
 }
 
@@ -744,7 +745,7 @@ pub(crate) fn resolve_build_with_pack(
         unsup,
         seen_ids: BTreeSet::new(),
         forge: None,
-        pack_share: (0., 0.),
+        companion_share: (0., 0.),
     };
     let mut keep = |id: &SourceInstanceId| {
         ctx.seen_ids.insert(id.clone()) || {
@@ -925,13 +926,34 @@ pub(crate) fn resolve_build_with_pack(
             other_companions.insert(id);
         }
     }
+    let active_companion = ctx
+        .out
+        .skill_level
+        .as_ref()
+        .filter(|_| ctx.out.active_minion.is_some())
+        .and_then(|(id, _)| pack.primary_skill_set(id))
+        .filter(|s| is_single_companion(s))
+        .map(|_| ctx.companion_share);
     let other_companions = other_companions.len();
     SkillInputs {
         buffs: ctx.resolve_active_buffs(&gems, &mut global_supports),
         reservations,
         other_companions,
+        active_companion,
         is_detonation_hit,
     }
+}
+
+// Only a single damageable summon with an ordinary life pool can spend that
+// life directly. Squire diverts life scaling into monster tankiness instead.
+fn is_single_companion(s: &crate::SkillStatSetRecord) -> bool {
+    s.pack_member.is_none()
+        && has_ci(&s.skill_types, "Companion")
+        && has_ci(&s.skill_types, "CreatesCompanion")
+        && !has_ci(&s.skill_types, "MinionsAreUndamagable")
+        && s.constant("combined_life_+%_instead_applies_%_to_monster_difficulty_tankiness_+%") == 0.
+        && (s.constant("skill_desired_amount_override") == 1.
+            || s.constant("skill_desired_initial_amount") == 1.)
 }
 
 pub(crate) fn minion_rpn_types(owner: &[String], minion: &[String]) -> Vec<String> {
@@ -2698,13 +2720,13 @@ impl<'a> ResolveCtx<'a> {
             kept.push(sup);
         }
         out.supports = kept;
-        let active_pack = self.out.active_minion.is_some()
+        let active_companion = self.out.active_minion.is_some()
             && self
                 .out
                 .skill_level
                 .as_ref()
                 .and_then(|(id, _)| pack.primary_skill_set(id))
-                .is_some_and(|s| s.pack_member.is_some());
+                .is_some_and(|s| s.pack_member.is_some() || is_single_companion(s));
         let mut scaled = Vec::new();
         for (i, (idx, sid, set, level)) in resolved_sets.into_iter().enumerate() {
             if pc[i] || mc[i] {
@@ -2738,10 +2760,10 @@ impl<'a> ResolveCtx<'a> {
                 fl(self.unsup, idx, &sid, 0.0, "empty_support_effect");
                 continue;
             }
-            if active_pack
-                && LocalBonuses::extract_pack_share(
-                    &mut self.pack_share.0,
-                    &mut self.pack_share.1,
+            if active_companion
+                && LocalBonuses::extract_companion_share(
+                    &mut self.companion_share.0,
+                    &mut self.companion_share.1,
                     set,
                     &mut slots,
                 )
@@ -3429,9 +3451,9 @@ impl<'a> ResolveCtx<'a> {
                         .skill_level
                         .as_ref()
                         .is_some_and(|(id, _)| id == &eff);
-                if is_active_pack && self.pack_share.0 > 0. && local.share == 0. {
-                    local.share = self.pack_share.0;
-                    local.recoup = self.pack_share.1;
+                if is_active_pack && self.companion_share.0 > 0. && local.share == 0. {
+                    local.share = self.companion_share.0;
+                    local.recoup = self.companion_share.1;
                 }
                 let key = "active_skill_minion_life_+%_final";
                 if let Some(value) = all_stats.remove(key) {

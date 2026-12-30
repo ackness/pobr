@@ -83,6 +83,31 @@ impl MinionSpec {
         }
     }
 
+    pub(crate) fn skill_context(&self, build: &BuildSpec, actor: TagMask) -> TagMask {
+        let style = if !self.skill_types.is_empty() {
+            let mask = super::skill_types_to_mask(&self.skill_types);
+            let need = !mask.intersects(TagMask::ATTACK | TagMask::SPELL);
+            mask | if !need {
+                TagMask::NONE
+            } else if self.is_spell {
+                TagMask::SPELL
+            } else if build.active_minion.is_some() && self.base_damages.is_some() {
+                TagMask::SECONDARY
+            } else {
+                TagMask::ATTACK
+            }
+        } else if self.is_spell {
+            TagMask::SPELL | TagMask::AREA
+        } else {
+            TagMask::ATTACK | TagMask::MELEE
+        };
+        let mut ctx = actor | style;
+        if self.commanded {
+            ctx |= TagMask::COMMAND;
+        }
+        ctx
+    }
+
     pub(crate) fn max_life(&self, mv: super::ModView<'_>, ctx: TagMask) -> f64 {
         let strength = mv.eval(ModKey::Strength, ctx, 0.).max(0.);
         mv.eval(ModKey::Life, ctx, self.base_life.max(0.) + strength * 2.)
@@ -316,23 +341,6 @@ pub(super) fn evaluate_minion(
     let Some(m) = &build.minion else {
         return MinionSummary::default();
     };
-    let style = if !m.skill_types.is_empty() {
-        let mask = super::skill_types_to_mask(&m.skill_types);
-        let need = !mask.intersects(TagMask::ATTACK | TagMask::SPELL);
-        mask | if !need {
-            TagMask::NONE
-        } else if m.is_spell {
-            TagMask::SPELL
-        } else if build.active_minion.is_some() && m.base_damages.is_some() {
-            TagMask::SECONDARY
-        } else {
-            TagMask::ATTACK
-        }
-    } else if m.is_spell {
-        TagMask::SPELL | TagMask::AREA
-    } else {
-        TagMask::ATTACK | TagMask::MELEE
-    };
     // A manually supplied untyped actor is the combined minion/companion preview.
     let companion = m.is_squire
         || crate::resolve::has_ci(&m.skill_types, "Companion")
@@ -347,10 +355,7 @@ pub(super) fn evaluate_minion(
     } else {
         TagMask::MINION
     };
-    let mut base_ctx = actor | style;
-    if m.commanded {
-        base_ctx |= TagMask::COMMAND;
-    }
+    let base_ctx = m.skill_context(build, actor);
     let mv = actors.mods.view(TargetSel::Minion, snap);
     let ev = mv.for_target(TargetSel::Enemy);
     let max_life = m.max_life(mv, base_ctx);

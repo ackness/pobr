@@ -33,6 +33,33 @@ pub(crate) struct CompanionPack {
     pub member: MinionSpec,
 }
 
+impl CompanionRedirect {
+    pub(crate) fn report(
+        &self,
+        recoup: f64,
+        gate: &mut CoverageGate,
+        mut put: impl FnMut(&'static str, f64),
+    ) {
+        if let Some(n) = self.hit_taken {
+            put("companion_hit_taken", n);
+            if self.link_share > 0. && self.total_share > 0. && recoup > 0. {
+                put(
+                    "companion_life_recoup",
+                    n * (self.link_share / self.total_share) * recoup,
+                );
+                gate.modeled_slots += 1;
+            }
+        } else if recoup > 0. {
+            gate.unsupported.log(
+                &self.skill_id,
+                RECOUP,
+                100. * recoup,
+                "missing_companion_hit",
+            );
+        }
+    }
+}
+
 impl CompanionPack {
     pub const ACTOR: TagMask = TagMask::MINION.or(TagMask::COMPANION);
     pub const ATTACK: TagMask = Self::ACTOR
@@ -137,22 +164,9 @@ impl CompanionPack {
         }
     }
 
-    fn pack_capacity(
-        &self,
-        buff: &BuffInput,
-        mods: &ModStore,
-        snap: &StatSnapshot,
-        build: &BuildSpec,
-    ) -> f64 {
-        let view = buff.pack_minion_view(mods, snap, build);
-        let missing = snap.var(V::MissingCompanionLifePct).clamp(0., 100.);
-        self.member.max_life(view, Self::ATTACK) * self.size * (1. - missing / 100.)
-    }
-
-    // One fraction is shared by the eligible pack. Never add fractions from multiple links.
+    // A linked recipient is explicit. A passive alone needs exactly one eligible companion.
     pub(crate) fn hit_share(
-        buffs: &[BuffInput],
-        other_companions: usize,
+        skills: &crate::resolve::SkillInputs,
         mods: &ModStore,
         snap: &StatSnapshot,
         build: &BuildSpec,
@@ -162,52 +176,76 @@ impl CompanionPack {
             .view(TargetSel::Player, snap)
             .base(K::HitDamageRedirect, TagMask::COMPANION)
             / 100.;
-        let pack_count = buffs.iter().filter(|b| b.pack.is_some()).count();
-        let total_companions = pack_count + other_companions;
-        let mut eligible = buffs.iter().filter(|b| b.local.share > 0.);
-        if let Some(buff) = eligible.next() {
-            let Some(group) = buff.pack.as_ref().filter(|_| eligible.next().is_none()) else {
-                for b in buffs.iter().filter(|b| b.local.share > 0.) {
-                    gate.unsupported.log(
-                        &b.id,
-                        SHARE,
-                        b.local.share * 100.,
-                        "ambiguous_companion_redirect",
-                    );
-                }
-                return ((0., 0.), None);
-            };
-            let link_share = buff.local.share;
+        let buffs = &skills.buffs;
+        let total_companions =
+            buffs.iter().filter(|b| b.pack.is_some()).count() + skills.other_companions;
+        let active = skills
+            .active_companion
+            .and_then(|(share, _)| Some((&build.skill_level.as_ref()?.0, share)));
+        let linked = || {
+            buffs
+                .iter()
+                .filter(|b| b.local.share > 0.)
+                .map(|b| (&b.id, b.local.share))
+                .chain(active.filter(|&(_, share)| share > 0.))
+        };
+        if linked().nth(1).is_some() {
+            for (id, share) in linked() {
+                gate.unsupported
+                    .log(id, SHARE, share * 100., "ambiguous_companion_redirect");
+            }
+            return ((0., 0.), None);
+        }
+        let sole = passive > 0. && total_companions == 1;
+        let pack = buffs
+            .iter()
+            .filter(|b| sole || b.local.share > 0.)
+            .find_map(|b| Some((b, b.pack.as_ref()?)));
+        let recipient = if let Some((buff, group)) = pack {
+            let view = buff.pack_minion_view(mods, snap, build);
+            Some((
+                &buff.id,
+                buff.local.share,
+                group.member.max_life(view, Self::ATTACK) * group.size,
+            ))
+        } else if let Some((id, share)) = active
+            && (sole || share > 0.)
+            && let Some(m) = build
+                .minion
+                .as_ref()
+                .filter(|m| !m.is_squire && m.base_life > 0.)
+        {
+            let view = mods.view(TargetSel::Minion, snap);
+            Some((
+                id,
+                share,
+                m.max_life(view, m.skill_context(build, Self::ACTOR)),
+            ))
+        } else {
+            None
+        };
+        if let Some((id, link_share, max_life)) = recipient {
             let total_share =
                 Self::combine_passive_share(link_share, passive, total_companions, gate);
-            gate.modeled_slots += 1;
+            let missing = snap.var(V::MissingCompanionLifePct).clamp(0., 100.);
+            gate.modeled_slots += usize::from(link_share > 0.);
+            let redirect = CompanionRedirect {
+                skill_id: id.clone(),
+                total_share,
+                link_share,
+                hit_taken: None,
+            };
             return (
-                (total_share, group.pack_capacity(buff, mods, snap, build)),
-                Some(CompanionRedirect {
-                    skill_id: buff.id.clone(),
-                    total_share,
-                    link_share,
-                    hit_taken: None,
-                }),
+                (total_share, max_life * (1. - missing / 100.)),
+                Some(redirect),
             );
+        }
+        if let Some((id, share)) = linked().next() {
+            gate.unsupported
+                .log(id, SHARE, share * 100., "unmodeled_companion_redirect");
         }
         if passive <= 0. {
             return ((0., 0.), None);
-        }
-        if total_companions == 1
-            && other_companions == 0
-            && let Some((buff, group)) = buffs.iter().find_map(|b| Some((b, b.pack.as_ref()?)))
-        {
-            let total_share = passive.clamp(0., 1.);
-            return (
-                (total_share, group.pack_capacity(buff, mods, snap, build)),
-                Some(CompanionRedirect {
-                    skill_id: buff.id.clone(),
-                    total_share,
-                    link_share: 0.,
-                    hit_taken: None,
-                }),
-            );
         }
         let reason = match total_companions {
             0 => "missing_companion_source",
@@ -361,17 +399,8 @@ impl CompanionPack {
         if let Some(seconds) = mv.first_revive() {
             out.push(("pack_first_revive", l.death_delay + seconds));
         }
-        if let Some(redirect) = companion_redirect.filter(|r| r.skill_id == buff.id)
-            && let Some(n) = redirect.hit_taken
-        {
-            out.push(("companion_hit_taken", n));
-            if redirect.link_share > 0. && redirect.total_share > 0. && l.recoup > 0. {
-                out.push((
-                    "companion_life_recoup",
-                    n * (redirect.link_share / redirect.total_share) * l.recoup,
-                ));
-                gate.modeled_slots += 1;
-            }
+        if let Some(redirect) = companion_redirect.filter(|r| r.skill_id == buff.id) {
+            redirect.report(l.recoup, gate, |k, v| out.push((k, v)));
         } else if l.recoup > 0. {
             gate.unsupported
                 .log(&buff.id, RECOUP, 100. * l.recoup, "missing_companion_hit");

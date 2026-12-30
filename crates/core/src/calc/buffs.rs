@@ -539,17 +539,6 @@ impl BuffInput {
         }
     }
 
-    pub(super) fn hit_share(
-        buffs: &[Self],
-        other_companions: usize,
-        mods: &ModStore,
-        snap: &StatSnapshot,
-        build: &crate::BuildSpec,
-        gate: &mut crate::CoverageGate,
-    ) -> ((f64, f64), Option<CompanionRedirect>) {
-        CompanionPack::hit_share(buffs, other_companions, mods, snap, build, gate)
-    }
-
     // Dynamic cooldowns use the empowered action's time before its own recharge or reload cap.
     pub(super) fn timing(
         &self,
