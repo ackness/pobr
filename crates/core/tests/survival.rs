@@ -643,6 +643,15 @@ fn light_stun_prevention_checks_the_event_and_is_not_ailment_immunity() {
         ("cannot_be_light_stunned_while_attacking", 1.),
         ("cannot_be_light_stunned_while_channelling", 1.),
     ];
+    let sprint = passive_build("sprint", &[("cannot_be_heavy_stunned_while_sprinting", 1.)]);
+    for on in [false, true] {
+        let r = assert_values(
+            with_condition(&sprint, Sprinting, on),
+            [(SelfImmunityCount, 0.)],
+        );
+        assert_eq!(stun_effect(&r, "heavy_stun_immune"), on.then_some(1.));
+        assert_eq!(stun_effect(&r, "light_stun_chance_mult"), None);
+    }
     let b = passive_build("stun", &stun_mods);
     for event in [
         BeenHitRecently,

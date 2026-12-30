@@ -337,6 +337,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     }
     #[rustfmt::skip]
     reg_all(reg, T::SupportedSkill, &[
+        ("surpassing_chance_x%_to_gain_endurance_charge_per_monster_power_on_heavy_stun", K::Charge(crate::rules::Charge::EndurancePerPowerOnHeavyStun), PERCENT, TM::NONE),
         (crate::resolve::COMBO_COST, K::UseThreshold, FLAT, TM::COMBO),
         ("gain_X_flask_and_charm_charges_on_kill", K::ItemChargesOnKill, FLAT, TM::NONE),
         ("gain_X_flask_and_charm_charges_after_4_seconds_after_on_kill", K::DelayedItemChargesOnKill, FLAT, TM::NONE),

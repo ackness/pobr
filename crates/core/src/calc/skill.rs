@@ -813,7 +813,7 @@ impl ModView<'_> {
         {
             row.insert("free_upfront_spell_interval_seconds".into(), interval);
         }
-        self.charge_events(row);
+        self.charge_events(ctx, can_hit, row);
     }
 
     pub(super) fn report_curse_storm_ground(

@@ -2529,8 +2529,15 @@ fn shield_bash_reports_block_windows_and_keeps_stun_thresholds_distinct() {
     assert!(!row.contains_key("shield_bash_window_remaining_seconds"));
     activate(&mut b, ConditionKey::BlockedRecently);
     assert_eq!(run(b.clone()).metrics, base.metrics);
+    link_main_support(&mut b, "SupportHeavyStunEndurancePlayerOne");
+    let charge = "endurance_charges_per_power_on_heavy_stun";
+    let granted = run(b.clone());
+    assert_same_unsupported(&granted, &base);
+    approx(granted.skill_use[charge], 0.1);
     add_stat(&mut b, "no_stun", "cannot_stun", 1.);
-    approx(run(b).skill_use["shield_bash_light_stun_pct"], 0.);
+    let blocked = run(b);
+    approx(blocked.skill_use["shield_bash_light_stun_pct"], 0.);
+    assert!(!blocked.skill_use.contains_key(charge));
 }
 
 #[test]

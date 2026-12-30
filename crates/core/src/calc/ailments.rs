@@ -1353,7 +1353,9 @@ impl super::StageOutputs {
         if stance || p.flag(F::CannotBeLightStunned, T::NONE) {
             put("stun", "light_stun_chance_mult", 0., 100.);
         }
-        if stance && self.snapshot.has_cond(crate::ConditionKey::Sprinting) {
+        if p.flag(F::CannotBeHeavyStunned, T::NONE) {
+            put("stun", "heavy_stun_immune", 1., 0.);
+        } else if stance && self.snapshot.has_cond(crate::ConditionKey::Sprinting) {
             put("stun", "heavy_stun_buildup_mult", 35., 100.);
         }
         rows

@@ -1520,6 +1520,7 @@ export const messages = {
   "local.recovery_mult": ["Recovery rate", "恢复速度", "恢復速度"],
   "local.avoidance_pct": ["Chance to avoid", "避免几率", "避免機率"],
   "local.light_stun_chance_mult": ["Chance to be Light Stunned (multiplier)", "受到轻度眩晕的几率倍率", "受到輕度暈眩的機率倍率"],
+  "local.heavy_stun_immune": ["Cannot be Heavy Stunned", "无法被重度眩晕", "無法被重度暈眩"],
   "local.heavy_stun_buildup_mult": ["Heavy Stun buildup received", "受到的重度眩晕累积倍率", "受到的重度暈眩累積倍率"],
   "local.heavy_stun_decay_rate_mult": ["Heavy Stun buildup decay rate", "重度晕眩积蓄消退速度", "沉重暈眩累積消退速度"],
   "local.minion_life": ["Life per minion", "每个召唤物回复的生命", "每個召喚物回復的生命"],
@@ -2025,6 +2026,9 @@ export const messages = {
     "每次触发获得的狂怒球",
     "每次觸發獲得的狂怒球",
   ],
+  "local.endurance_charges_per_power_on_heavy_stun": ["Endurance charges per Power on Heavy Stun", "重度眩晕时每点威力值获得的耐力球", "重度暈眩時每點強度獲得的耐力球"],
+  "local.frenzy_charges_per_power_on_heavy_stun": ["Frenzy charges per Power on Heavy Stun", "重度眩晕时每点威力值获得的狂怒球", "重度暈眩時每點強度獲得的狂怒球"],
+  "local.random_charges_per_power_on_heavy_stun": ["Random charges per Power on Heavy Stun", "重度眩晕时每点威力值获得的随机球", "重度暈眩時每點強度獲得的隨機球"],
   "local.endurance_charges_per_trigger": [
     "Endurance charges per trigger",
     "每次触发获得的耐力球",
