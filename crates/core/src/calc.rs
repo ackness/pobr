@@ -46,6 +46,11 @@ pub(crate) const ACTION_MOVEMENT: &str = "movement_speed_+%_final_while_performi
 pub(crate) const EXPOSURE: f64 = 30.;
 pub const SERVER_TICK_S: f64 = 0.033;
 
+#[inline]
+pub(super) fn is_pos_finite(v: f64) -> bool {
+    v.is_finite() && v > 0.
+}
+
 /// The client's rarity modifiers reduce curses, exposures and slows independently.
 pub(crate) fn enemy_debuff_mult(conditions: &BTreeSet<ConditionKey>) -> f64 {
     use ConditionKey::{EnemyMagic, EnemyRare, EnemyUnique};

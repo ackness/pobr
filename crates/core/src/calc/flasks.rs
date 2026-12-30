@@ -346,12 +346,15 @@ pub(super) fn settle_all(
         resource_counts[usize::from(item.base.mana > 0)] += 1;
     }
     let raw_drain = p.base(K::CharmManaDrainPct, T::CHARM);
-    let charm_mana_drain = if raw_drain.is_finite() && raw_drain > 0. {
+    let charm_mana_drain = if super::is_pos_finite(raw_drain) {
         raw_drain
     } else {
         0.
     };
-    if charm_mana_drain == 0. && p.entries(K::CharmManaDrainPct, T::CHARM).next().is_some() {
+    if charm_mana_drain == 0.
+        && p.entries(K::CharmManaDrainPct, T::CHARM)
+            .any(|e| p.entry_value(e).is_some())
+    {
         gate.unsupported.log(
             "charms",
             "drain_%_max_mana_to_activate_expended_charms",
@@ -574,8 +577,7 @@ impl Equipped<'_> {
         };
         if charges_used == 0
             || max_charges == 0
-            || !seconds.is_finite()
-            || seconds <= 0.0
+            || !super::is_pos_finite(seconds)
             || ![life, mana, gain * 100.0, charges_per_minute]
                 .into_iter()
                 .all(f64::is_finite)

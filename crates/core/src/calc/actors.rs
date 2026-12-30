@@ -12,8 +12,8 @@ use crate::types::{DamageType, SlotKind, SourceInstanceId, StatSlot};
 
 use super::{
     BuildSpec, ModStore, PKT_ACTIVE, PKT_MINION, PKT_PLAYER, PKT_REJECTED, PKT_SKILL_SRC,
-    ResolvedBuild, StatSnapshot, WeaponSpec, buffs, charges, eval_tags, hit, minions, mod_store,
-    skill_charges, skill_elem_mask,
+    ResolvedBuild, StatSnapshot, WeaponSpec, buffs, charges, eval_tags, hit, is_pos_finite,
+    minions, mod_store, skill_charges, skill_elem_mask,
 };
 
 type ArchonGrants = [(ModKey, TagMask, f64); 5];
@@ -511,14 +511,14 @@ impl<'a> ActorBuildCtx<'a> {
         if let ModKey::Projectile(kind) = key {
             return self.check_projectile_mod(scope, kind, req, exc, v0);
         }
-        if key == ModKey::DelayedHitDamagePct && scope.to_p && !(v0.is_finite() && v0 > 0.) {
+        if key == ModKey::DelayedHitDamagePct && scope.to_p && !is_pos_finite(v0) {
             return Applicability::Reject("invalid_delayed_hit_damage");
         }
-        if key == ModKey::CharmManaDrainPct && scope.to_p && !(v0.is_finite() && v0 > 0.) {
+        if key == ModKey::CharmManaDrainPct && scope.to_p && !is_pos_finite(v0) {
             return Applicability::Reject("invalid_flask_parameters");
         }
         if matches!(key, ModKey::DoubleArmourChance | ModKey::GuardOnBlockPct) {
-            if key == ModKey::GuardOnBlockPct && !(v0.is_finite() && v0 > 0.) {
+            if key == ModKey::GuardOnBlockPct && !is_pos_finite(v0) {
                 return Applicability::Reject("unexecuted_mod_key");
             }
             if self.build.scenario.enemy_hit().is_none() {
@@ -684,12 +684,14 @@ impl<'a> ActorBuildCtx<'a> {
                 !scope.is_src && v0 == 1.
             }
             ModKey::Flag(FlagId::DoubleAdaptationEffect) => !scope.is_src && (v0 == 0. || v0 == 1.),
-            ModKey::Adaptation(AdaptationStat::GainOnHit) => roll > 0.,
-            ModKey::Adaptation(AdaptationStat::Duration) if mode == AggMode::Base => roll > 0.,
-            ModKey::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice) => {
-                scope.is_src && roll > 0. && self.build.skill_cooldown_ms.is_some()
+            ModKey::Adaptation(AdaptationStat::GainOnHit) => is_pos_finite(roll),
+            ModKey::Adaptation(AdaptationStat::Duration) if mode == AggMode::Base => {
+                is_pos_finite(roll)
             }
-            ModKey::PoisonReapplyChance => !scope.is_src && roll.is_finite() && roll > 0.,
+            ModKey::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice) => {
+                scope.is_src && is_pos_finite(roll) && self.build.skill_cooldown_ms.is_some()
+            }
+            ModKey::PoisonReapplyChance => !scope.is_src && is_pos_finite(roll),
             ModKey::NamedBuffDuration(_)
             | ModKey::StackGain(_)
             | ModKey::StackLoss(_)
@@ -699,7 +701,7 @@ impl<'a> ActorBuildCtx<'a> {
             | ModKey::WarcryCorpseExplodePct
             | ModKey::OverkillSplashPct
             | ModKey::MaimAfterUnpinSeconds
-            | ModKey::FreeSelfSpellInterval => roll.is_finite() && roll > 0.,
+            | ModKey::FreeSelfSpellInterval => is_pos_finite(roll),
             ModKey::ExplodeOnKill(_)
                 if target == TargetSel::Minion || (scope.to_m && !scope.to_p) =>
             {
@@ -1310,16 +1312,14 @@ pub(super) fn stage2_actor_inputs(
     if let Some(grants) = router.archon {
         inject_archon_grants(&mut router.mods, grants);
     }
-    let has_overflowing_chalice = router.mods.contains(ModKey::NamedBuffDuration(
-        crate::rules::NamedBuff::OverflowingChalice,
-    )) || buffs.iter().any(|b| b.has_overflowing_chalice());
+    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
     buffs::inject_actor_buffs(
         &mut router.mods,
         init_snap,
+        buffs,
+        skill_tags,
         has_puppet_consumer(build, buffs, ctx),
         &mut resolved.coverage_gate,
-        has_overflowing_chalice,
-        buffs,
     );
 
     let settled_weapons = settle_weapons(&build.weapons, &router.local_w, build.weapon_quality);
