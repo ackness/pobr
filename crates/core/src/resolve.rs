@@ -229,6 +229,15 @@ pub(crate) fn is_no_dmg_set(s: Option<&crate::pack::SkillStatSetRecord>) -> bool
     })
 }
 
+pub(crate) fn is_strictly_non_damaging_set(set: &crate::pack::SkillStatSetRecord) -> bool {
+    is_no_dmg_set(Some(set))
+        && set.pack_member.is_none()
+        && !has_ci(&set.skill_types, "Hit")
+        && !has_ci(&set.skill_types, "DamageOverTime")
+        && !has_ci(&set.minion_skill_types, "Hit")
+        && !has_ci(&set.minion_skill_types, "DamageOverTime")
+}
+
 fn is_metadata_implicit(s: &str) -> bool {
     const PFX: &str = concat!(
         "display_|quality_display_|action_|active_skill_show_|base_skill_show_|projectile_uses_|",
@@ -2381,6 +2390,19 @@ impl<'a> ResolveCtx<'a> {
         });
     }
 
+    fn main_support_host(&self) -> Option<&'a str> {
+        let (id, _) = self.out.skill_level.as_ref()?;
+        let host = self
+            .out
+            .meta_links
+            .get(id)
+            .filter(|_| self.out.is_main_meta_child())
+            .map_or(id.as_str(), |(h, _)| h.as_str());
+        self.pack
+            .primary_skill_set(host)
+            .map(|s| s.effect_id.as_str())
+    }
+
     fn resolve_linked_supports(
         &mut self,
         global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
@@ -2395,15 +2417,7 @@ impl<'a> ResolveCtx<'a> {
         {
             return self.gem_bonuses();
         }
-        let main_host = self.out.skill_level.as_ref().and_then(|(id, _)| {
-            let host = self
-                .out
-                .meta_links
-                .get(id)
-                .filter(|_| self.out.is_main_meta_child())
-                .map_or(id.as_str(), |(h, _)| h.as_str());
-            pack.primary_skill_set(host).map(|s| s.effect_id.as_str())
-        });
+        let main_host = self.main_support_host();
         let fl = |u: &mut Vec<UnsupportedEntry>, i, s: &str, v, r| {
             u.log(format!("linked_support:{i}:{s}"), s, v, r);
         };
@@ -2790,7 +2804,6 @@ impl<'a> ResolveCtx<'a> {
             let shock_buff_ok =
                 on_charged && is_shock_window_player_buff(self.registry, set, &slots);
             let player_ok = eligible || host.as_ref().is_some_and(|ok| ok[i]) || shock_buff_ok;
-            let local_ok = eligible || on_charged;
             let mut player = Vec::new();
             let mut pending = Vec::new();
             for slot in slots {
@@ -2825,10 +2838,19 @@ impl<'a> ResolveCtx<'a> {
                 } else if id == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
                     && self.has_life_reserved_link(bf, sup)
                     || eligible
-                        && bonus
+                        && (bonus
                             .gem
                             .add_support_stat(self.registry, id, v, owner, count)
-                    || local_ok && bind(&mut bonus.local, buff)
+                            || bind(&mut bonus.local, buff))
+                    || !eligible
+                        && on_charged
+                        && bonus.local.bind_charged_mark_exposure(
+                            &slot,
+                            buff,
+                            self.registry,
+                            pack,
+                            (&instance, distance),
+                        )
                 {
                     buff_bound = true;
                 } else if let Some((child, local)) = &mut bonus.granted
@@ -2841,27 +2863,22 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let player_bound = !player.is_empty();
-            let child_damages = child.is_some_and(|c| {
-                child_links[i]
-                    && (!is_no_dmg_set(Some(c))
-                        || has_ci(&c.skill_types, "Hit")
-                        || has_ci(&c.skill_types, "DamageOverTime"))
-            });
+            let child_damages =
+                child.is_some_and(|c| child_links[i] && !is_strictly_non_damaging_set(c));
             for slot in pending {
-                let bound_inert = (local_ok
-                    && buff_bound
-                    && !child_damages
-                    && bonus.local.bind_companion_inert(
-                        &slot,
-                        buff,
-                        self.registry,
-                        pack,
-                        player_bound,
-                    ))
+                let bound_inert = (shock_buff_ok
+                    && player_bound
+                    && bonus.local.bind_charged_mark_shock_inert(&slot))
+                    || (eligible
+                        && buff_bound
+                        && !child_damages
+                        && bonus
+                            .local
+                            .bind_companion_inert(&slot, buff, self.registry, pack))
                     || bonus.granted.as_mut().is_some_and(|(child, local)| {
                         child_links[i]
                             && child_bound
-                            && local.bind_companion_inert(&slot, child, self.registry, pack, false)
+                            && local.bind_companion_inert(&slot, child, self.registry, pack)
                     });
                 if !bound_inert {
                     self.unsup.unbound(
@@ -2937,6 +2954,7 @@ impl<'a> ResolveCtx<'a> {
         let mut seen = BTreeMap::new();
         let mut curse_count = 0;
         let mut legacy_banner_active = false;
+        let mut main_legacy_active = false;
         let mut max_banner_pct = None::<f64>;
         let mut refractive = RefractivePlating::default();
         let mut qual_map = BTreeMap::new();
@@ -3100,6 +3118,7 @@ impl<'a> ResolveCtx<'a> {
             }
             if legacy.is_some() {
                 legacy_banner_active = true;
+                main_legacy_active |= projected;
             }
             let inactive_banner = is_banner && !banner_planted && legacy.is_none();
             let is_aura = has_ci(&ss.skill_types, "Aura")
@@ -3376,7 +3395,7 @@ impl<'a> ResolveCtx<'a> {
         if legacy_banner_active {
             self.out.scenario.conditions.insert(C::BannerPlanted);
         }
-        if banner_planted || legacy_banner_active {
+        if banner_planted || main_legacy_active {
             for (host_id, id, sup, slots) in detached_main_refractive {
                 refractive.record(host_id, id, sup, &slots);
             }
@@ -3448,10 +3467,11 @@ impl<'a> ResolveCtx<'a> {
         else {
             return Vec::new();
         };
+        let main_host = self.main_support_host();
         let host_id = if self.out.is_detached_from_meta() {
             "__detached_main_banner__"
         } else {
-            main_set.effect_id.as_str()
+            main_host.unwrap_or(main_set.effect_id.as_str())
         };
         let mut out = Vec::new();
         let targets = &mut self.out.packet_targets;
@@ -3471,9 +3491,7 @@ impl<'a> ResolveCtx<'a> {
             };
             targets.remove(&pkt.instance_id.0);
             seen.remove(&pkt.instance_id);
-            if global_supports.get(sup.effect_id.as_str())
-                == Some(&Some(main_set.effect_id.as_str()))
-            {
+            if global_supports.get(sup.effect_id.as_str()) == Some(&main_host) {
                 global_supports.remove(sup.effect_id.as_str());
             }
             out.push((host_id, pkt.instance_id.0.clone(), sup, pkt.slots.clone()));
@@ -3492,9 +3510,8 @@ impl<'a> ResolveCtx<'a> {
                 return true;
             };
             targets.remove(&sup_spec.packet.instance_id.0);
-            if global_supports.get(sup.effect_id.as_str())
-                == Some(&Some(main_set.effect_id.as_str()))
-            {
+            seen.remove(&sup_spec.packet.instance_id);
+            if global_supports.get(sup.effect_id.as_str()) == Some(&main_host) {
                 global_supports.remove(sup.effect_id.as_str());
             }
             out.push((

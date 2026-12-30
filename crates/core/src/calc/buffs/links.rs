@@ -245,19 +245,45 @@ impl LocalBonuses {
         Some(grant)
     }
 
+    pub fn bind_charged_mark_exposure(
+        &mut self,
+        slot: &StatSlot,
+        set: &SkillStatSetRecord,
+        registry: &BindingRegistry,
+        pack: &GamePack,
+        link: (&str, bool),
+    ) -> bool {
+        if self.charged_mark.is_none() {
+            return false;
+        }
+        let is_charged_exposure = matches!(
+            registry.single_ops(&slot.stat_id).as_deref(),
+            Some([EffectOp::Mod {
+                key: K::ExposureDuration,
+                req: TagMask::SHOCK,
+                ..
+            } | EffectOp::Mod {
+                key: K::ExposureEffect,
+                ..
+            }])
+        );
+        is_charged_exposure && self.bind_registered(slot, set, registry, pack, Some(link))
+    }
+
+    pub fn bind_charged_mark_shock_inert(&mut self, slot: &StatSlot) -> bool {
+        let ok = self.charged_mark.is_some()
+            && slot.stat_id == "support_innervate_chance_to_shock_+%_final";
+        self.count += usize::from(ok);
+        ok
+    }
+
     pub fn bind_companion_inert(
         &mut self,
         slot: &StatSlot,
         set: &SkillStatSetRecord,
         registry: &BindingRegistry,
         pack: &GamePack,
-        player_bound: bool,
     ) -> bool {
-        if slot.stat_id == "support_innervate_chance_to_shock_+%_final" {
-            let ok = self.charged_mark.is_some() && player_bound;
-            self.count += usize::from(ok);
-            return ok;
-        }
         let Some(ops) = registry.single_ops(&slot.stat_id) else {
             return false;
         };
@@ -265,8 +291,7 @@ impl LocalBonuses {
             return false;
         }
         let has = |ty: &str| has_ci(&set.skill_types, ty);
-        let no_dmg =
-            crate::resolve::is_no_dmg_set(Some(set)) && !has("Hit") && !has("DamageOverTime");
+        let no_dmg = crate::resolve::is_strictly_non_damaging_set(set);
         let fixed_area = has_ci(&set.implicit_stats, "do_not_apply_area_modifiers");
         let fixed_storm = has("Storm")
             && !has("Limit")

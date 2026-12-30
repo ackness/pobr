@@ -8889,4 +8889,178 @@ fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
         r_unplanted_plain.metrics[&FireMaxHit],
     );
     approx(r_unplanted.metrics[&Ehp], r_unplanted_plain.metrics[&Ehp]);
+
+    // 6. `BannerPlanted` OFF + `EnduringLegacy` hosting Banner A with Tier I Refraction (20% / 15%)
+    //    alongside unplanted Banner B with Tier II Refraction (30% / 20%) must ONLY apply Tier I,
+    //    both via ordinary `active_buffs` and via `take_main_banner_refractive`!
+    let legacy_war_r1 = gem_xml("EnduringLegacyReservationPlayer", 20) + &war_r1;
+    let legacy_dread_r1 = gem_xml("EnduringLegacyReservationPlayer", 20) + &dread_r1;
+    let r_legacy_war_r1 = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(1, &[(1, &spark), (1, &legacy_war_r1)])),
+            2000.,
+            false,
+        ),
+        metrics,
+    ));
+    let r_legacy_war_r1_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(1, &[(1, &spark), (1, &legacy_war_r1)])),
+            0.,
+            false,
+        ),
+        &[Ehp],
+    ));
+    assert!(r_legacy_war_r1.metrics[&FireMaxHit] > r_unplanted_plain.metrics[&FireMaxHit]);
+    assert!(r_legacy_war_r1.metrics[&FireMaxHit] < r_single_r2.metrics[&FireMaxHit]);
+    assert!(r_legacy_war_r1_deflect.metrics[&Ehp] > r_no_refract_deflect.metrics[&Ehp]);
+    assert!(r_legacy_war_r1_deflect.metrics[&Ehp] < r_single_r2_deflect.metrics[&Ehp]);
+
+    // 6a. Ordinary `active_buffs` unplanted T2 Dread Banner alongside EnduringLegacy T1 War Banner.
+    let r_buf_t1_vs_unplanted_t2 = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(
+                1,
+                &[(1, &spark), (1, &legacy_war_r1), (1, &dread_r2)],
+            )),
+            2000.,
+            false,
+        ),
+        metrics,
+    ));
+    approx(
+        r_buf_t1_vs_unplanted_t2.metrics[&FireMaxHit],
+        r_legacy_war_r1.metrics[&FireMaxHit],
+    );
+    let r_buf_t1_vs_unplanted_t2_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(
+                1,
+                &[(1, &spark), (1, &legacy_war_r1), (1, &dread_r2)],
+            )),
+            0.,
+            false,
+        ),
+        &[Ehp],
+    ));
+    approx(
+        r_buf_t1_vs_unplanted_t2_deflect.metrics[&Ehp],
+        r_legacy_war_r1_deflect.metrics[&Ehp],
+    );
+
+    // 6b. Direct exercise of `take_main_banner_refractive` non-empty `linked_supports` packet path:
+    //     detached main Dread Banner + Refraction II (`skill_detached_from_meta == true`) coexisting
+    //     with EnduringLegacy + Dread Banner + Refraction I.
+    let r_legacy_dread_r1 = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(1, &[(1, &spark), (1, &legacy_dread_r1)])),
+            2000.,
+            false,
+        ),
+        metrics,
+    ));
+    let r_legacy_dread_r1_deflect = checked(imp.eval(
+        prep_defence(
+            imp.build(&xml_main(1, &[(1, &spark), (1, &legacy_dread_r1)])),
+            0.,
+            false,
+        ),
+        &[Ehp],
+    ));
+    let b_detached_raw = imp.build(&xml_main(1, &[(1, &dread_r2), (1, &legacy_dread_r1)]));
+    assert!(b_detached_raw.skill_detached_from_meta);
+    assert_eq!(
+        b_detached_raw.linked_supports,
+        vec!["SupportRefractionPlayerTwo"]
+    );
+
+    let r_detached_off =
+        checked(imp.eval(prep_defence(b_detached_raw.clone(), 2000., false), metrics));
+    approx(
+        r_detached_off.metrics[&FireMaxHit],
+        r_legacy_dread_r1.metrics[&FireMaxHit],
+    );
+    assert_eq!(
+        r_detached_off.buff_stats["DreadBannerPlayer"],
+        r_legacy_dread_r1.buff_stats["DreadBannerPlayer"]
+    );
+    let r_detached_off_deflect =
+        checked(imp.eval(prep_defence(b_detached_raw.clone(), 0., false), &[Ehp]));
+    approx(
+        r_detached_off_deflect.metrics[&Ehp],
+        r_legacy_dread_r1_deflect.metrics[&Ehp],
+    );
+
+    // Turning `BannerPlanted` ON activates the detached main Dread Banner's Refraction II (30% / 20%)
+    // and credits its 2 support slots!
+    let r_detached_on =
+        checked(imp.eval(prep_defence(b_detached_raw.clone(), 2000., true), metrics));
+    assert!(r_detached_on.metrics[&FireMaxHit] > r_detached_off.metrics[&FireMaxHit]);
+    assert_eq!(
+        r_detached_on.coverage_gate.modeled_slots,
+        r_detached_off.coverage_gate.modeled_slots + 2
+    );
+    let r_detached_on_deflect = checked(imp.eval(prep_defence(b_detached_raw, 0., true), &[Ehp]));
+    assert!(r_detached_on_deflect.metrics[&Ehp] > r_detached_off_deflect.metrics[&Ehp]);
+
+    // 6c. Direct exercise of `take_main_banner_refractive` `SupportSpec` (`out.supports`) path:
+    //     - non-meta unplanted main Dread Banner + T2 `SupportSpec` alongside EnduringLegacy War Banner T1
+    //       stays at T1 when `BannerPlanted` is OFF and upgrades to T2 (+2 modeled slots) when ON;
+    //     - `is_main_meta_child()` main Dread Banner + T2 `SupportSpec` cleans `main_host` (`EnduringLegacy`)
+    //       and activates T2 via `main_legacy_active` even when `BannerPlanted` is OFF.
+    let refract_two_spec = || pobr_core::SupportSpec {
+        id: "SupportRefractionPlayerTwo".into(),
+        packet: skill_pkt(
+            "custom_refract_two",
+            "SupportRefractionPlayerTwo",
+            &[
+                (
+                    "support_tempered_valour_%_armour_to_apply_to_elemental_damage",
+                    30.,
+                ),
+                (
+                    "support_tempered_valour_deflection_rating_%_of_evasion_rating",
+                    20.,
+                ),
+            ],
+        ),
+    };
+    let dread_plain = gem_xml("DreadBannerReservationPlayer", 20);
+    let b_spec_base = imp.build(&xml_main(1, &[(1, &dread_plain), (1, &legacy_war_r1)]));
+    let r_spec_base_off =
+        checked(imp.eval(prep_defence(b_spec_base.clone(), 2000., false), metrics));
+    let r_spec_base_on = checked(imp.eval(prep_defence(b_spec_base, 2000., true), metrics));
+    let mut b_spec_vs_legacy = imp.build(&xml_main(1, &[(1, &dread_plain), (1, &legacy_war_r1)]));
+    b_spec_vs_legacy.supports.push(refract_two_spec());
+    let r_spec_off = checked(imp.eval(
+        prep_defence(b_spec_vs_legacy.clone(), 2000., false),
+        metrics,
+    ));
+    approx(
+        r_spec_off.metrics[&FireMaxHit],
+        r_legacy_war_r1.metrics[&FireMaxHit],
+    );
+    assert_eq!(
+        r_spec_off.coverage_gate.modeled_slots,
+        r_spec_base_off.coverage_gate.modeled_slots
+    );
+    let r_spec_on = checked(imp.eval(prep_defence(b_spec_vs_legacy, 2000., true), metrics));
+    assert!(r_spec_on.metrics[&FireMaxHit] > r_spec_off.metrics[&FireMaxHit]);
+    assert!(r_spec_on.buff_stats.contains_key("DreadBannerPlayer"));
+    assert_eq!(
+        r_spec_on.coverage_gate.modeled_slots,
+        r_spec_base_on.coverage_gate.modeled_slots + 2
+    );
+
+    let legacy_dread_plain = gem_xml("EnduringLegacyReservationPlayer", 20) + &dread_plain;
+    let mut b_meta_child_spec = imp.build(&xml_main(1, &[(2, &legacy_dread_plain)]));
+    b_meta_child_spec.supports.push(refract_two_spec());
+    let r_meta_child_spec =
+        checked(imp.eval(prep_defence(b_meta_child_spec, 2000., false), metrics));
+    assert!(
+        r_meta_child_spec
+            .buff_stats
+            .contains_key("DreadBannerPlayer")
+    );
+    assert!(r_meta_child_spec.metrics[&FireMaxHit] > r_legacy_dread_r1.metrics[&FireMaxHit]);
 }

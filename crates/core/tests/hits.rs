@@ -9852,4 +9852,63 @@ fn wave3a1_charged_mark_shocked_ground_innervate_and_lightning_exposure() {
         link_buff(&mut bad_cm, "FreezingMarkPlayer", sup);
         assert_rejected_stat(&run(bad_cm), "unmodeled_buff_support", rejected);
     }
+
+    // Inapplicable Spell+Hit supports (e.g. Zenith II, Scouring Flame) must NOT bind cost/ward
+    // stats onto the manual Mark or swallow companion damage via `on_charged`.
+    let mut cm_only = fire_spell();
+    cm_only.active_buffs.push(level_20("FreezingMarkPlayer"));
+    link_buff(
+        &mut cm_only,
+        "FreezingMarkPlayer",
+        "SupportChargedMarkPlayer",
+    );
+    let r_cm_only = checked(run(cm_only.clone()));
+
+    let mut zenith_cm = cm_only;
+    link_buff(
+        &mut zenith_cm,
+        "FreezingMarkPlayer",
+        "SupportZenithPlayerTwo",
+    );
+    let r_zenith_cm = run(zenith_cm);
+    assert_rejected_stat(
+        &r_zenith_cm,
+        "unmodeled_buff_support",
+        "base_mana_cost_efficiency_+%",
+    );
+    assert_rejected_stat(
+        &r_zenith_cm,
+        "unmodeled_buff_support",
+        "support_spell_damage_+%_final_while_above_90%_maximum_mana",
+    );
+    assert_eq!(
+        r_zenith_cm.buff_stats["FreezingMarkPlayer"],
+        r_cm_only.buff_stats["FreezingMarkPlayer"]
+    );
+}
+
+#[test]
+fn wave3a1_wolf_pack_swift_affliction_fails_closed() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit]);
+
+    for pack_skill in ["WolfPackPlayer", "HyenaCacklePlayer", "WerewolfPackPlayer"] {
+        let mut solo = fire_spell();
+        solo.active_buffs.push(level_20(pack_skill));
+        link_buff(&mut solo, pack_skill, "SupportSwiftAfflictionPlayer");
+        assert_rejected_stat(
+            &run(solo),
+            "unmodeled_buff_support",
+            "support_rapid_decay_damage_over_time_+%_final",
+        );
+
+        let mut with_legion = fire_spell();
+        with_legion.active_buffs.push(level_20(pack_skill));
+        link_buff(&mut with_legion, pack_skill, "SupportInfernalLegionPlayer");
+        link_buff(&mut with_legion, pack_skill, "SupportSwiftAfflictionPlayer");
+        assert_rejected_stat(
+            &run(with_legion),
+            "unmodeled_buff_support",
+            "support_rapid_decay_damage_over_time_+%_final",
+        );
+    }
 }
