@@ -84,7 +84,7 @@ To add points, open **Tree → N-Point Route → Add**, set a target metric and 
 
 In **Tree → N-Point Route**, choose a metric and **Refund** to compare connected branches by the change per point. **Reallocate** searches for a net gain with exactly the same number of shared points removed and added. The search samples routes and may miss a better combination. Select a row to center it. Dashed amber marks (−) show refunds, solid green marks (+) show additions, and the dashed blue line previews the hovered path. Apply the preview to save it as one undoable edit.
 
-PoBR counts socketed Runes and Idols separately. **Runic Meridians** activates the five Rune-only sockets saved in the active item set. These Runes count toward your total. Refunding the passive keeps the selections and removes their bonuses. **Wisdom of the Maji** unlocks Bonded bonuses on equipment. Refunding it removes them unless you enable the manual override in **Config**.
+PoBR counts socketed Runes and Idols separately. A modifier that says **per Socket filled** counts verified augments on its own item, including Idols and Soul Cores. Empty sockets and skill gems contribute nothing. **Runic Meridians** activates the five Rune-only sockets saved in the active item set. These Runes count toward your total. Refunding the passive keeps the selections and removes their bonuses. **Wisdom of the Maji** unlocks Bonded bonuses on equipment. Refunding it removes them unless you enable the manual override in **Config**.
 
 **Unfurled Finger** enables the third ring and **Prospero's Blade** enables two Coins. Refunding a passive keeps the items in the saved build and removes their stat bonuses. PoB2 export also keeps equipment jewel sockets and Coin slots outside the paper doll.
 

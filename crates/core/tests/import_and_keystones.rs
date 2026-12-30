@@ -6029,6 +6029,47 @@ fn tattooed_runes_follow_the_active_set_and_the_passive() {
 }
 
 #[test]
+fn filled_socket_modifiers_use_only_their_own_verified_item() {
+    let imp = imports();
+    let chest = "Rarity: UNIQUE\nTest\nSacrificial Regalia\nArmour: 100\nEvasion: 100\nEnergy Shield: 100\nSockets: S S S S\nRune: Perfect Body Rune\nRune: Rabbit Idol\nRune: Atziri's Soul Core of Vitality\nImplicits: 0";
+    let gloves = "Rarity: RARE\nTest\nGold Gloves\nRune: Perfect Body Rune\nImplicits: 0";
+    let gear = |body: &str| imp.gear(&[("Body Armour", body), ("Gloves", gloves)]);
+    let rolls = "+12 to maximum Life per Socket filled\n+5 to Spirit per Socket filled\n+4% to all Elemental Resistances per Socket filled\n+2% to Chaos Resistance per Socket filled\n10% increased Global Armour, Evasion and Energy Shield per Socket filled";
+    let build = gear(&format!("{chest}\n{rolls}"));
+    let keys = [MaxLife, Spirit, FireRes, ChaosRes, Armour, Evasion, MaxEs];
+    let base = checked(imp.eval(gear(chest), &keys));
+    let r = checked(imp.eval(build.clone(), &keys));
+    for (key, delta) in [
+        (MaxLife, 36.),
+        (Spirit, 15.),
+        (FireRes, 12.),
+        (ChaosRes, 6.),
+    ] {
+        approx(r.metrics[&key] - base.metrics[&key], delta);
+    }
+    let mut reference = gear(chest);
+    add_stat(
+        &mut reference,
+        "global",
+        "global_armour_evasion_energy_shield_+%",
+        30.,
+    );
+    let expected = checked(imp.eval(reference, &keys));
+    for key in [Armour, Evasion, MaxEs] {
+        approx(r.metrics[&key], expected.metrics[&key]);
+    }
+    let mut invalid = build;
+    for p in &mut invalid.packets {
+        if let Some(aug) = &mut p.provenance.augments {
+            aug.names.push("Unknown Augment".into());
+        }
+    }
+    let r = imp.eval(invalid, &keys);
+    assert_reason(&r, "unknown_socket_grants");
+    approx(r.metrics[&MaxLife], base.metrics[&MaxLife]);
+}
+
+#[test]
 fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
     let data = imports();
     let item = |rune: &str, line: &str| {
@@ -10037,9 +10078,13 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
         "{:?}",
         per_socket_mixed_imp.build.import_unsupported
     );
-    let mixed_socket_life: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "base_maximum_life")
-        .map(|(_, v)| v)
-        .collect();
+    // Retain the native roll until the resolver has verified the socket owner.
+    let mixed_socket_life: Vec<_> = stat_sources(
+        &per_socket_mixed_imp.build,
+        "local_base_maximum_life_+_per_rune_or_soul_core",
+    )
+    .map(|(_, v)| v)
+    .collect();
     assert_eq!(mixed_socket_life, [30.]);
     let mixed_spell: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "spell_damage_+%")
         .map(|(_, v)| v)

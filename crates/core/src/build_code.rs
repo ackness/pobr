@@ -1250,22 +1250,6 @@ fn expand_pob_ranges(line: &str, range: f64) -> String {
     out
 }
 
-fn scale_per_socket(line: &str, count: usize) -> String {
-    let Some(i) = line.find(|c: char| c.is_ascii_digit()) else {
-        return line.to_owned();
-    };
-    let rest = &line[i..];
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(rest.len());
-    let (num, suffix) = rest.split_at(end);
-    let Ok(v) = num.parse::<f64>() else {
-        return line.to_owned();
-    };
-    let value = format_scaled_num(v * count as f64, num.contains('.'));
-    format!("{}{value}{suffix}", &line[..i])
-}
-
 fn strip_braced_tags<'a>(mut line: &'a str, mut on_tag: impl FnMut(&'a str)) -> &'a str {
     while let Some(close) = line.starts_with('{').then(|| line.find('}')).flatten() {
         on_tag(&line[1..close]);
@@ -1447,7 +1431,7 @@ fn parse_item_mods_and_anoints(
         } else {
             (false, line)
         };
-        let mut s = expand_pob_ranges(line, range);
+        let s = expand_pob_ranges(line, range);
         // Socket counts are native CSD modifiers. Only named allocations are anoints.
         if !bonded
             && let Some(t) = s.strip_prefix("Allocates ").map(str::trim)
@@ -1467,11 +1451,8 @@ fn parse_item_mods_and_anoints(
             effects[i] += v;
             continue;
         }
-        if !bonded && let Some(prefix) = s.strip_suffix(" per Socket filled") {
-            if augment_sockets == 0 {
-                continue;
-            }
-            s = scale_per_socket(prefix.trim_end(), augment_sockets);
+        if !bonded && augment_sockets == 0 && s.ends_with(" per Socket filled") {
+            continue;
         }
         let scalable = !unscalable && !rune;
         let dst = if rune && !unscalable && hdr.socket_class.is_some() && !hdr.runes.is_empty() {

@@ -1229,6 +1229,91 @@ fn emit_bonded_packet(
     });
 }
 
+// The native text says "per Socket filled", including Idols. Resolve the local
+// roll against its own item's verified augments before ordinary stat binding.
+fn per_filled_socket(id: &str) -> Option<&str> {
+    let stat = id
+        .strip_prefix("local_")?
+        .strip_suffix("_per_rune_or_soul_core")?;
+    Some(match stat {
+        "all_attributes_+" => "additional_all_attributes",
+        "base_life_regeneration_rate_per_minute_+" => "base_life_regeneration_rate_per_minute",
+        "base_maximum_life_+" => "base_maximum_life",
+        "base_maximum_mana_+" => "base_maximum_mana",
+        "item_found_rarity_+%" => "base_item_found_rarity_+%",
+        "resist_all_elements_+%" => "base_resist_all_elements_%",
+        "spirit_+" => "base_spirit_from_equipment",
+        "all_attributes_+%"
+        | "base_chaos_damage_resistance_%"
+        | "base_self_critical_strike_multiplier_-%"
+        | "global_armour_evasion_energy_shield_+%"
+        | "maximum_life_+%"
+        | "maximum_mana_+%"
+        | "stun_threshold_+" => stat,
+        _ => return None,
+    })
+}
+
+fn resolve_filled_sockets(
+    build: &mut BuildSpec,
+    pack: &GamePack,
+    duplicates: &BTreeSet<AugmentSlotKey>,
+) {
+    // Imports may store the socket list and the explicit rolls in separate packets.
+    let mut owners = BTreeMap::new();
+    for (idx, p) in build.packets.iter().enumerate() {
+        if is_item_or_clipboard(&p.domain)
+            && !p.instance_id.is_squire()
+            && p.slots
+                .iter()
+                .any(|s| s.is_local && per_filled_socket(&s.stat_id).is_some())
+        {
+            owners
+                .entry(item_socket_key(p))
+                .or_insert_with(Vec::new)
+                .push(idx);
+        }
+    }
+    if owners.is_empty() {
+        return;
+    }
+    let mut changes = Vec::new();
+    for p in &build.packets {
+        let Some(sockets) = &p.provenance.augments else {
+            continue;
+        };
+        if p.instance_id.is_squire()
+            || !is_item_or_clipboard(&p.domain)
+            || duplicates.contains(&augment_slot_key(p))
+        {
+            continue;
+        }
+        let key = item_socket_key(p);
+        let Some(indices) = owners.get(&key) else {
+            continue;
+        };
+        let Some(base) = equipped_base(&build.equipped_bases, pack, key.0, key.1) else {
+            continue;
+        };
+        if !sockets.names.is_empty()
+            && sockets
+                .grants(pack, base.item_class, false, false)
+                .is_some()
+        {
+            changes.extend(indices.iter().map(|&idx| (idx, sockets.names.len())));
+        }
+    }
+    for (idx, count) in changes {
+        for slot in &mut build.packets[idx].slots {
+            if slot.is_local
+                && let Some(stat) = per_filled_socket(&slot.stat_id)
+            {
+                *slot = global_slot(stat, slot.value * count as f64);
+            }
+        }
+    }
+}
+
 fn apply_item_augments(
     build: &mut BuildSpec,
     pack: &GamePack,
@@ -1237,6 +1322,7 @@ fn apply_item_augments(
 ) -> (f64, f64) {
     let duplicates = find_duplicate_augment_items(&build.packets, &build.equipped_bases, pack);
     normalize_augment_packets(build, pack, &duplicates, issues);
+    resolve_filled_sockets(build, pack, &duplicates);
     let (mut runes, mut idols) = (0., 0.);
     let mut bonded_out = Vec::new();
     let mut reported_duplicates = BTreeSet::new();
