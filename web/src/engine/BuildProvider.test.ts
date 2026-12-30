@@ -7,6 +7,9 @@ import { ComparePanel } from "../features/compare/ComparePanel";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
 import { BasePicker } from "../features/items/BasePicker";
 import { SkillsPanel } from "../features/skills/SkillsPanel";
+import { SkillPicker } from "../features/skills/SkillControls";
+import { formatSkillTypeRpn } from "../features/skills/skillTags";
+import { formatOtherCost } from "../features/skills/GemDetailCard";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
@@ -14,7 +17,7 @@ import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
 import { applySkillGroupToBuild, syncSkillGroups } from "./skillGroups";
 import { buildCatalogIndex } from "./catalog";
-import { createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
+import { createBlankStage, createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
 import type {
   BuildSpec,
   CandidatePlanReport,
@@ -58,12 +61,26 @@ const en = MESSAGES.en;
 function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   const adapter = { health: async () => ({ status: "ok" }), ...overrides } as EngineAdapter;
   const dom = new Window();
-  const globals = {
+  Object.assign(dom.HTMLElement.prototype, {
+    showPopover() {},
+    hidePopover() {},
+    checkVisibility: () => true,
+    getClientRects: () => [new dom.DOMRect(0, 0, 20, 20)],
+  });
+  const globals: Record<string, unknown> = {
     window: dom,
     document: dom.document,
     DOMParser: dom.DOMParser,
-    HTMLFieldSetElement: dom.HTMLFieldSetElement,
-    MutationObserver: dom.MutationObserver,
+    ...Object.fromEntries(
+      [
+        "Node", "NodeFilter", "Element", "DOMRect", "ShadowRoot", "MutationObserver",
+        "ResizeObserver", "KeyboardEvent", "MouseEvent", "Event",
+        ...Object.keys(dom).filter((key) => /^HTML\w*Element$/.test(key)),
+      ].map((key) => [key, Reflect.get(dom, key)]),
+    ),
+    getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+    cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) => url === "/data/ui-catalog.json"
       ? Response.json({
@@ -99,6 +116,7 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   const saved = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals);
   const container = document.createElement("div");
+  document.body.appendChild(container);
   const root = createRoot(container);
   const tabs: Record<string, ReturnType<typeof useBuild>> = {};
   function Probe({ id, panel }: { id: string; panel: ReactNode }) {
@@ -127,6 +145,7 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   });
   async function close() {
     await edit(() => root.unmount());
+    container.remove();
     await dom.happyDOM.close();
     for (const key of Object.keys(globals)) {
       if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
@@ -326,9 +345,16 @@ test("jewel placement verification rejects invalid Sinister socket moves in eith
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {
   await using app = workspaceTabs();
-  const remove = (index: number) => app.queryAll<HTMLButtonElement>(
-    `button[aria-label="${en["library.delete"]}"]`,
-  )[index].click();
+  const deleteButtons = () =>
+    app.queryAll<HTMLButtonElement>(`button[aria-label="${en["library.delete"]}"]`);
+  const confirmDialog = (accept: boolean) =>
+    edit(() => {
+      const label = accept ? en["library.confirmAction"] : en["library.confirmCancel"];
+      const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.trim() === label);
+      expect(btn).toBeDefined();
+      btn!.click();
+    });
   const tabs = await app.open();
   const first = tabs.a.activeStageId;
   await edit(tabs.a.createStage, "B");
@@ -338,11 +364,13 @@ test("workspace changes keep undo and redo with the active build and stage", asy
     tabs.a.undo();
   });
   expect(tabs.a.build.level).toBe(20);
-  window.confirm = () => false;
-  await edit(remove, 1);
+  // Build card delete is index 0; stages follow below (index 1 = Stage 1, index 2 = B).
+  await edit(() => deleteButtons()[2].click());
+  await confirmDialog(false);
   expect(tabs.a.canUndo && tabs.a.canRedo).toBe(true);
-  window.confirm = () => true;
-  await edit(() => { remove(1); tabs.a.redo(); });
+  await edit(() => deleteButtons()[2].click());
+  await confirmDialog(true);
+  await edit(() => tabs.a.redo());
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
   expect(tabs.a.activeStageId).toBe(first);
   expect(tabs.a.stages.map((s) => s.id)).toEqual([first]);
@@ -352,8 +380,8 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   expect(tabs.a.build.level).toBe(42);
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
   await edit(tabs.a.deleteBuild, tabs.a.activeBuildId);
-  window.confirm = () => false;
-  await edit(remove, 0);
+  await edit(() => deleteButtons()[0].click());
+  await confirmDialog(false);
   expect(tabs.a.build.level).toBe(42);
 });
 
@@ -433,7 +461,6 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
   const tabs = await app.open();
   await edit(tabs.a.setLevel, 42);
   await app.open(["a", "b"]);
-  window.confirm = () => true;
   const read = Promise.withResolvers<string>();
   await app.restore({ size: 1, text: () => read.promise } as Blob);
   const id = kind === "remote" ? "b" : "a";
@@ -443,6 +470,12 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
   await edit(() => {
     if (kind === "batched") tabs.a.setNotes(id);
     read.resolve(workspaceBackup(createBlankWorkspace("late")));
+  });
+  await edit(() => {
+    const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((b) => b.textContent?.trim() === en["library.confirmAction"]);
+    expect(btn).toBeDefined();
+    btn!.click();
   });
   if (kind === "batched") expect(storedNotes(0, 0)).toBe(id);
   else expect(stored()).toBe(saved);
@@ -488,9 +521,15 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
   await app.click("workspace.backup");
   await edit(tabs.a.setLevel, 42);
   for (const action of ["cancel", "full", "restore"]) {
-    window.confirm = () => action !== "cancel";
     if (action === "full") app.failNextSave();
     await app.restore(download.mock.calls[0][0] as Blob);
+    await edit(() => {
+      const label = action === "cancel" ? en["library.confirmCancel"] : en["library.confirmAction"];
+      const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.trim() === label);
+      expect(btn).toBeDefined();
+      btn!.click();
+    });
     expect(tabs.a.canUndo).toBe(action !== "restore");
     expect(tabs.a.saveError).toBe(action === "restore" ? null : "conflict");
     if (action !== "restore") expect(stored()).toBe(original);
@@ -1236,4 +1275,173 @@ test("BuildProvider tolerates saved stages with null class_name or ascendancyNam
   expect(tabs.a.activeClass).toBeUndefined();
   expect(tabs.a.activeAsc).toBeUndefined();
   expect(tabs.a.ascendancyName).toBe("");
+});
+
+test("ComparePanel resolves explicit deep-link target synchronously without spurious eval calls", async () => {
+  const evalSpy = mock(async (_spec: BuildSpec) => evaluation(100));
+  await using app = createWorkbench({ eval: evalSpy });
+  const stageA = createBlankStage({ ...createBlankBuild("Warrior"), level: 11 }, "Stage 1");
+  const stageB = createBlankStage({ ...createBlankBuild("Witch"), level: 88 }, "Stage 1");
+  const stageC = createBlankStage({ ...createBlankBuild("Ranger"), level: 55 }, "Stage 1");
+  window.localStorage.setItem(
+    WORKSPACE_STORAGE_KEY,
+    JSON.stringify({
+      activeId: "bd_a",
+      builds: [
+        { id: "bd_a", name: "A", updatedAt: 1, activeStageId: stageA.id, stages: [stageA] },
+        { id: "bd_b", name: "B", updatedAt: 2, activeStageId: stageB.id, stages: [stageB] },
+        { id: "bd_c", name: "C", updatedAt: 3, activeStageId: stageC.id, stages: [stageC] },
+      ],
+    }),
+  );
+
+  // 1. Missing explicit target on initial render must schedule ZERO target eval calls.
+  window.location.hash = "#/compare?target=missing:stage";
+  const tabs = await app.render(h(ComparePanel));
+  expect(app.alert()?.textContent).toContain("missing:stage");
+  expect(evalSpy.mock.calls).toHaveLength(0);
+
+  // 2. Explicit second target must evaluate ONLY bd_c (level 55), never options[0] (bd_b, level 88).
+  await edit(tabs.a.navigate, "compare", { target: `bd_c:${stageC.id}` });
+  expect(app.alert()).toBeNull();
+  expect(evalSpy.mock.calls).toHaveLength(1);
+  expect(evalSpy.mock.calls[0]![0].level).toBe(55);
+
+  // 3. Dismissing a missing target and remounting must not bring the alert back.
+  await edit(tabs.a.navigate, "compare", { target: "missing:stage" });
+  expect(app.alert()?.textContent).toContain("missing:stage");
+  await app.click("compare.pickAvailable");
+  expect(app.alert()).toBeNull();
+  await edit(tabs.a.createStage, "Stage 2");
+  await app.render(h(ComparePanel, { key: "remount" }));
+  expect(app.alert()).toBeNull();
+});
+
+test("SkillsPanel deep-link inspects target group once without reverting later edits", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(h(SkillsPanel));
+  await edit(tabs.a.addSkillGroup, "Multi", "Multi");
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  const groups = tabs.a.skillGroups;
+  expect(groups).toHaveLength(2);
+  await edit(tabs.a.selectSkillGroup, groups[0]!.id);
+  expect(tabs.a.activeSkillGroupId).toBe(groups[0]!.id);
+  await edit(tabs.a.navigate, "skills", { group: groups[1]!.id });
+  expect(tabs.a.activeSkillGroupId).toBe(groups[0]!.id);
+  const inspectedRow = () => app.query<HTMLButtonElement>('button[aria-current="true"]')?.textContent ?? "";
+  expect(inspectedRow()).toContain("Single");
+  // Switching inspection back to group 0 and mutating skillGroups must not bounce back to group 1.
+  const multiRow = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.includes("Multi") && !b.hasAttribute("aria-pressed"),
+  )!;
+  await edit(() => multiRow.click());
+  expect(inspectedRow()).toContain("Multi");
+  await edit(tabs.a.toggleSkillGroupEnabled, groups[1]!.id);
+  expect(inspectedRow()).toContain("Multi");
+});
+
+test("formatSkillTypeRpn formats boolean expressions cleanly and never relaxes unknown AND clauses", () => {
+  expect(formatSkillTypeRpn(["Spell", "Triggered", "NOT", "AND"], "en")).toBe(
+    "Spell & Not Triggered",
+  );
+  expect(formatSkillTypeRpn(["Spell", "Triggered", "NOT", "AND"], "zh-CN")).toBe(
+    "法术 且 非触发",
+  );
+  expect(
+    formatSkillTypeRpn(["Attack", "Hit", "OR", "Plant", "AND"], "en"),
+  ).toBe("(Attack / Hit) & Plant");
+  expect(
+    formatSkillTypeRpn(["CreatesMinion", "Persistent", "AND"], "en"),
+  ).toBe("Minion & Persistent");
+  expect(
+    formatSkillTypeRpn(
+      ["Bow", "Attack", "AND", "Spear", "Projectile", "AND", "Attack", "AND", "OR"],
+      "en",
+    ),
+  ).toBe("Bow & Attack / Spear & Projectile & Attack");
+  expect(
+    formatSkillTypeRpn(["Cooldown", "SupportedByHourglass", "NOT", "AND"], "en"),
+  ).toBe("Cooldown");
+  // Unknown gameplay token in AND must NOT relax to "Hit".
+  expect(formatSkillTypeRpn(["Hit", "UnknownCustomGameplayTag", "AND"], "en")).toBe("");
+  expect(formatSkillTypeRpn(["Attack", "Spell", "OR"], "en")).toBe("Attack / Spell");
+});
+
+test("SkillPicker support mode renders and filters by positive allowed RPN tags", async () => {
+  const picked: string[] = [];
+  await using app = createWorkbench();
+  await app.render(
+    h(SkillPicker, {
+      kind: "support",
+      items: [
+        {
+          id: "SupportSpellEcho",
+          name: "Spell Echo",
+          base_id: "GemSpellEcho",
+          allowed: ["Spell", "Hit", "AND"],
+        },
+        {
+          id: "SupportMeleePhys",
+          name: "Melee Physical Damage",
+          base_id: "GemMeleePhys",
+          allowed: ["Melee", "Attack", "AND"],
+        },
+      ],
+      onPick: (id) => picked.push(id),
+    }),
+  );
+  const spellChip = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.trim() === "Spell",
+  );
+  expect(spellChip).toBeDefined();
+  await edit(() => spellChip!.click());
+  expect(app.container.textContent).toContain("SupportSpellEcho");
+  expect(app.container.textContent).not.toContain("SupportMeleePhys");
+});
+
+test("formatOtherCost converts PerMinute rates and Percent suffixes cleanly", () => {
+  expect(formatOtherCost("ManaPerMinute", 2997, "en")).toBe("49.95/s Mana");
+  expect(formatOtherCost("RagePerMinute", 240, "en")).toBe("4/s Rage");
+  expect(formatOtherCost("LifePercent", 5, "en")).toBe("5% Life");
+  expect(formatOtherCost("ESPercentPerMinute", 120, "zh-CN")).toBe("2%/s 护盾");
+});
+
+test("BuildCardGrid HTTP mode calculates multiple cards independently without getting stuck loading", async () => {
+  const reqB = pendingRequest<EvalReport>();
+  const reqC = pendingRequest<EvalReport>();
+  const evalMock = mock((spec: BuildSpec, _metrics: unknown, signal?: AbortSignal) => {
+    if (spec.level === 22) return reqB.wait(signal);
+    if (spec.level === 33) return reqC.wait(signal);
+    return Promise.resolve(evaluation(50));
+  });
+  await using app = createWorkbench({ eval: evalMock });
+  const stageA = createBlankStage({ ...createBlankBuild("Warrior"), level: 11 }, "Stage 1");
+  const stageB = createBlankStage({ ...createBlankBuild("Witch"), level: 22, skill_level: ["Multi", 20] }, "Stage 1");
+  const stageC = createBlankStage({ ...createBlankBuild("Ranger"), level: 33, skill_level: ["Single", 20] }, "Stage 1");
+  window.localStorage.setItem(
+    WORKSPACE_STORAGE_KEY,
+    JSON.stringify({
+      activeId: "bd_a",
+      builds: [
+        { id: "bd_a", name: "Active", updatedAt: 1, activeStageId: stageA.id, stages: [stageA] },
+        { id: "bd_b", name: "Card B", updatedAt: 2, activeStageId: stageB.id, stages: [stageB] },
+        { id: "bd_c", name: "Card C", updatedAt: 3, activeStageId: stageC.id, stages: [stageC] },
+      ],
+    }),
+  );
+  await app.render(h(BuildPage));
+  const calcButtons = () =>
+    [...app.queryAll<HTMLButtonElement>("button")].filter(
+      (b) => b.textContent?.trim() === en["library.calcSummary"],
+    );
+  expect(calcButtons()).toHaveLength(2);
+  // Trigger Card C first, then Card B while Card C is still pending.
+  await edit(() => calcButtons()[0]!.click());
+  await edit(() => calcButtons()[0]!.click());
+  expect(app.queryAll('[aria-busy="true"]')).toHaveLength(2);
+  await reqC.resolve(evaluation(333));
+  await reqB.resolve(evaluation(222));
+  expect(app.queryAll('[aria-busy="true"]')).toHaveLength(0);
+  expect(app.container.textContent).toContain("333");
+  expect(app.container.textContent).toContain("222");
 });

@@ -246,3 +246,228 @@ fn stdio_recovers_before_running_the_embedded_session() {
     assert_eq!(replies[3]["result"]["session_id"], 1);
     assert_eq!(replies[5]["result"]["metrics"]["max_mana"], 300.0);
 }
+
+#[test]
+fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
+    let base = r#"{"base_life":500,"base_mana":300,"class_name":"Witch","level":20}"#;
+    let target = r#"{"base_life":650,"base_mana":300,"class_name":"Witch","level":20}"#;
+
+    let inspected = parse(stdout(&["inspect", "-b", base, "--compact"]));
+    assert_eq!(inspected["complete"], true);
+    assert_eq!(inspected["character"]["class_name"], "Witch");
+    assert_eq!(inspected["metrics"]["max_life"], 514.0);
+
+    let diag = parse(stdout(&["diagnose", "-b", base, "--compact"]));
+    let codes: Vec<_> = diag["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["code"].as_str().unwrap())
+        .collect();
+    assert!(codes.contains(&"missing_main_skill"));
+    assert!(codes.contains(&"uncapped_fire_res"));
+
+    let diff = parse(stdout(&[
+        "diff",
+        "-b",
+        base,
+        "--other",
+        target,
+        "--metrics",
+        "max_life",
+        "--fields",
+        "deltas",
+        "--compact",
+    ]));
+    assert_eq!(diff["base_complete"], true);
+    assert_eq!(diff["target_complete"], true);
+    assert_eq!(diff["deltas"][0]["delta"], 150.0);
+
+    // Default and CSV diff output must surface coverage status and unsupported counts on every row.
+    let incomplete_target = r#"{"base_life":500,"base_mana":300,"class_name":"Witch","level":20,"packets":[{"instance_id":"u1","domain":{"kind":"passive"},"slots":[{"stat_id":"unmapped_future_stat","value":1}]}]}"#;
+    let diff_csv = stdout(&[
+        "diff",
+        "-b",
+        base,
+        "--other",
+        incomplete_target,
+        "--metrics",
+        "max_life",
+    ]);
+    assert!(
+        diff_csv.starts_with(
+            "metric,base,target,delta,pct,base_complete,target_complete,base_unsupported,target_unsupported\n"
+        ),
+        "{diff_csv}"
+    );
+    assert!(diff_csv.contains(",true,false,0,1\n"), "{diff_csv}");
+
+    // Planner .build export -> import-planner --document round-trip preserves BuildMeta.
+    let pack_path =
+        std::env::temp_dir().join(format!("pobr-cli-planner-rt-{}.json", std::process::id()));
+    let minimal_pack = pobr_core::GamePack {
+        meta: pobr_core::PackMeta {
+            schema_version: pobr_core::PACK_SCHEMA_VERSION,
+            game_patch: "test".into(),
+            realm: "international".into(),
+            facts_sha256: "0".repeat(64),
+        },
+        stats: Vec::new(),
+        mods: Vec::new(),
+        csd: Vec::new(),
+        skill_sets: Vec::new(),
+        skill_levels: Vec::new(),
+        passives: vec![pobr_core::PassiveNodeRecord {
+            graph_id: 1,
+            id: "witch595".into(),
+            name: "WITCH".into(),
+            is_keystone: false,
+            is_notable: false,
+            is_jewel_socket: false,
+            ascendancy: None,
+            connections: vec![],
+            stats: vec![],
+            pos: Some((0, 0)),
+        }],
+        base_items: Vec::new(),
+        monster_levels: Vec::new(),
+        monster_varieties: Vec::new(),
+        minion_level_scaling: Vec::new(),
+        class_overrides: Default::default(),
+        socket_grants: Default::default(),
+        buff_templates: Default::default(),
+        legacies: Default::default(),
+        affinities: Default::default(),
+        jewel_slots: Vec::new(),
+        jewel_radii: Default::default(),
+        constants: Default::default(),
+        gem_effects: Default::default(),
+        specific_gems: Default::default(),
+        passive_skills: Default::default(),
+    };
+    std::fs::write(&pack_path, serde_json::to_string(&minimal_pack).unwrap()).unwrap();
+    let pack_str = pack_path.to_str().unwrap();
+    let input_doc = r#"{"build":{"class_name":"Witch","level":20},"meta":{"name":"Arc Test","notes":"Keep fire res capped"}}"#;
+    let exported_raw = stdout(&["export-planner", input_doc, "--pack", pack_str]);
+    let roundtrip = parse(stdout(&[
+        "import-planner",
+        &exported_raw,
+        "--document",
+        "--pack",
+        pack_str,
+        "--compact",
+    ]));
+    let _ = std::fs::remove_file(&pack_path);
+    assert_eq!(roundtrip["meta"]["name"], "Arc Test");
+    assert_eq!(roundtrip["meta"]["notes"], "Keep fire res capped");
+
+    // TreeRequest with omitted `scope` deserializes via #[serde(default)] in serve --stdio.
+    let no_scope_replies = session(
+        br#"{"op":"open_session","build":{"base_life":500}}
+{"op":"plan_tree","session_id":1,"request":{"mode":"paths"}}"#,
+    );
+    assert_eq!(no_scope_replies[0]["ok"], true);
+    assert_eq!(no_scope_replies[1]["ok"], false);
+    assert!(
+        no_scope_replies[1]["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("game pack"),
+        "expected pack error instead of missing-field decode error: {no_scope_replies:?}"
+    );
+
+    // Reject duplicate stdin payloads, ambiguous mode + --request, and non-tabular CSV.
+    run(
+        &["plan", "tree", "power", "-b", "-", "--request", "-"],
+        b"",
+        2,
+    );
+    run(&["plan", "tree", "paths", "-b", base, "--csv"], b"", 2);
+    run(
+        &[
+            "plan",
+            "tree",
+            "power",
+            "-b",
+            base,
+            "--request",
+            r#"{"scope":{},"mode":"paths"}"#,
+            "--csv",
+        ],
+        b"",
+        2,
+    );
+    run(
+        &[
+            "plan",
+            "tree",
+            "-b",
+            base,
+            "--request",
+            r#"{"scope":{},"mode":"paths"}"#,
+            "--csv",
+        ],
+        b"",
+        2,
+    );
+
+    // Verify CatalogPage JSON round-trip when `colour == 0` is omitted.
+    let page = pobr_planner::CatalogPage {
+        kind: pobr_planner::CatalogKind::Skills,
+        total: 1,
+        items: vec![pobr_planner::CatalogItem {
+            id: "ArcPlayer".into(),
+            name: "Arc".into(),
+            kind: pobr_planner::CatalogKind::Skills,
+            tags: vec!["Spell".into()],
+            detail: pobr_planner::CatalogItemDetail::Skill {
+                base_id: None,
+                colour: 0,
+                allowed: vec![],
+            },
+        }],
+    };
+    let encoded = serde_json::to_string(&page).unwrap();
+    assert!(!encoded.contains("\"colour\""));
+    let decoded: pobr_planner::CatalogPage = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, page);
+
+    let patch = r#"{"op":"add_packet","packet":{"instance_id":"ex","domain":{"kind":"passive"},"slots":[{"stat_id":"base_maximum_life","value":75}]}}"#;
+    let applied = parse(stdout(&[
+        "apply",
+        "-b",
+        base,
+        "--patch",
+        patch,
+        "--metrics",
+        "max_life",
+        "--compact",
+    ]));
+    assert_eq!(applied["complete"], true);
+    assert_eq!(applied["what_if"]["deltas"][0]["delta"], 75.0);
+    assert_eq!(applied["build"]["packets"].as_array().unwrap().len(), 1);
+
+    let code = pobr_core::build_export::encode_pob_xml(
+        r#"<PathOfBuilding><Build level="18" className="Witch"/></PathOfBuilding>"#,
+    )
+    .unwrap();
+    let doc = parse(stdout(&["import-code", &code, "--document", "--compact"]));
+    assert_eq!(doc["build"]["level"], 18);
+    assert!(doc["meta"].is_object());
+    let from_doc = parse(stdout(&["inspect", "-b", &doc.to_string(), "--compact"]));
+    assert_eq!(from_doc["character"]["meta_present"], true);
+    assert_eq!(from_doc["character"]["level"], 18);
+
+    let replies = session(
+        br#"{"op":"open_session","build":{"base_life":500}}
+{"op":"open_session","build":{"base_life":620}}
+{"op":"inspect","session_id":1}
+{"op":"diagnose","session_id":1,"deep":false}
+{"op":"diff","base_session_id":1,"target_session_id":2,"metrics":["max_life"]}
+{"op":"apply_patches","session_id":1,"patches":[{"op":"add_packet","packet":{"instance_id":"p","domain":{"kind":"passive"},"slots":[{"stat_id":"base_maximum_life","value":40}]}}],"metrics":["max_life"]}"#,
+    );
+    assert!(replies.iter().all(|r| r["ok"] == true), "{replies:?}");
+    assert_eq!(replies[2]["result"]["metrics"]["max_life"], 500.0);
+    assert_eq!(replies[4]["result"]["deltas"][0]["delta"], 120.0);
+    assert_eq!(replies[5]["result"]["what_if"]["deltas"][0]["delta"], 40.0);
+}

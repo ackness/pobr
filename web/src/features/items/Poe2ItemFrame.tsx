@@ -296,7 +296,15 @@ export function Poe2ItemFrame({
         : tier.tier <= 3
           ? "text-[#d9c18a] border-[#967d46]/45 bg-[#231d12]/80 font-semibold"
           : "text-muted border-border bg-bg/70";
-    const title = `T${tier.tier}/${tier.total} · [${tier.ranges}] · iLvl ${tier.ilvl}`;
+    const pct = tier.rollPos !== null ? Math.round(tier.rollPos * 100) : null;
+    const title = [
+      `T${tier.tier}/${tier.total}`,
+      `[${tier.ranges}]`,
+      pct !== null ? t("items.rollRangePos", { pct }) : null,
+      `iLvl ${tier.ilvl}`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
     return (
       <>
         <span className={`${BADGE} border font-semibold leading-tight ${sideColor}`}>
@@ -305,6 +313,26 @@ export function Poe2ItemFrame({
         <span title={title} className={`${BADGE} border font-mono leading-tight ${tierColor}`}>
           T{tier.tier}
         </span>
+        {pct !== null && (
+          <span
+            title={title}
+            aria-label={t("items.rollRangePos", { pct })}
+            className="inline-flex items-center gap-1"
+          >
+            <span className="inline-block h-1.5 w-8 rounded-full bg-white/10 overflow-hidden">
+              <span
+                className={
+                  pct >= 80
+                    ? "block h-full rounded-full bg-[#e3c37f]"
+                    : pct >= 40
+                      ? "block h-full rounded-full bg-[#8ab8ff]"
+                      : "block h-full rounded-full bg-muted"
+                }
+                style={{ width: `${Math.max(6, pct)}%` }}
+              />
+            </span>
+          </span>
+        )}
       </>
     );
   }

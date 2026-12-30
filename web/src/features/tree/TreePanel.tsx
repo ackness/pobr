@@ -5,18 +5,17 @@ import {
   CompassIcon,
   CrosshairIcon,
   FlameIcon,
-  GemIcon,
+  Maximize2Icon,
+  Minimize2Icon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
   RotateCcwIcon,
-  RouteIcon,
   SearchIcon,
-  SparklesIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
-import { clampWidth, ResizeHandle } from "../../components/shared/ResizeHandle";
+import { clampWidth } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
-import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
 import { jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
@@ -24,13 +23,13 @@ import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta } from "../../engine/format";
 import { isAllocatablePlannerNode, isVisibleTreeNode } from "../../engine/passiveGraph";
+import { heroDamageMetric } from "../../engine/presets";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
-import { CanvasItemPreview, ItemPreview } from "../items/ItemPreview";
+import { CanvasItemPreview } from "../items/ItemPreview";
 import type { MetricId, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
-import { JewelCoverage } from "./JewelCoverage";
-import { TreeButton, TreeOptimizer, TreePaths, type TreePreview } from "./TreeOptimizer";
-import { JewelEditor, useSocketedJewels } from "./JewelEditor";
+import { TreeButton, type TreePreview } from "./TreeOptimizer";
+import { useSocketedJewels } from "./JewelEditor";
 import {
   observeSize,
   TreeCanvas,
@@ -39,13 +38,7 @@ import {
   type TreeHoverState,
   type TreeWeaponViewMode,
 } from "./TreeCanvas";
-
-const tabs = [
-  ["route", "tree.tabRoute", RouteIcon],
-  ["power", "tree.tabPower", SparklesIcon],
-  ["attr", "tree.tabJewels", GemIcon],
-] as const;
-type SidebarTab = (typeof tabs)[number][0];
+import { TreeSidebar, type SidebarTab } from "./TreeSidebar";
 
 const cameraActions = [
   ["fitBuild", "tree.fitBuild", CrosshairIcon],
@@ -64,6 +57,15 @@ const TREE_SIDE_DEFAULT = 396;
 const TREE_SIDE_MIN = 280;
 const TREE_SIDE_MAX = 640;
 
+const KIND_PRIORITY: Record<UiPassiveNode["kind"], number> = {
+  keystone: 0,
+  notable: 1,
+  jewel_socket: 2,
+  ascendancy_start: 3,
+  class_start: 4,
+  normal: 5,
+};
+
 function readStoredTreeSideWidth(): number {
   try {
     const raw = Number(window.localStorage.getItem(TREE_SIDE_STORAGE_KEY));
@@ -77,13 +79,18 @@ function readStoredTreeSideWidth(): number {
 export function TreePanel() {
   const { t } = useI18n();
   const {
+    routeIntent,
+    consumeRouteIntent,
+    treeFullscreen,
+    setTreeFullscreen,
     build, catalog, evalReport, activeClass: selectedClass, activeAsc, setAscendancyName, setClassName,
-    localizePassive, localizeAscendancy, translateName, translateMod, displayPacks,
-    weaponSetNodes, setPassiveNodes, setAttributeChoice, setJewelSocket,
+    localizePassive, localizeAscendancy, translateMod, displayPacks,
+    weaponSetNodes, setPassiveNodes,
     planTree, previewWhatIf, notify,
   } = useBuild();
 
   const [search, setSearch] = useState("");
+  const [searchListOpen, setSearchListOpen] = useState(true);
   const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia?.("(min-width: 64rem)").matches ?? true);
   const [preferredWidth, setPreferredWidth] = useState(readStoredTreeSideWidth);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("route");
@@ -92,6 +99,18 @@ export function TreePanel() {
   const measurePanel = useCallback((panel: HTMLDivElement | null) => observeSize(panel, ({ width }) => {
     setSideLimit(clampWidth(width - 320, TREE_SIDE_MIN, TREE_SIDE_MAX));
   }), []);
+
+  useEffect(() => {
+    if (!treeFullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [role="dialog"]')) return;
+      setTreeFullscreen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [treeFullscreen, setTreeFullscreen]);
 
   const handleSideWidth = (next: number) => {
     setPreferredWidth(next);
@@ -110,9 +129,7 @@ export function TreePanel() {
   const gate = evalReport?.coverage_gate;
   const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
   const metrics = evalReport?.metrics;
-  const metric = selectedMetric ?? (
-    (metrics?.combined_dps ?? 0) < 1 && (metrics?.minion_dps ?? 0) > 0 ? "minion_dps" : "combined_dps"
-  );
+  const metric = selectedMetric ?? heroDamageMetric(metrics);
 
   const [cameraCmd, setCameraCmd] = useState<TreeCameraCommand>({ kind: "fitBuild" });
   const [hover, setHover] = useState<TreeHoverState | null>(null);
@@ -172,22 +189,38 @@ export function TreePanel() {
     [catalog, activeAscId],
   );
   const searchLabel = t("tree.searchPlaceholder");
-  const searchMatches = useMemo(() => {
+  const { searchMatches, searchHits } = useMemo(() => {
     const q = search.trim().toLowerCase();
     const set = new Set<number>();
-    if (!q) return set;
+    const hits: UiPassiveNode[] = [];
+    if (!q) return { searchMatches: set, searchHits: hits };
     const matches = (text: string) => text.toLowerCase().includes(q);
-    for (const { id, name, stats } of visibleNodes) {
-      if (matches(localizePassive(id)) || matches(name) || stats?.some(matches)) set.add(id);
+    for (const node of visibleNodes) {
+      if (
+        matches(localizePassive(node.id)) ||
+        matches(node.name) ||
+        node.stats?.some((s) => matches(s) || matches(translateMod(s)))
+      ) {
+        set.add(node.id);
+        hits.push(node);
+      }
     }
-    return set;
-  }, [search, visibleNodes, localizePassive]);
+    hits.sort(
+      (a, b) =>
+        KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind] ||
+        Number(allocated.has(b.id)) - Number(allocated.has(a.id)) ||
+        localizePassive(a.id).localeCompare(localizePassive(b.id)),
+    );
+    return { searchMatches: set, searchHits: hits };
+  }, [search, visibleNodes, localizePassive, translateMod, allocated]);
+
   const focusedId = cameraCmd.kind === "focusNode" ? cameraCmd.nodeId : undefined;
   const focusMatch = (backwards: boolean) => {
-    const ids = [...searchMatches];
+    const ids = searchHits.map((n) => n.id);
+    if (!ids.length) return;
     const index = focusedId == null ? -1 : ids.indexOf(focusedId);
     const next = backwards ? (index <= 0 ? ids.length - 1 : index - 1) : (index + 1) % ids.length;
-    focusNode(ids[next]);
+    focusNode(ids[next]!);
   };
 
   const scope = useMemo<TreeScope>(() => ({
@@ -276,6 +309,26 @@ export function TreePanel() {
     focusNode(area?.center.id ?? id, area?.radius);
   };
 
+  useEffect(() => {
+    if (routeIntent.route !== "tree" || !catalog) return;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
+    const { socket, node } = routeIntent.params;
+    if (socket !== undefined) {
+      const target = visibleNodes.find((n) => n.id === socket) ?? catalog.passiveById.get(socket);
+      if (target) {
+        setSidebarOpen(true);
+        setSidebarTab("attr");
+        selectSocket(socket);
+        setComparison(null);
+        focusNode(socket, circles.get(socket)?.radius);
+      }
+      return;
+    }
+    if (node !== undefined && visibleNodes.some((n) => n.id === node)) {
+      focusNode(node);
+    }
+  }, [routeIntent, consumeRouteIntent, visibleNodes, catalog, circles, focusNode]);
+
   const applyNodes = ({ added = [], removed = [] }: Partial<TreePreview>) => {
     const keep = new Set(allocated);
     for (const id of removed) keep.delete(id);
@@ -357,36 +410,88 @@ export function TreePanel() {
         {pathError || powerError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
 
         <div className={cn(toolbar, "top-2")}>
-          <div className={cn(controls, "gap-1 pl-2.5 p-1 min-w-0 @max-xl:flex-1 @xl:w-72")}>
-            <Input
-              type="search"
-              enterKeyHint="search"
-              value={search}
-              onValueChange={setSearch}
-              aria-label={searchLabel}
-              aria-keyshortcuts="Enter Shift+Enter"
-              onKeyDown={(e) => {
-                if (e.key !== "Enter" || e.nativeEvent.isComposing || !searchMatches.size) return;
-                e.preventDefault();
-                focusMatch(e.shiftKey);
-              }}
-              placeholder={searchLabel}
-              className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-muted"
-            />
-            <TreeButton
-              icon={SearchIcon}
-              variant="ghost"
-              disabled={!searchMatches.size}
-              onClick={(event) => focusMatch(event.shiftKey)}
-            >
-              <span className="sr-only">{searchLabel}</span>
-              <span aria-live="polite">
-                {searchMatches.size || null}
-                {focusedId != null && searchMatches.has(focusedId) ? (
-                  <span className="sr-only">{localizePassive(focusedId)}</span>
-                ) : null}
-              </span>
-            </TreeButton>
+          <div className="relative pointer-events-auto min-w-0 @max-xl:flex-1 @xl:w-72">
+            <div className={cn(controls, "gap-1 pl-2.5 p-1 w-full")}>
+              <Input
+                type="search"
+                enterKeyHint="search"
+                value={search}
+                onValueChange={(value) => {
+                  setSearch(value);
+                  setSearchListOpen(true);
+                }}
+                aria-label={searchLabel}
+                aria-keyshortcuts="Enter Shift+Enter"
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && !e.nativeEvent.isComposing) {
+                    setSearchListOpen(false);
+                    return;
+                  }
+                  if (e.key !== "Enter" || e.nativeEvent.isComposing || !searchMatches.size) return;
+                  e.preventDefault();
+                  focusMatch(e.shiftKey);
+                }}
+                placeholder={searchLabel}
+                className="min-w-0 flex-1 bg-transparent text-xs text-fg placeholder:text-muted"
+              />
+              <TreeButton
+                icon={SearchIcon}
+                variant="ghost"
+                disabled={!searchMatches.size}
+                onClick={(event) => {
+                  setSearchListOpen(true);
+                  focusMatch(event.shiftKey);
+                }}
+              >
+                <span className="sr-only">{searchLabel}</span>
+                <span aria-live="polite">
+                  {searchMatches.size || null}
+                  {focusedId != null && searchMatches.has(focusedId) ? (
+                    <span className="sr-only">{localizePassive(focusedId)}</span>
+                  ) : null}
+                </span>
+              </TreeButton>
+            </div>
+
+            {searchListOpen && searchHits.length > 0 && (
+              <div className="surface-overlay absolute left-0 right-0 top-full mt-1 max-h-60 overflow-y-auto bg-surface/95 backdrop-blur border border-border rounded-app-sm z-30">
+                <div className="sticky top-0 flex items-center justify-between gap-2 px-2.5 py-1.5 bg-surface-raised/95 border-b border-border text-[0.6875rem] text-muted">
+                  <span>{t("tree.searchHits", { count: searchHits.length })}</span>
+                  <button
+                    type="button"
+                    aria-label={t("import.close")}
+                    onClick={() => setSearchListOpen(false)}
+                    className="p-0.5 text-muted hover:text-fg cursor-pointer"
+                  >
+                    <XIcon className="size-3" aria-hidden="true" />
+                  </button>
+                </div>
+                <ul className="p-0 list-none divide-y divide-border/60 text-xs">
+                  {searchHits.slice(0, 40).map((node) => {
+                    const isFocused = focusedId === node.id;
+                    const isSpent = allocated.has(node.id);
+                    return (
+                      <li key={node.id}>
+                        <button
+                          type="button"
+                          onClick={() => focusNode(node.id)}
+                          className={cn(
+                            "w-full px-2.5 py-1.5 text-left flex items-center justify-between gap-2 cursor-pointer transition-colors",
+                            isFocused ? "bg-accent text-accent-fg font-semibold" : "hover:bg-surface-raised",
+                          )}
+                        >
+                          <span className="truncate">{localizePassive(node.id)}</span>
+                          <span className="shrink-0 text-[0.6875rem] text-muted tabular-nums">
+                            {isSpent ? "● " : ""}
+                            {node.kind === "keystone" ? "KS" : node.kind === "notable" ? "N" : node.kind === "jewel_socket" ? "J" : ""}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
           </div>
 
           <fieldset
@@ -444,6 +549,13 @@ export function TreePanel() {
               aria-pressed={showHeatmap}
               disabled={!powerQuery}
               onClick={() => heatmap.scores.size ? setHeatmapOn(!heatmapOn) : scanNodes()}
+            />
+            <TreeButton
+              title={t(treeFullscreen ? "tree.fullscreenExit" : "tree.fullscreenEnter")}
+              icon={treeFullscreen ? Minimize2Icon : Maximize2Icon}
+              variant={treeFullscreen ? "secondary" : "ghost"}
+              aria-pressed={treeFullscreen}
+              onClick={() => setTreeFullscreen((v) => !v)}
             />
             <TreeButton
               title={t("tree.sidebarToggle")}
@@ -551,230 +663,47 @@ export function TreePanel() {
       </div>
 
       {sidebarOpen ? (
-        <>
-          <ResizeHandle
-            side="right"
-            width={sideWidth}
-            min={TREE_SIDE_MIN}
-            max={sideLimit}
-            defaultWidth={Math.min(TREE_SIDE_DEFAULT, sideLimit)}
-            label={t("layout.resizeRightSidebar")}
-            onChange={handleSideWidth}
-          />
-          <aside
-            style={{ "--tree-side-w": `${sideWidth}px` } as React.CSSProperties}
-            className="@container max-[35rem]:max-h-[45%] max-[35rem]:border-t min-[35rem]:w-[var(--tree-side-w)] min-[35rem]:border-l shrink-0 border-border bg-surface flex flex-col overflow-hidden z-10"
-          >
-            <div className="shrink-0 flex items-center gap-1 p-2 border-b border-border bg-bg/40">
-              {tabs.map(([tab, key, Icon]) => (
-                <PlainButton
-                  key={tab}
-                  aria-pressed={sidebarTab === tab}
-                  title={t(key)}
-                  onClick={() => setSidebarTab(tab)}
-                  className={cn(toggleStyle, "min-w-0 flex-1 justify-center h-8 text-xs")}
-                >
-                  <Icon className="size-3.5 shrink-0 @max-xs:hidden" />
-                  <span className="truncate">{t(key)}</span>
-                </PlainButton>
-              ))}
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
-              {sidebarTab !== "attr" ? (
-                <label className="flex items-center justify-between gap-2 text-xs text-muted">
-                  {t("items.targetMetric")}
-                  <NativeSelect
-                    aria-label={t("items.targetMetric")}
-                    className={selectStyle}
-                    value={metric}
-                    onValueChange={(value) => setMetric(value as MetricId)}
-                  >
-                    {(["combined_dps", "minion_dps", "ehp", "max_life", "max_es"] as const).map((id) => (
-                      <option key={id} value={id}>{t(`metric.${id}`)}</option>
-                    ))}
-                  </NativeSelect>
-                </label>
-              ) : null}
-
-              {sidebarTab !== "attr" && issues > 0 ? (
-                <p className="text-[0.6875rem] text-warning bg-warning-bg/45 border border-warning/30 rounded-app-sm px-2.5 py-2 leading-relaxed">
-                  {t("tree.baselineUnmodeledHint", { count: issues })}
-                </p>
-              ) : null}
-
-              {sidebarTab === "route" ? (
-                <TreeOptimizer
-                  onApply={applyNodes}
-                  metric={metric}
-                  scope={scope}
-                  filledSockets={filledSockets}
-                  focus={focusNode}
-                  preview={preview}
-                  setPreview={setPreview}
-                />
-              ) : null}
-
-              {sidebarTab === "power" ? (
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={includeSmall}
-                        onChange={(e) => setIncludeSmall(e.target.checked)}
-                        className="accent-[var(--primary)]"
-                      />
-                      <span>{t("tree.includeSmall")}</span>
-                    </label>
-                    <TreeButton
-                      icon={SparklesIcon}
-                      variant="primary"
-                      busy={powerLoading}
-                      disabled={!evalReport}
-                      onClick={scanNodes}
-                    >
-                      {t(powerLoading ? "tree.powerScanning" : "tree.powerRun")}
-                    </TreeButton>
-                  </div>
-
-                  {powerScan?.length ? (
-                    <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                      <TreePaths
-                        rows={powerScan.slice(0, 30)}
-                        focus={focusNode}
-                        metric={metric}
-                        power={{ ranks: heatmap.ranks, allocate: (added) => applyNodes({ added }) }}
-                      />
-                    </div>
-                  ) : (
-                    <p className="text-xs text-muted">{t("tree.powerDesc")}</p>
-                  )}
-                </div>
-              ) : null}
-
-              {sidebarTab === "attr" ? (
-                <div className="space-y-5">
-                  <div ref={jewelSection} className="space-y-3">
-                    <div className="text-xs font-semibold text-fg">
-                      {t("tree.jewelSelect")} ({sockets.length})
-                    </div>
-                    {socketId == null ? (
-                      <p className="text-xs text-muted">{t("passives.empty")}</p>
-                    ) : (
-                      <>
-                        <div className="flex flex-wrap gap-1.5">
-                          {sockets.map(({ id }) => {
-                            const item = filledSockets.get(id);
-                            return (
-                              <ItemPreview
-                                key={id}
-                                item={item ?? undefined}
-                                baseId={item?.baseTypeId}
-                                side="left"
-                                aria-pressed={socketId === id}
-                                onClick={() => focusSocket(id)}
-                                className={cn(toggleStyle, "px-2.5 py-1 border border-border bg-bg text-xs max-w-full truncate")}
-                              >
-                                {item ? translateName(item.title) : `#${id}`}
-                              </ItemPreview>
-                            );
-                          })}
-                        </div>
-                        <div className="flex items-center justify-between gap-2 text-xs font-medium text-fg-subtle">
-                          <span>{t("tree.jewelSocketTitle", { id: socketId })}</span>
-                          <div className="flex items-center gap-1">
-                            {!allocated.has(socketId) && selectedSocketPath?.length ? (
-                              <Button size="sm" variant="ghost" onClick={() => applyNodes({ added: selectedSocketPath })}>
-                                {t("passives.allocate")}
-                              </Button>
-                            ) : null}
-                            {jewel === undefined ? (
-                              <Button size="sm" variant="ghost" disabled={!graph} onClick={() => refundNode(socketId)}>
-                                {t("tree.mode.refund")}
-                              </Button>
-                            ) : (
-                              <Button size="sm" variant="ghost" onClick={() => setJewelSocket(socketId)}>
-                                {t("items.remove")}
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                        <JewelEditor
-                          key={socketId}
-                          socketId={socketId}
-                          jewel={jewel}
-                          draft={draft?.text ?? rawJewel}
-                          setDraft={(text) => setDraft({ socketId, rawJewel, text })}
-                        />
-                        {selectedCircle ? (
-                          <JewelCoverage
-                            circle={selectedCircle}
-                            allocated={allocated}
-                            comparison={comparison}
-                            onFocus={(area) => focusSocket(socketId, area)}
-                          />
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-
-                  <div ref={attributeSection} className="space-y-2.5 border-t border-border pt-4">
-                    <div className="text-xs font-semibold text-fg">
-                      {t("tree.attrSummary", { count: attrNodes.size })}
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5 text-center">
-                      {attributes.map(({ code, label, cssColor, count }) => (
-                        <div key={code} className="flex flex-col gap-1 rounded-app-sm bg-surface-raised/60 py-2 px-1.5">
-                          <div className="text-[0.6875rem] font-semibold" style={{ color: cssColor }}>{label}</div>
-                          <div className="text-sm font-semibold text-fg tabular-nums">{count} (+{count * 5})</div>
-                          <Button
-                            size="sm"
-                            className="mt-auto px-1.5! text-[0.6875rem]! whitespace-normal! leading-tight"
-                            disabled={!attrNodes.size}
-                            onClick={() => {
-                              const choices = new Map(build.passive_attribute_choices);
-                              for (const id of attrNodes.keys()) choices.set(id, code);
-                              setPassiveNodes([...allocated], [...choices]);
-                            }}
-                          >
-                            {t("tree.attrSetAll", { attr: label })}
-                          </Button>
-                        </div>
-                      ))}
-                    </div>
-
-                    {attrNodes.size > 0 ? (
-                      <div className="max-h-40 overflow-y-auto divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                        {[...attrNodes].map(([id, selected]) => (
-                          <div key={id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
-                            <PlainButton onClick={() => focusNode(id)} className="text-muted hover:text-fg truncate cursor-pointer text-left">
-                              {localizePassive(id)} <span className="font-mono text-[0.6875rem] opacity-70">#{id}</span>
-                            </PlainButton>
-                            <div className="flex items-center gap-1 shrink-0">
-                              {attributes.map(({ code, short, label }) => (
-                                <Button
-                                  key={code}
-                                  size="icon"
-                                  variant={selected === code ? "primary" : "outline"}
-                                  aria-label={`${label} #${id}`}
-                                  aria-pressed={selected === code}
-                                  onClick={() => setAttributeChoice(id, code)}
-                                >
-                                  {short}
-                                </Button>
-                              ))}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </aside>
-        </>
+        <TreeSidebar
+          sideWidth={sideWidth}
+          sideMin={TREE_SIDE_MIN}
+          sideLimit={sideLimit}
+          sideDefault={TREE_SIDE_DEFAULT}
+          onSideWidthChange={handleSideWidth}
+          sidebarTab={sidebarTab}
+          onTabChange={setSidebarTab}
+          metric={metric}
+          onMetricChange={setMetric}
+          issues={issues}
+          scope={scope}
+          preview={preview}
+          setPreview={setPreview}
+          applyNodes={applyNodes}
+          focusNode={focusNode}
+          includeSmall={includeSmall}
+          setIncludeSmall={setIncludeSmall}
+          powerLoading={powerLoading}
+          powerScan={powerScan}
+          scanNodes={scanNodes}
+          heatmapRanks={heatmap.ranks}
+          sockets={sockets}
+          socketId={socketId}
+          filledSockets={filledSockets}
+          focusSocket={focusSocket}
+          allocated={allocated}
+          selectedSocketPath={selectedSocketPath}
+          graphReady={!!graph}
+          refundNode={refundNode}
+          jewel={jewel}
+          rawJewel={rawJewel}
+          draftText={draft?.text}
+          onDraftChange={(text) => socketId != null && setDraft({ socketId, rawJewel, text })}
+          selectedCircle={selectedCircle}
+          comparison={comparison}
+          attributes={attributes}
+          attrNodes={attrNodes}
+          jewelSection={jewelSection}
+          attributeSection={attributeSection}
+        />
       ) : null}
     </div>
   );

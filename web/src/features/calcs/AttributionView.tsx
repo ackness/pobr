@@ -1,5 +1,7 @@
 import { useMemo } from "react";
+import { ArrowUpRightIcon } from "lucide-react";
 import { useBuild } from "../../engine/BuildProvider";
+import { sourceToRoute } from "../../engine/routes";
 import { formatDelta, formatMetricValue } from "../../engine/format";
 import { useI18n } from "../../i18n";
 import { ablate, ATTR_METRICS, CATEGORIES, type Source } from "./attribution";
@@ -14,7 +16,7 @@ export function AttributionView({
   query: string;
 }) {
   const { t } = useI18n();
-  const { evalBatch, hasContent, evalError, build, localizeSkill } = useBuild();
+  const { navigate, evalBatch, hasContent, evalError, build, localizeSkill } = useBuild();
   const { index, report, label, reason, instanceLabel } = labels;
   const run = useMemo(
     () =>
@@ -44,36 +46,50 @@ export function AttributionView({
     if (query && !stats.length && !name.toLowerCase().includes(query)) return null;
     const result = data?.get(s);
     const unsupported = s.stats.filter((x) => x.reason).length + s.ambiguous.length;
+    const dest = sourceToRoute(s);
     return (
       <div key={s.id} className="py-2">
-        <details open={query ? true : undefined}>
-          <summary className="cursor-pointer hover:text-primary break-words">
-            <span className="font-medium">{name}</span>{" "}
-            <span className="text-muted">({s.stats.length})</span>
-            {unsupported > 0 && (
-              <span className="text-warning ml-2">
-                {t("results.unsupportedHeading", { count: unsupported })}
-              </span>
-            )}
-          </summary>
-          <ul className="max-h-64 overflow-auto divide-y divide-border/60 mt-1 text-[0.6875rem]">
-            {s.ambiguous.map((id, i) => (
-              <li className="text-warning" key={`amb-${i}`}>
-                {id} · {reason("ambiguous_item_line")}
-              </li>
-            ))}
-            {stats.map((x, i) => (
-              <li className="flex flex-wrap gap-x-3 py-1.5" key={i}>
-                <span className="text-muted break-all">
-                  {instanceLabel(x.instance_id)} · {x.instance_id}
+        <div className="flex items-start gap-2">
+          <details open={query ? true : undefined} className="min-w-0 flex-1">
+            <summary className="cursor-pointer hover:text-primary break-words">
+              <span className="font-medium">{name}</span>{" "}
+              <span className="text-muted">({s.stats.length})</span>
+              {unsupported > 0 && (
+                <span className="text-warning ml-2">
+                  {t("results.unsupportedHeading", { count: unsupported })}
                 </span>
-                <code className="break-all">{x.stat_id}</code>
-                <span className="font-mono tabular-nums">{x.value}</span>
-                {x.reason && <span className="text-warning wrap-anywhere">{reason(x.reason)}</span>}
-              </li>
-            ))}
-          </ul>
-        </details>
+              )}
+            </summary>
+            <ul className="max-h-64 overflow-auto divide-y divide-border/60 mt-1 text-[0.6875rem]">
+              {s.ambiguous.map((id, i) => (
+                <li className="text-warning" key={`amb-${i}`}>
+                  {id} · {reason("ambiguous_item_line")}
+                </li>
+              ))}
+              {stats.map((x, i) => (
+                <li className="flex flex-wrap gap-x-3 py-1.5" key={i}>
+                  <span className="text-muted break-all">
+                    {instanceLabel(x.instance_id)} · {x.instance_id}
+                  </span>
+                  <code className="break-all">{x.stat_id}</code>
+                  <span className="font-mono tabular-nums">{x.value}</span>
+                  {x.reason && <span className="text-warning wrap-anywhere">{reason(x.reason)}</span>}
+                </li>
+              ))}
+            </ul>
+          </details>
+          {dest && (
+            <button
+              type="button"
+              onClick={() => navigate(dest.route, dest.params)}
+              title={t("calcs.jumpSource")}
+              aria-label={`${t("calcs.jumpSource")} · ${name}`}
+              className="shrink-0 inline-flex items-center gap-0.5 rounded-app-sm px-1.5 py-0.5 text-[0.6875rem] text-muted hover:text-primary hover:bg-surface-raised cursor-pointer transition-colors"
+            >
+              <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
         {result && (
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5 tabular-nums">
             {metrics.map((metric) => {
