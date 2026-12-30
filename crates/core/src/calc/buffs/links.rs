@@ -159,14 +159,18 @@ impl LocalBonuses {
     ) -> Self {
         let mut cost_multiplier = 1.;
         let mut support_spirit = 0.;
-        let mut added_cooldown = None;
+        let mut added_cooldown: Option<(f64, u16)> = None;
         let mut arcane_surge_ms = None;
         let mut chalice_duration = false;
         for (s, &ok) in sets.iter().zip(eligible) {
             if ok && let Some(lv) = pack.skill_level_slice(&s.effect_id, 0).first() {
                 cost_multiplier *= lv.cost_factor();
                 support_spirit += f64::from(lv.spirit_reservation);
-                added_cooldown = added_cooldown.or_else(|| lv.granted_cooldown(s));
+                if let Some(cd) = lv.granted_cooldown(s)
+                    && added_cooldown.is_none_or(|current| cd.0 > current.0)
+                {
+                    added_cooldown = Some(cd);
+                }
             }
             if ok && has_ci(&s.added_skill_types, "Duration") {
                 let ms = s.constant("support_arcane_surge_base_duration_ms");

@@ -380,10 +380,12 @@ impl BuffInput {
                 None
             }
         });
-        let cooldown_ms = local
+        let native_ms = f64::from(level.cooldown_ms);
+        let (ms, uses) = local
             .added_cooldown
-            .map(|(ms, _)| ms)
-            .or_else(|| (level.cooldown_ms > 0).then_some(f64::from(level.cooldown_ms)));
+            .filter(|&(ms, _)| ms > native_ms)
+            .unwrap_or((native_ms, level.stored_uses));
+        let cooldown_ms = (ms > 0.).then_some(ms);
         let delay = stat("curse_delay_duration_ms");
         let cast_ms = (manual && can_cast(set) && level.cast_time_ms > 0)
             .then_some(f64::from(level.cast_time_ms));
@@ -433,7 +435,7 @@ impl BuffInput {
                 .unwrap_or_default(),
             innate_knockback: set.implicit_stats.iter().any(|id| id == "global_knockback"),
             creates_ground: has_ci(&set.skill_types, "CreatesGroundEffect"),
-            uses: local.added_cooldown.map_or(level.stored_uses, |(_, n)| n),
+            uses,
             manual_use,
             local,
             costs,

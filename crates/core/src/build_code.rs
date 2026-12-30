@@ -284,7 +284,7 @@ pub(crate) fn import_build_xml(
                     .log0(format!("slot_mismatch:{id}"), &base.id, "slot_mismatch");
                 continue;
             }
-            hdr.socket_class = Some(base.item_class);
+            hdr.socket_class = crate::augments::is_socketable_slot(slot).then_some(base.item_class);
         } else if slot == SlotKind::Jewel {
             if base_pat == equipment::COINS || pack.is_some() {
                 continue;

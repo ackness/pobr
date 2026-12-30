@@ -2054,9 +2054,17 @@ fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     shot.skill_level = Some(level_20("IceShotPlayer"));
     shot.active_buffs.push(level_20(curse));
     link_buff(&mut shot, curse, "SupportHayoxisBindingPlayer");
-    let shot = with_support(shot, "SupportBreachlordsAmalgam");
-    let r = run(shot, 1. / 6.006, 3.);
+    let mut shot = with_support(shot, "SupportBreachlordsAmalgam");
+    let r = run(shot.clone(), 1. / 6.006, 3.);
     approx(r.buff_stats[curse]["interval_seconds"], 2.);
+    let revolt = "SupportZarokhsRevoltPlayer";
+    let refutation = "RefutationPlayer";
+    shot.active_buffs.push((refutation.into(), 1));
+    link_buff(&mut shot, refutation, revolt);
+    link_buff(&mut shot, curse, revolt);
+    let r = pack_eval(shot, &[CombinedAps]);
+    approx(r.buff_stats[curse]["interval_seconds"], 10.);
+    approx(r.buff_stats[refutation]["interval_seconds"], 11.9);
     let metrics = [CombinedAps, HitDps, MainHandAvgHit, AreaOfEffect];
     for (support, casts, echoes, area) in [
         (Some("SupportZarokhsRefrainPlayer"), 1. / 5.016, 3., 140.),

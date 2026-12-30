@@ -537,6 +537,12 @@ fn collect_granted_skill_levels(item: &Value, levels: &mut BTreeMap<String, u16>
     }
 }
 
+fn strip_null_coordinates(item: &mut Value) {
+    if let Some(fields) = item.as_object_mut() {
+        fields.retain(|key, v| !v.is_null() || !matches!(key.as_str(), "inventoryId" | "x" | "y"));
+    }
+}
+
 fn is_socketed_gem(item: &Value) -> bool {
     item["frameType"] == 4 || item["frameTypeId"] == "Gem"
 }
@@ -660,16 +666,21 @@ pub fn import_wegame_json(
 
     let mut granted_levels = BTreeMap::new();
     let mut grants = HashMap::<&Value, [usize; 2]>::new();
-    for (i, item) in share.equipments.iter().enumerate() {
-        let inv = str_field(item, "inventoryId");
-        let set = weapon_set(inv);
+    for (i, item) in share.equipments.iter_mut().enumerate() {
+        let set = weapon_set(str_field(item, "inventoryId"));
         let inactive = set.is_some_and(|ws| ws != active_ws);
+        if let Some(sockets) = item.get_mut("socketedItems").and_then(Value::as_array_mut) {
+            for gem in sockets.iter_mut().filter(|g| is_socketed_gem(g)) {
+                strip_null_coordinates(gem);
+            }
+        }
         for gem in array_field(item, "socketedItems")
             .iter()
             .filter(|g| is_socketed_gem(g))
         {
             grants.entry(gem).or_default()[usize::from(inactive)] += 1;
         }
+        let inv = str_field(item, "inventoryId");
         if inactive {
             continue;
         }
@@ -911,11 +922,7 @@ pub fn import_wegame_json(
     for (si, mut skill) in share.skills.into_iter().enumerate() {
         // Equipment grants reappear in skills with null inventory coordinates.
         // Match entire copies one to one, keeping active grants first on ties.
-        if let Some(fields) = skill.as_object_mut() {
-            fields.retain(|key, v| {
-                !v.is_null() || !matches!(key.as_str(), "inventoryId" | "x" | "y")
-            });
-        }
+        strip_null_coordinates(&mut skill);
         if let Some([active, inactive]) = grants.get_mut(&skill) {
             if *active > 0 {
                 *active -= 1;

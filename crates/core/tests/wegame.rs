@@ -242,7 +242,7 @@ fn wegame_filters_only_matching_inactive_weapon_grants() {
         {"inventoryId":"Weapon","socketedItems":[{"frameType":4,"baseType":"Discipline"}]},
         {"inventoryId":"Weapon2","socketedItems":[
           {"frameType":4,"baseType":"Discipline"},
-          {"frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]}]}
+          {"frameTypeId":"Gem","x":null,"inventoryId":null,"baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]}]}
       ],"skills":[
         {"inventoryId":null,"x":null,"y":null,"frameType":4,"baseType":"Discipline"},
         {"frameType":4,"baseType":"Discipline"},

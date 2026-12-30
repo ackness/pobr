@@ -1064,7 +1064,7 @@ fn is_rune_packet_id(id: &str) -> bool {
     id.ends_with("_rune") || id.ends_with(":rune") || id.contains(":rune:")
 }
 
-fn is_socketable_slot(slot: SlotKind) -> bool {
+pub(crate) fn is_socketable_slot(slot: SlotKind) -> bool {
     !matches!(
         slot,
         SlotKind::Jewel | SlotKind::Flask | SlotKind::Charm | SlotKind::Unknown
@@ -1073,7 +1073,7 @@ fn is_socketable_slot(slot: SlotKind) -> bool {
 
 // Track items that have socketed or unverified augments so empty-socket items can cleanly
 // discard socket-category redirect and scaling control mods while socketed or failed items stay fail-closed.
-fn strip_empty_socket_category_packets(build: &mut BuildSpec) {
+fn strip_empty_socket_category_packets(build: &mut BuildSpec, pack: &GamePack) {
     let socketed_items: BTreeSet<_> = build
         .packets
         .iter()
@@ -1099,11 +1099,7 @@ fn strip_empty_socket_category_packets(build: &mut BuildSpec) {
         }
         let key = item_socket_key(p);
         if p.slots.iter().any(|s| is_effect_control(&s.stat_id))
-            && (key.1.is_empty()
-                || !build
-                    .equipped_bases
-                    .iter()
-                    .any(|(slot, id)| *slot == key.0 && id == key.1))
+            && equipped_base(&build.equipped_bases, pack, key.0, key.1).is_none()
         {
             continue;
         }
@@ -1629,7 +1625,7 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
         0.
     };
     strip_skill_gem_augments(build, pack);
-    strip_empty_socket_category_packets(build);
+    strip_empty_socket_category_packets(build, pack);
     let (item_runes, idols) = apply_item_augments(build, pack, bonded, issues);
     runes += item_runes;
     for (var, n) in [(SocketedRunes, runes), (SocketedIdols, idols)] {
@@ -1674,6 +1670,7 @@ mod tests {
 
     #[test]
     fn empty_socket_category_strip_is_fail_closed_for_duplicates_and_bad_values() {
+        let pack = fox_test_pack();
         const CHEST: &str = "Metadata/Items/Armours/BodyArmours/FourBodyInt1";
         const HELM: &str = "Metadata/Items/Armours/Helmets/FourHelmetInt1";
         const RING: &str = "Metadata/Items/Rings/FourRing1";
@@ -1691,7 +1688,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        strip_empty_socket_category_packets(&mut ok);
+        strip_empty_socket_category_packets(&mut ok, &pack);
         assert_eq!(ok.resolved_slots, 3);
         assert_eq!(ok.packets.len(), 1);
         assert_eq!(ok.packets[0].instance_id.0, "marker");
@@ -1728,7 +1725,7 @@ mod tests {
                 packets,
                 ..Default::default()
             };
-            strip_empty_socket_category_packets(&mut isolated);
+            strip_empty_socket_category_packets(&mut isolated, &pack);
             assert_eq!(isolated.resolved_slots, 2);
             assert!(isolated.packets.is_empty());
         }
@@ -1744,7 +1741,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        strip_empty_socket_category_packets(&mut mixed);
+        strip_empty_socket_category_packets(&mut mixed, &pack);
         assert_eq!(mixed.resolved_slots, 1);
         assert_eq!(mixed.packets.len(), 2);
         assert_eq!(mixed.packets[0].instance_id.0, "import_item_1_0_1");
@@ -1817,7 +1814,7 @@ mod tests {
                 packets,
                 ..Default::default()
             };
-            strip_empty_socket_category_packets(&mut bad);
+            strip_empty_socket_category_packets(&mut bad, &pack);
             assert_eq!(bad.resolved_slots, 0);
             let remaining: usize = bad.packets.iter().map(|p| p.slots.len()).sum();
             assert_eq!(remaining, expected_slots);
@@ -2685,6 +2682,8 @@ mod tests {
 
     #[test]
     fn empty_effect_controls_require_valid_scales_and_an_equipped_owner() {
+        let pack = fox_test_pack();
+        let shield = "Metadata/Items/Armours/Shields/FourShieldStr1";
         for (equipped, scale, rune, stripped) in [
             (true, 75., 0., true),
             (false, 75., 0., false),
@@ -2692,17 +2691,18 @@ mod tests {
             (true, 75., f64::NAN, false),
         ] {
             let mut b = BuildSpec {
-                packets: vec![item_packet(
-                    "armour",
-                    "base",
+                packets: vec![slot_item_packet(
+                    SlotKind::Shield,
+                    "offhand",
+                    shield,
                     &[(SCALE, scale), (RUNE_SCALE, rune)],
                 )],
                 ..Default::default()
             };
             if equipped {
-                b.equipped_bases.push((SlotKind::Armour, "base".into()));
+                b.equipped_bases.push((SlotKind::WeaponOff, shield.into()));
             }
-            strip_empty_socket_category_packets(&mut b);
+            strip_empty_socket_category_packets(&mut b, &pack);
             assert_eq!(b.packets.is_empty(), stripped);
         }
     }
