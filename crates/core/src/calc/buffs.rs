@@ -388,11 +388,6 @@ impl BuffInput {
         if self.local.mods.contains(K::BannerExposure) {
             conds.extend([C::BannerPlanted, C::EnemyInBanner]);
         }
-        for (tag, var, _) in super::skill::EXPOSURE_TRIGGERS {
-            if self.local.mods.has_pos_base(K::ExposureDuration, tag) {
-                vars.insert(var);
-            }
-        }
         if self.pack.is_some() && self.local.share > 0. {
             vars.insert(V::MissingCompanionLifePct);
         }

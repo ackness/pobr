@@ -290,13 +290,6 @@ fn record_effect_key(
         {
             conds.insert(C::OverflowingChalice);
         }
-        ModKey::ExposureDuration => {
-            for (tag, var, label) in super::skill::EXPOSURE_TRIGGERS {
-                if req == tag && out.skill_use.contains_key(label) {
-                    vars.insert(var);
-                }
-            }
-        }
         ModKey::Flag(FlagId::GrantExecutioner) => {
             conds.insert(C::EnemyLowLife);
         }
@@ -471,6 +464,13 @@ impl StageOutputs {
         }
         if self.survival.max_es > 0. {
             vars.insert(V::MissingEnergyShieldPct);
+        }
+        for (_, var, label) in super::skill::EXPOSURE_TRIGGERS {
+            if self.skill_use.contains_key(label)
+                || self.buff_stats.values().any(|row| row.contains_key(label))
+            {
+                vars.insert(var);
+            }
         }
         record_flask_guards(&self.flasks, pack, &mut conds, &mut vars);
 

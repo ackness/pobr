@@ -912,15 +912,6 @@ impl ModStore {
         self.entries.contains_key(&(target, key))
     }
 
-    pub(crate) fn has_pos_base(&self, key: ModKey, req: TagMask) -> bool {
-        self.entries
-            .get(&(TargetSel::Player, key))
-            .is_some_and(|list| {
-                list.iter()
-                    .any(|e| e.mode == AggMode::Base && e.req == req && super::is_pos_finite(e.val))
-            })
-    }
-
     pub(crate) fn has_active_current_es_tag(&self, snap: &StatSnapshot) -> bool {
         self.entries
             .values()

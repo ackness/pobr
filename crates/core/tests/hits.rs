@@ -1662,9 +1662,19 @@ fn secondary_exposure_needs_a_matching_event_on_its_own_hit() {
     let r = run(b.clone());
     assert_reason(&r, "unmodeled_buff_support");
     assert!(!r.buff_stats[ice].contains_key("exposure_on_freeze_seconds"));
+    assert!(
+        !r.relevant_vars
+            .contains(&ScenarioVar::SecondsSinceSupportedFreeze)
+    );
     approx(r.metrics[&MainHandAvgHit], 89.);
     link_buff(&mut b, ice, "SupportElementalFocusPlayer");
-    approx(run(b).metrics[&MainHandAvgHit], 50.);
+    let r_focus = run(b);
+    approx(r_focus.metrics[&MainHandAvgHit], 50.);
+    assert!(
+        !r_focus
+            .relevant_vars
+            .contains(&ScenarioVar::SecondsSinceSupportedIgnite)
+    );
 }
 
 #[test]
