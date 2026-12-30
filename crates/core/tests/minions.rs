@@ -2005,3 +2005,304 @@ fn track1c_minions_allies_and_presence_mechanics() {
         2739. * 0.05 * 1.2,
     );
 }
+
+#[test]
+fn offerings_scale_duration_life_effect_area_and_two_different_offerings() {
+    let pack = load_pack();
+    let ml20 = pack
+        .monster_level(
+            pack.minion_level_scaling
+                .iter()
+                .find_map(|&(g, m)| (g == 20).then_some(m))
+                .unwrap(),
+        )
+        .unwrap();
+    let spike_life = |pct: f64| f64::from(ml20.ally_life) * pct / 100.;
+    let spell_base = Some(common::spell(&[pobr_core::DamageType::Fire], 100.));
+    let minion = Some(explicit_minion(100., 1.));
+
+    // Off-build offering modifiers stay incomplete when no Offering buff is active.
+    for stat in [
+        "offering_duration_+%",
+        "offering_life_+%",
+        "offering_spells_effect_+%",
+        "offering_area_of_effect_+%",
+        "minion_damage_+%_while_you_have_at_least_two_different_active_offerings",
+    ] {
+        let mut b = BuildSpec {
+            spell_base: spell_base.clone(),
+            minion: minion.clone(),
+            ..Default::default()
+        };
+        add_stat(&mut b, "off_build", stat, 20.);
+        assert_rejected_stat(
+            &eval_pack(&pack, b, &[MainHandAvgHit, MinionAvgHit]),
+            "unexecuted_mod_key",
+            stat,
+        );
+    }
+
+    let mut off = common::skill("ArcPlayer", 20);
+    add_passives(
+        &mut off,
+        "passives",
+        &[
+            ("offering_duration_+%", 20.),
+            ("offering_spells_effect_+%", 10.),
+        ],
+    );
+    let off = checked(eval_pack(&pack, off, &[SkillDuration]));
+    assert_eq!(off.coverage_gate.inactive.len(), 2);
+    approx(off.metrics[&SkillDuration], 100.);
+
+    // Soul Offering alone: scales spell damage, spike life, duration, and effect,
+    // grants 0% from two-different-offerings, and rejects offering_area_of_effect_+%.
+    let mut soul = BuildSpec {
+        spell_base: spell_base.clone(),
+        minion: minion.clone(),
+        active_buffs: vec![level_20("SoulOfferingPlayer")],
+        packets: vec![passive_pkt(
+            "offerings",
+            &[
+                ("offering_duration_+%", 25.),
+                ("offering_life_+%", 30.),
+                ("offering_spells_effect_+%", 20.),
+                (
+                    "minion_damage_+%_while_you_have_at_least_two_different_active_offerings",
+                    50.,
+                ),
+            ],
+        )],
+        ..Default::default()
+    };
+    let r_soul = checked(eval_pack(
+        &pack,
+        soul.clone(),
+        &[MainHandAvgHit, MinionAvgHit],
+    ));
+    // Level 20 Soul Offering = +77% spell damage; * 1.20 truncated = +92%.
+    approx(r_soul.metrics[&MainHandAvgHit], 192.);
+    approx(r_soul.metrics[&MinionAvgHit], 100.);
+    let soul_row = &r_soul.buff_stats["SoulOfferingPlayer"];
+    approx(soul_row["duration_seconds"], 7.5);
+    approx(soul_row["offering_max_life"], spike_life(18.) * 1.3);
+    approx(soul_row["offering_effect_mult"], 120.);
+
+    let mut soul_area = soul.clone();
+    add_stat(&mut soul_area, "area", "offering_area_of_effect_+%", 44.);
+    assert_rejected_stat(
+        &eval_pack(&pack, soul_area, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "offering_area_of_effect_+%",
+    );
+
+    // Pain Offering + Bone Offering + Area modifier: two different active offerings activate +50% minion damage.
+    soul.active_buffs = vec![
+        level_20("PainOfferingPlayer"),
+        level_20("BoneOfferingPlayer"),
+    ];
+    add_stat(&mut soul, "area", "offering_area_of_effect_+%", 44.);
+    let r_two = checked(eval_pack(&pack, soul, &[MinionAvgHit, MinionAps]));
+    // Pain Offering lv20: trunc(58 * 1.2) = 69% minion dmg, trunc(29 * 1.2) = 34% speed;
+    // plus +50% from two different active offerings -> 100 * (1 + 0.69 + 0.50) = 219.
+    approx(r_two.metrics[&MinionAvgHit], 219.);
+    approx(r_two.metrics[&MinionAps], 1.34);
+    // Bone Offering lv20: trunc(-25 * 1.2) = -30% more minion damage taken -> 70%.
+    approx(r_two.skill_use["minion_damage_taken_mult"], 70.);
+    let pain_row = &r_two.buff_stats["PainOfferingPlayer"];
+    approx(pain_row["duration_seconds"], 7.5);
+    approx(pain_row["radius_m"], 7.2);
+    approx(pain_row["offering_max_life"], spike_life(18.) * 1.3);
+    let bone_row = &r_two.buff_stats["BoneOfferingPlayer"];
+    approx(bone_row["duration_seconds"], 10.0);
+    approx(bone_row["offering_linger_seconds"], 3.75);
+    approx(bone_row["offering_hit_threshold_pct"], 5.0);
+    approx(bone_row["offering_damage_taken_more_pct"], -30.0);
+    approx(bone_row["offering_linger_damage_taken_pct"], -30.);
+    approx(bone_row["radius_m"], 2.8);
+    approx(bone_row["offering_max_life"], spike_life(35.) * 1.3);
+
+    // Bone Offering without another minion still settles its own spike and buff parameters.
+    let bone_solo = BuildSpec {
+        spell_base,
+        active_buffs: vec![level_20("BoneOfferingPlayer")],
+        ..Default::default()
+    };
+    let r_solo = checked(eval_pack(&pack, bone_solo, &[MainHandAvgHit]));
+    approx(
+        r_solo.buff_stats["BoneOfferingPlayer"]["offering_damage_taken_more_pct"],
+        -25.0,
+    );
+}
+
+#[test]
+fn wolf_pack_instability_heft_boundary_and_squire_tankiness_redirect_guard() {
+    let pack = load_pack();
+    let wolf = "WolfPackPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![level_20(wolf)],
+        ..Default::default()
+    };
+    link_buff(&mut b, wolf, "SupportMinionInstabilityPlayer");
+    let r_base = checked(eval_pack(&pack, b.clone(), &[MaxLife]));
+    let row = &r_base.buff_stats[wolf];
+    let life = row["minion_max_life"];
+    approx(row["minion_instability_life_pct"], 15.);
+    approx(row["minion_instability_hit"], life * 0.15);
+
+    // Feeding Frenzy II (+35% more minion damage) scales the Fire explosion hit; 50% enemy Fire resist halves it.
+    let mut scaled = b.clone();
+    link_buff(&mut scaled, wolf, "SupportFeedingFrenzyPlayerTwo");
+    scaled.scenario.enemy_resists = [0., 50., 0., 0., 0.];
+    let r_scaled = checked(eval_pack(&pack, scaled, &[MaxLife]));
+    approx(
+        r_scaled.buff_stats[wolf]["minion_instability_hit"],
+        life * 0.15 * 1.35 * 0.5,
+    );
+
+    // Brutality II grants +30% extra Phys and -50% less Elemental: 0.50 Fire + 0.30 Phys = 0.80x.
+    let mut brutal = b.clone();
+    link_buff(&mut brutal, wolf, "SupportBrutalityPlayerTwo");
+    let r_brutal = checked(eval_pack(&pack, brutal, &[MaxLife]));
+    approx(
+        r_brutal.buff_stats[wolf]["minion_instability_hit"],
+        life * 0.15 * 0.8,
+    );
+
+    // Active damageable minion executes Minion Instability; undamageable minion fails closed.
+    let mut active = BuildSpec {
+        minion: Some(MinionSpec {
+            base_life: 2000.,
+            ..explicit_minion(100., 1.)
+        }),
+        ..Default::default()
+    };
+    add_stat(
+        &mut active,
+        "instability",
+        "explode_on_low_life_%_maximum_life_to_deal",
+        15.,
+    );
+    let r_active = checked(eval_pack(&pack, active.clone(), &[MinionMaxLife]));
+    approx(r_active.skill_use["minion_instability_life_pct"], 15.);
+    approx(r_active.skill_use["minion_instability_hit"], 300.);
+
+    active
+        .active_skill_types
+        .push("MinionsAreUndamagable".into());
+    assert_rejected_stat(
+        &eval_pack(&pack, active, &[MinionMaxLife]),
+        "unexecuted_mod_key",
+        "explode_on_low_life_%_maximum_life_to_deal",
+    );
+
+    // WolfPack + Heft stays unmodeled until MonsterTypes.DamageSpread is exported in the locked pack.
+    let mut heft = BuildSpec {
+        active_buffs: vec![level_20(wolf)],
+        ..Default::default()
+    };
+    link_buff(&mut heft, wolf, "SupportHeftPlayer");
+    assert_rejected_stat(
+        &eval_pack(&pack, heft, &[MaxLife]),
+        "unmodeled_buff_support",
+        "support_heft_maximum_physical_damage_+%_final",
+    );
+
+    // Squire diverts combined_life_+% to monster_difficulty_tankiness_+%, so companion redirect stays incomplete.
+    let mut squire = BuildSpec {
+        has_squire: true,
+        level: 80,
+        ..Default::default()
+    };
+    squire.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    add_stat(
+        &mut squire,
+        "captivating",
+        "companion_takes_%_damage_before_you",
+        5.,
+    );
+    let r_sq = eval_pack(&pack, squire, &[PhysMaxHit, MinionMaxLife]);
+    assert_rejected_stat(
+        &r_sq,
+        "unmodeled_companion_redirect",
+        "companion_takes_%_damage_before_you",
+    );
+    assert!(!r_sq.skill_use.contains_key("companion_hit_taken"));
+}
+
+#[test]
+fn water_djinn_mana_wave_sacrifice_and_grim_feast() {
+    let pack = load_pack();
+    // 1. Water Djinn Mana Wave: reports native wave parameters without inflating passive ManaRegen.
+    let mut djinn = monster_with_skill("WaterDjinn", 20, 2, "SummonWaterDjinnPlayer");
+    let r_djinn = checked(eval_pack(&pack, djinn.clone(), &[MinionAvgHit, ManaRegen]));
+    approx(r_djinn.skill_use["mana_wave_mana_regen_rate_pct"], 67.);
+    approx(r_djinn.skill_use["mana_wave_radius_m"], 2.5);
+    approx(r_djinn.skill_use["mana_wave_duration_seconds"], 4.0);
+
+    let mut djinn_scaled = djinn.clone();
+    add_passives(
+        &mut djinn_scaled,
+        "wave_scale",
+        &[
+            ("minion_skill_area_of_effect_+%", 44.),
+            ("base_minion_duration_+%", 25.),
+        ],
+    );
+    let r_djinn_scaled = checked(eval_pack(&pack, djinn_scaled, &[MinionAvgHit, ManaRegen]));
+    approx(r_djinn_scaled.skill_use["mana_wave_radius_m"], 3.0);
+    approx(r_djinn_scaled.skill_use["mana_wave_duration_seconds"], 5.0);
+    approx(
+        r_djinn_scaled.metrics[&ManaRegen],
+        r_djinn.metrics[&ManaRegen],
+    );
+
+    // Non-WaterDjinn build rejects water_djinn_mana_wave_mana_regeneration_rate_+%.
+    djinn.active_minion = None;
+    assert_rejected_stat(
+        &eval_pack(&pack, djinn, &[ManaRegen]),
+        "unexecuted_mod_key",
+        "water_djinn_mana_wave_mana_regeneration_rate_+%",
+    );
+
+    // 2. SacrificePlayer slows minion revival when a reviving minion exists, and fails closed without one.
+    let mut sac = BuildSpec {
+        active_buffs: vec![level_20("WolfPackPlayer"), level_20("SacrificePlayer")],
+        ..Default::default()
+    };
+    let r_sac = checked(eval_pack(&pack, sac.clone(), &[MaxLife]));
+    approx(
+        r_sac.buff_stats["WolfPackPlayer"]["pack_first_revive"],
+        8. / 0.6,
+    );
+    sac.active_buffs = vec![level_20("SacrificePlayer")];
+    assert_rejected_stat(
+        &eval_pack(&pack, sac, &[MaxLife]),
+        "unexecuted_mod_key",
+        "harvester_minion_resummon_speed_+%_final",
+    );
+
+    // 3. GrimFeastPlayer settles drop rate, stored life %, cap, remnant lifetime, and delayed payout.
+    let mut grim = BuildSpec {
+        active_buffs: vec![level_20("GrimFeastPlayer")],
+        active_buff_qualities: vec![("GrimFeastPlayer".into(), 20)],
+        ..Default::default()
+    };
+    link_buff(&mut grim, "GrimFeastPlayer", "SupportInterludePlayerTwo");
+    let r_wait = checked(eval_pack(&pack, grim.clone(), &[MaxLife]));
+    let wrow = &r_wait.buff_stats["GrimFeastPlayer"];
+    approx(wrow["remnants_per_minion_death"], 1.0);
+    approx(wrow["remnant_lifetime_seconds"], 8.0);
+    approx(wrow["grim_remnant_max_life_stored"], 66124.0);
+    approx(wrow["remnant_wait_seconds"], 5.0);
+    approx(wrow["grim_remnant_life_stored_pct"], 0.0);
+
+    set_var(
+        &mut grim,
+        pobr_core::ScenarioVar::SecondsSinceRemnantPickup,
+        5.0,
+    );
+    let r_grim = checked(eval_pack(&pack, grim, &[MaxLife]));
+    let grow = &r_grim.buff_stats["GrimFeastPlayer"];
+    approx(grow["grim_remnant_life_stored_pct"], 40.0 * 1.4);
+}

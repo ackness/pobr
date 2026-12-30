@@ -144,6 +144,9 @@ impl CompanionPack {
                 K::MinionSelfFireTakenPct | K::InfernalLegionLifePct | K::InfernalLegionRadius,
                 AggMode::Base,
             ) => (actor_ctx | TagMask::FIRE | TagMask::AREA).matches(req, exc),
+            (K::MinionInstabilityPct, AggMode::Base) => {
+                value > 0. && (actor_ctx | TagMask::FIRE | TagMask::AREA).matches(req, exc)
+            }
             (K::AilmentEffect | K::AilmentFaster, AggMode::Inc | AggMode::More) => {
                 req != TagMask::NONE && ignite_ctx.matches(req, exc)
             }
@@ -360,6 +363,10 @@ impl CompanionPack {
         }
         self.member
             .settle_infernal_legion(mv, build, Self::ACTOR, max_life, |k, v| {
+                out.push((k, v));
+            });
+        self.member
+            .settle_instability(mv, build, Self::ACTOR, max_life, |k, v| {
                 out.push((k, v));
             });
         self.member.settle_defences(mv, build, Self::ACTOR, |k, v| {

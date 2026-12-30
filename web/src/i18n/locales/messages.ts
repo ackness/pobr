@@ -2260,6 +2260,21 @@ export const messages = {
   "local.duplicate_pickup_chance_pct": ["Double pickup chance", "重复拾取效果几率", "重複拾取效果機率"],
   "local.life_per_remnant": ["Life per remnant", "每个残片回复生命", "每個痕跡回復生命"],
   "local.ward_per_remnant": ["Ward per remnant", "每个残片获得的符文结界", "每個痕跡獲得的符文保護"],
+  "local.remnants_per_minion_death": [
+    "Expected remnants per minion death",
+    "每次召唤物死亡平均残片数",
+    "每次召喚物死亡平均痕跡數",
+  ],
+  "local.grim_remnant_life_stored_pct": [
+    "Minion life stored per Grim Remnant",
+    "每个冷酷残片储存的召唤物生命比例",
+    "每個冷酷痕跡儲存的召喚物生命比例",
+  ],
+  "local.grim_remnant_max_life_stored": [
+    "Maximum Grim Remnant life stored",
+    "冷酷之宴可储存的召唤物生命上限",
+    "冷酷之宴可儲存的召喚物生命上限",
+  ],
   "local.offHand": ["Off hand · {stat}", "副手 · {stat}", "副手 · {stat}"],
   "local.thorns": ["Thorns · {stat}", "荆棘 · {stat}", "荊棘 · {stat}"],
   "local.on_hit_pct": ["Chance to trigger per hit", "每次击中触发几率", "每次擊中觸發機率"],
@@ -2608,6 +2623,66 @@ export const messages = {
     "Surpassing chance to gain Puppet Master on Command",
     "使用号令技能获得傀儡大师的溢出几率",
     "使用號令技能獲得傀儡大師的溢出機率",
+  ],
+  "local.puppet_master_duration_seconds": [
+    "Puppet Master stack duration (s)",
+    "每层傀儡大师持续时间（秒）",
+    "每層傀儡大師持續時間（秒）",
+  ],
+  "local.offering_max_life": [
+    "Offering spike maximum life",
+    "奉献尖刺最大生命",
+    "奉獻尖刺最大生命",
+  ],
+  "local.offering_effect_mult": [
+    "Offering buff effect",
+    "奉献增益效果倍率",
+    "奉獻增益效果倍率",
+  ],
+  "local.offering_hit_threshold_pct": [
+    "Bone Offering shield hit threshold",
+    "骸骨奉献护盾抵挡门槛",
+    "骸骨奉獻護盾抵擋門檻",
+  ],
+  "local.offering_linger_seconds": [
+    "Bone Offering linger duration (s)",
+    "骸骨奉献护盾消散后残留持续时间（秒）",
+    "骸骨奉獻護盾消散後殘留持續時間（秒）",
+  ],
+  "local.offering_linger_damage_taken_pct": [
+    "Hit damage taken after shield loss (%)",
+    "护盾消失后承受的击中伤害变化（%）",
+    "護盾消失後承受的擊中傷害變化（%）",
+  ],
+  "local.offering_damage_taken_more_pct": [
+    "Bone Offering minion damage taken",
+    "骸骨奉献召唤物承受伤害额外修正",
+    "骸骨奉獻召喚物承受傷害額外修正",
+  ],
+  "local.minion_instability_life_pct": [
+    "Minion Instability explosion (% of max life)",
+    "召唤物不稳定爆炸（最大生命占比）",
+    "召喚物不穩定爆炸（最大生命占比）",
+  ],
+  "local.minion_instability_hit": [
+    "Minion Instability explosion hit",
+    "召唤物不稳定爆炸击中伤害",
+    "召喚物不穩定爆炸擊中傷害",
+  ],
+  "local.mana_wave_mana_regen_rate_pct": [
+    "Mana Wave increased mana regeneration rate",
+    "魔力波涛魔力回复速度提高",
+    "魔力波濤魔力回復速度提高",
+  ],
+  "local.mana_wave_radius_m": [
+    "Mana Wave radius (m)",
+    "魔力波涛半径（米）",
+    "魔力波濤半徑（公尺）",
+  ],
+  "local.mana_wave_duration_seconds": [
+    "Mana Wave duration (s)",
+    "魔力波涛持续时间（秒）",
+    "魔力波濤持續時間（秒）",
   ],
   "local.redblade_ferocity_power_threshold": [
     "Warcry Power needed for Redblade Ferocity",

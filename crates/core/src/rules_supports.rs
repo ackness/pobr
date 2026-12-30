@@ -522,6 +522,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("minion_fire_damage_%_of_maximum_life_taken_per_minute", K::MinionSelfFireTakenPct, PER_MINUTE, TM::MINION | TM::FIRE),
         ("support_minions_ignite_for_%_max_life", K::InfernalLegionLifePct, PERCENT, TM::MINION | TM::FIRE),
         ("infernal_legion_minion_burning_effect_radius", K::InfernalLegionRadius, FLAT, TM::MINION | TM::AREA),
+        ("explode_on_low_life_%_maximum_life_to_deal", K::MinionInstabilityPct, PERCENT, TM::MINION | TM::FIRE | TM::AREA),
     ])?;
     #[rustfmt::skip]
     reg_all(reg, T::Enemy, &[

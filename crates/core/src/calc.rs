@@ -714,6 +714,11 @@ fn init_snapshot(
     {
         initial.conditions.insert(ConditionKey::DetonationHit);
     }
+    if skills.buffs.iter().filter(|b| b.offering.is_some()).count() >= 2 {
+        initial
+            .conditions
+            .insert(ConditionKey::TwoDifferentActiveOfferings);
+    }
     if ctx.matches(TagMask::CHANNEL, TagMask::NONE)
         || initial.var(ScenarioVar::ChannellingSeconds) > 0.
     {
@@ -1719,6 +1724,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "ShieldSkill" => TM::SHIELD_SKILL,
             "Warcry" => TM::WARCRY,
             "Minion" => TM::MINION,
+            "Offering" => TM::OFFERING,
             "Totem" | "SummonsTotem" | "UsedByTotem" => TM::TOTEM,
             "Trap" | "ThrowsTrap" | "TriggeredByTrap" => TM::TRAP,
             "Hazard" => TM::HAZARD,

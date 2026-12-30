@@ -210,6 +210,8 @@ pub enum ConditionKey {
     EnemyUndeadOrDemon,
     #[serde(skip)]
     DetonationHit,
+    #[serde(skip)]
+    TwoDifferentActiveOfferings,
 }
 
 /// Named numeric scenario variables referenced by scaling/threshold tags.

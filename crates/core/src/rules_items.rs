@@ -339,7 +339,8 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_rage_cost_efficiency_+%", K::CostEfficiency, INC, TM::RAGE),
         ("attack_mana_cost_+%", K::Cost, INC, TM::ATTACK | TM::MANA),
         ("skill_effect_duration_+%", K::SkillDuration, INC, TM::NONE),
-        ("offering_duration_+%", K::Unmodeled, INC, TM::OFFERING),
+        ("offering_duration_+%", K::SkillDuration, INC, TM::OFFERING),
+        ("offering_area_of_effect_+%", K::AreaOfEffect, INC, TM::OFFERING),
         ("offering_spells_effect_+%", K::BuffEffect, INC, TM::OFFERING),
         ("aura_effect_+%", K::BuffEffect, INC, TM::AURA),
         ("projectile_base_number_of_targets_to_pierce", K::Projectile(P::Pierces), FLAT, TM::NONE),
@@ -429,6 +430,8 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("surpassing_chance_%_to_gain_1_puppeteer_stack_on_using_command_skill", K::StackGain(V::PuppetMasterStacks), PERCENT, TM::NONE),
         ("max_puppet_master_stacks_+", K::StackLimit(V::PuppetMasterStacks), FLAT, TM::NONE),
         ("puppet_master_effect_+%", K::PuppetMasterEffect, INC, TM::NONE),
+        ("puppet_master_duration_+%", K::PuppetMasterDuration, INC, TM::NONE),
+        ("water_djinn_mana_wave_mana_regeneration_rate_+%", K::ManaWaveRegenPct, PERCENT, TM::NONE),
         ("additional_combo_gain_chance_%", K::ExtraComboChance, PERCENT, TM::NONE),
         ("glory_generation_+%", K::GloryGen, INC, TM::NONE),
         ("gain_x_rage_when_hit", K::RageWhenHit, FLAT, TM::NONE),
@@ -745,6 +748,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_attack_and_cast_speed_+%", K::Speed, INC, TM::MINION),
         ("minion_command_skill_skill_speed_+%", K::Speed, INC, TM::MINION | TM::COMMAND),
         ("minion_resummon_speed_+%", K::RevivalSpeed, INC, TM::MINION),
+        ("harvester_minion_resummon_speed_+%_final", K::RevivalSpeed, MORE, TM::MINION),
         ("minion_life_recovery_rate_+%", K::RecoveryRate, INC, TM::MINION | TM::LIFE),
         ("minion_skill_area_of_effect_+%", K::AreaOfEffect, INC, TM::MINION),
         ("minion_hit_damage_immobilisation_multiplier_+%", K::Buildup, INC, TM::MINION),
@@ -755,6 +759,10 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_melee_splash", K::Flag(F::MeleeSplash), FLAG, TM::MINION | TM::MELEE | TM::STRIKE),
         ("minions_are_gigantic_if_have_revived_recently", K::Unmodeled, FLAG, TM::MINION),
         ("base_minion_duration_+%", K::SkillDuration, INC, TM::MINION),
+        ("offering_life_+%", K::Life, INC, TM::OFFERING),
+    ])?;
+    reg.register_single("bone_offering_damage_taken_+%_final", vec![
+        modifier(T::Minion, K::DamageTaken, MORE, TM::MINION, TM::DOT, ValueExpr::Slot(0), vec![]),
     ])?;
     reg.register_single("temporary_minion_limit_+", vec![
         m(T::Player, K::ExtraLimit, FLAT, TM::MINION),
@@ -766,6 +774,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_resummon_speed_+%_if_all_active_minions_are_companions", K::RevivalSpeed, INC, TM::MINION, C::AllMinionsAreCompanions),
         ("companions_in_presence_base_resist_all_elements_%", K::Resist, PERCENT, TM::COMPANION | TM::ELEM, C::CompanionInPresence),
         ("companions_in_presence_base_chaos_damage_resistance_%", K::Resist, PERCENT, TM::COMPANION | TM::CHAOS, C::CompanionInPresence),
+        ("minion_damage_+%_while_you_have_at_least_two_different_active_offerings", K::Damage, INC, TM::MINION, C::TwoDifferentActiveOfferings),
     ])?;
     reg.register_single("minions_are_gigantic", [K::Life, K::Damage]
         .map(|key| modifier(T::Minion, key, MORE, TM::MINION, TM::NONE, ValueExpr::Const(20.), vec![])).into())?;

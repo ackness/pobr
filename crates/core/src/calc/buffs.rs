@@ -47,6 +47,7 @@ pub(crate) struct LocalBonuses {
     pub(crate) recoup: f64,
     pub curse_inc: f64,
     pub aura_curse: Option<f64>,
+    pub(crate) offering_effect_pct: f64,
     pub ground: Option<links::Ground>,
     remnant_delay: f64,
     shared: bool,
@@ -127,6 +128,68 @@ fn take_blood_harvest(stats: &mut BTreeMap<&str, f64>) -> Option<f64> {
     take_stats(stats, KEYS).map(|[_, threshold]| threshold)
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct Offering {
+    base_life: f64,
+    effect_pct: f64,
+    hit_threshold_pct: f64,
+    linger_ms: f64,
+    damage_taken_more_pct: f64,
+    linger_damage_taken_pct: f64,
+}
+
+impl Offering {
+    pub(crate) fn variety(effect_id: &str) -> Option<&'static str> {
+        match effect_id {
+            "PainOfferingPlayer" => Some("Metadata/Monsters/OfferingSpike/PainOfferingSpike"),
+            "SoulOfferingPlayer" => Some("Metadata/Monsters/OfferingSpike/PowerOfferingSpike"),
+            "BoneOfferingPlayer" => Some("Metadata/Monsters/OfferingSpike/BoneOfferingSpike"),
+            _ => None,
+        }
+    }
+
+    fn take(
+        set: &SkillStatSetRecord,
+        level: &SkillLevelRecord,
+        stats: &mut BTreeMap<&str, f64>,
+        effect_pct: f64,
+        pack: &GamePack,
+    ) -> Option<Self> {
+        let variety_id = Self::variety(&set.effect_id)?;
+        let variety = crate::resolve::find_minion_variety(pack, variety_id).ok()?;
+        let ml = crate::resolve::minion_level(pack, level.level, 0).ok()?;
+        let base_life =
+            f64::from(ml.ally_life.max(0)) * (f64::from(variety.life_mult.max(0)) / 100.);
+        if stats.get("base_secondary_skill_effect_duration")
+            == stats.get("base_skill_effect_duration")
+        {
+            stats.remove("base_secondary_skill_effect_duration");
+        }
+        let hit_threshold_pct = stats
+            .remove("bone_offering_hit_threshold_%_of_maximum_life")
+            .unwrap_or_default();
+        let linger_ms = stats
+            .remove("bone_offering_after_shield_loss_buff_duration_ms")
+            .unwrap_or_default();
+        let scaled = |v: f64| (v * effect_pct / 100.).trunc();
+        let linger_damage_taken_pct = stats
+            .remove("bone_offering_damage_taken_+%_final_after_shield_loss")
+            .map_or(0., scaled);
+        let damage_taken_more_pct = stats
+            .get("bone_offering_damage_taken_+%_final")
+            .copied()
+            .map_or(0., scaled);
+        Some(Self {
+            base_life,
+            effect_pct,
+            hit_threshold_pct,
+            linger_ms,
+            damage_taken_more_pct,
+            linger_damage_taken_pct,
+        })
+    }
+}
+
 pub(crate) struct BuffInput {
     spell: Option<spell::Grant>,
     limit: Option<f64>,
@@ -135,8 +198,9 @@ pub(crate) struct BuffInput {
     hit: Option<hits::Hit>,
     debuff: Option<debuff::Debuff>,
     pub(crate) pack: Option<CompanionPack>,
+    pub(crate) offering: Option<Offering>,
     pub(super) shade: Option<Shade>,
-    tags: TagMask,
+    pub(super) tags: TagMask,
     pub(crate) local: LocalBonuses,
     barrage: Option<[f64; 3]>,
     barrier: Option<[f64; 3]>,
@@ -172,6 +236,10 @@ pub(crate) struct BuffInput {
 }
 
 impl BuffInput {
+    pub(crate) fn is_offering(effect_id: &str) -> bool {
+        Offering::variety(effect_id).is_some()
+    }
+
     pub(super) fn accepts_limit(&self, req: TagMask, exc: TagMask) -> bool {
         (self.limit.is_some() || self.shade.is_some_and(|s| s.limited))
             && self.tags.matches(req, exc)
@@ -231,6 +299,7 @@ impl BuffInput {
             stats.insert(marks::GROUND, 1.);
         }
         let n = stats.len();
+        let offering = Offering::take(set, level, stats, local.offering_effect_pct, pack);
         let shade = stats
             .get(Shade::LIFE)
             .and_then(|v| Shade::new(&set.skill_types, *v));
@@ -294,16 +363,21 @@ impl BuffInput {
         local.count += n - stats.len();
         let stat = |id: &str| stats.get(id).copied().filter(|v| *v > 0.0);
         let radius_id = "active_skill_base_area_of_effect_radius";
-        // Herald explosions store their base radius on the secondary stat set.
+        // Herald and Bone Offering explosions store their base radius on the child stat set.
         let radius = stat(radius_id).or_else(|| {
-            if !has_ci(&set.skill_types, "Herald") {
-                return None;
+            if has_ci(&set.skill_types, "Herald") {
+                let explosion = pack.skill_set(&set.effect_id, 1)?;
+                let level = pack.find_skill_level(&set.effect_id, 1, level.level)?;
+                let radius =
+                    *crate::resolve::skill_stats(explosion, Some(level), quality).get(radius_id)?;
+                (radius > 0.).then_some(radius)
+            } else if set.effect_id == "BoneOfferingPlayer" {
+                let explosion = pack.primary_skill_set("GSBoneOfferingExplosionMinion")?;
+                let radius = explosion.constant(radius_id);
+                (radius > 0.).then_some(radius)
+            } else {
+                None
             }
-            let explosion = pack.skill_set(&set.effect_id, 1)?;
-            let level = pack.find_skill_level(&set.effect_id, 1, level.level)?;
-            let radius =
-                *crate::resolve::skill_stats(explosion, Some(level), quality).get(radius_id)?;
-            (radius > 0.).then_some(radius)
         });
         let cooldown_ms = local
             .added_cooldown
@@ -313,6 +387,7 @@ impl BuffInput {
         let cast_ms = (manual && can_cast(set) && level.cast_time_ms > 0)
             .then_some(f64::from(level.cast_time_ms));
         if companions.is_none()
+            && offering.is_none()
             && demon_loss_per_minute.is_none()
             && barrage.is_none()
             && charge_interval.is_none()
@@ -334,6 +409,7 @@ impl BuffInput {
             hit,
             debuff,
             pack: companions,
+            offering,
             shade,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             barrage,
@@ -783,6 +859,39 @@ impl BuffInput {
         }
         if let Some(shade) = self.shade {
             shade.report(p, tags, &mut *put);
+        }
+        if let Some(offering) = self.offering {
+            let mv = p.for_target(TargetSel::Minion);
+            let spike_life = mv
+                .eval(
+                    K::Life,
+                    TagMask::MINION | TagMask::OFFERING,
+                    offering.base_life,
+                )
+                .max(0.);
+            put("offering_max_life", spike_life);
+            if offering.effect_pct != 100. {
+                put("offering_effect_mult", offering.effect_pct);
+            }
+            if offering.hit_threshold_pct > 0. {
+                put("offering_hit_threshold_pct", offering.hit_threshold_pct);
+            }
+            if offering.linger_ms > 0. {
+                put(
+                    "offering_linger_damage_taken_pct",
+                    offering.linger_damage_taken_pct,
+                );
+                put(
+                    "offering_linger_seconds",
+                    offering.linger_ms * p.duration_mult(tags) / 1000.,
+                );
+            }
+            if offering.damage_taken_more_pct != 0. {
+                put(
+                    "offering_damage_taken_more_pct",
+                    offering.damage_taken_more_pct,
+                );
+            }
         }
         if tags.matches(TagMask::HERALD | TagMask::ELEM, TagMask::NONE) {
             let hit = l.mods.view(TargetSel::Player, snap);

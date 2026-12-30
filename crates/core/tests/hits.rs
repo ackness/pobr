@@ -7563,6 +7563,7 @@ fn wave2a_stack_counters_and_puppet_master() {
         ),
         ("max_puppet_master_stacks_+", 2.),
         ("puppet_master_effect_+%", 50.),
+        ("puppet_master_duration_+%", 20.),
     ];
     let mut pm = command_base();
     add_passives(&mut pm, "pm", &pm_stats);
@@ -7575,6 +7576,7 @@ fn wave2a_stack_counters_and_puppet_master() {
     approx(r_pm.skill_use["max_puppet_master_stacks"], 7.);
     approx(r_pm.skill_use["puppet_master_effect_mult"], 150.);
     approx(r_pm.skill_use["puppet_master_on_command_pct"], 135.);
+    approx(r_pm.skill_use["puppet_master_duration_seconds"], 9.6);
     approx(r_pm.metrics[&CombinedAps], 1.49);
     approx(r_pm.metrics[&MinionAvgHit], 205.);
     approx(r_pm.metrics[&MinionAps], 1.28);
@@ -7586,9 +7588,10 @@ fn wave2a_stack_counters_and_puppet_master() {
         100.,
     );
 
-    // Without `StackGain`, standalone `puppet_master_effect_+%` or `max_puppet_master_stacks_+` grants 0 bonus.
+    // Without `StackGain`, standalone Puppet Master modifiers grant 0 bonus.
     for (stat, val) in [
         ("puppet_master_effect_+%", 50.),
+        ("puppet_master_duration_+%", 20.),
         ("max_puppet_master_stacks_+", 2.),
     ] {
         let mut sourceless = command_base();
@@ -7602,6 +7605,7 @@ fn wave2a_stack_counters_and_puppet_master() {
         approx(r.metrics[&MinionAvgHit], 100.);
         approx(r.metrics[&MinionAps], 1.0);
         assert!(!r.skill_use.contains_key("puppet_master_stacks"));
+        assert!(!r.skill_use.contains_key("puppet_master_duration_seconds"));
         assert!(!r.relevant_vars.contains(&PuppetMasterStacks));
     }
 

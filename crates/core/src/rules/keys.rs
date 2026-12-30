@@ -455,6 +455,8 @@ pub enum ModKey {
     StackLoss(ScenarioVar),
     Adaptation(AdaptationStat),
     PuppetMasterEffect,
+    PuppetMasterDuration,
+    ManaWaveRegenPct,
     GloryConsumedAttackPct,
     RedbladePowerThreshold,
     ExplodeOnKill(u8),
@@ -580,6 +582,7 @@ pub enum ModKey {
     MinionSelfFireTakenPct,
     InfernalLegionLifePct,
     InfernalLegionRadius,
+    MinionInstabilityPct,
     // Ailments, buildup, skill geometry, cooldowns, buffs
     AilmentChance,
     AilmentEffect,
@@ -736,7 +739,8 @@ impl ModKey {
                             | TagMask::WASTING
                             | TagMask::ARCHON
                             | TagMask::ARCANE_SURGE
-                            | TagMask::UNHOLY_MIGHT,
+                            | TagMask::UNHOLY_MIGHT
+                            | TagMask::OFFERING,
                     )))
             || (matches!(
                 self,
@@ -842,7 +846,7 @@ impl ModKey {
                 && (target != TargetSel::Player || req != TagMask::NONE))
             || (self == Self::PoisonReapplyChance
                 && (target != TargetSel::Player || mode != AggMode::Base || req != TagMask::POISON))
-            || (self == Self::PuppetMasterEffect
+            || (matches!(self, Self::PuppetMasterEffect | Self::PuppetMasterDuration)
                 && (target != TargetSel::Player
                     || !matches!(mode, AggMode::Inc | AggMode::More)
                     || req != TagMask::NONE))
@@ -956,6 +960,9 @@ impl ModKey {
             TargetSel::Minion if self == Self::RecoveryRate => {
                 req.matches(TagMask::LIFE, TagMask::NONE)
             }
+            TargetSel::Minion if self == Self::MinionInstabilityPct => {
+                mode == AggMode::Base && req == (TagMask::MINION | TagMask::FIRE | TagMask::AREA)
+            }
             TargetSel::Minion if self == Self::Flag(FlagId::CannotBuild) => {
                 use TagMask as T;
                 [
@@ -1065,7 +1072,8 @@ impl ModKey {
                 | Self::SpellCascadesPerSide
                 | Self::VampiricBoostInterval
                 | Self::SelfCorruptedBloodOnHitPct
-                | Self::SharpenedBladesDuration => mode == AggMode::Base,
+                | Self::SharpenedBladesDuration
+                | Self::ManaWaveRegenPct => mode == AggMode::Base,
                 Self::Flag(FlagId::SimultaneousWhenAmbushing) => req == TagMask::NONE,
                 _ => true,
             },

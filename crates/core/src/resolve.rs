@@ -132,7 +132,8 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "skill_buff_grants_jagged_edge_melee_attack_minimum_added_physical_damage|",
     "skill_buff_grants_jagged_edge_melee_attack_maximum_added_physical_damage|",
     "skill_buff_grants_base_darkness_regeneration_per_minute_if_have_crit_recently|",
-    "skill_buff_grants_skills_count_as_consuming_darkness_amount_+%"
+    "skill_buff_grants_skills_count_as_consuming_darkness_amount_+%|",
+    "harvester_minion_resummon_speed_+%_final"
 );
 const IGNORED_BUFF_STATS: &str = concat!(
     "active_skill_base_area_of_effect_radius|",
@@ -1222,6 +1223,7 @@ struct BuffBonus<'a> {
     gem: gems::Bonus,
     aura: f64,
     curse: f64,
+    offering: f64,
     herald_mult: f64,
 }
 
@@ -2480,6 +2482,18 @@ impl<'a> ResolveCtx<'a> {
             deals_no_damage,
             ..crate::MinionSpec::from_variety(var, ml)
         };
+        if var
+            .granted_effects
+            .iter()
+            .any(|g| g == "PassiveTriggeredManaWaveWaterDjinn")
+            && let Some(wave) = pack.primary_skill_set("PassiveTriggeredManaWaveWaterDjinn")
+        {
+            let radius = wave.constant("active_skill_base_area_of_effect_radius");
+            let dur_ms = wave.constant("base_skill_effect_duration");
+            if radius > 0. && dur_ms > 0. {
+                spec.mana_wave = Some((radius, dur_ms));
+            }
+        }
         if let (Some(lv), Some(base)) = (ge_lv, range) {
             let dmgs = std::array::from_fn(|i| {
                 (base.min[i] + base.max[i]) * 0.5 * (ml.minion_damage / ml1)
@@ -3027,6 +3041,9 @@ impl<'a> ResolveCtx<'a> {
                 } else if id == "aura_effect_+%" && eligible && (has("Aura") || has("Banner")) {
                     bonus.aura += v;
                     buff_bound = true;
+                } else if id == "offering_spells_effect_+%" && eligible && has("Offering") {
+                    bonus.offering += v;
+                    buff_bound = true;
                 } else if id == "support_buffed_heralds_buff_effect_+%_final"
                     && eligible
                     && has("Herald")
@@ -3206,6 +3223,20 @@ impl<'a> ResolveCtx<'a> {
         } else {
             0.0
         };
+        let has_offering = self
+            .out
+            .active_buffs
+            .iter()
+            .any(|(e, _)| BuffInput::is_offering(e));
+        let offering_eff = if has_offering {
+            self.strip_sum("offering_spells_effect_+%")
+        } else {
+            0.0
+        };
+        let has_pack_buff = self.out.active_buffs.iter().any(|(e, _)| {
+            pack.primary_skill_set(e)
+                .is_some_and(|s| s.pack_member.is_some())
+        });
         let has_orphan_meta = self
             .out
             .meta_links
@@ -3394,6 +3425,8 @@ impl<'a> ResolveCtx<'a> {
                 (100. + eff_aura).max(0.)
             } else if is_herald {
                 100. * bonus.herald_mult
+            } else if BuffInput::is_offering(&ss.effect_id) {
+                (100. + offering_eff + bonus.offering).max(0.)
             } else {
                 100.
             };
@@ -3427,6 +3460,9 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut local = bonus.local;
+            if BuffInput::is_offering(&ss.effect_id) {
+                local.offering_effect_pct = buff_pct;
+            }
             if has_ci(&owner.skill_types, "HasReservation") {
                 local.reservation = Some(reservation::tags(&owner.skill_types));
             }
@@ -3572,6 +3608,29 @@ impl<'a> ResolveCtx<'a> {
                     }
                 } else if let Some(slot) = target.buff_slot(sid, scale(val)) {
                     slots.push(slot);
+                } else if BuffInput::is_offering(&ss.effect_id) {
+                    match sid {
+                        "pain_offering_damage_+%" => {
+                            slots.push(global_slot("minion_damage_+%", scale(val)));
+                        }
+                        "pain_offering_attack_and_cast_speed_+%" => {
+                            slots.push(global_slot("minion_attack_and_cast_speed_+%", scale(val)));
+                        }
+                        "power_offering_buff_spell_damage_+%" => {
+                            slots.push(global_slot("spell_damage_+%", scale(val)));
+                        }
+                        "bone_offering_damage_taken_+%_final" => {
+                            if self.out.minion.is_some() || has_pack_buff {
+                                slots.push(global_slot(sid, scale(val)));
+                            } else {
+                                self.out.resolved_slots += 1;
+                            }
+                        }
+                        _ if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) => {
+                            u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
+                        }
+                        _ => {}
+                    }
                 } else if matches!(
                     self.registry.single_ops(sid).as_deref(),
                     Some([crate::EffectOp::NoCombatEffect])

@@ -1268,17 +1268,41 @@ Allocates MissingNotable";
     assert_rejected_stat(&rep, "unknown_base_item", "Imaginary Jewel");
     assert_rejected_stat(&rep, "missing_gem_skill_id", "SupportMissing");
 
-    // Persistent minion buffs follow the same coverage rule.
-    for buff_id in ["SacrificePlayer", "GrimFeastPlayer"] {
-        let xml = indented_skills(&[&bolt, &gem_xml(buff_id, 20)]);
-        let build = data.build(&xml);
-        assert!(
-            build.active_buffs.iter().any(|(id, _)| id == buff_id),
-            "{buff_id} must be imported into active_buffs"
-        );
-        let rep = eval_dps(build);
-        assert_reason(&rep, "unmodeled_buff_stat");
-    }
+    // Persistent minion buffs import into `active_buffs`: Sacrifice fails closed without a
+    // reviving minion, while Grim Feast settles its native remnant parameters.
+    let sac_xml = indented_skills(&[&bolt, &gem_xml("SacrificePlayer", 20)]);
+    let sac_build = data.build(&sac_xml);
+    assert!(
+        sac_build
+            .active_buffs
+            .iter()
+            .any(|(id, _)| id == "SacrificePlayer"),
+        "SacrificePlayer must be imported into active_buffs"
+    );
+    assert_rejected_stat(
+        &eval_dps(sac_build),
+        "unexecuted_mod_key",
+        "harvester_minion_resummon_speed_+%_final",
+    );
+
+    let grim_xml = indented_skills(&[&bolt, &gem_xml("GrimFeastPlayer", 20)]);
+    let grim_build = data.build(&grim_xml);
+    assert!(
+        grim_build
+            .active_buffs
+            .iter()
+            .any(|(id, _)| id == "GrimFeastPlayer"),
+        "GrimFeastPlayer must be imported into active_buffs"
+    );
+    let grim_rep = checked(eval_dps(grim_build));
+    approx(
+        grim_rep.buff_stats["GrimFeastPlayer"]["grim_remnant_life_stored_pct"],
+        35.0,
+    );
+    approx(
+        grim_rep.buff_stats["GrimFeastPlayer"]["grim_remnant_max_life_stored"],
+        66124.0,
+    );
 
     // Valid XML whitespace (`\n`, `\t`) inside `<Gem\n ...>` must never skip gems.
     let xml_nl_missing = bolt_with("<Gem\n\tnameSpec=\"SupportMissing\" enabled=\"true\"/>");

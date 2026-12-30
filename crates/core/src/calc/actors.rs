@@ -208,6 +208,8 @@ struct ActorBuildCtx<'a> {
     skill_tags: TagMask,
     main_has_infernal_legion: bool,
     any_pack_has_infernal_legion: bool,
+    active_offerings: usize,
+    has_area_offering: bool,
 }
 
 impl<'a> ActorBuildCtx<'a> {
@@ -270,6 +272,10 @@ impl<'a> ActorBuildCtx<'a> {
             skill_tags: ctx | skill_elem_mask(&build.active_skill_types),
             main_has_infernal_legion,
             any_pack_has_infernal_legion,
+            active_offerings: buffs.iter().filter(|b| b.offering.is_some()).count(),
+            has_area_offering: buffs
+                .iter()
+                .any(|b| b.offering.is_some() && b.tags.matches(TagMask::AREA, TagMask::NONE)),
         }
     }
 
@@ -454,6 +460,18 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::OnHitChance | ModKey::OnKillChance | ModKey::AilmentChance if minion_scoped => {
                 Some(self.has_minion_target(true, scope.is_src))
             }
+            ModKey::MinionInstabilityPct if minion_scoped => {
+                let damageable = self.build.minion.as_ref().is_some_and(|m| {
+                    m.base_life > 0.
+                        && (!scope.is_src || !m.is_secondary)
+                        && !crate::resolve::has_ci(
+                            &self.build.active_skill_types,
+                            "MinionsAreUndamagable",
+                        )
+                }) || (!scope.is_src
+                    && self.buffs.iter().any(|b| b.pack.is_some()));
+                Some(v0 > 0. && damageable)
+            }
             ModKey::DamageTaken
             | ModKey::MinionSelfFireTakenPct
             | ModKey::InfernalLegionLifePct
@@ -531,12 +549,24 @@ impl<'a> ActorBuildCtx<'a> {
             key,
             req,
             exc,
+            ref tags,
             ..
         } = bound.op
         else {
             unreachable!()
         };
         let v0 = slot_val(&bound.slot_values, 0);
+
+        if req.intersects(TagMask::OFFERING)
+            || tags.contains(&ModTag::from(ConditionKey::TwoDifferentActiveOfferings))
+        {
+            if self.active_offerings == 0 && !self.has_native_target("Offering") {
+                return Applicability::Inactive("no_active_offering");
+            }
+            return (self.active_offerings > 0
+                && (key != ModKey::AreaOfEffect || self.has_area_offering))
+                .into();
+        }
 
         if matches!(key, ModKey::MaxEvade | ModKey::MaxPhysDamageReduction) {
             return if v0 == 0. {
@@ -806,6 +836,15 @@ impl<'a> ActorBuildCtx<'a> {
                         .weapons
                         .iter()
                         .any(|w| w.slot == scope.slot && w.base_range_dm > 0)
+            }
+            ModKey::ManaWaveRegenPct => {
+                scope.pkt_flags & PKT_ACTIVE != 0
+                    && roll > 0.
+                    && self
+                        .build
+                        .minion
+                        .as_ref()
+                        .is_some_and(|m| m.mana_wave.is_some())
             }
             ModKey::AccuracyPerCritBonus => v0 > 0.,
             ModKey::RevivalSpeed | ModKey::MinionReviveRecovery => {

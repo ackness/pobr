@@ -243,7 +243,7 @@ impl TagMask {
     }
 
     /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
-    pub const UNMODELED_TAGS: Self = Self::OFFERING;
+    pub const UNMODELED_TAGS: Self = Self::NONE;
 
     pub const fn matches(self, req: Self, exc: Self) -> bool {
         self.contains(req) && !self.intersects(exc)

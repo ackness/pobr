@@ -14,6 +14,8 @@ enum Unit {
 pub(super) struct Remnants {
     recovery: [f64; 3],
     flames: [f64; 3],
+    grim_stored_pct: f64,
+    grim_max_stored: f64,
     only_flame: Option<usize>,
     events: Vec<(&'static str, f64, Unit)>,
 }
@@ -37,7 +39,9 @@ impl Remnants {
             "breach_flame_mana_leech_%",
             "breach_flame_chaos_addition_%",
         ]
-        .map(take);
+        .map(&mut take);
+        let grim_stored_pct = take("grim_remnant_health_stored_in_globe_%");
+        let grim_max_stored = take("grim_remnant_max_health_stored");
 
         #[rustfmt::skip]
         let sources = [
@@ -49,6 +53,7 @@ impl Remnants {
             ("ward_remnants_chance_to_spawn_orb_on_killing_enemy_%", "remnants_per_kill", Drop),
             ("ward_remnants_chance_to_spawn_remnant_on_immobilise_%", "remnants_per_immobilise", Drop),
             ("ward_remnants_spawn_remnant_on_immobilise_cooldown_ms", "immobilise_interval_seconds", Time),
+            ("grim_remnant_chance_to_spawn_orb_on_minion_death_in_presence_%", "remnants_per_minion_death", Drop),
             ("breach_flame_spawn_radius", "spawn_radius_m", Radius),
             ("breach_walk_base_visibility_range", "visibility_m", Radius),
             ("breach_flame_spawn_rate_ms", "spawn_interval_seconds", Time),
@@ -65,6 +70,8 @@ impl Remnants {
         Self {
             recovery,
             flames,
+            grim_stored_pct,
+            grim_max_stored,
             only_flame: None,
             events,
         }
@@ -139,6 +146,15 @@ impl Remnants {
         }
         if ward > 0. {
             put("ward_per_remnant", snap.ward_recovery(ward * amount));
+        }
+        if self.grim_stored_pct > 0. {
+            put(
+                "grim_remnant_life_stored_pct",
+                self.grim_stored_pct * amount,
+            );
+        }
+        if self.grim_max_stored > 0. {
+            put("grim_remnant_max_life_stored", self.grim_max_stored);
         }
         survival.mana_remnant_gain += mana * amount;
         let flame = |i| self.only_flame.is_none_or(|colour| colour == i) && self.flames[i] > 0.;

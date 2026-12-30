@@ -559,6 +559,14 @@ fn local_mod(
     }
     let dst = match *target {
         T::Shade => local_mod_shade(set, pack, *key, *mode, *req)?,
+        T::Minion
+            if has_ci(&set.skill_types, "Offering")
+                && *key == K::Life
+                && matches!(*mode, M::Inc | M::More)
+                && (TagMask::MINION | TagMask::OFFERING).matches(*req, *exc) =>
+        {
+            T::Minion
+        }
         T::Player | T::Minion | T::SupportedSkill if set.pack_member.is_some() => {
             local_mod_pack(*key, *mode, *req, *exc, value)?
         }

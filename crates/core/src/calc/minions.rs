@@ -33,6 +33,9 @@ pub struct MinionSpec {
     pub is_secondary: bool,
     /// True ONLY when this minion actor is the Knight's Squire companion (gates `import_squire_*` / `ui_slot:squire_*`).
     pub is_squire: bool,
+    /// Native `(radius_dm, duration_ms)` of a monster's triggered Mana Wave buff (e.g. Navira's Calming).
+    #[serde(skip)]
+    pub mana_wave: Option<(f64, f64)>,
 }
 
 impl Default for MinionSpec {
@@ -55,6 +58,7 @@ impl Default for MinionSpec {
             deals_no_damage: false,
             is_secondary: false,
             is_squire: false,
+            mana_wave: None,
         }
     }
 }
@@ -176,6 +180,41 @@ impl MinionSpec {
                 super::area_radius(legion_radius, burn_area),
             );
         }
+    }
+
+    pub(crate) fn settle_instability(
+        &self,
+        mv: super::ModView<'_>,
+        build: &BuildSpec,
+        actor: TagMask,
+        max_life: f64,
+        mut put: impl FnMut(&'static str, f64),
+    ) {
+        let pct = mv.base(
+            ModKey::MinionInstabilityPct,
+            actor | TagMask::FIRE | TagMask::AREA,
+        );
+        if pct <= 0. || max_life <= 0. {
+            return;
+        }
+        let exp_ctx = actor | TagMask::AREA | TagMask::SECONDARY;
+        let base_dmgs = [0., max_life * (pct / 100.), 0., 0., 0.];
+        let post_dmgs = mv.conversions(exp_ctx, true).map_or(base_dmgs, |table| {
+            super::hit::apply_conversion_and_gain(base_dmgs, &table)
+        });
+        let blocked = mv.prohibited_damage(exp_ctx);
+        let (mut dealt, ..) = super::hit::DamageTaken::new(0., 1., 0., false);
+        for dt in DamageType::ALL {
+            let base = post_dmgs[dt.idx()];
+            if base <= 0. || TagMask::damage_ctx(dt).intersects(blocked) {
+                continue;
+            }
+            let amount = base * mv.hit_damage_mult(exp_ctx | TagMask::damage_ctx(dt), 0.);
+            dealt.draw(dt, amount, amount, 0., false);
+            dealt.mitigate(mv, build, exp_ctx, dt, 0., 0.);
+        }
+        put("minion_instability_life_pct", pct);
+        put("minion_instability_hit", dealt.expected(|v| v.iter().sum()));
     }
 
     pub(crate) fn settle_defences(
@@ -335,24 +374,25 @@ pub(super) fn has_minion_duration(
     effects: &[(crate::SlotKind, u8, usize, crate::BoundEffect)],
 ) -> bool {
     build.minion.as_ref().is_some_and(|m| {
-        effects.iter().any(|(_, flags, _, bound)| {
-            matches!(
-                bound.op,
-                crate::rules::EffectOp::Mod {
-                    target,
-                    key: ModKey::SkillDuration,
-                    mode: crate::AggMode::Base,
-                    ..
-                } if target == TargetSel::Minion
-                    || (flags & (super::PKT_PLAYER | super::PKT_MINION) == super::PKT_MINION)
-                    || (!m.is_secondary
-                        && (flags & super::PKT_SKILL_SRC != 0)
-                        && bound
-                            .slot_values
-                            .iter()
-                            .any(|s| s.stat_id == "base_skill_effect_duration"))
-            )
-        })
+        m.mana_wave.is_some()
+            || effects.iter().any(|(_, flags, _, bound)| {
+                matches!(
+                    bound.op,
+                    crate::rules::EffectOp::Mod {
+                        target,
+                        key: ModKey::SkillDuration,
+                        mode: crate::AggMode::Base,
+                        ..
+                    } if target == TargetSel::Minion
+                        || (flags & (super::PKT_PLAYER | super::PKT_MINION) == super::PKT_MINION)
+                        || (!m.is_secondary
+                            && (flags & super::PKT_SKILL_SRC != 0)
+                            && bound
+                                .slot_values
+                                .iter()
+                                .any(|s| s.stat_id == "base_skill_effect_duration"))
+                )
+            })
     })
 }
 
@@ -414,6 +454,29 @@ pub(super) fn evaluate_minion(
     m.settle_infernal_legion(mv, build, actor, max_life, |name, val| {
         report.insert(name.into(), val);
     });
+    if !crate::resolve::has_ci(&build.active_skill_types, "MinionsAreUndamagable") {
+        m.settle_instability(mv, build, actor, max_life, |name, val| {
+            report.insert(name.into(), val);
+        });
+    }
+    if let Some((radius_dm, dur_ms)) = m.mana_wave {
+        let rate = mv
+            .for_target(TargetSel::Player)
+            .base(ModKey::ManaWaveRegenPct, TagMask::NONE);
+        if rate > 0. {
+            let wave_area = mv.mult(ModKey::AreaOfEffect, actor | TagMask::SPELL | TagMask::AREA);
+            let wave_dur = mv.mult(ModKey::SkillDuration, actor | TagMask::SPELL);
+            report.insert("mana_wave_mana_regen_rate_pct".into(), rate);
+            report.insert(
+                "mana_wave_radius_m".into(),
+                super::area_radius(radius_dm, wave_area),
+            );
+            report.insert(
+                "mana_wave_duration_seconds".into(),
+                dur_ms * wave_dur / 1000.,
+            );
+        }
+    }
     m.settle_defences(mv, build, actor, |name, val| {
         report.insert(name.into(), val);
     });

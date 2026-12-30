@@ -686,7 +686,7 @@ impl super::StatSnapshot {
                 .insert("fear_incarnate_duration_seconds".into(), 10. * buff_dur);
         }
 
-        let (pm_chance, pm_cap, pm_effect) = {
+        let (pm_chance, pm_cap, pm_effect, pm_dur) = {
             let p = mods.view(TS::Player, self);
             (
                 p.base(K::StackGain(V::PuppetMasterStacks), T::NONE),
@@ -694,10 +694,11 @@ impl super::StatSnapshot {
                     .floor()
                     .max(0.),
                 p.mult(K::PuppetMasterEffect, T::NONE).max(0.),
+                p.mult(K::PuppetMasterDuration, T::NONE).max(0.),
             )
         };
         if has_puppet_consumer && pm_chance > 0. {
-            // Baseline Puppet Master cap is 5 stacks (`BD[1261]`, `virtual_max_puppet_master_stacks`).
+            // Baseline Puppet Master cap is 5 stacks (`BD[1261]`); each stack lasts 8s independently.
             self.puppet_master_effect = pm_effect;
             self.clamp_stacks(
                 V::PuppetMasterStacks,
@@ -711,6 +712,10 @@ impl super::StatSnapshot {
             }
             self.skill_use
                 .insert("puppet_master_on_command_pct".into(), pm_chance);
+            self.skill_use.insert(
+                "puppet_master_duration_seconds".into(),
+                8. * pm_dur * buff_dur,
+            );
         }
         self.settle_adaptation(mods);
     }

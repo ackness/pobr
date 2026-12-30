@@ -63,6 +63,7 @@ const DERIVED_CONDS: &[C] = &[
     C::TotemActive,
     C::ConsumedEnduranceChargeRecently,
     C::DetonationHit,
+    C::TwoDifferentActiveOfferings,
 ];
 
 fn record_var(var: V, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {

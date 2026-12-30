@@ -121,7 +121,6 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM),
         ("mace_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::MACE | TM::SLAM),
         ("aftershock_area_of_effect_+%", K::AreaOfEffect, INC, TM::AFTERSHOCK),
-        ("offering_life_+%", K::Life, INC, TM::OFFERING),
         // Ailments, buildup, stun, and debuffs (Family 2b)
         ("hit_damage_stun_multiplier_+%", K::Buildup, INC, TM::STUN),
         ("hit_damage_immobilisation_multiplier_+%", K::Buildup, INC, TM::NONE),
