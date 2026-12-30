@@ -38,12 +38,46 @@ pub(crate) fn curse_ground(set: &SkillStatSetRecord) -> Option<Ground> {
     Some(Ground { limit, spawns })
 }
 
+const CHALICE_DURATION: &str =
+    "support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown";
+
+pub(super) fn is_ignited_ground_set(set: &SkillStatSetRecord) -> bool {
+    has_ci(&set.skill_types, "Hit")
+        && has_ci(&set.skill_types, "Persistent")
+        && has_ci(&set.skill_types, "DamageOverTime")
+        && has_ci(&set.skill_types, "CreatesGroundEffect")
+        && has_ci(&set.skill_types, "Fire")
+}
+
+pub(super) fn is_ignited_ground_range(range: crate::resolve::BaseRange) -> bool {
+    let fire_idx = crate::DamageType::Fire.idx();
+    range.source == TagMask::SECONDARY
+        && range.min[fire_idx] > 0.
+        && range.max[fire_idx] >= range.min[fire_idx]
+        && range
+            .min
+            .iter()
+            .zip(range.max)
+            .enumerate()
+            .all(|(i, (&lo, hi))| i == fire_idx || (lo == 0. && hi == 0.))
+}
+
+pub(super) fn is_ignited_ground(set: &SkillStatSetRecord, pack: &GamePack) -> bool {
+    is_ignited_ground_set(set)
+        && pack
+            .skill_level_slice(&set.effect_id, set.set_index)
+            .first()
+            .and_then(|lv| crate::resolve::damage_row(pack, lv, 0).range)
+            .is_some_and(is_ignited_ground_range)
+}
+
 impl LocalBonuses {
     pub fn linked(sets: &[&SkillStatSetRecord], eligible: &[bool], pack: &GamePack) -> Self {
         let mut cost_multiplier = 1.;
         let mut support_spirit = 0.;
         let mut added_cooldown = None;
         let mut arcane_surge_ms = None;
+        let mut chalice_duration = false;
         for (s, &ok) in sets.iter().zip(eligible) {
             if ok && let Some(lv) = pack.skill_level_slice(&s.effect_id, 0).first() {
                 cost_multiplier *= lv.cost_factor();
@@ -55,11 +89,15 @@ impl LocalBonuses {
                 if ms > 0. {
                     arcane_surge_ms = Some(arcane_surge_ms.map_or(ms, |prev: f64| prev.max(ms)));
                 }
+                if s.constant(CHALICE_DURATION) > 0. {
+                    chalice_duration = true;
+                }
             }
         }
         let mut local = Self {
             added_cooldown,
             arcane_surge_ms,
+            chalice_duration,
             cost_multiplier: Some(cost_multiplier),
             support_spirit,
             ..Self::default()
@@ -113,7 +151,7 @@ impl LocalBonuses {
             self.charged_mark = Some(grant.clone());
             slots.clear();
         }
-        if owner.constant(super::OVERKILL) > 0. {
+        if owner.constant(super::OVERKILL) > 0. || is_ignited_ground_set(owner) {
             let swift =
                 support.constant("support_swift_affliction_damaging_ailment_effect_+%_final") > 0.;
             let scouring = support.constant("support_scouring_flame_ignite_effect_+%_final") > 0.;
@@ -164,7 +202,8 @@ impl LocalBonuses {
         if ops.is_empty() {
             return false;
         }
-        if (hit && set.constant(super::OVERKILL) == 0. || !hit && set.pack_member.is_some())
+        let non_hit_ignite = set.constant(super::OVERKILL) > 0. || is_ignited_ground(set, pack);
+        if (hit && !non_hit_ignite || !hit && set.pack_member.is_some())
             && ops.iter().all(|op| {
                 matches!(
                     op,
@@ -193,7 +232,8 @@ impl LocalBonuses {
         // Skill duration and ailment duration may share a roll on a hit with no skill duration.
         let is = |op: &EffectOp, k| matches!(op, EffectOp::Mod { key, .. } if *key == k);
         let only_ailment = hit
-            && set.constant(super::OVERKILL) > 0.
+            && non_hit_ignite
+            && !has_ci(&set.skill_types, "Duration")
             && ops.iter().any(|op| is(op, K::AilmentDuration));
         let active = ops
             .iter()
@@ -398,6 +438,9 @@ fn local_mod(
         T::Player | T::SupportedSkill if hit && set.constant(super::OVERKILL) > 0. => {
             local_mod_overkill(set, *target, *key, *mode, *req, *exc)?
         }
+        T::Player | T::SupportedSkill if hit && is_ignited_ground(set, pack) => {
+            local_mod_ignited_ground(set, *key, *mode, *req, *exc, value)?
+        }
         T::Player | T::SupportedSkill if hit => local_mod_hit(set, *key, *mode, *req, *exc, value)?,
         T::Player | T::SupportedSkill => {
             local_mod_player(set, pack, local, *key, *mode, *req, *exc, value)?
@@ -452,6 +495,30 @@ fn local_mod_overkill(
     (skill_types_to_mask(&set.skill_types) | scope)
         .matches(req, exc)
         .then_some(T::Player)
+}
+
+fn local_mod_ignited_ground(
+    set: &SkillStatSetRecord,
+    key: K,
+    mode: M,
+    req: TagMask,
+    exc: TagMask,
+    value: f64,
+) -> Option<T> {
+    // Ignited ground scales a virtual Fire basis by non-hit Damage and settles Ignite directly.
+    let base = skill_types_to_mask(&set.skill_types) | TagMask::SECONDARY;
+    let fire_ctx = base | TagMask::damage_ctx(crate::DamageType::Fire);
+    let ignite_ctx = base | TagMask::IGNITE.ailment_ctx();
+    let applies = match (key, mode) {
+        (K::Damage, M::Inc | M::More) => fire_ctx.matches(req, exc),
+        (K::AilmentEffect | K::AilmentDuration | K::AilmentFaster, M::Inc | M::More) => {
+            ignite_ctx.matches(req, exc)
+        }
+        (K::IgniteSpreadRadius, M::Base) => value > 0. && ignite_ctx.matches(req, exc),
+        (K::Flag(F::CannotBuild), M::Flag) => value == 1. && ignite_ctx.matches(req, exc),
+        _ => false,
+    };
+    applies.then_some(T::Player)
 }
 
 fn local_mod_hit(
@@ -547,6 +614,8 @@ fn local_mod_player(
     value: f64,
 ) -> Option<T> {
     let has = |ty: &str| has_ci(&set.skill_types, ty);
+    let ignited_ground = is_ignited_ground(set, pack);
+    let real_hit = has("Hit") && !ignited_ground;
     let added_cooldown = local.added_cooldown.is_some();
     let manual = local.aura_curse.is_none();
     let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
@@ -577,9 +646,10 @@ fn local_mod_player(
                     || has("Limit") && super::Shade::source(set, pack))
         }
         (K::BannerExposure, M::Base) => has("Banner"),
-        (K::ItemChargesOnKill | K::DelayedItemChargesOnKill, M::Base) => has("Hit") && value > 0.,
+        (K::ItemChargesOnKill | K::DelayedItemChargesOnKill, M::Base) => real_hit && value > 0.,
         (K::WarcryPower, M::More | M::Inc) => set.empowering_cry(),
-        (K::ExposureDuration, M::Base) | (K::ExposureEffect, M::Inc) => has("Hit"),
+        (K::ExposureDuration, M::Base) => real_hit || (ignited_ground && req == TagMask::IGNITE),
+        (K::ExposureEffect, M::Inc) => has("Hit"),
         (K::Charge(crate::rules::Charge::Extra | crate::rules::Charge::ExtraRandom), M::Base) => {
             super::super::charges::grant_kind(set, pack).is_some()
         }
@@ -589,7 +659,11 @@ fn local_mod_player(
             has("Spell") && has("Cascadable")
         }
         (K::AreaOfEffect, M::Inc | M::More) => has("Area"),
-        (K::SkillDuration, M::Inc | M::More) => has("Duration") || local.arcane_surge_ms.is_some(),
+        (K::SkillDuration, M::Inc | M::More) => {
+            has("Duration")
+                || local.arcane_surge_ms.is_some()
+                || local.has_chalice_duration(set, pack)
+        }
         (K::StormBaseSpeed, M::Base) => has("Storm") && value > 0.,
         (K::StormSpeed, M::Inc | M::More) => has("Storm"),
         (K::Flag(F::StormSpawnsAtCaster | F::StormTargetsLocation), M::Flag) if value == 1. => {
@@ -647,7 +721,7 @@ fn local_mod_player(
         (K::AdditionalRemnantChance | K::DuplicateRemnantPickupChance, M::Base)
         | (K::RemnantPickupRange | K::RemnantEffect, M::Inc | M::More) => has("GeneratesRemnants"),
         (K::OnHitChance | K::KnockbackLimit, M::Base)
-        | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => has("Hit"),
+        | (K::KnockbackDistance | K::BlindEffect, M::Inc | M::More) => real_hit,
         // This preview describes the links. It never scales a fixed overkill amount.
         (K::Damage, M::More) => {
             has("Hit") && has("Herald") && ctx.matches(TagMask::ELEM, TagMask::NONE)

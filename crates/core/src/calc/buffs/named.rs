@@ -313,6 +313,13 @@ impl super::StatSnapshot {
         if !has_blood_harvest {
             self.conditions.remove(&C::BloodHarvest);
         }
+        if let Some(secs) = self.vars.get_mut(&V::AttritionSeconds) {
+            *secs = if secs.is_finite() {
+                secs.floor().max(0.)
+            } else {
+                0.
+            };
+        }
         self.max_rage = mods
             .view(TS::Player, self)
             .eval(K::MaxRage, T::NONE, self.constants.base_maximum_rage)

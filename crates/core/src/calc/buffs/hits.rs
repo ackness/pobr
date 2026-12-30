@@ -68,19 +68,8 @@ impl Hit {
         let raw = damage_row(pack, level, quality);
         let set = raw.set?;
         let fire_idx = crate::DamageType::Fire.idx();
-        let ignited_ground = has("Persistent")
-            && has("DamageOverTime")
-            && has("CreatesGroundEffect")
-            && raw.range.is_some_and(|r| {
-                r.source == T::SECONDARY
-                    && r.min[fire_idx] > 0.
-                    && r.max[fire_idx] >= r.min[fire_idx]
-                    && r.min
-                        .iter()
-                        .zip(r.max)
-                        .enumerate()
-                        .all(|(i, (&lo, hi))| i == fire_idx || (lo == 0. && hi == 0.))
-            });
+        let ignited_ground = super::links::is_ignited_ground_set(owner)
+            && raw.range.is_some_and(super::links::is_ignited_ground_range);
         if raw.effect_only(owner) && !ignited_ground {
             return None;
         }
@@ -597,6 +586,17 @@ fn report_settled_buff_hit(
     row: &mut BTreeMap<String, f64>,
 ) -> bool {
     let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
+    let reject_spread = if can_ignite && let Some(radius) = p.ignite_spread_radius(tags) {
+        row.entry("ignite_spread_radius_m".into())
+            .and_modify(|r| *r = r.max(radius))
+            .or_insert(radius);
+        false
+    } else {
+        affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx())
+    };
+    if hands.is_empty() {
+        return reject_spread;
+    }
     if affects(K::ArmourBreakAmount, T::NONE)
         || affects(K::Flag(crate::FlagId::CannotBreakArmour), T::NONE)
     {
@@ -677,12 +677,5 @@ fn report_settled_buff_hit(
     if affects(K::CriticalWeaknessOnHit, T::NONE) && !row.contains_key("critical_weakness_on_hit") {
         row.insert("critical_weakness_on_hit".into(), 0.);
     }
-    if can_ignite && let Some(radius) = p.ignite_spread_radius(tags) {
-        row.entry("ignite_spread_radius_m".into())
-            .and_modify(|r| *r = r.max(radius))
-            .or_insert(radius);
-        false
-    } else {
-        affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx())
-    }
+    reject_spread
 }

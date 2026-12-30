@@ -667,6 +667,7 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::NamedBuffDuration(crate::rules::NamedBuff::OverflowingChalice) => {
                 scope.is_src && roll > 0. && self.build.skill_cooldown_ms.is_some()
             }
+            ModKey::PoisonReapplyChance => !scope.is_src && roll.is_finite() && roll > 0.,
             ModKey::NamedBuffDuration(_)
             | ModKey::StackGain(_)
             | ModKey::StackLoss(_)

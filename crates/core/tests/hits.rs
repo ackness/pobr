@@ -9622,13 +9622,26 @@ fn wave3_attrition_blood_harvest_flamewalker_and_demolisher() {
         1.,
     );
 
-    // Negative seconds clamp to 0 cleanly.
-    let mut attr_neg = attr;
-    activate(&mut attr_neg, EnemyRareOrUnique);
-    set_var(&mut attr_neg, AttritionSeconds, -10.);
-    let r_neg = checked(run(attr_neg));
-    approx(r_neg.metrics[&MainHandAvgHit], base_hit);
-    approx(r_neg.buff_stats["AttritionPlayer"]["attrition_stacks"], 0.);
+    // Negative and non-finite seconds sanitize to 0 in `snap.vars` (single source of truth for
+    // both `ModStore` and `buff_stats`, yielding 0 bonus and no Culling Strike).
+    for bad in [-10., f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        let mut attr_bad = attr.clone();
+        activate(&mut attr_bad, EnemyRareOrUnique);
+        set_var(&mut attr_bad, AttritionSeconds, bad);
+        let r_bad = checked(run(attr_bad));
+        approx(r_bad.metrics[&MainHandAvgHit], base_hit);
+        approx(r_bad.metrics[&CombinedDps], base_hit);
+        assert!(!r_bad.skill_use.contains_key("cull_threshold_pct"));
+        approx(r_bad.buff_stats["AttritionPlayer"]["attrition_stacks"], 0.);
+        approx(
+            r_bad.buff_stats["AttritionPlayer"]["attrition_hit_more_pct"],
+            0.,
+        );
+        approx(
+            r_bad.buff_stats["AttritionPlayer"]["attrition_culling_active"],
+            0.,
+        );
+    }
 
     // 2. BloodHarvestReservationPlayer (Feasting Blade, Lv19: threshold=8100, base dur=10s; Q20=11s).
     let mut bh = with_sword(skill("EngagePlayer", 20));
@@ -9731,13 +9744,94 @@ fn wave3_attrition_blood_harvest_flamewalker_and_demolisher() {
     approx(r_fw_scaled.buff_stats[fw]["ignite_spread_radius_m"], 2.1);
 
     // DealNoDot zeroes Flamewalker ground ignite and omits spread radius.
-    let mut fw_nodot = fw_base;
+    let mut fw_nodot = fw_base.clone();
     fw_nodot
         .packets
         .push(jewellery("nodot", &[("deal_no_damage_over_time", 1.)]));
     let r_fw_nodot = checked(run(fw_nodot));
     approx(r_fw_nodot.buff_stats[fw]["ground_ignite_dps"], 0.);
     assert!(!r_fw_nodot.buff_stats[fw].contains_key("ignite_spread_radius_m"));
+
+    // Dedicated Ignited Ground support scope: positive supports scale ground ignite / spread cleanly.
+    let mut fw_ignite = fw_base.clone();
+    link_buff(&mut fw_ignite, fw, "SupportIgnitePlayer");
+    let r_fw_ignite = run(fw_ignite);
+    approx(
+        r_fw_ignite.buff_stats[fw]["ground_ignite_dps"],
+        1264. * 0.20 * 1.20,
+    );
+    approx(
+        r_fw_ignite.buff_stats[fw]["ignite_duration_seconds"],
+        5. / 1.20,
+    );
+    assert_unsupported_stats(
+        &r_fw_ignite,
+        &["support_ignition_chance_to_ignite_+%_final"],
+    );
+    assert_rejected_stat(
+        &r_fw_ignite,
+        "unmodeled_buff_support",
+        "support_ignition_chance_to_ignite_+%_final",
+    );
+    for forbidden in ["ignite_chance_mult", "cull_threshold_pct", "blind_chance"] {
+        assert!(!r_fw_ignite.buff_stats[fw].contains_key(forbidden));
+    }
+
+    let mut fw_area = fw_base.clone();
+    link_buff(&mut fw_area, fw, "SupportMagnifiedAreaPlayerTwo");
+    let r_fw_area = checked(run(fw_area));
+    approx(r_fw_area.buff_stats[fw]["ignite_spread_radius_m"], 2.4);
+
+    let mut fw_scour = fw_base.clone();
+    link_buff(&mut fw_scour, fw, "SupportScouringFlamePlayer");
+    let r_fw_scour = checked(run(fw_scour));
+    approx(
+        r_fw_scour.buff_stats[fw]["ground_ignite_dps"],
+        1264. * 0.20 * 1.50,
+    );
+
+    let mut fw_swift = fw_base.clone();
+    link_buff(&mut fw_swift, fw, "SupportSwiftAfflictionPlayerTwo");
+    let r_fw_swift = checked(run(fw_swift));
+    approx(
+        r_fw_swift.buff_stats[fw]["ground_ignite_dps"],
+        1264. * 0.20 * 1.30,
+    );
+    approx(
+        r_fw_swift.buff_stats[fw]["ignite_duration_seconds"],
+        5. * 0.90,
+    );
+
+    // Hit-only supports fail closed as `unmodeled_buff_support` with zero bogus metrics.
+    for (sup, expected_stats) in [
+        (
+            "SupportFirePenetrationPlayer",
+            &["base_reduce_enemy_fire_resistance_%"][..],
+        ),
+        (
+            "SupportAddedFireDamagePlayer",
+            &[
+                "non_skill_base_all_damage_%_to_gain_as_fire",
+                "support_cold_and_lightning_damage_+%_final",
+            ][..],
+        ),
+        (
+            "SupportBlindPlayer",
+            &["blind_on_hit_vs_enemies_on_full_life"][..],
+        ),
+    ] {
+        let mut fw_bad = fw_base.clone();
+        link_buff(&mut fw_bad, fw, sup);
+        let r_bad = run(fw_bad);
+        assert_unsupported_stats(&r_bad, expected_stats);
+        for stat in expected_stats {
+            assert_rejected_stat(&r_bad, "unmodeled_buff_support", stat);
+        }
+        approx(r_bad.buff_stats[fw]["ground_ignite_dps"], 1264. * 0.20);
+        for forbidden in ["ignite_chance_mult", "cull_threshold_pct", "blind_chance"] {
+            assert!(!r_bad.buff_stats[fw].contains_key(forbidden));
+        }
+    }
 
     // 4. SupportUruksSmeltingPlayer cross-break stacking stat classifies as `complex_mechanic` (fail-closed).
     let mut demo = physical(100.);

@@ -1311,4 +1311,17 @@ fn wave3_lethal_venom_poison_reapplication_steady_state() {
     );
     approx(r_gas_lv.metrics[&PoisonDps], r_gas_base.metrics[&PoisonDps]);
     approx(r_gas_lv.skill_use["poison_active_stacks"], 1.0);
+
+    // 4. Negative reapply chance must fail closed as `unexecuted_mod_key`.
+    let mut neg = weapon_build(100., &[POISON_ON_HIT]);
+    neg.packets.push(jewellery(
+        "neg_reapply",
+        &[("non_necrotic_poison_%_chance_to_reapply_on_expiry", -10.)],
+    ));
+    let r_neg = eval_build(neg, &[PoisonDps]);
+    common::assert_rejected_stat(
+        &r_neg,
+        "unexecuted_mod_key",
+        "non_necrotic_poison_%_chance_to_reapply_on_expiry",
+    );
 }

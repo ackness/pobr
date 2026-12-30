@@ -36,6 +36,7 @@ pub(crate) struct LocalBonuses {
     exposure_links: Vec<(TagMask, String, StatSlot)>,
     added_cooldown: Option<(f64, u16)>,
     pub(crate) arcane_surge_ms: Option<f64>,
+    chalice_duration: bool,
     cost_multiplier: Option<f64>,
     support_spirit: f64,
     pub(crate) reservation: Option<TagMask>,
@@ -56,18 +57,25 @@ pub(crate) struct LocalBonuses {
 }
 
 impl LocalBonuses {
+    pub(crate) fn has_cooldown(&self, set: &SkillStatSetRecord, pack: &GamePack) -> bool {
+        self.added_cooldown.is_some()
+            || pack
+                .skill_level_slice(&set.effect_id, 0)
+                .iter()
+                .any(|lv| lv.cooldown_ms > 0)
+    }
+
+    pub(crate) fn has_chalice_duration(&self, set: &SkillStatSetRecord, pack: &GamePack) -> bool {
+        self.chalice_duration && self.has_cooldown(set, pack)
+    }
+
     pub(crate) fn bind_overflowing_chalice(
         &mut self,
         set: &SkillStatSetRecord,
         pack: &GamePack,
         ms_per_s: f64,
     ) -> bool {
-        let has_cd = self.added_cooldown.is_some()
-            || pack
-                .skill_level_slice(&set.effect_id, 0)
-                .iter()
-                .any(|lv| lv.cooldown_ms > 0);
-        if !has_cd || ms_per_s <= 0. {
+        if !self.has_cooldown(set, pack) || ms_per_s <= 0. {
             return false;
         }
         self.mods.add(
@@ -653,6 +661,7 @@ impl BuffInput {
             }
         }
         self.settle_demon_form(mods, snap, survival, gate, &mut put);
+        self.clamp_attrition(snap);
         let p = mods
             .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
@@ -953,6 +962,7 @@ impl BuffInput {
         } else if self.duration.is_some()
             || l.mods.contains(K::SkillDuration)
             || l.arcane_surge_ms.is_some()
+            || self.has_overflowing_chalice()
         {
             put("duration_mult", 100.0 * duration);
             if let Some(ms) = self.duration {
@@ -982,6 +992,20 @@ impl BuffInput {
         }
     }
 
+    fn clamp_attrition(&self, snap: &mut StatSnapshot) {
+        if let Some([_, max_seconds, _]) = self.attrition {
+            let max_s = max_seconds.max(0.);
+            let raw = snap.var(crate::ScenarioVar::AttritionSeconds);
+            let stacks = if raw.is_finite() {
+                raw.floor().clamp(0., max_s)
+            } else {
+                0.
+            };
+            snap.vars
+                .insert(crate::ScenarioVar::AttritionSeconds, stacks);
+        }
+    }
+
     fn settle_persistent_buffs(
         &self,
         snap: &StatSnapshot,
@@ -991,12 +1015,7 @@ impl BuffInput {
         if let Some([per_sec, max_seconds, cull_threshold]) = self.attrition {
             let max_s = max_seconds.max(0.);
             let cull = cull_threshold.max(0.);
-            let raw = snap.var(crate::ScenarioVar::AttritionSeconds);
-            let stacks = if raw.is_finite() {
-                raw.floor().clamp(0., max_s)
-            } else {
-                0.
-            };
+            let stacks = snap.var(crate::ScenarioVar::AttritionSeconds);
             let rare = snap.has_cond(crate::ConditionKey::EnemyRareOrUnique);
             put("attrition_stacks", stacks);
             put("attrition_max_stacks", max_s);
