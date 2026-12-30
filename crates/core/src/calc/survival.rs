@@ -505,10 +505,7 @@ impl<'a> SurvivalPass<'a> {
     }
 
     fn resistance(&self, view: ModView<'_>, dt: DamageType) -> f64 {
-        use {DamageType as D, ModKey as K};
-        if dt == D::Chaos && self.s.keys.ci {
-            return 100.;
-        }
+        use ModKey as K;
         let max_res =
             Self::resist_eval(view, dt, K::MaxResist, K::ShareMaxResist, 75.).clamp(0., 90.);
         self.uncapped_resistance(view, dt).clamp(-200., max_res)
@@ -1075,6 +1072,13 @@ impl<'a> SurvivalPass<'a> {
         self.snap.deflect_chance = rating_chance(self.out.deflection_rating, accuracy, 0.12, 150.);
         self.snap.low_elemental_resists = resists[..3].iter().filter(|&&r| r < 50.).count() as f64;
 
+        // The character sheet retains capped Chaos Resistance even when damage is prevented.
+        if self.s.keys.ci {
+            self.snap
+                .skill_use
+                .insert("chaos_resistance_before_immunity_pct".into(), resists[3]);
+            resists[3] = 100.;
+        }
         let v = self.mods.view(TargetSel::Player, &self.snap);
         let luck = v.base(K::DeflectChanceLuck, none);
         self.out.deflect_chance = self.snap.deflect_chance.map(|pct| reroll(pct, luck));

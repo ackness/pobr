@@ -328,7 +328,7 @@ fn no_resistance_and_max_resistance_override_follow_element_scopes() {
         ],
     );
     loreweave.scenario.base_resistance_penalty = -60.;
-    assert_values(
+    let ordinary = assert_values(
         loreweave.clone(),
         [
             (FireRes, 63.),
@@ -337,8 +337,22 @@ fn no_resistance_and_max_resistance_override_follow_element_scopes() {
             (ChaosRes, 63.),
         ],
     );
+    let sheet = "chaos_resistance_before_immunity_pct";
+    assert!(!ordinary.skill_use.contains_key(sheet));
     add_stat(&mut loreweave, "ci", "keystone_chaos_inoculation", 1.);
-    assert_values(loreweave, [(FireRes, 63.), (ChaosRes, 100.)]);
+    let immune = assert_values(loreweave, [(FireRes, 63.), (ChaosRes, 100.)]);
+    approx(immune.skill_use[sheet], 63.);
+    for chaos in [-5., 0., 21.] {
+        let b = passive_build(
+            "ci",
+            &[
+                ("base_chaos_damage_resistance_%", chaos),
+                ("keystone_chaos_inoculation", 1.),
+            ],
+        );
+        let report = assert_values(b, [(ChaosRes, 100.), (MaxLife, 1.)]);
+        approx(report.skill_use[sheet], chaos);
+    }
 }
 
 #[test]
