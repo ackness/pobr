@@ -1024,6 +1024,46 @@ pub(crate) fn single_grant<'a>(
     pack.primary_skill_set(id).filter(|s| !s.is_support)
 }
 
+fn grant_rpn_links(
+    set: &crate::SkillStatSetRecord,
+    sets: &[&crate::SkillStatSetRecord],
+) -> Vec<bool> {
+    let mut links = if set.skill_types.is_empty() {
+        vec![false; sets.len()]
+    } else {
+        eval_actor_rpn(&set.skill_types, sets, false).0
+    };
+    if set.minion_skill_types.is_empty() {
+        return links;
+    }
+    let minion_types = minion_rpn_types(&set.skill_types, &set.minion_skill_types);
+    for (dst, ok) in links
+        .iter_mut()
+        .zip(eval_actor_rpn(&minion_types, sets, true).0)
+    {
+        *dst |= ok;
+    }
+    links
+}
+
+// Check every damaging granted child (including summoned minion tags) so Pass 2 does not
+// swallow companion damage stats when `single_grant` is None or player-only.
+fn damaging_grant_links(
+    pack: &GamePack,
+    buff: &crate::SkillStatSetRecord,
+    sets: &[&crate::SkillStatSetRecord],
+) -> Vec<Vec<bool>> {
+    if sets.is_empty() {
+        return Vec::new();
+    }
+    buff.additional_granted_effects
+        .iter()
+        .filter_map(|id| pack.primary_skill_set(id))
+        .filter(|s| !s.is_support && !is_strictly_non_damaging_set(s))
+        .map(|s| grant_rpn_links(s, sets))
+        .collect()
+}
+
 pub(crate) use gems::is_meta_aura_link;
 type BuffLinks<'a> = BTreeMap<&'a str, &'a crate::SkillStatSetRecord>;
 
@@ -2762,6 +2802,7 @@ impl<'a> ResolveCtx<'a> {
         }
         let child = single_grant(pack, buff);
         let child_links = child.map_or_default(|s| eval_actor_rpn(&s.skill_types, &sets, false).0);
+        let damaging_grants = damaging_grant_links(pack, buff, &sets);
         let mut bonus = BuffBonus {
             local: LocalBonuses::linked(&sets, &eligible, pack),
             granted: child.map(|s| (s, LocalBonuses::linked(&sets, &child_links, pack))),
@@ -2863,8 +2904,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let player_bound = !player.is_empty();
-            let child_damages =
-                child.is_some_and(|c| child_links[i] && !is_strictly_non_damaging_set(c));
+            let child_damages = damaging_grants.iter().any(|links| links[i]);
             for slot in pending {
                 let bound_inert = (shock_buff_ok
                     && player_bound

@@ -9911,4 +9911,30 @@ fn wave3a1_wolf_pack_swift_affliction_fails_closed() {
             "support_rapid_decay_damage_over_time_+%_final",
         );
     }
+
+    // Minion-typed single grants (`DominatePlayer` -> `SummonDominatedSpectrePlayer`) and
+    // multi-grant skills (`AncestralCryPlayer`, `ApocalypsePlayer`) must not swallow companion
+    // damage modifiers as inert after binding AoE/cascade in Pass 1.
+    for (buff, sup, rejected) in [
+        (
+            "DominatePlayer",
+            "SupportSpellCascadePlayer",
+            "support_spell_cascade_damage_+%_final",
+        ),
+        (
+            "AncestralCryPlayer",
+            "SupportConcentratedAreaPlayer",
+            "support_area_concentrate_area_damage_+%_final",
+        ),
+        (
+            "ApocalypsePlayer",
+            "SupportConcentratedAreaPlayer",
+            "support_area_concentrate_area_damage_+%_final",
+        ),
+    ] {
+        let mut b = fire_spell();
+        b.active_buffs.push(level_20(buff));
+        link_buff(&mut b, buff, sup);
+        assert_rejected_stat(&run(b), "unmodeled_buff_support", rejected);
+    }
 }
