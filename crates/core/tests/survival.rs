@@ -77,6 +77,50 @@ fn recoup_separates_damage_taken_prevented_and_recovery_speed() {
 }
 
 #[test]
+fn defensive_auras_round_each_grant_and_share_resistance_with_nearby_companions() {
+    let mut b = passive_build(
+        "auras",
+        &[
+            ("aura_effect_+%", 20.),
+            ("banner_aura_effect_+%", 15.),
+            ("base_banner_resist_all_elements_%_to_apply", 25.),
+            ("base_fire_damage_resistance_%", 80.),
+            ("companion_chaos_resistance_%", 30.),
+        ],
+    );
+    b.base_life = 1000.;
+    b.has_squire = true;
+    let banner = "DreadBannerPlayer";
+    b.active_buffs = vec![(banner.into(), 19), ("PurityOfLightningPlayer".into(), 18)];
+    b.meta_links.insert(
+        banner.into(),
+        ("EnduringLegacyReservationPlayer".into(), 18),
+    );
+    // 135% * 48% gives 2.592 maximum resistance and 38.88% more threshold.
+    // The separate lightning aura gives 39 * 120% = 46.8.
+    let player = [
+        (FireRes, 78.),
+        (ColdRes, 16.),
+        (LightningRes, 63.),
+        (AilmentThreshold, 695.),
+    ];
+    assert_pack(b.clone(), player);
+    assert_pack(
+        b.clone(),
+        [(MinionElemResist, 30.), (MinionChaosResist, 30.)],
+    );
+    activate(&mut b, ConditionKey::CompanionInPresence);
+    assert_pack(
+        b.clone(),
+        [
+            (MinionElemResist, (46. + 46. + 78.) / 3.),
+            (MinionChaosResist, 30.),
+        ],
+    );
+    assert_pack(b, player);
+}
+
+#[test]
 fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
     for (fire, expected) in [
         (-20., [-70., -60., -60., 0.]),

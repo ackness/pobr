@@ -3354,7 +3354,10 @@ impl<'a> ResolveCtx<'a> {
         let mut curse_count = 0;
         let mut legacy_banner_active = false;
         let mut main_legacy_active = false;
-        let mut active_banner_pcts = Vec::<f64>::new();
+        let conditions = &self.out.scenario.conditions;
+        let nearby = self.out.minion.is_some()
+            && (conditions.contains(&C::HasAllyInPresence)
+                || conditions.contains(&C::CompanionInPresence));
         let mut refractive = RefractivePlating::default();
         let mut qual_map = BTreeMap::new();
         for (id, q) in &self.out.active_buff_qualities {
@@ -3564,6 +3567,10 @@ impl<'a> ResolveCtx<'a> {
                 self.out.resolved_slots += usize::from(local != 0.);
             }
             let planted_standalone = banner_planted && self.out.standalone_banners.contains(&eff);
+            // A planted banner can be distant. Presence only locates allies relative to the caster.
+            let shared = nearby
+                && ((legacy.is_some() && !planted_standalone)
+                    || (is_aura && has_ci(&ss.skill_types, "AffectsPresence")));
             let buff_pct = if is_banner && !inactive_banner {
                 let spec = [
                     ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
@@ -3583,9 +3590,7 @@ impl<'a> ResolveCtx<'a> {
                 } else {
                     legacy.map_or(1., |(_, aura_pen, _)| (1. + aura_pen / 100.).max(0.))
                 };
-                let m = (100. + eff_aura + gen_b + spec).max(0.) * legacy_mult;
-                active_banner_pcts.push(m);
-                m
+                (100. + eff_aura + gen_b + spec).max(0.) * legacy_mult
             } else if is_aura {
                 (100. + eff_aura).max(0.)
             } else if is_herald {
@@ -3603,6 +3608,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             };
             let mut slots = Vec::new();
+            let mut shared_slots = Vec::new();
             // A single support may appear on every child of the same meta gem.
             let host = aura
                 .as_ref()
@@ -3738,6 +3744,23 @@ impl<'a> ResolveCtx<'a> {
             if inactive_banner {
                 continue;
             }
+            // Each distinct banner grants its own whole passive values before they stack.
+            if is_banner {
+                let grants = if shared {
+                    &mut shared_slots
+                } else {
+                    &mut slots
+                };
+                for (id, base) in [
+                    ("base_resist_all_elements_%", banner_res_all),
+                    ("life_regeneration_rate_per_minute_%", banner_life_regen),
+                ] {
+                    let amount = (base * buff_pct / 100.).floor();
+                    if amount > 0. {
+                        grants.push(global_slot(id, amount));
+                    }
+                }
+            }
             let target = &mut self.out.scenario;
             if is_curse {
                 if !curse_applies {
@@ -3768,11 +3791,29 @@ impl<'a> ResolveCtx<'a> {
                         damage_known,
                     );
                 } else if let Some(body) = body {
-                    if let Some(dst) = buff_grant(self.registry, body, is_banner) {
-                        slots.push(global_slot(dst, scale(val)));
-                    } else {
+                    let Some(dst) = buff_grant(self.registry, body, is_banner) else {
                         u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
-                    }
+                        continue;
+                    };
+                    let resist = matches!(
+                        body,
+                        "fire_damage_resistance_%"
+                            | "cold_damage_resistance_%"
+                            | "lightning_damage_resistance_%"
+                            | "additional_maximum_all_elemental_resistances_%"
+                    );
+                    let defensive = resist || body == "ailment_threshold_+%_final";
+                    let amount = if (is_banner || is_aura) && defensive && val > 0. {
+                        (val * buff_pct / 100.).round()
+                    } else {
+                        scale(val)
+                    };
+                    let grants = if shared && resist {
+                        &mut shared_slots
+                    } else {
+                        &mut slots
+                    };
+                    grants.push(global_slot(dst, amount));
                 } else if let Some(slot) = target.buff_slot(sid, scale(val)) {
                     slots.push(slot);
                 } else if BuffInput::is_offering(&ss.effect_id) {
@@ -3818,6 +3859,14 @@ impl<'a> ResolveCtx<'a> {
                     u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }
             }
+            if !shared_slots.is_empty() {
+                self.emit_skill(
+                    format!("{inst}:nearby"),
+                    ss,
+                    shared_slots,
+                    Some(PKT_PLAYER | PKT_MINION),
+                );
+            }
             self.emit_skill(inst, ss, slots, Some(PKT_PLAYER));
         }
 
@@ -3853,33 +3902,6 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         refractive.emit(self);
-        if !active_banner_pcts.is_empty() {
-            // Each distinct active banner applies its own buff with floor-rounded passive grants.
-            let total = |base: f64| {
-                active_banner_pcts
-                    .iter()
-                    .map(|pct| (base * pct / 100.).floor())
-                    .sum::<f64>()
-            };
-            let res = total(banner_res_all);
-            if res > 0.0 {
-                let dom = SourceDomain::Skill {
-                    effect_id: "BannerResistAll".into(),
-                    set_id: "primary".into(),
-                };
-                let s = vec![global_slot("base_resist_all_elements_%", res)];
-                self.emit("active_buff:banner_resist_all".into(), dom, s, None);
-            }
-            let regen = total(banner_life_regen);
-            if regen > 0.0 {
-                let dom = SourceDomain::Skill {
-                    effect_id: "BannerLifeRegen".into(),
-                    set_id: "primary".into(),
-                };
-                let s = vec![global_slot("life_regeneration_rate_per_minute_%", regen)];
-                self.emit("active_buff:banner_life_regen".into(), dom, s, None);
-            }
-        }
         buffs
     }
 
