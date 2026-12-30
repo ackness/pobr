@@ -430,6 +430,29 @@ fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
 }
 
 #[test]
+fn wegame_uses_the_gem_owner_for_same_name_granted_actions() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Mercenary"},
+      "talent_tree":{"hashes":[11641]},
+      "skills":[{"baseType":"美德壁垒"},{"baseType":"战旗"},{"baseType":"抗争战旗"}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    assert_eq!(
+        imp.build.socketed_skills,
+        [
+            "VirtuousBarrierPlayer",
+            "WarBannerReservationPlayer",
+            "DefianceBannerReservationPlayer"
+        ]
+    );
+    let r = common::eval_pack(pack, imp.build, &[MaxEs]);
+    let barrier = &r.buff_stats["VirtuousBarrierPlayer"];
+    assert_eq!(barrier["max_dexterity_motes"], 5.);
+    assert_eq!(barrier["max_strength_motes"], 5.);
+    assert_eq!(barrier["max_intelligence_motes"], 3.);
+    common::assert_reason(&r, "missing_scenario_input:dexterity_motes");
+}
+
+#[test]
 fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
     let (pack, zh, decoder) = &*DATA;
     let input = r#"{
@@ -470,7 +493,7 @@ fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
     let imp = import_wegame_json(input, pack, Some(zh), decoder).unwrap();
     assert_eq!(imp.summary.unmatched_item_lines, 0);
     assert_eq!(
-        imp.build.meta_links.get("DefianceBannerPlayer"),
+        imp.build.meta_links.get("DefianceBannerReservationPlayer"),
         Some(&("EnduringLegacyReservationPlayer".into(), 20))
     );
     let rep = Session::open_with_pack(imp.build, pack.clone())

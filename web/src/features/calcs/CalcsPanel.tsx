@@ -40,7 +40,7 @@ function category({ reason, stat_id, bucket }: LedgerEntry): CoverageFilter {
     reason === "conflicting_duplicate_buff" ||
     reason === "duplicate_global_support"
   ) return "buff";
-  if (reason === "unmatched_item_line" || reason === "ambiguous_item_line") return "parse";
+  if (reason === "unmatched_item_line" || reason === "ambiguous_item_line" || reason === "ambiguous_base_item") return "parse";
   return /flask|charm|^local_(max_)?charges/i.test(stat_id) || reason.includes("flask") ? "flask" : "combat";
 }
 

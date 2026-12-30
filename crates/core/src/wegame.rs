@@ -318,6 +318,25 @@ impl<'a> WeGameImport<'a> {
                     .filter_map(|b| effects.get(&b.id)),
             );
         }
+        // A gem and the action it grants can share a localized name. Only the
+        // owner carries the gem's attribute requirements, quality and reservation.
+        if !support && candidates.len() > 1 {
+            candidates.retain(|id| matching(id).is_some());
+            let mut owners = candidates.iter().filter_map(|id| {
+                let set = self.pack.primary_skill_set(id)?;
+                (!set.gem_tags.is_empty()
+                    && set
+                        .additional_granted_effects
+                        .iter()
+                        .any(|grant| candidates.contains(&grant)))
+                .then_some(set.effect_id.as_str())
+            });
+            if let Some(owner) = owners.next()
+                && owners.all(|id| id == owner)
+            {
+                return Some(owner);
+            }
+        }
         // Keep the first equal candidate in base-item then active-skill order.
         candidates
             .into_iter()

@@ -64,6 +64,7 @@ export const REASON_LABELS: Record<string, [string, string, string]> = {
   unverified_armour_overlap: ["Multiple armour defence values apply. Preview uses the highest.", "多种护甲防御比例同时生效，暂按最高值预览", "多種護甲防禦比例同時生效，暫以最高值預覽"],
   unmodeled_curse_stat: ["Curse stat", "诅咒额外属性", "詛咒額外屬性"],
   unmatched_item_line: ["Unmatched text", "文本未匹配", "文字未匹配"],
+  ambiguous_base_item: ["Cannot distinguish same-name bases from item defences", "无法根据装备防御值区分同名底材", "無法根據裝備防禦值區分同名基底"],
   ambiguous_item_line: ["Ambiguous text", "文本有歧义", "文字有歧義"],
 };
 
