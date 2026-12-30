@@ -1,4 +1,5 @@
 import { parseRawItemText, SLOT_NAME_TO_PAPER, type ParsedBuildMeta } from "./pobXmlMeta";
+import { assignBasesToPaperSlots } from "./presets";
 import type { BuildSpec, ImportedBuild } from "./types";
 import type { BuildStageEntry } from "./workspaceStore";
 
@@ -9,7 +10,7 @@ function weaponSetForSlot(slot: string) {
 }
 
 // Only translate PoB slot names and format item text. Core selected the active set and groups.
-export function pobStageMetadata({ meta }: ImportedBuild): ParsedBuildMeta {
+export function pobStageMetadata({ meta, build }: ImportedBuild): ParsedBuildMeta {
   const slotItemIds: ParsedBuildMeta["slotItemIds"] = {};
   const weaponSetSlotIds: ParsedBuildMeta["weaponSetSlotIds"] = [{}, {}, {}];
   const jewelSocketItemIds: Record<number, string> = {};
@@ -32,14 +33,17 @@ export function pobStageMetadata({ meta }: ImportedBuild): ParsedBuildMeta {
     slotItemIds[paper] = id;
     slots.set(id, { assignedSlot: paper });
   }
+  const resolved = assignBasesToPaperSlots(build.equipped_bases, undefined, { slotItemIds });
   return {
     slotItemIds,
     weaponSetSlotIds,
     jewelSocketItemIds,
-    items: Object.entries(meta.vaultItems ?? {}).map(([id, raw]) => ({
-      ...parseRawItemText(id, raw),
-      ...slots.get(id),
-    })),
+    items: Object.entries(meta.vaultItems ?? {}).map(([id, raw]) => {
+      const item = { ...parseRawItemText(id, raw), ...slots.get(id) };
+      const base = item.assignedSlot && resolved.get(item.assignedSlot);
+      if (base && (base.slot === "armour" || base.slot === "weapon_off")) item.baseTypeId ??= base.baseId;
+      return item;
+    }),
   };
 }
 

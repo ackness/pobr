@@ -15,7 +15,7 @@ use crate::build_document::{BuildMeta, Gem};
 use crate::calc::BuildSpec;
 use crate::clipboard::{ClipboardDecoder, LineDecode};
 use crate::pack::GamePack;
-use crate::resolve::{PktLog, UnsupLog, equipment, global_slot};
+use crate::resolve::{PktLog, UnsupLog, equipment};
 use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
 use crate::types::{LocaleCode, SlotKind, SourceDomain, SourcePacket};
 
@@ -227,9 +227,12 @@ pub(crate) fn import_build_xml(
         has_native_inputs: native.is_some(),
         ..Default::default()
     };
+    let allocations = passive_weapon_sets(spec, &build.allocated_passives, &mut meta)?;
+    let item_sets = equipped_item_sets(active_item_set, spec, &allocations, pack);
     let (main_skill_name, eff_ws) = parse_skills(
         &root,
         active_item_set,
+        &item_sets,
         pack,
         in_demon_form,
         &mut build,
@@ -243,27 +246,7 @@ pub(crate) fn import_build_xml(
         &mut seen_item_ids,
         &mut unsup,
     );
-    // Spec.nodes contains all allocations. Only the effective weapon set contributes to evaluation.
-    if let Some(spec) = spec {
-        let mut inactive = BTreeSet::new();
-        for (i, key) in ["WeaponSet1", "WeaponSet2", "WeaponSet3"]
-            .iter()
-            .enumerate()
-        {
-            if let Some(ids) = spec.unique_child(key)?.and_then(|n| n.attr("nodes")) {
-                for token in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                    let id = token
-                        .parse::<u32>()
-                        .map_err(|_| "invalid weapon set passive")?;
-                    meta.weapon_set_nodes[i].push(id);
-                    if i != eff_ws {
-                        inactive.insert(id);
-                    }
-                }
-            }
-        }
-        build.allocated_passives.retain(|n| !inactive.contains(n));
-    }
+    build.allocated_passives.retain(|n| allocations[n][eff_ws]);
     let mut sink = ItemDecodeSink {
         pack,
         decoder,
@@ -301,7 +284,7 @@ pub(crate) fn import_build_xml(
                     .log0(format!("slot_mismatch:{id}"), &base.id, "slot_mismatch");
                 continue;
             }
-            hdr.socket_class = Some(base.item_class);
+            hdr.socket_class = crate::augments::is_socketable_slot(slot).then_some(base.item_class);
         } else if slot == SlotKind::Jewel {
             if base_pat == equipment::COINS || pack.is_some() {
                 continue;
@@ -331,13 +314,15 @@ pub(crate) fn import_build_xml(
                 conditions.insert(ConditionKey::UsedManaFlaskRecently);
             }
         }
-        if slot != SlotKind::Jewel {
-            equipment::record_base(&mut build, slot, equipped, hdr.def, hdr.ward, hdr.quality);
-        } else if base_pat == "/Jewels/" {
-            grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
+        if slot == SlotKind::Jewel && base_pat == "/Jewels/" {
+            if sink.decoder.is_none() {
+                grand_spectrums += usize::from(is_grand_spectrum_text(raw));
+            }
             raw.lines().take(5).for_each(&mut record_color);
         }
         let pkt_start = build.packets.len();
+        let anoint_start = build.allocated_passives.len();
+        let decoded_start = sink.decoded_item_packets;
         let dslot = equipped.map_or(slot, |base| equipment::mod_slot(base, slot));
         let emit_spirit =
             equipped.is_some_and(|b| b.id.contains("/Sceptres/")) && !hdr.spirit.is_empty();
@@ -349,6 +334,41 @@ pub(crate) fn import_build_xml(
             (&hdr, equipped),
             emit_spirit,
         )?;
+        // A Base Type Id is authoritative. Name-only armour needs the decoded local rolls.
+        let mut equipped = equipped;
+        if let (Some(pack), Some(first)) = (pack, equipped)
+            && first.armour.is_some()
+            && hdr.base_type.is_none()
+            && extract_item_base_name(raw) != Some(first.id.as_str())
+        {
+            let bases: Vec<_> = pack
+                .base_items
+                .iter()
+                .filter(|b| b.name == first.name && b.item_class == first.item_class)
+                .collect();
+            equipped = equipment::armour_variant(
+                &bases,
+                build.level,
+                hdr.quality,
+                hdr.def,
+                hdr.ward,
+                &build.packets[pkt_start..],
+            );
+            if equipped.is_none() {
+                sink.unsupported.log0(
+                    format!("slot_base:{id}"),
+                    &first.name,
+                    "ambiguous_base_item",
+                );
+                sink.decoded_item_packets = decoded_start;
+                build.packets.truncate(pkt_start);
+                build.allocated_passives.truncate(anoint_start);
+                continue;
+            }
+        }
+        if slot != SlotKind::Jewel {
+            equipment::record_base(&mut build, slot, equipped, hdr.def, hdr.ward, hdr.quality);
+        }
         equipment::finalize_equipped(
             &mut build,
             equipment::EquippedFinalize {
@@ -449,7 +469,9 @@ pub(crate) fn import_build_xml(
         } else {
             raw.lines().take(5).for_each(&mut record_color);
         }
-        grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
+        if sink.decoder.is_none() && build.allocated_passives.contains(&nid) {
+            grand_spectrums += usize::from(is_grand_spectrum_text(raw));
+        }
         sink.decode_item(
             &mut build,
             ItemSource::TreeJewel(nid),
@@ -793,7 +815,7 @@ impl<'a> ItemDecodeSink<'a> {
         let n = runes.len();
         let mut lines = runes;
         if let Some(pack) = self.pack {
-            let (mut legacy_pct, mut duplicates, mut legacies) = (0., 0, BTreeMap::new());
+            let (mut legacy_pct, mut legacies) = (0., Vec::new());
             let decoder = self.decoder;
             for line in clean_mods {
                 if line.bonded {
@@ -810,8 +832,8 @@ impl<'a> ItemDecodeSink<'a> {
                     .filter(|v| v.is_finite())
                 {
                     legacy_pct = pct;
-                } else if let Some((key, stats)) = pack.legacies.get_key_value(t) {
-                    duplicates += u32::from(legacies.insert(key, stats).is_some());
+                } else if let Some((key, _)) = pack.legacies.get_key_value(t) {
+                    legacies.push(key.as_str());
                 } else if matches!(t, "Greater Forgemark" | "+1 metre to Dodge Roll distance")
                     || t.starts_with("Bloodmarked by ")
                 {
@@ -837,25 +859,16 @@ impl<'a> ItemDecodeSink<'a> {
                     lines.push(line);
                 }
             }
-            if !legacies.is_empty() {
-                let mult = (1. + f64::from(duplicates) * legacy_pct / 100.).max(0.);
-                let sl = legacies
-                    .into_values()
-                    .flatten()
-                    .map(|(s, v)| {
-                        let sc = f64::from(*v) * mult;
-                        global_slot(s, (sc + sc.signum() * 1e-9).trunc())
-                    })
-                    .collect();
-                if let Some(packet) = self.push(
+            if !legacies.is_empty()
+                && let Some(packet) = self.push(
                     out_packets,
                     format!("import_named_legacy_{item_id}"),
                     &item_dom,
-                    sl,
-                ) {
-                    packet.provenance.mod_tags = Some("".into());
-                    packet.provenance.unique = hdr.unique;
-                }
+                    equipment::legacy_slots(pack, legacies, legacy_pct),
+                )
+            {
+                packet.provenance.mod_tags = Some("".into());
+                packet.provenance.unique = hdr.unique;
             }
         } else {
             lines.extend(clean_mods);
@@ -1010,6 +1023,10 @@ pub(crate) fn base_matches_pat(br: &crate::pack::BaseItemRecord, pat: &str) -> b
         }
     });
     ok && (neg.is_empty() || !br.id.contains(neg))
+}
+
+fn is_grand_spectrum_text(raw: &str) -> bool {
+    raw.contains("Grand Spectrum") || raw.contains("聚光之石") || raw.contains("巨光譜")
 }
 
 fn parse_squire_slot(name: &str) -> Option<SlotKind> {
@@ -1267,22 +1284,6 @@ fn expand_pob_ranges(line: &str, range: f64) -> String {
     out
 }
 
-fn scale_per_socket(line: &str, count: usize) -> String {
-    let Some(i) = line.find(|c: char| c.is_ascii_digit()) else {
-        return line.to_owned();
-    };
-    let rest = &line[i..];
-    let end = rest
-        .find(|c: char| !c.is_ascii_digit() && c != '.')
-        .unwrap_or(rest.len());
-    let (num, suffix) = rest.split_at(end);
-    let Ok(v) = num.parse::<f64>() else {
-        return line.to_owned();
-    };
-    let value = format_scaled_num(v * count as f64, num.contains('.'));
-    format!("{}{value}{suffix}", &line[..i])
-}
-
 fn strip_braced_tags<'a>(mut line: &'a str, mut on_tag: impl FnMut(&'a str)) -> &'a str {
     while let Some(close) = line.starts_with('{').then(|| line.find('}')).flatten() {
         on_tag(&line[1..close]);
@@ -1466,7 +1467,7 @@ fn parse_item_mods_and_anoints(
         } else {
             (false, line)
         };
-        let mut s = expand_pob_ranges(line, range);
+        let s = expand_pob_ranges(line, range);
         // Socket counts are native CSD modifiers. Only named allocations are anoints.
         if !bonded
             && let Some(t) = s.strip_prefix("Allocates ").map(str::trim)
@@ -1486,11 +1487,8 @@ fn parse_item_mods_and_anoints(
             effects[i] += v;
             continue;
         }
-        if !bonded && let Some(prefix) = s.strip_suffix(" per Socket filled") {
-            if augment_sockets == 0 {
-                continue;
-            }
-            s = scale_per_socket(prefix.trim_end(), augment_sockets);
+        if !bonded && augment_sockets == 0 && s.ends_with(" per Socket filled") {
+            continue;
         }
         let scalable = !unscalable && !rune;
         let dst = if rune && !unscalable && hdr.socket_class.is_some() && !hdr.runes.is_empty() {
@@ -1540,7 +1538,7 @@ fn catalyst_matches_tags(catalyst: &str, tags: &str) -> bool {
     const MAP: &str = concat!(
         "reaver:attack|sibilant:caster|carapace:defences|flesh:life|neural:mana|",
         "adaptive:attribute|esh:lightning|tul:cold|xoph:fire|uul-netol:physical|",
-        "chayula:chaos|skittering:speed"
+        "chayula:chaos|skittering:speed|necrotic:minion"
     );
     let norm = catalyst.trim().trim_end_matches("'s");
     MAP.split('|')
@@ -1572,9 +1570,93 @@ fn parse_nn<T: std::str::FromStr>(
     })
 }
 
+fn source_item_id(src: &str) -> Option<&str> {
+    src.strip_prefix("Item:")
+        .and_then(|rest| rest.split(':').next())
+        .filter(|id| !id.is_empty())
+}
+
+// The selected skill can change the effective weapon set. Derive jewel grants and the
+// final passive list from the same allocations, before selecting that skill.
+fn passive_weapon_sets(
+    spec: Option<&XmlNode<'_>>,
+    nodes: &[u32],
+    meta: &mut BuildMeta,
+) -> Result<BTreeMap<u32, [bool; 3]>, String> {
+    let mut masks: BTreeMap<_, _> = nodes.iter().map(|&id| (id, [true; 3])).collect();
+    let Some(spec) = spec else { return Ok(masks) };
+    for (i, key) in ["WeaponSet1", "WeaponSet2", "WeaponSet3"]
+        .iter()
+        .enumerate()
+    {
+        let Some(ids) = spec.unique_child(key)?.and_then(|n| n.attr("nodes")) else {
+            continue;
+        };
+        for token in ids.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let id = token
+                .parse::<u32>()
+                .map_err(|_| "invalid weapon set passive")?;
+            meta.weapon_set_nodes[i].push(id);
+            if let Some(mask) = masks.get_mut(&id) {
+                *mask = std::array::from_fn(|set| mask[set] && set == i);
+            }
+        }
+    }
+    Ok(masks)
+}
+
+fn equipped_item_sets<'a>(
+    active_set: Option<&'a XmlNode<'a>>,
+    spec: Option<&'a XmlNode<'a>>,
+    allocations: &BTreeMap<u32, [bool; 3]>,
+    pack: Option<&GamePack>,
+) -> BTreeMap<&'a str, [bool; 3]> {
+    let jewel_sets = |raw: &str| {
+        let node = raw.trim().parse::<u32>().ok()?;
+        if pack.is_some_and(|p| !p.passive(node).is_some_and(|n| n.is_jewel_socket)) {
+            return None;
+        }
+        allocations.get(&node).copied()
+    };
+    let mut out = BTreeMap::<&'a str, [bool; 3]>::new();
+    for slot in active_set.into_iter().flat_map(|s| s.children("Slot")) {
+        let Some(id) = slot.attr("itemId").filter(|i| !i.is_empty() && *i != "0") else {
+            continue;
+        };
+        let Some(name) = slot.attr("name").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        if let Some(node) = name.strip_prefix("Jewel ") {
+            out.insert(id, jewel_sets(node).unwrap_or_default());
+        } else if let Some((ws, ..)) = parse_slot_spec(name) {
+            let entry = out.entry(id).or_insert([false; 3]);
+            if let Some(w) = ws {
+                entry[w] = true;
+            } else {
+                *entry = [true; 3];
+            }
+        }
+    }
+    for sock in spec
+        .into_iter()
+        .flat_map(|s| s.children("Sockets"))
+        .flat_map(|s| s.children("Socket"))
+    {
+        if let Some(id) = sock.attr("itemId").filter(|i| !i.is_empty() && *i != "0") {
+            out.insert(
+                id,
+                sock.attr("nodeId").and_then(jewel_sets).unwrap_or_default(),
+            );
+        }
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
 fn parse_skills(
     root: &XmlNode<'_>,
     active_item_set: Option<&XmlNode<'_>>,
+    item_sets: &BTreeMap<&str, [bool; 3]>,
     pack: Option<&GamePack>,
     in_demon_form: bool,
     build: &mut BuildSpec,
@@ -1623,7 +1705,7 @@ fn parse_skills(
     };
 
     let mut issues = Vec::new();
-    let mut implicit_levels = BTreeMap::<usize, BTreeSet<String>>::new();
+    let mut implicit_levels = BTreeMap::<String, BTreeSet<String>>::new();
     for (gi, snode) in skill_set.children("Skill").enumerate() {
         let mut flag = |a: &str, d: bool| match snode.attr(a) {
             None => d,
@@ -1639,7 +1721,15 @@ fn parse_skills(
             flag("set1", true),
             flag("set2", true),
         );
-        let mask = [s1, s2, flag("set3", s1 && s2)];
+        let mut mask = [s1, s2, flag("set3", s1 && s2)];
+        if let Some(item_id) = snode.attr("source").and_then(source_item_id)
+            && meta.vault_items.contains_key(item_id)
+        {
+            let equipped = item_sets.get(item_id).copied().unwrap_or([false; 3]);
+            for (bit, eq) in mask.iter_mut().zip(equipped) {
+                *bit &= eq;
+            }
+        }
         let mut main_idx = 1;
         let mut missing = Vec::new();
         if let Some(s) = snode.non_nil("mainActiveSkill") {
@@ -1651,10 +1741,11 @@ fn parse_skills(
                 }
             }
         }
+        let group_id = format!("grp_{}", gi + 1);
         let group = meta
             .skill_groups
             .push_mut(crate::build_document::SkillGroup {
-                id: format!("grp_{}", gi + 1),
+                id: group_id.clone(),
                 label: snode.attr("label").unwrap_or_default().into(),
                 slot: snode.attr("slot").map(str::to_owned),
                 source: snode.attr("source").map(str::to_owned),
@@ -1713,6 +1804,15 @@ fn parse_skills(
                     miss(m, "invalid_minion_skill_index")
                 })
             });
+            let stat_set_node = |target: &str| {
+                gnode
+                    .children("StatSetIndex")
+                    .find(|c| c.attr("grantedEffect") == Some(target))
+            };
+            // Crossbow ammo gems store stat set selection on their granted attack effect.
+            let shot_id = pack
+                .and_then(|p| crate::resolve::crossbow_ammo_attack(p, p.primary_skill_set(&sid)?))
+                .map(|shot| shot.effect_id.as_str());
             let set_index = if gnode.non_nil("statSetIndex").is_some() {
                 parse_nn(
                     gnode,
@@ -1722,9 +1822,9 @@ fn parse_skills(
                 )
                 .get()
                     - 1
-            } else if let Some(ssi) = gnode
-                .children("StatSetIndex")
-                .find(|c| c.attr("grantedEffect") == Some(sid.as_str()))
+            } else if let Some(ssi) = shot_id
+                .and_then(stat_set_node)
+                .or_else(|| stat_set_node(&sid))
             {
                 parse_nn(
                     ssi,
@@ -1739,7 +1839,7 @@ fn parse_skills(
             };
             if enabled && is_support && raw_lvl.is_none() {
                 implicit_levels
-                    .entry(gi + 1)
+                    .entry(group_id.clone())
                     .or_default()
                     .insert(sid.clone());
             }
@@ -1755,16 +1855,19 @@ fn parse_skills(
                 is_support,
                 skill_minion_skill: minion_skill,
                 skill_minion: minion.map(str::to_owned),
+                pob_minion_key: None,
             });
         }
         if !missing.is_empty() {
-            issues.push((gi, missing));
+            issues.push((group_id, missing));
         }
     }
 
     let (name, ws) = meta.project_skills(build, pack, main_grp, in_demon_form);
-    for (i, errors) in issues {
-        if meta.skill_groups[i].active_on(ws) {
+    for (gid, errors) in issues {
+        if let Some(i) = meta.skill_groups.iter().position(|g| g.id == gid)
+            && meta.skill_groups[i].active_on(ws)
+        {
             for (mi, (name, r)) in errors.into_iter().enumerate() {
                 build
                     .import_unsupported
@@ -1773,7 +1876,12 @@ fn parse_skills(
         }
     }
     // Omitted support levels select the first native row, which can be above level one.
-    if let Some(implicit) = implicit_levels.get(&meta.main_socket_group) {
+    if let Some(implicit) = meta
+        .main_socket_group
+        .checked_sub(1)
+        .and_then(|i| meta.skill_groups.get(i))
+        .and_then(|g| implicit_levels.get(&g.id))
+    {
         build
             .linked_support_levels
             .retain(|(id, _)| !implicit.contains(id));

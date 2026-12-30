@@ -8,7 +8,10 @@ use serde_json::Value;
 
 use crate::build_code::{
     MAX_DECODED_BYTES, MAX_ENCODED_BYTES,
-    config::{CHARGES, CONDS, ENEMY_KEYS, EXPOSURES, LIFE, MANA, RISING_TEMPEST, VARS},
+    config::{
+        CHARGES, CONDS, ENEMY_KEYS, ENEMY_PENETRATION, EXPOSURES, LIFE, MANA, NEGATED_RECENT_CONDS,
+        RISING_TEMPEST, VARS,
+    },
     import_build_xml,
 };
 use crate::{
@@ -34,7 +37,7 @@ fn csv(ids: impl Iterator<Item = u32>) -> String {
     ids.map(|id| id.to_string()).collect::<Vec<_>>().join(",")
 }
 
-fn write_skills(xml: &mut String, m: &BuildMeta) {
+fn write_skills(xml: &mut String, m: &BuildMeta, pack: &GamePack) {
     xml.push_str(r#"<Skills activeSkillSet="1"><SkillSet id="1">"#);
     for group in &m.skill_groups {
         let [a, b, c] = group.sets.unwrap_or([true; 3]);
@@ -61,7 +64,7 @@ fn write_skills(xml: &mut String, m: &BuildMeta) {
             if let Some(id) = &g.gem_id {
                 write!(xml, r#" gemId="{}""#, esc(id)).unwrap();
             }
-            if let Some(name) = &g.skill_minion {
+            if let Some(name) = g.export_minion(pack) {
                 write!(
                     xml,
                     r#" skillMinion="{}" skillMinionSkill="{}""#,
@@ -86,6 +89,11 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         "None"
     };
     write!(xml, r#"<Input name="enemyIsBoss" string="{boss}"/>"#).unwrap();
+    for &(key, pos, neg) in NEGATED_RECENT_CONDS {
+        if s.conditions.contains(&neg) && !s.conditions.contains(&pos) {
+            write!(xml, r#"<Input name="{key}" boolean="false"/>"#).unwrap();
+        }
+    }
     let mut flag = |name: &str, on: bool| {
         if on {
             write!(xml, r#"<Input name="{name}" boolean="true"/>"#).unwrap()
@@ -160,6 +168,7 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
     }
     for &(k, v) in VARS
         .iter()
+        .chain(&ENEMY_PENETRATION)
         .chain(&[("enemyCriticalWeaknessStacks", V::CriticalWeaknessStacks)])
     {
         if let Some(&n) = s.vars.get(&v) {
@@ -333,6 +342,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "squire_weapons",
     "has_squire",
     "meta_links",
+    "standalone_banners",
     "triggers",
     "active_buffs",
     "active_buff_qualities",
@@ -387,7 +397,7 @@ pub fn export_build_code(
     }
     xml.push_str("/>");
     write_tree_items(&mut xml, b, m, m.ascendancy_id(pack, en)?, pack)?;
-    write_skills(&mut xml, m);
+    write_skills(&mut xml, m, pack);
     write_config(&mut xml, b);
     write!(xml, "<Notes>{}</Notes>", text(&m.notes)).unwrap();
     (xml.len() <= MAX_DECODED_BYTES).ok_or("build XML too large")?;
@@ -408,6 +418,9 @@ pub fn export_build_code(
             }
             if k == "unique_radius_jewel_sockets" && b_val.is_null() {
                 return Some((k, serde_json::json!([])));
+            }
+            if k == "standalone_banners" && b_val.is_null() {
+                return Some((k, serde_json::json!({})));
             }
             if k != "linked_support_levels"
                 && (b_val.as_array().is_some_and(Vec::is_empty)

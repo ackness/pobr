@@ -25,6 +25,7 @@ pub enum ConditionKey {
     HitByLightningRecently,
     LostGhostShroudRecently,
     BlockedRecently,
+    DeflectedHitRecently,
     AffectedByHerald,
     AffectedByHeraldAsh,
     AffectedByHeraldIce,
@@ -32,10 +33,16 @@ pub enum ConditionKey {
     WhileMoving,
     Sprinting,
     MeleeHitRecently,
+    NotCritRecently,
     CritRecently,
     EnemyMarked,
+    EnemyHasOpenWeakness,
+    OpenWeaknessInPresence,
+    PlantOvergrown,
     EnemyImmobilised,
     EnemyFrozen,
+    EnemyFrozenByBrittleArmour,
+    EnemyArmourBrokenByBrittleArmour,
     EnemyDazed,
     EnemyCrushed,
     EnemyMagic,
@@ -46,6 +53,8 @@ pub enum ConditionKey {
     #[serde(skip)]
     EnemyCursedByYou,
     EnemyOutsideCursedGround,
+    WhileIgnited,
+    WhileChilled,
     WhileFrozen,
     WhileShocked,
     WhilePoisoned,
@@ -90,7 +99,9 @@ pub enum ConditionKey {
     BleedAggravated,
     WhileBleeding,
     ImpaledRecently,
+    ReloadedRecently,
     EnemyArmourBroken,
+    EnemyArmourBrokenByYou,
     EnemyArmourSundered,
     ConsumedInfusionRecently,
     ConsumedCorpseRecently,
@@ -120,10 +131,13 @@ pub enum ConditionKey {
     GuardActive,
     EnemyIntimidated,
     EnemyDebilitated,
+    EnemyHaunted,
     EnemyIgnited,
+    EnemyIgnitedByYou,
     EnemyElectrocuted,
     EnemyElectrocutedByYou,
     EnemyPinned,
+    EnemyPinnedByYou,
     EnemyShocked,
     EnemyFullLife,
     EnemyCloseRange,
@@ -153,6 +167,7 @@ pub enum ConditionKey {
     Bonded,
     ChangedToAnimalRecently,
     DodgeRolling,
+    NotDodgeRolledRecently,
     DodgeRolledRecently,
     UsedTravelSkillRecently,
     AffectedByDamagingAilment,
@@ -185,9 +200,12 @@ pub enum ConditionKey {
     InYourStorm,
     EnemyOnChilledGround,
     EnemyOnIgnitedGround,
+    EnemyOnJaggedGround,
+    OnIgnitedGround,
     EnemyOnShockedGround,
     EnemyCoveredInAsh,
     NoLifeFlaskUses,
+    NotCastSpellRecently,
     CastSpellRecently,
     SprintedRecently,
     EnemyUndead,
@@ -207,6 +225,8 @@ pub enum ConditionKey {
     EnemyUndeadOrDemon,
     #[serde(skip)]
     DetonationHit,
+    #[serde(skip)]
+    TwoDifferentActiveOfferings,
 }
 
 /// Named numeric scenario variables referenced by scaling/threshold tags.
@@ -219,6 +239,9 @@ pub enum ScenarioVar {
     FrenzyChargesOnUse,
     EnduranceCharges,
     EnemyArmourRemoved,
+    EnemyFirePenetration,
+    EnemyColdPenetration,
+    EnemyLightningPenetration,
     PoisonStacksOnEnemy,
     PoisonStacksOnSelf,
     PoisonsAppliedRecently,
@@ -250,6 +273,7 @@ pub enum ScenarioVar {
     CriticalWeaknessStacks,
     SocketedRunes,
     SocketedIdols,
+    SocketedNonIdolAugments,
     NearbyEnemies,
     MarkedTargetEnemies,
     FrostBombPulses,
@@ -322,6 +346,7 @@ pub enum ScenarioVar {
     SecondsSinceMeleeHit,
     SecondsSincePowerChargeConsumed,
     SecondsSinceCorpseConsumed,
+    SecondsSinceEnduranceChargeConsumed,
     SecondsSinceFrenzyChargeConsumed,
     SecondsSinceLifeFlaskUse,
     SecondsSinceManaFlaskUse,
@@ -345,9 +370,12 @@ pub enum ScenarioVar {
     SecondsSinceColdInfusion,
     SecondsSinceLightningInfusion,
     SecondsSinceRunicInflux,
+    SecondsSinceSandsOfTime,
+    SecondsSinceLeavingFullEs,
     SecondsSinceShieldWallPlaced,
     ShieldWallSegmentDamage,
     MetresMovedDuringSkill,
+    MetresMovedSinceLastUse,
     NormalKillsDuringSkill,
     MagicKillsDuringSkill,
     RareOrUniqueKillsDuringSkill,
@@ -355,6 +383,7 @@ pub enum ScenarioVar {
     Wildshards,
     BlindedEnemiesInPresence,
     EnemiesIgnitedLastEightSeconds,
+    EnemiesPinnedLastEightSeconds,
     EnemiesFrozenLastEightSeconds,
     MissingManaPct,
     MissingLifePct,
@@ -369,6 +398,8 @@ pub enum ScenarioVar {
     ValourStacks,
     DaressosDanceStacks,
     FearIncarnateStacks,
+    VolatilePowerStacks,
+    DefilerStacks,
     GloryConsumedRecently,
     PuppetMasterStacks,
     SecondsSinceEnemyUnpinned,
@@ -381,6 +412,11 @@ pub enum ScenarioVar {
     LightningAdaptations,
     AttritionSeconds,
     EsLostToHitsRecently,
+    WhirlwindStages,
+    EarthenPillars,
+    CrossbowAmmoTypesFiredLastTenSeconds,
+    CrossbowBoltsReloadedLastFourSeconds,
+    CrossbowBoltsReloadedLastEightSeconds,
 }
 
 impl ScenarioVar {
@@ -455,6 +491,7 @@ pub enum StatRef {
     BlockChance,
     DeflectChance,
     LowElementalResists,
+    UncappedResist(DamageType),
     Spirit,
     HelmetArmour,
     HelmetEvasion,
@@ -482,10 +519,12 @@ pub enum StatRef {
     ArchonEffect,
     StolenSightEffect,
     PuppetMasterEffect,
+    DefilerEffect,
     TargetsPierced,
     MaxWard,
     DetonationTime,
     EmptyCharmSlots,
+    EquippedCharms,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -570,6 +609,7 @@ pub enum NamedBuff {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ValueExpr {
     Slot(usize),
+    DurationFromExpiryRate(usize),
     Const(f64),
     Scale {
         slot: usize,
@@ -589,6 +629,13 @@ pub enum ValueExpr {
         cap_slot: usize,
         var: ScenarioVar,
     },
+    PerResourceStep {
+        per_slot: usize,
+        rate_slot: usize,
+        cap_slot: usize,
+        step: u16,
+        var: ScenarioVar,
+    },
     PerVarCappedStacks {
         per_slot: usize,
         max_stacks_slot: usize,
@@ -606,6 +653,13 @@ impl ValueExpr {
         let get = |i: usize| slots.get(i).map_or(0.0, |s| s.value);
         Some(match *self {
             Self::Slot(i) => get(i),
+            Self::DurationFromExpiryRate(i) => {
+                let rate = 100. + slots.get(i)?.value;
+                if !rate.is_finite() || rate <= 0. {
+                    return None;
+                }
+                100. * (100. / rate - 1.)
+            }
             Self::Const(c) => c,
             Self::Scale { slot, factor } => get(slot) * factor,
             Self::IfEnabled { slot, flag_slot } => match get(flag_slot) {
@@ -635,6 +689,20 @@ impl ValueExpr {
                 cap_slot,
                 var,
             } => (get(per_slot) * lookup_var(var).floor().max(0.0)).min(get(cap_slot)),
+            Self::PerResourceStep {
+                per_slot,
+                rate_slot,
+                cap_slot,
+                step,
+                var,
+            } => {
+                let (rate, cap, distance) = (get(rate_slot), get(cap_slot), lookup_var(var));
+                if step == 0 || rate <= 0. || cap <= 0. || !distance.is_finite() || distance < 0. {
+                    return None;
+                }
+                let resource = (rate * distance).min(cap);
+                get(per_slot) * (resource / f64::from(step)).floor()
+            }
             Self::PerVarCappedStacks {
                 per_slot,
                 max_stacks_slot,

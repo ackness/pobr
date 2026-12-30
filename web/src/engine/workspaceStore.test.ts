@@ -36,6 +36,15 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   const [stage] = stages;
   const other = createBlankStage(stage.build, "B");
   stage.build.socketed_skills = ["First", "Second"];
+  stage.build.standalone_banners = {
+    WarBannerReservationPlayer: {
+      level: 21,
+      quality: 20,
+      corrupted: true,
+      supports: ["SupportRefractionPlayerTwo"],
+      group_actives: ["WarBannerReservationPlayer", "SparkPlayer"],
+    },
+  };
   stage.build.skill_detached_from_meta = true;
   stage.build.linked_group_actives = ["First", "Second"];
   stage.build.linked_group_active_gems = [["First", 0, false], ["Second", 255, true]];
@@ -44,7 +53,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   stage.build.flask_unique = { Flask: false };
   stage.build.rune_slots = [["Helmet Rune #1", "Perfect Body Rune"]];
   stage.build.unique_radius_jewel_sockets = [32763];
-  stage.build.scenario = { enemy_distance: 15 };
+  stage.build.scenario = { enemy_distance: 15, vars: { defiler_stacks: 3 } };
   stage.buffOrder = ["TemporalChainsPlayer", "EnfeeblePlayer"];
   stage.suppressedBuffs = ["g1:TemporalChainsPlayer", "EnfeeblePlayer"];
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\n获得技能: 等级 20 不灭传承\nImplicits: 0\n+10 to Strength");
@@ -75,6 +84,7 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     id: other.id, name: "B", skillGroups: [group],
     build: {
       ...other.build, packets: [packet],
+      standalone_banners: ["WarBannerReservationPlayer"],
       scenario: { vars: { rage: 0 }, conditions: [], stolen_mods: [["Rare", 0]], enemy_hit_damage: null },
     },
   };
@@ -119,6 +129,16 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       ].map(withProvenance),
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
       { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
+      { standalone_banners: null }, { standalone_banners: "War" }, { standalone_banners: ["War", 1] },
+      { standalone_banners: { War: null } }, { standalone_banners: { War: {} } },
+      { standalone_banners: { War: { level: 0 } } }, { standalone_banners: { War: { level: 20.5 } } },
+      { standalone_banners: { War: { level: "20" } } },
+      { standalone_banners: { War: { level: 20, quality: -1 } } },
+      { standalone_banners: { War: { level: 20, quality: 1.5 } } },
+      { standalone_banners: { War: { level: 20, corrupted: "true" } } },
+      { standalone_banners: { War: { level: 20, supports: "Sup" } } },
+      { standalone_banners: { War: { level: 20, supports: [1] } } },
+      { standalone_banners: { War: { level: 20, group_actives: [1] } } },
       { linked_group_actives: null }, { linked_group_actives: "First" }, { linked_group_actives: ["First", 1] },
       { linked_group_active_gems: null }, { linked_group_active_gems: "First" },
       { linked_group_active_gems: [["First", 10]] }, { linked_group_active_gems: [["First", "10", false]] },
@@ -128,6 +148,8 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { linked_group_supports: null }, { linked_group_supports: "Support" }, { linked_group_supports: [["Support", "1"]] },
       { skill_detached_from_meta: "true" }, { skill_detached_from_meta: 1 },
       { buff_group_actives: null }, { buff_group_actives: [] },
+      { duplicate_buff_groups: { Buff: [[0, group], [1, null]] } },
+      { duplicate_buff_groups: { Buff: [[0, group], [-1, group]] } },
       { buff_group_actives: { Buff: "First" } }, { buff_group_actives: { Buff: ["First", 1] } },
       { active_buffs: [null] }, { linked_support_levels: [false] }, { passive_attribute_choices: [null] },
       { life_reserved_groups: [["Buff", 1, {}]] }, { socketed_jewel_anoints: [[1, [null]]] },

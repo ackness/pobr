@@ -778,12 +778,19 @@ fn check_lightning_passives(pack: &Arc<GamePack>) {
     // Electrocute buildup (5564) cannot stand in for shock effect (1953).
     let mut build = skill(BOLT, &[]);
     build.scenario.enemy_ailment_threshold = Some(1000.0);
-    let shock = rank_passives(&open(pack, build), &[5564, 1953], ShockEffect, 5);
+    let shock = rank_passives(&open(pack, build.clone()), &[5564, 1953], ShockEffect, 5);
     assert!(shock.baseline_complete);
     assert_close(shock.baseline, 0.20, 1e-6);
-    assert_after(only_ranked(&shock), "1953", 0.23, 1e-6);
-    assert_eq!(shock.incomplete.len(), 1);
-    assert_after(&shock.incomplete[0], "5564", 0.20, 1e-6);
+    assert_eq!(shock.ranked.len(), 2);
+    assert_after(&shock.ranked[0], "1953", 0.23, 1e-6);
+    assert!(shock.incomplete.is_empty());
+    assert_after(&shock.ranked[1], "5564", 0.20, 1e-6);
+    build.allocated_passives.push(5564);
+    build.scenario.enemy_hit_damage = Some([100., 0., 0., 0., 0.]);
+    let inspect = pobr_planner::inspect_build(&open(pack, build), None, None);
+    assert!(inspect.complete, "{:?}", inspect.coverage_gate);
+    assert_eq!(inspect.coverage.inactive_count, 1);
+    assert_eq!(inspect.coverage.unsupported_count, 0);
 }
 
 #[test]

@@ -40,7 +40,7 @@ export async function evaluateGroups(
   ]);
   const result = await evalBatch(patches, [...metrics], signal);
   if (!result) return null;
-  const { metric_ids, values, complete, unsupported_counts, excluded_counts } = result;
+  const { metric_ids, values, complete, unsupported_counts, excluded_counts, inactive_counts } = result;
   const positions = metrics.map((m) => metric_ids.indexOf(m));
   if (
     positions.includes(-1) ||
@@ -48,6 +48,7 @@ export async function evaluateGroups(
     !values.every(Number.isFinite) ||
     complete.length !== selected.length ||
     unsupported_counts.length !== selected.length ||
+    (inactive_counts !== undefined && inactive_counts.length !== selected.length) ||
     (excluded_counts !== undefined && excluded_counts.length !== selected.length)
   )
     return null;
@@ -56,6 +57,7 @@ export async function evaluateGroups(
     complete: complete[i],
     unsupported: unsupported_counts[i],
     excluded: excluded_counts?.[i] ?? 0,
+    inactive: inactive_counts?.[i] ?? 0,
     values: positions.map((j) => values[i * metric_ids.length + j]),
   }));
 }

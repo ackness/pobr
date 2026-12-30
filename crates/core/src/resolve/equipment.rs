@@ -159,6 +159,21 @@ pub(crate) fn channels(id: &str) -> Option<(&'static [usize], Option<f64>)> {
         .find_map(|&(key, fields)| (key == id).then_some((fields, step)))
 }
 
+// Each distinct Legacy grants its stats once. Extra copies scale all grants on this item.
+pub(crate) fn legacy_slots(pack: &GamePack, mut keys: Vec<&str>, pct: f64) -> Vec<super::StatSlot> {
+    let count = keys.len();
+    keys.sort_unstable();
+    keys.dedup();
+    let multiplier = (1. + (count - keys.len()) as f64 * pct / 100.).max(0.);
+    keys.into_iter()
+        .flat_map(|key| &pack.legacies[key])
+        .map(|(id, value)| {
+            let scaled = f64::from(*value) * multiplier;
+            super::global_slot(id, (scaled + scaled.signum() * 1e-9).trunc())
+        })
+        .collect()
+}
+
 pub(crate) fn record_base(
     build: &mut BuildSpec,
     slot: S,
@@ -362,7 +377,56 @@ struct ItemDefenceStats {
     req_str_inc: f64,
 }
 
+// A zero header can mean an absent defence. Use the complete local roll to distinguish
+// variants before falling back to native defences for omitted values.
+pub(crate) fn armour_variant<'a>(
+    candidates: &[&'a BaseItemRecord],
+    level: u8,
+    quality: f64,
+    shown: [f64; 4],
+    ward: f64,
+    packets: &[SourcePacket],
+) -> Option<&'a BaseItemRecord> {
+    let &first = candidates.first()?;
+    if first.armour.is_none() || candidates.iter().all(|b| b.armour == first.armour) {
+        return Some(first);
+    }
+    if ward <= 0. && !shown.iter().any(|&v| v > 0.) {
+        return None;
+    }
+    let mut matches = candidates.iter().copied().filter(|base| {
+        if base.item_class != first.item_class || base.armour.is_none() {
+            return false;
+        }
+        let ctx = DefenceExtractCtx {
+            base,
+            level: f64::from(level),
+            allow_req_convert: false,
+        };
+        let mut stats = ItemDefenceStats::new(base);
+        for roll in packets.iter().flat_map(|p| &p.slots) {
+            stats.consume_slot(roll, &ctx);
+        }
+        let native = stats.settle([0.; 5], quality, true);
+        native[..3] == shown[..3]
+            && (shown[3] == 0. || native[3] == shown[3])
+            && (ward == 0. || native[4] == ward)
+    });
+    let candidate = matches.next()?;
+    matches.next().is_none().then_some(candidate)
+}
+
 impl ItemDefenceStats {
+    fn new(base: &BaseItemRecord) -> Self {
+        let a = base.armour.unwrap_or_default();
+        Self {
+            flat: [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from),
+            inc: [0.; 5],
+            ally_armour_share: 0.,
+            req_str_inc: 0.,
+        }
+    }
+
     fn consume_slot(&mut self, s: &crate::StatSlot, ctx: &DefenceExtractCtx<'_>) -> bool {
         if !s.value.is_finite() {
             return false;
@@ -382,7 +446,7 @@ impl ItemDefenceStats {
         let Some((fields, step)) = channels(&s.stat_id) else {
             return false;
         };
-        if ctx.base.armour.is_none() && fields != [4] {
+        if ctx.base.armour.is_none() {
             return false;
         }
         let dst = if s.stat_id.contains("_+%") {
@@ -407,9 +471,13 @@ impl ItemDefenceStats {
             } else {
                 1. + quality / 100.
             };
-            (self.flat[i] * (1. + self.inc[i] / 100.) * more)
-                .max(0.)
-                .round()
+            let scaled = (self.flat[i] * (100. + self.inc[i]) * more / 100.).max(0.);
+            // Block is an integer percentage. Other defences round to the nearest point.
+            if i == 3 {
+                scaled.floor()
+            } else {
+                scaled.round()
+            }
         })
     }
 }
@@ -444,13 +512,7 @@ fn extract_item_defence_stats(
     unique_slot: bool,
     ctx: &DefenceExtractCtx<'_>,
 ) -> ItemDefenceStats {
-    let a = ctx.base.armour.unwrap_or_default();
-    let mut stats = ItemDefenceStats {
-        flat: [a.armour, a.evasion, a.energy_shield, a.block, a.ward].map(f64::from),
-        inc: [0.; 5],
-        ally_armour_share: 0.,
-        req_str_inc: 0.,
-    };
+    let mut stats = ItemDefenceStats::new(ctx.base);
     out.packets.retain_mut(|p| {
         let src = p.domain.slot();
         let id = &p.provenance.entity_id;
@@ -550,18 +612,28 @@ impl ResolveCtx<'_> {
                     self.unsup.log0(&base.id, key, reason);
                 }
             }
-            let mut shown = self
+            let rolls = self
                 .out
                 .packets
                 .iter()
                 .filter(|p| belongs(p))
-                .flat_map(|p| &p.slots)
-                .filter(|s| s.stat_id == SPIRIT);
+                .flat_map(|p| &p.slots);
+            let mut shown = rolls.clone().filter(|s| s.stat_id == SPIRIT);
             let valid = match (shown.next(), shown.next()) {
                 (Some(s), None) if s.value >= 0. && s.value.fract() == 0. => true,
+                // A zero header can be omitted. Require a local reduction that proves zero.
                 (None, _) => {
-                    self.unsup.log0(&base.id, SPIRIT, "missing_sceptre_spirit");
-                    false
+                    let reduction = rolls
+                        .filter(|s| {
+                            s.stat_id == "local_spirit_+%"
+                                || (s.stat_id == "spirit_+%" && s.value > 0.)
+                        })
+                        .map(|s| s.value)
+                        .sum::<f64>();
+                    if reduction > -100. {
+                        self.unsup.log0(&base.id, SPIRIT, "missing_sceptre_spirit");
+                    }
+                    reduction <= -100.
                 }
                 _ => {
                     self.unsup.log0(&base.id, SPIRIT, "invalid_sceptre_spirit");
@@ -629,7 +701,7 @@ impl ResolveCtx<'_> {
         }
     }
 
-    pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)]) {
+    pub(super) fn resolve_defences(&mut self, gear: &[(S, &BaseItemRecord)], shield_block: f64) {
         let out = &mut self.out;
         let uses_bgh_req_str = super::packet_sum(
             &out.packets,
@@ -669,14 +741,12 @@ impl ResolveCtx<'_> {
             out.base_es += es;
             out.base_ward += ward;
             if kind == S::Shield {
-                let (replace, n) = super::strip_stat_sum(
-                    &mut out.packets,
-                    "block_chance_from_equipped_shield_is_%",
-                );
-                out.resolved_slots += n;
-                out.base_block_chance =
-                    out.base_block_chance
-                        .max(if replace > 0. { replace } else { block });
+                let base_block = if shield_block > 0. {
+                    shield_block
+                } else {
+                    block
+                };
+                out.base_block_chance = out.base_block_chance.max(base_block);
             }
             out.item_armour_overrides.push(ArmourOverride(
                 slot,

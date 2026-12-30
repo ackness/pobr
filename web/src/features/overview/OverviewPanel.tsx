@@ -343,7 +343,7 @@ export function OverviewPanel() {
     ? localizeMinion(minion, catalog?.minionById.get(minion)?.name ?? minion)
     : skill;
   const gate = report?.coverage_gate;
-  const { unsupported, excluded, total: issues } = coverageCounts(gate);
+  const { unsupported, excluded, inactive, total: issues } = coverageCounts(gate);
   const complete = report?.complete && !issues;
 
   function link(route: WorkbenchRoute, text: string, color = "text-primary", params?: RouteParams) {
@@ -514,10 +514,11 @@ export function OverviewPanel() {
               title={t("results.coverageTitle")}
               action={link("calcs", t("results.inspectCoverage"), "text-primary", { tab: "coverage" })}
             >
-              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+              <dl className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
                 {([
                   ["results.modeledSlots", gate.modeled_slots, "text-positive"],
                   ["results.noCombatSlots", gate.no_combat_slots, "text-fg-subtle"],
+                  ["results.inactiveSlots", inactive, "text-fg-subtle"],
                   ["results.excludedSlots", excluded, excluded > 0 ? "text-fg-subtle" : "text-positive"],
                   ["plan.incomplete", unsupported, unsupported > 0 ? "text-warning" : "text-positive"],
                 ] as const).map(([key, count, color]) => (

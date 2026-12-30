@@ -1,7 +1,7 @@
 //! The reserving gem determines which modifiers apply to each group.
 use std::collections::BTreeSet;
 
-use super::{ResolveCtx, eval_actor_rpn, gems, has_ci, single_grant};
+use super::{ResolveCtx, eval_actor_rpn, gems, has_ci, projected_grant};
 use crate::TagMask as T;
 
 pub(crate) const LORD_OF_THE_WILDS: &str = "keystone_lord_of_the_wilds";
@@ -46,8 +46,14 @@ impl ResolveCtx<'_> {
         let mut added_spirit = 0.;
         let mut convert = 0.;
         let mut mult = 1.;
-        let quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id) {
+        let quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id)
+            && (!build.meta_links.contains_key(id) || build.is_detached_from_meta())
+        {
             build.skill_quality
+        } else if build.meta_links.contains_key(id)
+            && let Some(sb) = build.standalone_banners.get(id).filter(|s| !s.is_legacy())
+        {
+            sb.quality
         } else {
             build
                 .active_buff_qualities
@@ -103,7 +109,7 @@ impl ResolveCtx<'_> {
             if buff.effect_id != set.effect_id {
                 accept(&buff.skill_types, false);
             }
-            if let Some(child) = single_grant(pack, buff) {
+            if let Some(child) = projected_grant(pack, buff) {
                 accept(&child.skill_types, false);
             }
         }
@@ -119,7 +125,7 @@ impl ResolveCtx<'_> {
         if eligible.iter().any(|&ok| !ok) {
             return None;
         }
-        let support_count = supports.len();
+        let support_count = owner_ok.iter().filter(|&&ok| ok).count();
         for (s, owner_eligible) in supports.into_iter().zip(owner_ok) {
             let life_per_spirit = s.life_reservation_per_spirit();
             if life_per_spirit > 0. && !owner_eligible {
@@ -131,8 +137,11 @@ impl ResolveCtx<'_> {
             if lv.reservation_multiplier > 0 {
                 mult *= f64::from(lv.reservation_multiplier) / 100.;
             }
+            if !owner_eligible {
+                continue;
+            }
             for (k, v) in &s.constant_stats {
-                bonus.add_support_stat(self.registry, k, *v, set, support_count);
+                bonus.add_support_stat(self.registry, k, *v, set, support_count, false);
             }
         }
         let base = bonus.record(pack, id, 0, *level)?.spirit_reservation;

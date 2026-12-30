@@ -145,6 +145,7 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("maximum_darkness", K::Darkness, FLAT, TM::NONE),
         ("skill_buff_grants_base_darkness_regeneration_per_minute", K::DarknessRegen, PER_MINUTE, TM::NONE),
         ("skill_buff_grants_skills_count_as_consuming_darkness_amount_+%", K::DarknessConsumed, INC, TM::NONE),
+        ("skills_count_as_consuming_darkness_amount_+%", K::DarknessConsumed, INC, TM::NONE),
         ("hazard_rearm_surpassing_%_chance", K::RearmChance, PERCENT, TM::HAZARD),
         ("trap_rearm_surpassing_%_chance", K::RearmChance, PERCENT, TM::TRAP),
         ("additional_strength", K::Strength, FLAT, TM::NONE),
@@ -161,6 +162,9 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("evasion_rating_+%", K::Evasion, INC, TM::NONE),
         ("base_resist_all_elements_%", K::Resist, PERCENT, TM::ELEM),
         ("additional_maximum_all_elemental_resistances_%", K::MaxResist, PERCENT, TM::ELEM),
+        ("override_maximum_damage_resistance_%", K::MaxResist, OVERRIDE_PCT, TM::NONE),
+        ("your_elemental_resistances_do_not_exist", K::Flag(F::NoResistance), FLAG, TM::ELEM),
+        ("your_lightning_resistance_does_not_exist", K::Flag(F::NoResistance), FLAG, TM::LIGHTNING),
         ("base_additional_physical_damage_reduction_%", K::PhysDamageReduction, PERCENT, TM::NONE),
         ("armour_%_applies_to_fire_cold_lightning_damage", K::ArmourAppliesToElem, PERCENT, TM::ELEM),
         ("x%_of_armour_applies_to_elemental_damage", K::ArmourAppliesToElem, PERCENT, TM::ELEM),
@@ -182,6 +186,7 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("avoid_all_elemental_status_%", K::SelfAilmentAvoidance, PERCENT, TM::ELEM),
         ("base_avoid_stun_%", K::StunAvoidance, PERCENT, TM::NONE),
         ("avoid_stun_%", K::StunAvoidance, PERCENT, TM::NONE),
+        ("cannot_be_heavy_stunned", K::Flag(F::CannotBeHeavyStunned), FLAG, TM::NONE),
         ("cannot_be_light_stunned", K::Flag(F::CannotBeLightStunned), FLAG, TM::NONE),
         ("chaos_damage_taken_over_time_+%", K::DamageTaken, INC, TM::CHAOS | TM::DOT),
         ("curse_effect_on_self_+%", K::CurseEffectOnSelf, INC, TM::NONE),
@@ -212,14 +217,17 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_critical_strike_chance_+%", K::LocalWeaponCritPct, INC, TM::NONE),
         ("local_critical_strike_multiplier_+", K::LocalWeaponCritMult, PERCENT, TM::NONE),
         ("local_accuracy_rating", K::LocalWeaponAccuracy, FLAT, TM::NONE),
+        ("local_weapon_implicit_strikes_are_ancestral_boosted_once_every_x_ms", K::AncestralInterval, MILLISECONDS, TM::STRIKE),
+        ("local_weapon_implicit_strikes_are_vampirically_boosted_once_every_x_ms", K::VampiricBoostInterval, MILLISECONDS, TM::STRIKE),
         ("local_weapon_range_+", K::MeleeRange, FLAT, TM::NONE),
         ("local_+%_weapon_range", K::MeleeRange, INC, TM::NONE),
+        ("local_readied_stance_movement_speed_penalty_+%_final", K::MovementPenalty, MORE, TM::READIED_STANCE),
         ("local_weapon_no_physical_damage", K::Flag(F::LocalWeaponNoPhys), FLAG, TM::NONE),
         ("local_always_hit", K::Flag(F::AlwaysHit), FLAG, TM::NONE),
         ("local_weapon_accuracy_is_unaffected_by_distance", K::Flag(F::NoAccuracyPenalty), FLAG, TM::NONE),
         ("local_chance_to_bleed_on_hit_%", K::LocalBleedChance, PERCENT, TM::NONE),
         ("local_chance_to_bleed_on_hit_25%", K::LocalBleedChance, PERCENT, TM::NONE),
-        ("local_inflict_%_of_physical_damage_as_corrupted_blood_on_hit", K::CorruptedBloodOnHitPct, PERCENT, TM::NONE),
+        ("local_inflict_%_of_physical_damage_as_corrupted_blood_on_hit", K::CorruptedBloodOnHitPct, PERCENT, TM::PHYS),
         ("local_aura_grant_%_base_attack_damage_to_nearby_allies", K::LocalWeaponRallyPct, PERCENT, TM::NONE),
         ("local_weapon_purifies_corpse_on_killing_blow_chance_%", K::LocalWeaponPurifyPct, PERCENT, TM::NONE),
         ("local_chaos_penetration_%", K::Penetration, PERCENT, TM::CHAOS),
@@ -244,9 +252,23 @@ fn register_local_item_stats(reg: &mut BindingRegistry) -> Result<(), String> {
         ("local_cold_penetration_%_vs_frozen_enemies", K::Penetration, PERCENT, TM::COLD, C::EnemyFrozen),
         ("local_always_freeze_on_opening_strike", K::Flag(F::AlwaysFreeze), FLAG, TM::ATTACK, C::EnemyFullLife),
         ("local_always_ignite_on_full_life", K::Flag(F::AlwaysIgnite), FLAG, TM::ATTACK, C::EnemyFullLife),
+        ("local_damage_lucky_with_ambushing_skills", K::Flag(F::LuckyDamage), FLAG, TM::ATTACK, C::Ambushing),
+        ("local_ambushing_strikes_inflict_corrupted_blood_%_damage_dealt", K::CorruptedBloodOnHitPct, PERCENT, TM::ATTACK, C::Ambushing),
         ("local_hits_with_this_weapon_inflict_X_impales_against_frozen_enemies", K::ImpalesOnHit, FLAT, TM::ATTACK, C::EnemyFrozen),
         ("local_display_socketed_gems_damage_+%_final_while_on_low_life", K::Unmodeled, MORE, TM::NONE, C::OnLowLife),
-    ])
+    ])?;
+    reg.register_single(
+        "local_ignite_proliferation_radius",
+        vec![modifier(
+            T::SelfItem,
+            K::IgniteSpreadRadius,
+            FLAT,
+            TM::IGNITE,
+            TM::NONE,
+            ValueExpr::Const(20.),
+            vec![],
+        )],
+    )
 }
 
 #[rustfmt::skip]
@@ -275,7 +297,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("critical_strike_chance_+%", K::CritChance, INC, TM::NONE),
         ("additional_base_critical_strike_chance", K::BaseCritChance, PERMYRIAD, TM::NONE),
         ("attack_crit_chance_override_%", K::BaseCritChance, OVERRIDE_PCT, TM::ATTACK),
-        ("fire_spell_additional_critical_strike_chance_permyriad", K::BaseCritChance, PERMYRIAD, TM::SPELL),
+        ("fire_spell_additional_critical_strike_chance_permyriad", K::BaseCritChance, PERMYRIAD, TM::FIRE_SKILL | TM::SPELL),
         ("accuracy_rating", K::Accuracy, FLAT, TM::NONE),
         ("accuracy_range_penalty_+%", K::AccuracyPenalty, INC, TM::ATTACK),
         ("distance_scaled_accuracy_rating_penalty_+%", K::AccuracyPenalty, INC, TM::ATTACK),
@@ -292,10 +314,12 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_chance_to_ignite_%", K::AilmentChance, PERCENT, TM::IGNITE),
         ("base_chance_to_shock_%", K::AilmentChance, PERCENT, TM::SHOCK),
         ("bleed_on_hit_with_attacks_%", K::AilmentChance, PERCENT, TM::ATTACK | TM::BLEED),
+        ("chance_to_poison_on_hit_with_attacks_%", K::AilmentChance, PERCENT, TM::ATTACK | TM::POISON),
         ("base_chance_to_poison_on_hit_%", K::AilmentChance, PERCENT, TM::POISON),
         ("hit_damage_freeze_multiplier_+%", K::Buildup, INC, TM::FREEZE),
         ("unique_dagger_freeze_duration_+%_final", K::AilmentDuration, MORE, TM::FREEZE),
         ("ailment_effect_+%", K::AilmentEffect, INC, TM::AILMENT),
+        ("critical_hit_bleeding_effect_+%", K::AilmentEffect, INC, TM::BLEED | TM::CRITICAL),
         ("critical_hit_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::DAMAGING_AILMENT | TM::CRITICAL),
         ("spell_elemental_ailment_magnitude_+%", K::AilmentEffect, INC, TM::SPELL | TM::ELEM),
         ("non_damaging_ailment_effect_+%_with_critical_strikes", K::AilmentEffect, INC, TM::NON_DAMAGING_AILMENT | TM::CRITICAL),
@@ -336,7 +360,8 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_rage_cost_efficiency_+%", K::CostEfficiency, INC, TM::RAGE),
         ("attack_mana_cost_+%", K::Cost, INC, TM::ATTACK | TM::MANA),
         ("skill_effect_duration_+%", K::SkillDuration, INC, TM::NONE),
-        ("offering_duration_+%", K::Unmodeled, INC, TM::OFFERING),
+        ("offering_duration_+%", K::SkillDuration, INC, TM::OFFERING),
+        ("offering_area_of_effect_+%", K::AreaOfEffect, INC, TM::OFFERING),
         ("offering_spells_effect_+%", K::BuffEffect, INC, TM::OFFERING),
         ("aura_effect_+%", K::BuffEffect, INC, TM::AURA),
         ("projectile_base_number_of_targets_to_pierce", K::Projectile(P::Pierces), FLAT, TM::NONE),
@@ -371,8 +396,11 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("base_bleed_chance_is_poison_chance_instead", K::Flag(F::BleedBecomesPoison), FLAG, TM::NONE),
         ("base_poison_chance_is_bleed_chance_instead", K::Flag(F::PoisonBecomesBleed), FLAG, TM::NONE),
         ("poison_on_critical_strike", K::Flag(F::PoisonOnCrit), FLAG, TM::NONE),
+        ("ignites_reflected_to_self", K::Flag(F::ReflectIgnite), FLAG, TM::IGNITE),
         ("poison_reflected_to_self", K::Flag(F::ReflectPoison), FLAG, TM::POISON),
         ("blind_reflected_to_self", K::Flag(F::ReflectBlind), FLAG, TM::BLIND),
+        ("blind_from_sightless_conviction_unique", K::Flag(F::SelfBlind), FLAG, TM::BLIND),
+        ("effects_from_blinded_are_inverted", K::Flag(F::InvertSelfBlind), FLAG, TM::BLIND),
         ("apply_anaemia_magnitude_on_hit", K::AilmentEffect, FLAT, TM::BLEED),
         ("decay_inflicted_+%", K::Decay, INC, TM::NONE),
         ("skill_grants_apply_X_decay_on_hit_with_non_herald_attacks", K::Decay, FLAT, TM::ATTACK),
@@ -408,6 +436,7 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("grant_fear_incarnate_stack_on_culling_enemies", K::StackGain(V::FearIncarnateStacks), FLAT, TM::NONE),
         ("%_attack_damage_per_glory_consumed_for_6_seconds_up_to_100", K::GloryConsumedAttackPct, PERCENT, TM::ATTACK),
         ("enemies_are_maimed_for_x_seconds_after_becoming_unpinned", K::MaimAfterUnpinSeconds, FLAT, TM::PIN),
+        ("apply_haunted_for_x_ms_on_blind", K::HauntedOnBlindSeconds, MILLISECONDS, TM::BLIND),
         ("shapeshift_form_stats_effect_+%", K::BuffEffect, INC, TM::SHAPESHIFT),
         ("gain_archon_elemental_after_spending_100%_of_your_maximum_mana", K::Flag(F::GrantElementalArchon), FLAG, TM::MANA),
         ("gain_archon_elemental_when_energy_shield_recharge_starts", K::Flag(F::GrantElementalArchon), FLAG, TM::ES),
@@ -425,6 +454,8 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("surpassing_chance_%_to_gain_1_puppeteer_stack_on_using_command_skill", K::StackGain(V::PuppetMasterStacks), PERCENT, TM::NONE),
         ("max_puppet_master_stacks_+", K::StackLimit(V::PuppetMasterStacks), FLAT, TM::NONE),
         ("puppet_master_effect_+%", K::PuppetMasterEffect, INC, TM::NONE),
+        ("puppet_master_duration_+%", K::PuppetMasterDuration, INC, TM::NONE),
+        ("water_djinn_mana_wave_mana_regeneration_rate_+%", K::ManaWaveRegenPct, PERCENT, TM::NONE),
         ("additional_combo_gain_chance_%", K::ExtraComboChance, PERCENT, TM::NONE),
         ("glory_generation_+%", K::GloryGen, INC, TM::NONE),
         ("gain_x_rage_when_hit", K::RageWhenHit, FLAT, TM::NONE),
@@ -461,6 +492,31 @@ fn register_offence_and_skill_stats(reg: &mut BindingRegistry) -> Result<(), Str
         ("all_attacks_count_as_exerted", K::Flag(F::AllAttacksExerted), FLAG, TM::NONE),
         ("nearby_enemies_chilled_on_block", K::AilmentChance, FLAT, TM::CHILL),
     ])?;
+    // Crossbow bolts exclude grenade projectiles fired from a crossbow.
+    reg.register_single(
+        "crossbow_bolt_additional_number_of_targets_to_pierce",
+        vec![modifier(
+            T::Player,
+            K::Projectile(P::Pierces),
+            FLAT,
+            TM::ATTACK | TM::CROSSBOW,
+            TM::GRENADE,
+            ValueExpr::Slot(0),
+            vec![],
+        )],
+    )?;
+    reg.register_single(
+        "ascendancy_spell_deja_vu_spell_%_chance_to_reoccur_an_additional_time",
+        vec![modifier(
+            T::Player,
+            K::SpellRepeatChance,
+            PERCENT,
+            TM::SPELL | TM::REPEATABLE,
+            TM::TRIGGERED | TM::CHANNEL | TM::INSTANT | TM::PROXY,
+            ValueExpr::Slot(0),
+            vec![],
+        )],
+    )?;
     for (id, key, kind, factor) in [
         ("mana_reservation_efficiency_-2%_per_1", K::Unmodeled, INC, -2.),
         ("max_fortification_+1_per_5", K::PhysDamageReduction, (M::Cap, U::Flat), 0.2),
@@ -602,6 +658,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         ("energy_shield_delay_-%", K::EsRechargeDelay, (M::Inc, U::NegatedPercent), TM::NONE),
         ("ward_regeneration_rate_+%", K::WardRegen, INC, TM::NONE),
         ("mana_regeneration_rate_+%_final_from_caster_weapon_runic_ward_socketable", K::ManaRegen, MORE, TM::NONE),
+        ("life_regeneration_rate_+%_final_from_zerips_serape", K::LifeRegen, MORE, TM::NONE),
         ("recover_ward_as_well_as_mana_from_mana_regeneration", K::Flag(F::ManaRegenAlsoWard), FLAG, TM::NONE),
         ("base_life_leech_from_any_attack_damage_permyriad", K::HitLeech, PERMYRIAD, TM::LIFE | TM::ATTACK),
         ("base_life_leech_from_all_spell_damage_permyriad", K::HitLeech, PERMYRIAD, TM::LIFE | TM::SPELL),
@@ -669,6 +726,7 @@ fn register_recovery_and_utility_stats(reg: &mut BindingRegistry) -> Result<(), 
         // Real defence/threshold/mitigation stats
         ("base_block_%_damage_taken", K::BlockDamageTakenPct, PERCENT, TM::NONE),
         ("base_all_damage_bypass_energy_shield_%", K::EsBypassPct, PERCENT, TM::NONE),
+        ("unique_body_armour_unfaltering_faith_damage_over_time_does_not_bypass_energy_shield", K::Flag(F::DotCannotBypassEs), FLAG, TM::NONE),
         ("chaos_damage_reduction_%_from_evasion_rating", K::ChaosDrFromEvasion, PERCENT, TM::CHAOS),
         ("elemental_damage_resistance_+%", K::Resist, INC, TM::ELEM),
         ("add_%_base_armour_on_equipment_to_stun_threshold", K::ArmourToStunThreshold, PERCENT, TM::NONE),
@@ -741,16 +799,21 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_attack_and_cast_speed_+%", K::Speed, INC, TM::MINION),
         ("minion_command_skill_skill_speed_+%", K::Speed, INC, TM::MINION | TM::COMMAND),
         ("minion_resummon_speed_+%", K::RevivalSpeed, INC, TM::MINION),
+        ("harvester_minion_resummon_speed_+%_final", K::RevivalSpeed, MORE, TM::MINION),
         ("minion_life_recovery_rate_+%", K::RecoveryRate, INC, TM::MINION | TM::LIFE),
         ("minion_skill_area_of_effect_+%", K::AreaOfEffect, INC, TM::MINION),
         ("minion_hit_damage_immobilisation_multiplier_+%", K::Buildup, INC, TM::MINION),
         ("minion_base_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::DAMAGING_AILMENT),
         ("minion_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::MINION),
         ("minion_chance_to_fire_1_additional_projectile_%_with_rollover", K::Unmodeled, PERCENT, TM::MINION),
-        ("minion_armour_break_physical_damage_%_dealt_as_armour_break", K::Unmodeled, PERCENT, TM::MINION),
+        ("minion_armour_break_physical_damage_%_dealt_as_armour_break", K::ArmourBreakFromDamage, PERCENT, TM::MINION | TM::PHYS),
         ("minion_melee_splash", K::Flag(F::MeleeSplash), FLAG, TM::MINION | TM::MELEE | TM::STRIKE),
         ("minions_are_gigantic_if_have_revived_recently", K::Unmodeled, FLAG, TM::MINION),
         ("base_minion_duration_+%", K::SkillDuration, INC, TM::MINION),
+        ("offering_life_+%", K::Life, INC, TM::OFFERING),
+    ])?;
+    reg.register_single("bone_offering_damage_taken_+%_final", vec![
+        modifier(T::Minion, K::DamageTaken, MORE, TM::MINION, TM::DOT, ValueExpr::Slot(0), vec![]),
     ])?;
     reg.register_single("temporary_minion_limit_+", vec![
         m(T::Player, K::ExtraLimit, FLAT, TM::MINION),
@@ -762,6 +825,8 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_resummon_speed_+%_if_all_active_minions_are_companions", K::RevivalSpeed, INC, TM::MINION, C::AllMinionsAreCompanions),
         ("companions_in_presence_base_resist_all_elements_%", K::Resist, PERCENT, TM::COMPANION | TM::ELEM, C::CompanionInPresence),
         ("companions_in_presence_base_chaos_damage_resistance_%", K::Resist, PERCENT, TM::COMPANION | TM::CHAOS, C::CompanionInPresence),
+        ("companions_you_control_gain_damage_+%_against_enemies_marked_by_you", K::Damage, INC, TM::COMPANION, C::EnemyMarked),
+        ("minion_damage_+%_while_you_have_at_least_two_different_active_offerings", K::Damage, INC, TM::MINION, C::TwoDifferentActiveOfferings),
     ])?;
     reg.register_single("minions_are_gigantic", [K::Life, K::Damage]
         .map(|key| modifier(T::Minion, key, MORE, TM::MINION, TM::NONE, ValueExpr::Const(20.), vec![])).into())?;
@@ -801,6 +866,10 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
     ])?;
     reg.register_single("ignite_proliferation_radius_15", vec![
         modifier(T::Player, K::IgniteSpreadRadius, FLAT, TM::IGNITE, TM::NONE, ValueExpr::Const(15.), vec![]),
+    ])?;
+    reg_all(reg, T::Player, &[
+        ("slams_create_jagged_ground_chance_%", K::JaggedGroundChance, PERCENT, TM::SLAM),
+        ("ignite_faster_burn_%_applies_to_ignite_proliferation_delay_ms", K::Flag(F::FasterBurnAppliesToSpread), FLAG, TM::IGNITE),
     ])?;
     reg_tagged(reg, T::Player, &[
         ("charm_gain_onslaught_during_effect", K::Flag(F::GrantOnslaught), FLAG, TM::NONE, C::CharmActive),
@@ -849,7 +918,6 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("enemies_you_ignite_wither_does_not_expire", K::Flag(F::WitherNeverExpires), FLAG, TM::WITHER, C::EnemyIgnited),
         ("critical_strike_damage_+%_against_enemies_with_fully_broken_armour", K::CritMult, INC, TM::NONE, C::EnemyArmourBroken),
         ("chance_to_intimidate_enemies_in_presence_on_killing_blow_%", K::IntimidateChance, PERCENT, TM::NONE, C::KilledRecently),
-        ("base_banner_life_regeneration_rate_per_minute_%_to_apply", K::LifeRegenPct, PER_MINUTE, TM::NONE, C::BannerPlanted),
         ("glory_generated_from_unique_monsters_+%_final", K::Glory(G::Power), MORE, TM::NONE, C::EnemyUnique),
         ("glory_skills_generate_x_glory_per_second_if_you_have_used_a_life_flask_recently", K::Glory(G::Second), FLAT, TM::NONE, C::UsedLifeFlaskRecently),
         ("skill_leylines_ward_degeneration_per_minute", K::ResourceLoss, PER_MINUTE, TM::WARD, C::OnLeyline),
@@ -861,7 +929,10 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("base_deflection_rating_%_of_evasion_rating", K::DeflectionRating, FLAT, TM::NONE, percent(SR::Evasion)),
         ("base_deflection_rating_%_of_armour", K::DeflectionRating, FLAT, TM::NONE, percent(SR::Armour)),
         ("break_armour_on_attack_hit_%_of_max_ward", K::ArmourBreakAmount, FLAT, TM::ATTACK, percent(SR::MaxWard)),
-        ("ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final", K::Armour, FLAT, TM::NONE, percent(SR::BodyArmour)),
+        ("armour_increased_by_uncapped_fire_resistance", K::Armour, INC, TM::NONE, per(SR::UncappedResist(D::Fire), 1.0)),
+        ("energy_shield_increased_by_uncapped_cold_resistance", K::EnergyShield, INC, TM::NONE, per(SR::UncappedResist(D::Cold), 1.0)),
+        ("evasion_rating_increased_by_uncapped_lightning_resistance", K::Evasion, INC, TM::NONE, per(SR::UncappedResist(D::Lightning), 1.0)),
+        ("ailment_threshold_increased_by_uncapped_chaos_resistance", K::AilmentThreshold, INC, TM::NONE, per(SR::UncappedResist(D::Chaos), 1.0)),
         ("gain_%_of_armour_on_equipped_items_as_guard_for_8_seconds_every_8_seconds", K::GuardPool, FLAT, TM::NONE, percent(SR::EquippedArmour)),
         ("combo_finisher_damage_+%_up_to_40%", K::Damage, INC, TM::COMBO, Tag::PerVar { var: V::Combo, div: 1., cap: Some(40.) }),
         ("damage_+%_per_combo_consumed", K::Damage, INC, TM::COMBO, Tag::per_var(V::Combo, 1.)),
@@ -879,11 +950,14 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("attack_skills_have_added_lightning_damage_equal_to_%_of_maximum_mana", K::Damage, PERCENT, TM::ATTACK | TM::LIGHTNING, percent(SR::MaxMana)),
         ("base_spirit_per_socketed_idol", K::Spirit, FLAT, TM::NONE, Tag::per_var(V::SocketedIdols, 1.)),
         ("reservation_efficiency_+%_of_skills_per_socketed_idol", K::ReservationEfficiency, INC, TM::NONE, Tag::per_var(V::SocketedIdols, 1.)),
+        ("resist_all_elements_%_per_socketed_non_idol_augment", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::SocketedNonIdolAugments, 1.)),
         ("resist_all_elements_%_per_socketed_rune", K::Resist, PERCENT, TM::ELEM, Tag::per_var(V::SocketedRunes, 1.)),
         ("recover_%_maximum_mana_on_charm_use", K::CharmRecovery, FLAT, TM::MANA, percent(SR::MaxMana)),
         ("you_gain_%_life_when_one_of_your_minions_is_revived", K::MinionReviveRecovery, FLAT, TM::LIFE, percent(SR::MaxLife)),
         ("charm_effect_+%_per_empty_charm_slot", K::CharmUtility, INC, TM::CHARM, per(SR::EmptyCharmSlots, 1.)),
+        ("maximum_life_+_per_charm", K::Life, FLAT, TM::NONE, per(SR::EquippedCharms, 1.)),
         ("maximum_life_+%_per_stackable_unique_jewel", K::Life, INC, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
+        ("spirit_+%_per_stackable_unique_jewel", K::Spirit, INC, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
         ("witchhunter_chance_to_explode_enemies_for_100%_of_life_as_physical", K::ExplodeOnKill(100), PERCENT, TM::PHYS, Tag::ScaleWhen(C::EnemyUndeadOrDemon, 2.0)),
     ])?;
     reg_tagged(reg, T::Minion, &[
@@ -923,22 +997,29 @@ fn register_skill_mechanics(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![Tag::Cond(C::EnemyFrozen, false)],
         )],
     )?;
-    let share = |dt| {
+    let weapon_share = |target, scope, dt| {
         mt(
-            T::AlliesInPresence,
+            target,
             K::Damage,
             PERCENT,
-            TM::ATTACK | TM::element_req(dt),
+            scope | TM::ATTACK | TM::element_req(dt),
             vec![percent(SR::MainHandDamage(dt))],
         )
     };
+    let nearby = |dt| weapon_share(T::AlliesInPresence, TM::NONE, dt);
     reg.register_single(
         "rally_allies_in_presence_gain_%_of_main_hand_weapon_damage",
-        vec![share(D::Physical)],
+        vec![nearby(D::Physical)],
     )?;
     reg.register_single(
         "aura_grant_%_base_main_hand_attack_damage_to_nearby_allies",
-        D::ALL.map(share).into(),
+        D::ALL.map(nearby).into(),
+    )?;
+    reg.register_single(
+        "weapon_damage_%_granted_to_companions",
+        D::ALL
+            .map(|dt| weapon_share(T::Minion, TM::COMPANION, dt))
+            .into(),
     )?;
     reg.register_single(
         "dark_effigy_fires_projectile_per_chaos_dot_on_enemy",
@@ -982,6 +1063,8 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         // Presentation, crafting, requirements and inventory only.
         "skill_specific_stat_description_mode",
         "skill_show_decay_indicator_when_enemies_have_X_decay",
+        "visual_hit_effect_physical_is_wind",
+        "active_skill_ignore_setting_aim_stance",
         // Initial skill settings do not specify the player's active minion count.
         "skill_desired_initial_amount",
         "skill_desired_amount_override",
@@ -1040,6 +1123,8 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "channel_start_lock_cancelling_scales_with_attack_speed",
         "channel_start_lock_cancelling_scales_with_cast_speed",
         "monster_no_life_es_scaling_from_rarity",
+        // `Mods.datc64: ExtraBlood` (`Stats.datc64`: Semantic 4): cosmetic gore VFX only.
+        "blood_price_extra_blood",
     ];
     // Warping runes only unlock crafting tags. Their bonded grants bind separately.
     for index in 1..=6 {
