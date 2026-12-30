@@ -463,18 +463,19 @@ pub(super) fn evaluate_minion(
         let rate = mv
             .for_target(TargetSel::Player)
             .base(ModKey::ManaWaveRegenPct, TagMask::NONE);
+        // The monster grants the wave geometry and duration independently of the summon's regen roll.
+        let wave_area = mv.mult(ModKey::AreaOfEffect, actor | TagMask::SPELL | TagMask::AREA);
+        let wave_dur = mv.mult(ModKey::SkillDuration, actor | TagMask::SPELL);
+        report.insert(
+            "mana_wave_radius_m".into(),
+            super::area_radius(radius_dm, wave_area),
+        );
+        report.insert(
+            "mana_wave_duration_seconds".into(),
+            dur_ms * wave_dur / 1000.,
+        );
         if rate > 0. {
-            let wave_area = mv.mult(ModKey::AreaOfEffect, actor | TagMask::SPELL | TagMask::AREA);
-            let wave_dur = mv.mult(ModKey::SkillDuration, actor | TagMask::SPELL);
             report.insert("mana_wave_mana_regen_rate_pct".into(), rate);
-            report.insert(
-                "mana_wave_radius_m".into(),
-                super::area_radius(radius_dm, wave_area),
-            );
-            report.insert(
-                "mana_wave_duration_seconds".into(),
-                dur_ms * wave_dur / 1000.,
-            );
         }
     }
     m.settle_defences(mv, build, actor, |name, val| {

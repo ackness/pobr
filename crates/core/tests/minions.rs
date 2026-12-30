@@ -2089,6 +2089,18 @@ fn offerings_scale_duration_life_effect_area_and_two_different_offerings() {
     approx(soul_row["offering_max_life"], spike_life(18.) * 1.3);
     approx(soul_row["offering_effect_mult"], 120.);
 
+    // A selected skill's unconsumed grant must not silently disappear into another Offering.
+    let mut isolated = soul.clone();
+    isolated.packets.push(skill_pkt(
+        "unrelated",
+        "ArcPlayer",
+        &[("offering_spells_effect_+%", 20.)],
+    ));
+    isolated.packet_targets.insert("unrelated".into(), 5);
+    let rejected = eval_pack(&pack, isolated, &[MainHandAvgHit]);
+    assert_rejected_stat(&rejected, "unexecuted_mod_key", "offering_spells_effect_+%");
+    approx(rejected.metrics[&MainHandAvgHit], 192.);
+
     let mut soul_area = soul.clone();
     add_stat(&mut soul_area, "area", "offering_area_of_effect_+%", 44.);
     assert_rejected_stat(
@@ -2257,6 +2269,17 @@ fn water_djinn_mana_wave_sacrifice_and_grim_feast() {
         r_djinn_scaled.metrics[&ManaRegen],
         r_djinn.metrics[&ManaRegen],
     );
+
+    let mut standalone = monster("WaterDjinn", 20, 2);
+    add_stat(
+        &mut standalone,
+        "wave_duration",
+        "base_minion_duration_+%",
+        25.,
+    );
+    let wave = checked(eval_pack(&pack, standalone, &[MinionAvgHit]));
+    assert!(!wave.skill_use.contains_key("mana_wave_mana_regen_rate_pct"));
+    approx(wave.skill_use["mana_wave_duration_seconds"], 5.);
 
     // Non-WaterDjinn build rejects water_djinn_mana_wave_mana_regeneration_rate_+%.
     djinn.active_minion = None;

@@ -579,6 +579,10 @@ impl<'a> ActorBuildCtx<'a> {
             || tags.contains(&ModTag::from(ConditionKey::TwoDifferentActiveOfferings))
         {
             if self.buffs.iter().any(|b| b.offering.is_some()) {
+                // Offering effect is consumed while projecting the buff. A leftover cannot scale it here.
+                if key == ModKey::BuffEffect || scope.is_src {
+                    return Applicability::Reject("unexecuted_mod_key");
+                }
                 return (key != ModKey::AreaOfEffect
                     || self
                         .buffs
