@@ -266,6 +266,45 @@ fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
 }
 
 #[test]
+fn wegame_charge_wording_uses_local_flask_rolls_only() {
+    use pobr_core::{LineDecode, SlotKind};
+    let (pack, zh, dec) = &*DATA;
+    let sample = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Knight"},
+    "equipments":[{"inventoryId":"Flask","baseType":"Ultimate Life Flask",
+    "explicitMods":["充能上限提高 40%","击败敌人时有 25% 的几率获得一点充能"]}],
+    "talent_tree":{"hashes":[]},"skills":[]}"#;
+    let imp = import_wegame_json(sample, pack, Some(zh), dec).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    let r = common::checked(common::eval_pack(pack, imp.build, &[]));
+    assert_eq!(r.flasks[0].max_charges, 105);
+    common::approx(r.flasks[0].on_use["charge_on_kill_pct"], 25.);
+    for (line, id, value) in [
+        ("充能上限降低 20%", "local_max_charges_+%", -20.),
+        ("无法回复魔力", "unique_local_flask_recovers_no_mana", 1.),
+        (
+            "使用技能时，该技能的预支花费每占生命上限 1%，获得 3 点充能",
+            "unique_local_flask_gain_x_charges_for_each_%_of_maximum_life_spent_on_upfront_skill_costs",
+            3.,
+        ),
+        (
+            "使用时消耗全部充能，获得血井，持续 8 秒",
+            "unique_local_flask_consumes_all_charges_on_use_to_grant_bloodwell_for_x_seconds",
+            8.,
+        ),
+    ] {
+        let LineDecode::Resolved(c) = dec.decode_line(line, None, SlotKind::Flask) else {
+            panic!("{line}")
+        };
+        assert_eq!(c.stat_ids, [id]);
+        common::approx(c.slots[0].value, value);
+    }
+    assert!(matches!(
+        dec.decode_line("充能上限提高 40%", None, SlotKind::Armour),
+        LineDecode::Unmatched { .. }
+    ));
+}
+
+#[test]
 fn wegame_keeps_flask_quality_without_mod_lines() {
     let (pack, zh, dec) = &*DATA;
     let sample = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Knight"},

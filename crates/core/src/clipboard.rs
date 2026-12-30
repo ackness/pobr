@@ -201,7 +201,40 @@ impl ClipboardDecoder {
         slot: SlotKind,
     ) -> LineDecode {
         // A single physical line may already contain a flattened description.
-        self.decode_with(raw_line, locale.into(), slot, self.by_lines.values())
+        let locale = locale.into();
+        let result = self.decode_with(raw_line, locale, slot, self.by_lines.values());
+        if !matches!(result, LineDecode::Unmatched { .. })
+            || !matches!(slot, SlotKind::Flask | SlotKind::Charm)
+            || locale.is_some_and(|lang| lang != LocaleCode::ZhCn)
+            || !raw_line.contains("充能")
+        {
+            return result;
+        }
+        // The China share uses 充能 where the locked flask templates say 能量球.
+        // Only accept an exact local charge roll, never an actor charge modifier.
+        let alias = raw_line
+            .replace("一点充能", "一个能量球")
+            .replace(" 点充能", " 个能量球")
+            .replace("充能上限", "能量球上限")
+            .replace("消耗全部充能", "消耗全部能量球");
+        if alias == raw_line {
+            return result;
+        }
+        let decoded =
+            self.decode_with(&alias, Some(LocaleCode::ZhCn), slot, self.by_lines.values());
+        if let LineDecode::Resolved(c) = &decoded
+            && let [id] = c.stat_ids.as_slice()
+            && matches!(
+                id.as_str(),
+                "local_max_charges_+%"
+                    | "local_%_chance_to_gain_flask_charge_on_kill"
+                    | "unique_local_flask_gain_x_charges_for_each_%_of_maximum_life_spent_on_upfront_skill_costs"
+                    | "unique_local_flask_consumes_all_charges_on_use_to_grant_bloodwell_for_x_seconds"
+            )
+        {
+            return decoded;
+        }
+        result
     }
 
     fn decode_with<'a>(
@@ -300,6 +333,8 @@ impl ClipboardDecoder {
                     local_defence,
                     slot == SlotKind::Unknown || slot.is_armour_or_shield() || !armour_local,
                     fits,
+                    slot == SlotKind::Flask
+                        && c.stat_ids.iter().all(|id| id.contains("local_flask_")),
                 )
             };
             let best = matches.iter().map(priority).max().unwrap();
