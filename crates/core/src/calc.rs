@@ -820,10 +820,9 @@ fn init_snapshot(
     pack: Option<&crate::GamePack>,
     skills: &crate::resolve::SkillInputs,
     ctx: TagMask,
-    charm_slots: f64,
     gate: &mut CoverageGate,
 ) -> StatSnapshot {
-    let mut initial = StatSnapshot::from_build(build, pack, charm_slots);
+    let mut initial = StatSnapshot::from_build(build, pack);
     if skills.is_detonation_hit
         || (pack.is_none()
             && crate::resolve::has_ci(&build.active_skill_types, "DetonatesAfterTime")
@@ -1213,14 +1212,15 @@ pub(crate) fn evaluate_pipeline(
 
     let ctx = build_skill_ctx(build, None);
     let pctx = PipelineCtx { build, pack, ctx };
-    let mut initial = init_snapshot(
-        build,
-        pack,
-        &skills,
-        ctx,
-        resolved.charm_slots,
-        &mut resolved.coverage_gate,
-    );
+    let mut initial = init_snapshot(build, pack, &skills, ctx, &mut resolved.coverage_gate);
+    // Reuse validated equipment so flasks and ambiguous charm slots cannot grant life.
+    initial.equipped_charms = flasks
+        .iter()
+        .filter(|f| f.slot == SlotKind::Charm)
+        .count()
+        .min(6) as f64;
+    initial.empty_charm_slots =
+        (resolved.charm_slots.clamp(0., 6.) - initial.equipped_charms).max(0.);
     let actors =
         actors::stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial, &skills.buffs);
     if let Some(hand) = actors

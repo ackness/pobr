@@ -18,7 +18,7 @@ use crate::clipboard::{ClipboardDecoder, LineDecode, MAX_CLIPBOARD_BYTES, MAX_CL
 use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
 use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
-use crate::rules::{ConditionKey, ScenarioVar, UnsupportedEntry};
+use crate::rules::{ConditionKey, UnsupportedEntry};
 use crate::types::{SlotKind, SourceDomain, SourcePacket};
 
 pub const MAX_WEGAME_BYTES: usize = 4 * 1024 * 1024;
@@ -1040,7 +1040,6 @@ pub fn import_wegame_json(
     };
     let mut jewels = BTreeMap::new();
     let (mut ruby, mut emerald, mut sapphire) = (false, false, false);
-    let mut grand_spectrums = 0usize;
     for (ji, entry) in jewel_arr.iter().enumerate() {
         let sock_id = str_field(entry, "socket_id");
         let slot_idx = sock_id
@@ -1095,11 +1094,6 @@ pub fn import_wegame_json(
                 Some("Sapphire" | "蓝宝石" | "藍寶石") => sapphire = true,
                 _ => {}
             },
-        }
-        let disp = clean_wegame_text(str_field(jewel, "display_name"));
-        if disp.contains("Grand Spectrum") || disp.contains("宏伟光谱") || disp.contains("宏偉光譜")
-        {
-            grand_spectrums += 1;
         }
         let is_ring = tt_entry.is_some_and(|e| e.get("radiusMin").is_some());
         let tt_radius = (!is_ring)
@@ -1229,12 +1223,6 @@ pub fn import_wegame_json(
         if active {
             build.scenario.conditions.insert(condition);
         }
-    }
-    if grand_spectrums > 0 {
-        build
-            .scenario
-            .vars
-            .insert(ScenarioVar::GrandSpectrumCount, grand_spectrums as f64);
     }
 
     // WeGame reports the displayed level, including any bonus from linked supports.

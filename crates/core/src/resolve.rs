@@ -801,8 +801,24 @@ pub(crate) fn resolve_build_with_pack(
             ctx.unsup.log0("flask_quality", id, "orphan_flask_quality");
         }
     }
+    // Gear jewels are already active. Tree jewels count only after socket validation.
+    let mut spectra = ctx
+        .out
+        .packets
+        .iter()
+        .filter(|p| is_grand_spectrum(p, pack))
+        .map(|p| crate::augments::packet_item_owner(&p.instance_id.0).unwrap_or(&p.instance_id.0))
+        .collect::<BTreeSet<_>>()
+        .len();
     if has_tree_refs(ctx.out) {
-        ctx.resolve_passives();
+        spectra += ctx.resolve_passives();
+    }
+    if spectra > 0 {
+        ctx.out
+            .scenario
+            .vars
+            .entry(crate::ScenarioVar::GrandSpectrumCount)
+            .or_insert(spectra as f64);
     }
     equipment::count_corruption(ctx.out);
     for (id, node) in std::mem::take(&mut ctx.out.skill_nodes) {
@@ -1296,6 +1312,18 @@ fn is_player_jewel(p: &SourcePacket) -> bool {
     p.domain.slot() == SlotKind::Jewel && !p.instance_id.is_squire()
 }
 
+fn is_grand_spectrum(p: &SourcePacket, pack: &GamePack) -> bool {
+    is_player_jewel(p)
+        && p.provenance.unique != Some(false)
+        && p.slots.iter().any(|s| {
+            s.stat_id.ends_with("_per_stackable_unique_jewel")
+                && pack
+                    .stats
+                    .binary_search_by(|row| row.id.cmp(&s.stat_id))
+                    .is_ok()
+        })
+}
+
 fn is_voices_socket(node: &crate::pack::PassiveNodeRecord) -> bool {
     node.is_jewel_socket && node.id.starts_with("voices_jewel_slot")
 }
@@ -1556,7 +1584,7 @@ impl<'a> ResolveCtx<'a> {
         BTreeSet::new()
     }
 
-    fn resolve_passives(&mut self) {
+    fn resolve_passives(&mut self) -> usize {
         let pack = self.pack;
         let mut overrides = dedup_node_overrides(
             self.out.passive_variant_overrides.iter().copied(),
@@ -1882,6 +1910,7 @@ impl<'a> ResolveCtx<'a> {
             attr_slots,
             None,
         );
+        let mut spectra = 0;
         for (gid, mut pkts) in std::mem::take(&mut self.out.socketed_jewels) {
             if !active.contains(&gid) {
                 continue;
@@ -1901,6 +1930,7 @@ impl<'a> ResolveCtx<'a> {
                     equipment::scale_item(pack, p, pct, false);
                 }
             }
+            spectra += usize::from(pkts.iter().any(|p| is_grand_spectrum(p, pack)));
             self.out.packets.extend(pkts);
         }
         self.emit(
@@ -1909,6 +1939,7 @@ impl<'a> ResolveCtx<'a> {
             rj_slots,
             None,
         );
+        spectra
     }
 
     fn resolve_equipped_bases(&mut self) {

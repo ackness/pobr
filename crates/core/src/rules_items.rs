@@ -956,7 +956,9 @@ fn register_conditional_and_scaling_stats(reg: &mut BindingRegistry) -> Result<(
         ("recover_%_maximum_mana_on_charm_use", K::CharmRecovery, FLAT, TM::MANA, percent(SR::MaxMana)),
         ("you_gain_%_life_when_one_of_your_minions_is_revived", K::MinionReviveRecovery, FLAT, TM::LIFE, percent(SR::MaxLife)),
         ("charm_effect_+%_per_empty_charm_slot", K::CharmUtility, INC, TM::CHARM, per(SR::EmptyCharmSlots, 1.)),
+        ("maximum_life_+_per_charm", K::Life, FLAT, TM::NONE, per(SR::EquippedCharms, 1.)),
         ("maximum_life_+%_per_stackable_unique_jewel", K::Life, INC, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
+        ("spirit_+%_per_stackable_unique_jewel", K::Spirit, INC, TM::NONE, Tag::per_var(V::GrandSpectrumCount, 1.0)),
         ("witchhunter_chance_to_explode_enemies_for_100%_of_life_as_physical", K::ExplodeOnKill(100), PERCENT, TM::PHYS, Tag::ScaleWhen(C::EnemyUndeadOrDemon, 2.0)),
     ])?;
     reg_tagged(reg, T::Minion, &[

@@ -524,6 +524,7 @@ pub enum StatRef {
     MaxWard,
     DetonationTime,
     EmptyCharmSlots,
+    EquippedCharms,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

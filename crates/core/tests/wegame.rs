@@ -1626,4 +1626,51 @@ fn wegame_1_0_tree_jewel_sinister_rarity_radius_grants_and_noncombat_lines() {
         nc_imp.build.import_unsupported
     );
     assert!(nc_imp.build.radius_jewel_grants.is_empty());
+
+    // Each allocated Grand Spectrum counts once regardless of the localized display name.
+    let jewel = |slot: u32, name: &str, line: &str| {
+        serde_json::json!({
+            "socket_id": format!("PassiveJewel_{slot}"),
+            "jewel": {"name": name, "display_name": "聚光之石", "rarity": 3,
+                      "mod_descriptions": [{"type": 0, "values": [line]}]},
+        })
+    };
+    let ruby = "每块聚光之石使生命上限提高 2%";
+    let spectrum_and_charms = serde_json::json!({
+        "format": "wegame", "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [
+            {"inventoryId": "Helm", "typeLine": "猎者兜帽", "frameType": 3,
+             "explicitMods": [{"description": "每有一个[Charm|咒符]，+46 生命上限"}]},
+            {"inventoryId": "Amulet", "typeLine": "日曜项链", "frameType": 2,
+             "implicitMods": [{"description": "+50 [Spirit|精魂]"}]},
+            {"inventoryId": "Flask", "typeLine": "真银咒符", "frameType": 1, "x": 2},
+            {"inventoryId": "Flask", "typeLine": "抗毒咒符", "frameType": 1, "x": 3},
+            {"inventoryId": "Flask", "typeLine": "终极生命药剂", "frameType": 1, "x": 0}
+        ],
+        "talent_tree": {"hashes": [41263, 28475]},
+        "jewel_data": [
+            jewel(3, "红玉", ruby),
+            jewel(7, "绿宝石", "每个镶嵌的聚光之石使[Spirit|精魂]提高 2%"),
+            jewel(0, "红玉", ruby)
+        ]
+    });
+    let gs_imp =
+        import_wegame_json(&spectrum_and_charms.to_string(), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        gs_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        gs_imp.build.import_unsupported
+    );
+    let mut sess = Session::open_with_pack(gs_imp.build, pack.clone()).unwrap();
+    let rep2 = common::checked(sess.eval(&[MaxLife, Spirit]));
+    // 2 equipped charms -> +92 flat life; 2 active Grand Spectrums (unallocated PassiveJewel_0 excluded) -> +4% life and +4% spirit.
+    common::approx(rep2.metrics[&MaxLife], (base_life + 92.) * 1.04);
+    common::approx(rep2.metrics[&Spirit], 50. * 1.04);
+
+    // Removing the Emerald Grand Spectrum in PassiveJewel_7 (28475) drops count from 2 -> 1 (+2% life, +0% spirit).
+    sess.apply_patch(&pobr_core::BuildPatch::RemoveJewel { graph_id: 28475 });
+    let rep1 = common::checked(sess.eval(&[MaxLife, Spirit]));
+    common::approx(rep1.metrics[&MaxLife], (base_life + 92.) * 1.02);
+    common::approx(rep1.metrics[&Spirit], 50.);
 }

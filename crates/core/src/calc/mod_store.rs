@@ -61,6 +61,7 @@ pub(crate) struct StatSnapshot {
     pub focus_es: f64,
     pub boots_gloves_helmet_req_str: f64,
     pub empty_charm_slots: f64,
+    pub equipped_charms: f64,
     pub indomitable_will: bool,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
@@ -180,15 +181,6 @@ pub(super) fn is_belt_packet(pkt: &crate::SourcePacket, slot: SlotKind, pack_loa
         || (!pack_loaded && entity.is_empty())
 }
 
-fn count_empty_charm_slots(build: &BuildSpec, charm_slots: f64) -> f64 {
-    let equipped_charms = build
-        .equipped_bases
-        .iter()
-        .filter(|(slot, _)| *slot == SlotKind::Charm)
-        .count() as f64;
-    (charm_slots.clamp(0., 6.) - equipped_charms).max(0.)
-}
-
 #[inline]
 pub(super) fn uses_frenzy_on_use(tags: &[ModTag]) -> bool {
     tags.iter().any(|t| {
@@ -213,11 +205,7 @@ pub(crate) fn cannot_ambush(build: &BuildSpec) -> bool {
 }
 
 impl StatSnapshot {
-    pub(crate) fn from_build(
-        build: &BuildSpec,
-        pack: Option<&crate::GamePack>,
-        charm_slots: f64,
-    ) -> Self {
+    pub(crate) fn from_build(build: &BuildSpec, pack: Option<&crate::GamePack>) -> Self {
         let mut conditions = build.scenario.conditions.clone();
         apply_support_majority_conds(build, &mut conditions);
         let started_shapeshifted = conditions.contains(&ConditionKey::Shapeshifted);
@@ -269,7 +257,6 @@ impl StatSnapshot {
             block_chance: build.base_block_chance,
             wielded: [SlotKind::WeaponMain, SlotKind::WeaponOff].map(|s| weapon_context(build, s)),
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
-            empty_charm_slots: count_empty_charm_slots(build, charm_slots),
             dual_wielding: build.weapons.len() >= 2,
             started_shapeshifted,
             is_sand_disk: build.is_sand_disk,
@@ -371,6 +358,7 @@ impl StatSnapshot {
             S::MaxWard => self.max_ward,
             S::DetonationTime => self.detonation_time,
             S::EmptyCharmSlots => self.empty_charm_slots,
+            S::EquippedCharms => self.equipped_charms,
         }
     }
 

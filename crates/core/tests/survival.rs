@@ -5251,3 +5251,73 @@ fn global_defence_and_resource_bindings_scale_and_gate_cleanly() {
     );
     assert_values(util, [(EsRechargeRateMult, 150.)]);
 }
+
+#[test]
+fn charm_life_and_spectrum_bonuses_scale_converted_spirit() {
+    let mut pools = passive_build(
+        "base",
+        &[
+            ("maximum_life_+_per_charm", 46.),
+            ("maximum_life_+%", 25.),
+            ("base_spirit", 100.),
+            ("ascendancy_beidats_will_spirit_+_per_X_maximum_life", 25.),
+        ],
+    );
+    pools.base_life = 1000.;
+    pools.equipped_bases.push((
+        SlotKind::Flask,
+        "Metadata/Items/Flasks/FourFlaskLife1".into(),
+    ));
+    assert_pack(pools.clone(), [(MaxLife, 1250.), (Spirit, 150.)]);
+    for i in 1..=3 {
+        pools.equipped_bases.push((
+            SlotKind::Charm,
+            format!("Metadata/Items/Flasks/FourCharm{i}"),
+        ));
+    }
+    let mut invalid = pools.clone();
+    invalid.equipped_bases.push((
+        SlotKind::Charm,
+        "Metadata/Items/Flasks/FourFlaskLife2".into(),
+    ));
+    let bad = pack_eval(invalid, &[MaxLife]);
+    assert_reason(&bad, "slot_mismatch");
+    approx(bad.metrics[&MaxLife], 1422.5);
+    let mut ambiguous = pools.clone();
+    ambiguous
+        .equipped_bases
+        .push(ambiguous.equipped_bases[1].clone());
+    let conflict = pack_eval(ambiguous, &[MaxLife]);
+    assert_reason(&conflict, "ambiguous_flask_base");
+    approx(conflict.metrics[&MaxLife], (1000. + 2. * 46.) * 1.25);
+
+    let jewel = |id: &str, stat: &str| {
+        let mut p = common::item_pkt(id, SlotKind::Jewel, &[(stat, 2., false)]);
+        p.provenance.unique = Some(true);
+        p
+    };
+    let life = "maximum_life_+%_per_stackable_unique_jewel";
+    pools.packets.extend([
+        jewel("wg_gear_jewel:2:0:global", life),
+        jewel("import_item_7_0_1", life),
+        jewel("import_item_8_0_2", "spirit_+%_per_stackable_unique_jewel"),
+        // A second line on the same item must not introduce another owner.
+        jewel(
+            "import_item_8_1_3",
+            "elemental_resistance_%_per_stackable_unique_jewel",
+        ),
+    ]);
+    // 1138 base, 25% + 12% Life, then 62 Spirit from Beidat and 6% increased Spirit.
+    assert_pack(
+        pools.clone(),
+        [
+            (MaxLife, 1138. * 1.37),
+            (Spirit, 162. * 1.06),
+            (FireRes, 6.),
+        ],
+    );
+    pools.packets.push(jewel("import_squire_ignored", life));
+    let report = pack_eval(pools, &[MaxLife, Spirit]);
+    approx(report.metrics[&MaxLife], 1138. * 1.37);
+    approx(report.metrics[&Spirit], 162. * 1.06);
+}

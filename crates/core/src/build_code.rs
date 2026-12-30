@@ -315,7 +315,9 @@ pub(crate) fn import_build_xml(
             }
         }
         if slot == SlotKind::Jewel && base_pat == "/Jewels/" {
-            grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
+            if sink.decoder.is_none() {
+                grand_spectrums += usize::from(is_grand_spectrum_text(raw));
+            }
             raw.lines().take(5).for_each(&mut record_color);
         }
         let pkt_start = build.packets.len();
@@ -467,7 +469,9 @@ pub(crate) fn import_build_xml(
         } else {
             raw.lines().take(5).for_each(&mut record_color);
         }
-        grand_spectrums += usize::from(raw.contains("Grand Spectrum"));
+        if sink.decoder.is_none() && build.allocated_passives.contains(&nid) {
+            grand_spectrums += usize::from(is_grand_spectrum_text(raw));
+        }
         sink.decode_item(
             &mut build,
             ItemSource::TreeJewel(nid),
@@ -1019,6 +1023,10 @@ pub(crate) fn base_matches_pat(br: &crate::pack::BaseItemRecord, pat: &str) -> b
         }
     });
     ok && (neg.is_empty() || !br.id.contains(neg))
+}
+
+fn is_grand_spectrum_text(raw: &str) -> bool {
+    raw.contains("Grand Spectrum") || raw.contains("聚光之石") || raw.contains("巨光譜")
 }
 
 fn parse_squire_slot(name: &str) -> Option<SlotKind> {

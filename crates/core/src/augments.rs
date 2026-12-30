@@ -1020,7 +1020,7 @@ fn apply_chakra_tattoos(
 }
 
 // Extract the per-item owner prefix for multi-packet importer and UI sources.
-fn packet_item_owner(id: &str) -> Option<&str> {
+pub(crate) fn packet_item_owner(id: &str) -> Option<&str> {
     if let Some(rest) = id.strip_prefix("import_item_") {
         let (item_id, suffix) = rest.split_once('_')?;
         return (!item_id.is_empty() && !suffix.is_empty())
