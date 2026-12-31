@@ -560,6 +560,10 @@ export function OverviewPanel() {
             )}
           </div>
         ) : null}
+
+        <div className="surface-card p-[var(--space-panel)]">
+          <CliInstall />
+        </div>
       </div>
     </div>
   );

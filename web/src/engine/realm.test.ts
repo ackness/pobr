@@ -746,9 +746,9 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
       });
       expect(env.dom.localStorage.getItem(DEFAULT_REALM_STORAGE_KEY)).toBe("cn");
 
-      // Settings categories switch cleanly between General, Appearance, and Developer.
+      // Settings categories switch cleanly between General, Appearance, CLI / Agent, and Developer.
       const tabs = Array.from(env.container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-      expect(tabs.map((el) => el.textContent?.trim())).toEqual(["General", "Appearance", "Developer"]);
+      expect(tabs.map((el) => el.textContent?.trim())).toEqual(["General", "Appearance", "CLI / Agent", "Developer"]);
       expect(env.container.textContent).not.toContain("Theme Preset");
 
       await act(async () => {
@@ -759,6 +759,11 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
 
       await act(async () => {
         tabs[2].click();
+      });
+      expect(env.container.textContent).toContain("Install PoBR CLI");
+
+      await act(async () => {
+        tabs[3].click();
       });
       expect(env.container.textContent).toContain("Developer mode");
       expect(env.container.textContent).not.toContain("Optional Remote API Endpoint");

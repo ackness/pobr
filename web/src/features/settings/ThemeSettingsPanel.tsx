@@ -7,6 +7,7 @@ import {
   RotateCcwIcon,
   SunIcon,
   TerminalIcon,
+  WrenchIcon,
 } from "lucide-react";
 import { useBuild } from "../../engine/BuildProvider";
 import { normalizeApiBase } from "../../engine/httpAdapter";
@@ -31,7 +32,7 @@ import {
 } from "../../components/ui/SegmentedControl";
 import { Switch } from "../../components/ui/Switch";
 
-type SettingsSection = "general" | "appearance" | "developer";
+type SettingsSection = "general" | "appearance" | "cli" | "developer";
 
 const modeIcons = { dark: MoonIcon, light: SunIcon, system: MonitorIcon };
 
@@ -43,12 +44,13 @@ const PRESET_SWATCHES: Record<ThemeSettings["preset"], string> = {
 
 const NAV_ITEMS: readonly {
   id: SettingsSection;
-  labelKey: "settings.tab.general" | "settings.tab.appearance" | "settings.tab.developer";
+  labelKey: "settings.tab.general" | "settings.tab.appearance" | "settings.tab.cli" | "settings.tab.developer";
   icon: typeof GlobeIcon;
 }[] = [
   { id: "general", labelKey: "settings.tab.general", icon: GlobeIcon },
   { id: "appearance", labelKey: "settings.tab.appearance", icon: PaletteIcon },
-  { id: "developer", labelKey: "settings.tab.developer", icon: TerminalIcon },
+  { id: "cli", labelKey: "settings.tab.cli", icon: TerminalIcon },
+  { id: "developer", labelKey: "settings.tab.developer", icon: WrenchIcon },
 ];
 
 export default function ThemeSettingsPanel() {
@@ -259,6 +261,12 @@ export default function ThemeSettingsPanel() {
             </section>
           )}
 
+          {section === "cli" && (
+            <section className="space-y-4" aria-label={t("settings.tab.cli")}>
+              <CliInstall />
+            </section>
+          )}
+
           {section === "developer" && (
             <section className="space-y-4" aria-label={t("settings.developerHeading")}>
               <div className="flex items-start justify-between gap-4 rounded-app border border-border/80 bg-surface-raised/40 p-3.5">
@@ -282,36 +290,33 @@ export default function ThemeSettingsPanel() {
               </div>
 
               {developerMode && (
-                <div className="space-y-4">
-                  <Field>
-                    <FieldLabel>{t("settings.apiBase")}</FieldLabel>
-                    <form className="flex gap-2" onSubmit={(event) => {
-                      event.preventDefault();
-                      if (normalized === null) return;
-                      setEndpoint(normalized);
-                      setApiBase(normalized);
-                    }}>
-                      <Input
-                        value={endpoint}
-                        aria-invalid={normalized === null}
-                        autoComplete="off"
-                        onValueChange={setEndpoint}
-                        placeholder="http://127.0.0.1:8787"
-                        spellCheck={false}
-                      />
-                      <Button type="submit" disabled={normalized === null}>{t("settings.apiSave")}</Button>
-                    </form>
-                    <FieldDescription>{t(normalized === null ? "settings.apiInvalid" : "settings.apiBaseHint")}</FieldDescription>
-                    {endpoint === apiBase && (
-                      <p role="status" className="text-xs wrap-anywhere">
-                        {healthState.status === "offline"
-                          ? <span className="text-negative">{engineLabel} · {healthState.error}</span>
-                          : engineLabel}
-                      </p>
-                    )}
-                  </Field>
-                  <CliInstall />
-                </div>
+                <Field>
+                  <FieldLabel>{t("settings.apiBase")}</FieldLabel>
+                  <form className="flex gap-2" onSubmit={(event) => {
+                    event.preventDefault();
+                    if (normalized === null) return;
+                    setEndpoint(normalized);
+                    setApiBase(normalized);
+                  }}>
+                    <Input
+                      value={endpoint}
+                      aria-invalid={normalized === null}
+                      autoComplete="off"
+                      onValueChange={setEndpoint}
+                      placeholder="http://127.0.0.1:8787"
+                      spellCheck={false}
+                    />
+                    <Button type="submit" disabled={normalized === null}>{t("settings.apiSave")}</Button>
+                  </form>
+                  <FieldDescription>{t(normalized === null ? "settings.apiInvalid" : "settings.apiBaseHint")}</FieldDescription>
+                  {endpoint === apiBase && (
+                    <p role="status" className="text-xs wrap-anywhere">
+                      {healthState.status === "offline"
+                        ? <span className="text-negative">{engineLabel} · {healthState.error}</span>
+                        : engineLabel}
+                    </p>
+                  )}
+                </Field>
               )}
             </section>
           )}

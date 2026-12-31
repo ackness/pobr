@@ -339,6 +339,7 @@ export const messages = {
   "settings.navLabel": ["Settings categories", "设置分类", "設定分類"],
   "settings.tab.general": ["General", "常规", "一般"],
   "settings.tab.appearance": ["Appearance", "外观", "外觀"],
+  "settings.tab.cli": ["CLI / Agent", "CLI / Agent", "CLI / Agent"],
   "settings.tab.developer": ["Developer", "开发者", "開發者"],
   "settings.mode": ["Color Mode", "色彩模式", "色彩模式"],
   "settings.mode.dark": ["Dark", "深色", "深色"],
