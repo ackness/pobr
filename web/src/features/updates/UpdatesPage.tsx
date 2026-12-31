@@ -3,7 +3,14 @@ import { useEffect } from "react";
 import { BrandMark } from "../../components/shared/BrandMark";
 import { LocaleSwitcher } from "../../components/shared/LocaleSwitcher";
 import { useI18n } from "../../i18n";
-import type { Release } from "./releases";
+import type { Locale } from "../../i18n/types";
+
+export interface Release {
+  version: string;
+  date: string;
+  anchor: string;
+  highlights: Partial<Record<Locale, string[]>>;
+}
 
 const changelog = "https://github.com/ackness/pobr/blob/master/CHANGELOG.md";
 
@@ -32,10 +39,8 @@ export function UpdatesPage({ releases }: { releases: Release[] }) {
             {t("updates.changelog")} <ArrowUpRightIcon className="size-4" aria-hidden="true" />
           </a>
         </div>
-        {releases.map(({ version, date, highlights }) => {
+        {releases.map(({ version, date, anchor, highlights }) => {
           const tag = `v${version}`;
-          // GitHub strips brackets and dots in "## [version] - date" and replaces both spaces with dashes.
-          const anchor = `${version.toLowerCase().replaceAll(".", "")}---${date}`;
           const language = highlights[locale] ? locale : "en";
           return (
             <article key={tag} id={tag} className="grid gap-3 border-b border-border py-6 sm:grid-cols-[10rem_1fr] sm:gap-6">

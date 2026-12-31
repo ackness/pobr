@@ -1,8 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/globals.css";
-import { UpdatesPage } from "./features/updates/UpdatesPage";
-import type { Release } from "./features/updates/releases";
+import { UpdatesPage, type Release } from "./features/updates/UpdatesPage";
 import { I18nProvider } from "./i18n";
 import { ThemeProvider } from "./theme/ThemeProvider";
 

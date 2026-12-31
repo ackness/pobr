@@ -1,5 +1,6 @@
-"""Tests for deterministic Rust test sharding and cross-runner WASM fingerprinting."""
+"""Tests for release notes, Rust test sharding and WASM fingerprinting."""
 
+from contextlib import chdir
 import os
 from pathlib import Path
 import runpy
@@ -7,8 +8,62 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+release = runpy.run_path(str(ROOT / "scripts/release.py"))
 sharding = runpy.run_path(str(ROOT / "scripts/ci-rust-tests.py"))
 fingerprint = runpy.run_path(str(ROOT / "scripts/wasm-fingerprint.py"))
+
+
+class ReleaseNotes(unittest.TestCase):
+    log = """## [Unreleased]
+### Highlights
+- draft
+## [0.2.0-rc.2] - 2026-12-29
+### Highlights
+- first
+- second
+### 更新要点
+- 简体
+### 更新重點
+- 繁體
+### Breaking changes
+- migration
+### Fixed
+- 修复细节
+## [0.2.0-rc.1] - 2026-12-27
+### Added
+- old details
+## [0.1.14] - 2026-12-25
+### Highlights
+- previous
+"""
+
+    def notes(self, text):
+        with tempfile.TemporaryDirectory() as temp, chdir(temp):
+            Path("CHANGELOG.md").write_text(text, encoding="utf-8")
+            return release["notes"]("0.2.0-rc.2")
+
+    def test_only_selected_bullets_reach_github_and_the_web(self):
+        current, previous = release["updates"](self.log)
+        self.assertEqual(current["highlights"], {"en": ["first", "second"], "zh-CN": ["简体"], "zh-TW": ["繁體"]})
+        self.assertEqual(previous["version"], "0.1.14")
+        self.assertEqual(previous["highlights"], {"en": ["previous"]})
+        notes = self.notes(self.log.replace("\n", "\r\n"))
+        self.assertEqual([line for line in notes.splitlines() if line.startswith("- ")],
+                         ["- first", "- second", "- 简体"])
+        self.assertIn("https://github.com/ackness/pobr/blob/v0.2.0-rc.2/CHANGELOG.md#020-rc2---2026-12-29", notes)
+
+    def test_incomplete_or_ambiguous_release_is_rejected(self):
+        for invalid in (
+            self.log.replace("### Highlights", "### Added"),
+            self.log.replace("### 更新要点", "### Other"),
+            self.log.replace("- 简体", "- English"),
+            self.log.replace("- first", "first"),
+            self.log.replace("### 更新重點", "### 更新要点"),
+            self.log.replace("### Breaking changes", "### Changes"),
+            self.log + self.log,
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(SystemExit):
+                self.notes(invalid)
 
 
 class RustTestSharding(unittest.TestCase):

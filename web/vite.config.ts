@@ -1,10 +1,9 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleApiRequest } from "./public/_worker.js";
-import { readReleases } from "./src/features/updates/releases";
 
 function apiProxyPlugin(): Plugin {
   const middleware = (
@@ -84,7 +83,10 @@ function apiProxyPlugin(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), apiProxyPlugin()],
   define: {
-    __POBR_RELEASES__: JSON.stringify(readReleases(readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8"))),
+    __POBR_RELEASES__: execFileSync("python3", ["-I", "scripts/release.py", "updates"], {
+      cwd: new URL("../", import.meta.url),
+      encoding: "utf8",
+    }).trim(),
   },
   build: {
     // Separate from pre-404.html /assets/* URLs that edge or browser caches could hold as immutable text/html.

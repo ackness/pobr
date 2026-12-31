@@ -19,5 +19,5 @@ description = "Fetch and verify the locked runtime"
 run = "python3 -I scripts/prepare-data.py"
 
 [tasks."release:preflight"]
-description = "Verify release version, bilingual CHANGELOG section, and pinned data lock"
+description = "Verify version, highlights and data lock, then preview the GitHub Release notes"
 run = "python3 -I scripts/release.py preflight"

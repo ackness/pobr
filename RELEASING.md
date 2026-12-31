@@ -18,7 +18,7 @@ Check the run commit before proceeding. The workflow tests the application, buil
 | Push to `master` or manual **Contribution checks** | Same gate plus the data, WASM and Web archives | None |
 | Manual **Release** with deployment disabled | Checked release bundle and `SHA256SUMS` | None |
 | Manual **Release** with deployment enabled | Same bundle, deployed under the production lock | [pobr.win](https://pobr.win) updates to the checked `master` revision |
-| Annotated version tag | Release bundle and matching bilingual changelog | GitHub Release or prerelease, according to the tag |
+| Annotated version tag | Release bundle, bilingual highlights and a link to the tagged changelog | GitHub Release or prerelease, according to the tag |
 
 [Contribution checks](.github/workflows/pr.yml) fan out the same stages defined in [scripts/check.sh](scripts/check.sh) across parallel runners and sharded Rust test jobs behind the required `PR gate` check, while `mise run check` runs the complete script locally. On GitHub, downloads use the pinned public data release and reuse verified caches (version tags force a fresh WASM build). Each job re-verifies cached inputs on every run. Keep credentials, raw build codes, backups and private benchmark files out of artifacts and logs.
 
@@ -26,12 +26,20 @@ Check the run commit before proceeding. The workflow tests the application, buil
 
 1. Confirm the application and any [data updates](docs/cross-repo-guide.md) have merged.
 2. On a separate `release/v0.x.y` branch, change only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md`. Set the workspace version without `v`. Run `mise exec -- cargo check --workspace --offline` with dependencies already cached. Confirm the lock diff contains only workspace version changes.
-3. Move the Unreleased entries into one `## [0.x.y] - YYYY-MM-DD` section. Include `### Breaking changes`, migration steps, known limitations and English and Simplified Chinese bullets. Start a fresh Unreleased section. The release workflow extracts the dated section verbatim.
-   For each release, select the most important changes to supported mechanics, calculations or compatibility. Write a few short, single-line plain-text bullets under `### Highlights`, with translations under `### 更新要点` and `### 更新重點`. The Web build takes these highlights from dated sections for `/updates` and links each version to its full GitHub changelog entry. Missing translations fall back to English.
-4. Run `mise run release:preflight`, `mise run check` and `mise exec -- actionlint .github/workflows/*.yml`. Review the diff, tags, archives and checksums. Merge the reviewed release PR with a merge commit. For a rehearsal, run **Release** on that branch with `deploy_site=false` (which also runs `scripts/release.py preflight`). Verify the run SHA before proceeding.
-5. With separate tag and publication approval, create an annotated tag on the reviewed merge commit. Check the version and existing remote tags first. Push only that new tag. Never move a published tag. A tag push triggers [Release](.github/workflows/release.yml).
+3. Move Unreleased into one `## [0.x.y] - YYYY-MM-DD` section in [CHANGELOG.md](CHANGELOG.md) and start a fresh Unreleased section. [Write the highlights](#write-the-highlights) in the same commit. Keep the full bilingual change list, `### Breaking changes`, migration steps and known limitations in that dated section.
+4. Run `mise run release:preflight`. Review the GitHub Release body printed below the version and data lock. Check the scope of any measurements, the upgrade impact and the link target. The tag-specific link becomes available once the tag exists.
+5. Run `mise run check` and `mise exec -- actionlint .github/workflows/*.yml`. Check the packaged `/updates` page against the same highlights in each language. Review the diff, tags, archives and checksums. Merge the reviewed release PR with a merge commit. For a rehearsal, run **Release** on that branch with `deploy_site=false` (which also runs `scripts/release.py preflight`). Verify the run SHA before proceeding.
+6. With separate tag and publication approval, create an annotated tag on the reviewed merge commit. Check the version and existing remote tags first. Push only that new tag. Never move a published tag. A tag push triggers [Release](.github/workflows/release.yml).
 
 The workflow checks the annotated tag object and peeled commit on the remote, membership in the fetched `master` history, the workspace and lock versions, and the bilingual notes, then attaches GitHub build provenance attestations (`actions/attest-build-provenance`) to `SHA256SUMS` before creating the GitHub Release. Only the publication job receives write access to Releases and attestations. The Pages step uses the existing Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Scope the token to the intended Pages account. No browser build needs either value.
+
+### Write the highlights
+
+Select the changes that most affect users. Aim for two to four short bullets describing newly supported mechanics, corrected calculations, data changes or compatibility. Call out removed features, migration requirements and accuracy limits when relevant. Keep PR lists and detailed setup instructions in the full changelog.
+
+Use one plain-text line per bullet, starting with `- `. Write the same points under `### Highlights` in English, `### 更新要点` in Simplified Chinese and `### 更新重點` in Traditional Chinese.
+
+[The release script](scripts/release.py) feeds both destinations. Preflight and tag publication require English and Simplified Chinese highlights. GitHub receives those two sections and a link to the full entry at the immutable tag. The Web build includes dated highlights in all three languages and falls back to English for a missing translation. Unreleased entries stay off the page. Publishing a tag leaves the live site unchanged until a [website deployment](#deploy-the-website).
 
 ## Inspect the candidate
 
@@ -48,7 +56,7 @@ Each native runner builds in parallel with the verification workflow and smoke-t
 
 ## Check the published downloads
 
-1. Confirm the release is public and the prerelease flag matches the version. Compare the tag target with the reviewed commit.
+1. Confirm the release is public and the prerelease flag matches the version. Compare the tag target with the reviewed commit. Check the bilingual summary against the preflight preview and follow the full changelog link to the correct version.
 2. Download the assets into a fresh directory, verify the checksums and compare them to the reviewed bundle. Run the [CLI example](docs/cli.md#import-and-calculate) and [local Web example](web/README.md#run-the-release-candidate) using this release’s filenames.
 3. In a separate documentation change, refresh the direct links in both [English](README.md) and [Simplified Chinese](README.zh-CN.md), the Web guide and any version-specific outputs. Keep historical links tied to their original tags. The [installer](install.sh) resolves published `v0.2+` releases dynamically from GitHub Releases by channel (`stable` for `vX.Y.Z`, `beta` for `-rc.*`/`-beta.*` and newer `stable`, `dev` for `-dev.*`/`-alpha.*`/`-nightly.*`/`-canary.*` and newer `beta`/`stable`), remembers the selected channel for subsequent in-place updates, skips redundant downloads when already current, prunes clean older version directories, and verifies `SHA256SUMS` for the resolved release, so no manual installer pin update is needed after publishing a tag.
 
@@ -56,7 +64,7 @@ Each native runner builds in parallel with the verification workflow and smoke-t
 
 The [production check](scripts/pages.sh) verifies the Pages project, domain and production branch and records the previous deployment ID in the run summary. The [release guard](scripts/release.py) checks the selected SHA against the current remote `master` before the build and again under the Pages deployment lock. If the branch advances, start a new manual Release. After upload, it retries up to 75 seconds until both the canonical production revision and the unauthenticated public `https://pobr.win/version.json` match the run SHA (and `/install-cli.sh` serves HTTP 200), stopping immediately on HTTP 403/429.
 
-Check the run summary, [live revision](https://pobr.win/version.json) and game patch. Import the [Arc example](docs/examples/arc.txt), switch languages and inspect **Calcs**. Confirm that the install command can be copied and that `/install-cli.sh` matches the reviewed source. Keep `/install.sh` [redirected to the original v0.1 script](web/public/_redirects) for existing lifecycle commands. Use synthetic data for public proxy checks.
+Check the run summary, [live revision](https://pobr.win/version.json) and game patch. Check the latest entry and GitHub link on [Updates](https://pobr.win/updates). Import the [Arc example](docs/examples/arc.txt), switch languages and inspect **Calcs**. Confirm that the install command can be copied and that `/install-cli.sh` matches the reviewed source. Keep `/install.sh` [redirected to the original v0.1 script](web/public/_redirects) for existing lifecycle commands. Use synthetic data for public proxy checks.
 
 If a run fails after upload, check the active deployment first. A failed verification can leave the new site live. To roll back after approval, open **Cloudflare → Workers & Pages → pobr-web → Deployments**, find the previous production ID recorded by the job and choose **Rollback to this deployment**. Verify the restored site, then fix forward on `master` and run Release again.
 
