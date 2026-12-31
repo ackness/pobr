@@ -1,6 +1,6 @@
 {
-  "tag": "data/1.0.1.2.2-5",
-  "sha256": "a566be92d9ac2ba6bf3f75ce5719878e499e1296d3f115f1ba74b61a5885da99",
-  "bytes": 25068001,
-  "facts_sha256": "ef4f09d61579028e9e229946f1fb02d4a175de87bbd6bb998d8675f7ac71b8b1"
+  "tag": "data/1.0.1.2.2-6",
+  "sha256": "4ae7607a618ab37b1afb9bcc5a6121015a30c22feaa9e9247583608a3b658014",
+  "bytes": 25275754,
+  "facts_sha256": "803abf12a384e613e3adf27f7795c6c1fe68146fe5cef38bc97f8063b91a78fc"
 }
