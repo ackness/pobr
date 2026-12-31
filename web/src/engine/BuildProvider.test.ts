@@ -3113,7 +3113,7 @@ test("duplicate buff conflicts stay fail-closed with source evidence across Web 
     slot: "Amulet",
     source: "Item:18:Oblivion Collar, Lament Amulet",
     sets: [true, false, false],
-    gems: [gem("HeraldOfIcePlayer", 14)],
+    gems: [gem("HeraldOfIcePlayer", 20)],
   };
   const set2TreeBuff: ParsedSkillGroup = {
     id: "g_tree_set2", ...groupDefaults,
@@ -3122,9 +3122,9 @@ test("duplicate buff conflicts stay fail-closed with source evidence across Web 
     gems: [gem("HeraldOfIcePlayer", 20)],
   };
   const expectedConflict = (g1: number, g2: number) => ({
-    instance_id: `duplicate_buff:HeraldOfIcePlayer:#${g1}[socket lv=18 q=0 sup=SupportTest] vs #${g2}[Amulet(Item:18:Oblivion Collar, Lament Amulet) lv=14 q=0 sup=none]`,
+    instance_id: `duplicate_buff:HeraldOfIcePlayer:#${g1}[socket lv=18 q=0 sup=SupportTest] vs #${g2}[Amulet(Item:18:Oblivion Collar, Lament Amulet) lv=20 q=0 sup=none]`,
     stat_id: "HeraldOfIcePlayer",
-    value: 14,
+    value: 20,
     reason: "conflicting_duplicate_buff",
   });
 
@@ -3216,6 +3216,18 @@ test("duplicate buff conflicts stay fail-closed with source evidence across Web 
   }));
   expect(tabs.a.build.import_unsupported?.[0]?.reason).toBe("conflicting_duplicate_buff");
   expect(tabs.a.build.import_unsupported?.[0]?.instance_id).toContain("SupportTest(lv=2");
+
+  // Lower-level unlinked Item: stubs are dominated by the configured socketed buff without conflict.
+  await edit(tabs.a.updateSkillGroup, "g_herald_item", (g) => ({
+    ...g,
+    gems: [gem("HeraldOfIcePlayer", 14)],
+  }));
+  expect(tabs.a.build.import_unsupported).toEqual([]);
+  expect(tabs.a.build.active_buffs).toEqual([["HeraldOfIcePlayer", 18]]);
+  expect(tabs.a.build.active_buff_supports).toEqual([
+    ["HeraldOfIcePlayer", "SupportTest"],
+    ["HeraldOfIcePlayer", "OtherSupport"],
+  ]);
 });
 
 test("setAttributeChoices updates multiple travel nodes in one undoable edit while preserving unlisted entries", async () => {

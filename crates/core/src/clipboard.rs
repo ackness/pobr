@@ -827,7 +827,17 @@ fn match_template(
     skills: Option<&BTreeMap<String, u16>>,
     notables: Option<&BTreeMap<String, (u32, String)>>,
 ) -> Option<Vec<Option<f64>>> {
-    let mut rest = norm.strip_prefix(tpl.literals[0].as_str())?;
+    let first = tpl.literals[0].as_str();
+    let is_historic = tpl
+        .ids
+        .iter()
+        .any(|id| matches!(id.as_str(), HISTORIC_OVERRIDE_1 | HISTORIC_OVERRIDE_2));
+    let mut rest = norm.strip_prefix(first).or_else(|| {
+        let trimmed = first.trim_end();
+        (is_historic && trimmed != first && !trimmed.is_ascii())
+            .then(|| norm.strip_prefix(trimmed))
+            .flatten()
+    })?;
     if tpl.placeholder_indices.is_empty() {
         return rest.is_empty().then(|| vec![None; tpl.ids.len()]);
     }

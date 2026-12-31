@@ -726,8 +726,10 @@ impl<'a> ItemDecodeSink<'a> {
             return Ok(None);
         };
         let mut rows = dec.decode_rows(text, None, slot, |i| {
-            mods.get(i)
-                .is_some_and(|m| !m.bonded && m.continues && m.row == mods[i - 1].row + 1)
+            i > 0
+                && mods
+                    .get(i)
+                    .is_some_and(|m| !m.bonded && m.continues && m.row == mods[i - 1].row + 1)
                 && item.is_none_or(|(_, _, n, _)| i != n)
         })?;
         // Named sockets supply Bonded stats at evaluation time; drop matched single- and multi-line entries.

@@ -340,6 +340,7 @@ pub struct Session {
     registry: &'static BindingRegistry,
     build: BuildSpec,
     pack: Option<Arc<GamePack>>,
+    mod_affinity_index: Arc<std::sync::OnceLock<crate::resolve::affinity::ModAffinityIndex>>,
     group_context: Option<GroupLinkContext>,
     tracks_socketed_supports: bool,
 }
@@ -370,6 +371,7 @@ impl Session {
             registry: RULES.as_ref().map_err(Clone::clone)?,
             build,
             pack,
+            mod_affinity_index: Arc::new(std::sync::OnceLock::new()),
             group_context,
             tracks_socketed_supports,
         })
@@ -447,7 +449,14 @@ impl Session {
             }
         }
         let skills = self.pack.as_deref().map_or_default(|pack| {
-            resolve_build_with_pack(build.to_mut(), pack, self.registry, &mut extra, trace)
+            resolve_build_with_pack(
+                build.to_mut(),
+                pack,
+                &self.mod_affinity_index,
+                self.registry,
+                &mut extra,
+                trace,
+            )
         });
         if let Err(reason) = build.scenario.remaining_armour() {
             extra.log0("scenario", "enemy_armour_removed", reason);

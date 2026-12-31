@@ -2556,4 +2556,43 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
             .count(),
         2
     );
+
+    // 3. Fail-closed affinity counterexamples: untagged Rare Wand (`法术伤害总增` + `+魔力上限`,
+    //    overlapping zero-tag `MoreSpellDamageAndManaOnWeapon*`) and untagged Rare Sword
+    //    (`+命中值` + `暴击率提高`, overlapping zero-tag `AlloyAccuracyCritChanceHybrid1`) MUST
+    //    stay `ambiguous_affinity_tags` rather than failing open.
+    for (base_type, mods, choice) in [
+        ("凋零法杖", vec!["法术伤害总增 17%", "+30 魔力上限"], 8.0),
+        ("阔剑", vec!["+350 命中值", "暴击率提高 7%"], 12.0),
+        ("阔剑", vec!["+350 命中值", "暴击率提高 7%"], 15.0),
+    ] {
+        let mut doc = run_wg(serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": "战士" },
+            "equipments": [{
+                "inventoryId": "Weapon",
+                "baseType": base_type,
+                "frameType": 2,
+                "explicitMods": mods
+            }]
+        }));
+        assert_eq!(doc.summary.unmatched_item_lines, 0);
+        doc.build.packets.push(pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId("conq_counterexample".into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot: pobr_core::SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
+                value: choice,
+                is_local: false,
+            }],
+            provenance: Default::default(),
+        });
+        let rep = common::eval_pack(pack, doc.build, &[MaxLife]);
+        assert!(!rep.complete);
+        common::assert_reason(&rep, "ambiguous_affinity_tags");
+    }
 }

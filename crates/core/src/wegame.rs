@@ -20,7 +20,7 @@ use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
 use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
 use crate::rules::{ConditionKey, UnsupportedEntry};
-use crate::types::{SlotKind, SourceDomain, SourcePacket, StatSlot};
+use crate::types::{SlotKind, SourceDomain, SourcePacket};
 
 pub const MAX_WEGAME_BYTES: usize = 4 * 1024 * 1024;
 
@@ -397,46 +397,6 @@ impl<'a> WeGameImport<'a> {
         self.pack.passive(gid)?.is_keystone.then_some(gid)
     }
 
-    fn has_historic_override_prefix(raw: &str) -> bool {
-        [
-            "一个被抑制的核心天赋技能变为",
-            "一個被征服的核心天賦成為",
-            "One Conquered Notable Passive Skill becomes ",
-        ]
-        .iter()
-        .any(|p| raw.starts_with(p))
-    }
-
-    fn resolve_historic_notable_override(&self, raw: &str) -> Option<u32> {
-        const PREFIXES: &[&str] = &[
-            "一个被抑制的核心天赋技能变为",
-            "一個被征服的核心天賦成為",
-            "One Conquered Notable Passive Skill becomes ",
-        ];
-        let target = PREFIXES
-            .iter()
-            .find_map(|p| raw.strip_prefix(p))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())?;
-        let is_proven_historic = |gid: u32| {
-            self.pack
-                .passive(gid)
-                .filter(|p| p.is_notable && p.id.starts_with("AbyssJewelHistoricOverrideNotable_"))
-        };
-        if let Some((key, display)) = parse_bracket_token(target) {
-            let &gid = self.passive_by_id.get(key)?;
-            let passive = is_proven_historic(gid)?;
-            let name_matches = display.eq_ignore_ascii_case(&passive.name)
-                || self.passive_by_name.get(display) == Some(&gid);
-            return name_matches.then_some(gid);
-        }
-        if target.contains(['[', ']']) {
-            return None;
-        }
-        let gid = self.resolve_passive_by_name(target)?;
-        is_proven_historic(gid).map(|p| p.graph_id)
-    }
-
     fn decode_mod_lines<'s>(
         &mut self,
         lines: impl IntoIterator<Item = &'s str>,
@@ -462,7 +422,6 @@ impl<'a> WeGameImport<'a> {
         let mut results = Vec::new();
         let mut to_decode = Vec::new();
         let mut local = Vec::new();
-        let mut historic_overrides = 0u8;
         for raw in raw_entries {
             // Named sockets supply Bonded stats at evaluation time; skip whole multi-line entries.
             if has_augments
@@ -525,28 +484,6 @@ impl<'a> WeGameImport<'a> {
                     _ => None,
                 }) {
                     anoints.push(gid);
-                    continue;
-                }
-                // Preserve both native override slots for the alternate-tree exclusion.
-                if matches!(context, ModContext::Tree(_))
-                    && Self::has_historic_override_prefix(sub.trim())
-                {
-                    if historic_overrides < 2
-                        && let Some(gid) = self.resolve_historic_notable_override(sub.trim())
-                    {
-                        historic_overrides += 1;
-                        local.push(StatSlot {
-                            stat_id: format!(
-                                "local_historic_jewel_override_1_conquored_notable_to_passive_hash_{historic_overrides}"
-                            ),
-                            value: f64::from(gid),
-                            is_local: true,
-                        });
-                    } else {
-                        results.push(LineDecode::Unmatched {
-                            raw_line: sub.trim().to_owned(),
-                        });
-                    }
                     continue;
                 }
                 // Keep native keyword links until the decoder has broken any template ties.

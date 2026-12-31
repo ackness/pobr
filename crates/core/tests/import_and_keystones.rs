@@ -12949,4 +12949,108 @@ fn pob2_omitted_defaults_and_wrapper_skill_alignment() {
         assert_eq!(sl, Some((gem.to_owned(), 19)));
         assert_eq!(eff.as_deref(), expected, "mismatch for {gem}");
     }
+
+    // 4. Dominated Item: buff stub edge cases (audit regressions):
+    //    (a) Selected non-`projects_buff()` curse (`DespairPlayer`) does NOT dominate an unlinked
+    //        `Item:` copy of `DespairPlayer` (so the item buff is preserved rather than dropped).
+    let selected_curse = data.build(
+        r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true"><Gem skillId="DespairPlayer" level="20" enabled="true"/></Skill>
+  <Skill enabled="true" source="Item:1:Ring"><Gem skillId="DespairPlayer" level="14" enabled="true"/></Skill>
+</SkillSet></Skills></PathOfBuilding2>"#,
+    );
+    assert!(
+        selected_curse
+            .active_buffs
+            .iter()
+            .any(|(id, lv)| id == "DespairPlayer" && *lv == 14),
+        "expected item-granted DespairPlayer to stay active: {:?}",
+        selected_curse.active_buffs
+    );
+    assert!(selected_curse.import_unsupported.is_empty());
+
+    //    (b) Same-group multi-gem `Item:` group (lv14 dominated + lv20 conflicting) alongside a
+    //        socketed lv18 copy MUST still emit `conflicting_duplicate_buff`.
+    let multi_gem_item = data.build(
+        r#"<PathOfBuilding2><Build level="90" className="Witch" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true"><Gem skillId="ArcPlayer" level="20" enabled="true"/></Skill>
+  <Skill enabled="true"><Gem skillId="HeraldOfAshPlayer" level="18" enabled="true"/></Skill>
+  <Skill enabled="true" source="Item:1:Amulet">
+    <Gem skillId="HeraldOfAshPlayer" level="14" enabled="true"/>
+    <Gem skillId="HeraldOfAshPlayer" level="20" enabled="true"/>
+  </Skill>
+</SkillSet></Skills></PathOfBuilding2>"#,
+    );
+    assert!(
+        multi_gem_item
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff" && u.stat_id == "HeraldOfAshPlayer"),
+        "expected lv20 item gem to conflict with lv18 socketed gem: {:?}",
+        multi_gem_item.import_unsupported
+    );
+
+    //    (c) Standalone banner pool with `EnduringLegacyReservationPlayer`: lower-level unlinked
+    //        `Item:` banner stub is dominated by the linked standalone copy without conflict.
+    let standalone_banner = data.build(
+        r#"<PathOfBuilding2><Build level="90" className="Mercenary" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true"><Gem skillId="ArcPlayer" level="20" enabled="true"/></Skill>
+  <Skill enabled="true">
+    <Gem skillId="EnduringLegacyReservationPlayer" level="20" enabled="true"/>
+    <Gem skillId="WarBannerReservationPlayer" level="20" enabled="true"/>
+  </Skill>
+  <Skill enabled="true">
+    <Gem skillId="WarBannerReservationPlayer" level="18" enabled="true"/>
+    <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1" enabled="true"/>
+  </Skill>
+  <Skill enabled="true" source="Item:1:Body">
+    <Gem skillId="WarBannerReservationPlayer" level="14" enabled="true"/>
+  </Skill>
+</SkillSet></Skills></PathOfBuilding2>"#,
+    );
+    assert!(
+        !standalone_banner
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff"),
+        "expected dominated standalone banner stub to suppress cleanly: {:?}",
+        standalone_banner.import_unsupported
+    );
+    assert_eq!(
+        standalone_banner
+            .standalone_banners
+            .get("WarBannerReservationPlayer")
+            .and_then(|b| b.level),
+        Some(18)
+    );
+
+    // 5. `export_build_code` uses effective weapon-set fallback when `active_weapon_set == 1`
+    //    while the selected main group & companion live on weapon set 2 (no `<PoBR>` delta).
+    let ws2_xml = r#"<PathOfBuilding2><Build level="90" className="Huntress" targetVersion="0_1" mainSocketGroup="1"/>
+<Items activeItemSet="1"><ItemSet id="1" useSecondWeaponSet="false"/></Items>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" set1="false" set2="true"><Gem skillId="SummonBeastPlayer" level="20" enabled="true"/></Skill>
+</SkillSet></Skills>
+<Config activeConfigSet="1"><ConfigSet id="1">
+  <Input name="companionInPresence" boolean="false"/>
+</ConfigSet></Config></PathOfBuilding2>"#;
+    let doc_ws2 = data.code(&encode_pob_xml(ws2_xml));
+    let mut meta_pre_fallback = doc_ws2.meta.clone().unwrap();
+    meta_pre_fallback.active_weapon_set = 1;
+    let reexported = data.export(BuildDocument {
+        build: doc_ws2.build.clone(),
+        meta: meta_pre_fallback,
+    });
+    let round_tripped = data.code(&reexported);
+    assert!(!round_tripped.meta.as_ref().unwrap().has_native_inputs);
+    assert!(
+        !round_tripped
+            .build
+            .scenario
+            .conditions
+            .contains(&CompanionInPresence)
+    );
 }

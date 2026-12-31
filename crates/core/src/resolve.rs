@@ -3,12 +3,13 @@
 //! Any unknown ID, duplicate weapon slot, or missing primary scaling row is recorded explicitly
 //! as an `UnsupportedEntry` (fail-closed).
 
-mod affinity;
+pub(crate) mod affinity;
 pub(crate) mod equipment;
 pub(crate) mod gems;
 pub(crate) mod reservation;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use crate::calc::buffs::{BuffInput, LocalBonuses, SupportBindings};
 use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
@@ -838,6 +839,7 @@ struct ResolveCtx<'a> {
     out: &'a mut BuildSpec,
     registry: &'a crate::BindingRegistry,
     pack: &'a GamePack,
+    mod_affinity_index: &'a OnceLock<affinity::ModAffinityIndex>,
     unsup: &'a mut Vec<UnsupportedEntry>,
     seen_ids: BTreeSet<SourceInstanceId>,
     forge: Option<Cadigan<'a>>,
@@ -858,6 +860,7 @@ pub(crate) struct SkillInputs {
 pub(crate) fn resolve_build_with_pack(
     out: &mut BuildSpec,
     pack: &GamePack,
+    mod_affinity_index: &OnceLock<affinity::ModAffinityIndex>,
     registry: &crate::BindingRegistry,
     unsup: &mut Vec<UnsupportedEntry>,
     trace: &mut SourceTrace,
@@ -868,6 +871,7 @@ pub(crate) fn resolve_build_with_pack(
         out,
         registry,
         pack,
+        mod_affinity_index,
         unsup,
         seen_ids: BTreeSet::new(),
         forge: None,
@@ -2360,6 +2364,7 @@ impl<'a> ResolveCtx<'a> {
         equipment::item_bonuses(pack, self.out, false, self.trace);
         self.resolve_affinities();
         self.resolve_resistance_mod_counts();
+        equipment::resolve_preapplied_explicit_magnitudes(self.out, self.trace);
         // Affinity tags belong to the native item roll, before socket multiplication.
         crate::augments::resolve_filled_sockets(self.out, pack);
         self.resolve_hand_wraps(&gear);

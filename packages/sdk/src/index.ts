@@ -274,6 +274,7 @@ export interface EvalReport {
   condition_sources?: Record<string, ScenarioSource>;
   linked_supports?: string[];
   skill_level?: [string, number];
+  active_skill_effect?: string;
   skill_use?: Record<string, number>;
   flasks?: FlaskReport[];
   buff_stats?: Record<string, Record<string, number>>;

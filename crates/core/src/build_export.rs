@@ -414,8 +414,7 @@ pub fn export_build_code(
     xml.push_str("/>");
     write_tree_items(&mut xml, b, m, m.ascendancy_id(pack, en)?, pack)?;
     write_skills(&mut xml, m, pack);
-    let has_companion =
-        m.has_active_companion_skill(pack, usize::from(m.active_weapon_set.saturating_sub(1)));
+    let has_companion = m.has_active_companion_skill(pack, m.effective_weapon_set());
     write_config(&mut xml, b, has_companion);
     write!(xml, "<Notes>{}</Notes>", text(&m.notes)).unwrap();
     (xml.len() <= MAX_DECODED_BYTES).ok_or("build XML too large")?;

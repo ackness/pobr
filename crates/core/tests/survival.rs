@@ -5419,10 +5419,12 @@ fn shapeshift_inherent_form_bonuses_and_effect_scaling() {
     approx(human.metrics[&StunThreshold], life);
     approx(human.metrics[&AilmentThreshold], life * 0.5);
 
-    // Wolf form: +30% increased Movement Speed when not Sprinting; drops while Sprinting.
+    // Wolf form: +30% increased Movement Speed when not Sprinting; drops while Sprinting,
+    // and exposes `ConditionKey::Sprinting` in `relevant_conditions`.
     let wolf = pack_eval(make("WolfShredPlayer"), &[MovementSpeed, Armour]);
     approx(wolf.metrics[&MovementSpeed], 130.);
     approx(wolf.metrics[&Armour], 1000.);
+    assert!(wolf.relevant_conditions.contains(&ConditionKey::Sprinting));
     let mut wolf_sprint = make("WolfShredPlayer");
     activate(&mut wolf_sprint, ConditionKey::Sprinting);
     let wolf_sprint_rep = pack_eval(wolf_sprint, &[MovementSpeed]);

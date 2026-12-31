@@ -298,6 +298,75 @@ function describeBuffGroupSource({ groupIdx, group, gem, supports }: BuffSource)
   return `#${groupIdx + 1}[${origin} lv=${gem.level} q=${gem.quality}${corruptTag} sup=${supTag}]`;
 }
 
+function isDominatedItemStub(cand: BuffSource, other: BuffSource): boolean {
+  return (
+    !!cand.group.source?.startsWith("Item:") &&
+    cand.supports.length === 0 &&
+    other.gem.level >= cand.gem.level &&
+    other.gem.quality >= cand.gem.quality &&
+    (!cand.gem.corrupted || !!other.gem.corrupted) &&
+    ((cand.gem.statSetIndex ?? 0) === 0 ||
+      (other.gem.statSetIndex ?? 0) === (cand.gem.statSetIndex ?? 0)) &&
+    (!cand.gem.skillMinion || cand.gem.skillMinion === other.gem.skillMinion) &&
+    (!cand.gem.skillMinion || cand.gem.skillMinionSkill === other.gem.skillMinionSkill)
+  );
+}
+
+function findDominatedItemBuffs(
+  activeEntries: ReadonlyArray<{
+    group: ParsedSkillGroup;
+    groupIdx: number;
+    effects: ReturnType<typeof groupEffects>;
+  }>,
+  rawMetaLinks: Readonly<Record<string, [string, number]>>,
+  catalog: CatalogIndex | null,
+  suppressed: ReadonlySet<string>,
+): Set<string> {
+  const byPool = new Map<string, Array<BuffSource & { gemIdx: number }>>();
+  for (const { group, groupIdx, effects: { owner, buffs, gems } } of activeEntries) {
+    const activeIds = activeSkillIds(gems);
+    const sortedLinks = group.gems
+      .filter((g) => g.enabled && g.isSupport && g.skillId)
+      .map(buffLinkLabel)
+      .sort();
+    for (const gem of buffs) {
+      const id = gem.skillId;
+      if (isGroupBuffSuppressed(suppressed, group.id, id)) continue;
+      const standalone = !!(rawMetaLinks[id] && rawMetaLinks[id][0] !== owner?.skillId);
+      if (standalone && !catalog?.skillById.get(id)?.types?.includes("Banner")) continue;
+      const poolKey = `${standalone ? "1" : "0"}:${id}`;
+      const list = byPool.get(poolKey) ?? [];
+      list.push({
+        groupIdx,
+        gemIdx: group.gems.indexOf(gem),
+        group,
+        gem,
+        supports: sortedLinks,
+        multi: activeIds.length > 1,
+      });
+      byPool.set(poolKey, list);
+    }
+  }
+  const dominated = new Set<string>();
+  for (const entries of byPool.values()) {
+    if (entries.length < 2) continue;
+    for (const cand of entries) {
+      const isDom = entries.some(
+        (other) =>
+          (other.groupIdx !== cand.groupIdx || other.gemIdx !== cand.gemIdx) &&
+          isDominatedItemStub(cand, other) &&
+          !(
+            isDominatedItemStub(other, cand) &&
+            (other.groupIdx > cand.groupIdx ||
+              (other.groupIdx === cand.groupIdx && other.gemIdx > cand.gemIdx))
+          ),
+      );
+      if (isDom) dominated.add(`${cand.groupIdx}:${cand.gemIdx}`);
+    }
+  }
+  return dominated;
+}
+
 function compareBuffSources(
   first: BuffSource,
   next: BuffSource,
@@ -347,7 +416,7 @@ export function syncSkillGroups(
   const socketed_skills: string[] = [], socketed_supports: string[] = [];
   const activeTreeNodes: Record<string, number> = {};
   const standaloneBanners = new Map<string, StandaloneBannerSpec>();
-  for (const { group, effects: { owner, gems, links, buffs } } of activeEntries) {
+  for (const { group, effects: { owner, gems, links } } of activeEntries) {
     if (!group.source) socketed_skills.push(...gems.map((g) => g.skillId));
     socketed_supports.push(...links);
     const treeMatch = group.source ? /^Tree:(\d+)$/.exec(group.source) : null;
@@ -357,10 +426,20 @@ export function syncSkillGroups(
       if (node <= 0xffff_ffff) activeTreeNodes[firstGem.skillId] = node;
     }
     const groupLinks = groupMetaLinks(owner, gems, catalog);
+    for (const [childId, metaHost] of Object.entries(groupLinks)) {
+      if (!isGroupBuffSuppressed(suppressed, group.id, childId)) {
+        rawMetaLinks[childId] = metaHost;
+      }
+    }
+  }
+  const dominatedItemBuffs = findDominatedItemBuffs(activeEntries, rawMetaLinks, catalog, suppressed);
+  for (const { group, groupIdx, effects: { owner, gems, links, buffs } } of activeEntries) {
+    const groupLinks = groupMetaLinks(owner, gems, catalog);
     const activeIds = activeSkillIds(gems);
     for (const gem of buffs) {
       const { skillId } = gem;
       if (isGroupBuffSuppressed(suppressed, group.id, skillId)) continue;
+      if (dominatedItemBuffs.has(`${groupIdx}:${group.gems.indexOf(gem)}`)) continue;
       if (
         !groupLinks[skillId] &&
         !standaloneBanners.has(skillId) &&
@@ -373,11 +452,6 @@ export function syncSkillGroups(
           ...(links.length ? { supports: [...links] } : {}),
           ...(activeIds.length > 1 ? { group_actives: activeIds } : {}),
         });
-      }
-    }
-    for (const [childId, metaHost] of Object.entries(groupLinks)) {
-      if (!isGroupBuffSuppressed(suppressed, group.id, childId)) {
-        rawMetaLinks[childId] = metaHost;
       }
     }
   }
@@ -455,6 +529,7 @@ export function syncSkillGroups(
     for (const gem of buffs) {
       const id = gem.skillId;
       if (isGroupBuffSuppressed(suppressed, group.id, id)) continue;
+      if (dominatedItemBuffs.has(`${groupIdx}:${group.gems.indexOf(gem)}`)) continue;
       const current = { groupIdx, group, gem, supports: sortedLinks, multi: activeIds.length > 1 };
       if (rawMetaLinks[id] && rawMetaLinks[id][0] !== owner?.skillId) {
         if (!catalog.skillById.get(id)?.types?.includes("Banner")) continue;
