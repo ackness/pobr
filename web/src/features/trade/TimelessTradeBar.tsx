@@ -48,17 +48,16 @@ export function TimelessTradeBar({
     locale === "zh-CN" ? item.cn : locale === "zh-TW" ? item.tw : item.en;
 
   return (
-    <div className="rounded-app-sm border border-border bg-bg/45 p-3 space-y-2">
+    <div className="border-t border-border/70 pt-3.5 space-y-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <SparklesIcon className="size-3.5 text-primary" aria-hidden="true" />
         <span className="font-medium text-fg">{t("tradePage.timelessHeading")}</span>
         <Badge variant="outline">{t("tradePage.timelessMetadataOnly")}</Badge>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         <label className="space-y-1">
           <span className="text-[0.6875rem] text-muted">{t("tradePage.timelessFamily")}</span>
           <NativeSelect
-            size="sm"
             aria-label={t("tradePage.timelessFamily")}
             value={value.family}
             onValueChange={(next) => {
@@ -82,7 +81,6 @@ export function TimelessTradeBar({
             <label className="space-y-1">
               <span className="text-[0.6875rem] text-muted">{t("tradePage.timelessConqueror")}</span>
               <NativeSelect
-                size="sm"
                 aria-label={t("tradePage.timelessConqueror")}
                 value={String(value.conquerorId)}
                 onValueChange={(v) => onChange({ ...value, conquerorId: Number(v) })}

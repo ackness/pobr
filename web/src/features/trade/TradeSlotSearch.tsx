@@ -511,7 +511,7 @@ export function TradeSlotSearch({
             />
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3.5">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
               <span className="text-[0.6875rem] text-muted">{t("tradePage.proposedFilters")}:</span>
               {!apiStats.length && !localConditions.length && !timelessFilter ? (
@@ -559,7 +559,7 @@ export function TradeSlotSearch({
 
           {searchError && <p role="alert" className="text-negative">{t(searchError)}</p>}
 
-          <details className="rounded-app-sm border border-border bg-bg/40 p-2.5">
+          <details className="border-t border-border/70 pt-3">
             <summary className="cursor-pointer font-medium text-fg-subtle">{t("tradePage.advancedToggle")}</summary>
             <div className="mt-2.5 space-y-2">
               <Textarea rows={3} maxLength={1048577} value={rawJson} onValueChange={setRawJson} placeholder={t("trade.paste")} />

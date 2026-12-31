@@ -116,8 +116,8 @@ export function TradeFilterPanels({
   return (
     <div className="space-y-4">
       {!isJewelMode && (
-        <div className="rounded-app-sm border border-border bg-bg/45 p-3 space-y-2">
-          <div className="font-medium text-fg-subtle">{t("tradePage.goalsHeading")}</div>
+        <div className="border-t border-border/70 pt-3.5 space-y-2">
+          <div className="text-xs font-medium text-fg-subtle">{t("tradePage.goalsHeading")}</div>
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
             {ALL_RESIST_METRICS.map((res) => (
               <label key={res} className="space-y-1 text-[0.6875rem] text-muted">
@@ -151,8 +151,8 @@ export function TradeFilterPanels({
       )}
 
       {!isJewelMode && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-          <div className="rounded-app-sm border border-border bg-bg/45 p-3 space-y-2">
+        <div className="border-t border-border/70 pt-3.5 grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-fg">{t("tradePage.mustHaveHeading")}</span>
               {deficitPending && (
@@ -235,7 +235,7 @@ export function TradeFilterPanels({
             )}
           </div>
 
-          <div className="rounded-app-sm border border-border bg-bg/45 p-3 space-y-2">
+          <div className="space-y-2 lg:border-l lg:border-border/60 lg:pl-4">
             <div className="flex items-center justify-between gap-2">
               <span className="font-medium text-fg">{t("tradePage.equippedModsHeading")}</span>
               {equippedMods.length > 0 && (
@@ -290,7 +290,7 @@ export function TradeFilterPanels({
       )}
 
       {/* Searchable stat filter input (EN / zh-CN / zh-TW / pinyin, IME-safe Enter) */}
-      <div className="rounded-app-sm border border-border bg-bg/45 p-3 space-y-2.5">
+      <div className="border-t border-border/70 pt-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="trade-stat-search" className="font-medium text-fg block">
             {t("tradePage.statSearchLabel")}

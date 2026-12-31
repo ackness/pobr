@@ -43,7 +43,7 @@ export function WeightedSumPanel({
   const activeCount = rows.filter((r) => r.enabled && r.weight > 0).length;
 
   return (
-    <div className="rounded-app-sm border border-border bg-bg/45 p-3 space-y-2.5">
+    <div className="border-t border-border/70 pt-3.5 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label className="inline-flex items-center gap-2 font-medium text-fg cursor-pointer">
           <input
@@ -60,7 +60,6 @@ export function WeightedSumPanel({
         </label>
         <div className="flex flex-wrap items-center gap-2">
           <NativeSelect
-            size="sm"
             aria-label={t("tradePage.weightedMetric")}
             value={metric}
             onValueChange={(v) => onMetricChange(v as WeightTargetMetric)}
@@ -72,7 +71,7 @@ export function WeightedSumPanel({
               </option>
             ))}
           </NativeSelect>
-          <Button size="sm" variant="outline" disabled={computing} onClick={onCompute}>
+          <Button variant="outline" disabled={computing} onClick={onCompute}>
             {computing && <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />}
             {t("tradePage.weightedCompute")}
           </Button>
