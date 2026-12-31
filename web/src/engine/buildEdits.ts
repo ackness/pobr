@@ -6,6 +6,7 @@ import { detectModLocale } from "./pobXmlMeta";
 import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
 import {
+  enabledActiveGem,
   groupProjectsBuff,
   isGroupActiveInSet,
   recordBuffOrder,
@@ -297,8 +298,22 @@ export function useBuildEdits(
       },
 
       setActiveMinion: (minion: [string, number, number] | null) => {
-        edit((next) => {
-          next.active_minion = minion;
+        updateStage((stage) => {
+          const build = { ...stage.build, active_minion: minion };
+          const skillGroups = stage.skillGroups?.map((group) => {
+            if (group.id !== stage.activeSkillGroupId) return group;
+            const selected = enabledActiveGem(group, catalog);
+            if (!selected || selected.skillId !== build.skill_level?.[0]) return group;
+            const owner = selected.sourceGem ?? selected;
+            const gems = group.gems.map((gem) => gem !== owner ? gem : {
+              ...gem,
+              skillMinion: minion?.[0],
+              skillMinionSkill: minion?.[2],
+              pobMinionKey: minion && gem.skillMinion === minion[0] ? gem.pobMinionKey : undefined,
+            });
+            return { ...group, gems };
+          });
+          return { ...stage, build, skillGroups };
         });
       },
 
@@ -348,6 +363,11 @@ export function useBuildEdits(
 
       setScenarioVar: (key: string, value?: number) => {
         commitBuild((prev) => {
+          if (value === undefined && (key === "current_mana" || key === "missing_mana_pct")) {
+            const next = cloneBuildSpec(prev);
+            delete next.scenario?.vars?.[key];
+            return next;
+          }
           const next = applyScenarioPatches(prev, [{ op: "set_scenario_var", var: key, value: value ?? 0 }]);
           if (!variableIsSet(key, value)) delete next.scenario?.vars?.[key];
           return next;

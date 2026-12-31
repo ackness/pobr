@@ -65,6 +65,7 @@ export const METRIC_GROUPS = [
     ]),
   ]],
   ["results.resourcesGroup", [
+    ...rows("integer", ["strength", "dexterity", "intelligence"]),
     ...rows("integer", ["spirit", "max_rage"]),
     ...rows("count", ["max_frenzy_charges", "max_power_charges", "max_endurance_charges"], [3]),
     ...rows("percent", ["charge_gen_chance"]),

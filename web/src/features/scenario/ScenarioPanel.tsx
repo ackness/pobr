@@ -159,7 +159,9 @@ export function ScenarioPanel() {
   );
   const vars = sc.vars ?? {};
   const isSet = (key: string) => variableIsSet(key, vars[key]);
-  const isCondActive = (key: ConditionKey) => activeConds.has(key) || derivedConds.has(key);
+  const manaDerived = (key: ConditionKey) => (key === "high_mana" || key === "on_low_mana") &&
+    evalReport?.condition_sources?.[key] === "derived";
+  const isCondActive = (key: ConditionKey) => derivedConds.has(key) || (!manaDerived(key) && activeConds.has(key));
   const activeVarCount = SCENARIO_VARS.filter(isSet).length;
   const activeCondCount = CONDITION_KEYS.filter(isCondActive).length;
   const totalActive = activeCondCount + activeVarCount;
@@ -200,11 +202,19 @@ export function ScenarioPanel() {
     bucket: "relevant" | "primary" | "extra",
   ) => {
     const { optional, max, step } = variableOptions(key);
+    const source = evalReport?.scenario_sources?.[key];
     return (
       <label key={key} className={`rounded-app-sm px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
         isSet(key) ? "bg-accent/50 ring-1 ring-primary/40" : "bg-surface-raised/55"
       }`}>
-        <span className="text-fg wrap-anywhere">{t(`var.${key}`)}</span>
+        <span className="text-fg wrap-anywhere">
+          {t(`var.${key}`)}
+          {source && (
+            <span className={source === "missing" ? "block text-warning" : "block text-muted"}>
+              {t(`scenario.source.${source}`)}
+            </span>
+          )}
+        </span>
         <Input
           ref={focus(key)}
           type="number" min={0} max={max} step={step}
@@ -224,10 +234,9 @@ export function ScenarioPanel() {
   };
 
   const renderConditionRow = (key: ConditionKey, className?: string) => {
-    const manual = activeConds.has(key);
-    const derived = derivedConds.has(key);
-    const autoOnly = derived && !manual;
-    const checked = manual || derived;
+    const autoOnly = manaDerived(key) || (derivedConds.has(key) && !activeConds.has(key));
+    const checked = isCondActive(key);
+    const source = evalReport?.condition_sources?.[key];
     return (
       <div
         key={key}
@@ -250,7 +259,7 @@ export function ScenarioPanel() {
           <Badge variant="primary" className="shrink-0 text-[0.6875rem]">
             {t("scenario.autoActive")}
           </Badge>
-        ) : null}
+        ) : source && <span className="text-muted text-xs">{t(`scenario.source.${source}`)}</span>}
       </div>
     );
   };

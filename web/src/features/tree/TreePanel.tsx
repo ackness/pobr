@@ -129,8 +129,7 @@ export function TreePanel() {
   const [selectedMetric, setMetric] = useState<MetricId>();
   const gate = evalReport?.coverage_gate;
   const { total: issues } = coverageCounts(gate);
-  const metrics = evalReport?.metrics;
-  const metric = selectedMetric ?? heroDamageMetric(metrics);
+  const metric = selectedMetric ?? heroDamageMetric(evalReport);
 
   const [cameraCmd, setCameraCmd] = useState<TreeCameraCommand>({ kind: "fitBuild" });
   const [hover, setHover] = useState<TreeHoverState | null>(null);

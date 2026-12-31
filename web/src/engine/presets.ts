@@ -6,6 +6,7 @@ import {
   type ScenarioSpec,
   type BuildSpec,
   type ArmourOverride,
+  type EvalReport,
   type MetricId,
   type SlotKind,
   type SourcePacket,
@@ -493,8 +494,11 @@ export function setPaperSlotPacket(
 }
 
 export function heroDamageMetric(
-  metrics: Partial<Record<MetricId, number>> | undefined,
+  report?: Pick<EvalReport, "metrics" | "unavailable_metrics"> | null,
 ): "combined_dps" | "minion_dps" {
+  const metrics = report?.metrics;
+  if (report?.unavailable_metrics?.combined_dps) return "combined_dps";
+  if (report?.unavailable_metrics?.minion_dps) return "minion_dps";
   return (metrics?.combined_dps ?? 0) < 1 && (metrics?.minion_dps ?? 0) > 0
     ? "minion_dps"
     : "combined_dps";
@@ -521,6 +525,8 @@ export function applyScenarioPatches(
       scenario.conditions = [...set];
     } else {
       (scenario.vars ??= {})[patch.var] = patch.value;
+      if (patch.var === "current_mana") delete scenario.vars.missing_mana_pct;
+      if (patch.var === "missing_mana_pct") delete scenario.vars.current_mana;
       const charge = ["power_charges", "frenzy_charges", "endurance_charges"].indexOf(patch.var);
       if (next.use_max_charges && charge >= 0) next.use_max_charges[charge] = false;
     }

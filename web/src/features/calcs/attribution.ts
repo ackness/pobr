@@ -166,15 +166,22 @@ export async function ablate(
   if (!probes.length || !metrics.length) return results;
   const batch = await evalBatch(probes.map((s) => s.patches), metrics, signal);
   signal.throwIfAborted();
-  if (!batch || batch.complete.length !== probes.length ||
+  if (!batch) return null;
+  const unavailable = new Set(batch.unavailable_indices);
+  if (batch.complete.length !== probes.length ||
       batch.values.length !== probes.length * batch.metric_ids.length ||
-      !batch.values.every(Number.isFinite) || metrics.some((m) => !batch.metric_ids.includes(m))) {
+      !batch.values.every(Number.isFinite) ||
+      [...unavailable].some((i) => !Number.isInteger(i) || i < 0 || i >= batch.values.length) ||
+      metrics.some((m) => !batch.metric_ids.includes(m))) {
     return null;
   }
   probes.forEach((source, i) => {
-    const deltas = Object.fromEntries(metrics.map((m) => [
-      m, batch.values[i * batch.metric_ids.length + batch.metric_ids.indexOf(m)] - report.metrics[m]!,
-    ]));
+    const deltas: Partial<Record<MetricId, number>> = {};
+    for (const m of metrics) {
+      const base = report.metrics[m];
+      const index = i * batch.metric_ids.length + batch.metric_ids.indexOf(m);
+      if (base !== undefined && !unavailable.has(index)) deltas[m] = batch.values[index] - base;
+    }
     results.set(source, {
       complete: report.complete && batch.complete[i],
       addedUnsupported: batch.added_unsupported_counts?.[i] ?? 0,

@@ -53,6 +53,8 @@ export const REASON_LABELS: Record<string, [string, string, string]> = {
   no_damaging_action: ["The selected skill deals no damage", "所选技能不造成伤害", "所選技能不造成傷害"],
   missing_control_source: ["No hit can build up this effect", "没有能累积此效果的击中", "沒有能累積此效果的擊中"],
   missing_skill_target: ["No skill to modify", "缺少可应用的技能", "缺少可套用的技能"],
+  missing_buff_source: ["No eligible buff source", "缺少可生效的增益来源", "缺少可生效的增益來源"],
+  missing_mark_source: ["No matching Mark", "缺少对应的印记", "缺少對應的印記"],
   unexecuted_mod_key: ["Unmodeled mechanic", "机制未参与计算", "機制未參與計算"],
   inapplicable_support: ["No linked skill meets this support's requirements", "没有符合该辅助要求的关联技能", "沒有符合該輔助需求的連結技能"],
   conflicting_support_types: ["The linked supports have conflicting skill requirements", "关联辅助的技能要求互相冲突", "連結輔助的技能需求互相衝突"],

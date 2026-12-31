@@ -1,8 +1,109 @@
+import { useCallback } from "react";
+import { Button } from "../../components/ui/Button";
 import { Input, NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { useBuild } from "../../engine/BuildProvider";
-import { CHARM_EVENTS, type ProjectilePath } from "../../engine/types";
+import { formatMetricValue } from "../../engine/format";
+import { useManualAnalysis } from "../../engine/useAnalysis";
+import { CHARM_EVENTS, type ProjectilePath, type ScenarioPatch } from "../../engine/types";
 import { useI18n } from "../../i18n";
+import { evaluateRows } from "../calcs/fullDps";
+
+const comparisonMetrics = ["main_hand_avg_hit", "hit_dps", "combined_dps"] as const;
+const elements = ["damage.light", "damage.cold", "damage.fire"] as const;
+const conflux = "ElementalConfluxPlayer";
+const freeze = "FreezingMarkPlayer";
+
+function DamageComparison({ mana = false }: { mana?: boolean }) {
+  const { t } = useI18n();
+  const { evalBatch, evalReport, build } = useBuild();
+  const stats = evalReport?.buff_stats;
+  const mark = stats?.[freeze];
+  const duration = build.scenario?.active_mark === freeze && mark?.mark_activations === 1
+    ? undefined : mark?.mark_buff_seconds;
+  const delay = stats?.IntoTheBreachPlayer?.purple_flame_delay_seconds;
+  const hasConflux = stats?.[conflux]?.conflux_more_pct != null;
+  const { run, pending, data, error } = useManualAnalysis(useCallback(async (signal: AbortSignal) => {
+    const labels: string[] = [];
+    const patches: ScenarioPatch[][] = [];
+    const add = (label: string, vars: Record<string, number>) => {
+      labels.push(label);
+      patches.push(Object.entries(vars).map(([key, value]) => ({ op: "set_scenario_var", var: key, value })));
+    };
+    const rolls: number[] = [];
+    if (mana) {
+      for (const pct of [0, 35, 50, 64, 65, 100]) add(`${pct}%`, { missing_mana_pct: 100 - pct });
+    } else {
+      add(t("compare.colCurrent"), {});
+      if (duration != null) {
+        for (const age of new Set([0, 4, duration])) {
+          add(t("scenario.freezeAge", { age: +age.toFixed(3) }), { seconds_since_freezing_mark_activated: age });
+        }
+      }
+      if (delay != null) {
+        add(t("scenario.purpleCount", { count: 0 }), { purple_flames: 0 });
+        const ready = { seconds_since_purple_flame_pickup: delay };
+        for (const count of [1, 5, 10]) {
+          add(t("scenario.purpleCount", { count }), { purple_flames: count, ...ready });
+        }
+        if (duration != null) {
+          add(t("scenario.freezePurple"), { seconds_since_freezing_mark_activated: 0, purple_flames: 10, ...ready });
+        }
+      }
+      if (hasConflux) {
+        add(t("scenario.meanBonus"), { conflux_element: 1 });
+        elements.forEach((element, index) => {
+          rolls.push(patches.length);
+          add(t(element), { conflux_element: index + 2 });
+        });
+      }
+    }
+    const rows = await evaluateRows(patches, evalBatch, signal, comparisonMetrics);
+    if (!rows) throw new Error(t("calcs.noBatch"));
+    const results = rows.map(({ values, complete }, i) => ({ label: labels[i], values, complete }));
+    if (rolls.length) {
+      // Average final outcomes separately from the engine's average modifier.
+      const outcomes = rolls.map((i) => rows[i]);
+      const values = comparisonMetrics.map((_, j) => {
+        let total = 0;
+        for (const row of outcomes) {
+          const value = row.values[j];
+          if (value === undefined) return undefined;
+          total += value;
+        }
+        return total / outcomes.length;
+      });
+      results.push({ label: t("scenario.meanResult"), values, complete: outcomes.every((r) => r.complete) });
+    }
+    return results;
+  }, [evalBatch, t, mana, duration, delay, hasConflux]));
+  if (!mana && duration == null && delay == null && !hasConflux) return null;
+  return (
+    <section className="surface-card p-[var(--space-panel)] space-y-3 text-xs">
+      <div className="flex items-center flex-wrap gap-3">
+        <Button size="sm" disabled={pending} onClick={() => void run()}>{t(mana ? "scenario.compareMana" : "scenario.compareBuffs")}</Button>
+        <span className="text-muted">{t(mana ? "scenario.manaHint" : "scenario.buffHint")}</span>
+      </div>
+      {error && <p role="alert" className="text-negative">{error}</p>}
+      {data && <div className="overflow-x-auto">
+        <table className="w-full text-right tabular-nums whitespace-nowrap">
+          <thead><tr className="text-muted">
+            <th scope="col" className="text-left">{t(mana ? "scenario.manaLevel" : "scenario.effect")}</th>
+            {comparisonMetrics.map((metric) => <th key={metric} scope="col" className="px-2">{t(`metric.${metric}`)}</th>)}
+          </tr></thead>
+          <tbody>{data.map((row, i) => (
+            <tr key={`${i}:${row.label}`} className="border-t border-border/60">
+              <th scope="row" className="text-left py-2">{row.label}
+                {!row.complete && <span className="ml-2 font-normal text-warning">{t("plan.incomplete")}</span>}
+              </th>
+              {row.values.map((v, j) => <td className="px-2" key={comparisonMetrics[j]}>{formatMetricValue(comparisonMetrics[j], v)}</td>)}
+            </tr>
+          ))}</tbody>
+        </table>
+      </div>}
+    </section>
+  );
+}
 
 export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref<HTMLSelectElement> | undefined }) {
   const { build, updateScenario, setScenarioVar, localizeSkill, catalog, evalReport, configField } = useBuild();
@@ -14,11 +115,13 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
   const marks = new Set(build.active_buffs?.map(([id]) => catalog?.skillById.get(id)?.secondary_effect ?? id)
     .filter((id) => catalog?.skillById.get(id)?.types?.includes("Mark")));
   if (sc.active_mark) marks.add(sc.active_mark);
-  const conflux = "ElementalConfluxPlayer";
   const path = sc.projectile;
   const invalid = issues?.some((u) => u.reason === "impossible_projectile_path");
   const shot = (change: ProjectilePath) => updateScenario({ projectile: { ...path, ...change } });
   return <>
+    {(evalReport?.skill_use?.pact_fire_gain_pct != null ||
+      evalReport?.scenario_sources?.current_mana === "missing") && <DamageComparison mana />}
+    <DamageComparison />
     {marks.size > 0 && (
       <label className="flex items-center gap-3 text-xs text-fg">
         {t("scenario.activeMark")}
@@ -29,13 +132,24 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
         </NativeSelect>
       </label>
     )}
+    {(needs("random_gain_element") || sc.vars?.random_gain_element != null || evalReport?.relevant_vars?.includes("random_gain_element")) && (
+      <label className="flex items-center gap-3 text-xs text-fg">
+        {t("var.random_gain_element")}
+        <NativeSelect size="sm" ref={focus("random_gain_element")} value={sc.vars?.random_gain_element ?? ""}
+          onValueChange={(value) => setScenarioVar("random_gain_element", Number(value) || undefined)}>
+          <option value="">{t("scenario.unknownDrops")}</option>
+          {(["damage.fire", "damage.cold", "damage.light"] as const).map((label, index) =>
+            <option key={label} value={index + 1}>{t(label)}</option>)}
+        </NativeSelect>
+      </label>
+    )}
     {(needs("conflux_element") || sc.vars?.conflux_element != null || build.active_buffs?.some(([id]) => id === conflux)) && (
       <label className="flex items-center gap-3 text-xs text-fg">
         {localizeSkill(conflux)} · {t("var.conflux_element")}
         <NativeSelect size="sm" ref={focus("conflux_element")} value={sc.vars?.conflux_element ?? ""}
           onValueChange={(value) => setScenarioVar("conflux_element", Number(value) || undefined)}>
           <option value="">{t("scenario.unknownDrops")}</option>
-          {(["scenario.meanBonus", "damage.light", "damage.cold", "damage.fire"] as const).map((label, i) =>
+          {(["scenario.meanBonus", ...elements] as const).map((label, i) =>
             <option key={label} value={i + 1}>{t(label)}</option>)}
         </NativeSelect>
       </label>

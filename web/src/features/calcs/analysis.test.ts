@@ -214,6 +214,15 @@ test("no selection, missing batch API and malformed rows never produce a zero or
   expect(batch).not.toHaveBeenCalled();
   const groups = damageGroups([group], null);
   expect(await fullDps(build, groups, batch, signal)).toBeNull();
+  const unknown = await fullDps(build, groups, async () => ({
+    metric_ids: [...DPS_COLUMNS].reverse(),
+    values: [0, 0, 0, 0, 0],
+    unavailable_indices: [0, 4],
+    complete: [false],
+    unsupported_counts: [1],
+  }), signal);
+  expect(unknown?.rows[0].values).toEqual([undefined, 0, 0, 0, undefined]);
+  expect(unknown?.total).toBeUndefined();
   expect(await fullDps(build, groups, async () => ({
     metric_ids: [...DPS_COLUMNS],
     values: [1],

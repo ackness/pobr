@@ -131,7 +131,7 @@ function MetricStrip({
 
   const { metrics, complete, issues, excluded } = state.data;
   const tone = coverageTone(complete, issues, excluded);
-  const hero = heroDamageMetric(metrics);
+  const hero = heroDamageMetric(state.data);
   const resValues = [
     ["F", metrics.fire_res, "text-[#f97316]"],
     ["C", metrics.cold_res, "text-[#38bdf8]"],
@@ -475,7 +475,7 @@ export function BuildCardGrid({
       const state = states.get(entry.id) ?? { status: "idle" as const };
       const heroDps =
         state.status === "ready"
-          ? (state.data.metrics[heroDamageMetric(state.data.metrics)] ?? -1)
+          ? (state.data.metrics[heroDamageMetric(state.data)] ?? -1)
           : -1;
       const passiveCount =
         stage.build.allocated_passives?.filter((id) => !isReward(id)).length ?? 0;

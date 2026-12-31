@@ -86,8 +86,13 @@ export function useEvaluation(
   }, [apiBase, health.run]);
 
   const evalSpec = useCallback(
-    (spec: BuildSpec, signal?: AbortSignal) =>
-      adapter.eval(spec, selectEvalMetrics(spec), signal),
+    async (spec: BuildSpec, signal?: AbortSignal) => {
+      const report = await adapter.eval(spec, selectEvalMetrics(spec), signal);
+      if (!report.unavailable_metrics) return report;
+      const metrics = { ...report.metrics };
+      for (const key of Object.keys(report.unavailable_metrics) as MetricId[]) delete metrics[key];
+      return { ...report, metrics };
+    },
     [adapter],
   );
 
