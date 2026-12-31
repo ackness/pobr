@@ -8,10 +8,26 @@ import {
 } from "../../engine/timeless";
 import { useI18n } from "../../i18n";
 
+type Locale = ReturnType<typeof useI18n>["locale"];
+
 export interface TimelessSearchSelection {
   family: "" | TimelessFamily;
   conquerorId: number;
   seed: string;
+}
+
+export function formatTimelessSelectionLabel(
+  selection: TimelessSearchSelection,
+  locale: Locale,
+): string | null {
+  if (!selection.family) return null;
+  const spec = TIMELESS_FAMILIES[selection.family];
+  const pick = (item: { en: string; cn: string; tw: string }) =>
+    locale === "zh-CN" ? item.cn : locale === "zh-TW" ? item.tw : item.en;
+  const conq = spec.conquerors.find((c) => c.id === selection.conquerorId);
+  const base = conq ? `${pick(spec)} · ${pick(conq)}` : pick(spec);
+  const trimmed = selection.seed.trim();
+  return trimmed ? `${base} #${trimmed}` : base;
 }
 
 export function isTimelessSeedInvalid(selection: TimelessSearchSelection): boolean {

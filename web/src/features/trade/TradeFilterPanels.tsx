@@ -149,7 +149,7 @@ export function TradeFilterPanels({
               <span className="text-[0.6875rem] font-medium text-fg-subtle">
                 {t("tradePage.categoryWeaponHeading")}
               </span>
-              <Badge variant="primary">{t("tradePage.filterRemoteBadge")}</Badge>
+              <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <label className="space-y-1 text-[0.6875rem] text-muted">
@@ -206,7 +206,7 @@ export function TradeFilterPanels({
               <span className="text-[0.6875rem] font-medium text-fg-subtle">
                 {t("tradePage.categoryArmourHeading")}
               </span>
-              <Badge variant="primary">{t("tradePage.filterRemoteBadge")}</Badge>
+              <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <label className="space-y-1 text-[0.6875rem] text-muted">
@@ -266,7 +266,7 @@ export function TradeFilterPanels({
               <span className="text-[0.6875rem] font-medium text-fg-subtle">
                 {t("tradePage.categoryJewelHeading")}
               </span>
-              <Badge variant="outline">{t("tradePage.filterLocalBadge")}</Badge>
+              <Badge variant="outline" title={t("tradePage.filterLocalTooltip")}>{t("tradePage.filterLocalBadge")}</Badge>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="space-y-1 text-[0.6875rem] text-muted">
@@ -318,7 +318,7 @@ export function TradeFilterPanels({
             <span className="text-[0.6875rem] font-medium text-fg-subtle">
               {t("tradePage.categoryItemStateHeading")}
             </span>
-            <Badge variant="primary">{t("tradePage.filterRemoteBadge")}</Badge>
+            <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <label className="space-y-1 text-[0.6875rem] text-muted">
@@ -637,7 +637,7 @@ export function TradeFilterPanels({
                   <span className="font-medium text-fg flex-1 min-w-36 truncate" title={label}>
                     {label}
                   </span>
-                  <Badge variant="primary">{t("tradePage.filterRemoteBadge")}</Badge>
+                  <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
                   <Badge variant="outline">
                     {groupLabel} ·{" "}
                     {t(isLocal ? "tradePage.filterScopeLocal" : "tradePage.filterScopeGlobal")}

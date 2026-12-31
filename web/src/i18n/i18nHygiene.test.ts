@@ -63,6 +63,10 @@ describe("i18n and raw-ID UI hygiene", () => {
         name: "raw item.baseName fallback without translateName()",
         re: /:\s*item\.baseName\s*\}/g,
       },
+      {
+        name: "raw {timelessFilter.id} Trade stat ID instead of human label",
+        re: /\{\s*timelessFilter\.id\s*\}/g,
+      },
     ];
 
     for (const file of walkTsx(FEATURES_DIR)) {

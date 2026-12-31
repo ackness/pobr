@@ -30,6 +30,7 @@ import {
 } from "./savedSearches";
 import { loadTradeCatalog, type IndexedTradeStat } from "./tradeCatalogLoader";
 import {
+  formatTimelessSelectionLabel,
   isTimelessSeedInvalid,
   resolveTimelessSearchFilter,
   TimelessTradeBar,
@@ -769,8 +770,8 @@ export function TradeSlotSearch({
                 </NativeSelect>
               </div>
             </label>
-            <div className="flex items-end pb-1">
-              <label className="inline-flex items-center gap-2 text-fg-subtle cursor-pointer">
+            <div className="flex items-end">
+              <label className="inline-flex items-center gap-2 h-[var(--control-h)] text-fg-subtle cursor-pointer">
                 <input type="checkbox" className="accent-[var(--primary)]" checked={uniqueOnly} onChange={(e) => setUniqueOnly(e.target.checked)} />
                 <span>{t("trade.onlyUnique")}</span>
               </label>
@@ -832,13 +833,22 @@ export function TradeSlotSearch({
               ) : (
                 <>
                   {timelessFilter && (
-                    <Badge variant="primary" className="tabular-nums">
-                      {t("tradePage.filterRemoteBadge")}: {timelessFilter.id}
-                      {timelessFilter.seed !== undefined ? ` = ${timelessFilter.seed}` : ""}
+                    <Badge
+                      variant="primary"
+                      className="tabular-nums"
+                      title={t("tradePage.filterRemoteTooltip")}
+                    >
+                      {t("tradePage.filterRemoteBadge")}:{" "}
+                      {formatTimelessSelectionLabel(timelessSel, locale) ?? t("tradePage.timelessHeading")}
                     </Badge>
                   )}
                   {categoryQuery.remoteBadges.map((b) => (
-                    <Badge key={`cat:${b.field}`} variant="primary" className="tabular-nums">
+                    <Badge
+                      key={`cat:${b.field}`}
+                      variant="primary"
+                      className="tabular-nums"
+                      title={t("tradePage.filterRemoteTooltip")}
+                    >
                       {t("tradePage.filterRemoteBadge")}: {t(CATEGORY_FILTER_LABEL_KEYS[b.field])}{" "}
                       {b.value === "yes"
                         ? t("tradePage.triYes")
@@ -851,7 +861,12 @@ export function TradeSlotSearch({
                     const def = TRADE_STAT_FILTER_MAP.get(s.id);
                     const custom = customFilters.find((f) => f.statId === s.id);
                     return (
-                      <Badge key={s.id} variant="primary" className="tabular-nums">
+                      <Badge
+                        key={s.id}
+                        variant="primary"
+                        className="tabular-nums"
+                        title={t("tradePage.filterRemoteTooltip")}
+                      >
                         {t("tradePage.filterRemoteBadge")}: {def ? t(def.labelKey) : (custom?.label ?? s.id)}
                         {s.min !== undefined ? ` ≥ ${s.min}` : ""}
                       </Badge>
@@ -866,7 +881,7 @@ export function TradeSlotSearch({
                           : translateMod(c.label);
                     const isCarried = carriedLocalConditions.some((cc) => cc.id === c.id);
                     return (
-                      <Badge key={c.id} variant="outline">
+                      <Badge key={c.id} variant="outline" title={t("tradePage.filterLocalTooltip")}>
                         <span>
                           {t("tradePage.filterLocalBadge")}: {displayLabel}
                         </span>
@@ -895,14 +910,34 @@ export function TradeSlotSearch({
                 </Badge>
               )}
             </div>
-            <Button
-              variant="primary"
-              disabled={searching || market.blocked || timelessSeedInvalid || !market.league.trim() || !category || (!!maxPrice && Number(maxPrice) <= 0)}
-              onClick={() => void runMarketSearch()}
-            >
-              {searching && <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />}
-              {t(searching ? "overview.loadingSample" : "trade.search")}
-            </Button>
+            {(() => {
+              const invalidPrice = !!maxPrice && Number(maxPrice) <= 0;
+              const disabledReason = market.blocked
+                ? t("tradePage.searchDisabledBlocked")
+                : !market.league.trim()
+                  ? t("tradePage.searchDisabledNoLeague")
+                  : timelessSeedInvalid
+                    ? t("tradePage.searchDisabledSeed")
+                    : invalidPrice
+                      ? t("tradePage.searchDisabledPrice")
+                      : null;
+              return (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {disabledReason && (
+                    <span className="text-[0.6875rem] text-warning">{disabledReason}</span>
+                  )}
+                  <Button
+                    variant="primary"
+                    title={disabledReason ?? undefined}
+                    disabled={searching || Boolean(disabledReason) || !category}
+                    onClick={() => void runMarketSearch()}
+                  >
+                    {searching && <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />}
+                    {t(searching ? "overview.loadingSample" : "trade.search")}
+                  </Button>
+                </div>
+              );
+            })()}
           </div>
 
           {searchError && <p role="alert" className="text-negative">{t(searchError)}</p>}

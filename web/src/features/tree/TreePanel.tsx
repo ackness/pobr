@@ -222,6 +222,21 @@ export function TreePanel() {
     setSideLimit(clampWidth(width - 320, TREE_SIDE_MIN, TREE_SIDE_MAX));
   }), []);
 
+  const sidebarBeforeFullscreen = useRef<boolean | null>(null);
+  const toggleTreeFullscreen = useCallback(() => {
+    setTreeFullscreen((prev) => {
+      const next = !prev;
+      if (next) {
+        sidebarBeforeFullscreen.current = sidebarOpen;
+        setSidebarOpen(false);
+      } else if (sidebarBeforeFullscreen.current !== null) {
+        setSidebarOpen(sidebarBeforeFullscreen.current);
+        sidebarBeforeFullscreen.current = null;
+      }
+      return next;
+    });
+  }, [setTreeFullscreen, sidebarOpen]);
+
   useEffect(() => {
     if (!treeFullscreen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -229,6 +244,10 @@ export function TreePanel() {
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [role="dialog"]')) return;
       setTreeFullscreen(false);
+      if (sidebarBeforeFullscreen.current !== null) {
+        setSidebarOpen(sidebarBeforeFullscreen.current);
+        sidebarBeforeFullscreen.current = null;
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1020,7 +1039,7 @@ export function TreePanel() {
               icon={treeFullscreen ? Minimize2Icon : Maximize2Icon}
               variant={treeFullscreen ? "secondary" : "ghost"}
               aria-pressed={treeFullscreen}
-              onClick={() => setTreeFullscreen((v) => !v)}
+              onClick={toggleTreeFullscreen}
             />
             <TreeButton
               title={t("tree.sidebarToggle")}

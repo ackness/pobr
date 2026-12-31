@@ -4113,8 +4113,38 @@ export const messages = {
     "切换类别后已清除 {count} 条不兼容筛选：{items}",
     "切換類別後已清除 {count} 條不相容篩選：{items}",
   ],
-  "tradePage.filterRemoteBadge": ["Remote query", "远程查询", "遠端查詢"],
-  "tradePage.filterLocalBadge": ["Local sample", "本地样本", "本地樣本"],
+  "tradePage.filterRemoteBadge": ["Market filter", "市集筛选", "市集篩選"],
+  "tradePage.filterLocalBadge": ["Local filter", "本地复筛", "本地複篩"],
+  "tradePage.filterRemoteTooltip": [
+    "Sent directly to the official Trade market query.",
+    "作为查询条件直接发送给官方市集。",
+    "作為查詢條件直接傳送給官方市集。",
+  ],
+  "tradePage.filterLocalTooltip": [
+    "Checked locally after fetching listings (not sent to the market API).",
+    "拉取商品后在本地按构筑计算的过滤条件，不会发给官方市集。",
+    "拉取商品後在本機依構築計算的過濾條件，不會傳送給官方市集。",
+  ],
+  "tradePage.searchDisabledNoLeague": [
+    "Load or enter a league above first",
+    "请先在上方加载或填写赛季",
+    "請先在上方載入或填寫賽季",
+  ],
+  "tradePage.searchDisabledBlocked": [
+    "Market temporarily rate-limited; use paste below",
+    "市集暂时限流，可使用下方粘贴对比",
+    "市集暫時限流，可使用下方貼上對比",
+  ],
+  "tradePage.searchDisabledSeed": [
+    "Enter a valid Timeless seed or leave blank",
+    "请填写有效的永恒珠宝种子号或留空",
+    "請填寫有效的永恆珠寶種子號或留空",
+  ],
+  "tradePage.searchDisabledPrice": [
+    "Max price must be greater than 0",
+    "最高价格必须大于 0",
+    "最高價格必須大於 0",
+  ],
 
   "tradePage.sortGain": ["Gain", "收益优先", "收益優先"],
   "tradePage.sortPriceLowest": ["Price (lowest)", "价格最低", "價格最低"],
