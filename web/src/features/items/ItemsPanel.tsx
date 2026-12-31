@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Columns2Icon, EyeIcon, Trash2Icon, Undo2Icon } from "lucide-react";
+import { Columns2Icon, EyeIcon, EyeOffIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
@@ -313,16 +313,19 @@ export function ItemsPanel({
             <Columns2Icon className="size-3.5" aria-hidden="true" />
             {t("split.gearTradeToggle")}
           </Button>
-          <label className="inline-flex items-center gap-2 text-xs text-fg-subtle cursor-pointer">
-            <EyeIcon className="size-3.5 text-muted" aria-hidden="true" />
-            <input
-              type="checkbox"
-              checked={hoverPreviewOn}
-              onChange={(e) => setHoverPreviewOn(e.target.checked)}
-              className="accent-[var(--primary)]"
-            />
+          <Button
+            size="sm"
+            variant={hoverPreviewOn ? "secondary" : "outline"}
+            aria-pressed={hoverPreviewOn}
+            onClick={() => setHoverPreviewOn((v) => !v)}
+          >
+            {hoverPreviewOn ? (
+              <EyeIcon className="size-3.5 text-primary" aria-hidden="true" />
+            ) : (
+              <EyeOffIcon className="size-3.5 text-muted" aria-hidden="true" />
+            )}
             <span>{t("items.hoverPreview")}</span>
-          </label>
+          </Button>
         </div>
       </PanelHeader>
 
