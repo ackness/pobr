@@ -308,8 +308,6 @@ export function ItemsPanel({
       ) : (
       <div className="grid grid-cols-1 xl:grid-cols-[27.5rem_minmax(0,1fr)] 2xl:grid-cols-[27rem_minmax(0,1.15fr)_21rem] gap-5 items-start">
         <div className="min-w-0 max-w-[28rem] xl:max-w-none mx-auto xl:mx-0 w-full">
-          <ElementNoteBanner note={slotNote} compact />
-
           <PaperDoll
             slots={slots}
             selectedSlot={selectedSlot}

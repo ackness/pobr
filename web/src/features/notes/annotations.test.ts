@@ -8,7 +8,6 @@ import {
   groupAnnotations,
   isValidAnnotationKey,
   isValidAnnotationMap,
-  normalizeAnnotations,
   parseAnnotationKey,
   setAnnotationEntry,
   setPendingNotesTarget,
@@ -46,8 +45,10 @@ describe("contextual element annotations helpers", () => {
       "",
       "passive:",
       "passive:0",
+      "passive:007",
       "passive:-5",
       "passive:abc",
+      "jewel:01",
       "jewel:1.5",
       "slot:nonexistent",
       "skill:",
@@ -68,22 +69,6 @@ describe("contextual element annotations helpers", () => {
     expect(isValidAnnotationMap({ "bad:1": "nope" })).toBe(false);
     expect(isValidAnnotationMap({ "passive:10": 123 })).toBe(false);
     expect(isValidAnnotationMap({ "passive:10": "a".repeat(MAX_ANNOTATION_LENGTH + 1) })).toBe(false);
-  });
-
-  test("normalizes annotations by trimming, dropping empty entries, and clamping length", () => {
-    const oversized = `  ${"x".repeat(MAX_ANNOTATION_LENGTH + 50)}  `;
-    const normalized = normalizeAnnotations({
-      "passive:42": "  Pick early  ",
-      "slot:helmet": "   ",
-      "slot:invalid": "dropped",
-      "jewel:99": 123,
-      "skill:grp_1": oversized,
-    });
-    expect(normalized["passive:42"]).toBe("Pick early");
-    expect(normalized["slot:helmet"]).toBeUndefined();
-    expect(normalized["slot:invalid"]).toBeUndefined();
-    expect(normalized["jewel:99"]).toBeUndefined();
-    expect(normalized["skill:grp_1"]).toHaveLength(MAX_ANNOTATION_LENGTH);
   });
 
   test("setAnnotationEntry adds, updates, deletes, and preserves reference on no-op", () => {

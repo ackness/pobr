@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ExternalLinkIcon, RefreshCwIcon } from "lucide-react";
 import { RealmSelector } from "../../components/shared/RealmSelector";
 import { Button } from "../../components/ui/Button";
@@ -48,18 +48,27 @@ export function useDefaultTradeMarketState(): TradeMarketState {
     setLeagueInput(activeLeagueRef.current);
   }, [realm, stageKey]);
 
+  const leagueRef = useRef(leagueInput);
+  leagueRef.current = leagueInput;
+
   useEffect(() => () => pendingRef.current?.abort(), []);
 
   const commitLeague = useCallback(
-    (targetRealm: TradeRealm = realm, value: string = leagueInput) => {
+    (targetRealm: TradeRealm = realm, value: string = leagueRef.current) => {
       const trimmed = value.trim();
-      if (trimmed) setRealmLeague(targetRealm, trimmed);
+      if (isValidLeagueName(trimmed)) setRealmLeague(targetRealm, trimmed);
     },
-    [realm, leagueInput, setRealmLeague],
+    [realm, setRealmLeague],
   );
 
   const setLeague = useCallback(
     (next: string) => {
+      // Cancel any in-flight league lookup so a late response never clobbers manual input.
+      pendingRef.current?.abort();
+      pendingRef.current = null;
+      seqRef.current += 1;
+      setLoadingLeagues(false);
+      leagueRef.current = next;
       setLeagueInput(next);
       setLeagueNotice(undefined);
       // Persist immediately when selecting a known league from the datalist.
@@ -95,7 +104,8 @@ export function useDefaultTradeMarketState(): TradeMarketState {
         ? data.leagues.filter((item): item is string => isValidLeagueName(item))
         : [];
       setLeaguesByRealm((prev) => ({ ...prev, [targetRealm]: nextLeagues }));
-      if (!leagueInput.trim() && nextLeagues[0]) {
+      if (!leagueRef.current.trim() && nextLeagues[0]) {
+        leagueRef.current = nextLeagues[0];
         setLeagueInput(nextLeagues[0]);
         setRealmLeague(targetRealm, nextLeagues[0]);
       }
@@ -106,7 +116,7 @@ export function useDefaultTradeMarketState(): TradeMarketState {
     } finally {
       if (seq === seqRef.current) setLoadingLeagues(false);
     }
-  }, [realm, leagueInput, setRealmLeague]);
+  }, [realm, setRealmLeague]);
 
   return {
     realm,
@@ -128,7 +138,9 @@ export function TradeRealmBar({
   lastSearchUrl?: string;
 }) {
   const { t } = useI18n();
-  const marketUrl = lastSearchUrl || buildOfficialTradeUrl(market.realm, market.league);
+  const leagueListId = useId();
+  const validLeague = isValidLeagueName(market.league.trim()) ? market.league.trim() : "";
+  const marketUrl = lastSearchUrl || buildOfficialTradeUrl(market.realm, validLeague);
 
   return (
     <div className="@container surface-card px-[var(--space-panel)] py-3 space-y-2 text-xs">
@@ -143,10 +155,10 @@ export function TradeRealmBar({
             value={market.league}
             onValueChange={market.setLeague}
             onBlur={() => market.commitLeague()}
-            list="trade-page-leagues"
+            list={leagueListId}
             maxLength={128}
           />
-          <datalist id="trade-page-leagues">
+          <datalist id={leagueListId}>
             {market.leagues.map((l) => (
               <option key={l} value={l} />
             ))}
@@ -168,6 +180,7 @@ export function TradeRealmBar({
           href={marketUrl}
           target="_blank"
           rel="noreferrer noopener"
+          onClick={() => market.commitLeague()}
           className="order-2 @5xl:order-3 ml-auto inline-flex items-center gap-1 h-[var(--control-h)] text-primary hover:underline font-medium whitespace-nowrap shrink-0"
         >
           {t("trade.open")}

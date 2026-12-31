@@ -4950,9 +4950,9 @@ export const messages = {
   "notes.clearElementNote": ["Clear note", "清除标注", "清除標註"],
   "notes.saveElementNote": ["Save note", "保存标注", "儲存標註"],
   "notes.elementNoteHint": [
-    "Shown inline and on hover for this stage. Supports basic Markdown.",
-    "将在当前阶段的界面与悬停卡片中显示，支持基础 Markdown。",
-    "將在目前階段的介面與懸停卡片中顯示，支援基礎 Markdown。",
+    "Shown inline and on hover for this stage (Markdown preview available in the Notes tab).",
+    "将在当前阶段的界面与悬停卡片中显示（笔记页支持 Markdown 预览）。",
+    "將在目前階段的介面與懸停卡片中顯示（筆記頁支援 Markdown 預覽）。",
   ],
   "notes.elementNotePlaceholder": [
     "Why this choice matters, upgrade priority, crafting tips, or alternatives...",

@@ -39,7 +39,7 @@ const PAPER_SLOT_ORDER = new Map<string, number>(
   PAPER_SLOTS.map((slot, index) => [slot.id, index]),
 );
 
-const POSITIVE_INT_RE = /^\d{1,10}$/;
+const POSITIVE_INT_RE = /^[1-9]\d{0,9}$/;
 // Reject control characters and line breaks inside canonical skill target IDs.
 const SAFE_SKILL_ID_RE = /^[^\s\x00-\x1f\x7f](?:[^\x00-\x1f\x7f]{0,126}[^\s\x00-\x1f\x7f])?$/;
 
@@ -87,21 +87,6 @@ export function isValidAnnotationMap(raw: unknown): boolean {
     if (typeof value !== "string" || value.length > MAX_ANNOTATION_LENGTH) return false;
   }
   return true;
-}
-
-export function normalizeAnnotations(
-  raw: Record<string, unknown> | undefined | null,
-): AnnotationMap {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const result: AnnotationMap = {};
-  for (const [key, value] of Object.entries(raw)) {
-    const parsed = parseAnnotationKey(key);
-    if (!parsed || typeof value !== "string") continue;
-    const trimmed = value.trim().slice(0, MAX_ANNOTATION_LENGTH);
-    if (!trimmed) continue;
-    result[annotationKey(parsed.kind, parsed.id)] = trimmed;
-  }
-  return result;
 }
 
 export function setAnnotationEntry(

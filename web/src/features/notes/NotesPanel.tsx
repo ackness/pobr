@@ -36,7 +36,7 @@ import { parseInlineTokens, parseMarkdownBlocks } from "./markdown";
 type NotesMode = "write" | "preview";
 type NotesSelection =
   | { kind: "overview" }
-  | { kind: "stage"; stageId: string }
+  | { kind: "stage" }
   | { kind: "element"; key: AnnotationKey };
 
 function InlineMarkdown({ text }: { text: string }) {
@@ -183,10 +183,9 @@ export function NotesPanel() {
   } = useBuild();
 
   const [mode, setMode] = useState<NotesMode>("write");
-  const [selection, setSelection] = useState<NotesSelection>(() => {
-    const pending = consumePendingNotesTarget();
-    return pending ? { kind: "element", key: pending } : { kind: "stage", stageId: activeStageId };
-  });
+  // Never mutate pending handoff in useState initializer (React StrictMode double-invokes it);
+  // consume it exclusively inside useEffect below.
+  const [selection, setSelection] = useState<NotesSelection>({ kind: "stage" });
   const [addingStage, setAddingStage] = useState(false);
   const [newStageName, setNewStageName] = useState("");
   const [renamingStageId, setRenamingStageId] = useState<string | null>(null);
@@ -202,8 +201,8 @@ export function NotesPanel() {
   const effectiveSelection = useMemo<NotesSelection>(() => {
     if (selection.kind === "overview") return selection;
     if (selection.kind === "element" && stageAnnotations[selection.key] !== undefined) return selection;
-    return { kind: "stage", stageId: activeStageId };
-  }, [selection, stageAnnotations, activeStageId]);
+    return { kind: "stage" };
+  }, [selection, stageAnnotations]);
 
   const socketLabels = useMemo(
     () => catalog
@@ -247,7 +246,7 @@ export function NotesPanel() {
   const subtitle = [classLabel, `Lv.${build.level}`, t("notes.desc")].filter(Boolean).join(" · ");
   const draftToken = effectiveSelection.kind === "element" ? `${activeBuildId}:${activeStageId}:${effectiveSelection.key}` : "";
 
-  const editorMeta = useMemo(() => {
+  const editorMeta = (() => {
     if (effectiveSelection.kind === "overview") {
       return {
         badge: t("notes.layerOverview"),
@@ -280,8 +279,9 @@ export function NotesPanel() {
         onBlur: () => {
           if (elementDraft?.token === draftToken && !elementDraft.value.trim()) {
             setElementAnnotation(key, "");
-            setElementDraft(null);
           }
+          // Always clear local draft on blur so subsequent external updates (sync/restore) are never masked.
+          setElementDraft(null);
         },
         elementKey: key,
       };
@@ -296,11 +296,7 @@ export function NotesPanel() {
       onBlur: undefined as (() => void) | undefined,
       elementKey: null as AnnotationKey | null,
     };
-  }, [
-    effectiveSelection, activeBuildName, buildOverviewNotes, setBuildOverviewNotes,
-    stageAnnotations, elementDraft, draftToken, setElementAnnotation,
-    stageLabel, notes, setNotes, translateName, t,
-  ]);
+  })();
 
   const lineCount = editorMeta.value ? editorMeta.value.replace(/\r\n?/g, "\n").split("\n").length : 0;
   const charCount = editorMeta.value.length;
@@ -318,7 +314,7 @@ export function NotesPanel() {
     createStage(clean);
     setNewStageName("");
     setAddingStage(false);
-    setSelection({ kind: "stage", stageId: "" });
+    setSelection({ kind: "stage" });
   };
 
   const handleCommitRename = (stageId: string, name: string) => {
@@ -428,9 +424,10 @@ export function NotesPanel() {
                   >
                     <button
                       type="button"
+                      aria-current={isEditingThis ? "page" : undefined}
                       onClick={() => {
                         if (!isStageActive) selectStage(stage.id);
-                        setSelection({ kind: "stage", stageId: stage.id });
+                        setSelection({ kind: "stage" });
                       }}
                       className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
                     >
@@ -493,6 +490,7 @@ export function NotesPanel() {
                             >
                               <button
                                 type="button"
+                                aria-current={isSelected ? "page" : undefined}
                                 onClick={() => setSelection({ kind: "element", key: entry.key })}
                                 className="min-w-0 flex-1 text-left cursor-pointer space-y-0.5"
                               >
@@ -543,7 +541,7 @@ export function NotesPanel() {
                   onClick={() => {
                     setElementAnnotation(editorMeta.elementKey!, "");
                     setElementDraft(null);
-                    setSelection({ kind: "stage", stageId: activeStageId });
+                    setSelection({ kind: "stage" });
                   }}
                 >
                   <Trash2Icon className="size-3.5" aria-hidden="true" />

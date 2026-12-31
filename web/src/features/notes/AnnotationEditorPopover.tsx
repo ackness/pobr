@@ -87,7 +87,7 @@ export function AnnotationEditorPopover({
         }}
         title={titleText}
         aria-label={`${actionLabel}: ${targetLabel}`}
-        aria-pressed={hasNote}
+        aria-haspopup="dialog"
         className={cn(
           "inline-flex items-center justify-center rounded-app-sm border cursor-pointer transition-colors shrink-0",
           size === "xs"

@@ -389,7 +389,7 @@ function BuildCard({
             navigate("notes");
           }}
           title={notePreview || t("notes.openNotesAction")}
-          aria-label={t("notes.openNotesAction")}
+          aria-label={`${t("notes.openNotesAction")}: ${translateName(entry.name)}`}
           className="relative flex items-center gap-2 rounded-app-sm border border-border/70 bg-bg/45 px-2.5 py-1.5 text-left text-[0.6875rem] text-muted hover:border-amber-500/40 hover:text-fg transition-colors cursor-pointer min-w-0"
         >
           <StickyNoteIcon className="size-3 shrink-0 text-amber-400" aria-hidden="true" />

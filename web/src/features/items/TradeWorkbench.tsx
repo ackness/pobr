@@ -85,7 +85,9 @@ function TradeSearch({
   }, [stageKey, realm, cancelPending]);
 
   const trimmedLeague = league.trim();
-  const invalidPrice = Boolean(price) && (!Number.isFinite(Number(price)) || Number(price) <= 0);
+  const hasValidLeague = isValidLeagueName(trimmedLeague);
+  const priceNum = Number(price);
+  const invalidPrice = Boolean(price) && (!Number.isFinite(priceNum) || priceNum <= 0);
   const statFilters = useMemo(
     () =>
       Object.entries(stats)
@@ -94,20 +96,22 @@ function TradeSearch({
     [stats],
   );
   const prefilledUrl = useMemo(() => {
-    if (!trimmedLeague || !activeCategory) return buildOfficialTradeUrl(realm, league);
+    if (!hasValidLeague || !activeCategory) {
+      return buildOfficialTradeUrl(realm, hasValidLeague ? trimmedLeague : "");
+    }
     return buildOfficialTradeQueryUrl({
       realm,
       league: trimmedLeague,
       category: activeCategory,
       unique,
       statGroups: [{ type: "and", filters: statFilters }],
-      price: price && Number(price) > 0 ? { max: Number(price), currency } : undefined,
+      price: price && Number.isFinite(priceNum) && priceNum > 0 ? { max: priceNum, currency } : undefined,
     });
-  }, [realm, league, trimmedLeague, activeCategory, unique, statFilters, price, currency]);
+  }, [realm, hasValidLeague, trimmedLeague, activeCategory, unique, statFilters, price, priceNum, currency]);
 
   if (!options.length) return null;
 
-  const disabledReason = !trimmedLeague
+  const disabledReason = !hasValidLeague
     ? t("tradePage.searchDisabledNoLeague")
     : invalidPrice
       ? t("tradePage.searchDisabledPrice")
@@ -171,13 +175,25 @@ function TradeSearch({
     }
   }
 
+  const copiedTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    },
+    [],
+  );
+
   async function handleCopyLink() {
     if (!canOpen) return;
     commitCurrentLeague();
     try {
       await navigator.clipboard.writeText(prefilledUrl);
       setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 1800);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopiedLink(false);
+      }, 1800);
     } catch {
       // Ignore clipboard failures in restricted environments.
     }

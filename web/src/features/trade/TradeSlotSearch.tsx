@@ -19,6 +19,7 @@ import {
 } from "../../engine/equipment";
 import { parseRawItemText, type ParsedItemMeta } from "../../engine/pobXmlMeta";
 import { PAPER_SLOT_MAP, PAPER_SLOTS, type PaperSlotId } from "../../engine/presets";
+import { isValidLeagueName } from "../../engine/realm";
 import { parseTradeItems, type Candidate } from "../../engine/trade";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { createEntryId } from "../../engine/workspaceStore";
@@ -520,9 +521,23 @@ export function TradeSlotSearch({
   ]);
   const evaluated = useAnalysis(evaluateRequest);
 
+  const trimmedLeague = market.league.trim();
+  const hasValidLeague = isValidLeagueName(trimmedLeague);
+  const priceNum = Number(maxPrice);
+  const invalidPrice = Boolean(maxPrice) && (!Number.isFinite(priceNum) || priceNum <= 0);
+  const disabledReason = !hasValidLeague
+    ? t("tradePage.searchDisabledNoLeague")
+    : timelessSeedInvalid
+      ? t("tradePage.searchDisabledSeed")
+      : invalidPrice
+        ? t("tradePage.searchDisabledPrice")
+        : null;
+  const canOpenMarket = !disabledReason && Boolean(category);
+
   const prefilledOfficialUrl = useMemo(() => {
-    const trimmedLeague = market.league.trim();
-    if (!trimmedLeague || !category) return buildOfficialTradeUrl(market.realm, market.league);
+    if (!hasValidLeague || !category) {
+      return buildOfficialTradeUrl(market.realm, hasValidLeague ? trimmedLeague : "");
+    }
     const sumToBeatNum = sumToBeatInput.trim() ? Number(sumToBeatInput) : undefined;
     const { statGroups, sort } = buildTradeStatGroups({
       andStats: apiStats,
@@ -540,11 +555,12 @@ export function TradeSlotSearch({
       sort,
       equipment: categoryQuery.equipment,
       misc: categoryQuery.misc,
-      price: maxPrice && Number(maxPrice) > 0 ? { max: Number(maxPrice), currency } : undefined,
+      price: maxPrice && Number.isFinite(priceNum) && priceNum > 0 ? { max: priceNum, currency } : undefined,
     });
   }, [
     market.realm,
-    market.league,
+    hasValidLeague,
+    trimmedLeague,
     category,
     uniqueOnly,
     timelessFilter,
@@ -556,22 +572,34 @@ export function TradeSlotSearch({
     categoryQuery.equipment,
     categoryQuery.misc,
     maxPrice,
+    priceNum,
     currency,
   ]);
   useEffect(() => {
-    onSearchUrl?.(prefilledOfficialUrl);
-  }, [prefilledOfficialUrl, onSearchUrl]);
+    onSearchUrl?.(canOpenMarket ? prefilledOfficialUrl : "");
+  }, [canOpenMarket, prefilledOfficialUrl, onSearchUrl]);
 
   useEffect(() => () => onSearchUrl?.(""), [onSearchUrl]);
 
+  const copiedTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+    },
+    [],
+  );
+
   async function handleCopyMarketLink() {
-    const trimmedLeague = market.league.trim();
-    if (!trimmedLeague || !category || !prefilledOfficialUrl) return;
+    if (!canOpenMarket || !prefilledOfficialUrl) return;
     market.commitLeague(market.realm, trimmedLeague);
     try {
       await navigator.clipboard.writeText(prefilledOfficialUrl);
       setCopiedLink(true);
-      window.setTimeout(() => setCopiedLink(false), 1800);
+      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = window.setTimeout(() => {
+        copiedTimerRef.current = null;
+        setCopiedLink(false);
+      }, 1800);
     } catch {
       // Ignore clipboard failures in restricted environments.
     }
@@ -879,54 +907,41 @@ export function TradeSlotSearch({
                 </>
               )}
             </div>
-            {(() => {
-              const invalidPrice = !!maxPrice && (!Number.isFinite(Number(maxPrice)) || Number(maxPrice) <= 0);
-              const disabledReason = !market.league.trim()
-                ? t("tradePage.searchDisabledNoLeague")
-                : timelessSeedInvalid
-                  ? t("tradePage.searchDisabledSeed")
-                  : invalidPrice
-                    ? t("tradePage.searchDisabledPrice")
-                    : null;
-              const canOpen = !disabledReason && Boolean(category);
-              return (
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {disabledReason && (
-                    <span className="text-[0.6875rem] text-warning">{disabledReason}</span>
-                  )}
-                  <Button
-                    variant="outline"
-                    disabled={!canOpen}
-                    title={disabledReason ?? undefined}
-                    onClick={() => void handleCopyMarketLink()}
-                  >
-                    {copiedLink ? (
-                      <CheckIcon className="size-3.5 text-positive" aria-hidden="true" />
-                    ) : (
-                      <CopyIcon className="size-3.5" aria-hidden="true" />
-                    )}
-                    {t(copiedLink ? "tradePage.copiedMarketLink" : "tradePage.copyMarketLink")}
-                  </Button>
-                  {canOpen ? (
-                    <a
-                      href={prefilledOfficialUrl}
-                      target="_blank"
-                      rel="noreferrer noopener"
-                      onClick={() => market.commitLeague(market.realm, market.league)}
-                      className="inline-flex items-center justify-center gap-1.5 h-[var(--control-h)] px-3.5 rounded-app-sm bg-primary text-primary-fg border border-primary hover:bg-primary/90 shadow-[var(--shadow-sm)] text-xs font-medium whitespace-nowrap select-none transition-[transform,background-color,border-color,color,opacity] duration-140 ease-out active:scale-[0.98]"
-                    >
-                      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-                      {t("tradePage.openPrefilledMarket")}
-                    </a>
-                  ) : (
-                    <Button variant="primary" disabled title={disabledReason ?? undefined}>
-                      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-                      {t("tradePage.openPrefilledMarket")}
-                    </Button>
-                  )}
-                </div>
-              );
-            })()}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {disabledReason && (
+                <span className="text-[0.6875rem] text-warning">{disabledReason}</span>
+              )}
+              <Button
+                variant="outline"
+                disabled={!canOpenMarket}
+                title={disabledReason ?? undefined}
+                onClick={() => void handleCopyMarketLink()}
+              >
+                {copiedLink ? (
+                  <CheckIcon className="size-3.5 text-positive" aria-hidden="true" />
+                ) : (
+                  <CopyIcon className="size-3.5" aria-hidden="true" />
+                )}
+                {t(copiedLink ? "tradePage.copiedMarketLink" : "tradePage.copyMarketLink")}
+              </Button>
+              {canOpenMarket ? (
+                <a
+                  href={prefilledOfficialUrl}
+                  target="_blank"
+                  rel="noreferrer noopener"
+                  onClick={() => market.commitLeague(market.realm, trimmedLeague)}
+                  className="inline-flex items-center justify-center gap-1.5 h-[var(--control-h)] px-3.5 rounded-app-sm bg-primary text-primary-fg border border-primary hover:bg-primary/90 shadow-[var(--shadow-sm)] text-xs font-medium whitespace-nowrap select-none transition-[transform,background-color,border-color,color,opacity] duration-140 ease-out active:scale-[0.98]"
+                >
+                  <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+                  {t("tradePage.openPrefilledMarket")}
+                </a>
+              ) : (
+                <Button variant="primary" disabled title={disabledReason ?? undefined}>
+                  <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+                  {t("tradePage.openPrefilledMarket")}
+                </Button>
+              )}
+            </div>
           </div>
         </CardContent>
       </Card>
