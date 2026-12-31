@@ -9,7 +9,7 @@ export type BadgeVariant =
   | "warning"
   | "outline";
 
-const VARIANT_CLASSES: Record<BadgeVariant, string> = {
+export const BADGE_VARIANT_CLASSES: Record<BadgeVariant, string> = {
   neutral: "bg-surface-raised text-fg-subtle border border-border",
   primary: "bg-accent text-accent-fg border border-primary/35",
   positive: "bg-positive-bg text-positive border border-positive/35",
@@ -31,7 +31,7 @@ export function Badge({
     <span
       className={cn(
         "inline-flex items-center gap-1.5 rounded-app-sm px-2 py-0.5 text-[0.6875rem] font-medium leading-tight whitespace-nowrap",
-        VARIANT_CLASSES[variant],
+        BADGE_VARIANT_CLASSES[variant],
         className,
       )}
       {...props}

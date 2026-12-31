@@ -1,13 +1,15 @@
+import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import type { WhatIfReport } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 
 export function WhatIfDeltaTable({ report }: { report: WhatIfReport }) {
   const { t } = useI18n();
+  const { developerMode } = useBuild();
   return (
     <div className="overflow-x-auto rounded-app-sm border border-border">
       <table className="w-full border-collapse text-xs">
-        {!report.complete && (
+        {developerMode && !report.complete && (
           <caption className="text-left text-warning px-3 py-2">
             {t("plan.incomplete")}
           </caption>

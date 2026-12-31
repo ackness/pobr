@@ -442,6 +442,12 @@ export interface EngineAdapter {
     locale?: "en" | "zh-CN" | "zh-TW",
     signal?: AbortSignal,
   ): Promise<SkillDetailReport>;
+  /** Synchronous cache read for previously resolved skill details to avoid loading flicker. */
+  peekSkillDetail?(
+    effectId: string,
+    setIndex?: number,
+    levels?: number[],
+  ): SkillDetailReport | null;
   setLocale?(locale: "en" | "zh-CN" | "zh-TW"): Promise<void>;
   fetchSampleBuilds?(signal?: AbortSignal): Promise<SampleBuild[]>;
 }

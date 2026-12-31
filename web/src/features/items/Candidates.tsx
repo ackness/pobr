@@ -2,7 +2,9 @@ import { useMemo } from "react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { useArtManifest, resolveItemSprite } from "../../lib/artAtlas";
 import { createEntryId } from "../../engine/workspaceStore";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { formatTimelessSummary } from "../../engine/timeless";
 import { useBuild } from "../../engine/BuildProvider";
 import { equippedItems } from "../../engine/buildExchange";
 import {
@@ -74,7 +76,7 @@ export function Candidates({
     evalSpec,
     decodeItemText,
   } = engine;
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const equip = useEquipItem();
   const compatible = useMemo(
     () =>
@@ -90,7 +92,7 @@ export function Candidates({
     return async (signal: AbortSignal) => {
       const decoded = await Promise.all(
         compatible.map(({ item, base }) =>
-          decodeEquipment(engine, slot, item, base.id, "zh-CN", signal),
+          decodeEquipment(engine, slot, item, base.id, locale, signal),
         ),
       );
       const impacts = await evaluateEquipment(
@@ -110,6 +112,7 @@ export function Candidates({
     jewels,
     slotItemIds,
     slotItemTexts,
+    locale,
   ]);
   const { data: results, error } = useAnalysis(compare);
   const current = vaultItems.find((v) => v.id === slotItemIds[slot]);
@@ -178,6 +181,12 @@ export function Candidates({
                 <Poe2ItemFrame compact item={item} baseId={base.id} />
               </div>
             </details>
+            {item.timeless && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="primary">{formatTimelessSummary(item.timeless, locale)}</Badge>
+                <span className="text-[0.6875rem] text-muted">{t("tradePage.timelessHonestNote")}</span>
+              </div>
+            )}
             {result && (
               <ImpactSummary
                 impact={result.impact}

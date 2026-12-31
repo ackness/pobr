@@ -53,7 +53,7 @@ export function ModLines({
     <div className="flex flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2 text-xs font-semibold text-fg-subtle">
         {title}
-        {toggleOriginal && locale !== "en" && (
+        {toggleOriginal && (locale !== "en" || lines.some((l) => /[\u4e00-\u9fff]/.test(l))) && (
           <Button size="sm" variant="ghost" onClick={toggleOriginal}>
             {t(original ? "items.showTranslated" : "items.showOriginal")}
           </Button>

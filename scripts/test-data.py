@@ -85,6 +85,31 @@ class Runtime(unittest.TestCase):
                 os.utime(sheet, ns=(0, 0))
                 install(pin, offline=True)
                 self.assertEqual(sheet.stat().st_mtime_ns, 0)
+                # Wave 2 bundles carrying verified trade-catalog.json also install cleanly.
+                trade_meta = {
+                    "schema_version": 1,
+                    "game_patch": meta["game_patch"],
+                    "realm": "international",
+                    "facts_sha256": meta["facts_sha256"],
+                    "trade_intl_sha256": "d" * 64,
+                    "trade_cn_sha256": "e" * 64,
+                }
+                with_trade = files | {"trade-catalog.json": {"meta": trade_meta, "groups": [], "entries": []}}
+                trade_arc = root / "with-trade.zip"
+                tsha, tsize = write_zip(trade_arc, with_trade.items())
+                trade_arc.rename(root / tsha)
+                tpin = dict(tag="data/1.0.1.2.2-2", sha256=tsha, bytes=tsize, facts_sha256=meta["facts_sha256"])
+                install(tpin, offline=True)
+                self.assertTrue((data / "trade-catalog.json").is_file())
+                # Corrupt trade-catalog.json meta is rejected.
+                bad_trade = files | {"trade-catalog.json": {"meta": dict(trade_meta, facts_sha256="0" * 64)}}
+                bad_arc = root / "bad-trade.zip"
+                bsha, bsize = write_zip(bad_arc, bad_trade.items())
+                bad_arc.rename(root / bsha)
+                bpin = dict(tag="data/1.0.1.2.2-3", sha256=bsha, bytes=bsize, facts_sha256=meta["facts_sha256"])
+                with self.assertRaisesRegex(SystemExit, "Trade catalog"):
+                    install(bpin, offline=True)
+                install(pin, offline=True)
                 with self.assertRaisesRegex(SystemExit, "lock mismatch"):
                     install(dict(pin, facts_sha256="c" * 64), offline=True)
                 original = sheet.read_bytes()

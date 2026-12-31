@@ -155,7 +155,7 @@ export function SkillEditor({
   } = useBuild();
   const [onlyCompatible, setOnlyCompatible] = useState(true);
   const [rankMetric, setRankMetric] = useState<MetricId | null>(null);
-  const [showMainDetails, setShowMainDetails] = useState(false);
+  const [showMainDetails, setShowMainDetails] = useState(true);
   const [expandedGemKey, setExpandedGemKey] = useState<string | null>(null);
   const view = useMemo(
     () => inspectGroup(group, build, catalog),

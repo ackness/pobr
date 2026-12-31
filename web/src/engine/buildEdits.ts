@@ -351,6 +351,16 @@ export function useBuildEdits(
         });
       },
 
+      setAttributeChoices: (choices: Array<[number, "str" | "dex" | "int"]>) => {
+        if (!choices.length) return;
+        edit((next) => {
+          const updates = new Map(choices);
+          const list = (next.passive_attribute_choices ?? []).filter(([id]) => !updates.has(id));
+          for (const [id, attr] of updates) list.push([id, attr]);
+          next.passive_attribute_choices = list;
+        });
+      },
+
       updateScenario: (patch: Partial<ScenarioSpec>) => {
         edit((next) => {
           next.scenario = { ...next.scenario, ...patch };

@@ -1,7 +1,7 @@
 import { lazy, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { useShortcut, useShortcutHint } from "@ui-sdk/react/shortcuts";
-import { BookmarkIcon, FolderOpenIcon, NewspaperIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
+import { BookmarkIcon, FolderOpenIcon, KeyboardIcon, NewspaperIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
 import { BrandMark } from "../../components/shared/BrandMark";
 import { LocaleSwitcher } from "../../components/shared/LocaleSwitcher";
 import { AsyncPanel } from "../../components/ui/AsyncPanel";
@@ -12,7 +12,10 @@ import {
   DialogDescription, DialogShortcut, DialogTitle, DialogTrigger,
 } from "../../components/ui/Dialog";
 import { useBuild, WORKBENCH_ROUTES } from "../../engine/BuildProvider";
+import { localizeStageName } from "../../engine/catalog";
 import { useI18n } from "../../i18n";
+import { HistoryTimelineDialog } from "./HistoryTimelineDialog";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 
 const ThemeSettingsPanel = lazy(() => import("../settings/ThemeSettingsPanel"));
 const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })));
@@ -35,7 +38,12 @@ export function TopBar() {
   const nav = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const [palette, setPalette] = useState<"closed" | "open" | "navigated">("closed");
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useShortcut(palette === "open" ? "mod+k" : null, () => setPalette("closed"), { layer: dialog });
+  useShortcut("?", () => setShortcutsOpen((open) => !open), {
+    allowInInput: false,
+    when: () => palette !== "open",
+  });
 
   useLayoutEffect(() => {
     nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({
@@ -57,13 +65,21 @@ export function TopBar() {
     run: baseline ? clearBaseline : () => pinBaseline(),
     disabled: !baseline && !evalReport,
   };
+  const shortcutsAction = {
+    id: "shortcuts",
+    label: t("shortcuts.title"),
+    meta: "?",
+    icon: KeyboardIcon,
+    run: () => setShortcutsOpen(true),
+    disabled: false,
+  };
   const buildOptions = builds.map((b) => ({
     id: b.id, label: translateName(b.name),
     meta: b.id === activeBuildId ? t("library.activeBadge") : String(b.stages.length),
     disabled: b.id === activeBuildId, run: () => selectBuild(b.id), icon: FolderOpenIcon,
   }));
   const stageOptions = stages.map(({ id, name }) => ({
-    id, label: name.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index })),
+    id, label: localizeStageName(name, (index) => t("library.stageIndex", { index })),
     run: () => selectStage(id), icon: FolderOpenIcon,
   }));
 
@@ -79,13 +95,15 @@ export function TopBar() {
           <span className="hidden min-[26rem]:inline text-sm font-semibold tracking-tight">PoBR</span>
         </Button>
 
-        <div className="hidden sm:flex items-center gap-1 min-w-0">
+        <span aria-hidden="true" className="hidden sm:block h-4 w-px bg-border/80 mx-0.5 shrink-0" />
+
+        <div className="hidden sm:flex items-center gap-1.5 min-w-0">
           <NativeSelect
             size="sm"
             aria-label={t("library.savedHeading", { count: builds.length })}
             value={activeBuildId}
             onValueChange={selectBuild}
-            className="max-w-[11rem] font-medium bg-bg/70 truncate"
+            className="max-w-[11rem] font-medium border-border/80 bg-surface-raised/65 hover:bg-surface-raised truncate"
           >
             {buildOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </NativeSelect>
@@ -94,11 +112,13 @@ export function TopBar() {
             aria-label={t("library.stagesHeading")}
             value={activeStageId}
             onValueChange={selectStage}
-            className="max-w-[7.5rem] text-fg-subtle bg-bg/70 truncate"
+            className="max-w-[7.5rem] text-fg-subtle border-border/80 bg-surface-raised/65 hover:bg-surface-raised truncate"
           >
             {stageOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </NativeSelect>
         </div>
+
+        <span aria-hidden="true" className="hidden md:block h-4 w-px bg-border/80 mx-0.5 shrink-0" />
 
         <div className="hidden md:flex items-center gap-0.5">
           {history.map(({ id, icon: Icon, run, disabled, meta, ariaKeyshortcuts }) => (
@@ -114,6 +134,7 @@ export function TopBar() {
               <Icon className="size-3.5" aria-hidden="true" />
             </Button>
           ))}
+          <HistoryTimelineDialog />
         </div>
       </div>
 
@@ -128,7 +149,7 @@ export function TopBar() {
             aria-current={activeRoute === id ? "page" : undefined}
             data-divider={id === "skills" || id === "compare" || undefined}
             onClick={run}
-            className="workspace-link grow sm:grow-0 shrink-0 px-1 sm:px-3 text-xs sm:text-[0.8125rem] font-medium text-muted hover:text-fg aria-[current=page]:font-semibold aria-[current=page]:text-primary cursor-pointer transition-colors"
+            className="workspace-link grow sm:grow-0 shrink-0 px-1.5 sm:px-2.5 2xl:px-3 text-xs sm:text-[0.8125rem] font-medium text-muted hover:text-fg aria-[current=page]:font-semibold aria-[current=page]:text-primary cursor-pointer transition-colors"
           >
             {label}
           </Button>
@@ -158,7 +179,7 @@ export function TopBar() {
               <CommandPalette
                 groups={[
                   { title: t("cmd.groupNav"), items: routes },
-                  { title: t("cmd.groupActions"), items: [bookmark, ...history].filter((item) => !item.disabled) },
+                  { title: t("cmd.groupActions"), items: [bookmark, ...history, shortcutsAction].filter((item) => !item.disabled) },
                   { title: t("cmd.groupBuilds"), items: buildOptions },
                   { title: t("library.stagesHeading"), items: stageOptions.filter((s) => s.id !== activeStageId) },
                 ]}
@@ -207,9 +228,9 @@ export function TopBar() {
             <Settings2Icon className="size-4" aria-hidden="true" />
           </DialogTrigger>
           <DialogBackdrop />
-          <DialogContent className="space-y-4 theme-settings">
-            <div className="flex items-start justify-between gap-3">
-              <div>
+          <DialogContent className="theme-settings">
+            <div className="flex items-start justify-between gap-3 px-5 py-3.5 border-b border-border/80 shrink-0">
+              <div className="min-w-0">
                 <DialogTitle>{t("settings.title")}</DialogTitle>
                 <DialogDescription>{t("settings.description")}</DialogDescription>
               </div>
@@ -218,6 +239,7 @@ export function TopBar() {
             <AsyncPanel name={t("settings.title")}><ThemeSettingsPanel /></AsyncPanel>
           </DialogContent>
         </Dialog>
+        <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       </div>
     </header>
   );

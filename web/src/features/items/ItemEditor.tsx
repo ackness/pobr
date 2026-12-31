@@ -72,7 +72,8 @@ export function ItemEditor({
   const [explicits, setExplicits] = useState<string[]>(initLines.exp);
 
   const [showRawEn, setShowRawEn] = useState(false);
-  const localizeInputs = locale !== "en" && !showRawEn;
+  const hasCjkItem = /[\u4e00-\u9fff]/.test([title, baseName, ...implicits, ...explicits].join("\n"));
+  const localizeInputs = (locale !== "en" || hasCjkItem) && !showRawEn;
 
   const cleanImp = useMemo(() => implicits.filter((l) => l.trim().length > 0), [implicits]);
   const cleanExp = useMemo(() => explicits.filter((l) => l.trim().length > 0), [explicits]);

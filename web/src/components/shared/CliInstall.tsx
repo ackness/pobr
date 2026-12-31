@@ -66,7 +66,7 @@ export function CliInstall() {
         </SegmentedControl>
       </div>
       <div className="flex items-center gap-2 rounded-app border border-border bg-bg p-2 pl-3">
-        <code dir="ltr" className="min-w-0 grow select-all break-all text-left font-mono leading-relaxed">
+        <code dir="ltr" className="min-w-0 grow select-all overflow-x-auto whitespace-nowrap text-left font-mono leading-relaxed">
           {command}
         </code>
         <Button size="icon" className="shrink-0 hover:text-primary" title={t("cli.copy")} aria-label={t("cli.copy")} onClick={copy}>

@@ -7,8 +7,10 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { ASC_RADIUS, CELL_SIZE, bounds, radii, treeLayout } from "./treeLayout";
+import { formatPct } from "../../engine/format";
 import type { JewelCircle } from "../../engine/jewelRadius";
 import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
+import type { RadiusHighlight } from "./JewelCoverage";
 import type { TreePreview } from "./TreeOptimizer";
 import type { UiClass, UiPassiveNode } from "../../engine/types";
 import {
@@ -69,10 +71,16 @@ interface TreeCanvasProps {
   hoverPath: number[];
   attributeFor: (id: number) => { short: string; color: string };
   searchMatches: ReadonlySet<number>;
-  heatmap?: { scores: ReadonlyMap<number, number>; ranks: ReadonlyMap<number, number> };
+  heatmap?: {
+    scores: ReadonlyMap<number, number>;
+    ranks: ReadonlyMap<number, number>;
+    pcts: ReadonlyMap<number, number>;
+  };
   preview: TreePreview | null;
   circles: ReadonlyMap<number, JewelCircle>;
   comparison: JewelCircle | null;
+  radiusHighlight?: RadiusHighlight | null;
+  bridges?: ReadonlySet<number>;
   weaponSetNodes: readonly [readonly number[], readonly number[], readonly number[]];
   weaponViewMode: TreeWeaponViewMode;
   exclusiveOnly: boolean;
@@ -86,7 +94,7 @@ interface TreeCanvasProps {
 
 export function TreeCanvas({
   visibleNodes: nodes, allocated: spent, paths, hover, hoverPath, attributeFor, searchMatches,
-  heatmap, preview, circles, comparison, weaponSetNodes, weaponViewMode,
+  heatmap, preview, circles, comparison, radiusHighlight, bridges, weaponSetNodes, weaponViewMode,
   exclusiveOnly, filledSockets, activeClass, activeAscId, cameraCmd, onSelect, onHoverChange,
 }: TreeCanvasProps) {
   const className = activeClass?.name;
@@ -128,7 +136,7 @@ export function TreeCanvas({
   }, [allocated, weaponSetNodes, weaponViewMode, exclusiveOnly]);
 
   // Sample the starting view once so animation frames cannot restart their own transition.
-  const moveCamera = useEffectEvent((x: number, y: number, scale = Math.max(camera.scale, 0.2)) => {
+  const moveCamera = useEffectEvent((x: number, y: number, scale = Math.max(camera.scale, 0.22)) => {
     if (camera.x === x && camera.y === y && camera.scale === scale) return;
     const animate = cameraCmd.kind === "focusNode" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const start = performance.now();
@@ -214,6 +222,22 @@ export function TreeCanvas({
     }
     return edges;
   }, [hoverPath, passiveById, allocated]);
+
+  const highlightNodes = useMemo(
+    () => new Set(radiusHighlight?.nodeIds ?? []),
+    [radiusHighlight],
+  );
+  const highlightPathEdges = useMemo(() => {
+    const edges = new Map<number, number | undefined>();
+    const list = radiusHighlight?.path;
+    if (!list?.length) return edges;
+    let previous = passiveById.get(list[0]!)?.out?.find((id) => allocated.has(id));
+    for (const id of list) {
+      edges.set(id, previous);
+      previous = id;
+    }
+    return edges;
+  }, [radiusHighlight, passiveById, allocated]);
 
   // Main Canvas2D render loop
   useEffect(() => {
@@ -330,6 +354,9 @@ export function TreeCanvas({
     };
     for (const area of circles.values()) drawCircle(area, false);
     if (comparison) drawCircle(comparison, true);
+    if (radiusHighlight?.circle && radiusHighlight.circle !== comparison) {
+      drawCircle(radiusHighlight.circle, true);
+    }
 
     const maxPower = heatmap ? Math.max(0.0001, ...heatmap.scores.values()) : 1;
     const invScale = 1 / Math.max(scale, 0.01);
@@ -346,6 +373,7 @@ export function TreeCanvas({
       const crossSet = ownerA && ownerB && ownerA.id !== ownerB.id;
       const owner = crossSet ? undefined : ownerA ?? ownerB;
       const onHover = hoverEdges.get(a.id) === b.id || hoverEdges.get(b.id) === a.id;
+      const onHighlightPath = highlightPathEdges.get(a.id) === b.id || highlightPathEdges.get(b.id) === a.id;
       const removing = refunded.has(a.id) || refunded.has(b.id);
       const addA = plannedSet.has(a.id);
       const addB = plannedSet.has(b.id);
@@ -356,7 +384,9 @@ export function TreeCanvas({
       ctx.lineTo(b.x, b.y);
       if (a.asc) stroke("rgba(8, 10, 14, 0.82)", minPixels(bothAllocated ? 21 : 12, bothAllocated ? 5 : 3.5));
       if (onHover) {
-        stroke("#22d3ee", minPixels(17, 3.3), [Math.max(30, 7 * invScale), Math.max(18, 4.5 * invScale)]);
+        stroke("#22c55e", minPixels(18, 3.4), [Math.max(30, 7 * invScale), Math.max(16, 4 * invScale)]);
+      } else if (onHighlightPath) {
+        stroke("#c084fc", minPixels(16, 3.1), [Math.max(26, 6 * invScale), Math.max(16, 4 * invScale)]);
       } else if (bothAllocated && removing) {
         stroke("#ffb454", Math.max(14, 3 * invScale), [6 * invScale, 5 * invScale], "round");
       } else if (adding) {
@@ -425,9 +455,23 @@ export function TreeCanvas({
       if (searchMatches.has(n.id)) {
         ring(n, r * 1.7, "#f2c86b", minPixels(16, 3.2));
       }
+      if (highlightNodes.has(n.id)) {
+        fill(n, r * 1.72, "rgba(192, 132, 252, 0.24)");
+        ring(n, r * 1.46, "#c084fc", minPixels(14, 2.8));
+      }
       if (isOnHoverPath) {
-        fill(n, r * 1.68, "rgba(34, 211, 238, 0.24)");
-        ring(n, r * 1.4, isHovered ? "#67e8f9" : "#22d3ee", minPixels(14, 2.8));
+        fill(n, r * 1.72, "rgba(34, 197, 94, 0.24)");
+        ring(n, r * 1.44, isHovered ? "#4ade80" : "#22c55e", minPixels(14, 2.8));
+      } else if (isHovered && isAlloc && n.kind !== "class_start" && n.kind !== "ascendancy_start") {
+        const isBridge = bridges?.has(n.id) ?? false;
+        fill(n, r * 1.72, isBridge ? "rgba(245, 158, 11, 0.22)" : "rgba(239, 68, 68, 0.26)");
+        ring(
+          n,
+          r * 1.44,
+          isBridge ? "#f59e0b" : "#ef4444",
+          minPixels(14, 2.9),
+          isBridge ? [5 * invScale, 4 * invScale] : undefined,
+        );
       } else if (isHovered) {
         ring(n, r * 1.38, "#f8fafc", minPixels(12, 2.4));
       }
@@ -495,6 +539,37 @@ export function TreeCanvas({
       }
     }
 
+    // Floating +X.X% Node Power pills rendered above nodes so icons never obscure them.
+    if (heatmap && scale >= 0.04) {
+      const fontPx = 11 * invScale;
+      const padX = 5 * invScale;
+      const pillH = 17 * invScale;
+      const cornerR = 4 * invScale;
+      ctx.font = `700 ${fontPx}px ui-sans-serif, system-ui, sans-serif`;
+      for (const n of visibleNodes) {
+        if (outside(n)) continue;
+        const pct = heatmap.pcts.get(n.id);
+        if (pct == null || Math.abs(pct) < 0.05) continue;
+        if (!heatmap.ranks.has(n.id) && hover?.node.id !== n.id) continue;
+        const label = formatPct(pct);
+        const textW = ctx.measureText(label).width;
+        const pillW = textW + padX * 2;
+        const r = radii[n.kind];
+        const px = n.x - pillW / 2;
+        const py = n.y - r * 1.45 - pillH - 3 * invScale;
+        const positive = pct >= 0;
+
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") ctx.roundRect(px, py, pillW, pillH, cornerR);
+        else ctx.rect(px, py, pillW, pillH);
+        ctx.fillStyle = "rgba(10, 14, 18, 0.92)";
+        ctx.fill();
+        stroke(positive ? "rgba(74, 222, 128, 0.85)" : "rgba(248, 113, 113, 0.85)", 1.25 * invScale);
+        ctx.fillStyle = positive ? "#4ade80" : "#f87171";
+        ctx.fillText(label, n.x, py + pillH * 0.54);
+      }
+    }
+
     ctx.restore();
   }, [
     size,
@@ -506,6 +581,8 @@ export function TreeCanvas({
     paths,
     hover,
     hoverEdges,
+    highlightNodes,
+    highlightPathEdges,
     attributeFor,
     searchMatches,
     heatmap,
@@ -513,6 +590,8 @@ export function TreeCanvas({
     refunded,
     circles,
     comparison,
+    radiusHighlight,
+    bridges,
     weaponView,
     filledSockets,
     className,

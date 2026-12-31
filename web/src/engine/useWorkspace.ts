@@ -1,6 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../i18n";
 import { createBlankBuild } from "./presets";
+import {
+  isRealmId,
+  isRealmPreference,
+  loadDefaultRealm,
+  loadRealmLeagues,
+  rememberRealmLeague,
+  resolveActiveMarket,
+  saveDefaultRealm,
+  type ActiveMarket,
+  type RealmId,
+  type RealmLeagueMap,
+  type RealmPreference,
+} from "./realm";
 import type { BuildSpec } from "./types";
 import {
   createBlankStage,
@@ -8,6 +21,7 @@ import {
   createNamedEntry,
   createSavedBuild,
   downloadJson,
+  jumpHistory,
   loadWorkspace,
   pushHistory,
   saveWorkspace,
@@ -152,6 +166,10 @@ export function useWorkspace() {
 
   const undo = useCallback(() => edit(stepUndo), [edit]);
   const redo = useCallback(() => edit(stepRedo), [edit]);
+  const jumpToHistory = useCallback(
+    (index: number) => edit((stack, stage) => jumpHistory(stack, stage, index)),
+    [edit],
+  );
 
   return {
     activeBuild,
@@ -180,6 +198,7 @@ export function useWorkspace() {
     history,
     undo,
     redo,
+    jumpToHistory,
   };
 }
 
@@ -196,6 +215,7 @@ export function useLibrary(
     history,
     undo,
     redo,
+    jumpToHistory,
     updateStage,
   }: ReturnType<typeof useWorkspace>,
   resetAnalysis: () => void,
@@ -206,6 +226,12 @@ export function useLibrary(
   const insertBuild = useCallback((stage: BuildStageEntry, name: string) => {
     const entry = createSavedBuild(stage, name);
     setWorkspace((ws) => ({ activeId: entry.id, builds: [entry, ...ws.builds] }));
+  }, [setWorkspace]);
+
+  const insertBackgroundBuild = useCallback((stage: BuildStageEntry, name: string) => {
+    const entry = createSavedBuild(stage, name);
+    setWorkspace((ws) => ({ ...ws, builds: [entry, ...ws.builds] }));
+    return { buildId: entry.id, stageId: entry.activeStageId, title: entry.name };
   }, [setWorkspace]);
 
   const actions = useMemo(() => {
@@ -224,6 +250,9 @@ export function useLibrary(
           : {
               ...createBlankStage(createBlankBuild(cur.build.class_name || "Warrior"), label),
               ascendancyName: cur.ascendancyName ?? "",
+              ...(cur.sourceRealm ? { sourceRealm: cur.sourceRealm } : {}),
+              ...(cur.verifiedLeague ? { verifiedLeague: cur.verifiedLeague } : {}),
+              ...(cur.marketOverride ? { marketOverride: cur.marketOverride } : {}),
             };
         return { ...b, activeStageId: fresh.id, stages: [...b.stages, fresh], updatedAt: fresh.updatedAt };
       });
@@ -276,13 +305,33 @@ export function useLibrary(
       },
       setNotes: (notes: string) =>
         updateStage((s) => s.notes === notes ? s : { ...s, notes }, { pushUndo: false }),
+      setStageMarketOverride: (realm?: RealmId) =>
+        updateStage(
+          (s) => {
+            const next = realm !== undefined && isRealmId(realm) ? realm : undefined;
+            if (s.marketOverride === next) return s;
+            if (next === undefined) {
+              const { marketOverride: _, ...rest } = s;
+              return rest;
+            }
+            return { ...s, marketOverride: next };
+          },
+          { pushUndo: false },
+        ),
     };
   }, [setWorkspace, updateStage, insertBuild, t]);
 
+  const historyTimeline = useMemo(
+    () => [...history.past, activeStage, ...history.future],
+    [history, activeStage],
+  );
+
   return {
     insertBuild,
+    insertBackgroundBuild,
     library: {
       ...actions,
+      insertBackgroundBuild,
       editorKey,
       saveError,
       retrySave,
@@ -296,10 +345,68 @@ export function useLibrary(
       activeStageName: activeStage.name,
       canUndo: history.past.length > 0,
       canRedo: history.future.length > 0,
+      historyTimeline,
+      historyIndex: history.past.length,
       undo,
       redo,
+      jumpToHistory,
     },
   };
 }
+export function useMarket(
+  activeStage: BuildStageEntry,
+  setStageMarketOverride: (realm?: RealmId) => void,
+) {
+  const { locale } = useI18n();
+  const [defaultRealm, setDefaultRealmState] = useState<RealmPreference>(() => loadDefaultRealm());
+  const [realmLeagues, setRealmLeaguesState] = useState<RealmLeagueMap>(() => loadRealmLeagues());
+
+  const setDefaultRealm = useCallback((pref: RealmPreference) => {
+    if (!isRealmPreference(pref)) return;
+    saveDefaultRealm(pref);
+    setDefaultRealmState(pref);
+  }, []);
+
+  const setRealmLeague = useCallback((realm: RealmId, league: string) => {
+    setRealmLeaguesState((prev) => rememberRealmLeague(prev, realm, league));
+  }, []);
+
+  const setMarketOverride = useCallback(
+    (realm?: RealmId) => {
+      setStageMarketOverride(realm !== undefined && isRealmId(realm) ? realm : undefined);
+    },
+    [setStageMarketOverride],
+  );
+
+  const activeMarket = useMemo<ActiveMarket>(
+    () =>
+      resolveActiveMarket({
+        sourceRealm: activeStage.sourceRealm,
+        verifiedLeague: activeStage.verifiedLeague,
+        marketOverride: activeStage.marketOverride,
+        defaultRealm,
+        locale,
+        lastLeagues: realmLeagues,
+      }),
+    [
+      activeStage.sourceRealm,
+      activeStage.verifiedLeague,
+      activeStage.marketOverride,
+      defaultRealm,
+      locale,
+      realmLeagues,
+    ],
+  );
+
+  return {
+    activeMarket,
+    defaultRealm,
+    setDefaultRealm,
+    setMarketOverride,
+    realmLeagues,
+    setRealmLeague,
+  };
+}
+
 export type UpdateStage = ReturnType<typeof useWorkspace>["updateStage"];
 export type CommitBuild = ReturnType<typeof useWorkspace>["commitBuild"];

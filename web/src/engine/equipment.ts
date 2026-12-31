@@ -10,6 +10,7 @@ import {
   type ParsedItemMeta,
   type ParsedModLine,
 } from "./pobXmlMeta";
+import { parseTimelessMeta } from "./timeless";
 import {
   assignBasesToPaperSlots,
   clearPaperSlotBase,
@@ -67,7 +68,9 @@ const clipboardRarity: Record<string, string> = {
   遺物: "RELIC",
 };
 const clipboardField =
-  /^(?:Item Class|Base Type Id|Rarity|Quality(?: \([^)]+\))?|Requirements|Level|Str|Dex|Int|Sockets|Item Level|物品类别|物品種類|需求|等[级級]|插槽|物品等[级級])\s*[:：]|^(?:Corrupted|Mirrored|Unidentified|已腐化)$/i;
+  /^(?:Item Class|Base Type Id|Rarity|Quality(?: \([^)]+\))?|Requirements|Requires|Level|Str(?:ength)?|Dex(?:terity)?|Int(?:elligence)?|Sockets|Item Level|物品类别|物品種類|需求|等[级級]|力量|敏捷|智慧|智力|插槽|物品等[级級])\s*[:：]|^(?:Corrupted|Mirrored|Unidentified|已腐化)$/i;
+const JEWEL_REMINDER_RE =
+  /^Place into an allocated Jewel Socket|Right click to remove from the Socket|放入已分配的珠宝插槽|放入已配置的珠寶插槽|右[键鍵]点[击擊]|點[擊击]右鍵/i;
 
 export function parseEquipmentText(id: string, rawText: string) {
   const text = rawText
@@ -82,7 +85,7 @@ export function parseEquipmentText(id: string, rawText: string) {
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l && !clipboardField.test(l) && !PROPERTY_RE.test(l));
+    .filter((l) => l && !clipboardField.test(l) && !PROPERTY_RE.test(l) && !JEWEL_REMINDER_RE.test(l));
   delete item.grantedSkills;
   item.title = lines.shift() ?? item.title;
   const named =
@@ -92,6 +95,8 @@ export function parseEquipmentText(id: string, rawText: string) {
   item.baseName =
     named && lines[0] && !lines[0].startsWith("--------") ? lines.shift()! : item.title;
   item.explicits = lines.filter((l) => !l.startsWith("--------"));
+  const timeless = parseTimelessMeta(item.explicits);
+  if (timeless) item.timeless = timeless;
   return item;
 }
 

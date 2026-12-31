@@ -16,7 +16,7 @@ import {
   forClass,
   loadCraftMods,
   loadDisplayPacks,
-  loadLocaleNames,
+  loadLocalePackSingle,
   loadSocketables,
   loadUiCatalog,
   localeFallbackOrder,
@@ -35,6 +35,7 @@ export function useCatalog(
   locale: Locale,
   className?: string | null,
   ascendancyName?: string | null,
+  crossLocale = false,
 ) {
   const [index, setCatalog] = useState<CatalogIndex | null>(null);
   const { activeClass, activeAsc } = characterFor(index?.raw.classes, className, ascendancyName);
@@ -71,20 +72,73 @@ export function useCatalog(
   /* ── Localization helpers ── */
   useEffect(() => {
     let alive = true;
-    void Promise.all([loadLocaleNames(locale), loadDisplayPacks(locale)]).then(([names, displays]) => {
+    // Load active locale + English fallback progressively (avoid fetching 5.4 MB zh-TW pack when in zh-CN).
+    const needed: Locale[] = locale === "en" ? ["en"] : [locale, "en"];
+    const timers: number[] = [];
+    for (const lang of needed) {
+      const apply = (pack: LocaleNameMaps[Locale]) => {
+        if (!alive || Object.keys(pack).length === 0) return false;
+        setLocaleNames((prev) => (prev[lang] === pack ? prev : { ...prev, [lang]: pack }));
+        return true;
+      };
+      void loadLocalePackSingle(lang).then((pack) => {
+        if (apply(pack) || !alive) return;
+        // Retry once after transient disconnects / preview restarts so a switched locale never stays stuck in English fallback.
+        const id = window.setTimeout(() => {
+          if (!alive) return;
+          void loadLocalePackSingle(lang).then(apply);
+        }, 350);
+        timers.push(id);
+      });
+    }
+    void loadDisplayPacks(locale, crossLocale).then((displays) => {
       if (!alive) return;
-      setLocaleNames(names);
       setDisplayPacks(displays);
       registerArtLocaleEntries(displays["zh-CN"]?.entries, "zh-CN");
       registerArtLocaleEntries(displays["zh-TW"]?.entries, "zh-TW");
     });
-    return () => { alive = false; };
-  }, [locale]);
+    return () => {
+      alive = false;
+      for (const id of timers) window.clearTimeout(id);
+    };
+  }, [locale, crossLocale]);
+
+  // Synthesize base_items lookup maps from loaded display packs when cross-locale CJK items
+  // are viewed in another UI locale (e.g. WeGame zh-CN build viewed in EN) so findItemBase works
+  // without fetching the 5MB locale-zh-*.json CSD pack.
+  const effectiveLocaleNames = useMemo<LocaleNameMaps>(() => {
+    const bases = catalog?.raw.bases;
+    if (!bases?.length) return localeNames;
+    let cnPack = localeNames["zh-CN"];
+    let twPack = localeNames["zh-TW"];
+    let changed = false;
+    if (!cnPack.base_items && displayPacks["zh-CN"]?.entries) {
+      const entries = displayPacks["zh-CN"].entries;
+      const base_items: Record<string, string> = {};
+      for (const b of bases) {
+        const zh = entries[b.name];
+        if (zh) base_items[b.id] = zh;
+      }
+      cnPack = { ...cnPack, base_items };
+      changed = true;
+    }
+    if (!twPack.base_items && displayPacks["zh-TW"]?.entries) {
+      const entries = displayPacks["zh-TW"].entries;
+      const base_items: Record<string, string> = {};
+      for (const b of bases) {
+        const zh = entries[b.name];
+        if (zh) base_items[b.id] = zh;
+      }
+      twPack = { ...twPack, base_items };
+      changed = true;
+    }
+    return changed ? { ...localeNames, "zh-CN": cnPack, "zh-TW": twPack } : localeNames;
+  }, [catalog, localeNames, displayPacks]);
 
   const localizeBase = useCallback(
     (baseId: string) =>
-      displayBaseName(catalog?.baseById.get(baseId), baseId, locale, localeNames),
-    [catalog, locale, localeNames],
+      displayBaseName(catalog?.baseById.get(baseId), baseId, locale, effectiveLocaleNames),
+    [catalog, locale, effectiveLocaleNames],
   );
   const itemHelp = useMemo(() => localeFallbackOrder(locale).flatMap((lang) =>
     localeNames[lang].itemHelp ?? [],
@@ -146,7 +200,7 @@ export function useCatalog(
     catalog,
     activeClass,
     activeAsc,
-    localeNames,
+    localeNames: effectiveLocaleNames,
     displayPacks,
     itemHelp,
     statDescriptions,

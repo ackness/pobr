@@ -16,7 +16,7 @@ const freeze = "FreezingMarkPlayer";
 
 function DamageComparison({ mana = false }: { mana?: boolean }) {
   const { t } = useI18n();
-  const { evalBatch, evalReport, build } = useBuild();
+  const { evalBatch, evalReport, build, developerMode } = useBuild();
   const stats = evalReport?.buff_stats;
   const mark = stats?.[freeze];
   const duration = build.scenario?.active_mark === freeze && mark?.mark_activations === 1
@@ -94,7 +94,7 @@ function DamageComparison({ mana = false }: { mana?: boolean }) {
           <tbody>{data.map((row, i) => (
             <tr key={`${i}:${row.label}`} className="border-t border-border/60">
               <th scope="row" className="text-left py-2">{row.label}
-                {!row.complete && <span className="ml-2 font-normal text-warning">{t("plan.incomplete")}</span>}
+                {developerMode && !row.complete && <span className="ml-2 font-normal text-warning">{t("plan.incomplete")}</span>}
               </th>
               {row.values.map((v, j) => <td className="px-2" key={comparisonMetrics[j]}>{formatMetricValue(comparisonMetrics[j], v)}</td>)}
             </tr>
@@ -118,62 +118,81 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
   const path = sc.projectile;
   const invalid = issues?.some((u) => u.reason === "impossible_projectile_path");
   const shot = (change: ProjectilePath) => updateScenario({ projectile: { ...path, ...change } });
+  const showMark = marks.size > 0;
+  const showRandomGain =
+    needs("random_gain_element") ||
+    sc.vars?.random_gain_element != null ||
+    evalReport?.relevant_vars?.includes("random_gain_element");
+  const showConflux =
+    needs("conflux_element") ||
+    sc.vars?.conflux_element != null ||
+    build.active_buffs?.some(([id]) => id === conflux);
+  const showCharm = Boolean(
+    sc.charm_event || build.equipped_bases?.some(([slot]) => slot === "charm"),
+  );
+  const hasSelectors = showMark || showRandomGain || showConflux || showCharm;
+
   return <>
     {(evalReport?.skill_use?.pact_fire_gain_pct != null ||
       evalReport?.scenario_sources?.current_mana === "missing") && <DamageComparison mana />}
     <DamageComparison />
-    {marks.size > 0 && (
-      <label className="flex items-center gap-3 text-xs text-fg">
-        {t("scenario.activeMark")}
-        <NativeSelect size="sm" value={sc.active_mark ?? ""}
-          onValueChange={(value) => updateScenario({ active_mark: value || undefined })}>
-          <option value="">{t("scenario.unknownDrops")}</option>
-          {[...marks].map((id) => <option key={id} value={id}>{localizeSkill(id)}</option>)}
-        </NativeSelect>
-      </label>
-    )}
-    {(needs("random_gain_element") || sc.vars?.random_gain_element != null || evalReport?.relevant_vars?.includes("random_gain_element")) && (
-      <label className="flex items-center gap-3 text-xs text-fg">
-        {t("var.random_gain_element")}
-        <NativeSelect size="sm" ref={focus("random_gain_element")} value={sc.vars?.random_gain_element ?? ""}
-          onValueChange={(value) => setScenarioVar("random_gain_element", Number(value) || undefined)}>
-          <option value="">{t("scenario.unknownDrops")}</option>
-          {(["damage.fire", "damage.cold", "damage.light"] as const).map((label, index) =>
-            <option key={label} value={index + 1}>{t(label)}</option>)}
-        </NativeSelect>
-      </label>
-    )}
-    {(needs("conflux_element") || sc.vars?.conflux_element != null || build.active_buffs?.some(([id]) => id === conflux)) && (
-      <label className="flex items-center gap-3 text-xs text-fg">
-        {localizeSkill(conflux)} · {t("var.conflux_element")}
-        <NativeSelect size="sm" ref={focus("conflux_element")} value={sc.vars?.conflux_element ?? ""}
-          onValueChange={(value) => setScenarioVar("conflux_element", Number(value) || undefined)}>
-          <option value="">{t("scenario.unknownDrops")}</option>
-          {(["scenario.meanBonus", ...elements] as const).map((label, i) =>
-            <option key={label} value={i + 1}>{t(label)}</option>)}
-        </NativeSelect>
-      </label>
-    )}
-    {(sc.charm_event || build.equipped_bases?.some(([slot]) => slot === "charm")) && (
-      <label className="flex items-center gap-3 text-xs text-fg">
-        {t("scenario.charmEvent")}
-        <NativeSelect
-          size="sm"
-          value={sc.charm_event ?? ""}
-          onValueChange={(value) => updateScenario({
-            charm_event: CHARM_EVENTS.find((id) => id === value) ?? null,
-          })}
-        >
-          <option value="">{t("charm.none")}</option>
-          {CHARM_EVENTS.map((id) => <option key={id} value={id}>{t(`charm.${id}`)}</option>)}
-        </NativeSelect>
-      </label>
+    {hasSelectors && (
+      <section className="surface-card p-[var(--space-panel)]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 items-end">
+          {showMark && (
+            <label className="flex flex-col gap-1 min-w-0 text-xs text-fg">
+              <span className="font-medium leading-snug">{t("scenario.activeMark")}</span>
+              <NativeSelect value={sc.active_mark ?? ""}
+                onValueChange={(value) => updateScenario({ active_mark: value || undefined })}>
+                <option value="">{t("scenario.unknownDrops")}</option>
+                {[...marks].map((id) => <option key={id} value={id}>{localizeSkill(id)}</option>)}
+              </NativeSelect>
+            </label>
+          )}
+          {showRandomGain && (
+            <label className="flex flex-col gap-1 min-w-0 text-xs text-fg">
+              <span className="font-medium leading-snug">{t("var.random_gain_element")}</span>
+              <NativeSelect ref={focus("random_gain_element")} value={sc.vars?.random_gain_element ?? ""}
+                onValueChange={(value) => setScenarioVar("random_gain_element", Number(value) || undefined)}>
+                <option value="">{t("scenario.unknownDrops")}</option>
+                {(["damage.fire", "damage.cold", "damage.light"] as const).map((label, index) =>
+                  <option key={label} value={index + 1}>{t(label)}</option>)}
+              </NativeSelect>
+            </label>
+          )}
+          {showConflux && (
+            <label className="flex flex-col gap-1 min-w-0 text-xs text-fg">
+              <span className="font-medium leading-snug">{localizeSkill(conflux)} · {t("var.conflux_element")}</span>
+              <NativeSelect ref={focus("conflux_element")} value={sc.vars?.conflux_element ?? ""}
+                onValueChange={(value) => setScenarioVar("conflux_element", Number(value) || undefined)}>
+                <option value="">{t("scenario.unknownDrops")}</option>
+                {(["scenario.meanBonus", ...elements] as const).map((label, i) =>
+                  <option key={label} value={i + 1}>{t(label)}</option>)}
+              </NativeSelect>
+            </label>
+          )}
+          {showCharm && (
+            <label className="flex flex-col gap-1 min-w-0 text-xs text-fg">
+              <span className="font-medium leading-snug">{t("scenario.charmEvent")}</span>
+              <NativeSelect
+                value={sc.charm_event ?? ""}
+                onValueChange={(value) => updateScenario({
+                  charm_event: CHARM_EVENTS.find((id) => id === value) ?? null,
+                })}
+              >
+                <option value="">{t("charm.none")}</option>
+                {CHARM_EVENTS.map((id) => <option key={id} value={id}>{t(`charm.${id}`)}</option>)}
+              </NativeSelect>
+            </label>
+          )}
+        </div>
+      </section>
     )}
 
     {(path || needs("projectile")) && (
-      <section className="surface-card space-y-2 p-3 text-xs">
-        <label className="flex flex-wrap items-center gap-2 font-semibold">{t("shot.path")}
-          <NativeSelect size="sm" ref={focus("projectile")} value={path ? "set" : ""}
+      <section className="surface-card space-y-2.5 p-[var(--space-panel)] text-xs">
+        <label className="flex flex-wrap items-center gap-3 font-semibold">{t("shot.path")}
+          <NativeSelect ref={focus("projectile")} value={path ? "set" : ""}
             onValueChange={(value) => updateScenario({ projectile: value ? {} : undefined })}>
             <option value="">{t("scenario.unknownDrops")}</option>
             <option value="set">{t("shot.specify")}</option>
@@ -181,17 +200,17 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
         </label>
         {path && <>
           <p className="text-muted">{t("shot.help")}</p>
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-4">
             {(["pierced", "chained"] as const).map((field) =>
-              <label key={field} className="flex items-center gap-2">{t(`shot.${field}`)}
+              <label key={field} className="inline-flex items-center gap-2">{t(`shot.${field}`)}
                 <Input type="number" min={0} max={65535} value={String(path[field] ?? 0)}
-                  className="w-16 tabular-nums"
+                  className="w-20 text-right font-mono tabular-nums"
                   onValueChange={(value) => shot({ [field]: Math.max(0, Math.min(65535, Math.trunc(+value))) })} />
               </label>)}
             {(["forked", "terrain_chain"] as const).map((field) =>
-              <label key={field} className="flex items-center gap-2">
-                <Switch checked={!!path[field]} onCheckedChange={(active) => shot({ [field]: active })} />
-                {t(`shot.${field}`)}
+              <label key={field} className="inline-flex items-center gap-2.5 h-[var(--control-h)] cursor-pointer">
+                <span>{t(`shot.${field}`)}</span>
+                <Switch checked={!!path[field]} onCheckedChange={(active) => shot({ [field]: active })} className="shrink-0" />
               </label>)}
           </div>
           {invalid && <p role="alert" className="text-warning">{t("shot.invalid")}</p>}

@@ -4,10 +4,39 @@ import type {
   WeaponSetHandSlots,
 } from "./pobXmlMeta";
 import { createBlankBuild, PAPER_SLOT_MAP, type PaperSlotId } from "./presets";
+import {
+  DEFAULT_REALM_STORAGE_KEY,
+  isRealmId,
+  isValidLeagueName,
+  loadDefaultRealm,
+  loadRealmLeagues,
+  REALM_LEAGUES_STORAGE_KEY,
+  rememberRealmLeague,
+  saveDefaultRealm,
+  saveRealmLeagues,
+  type RealmId,
+  type RealmLeagueMap,
+  type RealmPreference,
+} from "./realm";
+import { validTimelessMeta } from "./timeless";
 import { ARROWS, type BuildSpec, type ImportSummary, type MetricId, type ScenarioSpec, type SourcePacket, type UnsupportedEntry } from "./types";
+
+export {
+  DEFAULT_REALM_STORAGE_KEY,
+  REALM_LEAGUES_STORAGE_KEY,
+  loadDefaultRealm,
+  saveDefaultRealm,
+  loadRealmLeagues,
+  saveRealmLeagues,
+  rememberRealmLeague,
+  type RealmId,
+  type RealmLeagueMap,
+  type RealmPreference,
+};
 
 export const WORKSPACE_STORAGE_KEY = "pobr.workspace.v3";
 export const PINNED_METRICS_KEY = "pobr.pinnedMetrics.v1";
+export const DEVELOPER_MODE_STORAGE_KEY = "pobr.developerMode.v1";
 
 interface NamedEntry {
   id: string;
@@ -39,6 +68,12 @@ export interface BuildStageEntry extends NamedEntry {
   activeWeaponSet?: 1 | 2 | 3;
   /** Free-form custom modifier lines (applied via `custom_mods` packet). */
   customModsText?: string;
+  /** Verified character source realm (e.g. "cn" for WeGame imports). */
+  sourceRealm?: RealmId;
+  /** Verified character league on `sourceRealm`, when supplied by the import source. */
+  verifiedLeague?: string;
+  /** Per-stage manual trade market override; cleared when returning to Auto. */
+  marketOverride?: RealmId;
 }
 
 export interface SavedBuildEntry extends NamedEntry {
@@ -192,6 +227,7 @@ function validItem(item: ParsedItemMeta) {
     optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) &&
     optionalList(item.runes, isText) && optionalList(item.grantedSkills, isText) &&
     optionalText(item.sockets) && optionalText(item.importedSlot) && optionalText(item.diagnosticPrefix) && optionalMap(item.requirements, Number.isFinite) &&
+    (item.timeless === undefined || validTimelessMeta(item.timeless)) &&
     (item.assignedSlot === undefined || PAPER_SLOT_MAP.has(item.assignedSlot)) &&
     [item.itemLevel, item.quality, item.levelReq, item.runeCount].every(optionalNumber) &&
     [item.corrupted, item.desecrated, item.fractured].every(isBoolean) &&
@@ -228,6 +264,9 @@ function validStage(s: BuildStageEntry) {
   if (b.skill_level != null && !namedValue(b.skill_level)) return false;
   if (b.scenario !== undefined && !validScenario(b.scenario)) return false;
   if (s.activeWeaponSet !== undefined && ![1, 2, 3].includes(s.activeWeaponSet)) return false;
+  if (s.sourceRealm !== undefined && !isRealmId(s.sourceRealm)) return false;
+  if (s.marketOverride !== undefined && !isRealmId(s.marketOverride)) return false;
+  if (s.verifiedLeague !== undefined && !isValidLeagueName(s.verifiedLeague)) return false;
   if (s.weaponSetSlotIds && s.weaponSetSlotIds.length !== 3) return false;
   if (s.weaponSetNodes && s.weaponSetNodes.length !== 3) return false;
   return [b.class_name, b.skill_parent, s.notes, s.ascendancyName, s.customModsText, s.plannerSource,
@@ -440,6 +479,24 @@ export function savePinnedMetrics(metrics: readonly MetricId[]): void {
   }
 }
 
+export function loadDeveloperMode(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(DEVELOPER_MODE_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveDeveloperMode(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, enabled ? "true" : "false");
+  } catch {
+    // Ignore quota errors.
+  }
+}
+
 export interface HistoryStack<T> {
   past: T[];
   future: T[];
@@ -467,4 +524,94 @@ export function stepRedo<T>({ past, future }: HistoryStack<T>, current: T): Hist
     next: future[0]!,
     stack: { past: [...past, current], future: future.slice(1) },
   };
+}
+
+export function jumpHistory<T>(
+  { past, future }: HistoryStack<T>,
+  current: T,
+  targetIndex: number,
+): HistoryStep<T> {
+  const timeline = [...past, current, ...future];
+  if (
+    !Number.isInteger(targetIndex) ||
+    targetIndex < 0 ||
+    targetIndex >= timeline.length ||
+    targetIndex === past.length
+  ) {
+    return null;
+  }
+  return {
+    next: timeline[targetIndex]!,
+    stack: {
+      past: timeline.slice(0, targetIndex),
+      future: timeline.slice(targetIndex + 1),
+    },
+  };
+}
+
+export interface StageDeltaSummary {
+  kind:
+    | "passivesAdded"
+    | "passivesRemoved"
+    | "passivesChanged"
+    | "jewelsChanged"
+    | "equipmentChanged"
+    | "skillsChanged"
+    | "scenarioChanged"
+    | "characterChanged"
+    | "genericEdit";
+  count?: number;
+}
+
+function jsonChanged(a: unknown, b: unknown): boolean {
+  return a !== b && JSON.stringify(a) !== JSON.stringify(b);
+}
+
+export function describeStageDelta(prev: BuildStageEntry, next: BuildStageEntry): StageDeltaSummary {
+  const prevPassives = prev.build.allocated_passives ?? [];
+  const nextPassives = next.build.allocated_passives ?? [];
+  if (jsonChanged(prevPassives, nextPassives)) {
+    const prevSet = new Set(prevPassives);
+    const nextSet = new Set(nextPassives);
+    let added = 0;
+    let removed = 0;
+    for (const id of nextSet) if (!prevSet.has(id)) added++;
+    for (const id of prevSet) if (!nextSet.has(id)) removed++;
+    if (added > 0 && removed === 0) return { kind: "passivesAdded", count: added };
+    if (removed > 0 && added === 0) return { kind: "passivesRemoved", count: removed };
+    return { kind: "passivesChanged", count: added + removed };
+  }
+  if (
+    jsonChanged(prev.jewelSocketItemIds ?? {}, next.jewelSocketItemIds ?? {}) ||
+    jsonChanged(prev.build.socketed_jewels ?? [], next.build.socketed_jewels ?? []) ||
+    jsonChanged(prev.build.radius_jewel_grants ?? [], next.build.radius_jewel_grants ?? [])
+  ) {
+    return { kind: "jewelsChanged" };
+  }
+  if (
+    prev.activeWeaponSet !== next.activeWeaponSet ||
+    jsonChanged(prev.slotItemIds ?? {}, next.slotItemIds ?? {}) ||
+    jsonChanged(prev.build.equipped_bases ?? [], next.build.equipped_bases ?? []) ||
+    jsonChanged(prev.build.packets ?? [], next.build.packets ?? [])
+  ) {
+    return { kind: "equipmentChanged" };
+  }
+  if (
+    prev.activeSkillGroupId !== next.activeSkillGroupId ||
+    prev.build.skill_id !== next.build.skill_id ||
+    jsonChanged(prev.skillGroups ?? [], next.skillGroups ?? [])
+  ) {
+    return { kind: "skillsChanged" };
+  }
+  if (
+    prev.build.class_name !== next.build.class_name ||
+    prev.ascendancyName !== next.ascendancyName ||
+    prev.build.level !== next.build.level
+  ) {
+    return { kind: "characterChanged" };
+  }
+  if (jsonChanged(prev.build.scenario ?? {}, next.build.scenario ?? {})) {
+    return { kind: "scenarioChanged" };
+  }
+  return { kind: "genericEdit" };
 }

@@ -16,6 +16,7 @@ import type {
   ParsedModLine,
 } from "./pobXmlMeta";
 import { assignBasesToPaperSlots, CHARM_SLOTS, type PaperSlotId } from "./presets";
+import { parseTimelessMeta } from "./timeless";
 
 export interface WeGameBundle {
   format: "wegame";
@@ -283,6 +284,7 @@ export function parseApiItem(eq: Record<string, unknown>, id: string, baseTypeId
       requirements.int = n;
     else if (/^(level|等级|等級)$/i.test(name) || (!name && req.type === 62)) levelReq = n;
   }
+  const timeless = parseTimelessMeta(explicits);
   const meta: ParsedItemMeta = {
     requirements,
     levelReq,
@@ -303,6 +305,7 @@ export function parseApiItem(eq: Record<string, unknown>, id: string, baseTypeId
     explicits,
     modLines,
     rawText: "",
+    ...(timeless ? { timeless } : {}),
   };
   const tagged = modLines.map((m) => m.raw);
   meta.rawText = serializeItemRawText(
@@ -351,6 +354,13 @@ export function parseWeGameMetadata(
   const weaponSetSlotIds: ParsedBuildMeta["weaponSetSlotIds"] = [{}, {}, {}];
 
   const resolved = assignBasesToPaperSlots(equipped, catalog?.baseById);
+  const ringEquipCount = bundle.equipments.filter(
+    (eq) => typeof eq?.inventoryId === "string" && eq.inventoryId.startsWith("Ring"),
+  ).length;
+  const ringBaseIds = (equipped ?? [])
+    .map(([, id]) => id)
+    .filter((id) => catalog?.baseById.get(id)?.slot_group === "ring");
+  let ringIndex = 0;
   bundle.equipments.forEach((eq, idx) => {
     if (!eq || typeof eq !== "object") return;
     const inv = typeof eq.inventoryId === "string" ? eq.inventoryId : "";
@@ -358,8 +368,13 @@ export function parseWeGameMetadata(
     const set = Number(hand?.[2] || 1);
     const slot = hand?.[1] === "Weapon" ? "weapon1" : "weapon2";
     const active = hand ? (set === activeWeaponSet ? slot : undefined) : paperSlots.get(inv);
-    // Keep Core's chosen variant across editing and XML export. Rings share one slot family.
-    const baseId = active && !inv.startsWith("Ring") ? resolved.get(active)?.baseId : undefined;
+    // Core pushes ring bases in bundle.equipments order; bind them when counts match 1:1.
+    const isRing = inv.startsWith("Ring");
+    const baseId = isRing
+      ? (ringBaseIds.length === ringEquipCount ? ringBaseIds[ringIndex++] : undefined)
+      : active
+        ? resolved.get(active)?.baseId
+        : undefined;
     const item = parseApiItem(eq, `wg_eq_${idx + 1}`, baseId);
     items.push(item);
     if (hand) {
@@ -422,7 +437,12 @@ export function parseWeGameMetadata(
         ? [...existingProps, { name: "Radius", values: [[radiusLabel, 0]] }]
         : j.properties;
     const mods = Array.isArray(j.mod_descriptions)
-      ? { explicitMods: j.mod_descriptions.flatMap((m) => Array.isArray(m?.values) ? m.values : []) }
+      ? {
+          ...(Array.isArray(j.implicitMods) ? { implicitMods: j.implicitMods } : {}),
+          ...(Array.isArray(j.fracturedMods) ? { fracturedMods: j.fracturedMods } : {}),
+          ...(Array.isArray(j.desecratedMods) ? { desecratedMods: j.desecratedMods } : {}),
+          explicitMods: j.mod_descriptions.flatMap((m) => (Array.isArray(m?.values) ? m.values : [])),
+        }
       : j;
     const item = parseApiItem({
       ...mods,

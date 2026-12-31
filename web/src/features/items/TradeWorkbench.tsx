@@ -1,7 +1,10 @@
-import { useState, useEffect, useRef } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { RealmSelector } from "../../components/shared/RealmSelector";
 import { Button } from "../../components/ui/Button";
 import { Input, NativeSelect, Textarea } from "../../components/ui/Field";
+import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
+import { isValidLeagueName, type RealmId } from "../../engine/realm";
 import { parseTradeItems, type Candidate } from "../../engine/trade";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { Candidates } from "./Candidates";
@@ -56,13 +59,24 @@ const weapons = [
 function TradeSearch({
   slot,
   jewels,
+  league,
+  onLeagueChange,
+  onUserLeagueEdit,
   onLoad,
+  onClearResults,
 }: {
   slot: PaperSlotId;
   jewels: boolean;
+  league: string;
+  onLeagueChange: (league: string) => void;
+  onUserLeagueEdit: (league: string) => void;
   onLoad: (entries: Candidate[]) => void;
+  onClearResults: () => void;
 }) {
   const { t } = useI18n();
+  const { activeMarket, setRealmLeague, stageKey } = useBuild();
+  const realm = activeMarket.realm;
+  const datalistId = useId();
   const options = jewels
     ? ["jewel"]
     : PAPER_SLOT_MAP.get(slot)!.allowedGroups.flatMap((g) =>
@@ -73,8 +87,7 @@ function TradeSearch({
             : [],
       );
   const [category, setCategory] = useState(options[0]);
-  const [realm, setRealm] = useState("intl");
-  const [league, setLeague] = useState("");
+  const activeCategory = options.includes(category) ? category : options[0];
   const [leagues, setLeagues] = useState<string[]>([]);
   const [price, setPrice] = useState("");
   const [currency, setCurrency] = useState("divine");
@@ -83,21 +96,70 @@ function TradeSearch({
   const [error, setError] = useState<TranslationKey>();
   const [busy, setBusy] = useState(false);
   const [url, setUrl] = useState("");
-  const [blocked, setBlocked] = useState(false);
+  const [blockedRealms, setBlockedRealms] = useState<Partial<Record<RealmId, "trade.limit" | "trade.blocked">>>({});
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
+  const requestSeq = useRef(0);
+  const prevContext = useRef({ stageKey, realm });
+
+  const cancelPending = useCallback(() => {
+    requestSeq.current += 1;
+    pending.current?.abort();
+    pending.current = null;
+    setBusy(false);
+  }, []);
+
+  useEffect(() => () => {
+    requestSeq.current += 1;
+    pending.current?.abort();
+    pending.current = null;
+  }, []);
+
+  // Cancel in-flight fetches and clear stale realm/stage links and leagues when stage or realm changes.
+  useEffect(() => {
+    if (prevContext.current.stageKey === stageKey && prevContext.current.realm === realm) return;
+    prevContext.current = { stageKey, realm };
+    cancelPending();
+    setLeagues([]);
+    setUrl("");
+    setError(undefined);
+  }, [stageKey, realm, cancelPending]);
+
   if (!options.length) return null;
+  const blockedError = blockedRealms[realm];
+  const blocked = blockedError !== undefined;
+  const visibleError = error ?? blockedError;
+
+  function handleLeagueInput(nextLeague: string) {
+    cancelPending();
+    setUrl("");
+    setError(undefined);
+    onUserLeagueEdit(nextLeague);
+    const trimmed = nextLeague.trim();
+    if (leagues.includes(trimmed)) {
+      setRealmLeague(realm, trimmed);
+    }
+  }
+
   async function request(list: boolean) {
+    if (blocked) return;
+    const targetRealm = realm;
+    const targetLeague = league.trim();
+    if (!list && !targetLeague) return;
+
+    const seq = ++requestSeq.current;
+    pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
     setError(undefined);
     setUrl("");
+    if (!list) onClearResults();
+
     try {
       const payload = {
-        realm,
-        league,
-        category,
+        realm: targetRealm,
+        league: targetLeague,
+        category: activeCategory,
         unique,
         stats: Object.entries(stats)
           .filter(([, v]) => v.trim())
@@ -105,7 +167,7 @@ function TradeSearch({
         price: price ? { max: Number(price), currency } : undefined,
       };
       const response = await fetch(
-        list ? `/api/trade/leagues?realm=${realm}` : "/api/trade/search",
+        list ? `/api/trade/leagues?realm=${targetRealm}` : "/api/trade/search",
         {
           signal: controller.signal,
           method: list ? "GET" : "POST",
@@ -114,58 +176,61 @@ function TradeSearch({
           body: list ? undefined : JSON.stringify(payload),
         },
       );
+      if (controller.signal.aborted || seq !== requestSeq.current) return;
       if (!response.ok) {
-        if ([403, 429].includes(response.status)) setBlocked(true);
-        setError(
+        const failureKey: TranslationKey =
           response.status === 429
             ? "trade.limit"
             : response.status === 403
               ? "trade.blocked"
-              : "trade.error",
-        );
+              : "trade.error";
+        if (response.status === 429 || response.status === 403) {
+          setBlockedRealms((prev) => ({ ...prev, [targetRealm]: failureKey }));
+        }
+        setError(failureKey);
         return;
       }
       const data = await response.json();
-      controller.signal.throwIfAborted();
+      if (controller.signal.aborted || seq !== requestSeq.current) return;
       if (list) {
-        setLeagues(data.leagues);
-        setLeague(data.leagues[0]);
+        const validLeagues = Array.isArray(data.leagues)
+          ? data.leagues.filter(isValidLeagueName)
+          : [];
+        setLeagues(validLeagues);
+        if (validLeagues.length > 0) {
+          const picked = validLeagues.includes(targetLeague) ? targetLeague : validLeagues[0]!;
+          onLeagueChange(picked);
+          setRealmLeague(targetRealm, picked);
+        }
       } else {
-        setUrl(data.url);
-        onLoad(data.result.length ? parseTradeItems(JSON.stringify(data)) : []);
+        setUrl(typeof data.url === "string" ? data.url : "");
+        setRealmLeague(targetRealm, targetLeague);
+        onLoad(Array.isArray(data.result) && data.result.length ? parseTradeItems(JSON.stringify(data)) : []);
       }
     } catch {
+      if (controller.signal.aborted || seq !== requestSeq.current) return;
       setError("trade.error");
     } finally {
-      setBusy(false);
+      if (seq === requestSeq.current) {
+        if (pending.current === controller) pending.current = null;
+        setBusy(false);
+      }
     }
   }
   return (
     <div className="space-y-2.5">
       <fieldset disabled={busy || blocked} className="min-w-0 space-y-2.5">
         <div className="flex flex-wrap gap-2">
-          <NativeSelect
-            aria-label={t("trade.realm")}
-            value={realm}
-            onValueChange={(value) => {
-              setRealm(value);
-              setLeague("");
-              setLeagues([]);
-              setUrl("");
-            }}
-          >
-            <option value="intl">{t("trade.intl")}</option>
-            <option value="cn">{t("trade.cn")}</option>
-          </NativeSelect>
           <Input
             className="flex-1 min-w-28"
+            aria-label={t("trade.league")}
             placeholder={t("trade.league")}
             value={league}
-            onValueChange={setLeague}
-            list="trade-leagues"
+            onValueChange={handleLeagueInput}
+            list={datalistId}
             maxLength={128}
           />
-          <datalist id="trade-leagues">
+          <datalist id={datalistId}>
             {leagues.map((l) => (
               <option key={l} value={l} />
             ))}
@@ -178,7 +243,7 @@ function TradeSearch({
           {options.length > 1 && (
             <NativeSelect
               aria-label={t("items.editBase")}
-              value={category}
+              value={activeCategory}
               onValueChange={setCategory}
             >
               {options.map((o) => (
@@ -241,9 +306,9 @@ function TradeSearch({
           {t(busy ? "overview.loadingSample" : "trade.search")}
         </Button>
       </fieldset>
-      {error && (
+      {visibleError && (
         <p role="alert" className="text-negative">
-          {t(error)}
+          {t(visibleError)}
         </p>
       )}
       {url && (
@@ -257,17 +322,45 @@ function TradeSearch({
 
 export function TradeWorkbench({ slot, onEquip }: { slot: PaperSlotId; onEquip: () => void }) {
   const { t } = useI18n();
+  const { activeMarket, stageKey } = useBuild();
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
   const [entries, setEntries] = useState<Candidate[]>();
   const [jewels, setJewels] = useState(false);
   const [target, setTarget] = useState("75");
-  function load(items: Candidate[]) {
+  const [league, setLeague] = useState(activeMarket.league);
+  const latestMarketLeague = useRef(activeMarket.league);
+  latestMarketLeague.current = activeMarket.league;
+  const prevMarket = useRef({ stageKey, realm: activeMarket.realm });
+
+  // Restore the active realm's league and clear stale listings when stage or realm changes.
+  useEffect(() => {
+    if (prevMarket.current.stageKey === stageKey && prevMarket.current.realm === activeMarket.realm) {
+      return;
+    }
+    prevMarket.current = { stageKey, realm: activeMarket.realm };
+    setLeague(latestMarketLeague.current);
+    setEntries(undefined);
+    setInvalid(false);
+  }, [stageKey, activeMarket.realm]);
+
+  const load = useCallback((items: Candidate[]) => {
     setInvalid(false);
     setEntries(items);
-  }
+  }, []);
+
+  const clearResults = useCallback(() => {
+    setEntries(undefined);
+  }, []);
+
+  const handleUserLeagueEdit = useCallback((nextLeague: string) => {
+    setLeague(nextLeague);
+    setEntries(undefined);
+  }, []);
+
   return (
     <div className="space-y-4 text-xs">
+      <RealmSelector league={league} />
       <div className="flex flex-wrap items-center gap-2">
         {[false, true].map((mode) => (
           <Button
@@ -326,7 +419,16 @@ export function TradeWorkbench({ slot, onEquip }: { slot: PaperSlotId; onEquip: 
           </p>
         )}
       </div>
-      <TradeSearch key={String(jewels)} slot={slot} jewels={jewels} onLoad={load} />
+      <TradeSearch
+        key={String(jewels)}
+        slot={slot}
+        jewels={jewels}
+        league={league}
+        onLeagueChange={setLeague}
+        onUserLeagueEdit={handleUserLeagueEdit}
+        onLoad={load}
+        onClearResults={clearResults}
+      />
       {entries &&
         (entries.length ? (
           <Candidates

@@ -14,6 +14,25 @@ import { type EngineAdapter, type ImportedBuild } from "./types";
 import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
 import { ENEMY_TIER_SCENARIOS } from "./presets";
 
+/** Preserve a known destination stage's realm metadata when replacing with a metadata-less format (PoB2 / .build). */
+export function preserveStageRealm(
+  nextStage: BuildStageEntry,
+  previousStage?: Pick<BuildStageEntry, "sourceRealm" | "verifiedLeague" | "marketOverride">,
+): BuildStageEntry {
+  if (!previousStage) return nextStage;
+  const sourceRealm = nextStage.sourceRealm ?? previousStage.sourceRealm;
+  const verifiedLeague =
+    nextStage.verifiedLeague ??
+    (nextStage.sourceRealm === undefined ? previousStage.verifiedLeague : undefined);
+  const marketOverride = nextStage.marketOverride ?? previousStage.marketOverride;
+  return {
+    ...nextStage,
+    ...(sourceRealm ? { sourceRealm } : {}),
+    ...(verifiedLeague ? { verifiedLeague } : {}),
+    ...(marketOverride ? { marketOverride } : {}),
+  };
+}
+
 export async function importStage(
   input: string | File,
   adapter: EngineAdapter,
@@ -89,6 +108,7 @@ export async function importStage(
     jewelSocketItemIds: display?.jewelSocketItemIds ?? {},
     weaponSetNodes: meta.weaponSetNodes,
     activeWeaponSet: meta.activeWeaponSet,
+    ...(wegameBundle ? { sourceRealm: "cn" as const } : {}),
   };
   return { result, title, nextStage };
 }

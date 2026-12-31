@@ -1,6 +1,7 @@
 /** Display metadata for imported skills and raw item text. */
 import type { Locale } from "../i18n/types";
 import { CHARM_SLOTS, type PaperSlotId } from "./presets";
+import { parseTimelessMeta, type TimelessJewelMeta } from "./timeless";
 import type { ArmourOverride, SlotKind, SourcePacket, UnsupportedEntry } from "./types";
 
 /** Detects clipboard / mod-line locale (Traditional vs Simplified vs English) from text content. */
@@ -68,6 +69,8 @@ export interface ParsedItemMeta {
   importedSlot?: string;
   /** Original import diagnostic prefix (e.g. `wg_tree_jewel:<gid>:`) so coverage follows swaps/removals. */
   diagnosticPrefix?: string;
+  /** Structured Timeless Jewel metadata (family, seed, conqueror); display/search only, never fabricated effects. */
+  timeless?: TimelessJewelMeta;
   // Keep imported effects on the vault item only while it is out of the tree.
   storedJewel?: {
     packets: SourcePacket[];
@@ -264,17 +267,38 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
       baseTypeId = baseTypeId === undefined ? line.slice("Base Type Id:".length).trim() : "";
       continue;
     }
-    if (/^Item Level:\s*(\d+)/i.test(line)) {
+    if (/^(?:Item Level|物品等[级級])\s*[:：]\s*(\d+)/i.test(line)) {
       itemLevel = Number(line.match(/(\d+)/)?.[1]);
       continue;
     }
-    if (/^LevelReq:\s*(\d+)/i.test(line) || /^Requires Level:\s*(\d+)/i.test(line)) {
+    if (
+      !seenImplicitsMarker &&
+      (/^(?:LevelReq|Requires Level|Level|等[级級])\s*[:：]\s*(\d+)/i.test(line))
+    ) {
       levelReq = Number(line.match(/(\d+)/)?.[1]);
       continue;
     }
-    const req = /^(Str|Dex|Int):\s*(\d+)/i.exec(line);
+    if (!seenImplicitsMarker && /^(?:Requires|需求)\s*[:：]\s*/i.test(line)) {
+      const lvl = /(?:Level|等[级級])\s*[:：]?\s*(\d+)/i.exec(line);
+      if (lvl) levelReq = Number(lvl[1]);
+      const strInline = /(\d+)\s*(?:Str(?:ength)?|力量)|(?:Str(?:ength)?|力量)\s*[:：]?\s*(\d+)/i.exec(line);
+      const dexInline = /(\d+)\s*(?:Dex(?:terity)?|敏捷)|(?:Dex(?:terity)?|敏捷)\s*[:：]?\s*(\d+)/i.exec(line);
+      const intInline = /(\d+)\s*(?:Int(?:elligence)?|智慧|智力)|(?:Int(?:elligence)?|智慧|智力)\s*[:：]?\s*(\d+)/i.exec(line);
+      if (strInline) requirements.str = Number(strInline[1] ?? strInline[2]);
+      if (dexInline) requirements.dex = Number(dexInline[1] ?? dexInline[2]);
+      if (intInline) requirements.int = Number(intInline[1] ?? intInline[2]);
+      continue;
+    }
+    const req = /^(Str(?:ength)?|Dex(?:terity)?|Int(?:elligence)?|力量|敏捷|智慧|智力)\s*[:：]\s*(\d+)/i.exec(line);
     if (req && !seenImplicitsMarker) {
-      requirements[req[1].toLowerCase() as keyof typeof requirements] = Number(req[2]);
+      const key = req[1]!.toLowerCase();
+      const attr: keyof typeof requirements =
+        key.startsWith("str") || key === "力量"
+          ? "str"
+          : key.startsWith("dex") || key === "敏捷"
+            ? "dex"
+            : "int";
+      requirements[attr] = Number(req[2]);
       continue;
     }
     if (/^Quality(?:\s*\([^)]+\))?:\s*\+?(\d+)/i.test(line)) {
@@ -367,6 +391,8 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     }
   }
 
+  const timeless = parseTimelessMeta(explicits);
+
   return {
     id,
     rarity,
@@ -389,5 +415,6 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     explicits,
     modLines,
     rawText,
+    ...(timeless ? { timeless } : {}),
   };
 }

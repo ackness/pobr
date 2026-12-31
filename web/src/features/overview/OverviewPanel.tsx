@@ -14,6 +14,7 @@ import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useBuild, type RouteParams, type WorkbenchRoute } from "../../engine/BuildProvider";
+import { localizeStageName } from "../../engine/catalog";
 import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { heroDamageMetric } from "../../engine/presets";
 import { sourceToRoute } from "../../engine/routes";
@@ -71,7 +72,7 @@ function SkillDamage({ fallback }: { fallback: string }) {
   const manifest = useArtManifest();
   const {
     build, catalog, skillGroups, activeWeaponSet, activeSkillGroupId,
-    selectSkillGroup, evalBatch, evalReport, localizeSkill,
+    selectSkillGroup, evalBatch, evalReport, localizeSkill, developerMode,
   } = useBuild();
   const main = build.skill_level?.[0];
   const { active, others } = useMemo(() => {
@@ -115,7 +116,7 @@ function SkillDamage({ fallback }: { fallback: string }) {
           : (
             <>
               {fallback}
-              {evalReport && !evalReport.complete && <span className="text-warning"> · {t("plan.incomplete")}</span>}
+              {developerMode && evalReport && !evalReport.complete && <span className="text-warning"> · {t("plan.incomplete")}</span>}
             </>
           )}
       </p>
@@ -140,7 +141,7 @@ function SkillDamage({ fallback }: { fallback: string }) {
                   {t("skills.supportsTitle", { count: group.gems.filter((g) => g.isSupport && g.enabled).length })}
                 </span>
               </span>
-              {complete === false && <span className="text-warning">{t("plan.incomplete")}</span>}
+              {developerMode && complete === false && <span className="text-warning">{t("plan.incomplete")}</span>}
               <strong className="ml-auto text-primary tabular-nums">
                 {metric === "minion_dps" && `${t("metric.minion_dps")} `}
                 {formatMetricValue(metric, value)}
@@ -156,7 +157,7 @@ function SkillDamage({ fallback }: { fallback: string }) {
 
 function RemovalImpact({ hero }: { hero: DamageMetric }) {
   const { t } = useI18n();
-  const { evalBatch, navigate } = useBuild();
+  const { evalBatch, navigate, developerMode } = useBuild();
   const { index, report, label } = useSourceLabels(true);
   const metrics = useMemo(() => {
     const ordered = [hero, ...ATTR_METRICS.filter((id) => id !== hero)] as const;
@@ -198,7 +199,7 @@ function RemovalImpact({ hero }: { hero: DamageMetric }) {
       }
     >
       <p className="text-muted">{t("overview.ablationDesc")}</p>
-      {report && !report.complete && rows && rows.length > 0 && (
+      {developerMode && report && !report.complete && rows && rows.length > 0 && (
         <p role="note" className="text-warning">
           {baselineIssues > 0
             ? t("calcs.incompleteBaseline", { count: baselineIssues })
@@ -215,7 +216,7 @@ function RemovalImpact({ hero }: { hero: DamageMetric }) {
           const changed = metrics.filter((id) => deltas[id]);
           if (!changed.length) changed.push(metrics[0]);
           const dest = sourceToRoute(source);
-          const statusBadge = addedUnsupported > 0 ? (
+          const statusBadge = !developerMode ? null : addedUnsupported > 0 ? (
             <span className="text-warning">
               {" "}
               · {t("calcs.removalAddedIncomplete", { count: addedUnsupported })}
@@ -278,7 +279,7 @@ export function OverviewPanel() {
   const {
     hasContent, build, catalog, ascendancyName, activeBuildName, activeStageName, enemyTier,
     baseline, importSummary, notes, localizeAscendancy, localizeSkill, localizeMinion, translateName,
-    evalReport: report, evalError, runEval, navigate, setActiveRoute,
+    evalReport: report, evalError, runEval, navigate, setActiveRoute, developerMode,
   } = useBuild();
   const [dismissed, setDismissed] = useState<typeof importSummary>(null);
   const main = build.skill_level?.[0];
@@ -352,7 +353,7 @@ export function OverviewPanel() {
   }
 
   const name = ascendancyName || build.class_name || "Warrior";
-  const stage = activeStageName.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index }));
+  const stage = localizeStageName(activeStageName, (index) => t("library.stageIndex", { index }));
   const metrics = report?.metrics ?? {};
   const hero = heroDamageMetric(report);
   const skill = main ? localizeSkill(main) : "—";
@@ -419,7 +420,7 @@ export function OverviewPanel() {
       element: t(`metric.${id}`), value: formatMetricValue(id, value),
     }), "items"]);
   }
-  if (report && !complete) {
+  if (developerMode && report && !complete) {
     const text = unsupported > 0 && excluded === 0
       ? t("overview.diagIncomplete", { count: unsupported })
       : formatCoverageLabel(t, complete, unsupported, excluded);
@@ -453,7 +454,7 @@ export function OverviewPanel() {
           <div className="flex flex-1 flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
             <span>{t("overview.importBanner")}</span>
             {link("config", t("overview.importBannerConfig"))}
-            {issues > 0 &&
+            {developerMode && issues > 0 &&
               link(
                 "calcs",
                 unsupported > 0 && excluded === 0
@@ -476,7 +477,7 @@ export function OverviewPanel() {
       {baseline && (
         <p className="text-xs text-muted">
           {t("results.vsBaseline", { label: baseline.label })}
-          {!baseline.complete && <span className="text-warning"> · {t("plan.incomplete")}</span>}
+          {developerMode && !baseline.complete && <span className="text-warning"> · {t("plan.incomplete")}</span>}
         </p>
       )}
       <dl className="grid @xs:grid-cols-2 @3xl:grid-cols-4 gap-3 tabular-nums" aria-busy={!report && !evalError}>
@@ -526,36 +527,42 @@ export function OverviewPanel() {
 
         {report && <RemovalImpact hero={hero} />}
 
-        <div className="min-w-0 space-y-5">
-          {gate && (
-            <Section
-              title={t("results.coverageTitle")}
-              action={link("calcs", t("results.inspectCoverage"), "text-primary", { tab: "coverage" })}
-            >
-              <dl className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
-                {([
-                  ["results.modeledSlots", gate.modeled_slots, "text-positive"],
-                  ["results.noCombatSlots", gate.no_combat_slots, "text-fg-subtle"],
-                  ["results.inactiveSlots", inactive, "text-fg-subtle"],
-                  ["results.excludedSlots", excluded, excluded > 0 ? "text-fg-subtle" : "text-positive"],
-                  ["plan.incomplete", unsupported, unsupported > 0 ? "text-warning" : "text-positive"],
-                ] as const).map(([key, count, color]) => (
-                  <div key={key} className="rounded-app-sm bg-surface-raised/60 px-1.5 py-2">
-                    <dt className="text-[0.6875rem] text-muted">{t(key)}</dt>
-                    <dd className={`mt-0.5 text-sm font-semibold tabular-nums ${color}`}>{count}</dd>
-                  </div>
-                ))}
-              </dl>
-              <p className="text-muted leading-relaxed">
-                {t(complete ? "results.coverageCompleteDesc" : "results.coverageIncompleteDesc")}
-              </p>
-            </Section>
-          )}
-          {notes && (
-            <Section title={t("library.notesHeading")}>
-              <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-fg-subtle leading-relaxed">{notes}</p>
-            </Section>
-          )}
+        {(developerMode && gate) || notes ? (
+          <div className="min-w-0 space-y-5">
+            {developerMode && gate && (
+              <Section
+                title={t("results.coverageTitle")}
+                action={link("calcs", t("results.inspectCoverage"), "text-primary", { tab: "coverage" })}
+              >
+                <dl className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+                  {([
+                    ["results.modeledSlots", gate.modeled_slots, "text-positive"],
+                    ["results.noCombatSlots", gate.no_combat_slots, "text-fg-subtle"],
+                    ["results.inactiveSlots", inactive, "text-fg-subtle"],
+                    ["results.excludedSlots", excluded, excluded > 0 ? "text-fg-subtle" : "text-positive"],
+                    ["plan.incomplete", unsupported, unsupported > 0 ? "text-warning" : "text-positive"],
+                  ] as const).map(([key, count, color]) => (
+                    <div key={key} className="rounded-app-sm bg-surface-raised/60 px-1.5 py-2">
+                      <dt className="text-[0.6875rem] text-muted">{t(key)}</dt>
+                      <dd className={`mt-0.5 text-sm font-semibold tabular-nums ${color}`}>{count}</dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="text-muted leading-relaxed">
+                  {t(complete ? "results.coverageCompleteDesc" : "results.coverageIncompleteDesc")}
+                </p>
+              </Section>
+            )}
+            {notes && (
+              <Section title={t("library.notesHeading")}>
+                <p className="max-h-48 overflow-y-auto whitespace-pre-wrap text-fg-subtle leading-relaxed">{notes}</p>
+              </Section>
+            )}
+          </div>
+        ) : null}
+
+        <div className="surface-card p-[var(--space-panel)]">
+          <CliInstall />
         </div>
       </div>
     </div>

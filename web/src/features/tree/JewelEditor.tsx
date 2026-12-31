@@ -39,11 +39,12 @@ export function useSocketedJewels() {
   }, [vaultItems, jewelSocketItemIds, build.socketed_jewels, build.socketed_jewel_anoints, build.radius_jewel_grants, catalog, localeNames]);
 }
 
-export function JewelEditor({ socketId, jewel, draft, setDraft }: {
+export function JewelEditor({ socketId, jewel, draft, setDraft, socketLabels }: {
   socketId: number;
   jewel: ParsedItemMeta | null | undefined;
   draft: string;
   setDraft: (value: string) => void;
+  socketLabels?: ReadonlyMap<number, string>;
 }) {
   const { t, locale } = useI18n();
   const {
@@ -158,6 +159,7 @@ export function JewelEditor({ socketId, jewel, draft, setDraft }: {
           <div className="max-h-32 overflow-y-auto divide-y divide-border rounded-app-sm border border-border bg-bg/40">
             {jewels.map(({ item, base, source }) => {
               const title = translateName(item.title);
+              const sourceLabel = source == null ? null : (socketLabels?.get(source) ?? `#${source}`);
               const action = t(source == null ? "plan.equip" : jewel === undefined ? "tree.moveJewel" : "tree.swapJewel");
               return (
                 <div key={item.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
@@ -165,14 +167,14 @@ export function JewelEditor({ socketId, jewel, draft, setDraft }: {
                     item={item}
                     baseId={base?.id}
                     side="left"
-                    aria-label={`${action} ${title}${source == null ? "" : ` #${source}`}`}
+                    aria-label={`${action} ${title}${sourceLabel == null ? "" : ` ${sourceLabel}`}`}
                     onClick={() => source == null ? void apply(item.rawText, item) : void swapFrom(source)}
                     className="flex w-full items-center gap-2 text-left cursor-pointer hover:text-primary"
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block font-medium truncate">{title}</span>
                       <span className="block text-[0.6875rem] text-muted truncate">
-                        {translateName(item.baseName)} {source != null ? ` · #${source}` : null}
+                        {translateName(item.baseName)} {sourceLabel != null ? ` · ${sourceLabel}` : null}
                       </span>
                     </span>
                     <span className="rounded-app-sm border border-border-strong px-2.5 py-1">{action}</span>

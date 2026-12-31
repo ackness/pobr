@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 import { Button as Action } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Toggle } from "@ui-sdk/react/toggle";
-import { AlertTriangleIcon, ChevronRightIcon, RefreshCwIcon, StarIcon } from "lucide-react";
+import { AlertTriangleIcon, ChevronRightIcon, PanelLeftCloseIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
@@ -22,7 +22,23 @@ const POOL_COLORS: Partial<Record<MetricId, string>> = {
   max_mana: "text-[var(--color-mana)]",
 };
 
-function SkillControls() {
+function CollapseRailButton({ onCollapse }: { onCollapse?: () => void }) {
+  const { t } = useI18n();
+  if (!onCollapse) return null;
+  return (
+    <button
+      type="button"
+      onClick={onCollapse}
+      title={t("layout.collapseLeftRail")}
+      aria-label={t("layout.collapseLeftRail")}
+      className="hidden lg:inline-flex items-center justify-center shrink-0 size-5 -my-1 -mr-1 rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised cursor-pointer transition-colors"
+    >
+      <PanelLeftCloseIcon className="size-3.5" aria-hidden="true" />
+    </button>
+  );
+}
+
+function SkillControls({ onCollapse }: { onCollapse?: () => void }) {
   const { t } = useI18n();
   const manifest = useArtManifest();
   const {
@@ -41,27 +57,30 @@ function SkillControls() {
   const activeSkillSprite = resolveSkillSprite(manifest, activeSkillId, baseId);
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2">
-        {activeSkillSprite ? (
-          <ArtSprite
-            manifest={manifest}
-            frame={activeSkillSprite}
-            size={28}
-            className="shrink-0 rounded-app-sm border border-border bg-bg"
-          />
-        ) : null}
-        <div className="min-w-0 flex-1">
-          <div className="text-[0.6875rem] text-muted leading-none mb-1">
+    <div className="space-y-2.5">
+      <div className="space-y-1">
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[0.6875rem] font-medium text-muted leading-none">
             {t("results.calcSkillLabel")}
           </div>
+          <CollapseRailButton onCollapse={onCollapse} />
+        </div>
+        <div className="flex items-center gap-2">
+          {activeSkillSprite ? (
+            <ArtSprite
+              manifest={manifest}
+              frame={activeSkillSprite}
+              size={26}
+              className="shrink-0 rounded-app-sm border border-border/80 bg-bg/80 p-0.5"
+            />
+          ) : null}
           {skillGroups.length > 1 ? (
             <NativeSelect
               size="sm"
               aria-label={t("results.calcSkillLabel")}
               value={activeSkillGroupId ?? ""}
               onValueChange={selectSkillGroup}
-              className="w-full font-medium bg-bg/70 truncate"
+              className="flex-1 min-w-0 font-medium truncate"
             >
               {!activeSkillGroupId && <option value="">{t("overview.diagNoSkill")}</option>}
               {skillGroups.map((g) => {
@@ -79,7 +98,7 @@ function SkillControls() {
           ) : (
             <Action
               onClick={() => setActiveRoute("skills")}
-              className="text-xs font-semibold text-fg hover:text-primary truncate block max-w-full text-left cursor-pointer"
+              className="flex-1 min-w-0 text-xs font-semibold text-fg hover:text-primary truncate block text-left cursor-pointer"
             >
               {activeSkillId
                 ? resolvedLevel != null
@@ -91,14 +110,16 @@ function SkillControls() {
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[0.6875rem] text-muted">{t("enemyTier.label")}</span>
+      <label className="block space-y-1">
+        <span className="block text-[0.6875rem] font-medium text-muted leading-none">
+          {t("enemyTier.label")}
+        </span>
         <NativeSelect
           size="sm"
           aria-label={t("enemyTier.label")}
           value={enemyTier}
           onValueChange={(value) => setEnemyTier(value as EnemyTierId)}
-          className="font-medium bg-bg/70"
+          className="w-full font-medium truncate"
         >
           {enemyTier === "custom" && <option value="custom" disabled>{t("enemyTier.custom")}</option>}
           {ENEMY_TIERS.map((tier) => (
@@ -107,7 +128,7 @@ function SkillControls() {
             </option>
           ))}
         </NativeSelect>
-      </div>
+      </label>
     </div>
   );
 }
@@ -137,20 +158,21 @@ export function MetricPin({ metric }: { metric: MetricId }) {
       aria-label={t("results.pinMetricAria", { metric: t(`metric.${metric}`) })}
       pressed={pinned}
       onPressedChange={() => togglePinMetric(metric)}
-      className="grid place-items-center -ml-1 size-6 shrink-0 rounded-app-sm cursor-pointer text-muted pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-primary data-pressed:text-primary data-pressed:opacity-100 transition-[color,opacity]"
+      className="grid place-items-center size-5 shrink-0 rounded-app-sm cursor-pointer text-muted pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-primary data-pressed:text-primary data-pressed:opacity-100 transition-[color,opacity]"
     >
-      <StarIcon className="size-3.5" fill={pinned ? "currentColor" : "none"} aria-hidden="true" />
+      <StarIcon className="size-3" fill={pinned ? "currentColor" : "none"} aria-hidden="true" />
     </Toggle>
   );
 }
 
-export function ResultsRail() {
+export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
   const { t, locale } = useI18n();
   const {
     activeRoute, setActiveRoute, hasContent, build,
     evalReport: report, evalError, runEval,
     baseline, pinnedMetrics, recentDeltas,
     engineLabel, healthState, refreshHealth, lastEvalMs,
+    developerMode,
   } = useBuild();
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
@@ -172,7 +194,7 @@ export function ResultsRail() {
     <span className="text-negative">{t("results.errorTitle")}</span>
   ) : !report ? (
     <span className="text-primary">{t("results.evaluating")}</span>
-  ) : tone === "positive" ? (
+  ) : !developerMode ? null : tone === "positive" ? (
     <span className="text-positive">{t("topbar.coverageComplete")}</span>
   ) : (
     <span className={tone === "neutral" ? "text-fg-subtle" : "text-warning"}>
@@ -188,7 +210,7 @@ export function ResultsRail() {
     id, short, color, low: metrics[id] !== undefined && metrics[id] < cap,
   }));
   const alertCount = report
-    ? Number(!build.skill_level?.[0]) + Number(!complete) +
+    ? Number(!build.skill_level?.[0]) + Number(developerMode && !complete) +
       resistances.filter((res) => res.low).length
     : 0;
   const pinned = METRIC_IDS.filter((metric) => pinnedMetrics.includes(metric));
@@ -213,11 +235,13 @@ export function ResultsRail() {
       const label = t(`metric.${metric}`);
       const color = POOL_COLORS[metric];
       return (
-        <div key={metric} className="group flex items-center gap-1 min-h-7 text-xs">
-          {!summary && <MetricPin metric={metric} />}
-          <span title={label} className={`min-w-0 flex-1 truncate ${color ?? "text-fg-subtle"}`}>{label}</span>
-          <span className="text-[0.6875rem] font-medium tabular-nums">{delta(metric)}</span>
-          <span className={`font-semibold tabular-nums ${color ?? "text-fg"}`}>
+        <div key={metric} className="group flex items-center gap-1.5 min-h-7 text-xs">
+          <div className="min-w-0 flex-1 flex items-center gap-1">
+            <span title={label} className={`min-w-0 truncate ${color ?? "text-fg-subtle"}`}>{label}</span>
+            {!summary && <MetricPin metric={metric} />}
+          </div>
+          <span className="text-[0.6875rem] font-medium tabular-nums shrink-0">{delta(metric)}</span>
+          <span className={`font-semibold tabular-nums shrink-0 ${color ?? "text-fg"}`}>
             {formatMetricValue(metric, metrics[metric])}
           </span>
         </div>
@@ -234,14 +258,12 @@ export function ResultsRail() {
         {rows(["max_life", "max_es", "max_mana", "ehp", "worst_max_hit"])}
       </div>
 
-      <div className="border-t border-border pt-2.5 grid grid-cols-4 gap-1.5 text-center">
+      <div className="grid grid-cols-4 divide-x divide-border/70 rounded-app-sm border border-border/80 bg-bg/45 text-center overflow-hidden">
         {resistances.map(({ id, short, color, low }) => (
           <div
             key={id}
             title={t(`metric.${id}`)}
-            className={`rounded-app-sm border py-1 ${
-              low ? "border-warning/40 bg-warning-bg/35" : "border-border/70 bg-bg/50"
-            }`}
+            className={`py-1.5 ${low ? "bg-warning-bg/45" : ""}`}
           >
             <div className={`text-[0.6875rem] font-medium leading-none ${color}`}>
               <span aria-hidden="true">{short}</span>
@@ -297,7 +319,10 @@ export function ResultsRail() {
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain max-lg:max-h-[60dvh] px-3.5 py-3.5 space-y-3">
           {!hasContent ? (
             <>
-              <div className="hidden lg:block text-xs font-semibold text-fg-subtle">{t("results.title")}</div>
+              <div className="hidden lg:flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-fg-subtle">{t("results.title")}</span>
+                <CollapseRailButton onCollapse={onCollapse} />
+              </div>
               <p className="text-xs text-muted leading-relaxed">{t("results.emptyPrompt")}</p>
               <Action
                 onClick={() => setActiveRoute("build")}
@@ -309,7 +334,7 @@ export function ResultsRail() {
             </>
           ) : (
             <>
-              <SkillControls />
+              <SkillControls onCollapse={onCollapse} />
               {alertCount > 0 && (
                 <Action
                   onClick={() => setActiveRoute("overview")}
@@ -386,11 +411,11 @@ export function ResultsRail() {
             </Action>
           ) : (
             <div className="min-w-0 tabular-nums wrap-anywhere">
-              <div className="text-fg-subtle">{engineLabel}</div>
+              {developerMode && <div className="text-fg-subtle">{engineLabel}</div>}
               <div className="flex flex-wrap gap-x-2">
                 {healthState.status === "online" && healthState.info.pack &&
                   <span>{t("topbar.packLabel", { pack: healthState.info.pack })}</span>}
-                {report && lastEvalMs !== null && <span>{lastEvalMs}ms</span>}
+                {developerMode && report && lastEvalMs !== null && <span>{lastEvalMs}ms</span>}
               </div>
             </div>
           )}

@@ -58,9 +58,9 @@
   --color-dex: #6bc482;
   --color-int: #75b9ef;
   --rarity-normal: #c8c8c8;
-  --rarity-magic: #9696ff;
-  --rarity-rare: #e6c86e;
-  --rarity-unique: #e28848;
+  --rarity-magic: #8888ff;
+  --rarity-rare: #ffff77;
+  --rarity-unique: #d97736;
   --ws-1: #38bdf8;
   --ws-1-bg: rgba(56, 189, 248, 0.16);
   --ws-1-border: rgba(56, 189, 248, 0.5);
@@ -439,6 +439,24 @@
 }
 
 /* @ui-sdk/react primitive styling via data-slot & state attributes */
+.native-select {
+  appearance: none;
+  padding-right: 1.75rem;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%239899a2' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  background-size: 0.875rem;
+}
+
+:root[data-mode="light"] .native-select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2366645c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+.native-select option {
+  background-color: var(--surface-overlay);
+  color: var(--fg);
+}
+
 [data-slot="separator"] {
   background-color: var(--border);
   flex-shrink: 0;
@@ -532,7 +550,7 @@
 }
 
 [data-slot="segmented-control-item"] {
-  flex: 1;
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -563,9 +581,10 @@
 }
 
 [data-size="sm"] [data-slot="segmented-control-item"] {
+  flex: 0 0 auto;
   height: 1.625rem;
   min-width: 1.625rem;
-  padding: 0 0.375rem;
+  padding: 0 0.5rem;
   font-size: 0.75rem;
 }
 
@@ -614,11 +633,20 @@
   transform: translateY(8px) scale(0.98);
 }
 
+[data-slot="dialog-content"].theme-settings {
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: min(37rem, calc(100dvh - 2.5rem));
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .theme-settings [data-slot="segmented-control-item"] {
   white-space: normal;
   min-height: var(--control-h);
   height: auto;
-  padding: 0.25rem;
+  padding: 0.25rem 0.5rem;
   overflow-wrap: anywhere;
 }
 
@@ -801,9 +829,9 @@
   --accent-fg: #f1dfb4;
   --focus-ring: #d8b66f;
   --rarity-normal: #c8c8c8;
-  --rarity-magic: #9696ff;
-  --rarity-rare: #e6c86e;
-  --rarity-unique: #e28848;
+  --rarity-magic: #8888ff;
+  --rarity-rare: #ffff77;
+  --rarity-unique: #d97736;
   background: #0d0e11;
   color: var(--fg);
   border: 1px solid color-mix(in srgb, var(--rarity-c, #8c8980) 45%, #242529);
@@ -812,8 +840,8 @@
 }
 .poe2-item-card[data-rarity="NORMAL"] { --rarity-c: var(--rarity-normal, #c8c8c8); }
 .poe2-item-card[data-rarity="MAGIC"]  { --rarity-c: var(--rarity-magic, #8888ff); }
-.poe2-item-card[data-rarity="RARE"]   { --rarity-c: var(--rarity-rare, #e6c86e); }
-.poe2-item-card[data-rarity="UNIQUE"] { --rarity-c: var(--rarity-unique, #d97a38); }
+.poe2-item-card[data-rarity="RARE"]   { --rarity-c: var(--rarity-rare, #ffff77); }
+.poe2-item-card[data-rarity="UNIQUE"] { --rarity-c: var(--rarity-unique, #d97736); }
 
 .poe2-header-bar {
   position: relative;

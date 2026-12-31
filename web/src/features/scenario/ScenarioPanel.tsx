@@ -53,15 +53,24 @@ export function ScenarioPanel() {
     whatIfError,
     runWhatIf,
     notify,
+    developerMode,
   } = useBuild();
 
-  const tabs = [
-    ["options", t("scenario.tabOptions")],
-    ["rewards", t("scenario.tabRewards")],
-    ["custom", t("scenario.tabCustom")],
-    ["whatif", t("scenario.tabWhatIf")],
-  ] as const;
-  const [tab, setTab] = useState<(typeof tabs)[number][0]>("options");
+  const tabs: readonly (readonly ["options" | "rewards" | "custom" | "whatif", string])[] =
+    developerMode
+      ? [
+          ["options", t("scenario.tabOptions")],
+          ["rewards", t("scenario.tabRewards")],
+          ["custom", t("scenario.tabCustom")],
+          ["whatif", t("scenario.tabWhatIf")],
+        ]
+      : [
+          ["options", t("scenario.tabOptions")],
+          ["rewards", t("scenario.tabRewards")],
+          ["custom", t("scenario.tabCustom")],
+        ];
+  const [rawTab, setTab] = useState<"options" | "rewards" | "custom" | "whatif">("options");
+  const tab = rawTab === "whatif" && !developerMode ? "options" : rawTab;
   const [search, setSearch] = useState("");
   const [onlyActive, setOnlyActive] = useState(false);
   const [showEnemyDetails, setShowEnemyDetails] = useState(true);
@@ -79,7 +88,7 @@ export function ScenarioPanel() {
     setSearch("");
     setOnlyActive(false);
     if ([...ENEMY_FIELDS, ...ENEMY_DAMAGE].some(([key]) => key === configField)) setShowEnemyDetails(true);
-    if (!COMMON_SCENARIO_VARS.has(configField) && !COMMON_CONDS.has(configField)) setShowMoreOptions(true);
+    setShowMoreOptions(true);
     setFocusField(configField);
   }, [configField, routeIntent, consumeRouteIntent]);
 
@@ -166,16 +175,21 @@ export function ScenarioPanel() {
   const activeCondCount = CONDITION_KEYS.filter(isCondActive).length;
   const totalActive = activeCondCount + activeVarCount;
 
+  const hasRelevant = relevantConds.size > 0 || relevantVars.size > 0;
   const q = search.trim().toLowerCase();
   const matches = (key: string, label: TranslationKey, active: boolean) =>
     (!onlyActive || active) && (!q || key.includes(q) || t(label).toLowerCase().includes(q));
   const visibleVars = SCENARIO_VARS.filter((key) => matches(key, `var.${key}`, isSet(key)));
+  // When the engine identifies build-relevant stats, tuck unreferenced common counters/conditions
+  // into "More options" unless already set/active so players aren't overwhelmed by unused controls.
   const varBucket = (key: (typeof SCENARIO_VARS)[number]): "relevant" | "primary" | "extra" => {
     if (editingVar?.key === key) return editingVar.bucket;
     if (relevantVars.has(key)) return "relevant";
-    return COMMON_SCENARIO_VARS.has(key) || isSet(key) ? "primary" : "extra";
+    if (isSet(key)) return "primary";
+    return !hasRelevant && COMMON_SCENARIO_VARS.has(key) ? "primary" : "extra";
   };
-  const isPrimaryCond = (key: ConditionKey) => COMMON_CONDS.has(key) || isCondActive(key);
+  const isPrimaryCond = (key: ConditionKey) =>
+    isCondActive(key) || (!hasRelevant && COMMON_CONDS.has(key));
   const relevantVisibleVars = visibleVars.filter((key) => varBucket(key) === "relevant");
   const primaryVars = visibleVars.filter((key) => varBucket(key) === "primary");
   const extraVars = visibleVars.filter((key) => varBucket(key) === "extra");
@@ -204,20 +218,34 @@ export function ScenarioPanel() {
     const { optional, max, step } = variableOptions(key);
     const source = evalReport?.scenario_sources?.[key];
     return (
-      <label key={key} className={`rounded-app-sm px-3 py-2 flex items-center justify-between gap-2 text-xs transition-colors ${
-        isSet(key) ? "bg-accent/50 ring-1 ring-primary/40" : "bg-surface-raised/55"
-      }`}>
-        <span className="text-fg wrap-anywhere">
-          {t(`var.${key}`)}
+      <label
+        key={key}
+        className={`flex items-center justify-between gap-3 min-h-[3.25rem] px-3 py-2 rounded-app-sm border text-xs transition-colors ${
+          isSet(key)
+            ? "border-primary/45 bg-accent/35"
+            : "border-border/70 bg-transparent hover:border-border-strong/80"
+        }`}
+      >
+        <span className="flex-1 min-w-0 leading-snug">
+          <span className="block text-fg line-clamp-2" title={t(`var.${key}`)}>
+            {t(`var.${key}`)}
+          </span>
           {source && (
-            <span className={source === "missing" ? "block text-warning" : "block text-muted"}>
+            <span
+              className={`block text-[0.6875rem] leading-tight mt-0.5 truncate ${
+                source === "missing" ? "text-warning font-medium" : "text-muted"
+              }`}
+            >
               {t(`scenario.source.${source}`)}
             </span>
           )}
         </span>
         <Input
           ref={focus(key)}
-          type="number" min={0} max={max} step={step}
+          type="number"
+          min={0}
+          max={max}
+          step={step}
           placeholder={optional ? "—" : "0"}
           value={String(vars[key] ?? "")}
           onFocus={() => setEditingVar({ key, bucket })}
@@ -227,7 +255,7 @@ export function ScenarioPanel() {
             const n = Math.max(0, Number(value));
             setScenarioVar(key, value !== "" && Number.isFinite(n) ? Math.min(n, max ?? n) : undefined);
           }}
-          className="max-w-20 shrink-0 text-right font-mono tabular-nums"
+          className="w-20 shrink-0 text-right font-mono tabular-nums"
         />
       </label>
     );
@@ -240,26 +268,31 @@ export function ScenarioPanel() {
     return (
       <div
         key={key}
-        className={`flex items-center justify-between gap-2 py-2 ${className ?? ""}`}
         title={autoOnly ? t("scenario.autoActiveHint") : undefined}
+        className={`flex items-center gap-3 min-h-[2.5rem] py-1.5 ${className ?? ""}`}
       >
         <label
-          className={`flex flex-1 min-w-0 items-center justify-between gap-2 text-xs ${
+          className={`contents text-xs ${
             autoOnly ? "cursor-default" : "cursor-pointer"
           } text-fg-subtle has-aria-checked:text-fg has-aria-checked:font-medium`}
         >
-          {t(`cond.${key}`)}
+          <span className="order-1 flex-1 min-w-0 leading-snug wrap-anywhere">{t(`cond.${key}`)}</span>
           <Switch
             checked={checked}
             disabled={autoOnly}
             onCheckedChange={(next) => setCondition(key, next)}
+            className="order-3 shrink-0"
           />
         </label>
         {autoOnly ? (
-          <Badge variant="primary" className="shrink-0 text-[0.6875rem]">
+          <Badge variant="primary" className="order-2 shrink-0 text-[0.6875rem]">
             {t("scenario.autoActive")}
           </Badge>
-        ) : source && <span className="text-muted text-xs">{t(`scenario.source.${source}`)}</span>}
+        ) : source ? (
+          <span className="order-2 shrink-0 text-[0.6875rem] text-muted whitespace-nowrap">
+            {t(`scenario.source.${source}`)}
+          </span>
+        ) : null}
       </div>
     );
   };
@@ -307,10 +340,10 @@ export function ScenarioPanel() {
 
         {showEnemyDetails ? (
           <div className="pt-2 border-t border-border space-y-4">
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-3">
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-3 items-end">
               {ENEMY_FIELDS.map(([field, label, scale = 1]) => (
-                <label key={field} className="flex flex-col gap-1 text-xs text-muted">
-                  <span>{t(label)}</span>
+                <label key={field} className="flex flex-col gap-1 min-w-0 text-xs text-muted">
+                  <span className="leading-snug">{t(label)}</span>
                   <Input
                     ref={focus(field)}
                     type="number"
@@ -319,6 +352,7 @@ export function ScenarioPanel() {
                     placeholder={field === "base_resistance_penalty" ? "0"
                       : field === "enemy_distance" ? t("scenario.inPresence")
                       : t(sc.enemy_level ? "scenario.byLevel" : "scenario.unknownDrops")}
+                    className="text-right font-mono tabular-nums"
                     onValueChange={(v) => updateScenario({ [field]: v === "" ? undefined : Number(v) * scale })}
                   />
                 </label>
@@ -329,10 +363,10 @@ export function ScenarioPanel() {
               {ENEMY_DAMAGE.map(([field, label]) => (
                 <fieldset key={field} className="min-w-0 space-y-1.5">
                   <legend className="text-xs font-medium text-fg-subtle">{t(label)}</legend>
-                  <div className="grid grid-cols-5 gap-2">
+                  <div className="grid grid-cols-5 gap-2 items-end">
                     {(["phys", "fire", "cold", "light", "chaos"] as const).map((element, i) => (
-                      <label key={element} className="flex flex-col gap-1 text-[0.6875rem] text-muted">
-                        <span>{t(`damage.${element}`)}</span>
+                      <label key={element} className="flex flex-col gap-1 min-w-0 text-[0.6875rem] text-muted">
+                        <span className="truncate">{t(`damage.${element}`)}</span>
                         <Input
                           ref={i === 0 ? focus(field) : undefined}
                           aria-label={`${t(`damage.${element}`)} · ${t(label)}`}
@@ -353,14 +387,14 @@ export function ScenarioPanel() {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-6 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 border-t border-border/60 pt-2">
               {([
                 ["apply_crit_average", "scenario.applyCritAverage", sc.apply_crit_average !== false],
                 ["armour_applies_to_elem", "scenario.armourElem", !!sc.armour_applies_to_elem],
               ] as const).map(([field, label, checked]) => (
-                <label key={field} className="inline-flex items-center gap-2 text-xs text-fg cursor-pointer">
-                  <Switch checked={checked} onCheckedChange={(value) => updateScenario({ [field]: value })} />
-                  <span>{t(label)}</span>
+                <label key={field} className="flex items-center justify-between gap-3 min-h-[2.5rem] py-1.5 text-xs text-fg cursor-pointer">
+                  <span className="flex-1 min-w-0 leading-snug">{t(label)}</span>
+                  <Switch checked={checked} onCheckedChange={(value) => updateScenario({ [field]: value })} className="shrink-0" />
                 </label>
               ))}
             </div>
@@ -425,7 +459,7 @@ export function ScenarioPanel() {
                 <p className="text-xs text-muted">{t("scenario.relevantHint")}</p>
               </div>
               {relevantVisibleVars.length > 0 ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2.5">
                   {relevantVisibleVars.map((key) => renderVarField(key, "relevant"))}
                 </div>
               ) : null}
@@ -447,7 +481,7 @@ export function ScenarioPanel() {
                 </h2>
                 <p className="text-xs text-muted">{t("scenario.clockHint")}</p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2.5">
                 {primaryVars.map((key) => renderVarField(key, "primary"))}
               </div>
             </section>
@@ -506,7 +540,7 @@ export function ScenarioPanel() {
                       <h3 className="text-xs font-semibold text-fg-subtle">
                         {t("scenario.varsTitle")}
                       </h3>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-2.5">
                         {extraVars.map((key) => renderVarField(key, "extra"))}
                       </div>
                     </div>
@@ -620,9 +654,9 @@ export function ScenarioPanel() {
             )}
 
             {isCondition && (
-              <label className="inline-flex items-center gap-2 h-[var(--control-h)] px-2 text-xs text-fg">
-                <Switch checked={patchBool} onCheckedChange={setPatchBool} />
+              <label className="inline-flex items-center gap-2.5 h-[var(--control-h)] px-2.5 rounded-app-sm border border-border/70 text-xs text-fg cursor-pointer">
                 <span>{t("scenario.patchActive")}</span>
+                <Switch checked={patchBool} onCheckedChange={setPatchBool} className="shrink-0" />
               </label>
             )}
             {isVariable && (
@@ -632,11 +666,11 @@ export function ScenarioPanel() {
                 aria-label={t(`var.${patchKey}` as TranslationKey)}
                 value={patchNum}
                 onValueChange={setPatchNum}
-                className="max-w-20"
+                className="w-20 text-right font-mono tabular-nums"
               />
             )}
 
-            <Button size="sm" type="submit" disabled={!patch}>
+            <Button type="submit" disabled={!patch}>
               {t("scenario.stagePatch")}
             </Button>
           </form>

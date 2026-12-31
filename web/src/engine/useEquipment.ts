@@ -55,6 +55,24 @@ function syncActiveWeaponSetHand(
   return next;
 }
 
+function withAllocatedPassives(
+  stage: BuildStageEntry,
+  allocateNodes?: readonly number[],
+): BuildStageEntry {
+  if (!allocateNodes?.length) return stage;
+  const current = stage.build.allocated_passives ?? [];
+  const nextSet = new Set(current);
+  let changed = false;
+  for (const id of allocateNodes) {
+    if (!nextSet.has(id)) {
+      nextSet.add(id);
+      changed = true;
+    }
+  }
+  if (!changed) return stage;
+  return { ...stage, build: { ...stage.build, allocated_passives: [...nextSet] } };
+}
+
 export function useEquipment(
   updateStage: UpdateStage,
   activeStageRef: { current: BuildStageEntry },
@@ -85,12 +103,25 @@ export function useEquipment(
   );
 
   const setJewelSocket = useCallback(
-    (node: number, item?: ParsedItemMeta, packet?: SourcePacket, omitted?: number) =>
-      updateStage((stage) => replaceJewel(stage, node, item, packet, omitted)),
+    (
+      node: number,
+      item?: ParsedItemMeta,
+      packet?: SourcePacket,
+      omitted?: number,
+      allocateNodes?: readonly number[],
+    ) =>
+      updateStage((stage) => {
+        const next = replaceJewel(stage, node, item, packet, omitted);
+        return next === stage ? stage : withAllocatedPassives(next, allocateNodes);
+      }),
     [updateStage],
   );
   const swapJewelSockets = useCallback(
-    (from: number, to: number) => updateStage((stage) => swapJewels(stage, from, to)),
+    (from: number, to: number, allocateNodes?: readonly number[]) =>
+      updateStage((stage) => {
+        const next = swapJewels(stage, from, to);
+        return next === stage ? stage : withAllocatedPassives(next, allocateNodes);
+      }),
     [updateStage],
   );
   const checkJewelProbes = useCallback(

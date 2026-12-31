@@ -13,13 +13,19 @@ import { buildDocument } from "./buildExchange";
 import { type WeaponSetHandSlots } from "./pobXmlMeta";
 import { cloneBuildSpec, detectEnemyTier } from "./presets";
 import { type EngineAdapter, type MetricId } from "./types";
-import { loadPinnedMetrics, savePinnedMetrics, type BaselineSnapshot } from "./workspaceStore";
-import { useLibrary, useWorkspace } from "./useWorkspace";
+import {
+  loadDeveloperMode,
+  loadPinnedMetrics,
+  saveDeveloperMode,
+  savePinnedMetrics,
+  type BaselineSnapshot,
+} from "./workspaceStore";
+import { useLibrary, useMarket, useWorkspace } from "./useWorkspace";
 import { useEvaluation } from "./useEvaluation";
 import { useCatalog } from "./useCatalog";
 import { useEquipment } from "./useEquipment";
 import { useSkillGroups } from "./skillGroups";
-import { importStage } from "./importBuild";
+import { importStage, preserveStageRealm } from "./importBuild";
 import { useBuildEdits } from "./buildEdits";
 import { withAscendancyEffects } from "./passiveGraph";
 import {
@@ -72,6 +78,11 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   }, [activeRoute]);
   const [baseline, setBaseline] = useState<BaselineSnapshot | null>(null);
   const [pinnedMetrics, setPinnedMetrics] = useState<MetricId[]>(loadPinnedMetrics);
+  const [developerMode, setDeveloperModeState] = useState<boolean>(loadDeveloperMode);
+  const setDeveloperMode = useCallback((enabled: boolean) => {
+    saveDeveloperMode(enabled);
+    setDeveloperModeState(enabled);
+  }, []);
 
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -80,14 +91,31 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const { activeBuild, activeStage, activeStageRef, updateStage, commitBuild } = workspace;
   const importSummary = activeStage.importSummary ?? null;
   const slotItemTexts = useMemo(() => activeStage.slotItemTexts ?? {}, [activeStage.slotItemTexts]);
+  const vaultItems = useMemo(() => activeStage.vaultItems ?? [], [activeStage.vaultItems]);
   const ascendancyName = activeStage.ascendancyName ?? importSummary?.ascendancy_name ?? "";
-  const names = useCatalog(locale, activeStage.build.class_name, ascendancyName);
+  const crossLocale = useMemo(() => {
+    const hasCjk = (s?: string) => !!s && /[\u4e00-\u9fff]/.test(s);
+    if (activeStage.sourceRealm === "cn") return true;
+    if (workspace.workspace.builds.some((b) => hasCjk(b.name))) return true;
+    if (
+      vaultItems.some(
+        (item) =>
+          hasCjk(item.title) ||
+          hasCjk(item.baseName) ||
+          item.explicits.some(hasCjk) ||
+          item.implicits.some(hasCjk),
+      )
+    ) {
+      return true;
+    }
+    return Object.values(slotItemTexts).some(hasCjk);
+  }, [activeStage.sourceRealm, workspace.workspace.builds, vaultItems, slotItemTexts]);
+  const names = useCatalog(locale, activeStage.build.class_name, ascendancyName, crossLocale);
   const variant = names.activeAsc?.variant;
   const build = useMemo(() => withAscendancyEffects(activeStage.build, variant), [activeStage.build, variant]);
   const notes = activeStage.notes ?? "";
   const skillGroups = useMemo(() => activeStage.skillGroups ?? [], [activeStage.skillGroups]);
   const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
-  const vaultItems = useMemo(() => activeStage.vaultItems ?? [], [activeStage.vaultItems]);
   const slotItemIds = useMemo(() => activeStage.slotItemIds ?? {}, [activeStage.slotItemIds]);
   const weaponSetSlotIds: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] =
     activeStage.weaponSetSlotIds ?? [{}, {}, {}];
@@ -119,7 +147,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     locale,
   );
   const edits = useBuildEdits(workspace, equipment.decodeItemText, variant, catalog);
-  const { library, insertBuild } = useLibrary(workspace, resetAnalysis);
+  const { library, insertBuild, insertBackgroundBuild } = useLibrary(workspace, resetAnalysis);
+  const market = useMarket(activeStage, library.setStageMarketOverride);
   const navigate = useCallback((route: WorkbenchRoute, rawParams?: RouteParams) => {
     const params = sanitizeRouteParams(route, rawParams);
     const seq = ++routeSeq.current;
@@ -219,7 +248,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
       else {
         updateStage(
           (stage) => ({
-            ...nextStage,
+            ...preserveStageRealm(nextStage, stage),
             id: stage.id,
             name: stage.name,
           }),
@@ -240,6 +269,23 @@ function useBuildState(adapterOverride?: EngineAdapter) {
       resetAnalysis,
     ],
   );
+  const importBuildForCompare = useCallback(
+    async (rawInput: string | File) => {
+      const { title, nextStage } = await importStage(
+        rawInput,
+        adapter,
+        catalog,
+        localizeAscendancy,
+        t("library.defaultStageName"),
+        {
+          fileTooLarge: t("library.fileTooLarge"),
+          wasmRequired: t("library.wasmRequired"),
+        },
+      );
+      return insertBackgroundBuild(nextStage, title);
+    },
+    [adapter, catalog, localizeAscendancy, t, insertBackgroundBuild],
+  );
   return {
     activeRoute,
     routeIntent,
@@ -252,10 +298,12 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     adapter,
     ...names,
     ...library,
+    ...market,
     ...evaluation,
     ...groups,
     ...equipment,
     ...edits,
+    stageKey,
     ascendancyName,
     notes,
     skillGroups,
@@ -273,6 +321,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     clearBaseline,
     pinnedMetrics,
     togglePinMetric,
+    developerMode,
+    setDeveloperMode,
     build,
     importSummary,
     slotItemTexts,
@@ -280,6 +330,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     exportBuildCode,
     exportPlannerFile,
     importBuildCode,
+    importBuildForCompare,
     toast,
     notify,
   };

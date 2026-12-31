@@ -3,10 +3,13 @@ import { Button } from "@ui-sdk/react/button";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { useBuild } from "../../engine/BuildProvider";
 import { classifyAffixTier } from "../../engine/catalog";
+import { sourceLineCount } from "../../engine/equipment";
 import { cleanPoeMarkup } from "../../engine/format";
 import { itemTerms } from "../../engine/itemHelp";
+import { formatDecodedModLine } from "../../engine/statDescriptions";
 import { useAnalysis } from "../../engine/useAnalysis";
 import {
+  BONDED_PREFIX,
   detectModLocale,
   type ModSourceTag,
   type ParsedItemMeta,
@@ -126,6 +129,10 @@ const PROPERTY_LABELS: Labels = {
   "charm slots": ["Charm Slots", "咒符槽位", "護符欄位"],
   radius: ["Radius", "范围", "範圍"],
   "limited to": ["Limited to", "仅限", "僅限"],
+  spirit: messages["metric.spirit"],
+  "fire damage": ["Fire Damage", "火焰伤害", "火焰傷害"],
+  "cold damage": ["Cold Damage", "冰霜伤害", "冰霜傷害"],
+  "lightning damage": ["Lightning Damage", "闪电伤害", "閃電傷害"],
 };
 
 const PROPERTY_VALUES: Labels = {
@@ -133,7 +140,76 @@ const PROPERTY_VALUES: Labels = {
   medium: ["Medium", "中", "中"],
   large: ["Large", "大", "大"],
   "very large": ["Very Large", "极大", "極大"],
+  "very small": ["Very Small", "极小", "極小"],
+  "medium-small": ["Medium-Small", "中小", "中小"],
+  "medium-large": ["Medium-Large", "中大", "中大"],
+  massive: ["Massive", "巨大", "巨大"],
 };
+
+const PROPERTY_LABEL_ALIASES: Record<string, [string, string, string]> = {
+  "暴击几率": messages["metric.crit_chance"],
+  "暴擊機率": messages["metric.crit_chance"],
+  "武器范围": PROPERTY_LABELS["weapon range"],
+  "武器範圍": PROPERTY_LABELS["weapon range"],
+  "半径": PROPERTY_LABELS.radius,
+  "半徑": PROPERTY_LABELS.radius,
+  "闪避": MOD_TAG_LABELS.evasion,
+  "閃避": MOD_TAG_LABELS.evasion,
+};
+
+function buildReversePropertyMap(
+  table: Labels,
+  extra?: Record<string, [string, string, string]>,
+): Map<string, [string, string, string]> {
+  const map = new Map<string, [string, string, string]>();
+  for (const [key, triple] of Object.entries(table)) {
+    map.set(key.toLowerCase(), triple);
+    for (const label of triple) {
+      const norm = label.trim().toLowerCase();
+      if (norm && !map.has(norm)) map.set(norm, triple);
+    }
+  }
+  if (extra) {
+    for (const [key, triple] of Object.entries(extra)) {
+      map.set(key.toLowerCase(), triple);
+    }
+  }
+  return map;
+}
+
+const PROPERTY_LABEL_LOOKUP = buildReversePropertyMap(PROPERTY_LABELS, PROPERTY_LABEL_ALIASES);
+const PROPERTY_VALUE_LOOKUP = buildReversePropertyMap(PROPERTY_VALUES);
+
+function localizePropertyLabel(label: string, column: number): string {
+  const hit = PROPERTY_LABEL_LOOKUP.get(label.trim().toLowerCase());
+  return hit ? hit[column] : label;
+}
+
+function localizePropertyValue(value: string, locale: Locale, column: number): string {
+  const trimmed = value.trim();
+  const hit = PROPERTY_VALUE_LOOKUP.get(trimmed.toLowerCase());
+  if (hit) return hit[column];
+  if (locale === "en") return trimmed.replace(/\s*(?:米|公尺)$/, " metres");
+  if (locale === "zh-TW") return trimmed.replace(/\s*(?:metres?|meters?|米)$/i, " 公尺");
+  return trimmed.replace(/\s*(?:metres?|meters?|公尺)$/i, " 米");
+}
+
+function detectItemLocale(item: ParsedItemMeta, fallback: Locale): Locale {
+  const sample = [
+    item.title,
+    item.baseName,
+    ...item.implicits,
+    ...item.explicits,
+    ...(item.grantedSkills ?? []),
+    ...(item.properties ?? []).map((p) => `${p.label}: ${p.value}`),
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return detectModLocale(sample, fallback);
+}
+
+const MOD_SECTIONS: readonly Section[] = ["rune", "enchant", "implicit", "explicit"];
+const BONDED_PREFIX_ANY = new RegExp(`^(?:${BONDED_PREFIX.source.replace(/^\^/, "")}|(?:羁绊|羈絆)\\s*[:：]\\s*)`, "i");
 
 type Section = ParsedModLine["section"];
 type Mod = Pick<ParsedModLine, "text" | "sources" | "modTags">;
@@ -186,34 +262,101 @@ export function Poe2ItemFrame({
 }: Poe2ItemFrameProps) {
   const { t, locale } = useI18n();
   const manifest = useArtManifest();
-  const { craftMods, decodeItemText, translateName, translateMod, localizeBase, itemHelp } = useBuild();
+  const {
+    craftMods,
+    decodeItemText,
+    translateName,
+    translateMod,
+    localizeBase,
+    statDescriptions,
+    itemHelp,
+  } = useBuild();
   const [showOriginal, setShowOriginal] = useState(false);
   const { itemLevel, rarity, runes = [], properties = [] } = item;
   const groups = useMemo(() => groupMods(item), [item]);
+  const sourceLocale = useMemo(() => detectItemLocale(item, locale), [item, locale]);
+  const isCrossLocale = sourceLocale !== locale;
+  const translated = !showOriginal && isCrossLocale;
 
-  const explicitText =
-    !compact && (rarity === "RARE" || rarity === "MAGIC")
-      ? groups.explicit.map((mod) => mod.text).join("\n")
-      : "";
-  const decodeTiers = useMemo(() => {
-    const pool = baseId && craftMods?.get(baseId);
-    if (!pool || !explicitText) return null;
-    const language = detectModLocale(explicitText, locale);
+  const decodeRequest = useMemo(() => {
+    const pool = !compact && (rarity === "RARE" || rarity === "MAGIC") && baseId
+      ? craftMods?.get(baseId)
+      : undefined;
+    const needTiers = Boolean(pool && groups.explicit.length > 0);
+    const needCsd =
+      translated &&
+      statDescriptions.length > 0 &&
+      MOD_SECTIONS.some((sec) => groups[sec].length > 0);
+    if (!needTiers && !needCsd) return null;
     return async (signal: AbortSignal) => {
-      const rows = await decodeItemText(explicitText, language, engineSlot, signal);
-      return rows.map((row) => classifyAffixTier(row, pool, itemLevel));
+      const csdByLine = new Map<string, string>();
+      let tiers: (ReturnType<typeof classifyAffixTier> | undefined)[] | undefined;
+      const sectionsToDecode: Section[] = needCsd ? [...MOD_SECTIONS] : ["explicit"];
+      for (const section of sectionsToDecode) {
+        const lines = groups[section];
+        if (!lines.length) continue;
+        const prepared = lines.map((mod) => {
+          const clean = cleanPoeMarkup(mod.text).trim();
+          const stripped = clean.replace(BONDED_PREFIX_ANY, "");
+          return { text: stripped || clean, bonded: stripped !== clean };
+        });
+        const payload = prepared.map((p) => p.text).join("\n");
+        const lang = detectModLocale(payload, sourceLocale);
+        const rows = await decodeItemText(payload, lang, engineSlot, signal);
+        if (section === "explicit" && needTiers && pool) {
+          tiers = new Array(lines.length);
+        }
+        let cursor = 0;
+        for (const row of rows) {
+          const span = Math.max(1, sourceLineCount(row));
+          if (cursor < lines.length) {
+            if (section === "explicit" && tiers && pool) {
+              tiers[cursor] = classifyAffixTier(row, pool, itemLevel);
+            }
+            if (needCsd && span === 1) {
+              const formatted = formatDecodedModLine(row, statDescriptions, engineSlot);
+              if (formatted) {
+                const prefix = prepared[cursor]?.bonded
+                  ? locale === "en"
+                    ? "Bonded: "
+                    : locale === "zh-TW"
+                      ? "羈絆："
+                      : "羁绊："
+                  : "";
+                csdByLine.set(`${section}:${cursor}`, `${prefix}${formatted}`);
+              }
+            }
+          }
+          cursor += span;
+        }
+      }
+      return { tiers, csdByLine };
     };
-  }, [baseId, craftMods, explicitText, itemLevel, locale, engineSlot, decodeItemText]);
-  const { data: tiers } = useAnalysis(decodeTiers);
+  }, [
+    compact,
+    rarity,
+    baseId,
+    craftMods,
+    groups,
+    translated,
+    statDescriptions,
+    sourceLocale,
+    decodeItemText,
+    engineSlot,
+    itemLevel,
+    locale,
+  ]);
+  const { data: decoded } = useAnalysis(decodeRequest);
+  const tiers = decoded?.tiers;
+  const csdByLine = decoded?.csdByLine;
 
-  const translated = locale !== "en" && !showOriginal;
   const displayName = (text: string) => (translated ? translateName(text) : text);
   const title = displayName(item.title);
   const distinctBase = item.baseName && item.baseName !== item.title;
   const base = showOriginal
     ? item.baseName
     : (baseId && localizeBase(baseId)) || displayName(item.baseName);
-  const subtitle = base && base !== title ? base : distinctBase ? item.baseName : null;
+  const subtitle = base && base !== title ? base : distinctBase ? displayName(item.baseName) : null;
   const toggleLabel = t(showOriginal ? "items.showTranslated" : "items.showOriginal");
   const column = LOCALES.indexOf(locale);
 
@@ -337,8 +480,8 @@ export function Poe2ItemFrame({
     );
   }
 
-  function modText(text: string) {
-    const label = translated ? translateMod(text) : cleanPoeMarkup(text);
+  function modText(text: string, csdText?: string) {
+    const label = translated ? (csdText ?? translateMod(text)) : cleanPoeMarkup(text);
     if (compact) return label;
     const terms = itemTerms(label, text, itemHelp);
     if (!terms.length) return label;
@@ -363,7 +506,7 @@ export function Poe2ItemFrame({
         <ul className={`p-0 list-none flex flex-col ${spacing}`}>
           {lines.map(({ text, sources, modTags }, i) => {
             const key = `${text}-${i}`;
-            const label = modText(text);
+            const label = modText(text, csdByLine?.get(`${section}:${i}`));
             if (section !== "explicit") {
               return (
                 <li
@@ -433,7 +576,7 @@ export function Poe2ItemFrame({
             <ArtSprite manifest={manifest} frame={emblem} size={18} />
           </div>
         )}
-        {!compact && locale !== "en" && (
+        {!compact && isCrossLocale && (
           <Button
             aria-label={`${toggleLabel} · ${title}`}
             onClick={() => setShowOriginal((value) => !value)}
@@ -483,8 +626,8 @@ export function Poe2ItemFrame({
               .map(({ label, value }, i) => (
               <div key={`${label}-${i}`} className="truncate">
                 {property(
-                  translated ? (PROPERTY_LABELS[label.toLowerCase()]?.[column] ?? label) : label,
-                  translated ? (PROPERTY_VALUES[value.trim().toLowerCase()]?.[column] ?? value) : value,
+                  translated ? localizePropertyLabel(label, column) : label,
+                  translated ? localizePropertyValue(value, locale, column) : value,
                 )}
               </div>
             ))}

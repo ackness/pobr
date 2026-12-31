@@ -12,6 +12,7 @@ import {
   formatCraftModLine,
   classifyAffixTier,
   indexCraftMods,
+  localizeStageName,
   translateDisplayName,
   translateModLine,
   type DisplayLocaleMaps,
@@ -393,6 +394,163 @@ describe("catalog index, RPN, and localization", () => {
     expect(
       translateModLine("Notable Passive Skills in Radius also grant 10% increased maximum Life", "zh-CN", disp),
     ).toBe("范围内的核心天赋额外赋予：生命上限提高 10%");
+  });
+
+  test("translates Chinese item names, rare words, stage labels, and mod lines bidirectionally across EN / zh-CN / zh-TW", () => {
+    const disp: DisplayLocaleMaps = {
+      "zh-CN": {
+        entries: {
+          Knight: "骑士",
+          Greentusk: "翠绿獠牙",
+          "The Hallowed Monarch": "圣洁君临",
+          Astramentis: "均衡之符",
+          "Sanctuary Sword": "庇护之剑",
+          "Abyssal Apparition": "深渊幻象",
+          "Iron Reflexes": "霸体",
+          Blood: "鲜血",
+          blood: "鲜血",
+        },
+        rare_words: {
+          Entropy: "乱世",
+          Spiral: "之旋",
+          Blood: "鲜血",
+          Lash: "饰带",
+          Damnation: "咒缚",
+          Tread: "漫步",
+        },
+        monsters: {},
+        support_texts: {},
+        templates: {
+          "#% increased maximum life": "生命上限提高 {0}%",
+          "# to # damage": "{1} 至 {0} 伤害",
+          "# to mana": "魔力 {0:+d}",
+        },
+      },
+      "zh-TW": {
+        entries: {
+          Knight: "騎士",
+          Greentusk: "翠綠獠牙",
+          "Sanctuary Sword": "聖域之劍",
+          "Abyssal Apparition": "深淵幻象",
+        },
+        rare_words: {
+          Entropy: "混亂",
+          Spiral: "螺旋",
+        },
+        monsters: {},
+        support_texts: {},
+        templates: {
+          "#% increased maximum life": "增加 {0}% 最大生命",
+        },
+      },
+    };
+
+    // zh-CN -> EN (uniques, spaced rare names, unspaced rare names, ascendancies)
+    expect(translateDisplayName("翠绿獠牙", "en", disp)).toBe("Greentusk");
+    expect(translateDisplayName("圣洁君临", "en", disp)).toBe("The Hallowed Monarch");
+    expect(translateDisplayName("均衡之符", "en", disp)).toBe("Astramentis");
+    expect(translateDisplayName("骑士", "en", disp)).toBe("Knight");
+    expect(translateDisplayName("乱世 之旋", "en", disp)).toBe("Entropy Spiral");
+    expect(translateDisplayName("鲜血 饰带", "en", disp)).toBe("Blood Lash");
+    expect(translateDisplayName("咒缚漫步", "en", disp)).toBe("Damnation Tread");
+
+    // zh-CN -> zh-TW and zh-TW -> zh-CN pivot via canonical EN
+    expect(translateDisplayName("庇护之剑", "zh-TW", disp)).toBe("聖域之劍");
+    expect(translateDisplayName("聖域之劍", "zh-CN", disp)).toBe("庇护之剑");
+    expect(translateDisplayName("乱世 之旋", "zh-TW", disp)).toBe("混亂 螺旋");
+
+    // Bidirectional mod line fallbacks (reordered placeholders, wrappers)
+    expect(translateModLine("9 至 2 伤害", "en", disp)).toBe("2 to 9 damage");
+    expect(translateModLine("魔力 +12", "en", disp)).toBe("+12 to mana");
+    expect(translateModLine("生命上限提高 10%", "zh-TW", disp)).toBe("增加 10% 最大生命");
+    expect(translateModLine("获得技能: 深渊幻象", "en", disp)).toBe("Grants Skill: Abyssal Apparition");
+    expect(translateModLine("羁绊：生命上限提高 5%", "en", disp)).toBe("Bonded: 5% increased maximum life");
+    expect(translateModLine("配置 霸体", "en", disp)).toBe("Allocates Iron Reflexes");
+
+    // Stage name localization across all 3 default prefixes while keeping custom names
+    const fmt = (idx: string) => `Stage ${idx}`;
+    expect(localizeStageName("阶段 1", fmt)).toBe("Stage 1");
+    expect(localizeStageName("階段 2", fmt)).toBe("Stage 2");
+    expect(localizeStageName("Stage 3", fmt)).toBe("Stage 3");
+    expect(localizeStageName("Boss Setup", fmt)).toBe("Boss Setup");
+  });
+
+  test("translates Chinese magic flask, charm, and 2-token magic names to EN and zh-TW", () => {
+    const disp: DisplayLocaleMaps = {
+      "zh-CN": {
+        entries: {
+          Potent: "强力的",
+          "of the Plentiful": "丰厚之",
+          "Ultimate Life Flask": "终极生命药剂",
+          Vibrant: "鲜活的",
+          "of the Mixologist": "调剂之",
+          "Golden Charm": "黄金咒符",
+          Concentrated: "浓缩的",
+          "of the Bottomless": "无底之",
+          "Ultimate Mana Flask": "终极魔力药剂",
+        },
+        rare_words: {},
+        monsters: {},
+        support_texts: {},
+        templates: {},
+      },
+      "zh-TW": {
+        entries: {
+          Potent: "強力的",
+          "of the Plentiful": "豐厚之",
+          "Ultimate Life Flask": "終極生命藥劑",
+          Vibrant: "鮮活的",
+          "of the Mixologist": "調劑之",
+          "Golden Charm": "黃金護符",
+          Concentrated: "濃縮的",
+          "of the Bottomless": "無底之",
+          "Ultimate Mana Flask": "終極魔力藥劑",
+        },
+        rare_words: {},
+        monsters: {},
+        support_texts: {},
+        templates: {},
+      },
+    };
+
+    // 3-token Chinese magic titles: zh-CN -> EN
+    expect(translateDisplayName("强力的 丰厚之 终极生命药剂", "en", disp)).toBe(
+      "Potent Ultimate Life Flask of the Plentiful",
+    );
+    expect(translateDisplayName("鲜活的 调剂之 黄金咒符", "en", disp)).toBe(
+      "Vibrant Golden Charm of the Mixologist",
+    );
+    expect(translateDisplayName("浓缩的 无底之 终极魔力药剂", "en", disp)).toBe(
+      "Concentrated Ultimate Mana Flask of the Bottomless",
+    );
+
+    // 3-token Chinese magic titles: zh-CN -> zh-TW pivot & native zh-CN preservation
+    expect(translateDisplayName("强力的 丰厚之 终极生命药剂", "zh-TW", disp)).toBe(
+      "豐厚之強力的終極生命藥劑",
+    );
+    expect(translateDisplayName("鲜活的 调剂之 黄金咒符", "zh-TW", disp)).toBe(
+      "調劑之鮮活的黃金護符",
+    );
+    expect(translateDisplayName("浓缩的 无底之 终极魔力药剂", "zh-TW", disp)).toBe(
+      "無底之濃縮的終極魔力藥劑",
+    );
+    expect(translateDisplayName("强力的 丰厚之 终极生命药剂", "zh-CN", disp)).toBe(
+      "强力的 丰厚之 终极生命药剂",
+    );
+
+    // 2-token Chinese magic titles (suffix + base and prefix + base)
+    expect(translateDisplayName("丰厚之 终极生命药剂", "en", disp)).toBe(
+      "Ultimate Life Flask of the Plentiful",
+    );
+    expect(translateDisplayName("丰厚之 终极生命药剂", "zh-TW", disp)).toBe(
+      "豐厚之終極生命藥劑",
+    );
+    expect(translateDisplayName("强力的 终极生命药剂", "en", disp)).toBe(
+      "Potent Ultimate Life Flask",
+    );
+    expect(translateDisplayName("强力的 终极生命药剂", "zh-TW", disp)).toBe(
+      "強力的終極生命藥劑",
+    );
   });
 });
 

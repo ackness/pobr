@@ -282,6 +282,17 @@ test("swapping imported jewels moves socket effects together in a single undo st
   expect(unbound.storedJewel?.grants).toEqual([[840, false, "max_life", 15]]);
   await edit(tabs.a.setJewelSocket, 4, unbound);
   expect(tabs.a.build.radius_jewel_grants).toContainEqual([4, 840, false, "max_life", 15]);
+
+  // Allocating a path to an unallocated socket and placing/swapping a jewel commits in a single undo step.
+  const beforeAtomic = tabs.a.build;
+  await edit(tabs.a.swapJewelSockets, 2, 5, [5, 6]);
+  expect(tabs.a.jewelSocketItemIds[5]).toBe("ruby");
+  expect(tabs.a.jewelSocketItemIds[2]).toBeUndefined();
+  expect(tabs.a.build.allocated_passives).toEqual([1, 2, 3, 5, 6]);
+  await edit(tabs.a.undo);
+  expect(tabs.a.build).toEqual(beforeAtomic);
+  expect(tabs.a.jewelSocketItemIds[2]).toBe("ruby");
+  expect(tabs.a.jewelSocketItemIds[5]).toBeUndefined();
 });
 
 test("unresolved jewel lines affect coverage only while the jewel is equipped", async () => {
@@ -1945,6 +1956,8 @@ test("buff comparisons respect delivery time and average only the three elementa
   expect(tabs.a.build).toBe(saved);
   expect(app.queryAll("tbody tr")).toHaveLength(14);
   expect([...app.queryAll("tbody tr:last-child td")].map((td) => td.textContent)).toEqual(["110.0", "550.0", "—"]);
+  expect(app.query("tbody tr:last-child th")?.textContent).not.toContain(en["plan.incomplete"]);
+  await edit(tabs.a.setDeveloperMode, true);
   expect(app.query("tbody tr:last-child th")?.textContent).toContain(en["plan.incomplete"]);
   await edit(tabs.a.setScenarioVar, "purple_flames", 3);
   expect(app.query("tbody")).toBeNull();
@@ -2202,6 +2215,11 @@ test("What-If only displays results for the current patches, build and adapter",
     expect(tabs.a.whatIfLoading).toBe(true);
     return request;
   };
+  // What-If raw patch builder is gated behind Developer Mode by default.
+  expect(
+    [...app.queryAll("button")].some((b) => b.textContent?.trim() === en["scenario.tabWhatIf"]),
+  ).toBe(false);
+  await edit(tabs.a.setDeveloperMode, true);
   await edit(() => {
     app.button("scenario.tabWhatIf").click();
     tabs.a.addWhatIfPatch(patch);
@@ -2210,6 +2228,9 @@ test("What-If only displays results for the current patches, build and adapter",
   await initial.resolve(report);
   expect(app.query("caption")?.textContent).toBe(en["plan.incomplete"]);
   expect(app.query("tbody")).not.toBeNull();
+  await edit(tabs.a.setDeveloperMode, false);
+  expect(app.query("caption")).toBeNull();
+  await edit(tabs.a.setDeveloperMode, true);
   await edit(tabs.a.addWhatIfPatch, patch);
   expect(tabs.a.whatIfReport).toBeNull();
   expect(app.query("tbody")).toBeNull();
@@ -2262,6 +2283,8 @@ test("comparison keeps pinned coverage and hides stale or failed target results"
   await edit(tabs.a.runEval);
   const pinned = firstMetric();
   expect(pinned).toContain("1");
+  expect(app.query("thead th:nth-child(2) span")).toBeNull();
+  await edit(tabs.a.setDeveloperMode, true);
   expect(app.query("thead th:nth-child(2) span")).not.toBeNull();
   const delayed = pendingRequest<EvalReport>();
   app.adapter.eval = async () => delayed.wait();
@@ -2819,6 +2842,11 @@ test("ResultsRail distinguishes excluded-only and mixed coverage statuses withou
   window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
   const tabs = await app.render(h(ResultsRail));
   await edit(tabs.a.runEval);
+  // Coverage status stays hidden while developer mode is off by default.
+  expect(app.container.textContent ?? "").not.toContain(
+    formatMessage("en", "topbar.coverageExcluded", { count: 2 }),
+  );
+  await edit(tabs.a.setDeveloperMode, true);
   const excludedOnlyText = app.container.textContent ?? "";
   expect(excludedOnlyText).toContain(formatMessage("en", "topbar.coverageExcluded", { count: 2 }));
   expect(excludedOnlyText).not.toContain("Incomplete");
@@ -2886,6 +2914,10 @@ test("OverviewPanel import banner separates excluded-only coverage from unmodele
   const tabs = await app.render(h(OverviewPanel));
   await edit(tabs.a.importBuildCode, "dummy-code");
   await edit(tabs.a.runEval);
+  expect(app.container.textContent ?? "").not.toContain(
+    formatMessage("en", "topbar.coverageExcluded", { count: 2 }),
+  );
+  await edit(tabs.a.setDeveloperMode, true);
   const text = app.container.textContent ?? "";
   expect(text).toContain(formatMessage("en", "topbar.coverageExcluded", { count: 2 }));
   expect(text).not.toContain("unmodeled stats");
@@ -3178,4 +3210,84 @@ test("duplicate buff conflicts stay fail-closed with source evidence across Web 
   }));
   expect(tabs.a.build.import_unsupported?.[0]?.reason).toBe("conflicting_duplicate_buff");
   expect(tabs.a.build.import_unsupported?.[0]?.instance_id).toContain("SupportTest(lv=2");
+});
+
+test("setAttributeChoices updates multiple travel nodes in one undoable edit while preserving unlisted entries", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+
+  await edit(tabs.a.setPassiveNodes, [10, 20, 30, 99], [[10, "str"], [20, "str"], [30, "dex"], [99, "int"]]);
+  await edit(tabs.a.setAttributeChoices, [[10, "dex"], [20, "int"], [30, "int"]]);
+
+  expect(new Map(tabs.a.build.passive_attribute_choices)).toEqual(
+    new Map([[10, "dex"], [20, "int"], [30, "int"], [99, "int"]]),
+  );
+
+  await edit(tabs.a.undo);
+  expect(new Map(tabs.a.build.passive_attribute_choices)).toEqual(
+    new Map([[10, "str"], [20, "str"], [30, "dex"], [99, "int"]]),
+  );
+});
+
+test("insertBackgroundBuild and importBuildForCompare add to library without switching activeId or wiping undo", async () => {
+  await using app = createWorkbench({
+    importBuildCode: async () => importedBuild("ArcPlayer", pobGroups),
+  });
+  const tabs = await app.render(null);
+  const originalActiveId = tabs.a.activeBuildId;
+  await edit(tabs.a.setLevel, 42);
+  expect(tabs.a.canUndo).toBe(true);
+
+  let inserted!: { buildId: string; stageId: string; title: string };
+  await edit(() => {
+    inserted = tabs.a.insertBackgroundBuild(
+      createBlankStage({ ...createBlankBuild("Witch"), level: 95 }, "Stage 1"),
+      "Background Ref",
+    );
+  });
+  expect(tabs.a.activeBuildId).toBe(originalActiveId);
+  expect(tabs.a.build.level).toBe(42);
+  expect(tabs.a.canUndo).toBe(true);
+  expect(tabs.a.builds.some((b) => b.id === inserted.buildId && b.name === "Background Ref")).toBe(true);
+
+  let imported!: { buildId: string; stageId: string; title: string };
+  await edit(async () => {
+    imported = await tabs.a.importBuildForCompare(pobCode);
+  });
+  expect(tabs.a.activeBuildId).toBe(originalActiveId);
+  expect(tabs.a.build.level).toBe(42);
+  expect(tabs.a.canUndo).toBe(true);
+  expect(tabs.a.builds.some((b) => b.id === imported.buildId && b.activeStageId === imported.stageId)).toBe(true);
+});
+
+test("BuildCardGrid gates coverage warnings behind developerMode and deep-links Compare to exact target", async () => {
+  await using app = createWorkbench({ eval: async () => partialReport });
+  const stageA = createBlankStage({ ...createBlankBuild("Warrior"), level: 11, skill_level: ["Multi", 20] }, "Stage 1");
+  const stageB = createBlankStage({ ...createBlankBuild("Witch"), level: 88, skill_level: ["Single", 20] }, "Stage 1");
+  window.localStorage.setItem(
+    WORKSPACE_STORAGE_KEY,
+    JSON.stringify({
+      activeId: "bd_a",
+      builds: [
+        { id: "bd_a", name: "Active Build", updatedAt: 1, activeStageId: stageA.id, stages: [stageA] },
+        { id: "bd_b", name: "Ref Build", updatedAt: 2, activeStageId: stageB.id, stages: [stageB] },
+      ],
+    }),
+  );
+  const tabs = await app.render(h(BuildPage));
+  await edit(tabs.a.runEval);
+  const incompleteText = formatMessage("en", "topbar.coverageIncomplete", { count: 1 });
+  expect(app.container.textContent).not.toContain(incompleteText);
+
+  await edit(tabs.a.setDeveloperMode, true);
+  expect(app.container.textContent).toContain(incompleteText);
+
+  const compareBtn = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.trim() === en["library.compareAction"],
+  );
+  expect(compareBtn).toBeDefined();
+  await edit(() => compareBtn!.click());
+  expect(tabs.a.routeIntent.route).toBe("compare");
+  expect(tabs.a.routeIntent.params.target).toBe(`bd_b:${stageB.id}`);
+  expect(decodeURIComponent(window.location.hash)).toBe(`#/compare?target=bd_b:${stageB.id}`);
 });

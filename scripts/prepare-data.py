@@ -26,6 +26,8 @@ FILES = {
     "game-pack.json", "ui-catalog.json", "craft-mods.json", "socketables.json", "art/manifest.json",
     "locale-en.json", "locale-zh-CN.json", "locale-zh-TW.json", "display-zh-CN.json", "display-zh-TW.json",
 }
+OPTIONAL_FILES = {"trade-catalog.json"}
+ALLOWED_FILES = FILES | OPTIONAL_FILES
 
 
 def version(tag):
@@ -89,7 +91,7 @@ def unpack(archive, out, patch):
             raise SystemExit("Invalid runtime archive directory")
         for entry in z.infolist():
             name = entry.filename
-            if (entry.orig_filename != name or (name not in FILES and not SHEET.fullmatch(name))
+            if (entry.orig_filename != name or (name not in ALLOWED_FILES and not SHEET.fullmatch(name))
                     or entry.external_attr >> 28 not in (0, 8) or not 0 < entry.file_size <= 64 * 1024**2):
                 raise SystemExit("Unsafe runtime member")
             path = out / name
@@ -97,8 +99,8 @@ def unpack(archive, out, patch):
             with path.open("xb") as stream:
                 stream.write(z.read(entry))
         art = json.loads((out / "art/manifest.json").read_bytes())
-        if (art["game_patch"] != patch or art["realm"] != "international" or not art["sheets"]
-                or names != FILES | {"art/" + s["file"] for s in art["sheets"].values()}):
+        expected = FILES | (names & OPTIONAL_FILES) | {"art/" + s["file"] for s in art["sheets"].values()}
+        if art["game_patch"] != patch or art["realm"] != "international" or not art["sheets"] or names != expected:
             raise SystemExit("Invalid atlas")
         def metadata(name):
             return json.loads((out / name).read_bytes())["meta"]
@@ -110,6 +112,20 @@ def unpack(archive, out, patch):
         for lang in ("en", "zh-CN", "zh-TW"):
             if metadata(f"locale-{lang}.json") != dict(game, schema_version=2, lang=lang):
                 raise SystemExit("Locale does not match the game pack")
+        if "trade-catalog.json" in names:
+            trade_meta = metadata("trade-catalog.json")
+            if (
+                not isinstance(trade_meta, dict)
+                or trade_meta.get("schema_version") != 1
+                or trade_meta.get("game_patch") != game["game_patch"]
+                or trade_meta.get("realm") != game["realm"]
+                or trade_meta.get("facts_sha256") != game["facts_sha256"]
+                or not isinstance(trade_meta.get("trade_intl_sha256"), str)
+                or not HEX.fullmatch(trade_meta["trade_intl_sha256"])
+                or not isinstance(trade_meta.get("trade_cn_sha256"), str)
+                or not HEX.fullmatch(trade_meta["trade_cn_sha256"])
+            ):
+                raise SystemExit("Trade catalog does not match the game pack")
         return game["facts_sha256"]
 
 
@@ -125,7 +141,7 @@ def installed_digest(root, pin, archive):
             raise SystemExit("Unexpected file in generated data directory")
         if path.is_dir() and rel in ("art", "art/sheets"):
             continue
-        if not path.is_file() or (rel not in FILES and not SHEET.fullmatch(rel)):
+        if not path.is_file() or (rel not in ALLOWED_FILES and not SHEET.fullmatch(rel)):
             raise SystemExit("Unexpected file in generated data directory")
         remaining -= path.stat().st_size
         if remaining < 0:

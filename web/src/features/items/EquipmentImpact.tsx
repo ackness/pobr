@@ -39,6 +39,7 @@ export function ImpactSummary({
   target?: number;
 }) {
   const { t } = useI18n();
+  const { developerMode } = useBuild();
   return (
     <div className="flex flex-wrap gap-x-3 gap-y-1 text-[0.6875rem] tabular-nums text-fg-subtle">
       {impactMetrics.map((m) => {
@@ -61,7 +62,7 @@ export function ImpactSummary({
           </span>
         );
       })}
-      {(!impact.before.complete || !impact.after.complete || omitted > 0) && (
+      {developerMode && (!impact.before.complete || !impact.after.complete || omitted > 0) && (
         <span className="text-warning">
           {t("plan.incomplete")}
           {omitted > 0 && ` · ${t("items.omitted", { count: omitted })}`}
@@ -73,7 +74,7 @@ export function ImpactSummary({
 
 export function EquipmentImpact({ select }: { select: (slot: PaperSlotId) => void }) {
   const engine = useBuild();
-  const { build, catalog, evalBatch, evalSpec, activeStageId } = engine;
+  const { build, catalog, evalBatch, evalSpec, activeStageId, developerMode } = engine;
   const { t } = useI18n();
   const [metric, setMetric] = useState<ImpactMetric>("combined_dps");
   const [rows, setRows] =
@@ -137,7 +138,7 @@ export function EquipmentImpact({ select }: { select: (slot: PaperSlotId) => voi
                   >
                     <span className="min-w-0 truncate">
                       {t(slot.labelKey)}
-                      {(!impact.before.complete || !impact.after.complete) && " *"}
+                      {developerMode && (!impact.before.complete || !impact.after.complete) && " *"}
                     </span>
                     <span className="bg-bg h-1.5 rounded-full overflow-hidden">
                       <span
@@ -151,7 +152,7 @@ export function EquipmentImpact({ select }: { select: (slot: PaperSlotId) => voi
                   </button>
                 ))}
       </div>
-      {rows?.some((r) => !r.impact.before.complete || !r.impact.after.complete) && (
+      {developerMode && rows?.some((r) => !r.impact.before.complete || !r.impact.after.complete) && (
         <p className="mt-2 text-warning">* {t("plan.incomplete")}</p>
       )}
     </section>
