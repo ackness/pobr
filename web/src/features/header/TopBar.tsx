@@ -24,7 +24,7 @@ function useHistoryShortcut(keys: string, run: () => void, enabled: boolean) {
 }
 
 export function TopBar() {
-  const { locale, t } = useI18n();
+  const { locale, setLocale, t } = useI18n();
   const {
     activeRoute, setActiveRoute, translateName,
     builds, activeBuildId, selectBuild, stages, activeStageId, selectStage,
@@ -201,7 +201,7 @@ export function TopBar() {
           <NewspaperIcon className="size-4" aria-hidden="true" />
           <span className="hidden 2xl:inline">{t("updates.title")}</span>
         </a>
-        <LocaleSwitcher />
+        <LocaleSwitcher locale={locale} setLocale={setLocale} />
         <Dialog>
           <DialogTrigger render={<StyledButton variant="outline" size="icon" aria-label={t("topbar.settings")} />}>
             <Settings2Icon className="size-4" aria-hidden="true" />

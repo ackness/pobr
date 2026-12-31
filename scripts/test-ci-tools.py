@@ -32,38 +32,78 @@ class ReleaseNotes(unittest.TestCase):
 ## [0.2.0-rc.1] - 2026-12-27
 ### Added
 - old details
-## [0.1.14] - 2026-12-25
+## Earlier releases
+
+- [0.1.x](changelog/0.1.md)
+"""
+    older = """## [0.1.14] - 2026-12-25
 ### Highlights
 - previous
 """
 
-    def notes(self, text):
-        with tempfile.TemporaryDirectory() as temp, chdir(temp):
-            Path("CHANGELOG.md").write_text(text, encoding="utf-8")
-            return release["notes"]("0.2.0-rc.2")
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(chdir(directory))
+        self.current = Path("CHANGELOG.md")
+        self.current.write_text(self.log, encoding="utf-8", newline="\r\n")
+        self.archive = Path("changelog/0.1.md")
+        self.archive.parent.mkdir()
+        self.archive.write_text(self.older, encoding="utf-8")
 
     def test_only_selected_bullets_reach_github_and_the_web(self):
-        current, previous = release["updates"](self.log)
+        current, previous = release["updates"]()["recent"]
         self.assertEqual(current["highlights"], {"en": ["first", "second"], "zh-CN": ["简体"], "zh-TW": ["繁體"]})
+        self.assertEqual(current["file"], "CHANGELOG.md")
         self.assertEqual(previous["version"], "0.1.14")
+        self.assertEqual(previous["file"], "changelog/0.1.md")
         self.assertEqual(previous["highlights"], {"en": ["previous"]})
-        notes = self.notes(self.log.replace("\n", "\r\n"))
+        notes = release["notes"]("0.2.0-rc.2")
         self.assertEqual([line for line in notes.splitlines() if line.startswith("- ")],
                          ["- first", "- second", "- 简体"])
         self.assertIn("https://github.com/ackness/pobr/blob/v0.2.0-rc.2/CHANGELOG.md#020-rc2---2026-12-29", notes)
 
     def test_incomplete_or_ambiguous_release_is_rejected(self):
-        for invalid in (
-            self.log.replace("### Highlights", "### Added"),
-            self.log.replace("### 更新要点", "### Other"),
-            self.log.replace("- 简体", "- English"),
-            self.log.replace("- first", "first"),
-            self.log.replace("### 更新重點", "### 更新要点"),
-            self.log.replace("### Breaking changes", "### Changes"),
-            self.log + self.log,
+        for before, after in (
+            ("### Highlights", "### Added"),
+            ("### 更新要点", "### Other"),
+            ("- 简体", "- English"),
+            ("- first", "first"),
+            ("### 更新重點", "### 更新要点"),
+            ("### Breaking changes", "### Changes"),
+            ("0.2.0-rc.1", "0.2.0-rc.2"),
+            ("0.2.0-rc.1", "0.1.15"),
+            ("2026-12-27", "2026-12-30"),
+            ("2026-12-27", "2026/12/27"),
+            ("- [0.1.x](changelog/0.1.md)", "- [0.1.x](changelog/0.1.md)\n- [0.1.x](changelog/0.1.md)"),
+            ("changelog/0.1.md", "changelog/0.0.md"),
+            ("[0.1.x]", "[0.0.x]"),
         ):
-            with self.subTest(invalid=invalid), self.assertRaises(SystemExit):
-                self.notes(invalid)
+            self.current.write_text(self.log.replace(before, after), encoding="utf-8")
+            with self.subTest(before=before), self.assertRaises(SystemExit):
+                release["notes"]("0.2.0-rc.2")
+
+    def test_archive_ownership_and_index(self):
+        self.current.write_text(self.log.replace("0.2.0", "0.1.15"), encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            release["updates"]()
+        self.current.write_text(self.log, encoding="utf-8")
+        for invalid in ("", self.older.replace("0.1.14", "0.3.0"), self.older + self.older):
+            self.archive.write_text(invalid, encoding="utf-8")
+            with self.subTest(archive=invalid), self.assertRaises(SystemExit):
+                release["updates"]()
+        self.archive.unlink()
+        with self.assertRaises(SystemExit):
+            release["updates"]()
+
+    def test_latest_ten_are_excluded_from_lazy_series_even_before_rollover(self):
+        versions = [f"0.2.{i}" for i in reversed(range(11))]
+        self.current.write_text("".join(
+            f"## [{v}] - 2026-12-30\n### Highlights\n- {v}\n" for v in versions
+        ) + self.log, encoding="utf-8")
+        feed = release["updates"]()
+        self.assertEqual([entry["version"] for entry in feed["recent"]], versions[:10])
+        self.assertEqual({key: [entry["version"] for entry in rows] for key, rows in feed["archives"].items()},
+                         {"0.2": ["0.2.0", "0.2.0-rc.2"], "0.1": ["0.1.14"]})
 
 
 class RustTestSharding(unittest.TestCase):

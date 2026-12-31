@@ -25,10 +25,10 @@ Check the run commit before proceeding. The workflow tests the application, buil
 ## Prepare a downloadable version
 
 1. Confirm the application and any [data updates](docs/cross-repo-guide.md) have merged.
-2. On a separate `release/v0.x.y` branch, change only `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md`. Set the workspace version without `v`. Run `mise exec -- cargo check --workspace --offline` with dependencies already cached. Confirm the lock diff contains only workspace version changes.
+2. On a separate `release/v0.x.y` branch, update `Cargo.toml`, `Cargo.lock` and `CHANGELOG.md`. Include a [series archive](#archive-a-series) only when the major or minor version changes. Set the workspace version without `v`. Run `mise exec -- cargo check --workspace --offline` with dependencies already cached. Confirm the lock diff contains only workspace version changes.
 3. Move Unreleased into one `## [0.x.y] - YYYY-MM-DD` section in [CHANGELOG.md](CHANGELOG.md) and start a fresh Unreleased section. [Write the highlights](#write-the-highlights) in the same commit. Keep the full bilingual change list, `### Breaking changes`, migration steps and known limitations in that dated section.
 4. Run `mise run release:preflight`. Review the GitHub Release body printed below the version and data lock. Check the scope of any measurements, the upgrade impact and the link target. The tag-specific link becomes available once the tag exists.
-5. Run `mise run check` and `mise exec -- actionlint .github/workflows/*.yml`. Check the packaged `/updates` page against the same highlights in each language. Review the diff, tags, archives and checksums. Merge the reviewed release PR with a merge commit. For a rehearsal, run **Release** on that branch with `deploy_site=false` (which also runs `scripts/release.py preflight`). Verify the run SHA before proceeding.
+5. Run `mise run check` and `mise exec -- actionlint .github/workflows/*.yml`. On the packaged `/updates` page, check the latest release and an expanded older series in each language. Follow both version links to their full GitHub entries. Review the diff, tags, archives and checksums. Merge the reviewed release PR with a merge commit. For a rehearsal, run **Release** on that branch with `deploy_site=false` (which also runs `scripts/release.py preflight`). Verify the run SHA before proceeding.
 6. With separate tag and publication approval, create an annotated tag on the reviewed merge commit. Check the version and existing remote tags first. Push only that new tag. Never move a published tag. A tag push triggers [Release](.github/workflows/release.yml).
 
 The workflow checks the annotated tag object and peeled commit on the remote, membership in the fetched `master` history, the workspace and lock versions, and the bilingual notes, then attaches GitHub build provenance attestations (`actions/attest-build-provenance`) to `SHA256SUMS` before creating the GitHub Release. Only the publication job receives write access to Releases and attestations. The Pages step uses the existing Actions secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. Scope the token to the intended Pages account. No browser build needs either value.
@@ -40,6 +40,15 @@ Select the changes that most affect users. Aim for two to four short bullets des
 Use one plain-text line per bullet, starting with `- `. Write the same points under `### Highlights` in English, `### 更新要点` in Simplified Chinese and `### 更新重點` in Traditional Chinese.
 
 [The release script](scripts/release.py) feeds both destinations. Preflight and tag publication require English and Simplified Chinese highlights. GitHub receives those two sections and a link to the full entry at the immutable tag. The Web build includes dated highlights in all three languages and falls back to English for a missing translation. Unreleased entries stay off the page. Publishing a tag leaves the live site unchanged until a [website deployment](#deploy-the-website).
+
+### Archive a series
+
+Keep Unreleased, the current `major.minor` series and the [archive index](CHANGELOG.md#earlier-releases) in `CHANGELOG.md`. When preparing the first release of a new series, including a prerelease, move the previous series into `changelog/<major>.<minor>.md`.
+
+1. Follow [0.1.x](changelog/0.1.md). Move complete dated sections and their comparison links, newest first. Adjust relative paths and link back to `../CHANGELOG.md`.
+2. Add the series at the top of **Earlier releases** using the same format as `- [0.1.x](changelog/0.1.md)`. Run `mise run release:preflight` to check the index, series, dates and duplicate versions.
+
+The Web build selects the 10 most recent entries with highlights across all files. It packages remaining entries as one cacheable JSON file per series, including any older entries in the current series. The page fetches each file when the reader expands that series. Keep the Markdown as the only source.
 
 ## Inspect the candidate
 

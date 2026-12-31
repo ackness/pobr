@@ -12,6 +12,7 @@ import tomllib
 
 STABLE = r"v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
 HIGHLIGHTS = {"Highlights": "en", "更新要点": "zh-CN", "更新重點": "zh-TW"}
+RECENT_RELEASES = 10
 
 
 def require(condition, reason):
@@ -36,10 +37,12 @@ def version():
 def release_sections(log):
     for section in re.split(r"^## ", log, flags=re.M)[1:]:
         heading, _, body = section.partition("\n")
+        if heading in ("[Unreleased]", "Earlier releases"):
+            continue
         match = re.fullmatch(r"\[(\d+\.\d+\.\d+(?:-[\w.-]+)?)\] - (\d{4}-\d{2}-\d{2})", heading)
-        if match:
-            version, date = match.groups()
-            yield version, date, re.split(r"^\[.+\]: ", body, maxsplit=1, flags=re.M)[0]
+        require(match, f"Invalid release heading: {heading}")
+        version, date = match.groups()
+        yield version, date, re.split(r"^\[.+\]: ", body, maxsplit=1, flags=re.M)[0]
 
 
 def release_entry(value, date, body):
@@ -60,18 +63,53 @@ def release_entry(value, date, body):
     return {"version": value, "date": date, "anchor": anchor, "highlights": highlights}
 
 
-def updates(log):
-    entries = (release_entry(*section) for section in release_sections(log))
-    return [entry for entry in entries if "en" in entry["highlights"]]
+def changelog_entries():
+    root = Path("CHANGELOG.md")
+    log = root.read_text(encoding="utf-8")
+    index = log.partition("\n## Earlier releases\n")[2]
+    links = re.findall(r"^[-*] \[(\d+\.\d+)\.x\]\(([^)]+)\)$", index, re.M)
+    archives = {path.stem: path.as_posix() for path in Path("changelog").glob("*.md")}
+    require(len(links) == len(archives) and dict(links) == archives,
+            "Check the series links in CHANGELOG.md against changelog/*.md")
+
+    seen = set()
+    previous_date = None
+    for series, path in [(None, root.name), *links]:
+        sections = list(release_sections(log if series is None else Path(path).read_text(encoding="utf-8")))
+        require(sections, f"No dated releases in {path}")
+        for value, date, body in sections:
+            if series is None:
+                series = ".".join(value.split(".")[:2])
+                require(series not in archives, f"Keep all {series}.x releases in {root}")
+            require(value not in seen, f"Duplicate release {value}")
+            seen.add(value)
+            require(value.startswith(series + "."), f"Release {value} belongs in a different series than {path}")
+            require(not previous_date or date <= previous_date, f"Release {value} is out of date order")
+            previous_date = date
+            entry = release_entry(value, date, body)
+            yield {**entry, "file": path}, body
+
+
+def updates():
+    recent = []
+    archives = {}
+    for entry, _ in changelog_entries():
+        if "en" not in entry["highlights"]:
+            continue
+        if len(recent) < RECENT_RELEASES:
+            recent.append(entry)
+        else:
+            series = ".".join(entry["version"].split(".")[:2])
+            archives.setdefault(series, []).append(entry)
+    return {"recent": recent, "archives": archives}
 
 
 def notes(value):
-    log = Path("CHANGELOG.md").read_text(encoding="utf-8")
-    matches = [(date, body) for version, date, body in release_sections(log) if version == value]
-    require(len(matches) == 1, "Expected exactly one dated release section")
-    date, body = matches[0]
+    matches = [(entry, body) for entry, body in changelog_entries()
+               if entry["file"] == "CHANGELOG.md" and entry["version"] == value]
+    require(len(matches) == 1, f"Expected exactly one dated release section for {value} in CHANGELOG.md")
+    entry, body = matches[0]
     require("### Breaking changes" in body.splitlines(), "Missing breaking changes")
-    entry = release_entry(value, date, body)
     highlights = entry["highlights"]
     require(any(re.search("[A-Za-z]", line) for line in highlights.get("en", [])),
             "Missing English bullets under ### Highlights")
@@ -130,7 +168,7 @@ if __name__ == "__main__":
         case ["preflight"]:
             print(preflight())
         case ["updates"]:
-            print(json.dumps(updates(Path("CHANGELOG.md").read_text(encoding="utf-8"))))
+            print(json.dumps(updates(), ensure_ascii=False))
         case ["tag"]:
             tag = os.environ["GITHUB_REF_NAME"]
             check_tag(tag, os.environ["GITHUB_SHA"])

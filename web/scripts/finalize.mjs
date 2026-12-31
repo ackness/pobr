@@ -8,6 +8,8 @@ import * as wasm from "../dist/wasm/pobr_wasm.js";
 process.chdir(fileURLToPath(new URL("../dist/", import.meta.url)));
 const json = (path) => JSON.parse(read(path, "utf8"));
 const lock = json("../../pipeline/data.lock.json");
+assert.doesNotMatch(read("updates/index.html", "utf8"), /\/(?:workbench|messages)-[^/"]+\.js/,
+  "Updates must load independently of the workbench and its message catalog");
 copyFileSync("../../install.sh", "install-cli.sh");
 const raw = read("data/game-pack.json");
 const compressed = gzipSync(raw, { level: 9 });

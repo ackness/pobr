@@ -8,7 +8,9 @@ obsolete rules instead of appending history.
 - **Version releases** (Release Notes / CHANGELOG / user-facing announcements):
   bilingual (English + Simplified Chinese). For each release, [write concise
   technical highlights](RELEASING.md#write-the-highlights) in CHANGELOG.md for
-  GitHub and `/updates`. Review the generated notes with `mise run release:preflight`.
+  GitHub and `/updates`. [Archive the previous series](RELEASING.md#archive-a-series)
+  when the major or minor version changes. Review the generated notes with
+  `mise run release:preflight`.
 - **Runtime i18n architecture**: core calculation runs strictly on canonical
   international-realm English/native IDs (language-independent), while the i18n
   boundary supports all international-realm client locales AND official China-realm
