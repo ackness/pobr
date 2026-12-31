@@ -2,59 +2,6 @@
 use super::{BTreeMap, BuffInput, GamePack, UnsupLog};
 use crate::{BuildSpec, ScenarioVar as V};
 
-impl super::StatSnapshot {
-    pub(in crate::calc) fn settle_stacks(&mut self, mods: &super::ModStore) {
-        use crate::{ConditionKey as C, ModKey as K, TagMask as T, TargetSel::Player};
-        self.max_rage = mods
-            .view(Player, self)
-            .eval(K::MaxRage, T::NONE, self.constants.base_maximum_rage)
-            .floor()
-            .max(0.);
-        if self.has_cond(C::AtMaxRage) {
-            self.vars.entry(V::Rage).or_insert(self.max_rage);
-        }
-        let rage = self.var(V::Rage).floor().clamp(0., self.max_rage);
-        let reached = self.max_rage > 0. && rage == self.max_rage;
-        if self.vars.contains_key(&V::Rage) {
-            let lose = mods
-                .view(Player, self)
-                .flag(crate::FlagId::LoseRageAtMaximum, T::NONE);
-            let lost = if reached && lose { rage } else { 0. };
-            if lose {
-                self.skill_use.insert("rage_lost_at_max".into(), lost);
-            }
-            self.vars.insert(V::Rage, rage - lost);
-            self.set_condition(C::AtMaxRage, reached && !lose);
-        }
-        let p = mods.view(Player, self);
-        let tag = T::TEACHINGS;
-        let cap = p.base(K::StackLimit, tag);
-        if cap <= 0. {
-            return;
-        }
-        let duration = p.eval(K::BuffDuration, tag, 0.);
-        let age = V::SecondsSinceMountainTeaching;
-        let active = self
-            .vars
-            .get(&V::MountainTeachings)
-            .copied()
-            .unwrap_or_else(|| f64::from(self.has_cond(C::HasStoneSkin)));
-        let stacks = if self.vars.contains_key(&age) && !self.within(age, duration) {
-            0.
-        } else {
-            active.floor().clamp(0., cap)
-        };
-        let gain = (p.base(K::OnImmobiliseChance, tag) / 100.).clamp(0., cap - stacks);
-        self.set_condition(C::HasStoneSkin, stacks > 0.);
-        self.skill_use.extend([
-            ("mountain_teachings".into(), stacks),
-            ("teachings_per_power".into(), gain),
-            ("teaching_expiry_seconds".into(), duration),
-            ("max_teachings".into(), cap),
-        ]);
-    }
-}
-
 const STACK_TIME: &str = "base_active_skill_buff_stack_gain_frequency_ms";
 const MOTES: [(V, &str); 3] = [
     (V::StrengthMotes, "strength"),
@@ -164,11 +111,11 @@ impl BuffInput {
             Some(Cycle::Stages(Some(var), max, _)) => clamp(*var, *max),
             Some(Cycle::Motes(_, caps)) => {
                 let stat = "base_maximum_number_of_gemling_barrier_stacks";
-                let base = crate::resolve::strip_stat_sum(&mut b.packets, stat);
+                let (base, n) = crate::resolve::strip_stat_sum(&mut b.packets, stat);
                 if base <= 0. {
                     log.log0(&self.id, stat, "missing_mote_limit");
                 } else {
-                    b.resolved_slots += 1;
+                    b.resolved_slots += n;
                     caps.fill(base);
                 }
                 for id in &b.socketed_skills {

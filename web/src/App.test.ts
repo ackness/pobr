@@ -37,9 +37,16 @@ if (isMainThread) {
     "missing_mana_pct", "missing_life_pct", "conflux_element", "nearby_enemies",
   ] as const : null;
   const invalid = ["", "unknown", "stolen_mods", "projectile.arrow", "missing_mana_pct&value=1", 'missing_life_pct"]'].map(missing);
-  const unsupported = links ? [
-    ...links.map(missing), ...invalid, "in_game_random_effect", "complex_mechanic",
-  ].map((reason) => ({ instance_id: "scenario", stat_id: "stat", value: 1, reason })) : [];
+  const unsupported = links
+    ? [...links.map(missing), ...invalid].map((reason) => ({
+        instance_id: "scenario", stat_id: "stat", value: 1, reason,
+      }))
+    : [];
+  const excluded = links
+    ? ["in_game_random_effect", "complex_mechanic", "unmodeled_alternate_tree", "future_deferred_category"].map(
+        (reason) => ({ instance_id: "scenario", stat_id: "stat", value: 1, reason }),
+      )
+    : [];
   let failure = false;
   localStorage.setItem(API_BASE_STORAGE_KEY, "/engine");
   if (withBuild || recovery || links || tree) {
@@ -87,7 +94,10 @@ if (isMainThread) {
           combined_dps: 1234, max_life: 987, melee_range: 17, chaos_res: -25,
           flask_duration_mult: 100, charm_utility_mult: 0, charm_mana_recovery: 0,
         },
-        coverage_gate: { unsupported, ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
+        coverage_gate: {
+          unsupported, excluded,
+          inactive: links ? [{ instance_id: "ring", stat_id: "shade_duration_+%", value: 10, reason: "no_active_shade" }] : [],
+          ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
         active_skill_stats: {}, trigger_rates: {},
       });
     },
@@ -275,9 +285,18 @@ if (isMainThread) {
       await clickMain(en[tab]);
       if (tab === "calcs.attribution") await searchStats("missing_scenario_input");
       else {
-        for (const filter of ["calcs.filterLive", "calcs.filterComplex"] as const) {
-          await clickMain(`${en[filter]} (1)`);
-          expect(queryAll("main tbody tr")).toHaveLength(1);
+        const expectedUnsupported = unsupported.length + 1;
+        expect(find("main").textContent).toContain(
+          formatMessage("en", "results.unsupportedHeading", { count: expectedUnsupported }),
+        );
+        for (const [filter, count] of [
+          ["calcs.filterLive", 1],
+          ["calcs.filterComplex", 1],
+          ["calcs.filterDeferred", 2],
+          ["results.inactiveSlots", 1],
+        ] as const) {
+          await clickMain(`${en[filter]} (${count})`);
+          expect(queryAll("main tbody tr")).toHaveLength(count);
           expect(document.querySelector('main a[href^="#/config"]')).toBeNull();
         }
         await clickMain(`${en["calcs.filterInput"]} (${invalid.length + links.length})`);
@@ -404,6 +423,12 @@ if (isMainThread) {
     for (const entry of entries) expect(entry.label).toBeTruthy();
     const languages = entries.find((entry) => entry.label === en["topbar.localeLabel"])!;
     const cn = languages.items!.find((item) => item.value === "zh-CN")!;
+    const channels = entries.find((entry) => entry.label === en["cli.channelLabel"])!;
+    expect(find("main code").textContent).toBe("curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash");
+    await setValue(channels.ref, "beta");
+    expect(find("main code").textContent).toContain("--channel beta");
+    await setValue(channels.ref, "dev");
+    expect(find("main code").textContent).toContain("--channel dev");
     trigger.focus();
     await key("k", true);
     await act(async () => { await import("./features/header/CommandPalette"); });

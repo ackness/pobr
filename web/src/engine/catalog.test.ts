@@ -19,11 +19,6 @@ import {
 } from "./catalog";
 import type { UiCatalog } from "./types";
 import { registerArtLocaleEntries, resolveItemSprite, type ArtManifest } from "../lib/artAtlas";
-import {
-  formatStat,
-  formatStatGroup,
-  indexStatDescriptions,
-} from "./statDescriptions";
 import { indexItemHelp, itemTerms } from "./itemHelp";
 
 test("item links survive rolls, aliases and locale fallback without guessing unmarked words", () => {
@@ -229,6 +224,96 @@ describe("catalog index, RPN, and localization", () => {
       activeClass: MINI_CATALOG.classes[0],
       activeAsc: MINI_CATALOG.classes[0]!.ascendancies[0],
     });
+  });
+
+  test("classifyAffixTier computes exact numeric roll range position with scale inversion", () => {
+    const mods = [
+      {
+        id: "base_maximum_life",
+        side: "P" as const,
+        tags: ["life"],
+        tiers: [
+          {
+            ilvl: 80,
+            rolls: [[100, 120] as [number, number]],
+            en: "+{0} to maximum Life",
+            cn: "+{0} 最大生命",
+            tw: "+{0} 最大生命",
+            units: [[1, 0] as [number, number]],
+          },
+        ],
+      },
+      {
+        id: "reduced_attribute_requirements",
+        side: "S" as const,
+        tags: ["attribute"],
+        tiers: [
+          {
+            ilvl: 50,
+            rolls: [[-30, -10] as [number, number]],
+            en: "{0}% reduced Attribute Requirements",
+            cn: "属性需求降低 {0}%",
+            tw: "屬性需求降低 {0}%",
+            units: [[-1, 0] as [number, number]],
+          },
+        ],
+      },
+      {
+        id: "fixed_stat",
+        side: "S" as const,
+        tags: [],
+        tiers: [
+          {
+            ilvl: 1,
+            rolls: [[5, 5] as [number, number]],
+            en: "+{0} Fixed",
+            cn: "+{0} 固定",
+            tw: "+{0} 固定",
+            units: [[1, 0] as [number, number]],
+          },
+        ],
+      },
+    ];
+    expect(
+      classifyAffixTier(
+        {
+          status: "resolved",
+          stat_ids: ["base_maximum_life"],
+          slots: [{ stat_id: "base_maximum_life", value: 115 }],
+          template: "+{0} to maximum Life",
+          any_local: false,
+        },
+        mods,
+        82,
+      )?.rollPos,
+    ).toBeCloseTo(0.75, 5);
+    // Negative scale inverts raw range [-30, -10]: -30 displays as 30% (top = 1.0).
+    expect(
+      classifyAffixTier(
+        {
+          status: "resolved",
+          stat_ids: ["reduced_attribute_requirements"],
+          slots: [{ stat_id: "reduced_attribute_requirements", value: -30 }],
+          template: "{0}% reduced Attribute Requirements",
+          any_local: false,
+        },
+        mods,
+        82,
+      )?.rollPos,
+    ).toBeCloseTo(1.0, 5);
+    expect(
+      classifyAffixTier(
+        {
+          status: "resolved",
+          stat_ids: ["fixed_stat"],
+          slots: [{ stat_id: "fixed_stat", value: 5 }],
+          template: "+{0} Fixed",
+          any_local: false,
+        },
+        mods,
+        82,
+      )?.rollPos,
+    ).toBeNull();
   });
 
   test("indexes active, support, and buff skills", () => {
@@ -446,145 +531,4 @@ test("resolveItemSprite skips alias fetches for localized non-uniques with known
     if (hadWindow) (globalThis as Record<string, unknown>).window = origWindow;
     else delete (globalThis as Record<string, unknown>).window;
   }
-});
-
-test("statDescriptions renders single and compound CSD templates with units, fallback, and fail-closed guards", () => {
-  const cn = indexStatDescriptions({
-    specific_skill_csd: {
-      "ball_lightning": [
-        {
-          ids: ["active_skill_base_area_of_effect_radius"],
-          branches: [{ conditions: ["#"], template: "电球半径为 {0} 米", units: [[10, 0]] }],
-        },
-        {
-          ids: ["abyssal_pact_unique_stat"],
-          branches: [{ conditions: ["#"], template: "专属词条 {0}%" }],
-        },
-      ],
-      "ball_lightning/statset_1": [
-        {
-          ids: ["active_skill_base_area_of_effect_radius"],
-          branches: [{ conditions: ["#"], template: "二段爆炸半径为 {0} 米", units: [[10, 0]] }],
-        },
-      ],
-      "shockwave": [
-        {
-          ids: ["active_skill_base_area_of_effect_radius"],
-          branches: [{ conditions: ["#"], template: "震波半径为 {0} 米", units: [[10, 0]] }],
-        },
-      ],
-    },
-    skill_csd: [
-      {
-        ids: ["damage_+%"],
-        branches: [{ conditions: ["1|#"], template: "被辅助技能的伤害提高 {0}%" }],
-      },
-      {
-        ids: ["support_cooldown_uses"],
-        branches: [{ conditions: ["1|#"], template: "被辅助技能拥有 {0:+d} 次冷却使用次数" }],
-      },
-      {
-        ids: ["knockback_chance"],
-        branches: [{ conditions: ["#"], template: "[Knockback|击退]几率@{0}%" }],
-      },
-    ],
-    csd: [
-      {
-        ids: ["damage_+%"],
-        branches: [{ conditions: ["1|#"], template: "周围友军的伤害提高 {0}%" }],
-      },
-      {
-        ids: ["damage_+%"],
-        branches: [
-          { conditions: ["1|#"], template: "伤害提高 {0}%" },
-          { conditions: ["#|-1"], template: "伤害降低 {0}%", units: [[-1, 0]] },
-        ],
-      },
-      {
-        ids: ["additional_all_attributes"],
-        branches: [{ conditions: ["#"], template: "{0:+d} 全[Attributes|属性]" }],
-      },
-      {
-        ids: ["physical_attack_damage_taken_+"],
-        branches: [{ conditions: ["#"], template: "[Attack|攻击]击中承受 {0:+d} [Physical|物理]伤害" }],
-      },
-      {
-        ids: ["life_regeneration_rate_per_minute_%"],
-        branches: [{ conditions: ["!0"], template: "每秒恢复 {0}% 生命上限", units: [[60, 0]] }],
-      },
-      {
-        ids: ["keystone_avatar_of_fire"],
-        branches: [{ conditions: ["1"], template: "75% 的伤害转化为火焰伤害\\n除火焰伤害外不造成其他伤害" }],
-      },
-      {
-        ids: ["minimum_added_fire_damage", "maximum_added_fire_damage"],
-        branches: [{ conditions: ["#", "#"], template: "附加 {:d} - {:d} 点火焰伤害" }],
-      },
-      {
-        ids: ["broken_template"],
-        branches: [{ conditions: ["#"], template: "Broken {0} and {1}" }],
-      },
-    ],
-  })!;
-  const en = indexStatDescriptions({
-    csd: [
-      {
-        ids: ["english_only_stat"],
-        branches: [{ conditions: ["1|10"], template: "+{0} to English Only" }],
-      },
-    ],
-  })!;
-  const sources = [cn, en];
-
-  // General stat_descriptions entry overrides earlier contextual aura and skill_csd wording.
-  expect(formatStat(sources, "damage_+%", 25)).toBe("伤害提高 25%");
-  expect(formatStat(sources, "damage_+%", -15)).toBe("伤害降低 15%");
-  expect(formatStat(sources, "damage_+%", 0)).toBeNull();
-  expect(formatStat(sources, "support_cooldown_uses", 1)).toBe("被辅助技能拥有 +1 次冷却使用次数");
-  expect(formatStat(sources, "knockback_chance", 25)).toBe("击退几率: 25%");
-
-  // Per-skill specific_skill_csd resolves statset_N -> activeId -> global; conflicting stats never leak globally.
-  expect(formatStat(sources, "active_skill_base_area_of_effect_radius", 24)).toBeNull();
-  expect(
-    formatStat(sources, "active_skill_base_area_of_effect_radius", 24, undefined, { activeId: "ball_lightning" }),
-  ).toBe("电球半径为 2.4 米");
-  expect(
-    formatStat(sources, "active_skill_base_area_of_effect_radius", 24, undefined, {
-      activeId: "ball_lightning",
-      statSetIndex: 1,
-    }),
-  ).toBe("二段爆炸半径为 2.4 米");
-  expect(
-    formatStat(sources, "active_skill_base_area_of_effect_radius", 18, undefined, { activeId: "shockwave" }),
-  ).toBe("震波半径为 1.8 米");
-  // Unambiguous specific-skill stats still resolve without an explicit skill scope.
-  expect(formatStat(sources, "abyssal_pact_unique_stat", 15)).toBe("专属词条 15%");
-
-  // Markup stripping, signed formatting, units scaling, multiline, and locale fallback.
-  expect(formatStat(sources, "additional_all_attributes", 6)).toBe("+6 全属性");
-  expect(formatStat(sources, "physical_attack_damage_taken_+", -4)).toBe("攻击击中承受 -4 物理伤害");
-  expect(formatStat(sources, "life_regeneration_rate_per_minute_%", 90)).toBe("每秒恢复 1.5% 生命上限");
-  expect(formatStat(sources, "life_regeneration_rate_per_minute_%", 0)).toBeNull();
-  expect(formatStat(sources, "keystone_avatar_of_fire", 1)).toBe("75% 的伤害转化为火焰伤害\n除火焰伤害外不造成其他伤害");
-  expect(formatStat(sources, "english_only_stat", 5)).toBe("+5 to English Only");
-  expect(formatStat(sources, "english_only_stat", 11)).toBeNull();
-  expect(formatStat(sources, "broken_template", 3)).toBeNull();
-  expect(formatStat(sources, "未匹配原文", 0, "unmatched_item_line")).toBe("未匹配原文");
-
-  // Multi-stat pairing only merges contiguous entries sharing instance_id and reason.
-  const grouped = formatStatGroup(sources, [
-    { instance_id: "ring", stat_id: "minimum_added_fire_damage", value: 12 },
-    { instance_id: "ring", stat_id: "maximum_added_fire_damage", value: 24 },
-    { instance_id: "ring", stat_id: "minimum_added_fire_damage", value: 3 },
-    { instance_id: "ring", stat_id: "maximum_added_fire_damage", value: 5, reason: "unmapped_stat_id" },
-    { instance_id: "other", stat_id: "unknown_stat", value: 7 },
-    { instance_id: "ring:unm:1", stat_id: "raw text line", value: 0, reason: "unmatched_item_line" },
-  ]);
-  expect(grouped.map((g) => [g.text, g.isRawLine, g.slots.length, g.reason])).toEqual([
-    ["附加 12 - 24 点火焰伤害", false, 2, undefined],
-    [null, false, 1, undefined],
-    [null, false, 1, "unmapped_stat_id"],
-    [null, false, 1, undefined],
-    ["raw text line", true, 1, "unmatched_item_line"],
-  ]);
 });

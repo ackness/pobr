@@ -13,6 +13,7 @@ import type { TreePreview } from "./TreeOptimizer";
 import type { UiClass, UiPassiveNode } from "../../engine/types";
 import {
   getSheetImage,
+  resolveAscBackgroundKey,
   resolveSocketSprite,
   resolveTreeFrame,
   resolveTreeIcon,
@@ -58,14 +59,6 @@ export function observeSize(element: Element | null, update: (size: DOMRectReadO
   const observer = new ResizeObserver(([entry]) => update(entry.contentRect));
   observer.observe(element);
   return () => observer.disconnect();
-}
-
-function resolveAscBackgroundKey(className?: string, ascId?: string) {
-  if (!ascId) return;
-  if (ascId === "Witch3b") return "classWitch:Class4";
-  const m = /^([A-Za-z]+)(\d+)$/.exec(ascId);
-  if (m) return `class${m[1]}:Class${m[2]}`;
-  if (className) return `class${className}:Class1`;
 }
 
 interface TreeCanvasProps {

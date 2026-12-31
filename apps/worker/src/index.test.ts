@@ -35,6 +35,12 @@ function makeFakeWasm(opts?: { failEval?: boolean }): {
         deltas: [{ metric: "combined_dps", before: 100, after: 150, delta: 50, pct_change: 50 }],
         coverage_gate: { modeled_slots: 1, no_combat_slots: 0, unsupported: [], ambiguous: [] },
       }),
+    inspectSession: () => JSON.stringify({}),
+    diagnoseSession: () => JSON.stringify({}),
+    diffSessions: () => JSON.stringify({}),
+    applyPatches: () => JSON.stringify({}),
+    searchCatalog: () => JSON.stringify({ kind: "skills", total: 0, items: [] }),
+    skillDetail: () => JSON.stringify({}),
     planSupports: () =>
       JSON.stringify({ metric: "combined_dps", baseline: 100, baseline_complete: true, ranked: [], incomplete: [] }),
     planTree: (_, raw) => {

@@ -3,18 +3,32 @@ import { Window } from "happy-dom";
 import { act, createElement as h, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BuildPage } from "../features/build/BuildPage";
+import { OverviewPanel } from "../features/overview/OverviewPanel";
+import { ResultsRail } from "../features/results/ResultsRail";
 import { ComparePanel } from "../features/compare/ComparePanel";
 import { CalcsPanel } from "../features/calcs/CalcsPanel";
 import { BasePicker } from "../features/items/BasePicker";
 import { SkillsPanel } from "../features/skills/SkillsPanel";
+import { SkillPicker } from "../features/skills/SkillControls";
+import { formatSkillTypeRpn } from "../features/skills/skillTags";
+import { formatOtherCost } from "../features/skills/GemDetailCard";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
 import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
+import { coverageTone, formatCoverageLabel } from "./coverage";
 import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
-import { applySkillGroupToBuild, syncSkillGroups } from "./skillGroups";
+import {
+  applySkillGroupToBuild,
+  enabledActiveGem,
+  groupFields,
+  isGroupBuffSuppressed,
+  suppressionKey,
+  syncSkillGroups,
+} from "./skillGroups";
+import { switchWeapons } from "./weaponSets";
 import { buildCatalogIndex } from "./catalog";
-import { createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
+import { createBlankStage, createBlankWorkspace, workspaceBackup, WORKSPACE_STORAGE_KEY } from "./workspaceStore";
 import type {
   BuildSpec,
   CandidatePlanReport,
@@ -58,12 +72,26 @@ const en = MESSAGES.en;
 function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   const adapter = { health: async () => ({ status: "ok" }), ...overrides } as EngineAdapter;
   const dom = new Window();
-  const globals = {
+  Object.assign(dom.HTMLElement.prototype, {
+    showPopover() {},
+    hidePopover() {},
+    checkVisibility: () => true,
+    getClientRects: () => [new dom.DOMRect(0, 0, 20, 20)],
+  });
+  const globals: Record<string, unknown> = {
     window: dom,
     document: dom.document,
     DOMParser: dom.DOMParser,
-    HTMLFieldSetElement: dom.HTMLFieldSetElement,
-    MutationObserver: dom.MutationObserver,
+    ...Object.fromEntries(
+      [
+        "Node", "NodeFilter", "Element", "DOMRect", "ShadowRoot", "MutationObserver",
+        "ResizeObserver", "KeyboardEvent", "MouseEvent", "Event",
+        ...Object.keys(dom).filter((key) => /^HTML\w*Element$/.test(key)),
+      ].map((key) => [key, Reflect.get(dom, key)]),
+    ),
+    getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: dom.requestAnimationFrame.bind(dom),
+    cancelAnimationFrame: dom.cancelAnimationFrame.bind(dom),
     IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) => url === "/data/ui-catalog.json"
       ? Response.json({
@@ -73,6 +101,11 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
               { index: 7, set_id: "LastHit" },
             ] },
             { id: "Single", name: "Single", stat_sets: [{ index: 0, set_id: "Only" }] },
+            { id: "ArcPlayer", name: "Arc", stat_sets: [{ index: 0, set_id: "Arc" }] },
+            { id: "EnfeeblePlayer", name: "Enfeeble", is_curse: true, types: ["AppliesCurse", "Spell"] },
+            { id: "TemporalChainsPlayer", name: "Temporal Chains", is_curse: true, types: ["AppliesCurse", "Spell"] },
+            { id: "HeraldOfIcePlayer", name: "Herald of Ice", is_buff: true, types: ["Buff", "Herald"] },
+            { id: "BlasphemyPlayer", name: "Blasphemy", types: ["Aura", "Buff", "IsBlasphemy", "Meta", "Persistent"] },
             { id: "SupportTest", name: "SupportTest", is_support: true, reserves_life: true, base_id: "Test" },
             { id: "OtherSupport", name: "Other", is_support: true, base_id: "Other" },
           ],
@@ -112,6 +145,7 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   const saved = Object.getOwnPropertyDescriptors(globalThis);
   Object.assign(globalThis, globals);
   const container = document.createElement("div");
+  document.body.appendChild(container);
   const root = createRoot(container);
   const tabs: Record<string, ReturnType<typeof useBuild>> = {};
   function Probe({ id, panel }: { id: string; panel: ReactNode }) {
@@ -140,6 +174,7 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
   });
   async function close() {
     await edit(() => root.unmount());
+    container.remove();
     await dom.happyDOM.close();
     for (const key of Object.keys(globals)) {
       if (saved[key]) Object.defineProperty(globalThis, key, saved[key]);
@@ -206,6 +241,7 @@ test("swapping imported jewels moves socket effects together in a single undo st
     ...tabs.a.build,
     allocated_passives: [1, 2, 3],
     radius_jewel_grants: [[1, 840, true, "damage_+%", 5]],
+    unique_radius_jewel_sockets: [1],
     socketed_jewel_anoints: [[2, [11]]],
   });
   const original = tabs.a.build;
@@ -213,6 +249,7 @@ test("swapping imported jewels moves socket effects together in a single undo st
   expect(tabs.a.jewelSocketItemIds).toEqual({ 1: "diamond", 2: "ruby" });
   expect(tabs.a.build.socketed_jewels?.map(([id, [p]]) => [id, p.instance_id])).toEqual([[2, "one"], [1, "two"]]);
   expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  expect(tabs.a.build.unique_radius_jewel_sockets).toEqual([2]);
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([[1, [11]]]);
   expect(tabs.a.build.allocated_passives).toEqual([1, 2, 3]);
   await edit(tabs.a.undo);
@@ -221,11 +258,14 @@ test("swapping imported jewels moves socket effects together in a single undo st
   await edit(tabs.a.swapJewelSockets, 1, 3);
   expect(tabs.a.jewelSocketItemIds).toEqual({ 2: "diamond", 3: "ruby" });
   expect(tabs.a.build.radius_jewel_grants?.[0][0]).toBe(3);
+  expect(tabs.a.build.unique_radius_jewel_sockets).toEqual([3]);
   await edit(tabs.a.setJewelSocket, 3);
   expect(tabs.a.build.radius_jewel_grants).toEqual([]);
+  expect(tabs.a.build.unique_radius_jewel_sockets).toEqual([]);
   const detached = tabs.a.vaultItems.find((v) => v.id === "ruby")!;
   await edit(tabs.a.setJewelSocket, 2, detached);
   expect(tabs.a.build.radius_jewel_grants).toEqual([[2, 840, true, "damage_+%", 5]]);
+  expect(tabs.a.build.unique_radius_jewel_sockets).toEqual([2]);
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([]);
   await edit(tabs.a.setJewelSocket, 3, tabs.a.vaultItems.find((v) => v.id === "diamond"));
   expect(tabs.a.build.socketed_jewel_anoints).toEqual([[3, [11]]]);
@@ -339,9 +379,16 @@ test("jewel placement verification rejects invalid Sinister socket moves in eith
 
 test("workspace changes keep undo and redo with the active build and stage", async () => {
   await using app = workspaceTabs();
-  const remove = (index: number) => app.queryAll<HTMLButtonElement>(
-    `button[aria-label="${en["library.delete"]}"]`,
-  )[index].click();
+  const deleteButtons = () =>
+    app.queryAll<HTMLButtonElement>(`button[aria-label="${en["library.delete"]}"]`);
+  const confirmDialog = (accept: boolean) =>
+    edit(() => {
+      const label = accept ? en["library.confirmAction"] : en["library.confirmCancel"];
+      const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.trim() === label);
+      expect(btn).toBeDefined();
+      btn!.click();
+    });
   const tabs = await app.open();
   const first = tabs.a.activeStageId;
   await edit(tabs.a.createStage, "B");
@@ -351,11 +398,13 @@ test("workspace changes keep undo and redo with the active build and stage", asy
     tabs.a.undo();
   });
   expect(tabs.a.build.level).toBe(20);
-  window.confirm = () => false;
-  await edit(remove, 1);
+  // Build card delete is index 0; stages follow below (index 1 = Stage 1, index 2 = B).
+  await edit(() => deleteButtons()[2].click());
+  await confirmDialog(false);
   expect(tabs.a.canUndo && tabs.a.canRedo).toBe(true);
-  window.confirm = () => true;
-  await edit(() => { remove(1); tabs.a.redo(); });
+  await edit(() => deleteButtons()[2].click());
+  await confirmDialog(true);
+  await edit(() => tabs.a.redo());
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
   expect(tabs.a.activeStageId).toBe(first);
   expect(tabs.a.stages.map((s) => s.id)).toEqual([first]);
@@ -365,8 +414,8 @@ test("workspace changes keep undo and redo with the active build and stage", asy
   expect(tabs.a.build.level).toBe(42);
   expect(tabs.a.canUndo || tabs.a.canRedo).toBe(false);
   await edit(tabs.a.deleteBuild, tabs.a.activeBuildId);
-  window.confirm = () => false;
-  await edit(remove, 0);
+  await edit(() => deleteButtons()[0].click());
+  await confirmDialog(false);
   expect(tabs.a.build.level).toBe(42);
 });
 
@@ -446,7 +495,6 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
   const tabs = await app.open();
   await edit(tabs.a.setLevel, 42);
   await app.open(["a", "b"]);
-  window.confirm = () => true;
   const read = Promise.withResolvers<string>();
   await app.restore({ size: 1, text: () => read.promise } as Blob);
   const id = kind === "remote" ? "b" : "a";
@@ -456,6 +504,12 @@ test.each(["local", "remote", "batched"])("a late restore preserves newer %s edi
   await edit(() => {
     if (kind === "batched") tabs.a.setNotes(id);
     read.resolve(workspaceBackup(createBlankWorkspace("late")));
+  });
+  await edit(() => {
+    const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+      .find((b) => b.textContent?.trim() === en["library.confirmAction"]);
+    expect(btn).toBeDefined();
+    btn!.click();
   });
   if (kind === "batched") expect(storedNotes(0, 0)).toBe(id);
   else expect(stored()).toBe(saved);
@@ -501,9 +555,15 @@ test("tabs merge independent edits and can back up unsaved changes after a confl
   await app.click("workspace.backup");
   await edit(tabs.a.setLevel, 42);
   for (const action of ["cancel", "full", "restore"]) {
-    window.confirm = () => action !== "cancel";
     if (action === "full") app.failNextSave();
     await app.restore(download.mock.calls[0][0] as Blob);
+    await edit(() => {
+      const label = action === "cancel" ? en["library.confirmCancel"] : en["library.confirmAction"];
+      const btn = [...document.querySelectorAll<HTMLButtonElement>("button")]
+        .find((b) => b.textContent?.trim() === label);
+      expect(btn).toBeDefined();
+      btn!.click();
+    });
     expect(tabs.a.canUndo).toBe(action !== "restore");
     expect(tabs.a.saveError).toBe(action === "restore" ? null : "conflict");
     if (action !== "restore") expect(stored()).toBe(original);
@@ -523,7 +583,7 @@ const pobGroups: ParsedSkillGroup[] = [
   { id: "grp_2", ...groupDefaults,
     gems: [{ ...gem("Second", 20, 17), corrupted: true }, gem("SupportTest", 3, 0, true)] },
 ];
-test("a socketed curse keeps its own links until the aura leaves the weapon set", () => {
+test("a socketed curse keeps its own links until the aura leaves the weapon set", async () => {
   const curse = gem("Curse", 20);
   const hand = { ...pobGroups[0], gems: [curse, gem("Direct", 1, 0, true)] };
   const host: ParsedSkillGroup = { ...pobGroups[1], sets: [true, false, false],
@@ -557,7 +617,11 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
       { id: "WarBannerReservationPlayer", name: "War Banner", color: 4, is_buff: true, types: ["Banner"] },
       { id: "MountedChargePlayer", name: "Mounted Charge", color: 1, types: ["Attack", "Banner"] },
       { id: "Herald", name: "Herald", color: 1, is_buff: true, types: ["Herald"] },
-      { id: "Cast", name: "Cast", color: 3, types: ["Meta", "TriggersOtherSkill"] },
+      { id: "Cast", name: "Cast", color: 3, types: ["Meta", "TriggersOtherSkill"],
+        additional_granted_effects: ["SupportMetaCastOnCritPlayer"] },
+      { id: "AncestralCryPlayer", name: "Cry", color: 1, types: ["TriggersOtherSkill"] },
+      { id: "MetaFeralInvocationPlayer", name: "Feral Invocation", color: 2, types: ["Meta", "TriggersOtherSkill"],
+        additional_granted_effects: ["SupportFeralInvocationPlayer"] },
       { id: "Pounce", name: "Pounce", color: 2, secondary_effect: "Predator" },
     ],
   });
@@ -572,6 +636,10 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   const enabled = applySkillGroupToBuild(next, cast, index);
   expect(enabled.trigger_group).toEqual({ owner: ["Cast", 19], quality: 10, others: [["First", 12]] });
   expect(applySkillGroupToBuild(enabled, hand, index).trigger_group).toBeUndefined();
+  for (const owner of ["AncestralCryPlayer", "MetaFeralInvocationPlayer"]) {
+    const group = { ...host, mainActiveSkill: 2, gems: [gem(owner, 20), gem("CometPlayer", 20)] };
+    expect(applySkillGroupToBuild(enabled, group, index).trigger_group).toBeUndefined();
+  }
   const wolf = { ...host, gems: [gem("Pounce", 18, 20)] };
   const buff = (group: ParsedSkillGroup, set = 1) => syncSkillGroups({}, [group], [wolf, group], index, set);
   expect(buff(wolf).active_buff_qualities).toEqual([["Pounce", 20]]);
@@ -590,7 +658,114 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   expect(legacyBuild.meta_links).toEqual({
     WarBannerReservationPlayer: ["EnduringLegacyReservationPlayer", 20],
   });
+  expect(legacyBuild.standalone_banners).toBeUndefined();
   expect(legacyBuild.active_buffs).toEqual([["WarBannerReservationPlayer", 20], ["Herald", 20]]);
+
+  const standaloneWar: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "standalone-war",
+    gems: [gem("WarBannerReservationPlayer", 20)],
+  };
+  const dualBannerBuild = syncSkillGroups(
+    legacyBuild,
+    [legacyGroup, standaloneWar],
+    [standaloneWar],
+    index,
+  );
+  expect(dualBannerBuild.standalone_banners).toEqual({
+    WarBannerReservationPlayer: { level: 20 },
+  });
+  expect(
+    syncSkillGroups(dualBannerBuild, [legacyGroup], [standaloneWar], index).standalone_banners,
+  ).toBeUndefined();
+
+  // Standalone banner preserves full gem level, quality, corruption, supports, and multi-active
+  // sibling IDs without polluting Enduring Legacy's hosted buff fields; duplicate standalone copies
+  // fail closed, and standalone life reservations stay isolated from host quality/corruption.
+  const bannerCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      {
+        id: "EnduringLegacyReservationPlayer",
+        name: "Enduring Legacy",
+        color: 1,
+        types: ["Meta", "Persistent", "Buff"],
+        additional_granted_effects: ["SupportEnduringLegacyReservationPlayer"],
+      },
+      { id: "WarBannerReservationPlayer", name: "War Banner", color: 1, is_buff: true, types: ["Banner", "Buff", "Persistent"] },
+      { id: "SparkPlayer", name: "Spark", color: 3, types: ["Hit", "Spell"] },
+      { id: "SupportRefractionPlayerTwo", name: "Refraction II", color: 1, is_support: true },
+      { id: "SupportRefractionPlayer", name: "Refraction I", color: 1, is_support: true },
+      { id: "SupportArcaneSurgePlayer", name: "Arcane Surge", color: 3, is_support: true },
+      { id: "SupportAtzirisCommunionPlayer", name: "Atziri's Communion", color: 3, is_support: true, reserves_life: true },
+    ],
+  });
+  const hostWarGroup: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "host-war",
+    gems: [
+      gem("EnduringLegacyReservationPlayer", 20),
+      gem("WarBannerReservationPlayer", 18, 10),
+      gem("SupportRefractionPlayerTwo", 1, 0, true),
+    ],
+  };
+  const richStandaloneWar: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "rich-standalone-war",
+    gems: [
+      { ...gem("WarBannerReservationPlayer", 21, 20), corrupted: true },
+      gem("SparkPlayer", 20),
+      gem("SupportRefractionPlayer", 1, 0, true),
+      gem("SupportArcaneSurgePlayer", 1, 0, true),
+      gem("SupportAtzirisCommunionPlayer", 1, 0, true),
+    ],
+  };
+  const richDual = syncSkillGroups(
+    createBlankBuild(),
+    [hostWarGroup, richStandaloneWar],
+    [hostWarGroup, richStandaloneWar],
+    bannerCatalog,
+  );
+  expect(richDual.active_buffs).toEqual([["WarBannerReservationPlayer", 18]]);
+  expect(richDual.active_buff_qualities).toEqual([["WarBannerReservationPlayer", 10]]);
+  expect(richDual.corrupted_buffs).toBeUndefined();
+  expect(richDual.active_buff_supports).toEqual([["WarBannerReservationPlayer", "SupportRefractionPlayerTwo"]]);
+  expect(richDual.standalone_banners).toEqual({
+    WarBannerReservationPlayer: {
+      level: 21,
+      quality: 20,
+      corrupted: true,
+      supports: ["SupportRefractionPlayer", "SupportArcaneSurgePlayer", "SupportAtzirisCommunionPlayer"],
+      group_actives: ["WarBannerReservationPlayer", "SparkPlayer"],
+    },
+  });
+  expect(richDual.life_reserved_groups).toEqual([[
+    "WarBannerReservationPlayer",
+    21,
+    ["SupportRefractionPlayer", "SupportArcaneSurgePlayer", "SupportAtzirisCommunionPlayer", "SparkPlayer"],
+  ]]);
+  // Removing the meta host promotes the standalone copy and clears stale `standalone_banners`.
+  const promotedStandalone = syncSkillGroups(richDual, [richStandaloneWar], [hostWarGroup], bannerCatalog);
+  expect(promotedStandalone.standalone_banners).toBeUndefined();
+  expect(promotedStandalone.meta_links).toEqual({});
+  expect(promotedStandalone.active_buffs).toEqual([["WarBannerReservationPlayer", 21]]);
+  expect(promotedStandalone.active_buff_qualities).toEqual([["WarBannerReservationPlayer", 20]]);
+  expect(promotedStandalone.corrupted_buffs).toEqual(["WarBannerReservationPlayer"]);
+  // Conflicting duplicate standalone banners record a fail-closed conflict without conflicting against host.
+  const secondStandalone: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "second-standalone-war",
+    gems: [gem("WarBannerReservationPlayer", 19)],
+  };
+  const dupStandalone = syncSkillGroups(
+    createBlankBuild(),
+    [hostWarGroup, standaloneWar, secondStandalone],
+    [hostWarGroup, standaloneWar, secondStandalone],
+    bannerCatalog,
+  );
+  expect(dupStandalone.import_unsupported).toEqual([
+    expect.objectContaining({ stat_id: "WarBannerReservationPlayer", reason: "conflicting_duplicate_buff" }),
+  ]);
 
   for (const hostId of ["MetaCastWhenStunnedPlayer", "MetaCastWhileChannellingPlayer"]) {
     const triggerGroup: ParsedSkillGroup = {
@@ -601,6 +776,538 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
     expect(triggerBuild.meta_links).toEqual({});
   }
 });
+
+test("multi-active skill groups forward full supports and active IDs for Core GroupRpn", () => {
+  // Web forwards full group supports plus `linked_group_actives` / `buff_group_actives`
+  // for multi-active groups so Core `GroupRpn` is the sole authority (zero Web RPN guessing).
+  const groupCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "ArcPlayer", name: "Arc", color: 3, types: ["Hit", "Lightning", "Spell"] },
+      { id: "SparkPlayer", name: "Spark", color: 3, types: ["Duration", "Hit", "Lightning", "Spell"] },
+      { id: "RaiseZombiePlayer", name: "Raise Zombie", color: 3, is_minion: true, types: ["CreatesMinion", "Minion"] },
+      { id: "WerewolfPackPlayer", name: "Werewolf Pack", color: 2, is_buff: true, is_minion: true, types: ["CreatesMinion", "Persistent"] },
+      { id: "ElementalWeaknessPlayer", name: "Elemental Weakness", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "SupportArcaneSurgePlayer", name: "Arcane Surge", color: 3, is_support: true },
+      { id: "ProlongedDurationSupportPlayer", name: "Prolonged Duration", color: 3, is_support: true },
+      { id: "SupportAncestralAidPlayer", name: "Ancestral Aid", color: 1, is_support: true },
+      { id: "SupportMeatShieldPlayerTwo", name: "Meat Shield II", color: 3, is_support: true },
+      { id: "SupportHexBloomPlayer", name: "Hex Bloom", color: 3, is_support: true },
+    ],
+  });
+
+  // 1. Arc + Spark + Arcane Surge + Prolonged Duration keeps BOTH supports and sends `linked_group_actives`.
+  const arcSparkGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    gems: [
+      gem("ArcPlayer", 20),
+      gem("SparkPlayer", 20),
+      gem("SupportArcaneSurgePlayer", 1, 0, true),
+      gem("ProlongedDurationSupportPlayer", 1, 0, true),
+    ],
+  };
+  const arcSparkBuild = applySkillGroupToBuild(createBlankBuild(), arcSparkGroup, groupCatalog);
+  expect(arcSparkBuild.linked_supports).toEqual([
+    "SupportArcaneSurgePlayer",
+    "ProlongedDurationSupportPlayer",
+  ]);
+  expect(arcSparkBuild.linked_group_actives).toEqual(["ArcPlayer", "SparkPlayer"]);
+
+  // 2. Arc + Raise Zombie + SupportAncestralAidPlayer keeps Ancestral Aid so Core fails closed.
+  const arcZombieGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    gems: [
+      gem("ArcPlayer", 20),
+      gem("RaiseZombiePlayer", 20),
+      gem("SupportAncestralAidPlayer", 1, 0, true),
+    ],
+  };
+  const arcZombieBuild = applySkillGroupToBuild(createBlankBuild(), arcZombieGroup, groupCatalog);
+  expect(arcZombieBuild.linked_supports).toEqual(["SupportAncestralAidPlayer"]);
+  expect(arcZombieBuild.linked_group_actives).toEqual(["ArcPlayer", "RaiseZombiePlayer"]);
+
+  // 3. Switching to a single-active group or empty selection clears `linked_group_actives` and `linked_group_supports`.
+  const soloArcGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    gems: [gem("ArcPlayer", 20), gem("SupportArcaneSurgePlayer", 1, 0, true)],
+  };
+  const importedArcSpark: BuildSpec = {
+    ...arcSparkBuild,
+    linked_group_supports: [["SupportArcaneSurgePlayer", 1], ["ProlongedDurationSupportPlayer", 1]],
+  };
+  const soloArcBuild = applySkillGroupToBuild(importedArcSpark, soloArcGroup, groupCatalog);
+  expect(soloArcBuild.linked_supports).toEqual(["SupportArcaneSurgePlayer"]);
+  expect(soloArcBuild.linked_group_actives).toBeUndefined();
+  expect(soloArcBuild.linked_group_supports).toBeUndefined();
+  const clearedBuild = applySkillGroupToBuild(importedArcSpark, undefined, groupCatalog);
+  expect(clearedBuild.linked_group_actives).toBeUndefined();
+  expect(clearedBuild.linked_group_supports).toBeUndefined();
+
+  // 4. `syncSkillGroups` writes all group supports + `buff_group_actives` for multi-active groups,
+  //    and omits/clears `buff_group_actives` for single-active groups.
+  const wolfCurseGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    gems: [
+      gem("WerewolfPackPlayer", 20),
+      gem("ElementalWeaknessPlayer", 20),
+      gem("SupportMeatShieldPlayerTwo", 1, 0, true),
+      gem("SupportHexBloomPlayer", 1, 0, true),
+    ],
+  };
+  const wolfSynced = syncSkillGroups(createBlankBuild(), [wolfCurseGroup], [wolfCurseGroup], groupCatalog);
+  expect(wolfSynced.active_buff_supports).toEqual([
+    ["WerewolfPackPlayer", "SupportMeatShieldPlayerTwo"],
+    ["WerewolfPackPlayer", "SupportHexBloomPlayer"],
+    ["ElementalWeaknessPlayer", "SupportMeatShieldPlayerTwo"],
+    ["ElementalWeaknessPlayer", "SupportHexBloomPlayer"],
+  ]);
+  expect(wolfSynced.buff_group_actives).toEqual({
+    WerewolfPackPlayer: ["WerewolfPackPlayer", "ElementalWeaknessPlayer"],
+    ElementalWeaknessPlayer: ["WerewolfPackPlayer", "ElementalWeaknessPlayer"],
+  });
+  const soloCurseGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    gems: [gem("ElementalWeaknessPlayer", 20), gem("SupportHexBloomPlayer", 1, 0, true)],
+  };
+  const repeated = syncSkillGroups(wolfSynced, [wolfCurseGroup, soloCurseGroup], [soloCurseGroup], groupCatalog);
+  expect(repeated.import_unsupported ?? []).toEqual([]);
+  expect(repeated.duplicate_buff_groups).toEqual({
+    ElementalWeaknessPlayer: [[0, wolfCurseGroup], [1, soloCurseGroup]],
+  });
+  const soloCurseSynced = syncSkillGroups(repeated, [soloCurseGroup], [wolfCurseGroup, soloCurseGroup], groupCatalog);
+  expect(soloCurseSynced.duplicate_buff_groups).toBeUndefined();
+  expect(soloCurseSynced.active_buff_supports).toEqual([
+    ["ElementalWeaknessPlayer", "SupportHexBloomPlayer"],
+  ]);
+  expect(soloCurseSynced.buff_group_actives).toBeUndefined();
+});
+
+test("standalone curse alongside Blasphemy syncs skill_detached_from_meta across selection and weapon swaps", async () => {
+  const blasphemyCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "BlasphemyPlayer", name: "Blasphemy", color: 3, types: ["Aura", "Buff", "IsBlasphemy", "Meta", "Persistent"] },
+      { id: "TemporalChainsPlayer", name: "Temporal Chains", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "SupportRitualisticCursePlayer", name: "Ritualistic Curse", color: 3, is_support: true },
+    ],
+  });
+  const blaspGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    id: "blasp",
+    mainActiveSkill: 2,
+    gems: [gem("BlasphemyPlayer", 19), gem("TemporalChainsPlayer", 15)],
+  };
+  const standaloneCurseGroup: ParsedSkillGroup = {
+    ...pobGroups[1],
+    id: "standalone-curse",
+    mainActiveSkill: 1,
+    gems: [gem("TemporalChainsPlayer", 20, 20), gem("SupportRitualisticCursePlayer", 1, 0, true)],
+  };
+  const dualSynced = syncSkillGroups(
+    createBlankBuild(),
+    [blaspGroup, standaloneCurseGroup],
+    [blaspGroup, standaloneCurseGroup],
+    blasphemyCatalog,
+  );
+  expect(dualSynced.meta_links).toEqual({ TemporalChainsPlayer: ["BlasphemyPlayer", 19] });
+  const detachedBuild = applySkillGroupToBuild(dualSynced, standaloneCurseGroup, blasphemyCatalog);
+  expect(detachedBuild.skill_detached_from_meta).toBe(true);
+  const childBuild = applySkillGroupToBuild(detachedBuild, blaspGroup, blasphemyCatalog);
+  expect(childBuild.skill_detached_from_meta).toBeUndefined();
+  expect(applySkillGroupToBuild(detachedBuild, undefined, blasphemyCatalog).skill_detached_from_meta).toBeUndefined();
+
+  // 6. `switchWeapons` syncs `skill_detached_from_meta` with `meta_links` across Set 1 <-> Set 2 round-trips.
+  const swapRoundTrip = async (blaspSets: [boolean, boolean, boolean], expectSet1: boolean, expectSet2: boolean) => {
+    const groups: ParsedSkillGroup[] = [{ ...blaspGroup, sets: blaspSets }, standaloneCurseGroup];
+    const initial = applySkillGroupToBuild(
+      syncSkillGroups(createBlankBuild(), groups, groups, blasphemyCatalog, 1),
+      standaloneCurseGroup,
+      blasphemyCatalog,
+    );
+    let stage = { ...createBlankStage(initial), skillGroups: groups, activeSkillGroupId: standaloneCurseGroup.id };
+    const swap = (set: 1 | 2) => switchWeapons(stage, set, blasphemyCatalog, String, "en", async () => [], (apply) => {
+      stage = apply(stage);
+    });
+    expect(stage.build.skill_detached_from_meta).toBe(expectSet1 ? true : undefined);
+    await swap(2);
+    expect(stage.build.meta_links).toEqual(expectSet2 ? { TemporalChainsPlayer: ["BlasphemyPlayer", 19] } : {});
+    expect(stage.build.skill_detached_from_meta).toBe(expectSet2 ? true : undefined);
+    await swap(1);
+    expect(stage.build.meta_links).toEqual(expectSet1 ? { TemporalChainsPlayer: ["BlasphemyPlayer", 19] } : {});
+    expect(stage.build.skill_detached_from_meta).toBe(expectSet1 ? true : undefined);
+  };
+  await swapRoundTrip([true, false, false], true, false);
+  await swapRoundTrip([false, true, false], false, true);
+});
+
+function buffOrderFixture() {
+  const orderCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "EnfeeblePlayer", name: "Enfeeble", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "TemporalChainsPlayer", name: "Temporal Chains", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "HeraldOfIcePlayer", name: "Herald of Ice", color: 2, is_buff: true, types: ["Buff", "Herald"] },
+      { id: "SupportMagnifiedAreaPlayerTwo", name: "Magnified Area II", color: 3, is_support: true },
+    ],
+  });
+  const enfeeble20: ParsedSkillGroup = {
+    id: "grp_enf", ...groupDefaults,
+    gems: [{ ...gem("EnfeeblePlayer", 20, 12), corrupted: true }, gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true)],
+  };
+  const enfeeble19: ParsedSkillGroup = {
+    ...enfeeble20,
+    gems: [{ ...gem("EnfeeblePlayer", 19, 12), corrupted: true }, gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true)],
+  };
+  const enfeebleDisabled: ParsedSkillGroup = { ...enfeeble19, enabled: false };
+  const enfeebleSet1: ParsedSkillGroup = { ...enfeeble19, sets: [true, false, false] };
+  const tc20: ParsedSkillGroup = {
+    id: "grp_tc", ...groupDefaults,
+    gems: [gem("TemporalChainsPlayer", 20, 5)],
+  };
+  const soloBase: BuildSpec = {
+    ...syncSkillGroups(createBlankBuild(), [enfeeble19], [enfeeble19], orderCatalog),
+    active_buffs: [["EnfeeblePlayer", 19], ["TemporalChainsPlayer", 20]],
+    active_buff_qualities: [["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ],
+  };
+  return { orderCatalog, enfeeble20, enfeeble19, enfeebleDisabled, enfeebleSet1, tc20, soloBase };
+}
+
+test("editing, disabling, re-enabling, and weapon-swapping skill groups preserve buff priority order", () => {
+  const { orderCatalog, enfeeble20, enfeeble19, enfeebleDisabled, enfeebleSet1, tc20, soloBase } =
+    buffOrderFixture();
+  const baseWithManualAfter: BuildSpec = {
+    ...syncSkillGroups(createBlankBuild(), [enfeeble20, tc20], [enfeeble20, tc20], orderCatalog),
+    active_buffs: [["EnfeeblePlayer", 20], ["TemporalChainsPlayer", 20], ["HeraldOfIcePlayer", 20]],
+    active_buff_qualities: [["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5], ["HeraldOfIcePlayer", 10]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["HeraldOfIcePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ],
+    corrupted_buffs: ["EnfeeblePlayer", "HeraldOfIcePlayer"],
+  };
+  const editedEnf = syncSkillGroups(baseWithManualAfter, [enfeeble19, tc20], [enfeeble20, enfeeble19], orderCatalog);
+  expect(editedEnf.active_buffs).toEqual([
+    ["EnfeeblePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+    ["HeraldOfIcePlayer", 20],
+  ]);
+  expect(editedEnf.active_buff_qualities).toEqual([
+    ["EnfeeblePlayer", 12],
+    ["TemporalChainsPlayer", 5],
+    ["HeraldOfIcePlayer", 10],
+  ]);
+  expect(editedEnf.active_buff_supports).toEqual([
+    ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ["HeraldOfIcePlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
+  expect(editedEnf.corrupted_buffs).toEqual(["HeraldOfIcePlayer", "EnfeeblePlayer"]);
+
+  const disabledEnf = syncSkillGroups(editedEnf, [enfeebleDisabled, tc20], [enfeeble19, enfeebleDisabled], orderCatalog);
+  expect(disabledEnf.active_buffs).toEqual([
+    ["TemporalChainsPlayer", 20],
+    ["HeraldOfIcePlayer", 20],
+  ]);
+
+  const reenabledEnf = syncSkillGroups(disabledEnf, [enfeeble19, tc20], [enfeebleDisabled, enfeeble19], orderCatalog);
+  const freshImport = syncSkillGroups(createBlankBuild(), [enfeeble19, tc20], [enfeeble19, tc20], orderCatalog);
+  expect(reenabledEnf.active_buffs).toEqual([...freshImport.active_buffs!, ["HeraldOfIcePlayer", 20]]);
+  expect(reenabledEnf.active_buff_qualities).toEqual([...freshImport.active_buff_qualities!, ["HeraldOfIcePlayer", 10]]);
+  expect(reenabledEnf.active_buff_supports).toEqual([
+    ...freshImport.active_buff_supports!,
+    ["HeraldOfIcePlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
+
+  // Also verify manual buff placed BEFORE group buffs keeps its leading position across edits.
+  const baseWithManualBefore: BuildSpec = {
+    ...editedEnf,
+    active_buffs: [["HeraldOfIcePlayer", 20], ["EnfeeblePlayer", 20], ["TemporalChainsPlayer", 20]],
+  };
+  const editedManualBefore = syncSkillGroups(
+    baseWithManualBefore,
+    [enfeeble19, tc20],
+    [enfeeble20, enfeeble19],
+    orderCatalog,
+  );
+  expect(editedManualBefore.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["EnfeeblePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+  ]);
+
+  // Single skill group + trailing manual buff: re-enabling after disabling all group buffs, or
+  // swapping Weapon Set 1 -> 2 -> 1 through an empty set, restores group buffs before manual buffs.
+  const soloDisabled = syncSkillGroups(soloBase, [enfeebleDisabled], [enfeeble19, enfeebleDisabled], orderCatalog);
+  expect(soloDisabled.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
+  const soloReenabled = syncSkillGroups(soloDisabled, [enfeeble19], [enfeebleDisabled, enfeeble19], orderCatalog);
+  expect(soloReenabled.active_buffs).toEqual([["EnfeeblePlayer", 19], ["TemporalChainsPlayer", 20]]);
+  expect(soloReenabled.active_buff_qualities).toEqual([["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5]]);
+  expect(soloReenabled.active_buff_supports).toEqual([
+    ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
+
+  const soloSet2 = syncSkillGroups(soloBase, [enfeebleSet1], [enfeebleSet1], orderCatalog, 2);
+  expect(soloSet2.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
+  const soloSet1 = syncSkillGroups(soloSet2, [enfeebleSet1], [enfeebleSet1], orderCatalog, 1);
+  expect(soloSet1.active_buffs).toEqual([["EnfeeblePlayer", 19], ["TemporalChainsPlayer", 20]]);
+  expect(soloSet1.active_buff_qualities).toEqual([["EnfeeblePlayer", 12], ["TemporalChainsPlayer", 5]]);
+  expect(soloSet1.active_buff_supports).toEqual([
+    ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
+});
+
+test("weapon swaps and unrelated edits preserve leading and interleaved manual curses without resurrecting removed buffs", async () => {
+  const { orderCatalog, enfeeble20, enfeeble19, enfeebleSet1, soloBase } = buffOrderFixture();
+
+  // Manual Temporal Chains placed BEFORE group Enfeeble keeps its leading curse
+  // priority across a weapon-set 1 -> 2 -> 1 swap via `switchWeapons`.
+  const manualFirstBase: BuildSpec = {
+    ...createBlankBuild(),
+    active_buffs: [["TemporalChainsPlayer", 20], ["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["TemporalChainsPlayer", 5], ["EnfeeblePlayer", 12]],
+    active_buff_supports: [
+      ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ],
+  };
+  let manualFirstStage = {
+    ...createBlankStage(manualFirstBase),
+    skillGroups: [enfeebleSet1],
+    activeSkillGroupId: enfeebleSet1.id,
+  };
+  const swapManualFirst = (set: 1 | 2) =>
+    switchWeapons(manualFirstStage, set, orderCatalog, String, "en", async () => [], (apply) => {
+      manualFirstStage = apply(manualFirstStage);
+    });
+  await swapManualFirst(2);
+  expect(manualFirstStage.build.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
+  await swapManualFirst(1);
+  expect(manualFirstStage.build.active_buffs).toEqual([
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 19],
+  ]);
+  expect(manualFirstStage.build.active_buff_qualities).toEqual([
+    ["TemporalChainsPlayer", 5],
+    ["EnfeeblePlayer", 12],
+  ]);
+  expect(manualFirstStage.build.active_buff_supports).toEqual([
+    ["TemporalChainsPlayer", "SupportMagnifiedAreaPlayerTwo"],
+    ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+  ]);
+
+  // Also verify group Enfeeble placed BEFORE manual Temporal Chains still restores in original order.
+  let groupFirstStage = {
+    ...createBlankStage(soloBase),
+    skillGroups: [enfeebleSet1],
+    activeSkillGroupId: enfeebleSet1.id,
+  };
+  const swapGroupFirst = (set: 1 | 2) =>
+    switchWeapons(groupFirstStage, set, orderCatalog, String, "en", async () => [], (apply) => {
+      groupFirstStage = apply(groupFirstStage);
+    });
+  await swapGroupFirst(2);
+  expect(groupFirstStage.build.active_buffs).toEqual([["TemporalChainsPlayer", 20]]);
+  await swapGroupFirst(1);
+  expect(groupFirstStage.build.active_buffs).toEqual([
+    ["EnfeeblePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+  ]);
+
+  // GPT R3 #3b: Manual Temporal Chains interleaved BETWEEN Herald of Ice group and Enfeeble group
+  // stays at index 1 across unrelated Arc edits AND in-place Herald/Enfeeble edits.
+  const orderWithArc = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "ArcPlayer", name: "Arc", color: 3, types: ["Hit", "Lightning", "Spell"] },
+      { id: "EnfeeblePlayer", name: "Enfeeble", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "TemporalChainsPlayer", name: "Temporal Chains", color: 3, is_curse: true, types: ["AppliesCurse", "Spell"] },
+      { id: "HeraldOfIcePlayer", name: "Herald of Ice", color: 2, is_buff: true, types: ["Buff", "Herald"] },
+      { id: "SupportMagnifiedAreaPlayerTwo", name: "Magnified Area II", color: 3, is_support: true },
+    ],
+  });
+  const arc20: ParsedSkillGroup = { id: "grp_arc", ...groupDefaults, gems: [gem("ArcPlayer", 20)] };
+  const arc19: ParsedSkillGroup = { id: "grp_arc", ...groupDefaults, gems: [gem("ArcPlayer", 19)] };
+  const heraldGrp: ParsedSkillGroup = { id: "grp_hoi", ...groupDefaults, gems: [gem("HeraldOfIcePlayer", 20)] };
+  const herald19: ParsedSkillGroup = { id: "grp_hoi", ...groupDefaults, gems: [gem("HeraldOfIcePlayer", 19)] };
+  const interleavedBase: BuildSpec = {
+    ...createBlankBuild(),
+    active_buffs: [
+      ["HeraldOfIcePlayer", 20],
+      ["TemporalChainsPlayer", 20],
+      ["EnfeeblePlayer", 20],
+    ],
+    active_buff_qualities: [
+      ["TemporalChainsPlayer", 5],
+      ["EnfeeblePlayer", 12],
+    ],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+  };
+  const afterArcEdit = syncSkillGroups(
+    interleavedBase,
+    [arc19, heraldGrp, enfeeble20],
+    [arc20, arc19],
+    orderWithArc,
+  );
+  expect(afterArcEdit.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 20],
+  ]);
+  const afterHeraldEdit = syncSkillGroups(
+    afterArcEdit,
+    [arc19, herald19, enfeeble20],
+    [heraldGrp, herald19],
+    orderWithArc,
+  );
+  expect(afterHeraldEdit.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 20],
+  ]);
+  const afterEnfEdit = syncSkillGroups(
+    afterHeraldEdit,
+    [arc19, herald19, enfeeble19],
+    [enfeeble20, enfeeble19],
+    orderWithArc,
+  );
+  expect(afterEnfEdit.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 19],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 19],
+  ]);
+
+  // GPT R3 #3c: Direct `syncSkillGroups` with Enfeeble already removed from `active_buffs` must
+  // NOT resurrect Enfeeble when editing unrelated Arc group.
+  const withoutEnf: BuildSpec = {
+    ...createBlankBuild(),
+    active_buffs: [["HeraldOfIcePlayer", 20], ["TemporalChainsPlayer", 20]],
+  };
+  const afterArcWithoutEnf = syncSkillGroups(
+    withoutEnf,
+    [arc19, heraldGrp, enfeeble20],
+    [arc20, arc19],
+    orderWithArc,
+  );
+  expect(afterArcWithoutEnf.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+});
+
+test("buff panel removal, interleaved manual curses, and weapon swaps stay consistent in BuildProvider", async () => {
+  const arcGroup: ParsedSkillGroup = {
+    id: "grp_arc", ...groupDefaults,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const heraldGroup: ParsedSkillGroup = {
+    id: "grp_hoi", ...groupDefaults,
+    gems: [gem("HeraldOfIcePlayer", 20)],
+  };
+  const enfGroup: ParsedSkillGroup = {
+    id: "grp_enf", ...groupDefaults,
+    sets: [true, false, false],
+    gems: [{ ...gem("EnfeeblePlayer", 20, 10), corrupted: true }],
+  };
+  const blaspGroup: ParsedSkillGroup = {
+    id: "grp_blasp", ...groupDefaults,
+    gems: [gem("BlasphemyPlayer", 20), gem("EnfeeblePlayer", 20)],
+  };
+  const imported = importedBuild("ArcPlayer", [arcGroup, heraldGroup, enfGroup], {
+    active_buffs: [
+      ["HeraldOfIcePlayer", 20],
+      ["TemporalChainsPlayer", 20],
+      ["EnfeeblePlayer", 20],
+    ],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+  });
+  await using app = createWorkbench({
+    importBuildCode: async () => imported,
+  });
+  const tabs = await app.render(null);
+  await edit(tabs.a.importBuildCode, pobCode);
+
+  // 1. Interleaved manual Temporal Chains survives unrelated Arc edit AND weapon-set 1 -> 2 -> 1.
+  await edit(tabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 20],
+  ]);
+  await edit(tabs.a.switchWeaponSet, 2);
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+  await edit(tabs.a.switchWeaponSet, 1);
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 20],
+  ]);
+
+  // 2. Explicitly removing Enfeeble via `toggleActiveBuff` prevents unrelated Arc edits AND
+  //    weapon-set 1 -> 2 -> 1 swaps from resurrecting Enfeeble; editing Enfeeble's own group restores it.
+  await edit(tabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+  expect(tabs.a.build.corrupted_buffs).toBeUndefined();
+  await edit(tabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 18 })),
+  }));
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+  await edit(tabs.a.switchWeaponSet, 2);
+  await edit(tabs.a.switchWeaponSet, 1);
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+  ]);
+  await edit(tabs.a.updateSkillGroup, "grp_enf", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(tabs.a.build.active_buffs).toEqual([
+    ["HeraldOfIcePlayer", 20],
+    ["TemporalChainsPlayer", 20],
+    ["EnfeeblePlayer", 19],
+  ]);
+
+  // 3. Removing a Blasphemy-linked curse via `toggleActiveBuff` also clears `meta_links` so
+  //    subsequent unrelated Arc edits never emit an orphan `meta_links` entry.
+  const blaspImport = importedBuild("ArcPlayer", [arcGroup, blaspGroup], {
+    active_buffs: [["EnfeeblePlayer", 20]],
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+  });
+  await using app2 = createWorkbench({
+    importBuildCode: async () => blaspImport,
+  });
+  const tabs2 = await app2.render(null);
+  await edit(tabs2.a.importBuildCode, pobCode);
+  await edit(tabs2.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(tabs2.a.build.active_buffs).toEqual([]);
+  expect(tabs2.a.build.meta_links).toEqual({});
+  await edit(tabs2.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(tabs2.a.build.active_buffs).toEqual([]);
+  expect(tabs2.a.build.meta_links).toEqual({});
+});
+
 const importedBuild = <T extends object>(main_skill: string, skillGroups: ParsedSkillGroup[], fields: T) => ({
   meta: {
     mainSocketGroup: 1,
@@ -634,6 +1341,310 @@ const bundle = {
     { baseType: "中文名称", properties: [{ type: 5, values: [["21", 0]] }], socketedItems: [{ baseType: "SupportTest", support: true }] },
   ],
 };
+
+function toggleBuffFixture() {
+  const arcGroup: ParsedSkillGroup = {
+    id: "grp_arc", ...groupDefaults,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const enfGroup: ParsedSkillGroup = {
+    id: "grp_enf", ...groupDefaults,
+    gems: [
+      { ...gem("EnfeeblePlayer", 19, 10), corrupted: true },
+      gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true),
+      gem("SupportTest", 1, 0, true),
+    ],
+  };
+  const blaspGroup: ParsedSkillGroup = {
+    id: "grp_blasp", ...groupDefaults,
+    sets: [true, false, false],
+    gems: [
+      gem("BlasphemyPlayer", 20),
+      { ...gem("EnfeeblePlayer", 19, 10), corrupted: true },
+      gem("SupportMagnifiedAreaPlayerTwo", 1, 0, true),
+    ],
+  };
+  const expectedBlasp = {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+  };
+  return { arcGroup, enfGroup, blaspGroup, expectedBlasp };
+}
+
+test("toggleActiveBuff resyncs a standalone group-owned buff unless its owning group is disabled", async () => {
+  const { arcGroup, enfGroup } = toggleBuffFixture();
+  const enfImport = importedBuild("ArcPlayer", [arcGroup, enfGroup], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["EnfeeblePlayer", "SupportTest"],
+    ],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    life_reserved_groups: [["EnfeeblePlayer", 19, ["SupportMagnifiedAreaPlayerTwo", "SupportTest"]]],
+  });
+  await using enfApp = createWorkbench({ importBuildCode: async () => enfImport });
+  const enfTabs = await enfApp.render(null);
+  await edit(enfTabs.a.importBuildCode, pobCode);
+
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(enfTabs.a.build.active_buffs).toEqual([]);
+  expect(enfTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(enfTabs.a.build.active_buff_supports).toEqual([]);
+  expect(enfTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(enfTabs.a.build.life_reserved_groups).toEqual([]);
+
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  const expectedEnf = {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [
+      ["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"],
+      ["EnfeeblePlayer", "SupportTest"],
+    ],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    life_reserved_groups: [["EnfeeblePlayer", 19, ["SupportMagnifiedAreaPlayerTwo", "SupportTest"]]],
+    meta_links: {},
+  };
+  expect(enfTabs.a.build).toMatchObject(expectedEnf);
+
+  await edit(enfTabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(enfTabs.a.build).toMatchObject(expectedEnf);
+
+  // Disabled owning group stays manual-only when added, and removing it does not suppress the group.
+  await edit(enfTabs.a.toggleSkillGroupEnabled, "grp_enf");
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(enfTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(enfTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(enfTabs.a.build.active_buff_supports).toEqual([]);
+  expect(enfTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(enfTabs.a.build.life_reserved_groups).toEqual([]);
+  await edit(enfTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(enfTabs.a.build.active_buffs).toEqual([]);
+  expect(enfTabs.a.stages.find((s) => s.id === enfTabs.a.activeStageId)?.suppressedBuffs).toBeUndefined();
+});
+
+test("toggleActiveBuff on a Blasphemy-owned curse resyncs meta_links without leaking across weapon sets", async () => {
+  const { arcGroup, blaspGroup, expectedBlasp } = toggleBuffFixture();
+  const blaspImport = importedBuild("ArcPlayer", [arcGroup, blaspGroup], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+  });
+  await using blaspApp = createWorkbench({ importBuildCode: async () => blaspImport });
+  const blaspTabs = await blaspApp.render(null);
+  await edit(blaspTabs.a.importBuildCode, pobCode);
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([]);
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+  expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+
+  await edit(blaspTabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 19 })),
+  }));
+  expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+
+  // Set 1 active -> Set 2 manual Enfeeble ON then OFF -> Set 1 restores full Blasphemy projection
+  // without suppressing Enfeeble, while retaining its buffOrder anchor slot.
+  const activeBlaspStage = () =>
+    blaspTabs.a.stages.find((s) => s.id === blaspTabs.a.activeStageId);
+  await edit(blaspTabs.a.switchWeaponSet, 2);
+  expect(blaspTabs.a.build.active_buffs).toEqual([]);
+  expect(activeBlaspStage()?.suppressedBuffs).toBeUndefined();
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([]);
+  expect(activeBlaspStage()?.suppressedBuffs).toBeUndefined();
+  expect(activeBlaspStage()?.buffOrder).toEqual(["EnfeeblePlayer"]);
+
+  await edit(blaspTabs.a.switchWeaponSet, 1);
+  expect(blaspTabs.a.build).toMatchObject(expectedBlasp);
+  expect(activeBlaspStage()?.suppressedBuffs).toBeUndefined();
+
+  // Set 1 removal -> Set 2 manual Enfeeble -> unrelated Arc edit must stay manual with no set-1 meta_links.
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  await edit(blaspTabs.a.switchWeaponSet, 2);
+  await edit(blaspTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(blaspTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(blaspTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(blaspTabs.a.build.active_buff_supports).toEqual([]);
+  expect(blaspTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+
+  await edit(blaspTabs.a.updateSkillGroup, "grp_arc", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 18 })),
+  }));
+  expect(blaspTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(blaspTabs.a.build.active_buff_qualities).toEqual([]);
+  expect(blaspTabs.a.build.active_buff_supports).toEqual([]);
+  expect(blaspTabs.a.build.corrupted_buffs).toBeUndefined();
+  expect(blaspTabs.a.build.buff_group_actives).toBeUndefined();
+  expect(blaspTabs.a.build.meta_links).toEqual({});
+});
+
+test("toggleActiveBuff on a Blasphemy-owned curse restores skill_detached_from_meta for a standalone main curse", async () => {
+  const { blaspGroup, expectedBlasp } = toggleBuffFixture();
+  const standaloneMain: ParsedSkillGroup = {
+    id: "grp_enf_main", ...groupDefaults,
+    gems: [gem("EnfeeblePlayer", 20)],
+  };
+  const detachedImport = importedBuild("EnfeeblePlayer", [standaloneMain, blaspGroup], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+    active_buff_qualities: [["EnfeeblePlayer", 10]],
+    active_buff_supports: [["EnfeeblePlayer", "SupportMagnifiedAreaPlayerTwo"]],
+    corrupted_buffs: ["EnfeeblePlayer"],
+    buff_group_actives: { EnfeeblePlayer: ["BlasphemyPlayer", "EnfeeblePlayer"] },
+    meta_links: { EnfeeblePlayer: ["BlasphemyPlayer", 20] },
+    skill_detached_from_meta: true,
+  });
+  await using detachedApp = createWorkbench({ importBuildCode: async () => detachedImport });
+  const detachedTabs = await detachedApp.render(null);
+  await edit(detachedTabs.a.importBuildCode, pobCode);
+
+  await edit(detachedTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(detachedTabs.a.build.meta_links).toEqual({});
+  expect(detachedTabs.a.build.skill_detached_from_meta).toBeUndefined();
+
+  await edit(detachedTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(detachedTabs.a.build).toMatchObject({ ...expectedBlasp, skill_detached_from_meta: true });
+
+  // Removing a buff clears both rich-object and legacy-array `standalone_banners` side fields.
+  await edit(detachedTabs.a.replaceBuild, {
+    ...detachedTabs.a.build,
+    active_buffs: [["WarBannerReservationPlayer", 18]],
+    meta_links: { WarBannerReservationPlayer: ["EnduringLegacyReservationPlayer", 20] },
+    standalone_banners: { WarBannerReservationPlayer: { level: 21, quality: 20, corrupted: true } },
+  });
+  await edit(detachedTabs.a.toggleActiveBuff, "WarBannerReservationPlayer");
+  expect(detachedTabs.a.build.standalone_banners).toBeUndefined();
+
+  await edit(detachedTabs.a.replaceBuild, {
+    ...detachedTabs.a.build,
+    active_buffs: [["WarBannerReservationPlayer", 18]],
+    meta_links: { WarBannerReservationPlayer: ["EnduringLegacyReservationPlayer", 20] },
+    standalone_banners: ["WarBannerReservationPlayer"],
+  });
+  await edit(detachedTabs.a.toggleActiveBuff, "WarBannerReservationPlayer");
+  expect(detachedTabs.a.build.standalone_banners).toBeUndefined();
+});
+
+test("suppressedBuffs scopes per group across weapon sets and inactive group edits keep manual buffs", async () => {
+  // Helper compatibility: scoped keys and legacy bare IDs both match, without cross-group leakage.
+  expect(suppressionKey("g1", "EnfeeblePlayer")).toBe("g1:EnfeeblePlayer");
+  const scopedSet = new Set(["g1:EnfeeblePlayer"]);
+  expect(isGroupBuffSuppressed(scopedSet, "g1", "EnfeeblePlayer")).toBe(true);
+  expect(isGroupBuffSuppressed(scopedSet, "g2", "EnfeeblePlayer")).toBe(false);
+  const legacySet = new Set(["EnfeeblePlayer"]);
+  expect(isGroupBuffSuppressed(legacySet, "g1", "EnfeeblePlayer")).toBe(true);
+  expect(isGroupBuffSuppressed(legacySet, "g2", "EnfeeblePlayer")).toBe(true);
+
+  const arcGroup: ParsedSkillGroup = {
+    id: "grp_arc", ...groupDefaults,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const set1Enf: ParsedSkillGroup = {
+    id: "g1", ...groupDefaults,
+    sets: [true, false, false],
+    gems: [gem("EnfeeblePlayer", 19)],
+  };
+  const set2Enf: ParsedSkillGroup = {
+    id: "g2", ...groupDefaults,
+    sets: [false, true, false],
+    gems: [gem("EnfeeblePlayer", 20)],
+  };
+
+  // Counterexample 1: Suppressing Group 1's Enfeeble on Set 1 must NOT suppress Group 2's Enfeeble on Set 2.
+  const dualImport = importedBuild("ArcPlayer", [arcGroup, set1Enf, set2Enf], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+  });
+  await using dualApp = createWorkbench({ importBuildCode: async () => dualImport });
+  const dualTabs = await dualApp.render(null);
+  await edit(dualTabs.a.importBuildCode, pobCode);
+  const activeDualStage = () =>
+    dualTabs.a.stages.find((s) => s.id === dualTabs.a.activeStageId);
+
+  await edit(dualTabs.a.toggleActiveBuff, "EnfeeblePlayer");
+  expect(dualTabs.a.build.active_buffs).toEqual([]);
+  expect(activeDualStage()?.suppressedBuffs).toEqual(["g1:EnfeeblePlayer"]);
+
+  await edit(dualTabs.a.switchWeaponSet, 2);
+  expect(dualTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(activeDualStage()?.suppressedBuffs).toEqual(["g1:EnfeeblePlayer"]);
+
+  // Editing g2 on Set 2 never drops g1's suppression on Set 1.
+  await edit(dualTabs.a.updateSkillGroup, "g2", (g) => ({ ...g, label: "Set 2 Curse" }));
+  expect(dualTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 20]]);
+  expect(activeDualStage()?.suppressedBuffs).toEqual(["g1:EnfeeblePlayer"]);
+
+  await edit(dualTabs.a.switchWeaponSet, 1);
+  expect(dualTabs.a.build.active_buffs).toEqual([]);
+  expect(activeDualStage()?.suppressedBuffs).toEqual(["g1:EnfeeblePlayer"]);
+
+  // Editing g1's gem level on Set 1 clears g1:EnfeeblePlayer and restores its projection.
+  await edit(dualTabs.a.updateSkillGroup, "g1", (g) => ({
+    ...g,
+    gems: g.gems.map((x) => ({ ...x, level: 18 })),
+  }));
+  expect(dualTabs.a.build.active_buffs).toEqual([["EnfeeblePlayer", 18]]);
+  expect(activeDualStage()?.suppressedBuffs).toBeUndefined();
+
+  // Counterexample 2: Editing an inactive Set 1 group while on Set 2 must NOT delete manual Enfeeble Lv15.
+  const disabledSet1: ParsedSkillGroup = {
+    id: "g_disabled", ...groupDefaults,
+    enabled: false,
+    sets: [true, false, false],
+    gems: [gem("TemporalChainsPlayer", 19)],
+  };
+  const soloImport = importedBuild("ArcPlayer", [arcGroup, set1Enf, disabledSet1], {
+    active_buffs: [["EnfeeblePlayer", 19]],
+  });
+  await using soloApp = createWorkbench({ importBuildCode: async () => soloImport });
+  const soloTabs = await soloApp.render(null);
+  await edit(soloTabs.a.importBuildCode, pobCode);
+
+  await edit(soloTabs.a.switchWeaponSet, 2);
+  expect(soloTabs.a.build.active_buffs).toEqual([]);
+  await edit(soloTabs.a.toggleActiveBuff, "EnfeeblePlayer", 15);
+  await edit(soloTabs.a.toggleActiveBuff, "TemporalChainsPlayer", 12);
+  expect(soloTabs.a.build.active_buffs).toEqual([
+    ["EnfeeblePlayer", 15],
+    ["TemporalChainsPlayer", 12],
+  ]);
+
+  await edit(soloTabs.a.updateSkillGroup, "g1", (g) => ({ ...g, label: "Set 1 Only" }));
+  expect(soloTabs.a.build.active_buffs).toEqual([
+    ["EnfeeblePlayer", 15],
+    ["TemporalChainsPlayer", 12],
+  ]);
+
+  // Disabled per-set group also never clobbers manual Temporal Chains across weapon swaps.
+  await edit(soloTabs.a.switchWeaponSet, 1);
+  expect(soloTabs.a.build.active_buffs).toEqual([
+    ["EnfeeblePlayer", 19],
+    ["TemporalChainsPlayer", 12],
+  ]);
+});
 
 test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluation → undo and redo", async (format: string) => {
   const isPob = format === "PoB2";
@@ -765,8 +1776,16 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   await edit(tabs.a.setScenarioVar, "frenzy_charges", 0);
   expect(tabs.a.build.use_max_charges).toEqual([true, false, true]);
   expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
+});
 
-  if (!isPob) return;
+test("toggling and removing skill groups updates socketed projections, reservations, and main skill selection", async () => {
+  const imported = importedBuild("First", pobGroups, {});
+  await using app = createWorkbench({
+    importBuildCode: async () => imported,
+  });
+  const tabs = await app.render(null);
+  await edit(tabs.a.importBuildCode, pobCode);
+
   const secondGroup = tabs.a.skillGroups[1].id;
   for (const skills of [["First"], ["First", "Second"]]) {
     await edit(tabs.a.toggleSkillGroupEnabled, secondGroup);
@@ -794,8 +1813,20 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   });
   await edit(tabs.a.undo);
   expect(tabs.a.build.linked_supports).toEqual(["SupportTest"]);
+});
 
-  await edit(tabs.a.importBuildCode, new File(["  ", code, "\n"], "PoB.txt"));
+test("file imports trim build codes, create named builds, and discard superseded async imports", async () => {
+  const imported = importedBuild("First", pobGroups, {});
+  await using app = createWorkbench({
+    eval: async () => evaluation(1),
+    async importBuildCode(input: string) {
+      expect(input).toBe(pobCode);
+      return imported;
+    },
+  });
+  const tabs = await app.render(null);
+
+  await edit(tabs.a.importBuildCode, new File(["  ", pobCode, "\n"], "PoB.txt"));
   expect(tabs.a.skillGroups).toHaveLength(2);
   expect(tabs.a.build.skill_level).toEqual(imported.build.skill_level);
   const native = JSON.stringify({ ...createBlankBuild(), level: 58 });
@@ -823,7 +1854,8 @@ test("optional scenario values keep an explicit zero until cleared", async () =>
   await using app = createWorkbench();
   const tabs = await app.render(null);
   const keys = [
-    "seconds_since_enemy_hit_you", "missing_mana_pct", "reserved_nightguard",
+    "seconds_since_enemy_hit_you", "seconds_since_supported_crit",
+    "missing_mana_pct", "missing_energy_shield_pct", "reserved_nightguard",
     "persistent_minion_types_in_presence", "nearby_secondary_enemies", "nearby_enemies", "rage",
   ];
   for (const value of [0, undefined]) {
@@ -1197,10 +2229,16 @@ test("skill sets follow the calculated socket and preserve unlisted imports unti
   ]);
   await app.select("7");
   expect(tabs.a.build.skill_set_index).toBe(7);
+  await edit(tabs.a.replaceBuild, { ...tabs.a.build, skill_detached_from_meta: true });
   await edit(tabs.a.setMainSkill, "Multi", 14);
   expect(picker()!.value).toBe("7");
+  expect(tabs.a.build.skill_detached_from_meta).toBe(true);
   await edit(tabs.a.setMainSkill, "Single");
   expect(tabs.a.build.skill_set_index ?? 0).toBe(0);
+  expect(tabs.a.build.skill_detached_from_meta).toBeUndefined();
+  await edit(tabs.a.replaceBuild, { ...tabs.a.build, skill_detached_from_meta: true });
+  await edit(tabs.a.setMainSkill, null);
+  expect(tabs.a.build.skill_detached_from_meta).toBeUndefined();
 
   await edit(tabs.a.importBuildCode, pobCode);
   expect(picker()!.value).toBe("42");
@@ -1342,4 +2380,680 @@ test("calcs attribution and coverage render CSD descriptions and separate baseli
   const cell = app.query("tbody td")!;
   expect(cell.textContent).toContain("60% increased effect of Socketed Items");
   expect(cell.querySelector("code")?.textContent).toBe("local_socketed_items_effect_+%");
+});
+
+test("group changes use the resolved actor and never transfer it to an unrelated skill", () => {
+  const skillMinion = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+  const wolf = { ...pobGroups[0], gems: [{
+    ...gem("WolfPackPlayer", 20), skillMinion, pobMinionKey: "WolfMinion", skillMinionSkill: 2,
+  }] };
+  const selected = applySkillGroupToBuild(createBlankBuild(), wolf, null);
+  expect(selected.active_minion).toEqual([skillMinion, 20, 2]);
+  const edited = { ...wolf, gems: [{ ...wolf.gems[0], level: 18 }] };
+  expect(applySkillGroupToBuild(selected, edited, null).active_minion).toEqual([skillMinion, 18, 2]);
+  expect(applySkillGroupToBuild(selected, pobGroups[1], null).active_minion).toBeUndefined();
+});
+
+test("multi-active support-granted groups delegate host selection to Core via linked_group_active_gems", () => {
+  const grantCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "WolfPackPlayer", name: "Wolf Pack", color: 2, is_buff: true, is_minion: true, types: ["CreatesMinion", "Persistent"] },
+      { id: "ArcPlayer", name: "Arc", color: 3, types: ["Hit", "Lightning", "Spell"] },
+      {
+        id: "SupportBoneShrapnelPlayer",
+        name: "Bone Shrapnel",
+        color: 1,
+        is_support: true,
+        additional_granted_effects: ["TriggeredBoneShrapnelPlayer"],
+      },
+      { id: "TriggeredBoneShrapnelPlayer", name: "Bone Shrapnel", color: 1, types: ["Area", "Hit", "SkillGrantedBySupport"] },
+      {
+        id: "BlasphemyPlayer",
+        name: "Blasphemy",
+        color: 3,
+        types: ["Aura", "Buff", "IsBlasphemy", "Meta", "Persistent"],
+        additional_granted_effects: ["SupportBlasphemyPlayer"],
+      },
+      { id: "SupportBlasphemyPlayer", name: "Blasphemy Support", color: 3, is_support: true },
+      { id: "DespairPlayer", name: "Despair", color: 3, is_curse: true, types: ["AppliesCurse", "Area", "Spell"] },
+      {
+        id: "SupportDoedresUndoingPlayer",
+        name: "Doedre's Undoing",
+        color: 3,
+        is_support: true,
+        allowed: ["AppliesCurse"],
+        additional_granted_effects: ["ChaosFrogExplosionPlayer"],
+      },
+      { id: "ChaosFrogExplosionPlayer", name: "Chaos Frog", color: 3, types: ["Area", "Hit", "SkillGrantedBySupport", "Spell"] },
+      { id: "SupportVitalityPlayer", name: "Vitality", color: 1, is_support: true, allowed: ["Persistent", "Buff", "AND"] },
+      { id: "UnearthPlayer", name: "Unearth", color: 3, types: ["Area", "Bone", "CreatesMinion", "Spell"] },
+      { id: "ShieldWallPlayer", name: "Shield Wall", color: 1, types: ["Area", "Attack", "CanCreateStoneElementals", "Wall"] },
+      {
+        id: "SupportSkitteringStonePlayer",
+        name: "Skittering Stone",
+        color: 1,
+        is_support: true,
+        allowed: ["CanCreateStoneElementals"],
+        additional_granted_effects: ["TriggeredSkitteringStonePlayer"],
+      },
+      { id: "TriggeredSkitteringStonePlayer", name: "Skittering Stone", color: 1, types: ["CreatesMinion", "SkillGrantedBySupport"] },
+      {
+        id: "ConvalescencePlayer",
+        name: "Convalescence",
+        color: 3,
+        is_buff: true,
+        types: ["Buff", "Persistent"],
+        additional_granted_effects: ["ConvalescenceActivePlayer"],
+      },
+      { id: "ConvalescenceActivePlayer", name: "Convalescence", color: 3, types: ["Buff", "Cooldown", "Duration", "Spell"] },
+      {
+        id: "SupportSoulbreakerPlayer",
+        name: "Soulbreaker",
+        color: 3,
+        is_support: true,
+        excluded: ["UsedByProxy", "Triggered", "Persistent"],
+        additional_granted_effects: ["TriggeredSoulbreakerPlayer"],
+      },
+      { id: "TriggeredSoulbreakerPlayer", name: "Soulbreaker", color: 3, types: ["Area", "Chaos", "Hit", "SkillGrantedBySupport"] },
+    ],
+  });
+
+  // 1. [WolfPackPlayer (Lv10), ArcPlayer (Lv20), SupportBoneShrapnelPlayer] forwards exact active gem tuples.
+  const wolfArcGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    mainActiveSkill: 3,
+    gems: [
+      gem("WolfPackPlayer", 10),
+      gem("ArcPlayer", 20),
+      gem("SupportBoneShrapnelPlayer", 1, 0, true),
+    ],
+  };
+  const wolfArcGem = enabledActiveGem(wolfArcGroup, grantCatalog)!;
+  expect(wolfArcGem).toMatchObject({
+    parentId: "WolfPackPlayer",
+    skillId: "TriggeredBoneShrapnelPlayer",
+    level: 10,
+  });
+  expect(groupFields(createBlankBuild(), wolfArcGroup, wolfArcGem)).toMatchObject({
+    skill_level: ["TriggeredBoneShrapnelPlayer", 10],
+    skill_parent: "WolfPackPlayer",
+    linked_supports: ["SupportBoneShrapnelPlayer"],
+    linked_group_actives: ["WolfPackPlayer", "ArcPlayer"],
+    linked_group_active_gems: [["WolfPackPlayer", 10, false], ["ArcPlayer", 20, false]],
+  });
+  const wolfArcBuild = applySkillGroupToBuild(createBlankBuild(), wolfArcGroup, grantCatalog);
+  expect(wolfArcBuild.linked_group_actives).toEqual(["WolfPackPlayer", "ArcPlayer"]);
+  expect(wolfArcBuild.linked_group_active_gems).toEqual([
+    ["WolfPackPlayer", 10, false],
+    ["ArcPlayer", 20, false],
+  ]);
+
+  // 2. [BlasphemyPlayer (Lv14), DespairPlayer (Lv20, corrupted), SupportDoedresUndoingPlayer, SupportVitalityPlayer]
+  const blaspGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    mainActiveSkill: 3,
+    gems: [
+      gem("BlasphemyPlayer", 14),
+      { ...gem("DespairPlayer", 20), corrupted: true },
+      gem("SupportDoedresUndoingPlayer", 1, 0, true),
+      gem("SupportVitalityPlayer", 1, 0, true),
+    ],
+  };
+  const blaspSel = enabledActiveGem(blaspGroup, grantCatalog)!;
+  expect(blaspSel).toMatchObject({
+    parentId: "BlasphemyPlayer",
+    skillId: "ChaosFrogExplosionPlayer",
+    level: 14,
+  });
+  const blaspSynced = syncSkillGroups(createBlankBuild(), [blaspGroup], [blaspGroup], grantCatalog);
+  expect(groupFields(blaspSynced, blaspGroup, blaspSel).linked_group_active_gems).toEqual([
+    ["BlasphemyPlayer", 14, false],
+    ["DespairPlayer", 20, true],
+  ]);
+  const blaspBuild = applySkillGroupToBuild(blaspSynced, blaspGroup, grantCatalog);
+  expect(blaspBuild.skill_parent).toBe("BlasphemyPlayer");
+  expect(blaspBuild.skill_level).toEqual(["ChaosFrogExplosionPlayer", 14]);
+  expect(blaspBuild.linked_group_actives).toEqual(["BlasphemyPlayer", "DespairPlayer"]);
+  expect(blaspBuild.linked_group_active_gems).toEqual([
+    ["BlasphemyPlayer", 14, false],
+    ["DespairPlayer", 20, true],
+  ]);
+  expect(blaspBuild.meta_links).toEqual({ DespairPlayer: ["BlasphemyPlayer", 14] });
+
+  // 3. [UnearthPlayer (Lv10), ShieldWallPlayer (Lv20), SupportSkitteringStonePlayer]
+  const shieldGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    mainActiveSkill: 3,
+    gems: [
+      gem("UnearthPlayer", 10),
+      gem("ShieldWallPlayer", 20),
+      { ...gem("SupportSkitteringStonePlayer", 1, 0, true), skillMinion: "Rock", skillMinionSkill: 2 },
+    ],
+  };
+  const shieldGem = enabledActiveGem(shieldGroup, grantCatalog)!;
+  expect(groupFields(createBlankBuild(), shieldGroup, shieldGem).linked_group_active_gems).toEqual([
+    ["UnearthPlayer", 10, false],
+    ["ShieldWallPlayer", 20, false],
+  ]);
+  const shieldBuild = applySkillGroupToBuild(createBlankBuild(), shieldGroup, grantCatalog);
+  expect(shieldBuild.active_minion).toEqual(["Rock", 10, 2]);
+  expect(shieldBuild.skill_parent).toBe("UnearthPlayer");
+  expect(shieldBuild.skill_level).toEqual(["TriggeredSkitteringStonePlayer", 10]);
+  expect(shieldBuild.linked_group_active_gems).toEqual([
+    ["UnearthPlayer", 10, false],
+    ["ShieldWallPlayer", 20, false],
+  ]);
+
+  // 4. Native grant expansion: [BlasphemyPlayer (Lv14), ConvalescencePlayer (Lv20), SupportSoulbreakerPlayer]
+  const convGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    mainActiveSkill: 3,
+    gems: [
+      gem("BlasphemyPlayer", 14),
+      gem("ConvalescencePlayer", 20),
+      gem("SupportSoulbreakerPlayer", 1, 0, true),
+    ],
+  };
+  const convBuild = applySkillGroupToBuild(createBlankBuild(), convGroup, grantCatalog);
+  expect(convBuild.linked_group_active_gems).toEqual([
+    ["BlasphemyPlayer", 14, false],
+    ["ConvalescencePlayer", 20, false],
+  ]);
+
+  // 5. Single-active grant group sets `skill_detached_from_meta` directly and clears stale `linked_group_active_gems`.
+  const blaspOnlyGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    id: "g-blasp",
+    mainActiveSkill: 1,
+    gems: [gem("BlasphemyPlayer", 14), gem("DespairPlayer", 15)],
+  };
+  const standaloneFrogGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    id: "g-frog",
+    mainActiveSkill: 2,
+    gems: [
+      gem("DespairPlayer", 20),
+      gem("SupportDoedresUndoingPlayer", 1, 0, true),
+      gem("SupportVitalityPlayer", 1, 0, true),
+    ],
+  };
+  const twoGroupSynced = syncSkillGroups(
+    createBlankBuild(),
+    [blaspOnlyGroup, standaloneFrogGroup],
+    [blaspOnlyGroup, standaloneFrogGroup],
+    grantCatalog,
+  );
+  const detachedFrogBuild = applySkillGroupToBuild(
+    { ...twoGroupSynced, linked_group_active_gems: wolfArcBuild.linked_group_active_gems },
+    standaloneFrogGroup,
+    grantCatalog,
+  );
+  expect(detachedFrogBuild.skill_parent).toBe("DespairPlayer");
+  expect(detachedFrogBuild.skill_level).toEqual(["ChaosFrogExplosionPlayer", 20]);
+  expect(detachedFrogBuild.skill_detached_from_meta).toBe(true);
+  expect(detachedFrogBuild.linked_group_active_gems).toBeUndefined();
+
+  // 6. Switching to a non-grant multi-active skill, single-active skill, or empty selection clears `linked_group_active_gems`.
+  const nonGrantMultiGroup: ParsedSkillGroup = { ...wolfArcGroup, mainActiveSkill: 2 };
+  const nonGrantMultiGem = enabledActiveGem(nonGrantMultiGroup, grantCatalog)!;
+  expect("linked_group_active_gems" in groupFields(wolfArcBuild, nonGrantMultiGroup, nonGrantMultiGem)).toBe(false);
+  const nonGrantMultiBuild = applySkillGroupToBuild(wolfArcBuild, nonGrantMultiGroup, grantCatalog);
+  expect(nonGrantMultiBuild.linked_group_actives).toEqual(["WolfPackPlayer", "ArcPlayer"]);
+  expect(nonGrantMultiBuild.linked_group_active_gems).toBeUndefined();
+
+  const soloArcGroup: ParsedSkillGroup = { ...pobGroups[0], gems: [gem("ArcPlayer", 20)] };
+  expect(applySkillGroupToBuild(wolfArcBuild, soloArcGroup, grantCatalog).linked_group_active_gems).toBeUndefined();
+  expect(applySkillGroupToBuild(wolfArcBuild, undefined, grantCatalog).linked_group_active_gems).toBeUndefined();
+});
+
+test("ResultsRail omits placeholder grant level before Core normalizes and renders EvalReport skill_level", async () => {
+  const pendingEval = pendingRequest<EvalReport>();
+  const singleBlaspGroup: ParsedSkillGroup = {
+    ...pobGroups[0],
+    id: "g-blasp-single",
+    mainActiveSkill: 3,
+    gems: [
+      gem("BlasphemyPlayer", 14),
+      gem("DespairPlayer", 20),
+      gem("SupportDoedresUndoingPlayer", 1, 0, true),
+    ],
+  };
+  const baseBuild = {
+    ...createBlankBuild(),
+    skill_level: ["ChaosFrogExplosionPlayer", 14] as [string, number],
+    skill_parent: "BlasphemyPlayer",
+    linked_supports: ["SupportDoedresUndoingPlayer"],
+    linked_group_actives: ["BlasphemyPlayer", "DespairPlayer"],
+    linked_group_active_gems: [
+      ["BlasphemyPlayer", 14, false],
+      ["DespairPlayer", 20, false],
+    ] as Array<[string, number, boolean]>,
+  };
+  const ws = createBlankWorkspace("GrantLevel");
+  ws.builds[0].stages[0].build = baseBuild;
+  ws.builds[0].stages[0].skillGroups = [singleBlaspGroup];
+  ws.builds[0].stages[0].activeSkillGroupId = singleBlaspGroup.id;
+  await using app = createWorkbench({
+    eval: mock((_build, _metrics, signal) => pendingEval.wait(signal)),
+  });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(ResultsRail));
+  await edit(() => { void tabs.a.runEval(); });
+  const pendingText = app.container.textContent ?? "";
+  expect(pendingText).toContain("ChaosFrogExplosionPlayer");
+  expect(pendingText).not.toContain("Lv.14");
+
+  await pendingEval.resolve({
+    ...evaluation(2886),
+    skill_level: ["ChaosFrogExplosionPlayer", 20],
+  });
+  const settledText = app.container.textContent ?? "";
+  expect(settledText).toContain("ChaosFrogExplosionPlayer Lv.20");
+  expect(settledText).not.toContain("Lv.14");
+});
+
+test("ResultsRail renders safely with passives and no active skill before and after eval", async () => {
+  const pendingEval = pendingRequest<EvalReport>();
+  const ws = createBlankWorkspace("NoSkill");
+  ws.builds[0].stages[0].build = {
+    ...createBlankBuild(),
+    skill_level: null,
+    allocated_passives: [1],
+  };
+  await using app = createWorkbench({
+    eval: mock((_build, _metrics, signal) => pendingEval.wait(signal)),
+  });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(ResultsRail));
+  await edit(() => { void tabs.a.runEval(); });
+  expect(app.container.textContent ?? "").toContain(en["overview.diagNoSkill"]);
+
+  await pendingEval.resolve(evaluation(0));
+  expect(app.container.textContent ?? "").toContain(en["overview.diagNoSkill"]);
+});
+
+test("ResultsRail distinguishes excluded-only and mixed coverage statuses without labeling excluded as unsupported", async () => {
+  const ws = createBlankWorkspace("ExcludedStatus");
+  ws.builds[0].stages[0].build = {
+    ...createBlankBuild(),
+    skill_level: ["ArcPlayer", 20],
+  };
+  let nextReport: EvalReport = {
+    ...evaluation(500),
+    complete: false,
+    coverage_gate: {
+      modeled_slots: 10,
+      no_combat_slots: 0,
+      unsupported: [],
+      excluded: [
+        { instance_id: "belt", stat_id: "gain_rare_monster_mods_on_kill_ms", value: 60000, reason: "in_game_random_effect" },
+        { instance_id: "jewel", stat_id: "local_unique_jewel_alternate_tree_seed", value: 42, reason: "unmodeled_alternate_tree" },
+      ],
+      ambiguous: [],
+    },
+  };
+  await using app = createWorkbench({ eval: async () => nextReport });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(ResultsRail));
+  await edit(tabs.a.runEval);
+  const excludedOnlyText = app.container.textContent ?? "";
+  expect(excludedOnlyText).toContain(formatMessage("en", "topbar.coverageExcluded", { count: 2 }));
+  expect(excludedOnlyText).not.toContain("Incomplete");
+
+  nextReport = {
+    ...nextReport,
+    coverage_gate: {
+      ...nextReport.coverage_gate,
+      unsupported: [{ instance_id: "ring", stat_id: "gap", value: 1, reason: "unmapped_stat_id" }],
+    },
+  };
+  await edit(tabs.a.runEval);
+  expect(app.container.textContent ?? "").toContain(
+    formatMessage("en", "topbar.coverageMixed", { unsupported: 1, excluded: 2 }),
+  );
+
+  // Legacy/trimmed remote response (`complete: false`, `unsupported: []`, `excluded` omitted)
+  // renders warning "Incomplete", never neutral "Incomplete (0)".
+  const t = (key: TranslationKey, vars?: Record<string, string | number>) => formatMessage("en", key, vars);
+  expect(formatCoverageLabel(t, false, 0, 0)).toBe(en["plan.incomplete"]);
+  expect(coverageTone(false, 0, 0)).toBe("warning");
+  nextReport = {
+    ...evaluation(500),
+    complete: false,
+    coverage_gate: { modeled_slots: 10, no_combat_slots: 0, unsupported: [], ambiguous: [] },
+  };
+  await edit(tabs.a.runEval);
+  const legacyText = app.container.textContent ?? "";
+  expect(legacyText).toContain(en["plan.incomplete"]);
+  expect(legacyText).not.toContain("Incomplete (0)");
+  expect(app.query("span.text-warning")?.textContent).toBe(en["plan.incomplete"]);
+});
+
+test("OverviewPanel import banner separates excluded-only coverage from unmodeled stats", async () => {
+  const excludedReport: EvalReport = {
+    ...evaluation(500),
+    complete: false,
+    coverage_gate: {
+      modeled_slots: 10,
+      no_combat_slots: 0,
+      unsupported: [],
+      excluded: [
+        { instance_id: "belt", stat_id: "gain_rare_monster_mods_on_kill_ms", value: 60000, reason: "in_game_random_effect" },
+        { instance_id: "jewel", stat_id: "local_unique_jewel_alternate_tree_seed", value: 42, reason: "unmodeled_alternate_tree" },
+      ],
+      ambiguous: [],
+    },
+  };
+  await using app = createWorkbench({
+    importBuildCode: async () => ({
+      build: { ...createBlankBuild(), skill_level: ["ArcPlayer", 20] },
+      summary: {
+        level: 90,
+        class_name: "Witch",
+        ascendancy_name: "",
+        passive_count: 1,
+        main_skill: "ArcPlayer",
+        equipped_items: 1,
+        unmatched_item_lines: 0,
+      },
+      meta: { skillGroups: [], activeSkillGroupId: null, vaultItems: [], slotItemIds: {}, slotItemTexts: {}, jewelSocketItemIds: {} },
+    }),
+    eval: async () => excludedReport,
+  });
+  const tabs = await app.render(h(OverviewPanel));
+  await edit(tabs.a.importBuildCode, "dummy-code");
+  await edit(tabs.a.runEval);
+  const text = app.container.textContent ?? "";
+  expect(text).toContain(formatMessage("en", "topbar.coverageExcluded", { count: 2 }));
+  expect(text).not.toContain("unmodeled stats");
+});
+
+test("ComparePanel resolves explicit deep-link target synchronously without spurious eval calls", async () => {
+  const evalSpy = mock(async (_spec: BuildSpec) => evaluation(100));
+  await using app = createWorkbench({ eval: evalSpy });
+  const stageA = createBlankStage({ ...createBlankBuild("Warrior"), level: 11 }, "Stage 1");
+  const stageB = createBlankStage({ ...createBlankBuild("Witch"), level: 88 }, "Stage 1");
+  const stageC = createBlankStage({ ...createBlankBuild("Ranger"), level: 55 }, "Stage 1");
+  window.localStorage.setItem(
+    WORKSPACE_STORAGE_KEY,
+    JSON.stringify({
+      activeId: "bd_a",
+      builds: [
+        { id: "bd_a", name: "A", updatedAt: 1, activeStageId: stageA.id, stages: [stageA] },
+        { id: "bd_b", name: "B", updatedAt: 2, activeStageId: stageB.id, stages: [stageB] },
+        { id: "bd_c", name: "C", updatedAt: 3, activeStageId: stageC.id, stages: [stageC] },
+      ],
+    }),
+  );
+
+  // 1. Missing explicit target on initial render must schedule ZERO target eval calls.
+  window.location.hash = "#/compare?target=missing:stage";
+  const tabs = await app.render(h(ComparePanel));
+  expect(app.alert()?.textContent).toContain("missing:stage");
+  expect(evalSpy.mock.calls).toHaveLength(0);
+
+  // 2. Explicit second target must evaluate ONLY bd_c (level 55), never options[0] (bd_b, level 88).
+  await edit(tabs.a.navigate, "compare", { target: `bd_c:${stageC.id}` });
+  expect(app.alert()).toBeNull();
+  expect(evalSpy.mock.calls).toHaveLength(1);
+  expect(evalSpy.mock.calls[0]![0].level).toBe(55);
+
+  // 3. Dismissing a missing target and remounting must not bring the alert back.
+  await edit(tabs.a.navigate, "compare", { target: "missing:stage" });
+  expect(app.alert()?.textContent).toContain("missing:stage");
+  await app.click("compare.pickAvailable");
+  expect(app.alert()).toBeNull();
+  await edit(tabs.a.createStage, "Stage 2");
+  await app.render(h(ComparePanel, { key: "remount" }));
+  expect(app.alert()).toBeNull();
+});
+
+test("SkillsPanel deep-link inspects target group once without reverting later edits", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(h(SkillsPanel));
+  await edit(tabs.a.addSkillGroup, "Multi", "Multi");
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  const groups = tabs.a.skillGroups;
+  expect(groups).toHaveLength(2);
+  await edit(tabs.a.selectSkillGroup, groups[0]!.id);
+  expect(tabs.a.activeSkillGroupId).toBe(groups[0]!.id);
+  await edit(tabs.a.navigate, "skills", { group: groups[1]!.id });
+  expect(tabs.a.activeSkillGroupId).toBe(groups[0]!.id);
+  const inspectedRow = () => app.query<HTMLButtonElement>('button[aria-current="true"]')?.textContent ?? "";
+  expect(inspectedRow()).toContain("Single");
+  // Switching inspection back to group 0 and mutating skillGroups must not bounce back to group 1.
+  const multiRow = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.includes("Multi") && !b.hasAttribute("aria-pressed"),
+  )!;
+  await edit(() => multiRow.click());
+  expect(inspectedRow()).toContain("Multi");
+  await edit(tabs.a.toggleSkillGroupEnabled, groups[1]!.id);
+  expect(inspectedRow()).toContain("Multi");
+});
+
+test("formatSkillTypeRpn formats boolean expressions cleanly and never relaxes unknown AND clauses", () => {
+  expect(formatSkillTypeRpn(["Spell", "Triggered", "NOT", "AND"], "en")).toBe(
+    "Spell & Not Triggered",
+  );
+  expect(formatSkillTypeRpn(["Spell", "Triggered", "NOT", "AND"], "zh-CN")).toBe(
+    "法术 且 非触发",
+  );
+  expect(
+    formatSkillTypeRpn(["Attack", "Hit", "OR", "Plant", "AND"], "en"),
+  ).toBe("(Attack / Hit) & Plant");
+  expect(
+    formatSkillTypeRpn(["CreatesMinion", "Persistent", "AND"], "en"),
+  ).toBe("Minion & Persistent");
+  expect(
+    formatSkillTypeRpn(
+      ["Bow", "Attack", "AND", "Spear", "Projectile", "AND", "Attack", "AND", "OR"],
+      "en",
+    ),
+  ).toBe("Bow & Attack / Spear & Projectile & Attack");
+  expect(
+    formatSkillTypeRpn(["Cooldown", "SupportedByHourglass", "NOT", "AND"], "en"),
+  ).toBe("Cooldown");
+  // Unknown gameplay token in AND must NOT relax to "Hit".
+  expect(formatSkillTypeRpn(["Hit", "UnknownCustomGameplayTag", "AND"], "en")).toBe("");
+  expect(formatSkillTypeRpn(["Attack", "Spell", "OR"], "en")).toBe("Attack / Spell");
+});
+
+test("SkillPicker support mode renders and filters by positive allowed RPN tags", async () => {
+  const picked: string[] = [];
+  await using app = createWorkbench();
+  await app.render(
+    h(SkillPicker, {
+      kind: "support",
+      items: [
+        {
+          id: "SupportSpellEcho",
+          name: "Spell Echo",
+          base_id: "GemSpellEcho",
+          allowed: ["Spell", "Hit", "AND"],
+        },
+        {
+          id: "SupportMeleePhys",
+          name: "Melee Physical Damage",
+          base_id: "GemMeleePhys",
+          allowed: ["Melee", "Attack", "AND"],
+        },
+      ],
+      onPick: (id) => picked.push(id),
+    }),
+  );
+  const spellChip = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.trim() === "Spell",
+  );
+  expect(spellChip).toBeDefined();
+  await edit(() => spellChip!.click());
+  expect(app.container.textContent).toContain("SupportSpellEcho");
+  expect(app.container.textContent).not.toContain("SupportMeleePhys");
+});
+
+test("formatOtherCost converts PerMinute rates and Percent suffixes cleanly", () => {
+  expect(formatOtherCost("ManaPerMinute", 2997, "en")).toBe("49.95/s Mana");
+  expect(formatOtherCost("RagePerMinute", 240, "en")).toBe("4/s Rage");
+  expect(formatOtherCost("LifePercent", 5, "en")).toBe("5% Life");
+  expect(formatOtherCost("ESPercentPerMinute", 120, "zh-CN")).toBe("2%/s 护盾");
+});
+
+test("BuildCardGrid HTTP mode calculates multiple cards independently without getting stuck loading", async () => {
+  const reqB = pendingRequest<EvalReport>();
+  const reqC = pendingRequest<EvalReport>();
+  const evalMock = mock((spec: BuildSpec, _metrics: unknown, signal?: AbortSignal) => {
+    if (spec.level === 22) return reqB.wait(signal);
+    if (spec.level === 33) return reqC.wait(signal);
+    return Promise.resolve(evaluation(50));
+  });
+  await using app = createWorkbench({ eval: evalMock });
+  const stageA = createBlankStage({ ...createBlankBuild("Warrior"), level: 11 }, "Stage 1");
+  const stageB = createBlankStage({ ...createBlankBuild("Witch"), level: 22, skill_level: ["Multi", 20] }, "Stage 1");
+  const stageC = createBlankStage({ ...createBlankBuild("Ranger"), level: 33, skill_level: ["Single", 20] }, "Stage 1");
+  window.localStorage.setItem(
+    WORKSPACE_STORAGE_KEY,
+    JSON.stringify({
+      activeId: "bd_a",
+      builds: [
+        { id: "bd_a", name: "Active", updatedAt: 1, activeStageId: stageA.id, stages: [stageA] },
+        { id: "bd_b", name: "Card B", updatedAt: 2, activeStageId: stageB.id, stages: [stageB] },
+        { id: "bd_c", name: "Card C", updatedAt: 3, activeStageId: stageC.id, stages: [stageC] },
+      ],
+    }),
+  );
+  await app.render(h(BuildPage));
+  const calcButtons = () =>
+    [...app.queryAll<HTMLButtonElement>("button")].filter(
+      (b) => b.textContent?.trim() === en["library.calcSummary"],
+    );
+  expect(calcButtons()).toHaveLength(2);
+  // Trigger Card C first, then Card B while Card C is still pending.
+  await edit(() => calcButtons()[0]!.click());
+  await edit(() => calcButtons()[0]!.click());
+  expect(app.queryAll('[aria-busy="true"]')).toHaveLength(2);
+  await reqC.resolve(evaluation(333));
+  await reqB.resolve(evaluation(222));
+  expect(app.queryAll('[aria-busy="true"]')).toHaveLength(0);
+  expect(app.container.textContent).toContain("333");
+  expect(app.container.textContent).toContain("222");
+});
+
+test("duplicate buff conflicts stay fail-closed with source evidence across Web edits, weapon swaps, and export roundtrip", async () => {
+  const mainGroup: ParsedSkillGroup = {
+    id: "g_main", ...groupDefaults,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const socketHerald: ParsedSkillGroup = {
+    id: "g_herald_sock", ...groupDefaults,
+    sets: [true, false, false],
+    gems: [gem("HeraldOfIcePlayer", 18), { ...gem("SupportTest", 1), isSupport: true, statSetIndex: 0 }],
+  };
+  const amuletHerald: ParsedSkillGroup = {
+    id: "g_herald_item", ...groupDefaults,
+    slot: "Amulet",
+    source: "Item:18:Oblivion Collar, Lament Amulet",
+    sets: [true, false, false],
+    gems: [gem("HeraldOfIcePlayer", 14)],
+  };
+  const set2TreeBuff: ParsedSkillGroup = {
+    id: "g_tree_set2", ...groupDefaults,
+    source: "Tree:36189",
+    sets: [false, true, false],
+    gems: [gem("HeraldOfIcePlayer", 20)],
+  };
+  const expectedConflict = (g1: number, g2: number) => ({
+    instance_id: `duplicate_buff:HeraldOfIcePlayer:#${g1}[socket lv=18 q=0 sup=SupportTest] vs #${g2}[Amulet(Item:18:Oblivion Collar, Lament Amulet) lv=14 q=0 sup=none]`,
+    stat_id: "HeraldOfIcePlayer",
+    value: 14,
+    reason: "conflicting_duplicate_buff",
+  });
+
+  const initial = importedBuild(
+    "ArcPlayer",
+    [mainGroup, socketHerald, amuletHerald, set2TreeBuff],
+    {
+      active_buffs: [["HeraldOfIcePlayer", 18]],
+      active_buff_supports: [["HeraldOfIcePlayer", "SupportTest"]],
+      life_reserved_groups: [["HeraldOfIcePlayer", 18, ["SupportTest"]]],
+      import_unsupported: [expectedConflict(2, 3)],
+    },
+  );
+  let lastExportedDoc: unknown;
+  await using app = createWorkbench({
+    importBuildCode: async () => initial,
+    exportBuildCode: async (doc) => {
+      lastExportedDoc = doc;
+      return "exported_code";
+    },
+  });
+  const tabs = await app.render(null);
+  await edit(tabs.a.importBuildCode, pobCode);
+  expect(tabs.a.build.import_unsupported).toEqual([expectedConflict(2, 3)]);
+  expect(tabs.a.build.skill_nodes).toBeUndefined();
+
+  // Weapon swap to Set 2 deactivates both Set 1 copies, clears the duplicate-buff conflict while
+  // keeping Set 2's own weapon diagnostic intact, and activates Set 2's Tree:36189 node.
+  await edit(tabs.a.switchWeaponSet, 2);
+  expect(tabs.a.build.import_unsupported).toEqual([
+    {
+      instance_id: "ui_slot:weapon1",
+      reason: "unresolved_item_lines",
+      stat_id: "item_lines",
+      value: 1,
+    },
+  ]);
+  expect(tabs.a.build.active_buffs).toEqual([["HeraldOfIcePlayer", 20]]);
+  expect(tabs.a.build.life_reserved_groups).toEqual([]);
+  expect(tabs.a.build.skill_nodes).toEqual({ HeraldOfIcePlayer: 36189 });
+
+  // Swapping back to Set 1 restores the fail-closed conflict with exact source evidence and single life reservation.
+  await edit(tabs.a.switchWeaponSet, 1);
+  expect(tabs.a.build.import_unsupported).toEqual([expectedConflict(2, 3)]);
+  expect(tabs.a.build.life_reserved_groups).toEqual([["HeraldOfIcePlayer", 18, ["SupportTest"]]]);
+  expect(tabs.a.build.skill_nodes).toBeUndefined();
+
+  // Removing the leading main group renumbers the surviving conflict indices (#2 vs #3 -> #1 vs #2) for clean roundtrip.
+  await edit(tabs.a.removeSkillGroup, "g_main");
+  expect(tabs.a.build.import_unsupported).toEqual([expectedConflict(1, 2)]);
+  expect(await tabs.a.exportBuildCode()).toBe("exported_code");
+  expect((lastExportedDoc as { build: BuildSpec }).build.import_unsupported).toEqual([
+    expectedConflict(1, 2),
+  ]);
+
+  // Suppressing the active buff via toggleActiveBuff clears the duplicate diagnostic; toggling back restores it.
+  await edit(tabs.a.toggleActiveBuff, "HeraldOfIcePlayer");
+  expect(tabs.a.build.import_unsupported).toEqual([]);
+  await edit(tabs.a.toggleActiveBuff, "HeraldOfIcePlayer", 18);
+  expect(tabs.a.build.import_unsupported).toEqual([expectedConflict(1, 2)]);
+
+  // Disabling the conflicting item-grant group resolves the conflict cleanly; matching supports in any order do not conflict.
+  await edit(tabs.a.toggleSkillGroupEnabled, "g_herald_item");
+  expect(tabs.a.build.import_unsupported).toEqual([]);
+  await edit(tabs.a.updateSkillGroup, "g_herald_sock", (g) => ({
+    ...g,
+    gems: [
+      gem("HeraldOfIcePlayer", 18),
+      { ...gem("SupportTest", 1), isSupport: true, statSetIndex: 0 },
+      { ...gem("OtherSupport", 1), isSupport: true },
+    ],
+  }));
+  await edit(tabs.a.updateSkillGroup, "g_herald_item", (g) => ({
+    ...g,
+    enabled: true,
+    gems: [
+      gem("HeraldOfIcePlayer", 18),
+      { ...gem("OtherSupport", 1), isSupport: true },
+      { ...gem("SupportTest", 1), isSupport: true, statSetIndex: 0 },
+    ],
+  }));
+  expect(tabs.a.build.import_unsupported).toEqual([]);
+  expect(tabs.a.build.life_reserved_groups).toEqual([
+    ["HeraldOfIcePlayer", 18, ["SupportTest", "OtherSupport"]],
+  ]);
+  await edit(tabs.a.updateSkillGroup, "g_herald_item", (g) => ({
+    ...g,
+    gems: g.gems.map((link) => link.skillId === "SupportTest" ? { ...link, level: 2 } : link),
+  }));
+  expect(tabs.a.build.import_unsupported?.[0]?.reason).toBe("conflicting_duplicate_buff");
+  expect(tabs.a.build.import_unsupported?.[0]?.instance_id).toContain("SupportTest(lv=2");
 });

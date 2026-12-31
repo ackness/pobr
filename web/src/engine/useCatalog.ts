@@ -89,16 +89,20 @@ export function useCatalog(
   const itemHelp = useMemo(() => localeFallbackOrder(locale).flatMap((lang) =>
     localeNames[lang].itemHelp ?? [],
   ), [localeNames, locale]);
-  const statDescriptions = useMemo(() => localeFallbackOrder(locale).flatMap((lang) =>
-    localeNames[lang].statDescriptions ?? [],
-  ), [localeNames, locale]);
+  const statDescriptions = useMemo(
+    () =>
+      localeFallbackOrder(locale)
+        .map((lang) => localeNames[lang].statDescriptions)
+        .filter((idx): idx is NonNullable<typeof idx> => idx !== undefined),
+    [localeNames, locale],
+  );
   const formatStat = useCallback(
     (statId: string, value: number, reason?: string, scope?: SkillDescriptionScope) =>
       formatStatEntry(statDescriptions, statId, value, reason, scope),
     [statDescriptions],
   );
   const formatStatGroup = useCallback(
-    (stats: readonly RawStatEntry[], scope?: SkillDescriptionScope) =>
+    <T extends RawStatEntry>(stats: readonly T[], scope?: SkillDescriptionScope) =>
       formatStatEntries(statDescriptions, stats, scope),
     [statDescriptions],
   );

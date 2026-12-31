@@ -33,10 +33,14 @@ Coverage varies by build. Check the [Coverage Ledger](docs/user-guide.md#read-ca
 Run this in Bash on **Linux or macOS**, on x86-64 or ARM64. [Read the installer](install.sh) before running it.
 
 ```sh
+# Latest stable v0.2+ release (default)
 curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash
+
+# Latest beta or release candidate (RC); --channel rc is an alias for beta
+curl -fsSL https://raw.githubusercontent.com/ackness/pobr/master/install.sh | bash -s -- --channel beta
 ```
 
-The installer verifies the CLI and its matching data from [v0.2.0-rc.1](https://github.com/ackness/pobr/releases/tag/v0.2.0-rc.1) and installs them under `~/.pobr/`. It leaves your shell profile and v0.1 installation alone. Run `export PATH="$HOME/.pobr/bin:$PATH"` to use the RC as `pobr` in this terminal. Windows users can use the [Web app](https://pobr.win).
+The installer queries [GitHub Releases](https://github.com/ackness/pobr/releases) for the chosen channel (`stable`, `beta`, or `dev`, or an exact `--version <tag>`), verifies the CLI and matching game data against `SHA256SUMS`, and installs them under `~/.pobr/`. Re-running it updates in place using the remembered channel, skips downloading when already up to date (`--force` to re-verify), and cleans up old versions automatically. Until `v0.2.0` stable ships, use `--channel beta` for the latest Linux RC or `--version v0.2.0-rc.1` for macOS prebuilt binaries. It leaves your shell profile and v0.1 installation alone. Run `export PATH="$HOME/.pobr/bin:$PATH"` to use the installed CLI as `pobr` in this terminal. Windows users can use the [Web app](https://pobr.win).
 
 <details>
 <summary>Download and verify the archives manually</summary>

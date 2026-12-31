@@ -13,49 +13,13 @@ import { useBuild } from "../../engine/BuildProvider";
 import { cleanPoeMarkup } from "../../engine/format";
 import type { UiSkillEntry } from "../../engine/types";
 import { useI18n } from "../../i18n";
-import { LOCALES, type Locale } from "../../i18n/types";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
-
-const SKILL_TAG_LABELS: Record<string, [string, string, string]> = {
-  Attack: ["Attack", "攻击", "攻擊"],
-  Spell: ["Spell", "法术", "法術"],
-  Melee: ["Melee", "近战", "近戰"],
-  Projectile: ["Projectile", "投射物", "投射物"],
-  Area: ["AoE", "范围", "範圍"],
-  Hit: ["Hit", "击中", "擊中"],
-  Physical: ["Physical", "物理", "物理"],
-  Fire: ["Fire", "火焰", "火焰"],
-  Cold: ["Cold", "冰霜", "冰霜"],
-  Lightning: ["Lightning", "闪电", "閃電"],
-  Chaos: ["Chaos", "混沌", "混沌"],
-  Minion: ["Minion", "召唤", "召喚"],
-  Duration: ["Duration", "持续", "持續"],
-  Channel: ["Channelling", "引导", "引導"],
-  Aura: ["Aura", "光环", "光環"],
-  Curse: ["Curse", "诅咒", "詛咒"],
-  Mark: ["Mark", "印记", "印記"],
-  Warcry: ["Warcry", "战吼", "戰吼"],
-  Banner: ["Banner", "战旗", "戰旗"],
-  Slam: ["Slam", "猛击", "猛擊"],
-  Totem: ["Totem", "图腾", "圖騰"],
-  Trap: ["Trap", "陷阱", "陷阱"],
-  Grenade: ["Grenade", "榴弹", "榴彈"],
-  Bow: ["Bow", "弓", "弓"],
-  Crossbow: ["Crossbow", "弩", "弩"],
-  Triggered: ["Triggered", "触发", "觸發"],
-  Persistent: ["Persistent", "常驻", "常駐"],
-  Buff: ["Buff", "增益", "增益"],
-  Shapeshift: ["Shapeshift", "变形", "變形"],
-  ShieldSkill: ["Shield", "盾牌", "盾牌"],
-};
-
-export function skillTags(types: string[], locale: Locale, preview = false) {
-  const index = LOCALES.indexOf(locale);
-  const tags = preview
-    ? types.slice(0, 3)
-    : types.filter((type) => Object.hasOwn(SKILL_TAG_LABELS, type)).slice(0, 8);
-  return tags.map((tag) => SKILL_TAG_LABELS[tag]?.[index] ?? tag).join(" · ");
-}
+import {
+  PICKER_FILTER_TAGS,
+  extractPositiveSupportTags,
+  skillTagLabel,
+  skillTags,
+} from "./skillTags";
 
 export function useSkillIcon() {
   const manifest = useArtManifest();
@@ -78,7 +42,13 @@ const PICKERS = {
   minion: ["skills.searchMinion", 20],
 } as const;
 
-type Option = Pick<UiSkillEntry, "id" | "name" | "base_id" | "types">;
+type Option = Pick<UiSkillEntry, "id" | "name" | "base_id" | "types" | "allowed" | "excluded">;
+
+function filterTagsForOption(item: Option, kind: keyof typeof PICKERS): Set<string> {
+  if (item.types?.length) return new Set(item.types);
+  if (kind === "support") return extractPositiveSupportTags(item.allowed, item.excluded);
+  return new Set();
+}
 
 export function SkillPicker({
   kind,
@@ -95,17 +65,44 @@ export function SkillPicker({
   const { localizeSkill, localizeMinion } = useBuild();
   const icon = useSkillIcon();
   const [query, setQuery] = useState("");
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [prompt, limit] = PICKERS[kind];
   const placeholder = t(prompt);
   const first = kind === "first";
   const grid = kind === "socket" || kind === "support";
+  const supportsTagFilter = kind === "first" || kind === "group" || kind === "socket" || kind === "support";
+  const itemTagMap = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    if (!supportsTagFilter || !items?.length) return map;
+    for (const item of items) map.set(item.id, filterTagsForOption(item, kind));
+    return map;
+  }, [supportsTagFilter, items, kind]);
+  const availableTags = useMemo(() => {
+    if (!supportsTagFilter || !items?.length) return [];
+    const present = new Set<string>();
+    for (const tags of itemTagMap.values()) {
+      for (const tag of tags) present.add(tag);
+    }
+    return PICKER_FILTER_TAGS.filter((tag) => present.has(tag));
+  }, [supportsTagFilter, items, itemTagMap]);
+  const activeTags = useMemo(
+    () => selectedTags.filter((tag) => availableTags.includes(tag as (typeof PICKER_FILTER_TAGS)[number])),
+    [selectedTags, availableTags],
+  );
+  const toggleTag = (tag: string) =>
+    setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((x) => x !== tag) : [...prev, tag]));
+
   const localize = kind === "minion" ? localizeMinion : localizeSkill;
   const results = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q && !first) return [];
+    if (!q && !first && activeTags.length === 0) return [];
     const matches = [];
     for (const item of items ?? []) {
-      if (!q && !item.base_id) continue;
+      if (!q && activeTags.length === 0 && !item.base_id) continue;
+      if (activeTags.length > 0) {
+        const tags = itemTagMap.get(item.id);
+        if (!tags || !activeTags.every((tag) => tags.has(tag))) continue;
+      }
       const label = localize(item.id, item.name);
       if (
         q &&
@@ -118,7 +115,7 @@ export function SkillPicker({
       if (matches.length === limit) break;
     }
     return matches;
-  }, [query, first, items, localize, kind, limit]);
+  }, [query, first, activeTags, items, itemTagMap, localize, kind, limit]);
 
   return (
     <Command
@@ -141,6 +138,42 @@ export function SkillPicker({
           className="w-full min-w-0 h-[var(--control-h)] pl-8 pr-2 rounded-app-sm border border-border-input bg-surface-raised text-fg text-base sm:text-xs placeholder:text-muted focus:border-primary"
         />
       </div>
+      {availableTags.length > 0 && (
+        <div
+          role="group"
+          aria-label={t("skills.tagFilterLabel")}
+          className="mt-1.5 flex flex-wrap items-center gap-1"
+        >
+          {availableTags.map((tag) => {
+            const on = activeTags.includes(tag);
+            return (
+              <button
+                key={tag}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggleTag(tag)}
+                className={cn(
+                  "px-2 py-0.5 rounded-full border text-[0.6875rem] cursor-pointer transition-colors",
+                  on
+                    ? "border-primary/60 bg-accent text-accent-fg font-semibold"
+                    : "border-border bg-bg/60 text-muted hover:text-fg hover:border-border-strong",
+                )}
+              >
+                {skillTagLabel(tag, locale)}
+              </button>
+            );
+          })}
+          {activeTags.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedTags([])}
+              className="px-1.5 py-0.5 text-[0.6875rem] text-muted hover:text-fg underline cursor-pointer"
+            >
+              {t("skills.tagFilterClear")}
+            </button>
+          )}
+        </div>
+      )}
       <CommandList
         className={cn(
           "mt-2 overflow-y-auto overscroll-contain empty:hidden",

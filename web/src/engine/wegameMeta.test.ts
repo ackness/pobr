@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { buildCatalogIndex } from "./catalog";
+import { RADIUS_GRANT_PREFIX } from "./format";
 import { importStage } from "./importBuild";
+import { jewelCircle } from "./jewelRadius";
 import { parseRawItemText } from "./pobXmlMeta";
 import { createBlankBuild } from "./presets";
-import { shareKey } from "../../public/_worker.js";
+import { fetchShare, shareKey } from "../../public/_worker.js";
 import { buildCodeTarget } from "../../public/build-import.mjs";
 import {
   isBuildShortLink,
@@ -37,6 +39,7 @@ describe("WeGame & shortlink URL detection", () => {
   });
 
   test("extracts UI metadata from WeGame PoE2 1.0 object-format mods and jewel slots", async () => {
+    const body = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex9";
     const bundle: WeGameBundle = {
       format: "wegame",
       version: 1,
@@ -50,6 +53,7 @@ describe("WeGame & shortlink URL detection", () => {
           ilvl: 82,
           properties: [
             { type: 6, values: [] },
+            { type: 6, name: "品质（生命词缀）", values: [["+20%", 1]] },
             { type: 6, name: "[Quality|品质]", values: [["+15%", 1]] },
             { name: "{0} / {1}", values: [["護甲", 0], ["250", 1]] },
           ],
@@ -103,7 +107,7 @@ describe("WeGame & shortlink URL detection", () => {
       raw,
       { async importWeGameJson() {
         return {
-          build: createBlankBuild("Duelist"),
+          build: { ...createBlankBuild("Duelist"), equipped_bases: [["armour", body], ["weapon_off", "shield"]] },
           summary: { class_name: "Duelist", ascendancy_name: "Knight", level: 99, main_skill: "SquireCompanionPlayer" },
           meta: {
             mainSocketGroup: 1, activeWeaponSet: 2, weaponSetNodes: [[101], [202], []],
@@ -131,6 +135,9 @@ describe("WeGame & shortlink URL detection", () => {
     expect(meta.weaponSetSlotIds).toEqual([
       { weapon1: "wg_eq_2" }, { weapon2: "wg_eq_3" }, { weapon1: "wg_eq_4" },
     ]);
+    expect(parseRawItemText("body", meta.vaultItems[0].rawText).baseTypeId).toBe(body);
+    expect(meta.vaultItems[1].baseTypeId).toBeUndefined();
+    expect(meta.vaultItems[2].baseTypeId).toBe("shield");
     expect(meta.vaultItems[0]).toMatchObject({
       quality: 15,
       runeCount: 1,
@@ -156,5 +163,139 @@ describe("WeGame & shortlink URL detection", () => {
     expect(meta.skillGroups[0].gems).toHaveLength(2);
     expect(meta.weaponSetNodes[0]).toEqual([101]);
     expect(meta.weaponSetNodes[1]).toEqual([202]);
+  });
+
+  test("maps PoE2 1.0 Runic rarities, Vaal limbs, AssassinCoins, tree jewel radii and worker fields", async () => {
+    const bundle: WeGameBundle = {
+      format: "wegame",
+      version: 1,
+      role: { level: 96, class_name: "Assassin" },
+      equipments: [
+        { inventoryId: "Helm", baseType: "符文隐秘之冠", frameType: 14, frameTypeId: "RunicUnique", rarity: "Unique" },
+        { inventoryId: "Gloves", baseType: "符文皮护手", frameType: 13, frameTypeId: "RunicRare", rarity: "Rare" },
+        { inventoryId: "Boots", baseType: "符文靴", frameType: 12, frameTypeId: "RunicMagic", rarity: "Magic" },
+        { inventoryId: "IncursionArmLeft", baseType: "强袭之臂", frameType: 0 },
+        { inventoryId: "IncursionArmRight", baseType: "偏转之臂", frameType: 0 },
+        { inventoryId: "IncursionLegLeft", baseType: "闪避之腿", frameType: 0 },
+        { inventoryId: "IncursionLegRight", baseType: "疾奔之腿", frameType: 0 },
+        { inventoryId: "AssassinCoins", x: 0, baseType: "普洛斯彼罗的硬币", frameType: 1 },
+        { inventoryId: "AssassinCoins", x: 1, baseType: "普洛斯彼罗的硬币", frameType: 1 },
+      ],
+      talent_tree: {
+        hashes: [41263],
+        jewel_data: {
+          "3": { radius: 966, type: "JewelRadiusDiamond" },
+          "4": { radius: 1302, radiusMin: 1050, type: "JewelDiamond" },
+        },
+      },
+      jewel_data: JSON.stringify([
+        {
+          socket_id: "PassiveJewel_3",
+          jewel: {
+            name: "宝钻",
+            display_name: "抗衡黑暗",
+            rarity: 3,
+            mod_descriptions: [{ type: 0, values: ["范围内的核心天赋同时提供 力量提高 3%"] }],
+          },
+        },
+        {
+          socket_id: "PassiveJewel_4",
+          jewel: {
+            name: "宝钻",
+            display_name: "可控变形",
+            rarity: 3,
+            mod_descriptions: [{ type: 0, values: ["只影响中大环形范围内的天赋"] }],
+          },
+        },
+      ]),
+      skills: [],
+    };
+    const catalog = buildCatalogIndex({
+      meta: { schema_version: 1, game_patch: "1.0.1.2.2", realm: "international", facts_sha256: "" },
+      classes: [],
+      passives: [{ id: 41263, name: "Jewel Socket", kind: "jewel_socket", x: 0, y: 0, stats: [] }],
+      skills: [],
+      bases: [],
+      minions: [],
+      jewel_slots: [[3, 41263], [4, 41264]],
+      jewel_radii: { Small: [840, 672, 924], Medium: [966, 924, 1176], MediumLarge: [1029, 1050, 1302] },
+    });
+    const { nextStage: meta } = await importStage(
+      JSON.stringify(bundle),
+      {
+        async importWeGameJson() {
+          return {
+            build: createBlankBuild("Shadow"),
+            summary: { class_name: "Shadow", ascendancy_name: "Assassin", level: 96, main_skill: "" },
+            meta: { mainSocketGroup: 1, activeWeaponSet: 1, weaponSetNodes: [[], [], []], skillGroups: [] },
+          };
+        },
+      },
+      catalog,
+      (id) => id,
+      "Test",
+    );
+
+    expect(meta.vaultItems[0].rarity).toBe("UNIQUE");
+    expect(meta.vaultItems[1].rarity).toBe("RARE");
+    expect(meta.vaultItems[2].rarity).toBe("MAGIC");
+    expect(meta.slotItemIds).toMatchObject({
+      arm1: "wg_eq_4",
+      arm2: "wg_eq_5",
+      leg1: "wg_eq_6",
+      leg2: "wg_eq_7",
+    });
+    expect(meta.vaultItems[7].importedSlot).toBe("Prospero's Coin 1");
+    expect(meta.vaultItems[8].importedSlot).toBe("Prospero's Coin 2");
+
+    const radiusJewel = meta.vaultItems.find((i) => i.id === "wg_jewel_1")!;
+    expect(radiusJewel.rawText).toContain("Radius: Medium");
+    const circle = jewelCircle(catalog.raw.passives[0], radiusJewel.rawText, catalog.raw);
+    expect(circle?.radius).toBe(966);
+    const ringJewel = meta.vaultItems.find((i) => i.id === "wg_jewel_2")!;
+    expect(ringJewel.rawText).not.toContain("Radius:");
+
+    expect(RADIUS_GRANT_PREFIX.test("范围内的核心天赋同时提供 力量提高 3%")).toBe(true);
+    expect(RADIUS_GRANT_PREFIX.test("范围内的小型天赋同时提供 冰霜抗性 +4%")).toBe(true);
+
+    // Worker proxy forwards 1.0 item fields (rarity, bondedMods, utilityMods, foreseeing) while stripping PII.
+    const shareUrl = `https://www.wegame.com.cn/helper/poe2/#/share/${"Demo42_".repeat(4)}`;
+    const proxied = await fetchShare(shareUrl, async (url) => {
+      const method = String(url).split("/").pop();
+      const body =
+        method === "GetRoleInfo"
+          ? { result: { error_code: 0 }, role: { level: 96, class_name: "Assassin", openid: "secret" } }
+          : method === "GetEquipments"
+            ? {
+                result: { error_code: 0 },
+                equipments: [
+                  {
+                    inventoryId: "Flask",
+                    baseType: "红玉咒符",
+                    frameType: 14,
+                    rarity: "Unique",
+                    bondedMods: ["羁绊：+10 力量"],
+                    utilityMods: ["火焰抗性 +25%"],
+                    foreseeing: true,
+                    account_name: "secret",
+                  },
+                ],
+              }
+            : method === "GetTalentTree"
+              ? { result: { error_code: 0 }, talent_tree: { hashes: [41263], jewel_data: { "3": { radius: 840 } } } }
+              : method === "GetJewels"
+                ? { result: { error_code: 0 }, jewel_data: "[]" }
+                : { result: { error_code: 0 }, skills: [] };
+      return new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    });
+    expect(proxied.equipments[0]).toEqual({
+      inventoryId: "Flask",
+      baseType: "红玉咒符",
+      frameType: 14,
+      rarity: "Unique",
+      bondedMods: ["羁绊：+10 力量"],
+      utilityMods: ["火焰抗性 +25%"],
+      foreseeing: true,
+    });
   });
 });

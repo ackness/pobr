@@ -23,7 +23,7 @@ pub(crate) const CLASSES: &[&str] = &[
     "Druid",
 ];
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct BuildDocument {
     pub build: BuildSpec,
     #[serde(default)]
@@ -85,6 +85,8 @@ pub struct Gem {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_minion: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub pob_minion_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_minion_skill: Option<u8>,
 }
 
@@ -101,6 +103,7 @@ impl Gem {
             stat_set_index: 0,
             is_support,
             skill_minion: None,
+            pob_minion_key: None,
             skill_minion_skill: None,
         }
     }
@@ -243,10 +246,6 @@ impl BuildMeta {
             }
             gem.stat_set_index = b.skill_set_index;
             gem.corrupted = b.skill_corrupted;
-            if let Some((name, _, idx)) = &b.active_minion {
-                gem.skill_minion = Some(name.clone());
-                gem.skill_minion_skill = Some(*idx);
-            }
             let g = if let Some(trigger) = &b.trigger_group {
                 let (id, level) = &trigger.owner;
                 let group = self.add_group(Gem::new(id, *level, trigger.quality, false));
@@ -266,12 +265,20 @@ impl BuildMeta {
                 g.gems
                     .push(Gem::new(s, lookup(&b.linked_support_levels, s, 1), 0, true));
             }
-            if b.skill_parent.is_some() {
-                let offset = g
+            let source = if b.skill_parent.is_some() {
+                let (offset, (i, _)) = g
                     .granted(Some(pack))
-                    .position(|k| k == id)
+                    .enumerate()
+                    .find(|(_, (_, k))| *k == id)
                     .ok_or("missing skill grant")?;
                 g.main_active_skill = 2 + offset;
+                i
+            } else {
+                g.main_active_skill - 1
+            };
+            if let Some((name, _, idx)) = &b.active_minion {
+                g.gems[source].skill_minion = Some(name.clone());
+                g.gems[source].skill_minion_skill = Some(*idx);
             }
         }
         for (id, level) in &b.active_buffs {
@@ -294,9 +301,17 @@ impl BuildMeta {
                 g.gems.push(Gem::new(s, 1, 0, true));
             }
         }
+        let mut assigned_tree: std::collections::BTreeSet<String> = self
+            .skill_groups
+            .iter()
+            .filter(|g| g.source.as_deref().is_some_and(|s| s.starts_with("Tree:")))
+            .filter_map(|g| g.gems.first().map(|gem| gem.skill_id.clone()))
+            .collect();
         for group in &mut self.skill_groups {
-            if let Some(gem) = group.gems.first()
+            if group.source.is_none()
+                && let Some(gem) = group.gems.first()
                 && let Some(node) = b.skill_nodes.get(&gem.skill_id)
+                && assigned_tree.insert(gem.skill_id.clone())
             {
                 group.source = Some(format!("Tree:{node}"));
             }
@@ -310,10 +325,18 @@ impl BuildMeta {
             let base = pack
                 .base_item(id)
                 .ok_or_else(|| format!("unknown base {id}"))?;
+            let export_kind = if *kind == SlotKind::Armour
+                && crate::resolve::equipment::item_category(id)
+                    == Some(crate::resolve::equipment::ItemCategory::Focus)
+            {
+                SlotKind::WeaponOff
+            } else {
+                *kind
+            };
             let Some(slot) = SLOTS
                 .iter()
                 .filter(|&&(_, ws, k, pat)| {
-                    k == *kind
+                    k == export_kind
                         && ws.is_none_or(|i| i + 1 == usize::from(self.active_weapon_set))
                         && base_matches_pat(base, pat)
                 })

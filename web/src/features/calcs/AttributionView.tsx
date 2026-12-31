@@ -1,5 +1,8 @@
 import { useMemo } from "react";
+import { ArrowUpRightIcon } from "lucide-react";
 import { useBuild } from "../../engine/BuildProvider";
+import { coverageCounts } from "../../engine/coverage";
+import { sourceToRoute } from "../../engine/routes";
 import { formatDelta, formatMetricValue } from "../../engine/format";
 import { useI18n } from "../../i18n";
 import { ablate, ATTR_METRICS, CATEGORIES, type Source } from "./attribution";
@@ -14,7 +17,7 @@ export function AttributionView({
   query: string;
 }) {
   const { t } = useI18n();
-  const { evalBatch, hasContent, evalError, build, localizeSkill } = useBuild();
+  const { navigate, evalBatch, hasContent, evalError, build, localizeSkill } = useBuild();
   const { index, report, label, reason, instanceLabel, formatStatGroup, sourceScope } = labels;
   const run = useMemo(
     () =>
@@ -32,7 +35,7 @@ export function AttributionView({
     );
   const metrics = ATTR_METRICS.filter((m) => report.metrics[m] !== undefined);
   const baselineComplete = report.complete;
-  const baselineIssues = report.coverage_gate.unsupported.length + report.coverage_gate.ambiguous.length;
+  const baselineIssues = coverageCounts(report.coverage_gate).total;
   function row(s: Source) {
     const name = label(s);
     const formatted = formatStatGroup(s.stats, sourceScope(s));
@@ -50,55 +53,83 @@ export function AttributionView({
           );
     if (query && !stats.length && !name.toLowerCase().includes(query)) return null;
     const result = data?.get(s);
-    const unsupported = s.stats.filter((x) => x.reason).length + s.ambiguous.length;
+    const unsupported = s.stats.filter((x) => x.bucket === "unsupported").length + s.ambiguous.length;
+    const excluded = s.stats.filter((x) => x.bucket === "excluded").length;
+    const inactive = s.stats.filter((x) => x.bucket === "inactive").length;
+    const dest = sourceToRoute(s);
     return (
       <div key={s.id} className="py-2">
-        <details open={query ? true : undefined}>
-          <summary className="cursor-pointer hover:text-primary break-words">
-            <span className="font-medium">{name}</span>{" "}
-            <span className="text-muted">({s.stats.length})</span>
-            {unsupported > 0 && (
-              <span className="text-warning ml-2">
-                {t("results.unsupportedHeading", { count: unsupported })}
-              </span>
-            )}
-          </summary>
-          <ul className="max-h-64 overflow-auto divide-y divide-border/60 mt-1 text-[0.6875rem]">
-            {s.ambiguous.map((id, i) => (
-              <li className="text-warning py-1.5" key={`amb-${i}`}>
-                {id} · {reason("ambiguous_item_line")}
-              </li>
-            ))}
-            {stats.map((entry, i) => {
-              const subSource = instanceLabel(entry.instance_id);
-              const detail = entry.isRawLine
-                ? entry.instance_id
-                : `${entry.slots.map((slot) => `${slot.stat_id} = ${slot.value}`).join(", ")} · ${entry.instance_id}`;
-              return (
-                <li
-                  className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5"
-                  key={i}
-                  title={detail}
-                >
-                  {subSource !== name && (
-                    <span className="text-muted break-words">{subSource}</span>
-                  )}
-                  {entry.text ? (
-                    <span className="text-fg whitespace-pre-line break-words">{entry.text}</span>
-                  ) : (
-                    <>
-                      <code className="break-all">{entry.slots[0]!.stat_id}</code>
-                      <span className="font-mono tabular-nums">{entry.slots[0]!.value}</span>
-                    </>
-                  )}
-                  {entry.reason && (
-                    <span className="text-warning wrap-anywhere">{reason(entry.reason)}</span>
-                  )}
+        <div className="flex items-start gap-2">
+          <details open={query ? true : undefined} className="min-w-0 flex-1">
+            <summary className="cursor-pointer hover:text-primary break-words">
+              <span className="font-medium">{name}</span>{" "}
+              <span className="text-muted">({s.stats.length})</span>
+              {unsupported > 0 && (
+                <span className="text-warning ml-2">
+                  {t("results.unsupportedHeading", { count: unsupported })}
+                </span>
+              )}
+              {excluded > 0 && (
+                <span className="text-fg-subtle ml-2">
+                  {t("results.excludedHeading", { count: excluded })}
+                </span>
+              )}
+              {inactive > 0 && (
+                <span className="text-fg-subtle ml-2">
+                  {t("results.inactiveHeading", { count: inactive })}
+                </span>
+              )}
+            </summary>
+            <ul className="max-h-64 overflow-auto divide-y divide-border/60 mt-1 text-[0.6875rem]">
+              {s.ambiguous.map((id, i) => (
+                <li className="text-warning py-1.5" key={`amb-${i}`}>
+                  {id} · {reason("ambiguous_item_line")}
                 </li>
-              );
-            })}
-          </ul>
-        </details>
+              ))}
+              {stats.map((entry, i) => {
+                const subSource = instanceLabel(entry.instance_id);
+                const detail = entry.isRawLine
+                  ? entry.instance_id
+                  : `${entry.slots.map((slot) => `${slot.stat_id} = ${slot.value}`).join(", ")} · ${entry.instance_id}`;
+                return (
+                  <li
+                    className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5"
+                    key={i}
+                    title={detail}
+                  >
+                    {subSource !== name && (
+                      <span className="text-muted break-words">{subSource}</span>
+                    )}
+                    {entry.text ? (
+                      <span className="text-fg whitespace-pre-line break-words">{entry.text}</span>
+                    ) : (
+                      <>
+                        <code className="break-all">{entry.slots[0]!.stat_id}</code>
+                        <span className="font-mono tabular-nums">{entry.slots[0]!.value}</span>
+                      </>
+                    )}
+                    {entry.reason && (
+                      <span className={`${entry.bucket && entry.bucket !== "unsupported" ? "text-fg-subtle" : "text-warning"} wrap-anywhere`}>
+                        {reason(entry.reason)}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </details>
+          {dest && (
+            <button
+              type="button"
+              onClick={() => navigate(dest.route, dest.params)}
+              title={t("calcs.jumpSource")}
+              aria-label={`${t("calcs.jumpSource")} · ${name}`}
+              className="shrink-0 inline-flex items-center gap-0.5 rounded-app-sm px-1.5 py-0.5 text-[0.6875rem] text-muted hover:text-primary hover:bg-surface-raised cursor-pointer transition-colors"
+            >
+              <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
         {result && (
           <div className="flex flex-wrap gap-x-4 gap-y-1 mt-1.5 tabular-nums">
             {metrics.map((metric) => {

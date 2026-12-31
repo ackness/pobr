@@ -4,7 +4,7 @@
 //! `zh-CN` item/jewel lines directly through [`ClipboardDecoder`] + [`LocalePack`]
 //! and resolves bases, gems, passives, and `PassiveJewel_<n>` sockets from [`GamePack`].
 
-use std::collections::{BTreeMap, btree_map::Entry};
+use std::collections::{BTreeMap, HashMap, btree_map::Entry};
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -51,6 +51,7 @@ struct WeGameTree {
     hashes: Vec<u32>,
     skill_overrides: BTreeMap<String, Value>,
     specialisations: BTreeMap<String, Vec<u32>>,
+    jewel_data: Value,
 }
 
 /// Maps a WeGame `role.class_name` (ascendancy or base class, EN or zh-CN) to `(class, ascendancy)`.
@@ -86,27 +87,33 @@ fn resolve_class_and_ascendancy(raw: &str, zh_cn: Option<&LocalePack>) -> (Strin
             "行者",
             &["Invoker", "Acolyte of Chayula", "Martial Artist"],
         ),
-        ("Huntress", "女猎手", &["Amazon", "Ritualist"]),
+        (
+            "Huntress",
+            "女猎手",
+            &["Amazon", "Ritualist", "Spirit Walker"],
+        ),
         ("Druid", "德鲁伊", &["Oracle", "Shaman"]),
         ("Duelist", "决斗者", &["Knight", "Master at Arms"]),
-        ("Shadow", "暗影", &["Infiltrator"]),
+        ("Shadow", "暗影", &["Infiltrator", "Assassin"]),
     ];
-    let localized_id = zh_cn.and_then(|lp| {
-        lp.ascendancies
-            .iter()
-            .find_map(|(id, name)| (name == trimmed).then_some(id))
-    });
-    let id = localized_id.map_or(trimmed, String::as_str);
+    let localized_ids: Vec<&str> = zh_cn
+        .into_iter()
+        .flat_map(|lp| lp.ascendancies.iter())
+        .filter_map(|(id, name)| (name == trimmed).then_some(id.as_str()))
+        .collect();
     for &(class, zh, ascendancies) in ROLES {
         if trimmed.eq_ignore_ascii_case(class) || trimmed == zh {
             return (class.into(), String::new());
         }
-        if let Some(&asc) = ascendancies.iter().find(|asc| id.eq_ignore_ascii_case(asc)) {
+        if let Some(&asc) = ascendancies.iter().find(|asc| {
+            trimmed.eq_ignore_ascii_case(asc)
+                || localized_ids.iter().any(|id| id.eq_ignore_ascii_case(asc))
+        }) {
             return (class.into(), asc.into());
         }
     }
-    if let Some(id) = localized_id {
-        return (infer_class_from_asc_id(id).into(), id.clone());
+    if let Some(&id) = localized_ids.first() {
+        return (infer_class_from_asc_id(id).into(), id.into());
     }
     (trimmed.into(), String::new())
 }
@@ -174,6 +181,8 @@ fn property_values(item: &Value, kind: u64) -> impl Iterator<Item = f64> {
     array_field(item, "properties")
         .iter()
         .filter(move |prop| prop["type"].as_u64() == Some(kind))
+        // Catalyst and base quality share a property type on dual-quality armour.
+        .filter(move |prop| kind != 6 || !str_field(prop, "name").contains("词缀"))
         .filter_map(|prop| leading_f64(prop["values"][0][0].as_str()?))
 }
 
@@ -184,9 +193,25 @@ fn prop_nums<const N: usize>(item: &Value, kinds: [u64; N]) -> [Option<f64>; N] 
 fn support_granted_level_bonus(item: &Value) -> u16 {
     for p in array_field(item, "properties") {
         let name = clean_wegame_text(str_field(p, "name"));
-        if name.contains("由辅助宝石增加") || name.to_ascii_lowercase().contains("from support")
+        let value = p["values"][0][0].as_str().unwrap_or_default();
+        // Shares may put the entire tooltip line in the value. Quality and
+        // corruption have separate rows and remain part of the imported gem.
+        if name.is_empty()
+            && let Some(n) = value
+                .trim()
+                .strip_prefix("由辅助宝石增加")
+                .and_then(|v| v.strip_suffix("等级"))
+                .and_then(|v| v.trim().parse::<u16>().ok())
         {
-            if let Some(n) = p["values"][0][0].as_str().and_then(leading_f64) {
+            return n.min(20);
+        }
+        let lower = name.to_ascii_lowercase();
+        if (name.contains("由辅助宝石增加") || lower.contains("from support"))
+            && !name.contains("品质")
+            && !lower.contains("quality")
+            && !value.contains('%')
+        {
+            if let Some(n) = leading_f64(value) {
                 return n.clamp(0.0, 20.0) as u16;
             }
             if let Some(n) = name
@@ -246,21 +271,26 @@ impl<'a> WeGameImport<'a> {
         import
     }
 
-    fn resolve_base(&self, name: &str, slot_pat: &str) -> Option<&'a BaseItemRecord> {
-        let outside_slot = |b: &&BaseItemRecord| !b.id.contains(slot_pat);
-        self.localized_ids
+    fn base_candidates(&self, name: &str, slot_pat: &str) -> Vec<&'a BaseItemRecord> {
+        let mut bases: Vec<_> = self
+            .localized_ids
             .get(name)
             .into_iter()
             .flatten()
             .filter_map(|id| self.pack.base_item(id))
-            .min_by_key(outside_slot)
-            .or_else(|| {
+            .collect();
+        if bases.is_empty() {
+            bases.extend(
                 self.pack
                     .base_items
                     .iter()
-                    .filter(|b| b.name.eq_ignore_ascii_case(name))
-                    .min_by_key(outside_slot)
-            })
+                    .filter(|b| b.name.eq_ignore_ascii_case(name)),
+            );
+        }
+        if bases.iter().any(|b| b.id.contains(slot_pat)) {
+            bases.retain(|b| b.id.contains(slot_pat));
+        }
+        bases
     }
 
     fn resolve_skill(&self, name: &str, support: bool) -> Option<&'a str> {
@@ -297,6 +327,25 @@ impl<'a> WeGameImport<'a> {
                     .filter_map(|b| effects.get(&b.id)),
             );
         }
+        // A gem and the action it grants can share a localized name. Only the
+        // owner carries the gem's attribute requirements, quality and reservation.
+        if !support && candidates.len() > 1 {
+            candidates.retain(|id| matching(id).is_some());
+            let mut owners = candidates.iter().filter_map(|id| {
+                let set = self.pack.primary_skill_set(id)?;
+                (!set.gem_tags.is_empty()
+                    && set
+                        .additional_granted_effects
+                        .iter()
+                        .any(|grant| candidates.contains(&grant)))
+                .then_some(set.effect_id.as_str())
+            });
+            if let Some(owner) = owners.next()
+                && owners.all(|id| id == owner)
+            {
+                return Some(owner);
+            }
+        }
         // Keep the first equal candidate in base-item then active-skill order.
         candidates
             .into_iter()
@@ -329,7 +378,7 @@ impl<'a> WeGameImport<'a> {
         lines: impl IntoIterator<Item = &'s str>,
         slot: SlotKind,
         prefix: &str,
-        (has_augments, spirit): (bool, &[f64]),
+        has_augments: bool,
         packets: &mut Vec<SourcePacket>,
         anoints: &mut Vec<u32>,
     ) -> Result<(), String> {
@@ -360,6 +409,9 @@ impl<'a> WeGameImport<'a> {
             }
             if raw.contains('\n') {
                 let joined = clean_wegame_text(&raw.replace('\n', " "));
+                if is_noncombat_jewel_alloc_line(&joined) {
+                    continue;
+                }
                 if !joined.is_empty() {
                     let mut res = decode(&joined)?;
                     if res.len() == 1 && matches!(res[0], LineDecode::Resolved(_)) {
@@ -381,7 +433,7 @@ impl<'a> WeGameImport<'a> {
                     || line.starts_with("使用条件：")
                     || line == "插槽绑定"
                     || line.eq_ignore_ascii_case("Socket Bound")
-                    || line.contains("半径内的天赋可以在未连接")
+                    || is_noncombat_jewel_alloc_line(&line)
                 {
                     continue;
                 }
@@ -403,7 +455,12 @@ impl<'a> WeGameImport<'a> {
                     anoints.push(gid);
                     continue;
                 }
-                to_decode.push(line);
+                // Keep native keyword links until the decoder has broken any template ties.
+                to_decode.push(if sub.contains('[') && !sub.contains('<') {
+                    sub.trim().to_owned()
+                } else {
+                    line
+                });
             }
         }
         if results.is_empty() && to_decode.is_empty() {
@@ -419,9 +476,6 @@ impl<'a> WeGameImport<'a> {
             let (line, code, reason) = match result {
                 LineDecode::Resolved(c) => {
                     for s in c.slots {
-                        if is_redundant_local_header_stat(&s.stat_id, None, spirit) {
-                            continue;
-                        }
                         if s.is_local {
                             local.push(s);
                         } else {
@@ -434,8 +488,11 @@ impl<'a> WeGameImport<'a> {
                 LineDecode::Unmatched { raw_line } => (raw_line, "unm", "unmatched_item_line"),
             };
             self.unmatched += 1;
-            self.unsupported
-                .log0(format!("{prefix}:{code}:{}", self.unmatched), line, reason);
+            self.unsupported.log0(
+                format!("{prefix}:{code}:{}", self.unmatched),
+                clean_wegame_text(&line),
+                reason,
+            );
         }
         let start = packets.len();
         for (kind, slots) in [("local", local), ("global", global)] {
@@ -492,12 +549,104 @@ fn collect_granted_skill_levels(item: &Value, levels: &mut BTreeMap<String, u16>
     }
 }
 
+fn strip_null_coordinates(item: &mut Value) {
+    if let Some(fields) = item.as_object_mut() {
+        fields.retain(|key, v| !v.is_null() || !matches!(key.as_str(), "inventoryId" | "x" | "y"));
+    }
+}
+
+fn is_socketed_gem(item: &Value) -> bool {
+    item["frameType"] == 4 || item["frameTypeId"] == "Gem"
+}
+
 fn weapon_set(inv: &str) -> Option<u8> {
     match inv {
         "Weapon" | "Offhand" => Some(1),
         "Weapon2" | "Offhand2" => Some(2),
         "Weapon3" | "Offhand3" => Some(3),
         _ => None,
+    }
+}
+
+fn is_noncombat_jewel_alloc_line(line: &str) -> bool {
+    line.contains("半径内的天赋可以在未连接")
+        || (line.contains("范围内的天赋可以在") && line.contains("未连结至天赋树的情况下配置"))
+        || (line.contains("範圍內的天賦可以在") && line.contains("未連結至天賦樹的情況下配置"))
+        || line == "未连结至天赋树的技能，仍然可以在范围内配置"
+        || line == "未連結至天賦樹的技能，仍然可以在範圍內配置"
+        || (line.starts_with("Passives in Radius of ")
+            && line.contains("can be Allocated without being connected"))
+        || line == "Passives in Radius can be Allocated without being connected to your tree"
+}
+
+fn strip_radius_grant_prefix(line: &str) -> Option<(bool, &str)> {
+    const PREFIXES: &[(bool, &str)] = &[
+        (true, "Notable Passive Skills in Radius also grant "),
+        (false, "Small Passive Skills in Radius also grant "),
+        (true, "范围内的核心天赋同时提供"),
+        (false, "范围内的小型天赋同时提供"),
+        (true, "范围内的核心天赋额外赋予："),
+        (true, "范围内的核心天赋额外赋予:"),
+        (false, "范围内的小型天赋额外赋予："),
+        (false, "范围内的小型天赋额外赋予:"),
+        (true, "範圍內的核心天賦同時提供"),
+        (false, "範圍內的小型天賦同時提供"),
+        (true, "範圍內的核心天賦額外賦予："),
+        (true, "範圍內的核心天賦額外賦予:"),
+        (false, "範圍內的小型天賦額外賦予："),
+        (false, "範圍內的小型天賦額外賦予:"),
+    ];
+    PREFIXES.iter().find_map(|&(notable, prefix)| {
+        line.strip_prefix(prefix)
+            .map(|rest| (notable, rest.trim_start()))
+            .filter(|(_, rest)| !rest.is_empty())
+    })
+}
+
+fn match_legacy<'a>(raw: &str, pack: &'a GamePack) -> Option<&'a str> {
+    let cleaned = clean_wegame_text(raw);
+    if let Some((k, _)) = pack.legacies.get_key_value(cleaned.as_str()) {
+        return Some(k.as_str());
+    }
+    let after = raw.trim().strip_prefix("[LegacyOf")?;
+    let (name, rest) = after.split_once('|')?;
+    let key = rest.contains(']').then(|| format!("Legacy of {name}"))?;
+    pack.legacies.get_key_value(&key).map(|(k, _)| k.as_str())
+}
+
+fn item_unique(item: &Value) -> Option<bool> {
+    if let Some(n) = item["frameType"]
+        .as_u64()
+        .or_else(|| item["frameTypeId"].as_u64())
+        .or_else(|| item["rarity"].as_u64())
+    {
+        match n {
+            3 | 9 | 14 => return Some(true),
+            0 | 1 | 2 | 5 | 11 | 12 | 13 => return Some(false),
+            _ => {}
+        }
+    }
+    let tag = item["rarity"]
+        .as_str()
+        .or_else(|| item["frameTypeId"].as_str())?;
+    match tag {
+        "Unique" | "RunicUnique" | "Foil" | "Legend" => Some(true),
+        "Normal" | "Magic" | "Rare" | "Currency" | "RunicNormal" | "RunicMagic" | "RunicRare" => {
+            Some(false)
+        }
+        _ => None,
+    }
+}
+
+fn chakra_slot_name(item: &Value, index: usize) -> String {
+    match item["x"].as_u64() {
+        Some(0) => "Helmet Rune #1".into(),
+        Some(1) => "Body Armour Rune #1".into(),
+        Some(2) => "Body Armour Rune #2".into(),
+        Some(3) => "Gloves Rune #1".into(),
+        Some(4) => "Boots Rune #1".into(),
+        Some(x) => format!("Chakra #{x}"),
+        None => format!("Chakra #{index}"),
     }
 }
 
@@ -510,8 +659,10 @@ fn shared_slot(inv: &str) -> Option<(SlotKind, &'static str)> {
         "Amulet" => Some((SlotKind::Jewellery, "/Amulets/")),
         "Ring" | "Ring2" | "Ring3" => Some((SlotKind::Jewellery, "/Rings/")),
         "Belt" => Some((SlotKind::Jewellery, "/Belts/")),
+        "IncursionArmLeft" | "IncursionArmRight" => Some((SlotKind::Jewellery, "/Incursion/Arm")),
+        "IncursionLegLeft" | "IncursionLegRight" => Some((SlotKind::Jewellery, "/Incursion/Leg")),
+        "AssassinCoins" => Some((SlotKind::Jewel, equipment::COINS)),
         "Flask" => Some((SlotKind::Flask, "/Flasks/")),
-        "Chakra" => Some((SlotKind::Jewellery, "")),
         _ => None,
     }
 }
@@ -520,6 +671,15 @@ fn item_name(item: &Value) -> String {
     let base = clean_wegame_text(str_field(item, "baseType"));
     if base.is_empty() {
         clean_wegame_text(str_field(item, "typeLine"))
+    } else {
+        base
+    }
+}
+
+fn jewel_base_name(jewel: &Value) -> String {
+    let base = item_name(jewel);
+    if base.is_empty() {
+        clean_wegame_text(str_field(jewel, "name"))
     } else {
         base
     }
@@ -578,6 +738,18 @@ pub fn import_wegame_json(
         let Ok(gid) = gid_str.parse::<u32>() else {
             continue;
         };
+        if pack
+            .passive(gid)
+            .is_some_and(crate::is_decorative_mastery_passive)
+        {
+            import.unsupported.log(
+                format!("wg_override:{gid}"),
+                format!("passive_graph_id:{gid}"),
+                f64::from(gid),
+                "unallocatable_passive",
+            );
+            continue;
+        }
         let ov_name = clean_wegame_text(str_field(ov, "name"));
         let attr_choice = match ov_name.as_str() {
             "力量" | "Strength" => Some("str"),
@@ -603,17 +775,42 @@ pub fn import_wegame_json(
             array_field(ov, "stats").iter().filter_map(Value::as_str),
             SlotKind::Jewellery,
             &format!("wg_override:{gid}"),
-            (false, &[]),
+            false,
             &mut build.packets,
             &mut Vec::new(),
         )?;
     }
 
     let mut granted_levels = BTreeMap::new();
-    for (i, item) in share.equipments.iter().enumerate() {
+    let mut grants = HashMap::<&Value, [usize; 2]>::new();
+    for (i, item) in share.equipments.iter_mut().enumerate() {
+        let set = weapon_set(str_field(item, "inventoryId"));
+        let inactive = set.is_some_and(|ws| ws != active_ws);
+        if let Some(sockets) = item.get_mut("socketedItems").and_then(Value::as_array_mut) {
+            for gem in sockets.iter_mut().filter(|g| is_socketed_gem(g)) {
+                strip_null_coordinates(gem);
+            }
+        }
+        for gem in array_field(item, "socketedItems")
+            .iter()
+            .filter(|g| is_socketed_gem(g))
+        {
+            grants.entry(gem).or_default()[usize::from(inactive)] += 1;
+        }
         let inv = str_field(item, "inventoryId");
-        let binding = match weapon_set(inv) {
-            Some(ws) if ws != active_ws => continue,
+        if inactive {
+            continue;
+        }
+        if inv == "Chakra" {
+            let base_name = item_name(item);
+            let rune = import
+                .base_candidates(&base_name, "/SoulCores/")
+                .first()
+                .map_or(base_name, |b| b.name.clone());
+            build.rune_slots.push((chakra_slot_name(item, i), rune));
+            continue;
+        }
+        let binding = match set {
             Some(_) if inv.starts_with("Weapon") => Some((SlotKind::WeaponMain, "/Weapons/")),
             Some(_) => Some((SlotKind::WeaponOff, "")),
             None => shared_slot(inv),
@@ -623,14 +820,16 @@ pub fn import_wegame_json(
             continue;
         };
         let base_name = item_name(item);
-        let base = import.resolve_base(&base_name, pat);
+        let bases = import.base_candidates(&base_name, pat);
+        let base = bases.first().copied();
         if slot == SlotKind::Flask && base.is_some_and(|b| b.id.contains("Charm")) {
             slot = SlotKind::Charm;
         }
         let mod_slot = base.map_or(slot, |b| equipment::mod_slot(b, slot));
-        // The last four values are armour, evasion, energy shield and block in build order.
-        let [quality, defences @ ..] =
-            prop_nums(item, [6, 16, 17, 18, 15]).map(Option::unwrap_or_default);
+        // Properties 6, 16, 17, 18, 15, 54 are quality, armour, evasion, ES, block and ward.
+        let [quality, armour, evasion, es, block, ward] =
+            prop_nums(item, [6, 16, 17, 18, 15, 54]).map(Option::unwrap_or_default);
+        let defences = [armour, evasion, es, block];
         let sceptre = base.is_some_and(|b| b.id.contains("/Sceptres/"));
         let mut displayed = property_values(item, 25);
         let spirit: Vec<_> = if sceptre {
@@ -638,56 +837,74 @@ pub fn import_wegame_json(
         } else {
             displayed.next().filter(|&v| v > 0.).into_iter().collect()
         };
-        if inv != "Chakra" {
-            equipment::record_base(&mut build, slot, base, defences, 0., quality);
-            if base.is_none() {
-                import.unsupported.log0(
-                    format!("wg_base:{i}:{inv}"),
-                    base_name,
-                    "unknown_base_item",
-                );
-            }
+        if slot == SlotKind::Jewel && base.is_none() {
+            import
+                .unsupported
+                .log0(format!("wg_base:{i}:{inv}"), base_name, "unknown_base_item");
+            continue;
         }
         let utility = matches!(slot, SlotKind::Flask | SlotKind::Charm);
 
+        let item_start = build.packets.len();
+        let anoint_start = build.allocated_passives.len();
         let mut runes = Vec::new();
         for (si, sub) in array_field(item, "socketedItems").iter().enumerate() {
-            if sub["frameType"] == 4 || sub["frameTypeId"] == "Gem" {
+            if is_socketed_gem(sub) {
                 continue;
             }
             let name = item_name(sub);
-            let socket = import.resolve_base(&name, "/Jewels/");
+            let socket = import.base_candidates(&name, "/Jewels/").first().copied();
             if socket.is_some_and(|b| b.id.contains("/Jewels/")) {
+                let sub_start = build.packets.len();
                 import.decode_mod_lines(
                     item_mods(sub).into_iter().flatten(),
                     SlotKind::Jewel,
                     &format!("wg_gear_jewel:{i}:{si}"),
-                    (false, &[]),
+                    false,
                     &mut build.packets,
                     &mut build.allocated_passives,
                 )?;
+                let sub_unique = item_unique(sub);
+                for packet in &mut build.packets[sub_start..] {
+                    packet.provenance.unique = sub_unique;
+                }
             } else if !utility {
                 runes.push(socket.map_or(name, |b| b.name.clone()));
             }
         }
         let start = build.packets.len();
-        let unique = item["frameType"]
-            .as_u64()
-            .or_else(|| item["frameTypeId"].as_u64())
-            .map(|n| matches!(n, 3 | 9));
+        let unique = item_unique(item);
         let ring = ["Ring", "Ring2", "Ring3"]
             .iter()
             .position(|&id| inv == id)
             .map(|i| i as u8 + 1);
-        let emit_spirit = base.is_some() && inv != "Chakra" && !spirit.is_empty();
+        let emit_spirit = base.is_some() && !spirit.is_empty();
         let header_spirit = if emit_spirit { spirit.as_slice() } else { &[] };
+        let mut rune_start = start;
+        let mut legacies = Vec::new();
         for (suffix, mods) in ["", ":rune"].into_iter().zip(item_mods(item)) {
             let from = build.packets.len();
+            if !suffix.is_empty() {
+                rune_start = from;
+            }
+            let filtered: Vec<&str> = if suffix.is_empty() {
+                let mut kept = Vec::new();
+                for raw in mods {
+                    if let Some(key) = match_legacy(raw, pack) {
+                        legacies.push(key);
+                    } else {
+                        kept.push(raw);
+                    }
+                }
+                kept
+            } else {
+                mods.collect()
+            };
             import.decode_mod_lines(
-                mods,
+                filtered,
                 mod_slot,
                 &format!("wg_item:{i}:{inv}{suffix}"),
-                (!runes.is_empty(), header_spirit),
+                !runes.is_empty(),
                 &mut build.packets,
                 &mut build.allocated_passives,
             )?;
@@ -696,6 +913,112 @@ pub fn import_wegame_json(
                 packet.provenance.mod_tags = (!suffix.is_empty()).then(|| "".into());
             }
         }
+        let base = equipment::armour_variant(
+            &bases,
+            level,
+            quality,
+            defences,
+            ward,
+            &build.packets[start..],
+        );
+        if base.is_none() && !bases.is_empty() {
+            import.unsupported.log0(
+                format!("wg_base:{i}:{inv}"),
+                base_name,
+                "ambiguous_base_item",
+            );
+            import.decoded -= build.packets.len() - item_start;
+            build.packets.truncate(item_start);
+            build.allocated_passives.truncate(anoint_start);
+            continue;
+        }
+        if slot != SlotKind::Jewel {
+            equipment::record_base(&mut build, slot, base, defences, ward, quality);
+            if base.is_none() {
+                import.unsupported.log0(
+                    format!("wg_base:{i}:{inv}"),
+                    base_name,
+                    "unknown_base_item",
+                );
+            }
+        }
+        let augments = if !runes.is_empty()
+            && let Some(base) = base
+        {
+            let (mod_pkts, rune_pkts) = build.packets[start..].split_at_mut(rune_start - start);
+            match crate::Augments::new(runes).normalize_packets(
+                mod_pkts,
+                Some(rune_pkts),
+                base.item_class,
+                Some((base, unique)),
+                pack,
+            ) {
+                Ok((aug, _)) => Some((format!("wg_item:{i}:{inv}:augments"), aug)),
+                Err(missing) => {
+                    let src = format!("wg_item:{i}:{inv}:augments");
+                    if missing.is_empty() {
+                        import
+                            .unsupported
+                            .log0(src, "socket_grants", "unverified_socket_grants");
+                    } else {
+                        for stat_id in missing {
+                            import
+                                .unsupported
+                                .log0(&src, stat_id, "unverified_socket_grants");
+                        }
+                    }
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if !legacies.is_empty() {
+            const LEGACY_EFFECT: &str =
+                "local_unique_mages_legacy_effect_+%_per_duplicate_mages_legacy";
+            let mut legacy_pct = 0.;
+            for packet in &mut build.packets[start..] {
+                packet.slots.retain(|s| {
+                    if s.stat_id == LEGACY_EFFECT && s.value.is_finite() {
+                        legacy_pct += s.value;
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            let before_leg = build.packets.len();
+            build.packets.push_src(
+                format!("wg_item:{i}:{inv}:legacy"),
+                SourceDomain::Item {
+                    slot: mod_slot,
+                    is_local_section: false,
+                },
+                equipment::legacy_slots(pack, legacies, legacy_pct),
+            );
+            if build.packets.len() > before_leg {
+                let packet = build.packets.last_mut().unwrap();
+                packet.provenance.unique = unique;
+                packet.provenance.mod_tags = Some("".into());
+                import.decoded += 1;
+            }
+        }
+        // Strip local_spirit* only after augment normalization so scaled idols like Rabbit Idol verify first.
+        if !header_spirit.is_empty() {
+            for packet in &mut build.packets[start..] {
+                packet
+                    .slots
+                    .retain(|s| !is_redundant_local_header_stat(&s.stat_id, None, header_spirit));
+            }
+        }
+        let before = build.packets.len();
+        let mut idx = 0;
+        build.packets.retain(|p| {
+            let keep = idx < start || !p.slots.is_empty();
+            idx += 1;
+            keep
+        });
+        import.decoded -= before - build.packets.len();
         let charm = item["x"]
             .as_u64()
             .filter(|x| slot == SlotKind::Charm && (2..=7).contains(x))
@@ -713,7 +1036,7 @@ pub fn import_wegame_json(
                     .then(|| format!("wg_item:{i}:{inv}:corrupted")),
                 ring,
                 charm,
-                augments: (!runes.is_empty()).then(|| Box::new(crate::Augments::new(runes))),
+                augments,
                 spirit: emit_spirit.then(|| (format!("wg_spirit:{i}:{inv}"), spirit)),
             },
         );
@@ -728,12 +1051,15 @@ pub fn import_wegame_json(
         _ => Vec::new(),
     };
     let mut jewels = BTreeMap::new();
+    let (mut ruby, mut emerald, mut sapphire) = (false, false, false);
     for (ji, entry) in jewel_arr.iter().enumerate() {
         let sock_id = str_field(entry, "socket_id");
         let slot_idx = sock_id
             .strip_prefix("PassiveJewel_")
             .and_then(|n| n.parse::<u32>().ok());
-        let Some(&gid) = slot_idx.and_then(|n| import.jewel_slot_gid.get(&n)) else {
+        let Some((idx, &gid)) =
+            slot_idx.and_then(|n| import.jewel_slot_gid.get(&n).map(|gid| (n, gid)))
+        else {
             import.unsupported.log0(
                 format!("wg_jewel_slot:{ji}"),
                 sock_id,
@@ -752,6 +1078,54 @@ pub fn import_wegame_json(
             );
             continue;
         };
+        let tt_entry = share
+            .talent_tree
+            .jewel_data
+            .as_object()
+            .and_then(|m| m.get(&idx.to_string()));
+        let base_name = jewel_base_name(jewel);
+        let jewel_base = (!base_name.is_empty())
+            .then(|| {
+                import
+                    .base_candidates(&base_name, "/Jewels/")
+                    .first()
+                    .copied()
+            })
+            .flatten();
+        match tt_entry.and_then(|e| e.get("type")).and_then(Value::as_str) {
+            Some("JewelStr" | "JewelRadiusStr") => ruby = true,
+            Some("JewelDex" | "JewelRadiusDex") => emerald = true,
+            Some("JewelInt" | "JewelRadiusInt") => sapphire = true,
+            _ => match jewel_base
+                .map_or(base_name.as_str(), |b| b.name.as_str())
+                .rsplit(' ')
+                .next()
+            {
+                Some("Ruby" | "红玉" | "紅寶石") => ruby = true,
+                Some("Emerald" | "绿宝石" | "綠寶石") => emerald = true,
+                Some("Sapphire" | "蓝宝石" | "藍寶石") => sapphire = true,
+                _ => {}
+            },
+        }
+        let is_ring = tt_entry.is_some_and(|e| e.get("radiusMin").is_some());
+        let tt_radius = (!is_ring)
+            .then(|| {
+                tt_entry
+                    .and_then(|e| e.get("radius"))
+                    .and_then(Value::as_u64)
+                    .and_then(|r| u16::try_from(r).ok())
+            })
+            .flatten();
+        let base_radius = tt_radius.or_else(|| {
+            (!is_ring
+                && jewel_base
+                    .is_some_and(|b| b.implicit_mods.iter().any(|id| id == "JewelRadiusImplicit")))
+            .then(|| pack.jewel_radii.get("Small").map(|r| r[0]))
+            .flatten()
+        });
+        let jewel_unique = item_unique(jewel);
+        let grant_start = build.radius_jewel_grants.len();
+
         let (packets, anoints) = socket.insert((Vec::new(), Vec::new()));
         let lines: Vec<_> = if let Some(descriptions) = jewel["mod_descriptions"].as_array() {
             descriptions
@@ -762,14 +1136,88 @@ pub fn import_wegame_json(
         } else {
             item_mods(jewel).into_iter().flatten().collect()
         };
+        let mut remaining = Vec::with_capacity(lines.len());
+        for raw in lines {
+            if let Some(radius) = base_radius {
+                let cleaned = clean_wegame_text(raw);
+                if let Some((notable_only, rest)) = strip_radius_grant_prefix(&cleaned)
+                    && let Ok(mut decoded) =
+                        import.decoder.decode_block(rest, None, SlotKind::Jewel)
+                    && decoded.len() == 1
+                    && let LineDecode::Resolved(cand) = decoded.remove(0)
+                {
+                    for s in cand.slots {
+                        build.radius_jewel_grants.push((
+                            gid,
+                            radius,
+                            notable_only,
+                            s.stat_id,
+                            s.value,
+                        ));
+                    }
+                    continue;
+                }
+            }
+            remaining.push(raw);
+        }
         import.decode_mod_lines(
-            lines,
+            remaining,
             SlotKind::Jewel,
             &format!("wg_tree_jewel:{gid}"),
-            (false, &[]),
+            false,
             packets,
             anoints,
         )?;
+        for packet in &mut *packets {
+            packet.provenance.unique = jewel_unique;
+        }
+        let mut changes = packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .filter(|s| s.stat_id == "local_jewel_display_radius_change");
+        let upgrade = match (changes.next().map(|s| s.value), changes.next()) {
+            (Some(1.), None) => Some("Medium"),
+            (Some(2.), None) => Some("Large"),
+            (Some(3.), None) => Some("VeryLarge"),
+            _ => None,
+        };
+        let final_radius = upgrade
+            .and_then(|k| pack.jewel_radii.get(k).map(|r| r[0]))
+            .or(base_radius);
+        if !is_ring && let Some(radius) = final_radius {
+            for p in &mut *packets {
+                p.slots.retain(|s| {
+                    let Some(notable) = crate::resolve::jewel_effect(&s.stat_id) else {
+                        return true;
+                    };
+                    build.radius_jewel_grants.push((
+                        gid,
+                        radius,
+                        notable,
+                        s.stat_id.clone(),
+                        s.value,
+                    ));
+                    false
+                });
+            }
+            if build.radius_jewel_grants.len() > grant_start {
+                for g in &mut build.radius_jewel_grants[grant_start..] {
+                    g.1 = radius;
+                }
+                if jewel_unique == Some(true) {
+                    build.unique_radius_jewel_sockets.insert(gid);
+                }
+            }
+            if upgrade.is_some() {
+                for p in &mut *packets {
+                    p.slots
+                        .retain(|s| s.stat_id != "local_jewel_display_radius_change");
+                }
+            }
+            let before = packets.len();
+            packets.retain(|p| !p.slots.is_empty());
+            import.decoded -= before - packets.len();
+        }
     }
     for (gid, (packets, anoints)) in jewels {
         if !packets.is_empty() {
@@ -779,11 +1227,31 @@ pub fn import_wegame_json(
             build.socketed_jewel_anoints.push((gid, anoints));
         }
     }
+    for (active, condition) in [
+        (ruby && emerald, ConditionKey::HasRubyEmerald),
+        (emerald && sapphire, ConditionKey::HasEmeraldSapphire),
+        (ruby && sapphire, ConditionKey::HasRubySapphire),
+    ] {
+        if active {
+            build.scenario.conditions.insert(condition);
+        }
+    }
 
     // WeGame reports the displayed level, including any bonus from linked supports.
-    for (si, skill) in share.skills.iter().enumerate() {
-        for (i, item) in std::iter::once(skill)
-            .chain(array_field(skill, "socketedItems"))
+    for (si, mut skill) in share.skills.into_iter().enumerate() {
+        // Equipment grants reappear in skills with null inventory coordinates.
+        // Match entire copies one to one, keeping active grants first on ties.
+        strip_null_coordinates(&mut skill);
+        if let Some([active, inactive]) = grants.get_mut(&skill) {
+            if *active > 0 {
+                *active -= 1;
+            } else if *inactive > 0 {
+                *inactive -= 1;
+                continue;
+            }
+        }
+        for (i, item) in std::iter::once(&skill)
+            .chain(array_field(&skill, "socketedItems"))
             .enumerate()
         {
             let name = item_name(item);

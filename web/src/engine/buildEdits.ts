@@ -1,20 +1,93 @@
 import { useMemo, useRef } from "react";
 import type { Locale } from "../i18n/types";
+import type { CatalogIndex } from "./catalog";
 import { resolveModifierLines } from "./equipment";
 import { detectModLocale } from "./pobXmlMeta";
 import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
+import {
+  groupProjectsBuff,
+  isGroupActiveInSet,
+  recordBuffOrder,
+  suppressionKey,
+  syncDetachedMeta,
+  syncSkillGroups,
+  withBuffMeta,
+} from "./skillGroups";
 import type { BuildSpec, ConditionKey, EngineAdapter, ScenarioSpec, UiAscendancy } from "./types";
 import { variableIsSet } from "../lib/scenarioFields";
 import type { useWorkspace } from "./useWorkspace";
-import { createBlankStage } from "./workspaceStore";
+import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
 
 const EXACT_RARITIES: readonly ConditionKey[] = ["enemy_magic", "enemy_rare", "enemy_unique"];
+
+function clearBuffSideFields(next: BuildSpec, effectId: string) {
+  if (next.life_reserved_groups) {
+    next.life_reserved_groups = next.life_reserved_groups.filter(([id]) => id !== effectId);
+  }
+  if (next.active_buff_qualities) {
+    next.active_buff_qualities = next.active_buff_qualities.filter(([id]) => id !== effectId);
+  }
+  if (next.active_buff_supports) {
+    next.active_buff_supports = next.active_buff_supports.filter(([id]) => id !== effectId);
+  }
+  if (next.corrupted_buffs) {
+    next.corrupted_buffs = next.corrupted_buffs.filter((id) => id !== effectId);
+    if (!next.corrupted_buffs.length) delete next.corrupted_buffs;
+  }
+  if (next.buff_group_actives && effectId in next.buff_group_actives) {
+    delete next.buff_group_actives[effectId];
+    if (!Object.keys(next.buff_group_actives).length) delete next.buff_group_actives;
+  }
+  if (next.duplicate_buff_groups && effectId in next.duplicate_buff_groups) {
+    delete next.duplicate_buff_groups[effectId];
+    if (!Object.keys(next.duplicate_buff_groups).length) delete next.duplicate_buff_groups;
+  }
+  if (next.meta_links && effectId in next.meta_links) {
+    delete next.meta_links[effectId];
+    if (next.skill_level?.[0] === effectId) delete next.skill_detached_from_meta;
+  }
+  if (Array.isArray(next.standalone_banners)) {
+    next.standalone_banners = next.standalone_banners.filter((id) => id !== effectId);
+    if (!next.standalone_banners.length) delete next.standalone_banners;
+  } else if (next.standalone_banners && effectId in next.standalone_banners) {
+    delete next.standalone_banners[effectId];
+    if (!Object.keys(next.standalone_banners).length) delete next.standalone_banners;
+  }
+  if (next.import_unsupported) {
+    next.import_unsupported = next.import_unsupported.filter(
+      (u) =>
+        !(
+          u.reason === "conflicting_duplicate_buff" &&
+          u.instance_id.startsWith("duplicate_buff:") &&
+          u.stat_id === effectId
+        ),
+    );
+  }
+}
+
+function resyncReaddedBuff(
+  build: BuildSpec,
+  stage: BuildStageEntry,
+  effectId: string,
+  catalog: CatalogIndex | null,
+  buffOrder: readonly string[],
+  suppressed: readonly string[],
+): BuildSpec {
+  const groups = stage.skillGroups;
+  if (!catalog || !groups?.length) return build;
+  const ws = stage.activeWeaponSet ?? 1;
+  const matchingGroups = groups.filter((g) => groupProjectsBuff(g, effectId, catalog, ws));
+  if (!matchingGroups.length) return build;
+  const synced = syncSkillGroups(build, groups, matchingGroups, catalog, ws, buffOrder, suppressed);
+  return syncDetachedMeta(synced, groups, stage.activeSkillGroupId, catalog);
+}
 
 export function useBuildEdits(
   { updateStage, commitBuild, activeStageRef }: ReturnType<typeof useWorkspace>,
   decodeItemText: NonNullable<EngineAdapter["decodeItemText"]>,
   variant: UiAscendancy["variant"],
+  catalog: CatalogIndex | null,
 ) {
   const customSeq = useRef(0);
   return useMemo(() => {
@@ -89,7 +162,7 @@ export function useBuildEdits(
         updateStage(
           (stage) =>
             name === undefined
-              ? { ...stage, build: cloneBuildSpec(next), importSummary: null }
+              ? withBuffMeta({ ...stage, build: cloneBuildSpec(next), importSummary: null })
               : { ...createBlankStage(next, stage.name), id: stage.id },
           { pushUndo: true, buildName: name },
         );
@@ -104,7 +177,9 @@ export function useBuildEdits(
             delete next.skill_set_index;
             delete next.skill_corrupted;
             delete next.skill_parent;
+            delete next.linked_group_active_gems;
             delete next.trigger_group;
+            delete next.skill_detached_from_meta;
           }
           if (!effectId) {
             next.skill_level = null;
@@ -155,27 +230,48 @@ export function useBuildEdits(
       },
 
       toggleActiveBuff: (effectId: string, level = 20) => {
-        edit((next) => {
+        updateStage((stage) => {
+          let next = cloneBuildSpec(stage.build);
           const list = next.active_buffs ?? [];
           const idx = list.findIndex(([id]) => id === effectId);
+          const ws = stage.activeWeaponSet ?? 1;
+          const groups = stage.skillGroups ?? [];
+          const projectingGroups = groups.filter((g) =>
+            catalog
+              ? groupProjectsBuff(g, effectId, catalog, ws)
+              : isGroupActiveInSet(g, ws) &&
+                g.gems.some((gem) => !gem.isSupport && gem.enabled && gem.skillId === effectId),
+          );
+          const inAnyGroup = groups.some((g) =>
+            g.gems.some((gem) => !gem.isSupport && gem.skillId === effectId),
+          );
+          const suppressed = new Set(stage.suppressedBuffs ?? []);
+          let buffOrder = recordBuffOrder(stage.buffOrder, list, stage.skillGroups);
           if (idx >= 0) {
             list.splice(idx, 1);
-            if (next.life_reserved_groups)
-              next.life_reserved_groups = next.life_reserved_groups.filter(([id]) => id !== effectId);
-            if (next.active_buff_qualities) {
-              next.active_buff_qualities = next.active_buff_qualities.filter(
-                ([id]) => id !== effectId,
-              );
+            clearBuffSideFields(next, effectId);
+            // Only suppress buffs projected by an active group in this weapon set.
+            for (const g of projectingGroups) {
+              suppressed.add(suppressionKey(g.id, effectId));
             }
-            if (next.active_buff_supports) {
-              next.active_buff_supports = next.active_buff_supports.filter(
-                ([id]) => id !== effectId,
-              );
-            }
+            if (!inAnyGroup) buffOrder = buffOrder.filter((id) => id !== effectId);
+            next.active_buffs = list;
           } else {
             list.push([effectId, Math.max(1, Math.min(40, Math.round(level)))]);
+            next.active_buffs = list;
+            for (const g of projectingGroups) {
+              suppressed.delete(suppressionKey(g.id, effectId));
+            }
+            suppressed.delete(effectId);
+            buffOrder = recordBuffOrder(
+              buffOrder.filter((id) => id !== effectId),
+              list,
+              stage.skillGroups,
+            );
+            next = resyncReaddedBuff(next, stage, effectId, catalog, buffOrder, [...suppressed]);
+            buffOrder = recordBuffOrder(buffOrder, next.active_buffs, stage.skillGroups);
           }
-          next.active_buffs = list;
+          return withBuffMeta({ ...stage, build: next }, buffOrder, [...suppressed]);
         });
       },
 
@@ -267,5 +363,5 @@ export function useBuildEdits(
         );
       },
     };
-  }, [updateStage, commitBuild, activeStageRef, decodeItemText, variant]);
+  }, [updateStage, commitBuild, activeStageRef, decodeItemText, variant, catalog]);
 }

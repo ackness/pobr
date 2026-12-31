@@ -1,3 +1,4 @@
+import { coverageEntries, type LedgerEntry } from "../../engine/coverage";
 import type { useBuild } from "../../engine/BuildProvider";
 import {
   assignBasesToPaperSlots,
@@ -22,7 +23,13 @@ export interface Source {
   itemId?: string;
   patches: SimulationPatch[];
   ambiguous: string[];
-  stats: Array<{ instance_id: string; stat_id: string; value: number; reason?: string }>;
+  stats: Array<{
+    instance_id: string;
+    stat_id: string;
+    value: number;
+    reason?: string;
+    bucket?: LedgerEntry["bucket"];
+  }>;
 }
 
 export function inspectSources(
@@ -72,7 +79,7 @@ export function inspectSources(
     if (!sockets.has(graph_id))
       source("tree", "tree").patches.push({ op: "deallocate_passive", graph_id });
   }
-  for (const id of new Set(build.linked_supports)) {
+  for (const id of new Set(report.linked_supports ?? build.linked_supports)) {
     source("supports", id).patches.push({ op: "remove_linked_support", id });
   }
   for (const { id, packet } of build.supports ?? []) {
@@ -121,18 +128,14 @@ export function inspectSources(
     byInstance.set(instance_id, s);
     for (const { stat_id, value } of slots) s.stats.push({ instance_id, stat_id, value });
   }
-  for (const u of report.coverage_gate.unsupported) {
+  for (const u of coverageEntries(report.coverage_gate)) {
     const s = locate(u.instance_id);
     byInstance.set(u.instance_id, s);
     const match = s.stats.find(
-      (x) =>
-        !x.reason &&
-        x.instance_id === u.instance_id &&
-        x.stat_id === u.stat_id &&
-        x.value === u.value,
+      (x) => !x.reason && x.instance_id === u.instance_id && x.stat_id === u.stat_id && x.value === u.value,
     );
-    if (match) match.reason = u.reason;
-    else s.stats.push({ ...u });
+    if (match) Object.assign(match, u);
+    else s.stats.push(u);
   }
   for (const instance_id of report.coverage_gate.ambiguous) {
     const s = locate(instance_id);

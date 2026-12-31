@@ -303,6 +303,7 @@ pub fn export_planner_file(
     pack: &GamePack,
     en: Option<&LocalePack>,
 ) -> Result<PlannerExport, String> {
+    doc.build.normalize_group_links(pack);
     let (b, m) = (&doc.build, &mut doc.meta);
     m.prepare(b, pack)?;
     let mut p = match m.planner_source.as_deref() {

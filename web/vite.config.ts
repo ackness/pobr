@@ -77,6 +77,8 @@ function apiProxyPlugin(): Plugin {
 export default defineConfig({
   plugins: [react(), tailwindcss(), apiProxyPlugin()],
   build: {
+    // Separate from pre-404.html /assets/* URLs that edge or browser caches could hold as immutable text/html.
+    assetsDir: "assets/v2",
     rolldownOptions: {
       output: {
         codeSplitting: {

@@ -3,12 +3,22 @@
 //! Uses the same public session evaluator for baselines, candidate patches and batches.
 //! Never ranks incomplete candidates (`!complete`) as complete.
 
+pub mod catalog;
+pub mod dossier;
 mod rank;
 pub mod tree;
 
 use pobr_core::{BuildPatch, CoverageGate, MetricId, Session, SupportSpec};
 use serde::{Deserialize, Serialize};
 
+pub use catalog::{
+    CatalogItem, CatalogItemDetail, CatalogKind, CatalogPage, CatalogQuery, SkillDetailReport,
+    SkillLevelSummary, search_catalog, skill_detail,
+};
+pub use dossier::{
+    ApplyPatchesReport, BuildDiffReport, DiagnoseReport, DiagnosticFinding, InspectReport,
+    Severity, TargetRef, apply_patches, diagnose_build, diff_builds, inspect_build,
+};
 pub use rank::{
     CandidatePlanReport, RankedCandidate, rank_base_items, rank_candidates, rank_passives,
 };

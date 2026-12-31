@@ -36,4 +36,6 @@ The archive digest identifies the full delivery. The projection digest in `facts
 
 The [review workflow](../.github/workflows/patch-sync-pr.yml) accepts a manual tag or a `pobr-data-published` repository dispatch with `tag` and `sha256`. It uploads a lock patch when the pin changes. Only a dispatch with the repository's `POBR_PATCH_PR_TOKEN` configured can also open a PR. No workflow automatically merges it.
 
-Old releases keep their original inputs and compilers. Use the instructions at the corresponding Git tag to reproduce them.
+## Retired legacy repositories
+
+`ackness/pobr-data` is the sole active upstream data repository. The earlier `ackness/repoe` and `ackness/poe2-zh-cn-stats` repositories have been migrated into `ackness/pobr-data` and are retired (no longer used or maintained for current releases). Pre-migration releases keep their original inputs and compilers as frozen historical references; use the instructions at the corresponding Git tag if reproducing an older release.

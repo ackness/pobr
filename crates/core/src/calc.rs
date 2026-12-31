@@ -10,19 +10,25 @@ use serde::{Deserialize, Serialize};
 const WITHER_LIMIT: f64 = 10.;
 pub(crate) const CRITICAL_WEAKNESS_LIMIT: f64 = 10.;
 
+mod actors;
 mod ailments;
 pub(crate) mod buffs;
 mod charges;
 mod flasks;
 mod hit;
 pub use flasks::{CharmEvent, FlaskReport};
+pub(crate) use hit::apply_conversion_and_gain;
 mod minions;
 mod mod_store;
 mod projectiles;
+mod relevant;
 mod skill;
 pub(crate) use skill::SkillCosts;
 mod survival;
 
+pub(crate) use actors::{
+    ActorInputs, LocalWeaponMods, SettledWeapon, has_puppet_consumer, weapon_context,
+};
 pub use minions::MinionSpec;
 pub(crate) use mod_store::{ModStore, ModView, StatSnapshot, eval_tags};
 pub use projectiles::{Arrow, ProjectilePath};
@@ -39,6 +45,11 @@ use crate::types::{DamageType, SlotKind, SourceDomain, SourcePacket, StatOrigin}
 pub(crate) const ACTION_MOVEMENT: &str = "movement_speed_+%_final_while_performing_action";
 pub(crate) const EXPOSURE: f64 = 30.;
 pub const SERVER_TICK_S: f64 = 0.033;
+
+#[inline]
+pub(super) fn is_pos_finite(v: f64) -> bool {
+    v.is_finite() && v > 0.
+}
 
 /// The client's rarity modifiers reduce curses, exposures and slows independently.
 pub(crate) fn enemy_debuff_mult(conditions: &BTreeSet<ConditionKey>) -> f64 {
@@ -197,6 +208,107 @@ pub struct ArmourOverride(
     #[serde(default)] pub f64,
 );
 
+fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
+/// Standalone banner copy that coexists with an `EnduringLegacy` copy of the same banner.
+/// When `BannerPlanted` is active, Core switches the banner to this copy before `gem_bonuses`
+/// so level, quality, corruption, and effective supports stay isolated from the meta host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StandaloneBanner {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u16>,
+    #[serde(skip_serializing_if = "is_zero_u16")]
+    pub quality: u16,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub corrupted: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub supports: Vec<String>,
+    /// Enabled active skill IDs in the standalone socket group when it has > 1 active skill.
+    /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub group_actives: Vec<String>,
+}
+
+impl StandaloneBanner {
+    pub fn new(level: u16, quality: u16, corrupted: bool, supports: Vec<String>) -> Self {
+        Self {
+            level: Some(level),
+            quality,
+            corrupted,
+            supports,
+            group_actives: Vec::new(),
+        }
+    }
+
+    pub fn is_legacy(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+fn serialize_standalone_banners<S>(
+    map: &BTreeMap<String, StandaloneBanner>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    if map.is_empty() || map.values().all(|s| s.level.is_some_and(|lv| lv > 0)) {
+        return map.serialize(serializer);
+    }
+    if map.values().all(StandaloneBanner::is_legacy) {
+        return serializer.collect_seq(map.keys());
+    }
+    Err(serde::ser::Error::custom(
+        "incomplete standalone banner data",
+    ))
+}
+
+fn deserialize_standalone_banners<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, StandaloneBanner>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Visitor;
+    impl<'de> serde::de::Visitor<'de> for Visitor {
+        type Value = BTreeMap<String, StandaloneBanner>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a map of standalone banner specs or a legacy array of banner IDs")
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            let mut out = BTreeMap::new();
+            while let Some(id) = seq.next_element::<String>()? {
+                out.insert(id, StandaloneBanner::default());
+            }
+            Ok(out)
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut out = BTreeMap::new();
+            while let Some((id, spec)) = map.next_entry::<String, StandaloneBanner>()? {
+                if spec.level.unwrap_or_default() == 0 || out.insert(id, spec).is_some() {
+                    return Err(serde::de::Error::custom(
+                        "expected a unique banner with a level",
+                    ));
+                }
+            }
+            Ok(out)
+        }
+    }
+    deserializer.deserialize_any(Visitor)
+}
+
 /// Minimal complete build specification consumed by `Session`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -267,18 +379,51 @@ pub struct BuildSpec {
     pub skill_quality: u16,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub skill_corrupted: bool,
+    /// True when the selected main skill shares an ID with `meta_links` but lives in a separate
+    /// socket group without that meta host (e.g. a standalone self-cast curse alongside Blasphemy).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skill_detached_from_meta: bool,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub corrupted_buffs: BTreeSet<String>,
     pub skill_set_index: u8,
     pub linked_supports: Vec<String>,
     pub linked_support_levels: Vec<(String, u16)>,
+    /// Enabled active skill IDs in the main socket group when it has > 1 active skill.
+    /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_group_actives: Vec<String>,
+    /// Enabled active gems `(skill_id, level, corrupted)` in the main socket group in group order.
+    /// Used by Core to resolve authoritative multi-active support-grant hosts and cleared on normalization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_group_active_gems: Vec<(String, u8, bool)>,
+    /// All enabled supports and levels in a multi-active main socket group before `GroupRpn`
+    /// filtering. Consumed by `Session` for incremental link updates and cleared on normalization.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub linked_group_supports: Vec<(String, u16)>,
     /// Socketed child effect -> owning meta gem and its level.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_links: BTreeMap<String, (String, u16)>,
+    /// Standalone banner copies that also appear in `meta_links`; when `BannerPlanted` is active,
+    /// each standalone copy supersedes Enduring Legacy's hosted copy with its own stats and links.
+    /// Deserializes legacy `["BannerId"]` arrays as bare legacy entries for backward compatibility.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "serialize_standalone_banners",
+        deserialize_with = "deserialize_standalone_banners"
+    )]
+    pub standalone_banners: BTreeMap<String, StandaloneBanner>,
     pub active_buffs: Vec<(String, u16)>,
     pub active_buff_qualities: Vec<(String, u16)>,
     /// Secondary supports linked to active persistent buffs / auras / curses `(buff_effect_id, support_effect_id)`.
     pub active_buff_supports: Vec<(String, String)>,
+    /// Enabled active skill IDs per buff socket group when it has > 1 active skill.
+    /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub buff_group_actives: BTreeMap<String, Vec<String>>,
+    /// Indexed duplicate groups that need native support eligibility before comparing sources.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub duplicate_buff_groups: BTreeMap<String, Vec<(u32, crate::build_document::SkillGroup)>>,
     /// Equipped Squire weapons (`Squire Weapon 1` / `Squire Weapon 2`) fed into the Squire minion actor.
     pub squire_weapons: Vec<WeaponSpec>,
     /// True when `SquireCompanionPlayer` or Squire equipment is present on the build.
@@ -329,6 +474,13 @@ pub struct BuildSpec {
     /// Radius jewel grants `(socket_graph_id, radius, notable_only, stat_id, value)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub radius_jewel_grants: Vec<(u32, u16, bool, String, f64)>,
+    /// Tree jewel sockets whose radius grants come from a Unique Time-Lost jewel.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub unique_radius_jewel_sockets: BTreeSet<u32>,
+    #[serde(skip)]
+    pub is_sand_disk: bool,
+    #[serde(skip)]
+    pub is_parry_skill: bool,
     #[serde(default)]
     pub use_max_charges: [bool; 3],
     #[serde(skip)]
@@ -355,12 +507,34 @@ impl BuildSpec {
 
     pub(crate) fn has_shield(&self) -> bool {
         self.equipped_bases.iter().any(|(slot, id)| {
-            matches!(slot, SlotKind::Shield | SlotKind::WeaponOff) && id.contains("/Shields/")
+            matches!(slot, SlotKind::Shield | SlotKind::WeaponOff)
+                && crate::resolve::equipment::item_category(id)
+                    == Some(crate::resolve::equipment::ItemCategory::Shield)
         })
     }
 
     pub(crate) fn can_hit(&self) -> bool {
         !self.deals_no_hit_damage && !self.deals_no_damage
+    }
+
+    /// True when the selected main skill is directly hosted by its `meta_links` owner.
+    pub(crate) fn is_main_meta_child(&self) -> bool {
+        self.skill_parent.is_none()
+            && !self.skill_detached_from_meta
+            && self
+                .skill_level
+                .as_ref()
+                .is_some_and(|(id, _)| self.meta_links.contains_key(id))
+    }
+
+    /// True when the selected main skill is explicitly detached from an active `meta_links` owner.
+    pub(crate) fn is_detached_from_meta(&self) -> bool {
+        self.skill_detached_from_meta
+            && self.skill_parent.is_none()
+            && self
+                .skill_level
+                .as_ref()
+                .is_some_and(|(id, _)| self.meta_links.contains_key(id))
     }
 
     fn hit_context(&self, skill: TagMask) -> TagMask {
@@ -377,7 +551,7 @@ impl BuildSpec {
             };
         }
         let delivery = T::MELEE | T::PROJECTILE | T::AREA;
-        T(skill.0 & !delivery.0) | (hit & delivery)
+        skill.without(delivery) | (hit & delivery)
     }
 }
 
@@ -434,14 +608,21 @@ impl Default for BuildSpec {
             skill_parent: None,
             skill_quality: 0,
             skill_corrupted: false,
+            skill_detached_from_meta: false,
             corrupted_buffs: BTreeSet::new(),
             skill_set_index: 0,
             linked_supports: Vec::new(),
             linked_support_levels: Vec::new(),
+            linked_group_actives: Vec::new(),
+            linked_group_active_gems: Vec::new(),
+            linked_group_supports: Vec::new(),
             meta_links: BTreeMap::new(),
+            standalone_banners: BTreeMap::new(),
             active_buffs: Vec::new(),
             active_buff_qualities: Vec::new(),
             active_buff_supports: Vec::new(),
+            buff_group_actives: BTreeMap::new(),
+            duplicate_buff_groups: BTreeMap::new(),
             squire_weapons: Vec::new(),
             has_squire: false,
             skill_base_multiplier: None,
@@ -470,6 +651,9 @@ impl Default for BuildSpec {
             hit_rate_override: None,
             life_reserved_groups: Vec::new(),
             radius_jewel_grants: Vec::new(),
+            unique_radius_jewel_sockets: BTreeSet::new(),
+            is_sand_disk: false,
+            is_parry_skill: false,
             use_max_charges: [false; 3],
             boots_gloves_helmet_req_str: 0.0,
             base_chaos_dot_dps: 0.0,
@@ -484,24 +668,38 @@ pub(crate) const PKT_PLAYER: u8 = 1;
 pub(crate) const PKT_MINION: u8 = 2;
 pub(crate) const PKT_SKILL_SRC: u8 = 4;
 pub(crate) const PKT_ACTIVE: u8 = 8;
-const PKT_REJECTED: u8 = 16;
+pub(super) const PKT_REJECTED: u8 = 16;
+// Linked, local or coupled rolls cannot be dismissed for lacking a single target.
+const PKT_GLOBAL_ROLL: u8 = 32;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedBuild {
-    effects: Vec<(SlotKind, u8, usize, BoundEffect)>,
+    pub(super) effects: Vec<(SlotKind, u8, usize, BoundEffect)>,
     pub post_hit: Vec<PluginId>,
     pub action: Option<Action>,
+    pub ambrosia: Option<(f64, f64)>,
     pub limit: Option<f64>,
     pub pack_order: Option<PackOrder>,
     pub shade: Option<Shade>,
-    revival: Option<RevivalSource>,
-    charge_types: TagMask,
-    regulation: bool,
-    required_vars: BTreeSet<ScenarioVar>,
-    buff_conds: BTreeSet<ConditionKey>,
-    buff_vars: BTreeSet<ScenarioVar>,
+    pub(super) revival: Option<RevivalSource>,
+    minion_death_delay: Option<f64>,
+    pub(super) charm_slots: f64,
+    pub(super) charge_types: TagMask,
+    pub(super) regulation: bool,
+    pub(super) required_vars: BTreeSet<ScenarioVar>,
+    pub(super) buff_conds: BTreeSet<ConditionKey>,
+    pub(super) buff_vars: BTreeSet<ScenarioVar>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     pub coverage_gate: CoverageGate,
+}
+
+impl ResolvedBuild {
+    pub(super) fn has_main_frenzy_var_effect(&self) -> bool {
+        self.effects.iter().any(|(_, flags, _, bound)| {
+            flags & PKT_SKILL_SRC != 0
+                && matches!(&bound.op, EffectOp::Mod { tags, .. } if mod_store::uses_frenzy_on_use(tags))
+        })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -513,34 +711,6 @@ pub(crate) struct AddedRangeEntry {
     pub min: f64,
     pub max: f64,
     pub tags: Vec<ModTag>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct ActorInputs {
-    pub settled_weapons: Vec<SettledWeapon>,
-    pub attack_base: Option<Vec<SettledWeapon>>,
-    pub settled_squire_weapons: Vec<SettledWeapon>,
-    pub mods: ModStore,
-}
-
-impl ActorInputs {
-    fn attack_hands(&self) -> &[SettledWeapon] {
-        self.attack_base.as_deref().unwrap_or(&self.settled_weapons)
-    }
-}
-
-#[derive(Debug, Clone, Default)]
-pub(crate) struct SettledWeapon {
-    pub slot: SlotKind,
-    pub unscalable_phys: f64,
-    pub base_min: [f64; 5],
-    pub base_max: [f64; 5],
-    pub local_aps: f64,
-    pub strike_range: f64,
-    pub base_crit_pct: f64,
-    pub lw: LocalWeaponMods,
-    pub ignore_poison_cap: bool,
-    pub base_poison_dps: f64,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -572,6 +742,8 @@ pub(crate) struct HandHit {
     pub ctx: TagMask,
     pub local_aps: f64,
     pub local_bleed_chance: f64,
+    pub local_ignite_spread_dm: f64,
+    pub always_ignite: bool,
     pub ignore_poison_cap: bool,
     pub base_poison_dps: f64,
 }
@@ -593,6 +765,7 @@ pub(crate) struct AilmentsDot {
     pub ignite_dps: f64,
     pub ignite_mult: f64,
     pub ignite_chance: f64,
+    ignite_application: (DamageType, f64, f64),
     pub bleed_dps: f64,
     pub bleed_chance: f64,
     pub poison_dps: f64,
@@ -620,6 +793,7 @@ pub(crate) struct StageOutputs {
     pub actors: ActorInputs,
     pub snapshot: StatSnapshot,
     pub hits: HandHits,
+    pub can_hit: bool,
     pub freeze_buildup: f64,
     pub rates: Rates,
     pub ailments: AilmentsDot,
@@ -629,297 +803,6 @@ pub(crate) struct StageOutputs {
     pub thorns_damage: f64,
     pub melee_range: f64,
     pub combined_dps: f64,
-}
-
-impl StageOutputs {
-    /// Collects user-toggleable scenario conditions and numeric variables referenced by the
-    /// build's resolved effects, active banners, and missing-input diagnostics.
-    pub(crate) fn relevant_inputs(
-        &self,
-        build: &BuildSpec,
-        pack: Option<&crate::GamePack>,
-    ) -> (Vec<ConditionKey>, Vec<ScenarioVar>) {
-        use {ConditionKey as C, ScenarioVar as V};
-        let (mut conds, mut vars) = (BTreeSet::new(), BTreeSet::new());
-
-        const ELEM_AILMENTS: [C; 5] = [
-            C::EnemyIgnited,
-            C::EnemyShocked,
-            C::EnemyFrozen,
-            C::EnemyElectrocuted,
-            C::EnemyElectrocutedByYou,
-        ];
-
-        fn record_var(var: V, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
-            const DERIVED: &[V] = &[
-                V::ConfluxElement,
-                V::FreezeConsumed,
-                V::PlayerLevel,
-                V::PlayerInt,
-                V::PlayerMaxLife,
-                V::PlayerMaxMana,
-                V::CommandSkillsUsedRecently,
-                V::BannerValour,
-                V::CorruptedItems,
-                V::GrandSpectrumCount,
-                V::RedSupportsSocketed,
-                V::GreenSupportsSocketed,
-                V::BlueSupportsSocketed,
-                V::TailwindStacks,
-                V::JaggedEdges,
-                V::SelfCurses,
-            ];
-            match var {
-                V::FrenzyChargesOnUse => {
-                    vars.insert(V::FrenzyCharges);
-                }
-                V::EnemyElementalAilments => conds.extend(ELEM_AILMENTS),
-                v if DERIVED.contains(&v) => {}
-                other => {
-                    vars.insert(other);
-                }
-            }
-        }
-
-        fn record_cond(c: C, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
-            const DERIVED: &[C] = &[
-                C::EnemyCursedByYou,
-                C::UsedMarkRecently,
-                C::WeaponSetOne,
-                C::WeaponSetTwo,
-                C::DualWielding,
-                C::AffectedByHerald,
-                C::AffectedByHeraldAsh,
-                C::AffectedByHeraldIce,
-                C::AffectedByHeraldThunder,
-                C::EnemyInPresence,
-                C::EnemyCloseRange,
-                C::RaisingShield,
-                C::InStealth,
-                C::HelmetArmourGtEvasion,
-                C::HelmetEvasionGtArmour,
-                C::HasRubyEmerald,
-                C::HasEmeraldSapphire,
-                C::HasRubySapphire,
-                C::AffectedByDamagingAilment,
-                C::EnemyChilled,
-                C::EnemyHighAlert,
-                C::TotemActive,
-                C::ConsumedEnduranceChargeRecently,
-            ];
-            let mapped: &[V] = match c {
-                C::MeleeHitEnemyRecently => &[V::SecondsSinceMeleeHit],
-                C::NoNearbyEnemies => &[V::NearbyEnemies],
-                C::PaidLifeCost => &[V::SkillLifeCost, V::MissingLifePct],
-                C::EnemyPoisoned => &[V::PoisonStacksOnEnemy],
-                C::EnemyWasting => &[V::SecondsSinceHitOnTarget],
-                C::HasCharge => &[V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges],
-                C::HighMana | C::Above90PctMana => &[V::MissingManaPct],
-                C::WhileMissingWard => &[V::MissingWardPct],
-                C::AtMaxRage | C::EnragedSkill => &[V::Rage],
-                C::UsedLifeFlaskRecently => &[V::SecondsSinceLifeFlaskUse],
-                C::UsedManaFlaskRecently => &[V::SecondsSinceManaFlaskUse],
-                C::ConsumedPowerChargeRecently => &[V::SecondsSincePowerChargeConsumed],
-                C::ConsumedFrenzyChargeRecently => &[V::SecondsSinceFrenzyChargeConsumed],
-                C::AncestrallyBoosted => &[V::SecondsSinceAncestralBoost],
-                C::UsedFlaskWithin(_) => {
-                    &[V::SecondsSinceLifeFlaskUse, V::SecondsSinceManaFlaskUse]
-                }
-                C::HasStoneSkin => &[V::MountainTeachings, V::SecondsSinceMountainTeaching],
-                C::ArchonActive => &[
-                    V::SecondsSinceSpendingMaxMana,
-                    V::SecondsSinceEsRechargeStart,
-                    V::SecondsSinceArchonLost,
-                ],
-                C::InfusionCollected(DamageType::Fire) => &[V::SecondsSinceFireInfusion],
-                C::InfusionCollected(DamageType::Cold) => &[V::SecondsSinceColdInfusion],
-                C::InfusionCollected(DamageType::Lightning) => &[V::SecondsSinceLightningInfusion],
-                C::InfusionCollected(_) => &[],
-                C::EnemyAffectedByAilment => {
-                    conds.extend(ELEM_AILMENTS);
-                    conds.extend([C::EnemyBleeding, C::BleedAggravated]);
-                    &[V::PoisonStacksOnEnemy, V::EnemyBleedAge]
-                }
-                C::Within(var, seconds) => {
-                    record_var(var, conds, vars);
-                    if seconds >= 4 {
-                        for &(event, recent) in mod_store::RECENT {
-                            if event == var {
-                                record_cond(recent, conds, vars);
-                            }
-                        }
-                    }
-                    &[]
-                }
-                C::MostSupports(V::RedSupportsSocketed) => {
-                    conds.insert(C::MajorityRedSupports);
-                    &[]
-                }
-                C::MostSupports(V::GreenSupportsSocketed) => {
-                    conds.insert(C::MajorityGreenSupports);
-                    &[]
-                }
-                C::MostSupports(V::BlueSupportsSocketed) => {
-                    conds.insert(C::MajorityBlueSupports);
-                    &[]
-                }
-                C::MostSupports(_) => &[],
-                other if DERIVED.contains(&other) => &[],
-                other => {
-                    conds.insert(other);
-                    &[]
-                }
-            };
-            vars.extend(mapped);
-        }
-
-        let record_tags = |tags: &[ModTag], conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>| {
-            use crate::rules::StatRef;
-            for tag in tags {
-                match *tag {
-                    ModTag::Cond(c, _) | ModTag::ScaleWhen(c, _) => record_cond(c, conds, vars),
-                    ModTag::VarThresh { var, .. }
-                    | ModTag::PerVar { var, .. }
-                    | ModTag::During(var) => record_var(var, conds, vars),
-                    ModTag::StatThresh { stat, .. }
-                    | ModTag::PerStat { stat, .. }
-                    | ModTag::InvPerStat { stat }
-                    | ModTag::PercentStat { stat, .. }
-                    | ModTag::BuffGrant(stat) => match stat {
-                        StatRef::CurrentMana => {
-                            vars.insert(V::MissingManaPct);
-                        }
-                        StatRef::CurrentEsPct => {
-                            vars.insert(V::MissingEnergyShieldPct);
-                        }
-                        _ => {}
-                    },
-                    _ => {}
-                }
-            }
-        };
-        let record_expr =
-            |expr: &crate::rules::ValueExpr, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>| {
-                use crate::rules::ValueExpr as E;
-                if let E::Periodic { var, .. }
-                | E::CappedPerVar { var, .. }
-                | E::BasePlusPerVar { var, .. } = *expr
-                {
-                    record_var(var, conds, vars);
-                }
-            };
-        let record_window = |win: Option<&crate::rules::BuffWindow>,
-                             conds: &mut BTreeSet<C>,
-                             vars: &mut BTreeSet<V>| {
-            if let Some(w) = win {
-                for &v in &w.events {
-                    record_var(v, conds, vars);
-                }
-                for c in w.more.map(|(c, _)| c).into_iter().chain(w.fallback) {
-                    record_cond(c, conds, vars);
-                }
-            }
-        };
-
-        for (_, _, _, bound) in &self.resolved.effects {
-            match &bound.op {
-                EffectOp::Mod {
-                    key,
-                    req,
-                    expr,
-                    tags,
-                    ..
-                } => {
-                    match *key {
-                        ModKey::BannerExposure => {
-                            conds.extend([C::BannerPlanted, C::EnemyInBanner]);
-                        }
-                        ModKey::StackLimit if *req == TagMask::TEACHINGS => {
-                            vars.extend([V::MountainTeachings, V::SecondsSinceMountainTeaching]);
-                        }
-                        ModKey::Flag(FlagId::GrantElementalArchon) => {
-                            vars.insert(V::SecondsSinceArchonLost);
-                            if *req == TagMask::MANA || *req == TagMask::NONE {
-                                vars.insert(V::SecondsSinceSpendingMaxMana);
-                            }
-                            if *req == TagMask::ES || *req == TagMask::NONE {
-                                vars.insert(V::SecondsSinceEsRechargeStart);
-                            }
-                        }
-                        ModKey::Flag(FlagId::RunicInflux) => {
-                            vars.insert(V::SecondsSinceRunicInflux);
-                        }
-                        ModKey::Flag(FlagId::Nightguard) => {
-                            vars.insert(V::ReservedNightguard);
-                        }
-                        _ => {}
-                    }
-                    record_tags(tags, &mut conds, &mut vars);
-                    record_expr(expr, &mut conds, &mut vars);
-                }
-                EffectOp::AddDamageRange {
-                    window_ms, tags, ..
-                } => {
-                    record_tags(tags, &mut conds, &mut vars);
-                    record_window(window_ms.as_ref(), &mut conds, &mut vars);
-                }
-                EffectOp::ConvertOrGain {
-                    expr,
-                    window_ms,
-                    tags,
-                    ..
-                } => {
-                    record_tags(tags, &mut conds, &mut vars);
-                    record_expr(expr, &mut conds, &mut vars);
-                    record_window(window_ms.as_ref(), &mut conds, &mut vars);
-                }
-                EffectOp::Plugin { .. } | EffectOp::GemBonus(_) | EffectOp::NoCombatEffect => {}
-            }
-        }
-
-        if let Some(action) = self.resolved.action {
-            action.relevant_inputs(&mut conds, &mut vars);
-        }
-
-        for &var in &self.resolved.required_vars {
-            record_var(var, &mut conds, &mut vars);
-        }
-
-        for entry in &self.resolved.coverage_gate.unsupported {
-            if let Some(field) = entry.reason.strip_prefix("missing_scenario_input:")
-                && let Ok(var) = serde_json::from_str::<V>(&format!("\"{field}\""))
-            {
-                record_var(var, &mut conds, &mut vars);
-            }
-        }
-
-        if self.resolved.pack_order.is_some() {
-            conds.insert(C::PackCommanded);
-            vars.extend([V::MeleeAttacksUsedRecently, V::PriorMeleeAttacks]);
-        }
-
-        for &cond in &self.resolved.buff_conds {
-            record_cond(cond, &mut conds, &mut vars);
-        }
-        for &var in &self.resolved.buff_vars {
-            record_var(var, &mut conds, &mut vars);
-        }
-
-        if let Some(pack) = pack
-            && build.active_buffs.iter().any(|(eff, _)| {
-                pack.buff_set(eff)
-                    .is_some_and(|(_, ss)| crate::resolve::has_ci(&ss.skill_types, "Banner"))
-            })
-        {
-            conds.insert(C::BannerPlanted);
-        }
-
-        if self.snapshot.has_cond(C::EnemyShocked) {
-            vars.insert(V::EnemyShockEffect);
-        }
-
-        (conds.into_iter().collect(), vars.into_iter().collect())
-    }
 }
 
 impl Rates {
@@ -932,17 +815,26 @@ pub(crate) fn area_radius(base_dm: f64, area: f64) -> f64 {
     (base_dm * (area.sqrt() * 100.).floor() / 100.).floor() / 10.
 }
 
-pub(crate) fn evaluate_pipeline(
+fn init_snapshot(
     build: &BuildSpec,
-    registry: &BindingRegistry,
     pack: Option<&crate::GamePack>,
-    mut skills: crate::resolve::SkillInputs,
-) -> StageOutputs {
-    let (mut flasks, conflicts) = flasks::equipped(build, pack);
-    let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut skills.buffs);
-    resolved.coverage_gate.unsupported.extend(conflicts);
-    let ctx = build_skill_ctx(build, None);
+    skills: &crate::resolve::SkillInputs,
+    ctx: TagMask,
+    gate: &mut CoverageGate,
+) -> StatSnapshot {
     let mut initial = StatSnapshot::from_build(build, pack);
+    if skills.is_detonation_hit
+        || (pack.is_none()
+            && crate::resolve::has_ci(&build.active_skill_types, "DetonatesAfterTime")
+            && build.hit_context(ctx).matches(TagMask::AREA, TagMask::SLAM))
+    {
+        initial.conditions.insert(ConditionKey::DetonationHit);
+    }
+    if skills.buffs.iter().filter(|b| b.offering.is_some()).count() >= 2 {
+        initial
+            .conditions
+            .insert(ConditionKey::TwoDifferentActiveOfferings);
+    }
     if ctx.matches(TagMask::CHANNEL, TagMask::NONE)
         || initial.var(ScenarioVar::ChannellingSeconds) > 0.
     {
@@ -952,9 +844,396 @@ pub(crate) fn evaluate_pipeline(
         &skills.buffs,
         &build.scenario,
         &mut initial,
-        &mut resolved.coverage_gate.unsupported,
+        &mut gate.unsupported,
     );
-    let actors = stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial, &skills.buffs);
+    initial
+}
+
+#[derive(Clone, Copy)]
+struct PipelineCtx<'a> {
+    build: &'a BuildSpec,
+    pack: Option<&'a crate::GamePack>,
+    ctx: TagMask,
+}
+
+fn settle_post_survival_bonuses(
+    pctx: PipelineCtx<'_>,
+    resolved: &mut ResolvedBuild,
+    actors: &ActorInputs,
+    snap: &mut StatSnapshot,
+    flasks: &[FlaskReport],
+    skill_use: &mut BTreeMap<String, f64>,
+) {
+    let p = actors.mods.view(TargetSel::Player, snap);
+    if !p.flag(FlagId::CannotUseCharms, TagMask::NONE) {
+        let mana = p.base(ModKey::CharmRecovery, TagMask::MANA);
+        if mana > 0. {
+            skill_use.insert("mana_on_charm_use".into(), mana);
+        }
+    }
+    let revive_life = p.base(ModKey::MinionReviveRecovery, TagMask::LIFE);
+    if revive_life > 0. {
+        skill_use.insert("life_on_minion_revive".into(), revive_life);
+    }
+    if !snap.inhibited {
+        flasks::apply_ambrosia(
+            resolved.ambrosia,
+            flasks,
+            pctx.pack,
+            snap,
+            skill_use,
+            &mut resolved.coverage_gate,
+        );
+    }
+    if let Some(delay) = resolved.minion_death_delay {
+        skill_use.insert("minion_death_delay_seconds".into(), delay);
+    }
+    if matches!(resolved.revival, Some(RevivalSource::Active))
+        && let Some(seconds) = actors.mods.view(TargetSel::Minion, snap).first_revive()
+    {
+        skill_use.insert(
+            "minion_first_revive".into(),
+            seconds + resolved.minion_death_delay.unwrap_or_default(),
+        );
+    }
+    actors
+        .mods
+        .view(TargetSel::AlliesInPresence, snap)
+        .presence_grants(pctx.build.ally_armour, skill_use);
+    snap.exposures = actors.mods.view(TargetSel::Player, snap).exposures(
+        pctx.ctx,
+        pctx.build.scenario.enemy_exposures,
+        None,
+        |name, v| {
+            skill_use.insert(name.into(), v);
+        },
+    );
+}
+
+fn settle_combo_spent(
+    actors: &ActorInputs,
+    snap: &mut StatSnapshot,
+    ctx: TagMask,
+    skill_use: &mut BTreeMap<String, f64>,
+) {
+    if !ctx.matches(TagMask::COMBO, TagMask::NONE) {
+        return;
+    }
+    let p = actors.mods.view(TargetSel::Player, snap);
+    let cost = p.base(ModKey::UseThreshold, TagMask::COMBO);
+    let cap = p.base(ModKey::ComboLimit, TagMask::COMBO);
+    // A successful finisher always pays its requirement. Variable spenders
+    // reset only the Combo actually available, up to their own maximum.
+    let spent = if cost > 0. {
+        cost
+    } else {
+        snap.var(ScenarioVar::Combo).floor().clamp(0., cap)
+    };
+    snap.vars.insert(ScenarioVar::Combo, spent);
+    if cost > 0. || cap > 0. {
+        skill_use.insert("combo_consumed".into(), spent);
+    }
+}
+
+fn settle_barrage_and_ash(
+    build: &BuildSpec,
+    actors: &ActorInputs,
+    snap: &mut StatSnapshot,
+    ctx: TagMask,
+) {
+    let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
+    let barrageable = has("Barrageable")
+        && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
+        && (ctx.matches(TagMask::BOW, TagMask::NONE) || (has("Spear") && has("Projectile")));
+    snap.barrage_repeats = if barrageable {
+        let p = actors.mods.view(TargetSel::Player, snap);
+        (p.base(ModKey::BarrageRepeats, ctx) + snap.barrage_repeats).max(0.)
+    } else {
+        0.
+    };
+    let all_exerted = ctx.matches(TagMask::ATTACK, TagMask::NONE)
+        && actors
+            .mods
+            .view(TargetSel::Player, snap)
+            .flag(FlagId::AllAttacksExerted, TagMask::NONE);
+    if snap.barrage_repeats > 0. || all_exerted {
+        snap.conditions.insert(ConditionKey::EmpoweredAttack);
+    }
+    if build.can_hit() && !snap.inhibited {
+        let ash = actors
+            .mods
+            .view(TargetSel::Player, snap)
+            .base(ModKey::CoverInAshDuration, ctx);
+        if ash > 0. && snap.after_hit(ash * snap.debuff_duration) {
+            snap.conditions.insert(ConditionKey::EnemyCoveredInAsh);
+        }
+    }
+}
+
+fn settle_impact(
+    build: &BuildSpec,
+    actors: &ActorInputs,
+    snap: &StatSnapshot,
+    ctx: TagMask,
+    skill_use: &mut BTreeMap<String, f64>,
+    gate: &mut CoverageGate,
+) -> projectiles::Impact {
+    let player = actors.mods.view(TargetSel::Player, snap);
+    let hands = actors.attack_hands();
+    let has_local_chain = build.spell_base.is_none()
+        && build.attack_base.is_none()
+        && ctx.matches(TagMask::ATTACK | TagMask::PROJECTILE, TagMask::NONE)
+        && hands.iter().any(|w| w.lw.attack_chain_chance != 0.);
+    if !has_local_chain {
+        return player.impact(ctx, &build.scenario, skill_use, gate);
+    }
+    let mut primary = None;
+    let mut impossible = false;
+    for w in hands {
+        let hand_ctx = build_skill_ctx(build, Some(w.slot));
+        let mut row = BTreeMap::new();
+        let mut hand_gate = CoverageGate::default();
+        let impact = player
+            .with_local_chain_chance(w.lw.attack_chain_chance)
+            .impact(hand_ctx, &build.scenario, &mut row, &mut hand_gate);
+        impossible |= !hand_gate.unsupported.is_empty();
+        if w.slot == SlotKind::WeaponOff && hands.len() > 1 {
+            if let Some(chain) = row.get("chain_chance_pct").copied() {
+                skill_use.insert("off_hand_chain_chance_pct".into(), chain);
+            }
+        } else {
+            skill_use.extend(row);
+            primary = Some(impact);
+        }
+    }
+    if impossible {
+        gate.unsupported
+            .log0("scenario", "projectile", "impossible_projectile_path");
+    }
+    primary.unwrap_or_default()
+}
+
+fn settle_pre_hit_state(
+    pctx: PipelineCtx<'_>,
+    resolved: &mut ResolvedBuild,
+    actors: &ActorInputs,
+    snap: &mut StatSnapshot,
+    flasks: &mut [FlaskReport],
+    skill_use: &mut BTreeMap<String, f64>,
+) -> Option<f64> {
+    let (build, ctx) = (pctx.build, pctx.ctx);
+    if let Some(Action::Flame(_)) = resolved.action {
+        let n = snap.var(ScenarioVar::SacrificialFlames);
+        snap.vars.insert(ScenarioVar::SacrificialFlames, n + 1.);
+    }
+    settle_combo_spent(actors, snap, ctx, skill_use);
+    snap.consume_charges(
+        &actors.mods,
+        ctx,
+        &build.active_skill_types,
+        resolved,
+        skill_use,
+    );
+    let uses_weapon = build.spell_base.is_none() && actors.attack_base.is_none();
+    snap.ancestral_boost(
+        actors,
+        uses_weapon,
+        ctx,
+        &build.active_skill_types,
+        skill_use,
+    );
+    snap.vampiric_boost(
+        actors,
+        uses_weapon,
+        ctx,
+        &build.active_skill_types,
+        skill_use,
+    );
+    settle_barrage_and_ash(build, actors, snap, ctx);
+
+    let player = actors.mods.view(TargetSel::Player, snap);
+    player.event_rewards(ctx, build, skill_use);
+    if let Some((id, _)) = &build.skill_level {
+        player.kill_charges(id, flasks, skill_use);
+    }
+    snap.impact = settle_impact(
+        build,
+        actors,
+        snap,
+        ctx,
+        skill_use,
+        &mut resolved.coverage_gate,
+    );
+
+    let rage_left = snap.check_requirements(&actors.mods);
+    let player = actors.mods.view(TargetSel::Player, snap);
+    if let Some(limit) = resolved.limit
+        && ctx.matches(TagMask::SLAM | TagMask::FISSURE, TagMask::NONE)
+        && let Some(&raw) = snap.vars.get(&ScenarioVar::EarthenPillars)
+    {
+        let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
+        let max_pillars = player.skill_limit(skill_tags, limit);
+        snap.vars.insert(
+            ScenarioVar::EarthenPillars,
+            raw.floor().clamp(0., max_pillars),
+        );
+    }
+    let player = actors.mods.view(TargetSel::Player, snap);
+    let det_base = player.base(ModKey::DetonationTime, ctx);
+    if det_base > 0. {
+        snap.detonation_time = det_base * player.mult(ModKey::DetonationTime, ctx);
+        if snap.detonation_time > 0. {
+            skill_use.insert("detonation_time_seconds".into(), snap.detonation_time);
+        }
+    }
+    rage_left
+}
+
+fn compute_melee_range(
+    build: &BuildSpec,
+    actors: &ActorInputs,
+    player: ModView<'_>,
+    ctx: TagMask,
+    skill_use: &mut BTreeMap<String, f64>,
+) -> f64 {
+    let mut melee_range = player.base(ModKey::MeleeRange, ctx).max(0.);
+    for hand in actors.attack_hands().iter().filter(|w| w.strike_range > 0.) {
+        let tags = build_skill_ctx(build, Some(hand.slot)) | TagMask::MELEE;
+        let range = (hand.strike_range + player.base(ModKey::MeleeRange, tags)).max(0.);
+        melee_range = melee_range.max(range);
+        let id = if hand.slot == SlotKind::WeaponMain {
+            "main_strike_range_m"
+        } else {
+            "off_strike_range_m"
+        };
+        skill_use.insert(id.into(), range / 10.);
+    }
+    melee_range
+}
+
+fn report_melee_splash(
+    pctx: PipelineCtx<'_>,
+    actors: &ActorInputs,
+    snap: &StatSnapshot,
+    hits: &HandHits,
+    rates: &Rates,
+    (hit_dps, scale): (f64, f64),
+    skill_use: &mut BTreeMap<String, f64>,
+) {
+    let (build, ctx) = (pctx.build, pctx.ctx);
+    let player = actors.mods.view(TargetSel::Player, snap);
+    if !player.flag(FlagId::MeleeSplash, ctx)
+        || build.spell_base.is_some()
+        || ctx.intersects(TagMask::BOW | TagMask::CROSSBOW)
+        || !build.can_hit()
+    {
+        return;
+    }
+    let targets = snap
+        .var(ScenarioVar::NearbySecondaryEnemies)
+        .floor()
+        .max(0.);
+    let area = player.mult(ModKey::AreaOfEffect, ctx | TagMask::AREA);
+    skill_use.insert("splash_radius_m".into(), area_radius(15., area));
+    skill_use.insert("splash_targets".into(), targets);
+    let dps = if targets == 0. || hits.hands.is_empty() {
+        0.
+    } else if build.hit_context(ctx).matches(TagMask::AREA, TagMask::NONE) {
+        hit_dps
+    } else {
+        rates.damage_per_second(actors.attack_hands().iter().map(|w| {
+            resolve_5elem_hit(
+                build,
+                actors,
+                snap,
+                w,
+                build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA,
+                scale,
+                None,
+            )
+            .avg_hit
+        }))
+    };
+    skill_use.insert("splash_secondary_dps".into(), dps * targets);
+}
+
+fn finalize_combined_dps(
+    build: &BuildSpec,
+    hits: &HandHits,
+    player: ModView<'_>,
+    hit_dps: f64,
+    ailments: &AilmentsDot,
+    skill_use: &mut BTreeMap<String, f64>,
+    gate: &mut CoverageGate,
+) -> f64 {
+    let mut raw_dps = hit_dps
+        + ailments.ignite_dps
+        + ailments.bleed_dps
+        + ailments.poison_dps
+        + ailments.skill_dot_dps;
+    let skill_ctx = hits.skill_ctx;
+    let cull = if player.flag(FlagId::CullingStrike, skill_ctx) {
+        1.
+    } else if player.flag(FlagId::CritCullingStrike, skill_ctx) {
+        hits.mean(|h| h.crit_chance, 0.)
+    } else {
+        0.
+    };
+    if cull > 0. && build.can_hit() && hit_dps > 0. {
+        let threshold = (player.snap.base_cull_threshold()
+            * player.mult(ModKey::CullThreshold, skill_ctx))
+        .clamp(0., 100.);
+        skill_use.insert("cull_threshold_pct".into(), threshold);
+        if cull * threshold < 100. {
+            raw_dps /= 1. - cull * threshold / 100.;
+        } else {
+            gate.unsupported
+                .log0("calc", "cull_threshold", "invalid_cull_threshold");
+        }
+    }
+    if raw_dps.is_finite() {
+        raw_dps
+    } else {
+        gate.unsupported
+            .log0("calc", "combined_dps", "non_finite_metric");
+        0.0
+    }
+}
+
+pub(crate) fn evaluate_pipeline(
+    build: &BuildSpec,
+    registry: &BindingRegistry,
+    pack: Option<&crate::GamePack>,
+    mut skills: crate::resolve::SkillInputs,
+) -> StageOutputs {
+    let (mut flasks, conflicts) = flasks::equipped(build, pack);
+    let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut skills.buffs);
+    resolved.coverage_gate.unsupported.extend(conflicts);
+
+    let ctx = build_skill_ctx(build, None);
+    let pctx = PipelineCtx { build, pack, ctx };
+    let mut initial = init_snapshot(build, pack, &skills, ctx, &mut resolved.coverage_gate);
+    // Reuse validated equipment so flasks and ambiguous charm slots cannot grant life.
+    initial.equipped_charms = flasks
+        .iter()
+        .filter(|f| f.slot == SlotKind::Charm)
+        .count()
+        .min(6) as f64;
+    // A charm still occupies its slot when its rolls cannot be attributed.
+    let occupied = build
+        .equipped_bases
+        .iter()
+        .filter(|(slot, id)| {
+            *slot == SlotKind::Charm
+                && pack.is_none_or(|p| {
+                    p.base_item(id)
+                        .is_some_and(|b| crate::resolve::base_fits_slot(*slot, b))
+                })
+        })
+        .count();
+    initial.empty_charm_slots = (resolved.charm_slots.clamp(0., 6.) - occupied as f64).max(0.);
+    let actors =
+        actors::stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial, &skills.buffs);
     if let Some(hand) = actors
         .settled_weapons
         .iter()
@@ -963,14 +1242,32 @@ pub(crate) fn evaluate_pipeline(
         initial.main_hand_damage =
             std::array::from_fn(|i| (hand.base_min[i] + hand.base_max[i]) * 0.5);
     }
+
     let (mut survival, mut snap, mut flasks) = survival::evaluate_survival(
         build,
         &actors,
         initial,
         flasks,
         &skills,
+        resolved.shade,
         &mut resolved.coverage_gate,
     );
+    snap.max_ward = survival.max_ward;
+
+    if let Some((_, recoup)) = skills.active_companion
+        && let Some(redirect) = &survival.companion_redirect
+        && build
+            .skill_level
+            .as_ref()
+            .is_some_and(|(id, _)| id == &redirect.skill_id)
+    {
+        resolved
+            .buff_vars
+            .insert(ScenarioVar::MissingCompanionLifePct);
+        redirect.report(recoup, &mut resolved.coverage_gate, |k, v| {
+            snap.skill_use.insert(k.into(), v);
+        });
+    }
     let buffs = skills.buffs;
     let mut buff_stats = BTreeMap::new();
     for buff in &buffs {
@@ -1000,24 +1297,17 @@ pub(crate) fn evaluate_pipeline(
         ctx,
         &mut resolved.coverage_gate,
     );
+
     let mut skill_use = std::mem::take(&mut snap.skill_use);
-    if matches!(resolved.revival, Some(RevivalSource::Active))
-        && let Some(seconds) = actors.mods.view(TargetSel::Minion, &snap).first_revive()
-    {
-        skill_use.insert("minion_first_revive".into(), seconds);
-    }
-    actors
-        .mods
-        .view(TargetSel::AlliesInPresence, &snap)
-        .presence_grants(build.ally_armour, &mut skill_use);
-    snap.exposures = actors.mods.view(TargetSel::Player, &snap).exposures(
-        ctx,
-        build.scenario.enemy_exposures,
-        None,
-        |name, v| {
-            skill_use.insert(name.into(), v);
-        },
+    settle_post_survival_bonuses(
+        pctx,
+        &mut resolved,
+        &actors,
+        &mut snap,
+        &flasks,
+        &mut skill_use,
     );
+
     let mut controls = TagMask::NONE;
     // All debuffs are settled. Evaluate secondary hits before the main projectile path.
     for buff in &buffs {
@@ -1040,67 +1330,24 @@ pub(crate) fn evaluate_pipeline(
         ctx,
         &mut resolved.coverage_gate,
     );
-    if let Some(Action::Flame(_)) = resolved.action {
-        let n = snap.var(ScenarioVar::SacrificialFlames);
-        snap.vars.insert(ScenarioVar::SacrificialFlames, n + 1.);
-    }
-    if ctx.matches(TagMask::COMBO, TagMask::NONE) {
-        let p = actors.mods.view(TargetSel::Player, &snap);
-        let cost = p.base(ModKey::UseThreshold, TagMask::COMBO);
-        let cap = p.base(ModKey::ComboLimit, TagMask::COMBO);
-        // A successful finisher always pays its requirement. Variable spenders
-        // reset only the Combo actually available, up to their own maximum.
-        let spent = if cost > 0. {
-            cost
-        } else {
-            snap.var(ScenarioVar::Combo).floor().clamp(0., cap)
-        };
-        snap.vars.insert(ScenarioVar::Combo, spent);
-        if cost > 0. || cap > 0. {
-            skill_use.insert("combo_consumed".into(), spent);
-        }
-    }
-    snap.consume_charges(&actors.mods, &build.active_skill_types, &resolved);
-    snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, &mut skill_use);
-    let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
-    snap.barrage_repeats = if has("Barrageable")
-        && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
-        && (ctx.matches(TagMask::BOW, TagMask::NONE) || has("Spear") && has("Projectile"))
-    {
-        let p = actors.mods.view(TargetSel::Player, &snap);
-        (p.base(ModKey::BarrageRepeats, ctx) + snap.barrage_repeats).max(0.)
-    } else {
-        0.
-    };
-    if snap.barrage_repeats > 0.
-        || (ctx.matches(TagMask::ATTACK, TagMask::NONE)
-            && actors
-                .mods
-                .view(TargetSel::Player, &snap)
-                .flag(FlagId::AllAttacksExerted, TagMask::NONE))
-    {
-        snap.conditions.insert(ConditionKey::EmpoweredAttack);
-    }
-    let player = actors.mods.view(TargetSel::Player, &snap);
-    player.event_rewards(ctx, build, &mut skill_use);
-    if let Some((id, _)) = &build.skill_level {
-        player.kill_charges(id, &mut flasks, &mut skill_use);
-    }
-    snap.impact = player.impact(
-        ctx,
-        &build.scenario,
+
+    let rage_left = settle_pre_hit_state(
+        pctx,
+        &mut resolved,
+        &actors,
+        &mut snap,
+        &mut flasks,
         &mut skill_use,
-        &mut resolved.coverage_gate,
     );
-    let rage_left = snap.check_requirements(&actors.mods);
+
     let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
     let usage = SkillUse::new(
+        build,
         &resolved,
         actors.mods.view(TargetSel::Player, &snap),
         &snap,
         skill_tags,
         skill_use.get("ward_cost").copied(),
-        build.scenario.enemy_ailment_threshold,
         &survival,
     );
     let hits = stage3_hand_hits(
@@ -1112,22 +1359,33 @@ pub(crate) fn evaluate_pipeline(
         ctx,
         &mut skill_use,
     );
+    let player = actors.mods.view(TargetSel::Player, &snap);
+    let dual_wield_mode = if build.dual_wield_mode == DualWieldMode::Simultaneous
+        || (snap.dual_wielding
+            && snap.has_cond(ConditionKey::Ambushing)
+            && player.flag(FlagId::SimultaneousWhenAmbushing, hits.skill_ctx))
+    {
+        DualWieldMode::Simultaneous
+    } else {
+        DualWieldMode::Alternating
+    };
     let rates = stage4_rates(
         build,
         &actors,
         &snap,
         &hits,
+        dual_wield_mode,
         &mut skill_use,
-        &mut resolved.coverage_gate,
+        &mut resolved,
     );
+
     // A single use has a known hit even when its trigger frequency is unknown.
-    let hands_per_use = match build.dual_wield_mode {
+    let hands_per_use = match dual_wield_mode {
         DualWieldMode::Alternating => 1.,
         DualWieldMode::Simultaneous => hits.hands.len() as f64,
     };
     let average =
         std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
-    let player = actors.mods.view(TargetSel::Player, &snap);
     for buff in &buffs {
         let row = buff_stats.get_mut(&buff.id).expect("settled buff");
         buff.timing(player, rates.empowered_attack_ms, row);
@@ -1138,6 +1396,7 @@ pub(crate) fn evaluate_pipeline(
     let main = player.controls(
         ctx,
         average,
+        hands_per_use * hits.mean(|h| player.pin_damage(ctx, &h.dealt), 0.),
         build.can_hit() || build.chill_basis > 0.,
         &mut skill_use,
     );
@@ -1146,37 +1405,18 @@ pub(crate) fn evaluate_pipeline(
     if cold > 0. {
         freeze_buildup *= player.contribution(ctx, TagMask::FREEZE, average) / cold;
     }
-    // A buildup bonus cannot enable a damage type by itself. A link needs its own hit.
-    let mut rejected = None;
-    for (_, flags, group, effect) in &resolved.effects {
-        if let EffectOp::Mod {
-            key: ModKey::Buildup | ModKey::AilmentDuration,
-            target: TargetSel::Player | TargetSel::SupportedSkill,
-            req: kind @ (TagMask::PIN | TagMask::ELECTROCUTE),
-            ..
-        } = effect.op
-            && flags & (PKT_PLAYER | PKT_MINION | PKT_REJECTED) == PKT_PLAYER
-        {
-            let sources = if flags & PKT_SKILL_SRC != 0 {
-                main
-            } else {
-                main | controls
-            };
-            if sources & kind == TagMask::NONE {
-                let source = (&effect.instance_id, group);
-                if rejected != Some(source) {
-                    resolved
-                        .coverage_gate
-                        .reject(effect, "missing_control_source");
-                    rejected = Some(source);
-                }
-            }
-        }
-    }
+    ailments::validate_control_sources(
+        &resolved.effects,
+        main,
+        controls,
+        &mut resolved.coverage_gate,
+    );
+
     let ailments =
         ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates, &mut skill_use);
     let minion =
         minions::evaluate_minion(build, &actors, &snap, resolved.pack_order, &mut skill_use);
+
     let hit_dps = rates.damage_per_second(hits.hands.iter().map(|h| h.sequence_damage));
     let scale = build.skill_base_multiplier.unwrap_or(1.).max(0.) * usage.damage;
     skill_use.extend(usage.report(rates.combined_aps, rage_left));
@@ -1185,99 +1425,51 @@ pub(crate) fn evaluate_pipeline(
     };
     rates.cooldown.report("interval_seconds", &mut put);
     player.glory(ctx, put);
+    let ready_mult = actors.readied_stance_penalty_mult();
     if let Some(&(base, _)) = resolved.active_skill_stats.get(ACTION_MOVEMENT) {
+        let local_mult = if skill_tags.contains(TagMask::READIED_STANCE) {
+            ready_mult.unwrap_or(1.)
+        } else {
+            1.
+        };
         skill_use.insert(
             "opening_movement_speed_pct".into(),
-            player.opening_speed(skill_tags, survival.movement_speed, base),
+            player.opening_speed(skill_tags, survival.movement_speed, base * local_mult),
         );
     }
-    let mut melee_range = player.base(ModKey::MeleeRange, ctx).max(0.);
-    for hand in actors.attack_hands().iter().filter(|w| w.strike_range > 0.) {
-        let tags = build_skill_ctx(build, Some(hand.slot)) | TagMask::MELEE;
-        let range = (hand.strike_range + player.base(ModKey::MeleeRange, tags)).max(0.);
-        melee_range = melee_range.max(range);
-        let id = if hand.slot == SlotKind::WeaponMain {
-            "main_strike_range_m"
-        } else {
-            "off_strike_range_m"
-        };
-        skill_use.insert(id.into(), range / 10.);
-    }
-    if player.flag(FlagId::MeleeSplash, ctx)
-        && build.spell_base.is_none()
-        && (ctx & (TagMask::BOW | TagMask::CROSSBOW)).0 == 0
-        && build.can_hit()
+    if let Some(mult) = ready_mult
+        && !skill_tags.contains(TagMask::READIED_STANCE)
+        && let Some(stance) = pack.and_then(|p| p.primary_skill_set("ReadiedStancePlayer"))
     {
-        let targets = snap
-            .var(ScenarioVar::NearbySecondaryEnemies)
-            .floor()
-            .max(0.);
-        let area = player.mult(ModKey::AreaOfEffect, ctx | TagMask::AREA);
-        skill_use.insert("splash_radius_m".into(), area_radius(15., area));
-        skill_use.insert("splash_targets".into(), targets);
-        let dps = if targets == 0. || hits.hands.is_empty() {
-            0.
-        } else if build.hit_context(ctx).matches(TagMask::AREA, TagMask::NONE) {
-            hit_dps
-        } else {
-            rates.damage_per_second(actors.attack_hands().iter().map(|w| {
-                resolve_5elem_hit(
-                    build,
-                    &actors,
-                    &snap,
-                    w,
-                    build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA,
-                    scale,
-                    None,
-                )
-                .avg_hit
-            }))
-        };
-        skill_use.insert("splash_secondary_dps".into(), dps * targets);
+        skill_use.insert(
+            "readied_stance_movement_speed_pct".into(),
+            player.opening_speed(
+                TagMask::CHANNEL | TagMask::READIED_STANCE,
+                survival.movement_speed,
+                stance.constant(ACTION_MOVEMENT) * mult,
+            ),
+        );
     }
-    let mut raw_dps = hit_dps
-        + ailments.ignite_dps
-        + ailments.bleed_dps
-        + ailments.poison_dps
-        + ailments.skill_dot_dps;
-    let skill_ctx = hits.skill_ctx;
-    let cull = if player.flag(FlagId::CullingStrike, skill_ctx) {
-        1.
-    } else if player.flag(FlagId::CritCullingStrike, skill_ctx) {
-        hits.mean(|h| h.crit_chance, 0.)
-    } else {
-        0.
-    };
-    if cull > 0. && build.can_hit() && hit_dps > 0. {
-        let threshold = if snap.has_cond(ConditionKey::EnemyRare) {
-            snap.constants.culling_strike_rare_threshold
-        } else if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
-            snap.constants.culling_strike_unique_threshold
-        } else if snap.has_cond(ConditionKey::EnemyMagic) {
-            snap.constants.culling_strike_magic_threshold
-        } else {
-            snap.constants.culling_strike_normal_threshold
-        } * player.mult(ModKey::CullThreshold, skill_ctx);
-        skill_use.insert("cull_threshold_pct".into(), threshold);
-        if threshold < 100. {
-            raw_dps /= 1. - cull * threshold / 100.;
-        } else {
-            resolved.coverage_gate.unsupported.log0(
-                "calc",
-                "cull_threshold",
-                "invalid_cull_threshold",
-            );
-        }
-    }
-    let combined_dps = if raw_dps.is_finite() {
-        raw_dps
-    } else {
-        resolved
-            .coverage_gate
-            .unsupported
-            .log0("calc", "combined_dps", "non_finite_metric");
-        0.0
-    };
+    let melee_range = compute_melee_range(build, &actors, player, ctx, &mut skill_use);
+    report_melee_splash(
+        pctx,
+        &actors,
+        &snap,
+        &hits,
+        &rates,
+        (hit_dps, scale),
+        &mut skill_use,
+    );
+    let combined_dps = finalize_combined_dps(
+        build,
+        &hits,
+        player,
+        hit_dps,
+        &ailments,
+        &mut skill_use,
+        &mut resolved.coverage_gate,
+    );
+    resolved.coverage_gate.partition_excluded();
 
     StageOutputs {
         skill_use,
@@ -1289,6 +1481,7 @@ pub(crate) fn evaluate_pipeline(
         actors,
         snapshot: snap,
         hits,
+        can_hit: build.can_hit(),
         rates,
         ailments,
         survival,
@@ -1299,6 +1492,253 @@ pub(crate) fn evaluate_pipeline(
     }
 }
 
+#[derive(Default)]
+struct ResolveAcc {
+    action: Option<Action>,
+    ambrosia: Option<(f64, f64)>,
+    limit: Option<f64>,
+    pack_order: Option<PackOrder>,
+    shade: Option<Shade>,
+    revival: Option<RevivalSource>,
+    minion_death_delay: Option<f64>,
+    charm_slots: f64,
+}
+
+#[derive(Clone, Copy)]
+struct LocalBind<'a> {
+    build: &'a BuildSpec,
+    pack: Option<&'a crate::GamePack>,
+    pkt: &'a SourcePacket,
+    slot: SlotKind,
+    pkt_flags: u8,
+    count: Option<&'a str>,
+    item: Option<usize>,
+    targets_corpses: bool,
+}
+
+impl ResolveAcc {
+    fn bind_local_stat(
+        &mut self,
+        ctx: LocalBind<'_>,
+        flasks: &mut [flasks::Equipped],
+        buffs: &mut [buffs::BuffInput],
+        stat: &crate::types::StatSlot,
+    ) -> bool {
+        if ctx.count == Some(stat.stat_id.as_str()) {
+            self.limit = Some(stat.value);
+            return true;
+        }
+        if stat.stat_id == Shade::LIFE
+            && ctx.pkt_flags & PKT_ACTIVE != 0
+            && let Some(life) = ctx.pkt.unique_value(Shade::LIFE)
+            && let Some(source) = Shade::new(&ctx.build.active_skill_types, life)
+        {
+            self.shade = Some(source);
+            return true;
+        }
+        if stat.stat_id == "support_last_gasp_duration_ms"
+            && ctx.pkt_flags & PKT_SKILL_SRC != 0
+            && stat.value > 0.
+            && ctx.build.minion.as_ref().is_some_and(|m| !m.is_secondary)
+        {
+            let delay = stat.value / 1000.;
+            self.minion_death_delay = Some(self.minion_death_delay.unwrap_or(0.0_f64).max(delay));
+            if let Some(b) = buffs.iter_mut().find(|b| b.is_active_pack(ctx.build)) {
+                b.local.death_delay = b.local.death_delay.max(delay);
+            }
+            return true;
+        }
+        if stat.stat_id == "is_resummoning_minion"
+            && stat.value == 1.
+            && ctx.pkt_flags & PKT_ACTIVE != 0
+            && ["CreatesMinion", "Persistent"]
+                .iter()
+                .all(|t| crate::resolve::has_ci(&ctx.build.active_skill_types, t))
+        {
+            self.revival = Some(RevivalSource::Active);
+            return true;
+        }
+        if stat.stat_id == PACKLEADER
+            && stat.value == 1.
+            && ctx.slot == SlotKind::Armour
+            && ctx.pkt_flags == PKT_PLAYER
+            && self.pack_order.is_none()
+            && buffs.iter().any(|b| b.pack.is_some())
+            && let Some(order) = ctx
+                .pack
+                .and_then(|p| PackOrder::from_item(p, &ctx.build.scenario))
+        {
+            self.pack_order = Some(order);
+            return true;
+        }
+        let charm_slot_ok = match stat.stat_id.as_str() {
+            "num_charm_slots" => ctx.pkt_flags & (PKT_PLAYER | PKT_SKILL_SRC) == PKT_PLAYER,
+            "local_charm_slots" | "local_additional_charm_slots" => {
+                ctx.pkt_flags & (PKT_PLAYER | PKT_SKILL_SRC) == PKT_PLAYER
+                    && mod_store::is_belt_packet(ctx.pkt, ctx.slot, ctx.pack.is_some())
+            }
+            _ => false,
+        };
+        if charm_slot_ok {
+            self.charm_slots += stat.value;
+            return true;
+        }
+        ctx.pkt_flags & PKT_PLAYER != 0
+            && (ctx.item.is_some_and(|i| flasks[i].bind(stat))
+                || flasks::bind_use(flasks, stat, ctx.targets_corpses)
+                || buffs.iter_mut().any(|b| b.bind_global(stat)))
+    }
+
+    fn bind_plugin_effect(
+        &mut self,
+        build: &BuildSpec,
+        pkt_flags: u8,
+        id: PluginId,
+        stage: StageId,
+        eff: &BoundEffect,
+        post_hit: &mut Vec<PluginId>,
+    ) -> bool {
+        if stage == StageId::PostHit && id == PluginId::DarkEffigyTargetCount {
+            post_hit.push(id);
+            return true;
+        }
+        if stage == StageId::PostPools
+            && id == PluginId::Ambrosia
+            && self.ambrosia.is_none()
+            && let Some(amb) = bind_ambrosia(build, pkt_flags, &eff.slot_values)
+        {
+            self.ambrosia = Some(amb);
+            return true;
+        }
+        if stage == StageId::PostPools
+            && pkt_flags & PKT_ACTIVE != 0
+            && self.action.is_none()
+            && let Some(bound) = Action::bind(id, &eff.slot_values)
+        {
+            self.action = Some(bound);
+            return true;
+        }
+        false
+    }
+}
+
+fn initial_revival_source(
+    build: &BuildSpec,
+    pack: Option<&crate::GamePack>,
+    buffs: &[buffs::BuffInput],
+) -> Option<RevivalSource> {
+    if build.minion.as_ref().is_some_and(|m| m.is_squire)
+        && pack
+            .and_then(|p| p.primary_skill_set("SquireCompanionPlayer"))
+            .is_some_and(|set| crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion"))
+    {
+        return Some(RevivalSource::Active);
+    }
+    if buffs.iter().any(|b| b.pack.is_some()) {
+        return Some(RevivalSource::Pack);
+    }
+    // A non-selected, enabled summon still uses the shared revival timer. It grants no actor stats.
+    let pack = pack?;
+    let revives = |set: &crate::SkillStatSetRecord| {
+        !set.is_support
+            && set.pack_member.is_none()
+            && crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion")
+            && ["CreatesMinion", "Persistent"]
+                .iter()
+                .all(|kind| crate::resolve::has_ci(&set.skill_types, kind))
+    };
+    (build.minion.is_none()
+        && build
+            .socketed_skills
+            .iter()
+            .filter_map(|id| pack.primary_skill_set(id))
+            .any(revives))
+    .then_some(RevivalSource::Active)
+}
+
+fn default_packet_flags(build: &BuildSpec, is_sup: bool, pkt: &SourcePacket) -> u8 {
+    let flag = |on, f| if on { f } else { 0 };
+    if is_sup {
+        PKT_SKILL_SRC
+            | flag(!build.deals_no_damage, PKT_PLAYER)
+            | flag(
+                build.minion.as_ref().is_some_and(|m| !m.is_secondary),
+                PKT_MINION,
+            )
+    } else if pkt.instance_id.is_squire() {
+        flag(
+            build.minion.as_ref().is_some_and(|m| m.is_squire),
+            PKT_MINION,
+        )
+    } else {
+        PKT_PLAYER
+            | flag(
+                matches!(pkt.domain, SourceDomain::Skill { .. }),
+                PKT_SKILL_SRC,
+            )
+    }
+}
+
+fn expand_wildwood(
+    slot: SlotKind,
+    pkt_flags: u8,
+    empowered: bool,
+    pkt: &SourcePacket,
+    pack: Option<&crate::GamePack>,
+    flasks: &[flasks::Equipped],
+) -> Option<SourcePacket> {
+    if slot != SlotKind::Armour || pkt_flags != PKT_PLAYER || empowered {
+        return None;
+    }
+    let charms = flasks
+        .iter()
+        .filter(|f| f.slot == SlotKind::Charm)
+        .map(|f| (f.id, f.charm.and_then(|c| c.unique)));
+    pack.and_then(|p| crate::plugins::wildwood::expand(pkt, p, charms))
+}
+
+fn bind_ambrosia(
+    build: &BuildSpec,
+    pkt_flags: u8,
+    slots: &[crate::types::StatSlot],
+) -> Option<(f64, f64)> {
+    let eligible = pkt_flags & PKT_SKILL_SRC != 0
+        && pkt_flags & PKT_PLAYER != 0
+        && !build.deals_no_damage
+        && crate::resolve::has_ci(&build.active_skill_types, "Hit")
+        && build.trigger_group.is_none()
+        && !["UsedByProxy", "Triggered", "Persistent"]
+            .iter()
+            .any(|t| crate::resolve::has_ci(&build.active_skill_types, t));
+    if !eligible {
+        return None;
+    }
+    let [consume, gain] = slots else {
+        return None;
+    };
+    (consume.value > 0. && consume.value <= 100. && gain.value > 0.)
+        .then_some((consume.value, gain.value))
+}
+
+fn collect_active_skill_stats(build: &BuildSpec) -> BTreeMap<String, (f64, StatOrigin)> {
+    let mut stats = BTreeMap::new();
+    let Some(ss) = &build.skill_set else {
+        return stats;
+    };
+    let ign: BTreeSet<&str> = ss.ignored_stats.iter().map(String::as_str).collect();
+    for (k, v) in ss
+        .inherited_stats
+        .iter()
+        .filter(|(k, _)| !ign.contains(k.as_str()))
+    {
+        stats.insert(k.clone(), (*v, StatOrigin::Inherited));
+    }
+    for (k, v) in &ss.authored_stats {
+        stats.insert(k.clone(), (*v, StatOrigin::Authored));
+    }
+    stats
+}
+
 fn stage1_resolve(
     build: &BuildSpec,
     registry: &BindingRegistry,
@@ -1306,23 +1746,12 @@ fn stage1_resolve(
     flasks: &mut [flasks::Equipped],
     buffs: &mut [buffs::BuffInput],
 ) -> ResolvedBuild {
-    let mut action = None;
-    let mut limit = None;
     let targets_corpses =
         crate::resolve::has_ci(&build.active_skill_types, "TargetsDestructibleCorpses");
-    let mut pack_order = None;
-    let mut shade = None;
-    let mut revival = buffs
-        .iter()
-        .any(|b| b.pack.is_some())
-        .then_some(RevivalSource::Pack);
-    if build.minion.as_ref().is_some_and(|m| m.is_squire)
-        && pack
-            .and_then(|p| p.primary_skill_set("SquireCompanionPlayer"))
-            .is_some_and(|set| crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion"))
-    {
-        revival = Some(RevivalSource::Active);
-    }
+    let mut acc = ResolveAcc {
+        revival: initial_revival_source(build, pack, buffs),
+        ..Default::default()
+    };
     let mut empowered = false;
     let (mut effects, mut post_hit, mut gate, mut seen, mut required_vars) = (
         Vec::new(),
@@ -1362,38 +1791,12 @@ fn stage1_resolve(
             }
         }
         let slot = pkt.domain.slot();
-        let b = |on, f| if on { f } else { 0 };
-        let pkt_flags = *build
+        let pkt_flags = build
             .packet_targets
             .get(&pkt.instance_id.0)
-            .unwrap_or(&if is_sup {
-                PKT_SKILL_SRC
-                    | b(!build.deals_no_damage, PKT_PLAYER)
-                    | b(
-                        build.minion.as_ref().is_some_and(|m| !m.is_secondary),
-                        PKT_MINION,
-                    )
-            } else if pkt.instance_id.is_squire() {
-                b(
-                    build.minion.as_ref().is_some_and(|m| m.is_squire),
-                    PKT_MINION,
-                )
-            } else {
-                PKT_PLAYER
-                    | b(
-                        matches!(pkt.domain, SourceDomain::Skill { .. }),
-                        PKT_SKILL_SRC,
-                    )
-            });
-        let expanded = if slot == SlotKind::Armour && pkt_flags == PKT_PLAYER && !empowered {
-            let charms = flasks
-                .iter()
-                .filter(|f| f.slot == SlotKind::Charm)
-                .map(|f| (f.id, f.charm.and_then(|c| c.unique)));
-            pack.and_then(|p| crate::plugins::wildwood::expand(pkt, p, charms))
-        } else {
-            None
-        };
+            .copied()
+            .unwrap_or_else(|| default_packet_flags(build, is_sup, pkt));
+        let expanded = expand_wildwood(slot, pkt_flags, empowered, pkt, pack, flasks);
         empowered |= expanded.is_some();
         let pkt = expanded.as_ref().unwrap_or(pkt);
         let item = flasks.iter().position(|f| {
@@ -1408,100 +1811,57 @@ fn stage1_resolve(
             })
             .flatten()
             .filter(|id| !registry.coupled(id));
+        let local_ctx = LocalBind {
+            build,
+            pack,
+            pkt,
+            slot,
+            pkt_flags,
+            count,
+            item,
+            targets_corpses,
+        };
         let (bound, pkt_gate) = registry.bind_with_local(pkt, known, |stat| {
-            if count == Some(&stat.stat_id) {
-                limit = Some(stat.value);
-                return true;
-            }
-            if stat.stat_id == Shade::LIFE
-                && pkt_flags & PKT_ACTIVE != 0
-                && let Some(life) = pkt.unique_value(Shade::LIFE)
-                && let Some(source) = Shade::new(&build.active_skill_types, life)
-            {
-                shade = Some(source);
-                return true;
-            }
-            if stat.stat_id == "is_resummoning_minion"
-                && stat.value == 1.
-                && pkt_flags & PKT_ACTIVE != 0
-                && ["CreatesMinion", "Persistent"]
-                    .iter()
-                    .all(|t| crate::resolve::has_ci(&build.active_skill_types, t))
-            {
-                revival = Some(RevivalSource::Active);
-                return true;
-            }
-            if stat.stat_id == PACKLEADER
-                && stat.value == 1.
-                && slot == SlotKind::Armour
-                && pkt_flags == PKT_PLAYER
-                && pack_order.is_none()
-                && buffs.iter().any(|b| b.pack.is_some())
-                && let Some(order) = pack.and_then(|p| PackOrder::from_item(p, &build.scenario))
-            {
-                pack_order = Some(order);
-                return true;
-            }
-            pkt_flags & PKT_PLAYER != 0
-                && (item.is_some_and(|i| flasks[i].bind(stat))
-                    || flasks::bind_use(flasks, stat, targets_corpses)
-                    || ((stat.stat_id.starts_with("can_only_spawn_")
-                        || matches!(
-                            stat.stat_id.as_str(),
-                            "max_demon_form_stacks" | "demon_form_has_no_max_stacks"
-                        ))
-                        && buffs.iter_mut().any(|b| b.bind_global(stat))))
+            acc.bind_local_stat(local_ctx, flasks, buffs, stat)
         });
         gate.merge(pkt_gate);
-        for (group, eff) in bound {
-            if let EffectOp::Plugin { id, stage } = eff.op {
-                if stage == StageId::PostHit && id == PluginId::DarkEffigyTargetCount {
-                    post_hit.push(id);
-                } else if stage == StageId::PostPools
-                    && pkt_flags & PKT_ACTIVE != 0
-                    && action.is_none()
-                    && let Some(bound) = Action::bind(id, &eff.slot_values)
-                {
-                    action = Some(bound);
+        let resolved_player = pkt_flags == PKT_PLAYER
+            && build.skill_hit_tags.is_some()
+            && !matches!(pkt.domain, SourceDomain::Skill { .. });
+        for (group, independent, eff) in bound {
+            let EffectOp::Plugin { id, stage } = eff.op else {
+                let flags = if resolved_player && independent {
+                    pkt_flags | PKT_GLOBAL_ROLL
                 } else {
-                    gate.reject(&eff, "invalid_skill_parameters");
-                }
-            } else {
-                effects.push((slot, pkt_flags, group, eff));
+                    pkt_flags
+                };
+                effects.push((slot, flags, group, eff));
+                continue;
+            };
+            if !acc.bind_plugin_effect(build, pkt_flags, id, stage, &eff, &mut post_hit) {
+                gate.reject(&eff, "invalid_skill_parameters");
             }
         }
     }
-    let mut active_skill_stats = BTreeMap::new();
-    if let Some(ss) = &build.skill_set {
-        let ign: BTreeSet<&str> = ss.ignored_stats.iter().map(String::as_str).collect();
-        for (k, v) in ss
-            .inherited_stats
-            .iter()
-            .filter(|(k, _)| !ign.contains(k.as_str()))
-        {
-            active_skill_stats.insert(k.clone(), (*v, StatOrigin::Inherited));
-        }
-        for (k, v) in &ss.authored_stats {
-            active_skill_stats.insert(k.clone(), (*v, StatOrigin::Authored));
-        }
-    }
+
+    let active_skill_stats = collect_active_skill_stats(build);
     let (mut buff_conds, mut buff_vars) = (BTreeSet::new(), BTreeSet::new());
     for buff in buffs.iter() {
         buff.relevant_inputs(&mut buff_conds, &mut buff_vars);
     }
+    let own_charges = skill_charges(build, acc.action);
     ResolvedBuild {
         effects,
         post_hit,
-        action,
-        limit,
-        pack_order,
-        shade,
-        revival,
-        charge_types: buffs
-            .iter()
-            .fold(action.map_or(TagMask::NONE, Action::charges), |k, b| {
-                k | b.charge_kind
-            }),
+        action: acc.action,
+        ambrosia: acc.ambrosia,
+        limit: acc.limit,
+        pack_order: acc.pack_order,
+        shade: acc.shade,
+        revival: acc.revival,
+        minion_death_delay: acc.minion_death_delay,
+        charm_slots: acc.charm_slots,
+        charge_types: buffs.iter().fold(own_charges, |k, b| k | b.charge_kind),
         regulation: buffs.iter().any(|b| b.charge_interval.is_some()),
         required_vars,
         buff_conds,
@@ -1511,675 +1871,12 @@ fn stage1_resolve(
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct LocalWeaponMods {
-    phys_pct: f64,
-    base_split: [f64; 5],
-    aps_pct: f64,
-    range: f64,
-    range_inc: f64,
-    crit_pct: f64,
-    crit_flat: f64,
-    crit_mult: f64,
-    accuracy: f64,
-    bleed_chance: f64,
-    physical_leech: [f64; 2],
-    armour_break: [f64; 2],
-    break_from_damage: f64,
-    pen: [f64; 5],
-    min_or_max: [bool; 5],
-    no_phys: bool,
-    always_hit: bool,
-    no_accuracy_penalty: bool,
-    add_min: [f64; 5],
-    add_max: [f64; 5],
-}
-
-fn stage2_actor_inputs(
-    build: &BuildSpec,
-    resolved: &mut ResolvedBuild,
-    pack: Option<&crate::GamePack>,
-    ctx: TagMask,
-    init_snap: &StatSnapshot,
-    buffs: &[buffs::BuffInput],
-) -> ActorInputs {
-    let granted_shade = buffs.iter().any(|b| b.shade.is_some());
-    let action_limit = resolved.action.and_then(Action::limit_scope);
-    let limited = resolved.limit.is_some()
-        || resolved.shade.is_some_and(|s| s.limited)
-        || action_limit == Some(TagMask::NONE);
-    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
-    let mut archon = None;
-    let mut mods = ModStore::default();
-    if let Some(pack) = pack {
-        mods.connected = crate::SkillStatSetRecord::support_counts(
-            build
-                .linked_supports
-                .iter()
-                .filter_map(|id| pack.primary_skill_set(id)),
-        );
+pub(super) fn skill_charges(build: &BuildSpec, action: Option<Action>) -> TagMask {
+    let mut kinds = action.map_or(TagMask::NONE, Action::charges);
+    if crate::resolve::has_ci(&build.active_skill_types, "SkillConsumesFrenzyChargesOnUse") {
+        kinds |= TagMask::FRENZY;
     }
-    let mut local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
-    let mut squire_local_w: BTreeMap<SlotKind, LocalWeaponMods> = BTreeMap::new();
-    let mut rejected = None;
-    let mut rejected_sources = Vec::new();
-    for (slot, pkt_flags, group, bound) in &resolved.effects {
-        let mut reject = |reason| {
-            let source = (&bound.instance_id, group);
-            if rejected != Some(source) {
-                resolved.coverage_gate.reject(bound, reason);
-                rejected = Some(source);
-                rejected_sources.push((bound.instance_id.clone(), *group));
-            }
-        };
-        let (to_p, to_m, is_src) = (
-            (pkt_flags & PKT_PLAYER) != 0,
-            (pkt_flags & PKT_MINION) != 0,
-            (pkt_flags & PKT_SKILL_SRC) != 0,
-        );
-        let is_squire_pkt = to_m && !to_p && !is_src;
-        // A skill-local effect or another actor's equipment cannot grant a player aura.
-        let grant = bound.op.modifies(TargetSel::AlliesInPresence);
-        if grant
-            && (!to_p
-                || is_src
-                    && !matches!(&bound.op,
-                        EffectOp::Mod { tags, .. } if matches!(tags.as_slice(),
-                            [ModTag::PercentStat { stat: crate::StatRef::MainHandDamage(_), .. }])
-                    ))
-        {
-            reject("unexecuted_mod_key");
-            continue;
-        }
-        // A quiver's local attack rolls belong to the bow that fires it.
-        let slot = if *slot == SlotKind::Quiver
-            && matches!(bound.op, EffectOp::Mod { target: TargetSel::SelfItem, req, .. }
-                if req.matches(TagMask::ATTACK, TagMask::NONE))
-            && weapon_context(build, SlotKind::WeaponMain).matches(TagMask::BOW, TagMask::NONE)
-        {
-            &SlotKind::WeaponMain
-        } else {
-            slot
-        };
-        let (weapons, local) = if is_squire_pkt {
-            (&build.squire_weapons, &mut squire_local_w)
-        } else {
-            (&build.weapons, &mut local_w)
-        };
-        let has_weapon = slot.is_weapon() && weapons.iter().any(|w| w.slot == *slot);
-        let slot_v = |i: usize| bound.slot_values.get(i).map_or(0.0, |s| s.value);
-        let roll = match &bound.op {
-            EffectOp::Mod { expr, tags, .. } | EffectOp::ConvertOrGain { expr, tags, .. } => {
-                if let Some(reason) = tags
-                    .iter()
-                    .find_map(|tag| init_snap.nearby_count_error(tag))
-                {
-                    reject(reason);
-                    continue;
-                }
-                let Some(v) = expr.eval(&bound.slot_values, |v| init_snap.var(v)) else {
-                    reject(match expr {
-                        crate::rules::ValueExpr::IfEnabled { .. } => "invalid_skill_flag",
-                        _ => "invalid_effect_cycle",
-                    });
-                    continue;
-                };
-                v
-            }
-            _ => 0.,
-        };
-        let has_mod = |wanted, tags, same_source: bool| {
-            resolved.effects.iter().any(|(_, _, _, e)| {
-                matches!(e.op, EffectOp::Mod { key, req, .. } if key == wanted && req == tags)
-                    && (!same_source || e.instance_id == bound.instance_id)
-            })
-        };
-        let hit_p_ok = |t: TargetSel, req: TagMask| {
-            to_p && (t == TargetSel::BuffOwner
-                || matches!(t, TargetSel::Player | TargetSel::SupportedSkill)
-                    && !(build.deals_no_damage && (is_src || t == TargetSel::SupportedSkill)))
-                && (req.0 & TagMask::UNMODELED_TAGS.0) == 0
-        };
-        let mut check_hit = |ok: bool| {
-            if to_m || !ok {
-                reject("unexecuted_mod_key");
-            }
-            ok
-        };
-        if let EffectOp::AddDamageRange {
-            window_ms: Some(w), ..
-        }
-        | EffectOp::ConvertOrGain {
-            window_ms: Some(w), ..
-        } = &bound.op
-        {
-            let more = w
-                .more
-                .filter(|(c, _)| init_snap.has_cond(*c))
-                .map_or(0., |(_, i)| slot_v(i));
-            let seconds = slot_v(w.duration_slot) / 1000. * (1. + more / 100.);
-            let active = if w.events.iter().any(|e| init_snap.vars.contains_key(e)) {
-                w.events.iter().any(|e| init_snap.within(*e, seconds))
-            } else {
-                w.fallback.is_some_and(|c| init_snap.has_cond(c))
-            };
-            if !active {
-                continue;
-            }
-        }
-        match &bound.op {
-            EffectOp::Mod {
-                target: t,
-                key: k,
-                mode: m,
-                unit: u,
-                req,
-                exc,
-                expr,
-                tags,
-            } => {
-                let applicable = match *k {
-                    ModKey::MaxEvade | ModKey::MaxPhysDamageReduction => match slot_v(0) {
-                        0. => continue,
-                        value => value == 1.,
-                    },
-                    _ if *req == TagMask::COMBO && *t == TargetSel::SupportedSkill => {
-                        is_src
-                            && to_p
-                            && ctx.matches(*req, *exc)
-                            && slot_v(0) >= 1.
-                            && slot_v(0).fract() == 0.
-                    }
-                    _ if *t == TargetSel::Shade => {
-                        (resolved.shade.is_some() || !is_src && granted_shade)
-                            && (*k != ModKey::ExtraLimit || roll.fract() == 0.)
-                    }
-                    ModKey::Flag(FlagId::GrantElementalArchon)
-                        if to_p && !to_m && slot_v(0) == 1. =>
-                    {
-                        archon = pack.and_then(crate::plugins::archon::grants);
-                        archon.is_some()
-                    }
-                    ModKey::Flag(FlagId::GrantElementalArchon) => false,
-                    ModKey::Projectile(_)
-                        if !ctx.matches(TagMask::PROJECTILE | *req, *exc) || !build.can_hit() =>
-                    {
-                        false
-                    }
-                    ModKey::Projectile(kind) => {
-                        use crate::ProjectileStat as P;
-                        let restriction =
-                            matches!(kind, P::CannotPierce | P::CannotFork | P::CannotChain);
-                        if !restriction && build.scenario.projectile.is_none() {
-                            reject("missing_scenario_input:projectile");
-                            continue;
-                        }
-                        let flag = restriction
-                            || matches!(kind, P::Fork | P::AlwaysPierce | P::PierceAfterFork);
-                        match kind {
-                            P::ChainChance if *req == TagMask::ATTACK => {
-                                has_weapon
-                                    && build.attack_base.is_none()
-                                    && build.weapons.len() == 1
-                            }
-                            _ => !flag || slot_v(0) == 1.,
-                        }
-                    }
-                    ModKey::RerollCritLoss => (1.0..=100.0).contains(&-slot_v(0)),
-                    ModKey::ItemChargesOnKill | ModKey::DelayedItemChargesOnKill => {
-                        is_src
-                            && to_p
-                            && !to_m
-                            && slot_v(0) > 0.
-                            && build.skill_level.is_some()
-                            && build.can_hit()
-                            && crate::resolve::has_ci(&build.active_skill_types, "Hit")
-                    }
-                    ModKey::Flag(FlagId::CannotConsumeInfusion) => {
-                        is_src
-                            && slot_v(0) == 1.
-                            && (build
-                                .skill_costs
-                                .as_ref()
-                                .is_some_and(|c| c.infusion.is_some())
-                                || has_mod(ModKey::InfusionUse, TagMask::SPELL, false))
-                    }
-                    ModKey::Flag(FlagId::ChainingLightning) => is_src && slot_v(0) == 1.,
-                    ModKey::WildshardsPerCast | ModKey::ExtraVolleyChance(8) => {
-                        ctx.matches(
-                            *req | TagMask::PROJECTILE_NUMBER,
-                            TagMask::FIXED_PROJECTILES,
-                        ) && !build.deals_no_damage
-                    }
-                    ModKey::BaseProjectiles | ModKey::ExtraProjectiles if *req == TagMask::NONE => {
-                        ctx.matches(TagMask::PROJECTILE_NUMBER, TagMask::NONE)
-                    }
-                    ModKey::ProjectileSpeed | ModKey::ProjectileSpeedFromCast
-                        if *m != AggMode::Inc =>
-                    {
-                        ctx.matches(TagMask::PROJECTILE_SPEED, TagMask::NONE)
-                    }
-                    ModKey::DoubleArmourChance if build.scenario.enemy_hit().is_none() => {
-                        reject("missing_scenario_input:enemy_hit_damage");
-                        continue;
-                    }
-                    ModKey::AilmentDuration
-                        if *req == TagMask::IGNITE || *req == TagMask::CHILL =>
-                    {
-                        // The default physical attack alone establishes no enemy ailment window.
-                        !build.deals_no_damage
-                            && (build
-                                .scenario
-                                .enemy_ailment_threshold
-                                .is_some_and(|v| v > 0.)
-                                || build.base_ignite_dps > 0. && *req == TagMask::IGNITE)
-                    }
-                    ModKey::ChargeRetention | ModKey::ChargeDoubleEffect => {
-                        let kinds = if is_src {
-                            resolved.action.map_or(TagMask::NONE, Action::charges)
-                        } else if resolved.regulation && *k == ModKey::ChargeRetention {
-                            TagMask::POWER | TagMask::FRENZY | TagMask::ENDURANCE
-                        } else {
-                            resolved.charge_types
-                        };
-                        kinds != TagMask::NONE && kinds.matches(*req, *exc)
-                    }
-                    ModKey::Flag(FlagId::IgnoreInsufficientMana) | ModKey::ManaCostRefund
-                        if *t == TargetSel::SupportedSkill =>
-                    {
-                        build.skill_costs.is_some()
-                    }
-                    ModKey::UseThreshold if *req == TagMask::MANA => slot_v(0) == 100.,
-                    ModKey::UseThreshold if *req == TagMask::LIFE => roll > 0.,
-                    ModKey::Flag(FlagId::MeleeSplash) => {
-                        !build.active_skill_types.is_empty() && slot_v(0) == 1.
-                    }
-                    ModKey::Flag(FlagId::MinOrMaxDamage) => !is_squire_pkt && roll == 1.,
-                    ModKey::PhysicalLeech
-                    | ModKey::ArmourBreakAmount
-                    | ModKey::ArmourBreakFromDamage
-                        if *t == TargetSel::SelfItem =>
-                    {
-                        !is_squire_pkt
-                    }
-                    ModKey::MeleeRange if *t == TargetSel::SelfItem => {
-                        !is_squire_pkt
-                            && build
-                                .weapons
-                                .iter()
-                                .any(|w| w.slot == *slot && w.base_range_dm > 0)
-                    }
-                    ModKey::AccuracyPerCritBonus => slot_v(0) > 0.,
-                    ModKey::RevivalSpeed => resolved.revival.is_some() && !is_src,
-                    ModKey::KnockbackLimit => {
-                        is_src
-                            && slot_v(0) > 0.
-                            && build.can_hit()
-                            && has_mod(ModKey::KnockbackDistance, TagMask::NONE, true)
-                    }
-                    ModKey::LightningArrowTargets => {
-                        pkt_flags & PKT_ACTIVE != 0
-                            && slot_v(0) > 0.
-                            && slot_v(0).fract() == 0.
-                            && ctx.matches(*req, *exc)
-                    }
-                    ModKey::ExtraLimit => {
-                        roll.fract() == 0.
-                            && if *req == TagMask::MINION {
-                                action_limit == Some(*req)
-                            } else {
-                                limited && skill_tags.matches(*req, *exc)
-                                    || !is_src
-                                        && *t == TargetSel::Player
-                                        && buffs.iter().any(|b| b.accepts_limit(*req, *exc))
-                            }
-                    }
-                    ModKey::ObjectHitLimit => {
-                        // Spectral bells have their own durability, but the equipment
-                        // modifier explicitly applies to Tempest Bells only.
-                        roll.fract() == 0.
-                            && (pkt_flags & PKT_ACTIVE != 0 && roll > 0.
-                                || !is_src
-                                    && *t == TargetSel::Player
-                                    && crate::resolve::has_ci(
-                                        &build.active_skill_types,
-                                        "IsTempestBell",
-                                    ))
-                    }
-                    ModKey::CorpseRetention => {
-                        matches!(resolved.action, Some(Action::Cores(_) | Action::Ritual(_)))
-                    }
-                    ModKey::OnHitChance | ModKey::OnKillChance | ModKey::AilmentChance
-                        if *t == TargetSel::Minion =>
-                    {
-                        build.minion.as_ref().is_some_and(|m| !m.deals_no_damage)
-                    }
-                    ModKey::DamageTaken if *t == TargetSel::Minion => buffs.iter().any(|b| {
-                        b.pack.is_some()
-                            && (!is_src
-                                || build
-                                    .skill_level
-                                    .as_ref()
-                                    .is_some_and(|(id, _)| id == &b.id))
-                    }),
-                    ModKey::Flag(FlagId::LoseRageAtMaximum) => !is_src && slot_v(0) == 1.,
-                    ModKey::Charge(crate::rules::Charge::RandomOnMaxRage) => {
-                        !is_src && slot_v(0) > 0.
-                    }
-                    ModKey::RageRetention => has_mod(ModKey::UseThreshold, TagMask::RAGE, is_src),
-                    ModKey::AncestralInterval
-                    | ModKey::AncestralUses
-                    | ModKey::BoostsOnParry
-                    | ModKey::ParryBoostCooldown
-                    | ModKey::ParryBoostDuration => is_src && ctx.matches(*req, *exc),
-                    ModKey::WallLength | ModKey::Flag(FlagId::WallOnFissure) => {
-                        matches!(resolved.action, Some(Action::Wall(_))) && ctx.matches(*req, *exc)
-                    }
-                    ModKey::DecayConsumption | ModKey::DecayBonusDps => {
-                        is_src && has_mod(ModKey::Damage, TagMask::DOT | TagMask::CHAOS, true)
-                    }
-                    ModKey::Damage if *u == crate::UnitKind::PerMinute => {
-                        pkt_flags & PKT_ACTIVE != 0 && roll >= 0.
-                    }
-                    ModKey::Damage | ModKey::ExposureDuration
-                        if is_src && *req == TagMask::WARCRY =>
-                    {
-                        build.can_hit() && ctx.matches(*req, *exc)
-                    }
-                    ModKey::BaseFissures | ModKey::ExtraFissures if is_src => {
-                        ctx.matches(*req, *exc)
-                    }
-                    _ => true,
-                };
-                let ok = applicable
-                    && match *t {
-                        TargetSel::SelfItem => has_weapon && k.is_executed_on(*t, *m, *req),
-                        TargetSel::BuffOwner => {
-                            to_p && k.is_executed_on(TargetSel::Player, *m, *req)
-                        }
-                        TargetSel::Player | TargetSel::SupportedSkill => {
-                            (to_p || to_m)
-                                && (!to_p || k.is_executed_on(TargetSel::Player, *m, *req))
-                                && (!to_m || k.is_executed_on(TargetSel::Minion, *m, *req))
-                                && !(to_p
-                                    && !to_m
-                                    && build.deals_no_damage
-                                    && is_src
-                                    && matches!(k, ModKey::DamageMax))
-                        }
-                        other => k.is_executed_on(other, *m, *req),
-                    };
-                if !ok {
-                    reject("unexecuted_mod_key");
-                    continue;
-                }
-                if let crate::rules::ValueExpr::BasePlusPerVar { var, .. } = expr {
-                    let c = init_snap.var(*var);
-                    if !init_snap.has_cond(ConditionKey::EffectiveMode)
-                        || !c.is_finite()
-                        || c < 1.0
-                        || (c - c.round()).abs() >= 1e-9
-                    {
-                        continue;
-                    }
-                }
-                let val = u.normalize(roll);
-                // A local proc belongs to the striking weapon. A dual-wield kill needs a hand.
-                let local_proc = *t == TargetSel::SelfItem
-                    && matches!(
-                        k,
-                        ModKey::OnKillChance
-                            | ModKey::OnHitChance
-                            | ModKey::GainOnHit
-                            | ModKey::Buildup
-                            | ModKey::AilmentDuration
-                    );
-                if local_proc && !is_squire_pkt && build.attack_base.is_some() {
-                    // The equipped weapon did not deliver this attack.
-                    continue;
-                }
-                if local_proc && (is_squire_pkt || build.weapons.len() != 1) {
-                    reject("unexecuted_mod_key");
-                } else if *t == TargetSel::SelfItem && !local_proc {
-                    if let Some(ev) = eval_tags(val, tags, init_snap) {
-                        let lw = local.entry(*slot).or_default();
-                        match k {
-                            ModKey::LocalWeaponPhysPct => lw.phys_pct += ev,
-                            ModKey::LocalBaseSplit(dt)
-                                if (0.0..=100.0 - lw.base_split.iter().sum::<f64>())
-                                    .contains(&ev) =>
-                            {
-                                lw.base_split[dt.idx()] += ev;
-                            }
-                            ModKey::MeleeRange if *m == AggMode::Base => lw.range += ev,
-                            ModKey::MeleeRange if *m == AggMode::Inc => lw.range_inc += ev,
-                            ModKey::Flag(FlagId::LocalWeaponNoPhys) if ev != 0.0 => {
-                                lw.no_phys = true
-                            }
-                            ModKey::Flag(FlagId::AlwaysHit) if ev != 0.0 => lw.always_hit = true,
-                            ModKey::Flag(FlagId::MinOrMaxDamage) if ev == 1. => {
-                                for dt in DamageType::ALL {
-                                    lw.min_or_max[dt.idx()] |=
-                                        TagMask::damage_ctx(dt).matches(*req, *exc);
-                                }
-                            }
-                            ModKey::Flag(FlagId::NoAccuracyPenalty) if ev != 0. => {
-                                lw.no_accuracy_penalty = true
-                            }
-                            ModKey::LocalWeaponAttackSpeedPct => lw.aps_pct += ev,
-                            ModKey::LocalWeaponCritPct => lw.crit_pct += ev,
-                            ModKey::LocalWeaponCritFlat => lw.crit_flat += ev,
-                            ModKey::LocalWeaponAccuracy => lw.accuracy += ev,
-                            ModKey::LocalWeaponCritMult => lw.crit_mult += ev,
-                            ModKey::LocalBleedChance => lw.bleed_chance += ev,
-                            ModKey::ArmourBreakAmount => {
-                                lw.armour_break[usize::from(*req == TagMask::CRITICAL)] += ev
-                            }
-                            ModKey::ArmourBreakFromDamage => lw.break_from_damage += ev,
-                            ModKey::PhysicalLeech => {
-                                lw.physical_leech
-                                    [usize::from((*req & TagMask::MANA) != TagMask::NONE)] += ev
-                            }
-                            ModKey::Penetration => DamageType::ALL
-                                .into_iter()
-                                .filter(|&dt| TagMask::damage_ctx(dt).matches(*req, *exc))
-                                .for_each(|dt| lw.pen[dt.idx()] += ev),
-                            _ => reject("unexecuted_mod_key"),
-                        }
-                    }
-                } else {
-                    let e = mod_store::ModEntry {
-                        skill_only: !grant
-                            && *t != TargetSel::BuffOwner
-                            && (is_src || *t == TargetSel::SupportedSkill),
-                        mode: *m,
-                        val,
-                        req: *req,
-                        exc: *exc,
-                        tags: tags.clone(),
-                    };
-                    if local_proc || *t == TargetSel::BuffOwner {
-                        mods.add(TargetSel::Player, *k, e);
-                    } else if matches!(t, TargetSel::Player | TargetSel::SupportedSkill) {
-                        if to_p && to_m {
-                            mods.add(TargetSel::Player, *k, e.clone());
-                            mods.add(TargetSel::Minion, *k, e);
-                        } else if to_p {
-                            mods.add(TargetSel::Player, *k, e);
-                        } else if to_m {
-                            mods.add(TargetSel::Minion, *k, e);
-                        }
-                    } else {
-                        mods.add(*t, *k, e);
-                        if grant
-                            && build.minion.is_some()
-                            && !k.is_executed_on(TargetSel::Minion, *m, *req)
-                        {
-                            // The grant is known but the recipient cannot use this stat yet.
-                            reject("unexecuted_mod_key");
-                        }
-                    }
-                }
-            }
-            EffectOp::AddDamageRange {
-                target: t,
-                req,
-                exc,
-                element: el,
-                min_slot,
-                max_slot,
-                tags,
-                ..
-            } => {
-                let lo = slot_v(*min_slot);
-                let hi = bound.slot_values.get(*max_slot).map_or(lo, |s| s.value);
-                if *t == TargetSel::SelfItem && has_weapon {
-                    if let (Some(a), Some(b)) = (
-                        eval_tags(lo, tags, init_snap),
-                        eval_tags(hi, tags, init_snap),
-                    ) {
-                        let lw = local.entry(*slot).or_default();
-                        lw.add_min[el.idx()] += a;
-                        lw.add_max[el.idx()] += b;
-                    }
-                } else if grant
-                    || build.minion.is_some()
-                        && (*t == TargetSel::Minion || (is_squire_pkt && *t == TargetSel::Player))
-                {
-                    mods.add(
-                        if grant { *t } else { TargetSel::Minion },
-                        ModKey::Damage,
-                        mod_store::ModEntry {
-                            skill_only: is_src,
-                            mode: AggMode::Base,
-                            val: (lo + hi) * 0.5,
-                            req: *req | TagMask::damage_ctx(*el),
-                            exc: *exc,
-                            tags: tags.clone(),
-                        },
-                    );
-                } else if check_hit(hit_p_ok(*t, *req)) {
-                    let skill_only =
-                        *t != TargetSel::BuffOwner && (is_src || *t == TargetSel::SupportedSkill);
-                    mods.add_range(&bound.op, lo, hi, skill_only);
-                }
-            }
-            EffectOp::ConvertOrGain {
-                target, req, tags, ..
-            } => {
-                let actor = match target {
-                    TargetSel::Minion | TargetSel::AlliesInPresence
-                        if (*req & TagMask::UNMODELED_TAGS) == TagMask::NONE =>
-                    {
-                        *target
-                    }
-                    TargetSel::Enemy if to_p && !to_m && *req == TagMask::NONE => TargetSel::Enemy,
-                    TargetSel::Player | TargetSel::SupportedSkill
-                        if to_m
-                            && is_src
-                            && build.packet_targets.contains_key(&bound.instance_id.0)
-                            && tags.is_empty()
-                            && (*req & TagMask::UNMODELED_TAGS) == TagMask::NONE
-                            && build
-                                .minion
-                                .as_ref()
-                                .is_some_and(|m| !m.deals_no_damage && !m.is_secondary) =>
-                    {
-                        // Only a native target match proves which actors own the hit.
-                        mods.add_conversion(TargetSel::Minion, &bound.op, roll, true);
-                        if !to_p || build.deals_no_damage {
-                            continue;
-                        }
-                        TargetSel::Player
-                    }
-                    _ if check_hit(hit_p_ok(*target, *req)) => TargetSel::Player,
-                    _ => continue,
-                };
-                mods.add_conversion(
-                    actor,
-                    &bound.op,
-                    roll,
-                    is_src && *target != TargetSel::BuffOwner,
-                );
-            }
-            EffectOp::GemBonus(_) => reject("missing_skill_target"),
-            EffectOp::Plugin { .. } | EffectOp::NoCombatEffect => {}
-        }
-    }
-    if !rejected_sources.is_empty() {
-        for (_, flags, group, bound) in &mut resolved.effects {
-            if rejected_sources
-                .iter()
-                .any(|(id, g)| id == &bound.instance_id && g == group)
-            {
-                *flags |= PKT_REJECTED;
-            }
-        }
-    }
-
-    if let Some(grants) = archon {
-        for (key, req, val) in grants {
-            let time = key == ModKey::BuffDuration;
-            mods.add(
-                TargetSel::Player,
-                key,
-                mod_store::ModEntry {
-                    skill_only: false,
-                    val,
-                    req,
-                    exc: TagMask::NONE,
-                    mode: if time { AggMode::Base } else { AggMode::More },
-                    tags: if time {
-                        Vec::new()
-                    } else {
-                        vec![ModTag::BuffGrant(crate::rules::StatRef::ArchonEffect)]
-                    },
-                },
-            );
-        }
-    }
-
-    let settle_list = |ws: &[WeaponSpec],
-                       lws: &BTreeMap<SlotKind, LocalWeaponMods>,
-                       quals: [f64; 2]|
-     -> Vec<SettledWeapon> {
-        let empty = LocalWeaponMods::default();
-        ws.iter()
-            .map(|w| {
-                let lw = lws.get(&w.slot).unwrap_or(&empty);
-                let qual = w.slot.weapon_index().map_or(0., |i| quals[i]);
-                let (base_min, base_max) = hit::settle_weapon_base(w, lw, qual);
-                SettledWeapon {
-                    slot: w.slot,
-                    unscalable_phys: 0.,
-                    base_min,
-                    base_max,
-                    local_aps: w.base_aps * (1.0 + lw.aps_pct / 100.0),
-                    strike_range: (f64::from(w.base_range_dm) + lw.range).max(0.)
-                        * (1. + lw.range_inc / 100.).max(0.),
-                    base_crit_pct: ((w.base_crit_pct + lw.crit_flat)
-                        * (1.0 + lw.crit_pct / 100.0).max(0.0))
-                    .max(0.0),
-                    lw: lw.clone(),
-                    ignore_poison_cap: w.ignore_poison_cap,
-                    base_poison_dps: w.base_poison_dps,
-                }
-            })
-            .collect()
-    };
-    let settled_weapons = settle_list(&build.weapons, &local_w, build.weapon_quality);
-    let settled_squire_weapons = settle_list(&build.squire_weapons, &squire_local_w, [0.0, 0.0]);
-
-    let attack_base = build
-        .attack_base
-        .as_ref()
-        .map(|ws| settle_list(ws, &BTreeMap::new(), [0.; 2]));
-    ActorInputs {
-        settled_weapons,
-        attack_base,
-        settled_squire_weapons,
-        mods,
-    }
+    kinds
 }
 
 pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
@@ -2198,16 +1895,22 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Rain" => TM::RAIN,
             "Fragment" => TM::FRAGMENT,
             "Bow" => TM::BOW,
+            "CrossbowSkill" | "CrossbowAmmoSkill" => TM::CROSSBOW,
             "Area" => TM::AREA,
             "Channel" => TM::CHANNEL,
             "Cascadable" => TM::CASCADABLE,
+            "Unleashable" => TM::REPEATABLE,
             "Triggered" => TM::TRIGGERED,
             "UsedByProxy" => TM::PROXY,
             "Slam" => TM::SLAM,
             "CreatesFissure" => TM::FISSURE,
+            "ReadiedStance" => TM::READIED_STANCE,
             "ComboStacking" => TM::COMBO,
             "Orb" => TM::ORB,
             "Storm" => TM::STORM,
+            "Plant" => TM::PLANT,
+            "Bone" => TM::BONE,
+            "Nova" => TM::NOVA,
             "Strike" => TM::STRIKE,
             "Instant" => TM::INSTANT,
             "ActiveBlock" => TM::ACTIVE_BLOCK,
@@ -2215,8 +1918,10 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "ShieldSkill" => TM::SHIELD_SKILL,
             "Warcry" => TM::WARCRY,
             "Minion" => TM::MINION,
+            "Offering" => TM::OFFERING,
             "Totem" | "SummonsTotem" | "UsedByTotem" => TM::TOTEM,
-            "Trap" => TM::TRAP,
+            "Trap" | "ThrowsTrap" | "TriggeredByTrap" => TM::TRAP,
+            "Hazard" => TM::HAZARD,
             "Grenade" => TM::GRENADE,
             "Curse" | "AppliesCurse" => TM::CURSE,
             "Mark" => TM::MARK,
@@ -2226,15 +1931,21 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Shapeshift" => TM::SHAPESHIFT,
             "Bear" => TM::BEAR,
             "Herald" => TM::HERALD,
+            "Fire" => TM::FIRE_SKILL,
             _ => TM::NONE,
         }
     })
 }
 
-/// Builds the orthogonal 128-bit `TagMask` describing the active skill and weapon hand.
+/// Builds the orthogonal `TagMask` describing the active skill and weapon hand.
 pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
     use TagMask as TM;
     let mut ctx = skill_types_to_mask(&build.active_skill_types) | build.skill_tags;
+    if crate::resolve::has_ci(&build.active_skill_types, "CreatesGroundEffect")
+        && !crate::resolve::has_ci(&build.active_skill_types, "Hit")
+    {
+        ctx |= TM::GROUND;
+    }
     if build.trigger_group.is_some() {
         ctx |= TM::TRIGGERED;
     }
@@ -2266,57 +1977,18 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
         ctx |= TM::ARROW;
     }
     if build.active_skill_types.is_empty() && !is_spell {
-        ctx |= if (ctx & (TM::BOW | TM::CROSSBOW)).0 != 0 {
+        ctx |= if ctx.intersects(TM::BOW | TM::CROSSBOW) {
             TM::PROJECTILE | TM::PROJECTILE_NUMBER | TM::PROJECTILE_SPEED
         } else {
             TM::MELEE
         };
-    }
-    ctx
-}
-
-fn weapon_context(build: &BuildSpec, weapon_slot: SlotKind) -> TagMask {
-    use TagMask as TM;
-    let mut ctx = if build.weapons.iter().any(|w| w.slot == weapon_slot) {
-        TM::WEAPON
-    } else {
-        TM::NONE
-    };
-    if weapon_slot.is_weapon()
-        && let Some((_, id)) = build.equipped_bases.iter().find(|(s, _)| *s == weapon_slot)
-        && let Some((_, path)) = id.split_once("/Weapons/")
-        && let Some((hand, base)) = path.split_once('/')
-        && let Some((class, name)) = base.split_once('/')
+    } else if build.active_skill_types.is_empty()
+        && let Some(sp) = &build.spell_base
+        && (sp.base_fire > 0.
+            || sp.base_min.is_some_and(|m| m[DamageType::Fire.idx()] > 0.)
+            || sp.base_max.is_some_and(|m| m[DamageType::Fire.idx()] > 0.))
     {
-        ctx |= match hand {
-            "OneHandWeapons" => TM::ONE_HAND,
-            "TwoHandWeapons" => TM::TWO_HAND,
-            _ => TM::NONE,
-        };
-        // A thrown spear is still a melee weapon. Its projectile need not be a melee hit.
-        let melee = TM::MARTIAL_WEAPON | TM::MELEE_WEAPON;
-        ctx |= match class.trim_prefix("OneHand").trim_prefix("TwoHand") {
-            "Swords" => melee | TM::SWORD,
-            "Maces" => melee | TM::MACE,
-            "Daggers" => melee | TM::DAGGER,
-            "Spears" => melee | TM::SPEAR,
-            "Flails" => melee | TM::FLAIL,
-            "Claws" => melee | TM::CLAW,
-            "Axes" => melee | TM::AXE,
-            "Talismans" => melee,
-            "Staves" if name.contains("Quarterstaff") || name.contains("Warstaff") => {
-                melee | TM::QUARTERSTAFF
-            }
-            "Staves" => TM::STAFF,
-            "Wands" => TM::WAND,
-            "Bows" => TM::MARTIAL_WEAPON | TM::BOW,
-            "Crossbows" => TM::MARTIAL_WEAPON | TM::CROSSBOW,
-            "Traps" => TM::MARTIAL_WEAPON,
-            _ => TM::NONE,
-        };
-    }
-    if build.has_shield() {
-        ctx |= TM::SHIELD;
+        ctx |= TM::FIRE_SKILL;
     }
     ctx
 }
@@ -2361,6 +2033,15 @@ fn resolve_5elem_hit(
         );
         base_min[dt.idx()] += flat;
         base_max[dt.idx()] += flat + flat_max;
+    }
+    // Amazon Penetrate adds flat Physical damage from the attacking weapon's own Accuracy Rating.
+    if attack && hand.lw.accuracy > 0.0 && skill_ctx.contains(TagMask::WEAPON) {
+        let added = hand.lw.accuracy
+            * p.base(ModKey::WeaponItemAccuracyToPhysPct, skill_ctx)
+                .max(0.0)
+            / 100.0;
+        base_min[0] += added;
+        base_max[0] += added;
     }
 
     let mut conv = p
@@ -2417,13 +2098,16 @@ fn resolve_5elem_hit(
 
     // A non-hitting poison cloud borrows attack damage without an accuracy check.
     let guaranteed = !attack || local.is_none() && build.deals_no_hit_damage;
-    let (hit_chance, crit_mult) = p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
+    let (hit_chance, excess_crit_pct, crit_mult) =
+        p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
     let reroll = !p.flag(FlagId::CannotRerollCrit, skill_ctx);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
+    } else if p.flag(FlagId::AlwaysCrit, skill_ctx) {
+        1.0
     } else {
         let (bc_add, _, _, bc_ov, ..) = p.agg(ModKey::BaseCritChance, skill_ctx);
-        let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add;
+        let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add + excess_crit_pct;
         let cw = snap.var(ScenarioVar::CriticalWeaknessStacks);
         ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0., 1.)
     };
@@ -2453,11 +2137,15 @@ fn resolve_5elem_hit(
             continue;
         }
         let dt_ctx = skill_ctx | TagMask::damage_ctx(dt);
-        let luck_frac = if p.flag(FlagId::LuckyDamage, dt_ctx) {
-            1.0
-        } else {
-            (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
-        };
+        let own_attack = attack
+            && !skill_ctx
+                .intersects(TagMask::TOTEM | TagMask::TRAP | TagMask::MINION | TagMask::TRIGGERED);
+        let luck_frac =
+            if (own_attack && hand.lw.lucky_damage) || p.flag(FlagId::LuckyDamage, dt_ctx) {
+                1.0
+            } else {
+                (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
+            };
         let common = p.hit_damage_mult(damage_tags | TagMask::damage_ctx(dt), projectile_inc)
             * rage_more
             * skill_base_mult
@@ -2477,6 +2165,11 @@ fn resolve_5elem_hit(
     if blocked & TagMask::PHYS == TagMask::NONE {
         damaging_hit[0] += hand.unscalable_phys;
     }
+    let local_stun_inc = if attack { hand.lw.stun_buildup_inc } else { 0. };
+    let normal_stun = p.buildup_with_inc(skill_ctx, TagMask::STUN, local_stun_inc);
+    let crit_stun =
+        p.buildup_with_inc(skill_ctx | TagMask::CRITICAL, TagMask::STUN, local_stun_inc);
+    let stun_buildup = (1. - crit_chance) * normal_stun + crit_chance * crit_stun;
     hit::ResolvedHit {
         avg_hit: dealt.expected(|v| v.iter().sum()) * hit_chance,
         dealt,
@@ -2484,7 +2177,41 @@ fn resolve_5elem_hit(
         hit_chance,
         crit_chance: crit_chance * hit_chance,
         crit_mult,
+        stun_buildup,
     }
+}
+
+fn spell_base_weapon(sp: &SpellSpec) -> SettledWeapon {
+    let m = [
+        sp.base_phys,
+        sp.base_fire,
+        sp.base_cold,
+        sp.base_lightning,
+        sp.base_chaos,
+    ];
+    SettledWeapon {
+        slot: SlotKind::WeaponMain,
+        base_min: sp.base_min.unwrap_or(m),
+        base_max: sp.base_max.unwrap_or(m),
+        base_crit_pct: sp.base_crit_pct,
+        lw: LocalWeaponMods::always_hit(),
+        ..Default::default()
+    }
+}
+
+fn attack_hand_aps(
+    w: &SettledWeapon,
+    skill_aps_mult: f64,
+    added_attack_time_s: f64,
+    speed: f64,
+) -> f64 {
+    let b = w.local_aps * skill_aps_mult;
+    let aps = if b > 0.0 && added_attack_time_s > 0.0 {
+        1.0 / (1.0 / b + added_attack_time_s)
+    } else {
+        b
+    };
+    aps * speed
 }
 
 fn stage3_hand_hits(
@@ -2505,8 +2232,21 @@ fn stage3_hand_hits(
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_base_mult = build.skill_base_multiplier.unwrap_or(1.0).max(0.0) * usage.damage;
     let skill_aps_mult = build.skill_attack_speed_multiplier.unwrap_or(1.0).max(0.0);
-    let added_attack_time_s = build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0;
-    let (repeat_count, repeat_damage) = p.extra_hits(default_ctx, row);
+    let stance_time_s = if snap.started_shapeshifted {
+        0.0
+    } else {
+        p.base(ModKey::DefaultStanceAttackTime, default_ctx)
+            .max(0.0)
+    };
+    let added_attack_time_s =
+        build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0 + stance_time_s;
+    let (raw_repeats, repeat_damage) = p.extra_hits(default_ctx, row);
+    // Periodic hit intervals measure one active instance's pulse rate, not per-use repeats.
+    let repeat_count = if build.hit_rate_override.is_some() {
+        0.
+    } else {
+        raw_repeats
+    };
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
         let damage = build.hit_context(ctx);
@@ -2519,7 +2259,7 @@ fn stage3_hand_hits(
             hit.avg_hit
         };
         if build.can_hit() {
-            p.on_damage(damage, w, &hit.dealt, row);
+            p.on_damage(damage, w, &hit, row);
         }
         HandHit {
             slot: w.slot,
@@ -2528,6 +2268,8 @@ fn stage3_hand_hits(
             ctx,
             local_aps: aps,
             local_bleed_chance: w.lw.bleed_chance,
+            local_ignite_spread_dm: w.lw.ignite_spread_dm,
+            always_ignite: w.lw.always_ignite,
             ignore_poison_cap: w.ignore_poison_cap,
             base_poison_dps: w.base_poison_dps,
         }
@@ -2536,37 +2278,15 @@ fn stage3_hand_hits(
     let hands = if build.deals_no_damage {
         Vec::new()
     } else if let Some(sp) = &build.spell_base {
-        let m = [
-            sp.base_phys,
-            sp.base_fire,
-            sp.base_cold,
-            sp.base_lightning,
-            sp.base_chaos,
-        ];
-        let sw = SettledWeapon {
-            slot: SlotKind::WeaponMain,
-            base_min: sp.base_min.unwrap_or(m),
-            base_max: sp.base_max.unwrap_or(m),
-            base_crit_pct: sp.base_crit_pct,
-            lw: LocalWeaponMods {
-                always_hit: true,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        let sw = spell_base_weapon(sp);
         vec![eval_hand(&sw, 1.0, sp.base_cast_rate)]
     } else {
         actors
             .attack_hands()
             .iter()
             .map(|w| {
-                let b = w.local_aps * skill_aps_mult;
-                let aps = if b > 0.0 && added_attack_time_s > 0.0 {
-                    1.0 / (1.0 / b + added_attack_time_s)
-                } else {
-                    b
-                };
-                eval_hand(w, skill_base_mult, aps * usage.speed)
+                let aps = attack_hand_aps(w, skill_aps_mult, added_attack_time_s, usage.speed);
+                eval_hand(w, skill_base_mult, aps)
             })
             .collect()
     };
@@ -2626,13 +2346,57 @@ fn trigger_budget(triggers: &[TriggerSpec]) -> BTreeMap<String, f64> {
     rates
 }
 
+fn apply_xbow_reload_cap(
+    build: &BuildSpec,
+    p: ModView<'_>,
+    skill_ctx: TagMask,
+    combined_aps: f64,
+    row: &mut BTreeMap<String, f64>,
+) -> f64 {
+    let uses_xbow_reload = build.spell_base.is_none()
+        && !p.flag(FlagId::CrossbowNoAmmo, skill_ctx)
+        && (build.active_skill_types.is_empty()
+            || build
+                .active_skill_types
+                .iter()
+                .any(|t| t == "CrossbowSkill" || t == "CrossbowAmmoSkill"));
+    if !uses_xbow_reload {
+        return combined_aps;
+    }
+    let Some(reload_ms) = build.skill_reload_time_ms.filter(|&r| r > 0.0) else {
+        return combined_aps;
+    };
+    let reload_ctx = skill_ctx | TagMask::CROSSBOW;
+    let (b_add, _, _, b_ov, ..) = p.agg(ModKey::CrossbowBolts, reload_ctx);
+    let bolts = (b_ov.unwrap_or(1.0) + b_add).max(1.0);
+    let reload_s = (reload_ms / 1000.0) / p.mult(ModKey::ReloadSpeed, skill_ctx).max(0.01);
+    let instant_pct = p
+        .base(ModKey::InstantReloadChance, reload_ctx)
+        .clamp(0.0, 100.0);
+    let conserve_pct = p
+        .base(ModKey::CrossbowAmmoConserveChance, reload_ctx)
+        .clamp(0.0, 100.0);
+    if instant_pct > 0.0 {
+        row.insert("instant_reload_chance_pct".into(), instant_pct);
+    }
+    if conserve_pct > 0.0 {
+        row.insert("ammo_conservation_chance_pct".into(), conserve_pct);
+    }
+    // A shot only contributes reload time if it uses ammo and the reload takes time.
+    let reload_per_shot = reload_s * (1. - instant_pct / 100.) * (1. - conserve_pct / 100.) / bolts;
+    (combined_aps.recip() + reload_per_shot)
+        .recip()
+        .min(combined_aps)
+}
+
 fn stage4_rates(
     build: &BuildSpec,
     actors: &ActorInputs,
     snap: &StatSnapshot,
     hits: &HandHits,
+    dual_wield_mode: DualWieldMode,
     row: &mut BTreeMap<String, f64>,
-    gate: &mut CoverageGate,
+    resolved: &mut ResolvedBuild,
 ) -> Rates {
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = hits.skill_ctx;
@@ -2650,15 +2414,24 @@ fn stage4_rates(
     let event_hit = skill_id.is_some()
         && !hits.hands.is_empty()
         && (skill_ctx.matches(TagMask::TRIGGERED, TagMask::NONE)
-            || skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
-                && crate::resolve::has_ci(&build.active_skill_types, "Persistent"));
-    let triggered = if build.trigger_group.is_some() || event_hit {
-        Some(p.trigger_rate(build, skill_ctx, scheduled, row, gate))
+            || (skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
+                && crate::resolve::has_ci(&build.active_skill_types, "Persistent")));
+    let needs_trigger = build.trigger_group.is_some() || event_hit;
+    let triggered = if snap.inhibited {
+        (needs_trigger || scheduled.is_some()).then_some(0.)
+    } else if needs_trigger {
+        Some(p.trigger_rate(
+            build,
+            skill_ctx,
+            scheduled,
+            row,
+            &mut resolved.coverage_gate,
+        ))
     } else {
         scheduled
     };
     let fixed = snap.inhibited.then_some(0.).or(triggered);
-    let alternating = hits.hands.len() == 2 && build.dual_wield_mode == DualWieldMode::Alternating;
+    let alternating = hits.hands.len() == 2 && dual_wield_mode == DualWieldMode::Alternating;
     let rate = |h: &HandHit| h.local_aps * speed(h.ctx);
     let mut combined_aps = fixed.unwrap_or_else(|| match hits.hands.as_slice() {
         [] => build
@@ -2677,6 +2450,13 @@ fn stage4_rates(
         [first, ..] => rate(first),
     });
 
+    let spell_repeats = p.spell_repeats(skill_ctx, |k, v| {
+        row.insert(k.into(), v);
+    });
+    // Each Repeat extends the use by 5% before the cooldown caps the use rate.
+    if fixed.is_none() {
+        combined_aps /= 1. + 0.05 * spell_repeats;
+    }
     let empowered_attack_ms = (snap.barrage_repeats > 0. && fixed.is_none() && combined_aps > 0.)
         .then_some(combined_aps)
         .map(|aps| 1000. / aps);
@@ -2687,22 +2467,11 @@ fn stage4_rates(
             .skill_stored_uses
             .max(u16::from(build.skill_cooldown_ms.is_some())),
     );
+    let uncapped_aps = combined_aps;
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
     if combined_aps > 0.0 && build.fixed_trigger_rate.is_none() {
-        let uses_xbow_reload = build.spell_base.is_none()
-            && !p.flag(FlagId::CrossbowNoAmmo, skill_ctx)
-            && (build.active_skill_types.is_empty()
-                || build
-                    .active_skill_types
-                    .iter()
-                    .any(|t| t == "CrossbowSkill" || t == "CrossbowAmmoSkill"));
-        if uses_xbow_reload && let Some(reload_ms) = build.skill_reload_time_ms.filter(|&r| r > 0.0)
-        {
-            let (b_add, _, _, b_ov, ..) =
-                p.agg(ModKey::CrossbowBolts, skill_ctx | TagMask::CROSSBOW);
-            let bolts = (b_ov.unwrap_or(1.0) + b_add).max(1.0);
-            let reload_s = (reload_ms / 1000.0) / p.mult(ModKey::ReloadSpeed, skill_ctx).max(0.01);
-            combined_aps = combined_aps.min(bolts / (bolts / combined_aps + reload_s));
+        if fixed.is_none() {
+            combined_aps = apply_xbow_reload_cap(build, p, skill_ctx, combined_aps, row);
         }
         combined_aps = cooldown.limit(combined_aps);
     }
@@ -2715,12 +2484,29 @@ fn stage4_rates(
     let echoes = p.echoes(skill_ctx, |k, v| {
         row.insert(k.into(), v);
     });
+    let extra_casts = echoes + spell_repeats;
+    let channel = fixed.is_none() && build.can_hit() && skill_ctx.contains(TagMask::CHANNEL);
+    let sustained = channel && crate::resolve::has_ci(&build.active_skill_types, "Sustained");
     let hit_rate = if snap.inhibited || triggered.is_some() && combined_aps == 0. {
         Some(0.)
+    } else if build.hit_rate_override.is_some() {
+        build.hit_rate_override
+    } else if sustained && uncapped_aps > combined_aps {
+        // Cooldown limits new activations, not hits within a sustained channel.
+        Some(uncapped_aps)
+    } else if channel
+        && !sustained
+        && !crate::resolve::has_ci(&build.active_skill_types, "GainsStages")
+        && let Some(&(ms, _)) = resolved
+            .active_skill_stats
+            .get("base_minimum_channel_time_ms")
+        && ms > 0.
+        && combined_aps * ms > 1000.
+    {
+        // One release per channel. Stage-based skills need their own delivery rule.
+        Some(1000. / ms)
     } else {
-        build
-            .hit_rate_override
-            .or_else(|| (echoes > 0. && build.can_hit()).then_some(combined_aps * (1. + echoes)))
+        (extra_casts > 0. && build.can_hit()).then_some(combined_aps * (1. + extra_casts))
     };
     if let Some(rate) = hit_rate {
         row.insert("hit_rate".into(), rate);
@@ -2735,5 +2521,75 @@ fn stage4_rates(
         hand_hit_rate: hit_rate.unwrap_or(combined_aps) * per_hand * hits.primary_hits,
         total_trigger_rate: trigger_rates.values().sum(),
         trigger_rates,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::rules::UnitKind;
+    use crate::types::{Provenance, SourceDomain, SourceInstanceId, SourcePacket, StatSlot};
+
+    #[test]
+    fn global_minion_armour_and_evasion_require_a_minion_or_pack() {
+        let mut reg = BindingRegistry::new();
+        for (id, key) in [
+            ("test_minion_armour_inc", ModKey::Armour),
+            ("test_minion_evasion_inc", ModKey::Evasion),
+        ] {
+            reg.register_single(
+                id,
+                vec![EffectOp::Mod {
+                    target: TargetSel::Minion,
+                    key,
+                    mode: AggMode::Inc,
+                    unit: UnitKind::PercentPoints,
+                    req: TagMask::MINION,
+                    exc: TagMask::NONE,
+                    expr: crate::rules::ValueExpr::Slot(0),
+                    tags: Vec::new(),
+                }],
+            )
+            .unwrap();
+        }
+        let mut build = BuildSpec {
+            packets: vec![SourcePacket {
+                instance_id: SourceInstanceId("passive:minion_def".into()),
+                domain: SourceDomain::Passive,
+                slots: vec![
+                    StatSlot {
+                        stat_id: "test_minion_armour_inc".into(),
+                        value: 50.,
+                        is_local: false,
+                    },
+                    StatSlot {
+                        stat_id: "test_minion_evasion_inc".into(),
+                        value: 40.,
+                        is_local: false,
+                    },
+                ],
+                provenance: Provenance::default(),
+            }],
+            ..Default::default()
+        };
+        let empty = evaluate_pipeline(&build, &reg, None, crate::resolve::SkillInputs::default());
+        assert_eq!(empty.resolved.coverage_gate.unsupported.len(), 2);
+        assert!(
+            empty
+                .resolved
+                .coverage_gate
+                .unsupported
+                .iter()
+                .all(|u| u.reason == "unexecuted_mod_key")
+        );
+        build.minion = Some(MinionSpec {
+            base_armour: 100.,
+            base_evasion: 100.,
+            ..Default::default()
+        });
+        let active = evaluate_pipeline(&build, &reg, None, crate::resolve::SkillInputs::default());
+        assert!(active.resolved.coverage_gate.unsupported.is_empty());
+        assert!((active.skill_use["minion_armour"] - 150.).abs() < 1e-9);
+        assert!((active.skill_use["minion_evasion"] - 140.).abs() < 1e-9);
     }
 }

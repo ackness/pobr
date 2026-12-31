@@ -46,7 +46,7 @@ The optional `rune_slots` array stores PoB2 `[slotName, runeName]` pairs from th
 
 Cadigan's Forge applies Ward cost efficiency only to the chosen skill. For a persistent choice, `buff_stats` reports the waived `base_spirit_reservation` and the flat `support_spirit_reservation` separately. Linked supports still contribute to reservation when Atziri's Communion converts it to life.
 
-The [HTTP Worker](../apps/worker/src/index.ts) accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value, including ambiguity. Tree rows use the same comparison against the original build.
+The [HTTP Worker](../apps/worker/src/index.ts) accepts `/api/decode-item` with `text`, `locale` and `slot`, and `/api/eval-batch` with `build`, a list of patch lists in `patches`, and `metrics`. Read the flat `values` array in row order using `metric_ids`. Each row has its own `complete`, `unsupported_counts`, `excluded_counts`, `inactive_counts` and `added_unsupported_counts` entry. Added counts compare occurrences by source, stat, reason and value across unsupported, excluded and ambiguous entries. Tree rows use the same comparison against the original build.
 
 ### Plan passive paths and refunds
 
@@ -147,7 +147,19 @@ To evaluate one projectile impact, set `scenario.projectile` to `{}` for the fir
 
 For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.
 
-Shared missing inputs use `missing_scenario_input:<field>`. Only offer an input for this reason. Unknown live rolls (`in_game_random_effect`) and deferred event sequences (`complex_mechanic`) stay in the coverage gate. Existing saves may contain `scenario.stolen_mods` or `scenario.projectile.arrow`. These values can round-trip but have no numerical effect.
+Use `scenario.vars.seconds_since_sands_of_time` to select a point in the 20-second cycle. Omitting the clock leaves both modifiers unresolved. For Twister and Earthshatter, `whirlwind_stages` and `earthen_pillars` count the stages consumed and pillars present. They default to zero and cap at three and the current skill limit respectively.
+
+Enemy Fire, Cold and Lightning Penetration apply only to incoming hits. Build Code imports read the explicit encounter values first, then the matching enemy placeholders. Penetration cannot lower a resistance below zero or change the resistance displayed on the character panel.
+
+For bonuses that require your own full Armour Break, select both `enemy_armour_broken` and `enemy_armour_broken_by_you`. The source alone cannot turn a partial break into a full one. A pinned enemy that cannot act may still deal damage through existing effects.
+
+For Brittle Armour, enable the enemy state and its source together. `enemy_frozen_by_brittle_armour` qualifies `enemy_frozen` for armour break from physical hits. `enemy_armour_broken_by_brittle_armour` qualifies a fully broken target for extra cold damage taken from hits. A generic freeze or break alone grants neither bonus.
+
+When duplicate buff sources include a group with several active gems, Web sends the indexed candidates in `duplicate_buff_groups`. Core filters supports claimed only by sibling skills before comparing the sources. Evaluation and export consume this hint alongside `buff_group_actives`. A conflicting group remains visible in `import_unsupported`.
+
+Only a resolved calculation can place a known modifier in `coverage_gate.inactive`. Recompute eligibility for each patch. Inactive entries retain the source, stat and value but count toward neither modeled slots nor blocking issues. Missing data, invalid links and unresolved effects still block completeness.
+
+Shared missing inputs use `missing_scenario_input:<field>` in `coverage_gate.unsupported`. Only offer an input for this reason. Intentional exclusions listed in `EXCLUDED_REASONS` — unknown live rolls (`in_game_random_effect`), deferred event sequences (`complex_mechanic`), and alternate-tree jewel rewrites (`unmodeled_alternate_tree`) — are routed into `coverage_gate.excluded` while keeping `complete: false`. Existing saves may contain `scenario.stolen_mods` or `scenario.projectile.arrow`. These values can round-trip but have no numerical effect.
 
 For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
 
@@ -187,9 +199,9 @@ mise exec -- python3 -I .githooks/scan-hygiene.py history origin/master..HEAD
 git -C . diff --check origin/master...HEAD
 ```
 
-[The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 binaries and checks data identity across archives. Use a manual Release from `master` for website deployments, including RCs.
+[The check script](../scripts/check.sh) verifies the locked runtime, runs every Rust workspace test and the example session, builds WASM, typechecks and tests SDK, Worker and Web, then loads the production bundle. It scans the uncompressed data, Web files and native tools. Archives go to `target/delivery/`. In GitHub Actions, [Contribution checks](../.github/workflows/pr.yml) fans out `scripts/check.sh --stage ...` across parallel runners and sharded Rust test jobs behind the `PR gate` check. The [release workflow](../RELEASING.md) packages Linux x86-64 and ARM64 binaries in parallel with verification, verifies all five archives and compares the data and Web game packs byte for byte. Use a manual Release from `master` for website deployments, including RCs.
 
-Repeat runs verify the cached ZIP and installed files before skipping extraction. To unpack again, run `mise run data:prepare -- --force`. The WASM build checks its sources, toolchain, flags and all four published files before reusing a package. Run `mise exec -- scripts/build-wasm.sh --force` to rebuild it or set `POBR_FORCE_WASM_BUILD=1` for a full check. Both stamps live under `target/` and stay out of the release archives.
+Repeat runs verify the cached ZIP and installed files before skipping extraction. To unpack again, run `mise run data:prepare -- --force`. The WASM build checks its sources, toolchain, flags and all four published files before reusing a package. Run `mise exec -- scripts/build-wasm.sh --force` to rebuild it or set `POBR_FORCE_WASM_BUILD=1` for a full check. Both stamps default to `target/` (with `POBR_WASM_STAMP` overriding the WASM stamp path in CI) and stay out of the release archives.
 
 For a faster Rust-only rerun, prepare the data first. Use absolute paths because Cargo runs tests from each crate directory. Set `POBR_POB2_SAMPLE_CODE` to a private file outside Git to test import and passive coverage on one real build. This test does not run PoB2. Keep any real build corpus, reports and captures outside the checkout. Public CI runs without them.
 

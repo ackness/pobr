@@ -60,6 +60,10 @@ pub(super) struct Activation {
 }
 
 impl Activation {
+    pub(super) fn has_shocked_ground(&self) -> bool {
+        self.ground.is_some()
+    }
+
     pub(super) fn relevant_var(&self) -> V {
         match self.effect {
             Effect::Elemental { clock, .. } => clock,
@@ -131,7 +135,7 @@ impl BuffInput {
         let time = p.duration_mult(self.tags) / 1000.;
         if let Some((radius, ms)) = m.ground {
             use crate::TagMask as T;
-            let tags = T::AREA | T::SPELL | T::TRIGGERED;
+            let tags = T::AREA | T::SPELL | T::TRIGGERED | T::GROUND;
             row.insert(
                 "shocked_ground_radius_m".into(),
                 crate::calc::area_radius(radius, p.mult(K::AreaOfEffect, tags)),

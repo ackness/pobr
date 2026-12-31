@@ -15,7 +15,7 @@ import type {
   ParsedItemProperty,
   ParsedModLine,
 } from "./pobXmlMeta";
-import { CHARM_SLOTS, type PaperSlotId } from "./presets";
+import { assignBasesToPaperSlots, CHARM_SLOTS, type PaperSlotId } from "./presets";
 
 export interface WeGameBundle {
   format: "wegame";
@@ -26,6 +26,7 @@ export interface WeGameBundle {
     hashes?: number[];
     specialisations?: Record<string, number[]>;
     skill_overrides?: Record<string, unknown>;
+    jewel_data?: Record<string, { radius?: number; radiusMin?: number; type?: string }>;
   };
   jewel_data: string | Record<string, unknown>[];
   skills: Record<string, unknown>[];
@@ -124,14 +125,40 @@ function cleanText(raw: unknown): string {
   return typeof raw === "string" ? cleanPoeMarkup(raw).trim() : "";
 }
 
-function rarityFromFrame(frame: unknown): ItemRarity {
+function rarityFromFrame(frame: unknown, frameTypeId?: unknown, rarity?: unknown): ItemRarity {
   switch (Number(frame)) {
     case 1:
+    case 12:
       return "MAGIC";
     case 2:
+    case 13:
       return "RARE";
     case 3:
     case 9:
+    case 14:
+      return "UNIQUE";
+    case 0:
+    case 5:
+    case 11:
+      return "NORMAL";
+  }
+  const tag =
+    typeof rarity === "string"
+      ? rarity
+      : typeof frameTypeId === "string"
+        ? frameTypeId
+        : "";
+  switch (tag) {
+    case "Magic":
+    case "RunicMagic":
+      return "MAGIC";
+    case "Rare":
+    case "RunicRare":
+      return "RARE";
+    case "Unique":
+    case "RunicUnique":
+    case "Foil":
+    case "Legend":
       return "UNIQUE";
     default:
       return "NORMAL";
@@ -147,7 +174,7 @@ function extractProperties(item: Record<string, unknown>) {
       Array.isArray(pair) ? cleanText(pair[0]) : "",
     );
     if (prop.type === 6) {
-      if (quality === undefined) {
+      if (quality === undefined && !cleanText(prop.name).includes("词缀")) {
         const n = Number.parseFloat(values[0]);
         if (Number.isFinite(n)) quality = n;
       }
@@ -220,7 +247,7 @@ function toModLines(item: Record<string, unknown>) {
   return { implicits, explicits, modLines };
 }
 
-export function parseApiItem(eq: Record<string, unknown>, id: string): ParsedItemMeta {
+export function parseApiItem(eq: Record<string, unknown>, id: string, baseTypeId?: string): ParsedItemMeta {
   const typeLine = cleanText(eq.typeLine);
   const baseName = cleanText(eq.baseType) || typeLine;
   const { implicits, explicits, modLines } = toModLines(eq);
@@ -260,9 +287,10 @@ export function parseApiItem(eq: Record<string, unknown>, id: string): ParsedIte
     requirements,
     levelReq,
     id,
-    rarity: rarityFromFrame(eq.frameType ?? eq.frameTypeId),
+    rarity: rarityFromFrame(eq.frameType ?? eq.frameTypeId, eq.frameTypeId, eq.rarity),
     title: cleanText(eq.name) || typeLine || baseName,
     baseName,
+    baseTypeId,
     itemLevel: typeof eq.ilvl === "number" ? eq.ilvl : undefined,
     ...extractProperties(eq),
     runeCount: runes.length,
@@ -295,26 +323,46 @@ const paperSlots = new Map<string, PaperSlotId>([
   ["Ring2", "ring2"],
   ["Ring3", "ring3"],
   ["Belt", "belt"],
+  ["IncursionArmLeft", "arm1"],
+  ["IncursionArmRight", "arm2"],
+  ["IncursionLegLeft", "leg1"],
+  ["IncursionLegRight", "leg2"],
 ]);
+
+const RADIUS_LABELS: Record<string, string> = {
+  VerySmall: "Very Small",
+  Small: "Small",
+  MediumSmall: "Medium-Small",
+  Medium: "Medium",
+  MediumLarge: "Medium-Large",
+  Large: "Large",
+  VeryLarge: "Very Large",
+  Massive: "Massive",
+};
 
 export function parseWeGameMetadata(
   bundle: WeGameBundle,
   catalog: CatalogIndex | null,
   { activeWeaponSet }: ImportedBuild["meta"],
+  equipped?: ImportedBuild["build"]["equipped_bases"],
 ): ParsedBuildMeta {
   const items: ParsedItemMeta[] = [];
   const slotItemIds: ParsedBuildMeta["slotItemIds"] = {};
   const weaponSetSlotIds: ParsedBuildMeta["weaponSetSlotIds"] = [{}, {}, {}];
 
+  const resolved = assignBasesToPaperSlots(equipped, catalog?.baseById);
   bundle.equipments.forEach((eq, idx) => {
     if (!eq || typeof eq !== "object") return;
-    const item = parseApiItem(eq, `wg_eq_${idx + 1}`);
-    items.push(item);
     const inv = typeof eq.inventoryId === "string" ? eq.inventoryId : "";
     const hand = /^(Weapon|Offhand)([23]?)$/.exec(inv);
+    const set = Number(hand?.[2] || 1);
+    const slot = hand?.[1] === "Weapon" ? "weapon1" : "weapon2";
+    const active = hand ? (set === activeWeaponSet ? slot : undefined) : paperSlots.get(inv);
+    // Keep Core's chosen variant across editing and XML export. Rings share one slot family.
+    const baseId = active && !inv.startsWith("Ring") ? resolved.get(active)?.baseId : undefined;
+    const item = parseApiItem(eq, `wg_eq_${idx + 1}`, baseId);
+    items.push(item);
     if (hand) {
-      const slot = hand[1] === "Weapon" ? "weapon1" : "weapon2";
-      const set = Number(hand[2] || 1);
       weaponSetSlotIds[set - 1][slot] ??= item.id;
       if (set !== activeWeaponSet) return;
       item.assignedSlot = slot;
@@ -323,6 +371,9 @@ export function parseWeGameMetadata(
       item.assignedSlot = /咒符|護符|charm/i.test(item.baseName)
         ? CHARM_SLOTS[x - 2]
         : x === 1 ? "flask2" : "flask1";
+    } else if (inv === "AssassinCoins") {
+      const x = typeof eq.x === "number" ? eq.x : -1;
+      item.importedSlot = x === 0 || x === 1 ? `Prospero's Coin ${x + 1}` : inv;
     } else {
       item.assignedSlot = paperSlots.get(inv);
     }
@@ -342,23 +393,48 @@ export function parseWeGameMetadata(
   }
   if (!Array.isArray(jewels)) return display;
   const jewelSlotMap = new Map(catalog?.raw.jewel_slots);
+  const radiusByDist = new Map<number, string>(
+    Object.entries(catalog?.raw.jewel_radii ?? {}).map(([key, [radius]]) => [
+      radius,
+      RADIUS_LABELS[key] ?? key,
+    ]),
+  );
+  const treeJewelMeta = bundle.talent_tree?.jewel_data;
   jewels.forEach((entry, idx) => {
     const jewel = entry?.jewel;
     if (!jewel || typeof jewel !== "object" || Array.isArray(jewel)) return;
     const id = `wg_jewel_${idx + 1}`;
     const j = jewel as Record<string, unknown>;
+    const socket = typeof entry.socket_id === "string" && /^PassiveJewel_(\d+)$/.exec(entry.socket_id);
+    const ttEntry = socket && treeJewelMeta && typeof treeJewelMeta === "object"
+      ? treeJewelMeta[socket[1]]
+      : undefined;
+    const radiusLabel =
+      ttEntry && typeof ttEntry.radius === "number" && ttEntry.radiusMin === undefined
+        ? radiusByDist.get(ttEntry.radius)
+        : undefined;
+    const existingProps = Array.isArray(j.properties) ? j.properties : [];
+    const hasRadiusProp = existingProps.some(
+      (p) => typeof p?.name === "string" && /^(?:Radius|半径|半徑|范围|範圍)$/i.test(cleanText(p.name)),
+    );
+    const properties =
+      radiusLabel && !hasRadiusProp
+        ? [...existingProps, { name: "Radius", values: [[radiusLabel, 0]] }]
+        : j.properties;
     const mods = Array.isArray(j.mod_descriptions)
       ? { explicitMods: j.mod_descriptions.flatMap((m) => Array.isArray(m?.values) ? m.values : []) }
       : j;
     const item = parseApiItem({
       ...mods,
+      ...(properties !== undefined ? { properties } : {}),
       baseType: j.baseType || j.typeLine || j.name || "Jewel",
       name: j.display_name || j.name,
       frameType: j.rarity ?? j.frameType,
+      frameTypeId: j.frameTypeId,
+      rarity: j.rarity,
       ilvl: j.level ?? j.ilvl,
     }, id);
     items.push(item);
-    const socket = typeof entry.socket_id === "string" && /^PassiveJewel_(\d+)$/.exec(entry.socket_id);
     const gid = socket ? jewelSlotMap.get(Number(socket[1])) : undefined;
     if (gid !== undefined && !(gid in jewelSocketItemIds)) {
       item.diagnosticPrefix = `wg_tree_jewel:${gid}:`;

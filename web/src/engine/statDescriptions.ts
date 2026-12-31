@@ -30,19 +30,27 @@ export interface StatDescriptionIndex {
   bySkill?: Map<string, StatDescriptionIndex>;
 }
 
+export interface FormattedStatPair {
+  ids: string[];
+  values: number[];
+  text: string | null;
+}
+
 export interface RawStatEntry {
   instance_id: string;
   stat_id: string;
   value: number;
   reason?: string;
+  bucket?: string;
 }
 
-export interface FormattedStatEntry {
+export interface FormattedStatEntry<T extends RawStatEntry = RawStatEntry> {
   instance_id: string;
   text: string | null;
   isRawLine: boolean;
   reason?: string;
-  slots: RawStatEntry[];
+  bucket?: T["bucket"];
+  slots: T[];
 }
 
 const SEP = "\0";
@@ -58,7 +66,10 @@ function buildRecordMap(records: readonly CsdRecord[]): StatDescriptionIndex | u
   const lengths = new Map<string, Set<number>>();
   for (const record of records) {
     if (!record.ids.length || !record.branches.length) continue;
-    byIds.set(record.ids.join(SEP), record.branches);
+    const key = record.ids.join(SEP);
+    const existing = byIds.get(key);
+    if (existing) existing.push(...record.branches);
+    else byIds.set(key, [...record.branches]);
     if (record.ids.length > 1) {
       const first = record.ids[0]!;
       let set = lengths.get(first);
@@ -95,7 +106,7 @@ export function indexStatDescriptions(
   const uniqueSpecific = new Map<string, { sig: string; record: CsdRecord } | null>();
   if (specific) {
     for (const [key, records] of Object.entries(specific)) {
-      const sub = buildRecordMap(records);
+      const sub = buildRecordMap([...records].reverse());
       if (sub) bySkill.set(key, sub);
       for (const record of records) {
         if (!record.ids.length || !record.branches.length) continue;
@@ -110,9 +121,14 @@ export function indexStatDescriptions(
   const fallbackSpecific = [...uniqueSpecific.values()]
     .filter((entry): entry is { sig: string; record: CsdRecord } => entry !== null)
     .map((entry) => entry.record);
-  // Precedence (lowest to highest): unambiguous specific-skill fallback < top-level skill_csd < general csd.
-  // Skill-scoped lookups check `bySkill` first before falling back to this global map.
-  const base = buildRecordMap([...fallbackSpecific, ...skillRecords, ...itemRecords]);
+  // Precedence (highest to lowest): skill_csd (latest canonical definitions first)
+  // -> item csd (latest first) -> unambiguous specific-skill fallback last.
+  // Complementary non-overlapping condition branches are appended instead of overwritten.
+  const base = buildRecordMap([
+    ...[...skillRecords].reverse(),
+    ...[...itemRecords].reverse(),
+    ...fallbackSpecific,
+  ]);
   if (!base && !bySkill.size) return undefined;
   return {
     byIds: base?.byIds ?? new Map(),
@@ -230,13 +246,13 @@ export function formatStat(
   return formatStatTuple(sources, [statId], [value], scope);
 }
 
-export function formatStatGroup(
+export function formatStatGroup<T extends RawStatEntry>(
   sources: readonly StatDescriptionIndex[],
-  stats: readonly RawStatEntry[],
+  stats: readonly T[],
   scope?: SkillDescriptionScope,
-): FormattedStatEntry[] {
+): FormattedStatEntry<T>[] {
   const activeSources = scopedIndexes(sources, scope);
-  const result: FormattedStatEntry[] = [];
+  const result: FormattedStatEntry<T>[] = [];
   for (let i = 0; i < stats.length; ) {
     const head = stats[i]!;
     if (isRawLineReason(head.reason)) {
@@ -245,6 +261,7 @@ export function formatStatGroup(
         text: head.stat_id,
         isRawLine: true,
         reason: head.reason,
+        bucket: head.bucket,
         slots: [head],
       });
       i += 1;
@@ -254,11 +271,18 @@ export function formatStatGroup(
     for (const source of activeSources) {
       for (const len of source.multiLengths.get(head.stat_id) ?? []) lengths.add(len);
     }
-    let matched: FormattedStatEntry | null = null;
+    let matched: FormattedStatEntry<T> | null = null;
     for (const len of [...lengths].sort((a, b) => b - a)) {
       if (i + len > stats.length) continue;
       const slice = stats.slice(i, i + len);
-      if (slice.some((s) => s.instance_id !== head.instance_id || s.reason !== head.reason)) {
+      if (
+        slice.some(
+          (s) =>
+            s.instance_id !== head.instance_id ||
+            s.reason !== head.reason ||
+            s.bucket !== head.bucket,
+        )
+      ) {
         continue;
       }
       const text = formatStatTuple(
@@ -272,6 +296,7 @@ export function formatStatGroup(
           text,
           isRawLine: false,
           reason: head.reason,
+          bucket: head.bucket,
           slots: slice,
         };
         i += len;
@@ -287,9 +312,93 @@ export function formatStatGroup(
       text: formatStatTuple(activeSources, [head.stat_id], [head.value]),
       isRawLine: false,
       reason: head.reason,
+      bucket: head.bucket,
       slots: [head],
     });
     i += 1;
   }
   return result;
+}
+
+/**
+ * Formats an ordered list of `[stat_id, value]` pairs, greedily matching multi-stat
+ * CSD tuples (such as min + max damage pairs) before falling back to single stats.
+ */
+export function formatStatPairs(
+  sources: readonly StatDescriptionIndex[],
+  pairs: readonly (readonly [string, number])[],
+  scope?: SkillDescriptionScope,
+): FormattedStatPair[] {
+  const active = scopedIndexes(sources, scope);
+  const out: FormattedStatPair[] = [];
+  const used = new Array<boolean>(pairs.length).fill(false);
+
+  for (let i = 0; i < pairs.length; i++) {
+    if (used[i]) continue;
+    const [headId, headVal] = pairs[i]!;
+    let matched: FormattedStatPair | null = null;
+
+    // Collect candidate multi-stat lengths starting with headId (longest first).
+    const lengths = new Set<number>();
+    for (const src of active) {
+      for (const len of src.multiLengths.get(headId) ?? []) lengths.add(len);
+    }
+    const sortedLengths = [...lengths].sort((a, b) => b - a);
+
+    for (const len of sortedLengths) {
+      if (i + len > pairs.length) continue;
+      // First try contiguous slice starting at i.
+      let contiguous = true;
+      const ids: string[] = [];
+      const vals: number[] = [];
+      for (let k = 0; k < len; k++) {
+        if (used[i + k]) {
+          contiguous = false;
+          break;
+        }
+        ids.push(pairs[i + k]![0]);
+        vals.push(pairs[i + k]![1]);
+      }
+      if (!contiguous) continue;
+      const text = formatStatTuple(sources, ids, vals, scope);
+      if (text !== null) {
+        for (let k = 0; k < len; k++) used[i + k] = true;
+        matched = { ids, values: vals, text };
+        break;
+      }
+    }
+
+    if (matched) {
+      out.push(matched);
+      continue;
+    }
+
+    // Try matching any remaining 2-stat tuple starting with headId even if non-adjacent
+    // (e.g., min/max damage separated by another stat in pack output).
+    if (sortedLengths.includes(2)) {
+      for (let j = i + 1; j < pairs.length; j++) {
+        if (used[j]) continue;
+        const ids = [headId, pairs[j]![0]];
+        const vals = [headVal, pairs[j]![1]];
+        const text = formatStatTuple(sources, ids, vals, scope);
+        if (text !== null) {
+          used[i] = true;
+          used[j] = true;
+          matched = { ids, values: vals, text };
+          break;
+        }
+      }
+    }
+
+    if (matched) {
+      out.push(matched);
+      continue;
+    }
+
+    used[i] = true;
+    const text = formatStatTuple(sources, [headId], [headVal], scope);
+    out.push({ ids: [headId], values: [headVal], text });
+  }
+
+  return out;
 }

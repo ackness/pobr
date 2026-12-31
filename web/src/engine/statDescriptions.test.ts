@@ -1,0 +1,238 @@
+import { describe, expect, test } from "bun:test";
+import {
+  formatStat,
+  formatStatGroup,
+  formatStatPairs,
+  formatStatTuple,
+  indexStatDescriptions,
+} from "./statDescriptions";
+
+describe("statDescriptions CSD formatter", () => {
+  const index = indexStatDescriptions({
+    skill_csd: [
+      {
+        ids: ["spell_minimum_base_lightning_damage", "spell_maximum_base_lightning_damage"],
+        branches: [
+          {
+            conditions: ["#", "#"],
+            template: "Deals {0} to {1} Lightning Damage",
+          },
+        ],
+      },
+      {
+        ids: ["number_of_chains"],
+        branches: [
+          { conditions: ["1"], template: "Chains {0:+d} time" },
+          { conditions: ["2|#"], template: "Chains {0:+d} times" },
+        ],
+      },
+      {
+        ids: ["base_skill_effect_duration"],
+        branches: [
+          {
+            conditions: ["#"],
+            template: "Base duration is {0} seconds",
+            units: [[1000, 0]],
+          },
+        ],
+      },
+    ],
+    specific_skill_csd: {
+      arc: [
+        {
+          ids: ["number_of_chains"],
+          branches: [{ conditions: ["1|#"], template: "Arc chains {0} additional times" }],
+        },
+      ],
+    },
+  })!;
+
+  test("formats multi-stat pairs, unit scaling, and skill-specific overrides", () => {
+    const pairs = formatStatPairs(
+      [index],
+      [
+        ["spell_minimum_base_lightning_damage", 31],
+        ["spell_maximum_base_lightning_damage", 585],
+        ["number_of_chains", 9],
+        ["base_skill_effect_duration", 4500],
+      ],
+    );
+    expect(pairs.map((p) => p.text)).toEqual([
+      "Deals 31 to 585 Lightning Damage",
+      "Chains +9 times",
+      "Base duration is 4.5 seconds",
+    ]);
+
+    expect(
+      formatStatTuple([index], ["number_of_chains"], [9], { activeId: "arc" }),
+    ).toBe("Arc chains 9 additional times");
+  });
+
+  test("skill_csd overrides csd while keeping complementary branches and latest precedence", () => {
+    const layered = indexStatDescriptions({
+      skill_csd: [
+        {
+          ids: ["number_of_chains"],
+          branches: [{ conditions: ["1|#"], template: "Supported Skills Chain {0:+d} times" }],
+        },
+        {
+          ids: ["number_of_chains"],
+          branches: [{ conditions: ["1|#"], template: "Chains {0:+d} times" }],
+        },
+      ],
+      csd: [
+        {
+          ids: ["number_of_chains"],
+          branches: [
+            { conditions: ["1|#"], template: "Skills Chain {0:+d} times" },
+            { conditions: ["-1"], template: "Cannot Chain" },
+          ],
+        },
+      ],
+      specific_skill_csd: {
+        arc: [
+          {
+            ids: ["number_of_chains"],
+            branches: [{ conditions: ["1|#"], template: "Legacy arc wording {0}" }],
+          },
+          {
+            ids: ["number_of_chains"],
+            branches: [{ conditions: ["1|#"], template: "Arc chains {0} additional times" }],
+          },
+        ],
+      },
+    })!;
+    // Latest skill_csd wins over earlier meta/support wording and item csd, and fallbackSpecific stays last.
+    expect(formatStatTuple([layered], ["number_of_chains"], [5])).toBe("Chains +5 times");
+    // Complementary non-overlapping branch from csd is preserved rather than clobbered.
+    expect(formatStatTuple([layered], ["number_of_chains"], [-1])).toBe("Cannot Chain");
+    // Skill-scoped lookup still resolves the specific_skill_csd override first.
+    expect(formatStatTuple([layered], ["number_of_chains"], [5], { activeId: "arc" })).toBe(
+      "Arc chains 5 additional times",
+    );
+  });
+
+  test("matches non-adjacent 2-stat tuples and returns null for unknown stats", () => {
+    const pairs = formatStatPairs(
+      [index],
+      [
+        ["spell_minimum_base_lightning_damage", 1],
+        ["unknown_stat", 42],
+        ["spell_maximum_base_lightning_damage", 20],
+      ],
+    );
+    expect(pairs).toEqual([
+      {
+        ids: ["spell_minimum_base_lightning_damage", "spell_maximum_base_lightning_damage"],
+        values: [1, 20],
+        text: "Deals 1 to 20 Lightning Damage",
+      },
+      {
+        ids: ["unknown_stat"],
+        values: [42],
+        text: null,
+      },
+    ]);
+  });
+
+  test("formatStat and formatStatGroup preserve raw lines, statset overrides, and bucket boundaries", () => {
+    const cn = indexStatDescriptions({
+      specific_skill_csd: {
+        ball_lightning: [
+          {
+            ids: ["active_skill_base_area_of_effect_radius"],
+            branches: [{ conditions: ["#"], template: "电球半径为 {0} 米", units: [[10, 0]] }],
+          },
+          {
+            ids: ["abyssal_pact_unique_stat"],
+            branches: [{ conditions: ["#"], template: "专属词条 {0}%" }],
+          },
+        ],
+        "ball_lightning/statset_1": [
+          {
+            ids: ["active_skill_base_area_of_effect_radius"],
+            branches: [{ conditions: ["#"], template: "二段爆炸半径为 {0} 米", units: [[10, 0]] }],
+          },
+        ],
+        shockwave: [
+          {
+            ids: ["active_skill_base_area_of_effect_radius"],
+            branches: [{ conditions: ["#"], template: "震波半径为 {0} 米", units: [[10, 0]] }],
+          },
+        ],
+      },
+      skill_csd: [
+        {
+          ids: ["knockback_chance"],
+          branches: [{ conditions: ["#"], template: "[Knockback|击退]几率@{0}%" }],
+        },
+      ],
+      csd: [
+        {
+          ids: ["minimum_added_fire_damage", "maximum_added_fire_damage"],
+          branches: [{ conditions: ["#", "#"], template: "附加 {:d} - {:d} 点火焰伤害" }],
+        },
+        {
+          ids: ["broken_template"],
+          branches: [{ conditions: ["#"], template: "Broken {0} and {1}" }],
+        },
+      ],
+    })!;
+    const en = indexStatDescriptions({
+      csd: [
+        {
+          ids: ["english_only_stat"],
+          branches: [{ conditions: ["1|10"], template: "+{0} to English Only" }],
+        },
+      ],
+    })!;
+    const sources = [cn, en];
+
+    expect(formatStat(sources, "knockback_chance", 25)).toBe("击退几率: 25%");
+    expect(formatStat(sources, "active_skill_base_area_of_effect_radius", 24)).toBeNull();
+    expect(
+      formatStat(sources, "active_skill_base_area_of_effect_radius", 24, undefined, {
+        activeId: "ball_lightning",
+      }),
+    ).toBe("电球半径为 2.4 米");
+    expect(
+      formatStat(sources, "active_skill_base_area_of_effect_radius", 24, undefined, {
+        activeId: "ball_lightning",
+        statSetIndex: 1,
+      }),
+    ).toBe("二段爆炸半径为 2.4 米");
+    expect(formatStat(sources, "abyssal_pact_unique_stat", 15)).toBe("专属词条 15%");
+    expect(formatStat(sources, "english_only_stat", 5)).toBe("+5 to English Only");
+    expect(formatStat(sources, "english_only_stat", 11)).toBeNull();
+    expect(formatStat(sources, "broken_template", 3)).toBeNull();
+    expect(formatStat(sources, "未匹配原文", 0, "unmatched_item_line")).toBe("未匹配原文");
+
+    const grouped = formatStatGroup(sources, [
+      { instance_id: "ring", stat_id: "minimum_added_fire_damage", value: 12 },
+      { instance_id: "ring", stat_id: "maximum_added_fire_damage", value: 24 },
+      { instance_id: "ring", stat_id: "minimum_added_fire_damage", value: 3, bucket: "excluded" },
+      {
+        instance_id: "ring",
+        stat_id: "maximum_added_fire_damage",
+        value: 5,
+        reason: "unmapped_stat_id",
+        bucket: "unsupported",
+      },
+      { instance_id: "other", stat_id: "unknown_stat", value: 7 },
+      {
+        instance_id: "ring:unm:1",
+        stat_id: "raw text line",
+        value: 0,
+        reason: "unmatched_item_line",
+        bucket: "unsupported",
+      },
+    ]);
+    expect(grouped.map((g) => [g.text, g.isRawLine, g.slots.length, g.reason, g.bucket])).toEqual([
+      ["附加 12 - 24 点火焰伤害", false, 2, undefined, undefined],
+      [null, false, 1, undefined, "excluded"],
+      [null, false, 1, "unmapped_stat_id", "unsupported"],
+      [null, false, 1, undefined, undefined],
+      ["raw text line", true, 1, "unmatched_item_line", "unsupported"],
+    ]);
+  });
+});

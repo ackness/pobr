@@ -110,7 +110,8 @@ export function findItemBase(
 ) {
   if (item.baseTypeId !== undefined) return catalog?.baseById.get(item.baseTypeId);
   const name = item.baseName.trim().toLowerCase();
-  let best;
+  let best: UiBaseItem | undefined;
+  let ambiguous = false;
   let length = 0;
   for (const base of catalog?.raw.bases ?? []) {
     if (base.id.includes("Gamble")) continue;
@@ -121,18 +122,21 @@ export function findItemBase(
     for (const label of [base.name, ...localized]) {
       if (!label) continue;
       const key = label.toLowerCase();
-      if (key === name) return base;
-      if (
-        item.rarity === "MAGIC" &&
-        key.length > length &&
-        (/[一-龥]/.test(key) ? name.includes(key) : ` ${name} `.includes(` ${key} `))
-      ) {
-        length = key.length;
+      if (key.length < length) continue;
+      const matches = key === name || (item.rarity === "MAGIC" &&
+        (/[一-龥]/.test(key) ? name.includes(key) : ` ${name} `.includes(` ${key} `)));
+      if (!matches) continue;
+      if (key.length > length) {
         best = base;
+        length = key.length;
+        ambiguous = false;
+      } else if (best?.armour && best.id !== base.id) {
+        // A pasted name alone cannot identify a defensive variant.
+        ambiguous = true;
       }
     }
   }
-  return best;
+  return ambiguous ? undefined : best;
 }
 
 export function fitsSlot(slot: PaperSlotId, base: UiBaseItem) {
@@ -206,19 +210,33 @@ export function sourceLineCount(line: LineDecode) {
   return line.raw_line?.split("\n").length ?? 1;
 }
 
-export function resolveModifierLines(lines: LineDecode[], physical: number, picked?: Record<number, number>) {
-  const resolved = lines.flatMap((line, i) => {
+export function resolveModifierLines(
+  lines: LineDecode[],
+  physical: number,
+  picked?: Record<number, number>,
+  lineIsRune?: readonly boolean[],
+) {
+  const slots = [];
+  const runeSlots = [];
+  let resolved = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const choice =
       line.status === "resolved"
         ? line
         : line.status === "ambiguous" && picked && i in picked
           ? line.candidates[picked[i]]
           : undefined;
-    return choice?.slots.length ? [choice.slots] : [];
-  });
+    if (!choice?.slots.length) continue;
+    resolved += 1;
+    if (lineIsRune?.[i]) runeSlots.push(...choice.slots);
+    else slots.push(...choice.slots);
+  }
   const wrapped = lines.reduce((n, line) => n + sourceLineCount(line) - 1, 0);
   const total = Math.max(lines.length, physical - wrapped);
-  return { slots: resolved.flat(), omitted: total - resolved.length, resolved: resolved.length };
+  return runeSlots.length
+    ? { slots, runeSlots, omitted: total - resolved, resolved }
+    : { slots, omitted: total - resolved, resolved };
 }
 
 // Only plain, uncorrupted non-unique implicits match the fixed base implicits core emits.
@@ -234,12 +252,31 @@ function isAutomaticBaseImplicit(item: ParsedItemMeta, m: ParsedModLine): boolea
   );
 }
 
+function inferRuneLines(
+  item: ParsedItemMeta,
+  lines: LineDecode[],
+  automaticImplicits: boolean,
+): boolean[] | undefined {
+  if (!item.modLines?.some((m) => m.section === "rune")) return undefined;
+  const entries = equipmentEntries(item, automaticImplicits);
+  const flags: boolean[] = [];
+  let entryIndex = 0;
+  for (const line of lines) {
+    const span = sourceLineCount(line);
+    const slice = entries.slice(entryIndex, entryIndex + span);
+    flags.push(slice.length > 0 && slice.every((e) => e.section === "rune"));
+    entryIndex += span;
+  }
+  return flags;
+}
+
 export function resolveEquipmentLines(
   item: ParsedItemMeta,
   lines: LineDecode[],
   picked?: Record<number, number>,
   extraPhysical = 0,
   automaticImplicits = false,
+  lineIsRune?: readonly boolean[],
 ) {
   const bonded = item.runes?.some((name) => name !== "None")
     ? item.modLines?.filter((m) => m.isBonded).length ?? 0 : 0;
@@ -250,6 +287,7 @@ export function resolveEquipmentLines(
     lines,
     item.implicits.length + item.explicits.length - bonded - automatic + extraPhysical,
     picked,
+    lineIsRune ?? inferRuneLines(item, lines, automaticImplicits),
   );
 }
 
@@ -269,13 +307,18 @@ export async function decodeEquipment(
   const initial = text ? await engine.decodeItemText(text, locale, kind, signal) : [];
   signal?.throwIfAborted();
   const lines: LineDecode[] = [];
+  const lineIsRune: boolean[] = [];
   let rawText = item.rawText;
   let implicitDelta = 0;
   let splitDelta = 0;
   let entryIndex = 0;
   for (const line of initial) {
+    const startIndex = entryIndex;
     const span = sourceLineCount(line);
-    const entry = span === 1 ? entries[entryIndex] : undefined;
+    const entry = span === 1 ? entries[startIndex] : undefined;
+    const isRune =
+      span > 0 &&
+      entries.slice(startIndex, startIndex + span).every((e) => e.section === "rune");
     entryIndex += span;
     if (line.status === "unmatched" && entry?.wrappedLines && entry.wrappedLines.length > 1) {
       const splitText = entry.wrappedLines.map(normalizeRollRanges).join("\n");
@@ -288,6 +331,7 @@ export async function decodeEquipment(
       signal?.throwIfAborted();
       if (splitLines.some((s) => s.status !== "unmatched")) {
         lines.push(...splitLines);
+        for (let i = 0; i < splitLines.length; i++) lineIsRune.push(entry.section === "rune");
         splitDelta += entry.wrappedLines.length - 1;
         if (entry.raw) {
           const prefix = entry.tags ?? "";
@@ -303,6 +347,7 @@ export async function decodeEquipment(
       }
     }
     lines.push(line);
+    lineIsRune.push(isRune);
   }
   if (implicitDelta > 0) {
     rawText = rawText.replace(
@@ -314,11 +359,12 @@ export async function decodeEquipment(
     baseId,
     rawText,
     lines,
+    lineIsRune,
     locale,
     splitDelta,
     automaticImplicits,
     ...equipmentRolls(item),
-    ...resolveEquipmentLines(item, lines, undefined, splitDelta, automaticImplicits),
+    ...resolveEquipmentLines(item, lines, undefined, splitDelta, automaticImplicits, lineIsRune),
   };
 }
 
@@ -375,8 +421,11 @@ export function equipmentProbe(engine: Engine, { slot, item }: Change) {
     if (next[0] !== kind) return { spec };
     patches.push({ op: "equip_base", slot: next[0], base_id: next[1] });
   }
-  const packet = spec.packets?.find((p) => p.instance_id === `ui_slot:${slot}`);
-  if (packet) patches.push({ op: "add_packet", packet });
+  for (const packet of spec.packets ?? []) {
+    if (matchesSlotPacket(packet.instance_id, slot)) {
+      patches.push({ op: "add_packet", packet });
+    }
+  }
   return { spec, patches };
 }
 

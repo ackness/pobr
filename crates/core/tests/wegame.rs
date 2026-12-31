@@ -235,6 +235,115 @@ fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
 }
 
 #[test]
+fn wegame_filters_only_matching_inactive_weapon_grants() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+      "equipments":[
+        {"inventoryId":"Weapon","socketedItems":[{"frameType":4,"baseType":"Discipline"}]},
+        {"inventoryId":"Weapon2","socketedItems":[
+          {"frameType":4,"baseType":"Discipline"},
+          {"frameTypeId":"Gem","x":null,"inventoryId":null,"baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]}]}
+      ],"skills":[
+        {"inventoryId":null,"x":null,"y":null,"frameType":4,"baseType":"Discipline"},
+        {"frameType":4,"baseType":"Discipline"},
+        {"inventoryId":"SkillSlots","frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]},
+        {"frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["17",0]]}]},
+        {"inventoryId":null,"frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]}
+      ]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let groups = imp.meta.unwrap().skill_groups;
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[0].gems[0].skill_id, "DisciplinePlayer");
+    assert_eq!(groups[1].gems[0].level, 15);
+    assert_eq!(groups[2].gems[0].level, 17);
+}
+
+#[test]
+fn wegame_keeps_keyword_evidence_for_negative_resistances() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+        "equipments":[{"inventoryId":"Offhand","baseType":"精巧纹章盾",
+        "explicitMods":["[Resistances|火焰抗性] -10%","火焰抗性 -9%","[Other|火焰抗性] -12%"]}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let slots = &imp.build.packets[0].slots;
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].stat_id, "base_fire_damage_resistance_%");
+    assert_eq!(slots[0].value, -10.);
+    assert_eq!(imp.summary.unmatched_item_lines, 2);
+    assert!(
+        imp.build
+            .import_unsupported
+            .iter()
+            .all(|u| u.reason == "ambiguous_item_line")
+    );
+}
+
+#[test]
+fn wegame_variant_headers_distinguish_ward_block_and_catalysts() {
+    let (pack, zh, dec) = &*DATA;
+    for (slot, name, headers, suffix) in [
+        (
+            "Offhand",
+            "符文师匠熔铸塔盾",
+            [(15, 26), (54, 250)],
+            "FourShieldStr9VerisiumUnique1",
+        ),
+        (
+            "Offhand",
+            "庄严护卫",
+            [(16, 107), (17, 97)],
+            "FourShieldStrDexUnique1",
+        ),
+        (
+            "BodyArmour",
+            "符文贪婪锁甲",
+            [(16, 232), (17, 211)],
+            "FourBodyStrDexInt3Verisium1",
+        ),
+    ] {
+        let mut props =
+            vec![serde_json::json!({"type":6,"name":"品质（生命词缀）","values":[["+20%",1]]})];
+        props.extend(
+            headers.map(|(kind, n)| serde_json::json!({"type":kind,"values":[[n.to_string(),0]]})),
+        );
+        if name == "庄严护卫" {
+            props.push(serde_json::json!({"type":15,"values":[["28%",0]]}));
+        }
+        let input = serde_json::json!({"format":"wegame","version":1,"role":{"level":90},
+            "equipments":[{"inventoryId":slot,"baseType":name,"properties":props}]});
+        let imp = import_wegame_json(&input.to_string(), pack, Some(zh), dec).unwrap();
+        assert!(imp.build.equipped_bases[0].1.ends_with(suffix), "{name}");
+        assert_eq!(imp.build.item_armour_overrides[0].4, 0.);
+    }
+}
+
+#[test]
+fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+        "equipments":[{"inventoryId":"BodyArmour","baseType":"符文献祭盛装",
+        "properties":[{"type":6,"values":[["+20%",1]]},{"type":17,"values":[["979",1]]},
+                      {"type":18,"values":[["303",1]]}],
+        "explicitMods":["+150 点闪避值","+47 能量护盾上限","护甲、闪避和能量护盾提高 105%"]}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let id = &imp.build.equipped_bases[0].1;
+    assert!(id.ends_with("FourBodyStrDexInt2Verisium3"));
+    assert!(
+        imp.build
+            .packets
+            .iter()
+            .all(|p| &p.provenance.entity_id == id)
+    );
+    let bad = import_wegame_json(&input.replace("979", "900"), pack, Some(zh), dec).unwrap();
+    assert!(bad.build.equipped_bases.is_empty());
+    assert!(bad.build.packets.is_empty());
+    assert_eq!(
+        bad.build.import_unsupported[0].reason,
+        "ambiguous_base_item"
+    );
+}
+
+#[test]
 fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
     let (pack, cn, tw) = (
         common::load_pack(),
@@ -263,6 +372,72 @@ fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
     let n = slots.len() / 3;
     assert_eq!(&slots[..n], &slots[n..2 * n]);
     assert_eq!(&slots[..n], &slots[2 * n..]);
+}
+
+#[test]
+fn wegame_inline_level_bonus_is_applied_once_without_removing_corruption_or_quality() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Witch"},
+    "equipments":[],"talent_tree":{"hashes":[]},"skills":[{
+        "baseType":"Spark","corrupted":true,"properties":[
+            {"type":5,"values":[["24",1]]},
+            {"name":"","values":[["技能石等级（最大） 20",0]]},
+            {"name":"","values":[["由腐化 +1 等级",1]]},
+            {"type":6,"values":[["+20%",1]]},
+            {"name":"","values":[["由辅助宝石增加 5% 品质",1]]},
+            {"name":"","values":[["由辅助宝石增加 3 等级",1]]}],
+        "socketedItems":[{"baseType":"Uhtred's Exodus","support":true}]}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let gem = &imp.meta.as_ref().unwrap().skill_groups[0].gems[0];
+    assert_eq!((gem.level, gem.quality, gem.corrupted), (21, 20, true));
+    assert_eq!(imp.build.linked_supports, ["SupportUhtredExodusPlayer"]);
+    let mut plain = imp.build.clone();
+    plain.skill_level = Some(("SparkPlayer".into(), 24));
+    plain.linked_supports.clear();
+    plain.linked_support_levels.clear();
+    let hit = |build| common::eval_pack(pack, build, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
+    let expected = hit(plain);
+    assert!(expected > 0.);
+    common::approx(hit(imp.build), expected);
+}
+
+#[test]
+fn wegame_charge_wording_uses_local_flask_rolls_only() {
+    use pobr_core::{LineDecode, SlotKind};
+    let (pack, zh, dec) = &*DATA;
+    let sample = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Knight"},
+    "equipments":[{"inventoryId":"Flask","baseType":"Ultimate Life Flask",
+    "explicitMods":["充能上限提高 40%","击败敌人时有 25% 的几率获得一点充能"]}],
+    "talent_tree":{"hashes":[]},"skills":[]}"#;
+    let imp = import_wegame_json(sample, pack, Some(zh), dec).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    let r = common::checked(common::eval_pack(pack, imp.build, &[]));
+    assert_eq!(r.flasks[0].max_charges, 105);
+    common::approx(r.flasks[0].on_use["charge_on_kill_pct"], 25.);
+    for (line, id, value) in [
+        ("充能上限降低 20%", "local_max_charges_+%", -20.),
+        ("无法回复魔力", "unique_local_flask_recovers_no_mana", 1.),
+        (
+            "使用技能时，该技能的预支花费每占生命上限 1%，获得 3 点充能",
+            "unique_local_flask_gain_x_charges_for_each_%_of_maximum_life_spent_on_upfront_skill_costs",
+            3.,
+        ),
+        (
+            "使用时消耗全部充能，获得血井，持续 8 秒",
+            "unique_local_flask_consumes_all_charges_on_use_to_grant_bloodwell_for_x_seconds",
+            8.,
+        ),
+    ] {
+        let LineDecode::Resolved(c) = dec.decode_line(line, None, SlotKind::Flask) else {
+            panic!("{line}")
+        };
+        assert_eq!(c.stat_ids, [id]);
+        common::approx(c.slots[0].value, value);
+    }
+    assert!(matches!(
+        dec.decode_line("充能上限提高 40%", None, SlotKind::Armour),
+        LineDecode::Unmatched { .. }
+    ));
 }
 
 #[test]
@@ -314,6 +489,29 @@ fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
 }
 
 #[test]
+fn wegame_uses_the_gem_owner_for_same_name_granted_actions() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Mercenary"},
+      "talent_tree":{"hashes":[11641]},
+      "skills":[{"baseType":"美德壁垒"},{"baseType":"战旗"},{"baseType":"抗争战旗"}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    assert_eq!(
+        imp.build.socketed_skills,
+        [
+            "VirtuousBarrierPlayer",
+            "WarBannerReservationPlayer",
+            "DefianceBannerReservationPlayer"
+        ]
+    );
+    let r = common::eval_pack(pack, imp.build, &[MaxEs]);
+    let barrier = &r.buff_stats["VirtuousBarrierPlayer"];
+    assert_eq!(barrier["max_dexterity_motes"], 5.);
+    assert_eq!(barrier["max_strength_motes"], 5.);
+    assert_eq!(barrier["max_intelligence_motes"], 3.);
+    common::assert_reason(&r, "missing_scenario_input:dexterity_motes");
+}
+
+#[test]
 fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
     let (pack, zh, decoder) = &*DATA;
     let input = r#"{
@@ -354,7 +552,7 @@ fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
     let imp = import_wegame_json(input, pack, Some(zh), decoder).unwrap();
     assert_eq!(imp.summary.unmatched_item_lines, 0);
     assert_eq!(
-        imp.build.meta_links.get("DefianceBannerPlayer"),
+        imp.build.meta_links.get("DefianceBannerReservationPlayer"),
         Some(&("EnduringLegacyReservationPlayer".into(), 20))
     );
     let rep = Session::open_with_pack(imp.build, pack.clone())
@@ -469,4 +667,1044 @@ fn wegame_sceptre_augments_corrupted_ring3_and_multiline_bonded_entry() {
         &[Spirit, FireRes],
     ));
     common::approx(with_r3.metrics[&FireRes] - without_r3.metrics[&FireRes], 5.);
+
+    // 3. WeGame JSON import of Fox Idol + Hawk Idol + socketed effect + Conqueror's Demand
+    //    normalizes augments, grants Hawk Idol's scaled Bonded Cold Res, and avoids affinity ambiguity.
+    let fox_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [
+            { "baseType": "狐狸雕像" },
+            { "baseType": "鹰隼雕像" }
+          ],
+          "runeMods": [
+            "[Deflect|偏转值]提高 16%",
+            "纽带：所有技能宝石品质 +5%",
+            "纽带：冰霜抗性 +12%",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [
+            { "description": "+50 [Life|生命]上限" },
+            { "description": "镶嵌的[Augment|增幅器]物品效果提高 60%" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let mut fox_imp = import_wegame_json(fox_wg, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        fox_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        fox_imp.build.import_unsupported
+    );
+    let attack_tag = pack.affinities.tags["attack"];
+    let assault_key =
+        pack.affinities.choices["unique_jewel_conquerors_demand_lesser_affinity_selection"]
+            .iter()
+            .find(|(_, grant)| grant.tag == attack_tag)
+            .map(|(&key, _)| f64::from(key))
+            .expect("Lesser Assault Affinity");
+    fox_imp.build.packets.push(pobr_core::SourcePacket {
+        instance_id: pobr_core::SourceInstanceId("jewel_aff".into()),
+        domain: pobr_core::SourceDomain::Item {
+            slot: pobr_core::SlotKind::Jewel,
+            is_local_section: false,
+        },
+        slots: vec![pobr_core::StatSlot {
+            stat_id: "unique_jewel_conquerors_demand_lesser_affinity_selection".into(),
+            value: assault_key,
+            is_local: false,
+        }],
+        provenance: Default::default(),
+    });
+    let fox_rep = common::checked(
+        Session::open_with_pack(fox_imp.build, pack.clone())
+            .unwrap()
+            .eval(&[ColdRes, MaxEs]),
+    );
+    // Hawk Idol Bonded (+12% Cold Res) scaled by +60% socketed augment effect -> trunc(12 * 1.6) = +19%
+    // on top of the imported -60% elemental resistance penalty.
+    common::approx(fox_rep.metrics[&ColdRes], -60. + 19.);
+}
+
+#[test]
+fn wegame_sceptre_rabbit_idol_scaled_augment_keeps_spirit() {
+    let (pack, zh, decoder) = &*DATA;
+    // Rabbit Idol ("狡兔雕像" in zh-CN) grants +15% local Spirit on sceptres;
+    // scaled by +60% augment effect -> +24%. Must normalize before stripping local_spirit_+%!
+    let sample = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "骑士" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "baseType": "预兆权杖",
+          "frameType": 2,
+          "properties": [{ "type": 25, "values": [["184", 1]] }],
+          "socketedItems": [{ "baseType": "狡兔雕像" }],
+          "runeMods": ["该装备[Spirit|精魂]提高 24%"],
+          "explicitMods": ["镶嵌的[Augment|增幅器]物品效果提高 60%"]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let imp = import_wegame_json(sample, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    assert!(
+        imp.build
+            .packets
+            .iter()
+            .any(|p| p.provenance.augments.is_some()),
+        "scaled Rabbit Idol sceptre must retain normalized augments"
+    );
+    let rep = common::checked(common::eval_pack(pack, imp.build, &[Spirit]));
+    common::approx(rep.metrics[&Spirit], 184.);
+}
+
+#[test]
+fn wegame_fox_idol_unscaled_validation_roundtrip_and_forged_provenance_rejection() {
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Valid unscaled Fox Idol + Hawk Idol normalizes cleanly, grants +12% ColdRes,
+    //    and survives JSON round-trip identically.
+    let valid_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [
+            { "baseType": "狐狸雕像" },
+            { "baseType": "鹰隼雕像" }
+          ],
+          "runeMods": [
+            "[Deflect|偏转值]提高 10%",
+            "纽带：所有技能宝石品质 +5%",
+            "纽带：冰霜抗性 +12%",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let imp = import_wegame_json(valid_wg, pack, Some(zh), decoder).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    let r1 = common::checked(common::eval_pack(pack, imp.build.clone(), &[ColdRes]));
+    common::approx(r1.metrics[&ColdRes], -60. + 12.);
+    let roundtrip: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
+    let r2 = common::checked(common::eval_pack(pack, roundtrip, &[ColdRes]));
+    common::approx(r2.metrics[&ColdRes], -60. + 12.);
+
+    // 2. Unscaled 1x Fox Idol with 2x NON_FOX_IDOLS markers must fail closed with unverified_socket_grants.
+    let dup_marker_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [{ "baseType": "狐狸雕像" }],
+          "runeMods": [
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let dup_imp = import_wegame_json(dup_marker_wg, pack, Some(zh), decoder).unwrap();
+    let dup_r = common::eval_pack(pack, dup_imp.build, &[ColdRes]);
+    common::assert_reason(&dup_r, "unverified_socket_grants");
+
+    // 3. Forged serialized `idol_bonded: true` on a Hawk-Idol-only robe fails closed with zero ColdRes bonus.
+    let hawk_only_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [{ "baseType": "鹰隼雕像" }],
+          "runeMods": [
+            "[Deflect|偏转值]提高 10%",
+            "纽带：冰霜抗性 +12%"
+          ],
+          "explicitMods": [{ "description": "+50 [Life|生命]上限" }]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let hawk_imp = import_wegame_json(hawk_only_wg, pack, Some(zh), decoder).unwrap();
+    let mut raw_json: serde_json::Value = serde_json::to_value(&hawk_imp.build).unwrap();
+    for pkt in raw_json["packets"].as_array_mut().unwrap() {
+        if let Some(aug) = pkt["provenance"]["augments"].as_object_mut() {
+            aug.insert("idol_bonded".into(), serde_json::Value::Bool(true));
+        }
+    }
+    let forged_build: pobr_core::BuildSpec = serde_json::from_value(raw_json).unwrap();
+    let forged_r = common::eval_pack(pack, forged_build, &[ColdRes]);
+    common::assert_reason(&forged_r, "unverified_socket_grants");
+    common::approx(forged_r.metrics[&ColdRes], -60.);
+
+    // 4. Forged same-item_class redirect on rare Vile Robe fails closed at import time before
+    //    mutating socketed rune values.
+    let forged_redirect_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "BodyArmour",
+          "baseType": "邪恶束衣",
+          "frameType": 2,
+          "properties": [{ "type": 18, "values": [["500", 1]] }],
+          "socketedItems": [{ "baseType": "阿兹卡帕的灵核" }],
+          "runeMods": ["被击败的敌人掉落的金币数量提高 10%"],
+          "explicitMods": [
+            { "description": "镶嵌的[SoulCore|灵核]效果提高 100%" },
+            { "description": "该物品如同手部装备一样从镶嵌的[SoulCore|灵核]中获得加成" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let redirect_imp = import_wegame_json(forged_redirect_wg, pack, Some(zh), decoder).unwrap();
+    assert!(
+        redirect_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        redirect_imp.build.import_unsupported
+    );
+    let gold_slot = redirect_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("forged WeGame rune slot preserved unmutated");
+    common::approx(gold_slot.value, 10.);
+
+    // 5. Mixing WeGame chest (`wg_item:*`) and UI chest (`ui_slot:bodyarmour`) augment packets on
+    //    the same physical Body Armour slot fails closed without granting or doubling Fox + Hawk ColdRes.
+    let mut mixed_wg_ui = imp.build.clone();
+    let ui_fox_hawk: pobr_core::Augments =
+        serde_json::from_str(r#"{"names":["Fox Idol","Hawk Idol"],"idol_bonded":true}"#).unwrap();
+    mixed_wg_ui.packets.push(pobr_core::SourcePacket {
+        domain: pobr_core::SourceDomain::Clipboard {
+            locale: pobr_core::LocaleCode::En,
+            slot: pobr_core::SlotKind::Armour,
+        },
+        provenance: pobr_core::Provenance {
+            entity_id: "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame".into(),
+            augments: Some(Box::new(ui_fox_hawk)),
+            mod_tags: Some("".into()),
+            ..Default::default()
+        },
+        ..common::item_pkt("ui_slot:bodyarmour", pobr_core::SlotKind::Armour, &[])
+    });
+    let r_mixed_wg_ui = common::eval_pack(pack, mixed_wg_ui, &[ColdRes]);
+    assert!(!r_mixed_wg_ui.complete);
+    common::assert_reason(&r_mixed_wg_ui, "unverified_socket_grants");
+    common::approx(r_mixed_wg_ui.metrics[&ColdRes], -60.);
+
+    // 6. `献祭盛装` (`Sacrificial Regalia`) with missing `frameType` (`unique: None`) rejects
+    //    Atziri's Splendour redirect and preserves `10%` gold unmutated, whereas explicit
+    //    `frameType: 3` (`unique: Some(true)`) scales `10% -> 20%` and evaluates `complete == true`
+    //    across JSON round-trip.
+    let make_regalia_wg = |frame_field: &str| {
+        format!(
+            r#"{{
+              "format": "wegame",
+              "version": 1,
+              "role": {{ "level": 90, "class_name": "女巫" }},
+              "equipments": [
+                {{
+                  "inventoryId": "BodyArmour",
+                  "baseType": "献祭盛装"{frame_field},
+                  "properties": [{{ "type": 18, "values": [["700", 1]] }}],
+                  "socketedItems": [{{ "baseType": "阿兹卡帕的灵核" }}],
+                  "runeMods": ["被击败的敌人掉落的金币数量提高 10%"],
+                  "explicitMods": [
+                    {{ "description": "镶嵌的[SoulCore|灵核]效果提高 100%" }},
+                    {{ "description": "该物品如同手部装备一样从镶嵌的[SoulCore|灵核]中获得加成" }}
+                  ]
+                }}
+              ],
+              "talent_tree": {{ "hashes": [] }},
+              "skills": []
+            }}"#
+        )
+    };
+    let missing_ft_imp = import_wegame_json(&make_regalia_wg(""), pack, Some(zh), decoder).unwrap();
+    assert!(
+        missing_ft_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        missing_ft_imp.build.import_unsupported
+    );
+    let unmutated_gold = missing_ft_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("missing-frameType rune slot preserved unmutated");
+    common::approx(unmutated_gold.value, 10.);
+    let r_missing_ft = common::eval_pack(pack, missing_ft_imp.build, &[MaxEs]);
+    assert!(!r_missing_ft.complete);
+    common::assert_reason(&r_missing_ft, "unverified_socket_grants");
+
+    let unique_ft_imp = import_wegame_json(
+        &make_regalia_wg(r#", "frameType": 3"#),
+        pack,
+        Some(zh),
+        decoder,
+    )
+    .unwrap();
+    assert!(
+        unique_ft_imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        unique_ft_imp.build.import_unsupported
+    );
+    let scaled_gold = unique_ft_imp
+        .build
+        .packets
+        .iter()
+        .flat_map(|p| &p.slots)
+        .find(|s| s.stat_id == "gold_+%_from_enemies")
+        .expect("unique Atziri's Splendour scaled gold slot");
+    common::approx(scaled_gold.value, 20.);
+    let unique_ft_rt: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&unique_ft_imp.build).unwrap()).unwrap();
+    common::checked(common::eval_pack(pack, unique_ft_rt, &[MaxEs]));
+
+    // 7. All-consumed unique `华饰之盔` (`The Bringer of Rain`, `frameType: 3`) preserves
+    //    `unique: Some(true)` on its empty augment marker packet, while missing `frameType` rejects.
+    let make_bor_wg = |frame_field: &str| {
+        format!(
+            r#"{{
+              "format": "wegame",
+              "version": 1,
+              "role": {{ "level": 90, "class_name": "战士" }},
+              "equipments": [
+                {{
+                  "inventoryId": "Helm",
+                  "baseType": "华饰之盔"{frame_field},
+                  "properties": [{{ "type": 16, "values": [["600", 1]] }}],
+                  "socketedItems": [
+                    {{ "baseType": "狐狸雕像" }},
+                    {{ "baseType": "鹰隼雕像" }}
+                  ],
+                  "runeMods": [
+                    "[Deflect|偏转值]提高 10%",
+                    "纽带：所有技能宝石品质 +5%",
+                    "纽带：冰霜抗性 +12%",
+                    "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+                  ],
+                  "explicitMods": [
+                    {{ "description": "此物品可作为胸甲获得镶嵌物的加成" }}
+                  ]
+                }}
+              ],
+              "talent_tree": {{ "hashes": [] }},
+              "skills": []
+            }}"#
+        )
+    };
+    let bor_none_wg = import_wegame_json(&make_bor_wg(""), pack, Some(zh), decoder).unwrap();
+    assert!(
+        bor_none_wg
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unverified_socket_grants"),
+        "{:?}",
+        bor_none_wg.build.import_unsupported
+    );
+    let r_bor_none = common::eval_pack(pack, bor_none_wg.build, &[ColdRes]);
+    assert!(!r_bor_none.complete);
+    common::assert_reason(&r_bor_none, "unverified_socket_grants");
+    common::approx(r_bor_none.metrics[&ColdRes], -60.);
+
+    let bor_unique_wg =
+        import_wegame_json(&make_bor_wg(r#", "frameType": 3"#), pack, Some(zh), decoder).unwrap();
+    assert!(
+        bor_unique_wg.build.import_unsupported.is_empty(),
+        "{:?}",
+        bor_unique_wg.build.import_unsupported
+    );
+    let r_bor_unique = common::checked(common::eval_pack(pack, bor_unique_wg.build, &[ColdRes]));
+    common::approx(r_bor_unique.metrics[&ColdRes], -60. + 12.);
+
+    // With Fox-Idol-only all-consumed lines, the empty marker packet preserves `unique: Some(true)`.
+    let bor_fox_only_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "战士" },
+      "equipments": [
+        {
+          "inventoryId": "Helm",
+          "baseType": "华饰之盔",
+          "frameType": 3,
+          "properties": [{ "type": 16, "values": [["600", 1]] }],
+          "socketedItems": [{ "baseType": "狐狸雕像" }],
+          "runeMods": [
+            "纽带：所有技能宝石品质 +5%",
+            "镶嵌在该物品上的其他[Idol|雕像]获得其自身的[ShamanOnlyMods|绑定]词缀的强化效果"
+          ],
+          "explicitMods": [
+            { "description": "此物品可作为胸甲获得镶嵌物的加成" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let bor_empty_wg = import_wegame_json(bor_fox_only_wg, pack, Some(zh), decoder).unwrap();
+    assert!(
+        bor_empty_wg.build.import_unsupported.is_empty(),
+        "{:?}",
+        bor_empty_wg.build.import_unsupported
+    );
+    let wg_marker = bor_empty_wg
+        .build
+        .packets
+        .iter()
+        .find(|p| p.provenance.augments.is_some())
+        .expect("WeGame empty augment marker preserved");
+    assert!(wg_marker.slots.is_empty());
+    assert_eq!(wg_marker.provenance.unique, Some(true));
+    let bor_empty_wg_rt: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&bor_empty_wg.build).unwrap()).unwrap();
+    common::checked(common::eval_pack(pack, bor_empty_wg_rt, &[ColdRes]));
+}
+
+#[test]
+fn wegame_non_sceptre_weapon_spirit_and_soul_core_scaling() {
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Striking Spear implicit `+20 [Spirit|精魂]` resolves globally on WeGame import.
+    let spear = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "骑士" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "baseType": "精标长矛",
+          "frameType": 2,
+          "implicitMods": ["+20 [Spirit|精魂]"],
+          "explicitMods": []
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let spear_imp = import_wegame_json(spear, pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        spear_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        spear_imp.build.import_unsupported
+    );
+    let spear_rep = common::checked(common::eval_pack(pack, spear_imp.build, &[Spirit]));
+    common::approx(spear_rep.metrics[&Spirit], 20.);
+
+    // 2. Giant Maul + Soul Core of Azcapa: unscaled yields 15, scaled (+100% Soul Core effect)
+    //    yields 30 for both raw (`+15`) and pre-scaled (`+30`) displayed rune lines.
+    for (explicit, rune, expected) in [
+        ("", "+15 [Spirit|精魂]", 15.),
+        (
+            r#""镶嵌的[SoulCore|灵核]效果提高 100%""#,
+            "+15 [Spirit|精魂]",
+            30.,
+        ),
+        (
+            r#""镶嵌的[SoulCore|灵核]效果提高 100%""#,
+            "+30 [Spirit|精魂]",
+            30.,
+        ),
+    ] {
+        let maul = format!(
+            r#"{{
+              "format": "wegame",
+              "version": 1,
+              "role": {{ "level": 90, "class_name": "骑士" }},
+              "equipments": [
+                {{
+                  "inventoryId": "Weapon",
+                  "baseType": "伟岸巨锤",
+                  "frameType": 2,
+                  "socketedItems": [{{ "baseType": "阿兹卡帕的灵核" }}],
+                  "runeMods": ["{rune}"],
+                  "explicitMods": [{explicit}]
+                }}
+              ],
+              "talent_tree": {{ "hashes": [] }},
+              "skills": []
+            }}"#
+        );
+        let imp = import_wegame_json(&maul, pack, Some(zh), decoder).unwrap();
+        assert_eq!(
+            imp.summary.unmatched_item_lines, 0,
+            "{:?}",
+            imp.build.import_unsupported
+        );
+        let rep = common::checked(common::eval_pack(pack, imp.build, &[Spirit]));
+        common::approx(rep.metrics[&Spirit], expected);
+    }
+}
+
+#[test]
+fn wegame_runeseekers_call_legacy_and_empty_socket_effect_controls() {
+    use pobr_core::ConditionKey;
+
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Live-client Runeseeker's Call (`符文猎手的呼唤`) with explicit +100% rune effect,
+    //    `符文猎手的呼唤之遗产` (+65% unscalable in runeMods), 2x Perfect Desert Rune (94%),
+    //    Perfect Iron Rune (159%), Assandra's Rune of Wisdom (+2), and socketed skill gem `群星召唤`.
+    let weapon_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "德鲁伊" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "name": "符文猎手的呼唤",
+          "baseType": "符文师匠符文之叉",
+          "frameType": 3,
+          "socketedItems": [
+            { "baseType": "女巫阿桑德拉的智慧符文" },
+            { "baseType": "完美沙漠符文" },
+            { "baseType": "完美钢铁符文" },
+            { "baseType": "完美沙漠符文" },
+            { "baseType": "符文猎手的呼唤之遗产" },
+            { "baseType": "群星召唤" }
+          ],
+          "explicitMods": [
+            { "description": "该物品仅能镶嵌[Rune|符文]" },
+            { "description": "镶嵌的[Rune|符文]效果提高 100%" }
+          ],
+          "runeMods": [
+            "镶嵌的[Rune|符文]效果提高 65%",
+            "[Gain|获得]等同于94%伤害的额外[Fire|火焰]伤害",
+            "[Spell|法术]伤害提高 159%",
+            "所有[Spell|法术]技能等级 +2",
+            "[ShamanOnlyMods|羁绊]： +265 魔力上限",
+            "[ShamanOnlyMods|羁绊]： [Ignite|点燃][BuffMagnitude|强度]提高 158%",
+            "[ShamanOnlyMods|羁绊]： [Archon|执政官]间隔期的消减速度加快 79%",
+            "[ShamanOnlyMods|羁绊]： [Immobilised|不可移动]积蓄提高 39%"
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let mut imp = import_wegame_json(weapon_wg, pack, Some(zh), decoder).unwrap();
+    assert!(
+        imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    let aug = imp
+        .build
+        .packets
+        .iter()
+        .find_map(|p| p.provenance.augments.as_ref())
+        .expect("Runeseeker's Call must preserve augment provenance");
+    assert_eq!(aug.names.len(), 5);
+    assert!(
+        !imp.build
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .any(|s| s.stat_id == "local_rune_effect_+%")
+    );
+    imp.build.skill_level = Some(common::level_20("SparkPlayer"));
+    let base_r = common::checked(common::eval_pack(pack, imp.build.clone(), &[MaxMana]));
+    // JSON round-trip with Bonded enabled must add exact +265 Mana once (never double-adding +65%).
+    let mut bonded_rt: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
+    bonded_rt.scenario.conditions.insert(ConditionKey::Bonded);
+    let bonded_r = common::checked(common::eval_pack(pack, bonded_rt, &[MaxMana]));
+    common::approx(bonded_r.metrics[&MaxMana] - base_r.metrics[&MaxMana], 265.);
+
+    // 2. Empty-socket Darkness Enthroned (`夜临`) strips both +75% augment effect and as-if redirect.
+    let empty_belt_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "Belt",
+          "name": "夜临",
+          "baseType": "精致腰带",
+          "frameType": 3,
+          "socketedItems": [],
+          "explicitMods": [
+            { "description": "镶嵌的[Augment|增幅器]物品效果提高 75%" },
+            { "description": "此物品可作为手套获得镶嵌物的加成" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let belt_imp = import_wegame_json(empty_belt_wg, pack, Some(zh), decoder).unwrap();
+    assert!(belt_imp.build.import_unsupported.is_empty());
+    common::checked(common::eval_pack(pack, belt_imp.build, &[MaxLife]));
+
+    // 3. Wrongly scaled +130% in runeMods for 1x Legacy fails closed with unverified_socket_grants.
+    let bad_wg = weapon_wg.replace(
+        "镶嵌的[Rune|符文]效果提高 65%",
+        "镶嵌的[Rune|符文]效果提高 130%",
+    );
+    let bad_imp = import_wegame_json(&bad_wg, pack, Some(zh), decoder).unwrap();
+    let bad_r = common::eval_pack(pack, bad_imp.build, &[MaxMana]);
+    common::assert_reason(&bad_r, "unverified_socket_grants");
+}
+
+#[test]
+fn wegame_1_0_ascendancies_slots_runic_ward_chakra_and_mages_legacy() {
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Spirit Walker (Huntress) and Assassin (Shadow) resolve in both EN and zh-CN.
+    for (raw_name, exp_class, exp_asc) in [
+        ("Spirit Walker", "Huntress", "Spirit Walker"),
+        ("灵魂行者", "Huntress", "Spirit Walker"),
+        ("Assassin", "Shadow", "Assassin"),
+        ("刺客", "Shadow", "Assassin"),
+    ] {
+        let json = serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": raw_name },
+            "equipments": [],
+            "talent_tree": { "hashes": [] },
+            "skills": []
+        });
+        let imp = import_wegame_json(&json.to_string(), pack, Some(zh), decoder).unwrap();
+        assert_eq!(imp.summary.class_name, exp_class);
+        assert_eq!(imp.summary.ascendancy_name, exp_asc);
+    }
+
+    // 2. Vaal Limbs (IncursionArm/Leg), AssassinCoins (gated on Prospero's Blade 1053),
+    //    Chakra runes (gated on Runic Meridians 39552), RunicRare/RunicUnique (frameType 13/14),
+    //    Ward (properties.type == 54), and Mage's Legacy duplicate scaling.
+    let make_build = |hashes: &[u32]| {
+        serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": "Assassin" },
+            "equipments": [
+                {
+                    "inventoryId": "Helm",
+                    "baseType": "符文隐秘之冠",
+                    "frameType": 14,
+                    "frameTypeId": "RunicUnique",
+                    "rarity": "Unique",
+                    "properties": [{ "type": 54, "name": "[Ward|符文结界]", "values": [["390", 1]] }],
+                    "explicitMods": [{ "description": "[Resistances|冰霜抗性] +20%" }]
+                },
+                {
+                    "inventoryId": "Boots",
+                    "baseType": "符文捷足便鞋",
+                    "frameType": 13,
+                    "frameTypeId": "RunicRare",
+                    "rarity": "Rare",
+                    "properties": [{ "type": 54, "name": "[Ward|符文结界]", "values": [["210", 1]] }],
+                    "explicitMods": [{ "description": "[Resistances|闪电抗性] +15%" }]
+                },
+                {
+                    "inventoryId": "Belt",
+                    "baseType": "重革腰带",
+                    "frameType": 3,
+                    "explicitMods": [
+                        { "description": "[LegacyOfQuicksilver|水银] 继承" },
+                        { "description": "[LegacyOfQuicksilver|水银] 继承" },
+                        { "description": "[LegacyOfRuby|红玉] 继承" },
+                        { "description": "你每拥有一个重复的[MagesLegacy|法师遗产]，所有[MagesLegacy|法师遗产]效果提高 50%" }
+                    ]
+                },
+                {
+                    "inventoryId": "IncursionArmLeft",
+                    "baseType": "强袭之臂",
+                    "frameType": 0,
+                    "implicitMods": [{ "description": "[Attack|攻击]速度提高 9%" }]
+                },
+                {
+                    "inventoryId": "IncursionLegLeft",
+                    "baseType": "闪避之腿",
+                    "frameType": 0,
+                    "implicitMods": [{ "description": "[Evasion|闪避值]提高 27%" }]
+                },
+                {
+                    "inventoryId": "AssassinCoins",
+                    "x": 0,
+                    "baseType": "普洛斯彼罗的硬币",
+                    "frameType": 1,
+                    "explicitMods": [{ "description": "[Resistances|火焰抗性] +12%" }]
+                },
+                {
+                    "inventoryId": "Chakra",
+                    "x": 4,
+                    "baseType": "法瑞尔的追逐符文",
+                    "frameType": 5,
+                    "frameTypeId": "Currency",
+                    "explicitMods": ["鞋子: 移动速度提高 5%"]
+                }
+            ],
+            "talent_tree": { "hashes": hashes },
+            "skills": []
+        })
+        .to_string()
+    };
+
+    // Without passive gates: Chakra & AssassinCoins stay inactive, 0 unmatched lines.
+    let gated = import_wegame_json(&make_build(&[]), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        gated.summary.unmatched_item_lines, 0,
+        "{:?}",
+        gated.build.import_unsupported
+    );
+    assert_eq!(
+        gated.build.rune_slots,
+        vec![("Boots Rune #1".into(), "Farrul's Rune of the Chase".into())]
+    );
+    let helm_pkt = gated
+        .build
+        .packets
+        .iter()
+        .find(|p| p.instance_id.0.contains(":Helm:"))
+        .expect("RunicUnique helm packet");
+    assert_eq!(helm_pkt.provenance.unique, Some(true));
+    let boots_pkt = gated
+        .build
+        .packets
+        .iter()
+        .find(|p| p.instance_id.0.contains(":Boots:"))
+        .expect("RunicRare boots packet");
+    assert_eq!(boots_pkt.provenance.unique, Some(false));
+
+    let rep_gated = common::checked(common::eval_pack(
+        pack,
+        gated.build,
+        &[
+            MaxWard,
+            FireRes,
+            ColdRes,
+            LightningRes,
+            MovementSpeed,
+            Evasion,
+        ],
+    ));
+    // 390 (RunicUnique helm) + 210 (RunicRare boots) = 600 Ward.
+    common::approx(rep_gated.metrics[&MaxWard], 600.);
+    // Legacy of Ruby scaled 1.5x -> +90% FireRes (cap 75+7=82, -60 penalty -> 30).
+    common::approx(rep_gated.metrics[&FireRes], 30.);
+    common::approx(rep_gated.metrics[&ColdRes], -40.);
+    common::approx(rep_gated.metrics[&LightningRes], -45.);
+    // Legacy of Quicksilver scaled 1.5x -> +45% MoveSpeed (no Chakra +5% yet).
+    common::approx(rep_gated.metrics[&MovementSpeed], 145.);
+    // IncursionLegLeft (+27% Evasion) on Shadow base evasion (7).
+    assert!(rep_gated.metrics[&Evasion] > 7.);
+
+    // With Prospero's Blade (1053) + Runic Meridians (39552): Coin (+12 FireRes) and Chakra (+5% MS) activate.
+    let unlocked =
+        import_wegame_json(&make_build(&[1053, 39552]), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        unlocked.summary.unmatched_item_lines, 0,
+        "{:?}",
+        unlocked.build.import_unsupported
+    );
+    let rep_unlocked = common::checked(common::eval_pack(
+        pack,
+        unlocked.build,
+        &[FireRes, MovementSpeed],
+    ));
+    common::approx(rep_unlocked.metrics[&FireRes], 42.);
+    common::approx(rep_unlocked.metrics[&MovementSpeed], 150.);
+}
+
+#[test]
+fn wegame_1_0_tree_jewel_sinister_rarity_radius_grants_and_noncombat_lines() {
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Voices in PassiveJewel_3 (41263) unlocks Sinister sockets PassiveJewel_25 (62152) and
+    //    PassiveJewel_26 (26178): rare jewel (rarity: 2) succeeds, unique jewel (rarity: 3) fails closed.
+    let make_sinister = |sinister_rarity: u32| {
+        serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": "战士" },
+            "equipments": [],
+            "talent_tree": { "hashes": [41263] },
+            "jewel_data": [
+                {
+                    "socket_id": "PassiveJewel_3",
+                    "jewel": {
+                        "name": "蓝宝石",
+                        "display_name": "天神之音",
+                        "rarity": 3,
+                        "mod_descriptions": [
+                            { "type": 0, "values": ["配置 2 个[SinisterJewelSockets|恶劣之][Jewel|珠宝]插槽"] }
+                        ]
+                    }
+                },
+                {
+                    "socket_id": "PassiveJewel_25",
+                    "jewel": {
+                        "name": "红玉",
+                        "display_name": "测试红玉",
+                        "rarity": sinister_rarity,
+                        "mod_descriptions": [
+                            { "type": 0, "values": ["[Resistances|火焰抗性] +10%"] }
+                        ]
+                    }
+                }
+            ],
+            "skills": []
+        })
+        .to_string()
+    };
+    let rare_sinister = import_wegame_json(&make_sinister(2), pack, Some(zh), decoder).unwrap();
+    let rep_rare = common::checked(common::eval_pack(pack, rare_sinister.build, &[FireRes]));
+    common::approx(rep_rare.metrics[&FireRes], -50.);
+
+    let unique_sinister = import_wegame_json(&make_sinister(3), pack, Some(zh), decoder).unwrap();
+    let rep_unique = common::eval_pack(pack, unique_sinister.build, &[FireRes]);
+    assert!(!rep_unique.complete);
+    common::assert_reason(&rep_unique, "invalid_sinister_jewel");
+    common::approx(rep_unique.metrics[&FireRes], -60.);
+
+    // 2. Radius jewel grants from `talent_tree.jewel_data` (Small=840 hits 42103 only;
+    //    upgrading to Medium=966 hits both 42103 and 22817), plus multiline From Nothing
+    //    and Controlled Metamorphosis ring exclusion.
+    let baseline = serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [],
+        "talent_tree": { "hashes": [41263, 42103, 22817] },
+        "jewel_data": [],
+        "skills": []
+    });
+    let base_imp = import_wegame_json(&baseline.to_string(), pack, Some(zh), decoder).unwrap();
+    let base_life =
+        common::checked(common::eval_pack(pack, base_imp.build, &[MaxLife])).metrics[&MaxLife];
+
+    let make_radius = |radius: u32, extra_mod: Option<&str>| {
+        let mut mods = vec!["范围内的核心天赋同时提供 +10 [Strength|力量]"];
+        if let Some(m) = extra_mod {
+            mods.push(m);
+        }
+        serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": "游侠" },
+            "equipments": [],
+            "talent_tree": {
+                "hashes": [41263, 42103, 22817],
+                "jewel_data": {
+                    "3": { "radius": radius, "type": "JewelRadiusDiamond" }
+                }
+            },
+            "jewel_data": [{
+                "socket_id": "PassiveJewel_3",
+                "jewel": {
+                    "name": "宝钻",
+                    "display_name": "抗衡黑暗",
+                    "rarity": 3,
+                    "mod_descriptions": [{ "type": 0, "values": mods }]
+                }
+            }],
+            "skills": []
+        })
+        .to_string()
+    };
+
+    // Small radius (840): 1 notable in radius (42103) -> +10 Str -> +20 MaxLife.
+    let small_imp = import_wegame_json(&make_radius(840, None), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        small_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        small_imp.build.import_unsupported
+    );
+    assert!(small_imp.build.unique_radius_jewel_sockets.contains(&41263));
+    let small_life =
+        common::checked(common::eval_pack(pack, small_imp.build, &[MaxLife])).metrics[&MaxLife];
+    common::approx(small_life - base_life, 20.);
+
+    // Upgraded to Medium (966): 2 notables in radius (42103 + 22817) -> +20 Str -> +40 MaxLife.
+    let med_imp = import_wegame_json(
+        &make_radius(840, Some("将范围升级为中型")),
+        pack,
+        Some(zh),
+        decoder,
+    )
+    .unwrap();
+    assert_eq!(
+        med_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        med_imp.build.import_unsupported
+    );
+    let med_life =
+        common::checked(common::eval_pack(pack, med_imp.build, &[MaxLife])).metrics[&MaxLife];
+    common::approx(med_life - base_life, 40.);
+
+    // 3. Multiline From Nothing and Controlled Metamorphosis allocation lines skip cleanly,
+    //    and ring jewels (`radiusMin` present) do not emit radius grants.
+    let noncombat = serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [],
+        "talent_tree": {
+            "hashes": [41263],
+            "jewel_data": {
+                "3": { "radius": 1302, "radiusMin": 1050, "type": "JewelDiamond" }
+            }
+        },
+        "jewel_data": [{
+            "socket_id": "PassiveJewel_3",
+            "jewel": {
+                "name": "宝钻",
+                "display_name": "测试珠宝",
+                "rarity": 3,
+                "mod_descriptions": [{
+                    "type": 0,
+                    "values": [
+                        "[passive_keystone_heartstopper|凝心者]范围内的天赋可以在\n未连结至天赋树的情况下配置",
+                        "未连结至天赋树的技能，仍然可以在范围内配置"
+                    ]
+                }]
+            }
+        }],
+        "skills": []
+    });
+    let nc_imp = import_wegame_json(&noncombat.to_string(), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        nc_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        nc_imp.build.import_unsupported
+    );
+    assert!(nc_imp.build.radius_jewel_grants.is_empty());
+
+    // Each allocated Grand Spectrum counts once regardless of the localized display name.
+    let jewel = |slot: u32, name: &str, line: &str| {
+        serde_json::json!({
+            "socket_id": format!("PassiveJewel_{slot}"),
+            "jewel": {"name": name, "display_name": "聚光之石", "rarity": 3,
+                      "mod_descriptions": [{"type": 0, "values": [line]}]},
+        })
+    };
+    let ruby = "每块聚光之石使生命上限提高 2%";
+    let spectrum_and_charms = serde_json::json!({
+        "format": "wegame", "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [
+            {"inventoryId": "Helm", "typeLine": "猎者兜帽", "frameType": 3,
+             "explicitMods": [{"description": "每有一个[Charm|咒符]，+46 生命上限"}]},
+            {"inventoryId": "Amulet", "typeLine": "日曜项链", "frameType": 2,
+             "implicitMods": [{"description": "+50 [Spirit|精魂]"}]},
+            {"inventoryId": "Flask", "typeLine": "真银咒符", "frameType": 1, "x": 2},
+            {"inventoryId": "Flask", "typeLine": "抗毒咒符", "frameType": 1, "x": 3},
+            {"inventoryId": "Flask", "typeLine": "终极生命药剂", "frameType": 1, "x": 0}
+        ],
+        "talent_tree": {"hashes": [41263, 28475]},
+        "jewel_data": [
+            jewel(3, "红玉", ruby),
+            jewel(7, "绿宝石", "每个镶嵌的聚光之石使[Spirit|精魂]提高 2%"),
+            jewel(0, "红玉", ruby)
+        ]
+    });
+    let gs_imp =
+        import_wegame_json(&spectrum_and_charms.to_string(), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        gs_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        gs_imp.build.import_unsupported
+    );
+    let mut sess = Session::open_with_pack(gs_imp.build, pack.clone()).unwrap();
+    let rep2 = common::checked(sess.eval(&[MaxLife, Spirit]));
+    // 2 equipped charms -> +92 flat life; 2 active Grand Spectrums (unallocated PassiveJewel_0 excluded) -> +4% life and +4% spirit.
+    common::approx(rep2.metrics[&MaxLife], (base_life + 92.) * 1.04);
+    common::approx(rep2.metrics[&Spirit], 50. * 1.04);
+
+    // Removing the Emerald Grand Spectrum in PassiveJewel_7 (28475) drops count from 2 -> 1 (+2% life, +0% spirit).
+    sess.apply_patch(&pobr_core::BuildPatch::RemoveJewel { graph_id: 28475 });
+    let rep1 = common::checked(sess.eval(&[MaxLife, Spirit]));
+    common::approx(rep1.metrics[&MaxLife], (base_life + 92.) * 1.02);
+    common::approx(rep1.metrics[&Spirit], 50.);
+
+    // A WeGame skill_override targeting a decorative mastery node must fail closed
+    // instead of falling back to text-decoding bonus stats.
+    let mastery_ov = serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [],
+        "talent_tree": {
+            "hashes": [],
+            "skill_overrides": {
+                "50540": {
+                    "name": "Curse Mastery",
+                    "stats": ["+50 生命上限"]
+                }
+            }
+        },
+        "skills": []
+    });
+    let mov_imp = import_wegame_json(&mastery_ov.to_string(), pack, Some(zh), decoder).unwrap();
+    assert!(
+        mov_imp
+            .build
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "unallocatable_passive"),
+        "{:?}",
+        mov_imp.build.import_unsupported
+    );
+    assert!(
+        mov_imp.build.packets.is_empty(),
+        "decorative mastery skill_override must not emit fallback packets: {:?}",
+        mov_imp.build.packets
+    );
 }

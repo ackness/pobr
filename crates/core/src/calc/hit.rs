@@ -44,7 +44,7 @@ impl super::ActorInputs {
             Some(&super::mod_store::NO_LINKS),
         );
         row.insert("thorns_crit_chance".into(), hit.crit_chance);
-        p.on_damage(T::THORNS, &source, &hit.dealt, row);
+        p.on_damage(T::THORNS, &source, &hit, row);
         hit.avg_hit
     }
 }
@@ -57,7 +57,7 @@ pub(super) struct Roll {
     /// Expected damage and upper bound in this outcome, before the critical multiplier.
     pub mean: [f64; 5],
     pub max: [f64; 5],
-    hit: [f64; 5],
+    pub(super) hit: [f64; 5],
 }
 
 #[derive(Debug, Clone)]
@@ -229,7 +229,7 @@ impl super::ModView<'_> {
             T::LIFE | T::MANA | T::ES if self.flag(F::ElementalLeech, ctx | kind) => {
                 T::FIRE | T::COLD | T::LIGHTNING
             }
-            T::LIFE | T::MANA | T::ES | T::BLEED => T::PHYS,
+            T::LIFE | T::MANA | T::ES | T::BLEED | T::IMPALE => T::PHYS,
             T::FREEZE | T::IGNITE | T::SHOCK
                 if self.snap.pinnacle > 0. && !ctx.matches(T::MINION, T::NONE) =>
             {
@@ -280,7 +280,7 @@ impl super::ModView<'_> {
     }
 
     // Break from damage uses the hit the enemy took. It cannot change that same hit.
-    fn armour_break(
+    pub(super) fn armour_break(
         self,
         ctx: T,
         local: &super::LocalWeaponMods,
@@ -312,12 +312,10 @@ impl super::ModView<'_> {
         self,
         ctx: T,
         hand: &super::SettledWeapon,
-        dealt: &DamageTaken,
+        hit: &ResolvedHit,
         row: &mut std::collections::BTreeMap<String, f64>,
     ) {
-        if ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE {
-            return;
-        }
+        let dealt = &hit.dealt;
         let source = if ctx == T::THORNS {
             "thorns_"
         } else if hand.slot == super::SlotKind::WeaponOff {
@@ -325,6 +323,38 @@ impl super::ModView<'_> {
         } else {
             ""
         };
+        let proxy = ctx & (T::TOTEM | T::TRAP | T::MINION) != T::NONE;
+        let local_impales = if proxy { 0. } else { hand.lw.impales_on_hit };
+        let impales = (self.base(K::ImpalesOnHit, ctx) + local_impales)
+            .floor()
+            .max(0.);
+        if ctx & T::MINION == T::NONE && impales > 0. {
+            // PoE2 Impale stores 30% of pre-mitigation eligible hit damage per stack.
+            let per_stack = dealt
+                .rolls()
+                .map(|r| {
+                    r.weight * self.contribution(ctx, T::IMPALE, r.mean) * r.critical.unwrap_or(1.)
+                })
+                .sum::<f64>()
+                * 0.30
+                * self.mult(K::ImpaleMagnitude, ctx);
+            row.insert(format!("{source}impales_on_hit"), impales);
+            if per_stack > 0. {
+                row.insert(format!("{source}impale_damage_per_stack"), per_stack);
+            }
+        }
+        if ctx & T::MINION == T::NONE {
+            let cw = self
+                .base(K::CriticalWeaknessOnHit, ctx)
+                .floor()
+                .clamp(0., super::CRITICAL_WEAKNESS_LIMIT);
+            if cw > 0. {
+                row.insert(format!("{source}critical_weakness_on_hit"), cw);
+            }
+        }
+        if proxy {
+            return;
+        }
         let (amount, critical) = self.armour_break(ctx, &hand.lw, dealt);
         if amount > 0. {
             row.insert(format!("{source}armour_break_on_hit"), amount);
@@ -338,6 +368,36 @@ impl super::ModView<'_> {
                 format!("{source}blood_loss_on_hit"),
                 dealt.expected(|v| v[0]) * loss / 100.,
             );
+        }
+        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY) {
+            let phys_pct = hand.lw.corrupted_blood_phys_pct.max(0.);
+            let all_pct = (hand.lw.corrupted_blood_all_pct
+                + self.base(K::CorruptedBloodOnHitPct, ctx))
+            .max(0.);
+            if phys_pct > 0. || all_pct > 0. {
+                let cb = dealt
+                    .expected(|v| v[0] * phys_pct / 100. + v.iter().sum::<f64>() * all_pct / 100.);
+                if cb > 0. {
+                    row.insert(format!("{source}corrupted_blood_inflicted_on_hit"), cb);
+                }
+            }
+        }
+        if ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY)
+            && hand.lw.stun_buildup_inc != 0.
+            && hit.stun_buildup > 0.
+        {
+            row.insert(format!("{source}stun_buildup_mult"), hit.stun_buildup);
+        }
+        if hand.lw.always_freeze && !self.flag(F::CannotBuild, ctx | T::FREEZE.ailment_ctx()) {
+            row.insert(format!("{source}freeze_on_hit_pct"), 100.);
+        }
+        if ctx != T::THORNS && ctx.matches(T::ATTACK, T::SPELL) && hand.lw.purify_chance > 0. {
+            let purify = hand.lw.purify_chance.clamp(0., 100.);
+            row.insert(format!("{source}purify_on_kill_pct"), purify);
+            if self.snap.has_cond(crate::ConditionKey::EnemyUndeadOrDemon) {
+                // `GameConstants::PurifiedCorpseExplodeLifePercent = 10`.
+                row.insert(format!("{source}purify_explode_life_pct"), purify * 0.10);
+            }
         }
         for ((src, local), siphon) in [T::LIFE, T::MANA]
             .into_iter()
@@ -418,6 +478,7 @@ pub(crate) struct ResolvedHit {
     pub hit_chance: f64,
     pub crit_chance: f64,
     pub crit_mult: f64,
+    pub stun_buildup: f64,
 }
 
 /// A hidden split applies only to the base. Local physical rolls and quality come later.
@@ -505,7 +566,7 @@ fn expected_roll_prob(min: f64, max: f64, luck_frac: f64) -> f64 {
 
 impl super::ModView<'_> {
     /// Apply damage prohibitions to the final type, after any hit conversion.
-    pub(super) fn prohibited_damage(self, ctx: T) -> T {
+    pub(crate) fn prohibited_damage(self, ctx: T) -> T {
         let mut blocked = T::NONE;
         if self.flag(F::AvatarOfFire, ctx) {
             blocked |= T::PHYS | T::COLD | T::LIGHTNING | T::CHAOS;
@@ -526,7 +587,7 @@ impl super::ModView<'_> {
     }
 
     /// Ailments inherit the attacker's pre-mitigation hit. Independent DoTs use Damage alone.
-    pub(super) fn hit_damage_mult(self, ctx: T, extra_inc: f64) -> f64 {
+    pub(crate) fn hit_damage_mult(self, ctx: T, extra_inc: f64) -> f64 {
         let (_, inc, more, ..) = self.agg(K::HitDamage, ctx);
         self.mult_with_inc(K::Damage, ctx, extra_inc + inc) * more.max(0.)
     }
@@ -608,27 +669,16 @@ impl super::ModView<'_> {
         hand: &super::LocalWeaponMods,
         ctx: super::TagMask,
         guaranteed: bool,
-    ) -> (f64, f64) {
+    ) -> (f64, f64, f64) {
         let s = self.snap;
         let base = (6. * (s.level - 1. + s.dexterity.max(0.)) + hand.accuracy).max(0.);
         let mut rating = self.eval(K::Accuracy, ctx, base);
         if self.flag(F::DoubleAccuracy, ctx) {
             rating *= 2.;
         }
-        let hit = if guaranteed
-            || hand.always_hit
-            || s.has_cond(crate::ConditionKey::EnemyPinned)
-            || self.flag(F::AlwaysHit, ctx)
-        {
-            1.
-        } else {
-            let at_range = if hand.no_accuracy_penalty || self.flag(F::NoAccuracyPenalty, ctx) {
-                rating
-            } else {
-                self.accuracy_at_range(rating, self.mult(K::AccuracyPenalty, ctx))
-            };
-            poe2_hit_chance(at_range, s.enemy_rating(build.scenario.enemy_evasion))
-        };
+        let (hit, excess_hit_pct) =
+            self.attack_hit_and_excess(build, hand, ctx, rating, guaranteed);
+        let excess_crit_pct = excess_hit_pct * self.base(K::ExcessHitToCritPct, ctx).max(0.) / 100.;
         let extra: f64 = self
             .entries(K::AccuracyPerCritBonus, ctx)
             .filter_map(|e| super::eval_tags(e.val, &e.tags, s))
@@ -638,20 +688,56 @@ impl super::ModView<'_> {
         let base = 100. + hand.crit_mult;
         let (flat, inc, more, ..) = self.agg(K::CritMult, ctx);
         let bonus = (base + flat) * (1. + (inc + extra) / 100.) * more;
-        (hit, 1. + bonus.max(0.) / 100.)
+        (hit, excess_crit_pct, 1. + bonus.max(0.) / 100.)
+    }
+
+    fn attack_hit_and_excess(
+        self,
+        build: &super::BuildSpec,
+        hand: &super::LocalWeaponMods,
+        ctx: super::TagMask,
+        rating: f64,
+        guaranteed: bool,
+    ) -> (f64, f64) {
+        if guaranteed {
+            return (1., 0.);
+        }
+        let s = self.snap;
+        let at_range = if hand.no_accuracy_penalty || self.flag(F::NoAccuracyPenalty, ctx) {
+            rating
+        } else {
+            self.accuracy_at_range(rating, self.mult(K::AccuracyPenalty, ctx))
+        };
+        // Maim reduces Evasion only. Blind also affects enemy Accuracy.
+        let mut evasion = s.enemy_rating(build.scenario.enemy_evasion);
+        if s.has_cond(crate::ConditionKey::EnemyMaimed) {
+            evasion = evasion.map(|r| r * 0.85);
+        }
+        let uncapped_pct = poe2_uncapped_hit_pct(at_range, evasion);
+        let cannot_evade = hand.always_hit
+            || s.has_cond(crate::ConditionKey::EnemyPinned)
+            || self.flag(F::AlwaysHit, ctx);
+        let hit = if cannot_evade {
+            1.
+        } else {
+            uncapped_pct.min(100.) / 100.
+        };
+        (hit, (uncapped_pct - 100.).max(0.))
     }
 }
 
-/// PoE2 offensive-side attack hit chance (`acc * 1.25 / (acc + eva * 0.3)` clamped to `[0.05, 1.0]`).
-fn poe2_hit_chance(accuracy: f64, enemy_evasion: Option<f64>) -> f64 {
-    let Some(eva) = enemy_evasion.filter(|&e| e > 0.0) else {
-        return 1.0;
+/// Uncapped PoE2 offensive attack hit chance in percentage points (`[5, 125]`), or `100`
+/// when enemy evasion is unconfigured.
+fn poe2_uncapped_hit_pct(accuracy: f64, enemy_evasion: Option<f64>) -> f64 {
+    let Some(eva) = enemy_evasion.filter(|&e| e >= 0. && e.is_finite()) else {
+        return 100.;
     };
-    if accuracy <= 0.0 {
-        return 0.05;
+    if accuracy <= 0. {
+        return if eva == 0. { 100. } else { 5. };
     }
-    let clamped = (accuracy * 1.25 / (accuracy + eva * 0.3)).clamp(0.05, 1.0);
-    (clamped * 100.).round() / 100.
+    (accuracy * 1.25 / (accuracy + eva * 0.3) * 100.0)
+        .round()
+        .clamp(5.0, 125.0)
 }
 
 /// Armour's contribution before additive reductions and the 90% cap.
@@ -689,7 +775,6 @@ pub(crate) fn apply_penetration_floor(resist: f64, pen: f64, floor: f64) -> f64 
 }
 
 /// Applies PoE2 resistance penetration with the standard zero floor (`[-200, 90]`, never below `0`).
-#[cfg(test)]
 pub(crate) fn apply_penetration(resist: f64, pen: f64) -> f64 {
     apply_penetration_floor(resist, pen, 0.0)
 }

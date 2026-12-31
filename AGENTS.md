@@ -12,9 +12,10 @@ obsolete rules instead of appending history.
   boundary supports all international-realm client locales AND official China-realm
   (`zh-CN`) translations (tracking `realm` separately from `locale`; switching
   locale never changes calculated numbers or internal IDs).
-- Published tags (`data/*`, `facts/*`, `art/*`, `locale/*`, `v*`) are immutable; fix
-  forward with a new sequence. Push, PR, merge, tag, and release each require
-  explicit user authorization.
+- Published tags (`data/*` and `v*`, along with historical `facts/*`, `art/*`,
+  and `locale/*` tags on retired repositories) are immutable; fix forward with
+  a new sequence. Push, PR, merge, tag, and release each require explicit user
+  authorization.
 
 ## Modern Rust Conventions (MSRV 1.100, Edition 2024)
 - Use stable Rust 1.101 with Rust 1.100 compatible idioms: `edition = "2024"`, `rust-version = "1.100"`,
@@ -29,9 +30,12 @@ obsolete rules instead of appending history.
   `planner`, `wasm`, or `cli`.
 
 ## Architecture Boundaries (Hard)
-- **Dependency direction**: `pobr` consumes the published runtime and the
+- **Dependency direction**: `pobr` consumes only the published runtime and the
   commit-pinned Rust model from `ackness/pobr-data`. The data repository owns
   extraction, official translations, catalogs and packaging. No reverse dependency.
+  The legacy `ackness/repoe` and `ackness/poe2-zh-cn-stats` repositories have
+  been migrated into `ackness/pobr-data` and are retired (no longer used or
+  maintained).
 - **Data trust**: download into a fresh empty dir, verify locked SHA-256 and
   bounds-checked extraction (reject path traversal/symlinks) before promoting
   to the digest-addressed cache. Never derive production rules/data from PoB2.
@@ -96,9 +100,13 @@ obsolete rules instead of appending history.
   - **Complex to model** (`complex_mechanic`, 比较复杂的建模) covers effects
     needing a sequence of events or numerous dedicated inputs. Defer these
     effects instead of approximating them or growing the scenario form.
-  - Report both through the coverage gate. Preserve the source and calculate
-    independent modifiers. Keep missing shared inputs, unknown rules and
-    parsing failures distinct from these intentional exclusions.
+  - **Deferred / Not yet supported** (`unmodeled_alternate_tree`, etc.) covers
+    explicitly out-of-scope systems such as historic/alternate-tree jewel rewrites.
+  - Route these intentional exclusions into `coverage_gate.excluded` (centralized
+    in `EXCLUDED_REASONS`) rather than `coverage_gate.unsupported`, while keeping
+    `complete: false` and `added_since` tracking intact. Preserve the source and
+    calculate independent modifiers. Keep missing shared inputs, unknown rules and
+    parsing failures in `coverage_gate.unsupported`.
 - Gate new `ModKey`, `FlagId`, `ConditionKey`, `ScenarioVar`, `StatRef`, and
   `PluginId` variants on affecting a real metric/combat invariant or serving a
   stat family; route display-only animation timings and single-unique trivia
@@ -109,7 +117,7 @@ obsolete rules instead of appending history.
   over line count—never obscure a test or mechanic just to save lines. Include
   a new combination, an ineligible case, and a hand-checked value; retain
   distinct edge cases, tolerances, and coverage diagnostics. Use offline
-  comparisons and the 100-build sample for regressions, and report parsing
+  comparisons and the 141-build corpus for regressions, and report parsing
   coverage, numerical agreement, and verified game behavior separately.
 
 ## Code Quality & Anti-Bloat

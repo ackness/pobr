@@ -28,21 +28,41 @@ pub(super) fn grant_kind(set: &SkillStatSetRecord, pack: &GamePack) -> Option<T>
     }
 }
 
+pub(super) fn double_effect_kinds(
+    build: &super::BuildSpec,
+    resolved: &ResolvedBuild,
+    buffs: &[super::buffs::BuffInput],
+    is_src: bool,
+) -> T {
+    let mut kinds = resolved.action.map_or(T::NONE, super::Action::charges);
+    if crate::resolve::has_ci(&build.active_skill_types, "SkillConsumesFrenzyChargesOnUse")
+        && resolved.has_main_frenzy_var_effect()
+    {
+        kinds |= T::FRENZY;
+    }
+    if !is_src {
+        for b in buffs {
+            kinds |= b.charge_kind;
+        }
+    }
+    kinds
+}
+
 impl StatSnapshot {
     // Record this use only after secondary skills settle. Retained charges still count.
     pub(super) fn consume_charges(
         &mut self,
         mods: &ModStore,
+        ctx: T,
         types: &[String],
         resolved: &ResolvedBuild,
+        skill_use: &mut BTreeMap<String, f64>,
     ) {
-        if mods
-            .view(TargetSel::Player, self)
-            .flag(F::CannotConsumeCharges, T::NONE)
-        {
+        let p = mods.view(TargetSel::Player, self);
+        if p.flag(F::CannotConsumeCharges, T::NONE) {
             return;
         }
-        let count = self.var(V::FrenzyCharges).floor();
+        let (count, double, left) = p.charge_use(T::FRENZY);
         if count >= 1.
             && crate::resolve::has_ci(types, "SkillConsumesFrenzyChargesOnUse")
             && resolved
@@ -53,12 +73,28 @@ impl StatSnapshot {
             self.vars.insert(V::FrenzyChargesOnUse, count);
             self.vars.insert(V::SecondsSinceFrenzyChargeConsumed, 0.);
             self.conditions.insert(C::ConsumedFrenzyChargeRecently);
+            if resolved.action.map_or(T::NONE, super::Action::charges) == T::NONE {
+                self.frenzy_double = double;
+                if left > 0. || double > 0. {
+                    skill_use.insert("expected_charges_left".into(), left);
+                }
+            }
         }
-        if self.var(V::PowerCharges) >= 1.
-            && matches!(resolved.action, Some(super::Action::Power(_)))
-        {
-            self.vars.insert(V::SecondsSincePowerChargeConsumed, 0.);
-            self.conditions.insert(C::ConsumedPowerChargeRecently);
+        if self.var(V::PowerCharges) >= 1. {
+            if matches!(resolved.action, Some(super::Action::Power(_))) {
+                self.vars.insert(V::SecondsSincePowerChargeConsumed, 0.);
+                self.conditions.insert(C::ConsumedPowerChargeRecently);
+            }
+            let p = mods.view(TargetSel::Player, self);
+            if crate::resolve::has_ci(types, "SkillConsumesPowerChargesOnUse")
+                && ctx.matches(T::ATTACK | T::QUARTERSTAFF, T::SHAPESHIFT)
+                && p.base(K::ExtraChargesConsumed, ctx | T::POWER) > 0.
+            {
+                let (eff, ..) = p.charge_use_for(ctx, T::POWER);
+                if eff > 0. {
+                    skill_use.insert("effective_power_charges_consumed".into(), eff);
+                }
+            }
         }
     }
 }
@@ -122,7 +158,7 @@ impl ModView<'_> {
         }
     }
 
-    pub(super) fn charge_events(self, row: &mut BTreeMap<String, f64>) {
+    pub(super) fn charge_events(self, ctx: T, can_hit: bool, row: &mut BTreeMap<String, f64>) {
         let ally = self.snap.has_cond(C::HasAllyInPresence);
         let conduit = self.flag(F::Conduit, T::NONE);
         if conduit {
@@ -160,6 +196,11 @@ impl ModView<'_> {
             let (prefix, grant) = self.recipient(1.);
             add("rage_charge_cooldown_seconds", cooldown);
             add(&format!("{prefix}random_charges_per_max_rage"), grant);
+        }
+        // Surpassing rolls grant an expected count per Power, without a 100% cap.
+        let per_power = self.base(K::Charge(Q::EndurancePerPowerOnHeavyStun), T::NONE) / 100.;
+        if per_power > 0. && can_hit && self.buildup(ctx, T::STUN) > 0. {
+            self.grant_charges(T::ENDURANCE, per_power, "per_power_on_heavy_stun", &mut add);
         }
         let power = self.granted_name(T::POWER);
         for (kind, charge, event) in [

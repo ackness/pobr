@@ -1,6 +1,7 @@
 //! Thin, core-driven CLI for both AI agents and humans.
 
 mod args;
+mod cmds_extra;
 mod format;
 mod serve;
 mod skill;
@@ -92,7 +93,11 @@ fn dispatch(raw_args: &[String]) -> Result<(), CliErr> {
     let env_build = env::var("POBR_BUILD").ok();
     g.build = g.build.or(env_build.as_deref());
     g.pack = g.pack.or_else(|| env::var_os("POBR_PACK").map(Into::into));
-    if g.build == Some("-") && (g.patch == Some("-") || g.candidates == Some("-")) {
+    let stdin_count = [g.build, g.other, g.patch, g.candidates, g.request]
+        .into_iter()
+        .filter(|arg| *arg == Some("-"))
+        .count();
+    if stdin_count > 1 {
         return Err(bad_request("stdin can supply only one payload"));
     }
     match g.command {
@@ -101,9 +106,17 @@ fn dispatch(raw_args: &[String]) -> Result<(), CliErr> {
         "what-if" => cmd_what_if(&g),
         "verify" => cmd_verify(&g),
         "ablate" => cmd_ablate(&g),
+        "plan" if g.operand == Some("tree") => cmds_extra::cmd_plan_tree(&g),
         "plan" => cmd_plan(&g),
+        "inspect" => cmds_extra::cmd_inspect(&g),
+        "diagnose" => cmds_extra::cmd_diagnose(&g),
+        "diff" => cmds_extra::cmd_diff(&g),
+        "apply" => cmds_extra::cmd_apply(&g),
+        "catalog" => cmds_extra::cmd_catalog(&g),
         "decode-item" => cmd_decode_item(&g),
         "decode-code" | "import-code" => cmd_build_code(&g),
+        "import-planner" => cmds_extra::cmd_import_planner(&g),
+        "export-code" | "export-planner" => cmds_extra::cmd_export_doc(&g),
         "serve" => serve::cmd_serve(load_store(&g)?),
         "live" if g.offline => Err(CliErr::new(
             EXIT_OFFLINE,
@@ -215,6 +228,7 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
     g.emit(&rep, || {
         let gate = &rep.coverage_gate;
         let unsupported = gate.unsupported.len();
+        let excluded = gate.excluded.len();
         let ambiguous = gate.ambiguous.len();
         if g.format == OutputFormat::Csv {
             let rows = rep.metrics.iter().map(|(&metric, value)| {
@@ -223,28 +237,45 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
                     value.to_string(),
                     rep.complete.to_string(),
                     unsupported.to_string(),
+                    excluded.to_string(),
                     ambiguous.to_string(),
+                    gate.inactive.len().to_string(),
                 ]
             });
             return render_csv(
-                ["metric", "value", "complete", "unsupported", "ambiguous"],
+                [
+                    "metric",
+                    "value",
+                    "complete",
+                    "unsupported",
+                    "excluded",
+                    "ambiguous",
+                    "inactive",
+                ],
                 rows,
             );
         }
         let mut out = format!("complete: {}\nunsupported: {unsupported}\n", rep.complete);
-        for reason in [
-            "missing_scenario_input",
-            "in_game_random_effect",
-            "complex_mechanic",
-        ] {
-            let count = gate
-                .unsupported
-                .iter()
-                .filter(|u| u.reason.split(':').next() == Some(reason))
-                .count();
-            if count > 0 {
-                writeln!(out, "{reason}: {count}").unwrap();
-            }
+        if excluded > 0 {
+            writeln!(out, "excluded: {excluded}").unwrap();
+        }
+        if !gate.inactive.is_empty() {
+            writeln!(out, "inactive: {}", gate.inactive.len()).unwrap();
+        }
+        let missing_inputs = gate
+            .unsupported
+            .iter()
+            .filter(|u| u.reason.split(':').next() == Some("missing_scenario_input"))
+            .count();
+        if missing_inputs > 0 {
+            writeln!(out, "missing_scenario_input: {missing_inputs}").unwrap();
+        }
+        let mut excluded_by_reason = std::collections::BTreeMap::<&str, usize>::new();
+        for u in &gate.excluded {
+            *excluded_by_reason.entry(u.reason.as_str()).or_default() += 1;
+        }
+        for (reason, count) in excluded_by_reason {
+            writeln!(out, "{reason}: {count}").unwrap();
         }
         if ambiguous > 0 {
             writeln!(out, "ambiguous: {ambiguous}").unwrap();
@@ -438,9 +469,17 @@ fn cmd_build_code(g: &Options) -> Result<(), CliErr> {
     let code = load_payload(spec)?;
     if g.command == "import-code" {
         let imported = load_store(g)?.import_code(&code).map_err(decode_error)?;
-        g.emit_json(&imported.build)?;
         let unmatched = imported.summary.unmatched_item_lines;
         let unsupported = imported.build.import_unsupported.len();
+        if g.document {
+            let doc = pobr_core::BuildDocument {
+                build: imported.build,
+                meta: imported.meta.unwrap_or_default(),
+            };
+            g.emit_json(&doc)?;
+        } else {
+            g.emit_json(&imported.build)?;
+        }
         if unmatched != 0 || unsupported != 0 {
             eprintln!(
                 "{}",

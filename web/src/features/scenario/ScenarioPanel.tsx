@@ -6,13 +6,13 @@ import { Input, NativeSelect, Textarea } from "../../components/ui/Field";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { Switch } from "../../components/ui/Switch";
 import { ENEMY_TIERS, useBuild } from "../../engine/BuildProvider";
-import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import type { ConditionKey, ScenarioPatch } from "../../engine/types";
 import {
   CONDITION_GROUPS, CONDITION_KEYS, SCENARIO_VARS, variableIsSet, variableOptions,
 } from "../../lib/scenarioFields";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { WhatIfDeltaTable } from "../shared/WhatIfDeltaTable";
 
 import {
   COMMON_CONDS,
@@ -29,6 +29,8 @@ const patchOps = ["set_condition", "set_scenario_var", "allocate_passive", "deal
 export function ScenarioPanel() {
   const { t, locale } = useI18n();
   const {
+    routeIntent,
+    consumeRouteIntent,
     build,
     evalReport,
     configField,
@@ -70,6 +72,8 @@ export function ScenarioPanel() {
   } | null>(null);
   const [focusField, setFocusField] = useState<string | null>(null);
   useEffect(() => {
+    if (routeIntent.route !== "config") return;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
     if (!configField || !scenarioFieldLabel(configField)) return;
     setTab("options");
     setSearch("");
@@ -77,7 +81,7 @@ export function ScenarioPanel() {
     if ([...ENEMY_FIELDS, ...ENEMY_DAMAGE].some(([key]) => key === configField)) setShowEnemyDetails(true);
     if (!COMMON_SCENARIO_VARS.has(configField) && !COMMON_CONDS.has(configField)) setShowMoreOptions(true);
     setFocusField(configField);
-  }, [configField]);
+  }, [configField, routeIntent, consumeRouteIntent]);
 
   function focusInput(input: HTMLElement | null) {
     if (!input) return;
@@ -679,52 +683,7 @@ export function ScenarioPanel() {
             <p role="alert" className="text-xs text-negative wrap-anywhere">{whatIfError}</p>
           ) : null}
 
-          {whatIfReport ? (
-            <div className="overflow-x-auto rounded-app-sm border border-border">
-              <table className="w-full border-collapse text-xs">
-                {!whatIfReport.complete && (
-                  <caption className="text-left text-warning px-3 py-2">{t("plan.incomplete")}</caption>
-                )}
-                <thead className="bg-surface-raised text-muted">
-                  <tr className="border-b border-border text-left">
-                    <th className="py-2 px-3">{t("scenario.colMetric")}</th>
-                    {(["colBefore", "colAfter", "colDelta", "colPct"] as const).map((column) => (
-                      <th key={column} className="py-2 px-3 text-right">{t(`scenario.${column}`)}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border bg-surface tabular-nums">
-                  {whatIfReport.deltas.map((d) => (
-                    <tr key={d.metric} className="h-[var(--row-h)]">
-                      <td className="px-3 text-fg">
-                        {t(`metric.${d.metric}` as TranslationKey)}
-                      </td>
-                      <td className="px-3 text-right font-mono text-muted">
-                        {formatMetricValue(d.metric, d.before)}
-                      </td>
-                      <td className="px-3 text-right font-mono text-fg">
-                        {formatMetricValue(d.metric, d.after)}
-                      </td>
-                      <td
-                        className={`px-3 text-right font-mono font-medium ${
-                          d.delta > 0
-                            ? "text-positive"
-                            : d.delta < 0
-                              ? "text-negative"
-                              : "text-muted"
-                        }`}
-                      >
-                        {formatDelta(d.delta, d.metric)}
-                      </td>
-                      <td className="px-3 text-right font-mono text-muted">
-                        {formatPct(d.pct_change)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
+          {whatIfReport ? <WhatIfDeltaTable report={whatIfReport} /> : null}
         </section>
       ) : null}
     </div>

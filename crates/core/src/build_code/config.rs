@@ -18,6 +18,12 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionCritRecently", C::CritRecently),
     ("conditionTriggeredSkillRecently", C::TriggeredSkillRecently),
     ("conditionBeenHitRecently", C::BeenHitRecently),
+    ("conditionHitByFireDamageRecently", C::HitByFireRecently),
+    ("conditionHitByColdDamageRecently", C::HitByColdRecently),
+    (
+        "conditionHitByLightningDamageRecently",
+        C::HitByLightningRecently,
+    ),
     ("conditionBlockedRecently", C::BlockedRecently),
     ("conditionMoving", C::WhileMoving),
     ("conditionSprinting", C::Sprinting),
@@ -29,10 +35,18 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ),
     ("conditionLowLife", C::OnLowLife),
     ("conditionLowMana", C::OnLowMana),
+    ("conditionLowEnergyShield", C::OnLowEs),
+    ("conditionOnConsecratedGround", C::OnConsecratedGround),
+    ("conditionBeenSavageHitRecently", C::TakenSavageHitRecently),
     ("conditionEnemyIgnited", C::EnemyIgnited),
     ("conditionEnemyChilled", C::EnemyChilled),
     ("conditionEnemyFrozen", C::EnemyFrozen),
     ("conditionEnemyPinned", C::EnemyPinned),
+    ("conditionEnemyHasOpenWeakness", C::EnemyHasOpenWeakness),
+    (
+        "conditionOpenWeaknessEnemyPresence",
+        C::OpenWeaknessInPresence,
+    ),
     ("conditionEnemyShocked", C::EnemyShocked),
     ("conditionEnemyElectrocuted", C::EnemyElectrocuted),
     ("conditionFullLife", C::OnFullLife),
@@ -57,6 +71,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionHaveMomentum", C::HaveMomentum),
     ("conditionHasIceBite", C::HasIceBite),
     ("conditionEnemyBleeding", C::EnemyBleeding),
+    ("conditionIgnited", C::WhileIgnited),
     ("conditionBleeding", C::WhileBleeding),
     ("conditionEnemyMoving", C::EnemyMoving),
     ("conditionBleedAggravated", C::BleedAggravated),
@@ -84,6 +99,30 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionShapeshiftToAnimal", C::ChangedToAnimalRecently),
     ("conditionEnemyDebilitated", C::EnemyDebilitated),
     ("conditionChannelling", C::Channelling),
+    ("conditionNoLifeFlaskUsesLeft", C::NoLifeFlaskUses),
+    ("conditionCastSpellRecently", C::CastSpellRecently),
+    ("conditionEnemyOnChilledGround", C::EnemyOnChilledGround),
+    ("conditionEnemyOnShockedGround", C::EnemyOnShockedGround),
+    ("conditionEnemyCoveredInAsh", C::EnemyCoveredInAsh),
+    ("conditionCurseHalfExpired", C::CurseHalfExpired),
+];
+pub(crate) const NEGATED_RECENT_CONDS: &[(&str, C, C)] = &[
+    (
+        "conditionBeenHitRecently",
+        C::BeenHitRecently,
+        C::NotHitRecently,
+    ),
+    ("conditionCritRecently", C::CritRecently, C::NotCritRecently),
+    (
+        "conditionCastSpellRecently",
+        C::CastSpellRecently,
+        C::NotCastSpellRecently,
+    ),
+    (
+        "conditionDodgeRolledRecently",
+        C::DodgeRolledRecently,
+        C::NotDodgeRolledRecently,
+    ),
 ];
 pub(crate) const VARS: &[(&str, V)] = &[
     ("multiplierCombo", V::Combo),
@@ -97,6 +136,7 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("multiplierPoisonAppliedRecently", V::PoisonsAppliedRecently),
     ("conditionShockEffect", V::EnemyShockEffect),
     ("scavengedPlatingStacks", V::ScavengedPlatingStacks),
+    ("jadeStacks", V::JadeStacks),
     ("configResonanceCount", V::TrinityResonance),
     ("elementalConfluxElement", V::ConfluxElement),
     ("multiplierRage", V::Rage),
@@ -113,6 +153,12 @@ pub(crate) const VARS: &[(&str, V)] = &[
     ("multiplierSacrificialFlame", V::SacrificialFlames),
     ("demonFormStacks", V::DemonFlameStacks),
     ("multiplierTailwind", V::TailwindStacks),
+    ("corpsesConsumedOnUse", V::CorpsesConsumedOnUse),
+];
+pub(crate) const ENEMY_PENETRATION: [(&str, V); 3] = [
+    ("enemyFirePen", V::EnemyFirePenetration),
+    ("enemyColdPen", V::EnemyColdPenetration),
+    ("enemyLightningPen", V::EnemyLightningPenetration),
 ];
 pub(crate) const ENEMY_KEYS: &str = "enemyArmour|enemyFireResist|enemyColdResist|enemyLightningResist|enemyChaosResist|enemyPhysicalDamage|enemyFireDamage|enemyColdDamage|enemyLightningDamage|enemyChaosDamage|enemyLevel|enemyEvasion|enemyDistance";
 
@@ -126,7 +172,13 @@ pub(crate) const EXPOSURES: [&str; 3] = [
     "conditionEnemyColdExposure",
     "conditionEnemyLightningExposure",
 ];
+pub(crate) const RISING_TEMPEST: [&str; 3] = [
+    "risingTempestFire",
+    "risingTempestCold",
+    "risingTempestLightning",
+];
 pub(crate) const MANA: &str = "multiplierCurrentManaPercentage";
+pub(crate) const LIFE: &str = "multiplierCurrentLifePercentage";
 
 struct Inputs<'a> {
     nodes: BTreeMap<&'a str, Option<&'a XmlNode<'a>>>,
@@ -165,9 +217,11 @@ impl Inputs<'_> {
                 && match key {
                     "enemyLevel" => (1.0..=100.0).contains(&v),
                     "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
-                    MANA => (0.0..=100.0).contains(&v),
+                    MANA | LIFE => (0.0..=100.0).contains(&v),
+                    _ if ENEMY_PENETRATION.iter().any(|&(k, _)| k == key) => v >= 0.,
                     "reservedNightguard" | "multiplierChannelling" | "stoicismSeconds" => v >= 0.,
                     _ if key == "multiplierNearbyRareOrUniqueEnemies"
+                        || key == "corpsesConsumedOnUse"
                         || CHARGES.iter().any(|&(_, name)| key == name) =>
                     {
                         v >= 0. && v.fract() == 0.
@@ -209,7 +263,9 @@ pub(super) fn read(
     }
     // A malformed explicit input must never fall back to a placeholder.
     for (name, value) in index("Placeholder") {
-        if ENEMY_KEYS.split('|').any(|k| k == name) {
+        if ENEMY_KEYS.split('|').any(|k| k == name)
+            || ENEMY_PENETRATION.iter().any(|&(key, _)| key == name)
+        {
             if value.is_none() && matches!(nodes.get(name), Some(Some(_))) {
                 errors.log0(format!("config_dup:{name}"), name, "duplicate_config_input");
             }
@@ -224,8 +280,19 @@ pub(super) fn read(
     let sc = &mut build.scenario;
     let mut input = Inputs { nodes, errors };
     for &(key, cond) in CONDS {
-        if input.enabled(key) {
-            sc.conditions.insert(cond);
+        match input.read::<bool>(key, "boolean", |_| true) {
+            Some(true) => {
+                sc.conditions.insert(cond);
+            }
+            Some(false) => {
+                if let Some(&(_, _, neg)) = NEGATED_RECENT_CONDS
+                    .iter()
+                    .find(|&&(_, pos, _)| pos == cond)
+                {
+                    sc.conditions.insert(neg);
+                }
+            }
+            None => {}
         }
     }
     for key in [
@@ -237,10 +304,24 @@ pub(super) fn read(
             sc.conditions.insert(C::BlockedRecently);
         }
     }
-    for &(key, var) in VARS {
+    for &(key, var) in VARS.iter().chain(&ENEMY_PENETRATION) {
         if let Some(value) = input.number(key) {
             sc.vars.insert(var, value);
         }
+    }
+    let mut tempest = None;
+    let mut tempest_ok = true;
+    for key in RISING_TEMPEST {
+        if input.nodes.contains_key(key) {
+            match input.read::<bool>(key, "boolean", |_| true) {
+                Some(on) => *tempest.get_or_insert(0.) += f64::from(on),
+                None => tempest_ok = false,
+            }
+        }
+    }
+    if tempest_ok && let Some(count) = tempest {
+        sc.vars
+            .insert(V::ElementalSkillsUsedLastEightSeconds, count);
     }
     for (i, (enable, count)) in CHARGES.into_iter().enumerate() {
         let active = input.enabled(enable);
@@ -263,6 +344,26 @@ pub(super) fn read(
         } else {
             sc.vars.insert(V::MissingManaPct, 100. - v);
         }
+    }
+    let full_life = sc.conditions.contains(&C::OnFullLife);
+    let low_life = sc.conditions.contains(&C::OnLowLife);
+    let has_life = input.nodes.contains_key(LIFE);
+    let mut recorded_life = None;
+    if let Some(v) = input.number(LIFE) {
+        if low_life && v > 35. || full_life && v != 100. {
+            input
+                .errors
+                .log0("config_life", LIFE, "invalid_config_input");
+        } else {
+            sc.vars.insert(V::MissingLifePct, 100. - v);
+            recorded_life = Some(v);
+        }
+    }
+    if has_life && recorded_life != Some(100.) {
+        sc.conditions.remove(&C::OnFullLife);
+    }
+    if has_life && !recorded_life.is_some_and(|v| v <= 35.) {
+        sc.conditions.remove(&C::OnLowLife);
     }
     if let Some(v) = input.number("resistancePenalty") {
         sc.base_resistance_penalty = v;

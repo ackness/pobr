@@ -16,11 +16,14 @@ import {
   clearPaperSlotBase,
   createBlankBuild,
   hasBuildContent,
+  replaceSlotItem,
   selectEvalMetrics,
   setPaperSlotBase,
   setPaperSlotPacket,
 } from "./presets";
+import { decodeEquipment, equipmentProbe } from "./equipment";
 import { cleanPoeMarkup, formatDelta, formatMetricValue } from "./format";
+import { replaceJewel, swapJewels, swapPlacementProbes } from "./jewels";
 import { parseRawItemText } from "./pobXmlMeta";
 import type { BuildSpec } from "./types";
 import { messages } from "../i18n/locales/messages";
@@ -33,11 +36,35 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   const [stage] = stages;
   const other = createBlankStage(stage.build, "B");
   stage.build.socketed_skills = ["First", "Second"];
+  stage.build.standalone_banners = {
+    WarBannerReservationPlayer: {
+      level: 21,
+      quality: 20,
+      corrupted: true,
+      supports: ["SupportRefractionPlayerTwo"],
+      group_actives: ["WarBannerReservationPlayer", "SparkPlayer"],
+    },
+  };
+  stage.build.skill_detached_from_meta = true;
+  stage.build.linked_group_actives = ["First", "Second"];
+  stage.build.linked_group_active_gems = [["First", 0, false], ["Second", 255, true]];
+  stage.build.linked_group_supports = [["SupportArcaneSurgePlayer", 1]];
+  stage.build.buff_group_actives = { Second: ["First", "Second"] };
   stage.build.flask_unique = { Flask: false };
   stage.build.rune_slots = [["Helmet Rune #1", "Perfect Body Rune"]];
-  stage.build.scenario = { enemy_distance: 15 };
+  stage.build.unique_radius_jewel_sockets = [32763];
+  stage.build.scenario = { enemy_distance: 15, vars: { defiler_stacks: 3 } };
+  stage.buffOrder = ["TemporalChainsPlayer", "EnfeeblePlayer"];
+  stage.suppressedBuffs = ["g1:TemporalChainsPlayer", "EnfeeblePlayer"];
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\n获得技能: 等级 20 不灭传承\nImplicits: 0\n+10 to Strength");
   item.modLines![0]!.wrappedLines = ["+10 to Strength"];
+  item.storedJewel = {
+    packets: [],
+    anoints: [],
+    grants: [[840, true, "damage_+%", 5]],
+    unsupported: [],
+    uniqueRadius: true,
+  };
   other.vaultItems = [item];
   stages.push(other);
   const json = workspaceBackup(ws);
@@ -57,10 +84,25 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     id: other.id, name: "B", skillGroups: [group],
     build: {
       ...other.build, packets: [packet],
+      standalone_banners: ["WarBannerReservationPlayer"],
       scenario: { vars: { rage: 0 }, conditions: [], stolen_mods: [["Rare", 0]], enemy_hit_damage: null },
     },
   };
   expect((await withStage(older))?.builds[0].stages[1]).toEqual(older);
+  const withAugments = {
+    ...other,
+    build: {
+      ...other.build,
+      packets: [{
+        ...packet,
+        provenance: {
+          entity_id: "p",
+          augments: { names: ["Fox Idol"], soul_core_as_well: "gloves", idol_bonded: true },
+        },
+      }],
+    },
+  };
+  expect((await withStage(withAugments))?.builds[0].stages[1]).toEqual(withAugments);
   const withBuild = (fields: object) => ({ ...other, build: { ...other.build, ...fields } });
   const withGem = (fields: object) => ({ ...other, skillGroups: [{ ...group, gems: [{ ...gem, ...fields }] }] });
   const withItem = (fields: object) => ({ ...other, vaultItems: [{ ...item, ...fields }] });
@@ -78,17 +120,53 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { flask_unique: { Flask: 0 } }, { flask_unique: { Flask: "false" } },
       { packets: [badPacket] }, { packets: [{ ...packet, slots: [{ stat_id: "s", value: {} }] }] },
       { packets: [{ ...packet, domain: null }] }, { import_unsupported: [null] },
-      ...[{ reflection: [1, 2] }, { ring: 4 }, { rolls: ["roll"] }, { augments: { names: [1] } }].map(withProvenance),
+      ...[
+        { reflection: [1, 2] }, { ring: 4 }, { rolls: ["roll"] },
+        { augments: { names: [1] } },
+        { augments: { names: ["Fox Idol"], soul_core_as_well: 1 } },
+        { augments: { names: ["Fox Idol"], idol_bonded: "true" } },
+        { augments: { names: ["Fox Idol"], idol_bonded: null } },
+      ].map(withProvenance),
       { socketed_jewels: [[1, [badPacket]]] }, { supports: [{ id: "s", packet: badPacket }] },
       { socketed_skills: null }, { socketed_skills: "First" }, { socketed_skills: ["First", 1] },
+      { standalone_banners: null }, { standalone_banners: "War" }, { standalone_banners: ["War", 1] },
+      { standalone_banners: { War: null } }, { standalone_banners: { War: {} } },
+      { standalone_banners: { War: { level: 0 } } }, { standalone_banners: { War: { level: 20.5 } } },
+      { standalone_banners: { War: { level: "20" } } },
+      { standalone_banners: { War: { level: 20, quality: -1 } } },
+      { standalone_banners: { War: { level: 20, quality: 1.5 } } },
+      { standalone_banners: { War: { level: 20, corrupted: "true" } } },
+      { standalone_banners: { War: { level: 20, supports: "Sup" } } },
+      { standalone_banners: { War: { level: 20, supports: [1] } } },
+      { standalone_banners: { War: { level: 20, group_actives: [1] } } },
+      { linked_group_actives: null }, { linked_group_actives: "First" }, { linked_group_actives: ["First", 1] },
+      { linked_group_active_gems: null }, { linked_group_active_gems: "First" },
+      { linked_group_active_gems: [["First", 10]] }, { linked_group_active_gems: [["First", "10", false]] },
+      { linked_group_active_gems: [["First", 10.5, false]] }, { linked_group_active_gems: [["First", -1, false]] },
+      { linked_group_active_gems: [["First", 256, false]] },
+      { linked_group_active_gems: [["First", 10, "false"]] }, { linked_group_active_gems: [[1, 10, false]] },
+      { linked_group_supports: null }, { linked_group_supports: "Support" }, { linked_group_supports: [["Support", "1"]] },
+      { skill_detached_from_meta: "true" }, { skill_detached_from_meta: 1 },
+      { buff_group_actives: null }, { buff_group_actives: [] },
+      { duplicate_buff_groups: { Buff: [[0, group], [1, null]] } },
+      { duplicate_buff_groups: { Buff: [[0, group], [-1, group]] } },
+      { buff_group_actives: { Buff: "First" } }, { buff_group_actives: { Buff: ["First", 1] } },
       { active_buffs: [null] }, { linked_support_levels: [false] }, { passive_attribute_choices: [null] },
       { life_reserved_groups: [["Buff", 1, {}]] }, { socketed_jewel_anoints: [[1, [null]]] },
+      { unique_radius_jewel_sockets: null }, { unique_radius_jewel_sockets: "32763" },
+      { unique_radius_jewel_sockets: [-1] }, { unique_radius_jewel_sockets: [32763.5] },
+      { unique_radius_jewel_sockets: [0x1_0000_0000] }, { unique_radius_jewel_sockets: ["32763"] },
     ].map(withBuild),
     { ...other, weaponSetSlotIds: [{}, { w1Packets: [badPacket] }, {}] },
+    { ...other, buffOrder: null }, { ...other, buffOrder: [1] },
+    { ...other, suppressedBuffs: "EnfeeblePlayer" }, { ...other, suppressedBuffs: [false] },
     { ...other, skillGroups: [{ ...group, sets: [true, false] }] },
     ...[{ level: {} }, { nameSpec: [] }, { enabled: "false" }, { corrupted: null }].map(withGem),
     ...[{ properties: [null] }, { runes: {} }, { grantedSkills: [1] }, { grantedSkills: "Grants Skill: X" },
       { sockets: [] }, { quality: {} },
+      { storedJewel: { ...item.storedJewel, uniqueRadius: "true" } },
+      { storedJewel: { ...item.storedJewel, uniqueRadius: 1 } },
+      { storedJewel: { ...item.storedJewel, uniqueRadius: null } },
       { modLines: [{ ...item.modLines![0], sources: null }] },
       { modLines: [{ ...item.modLines![0], wrappedLines: [1] }] }].map(withItem),
   ];
@@ -252,5 +330,201 @@ Corrupted`);
         "Supports [Projectile|Projectile] Skills, making their [Projectile|Projectiles] [Pierce|Pierce]",
       ),
     ).toBe("Supports Projectile Skills, making their Projectiles Pierce");
+  });
+
+  test("replaceSlotItem splits rune mods with empty mod_tags and preserves empty corrupted/augmented markers", async () => {
+    const chestId = "Metadata/Items/Armours/BodyArmours/FourBodyInt3Endgame";
+    const raw = [
+      "Rarity: RARE",
+      "Fox Robe",
+      "Vile Robe",
+      "Rune: Fox Idol",
+      "Implicits: 2",
+      "{rune}Other Idols socketed in this item gain the benefits of their Bonded modifiers",
+      "{rune}Bonded: +5% to Quality of all Skills",
+      "+50 to maximum Energy Shield",
+    ].join("\n");
+    const parsed = parseRawItemText("1", raw);
+    const decoded = await decodeEquipment(
+      {
+        catalog: null,
+        build: createBlankBuild("Witch"),
+        decodeItemText: async (text) =>
+          text.split("\n").map((line) =>
+            line.includes("Other Idols")
+              ? {
+                  status: "resolved" as const,
+                  slots: [{ stat_id: "local_non_fox_idols_gain_additional_socketable_mods", value: 1, is_local: true }],
+                  stat_ids: ["local_non_fox_idols_gain_additional_socketable_mods"],
+                  template: "",
+                  any_local: true,
+                }
+              : {
+                  status: "resolved" as const,
+                  slots: [{ stat_id: "base_maximum_energy_shield", value: 50, is_local: false }],
+                  stat_ids: ["base_maximum_energy_shield"],
+                  template: "",
+                  any_local: false,
+                },
+          ),
+      },
+      "bodyarmour",
+      parsed,
+      chestId,
+      "en",
+    );
+    expect(decoded.slots).toEqual([{ stat_id: "base_maximum_energy_shield", value: 50, is_local: false }]);
+    expect(decoded.runeSlots).toEqual([
+      { stat_id: "local_non_fox_idols_gain_additional_socketable_mods", value: 1, is_local: true },
+    ]);
+    const equipped = replaceSlotItem(createBlankBuild("Witch"), "bodyarmour", undefined, undefined, decoded);
+    expect(packetIds(equipped)).toEqual(["ui_slot:bodyarmour", "ui_slot:bodyarmour_rune"]);
+    expect(equipped.packets?.[0]?.provenance.mod_tags).toBeUndefined();
+    expect(equipped.packets?.[0]?.provenance.augments?.names).toEqual(["Fox Idol"]);
+    expect(equipped.packets?.[1]?.provenance.mod_tags).toBe("");
+
+    // Probing the replacement emits add_packet for both main and rune packets, and clearing removes both.
+    const probe = equipmentProbe(
+      {
+        build: createBlankBuild("Witch"),
+        catalog: null,
+        slotItemIds: {},
+        slotItemTexts: {},
+        evalBatch: async () => null,
+        evalSpec: async () => {
+          throw new Error("unexpected evalSpec");
+        },
+      },
+      { slot: "bodyarmour", item: decoded },
+    );
+    expect(probe.patches?.filter((p) => p.op === "add_packet").map((p) => p.packet.instance_id)).toEqual([
+      "ui_slot:bodyarmour",
+      "ui_slot:bodyarmour_rune",
+    ]);
+    expect(packetIds(clearPaperSlotBase(equipped, "bodyarmour"))).toEqual([]);
+
+    // Empty-slot corrupted or augmented items keep their marker packet with `mod_tags: ""`.
+    const corruptedOnly = replaceSlotItem(createBlankBuild("Witch"), "helmet", undefined, undefined, {
+      baseId: "Metadata/Items/Armours/Helmets/FourHelmInt1",
+      rawText: "Rarity: NORMAL\nCorrupted",
+      slots: [],
+      locale: "en",
+      quality: 0,
+      corrupted: true,
+    });
+    expect(corruptedOnly.packets).toHaveLength(1);
+    expect(corruptedOnly.packets?.[0]).toMatchObject({
+      instance_id: "ui_slot:helmet",
+      slots: [],
+      provenance: { counts_corrupted_item: true, mod_tags: "" },
+    });
+
+    const augmentOnly = replaceSlotItem(createBlankBuild("Witch"), "bodyarmour", undefined, undefined, {
+      baseId: chestId,
+      rawText: "Rarity: NORMAL\nRune: Fox Idol",
+      slots: [],
+      locale: "en",
+      quality: 0,
+      runes: ["Fox Idol"],
+    });
+    expect(augmentOnly.packets).toHaveLength(1);
+    expect(augmentOnly.packets?.[0]).toMatchObject({
+      instance_id: "ui_slot:bodyarmour",
+      slots: [],
+      provenance: { augments: { names: ["Fox Idol"] }, mod_tags: "" },
+    });
+
+    // Unified on-use resource loss labels are present in messages and obsolete loss_on_use keys are removed.
+    expect(messages["local.mana_lost_on_use"]).toHaveLength(3);
+    expect("local.life_loss_on_use" in messages).toBe(false);
+    expect("local.mana_loss_on_use" in messages).toBe(false);
+    expect("local.es_loss_on_use" in messages).toBe(false);
+  });
+
+  test("jewels.ts migrates, stores, and restores unique_radius_jewel_sockets across swaps and replacements", () => {
+    const uniqItem = parseRawItemText(
+      "atd",
+      "Rarity: UNIQUE\nAgainst the Darkness\nTime-Lost Diamond\nRadius: Small\nImplicits: 0\nNotable Passive Skills in Radius also grant Gain 4% of Damage as Extra Fire Damage",
+    );
+    const rareItem = parseRawItemText(
+      "tlr",
+      "Rarity: RARE\nGlyph Spark\nTime-Lost Ruby\nRadius: Small\nImplicits: 0\nNotable Passive Skills in Radius also grant 10% increased Fire Damage",
+    );
+    const stage = createBlankStage({
+      ...createBlankBuild("Sorceress"),
+      allocated_passives: [1, 2, 3, 4],
+      radius_jewel_grants: [
+        [1, 840, true, "gain_fire_pct", 4],
+        [2, 840, true, "fire_damage_+%", 10],
+      ],
+      unique_radius_jewel_sockets: [1],
+    }, "Jewels");
+    stage.jewelSocketItemIds = { 1: "atd", 2: "tlr" };
+    stage.vaultItems = [uniqItem, rareItem];
+
+    // Placement probes carry unique_radius_jewel_sockets in both directions.
+    const probes = swapPlacementProbes(stage.build, 1, 2);
+    expect(probes).toHaveLength(2);
+    expect(probes[0]![0].unique_radius_jewel_sockets).toEqual([1, 2]);
+    expect(probes[1]![0].unique_radius_jewel_sockets).toEqual([]);
+
+    // Swapping Against the Darkness (1) with Rare Time-Lost Ruby (2) moves unique marker to 2 only.
+    const swapped = swapJewels(stage, 1, 2);
+    expect(swapped.build.unique_radius_jewel_sockets).toEqual([2]);
+    expect(swapped.build.radius_jewel_grants).toEqual([
+      [2, 840, true, "gain_fire_pct", 4],
+      [1, 840, true, "fire_damage_+%", 10],
+    ]);
+
+    // Detaching Against the Darkness clears socket 2 and preserves storedJewel.uniqueRadius.
+    const detachedUniq = replaceJewel(swapped, 2);
+    expect(detachedUniq.build.unique_radius_jewel_sockets).toEqual([]);
+    const vaultedUniq = detachedUniq.vaultItems!.find((entry) => entry.id === "atd")!;
+    expect(vaultedUniq.storedJewel?.uniqueRadius).toBe(true);
+
+    // Re-equipping Against the Darkness into socket 3 restores unique_radius_jewel_sockets on 3.
+    const reequippedUniq = replaceJewel(detachedUniq, 3, vaultedUniq);
+    expect(reequippedUniq.build.unique_radius_jewel_sockets).toEqual([3]);
+
+    // Detaching & re-equipping Rare Time-Lost Ruby into socket 4 never adds socket 4 to unique list.
+    const detachedRare = replaceJewel(reequippedUniq, 1);
+    const vaultedRare = detachedRare.vaultItems!.find((entry) => entry.id === "tlr")!;
+    expect(vaultedRare.storedJewel?.uniqueRadius).toBeUndefined();
+    const reequippedRare = replaceJewel(detachedRare, 4, vaultedRare);
+    expect(reequippedRare.build.unique_radius_jewel_sockets).toEqual([3]);
+
+    // Replacing a unique socket with a regular clipboard packet clears its unique marker.
+    const normalPkt = {
+      instance_id: "ui_jewel:plain",
+      domain: { kind: "clipboard" as const, slot: "jewel" as const, locale: "en" },
+      slots: [],
+    };
+    const plainItem = parseRawItemText("plain", "Rarity: RARE\nPlain Ruby\nRuby");
+    const replaced = replaceJewel(reequippedRare, 3, plainItem, normalPkt);
+    expect(replaced.build.unique_radius_jewel_sockets).toEqual([]);
+    expect(replaced.vaultItems!.find((entry) => entry.id === "atd")?.storedJewel?.uniqueRadius).toBe(true);
+
+    // Legacy vaulted unique jewel (missing storedJewel.uniqueRadius) falls back to item.rarity === "UNIQUE".
+    const legacyUniq = {
+      ...uniqItem,
+      id: "atd_legacy",
+      storedJewel: { packets: [], anoints: [], grants: [[840, true, "gain_fire_pct", 4]] as [number, boolean, string, number][], unsupported: [] },
+    };
+    const withLegacy = replaceJewel(replaced, 2, legacyUniq);
+    expect(withLegacy.build.unique_radius_jewel_sockets).toEqual([2]);
+
+    // Unbound radius-only unique jewel creates a UNIQUE vault entry and restores its unique marker.
+    const unboundStage = createBlankStage({
+      ...createBlankBuild("Sorceress"),
+      radius_jewel_grants: [[5, 840, true, "gain_fire_pct", 4]],
+      unique_radius_jewel_sockets: [5],
+    }, "Unbound");
+    const detachedUnbound = replaceJewel(unboundStage, 5);
+    expect(detachedUnbound.build.unique_radius_jewel_sockets).toEqual([]);
+    const unboundVault = detachedUnbound.vaultItems!.find((entry) => entry.title === "Jewel #5")!;
+    expect(unboundVault.rarity).toBe("UNIQUE");
+    expect(unboundVault.storedJewel?.uniqueRadius).toBe(true);
+    const reequippedUnbound = replaceJewel(detachedUnbound, 6, unboundVault);
+    expect(reequippedUnbound.build.unique_radius_jewel_sockets).toEqual([6]);
   });
 });

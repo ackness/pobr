@@ -20,7 +20,7 @@ Check the run commit before proceeding. The workflow tests the application, buil
 | Manual **Release** with deployment enabled | Same bundle, deployed under the production lock | [pobr.win](https://pobr.win) updates to the checked `master` revision |
 | Annotated version tag | Release bundle and matching bilingual changelog | GitHub Release or prerelease, according to the tag |
 
-[Contribution checks](.github/workflows/pr.yml) run [the same script](scripts/check.sh) as `mise run check`. On GitHub, downloads use the pinned public data release. The job hashes cached inputs again on each run. Keep credentials, raw build codes, backups and private benchmark files out of artifacts and logs.
+[Contribution checks](.github/workflows/pr.yml) fan out the same stages defined in [scripts/check.sh](scripts/check.sh) across parallel runners and sharded Rust test jobs behind the required `PR gate` check, while `mise run check` runs the complete script locally. On GitHub, downloads use the pinned public data release and reuse verified caches (version tags force a fresh WASM build). Each job re-verifies cached inputs on every run. Keep credentials, raw build codes, backups and private benchmark files out of artifacts and logs.
 
 ## Prepare a downloadable version
 
@@ -43,13 +43,13 @@ New Linux release builds produce five archives (two Linux CLI tarballs plus data
 | `pobr-wasm-v<version>-web.tar.gz` | Web bindings, TypeScript declarations and WASM binary |
 | `pobr-web-v<version>.tar.gz` | Deployable site, compressed pack, atlas, Pages Worker, headers and revision metadata |
 
-Each native runner unpacks and tests its CLI against the same data archive. Bundle verification compares the browser and CLI game packs byte for byte and checks the Web revision against the run SHA. Under both dash and Bash, it installs the public CLI alongside a v0.1 fixture, runs the original v0.1 uninstaller and checks that `~/.pobr/bin/pobr doctor` still loads its own data.
+Each native runner builds in parallel with the verification workflow and smoke-tests its unpacked CLI against the locked `game-pack.json`. Bundle verification waits for both `verify` and `cli`, compares the browser and CLI game packs byte for byte and checks the Web revision against the run SHA. Under both dash and Bash, it installs the public CLI alongside a v0.1 fixture, runs the original v0.1 uninstaller and checks that `~/.pobr/bin/pobr doctor` still loads its own data.
 
 ## Check the published downloads
 
 1. Confirm the release is public and the prerelease flag matches the version. Compare the tag target with the reviewed commit.
 2. Download the assets into a fresh directory, verify the checksums and compare them to the reviewed bundle. Run the [CLI example](docs/cli.md#import-and-calculate) and [local Web example](web/README.md#run-the-release-candidate) using this release’s filenames.
-3. In a separate documentation change, refresh the direct links in both [English](README.md) and [Simplified Chinese](README.zh-CN.md), the Web guide and any version-specific outputs. Keep historical links tied to their original tags. Update the [installer](install.sh) pin only when the release has both Linux and macOS binaries plus matching data. Verify the archives and use the exact SHA-256 of the published `SHA256SUMS` file. The current cross-platform installer stays on v0.2.0-rc.1.
+3. In a separate documentation change, refresh the direct links in both [English](README.md) and [Simplified Chinese](README.zh-CN.md), the Web guide and any version-specific outputs. Keep historical links tied to their original tags. The [installer](install.sh) resolves published `v0.2+` releases dynamically from GitHub Releases by channel (`stable` for `vX.Y.Z`, `beta` for `-rc.*`/`-beta.*` and newer `stable`, `dev` for `-dev.*`/`-alpha.*`/`-nightly.*`/`-canary.*` and newer `beta`/`stable`), remembers the selected channel for subsequent in-place updates, skips redundant downloads when already current, prunes clean older version directories, and verifies `SHA256SUMS` for the resolved release, so no manual installer pin update is needed after publishing a tag.
 
 ## Verify deployment and recover
 

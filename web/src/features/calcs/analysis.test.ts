@@ -1,11 +1,14 @@
 import { expect, mock, test } from "bun:test";
+import { buildCatalogIndex } from "../../engine/catalog";
 import { applySkillGroupToBuild } from "../../engine/skillGroups";
 import { createBlankBuild } from "../../engine/presets";
 import type { ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import type { BuildSpec, EvalReport, SimulationPatch } from "../../engine/types";
 import type { BuildStageEntry } from "../../engine/workspaceStore";
 import { ablate, inspectSources } from "./attribution";
-import { damageGroups, DPS_COLUMNS, fullDps } from "./fullDps";
+import { overviewSupportCount } from "../overview/OverviewPanel";
+import { damageGroups, DPS_COLUMNS, evaluateGroups, fullDps } from "./fullDps";
+import { REASON_LABELS } from "./sourceLabels";
 
 const gem = {
   skillId: "First",
@@ -38,6 +41,7 @@ test("Full DPS only includes skills available on the current weapon set", () => 
 });
 
 test("Full DPS batches selected groups once, preserves gem settings and respects engine metric order and coverage", async () => {
+  const catalog = { skillById: new Map([["Aura", { types: ["Aura"], is_buff: true }]]) };
   const groups = damageGroups(
     [
       group,
@@ -57,7 +61,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
       },
       { ...group, id: "aura", gems: [{ ...gem, skillId: "Aura" }] },
     ],
-    { skillById: new Map([["Aura", { types: ["Aura"], is_buff: true }]]) },
+    catalog,
   );
   expect(groups.map((g) => g.group.id)).toEqual(["A", "unchecked", "B"]);
   const batch = mock(async () => ({
@@ -65,6 +69,8 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
     values: [205.5, 4, 3, 2, 100, 91.25, 0, 0, 1, 80],
     complete: [true, false],
     unsupported_counts: [0, 2],
+    excluded_counts: [0, 1],
+    inactive_counts: [3, 0],
   }));
   const result = await fullDps(createBlankBuild(), groups, batch, signal);
   expect(batch).toHaveBeenCalledTimes(1);
@@ -76,6 +82,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
         skill_quality: 17,
         skill_set_index: 2,
         linked_supports: [],
+        edit_active_group: false,
       },
     ],
     [
@@ -84,17 +91,120 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
         skill_level: ["Second", 21],
         linked_supports: ["S"],
         linked_support_levels: [["S", 3]],
+        linked_group_actives: ["First", "Second"],
+        edit_active_group: false,
       },
     ],
   ]);
+  expect("linked_group_actives" in batch.mock.calls[0][0][0][0]).toBe(false);
   expect(result).toEqual({
     rows: [
-      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0 },
-      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2 },
+      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0, excluded: 0, inactive: 3 },
+      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2, excluded: 1, inactive: 0 },
     ],
     total: 296.75,
     complete: false,
   });
+});
+
+test("Full DPS and evaluateGroups forward full supports and linked_group_actives for Core RPN", async () => {
+  const catalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [],
+    bases: [],
+    passives: [],
+    minions: [],
+    skills: [
+      { id: "ArcPlayer", name: "Arc", color: 3, types: ["Hit", "Lightning", "Spell"] },
+      { id: "SparkPlayer", name: "Spark", color: 3, types: ["Duration", "Hit", "Lightning", "Spell"] },
+      { id: "RaiseZombiePlayer", name: "Raise Zombie", color: 3, is_minion: true, types: ["CreatesMinion", "Minion"] },
+      { id: "SupportArcaneSurgePlayer", name: "Arcane Surge", color: 3, is_support: true },
+      { id: "ProlongedDurationSupportPlayer", name: "Prolonged Duration", color: 3, is_support: true },
+      { id: "SupportAncestralAidPlayer", name: "Ancestral Aid", color: 1, is_support: true },
+    ],
+  });
+  const arcSpark: ParsedSkillGroup = {
+    ...group,
+    id: "arc-spark",
+    gems: [
+      { ...gem, skillId: "ArcPlayer" },
+      { ...gem, skillId: "SparkPlayer" },
+      { ...gem, skillId: "SupportArcaneSurgePlayer", isSupport: true, level: 2 },
+      { ...gem, skillId: "ProlongedDurationSupportPlayer", isSupport: true, level: 1 },
+    ],
+  };
+  const arcZombie: ParsedSkillGroup = {
+    ...group,
+    id: "arc-zombie",
+    gems: [
+      { ...gem, skillId: "ArcPlayer" },
+      { ...gem, skillId: "RaiseZombiePlayer" },
+      { ...gem, skillId: "SupportAncestralAidPlayer", isSupport: true, level: 1 },
+    ],
+  };
+  const selected = damageGroups([arcSpark, arcZombie], catalog);
+  const fullBatch = mock(async () => ({
+    metric_ids: [...DPS_COLUMNS],
+    values: [100, 0, 0, 0, 100, 80, 0, 0, 0, 80],
+    complete: [true, false],
+    unsupported_counts: [0, 1],
+  }));
+  await fullDps(createBlankBuild(), selected, fullBatch, signal);
+  expect(fullBatch).toHaveBeenCalledTimes(1);
+  expect(fullBatch.mock.calls[0][0]).toMatchObject([
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["ArcPlayer", 19],
+        linked_supports: ["SupportArcaneSurgePlayer", "ProlongedDurationSupportPlayer"],
+        linked_support_levels: [["SupportArcaneSurgePlayer", 2]],
+        linked_group_actives: ["ArcPlayer", "SparkPlayer"],
+      },
+    ],
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["ArcPlayer", 19],
+        linked_supports: ["SupportAncestralAidPlayer"],
+        linked_group_actives: ["ArcPlayer", "RaiseZombiePlayer"],
+      },
+    ],
+  ]);
+
+  const evalBatch = mock(async () => ({
+    metric_ids: ["combined_dps", "minion_dps"],
+    values: [100, 0, 80, 0],
+    complete: [true, false],
+    unsupported_counts: [0, 1],
+  }));
+  const skillMinion = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+  const wolf = { ...group, id: "wolf", gems: [{ ...gem, skillId: "WolfPackPlayer", skillMinion, pobMinionKey: "WolfMinion" }] };
+  const actors = damageGroups([wolf, arcSpark], catalog);
+  await evaluateGroups({ ...createBlankBuild(), skill_level: ["WolfPackPlayer", 19], active_minion: [skillMinion, 19, 1] },
+    actors, evalBatch, signal, ["combined_dps", "minion_dps"]);
+  expect(evalBatch.mock.calls[0][0][0][0].active_minion).toEqual([skillMinion, 19, 1]);
+  expect(evalBatch.mock.calls[0][0][1][0].active_minion).toBeUndefined();
+  evalBatch.mockClear();
+  await evaluateGroups(createBlankBuild(), selected, evalBatch, signal, ["combined_dps", "minion_dps"]);
+  expect(evalBatch).toHaveBeenCalledTimes(1);
+  expect(evalBatch.mock.calls[0][0]).toMatchObject([
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["ArcPlayer", 19],
+        linked_supports: ["SupportArcaneSurgePlayer", "ProlongedDurationSupportPlayer"],
+        linked_group_actives: ["ArcPlayer", "SparkPlayer"],
+      },
+    ],
+    [
+      {
+        op: "set_skill_group",
+        skill_level: ["ArcPlayer", 19],
+        linked_supports: ["SupportAncestralAidPlayer"],
+        linked_group_actives: ["ArcPlayer", "RaiseZombiePlayer"],
+      },
+    ],
+  ]);
 });
 
 test("no selection, missing batch API and malformed rows never produce a zero or partial sum", async () => {
@@ -264,4 +374,103 @@ test("cancelling attribution rejects a late batch", async () => {
   });
   await expect(ablate(sources, report, preview, controller.signal)).rejects.toThrow();
   expect(preview).toHaveBeenCalledTimes(1);
+});
+
+test("inspectSources and overviewSupportCount prefer Core-normalized report.linked_supports over raw build.linked_supports", () => {
+  const buildWithSibling: Partial<BuildSpec> = {
+    linked_supports: ["SupportMeatShieldPlayerTwo", "SupportHexBloomPlayer"],
+    linked_group_actives: ["WerewolfPackPlayer", "ElementalWeaknessPlayer"],
+  };
+  const subsetReport: EvalReport = {
+    ...report,
+    source_stats: {},
+    coverage_gate: { modeled_slots: 1, no_combat_slots: 0, unsupported: [], ambiguous: [] },
+    linked_supports: ["SupportMeatShieldPlayerTwo"],
+  };
+  const subset = inspectBuild(buildWithSibling, {}, subsetReport);
+  expect(subset.sources.filter((s) => s.category === "supports")).toEqual([
+    {
+      category: "supports",
+      id: "SupportMeatShieldPlayerTwo",
+      itemId: undefined,
+      patches: [{ op: "remove_linked_support", id: "SupportMeatShieldPlayerTwo" }],
+      stats: [],
+      ambiguous: [],
+    },
+  ]);
+  expect(overviewSupportCount(buildWithSibling, subsetReport)).toBe(1);
+
+  const emptyReport: EvalReport = { ...subsetReport, linked_supports: [] };
+  const empty = inspectBuild(buildWithSibling, {}, emptyReport);
+  expect(empty.sources.filter((s) => s.category === "supports")).toEqual([]);
+  expect(
+    empty.sources.flatMap((s) => s.patches).filter((p) => p.op === "remove_linked_support"),
+  ).toEqual([]);
+  expect(overviewSupportCount(buildWithSibling, emptyReport)).toBe(0);
+  expect(
+    overviewSupportCount({ ...buildWithSibling, supports: [{ id: "Custom", packet: packet("custom") }] }, emptyReport),
+  ).toBe(1);
+
+  // Older reports omitting `linked_supports` fall back cleanly to `build.linked_supports`.
+  expect(overviewSupportCount(buildWithSibling, report)).toBe(2);
+
+  // Provenance retains the coverage bucket even when sources overlap.
+  const excludedReport: EvalReport = {
+    ...subsetReport,
+    complete: false,
+    coverage_gate: {
+      modeled_slots: 1,
+      no_combat_slots: 0,
+      unsupported: [{ instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id" }],
+      inactive: [{ instance_id: "ring", stat_id: "shade_duration_+%", value: 10, reason: "no_active_shade" }],
+      excluded: [
+        { instance_id: "ring", stat_id: "gain_rare_monster_mods_on_kill_ms", value: 60000, reason: "in_game_random_effect" },
+      ],
+      ambiguous: [],
+    },
+  };
+  const ringSource = inspectBuild({ packets: [packet("ring")] }, { ring1: "ring" }, excludedReport)
+    .byInstance.get("ring")!;
+  expect(ringSource.stats).toEqual([
+    { instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id", bucket: "unsupported" },
+    {
+      instance_id: "ring",
+      stat_id: "gain_rare_monster_mods_on_kill_ms",
+      value: 60000,
+      reason: "in_game_random_effect",
+      bucket: "excluded",
+    },
+    { instance_id: "ring", stat_id: "shade_duration_+%", value: 10, reason: "no_active_shade", bucket: "inactive" },
+  ]);
+});
+
+test("Coverage reason labels resolve to non-empty trilingual text", () => {
+  for (const key of [
+    "inapplicable_support",
+    "conflicting_support_types",
+    "duplicate_global_support",
+    "conflicting_duplicate_buff",
+    "unmodeled_buff_support",
+    "inhibited_life_cost",
+    "unmodeled_full_es_bypass",
+    "no_active_shade", "no_active_minion", "no_control_hit", "no_matching_limit", "no_damaging_action", "no_projectile",
+    "missing_shade_source",
+    "ambiguous_shade_redirect",
+    "missing_companion_source",
+    "unmodeled_companion_redirect",
+    "ambiguous_companion_redirect",
+    "invalid_cull_threshold",
+    "requires_instruments_of_power",
+    "requires_arcane_archery",
+    "requires_giants_blood",
+    "two_handed_weapon_offhand",
+    "two_handed_weapon_in_off_hand",
+    "quiver_requires_bow",
+    "unallocatable_passive",
+  ]) {
+    const labels = REASON_LABELS[key];
+    expect(labels, key).toBeDefined();
+    expect(labels).toHaveLength(3);
+    for (const text of labels!) expect(text.trim().length, `${key}:${text}`).toBeGreaterThan(0);
+  }
 });

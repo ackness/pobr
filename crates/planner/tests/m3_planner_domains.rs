@@ -331,6 +331,8 @@ mod tree {
 
     #[test]
     fn empty_mastery_markers_cannot_connect_branches_or_cost_points() {
+        use pobr_planner::{CatalogKind, CatalogQuery, rank_passives, search_catalog};
+
         let s = session(&[10], |nodes| {
             let marker = node(nodes, 11);
             marker.name = "Banner Mastery".into();
@@ -338,7 +340,9 @@ mod tree {
             marker.stats.clear();
             marker.connections.push(22);
             node(nodes, 30).stats.clear();
-            node(nodes, 1).stats.clear();
+            let start = node(nodes, 1);
+            start.name = "WITCH".into();
+            start.stats.clear();
         });
         let TreeResult::Paths { paths, .. } = run(&s, scope(), TreeAction::Paths) else {
             panic!()
@@ -346,6 +350,26 @@ mod tree {
         assert_eq!(paths[&22], [20, 21, 22]);
         assert_eq!(paths[&30], [30]);
         assert!(!paths.contains_key(&11));
+
+        // Passive catalog excludes both decorative mastery markers and class-start markers.
+        let pack = s.pack().unwrap();
+        let catalog = search_catalog(
+            pack,
+            None,
+            CatalogKind::Passives,
+            &CatalogQuery {
+                limit: Some(100),
+                ..Default::default()
+            },
+        );
+        assert!(catalog.items.iter().all(|i| i.id != "11" && i.id != "1"));
+
+        // Direct passive ranking segregates decorative mastery markers into `incomplete`.
+        let ranked = rank_passives(&s, &[11, 20], LIFE, 5);
+        assert_eq!(ranked.ranked.len(), 1);
+        assert_eq!(ranked.ranked[0].id, "20");
+        assert_eq!(ranked.incomplete.len(), 1);
+        assert_eq!(ranked.incomplete[0].id, "11");
     }
 
     #[test]
@@ -541,5 +565,410 @@ mod tree {
             let plan = route(&s, budget, true);
             assert!(plan.added.is_empty() && plan.removed.is_empty());
         }
+    }
+
+    #[test]
+    fn infer_scope_and_dossier_catalog_work_with_pack() {
+        use pobr_core::pack::{SkillLevelRecord, SkillStatSetRecord};
+        use pobr_planner::{
+            CatalogKind, CatalogQuery, TargetRef, apply_patches, diagnose_build, diff_builds,
+            inspect_build, search_catalog, skill_detail,
+        };
+
+        let mut pack = (*super::sample_pack()).clone();
+        pack.passives = vec![
+            PassiveNodeRecord {
+                graph_id: 1,
+                id: "witch595".into(),
+                name: "WITCH".into(),
+                is_keystone: false,
+                is_notable: false,
+                is_jewel_socket: false,
+                ascendancy: None,
+                connections: vec![10],
+                stats: vec![],
+                pos: Some((0, 0)),
+            },
+            PassiveNodeRecord {
+                graph_id: 10,
+                id: "notable_life".into(),
+                name: "Vitality Core".into(),
+                is_keystone: false,
+                is_notable: true,
+                is_jewel_socket: false,
+                ascendancy: None,
+                connections: vec![1],
+                stats: vec![("base_maximum_life".into(), 50)],
+                pos: Some((10, 0)),
+            },
+        ];
+        pack.skill_sets = vec![SkillStatSetRecord {
+            effect_id: "ArcPlayer".into(),
+            set_id: "ArcPlayer".into(),
+            set_index: 0,
+            is_support: false,
+            is_primary: true,
+            constant_stats: vec![("shock_effect_+%".into(), 50.0)],
+            quality_stats: vec![("number_of_chains".into(), 100)],
+            gem_tags: vec!["spell".into(), "lightning".into()],
+            skill_types: vec!["Spell".into(), "Lightning".into()],
+            ..Default::default()
+        }];
+        pack.skill_levels = vec![
+            SkillLevelRecord {
+                effect_id: "ArcPlayer".into(),
+                set_index: 0,
+                level: 1,
+                attack_speed_multiplier: -20,
+                attack_time_ms: 0,
+                added_attack_time_ms: 0,
+                cast_time_ms: 1100,
+                cooldown_ms: 0,
+                stored_uses: 0,
+                cost_multiplier: 100,
+                base_mana_cost: 8,
+                other_costs: vec![],
+                spirit_reservation: 0,
+                reservation_multiplier: 100,
+                base_multiplier: None,
+                attack_crit_chance: None,
+                spell_crit_chance: Some(900),
+                level_stats: vec![("number_of_chains".into(), 5)],
+            },
+            SkillLevelRecord {
+                effect_id: "ArcPlayer".into(),
+                set_index: 0,
+                level: 20,
+                attack_speed_multiplier: 20,
+                attack_time_ms: 0,
+                added_attack_time_ms: 0,
+                cast_time_ms: 1100,
+                cooldown_ms: 0,
+                stored_uses: 0,
+                cost_multiplier: 100,
+                base_mana_cost: 81,
+                other_costs: vec![],
+                spirit_reservation: 0,
+                reservation_multiplier: 100,
+                base_multiplier: None,
+                attack_crit_chance: None,
+                spell_crit_chance: Some(900),
+                level_stats: vec![("number_of_chains".into(), 9)],
+            },
+        ];
+        pack.base_items = vec![
+            pobr_core::BaseItemRecord {
+                id: "Metadata/Items/Armours/BodyArmours/BodyStr1".into(),
+                name: "Plate Vest".into(),
+                item_class: 1,
+                drop_level: 1,
+                req_str: 0,
+                weapon: None,
+                armour: Some(pobr_core::ArmourProps {
+                    armour: 50,
+                    evasion: 0,
+                    energy_shield: 0,
+                    ward: 0,
+                    block: 0,
+                    movement_speed_bp: 0,
+                }),
+                flask: None,
+                implicit_mods: vec![],
+            },
+            pobr_core::BaseItemRecord {
+                id: "Metadata/Items/Armours/Shields/ShieldStr1".into(),
+                name: "Splintered Tower Shield".into(),
+                item_class: 1,
+                drop_level: 1,
+                req_str: 0,
+                weapon: None,
+                armour: Some(pobr_core::ArmourProps {
+                    armour: 30,
+                    evasion: 0,
+                    energy_shield: 0,
+                    ward: 0,
+                    block: 25,
+                    movement_speed_bp: 0,
+                }),
+                flask: None,
+                implicit_mods: vec![],
+            },
+            pobr_core::BaseItemRecord {
+                id: "Metadata/Items/Quivers/Quiver1".into(),
+                name: "Broadhead Quiver".into(),
+                item_class: 1,
+                drop_level: 1,
+                req_str: 0,
+                weapon: None,
+                armour: None,
+                flask: None,
+                implicit_mods: vec![],
+            },
+            pobr_core::BaseItemRecord {
+                id: "Metadata/Items/Amulets/Amulet1".into(),
+                name: "Crimson Amulet".into(),
+                item_class: 1,
+                drop_level: 1,
+                req_str: 0,
+                weapon: None,
+                armour: None,
+                flask: None,
+                implicit_mods: vec![],
+            },
+        ];
+        pack.sort_for_lookup();
+        let pack = Arc::new(pack);
+
+        let base_build = BuildSpec {
+            class_name: "Witch".into(),
+            level: 20,
+            base_life: 500.0,
+            allocated_passives: vec![10],
+            ..Default::default()
+        };
+        let s1 = Session::open_with_pack(base_build.clone(), Arc::clone(&pack)).unwrap();
+
+        let inferred = TreeScope::infer_from_session(&s1, None).unwrap();
+        assert_eq!(inferred.start_node, Some(1));
+        assert!(inferred.class_starts.contains(&1));
+
+        // Caller-supplied protected_ids must be preserved when filling missing roots.
+        let mut protected_scope = TreeScope {
+            protected_ids: [10].into_iter().collect(),
+            ..Default::default()
+        };
+        protected_scope
+            .fill_missing_from_session(&s1, None)
+            .unwrap();
+        assert_eq!(protected_scope.start_node, Some(1));
+        assert!(protected_scope.protected_ids.contains(&10));
+        let refund = plan_tree(
+            &s1,
+            TreeRequest {
+                scope: protected_scope,
+                action: TreeAction::Refund { metric: LIFE },
+            },
+        )
+        .unwrap();
+        let TreeResult::Refund { rows } = refund else {
+            panic!("expected refund rows");
+        };
+        assert!(
+            rows.is_empty(),
+            "protected node 10 must not be suggested for refund"
+        );
+
+        // Partial scope with only `start_node` fills missing `class_starts`.
+        let mut start_only_scope = TreeScope {
+            start_node: Some(1),
+            ..Default::default()
+        };
+        start_only_scope
+            .fill_missing_from_session(&s1, None)
+            .unwrap();
+        assert!(start_only_scope.class_starts.contains(&1));
+        assert!(
+            plan_tree(
+                &s1,
+                TreeRequest {
+                    scope: start_only_scope,
+                    action: TreeAction::Paths,
+                },
+            )
+            .is_ok()
+        );
+
+        // Partial scope with explicit roots still fills missing document `weapon_sets`
+        // so exclusive weapon-set nodes are not recommended for refund.
+        let mut roots_only_scope = TreeScope {
+            class_starts: [1].into_iter().collect(),
+            start_node: Some(1),
+            ..Default::default()
+        };
+        let doc_ws = [vec![10], vec![], vec![]];
+        roots_only_scope
+            .fill_missing_from_session(&s1, Some(&doc_ws))
+            .unwrap();
+        assert!(roots_only_scope.weapon_sets[0].contains(&10));
+        let ws_refund = plan_tree(
+            &s1,
+            TreeRequest {
+                scope: roots_only_scope,
+                action: TreeAction::Refund { metric: LIFE },
+            },
+        )
+        .unwrap();
+        let TreeResult::Refund { rows: ws_rows } = ws_refund else {
+            panic!("expected refund rows");
+        };
+        assert!(
+            ws_rows.is_empty(),
+            "weapon-set node 10 must be protected after partial scope fill"
+        );
+
+        let inspected = inspect_build(&s1, None, None);
+        assert_eq!(inspected.passives.notables.len(), 1);
+        assert_eq!(
+            inspected.passives.notables[0].target_ref,
+            TargetRef::Passive { graph_id: 10 }
+        );
+
+        let diag = diagnose_build(&s1, None, None, true);
+        assert!(diag.findings.iter().any(|f| f.code == "missing_main_skill"));
+        assert!(diag.findings.iter().any(|f| f.code == "uncapped_fire_res"));
+
+        let applied = apply_patches(
+            &s1,
+            &[BuildPatch::DeallocatePassive { graph_id: 10 }],
+            &[LIFE],
+        );
+        assert!(applied.build.allocated_passives.is_empty());
+        assert_eq!(applied.what_if.deltas[0].delta, -50.0);
+
+        let s2 = Session::open_with_pack(applied.build, Arc::clone(&pack)).unwrap();
+        let diff = diff_builds(&s1, None, &s2, None, &[LIFE]);
+        assert_eq!(diff.passives_removed, vec![10]);
+        assert_eq!(diff.deltas[0].delta, -50.0);
+
+        let page = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Skills,
+            &CatalogQuery {
+                query: "arc".into(),
+                tags: vec!["lightning".into()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(page.total, 1);
+        assert_eq!(page.items[0].id, "ArcPlayer");
+
+        // Verify Web-style BuildMeta (both items & slot_item_ids populated, vault_items empty)
+        // resolves real item titles from `items`, plus Jewel meta slot -> JewelSocket TargetRef.
+        let mut meta = pobr_core::BuildMeta::default();
+        meta.items
+            .push(("Jewel 512".into(), "Rarity: RARE\nTest Ruby\nRuby".into()));
+        meta.items
+            .push(("Weapon 1".into(), "Rarity: RARE\nTest Wand\nWand".into()));
+        meta.slot_item_ids
+            .insert("Weapon 1".into(), "vault_id_1".into());
+        let with_meta = inspect_build(&s1, Some(&meta), None);
+        assert!(
+            with_meta
+                .gear
+                .iter()
+                .any(|g| g.target_ref == TargetRef::JewelSocket { graph_id: 512 })
+        );
+        assert!(
+            with_meta
+                .gear
+                .iter()
+                .any(|g| g.slot == "Weapon 1" && g.label == "Test Wand · Wand")
+        );
+        let mut bare_weapon = base_build.clone();
+        bare_weapon
+            .equipped_bases
+            .push((pobr_core::SlotKind::WeaponMain, "Wand".into()));
+        let s_weapon = Session::open_with_pack(bare_weapon, Arc::clone(&pack)).unwrap();
+        let bare_inspect = inspect_build(&s_weapon, None, None);
+        assert_eq!(
+            bare_inspect.gear[0].target_ref,
+            TargetRef::Slot {
+                slot: "weapon_main".into()
+            }
+        );
+
+        let shields = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Bases,
+            &CatalogQuery {
+                slot: Some(pobr_core::SlotKind::Shield),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            shields
+                .items
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Splintered Tower Shield"]
+        );
+        let quivers = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Bases,
+            &CatalogQuery {
+                slot: Some(pobr_core::SlotKind::Quiver),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            quivers
+                .items
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Broadhead Quiver"]
+        );
+        let armours = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Bases,
+            &CatalogQuery {
+                slot: Some(pobr_core::SlotKind::Armour),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            armours
+                .items
+                .iter()
+                .map(|i| i.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["Plate Vest"]
+        );
+
+        let detail = skill_detail(&pack, None, "ArcPlayer", 0, &[1, 20]).unwrap();
+        assert_eq!(detail.levels.len(), 2);
+        assert_eq!(detail.levels[0].attack_speed_multiplier_pct, 80);
+        assert_eq!(detail.levels[1].attack_speed_multiplier_pct, 120);
+        assert_eq!(detail.levels[1].base_mana_cost, 81);
+        assert_eq!(detail.levels[1].spell_crit_chance_pct, Some(9.0));
+        assert!(skill_detail(&pack, None, "MissingSkill", 0, &[]).is_err());
+
+        // Verify infer_from_session skips `[DNT` ascendancy starts that Graph::new rejects.
+        let mut dnt_pack = (*pack).clone();
+        dnt_pack.passives.push(PassiveNodeRecord {
+            graph_id: 900,
+            id: "Druid3Start".into(),
+            name: "[DNT] Unused".into(),
+            is_keystone: false,
+            is_notable: false,
+            is_jewel_socket: false,
+            ascendancy: Some("Druid3".into()),
+            connections: vec![901],
+            stats: vec![],
+            pos: Some((50, 50)),
+        });
+        dnt_pack.passives.push(PassiveNodeRecord {
+            graph_id: 901,
+            id: "Druid3Node".into(),
+            name: "Druid3 Node".into(),
+            is_keystone: false,
+            is_notable: true,
+            is_jewel_socket: false,
+            ascendancy: Some("Druid3".into()),
+            connections: vec![900],
+            stats: vec![],
+            pos: Some((60, 50)),
+        });
+        dnt_pack.sort_for_lookup();
+        let mut asc_build = base_build;
+        asc_build.allocated_passives.push(901);
+        let s_dnt = Session::open_with_pack(asc_build, Arc::new(dnt_pack)).unwrap();
+        let dnt_scope = TreeScope::infer_from_session(&s_dnt, None).unwrap();
+        assert_eq!(dnt_scope.ascendancy_start, None);
     }
 }

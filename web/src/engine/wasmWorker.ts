@@ -6,6 +6,8 @@ import type { BuildDocument } from "./buildExchange";
 import type {
   SimulationPatch,
   BuildSpec,
+  CatalogKind,
+  CatalogQuery,
   ImportedBuild,
   MetricId,
   PlanRequest,
@@ -43,7 +45,11 @@ export type WorkerCall =
       text: string;
       locale: Locale;
       slot: SlotKind;
-    };
+    }
+  | { op: "inspectBuild"; build: BuildSpec; meta?: unknown; locale: Locale }
+  | { op: "diagnoseBuild"; build: BuildSpec; meta?: unknown; locale: Locale; deep: boolean }
+  | { op: "searchCatalog"; kind: CatalogKind; query: CatalogQuery; locale: Locale }
+  | { op: "skillDetail"; effectId: string; setIndex: number; levels: number[]; locale: Locale };
 
 let wasmReady: ReturnType<typeof loadEngine> | undefined;
 let activeLocale: Locale = "en";
@@ -123,6 +129,12 @@ async function dispatch(msg: WorkerCall, engine: Awaited<ReturnType<typeof loadE
     case "decodeItemText":
       if (msg.locale !== "en") await loadLocale(msg.locale);
       return client.decodeItemText(msg.text, msg.locale, msg.slot);
+    case "searchCatalog":
+      await loadLocale(msg.locale);
+      return client.searchCatalog(msg.kind, msg.query, msg.locale);
+    case "skillDetail":
+      await loadLocale(msg.locale);
+      return client.skillDetail(msg.effectId, msg.setIndex, msg.levels, msg.locale);
   }
 
   const session = client.openSession(msg.op === "plan" ? msg.req.build : msg.build);
@@ -131,6 +143,12 @@ async function dispatch(msg: WorkerCall, engine: Awaited<ReturnType<typeof loadE
       case "eval": return session.eval(msg.metrics);
       case "evalBatch": return session.evalBatch(msg.patches, msg.metrics);
       case "whatIf": return session.whatIf(msg.patches, msg.metrics);
+      case "inspectBuild":
+        await loadLocale(msg.locale);
+        return session.inspect(msg.meta, msg.locale);
+      case "diagnoseBuild":
+        await loadLocale(msg.locale);
+        return session.diagnose(msg.meta, msg.locale, msg.deep);
       case "planTree": return session.planTree(msg.request);
       case "plan": {
         const { req } = msg;

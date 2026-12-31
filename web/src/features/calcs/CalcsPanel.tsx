@@ -1,11 +1,13 @@
-import { useMemo, useState } from "react";
-import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { AlertTriangleIcon, ArrowUpRightIcon, CheckCircle2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
+import { coverageCounts, coverageEntries, coverageTone, formatCoverageLabel, type LedgerEntry } from "../../engine/coverage";
+import { sourceToRoute, type CoverageFilter } from "../../engine/routes";
 import { formatMetricValue } from "../../engine/format";
 import { isRawLineReason } from "../../engine/statDescriptions";
-import { METRIC_GROUPS, type UnsupportedEntry } from "../../engine/types";
+import { METRIC_GROUPS } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { RawBuildPanel } from "../json/RawBuildPanel";
 import { MetricPin } from "../results/ResultsRail";
@@ -15,23 +17,37 @@ import { LocalStats } from "./LocalStats";
 import { useSourceLabels } from "./sourceLabels";
 
 const filters = {
-  all: "calcs.filterAll", input: "calcs.filterInput", live: "calcs.filterLive", complex: "calcs.filterComplex",
-  combat: "calcs.filterCombat", flask: "calcs.filterFlaskCharm", buff: "calcs.filterBuffs", parse: "calcs.filterParse",
+  all: "calcs.filterAll",
+  input: "calcs.filterInput",
+  live: "calcs.filterLive",
+  complex: "calcs.filterComplex",
+  deferred: "calcs.filterDeferred",
+  inactive: "results.inactiveSlots",
+  combat: "calcs.filterCombat",
+  flask: "calcs.filterFlaskCharm",
+  buff: "calcs.filterBuffs",
+  parse: "calcs.filterParse",
 } as const;
-type CoverageFilter = keyof typeof filters;
 
-function category({ reason, stat_id }: UnsupportedEntry): CoverageFilter {
+function category({ reason, stat_id, bucket }: LedgerEntry): CoverageFilter {
+  if (bucket === "inactive") return "inactive";
   if (reason.startsWith("missing_scenario_input:")) return "input";
   if (reason === "in_game_random_effect") return "live";
   if (reason === "complex_mechanic") return "complex";
-  if (reason.startsWith("unmodeled_buff_") || reason === "unmodeled_curse_stat" || reason === "conflicting_duplicate_buff") return "buff";
-  if (reason === "unmatched_item_line" || reason === "ambiguous_item_line") return "parse";
+  if (bucket === "excluded" || reason === "unmodeled_alternate_tree") return "deferred";
+  if (
+    reason.startsWith("unmodeled_buff_") ||
+    reason === "unmodeled_curse_stat" ||
+    reason === "conflicting_duplicate_buff" ||
+    reason === "duplicate_global_support"
+  ) return "buff";
+  if (reason === "unmatched_item_line" || reason === "ambiguous_item_line" || reason === "ambiguous_base_item") return "parse";
   return /flask|charm|^local_(max_)?charges/i.test(stat_id) || reason.includes("flask") ? "flask" : "combat";
 }
 
 export function CalcsPanel() {
   const { t } = useI18n();
-  const { pinnedMetrics, hasContent, evalError, build } = useBuild();
+  const { routeIntent, consumeRouteIntent, navigate, pinnedMetrics, hasContent, evalError, build } = useBuild();
   const tabs = [
     ["metrics", t("calcs.tabMetrics")],
     ["full", t("calcs.fullDps")],
@@ -43,18 +59,33 @@ export function CalcsPanel() {
   const [search, setSearch] = useState("");
   const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
 
+  useEffect(() => {
+    if (routeIntent.route !== "calcs") return;
+    if (!consumeRouteIntent(routeIntent.seq)) return;
+    if (routeIntent.params.tab && tabs.some(([id]) => id === routeIntent.params.tab)) {
+      setTab(routeIntent.params.tab as (typeof tabs)[number][0]);
+    }
+    if (routeIntent.params.filter && routeIntent.params.filter in filters) {
+      setCovFilter(routeIntent.params.filter);
+    }
+    if (routeIntent.params.q !== undefined) {
+      setSearch(routeIntent.params.q);
+    }
+  }, [routeIntent, consumeRouteIntent]);
+
   const labels = useSourceLabels(tab === "coverage" || tab === "attribution");
   const evalReport = labels.report;
   const metrics = evalReport?.metrics ?? {};
   const gate = evalReport?.coverage_gate;
-  const complete = evalReport?.complete;
+  const counts = coverageCounts(gate);
+  const complete = evalReport?.complete && counts.total === 0;
   const CoverageIcon = complete ? CheckCircle2Icon : AlertTriangleIcon;
   const activeStats = evalReport?.active_skill_stats ?? {};
   const q = search.trim().toLowerCase();
 
   const issues = useMemo(() => {
-    const groups = new Map<CoverageFilter, UnsupportedEntry[]>();
-    const all = gate?.unsupported ?? [];
+    const groups = new Map<CoverageFilter, LedgerEntry[]>();
+    const all = coverageEntries(gate);
     groups.set("all", all);
     for (const issue of all) {
       const key = category(issue);
@@ -63,7 +94,7 @@ export function CalcsPanel() {
     }
     return groups;
   }, [gate]);
-  const filteredUnsupported = (issues.get(covFilter) ?? [])
+  const filteredEntries = (issues.get(covFilter) ?? [])
     .map((entry) => ({
       entry,
       text: labels.formatStat(entry.stat_id, entry.value, entry.reason, labels.skillScope(entry.instance_id)),
@@ -95,13 +126,9 @@ export function CalcsPanel() {
     <div className="space-y-5">
       <PanelHeader title={t("calcs.title")} description={t("calcs.desc")}>
         {gate && tab !== "full" && (
-          <Badge variant={complete ? "positive" : "warning"}>
+          <Badge variant={coverageTone(complete, counts.unsupported, counts.excluded)}>
             <CoverageIcon className="size-3.5" aria-hidden="true" />
-            {complete
-              ? t("topbar.coverageComplete")
-              : t("topbar.coverageIncomplete", {
-                  count: gate.unsupported.length + gate.ambiguous.length,
-                })}
+            {formatCoverageLabel(t, complete, counts.unsupported, counts.excluded)}
           </Badge>
         )}
       </PanelHeader>
@@ -193,7 +220,7 @@ export function CalcsPanel() {
 
       {tab === "coverage" && gate ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-3 gap-3 max-w-lg">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 max-w-3xl">
             <div className="surface-card p-3 text-center">
               <div className="text-xs text-muted">{t("results.modeledSlots")}</div>
               <div className="text-xl font-semibold text-positive tabular-nums mt-1">
@@ -207,17 +234,35 @@ export function CalcsPanel() {
               </div>
             </div>
             <div className="surface-card p-3 text-center">
+              <div className="text-xs text-muted">{t("results.inactiveSlots")}</div>
+              <div className="text-xl font-semibold text-fg-subtle tabular-nums mt-1">
+                {counts.inactive}
+              </div>
+            </div>
+            <div className="surface-card p-3 text-center">
+              <div className="text-xs text-muted">
+                {t("results.excludedHeading", { count: counts.excluded })}
+              </div>
+              <div
+                className={`text-xl font-semibold tabular-nums mt-1 ${
+                  counts.excluded > 0 ? "text-fg-subtle" : "text-positive"
+                }`}
+              >
+                {counts.excluded}
+              </div>
+            </div>
+            <div className="surface-card p-3 text-center">
               <div className="text-xs text-muted">
                 {t("results.unsupportedHeading", {
-                  count: gate.unsupported.length,
+                  count: counts.unsupported,
                 })}
               </div>
               <div
                 className={`text-xl font-semibold tabular-nums mt-1 ${
-                  gate.unsupported.length > 0 ? "text-warning" : "text-positive"
+                  counts.unsupported > 0 ? "text-warning" : "text-positive"
                 }`}
               >
-                {gate.unsupported.length}
+                {counts.unsupported}
               </div>
             </div>
           </div>
@@ -234,7 +279,7 @@ export function CalcsPanel() {
           </div>
 
           <section className="surface-card overflow-hidden">
-            {filteredUnsupported.length === 0 ? (
+            {filteredEntries.length === 0 ? (
               <p className="text-xs text-muted p-4">{t("results.noUnsupported")}</p>
             ) : (
               <div className="overflow-x-auto max-h-[34rem] overflow-y-auto">
@@ -250,8 +295,10 @@ export function CalcsPanel() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border text-[0.6875rem]">
-                    {filteredUnsupported.map(({ entry: u, text }, i) => {
+                    {filteredEntries.map(({ entry: u, text }, i) => {
                       const isRaw = isRawLineReason(u.reason);
+                      const src = labels.index?.byInstance.get(u.instance_id);
+                      const dest = sourceToRoute(src, u.instance_id);
                       return (
                         <tr key={i} className="hover:bg-surface-raised/50">
                           <td className="py-1.5 px-3 text-fg wrap-anywhere">
@@ -271,14 +318,25 @@ export function CalcsPanel() {
                           <td className="py-1.5 px-3 text-right font-mono tabular-nums text-primary align-top">
                             {isRaw ? "—" : u.value}
                           </td>
-                          <td className="min-w-28 py-1.5 px-3 text-warning wrap-anywhere align-top">
+                          <td className={`min-w-28 py-1.5 px-3 wrap-anywhere align-top ${u.bucket !== "unsupported" ? "text-fg-subtle" : "text-warning"}`}>
                             {labels.reason(u.reason)}
                           </td>
                           <td
-                            className="py-1.5 px-3 text-muted truncate max-w-16 sm:max-w-[16rem] align-top"
+                            className="py-1.5 px-3 text-muted truncate max-w-20 sm:max-w-[16rem] align-top"
                             title={u.instance_id}
                           >
-                            {labels.instanceLabel(u.instance_id)}
+                            {dest ? (
+                              <button
+                                type="button"
+                                onClick={() => navigate(dest.route, dest.params)}
+                                className="inline-flex items-center gap-1 max-w-full text-left text-fg-subtle hover:text-primary hover:underline cursor-pointer"
+                              >
+                                <span className="truncate">{labels.instanceLabel(u.instance_id)}</span>
+                                <ArrowUpRightIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" />
+                              </button>
+                            ) : (
+                              labels.instanceLabel(u.instance_id)
+                            )}
                           </td>
                         </tr>
                       );

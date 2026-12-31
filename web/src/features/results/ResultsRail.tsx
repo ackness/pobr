@@ -7,6 +7,7 @@ import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { ENEMY_TIERS, useBuild, type EnemyTierId } from "../../engine/BuildProvider";
+import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { METRIC_IDS, type MetricId } from "../../engine/types";
@@ -24,10 +25,17 @@ function SkillControls() {
   const { t } = useI18n();
   const manifest = useArtManifest();
   const {
-    build, catalog, localizeSkill, skillGroups, activeSkillGroupId, selectSkillGroup,
+    build, evalReport, catalog, localizeSkill, skillGroups, activeSkillGroupId, selectSkillGroup,
     enemyTier, setEnemyTier, setActiveRoute,
   } = useBuild();
   const activeSkillId = build.skill_level?.[0];
+  const reportSkill = evalReport?.skill_level;
+  const resolvedLevel =
+    activeSkillId && reportSkill?.[0] === activeSkillId
+      ? reportSkill[1]
+      : build.linked_group_active_gems?.length
+        ? null
+        : (build.skill_level?.[1] ?? 20);
   const baseId = activeSkillId ? catalog?.skillById.get(activeSkillId)?.base_id : undefined;
   const activeSkillSprite = resolveSkillSprite(manifest, activeSkillId, baseId);
 
@@ -73,7 +81,9 @@ function SkillControls() {
               className="text-xs font-semibold text-fg hover:text-primary truncate block max-w-full text-left cursor-pointer"
             >
               {activeSkillId
-                ? `${localizeSkill(activeSkillId)} Lv.${build.skill_level?.[1] ?? 20}`
+                ? resolvedLevel != null
+                  ? `${localizeSkill(activeSkillId)} Lv.${resolvedLevel}`
+                  : localizeSkill(activeSkillId)
                 : t("overview.diagNoSkill")}
             </Action>
           )}
@@ -154,16 +164,19 @@ export function ResultsRail() {
   const hero = (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0
     ? "minion_dps" : "combined_dps";
   const gate = report?.coverage_gate;
-  const issues = gate ? gate.unsupported.length + gate.ambiguous.length : 0;
-  const complete = report?.complete && !issues;
+  const { unsupported, excluded, total: issues } = coverageCounts(gate);
+  const complete = report?.complete && issues === 0;
+  const tone = coverageTone(complete, unsupported, excluded);
   const status = evalError ? (
     <span className="text-negative">{t("results.errorTitle")}</span>
   ) : !report ? (
     <span className="text-primary">{t("results.evaluating")}</span>
-  ) : complete ? (
+  ) : tone === "positive" ? (
     <span className="text-positive">{t("topbar.coverageComplete")}</span>
   ) : (
-    <span className="text-warning">{t("topbar.coverageIncomplete", { count: issues })}</span>
+    <span className={tone === "neutral" ? "text-fg-subtle" : "text-warning"}>
+      {formatCoverageLabel(t, complete, unsupported, excluded)}
+    </span>
   );
   const resistances = ([
     ["fire_res", locale === "en" ? "F" : "火", "text-[var(--color-fire)]", 75],

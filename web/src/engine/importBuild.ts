@@ -47,7 +47,7 @@ export async function importStage(
       throw new Error(messages?.wasmRequired ?? "WeGame import requires the WASM engine adapter");
     }
     result = await adapter.importWeGameJson(JSON.stringify(wegameBundle));
-    display = parseWeGameMetadata(wegameBundle, catalog, result.meta);
+    display = parseWeGameMetadata(wegameBundle, catalog, result.meta, result.build.equipped_bases);
   } else if (trimmed.startsWith("{")) {
     if (!adapter.importPlannerFile) {
       throw new Error(messages?.wasmRequired ?? "Planner .build import requires the WASM engine adapter");

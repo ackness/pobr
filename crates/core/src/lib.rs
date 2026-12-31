@@ -30,8 +30,8 @@ pub use build_document::{BuildDocument, BuildMeta};
 pub use build_export::export_build_code;
 pub use calc::{
     ArmourOverride, Arrow, BuildSpec, CharmEvent, DualWieldMode, FlaskReport, MinionSpec,
-    ProjectilePath, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec, SupportSpec,
-    TriggerGroup, TriggerSpec, WeaponSpec,
+    ProjectilePath, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec, StandaloneBanner,
+    SupportSpec, TriggerGroup, TriggerSpec, WeaponSpec,
 };
 pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
@@ -41,10 +41,12 @@ pub use pack::{
     PassiveNodeRecord, SkillLevelRecord, SkillStatSetRecord, StatRecord, WeaponProps,
 };
 pub use planner_file::{export_planner_file, import_planner_file};
+pub use resolve::{base_fits_slot, is_class_start_passive, is_decorative_mastery_passive};
 pub use rules::{
-    AggMode, BindingRegistry, BoundEffect, BuffWindow, CmpOp, ConditionKey, CoverageGate, EffectOp,
-    FlagId, ModKey, ModTag, PluginId, ProjectileStat, ScenarioVar, StageId, StatRef, TagMask,
-    TargetSel, UnitKind, UnsupportedEntry, ValueExpr,
+    AggMode, BindingRegistry, BoundEffect, BuffWindow, CmpOp, ConditionKey, CoverageGate,
+    EXCLUDED_REASONS, EffectOp, FlagId, ModKey, ModTag, PluginId, ProjectileStat, ScenarioVar,
+    StageId, StatRef, TagMask, TargetSel, UnitKind, UnsupportedEntry, ValueExpr,
+    is_excluded_reason,
 };
 pub use rules_items::build_default_registry;
 pub use session::{BatchEvalResult, BuildPatch, EvalReport, MetricId, Session};
