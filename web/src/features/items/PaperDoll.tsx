@@ -189,7 +189,7 @@ export function PaperDoll({
   const visibleWeaponSets: Array<1 | 2 | 3> = hasSet3 ? [1, 2, 3] : [1, 2];
 
   return (
-    <div className="flex flex-col gap-3">
+    <div data-paper-doll="" className="flex flex-col gap-3">
       <div className="surface-card px-2.5 py-2 flex items-center justify-between gap-2">
         <span className="text-[0.6875rem] font-medium text-muted">
           {t("items.weaponSet")}

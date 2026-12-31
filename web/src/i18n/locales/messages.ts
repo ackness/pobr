@@ -4985,6 +4985,10 @@ export const messages = {
   "notes.showFloatingNotes": ["Show floating slot notes", "开启悬浮标注", "開啟懸浮標註"],
   "notes.hideFloatingNotes": ["Hide floating slot notes", "隐藏悬浮标注", "隱藏懸浮標註"],
   "notes.dragFloatingHint": ["Drag to reposition", "拖动可自由移动位置", "拖動可自由移動位置"],
+  "notes.snapToTarget": ["Snap back next to selected slot", "回到选中槽位旁", "回到選中欄位旁"],
+  "notes.customizeAppearance": ["Color & opacity", "颜色与透明度", "顏色與透明度"],
+  "notes.colorLabel": ["Color", "颜色", "顏色"],
+  "notes.opacityLabel": ["Opacity", "透明度", "透明度"],
   "notes.elementNoteHint": [
     "Shown inline and on hover for this stage (Markdown preview available in the Notes tab).",
     "将在当前阶段的界面与悬停卡片中显示（笔记页支持 Markdown 预览）。",

@@ -516,6 +516,7 @@ export function ItemsPanel({
         <FloatingNoteCard
           note={slotNote}
           targetLabel={t(slotMeta.labelKey)}
+          anchorSelector={`[data-slot="${selectedSlot}"]`}
           onEdit={() => openSlotAnnotation(selectedSlot)}
           onDelete={() => {
             setElementAnnotation(slotKey, "");

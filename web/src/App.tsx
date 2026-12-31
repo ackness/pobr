@@ -290,6 +290,8 @@ const RESET_STORAGE_KEYS = [
   "pobr.treeSideCollapsed.v1",
   "pobr.showFloatingNotes.v1",
   "pobr.floatingNotePos.v1",
+  "pobr.floatingNoteOpacity.v1",
+  "pobr.floatingNoteColor.v1",
   PINNED_METRICS_KEY,
   API_BASE_STORAGE_KEY,
 ];
