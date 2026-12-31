@@ -15,6 +15,8 @@ import {
 } from "../../engine/presets";
 import { useI18n } from "../../i18n";
 import { loadSplitLayout, updateSplitLayout } from "../compare/compareSnapshot";
+import { annotationKey } from "../notes/annotations";
+import { AnnotationEditorPopover, ElementNoteBanner } from "../notes/AnnotationEditorPopover";
 import { DEFAULT_CHARACTER_GOALS, type CharacterGoals } from "../trade/tradeHelpers";
 import { TradeRealmBar, useDefaultTradeMarketState } from "../trade/TradeRealmBar";
 import { TradeSlotSearch } from "../trade/TradeSlotSearch";
@@ -34,6 +36,7 @@ function ItemsTradeSplitPane({
   onSelectSlot,
   hoverPreviewOn,
   slotLabel,
+  slotNote,
   itemTitle,
   hasItem,
   canUndo,
@@ -45,6 +48,7 @@ function ItemsTradeSplitPane({
   onSelectSlot: (slot: PaperSlotId) => void;
   hoverPreviewOn: boolean;
   slotLabel: string;
+  slotNote?: string;
   itemTitle: string;
   hasItem: boolean;
   canUndo: boolean;
@@ -88,6 +92,12 @@ function ItemsTradeSplitPane({
               </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
+              <AnnotationEditorPopover
+                targetKey={annotationKey("slot", selectedSlot)}
+                targetLabel={slotLabel}
+                targetKindLabel={t("notes.kindSlot")}
+                size="xs"
+              />
               {canUndo ? (
                 <Button
                   size="sm"
@@ -106,6 +116,8 @@ function ItemsTradeSplitPane({
               ) : null}
             </div>
           </div>
+
+          <ElementNoteBanner note={slotNote} compact />
 
           <PaperDoll
             slots={slots}
@@ -162,6 +174,7 @@ export function ItemsPanel({
     slotItemTexts,
     vaultItems,
     slotItemIds,
+    stageAnnotations,
     removePaperSlotBase,
   } = useBuild();
 
@@ -232,6 +245,8 @@ export function ItemsPanel({
   }, [build.equipped_bases, catalog, localeNames, slotItemIds, slotItemTexts, vault]);
 
   const slotMeta = PAPER_SLOT_MAP.get(selectedSlot)!;
+  const slotKey = annotationKey("slot", selectedSlot);
+  const slotNote = stageAnnotations[slotKey];
   const selected = slots.get(selectedSlot);
   const baseId = selected?.baseId;
   const hasItem = !!(selected?.item || baseId);
@@ -283,6 +298,7 @@ export function ItemsPanel({
           onSelectSlot={setSelectedSlot}
           hoverPreviewOn={hoverPreviewOn}
           slotLabel={t(slotMeta.labelKey)}
+          slotNote={slotNote}
           itemTitle={translateName(activeItem.title)}
           hasItem={hasItem}
           canUndo={canUndo}
@@ -292,6 +308,8 @@ export function ItemsPanel({
       ) : (
       <div className="grid grid-cols-1 xl:grid-cols-[27.5rem_minmax(0,1fr)] 2xl:grid-cols-[27rem_minmax(0,1.15fr)_21rem] gap-5 items-start">
         <div className="min-w-0 max-w-[28rem] xl:max-w-none mx-auto xl:mx-0 w-full">
+          <ElementNoteBanner note={slotNote} compact />
+
           <PaperDoll
             slots={slots}
             selectedSlot={selectedSlot}
@@ -311,6 +329,13 @@ export function ItemsPanel({
             </div>
 
             <div className="flex items-center gap-1.5">
+              <AnnotationEditorPopover
+                targetKey={slotKey}
+                targetLabel={t(slotMeta.labelKey)}
+                targetKindLabel={t("notes.kindSlot")}
+                size="sm"
+                showLabel
+              />
               {canUndo ? (
                 <Button
                   variant="secondary"
@@ -334,6 +359,8 @@ export function ItemsPanel({
               ) : null}
             </div>
           </div>
+
+          <ElementNoteBanner note={slotNote} />
 
           <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2.5">
             <PanelChoices options={tabs} value={activeTab} onValueChange={setActiveTab} />

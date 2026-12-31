@@ -99,6 +99,10 @@ export function mergeRefreshedStage(
 
   const nextNotes =
     opts.preserveNotes && current.notes ? current.notes : base.notes;
+  const nextAnnotations =
+    opts.preserveNotes && current.annotations && Object.keys(current.annotations).length > 0
+      ? structuredClone(current.annotations)
+      : base.annotations;
 
   return {
     ...base,
@@ -106,6 +110,7 @@ export function mergeRefreshedStage(
     name: current.name,
     build: nextBuild,
     ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+    ...(nextAnnotations !== undefined ? { annotations: nextAnnotations } : {}),
     ...(nextVault !== undefined ? { vaultItems: nextVault } : {}),
   };
 }
@@ -114,6 +119,8 @@ function readRouteIntent(seq: number): RouteIntent {
   const hash = typeof window === "undefined" ? "" : window.location.hash;
   return { ...parseHash(hash), seq };
 }
+
+const EMPTY_ANNOTATIONS: Readonly<Record<string, string>> = {};
 
 type BuildContextValue = ReturnType<typeof useBuildState>;
 const BuildContext = createContext<BuildContextValue | null>(null);
@@ -173,6 +180,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const variant = names.activeAsc?.variant;
   const build = useMemo(() => withAscendancyEffects(activeStage.build, variant), [activeStage.build, variant]);
   const notes = activeStage.notes ?? "";
+  const buildOverviewNotes = activeBuild.overviewNotes ?? "";
+  const stageAnnotations = activeStage.annotations ?? EMPTY_ANNOTATIONS;
   const skillGroups = useMemo(() => activeStage.skillGroups ?? [], [activeStage.skillGroups]);
   const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
   const slotItemIds = useMemo(() => activeStage.slotItemIds ?? {}, [activeStage.slotItemIds]);
@@ -392,6 +401,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     stageKey,
     ascendancyName,
     notes,
+    buildOverviewNotes,
+    stageAnnotations,
     skillGroups,
     activeSkillGroupId,
     vaultItems,

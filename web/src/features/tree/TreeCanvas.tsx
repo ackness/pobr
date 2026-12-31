@@ -91,6 +91,7 @@ interface TreeCanvasProps {
   weaponViewMode: TreeWeaponViewMode;
   exclusiveOnly: boolean;
   filledSockets: ReadonlyMap<number, ParsedItemMeta | null>;
+  annotatedNodes?: ReadonlySet<number>;
   activeClass?: UiClass;
   activeAscId?: string;
   cameraCmd: TreeCameraCommand;
@@ -101,7 +102,7 @@ interface TreeCanvasProps {
 export function TreeCanvas({
   visibleNodes: nodes, allocated: spent, paths, hover, hoverPath, attributeFor, searchMatches,
   heatmap, preview, compareOverlay, circles, comparison, radiusHighlight, bridges, weaponSetNodes, weaponViewMode,
-  exclusiveOnly, filledSockets, activeClass, activeAscId, cameraCmd, onSelect, onHoverChange,
+  exclusiveOnly, filledSockets, annotatedNodes, activeClass, activeAscId, cameraCmd, onSelect, onHoverChange,
 }: TreeCanvasProps) {
   const className = activeClass?.name;
   const startNode = activeClass?.start_node;
@@ -532,6 +533,15 @@ export function TreeCanvas({
         badge(n.x - r * 0.95, n.y - r * 0.95, minPixels(r * 0.58, 9.5),
           powerRank, "#fde047", true);
       }
+      if (annotatedNodes?.has(n.id)) {
+        const nr = minPixels(r * 0.34, 4.5);
+        const nx = n.x - r * 0.85;
+        const ny = n.y + r * 0.85;
+        ctx.fillStyle = "#fbbf24";
+        circle(nx, ny, nr);
+        ctx.fill();
+        stroke("#0a0c10", minPixels(5, 1.5));
+      }
 
       if (isOnPlan || isRefund) {
         const br = Math.max(7 * invScale, r * 0.5);
@@ -640,6 +650,7 @@ export function TreeCanvas({
     bridges,
     weaponView,
     filledSockets,
+    annotatedNodes,
     className,
     activeAscId,
     ascStart,

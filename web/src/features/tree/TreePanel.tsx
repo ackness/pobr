@@ -38,6 +38,7 @@ import { isAllocatablePlannerNode, isVisibleTreeNode } from "../../engine/passiv
 import { heroDamageMetric } from "../../engine/presets";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
 import { CanvasItemPreview } from "../items/ItemPreview";
+import { annotatedNodeIds, annotationKey } from "../notes/annotations";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { useArtLoadingState } from "../../lib/artAtlas";
@@ -162,7 +163,7 @@ export function TreePanel() {
     setTreeFullscreen,
     build, catalog, evalReport, activeClass: selectedClass, activeAsc, setAscendancyName, setClassName,
     localizePassive, localizeAscendancy, translateMod, translateName, displayPacks,
-    stageKey, weaponSetNodes, activeWeaponSet, setPassiveNodes,
+    stageKey, stageAnnotations, weaponSetNodes, activeWeaponSet, setPassiveNodes,
     evalBatch, planTree, previewWhatIf, notify,
   } = useBuild();
 
@@ -323,7 +324,14 @@ export function TreePanel() {
 
   const altKeyRef = useRef(false);
   const filledSockets = useSocketedJewels();
+  const annotatedNodes = useMemo(() => annotatedNodeIds(stageAnnotations), [stageAnnotations]);
   const hoveredJewel = hover?.node.kind === "jewel_socket" ? filledSockets.get(hover.node.id) : undefined;
+  const hoveredAnnotation = hover
+    ? hover.node.kind === "jewel_socket"
+      ? (stageAnnotations[annotationKey("jewel", hover.node.id)] ??
+        stageAnnotations[annotationKey("passive", hover.node.id)])
+      : stageAnnotations[annotationKey("passive", hover.node.id)]
+    : undefined;
   const selection = useMemo(() => {
     const attributes = ([
       ["str", "#ef7a68", "var(--color-str)"],
@@ -798,6 +806,7 @@ export function TreePanel() {
             weaponViewMode={weaponViewMode}
             exclusiveOnly={hasWeapons && exclusiveOnly}
             filledSockets={filledSockets}
+            annotatedNodes={annotatedNodes}
             circles={circles}
             comparison={comparison}
             radiusHighlight={sidebarTab === "attr" ? radiusHighlight : null}
@@ -1064,7 +1073,12 @@ export function TreePanel() {
         ) : null}
 
         {hover && hoveredJewel ? (
-          <CanvasItemPreview key={hover.node.id} item={hoveredJewel} rect={hover.rect} />
+          <CanvasItemPreview
+            key={hover.node.id}
+            item={hoveredJewel}
+            rect={hover.rect}
+            note={hoveredAnnotation}
+          />
         ) : hover ? (
           <TreeHoverTooltip
             hover={hover}
@@ -1082,6 +1096,7 @@ export function TreePanel() {
             baselineMetrics={evalReport?.metrics}
             powerRank={showHeatmap ? heatmap.ranks.get(hover.node.id) : undefined}
             powerPct={showHeatmap ? heatmap.pcts.get(hover.node.id) : undefined}
+            annotation={hoveredAnnotation}
           />
         ) : null}
 

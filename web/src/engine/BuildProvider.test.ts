@@ -13,6 +13,7 @@ import { SkillPicker } from "../features/skills/SkillControls";
 import { formatSkillTypeRpn } from "../features/skills/skillTags";
 import { formatOtherCost } from "../features/skills/GemDetailCard";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
+import { NotesPanel } from "../features/notes/NotesPanel";
 import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { coverageTone, formatCoverageLabel } from "./coverage";
@@ -3361,4 +3362,63 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
   expect(tabs.a.activeStageName).toBe("Stage 2");
   expect(tabs.a.build.level).toBe(95);
   expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+});
+
+test("contextual 3-layer notes stay untracked in combat undo, duplicate cleanly, and navigate from NotesPanel", async () => {
+  await using app = workspaceTabs();
+  const tabs = await app.render(h(NotesPanel));
+
+  await edit(() => {
+    tabs.a.setLevel(40);
+    tabs.a.setBuildOverviewNotes("Budget league starter overview");
+    tabs.a.setNotes("Act 1-3 notes");
+    tabs.a.setElementAnnotation("passive:2", "Take early for mana");
+    tabs.a.setElementAnnotation("slot:weapon1", "Upgrade every 10 levels");
+    tabs.a.setElementAnnotation("jewel:1", "Slot Time-Lost jewel here");
+    tabs.a.undo();
+  });
+
+  // Combat level reverts, while overview notes, stage notes, and element annotations persist.
+  expect(tabs.a.build.level).toBe(1);
+  expect(tabs.a.buildOverviewNotes).toBe("Budget league starter overview");
+  expect(tabs.a.notes).toBe("Act 1-3 notes");
+  expect(tabs.a.stageAnnotations).toEqual({
+    "passive:2": "Take early for mana",
+    "slot:weapon1": "Upgrade every 10 levels",
+    "jewel:1": "Slot Time-Lost jewel here",
+  });
+
+  await edit(() => {
+    tabs.a.setElementAnnotation("slot:weapon1", "Updated weapon tip");
+    tabs.a.redo();
+  });
+  expect(tabs.a.build.level).toBe(40);
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBe("Updated weapon tip");
+
+  // Duplicating stage clones annotations independently.
+  const firstStageId = tabs.a.activeStageId;
+  await edit(tabs.a.duplicateStage, "Endgame");
+  expect(tabs.a.activeStageName).toBe("Endgame");
+  expect(tabs.a.stageAnnotations).toEqual({
+    "passive:2": "Take early for mana",
+    "slot:weapon1": "Updated weapon tip",
+    "jewel:1": "Slot Time-Lost jewel here",
+  });
+  await edit(tabs.a.setElementAnnotation, "slot:weapon1", "Mirror-tier wand");
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBe("Mirror-tier wand");
+  await edit(tabs.a.selectStage, firstStageId);
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBe("Updated weapon tip");
+
+  // NotesPanel jump button navigates to the corresponding element route.
+  const jumpWeaponBtn = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (btn) => btn.getAttribute("aria-label") === `${en["notes.jumpToElement"]}: ${en["paper.weapon1"]}`,
+  );
+  expect(jumpWeaponBtn).toBeDefined();
+  await edit(() => jumpWeaponBtn!.click());
+  expect(tabs.a.activeRoute).toBe("items");
+  expect(tabs.a.routeIntent.params.slot).toBe("weapon1");
+
+  // Clearing an annotation removes the key cleanly.
+  await edit(tabs.a.setElementAnnotation, "passive:2", "   ");
+  expect(tabs.a.stageAnnotations["passive:2"]).toBeUndefined();
 });

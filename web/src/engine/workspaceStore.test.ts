@@ -61,6 +61,8 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   stage.sourceRealm = "cn";
   stage.verifiedLeague = "Dawn CN";
   stage.marketOverride = "intl";
+  stage.annotations = { "passive:42": "Core keystone", "slot:weapon1": "Craft phys%" };
+  ws.builds[0].overviewNotes = "League starter overview";
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\n获得技能: 等级 20 不灭传承\nImplicits: 0\n+10 to Strength");
   item.modLines![0]!.wrappedLines = ["+10 to Strength"];
   item.storedJewel = {
@@ -168,6 +170,9 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     { ...other, sourceRealm: "jp" }, { ...other, sourceRealm: "constructor" }, { ...other, sourceRealm: null },
     { ...other, marketOverride: "auto" }, { ...other, marketOverride: "jp" }, { ...other, marketOverride: 1 },
     { ...other, verifiedLeague: "" }, { ...other, verifiedLeague: "a/b" }, { ...other, verifiedLeague: 123 },
+    { ...other, annotations: null }, { ...other, annotations: [] },
+    { ...other, annotations: { "bad:1": "nope" } }, { ...other, annotations: { "passive:10": 123 } },
+    { ...other, annotations: { "slot:weapon1": "x".repeat(4001) } },
     { ...other, skillGroups: [{ ...group, sets: [true, false] }] },
     ...[{ level: {} }, { nameSpec: [] }, { enabled: "false" }, { corrupted: null }].map(withGem),
     ...[{ properties: [null] }, { runes: {} }, { grantedSkills: [1] }, { grantedSkills: "Grants Skill: X" },
@@ -179,6 +184,9 @@ test("workspace backups round-trip all stages and reject partial or oversized in
       { modLines: [{ ...item.modLines![0], wrappedLines: [1] }] }].map(withItem),
   ];
   for (const candidate of malformed) expect(await withStage(candidate)).toBeNull();
+  const badOverview = structuredClone(data);
+  badOverview.workspace.builds[0].overviewNotes = 123;
+  expect(await read(JSON.stringify(badOverview))).toBeNull();
 });
 
 const historyOf = (edits: number[]) =>

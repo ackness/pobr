@@ -23,6 +23,8 @@ import { isReward } from "../../engine/questRewards";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { ItemPreview, RARITY_TEXT } from "../items/ItemPreview";
+import { annotationKey } from "../notes/annotations";
+import { AnnotationEditorPopover, ElementNoteBanner } from "../notes/AnnotationEditorPopover";
 import {
   allAttrCounts,
   countTravelAttrs,
@@ -130,7 +132,7 @@ function AllocatedSummary({
   toggleProtectedNode: (id: number) => void;
 }) {
   const { t } = useI18n();
-  const { catalog, localizePassive, translateMod } = useBuild();
+  const { catalog, localizePassive, translateMod, stageAnnotations } = useBuild();
 
   const groups = useMemo(() => {
     const keystones: UiPassiveNode[] = [];
@@ -189,9 +191,12 @@ function AllocatedSummary({
             <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
               {nodes.map((node) => {
                 const isProtected = protectedNodes.has(node.id);
-                const label = node.kind === "jewel_socket"
+                const isJewel = node.kind === "jewel_socket";
+                const label = isJewel
                   ? (socketLabels.get(node.id) ?? localizePassive(node.id))
                   : localizePassive(node.id);
+                const noteKey = annotationKey(isJewel ? "jewel" : "passive", node.id);
+                const nodeNote = stageAnnotations[noteKey];
                 return (
                   <div
                     key={node.id}
@@ -216,7 +221,19 @@ function AllocatedSummary({
                           ))}
                         </ul>
                       ) : null}
+                      {nodeNote ? (
+                        <p className="text-[0.6875rem] text-amber-300/90 truncate">
+                          {nodeNote}
+                        </p>
+                      ) : null}
                     </PlainButton>
+                    <AnnotationEditorPopover
+                      targetKey={noteKey}
+                      targetLabel={label}
+                      targetKindLabel={t(isJewel ? "notes.kindJewel" : "notes.kindPassive")}
+                      size="xs"
+                      className="mt-0.5"
+                    />
                     <Button
                       size="icon"
                       variant={isProtected ? "primary" : "ghost"}
@@ -310,6 +327,7 @@ export function TreeSidebar({
     setAttributeChoice,
     setAttributeChoices,
     setJewelSocket,
+    stageAnnotations,
     developerMode,
   } = useBuild();
 
@@ -459,11 +477,13 @@ export function TreeSidebar({
                         const item = filledSockets.get(id);
                         const hasJewel = filledSockets.has(id);
                         const label = socketLabels.get(id) ?? t("tree.socketFallback", { id });
+                        const chipNote = stageAnnotations[annotationKey("jewel", id)];
                         return (
                           <ItemPreview
                             key={id}
                             item={item ?? undefined}
                             baseId={item?.baseTypeId}
+                            note={chipNote}
                             side="left"
                             title={label}
                             aria-pressed={socketId === id}
@@ -483,6 +503,13 @@ export function TreeSidebar({
                             <span className={cn("truncate", item ? RARITY_TEXT[item.rarity] : undefined)}>
                               {item ? translateName(item.title) : label}
                             </span>
+                            {chipNote ? (
+                              <span
+                                className="size-1.5 rounded-full bg-amber-400 shrink-0"
+                                title={t("notes.noteIndicator")}
+                                aria-hidden="true"
+                              />
+                            ) : null}
                           </ItemPreview>
                         );
                       })}
@@ -492,6 +519,12 @@ export function TreeSidebar({
                         {socketLabels.get(socketId) ?? t("tree.jewelSocketTitle", { id: socketId })}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">
+                        <AnnotationEditorPopover
+                          targetKey={annotationKey("jewel", socketId)}
+                          targetLabel={socketLabels.get(socketId) ?? t("tree.jewelSocketTitle", { id: socketId })}
+                          targetKindLabel={t("notes.kindJewel")}
+                          size="xs"
+                        />
                         {!allocated.has(socketId) && selectedSocketPath?.length ? (
                           <Button size="sm" variant="ghost" onClick={() => applyNodes({ added: selectedSocketPath })}>
                             {t("passives.allocate")}
@@ -508,6 +541,10 @@ export function TreeSidebar({
                         )}
                       </div>
                     </div>
+                    <ElementNoteBanner
+                      note={stageAnnotations[annotationKey("jewel", socketId)]}
+                      compact
+                    />
                     <JewelEditor
                       key={socketId}
                       socketId={socketId}

@@ -5,6 +5,7 @@ import { formatDelta, formatPct } from "../../engine/format";
 import type { RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, UiPassiveNode, WhatIfReport } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { ElementNoteBanner } from "../notes/AnnotationEditorPopover";
 import { RefundJewelImpactList } from "./RefundJewelImpactList";
 import type { TreeHoverState } from "./TreeCanvas";
 
@@ -24,6 +25,7 @@ interface TreeHoverTooltipProps {
   baselineMetrics?: Partial<Record<MetricId, number>>;
   powerRank?: number;
   powerPct?: number;
+  annotation?: string;
 }
 
 function deltaThreshold(metric: MetricId): number {
@@ -78,6 +80,7 @@ export function TreeHoverTooltip({
   baselineMetrics,
   powerRank,
   powerPct,
+  annotation,
 }: TreeHoverTooltipProps) {
   const { t } = useI18n();
   const { developerMode } = useBuild();
@@ -164,6 +167,8 @@ export function TreeHoverTooltip({
       {hoverDeltaMode === "remove" && refundJewelImpact ? (
         <RefundJewelImpactList impacts={refundJewelImpact} variant="section" />
       ) : null}
+
+      <ElementNoteBanner note={annotation} compact />
 
       {isAllocated &&
       hover.node.kind !== "class_start" &&

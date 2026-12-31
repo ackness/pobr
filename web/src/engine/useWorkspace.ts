@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { setAnnotationEntry } from "../features/notes/annotations";
 import { useI18n } from "../i18n";
 import { createBlankBuild } from "./presets";
 import {
@@ -151,7 +152,17 @@ export function useWorkspace() {
       const carry = (prev: BuildStageEntry) => {
         if (prev.importSummary !== stage.importSummary) return prev;
         if (next.notes !== stage.notes && prev.notes !== stage.notes) return prev;
-        return updater(prev);
+        if (next.annotations !== stage.annotations && prev.annotations !== stage.annotations) return prev;
+        const carried = updater(prev);
+        // Share the updated annotations reference so sequential annotation edits stay in sync across history.
+        if (next.annotations !== stage.annotations && carried.annotations !== next.annotations) {
+          if (next.annotations === undefined) {
+            const { annotations: _, ...rest } = carried;
+            return rest;
+          }
+          return { ...carried, annotations: next.annotations };
+        }
+        return carried;
       };
       return { next, stack: { past: stack.past.map(carry), future: stack.future.map(carry) } };
     }, opts?.buildName),
@@ -331,6 +342,32 @@ export function useLibrary(
       },
       setNotes: (notes: string) =>
         updateStage((s) => s.notes === notes ? s : { ...s, notes }, { pushUndo: false }),
+      setBuildOverviewNotes(overviewNotes: string) {
+        changeBuild((b) => {
+          const prev = b.overviewNotes ?? "";
+          if (prev === overviewNotes) return b;
+          if (!overviewNotes) {
+            const { overviewNotes: _, ...rest } = b;
+            return { ...rest, updatedAt: Date.now() };
+          }
+          return { ...b, overviewNotes, updatedAt: Date.now() };
+        });
+      },
+      setElementAnnotation: (key: string, text: string) =>
+        updateStage(
+          (s) => {
+            const currentMap = s.annotations;
+            const nextMap = setAnnotationEntry(currentMap, key, text);
+            if (nextMap === currentMap) return s;
+            if (Object.keys(nextMap).length === 0) {
+              if (currentMap === undefined) return s;
+              const { annotations: _, ...rest } = s;
+              return rest;
+            }
+            return { ...s, annotations: nextMap };
+          },
+          { pushUndo: false },
+        ),
       setStageMarketOverride: (realm?: RealmId) =>
         updateStage(
           (s) => {
