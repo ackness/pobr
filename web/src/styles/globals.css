@@ -633,11 +633,20 @@
   transform: translateY(8px) scale(0.98);
 }
 
+[data-slot="dialog-content"].theme-settings {
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: min(37rem, calc(100dvh - 2.5rem));
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
 .theme-settings [data-slot="segmented-control-item"] {
   white-space: normal;
   min-height: var(--control-h);
   height: auto;
-  padding: 0.25rem;
+  padding: 0.25rem 0.5rem;
   overflow-wrap: anywhere;
 }
 

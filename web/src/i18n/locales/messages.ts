@@ -50,7 +50,7 @@ export const messages = {
   "nav.workspaceLabel": ["Build workspace sections", "构筑工作区分区", "流派工作區分區"],
 
   /* Top bar & command palette */
-  "topbar.settings": ["Appearance & Engine", "外观与引擎", "外觀與引擎"],
+  "topbar.settings": ["Settings", "设置", "設定"],
   "topbar.engineOnline": ["WASM", "WASM", "WASM"],
   "topbar.engineHttp": ["API", "API", "API"],
   "topbar.coreVersion": ["Core v{version}", "核心 v{version}", "核心 v{version}"],
@@ -330,12 +330,16 @@ export const messages = {
   ],
 
   /* Settings */
-  "settings.title": ["Appearance & Engine", "外观与引擎", "外觀與引擎"],
+  "settings.title": ["Settings", "设置", "設定"],
   "settings.description": [
-    "Customize palette, density, corner radius, and calculation runtime. Persists locally.",
-    "自定义配色、界面密度、圆角风格及计算运行模式，设置保存在本地。",
-    "自訂配色、介面密度、圓角風格及計算執行模式，設定儲存在本機。",
+    "Language, trade realm, appearance, and developer options. Saved locally.",
+    "语言、市集区服、外观与开发者选项，设置保存在本地。",
+    "語言、市集伺服器、外觀與開發者選項，設定儲存在本機。",
   ],
+  "settings.navLabel": ["Settings categories", "设置分类", "設定分類"],
+  "settings.tab.general": ["General", "常规", "一般"],
+  "settings.tab.appearance": ["Appearance", "外观", "外觀"],
+  "settings.tab.developer": ["Developer", "开发者", "開發者"],
   "settings.mode": ["Color Mode", "色彩模式", "色彩模式"],
   "settings.mode.dark": ["Dark", "深色", "深色"],
   "settings.mode.light": ["Light", "浅色", "淺色"],

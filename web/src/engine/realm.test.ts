@@ -745,6 +745,28 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
         isOverride: false,
       });
       expect(env.dom.localStorage.getItem(DEFAULT_REALM_STORAGE_KEY)).toBe("cn");
+
+      // Settings categories switch cleanly between General, Appearance, and Developer.
+      const tabs = Array.from(env.container.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+      expect(tabs.map((el) => el.textContent?.trim())).toEqual(["General", "Appearance", "Developer"]);
+      expect(env.container.textContent).not.toContain("Theme Preset");
+
+      await act(async () => {
+        tabs[1].click();
+      });
+      expect(env.container.textContent).toContain("Theme Preset");
+      expect(env.container.textContent).toContain("Reset appearance");
+
+      await act(async () => {
+        tabs[2].click();
+      });
+      expect(env.container.textContent).toContain("Developer mode");
+      expect(env.container.textContent).not.toContain("Optional Remote API Endpoint");
+
+      await act(async () => {
+        env.state().setDeveloperMode(true);
+      });
+      expect(env.container.textContent).toContain("Optional Remote API Endpoint");
     } finally {
       await env.unmount();
     }

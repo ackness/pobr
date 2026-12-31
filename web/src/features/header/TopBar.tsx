@@ -226,9 +226,9 @@ export function TopBar() {
             <Settings2Icon className="size-4" aria-hidden="true" />
           </DialogTrigger>
           <DialogBackdrop />
-          <DialogContent className="space-y-4 theme-settings">
-            <div className="flex items-start justify-between gap-3">
-              <div>
+          <DialogContent className="theme-settings">
+            <div className="flex items-start justify-between gap-3 px-5 py-3.5 border-b border-border/80 shrink-0">
+              <div className="min-w-0">
                 <DialogTitle>{t("settings.title")}</DialogTitle>
                 <DialogDescription>{t("settings.description")}</DialogDescription>
               </div>
