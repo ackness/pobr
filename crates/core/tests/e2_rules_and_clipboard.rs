@@ -270,6 +270,52 @@ fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
             [LineDecode::Unmatched { .. }, LineDecode::Unmatched { .. }]
         );
     }
+
+    // Templates with an official internal `\n\n` match both raw clipboard and blank-stripped forms,
+    // without letting ordinary single-newline templates cross blank lines above.
+    let overgrown_raw = "Your Melee Totems can be Overgrown\n\n\
+        Skills used by Overgrown Totems have:\n\
+        •Fissures Branch an additional time\n\
+        •Strikes deal Splash Damage\n\
+        •Slams have 20% chance to cause an additional Aftershock";
+    let overgrown_compact = overgrown_raw.replace("\n\n", "\n");
+    for (body, expected_lines) in [(overgrown_raw, 6), (overgrown_compact.as_str(), 5)] {
+        let rows = read(&format!("{body}\n+9 to maximum Life"));
+        let [LineDecode::Resolved(first), LineDecode::Resolved(last)] = rows.as_slice() else {
+            panic!("expected overgrown + life to decode cleanly: {rows:?}");
+        };
+        assert_eq!(first.stat_ids, ["melee_totems_are_overgrown"]);
+        assert_eq!(first.source_lines, Some(expected_lines));
+        assert_eq!(last.stat_ids, ["base_maximum_life"]);
+        assert_eq!(last.slots[0].value, 9.);
+    }
+    let broken_divider = overgrown_raw.replace("\n\n", "\n--------\n");
+    assert!(
+        read(&broken_divider)
+            .iter()
+            .all(|r| matches!(r, LineDecode::Unmatched { .. }))
+    );
+
+    // Client input-queue / facing-angle action metadata on skill constant_stats is S0 NoCombatEffect.
+    for meta_stat in [
+        "action_allowed_queue_time_override_ms",
+        "action_required_target_facing_angle_tolerance_degrees",
+    ] {
+        let pkt = item_with_slots(
+            "meta",
+            SlotKind::Unknown,
+            vec![pobr_core::StatSlot {
+                stat_id: meta_stat.into(),
+                value: 60.,
+                is_local: false,
+            }],
+        );
+        let (ops, gate) = REGISTRY.bind_packet(&pkt);
+        assert!(
+            ops.is_empty() && gate.is_complete() && gate.no_combat_slots == 1,
+            "{meta_stat}: {gate:?}"
+        );
+    }
 }
 
 #[test]
