@@ -164,7 +164,7 @@ package_assets() {
   wait_jobs
 }
 
-if [[ $stage != all && $stage != rust-test && $stage != wasm-web && $# -gt 0 ]]; then
+if [[ $stage != all && $stage != rust-test && $stage != wasm-web && $stage != universe && $# -gt 0 ]]; then
   echo "Unexpected arguments for --stage $stage: $*" >&2
   exit 2
 fi
@@ -196,6 +196,11 @@ case "$stage" in
     ;;
   cli-release)
     check_cli_release
+    ;;
+  universe)
+    python3 -I scripts/prepare-data.py "$@"
+    check_cli_release
+    python3 -I scripts/benchmark_universe.py --baseline scripts/benchmark-universe-baseline.json
     ;;
   wasm-web)
     start_job runtime python3 -I scripts/prepare-data.py "$@"
