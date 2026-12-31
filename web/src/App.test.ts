@@ -75,6 +75,9 @@ if (isMainThread) {
   Object.assign(globalThis, {
     window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) => {
+      if (withBuild && url === "/engine/health") {
+        return Response.json({ status: "ok", runtime: "worker", core_version: "0.3.0-rc.1", pack: "1.0.2" });
+      }
       if (tree && url === "/data/ui-catalog.json") return Response.json({
         skills: [], classes: [], bases: [], minions: [],
         passives: [1, 2, 3].map((id) => ({
@@ -350,6 +353,8 @@ if (isMainThread) {
     for (const text of [incomplete, "1,234"]) expectRail().toContain(text);
     await click(toggle);
     expectExpanded(true);
+    expectRail().toContain(formatMessage("en", "topbar.coreVersion", { version: "0.3.0-rc.1" }));
+    expectRail().toContain(formatMessage("en", "topbar.packLabel", { pack: "1.0.2" }));
     const pin = find("aside [aria-pressed]");
     await click(pin);
     expect(pin.getAttribute("aria-pressed")).toBe("true");

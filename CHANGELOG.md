@@ -4,6 +4,11 @@ See [GitHub Releases](https://github.com/ackness/pobr/releases) for published bi
 
 ## [Unreleased]
 
+### Added
+
+- The workbench shows the running calculation core version alongside the game data patch. The Updates page and GitHub Releases share the same curated highlights.
+- 工作台同时显示当前计算核心版本和游戏数据版本。更新日志页面和 GitHub Release 共用同一份精选摘要。
+
 ## [0.2.0-rc.2] - 2026-12-29
 
 ### Highlights

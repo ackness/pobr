@@ -56,6 +56,8 @@ export const messages = {
   "topbar.settings": ["Appearance & Engine", "外观与引擎", "外觀與引擎"],
   "topbar.engineOnline": ["WASM", "WASM", "WASM"],
   "topbar.engineHttp": ["API", "API", "API"],
+  "topbar.coreVersion": ["Core v{version}", "核心 v{version}", "核心 v{version}"],
+  "topbar.coreUnknown": ["Core version unknown", "核心版本未知", "核心版本未知"],
   "topbar.engineOffline": ["Offline", "离线", "離線"],
   "topbar.engineChecking": ["Loading…", "加载中…", "載入中…"],
   "topbar.packLabel": ["Patch {pack}", "数据 {pack}", "資料 {pack}"],

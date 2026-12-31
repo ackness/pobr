@@ -52,7 +52,7 @@ New Linux release builds produce five archives (two Linux CLI tarballs plus data
 | `pobr-wasm-v<version>-web.tar.gz` | Web bindings, TypeScript declarations and WASM binary |
 | `pobr-web-v<version>.tar.gz` | Deployable site, compressed pack, atlas, Pages Worker, headers and revision metadata |
 
-Each native runner builds in parallel with the verification workflow and smoke-tests its unpacked CLI against the locked `game-pack.json`. Bundle verification waits for both `verify` and `cli`, compares the browser and CLI game packs byte for byte and checks the Web revision against the run SHA. Under both dash and Bash, it installs the public CLI alongside a v0.1 fixture, runs the original v0.1 uninstaller and checks that `~/.pobr/bin/pobr doctor` still loads its own data.
+Each native runner builds in parallel with the verification workflow and smoke-tests its unpacked CLI against the locked `game-pack.json`. Bundle verification waits for both `verify` and `cli`, compares the browser and CLI game packs byte for byte and checks the Web revision and bundled WASM core version against the run SHA and Cargo version. Under both dash and Bash, it installs the public CLI alongside a v0.1 fixture, runs the original v0.1 uninstaller and checks that `~/.pobr/bin/pobr doctor` still loads its own data.
 
 ## Check the published downloads
 

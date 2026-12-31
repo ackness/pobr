@@ -39,6 +39,11 @@ fn query<T: serde::Serialize>(
     STATE.with_borrow(|store| encode(store.get(id).and_then(f)))
 }
 
+#[wasm_bindgen(js_name = coreVersion)]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_owned()
+}
+
 #[wasm_bindgen(js_name = loadPack)]
 pub fn load_pack(bytes: &[u8]) -> Result<String, JsError> {
     STATE.with_borrow_mut(|store| encode(store.load_pack(bytes)))

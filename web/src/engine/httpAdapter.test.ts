@@ -55,7 +55,7 @@ describe("HttpEngineAdapter", () => {
   });
 
   test("calls GET /health and parses response", async () => {
-    const info = { status: "ok", runtime: "worker", pack: "poe2-0.1" };
+    const info = { status: "ok", runtime: "worker", pack: "poe2-0.1", core_version: "0.3.0-rc.1" };
     const seen: Array<{ url: string; method?: string }> = [];
     const adapter = new HttpEngineAdapter("http://localhost:8787/", async (input, init) => {
       seen.push({ url: String(input), method: init?.method });
@@ -64,6 +64,10 @@ describe("HttpEngineAdapter", () => {
 
     expect(await adapter.health()).toEqual(info);
     expect(seen).toEqual([{ url: "http://localhost:8787/health", method: "GET" }]);
+    for (const core_version of [undefined, {}, "invalid"]) {
+      const legacy = new HttpEngineAdapter("", async () => Response.json({ ...info, core_version }));
+      expect((await legacy.health()).core_version).toBeUndefined();
+    }
     for (const body of [{ status: "unavailable" }, { status: "ok", wasm_bound: false }]) {
       const unready = new HttpEngineAdapter("", async () => Response.json(body));
       await expect(unready.health()).rejects.toThrow();
