@@ -134,6 +134,8 @@ pub struct CoverageSummary {
     pub unsupported_count: usize,
     #[serde(default)]
     pub excluded_count: usize,
+    #[serde(default)]
+    pub inactive_count: usize,
     pub ambiguous_count: usize,
     pub missing_scenario_inputs: Vec<String>,
     pub by_category: BTreeMap<String, usize>,
@@ -209,7 +211,11 @@ pub struct BuildDiffReport {
     #[serde(default)]
     pub base_excluded_count: usize,
     #[serde(default)]
+    pub base_inactive_count: usize,
+    #[serde(default)]
     pub target_excluded_count: usize,
+    #[serde(default)]
+    pub target_inactive_count: usize,
     pub deltas: Vec<MetricDelta>,
     pub passives_added: Vec<u32>,
     pub passives_removed: Vec<u32>,
@@ -255,6 +261,7 @@ fn summarize_coverage(gate: &CoverageGate) -> CoverageSummary {
         no_combat_slots: gate.no_combat_slots,
         unsupported_count: gate.unsupported.len(),
         excluded_count: gate.excluded.len(),
+        inactive_count: gate.inactive.len(),
         ambiguous_count: gate.ambiguous.len(),
         missing_scenario_inputs: missing.into_iter().collect(),
         by_category,
@@ -709,7 +716,9 @@ pub fn diff_builds(
         base_unsupported_count: a.coverage_gate.unsupported.len(),
         target_unsupported_count: b.coverage_gate.unsupported.len(),
         base_excluded_count: a.coverage_gate.excluded.len(),
+        base_inactive_count: a.coverage_gate.inactive.len(),
         target_excluded_count: b.coverage_gate.excluded.len(),
+        target_inactive_count: b.coverage_gate.inactive.len(),
         deltas,
         passives_added,
         passives_removed,

@@ -15,10 +15,15 @@ pub struct MinionSpec {
     pub base_damage: f64,
     pub base_damages: Option<[f64; 5]>,
     pub base_aps: f64,
+    pub added_attack_time_ms: f64,
     pub cooldown_ms: Option<f64>,
     #[serde(skip)]
     pub commanded: bool,
     pub base_life: f64,
+    #[serde(skip)]
+    pub life_to_toughness_pct: f64,
+    #[serde(skip)]
+    pub damage_taken_final_pct: f64,
     pub base_armour: f64,
     pub base_evasion: f64,
     pub base_crit_pct: f64,
@@ -33,6 +38,9 @@ pub struct MinionSpec {
     pub is_secondary: bool,
     /// True ONLY when this minion actor is the Knight's Squire companion (gates `import_squire_*` / `ui_slot:squire_*`).
     pub is_squire: bool,
+    /// Native `(radius_dm, duration_ms)` of a monster's triggered Mana Wave buff (e.g. Navira's Calming).
+    #[serde(skip)]
+    pub mana_wave: Option<(f64, f64)>,
 }
 
 impl Default for MinionSpec {
@@ -41,9 +49,12 @@ impl Default for MinionSpec {
             base_damage: 0.0,
             base_damages: None,
             base_aps: 0.0,
+            added_attack_time_ms: 0.0,
             cooldown_ms: None,
             commanded: false,
             base_life: 0.0,
+            life_to_toughness_pct: 0.,
+            damage_taken_final_pct: 0.,
             base_armour: 0.0,
             base_evasion: 0.0,
             base_crit_pct: 5.0,
@@ -55,6 +66,7 @@ impl Default for MinionSpec {
             deals_no_damage: false,
             is_secondary: false,
             is_squire: false,
+            mana_wave: None,
         }
     }
 }
@@ -83,10 +95,58 @@ impl MinionSpec {
         }
     }
 
+    pub(crate) fn skill_context(&self, build: &BuildSpec, actor: TagMask) -> TagMask {
+        let style = if !self.skill_types.is_empty() {
+            let mask = super::skill_types_to_mask(&self.skill_types);
+            let need = !mask.intersects(TagMask::ATTACK | TagMask::SPELL);
+            mask | if !need {
+                TagMask::NONE
+            } else if self.is_spell {
+                TagMask::SPELL
+            } else if build.active_minion.is_some() && self.base_damages.is_some() {
+                TagMask::SECONDARY
+            } else {
+                TagMask::ATTACK
+            }
+        } else if self.is_spell {
+            TagMask::SPELL | TagMask::AREA
+        } else {
+            TagMask::ATTACK | TagMask::MELEE
+        };
+        let mut ctx = actor | style;
+        if self.commanded {
+            ctx |= TagMask::COMMAND;
+        }
+        ctx
+    }
+
     pub(crate) fn max_life(&self, mv: super::ModView<'_>, ctx: TagMask) -> f64 {
+        if self.is_squire {
+            // Squire Strength grants no Life. Toughness replaces increases and reductions only.
+            if self.life_to_toughness_pct == 0. {
+                return mv.eval(ModKey::Life, ctx, self.base_life).max(0.);
+            }
+            let (flat, _, more, override_life, total) = mv.agg(ModKey::Life, ctx);
+            return (override_life.unwrap_or((self.base_life + flat) * more) + total).max(0.);
+        }
         let strength = mv.eval(ModKey::Strength, ctx, 0.).max(0.);
         mv.eval(ModKey::Life, ctx, self.base_life.max(0.) + strength * 2.)
             .max(0.)
+    }
+
+    fn damage_taken(&self, mv: super::ModView<'_>, life_ctx: TagMask, ctx: TagMask) -> f64 {
+        let taken =
+            mv.mult(ModKey::DamageTaken, ctx) * (1. + self.damage_taken_final_pct / 100.).max(0.);
+        if self.life_to_toughness_pct == 0. {
+            return taken;
+        }
+        let inc = mv.inc(ModKey::Life, life_ctx);
+        let toughness = inc * self.life_to_toughness_pct / 10_000.;
+        if toughness >= 0. {
+            taken / (1. + toughness)
+        } else {
+            taken * (1. - toughness)
+        }
     }
 
     pub(crate) fn resist(&self, mv: super::ModView<'_>, actor: TagMask, dt: DamageType) -> f64 {
@@ -115,9 +175,8 @@ impl MinionSpec {
 
     pub(crate) fn life_regen(&self, mv: super::ModView<'_>, actor: TagMask, max_life: f64) -> f64 {
         let regen = max_life * mv.eval(ModKey::LifeRegenPct, actor, 0.) / 100.;
-        (mv.eval(ModKey::LifeRegen, actor, regen).max(0.)
-            * mv.mult(ModKey::RecoveryRate, actor | TagMask::LIFE))
-        .max(0.)
+        mv.eval_regen(ModKey::LifeRegen, actor, TagMask::LIFE, regen)
+            .max(0.)
     }
 
     pub(crate) fn settle_infernal_legion(
@@ -134,7 +193,11 @@ impl MinionSpec {
             let degen = max_life
                 * (self_fire / 100.)
                 * (1. - fire_res / 100.).max(0.)
-                * mv.mult(ModKey::DamageTaken, actor | TagMask::FIRE | TagMask::DOT);
+                * self.damage_taken(
+                    mv,
+                    self.skill_context(build, actor),
+                    actor | TagMask::FIRE | TagMask::DOT,
+                );
             put("minion_self_fire_degen", degen);
         }
         let legion_pct = mv.eval(ModKey::InfernalLegionLifePct, actor | TagMask::FIRE, 0.);
@@ -153,6 +216,41 @@ impl MinionSpec {
         }
     }
 
+    pub(crate) fn settle_instability(
+        &self,
+        mv: super::ModView<'_>,
+        build: &BuildSpec,
+        actor: TagMask,
+        max_life: f64,
+        mut put: impl FnMut(&'static str, f64),
+    ) {
+        let pct = mv.base(
+            ModKey::MinionInstabilityPct,
+            actor | TagMask::FIRE | TagMask::AREA,
+        );
+        if pct <= 0. || max_life <= 0. {
+            return;
+        }
+        let exp_ctx = actor | TagMask::AREA | TagMask::SECONDARY;
+        let base_dmgs = [0., max_life * (pct / 100.), 0., 0., 0.];
+        let post_dmgs = mv.conversions(exp_ctx, true).map_or(base_dmgs, |table| {
+            super::hit::apply_conversion_and_gain(base_dmgs, &table)
+        });
+        let blocked = mv.prohibited_damage(exp_ctx);
+        let (mut dealt, ..) = super::hit::DamageTaken::new(0., 1., 0., false);
+        for dt in DamageType::ALL {
+            let base = post_dmgs[dt.idx()];
+            if base <= 0. || TagMask::damage_ctx(dt).intersects(blocked) {
+                continue;
+            }
+            let amount = base * mv.hit_damage_mult(exp_ctx | TagMask::damage_ctx(dt), 0.);
+            dealt.draw(dt, amount, amount, 0., false);
+            dealt.mitigate(mv, build, exp_ctx, dt, 0., 0.);
+        }
+        put("minion_instability_life_pct", pct);
+        put("minion_instability_hit", dealt.expected(|v| v.iter().sum()));
+    }
+
     pub(crate) fn settle_defences(
         &self,
         mv: super::ModView<'_>,
@@ -160,6 +258,31 @@ impl MinionSpec {
         actor: TagMask,
         mut put: impl FnMut(&'static str, f64),
     ) {
+        // The pack does not supply base mana regeneration or ailment thresholds.
+        // Keep their multipliers separate from the known flat amount granted.
+        for (name, key, tag) in [
+            ("minion_mana_regen_mult", ModKey::ManaRegen, actor),
+            ("minion_stun_threshold_mult", ModKey::StunThreshold, actor),
+            (
+                "minion_ailment_threshold_mult",
+                ModKey::AilmentThreshold,
+                actor,
+            ),
+            (
+                "minion_self_ailment_duration_mult",
+                ModKey::SelfAilmentDuration,
+                actor | TagMask::AILMENT,
+            ),
+        ] {
+            let factor = mv.mult(key, tag);
+            if factor != 1. {
+                put(name, 100. * factor);
+            }
+        }
+        let extra_mana = mv.eval(ModKey::ManaRegen, actor, 0.);
+        if extra_mana != 0. {
+            put("minion_added_mana_regen", extra_mana);
+        }
         let ally_armour = if mv.receives_presence() {
             build.ally_armour
         } else {
@@ -232,6 +355,33 @@ impl super::ModView<'_> {
                 put(name, pct.min(100.));
             }
         }
+        let rage_on_hit = self.rage_on_hit(ctx);
+        if rage_on_hit > 0. {
+            put("minion_rage_on_hit", rage_on_hit);
+        }
+    }
+
+    pub(crate) fn report_minion_armour_break(
+        self,
+        ctx: TagMask,
+        dealt_break: Option<f64>,
+        mut put: impl FnMut(&'static str, f64),
+    ) {
+        let break_mult = self.armour_break_mult(ctx);
+        let break_on_hit = dealt_break
+            .unwrap_or_else(|| self.base(ModKey::ArmourBreakAmount, ctx).max(0.) * break_mult);
+        if break_mult != 1.
+            && (break_on_hit > 0.
+                || self
+                    .entries(ModKey::ArmourBreakAmount, ctx)
+                    .next()
+                    .is_some())
+        {
+            put("minion_armour_break_mult", 100. * break_mult);
+        }
+        if break_on_hit > 0. {
+            put("minion_armour_break_on_hit", break_on_hit);
+        }
     }
 
     /// Grants to one nearby ally, before that ally's own stats and modifiers.
@@ -285,24 +435,25 @@ pub(super) fn has_minion_duration(
     effects: &[(crate::SlotKind, u8, usize, crate::BoundEffect)],
 ) -> bool {
     build.minion.as_ref().is_some_and(|m| {
-        effects.iter().any(|(_, flags, _, bound)| {
-            matches!(
-                bound.op,
-                crate::rules::EffectOp::Mod {
-                    target,
-                    key: ModKey::SkillDuration,
-                    mode: crate::AggMode::Base,
-                    ..
-                } if target == TargetSel::Minion
-                    || (flags & (super::PKT_PLAYER | super::PKT_MINION) == super::PKT_MINION)
-                    || (!m.is_secondary
-                        && (flags & super::PKT_SKILL_SRC != 0)
-                        && bound
-                            .slot_values
-                            .iter()
-                            .any(|s| s.stat_id == "base_skill_effect_duration"))
-            )
-        })
+        m.mana_wave.is_some()
+            || effects.iter().any(|(_, flags, _, bound)| {
+                matches!(
+                    bound.op,
+                    crate::rules::EffectOp::Mod {
+                        target,
+                        key: ModKey::SkillDuration,
+                        mode: crate::AggMode::Base,
+                        ..
+                    } if target == TargetSel::Minion
+                        || (flags & (super::PKT_PLAYER | super::PKT_MINION) == super::PKT_MINION)
+                        || (!m.is_secondary
+                            && (flags & super::PKT_SKILL_SRC != 0)
+                            && bound
+                                .slot_values
+                                .iter()
+                                .any(|s| s.stat_id == "base_skill_effect_duration"))
+                )
+            })
     })
 }
 
@@ -315,23 +466,6 @@ pub(super) fn evaluate_minion(
 ) -> MinionSummary {
     let Some(m) = &build.minion else {
         return MinionSummary::default();
-    };
-    let style = if !m.skill_types.is_empty() {
-        let mask = super::skill_types_to_mask(&m.skill_types);
-        let need = !mask.intersects(TagMask::ATTACK | TagMask::SPELL);
-        mask | if !need {
-            TagMask::NONE
-        } else if m.is_spell {
-            TagMask::SPELL
-        } else if build.active_minion.is_some() && m.base_damages.is_some() {
-            TagMask::SECONDARY
-        } else {
-            TagMask::ATTACK
-        }
-    } else if m.is_spell {
-        TagMask::SPELL | TagMask::AREA
-    } else {
-        TagMask::ATTACK | TagMask::MELEE
     };
     // A manually supplied untyped actor is the combined minion/companion preview.
     let companion = m.is_squire
@@ -347,13 +481,19 @@ pub(super) fn evaluate_minion(
     } else {
         TagMask::MINION
     };
-    let mut base_ctx = actor | style;
-    if m.commanded {
-        base_ctx |= TagMask::COMMAND;
-    }
+    let base_ctx = m.skill_context(build, actor);
     let mv = actors.mods.view(TargetSel::Minion, snap);
     let ev = mv.for_target(TargetSel::Enemy);
     let max_life = m.max_life(mv, base_ctx);
+    if m.is_squire {
+        let added = mv.eval(ModKey::Strength, base_ctx, 0.);
+        if added != 0. {
+            report.insert("squire_added_strength".into(), added);
+        }
+    }
+    mv.report_ground(base_ctx, |name, value| {
+        report.insert(format!("minion_{name}"), value);
+    });
     let mut multiplier = |stat: &str, value| {
         if value != 100. {
             report.insert(format!("minion_{stat}_mult"), value);
@@ -362,7 +502,7 @@ pub(super) fn evaluate_minion(
     let movement = mv.mult(ModKey::MovementSpeed, actor | TagMask::MOVE);
     multiplier("movement_speed", movement * 100.);
     multiplier("area", mv.mult(ModKey::AreaOfEffect, base_ctx) * 100.);
-    multiplier("damage_taken", mv.mult(ModKey::DamageTaken, actor) * 100.);
+    multiplier("damage_taken", m.damage_taken(mv, base_ctx, actor) * 100.);
     for (name, kind) in [
         ("stun_buildup", TagMask::STUN),
         ("pin_buildup", TagMask::PIN),
@@ -381,6 +521,30 @@ pub(super) fn evaluate_minion(
     m.settle_infernal_legion(mv, build, actor, max_life, |name, val| {
         report.insert(name.into(), val);
     });
+    if !crate::resolve::has_ci(&build.active_skill_types, "MinionsAreUndamagable") {
+        m.settle_instability(mv, build, actor, max_life, |name, val| {
+            report.insert(name.into(), val);
+        });
+    }
+    if let Some((radius_dm, dur_ms)) = m.mana_wave {
+        let rate = mv
+            .for_target(TargetSel::Player)
+            .base(ModKey::ManaWaveRegenPct, TagMask::NONE);
+        // The monster grants the wave geometry and duration independently of the summon's regen roll.
+        let wave_area = mv.mult(ModKey::AreaOfEffect, actor | TagMask::SPELL | TagMask::AREA);
+        let wave_dur = mv.mult(ModKey::SkillDuration, actor | TagMask::SPELL);
+        report.insert(
+            "mana_wave_radius_m".into(),
+            super::area_radius(radius_dm, wave_area),
+        );
+        report.insert(
+            "mana_wave_duration_seconds".into(),
+            dur_ms * wave_dur / 1000.,
+        );
+        if rate > 0. {
+            report.insert("mana_wave_mana_regen_rate_pct".into(), rate);
+        }
+    }
     m.settle_defences(mv, build, actor, |name, val| {
         report.insert(name.into(), val);
     });
@@ -490,6 +654,12 @@ pub(super) fn evaluate_minion(
         }
     }
     if !m.deals_no_damage {
+        let dealt_break = mv
+            .armour_break(base_ctx, &super::LocalWeaponMods::default(), &dealt)
+            .0;
+        mv.report_minion_armour_break(base_ctx, Some(dealt_break), |name, val| {
+            report.insert(name.into(), val);
+        });
         let (explode_pct, explode_life) = mv.on_kill_explosions();
         if explode_pct > 0. {
             report.insert("minion_explode_on_kill_pct".into(), explode_pct);
@@ -498,6 +668,9 @@ pub(super) fn evaluate_minion(
     }
 
     let mut aps = base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);
+    if aps > 0.0 && m.added_attack_time_ms > 0.0 {
+        aps = 1.0 / (1.0 / aps + m.added_attack_time_ms / 1000.0);
+    }
     if aps > 0.0
         && let Some(cd_ms) = m.cooldown_ms.filter(|&c| c > 0.0)
     {

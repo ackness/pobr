@@ -3,10 +3,10 @@ import { AlertTriangleIcon, ArrowUpRightIcon, CheckCircle2Icon } from "lucide-re
 import { Badge } from "../../components/ui/Badge";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
-import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
-import { sourceToRoute } from "../../engine/routes";
+import { coverageCounts, coverageEntries, coverageTone, formatCoverageLabel, type LedgerEntry } from "../../engine/coverage";
+import { sourceToRoute, type CoverageFilter } from "../../engine/routes";
 import { formatMetricValue } from "../../engine/format";
-import { METRIC_GROUPS, type UnsupportedEntry } from "../../engine/types";
+import { METRIC_GROUPS } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { RawBuildPanel } from "../json/RawBuildPanel";
 import { MetricPin } from "../results/ResultsRail";
@@ -21,21 +21,26 @@ const filters = {
   live: "calcs.filterLive",
   complex: "calcs.filterComplex",
   deferred: "calcs.filterDeferred",
+  inactive: "results.inactiveSlots",
   combat: "calcs.filterCombat",
   flask: "calcs.filterFlaskCharm",
   buff: "calcs.filterBuffs",
   parse: "calcs.filterParse",
 } as const;
-type CoverageFilter = keyof typeof filters;
-type LedgerEntry = UnsupportedEntry & { excluded: boolean };
 
-function category({ reason, stat_id, excluded }: LedgerEntry): CoverageFilter {
+function category({ reason, stat_id, bucket }: LedgerEntry): CoverageFilter {
+  if (bucket === "inactive") return "inactive";
   if (reason.startsWith("missing_scenario_input:")) return "input";
   if (reason === "in_game_random_effect") return "live";
   if (reason === "complex_mechanic") return "complex";
-  if (excluded || reason === "unmodeled_alternate_tree") return "deferred";
-  if (reason.startsWith("unmodeled_buff_") || reason === "unmodeled_curse_stat" || reason === "conflicting_duplicate_buff") return "buff";
-  if (reason === "unmatched_item_line" || reason === "ambiguous_item_line") return "parse";
+  if (bucket === "excluded" || reason === "unmodeled_alternate_tree") return "deferred";
+  if (
+    reason.startsWith("unmodeled_buff_") ||
+    reason === "unmodeled_curse_stat" ||
+    reason === "conflicting_duplicate_buff" ||
+    reason === "duplicate_global_support"
+  ) return "buff";
+  if (reason === "unmatched_item_line" || reason === "ambiguous_item_line" || reason === "ambiguous_base_item") return "parse";
   return /flask|charm|^local_(max_)?charges/i.test(stat_id) || reason.includes("flask") ? "flask" : "combat";
 }
 
@@ -79,10 +84,7 @@ export function CalcsPanel() {
 
   const issues = useMemo(() => {
     const groups = new Map<CoverageFilter, LedgerEntry[]>();
-    const all: LedgerEntry[] = [
-      ...(gate?.unsupported ?? []).map((u) => ({ ...u, excluded: false })),
-      ...(gate?.excluded ?? []).map((u) => ({ ...u, excluded: true })),
-    ];
+    const all = coverageEntries(gate);
     groups.set("all", all);
     for (const issue of all) {
       const key = category(issue);
@@ -91,7 +93,7 @@ export function CalcsPanel() {
     }
     return groups;
   }, [gate]);
-  const filteredUnsupported = (issues.get(covFilter) ?? []).filter(({ stat_id, instance_id, reason }) =>
+  const filteredEntries = (issues.get(covFilter) ?? []).filter(({ stat_id, instance_id, reason }) =>
     !q || [stat_id, instance_id, reason].some((s) => s.toLowerCase().includes(q)));
 
   const filteredSkillStats = useMemo(() => {
@@ -191,7 +193,7 @@ export function CalcsPanel() {
 
       {tab === "coverage" && gate ? (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 max-w-2xl">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 max-w-3xl">
             <div className="surface-card p-3 text-center">
               <div className="text-xs text-muted">{t("results.modeledSlots")}</div>
               <div className="text-xl font-semibold text-positive tabular-nums mt-1">
@@ -202,6 +204,12 @@ export function CalcsPanel() {
               <div className="text-xs text-muted">{t("results.noCombatSlots")}</div>
               <div className="text-xl font-semibold text-fg tabular-nums mt-1">
                 {gate.no_combat_slots}
+              </div>
+            </div>
+            <div className="surface-card p-3 text-center">
+              <div className="text-xs text-muted">{t("results.inactiveSlots")}</div>
+              <div className="text-xl font-semibold text-fg-subtle tabular-nums mt-1">
+                {counts.inactive}
               </div>
             </div>
             <div className="surface-card p-3 text-center">
@@ -244,7 +252,7 @@ export function CalcsPanel() {
           </div>
 
           <section className="surface-card overflow-hidden">
-            {filteredUnsupported.length === 0 ? (
+            {filteredEntries.length === 0 ? (
               <p className="text-xs text-muted p-4">{t("results.noUnsupported")}</p>
             ) : (
               <div className="overflow-x-auto max-h-[34rem] overflow-y-auto">
@@ -260,14 +268,14 @@ export function CalcsPanel() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border font-mono text-[0.6875rem]">
-                    {filteredUnsupported.map((u, i) => {
+                    {filteredEntries.map((u, i) => {
                       const src = labels.index?.byInstance.get(u.instance_id);
                       const dest = sourceToRoute(src, u.instance_id);
                       return (
                         <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
                           <td className="px-3 text-fg wrap-anywhere">{u.stat_id}</td>
                           <td className="px-3 text-right tabular-nums text-primary">{u.value}</td>
-                          <td className={`min-w-28 px-3 font-sans wrap-anywhere ${u.excluded ? "text-fg-subtle" : "text-warning"}`}>
+                          <td className={`min-w-28 px-3 font-sans wrap-anywhere ${u.bucket !== "unsupported" ? "text-fg-subtle" : "text-warning"}`}>
                             {labels.reason(u.reason)}
                           </td>
                           <td

@@ -14,6 +14,29 @@ use crate::types::DamageType as D;
 // All parameters of a linked effect must come from the same support instance.
 #[rustfmt::skip]
 fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
+    let movement = V::MetresMovedSinceLastUse;
+    let rate = "support_static_charge_charge_gain_per_metre";
+    reg.require_input(rate, movement);
+    let charged = |per_slot, step| ValueExpr::PerResourceStep {
+        per_slot, rate_slot: 0, cap_slot: 1, step, var: movement,
+    };
+    let projectile = TM::PROJECTILE | TM::ATTACK;
+    reg.register_multi(
+        vec![
+            rate.into(),
+            "support_static_charge_maximum_charge".into(),
+            "support_static_charge_%_damage_gained_as_lightning_per_10_charge".into(),
+            "support_static_charge_X_chains_per_40_charge".into(),
+        ],
+        vec![
+            EffectOp::ConvertOrGain {
+                target: T::SupportedSkill, req: projectile, exc: TM::NONE,
+                from: None, to: D::Lightning, expr: charged(2, 10),
+                is_gain: true, window_ms: None, tags: vec![],
+            },
+            modifier(T::SupportedSkill, K::ProjectileChains, FLAT, projectile, TM::NONE, charged(3, 40), vec![]),
+        ],
+    )?;
     let cap = "skill_maximum_number_of_combo_stacks";
     reg.require_input(cap, V::Combo);
     bundle(reg, T::BuffOwner, &[
@@ -32,6 +55,10 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ("support_medveds_felling_gain_x%_of_maximum_rage_on_melee_hit", K::GainOnHit, PERCENT, TM::MELEE | TM::RAGE, [paid, percent(SR::MaxRage)]),
     ])?;
     let mut group = |fields: &[Field<'_>]| bundle(reg, T::SupportedSkill, fields);
+    group(&[
+        ("chilling_ice_freezing_area_base_radius", K::GroundRadius, FLAT, TM::FREEZE, None),
+        ("chilling_ice_create_chilled_ground_on_freeze_base_duration_ms", K::GroundDuration, MILLISECONDS, TM::FREEZE, None),
+    ])?;
     group(&[
         ("support_combo_finisher_required_number_of_combo_stacks", K::UseThreshold, FLAT, TM::COMBO, None),
         ("support_combo_finisher_damage_+%_final", K::Damage, MORE, TM::COMBO, None),
@@ -169,6 +196,32 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
                 window_ms: None,
                 tags: vec![],
             },
+        ],
+    )?;
+    reg.register_multi(
+        vec![
+            "twister_consumes_wind_storm".into(),
+            "twister_damage_+%_final_per_whirling_slash_stage".into(),
+        ],
+        vec![
+            modifier(
+                T::SupportedSkill,
+                K::ExtraProjectiles,
+                FLAT,
+                TM::PROJECTILE,
+                TM::NONE,
+                ValueExpr::Slot(0),
+                vec![Tag::per_var(V::WhirlwindStages, 1.)],
+            ),
+            modifier(
+                T::SupportedSkill,
+                K::Damage,
+                MORE,
+                TM::PROJECTILE,
+                TM::NONE,
+                ValueExpr::Slot(1),
+                vec![Tag::per_var(V::WhirlwindStages, 1.)],
+            ),
         ],
     )
 }
@@ -310,6 +363,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     }
     #[rustfmt::skip]
     reg_all(reg, T::SupportedSkill, &[
+        ("surpassing_chance_x%_to_gain_endurance_charge_per_monster_power_on_heavy_stun", K::Charge(crate::rules::Charge::EndurancePerPowerOnHeavyStun), PERCENT, TM::NONE),
         (crate::resolve::COMBO_COST, K::UseThreshold, FLAT, TM::COMBO),
         ("gain_X_flask_and_charm_charges_on_kill", K::ItemChargesOnKill, FLAT, TM::NONE),
         ("gain_X_flask_and_charm_charges_after_4_seconds_after_on_kill", K::DelayedItemChargesOnKill, FLAT, TM::NONE),
@@ -338,6 +392,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("base_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
         ("base_secondary_skill_effect_duration", K::SkillDuration, MILLISECONDS, TM::NONE),
         ("base_skill_detonation_time", K::DetonationTime, MILLISECONDS, TM::NONE),
+        ("support_fast_forward_detonation_time_+%_final", K::DetonationTime, MORE, TM::NONE),
+        ("support_short_fuse_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("active_skill_impale_magnitude_+%_final", K::ImpaleMagnitude, MORE, TM::NONE),
         ("support_retreating_assault_melee_damage_+%_final", K::Damage, MORE, TM::MELEE),
         // PoE2 Tectonic Slams scopes both Aftershock area and damage strictly to Supported Slams.
@@ -359,6 +415,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("restore_%_life_on_skill_use_per_1000_ms_cooldown", K::LifeOnCooldown, PERCENT, TM::NONE),
         ("support_uhtreds_chalice_buff_on_skill_use_duration_ms_per_1000_ms_cooldown", K::NamedBuffDuration(NB::OverflowingChalice), MILLISECONDS, TM::NONE),
         ("trigger_meta_gem_damage_+%_final", K::Damage, MORE, TM::NONE),
+        ("skill_maximum_energy_+%", K::InvocationCapacity, INC, TM::INVOCATION),
         ("support_decay_decay_inflicted_+%_final", K::Decay, MORE, TM::NONE),
         ("base_decay_to_inflict_per_minute", K::Decay, PER_MINUTE, TM::DOT),
         ("support_pinpoint_critical_strike_chance_+%_final", K::CritChance, MORE, TM::NONE),
@@ -378,6 +435,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_ignite_proliferation_radius", K::IgniteSpreadRadius, FLAT, TM::IGNITE),
         ("skill_count_as_consuming_darkness_amount_+%_final", K::DarknessConsumed, MORE, TM::NONE),
         ("support_hypothermia_hit_damage_freeze_multiplier_+%_final", K::Buildup, MORE, TM::FREEZE),
+        ("support_overpower_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_overpower_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
         ("support_brink_hit_damage_stun_multiplier_+%_final", K::Buildup, MORE, TM::STUN),
         ("base_number_of_fissures", K::BaseFissures, FLAT, TM::FISSURE),
@@ -388,6 +446,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("generic_knockback_distance_limit", K::KnockbackLimit, (M::Base, U::Decimetres), TM::NONE),
         ("lightning_arrow_maximum_number_of_extra_targets", K::LightningArrowTargets, FLAT, TM::PROJECTILE),
         ("melee_strike_bonus_attack_distance", K::MeleeRange, FLAT, TM::MELEE),
+        ("main_hand_weapon_range_+", K::MeleeRange, FLAT, TM::MAIN_HAND),
         ("support_arms_length_knockback_distance_+%_final", K::KnockbackDistance, MORE, TM::NONE),
         ("support_focus_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
         ("support_ritual_curse_curse_delay_+%_final", K::CurseDelay, MORE, TM::CURSE),
@@ -442,6 +501,37 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("cannot_consume_infusions", K::Flag(F::CannotConsumeInfusion), FLAG, TM::NONE),
     ])?;
     reg.register_single(
+        "earthshatter_damage_+%_final_per_spike",
+        vec![mt(
+            T::SupportedSkill,
+            K::HitDamage,
+            MORE,
+            TM::SLAM | TM::FISSURE,
+            vec![Tag::per_var(V::EarthenPillars, 1.)],
+        )],
+    )?;
+    for (id, var) in [
+        (
+            "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_4_seconds",
+            V::CrossbowBoltsReloadedLastFourSeconds,
+        ),
+        (
+            "support_damage_+%_final_per_crossbow_bolt_reloaded_in_past_8_seconds",
+            V::CrossbowBoltsReloadedLastEightSeconds,
+        ),
+    ] {
+        reg.register_single(
+            id,
+            vec![mt(
+                T::SupportedSkill,
+                K::Damage,
+                MORE,
+                TM::CROSSBOW,
+                vec![Tag::per_var(var, 1.)],
+            )],
+        )?;
+    }
+    reg.register_single(
         "lose_%_of_life_es_and_mana_when_skill_is_used",
         vec![
             mt(
@@ -474,6 +564,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("all_damage_gained_as_cold_instead", K::Flag(F::GainAllAsColdInstead), FLAG, TM::NONE),
         ("hits_ignore_enemy_elemental_resistances", K::Flag(F::IgnoreEnemyRes), FLAG, TM::ELEM),
         ("base_number_of_projectiles", K::BaseProjectiles, FLAT, TM::NONE),
+        ("twister_%_chance_for_additional_twister", K::ExtraProjectileChance, PERCENT, TM::PROJECTILE),
         ("number_of_additional_projectiles", K::ExtraProjectiles, FLAT, TM::NONE),
         ("number_of_chains", K::ProjectileChains, FLAT, TM::PROJECTILE),
         ("demon_form_grants_cast_speed_+%", K::Speed, INC, TM::SPELL),
@@ -491,6 +582,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("minion_fire_damage_%_of_maximum_life_taken_per_minute", K::MinionSelfFireTakenPct, PER_MINUTE, TM::MINION | TM::FIRE),
         ("support_minions_ignite_for_%_max_life", K::InfernalLegionLifePct, PERCENT, TM::MINION | TM::FIRE),
         ("infernal_legion_minion_burning_effect_radius", K::InfernalLegionRadius, FLAT, TM::MINION | TM::AREA),
+        ("explode_on_low_life_%_maximum_life_to_deal", K::MinionInstabilityPct, PERCENT, TM::MINION | TM::FIRE | TM::AREA),
     ])?;
     #[rustfmt::skip]
     reg_all(reg, T::Enemy, &[
@@ -524,8 +616,24 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("active_skill_damage_+%_final_while_dual_wielding", K::Damage, MORE, TM::NONE, C::DualWielding),
         ("active_skill_attack_speed_+%_final_while_dual_wielding", K::Speed, MORE, TM::ATTACK, C::DualWielding),
     ])?;
+    // The fissure expires more slowly. This scales duration by the inverse rate.
+    reg.register_single(
+        "entangle_duration_speed_+%_when_wet",
+        vec![modifier(
+            T::SupportedSkill,
+            K::SkillDuration,
+            MORE,
+            TM::PLANT,
+            TM::NONE,
+            ValueExpr::DurationFromExpiryRate(0),
+            vec![C::PlantOvergrown.into()],
+        )],
+    )?;
     #[rustfmt::skip]
     reg_tagged(reg, T::SupportedSkill, &[
+        ("plant_skill_damage_+%_final_when_wet", K::Damage, MORE, TM::PLANT, C::PlantOvergrown),
+        ("vine_arrow_area_of_effect_+%_final_when_wet", K::AreaOfEffect, MORE, TM::PLANT, C::PlantOvergrown),
+        ("awakened_forest_area_of_effect_+%_final_when_wet", K::AreaOfEffect, MORE, TM::PLANT, C::PlantOvergrown),
         ("support_steadfast_stun_threshold_+%_final_while_channelling", K::StunThreshold, MORE, TM::NONE, C::Channelling),
         ("support_steadfast_ailment_threshold_+%_final_while_channelling", K::AilmentThreshold, MORE, TM::NONE, C::Channelling),
         ("empowered_skills_treat_enemy_resistances_as_negated_on_elemental_damage_hit_%_chance", K::InvertResChance, PERCENT, TM::ELEM, C::EmpoweredAttack),
@@ -533,6 +641,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_executioner_damage_vs_enemies_on_low_life_+%_final", K::HitDamage, MORE, TM::NONE, C::EnemyLowLife),
         ("culling_strike_vs_rare_or_unique_enemy", K::Flag(F::CullingStrike), FLAG, TM::NONE, C::EnemyRareOrUnique),
         ("support_culling_strike_threshold_+%_on_cull_for_seconds_from_code", K::CullThreshold, INC, TM::NONE, C::Within(V::SecondsSinceSupportedCull, 20)),
+        ("active_skill_damage_+%_final_vs_fully_broken_armour", K::Damage, MORE, TM::NONE, C::EnemyArmourBroken),
         ("support_morrigans_refuge_damage_+%_final_vs_frozen_enemies", K::Damage, MORE, TM::NONE, C::EnemyFrozen),
         ("support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies", K::HitDamage, MORE, TM::NONE, C::EnemyIsolated),
         ("support_spell_damage_+%_final_while_above_90%_maximum_mana", K::Damage, MORE, TM::SPELL, C::Above90PctMana),
@@ -660,6 +769,20 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     ] {
         reg.register_single(id, vec![mflag(T::SupportedSkill, flag, TM::STORM)])?;
     }
+    reg.register_single(
+        "nova_skills_cast_at_target_location",
+        vec![mflag(T::SupportedSkill, F::NovaTargetsLocation, TM::NOVA)],
+    )?;
+    reg.register_single(
+        "freeze_applies_%_physical_damage_taken_as_armour_break",
+        vec![mt(
+            T::BuffOwner,
+            K::ArmourBreakFromDamage,
+            PERCENT,
+            TM::PHYS,
+            vec![C::EnemyFrozen.into(), C::EnemyFrozenByBrittleArmour.into()],
+        )],
+    )?;
     reg.register_single(
         "active_skill_damage_+%_final_while_dual_wielding_when_ambushing",
         vec![

@@ -176,7 +176,19 @@ pub(crate) fn register(reg: &mut BindingRegistry) -> Result<(), String> {
                 (&format!("{name}_damage_taken_goes_to_life_over_4_seconds_%"), K::LifeRecoup, PERCENT, req),
                 (&format!("life_leech_also_recovers_based_on_{name}_damage"), K::Flag(F::Contributes), FLAG, TM::LIFE | req),
             ])?;
-            reg.register_single(format!("{prefix}_{name}_damage"), vec![broken(req)])?;
+            // The cold-only stat belongs to Brittle Armour, unlike the global dual-element grant.
+            let effect = if dt == D::Cold {
+                mt(
+                    T::BuffOwner,
+                    K::Flag(F::BrokenArmourHits),
+                    FLAG,
+                    req,
+                    vec![C::EnemyArmourBrokenByBrittleArmour.into()],
+                )
+            } else {
+                broken(req)
+            };
+            reg.register_single(format!("{prefix}_{name}_damage"), vec![effect])?;
             reg.register_single(
                 format!("{name}_and_chaos_damage_resistance_%"),
                 [req, TM::CHAOS]
@@ -309,6 +321,7 @@ fn register_ranges(reg: &mut BindingRegistry) -> Result<(), String> {
         ("scavenged_plating_thorns_", "physical_damage", T::Player, TM::THORNS, D::Physical, vec![Tag::per_var(V::ScavengedPlatingStacks, 1.)]),
         ("thorns_", "fire_damage_per_100_life", T::Player, TM::THORNS, D::Fire, vec![per(SR::MaxLife, 100.)]),
         ("", "added_cold_damage_per_frenzy_charge", T::Player, TM::NONE, D::Cold, vec![Tag::per_var(V::FrenzyCharges, 1.)]),
+        ("", "added_fire_damage_to_attacks_per_25_strength", T::Player, TM::ATTACK, D::Fire, vec![per(SR::Strength, 25.)]),
         ("", "added_fire_damage_if_blocked_recently", T::Player, TM::NONE, D::Fire, vec![Tag::Cond(C::BlockedRecently, false)]),
         ("skill_buff_grants_jagged_edge_melee_attack_", "added_physical_damage", T::Player, TM::ATTACK | TM::MELEE, D::Physical, vec![Tag::per_var(V::JaggedEdges, 1.)]),
         ("local_display_socketed_gems_", "added_fire_damage", T::SelfItem, TM::NONE, D::Fire, vec![]),
@@ -493,8 +506,11 @@ fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
     let gains = [
         ("enemies_in_presence_non_skill_base_all_damage_%_to_gain_as_chaos", T::Enemy, TM::NONE, None, D::Chaos, when(C::EnemyInPresence)),
         ("enemies_in_presence_physical_damage_%_to_gain_as_fire", T::Enemy, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyInPresence)),
+        ("minion_physical_damage_%_to_gain_as_lightning", T::Minion, TM::MINION, Some(D::Physical), D::Lightning, vec![]),
         ("allies_in_presence_damage_%_to_gain_as_fire", T::AlliesInPresence, TM::NONE, None, D::Fire, vec![]),
         ("minions_deal_%_of_physical_damage_as_additional_chaos_damage", T::Minion, TM::MINION, Some(D::Physical), D::Chaos, vec![]),
+        ("non_skill_base_all_damage_%_to_gain_as_fire_while_on_ground_fire_burn", T::Player, TM::NONE, None, D::Fire, when(C::OnIgnitedGround)),
+        ("non_skill_base_all_damage_%_to_gain_as_fire_with_attacks_vs_burning_enemies", T::Player, TM::ATTACK, None, D::Fire, when(C::EnemyIgnited)),
         ("physical_damage_%_to_gain_as_fire_vs_heavy_stunned", T::Player, TM::NONE, Some(D::Physical), D::Fire, when(C::EnemyHeavyStunned)),
     ];
     for (id, target, req, from, to, tags) in gains {

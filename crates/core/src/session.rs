@@ -144,6 +144,7 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::EnemyLowLife,
     ConditionKey::EnemyImmobilised,
     ConditionKey::EnemyDebilitated,
+    ConditionKey::EnemyHaunted,
     ConditionKey::EnemyStunned,
     ConditionKey::EnemyElectrocuted,
     ConditionKey::SprintedRecently,
@@ -202,6 +203,8 @@ pub struct BatchEvalResult {
     /// combat history, alternate-tree jewels).
     #[serde(default)]
     pub excluded_counts: Vec<usize>,
+    #[serde(default)]
+    pub inactive_counts: Vec<usize>,
     /// New diagnostics compared by source, stat, reason and value, including duplicates.
     pub added_unsupported_counts: Vec<usize>,
 }
@@ -570,6 +573,7 @@ impl Session {
             let mut b = Cow::Borrowed(&self.build);
             self.eval_core(&mut b, metrics).0.resolved.coverage_gate
         });
+        let mut inactive_counts = Vec::with_capacity(n);
         let mut added_unsupported_counts = Vec::with_capacity(n);
         for patch_set in patches {
             let mut build = self.apply_patches(patch_set);
@@ -580,6 +584,7 @@ impl Session {
             complete.push(is_complete);
             unsupported_counts.push(gate.unsupported.len() + gate.ambiguous.len());
             excluded_counts.push(gate.excluded.len());
+            inactive_counts.push(gate.inactive.len());
             added_unsupported_counts.push(if is_complete {
                 0
             } else {
@@ -592,6 +597,7 @@ impl Session {
             complete,
             unsupported_counts,
             excluded_counts,
+            inactive_counts,
             added_unsupported_counts,
         })
     }
@@ -1262,11 +1268,13 @@ define_metrics!(
     ManaCostEfficiency = mult(K::CostEfficiency, skill | T::MANA),
     EsRechargeDelay = out.survival.es_recharge_delay,
     EsRechargeRateMult = {
-        let extra = if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {
-            player.inc(K::ManaRegen, T::NONE)
-        } else {
-            0.
-        };
+        let mut extra = 0.;
+        if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {
+            extra += player.inc(K::ManaRegen, T::NONE);
+        }
+        if player.flag(crate::FlagId::MoveSpeedToEsRecharge, T::NONE) {
+            extra += player.inc(K::MovementSpeed, T::NONE);
+        }
         100. * player.mult_with_inc(K::EsRechargeRate, T::NONE, extra)
     },
     DodgeRollSpeedMult = mult(K::DodgeRollSpeed, T::NONE),

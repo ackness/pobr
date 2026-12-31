@@ -144,13 +144,33 @@ fn minion_and_companion_stats_scale_minion_actor_without_polluting_player() {
             "allies_in_your_presence_gain_x_mana_regen_per_second_equal_to_%_of_your_maximum_mana",
             2.,
         ),
-        ("allies_in_presence_accuracy_rating", 133.),
         ("allies_in_presence_mana_regeneration_rate_+%", 50.),
         ("you_and_allies_in_presence_cast_speed_+%", 15.),
         ("allies_in_presence_stun_and_ailment_threshold_+%", 50.),
         ("allies_in_presence_all_ailment_duration_on_self_+%", -50.),
     ];
     add_passives(&mut solo, "share", &shared);
+    let mut recipient = solo.clone();
+    recipient.minion = Some(explicit_minion(100., 1.));
+    let outside = checked(eval_build(recipient.clone(), &[MinionDps]));
+    recipient.scenario.conditions.insert(HasAllyInPresence);
+    let inside = checked(eval_build(recipient, &[MinionDps]));
+    for (field, expected) in [
+        ("minion_mana_regen_mult", 150.),
+        ("minion_added_mana_regen", 15.),
+        ("minion_stun_threshold_mult", 150.),
+        ("minion_ailment_threshold_mult", 150.),
+        ("minion_self_ailment_duration_mult", 50.),
+    ] {
+        assert!(!outside.skill_use.contains_key(field));
+        approx(inside.skill_use[field], expected);
+    }
+    add_stat(
+        &mut solo,
+        "accuracy",
+        "allies_in_presence_accuracy_rating",
+        133.,
+    );
     let r = assert_values(solo, [(LifeRegen, 0.)]);
     for (k, v) in [
         ("ally_life_regen", 50.),
@@ -296,6 +316,32 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
     assert!(base[&MinionDps] > 0.0);
     assert!(base[&MinionAps] > 0.9);
 
+    let mut linked = with_support(build.clone(), "SupportRomirasRequitalPlayer");
+    let share = |b| pack_eval(b, &[MinionMaxLife, PhysMaxHit]);
+    linked.scenario.enemy_level = None;
+    assert_reason(&share(linked.clone()), "missing_companion_hit");
+    linked.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    let missing = pobr_core::ScenarioVar::MissingCompanionLifePct;
+    let full = checked(share(linked.clone()));
+    assert!(full.relevant_vars.contains(&missing));
+    approx(full.metrics[&MinionMaxLife], 1929.5 * 0.7);
+    approx(full.skill_use["companion_hit_taken"], 100.);
+    approx(full.skill_use["companion_life_recoup"], 200.);
+    let mut competing = linked.clone();
+    competing.active_buffs.push(level_20("WolfPackPlayer"));
+    link_buff(&mut competing, "WolfPackPlayer", "SupportLoyaltyPlayer");
+    let conflict = share(competing);
+    assert_reason(&conflict, "ambiguous_companion_redirect");
+    approx(conflict.metrics[&PhysMaxHit], 1000.);
+    assert!(!conflict.skill_use.contains_key("companion_hit_taken"));
+
+    set_var(&mut linked, missing, 99.);
+    let hurt = checked(share(linked));
+    let cap = 1929.5 * 0.7 * 0.01;
+    approx(hurt.skill_use["companion_hit_taken"], cap);
+    approx(hurt.skill_use["companion_life_recoup"], cap * 2.);
+    approx(hurt.metrics[&PhysMaxHit], 1000. + cap);
+
     // Allies-in-presence attack speed must boost the resolved minion actor.
     add_stat(
         &mut build,
@@ -368,6 +414,7 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
             "minions_deal_%_of_physical_damage_as_additional_chaos_damage",
             20.,
         ),
+        ("minion_physical_damage_%_to_gain_as_lightning", 15.),
         ("minions_have_%_chance_to_inflict_wither_on_hit", 10.),
         ("companion_chance_to_poison_on_hit_%", 15.),
         ("companion_onslaught_on_kill_%", 50.),
@@ -385,7 +432,7 @@ fn companion_procs_use_the_minions_eligible_hit_and_never_grant_player_buffs() {
         }
         let life = if pet { 1200. } else { 1000. };
         let expected = [
-            (MinionDps, if cold { 200. } else { 220. }),
+            (MinionDps, if cold { 200. } else { 250. }),
             (MinionMaxLife, life),
             (MinionLifeRegen, life * 0.03),
             (CombinedDps, 100.),
@@ -470,6 +517,37 @@ fn water_djinn_chills_with_cold_and_freezes_with_the_linked_chaos_gain() {
     assert!(cold > 0.);
     approx(base.skill_use["minion_chill_magnitude_hit"], cold * 3.);
     approx(base.skill_use["minion_freeze_buildup_hit"], cold * 3.);
+    let mut ice = with_support(b.clone(), "SupportEncroachingGroundPlayer");
+    let orphan = run(ice.clone());
+    assert_reason(&orphan, "unexecuted_mod_key");
+    assert!(
+        !orphan
+            .skill_use
+            .contains_key("minion_ground_radius_growth_per_s_pct")
+    );
+    link_main_support(&mut ice, "SupportChillingIcePlayer");
+    link_main_support(&mut ice, "SupportPersistentGroundPlayerTwo");
+    let ground = run(ice);
+    assert_same_unsupported(&ground, &base);
+    approx(
+        ground.skill_use["minion_chilled_ground_on_freeze_radius_m"],
+        3.,
+    );
+    approx(
+        ground.skill_use["minion_chilled_ground_on_freeze_seconds"],
+        12.,
+    );
+    approx(
+        ground.skill_use["minion_ground_radius_growth_per_s_pct"],
+        10.,
+    );
+    approx(ground.skill_use["minion_ground_radius_growth_max_pct"], 50.);
+    assert!(
+        !ground
+            .skill_use
+            .contains_key("chilled_ground_on_freeze_radius_m")
+    );
+
     let focused = run(with_support(b.clone(), "SupportElementalFocusPlayer"));
     assert_same_unsupported(&focused, &base);
     approx(focused.metrics[&MinionAvgHit], cold * 1.25);
@@ -1114,8 +1192,21 @@ Implicits: 0
     );
     approx(bare[&MinionAps], 1.2);
     approx(full[&MinionAps], 1.5);
-    // +100 Life + 40*2 Str = +180 flat Life on Squire!
-    approx(full[&MinionMaxLife] - bare[&MinionMaxLife], 180.0);
+    // The equipment grants 100 Life. Its 40 Strength belongs to the Squire's attributes.
+    approx(equipped.skill_use["squire_added_strength"], 40.);
+    approx(full[&MinionMaxLife] - bare[&MinionMaxLife], 100.);
+    approx(equipped.skill_use["minion_damage_taken_mult"], 20.);
+    let mut tough = imp.build.clone();
+    tough.level = 96;
+    add_stat(&mut tough, "size", "minions_are_gigantic", 1.);
+    for (inc, taken) in [(25., 16.), (-25., 25.)] {
+        let mut b = tough.clone();
+        add_stat(&mut b, "toughness", "companion_maximum_life_+%", inc);
+        let r = eval_pack(&pack, b, &[MinionMaxLife]);
+        // Level 95 ally life 15629, 10% base and 20% more life.
+        approx(r.metrics[&MinionMaxLife], (1562. + 100.) * 1.2);
+        approx(r.skill_use["minion_damage_taken_mult"], taken);
+    }
     // Base 30% + 30% all elem res = 60% Squire elemental resist!
     approx(bare[&MinionElemResist], 30.0);
     approx(full[&MinionElemResist], 60.0);
@@ -1192,6 +1283,18 @@ fn wolf_pack_supports_route_damage_gain_splash_maim_cull_and_infernal_legion() {
         max_life * 0.02 * 1.25 * 1.5,
     );
     approx(r_scaled.buff_stats[wolf]["pack_damage_mult"], 125. * 0.9);
+
+    let mut empty = common::skill("ArcPlayer", 20);
+    let effect = "minion_base_damaging_ailment_effect_+%";
+    add_stat(&mut empty, "passive", effect, 25.);
+    let r = checked(pack_eval(empty.clone(), &[MinionDps]));
+    assert_eq!(r.coverage_gate.inactive[0].reason, "no_active_minion");
+    empty.active_buffs.push(level_20(wolf));
+    assert_rejected_stat(
+        &pack_eval(empty, &[MinionDps]),
+        "unexecuted_mod_key",
+        effect,
+    );
 
     // Without Infernal Legion, Searing Flame's Ignite effect on Wolf Pack fails closed.
     let mut no_legion = BuildSpec {
@@ -1526,7 +1629,7 @@ fn track1c_minions_allies_and_presence_mechanics() {
     add_stat(&mut spark_squire, "m_dur", "base_minion_duration_+%", 20.);
     let ss_r = eval_pack(&pack, spark_squire, &[CombinedDps, MinionDps]);
     assert!(!ss_r.skill_use.contains_key("minion_duration_seconds"));
-    assert!(!ss_r.skill_use.contains_key("minion_damage_taken_mult"));
+    approx(ss_r.skill_use["minion_damage_taken_mult"], 20.); // Only the Squire’s native mitigation.
     assert_rejected_stat(&ss_r, "unexecuted_mod_key", "base_minion_duration_+%");
     assert_rejected_stat(
         &ss_r,
@@ -1914,5 +2017,855 @@ fn track1c_minions_allies_and_presence_mechanics() {
     approx(
         r_neg.buff_stats["WolfPackPlayer"]["minion_life_regen"],
         2739. * 0.05 * 1.2,
+    );
+}
+
+#[test]
+fn offerings_scale_duration_life_effect_area_and_two_different_offerings() {
+    let pack = load_pack();
+    let ml20 = pack
+        .monster_level(
+            pack.minion_level_scaling
+                .iter()
+                .find_map(|&(g, m)| (g == 20).then_some(m))
+                .unwrap(),
+        )
+        .unwrap();
+    let spike_life = |pct: f64| f64::from(ml20.ally_life) * pct / 100.;
+    let spell_base = Some(common::spell(&[pobr_core::DamageType::Fire], 100.));
+    let minion = Some(explicit_minion(100., 1.));
+
+    // Off-build offering modifiers stay incomplete when no Offering buff is active.
+    for stat in [
+        "offering_duration_+%",
+        "offering_life_+%",
+        "offering_spells_effect_+%",
+        "offering_area_of_effect_+%",
+        "minion_damage_+%_while_you_have_at_least_two_different_active_offerings",
+    ] {
+        let mut b = BuildSpec {
+            spell_base: spell_base.clone(),
+            minion: minion.clone(),
+            ..Default::default()
+        };
+        add_stat(&mut b, "off_build", stat, 20.);
+        assert_rejected_stat(
+            &eval_pack(&pack, b, &[MainHandAvgHit, MinionAvgHit]),
+            "unexecuted_mod_key",
+            stat,
+        );
+    }
+
+    let mut off = common::skill("ArcPlayer", 20);
+    add_passives(
+        &mut off,
+        "passives",
+        &[
+            ("offering_duration_+%", 20.),
+            ("offering_spells_effect_+%", 10.),
+        ],
+    );
+    let off = checked(eval_pack(&pack, off, &[SkillDuration]));
+    assert_eq!(off.coverage_gate.inactive.len(), 2);
+    approx(off.metrics[&SkillDuration], 100.);
+
+    // Soul Offering alone: scales spell damage, spike life, duration, and effect,
+    // grants 0% from two-different-offerings, and rejects offering_area_of_effect_+%.
+    let mut soul = BuildSpec {
+        spell_base: spell_base.clone(),
+        minion: minion.clone(),
+        active_buffs: vec![level_20("SoulOfferingPlayer")],
+        packets: vec![passive_pkt(
+            "offerings",
+            &[
+                ("offering_duration_+%", 25.),
+                ("offering_life_+%", 30.),
+                ("offering_spells_effect_+%", 20.),
+                (
+                    "minion_damage_+%_while_you_have_at_least_two_different_active_offerings",
+                    50.,
+                ),
+            ],
+        )],
+        ..Default::default()
+    };
+    let r_soul = checked(eval_pack(
+        &pack,
+        soul.clone(),
+        &[MainHandAvgHit, MinionAvgHit],
+    ));
+    // Level 20 Soul Offering = +77% spell damage; * 1.20 truncated = +92%.
+    approx(r_soul.metrics[&MainHandAvgHit], 192.);
+    approx(r_soul.metrics[&MinionAvgHit], 100.);
+    let soul_row = &r_soul.buff_stats["SoulOfferingPlayer"];
+    approx(soul_row["duration_seconds"], 7.5);
+    approx(soul_row["offering_max_life"], spike_life(18.) * 1.3);
+    approx(soul_row["offering_effect_mult"], 120.);
+
+    // A selected skill's unconsumed grant must not silently disappear into another Offering.
+    let mut isolated = soul.clone();
+    isolated.packets.push(skill_pkt(
+        "unrelated",
+        "ArcPlayer",
+        &[("offering_spells_effect_+%", 20.)],
+    ));
+    isolated.packet_targets.insert("unrelated".into(), 5);
+    let rejected = eval_pack(&pack, isolated, &[MainHandAvgHit]);
+    assert_rejected_stat(&rejected, "unexecuted_mod_key", "offering_spells_effect_+%");
+    approx(rejected.metrics[&MainHandAvgHit], 192.);
+
+    let mut soul_area = soul.clone();
+    add_stat(&mut soul_area, "area", "offering_area_of_effect_+%", 44.);
+    assert_rejected_stat(
+        &eval_pack(&pack, soul_area, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "offering_area_of_effect_+%",
+    );
+
+    // Pain Offering + Bone Offering + Area modifier: two different active offerings activate +50% minion damage.
+    soul.active_buffs = vec![
+        level_20("PainOfferingPlayer"),
+        level_20("BoneOfferingPlayer"),
+    ];
+    add_stat(&mut soul, "area", "offering_area_of_effect_+%", 44.);
+    let r_two = checked(eval_pack(&pack, soul, &[MinionAvgHit, MinionAps]));
+    // Pain Offering lv20: trunc(58 * 1.2) = 69% minion dmg, trunc(29 * 1.2) = 34% speed;
+    // plus +50% from two different active offerings -> 100 * (1 + 0.69 + 0.50) = 219.
+    approx(r_two.metrics[&MinionAvgHit], 219.);
+    approx(r_two.metrics[&MinionAps], 1.34);
+    // Bone Offering lv20: trunc(-25 * 1.2) = -30% more minion damage taken -> 70%.
+    approx(r_two.skill_use["minion_damage_taken_mult"], 70.);
+    let pain_row = &r_two.buff_stats["PainOfferingPlayer"];
+    approx(pain_row["duration_seconds"], 7.5);
+    approx(pain_row["radius_m"], 7.2);
+    approx(pain_row["offering_max_life"], spike_life(18.) * 1.3);
+    let bone_row = &r_two.buff_stats["BoneOfferingPlayer"];
+    approx(bone_row["duration_seconds"], 10.0);
+    approx(bone_row["offering_linger_seconds"], 3.75);
+    approx(bone_row["offering_hit_threshold_pct"], 5.0);
+    approx(bone_row["offering_damage_taken_more_pct"], -30.0);
+    approx(bone_row["offering_linger_damage_taken_pct"], -30.);
+    approx(bone_row["radius_m"], 2.8);
+    approx(bone_row["offering_max_life"], spike_life(35.) * 1.3);
+
+    // Bone Offering without another minion still settles its own spike and buff parameters.
+    let bone_solo = BuildSpec {
+        spell_base,
+        active_buffs: vec![level_20("BoneOfferingPlayer")],
+        ..Default::default()
+    };
+    let r_solo = checked(eval_pack(&pack, bone_solo, &[MainHandAvgHit]));
+    approx(
+        r_solo.buff_stats["BoneOfferingPlayer"]["offering_damage_taken_more_pct"],
+        -25.0,
+    );
+}
+
+#[test]
+fn wolf_pack_instability_heft_boundary_and_squire_tankiness_redirect_guard() {
+    let pack = load_pack();
+    let wolf = "WolfPackPlayer";
+    let mut b = BuildSpec {
+        active_buffs: vec![level_20(wolf)],
+        ..Default::default()
+    };
+    link_buff(&mut b, wolf, "SupportMinionInstabilityPlayer");
+    let r_base = checked(eval_pack(&pack, b.clone(), &[MaxLife]));
+    let row = &r_base.buff_stats[wolf];
+    let life = row["minion_max_life"];
+    approx(row["minion_instability_life_pct"], 15.);
+    approx(row["minion_instability_hit"], life * 0.15);
+
+    // Feeding Frenzy II (+35% more minion damage) scales the Fire explosion hit; 50% enemy Fire resist halves it.
+    let mut scaled = b.clone();
+    link_buff(&mut scaled, wolf, "SupportFeedingFrenzyPlayerTwo");
+    scaled.scenario.enemy_resists = [0., 50., 0., 0., 0.];
+    let r_scaled = checked(eval_pack(&pack, scaled, &[MaxLife]));
+    approx(
+        r_scaled.buff_stats[wolf]["minion_instability_hit"],
+        life * 0.15 * 1.35 * 0.5,
+    );
+
+    // Brutality II grants +30% extra Phys and -50% less Elemental: 0.50 Fire + 0.30 Phys = 0.80x.
+    let mut brutal = b.clone();
+    link_buff(&mut brutal, wolf, "SupportBrutalityPlayerTwo");
+    let r_brutal = checked(eval_pack(&pack, brutal, &[MaxLife]));
+    approx(
+        r_brutal.buff_stats[wolf]["minion_instability_hit"],
+        life * 0.15 * 0.8,
+    );
+
+    // Active damageable minion executes Minion Instability; undamageable minion fails closed.
+    let mut active = BuildSpec {
+        minion: Some(MinionSpec {
+            base_life: 2000.,
+            ..explicit_minion(100., 1.)
+        }),
+        ..Default::default()
+    };
+    add_stat(
+        &mut active,
+        "instability",
+        "explode_on_low_life_%_maximum_life_to_deal",
+        15.,
+    );
+    let r_active = checked(eval_pack(&pack, active.clone(), &[MinionMaxLife]));
+    approx(r_active.skill_use["minion_instability_life_pct"], 15.);
+    approx(r_active.skill_use["minion_instability_hit"], 300.);
+
+    active
+        .active_skill_types
+        .push("MinionsAreUndamagable".into());
+    assert_rejected_stat(
+        &eval_pack(&pack, active, &[MinionMaxLife]),
+        "unexecuted_mod_key",
+        "explode_on_low_life_%_maximum_life_to_deal",
+    );
+
+    // WolfPack + Heft stays unmodeled until MonsterTypes.DamageSpread is exported in the locked pack.
+    let mut heft = BuildSpec {
+        active_buffs: vec![level_20(wolf)],
+        ..Default::default()
+    };
+    link_buff(&mut heft, wolf, "SupportHeftPlayer");
+    assert_rejected_stat(
+        &eval_pack(&pack, heft, &[MaxLife]),
+        "unmodeled_buff_support",
+        "support_heft_maximum_physical_damage_+%_final",
+    );
+
+    // Squire diverts combined_life_+% to monster_difficulty_tankiness_+%, so companion redirect stays incomplete.
+    let mut squire = BuildSpec {
+        has_squire: true,
+        level: 80,
+        ..Default::default()
+    };
+    squire.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    add_stat(
+        &mut squire,
+        "captivating",
+        "companion_takes_%_damage_before_you",
+        5.,
+    );
+    let r_sq = eval_pack(&pack, squire, &[PhysMaxHit, MinionMaxLife]);
+    assert_rejected_stat(
+        &r_sq,
+        "unmodeled_companion_redirect",
+        "companion_takes_%_damage_before_you",
+    );
+    assert!(!r_sq.skill_use.contains_key("companion_hit_taken"));
+}
+
+#[test]
+fn water_djinn_mana_wave_sacrifice_and_grim_feast() {
+    let pack = load_pack();
+    // 1. Water Djinn Mana Wave: reports native wave parameters without inflating passive ManaRegen.
+    let mut djinn = monster_with_skill("WaterDjinn", 20, 2, "SummonWaterDjinnPlayer");
+    let r_djinn = checked(eval_pack(&pack, djinn.clone(), &[MinionAvgHit, ManaRegen]));
+    approx(r_djinn.skill_use["mana_wave_mana_regen_rate_pct"], 67.);
+    approx(r_djinn.skill_use["mana_wave_radius_m"], 2.5);
+    approx(r_djinn.skill_use["mana_wave_duration_seconds"], 4.0);
+
+    let mut djinn_scaled = djinn.clone();
+    add_passives(
+        &mut djinn_scaled,
+        "wave_scale",
+        &[
+            ("minion_skill_area_of_effect_+%", 44.),
+            ("base_minion_duration_+%", 25.),
+        ],
+    );
+    let r_djinn_scaled = checked(eval_pack(&pack, djinn_scaled, &[MinionAvgHit, ManaRegen]));
+    approx(r_djinn_scaled.skill_use["mana_wave_radius_m"], 3.0);
+    approx(r_djinn_scaled.skill_use["mana_wave_duration_seconds"], 5.0);
+    approx(
+        r_djinn_scaled.metrics[&ManaRegen],
+        r_djinn.metrics[&ManaRegen],
+    );
+
+    let mut standalone = monster("WaterDjinn", 20, 2);
+    add_stat(
+        &mut standalone,
+        "wave_duration",
+        "base_minion_duration_+%",
+        25.,
+    );
+    let wave = checked(eval_pack(&pack, standalone, &[MinionAvgHit]));
+    assert!(!wave.skill_use.contains_key("mana_wave_mana_regen_rate_pct"));
+    approx(wave.skill_use["mana_wave_duration_seconds"], 5.);
+
+    // Non-WaterDjinn build rejects water_djinn_mana_wave_mana_regeneration_rate_+%.
+    djinn.active_minion = None;
+    assert_rejected_stat(
+        &eval_pack(&pack, djinn, &[ManaRegen]),
+        "unexecuted_mod_key",
+        "water_djinn_mana_wave_mana_regeneration_rate_+%",
+    );
+
+    // 2. SacrificePlayer slows minion revival when a reviving minion exists, and fails closed without one.
+    let mut sac = BuildSpec {
+        active_buffs: vec![level_20("WolfPackPlayer"), level_20("SacrificePlayer")],
+        ..Default::default()
+    };
+    let r_sac = checked(eval_pack(&pack, sac.clone(), &[MaxLife]));
+    approx(
+        r_sac.buff_stats["WolfPackPlayer"]["pack_first_revive"],
+        8. / 0.6,
+    );
+    sac.active_buffs = vec![level_20("SacrificePlayer")];
+    assert_rejected_stat(
+        &eval_pack(&pack, sac, &[MaxLife]),
+        "unexecuted_mod_key",
+        "harvester_minion_resummon_speed_+%_final",
+    );
+
+    // 3. GrimFeastPlayer settles drop rate, stored life %, cap, remnant lifetime, and delayed payout.
+    let mut grim = BuildSpec {
+        active_buffs: vec![level_20("GrimFeastPlayer")],
+        active_buff_qualities: vec![("GrimFeastPlayer".into(), 20)],
+        ..Default::default()
+    };
+    link_buff(&mut grim, "GrimFeastPlayer", "SupportInterludePlayerTwo");
+    let r_wait = checked(eval_pack(&pack, grim.clone(), &[MaxLife]));
+    let wrow = &r_wait.buff_stats["GrimFeastPlayer"];
+    approx(wrow["remnants_per_minion_death"], 1.0);
+    approx(wrow["remnant_lifetime_seconds"], 8.0);
+    approx(wrow["grim_remnant_max_life_stored"], 66124.0);
+    approx(wrow["remnant_wait_seconds"], 5.0);
+    approx(wrow["grim_remnant_life_stored_pct"], 0.0);
+
+    set_var(
+        &mut grim,
+        pobr_core::ScenarioVar::SecondsSinceRemnantPickup,
+        5.0,
+    );
+    let r_grim = checked(eval_pack(&pack, grim, &[MaxLife]));
+    let grow = &r_grim.buff_stats["GrimFeastPlayer"];
+    approx(grow["grim_remnant_life_stored_pct"], 40.0 * 1.4);
+}
+
+#[test]
+fn minion_and_buff_melee_rage_and_armour_break_respect_recipient_and_scope() {
+    let pack = load_pack();
+
+    // 1. RavenousSwarmPlayer + SupportRagePlayerThree + SupportUruksSmeltingPlayer:
+    //    minion gains 5 Rage on melee hit (not the player) and breaks Armour using
+    //    RavenousSwarmAttack's effective gem-level row (lv1: 1, lv18: 112, lv20: 127) * 1.7.
+    //    SupportFeedingFrenzyPlayerTwo stays inapplicable because RavenousSwarm has MinionsAreUndamagable.
+    let mut swarm = monster_with_skill("RavenousSwarm", 18, 1, "RavenousSwarmPlayer");
+    link_main_support(&mut swarm, "SupportRagePlayerThree");
+    link_main_support(&mut swarm, "SupportUruksSmeltingPlayer");
+    let r_swarm = eval_pack(&pack, swarm.clone(), &[MinionAvgHit, RageOnHit]);
+    assert_no_unsupported_stat(&r_swarm, "gain_x_rage_on_melee_hit");
+    assert_no_unsupported_stat(&r_swarm, "apply_X_armour_break_on_hit");
+    assert_no_unsupported_stat(
+        &r_swarm,
+        "support_increased_armour_break_armour_break_amount_+%_final",
+    );
+    assert_rejected_stat(
+        &r_swarm,
+        "complex_mechanic",
+        "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%",
+    );
+    approx(r_swarm.metrics[&RageOnHit], 0.);
+    approx(r_swarm.skill_use["minion_rage_on_hit"], 5.);
+    approx(r_swarm.skill_use["minion_armour_break_mult"], 170.);
+    approx(r_swarm.skill_use["minion_armour_break_on_hit"], 112. * 1.7);
+
+    let mut swarm_lv1 = swarm.clone();
+    swarm_lv1.skill_level = Some(("RavenousSwarmPlayer".into(), 1));
+    swarm_lv1.active_minion = Some(("RavenousSwarm".into(), 1, 1));
+    approx(
+        eval_pack(&pack, swarm_lv1, &[MinionAvgHit]).skill_use["minion_armour_break_on_hit"],
+        1.7,
+    );
+    let mut swarm_lv20 = swarm.clone();
+    add_stat(&mut swarm_lv20, "lv", "minion_skill_gem_level_+", 2.);
+    approx(
+        eval_pack(&pack, swarm_lv20, &[MinionAvgHit]).skill_use["minion_armour_break_on_hit"],
+        127. * 1.7,
+    );
+
+    let mut swarm_frenzy = swarm;
+    link_main_support(&mut swarm_frenzy, "SupportFeedingFrenzyPlayerTwo");
+    assert_rejected_stat(
+        &eval_pack(&pack, swarm_frenzy, &[MinionAvgHit]),
+        "inapplicable_support",
+        "SupportFeedingFrenzyPlayerTwo",
+    );
+
+    // 2. WildProtectorPlayer with resolved CompanionBearPlayerSummoned (skill 1: CompanionBearMaul):
+    //    executes melee Rage-on-hit, native 5% + passive 20% physical Armour Break * 1.7, and 5% redirect.
+    const BEAR: &str = "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned";
+    let mut bear = monster_with_skill(BEAR, 20, 1, "WildProtectorPlayer");
+    bear.base_life = 2000.;
+    bear.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+    link_main_support(&mut bear, "SupportRagePlayerThree");
+    link_main_support(&mut bear, "SupportUruksSmeltingPlayer");
+    add_passives(
+        &mut bear,
+        "bear_mods",
+        &[
+            ("companion_takes_%_damage_before_you", 5.),
+            (
+                "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+                20.,
+            ),
+        ],
+    );
+    let r_bear = eval_pack(&pack, bear.clone(), &[MinionAvgHit, PhysMaxHit, RageOnHit]);
+    assert_no_unsupported_stat(&r_bear, "gain_x_rage_on_melee_hit");
+    assert_no_unsupported_stat(&r_bear, "armour_break_damage_%_dealt_as_armour_break");
+    assert_no_unsupported_stat(
+        &r_bear,
+        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+    );
+    assert_no_unsupported_stat(&r_bear, "companion_takes_%_damage_before_you");
+    assert_rejected_stat(
+        &r_bear,
+        "complex_mechanic",
+        "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%",
+    );
+    approx(r_bear.metrics[&RageOnHit], 0.);
+    approx(r_bear.skill_use["minion_rage_on_hit"], 5.);
+    approx(r_bear.skill_use["minion_armour_break_mult"], 170.);
+    approx(
+        r_bear.skill_use["minion_armour_break_on_hit"],
+        r_bear.metrics[&MinionAvgHit] * 0.25 * 1.7,
+    );
+    approx(r_bear.skill_use["companion_hit_taken"], 50.);
+
+    // Ineligible bear actions (skill 3 Warcry deals_no_damage; skill 4 Leap is non-Melee Spell)
+    // and unresolved active_minion ("BearCompanion") must fail closed.
+    for (mid, skill_idx) in [(BEAR, 3), (BEAR, 4), ("BearCompanion", 1)] {
+        let mut bad = monster_with_skill(mid, 20, skill_idx, "WildProtectorPlayer");
+        link_main_support(&mut bad, "SupportRagePlayerThree");
+        let r_bad = eval_pack(&pack, bad, &[MinionAvgHit, RageOnHit]);
+        assert_rejected_stat(&r_bad, "unexecuted_mod_key", "gain_x_rage_on_melee_hit");
+        assert!(!r_bad.skill_use.contains_key("minion_rage_on_hit"));
+    }
+
+    // 3. CompanionPack (WolfPackPlayer) as active buff AND as main skill with unresolved WolfMinion:
+    //    executes melee Rage-on-hit and Armour Break multiplier, while rejecting physical-% Armour Break.
+    let mut wolf_buff = BuildSpec {
+        skill_level: Some(level_20("SparkPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    link_buff(&mut wolf_buff, "WolfPackPlayer", "SupportRagePlayerThree");
+    let r_wb = checked(eval_pack(&pack, wolf_buff.clone(), &[RageOnHit]));
+    approx(r_wb.metrics[&RageOnHit], 0.);
+    approx(r_wb.buff_stats["WolfPackPlayer"]["minion_rage_on_hit"], 5.);
+
+    add_stat(
+        &mut wolf_buff,
+        "pack_break_from_dmg",
+        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+        20.,
+    );
+    assert_rejected_stat(
+        &eval_pack(&pack, wolf_buff, &[RageOnHit]),
+        "unexecuted_mod_key",
+        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+    );
+
+    let mut wolf_main = monster_with_skill("WolfMinion", 20, 1, "WolfPackPlayer");
+    wolf_main.active_buffs.push(level_20("WolfPackPlayer"));
+    link_main_support(&mut wolf_main, "SupportRagePlayerThree");
+    link_main_support(&mut wolf_main, "SupportUruksSmeltingPlayer");
+    let r_wm = eval_pack(&pack, wolf_main, &[RageOnHit]);
+    assert_no_unsupported_stat(&r_wm, "gain_x_rage_on_melee_hit");
+    assert_no_unsupported_stat(
+        &r_wm,
+        "support_increased_armour_break_armour_break_amount_+%_final",
+    );
+    approx(r_wm.buff_stats["WolfPackPlayer"]["minion_rage_on_hit"], 5.);
+    approx(
+        r_wm.buff_stats["WolfPackPlayer"]["minion_armour_break_mult"],
+        170.,
+    );
+
+    // 4. Player granted Melee buff hit (MagmaBarrierPlayer -> MagmaSprayPlayer) + SupportRagePlayerTwo:
+    //    reports rage_on_hit = 5 on the granted hit without polluting an unrelated main skill,
+    //    and fails closed without a shield or on a non-Melee buff hit.
+    let shield_id = "Metadata/Items/Armours/Shields/FourShieldStr1";
+    let mut magma = BuildSpec {
+        skill_level: Some(level_20("SparkPlayer")),
+        active_buffs: vec![level_20("MagmaBarrierPlayer")],
+        ..Default::default()
+    };
+    common::equip_armour(
+        &mut magma,
+        pobr_core::SlotKind::Shield,
+        shield_id,
+        [150., 0., 0., 25.],
+    );
+    link_buff(&mut magma, "MagmaBarrierPlayer", "SupportRagePlayerTwo");
+    let r_magma = checked(eval_pack(&pack, magma.clone(), &[RageOnHit]));
+    approx(r_magma.metrics[&RageOnHit], 0.);
+    approx(r_magma.buff_stats["MagmaSprayPlayer"]["rage_on_hit"], 5.);
+
+    magma.equipped_bases.clear();
+    magma.item_armour_overrides.clear();
+    assert_rejected_stat(
+        &eval_pack(&pack, magma, &[RageOnHit]),
+        "unmodeled_buff_support",
+        "gain_x_rage_on_melee_hit",
+    );
+
+    let mut ice = physical(100.);
+    ice.active_buffs.push(level_20("HeraldOfIcePlayer"));
+    link_buff(&mut ice, "HeraldOfIcePlayer", "SupportRagePlayerTwo");
+    let r_ice = eval_pack(&pack, ice, &[RageOnHit]);
+    assert_rejected_stat(&r_ice, "unmodeled_buff_support", "gain_x_rage_on_melee_hit");
+    assert!(!r_ice.buff_stats["HeraldOfIcePlayer"].contains_key("rage_on_hit"));
+
+    // 5. Tamed melee companion (QuadrillaBossMinion2 skill 1) + SupportRagePlayerThree:
+    //    executes minion_rage_on_hit = 5 without leaking onto the player.
+    let mut zekoa = monster_with_skill(
+        "Metadata/Monsters/Quadrilla/QuadrillaBossMinion2",
+        20,
+        1,
+        "TameBeastPlayer",
+    );
+    link_main_support(&mut zekoa, "SupportRagePlayerThree");
+    let r_zekoa = eval_pack(&pack, zekoa, &[MinionAvgHit, RageOnHit]);
+    assert_no_unsupported_stat(&r_zekoa, "gain_x_rage_on_melee_hit");
+    approx(r_zekoa.metrics[&RageOnHit], 0.);
+    approx(r_zekoa.skill_use["minion_rage_on_hit"], 5.);
+}
+
+#[test]
+fn selected_minion_grants_use_native_damage_level_and_timing() {
+    use pobr_core::{
+        GamePack, MonsterLevelRecord, MonsterVarietyRecord, SkillLevelRecord, SkillStatSetRecord,
+    };
+
+    let pack = load_pack();
+    let eval = |b| eval_pack(&pack, b, &[MinionDps, MinionAvgHit, MinionAps]);
+
+    // 1. Selected attack speed multiplier: CompanionBearMaul (+20%) on 800ms base -> 1.25 * 1.20 = 1.50 APS.
+    let bear = eval(monster_with_skill(
+        "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned",
+        20,
+        1,
+        "WildProtectorPlayer",
+    ));
+    approx(bear.metrics[&MinionAps], 1.5);
+    assert!(bear.metrics[&MinionDps] > 0.);
+
+    // 2. Per-gem-level minion spell grant (BeetleSwarmExplode, 40 rows) uses effective gem row directly
+    //    without double-scaling by MonsterLevel.minion_damage, while 2-row FireRuneFireDjinn stays on row 1.
+    let beetle_lv20 = eval(monster(
+        "Metadata/Monsters/Monsters/BeetleSwarmBeetlePlayerSummoned",
+        20,
+        1,
+    ));
+    approx(beetle_lv20.metrics[&MinionAvgHit], (245. + 489.) * 0.5);
+    approx(beetle_lv20.skill_use["minion_armour_break_on_hit"], 2459.);
+    let fire_djinn = eval(monster(
+        "Metadata/Monsters/MarakethTimeDjinn/FireDjinn",
+        20,
+        2,
+    ));
+    assert!(
+        fire_djinn.metrics[&MinionAvgHit] > 0.,
+        "2-row FireRuneFireDjinn must keep level 1 damage row instead of jumping to empty row 2"
+    );
+
+    // 3. Non-Attack minion grants without spell/secondary BaseRange deal zero damage, while
+    //    non-Attack grants with BaseRange (DeathStormSkeletonStormMageMinion) still deal damage.
+    for (variety, skill_idx) in [
+        (
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonClericPlayerSummoned_",
+            1,
+        ),
+        (
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonClericPlayerSummoned_",
+            3,
+        ),
+        (
+            "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned",
+            4,
+        ),
+        (
+            "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonFrostMagePlayerSummoned",
+            2,
+        ),
+    ] {
+        let r = eval(monster(variety, 20, skill_idx));
+        approx(r.metrics[&MinionAvgHit], 0.);
+        approx(r.metrics[&MinionDps], 0.);
+    }
+    let storm = eval(monster(
+        "Metadata/Monsters/Skeletons/PlayerSummoned/SkeletonStormMagePlayerSummoned_",
+        20,
+        2,
+    ));
+    assert!(storm.metrics[&MinionAvgHit] > 0.);
+
+    // 4. Synthetic attack_time_ms, added_attack_time_ms (unscaled by increased speed), and attack_crit_chance.
+    let synth = std::sync::Arc::new(GamePack {
+        monster_levels: vec![MonsterLevelRecord {
+            level: 2,
+            life: 100,
+            armour: 0,
+            accuracy: 0,
+            evasion: 0,
+            damage: 10.,
+            ailment_threshold: 100,
+            ally_life: 100,
+            minion_damage: 100.,
+            leech_resistance: [0; 2],
+        }],
+        monster_varieties: vec![MonsterVarietyRecord {
+            id: "Metadata/Monsters/Test/AttackTimings".into(),
+            name: "Test".into(),
+            life_mult: 100,
+            damage_mult: 100,
+            attack_speed_ms: 1000,
+            base_damage_ignores_attack_speed: true,
+            attack_crit_bp: 500,
+            resists: [0; 4],
+            granted_effects: vec!["TestMinionStrike".into()],
+        }],
+        minion_level_scaling: vec![(1, 2)],
+        skill_sets: vec![SkillStatSetRecord {
+            effect_id: "TestMinionStrike".into(),
+            set_id: "TestMinionStrike".into(),
+            is_primary: true,
+            skill_types: vec!["Attack".into(), "Melee".into(), "Hit".into()],
+            ..Default::default()
+        }],
+        skill_levels: vec![SkillLevelRecord {
+            effect_id: "TestMinionStrike".into(),
+            set_index: 0,
+            level: 1,
+            attack_speed_multiplier: 25,
+            attack_time_ms: 500,
+            added_attack_time_ms: 200,
+            cast_time_ms: 1000,
+            cooldown_ms: 0,
+            stored_uses: 0,
+            cost_multiplier: 100,
+            base_mana_cost: 0,
+            other_costs: vec![],
+            spirit_reservation: 0,
+            reservation_multiplier: 100,
+            base_multiplier: Some(0),
+            attack_crit_chance: Some(1000),
+            spell_crit_chance: None,
+            level_stats: vec![],
+        }],
+        ..common::empty_pack()
+    });
+    let explicit = MinionSpec {
+        added_attack_time_ms: 200.,
+        ..explicit_minion(100., 2.)
+    };
+    let encoded = serde_json::to_string(&explicit).unwrap();
+    assert_eq!(
+        serde_json::from_str::<MinionSpec>(&encoded).unwrap(),
+        explicit
+    );
+    let mut b = monster("Metadata/Monsters/Test/AttackTimings", 1, 1);
+    b.scenario.apply_crit_average = true;
+    add_stat(&mut b, "spd", "minion_attack_and_cast_speed_+%", 100.);
+    let r = complete_metrics(eval_pack(&synth, b, &[MinionAvgHit, MinionAps, MinionDps]));
+    // base_aps = (1000 / 500) * 1.25 = 2.5; * 2.0 (100% inc) = 5.0 -> 0.2s + 0.2s added = 0.4s -> 2.5 APS.
+    approx(r[&MinionAps], 2.5);
+    // 100 base damage * (1 + 10% crit * 100% crit bonus) = 110.
+    approx(r[&MinionAvgHit], 110.);
+    approx(r[&MinionDps], 275.);
+}
+
+#[test]
+fn minion_short_keys_preserve_export_and_bind_only_known_pairs() {
+    let pack = load_pack();
+    let eval = |b| eval_pack(&pack, b, &[MinionDps]);
+    let decoder = common::load_decoder();
+    let import_gem = |skill_id: &str, skill_minion: &str| {
+        let xml = format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2>
+  <Build level="90" className="Witch" mainSocketGroup="1"/>
+  <Skills activeSkillSet="1"><SkillSet id="1">
+    <Skill enabled="true" mainActiveSkill="1">
+      <Gem skillId="{skill_id}" level="20" skillMinion="{skill_minion}" skillMinionSkill="1" enabled="true"/>
+    </Skill>
+  </SkillSet></Skills>
+</PathOfBuilding2>"#
+        );
+        let code = pobr_core::build_export::encode_pob_xml(&xml).unwrap();
+        pobr_core::import_build_code(&code, Some(&pack), Some(decoder)).unwrap()
+    };
+    for (skill_id, pob_key, want_id) in [
+        (
+            "WolfPackPlayer",
+            "WolfMinion",
+            "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned",
+        ),
+        (
+            "WildProtectorPlayer",
+            "BearCompanion",
+            "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned",
+        ),
+        (
+            "RaiseZombiePlayer",
+            "RaisedZombie",
+            "Metadata/Monsters/Zombies/PlayerSummoned/PlayerSummonedZombie_",
+        ),
+        (
+            "UnearthPlayer",
+            "UnearthBoneConstruct",
+            "Metadata/Monsters/SkeletalConstruct/BoneConstructPlayerSummoned",
+        ),
+    ] {
+        let imp = import_gem(skill_id, pob_key);
+        let gem = &imp.meta.as_ref().unwrap().skill_groups[0].gems[0];
+        assert_eq!(gem.skill_minion.as_deref(), Some(want_id));
+        assert_eq!(gem.pob_minion_key.as_deref(), Some(pob_key));
+        let code = pobr_core::export_build_code(
+            pobr_core::BuildDocument {
+                build: imp.build.clone(),
+                meta: imp.meta.unwrap(),
+            },
+            &pack,
+            None,
+            decoder,
+        )
+        .unwrap();
+        let exported = pobr_core::import_build_code(&code, Some(&pack), Some(decoder)).unwrap();
+        assert_eq!(exported.build.active_minion, imp.build.active_minion);
+        assert_eq!(
+            exported.meta.unwrap().skill_groups[0].gems[0]
+                .pob_minion_key
+                .as_deref(),
+            Some(pob_key)
+        );
+        assert_eq!(
+            imp.build.active_minion.as_ref().map(|m| m.0.as_str()),
+            Some(want_id)
+        );
+        let r = eval(imp.build);
+        assert!(
+            r.metrics[&MinionDps] > 0.,
+            "{skill_id}/{pob_key} must resolve"
+        );
+    }
+    for (skill, key) in [
+        ("SummonSkeletalArsonistsPlayer", "RaisedSkeletonArsonist"),
+        ("SummonSkeletalBrutesPlayer", "RaisedSkeletonBrute"),
+        ("SummonSkeletalFrostMagesPlayer", "RaisedSkeletonFrostMage"),
+        ("SummonSkeletalStormMagesPlayer", "RaisedSkeletonStormMage"),
+        ("RagingSpiritsPlayer", "SummonedRagingSpirit"),
+        ("SummonInfernalHoundPlayer", "SummonedHellhound"),
+        ("SummonAzmerianWolfPlayer", "AzmerianWolf"),
+        ("AncestralSpiritsPlayer", "AncestralSpiritTurtle"),
+        ("AncestralSpiritsPlayer", "AncestralSpiritHulk"),
+        ("AncestralSpiritsPlayer", "AncestralSpiritWarhorn"),
+        ("SupportingFirePlayer", "TacticianMinion"),
+    ] {
+        let actor = import_gem(skill, key).build.active_minion.unwrap();
+        assert!(pack.primary_skill_set(skill).is_some(), "{skill}");
+        assert!(
+            pack.monster_varieties.iter().any(|v| v.id == actor.0),
+            "{key}"
+        );
+    }
+    assert_reason(
+        &eval(import_gem("WildProtectorPlayer", "RaisedZombie").build),
+        "unknown_minion_variety",
+    );
+    assert_reason(
+        &eval(import_gem("WerewolfPackPlayer", "SkeletonArcherPlayerSummoned").build),
+        "mismatched_pack_member",
+    );
+}
+
+#[test]
+fn companion_attack_bonuses_use_main_hand_damage_and_mark_state() {
+    use pobr_core::{ConditionKey::EnemyMarked, SlotKind, WeaponSpec};
+
+    let mut comp = BuildSpec {
+        weapons: vec![WeaponSpec {
+            base_phys_max: 200.,
+            ..main_hand(100., 1.2, 0.)
+        }],
+        minion: Some(MinionSpec {
+            skill_types: vec!["Attack".into(), "Companion".into()],
+            damage_type: Some(pobr_core::DamageType::Physical),
+            ..explicit_minion(100., 1.)
+        }),
+        ..Default::default()
+    };
+    comp.packets.push(common::item_pkt(
+        "mh_fire",
+        SlotKind::WeaponMain,
+        &[
+            ("local_minimum_added_fire_damage", 40., true),
+            ("local_maximum_added_fire_damage", 60., true),
+        ],
+    ));
+    comp.allocated_passives.push(765); // The Mórrigan's Balance
+    add_stat(
+        &mut comp,
+        "mark",
+        "companions_you_control_gain_damage_+%_against_enemies_marked_by_you",
+        100.,
+    );
+    // The main hand contributes 60% of 150 physical and 50 fire to the companion.
+    assert_pack(comp.clone(), [(MinionAvgHit, 220.), (CombinedDps, 240.)]);
+    comp.scenario.conditions.insert(EnemyMarked);
+    assert_pack(
+        comp.clone(),
+        [(MinionAvgHit, 440.), (MinionDps, 440.), (CombinedDps, 240.)],
+    );
+
+    let mut resisted = comp.clone();
+    resisted.scenario.enemy_resists = [0., 50., 0., 0., 0.];
+    assert_pack(resisted, [(MinionAvgHit, 410.)]);
+
+    let mut off_only = comp.clone();
+    off_only.weapons[0].slot = SlotKind::WeaponOff;
+    off_only.packets.retain(|p| p.instance_id.0 != "mh_fire");
+    assert_pack(off_only, [(MinionAvgHit, 200.)]);
+
+    let mut ordinary = comp.clone();
+    ordinary.minion.as_mut().unwrap().skill_types = vec!["Attack".into()];
+    assert_pack(ordinary, [(MinionAvgHit, 100.)]);
+
+    // The mark also applies to spells, but the weapon share does not.
+    let spell = comp.minion.as_mut().unwrap();
+    spell.is_spell = true;
+    spell.skill_types = vec!["Spell".into(), "Companion".into()];
+    assert_pack(comp, [(MinionAvgHit, 200.)]);
+}
+
+#[test]
+fn minion_area_modifiers_follow_the_granted_hits_implicit_flag() {
+    let pack = load_pack();
+    let eval = |b| eval_pack(&pack, b, &[MinionAvgHit]);
+    let wb = monster_with_skill(
+        "Metadata/Monsters/LeagueExpeditionNew/PlayerSummoned/WardboundMinionPlayerSummoned",
+        20,
+        1,
+        "WardboundMinionsPlayer",
+    );
+    let r_wb_base = checked(eval(wb.clone()));
+    let r_wb_conc = checked(eval(with_support(wb, "SupportConcentratedAreaPlayer")));
+    approx(
+        r_wb_conc.metrics[&MinionAvgHit],
+        r_wb_base.metrics[&MinionAvgHit] * 1.3,
+    );
+    approx(r_wb_conc.skill_use["minion_area_mult"], 50.);
+
+    let mut boar = monster_with_skill(GORE_CHARGER, 20, 1, "SummonBeastPlayer");
+    let r_boar_base = checked(eval(boar.clone()));
+    add_stat(&mut boar, "area_only", "area_damage_+%", 100.);
+    let r_boar_area = checked(eval(boar));
+    approx(
+        r_boar_area.metrics[&MinionAvgHit],
+        r_boar_base.metrics[&MinionAvgHit],
     );
 }

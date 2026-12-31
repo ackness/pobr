@@ -7,10 +7,10 @@ use common::{
     activate, add_passives, add_stat, approx, approx_eps, assert_complete, assert_only_reason,
     assert_pack, assert_pack_values, assert_reason, assert_values, assert_values_eps, checked,
     complete_metrics, equip_armour, eval_build, eval_pack, link_buff, load_pack, pack_eval,
-    passive_build, passive_pkt, set_var, with_condition,
+    passive_build, passive_pkt, set_var, spell, with_condition,
 };
 
-use pobr_core::{BuildSpec, ConditionKey, EvalReport, MetricId::*, SlotKind};
+use pobr_core::{BuildSpec, ConditionKey, DamageType, EvalReport, MetricId::*, SlotKind};
 
 const BODY_ARMOUR: &str = "Metadata/Items/Armours/BodyArmours/FourBodyStrDex1";
 
@@ -77,6 +77,50 @@ fn recoup_separates_damage_taken_prevented_and_recovery_speed() {
 }
 
 #[test]
+fn defensive_auras_round_each_grant_and_share_resistance_with_nearby_companions() {
+    let mut b = passive_build(
+        "auras",
+        &[
+            ("aura_effect_+%", 20.),
+            ("banner_aura_effect_+%", 15.),
+            ("base_banner_resist_all_elements_%_to_apply", 25.),
+            ("base_fire_damage_resistance_%", 80.),
+            ("companion_chaos_resistance_%", 30.),
+        ],
+    );
+    b.base_life = 1000.;
+    b.has_squire = true;
+    let banner = "DreadBannerPlayer";
+    b.active_buffs = vec![(banner.into(), 19), ("PurityOfLightningPlayer".into(), 18)];
+    b.meta_links.insert(
+        banner.into(),
+        ("EnduringLegacyReservationPlayer".into(), 18),
+    );
+    // 135% * 48% gives 2.592 maximum resistance and 38.88% more threshold.
+    // The separate lightning aura gives 39 * 120% = 46.8.
+    let player = [
+        (FireRes, 78.),
+        (ColdRes, 16.),
+        (LightningRes, 63.),
+        (AilmentThreshold, 695.),
+    ];
+    assert_pack(b.clone(), player);
+    assert_pack(
+        b.clone(),
+        [(MinionElemResist, 30.), (MinionChaosResist, 30.)],
+    );
+    activate(&mut b, ConditionKey::CompanionInPresence);
+    assert_pack(
+        b.clone(),
+        [
+            (MinionElemResist, (46. + 46. + 78.) / 3.),
+            (MinionChaosResist, 30.),
+        ],
+    );
+    assert_pack(b, player);
+}
+
+#[test]
 fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
     for (fire, expected) in [
         (-20., [-70., -60., -60., 0.]),
@@ -96,6 +140,63 @@ fn resistance_modifiers_transfer_before_penalties_and_individual_caps() {
         let m = complete_metrics(pack_eval(b, &keys));
         assert_eq!(keys.map(|k| m[&k]), expected);
     }
+
+    // Uncapped resistance scaling uses post-transfer pre-cap totals, clamps negative uncapped
+    // resists at zero, and keeps Chaos Inoculation immunity distinct from uncapped chaos resist.
+    let uncapped_mods = [
+        ("armour_increased_by_uncapped_fire_resistance", 1.),
+        ("energy_shield_increased_by_uncapped_cold_resistance", 1.),
+        (
+            "evasion_rating_increased_by_uncapped_lightning_resistance",
+            1.,
+        ),
+        (
+            "ailment_threshold_increased_by_uncapped_chaos_resistance",
+            1.,
+        ),
+    ];
+    let make = |fire, cold, chaos, ci| {
+        let mut b = passive_build("uncapped", &uncapped_mods);
+        b.base_life = 1000.;
+        b.base_armour = 100.;
+        b.base_es = 100.;
+        b.base_evasion = 100.;
+        b.scenario.base_resistance_penalty = -60.;
+        b.allocated_passives = vec![57959, 48537];
+        add_passives(
+            &mut b,
+            "res",
+            &[
+                ("base_fire_damage_resistance_%", fire),
+                ("base_cold_damage_resistance_%", cold),
+                ("base_resist_all_elements_%", 10.),
+                ("base_chaos_damage_resistance_%", chaos),
+                ("keystone_chaos_inoculation", f64::from(u8::from(ci))),
+            ],
+        );
+        b
+    };
+    // Coal Stoker transfers 50% of Fire (+150%) to Cold/Lightning: uncapped [250, 120, 100, 40].
+    assert_pack(
+        make(300., 20., 40., false),
+        [
+            (Armour, 350.),
+            (MaxEs, 220.),
+            (Evasion, 200.),
+            (AilmentThreshold, 700.),
+        ],
+    );
+    // Negative uncapped elemental resists clamp at 0%; CI immunity does not add 100% uncapped chaos.
+    assert_pack(
+        make(0., 0., 0., true),
+        [
+            (ChaosRes, 100.),
+            (Armour, 100.),
+            (MaxEs, 100.),
+            (Evasion, 100.),
+            (AilmentThreshold, 500.),
+        ],
+    );
 }
 
 #[test]
@@ -139,15 +240,26 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
     ];
     let mut b = passive_build("resists", &resists);
     b.base_armour = 10_000.;
-    // Despair leaves 20% chaos resistance. Ignoring lightning mitigation does not lower the stat.
+    // Despair leaves 20% chaos resistance. Ignoring lightning mitigation keeps the panel stat.
     let expected = [
         (MaxLife, 800.),
         (Armour, 10_400.),
+        (LightningRes, 50.),
         (ChaosRes, 20.),
         (FireMaxHit, 1600.),
         (LightningMaxHit, 800.),
     ];
     assert_values(b.clone(), expected);
+    // Player panel resistance floors at -200% even when raw negative sources go lower.
+    let mut neg = passive_build(
+        "doryani_floor",
+        &[
+            ("base_lightning_damage_resistance_%", -190.),
+            ("lightning_resistance_does_not_apply_to_lighting_damage", 1.),
+        ],
+    );
+    neg.scenario.base_resistance_penalty = -60.;
+    assert_values(neg, [(LightningRes, -200.), (LightningMaxHit, 1000.)]);
     // Convert 20% to double Armour and share the same 1000 base Life with ES.
     let es = "maximum_life_%_to_convert_to_maximum_energy_shield";
     let scaling = [
@@ -160,6 +272,126 @@ fn low_resistance_and_life_conversion_use_the_character_resistance() {
         add_stat(&mut state, "split", es, pct);
         assert_values(state, [(MaxLife, life), (Armour, armour), (MaxEs, shield)]);
     }
+}
+
+#[test]
+fn no_resistance_and_max_resistance_override_follow_element_scopes() {
+    // Veil of the Night zeroes elemental panel + mitigation resistances without touching Chaos.
+    let mut veil = passive_build(
+        "veil",
+        &[
+            ("base_resist_all_elements_%", 80.),
+            ("base_chaos_damage_resistance_%", 25.),
+            ("your_elemental_resistances_do_not_exist", 1.),
+            (
+                "support_seraphs_heart_enemy_hits_%_chance_to_treat_all_resistances_as_90%",
+                100.,
+            ),
+            ("enemies_in_presence_lightning_resist_equal_to_yours", 1.),
+        ],
+    );
+    veil.spell_base = Some(spell(&[DamageType::Lightning], 100.));
+    veil.scenario.base_resistance_penalty = -60.;
+    veil.scenario.enemy_resists = [0., 0., 0., 50., 0.];
+    assert_values(
+        veil,
+        [
+            (FireRes, 0.),
+            (ColdRes, 0.),
+            (LightningRes, 0.),
+            (ChaosRes, 25.),
+            (FireMaxHit, 1000.),
+            (ChaosMaxHit, 10_000.),
+            (MainHandAvgHit, 100.), // enemy lightning res matches 0%
+        ],
+    );
+
+    // Sibling lightning-only no-resistance zeroes only Lightning.
+    let mut no_lit = passive_build(
+        "no_lit",
+        &[
+            ("base_resist_all_elements_%", 50.),
+            ("your_lightning_resistance_does_not_exist", 1.),
+        ],
+    );
+    no_lit.scenario.base_resistance_penalty = 0.;
+    assert_values(no_lit, [(FireRes, 50.), (ColdRes, 50.), (LightningRes, 0.)]);
+
+    // Loreweave overrides max resistances to 63% across Fire/Cold/Lightning/Chaos while CI keeps 100%.
+    let mut loreweave = passive_build(
+        "loreweave",
+        &[
+            ("base_resist_all_elements_%", 160.),
+            ("base_chaos_damage_resistance_%", 80.),
+            ("additional_maximum_all_elemental_resistances_%", 5.),
+            ("override_maximum_damage_resistance_%", 63.),
+        ],
+    );
+    loreweave.scenario.base_resistance_penalty = -60.;
+    let ordinary = assert_values(
+        loreweave.clone(),
+        [
+            (FireRes, 63.),
+            (ColdRes, 63.),
+            (LightningRes, 63.),
+            (ChaosRes, 63.),
+        ],
+    );
+    let sheet = "chaos_resistance_before_immunity_pct";
+    assert!(!ordinary.skill_use.contains_key(sheet));
+    add_stat(&mut loreweave, "ci", "keystone_chaos_inoculation", 1.);
+    let immune = assert_values(loreweave, [(FireRes, 63.), (ChaosRes, 100.)]);
+    approx(immune.skill_use[sheet], 63.);
+    for chaos in [-5., 0., 21.] {
+        let b = passive_build(
+            "ci",
+            &[
+                ("base_chaos_damage_resistance_%", chaos),
+                ("keystone_chaos_inoculation", 1.),
+            ],
+        );
+        let report = assert_values(b, [(ChaosRes, 100.), (MaxLife, 1.)]);
+        approx(report.skill_use[sheet], chaos);
+    }
+}
+
+#[test]
+fn spirit_from_body_armour_rounds_each_defence_and_keeps_non_equipment_grants() {
+    let ev = "+1_spirit_per_X_evasion_rating_on_body_armour";
+    let es = "+1_spirit_per_X_energy_shield_on_body_armour";
+    let mut b = passive_build(
+        "base",
+        &[
+            ("base_spirit", 100.),
+            (ev, 20.),
+            (es, 8.),
+            ("global_armour_evasion_energy_shield_+%", 100.),
+        ],
+    );
+    b.skip_base_implicits = true;
+    equip_armour(&mut b, SlotKind::Armour, BODY_ARMOUR, [0., 219., 103., 0.]);
+    b.packets.push(common::jewellery(
+        "amulet",
+        &[("base_spirit", 30.), ("spirit_+%", 20.)],
+    ));
+    b.packets.push(common::item_pkt(
+        "jewel",
+        SlotKind::Jewel,
+        &[("base_spirit", 5., false)],
+    ));
+    b.packets
+        .push(common::jewellery("ring", &[("base_spirit", -10.)]));
+    // 10 from Evasion and 12 from ES, before global defence multipliers.
+    assert_pack(b.clone(), [(Spirit, 147. * 1.2)]);
+    add_stat(
+        &mut b,
+        "restricted",
+        "cannot_gain_spirit_from_equipment",
+        1.,
+    );
+    assert_pack(b.clone(), [(Spirit, 117.)]);
+    add_stat(&mut b, "invalid", ev, 0.);
+    common::assert_rejected_stat(&pack_eval(b, &[Spirit]), "unexecuted_mod_key", ev);
 }
 
 #[test]
@@ -187,6 +419,10 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
         ("vivisection_armour_evasion_energy_shield_+%_final", -20.),
         ("vivisection_spirit_+%_final", -15.),
         ("base_spirit", 100.),
+        (
+            "recover_%_of_evasion_rating_on_equipped_items_as_life_over_4_seconds_when_you_deflect",
+            2.,
+        ),
         ("double_evasion_rating_while_sprinting", 1.),
         (
             "energy_shield_recharge_delay_+_ms_if_all_equipped_armour_items_grant_energy_shield",
@@ -241,6 +477,9 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     activate(&mut b, ConditionKey::Sprinting);
     equip_armour(&mut b, SlotKind::Shield, shield, [120., 0., 0., 0.]);
     let held = run(b);
+    for r in [&solo, &held] {
+        approx(r.skill_use["base_life_over_4s_on_deflect"], 4.);
+    }
     for (metric, chest, both) in cases {
         approx(solo.metrics[&metric], chest);
         approx(held.metrics[&metric], both);
@@ -610,6 +849,92 @@ fn reflected_blind_expires_and_respects_full_life_immunity() {
 }
 
 #[test]
+fn self_blind_and_inverted_blind_scale_evasion_and_accuracy() {
+    use pobr_core::ScenarioVar::SecondsSinceBlindingTarget;
+    let mut base = common::physical(100.);
+    base.base_evasion = 1000.;
+    base.scenario.enemy_evasion = Some(5000.);
+    add_stat(&mut base, "accuracy", "accuracy_rating", 466.);
+    add_stat(&mut base, "gain", "evasion_rating_%_to_gain_as_armour", 25.);
+    // Blind modifies both ratings after base Evasion has granted Armour.
+    for (blind, invert, immune, hit, evasion) in [
+        (false, false, false, 50., 1000.),
+        (false, true, false, 50., 1000.),
+        (true, false, false, 43., 800.),
+        (true, true, false, 56., 1200.),
+        (true, true, true, 50., 1000.),
+    ] {
+        let mut b = base.clone();
+        if blind {
+            add_stat(
+                &mut b,
+                "blind",
+                "blind_from_sightless_conviction_unique",
+                1.,
+            );
+        }
+        if invert {
+            add_stat(&mut b, "invert", "effects_from_blinded_are_inverted", 1.);
+        }
+        if immune {
+            add_stat(&mut b, "immune", "cannot_be_blinded", 1.);
+        }
+        assert_values(
+            b,
+            [(MainHandAvgHit, hit), (Evasion, evasion), (Armour, 250.)],
+        );
+    }
+
+    // Stronger reflected Blind expires after four seconds. Full-life immunity suppresses both.
+    let mut combined = base;
+    add_passives(
+        &mut combined,
+        "inverted",
+        &[
+            ("blind_from_sightless_conviction_unique", 1.),
+            ("effects_from_blinded_are_inverted", 1.),
+        ],
+    );
+    combined.allocated_passives = vec![25619, 29527, 58426];
+    for (age, full, hit, evasion) in [
+        (3.99, false, 69., 1300.),
+        (4., false, 56., 1200.),
+        (3.99, true, 61., 1000.),
+    ] {
+        let mut b = with_condition(&combined, ConditionKey::OnFullLife, full);
+        set_var(&mut b, SecondsSinceBlindingTarget, age);
+        assert_pack(
+            b,
+            [(MainHandAvgHit, hit), (Evasion, evasion), (Armour, 250.)],
+        );
+    }
+}
+
+#[test]
+fn blind_flags_require_the_player_and_blind_context() {
+    use pobr_core::{AggMode, FlagId, ModKey, TagMask, TargetSel};
+    for flag in [
+        FlagId::ReflectBlind,
+        FlagId::SelfBlind,
+        FlagId::InvertSelfBlind,
+    ] {
+        let key = ModKey::Flag(flag);
+        assert!(key.is_executed_on(TargetSel::Player, AggMode::Flag, TagMask::BLIND));
+        assert!(!key.is_executed_on(TargetSel::Player, AggMode::Flag, TagMask::NONE));
+        assert!(!key.is_executed_on(TargetSel::Player, AggMode::Base, TagMask::BLIND));
+        for target in [
+            TargetSel::Minion,
+            TargetSel::Enemy,
+            TargetSel::SelfItem,
+            TargetSel::BuffOwner,
+            TargetSel::AlliesInPresence,
+        ] {
+            assert!(!key.is_executed_on(target, AggMode::Flag, TagMask::BLIND));
+        }
+    }
+}
+
+#[test]
 fn being_unaffected_suppresses_only_matching_effects_during_the_action() {
     let mut b = BuildSpec {
         allocated_passives: vec![23362, 10169],
@@ -643,6 +968,15 @@ fn light_stun_prevention_checks_the_event_and_is_not_ailment_immunity() {
         ("cannot_be_light_stunned_while_attacking", 1.),
         ("cannot_be_light_stunned_while_channelling", 1.),
     ];
+    let sprint = passive_build("sprint", &[("cannot_be_heavy_stunned_while_sprinting", 1.)]);
+    for on in [false, true] {
+        let r = assert_values(
+            with_condition(&sprint, Sprinting, on),
+            [(SelfImmunityCount, 0.)],
+        );
+        assert_eq!(stun_effect(&r, "heavy_stun_immune"), on.then_some(1.));
+        assert_eq!(stun_effect(&r, "light_stun_chance_mult"), None);
+    }
     let b = passive_build("stun", &stun_mods);
     for event in [
         BeenHitRecently,
@@ -734,6 +1068,10 @@ fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
         }
         let r = checked(run(state));
         approx(r.metrics[&Armour], armour);
+        assert_eq!(
+            r.skill_use.get("armour_before_hit_modifiers").copied(),
+            (armour != 10_000.).then_some(10_000.)
+        );
         approx(r.metrics[&CritDamageReduction], 50.);
         approx(r.skill_use["enemy_crit_chance_mult"], 130.);
         approx(r.metrics[&FireMaxHit], 1000. / multiplier);
@@ -822,6 +1160,23 @@ fn evasion_absent_accuracy_is_honest_and_exact_with_explicit_accuracy() {
     // Unrelated metric on the same build stays complete.
     assert_complete(&eval_build(no_acc, &[MaxLife]));
 
+    let mut glancing = evasion_build(4000., Some(1000.));
+    add_passives(
+        &mut glancing,
+        "luck",
+        &[
+            ("keystone_glancing_blows", 1.),
+            ("base_deflection_rating_%_of_evasion_rating", 100.),
+            ("maximum_chance_to_evade_is_40%", 1.),
+        ],
+    );
+    let r = assert_values(glancing, [(EvadeChance, 16.)]);
+    let first = 18. / 37.;
+    approx(
+        r.self_effects["deflection"]["deflect_chance_pct"],
+        100. * first * (2. - first),
+    );
+
     // Zero evasion requires no accuracy. A player with evasion has a 95% cap.
     for (evasion, accuracy, expected) in [
         (0., None, 0.),
@@ -851,6 +1206,55 @@ fn evasion_uses_pack_monster_level_accuracy_and_respects_explicit_override() {
         let evade = 95. * 5000. / (5000. + 4. * effective);
         assert_pack_values(&pack, build, [(EvadeChance, evade)]);
     }
+}
+
+#[test]
+fn enemy_penetration_affects_only_matching_hits_after_the_resistance_cap() {
+    use pobr_core::ScenarioVar as V;
+    let mut b = passive_build(
+        "res",
+        &[
+            ("base_fire_damage_resistance_%", 120.),
+            ("base_cold_damage_resistance_%", 1.),
+            ("base_lightning_damage_resistance_%", -10.),
+        ],
+    );
+    b.base_life = 1100.;
+    b.scenario.enemy_hit_damage = Some([0., 100., 0., 0., 0.]);
+    for var in [
+        V::EnemyFirePenetration,
+        V::EnemyColdPenetration,
+        V::EnemyLightningPenetration,
+    ] {
+        set_var(&mut b, var, 3.);
+    }
+    assert_values(
+        b.clone(),
+        [
+            (FireRes, 75.),
+            (ColdRes, 1.),
+            (LightningRes, -10.),
+            (FireMaxHit, 1100. / 0.28),
+            (ColdMaxHit, 1100.),
+            (LightningMaxHit, 1000.),
+            (ChaosMaxHit, 1100.),
+            (Ehp, 1100. / 0.28),
+        ],
+    );
+    add_stat(
+        &mut b,
+        "seraph",
+        "support_seraphs_heart_enemy_hits_%_chance_to_treat_all_resistances_as_90%",
+        100.,
+    );
+    assert_values(
+        b,
+        [
+            (FireMaxHit, 1100. / 0.13),
+            (Ehp, 1100. / 0.13),
+            (FireRes, 75.),
+        ],
+    );
 }
 
 #[test]
@@ -957,16 +1361,42 @@ fn life_and_mana_regen_scaling() {
         ),
     ];
     add_passives(&mut build, "flows", &flows);
-    // Share half the base. Apply recovery to regeneration alone, then lose 20 life and 2.7 mana.
+    // Share half the base. PoE2 recovery rate stacks additively with regeneration rate
+    // (50% inc regen + 100% inc recovery = 2.5x), then lose 20 life and 2.7 mana.
     for (frozen, base) in [(false, 30.), (true, 90.)] {
         let mut b = with_condition(&build, ConditionKey::WhileFrozen, frozen);
         for (charges, mana) in [(0., 47.3), (2., 72.3)] {
             set_var(&mut b, pobr_core::ScenarioVar::PowerCharges, charges);
-            let r = assert_values(b.clone(), [(LifeRegen, base * 3. - 20.), (ManaRegen, mana)]);
+            let r = assert_values(
+                b.clone(),
+                [(LifeRegen, base * 2.5 - 20.), (ManaRegen, mana)],
+            );
             approx(r.skill_use["ally_life_regen"], base / 2.);
             assert!(!r.skill_use.contains_key("ally_life_regen_pct"));
         }
     }
+
+    // Mana recovery rate stacks additively with mana regeneration rate, while more/less
+    // multipliers (Arcane Surge, Mind Over Matter, Zerip's Serape) multiply separately.
+    let mut additive_mana = passive_build(
+        "additive_recovery",
+        &[
+            ("mana_regeneration_rate_+%", 100.),
+            ("mana_recovery_rate_+%", 50.),
+            ("base_life_regeneration_rate_per_minute", 600.),
+            ("life_regeneration_rate_+%", 50.),
+            ("life_recovery_rate_+%", 50.),
+            ("life_regeneration_rate_+%_final_from_zerips_serape", 20.),
+        ],
+    );
+    additive_mana.base_mana = 1000.;
+    // Mana: 40 * (1 + 1.0 + 0.5) = 100.
+    // Life: 10 * (1 + 0.5 + 0.5) * 1.2 = 24.
+    assert_values(additive_mana.clone(), [(ManaRegen, 100.), (LifeRegen, 24.)]);
+    activate(&mut additive_mana, ConditionKey::ArcaneSurge);
+    add_stat(&mut additive_mana, "mom", "keystone_mana_shield", 1.);
+    // Arcane Surge (+20% more) and Mind Over Matter (50% less) still multiply: 100 * 1.2 * 0.5 = 60.
+    assert_values(additive_mana, [(ManaRegen, 60.), (LifeRegen, 24.)]);
 }
 
 #[test]
@@ -1068,6 +1498,10 @@ fn delayed_loss_protects_life_for_one_hit_but_does_not_remove_the_debt() {
         ];
         let r = assert_pack(b.clone(), expected);
         approx(r.skill_use["chaos_hit_life_loss_per_second"], pct);
+        approx(
+            r.skill_use["ehp_before_delayed_damage"],
+            r.metrics[&PhysMaxHit],
+        );
     }
     add_stat(&mut b, "ward", "base_maximum_ward", 200.);
     for (hit, loss) in [(4600., 999.), (4900., 1000.)] {
@@ -1303,6 +1737,81 @@ fn self_and_deflected_hit_immunities_keep_distinct_scopes() {
         approx(row["deflected_hit_immune"], 1.);
         assert!(!row.contains_key("immune"));
     }
+}
+
+#[test]
+fn slot_multipliers_preserve_other_sources_and_use_the_global_increases_once() {
+    let mut b = passive_build(
+        "slot",
+        &[
+            ("double_evasion_rating_from_gloves_helmets_boots", 1.),
+            ("halve_evasion_rating_from_body", 1.),
+            ("body_armour_evasion_rating_+%", 20.),
+            ("global_armour_evasion_energy_shield_+%", 50.),
+            (
+                "armour_from_equipped_boots_+%_final_while_totem_active",
+                50.,
+            ),
+            ("extra_damage_taken_from_crit_+%_while_totem_active", -50.),
+        ],
+    );
+    b.base_life = 1200.;
+    b.base_evasion = 100.;
+    b.skip_base_implicits = true;
+    for (id, armour, evasion) in [
+        (BODY_ARMOUR, 100., 400.),
+        (
+            "Metadata/Items/Armours/Helmets/FourHelmetStrDex1",
+            100.,
+            100.,
+        ),
+        ("Metadata/Items/Armours/Boots/FourBootsStrDex1", 200., 200.),
+        (
+            "Metadata/Items/Armours/Gloves/FourGlovesStrDex1",
+            100.,
+            300.,
+        ),
+    ] {
+        equip_armour(&mut b, SlotKind::Armour, id, [armour, evasion, 0., 0.]);
+    }
+    let ev = 100. * 1.5 + 400. * 1.7 * 0.5 + 600. * 1.5 * 2.;
+    set_var(&mut b, pobr_core::ScenarioVar::IncomingCritBonus, 100.);
+    let idle = assert_pack(
+        b.clone(),
+        [(Evasion, ev), (Armour, 750.), (FireMaxHit, 600.)],
+    );
+    assert!(
+        idle.relevant_conditions
+            .contains(&ConditionKey::TotemActive)
+    );
+    activate(&mut b, ConditionKey::TotemActive);
+    assert_pack(b, [(Evasion, ev), (Armour, 900.), (FireMaxHit, 800.)]);
+
+    // Stone Skin scales Body Armour's slot increase, and Iron Reflexes carries converted piece
+    // evasion into slot armour modifiers while dropping source-stat evasion multipliers.
+    let mut ir = passive_build(
+        "stone_skin_ir",
+        &[
+            ("physical_damage_reduction_rating_+%", 50.),
+            ("body_armour_+%", 80.),
+            (
+                "ascendancy_titan_damage_reduction_rating_from_body_armour_+%_final",
+                50.,
+            ),
+            ("body_armour_evasion_rating_+%", 100.),
+        ],
+    );
+    ir.skip_base_implicits = true;
+    equip_armour(&mut ir, SlotKind::Armour, BODY_ARMOUR, [200., 100., 0., 0.]);
+    equip_armour(
+        &mut ir,
+        SlotKind::Armour,
+        "Metadata/Items/Armours/Helmets/FourHelmetStrDex1",
+        [100., 50., 0., 0.],
+    );
+    assert_pack(ir.clone(), [(Armour, 840.), (Evasion, 250.)]);
+    add_passives(&mut ir, "ir", &[("keystone_iron_reflexes", 1.)]);
+    assert_pack(ir, [(Armour, 1260.), (Evasion, 0.)]);
 }
 
 #[test]
@@ -2624,7 +3133,15 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
         )],
         ..Default::default()
     };
-    assert_pack_values(&pack, sceptre_ok, [(Spirit, 184.)]);
+    assert_pack_values(&pack, sceptre_ok.clone(), [(Spirit, 184.)]);
+    let mut restricted = sceptre_ok;
+    add_stat(
+        &mut restricted,
+        "restricted",
+        "cannot_gain_spirit_from_equipment",
+        1.,
+    );
+    assert_pack_values(&pack, restricted, [(Spirit, 0.)]);
 
     for (id, stat, val) in [
         ("armour_flat_spirit", "local_spirit", 50.),
@@ -2667,6 +3184,14 @@ fn local_flask_spirit_and_charm_slot_mods_require_owning_slot_and_count_as_model
         value: 2.,
         is_local: true,
     });
+    let mut with_spirit = charm_b.clone();
+    add_stat(
+        &mut with_spirit,
+        "empty",
+        "spirit_+_per_empty_charm_slot",
+        40.,
+    );
+    assert_pack(with_spirit, [(Spirit, 120.)]);
     let r2 = checked(eval_pack(&pack, charm_b.clone(), &[CharmUtilityMult]));
     approx(r2.metrics[&CharmUtilityMult], 130.);
     assert_eq!(r2.coverage_gate.modeled_slots, 3);
@@ -2970,6 +3495,35 @@ fn shaman_adaptation_family_mitigation_siblings_and_invalid_stacks() {
     set_var(&mut two_base, ColdAdaptations, 1.);
     let r_two_base_over = eval_pack(&pack, two_base, &[FireMaxHit]);
     assert_only_reason(&r_two_base_over, "invalid_event_input", 1);
+}
+
+#[test]
+fn recent_deflections_and_charge_consumption_gate_defences() {
+    use pobr_core::ScenarioVar::SecondsSincePowerChargeConsumed;
+
+    let mut b = passive_build(
+        "recent",
+        &[
+            ("evasion_rating_+_if_you_have_deflected_a_hit_recently", 40.),
+            ("evasion_rating_+%_if_have_not_been_hit_recently", 50.),
+            ("energy_shield_+%_if_consumed_power_charge_recently", 30.),
+        ],
+    );
+    b.base_evasion = 100.;
+    b.base_es = 100.;
+    activate(&mut b, ConditionKey::NotHitRecently);
+    let r = assert_values(b.clone(), [(Evasion, 150.), (MaxEs, 100.)]);
+    assert!(
+        r.relevant_conditions
+            .contains(&ConditionKey::DeflectedHitRecently)
+    );
+    assert!(r.relevant_vars.contains(&SecondsSincePowerChargeConsumed));
+
+    activate(&mut b, ConditionKey::DeflectedHitRecently);
+    set_var(&mut b, SecondsSincePowerChargeConsumed, 3.9);
+    assert_values(b.clone(), [(Evasion, 140.), (MaxEs, 130.)]);
+    set_var(&mut b, SecondsSincePowerChargeConsumed, 4.);
+    assert_values(b, [(Evasion, 140.), (MaxEs, 100.)]);
 }
 
 #[test]
@@ -3627,6 +4181,26 @@ fn mind_phylacteries_charm_mana_drain() {
 }
 
 #[test]
+fn knight_damage_reduction_requires_exactly_one_nearby_rare_or_unique() {
+    let mut b = passive_build(
+        "knight",
+        &[(
+            "knight_damage_taken_+%_final_when_there_is_exactly_one_rare_or_unique_enemy_in_your_presence",
+            -15.,
+        )],
+    );
+    b.base_life = 850.;
+    for (count, hit) in [(0., 850.), (1., 1000.), (2., 850.)] {
+        set_var(
+            &mut b,
+            pobr_core::ScenarioVar::NearbyRareOrUniqueEnemies,
+            count,
+        );
+        assert_values(b.clone(), [(PhysMaxHit, hit)]);
+    }
+}
+
+#[test]
 fn honourbound_valour_in_presence() {
     use pobr_core::ScenarioVar::ValourStacks;
 
@@ -3846,18 +4420,24 @@ fn chronomancer_phased_form_delayed_hit_ehp() {
     approx(r_no_hit.skill_use["delayed_hit_damage_pct"], 30.);
     approx(r_no_hit.skill_use["delayed_hit_delay_seconds"], 4.);
     assert!(!r_no_hit.skill_use.contains_key("delayed_hit_damage"));
+    assert!(!r_no_hit.skill_use.contains_key("ehp_before_delayed_damage"));
 
     chrono.scenario.enemy_accuracy = Some(1000.);
     set_physical_hit(&mut chrono, 1000.);
     let r_chrono = checked(eval_pack(&pack, chrono, &[PhysMaxHit, Ehp]));
     approx(r_chrono.metrics[&PhysMaxHit], 1000. / 0.70);
     approx(r_chrono.metrics[&Ehp], 1000. / 0.91);
+    approx(
+        r_chrono.skill_use["ehp_before_delayed_damage"],
+        1000. / 0.70,
+    );
     approx(r_chrono.skill_use["delayed_hit_damage"], 210.);
 
     // Standalone delayed-hit stat without -30% less damage taken deals 1.00 H now + 0.30 H after 4s.
     let delayed_stat = "chronomancer_take_%_of_hit_damage_4_seconds_after_being_hit";
     let mut standalone_delayed = BuildSpec {
         base_life: 1000.,
+        base_block_chance: 20.,
         skip_base_implicits: true,
         ..passive_build("delayed_only", &[(delayed_stat, 30.)])
     };
@@ -3865,7 +4445,8 @@ fn chronomancer_phased_form_delayed_hit_ehp() {
     set_physical_hit(&mut standalone_delayed, 1000.);
     let r_sd = checked(eval_pack(&pack, standalone_delayed, &[PhysMaxHit, Ehp]));
     approx(r_sd.metrics[&PhysMaxHit], 1000.);
-    approx(r_sd.metrics[&Ehp], 1000. / 1.30);
+    approx(r_sd.metrics[&Ehp], 1000. / 1.30 / 0.8);
+    approx(r_sd.skill_use["ehp_before_delayed_damage"], 1000. / 0.8);
     approx(r_sd.skill_use["delayed_hit_damage"], 300.);
 
     // Conditional delayed-hit mod must not false-flag `invalid_delayed_hit_damage` when inactive,
@@ -3884,6 +4465,7 @@ fn chronomancer_phased_form_delayed_hit_ehp() {
     approx(r_cd_off.metrics[&Ehp], 1000.);
     assert!(!r_cd_off.skill_use.contains_key("delayed_hit_damage_pct"));
     assert!(!r_cd_off.skill_use.contains_key("delayed_hit_damage"));
+    assert!(!r_cd_off.skill_use.contains_key("ehp_before_delayed_damage"));
 
     activate(&mut cond_delayed, ConditionKey::WhileMoving);
     let r_cd_on = checked(eval_pack(&pack, cond_delayed, &[PhysMaxHit, Ehp]));
@@ -4495,4 +5077,287 @@ fn wave3_overflowing_chalice_flask_buff_and_duration() {
     );
     approx(r_mirage.metrics[&FlaskRecoveryMult], 100.);
     approx(r_mirage.metrics[&LifeFlaskChargesPerMin], 0.);
+}
+
+#[test]
+fn feral_blood_price_and_unfaltering_faith_mechanics() {
+    // 1. Feral (`keystone_feral`): enables martial melee weapons for shapeshifting skills
+    // and strictly fails closed when dual wielding.
+    let mut feral = BuildSpec {
+        active_skill_types: vec!["Attack".into(), "Melee".into(), "Shapeshift".into()],
+        weapons: vec![common::main_hand(50., 1.4, 5.)],
+        equipped_bases: vec![(
+            SlotKind::WeaponMain,
+            "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword10Endgame".into(),
+        )],
+        skip_base_implicits: true,
+        ..Default::default()
+    };
+    add_stat(&mut feral, "amulet", "keystone_feral", 1.);
+    let r_ok = checked(pack_eval(feral.clone(), &[MainHandAvgHit]));
+    approx(r_ok.skill_use["feral_shapeshift_melee_weapon"], 1.);
+
+    let mut feral_dw = feral;
+    feral_dw.weapons.push(pobr_core::WeaponSpec {
+        slot: SlotKind::WeaponOff,
+        ..common::main_hand(50., 1.4, 5.)
+    });
+    let r_dw = pack_eval(feral_dw, &[MainHandAvgHit]);
+    common::assert_rejected_stat(&r_dw, "cannot_dual_wield", "keystone_feral");
+
+    // 2. Blood Price: `blood_price_extra_blood` is verified cosmetic VFX;
+    // `unique_blood_price_enemies_in_presence_have_at_least_%_life_reserved` reserves enemy life
+    // in Presence and clears `EnemyFullLife`, disabling opening-strike full-life bonuses.
+    let mut bp = BuildSpec {
+        spell_base: Some(common::spell(&[pobr_core::DamageType::Physical], 100.)),
+        ..Default::default()
+    };
+    add_stat(&mut bp, "open", "opening_strike_damage_+%", 50.);
+    activate(&mut bp, ConditionKey::EnemyFullLife);
+    let r_full = checked(eval_build(bp.clone(), &[MainHandAvgHit]));
+    approx(r_full.metrics[&MainHandAvgHit], 150.);
+
+    add_stat(&mut bp, "helm", "blood_price_extra_blood", 1.);
+    add_stat(
+        &mut bp,
+        "helm2",
+        "unique_blood_price_enemies_in_presence_have_at_least_%_life_reserved",
+        10.,
+    );
+    // In Presence (default undistanced encounter): 10% reserved clears EnemyFullLife -> 100 avg hit.
+    let r_in = checked(eval_build(bp.clone(), &[MainHandAvgHit]));
+    approx(r_in.skill_use["enemy_life_reserved_pct"], 10.);
+    approx(r_in.metrics[&MainHandAvgHit], 100.);
+    assert_eq!(r_in.coverage_gate.no_combat_slots, 1);
+
+    // Outside Presence (enemy at 10m > 4m Presence): reservation does not apply, EnemyFullLife stays.
+    let mut bp_far = bp;
+    bp_far.scenario.enemy_distance = Some(100.);
+    let r_far = checked(eval_build(bp_far, &[MainHandAvgHit]));
+    assert!(!r_far.skill_use.contains_key("enemy_life_reserved_pct"));
+    approx(r_far.metrics[&MainHandAvgHit], 150.);
+
+    // 3. Unfaltering Faith: Damage over Time cannot bypass Energy Shield, while Hits still obey
+    // `base_all_damage_bypass_energy_shield_%`.
+    let mut uf = passive_build(
+        "uf",
+        &[
+            ("base_all_damage_bypass_energy_shield_%", 80.),
+            (
+                "unique_body_armour_unfaltering_faith_damage_over_time_does_not_bypass_energy_shield",
+                1.,
+            ),
+        ],
+    );
+    uf.base_life = 1000.;
+    uf.base_es = 1000.;
+    let r_uf = checked(eval_build(uf, &[PhysMaxHit, MaxLife, MaxEs]));
+    approx(r_uf.skill_use["dot_cannot_bypass_es"], 1.);
+    approx(r_uf.skill_use["dot_es_bypass_pct"], 0.);
+    // Hit pool still uses 80% ES bypass: min(1000 + 1000, 1000 / 0.8) = 1250 (unchanged for hits).
+    approx(r_uf.metrics[&PhysMaxHit], 1250.);
+}
+
+#[test]
+fn global_defence_and_resource_bindings_scale_and_gate_cleanly() {
+    use pobr_core::ScenarioVar::MissingEnergyShieldPct;
+
+    // Attribute thresholds and complete steps of helmet Armour use settled values.
+    let mut res = passive_build(
+        "res_thresh",
+        &[
+            ("spirit_+_if_at_least_200_strength", 25.),
+            ("spirit_+_if_at_least_200_dexterity", 25.),
+            ("spirit_+_if_at_least_200_intelligence", 25.),
+            ("gain_X_max_mana_per_3_armour_on_equipped_helmet", 1.),
+            ("additional_strength", 199.),
+            ("additional_dexterity", 200.),
+            ("additional_intelligence", 199.),
+            ("maximum_mana_+%", 50.),
+        ],
+    );
+    res.base_mana = 200.;
+    // Body armour does not count as helmet armour (ineligible).
+    res.item_armour_overrides.push(pobr_core::ArmourOverride(
+        SlotKind::Armour,
+        "Metadata/Items/Armours/BodyArmours/FourBodyStr1".into(),
+        [600., 0., 0., 0.],
+        0.,
+        0.,
+    ));
+    assert_values(
+        res.clone(),
+        [(Spirit, 25.), (MaxMana, (200. + 199. * 2.) * 1.5)],
+    );
+    // Equip a 302-armour helmet -> floor(302 / 3) = 100 base mana, and push Str/Int to 200.
+    res.item_armour_overrides.push(pobr_core::ArmourOverride(
+        SlotKind::Armour,
+        "Metadata/Items/Armours/Helmets/FourHelmetStr1".into(),
+        [302., 0., 0., 0.],
+        0.,
+        0.,
+    ));
+    add_passives(
+        &mut res,
+        "bump_attrs",
+        &[("additional_strength", 1.), ("additional_intelligence", 1.)],
+    );
+    assert_values(
+        res,
+        [(Spirit, 75.), (MaxMana, (200. + 200. * 2. + 100.) * 1.5)],
+    );
+
+    // Defending with double Armour leaves the Evasion contribution unchanged.
+    let mut dr = passive_build(
+        "es_ev_dr",
+        &[
+            (
+                "current_energy_shield_%_as_elemental_damage_reduction",
+                100.,
+            ),
+            ("evasion_rating_also_reduces_physical_damage", 1.),
+            ("defend_with_%_armour_while_you_have_energy_shield", 200.),
+        ],
+    );
+    dr.base_life = 1000.;
+    dr.base_es = 1000.;
+    dr.base_armour = 500.;
+    dr.base_evasion = 2000.;
+    dr.scenario.base_resistance_penalty = 0.;
+    // Phys rating = 500 * 2 (defend) + 2000 (evasion, not doubled) = 3000; budget = 2000.
+    let expected_phys = (2000. + (2000_f64.powi(2) + 4. * 300. * 2000.).sqrt()) / 2.;
+    // Fire rating = 1000 (current ES); budget = 2000; 0% fire res.
+    let expected_fire = (2000. + (2000_f64.powi(2) + 4. * 100. * 2000.).sqrt()) / 2.;
+    assert_values(
+        dr.clone(),
+        [
+            (Armour, 1000.),
+            (PhysMaxHit, expected_phys),
+            (FireMaxHit, expected_fire),
+            (ColdMaxHit, expected_fire),
+            (LightningMaxHit, expected_fire),
+            (ChaosMaxHit, 1500.),
+        ],
+    );
+    // Missing 50% ES drops current ES to 500 (budget 1500, elemental rating 500).
+    set_var(&mut dr, MissingEnergyShieldPct, 50.);
+    let expected_fire_half = (1500. + (1500_f64.powi(2) + 4. * 50. * 1500.).sqrt()) / 2.;
+    assert_values(dr, [(FireMaxHit, expected_fire_half)]);
+
+    // Movement speed increases also apply to ES recharge rate.
+    let mut util = passive_build(
+        "ms_es_dark",
+        &[
+            ("base_movement_velocity_+%", 30.),
+            ("energy_shield_recharge_rate_+%", 20.),
+            ("skills_count_as_consuming_darkness_amount_+%", 8.),
+        ],
+    );
+    let r_without = assert_values(util.clone(), [(EsRechargeRateMult, 120.)]);
+    approx(r_without.skill_use["darkness_consumed_mult"], 108.);
+    add_stat(
+        &mut util,
+        "ms_to_es",
+        "increases_and_reductions_to_move_speed_apply_to_es_recharge_rate",
+        1.,
+    );
+    assert_values(util, [(EsRechargeRateMult, 150.)]);
+}
+
+#[test]
+fn occupied_charm_slots_do_not_require_unambiguous_modifiers() {
+    let mut build = passive_build(
+        "slots",
+        &[
+            ("num_charm_slots", 3.),
+            ("spirit_+_per_empty_charm_slot", 50.),
+            ("charm_effect_+%_per_empty_charm_slot", 10.),
+        ],
+    );
+    let charm = (SlotKind::Charm, "Metadata/Items/Flasks/FourCharm1".into());
+    build.equipped_bases.extend([charm.clone(), charm]);
+    let metrics = [Spirit, CharmUtilityMult];
+    let unpacked = eval_build(build.clone(), &metrics);
+    assert_reason(&unpacked, "missing_game_pack");
+    build.equipped_bases.push((
+        SlotKind::Charm,
+        "Metadata/Items/Flasks/FourFlaskLife1".into(),
+    ));
+    let report = pack_eval(build, &metrics);
+    assert_reason(&report, "slot_mismatch");
+    assert_reason(&report, "ambiguous_flask_base");
+    for r in [report, unpacked] {
+        approx(r.metrics[&Spirit], 50.);
+        approx(r.metrics[&CharmUtilityMult], 110.);
+    }
+}
+
+#[test]
+fn charm_life_and_spectrum_bonuses_scale_converted_spirit() {
+    let mut pools = passive_build(
+        "base",
+        &[
+            ("maximum_life_+_per_charm", 46.),
+            ("maximum_life_+%", 25.),
+            ("base_spirit", 100.),
+            ("ascendancy_beidats_will_spirit_+_per_X_maximum_life", 25.),
+        ],
+    );
+    pools.base_life = 1000.;
+    pools.equipped_bases.push((
+        SlotKind::Flask,
+        "Metadata/Items/Flasks/FourFlaskLife1".into(),
+    ));
+    assert_pack(pools.clone(), [(MaxLife, 1250.), (Spirit, 150.)]);
+    for i in 1..=3 {
+        pools.equipped_bases.push((
+            SlotKind::Charm,
+            format!("Metadata/Items/Flasks/FourCharm{i}"),
+        ));
+    }
+    let mut invalid = pools.clone();
+    invalid.equipped_bases.push((
+        SlotKind::Charm,
+        "Metadata/Items/Flasks/FourFlaskLife2".into(),
+    ));
+    let bad = pack_eval(invalid, &[MaxLife]);
+    assert_reason(&bad, "slot_mismatch");
+    approx(bad.metrics[&MaxLife], 1422.5);
+    let mut ambiguous = pools.clone();
+    ambiguous
+        .equipped_bases
+        .push(ambiguous.equipped_bases[1].clone());
+    let conflict = pack_eval(ambiguous, &[MaxLife]);
+    assert_reason(&conflict, "ambiguous_flask_base");
+    approx(conflict.metrics[&MaxLife], (1000. + 2. * 46.) * 1.25);
+
+    let jewel = |id: &str, stat: &str| {
+        let mut p = common::item_pkt(id, SlotKind::Jewel, &[(stat, 2., false)]);
+        p.provenance.unique = Some(true);
+        p
+    };
+    let life = "maximum_life_+%_per_stackable_unique_jewel";
+    pools.packets.extend([
+        jewel("wg_gear_jewel:2:0:global", life),
+        jewel("import_item_7_0_1", life),
+        jewel("import_item_8_0_2", "spirit_+%_per_stackable_unique_jewel"),
+        // A second line on the same item must not introduce another owner.
+        jewel(
+            "import_item_8_1_3",
+            "elemental_resistance_%_per_stackable_unique_jewel",
+        ),
+    ]);
+    // 1138 base, 25% + 12% Life, then 62 Spirit from Beidat and 6% increased Spirit.
+    assert_pack(
+        pools.clone(),
+        [
+            (MaxLife, 1138. * 1.37),
+            (Spirit, 162. * 1.06),
+            (FireRes, 6.),
+        ],
+    );
+    pools.packets.push(jewel("import_squire_ignored", life));
+    let report = pack_eval(pools, &[MaxLife, Spirit]);
+    approx(report.metrics[&MaxLife], 1138. * 1.37);
+    approx(report.metrics[&Spirit], 162. * 1.06);
 }

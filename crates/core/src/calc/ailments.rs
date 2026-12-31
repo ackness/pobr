@@ -43,20 +43,44 @@ impl ModView<'_> {
             * enemy.mult(ModKey::EnemyDamageTaken, ctx | TagMask::damage_ctx(dt))
     }
 
-    /// Computes the area-scaled Ignite spread radius in metres when any positive spread applies.
-    pub(crate) fn ignite_spread_radius(self, ctx: TagMask) -> Option<f64> {
+    fn ailment_dot_taken(self, build: &BuildSpec, skill: TagMask, dt: DamageType) -> f64 {
+        let mult = if self.snap.has_cond(crate::ConditionKey::EnemyHaunted) {
+            1.1
+        } else {
+            1.
+        };
+        self.dot_taken(build, skill, dt) * mult
+    }
+
+    /// Computes the area-scaled Ignite spread radius in metres, combining global/support and
+    /// weapon-local spread sources (`max` wins without summing).
+    pub(crate) fn ignite_spread_radius_with_local(
+        self,
+        ctx: TagMask,
+        local_dm: f64,
+    ) -> Option<f64> {
         let spread = self
             .entries(
                 ModKey::IgniteSpreadRadius,
                 ctx | TagMask::IGNITE.ailment_ctx(),
             )
             .filter_map(|e| self.entry_value(e))
-            .fold(0.0_f64, f64::max);
+            .fold(local_dm, f64::max);
         if spread <= 0. {
             return None;
         }
         let area = self.mult(ModKey::AreaOfEffect, ctx | TagMask::AREA);
         Some(super::area_radius(spread, area))
+    }
+
+    /// Computes the effective Ignite proliferation delay in seconds when faster burn applies to spread.
+    pub(crate) fn ignite_spread_delay(self, ctx: TagMask) -> Option<f64> {
+        let tag = ctx | TagMask::IGNITE.ailment_ctx();
+        if !self.flag(FlagId::FasterBurnAppliesToSpread, tag) {
+            return None;
+        }
+        let speed = self.mult(ModKey::AilmentFaster, tag).max(0.01);
+        Some(0.5 / speed)
     }
 
     /// A fixed fire amount can inflict an Ignite without creating a scalable hit.
@@ -84,7 +108,7 @@ impl ModView<'_> {
             * (rules.ignite_hit_damage_percent_per_minute / 6000.)
             * self.mult(ModKey::AilmentEffect, tag)
             * speed
-            * self.dot_taken(build, ctx, ignite_dt);
+            * self.ailment_dot_taken(build, ctx, ignite_dt);
         (
             dps,
             self.ailment_duration(ctx, TagMask::IGNITE, rules.base_ignite_duration) / speed,
@@ -171,11 +195,27 @@ impl ModView<'_> {
         }
     }
 
+    // Evaluate each mitigated roll once even if both ordinary and critical hits can Pin.
+    pub(super) fn pin_damage(self, ctx: TagMask, dealt: &super::hit::DamageTaken) -> f64 {
+        dealt
+            .rolls()
+            .map(|roll| {
+                let tags = if roll.critical.is_some() {
+                    ctx | TagMask::CRITICAL
+                } else {
+                    ctx
+                };
+                roll.weight * self.contribution(tags, TagMask::PIN, roll.hit)
+            })
+            .sum()
+    }
+
     /// Damage eligible for buildup before the enemy threshold, not an applied state.
     pub(super) fn controls(
         self,
         ctx: TagMask,
         hit: [f64; 5],
+        pin_damage: f64,
         allow_elemental: bool,
         row: &mut BTreeMap<String, f64>,
     ) -> TagMask {
@@ -208,7 +248,11 @@ impl ModView<'_> {
                 "electrocute",
             ),
         ] {
-            let damage = self.contribution(ctx, kind, hit);
+            let damage = if kind == T::PIN {
+                pin_damage
+            } else {
+                self.contribution(ctx, kind, hit)
+            };
             if damage <= 0.
                 || (!allow_elemental && kind == T::ELECTROCUTE)
                 || self.flag(FlagId::CannotBuild, ctx | kind.ailment_ctx())
@@ -226,8 +270,7 @@ impl ModView<'_> {
     }
 }
 
-/// Rejects Pin/Electrocute buildup or duration links when neither the main skill nor
-/// secondary hit skills can contribute that control ailment.
+/// Global control bonuses can be inactive. A linked bonus still needs its own hit.
 pub(super) fn validate_control_sources(
     effects: &[(SlotKind, u8, usize, BoundEffect)],
     main: TagMask,
@@ -258,10 +301,15 @@ pub(super) fn validate_control_sources(
             continue;
         }
         let source = (&effect.instance_id, group);
-        if rejected != Some(source) {
-            gate.reject(effect, "missing_control_source");
-            rejected = Some(source);
+        if rejected == Some(source) {
+            continue;
         }
+        if flags & super::PKT_GLOBAL_ROLL != 0 && effect.op.modifies(TargetSel::Player) {
+            gate.deactivate(effect, "no_control_hit");
+        } else {
+            gate.reject(effect, "missing_control_source");
+        }
+        rejected = Some(source);
     }
 }
 
@@ -464,6 +512,14 @@ impl<'a> AilmentCtx<'a> {
         }
     }
 
+    fn ailment_dot_taken(&self, dt: DamageType) -> f64 {
+        if self.no_dot {
+            0.
+        } else {
+            self.p.ailment_dot_taken(self.build, self.skill_ctx, dt)
+        }
+    }
+
     fn contribution(&self, kind: TagMask, damage: [f64; 5]) -> f64 {
         self.p.contribution(self.skill_ctx, kind, damage)
     }
@@ -613,8 +669,13 @@ fn settle_bleed(
         (acx.p.base(ModKey::AggravateBleedChance, bld_ctx) / 100.).clamp(0., 1.)
     };
     let bleed_rate = c.bleeding_hit_damage_percent_per_minute / 6000. * (1. + aggravated);
-    let bleed_duration = acx.duration(TagMask::BLEED, c.base_bleeding_duration) / bld_f;
-    let phys = acx.dot_taken(DamageType::Physical);
+    let base_duration = acx
+        .p
+        .agg(ModKey::AilmentDuration, bld_ctx)
+        .3
+        .unwrap_or(c.base_bleeding_duration);
+    let bleed_duration = acx.duration(TagMask::BLEED, base_duration) / bld_f;
+    let phys = acx.ailment_dot_taken(DamageType::Physical);
     let hand_aps = acx.rates.hand_hit_rate;
 
     let mut eff_bleed_ch = bp.for_local(0.).0;
@@ -669,9 +730,14 @@ fn settle_poison(
     let limit = if no_restack_non_necrotic {
         1.
     } else {
-        (1. + acx.p.base(ModKey::PoisonStackLimit, psn_ctx))
+        let ordinary = (1. + acx.p.base(ModKey::PoisonStackLimit, psn_ctx))
             .floor()
-            .max(1.)
+            .max(1.);
+        if acx.p.flag(FlagId::DoubleAilmentLimit, psn_ctx) {
+            ordinary * 2.
+        } else {
+            ordinary
+        }
     };
     let poison_base = if acx.flag(FlagId::PoisonUsesSkillDuration) {
         let (_, inc, more, ..) = acx.p.agg(ModKey::SkillDuration, psn_ctx);
@@ -680,7 +746,7 @@ fn settle_poison(
         c.base_poison_duration * acx.p.mult(ModKey::AilmentDuration, psn_ctx)
     } / psn_f;
     let poison_dur = poison_base * acx.snap.debuff_duration;
-    let chaos = acx.dot_taken(DamageType::Chaos);
+    let chaos = acx.ailment_dot_taken(DamageType::Chaos);
     let hand_aps = acx.rates.hand_hit_rate;
 
     let mut eff_chance = bp.for_local(0.).1;
@@ -904,6 +970,7 @@ fn settle_wither(acx: &AilmentCtx<'_>, report: &mut BTreeMap<String, f64>) {
 }
 
 struct IgniteOutcome {
+    application: (DamageType, f64, f64),
     dps: f64,
     mult: f64,
     chance: f64,
@@ -934,11 +1001,16 @@ fn settle_ignite(
         DamageType::Fire
     };
     let cannot_ignite = acx.blocked(ign_ctx) || acx.prohibited(ignite_dt);
-    let ignite_duration = acx.duration(TagMask::IGNITE, c.base_ignite_duration) / ign_f;
+    let duration = if acx.blocked(ign_ctx) {
+        0.
+    } else {
+        c.base_ignite_duration * acx.p.mult(ModKey::AilmentDuration, ign_ctx) / ign_f
+    };
+    let ignite_duration = duration * acx.snap.debuff_duration;
     if ignite_duration != c.base_ignite_duration {
         report.insert("ignite_duration_seconds".into(), ignite_duration);
     }
-    let ignite_taken = acx.dot_taken(ignite_dt);
+    let ignite_taken = acx.ailment_dot_taken(ignite_dt);
 
     let flammability = |r: &Roll, scale: f64| {
         let hit = acx.contribution(TagMask::IGNITE, r.mean) * scale * r.critical.unwrap_or(1.);
@@ -981,9 +1053,13 @@ fn settle_ignite(
     let total = buildup_per_second * c.base_flammability_duration * acx.snap.debuff_duration;
     let mut ign_ch = 0.0_f64;
     let mut ignites = Vec::new();
+    let mut per_application = 0.0_f64;
+    let mut local_spread_dm = 0.0_f64;
     for (h, scale, average, overlap) in burns {
+        local_spread_dm = local_spread_dm.max(h.local_ignite_spread_dm);
         let other = (total - average).max(0.);
         let mut ch = 0.;
+        let mut strength = 0.;
         let group = h.hit.dealt.rolls().map(|r| {
             let prob = if h.always_ignite {
                 1.
@@ -991,9 +1067,15 @@ fn settle_ignite(
                 chance_frac(flammability(r, scale) + other)
             };
             ch += r.weight * prob;
-            acx.application(r, TagMask::IGNITE, overlap * prob, scale, ignite)
+            let roll = acx.application(r, TagMask::IGNITE, overlap * prob, scale, ignite);
+            strength += r.weight * prob * (roll.lo + roll.hi) * 0.5;
+            roll
         });
         ignites.push(group.collect());
+        // Condition on an actual application, before enemy mitigation or overlap.
+        if ch > 0. && !acx.no_dot {
+            per_application = per_application.max(strength / ch * ignite_rate * ign_f);
+        }
         if scale == 1. {
             ign_ch = ign_ch.max(ch);
         }
@@ -1015,9 +1097,14 @@ fn settle_ignite(
 
     if !cannot_ignite
         && (!ignites.is_empty() || acx.build.base_ignite_dps > 0.)
-        && let Some(radius) = acx.p.ignite_spread_radius(acx.skill_ctx)
+        && let Some(radius) = acx
+            .p
+            .ignite_spread_radius_with_local(acx.skill_ctx, local_spread_dm)
     {
         report.insert("ignite_spread_radius_m".into(), radius);
+        if acx.p.flag(FlagId::FasterBurnAppliesToSpread, ign_ctx) {
+            report.insert("ignite_spread_delay_seconds".into(), 0.5 / ign_f);
+        }
     }
 
     // Ground from equipment never inherits links from the selected skill.
@@ -1041,7 +1128,11 @@ fn settle_ignite(
             }
         }
     }
+    if !cannot_ignite && !acx.no_dot && acx.build.base_ignite_dps > 0. {
+        per_application = acx.build.base_ignite_dps * ign_m * ign_f;
+    }
     IgniteOutcome {
+        application: (ignite_dt, per_application, duration),
         dps: ignite_dps,
         mult: ign_m,
         chance: ign_ch,
@@ -1068,7 +1159,20 @@ fn settle_skill_dots_and_decay(acx: &AilmentCtx<'_>, report: &mut BTreeMap<Strin
         if kind == DamageType::Chaos {
             base += acx.p.decay_bonus(report);
         }
-        let dps = base * acx.p.mult(ModKey::Damage, dot | element) * acx.dot_taken(kind);
+        let extra_inc = if kind == DamageType::Physical
+            && dot.contains(TagMask::BLOOD_GROUND)
+            && acx.p.flag(FlagId::BleedEffectToBloodGround, TagMask::NONE)
+        {
+            acx.p
+                .inc(ModKey::AilmentEffect, dot | TagMask::BLEED.ailment_ctx())
+        } else {
+            0.
+        };
+        let dps = base
+            * acx
+                .p
+                .mult_with_inc(ModKey::Damage, dot | element, extra_inc)
+            * acx.dot_taken(kind);
         report.insert(format!("{name}_dot_dps"), dps);
         skill_dot_dps += dps.max(0.);
     }
@@ -1128,6 +1232,7 @@ pub(super) fn compute_ailments_dot(
         ignite_dps: ignite.dps,
         ignite_mult: ignite.mult,
         ignite_chance: ignite.chance,
+        ignite_application: ignite.application,
         bleed_dps,
         bleed_chance,
         poison_dps: poison.dps,
@@ -1147,7 +1252,7 @@ pub(super) fn compute_ailments_dot(
 fn record_self_ailments(
     p: ModView<'_>,
     ailments: &AilmentsDot,
-    chaos_resist: f64,
+    resists: [f64; 4],
     put: &mut impl FnMut(&str, &str, f64, f64),
 ) {
     use {FlagId as F, ModKey as K, TagMask as T};
@@ -1179,14 +1284,22 @@ fn record_self_ailments(
             put(name, field, f64::from(removed), 0.);
         }
         // Reflection uses the player's mitigation and duration for one application.
-        if tag != T::POISON || !p.flag(F::ReflectPoison, ctx) {
-            continue;
-        }
-        let poison = ailments.poison_per_application;
-        let taken = if !immune && avoid < 100. && poison > 0. {
-            let seconds = ailments.poison_duration * duration;
-            put(name, "reflected_duration_seconds", seconds, -1.);
-            poison * (1. - chaos_resist / 100.) * p.incoming_mult(ctx | T::CHAOS | T::DOT) * effect
+        let (element, damage, seconds) = match tag {
+            T::POISON if p.flag(F::ReflectPoison, ctx) => (
+                DamageType::Chaos,
+                ailments.poison_per_application,
+                ailments.poison_duration,
+            ),
+            T::IGNITE if p.flag(F::ReflectIgnite, ctx) => ailments.ignite_application,
+            _ => continue,
+        };
+        let taken = if !immune && avoid < 100. && damage > 0. {
+            put(name, "reflected_duration_seconds", seconds * duration, -1.);
+            let resist = resists[element.idx() - 1];
+            damage
+                * (1. - resist / 100.)
+                * p.incoming_mult(ctx | T::damage_ctx(element) | T::DOT)
+                * effect
         } else {
             0.
         };
@@ -1252,7 +1365,7 @@ impl super::StageOutputs {
                 put("deflection", "deflect_chance_pct", chance, -1.);
             }
         }
-        record_self_ailments(p, &self.ailments, self.survival.resists[3], &mut put);
+        record_self_ailments(p, &self.ailments, self.survival.resists, &mut put);
         for (name, tag) in T::OTHER_DEBUFFS {
             put(name, "immune", f64::from(p.immune(tag)), 0.);
             put(
@@ -1321,7 +1434,9 @@ impl super::StageOutputs {
         if stance || p.flag(F::CannotBeLightStunned, T::NONE) {
             put("stun", "light_stun_chance_mult", 0., 100.);
         }
-        if stance && self.snapshot.has_cond(crate::ConditionKey::Sprinting) {
+        if p.flag(F::CannotBeHeavyStunned, T::NONE) {
+            put("stun", "heavy_stun_immune", 1., 0.);
+        } else if stance && self.snapshot.has_cond(crate::ConditionKey::Sprinting) {
             put("stun", "heavy_stun_buildup_mult", 35., 100.);
         }
         rows

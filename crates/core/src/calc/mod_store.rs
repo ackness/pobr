@@ -36,6 +36,8 @@ pub(crate) struct StatSnapshot {
     pub block_chance: f64,
     pub deflect_chance: Option<f64>,
     pub low_elemental_resists: f64,
+    /// `[fire, cold, lightning, chaos]`
+    pub uncapped_resists: [f64; 4],
     pub spirit: f64,
     pub lightning_resist: f64,
     pub helmet_armour: f64,
@@ -59,6 +61,7 @@ pub(crate) struct StatSnapshot {
     pub focus_es: f64,
     pub boots_gloves_helmet_req_str: f64,
     pub empty_charm_slots: f64,
+    pub equipped_charms: f64,
     pub indomitable_will: bool,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
@@ -82,6 +85,7 @@ pub(crate) struct StatSnapshot {
     pub elemental_archon: bool,
     pub archon_effect: f64,
     pub puppet_master_effect: f64,
+    pub defiler_effect: f64,
     pub intimidate_pct: f64,
     pub enemy_armour: f64,
     pub leech_resistance: Option<[u16; 2]>,
@@ -90,7 +94,7 @@ pub(crate) struct StatSnapshot {
     pub withered_pct: f64,
     pub withered_hits: TagMask,
     pub blind_penalty: f64,
-    pub reflected_blind_penalty: f64,
+    pub self_blind_effect: f64,
     pub stolen_sight: f64,
     pub gain_all_as: [f64; 5],
     pub barrage_repeats: f64,
@@ -120,6 +124,10 @@ pub(super) const RECENT: &[(ScenarioVar, ConditionKey)] = {
         (
             V::SecondsSinceFrenzyChargeConsumed,
             C::ConsumedFrenzyChargeRecently,
+        ),
+        (
+            V::SecondsSinceEnduranceChargeConsumed,
+            C::ConsumedEnduranceChargeRecently,
         ),
         (V::SecondsSinceLifeFlaskUse, C::UsedLifeFlaskRecently),
         (V::SecondsSinceManaFlaskUse, C::UsedManaFlaskRecently),
@@ -173,15 +181,6 @@ pub(super) fn is_belt_packet(pkt: &crate::SourcePacket, slot: SlotKind, pack_loa
         || (!pack_loaded && entity.is_empty())
 }
 
-fn count_empty_charm_slots(build: &BuildSpec, charm_slots: f64) -> f64 {
-    let equipped_charms = build
-        .equipped_bases
-        .iter()
-        .filter(|(slot, _)| *slot == SlotKind::Charm)
-        .count() as f64;
-    (charm_slots.clamp(0., 6.) - equipped_charms).max(0.)
-}
-
 #[inline]
 pub(super) fn uses_frenzy_on_use(tags: &[ModTag]) -> bool {
     tags.iter().any(|t| {
@@ -198,17 +197,24 @@ pub(super) fn uses_frenzy_on_use(tags: &[ModTag]) -> bool {
     })
 }
 
+pub(crate) fn cannot_ambush(build: &BuildSpec) -> bool {
+    use TagMask as T;
+    let indirect = T::SPELL | T::TOTEM | T::TRAP | T::TRIGGERED | T::PROXY | T::SECONDARY;
+    !super::build_skill_ctx(build, None).matches(T::ATTACK, indirect)
+        || crate::resolve::has_ci(&build.active_skill_types, "DoesNotBreakStealth")
+}
+
 impl StatSnapshot {
-    pub(crate) fn from_build(
-        build: &BuildSpec,
-        pack: Option<&crate::GamePack>,
-        charm_slots: f64,
-    ) -> Self {
+    pub(crate) fn from_build(build: &BuildSpec, pack: Option<&crate::GamePack>) -> Self {
         let mut conditions = build.scenario.conditions.clone();
         apply_support_majority_conds(build, &mut conditions);
         let started_shapeshifted = conditions.contains(&ConditionKey::Shapeshifted);
         if crate::resolve::has_ci(&build.active_skill_types, "Shapeshift") {
             conditions.insert(ConditionKey::Shapeshifted);
+        }
+        // Ambushing requires breaking Stealth on a directly used attack.
+        if cannot_ambush(build) {
+            conditions.remove(&ConditionKey::Ambushing);
         }
         if build.scenario.explicit_enemy_poisoned.unwrap_or_else(|| {
             build
@@ -251,7 +257,6 @@ impl StatSnapshot {
             block_chance: build.base_block_chance,
             wielded: [SlotKind::WeaponMain, SlotKind::WeaponOff].map(|s| weapon_context(build, s)),
             boots_gloves_helmet_req_str: build.boots_gloves_helmet_req_str,
-            empty_charm_slots: count_empty_charm_slots(build, charm_slots),
             dual_wielding: build.weapons.len() >= 2,
             started_shapeshifted,
             is_sand_disk: build.is_sand_disk,
@@ -266,6 +271,7 @@ impl StatSnapshot {
             vars: build.scenario.vars.clone(),
             enemy_distance: build.scenario.enemy_distance,
             puppet_master_effect: 1.,
+            defiler_effect: 1.,
             ..Default::default()
         };
         for &(event, flag) in RECENT {
@@ -309,6 +315,11 @@ impl StatSnapshot {
             S::BlockChance => self.block_chance,
             S::DeflectChance => self.deflect_chance.unwrap_or_default(),
             S::LowElementalResists => self.low_elemental_resists,
+            S::UncappedResist(dt) => dt
+                .idx()
+                .checked_sub(1)
+                .and_then(|i| self.uncapped_resists.get(i).copied())
+                .unwrap_or(0.0),
             S::Spirit => self.spirit,
             S::HelmetArmour => self.helmet_armour,
             S::HelmetEvasion => self.helmet_evasion,
@@ -342,10 +353,12 @@ impl StatSnapshot {
             S::ArchonEffect => self.archon_effect,
             S::StolenSightEffect => self.stolen_sight,
             S::PuppetMasterEffect => self.puppet_master_effect,
+            S::DefilerEffect => self.defiler_effect,
             S::TargetsPierced => self.impact.path.map_or(0., |p| f64::from(p.pierced)),
             S::MaxWard => self.max_ward,
             S::DetonationTime => self.detonation_time,
             S::EmptyCharmSlots => self.empty_charm_slots,
+            S::EquippedCharms => self.equipped_charms,
         }
     }
 
@@ -371,9 +384,13 @@ impl StatSnapshot {
                 value.floor().clamp(0., super::CRITICAL_WEAKNESS_LIMIT)
             }
             ScenarioVar::CorpsesConsumedOnUse => value.floor().clamp(0., 10.),
-            ScenarioVar::SacrificialFlames | ScenarioVar::ElementalSkillsUsedLastEightSeconds => {
-                value.floor().clamp(0., 3.)
-            }
+            ScenarioVar::SacrificialFlames
+            | ScenarioVar::ElementalSkillsUsedLastEightSeconds
+            | ScenarioVar::WhirlwindStages => value.floor().clamp(0., 3.),
+            ScenarioVar::EarthenPillars
+            | ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds
+            | ScenarioVar::CrossbowBoltsReloadedLastFourSeconds
+            | ScenarioVar::CrossbowBoltsReloadedLastEightSeconds => value.floor().max(0.),
             ScenarioVar::NearbyBuriedBlades => value.floor().clamp(0., 5.),
             ScenarioVar::PlayerLevel => self.level,
             ScenarioVar::PlayerInt => self.intelligence,
@@ -456,6 +473,7 @@ impl StatSnapshot {
                 V::SecondsSinceHitTaken => {
                     active(V::SecondsSinceEnemyHitYou) || active(V::SecondsSinceEnemyHitOnLowLife)
                 }
+                V::SecondsSinceCrit => active(V::SecondsSinceSupportedCrit),
                 _ => false,
             }
     }
@@ -506,6 +524,14 @@ impl StatSnapshot {
         }
     }
 
+    fn not_recent(&self, neg: ConditionKey, pos: ConditionKey, clock: Option<ScenarioVar>) -> bool {
+        // A missing event clock does not prove an event-free interval.
+        let elapsed = clock
+            .and_then(|v| self.vars.get(&v))
+            .is_some_and(|t| t.is_finite() && *t >= 4.);
+        (self.conditions.contains(&neg) || elapsed) && !self.has_cond(pos)
+    }
+
     pub(crate) fn has_cond(&self, cond: ConditionKey) -> bool {
         use {ConditionKey as C, ScenarioVar as V};
         let has = |c| self.conditions.contains(&c);
@@ -528,6 +554,7 @@ impl StatSnapshot {
                 has(cond)
                     || has(C::LostGhostShroudRecently)
                     || has(C::TakenSavageHitRecently)
+                    || has(C::DeflectedHitRecently)
                     || has(C::HitByFireRecently)
                     || has(C::HitByColdRecently)
                     || has(C::HitByLightningRecently)
@@ -535,9 +562,18 @@ impl StatSnapshot {
                     || self.var(V::EnemyHitsTakenRecently) >= 1.
                     || self.var(V::EsLostToHitsRecently) > 0.
             }
-            C::NotHitRecently => has(cond) && !self.has_cond(C::BeenHitRecently),
+            C::NotHitRecently => {
+                self.not_recent(cond, C::BeenHitRecently, Some(V::SecondsSinceHitTaken))
+            }
+            C::CritRecently => has(cond) || self.within(V::SecondsSinceCrit, 4.),
+            C::NotCritRecently => self.not_recent(cond, C::CritRecently, Some(V::SecondsSinceCrit)),
+            C::NotCastSpellRecently => self.not_recent(cond, C::CastSpellRecently, None),
+            C::NotDodgeRolledRecently => self.not_recent(cond, C::DodgeRolledRecently, None),
             C::HitEnemyRecently => {
-                has(cond) || has(C::MeleeHitRecently) || self.var(V::HitsDealtRecently) >= 1.
+                has(cond)
+                    || has(C::CritRecently)
+                    || has(C::MeleeHitRecently)
+                    || self.var(V::HitsDealtRecently) >= 1.
             }
             C::StunnedEnemyRecently => {
                 has(cond)
@@ -561,12 +597,14 @@ impl StatSnapshot {
             }
             C::WhilePoisoned => has(cond) || self.var(V::PoisonStacksOnSelf) >= 1.,
             C::EnemyStunned => has(cond) || has(C::EnemyHeavyStunned),
+            C::EnemyIgnited => has(cond) || has(C::EnemyIgnitedByYou),
+            C::EnemyPinned => has(cond) || has(C::EnemyPinnedByYou),
             C::EnemyElectrocuted => has(cond) || has(C::EnemyElectrocutedByYou),
             C::EnemyImmobilised => {
                 has(cond)
                     || has(C::EnemyHeavyStunned)
                     || has(C::EnemyFrozen)
-                    || has(C::EnemyPinned)
+                    || self.has_cond(C::EnemyPinned)
                     || self.has_cond(C::EnemyElectrocuted)
             }
             C::EnemyRareOrUnique => has(cond) || has(C::EnemyRare) || has(C::EnemyUnique),
@@ -577,7 +615,9 @@ impl StatSnapshot {
             C::EnemyOnIgnitedGround => {
                 has(cond) || self.within(V::SecondsSinceIgnitedGroundDropped, 8.)
             }
-            C::EnemyBurning => has(C::EnemyIgnited) || self.has_cond(C::EnemyOnIgnitedGround),
+            C::EnemyBurning => {
+                self.has_cond(C::EnemyIgnited) || self.has_cond(C::EnemyOnIgnitedGround)
+            }
             C::EnemyUndeadOrDemon => has(C::EnemyUndead) || has(C::EnemyDemon),
             C::StunnedRecently => has(cond) || has(C::HeavyStunnedRecently),
             C::WhileLeeching => {
@@ -1173,6 +1213,29 @@ impl<'a> ModView<'a> {
         }
     }
 
+    fn strength_and_spell_increases(self, ctx: TagMask) -> f64 {
+        use TagMask as T;
+        let transfer =
+            ctx.matches(T::ATTACK, T::SPELL) && self.flag(FlagId::SpellDamageToAttacks, T::NONE);
+        let per_two = (self.snap.strength.max(0.) / 2.).floor();
+        let mut inc = 0.;
+        if ctx.contains(T::ATTACK | T::PROJECTILE) && self.flag(FlagId::IronGrip, T::NONE) {
+            inc += per_two;
+        }
+        if (ctx.contains(T::SPELL) || transfer) && self.flag(FlagId::IronWill, T::NONE) {
+            inc += per_two;
+        }
+        if transfer {
+            // Keep the attack's element and exclusions. Generic increases already applied once.
+            inc += self
+                .entries(ModKey::Damage, ctx | T::SPELL)
+                .filter(|e| !e.skill_only && e.mode == AggMode::Inc && e.req.contains(T::SPELL))
+                .filter_map(|e| self.entry_value(e))
+                .sum::<f64>();
+        }
+        inc
+    }
+
     #[inline]
     fn apply_player_synthetic(
         self,
@@ -1184,12 +1247,17 @@ impl<'a> ModView<'a> {
     ) {
         // Full-life immunity depends on reservation, which settles after enemy effects.
         if matches!(k, ModKey::Accuracy | ModKey::Evasion)
-            && self.snap.reflected_blind_penalty > 0.
+            && self.snap.self_blind_effect != 0.
             && !self.immune(TagMask::BLIND)
         {
-            *more *= 1. - self.snap.reflected_blind_penalty;
+            *more *= 1. + self.snap.self_blind_effect;
         }
         if k == ModKey::Damage {
+            *inc += self.strength_and_spell_increases(c);
+            // A visible open segment can be inflicted or revealed. Overlap never stacks.
+            if self.snap.has_cond(ConditionKey::EnemyHasOpenWeakness) {
+                *more *= 1.2;
+            }
             if c.matches(TagMask::ELEM, TagMask::NONE) {
                 *more *= 1. + self.snap.pinnacle / 100.;
             }
@@ -1276,6 +1344,22 @@ impl<'a> ModView<'a> {
     pub(crate) fn eval(self, key: ModKey, ctx: TagMask, base_default: f64) -> f64 {
         let (base, inc, more, ov, total) = self.agg(key, ctx);
         ov.unwrap_or((base_default + base) * (1.0 + inc / 100.0) * more) + total
+    }
+
+    /// Recovery and regeneration increases share a sum. More and less modifiers multiply.
+    pub(crate) fn eval_regen(
+        self,
+        key: ModKey,
+        ctx: TagMask,
+        pool: TagMask,
+        base_default: f64,
+    ) -> f64 {
+        let (base, inc, more, ov, total) = self.agg(key, ctx);
+        let (_, rec_inc, rec_more, ..) = self.agg(ModKey::RecoveryRate, ctx | pool);
+        let scaled = ov.unwrap_or_else(|| {
+            (base_default + base) * (1.0 + (inc + rec_inc) / 100.0).max(0.0) * more
+        });
+        (scaled + total) * rec_more.max(0.0)
     }
     pub(crate) fn mult(self, key: ModKey, ctx: TagMask) -> f64 {
         self.mult_with_inc(key, ctx, 0.0)
