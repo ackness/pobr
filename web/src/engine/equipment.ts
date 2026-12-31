@@ -67,7 +67,7 @@ const clipboardRarity: Record<string, string> = {
   遺物: "RELIC",
 };
 const clipboardField =
-  /^(?:Item Class|Base Type Id|Rarity|Quality(?: \([^)]+\))?|Requirements|Level|Str|Dex|Int|Sockets|Item Level|物品类别|物品種類|需求|等[级級]|插槽|物品等[级級])\s*[:：]|^(?:Corrupted|Mirrored|Unidentified|已腐化)$/i;
+  /^(?:Item Class|Base Type Id|Rarity|Quality(?: \([^)]+\))?|Requirements|Requires|Level|Str(?:ength)?|Dex(?:terity)?|Int(?:elligence)?|Sockets|Item Level|物品类别|物品種類|需求|等[级級]|力量|敏捷|智慧|智力|插槽|物品等[级級])\s*[:：]|^(?:Corrupted|Mirrored|Unidentified|已腐化)$/i;
 
 export function parseEquipmentText(id: string, rawText: string) {
   const text = rawText

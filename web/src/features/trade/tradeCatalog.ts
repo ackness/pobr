@@ -1,5 +1,4 @@
 import {
-  defaultRealmForLocale,
   REALMS,
   type RealmId,
 } from "../../engine/realm";
@@ -12,7 +11,6 @@ import {
 } from "../../engine/pobXmlMeta";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import type { TranslationKey } from "../../i18n";
-import type { Locale } from "../../i18n/types";
 
 export type TradeRealm = RealmId;
 export type TradeCurrency = "divine" | "exalted" | "chaos";
@@ -168,10 +166,6 @@ export function categoriesForSlot(slot: PaperSlotId, isJewel = false): string[] 
         ? [CATEGORY_BY_GROUP[group]]
         : [],
   );
-}
-
-export function defaultTradeRealmForLocale(locale: Locale): TradeRealm {
-  return defaultRealmForLocale(locale);
 }
 
 export function buildOfficialTradeUrl(

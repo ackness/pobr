@@ -407,7 +407,7 @@ export function TreePanel() {
   const rawJewel = jewel ? jewel.rawText || [...jewel.implicits, ...jewel.explicits].join("\n") : "";
   const [draft, setDraft] = useState<{ socketId: number; rawJewel: string; text: string }>();
   if (draft && (draft.socketId !== socketId || draft.rawJewel !== rawJewel)) setDraft(undefined);
-  const [compared, setComparison] = useState<{ source: JewelCircle; area: JewelCircle } | null>(null);
+  const [compared, setComparison] = useState<{ source?: JewelCircle; area: JewelCircle } | null>(null);
   if (compared && (compared.source !== selectedCircle || sidebarTab !== "attr")) setComparison(null);
   const comparison = compared?.area ?? null;
   const focusSocket = (id: number, area = circles.get(id)) => {
@@ -415,6 +415,10 @@ export function TreePanel() {
     const source = circles.get(id);
     setComparison(source && area && area !== source ? { source, area } : null);
     focusNode(area?.center.id ?? id, area?.radius);
+  };
+  const previewCandidateCircle = (area: JewelCircle) => {
+    setComparison(area !== selectedCircle ? { source: selectedCircle, area } : null);
+    focusNode(area.center.id, area.radius);
   };
 
   useEffect(() => {
@@ -800,6 +804,7 @@ export function TreePanel() {
           filledSockets={filledSockets}
           socketLabels={socketLabels}
           focusSocket={focusSocket}
+          onPreviewCircle={previewCandidateCircle}
           onRadiusHighlight={setRadiusHighlight}
           knownPaths={graph?.paths}
           startNode={activeClass?.start_node}

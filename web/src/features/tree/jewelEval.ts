@@ -65,16 +65,38 @@ export async function decodeRadiusJewelPaste(
   const text = normalLines.join("\n");
   const language = detectModLocale(allLines.join("\n"), locale);
   const decoded = text.trim() ? await decodeItemText(text, language, "jewel", signal) : [];
-  const { slots, resolved, omitted } = resolveEquipmentLines(parsed, decoded);
+  const normalParsed: ParsedItemMeta = { ...parsed, implicits: [], explicits: normalLines };
+  const normalRes = resolveEquipmentLines(normalParsed, decoded);
   const grants: Array<[number, boolean, string, number]> = [];
+  const slots = [];
+  for (const slot of normalRes.slots) {
+    if (slot.stat_id === "local_jewel_display_radius_change") continue;
+    if (radius > 0 && slot.stat_id === "local_jewel_notable_passive_in_radius_effect_+%") {
+      grants.push([radius, true, slot.stat_id, slot.value]);
+      continue;
+    }
+    if (radius > 0 && slot.stat_id === "local_jewel_small_passive_in_radius_effect_+%") {
+      grants.push([radius, false, slot.stat_id, slot.value]);
+      continue;
+    }
+    slots.push(slot);
+  }
+  let resolved = normalRes.resolved;
+  let omitted = normalRes.omitted;
   if (radius > 0) {
     for (const entry of radiusLines) {
       const res = await decodeItemText(entry.rest, language, "jewel", signal);
+      let lineResolved = false;
       for (const row of res) {
-        if (row.status !== "resolved") continue;
+        if (row.status !== "resolved" || !row.slots.length) continue;
+        lineResolved = true;
         for (const slot of row.slots) grants.push([radius, entry.notable, slot.stat_id, slot.value]);
       }
+      if (lineResolved) resolved += 1;
+      else omitted += 1;
     }
+  } else {
+    omitted += radiusLines.length;
   }
   const base = findItemBase(parsed, catalog, localeNames);
   const packet: SourcePacket = {
@@ -109,6 +131,7 @@ export function toEquippableJewel(decoded: DecodedPasteJewel): {
     : [];
   const item: ParsedItemMeta = {
     ...decoded.parsed,
+    ...(unsupported.length ? { diagnosticPrefix: decoded.packet.instance_id } : {}),
     storedJewel: {
       packets: decoded.packet.slots.length > 0 ? [decoded.packet] : [],
       anoints: [],

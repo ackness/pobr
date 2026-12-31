@@ -82,6 +82,8 @@ export interface JewelSocketMatch extends SocketMatchBase {
 export interface JewelSocketSearchResult {
   keystoneCentered: boolean;
   radius: number | null;
+  /** Unscaled base radius (without Baryanic Leylines multiplier), required for `BuildSpec.radius_jewel_grants`. */
+  baseRadius: number | null;
   inner?: number;
   nonUniqueRadiusPct: number;
   scope: JewelRadiusScope | null;
@@ -166,7 +168,7 @@ const SIZES = [
 ] as const;
 
 const UNIQUE_JEWEL_RE =
-  /^(?:Rarity|稀\s*有\s*度)\s*[:：]\s*(?:UNIQUE|传奇|傳奇)|Against the Darkness|抗衡黑暗|力抗黑暗|From Nothing|无根之源|無根之源|Controlled Metamorphosis|受控的(?:蜕变|蛻變)|Timeless Jewel|Heroic Tragedy|Undying Hate|永恒珠宝|永恆珠寶|英雄的悲歌|不朽之恨|Prism of Belief|Heart of the Well|Megalomaniac/im;
+  /^(?:Rarity|稀\s*有\s*度)\s*[:：]\s*(?:UNIQUE|RELIC|传奇|傳奇|独特|獨特|遗物|遺物)|Against the Darkness|抗衡黑暗|力抗黑暗|From Nothing|无根之源|無根之源|Controlled Metamorphosis|受控的(?:蜕变|蛻變)|Timeless Jewel|Heroic Tragedy|Undying Hate|永恒珠宝|永恆珠寶|英雄的悲歌|不朽之恨|Prism of Belief|Heart of the Well|Megalomaniac/im;
 
 const TIMELESS_JEWEL_RE =
   /Timeless Jewel|Heroic Tragedy|Undying Hate|永恒珠宝|永恆珠寶|英雄的悲歌|不朽之恨/i;

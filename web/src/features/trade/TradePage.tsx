@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeftIcon, ClipboardCheckIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
@@ -15,7 +15,6 @@ import {
 import {
   TradeRealmBar,
   useDefaultTradeMarketState,
-  type TradeMarketState,
 } from "./TradeRealmBar";
 import { TradeSavedView } from "./TradeSavedView";
 import { TradeSlotSearch } from "./TradeSlotSearch";
@@ -26,21 +25,10 @@ interface ReturnOrigin {
   socket?: number;
 }
 
-export interface TradePageProps {
-  /** Optional externally managed market state for wiring a shared RealmSelector. */
-  marketState?: TradeMarketState;
-  /** Optional custom header slot renderer for plugging in a shared RealmSelector component. */
-  renderRealmSelector?: (props: {
-    market: TradeMarketState;
-    lastSearchUrl?: string;
-  }) => ReactNode;
-}
-
-export function TradePage({ marketState, renderRealmSelector }: TradePageProps = {}) {
+export function TradePage() {
   const { t } = useI18n();
   const { routeIntent, consumeRouteIntent, navigate } = useBuild();
-  const defaultMarket = useDefaultTradeMarketState();
-  const market = marketState ?? defaultMarket;
+  const market = useDefaultTradeMarketState();
 
   const [activeTab, setActiveTab] = useState<TradeTab>("equipped");
   const [selectedSlot, setSelectedSlot] = useState<PaperSlotId>("ring1");
@@ -135,11 +123,7 @@ export function TradePage({ marketState, renderRealmSelector }: TradePageProps =
         </div>
       </PanelHeader>
 
-      {renderRealmSelector ? (
-        renderRealmSelector({ market, lastSearchUrl })
-      ) : (
-        <TradeRealmBar market={market} lastSearchUrl={lastSearchUrl} />
-      )}
+      <TradeRealmBar market={market} lastSearchUrl={lastSearchUrl} />
 
       <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2.5">
         <PanelChoices options={tabs} value={activeTab} onValueChange={setActiveTab} />

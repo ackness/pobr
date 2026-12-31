@@ -110,14 +110,18 @@ export function useEquipment(
       omitted?: number,
       allocateNodes?: readonly number[],
     ) =>
-      updateStage((stage) =>
-        replaceJewel(withAllocatedPassives(stage, allocateNodes), node, item, packet, omitted),
-      ),
+      updateStage((stage) => {
+        const next = replaceJewel(stage, node, item, packet, omitted);
+        return next === stage ? stage : withAllocatedPassives(next, allocateNodes);
+      }),
     [updateStage],
   );
   const swapJewelSockets = useCallback(
     (from: number, to: number, allocateNodes?: readonly number[]) =>
-      updateStage((stage) => swapJewels(withAllocatedPassives(stage, allocateNodes), from, to)),
+      updateStage((stage) => {
+        const next = swapJewels(stage, from, to);
+        return next === stage ? stage : withAllocatedPassives(next, allocateNodes);
+      }),
     [updateStage],
   );
   const checkJewelProbes = useCallback(

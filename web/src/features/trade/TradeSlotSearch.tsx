@@ -93,12 +93,14 @@ export function TradeSlotSearch({
   const [jsonError, setJsonError] = useState(false);
   const [entries, setEntries] = useState<Candidate[] | null>(null);
   const [searchError, setSearchError] = useState<TranslationKey>();
-  const [searchBlocked, setSearchBlocked] = useState(false);
   const [searching, setSearching] = useState(false);
   const [searchUrl, setSearchUrl] = useState("");
   const [realmResetNotice, setRealmResetNotice] = useState(false);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
   const prevMarketKeyRef = useRef(`${market.realm}:${market.league}`);
+  const hadPriorSearchRef = useRef(false);
+  hadPriorSearchRef.current = entries !== null || Boolean(searchUrl) || searching;
 
   useEffect(() => {
     setCategory((prev) => (categoryOptions.includes(prev) ? prev : (categoryOptions[0] ?? "")));
@@ -115,13 +117,14 @@ export function TradeSlotSearch({
     prevMarketKeyRef.current = key;
     searchAbortRef.current?.abort();
     searchAbortRef.current = null;
+    searchSeqRef.current += 1;
+    const cleared = hadPriorSearchRef.current;
     setSearching(false);
     setEntries(null);
     setSearchUrl("");
     onSearchUrl("");
     setSearchError(undefined);
-    setSearchBlocked(false);
-    setRealmResetNotice(true);
+    setRealmResetNotice(cleared);
   }, [market.realm, market.league, onSearchUrl]);
 
   useEffect(() => () => searchAbortRef.current?.abort(), []);
@@ -172,17 +175,21 @@ export function TradeSlotSearch({
   );
 
   async function runMarketSearch() {
-    if (!market.league.trim() || !category) return;
+    const trimmedLeague = market.league.trim();
+    if (!trimmedLeague || !category || market.blocked) return;
     searchAbortRef.current?.abort();
     const controller = new AbortController();
     searchAbortRef.current = controller;
+    const seq = ++searchSeqRef.current;
+    const targetRealm = market.realm;
+    market.commitLeague(targetRealm, trimmedLeague);
     setSearching(true);
     setSearchError(undefined);
     setRealmResetNotice(false);
     try {
       const payload = {
-        realm: market.realm,
-        league: market.league.trim(),
+        realm: targetRealm,
+        league: trimmedLeague,
         category,
         unique: uniqueOnly,
         stats: apiStats,
@@ -195,27 +202,31 @@ export function TradeSlotSearch({
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
       });
+      if (seq !== searchSeqRef.current || controller.signal.aborted) return;
       if (!response.ok) {
-        if (response.status === 403 || response.status === 429) setSearchBlocked(true);
-        setSearchError(
-          response.status === 429
-            ? "trade.limit"
-            : response.status === 403
-              ? "trade.blocked"
-              : "trade.error",
-        );
+        if (response.status === 429) {
+          market.markRealmBlocked(targetRealm, "trade.limit");
+          setSearchError("trade.limit");
+        } else if (response.status === 403) {
+          market.markRealmBlocked(targetRealm, "trade.blocked");
+          setSearchError("trade.blocked");
+        } else {
+          setSearchError("trade.error");
+        }
         return;
       }
       const data = (await response.json()) as { result?: unknown[]; url?: string };
-      controller.signal.throwIfAborted();
+      if (seq !== searchSeqRef.current || controller.signal.aborted) return;
       const nextUrl = typeof data.url === "string" ? data.url : "";
       setSearchUrl(nextUrl);
       onSearchUrl(nextUrl);
       setEntries(data.result?.length ? parseTradeItems(JSON.stringify(data)) : []);
     } catch (err) {
-      if ((err as { name?: string })?.name !== "AbortError") setSearchError("trade.error");
+      if (seq === searchSeqRef.current && (err as { name?: string })?.name !== "AbortError") {
+        setSearchError("trade.error");
+      }
     } finally {
-      if (searchAbortRef.current === controller) setSearching(false);
+      if (seq === searchSeqRef.current) setSearching(false);
     }
   }
 
@@ -413,7 +424,7 @@ export function TradeSlotSearch({
             </div>
             <Button
               variant="primary"
-              disabled={searching || searchBlocked || !market.league.trim() || !category || (!!maxPrice && Number(maxPrice) <= 0)}
+              disabled={searching || market.blocked || !market.league.trim() || !category || (!!maxPrice && Number(maxPrice) <= 0)}
               onClick={() => void runMarketSearch()}
             >
               {searching && <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />}

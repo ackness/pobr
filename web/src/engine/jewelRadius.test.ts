@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import { replaceJewel, swapJewels } from "./jewels";
+import { createBlankBuild } from "./presets";
+import { createBlankStage } from "./workspaceStore";
+import { decodeRadiusJewelPaste, toEquippableJewel } from "../features/tree/jewelEval";
 import {
   aggregateAllocatedTreeStats,
   buildSocketLabelMap,
@@ -325,4 +329,94 @@ test("aggregateAllocatedTreeStats groups modifier lines by category with occurre
   expect(byCategory.get("resistances")?.lines[0]?.raw).toBe("+15% to Fire Resistance");
   expect(byCategory.get("speed")?.lines[0]?.raw).toBe("8% increased Cast Speed");
   expect(byCategory.has("life_es_mana")).toBe(false);
+});
+
+test("searchSocketsForJewel preserves unscaled baseRadius under Baryanic Leylines and recognizes unique CN headers", () => {
+  const s1: UiPassiveNode = { id: 1, kind: "jewel_socket", name: "Socket", key: "s1", x: 0, y: 0, out: [2] };
+  const baryanic: UiPassiveNode = {
+    id: 2,
+    kind: "notable",
+    name: "Baryanic Leylines",
+    key: "bl",
+    x: 100,
+    y: 0,
+    stats: ["Non-Unique Jewels have 40% increased Radius"],
+    out: [1],
+  };
+  const cat = catalog([s1, baryanic]);
+  const res = searchSocketsForJewel({
+    rawText: "Rarity: RARE\nTime-Lost Ruby\nRadius: Small\nNotable Passive Skills in Radius also grant +10 to Strength",
+    catalog: cat,
+    allocated: new Set([1, 2]),
+    occupiedSockets: new Set(),
+    localizePassive: (id) => (id === 2 ? "Baryanic Leylines" : `#${id}`),
+  });
+  expect(res.radius).toBeCloseTo(1176, 5);
+  expect(res.baseRadius).toBe(840);
+
+  // Chinese 独特 / RELIC rarity header is treated as unique (no Baryanic Leylines scaling).
+  const uniqueCn = searchSocketsForJewel({
+    rawText: "稀 有 度: 独特\n神秘珠宝\n半径: 小\n范围内核心天赋额外提供 +10 力量",
+    catalog: cat,
+    allocated: new Set([1, 2]),
+    occupiedSockets: new Set(),
+    localizePassive: (id) => `#${id}`,
+  });
+  expect(uniqueCn.radius).toBe(840);
+  expect(uniqueCn.baseRadius).toBe(840);
+});
+
+test("decodeRadiusJewelPaste does not count resolved radius grants as omitted and cleans unsupported on unequip", async () => {
+  const decoded = await decodeRadiusJewelPaste(
+    "Rarity: UNIQUE\nAgainst the Darkness\nTime-Lost Diamond\nRadius: Large\nImplicits: 0\nNotable Passive Skills in Radius also grant +10 to Strength\nSmall Passive Skills in Radius also grant +4 to Intelligence",
+    10,
+    1300,
+    "en",
+    null,
+    () => "",
+    async (text) =>
+      text.split("\n").filter(Boolean).map((line) => ({
+        line,
+        status: "resolved" as const,
+        slots: [{ stat_id: line.includes("Strength") ? "base_strength" : "base_intelligence", value: 10 }],
+      })),
+  );
+  expect(decoded.grants).toHaveLength(2);
+  expect(decoded.omitted).toBe(0);
+
+  // Time-Lost effect stats move into grants and display radius change is stripped.
+  const effectDecoded = await decodeRadiusJewelPaste(
+    "Rarity: RARE\nTime-Lost Sapphire\nRadius: Small\nImplicits: 0\nUpgrades Radius to Medium\nNotable Passive Skills in Radius have 12% increased Effect",
+    10,
+    840,
+    "en",
+    null,
+    () => "",
+    async () => [
+      { line: "Upgrades Radius to Medium", status: "resolved", slots: [{ stat_id: "local_jewel_display_radius_change", value: 1 }] },
+      { line: "Notable Passive Skills in Radius have 12% increased Effect", status: "resolved", slots: [{ stat_id: "local_jewel_notable_passive_in_radius_effect_+%", value: 12 }] },
+    ],
+  );
+  expect(effectDecoded.packet.slots).toEqual([]);
+  expect(effectDecoded.grants).toEqual([[840, true, "local_jewel_notable_passive_in_radius_effect_+%", 12]]);
+
+  // If a radius jewel has a genuinely unresolved line and empty packet slots, unequipping cleans import_unsupported.
+  const equippable = toEquippableJewel({ ...decoded, omitted: 1 });
+  const stage = createBlankStage(createBlankBuild("Witch"), "Stage 1");
+  const equipped = replaceJewel(stage, 10, equippable.item, equippable.packet, equippable.omitted);
+  expect(equipped.build.import_unsupported).toHaveLength(1);
+  const removed = replaceJewel(equipped, 10);
+  expect(removed.build.import_unsupported).toEqual([]);
+
+  // swapJewels still moves payload-only sockets even when jewelSocketItemIds[from] is absent.
+  const rawStage = {
+    ...stage,
+    jewelSocketItemIds: {},
+    build: {
+      ...stage.build,
+      radius_jewel_grants: [[10, 840, true, "base_strength", 10] as [number, number, boolean, string, number]],
+    },
+  };
+  const moved = swapJewels(rawStage, 10, 20);
+  expect(moved.build.radius_jewel_grants).toEqual([[20, 840, true, "base_strength", 10]]);
 });

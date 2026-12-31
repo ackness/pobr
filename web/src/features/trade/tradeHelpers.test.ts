@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import type { Impact } from "../../engine/equipment";
+import { parseEquipmentText, type Impact } from "../../engine/equipment";
 import { parseRawItemText } from "../../engine/pobXmlMeta";
 import { createBlankBuild } from "../../engine/presets";
+import { defaultRealmForLocale } from "../../engine/realm";
 import type { UiBaseItem } from "../../engine/types";
 import { formatMessage } from "../../i18n";
 import {
@@ -12,7 +13,6 @@ import {
   computeRemovalContribution,
   computeSlotDeficits,
   DEFAULT_CHARACTER_GOALS,
-  defaultTradeRealmForLocale,
   extractEquippedModifiers,
   findWeakestSlotId,
   matchesLocalConditions,
@@ -320,9 +320,9 @@ describe("equipped modifier extraction, stat search, and removal contribution", 
     expect(buildOfficialTradeUrl("intl", "Standard")).toBe(
       "https://www.pathofexile.com/trade2/search/poe2/Standard",
     );
-    expect(defaultTradeRealmForLocale("zh-CN")).toBe("cn");
-    expect(defaultTradeRealmForLocale("en")).toBe("intl");
-    expect(defaultTradeRealmForLocale("zh-TW")).toBe("intl");
+    expect(defaultRealmForLocale("zh-CN")).toBe("cn");
+    expect(defaultRealmForLocale("en")).toBe("intl");
+    expect(defaultRealmForLocale("zh-TW")).toBe("intl");
     expect(categoriesForSlot("ring1")).toEqual(["accessory.ring"]);
     expect(categoriesForSlot("ring1", true)).toEqual(["jewel"]);
     expect(categoriesForSlot("weapon2")).toContain("armour.shield");
@@ -337,5 +337,31 @@ describe("equipped modifier extraction, stat search, and removal contribution", 
         (s) => s,
       ),
     ).toBe("Pure Power");
+  });
+
+  test("evaluates local attribute deficit conditions against explicit and all-attribute bonuses", () => {
+    const lowStr = parseRawItemText("r1", "Rarity: RARE\nBand\nIron Ring\nImplicits: 0\n+10 to Strength");
+    const highStr = parseRawItemText("r2", "Rarity: RARE\nBand\nIron Ring\nImplicits: 0\n+20 to Strength\n+15 to all Attributes");
+    const cond = [{ id: "def:str", label: "STR >= 30", kind: "deficit" as const, attrKey: "str" as const, minValue: 30 }];
+    expect(matchesLocalConditions(lowStr, cond)).toEqual({ matched: 0, total: 1, missingLabels: ["STR >= 30"] });
+    expect(matchesLocalConditions(highStr, cond)).toEqual({ matched: 1, total: 1, missingLabels: [] });
+  });
+
+  test("parses EN and zh-CN PoE2 Ctrl+C clipboard requirements without leaking them into explicits", () => {
+    const enClip = parseEquipmentText(
+      "en-clip",
+      "Rarity: Rare\nGrim Loop\nIron Ring\n--------\nRequirements:\nLevel: 64\nStr: 40 (unmet)\n--------\n+70 to maximum Life",
+    );
+    expect(enClip.levelReq).toBe(64);
+    expect(enClip.requirements).toEqual({ str: 40 });
+    expect(enClip.explicits).toEqual(["+70 to maximum Life"]);
+
+    const cnClip = parseEquipmentText(
+      "cn-clip",
+      "稀 有 度: 稀有\n暗影之环\n铁戒指\n--------\n需求:\n等级: 64\n力量: 40\n敏捷: 30\n智慧: 20\n--------\n+65 最大生命",
+    );
+    expect(cnClip.levelReq).toBe(64);
+    expect(cnClip.requirements).toEqual({ str: 40, dex: 30, int: 20 });
+    expect(cnClip.explicits).toEqual(["+65 最大生命"]);
   });
 });

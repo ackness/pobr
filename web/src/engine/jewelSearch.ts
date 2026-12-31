@@ -68,7 +68,7 @@ function socketStatus(
 export function searchSocketsForJewel(options: JewelSocketSearchOptions): JewelSocketSearchResult {
   const ctx = prepareSocketContext(options);
   const empty: JewelSocketSearchResult = {
-    keystoneCentered: false, radius: null, nonUniqueRadiusPct: ctx.nonUniquePct,
+    keystoneCentered: false, radius: null, baseRadius: null, nonUniqueRadiusPct: ctx.nonUniquePct,
     scope: null, matches: [], zeroCostMoves: [], pointCostMoves: [],
   };
   if (ctx.sockets.length === 0) return empty;
@@ -76,6 +76,10 @@ export function searchSocketsForJewel(options: JewelSocketSearchOptions): JewelS
   const circleOpts = { isUnique: options.isUnique, nonUniqueRadiusPct: ctx.nonUniquePct };
   const probe = jewelCircle(ctx.sockets[0]!, options.rawText, options.catalog, options.translations, circleOpts);
   if (!probe) return empty;
+  const unscaledProbe = jewelCircle(
+    ctx.sockets[0]!, options.rawText, options.catalog, options.translations,
+    { isUnique: options.isUnique, nonUniqueRadiusPct: 0 },
+  );
 
   const scope = jewelAffectedScope(options.rawText, probe);
   const matches: JewelSocketMatch[] = [];
@@ -114,6 +118,7 @@ export function searchSocketsForJewel(options: JewelSocketSearchOptions): JewelS
   return {
     keystoneCentered: Boolean(probe.keystoneCentered),
     radius: probe.radius,
+    baseRadius: unscaledProbe?.radius ?? probe.radius,
     inner: probe.inner,
     nonUniqueRadiusPct: ctx.nonUniquePct,
     scope,

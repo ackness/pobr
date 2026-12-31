@@ -194,7 +194,7 @@ export function JewelCoverage({
       const candidates = searchResult.matches.filter((m) => m.reachable).slice(0, 20);
       const decodedPaste = sourceSocketId == null && !sourceItem?.storedJewel && activeRawText.trim()
         ? await decodeRadiusJewelPaste(
-            activeRawText, candidates[0]?.socket.id ?? 0, searchResult.radius ?? 0,
+            activeRawText, candidates[0]?.socket.id ?? 0, searchResult.baseRadius ?? 0,
             locale, catalog, localeNames, decodeItemText, ctrl.signal,
           )
         : null;
@@ -235,7 +235,7 @@ export function JewelCoverage({
     try {
       const ctrl = new AbortController();
       const decoded = await decodeRadiusJewelPaste(
-        activeRawText, target, searchResult?.radius ?? 0, locale, catalog, localeNames, decodeItemText, ctrl.signal,
+        activeRawText, target, searchResult?.baseRadius ?? 0, locale, catalog, localeNames, decodeItemText, ctrl.signal,
       );
       const { item, packet, omitted } = toEquippableJewel(decoded);
       if (!(await verifyJewelEquip(target, item, packet, omitted, ctrl.signal))) {

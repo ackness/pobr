@@ -180,23 +180,49 @@ export function buildTradeQueryStats(
   return { apiStats, localConditions };
 }
 
+const ATTR_BONUS_PATTERNS: Record<AttrKey | "all", readonly RegExp[]> = {
+  str: [/\+(\d+)\s*to\s*strength/i, /\+(\d+)\s*力量/, /力量\s*\+(\d+)/],
+  dex: [/\+(\d+)\s*to\s*dexterity/i, /\+(\d+)\s*敏捷/, /敏捷\s*\+(\d+)/],
+  int: [/\+(\d+)\s*to\s*intelligence/i, /\+(\d+)\s*(?:智慧|智力)/, /(?:智慧|智力)\s*\+(\d+)/],
+  all: [/\+(\d+)\s*to\s*all\s*attributes/i, /\+(\d+)\s*(?:全属性|全屬性|所有属性|所有屬性)/, /(?:全属性|全屬性|所有属性|所有屬性)\s*\+(\d+)/],
+};
+
+function sumItemAttributeBonus(lines: readonly string[], key: AttrKey): number {
+  let total = 0;
+  for (const line of lines) {
+    for (const pat of [...ATTR_BONUS_PATTERNS[key], ...ATTR_BONUS_PATTERNS.all]) {
+      const m = pat.exec(line);
+      if (m) total += Number(m[1]) || 0;
+    }
+  }
+  return total;
+}
+
 export function matchesLocalConditions(
   item: ParsedItemMeta,
   conditions: readonly LocalFilterCondition[],
 ): { matched: number; total: number; missingLabels: string[] } {
-  const modConditions = conditions.filter((c) => c.kind === "equipped_mod" && c.rawText);
-  if (!modConditions.length) return { matched: 0, total: 0, missingLabels: [] };
-  const itemLines = [...item.implicits, ...item.explicits].map((l) =>
-    cleanPoeMarkup(l).replace(/[+-]?\d+(?:\.\d+)?/g, "#").toLowerCase().trim(),
+  const active = conditions.filter(
+    (c) => (c.kind === "equipped_mod" && c.rawText) || (c.kind === "deficit" && c.attrKey && (c.minValue ?? 0) > 0),
+  );
+  if (!active.length) return { matched: 0, total: 0, missingLabels: [] };
+  const rawLines = [...item.implicits, ...item.explicits].map((l) => cleanPoeMarkup(l).trim());
+  const normalizedLines = rawLines.map((l) =>
+    l.replace(/[+-]?\d+(?:\.\d+)?/g, "#").toLowerCase(),
   );
   let matched = 0;
   const missingLabels: string[] = [];
-  for (const cond of modConditions) {
+  for (const cond of active) {
+    if (cond.kind === "deficit" && cond.attrKey && cond.minValue !== undefined) {
+      if (sumItemAttributeBonus(rawLines, cond.attrKey) >= cond.minValue) matched += 1;
+      else missingLabels.push(cond.label);
+      continue;
+    }
     const template = cond.rawText!.replace(/[+-]?\d+(?:\.\d+)?/g, "#").toLowerCase().trim();
-    if (itemLines.some((line) => line === template || line.includes(template))) matched += 1;
+    if (normalizedLines.some((line) => line === template || line.includes(template))) matched += 1;
     else missingLabels.push(cond.label);
   }
-  return { matched, total: modConditions.length, missingLabels };
+  return { matched, total: active.length, missingLabels };
 }
 
 type SlotLookupEngine = Parameters<typeof occupiedSlots>[0];

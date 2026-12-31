@@ -4,9 +4,10 @@ import { RealmSelector } from "../../components/shared/RealmSelector";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
-import { REALMS } from "../../engine/realm";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { buildOfficialTradeUrl, type TradeRealm } from "./tradeHelpers";
+
+export type TradeBlockReason = "trade.limit" | "trade.blocked";
 
 /**
  * Shared trade market state contract used by TradePage & TradeSlotSearch.
@@ -19,95 +20,91 @@ export interface TradeMarketState {
   loadingLeagues: boolean;
   blocked: boolean;
   realmError?: TranslationKey;
-  realmReason?: string;
-  setRealm: (realm: TradeRealm) => void;
   setLeague: (league: string) => void;
+  commitLeague: (realm?: TradeRealm, league?: string) => void;
+  markRealmBlocked: (realm: TradeRealm, reason: TradeBlockReason) => void;
   loadLeagues: () => Promise<void>;
 }
 
 export function useDefaultTradeMarketState(): TradeMarketState {
-  const { t } = useI18n();
-  const {
-    activeMarket,
-    setMarketOverride,
-    setRealmLeague,
-    stageKey,
-  } = useBuild();
+  const { activeMarket, setRealmLeague, stageKey } = useBuild();
   const realm = activeMarket.realm;
+  const activeLeagueRef = useRef(activeMarket.league);
+  activeLeagueRef.current = activeMarket.league;
   const [leagueInput, setLeagueInput] = useState(activeMarket.league);
   const [leaguesByRealm, setLeaguesByRealm] = useState<Record<TradeRealm, string[]>>({
     intl: [],
     cn: [],
   });
-  const [blockedByRealm, setBlockedByRealm] = useState<Partial<Record<TradeRealm, boolean>>>({});
+  const [blockedByRealm, setBlockedByRealm] = useState<Partial<Record<TradeRealm, TradeBlockReason>>>({});
   const [loadingLeagues, setLoadingLeagues] = useState(false);
-  const [realmError, setRealmError] = useState<TranslationKey>();
+  const [lookupError, setLookupError] = useState<TranslationKey>();
   const pendingRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
 
-  // Sync league input and abort pending league lookups whenever realm, remembered league, or stage changes.
+  // Sync league input and abort pending lookups only on realm or stage transitions (never per keystroke).
   useEffect(() => {
     pendingRef.current?.abort();
     pendingRef.current = null;
     seqRef.current += 1;
     setLoadingLeagues(false);
-    setRealmError(undefined);
-    setLeagueInput(activeMarket.league);
-  }, [realm, activeMarket.league, stageKey]);
+    setLookupError(undefined);
+    setLeagueInput(activeLeagueRef.current);
+  }, [realm, stageKey]);
 
   useEffect(() => () => pendingRef.current?.abort(), []);
 
-  const setRealm = useCallback(
-    (next: TradeRealm) => {
-      pendingRef.current?.abort();
-      pendingRef.current = null;
-      seqRef.current += 1;
-      setLoadingLeagues(false);
-      setRealmError(undefined);
-      setMarketOverride(next);
+  const commitLeague = useCallback(
+    (targetRealm: TradeRealm = realm, value: string = leagueInput) => {
+      const trimmed = value.trim();
+      if (trimmed) setRealmLeague(targetRealm, trimmed);
     },
-    [setMarketOverride],
+    [realm, leagueInput, setRealmLeague],
   );
 
   const setLeague = useCallback(
     (next: string) => {
       setLeagueInput(next);
-      if (next.trim()) setRealmLeague(realm, next);
+      // Persist immediately when selecting a known league from the datalist.
+      if (leaguesByRealm[realm].includes(next)) {
+        setRealmLeague(realm, next);
+      }
     },
-    [realm, setRealmLeague],
+    [realm, leaguesByRealm, setRealmLeague],
   );
 
+  const markRealmBlocked = useCallback((targetRealm: TradeRealm, reason: TradeBlockReason) => {
+    setBlockedByRealm((prev) => (prev[targetRealm] === reason ? prev : { ...prev, [targetRealm]: reason }));
+  }, []);
+
   const loadLeagues = useCallback(async () => {
+    if (blockedByRealm[realm]) return;
     pendingRef.current?.abort();
     const controller = new AbortController();
     pendingRef.current = controller;
     const seq = ++seqRef.current;
     const targetRealm = realm;
     setLoadingLeagues(true);
-    setRealmError(undefined);
+    setLookupError(undefined);
     try {
       const response = await fetch(`/api/trade/leagues?realm=${targetRealm}`, {
         signal: controller.signal,
         method: "GET",
         credentials: "omit",
       });
-      if (seq !== seqRef.current) return;
+      if (seq !== seqRef.current || controller.signal.aborted) return;
       if (!response.ok) {
-        if (response.status === 403 || response.status === 429) {
-          setBlockedByRealm((prev) => ({ ...prev, [targetRealm]: true }));
+        if (response.status === 429) {
+          markRealmBlocked(targetRealm, "trade.limit");
+        } else if (response.status === 403) {
+          markRealmBlocked(targetRealm, "trade.blocked");
+        } else {
+          setLookupError("trade.error");
         }
-        setRealmError(
-          response.status === 429
-            ? "trade.limit"
-            : response.status === 403
-              ? "trade.blocked"
-              : "trade.error",
-        );
         return;
       }
       const data = (await response.json()) as { leagues?: string[] };
-      controller.signal.throwIfAborted();
-      if (seq !== seqRef.current) return;
+      if (seq !== seqRef.current || controller.signal.aborted) return;
       const nextLeagues = Array.isArray(data.leagues) ? data.leagues : [];
       setLeaguesByRealm((prev) => ({ ...prev, [targetRealm]: nextLeagues }));
       if (!leagueInput.trim() && nextLeagues[0]) {
@@ -116,32 +113,24 @@ export function useDefaultTradeMarketState(): TradeMarketState {
       }
     } catch (err) {
       if (seq === seqRef.current && (err as { name?: string })?.name !== "AbortError") {
-        setRealmError("trade.error");
+        setLookupError("trade.error");
       }
     } finally {
       if (seq === seqRef.current) setLoadingLeagues(false);
     }
-  }, [realm, leagueInput, setRealmLeague]);
+  }, [realm, leagueInput, blockedByRealm, markRealmBlocked, setRealmLeague]);
 
-  const realmReason =
-    activeMarket.reason === "override" &&
-    activeMarket.sourceRealm &&
-    activeMarket.sourceRealm !== activeMarket.realm
-      ? t("realm.reason.overrideFromSource", {
-          source: t(REALMS[activeMarket.sourceRealm].labelKey),
-        })
-      : t(`realm.reason.${activeMarket.reason}` as TranslationKey);
-
+  const blockedReason = blockedByRealm[realm];
   return {
     realm,
     league: leagueInput,
     leagues: leaguesByRealm[realm],
     loadingLeagues,
-    blocked: Boolean(blockedByRealm[realm]),
-    realmError,
-    realmReason,
-    setRealm,
+    blocked: Boolean(blockedReason),
+    realmError: blockedReason ?? lookupError,
     setLeague,
+    commitLeague,
+    markRealmBlocked,
     loadLeagues,
   };
 }
@@ -166,6 +155,7 @@ export function TradeRealmBar({
           placeholder={t("trade.league")}
           value={market.league}
           onValueChange={market.setLeague}
+          onBlur={() => market.commitLeague()}
           list="trade-page-leagues"
           maxLength={128}
         />

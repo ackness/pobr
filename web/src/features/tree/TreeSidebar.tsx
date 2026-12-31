@@ -81,6 +81,7 @@ interface TreeSidebarProps {
   filledSockets: ReadonlyMap<number, ParsedItemMeta | null>;
   socketLabels: ReadonlyMap<number, string>;
   focusSocket: (id: number, area?: JewelCircle) => void;
+  onPreviewCircle: (area: JewelCircle) => void;
   onRadiusHighlight: (highlight: RadiusHighlight | null) => void;
   knownPaths?: Record<number, number[]>;
   startNode?: number;
@@ -239,6 +240,7 @@ export function TreeSidebar({
   filledSockets,
   socketLabels,
   focusSocket,
+  onPreviewCircle,
   onRadiusHighlight,
   knownPaths,
   startNode,
@@ -440,7 +442,7 @@ export function TreeSidebar({
                   metric={metric}
                   knownPaths={knownPaths}
                   startNode={startNode}
-                  onFocusCircle={(area) => focusSocket(area.socketId, area)}
+                  onFocusCircle={onPreviewCircle}
                   onHighlight={onRadiusHighlight}
                   onFocusPassive={focusNode}
                 />

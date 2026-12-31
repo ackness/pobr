@@ -71,11 +71,19 @@ export function hasInvalidSinisterJewel(report: EvalReport, sockets: readonly nu
 }
 
 export function swapJewels(stage: BuildStageEntry, from: number, to: number) {
+  if (from === to) return stage;
   const ids = { ...stage.jewelSocketItemIds };
-  if (from === to || !ids[from]) return stage;
-  const old = ids[to];
-  ids[to] = ids[from];
-  if (old) ids[from] = old;
+  const hasFromPayload =
+    Boolean(ids[from]) ||
+    Boolean(stage.build.socketed_jewels?.some(([id]) => id === from)) ||
+    Boolean(stage.build.socketed_jewel_anoints?.some(([id]) => id === from)) ||
+    Boolean(stage.build.radius_jewel_grants?.some(([id]) => id === from));
+  if (!hasFromPayload) return stage;
+  const fromId = ids[from];
+  const toId = ids[to];
+  if (fromId) ids[to] = fromId;
+  else delete ids[to];
+  if (toId) ids[from] = toId;
   else delete ids[from];
 
   const build = cloneBuildSpec(stage.build);
