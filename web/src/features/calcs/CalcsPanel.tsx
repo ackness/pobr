@@ -6,6 +6,7 @@ import { useBuild } from "../../engine/BuildProvider";
 import { coverageCounts, coverageEntries, coverageTone, formatCoverageLabel, type LedgerEntry } from "../../engine/coverage";
 import { sourceToRoute, type CoverageFilter } from "../../engine/routes";
 import { formatMetricValue } from "../../engine/format";
+import { isRawLineReason } from "../../engine/statDescriptions";
 import { METRIC_GROUPS } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { RawBuildPanel } from "../json/RawBuildPanel";
@@ -46,7 +47,7 @@ function category({ reason, stat_id, bucket }: LedgerEntry): CoverageFilter {
 
 export function CalcsPanel() {
   const { t } = useI18n();
-  const { routeIntent, consumeRouteIntent, navigate, pinnedMetrics, hasContent, evalError } = useBuild();
+  const { routeIntent, consumeRouteIntent, navigate, pinnedMetrics, hasContent, evalError, build } = useBuild();
   const tabs = [
     ["metrics", t("calcs.tabMetrics")],
     ["full", t("calcs.fullDps")],
@@ -93,16 +94,33 @@ export function CalcsPanel() {
     }
     return groups;
   }, [gate]);
-  const filteredEntries = (issues.get(covFilter) ?? []).filter(({ stat_id, instance_id, reason }) =>
-    !q || [stat_id, instance_id, reason].some((s) => s.toLowerCase().includes(q)));
+  const filteredEntries = (issues.get(covFilter) ?? [])
+    .map((entry) => ({
+      entry,
+      text: labels.formatStat(entry.stat_id, entry.value, entry.reason, labels.skillScope(entry.instance_id)),
+    }))
+    .filter(({ entry, text }) =>
+      !q ||
+      [text, entry.stat_id, entry.instance_id, entry.reason, labels.instanceLabel(entry.instance_id)]
+        .some((s) => s?.toLowerCase().includes(q)),
+    );
 
+  const activeSkillScope = labels.effectScope(build.skill_level?.[0]);
   const filteredSkillStats = useMemo(() => {
-    const entries = Object.entries(activeStats);
+    const entries = Object.entries(activeStats).map(([statId, [val, origin]]) => ({
+      statId,
+      val,
+      origin,
+      text: labels.formatStat(statId, val, undefined, activeSkillScope),
+    }));
     if (!q) return entries;
     return entries.filter(
-      ([k, [, src]]) => k.toLowerCase().includes(q) || src.toLowerCase().includes(q),
+      ({ statId, origin, text }) =>
+        statId.toLowerCase().includes(q) ||
+        origin.toLowerCase().includes(q) ||
+        text?.toLowerCase().includes(q),
     );
-  }, [activeStats, q]);
+  }, [activeStats, activeSkillScope, labels.formatStat, q]);
 
   return (
     <div className="space-y-5">
@@ -175,11 +193,20 @@ export function CalcsPanel() {
               <h2 className="text-sm font-semibold text-fg">
                 {t("results.activeStats")} ({filteredSkillStats.length})
               </h2>
-              <div className="max-h-72 overflow-y-auto divide-y divide-border/60 text-xs font-mono">
-                {filteredSkillStats.map(([statId, [val, origin]]) => (
-                  <div key={statId} className="flex items-center justify-between gap-3 py-1.5">
-                    <span className="text-fg truncate">{statId}</span>
-                    <div className="flex items-center gap-3 shrink-0 tabular-nums">
+              <div className="max-h-72 overflow-y-auto divide-y divide-border/60 text-xs">
+                {filteredSkillStats.map(({ statId, val, origin, text }) => (
+                  <div key={statId} className="flex items-start justify-between gap-3 py-1.5" title={statId}>
+                    <div className="min-w-0">
+                      {text ? (
+                        <>
+                          <div className="text-fg whitespace-pre-line break-words">{text}</div>
+                          <code className="block font-mono text-[0.625rem] text-muted truncate">{statId}</code>
+                        </>
+                      ) : (
+                        <code className="font-mono text-fg truncate block">{statId}</code>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
                       <span className="text-primary font-semibold">{val}</span>
                       <span className="text-[0.6875rem] text-muted">{origin}</span>
                     </div>
@@ -267,19 +294,35 @@ export function CalcsPanel() {
                       <th className="py-2 px-3 font-medium">{t("calcs.colSource")}</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-border font-mono text-[0.6875rem]">
-                    {filteredEntries.map((u, i) => {
+                  <tbody className="divide-y divide-border text-[0.6875rem]">
+                    {filteredEntries.map(({ entry: u, text }, i) => {
+                      const isRaw = isRawLineReason(u.reason);
                       const src = labels.index?.byInstance.get(u.instance_id);
                       const dest = sourceToRoute(src, u.instance_id);
                       return (
-                        <tr key={i} className="h-[var(--row-h)] hover:bg-surface-raised/50">
-                          <td className="px-3 text-fg wrap-anywhere">{u.stat_id}</td>
-                          <td className="px-3 text-right tabular-nums text-primary">{u.value}</td>
-                          <td className={`min-w-28 px-3 font-sans wrap-anywhere ${u.bucket !== "unsupported" ? "text-fg-subtle" : "text-warning"}`}>
+                        <tr key={i} className="hover:bg-surface-raised/50">
+                          <td className="py-1.5 px-3 text-fg wrap-anywhere">
+                            {text ? (
+                              <div className="space-y-0.5">
+                                <div className="whitespace-pre-line">{text}</div>
+                                {!isRaw && (
+                                  <code className="block font-mono text-[0.625rem] text-muted">
+                                    {u.stat_id}
+                                  </code>
+                                )}
+                              </div>
+                            ) : (
+                              <code className="font-mono">{u.stat_id}</code>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-mono tabular-nums text-primary align-top">
+                            {isRaw ? "—" : u.value}
+                          </td>
+                          <td className={`min-w-28 py-1.5 px-3 wrap-anywhere align-top ${u.bucket !== "unsupported" ? "text-fg-subtle" : "text-warning"}`}>
                             {labels.reason(u.reason)}
                           </td>
                           <td
-                            className="px-3 text-muted font-sans truncate max-w-20 sm:max-w-[16rem]"
+                            className="py-1.5 px-3 text-muted truncate max-w-20 sm:max-w-[16rem] align-top"
                             title={u.instance_id}
                           >
                             {dest ? (

@@ -147,6 +147,12 @@ export function inspectSources(
 
 export const ATTR_METRICS = [...PRIMARY_METRICS, "minion_dps"] as const;
 
+export interface AblationResult {
+  complete: boolean;
+  addedUnsupported: number;
+  deltas: Partial<Record<MetricId, number>>;
+}
+
 export async function ablate(
   sources: Source[],
   report: EvalReport,
@@ -155,7 +161,7 @@ export async function ablate(
 ) {
   const metrics = ATTR_METRICS.filter((m) => report.metrics[m] !== undefined);
   const probes = sources.filter((s) => s.patches.length);
-  const results = new Map<Source, { complete: boolean; deltas: Partial<Record<MetricId, number>> }>();
+  const results = new Map<Source, AblationResult>();
   signal.throwIfAborted();
   if (!probes.length || !metrics.length) return results;
   const batch = await evalBatch(probes.map((s) => s.patches), metrics, signal);
@@ -169,7 +175,11 @@ export async function ablate(
     const deltas = Object.fromEntries(metrics.map((m) => [
       m, batch.values[i * batch.metric_ids.length + batch.metric_ids.indexOf(m)] - report.metrics[m]!,
     ]));
-    results.set(source, { complete: report.complete && batch.complete[i], deltas });
+    results.set(source, {
+      complete: report.complete && batch.complete[i],
+      addedUnsupported: batch.added_unsupported_counts?.[i] ?? 0,
+      deltas,
+    });
   });
   return results;
 }

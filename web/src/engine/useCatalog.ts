@@ -2,6 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Locale } from "../i18n/types";
 import { registerArtLocaleEntries } from "../lib/artAtlas";
 import {
+  formatStat as formatStatEntry,
+  formatStatGroup as formatStatEntries,
+  type RawStatEntry,
+  type SkillDescriptionScope,
+} from "./statDescriptions";
+import {
   characterFor,
   displayAscendancyName,
   displayBaseName,
@@ -90,6 +96,16 @@ export function useCatalog(
         .filter((idx): idx is NonNullable<typeof idx> => idx !== undefined),
     [localeNames, locale],
   );
+  const formatStat = useCallback(
+    (statId: string, value: number, reason?: string, scope?: SkillDescriptionScope) =>
+      formatStatEntry(statDescriptions, statId, value, reason, scope),
+    [statDescriptions],
+  );
+  const formatStatGroup = useCallback(
+    <T extends RawStatEntry>(stats: readonly T[], scope?: SkillDescriptionScope) =>
+      formatStatEntries(statDescriptions, stats, scope),
+    [statDescriptions],
+  );
   const localizeSkill = useCallback(
     (effectId: string) =>
       displaySkillName(catalog?.skillById.get(effectId), effectId, locale, localeNames),
@@ -144,5 +160,7 @@ export function useCatalog(
     translateName,
     translateMod,
     translateSupport,
+    formatStat,
+    formatStatGroup,
   };
 }

@@ -181,6 +181,7 @@ function RemovalImpact({ hero }: { hero: DamageMetric }) {
   }, [index, report, metrics, evalBatch]);
   const { data: rows, pending, run, error } = useAnalysis(request);
   const base = report?.metrics[hero];
+  const baselineIssues = coverageCounts(report?.coverage_gate).total;
   const emptyStatus = !metrics.length || rows ? "calcs.noBatch"
     : request ? "overview.ablationRunning" : "overview.ablationEmpty";
 
@@ -197,16 +198,31 @@ function RemovalImpact({ hero }: { hero: DamageMetric }) {
       }
     >
       <p className="text-muted">{t("overview.ablationDesc")}</p>
+      {report && !report.complete && rows && rows.length > 0 && (
+        <p role="note" className="text-warning">
+          {baselineIssues > 0
+            ? t("calcs.incompleteBaseline", { count: baselineIssues })
+            : t("calcs.incompleteBaselineNoCount")}
+        </p>
+      )}
       {!rows?.length && (
         <p role="status" className="text-muted">{error || t(emptyStatus)}</p>
       )}
       <div className="divide-y divide-border">
-        {rows?.map(([source, { complete, deltas }]) => {
+        {rows?.map(([source, { complete, addedUnsupported, deltas }]) => {
           const dps = deltas[hero];
           const pct = base && base > 0 && dps ? 100 * dps / base : undefined;
           const changed = metrics.filter((id) => deltas[id]);
           if (!changed.length) changed.push(metrics[0]);
           const dest = sourceToRoute(source);
+          const statusBadge = addedUnsupported > 0 ? (
+            <span className="text-warning">
+              {" "}
+              · {t("calcs.removalAddedIncomplete", { count: addedUnsupported })}
+            </span>
+          ) : report?.complete && !complete ? (
+            <span className="text-warning"> · {t("plan.incomplete")}</span>
+          ) : null;
           return (
             <div key={`${source.category}:${source.id}`} className="space-y-1.5 py-2.5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -217,13 +233,15 @@ function RemovalImpact({ hero }: { hero: DamageMetric }) {
                     className="inline-flex items-center gap-1 font-medium text-left hover:text-primary hover:underline cursor-pointer"
                   >
                     <span>
-                      {label(source)} {!complete && <span className="text-warning">· {t("plan.incomplete")}</span>}
+                      {label(source)}
+                      {statusBadge}
                     </span>
                     <ArrowUpRightIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" />
                   </button>
                 ) : (
                   <span className="font-medium">
-                    {label(source)} {!complete && <span className="text-warning">· {t("plan.incomplete")}</span>}
+                    {label(source)}
+                    {statusBadge}
                   </span>
                 )}
                 <span className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">

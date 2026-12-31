@@ -36,7 +36,29 @@ export interface FormattedStatPair {
   text: string | null;
 }
 
+export interface RawStatEntry {
+  instance_id: string;
+  stat_id: string;
+  value: number;
+  reason?: string;
+  bucket?: string;
+}
+
+export interface FormattedStatEntry<T extends RawStatEntry = RawStatEntry> {
+  instance_id: string;
+  text: string | null;
+  isRawLine: boolean;
+  reason?: string;
+  bucket?: T["bucket"];
+  slots: T[];
+}
+
 const SEP = "\0";
+const RAW_LINE_REASONS = new Set(["unmatched_item_line", "ambiguous_item_line"]);
+
+export function isRawLineReason(reason?: string): boolean {
+  return !!reason && RAW_LINE_REASONS.has(reason);
+}
 
 function buildRecordMap(records: readonly CsdRecord[]): StatDescriptionIndex | undefined {
   if (!records.length) return undefined;
@@ -79,6 +101,8 @@ export function indexStatDescriptions(
   const itemRecords = source?.csd ?? [];
   const specific = source?.specific_skill_csd;
   const bySkill = new Map<string, StatDescriptionIndex>();
+  // Track tuples that appear with a single unambiguous wording across all specific-skill files
+  // so skill-specific stats still render cleanly when viewed outside a skill-scoped context.
   const uniqueSpecific = new Map<string, { sig: string; record: CsdRecord } | null>();
   if (specific) {
     for (const [key, records] of Object.entries(specific)) {
@@ -209,6 +233,91 @@ export function formatStatTuple(
     }
   }
   return null;
+}
+
+export function formatStat(
+  sources: readonly StatDescriptionIndex[],
+  statId: string,
+  value: number,
+  reason?: string,
+  scope?: SkillDescriptionScope,
+): string | null {
+  if (isRawLineReason(reason)) return statId;
+  return formatStatTuple(sources, [statId], [value], scope);
+}
+
+export function formatStatGroup<T extends RawStatEntry>(
+  sources: readonly StatDescriptionIndex[],
+  stats: readonly T[],
+  scope?: SkillDescriptionScope,
+): FormattedStatEntry<T>[] {
+  const activeSources = scopedIndexes(sources, scope);
+  const result: FormattedStatEntry<T>[] = [];
+  for (let i = 0; i < stats.length; ) {
+    const head = stats[i]!;
+    if (isRawLineReason(head.reason)) {
+      result.push({
+        instance_id: head.instance_id,
+        text: head.stat_id,
+        isRawLine: true,
+        reason: head.reason,
+        bucket: head.bucket,
+        slots: [head],
+      });
+      i += 1;
+      continue;
+    }
+    const lengths = new Set<number>();
+    for (const source of activeSources) {
+      for (const len of source.multiLengths.get(head.stat_id) ?? []) lengths.add(len);
+    }
+    let matched: FormattedStatEntry<T> | null = null;
+    for (const len of [...lengths].sort((a, b) => b - a)) {
+      if (i + len > stats.length) continue;
+      const slice = stats.slice(i, i + len);
+      if (
+        slice.some(
+          (s) =>
+            s.instance_id !== head.instance_id ||
+            s.reason !== head.reason ||
+            s.bucket !== head.bucket,
+        )
+      ) {
+        continue;
+      }
+      const text = formatStatTuple(
+        activeSources,
+        slice.map((s) => s.stat_id),
+        slice.map((s) => s.value),
+      );
+      if (text !== null) {
+        matched = {
+          instance_id: head.instance_id,
+          text,
+          isRawLine: false,
+          reason: head.reason,
+          bucket: head.bucket,
+          slots: slice,
+        };
+        i += len;
+        break;
+      }
+    }
+    if (matched) {
+      result.push(matched);
+      continue;
+    }
+    result.push({
+      instance_id: head.instance_id,
+      text: formatStatTuple(activeSources, [head.stat_id], [head.value]),
+      isRawLine: false,
+      reason: head.reason,
+      bucket: head.bucket,
+      slots: [head],
+    });
+    i += 1;
+  }
+  return result;
 }
 
 /**

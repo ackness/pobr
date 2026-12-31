@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
+import type { SkillDescriptionScope } from "../../engine/statDescriptions";
 import { useI18n } from "../../i18n";
 import { scenarioFieldLabel } from "../scenario/fields";
 import { inspectSources, type Source } from "./attribution";
@@ -88,6 +89,8 @@ export function useSourceLabels(active: boolean) {
     translateName,
     localizeSkill,
     localizePassive,
+    formatStat,
+    formatStatGroup,
   } = useBuild();
   const index = useMemo(
     () =>
@@ -129,5 +132,36 @@ export function useSourceLabels(active: boolean) {
     }
     return REASON_LABELS[key]?.[locale === "en" ? 0 : locale === "zh-CN" ? 1 : 2] ?? key;
   }
-  return { index, report, label, instanceLabel, reason };
+  function effectScope(effectId?: string): SkillDescriptionScope | undefined {
+    if (!effectId) return undefined;
+    const activeId = catalog?.skillById.get(effectId)?.active_id;
+    if (!activeId) return undefined;
+    return effectId === build.skill_level?.[0]
+      ? { activeId, statSetIndex: build.skill_set_index ?? 0 }
+      : { activeId };
+  }
+  function skillScope(instanceId: string): SkillDescriptionScope | undefined {
+    const [kind, key] = instanceId.split(":");
+    if (kind === "active_skill" || kind === "active_buff" || kind === "active_buff_q") {
+      return effectScope(key);
+    }
+    return undefined;
+  }
+  function sourceScope({ category, id }: Source): SkillDescriptionScope | undefined {
+    if (category === "buffs") return effectScope(id);
+    if (id.startsWith("active_skill:")) return effectScope(id.split(":")[1]);
+    return undefined;
+  }
+  return {
+    index,
+    report,
+    label,
+    instanceLabel,
+    reason,
+    formatStat,
+    formatStatGroup,
+    effectScope,
+    skillScope,
+    sourceScope,
+  };
 }
