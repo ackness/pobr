@@ -147,7 +147,7 @@ export function TradeRealmBar({
 
   return (
     <div className="surface-card px-[var(--space-panel)] py-2.5 space-y-2 text-xs">
-      <RealmSelector league={market.league} />
+      <RealmSelector league={market.league} className="border-0 bg-transparent p-0" />
       <div className="flex flex-wrap items-center gap-2">
         <Input
           aria-label={t("trade.league")}
