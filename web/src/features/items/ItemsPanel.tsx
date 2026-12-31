@@ -22,6 +22,7 @@ import {
   useQuickNoteShortcut,
   type AnnotationEditorTarget,
 } from "../notes/AnnotationEditorPopover";
+import { FloatingNoteCard } from "../notes/FloatingNoteCard";
 import { DEFAULT_CHARACTER_GOALS, type CharacterGoals } from "../trade/tradeHelpers";
 import { TradeRealmBar, useDefaultTradeMarketState } from "../trade/TradeRealmBar";
 import { TradeSlotSearch } from "../trade/TradeSlotSearch";
@@ -50,11 +51,8 @@ function ItemsTradeSplitPane({
   selectedSlot,
   onSelectSlot,
   onSlotContextMenu,
-  onEditSlotNote,
-  onDeleteSlotNote,
   hoverPreviewOn,
   showNotes,
-  onHideNotes,
   slotLabel,
   itemTitle,
   hasItem,
@@ -66,11 +64,8 @@ function ItemsTradeSplitPane({
   selectedSlot: PaperSlotId;
   onSelectSlot: (slot: PaperSlotId) => void;
   onSlotContextMenu: (slot: PaperSlotId) => void;
-  onEditSlotNote: () => void;
-  onDeleteSlotNote: () => void;
   hoverPreviewOn: boolean;
   showNotes: boolean;
-  onHideNotes: () => void;
   slotLabel: string;
   itemTitle: string;
   hasItem: boolean;
@@ -146,10 +141,7 @@ function ItemsTradeSplitPane({
             select={handleSelectSlot}
             preview={hoverPreviewOn}
             showNotes={showNotes}
-            onHideNotes={onHideNotes}
             onSlotContextMenu={onSlotContextMenu}
-            onEditSelectedNote={onEditSlotNote}
-            onDeleteSelectedNote={onDeleteSlotNote}
           />
           <EquipmentImpact select={handleSelectSlot} />
         </div>
@@ -200,6 +192,7 @@ export function ItemsPanel({
     slotItemTexts,
     vaultItems,
     slotItemIds,
+    stageAnnotations,
     setElementAnnotation,
     notify,
     removePaperSlotBase,
@@ -298,6 +291,7 @@ export function ItemsPanel({
 
   const slotMeta = PAPER_SLOT_MAP.get(selectedSlot)!;
   const slotKey = annotationKey("slot", selectedSlot);
+  const slotNote = stageAnnotations[slotKey];
   const selected = slots.get(selectedSlot);
   const baseId = selected?.baseId;
   const hasItem = !!(selected?.item || baseId);
@@ -366,14 +360,8 @@ export function ItemsPanel({
           selectedSlot={selectedSlot}
           onSelectSlot={setSelectedSlot}
           onSlotContextMenu={openSlotAnnotation}
-          onEditSlotNote={() => openSlotAnnotation(selectedSlot)}
-          onDeleteSlotNote={() => {
-            setElementAnnotation(slotKey, "");
-            notify(t("notes.deletedToast", { name: t(slotMeta.labelKey) }), "info");
-          }}
           hoverPreviewOn={hoverPreviewOn}
           showNotes={showNotes}
-          onHideNotes={() => updateShowNotes(false)}
           slotLabel={t(slotMeta.labelKey)}
           itemTitle={translateName(activeItem.title)}
           hasItem={hasItem}
@@ -390,13 +378,7 @@ export function ItemsPanel({
             select={setSelectedSlot}
             preview={hoverPreviewOn}
             showNotes={showNotes}
-            onHideNotes={() => updateShowNotes(false)}
             onSlotContextMenu={openSlotAnnotation}
-            onEditSelectedNote={() => openSlotAnnotation(selectedSlot)}
-            onDeleteSelectedNote={() => {
-              setElementAnnotation(slotKey, "");
-              notify(t("notes.deletedToast", { name: t(slotMeta.labelKey) }), "info");
-            }}
           />
           <EquipmentImpact select={setSelectedSlot} />
         </div>
@@ -529,6 +511,19 @@ export function ItemsPanel({
         />
       </div>
       )}
+
+      {showNotes ? (
+        <FloatingNoteCard
+          note={slotNote}
+          targetLabel={t(slotMeta.labelKey)}
+          onEdit={() => openSlotAnnotation(selectedSlot)}
+          onDelete={() => {
+            setElementAnnotation(slotKey, "");
+            notify(t("notes.deletedToast", { name: t(slotMeta.labelKey) }), "info");
+          }}
+          onHide={() => updateShowNotes(false)}
+        />
+      ) : null}
 
       <AnnotationEditorDialog
         target={quickNoteTarget}

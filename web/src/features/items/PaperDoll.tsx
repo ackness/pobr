@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon, PencilIcon, StickyNoteIcon, Trash2Icon, XIcon } from "lucide-react";
+import { useState } from "react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { SlotSymbol } from "../../components/shared/SlotSymbol";
 import { useBuild } from "../../engine/BuildProvider";
@@ -14,7 +14,6 @@ import {
 } from "../../engine/presets";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
-import { annotationKey } from "../notes/annotations";
 import { ItemPreview, RARITY_TEXT } from "./ItemPreview";
 
 const RARITY_BORDER: Record<ItemRarity, string> = {
@@ -36,20 +35,14 @@ export function PaperDoll({
   select,
   preview,
   showNotes = true,
-  onHideNotes,
   onSlotContextMenu,
-  onEditSelectedNote,
-  onDeleteSelectedNote,
 }: {
   slots: ReadonlyMap<PaperSlotId, SlotItem>;
   selectedSlot: PaperSlotId;
   select: (slot: PaperSlotId) => void;
   preview: boolean;
   showNotes?: boolean;
-  onHideNotes?: () => void;
   onSlotContextMenu?: (slot: PaperSlotId) => void;
-  onEditSelectedNote?: () => void;
-  onDeleteSelectedNote?: () => void;
 }) {
   const { t } = useI18n();
   const manifest = useArtManifest();
@@ -58,65 +51,13 @@ export function PaperDoll({
     localizeBase,
     translateName,
     skillGroups,
-    stageAnnotations,
     weaponSetSlotIds,
     weaponSetNodes,
     activeWeaponSet,
     switchWeaponSet,
   } = useBuild();
-  const containerRef = useRef<HTMLDivElement>(null);
   const [showLimbs, setShowLimbs] = useState(false);
   const [showSquire, setShowSquire] = useState(false);
-  const [noteAnchor, setNoteAnchor] = useState<{
-    top: number;
-    left: number;
-    width: number;
-    arrowLeft: number;
-    above: boolean;
-  } | null>(null);
-
-  const selectedNote = stageAnnotations[annotationKey("slot", selectedSlot)]?.trim() ?? "";
-  const floatingNoteVisible = showNotes && selectedNote.length > 0;
-
-  useLayoutEffect(() => {
-    if (!floatingNoteVisible) {
-      setNoteAnchor(null);
-      return;
-    }
-    const container = containerRef.current;
-    if (!container) return;
-
-    const update = () => {
-      const slotEl = container.querySelector<HTMLElement>(`[data-slot="${selectedSlot}"]`);
-      if (!slotEl) {
-        setNoteAnchor(null);
-        return;
-      }
-      const cRect = container.getBoundingClientRect();
-      const sRect = slotEl.getBoundingClientRect();
-      if (!cRect.width || !sRect.width) {
-        setNoteAnchor(null);
-        return;
-      }
-      const cardW = Math.min(272, Math.max(180, cRect.width - 12));
-      const centerX = sRect.left - cRect.left + sRect.width / 2;
-      const left = Math.min(Math.max(6, centerX - cardW / 2), Math.max(6, cRect.width - cardW - 6));
-      const arrowLeft = Math.min(Math.max(14, centerX - left), cardW - 14);
-      const spaceBelow = cRect.bottom - sRect.bottom;
-      const above = spaceBelow < 110 && sRect.top - cRect.top > 120;
-      const top = above ? sRect.top - cRect.top - 8 : sRect.bottom - cRect.top + 8;
-      setNoteAnchor({ top, left, width: cardW, arrowLeft, above });
-    };
-
-    update();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(update) : null;
-    ro?.observe(container);
-    window.addEventListener("resize", update);
-    return () => {
-      ro?.disconnect();
-      window.removeEventListener("resize", update);
-    };
-  }, [floatingNoteVisible, selectedSlot, showSquire, showLimbs, selectedNote]);
 
   const bodySlots = PAPER_SLOTS.filter((s) => s.section === "body");
   const baseUtilitySlots = PAPER_SLOTS.filter(
@@ -248,74 +189,7 @@ export function PaperDoll({
   const visibleWeaponSets: Array<1 | 2 | 3> = hasSet3 ? [1, 2, 3] : [1, 2];
 
   return (
-    <div ref={containerRef} className="relative flex flex-col gap-3">
-      {floatingNoteVisible && noteAnchor ? (
-        <div
-          role="note"
-          aria-label={t("notes.authorNote")}
-          style={{
-            top: noteAnchor.top,
-            left: noteAnchor.left,
-            width: noteAnchor.width,
-            transform: noteAnchor.above ? "translateY(-100%)" : undefined,
-          }}
-          className="absolute z-20 rounded-app-sm border border-amber-500/45 bg-surface-overlay/96 backdrop-blur px-2.5 py-2 shadow-[var(--shadow-overlay)] text-amber-100/95 space-y-1"
-        >
-          <span
-            aria-hidden="true"
-            style={{ left: noteAnchor.arrowLeft - 5 }}
-            className={
-              noteAnchor.above
-                ? "pointer-events-none absolute -bottom-1.5 size-2.5 rotate-45 border-r border-b border-amber-500/45 bg-surface-overlay"
-                : "pointer-events-none absolute -top-1.5 size-2.5 rotate-45 border-l border-t border-amber-500/45 bg-surface-overlay"
-            }
-          />
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[0.6875rem] font-semibold text-amber-300">
-              <StickyNoteIcon className="size-3 shrink-0" aria-hidden="true" />
-              <span>{t("notes.authorNote")}</span>
-            </div>
-            <div className="flex items-center gap-0.5 shrink-0">
-              {onEditSelectedNote ? (
-                <button
-                  type="button"
-                  onClick={onEditSelectedNote}
-                  title={t("notes.editElementNote")}
-                  aria-label={t("notes.editElementNote")}
-                  className="p-1 rounded text-amber-300/80 hover:text-amber-200 hover:bg-amber-500/20 cursor-pointer transition-colors"
-                >
-                  <PencilIcon className="size-3" aria-hidden="true" />
-                </button>
-              ) : null}
-              {onDeleteSelectedNote ? (
-                <button
-                  type="button"
-                  onClick={onDeleteSelectedNote}
-                  title={t("notes.deleteElementNote")}
-                  aria-label={t("notes.deleteElementNote")}
-                  className="p-1 rounded text-amber-300/80 hover:text-negative hover:bg-negative/15 cursor-pointer transition-colors"
-                >
-                  <Trash2Icon className="size-3" aria-hidden="true" />
-                </button>
-              ) : null}
-              {onHideNotes ? (
-                <button
-                  type="button"
-                  onClick={onHideNotes}
-                  title={t("notes.hideFloatingNotes")}
-                  aria-label={t("notes.hideFloatingNotes")}
-                  className="p-1 rounded text-amber-300/75 hover:text-amber-100 hover:bg-amber-500/20 cursor-pointer transition-colors"
-                >
-                  <XIcon className="size-3" aria-hidden="true" />
-                </button>
-              ) : null}
-            </div>
-          </div>
-          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed max-h-40 overflow-y-auto">
-            {selectedNote}
-          </p>
-        </div>
-      ) : null}
+    <div className="flex flex-col gap-3">
       <div className="surface-card px-2.5 py-2 flex items-center justify-between gap-2">
         <span className="text-[0.6875rem] font-medium text-muted">
           {t("items.weaponSet")}
