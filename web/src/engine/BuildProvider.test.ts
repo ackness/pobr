@@ -2288,12 +2288,17 @@ test("comparison keeps pinned coverage and hides stale or failed target results"
   expect(app.query("thead th:nth-child(2) span")).not.toBeNull();
   const delayed = pendingRequest<EvalReport>();
   app.adapter.eval = async () => delayed.wait();
-  await app.select(1);
+  const pickTarget = async (index: number) => {
+    await edit(() => app.query<HTMLButtonElement>(`button[aria-label="${en["compare.targetLabel"]}"]`)!.click());
+    const choices = [...document.querySelectorAll<HTMLButtonElement>("button[data-compare-option]")];
+    await edit(() => choices[index]!.click());
+  };
+  await pickTarget(1);
   expect(firstMetric()).not.toBe(pinned);
   await delayed.reject("comparison failed");
   expect(app.alert()?.textContent).toContain("comparison failed");
   expect(firstMetric()).not.toBe(pinned);
-  await app.select(0);
+  await pickTarget(0);
   expect(firstMetric()).toBe(pinned);
   expect(app.alert()).toBeNull();
 });

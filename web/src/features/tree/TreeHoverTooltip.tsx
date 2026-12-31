@@ -33,10 +33,33 @@ function deltaThreshold(metric: MetricId): number {
   return 0.5;
 }
 
-function readAnointRecipe(node: UiPassiveNode): readonly string[] | undefined {
-  const candidate = (node as UiPassiveNode & { recipe?: readonly string[]; anoint?: readonly string[] });
-  const list = candidate.recipe ?? candidate.anoint;
+export function readAnointRecipe(node?: UiPassiveNode): readonly string[] | undefined {
+  if (!node || node.kind !== "notable") return undefined;
+  const list = node.recipe ?? node.anoint;
   return Array.isArray(list) && list.length > 0 ? list : undefined;
+}
+
+export function AnointRecipe({
+  node,
+  className = "text-[0.6875rem]",
+}: {
+  node?: UiPassiveNode;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const { translateName } = useBuild();
+  const recipe = readAnointRecipe(node);
+  if (!recipe) return null;
+  return (
+    <div className={`flex flex-wrap items-center gap-1 text-muted ${className}`}>
+      <span>{t("tree.anointRecipe")}:</span>
+      {recipe.map((oil, idx) => (
+        <Badge key={`${oil}-${idx}`} variant="outline" className="px-1.5 py-0 text-[0.625rem]">
+          {translateName(oil)}
+        </Badge>
+      ))}
+    </div>
+  );
 }
 
 export function TreeHoverTooltip({
@@ -61,7 +84,6 @@ export function TreeHoverTooltip({
   const title = hover.node.kind === "jewel_socket" && socketLabel
     ? socketLabel
     : localizePassive(hover.node.id);
-  const recipe = hover.node.kind === "notable" ? readAnointRecipe(hover.node) : undefined;
   const visibleDeltas = hoverDelta?.deltas.filter(
     ({ metric: id, delta }) => Math.abs(delta) > deltaThreshold(id),
   ) ?? [];
@@ -91,16 +113,7 @@ export function TreeHoverTooltip({
         </div>
       </div>
 
-      {recipe ? (
-        <div className="flex flex-wrap items-center gap-1 text-[0.6875rem] text-muted">
-          <span>{t("tree.anointRecipe")}:</span>
-          {recipe.map((oil, idx) => (
-            <Badge key={`${oil}-${idx}`} variant="outline" className="px-1.5 py-0 text-[0.625rem]">
-              {oil}
-            </Badge>
-          ))}
-        </div>
-      ) : null}
+      <AnointRecipe node={hover.node} />
 
       {powerPct != null && Math.abs(powerPct) >= 0.05 ? (
         <div className="flex items-center gap-1.5">

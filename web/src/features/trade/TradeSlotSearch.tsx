@@ -127,6 +127,7 @@ export function TradeSlotSearch({
     slotItemTexts,
     vaultItems,
     upsertVaultItem,
+    translateMod,
     evalBatch,
     evalSpec,
     decodeItemText,
@@ -687,7 +688,7 @@ export function TradeSlotSearch({
                     {appliedBanner.unmappedFilters.map((uf, idx) => (
                       <li key={`${uf.id}:${idx}`}>
                         <Badge variant="warning">
-                          {uf.label} · {t(UNMAPPED_REASON_KEYS[uf.reason])}
+                          {translateMod(uf.label)} · {t(UNMAPPED_REASON_KEYS[uf.reason])}
                         </Badge>
                       </li>
                     ))}
@@ -862,7 +863,7 @@ export function TradeSlotSearch({
                         ? `${t("tradePage.filterJewelFamily")}: ${t(JEWEL_FAMILY_LABEL_KEYS[c.jewelFamily])}`
                         : c.kind === "jewel_radius" && c.jewelRadius
                           ? `${t("tradePage.filterJewelRadius")}: ${t(JEWEL_RADIUS_LABEL_KEYS[c.jewelRadius])}`
-                          : c.label;
+                          : translateMod(c.label);
                     const isCarried = carriedLocalConditions.some((cc) => cc.id === c.id);
                     return (
                       <Badge key={c.id} variant="outline">

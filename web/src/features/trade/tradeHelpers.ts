@@ -8,6 +8,7 @@ import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
 import {
   heroDamageMetric,
   isSquireSlot,
+  PAPER_SLOT_MAP,
   PAPER_SLOTS,
   type PaperSlotId,
   type PaperSlotMeta,
@@ -851,15 +852,24 @@ export function computeRemovalContribution(impact: Impact): RemovalContribution 
   };
 }
 
+export type WeakestSlotFocus = "combined" | "dps" | "ehp";
+
 export function findWeakestSlotId(
   rows: ReadonlyArray<{ slot: PaperSlotId; contribution: RemovalContribution }>,
+  focus: WeakestSlotFocus = "combined",
 ): PaperSlotId | null {
-  if (rows.length < 2) return null;
+  // Utility slots (flasks & all charms, including extra charm4-6) rarely carry direct sheet
+  // DPS/EHP and should not steal the weakest combat gear slot indicator.
+  const eligible = rows.filter(({ slot }) => {
+    const kind = PAPER_SLOT_MAP.get(slot)?.engineSlot;
+    return kind !== "flask" && kind !== "charm";
+  });
+  if (eligible.length < 2) return null;
   let weakest: { slot: PaperSlotId; score: number } | null = null;
-  for (const { slot, contribution } of rows) {
+  for (const { slot, contribution } of eligible) {
     const dps = contribution.dpsPct ?? 0;
     const def = contribution.ehpPct ?? contribution.lifePct ?? 0;
-    const score = dps + def;
+    const score = focus === "dps" ? dps : focus === "ehp" ? def : dps + def;
     if (!Number.isFinite(score)) continue;
     if (!weakest || score < weakest.score) weakest = { slot, score };
   }

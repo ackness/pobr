@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { ArrowRightIcon, GemIcon, LoaderCircleIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Badge } from "../../components/ui/Badge";
@@ -32,6 +32,7 @@ import {
   nearestNotableName,
   type CharacterGoals,
   type RemovalContribution,
+  type WeakestSlotFocus,
 } from "./tradeHelpers";
 
 interface EquippedRow {
@@ -165,12 +166,21 @@ export function TradeEquippedView({
     [occupied, bindings, slotItemTexts, slotItemIds, vaultById, catalog, localeNames, gearAnalysis.data],
   );
 
+  const [weakestFocus, setWeakestFocus] = useState<WeakestSlotFocus>("combined");
+
   const weakestSlot = useMemo(() => {
     const scored = gearRows
       .filter((r): r is EquippedRow & { contribution: RemovalContribution } => !!r.contribution)
       .map((r) => ({ slot: r.slot.id, contribution: r.contribution }));
-    return findWeakestSlotId(scored);
-  }, [gearRows]);
+    return findWeakestSlotId(scored, weakestFocus);
+  }, [gearRows, weakestFocus]);
+
+  const weakestBadgeKey =
+    weakestFocus === "dps"
+      ? "tradePage.weakestDps"
+      : weakestFocus === "ehp"
+        ? "tradePage.weakestEhp"
+        : "tradePage.weakestCombined";
 
   const jewelRows = useMemo<JewelRow[]>(
     () =>
@@ -235,9 +245,38 @@ export function TradeEquippedView({
             </div>
             <CardDescription>{t("tradePage.equippedHint")}</CardDescription>
           </div>
-          {gearAnalysis.pending && (
-            <LoaderCircleIcon className="size-4 text-primary motion-safe:animate-spin shrink-0" aria-hidden="true" />
-          )}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div
+              role="group"
+              aria-label={t("tradePage.weakestFocusLabel")}
+              className="inline-flex items-center rounded-app-sm border border-border bg-bg/60 p-0.5 text-[0.6875rem]"
+            >
+              {(
+                [
+                  ["combined", "tradePage.weakestFocusCombined"],
+                  ["dps", "tradePage.weakestFocusDps"],
+                  ["ehp", "tradePage.weakestFocusEhp"],
+                ] as const
+              ).map(([id, key]) => (
+                <button
+                  key={id}
+                  type="button"
+                  aria-pressed={weakestFocus === id}
+                  onClick={() => setWeakestFocus(id)}
+                  className={`px-2 py-0.5 rounded-[3px] font-medium cursor-pointer transition-colors ${
+                    weakestFocus === id
+                      ? "bg-primary text-primary-fg"
+                      : "text-muted hover:text-fg"
+                  }`}
+                >
+                  {t(key)}
+                </button>
+              ))}
+            </div>
+            {gearAnalysis.pending && (
+              <LoaderCircleIcon className="size-4 text-primary motion-safe:animate-spin shrink-0" aria-hidden="true" />
+            )}
+          </div>
         </CardHeader>
         <CardContent className="space-y-2">
           {gearAnalysis.error && (
@@ -319,7 +358,7 @@ export function TradeEquippedView({
                           </span>
                           {isWeakest && (
                             <Badge variant="warning" className="shrink-0">
-                              {t("tradePage.weakest")}
+                              {t(weakestBadgeKey)}
                             </Badge>
                           )}
                         </div>

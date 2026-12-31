@@ -22,7 +22,7 @@ import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
 import { isReward } from "../../engine/questRewards";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
-import { ItemPreview } from "../items/ItemPreview";
+import { ItemPreview, RARITY_TEXT } from "../items/ItemPreview";
 import {
   allAttrCounts,
   countTravelAttrs,
@@ -440,10 +440,15 @@ export function TreeSidebar({
           ) : null}
 
           {sidebarTab === "attr" ? (
-            <div className="space-y-5">
+            <div className="space-y-4">
               <div ref={jewelSection} className="space-y-3">
-                <div className="text-xs font-semibold text-fg">
-                  {t("tree.jewelSelect")} ({sockets.length})
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-fg">
+                    {t("tree.jewelSelect")} ({sockets.length})
+                  </span>
+                  <span className="text-[0.6875rem] text-muted tabular-nums">
+                    {sockets.filter((s) => filledSockets.has(s.id)).length}/{sockets.length}
+                  </span>
                 </div>
                 {socketId == null ? (
                   <p className="text-xs text-muted">{t("passives.empty")}</p>
@@ -452,6 +457,7 @@ export function TreeSidebar({
                     <div className="flex flex-wrap gap-1.5">
                       {sockets.map(({ id }) => {
                         const item = filledSockets.get(id);
+                        const hasJewel = filledSockets.has(id);
                         const label = socketLabels.get(id) ?? t("tree.socketFallback", { id });
                         return (
                           <ItemPreview
@@ -462,14 +468,26 @@ export function TreeSidebar({
                             title={label}
                             aria-pressed={socketId === id}
                             onClick={() => focusSocket(id)}
-                            className={cn(toggleStyle, "px-2.5 py-1 border border-border bg-bg text-xs max-w-full truncate")}
+                            className={cn(
+                              toggleStyle,
+                              "px-2.5 py-1 border border-border bg-bg text-xs max-w-full truncate gap-1.5",
+                            )}
                           >
-                            {item ? translateName(item.title) : label}
+                            <span
+                              className={cn(
+                                "size-1.5 rounded-full shrink-0",
+                                hasJewel ? "bg-primary" : "border border-muted/70",
+                              )}
+                              aria-hidden="true"
+                            />
+                            <span className={cn("truncate", item ? RARITY_TEXT[item.rarity] : undefined)}>
+                              {item ? translateName(item.title) : label}
+                            </span>
                           </ItemPreview>
                         );
                       })}
                     </div>
-                    <div className="flex items-center justify-between gap-2 text-xs font-medium text-fg-subtle">
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60 text-xs font-medium text-fg-subtle">
                       <span className="truncate" title={socketLabels.get(socketId) ?? `#${socketId}`}>
                         {socketLabels.get(socketId) ?? t("tree.jewelSocketTitle", { id: socketId })}
                       </span>
@@ -494,25 +512,33 @@ export function TreeSidebar({
                       key={socketId}
                       socketId={socketId}
                       jewel={jewel}
+                      filledSockets={filledSockets}
                       draft={draftText ?? rawJewel}
                       setDraft={onDraftChange}
                       socketLabels={socketLabels}
                     />
                   </>
                 )}
-                <JewelCoverage
-                  activeSocketId={socketId}
-                  activeJewel={jewel}
-                  allocated={allocated}
-                  filledSockets={filledSockets}
-                  socketLabels={socketLabels}
-                  metric={metric}
-                  knownPaths={knownPaths}
-                  startNode={startNode}
-                  onFocusCircle={onPreviewCircle}
-                  onHighlight={onRadiusHighlight}
-                  onFocusPassive={focusNode}
-                />
+                <details className="rounded-app-sm border border-border/80 bg-bg/35">
+                  <summary className="px-3 py-2 text-xs font-semibold text-fg-subtle cursor-pointer select-none hover:text-fg">
+                    {t("tree.radiusFinderTitle")}
+                  </summary>
+                  <div className="px-3 pb-3 pt-1">
+                    <JewelCoverage
+                      activeSocketId={socketId}
+                      activeJewel={jewel}
+                      allocated={allocated}
+                      filledSockets={filledSockets}
+                      socketLabels={socketLabels}
+                      metric={metric}
+                      knownPaths={knownPaths}
+                      startNode={startNode}
+                      onFocusCircle={onPreviewCircle}
+                      onHighlight={onRadiusHighlight}
+                      onFocusPassive={focusNode}
+                    />
+                  </div>
+                </details>
               </div>
 
               {attrNodes.size > 0 ? (

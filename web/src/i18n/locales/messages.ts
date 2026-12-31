@@ -3488,7 +3488,6 @@ export const messages = {
     "按单件卸下后的真实差值计算各槽位贡献，点击任意槽位即可进入搜索。",
     "依單件卸下後的真實差值計算各欄位貢獻，點擊任意欄位即可進入搜尋。",
   ],
-  "tradePage.weakest": ["Weakest", "最弱项", "最弱項"],
   "tradePage.searchSlotAction": ["Search upgrades", "搜索替换", "搜尋替換"],
   "tradePage.emptySlotsHeading": ["Empty gear slots", "未装备槽位", "未裝備欄位"],
   "tradePage.jewelsHeading": ["Socketed jewels", "已镶嵌珠宝", "已鑲嵌珠寶"],
@@ -4879,6 +4878,42 @@ export const messages = {
     "已複製 Markdown 升級清單",
   ],
   "checklist.openTrade": ["Open official Trade", "打开官方市集", "開啟官方市集"],
+
+  // Live preview UX & Compare picker polish
+  "tree.powerSearchPlaceholder": [
+    "Search notables or stats...",
+    "搜索大点名称或词条...",
+    "搜尋大點名稱或詞綴...",
+  ],
+  "tree.powerSearchEmpty": [
+    "No scanned nodes match “{query}”.",
+    "未找到匹配“{query}”的已扫描天赋节点。",
+    "找不到符合「{query}」的已掃描天賦節點。",
+  ],
+  "tradePage.weakestFocusLabel": ["Highlight lowest", "最弱项维度", "最弱項維度"],
+  "tradePage.weakestFocusCombined": ["Combined", "综合", "綜合"],
+  "tradePage.weakestFocusDps": ["DPS", "DPS", "DPS"],
+  "tradePage.weakestFocusEhp": ["EHP", "EHP", "EHP"],
+  "tradePage.weakestCombined": ["Lowest DPS+EHP", "综合贡献最低", "綜合貢獻最低"],
+  "tradePage.weakestDps": ["Lowest DPS", "DPS 贡献最低", "DPS 貢獻最低"],
+  "tradePage.weakestEhp": ["Lowest EHP", "EHP 贡献最低", "EHP 貢獻最低"],
+  "compare.pickerTitle": ["Choose build or stage to compare", "选择要对比的 BD 或阶段", "選擇要對比的 BD 或階段"],
+  "compare.pickerSearchPlaceholder": [
+    "Filter by build name, class, skill, or stage...",
+    "按 BD 名称、职业、主技能或阶段筛选...",
+    "依 BD 名稱、職業、主技能或階段篩選...",
+  ],
+  "compare.pickerCurrentBadge": ["Current", "当前查看", "目前檢視"],
+  "compare.pickerSelectedBadge": ["Comparing", "正在对比", "正在對比"],
+  "compare.pickerBaselineSection": ["Pinned baseline", "已固定基准", "已固定基準"],
+  "compare.pickerSameBuildSection": ["Stages of current build", "当前 BD 的不同阶段", "目前 BD 的不同階段"],
+  "compare.pickerOtherBuildsSection": ["Saved builds in library", "BD 库中的其他构筑", "BD 庫中的其他構築"],
+  "compare.pickerEmpty": [
+    "No saved builds or stages match “{query}”.",
+    "未找到匹配“{query}”的构筑或阶段。",
+    "找不到符合「{query}」的構築或階段。",
+  ],
+  "compare.pickerStageCount": ["{count} stages", "{count} 个阶段", "{count} 個階段"],
 } satisfies Record<string, [english: string, simplified: string, traditional: string]>;
 
 export type TranslationKey = keyof typeof messages;

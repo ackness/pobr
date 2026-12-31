@@ -1,15 +1,16 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
-import { ArrowUpDownIcon, ShieldIcon, SparklesIcon } from "lucide-react";
+import { ArrowUpDownIcon, SearchIcon, ShieldIcon, SparklesIcon, XIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { NativeSelect } from "../../components/ui/Field";
+import { Input, NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
 import type { RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, TreeRow } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { RefundJewelImpactList } from "./RefundJewelImpactList";
+import { AnointRecipe, readAnointRecipe } from "./TreeHoverTooltip";
 import { TreeButton, TreePaths } from "./TreeOptimizer";
 
 export type PowerScanMode = "untaken" | "taken_notables";
@@ -66,15 +67,54 @@ export function NodePowerPanel({
   getRefundJewelImpact,
 }: NodePowerPanelProps) {
   const { t } = useI18n();
-  const { evalReport, localizePassive, developerMode } = useBuild();
+  const { catalog, evalReport, localizePassive, translateMod, translateName, developerMode } = useBuild();
   const [weakestFirst, setWeakestFirst] = useState(true);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const queryNeedle = searchQuery.trim().toLowerCase();
+  const matchesSearch = useCallback(
+    (nodeId: number) => {
+      if (!queryNeedle) return true;
+      if (localizePassive(nodeId).toLowerCase().includes(queryNeedle)) return true;
+      const node = catalog?.passiveById.get(nodeId);
+      if (!node) return false;
+      if (node.name.toLowerCase().includes(queryNeedle)) return true;
+      const recipe = readAnointRecipe(node);
+      if (
+        recipe?.some(
+          (oil) =>
+            oil.toLowerCase().includes(queryNeedle) ||
+            translateName(oil).toLowerCase().includes(queryNeedle),
+        )
+      ) {
+        return true;
+      }
+      return Boolean(
+        node.stats?.some(
+          (stat) =>
+            stat.toLowerCase().includes(queryNeedle) ||
+            translateMod(stat).toLowerCase().includes(queryNeedle),
+        ),
+      );
+    },
+    [queryNeedle, catalog, localizePassive, translateMod, translateName],
+  );
+
+  const searchedUntakenRows = useMemo(() => {
+    if (mode !== "untaken") return [];
+    if (!queryNeedle) return filteredRows;
+    return filteredRows.filter((row) => matchesSearch(row.ids.at(-1)!));
+  }, [mode, filteredRows, queryNeedle, matchesSearch]);
 
   const takenRows = useMemo(() => {
     if (mode !== "taken_notables") return [];
-    return [...filteredRows].sort((a, b) =>
+    const list = queryNeedle
+      ? filteredRows.filter((row) => matchesSearch(row.ids[0]!))
+      : filteredRows;
+    return [...list].sort((a, b) =>
       weakestFirst ? b.delta - a.delta : a.delta - b.delta,
     );
-  }, [mode, filteredRows, weakestFirst]);
+  }, [mode, filteredRows, weakestFirst, queryNeedle, matchesSearch]);
 
   return (
     <div className="space-y-3 text-xs">
@@ -162,11 +202,37 @@ export function NodePowerPanel({
         </TreeButton>
       </div>
 
+      {filteredRows.length > 0 ? (
+        <div className="relative">
+          <SearchIcon
+            className="size-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
+          <Input
+            value={searchQuery}
+            onValueChange={setSearchQuery}
+            aria-label={t("tree.powerSearchPlaceholder")}
+            placeholder={t("tree.powerSearchPlaceholder")}
+            className="pl-8 pr-7 h-8 text-xs"
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label={t("tradePage.clearAll")}
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-5 items-center justify-center rounded text-muted hover:text-fg cursor-pointer"
+            >
+              <XIcon className="size-3" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {mode === "untaken" ? (
-        filteredRows.length > 0 ? (
+        searchedUntakenRows.length > 0 ? (
           <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
             <TreePaths
-              rows={filteredRows.slice(0, 30)}
+              rows={searchedUntakenRows.slice(0, 30)}
               focus={focusNode}
               metric={metric}
               power={{ ranks: heatmapRanks, allocate }}
@@ -174,9 +240,11 @@ export function NodePowerPanel({
           </div>
         ) : (
           <p className="text-xs text-muted">
-            {rows && rows.length > 0 && maxPoints != null
-              ? t("tree.powerEmptyBudget", { count: maxPoints })
-              : t("tree.powerDesc")}
+            {queryNeedle && filteredRows.length > 0
+              ? t("tree.powerSearchEmpty", { query: searchQuery.trim() })
+              : rows && rows.length > 0 && maxPoints != null
+                ? t("tree.powerEmptyBudget", { count: maxPoints })
+                : t("tree.powerDesc")}
           </p>
         )
       ) : takenRows.length > 0 ? (
@@ -194,6 +262,7 @@ export function NodePowerPanel({
               const isBridge = bridges.has(id);
               const isProtected = protectedNodes?.has(id) ?? false;
               const jewelImpacts = getRefundJewelImpact?.(row.ids) ?? [];
+              const node = catalog?.passiveById.get(id);
               return (
                 <div key={id} className="relative p-2.5 space-y-1 hover:bg-surface-raised/50 transition-colors">
                   <div className="flex items-center gap-1.5">
@@ -249,6 +318,7 @@ export function NodePowerPanel({
                       </span>
                     ) : null}
                   </div>
+                  <AnointRecipe node={node} className="text-[0.625rem]" />
                   <RefundJewelImpactList impacts={jewelImpacts} variant="inline" className="pt-0.5" />
                 </div>
               );
@@ -257,7 +327,11 @@ export function NodePowerPanel({
         </div>
       ) : (
         <p className="text-xs text-muted">
-          {rows ? t("tree.powerEmptyTaken") : t("tree.powerDesc")}
+          {queryNeedle && filteredRows.length > 0
+            ? t("tree.powerSearchEmpty", { query: searchQuery.trim() })
+            : rows
+              ? t("tree.powerEmptyTaken")
+              : t("tree.powerDesc")}
         </p>
       )}
     </div>

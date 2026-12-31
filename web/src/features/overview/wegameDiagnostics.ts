@@ -25,7 +25,7 @@ const WEGAME_INV_TO_PAPER: Record<string, PaperSlotId> = {
   IncursionArmLeft: "arm1", IncursionArmRight: "arm2", IncursionLegLeft: "leg1", IncursionLegRight: "leg2",
 };
 
-const PARSE_REASONS = new Set([
+export const PARSE_REASONS = new Set([
   "unmatched_item_line", "ambiguous_item_line", "unresolved_item_lines",
   "unknown_base_item", "ambiguous_base_item", "unknown_skill",
 ]);
@@ -216,11 +216,15 @@ export function buildWeGameReviewSummary(input: BuildWeGameReviewInput): WeGameR
 export interface UnresolvedCnModEntry {
   key: string;
   instanceId: string;
+  statId: string;
+  value?: number;
   reason: string;
   category: CnModDiagnosisCategory;
   rawLine: string;
   slot?: PaperSlotId;
   jewelSocketId?: number;
+  jewelSocketLabel?: string;
+  jewelTitle?: string;
   ownerLabel: string;
   route: RouteTarget;
 }
@@ -250,7 +254,15 @@ function resolveEntryOwner(
   catalog: CatalogIndex | null,
   localizePassive: (id: number) => string,
   formatSocketNear?: (notableName: string) => string,
-): { slot?: PaperSlotId; jewelSocketId?: number; item?: ParsedItemMeta; ownerLabel: string; route: RouteTarget } {
+): {
+  slot?: PaperSlotId;
+  jewelSocketId?: number;
+  jewelSocketLabel?: string;
+  jewelTitle?: string;
+  item?: ParsedItemMeta;
+  ownerLabel: string;
+  route: RouteTarget;
+} {
   const directSlot = PAPER_SLOTS.find(({ id }) => matchesSlotPacket(instanceId, id, slotItemIds[id]));
   if (directSlot) {
     return slotOwner(directSlot.id, slotItemIds[directSlot.id] ? vaultById.get(slotItemIds[directSlot.id]!) : undefined);
@@ -292,6 +304,8 @@ function resolveEntryOwner(
     const label = formatSocketLabel(matchedSocket, catalog, localizePassive, formatSocketNear);
     return {
       jewelSocketId: matchedSocket,
+      jewelSocketLabel: label,
+      jewelTitle: item?.title || undefined,
       item,
       ownerLabel: item?.title ? `${label} · ${item.title}` : label,
       route: { route: "tree", params: { socket: matchedSocket } },
@@ -320,21 +334,32 @@ export function collectUnresolvedCnMods(input: {
 
   const seen = new Set<string>();
   const results: UnresolvedCnModEntry[] = [];
-  const push = (instanceId: string, statId: string, reason: string, fallbackRaw?: string) => {
+  const push = (
+    instanceId: string,
+    statId: string,
+    reason: string,
+    value?: number,
+    fallbackRaw?: string,
+  ) => {
     const key = `${instanceId}|${statId}|${reason}`;
     if (seen.has(key)) return;
     seen.add(key);
     const owner = resolveEntryOwner(instanceId, slotItemIds, jewelSocketItemIds, vaultById, catalog, localizePassive, formatSocketNear);
     const rawLine = statId === "item_lines" && owner.item?.explicits.length ? owner.item.explicits.join(" / ") : (fallbackRaw ?? statId);
     results.push({
-      key, instanceId, reason, rawLine,
+      key, instanceId, statId, value, reason, rawLine,
       category: classifyCnModIssue({ stat_id: statId, reason }, rawLine),
-      slot: owner.slot, jewelSocketId: owner.jewelSocketId, ownerLabel: owner.ownerLabel, route: owner.route,
+      slot: owner.slot,
+      jewelSocketId: owner.jewelSocketId,
+      jewelSocketLabel: owner.jewelSocketLabel,
+      jewelTitle: owner.jewelTitle,
+      ownerLabel: owner.ownerLabel,
+      route: owner.route,
     });
   };
 
-  for (const entry of rawEntries) if (isRelevantCnDiagnostic(entry)) push(entry.instance_id, entry.stat_id, entry.reason);
-  for (const ambiguousId of evalReport?.coverage_gate?.ambiguous ?? []) push(ambiguousId, "ambiguous", "ambiguous_item_line", ambiguousId);
+  for (const entry of rawEntries) if (isRelevantCnDiagnostic(entry)) push(entry.instance_id, entry.stat_id, entry.reason, entry.value);
+  for (const ambiguousId of evalReport?.coverage_gate?.ambiguous ?? []) push(ambiguousId, "ambiguous", "ambiguous_item_line", undefined, ambiguousId);
   return results;
 }
 

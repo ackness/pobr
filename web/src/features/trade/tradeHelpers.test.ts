@@ -311,6 +311,28 @@ describe("equipped modifier extraction, stat search, and removal contribution", 
         { slot: "ring1", contribution: ring1 },
       ]),
     ).toBe("ring1");
+    // Flasks & charms (utility slots) must not steal the weakest gear slot badge.
+    const zeroFlask = computeRemovalContribution(
+      makeImpact({ combined_dps: 100_000, ehp: 20_000 }, { combined_dps: 100_000, ehp: 20_000 }),
+    );
+    expect(
+      findWeakestSlotId([
+        { slot: "weapon1", contribution: weapon },
+        { slot: "ring1", contribution: ring1 },
+        { slot: "flask1", contribution: zeroFlask },
+        { slot: "charm4", contribution: zeroFlask },
+      ]),
+    ).toBe("ring1");
+    // Explicit focus distinguishes DPS vs EHP weakest slot.
+    expect(
+      findWeakestSlotId(
+        [
+          { slot: "weapon1", contribution: weapon },
+          { slot: "ring1", contribution: ring1 },
+        ],
+        "ehp",
+      ),
+    ).toBe("weapon1");
     expect(findWeakestSlotId([{ slot: "ring1", contribution: ring1 }])).toBeNull();
   });
 

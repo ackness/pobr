@@ -149,11 +149,16 @@ cannot produce a best-seed recommendation.
 ## Workbench and sharing
 
 - [ ] Save named combinations of tree, gear, skills and encounter settings. Let players compare levelling and endgame stages without overwriting shared choices.
+- [ ] **Contextual element-level notes & build progression guides**. Attach author annotations directly to builds, progression stages (e.g., Act 1 / Campaign / Early Maps / Endgame), and individual workbench elements (passive notables/keystones, skill groups, equipped gear slots, jewels), rendering concise hover popovers on the tree/skills/items instead of keeping notes isolated in a standalone tab. Connect stage notes directly into the Build Library progression cards and Compare stage selector.
 - [x] Start with two useful split views, Tree + Jewels and Gear + Trade. Remember the layout locally. Keep a single-pane mobile path with the selected socket or slot preserved.
 - [x] Add searchable commands and keyboard shortcuts for import, item paste, socket search, comparison and undo. Make the same actions available by touch.
 - [x] Share a fixed comparison snapshot with the selected goal, assumptions and coverage. Let recipients inspect both sides before importing either one. Keep local-only use available.
 - [ ] Explore an opt-in guide library with revision history, creator updates and filters for patch, realm, league, skill and progression stage. Label the author's combat settings and let readers open a fixed revision.
 - [x] Publish concise technical release notes at `/updates` using the dated highlights in the [changelog](CHANGELOG.md).
+
+### Requires `pobr-data` projection before Web enablement
+
+- [ ] **Distilled Emotion anoint recipes on passives** (`TreeHoverTooltip`, `NodePowerPanel`, `TreeOptimizer`). Export verified PoE2 Distilled Emotion anoint recipes per notable from official client tables in `pobr-data` into `ui-catalog.json` (`passive.recipe`); the Web tree tooltip and Node Power rows already render `recipe` pills automatically once populated.
 
 ## v0.1.x migration parity (remaining items)
 

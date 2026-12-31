@@ -245,13 +245,18 @@ describe("Unresolved CN modifier diagnosis & local recheck", () => {
     });
     expect(entries[1]).toMatchObject({
       jewelSocketId: 100,
+      jewelSocketLabel: "Near Heart of Flame",
+      jewelTitle: "星光珠宝",
       category: "translation",
+      statId: "神秘珠宝效果",
       rawLine: "神秘珠宝效果",
       route: { route: "tree", params: { socket: 100 } },
     });
     expect(entries[2]).toMatchObject({
       slot: "helmet",
       category: "unsupported_mechanic",
+      statId: "unmodeled_trigger_x",
+      value: 1,
       rawLine: "unmodeled_trigger_x",
     });
   });

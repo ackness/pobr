@@ -3,6 +3,7 @@ import { LoaderCircleIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Input, NativeSelect } from "../../components/ui/Field";
+import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
 import type { RealmId } from "../../engine/realm";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -79,6 +80,7 @@ export function TradeFilterPanels({
   ) => void;
 }) {
   const { t, locale } = useI18n();
+  const { translateMod } = useBuild();
   const [statQuery, setStatQuery] = useState("");
   const [fullCatalog, setFullCatalog] = useState<IndexedTradeStat[] | null>(null);
   const composingRef = useRef(false);
@@ -548,7 +550,7 @@ export function TradeFilterPanels({
                       htmlFor={`keep-${mod.id}`}
                       className="flex-1 text-fg-subtle cursor-pointer leading-snug"
                     >
-                      {mod.text}
+                      {translateMod(mod.text)}
                     </label>
                     <Badge variant={mod.localOnly ? "outline" : "primary"} className="shrink-0">
                       {t(mod.localOnly ? "tradePage.filterLocalOnly" : "tradePage.filterApiQuery")}

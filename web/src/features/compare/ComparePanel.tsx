@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { NativeSelect } from "../../components/ui/Field";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
 import { Switch } from "../../components/ui/Switch";
 import { useBuild } from "../../engine/BuildProvider";
@@ -53,6 +52,7 @@ import {
 import { CompareGearDiff } from "./CompareGearDiff";
 import { CompareImportBox } from "./CompareImportBox";
 import { CompareSnapshotDialog } from "./CompareSnapshotDialog";
+import { CompareTargetPicker } from "./CompareTargetPicker";
 import {
   detectPatchMismatch,
   extractStageGamePatch,
@@ -604,22 +604,13 @@ export function ComparePanel() {
       <PanelHeader title={t("compare.title")} description={t("compare.desc")}>
         <div className="flex flex-wrap min-w-0 items-center gap-2">
           <span className="text-xs text-muted">{t("compare.targetLabel")}</span>
-          <NativeSelect
-            size="sm"
-            aria-label={t("compare.targetLabel")}
-            value={selected.id}
-            onValueChange={(next) => {
+          <CompareTargetPicker
+            selected={{ id: selected.id, label: selected.label }}
+            onSelect={(next) => {
               setSelectedId(next);
               navigate("compare", { target: next });
             }}
-            className="bg-surface"
-          >
-            {options.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </NativeSelect>
+          />
           <label
             title={t("compare.commonEncounterHint")}
             className="inline-flex items-center gap-1.5 rounded-app-sm border border-border bg-surface px-2 h-8 text-xs text-fg-subtle cursor-pointer select-none"

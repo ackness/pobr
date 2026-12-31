@@ -502,7 +502,7 @@ export function TreePanel() {
       if (magnitude <= 0) continue;
       scores.set(id, magnitude);
       pcts.set(id, row.pct_change);
-      if (row.complete && ranks.size < 10) ranks.set(id, ranks.size + 1);
+      if (ranks.size < 15) ranks.set(id, ranks.size + 1);
     }
     return { scores, ranks, pcts };
   }, [filteredPowerScan, powerMode]);

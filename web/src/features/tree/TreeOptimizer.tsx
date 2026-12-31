@@ -18,6 +18,7 @@ import type { RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, TreeResult, TreeRow, TreeScope } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { RefundJewelImpactList } from "./RefundJewelImpactList";
+import { AnointRecipe } from "./TreeHoverTooltip";
 
 export type TreePreview = Pick<Extract<TreeResult, { mode: "route" }>, "added" | "removed" | "refund_delta">;
 
@@ -270,13 +271,14 @@ export function TreePaths({ rows, focus, metric, power }: Pick<Props, "focus" | 
   power?: { ranks: ReadonlyMap<number, number>; allocate: (ids: number[]) => void };
 }) {
   const { t } = useI18n();
-  const { localizePassive, developerMode } = useBuild();
+  const { catalog, localizePassive, developerMode } = useBuild();
   const listId = useId();
   return rows.map(({ ids, delta, per_point, pct_change, complete, added_unsupported }) => {
     const id = ids.at(-1)!;
     const name = localizePassive(id);
     const rank = power?.ranks.get(id);
     const details = `${listId}-${id}`;
+    const node = catalog?.passiveById.get(id);
     return (
       <div key={id} className={power
         ? "relative p-2.5 space-y-1.5 hover:bg-surface-raised/50 transition-colors"
@@ -318,6 +320,7 @@ export function TreePaths({ rows, focus, metric, power }: Pick<Props, "focus" | 
             </span>
           ) : null}
         </div>
+        <AnointRecipe node={node} className="text-[0.625rem]" />
       </div>
     );
   });

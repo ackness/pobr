@@ -260,10 +260,10 @@ export function TopBar() {
             shortcut="mod+k"
             title={t("cmd.title")}
             aria-label={t("cmd.title")}
-            className="inline-flex items-center justify-center gap-1.5 h-8 px-2 rounded-app-sm border border-border-input bg-bg/70 text-muted hover:text-fg hover:border-primary/60 cursor-pointer transition-colors"
+            className="inline-flex items-center justify-center sm:justify-between gap-2 h-8 w-8 sm:w-auto sm:min-w-[5.75rem] px-0 sm:px-2.5 rounded-app-sm border border-border-input bg-bg/70 text-muted hover:text-fg hover:border-primary/60 cursor-pointer transition-colors leading-none"
           >
-            <SearchIcon className="size-3.5" aria-hidden="true" />
-            <DialogShortcut className="hidden sm:inline font-mono text-[0.6875rem]" />
+            <SearchIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            <DialogShortcut className="hidden sm:inline-flex items-center justify-center rounded border border-border/80 bg-surface-raised/85 px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-fg-subtle" />
           </DialogTrigger>
           <DialogBackdrop />
           <DialogContent

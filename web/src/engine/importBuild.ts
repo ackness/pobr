@@ -1,5 +1,5 @@
 import { MAX_BUILD_BYTES, parseBuildFile, pobStageMetadata } from "./buildExchange";
-import type { CatalogIndex } from "./catalog";
+import { loadUiCatalog, type CatalogIndex } from "./catalog";
 import type { ParsedBuildMeta } from "./pobXmlMeta";
 import {
   fetchShortLinkCode,
@@ -45,13 +45,14 @@ export async function importStage(
   if (size > MAX_BUILD_BYTES) throw new Error(messages?.fileTooLarge ?? "Build file exceeds maximum size");
   const trimmed = (typeof input === "string" ? input : await input.text()).trim();
   const filename = typeof input === "string" ? "" : input.name;
-  const loadedPatch = catalog?.raw?.meta?.game_patch?.trim();
-  const gamePatch = loadedPatch && loadedPatch.toLowerCase() !== "unknown" ? loadedPatch : undefined;
+  let resolvedCatalog = catalog;
   let wegameBundle: WeGameBundle | null = parseWeGameJsonBundle(trimmed);
   if (!wegameBundle && (/\.(?:json|build)$/i.test(filename) || trimmed.startsWith("{"))) {
     const native = parseBuildFile(trimmed, filename);
     if (native) {
       await adapter.eval(native, ["max_life"]);
+      const loadedPatch = resolvedCatalog?.raw?.meta?.game_patch?.trim();
+      const gamePatch = loadedPatch && loadedPatch.toLowerCase() !== "unknown" ? loadedPatch : undefined;
       const title = filename.replace(/\.json$/i, "") || native.class_name || stageName;
       const blank = createBlankStage(native, stageName);
       return {
@@ -72,8 +73,13 @@ export async function importStage(
     if (!adapter.importWeGameJson) {
       throw new Error(messages?.wasmRequired ?? "WeGame import requires the WASM engine adapter");
     }
-    result = await adapter.importWeGameJson(JSON.stringify(wegameBundle));
-    display = parseWeGameMetadata(wegameBundle, catalog, result.meta, result.build.equipped_bases);
+    const [imported, ensuredCatalog] = await Promise.all([
+      adapter.importWeGameJson(JSON.stringify(wegameBundle)),
+      resolvedCatalog ? Promise.resolve(resolvedCatalog) : loadUiCatalog(),
+    ]);
+    result = imported;
+    resolvedCatalog = ensuredCatalog;
+    display = parseWeGameMetadata(wegameBundle, resolvedCatalog, result.meta, result.build.equipped_bases);
   } else if (trimmed.startsWith("{")) {
     if (!adapter.importPlannerFile) {
       throw new Error(messages?.wasmRequired ?? "Planner .build import requires the WASM engine adapter");
@@ -84,6 +90,9 @@ export async function importStage(
     result = await adapter.importBuildCode(code);
     display = pobStageMetadata(result);
   }
+
+  const loadedPatch = resolvedCatalog?.raw?.meta?.game_patch?.trim();
+  const gamePatch = loadedPatch && loadedPatch.toLowerCase() !== "unknown" ? loadedPatch : undefined;
 
   const { meta, summary } = result;
   const name = summary.ascendancy_name || summary.class_name || "";

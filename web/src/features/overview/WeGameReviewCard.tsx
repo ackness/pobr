@@ -16,7 +16,9 @@ import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP } from "../../engine/presets";
+import { isRawLineReason } from "../../engine/statDescriptions";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { useSourceLabels } from "../calcs/sourceLabels";
 import {
   buildWeGameReviewSummary,
   collectUnresolvedCnMods,
@@ -59,7 +61,10 @@ export function WeGameReviewCard() {
     localizeBase,
     localizePassive,
     localizeSkill,
+    translateMod,
     translateName,
+    formatStat,
+    developerMode,
     navigate,
   } = useBuild();
 
@@ -128,6 +133,14 @@ export function WeGameReviewCard() {
     t,
   ]);
 
+  const visibleUnresolved = useMemo(
+    () =>
+      developerMode
+        ? unresolved
+        : unresolved.filter((entry) => entry.category !== "unsupported_mechanic"),
+    [developerMode, unresolved],
+  );
+
   const [expanded, setExpanded] = useState(false);
   const [checkerOpen, setCheckerOpen] = useState(false);
   const [switchingSet, setSwitchingSet] = useState(false);
@@ -137,6 +150,7 @@ export function WeGameReviewCard() {
   const abortRef = useRef<AbortController | null>(null);
   const stageKeyRef = useRef(stageKey);
   stageKeyRef.current = stageKey;
+  const labels = useSourceLabels(expanded);
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -144,7 +158,7 @@ export function WeGameReviewCard() {
     setRechecking(false);
     setRecheckSummary(null);
     setRecheckError("");
-    setExpanded(unresolved.length > 0);
+    setExpanded(visibleUnresolved.length > 0);
   }, [stageKey]);
 
   useEffect(() => {
@@ -211,9 +225,9 @@ export function WeGameReviewCard() {
             <h2 className="text-sm font-semibold text-fg">{t("wegame.reviewTitle")}</h2>
             <Badge variant="positive">{t("wegame.badgeVerified")}</Badge>
             <Badge variant="warning">{t("wegame.badgeInferred")}</Badge>
-            {unresolved.length > 0 && (
+            {visibleUnresolved.length > 0 && (
               <Badge variant="warning" className="tabular-nums">
-                {unresolved.length}
+                {visibleUnresolved.length}
               </Badge>
             )}
           </div>
@@ -243,10 +257,10 @@ export function WeGameReviewCard() {
             {mainSkillLabel} · {t("wegame.weaponSetOption", { set: verified.activeWeaponSet })}
             {" · "}
             {t(`enemyTier.${inferred.enemyTier}` as TranslationKey)} ({t("wegame.badgeInferred")})
-            {unresolved.length > 0 && (
+            {visibleUnresolved.length > 0 && (
               <span className="text-warning">
                 {" · "}
-                {t("wegame.unresolvedHeading", { count: unresolved.length })}
+                {t("wegame.unresolvedHeading", { count: visibleUnresolved.length })}
               </span>
             )}
           </p>
@@ -391,15 +405,16 @@ export function WeGameReviewCard() {
             </div>
 
             {/* Unresolved CN modifier diagnostics */}
+            {(developerMode || visibleUnresolved.length > 0 || recheckSummary !== null) && (
             <div className="rounded-app-sm border border-border bg-surface p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 font-semibold text-fg">
-                  {unresolved.length > 0 ? (
+                  {visibleUnresolved.length > 0 ? (
                     <AlertTriangleIcon className="size-3.5 text-warning" aria-hidden="true" />
                   ) : (
                     <CheckCircle2Icon className="size-3.5 text-positive" aria-hidden="true" />
                   )}
-                  <span>{t("wegame.unresolvedHeading", { count: unresolved.length })}</span>
+                  <span>{t("wegame.unresolvedHeading", { count: visibleUnresolved.length })}</span>
                 </div>
                 <Button
                   size="sm"
@@ -416,26 +431,44 @@ export function WeGameReviewCard() {
                 </Button>
               </div>
 
-              {unresolved.length === 0 ? (
+              {visibleUnresolved.length === 0 ? (
                 <p className="text-muted">{t("wegame.unresolvedNone")}</p>
               ) : (
                 <ul className="m-0 max-h-56 divide-y divide-border overflow-y-auto p-0 list-none">
-                  {unresolved.map((entry) => {
+                  {visibleUnresolved.map((entry) => {
                     const cat = CATEGORY_BADGE[entry.category];
                     const slotLabel = entry.slot
                       ? t(PAPER_SLOT_MAP.get(entry.slot)!.labelKey)
-                      : entry.ownerLabel;
+                      : entry.jewelSocketId !== undefined
+                        ? entry.jewelTitle
+                          ? `${entry.jewelSocketLabel ?? `#${entry.jewelSocketId}`} · ${translateName(entry.jewelTitle)}`
+                          : (entry.jewelSocketLabel ?? `#${entry.jewelSocketId}`)
+                        : labels.instanceLabel(entry.instanceId);
+                    const csdText = isRawLineReason(entry.reason)
+                      ? null
+                      : formatStat(
+                          entry.statId,
+                          entry.value ?? 1,
+                          entry.reason,
+                          labels.skillScope(entry.instanceId),
+                        );
+                    const primaryText = csdText ?? translateMod(entry.rawLine);
                     return (
                       <li key={entry.key} className="py-2 flex flex-wrap items-start gap-2">
                         <Badge variant={cat.variant} className="shrink-0">
                           {t(cat.key)}
                         </Badge>
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="font-mono text-[0.6875rem] text-fg wrap-anywhere">
-                            {entry.rawLine}
+                          <div className="text-[0.6875rem] text-fg whitespace-pre-line wrap-anywhere">
+                            {primaryText}
                           </div>
+                          {developerMode && csdText && entry.statId !== csdText && (
+                            <code className="block font-mono text-[0.625rem] text-muted break-all">
+                              {entry.statId}
+                            </code>
+                          )}
                           <div className="text-[0.6875rem] text-muted">
-                            {slotLabel} · {entry.reason}
+                            {slotLabel} · {labels.reason(entry.reason)}
                           </div>
                         </div>
                         <Action
@@ -491,6 +524,7 @@ export function WeGameReviewCard() {
                 </div>
               )}
             </div>
+            )}
           </div>
         )}
       </section>

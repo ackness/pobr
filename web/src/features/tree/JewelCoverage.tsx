@@ -292,8 +292,7 @@ export function JewelCoverage({
   const selectedEval = selectedMatch ? evalMap.get(selectedMatch.socket.id) : undefined;
 
   return (
-    <section className="space-y-2.5 text-xs border-t border-border pt-3">
-      <h3 className="font-semibold text-fg">{t("tree.radiusFinderTitle")}</h3>
+    <section className="space-y-2.5 text-xs">
       <div className="flex gap-1">
         {(
           [
