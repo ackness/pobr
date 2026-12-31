@@ -195,7 +195,7 @@ impl ClipboardDecoder {
                 let chunk = lines.get(i..i + n)?;
                 let mut chunk_blanks = 0u32;
                 for (offset, &line) in chunk.iter().enumerate().skip(1) {
-                    if line.starts_with("--------") {
+                    if line.starts_with("--------") || !continues(i + offset) {
                         return None;
                     }
                     if line.is_empty() {
@@ -203,8 +203,6 @@ impl ClipboardDecoder {
                             return None;
                         }
                         chunk_blanks |= 1u32 << offset;
-                    } else if !continues(i + offset) {
-                        return None;
                     }
                 }
                 if chunk_blanks != 0
@@ -334,7 +332,9 @@ impl ClipboardDecoder {
                     any_local,
                     slots,
                     template: tpl.raw_template.clone(),
-                    source_lines: raw_line.contains('\n').then(|| raw_line.lines().count()),
+                    source_lines: raw_line
+                        .contains('\n')
+                        .then(|| raw_line.split('\n').count()),
                     source_locale: locale.is_none().then_some(lang),
                 });
             }
@@ -441,7 +441,7 @@ fn legacy_en_csd(local_map: &BTreeMap<&str, bool>) -> Vec<CsdRecord> {
     }]
 }
 
-// Exact semantic synonym families with identical CSD wording in PoE2 1.0.1.2.2
+// Exact semantic synonym families with identical CSD wording in at least one locale in PoE2 1.0.1.2.2
 #[rustfmt::skip]
 const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
     ("recover_%_maximum_life_on_kill", &["maximum_life_%_lost_on_kill"]),
@@ -530,6 +530,14 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
         .cloned()
 }
 
+fn unescape_newlines(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains("\\n") {
+        std::borrow::Cow::Owned(s.replace("\\n", "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
 fn compile_csd_record(
     rec: &CsdRecord,
     local_map: &BTreeMap<&str, bool>,
@@ -548,17 +556,18 @@ fn compile_csd_record(
             && let Some((literals, placeholder_indices)) = parse_template_parts(&norm_tpl)
             && placeholder_indices.iter().all(|&i| i < rec.ids.len())
         {
-            let raw_normalized = if br.template.contains("\\n") {
-                std::borrow::Cow::Owned(br.template.replace("\\n", "\n"))
-            } else {
-                std::borrow::Cow::Borrowed(br.template.as_str())
-            };
+            let raw_normalized = unescape_newlines(&br.template);
             let raw_lines: Vec<&str> = raw_normalized.split('\n').collect();
             let physical_lines = raw_lines.len();
             let mut blank_mask = 0u32;
+            let mut mask_ok = true;
             for (idx, line) in raw_lines.iter().enumerate() {
-                if line.trim().is_empty() && idx < u32::BITS as usize {
-                    blank_mask |= 1u32 << idx;
+                if line.trim().is_empty() {
+                    if idx < u32::BITS as usize {
+                        blank_mask |= 1u32 << idx;
+                    } else {
+                        mask_ok = false;
+                    }
                 }
             }
             let non_empty_lines = raw_lines.iter().filter(|l| !l.trim().is_empty()).count();
@@ -576,7 +585,10 @@ fn compile_csd_record(
                 literals,
                 placeholder_indices,
             };
-            if blank_mask != 0 && non_empty_lines >= 2 && non_empty_lines != physical_lines {
+            if (blank_mask != 0 || !mask_ok)
+                && non_empty_lines >= 2
+                && non_empty_lines != physical_lines
+            {
                 // Exporters (PoB XML, WeGame) may strip blank lines from `\n\n` templates.
                 let mut compacted = tpl.clone();
                 compacted.blank_mask = 0;
@@ -586,11 +598,13 @@ fn compile_csd_record(
                     .or_default()
                     .push(compacted);
             }
-            out.entry(physical_lines)
-                .or_default()
-                .entry(locale)
-                .or_default()
-                .push(tpl);
+            if mask_ok {
+                out.entry(physical_lines)
+                    .or_default()
+                    .entry(locale)
+                    .or_default()
+                    .push(tpl);
+            }
         }
     }
 }
@@ -619,11 +633,7 @@ fn keywords(text: &str) -> impl Iterator<Item = &str> {
 /// collapses whitespace, and lowercases. Terminates unclosed tags at line breaks or nested `[`
 /// so malformed client templates (e.g. `zh-TW` `keystone_auto_invocation`) never swallow lines.
 fn normalize_text(input: &str) -> String {
-    let input = if input.contains("\\n") {
-        std::borrow::Cow::Owned(input.replace("\\n", "\n"))
-    } else {
-        std::borrow::Cow::Borrowed(input)
-    };
+    let input = unescape_newlines(input);
     let (mut out, mut chars) = (String::with_capacity(input.len()), input.chars().peekable());
     while let Some(c) = chars.next() {
         if c == '[' {

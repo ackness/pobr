@@ -311,6 +311,11 @@ Unknown future modifier</Item>
             "critical_strike_chance_+%_vs_marked_enemies",
             17.,
         ),
+        (
+            "盟友有10%機率擊中時造成中毒",
+            "companion_chance_to_poison_on_hit_%",
+            10.,
+        ),
     ] {
         let got = with_loc.decode_line(line, LocaleCode::ZhTw, SlotKind::Jewellery);
         assert_matches!(
@@ -319,6 +324,17 @@ Unknown future modifier</Item>
             "{line}"
         );
     }
+    let cn_marked = with_loc.decode_line(
+        "对抗标记的敌人时，暴击率提高 17%",
+        LocaleCode::ZhCn,
+        SlotKind::Jewellery,
+    );
+    assert_matches!(
+        cn_marked,
+        LineDecode::Resolved(c)
+            if c.stat_ids == ["critical_strike_chance_+%_against_enemies_marked_by_you"]
+                && c.slots[0].value == 17.
+    );
 
     // `\n\n` templates also decode cleanly in zh-CN and zh-TW (both raw and blank-stripped).
     let cn_overgrown = "你的近战图腾可以蔓生\n\n\

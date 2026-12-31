@@ -296,6 +296,84 @@ fn multiline_mods_use_complete_native_branches_and_keep_the_next_roll() {
             .all(|r| matches!(r, LineDecode::Unmatched { .. }))
     );
 
+    // Unsigned vs signed `:+` disambiguation holds even before knowing the slot.
+    for slot in [SlotKind::Jewellery, SlotKind::Unknown] {
+        assert_matches!(
+            DECODER.decode_line("Has 1 Charm Slot", LocaleCode::En, slot),
+            LineDecode::Resolved(c) if c.stat_ids == ["local_charm_slots"] && c.slots[0].value == 1.
+        );
+        assert_matches!(
+            DECODER.decode_line("Has +1 Charm Slot", LocaleCode::En, slot),
+            LineDecode::Resolved(c) if c.stat_ids == ["local_additional_charm_slots"] && c.slots[0].value == 1.
+        );
+    }
+
+    // Both marked-enemy critical chance stat IDs decode cleanly and bind to identical ops.
+    let marked_line = DECODER.decode_line(
+        "17% increased Critical Hit Chance against Marked Enemy",
+        LocaleCode::En,
+        SlotKind::Jewellery,
+    );
+    let LineDecode::Resolved(marked_cand) = marked_line else {
+        panic!("expected marked enemy crit line to resolve: {marked_line:?}");
+    };
+    assert_eq!(
+        marked_cand.stat_ids,
+        ["critical_strike_chance_+%_against_enemies_marked_by_you"]
+    );
+    let (ops_marked_by_you, gate_marked_by_you) = REGISTRY.bind_packet(&item_with_slots(
+        "m1",
+        SlotKind::Jewellery,
+        marked_cand.slots,
+    ));
+    let (ops_vs_marked, gate_vs_marked) = REGISTRY.bind_packet(&item_with_slots(
+        "m2",
+        SlotKind::Jewellery,
+        vec![pobr_core::StatSlot {
+            stat_id: "critical_strike_chance_+%_vs_marked_enemies".into(),
+            value: 17.,
+            is_local: false,
+        }],
+    ));
+    assert!(gate_marked_by_you.is_complete() && gate_vs_marked.is_complete());
+    assert_eq!(ops_marked_by_you.len(), 1);
+    assert_eq!(ops_marked_by_you[0].op, ops_vs_marked[0].op);
+
+    // PoB2 XML `<Item>` preserves raw `\n\n` templates without crossing `--------` or letting
+    // ordinary single-newline templates bridge blank lines (nor bare `Bonded:` lines).
+    let pack = load_pack();
+    let import_xml = |body: &str| {
+        let xml = format!(
+            "<PathOfBuilding2><Build level=\"90\" className=\"Warrior\"/><Tree activeSpec=\"1\"><Spec treeVersion=\"0_1\" nodes=\"\"/></Tree><Items activeItemSet=\"1\"><Item id=\"1\">Rarity: UNIQUE\nTest Robe\nVile Robe\nEnergy Shield: 100\nSockets: S\nRune: Fox Idol\nImplicits: 0\n{body}</Item><ItemSet id=\"1\"><Slot name=\"Body Armour\" itemId=\"1\"/></ItemSet></Items></PathOfBuilding2>"
+        );
+        pobr_core::import_build_code(
+            &pobr_core::build_export::encode_pob_xml(&xml).unwrap(),
+            Some(&pack),
+            Some(&DECODER),
+        )
+        .unwrap()
+    };
+    let ok_xml = import_xml(&format!("Bonded:\n{overgrown_raw}\n+9 to maximum Life"));
+    assert!(
+        ok_xml.build.import_unsupported.is_empty(),
+        "{:?}",
+        ok_xml.build.import_unsupported
+    );
+    assert!(
+        ok_xml
+            .build
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .any(|s| s.stat_id == "melee_totems_are_overgrown")
+    );
+    let broken_xml = import_xml(&broken_divider);
+    assert!(!broken_xml.build.import_unsupported.is_empty());
+    let split_pair_xml = import_xml(&pair.replace('\n', "\n\n"));
+    assert_eq!(split_pair_xml.build.import_unsupported.len(), 2);
+    let interleaved_split = import_xml(&pair.replace('\n', "\n{prefix}+9 to maximum Life\n\n"));
+    assert_eq!(interleaved_split.build.import_unsupported.len(), 2);
+
     // Client input-queue / facing-angle action metadata on skill constant_stats is S0 NoCombatEffect.
     for meta_stat in [
         "action_allowed_queue_time_override_ms",
