@@ -318,7 +318,7 @@ export function summarizeSlotEvaluation(
   goals: CharacterGoals,
   options: SlotEvalOptions = {},
 ): SlotEvaluationSummary {
-  const dpsMetric = heroDamageMetric(impact.before.metrics);
+  const dpsMetric = heroDamageMetric(impact.before);
   const dpsDelta = metricDelta(impact, dpsMetric);
   const dpsPct = metricPct(impact.before.metrics[dpsMetric], dpsDelta);
   const lifeDelta = metricDelta(impact, "max_life");
@@ -455,7 +455,7 @@ export interface RemovalContribution {
  * into positive contribution metrics (`before - after`).
  */
 export function computeRemovalContribution(impact: Impact): RemovalContribution {
-  const dpsMetric = heroDamageMetric(impact.before.metrics);
+  const dpsMetric = heroDamageMetric(impact.before);
   const beforeDps = impact.before.metrics[dpsMetric];
   const afterDps = impact.after.metrics[dpsMetric];
   const dpsDelta = beforeDps !== undefined && afterDps !== undefined ? beforeDps - afterDps : NaN;

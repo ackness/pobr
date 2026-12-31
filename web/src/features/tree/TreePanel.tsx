@@ -704,7 +704,7 @@ export function TreePanel() {
             translateMod={translateMod}
             hoverDelta={hoverDelta}
             hoverDeltaMode={hoverDeltaMode}
-            baselineMetrics={metrics}
+            baselineMetrics={evalReport?.metrics}
             powerRank={showHeatmap ? heatmap.ranks.get(hover.node.id) : undefined}
             powerPct={showHeatmap ? heatmap.pcts.get(hover.node.id) : undefined}
           />
