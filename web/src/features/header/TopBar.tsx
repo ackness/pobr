@@ -1,7 +1,7 @@
 import { lazy, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { useShortcut, useShortcutHint } from "@ui-sdk/react/shortcuts";
-import { BookmarkIcon, FolderOpenIcon, NewspaperIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
+import { BookmarkIcon, FolderOpenIcon, KeyboardIcon, NewspaperIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
 import { BrandMark } from "../../components/shared/BrandMark";
 import { LocaleSwitcher } from "../../components/shared/LocaleSwitcher";
 import { AsyncPanel } from "../../components/ui/AsyncPanel";
@@ -14,6 +14,7 @@ import {
 import { useBuild, WORKBENCH_ROUTES } from "../../engine/BuildProvider";
 import { localizeStageName } from "../../engine/catalog";
 import { useI18n } from "../../i18n";
+import { ShortcutsDialog } from "./ShortcutsDialog";
 
 const ThemeSettingsPanel = lazy(() => import("../settings/ThemeSettingsPanel"));
 const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })));
@@ -36,7 +37,12 @@ export function TopBar() {
   const nav = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
   const [palette, setPalette] = useState<"closed" | "open" | "navigated">("closed");
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useShortcut(palette === "open" ? "mod+k" : null, () => setPalette("closed"), { layer: dialog });
+  useShortcut("?", () => setShortcutsOpen((open) => !open), {
+    allowInInput: false,
+    when: () => palette !== "open",
+  });
 
   useLayoutEffect(() => {
     nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({
@@ -57,6 +63,14 @@ export function TopBar() {
     icon: BookmarkIcon,
     run: baseline ? clearBaseline : () => pinBaseline(),
     disabled: !baseline && !evalReport,
+  };
+  const shortcutsAction = {
+    id: "shortcuts",
+    label: t("shortcuts.title"),
+    meta: "?",
+    icon: KeyboardIcon,
+    run: () => setShortcutsOpen(true),
+    disabled: false,
   };
   const buildOptions = builds.map((b) => ({
     id: b.id, label: translateName(b.name),
@@ -163,7 +177,7 @@ export function TopBar() {
               <CommandPalette
                 groups={[
                   { title: t("cmd.groupNav"), items: routes },
-                  { title: t("cmd.groupActions"), items: [bookmark, ...history].filter((item) => !item.disabled) },
+                  { title: t("cmd.groupActions"), items: [bookmark, ...history, shortcutsAction].filter((item) => !item.disabled) },
                   { title: t("cmd.groupBuilds"), items: buildOptions },
                   { title: t("library.stagesHeading"), items: stageOptions.filter((s) => s.id !== activeStageId) },
                 ]}
@@ -223,6 +237,7 @@ export function TopBar() {
             <AsyncPanel name={t("settings.title")}><ThemeSettingsPanel /></AsyncPanel>
           </DialogContent>
         </Dialog>
+        <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
       </div>
     </header>
   );

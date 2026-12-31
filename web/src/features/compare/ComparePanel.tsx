@@ -10,8 +10,62 @@ import { slotKindToPaperSlot } from "../../engine/routes";
 import { characterFor, localizeStageName } from "../../engine/catalog";
 import { withAscendancyEffects } from "../../engine/passiveGraph";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
-import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
-import { useI18n, type TranslationKey } from "../../i18n";
+import type { BuildSpec, EvalReport, MetricId, ProjectilePath } from "../../engine/types";
+import { MESSAGES, useI18n, type TranslationKey } from "../../i18n";
+import {
+  diffBuildMismatches,
+  diffPassives,
+  diffScenario,
+  type PassiveDiffKind,
+  type ScenarioDiffRow,
+} from "./compareDiff";
+
+const SCENARIO_LABELS: Record<
+  | "enemy_level"
+  | "enemy_armour"
+  | "enemy_evasion"
+  | "enemy_accuracy"
+  | "enemy_ailment_threshold"
+  | "enemy_distance"
+  | "enemy_resists"
+  | "enemy_exposures"
+  | "enemy_hit_damage",
+  TranslationKey
+> = {
+  enemy_level: "scenario.enemyLevel",
+  enemy_armour: "scenario.enemyArmour",
+  enemy_evasion: "scenario.enemyEvasion",
+  enemy_accuracy: "scenario.enemyAccuracy",
+  enemy_ailment_threshold: "scenario.enemyAilmentThreshold",
+  enemy_distance: "scenario.enemyDistance",
+  enemy_resists: "scenario.enemyResists",
+  enemy_exposures: "scenario.enemyExposures",
+  enemy_hit_damage: "scenario.enemyHit",
+};
+
+const PASSIVE_KIND_KEYS: Record<PassiveDiffKind, TranslationKey> = {
+  keystone: "compare.kindKeystone",
+  notable: "compare.kindNotable",
+  jewel_socket: "compare.kindJewel",
+  small: "compare.kindSmall",
+};
+
+const PASSIVE_KIND_VARIANT: Record<PassiveDiffKind, "primary" | "warning" | "outline"> = {
+  keystone: "warning",
+  notable: "primary",
+  jewel_socket: "outline",
+  small: "outline",
+};
+
+function formatProjectile(path: ProjectilePath | null, t: (key: TranslationKey) => string): string {
+  if (!path) return "—";
+  const parts: string[] = [];
+  if (path.pierced) parts.push(`${t("shot.pierced")}: ${path.pierced}`);
+  if (path.chained) parts.push(`${t("shot.chained")}: ${path.chained}`);
+  if (path.forked) parts.push(t("shot.forked"));
+  if (path.terrain_chain) parts.push(t("shot.terrain_chain"));
+  return parts.length ? parts.join(" · ") : t("shot.specify");
+}
 
 const COMPARE_METRICS: readonly MetricId[] = [
   "combined_dps",
@@ -59,6 +113,8 @@ export function ComparePanel() {
     evalSpec,
     localizePassive,
     localizeBase,
+    localizeSkill,
+    localizeAscendancy,
     translateName,
     setActiveRoute,
     developerMode,
@@ -170,10 +226,14 @@ export function ComparePanel() {
   const curMetrics = evalReport?.metrics ?? {};
   const refMetrics = targetReport?.metrics ?? {};
 
-  const curPassives = new Set(build.allocated_passives ?? []);
-  const refPassives = new Set(selected.build.allocated_passives ?? []);
-  const addedPassives = [...curPassives].filter((id) => !refPassives.has(id));
-  const removedPassives = [...refPassives].filter((id) => !curPassives.has(id));
+  const passiveDiff = diffPassives(
+    build.allocated_passives,
+    selected.build.allocated_passives,
+    catalog?.passiveById,
+    localizePassive,
+  );
+  const mismatches = diffBuildMismatches(build, selected.build);
+  const scenarioRows = diffScenario(build.scenario, selected.build.scenario);
 
   // Remove one match at a time: both rings can have the same base.
   const removedBases = [...(selected.build.equipped_bases ?? [])];
@@ -183,6 +243,54 @@ export function ComparePanel() {
     removedBases.splice(match, 1);
     return false;
   });
+
+  const formatSkillValue = (val: [string, number] | null) =>
+    val ? `${localizeSkill(val[0])} (Lv.${val[1]})` : "—";
+
+  const formatMismatchLabel = (m: (typeof mismatches)[number]) => {
+    if (m.field === "class_name") {
+      const a = typeof m.current === "string" ? localizeAscendancy(m.current, m.current) : "—";
+      const b = typeof m.target === "string" ? localizeAscendancy(m.target, m.target) : "—";
+      return `${t("compare.mismatchClass")}: ${a} ≠ ${b}`;
+    }
+    if (m.field === "level") {
+      return `${t("compare.mismatchLevel")}: Lv.${m.current} ≠ Lv.${m.target}`;
+    }
+    return `${t("compare.mismatchSkill")}: ${formatSkillValue(m.current as [string, number] | null)} ≠ ${formatSkillValue(m.target as [string, number] | null)}`;
+  };
+
+  const scenarioRowLabel = (row: ScenarioDiffRow): string => {
+    if (row.kind === "scalar" || row.kind === "tuple") return t(SCENARIO_LABELS[row.field]);
+    if (row.kind === "mark") return t("scenario.activeMark");
+    if (row.kind === "charm") return t("scenario.charmEvent");
+    if (row.kind === "projectile") return t("shot.path");
+    if (row.kind === "condition") return t(`cond.${row.field}` as TranslationKey);
+    const varKey = `var.${row.field}`;
+    return varKey in MESSAGES.en ? t(varKey as TranslationKey) : row.field;
+  };
+
+  const formatScenarioValue = (row: ScenarioDiffRow, side: "current" | "target"): string => {
+    if (row.kind === "scalar" || row.kind === "var") {
+      const val = row[side];
+      return val != null ? String(val) : "—";
+    }
+    if (row.kind === "tuple") {
+      const val = row[side];
+      return val ? val.join(" / ") : "—";
+    }
+    if (row.kind === "mark") {
+      const val = row[side];
+      return val ? localizeSkill(val) : "—";
+    }
+    if (row.kind === "charm") {
+      const val = row[side];
+      return val ? t(`charm.${val}` as TranslationKey) : t("charm.none");
+    }
+    if (row.kind === "projectile") {
+      return formatProjectile(row[side], t);
+    }
+    return t(row[side] ? "compare.condOn" : "compare.condOff");
+  };
 
   return (
     <div className="space-y-5">
@@ -218,6 +326,21 @@ export function ComparePanel() {
         </div>
       )}
       {evalError && <p role="alert" className="text-sm text-negative">{t("compare.colCurrent")} · {evalError}</p>}
+
+      {mismatches.length > 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-app-sm border border-warning/35 bg-warning-bg/45 px-3 py-2 text-xs text-warning"
+        >
+          <span className="inline-flex items-center gap-1.5 font-semibold shrink-0">
+            <AlertTriangleIcon className="size-3.5" aria-hidden="true" />
+            {t("compare.mismatchBanner")}
+          </span>
+          <span className="text-fg-subtle tabular-nums">
+            {mismatches.map(formatMismatchLabel).join(" · ")}
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.25fr)_minmax(20rem,0.9fr)] gap-5 items-start">
         {/* Metric Comparison Table */}
@@ -291,51 +414,99 @@ export function ComparePanel() {
           </table>
         </section>
 
-        {/* Structural Diffs: Passives & Gear */}
+        {/* Structural Diffs: Passives, Gear & Scenario */}
         <div className="space-y-4">
           <section className="surface-card p-[var(--space-panel)] space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-sm font-semibold text-fg">
                 {t("compare.passivesDiff")}
               </h2>
-              <div className="flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
                 <Badge variant="positive">
-                  {t("compare.passivesAdded", { count: addedPassives.length })}
+                  {t("compare.passivesAdded", { count: passiveDiff.added.length })}
                 </Badge>
                 <Badge variant="negative">
-                  {t("compare.passivesRemoved", {
-                    count: removedPassives.length,
-                  })}
+                  {t("compare.passivesRemoved", { count: passiveDiff.removed.length })}
+                </Badge>
+                <Badge variant="outline">
+                  {t("compare.passivesShared", { count: passiveDiff.sharedCount })}
                 </Badge>
               </div>
             </div>
 
-            {addedPassives.length === 0 && removedPassives.length === 0 ? (
+            {passiveDiff.added.length === 0 && passiveDiff.removed.length === 0 ? (
               <p className="text-xs text-muted">{t("compare.noDiff")}</p>
             ) : (
-              <div className="space-y-1 max-h-60 overflow-y-auto text-xs">
-                {addedPassives.map((id) => (
+              <div className="divide-y divide-border/70 max-h-64 overflow-y-auto text-xs">
+                {passiveDiff.added.map(({ id, kind }) => (
                   <button
                     key={`+${id}`}
                     type="button"
                     onClick={() => navigate("tree", { node: id })}
-                    className="flex w-full items-center justify-between gap-2 rounded-app-sm px-1.5 py-0.5 text-left text-positive hover:bg-surface-raised cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 px-1.5 py-1.5 text-left text-positive hover:bg-surface-raised cursor-pointer"
                   >
-                    <span className="truncate">+ {localizePassive(id)}</span>
-                    <ArrowUpRightIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+                    <span className="truncate min-w-0">+ {localizePassive(id)}</span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                      <Badge variant={PASSIVE_KIND_VARIANT[kind]}>{t(PASSIVE_KIND_KEYS[kind])}</Badge>
+                      <ArrowUpRightIcon className="size-3 opacity-70" aria-hidden="true" />
+                    </span>
                   </button>
                 ))}
-                {removedPassives.map((id) => (
+                {passiveDiff.removed.map(({ id, kind }) => (
                   <button
                     key={`-${id}`}
                     type="button"
                     onClick={() => navigate("tree", { node: id })}
-                    className="flex w-full items-center justify-between gap-2 rounded-app-sm px-1.5 py-0.5 text-left text-negative hover:bg-surface-raised cursor-pointer"
+                    className="flex w-full items-center justify-between gap-2 px-1.5 py-1.5 text-left text-negative hover:bg-surface-raised cursor-pointer"
                   >
-                    <span className="truncate">- {localizePassive(id)}</span>
-                    <ArrowUpRightIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+                    <span className="truncate min-w-0">- {localizePassive(id)}</span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                      <Badge variant={PASSIVE_KIND_VARIANT[kind]}>{t(PASSIVE_KIND_KEYS[kind])}</Badge>
+                      <ArrowUpRightIcon className="size-3 opacity-70" aria-hidden="true" />
+                    </span>
                   </button>
                 ))}
+              </div>
+            )}
+          </section>
+
+          <section className="surface-card p-[var(--space-panel)] space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-fg">
+                {t("compare.scenarioDiff")}
+              </h2>
+              {scenarioRows.length > 0 && (
+                <Badge variant="outline" className="tabular-nums">
+                  {scenarioRows.length}
+                </Badge>
+              )}
+            </div>
+            {scenarioRows.length === 0 ? (
+              <p className="text-xs text-muted">{t("compare.noDiff")}</p>
+            ) : (
+              <div className="overflow-x-auto max-h-64 overflow-y-auto border-t border-border">
+                <table className="w-full border-collapse text-xs">
+                  <thead className="bg-surface-raised text-muted">
+                    <tr className="border-b border-border text-left">
+                      <th className="py-1.5 pr-2 font-medium">{t("compare.scenarioColField")}</th>
+                      <th className="py-1.5 px-2 font-medium text-right">{t("compare.colCurrent")}</th>
+                      <th className="py-1.5 pl-2 font-medium text-right">{t("compare.colTarget")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/70 tabular-nums">
+                    {scenarioRows.map((row) => (
+                      <tr key={`${row.kind}:${row.field}`}>
+                        <td className="py-1.5 pr-2 text-fg">{scenarioRowLabel(row)}</td>
+                        <td className="py-1.5 px-2 text-right font-mono text-fg">
+                          {formatScenarioValue(row, "current")}
+                        </td>
+                        <td className="py-1.5 pl-2 text-right font-mono text-muted">
+                          {formatScenarioValue(row, "target")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </section>

@@ -166,10 +166,11 @@ in `web/` today or require `crates/core` / `pobr-data` support first.
 
 ### Web-ready (no new `crates/core` contract required)
 
-- [ ] **Compare: passive tree & saved-config diff** *(v0.1.14 `TreeComparison`, `ConfigComparison`)*. Extend [Compare](web/src/features/compare/ComparePanel.tsx) to list added/removed passive nodes (with jump-to-tree) and side-by-side scenario/encounter differences between two builds or stages.
-- [ ] **Tree: batch travel-attribute allocator** *(v0.1.14 `TreeAttributePanel`)*. Add a compact sidebar control in [TreeSidebar](web/src/features/tree/TreeSidebar.tsx) to redistribute allocated travel attribute choices (Str / Dex / Int) against item and gem requirements using the existing `passive_attribute_choices` field.
-- [ ] **Skills: global Spirit reservation summary** *(v0.1.14 `spiritReservations`)*. Aggregate per-group `spirit_reservation` from the active weapon set into a single budget bar and breakdown alongside [SkillsPanel](web/src/features/skills/SkillsPanel.tsx), complementing the per-gem cost already shown in `GemDetailCard`.
-- [ ] **Keyboard shortcuts cheat sheet & data-pack freshness notice** *(v0.1.14 `ShortcutsDialog`, `DataVersionNotice`)*. Surface a clean shortcut reference modal from the topbar / `Ctrl+K` palette and show a non-intrusive notice when the cached local game pack lags behind a newer deployment.
+- [x] **Compare: passive tree & saved-config diff** *(v0.1.14 `TreeComparison`, `ConfigComparison`)*. Extend [Compare](web/src/features/compare/ComparePanel.tsx) to list added/removed passive nodes (with jump-to-tree) and side-by-side scenario/encounter differences between two builds or stages.
+- [x] **Tree: batch travel-attribute allocator** *(v0.1.14 `TreeAttributePanel`)*. Add a compact sidebar control in [TreeSidebar](web/src/features/tree/TreeSidebar.tsx) to redistribute allocated travel attribute choices (Str / Dex / Int) against item and gem requirements using the existing `passive_attribute_choices` field.
+- [x] **Skills: global Spirit reservation summary** *(v0.1.14 `spiritReservations`)*. Aggregate per-group `spirit_reservation` from the active weapon set into a single budget bar and breakdown alongside [SkillsPanel](web/src/features/skills/SkillsPanel.tsx), complementing the per-gem cost already shown in `GemDetailCard`.
+- [x] **Keyboard shortcuts cheat sheet** *(v0.1.14 `ShortcutsDialog`)*. Surface a clean shortcut reference modal from `?` and the `Ctrl+K` palette (`ShortcutsDialog`).
+- [ ] **Data-pack freshness notice** *(v0.1.14 `DataVersionNotice`)*. Show a non-intrusive notice when the cached local game pack lags behind a newer deployment.
 - [ ] **Evaluate named Config / Skill sets vs Stages** *(v0.1.14 `NamedSets`)*. Decide whether multi-stage snapshots (`stages`) cover the workflow cleanly or whether lightweight per-stage config/skill presets are still needed without adding overlapping state concepts.
 
 ### Requires `crates/core` or verified `pobr-data` support

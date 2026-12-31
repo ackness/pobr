@@ -3205,3 +3205,20 @@ test("duplicate buff conflicts stay fail-closed with source evidence across Web 
   expect(tabs.a.build.import_unsupported?.[0]?.reason).toBe("conflicting_duplicate_buff");
   expect(tabs.a.build.import_unsupported?.[0]?.instance_id).toContain("SupportTest(lv=2");
 });
+
+test("setAttributeChoices updates multiple travel nodes in one undoable edit while preserving unlisted entries", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+
+  await edit(tabs.a.setPassiveNodes, [10, 20, 30, 99], [[10, "str"], [20, "str"], [30, "dex"], [99, "int"]]);
+  await edit(tabs.a.setAttributeChoices, [[10, "dex"], [20, "int"], [30, "int"]]);
+
+  expect(new Map(tabs.a.build.passive_attribute_choices)).toEqual(
+    new Map([[10, "dex"], [20, "int"], [30, "int"], [99, "int"]]),
+  );
+
+  await edit(tabs.a.undo);
+  expect(new Map(tabs.a.build.passive_attribute_choices)).toEqual(
+    new Map([[10, "str"], [20, "str"], [30, "dex"], [99, "int"]]),
+  );
+});

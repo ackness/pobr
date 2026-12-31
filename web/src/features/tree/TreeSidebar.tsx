@@ -3,6 +3,8 @@ import { Button as PlainButton } from "@ui-sdk/react/button";
 import {
   GemIcon,
   ListTreeIcon,
+  MinusIcon,
+  PlusIcon,
   RouteIcon,
   SparklesIcon,
 } from "lucide-react";
@@ -19,6 +21,14 @@ import { isReward } from "../../engine/questRewards";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { ItemPreview } from "../items/ItemPreview";
+import {
+  allAttrCounts,
+  countTravelAttrs,
+  distributeTravelAttrs,
+  evenAttrCounts,
+  stepTravelAttr,
+  type AttrCounts,
+} from "./attrRedistribute";
 import { JewelCoverage, type RadiusHighlight } from "./JewelCoverage";
 import { JewelEditor } from "./JewelEditor";
 import { NodePowerPanel, type PowerScanMode } from "./NodePowerPanel";
@@ -259,15 +269,19 @@ export function TreeSidebar({
 }: TreeSidebarProps) {
   const { t } = useI18n();
   const {
-    build,
     evalReport,
     localizePassive,
     translateName,
-    setPassiveNodes,
     setAttributeChoice,
+    setAttributeChoices,
     setJewelSocket,
     developerMode,
   } = useBuild();
+
+  const attrCounts = useMemo(() => countTravelAttrs(attrNodes), [attrNodes]);
+  const applyAttrCounts = (nextCounts: AttrCounts) => {
+    setAttributeChoices(distributeTravelAttrs([...attrNodes.keys()], attrNodes, nextCounts));
+  };
 
   const needsMetric = sidebarTab === "route" || sidebarTab === "power";
   const { unsupported, excluded, total: coverageIssues } = coverageCounts(evalReport?.coverage_gate);
@@ -449,57 +463,99 @@ export function TreeSidebar({
                 />
               </div>
 
-              <div ref={attributeSection} className="space-y-2.5 border-t border-border pt-4">
-                <div className="text-xs font-semibold text-fg">
-                  {t("tree.attrSummary", { count: attrNodes.size })}
-                </div>
-                <div className="grid grid-cols-3 gap-1.5 text-center">
-                  {attributes.map(({ code, label, cssColor, count }) => (
-                    <div key={code} className="flex flex-col gap-1 rounded-app-sm bg-surface-raised/60 py-2 px-1.5">
-                      <div className="text-[0.6875rem] font-semibold" style={{ color: cssColor }}>{label}</div>
-                      <div className="text-sm font-semibold text-fg tabular-nums">{count} (+{count * 5})</div>
-                      <Button
-                        size="sm"
-                        className="mt-auto px-1.5! text-[0.6875rem]! whitespace-normal! leading-tight"
-                        disabled={!attrNodes.size}
-                        onClick={() => {
-                          const choices = new Map(build.passive_attribute_choices);
-                          for (const id of attrNodes.keys()) choices.set(id, code);
-                          setPassiveNodes([...allocated], [...choices]);
-                        }}
-                      >
-                        {t("tree.attrSetAll", { attr: label })}
-                      </Button>
-                    </div>
-                  ))}
-                </div>
+              {attrNodes.size > 0 ? (
+                <div ref={attributeSection} className="space-y-2.5 border-t border-border pt-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-fg">
+                      {t("tree.attrSummary", { count: attrNodes.size })}
+                    </span>
+                  </div>
 
-                {attrNodes.size > 0 ? (
-                  <div className="max-h-40 overflow-y-auto divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                    {[...attrNodes].map(([id, selected]) => (
-                      <div key={id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
-                        <PlainButton onClick={() => focusNode(id)} className="text-muted hover:text-fg truncate cursor-pointer text-left">
-                          {localizePassive(id)} <span className="font-mono text-[0.6875rem] opacity-70">#{id}</span>
-                        </PlainButton>
-                        <div className="flex items-center gap-1 shrink-0">
-                          {attributes.map(({ code, short, label }) => (
-                            <Button
-                              key={code}
-                              size="icon"
-                              variant={selected === code ? "primary" : "outline"}
-                              aria-label={`${label} #${id}`}
-                              aria-pressed={selected === code}
-                              onClick={() => setAttributeChoice(id, code)}
-                            >
-                              {short}
-                            </Button>
-                          ))}
+                  <div className="grid grid-cols-3 gap-1.5 text-center">
+                    {attributes.map(({ code, label, cssColor, count }) => (
+                      <div key={code} className="flex flex-col gap-1.5 rounded-app-sm border border-border/80 bg-surface-raised/50 py-2 px-1.5">
+                        <div className="text-[0.6875rem] font-semibold" style={{ color: cssColor }}>{label}</div>
+                        <div className="text-xs font-semibold text-fg tabular-nums">
+                          {count} <span className="text-muted font-normal">(+{count * 5})</span>
+                        </div>
+                        <div className="flex items-center justify-center gap-1">
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="size-6!"
+                            disabled={count <= 0}
+                            aria-label={`${t("tree.attrDec")} ${label}`}
+                            onClick={() => applyAttrCounts(stepTravelAttr(attrCounts, code, -1))}
+                          >
+                            <MinusIcon className="size-3" aria-hidden="true" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            className="size-6!"
+                            disabled={count >= attrNodes.size}
+                            aria-label={`${t("tree.attrInc")} ${label}`}
+                            onClick={() => applyAttrCounts(stepTravelAttr(attrCounts, code, 1))}
+                          >
+                            <PlusIcon className="size-3" aria-hidden="true" />
+                          </Button>
                         </div>
                       </div>
                     ))}
                   </div>
-                ) : null}
-              </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="flex-1 min-w-fit text-[0.6875rem]! px-2!"
+                      onClick={() => applyAttrCounts(evenAttrCounts(attrNodes.size))}
+                    >
+                      {t("tree.attrEven")}
+                    </Button>
+                    {attributes.map(({ code, label }) => (
+                      <Button
+                        key={code}
+                        size="sm"
+                        variant="ghost"
+                        className="flex-1 min-w-fit text-[0.6875rem]! px-2!"
+                        onClick={() => applyAttrCounts(allAttrCounts(attrNodes.size, code))}
+                      >
+                        {t("tree.attrSetAll", { attr: label })}
+                      </Button>
+                    ))}
+                  </div>
+
+                  <details className="text-xs">
+                    <summary className="cursor-pointer select-none text-[0.6875rem] text-muted hover:text-fg py-0.5">
+                      {t("tree.attrNodesToggle", { count: attrNodes.size })}
+                    </summary>
+                    <div className="mt-1.5 max-h-40 overflow-y-auto divide-y divide-border rounded-app-sm border border-border bg-bg/40">
+                      {[...attrNodes].map(([id, selected]) => (
+                        <div key={id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs">
+                          <PlainButton onClick={() => focusNode(id)} className="text-muted hover:text-fg truncate cursor-pointer text-left">
+                            {localizePassive(id)} <span className="font-mono text-[0.6875rem] opacity-70">#{id}</span>
+                          </PlainButton>
+                          <div className="flex items-center gap-1 shrink-0">
+                            {attributes.map(({ code, short, label }) => (
+                              <Button
+                                key={code}
+                                size="icon"
+                                variant={selected === code ? "primary" : "outline"}
+                                aria-label={`${label} #${id}`}
+                                aria-pressed={selected === code}
+                                onClick={() => setAttributeChoice(id, code)}
+                              >
+                                {short}
+                              </Button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                </div>
+              ) : null}
             </div>
           ) : null}
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { StarIcon } from "lucide-react";
 import { NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
@@ -10,6 +10,7 @@ import {
   type ParsedSkillGroup,
 } from "../../engine/pobXmlMeta";
 import { PAPER_SLOT_MAP } from "../../engine/presets";
+import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
 import {
   GemInput,
@@ -18,6 +19,12 @@ import {
   useSkillIcon,
 } from "./SkillControls";
 import { SkillEditor } from "./SkillEditor";
+import {
+  collectSpiritQueries,
+  summarizeSpiritBudget,
+  type GemSpiritDetail,
+  type SpiritDetailQuery,
+} from "./spiritSummary";
 
 function BuffsAndMinion() {
   const { t } = useI18n();
@@ -128,11 +135,14 @@ export function SkillsPanel() {
   const {
     routeIntent,
     consumeRouteIntent,
+    adapter,
     build,
     catalog,
+    evalReport,
     localizeSkill,
     skillGroups,
     activeSkillGroupId,
+    activeWeaponSet,
     selectSkillGroup,
     addSkillGroup,
     removeSkillGroup,
@@ -140,6 +150,60 @@ export function SkillsPanel() {
   } = useBuild();
   const [inspection, inspect] = useState<{ main: string | null; id: string }>();
   if (inspection && inspection.main !== activeSkillGroupId) inspect(undefined);
+
+  const reservesLifeIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const s of catalog?.supportSkills ?? []) {
+      if (s.reserves_life) ids.add(s.id);
+    }
+    return ids;
+  }, [catalog]);
+
+  const spiritQueryJson = useMemo(
+    () => JSON.stringify(collectSpiritQueries(skillGroups, activeWeaponSet, reservesLifeIds)),
+    [skillGroups, activeWeaponSet, reservesLifeIds],
+  );
+  const hasSpiritQueries = spiritQueryJson !== "[]";
+  const spiritRequest = useMemo(() => {
+    if (!adapter.skillDetail || !hasSpiritQueries) return null;
+    const queries = JSON.parse(spiritQueryJson) as SpiritDetailQuery[];
+    return async (signal: AbortSignal) => {
+      const details = new Map<string, GemSpiritDetail>();
+      const entries = await Promise.all(
+        queries.map(async (q) => {
+          try {
+            const report = await adapter.skillDetail!(q.skillId, q.setIndex, [q.level], locale, signal);
+            const row = report.levels.find((l) => l.level === q.level) ?? report.levels[0];
+            return row ? ([q.key, row] as const) : null;
+          } catch {
+            if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+            return null;
+          }
+        }),
+      );
+      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+      for (const item of entries) {
+        if (item) details.set(item[0], item[1]);
+      }
+      return details;
+    };
+  }, [adapter, hasSpiritQueries, spiritQueryJson, locale]);
+  const spiritAnalysis = useAnalysis(spiritRequest);
+  const spiritKnown = !hasSpiritQueries || (!!adapter.skillDetail && spiritAnalysis.data !== null);
+  const spiritSummary = useMemo(
+    () =>
+      summarizeSpiritBudget(
+        skillGroups,
+        activeWeaponSet,
+        spiritAnalysis.data ?? new Map(),
+        evalReport?.metrics?.spirit,
+        reservesLifeIds,
+      ),
+    [skillGroups, activeWeaponSet, spiritAnalysis.data, evalReport?.metrics?.spirit, reservesLifeIds],
+  );
+  const showSpiritBar =
+    (!hasSpiritQueries || !!adapter.skillDetail) &&
+    ((spiritSummary.total !== null && spiritSummary.total > 0) || spiritSummary.groups.length > 0);
 
   // Deep-link arrival updates local inspection once per navigation — never mutates activeSkillGroupId.
   useEffect(() => {
@@ -282,6 +346,77 @@ export function SkillsPanel() {
           {t(empty ? "skills.emptyDesc" : "skills.description")}
         </p>
       </div>
+      {!empty && showSpiritBar && (
+        <section
+          aria-label={t("skills.spiritTitle")}
+          className="surface-card px-3.5 py-2.5 space-y-2 text-xs"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <div className="flex items-baseline gap-2">
+              <span className="font-semibold text-fg">{t("skills.spiritTitle")}</span>
+              <span className="font-mono text-fg tabular-nums">
+                {spiritKnown ? spiritSummary.reserved : "…"}
+                <span className="text-muted">
+                  {" / "}
+                  {spiritSummary.total !== null ? spiritSummary.total : "—"}
+                </span>
+              </span>
+            </div>
+            {spiritKnown && spiritSummary.remaining !== null && (
+              <span
+                className={cn(
+                  "tabular-nums font-mono",
+                  spiritSummary.overBudget ? "text-negative font-semibold" : "text-muted",
+                )}
+              >
+                {spiritSummary.overBudget
+                  ? t("skills.spiritOverBudget", { amount: Math.abs(spiritSummary.remaining) })
+                  : t("skills.spiritRemaining", { amount: spiritSummary.remaining })}
+              </span>
+            )}
+          </div>
+          <div
+            role="progressbar"
+            aria-valuenow={spiritSummary.reserved}
+            aria-valuemin={0}
+            aria-valuemax={spiritSummary.total ?? Math.max(spiritSummary.reserved, 1)}
+            aria-label={t("skills.spiritTitle")}
+            className="h-1.5 w-full rounded-full bg-surface-raised overflow-hidden"
+          >
+            <div
+              className={cn(
+                "h-full rounded-full transition-[width] duration-150 ease-out",
+                spiritSummary.overBudget ? "bg-negative" : "bg-primary",
+              )}
+              style={{ width: `${spiritSummary.usagePct}%` }}
+            />
+          </div>
+          {spiritSummary.groups.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {spiritSummary.groups.map((item) => {
+                const label = item.skillId ? localizeSkill(item.skillId) : item.fallbackName;
+                const active = inspected?.id === item.groupId;
+                return (
+                  <button
+                    key={item.groupId}
+                    type="button"
+                    onClick={() => inspect({ main: activeSkillGroupId, id: item.groupId })}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-app-sm border px-2 py-0.5 text-[0.6875rem] tabular-nums cursor-pointer transition-colors",
+                      active
+                        ? "border-primary/50 bg-accent text-accent-fg font-semibold"
+                        : "border-border bg-bg/60 text-fg-subtle hover:bg-surface-raised hover:text-fg",
+                    )}
+                  >
+                    <span className="truncate max-w-[12rem]">{label}</span>
+                    <span className="font-mono text-muted">· {item.spirit}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
       <div
         className={
           empty
