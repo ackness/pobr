@@ -3451,6 +3451,13 @@ export const messages = {
     "当构筑没有已验证的角色来源区服时生效。当前界面语言默认对应{realm}。已验证的角色导入（如 WeGame）与单阶段手动锁定仍优先于此设置。",
     "當流派沒有已驗證的角色來源伺服器時生效。目前介面語言預設對應{realm}。已驗證的角色匯入（如 WeGame）與單階段手動鎖定仍優先於此設定。",
   ],
+  "settings.developerHeading": ["Developer", "开发者选项", "開發者選項"],
+  "settings.developerMode": ["Developer mode", "开发者模式", "開發者模式"],
+  "settings.developerModeHint": [
+    "Show calculation coverage diagnostics, incomplete badges, and internal modeling status across the workbench.",
+    "在工作台各处显示计算覆盖度诊断、「不完整」标记与底层建模状态。",
+    "在工作台各處顯示計算覆蓋度診斷、「不完整」標記與底層建模狀態。",
+  ],
 
   // Dedicated Trade page
   "nav.trade": ["Trade", "市集", "市集"],

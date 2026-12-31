@@ -146,45 +146,47 @@ export function TradeRealmBar({
   const marketUrl = lastSearchUrl || buildOfficialTradeUrl(market.realm, market.league);
 
   return (
-    <div className="surface-card px-[var(--space-panel)] py-2.5 space-y-2 text-xs">
-      <RealmSelector league={market.league} className="border-0 bg-transparent p-0" />
-      <div className="flex flex-wrap items-center gap-2">
-        <Input
-          aria-label={t("trade.league")}
-          className="flex-1 min-w-36 max-w-64"
-          placeholder={t("trade.league")}
-          value={market.league}
-          onValueChange={market.setLeague}
-          onBlur={() => market.commitLeague()}
-          list="trade-page-leagues"
-          maxLength={128}
-        />
-        <datalist id="trade-page-leagues">
-          {market.leagues.map((l) => (
-            <option key={l} value={l} />
-          ))}
-        </datalist>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={market.loadingLeagues || market.blocked}
-          onClick={() => void market.loadLeagues()}
-        >
-          <RefreshCwIcon
-            className={`size-3.5 ${market.loadingLeagues ? "motion-safe:animate-spin" : ""}`}
-            aria-hidden="true"
+    <div className="surface-card px-[var(--space-panel)] py-3 space-y-2 text-xs">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <RealmSelector variant="inline" league={market.league} />
+        <span className="hidden lg:block h-5 w-px bg-border shrink-0" aria-hidden="true" />
+        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[16rem]">
+          <Input
+            aria-label={t("trade.league")}
+            className="flex-1 min-w-36 max-w-60"
+            placeholder={t("trade.league")}
+            value={market.league}
+            onValueChange={market.setLeague}
+            onBlur={() => market.commitLeague()}
+            list="trade-page-leagues"
+            maxLength={128}
           />
-          {t("trade.leagues")}
-        </Button>
-        <a
-          href={marketUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="ml-auto inline-flex items-center gap-1 text-primary hover:underline font-medium"
-        >
-          {t("trade.open")}
-          <ExternalLinkIcon className="size-3" aria-hidden="true" />
-        </a>
+          <datalist id="trade-page-leagues">
+            {market.leagues.map((l) => (
+              <option key={l} value={l} />
+            ))}
+          </datalist>
+          <Button
+            variant="outline"
+            disabled={market.loadingLeagues || market.blocked}
+            onClick={() => void market.loadLeagues()}
+          >
+            <RefreshCwIcon
+              className={`size-3.5 ${market.loadingLeagues ? "motion-safe:animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            {t("trade.leagues")}
+          </Button>
+          <a
+            href={marketUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="ml-auto inline-flex items-center gap-1 h-[var(--control-h)] text-primary hover:underline font-medium whitespace-nowrap"
+          >
+            {t("trade.open")}
+            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+          </a>
+        </div>
       </div>
       {market.realmError && (
         <p role="alert" className="text-negative">

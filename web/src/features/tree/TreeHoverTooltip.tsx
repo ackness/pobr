@@ -1,4 +1,5 @@
 import { Badge } from "../../components/ui/Badge";
+import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
 import type { MetricId, UiPassiveNode, WhatIfReport } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -49,6 +50,7 @@ export function TreeHoverTooltip({
   powerPct,
 }: TreeHoverTooltipProps) {
   const { t } = useI18n();
+  const { developerMode } = useBuild();
   const title = hover.node.kind === "jewel_socket" && socketLabel
     ? socketLabel
     : localizePassive(hover.node.id);
@@ -117,7 +119,7 @@ export function TreeHoverTooltip({
             <span className={hoverDeltaMode === "remove" ? "font-semibold text-negative" : "font-semibold text-positive"}>
               {t(hoverDeltaMode === "remove" ? "tree.powerIfRemoved" : "tree.powerIfAllocated")}
             </span>
-            {!hoverDelta.complete ? <span className="text-warning">{t("plan.incomplete")}</span> : null}
+            {developerMode && !hoverDelta.complete ? <span className="text-warning">{t("plan.incomplete")}</span> : null}
           </div>
           <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[0.6875rem] tabular-nums">
             {visibleDeltas.slice(0, 6).map(({ metric: id, delta }) => {

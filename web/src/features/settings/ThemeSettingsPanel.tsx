@@ -22,6 +22,7 @@ import {
   SegmentedControlItem,
 } from "../../components/ui/SegmentedControl";
 import { Separator } from "../../components/ui/Separator";
+import { Switch } from "../../components/ui/Switch";
 
 const modeIcons = { dark: MoonIcon, light: SunIcon, system: MonitorIcon };
 
@@ -41,6 +42,8 @@ export default function ThemeSettingsPanel() {
     healthState,
     defaultRealm,
     setDefaultRealm,
+    developerMode,
+    setDeveloperMode,
   } = useBuild();
   const [endpoint, setEndpoint] = useState(apiBase);
   const normalized = normalizeApiBase(endpoint);
@@ -220,6 +223,30 @@ export default function ThemeSettingsPanel() {
           </p>
         )}
       </Field>
+
+      <Separator />
+      <section className="space-y-2.5" aria-label={t("settings.developerHeading")}>
+        <h3 className="text-xs font-semibold text-fg">{t("settings.developerHeading")}</h3>
+        <div className="flex items-start justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <label
+              htmlFor="settings-developer-mode"
+              className="text-xs font-medium text-fg-subtle block cursor-pointer"
+            >
+              {t("settings.developerMode")}
+            </label>
+            <p className="text-[0.75rem] text-muted leading-relaxed">
+              {t("settings.developerModeHint")}
+            </p>
+          </div>
+          <Switch
+            id="settings-developer-mode"
+            aria-label={t("settings.developerMode")}
+            checked={developerMode}
+            onCheckedChange={setDeveloperMode}
+          />
+        </div>
+      </section>
 
       <Separator />
       <CliInstall />

@@ -125,7 +125,7 @@ export function TradePage() {
 
       <TradeRealmBar market={market} lastSearchUrl={lastSearchUrl} />
 
-      <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         <PanelChoices options={tabs} value={activeTab} onValueChange={setActiveTab} />
       </div>
 

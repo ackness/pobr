@@ -48,7 +48,7 @@ export function TreeOptimizer({
   onApply, scope, metric, filledSockets, focus, preview, setPreview,
 }: Props) {
   const { t } = useI18n();
-  const { catalog, evalReport, planTree, localizePassive } = useBuild();
+  const { catalog, evalReport, planTree, localizePassive, developerMode } = useBuild();
   const [mode, setMode] = useState<"add" | "refund" | "swap">("add");
   const [budgetText, setBudgetText] = useState("10");
   const budget = Math.max(1, Math.min(30, Math.round(Number(budgetText)) || 1));
@@ -127,9 +127,11 @@ export function TreeOptimizer({
             <>
               <div className="flex justify-between gap-1">
                 <span>{t("tree.routeTotalGain")} ({plan.added.length}/{budget})</span>
-                <span className={plan.complete ? "text-positive" : "text-warning"}>
-                  {plan.complete ? t("plan.complete") : t("plan.incomplete")}
-                </span>
+                {developerMode ? (
+                  <span className={plan.complete ? "text-positive" : "text-warning"}>
+                    {plan.complete ? t("plan.complete") : t("plan.incomplete")}
+                  </span>
+                ) : null}
               </div>
               <div className="flex flex-wrap items-center justify-between tabular-nums">
                 <strong className="text-lg text-primary">{formatDelta(plan.delta, metric)}</strong>
@@ -175,7 +177,7 @@ export function TreeOptimizer({
                 <strong>{formatDelta(row.delta, metric)}</strong>
               </span>
               <span className="flex justify-between text-muted mt-1 tabular-nums">
-                <span>#{row.ids[0]} {!row.complete ? t("plan.incomplete") : null}</span>
+                <span>#{row.ids[0]} {developerMode && !row.complete ? t("plan.incomplete") : null}</span>
                 {t("tree.perPoint", { value: formatDelta(row.per_point, metric) })}
               </span>
             </PlainButton>
@@ -192,7 +194,7 @@ export function TreePaths({ rows, focus, metric, power }: Pick<Props, "focus" | 
   power?: { ranks: ReadonlyMap<number, number>; allocate: (ids: number[]) => void };
 }) {
   const { t } = useI18n();
-  const { localizePassive } = useBuild();
+  const { localizePassive, developerMode } = useBuild();
   const listId = useId();
   return rows.map(({ ids, delta, per_point, pct_change, complete, added_unsupported }) => {
     const id = ids.at(-1)!;
@@ -232,7 +234,7 @@ export function TreePaths({ rows, focus, metric, power }: Pick<Props, "focus" | 
             {formatDelta(delta, metric)}{power ? ` (${formatPct(pct_change)})` : null}
           </span>
           <span>{t("tree.perPoint", { value: formatDelta(per_point, metric) })}</span>
-          {power ? (
+          {power && developerMode ? (
             <span className={complete ? "text-positive font-medium" : "text-warning font-medium"}>
               {complete ? t("plan.complete") : added_unsupported
                 ? t("tree.addsUnsupported", { count: added_unsupported })

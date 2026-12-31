@@ -7,7 +7,7 @@ import { ENEMY_TIER_SCENARIOS, WORKBENCH_ROUTES } from "./engine/BuildProvider";
 import { API_BASE_STORAGE_KEY } from "./engine/httpAdapter";
 import { parseRawItemText } from "./engine/pobXmlMeta";
 import { createBlankBuild } from "./engine/presets";
-import { createBlankStage, WORKSPACE_STORAGE_KEY } from "./engine/workspaceStore";
+import { createBlankStage, DEVELOPER_MODE_STORAGE_KEY, WORKSPACE_STORAGE_KEY } from "./engine/workspaceStore";
 import { MESSAGES, formatMessage } from "./i18n";
 import { LOCALE_STORAGE_KEY } from "./i18n/types";
 
@@ -154,10 +154,9 @@ if (isMainThread) {
     return tier;
   });
 
-  const rail = find("aside");
-  const expectRail = () => expect(rail.textContent);
-  const toggle = find('aside > [data-slot="collapsible-trigger"]');
-  const expectExpanded = (expanded: boolean) => expect(toggle.getAttribute("aria-expanded")).toBe(String(expanded));
+  const expectRail = () => expect(find("aside").textContent);
+  const toggle = () => find('aside > [data-slot="collapsible-trigger"]');
+  const expectExpanded = (expanded: boolean) => expect(toggle().getAttribute("aria-expanded")).toBe(String(expanded));
   expectExpanded(false);
   if (links || withBuild) await settle();
   if (tree) {
@@ -226,7 +225,7 @@ if (isMainThread) {
     }
     const retry = () => click(notice()!.querySelector("button")!);
     expect(stored()).toBe(original);
-    await click(toggle);
+    await click(toggle());
     const tier = await selectMapping();
     window.confirm = () => false;
     await retry();
@@ -337,7 +336,7 @@ if (isMainThread) {
       await setValue(label, "");
       expect(read()).toBeUndefined();
     }
-    await click(toggle);
+    await click(toggle());
     expect(enemyTier().value).toBe("custom");
     await settle("#/config?field=missing_mana_pct");
     expect(focusedLabel()).toContain(en["var.missing_mana_pct"]);
@@ -350,8 +349,14 @@ if (isMainThread) {
     }
   } else if (withBuild) {
     const incomplete = formatMessage("en", "topbar.coverageIncomplete", { count: 1 });
+    // Incomplete diagnostics stay hidden until developer mode is enabled.
+    expectRail().toContain("1,234");
+    expectRail().not.toContain(incomplete);
+    localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, "true");
+    await app.render("en-dev");
+    await settle();
     for (const text of [incomplete, "1,234"]) expectRail().toContain(text);
-    await click(toggle);
+    await click(toggle());
     expectExpanded(true);
     expectRail().toContain(formatMessage("en", "topbar.coreVersion", { version: "0.3.0-rc.1" }));
     expectRail().toContain(formatMessage("en", "topbar.packLabel", { pack: "1.0.2" }));
@@ -380,7 +385,7 @@ if (isMainThread) {
     }
     await settle();
     await resize();
-    const calcs = [...rail.querySelectorAll("button")].find((b) => b.textContent.includes(en["nav.calcs"]))!;
+    const calcs = [...find("aside").querySelectorAll("button")].find((b) => b.textContent.includes(en["nav.calcs"]))!;
     await click(calcs);
     await loadCalcs();
     const main = find("main");
@@ -389,7 +394,7 @@ if (isMainThread) {
     for (const metric of visible) expect(main.textContent).toContain(metric);
     for (const metric of hidden) expect(main.textContent).not.toContain(metric);
     const label = en["metric.flask_duration_mult"];
-    for (const panel of [main, rail]) expect(panel.textContent).not.toContain(label);
+    for (const panel of [main, find("aside")]) expect(panel.textContent).not.toContain(label);
     for (const query of ["flask_duration_mult", label]) {
       await searchStats(query);
       expect(main.textContent).toContain("100%");
@@ -399,9 +404,9 @@ if (isMainThread) {
     const star = find(`main button[aria-label="${name}"]`);
     await click(star);
     await searchStats("");
-    for (const panel of [main, rail]) expect(panel.textContent).toContain(label);
+    for (const panel of [main, find("aside")]) expect(panel.textContent).toContain(label);
     await click(star);
-    for (const panel of [main, rail]) expect(panel.textContent).not.toContain(label);
+    for (const panel of [main, find("aside")]) expect(panel.textContent).not.toContain(label);
 
     await act(async () => {
       window.location.hash = "#/build";

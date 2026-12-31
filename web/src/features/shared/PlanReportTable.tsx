@@ -1,6 +1,7 @@
 import { AlertTriangleIcon, CheckCircle2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
+import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import type { CandidatePlanReport } from "../../engine/types";
 import { useI18n } from "../../i18n";
@@ -105,6 +106,7 @@ function CandidateRows({
 export function PlanReportTable(props: PlanReportTableProps) {
   const { report } = props;
   const { t } = useI18n();
+  const { developerMode } = useBuild();
 
   return (
     <div className="space-y-4">
@@ -116,7 +118,7 @@ export function PlanReportTable(props: PlanReportTableProps) {
           {t("plan.baseline", {
             value: formatMetricValue(report.metric, report.baseline),
           })}
-          {!report.baseline_complete && (
+          {developerMode && !report.baseline_complete && (
             <span className="text-warning"> · {t("plan.incomplete")}</span>
           )}
         </span>

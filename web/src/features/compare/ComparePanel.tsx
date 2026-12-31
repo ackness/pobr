@@ -61,6 +61,7 @@ export function ComparePanel() {
     localizeBase,
     translateName,
     setActiveRoute,
+    developerMode,
   } = useBuild();
 
   const options = useMemo<CompareOption[]>(() => {
@@ -233,11 +234,11 @@ export function ComparePanel() {
                 </th>
                 <th className="py-2.5 px-3 font-medium text-right">
                   {t("compare.colTarget")}
-                  {targetReport?.complete === false && <Badge variant="warning" className="ms-1">{t("plan.incomplete")}</Badge>}
+                  {developerMode && targetReport?.complete === false && <Badge variant="warning" className="ms-1">{t("plan.incomplete")}</Badge>}
                 </th>
                 <th className="py-2.5 px-3 font-medium text-right">
                   {t("compare.colCurrent")}
-                  {evalReport?.complete === false && <Badge variant="warning" className="ms-1">{t("plan.incomplete")}</Badge>}
+                  {developerMode && evalReport?.complete === false && <Badge variant="warning" className="ms-1">{t("plan.incomplete")}</Badge>}
                 </th>
                 <th className="py-2.5 px-3 font-medium text-right">
                   {t("compare.colDelta")}

@@ -1956,6 +1956,8 @@ test("buff comparisons respect delivery time and average only the three elementa
   expect(tabs.a.build).toBe(saved);
   expect(app.queryAll("tbody tr")).toHaveLength(14);
   expect([...app.queryAll("tbody tr:last-child td")].map((td) => td.textContent)).toEqual(["110.0", "550.0", "—"]);
+  expect(app.query("tbody tr:last-child th")?.textContent).not.toContain(en["plan.incomplete"]);
+  await edit(tabs.a.setDeveloperMode, true);
   expect(app.query("tbody tr:last-child th")?.textContent).toContain(en["plan.incomplete"]);
   await edit(tabs.a.setScenarioVar, "purple_flames", 3);
   expect(app.query("tbody")).toBeNull();
@@ -2219,6 +2221,8 @@ test("What-If only displays results for the current patches, build and adapter",
   });
   const initial = await start();
   await initial.resolve(report);
+  expect(app.query("caption")).toBeNull();
+  await edit(tabs.a.setDeveloperMode, true);
   expect(app.query("caption")?.textContent).toBe(en["plan.incomplete"]);
   expect(app.query("tbody")).not.toBeNull();
   await edit(tabs.a.addWhatIfPatch, patch);
@@ -2273,6 +2277,8 @@ test("comparison keeps pinned coverage and hides stale or failed target results"
   await edit(tabs.a.runEval);
   const pinned = firstMetric();
   expect(pinned).toContain("1");
+  expect(app.query("thead th:nth-child(2) span")).toBeNull();
+  await edit(tabs.a.setDeveloperMode, true);
   expect(app.query("thead th:nth-child(2) span")).not.toBeNull();
   const delayed = pendingRequest<EvalReport>();
   app.adapter.eval = async () => delayed.wait();
@@ -2830,6 +2836,11 @@ test("ResultsRail distinguishes excluded-only and mixed coverage statuses withou
   window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
   const tabs = await app.render(h(ResultsRail));
   await edit(tabs.a.runEval);
+  // Coverage status stays hidden while developer mode is off by default.
+  expect(app.container.textContent ?? "").not.toContain(
+    formatMessage("en", "topbar.coverageExcluded", { count: 2 }),
+  );
+  await edit(tabs.a.setDeveloperMode, true);
   const excludedOnlyText = app.container.textContent ?? "";
   expect(excludedOnlyText).toContain(formatMessage("en", "topbar.coverageExcluded", { count: 2 }));
   expect(excludedOnlyText).not.toContain("Incomplete");
@@ -2897,6 +2908,10 @@ test("OverviewPanel import banner separates excluded-only coverage from unmodele
   const tabs = await app.render(h(OverviewPanel));
   await edit(tabs.a.importBuildCode, "dummy-code");
   await edit(tabs.a.runEval);
+  expect(app.container.textContent ?? "").not.toContain(
+    formatMessage("en", "topbar.coverageExcluded", { count: 2 }),
+  );
+  await edit(tabs.a.setDeveloperMode, true);
   const text = app.container.textContent ?? "";
   expect(text).toContain(formatMessage("en", "topbar.coverageExcluded", { count: 2 }));
   expect(text).not.toContain("unmodeled stats");

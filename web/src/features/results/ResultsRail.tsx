@@ -151,6 +151,7 @@ export function ResultsRail() {
     evalReport: report, evalError, runEval,
     baseline, pinnedMetrics, recentDeltas,
     engineLabel, healthState, refreshHealth, lastEvalMs,
+    developerMode,
   } = useBuild();
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
@@ -172,7 +173,7 @@ export function ResultsRail() {
     <span className="text-negative">{t("results.errorTitle")}</span>
   ) : !report ? (
     <span className="text-primary">{t("results.evaluating")}</span>
-  ) : tone === "positive" ? (
+  ) : !developerMode ? null : tone === "positive" ? (
     <span className="text-positive">{t("topbar.coverageComplete")}</span>
   ) : (
     <span className={tone === "neutral" ? "text-fg-subtle" : "text-warning"}>
@@ -188,7 +189,7 @@ export function ResultsRail() {
     id, short, color, low: metrics[id] !== undefined && metrics[id] < cap,
   }));
   const alertCount = report
-    ? Number(!build.skill_level?.[0]) + Number(!complete) +
+    ? Number(!build.skill_level?.[0]) + Number(developerMode && !complete) +
       resistances.filter((res) => res.low).length
     : 0;
   const pinned = METRIC_IDS.filter((metric) => pinnedMetrics.includes(metric));

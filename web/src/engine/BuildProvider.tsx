@@ -13,7 +13,13 @@ import { buildDocument } from "./buildExchange";
 import { type WeaponSetHandSlots } from "./pobXmlMeta";
 import { cloneBuildSpec, detectEnemyTier } from "./presets";
 import { type EngineAdapter, type MetricId } from "./types";
-import { loadPinnedMetrics, savePinnedMetrics, type BaselineSnapshot } from "./workspaceStore";
+import {
+  loadDeveloperMode,
+  loadPinnedMetrics,
+  saveDeveloperMode,
+  savePinnedMetrics,
+  type BaselineSnapshot,
+} from "./workspaceStore";
 import { useLibrary, useMarket, useWorkspace } from "./useWorkspace";
 import { useEvaluation } from "./useEvaluation";
 import { useCatalog } from "./useCatalog";
@@ -72,6 +78,11 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   }, [activeRoute]);
   const [baseline, setBaseline] = useState<BaselineSnapshot | null>(null);
   const [pinnedMetrics, setPinnedMetrics] = useState<MetricId[]>(loadPinnedMetrics);
+  const [developerMode, setDeveloperModeState] = useState<boolean>(loadDeveloperMode);
+  const setDeveloperMode = useCallback((enabled: boolean) => {
+    saveDeveloperMode(enabled);
+    setDeveloperModeState(enabled);
+  }, []);
 
   const [toast, setToast] = useState<ToastNotice | null>(null);
   const toastTimer = useRef<number | null>(null);
@@ -276,6 +287,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     clearBaseline,
     pinnedMetrics,
     togglePinMetric,
+    developerMode,
+    setDeveloperMode,
     build,
     importSummary,
     slotItemTexts,

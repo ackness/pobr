@@ -246,7 +246,7 @@ export function CheckItemDrawer({
                                 { slot: slotLabel },
                               )}
                             </Badge>
-                            {!summary.complete && (
+                            {engine.developerMode && !summary.complete && (
                               <Badge variant="warning">{t("plan.incomplete")}</Badge>
                             )}
                           </div>

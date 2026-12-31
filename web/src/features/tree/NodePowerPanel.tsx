@@ -58,7 +58,7 @@ export function NodePowerPanel({
   graphReady,
 }: NodePowerPanelProps) {
   const { t } = useI18n();
-  const { evalReport, localizePassive } = useBuild();
+  const { evalReport, localizePassive, developerMode } = useBuild();
   const [weakestFirst, setWeakestFirst] = useState(true);
 
   const takenRows = useMemo(() => {
@@ -209,9 +209,11 @@ export function NodePowerPanel({
                   <span className={row.delta > 0 ? "font-semibold text-positive" : row.delta < 0 ? "font-semibold text-negative" : ""}>
                     {t("tree.powerIfRemoved")}: {formatDelta(row.delta, metric)} ({formatPct(row.pct_change)})
                   </span>
-                  <span className={row.complete ? "text-positive font-medium" : "text-warning font-medium"}>
-                    {row.complete ? t("plan.complete") : t("plan.incomplete")}
-                  </span>
+                  {developerMode ? (
+                    <span className={row.complete ? "text-positive font-medium" : "text-warning font-medium"}>
+                      {row.complete ? t("plan.complete") : t("plan.incomplete")}
+                    </span>
+                  ) : null}
                 </div>
               </div>
             );

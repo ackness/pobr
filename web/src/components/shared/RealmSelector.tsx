@@ -19,6 +19,8 @@ export interface RealmSelectorProps {
   /** Live league value (e.g. from Trade search input). Defaults to `activeMarket.league`. */
   league?: string;
   compact?: boolean;
+  /** `"inline"` omits outer border/padding and duplicate league badges for single-row toolbars. */
+  variant?: "card" | "inline";
   onModeChange?: (mode: RealmPreference) => void;
   className?: string;
 }
@@ -47,6 +49,7 @@ function formatMarketReason(
 export function RealmSelector({
   league,
   compact = false,
+  variant = "card",
   onModeChange,
   className,
 }: RealmSelectorProps) {
@@ -67,6 +70,53 @@ export function RealmSelector({
     }
   }
 
+  const control = (
+    <SegmentedControl
+      aria-label={t("realm.selectorLabel")}
+      data-size="sm"
+      value={mode}
+      onValueChange={handleChange}
+    >
+      <SegmentedControlIndicator />
+      <SegmentedControlItem value="auto">{t("realm.auto")}</SegmentedControlItem>
+      {REALM_IDS.map((realmId) => (
+        <SegmentedControlItem key={realmId} value={realmId}>
+          {t(REALMS[realmId].labelKey)}
+        </SegmentedControlItem>
+      ))}
+    </SegmentedControl>
+  );
+
+  if (variant === "inline") {
+    return (
+      <div
+        className={cn("flex flex-wrap items-center gap-2.5 min-w-0", className)}
+        data-testid="realm-selector"
+        data-effective-realm={activeMarket.realm}
+        data-market-reason={activeMarket.reason}
+      >
+        {control}
+        <span
+          className={cn(
+            "text-xs whitespace-nowrap",
+            activeMarket.isOverride ? "text-warning font-medium" : "text-fg-subtle",
+          )}
+        >
+          {realmLabel}
+        </span>
+        {!compact && (
+          <span
+            className="text-[0.6875rem] text-muted truncate"
+            data-testid="realm-reason"
+            title={reasonLabel}
+          >
+            · {reasonLabel}
+          </span>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
       className={cn(
@@ -78,20 +128,7 @@ export function RealmSelector({
       data-market-reason={activeMarket.reason}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <SegmentedControl
-          aria-label={t("realm.selectorLabel")}
-          data-size="sm"
-          value={mode}
-          onValueChange={handleChange}
-        >
-          <SegmentedControlIndicator />
-          <SegmentedControlItem value="auto">{t("realm.auto")}</SegmentedControlItem>
-          {REALM_IDS.map((realmId) => (
-            <SegmentedControlItem key={realmId} value={realmId}>
-              {t(REALMS[realmId].labelKey)}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
+        {control}
 
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge variant={activeMarket.isOverride ? "warning" : "primary"}>

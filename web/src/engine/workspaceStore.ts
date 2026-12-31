@@ -35,6 +35,7 @@ export {
 
 export const WORKSPACE_STORAGE_KEY = "pobr.workspace.v3";
 export const PINNED_METRICS_KEY = "pobr.pinnedMetrics.v1";
+export const DEVELOPER_MODE_STORAGE_KEY = "pobr.developerMode.v1";
 
 interface NamedEntry {
   id: string;
@@ -471,6 +472,24 @@ export function savePinnedMetrics(metrics: readonly MetricId[]): void {
   if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(PINNED_METRICS_KEY, JSON.stringify(metrics));
+  } catch {
+    // Ignore quota errors.
+  }
+}
+
+export function loadDeveloperMode(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(DEVELOPER_MODE_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function saveDeveloperMode(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEVELOPER_MODE_STORAGE_KEY, enabled ? "true" : "false");
   } catch {
     // Ignore quota errors.
   }

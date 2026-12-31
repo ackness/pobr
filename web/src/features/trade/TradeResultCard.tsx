@@ -99,7 +99,7 @@ export function TradeResultCard({
 }) {
   const { t } = useI18n();
   const manifest = useArtManifest();
-  const { translateName, localizeBase } = useBuild();
+  const { translateName, localizeBase, developerMode } = useBuild();
   const [previewSlot, setPreviewSlot] = useState<PaperSlotId | null>(null);
   const { candidate, base, evaluations } = entry;
   const { item, price } = candidate;
@@ -141,7 +141,7 @@ export function TradeResultCard({
           <Badge variant={price ? "primary" : "neutral"} className="tabular-nums">
             {price ? `${price.amount} ${priceLabel}` : t("tradePage.unpriced")}
           </Badge>
-          {primaryEval && (
+          {developerMode && primaryEval && (
             <Badge variant={primaryEval.complete ? "positive" : "warning"}>
               {primaryEval.complete
                 ? t("topbar.coverageComplete")

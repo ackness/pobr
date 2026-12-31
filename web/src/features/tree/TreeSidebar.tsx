@@ -266,6 +266,7 @@ export function TreeSidebar({
     setPassiveNodes,
     setAttributeChoice,
     setJewelSocket,
+    developerMode,
   } = useBuild();
 
   const needsMetric = sidebarTab === "route" || sidebarTab === "power";
@@ -320,7 +321,7 @@ export function TreeSidebar({
             </label>
           ) : null}
 
-          {needsMetric && totalIssues > 0 ? (
+          {developerMode && needsMetric && totalIssues > 0 ? (
             <p
               className={`text-[0.6875rem] rounded-app-sm px-2.5 py-2 leading-relaxed ${
                 treeTone === "neutral"

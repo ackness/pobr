@@ -16,7 +16,7 @@ const freeze = "FreezingMarkPlayer";
 
 function DamageComparison({ mana = false }: { mana?: boolean }) {
   const { t } = useI18n();
-  const { evalBatch, evalReport, build } = useBuild();
+  const { evalBatch, evalReport, build, developerMode } = useBuild();
   const stats = evalReport?.buff_stats;
   const mark = stats?.[freeze];
   const duration = build.scenario?.active_mark === freeze && mark?.mark_activations === 1
@@ -94,7 +94,7 @@ function DamageComparison({ mana = false }: { mana?: boolean }) {
           <tbody>{data.map((row, i) => (
             <tr key={`${i}:${row.label}`} className="border-t border-border/60">
               <th scope="row" className="text-left py-2">{row.label}
-                {!row.complete && <span className="ml-2 font-normal text-warning">{t("plan.incomplete")}</span>}
+                {developerMode && !row.complete && <span className="ml-2 font-normal text-warning">{t("plan.incomplete")}</span>}
               </th>
               {row.values.map((v, j) => <td className="px-2" key={comparisonMetrics[j]}>{formatMetricValue(comparisonMetrics[j], v)}</td>)}
             </tr>

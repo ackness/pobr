@@ -73,6 +73,7 @@ export function TradeEquippedView({
     evalBatch,
     evalSpec,
     navigate,
+    developerMode,
   } = engine;
 
   const occupied = useMemo(() => occupiedSlots(engine), [build, catalog, slotItemIds, slotItemTexts]);
@@ -189,10 +190,14 @@ export function TradeEquippedView({
   );
 
   const metrics = evalReport?.metrics ?? {};
+  const hasIncompleteGear = gearRows.some((r) => r.contribution && !r.contribution.complete);
+  const showEhpColumn = gearRows.some(
+    (r) => r.contribution?.ehpPct !== null && r.contribution?.ehpPct !== undefined,
+  );
 
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+      <div className="surface-card overflow-hidden grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border">
         {ALL_RESIST_METRICS.map((res) => {
           const val = metrics[res];
           const goal = goals[res];
@@ -200,20 +205,18 @@ export function TradeEquippedView({
           return (
             <div
               key={res}
-              className={`rounded-app-sm border px-3 py-2 text-xs ${
-                low ? "border-warning/50 bg-warning-bg/30" : "border-border bg-surface"
-              }`}
+              className={`px-3.5 py-2.5 text-xs ${low ? "bg-warning-bg/25" : ""}`}
             >
-              <div className="text-[0.6875rem] text-muted">{t(`metric.${res}`)}</div>
-              <div className="mt-0.5 flex items-baseline justify-between gap-2 tabular-nums">
-                <span className={`font-semibold ${low ? "text-warning" : "text-fg"}`}>
-                  {formatMetricValue(res, val)}
-                </span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[0.6875rem] text-muted">{t(`metric.${res}`)}</span>
                 {goal > 0 && (
-                  <span className="text-[0.6875rem] text-muted">
+                  <span className="text-[0.6875rem] text-muted tabular-nums">
                     {t("tradePage.localGoalBadge", { value: `${goal}%` })}
                   </span>
                 )}
+              </div>
+              <div className={`mt-1 text-sm font-semibold tabular-nums ${low ? "text-warning" : "text-fg"}`}>
+                {formatMetricValue(res, val)}
               </div>
             </div>
           );
@@ -222,8 +225,13 @@ export function TradeEquippedView({
 
       <Card>
         <CardHeader>
-          <div>
-            <CardTitle>{t("tradePage.equippedHeading")}</CardTitle>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <CardTitle>{t("tradePage.equippedHeading")}</CardTitle>
+              {developerMode && hasIncompleteGear && (
+                <Badge variant="warning">{t("plan.incomplete")}</Badge>
+              )}
+            </div>
             <CardDescription>{t("tradePage.equippedHint")}</CardDescription>
           </div>
           {gearAnalysis.pending && (
@@ -239,76 +247,105 @@ export function TradeEquippedView({
           {!gearRows.length ? (
             <p className="text-xs text-muted py-2">{t("overview.ablationEmpty")}</p>
           ) : (
-            <div className="divide-y divide-border">
-              {gearRows.map(({ slot, item, baseId, contribution }) => {
-                const isWeakest = weakestSlot === slot.id;
-                const sprite = resolveItemSprite(
-                  manifest,
-                  baseId,
-                  item?.rarity === "UNIQUE" ? item.title : undefined,
-                  item?.baseName,
-                );
-                const title = item
-                  ? translateName(item.title)
-                  : baseId
-                    ? localizeBase(baseId)
-                    : t(slot.labelKey);
-                const sub = baseId ? localizeBase(baseId) : item?.baseName;
-                return (
-                  <button
-                    key={slot.id}
-                    type="button"
-                    onClick={() => onSelectSlot(slot.id)}
-                    className="w-full py-2.5 px-2 -mx-2 rounded-app-sm flex flex-wrap sm:flex-nowrap items-center gap-3 text-left hover:bg-accent/60 transition-colors cursor-pointer"
-                  >
-                    <ArtSprite manifest={manifest} frame={sprite} size={32} className="shrink-0" />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="outline">{t(slot.labelKey)}</Badge>
-                        <span
-                          className={`text-xs font-semibold truncate ${
-                            item?.rarity === "UNIQUE" ? "text-[var(--rarity-unique)]" : "text-fg"
-                          }`}
-                        >
-                          {title}
-                        </span>
-                        {isWeakest && <Badge variant="warning">{t("tradePage.weakest")}</Badge>}
-                        {contribution && !contribution.complete && (
-                          <Badge variant="warning">{t("plan.incomplete")}</Badge>
+            <div>
+              <div className="hidden sm:grid sm:grid-cols-[2.25rem_4.75rem_minmax(0,1fr)_5.25rem_5.25rem_1rem] items-center gap-3 px-2 pb-2 border-b border-border text-[0.6875rem] font-medium text-muted">
+                <span aria-hidden="true" />
+                <span>{t("tradePage.targetModeSlot")}</span>
+                <span>{t("nav.items")}</span>
+                <span className="text-right">{t("tradePage.contributionDps")}</span>
+                <span className="text-right">
+                  {t(showEhpColumn ? "tradePage.contributionEhp" : "tradePage.contributionLife")}
+                </span>
+                <span aria-hidden="true" />
+              </div>
+              <div className="divide-y divide-border/70">
+                {gearRows.map(({ slot, item, baseId, contribution }) => {
+                  const isWeakest = weakestSlot === slot.id;
+                  const sprite = resolveItemSprite(
+                    manifest,
+                    baseId,
+                    item?.rarity === "UNIQUE" ? item.title : undefined,
+                    item?.baseName,
+                  );
+                  const title = item
+                    ? translateName(item.title)
+                    : baseId
+                      ? localizeBase(baseId)
+                      : t(slot.labelKey);
+                  const sub = baseId ? localizeBase(baseId) : item?.baseName;
+                  const dpsVal =
+                    contribution?.dpsPct !== null && contribution?.dpsPct !== undefined
+                      ? formatPct(contribution.dpsPct)
+                      : "—";
+                  const dpsPositive = (contribution?.dpsPct ?? 0) > 0.05;
+                  const defVal =
+                    contribution?.ehpPct !== null && contribution?.ehpPct !== undefined
+                      ? formatPct(contribution.ehpPct)
+                      : contribution
+                        ? formatDelta(contribution.lifeDelta, "max_life")
+                        : "—";
+                  const defPositive =
+                    (contribution?.ehpPct ?? 0) > 0.05 || (contribution?.lifeDelta ?? 0) > 0;
+
+                  return (
+                    <button
+                      key={slot.id}
+                      type="button"
+                      onClick={() => onSelectSlot(slot.id)}
+                      className="group w-full py-2.5 px-2 rounded-app-sm grid grid-cols-[2.25rem_minmax(0,1fr)_auto] sm:grid-cols-[2.25rem_4.75rem_minmax(0,1fr)_5.25rem_5.25rem_1rem] items-center gap-3 text-left hover:bg-accent/60 transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center justify-center w-9 h-9 shrink-0">
+                        <ArtSprite manifest={manifest} frame={sprite} size={30} />
+                      </span>
+                      <span className="hidden sm:block text-[0.6875rem] font-medium text-muted truncate">
+                        {t(slot.labelKey)}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="sm:hidden text-[0.6875rem] font-medium text-muted shrink-0">
+                            {t(slot.labelKey)}
+                          </span>
+                          <span
+                            className={`text-xs font-semibold truncate ${
+                              item?.rarity === "UNIQUE" ? "text-[var(--rarity-unique)]" : "text-fg"
+                            }`}
+                          >
+                            {title}
+                          </span>
+                          {isWeakest && (
+                            <Badge variant="warning" className="shrink-0">
+                              {t("tradePage.weakest")}
+                            </Badge>
+                          )}
+                        </div>
+                        {sub && sub !== title && (
+                          <div className="text-[0.6875rem] text-muted truncate mt-0.5">{sub}</div>
                         )}
                       </div>
-                      {sub && sub !== title && (
-                        <div className="text-[0.6875rem] text-muted truncate mt-0.5">{sub}</div>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-4 text-xs tabular-nums shrink-0 ml-auto">
-                      <div className="text-right">
-                        <div className="text-[0.6875rem] text-muted">{t("tradePage.contributionDps")}</div>
-                        <div className="font-semibold text-fg">
-                          {contribution?.dpsPct !== null && contribution?.dpsPct !== undefined
-                            ? formatPct(contribution.dpsPct)
-                            : "—"}
-                        </div>
+                      <div className="flex items-center gap-3 sm:contents text-xs tabular-nums">
+                        <span
+                          className={`text-right font-medium ${
+                            dpsPositive ? "text-fg font-semibold" : "text-muted"
+                          }`}
+                        >
+                          {dpsVal}
+                        </span>
+                        <span
+                          className={`text-right font-medium ${
+                            defPositive ? "text-fg font-semibold" : "text-muted"
+                          }`}
+                        >
+                          {defVal}
+                        </span>
+                        <ArrowRightIcon
+                          className="hidden sm:block size-3.5 text-muted/70 group-hover:text-fg group-hover:translate-x-0.5 transition-all"
+                          aria-hidden="true"
+                        />
                       </div>
-                      <div className="text-right">
-                        <div className="text-[0.6875rem] text-muted">
-                          {contribution?.ehpPct !== null && contribution?.ehpPct !== undefined
-                            ? t("tradePage.contributionEhp")
-                            : t("tradePage.contributionLife")}
-                        </div>
-                        <div className="font-semibold text-fg">
-                          {contribution?.ehpPct !== null && contribution?.ehpPct !== undefined
-                            ? formatPct(contribution.ehpPct)
-                            : contribution
-                              ? formatDelta(contribution.lifeDelta, "max_life")
-                              : "—"}
-                        </div>
-                      </div>
-                      <ArrowRightIcon className="size-3.5 text-muted" aria-hidden="true" />
-                    </div>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
 
