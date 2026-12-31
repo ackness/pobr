@@ -21,6 +21,7 @@ import {
   createNamedEntry,
   createSavedBuild,
   downloadJson,
+  jumpHistory,
   loadWorkspace,
   pushHistory,
   saveWorkspace,
@@ -165,6 +166,10 @@ export function useWorkspace() {
 
   const undo = useCallback(() => edit(stepUndo), [edit]);
   const redo = useCallback(() => edit(stepRedo), [edit]);
+  const jumpToHistory = useCallback(
+    (index: number) => edit((stack, stage) => jumpHistory(stack, stage, index)),
+    [edit],
+  );
 
   return {
     activeBuild,
@@ -193,6 +198,7 @@ export function useWorkspace() {
     history,
     undo,
     redo,
+    jumpToHistory,
   };
 }
 
@@ -209,6 +215,7 @@ export function useLibrary(
     history,
     undo,
     redo,
+    jumpToHistory,
     updateStage,
   }: ReturnType<typeof useWorkspace>,
   resetAnalysis: () => void,
@@ -333,8 +340,11 @@ export function useLibrary(
       activeStageName: activeStage.name,
       canUndo: history.past.length > 0,
       canRedo: history.future.length > 0,
+      historyTimeline: [...history.past, activeStage, ...history.future],
+      historyIndex: history.past.length,
       undo,
       redo,
+      jumpToHistory,
     },
   };
 }

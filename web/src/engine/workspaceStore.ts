@@ -525,3 +525,86 @@ export function stepRedo<T>({ past, future }: HistoryStack<T>, current: T): Hist
     stack: { past: [...past, current], future: future.slice(1) },
   };
 }
+
+export function jumpHistory<T>(
+  { past, future }: HistoryStack<T>,
+  current: T,
+  targetIndex: number,
+): HistoryStep<T> {
+  const timeline = [...past, current, ...future];
+  if (
+    !Number.isInteger(targetIndex) ||
+    targetIndex < 0 ||
+    targetIndex >= timeline.length ||
+    targetIndex === past.length
+  ) {
+    return null;
+  }
+  return {
+    next: timeline[targetIndex]!,
+    stack: {
+      past: timeline.slice(0, targetIndex),
+      future: timeline.slice(targetIndex + 1),
+    },
+  };
+}
+
+export interface StageDeltaSummary {
+  kind:
+    | "passivesAdded"
+    | "passivesRemoved"
+    | "passivesChanged"
+    | "jewelsChanged"
+    | "equipmentChanged"
+    | "skillsChanged"
+    | "scenarioChanged"
+    | "characterChanged"
+    | "genericEdit";
+  count?: number;
+}
+
+export function describeStageDelta(prev: BuildStageEntry, next: BuildStageEntry): StageDeltaSummary {
+  const prevPassives = prev.build.allocated_passives ?? [];
+  const nextPassives = next.build.allocated_passives ?? [];
+  if (prevPassives !== nextPassives && JSON.stringify(prevPassives) !== JSON.stringify(nextPassives)) {
+    const prevSet = new Set(prevPassives);
+    const nextSet = new Set(nextPassives);
+    let added = 0;
+    let removed = 0;
+    for (const id of nextSet) if (!prevSet.has(id)) added++;
+    for (const id of prevSet) if (!nextSet.has(id)) removed++;
+    if (added > 0 && removed === 0) return { kind: "passivesAdded", count: added };
+    if (removed > 0 && added === 0) return { kind: "passivesRemoved", count: removed };
+    return { kind: "passivesChanged", count: added + removed };
+  }
+  if (
+    JSON.stringify(prev.jewelSocketItemIds ?? {}) !== JSON.stringify(next.jewelSocketItemIds ?? {}) ||
+    JSON.stringify(prev.build.socketed_jewels ?? []) !== JSON.stringify(next.build.socketed_jewels ?? [])
+  ) {
+    return { kind: "jewelsChanged" };
+  }
+  if (
+    JSON.stringify(prev.slotItemIds ?? {}) !== JSON.stringify(next.slotItemIds ?? {}) ||
+    JSON.stringify(prev.build.equipped_bases ?? []) !== JSON.stringify(next.build.equipped_bases ?? [])
+  ) {
+    return { kind: "equipmentChanged" };
+  }
+  if (
+    JSON.stringify(prev.skillGroups ?? []) !== JSON.stringify(next.skillGroups ?? []) ||
+    prev.activeSkillGroupId !== next.activeSkillGroupId ||
+    prev.build.skill_id !== next.build.skill_id
+  ) {
+    return { kind: "skillsChanged" };
+  }
+  if (
+    prev.build.class_name !== next.build.class_name ||
+    prev.ascendancyName !== next.ascendancyName ||
+    prev.build.level !== next.build.level
+  ) {
+    return { kind: "characterChanged" };
+  }
+  if (JSON.stringify(prev.build.scenario ?? {}) !== JSON.stringify(next.build.scenario ?? {})) {
+    return { kind: "scenarioChanged" };
+  }
+  return { kind: "genericEdit" };
+}

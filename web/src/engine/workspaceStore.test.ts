@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   createBlankStage,
   createBlankWorkspace,
+  describeStageDelta,
+  jumpHistory,
   MAX_HISTORY,
   MAX_WORKSPACE_BYTES,
   pushHistory,
@@ -192,6 +194,26 @@ describe("workspaceStore history stack", () => {
     const redone = stepRedo(start.stack, start.next)!;
     expect(redone).toStrictEqual(previous);
     expect(pushHistory(redone.stack, redone.next).future).toEqual([]);
+
+    const jumped = jumpHistory(start.stack, start.next, 2)!;
+    expect(jumped.next).toBe(3);
+    expect(jumped.stack).toEqual({ past: [1, 2], future: [] });
+    expect(jumpHistory(jumped.stack, jumped.next, 2)).toBeNull();
+    expect(jumpHistory(jumped.stack, jumped.next, 9)).toBeNull();
+    const mid = jumpHistory(jumped.stack, jumped.next, 1)!;
+    expect(mid.next).toBe(2);
+    expect(mid.stack).toEqual({ past: [1], future: [3] });
+  });
+
+  test("describes stage deltas across passives, jewels, equipment, and character edits", () => {
+    const base = createBlankStage(createBlankBuild("Witch"), "Stage 1");
+    const withPassives = { ...base, build: { ...base.build, allocated_passives: [10, 20] } };
+    expect(describeStageDelta(base, withPassives)).toEqual({ kind: "passivesAdded", count: 2 });
+    expect(describeStageDelta(withPassives, base)).toEqual({ kind: "passivesRemoved", count: 2 });
+    const withJewel = { ...base, jewelSocketItemIds: { 5: "itm_1" } };
+    expect(describeStageDelta(base, withJewel)).toEqual({ kind: "jewelsChanged" });
+    const withAsc = { ...base, ascendancyName: "Lich" };
+    expect(describeStageDelta(base, withAsc)).toEqual({ kind: "characterChanged" });
   });
 
   test("caps history length at MAX_HISTORY", () => {

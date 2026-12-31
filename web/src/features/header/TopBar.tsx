@@ -14,6 +14,7 @@ import {
 import { useBuild, WORKBENCH_ROUTES } from "../../engine/BuildProvider";
 import { localizeStageName } from "../../engine/catalog";
 import { useI18n } from "../../i18n";
+import { HistoryTimelineDialog } from "./HistoryTimelineDialog";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 
 const ThemeSettingsPanel = lazy(() => import("../settings/ThemeSettingsPanel"));
@@ -133,6 +134,7 @@ export function TopBar() {
               <Icon className="size-3.5" aria-hidden="true" />
             </Button>
           ))}
+          <HistoryTimelineDialog />
         </div>
       </div>
 
