@@ -191,7 +191,7 @@ fn calc_csv_reports_coverage_per_metric() {
         let out = stdout(&[flags, &["calc", "-b", UNMAPPED, "--metrics", "max_life"]].concat());
         assert_eq!(
             out,
-            "metric,value,complete,unsupported,excluded,ambiguous\nmax_life,1000,false,1,0,0\n"
+            "metric,value,complete,unsupported,excluded,ambiguous,inactive\nmax_life,1000,false,1,0,0,0\n"
         );
         let excl = stdout(
             &[
@@ -208,7 +208,7 @@ fn calc_csv_reports_coverage_per_metric() {
         );
         assert_eq!(
             excl,
-            "metric,value,complete,unsupported,excluded,ambiguous\nmax_life,1000,false,0,1,0\n"
+            "metric,value,complete,unsupported,excluded,ambiguous,inactive\nmax_life,1000,false,0,1,0,0\n"
         );
     }
 }

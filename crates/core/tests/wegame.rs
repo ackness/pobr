@@ -235,6 +235,115 @@ fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
 }
 
 #[test]
+fn wegame_filters_only_matching_inactive_weapon_grants() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+      "equipments":[
+        {"inventoryId":"Weapon","socketedItems":[{"frameType":4,"baseType":"Discipline"}]},
+        {"inventoryId":"Weapon2","socketedItems":[
+          {"frameType":4,"baseType":"Discipline"},
+          {"frameTypeId":"Gem","x":null,"inventoryId":null,"baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]}]}
+      ],"skills":[
+        {"inventoryId":null,"x":null,"y":null,"frameType":4,"baseType":"Discipline"},
+        {"frameType":4,"baseType":"Discipline"},
+        {"inventoryId":"SkillSlots","frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]},
+        {"frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["17",0]]}]},
+        {"inventoryId":null,"frameTypeId":"Gem","baseType":"Spark","properties":[{"type":5,"values":[["15",0]]}]}
+      ]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let groups = imp.meta.unwrap().skill_groups;
+    assert_eq!(groups.len(), 3);
+    assert_eq!(groups[0].gems[0].skill_id, "DisciplinePlayer");
+    assert_eq!(groups[1].gems[0].level, 15);
+    assert_eq!(groups[2].gems[0].level, 17);
+}
+
+#[test]
+fn wegame_keeps_keyword_evidence_for_negative_resistances() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+        "equipments":[{"inventoryId":"Offhand","baseType":"精巧纹章盾",
+        "explicitMods":["[Resistances|火焰抗性] -10%","火焰抗性 -9%","[Other|火焰抗性] -12%"]}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let slots = &imp.build.packets[0].slots;
+    assert_eq!(slots.len(), 1);
+    assert_eq!(slots[0].stat_id, "base_fire_damage_resistance_%");
+    assert_eq!(slots[0].value, -10.);
+    assert_eq!(imp.summary.unmatched_item_lines, 2);
+    assert!(
+        imp.build
+            .import_unsupported
+            .iter()
+            .all(|u| u.reason == "ambiguous_item_line")
+    );
+}
+
+#[test]
+fn wegame_variant_headers_distinguish_ward_block_and_catalysts() {
+    let (pack, zh, dec) = &*DATA;
+    for (slot, name, headers, suffix) in [
+        (
+            "Offhand",
+            "符文师匠熔铸塔盾",
+            [(15, 26), (54, 250)],
+            "FourShieldStr9VerisiumUnique1",
+        ),
+        (
+            "Offhand",
+            "庄严护卫",
+            [(16, 107), (17, 97)],
+            "FourShieldStrDexUnique1",
+        ),
+        (
+            "BodyArmour",
+            "符文贪婪锁甲",
+            [(16, 232), (17, 211)],
+            "FourBodyStrDexInt3Verisium1",
+        ),
+    ] {
+        let mut props =
+            vec![serde_json::json!({"type":6,"name":"品质（生命词缀）","values":[["+20%",1]]})];
+        props.extend(
+            headers.map(|(kind, n)| serde_json::json!({"type":kind,"values":[[n.to_string(),0]]})),
+        );
+        if name == "庄严护卫" {
+            props.push(serde_json::json!({"type":15,"values":[["28%",0]]}));
+        }
+        let input = serde_json::json!({"format":"wegame","version":1,"role":{"level":90},
+            "equipments":[{"inventoryId":slot,"baseType":name,"properties":props}]});
+        let imp = import_wegame_json(&input.to_string(), pack, Some(zh), dec).unwrap();
+        assert!(imp.build.equipped_bases[0].1.ends_with(suffix), "{name}");
+        assert_eq!(imp.build.item_armour_overrides[0].4, 0.);
+    }
+}
+
+#[test]
+fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+        "equipments":[{"inventoryId":"BodyArmour","baseType":"符文献祭盛装",
+        "properties":[{"type":6,"values":[["+20%",1]]},{"type":17,"values":[["979",1]]},
+                      {"type":18,"values":[["303",1]]}],
+        "explicitMods":["+150 点闪避值","+47 能量护盾上限","护甲、闪避和能量护盾提高 105%"]}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let id = &imp.build.equipped_bases[0].1;
+    assert!(id.ends_with("FourBodyStrDexInt2Verisium3"));
+    assert!(
+        imp.build
+            .packets
+            .iter()
+            .all(|p| &p.provenance.entity_id == id)
+    );
+    let bad = import_wegame_json(&input.replace("979", "900"), pack, Some(zh), dec).unwrap();
+    assert!(bad.build.equipped_bases.is_empty());
+    assert!(bad.build.packets.is_empty());
+    assert_eq!(
+        bad.build.import_unsupported[0].reason,
+        "ambiguous_base_item"
+    );
+}
+
+#[test]
 fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
     let (pack, cn, tw) = (
         common::load_pack(),
@@ -263,6 +372,72 @@ fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
     let n = slots.len() / 3;
     assert_eq!(&slots[..n], &slots[n..2 * n]);
     assert_eq!(&slots[..n], &slots[2 * n..]);
+}
+
+#[test]
+fn wegame_inline_level_bonus_is_applied_once_without_removing_corruption_or_quality() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Witch"},
+    "equipments":[],"talent_tree":{"hashes":[]},"skills":[{
+        "baseType":"Spark","corrupted":true,"properties":[
+            {"type":5,"values":[["24",1]]},
+            {"name":"","values":[["技能石等级（最大） 20",0]]},
+            {"name":"","values":[["由腐化 +1 等级",1]]},
+            {"type":6,"values":[["+20%",1]]},
+            {"name":"","values":[["由辅助宝石增加 5% 品质",1]]},
+            {"name":"","values":[["由辅助宝石增加 3 等级",1]]}],
+        "socketedItems":[{"baseType":"Uhtred's Exodus","support":true}]}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let gem = &imp.meta.as_ref().unwrap().skill_groups[0].gems[0];
+    assert_eq!((gem.level, gem.quality, gem.corrupted), (21, 20, true));
+    assert_eq!(imp.build.linked_supports, ["SupportUhtredExodusPlayer"]);
+    let mut plain = imp.build.clone();
+    plain.skill_level = Some(("SparkPlayer".into(), 24));
+    plain.linked_supports.clear();
+    plain.linked_support_levels.clear();
+    let hit = |build| common::eval_pack(pack, build, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
+    let expected = hit(plain);
+    assert!(expected > 0.);
+    common::approx(hit(imp.build), expected);
+}
+
+#[test]
+fn wegame_charge_wording_uses_local_flask_rolls_only() {
+    use pobr_core::{LineDecode, SlotKind};
+    let (pack, zh, dec) = &*DATA;
+    let sample = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Knight"},
+    "equipments":[{"inventoryId":"Flask","baseType":"Ultimate Life Flask",
+    "explicitMods":["充能上限提高 40%","击败敌人时有 25% 的几率获得一点充能"]}],
+    "talent_tree":{"hashes":[]},"skills":[]}"#;
+    let imp = import_wegame_json(sample, pack, Some(zh), dec).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    let r = common::checked(common::eval_pack(pack, imp.build, &[]));
+    assert_eq!(r.flasks[0].max_charges, 105);
+    common::approx(r.flasks[0].on_use["charge_on_kill_pct"], 25.);
+    for (line, id, value) in [
+        ("充能上限降低 20%", "local_max_charges_+%", -20.),
+        ("无法回复魔力", "unique_local_flask_recovers_no_mana", 1.),
+        (
+            "使用技能时，该技能的预支花费每占生命上限 1%，获得 3 点充能",
+            "unique_local_flask_gain_x_charges_for_each_%_of_maximum_life_spent_on_upfront_skill_costs",
+            3.,
+        ),
+        (
+            "使用时消耗全部充能，获得血井，持续 8 秒",
+            "unique_local_flask_consumes_all_charges_on_use_to_grant_bloodwell_for_x_seconds",
+            8.,
+        ),
+    ] {
+        let LineDecode::Resolved(c) = dec.decode_line(line, None, SlotKind::Flask) else {
+            panic!("{line}")
+        };
+        assert_eq!(c.stat_ids, [id]);
+        common::approx(c.slots[0].value, value);
+    }
+    assert!(matches!(
+        dec.decode_line("充能上限提高 40%", None, SlotKind::Armour),
+        LineDecode::Unmatched { .. }
+    ));
 }
 
 #[test]
@@ -314,6 +489,29 @@ fn bonded_socket_bonus_follows_the_passive_and_not_the_class_name() {
 }
 
 #[test]
+fn wegame_uses_the_gem_owner_for_same_name_granted_actions() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Mercenary"},
+      "talent_tree":{"hashes":[11641]},
+      "skills":[{"baseType":"美德壁垒"},{"baseType":"战旗"},{"baseType":"抗争战旗"}]}"#;
+    let imp = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    assert_eq!(
+        imp.build.socketed_skills,
+        [
+            "VirtuousBarrierPlayer",
+            "WarBannerReservationPlayer",
+            "DefianceBannerReservationPlayer"
+        ]
+    );
+    let r = common::eval_pack(pack, imp.build, &[MaxEs]);
+    let barrier = &r.buff_stats["VirtuousBarrierPlayer"];
+    assert_eq!(barrier["max_dexterity_motes"], 5.);
+    assert_eq!(barrier["max_strength_motes"], 5.);
+    assert_eq!(barrier["max_intelligence_motes"], 3.);
+    common::assert_reason(&r, "missing_scenario_input:dexterity_motes");
+}
+
+#[test]
 fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
     let (pack, zh, decoder) = &*DATA;
     let input = r#"{
@@ -354,7 +552,7 @@ fn wegame_fallen_formation_enduring_legacy_activates_socketed_banner() {
     let imp = import_wegame_json(input, pack, Some(zh), decoder).unwrap();
     assert_eq!(imp.summary.unmatched_item_lines, 0);
     assert_eq!(
-        imp.build.meta_links.get("DefianceBannerPlayer"),
+        imp.build.meta_links.get("DefianceBannerReservationPlayer"),
         Some(&("EnduringLegacyReservationPlayer".into(), 20))
     );
     let rep = Session::open_with_pack(imp.build, pack.clone())
@@ -994,6 +1192,116 @@ fn wegame_non_sceptre_weapon_spirit_and_soul_core_scaling() {
 }
 
 #[test]
+fn wegame_runeseekers_call_legacy_and_empty_socket_effect_controls() {
+    use pobr_core::ConditionKey;
+
+    let (pack, zh, decoder) = &*DATA;
+
+    // 1. Live-client Runeseeker's Call (`符文猎手的呼唤`) with explicit +100% rune effect,
+    //    `符文猎手的呼唤之遗产` (+65% unscalable in runeMods), 2x Perfect Desert Rune (94%),
+    //    Perfect Iron Rune (159%), Assandra's Rune of Wisdom (+2), and socketed skill gem `群星召唤`.
+    let weapon_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "德鲁伊" },
+      "equipments": [
+        {
+          "inventoryId": "Weapon",
+          "name": "符文猎手的呼唤",
+          "baseType": "符文师匠符文之叉",
+          "frameType": 3,
+          "socketedItems": [
+            { "baseType": "女巫阿桑德拉的智慧符文" },
+            { "baseType": "完美沙漠符文" },
+            { "baseType": "完美钢铁符文" },
+            { "baseType": "完美沙漠符文" },
+            { "baseType": "符文猎手的呼唤之遗产" },
+            { "baseType": "群星召唤" }
+          ],
+          "explicitMods": [
+            { "description": "该物品仅能镶嵌[Rune|符文]" },
+            { "description": "镶嵌的[Rune|符文]效果提高 100%" }
+          ],
+          "runeMods": [
+            "镶嵌的[Rune|符文]效果提高 65%",
+            "[Gain|获得]等同于94%伤害的额外[Fire|火焰]伤害",
+            "[Spell|法术]伤害提高 159%",
+            "所有[Spell|法术]技能等级 +2",
+            "[ShamanOnlyMods|羁绊]： +265 魔力上限",
+            "[ShamanOnlyMods|羁绊]： [Ignite|点燃][BuffMagnitude|强度]提高 158%",
+            "[ShamanOnlyMods|羁绊]： [Archon|执政官]间隔期的消减速度加快 79%",
+            "[ShamanOnlyMods|羁绊]： [Immobilised|不可移动]积蓄提高 39%"
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let mut imp = import_wegame_json(weapon_wg, pack, Some(zh), decoder).unwrap();
+    assert!(
+        imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    let aug = imp
+        .build
+        .packets
+        .iter()
+        .find_map(|p| p.provenance.augments.as_ref())
+        .expect("Runeseeker's Call must preserve augment provenance");
+    assert_eq!(aug.names.len(), 5);
+    assert!(
+        !imp.build
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .any(|s| s.stat_id == "local_rune_effect_+%")
+    );
+    imp.build.skill_level = Some(common::level_20("SparkPlayer"));
+    let base_r = common::checked(common::eval_pack(pack, imp.build.clone(), &[MaxMana]));
+    // JSON round-trip with Bonded enabled must add exact +265 Mana once (never double-adding +65%).
+    let mut bonded_rt: pobr_core::BuildSpec =
+        serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
+    bonded_rt.scenario.conditions.insert(ConditionKey::Bonded);
+    let bonded_r = common::checked(common::eval_pack(pack, bonded_rt, &[MaxMana]));
+    common::approx(bonded_r.metrics[&MaxMana] - base_r.metrics[&MaxMana], 265.);
+
+    // 2. Empty-socket Darkness Enthroned (`夜临`) strips both +75% augment effect and as-if redirect.
+    let empty_belt_wg = r#"{
+      "format": "wegame",
+      "version": 1,
+      "role": { "level": 90, "class_name": "女巫" },
+      "equipments": [
+        {
+          "inventoryId": "Belt",
+          "name": "夜临",
+          "baseType": "精致腰带",
+          "frameType": 3,
+          "socketedItems": [],
+          "explicitMods": [
+            { "description": "镶嵌的[Augment|增幅器]物品效果提高 75%" },
+            { "description": "此物品可作为手套获得镶嵌物的加成" }
+          ]
+        }
+      ],
+      "talent_tree": { "hashes": [] },
+      "skills": []
+    }"#;
+    let belt_imp = import_wegame_json(empty_belt_wg, pack, Some(zh), decoder).unwrap();
+    assert!(belt_imp.build.import_unsupported.is_empty());
+    common::checked(common::eval_pack(pack, belt_imp.build, &[MaxLife]));
+
+    // 3. Wrongly scaled +130% in runeMods for 1x Legacy fails closed with unverified_socket_grants.
+    let bad_wg = weapon_wg.replace(
+        "镶嵌的[Rune|符文]效果提高 65%",
+        "镶嵌的[Rune|符文]效果提高 130%",
+    );
+    let bad_imp = import_wegame_json(&bad_wg, pack, Some(zh), decoder).unwrap();
+    let bad_r = common::eval_pack(pack, bad_imp.build, &[MaxMana]);
+    common::assert_reason(&bad_r, "unverified_socket_grants");
+}
+
+#[test]
 fn wegame_1_0_ascendancies_slots_runic_ward_chakra_and_mages_legacy() {
     let (pack, zh, decoder) = &*DATA;
 
@@ -1318,6 +1626,53 @@ fn wegame_1_0_tree_jewel_sinister_rarity_radius_grants_and_noncombat_lines() {
         nc_imp.build.import_unsupported
     );
     assert!(nc_imp.build.radius_jewel_grants.is_empty());
+
+    // Each allocated Grand Spectrum counts once regardless of the localized display name.
+    let jewel = |slot: u32, name: &str, line: &str| {
+        serde_json::json!({
+            "socket_id": format!("PassiveJewel_{slot}"),
+            "jewel": {"name": name, "display_name": "聚光之石", "rarity": 3,
+                      "mod_descriptions": [{"type": 0, "values": [line]}]},
+        })
+    };
+    let ruby = "每块聚光之石使生命上限提高 2%";
+    let spectrum_and_charms = serde_json::json!({
+        "format": "wegame", "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [
+            {"inventoryId": "Helm", "typeLine": "猎者兜帽", "frameType": 3,
+             "explicitMods": [{"description": "每有一个[Charm|咒符]，+46 生命上限"}]},
+            {"inventoryId": "Amulet", "typeLine": "日曜项链", "frameType": 2,
+             "implicitMods": [{"description": "+50 [Spirit|精魂]"}]},
+            {"inventoryId": "Flask", "typeLine": "真银咒符", "frameType": 1, "x": 2},
+            {"inventoryId": "Flask", "typeLine": "抗毒咒符", "frameType": 1, "x": 3},
+            {"inventoryId": "Flask", "typeLine": "终极生命药剂", "frameType": 1, "x": 0}
+        ],
+        "talent_tree": {"hashes": [41263, 28475]},
+        "jewel_data": [
+            jewel(3, "红玉", ruby),
+            jewel(7, "绿宝石", "每个镶嵌的聚光之石使[Spirit|精魂]提高 2%"),
+            jewel(0, "红玉", ruby)
+        ]
+    });
+    let gs_imp =
+        import_wegame_json(&spectrum_and_charms.to_string(), pack, Some(zh), decoder).unwrap();
+    assert_eq!(
+        gs_imp.summary.unmatched_item_lines, 0,
+        "{:?}",
+        gs_imp.build.import_unsupported
+    );
+    let mut sess = Session::open_with_pack(gs_imp.build, pack.clone()).unwrap();
+    let rep2 = common::checked(sess.eval(&[MaxLife, Spirit]));
+    // 2 equipped charms -> +92 flat life; 2 active Grand Spectrums (unallocated PassiveJewel_0 excluded) -> +4% life and +4% spirit.
+    common::approx(rep2.metrics[&MaxLife], (base_life + 92.) * 1.04);
+    common::approx(rep2.metrics[&Spirit], 50. * 1.04);
+
+    // Removing the Emerald Grand Spectrum in PassiveJewel_7 (28475) drops count from 2 -> 1 (+2% life, +0% spirit).
+    sess.apply_patch(&pobr_core::BuildPatch::RemoveJewel { graph_id: 28475 });
+    let rep1 = common::checked(sess.eval(&[MaxLife, Spirit]));
+    common::approx(rep1.metrics[&MaxLife], (base_life + 92.) * 1.02);
+    common::approx(rep1.metrics[&Spirit], 50.);
 
     // A WeGame skill_override targeting a decorative mastery node must fail closed
     // instead of falling back to text-decoding bonus stats.

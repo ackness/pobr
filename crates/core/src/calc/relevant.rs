@@ -60,9 +60,9 @@ const DERIVED_CONDS: &[C] = &[
     C::AffectedByDamagingAilment,
     C::EnemyChilled,
     C::EnemyHighAlert,
-    C::TotemActive,
     C::ConsumedEnduranceChargeRecently,
     C::DetonationHit,
+    C::TwoDifferentActiveOfferings,
 ];
 
 fn record_var(var: V, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
@@ -104,6 +104,18 @@ fn record_cond(cond: C, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
             conds.extend([C::EnemyUndead, C::EnemyDemon]);
             &[]
         }
+        C::NotHitRecently => {
+            conds.insert(cond);
+            &[V::SecondsSinceHitTaken]
+        }
+        C::NotCritRecently => {
+            conds.insert(cond);
+            &[V::SecondsSinceCrit]
+        }
+        C::HitEnemyRecently => {
+            conds.extend([cond, C::CritRecently]);
+            &[V::SecondsSinceCrit, V::HitsDealtRecently]
+        }
         C::MeleeHitEnemyRecently => &[V::SecondsSinceMeleeHit],
         C::NoNearbyEnemies => &[V::NearbyEnemies],
         C::PaidLifeCost => &[V::SkillLifeCost, V::MissingLifePct],
@@ -120,6 +132,7 @@ fn record_cond(cond: C, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
         C::UsedLifeFlaskRecently => &[V::SecondsSinceLifeFlaskUse],
         C::UsedManaFlaskRecently => &[V::SecondsSinceManaFlaskUse],
         C::ConsumedPowerChargeRecently => &[V::SecondsSincePowerChargeConsumed],
+        C::ConsumedEnduranceChargeRecently => &[V::SecondsSinceEnduranceChargeConsumed],
         C::ConsumedFrenzyChargeRecently => &[V::SecondsSinceFrenzyChargeConsumed],
         C::AncestrallyBoosted => &[V::SecondsSinceAncestralBoost],
         C::UsedFlaskWithin(_) => &[V::SecondsSinceLifeFlaskUse, V::SecondsSinceManaFlaskUse],
@@ -199,6 +212,7 @@ fn record_tags(tags: &[ModTag], conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>)
 fn record_expr(expr: &E, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
     if let E::Periodic { var, .. }
     | E::CappedPerVar { var, .. }
+    | E::PerResourceStep { var, .. }
     | E::PerVarCappedStacks { var, .. }
     | E::BasePlusPerVar { var, .. } = *expr
     {
@@ -248,13 +262,21 @@ fn record_effect_key(
         ModKey::StackLimit(V::JadeStacks) => {
             vars.insert(V::JadeStacks);
         }
+        ModKey::StackInterval(V::DefilerStacks) if out.skill_use.contains_key("defiler_stacks") => {
+            vars.insert(V::DefilerStacks);
+        }
+        ModKey::StackGain(V::DefilerStacks) if out.skill_use.contains_key("defiler_stacks") => {
+            vars.insert(V::DefilerStacks);
+            conds.insert(C::EnemyRareOrUnique);
+        }
         ModKey::StackGain(V::PuppetMasterStacks)
             if out.skill_use.contains_key("puppet_master_stacks") =>
         {
             vars.insert(V::PuppetMasterStacks);
         }
         ModKey::StackGain(var)
-            if var != V::PuppetMasterStacks && out.actors.mods.contains(ModKey::StackGain(var)) =>
+            if !matches!(var, V::PuppetMasterStacks | V::DefilerStacks)
+                && out.actors.mods.contains(ModKey::StackGain(var)) =>
         {
             vars.insert(var);
         }
@@ -297,6 +319,10 @@ fn record_effect_key(
             conds.extend([C::EnemyMaimed, C::EnemyPinned]);
             vars.insert(V::SecondsSinceEnemyUnpinned);
         }
+        ModKey::HauntedOnBlindSeconds => {
+            conds.extend([C::EnemyHaunted, C::EnemyBlinded]);
+            vars.insert(V::SecondsSinceBlindingTarget);
+        }
         ModKey::LocalWeaponPurifyPct => {
             conds.extend([C::EnemyUndead, C::EnemyDemon]);
         }
@@ -311,6 +337,9 @@ fn record_effect_key(
         }
         ModKey::Flag(FlagId::RunicInflux) => {
             vars.insert(V::SecondsSinceRunicInflux);
+        }
+        ModKey::Flag(FlagId::SandsOfTime) => {
+            vars.insert(V::SecondsSinceSandsOfTime);
         }
         ModKey::Flag(FlagId::Nightguard) => {
             vars.insert(V::ReservedNightguard);
@@ -329,7 +358,14 @@ fn record_effect_key(
                 C::EnemyOnShockedGround,
             ]);
         }
-        ModKey::VampiricBoostInterval => {
+        ModKey::AncestralInterval if out.skill_use.contains_key("ancestral_interval_seconds") => {
+            vars.insert(V::SecondsSinceAncestralBoost);
+        }
+        ModKey::VampiricBoostInterval
+            if out
+                .skill_use
+                .contains_key("vampiric_boost_interval_seconds") =>
+        {
             vars.insert(V::SecondsSinceVampiricBoost);
         }
         ModKey::DefaultStanceAttackTime => {
@@ -428,6 +464,13 @@ impl StageOutputs {
             record_effect(self, build, &bound.op, &mut conds, &mut vars);
         }
 
+        let player = self
+            .actors
+            .mods
+            .view(crate::TargetSel::Player, &self.snapshot);
+        if player.flag(FlagId::RevealWeakness, TagMask::NONE) {
+            conds.insert(C::EnemyHasOpenWeakness);
+        }
         if let Some(action) = self.resolved.action {
             action.relevant_inputs(&mut conds, &mut vars);
         }
@@ -473,6 +516,12 @@ impl StageOutputs {
             }
         }
         record_flask_guards(&self.flasks, pack, &mut conds, &mut vars);
+        if mod_store::cannot_ambush(build) {
+            conds.remove(&C::Ambushing);
+        }
+        if !self.skill_use.contains_key("defiler_stacks") {
+            vars.remove(&V::DefilerStacks);
+        }
 
         (conds.into_iter().collect(), vars.into_iter().collect())
     }

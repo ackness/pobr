@@ -79,6 +79,12 @@ pub(crate) fn runic_influx(seconds: Option<f64>, dot: bool) -> f64 {
     if dot { 0.6 + phase } else { 0.9 - phase }
 }
 
+/// Sands of Time alternates two opposing ten-second ramps.
+pub(crate) fn sands_of_time(seconds: f64) -> (f64, f64) {
+    let phase = (seconds.rem_euclid(20.) - 10.).abs() / 10.;
+    (1. + 59. * phase, 60. - 59. * phase)
+}
+
 /// Read-only PostHit snapshot passed to `StageId::PostHit` plugins.
 #[derive(Debug, Clone)]
 pub struct PostHitInput<'a> {

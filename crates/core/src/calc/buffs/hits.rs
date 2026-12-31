@@ -310,6 +310,7 @@ impl Hit {
 struct ProjectedHand {
     ctx: T,
     local_bleed: f64,
+    local_ignite_spread_dm: f64,
     hit: crate::calc::hit::ResolvedHit,
 }
 
@@ -416,6 +417,15 @@ fn hit_ailment_events(
 }
 
 impl BuffInput {
+    pub(in crate::calc) fn has_ignite_duration(&self) -> bool {
+        self.hit.as_ref().is_some_and(|hit| {
+            matches!(
+                hit.source,
+                Source::Overkill(..) | Source::IgnitedGround { .. }
+            )
+        })
+    }
+
     // Test the possible events before applying any resistance change from this source.
     // A prior event still requires the corresponding timer in the encounter.
     pub(super) fn exposure_events(
@@ -473,6 +483,16 @@ impl BuffInput {
             self.record_hit_links(false, false, None, gate);
             return T::NONE;
         };
+        // Global spell damage checks the cost of this skill, not the main skill.
+        let life_cost = row.get("life_cost").copied().unwrap_or_default();
+        let mut own_cost;
+        let snap = if snap.var(ScenarioVar::SkillLifeCost) != life_cost {
+            own_cost = snap.clone();
+            own_cost.vars.insert(ScenarioVar::SkillLifeCost, life_cost);
+            &own_cost
+        } else {
+            snap
+        };
         let tags = hit.tags;
         let mut eligible = [0.; 5];
         let mut hands = Vec::new();
@@ -492,11 +512,17 @@ impl BuffInput {
                 *sum += damage;
             }
             let ign_ctx = ctx | T::IGNITE.ailment_ctx();
-            can_ignite |= can_inflict_ailment(p, ctx, T::IGNITE, &hit)
+            let hand_can_ignite = can_inflict_ailment(p, ctx, T::IGNITE, &hit)
                 && p.mult(K::AilmentChance, ign_ctx) > 0.;
+            can_ignite |= hand_can_ignite;
             hands.push(ProjectedHand {
                 ctx,
                 local_bleed: hand.lw.bleed_chance,
+                local_ignite_spread_dm: if hand_can_ignite {
+                    hand.lw.ignite_spread_dm
+                } else {
+                    0.
+                },
                 hit,
             });
             applied = true;
@@ -541,12 +567,19 @@ impl BuffInput {
                     "ignite_spread_radius_m".into(),
                     crate::calc::area_radius(spread_radius, area),
                 );
+                if let Some(delay) = p.ignite_spread_delay(tags) {
+                    row.insert("ignite_spread_delay_seconds".into(), delay);
+                }
             }
             applied = true;
         }
         let (sources, reject_spread) = if applied {
             let own = local.view(TargetSel::Player, snap);
-            let sources = p.controls(tags, eligible, true, row);
+            let pin_damage = hands
+                .iter()
+                .map(|hand| p.pin_damage(hand.ctx, &hand.hit.dealt))
+                .sum();
+            let sources = p.controls(tags, eligible, pin_damage, true, row);
             let reject_spread =
                 report_settled_buff_hit(p, own, snap, tags, &hands, can_ignite, row);
             (sources, reject_spread)
@@ -594,10 +627,19 @@ fn report_settled_buff_hit(
     row: &mut BTreeMap<String, f64>,
 ) -> bool {
     let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
-    let reject_spread = if can_ignite && let Some(radius) = p.ignite_spread_radius(tags) {
+    let local_spread_dm = hands
+        .iter()
+        .map(|h| h.local_ignite_spread_dm)
+        .fold(0.0_f64, f64::max);
+    let reject_spread = if can_ignite
+        && let Some(radius) = p.ignite_spread_radius_with_local(tags, local_spread_dm)
+    {
         row.entry("ignite_spread_radius_m".into())
             .and_modify(|r| *r = r.max(radius))
             .or_insert(radius);
+        if let Some(delay) = p.ignite_spread_delay(tags) {
+            row.insert("ignite_spread_delay_seconds".into(), delay);
+        }
         false
     } else {
         affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx())
@@ -613,6 +655,12 @@ fn report_settled_buff_hit(
             100. * p.armour_break_mult(tags),
         );
     }
+    if affects(K::GainOnHit, T::RAGE)
+        && let gain = p.rage_on_hit(tags)
+        && gain > 0.
+    {
+        row.insert("rage_on_hit".into(), gain);
+    }
     if affects(K::AilmentDuration, T::FREEZE) {
         row.insert(
             "freeze_duration_seconds".into(),
@@ -621,6 +669,10 @@ fn report_settled_buff_hit(
     }
     if affects(K::Buildup, T::FREEZE) || affects(K::Flag(crate::FlagId::CannotBuild), T::FREEZE) {
         row.insert("freeze_buildup".into(), p.buildup(tags, T::FREEZE));
+    }
+    if affects(K::Buildup, T::STUN) {
+        let stun = hands.iter().map(|h| h.hit.stun_buildup).fold(0., f64::max);
+        row.insert("stun_buildup_mult".into(), stun);
     }
     let swapped_source = |kind: T| match kind {
         T::BLEED

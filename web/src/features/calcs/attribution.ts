@@ -1,3 +1,4 @@
+import { coverageEntries, type LedgerEntry } from "../../engine/coverage";
 import type { useBuild } from "../../engine/BuildProvider";
 import {
   assignBasesToPaperSlots,
@@ -27,7 +28,7 @@ export interface Source {
     stat_id: string;
     value: number;
     reason?: string;
-    excluded?: boolean;
+    bucket?: LedgerEntry["bucket"];
   }>;
 }
 
@@ -127,27 +128,15 @@ export function inspectSources(
     byInstance.set(instance_id, s);
     for (const { stat_id, value } of slots) s.stats.push({ instance_id, stat_id, value });
   }
-  const attachIssues = (entries: EvalReport["coverage_gate"]["unsupported"], excluded: boolean) => {
-    for (const u of entries) {
-      const s = locate(u.instance_id);
-      byInstance.set(u.instance_id, s);
-      const match = s.stats.find(
-        (x) =>
-          !x.reason &&
-          x.instance_id === u.instance_id &&
-          x.stat_id === u.stat_id &&
-          x.value === u.value,
-      );
-      if (match) {
-        match.reason = u.reason;
-        if (excluded) match.excluded = true;
-      } else {
-        s.stats.push(excluded ? { ...u, excluded: true } : { ...u });
-      }
-    }
-  };
-  attachIssues(report.coverage_gate.unsupported, false);
-  attachIssues(report.coverage_gate.excluded ?? [], true);
+  for (const u of coverageEntries(report.coverage_gate)) {
+    const s = locate(u.instance_id);
+    byInstance.set(u.instance_id, s);
+    const match = s.stats.find(
+      (x) => !x.reason && x.instance_id === u.instance_id && x.stat_id === u.stat_id && x.value === u.value,
+    );
+    if (match) Object.assign(match, u);
+    else s.stats.push(u);
+  }
   for (const instance_id of report.coverage_gate.ambiguous) {
     const s = locate(instance_id);
     byInstance.set(instance_id, s);

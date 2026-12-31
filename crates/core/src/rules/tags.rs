@@ -53,6 +53,7 @@ impl TagMask {
     pub const SHIELD: Self = Self::bit(31);
     pub const ONE_HAND: Self = Self::bit(32);
     pub const TWO_HAND: Self = Self::bit(33);
+    pub const HAZARD: Self = Self::bit(34);
     pub const BODY_ARMOUR: Self = Self::bit(35);
     pub const FOCUS: Self = Self::bit(37);
     pub const HELMET: Self = Self::bit(38);
@@ -145,10 +146,22 @@ impl TagMask {
     pub const IMMOBILISATION: Self = Self::bit(122);
     pub const AFTERSHOCK: Self = Self::bit(123);
     pub const PROXY: Self = Self::bit(124);
-    pub const HAZARD: Self = Self::bit(34);
     pub const FLAMMABILITY: Self = Self::bit(125);
     pub const FIRE_SKILL: Self = Self::bit(126);
     pub const IMPALE: Self = Self::bit(127);
+    pub const REPEATABLE: Self = Self::bit(128);
+    pub const NOVA: Self = Self::bit(129);
+    pub const PLANT: Self = Self::bit(130);
+    pub const MAIN_HAND: Self = Self::bit(131);
+    pub const GROUND: Self = Self::bit(132);
+    pub const READIED_STANCE: Self = Self::bit(133);
+    pub const BLOOD_GROUND: Self = Self::bit(134);
+    pub const JAGGED_GROUND: Self = Self::bit(135);
+    pub const EQUIPMENT: Self = Self::bit(136);
+    pub const BONE: Self = Self::bit(137);
+    pub const DEFILER: Self = Self::bit(138);
+    pub const BOOTS: Self = Self::bit(139);
+    pub const GLOVES: Self = Self::bit(140);
     pub const INDIRECT: Self = Self::PROXY
         .or(Self::TOTEM)
         .or(Self::TRAP)
@@ -241,7 +254,7 @@ impl TagMask {
         self | Self::AILMENT | category | control
     }
 
-    /// Tags with no `calc/` consumer; any modifier requiring them fails closed as unexecuted.
+    /// Generic hit and conversion paths cannot consume these tags. Dedicated keys opt in explicitly.
     pub const UNMODELED_TAGS: Self = Self::OFFERING;
 
     pub const fn matches(self, req: Self, exc: Self) -> bool {
@@ -341,6 +354,23 @@ mod tests {
         assert_eq!(TagMask::ATTACK, TagMask::bit(0));
         assert_eq!(TagMask::HAZARD, TagMask::bit(34));
         assert_eq!(TagMask::IMPALE, TagMask::bit(127));
+        assert_eq!(
+            (TagMask::REPEATABLE
+                | TagMask::NOVA
+                | TagMask::PLANT
+                | TagMask::MAIN_HAND
+                | TagMask::GROUND
+                | TagMask::READIED_STANCE
+                | TagMask::BLOOD_GROUND
+                | TagMask::JAGGED_GROUND
+                | TagMask::EQUIPMENT
+                | TagMask::BONE
+                | TagMask::DEFILER
+                | TagMask::BOOTS
+                | TagMask::GLOVES)
+                .count_ones(),
+            13
+        );
         assert_eq!(TagMask::from_u128(1), TagMask::ATTACK);
         assert_eq!(
             TagMask::ATTACK.union(TagMask::IMPALE),

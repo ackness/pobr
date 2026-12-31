@@ -10,7 +10,7 @@ pub(crate) mod reservation;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::calc::buffs::{BuffInput, LocalBonuses};
+use crate::calc::buffs::{BuffInput, LocalBonuses, SupportBindings};
 use crate::calc::{BuildSpec, PKT_MINION, PKT_PLAYER, PKT_SKILL_SRC, WeaponSpec};
 use crate::pack::{BaseItemRecord, GamePack, MonsterLevelRecord, PassiveNodeRecord};
 use crate::plugins::{Cadigan, Shade};
@@ -158,7 +158,8 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "skill_buff_grants_jagged_edge_melee_attack_minimum_added_physical_damage|",
     "skill_buff_grants_jagged_edge_melee_attack_maximum_added_physical_damage|",
     "skill_buff_grants_base_darkness_regeneration_per_minute_if_have_crit_recently|",
-    "skill_buff_grants_skills_count_as_consuming_darkness_amount_+%"
+    "skill_buff_grants_skills_count_as_consuming_darkness_amount_+%|",
+    "harvester_minion_resummon_speed_+%_final"
 );
 const IGNORED_BUFF_STATS: &str = concat!(
     "active_skill_base_area_of_effect_radius|",
@@ -262,10 +263,12 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.linked_group_active_gems.is_empty()
         || !build.linked_group_supports.is_empty()
         || !build.meta_links.is_empty()
+        || !build.standalone_banners.is_empty()
         || !build.active_buffs.is_empty()
         || !build.active_buff_qualities.is_empty()
         || !build.active_buff_supports.is_empty()
         || !build.buff_group_actives.is_empty()
+        || !build.duplicate_buff_groups.is_empty()
         || !build.life_reserved_groups.is_empty()
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()
@@ -386,15 +389,32 @@ fn part_flag(
             && owner.is_some_and(|s| has_ci(&s.implicit_stats, id))
 }
 
+fn is_blood_ground_set(
+    set: &crate::SkillStatSetRecord,
+    owner: Option<&crate::SkillStatSetRecord>,
+) -> bool {
+    const ART: &str = "ground_blood_art_variation";
+    set.constant(ART) == 1020.0
+        || (!set.is_primary
+            && !has_ci(&set.ignored_stats, ART)
+            && owner.is_some_and(|s| s.constant(ART) == 1020.0))
+        || part_flag(set, owner, "is_blood_ground_effect_dot")
+        || part_flag(set, owner, "is_triggered_sand_disk_blood_ground")
+}
+
 fn dot_tags(set: &crate::SkillStatSetRecord, owner: Option<&crate::SkillStatSetRecord>) -> TagMask {
-    [
+    let mut tags = [
         (SPELL_DOT, TagMask::SPELL),
         (PROJECTILE_DOT, TagMask::PROJECTILE),
         (AREA_HIT, TagMask::AREA),
     ]
     .into_iter()
     .filter(|(id, _)| part_flag(set, owner, id))
-    .fold(TagMask::NONE, |mask, (_, tag)| mask | tag)
+    .fold(TagMask::NONE, |mask, (_, tag)| mask | tag);
+    if is_blood_ground_set(set, owner) {
+        tags |= TagMask::BLOOD_GROUND;
+    }
+    tags
 }
 
 const AREA_HIT: &str = "is_area_damage";
@@ -693,7 +713,7 @@ pub(crate) fn minion_level(
     pack: &GamePack,
     gem: u16,
     bonus: i32,
-) -> Result<&MonsterLevelRecord, (u16, &'static str)> {
+) -> Result<(u16, &MonsterLevelRecord), (u16, &'static str)> {
     let levels = &pack.minion_level_scaling;
     let err = (gem, "unknown_minion_level_scaling");
     let lookup = |n| levels.binary_search_by_key(&n, |r| r.0).map_err(|_| err);
@@ -702,9 +722,10 @@ pub(crate) fn minion_level(
     let hi = levels.last().ok_or(err)?.0;
     let effective = i32::from(gem)
         .saturating_add(bonus)
-        .clamp(i32::from(lo), i32::from(hi));
-    let level = levels[lookup(effective as u16)?].1.clamp(1, 100);
+        .clamp(i32::from(lo), i32::from(hi)) as u16;
+    let level = levels[lookup(effective)?].1.clamp(1, 100);
     pack.monster_level(level)
+        .map(|ml| (effective, ml))
         .ok_or((level, "unknown_minion_level"))
 }
 
@@ -745,7 +766,9 @@ struct ResolveCtx<'a> {
     unsup: &'a mut Vec<UnsupportedEntry>,
     seen_ids: BTreeSet<SourceInstanceId>,
     forge: Option<Cadigan<'a>>,
-    pack_share: (f64, f64),
+    companion_share: (f64, f64),
+    /// True when the selected main skill is a meta-hosted banner superseded by a planted standalone copy.
+    superseded_main_banner: bool,
 }
 
 #[derive(Default)]
@@ -753,6 +776,7 @@ pub(crate) struct SkillInputs {
     pub buffs: Vec<BuffInput>,
     pub reservations: Vec<Option<reservation::LifeReservation>>,
     pub other_companions: usize,
+    pub active_companion: Option<(f64, f64)>,
     pub is_detonation_hit: bool,
 }
 
@@ -770,7 +794,8 @@ pub(crate) fn resolve_build_with_pack(
         unsup,
         seen_ids: BTreeSet::new(),
         forge: None,
-        pack_share: (0., 0.),
+        companion_share: (0., 0.),
+        superseded_main_banner: false,
     };
     let mut keep = |id: &SourceInstanceId| {
         ctx.seen_ids.insert(id.clone()) || {
@@ -802,8 +827,24 @@ pub(crate) fn resolve_build_with_pack(
             ctx.unsup.log0("flask_quality", id, "orphan_flask_quality");
         }
     }
+    // Gear jewels are already active. Tree jewels count only after socket validation.
+    let mut spectra = ctx
+        .out
+        .packets
+        .iter()
+        .filter(|p| is_grand_spectrum(p, pack))
+        .map(|p| crate::augments::packet_item_owner(&p.instance_id.0).unwrap_or(&p.instance_id.0))
+        .collect::<BTreeSet<_>>()
+        .len();
     if has_tree_refs(ctx.out) {
-        ctx.resolve_passives();
+        spectra += ctx.resolve_passives();
+    }
+    if spectra > 0 {
+        ctx.out
+            .scenario
+            .vars
+            .entry(crate::ScenarioVar::GrandSpectrumCount)
+            .or_insert(spectra as f64);
     }
     equipment::count_corruption(ctx.out);
     for (id, node) in std::mem::take(&mut ctx.out.skill_nodes) {
@@ -827,11 +868,18 @@ pub(crate) fn resolve_build_with_pack(
         b.remove_buff(&id);
     }
     ctx.resolve_equipped_bases();
+    ctx.activate_planted_standalone_banners();
+    let mut shot = None;
     if let Some((eid, _)) = ctx.out.skill_level.clone()
         && let Some(set) = pack.primary_skill_set(&eid)
         && !set.is_support
     {
-        ctx.out.active_skill_types = set.skill_types.clone();
+        // The socketed ammunition owns gem bonuses and reload stats. The granted
+        // attack owns delivery, support eligibility, damage and the cost per shot.
+        if ctx.out.skill_parent.is_none() {
+            shot = crossbow_ammo_attack(pack, set);
+        }
+        ctx.out.active_skill_types = shot.unwrap_or(set).skill_types.clone();
         ctx.out.active_minion_skill_types = set.minion_skill_types.clone();
         if set
             .implicit_stats
@@ -840,10 +888,12 @@ pub(crate) fn resolve_build_with_pack(
         {
             ctx.out.skill_tags |= TagMask::AURA;
         }
-        if ctx.out.is_main_meta_child() {
-            merge_meta_child_supports(ctx.out, &eid);
-        } else if set.projects_buff() && !ctx.out.is_detached_from_meta() {
-            sync_projected_buff_links(ctx.out, set, &eid, ctx.unsup);
+        if !ctx.superseded_main_banner {
+            if ctx.out.is_main_meta_child() {
+                merge_meta_child_supports(ctx.out, &eid);
+            } else if set.projects_buff() && !ctx.out.is_detached_from_meta() {
+                sync_projected_buff_links(ctx.out, set, &eid, ctx.unsup);
+            }
         }
     }
     if ctx.out.minion.is_none()
@@ -895,7 +945,7 @@ pub(crate) fn resolve_build_with_pack(
         .collect();
     let mut is_detonation_hit = false;
     if let Some((eid, lv)) = ctx.out.skill_level.clone() {
-        is_detonation_hit = ctx.resolve_skill_level(&eid, lv, gems.active);
+        is_detonation_hit = ctx.resolve_skill_level(&eid, lv, gems.active, shot);
     } else {
         for (v, k, r) in [
             (
@@ -951,13 +1001,37 @@ pub(crate) fn resolve_build_with_pack(
             other_companions.insert(id);
         }
     }
+    let active_companion = ctx
+        .out
+        .skill_level
+        .as_ref()
+        .filter(|_| ctx.out.active_minion.is_some())
+        .and_then(|(id, _)| pack.primary_skill_set(id))
+        .filter(|s| is_single_companion(s))
+        .map(|_| ctx.companion_share);
     let other_companions = other_companions.len();
     SkillInputs {
-        buffs: ctx.resolve_active_buffs(&gems, &mut global_supports),
+        buffs: ctx.resolve_active_buffs(gems, &mut global_supports),
         reservations,
         other_companions,
+        active_companion,
         is_detonation_hit,
     }
+}
+
+const LIFE_TO_TOUGHNESS: &str =
+    "combined_life_+%_instead_applies_%_to_monster_difficulty_tankiness_+%";
+
+// Only a single damageable summon with an ordinary life pool can spend that
+// life directly. Squire diverts life scaling into monster tankiness instead.
+fn is_single_companion(s: &crate::SkillStatSetRecord) -> bool {
+    s.pack_member.is_none()
+        && has_ci(&s.skill_types, "Companion")
+        && has_ci(&s.skill_types, "CreatesCompanion")
+        && !has_ci(&s.skill_types, "MinionsAreUndamagable")
+        && s.constant(LIFE_TO_TOUGHNESS) == 0.
+        && (s.constant("skill_desired_amount_override") == 1.
+            || s.constant("skill_desired_initial_amount") == 1.)
 }
 
 pub(crate) fn minion_rpn_types(owner: &[String], minion: &[String]) -> Vec<String> {
@@ -1073,6 +1147,49 @@ pub(crate) fn single_grant<'a>(
         return None;
     };
     pack.primary_skill_set(id).filter(|s| !s.is_support)
+}
+
+/// Socketed crossbow ammo owns gem scaling and reload stats while its single
+/// granted `CrossbowSkill` attack owns stat sets, delivery, timing, and cost.
+pub(crate) fn crossbow_ammo_attack<'a>(
+    pack: &'a GamePack,
+    set: &crate::SkillStatSetRecord,
+) -> Option<&'a crate::SkillStatSetRecord> {
+    if set.is_support
+        || !has_ci(&set.skill_types, "CrossbowAmmoSkill")
+        || !has_ci(&set.implicit_stats, "base_deal_no_damage")
+    {
+        return None;
+    }
+    single_grant(pack, set).filter(|child| {
+        has_ci(&child.skill_types, "CrossbowSkill")
+            && has_ci(&child.skill_types, "Attack")
+            && !is_no_dmg_set(Some(child))
+    })
+}
+
+// A non-damaging spawn and its explosion are separate grants. Only project a
+// unique hit when every sibling is known to have no damaging parts of its own.
+fn projected_grant<'a>(
+    pack: &'a GamePack,
+    set: &crate::SkillStatSetRecord,
+) -> Option<&'a crate::SkillStatSetRecord> {
+    if set.additional_granted_effects.len() <= 1 {
+        return single_grant(pack, set);
+    }
+    let mut hit = None;
+    for id in &set.additional_granted_effects {
+        let child = pack.primary_skill_set(id)?;
+        if child.is_support || !child.additional_granted_effects.is_empty() {
+            return None;
+        }
+        if has_ci(&child.skill_types, "Hit") && hit.is_none() {
+            hit = Some(child);
+        } else if !is_strictly_non_damaging_set(child) || has_damaging_part(pack, child) {
+            return None;
+        }
+    }
+    hit
 }
 
 fn grant_rpn_links(
@@ -1202,6 +1319,7 @@ struct BuffBonus<'a> {
     gem: gems::Bonus,
     aura: f64,
     curse: f64,
+    offering: f64,
     herald_mult: f64,
 }
 
@@ -1218,6 +1336,18 @@ const ZAROKH: &str = "dummy_stat_zarokhs_gift_jewel_slot";
 
 fn is_player_jewel(p: &SourcePacket) -> bool {
     p.domain.slot() == SlotKind::Jewel && !p.instance_id.is_squire()
+}
+
+fn is_grand_spectrum(p: &SourcePacket, pack: &GamePack) -> bool {
+    is_player_jewel(p)
+        && p.provenance.unique != Some(false)
+        && p.slots.iter().any(|s| {
+            s.stat_id.ends_with("_per_stackable_unique_jewel")
+                && pack
+                    .stats
+                    .binary_search_by(|row| row.id.cmp(&s.stat_id))
+                    .is_ok()
+        })
 }
 
 fn is_voices_socket(node: &crate::pack::PassiveNodeRecord) -> bool {
@@ -1346,9 +1476,11 @@ impl<'a> ResolveCtx<'a> {
         // Spatial and movement parameters belong to the selected skill, not the character.
         // Keep separate names for a minion and its owner's simultaneous active skill.
         let minion = id.starts_with("minion_skill:");
+        let consumes_infusion = has_ci(&self.out.active_skill_types, "ConsumesInfusion");
         if minion || id.starts_with("active_skill:") {
             slots.retain(|s| {
-                let detail = !minion && crate::plugins::detail(&s.stat_id).is_some();
+                let detail = !minion
+                    && crate::plugins::detail(&s.stat_id, s.value, consumes_infusion).is_some();
                 if !detail
                     && !(minion && s.stat_id == "base_skill_effect_duration")
                     && !matches!(
@@ -1478,7 +1610,7 @@ impl<'a> ResolveCtx<'a> {
         BTreeSet::new()
     }
 
-    fn resolve_passives(&mut self) {
+    fn resolve_passives(&mut self) -> usize {
         let pack = self.pack;
         let mut overrides = dedup_node_overrides(
             self.out.passive_variant_overrides.iter().copied(),
@@ -1829,6 +1961,7 @@ impl<'a> ResolveCtx<'a> {
             attr_slots,
             None,
         );
+        let mut spectra = 0;
         for (gid, mut pkts) in std::mem::take(&mut self.out.socketed_jewels) {
             if !active.contains(&gid) {
                 continue;
@@ -1848,6 +1981,7 @@ impl<'a> ResolveCtx<'a> {
                     equipment::scale_item(pack, p, pct, false);
                 }
             }
+            spectra += usize::from(pkts.iter().any(|p| is_grand_spectrum(p, pack)));
             self.out.packets.extend(pkts);
         }
         self.emit(
@@ -1856,12 +1990,14 @@ impl<'a> ResolveCtx<'a> {
             rj_slots,
             None,
         );
+        spectra
     }
 
     fn resolve_equipped_bases(&mut self) {
         let pack = self.pack;
         let mut seen_weapon_slots = BTreeSet::new();
         let mut gear = Vec::new();
+        let mut hand_gear = Vec::new();
 
         let fail_base = |u: &mut Vec<UnsupportedEntry>, i, b: String, r| {
             u.log0(format!("base:{i}:{b}"), b, r);
@@ -1880,12 +2016,25 @@ impl<'a> ResolveCtx<'a> {
                 fail_base(self.unsup, idx, base_id, "missing_flask_properties");
                 continue;
             }
-            if slot.is_weapon() && !seen_weapon_slots.insert(slot) {
+            let off_hand = equipment::is_off_hand_slot(slot, &base.id);
+            let physical_slot = if off_hand {
+                Some(SlotKind::WeaponOff)
+            } else if slot == SlotKind::WeaponMain {
+                Some(SlotKind::WeaponMain)
+            } else {
+                None
+            };
+            if let Some(ps) = physical_slot
+                && !seen_weapon_slots.insert(ps)
+            {
                 fail_base(self.unsup, idx, base_id, "duplicate_weapon_slot");
                 continue;
             }
             if base.armour.is_some() || slot.is_weapon() {
                 gear.push((slot, base));
+            }
+            if physical_slot.is_some() {
+                hand_gear.push((slot, base));
             }
             if let Some(wp) = base.weapon
                 && slot.is_weapon()
@@ -1955,17 +2104,28 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         crate::augments::apply(self.out, pack, self.unsup);
+        self.resolve_weapon_offhand_legality(&hand_gear);
         equipment::item_bonuses(pack, self.out, false);
         self.resolve_affinities();
+        self.resolve_resistance_mod_counts();
+        // Affinity tags belong to the native item roll, before socket multiplication.
+        crate::augments::resolve_filled_sockets(self.out, pack);
         self.resolve_hand_wraps(&gear);
         self.resolve_disabled_chest(&gear);
+        let shield_block = self.strip_sum("block_chance_from_equipped_shield_is_%");
         if !self.out.equipped_bases.is_empty() {
             self.resolve_sceptres(&gear);
-            self.resolve_defences(&gear);
+            self.resolve_defences(&gear, shield_block);
         }
     }
 
-    fn resolve_skill_level(&mut self, eid: &str, level: u16, bonus: gems::Bonus) -> bool {
+    fn resolve_skill_level(
+        &mut self,
+        eid: &str,
+        level: u16,
+        bonus: gems::Bonus,
+        shot: Option<&crate::SkillStatSetRecord>,
+    ) -> bool {
         let (out, pack, u) = (&mut *self.out, self.pack, &mut *self.unsup);
         let err = |u: &mut Vec<UnsupportedEntry>, lv: u16, v: f64, r: &str| {
             let (i, s) = (
@@ -1980,6 +2140,7 @@ impl<'a> ResolveCtx<'a> {
             return false;
         }
         let set_i = out.skill_set_index;
+        let base_set = if shot.is_some() { 0 } else { set_i };
         let row = if out.skill_parent.is_some() {
             let cap = owner.map_or(0, |s| s.socket_level_cap);
             let copied = if cap == 0 {
@@ -1989,16 +2150,16 @@ impl<'a> ResolveCtx<'a> {
             };
             copied.and_then(|lv| pack.find_skill_level(eid, set_i, lv))
         } else {
-            bonus.record(pack, eid, set_i, level)
+            bonus.record(pack, eid, base_set, level)
         };
         let Some(rec) = row else {
             out.deals_no_damage = true;
-            let r = if set_i > 0 {
+            let r = if base_set > 0 {
                 "unknown_skill_set_index"
             } else {
                 "unknown_skill_level"
             };
-            err(u, level, f64::from(set_i), r);
+            err(u, level, f64::from(base_set), r);
             return false;
         };
         let q = bonus.quality(out.skill_quality);
@@ -2007,6 +2168,23 @@ impl<'a> ResolveCtx<'a> {
             sync_projected_buff(out, eid, rec.level, q);
             return false;
         }
+        let ammo = shot.and(owner).map(|set| (set, rec));
+        let (eid, owner, rec) = if let Some(attack) = shot {
+            let Some(row) = pack.find_skill_level(&attack.effect_id, set_i, rec.level) else {
+                out.deals_no_damage = true;
+                let (lv, v, r) =
+                    if set_i > 0 && pack.skill_level_slice(&attack.effect_id, set_i).is_empty() {
+                        (level, f64::from(set_i), "unknown_skill_set_index")
+                    } else {
+                        (rec.level, f64::from(rec.level), "unknown_skill_level")
+                    };
+                err(u, lv, v, r);
+                return false;
+            };
+            (attack.effect_id.as_str(), Some(attack), row)
+        } else {
+            (eid, owner, rec)
+        };
         let selected = damage_row(pack, rec, i64::from(q));
         out.skill_hit_tags = owner.map(|s| selected.hit_tags(s, pack));
         let effect_only = owner.is_some_and(|s| selected.effect_only(s));
@@ -2176,7 +2354,9 @@ impl<'a> ResolveCtx<'a> {
 
         if let Some(set) = selected_set {
             let native = |id: &str| part_flag(set, owner, id);
-            if native("display_skill_hits_with_both_weapons_when_dual_wielding") {
+            if native("display_skill_hits_with_both_weapons_when_dual_wielding")
+                || native("sand_disks_use_both_hands_while_dual_wielding")
+            {
                 out.dual_wield_mode = crate::calc::DualWieldMode::Simultaneous;
             }
             if native("skill_can_fire_arrows") {
@@ -2192,7 +2372,9 @@ impl<'a> ResolveCtx<'a> {
             }
             if owner.is_some_and(|s| s.projects_buff()) && !out.is_detached_from_meta() {
                 out.deals_no_damage = true;
-                sync_projected_buff(out, eid, rec.level, q);
+                if !self.superseded_main_banner {
+                    sync_projected_buff(out, eid, rec.level, q);
+                }
                 return false;
             }
             let q = i64::from(q);
@@ -2255,6 +2437,12 @@ impl<'a> ResolveCtx<'a> {
             // Some spells pair a primary hit with a separate debuff on the same target.
             if native_dot {
                 out.skill_dot_tags = dot_tags(set, owner);
+                // A skill can create ground on a different part. Keep its hit radius independent.
+                if out.skill_dot_tags.contains(TagMask::BLOOD_GROUND)
+                    || (effect_only && has_ci(&out.active_skill_types, "CreatesGroundEffect"))
+                {
+                    out.skill_tags |= TagMask::GROUND;
+                }
             }
             if rec.set_index == 0
                 && out.spell_base.is_some()
@@ -2278,8 +2466,8 @@ impl<'a> ResolveCtx<'a> {
                 *rate *= (slots.remove(i).value / 100.).clamp(0., 1.);
                 out.resolved_slots += 1;
             }
-            // Periodic-hit skills (Twister, Ball Lightning, Tornado, Firestorm, Solar Orb, etc.)
-            // report hit DPS at `1000 / hit_interval_ms` while preserving attack/cast Speed.
+            // Only intervals of the selected hit set control its pulse rate.
+            // A secondary explosion timer on a trap never replaces its primary hit rate.
             const HIT_INTERVAL_MS_STATS: &[&str] = &[
                 "twister_hit_interval_ms",
                 "ball_lightning_base_hit_frequency_ms",
@@ -2292,6 +2480,17 @@ impl<'a> ResolveCtx<'a> {
                 "fire_storm_fireball_delay_ms",
                 "base_galvanic_field_beam_delay_ms",
                 "solar_orb_base_pulse_frequency_ms",
+                "sand_disk_hit_frequency_ms",
+                "voltaic_barrier_damage_interval_ms",
+                "active_skill_damage_tick_interval_ms",
+                "archon_of_chayula_tornado_attack_interval_ms",
+                "blade_pillar_beam_frequency_ms",
+                "cyclone_blood_coating_wave_frequency_ms",
+                "perforate_drill_hit_frequency_ms",
+                "world_cutter_sand_hit_frequency_ms",
+                "spinning_throw_hit_frequency_ms",
+                "batwing_brume_batstorm_hit_interval_ms",
+                "orb_of_storms_base_bolt_frequency_ms",
             ];
             let mut hit_interval_ms = None;
             slots.retain(|s| {
@@ -2304,9 +2503,14 @@ impl<'a> ResolveCtx<'a> {
                     out.resolved_slots += 1;
                     return false;
                 }
-                if s.stat_id == "is_sand_disk_stat_set"
-                    && s.value == 1.
-                    && native("is_sand_disk_stat_set")
+                if matches!(
+                    s.stat_id.as_str(),
+                    "is_sand_disk_stat_set"
+                        | "sand_disks_use_both_hands_while_dual_wielding"
+                        | "is_triggered_sand_disk_blood_ground"
+                        | "is_blood_ground_effect_dot"
+                ) && s.value == 1.
+                    && native(&s.stat_id)
                 {
                     out.resolved_slots += 1;
                     return false;
@@ -2321,10 +2525,12 @@ impl<'a> ResolveCtx<'a> {
                     out.resolved_slots += 1;
                     return false;
                 }
-                if HIT_INTERVAL_MS_STATS.contains(&s.stat_id.as_str()) {
-                    if s.value > 0.0 && hit_interval_ms.is_none() {
-                        hit_interval_ms = Some(s.value);
-                    }
+                if hit_interval_ms.is_none()
+                    && s.value > 0.0
+                    && HIT_INTERVAL_MS_STATS.contains(&s.stat_id.as_str())
+                {
+                    hit_interval_ms = Some(s.value);
+                    out.resolved_slots += 1;
                     false
                 } else {
                     true
@@ -2333,8 +2539,7 @@ impl<'a> ResolveCtx<'a> {
             if let Some(ms) = hit_interval_ms {
                 out.hit_rate_override = Some(1000.0 / ms);
             }
-            // Companion-only base attributes (e.g. SquireCompanionPlayer's `additional_all_attributes`)
-            // belong to the companion via `resolve_squire()`, never the player's own attribute pool.
+            // The Squire's equipment requirements use its own attributes, never the player's.
             if set
                 .implicit_stats
                 .iter()
@@ -2395,6 +2600,15 @@ impl<'a> ResolveCtx<'a> {
                 Some(PKT_PLAYER | PKT_SKILL_SRC | crate::calc::PKT_ACTIVE),
             );
         }
+        if let Some((set, row)) = ammo {
+            let stats = skill_stats(set, Some(row), i64::from(q));
+            self.emit_skill(
+                format!("active_skill:{}:{level}", set.effect_id),
+                set,
+                skill_slots(set, Some(row), stats),
+                Some(PKT_PLAYER | PKT_SKILL_SRC | crate::calc::PKT_ACTIVE),
+            );
+        }
         is_detonation_hit
     }
 
@@ -2420,23 +2634,31 @@ impl<'a> ResolveCtx<'a> {
         {
             return fail(f64::from(gem_lvl), "mismatched_pack_member");
         }
-        let ml = match minion_level(pack, gem_lvl, skill_bonus_levels) {
-            Ok(level) => level,
+        let (eff_gem, ml) = match minion_level(pack, gem_lvl, skill_bonus_levels) {
+            Ok(pair) => pair,
             Err((level, reason)) => return fail(f64::from(level), reason),
         };
+        let mut scaled_by_gem_level = false;
         let Some((ge_lv, ge_set)) = (match skill_idx
             .checked_sub(1)
             .and_then(|i| var.granted_effects.get(usize::from(i)))
         {
             Some(gid) => {
-                let (set, lv) = (
-                    pack.primary_skill_set(gid),
-                    pack.find_skill_level(gid, 0, 1),
-                );
+                let set = pack.primary_skill_set(gid);
+                let rows = pack.skill_level_slice(gid, 0);
+                // Only complete gem tables already encode level scaling in their damage.
+                // Short monster-tier tables retain the level-one baseline.
+                scaled_by_gem_level = rows.len() > 1
+                    && rows
+                        .iter()
+                        .map(|r| r.level)
+                        .eq(pack.minion_level_scaling.iter().map(|r| r.0));
+                let level = if scaled_by_gem_level { eff_gem } else { 1 };
+                let lv = pack.find_skill_level(gid, 0, level);
                 if set.is_none() && lv.is_none() {
                     return fail(f64::from(skill_idx), "unknown_minion_skill_effect");
                 }
-                if lv.is_none() && !pack.skill_level_slice(gid, 0).is_empty() {
+                if lv.is_none() && !rows.is_empty() {
                     return fail(f64::from(skill_idx), "unknown_minion_skill_level");
                 }
                 Some((lv, set))
@@ -2448,14 +2670,29 @@ impl<'a> ResolveCtx<'a> {
         };
         let mut deals_no_damage = is_no_dmg_set(ge_set);
         let mut commanded = false;
+        let mut skill_types = ge_set
+            .map(|s| s.skill_types.clone())
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| self.out.active_minion_skill_types.clone());
         let mut range = None;
         if let Some(set) = ge_set {
             let id = format!("minion_skill:{minion_id}:{skill_idx}");
             let mut stats = skill_stats(set, ge_lv, 0);
+            // Some granted hits carry the area flag only on the stat set.
+            if has_ci(&set.implicit_stats, AREA_HIT)
+                && !has_ci(&set.ignored_stats, AREA_HIT)
+                && stats.get(AREA_HIT).is_none_or(|&v| v >= 0.)
+                && !has_ci(&skill_types, "Area")
+            {
+                skill_types.push("Area".into());
+            }
             range = BaseRange::read(&stats);
             if range.is_some() {
                 stats.retain(|id, _| BaseRange::channel(id).is_none());
-            } else if stats.keys().any(|id| BaseRange::channel(id).is_some()) {
+            } else if stats.keys().any(|id| BaseRange::channel(id).is_some())
+                || !has_ci(&set.skill_types, "Attack")
+            {
+                // Zero base_multiplier represents a 100% attack only for Attack grants.
                 deals_no_damage = true;
             }
             let mut slots = skill_slots(set, ge_lv, stats);
@@ -2470,10 +2707,6 @@ impl<'a> ResolveCtx<'a> {
             }
             self.emit_skill(id, set, slots, Some(PKT_MINION | PKT_SKILL_SRC));
         }
-        let skill_types = ge_set
-            .map(|s| s.skill_types.clone())
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| self.out.active_minion_skill_types.clone());
         let ml1 = pack
             .monster_levels
             .first()
@@ -2485,18 +2718,56 @@ impl<'a> ResolveCtx<'a> {
             deals_no_damage,
             ..crate::MinionSpec::from_variety(var, ml)
         };
+        if var
+            .granted_effects
+            .iter()
+            .any(|g| g == "PassiveTriggeredManaWaveWaterDjinn")
+            && let Some(wave) = pack.primary_skill_set("PassiveTriggeredManaWaveWaterDjinn")
+        {
+            let radius = wave.constant("active_skill_base_area_of_effect_radius");
+            let dur_ms = wave.constant("base_skill_effect_duration");
+            if radius > 0. && dur_ms > 0. {
+                spec.mana_wave = Some((radius, dur_ms));
+            }
+        }
         if let (Some(lv), Some(base)) = (ge_lv, range) {
-            let dmgs = std::array::from_fn(|i| {
-                (base.min[i] + base.max[i]) * 0.5 * (ml.minion_damage / ml1)
-            });
+            let scale = if scaled_by_gem_level {
+                1.0
+            } else {
+                ml.minion_damage / ml1
+            };
+            let dmgs = std::array::from_fn(|i| (base.min[i] + base.max[i]) * 0.5 * scale);
             spec.base_damage = dmgs.iter().sum();
             spec.base_damages = Some(dmgs);
             spec.base_aps = rate_from_ms(lv.cast_time_ms);
             spec.base_crit_pct = lv.spell_crit_chance.map_or(5.0, |bp| f64::from(bp) / 100.0);
             spec.damage_type = D::ALL.into_iter().find(|d| dmgs[d.idx()] > 0.0);
             spec.is_spell = base.source == TagMask::SPELL;
+        } else if deals_no_damage {
+            if let Some(lv) = ge_lv
+                && ge_set.is_some_and(|s| !has_ci(&s.skill_types, "Attack"))
+            {
+                spec.base_aps = if lv.cast_time_ms > 0 {
+                    rate_from_ms(lv.cast_time_ms)
+                } else {
+                    0.0
+                };
+            }
+            spec.is_spell = ge_set.is_some_and(|s| has_ci(&s.skill_types, "Spell"));
         } else {
-            spec.base_damage *= ge_lv.and_then(|lv| lv.attack_multiplier()).unwrap_or(1.);
+            if let Some(lv) = ge_lv {
+                spec.base_damage *= lv.attack_multiplier().unwrap_or(1.);
+                if lv.attack_time_ms > 0 {
+                    spec.base_aps = rate_from_ms(lv.attack_time_ms);
+                }
+                spec.base_aps *= (1.0 + f64::from(lv.attack_speed_multiplier) / 100.0).max(0.0);
+                if lv.added_attack_time_ms > 0 {
+                    spec.added_attack_time_ms = f64::from(lv.added_attack_time_ms);
+                }
+                if let Some(bp) = lv.attack_crit_chance.filter(|&bp| bp > 0) {
+                    spec.base_crit_pct = f64::from(bp) / 100.0;
+                }
+            }
             spec.damage_type = Some(D::Physical);
         }
         self.out.minion = Some(spec);
@@ -2505,22 +2776,20 @@ impl<'a> ResolveCtx<'a> {
     fn resolve_squire(&mut self) {
         let pack = self.pack;
         let sq_lvl = u16::from(self.out.level).saturating_sub(1).clamp(1, 100);
-        let ml = pack.monster_level(sq_lvl);
-        let var =
-            find_minion_variety(pack, "Metadata/Monsters/Companions/SquirePlayerSummoned").ok();
-        let life_mult = var.map_or(0.10, |v| f64::from(v.life_mult.max(0)) / 100.0);
-        let crit_bp = var.map_or(500.0, |v| f64::from(v.attack_crit_bp));
-        let base_str_life = pack
-            .find_skill_level("SquireCompanionPlayer", 0, 20)
-            .and_then(|r| {
-                r.level_stats
-                    .iter()
-                    .find_map(|(k, v)| (k == "additional_all_attributes").then(|| f64::from(*v)))
-            })
-            .unwrap_or(0.0)
-            * 2.0;
-        let base_life =
-            ml.map_or(500.0, |m| f64::from(m.ally_life.max(0)) * life_mult) + base_str_life;
+        let id = "SquireCompanionPlayer";
+        let variety = "Metadata/Monsters/Companions/SquirePlayerSummoned";
+        let Some(ml) = pack.monster_level(sq_lvl) else {
+            return self
+                .unsup
+                .log("squire", id, f64::from(sq_lvl), "unknown_monster_level");
+        };
+        let Ok(var) = find_minion_variety(pack, variety) else {
+            return self.unsup.log0("squire", variety, "unknown_minion_variety");
+        };
+        let Some(skill) = pack.primary_skill_set(id) else {
+            return self.unsup.log0("squire", id, "unknown_active_skill");
+        };
+        let base_life = (f64::from(ml.ally_life) * f64::from(var.life_mult) / 100.).floor();
         let is_main = self
             .out
             .skill_level
@@ -2531,7 +2800,9 @@ impl<'a> ResolveCtx<'a> {
             base_damage: 4.0,
             base_aps: 1.2,
             base_life,
-            base_crit_pct: crit_bp / 100.0,
+            base_crit_pct: f64::from(var.attack_crit_bp) / 100.,
+            life_to_toughness_pct: skill.constant(LIFE_TO_TOUGHNESS),
+            damage_taken_final_pct: skill.constant("active_skill_minion_damage_taken_+%_final"),
             base_elem_resist: 30.0,
             damage_type: Some(crate::types::DamageType::Physical),
             skill_types: vec![
@@ -2544,6 +2815,78 @@ impl<'a> ResolveCtx<'a> {
             is_squire: true,
             ..Default::default()
         });
+    }
+
+    fn activate_planted_standalone_banners(&mut self) {
+        let planted = self
+            .out
+            .scenario
+            .conditions
+            .contains(&crate::ConditionKey::BannerPlanted);
+        for (id, spec) in &self.out.standalone_banners {
+            if spec.is_legacy() {
+                continue;
+            }
+            let valid = self.out.meta_links.get(id).is_some_and(|(host, _)| {
+                is_meta_aura_link(self.pack, host, id)
+                    && self
+                        .pack
+                        .buff_set(id)
+                        .is_some_and(|(_, set)| has_ci(&set.skill_types, "Banner"))
+            });
+            let Some(level) = spec.level.filter(|&level| level > 0 && valid) else {
+                self.unsup.log0(
+                    format!("standalone_banner:{id}"),
+                    id,
+                    "invalid_standalone_banner",
+                );
+                continue;
+            };
+            if !planted {
+                continue;
+            }
+            let Some((_, buff_lv)) = self.out.active_buffs.iter_mut().find(|(b, _)| b == id) else {
+                self.unsup.log0(
+                    format!("standalone_banner:{id}"),
+                    id,
+                    "orphan_standalone_banner",
+                );
+                continue;
+            };
+            *buff_lv = level;
+            let is_main = self.out.skill_parent.is_none()
+                && self
+                    .out
+                    .skill_level
+                    .as_ref()
+                    .is_some_and(|(main_id, _)| main_id == id);
+            let was_main_meta_child = is_main && self.out.is_main_meta_child();
+            let was_detached_main = is_main && self.out.is_detached_from_meta();
+            self.out.meta_links.remove(id);
+            if was_detached_main {
+                self.out.skill_detached_from_meta = false;
+            } else if was_main_meta_child {
+                self.superseded_main_banner = true;
+                self.out.linked_supports.clear();
+                self.out.linked_support_levels.clear();
+                self.out.supports.clear();
+            }
+            self.out.active_buff_qualities.retain(|(b, _)| b != id);
+            if spec.quality > 0 {
+                self.out
+                    .active_buff_qualities
+                    .push((id.clone(), spec.quality));
+            }
+            if spec.corrupted {
+                self.out.corrupted_buffs.insert(id.clone());
+            } else {
+                self.out.corrupted_buffs.remove(id);
+            }
+            self.out.active_buff_supports.retain(|(b, _)| b != id);
+            self.out
+                .active_buff_supports
+                .extend(spec.supports.iter().cloned().map(|s| (id.clone(), s)));
+        }
     }
 
     fn main_support_host(&self) -> Option<&'a str> {
@@ -2683,6 +3026,9 @@ impl<'a> ResolveCtx<'a> {
         let (mm, mc) = eval_actor_rpn(&minion_types, &all_sets, true);
         let mask_of =
             |i: usize| (if pm[i] { PKT_PLAYER } else { 0 }) | (if mm[i] { PKT_MINION } else { 0 });
+        let active_count = (0..all_sets.len())
+            .filter(|&i| mask_of(i) != 0 && !pc[i] && !mc[i])
+            .count();
         // Final support types drive the hit context as well as sibling eligibility.
         for (i, set) in all_sets.iter().enumerate() {
             if pc[i] || mc[i] || !pm[i] {
@@ -2725,13 +3071,13 @@ impl<'a> ResolveCtx<'a> {
             kept.push(sup);
         }
         out.supports = kept;
-        let active_pack = self.out.active_minion.is_some()
+        let active_companion = self.out.active_minion.is_some()
             && self
                 .out
                 .skill_level
                 .as_ref()
                 .and_then(|(id, _)| pack.primary_skill_set(id))
-                .is_some_and(|s| s.pack_member.is_some());
+                .is_some_and(|s| s.pack_member.is_some() || is_single_companion(s));
         let mut scaled = Vec::new();
         for (i, (idx, sid, set, level)) in resolved_sets.into_iter().enumerate() {
             if pc[i] || mc[i] {
@@ -2765,10 +3111,10 @@ impl<'a> ResolveCtx<'a> {
                 fl(self.unsup, idx, &sid, 0.0, "empty_support_effect");
                 continue;
             }
-            if active_pack
-                && LocalBonuses::extract_pack_share(
-                    &mut self.pack_share.0,
-                    &mut self.pack_share.1,
+            if active_companion
+                && LocalBonuses::extract_companion_share(
+                    &mut self.companion_share.0,
+                    &mut self.companion_share.1,
                     set,
                     &mut slots,
                 )
@@ -2781,7 +3127,7 @@ impl<'a> ResolveCtx<'a> {
                     return true;
                 };
                 slot.stat_id = "supported_active_skill_gem_level_+".into();
-                all_sets.len() == required + 1
+                active_count == required + 1
             });
             if slots
                 .iter()
@@ -2836,7 +3182,10 @@ impl<'a> ResolveCtx<'a> {
 
     fn apply_link_level(&mut self, set: &crate::SkillStatSetRecord, row: &crate::SkillLevelRecord) {
         self.out.skill_cost_multiplier *= row.cost_factor();
-        if let Some((ms, uses)) = row.granted_cooldown(set) {
+        // Keep the longer cooldown when a trigger or support link grants a shorter one.
+        if let Some((ms, uses)) = row.granted_cooldown(set)
+            && self.out.skill_cooldown_ms.is_none_or(|cur| ms > cur)
+        {
             self.out.skill_cooldown_ms = Some(ms);
             self.out.skill_stored_uses = uses;
         }
@@ -2868,10 +3217,10 @@ impl<'a> ResolveCtx<'a> {
         grants_player_buff
     }
 
-    // A selected attack uses its main links. Other attacks enter only for an observed target state.
+    // An instance limit applies before the first pulse. Debuff settlement still requires an observed event.
     fn project_effect(&self, set: &crate::SkillStatSetRecord) -> bool {
         crate::calc::buffs::debuff_input(set).is_none_or(|v| {
-            self.out.scenario.vars.contains_key(&v)
+            (has_ci(&set.skill_types, "Limit") || self.out.scenario.vars.contains_key(&v))
                 && self
                     .out
                     .skill_level
@@ -2919,7 +3268,6 @@ impl<'a> ResolveCtx<'a> {
         let pack = self.pack;
         let bf = owner.effect_id.as_str();
         let has = |ty: &str| has_ci(&buff.skill_types, ty);
-        let count = sups.len();
         let sets: Vec<_> = sups.into_values().collect();
         let host = aura
             .map(|a| a.host)
@@ -2941,7 +3289,8 @@ impl<'a> ResolveCtx<'a> {
                 *active |= child;
             }
         }
-        let child = single_grant(pack, buff);
+        let count = eligible.iter().filter(|&&ok| ok).count();
+        let child = projected_grant(pack, buff);
         let child_links = child.map_or_default(|s| eval_actor_rpn(&s.skill_types, &sets, false).0);
         let selected_grant = self
             .out
@@ -2953,7 +3302,7 @@ impl<'a> ResolveCtx<'a> {
         let buff_part_damages = has_damaging_part(pack, buff);
         let child_part_damages = child.is_some_and(|c| has_damaging_part(pack, c));
         let lv_rec = self
-            .preview_buff_gem(owner, &sets, &eligible, group_gem)
+            .preview_buff_gem(owner, &sets, &eligible, &child_links, group_gem)
             .record(pack, &buff.effect_id, 0, base_lvl);
         let buff_has_cd = lv_rec.is_some_and(|lv| lv.cooldown_ms > 0);
         let child_has_cd = child
@@ -2977,6 +3326,28 @@ impl<'a> ResolveCtx<'a> {
             .detect_charged_mark(buff, &sets, &eligible, pack)
             .map_or_default(|cm| eval_actor_rpn(&cm.skill_types, &sets, false).0);
         let distance = self.out.scenario.enemy_distance.is_some();
+        let has_martial = self.out.weapons.iter().any(|w| {
+            crate::calc::weapon_context(self.out, w.slot)
+                .matches(TagMask::MARTIAL_WEAPON, TagMask::NONE)
+        });
+        let can_hit = |s: &crate::SkillStatSetRecord| {
+            has_ci(&s.skill_types, "Hit")
+                && !is_no_dmg_set(Some(s))
+                && (!has_ci(&s.skill_types, "ShieldSkill") || self.out.has_shield())
+                && (!has_ci(&s.skill_types, "Attack")
+                    || has_ci(&s.skill_types, "NonWeaponAttack")
+                    || has_martial)
+        };
+        let has_any_cost = |s: &crate::SkillStatSetRecord| {
+            pack.skill_level_slice(&s.effect_id, 0)
+                .iter()
+                .any(crate::SkillLevelRecord::has_cost)
+        };
+        let parent_mark_cost_only = granted_mark
+            && has_ci(&buff.skill_types, "Triggered")
+            && has_ci(&buff.skill_types, "InbuiltTrigger")
+            && !has_any_cost(buff)
+            && has_any_cost(owner);
         for (i, (set, eligible)) in sets.into_iter().zip(eligible).enumerate() {
             // Only links applicable to the mark affect this projection of the attack.
             if granted_mark && !eligible {
@@ -2990,23 +3361,50 @@ impl<'a> ResolveCtx<'a> {
                 self.unsup.log0(instance, sup, "empty_support_effect");
                 continue;
             }
+            if parent_mark_cost_only && LocalBonuses::is_cost_only_slots(self.registry, &slots) {
+                continue;
+            }
             let before_n = slots.len();
             if eligible {
                 bonus.local.bind_pairs(buff, set, &mut slots);
             }
-            let mut buff_bound = slots.len() < before_n;
+            let mut buff_flags = SupportBindings::default();
+            if slots.len() < before_n {
+                buff_flags.direct = true;
+            }
             let after_buff_pairs = slots.len();
+            let child_ok = child_links.get(i).copied().unwrap_or(false);
             if !slots.is_empty()
                 && let Some((child, local)) = &mut bonus.granted
-                && child_links[i]
+                && child_ok
             {
                 local.bind_pairs(child, set, &mut slots);
             }
-            let mut child_bound = slots.len() < after_buff_pairs;
+            let mut child_flags = SupportBindings::default();
+            if slots.len() < after_buff_pairs {
+                child_flags.direct = true;
+            }
             let on_charged = charged_ok.get(i).copied().unwrap_or(false);
             let shock_buff_ok =
                 on_charged && is_shock_window_player_buff(self.registry, set, &slots);
-            let player_ok = eligible || host.as_ref().is_some_and(|ok| ok[i]) || shock_buff_ok;
+            let hit_buff_support = has_ci(&set.allowed_skill_types, "Hit");
+            let child_player_ok = child.is_some_and(|s| {
+                child_ok
+                    && if hit_buff_support {
+                        can_hit(s)
+                    } else {
+                        sup != "SupportArcaneSurgePlayer" || has_any_cost(s)
+                    }
+            });
+            let player_ok = if sup == "SupportBrittleArmourPlayer" {
+                // Both grants affect subsequent hits against the enemy, including other skills.
+                eligible && can_hit(buff) || child.is_some_and(|s| child_ok && can_hit(s))
+            } else {
+                eligible
+                    || host.as_ref().is_some_and(|ok| ok[i])
+                    || shock_buff_ok
+                    || child_player_ok
+            };
             let mut player = Vec::new();
             let mut pending = Vec::new();
             for slot in slots {
@@ -3014,37 +3412,34 @@ impl<'a> ResolveCtx<'a> {
                 if v == 0.0 {
                     continue;
                 }
-                let bind = |local: &mut LocalBonuses, target| {
-                    local.bind(
-                        &slot,
-                        target,
-                        self.registry,
-                        pack,
-                        Some((&instance, distance)),
-                    )
-                };
                 if self.registry.grants_player_buff(id) && player_ok {
                     player.push(slot);
-                    buff_bound = true;
+                    if eligible || !child_ok {
+                        buff_flags.direct = true;
+                    } else {
+                        child_flags.direct = true;
+                    }
                 } else if id == "curse_effect_+%" && eligible && has("AppliesCurse") {
                     bonus.curse += v;
-                    buff_bound = true;
+                    buff_flags.direct = true;
                 } else if id == "aura_effect_+%" && eligible && (has("Aura") || has("Banner")) {
                     bonus.aura += v;
-                    buff_bound = true;
+                    buff_flags.direct = true;
+                } else if id == "offering_spells_effect_+%" && eligible && has("Offering") {
+                    bonus.offering += v;
+                    buff_flags.direct = true;
                 } else if id == "support_buffed_heralds_buff_effect_+%_final"
                     && eligible
                     && has("Herald")
                 {
                     bonus.herald_mult *= (1.0 + v / 100.0).max(0.0);
-                    buff_bound = true;
+                    buff_flags.direct = true;
                 } else if id == "skill_reserves_X_life_permyriad_per_spirit_instead_of_spirit"
                     && self.has_life_reserved_link(bf, sup)
-                    || eligible
-                        && (bonus
+                    || (eligible || child_ok)
+                        && bonus
                             .gem
-                            .add_support_stat(self.registry, id, v, owner, count)
-                            || bind(&mut bonus.local, buff))
+                            .add_support_stat(self.registry, id, v, owner, count, !eligible)
                     || !eligible
                         && on_charged
                         && bonus.local.bind_charged_mark_exposure(
@@ -3055,36 +3450,61 @@ impl<'a> ResolveCtx<'a> {
                             (&instance, distance),
                         )
                 {
-                    buff_bound = true;
-                } else if let Some((child, local)) = &mut bonus.granted
-                    && child_links[i]
-                    && bind(local, child)
-                {
-                    child_bound = true;
+                    if eligible || on_charged || !child_ok {
+                        buff_flags.direct = true;
+                    } else {
+                        child_flags.direct = true;
+                    }
                 } else {
-                    pending.push(slot);
+                    let link = (instance.as_str(), distance);
+                    let bound = eligible
+                        && buff_flags.bind(
+                            &mut bonus.local,
+                            &slot,
+                            buff,
+                            self.registry,
+                            pack,
+                            link,
+                        )
+                        || child_ok
+                            && bonus.granted.as_mut().is_some_and(|(child, local)| {
+                                child_flags.bind(local, &slot, child, self.registry, pack, link)
+                            });
+                    if !bound {
+                        pending.push(slot);
+                    }
                 }
+            }
+            buff_flags.finish_costs(&mut bonus.local, &instance);
+            if let Some((_, local)) = &mut bonus.granted {
+                child_flags.finish_costs(local, &instance);
             }
             let player_bound = !player.is_empty();
             let child_damages = damaging_grants.iter().any(|links| links[i]);
             for slot in pending {
-                let bound_inert = (shock_buff_ok
+                let bound_inert = shock_buff_ok
                     && player_bound
-                    && bonus.local.bind_charged_mark_shock_inert(&slot))
-                    || (eligible
-                        && buff_bound
-                        && !buff_part_damages
-                        && !child_damages
-                        && bonus
-                            .local
-                            .bind_companion_inert(&slot, buff, self.registry, pack))
-                    || bonus.granted.as_mut().is_some_and(|(child, local)| {
-                        child_links[i]
-                            && child_bound
-                            && !child_part_damages
-                            && !child_damages
-                            && local.bind_companion_inert(&slot, child, self.registry, pack)
-                    });
+                    && bonus.local.bind_charged_mark_shock_inert(&slot)
+                    || eligible
+                        && buff_flags.bind_companion(
+                            &mut bonus.local,
+                            &slot,
+                            buff,
+                            self.registry,
+                            pack,
+                            (&instance, buff_part_damages || child_damages),
+                        )
+                    || child_ok
+                        && bonus.granted.as_mut().is_some_and(|(child, local)| {
+                            child_flags.bind_companion(
+                                local,
+                                &slot,
+                                child,
+                                self.registry,
+                                pack,
+                                (&instance, child_part_damages || child_damages),
+                            )
+                        });
                 if !bound_inert {
                     self.unsup.unbound(
                         instance.clone(),
@@ -3106,18 +3526,27 @@ impl<'a> ResolveCtx<'a> {
         owner: &crate::SkillStatSetRecord,
         sets: &[&crate::SkillStatSetRecord],
         eligible: &[bool],
+        child_links: &[bool],
         group_gem: Option<gems::Bonus>,
     ) -> gems::Bonus {
         let mut gem = group_gem.unwrap_or_default();
-        let count = sets.len();
-        for (set, &ok) in sets.iter().zip(eligible) {
-            if !ok {
+        let count = eligible.iter().filter(|&&ok| ok).count();
+        for (i, (set, &ok)) in sets.iter().zip(eligible).enumerate() {
+            let child_ok = child_links.get(i).copied().unwrap_or(false);
+            if !ok && !child_ok {
                 continue;
             }
             let level = self.pack.skill_level_slice(&set.effect_id, 0).first();
             for slot in collect_skill_slots(set, level) {
                 if slot.value != 0.0 && !self.registry.grants_player_buff(&slot.stat_id) {
-                    gem.add_support_stat(self.registry, &slot.stat_id, slot.value, owner, count);
+                    gem.add_support_stat(
+                        self.registry,
+                        &slot.stat_id,
+                        slot.value,
+                        owner,
+                        count,
+                        !ok,
+                    );
                 }
             }
         }
@@ -3153,17 +3582,25 @@ impl<'a> ResolveCtx<'a> {
 
     fn resolve_active_buffs(
         &mut self,
-        gems: &gems::Bonuses,
+        mut gems: gems::Bonuses<'a>,
         global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
     ) -> Vec<BuffInput> {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
         // Consume banner effect modifiers even when no banner buff is active.
-        let [gen_b, def_b, war_b, dread_b, banner_res_all] = self.strip_sums([
+        let [
+            gen_b,
+            def_b,
+            war_b,
+            dread_b,
+            banner_res_all,
+            banner_life_regen,
+        ] = self.strip_sums([
             "banner_aura_effect_+%",
             "defiance_banner_aura_effect_+%",
             "war_banner_aura_effect_+%",
             "dread_banner_aura_effect_+%",
             "base_banner_resist_all_elements_%_to_apply",
+            "base_banner_life_regeneration_rate_per_minute_%_to_apply",
         ]);
         let mut buffs = Vec::new();
         let detached_main_refractive = self.take_main_banner_refractive(global_supports);
@@ -3179,11 +3616,15 @@ impl<'a> ResolveCtx<'a> {
         let pack = self.pack;
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
         let mut links = self.buff_links();
+        self.apply_meta_supports(&mut gems, &links);
         let mut seen = BTreeMap::new();
         let mut curse_count = 0;
         let mut legacy_banner_active = false;
         let mut main_legacy_active = false;
-        let mut max_banner_pct = None::<f64>;
+        let conditions = &self.out.scenario.conditions;
+        let nearby = self.out.minion.is_some()
+            && (conditions.contains(&C::HasAllyInPresence)
+                || conditions.contains(&C::CompanionInPresence));
         let mut refractive = RefractivePlating::default();
         let mut qual_map = BTreeMap::new();
         for (id, q) in &self.out.active_buff_qualities {
@@ -3211,6 +3652,20 @@ impl<'a> ResolveCtx<'a> {
         } else {
             0.0
         };
+        let has_offering = self
+            .out
+            .active_buffs
+            .iter()
+            .any(|(e, _)| BuffInput::is_offering(e));
+        let offering_eff = if has_offering {
+            self.strip_sum("offering_spells_effect_+%")
+        } else {
+            0.0
+        };
+        let has_pack_buff = self.out.active_buffs.iter().any(|(e, _)| {
+            pack.primary_skill_set(e)
+                .is_some_and(|s| s.pack_member.is_some())
+        });
         let has_orphan_meta = self
             .out
             .meta_links
@@ -3298,6 +3753,7 @@ impl<'a> ResolveCtx<'a> {
             let sups = links.remove(eff.as_str()).unwrap_or_default();
             // Projected primary gems already carry their effective level and quality.
             let projected = !self.out.is_detached_from_meta()
+                && !self.superseded_main_banner
                 && self.out.skill_parent.is_none()
                 && (owner.projects_buff() || self.out.meta_links.contains_key(&eff))
                 && self
@@ -3378,6 +3834,16 @@ impl<'a> ResolveCtx<'a> {
                 eff_aura += local;
                 self.out.resolved_slots += usize::from(local != 0.);
             }
+            let planted_standalone = banner_planted
+                && self
+                    .out
+                    .standalone_banners
+                    .get(&eff)
+                    .is_some_and(crate::StandaloneBanner::is_legacy);
+            // A planted banner can be distant. Presence only locates allies relative to the caster.
+            let shared = nearby
+                && ((legacy.is_some() && !planted_standalone)
+                    || (is_aura && has_ci(&ss.skill_types, "AffectsPresence")));
             let buff_pct = if is_banner && !inactive_banner {
                 let spec = [
                     ("base_skill_buff_armour_evasion_+%_final_to_apply", def_b),
@@ -3390,15 +3856,20 @@ impl<'a> ResolveCtx<'a> {
                 .into_iter()
                 .find_map(|(k, v)| lv_rec.level_stats.iter().any(|(s, _)| s == k).then_some(v))
                 .unwrap_or(0.0);
-                let legacy_mult =
-                    legacy.map_or(1., |(_, aura_pen, _)| (1. + aura_pen / 100.).max(0.));
-                let m = (100. + eff_aura + gen_b + spec).max(0.) * legacy_mult;
-                max_banner_pct = Some(max_banner_pct.map_or(m, |c| c.max(m)));
-                m
+                // When a standalone copy of the same banner is also planted, its unpenalized
+                // aura supersedes Enduring Legacy's reduced-magnitude copy (same banner never stacks).
+                let legacy_mult = if planted_standalone {
+                    1.
+                } else {
+                    legacy.map_or(1., |(_, aura_pen, _)| (1. + aura_pen / 100.).max(0.))
+                };
+                (100. + eff_aura + gen_b + spec).max(0.) * legacy_mult
             } else if is_aura {
                 (100. + eff_aura).max(0.)
             } else if is_herald {
                 100. * bonus.herald_mult
+            } else if BuffInput::is_offering(&ss.effect_id) {
+                (100. + offering_eff + bonus.offering).max(0.)
             } else {
                 100.
             };
@@ -3410,6 +3881,7 @@ impl<'a> ResolveCtx<'a> {
                 }
             };
             let mut slots = Vec::new();
+            let mut shared_slots = Vec::new();
             // A single support may appear on every child of the same meta gem.
             let host = aura
                 .as_ref()
@@ -3432,6 +3904,9 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut local = bonus.local;
+            if BuffInput::is_offering(&ss.effect_id) {
+                local.offering_effect_pct = buff_pct;
+            }
             if has_ci(&owner.skill_types, "HasReservation") {
                 local.reservation = Some(reservation::tags(&owner.skill_types));
             }
@@ -3456,9 +3931,9 @@ impl<'a> ResolveCtx<'a> {
                         .skill_level
                         .as_ref()
                         .is_some_and(|(id, _)| id == &eff);
-                if is_active_pack && self.pack_share.0 > 0. && local.share == 0. {
-                    local.share = self.pack_share.0;
-                    local.recoup = self.pack_share.1;
+                if is_active_pack && self.companion_share.0 > 0. && local.share == 0. {
+                    local.share = self.companion_share.0;
+                    local.recoup = self.companion_share.1;
                 }
                 let key = "active_skill_minion_life_+%_final";
                 if let Some(value) = all_stats.remove(key) {
@@ -3475,7 +3950,9 @@ impl<'a> ResolveCtx<'a> {
                     }
                 }
             }
-            if let Some((_, _, area_pen)) = legacy {
+            if let Some((_, _, area_pen)) = legacy
+                && !planted_standalone
+            {
                 local.bind(
                     &global_slot("enduring_legacy_banner_area_of_effect_+%_final", area_pen),
                     ss,
@@ -3540,6 +4017,23 @@ impl<'a> ResolveCtx<'a> {
             if inactive_banner {
                 continue;
             }
+            // Each distinct banner grants its own whole passive values before they stack.
+            if is_banner {
+                let grants = if shared {
+                    &mut shared_slots
+                } else {
+                    &mut slots
+                };
+                for (id, base) in [
+                    ("base_resist_all_elements_%", banner_res_all),
+                    ("life_regeneration_rate_per_minute_%", banner_life_regen),
+                ] {
+                    let amount = (base * buff_pct / 100.).floor();
+                    if amount > 0. {
+                        grants.push(global_slot(id, amount));
+                    }
+                }
+            }
             let target = &mut self.out.scenario;
             if is_curse {
                 if !curse_applies {
@@ -3570,13 +4064,54 @@ impl<'a> ResolveCtx<'a> {
                         damage_known,
                     );
                 } else if let Some(body) = body {
-                    if let Some(dst) = buff_grant(self.registry, body, is_banner) {
-                        slots.push(global_slot(dst, scale(val)));
-                    } else {
+                    let Some(dst) = buff_grant(self.registry, body, is_banner) else {
                         u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
-                    }
+                        continue;
+                    };
+                    let resist = matches!(
+                        body,
+                        "fire_damage_resistance_%"
+                            | "cold_damage_resistance_%"
+                            | "lightning_damage_resistance_%"
+                            | "additional_maximum_all_elemental_resistances_%"
+                    );
+                    let defensive = resist || body == "ailment_threshold_+%_final";
+                    let amount = if (is_banner || is_aura) && defensive && val > 0. {
+                        (val * buff_pct / 100.).round()
+                    } else {
+                        scale(val)
+                    };
+                    let grants = if shared && resist {
+                        &mut shared_slots
+                    } else {
+                        &mut slots
+                    };
+                    grants.push(global_slot(dst, amount));
                 } else if let Some(slot) = target.buff_slot(sid, scale(val)) {
                     slots.push(slot);
+                } else if BuffInput::is_offering(&ss.effect_id) {
+                    match sid {
+                        "pain_offering_damage_+%" => {
+                            slots.push(global_slot("minion_damage_+%", scale(val)));
+                        }
+                        "pain_offering_attack_and_cast_speed_+%" => {
+                            slots.push(global_slot("minion_attack_and_cast_speed_+%", scale(val)));
+                        }
+                        "power_offering_buff_spell_damage_+%" => {
+                            slots.push(global_slot("spell_damage_+%", scale(val)));
+                        }
+                        "bone_offering_damage_taken_+%_final" => {
+                            if self.out.minion.is_some() || has_pack_buff {
+                                slots.push(global_slot(sid, scale(val)));
+                            } else {
+                                self.out.resolved_slots += 1;
+                            }
+                        }
+                        _ if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) => {
+                            u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
+                        }
+                        _ => {}
+                    }
                 } else if matches!(
                     self.registry.single_ops(sid).as_deref(),
                     Some([crate::EffectOp::NoCombatEffect])
@@ -3596,6 +4131,14 @@ impl<'a> ResolveCtx<'a> {
                 } else if !IGNORED_BUFF_STATS.split('|').any(|k| k == sid) {
                     u.unbound(inst.clone(), sid, val, "unmodeled_buff_stat");
                 }
+            }
+            if !shared_slots.is_empty() {
+                self.emit_skill(
+                    format!("{inst}:nearby"),
+                    ss,
+                    shared_slots,
+                    Some(PKT_PLAYER | PKT_MINION),
+                );
             }
             self.emit_skill(inst, ss, slots, Some(PKT_PLAYER));
         }
@@ -3632,28 +4175,6 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         refractive.emit(self);
-        if let Some(pct) = max_banner_pct {
-            let res = (banner_res_all * pct / 100.).floor();
-            if res > 0.0 {
-                let dom = SourceDomain::Skill {
-                    effect_id: "BannerResistAll".into(),
-                    set_id: "primary".into(),
-                };
-                let s = vec![global_slot("base_resist_all_elements_%", res)];
-                self.emit("active_buff:banner_resist_all".into(), dom, s, None);
-            }
-            let banner_life_regen =
-                self.strip_sum("base_banner_life_regeneration_rate_per_minute_%_to_apply");
-            let regen = (banner_life_regen * pct / 100.).floor();
-            if regen > 0.0 {
-                let dom = SourceDomain::Skill {
-                    effect_id: "BannerLifeRegen".into(),
-                    set_id: "primary".into(),
-                };
-                let s = vec![global_slot("life_regeneration_rate_per_minute_%", regen)];
-                self.emit("active_buff:banner_life_regen".into(), dom, s, None);
-            }
-        }
         buffs
     }
 

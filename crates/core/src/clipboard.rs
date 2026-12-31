@@ -201,7 +201,40 @@ impl ClipboardDecoder {
         slot: SlotKind,
     ) -> LineDecode {
         // A single physical line may already contain a flattened description.
-        self.decode_with(raw_line, locale.into(), slot, self.by_lines.values())
+        let locale = locale.into();
+        let result = self.decode_with(raw_line, locale, slot, self.by_lines.values());
+        if !matches!(result, LineDecode::Unmatched { .. })
+            || !matches!(slot, SlotKind::Flask | SlotKind::Charm)
+            || locale.is_some_and(|lang| lang != LocaleCode::ZhCn)
+            || !raw_line.contains("充能")
+        {
+            return result;
+        }
+        // The China share uses 充能 where the locked flask templates say 能量球.
+        // Only accept an exact local charge roll, never an actor charge modifier.
+        let alias = raw_line
+            .replace("一点充能", "一个能量球")
+            .replace(" 点充能", " 个能量球")
+            .replace("充能上限", "能量球上限")
+            .replace("消耗全部充能", "消耗全部能量球");
+        if alias == raw_line {
+            return result;
+        }
+        let decoded =
+            self.decode_with(&alias, Some(LocaleCode::ZhCn), slot, self.by_lines.values());
+        if let LineDecode::Resolved(c) = &decoded
+            && let [id] = c.stat_ids.as_slice()
+            && matches!(
+                id.as_str(),
+                "local_max_charges_+%"
+                    | "local_%_chance_to_gain_flask_charge_on_kill"
+                    | "unique_local_flask_gain_x_charges_for_each_%_of_maximum_life_spent_on_upfront_skill_costs"
+                    | "unique_local_flask_consumes_all_charges_on_use_to_grant_bloodwell_for_x_seconds"
+            )
+        {
+            return decoded;
+        }
+        result
     }
 
     fn decode_with<'a>(
@@ -271,8 +304,10 @@ impl ClipboardDecoder {
         }
         if matches.len() > 1 {
             // A sign can distinguish a bonus from an override even before we know the slot.
-            // Keep every tie in source order. Armour prefers local defences over global stats.
+            // Keep every tie in source order. Armour prefers local defences over global stats;
+            // non-armour slots never prefer armour-local defence channels (e.g. `local_ward`).
             let signed = norm.contains('+');
+            let annotated = keywords(raw_line).next().is_some();
             let priority = |c: &DecodeCandidate| {
                 const DEFENCES: &str =
                     "armour|evasion|energy_shield|physical_damage_reduction_rating|block|ward";
@@ -281,16 +316,28 @@ impl ClipboardDecoder {
                     && c.stat_ids
                         .iter()
                         .all(|id| DEFENCES.split('|').any(|k| id.contains(k)));
+                let armour_local = c.any_local
+                    && c.stat_ids
+                        .iter()
+                        .all(|id| crate::resolve::equipment::channels(id).is_some());
                 let fits = match slot {
                     SlotKind::Unknown => false,
-                    s if s.is_weapon() => c.any_local,
+                    s if s.is_weapon() => c.any_local && !armour_local,
                     SlotKind::Charm | SlotKind::Flask => c
                         .stat_ids
                         .iter()
                         .all(|id| id.contains("charm") == (slot == SlotKind::Charm)),
                     _ => !c.any_local,
                 };
-                (signed && c.template.contains(":+"), local_defence, fits)
+                (
+                    signed && c.template.contains(":+"),
+                    local_defence,
+                    slot == SlotKind::Unknown || slot.is_armour_or_shield() || !armour_local,
+                    fits,
+                    slot == SlotKind::Flask
+                        && c.stat_ids.iter().all(|id| id.contains("local_flask_")),
+                    annotated && keywords(raw_line).eq(keywords(&c.template)),
+                )
             };
             let best = matches.iter().map(priority).max().unwrap();
             matches.retain(|c| priority(c) == best);
@@ -482,6 +529,14 @@ fn condition_matches(token: &str, value: f64) -> bool {
         }
         _ => !token.parse::<f64>().is_ok_and(|n| (value - n).abs() > 1e-9),
     }
+}
+
+// A signed roll and a fixed override can render identically after stripping markup.
+fn keywords(text: &str) -> impl Iterator<Item = &str> {
+    text.split('[')
+        .skip(1)
+        .filter_map(|s| s.split_once(']').map(|(key, _)| key))
+        .filter(|s| s.contains('|'))
 }
 
 /// Strips PoE2 bracket annotations like `[Attack]` or `[Armour|Physical]` -> visible label,

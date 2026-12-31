@@ -4,13 +4,15 @@ use super::{
 };
 use crate::pack::Affinities;
 
-fn bounds(rules: &Affinities, packet: &SourcePacket) -> [u32; 2] {
+fn bounds(rules: &Affinities, packet: &SourcePacket, required: u32) -> [u32; 2] {
+    // Check both tags on one modifier before combining different lines from the same item.
+    let eligible = |mask: u32| if mask & required == required { mask } else { 0 };
     if let Some(tags) = &packet.provenance.mod_tags {
         let mask = tags
             .split(',')
             .filter_map(|s| rules.tags.get(s.trim()))
             .fold(0, |a, b| a | b);
-        return [mask; 2];
+        return [eligible(mask); 2];
     }
     packet
         .slots
@@ -24,7 +26,9 @@ fn bounds(rules: &Affinities, packet: &SourcePacket) -> [u32; 2] {
                 .copied()
                 .reduce(|[a, b], [c, d]| [a & c, b | d]),
         })
-        .fold([0; 2], |[a, b], [lo, hi]| [a | lo, b | hi])
+        .fold([0; 2], |[a, b], [lo, hi]| {
+            [a | eligible(lo), b | eligible(hi)]
+        })
 }
 
 #[derive(Default)]
@@ -46,7 +50,7 @@ impl Equipped {
 }
 
 impl ResolveCtx<'_> {
-    fn equipped_tags(&self) -> Vec<Equipped> {
+    fn equipped_tags(&self, required: u32) -> Vec<Equipped> {
         let mut equipped = BTreeMap::new();
         for (slot, id) in &self.out.equipped_bases {
             if !matches!(slot, S::Flask | S::Charm | S::Jewel | S::Unknown)
@@ -64,13 +68,74 @@ impl ResolveCtx<'_> {
             if let Some(piece) = equipped.get_mut(&key)
                 && !p.instance_id.is_squire()
             {
-                let [lo, hi] = bounds(&self.pack.affinities, p);
+                let [lo, hi] = bounds(&self.pack.affinities, p, required);
                 let item = piece.tags.entry(src.ring).or_default();
                 item[0] |= lo;
                 item[1] |= hi;
             }
         }
         equipped.into_values().collect()
+    }
+
+    pub(super) fn resolve_resistance_mod_counts(&mut self) {
+        let tags = &self.pack.affinities.tags;
+        let Some(&resistance) = tags.get("resistance") else {
+            return;
+        };
+        let pair = |slot: &crate::StatSlot| match slot.stat_id.as_str() {
+            _ if slot.is_local => None,
+            "cold_and_lightning_resist_+_per_equipped_item_with_a_fire_resistance_mod" => {
+                Some(("fire", "cold_and_lightning_damage_resistance_%"))
+            }
+            "fire_and_lightning_resist_+_per_equipped_item_with_a_cold_resistance_mod" => {
+                Some(("cold", "fire_and_lightning_damage_resistance_%"))
+            }
+            "fire_and_cold_resist_+_per_equipped_item_with_a_lightning_resistance_mod" => {
+                Some(("lightning", "fire_and_cold_damage_resistance_%"))
+            }
+            _ => None,
+        };
+        let applies =
+            |p: &SourcePacket| p.domain.slot() == S::Jewellery && !p.instance_id.is_squire();
+        if !self
+            .out
+            .packets
+            .iter()
+            .filter(|p| applies(p))
+            .flat_map(|p| &p.slots)
+            .any(|s| pair(s).is_some())
+        {
+            return;
+        }
+        let equipped = self.equipped_tags(resistance);
+        for packet in self.out.packets.iter_mut().filter(|p| applies(p)) {
+            packet.slots.retain_mut(|s| {
+                let Some((element, grant)) = pair(s) else {
+                    return true;
+                };
+                let Some(&tag) = tags.get(element) else {
+                    return true;
+                };
+                let count = |idx| {
+                    equipped
+                        .iter()
+                        .map(|piece| piece.count(tag, idx))
+                        .sum::<usize>()
+                };
+                let n = count(0);
+                if n != count(1) {
+                    self.unsup.log(
+                        &packet.instance_id.0,
+                        &s.stat_id,
+                        s.value,
+                        "ambiguous_affinity_tags",
+                    );
+                    return false;
+                }
+                *s = global_slot(grant, s.value * n as f64);
+                true
+            });
+        }
     }
 
     pub(super) fn resolve_affinities(&mut self) {
@@ -96,7 +161,7 @@ impl ResolveCtx<'_> {
         if selected.is_empty() {
             return;
         }
-        let equipped = self.equipped_tags();
+        let equipped = self.equipped_tags(0);
         let b = &mut self.out;
         b.packets.retain_mut(|p| {
             if !is_player_jewel(p) || p.slots.is_empty() {

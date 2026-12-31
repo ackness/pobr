@@ -94,7 +94,10 @@ if (isMainThread) {
           combined_dps: 1234, max_life: 987, melee_range: 17, chaos_res: -25,
           flask_duration_mult: 100, charm_utility_mult: 0, charm_mana_recovery: 0,
         },
-        coverage_gate: { unsupported, excluded, ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
+        coverage_gate: {
+          unsupported, excluded,
+          inactive: links ? [{ instance_id: "ring", stat_id: "shade_duration_+%", value: 10, reason: "no_active_shade" }] : [],
+          ambiguous: ["unknown"], modeled_slots: 0, no_combat_slots: 0 },
         active_skill_stats: {}, trigger_rates: {},
       });
     },
@@ -290,6 +293,7 @@ if (isMainThread) {
           ["calcs.filterLive", 1],
           ["calcs.filterComplex", 1],
           ["calcs.filterDeferred", 2],
+          ["results.inactiveSlots", 1],
         ] as const) {
           await clickMain(`${en[filter]} (${count})`);
           expect(queryAll("main tbody tr")).toHaveLength(count);

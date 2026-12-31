@@ -183,6 +183,28 @@ fn e2_domain1_item_subset_meets_95pct_real_coverage_and_csd_disambiguates() {
         assert_eq!(c.any_local, slot == WeaponMain);
         assert_eq!(c.slots[0].value, raw);
     }
+    let unknown_ward = DECODER.decode_line(
+        "+300 to maximum Runic Ward",
+        LocaleCode::En,
+        SlotKind::Unknown,
+    );
+    assert_matches!(unknown_ward, LineDecode::Ambiguous { ref candidates, .. } if candidates.len() >= 2);
+    for (slot, stat, is_local) in [
+        (SlotKind::WeaponMain, "base_maximum_ward", false),
+        (SlotKind::WeaponOff, "base_maximum_ward", false),
+        (Jewellery, "base_maximum_ward", false),
+        (SlotKind::Armour, "local_ward", true),
+        (SlotKind::Shield, "local_ward", true),
+    ] {
+        let LineDecode::Resolved(c) =
+            DECODER.decode_line("+300 to maximum Runic Ward", LocaleCode::En, slot)
+        else {
+            panic!("expected unique ward decode for {slot:?}");
+        };
+        assert_eq!(c.stat_ids, [stat]);
+        assert_eq!(c.any_local, is_local);
+        assert_eq!(c.slots[0].value, 300.);
+    }
     let line = "Hitting a Bleeding target Ruptures 1 second of Bleeding, reduced by 25% while dual wielding";
     let LineDecode::Resolved(c) = DECODER.decode_line(line, LocaleCode::En, Jewellery) else {
         panic!("expected two independently scaled stats");
@@ -1037,6 +1059,131 @@ Implicits: 0
         &[MainHandAvgHit],
     ));
     common::approx(open.skill_use["freeze_on_hit_pct"], 100.0);
+}
+
+#[test]
+fn runeseekers_call_legacy_pob_and_web_scaling_and_empty_sockets() {
+    use pobr_core::{
+        Augments, BuildSpec, ConditionKey, MetricId::*, Provenance, SourceDomain, SourcePacket,
+        build_export::encode_pob_xml, import_build_code,
+    };
+
+    let pack = load_pack();
+    let decoder = &*DECODER;
+    const WAND: &str = "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWandUnique2VerisiumUnique1";
+
+    let import_slot = |slot_name: &str, raw: &str| {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="90" className="Witch"/><Tree activeSpec="1"><Spec treeVersion="0_1" nodes=""/></Tree><Items activeItemSet="1"><Item id="1">{raw}</Item><ItemSet id="1"><Slot name="{slot_name}" itemId="1"/></ItemSet></Items></PathOfBuilding2>"#
+        );
+        import_build_code(&encode_pob_xml(&xml).unwrap(), Some(&pack), Some(decoder)).unwrap()
+    };
+
+    // Per-rune truncation gives 5 * floor(18 * 2.65), not floor(90 * 2.65).
+    for displayed_fire in [90, 235, 238] {
+        let raw = format!(
+            r#"Rarity: UNIQUE
+Runeseeker's Call
+Runemastered Runic Fork
+Sockets: S S S S S S
+Rune: Legacy of Runeseeker's Call
+{}Implicits: 4
+{{enchant}}{{rune}}65% increased effect of Socketed Runes
+{{enchant}}{{rune}}Gain {displayed_fire}% of Damage as Extra Fire Damage
+{{enchant}}{{rune}}Bonded: +265 to maximum Mana
+{{enchant}}{{rune}}Bonded: 395% increased Ignite Magnitude
+Only Runes can be Socketed in this item
+100% increased effect of Socketed Runes"#,
+            "Rune: Perfect Desert Rune\n".repeat(5)
+        );
+        let imp = import_slot("Weapon 1", &raw);
+        if displayed_fire == 238 {
+            let r = common::eval_pack(&pack, imp.build, &[MaxMana]);
+            common::assert_reason(&r, "unverified_socket_grants");
+            assert!(
+                r.coverage_gate
+                    .unsupported
+                    .iter()
+                    .any(|u| u.stat_id == "local_rune_effect_+%")
+            );
+            continue;
+        }
+        assert!(
+            imp.build.import_unsupported.is_empty(),
+            "{:?}",
+            imp.build.import_unsupported
+        );
+        let fire = imp
+            .build
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .find(|s| s.stat_id == "non_skill_base_all_damage_%_to_gain_as_fire")
+            .expect("scaled fire gain slot");
+        common::approx(fire.value, 235.);
+        let base_r = common::checked(common::eval_pack(&pack, imp.build.clone(), &[MaxMana]));
+        let mut rt: BuildSpec =
+            serde_json::from_str(&serde_json::to_string(&imp.build).unwrap()).unwrap();
+        rt.scenario.conditions.insert(ConditionKey::Bonded);
+        let bonded_r = common::checked(common::eval_pack(&pack, rt, &[MaxMana]));
+        common::approx(bonded_r.metrics[&MaxMana] - base_r.metrics[&MaxMana], 265.);
+    }
+
+    // No explicit item effect. The socket alone grants 65%.
+    for spell_dmg in [60., 99.] {
+        let mut aug = Augments::default();
+        aug.names = vec![
+            "Legacy of Runeseeker's Call".into(),
+            "Perfect Iron Rune".into(),
+        ];
+        let mut web = BuildSpec {
+            equipped_bases: vec![(SlotKind::WeaponMain, WAND.into())],
+            skip_base_implicits: true,
+            packets: vec![
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: Provenance {
+                        entity_id: WAND.into(),
+                        augments: Some(Box::new(aug)),
+                        ..Default::default()
+                    },
+                    ..common::item_pkt("ui_slot:weapon1", SlotKind::WeaponMain, &[])
+                },
+                SourcePacket {
+                    domain: SourceDomain::Clipboard {
+                        locale: LocaleCode::En,
+                        slot: SlotKind::WeaponMain,
+                    },
+                    provenance: Provenance {
+                        entity_id: WAND.into(),
+                        mod_tags: Some("".into()),
+                        ..Default::default()
+                    },
+                    ..common::item_pkt(
+                        "ui_slot:weapon1_rune",
+                        SlotKind::WeaponMain,
+                        &[
+                            ("local_rune_effect_+%", 65., true),
+                            ("spell_damage_+%", spell_dmg, false),
+                        ],
+                    )
+                },
+            ],
+            ..Default::default()
+        };
+        let base_r = common::checked(common::eval_pack(&pack, web.clone(), &[MaxMana]));
+        web.scenario.conditions.insert(ConditionKey::Bonded);
+        let bonded_r = common::checked(common::eval_pack(&pack, web, &[MaxMana]));
+        common::approx(bonded_r.metrics[&MaxMana] - base_r.metrics[&MaxMana], 165.);
+    }
+
+    let empty_belt = "Rarity: UNIQUE\nDarkness Enthroned\nFine Belt\nImplicits: 0\n75% increased effect of Socketed Augment Items\nThis item gains bonuses from Socketed Items as though it was Gloves";
+    let belt_imp = import_slot("Belt", empty_belt);
+    assert!(belt_imp.build.import_unsupported.is_empty());
+    common::checked(common::eval_pack(&pack, belt_imp.build, &[MaxLife]));
 }
 
 #[test]
