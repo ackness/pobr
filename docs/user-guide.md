@@ -6,6 +6,7 @@ Open [pobr.win](https://pobr.win) in a browser. Start with the [Arc Witch](examp
 
 | Task | Where to look |
 | --- | --- |
+| Review releases | [Updates](https://pobr.win/updates) shows the latest 10 versions. Expand an earlier series or select a version for the [full changelog](../CHANGELOG.md). |
 | Get a character into the workbench | [Import and export](#import-and-evaluate-a-build) · [Local and remote calculation](#choose-where-calculations-run) |
 | Try a change safely | [Edit, back up and compare](#edit-and-compare) · [Plan a passive route](#passive-routes-and-jewels) · [Compare equipment](#compare-equipment) |
 | Explain a number | [Coverage](#read-calculation-coverage) · [Damage and sources](#inspect-damage-and-sources) · [Survival](#survival-and-recovery) |
@@ -32,7 +33,9 @@ With the local WASM engine, **Copy PoB2 code** shares the current stage includin
 
 The default browser worker processes pasted codes and local files on your device. Share links and trade searches contact external services. To calculate remotely, open **Appearance & Engine → Optional Remote API Endpoint**. Enter a trusted HTTP(S) base URL or a path such as `/engine` without credentials, query parameters or fragments. Choose **Save & Check**. The remote service receives build data for evaluation, item decoding and planning. Clear the field to restore local calculation.
 
-Keep raw build codes, WeGame links, backups, user directories and API credentials out of public issue reports. Include a small synthetic example, the version and the unsupported stat IDs when possible.
+The bottom of **Results** shows the active calculation core version and the game data patch when available. **Appearance & Engine** also shows the core version. An older engine may report no version, in which case the workbench displays **Core version unknown**.
+
+Keep raw build codes, WeGame links, backups, user directories and API credentials out of public issue reports. Include a small synthetic example, the core version, the data patch and the unsupported stat IDs when possible.
 
 ## Read calculation coverage
 

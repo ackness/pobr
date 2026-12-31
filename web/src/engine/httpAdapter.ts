@@ -84,6 +84,9 @@ export class HttpEngineAdapter implements EngineAdapter {
     if (info?.status !== "ok" || info.wasm_bound === false) {
       throw new Error("Calculation engine unavailable");
     }
+    if (typeof info.core_version !== "string" || !/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(info.core_version)) {
+      delete info.core_version;
+    }
     return info;
   }
 

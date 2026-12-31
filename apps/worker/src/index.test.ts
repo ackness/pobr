@@ -116,6 +116,9 @@ describe("@pobr/worker", () => {
     const healthRes = await handle(new Request("https://example.test/health"));
     expect(healthRes.status).toBe(200);
     expect(await healthRes.json()).toEqual({ status: "ok", runtime: "pobr-edge-worker" });
+    bindings.coreVersion = () => "0.3.0-rc.1";
+    const active = await handle(new Request("https://example.test/health"));
+    expect((await active.json()).core_version).toBe("0.3.0-rc.1");
   });
 
   test("handles /api/eval, /api/what-if, /api/plan and closes sessions", async () => {

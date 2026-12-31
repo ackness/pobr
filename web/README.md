@@ -41,6 +41,8 @@ mise exec -- pnpm --dir web run dev
 
 After an engine change, rebuild WASM. After a data lock change, run `mise run data:prepare` to install the new [runtime archive](../docs/cross-repo-guide.md). Run tests with `mise exec -- bun test --cwd web`, and test the production bundle locally with `mise exec -- pnpm --dir web run build` followed by `mise exec -- pnpm --dir web run preview`.
 
+Vite reads the [release highlights](../RELEASING.md#write-the-highlights) when it starts. Restart the dev server after editing the changelog or its [archives](../CHANGELOG.md#earlier-releases). Open `/updates` and expand an older series to check its JSON response and GitHub links.
+
 ## Runtime boundaries
 
 - [BuildProvider](src/engine/BuildProvider.tsx) coordinates edits and worker requests. Keep formulas and planning inside Rust. The [message table](src/i18n/locales/messages.ts) includes [scenario fields](src/lib/scenarioFields.ts) in panel order. Define each field once with its input options and English, Simplified Chinese and Traditional Chinese labels. Preserve placeholders across all three.

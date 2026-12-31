@@ -576,6 +576,7 @@ export interface ApplyPatchesReport<T = Record<string, unknown>> {
 
 /** Raw wasm-bindgen module surface exported by `pobr-wasm`. */
 export interface PobrWasmBindings {
+  coreVersion?(): string;
   loadPack(packBytes: Uint8Array): string;
   loadLocalePack(localeBytes: Uint8Array): string;
   openSession(buildJson: string): number;

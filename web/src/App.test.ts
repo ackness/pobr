@@ -75,6 +75,9 @@ if (isMainThread) {
   Object.assign(globalThis, {
     window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true,
     fetch: async (url: string) => {
+      if (withBuild && url === "/engine/health") {
+        return Response.json({ status: "ok", runtime: "worker", core_version: "0.3.0-rc.1", pack: "1.0.2" });
+      }
       if (tree && url === "/data/ui-catalog.json") return Response.json({
         skills: [], classes: [], bases: [], minions: [],
         passives: [1, 2, 3].map((id) => ({
@@ -350,6 +353,8 @@ if (isMainThread) {
     for (const text of [incomplete, "1,234"]) expectRail().toContain(text);
     await click(toggle);
     expectExpanded(true);
+    expectRail().toContain(formatMessage("en", "topbar.coreVersion", { version: "0.3.0-rc.1" }));
+    expectRail().toContain(formatMessage("en", "topbar.packLabel", { pack: "1.0.2" }));
     const pin = find("aside [aria-pressed]");
     await click(pin);
     expect(pin.getAttribute("aria-pressed")).toBe("true");
@@ -470,5 +475,46 @@ if (isMainThread) {
     expectExpanded(true);
     await resize(mobile);
     expectExpanded(false);
+
+    expect(find('header a[href="/updates"]').getAttribute("aria-label")).toBe(MESSAGES["zh-CN"]["updates.title"]);
+    const { UpdatesPage } = await import("./features/updates/UpdatesPage");
+    const data = Bun.spawnSync(["python3", "-I", "scripts/release.py", "updates"], { cwd: `${import.meta.dir}/../..` });
+    expect(data.exitCode).toBe(0);
+    const { recent, archives } = JSON.parse(data.stdout.toString());
+    const older = Object.keys(archives).map((series) => ({ series, url: `/updates-${series}.json` }));
+    const requests: string[] = [];
+    globalThis.fetch = async (input) => {
+      requests.push(String(input));
+      const archive = older.find((a) => a.url === String(input));
+      if (!archive || requests.length === 1) return new Response(null, { status: 500 });
+      if (requests.length === 2) return Response.json([{ ...archives[archive.series][0], highlights: { en: [null] } }]);
+      return Response.json(archives[archive.series]);
+    };
+    const workspace = stored();
+    await act(async () => root.render(createElement(UpdatesPage, { releases: { recent, older } })));
+    expect(queryAll("main article")).toHaveLength(10);
+    expect(requests).toEqual([]);
+    const repo = "https://github.com/ackness/pobr/blob/master";
+    expect(find<HTMLAnchorElement>("main a").href).toBe(`${repo}/CHANGELOG.md`);
+    expect(find<HTMLAnchorElement>("article h2 a").href).toBe(`${repo}/${recent[0].file}#${recent[0].anchor}`);
+    const archive = find<HTMLDetailsElement>("details");
+    const toggleArchive = () => act(async () => { archive.open = !archive.open; });
+    await toggleArchive();
+    expect(requests).toEqual([older[0].url]);
+    await click(find("details button"));
+    expect(queryAll("details article")).toHaveLength(0);
+    await click(find("details button"));
+    const first = archives[older[0].series][0];
+    expect(queryAll("details article")).toHaveLength(archives[older[0].series].length);
+    expect(find<HTMLAnchorElement>("details article h2 a").href).toBe(`${repo}/${first.file}#${first.anchor}`);
+    await toggleArchive();
+    await toggleArchive();
+    const selector = agent.snapshot().find((entry) => entry.label === MESSAGES["zh-CN"]["topbar.localeLabel"])!;
+    await setValue(selector.ref, "zh-TW");
+    expect(document.documentElement.lang).toBe("zh-TW");
+    expect(find("article ul").lang).toBe(recent[0].highlights["zh-TW"] ? "zh-TW" : "en");
+    expect(find("details article ul").lang).toBe(first.highlights["zh-TW"] ? "zh-TW" : "en");
+    expect(requests).toEqual([older[0].url, older[0].url, older[0].url]);
+    expect(stored()).toBe(workspace);
   }
 }

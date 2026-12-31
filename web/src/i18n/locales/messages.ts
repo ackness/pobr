@@ -1,3 +1,4 @@
+import { sharedMessages } from "../shared";
 import { scenarioMessages } from "../../lib/scenarioFields";
 
 // Keep each message and its placeholders together in locale order.
@@ -9,6 +10,8 @@ export const messages = {
     "無法開啟「{panel}」。請重新整理頁面或切換到其他分區。",
   ],
   "app.reload": ["Reload page", "刷新页面", "重新整理頁面"],
+
+  ...sharedMessages,
 
   "cli.install": ["Install PoBR CLI", "安装 PoBR CLI", "安裝 PoBR CLI"],
   "cli.script": ["Download script", "下载脚本", "下載指令碼"],
@@ -47,10 +50,11 @@ export const messages = {
   "nav.workspaceLabel": ["Build workspace sections", "构筑工作区分区", "流派工作區分區"],
 
   /* Top bar & command palette */
-  "topbar.localeLabel": ["Language", "语言", "語言"],
   "topbar.settings": ["Appearance & Engine", "外观与引擎", "外觀與引擎"],
   "topbar.engineOnline": ["WASM", "WASM", "WASM"],
   "topbar.engineHttp": ["API", "API", "API"],
+  "topbar.coreVersion": ["Core v{version}", "核心 v{version}", "核心 v{version}"],
+  "topbar.coreUnknown": ["Core version unknown", "核心版本未知", "核心版本未知"],
   "topbar.engineOffline": ["Offline", "离线", "離線"],
   "topbar.engineChecking": ["Loading…", "加载中…", "載入中…"],
   "topbar.packLabel": ["Patch {pack}", "数据 {pack}", "資料 {pack}"],

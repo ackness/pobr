@@ -372,6 +372,7 @@ export interface HealthResponse {
   wasm_bound?: boolean;
   status: string;
   runtime: string;
+  core_version?: string;
   pack?: string;
   locale?: string;
 }

@@ -59,8 +59,10 @@ export function useEvaluation(
     : health.error ? { status: "offline", error: health.error }
     : { status: "checking" };
 
+  const version = health.data?.core_version;
+  const coreLabel = version ? t("topbar.coreVersion", { version }) : t("topbar.coreUnknown");
   const engineLabel = healthState.status === "online"
-    ? t(engineMode === "wasm" ? "topbar.engineOnline" : "topbar.engineHttp")
+    ? `${t(engineMode === "wasm" ? "topbar.engineOnline" : "topbar.engineHttp")} · ${coreLabel}`
     : t(healthState.status === "offline" ? "topbar.engineOffline" : "topbar.engineChecking");
 
   useEffect(() => () => {

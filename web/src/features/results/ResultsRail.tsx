@@ -371,12 +371,14 @@ export function ResultsRail() {
               {engineLabel} · {t("results.retry")}
             </Action>
           ) : (
-            <span className="truncate tabular-nums">
-              {engineLabel}
-              {healthState.status === "online" && healthState.info.pack &&
-                ` · ${t("topbar.packLabel", { pack: healthState.info.pack })}`}
-              {report && lastEvalMs !== null && ` · ${lastEvalMs}ms`}
-            </span>
+            <div className="min-w-0 tabular-nums wrap-anywhere">
+              <div className="text-fg-subtle">{engineLabel}</div>
+              <div className="flex flex-wrap gap-x-2">
+                {healthState.status === "online" && healthState.info.pack &&
+                  <span>{t("topbar.packLabel", { pack: healthState.info.pack })}</span>}
+                {report && lastEvalMs !== null && <span>{lastEvalMs}ms</span>}
+              </div>
+            </div>
           )}
           {hasContent && (
             <Action
