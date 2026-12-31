@@ -85,6 +85,7 @@ export function BuildPage() {
     exportPlannerFile,
     setActiveRoute,
     notify,
+    developerMode,
   } = useBuild();
 
   const [rename, setRename] = useState<Rename | null>(null);
@@ -206,11 +207,15 @@ export function BuildPage() {
             <DownloadIcon className="size-3.5" aria-hidden="true" />
             {t("library.exportPlanner")}
           </Button>
-          <Button size="sm" onClick={() => downloadJson(JSON.stringify(build, null, 2), `${filename}.json`)}>
-            <DownloadIcon className="size-3.5" aria-hidden="true" />
-            {t("library.exportJson")}
-          </Button>
-          <CliHandoffDialog filename={filename} />
+          {developerMode && (
+            <>
+              <Button size="sm" onClick={() => downloadJson(JSON.stringify(build, null, 2), `${filename}.json`)}>
+                <DownloadIcon className="size-3.5" aria-hidden="true" />
+                {t("library.exportJson")}
+              </Button>
+              <CliHandoffDialog filename={filename} />
+            </>
+          )}
           <Button
             variant="primary"
             size="sm"

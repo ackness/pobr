@@ -2215,16 +2215,22 @@ test("What-If only displays results for the current patches, build and adapter",
     expect(tabs.a.whatIfLoading).toBe(true);
     return request;
   };
+  // What-If raw patch builder is gated behind Developer Mode by default.
+  expect(
+    [...app.queryAll("button")].some((b) => b.textContent?.trim() === en["scenario.tabWhatIf"]),
+  ).toBe(false);
+  await edit(tabs.a.setDeveloperMode, true);
   await edit(() => {
     app.button("scenario.tabWhatIf").click();
     tabs.a.addWhatIfPatch(patch);
   });
   const initial = await start();
   await initial.resolve(report);
-  expect(app.query("caption")).toBeNull();
-  await edit(tabs.a.setDeveloperMode, true);
   expect(app.query("caption")?.textContent).toBe(en["plan.incomplete"]);
   expect(app.query("tbody")).not.toBeNull();
+  await edit(tabs.a.setDeveloperMode, false);
+  expect(app.query("caption")).toBeNull();
+  await edit(tabs.a.setDeveloperMode, true);
   await edit(tabs.a.addWhatIfPatch, patch);
   expect(tabs.a.whatIfReport).toBeNull();
   expect(app.query("tbody")).toBeNull();

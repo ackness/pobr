@@ -411,11 +411,11 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
             </Action>
           ) : (
             <div className="min-w-0 tabular-nums wrap-anywhere">
-              <div className="text-fg-subtle">{engineLabel}</div>
+              {developerMode && <div className="text-fg-subtle">{engineLabel}</div>}
               <div className="flex flex-wrap gap-x-2">
                 {healthState.status === "online" && healthState.info.pack &&
                   <span>{t("topbar.packLabel", { pack: healthState.info.pack })}</span>}
-                {report && lastEvalMs !== null && <span>{lastEvalMs}ms</span>}
+                {developerMode && report && lastEvalMs !== null && <span>{lastEvalMs}ms</span>}
               </div>
             </div>
           )}

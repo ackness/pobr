@@ -48,15 +48,24 @@ function category({ reason, stat_id, bucket }: LedgerEntry): CoverageFilter {
 
 export function CalcsPanel() {
   const { t } = useI18n();
-  const { routeIntent, consumeRouteIntent, navigate, pinnedMetrics, hasContent, evalError, build } = useBuild();
-  const tabs = [
-    ["metrics", t("calcs.tabMetrics")],
-    ["full", t("calcs.fullDps")],
-    ["attribution", t("calcs.attribution")],
-    ["coverage", t("calcs.tabCoverage")],
-    ["json", t("calcs.tabJson")],
-  ] as const;
-  const [tab, setTab] = useState<(typeof tabs)[number][0]>("metrics");
+  const { routeIntent, consumeRouteIntent, navigate, pinnedMetrics, hasContent, evalError, build, developerMode } = useBuild();
+  const tabs: readonly (readonly ["metrics" | "full" | "attribution" | "coverage" | "json", string])[] =
+    developerMode
+      ? [
+          ["metrics", t("calcs.tabMetrics")],
+          ["full", t("calcs.fullDps")],
+          ["attribution", t("calcs.attribution")],
+          ["coverage", t("calcs.tabCoverage")],
+          ["json", t("calcs.tabJson")],
+        ]
+      : [
+          ["metrics", t("calcs.tabMetrics")],
+          ["full", t("calcs.fullDps")],
+          ["attribution", t("calcs.attribution")],
+          ["coverage", t("calcs.tabCoverage")],
+        ];
+  const [rawTab, setTab] = useState<"metrics" | "full" | "attribution" | "coverage" | "json">("metrics");
+  const tab = rawTab === "json" && !developerMode ? "metrics" : rawTab;
   const [search, setSearch] = useState("");
   const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
 

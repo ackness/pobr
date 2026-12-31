@@ -53,15 +53,24 @@ export function ScenarioPanel() {
     whatIfError,
     runWhatIf,
     notify,
+    developerMode,
   } = useBuild();
 
-  const tabs = [
-    ["options", t("scenario.tabOptions")],
-    ["rewards", t("scenario.tabRewards")],
-    ["custom", t("scenario.tabCustom")],
-    ["whatif", t("scenario.tabWhatIf")],
-  ] as const;
-  const [tab, setTab] = useState<(typeof tabs)[number][0]>("options");
+  const tabs: readonly (readonly ["options" | "rewards" | "custom" | "whatif", string])[] =
+    developerMode
+      ? [
+          ["options", t("scenario.tabOptions")],
+          ["rewards", t("scenario.tabRewards")],
+          ["custom", t("scenario.tabCustom")],
+          ["whatif", t("scenario.tabWhatIf")],
+        ]
+      : [
+          ["options", t("scenario.tabOptions")],
+          ["rewards", t("scenario.tabRewards")],
+          ["custom", t("scenario.tabCustom")],
+        ];
+  const [rawTab, setTab] = useState<"options" | "rewards" | "custom" | "whatif">("options");
+  const tab = rawTab === "whatif" && !developerMode ? "options" : rawTab;
   const [search, setSearch] = useState("");
   const [onlyActive, setOnlyActive] = useState(false);
   const [showEnemyDetails, setShowEnemyDetails] = useState(true);
@@ -79,7 +88,7 @@ export function ScenarioPanel() {
     setSearch("");
     setOnlyActive(false);
     if ([...ENEMY_FIELDS, ...ENEMY_DAMAGE].some(([key]) => key === configField)) setShowEnemyDetails(true);
-    if (!COMMON_SCENARIO_VARS.has(configField) && !COMMON_CONDS.has(configField)) setShowMoreOptions(true);
+    setShowMoreOptions(true);
     setFocusField(configField);
   }, [configField, routeIntent, consumeRouteIntent]);
 
@@ -166,16 +175,21 @@ export function ScenarioPanel() {
   const activeCondCount = CONDITION_KEYS.filter(isCondActive).length;
   const totalActive = activeCondCount + activeVarCount;
 
+  const hasRelevant = relevantConds.size > 0 || relevantVars.size > 0;
   const q = search.trim().toLowerCase();
   const matches = (key: string, label: TranslationKey, active: boolean) =>
     (!onlyActive || active) && (!q || key.includes(q) || t(label).toLowerCase().includes(q));
   const visibleVars = SCENARIO_VARS.filter((key) => matches(key, `var.${key}`, isSet(key)));
+  // When the engine identifies build-relevant stats, tuck unreferenced common counters/conditions
+  // into "More options" unless already set/active so players aren't overwhelmed by unused controls.
   const varBucket = (key: (typeof SCENARIO_VARS)[number]): "relevant" | "primary" | "extra" => {
     if (editingVar?.key === key) return editingVar.bucket;
     if (relevantVars.has(key)) return "relevant";
-    return COMMON_SCENARIO_VARS.has(key) || isSet(key) ? "primary" : "extra";
+    if (isSet(key)) return "primary";
+    return !hasRelevant && COMMON_SCENARIO_VARS.has(key) ? "primary" : "extra";
   };
-  const isPrimaryCond = (key: ConditionKey) => COMMON_CONDS.has(key) || isCondActive(key);
+  const isPrimaryCond = (key: ConditionKey) =>
+    isCondActive(key) || (!hasRelevant && COMMON_CONDS.has(key));
   const relevantVisibleVars = visibleVars.filter((key) => varBucket(key) === "relevant");
   const primaryVars = visibleVars.filter((key) => varBucket(key) === "primary");
   const extraVars = visibleVars.filter((key) => varBucket(key) === "extra");

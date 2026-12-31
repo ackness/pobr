@@ -196,36 +196,7 @@ export default function ThemeSettingsPanel() {
       </Field>
 
       <Separator />
-      <Field>
-        <FieldLabel>{t("settings.apiBase")}</FieldLabel>
-        <form className="flex gap-2" onSubmit={(event) => {
-          event.preventDefault();
-          if (normalized === null) return;
-          setEndpoint(normalized);
-          setApiBase(normalized);
-        }}>
-          <Input
-            value={endpoint}
-            aria-invalid={normalized === null}
-            autoComplete="off"
-            onValueChange={setEndpoint}
-            placeholder="http://127.0.0.1:8787"
-            spellCheck={false}
-          />
-          <Button type="submit" disabled={normalized === null}>{t("settings.apiSave")}</Button>
-        </form>
-        <FieldDescription>{t(normalized === null ? "settings.apiInvalid" : "settings.apiBaseHint")}</FieldDescription>
-        {endpoint === apiBase && (
-          <p role="status" className="text-xs wrap-anywhere">
-            {healthState.status === "offline"
-              ? <span className="text-negative">{engineLabel} · {healthState.error}</span>
-              : engineLabel}
-          </p>
-        )}
-      </Field>
-
-      <Separator />
-      <section className="space-y-2.5" aria-label={t("settings.developerHeading")}>
+      <section className="space-y-3" aria-label={t("settings.developerHeading")}>
         <h3 className="text-xs font-semibold text-fg">{t("settings.developerHeading")}</h3>
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1 min-w-0">
@@ -246,10 +217,40 @@ export default function ThemeSettingsPanel() {
             onCheckedChange={setDeveloperMode}
           />
         </div>
-      </section>
 
-      <Separator />
-      <CliInstall />
+        {developerMode && (
+          <div className="space-y-4 border-t border-border/70 pt-3">
+            <Field>
+              <FieldLabel>{t("settings.apiBase")}</FieldLabel>
+              <form className="flex gap-2" onSubmit={(event) => {
+                event.preventDefault();
+                if (normalized === null) return;
+                setEndpoint(normalized);
+                setApiBase(normalized);
+              }}>
+                <Input
+                  value={endpoint}
+                  aria-invalid={normalized === null}
+                  autoComplete="off"
+                  onValueChange={setEndpoint}
+                  placeholder="http://127.0.0.1:8787"
+                  spellCheck={false}
+                />
+                <Button type="submit" disabled={normalized === null}>{t("settings.apiSave")}</Button>
+              </form>
+              <FieldDescription>{t(normalized === null ? "settings.apiInvalid" : "settings.apiBaseHint")}</FieldDescription>
+              {endpoint === apiBase && (
+                <p role="status" className="text-xs wrap-anywhere">
+                  {healthState.status === "offline"
+                    ? <span className="text-negative">{engineLabel} · {healthState.error}</span>
+                    : engineLabel}
+                </p>
+              )}
+            </Field>
+            <CliInstall />
+          </div>
+        )}
+      </section>
       <Separator />
       <div className="flex items-center justify-between flex-wrap gap-2">
         <Button variant="ghost" size="sm" onClick={() => update(DEFAULT_THEME_SETTINGS)}>
