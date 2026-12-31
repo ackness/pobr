@@ -1,4 +1,4 @@
-import { ShieldIcon } from "lucide-react";
+import { LockIcon, LockOpenIcon, ShieldIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
@@ -6,8 +6,11 @@ import type { RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, UiPassiveNode, WhatIfReport } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { ElementNoteBanner } from "../notes/AnnotationEditorPopover";
+import { evaluateUnlockConstraint, findAscendancyName } from "./nodeConstraints";
 import { RefundJewelImpactList } from "./RefundJewelImpactList";
 import type { TreeHoverState } from "./TreeCanvas";
+
+const EMPTY_SET: ReadonlySet<number> = new Set();
 
 interface TreeHoverTooltipProps {
   hover: TreeHoverState;
@@ -15,6 +18,8 @@ interface TreeHoverTooltipProps {
   isAllocated: boolean;
   isBridge: boolean;
   isProtected?: boolean;
+  allocated?: ReadonlySet<number>;
+  activeAscId?: string;
   jewelMissingText: boolean;
   socketLabel?: string;
   localizePassive: (id: number) => string;
@@ -39,6 +44,96 @@ export function readAnointRecipe(node?: UiPassiveNode): readonly string[] | unde
   if (!node) return undefined;
   const list = node.recipe ?? node.anoint;
   return Array.isArray(list) && list.length > 0 ? list : undefined;
+}
+
+export function PassiveNodeFlags({
+  node,
+  activeAscId,
+  allocated = EMPTY_SET,
+}: {
+  node: UiPassiveNode;
+  activeAscId?: string;
+  allocated?: ReadonlySet<number>;
+}) {
+  const { t } = useI18n();
+  const { catalog, localizePassive, localizeAscendancy } = useBuild();
+
+  const unlock = node.unlock_constraint
+    ? evaluateUnlockConstraint(node, activeAscId, allocated)
+    : null;
+  const unlockReqs: string[] = [];
+  if (node.unlock_constraint?.ascendancy) {
+    const ascId = node.unlock_constraint.ascendancy;
+    unlockReqs.push(localizeAscendancy(ascId, findAscendancyName(catalog, ascId)));
+  }
+  for (const reqId of node.unlock_constraint?.nodes ?? []) {
+    unlockReqs.push(localizePassive(reqId));
+  }
+
+  const hasBlighted = Boolean(node.is_blighted);
+  const hasFree = Boolean(node.is_free);
+  const hasGranted = (node.granted_passive_points ?? 0) > 0;
+  const hasWeapon = (node.weapon_passive_points ?? 0) > 0;
+  const hasChoice = node.multiple_choice_parent != null;
+
+  if (!unlock && !hasBlighted && !hasFree && !hasGranted && !hasWeapon && !hasChoice) {
+    return null;
+  }
+
+  return (
+    <div className="space-y-1">
+      {unlock ? (
+        <div className="flex flex-wrap items-center gap-1.5 text-[0.6875rem]">
+          <Badge variant={unlock.locked ? "warning" : "positive"} className="gap-1 px-1.5 py-0 text-[0.625rem]">
+            {unlock.locked ? (
+              <LockIcon className="size-2.5" aria-hidden="true" />
+            ) : (
+              <LockOpenIcon className="size-2.5" aria-hidden="true" />
+            )}
+            {t(unlock.locked ? "tree.unlockLocked" : "tree.unlockUnlocked")}
+          </Badge>
+          {unlockReqs.length > 0 ? (
+            <span className={unlock.locked ? "text-warning" : "text-positive"}>
+              {t("tree.unlockRequires", { reqs: unlockReqs.join(" · ") })}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {(hasBlighted || hasFree || hasGranted || hasWeapon || hasChoice) ? (
+        <div className="flex flex-wrap items-center gap-1">
+          {hasBlighted ? (
+            <Badge variant="warning" className="px-1.5 py-0 text-[0.625rem]">
+              {t("tree.anointOnlyBadge")}
+            </Badge>
+          ) : null}
+          {hasFree ? (
+            <Badge variant="positive" className="px-1.5 py-0 text-[0.625rem]">
+              {t("tree.freeNodeBadge")}
+            </Badge>
+          ) : null}
+          {hasGranted ? (
+            <Badge variant="positive" className="px-1.5 py-0 text-[0.625rem] tabular-nums">
+              {t("tree.grantedPointsBadge", { count: node.granted_passive_points! })}
+            </Badge>
+          ) : null}
+          {hasWeapon ? (
+            <Badge variant="primary" className="px-1.5 py-0 text-[0.625rem] tabular-nums">
+              {t("tree.weaponPointsBadge", { count: node.weapon_passive_points! })}
+            </Badge>
+          ) : null}
+          {hasChoice ? (
+            <Badge variant="outline" className="px-1.5 py-0 text-[0.625rem] max-w-full">
+              <span className="truncate">
+                {t("tree.multipleChoiceBadge", {
+                  parent: localizePassive(node.multiple_choice_parent!),
+                })}
+              </span>
+            </Badge>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function AnointRecipe({
@@ -70,6 +165,8 @@ export function TreeHoverTooltip({
   isAllocated,
   isBridge,
   isProtected,
+  allocated = EMPTY_SET,
+  activeAscId,
   jewelMissingText,
   socketLabel,
   localizePassive,
@@ -116,6 +213,7 @@ export function TreeHoverTooltip({
         </div>
       </div>
 
+      <PassiveNodeFlags node={hover.node} activeAscId={activeAscId} allocated={allocated} />
       <AnointRecipe node={hover.node} />
 
       {powerPct != null && Math.abs(powerPct) >= 0.05 ? (

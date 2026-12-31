@@ -436,8 +436,14 @@ export function GemDetailCard({
         <p className="text-fg-subtle leading-relaxed">{supportNodes}</p>
       )}
 
-      {metaPills.length > 0 && (
+      {(entry?.uncraftable_gem || entry?.is_lineage || metaPills.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
+          {entry?.is_lineage ? (
+            <Badge variant="primary">{t("skills.lineageBadge")}</Badge>
+          ) : null}
+          {entry?.uncraftable_gem ? (
+            <Badge variant="outline">{t("skills.uncraftableBadge")}</Badge>
+          ) : null}
           {metaPills.map((pill) => (
             <Badge key={pill} variant="outline">{pill}</Badge>
           ))}

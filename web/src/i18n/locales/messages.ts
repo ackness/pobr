@@ -5043,6 +5043,60 @@ export const messages = {
   "notes.stagePresetEndgame": ["Endgame", "终局毕业", "終局畢業"],
   "notes.stageCustomPlaceholder": ["Stage name...", "阶段名称...", "階段名稱..."],
   "notes.noteIndicator": ["Has author note", "含作者标注", "含作者標註"],
+
+  /* Data rev7 catalog metadata (bases, sockets, skill constraints, passive flags) */
+  "items.showHiddenBases": [
+    "Show unique / special bases",
+    "显示暗金 / 特殊基底",
+    "顯示傳奇 / 特殊基底",
+  ],
+  "items.maxSocketsBadge": ["Max {count}S", "最多 {count} 孔", "最多 {count} 孔"],
+  "items.noSocketsHint": [
+    "This base type has no rune sockets.",
+    "该基底不支持镶嵌符文插槽。",
+    "此基底不支援鑲嵌符文插槽。",
+  ],
+  "items.runeReqLvHint": ["Req Lv {level}", "需 {level} 级", "需 {level} 級"],
+  "items.baseReqsLabel": ["Base Req", "基底需求", "基底需求"],
+  "items.grantedSkillLabel": ["Grants", "附赠技能", "附贈技能"],
+  "items.noReservationBadge": ["No reservation", "无保留", "無保留"],
+  "items.moreSkillsCount": ["+{count} more", "+{count} 项", "+{count} 項"],
+
+  "skills.sameFamilyBadge": ["Same family", "同族互斥", "同族互斥"],
+  "skills.sameFamilyConflictTitle": [
+    "Conflicts with {names}",
+    "与 {names} 同族互斥",
+    "與 {names} 同族互斥",
+  ],
+  "skills.sameFamilyConflictWarning": [
+    "Same-family support conflict in this group: {names}. Only one support from each family can be linked.",
+    "此技能组存在同族辅助互斥：{names}。同一词族的辅助宝石只能连接一个。",
+    "此技能組存在同族輔助互斥：{names}。同一詞族的輔助寶石只能連接一個。",
+  ],
+  "skills.lineageBadge": ["Lineage", "血统", "血統"],
+  "skills.duplicateLineageWarning": [
+    "Lineage support duplicated across skill groups: {names}. Each Lineage support can only be used once per build.",
+    "血统辅助宝石在多个技能组中重复使用：{names}。每个血统辅助在同一套构筑中仅能生效一次。",
+    "血統輔助寶石在多個技能組中重複使用：{names}。每個血統輔助在同一套流派中僅能生效一次。",
+  ],
+  "skills.uncraftableBadge": ["Item / Special", "装备/特殊", "裝備/特殊"],
+
+  "tree.unlockUnlocked": ["Unlocked", "已解锁", "已解鎖"],
+  "tree.unlockLocked": ["Locked", "未解锁", "未解鎖"],
+  "tree.unlockRequires": ["Requires {reqs}", "前置：{reqs}", "前置：{reqs}"],
+  "tree.anointOnlyBadge": ["Anoint only", "仅限涂油", "僅限塗油"],
+  "tree.freeNodeBadge": ["Free (0 pts)", "免费 (0 点)", "免費 (0 點)"],
+  "tree.grantedPointsBadge": ["+{count} Passive pts", "+{count} 天赋点", "+{count} 天賦點"],
+  "tree.weaponPointsBadge": ["+{count} Weapon set pts", "+{count} 武器套装点", "+{count} 武器套裝點"],
+  "tree.multipleChoiceBadge": ["Choice · {parent}", "互斥选项 · {parent}", "互斥選項 · {parent}"],
+  "tree.pointsFreeShort": ["{count} free", "{count} 免费", "{count} 免費"],
+  "tree.pointsGrantedShort": ["+{count} bonus", "+{count} 赠送", "+{count} 贈送"],
+  "tree.pointsWeaponShort": ["+{count} weapon", "+{count} 武器点", "+{count} 武器點"],
+  "tree.pointsBreakdownTitle": [
+    "Normal: {normal} · Ascendancy: {asc} · Free: {free} · Bonus pts: +{granted} · Weapon set pts: +{weapon}",
+    "常规：{normal} · 升华：{asc} · 免费：{free} · 赠送天赋：+{granted} · 武器套装点：+{weapon}",
+    "一般：{normal} · 昇華：{asc} · 免費：{free} · 贈送天賦：+{granted} · 武器套裝點：+{weapon}",
+  ],
 } satisfies Record<string, [english: string, simplified: string, traditional: string]>;
 
 export type TranslationKey = keyof typeof messages;
