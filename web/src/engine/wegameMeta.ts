@@ -16,6 +16,7 @@ import type {
   ParsedModLine,
 } from "./pobXmlMeta";
 import { assignBasesToPaperSlots, CHARM_SLOTS, type PaperSlotId } from "./presets";
+import { parseTimelessMeta } from "./timeless";
 
 export interface WeGameBundle {
   format: "wegame";
@@ -283,6 +284,7 @@ export function parseApiItem(eq: Record<string, unknown>, id: string, baseTypeId
       requirements.int = n;
     else if (/^(level|等级|等級)$/i.test(name) || (!name && req.type === 62)) levelReq = n;
   }
+  const timeless = parseTimelessMeta(explicits);
   const meta: ParsedItemMeta = {
     requirements,
     levelReq,
@@ -303,6 +305,7 @@ export function parseApiItem(eq: Record<string, unknown>, id: string, baseTypeId
     explicits,
     modLines,
     rawText: "",
+    ...(timeless ? { timeless } : {}),
   };
   const tagged = modLines.map((m) => m.raw);
   meta.rawText = serializeItemRawText(
@@ -434,7 +437,12 @@ export function parseWeGameMetadata(
         ? [...existingProps, { name: "Radius", values: [[radiusLabel, 0]] }]
         : j.properties;
     const mods = Array.isArray(j.mod_descriptions)
-      ? { explicitMods: j.mod_descriptions.flatMap((m) => Array.isArray(m?.values) ? m.values : []) }
+      ? {
+          ...(Array.isArray(j.implicitMods) ? { implicitMods: j.implicitMods } : {}),
+          ...(Array.isArray(j.fracturedMods) ? { fracturedMods: j.fracturedMods } : {}),
+          ...(Array.isArray(j.desecratedMods) ? { desecratedMods: j.desecratedMods } : {}),
+          explicitMods: j.mod_descriptions.flatMap((m) => (Array.isArray(m?.values) ? m.values : [])),
+        }
       : j;
     const item = parseApiItem({
       ...mods,

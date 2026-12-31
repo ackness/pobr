@@ -1,6 +1,7 @@
 /** Display metadata for imported skills and raw item text. */
 import type { Locale } from "../i18n/types";
 import { CHARM_SLOTS, type PaperSlotId } from "./presets";
+import { parseTimelessMeta, type TimelessJewelMeta } from "./timeless";
 import type { ArmourOverride, SlotKind, SourcePacket, UnsupportedEntry } from "./types";
 
 /** Detects clipboard / mod-line locale (Traditional vs Simplified vs English) from text content. */
@@ -68,6 +69,8 @@ export interface ParsedItemMeta {
   importedSlot?: string;
   /** Original import diagnostic prefix (e.g. `wg_tree_jewel:<gid>:`) so coverage follows swaps/removals. */
   diagnosticPrefix?: string;
+  /** Structured Timeless Jewel metadata (family, seed, conqueror); display/search only, never fabricated effects. */
+  timeless?: TimelessJewelMeta;
   // Keep imported effects on the vault item only while it is out of the tree.
   storedJewel?: {
     packets: SourcePacket[];
@@ -388,6 +391,8 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     }
   }
 
+  const timeless = parseTimelessMeta(explicits);
+
   return {
     id,
     rarity,
@@ -410,5 +415,6 @@ export function parseRawItemText(id: string, rawText: string): ParsedItemMeta {
     explicits,
     modLines,
     rawText,
+    ...(timeless ? { timeless } : {}),
   };
 }

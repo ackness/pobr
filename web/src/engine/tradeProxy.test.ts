@@ -85,7 +85,7 @@ describe("anonymous Trade2 proxy", () => {
         { league: "x\u007fy" },
         { stats: [{ id: "x", min: 2 }] },
         { price: { max: -5 } },
-        { league: "a".repeat(20000) },
+        { league: "a".repeat(36000) },
       ].map((extra) => search({ ...payload, ...extra })),
     ]) {
       const res = await handleApiRequest(req, () => {
@@ -149,5 +149,91 @@ describe("anonymous Trade2 proxy", () => {
     );
     expect(failed.status).toBe(429);
     expect(failedHosts).toEqual(["www.pathofexile.com"]);
+  });
+
+  test("supports multi-group weighted sum, option/desecrated/pseudo IDs, equipment/misc filters, and total", async () => {
+    let sentBody: Record<string, unknown> | null = null;
+    const res = await handleApiRequest(
+      search({
+        realm: "intl",
+        league: "Dawn",
+        category: "weapon.wand",
+        rarity: "nonunique",
+        status: "securable",
+        sort: "statgroup_desc",
+        price: { min: 1, max: 10, currency: "divine" },
+        equipment: { dps: { min: 200 }, spirit: { min: 50 } },
+        requirements: { lvl: { max: 78 } },
+        misc: { ilvl: { min: 80 }, corrupted: false },
+        statGroups: [
+          {
+            type: "and",
+            filters: [
+              { id: "explicit.stat_3418580811|21", value: { min: 1234, max: 1234 } },
+              { id: "desecrated.stat_8816597", value: { min: 3 } },
+              { id: "pseudo.pseudo_total_elemental_resistance", value: { min: 60 } },
+              { id: "explicit.forgemarked|11" },
+            ],
+          },
+          {
+            type: "weight",
+            value: { min: 12.5 },
+            filters: [
+              { id: "explicit.stat_3299347043", value: { weight: 0.4 } },
+              { id: "explicit.stat_2891184298", value: { min: 10, weight: 1.5 } },
+            ],
+          },
+        ],
+      }),
+      async (_url: string, opts: RequestInit) => {
+        if (!sentBody) {
+          sentBody = JSON.parse(opts.body as string);
+          return Response.json({ id: "w1", total: 42, result: [] });
+        }
+        throw new Error("unexpected fetch");
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      result: [],
+      url: "https://www.pathofexile.com/trade2/search/poe2/Dawn/w1",
+      total: 42,
+    });
+    expect(sentBody).toMatchObject({
+      sort: { "statgroup.1": "desc" },
+      query: {
+        status: { option: "securable" },
+        filters: {
+          type_filters: { filters: { category: { option: "weapon.wand" }, rarity: { option: "nonunique" } } },
+          trade_filters: { filters: { price: { min: 1, max: 10, option: "divine" } } },
+          equipment_filters: { filters: { dps: { min: 200 }, spirit: { min: 50 } } },
+          req_filters: { filters: { lvl: { max: 78 } } },
+          misc_filters: { filters: { ilvl: { min: 80 }, corrupted: { option: "false" } } },
+        },
+      },
+    });
+  });
+
+  test("rejects malformed statGroups, mismatched equipment filters, and invalid sort targets", async () => {
+    let calls = 0;
+    const badInputs = [
+      { sort: "statgroup_desc", statGroups: [{ type: "and", filters: [{ id: "explicit.stat_1" }] }] },
+      { statGroups: [{ type: "and", value: { min: 1 }, filters: [{ id: "explicit.stat_1" }] }] },
+      { statGroups: [{ type: "and", filters: [{ id: "explicit.stat_1", value: { weight: 2 } }] }] },
+      { statGroups: [{ type: "weight", filters: [{ id: "explicit.stat_1", value: { weight: 0 } }] }] },
+      { statGroups: [{ type: "count", value: { min: 2, max: 1 }, filters: [{ id: "explicit.stat_1" }] }] },
+      { category: "accessory.ring", equipment: { ar: { min: 100 } } },
+      { category: "armour.chest", equipment: { dps: { min: 100 } } },
+      { price: { min: 10, max: 5, currency: "divine" } },
+      { name: "bad\u0000name" },
+    ];
+    for (const extra of badInputs) {
+      const res = await handleApiRequest(search({ ...payload, ...extra }), () => {
+        calls++;
+        throw Error();
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(calls).toBe(0);
   });
 });

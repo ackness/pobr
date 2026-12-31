@@ -18,6 +18,7 @@ import {
   type RealmLeagueMap,
   type RealmPreference,
 } from "./realm";
+import { validTimelessMeta } from "./timeless";
 import { ARROWS, type BuildSpec, type ImportSummary, type MetricId, type ScenarioSpec, type SourcePacket, type UnsupportedEntry } from "./types";
 
 export {
@@ -226,6 +227,7 @@ function validItem(item: ParsedItemMeta) {
     optionalText(item.baseTypeId) && strings(item.implicits) && strings(item.explicits) &&
     optionalList(item.runes, isText) && optionalList(item.grantedSkills, isText) &&
     optionalText(item.sockets) && optionalText(item.importedSlot) && optionalText(item.diagnosticPrefix) && optionalMap(item.requirements, Number.isFinite) &&
+    (item.timeless === undefined || validTimelessMeta(item.timeless)) &&
     (item.assignedSlot === undefined || PAPER_SLOT_MAP.has(item.assignedSlot)) &&
     [item.itemLevel, item.quality, item.levelReq, item.runeCount].every(optionalNumber) &&
     [item.corrupted, item.desecrated, item.fractured].every(isBoolean) &&
