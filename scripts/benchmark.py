@@ -260,21 +260,27 @@ def replay(row, source, payload, item, cli, pob, project, args, catalog):
             row["support_failed"] = True
 
 
-def paired_case(cli, pob, payload):
+def paired_case(cli, pob, payload, measure=None):
     xml, code, _, _ = shared_input(payload)
     pair = {}
-    try:
-        with ExitStack() as stack:
-            pair["pobr"], doc, _ = open_build(stack, cli, mechanics=True, op="import_build_code", code=code)
+    with ExitStack() as stack:
+        try:
+            pair["pobr"], doc, evaluate = open_build(stack, cli, mechanics=True, op="import_build_code", code=code)
             pair["affix_rolls"] = Counter(
                 (slot["stat_id"], slot["value"]) for _, _, _, _, active, packets, _ in SUPPORT["equipped_items"](doc)
                 if active for packet in packets for slot in packet["slots"])
-    except Failed:
-        pass
-    try:
-        pair["pob2"] = pob("load", xml=xml, mechanics=True)
-    except Failed:
-        pass
+        except Failed:
+            if measure:
+                raise
+        try:
+            start = time.perf_counter_ns()
+            pair["pob2"] = pob("load", xml=xml, mechanics=True)
+            pair["pob2"]["first_ms"] = elapsed(start)
+        except Failed:
+            if measure:
+                raise
+        if measure:
+            measure(xml, pair, {"pobr": evaluate, "pob2": lambda: pob("recalc", mechanics=True)})
     return pair
 
 
@@ -293,7 +299,7 @@ def verify_runner(files, binary_sha256):
         raise ValueError("Benchmark scripts or CLI changed during replay. Repeat on stable inputs.")
 
 
-def run(args):
+def run(args, *, measure=None):
     cases = CASES["select"](args.only) if args.mechanics else []
     inventory = FIXTURES["snapshot"](args.archives)
     if args.snapshot and json.loads(args.snapshot.read_bytes()) != inventory:
@@ -350,7 +356,7 @@ def run(args):
                                            evidence=SCORING["evidence"](source)))
             print(source, len(rows), "builds,", summary["failures"], "failures", flush=True)
         if args.mechanics:
-            report["mechanics"] = CASES["run"](lambda payload: paired_case(cli, pob, payload), cases)
+            report["mechanics"] = CASES["run"](lambda payload: paired_case(cli, pob, payload, measure), cases)
     if reviews:
         raise ValueError("Unused review records")
     verify_runner(report["harness"], report["binary_sha256"])

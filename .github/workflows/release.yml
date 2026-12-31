@@ -25,6 +25,9 @@ jobs:
   identity:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      pob2_tag: ${{ steps.pob2.outputs.tag }}
+      pob2_sha: ${{ steps.pob2.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,6 +40,12 @@ jobs:
         run: python3 -I scripts/release.py deploy
       - if: github.event_name == 'push'
         run: python3 -I scripts/release.py tag
+      - name: Pin the latest stable PoB2 release for this run
+        id: pob2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        if: github.event_name == 'push' || !inputs.deploy_site
+        run: python3 -I scripts/release-benchmark.py resolve >> "$GITHUB_OUTPUT"
 
   verify:
     needs: identity
@@ -96,10 +105,60 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  comparison:
+    needs: [identity, verify, cli]
+    if: github.event_name == 'push' || !inputs.deploy_site
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      POB2_TAG: ${{ needs.identity.outputs.pob2_tag }}
+      POB2_SHA: ${{ needs.identity.outputs.pob2_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pobr-cli-x86_64-unknown-linux-musl
+          path: ${{ runner.temp }}/candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pobr-assets
+          path: ${{ runner.temp }}/candidate
+      - name: Prepare the pinned peer and the actual release CLI and runtime
+        run: |
+          tag="v$(python3 -I scripts/release.py version)"
+          mkdir -p target/release web/public/data
+          tar -xzf "$RUNNER_TEMP/candidate/pobr-$tag-x86_64-unknown-linux-musl.tar.gz" -C target/release pobr
+          tar -xzf "$RUNNER_TEMP/candidate/pobr-data-$tag.tar.gz" -C web/public/data \
+            game-pack.json locale-{en,zh-CN,zh-TW}.json
+          scripts/release-pob2.sh "$RUNNER_TEMP/peer"
+      - name: Measure public cases without credentials or private inputs
+        run: |
+          tag="v$(python3 -I scripts/release.py version)"
+          peer="$RUNNER_TEMP/peer"
+          env -i PATH="$PATH" HOME="$peer" GITHUB_SHA="$GITHUB_SHA" POB2_TAG="$POB2_TAG" POB2_SHA="$POB2_SHA" \
+            LUAJIT="$peer/luajit/src/luajit" LUA_CPATH="$peer/?.so" \
+            python3 -I scripts/release-benchmark.py run --pob2 "$peer/pob2" \
+              --out "$RUNNER_TEMP/pobr-benchmark-$tag.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pobr-comparison
+          path: ${{ runner.temp }}/pobr-benchmark-v*.json
+          if-no-files-found: error
+          retention-days: 7
+
   bundle:
-    needs: [verify, cli]
+    needs: [identity, verify, cli, comparison]
+    if: >-
+      !cancelled() && needs.verify.result == 'success' && needs.cli.result == 'success' &&
+      (needs.comparison.result == 'success' ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy_site && needs.comparison.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      POB2_TAG: ${{ needs.identity.outputs.pob2_tag }}
+      POB2_SHA: ${{ needs.identity.outputs.pob2_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -136,11 +195,19 @@ jobs:
             pobr-"$tag"-{x86_64,aarch64}-unknown-linux-musl; do
             test -s "$name.tar.gz"
           done
-          test "$(find . -type f | wc -l)" = 5
+          assets=(*.tar.gz)
+          test "${#assets[@]}" = 5
+          if [[ -n "$POB2_SHA" ]]; then
+            report="pobr-benchmark-$tag.json"
+            cli_sha=$(tar -xzOf "pobr-$tag-x86_64-unknown-linux-musl.tar.gz" pobr | sha256sum | cut -d' ' -f1)
+            (cd .. && python3 -I scripts/release-benchmark.py verify "bundle/$report" "$cli_sha") >> "$GITHUB_STEP_SUMMARY"
+            assets+=("$report")
+          fi
+          test "$(find . -type f | wc -l)" = "${#assets[@]}"
           tar -xzOf "pobr-data-$tag.tar.gz" game-pack.json > "$RUNNER_TEMP/pack"
           tar -xzOf "pobr-web-$tag.tar.gz" ./data/game-pack.gz | gzip -dc | cmp - "$RUNNER_TEMP/pack"
           tar -xzOf "pobr-web-$tag.tar.gz" ./version.json | jq -e --arg sha "$GITHUB_SHA" '.revision == $sha'
-          sha256sum *.tar.gz > SHA256SUMS
+          sha256sum "${assets[@]}" > SHA256SUMS
           sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -151,7 +218,7 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: bundle
+    needs: [identity, bundle]
     if: github.event_name == 'push'
     permissions:
       contents: write
@@ -168,10 +235,16 @@ jobs:
         with:
           name: release-bundle
           path: bundle
-      - name: Recheck bundle checksums, tag and release notes
+      - name: Recheck bundle checksums, tag, benchmark revisions and release notes
+        env:
+          POB2_TAG: ${{ needs.identity.outputs.pob2_tag }}
+          POB2_SHA: ${{ needs.identity.outputs.pob2_sha }}
         run: |
           (cd bundle && sha256sum --check SHA256SUMS)
           python3 -I scripts/release.py tag > "$RUNNER_TEMP/notes.md"
+          cli_sha=$(tar -xzOf "bundle/pobr-$GITHUB_REF_NAME-x86_64-unknown-linux-musl.tar.gz" pobr | sha256sum | cut -d' ' -f1)
+          python3 -I scripts/release-benchmark.py verify "bundle/pobr-benchmark-$GITHUB_REF_NAME.json" "$cli_sha" \
+            >> "$RUNNER_TEMP/notes.md"
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -187,7 +260,9 @@ jobs:
 
   deploy:
     needs: bundle
-    if: github.event_name == 'workflow_dispatch' && inputs.deploy_site && github.ref == 'refs/heads/master'
+    if: >-
+      !cancelled() && needs.bundle.result == 'success' && github.event_name == 'workflow_dispatch' &&
+      inputs.deploy_site && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:

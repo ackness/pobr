@@ -149,6 +149,19 @@ def compare(before, after):
                   before=before["binary_sha256"], after=after["binary_sha256"], sources={})
     if "mechanics" in before and "mechanics" in after:
         result["mechanics"] = compare_mechanics(before["mechanics"], after["mechanics"])
+    if "samples" in before and "samples" in after:
+        old, new = ({row["xml_sha256"]: row for row in r["samples"]} for r in (before, after))
+        if len(old) != len(before["samples"]) or len(new) != len(after["samples"]):
+            raise ValueError("Duplicate public timing input")
+        if before["release_runner_sha256"] != after["release_runner_sha256"]:
+            changes.append("release_runner_sha256")
+        if before.get("unavailable_observations") != after.get("unavailable_observations"):
+            changes.append("unavailable_observations")
+        result["revisions"] = {k: [before[k], after[k]] for k in ("pobr", "pob2")}
+        result["public_inputs"] = dict(added=len(new.keys() - old.keys()), removed=len(old.keys() - new.keys()),
+                                       common=len(old.keys() & new.keys()))
+        if not changes and not result["smoke"]:
+            result["public_latency"] = timing([(old[k], new[k]) for k in sorted(old.keys() & new.keys())])
     for source in sorted(left.keys() | right.keys()):
         old, new = left[source], right[source]
         d = result["sources"][source] = dict(added=sorted(new.keys() - old.keys()),

@@ -623,5 +623,78 @@ class AffixAblation(unittest.TestCase):
         self.assertEqual(result["totals"]["pobr"], {"subject_missing": 1})
 
 
+class ReleaseBenchmark(unittest.TestCase):
+    release = runpy.run_path(str(Path(__file__).with_name("release-benchmark.py")))
+
+    def test_only_stable_releases_and_peeled_tag_commits(self):
+        stable = self.release["stable_tag"]
+        published = dict(tag_name="v1.2.3", draft=False, prerelease=False, published_at="2026-03-16")
+        self.assertEqual(stable(dict(published, target_commitish="main")), "v1.2.3")
+        for change in (dict(prerelease=True), dict(draft=True), dict(published_at=None),
+                       dict(tag_name="v1.2.3-rc.1"), dict(tag_name="v1.2.3\nx=y")):
+            with self.assertRaises(ValueError):
+                stable(dict(published, **change))
+        ref = "refs/tags/v1.2.3"
+        raw = "a" * 40 + "\t" + ref
+        tag_commit = self.release["tag_commit"]
+        self.assertEqual(tag_commit("v1.2.3", raw), "a" * 40)
+        self.assertEqual(tag_commit("v1.2.3", raw + "\n" + "b" * 40 + "\t" + ref + "^{}"), "b" * 40)
+        with self.assertRaises(ValueError):
+            tag_commit("v1.2.4", raw)
+
+    def test_public_report_checks_both_commits_binary_cases_and_measurements(self):
+        release = self.release
+        cases = runner["CASES"]
+        suite = cases["run"](lambda _: {})
+        for row in suite["cases"]:
+            for engine in ("pobr", "pob2"):
+                row[engine] = dict(before=1, after=1, observed=0 if row["operation"] == "delta" else 1,
+                                   status="mismatch")
+                if row[engine]["observed"] == row["expected"]:
+                    row[engine]["status"] = "pass"
+        suite.update(cases["summarize"](suite["cases"]))
+        hashes = {h for row in suite["cases"] for h in row["xml_sha256"]}
+        timing = dict(first_ms=5, warm_ms=[1] * release["REPEATS"])
+        samples = [dict(xml_sha256=h, match="matched", pobr=timing, pob2=timing) for h in hashes]
+        report = dict(schema=3, datasets=[], review_sha256=None, dirty=False, limit=None,
+                      pobr="a" * 40, pobr_tag="v0.1.0", pob2_repo=release["UPSTREAM"], tag="v1.2.3",
+                      pob2="b" * 40, binary_sha256="c" * 64, harness=runner["harness"](),
+                      release_runner_sha256=runner["digest"](Path(release["__file__"])),
+                      data=json.loads((runner["ROOT"] / "pipeline/data.lock.json").read_bytes()),
+                      warmup=release["WARMUP"], repeats=release["REPEATS"], affix_inventory=release["inventory"](),
+                      samples=samples, mechanics=suite, speed=scoring["speed"](samples))
+        expected = [report[k] for k in ("pobr", "pobr_tag", "tag", "pob2", "binary_sha256")]
+        release["verify"](report, *expected)
+        notes = release["notes"](report)
+        for key in ("pobr", "pob2"):
+            self.assertIn("/commit/" + report[key], notes)
+        for change in (dict(pobr="b" * 40), dict(pob2="a" * 40), dict(tag="v1.2.4"), dict(dirty=True),
+                       dict(binary_sha256="d" * 64), dict(datasets=[{}]), dict(affix_inventory=[]),
+                       dict(samples=samples[1:]), dict(mechanics=dict(suite, cases=suite["cases"][1:]))):
+            with self.subTest(field=next(iter(change))), self.assertRaises(ValueError):
+                release["verify"](dict(report, **change), *expected)
+        compare = runpy.run_path(str(Path(__file__).with_name("benchmark_compare.py")))["compare"]
+        report.update(lua_sha256="hash", platform=["Linux", "x86_64"])
+        changed = dict(report, samples=samples[:-1])
+        diff = compare(report, changed)
+        self.assertEqual(diff["public_inputs"]["removed"], 1)
+        self.assertEqual(diff["public_latency"]["warm_ms"]["before"]["n"], len(samples) - 1)
+        self.assertNotIn("public_latency", compare(report, dict(changed, pob2="d" * 40)))
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            compare(report, dict(changed, samples=samples + samples))
+        suite["cases"][0]["pob2"]["observed"] = 123
+        with self.assertRaisesRegex(ValueError, "grade"):
+            release["verify"](report, *expected)
+
+    def test_unstable_public_reading_stops_the_run(self):
+        pair = row({}, {})
+        for engine in ("pobr", "pob2"):
+            pair[engine]["first_ms"] = 3
+        values = iter(range(100))
+        calls = {key: lambda: {"metrics": {"strength": next(values)}} for key in pair if key in ("pobr", "pob2")}
+        with self.assertRaisesRegex(ValueError, "Unstable"):
+            self.release["measure"]([], "<xml/>", pair, calls)
+
+
 if __name__ == "__main__":
     unittest.main()
