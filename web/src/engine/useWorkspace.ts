@@ -321,6 +321,11 @@ export function useLibrary(
     };
   }, [setWorkspace, updateStage, insertBuild, t]);
 
+  const historyTimeline = useMemo(
+    () => [...history.past, activeStage, ...history.future],
+    [history, activeStage],
+  );
+
   return {
     insertBuild,
     insertBackgroundBuild,
@@ -340,7 +345,7 @@ export function useLibrary(
       activeStageName: activeStage.name,
       canUndo: history.past.length > 0,
       canRedo: history.future.length > 0,
-      historyTimeline: [...history.past, activeStage, ...history.future],
+      historyTimeline,
       historyIndex: history.past.length,
       undo,
       redo,

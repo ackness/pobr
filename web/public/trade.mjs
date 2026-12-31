@@ -89,7 +89,9 @@ function parseStatGroups(stats, statGroups) {
     for (const group of statGroups) {
       if (!group || typeof group !== "object" || !GROUP_TYPES.has(group.type)) return null;
       if (group.disabled !== undefined && typeof group.disabled !== "boolean") return null;
-      if (!Array.isArray(group.filters) || group.filters.length === 0) return null;
+      if (!Array.isArray(group.filters) || (group.type !== "and" && group.filters.length === 0)) {
+        return null;
+      }
       totalFilters += group.filters.length;
       if (totalFilters > MAX_TOTAL_FILTERS) return null;
 
@@ -248,8 +250,8 @@ function queryFor({
   let priceFilter;
   if (price !== undefined) {
     if (!price || typeof price !== "object" || !CURRENCY_OPTIONS.has(price.currency)) return null;
-    const range = parseRange({ min: price.min, max: price.max }, { minBound: 0.0001, maxBound: 1e7 });
-    if (!range) return null;
+    const range = parseRange({ min: price.min, max: price.max }, { minBound: 0, maxBound: 1e7 });
+    if (!range || (range.max !== undefined && range.max <= 0)) return null;
     priceFilter = { ...range, option: price.currency };
   }
 

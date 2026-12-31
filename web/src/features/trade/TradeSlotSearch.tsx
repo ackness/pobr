@@ -20,6 +20,7 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import { useEquipItem } from "../items/ItemDecode";
 import { TradeFilterPanels } from "./TradeFilterPanels";
 import {
+  isTimelessSeedInvalid,
   resolveTimelessSearchFilter,
   TimelessTradeBar,
   type TimelessSearchSelection,
@@ -124,6 +125,7 @@ export function TradeSlotSearch({
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef(0);
   const weightAbortRef = useRef<AbortController | null>(null);
+  const weightSeqRef = useRef(0);
   const prevMarketKeyRef = useRef(`${market.realm}:${market.league}`);
   const hadPriorSearchRef = useRef(false);
   hadPriorSearchRef.current = entries !== null || Boolean(searchUrl) || searching;
@@ -135,10 +137,18 @@ export function TradeSlotSearch({
   useEffect(() => {
     setDeficitOverrides({});
     setKeptModIds({});
+  }, [selectedSlot, isJewelMode]);
+
+  useEffect(() => {
+    weightAbortRef.current?.abort();
+    weightAbortRef.current = null;
+    weightSeqRef.current += 1;
+    setWeightComputing(false);
+    setWeightEnabled(false);
     setWeightSummary(null);
     setWeightRows([]);
     setSumToBeatInput("");
-  }, [selectedSlot, isJewelMode]);
+  }, [selectedSlot, isJewelMode, weightMetric]);
 
   useEffect(() => {
     const key = `${market.realm}:${market.league}`;
@@ -209,6 +219,10 @@ export function TradeSlotSearch({
     () => buildTradeQueryStats(deficits, deficitOverrides, customFilters, selectedKeptMods),
     [deficits, deficitOverrides, customFilters, selectedKeptMods],
   );
+  const timelessSeedInvalid = useMemo(
+    () => isJewelMode && isTimelessSeedInvalid(timelessSel),
+    [isJewelMode, timelessSel],
+  );
   const timelessFilter = useMemo(
     () => (isJewelMode ? resolveTimelessSearchFilter(timelessSel) : null),
     [isJewelMode, timelessSel],
@@ -219,10 +233,11 @@ export function TradeSlotSearch({
     weightAbortRef.current?.abort();
     const controller = new AbortController();
     weightAbortRef.current = controller;
+    const seq = ++weightSeqRef.current;
     setWeightComputing(true);
     try {
       const summary = await computeEngineWeights(engine, selectedSlot, weightMetric, controller.signal);
-      if (controller.signal.aborted) return;
+      if (seq !== weightSeqRef.current || controller.signal.aborted) return;
       setWeightSummary(summary);
       setWeightRows(summary.weights);
       setSumToBeatInput(summary.sumToBeat > 0 ? String(summary.sumToBeat) : "");
@@ -230,13 +245,13 @@ export function TradeSlotSearch({
     } catch {
       // Ignore abort / transient engine eval errors.
     } finally {
-      if (weightAbortRef.current === controller) setWeightComputing(false);
+      if (seq === weightSeqRef.current) setWeightComputing(false);
     }
   }
 
   async function runMarketSearch() {
     const trimmedLeague = market.league.trim();
-    if (!trimmedLeague || !category || market.blocked) return;
+    if (!trimmedLeague || !category || market.blocked || timelessSeedInvalid) return;
     searchAbortRef.current?.abort();
     const controller = new AbortController();
     searchAbortRef.current = controller;
@@ -514,7 +529,8 @@ export function TradeSlotSearch({
                     const custom = customFilters.find((f) => f.statId === s.id);
                     return (
                       <Badge key={s.id} variant="primary" className="tabular-nums">
-                        {def ? t(def.labelKey) : (custom?.label ?? s.id)} ≥ {s.min}
+                        {def ? t(def.labelKey) : (custom?.label ?? s.id)}
+                        {s.min !== undefined ? ` ≥ ${s.min}` : ""}
                       </Badge>
                     );
                   })}
@@ -533,7 +549,7 @@ export function TradeSlotSearch({
             </div>
             <Button
               variant="primary"
-              disabled={searching || market.blocked || !market.league.trim() || !category || (!!maxPrice && Number(maxPrice) <= 0)}
+              disabled={searching || market.blocked || timelessSeedInvalid || !market.league.trim() || !category || (!!maxPrice && Number(maxPrice) <= 0)}
               onClick={() => void runMarketSearch()}
             >
               {searching && <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />}

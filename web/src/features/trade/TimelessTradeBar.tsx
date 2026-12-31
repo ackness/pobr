@@ -14,20 +14,23 @@ export interface TimelessSearchSelection {
   seed: string;
 }
 
+export function isTimelessSeedInvalid(selection: TimelessSearchSelection): boolean {
+  if (!selection.family) return false;
+  const trimmed = selection.seed.trim();
+  if (!trimmed) return false;
+  const spec = TIMELESS_FAMILIES[selection.family];
+  const parsed = Number(trimmed);
+  return !Number.isInteger(parsed) || parsed < spec.minSeed || parsed > spec.maxSeed;
+}
+
 export function resolveTimelessSearchFilter(
   selection: TimelessSearchSelection,
 ): { id: string; seed?: number } | null {
-  if (!selection.family) return null;
-  const spec = TIMELESS_FAMILIES[selection.family];
+  if (!selection.family || isTimelessSeedInvalid(selection)) return null;
   const filterId = timelessTradeFilterId(selection.family, selection.conquerorId);
   if (!filterId) return null;
   const trimmed = selection.seed.trim();
-  if (!trimmed) return { id: filterId };
-  const parsed = Number(trimmed);
-  if (!Number.isInteger(parsed) || parsed < spec.minSeed || parsed > spec.maxSeed) {
-    return null;
-  }
-  return { id: filterId, seed: parsed };
+  return trimmed ? { id: filterId, seed: Number(trimmed) } : { id: filterId };
 }
 
 export function TimelessTradeBar({
@@ -39,11 +42,7 @@ export function TimelessTradeBar({
 }) {
   const { t, locale } = useI18n();
   const spec = value.family ? TIMELESS_FAMILIES[value.family] : null;
-  const seedNum = Number(value.seed.trim());
-  const seedInvalid =
-    !!spec &&
-    value.seed.trim() !== "" &&
-    (!Number.isInteger(seedNum) || seedNum < spec.minSeed || seedNum > spec.maxSeed);
+  const seedInvalid = isTimelessSeedInvalid(value);
 
   const labelFor = (item: { en: string; cn: string; tw: string }) =>
     locale === "zh-CN" ? item.cn : locale === "zh-TW" ? item.tw : item.en;

@@ -5,8 +5,7 @@ import { createBlankBuild } from "../../engine/presets";
 import { defaultRealmForLocale } from "../../engine/realm";
 import type { UiBaseItem } from "../../engine/types";
 import { formatMessage } from "../../i18n";
-import { createBlankBuild } from "../../engine/presets";
-import { resolveTimelessSearchFilter } from "./TimelessTradeBar";
+import { isTimelessSeedInvalid, resolveTimelessSearchFilter } from "./TimelessTradeBar";
 import { buildTradeStatGroups, computeEngineWeights } from "./weightedSum";
 import {
   buildOfficialTradeUrl,
@@ -427,15 +426,36 @@ describe("equipped modifier extraction, stat search, and removal contribution", 
     ]);
   });
 
-  test("resolves Timeless exact-seed filter and rejects out-of-range seeds", () => {
+  test("resolves Timeless exact-seed filter and flags out-of-range seeds as invalid", () => {
     expect(resolveTimelessSearchFilter({ family: "", conquerorId: 1, seed: "" })).toBeNull();
+    expect(isTimelessSeedInvalid({ family: "", conquerorId: 1, seed: "99999" })).toBe(false);
     expect(resolveTimelessSearchFilter({ family: "heroic_tragedy", conquerorId: 1, seed: "4321" })).toEqual({
       id: "explicit.stat_3418580811|21",
       seed: 4321,
     });
+    expect(isTimelessSeedInvalid({ family: "heroic_tragedy", conquerorId: 1, seed: "99999" })).toBe(true);
     expect(resolveTimelessSearchFilter({ family: "heroic_tragedy", conquerorId: 1, seed: "99999" })).toBeNull();
     expect(resolveTimelessSearchFilter({ family: "undying_hate", conquerorId: 4, seed: "" })).toEqual({
       id: "explicit.stat_3418580811|27",
     });
+  });
+
+  test("preserves non-curated trade-catalog.json IDs and presence-only custom filters", () => {
+    const { apiStats } = buildTradeQueryStats(
+      [],
+      {},
+      [
+        { uid: "1", statId: "pseudo.pseudo_total_life", min: "80" },
+        { uid: "2", statId: "explicit.forgemarked|11", min: "" },
+        { uid: "3", statId: "desecrated.stat_8816597", min: "4" },
+        { uid: "4", statId: "invalid.id!", min: "10" },
+      ],
+      [],
+    );
+    expect(apiStats).toEqual([
+      { id: "pseudo.pseudo_total_life", min: 80 },
+      { id: "explicit.forgemarked|11" },
+      { id: "desecrated.stat_8816597", min: 4 },
+    ]);
   });
 });

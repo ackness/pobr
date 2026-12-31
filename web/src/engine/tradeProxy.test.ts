@@ -161,7 +161,7 @@ describe("anonymous Trade2 proxy", () => {
         rarity: "nonunique",
         status: "securable",
         sort: "statgroup_desc",
-        price: { min: 1, max: 10, currency: "divine" },
+        price: { min: 0, max: 10, currency: "divine" },
         equipment: { dps: { min: 200 }, spirit: { min: 50 } },
         requirements: { lvl: { max: 78 } },
         misc: { ilvl: { min: 80 }, corrupted: false },
@@ -205,13 +205,20 @@ describe("anonymous Trade2 proxy", () => {
         status: { option: "securable" },
         filters: {
           type_filters: { filters: { category: { option: "weapon.wand" }, rarity: { option: "nonunique" } } },
-          trade_filters: { filters: { price: { min: 1, max: 10, option: "divine" } } },
+          trade_filters: { filters: { price: { min: 0, max: 10, option: "divine" } } },
           equipment_filters: { filters: { dps: { min: 200 }, spirit: { min: 50 } } },
           req_filters: { filters: { lvl: { max: 78 } } },
           misc_filters: { filters: { ilvl: { min: 80 }, corrupted: { option: "false" } } },
         },
       },
     });
+
+    // Empty `and` group in statGroups matches buildTradeStatGroups fallback cleanly.
+    const emptyAnd = await handleApiRequest(
+      search({ ...payload, statGroups: [{ type: "and", filters: [] }] }),
+      async () => Response.json({ id: "e1", result: [] }),
+    );
+    expect(emptyAnd.status).toBe(200);
   });
 
   test("rejects malformed statGroups, mismatched equipment filters, and invalid sort targets", async () => {

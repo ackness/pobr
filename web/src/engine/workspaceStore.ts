@@ -563,10 +563,14 @@ export interface StageDeltaSummary {
   count?: number;
 }
 
+function jsonChanged(a: unknown, b: unknown): boolean {
+  return a !== b && JSON.stringify(a) !== JSON.stringify(b);
+}
+
 export function describeStageDelta(prev: BuildStageEntry, next: BuildStageEntry): StageDeltaSummary {
   const prevPassives = prev.build.allocated_passives ?? [];
   const nextPassives = next.build.allocated_passives ?? [];
-  if (prevPassives !== nextPassives && JSON.stringify(prevPassives) !== JSON.stringify(nextPassives)) {
+  if (jsonChanged(prevPassives, nextPassives)) {
     const prevSet = new Set(prevPassives);
     const nextSet = new Set(nextPassives);
     let added = 0;
@@ -578,21 +582,24 @@ export function describeStageDelta(prev: BuildStageEntry, next: BuildStageEntry)
     return { kind: "passivesChanged", count: added + removed };
   }
   if (
-    JSON.stringify(prev.jewelSocketItemIds ?? {}) !== JSON.stringify(next.jewelSocketItemIds ?? {}) ||
-    JSON.stringify(prev.build.socketed_jewels ?? []) !== JSON.stringify(next.build.socketed_jewels ?? [])
+    jsonChanged(prev.jewelSocketItemIds ?? {}, next.jewelSocketItemIds ?? {}) ||
+    jsonChanged(prev.build.socketed_jewels ?? [], next.build.socketed_jewels ?? []) ||
+    jsonChanged(prev.build.radius_jewel_grants ?? [], next.build.radius_jewel_grants ?? [])
   ) {
     return { kind: "jewelsChanged" };
   }
   if (
-    JSON.stringify(prev.slotItemIds ?? {}) !== JSON.stringify(next.slotItemIds ?? {}) ||
-    JSON.stringify(prev.build.equipped_bases ?? []) !== JSON.stringify(next.build.equipped_bases ?? [])
+    prev.activeWeaponSet !== next.activeWeaponSet ||
+    jsonChanged(prev.slotItemIds ?? {}, next.slotItemIds ?? {}) ||
+    jsonChanged(prev.build.equipped_bases ?? [], next.build.equipped_bases ?? []) ||
+    jsonChanged(prev.build.packets ?? [], next.build.packets ?? [])
   ) {
     return { kind: "equipmentChanged" };
   }
   if (
-    JSON.stringify(prev.skillGroups ?? []) !== JSON.stringify(next.skillGroups ?? []) ||
     prev.activeSkillGroupId !== next.activeSkillGroupId ||
-    prev.build.skill_id !== next.build.skill_id
+    prev.build.skill_id !== next.build.skill_id ||
+    jsonChanged(prev.skillGroups ?? [], next.skillGroups ?? [])
   ) {
     return { kind: "skillsChanged" };
   }
@@ -603,7 +610,7 @@ export function describeStageDelta(prev: BuildStageEntry, next: BuildStageEntry)
   ) {
     return { kind: "characterChanged" };
   }
-  if (JSON.stringify(prev.build.scenario ?? {}) !== JSON.stringify(next.build.scenario ?? {})) {
+  if (jsonChanged(prev.build.scenario ?? {}, next.build.scenario ?? {})) {
     return { kind: "scenarioChanged" };
   }
   return { kind: "genericEdit" };

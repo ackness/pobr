@@ -60,6 +60,42 @@ describe("timeless jewel metadata preservation", () => {
       conqueror: "Olroth",
     });
     expect(parsedCn.explicits.some((l) => l.includes("右键点击"))).toBe(false);
+
+    // Official zh-TW Heroic Tragedy phrasing ("緬懷{1}個...").
+    const parsedTw = parseTimelessMeta([
+      "緬懷4321個沃拉娜血脈值得歌頌的事蹟",
+      "範圍內的天賦受卡爾葛征服",
+    ]);
+    expect(parsedTw).toEqual({
+      family: "heroic_tragedy",
+      version: 6,
+      seed: 4321,
+      conquerorId: 1,
+      conqueror: "Vorana",
+    });
+
+    // Official zh-CN Undying Hate conquered mods ("被抑制的...") & Notable override.
+    const parsedCnUh = parseTimelessMeta([
+      "赞颂以古加尔之名亵渎的 1200 个灵魂",
+      "范围内的天赋受深渊征服",
+      "被抑制的属性天赋技能还会提供 +4 祭礼",
+      "一个被抑制的核心天赋技能变为深渊之影",
+    ]);
+    expect(parsedCnUh).toEqual({
+      family: "undying_hate",
+      version: 7,
+      seed: 1200,
+      conquerorId: 3,
+      conqueror: "Kurgal",
+      conqueredMods: [
+        "被抑制的属性天赋技能还会提供 +4 祭礼",
+        "一个被抑制的核心天赋技能变为深渊之影",
+      ],
+    });
+
+    // Non-timeless Chinese line mentioning a conqueror name and a number must NOT false-positive.
+    expect(parseTimelessMeta(["对古加尔造成 120 点额外伤害"])).toBeUndefined();
+    expect(parseTimelessMeta(["击败沃拉娜 150 次"])).toBeUndefined();
   });
 
   test("parses Undying Hate even when line 3 is omitted and preserves conquered desecrated mods", () => {

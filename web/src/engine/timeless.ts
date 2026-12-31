@@ -77,7 +77,7 @@ const FAMILY_BY_VERSION: Record<number, TimelessFamilySpec> = {
 };
 
 const CONQUERED_MOD_RE =
-  /^(?:Conquered\s+(?:Attribute|Small|Notable)|受征服的|被征服的)/i;
+  /^(?:(?:One\s+)?Conquered\s+(?:Attribute|Small|Notable)|(?:一[个個])?(?:受征服|被征服|被抑制)的)/i;
 
 function matchConqueror(
   spec: TimelessFamilySpec,
@@ -136,21 +136,22 @@ export function parseTimelessMeta(
   if (!joined) return undefined;
 
   // Match Heroic Tragedy (Kalguur) or Undying Hate (Abyssals) across EN / zh-CN / zh-TW.
+  // Require explicit Timeless phrasing on CN/TW so normal item lines mentioning a boss/number never false-positive.
   const checks: Array<{ spec: TimelessFamilySpec; patterns: readonly RegExp[] }> = [
     {
       spec: TIMELESS_FAMILIES.heroic_tragedy,
       patterns: [
         /Remembrancing\s+(\d{3,4})\s+songworthy\s+deeds\s+by\s+the\s+line\s+of\s+([^\n]+)/i,
-        /(?:铭记|銘記|纪念|紀念)[^\d\n]*(\d{3,4})[^\n]*(?:沃拉娜|梅德维德|梅德偉|欧罗什|奧爾羅斯)/,
-        /(?:沃拉娜|梅德维德|梅德偉|欧罗什|奧爾羅斯)[^\d\n]*(\d{3,4})/,
+        /(?:铭记|銘記|纪念|紀念|缅怀|緬懷)[^\d\n]*(\d{3,4})[^\n]*(?:沃拉娜|梅德维德|梅德偉|欧罗什|奧爾羅斯)/,
+        /(?:铭记|銘記|纪念|紀念|缅怀|緬懷)[^\n]*(?:沃拉娜|梅德维德|梅德偉|欧罗什|奧爾羅斯)[^\d\n]*(\d{3,4})/,
       ],
     },
     {
       spec: TIMELESS_FAMILIES.undying_hate,
       patterns: [
         /Glorifying\s+the\s+defilement\s+of\s+(\d{2,5})\s+souls\s+in\s+tribute\s+to\s+([^\n]+)/i,
-        /(?:阿曼娜姆|阿姆納姆|库勒马克|骷髏馬克|古加尔|柯戈|特克罗|特克羅德|乌拉曼|烏拉曼)[^\d\n]*(\d{2,5})/,
-        /(\d{2,5})[^\n]*(?:阿曼娜姆|阿姆納姆|库勒马克|骷髏馬克|古加尔|柯戈|特克罗|特克羅德|乌拉曼|烏拉曼)/,
+        /(?:赞颂|贊頌|荣耀|榮耀|亵渎|褻瀆|玷污)[^\n]*(?:阿曼娜姆|阿姆納姆|库勒马克|骷髏馬克|古加尔|柯戈|特克罗|特克羅德|乌拉曼|烏拉曼)[^\d\n]*(\d{2,5})[^\n]*(?:灵魂|靈魂)/,
+        /(?:以|赞颂|贊頌|荣耀|榮耀|亵渎|褻瀆|玷污)[^\d\n]*(\d{2,5})[^\n]*(?:灵魂|靈魂)[^\n]*(?:阿曼娜姆|阿姆納姆|库勒马克|骷髏馬克|古加尔|柯戈|特克罗|特克羅德|乌拉曼|烏拉曼)/,
       ],
     },
   ];

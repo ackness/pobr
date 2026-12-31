@@ -20,7 +20,6 @@ import {
   DEFICIT_KEYS,
   ELE_RESIST_METRICS,
   RESIST_TRADE_STAT_IDS,
-  TRADE_STAT_FILTER_MAP,
   type AttrKey,
   type DeficitKey,
   type EquippedModOption,
@@ -125,17 +124,25 @@ export interface LocalFilterCondition {
   rawText?: string;
 }
 
+const TRADE_STAT_ID_RE =
+  /^(?:(?:explicit|implicit|enchant|rune|fractured|desecrated|crafted)\.(?:stat_\d{1,12}(?:\|\d{1,10})?|forgemarked\|\d{1,6})|pseudo\.pseudo_[a-z0-9_]{1,64}|skill\.[a-z0-9_]{1,64})$/;
+
 export function buildTradeQueryStats(
   deficits: readonly SlotDeficitItem[],
   deficitOverrides: Readonly<Record<string, DeficitOverride>>,
   customFilters: readonly CustomStatFilterRow[],
   keptMods: readonly EquippedModOption[],
-): { apiStats: Array<{ id: string; min: number }>; localConditions: LocalFilterCondition[] } {
-  const byId = new Map<string, number>();
+): { apiStats: Array<{ id: string; min?: number }>; localConditions: LocalFilterCondition[] } {
+  const byId = new Map<string, number | undefined>();
   const localConditions: LocalFilterCondition[] = [];
 
-  const pushApi = (id: string, min: number) => {
-    if (!Number.isFinite(min) || min <= 0) return;
+  const pushApi = (id: string, min?: number) => {
+    if (!TRADE_STAT_ID_RE.test(id)) return;
+    if (min === undefined) {
+      if (!byId.has(id)) byId.set(id, undefined);
+      return;
+    }
+    if (!Number.isFinite(min)) return;
     const prev = byId.get(id);
     byId.set(id, prev === undefined ? min : Math.max(prev, min));
   };
@@ -161,9 +168,14 @@ export function buildTradeQueryStats(
   }
 
   for (const row of customFilters) {
-    if (!TRADE_STAT_FILTER_MAP.has(row.statId)) continue;
-    const min = Number(row.min);
-    if (Number.isFinite(min) && min > 0) pushApi(row.statId, min);
+    if (!TRADE_STAT_ID_RE.test(row.statId)) continue;
+    const trimmed = row.min.trim();
+    if (!trimmed) {
+      pushApi(row.statId, undefined);
+      continue;
+    }
+    const min = Number(trimmed);
+    if (Number.isFinite(min)) pushApi(row.statId, min);
   }
 
   for (const mod of keptMods) {
@@ -179,7 +191,9 @@ export function buildTradeQueryStats(
     }
   }
 
-  const apiStats = [...byId.entries()].slice(0, 12).map(([id, min]) => ({ id, min }));
+  const apiStats = [...byId.entries()]
+    .slice(0, 40)
+    .map(([id, min]) => (min !== undefined ? { id, min } : { id }));
   return { apiStats, localConditions };
 }
 

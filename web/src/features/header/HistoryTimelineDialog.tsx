@@ -25,28 +25,25 @@ export function HistoryTimelineDialog() {
   const { historyTimeline, historyIndex, jumpToHistory } = useBuild();
   const [open, setOpen] = useState(false);
 
-  const items = useMemo(
-    () =>
-      historyTimeline.map((stage, idx) => {
-        if (idx === 0) {
-          return {
-            idx,
-            label: t("history.initial"),
-            time: stage.updatedAt ? TIME_FORMATTER.format(stage.updatedAt) : "",
-            passives: stage.build.allocated_passives?.length ?? 0,
-          };
-        }
-        const delta = describeStageDelta(historyTimeline[idx - 1]!, stage);
-        const key = `history.${delta.kind}` as TranslationKey;
+  const items = useMemo(() => {
+    if (!open) return [];
+    return historyTimeline.map((stage, idx) => {
+      if (idx === 0) {
         return {
           idx,
-          label: delta.count !== undefined ? t(key, { count: delta.count }) : t(key),
+          label: t("history.initial"),
           time: stage.updatedAt ? TIME_FORMATTER.format(stage.updatedAt) : "",
-          passives: stage.build.allocated_passives?.length ?? 0,
         };
-      }),
-    [historyTimeline, t],
-  );
+      }
+      const delta = describeStageDelta(historyTimeline[idx - 1]!, stage);
+      const key = `history.${delta.kind}` as TranslationKey;
+      return {
+        idx,
+        label: delta.count !== undefined ? t(key, { count: delta.count }) : t(key),
+        time: stage.updatedAt ? TIME_FORMATTER.format(stage.updatedAt) : "",
+      };
+    });
+  }, [open, historyTimeline, t]);
 
   const hasHistory = historyTimeline.length > 1;
 
