@@ -11,6 +11,7 @@ import type {
   ImportedBuild,
   MetricId,
   PlanRequest,
+  SkillDetailReport,
   SlotKind,
   TreeRequest,
 } from "./types";
@@ -53,6 +54,16 @@ export type WorkerCall =
 
 let wasmReady: ReturnType<typeof loadEngine> | undefined;
 let activeLocale: Locale = "en";
+const skillDetailCache = new Map<string, SkillDetailReport>();
+
+function sliceSkillDetail(report: SkillDetailReport, levels: readonly number[]): SkillDetailReport {
+  if (!levels.length) return report;
+  const wanted = new Set(levels);
+  return {
+    ...report,
+    levels: report.levels.filter((row) => wanted.has(row.level)),
+  };
+}
 
 async function fetchBytes(path: string) {
   const response = await fetch(path);
@@ -138,9 +149,16 @@ async function dispatch(msg: WorkerCall, engine: Awaited<ReturnType<typeof loadE
     case "searchCatalog":
       await loadLocale(msg.locale);
       return client.searchCatalog(msg.kind, msg.query, msg.locale);
-    case "skillDetail":
-      await loadLocale(msg.locale);
-      return client.skillDetail(msg.effectId, msg.setIndex, msg.levels, msg.locale);
+    case "skillDetail": {
+      // skill_detail reads numeric/stat data directly from GamePack without blocking on 5.6 MB locale JSON.
+      const cacheKey = `${msg.effectId}|${msg.setIndex}`;
+      let full = skillDetailCache.get(cacheKey);
+      if (!full) {
+        full = client.skillDetail(msg.effectId, msg.setIndex, [], msg.locale) as SkillDetailReport;
+        skillDetailCache.set(cacheKey, full);
+      }
+      return sliceSkillDetail(full, msg.levels);
+    }
   }
 
   const session = client.openSession(msg.op === "plan" ? msg.req.build : msg.build);

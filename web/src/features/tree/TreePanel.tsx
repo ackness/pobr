@@ -5,6 +5,7 @@ import {
   CompassIcon,
   CrosshairIcon,
   FlameIcon,
+  LoaderCircleIcon,
   Maximize2Icon,
   Minimize2Icon,
   PanelRightCloseIcon,
@@ -29,6 +30,7 @@ import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
 import { CanvasItemPreview } from "../items/ItemPreview";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
+import { useArtLoadingState } from "../../lib/artAtlas";
 import { AllocatedStatsModal } from "./AllocatedStatsModal";
 import type { RadiusHighlight } from "./JewelCoverage";
 import { useSocketedJewels } from "./JewelEditor";
@@ -510,6 +512,7 @@ export function TreePanel() {
   const hasWeapons = weaponSetNodes.some((nodes) => nodes.length);
   const hasThird = weaponSetNodes[2].length > 0;
   const weaponViewMode = !hasWeapons || (weaponView === 3 && !hasThird) ? "all" : weaponView;
+  const artLoading = useArtLoadingState();
 
   return (
     <div ref={measurePanel} className="h-full w-full flex flex-col min-[35rem]:flex-row overflow-hidden">
@@ -539,6 +542,37 @@ export function TreePanel() {
             onSelect={selectNode}
             onHoverChange={setHover}
           />
+        ) : (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute inset-0 flex items-center justify-center bg-bg/90 p-6"
+          >
+            <div className="surface-card flex flex-col items-center gap-3 px-6 py-5 text-center max-w-xs">
+              <div className="relative flex size-10 items-center justify-center rounded-full border border-primary/30 bg-accent/40">
+                <LoaderCircleIcon className="size-5 text-primary motion-safe:animate-spin" aria-hidden="true" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-fg">{t("tree.loadingTitle")}</p>
+                <p className="text-xs text-muted leading-relaxed">{t("tree.loadingDesc")}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {catalog && artLoading.loading ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="surface-overlay pointer-events-none absolute bottom-14 left-1/2 -translate-x-1/2 z-10 inline-flex items-center gap-2 rounded-app-sm border border-border bg-surface/92 px-3 py-1.5 text-xs text-fg-subtle backdrop-blur tabular-nums"
+          >
+            <LoaderCircleIcon className="size-3.5 text-primary motion-safe:animate-spin shrink-0" aria-hidden="true" />
+            <span>
+              {artLoading.total > 0
+                ? t("tree.loadingArtProgress", { loaded: artLoading.loaded, total: artLoading.total })
+                : t("tree.loadingArt")}
+            </span>
+          </div>
         ) : null}
 
         {pathError || powerError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
@@ -682,7 +716,7 @@ export function TreePanel() {
               disabled={treeCount === 0}
               onClick={() => setStatsModalOpen(true)}
             >
-              <span className="font-semibold">Σ</span>
+              <span className="@max-xl:sr-only">{t("tree.allocatedStatsShort")}</span>
             </TreeButton>
             <TreeButton
               title={t("tree.heatmapLabel")}

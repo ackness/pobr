@@ -168,26 +168,34 @@ export function SkillsPanel() {
     if (!adapter.skillDetail || !hasSpiritQueries) return null;
     const queries = JSON.parse(spiritQueryJson) as SpiritDetailQuery[];
     return async (signal: AbortSignal) => {
-      const details = new Map<string, GemSpiritDetail>();
-      const entries = await Promise.all(
-        queries.map(async (q) => {
-          try {
-            const report = await adapter.skillDetail!(q.skillId, q.setIndex, [q.level], locale, signal);
-            const row = report.levels.find((l) => l.level === q.level) ?? report.levels[0];
-            return row ? ([q.key, row] as const) : null;
-          } catch {
-            if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-            return null;
-          }
-        }),
-      );
+      // Yield one macrotask so the visible GemDetailCard enters the single-threaded WASM queue first.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      for (const item of entries) {
-        if (item) details.set(item[0], item[1]);
+      const details = new Map<string, GemSpiritDetail>();
+      // Batch in small chunks so interactive GemDetailCard clicks never queue behind 20+ background lookups.
+      for (let i = 0; i < queries.length; i += 4) {
+        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+        const chunk = queries.slice(i, i + 4);
+        const entries = await Promise.all(
+          chunk.map(async (q) => {
+            try {
+              const report = await adapter.skillDetail!(q.skillId, q.setIndex, [q.level], "en", signal);
+              const row = report.levels.find((l) => l.level === q.level) ?? report.levels[0];
+              return row ? ([q.key, row] as const) : null;
+            } catch {
+              if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+              return null;
+            }
+          }),
+        );
+        for (const item of entries) {
+          if (item) details.set(item[0], item[1]);
+        }
       }
+      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
       return details;
     };
-  }, [adapter, hasSpiritQueries, spiritQueryJson, locale]);
+  }, [adapter, hasSpiritQueries, spiritQueryJson]);
   const spiritAnalysis = useAnalysis(spiritRequest);
   const spiritKnown = !hasSpiritQueries || (!!adapter.skillDetail && spiritAnalysis.data !== null);
   const spiritSummary = useMemo(

@@ -52,6 +52,7 @@ const MANIFEST_URL = "/data/art/manifest.json";
 
 let cachedManifest: ArtManifest | null = null;
 let manifestPromise: Promise<ArtManifest | null> | null = null;
+let manifestStatus: "idle" | "loading" | "ready" | "error" = "idle";
 let manifestRevision = 0;
 const manifestListeners = new Set<() => void>();
 
@@ -121,17 +122,36 @@ export function loadArtManifest(): Promise<ArtManifest | null> {
   if (typeof fetch !== "function" || typeof window === "undefined") {
     return Promise.resolve(null);
   }
+  manifestStatus = "loading";
+  manifestRevision += 1;
+  notify(manifestListeners);
   manifestPromise = fetch(MANIFEST_URL)
     .then(async (res) => {
-      if (!res.ok) return null;
+      if (!res.ok) {
+        manifestStatus = "error";
+        manifestRevision += 1;
+        notify(manifestListeners);
+        return null;
+      }
       const parsed = (await res.json()) as ArtManifest;
-      if (!parsed || typeof parsed.sheets !== "object") return null;
+      if (!parsed || typeof parsed.sheets !== "object") {
+        manifestStatus = "error";
+        manifestRevision += 1;
+        notify(manifestListeners);
+        return null;
+      }
       cachedManifest = parsed;
+      manifestStatus = "ready";
       manifestRevision += 1;
       notify(manifestListeners);
       return parsed;
     })
-    .catch(() => null);
+    .catch(() => {
+      manifestStatus = "error";
+      manifestRevision += 1;
+      notify(manifestListeners);
+      return null;
+    });
   return manifestPromise;
 }
 
@@ -161,6 +181,24 @@ export function useArtSheetRevision(): number {
   );
 }
 
+/** Tracks active art manifest and sprite sheet loading progress for canvas loading indicators. */
+export function useArtLoadingState(): { loading: boolean; loaded: number; total: number } {
+  useArtManifest();
+  useArtSheetRevision();
+  let pending = 0;
+  let loaded = 0;
+  for (const val of sheetImages.values()) {
+    if (val === "loading") pending += 1;
+    else if (val instanceof HTMLImageElement) loaded += 1;
+  }
+  const total = pending + loaded;
+  return {
+    loading: manifestStatus === "loading" || pending > 0,
+    loaded,
+    total,
+  };
+}
+
 /** Lazily loads a WebP sprite sheet image for Canvas2D drawing. Returns the loaded image or null while loading. */
 export function getSheetImage(
   manifest: ArtManifest,
@@ -172,6 +210,10 @@ export function getSheetImage(
   const meta = manifest.sheets[sheetName];
   if (!meta || typeof Image === "undefined") return null;
   sheetImages.set(sheetName, "loading");
+  queueMicrotask(() => {
+    sheetRevision += 1;
+    notify(sheetListeners);
+  });
   const img = new Image();
   img.decoding = "async";
   img.onload = () => {
@@ -181,6 +223,8 @@ export function getSheetImage(
   };
   img.onerror = () => {
     sheetImages.set(sheetName, "error");
+    sheetRevision += 1;
+    notify(sheetListeners);
   };
   img.src = meta.url || `/data/art/${meta.file}`;
   return null;

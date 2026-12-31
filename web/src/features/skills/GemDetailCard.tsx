@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState } from "react";
-import { LoaderCircleIcon } from "lucide-react";
+import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { cn } from "../../components/ui/cn";
@@ -121,82 +121,94 @@ function ScalingTable({
   }, [levels]);
 
   return (
-    <div className="space-y-2 border-t border-border/60 pt-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[0.6875rem] font-semibold text-muted">
+    <details className="group border-t border-border/60 pt-2">
+      <summary className="flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none list-none text-[0.6875rem] font-semibold text-muted hover:text-fg transition-colors [&::-webkit-details-marker]:hidden">
+        <span className="inline-flex items-center gap-1">
+          <ChevronRightIcon
+            className="size-3.5 transition-transform group-open:rotate-90"
+            aria-hidden="true"
+          />
           {t("skills.detailsScalingTitle")}
         </span>
-        <Button size="sm" variant="ghost" disabled={pending} onClick={onToggleAllLevels}>
-          {t(showAllLevels ? "skills.detailsKeyLevels" : "skills.detailsAllLevels")}
-        </Button>
-      </div>
+        <span className="font-normal text-muted tabular-nums">
+          Lv.{levels[0]?.level}–{levels[levels.length - 1]?.level}
+        </span>
+      </summary>
 
-      <div className="max-h-64 overflow-auto rounded-app-sm border border-border">
-        <table className="w-full border-collapse text-[0.6875rem] tabular-nums">
-          <thead className="sticky top-0 bg-surface-raised text-muted">
-            <tr className="border-b border-border text-left">
-              <th className="py-1.5 px-2 font-medium">{t("skills.detailsColLv")}</th>
-              {columns.hasCost && (
-                <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCost")}</th>
-              )}
-              {columns.hasMult && (
-                <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColMult")}</th>
-              )}
-              {columns.hasCrit && (
-                <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCrit")}</th>
-              )}
-              <th className="py-1.5 px-2 font-medium">{t("skills.detailsColEffects")}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border/70 bg-surface">
-            {levels.map((row) => {
-              const isCurrent = row.level === currentLevel;
-              const effectiveLevelStats: [string, number][] = (row.level_stats ?? []).map(
-                ([id, val]) => [id, val + (constantMap.get(id) ?? 0)],
-              );
-              const formatted = formatStatPairs(statDescriptions, effectiveLevelStats, scope)
-                .map(
-                  (item) =>
-                    item.text ??
-                    item.ids.map((id, i) => formatFallbackStat(id, item.values[i]!)).join(", "),
-                )
-                .join(" · ");
-              const crit = rowCritPct(row);
-              return (
-                <tr
-                  key={row.level}
-                  className={cn(
-                    isCurrent
-                      ? "bg-accent/55 font-semibold text-fg"
-                      : "hover:bg-surface-raised/50 text-fg-subtle",
-                  )}
-                >
-                  <td className="py-1 px-2 font-mono whitespace-nowrap">Lv.{row.level}</td>
-                  {columns.hasCost && (
-                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                      {rowCostLabel(row, locale)}
-                    </td>
-                  )}
-                  {columns.hasMult && (
-                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                      {row.attack_multiplier != null
-                        ? `${Number((row.attack_multiplier * 100).toFixed(1))}%`
-                        : "—"}
-                    </td>
-                  )}
-                  {columns.hasCrit && (
-                    <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                      {crit != null ? `${Number(crit.toFixed(2))}%` : "—"}
-                    </td>
-                  )}
-                  <td className="py-1 px-2 leading-snug">{formatted || "—"}</td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+      <div className="mt-2 space-y-2">
+        <div className="flex justify-end">
+          <Button size="sm" variant="ghost" disabled={pending} onClick={onToggleAllLevels}>
+            {t(showAllLevels ? "skills.detailsKeyLevels" : "skills.detailsAllLevels")}
+          </Button>
+        </div>
+
+        <div className="max-h-64 overflow-auto rounded-app-sm border border-border">
+          <table className="w-full border-collapse text-[0.6875rem] tabular-nums">
+            <thead className="sticky top-0 bg-surface-raised text-muted">
+              <tr className="border-b border-border text-left">
+                <th className="py-1.5 px-2 font-medium">{t("skills.detailsColLv")}</th>
+                {columns.hasCost && (
+                  <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCost")}</th>
+                )}
+                {columns.hasMult && (
+                  <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColMult")}</th>
+                )}
+                {columns.hasCrit && (
+                  <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCrit")}</th>
+                )}
+                <th className="py-1.5 px-2 font-medium">{t("skills.detailsColEffects")}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/70 bg-surface">
+              {levels.map((row) => {
+                const isCurrent = row.level === currentLevel;
+                const effectiveLevelStats: [string, number][] = (row.level_stats ?? []).map(
+                  ([id, val]) => [id, val + (constantMap.get(id) ?? 0)],
+                );
+                const formatted = formatStatPairs(statDescriptions, effectiveLevelStats, scope)
+                  .map(
+                    (item) =>
+                      item.text ??
+                      item.ids.map((id, i) => formatFallbackStat(id, item.values[i]!)).join(", "),
+                  )
+                  .join(" · ");
+                const crit = rowCritPct(row);
+                return (
+                  <tr
+                    key={row.level}
+                    className={cn(
+                      isCurrent
+                        ? "bg-accent/55 font-semibold text-fg"
+                        : "hover:bg-surface-raised/50 text-fg-subtle",
+                    )}
+                  >
+                    <td className="py-1 px-2 font-mono whitespace-nowrap">Lv.{row.level}</td>
+                    {columns.hasCost && (
+                      <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                        {rowCostLabel(row, locale)}
+                      </td>
+                    )}
+                    {columns.hasMult && (
+                      <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                        {row.attack_multiplier != null
+                          ? `${Number((row.attack_multiplier * 100).toFixed(1))}%`
+                          : "—"}
+                      </td>
+                    )}
+                    {columns.hasCrit && (
+                      <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                        {crit != null ? `${Number(crit.toFixed(2))}%` : "—"}
+                      </td>
+                    )}
+                    <td className="py-1 px-2 leading-snug">{formatted || "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
+    </details>
   );
 }
 

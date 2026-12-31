@@ -1,6 +1,12 @@
 import type { WorkerCall } from "./wasmWorker";
 import type { BuildDocument } from "./buildExchange";
-import type { EngineAdapter, HealthResponse, ImportedBuild, PlannerExport } from "./types";
+import type {
+  EngineAdapter,
+  HealthResponse,
+  ImportedBuild,
+  PlannerExport,
+  SkillDetailReport,
+} from "./types";
 
 interface WorkerResp {
   id: number;
@@ -20,6 +26,7 @@ export class WasmEngineAdapter implements EngineAdapter {
     number,
     { resolve: (value: unknown) => void; reject: (err: Error) => void }
   >();
+  private readonly skillDetailCache = new Map<string, Promise<SkillDetailReport>>();
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
@@ -130,7 +137,50 @@ export class WasmEngineAdapter implements EngineAdapter {
     levels = [],
     locale = "en",
     signal,
-  ) => this.call({ op: "skillDetail", effectId, setIndex, levels, locale }, signal);
+  ) => {
+    if (signal?.aborted) {
+      return Promise.reject(new DOMException("Aborted", "AbortError"));
+    }
+    const cacheKey = `${effectId}|${setIndex}`;
+    let fullPromise = this.skillDetailCache.get(cacheKey);
+    if (!fullPromise) {
+      // Request all levels once and deduplicate concurrent Spirit + GemDetailCard calls.
+      fullPromise = this.call<SkillDetailReport>({
+        op: "skillDetail",
+        effectId,
+        setIndex,
+        levels: [],
+        locale,
+      }).catch((err) => {
+        this.skillDetailCache.delete(cacheKey);
+        throw err;
+      });
+      this.skillDetailCache.set(cacheKey, fullPromise);
+    }
+    const slice = (report: SkillDetailReport): SkillDetailReport => {
+      if (!levels.length) return report;
+      const wanted = new Set(levels);
+      return {
+        ...report,
+        levels: report.levels.filter((row) => wanted.has(row.level)),
+      };
+    };
+    if (!signal) return fullPromise.then(slice);
+    return new Promise<SkillDetailReport>((resolve, reject) => {
+      const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+      signal.addEventListener("abort", onAbort, { once: true });
+      fullPromise!.then(
+        (report) => {
+          signal.removeEventListener("abort", onAbort);
+          if (!signal.aborted) resolve(slice(report));
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          if (!signal.aborted) reject(err);
+        },
+      );
+    });
+  };
 
   exportBuildCode(doc: BuildDocument) {
     return this.call<string>({ op: "exportBuildCode", doc });
@@ -155,6 +205,7 @@ export class WasmEngineAdapter implements EngineAdapter {
   dispose(error: Error = new DOMException("Engine disposed", "AbortError")): void {
     this.worker?.terminate();
     this.worker = null;
+    this.skillDetailCache.clear();
     for (const entry of this.pending.values()) entry.reject(error);
     this.pending.clear();
   }

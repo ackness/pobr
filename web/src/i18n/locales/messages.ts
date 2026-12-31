@@ -3732,6 +3732,19 @@ export const messages = {
   "tree.powerSortWeakest": ["Weakest first", "收益最低优先", "收益最低優先"],
   "tree.powerSortStrongest": ["Strongest first", "收益最高优先", "收益最高優先"],
   "tree.allocatedStatsBtn": ["Allocated tree stats", "已配置天赋属性汇总", "已配置天賦屬性彙總"],
+  "tree.allocatedStatsShort": ["Stats", "属性汇总", "屬性彙總"],
+  "tree.loadingTitle": ["Loading passive tree…", "正在加载天赋树…", "正在載入天賦樹…"],
+  "tree.loadingDesc": [
+    "Fetching passive node layout and class graph.",
+    "正在加载天赋节点布局与职业天赋盘数据。",
+    "正在載入天賦節點配置與職業天賦盤資料。",
+  ],
+  "tree.loadingArt": ["Loading tree artwork…", "正在加载天赋树贴图…", "正在載入天賦樹貼圖…"],
+  "tree.loadingArtProgress": [
+    "Loading tree artwork ({loaded}/{total})…",
+    "正在加载天赋树贴图 ({loaded}/{total})…",
+    "正在載入天賦樹貼圖 ({loaded}/{total})…",
+  ],
   "tree.allocatedStatsDesc": [
     "{nodes} allocated passives · {lines} unique modifier lines",
     "已配置 {nodes} 个天赋 · {lines} 条独立词缀",
