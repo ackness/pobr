@@ -19,9 +19,10 @@ import { isReward } from "../../engine/questRewards";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { ItemPreview } from "../items/ItemPreview";
-import { JewelCoverage } from "./JewelCoverage";
+import { JewelCoverage, type RadiusHighlight } from "./JewelCoverage";
 import { JewelEditor } from "./JewelEditor";
-import { TreeButton, TreeOptimizer, TreePaths, type TreePreview } from "./TreeOptimizer";
+import { NodePowerPanel, type PowerScanMode } from "./NodePowerPanel";
+import { TreeOptimizer, type TreePreview } from "./TreeOptimizer";
 
 export const SIDEBAR_TABS = [
   ["route", "tree.tabRoute", RouteIcon],
@@ -63,14 +64,26 @@ interface TreeSidebarProps {
   focusNode: (nodeId: number, radius?: number) => void;
   includeSmall: boolean;
   setIncludeSmall: (next: boolean) => void;
+  powerMode: PowerScanMode;
+  onPowerModeChange: (mode: PowerScanMode) => void;
+  maxPowerPoints: number | null;
+  onMaxPowerPointsChange: (maxPoints: number | null) => void;
+  autoRunPower: boolean;
+  onAutoRunPowerChange: (next: boolean) => void;
   powerLoading: boolean;
-  powerScan: TreeRow[] | null;
+  powerScan: readonly TreeRow[] | null;
+  filteredPowerScan: readonly TreeRow[];
   scanNodes: () => void;
   heatmapRanks: ReadonlyMap<number, number>;
+  bridges: ReadonlySet<number>;
   sockets: readonly UiPassiveNode[];
   socketId: number | undefined;
   filledSockets: ReadonlyMap<number, ParsedItemMeta | null>;
+  socketLabels: ReadonlyMap<number, string>;
   focusSocket: (id: number, area?: JewelCircle) => void;
+  onRadiusHighlight: (highlight: RadiusHighlight | null) => void;
+  knownPaths?: Record<number, number[]>;
+  startNode?: number;
   allocated: ReadonlySet<number>;
   selectedSocketPath: number[] | null;
   graphReady: boolean;
@@ -79,8 +92,6 @@ interface TreeSidebarProps {
   rawJewel: string;
   draftText: string | undefined;
   onDraftChange: (text: string) => void;
-  selectedCircle: JewelCircle | undefined;
-  comparison: JewelCircle | null;
   attributes: readonly TreeAttributeInfo[];
   attrNodes: ReadonlyMap<number, string>;
   jewelSection: RefObject<HTMLDivElement | null>;
@@ -89,9 +100,11 @@ interface TreeSidebarProps {
 
 function AllocatedSummary({
   allocated,
+  socketLabels,
   focusNode,
 }: {
   allocated: ReadonlySet<number>;
+  socketLabels: ReadonlyMap<number, string>;
   focusNode: (nodeId: number) => void;
 }) {
   const { t } = useI18n();
@@ -160,7 +173,9 @@ function AllocatedSummary({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-fg truncate">
-                      {localizePassive(node.id)}
+                      {node.kind === "jewel_socket"
+                        ? (socketLabels.get(node.id) ?? localizePassive(node.id))
+                        : localizePassive(node.id)}
                     </span>
                     <Badge variant="outline" className="font-mono shrink-0">
                       #{node.id}
@@ -207,14 +222,26 @@ export function TreeSidebar({
   focusNode,
   includeSmall,
   setIncludeSmall,
+  powerMode,
+  onPowerModeChange,
+  maxPowerPoints,
+  onMaxPowerPointsChange,
+  autoRunPower,
+  onAutoRunPowerChange,
   powerLoading,
   powerScan,
+  filteredPowerScan,
   scanNodes,
   heatmapRanks,
+  bridges,
   sockets,
   socketId,
   filledSockets,
+  socketLabels,
   focusSocket,
+  onRadiusHighlight,
+  knownPaths,
+  startNode,
   allocated,
   selectedSocketPath,
   graphReady,
@@ -223,8 +250,6 @@ export function TreeSidebar({
   rawJewel,
   draftText,
   onDraftChange,
-  selectedCircle,
-  comparison,
   attributes,
   attrNodes,
   jewelSection,
@@ -322,41 +347,27 @@ export function TreeSidebar({
           ) : null}
 
           {sidebarTab === "power" ? (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={includeSmall}
-                    onChange={(e) => setIncludeSmall(e.target.checked)}
-                    className="accent-[var(--primary)]"
-                  />
-                  <span>{t("tree.includeSmall")}</span>
-                </label>
-                <TreeButton
-                  icon={SparklesIcon}
-                  variant="primary"
-                  busy={powerLoading}
-                  disabled={!evalReport}
-                  onClick={scanNodes}
-                >
-                  {t(powerLoading ? "tree.powerScanning" : "tree.powerRun")}
-                </TreeButton>
-              </div>
-
-              {powerScan?.length ? (
-                <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-                  <TreePaths
-                    rows={powerScan.slice(0, 30)}
-                    focus={focusNode}
-                    metric={metric}
-                    power={{ ranks: heatmapRanks, allocate: (added) => applyNodes({ added }) }}
-                  />
-                </div>
-              ) : (
-                <p className="text-xs text-muted">{t("tree.powerDesc")}</p>
-              )}
-            </div>
+            <NodePowerPanel
+              mode={powerMode}
+              onModeChange={onPowerModeChange}
+              maxPoints={maxPowerPoints}
+              onMaxPointsChange={onMaxPowerPointsChange}
+              includeSmall={includeSmall}
+              onIncludeSmallChange={setIncludeSmall}
+              autoRun={autoRunPower}
+              onAutoRunChange={onAutoRunPowerChange}
+              loading={powerLoading}
+              rows={powerScan}
+              filteredRows={filteredPowerScan}
+              scanNodes={scanNodes}
+              heatmapRanks={heatmapRanks}
+              bridges={bridges}
+              metric={metric}
+              focusNode={focusNode}
+              allocate={(added) => applyNodes({ added })}
+              refundNode={refundNode}
+              graphReady={graphReady}
+            />
           ) : null}
 
           {sidebarTab === "attr" ? (
@@ -372,24 +383,28 @@ export function TreeSidebar({
                     <div className="flex flex-wrap gap-1.5">
                       {sockets.map(({ id }) => {
                         const item = filledSockets.get(id);
+                        const label = socketLabels.get(id) ?? t("tree.socketFallback", { id });
                         return (
                           <ItemPreview
                             key={id}
                             item={item ?? undefined}
                             baseId={item?.baseTypeId}
                             side="left"
+                            title={label}
                             aria-pressed={socketId === id}
                             onClick={() => focusSocket(id)}
                             className={cn(toggleStyle, "px-2.5 py-1 border border-border bg-bg text-xs max-w-full truncate")}
                           >
-                            {item ? translateName(item.title) : `#${id}`}
+                            {item ? translateName(item.title) : label}
                           </ItemPreview>
                         );
                       })}
                     </div>
                     <div className="flex items-center justify-between gap-2 text-xs font-medium text-fg-subtle">
-                      <span>{t("tree.jewelSocketTitle", { id: socketId })}</span>
-                      <div className="flex items-center gap-1">
+                      <span className="truncate" title={socketLabels.get(socketId) ?? `#${socketId}`}>
+                        {socketLabels.get(socketId) ?? t("tree.jewelSocketTitle", { id: socketId })}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
                         {!allocated.has(socketId) && selectedSocketPath?.length ? (
                           <Button size="sm" variant="ghost" onClick={() => applyNodes({ added: selectedSocketPath })}>
                             {t("passives.allocate")}
@@ -412,17 +427,24 @@ export function TreeSidebar({
                       jewel={jewel}
                       draft={draftText ?? rawJewel}
                       setDraft={onDraftChange}
+                      socketLabels={socketLabels}
                     />
-                    {selectedCircle ? (
-                      <JewelCoverage
-                        circle={selectedCircle}
-                        allocated={allocated}
-                        comparison={comparison}
-                        onFocus={(area) => focusSocket(socketId, area)}
-                      />
-                    ) : null}
                   </>
                 )}
+                <JewelCoverage
+                  activeSocketId={socketId}
+                  activeJewel={jewel}
+                  allocated={allocated}
+                  filledSockets={filledSockets}
+                  socketLabels={socketLabels}
+                  metric={metric}
+                  knownPaths={knownPaths}
+                  startNode={startNode}
+                  onFocusCircle={(area) => focusSocket(area.socketId, area)}
+                  onHighlight={onRadiusHighlight}
+                  onFocusPassive={focusNode}
+                  onAllocatePath={(added) => applyNodes({ added })}
+                />
               </div>
 
               <div ref={attributeSection} className="space-y-2.5 border-t border-border pt-4">
@@ -480,7 +502,7 @@ export function TreeSidebar({
           ) : null}
 
           {sidebarTab === "summary" ? (
-            <AllocatedSummary allocated={allocated} focusNode={focusNode} />
+            <AllocatedSummary allocated={allocated} socketLabels={socketLabels} focusNode={focusNode} />
           ) : null}
         </div>
       </aside>

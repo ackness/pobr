@@ -1,5 +1,13 @@
 import { expect, test } from "bun:test";
-import { jewelCircle, jewelCoverage } from "./jewelRadius";
+import {
+  aggregateAllocatedTreeStats,
+  buildSocketLabelMap,
+  jewelCircle,
+  jewelCoverage,
+  jewelSocketLabel,
+  searchSocketsForJewel,
+  searchSocketsForPassives,
+} from "./jewelRadius";
 import type { UiCatalog, UiPassiveNode } from "./types";
 
 const socket: UiPassiveNode = {
@@ -12,8 +20,14 @@ const keystone: UiPassiveNode = {
 const catalog = (passives: UiPassiveNode[] = []) => ({
   passives,
   jewel_radii: {
-    Small: [840, 672, 924], Medium: [966, 924, 1176], Large: [1092, 1176, 1428],
-    MediumLarge: [1029, 1050, 1302], VeryLarge: [1260, 1386, 1638],
+    VerySmall: [600, 480, 660],
+    Small: [840, 672, 924],
+    MediumSmall: [900, 780, 1020],
+    Medium: [966, 924, 1176],
+    MediumLarge: [1029, 1050, 1302],
+    Large: [1092, 1176, 1428],
+    VeryLarge: [1260, 1386, 1638],
+    Massive: [1500, 1500, 1800],
   },
 }) satisfies Pick<UiCatalog, "passives" | "jewel_radii">;
 
@@ -24,6 +38,7 @@ test("radius text, upgrades and localized bases use current projected tree dista
     ["永恒珠宝", 1260],
     ["永恆珠寶", 1260],
     ["Radius: Small\nUpgrades Radius to Medium", 966],
+    ["Radius: Massive", 1500],
     ["失落的宝钻\n将范围升级为极大型", 1260],
     ["時迭鑽石\n升級範圍至大", 1092],
     ["普通宝钻", undefined],
@@ -72,4 +87,242 @@ test("variable rings exclude the center and include both boundaries", () => {
     ...keystone, id: i + 2, x: socket.x + distance,
   }));
   expect(jewelCoverage(nodes, new Set([2, 3]), ring).keystone).toEqual({ allocated: 1, total: 2 });
+});
+
+test("Baryanic Leylines expands non-unique jewel radius but leaves unique jewels unchanged", () => {
+  const baryanic: UiPassiveNode = {
+    id: 36891,
+    kind: "notable",
+    asc: "Chronomancer",
+    name: "Baryanic Leylines",
+    key: "baryanic_leylines",
+    x: 0,
+    y: 0,
+    stats: ["Non-Unique Jewels have 40% increased Radius"],
+  };
+  const farNotable: UiPassiveNode = {
+    id: 11366,
+    kind: "notable",
+    name: "Pure Power",
+    key: "pure_power",
+    x: socket.x + 1100,
+    y: socket.y,
+    stats: ["10% increased Lightning Damage"],
+  };
+  const nodes = [socket, baryanic, farNotable];
+  const rareJewel = "Rarity: RARE\nTest Time-Lost\nTime-Lost Ruby\nRadius: Small";
+  const uniqueJewel = "Rarity: UNIQUE\nAgainst the Darkness\nTime-Lost Diamond\nRadius: Small";
+
+  const withoutBl = jewelCircle(socket, rareJewel, catalog(nodes), undefined, { allocated: new Set([1, 11366]) })!;
+  expect(withoutBl.radius).toBe(840);
+  expect(jewelCoverage(nodes, new Set([1, 11366]), withoutBl).notable.allocated).toBe(0);
+
+  const withBl = jewelCircle(socket, rareJewel, catalog(nodes), undefined, { allocated: new Set([1, 11366, 36891]) })!;
+  expect(withBl.radius).toBe(1176);
+  expect(jewelCoverage(nodes, new Set([1, 11366, 36891]), withBl).notable.allocated).toBe(1);
+
+  const uniqueWithBl = jewelCircle(socket, uniqueJewel, catalog(nodes), undefined, { allocated: new Set([1, 11366, 36891]) })!;
+  expect(uniqueWithBl.radius).toBe(840);
+  expect(jewelCoverage(nodes, new Set([1, 11366, 36891]), uniqueWithBl).notable.allocated).toBe(0);
+});
+
+test("jewelSocketLabel names sockets by nearest notable with deterministic tie-breaking and fallback", () => {
+  const s1: UiPassiveNode = { id: 10, kind: "jewel_socket", name: "Jewel Socket", key: "s1", x: 0, y: 0 };
+  const s2: UiPassiveNode = { id: 11, kind: "jewel_socket", name: "Jewel Socket", key: "s2", x: 5000, y: 0 };
+  const tieHigh: UiPassiveNode = { id: 200, kind: "notable", name: "Beta Power", key: "b", x: 100, y: 0, stats: ["+10 Str"] };
+  const tieLow: UiPassiveNode = { id: 150, kind: "notable", name: "Pure Power", key: "a", x: -100, y: 0, stats: ["+10 Int"] };
+  const ascNotable: UiPassiveNode = { id: 50, kind: "notable", asc: "Oracle", name: "Asc Closer", key: "c", x: 1, y: 0, stats: ["+10 Int"] };
+
+  const localized: Record<number, string> = { 150: "纯粹之力", 200: "贝塔之力" };
+  const loc = (id: number) => localized[id] ?? `#${id}`;
+
+  expect(jewelSocketLabel(s1, [s1, tieHigh, tieLow, ascNotable], (id) => (id === 150 ? "Pure Power" : "Beta Power"))).toBe(
+    "Socket near Pure Power",
+  );
+  expect(jewelSocketLabel(s1, [s1, tieHigh, tieLow, ascNotable], loc, (name) => `靠近 ${name} 的珠宝孔`)).toBe(
+    "靠近 纯粹之力 的珠宝孔",
+  );
+  expect(jewelSocketLabel(s2, [s2], loc)).toBe("#11");
+
+  const map = buildSocketLabelMap([s1, s2, tieHigh, tieLow], (id) => (id === 150 ? "Pure Power" : "Beta Power"));
+  expect(map.get(10)).toBe("Socket near Pure Power");
+  expect(map.get(11)).toBe("Socket near Beta Power");
+});
+
+test("searchSocketsForJewel computes shortest paths, filters, weapon-set allocation, and affected scope", () => {
+  const start: UiPassiveNode = { id: 100, kind: "class_start", name: "Start", key: "start", x: 0, y: 0, out: [101] };
+  const sAlloc: UiPassiveNode = { id: 101, kind: "jewel_socket", name: "Jewel Socket", key: "s1", x: 0, y: 0, out: [100, 102, 103] };
+  const nNear1: UiPassiveNode = { id: 102, kind: "notable", name: "Pure Power", key: "n1", x: 200, y: 0, stats: ["+10% Damage"], out: [101, 104] };
+  const small1: UiPassiveNode = { id: 103, kind: "normal", name: "Small Int", key: "sm1", is_attr: true, x: -200, y: 0, out: [101] };
+  const travel: UiPassiveNode = { id: 104, kind: "normal", name: "Travel", key: "tr", is_attr: true, x: 1200, y: 0, out: [102, 105] };
+  const sReach: UiPassiveNode = { id: 105, kind: "jewel_socket", name: "Jewel Socket", key: "s2", x: 2400, y: 0, out: [104] };
+  const nNear2: UiPassiveNode = { id: 106, kind: "notable", name: "Stormcharged", key: "n2", x: 2600, y: 0, stats: ["+20% Crit"], out: [107] };
+  const nInactiveWs: UiPassiveNode = { id: 107, kind: "notable", name: "Weapon Swap Notable", key: "n3", x: 2500, y: 100, stats: ["+10% Speed"], out: [106] };
+  const sUnreach: UiPassiveNode = { id: 108, kind: "jewel_socket", name: "Jewel Socket", key: "s3", x: 9000, y: 0, out: [109] };
+  const nFar: UiPassiveNode = { id: 109, kind: "notable", name: "Far Notable", key: "n4", x: 9100, y: 0, stats: ["+5% Life"], out: [108] };
+
+  const nodes = [start, sAlloc, nNear1, small1, travel, sReach, nNear2, nInactiveWs, sUnreach, nFar];
+  const allocated = new Set([101, 102, 103, 106, 107]);
+  const occupied = new Set([101]);
+  const jewelText = [
+    "Rarity: UNIQUE",
+    "Against the Darkness",
+    "Time-Lost Diamond",
+    "Radius: Small",
+    "Notable Passive Skills in Radius also grant 4% increased Maximum Life",
+  ].join("\n");
+
+  const result = searchSocketsForJewel({
+    rawText: jewelText,
+    catalog: catalog(nodes),
+    allocated,
+    occupiedSockets: occupied,
+    sourceSocketId: 101,
+    weaponSetNodes: [[], [107], []],
+    activeWeaponSet: 1,
+    startNode: 100,
+    localizePassive: (id) => nodes.find((n) => n.id === id)?.name ?? `#${id}`,
+  });
+
+  expect(result.zeroCostMoves.map((m) => m.socket.id)).toEqual([101]);
+  expect(result.pointCostMoves.map((m) => m.socket.id)).toEqual([105, 108]);
+
+  const m101 = result.matches.find((m) => m.socket.id === 101)!;
+  expect(m101.label).toBe("Socket near Pure Power");
+  expect(m101.pointCost).toBe(0);
+  expect(m101.inCircleIds.sort()).toEqual([102, 103]);
+  expect(m101.allocatedIds.sort()).toEqual([102, 103]);
+  // Notable-only jewel affects only notable 102, not small passive 103.
+  expect(m101.affectedIds).toEqual([102]);
+
+  const m105 = result.matches.find((m) => m.socket.id === 105)!;
+  expect(m105.path).toEqual([104, 105]);
+  expect(m105.pointCost).toBe(2);
+  // Node 107 is exclusive to Weapon Set 2, so active Weapon Set 1 counts only 106 as allocated/affected.
+  expect(m105.inCircleIds.sort()).toEqual([106, 107]);
+  expect(m105.allocatedIds).toEqual([106]);
+  expect(m105.affectedIds).toEqual([106]);
+
+  const m108 = result.matches.find((m) => m.socket.id === 108)!;
+  expect(m108.reachable).toBe(false);
+  expect(m108.pointCost).toBeNull();
+
+  const reachableBudget2 = searchSocketsForJewel({
+    rawText: jewelText,
+    catalog: catalog(nodes),
+    allocated,
+    occupiedSockets: occupied,
+    filter: "reachable",
+    maxPoints: 2,
+    startNode: 100,
+  });
+  expect(reachableBudget2.matches.map((m) => m.socket.id)).toEqual([101, 105]);
+
+  const emptyOnly = searchSocketsForJewel({
+    rawText: jewelText,
+    catalog: catalog(nodes),
+    allocated,
+    occupiedSockets: occupied,
+    filter: "empty",
+    maxPoints: 2,
+    startNode: 100,
+  });
+  expect(emptyOnly.matches.map((m) => m.socket.id)).toEqual([105]);
+});
+
+test("searchSocketsForPassives filters by localized required/excluded passives and min allocated counts", () => {
+  const s1: UiPassiveNode = { id: 1, kind: "jewel_socket", name: "Socket", key: "s1", x: 0, y: 0, out: [10] };
+  const s2: UiPassiveNode = { id: 2, kind: "jewel_socket", name: "Socket", key: "s2", x: 3000, y: 0, out: [20] };
+  const p10: UiPassiveNode = { id: 10, kind: "notable", name: "Pure Power", key: "p10", x: 200, y: 0, stats: ["+10% Lightning"], out: [1] };
+  const p11: UiPassiveNode = { id: 11, kind: "notable", name: "Lightning Quick", key: "p11", x: -200, y: 0, stats: ["+8% Cast Speed"], out: [1] };
+  const p12: UiPassiveNode = { id: 12, kind: "normal", name: "Small Int", key: "p12", is_attr: true, x: 0, y: 200, out: [1] };
+  const p20: UiPassiveNode = { id: 20, kind: "notable", name: "Pure Power", key: "p20", x: 3200, y: 0, stats: ["+10% Lightning"], out: [2] };
+  const p21: UiPassiveNode = { id: 21, kind: "keystone", name: "Chaos Inoculation", key: "p21", x: 3300, y: 0, stats: ["Maximum Life becomes 1"], out: [2] };
+
+  const nodes = [s1, s2, p10, p11, p12, p20, p21];
+  const locMap: Record<number, string> = {
+    10: "纯粹之力",
+    11: "雷电迅捷",
+    12: "智慧",
+    20: "纯粹之力",
+    21: "异灵之体",
+  };
+  const localize = (id: number) => locMap[id] ?? `#${id}`;
+
+  const matches = searchSocketsForPassives({
+    catalog: catalog(nodes),
+    allocated: new Set([1, 10, 11, 12, 20, 21]),
+    radiusSize: "Small",
+    requiredPassives: ["纯粹之力"],
+    excludedPassives: ["异灵之体"],
+    minAllocatedNotable: 2,
+    minAllocatedNormal: 1,
+    localizePassive: localize,
+  });
+
+  expect(matches.map((m) => m.socket.id)).toEqual([1]);
+  expect(matches[0]!.matchedRequired.map((n) => n.name)).toEqual(["纯粹之力"]);
+  expect(matches[0]!.allocatedNotables.map((n) => n.id)).toEqual([10, 11]);
+  expect(matches[0]!.allocatedNormals.map((n) => n.id)).toEqual([12]);
+
+  const byId = searchSocketsForPassives({
+    catalog: catalog(nodes),
+    allocated: new Set([1, 2, 10, 20, 21]),
+    radiusSize: "Small",
+    requiredPassives: [21],
+    minAllocatedKeystone: 1,
+    localizePassive: localize,
+  });
+  expect(byId.map((m) => m.socket.id)).toEqual([2]);
+  expect(byId[0]!.allocatedKeystones.map((n) => n.name)).toEqual(["异灵之体"]);
+});
+
+test("From Nothing search centers on keystone and includes unallocated passives in affectedIds", () => {
+  const s1: UiPassiveNode = { id: 1, kind: "jewel_socket", name: "Socket", key: "s1", x: 0, y: 0, out: [3] };
+  const nNearKs: UiPassiveNode = { id: 3, kind: "notable", name: "Near Fire", key: "nf", x: 8200, y: 170, stats: ["+15% Fire"], out: [1] };
+  const nodes = [s1, keystone, nNearKs];
+  const res = searchSocketsForJewel({
+    rawText: "From Nothing\nPassives in Radius of Avatar of Fire can be Allocated without being connected to your tree",
+    catalog: catalog(nodes),
+    allocated: new Set([1]),
+    occupiedSockets: new Set(),
+    localizePassive: (id) => nodes.find((n) => n.id === id)?.name ?? `#${id}`,
+  });
+  expect(res.keystoneCentered).toBe(true);
+  expect(res.matches).toHaveLength(1);
+  expect(res.matches[0]!.circle.center.id).toBe(keystone.id);
+  expect(res.matches[0]!.inCircleIds).toEqual([3]);
+  expect(res.matches[0]!.allocatedIds).toEqual([]);
+  expect(res.matches[0]!.affectedIds).toEqual([3]);
+});
+
+test("aggregateAllocatedTreeStats groups modifier lines by category with occurrence counts", () => {
+  const nodes: UiPassiveNode[] = [
+    { id: 1, kind: "class_start", name: "Start", key: "s", x: 0, y: 0, stats: ["Should Ignore"] },
+    { id: 2, kind: "normal", name: "Attr 1", key: "a1", is_attr: true, x: 10, y: 0 },
+    { id: 3, kind: "normal", name: "Attr 2", key: "a2", is_attr: true, x: 20, y: 0 },
+    { id: 4, kind: "notable", name: "N1", key: "n1", x: 30, y: 0, stats: ["10% increased Spell Damage", "+15% to Fire Resistance"] },
+    { id: 5, kind: "notable", name: "N2", key: "n2", x: 40, y: 0, stats: ["10% increased Spell Damage", "8% increased Cast Speed"] },
+    { id: 6, kind: "notable", name: "Unallocated", key: "n3", x: 50, y: 0, stats: ["99% increased Damage"] },
+    { id: 34570, kind: "normal", name: "Quest Reward", key: "q", x: 60, y: 0, stats: ["+20 to Maximum Life"] },
+  ];
+
+  const groups = aggregateAllocatedTreeStats({
+    passives: nodes,
+    allocated: new Set([1, 2, 3, 4, 5, 34570]),
+    attributeChoices: [[2, "int"], [3, "int"]],
+  });
+
+  const byCategory = new Map(groups.map((g) => [g.category, g]));
+  expect(byCategory.get("attributes")?.lines).toEqual([
+    { raw: "+5 to Intelligence", text: "+5 to Intelligence", count: 2, category: "attributes", nodeIds: [2, 3] },
+  ]);
+  expect(byCategory.get("offence")?.lines[0]).toMatchObject({
+    raw: "10% increased Spell Damage",
+    count: 2,
+    nodeIds: [4, 5],
+  });
+  expect(byCategory.get("resistances")?.lines[0]?.raw).toBe("+15% to Fire Resistance");
+  expect(byCategory.get("speed")?.lines[0]?.raw).toBe("8% increased Cast Speed");
+  expect(byCategory.has("life_es_mana")).toBe(false);
 });

@@ -1,0 +1,217 @@
+import type { CatalogIndex } from "../../engine/catalog";
+import { findItemBase, parseJewelText, resolveEquipmentLines } from "../../engine/equipment";
+import { RADIUS_GRANT_PREFIX } from "../../engine/format";
+import { hasInvalidSinisterJewel, replaceJewel, swapJewels } from "../../engine/jewels";
+import type { JewelSocketMatch } from "../../engine/jewelRadius";
+import { detectModLocale, type ParsedItemMeta } from "../../engine/pobXmlMeta";
+import { cloneBuildSpec } from "../../engine/presets";
+import type {
+  BuildSpec,
+  EngineAdapter,
+  EvalReport,
+  LineDecode,
+  MetricId,
+  SlotKind,
+  SourcePacket,
+} from "../../engine/types";
+import { createEntryId, type BuildStageEntry } from "../../engine/workspaceStore";
+import type { Locale } from "../../i18n/types";
+
+export interface EvaluatedSocket {
+  delta: number;
+  pct: number;
+  perPoint: number | null;
+  complete: boolean;
+  illegal: boolean;
+}
+
+export interface DecodedPasteJewel {
+  parsed: ParsedItemMeta;
+  packet: SourcePacket;
+  grants: Array<[number, boolean, string, number]>;
+  resolved: number;
+  omitted: number;
+}
+
+type DecodeFn = (
+  text: string,
+  locale: Locale,
+  slot: SlotKind,
+  signal?: AbortSignal,
+) => Promise<LineDecode[]>;
+
+export async function decodeRadiusJewelPaste(
+  raw: string,
+  targetSocket: number,
+  radius: number,
+  locale: Locale,
+  catalog: CatalogIndex | null,
+  localeNames: Parameters<typeof findItemBase>[2],
+  decodeItemText: DecodeFn,
+  signal?: AbortSignal,
+): Promise<DecodedPasteJewel> {
+  const parsed = parseJewelText(createEntryId("jwl"), raw);
+  const allLines = [...parsed.implicits, ...parsed.explicits];
+  const normalLines: string[] = [];
+  const radiusLines: Array<{ notable: boolean; rest: string }> = [];
+  for (const line of allLines) {
+    const m = RADIUS_GRANT_PREFIX.exec(line.trim());
+    if (m) {
+      radiusLines.push({ notable: /notable|核心/i.test(m[0]), rest: line.trim().slice(m[0].length) });
+    } else {
+      normalLines.push(line);
+    }
+  }
+  const text = normalLines.join("\n");
+  const language = detectModLocale(allLines.join("\n"), locale);
+  const decoded = text.trim() ? await decodeItemText(text, language, "jewel", signal) : [];
+  const { slots, resolved, omitted } = resolveEquipmentLines(parsed, decoded);
+  const grants: Array<[number, boolean, string, number]> = [];
+  if (radius > 0) {
+    for (const entry of radiusLines) {
+      const res = await decodeItemText(entry.rest, language, "jewel", signal);
+      for (const row of res) {
+        if (row.status !== "resolved") continue;
+        for (const slot of row.slots) grants.push([radius, entry.notable, slot.stat_id, slot.value]);
+      }
+    }
+  }
+  const base = findItemBase(parsed, catalog, localeNames);
+  const packet: SourcePacket = {
+    instance_id: `ui_jewel:${parsed.id}`,
+    domain: { kind: "clipboard", slot: "jewel", locale: language },
+    slots,
+    provenance: {
+      entity_id: parsed.title || `jewel_${targetSocket}`,
+      origin: "authored",
+      unique: parsed.rarity === "NORMAL" && !base ? undefined : parsed.rarity === "UNIQUE",
+      raw_text: raw.trim(),
+    },
+  };
+  return { parsed, packet, grants, resolved, omitted };
+}
+
+export function toEquippableJewel(decoded: DecodedPasteJewel): {
+  item: ParsedItemMeta;
+  packet?: SourcePacket;
+  omitted: number;
+} {
+  if (decoded.grants.length === 0) {
+    return { item: decoded.parsed, packet: decoded.packet, omitted: decoded.omitted };
+  }
+  const unsupported = decoded.omitted
+    ? [{
+        instance_id: decoded.packet.instance_id,
+        stat_id: "item_lines",
+        value: decoded.omitted,
+        reason: "unresolved_item_lines",
+      }]
+    : [];
+  const item: ParsedItemMeta = {
+    ...decoded.parsed,
+    storedJewel: {
+      packets: decoded.packet.slots.length > 0 ? [decoded.packet] : [],
+      anoints: [],
+      grants: decoded.grants,
+      unsupported,
+      ...(decoded.parsed.rarity === "UNIQUE" ? { uniqueRadius: true } : {}),
+    },
+  };
+  return { item, packet: undefined, omitted: 0 };
+}
+
+function buildCandidateSpec(
+  baseBuild: BuildSpec,
+  vaultItems: readonly ParsedItemMeta[],
+  jewelSocketItemIds: Record<number, string>,
+  target: number,
+  path: readonly number[] | null,
+  sourceSocketId?: number,
+  sourceItem?: ParsedItemMeta,
+  decodedPaste?: DecodedPasteJewel | null,
+): BuildSpec | null {
+  const stage: BuildStageEntry = {
+    id: "probe",
+    name: "probe",
+    updatedAt: 0,
+    build: cloneBuildSpec(baseBuild),
+    vaultItems: [...vaultItems],
+    jewelSocketItemIds: { ...jewelSocketItemIds },
+  };
+  let nextSpec: BuildSpec;
+  if (sourceSocketId != null) {
+    nextSpec = swapJewels(stage, sourceSocketId, target).build;
+  } else if (sourceItem?.storedJewel) {
+    nextSpec = replaceJewel(stage, target, sourceItem).build;
+  } else if (decodedPaste) {
+    nextSpec = replaceJewel(stage, target, decodedPaste.parsed, decodedPaste.packet, decodedPaste.omitted).build;
+    if (decodedPaste.grants.length > 0) {
+      nextSpec.radius_jewel_grants = [
+        ...(nextSpec.radius_jewel_grants ?? []).filter(([id]) => id !== target),
+        ...decodedPaste.grants.map((g): [number, number, boolean, string, number] => [target, ...g]),
+      ];
+      if (decodedPaste.parsed.rarity === "UNIQUE") {
+        nextSpec.unique_radius_jewel_sockets = [
+          ...(nextSpec.unique_radius_jewel_sockets ?? []).filter((id) => id !== target),
+          target,
+        ];
+      }
+    }
+  } else {
+    return null;
+  }
+
+  if (path?.length) {
+    const allocated = new Set(nextSpec.allocated_passives ?? []);
+    for (const id of path) allocated.add(id);
+    nextSpec = { ...nextSpec, allocated_passives: [...allocated] };
+  }
+  return nextSpec;
+}
+
+export async function evaluateSocketPlacements(params: {
+  adapter: EngineAdapter;
+  build: BuildSpec;
+  evalReport: EvalReport;
+  metric: MetricId;
+  matches: readonly JewelSocketMatch[];
+  vaultItems: readonly ParsedItemMeta[];
+  jewelSocketItemIds: Record<number, string>;
+  sourceSocketId?: number;
+  sourceItem?: ParsedItemMeta;
+  decodedPaste?: DecodedPasteJewel | null;
+  signal: AbortSignal;
+}): Promise<Map<number, EvaluatedSocket>> {
+  const {
+    adapter, build, evalReport, metric, matches,
+    vaultItems, jewelSocketItemIds, sourceSocketId, sourceItem, decodedPaste, signal,
+  } = params;
+  const base = evalReport.metrics[metric]!;
+  const results = new Map<number, EvaluatedSocket>();
+
+  for (const match of matches) {
+    if (signal.aborted) break;
+    const target = match.socket.id;
+    if (sourceSocketId != null && target === sourceSocketId) {
+      results.set(target, { delta: 0, pct: 0, perPoint: null, complete: evalReport.complete, illegal: false });
+      continue;
+    }
+    const nextSpec = buildCandidateSpec(
+      build, vaultItems, jewelSocketItemIds, target, match.path,
+      sourceSocketId, sourceItem, decodedPaste,
+    );
+    if (!nextSpec) continue;
+    const report = await adapter.eval(nextSpec, [metric], signal);
+    if (signal.aborted) break;
+    const illegal = hasInvalidSinisterJewel(
+      report,
+      sourceSocketId != null ? [target, sourceSocketId] : [target],
+    );
+    const after = report.metrics[metric] ?? base;
+    const delta = after - base;
+    const pct = Math.abs(base) > 1e-6 ? (delta / Math.abs(base)) * 100 : 0;
+    const perPoint = match.pointCost && match.pointCost > 0 ? delta / match.pointCost : null;
+    results.set(target, { delta, pct, perPoint, complete: report.complete, illegal });
+  }
+  return results;
+}
