@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildHash,
+  metricCalcTarget,
   parseHash,
   slotKindToPaperSlot,
   sourceToRoute,
@@ -24,6 +25,10 @@ describe("typed workbench routes", () => {
     expect(parseHash("#/calcs?tab=coverage&filter=combat&q=arc")).toEqual({
       route: "calcs",
       params: { tab: "coverage", filter: "combat", q: "arc" },
+    });
+    expect(parseHash("#/calcs?tab=scaling&q=life")).toEqual({
+      route: "calcs",
+      params: { tab: "scaling", q: "life" },
     });
     expect(parseHash("#/compare?target=bd_1:stg_2")).toEqual({
       route: "compare",
@@ -79,6 +84,47 @@ describe("typed workbench routes", () => {
       "#/trade?socket=9001&returnRoute=tree",
     );
     expect(buildHash("trade", { returnRoute: "trade" })).toBe("#/trade");
+    const scalingHash = buildHash("calcs", { tab: "scaling" });
+    expect(scalingHash).toBe("#/calcs?tab=scaling");
+    expect(parseHash(scalingHash)).toEqual({
+      route: "calcs",
+      params: { tab: "scaling" },
+    });
+  });
+
+  test("maps headline and detailed metrics to navigable Calculations targets", () => {
+    expect(metricCalcTarget("combined_dps", "rail")).toEqual({
+      route: "calcs",
+      params: { tab: "attribution" },
+    });
+    expect(metricCalcTarget("ehp", "rail")).toEqual({
+      route: "calcs",
+      params: { tab: "attribution" },
+    });
+    expect(metricCalcTarget("max_life", "rail")).toEqual({
+      route: "calcs",
+      params: { tab: "attribution", q: "life" },
+    });
+    expect(metricCalcTarget("fire_res", "rail")).toEqual({
+      route: "calcs",
+      params: { tab: "attribution", q: "resist" },
+    });
+    expect(metricCalcTarget("worst_max_hit", "rail")).toEqual({
+      route: "calcs",
+      params: { tab: "metrics", q: "max_hit" },
+    });
+    expect(metricCalcTarget("worst_max_hit", "metrics")).toEqual({
+      route: "calcs",
+      params: { tab: "attribution" },
+    });
+    expect(metricCalcTarget("ignite_dps", "rail")).toEqual({
+      route: "calcs",
+      params: { tab: "attribution", q: "ignite" },
+    });
+    expect(metricCalcTarget("flask_recovery_mult", "rail")).toEqual({
+      route: "calcs",
+      params: { tab: "metrics", q: "flask_recovery_mult" },
+    });
   });
 
   test("maps inspectSources entries and Rust TargetRefs to validated routes", () => {

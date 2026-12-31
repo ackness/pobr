@@ -1,20 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangleIcon, ArrowUpRightIcon, CheckCircle2Icon, ChevronRightIcon } from "lucide-react";
-import { BADGE_VARIANT_CLASSES } from "../../components/ui/Badge";
+import { AlertTriangleIcon, ArrowUpRightIcon, CheckCircle2Icon, ChevronRightIcon, TrendingUpIcon } from "lucide-react";
+import { Badge, BADGE_VARIANT_CLASSES } from "../../components/ui/Badge";
 import { cn } from "../../components/ui/cn";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { coverageCounts, coverageEntries, coverageTone, formatCoverageLabel, type LedgerEntry } from "../../engine/coverage";
-import { sourceToRoute, type CoverageFilter } from "../../engine/routes";
+import { metricCalcTarget, sourceToRoute, type CalcsTab, type CoverageFilter } from "../../engine/routes";
 import { formatMetricValue } from "../../engine/format";
 import { isRawLineReason } from "../../engine/statDescriptions";
-import { METRIC_GROUPS } from "../../engine/types";
+import { METRIC_GROUPS, type MetricId } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { RawBuildPanel } from "../json/RawBuildPanel";
 import { MetricPin } from "../results/ResultsRail";
 import { FullDpsView } from "./FullDpsView";
 import { AttributionView } from "./AttributionView";
 import { LocalStats } from "./LocalStats";
+import { ScalingLabView } from "./ScalingLabView";
+import { inspectSustainedDps, SCALING_SORT_METRICS } from "./scalingLab";
 import { useSourceLabels } from "./sourceLabels";
 
 const filters = {
@@ -46,25 +48,26 @@ function category({ reason, stat_id, bucket }: LedgerEntry): CoverageFilter {
   return /flask|charm|^local_(max_)?charges/i.test(stat_id) || reason.includes("flask") ? "flask" : "combat";
 }
 
+const SCALABLE_SET = new Set<MetricId>(SCALING_SORT_METRICS);
+
+function unavailableBadgeKey(reason: string, triggerMissing: boolean, triggerBlocked: boolean) {
+  if (reason.includes("trigger_rate") || triggerMissing) return "calcs.metricTriggerMissing" as const;
+  if (triggerBlocked) return "calcs.metricTriggerBlocked" as const;
+  return "calcs.metricUnavailable" as const;
+}
+
 export function CalcsPanel() {
   const { t } = useI18n();
-  const { routeIntent, consumeRouteIntent, navigate, pinnedMetrics, hasContent, evalError, build, developerMode } = useBuild();
-  const tabs: readonly (readonly ["metrics" | "full" | "attribution" | "coverage" | "json", string])[] =
-    developerMode
-      ? [
-          ["metrics", t("calcs.tabMetrics")],
-          ["full", t("calcs.fullDps")],
-          ["attribution", t("calcs.attribution")],
-          ["coverage", t("calcs.tabCoverage")],
-          ["json", t("calcs.tabJson")],
-        ]
-      : [
-          ["metrics", t("calcs.tabMetrics")],
-          ["full", t("calcs.fullDps")],
-          ["attribution", t("calcs.attribution")],
-          ["coverage", t("calcs.tabCoverage")],
-        ];
-  const [rawTab, setTab] = useState<"metrics" | "full" | "attribution" | "coverage" | "json">("metrics");
+  const { routeIntent, consumeRouteIntent, navigate, pinnedMetrics, hasContent, evalError, build, developerMode, localizeSkill } = useBuild();
+  const tabs: readonly (readonly [CalcsTab, string])[] = [
+    ["metrics", t("calcs.tabMetrics")],
+    ["full", t("calcs.fullDps")],
+    ["attribution", t("calcs.attribution")],
+    ["scaling", t("calcs.tabScaling")],
+    ["coverage", t("calcs.tabCoverage")],
+    ...(developerMode ? ([["json", t("calcs.tabJson")]] as const) : []),
+  ];
+  const [rawTab, setTab] = useState<CalcsTab>("metrics");
   const tab = rawTab === "json" && !developerMode ? "metrics" : rawTab;
   const [search, setSearch] = useState("");
   const [covFilter, setCovFilter] = useState<CoverageFilter>("all");
@@ -73,19 +76,23 @@ export function CalcsPanel() {
     if (routeIntent.route !== "calcs") return;
     if (!consumeRouteIntent(routeIntent.seq)) return;
     if (routeIntent.params.tab && tabs.some(([id]) => id === routeIntent.params.tab)) {
-      setTab(routeIntent.params.tab as (typeof tabs)[number][0]);
+      setTab(routeIntent.params.tab as CalcsTab);
     }
     if (routeIntent.params.filter && routeIntent.params.filter in filters) {
       setCovFilter(routeIntent.params.filter);
     }
-    if (routeIntent.params.q !== undefined) {
-      setSearch(routeIntent.params.q);
-    }
+    setSearch(routeIntent.params.q ?? "");
   }, [routeIntent, consumeRouteIntent]);
 
   const labels = useSourceLabels(tab === "coverage" || tab === "attribution");
   const evalReport = labels.report;
   const metrics = evalReport?.metrics ?? {};
+  const unavailableMetrics = evalReport?.unavailable_metrics ?? {};
+  const dpsState = useMemo(() => inspectSustainedDps(evalReport, build), [evalReport, build]);
+  const triggerEntries = useMemo(
+    () => Object.entries(evalReport?.trigger_rates ?? {}).filter(([, rate]) => Number.isFinite(rate)),
+    [evalReport?.trigger_rates],
+  );
   const gate = evalReport?.coverage_gate;
   const counts = coverageCounts(gate);
   const complete = evalReport?.complete && counts.total === 0;
@@ -178,8 +185,45 @@ export function CalcsPanel() {
 
       {tab === "full" && <FullDpsView />}
       {tab === "attribution" && <AttributionView labels={labels} query={q} />}
+      {tab === "scaling" && <ScalingLabView query={q} />}
       {tab === "metrics" ? (
-        <div className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
+        <div className="space-y-4">
+          {evalReport && (dpsState.triggerMissing || dpsState.triggerBlocked || triggerEntries.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2 rounded-app-sm border border-border bg-surface-raised px-3 py-2 text-xs">
+              {dpsState.triggerMissing ? (
+                <>
+                  <Badge variant="warning">{t("calcs.metricTriggerMissing")}</Badge>
+                  <a href="#/config?field=trigger_rate" className="text-warning underline font-medium">
+                    {t("results.missingTrigger")}
+                  </a>
+                </>
+              ) : dpsState.triggerBlocked ? (
+                <>
+                  <Badge variant="warning">{t("calcs.metricTriggerBlocked")}</Badge>
+                  <span className="text-warning">{t("results.blockedTrigger")}</span>
+                </>
+              ) : (
+                <>
+                  <span className="text-muted font-medium">{t("calcs.triggerRatesHeading")}:</span>
+                  {triggerEntries.map(([skillId, rate]) => (
+                    <Badge key={skillId} variant="neutral">
+                      {localizeSkill(skillId)} {rate.toFixed(2)}/s
+                    </Badge>
+                  ))}
+                </>
+              )}
+              {dpsState.dpsUnavailable && dpsState.knownHit && (
+                <span className="ml-auto font-mono tabular-nums text-fg">
+                  {t("calcs.knownHitPreserved", {
+                    metric: t(`metric.${dpsState.knownHit.metric}`),
+                    value: formatMetricValue(dpsState.knownHit.metric, dpsState.knownHit.value),
+                  })}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 xl:grid-cols-2 2xl:grid-cols-3 gap-4 items-start">
           {!evalReport && (
             <output className="text-xs text-muted">
               {t(!hasContent ? "results.emptyPrompt" : evalError ? "results.errorTitle" : "results.evaluating")}
@@ -188,8 +232,9 @@ export function CalcsPanel() {
           {METRIC_GROUPS.map(([title, group]) => {
             const rows = group.filter(({ id, neutral }) => {
               const value = metrics[id];
-              if (value === undefined || !Number.isFinite(value)) return false;
-              if (!q) return !neutral.includes(value) || pinnedMetrics.includes(id);
+              const unavailable = unavailableMetrics[id] !== undefined;
+              if (!unavailable && (value === undefined || !Number.isFinite(value))) return false;
+              if (!q) return unavailable || !neutral.includes(value!) || pinnedMetrics.includes(id);
               return id.includes(q) || t(`metric.${id}`).toLowerCase().includes(q);
             });
             if (rows.length === 0) return null;
@@ -200,15 +245,55 @@ export function CalcsPanel() {
               >
                 <h2 className="text-sm font-semibold text-fg">{t(title)}</h2>
                 <div className="divide-y divide-border/60 text-xs">
-                  {rows.map(({ id }) => (
-                    <div key={id} className="group flex items-center gap-2 py-0.5">
-                      <MetricPin metric={id} />
-                      <span className="flex-1 text-fg-subtle">{t(`metric.${id}`)}</span>
-                      <span className="whitespace-nowrap font-mono font-semibold text-fg tabular-nums">
-                        {formatMetricValue(id, metrics[id])}
-                      </span>
-                    </div>
-                  ))}
+                  {rows.map(({ id }) => {
+                    const reason = unavailableMetrics[id];
+                    const dest = metricCalcTarget(id, "metrics");
+                    const label = t(`metric.${id}`);
+                    const knownHit =
+                      reason && (id === "combined_dps" || id === "minion_dps")
+                        ? dpsState.knownHit
+                        : undefined;
+                    return (
+                      <div key={id} className="group flex items-center gap-1.5 py-0.5">
+                        <MetricPin metric={id} />
+                        <button
+                          type="button"
+                          onClick={() => navigate(dest.route, dest.params)}
+                          title={t("calcs.jumpAttribution", { metric: label })}
+                          className="min-w-0 flex-1 flex items-center justify-between gap-2 text-left rounded-app-sm py-0.5 hover:text-primary cursor-pointer transition-colors"
+                        >
+                          <span className="truncate text-fg-subtle group-hover:text-primary">{label}</span>
+                          {reason ? (
+                            <span className="inline-flex items-center gap-1.5 shrink-0">
+                              <Badge variant="warning">
+                                {t(unavailableBadgeKey(reason, dpsState.triggerMissing, dpsState.triggerBlocked))}
+                              </Badge>
+                              {knownHit && (
+                                <span className="font-mono text-[0.6875rem] text-fg tabular-nums">
+                                  {formatMetricValue(knownHit.metric, knownHit.value)}
+                                </span>
+                              )}
+                            </span>
+                          ) : (
+                            <span className="whitespace-nowrap font-mono font-semibold text-fg tabular-nums">
+                              {formatMetricValue(id, metrics[id])}
+                            </span>
+                          )}
+                        </button>
+                        {SCALABLE_SET.has(id) && (
+                          <button
+                            type="button"
+                            onClick={() => navigate("calcs", { tab: "scaling" })}
+                            title={t("calcs.jumpScaling")}
+                            aria-label={`${t("calcs.jumpScaling")} · ${label}`}
+                            className="grid place-items-center size-5 shrink-0 rounded-app-sm text-muted pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 hover:text-primary hover:bg-surface-raised cursor-pointer transition-[color,opacity]"
+                          >
+                            <TrendingUpIcon className="size-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               </section>
             );
@@ -243,56 +328,25 @@ export function CalcsPanel() {
               </div>
             </section>
           ) : null}
+          </div>
         </div>
       ) : null}
 
       {tab === "coverage" && gate ? (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 max-w-3xl">
-            <div className="surface-card p-3 text-center">
-              <div className="text-xs text-muted">{t("results.modeledSlots")}</div>
-              <div className="text-xl font-semibold text-positive tabular-nums mt-1">
-                {gate.modeled_slots}
+            {([
+              [t("results.modeledSlots"), gate.modeled_slots, "text-positive"],
+              [t("results.noCombatSlots"), gate.no_combat_slots, "text-fg"],
+              [t("results.inactiveSlots"), counts.inactive, "text-fg-subtle"],
+              [t("results.excludedHeading", { count: counts.excluded }), counts.excluded, counts.excluded > 0 ? "text-fg-subtle" : "text-positive"],
+              [t("results.unsupportedHeading", { count: counts.unsupported }), counts.unsupported, counts.unsupported > 0 ? "text-warning" : "text-positive"],
+            ] as const).map(([cardLabel, count, tone]) => (
+              <div key={cardLabel} className="surface-card p-3 text-center">
+                <div className="text-xs text-muted">{cardLabel}</div>
+                <div className={`text-xl font-semibold tabular-nums mt-1 ${tone}`}>{count}</div>
               </div>
-            </div>
-            <div className="surface-card p-3 text-center">
-              <div className="text-xs text-muted">{t("results.noCombatSlots")}</div>
-              <div className="text-xl font-semibold text-fg tabular-nums mt-1">
-                {gate.no_combat_slots}
-              </div>
-            </div>
-            <div className="surface-card p-3 text-center">
-              <div className="text-xs text-muted">{t("results.inactiveSlots")}</div>
-              <div className="text-xl font-semibold text-fg-subtle tabular-nums mt-1">
-                {counts.inactive}
-              </div>
-            </div>
-            <div className="surface-card p-3 text-center">
-              <div className="text-xs text-muted">
-                {t("results.excludedHeading", { count: counts.excluded })}
-              </div>
-              <div
-                className={`text-xl font-semibold tabular-nums mt-1 ${
-                  counts.excluded > 0 ? "text-fg-subtle" : "text-positive"
-                }`}
-              >
-                {counts.excluded}
-              </div>
-            </div>
-            <div className="surface-card p-3 text-center">
-              <div className="text-xs text-muted">
-                {t("results.unsupportedHeading", {
-                  count: counts.unsupported,
-                })}
-              </div>
-              <div
-                className={`text-xl font-semibold tabular-nums mt-1 ${
-                  counts.unsupported > 0 ? "text-warning" : "text-positive"
-                }`}
-              >
-                {counts.unsupported}
-              </div>
-            </div>
+            ))}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">

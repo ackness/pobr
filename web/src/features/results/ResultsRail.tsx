@@ -4,16 +4,18 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { Toggle } from "@ui-sdk/react/toggle";
 import { AlertTriangleIcon, ChevronRightIcon, PanelLeftCloseIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { ENEMY_TIERS, useBuild, type EnemyTierId } from "../../engine/BuildProvider";
 import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
-import { heroDamageMetric } from "../../engine/presets";
+import { metricCalcTarget } from "../../engine/routes";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { METRIC_IDS, type MetricId } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
+import { inspectSustainedDps } from "../calcs/scalingLab";
 
 const AILMENTS = ["ignite_dps", "bleed_dps", "poison_dps", "shock_effect"] as const;
 const POOL_COLORS: Partial<Record<MetricId, string>> = {
@@ -168,7 +170,7 @@ export function MetricPin({ metric }: { metric: MetricId }) {
 export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
   const { t, locale } = useI18n();
   const {
-    activeRoute, setActiveRoute, hasContent, build,
+    activeRoute, navigate, setActiveRoute, hasContent, build,
     evalReport: report, evalError, runEval,
     baseline, pinnedMetrics, recentDeltas,
     engineLabel, healthState, refreshHealth, lastEvalMs,
@@ -184,8 +186,14 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
   }, [activeRoute]);
 
   const metrics = report?.metrics ?? {};
-  const minionIssue = report?.unavailable_metrics?.minion_dps;
-  const hero = heroDamageMetric(report);
+  const unavailableMetrics = report?.unavailable_metrics ?? {};
+  const minionIssue = unavailableMetrics.minion_dps;
+  const dpsState = inspectSustainedDps(report, build);
+  const hero = dpsState.hero;
+  const heroDest = metricCalcTarget(
+    dpsState.dpsUnavailable && dpsState.knownHit ? dpsState.knownHit.metric : hero,
+    "rail",
+  );
   const gate = report?.coverage_gate;
   const { unsupported, excluded, total: issues } = coverageCounts(gate);
   const complete = report?.complete && issues === 0;
@@ -234,16 +242,39 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
     return ids.map((metric) => {
       const label = t(`metric.${metric}`);
       const color = POOL_COLORS[metric];
+      const dest = metricCalcTarget(metric, "rail");
+      const unavailReason = unavailableMetrics[metric];
+      const triggerMissingRow = Boolean(
+        unavailReason?.includes("trigger_rate") || (unavailReason && dpsState.triggerMissing),
+      );
       return (
         <div key={metric} className="group flex items-center gap-1.5 min-h-7 text-xs">
           <div className="min-w-0 flex-1 flex items-center gap-1">
-            <span title={label} className={`min-w-0 truncate ${color ?? "text-fg-subtle"}`}>{label}</span>
+            <button
+              type="button"
+              onClick={() => navigate(dest.route, dest.params)}
+              title={t("results.inspectMetricTitle", { metric: label })}
+              className={`min-w-0 truncate text-left hover:text-primary hover:underline cursor-pointer transition-colors ${color ?? "text-fg-subtle"}`}
+            >
+              {label}
+            </button>
             {!summary && <MetricPin metric={metric} />}
           </div>
           <span className="text-[0.6875rem] font-medium tabular-nums shrink-0">{delta(metric)}</span>
-          <span className={`font-semibold tabular-nums shrink-0 ${color ?? "text-fg"}`}>
-            {formatMetricValue(metric, metrics[metric])}
-          </span>
+          {unavailReason ? (
+            <Badge variant="warning" className="shrink-0">
+              {t(triggerMissingRow ? "calcs.metricTriggerMissing" : "calcs.metricUnavailable")}
+            </Badge>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigate(dest.route, dest.params)}
+              title={t("results.inspectMetricTitle", { metric: label })}
+              className={`font-semibold tabular-nums shrink-0 hover:text-primary cursor-pointer transition-colors ${color ?? "text-fg"}`}
+            >
+              {formatMetricValue(metric, metrics[metric])}
+            </button>
+          )}
         </div>
       );
     });
@@ -259,21 +290,26 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
       </div>
 
       <div className="grid grid-cols-4 divide-x divide-border/70 rounded-app-sm border border-border/80 bg-bg/45 text-center overflow-hidden">
-        {resistances.map(({ id, short, color, low }) => (
-          <div
-            key={id}
-            title={t(`metric.${id}`)}
-            className={`py-1.5 ${low ? "bg-warning-bg/45" : ""}`}
-          >
-            <div className={`text-[0.6875rem] font-medium leading-none ${color}`}>
-              <span aria-hidden="true">{short}</span>
-              <span className="sr-only">{t(`metric.${id}`)}</span>
-            </div>
-            <div className="text-xs font-semibold text-fg tabular-nums mt-1">
-              {formatMetricValue(id, metrics[id])}
-            </div>
-          </div>
-        ))}
+        {resistances.map(({ id, short, color, low }) => {
+          const dest = metricCalcTarget(id, "rail");
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => navigate(dest.route, dest.params)}
+              title={t("results.inspectMetricTitle", { metric: t(`metric.${id}`) })}
+              className={`py-1.5 cursor-pointer hover:bg-surface-raised/80 transition-colors ${low ? "bg-warning-bg/45" : ""}`}
+            >
+              <div className={`text-[0.6875rem] font-medium leading-none ${color}`}>
+                <span aria-hidden="true">{short}</span>
+                <span className="sr-only">{t(`metric.${id}`)}</span>
+              </div>
+              <div className="text-xs font-semibold text-fg tabular-nums mt-1">
+                {formatMetricValue(id, metrics[id])}
+              </div>
+            </button>
+          );
+        })}
       </div>
 
       <RailSection title={t("results.combatBreakdown")}>
@@ -310,7 +346,9 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
         </span>
         {hasContent && report && (
           <span className="font-semibold text-primary tabular-nums">
-            {t(`metric.${hero}`)} {formatMetricValue(hero, metrics[hero])}
+            {dpsState.dpsUnavailable && dpsState.knownHit
+              ? `${t(`metric.${dpsState.knownHit.metric}`)} ${formatMetricValue(dpsState.knownHit.metric, dpsState.knownHit.value)}`
+              : `${t(`metric.${hero}`)} ${formatMetricValue(hero, metrics[hero])}`}
           </span>
         )}
         <span role="status" className="ml-auto text-[0.6875rem]">{hasContent ? status : engineLabel}</span>
@@ -360,25 +398,64 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
               ) : (
                 <div className="border-t border-border pt-3">
                   <div className="flex items-center justify-between gap-2 text-[0.6875rem] text-muted">
-                    <span>{t(`metric.${hero}`)}</span>
-                    <span role="status">{status}</span>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => navigate(heroDest.route, heroDest.params)}
+                        title={t("results.inspectMetricTitle", { metric: t(`metric.${hero}`) })}
+                        className="truncate text-left hover:text-primary hover:underline cursor-pointer transition-colors"
+                      >
+                        {t(`metric.${hero}`)}
+                      </button>
+                      {dpsState.dpsUnavailable && (
+                        <Badge variant="warning" className="shrink-0">
+                          {t(
+                            dpsState.triggerMissing
+                              ? "results.triggerMissingBadge"
+                              : dpsState.triggerBlocked
+                                ? "results.triggerBlockedBadge"
+                                : "results.dpsUnavailableBadge",
+                          )}
+                        </Badge>
+                      )}
+                    </div>
+                    <span role="status" className="shrink-0">{status}</span>
                   </div>
                   <div className="mt-1 flex flex-wrap items-baseline justify-between gap-1 text-xs font-semibold tabular-nums">
                     {!report ? (
                       <span aria-hidden="true" className="h-7 w-28 rounded-app-sm bg-surface-raised motion-safe:animate-pulse" />
+                    ) : dpsState.dpsUnavailable && dpsState.knownHit ? (
+                      <button
+                        type="button"
+                        onClick={() => navigate(heroDest.route, heroDest.params)}
+                        title={t("results.inspectMetricTitle", { metric: t(`metric.${dpsState.knownHit.metric}`) })}
+                        className="text-left group cursor-pointer"
+                      >
+                        <span className="text-[1.45rem] font-bold leading-none tracking-tight text-primary group-hover:underline">
+                          {formatMetricValue(dpsState.knownHit.metric, dpsState.knownHit.value)}
+                        </span>
+                        <span className="block text-[0.6875rem] font-normal text-fg-subtle mt-0.5">
+                          {t(`metric.${dpsState.knownHit.metric}`)}
+                        </span>
+                      </button>
                     ) : (
-                      <span className="text-[1.65rem] font-bold leading-none tracking-tight text-primary">
+                      <button
+                        type="button"
+                        onClick={() => navigate(heroDest.route, heroDest.params)}
+                        title={t("results.inspectMetricTitle", { metric: t(`metric.${hero}`) })}
+                        className="text-[1.65rem] font-bold leading-none tracking-tight text-primary hover:underline cursor-pointer"
+                      >
                         {formatMetricValue(hero, metrics[hero])}
-                      </span>
+                      </button>
                     )}
-                    {delta(hero, true)}
+                    {!dpsState.dpsUnavailable && delta(hero, true)}
                   </div>
-                  {report?.trigger_status === "missing" && (
+                  {dpsState.triggerMissing && (
                     <a className="text-xs text-warning underline" href="#/config?field=trigger_rate">
                       {t("results.missingTrigger")}
                     </a>
                   )}
-                  {report?.trigger_status && ["inhibited", "insufficient_capacity", "invalid_group"].includes(report.trigger_status) && (
+                  {dpsState.triggerBlocked && (
                     <p className="text-xs text-warning">{t("results.blockedTrigger")}</p>
                   )}
                   {minionIssue && (
