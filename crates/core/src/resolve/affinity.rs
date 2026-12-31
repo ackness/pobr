@@ -195,6 +195,8 @@ impl ResolveCtx<'_> {
                 if n != count(1) {
                     issue("ambiguous_affinity_tags");
                 } else if n == 0 {
+                    self.trace
+                        .record(&p.instance_id.0, || super::SourceRoute::JewelAffinity);
                     b.resolved_slots += 1;
                 }
                 bonuses.extend(

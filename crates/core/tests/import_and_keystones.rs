@@ -1317,6 +1317,10 @@ Allocates MissingNotable";
     let conflux_stat = "skill_elemental_conflux_active_element_damage_+%_final";
     let rep = eval_dps(conflux.clone());
     assert_rejected_stat(&rep, "missing_scenario_input:conflux_element", conflux_stat);
+    assert_eq!(
+        rep.scenario_sources[&ScenarioVar::ConfluxElement],
+        pobr_core::ScenarioSource::Missing
+    );
     let mut invalid = conflux;
     set_var(&mut invalid, ScenarioVar::ConfluxElement, 5.);
     assert_rejected_stat(&eval_dps(invalid), "invalid_event_input", conflux_stat);
@@ -1329,6 +1333,41 @@ Allocates MissingNotable";
         );
         let xml = xml_conflux.replace(EMPTY_ITEMS, &config);
         check_metric(&xml, CombinedDps, baseline * (1. + bonus / 100.));
+        assert_eq!(
+            eval_dps(data.build(&xml)).scenario_sources[&ScenarioVar::ConfluxElement],
+            pobr_core::ScenarioSource::Explicit
+        );
+    }
+
+    // A placeholder alone is not evidence that the player is standing inside a sigil.
+    let sigil = witch_skills(&[
+        &named_bolt,
+        &named_gem("Sigil of Power", "SigilOfPowerPlayer", 20),
+    ]);
+    for (input, expected) in [("", None), ("0", Some(0.)), ("2", Some(2.)), ("1.5", None)] {
+        let field = if input.is_empty() {
+            String::new()
+        } else {
+            format!(r#"<Input name="sigilOfPowerStages" number="{input}"/>"#)
+        };
+        let config = format!(
+            r#"<Config><Placeholder name="sigilOfPowerStages" number="1"/>{field}</Config>"#
+        );
+        let xml = sigil.replace(EMPTY_ITEMS, &config);
+        let b = data.build(&xml);
+        assert_eq!(
+            b.scenario.vars.get(&ScenarioVar::SigilStages).copied(),
+            expected
+        );
+        if input == "1.5" {
+            assert_reason(&eval_dps(b), "invalid_config_input");
+        } else {
+            let r = eval_dps(b);
+            approx(
+                r.metrics[&CombinedDps],
+                baseline * (1. + 0.14 * expected.unwrap_or(0.)),
+            );
+        }
     }
 
     // Indent markup and multiline attributes, leaving item text in column zero.
@@ -2171,6 +2210,33 @@ fn gem_tags_and_corruption_follow_the_owner_and_level_only_once() {
 }
 
 #[test]
+fn observed_random_element_round_trips_without_selecting_an_unobserved_roll() {
+    let data = imports();
+    let var = ScenarioVar::RandomGainElement;
+    let xml = |config: &str| build_xml(90, "Witch", &[EMPTY_TREE, EMPTY_ITEMS, config]);
+    for (key, value) in [("FIRE", 1.), ("COLD", 2.), ("LIGHTNING", 3.)] {
+        let config = format!(r#"<Config><Input name="physMode" string="{key}"/></Config>"#);
+        let (original, restored) = data.round_trip(&encode_pob_xml(&xml(&config)));
+        assert_eq!(original.scenario.vars[&var], value);
+        assert_eq!(restored.build.scenario.vars[&var], value);
+    }
+    for input in [
+        r#"<Placeholder name="physMode" string="FIRE"/>"#,
+        r#"<Input name="physMode" string="AVERAGE"/>"#,
+        r#"<Input name="physMode" string="INVALID"/>"#,
+    ] {
+        let b = data.build(&xml(&format!("<Config>{input}</Config>")));
+        assert!(!b.scenario.vars.contains_key(&var));
+        assert_eq!(
+            b.import_unsupported
+                .iter()
+                .any(|e| e.reason == "invalid_config_input"),
+            input.contains("INVALID")
+        );
+    }
+}
+
+#[test]
 fn target_weakness_and_presence_speed_are_independent_config_inputs() {
     for (open, nearby, hit, aps) in [
         (false, true, 100., 1.4),
@@ -2210,6 +2276,24 @@ fn target_weakness_and_presence_speed_are_independent_config_inputs() {
     let mut inflicted = physical(100.);
     activate(&mut inflicted, ConditionKey::EnemyHasOpenWeakness);
     assert_values(inflicted, [(MainHandAvgHit, 120.)]);
+    let mut armoured = physical(100.);
+    armoured.scenario.enemy_armour = Some(1000.);
+    armoured.minion = Some(pobr_core::MinionSpec {
+        base_damage: 100.,
+        base_aps: 1.,
+        damage_type: Some(pobr_core::DamageType::Physical),
+        ..Default::default()
+    });
+    activate(&mut armoured, ConditionKey::EnemyHasOpenWeakness);
+    // Enemy armour halves both hits first. Only the player's hit gets the 20% bonus.
+    let session = pobr_core::Session::open(armoured.clone()).unwrap();
+    let report = session.eval_with_sources(&[MainHandAvgHit]);
+    let [hit] = report.hit_breakdown.as_slice() else {
+        panic!("expected one player hit")
+    };
+    approx(hit.before_mitigation[0], 100.);
+    approx(hit.after_mitigation[0], 60.);
+    assert_values(armoured, [(MainHandAvgHit, 60.), (MinionAvgHit, 50.)]);
     let mut reveal = physical(100.);
     add_stat(&mut reveal, "reveal", "bloodlust_reveal_weakness", 1.);
     for rare in [false, true] {
@@ -2231,6 +2315,8 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
         <Input name="conditionLowMana" boolean="true"/>
         <Input name="multiplierCurrentManaPercentage" number="101"/>
         <Input name="enemyColdPen" number="-1"/><Placeholder name="enemyColdPen" number="3"/>
+        <Input name="conditionHighMana" boolean="true"/>
+        <Input name="purpleFlameStacks" number="3.5"/>
         <Input name="usePowerCharges" boolean="true"/>
         <Input name="overridePowerCharges" number="1"/><Input name="overridePowerCharges" number="2"/>
         <Input name="useFrenzyCharges" boolean="false"/><Input name="overrideFrenzyCharges" number="3"/>
@@ -2248,6 +2334,8 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
             .contains_key(&ScenarioVar::EnemyColdPenetration)
     );
     assert_eq!(b.use_max_charges, [false; 3]);
+    assert!(!b.scenario.conditions.contains(&ConditionKey::HighMana));
+    assert!(!b.scenario.vars.contains_key(&ScenarioVar::PurpleFlames));
     for v in [
         ScenarioVar::MissingManaPct,
         ScenarioVar::PowerCharges,
@@ -2255,6 +2343,63 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
         ScenarioVar::ElementalSkillsUsedLastEightSeconds,
     ] {
         assert!(!b.scenario.vars.contains_key(&v));
+    }
+}
+
+#[test]
+fn current_mana_round_trips_without_promoting_a_placeholder_or_clamping_overflow() {
+    use ScenarioVar::{CurrentMana, MissingManaPct};
+    let data = imports();
+    let code = |field: &str| {
+        format!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch"/>
+        <Config><Placeholder name="multiplierCurrentManaPercentage" number="100"/>{field}</Config>
+        </PathOfBuilding2>"#
+        )
+    };
+    for (field, missing) in [
+        ("", None),
+        (
+            r#"<Input name="conditionFullMana" boolean="true"/>"#,
+            Some(0.),
+        ),
+        (r#"<Input name="conditionHighMana" boolean="true"/>"#, None),
+        (
+            r#"<Input name="multiplierCurrentManaPercentage" number="0"/>"#,
+            Some(100.),
+        ),
+        (
+            r#"<Input name="multiplierCurrentManaPercentage" number="65"/>"#,
+            Some(35.),
+        ),
+    ] {
+        let (_, imported) = data.round_trip(&encode_pob_xml(&code(field)));
+        assert_eq!(
+            imported.build.scenario.vars.get(&MissingManaPct).copied(),
+            missing
+        );
+    }
+    let bad = code(
+        r#"<Input name="conditionFullMana" boolean="true"/>
+        <Input name="multiplierCurrentManaPercentage" number="40"/>
+        <Input name="multiplierCurrentManaPercentage" number="60"/>"#,
+    );
+    let b = data.build(&bad);
+    assert!(has_import_issue(&b, "duplicate_config_input"));
+    assert!(!b.scenario.vars.contains_key(&MissingManaPct));
+    for points in [0., 1350.] {
+        let imported = data.xml(&code(""));
+        let mut build = imported.build;
+        build.base_mana = 1000.;
+        set_var(&mut build, CurrentMana, points);
+        let saved = data.export(BuildDocument {
+            build,
+            meta: imported.meta.unwrap(),
+        });
+        let b = data.code(&saved).build;
+        assert_eq!(b.scenario.vars[&CurrentMana], points);
+        assert!(!b.scenario.vars.contains_key(&MissingManaPct));
+        approx(data.eval(b, &[MaxMana]).skill_use["current_mana"], points);
     }
 }
 
@@ -2299,6 +2444,10 @@ Implicits: 0
     <Input name="risingTempestCold" boolean="false"/>
     <Input name="risingTempestLightning" boolean="true"/>
     <Input name="multiplierChannelling" number="1.5"/><Input name="stoicismSeconds" number="0"/>
+    <Input name="companionInPresence" boolean="true"/>
+    <Input name="purpleFlameStacks" number="0"/>
+    <Input name="conditionEnemyHasOpenWeakness" boolean="true"/>
+    <Input name="conditionOpenWeaknessEnemyPresence" boolean="true"/>
     <Input name="multiplierRage" number="12"/></Config></PathOfBuilding2>"#;
     let unknown = xml.replace("+10 to Strength", "+999 Imaginary Unicorn Power");
     let (unknown, copy) = data.round_trip(&encode_pob_xml(&unknown));
@@ -2325,12 +2474,28 @@ Implicits: 0
         ] {
             assert!(b.scenario.conditions.contains(&flag));
         }
+        assert!(
+            b.scenario
+                .conditions
+                .contains(&ConditionKey::EnemyHasOpenWeakness)
+        );
+        assert!(
+            b.scenario
+                .conditions
+                .contains(&ConditionKey::OpenWeaknessInPresence)
+        );
         assert_eq!(b.use_max_charges, [false, false, true]);
+        assert!(
+            b.scenario
+                .conditions
+                .contains(&ConditionKey::CompanionInPresence)
+        );
         for (k, v) in [
             (ScenarioVar::MissingManaPct, 36.5),
             (ScenarioVar::EnemyFirePenetration, 3.),
             (ScenarioVar::EnemyColdPenetration, 5.),
             (ScenarioVar::EnemyLightningPenetration, 0.),
+            (ScenarioVar::PurpleFlames, 0.),
             (ScenarioVar::ReservedNightguard, 120.),
             (ScenarioVar::Combo, 0.),
             (ScenarioVar::ChannellingSeconds, 1.5),
@@ -2980,7 +3145,7 @@ Upgrades Radius to Medium
         without_form[&MainHandAvgHit]
     );
 
-    // Twister hits once per 0.66 seconds independently of attack speed.
+    // Twister's native hit interval is independent of attack speed.
     let tw = data.eval(
         BuildSpec {
             weapons: vec![main_hand(100., 2.0, 5.0)],
@@ -4279,6 +4444,11 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
         approx(r.metrics[&Spirit], 100.);
     };
     let mut b = data.gear(&[("Weapon 2", raw)]);
+    let trace = data.session(b.clone()).eval_with_sources(&[Spirit]);
+    assert_eq!(
+        trace.source_routes[&b.packets[0].instance_id.0],
+        [pobr_core::SourceRoute::MissingSpirit]
+    );
     check(b.clone(), "missing_sceptre_spirit");
     let zero = raw.replace("50% increased", "100% reduced");
     let mut zero_header = data.gear(&[("Weapon 1", &zero)]);
@@ -4928,6 +5098,10 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
             &[("can_only_spawn_purple_flame_of_chayula_remnants", 1.)],
         )
     };
+    assert_eq!(
+        eval(&flames).scenario_sources[&ScenarioVar::PurpleFlames],
+        pobr_core::ScenarioSource::Assumed
+    );
     for (time, count, bonus) in [(0., 0., 0.), (7.99, 2., 20.), (8., 2., 0.), (0., 15., 100.)] {
         use pobr_core::ScenarioVar::{PurpleFlames, SecondsSinceRemnantPickup};
         flames
@@ -4935,6 +5109,10 @@ fn buff_supports_settle_per_skill_without_changing_the_main_skill() {
             .vars
             .extend([(SecondsSinceRemnantPickup, time), (PurpleFlames, count)]);
         let r = checked(eval(&flames));
+        assert_eq!(
+            r.scenario_sources[&PurpleFlames],
+            pobr_core::ScenarioSource::Explicit
+        );
         assert!(!r.buff_stats[into].contains_key("red_flame_life"));
         approx(r.metrics[&CombinedDps], 225. * (1. + bonus / 100.));
     }
@@ -5084,6 +5262,20 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
     assert_reason(&r, "missing_scenario_input:trigger_rate");
     approx(r.metrics[&MetaEnergyGenMult], 202.);
     approx(r.skill_use["max_trigger_energy"], 240.);
+    let batch = data
+        .session(b.clone())
+        .eval_batch(
+            &[
+                vec![],
+                vec![pobr_core::BuildPatch::SetScenarioVar {
+                    var: ScenarioVar::TriggerRate,
+                    value: 0.,
+                }],
+            ],
+            &metrics,
+        )
+        .unwrap();
+    assert_eq!(batch.unavailable_indices, [1, 2, 3]);
     set_var(&mut b, ScenarioVar::TriggerEventsPerSecond, 3.);
     for (energy, rate) in [(50., 1.), (120., 3.), (520., 3.)] {
         set_var(&mut b, ScenarioVar::TriggerEnergyPerEvent, energy);
@@ -5091,6 +5283,19 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
         approx(r.metrics[&HitDps], 984. * rate);
         approx(r.metrics[&TotalTriggerRate], rate);
         approx(r.trigger_rates["CometPlayer"], rate);
+        assert_eq!(r.trigger_status, Some(pobr_core::TriggerStatus::Energy));
+        assert_eq!(
+            r.scenario_sources[&ScenarioVar::TriggerRate],
+            pobr_core::ScenarioSource::Derived
+        );
+        assert!(
+            r.relevant_vars
+                .contains(&ScenarioVar::TriggerEventsPerSecond)
+        );
+        assert!(
+            r.relevant_vars
+                .contains(&ScenarioVar::TriggerEnergyPerEvent)
+        );
     }
     let mut two = load("MetaCastOnCritPlayer", &gem_xml("ArcPlayer", 20));
     set_var(&mut two, ScenarioVar::TriggerRate, 0.);
@@ -5194,6 +5399,7 @@ fn trigger_groups_preserve_cooldowns_energy_caps_selection_and_inhibited_state()
     );
     let ri = data.eval(inhibited, &metrics);
     assert_reason(&ri, "inhibited_life_cost");
+    assert_eq!(ri.trigger_status, Some(pobr_core::TriggerStatus::Inhibited));
     assert_no_unsupported_stat(&ri, "trigger_rate");
     approx(ri.metrics[&CombinedAps], 0.);
     approx(ri.metrics[&TotalTriggerRate], 0.);
@@ -5218,6 +5424,10 @@ fn trigger_groups_preserve_cooldowns_energy_caps_selection_and_inhibited_state()
     );
     let rlow_idle = data.eval(inv_low.clone(), &metrics);
     approx(rlow_idle.skill_use["max_trigger_energy"], 200.);
+    assert_eq!(
+        rlow_idle.trigger_status,
+        Some(pobr_core::TriggerStatus::InsufficientCapacity)
+    );
     approx(rlow_idle.skill_use["trigger_energy_cost"], 240.);
     assert_no_unsupported_stat(&rlow_idle, "trigger_rate");
     approx(rlow_idle.metrics[&CombinedAps], 0.);
@@ -6376,6 +6586,23 @@ fn granted_skills_and_persistent_supports_keep_their_own_conditions() {
     let pack = load_pack();
     let ghost = "GhostDancePlayer";
     let reservation = "BlinkReservationPlayer";
+    let plague = "HeraldOfPlaguePlayer";
+    let plain = checked(pack_eval(
+        BuildSpec {
+            active_buffs: [reservation, plague].map(level_20).into(),
+            ..Default::default()
+        },
+        &[],
+    ));
+    assert_buff_stats(
+        &plain,
+        &[
+            ("BlinkPlayer", "interval_seconds", 3.5),
+            (plague, "poison_spread_base_radius_m", 1.8),
+            (plague, "poison_spread_targets", 5.),
+            (plague, "poison_spread_hinder_pct", 29.),
+        ],
+    );
     let dancer = "WindDancerPlayer";
     let banner = "WarBannerPlayer";
     let presence_mods = [
@@ -6522,6 +6749,184 @@ fn timed_buffs_require_their_own_events_and_do_not_stack_with_forced_conditions(
 }
 
 #[test]
+fn mark_activation_is_a_timed_event_separate_from_casting_and_target_state() {
+    use ScenarioVar::{
+        SecondsSinceFreezingMarkActivated as Freeze, SecondsSinceMarkActivation as Any,
+    };
+    let ice = "FreezingMarkPlayer";
+    let mut b = physical(100.);
+    b.active_buffs.push(level_20(ice));
+    add_passives(
+        &mut b,
+        "marks",
+        &[
+            ("gain_onslaught_for_x_seconds_when_your_marks_activate", 4.),
+            ("physical_damage_+%_if_mark_activated_recently", 20.),
+            ("movement_speed_+%_if_used_a_mark_recently", 4.),
+        ],
+    );
+    let run = |b| pack_eval(b, &[MainHandAvgHit, CombinedAps, MovementSpeed]);
+    let xml = r#"<PathOfBuilding2><Build level="80" className="Witch"/><Config>
+        <Input name="conditionCastMarkRecently" boolean="true"/></Config></PathOfBuilding2>"#;
+    let (_, imported) = imports().round_trip(&encode_pob_xml(xml));
+    let mut cast = b.clone();
+    cast.scenario = imported.build.scenario;
+    activate(&mut cast, ConditionKey::EnemyFrozen);
+    let cast = checked(run(cast));
+    assert!(
+        cast.relevant_conditions
+            .contains(&ConditionKey::UsedMarkRecently)
+    );
+    approx(cast.metrics[&MovementSpeed], 104.);
+    approx(cast.metrics[&MainHandAvgHit], 100.);
+    let mut generic = b.clone();
+    set_var(&mut generic, Any, 0.);
+    let r = checked(run(generic));
+    approx(r.metrics[&CombinedAps], 1.2);
+    approx(r.metrics[&MainHandAvgHit], 120.);
+    set_var(&mut b, Any, 12.);
+    for (age, hit, aps, left) in [
+        (0., 150., 1.2, 10.),
+        (4., 130., 1., 6.),
+        (10., 100., 1., 0.),
+    ] {
+        set_var(&mut b, Freeze, age);
+        let r = checked(run(b.clone()));
+        assert_eq!(r.scenario_sources[&Any], pobr_core::ScenarioSource::Derived);
+        approx(r.metrics[&CombinedAps], aps);
+        approx(r.metrics[&MainHandAvgHit], hit);
+        approx(r.buff_stats[ice]["mark_buff_remaining_seconds"], left);
+    }
+    let mut extended = b.clone();
+    add_stat(&mut extended, "duration", "skill_effect_duration_+%", 4.);
+    link_buff(&mut extended, ice, "ProlongedDurationSupportPlayerTwo");
+    for (age, hit) in [(14.039999, 130.), (14.04, 100.)] {
+        set_var(&mut extended, Freeze, age);
+        let r = checked(run(extended.clone()));
+        approx(r.buff_stats[ice]["mark_buff_seconds"], 14.04);
+        approx(r.metrics[&MainHandAvgHit], hit);
+    }
+    set_var(&mut b, Freeze, -1.);
+    let r = run(b.clone());
+    assert_reason(&r, "invalid_event_input");
+    approx(r.metrics[&MainHandAvgHit], 100.);
+    set_var(&mut b, Freeze, 0.);
+    b.active_buffs.clear();
+    let orphan = run(b);
+    assert_reason(&orphan, "missing_mark_source");
+    approx(orphan.metrics[&CombinedAps], 1.);
+}
+
+#[test]
+fn purple_flame_batches_start_after_delivery_and_ignore_unrelated_later_pickups() {
+    use ScenarioVar::{
+        PurpleFlames, SecondsSincePurpleFlamePickup as Age, SecondsSinceRemnantPickup as Recent,
+    };
+    let id = "IntoTheBreachPlayer";
+    let mut b = physical(100.);
+    let run = |b| pack_eval(b, &[MainHandAvgHit]);
+    set_var(&mut b, PurpleFlames, 2.);
+    assert_reason(&run(b.clone()), "missing_buff_source");
+    b.active_buffs.push(level_20(id));
+    link_buff(&mut b, id, "SupportInterludePlayerTwo");
+    let missing = run(b.clone());
+    assert_reason(
+        &missing,
+        "missing_scenario_input:seconds_since_purple_flame_pickup",
+    );
+    approx(missing.metrics[&MainHandAvgHit], 100.);
+    for (age, count, left) in [(4.99, 0., 0.), (5., 2., 8.), (12., 2., 1.), (13., 0., 0.)] {
+        set_var(&mut b, Age, age);
+        let r = checked(run(b.clone()));
+        // 7% per stack with 50% from the skill and 40% from Interlude II.
+        approx(r.metrics[&MainHandAvgHit], 100. + 13. * count);
+        assert_buff_stats(
+            &r,
+            &[
+                (id, "purple_flame_stacks", count),
+                (id, "purple_flame_delay_seconds", 5.),
+                (id, "purple_flame_per_stack_pct", 13.),
+                (id, "purple_flame_remaining_seconds", left),
+            ],
+        );
+        assert_eq!(
+            r.scenario_sources[&Recent],
+            pobr_core::ScenarioSource::Derived
+        );
+    }
+    set_var(&mut b, Recent, 5.);
+    approx(checked(run(b.clone())).metrics[&MainHandAvgHit], 100.);
+    set_var(&mut b, Age, 5.);
+    let mut unknown = b.clone();
+    unknown.scenario.vars.remove(&PurpleFlames);
+    assert_reason(&run(unknown), "missing_scenario_input:purple_flames");
+    let mut mixed = b.clone();
+    mixed.scenario.vars.remove(&Recent);
+    mixed.active_buffs.push(level_20("ManaRemnantsPlayer"));
+    link_buff(
+        &mut mixed,
+        "ManaRemnantsPlayer",
+        "SupportInterludePlayerTwo",
+    );
+    let mixed = checked(pack_eval(mixed, &[MainHandAvgHit, ManaRemnantGain]));
+    approx(mixed.metrics[&MainHandAvgHit], 126.);
+    approx(mixed.metrics[&ManaRemnantGain], 0.);
+    for count in [-1., 1.5] {
+        set_var(&mut b, PurpleFlames, count);
+        let bad = run(b.clone());
+        assert_reason(&bad, "invalid_event_input");
+        approx(bad.metrics[&MainHandAvgHit], 100.);
+    }
+    // An invalid general pickup age must neither inflate wait time nor poison a valid purple pickup.
+    let mut bad_recent = b.clone();
+    set_var(&mut bad_recent, PurpleFlames, 2.);
+    set_var(&mut bad_recent, Recent, -5.);
+    set_var(&mut bad_recent, Age, 5.);
+    let bad_recent = run(bad_recent);
+    assert_reason(&bad_recent, "invalid_event_input");
+    approx(bad_recent.buff_stats[id]["remnant_wait_seconds"], 5.);
+    approx(bad_recent.metrics[&MainHandAvgHit], 126.);
+    let mut bad_age = b.clone();
+    bad_age.scenario.vars.remove(&Recent);
+    set_var(&mut bad_age, PurpleFlames, 2.);
+    set_var(&mut bad_age, Age, -2.);
+    let bad_age = run(bad_age);
+    assert_reason(&bad_age, "invalid_event_input");
+    approx(bad_age.buff_stats[id]["remnant_wait_seconds"], 5.);
+    approx(bad_age.metrics[&MainHandAvgHit], 100.);
+    set_var(&mut b, PurpleFlames, 10.);
+    link_buff(&mut b, id, "SupportSelflessRemnantsPlayer");
+    let shared = run(b);
+    approx(shared.metrics[&MainHandAvgHit], 100.);
+    approx(shared.buff_stats[id]["purple_flame_stacks"], 0.);
+    assert!(!shared.buff_stats[id].contains_key("purple_flame_delay_seconds"));
+}
+
+#[test]
+fn conflux_scales_only_final_elemental_damage_including_mark_gains() {
+    use ScenarioVar::{ConfluxElement as Choice, PurpleFlames, SecondsSinceFreezingMarkActivated};
+    let id = "ElementalConfluxPlayer";
+    let mut b = physical(100.);
+    let run = |b| pack_eval(b, &[MainHandAvgHit]);
+    set_var(&mut b, Choice, 3.);
+    assert_reason(&run(b.clone()), "missing_buff_source");
+    b.active_buffs = [id, "FreezingMarkPlayer", "IntoTheBreachPlayer"]
+        .map(level_20)
+        .into();
+    b.active_buff_qualities.push(level_20(id));
+    set_var(&mut b, SecondsSinceFreezingMarkActivated, 0.);
+    set_var(&mut b, PurpleFlames, 1.);
+    // At 20 quality the selected element gets 69% more. Physical and Chaos stay unchanged.
+    for (choice, expected) in [(1., 146.9), (2., 140.), (3., 160.7), (4., 140.)] {
+        set_var(&mut b, Choice, choice);
+        let r = checked(run(b.clone()));
+        assert!(r.relevant_vars.contains(&Choice));
+        approx(r.buff_stats[id]["conflux_more_pct"], 69.);
+        approx(r.metrics[&MainHandAvgHit], expected);
+    }
+}
+
+#[test]
 fn marks_separate_the_target_debuff_from_the_activation_buff() {
     use ScenarioVar::{
         SecondsSinceFreezingMarkActivated as Freeze, SecondsSinceVoltaicMarkActivated as Shock,
@@ -6539,6 +6944,15 @@ fn marks_separate_the_target_debuff_from_the_activation_buff() {
         (ice, "ProlongedDurationSupportPlayerTwo"),
         (ice, "SupportChargedMarkPlayer"),
     ]);
+    let r = run(b.clone());
+    assert_eq!(
+        r.scenario_sources[&Freeze],
+        pobr_core::ScenarioSource::Explicit
+    );
+    assert_eq!(
+        r.scenario_sources[&Shock],
+        pobr_core::ScenarioSource::Assumed
+    );
     set_var(&mut b, Shock, 0.);
     for (age, hit) in [(0., 160.), (10., 130.), (13.5, 100.)] {
         set_var(&mut b, Freeze, age);
@@ -11001,6 +11415,16 @@ fn wave3a1_multi_active_semantic_routing_and_support_granted_children() {
         ]
     );
     let sess_sw = imp.session(b_sw);
+    assert!(
+        sess_sw
+            .eval_with_sources(&[])
+            .source_routes
+            .iter()
+            .any(
+                |(key, routes)| key.ends_with(":SupportMinionInstabilityPlayer")
+                    && routes == &[pobr_core::SourceRoute::GrantedOnly]
+            )
+    );
     assert_eq!(
         sess_sw.build().linked_supports,
         vec![
@@ -11141,7 +11565,23 @@ fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
         2000.,
         true,
     );
-    let r_dual_r2 = checked(imp.eval(b_dual_r2, metrics));
+    let mut unplanted = b_dual_r2.clone();
+    unplanted
+        .scenario
+        .conditions
+        .remove(&ConditionKey::BannerPlanted);
+    let resting = checked(imp.session(unplanted).eval_with_sources(metrics));
+    let r_dual_r2 = checked(imp.session(b_dual_r2).eval_with_sources(metrics));
+    for host in ["DreadBannerReservationPlayer", "WarBannerReservationPlayer"] {
+        assert_eq!(
+            resting.source_routes[&format!("buff_support:{host}:SupportRefractionPlayerTwo")],
+            [pobr_core::SourceRoute::UnplantedBanner]
+        );
+        assert_eq!(
+            r_dual_r2.source_routes[&format!("buff_support:{host}:SupportRefractionPlayerTwo")],
+            [pobr_core::SourceRoute::BannerMaximum]
+        );
+    }
     approx(
         r_dual_r2.metrics[&FireMaxHit],
         r_single_r2.metrics[&FireMaxHit],

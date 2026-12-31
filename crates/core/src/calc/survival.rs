@@ -814,6 +814,7 @@ impl<'a> SurvivalPass<'a> {
         };
         self.snap.max_mana = max_mana;
         self.out.max_mana = max_mana;
+        self.snap.settle_mana(self.gate);
 
         self.settle_surge_and_archon(&skills.buffs, max_mana);
         self.refresh_uncapped_resists();

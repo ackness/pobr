@@ -146,7 +146,13 @@ Bind flat and percentage-derived Deflection to `ModKey::DeflectionRating` with `
 
 To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false}`. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
 
-For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds.
+For Elemental Conflux, `scenario.vars.conflux_element` follows PoB2’s `elementalConfluxElement` choices. Set 1 for the mean multiplier under equal odds, 2 for lightning, 3 for cold or 4 for fire. The mean is applied before mitigation and ailment thresholds. For a mean of final metrics, run three independent `evalBatch` rows with choices 2, 3 and 4 and require availability in every row. The unknown choice stays unresolved. The full selected-element bonus is in `buff_stats.ElementalConfluxPlayer.conflux_more_pct`.
+
+`seconds_since_freezing_mark_activated` and `seconds_since_voltaic_mark_activated` can establish `seconds_since_mark_activation` for generic rewards. A cast (`conditionCastMarkRecently` in XML) and the target's current Mark are separate inputs. Read `mark_buff_seconds` and `mark_buff_remaining_seconds` from the skill's buff stats. The remaining time is reported only for a supplied clock.
+
+For a single batch, pair `purple_flames` with `seconds_since_purple_flame_pickup`. Without a dedicated clock, the original `seconds_since_remnant_pickup` remains a fallback. Only a source that grants the player a personal bonus exposes `purple_flame_delay_seconds`. A specific pickup can satisfy recent pickup conditions without triggering unrelated delayed rewards. Keep these timers in the native build when sharing a scenario. Standard XML carries the stack count and Conflux choice but lacks the event ages.
+
+Set either `scenario.vars.current_mana` (whole points, including observed overflow up to 1.5 times maximum) or `missing_mana_pct` (0–100). A `set_scenario_var` patch for either replaces the other. Raw builds with both observations or an invalid amount report `invalid_event_input`. The amount is resolved after maximum mana and before costs. The report exposes `skill_use.current_mana` and, for eligible skills with a known Pact gain, `skill_use.pact_fire_gain_pct`. A missing amount on a qualifying hit keeps the existing `missing_scenario_input:missing_mana_pct` diagnostic. Either input resolves it. Use the percentage for interchange with PoB2. Only PoBR preserves an absolute observation in its native extension.
 
 Use `scenario.vars.seconds_since_sands_of_time` to select a point in the 20-second cycle. Omitting the clock leaves both modifiers unresolved. For Twister and Earthshatter, `whirlwind_stages` and `earthen_pillars` count the stages consumed and pillars present. They default to zero and cap at three and the current skill limit respectively.
 
@@ -162,11 +168,17 @@ Only a resolved calculation can place a known modifier in `coverage_gate.inactiv
 
 Shared missing inputs use `missing_scenario_input:<field>` in `coverage_gate.unsupported`. Only offer an input for this reason. Intentional exclusions listed in `EXCLUDED_REASONS` — unknown live rolls (`in_game_random_effect`), deferred event sequences (`complex_mechanic`), and alternate-tree jewel rewrites (`unmodeled_alternate_tree`) — are routed into `coverage_gate.excluded` while keeping `complete: false`. Existing saves may contain `scenario.stolen_mods` or `scenario.projectile.arrow`. These values can round-trip but have no numerical effect.
 
+Check `unavailable_metrics` in single evaluations and `unavailable_indices` in batch results before displaying, scoring or comparing numeric cells. An observed `trigger_rate` of zero means idle. When the activation rate is missing, show the per-hit estimate and request the observed rate. Eligible automatic triggers can also use `trigger_events_per_second` and `trigger_energy_per_event`. See [damage results and scenario sources](build-benchmark.md#reading-a-damage-result).
+
 For a custom minion, supply `skill_types` to distinguish a companion from other minions. A standalone untyped actor previews both kinds of modifiers. A native summon uses its owning skill's types. Regeneration based on your maximum life reads the owner’s pool.
 
 Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a unique native variety from `MinionType`. Its group results live in `buff_stats`. For Packleader, `melee_attacks_used_recently` and `prior_melee_attacks` count uses aged [0, 4) and [4, 8) seconds. Both default to zero. Set `pack_commanded` for an explicit attack order.
 
 ### Reading a report
+
+Use Rust `eval_with_sources`, the SDK's single-session `eval`, or CLI `eval` with `"sources":true` for `hit_breakdown`. Each player hand reports `before_mitigation` and `after_mitigation` in Physical, Fire, Cold, Lightning, Chaos order. Both use the selected critical averaging policy. Sum the latter and multiply by `hit_chance` (0–1) to recover `average_hit`. The `sequence_damage` field includes repeats with each hit mitigated separately. No action rate has been applied yet. A missing trigger rate can leave this breakdown available. Non-hitting skills and batch queries omit it.
+
+The same inspection requests return `source_stats` for remaining packets and optional `source_routes` for inputs handled during resolution. Each original instance maps to a list of distinct typed routes. A `buff_link` identifies its target. The `buff_gem` entry on the host records the resolved target, level and quality used to select its stats. Compare these separately from changes in `buff_stats`. A `needs_input` entry names the missing scenario variable and `displayed_defence` identifies rolls already covered by an item total. Tree grants use `socket_jewel:<graph_id>`. A route records processing even when the value is capped or no eligible target benefits. Check `coverage_gate` independently. Ordinary Rust `eval`, CLI evaluations without sources and batch evaluation omit these records.
 
 Independent skill damage rates appear under `skill_use` as `<damage_type>_dot_dps`. Each contributes once to `combined_dps`. For the same critical averaging as imported builds, set `scenario.apply_crit_average` to `true` when constructing a native build. Ignite overlap also requires `enemy_ailment_threshold` or `enemy_level`.
 
@@ -187,6 +199,8 @@ For an accuracy check, isolate a rule, compare its native input with the client 
 ### Replay private builds
 
 [Prepare and freeze the build list](build-benchmark.md#prepare-a-dataset) before replaying private poe.ninja and WeGame archives through the release CLI and a pinned PoB2 checkout. [Compare changing lists](build-benchmark.md#compare-changing-lists) on the same inputs and unchanged labels. Report [source coverage and controlled mechanism tests](build-benchmark.md#measure-feature-support) separately from related calculator agreement, game observations and latency. List the public [mechanism library](../scripts/benchmark_library.py) with `mise exec -- python3 -I scripts/benchmark_library.py`. [Run specific cases or compare the full suite](build-benchmark.md#shared-mechanism-checks) without private captures. After timing, [test individual affix occurrences](build-benchmark.md#per-occurrence-affix-tests) against the frozen archives and compare isolated responses across cohorts. Run the synthetic harness tests with `mise exec -- python3 -I scripts/test-benchmark.py`.
+
+Request `strength`, `dexterity` and `intelligence` to read the same whole attribute points that feed the calculation. For character-sheet armour use `skill_use.armour_before_hit_modifiers` when present, otherwise `metrics.armour`. The latter includes any applicable incoming-hit modifiers.
 
 ## Verify and document changes
 

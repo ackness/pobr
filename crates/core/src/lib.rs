@@ -29,9 +29,9 @@ pub use build_code::{
 pub use build_document::{BuildDocument, BuildMeta};
 pub use build_export::export_build_code;
 pub use calc::{
-    ArmourOverride, Arrow, BuildSpec, CharmEvent, DualWieldMode, FlaskReport, MinionSpec,
-    ProjectilePath, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec, StandaloneBanner,
-    SupportSpec, TriggerGroup, TriggerSpec, WeaponSpec,
+    ArmourOverride, Arrow, BuildSpec, CharmEvent, DualWieldMode, FlaskReport, HitBreakdown,
+    MinionSpec, ProjectilePath, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec,
+    StandaloneBanner, SupportSpec, TriggerGroup, TriggerSpec, TriggerStatus, WeaponSpec,
 };
 pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
@@ -41,7 +41,9 @@ pub use pack::{
     PassiveNodeRecord, SkillLevelRecord, SkillStatSetRecord, StatRecord, WeaponProps,
 };
 pub use planner_file::{export_planner_file, import_planner_file};
-pub use resolve::{base_fits_slot, is_class_start_passive, is_decorative_mastery_passive};
+pub use resolve::{
+    SourceRoute, base_fits_slot, is_class_start_passive, is_decorative_mastery_passive,
+};
 pub use rules::{
     AggMode, BindingRegistry, BoundEffect, BuffWindow, CmpOp, ConditionKey, CoverageGate,
     EXCLUDED_REASONS, EffectOp, FlagId, ModKey, ModTag, PluginId, ProjectileStat, ScenarioVar,
@@ -49,7 +51,7 @@ pub use rules::{
     is_excluded_reason,
 };
 pub use rules_items::build_default_registry;
-pub use session::{BatchEvalResult, BuildPatch, EvalReport, MetricId, Session};
+pub use session::{BatchEvalResult, BuildPatch, EvalReport, MetricId, ScenarioSource, Session};
 pub use session_store::SessionStore;
 pub use types::{
     DamageType, LocaleCode, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket,

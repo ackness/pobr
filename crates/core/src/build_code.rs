@@ -508,7 +508,12 @@ pub(crate) fn import_build_xml(
     let counts = (sink.decoded_item_packets, sink.unmatched_item_lines);
     build.import_unsupported.append(&mut unsup);
     if let Some(pack) = pack {
-        equipment::item_bonuses(pack, &mut build, true);
+        equipment::item_bonuses(
+            pack,
+            &mut build,
+            true,
+            &mut crate::resolve::SourceTrace::default(),
+        );
     }
     if let Some(extra) = native {
         crate::build_export::restore_inputs(&mut build, &extra.text)?;
@@ -810,8 +815,7 @@ impl<'a> ItemDecodeSink<'a> {
             slot,
             is_local_section: false,
         };
-        let radius_grants = &mut build.radius_jewel_grants;
-        let grant_start = radius_grants.len();
+        let mut grants = RadiusGrants::default();
         let n = runes.len();
         let mut lines = runes;
         if let Some(pack) = self.pack {
@@ -838,23 +842,12 @@ impl<'a> ItemDecodeSink<'a> {
                     || t.starts_with("Bloodmarked by ")
                 {
                     // Audited non-combat crafting/flavor/dodge-roll item metadata.
-                } else if let ItemSource::TreeJewel(nid) = source
-                    && let Some(&[radius, ..]) = pack.jewel_radii.get(&hdr.radius)
-                    && let Some((notable_only, rest)) = t
-                        .strip_prefix("Notable Passive Skills in Radius also grant ")
-                        .map(|r| (true, r))
-                        .or_else(|| {
-                            t.strip_prefix("Small Passive Skills in Radius also grant ")
-                                .map(|r| (false, r))
-                        })
+                } else if matches!(source, ItemSource::TreeJewel(_))
+                    && pack.jewel_radii.contains_key(&hdr.radius)
                     && let Some(dec) = decoder
-                    && let Ok(mut decoded) = dec.decode_block(rest, None, SlotKind::Jewel)
-                    && decoded.len() == 1
-                    && let LineDecode::Resolved(cand) = decoded.remove(0)
+                    && grants.decode(dec, t)
                 {
-                    for s in cand.slots {
-                        radius_grants.push((nid, radius, notable_only, s.stat_id, s.value));
-                    }
+                    continue;
                 } else {
                     lines.push(line);
                 }
@@ -891,45 +884,109 @@ impl<'a> ItemDecodeSink<'a> {
             out_packets,
         )?;
         if let (ItemSource::TreeJewel(nid), Some(pack)) = (source, self.pack) {
-            let packets = &mut out_packets[out_start..];
-            let mut changes = packets
-                .iter()
-                .flat_map(|p| &p.slots)
-                .filter(|s| s.stat_id == "local_jewel_display_radius_change");
-            let upgrade = match (changes.next().map(|s| s.value), changes.next()) {
-                (Some(1.), None) => Some("Medium"),
-                (Some(2.), None) => Some("Large"),
-                (Some(3.), None) => Some("VeryLarge"),
-                _ => None,
-            };
-            if let Some(&[radius, ..]) = pack.jewel_radii.get(upgrade.unwrap_or(&hdr.radius)) {
-                for p in &mut *packets {
-                    p.slots.retain(|s| {
-                        let Some(notable) = crate::resolve::jewel_effect(&s.stat_id) else {
-                            return true;
-                        };
-                        radius_grants.push((nid, radius, notable, s.stat_id.clone(), s.value));
-                        false
-                    });
-                }
-                if radius_grants.len() > grant_start {
-                    for g in &mut radius_grants[grant_start..] {
-                        g.1 = radius;
-                    }
-                    if hdr.unique == Some(true) {
-                        build.unique_radius_jewel_sockets.insert(nid);
-                    }
-                }
-                if upgrade.is_some() {
-                    for p in packets {
-                        p.slots
-                            .retain(|s| s.stat_id != "local_jewel_display_radius_change");
-                    }
-                }
-                out_packets.retain(|p| !p.slots.is_empty());
+            let start = build.radius_jewel_grants.len();
+            grants.finish(
+                pack,
+                nid,
+                pack.jewel_radii.get(&hdr.radius).map(|r| r[0]),
+                &mut out_packets[out_start..],
+                &mut build.radius_jewel_grants,
+            );
+            if hdr.unique == Some(true) && build.radius_jewel_grants.len() > start {
+                build.unique_radius_jewel_sockets.insert(nid);
             }
+            out_packets.retain(|p| !p.slots.is_empty());
         }
         Ok(augments)
+    }
+}
+
+fn strip_radius_grant_prefix(line: &str) -> Option<(bool, &str)> {
+    const PREFIXES: &[(bool, &str)] = &[
+        (true, "Notable Passive Skills in Radius also grant "),
+        (false, "Small Passive Skills in Radius also grant "),
+        (true, "范围内的核心天赋同时提供"),
+        (false, "范围内的小型天赋同时提供"),
+        (true, "范围内的核心天赋额外赋予："),
+        (true, "范围内的核心天赋额外赋予:"),
+        (false, "范围内的小型天赋额外赋予："),
+        (false, "范围内的小型天赋额外赋予:"),
+        (true, "範圍內的核心天賦同時提供"),
+        (false, "範圍內的小型天賦同時提供"),
+        (true, "範圍內的核心天賦額外賦予："),
+        (true, "範圍內的核心天賦額外賦予:"),
+        (false, "範圍內的小型天賦額外賦予："),
+        (false, "範圍內的小型天賦額外賦予:"),
+    ];
+    PREFIXES.iter().find_map(|&(notable, prefix)| {
+        line.strip_prefix(prefix)
+            .map(|rest| (notable, rest.trim_start()))
+            .filter(|(_, rest)| !rest.is_empty())
+    })
+}
+
+/// Keep the inner stat scoped to its socket until all radius upgrades have been decoded.
+#[derive(Default)]
+pub(crate) struct RadiusGrants(Vec<(bool, crate::StatSlot)>);
+
+impl RadiusGrants {
+    pub(crate) fn decode(&mut self, decoder: &ClipboardDecoder, line: &str) -> bool {
+        let Some((notable, body)) = strip_radius_grant_prefix(line) else {
+            return false;
+        };
+        let Ok(mut decoded) = decoder.decode_block(body, None, SlotKind::Jewel) else {
+            return false;
+        };
+        if decoded.len() != 1 {
+            return false;
+        }
+        let Some(LineDecode::Resolved(candidate)) = decoded.pop() else {
+            return false;
+        };
+        if candidate.slots.is_empty() || candidate.slots.iter().any(|s| s.is_local) {
+            return false;
+        }
+        self.0
+            .extend(candidate.slots.into_iter().map(|s| (notable, s)));
+        true
+    }
+
+    pub(crate) fn finish(
+        self,
+        pack: &GamePack,
+        node: u32,
+        base_radius: Option<u16>,
+        packets: &mut [SourcePacket],
+        grants: &mut Vec<(u32, u16, bool, String, f64)>,
+    ) {
+        let mut changes = packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .filter(|s| s.stat_id == "local_jewel_display_radius_change");
+        let upgrade = match (changes.next().map(|s| s.value), changes.next()) {
+            (Some(1.), None) => Some("Medium"),
+            (Some(2.), None) => Some("Large"),
+            (Some(3.), None) => Some("VeryLarge"),
+            _ => None,
+        };
+        let upgrade = upgrade.and_then(|key| pack.jewel_radii.get(key).map(|r| r[0]));
+        let Some(radius) = upgrade.or(base_radius) else {
+            return;
+        };
+        grants.extend(
+            self.0
+                .into_iter()
+                .map(|(notable, s)| (node, radius, notable, s.stat_id, s.value)),
+        );
+        for packet in packets {
+            packet.slots.retain(|s| {
+                if let Some(notable) = crate::resolve::jewel_effect(&s.stat_id) {
+                    grants.push((node, radius, notable, s.stat_id.clone(), s.value));
+                    return false;
+                }
+                upgrade.is_none() || s.stat_id != "local_jewel_display_radius_change"
+            });
+        }
     }
 }
 
@@ -1019,7 +1076,7 @@ pub(crate) fn base_matches_pat(br: &crate::pack::BaseItemRecord, pat: &str) -> b
         if p == "*" {
             br.weapon.is_some()
         } else {
-            br.id.contains(p)
+            crate::resolve::equipment::matches_base_path(&br.id, p)
         }
     });
     ok && (neg.is_empty() || !br.id.contains(neg))

@@ -996,8 +996,75 @@ fn form_gains_follow_the_actor_and_do_not_imply_a_recent_change() {
 }
 
 #[test]
+fn avatar_of_fire_converts_all_hit_types_once_before_prohibiting_non_fire_damage() {
+    let mut b = BuildSpec {
+        spell_base: Some(spell(&DamageType::ALL, 100.)),
+        ..Default::default()
+    };
+    add_stat(&mut b, "avatar", "keystone_avatar_of_fire", 1.);
+    add_stat(&mut b, "chaos", "chaos_damage_+%", 200.);
+    add_stat(&mut b, "fire", "fire_damage_+%", 50.);
+    b.scenario.enemy_resists[DamageType::Fire.idx()] = 25.;
+    let r = checked(
+        pobr_core::Session::open(b)
+            .unwrap()
+            .eval_with_sources(&[MainHandAvgHit]),
+    );
+    // The existing 100 Fire stays Fire. The other four pools each contribute 75.
+    assert_eq!(r.hit_breakdown[0].before_mitigation, [0., 600., 0., 0., 0.]);
+    approx(r.metrics[&MainHandAvgHit], 450.);
+
+    let stats = [
+        ("keystone_avatar_of_fire", 1.),
+        (SKILL_PHYS_TO_FIRE, 40.),
+        ("non_skill_base_all_damage_%_to_gain_as_chaos", 50.),
+    ];
+    // Only the remaining 60 Physical is converted. Global extra Chaos cannot convert again.
+    assert_hit(physical_with(100., "fire", &stats), 85.);
+    let competing = [
+        ("keystone_avatar_of_fire", 1.),
+        ("non_skill_base_physical_damage_%_to_convert_to_cold", 50.),
+    ];
+    assert_hit(physical_with(100., "split", &competing), 60.);
+}
+
+#[test]
+fn inherent_gains_read_the_original_hit_and_undergo_global_conversion_once() {
+    // 20 Physical + 80 converted Cold + 10 gained Cold. Global conversion
+    // redirects both Cold amounts, and the 50% global gain reads only the base.
+    let stats = [
+        (SKILL_PHYS_TO_COLD, 80.),
+        ("active_skill_base_physical_damage_%_to_gain_as_cold", 10.),
+        ("non_skill_base_cold_damage_%_to_convert_to_lightning", 100.),
+        ("non_skill_base_all_damage_%_to_gain_as_fire", 50.),
+        ("lightning_damage_+%", 100.),
+        ("cold_damage_+%", 100.),
+    ];
+    let session = pobr_core::Session::open(physical_with(100., "gain", &stats)).unwrap();
+    let report = session.eval_with_sources(&[MainHandAvgHit]);
+    assert_complete(&report);
+    let damage = report.hit_breakdown[0].before_mitigation;
+    for (actual, expected) in damage.into_iter().zip([20., 50., 0., 180., 0.]) {
+        approx(actual, expected);
+    }
+
+    let mut wolf = physical(100.);
+    wolf.skill_level = Some(level_20("LunarAssaultPlayer"));
+    let base = pack_metric(wolf.clone(), MainHandAvgHit);
+    assert!(base > 0.);
+    // The locked skill set grants 1000 per mille of a percentage point per quality.
+    for quality in [10, 20] {
+        wolf.skill_quality = quality;
+        approx(
+            pack_metric(wolf.clone(), MainHandAvgHit),
+            base * (1. + f64::from(quality) / 100.),
+        );
+    }
+}
+
+#[test]
 fn gain_as_extra_has_no_double_application_or_recursion() {
-    // Gain uses the post-conversion pool once and cannot gain from other gains.
+    // Global gain uses the post-conversion pool once and cannot gain from other gains.
     for (id, first, second, expected) in [
         (
             "nd",
@@ -1880,6 +1947,10 @@ fn spell_buffs_use_paid_cost_whole_stages_and_charge_windows() {
     b.base_es = 100.;
     let base = checked(run(b.clone()));
     approx(base.metrics[&MainHandAvgHit], 308.);
+    assert_eq!(
+        base.scenario_sources[&Storm],
+        pobr_core::ScenarioSource::Assumed
+    );
     approx(base.metrics[&IgniteDps], 0.);
     b.scenario.vars.extend([
         (PowerCharges, 3.),
@@ -1934,6 +2005,147 @@ fn spell_buffs_use_paid_cost_whole_stages_and_charge_windows() {
 }
 
 #[test]
+fn secondary_frost_bomb_keeps_its_own_detonation_time_and_hit() {
+    let bomb = "FrostBombPlayer";
+    let mut b = fire_spell();
+    b.scenario.enemy_level = Some(1);
+    b.active_buffs.push(level_20(bomb));
+    set_var(&mut b, ScenarioVar::FrostBombPulses, 0.);
+    let base = checked(pack_eval(b.clone(), &[MainHandAvgHit]));
+    let row = &base.buff_stats[bomb];
+    approx(row["detonation_time_seconds"], 4.);
+    approx(row["spell_action_distance_inc_pct"], 400.);
+    approx(row["infinite_infusion_pickup_range"], 1.);
+    assert!(row["main_hand_avg_hit"] > 0.);
+    for (support, time, damage) in [
+        ("SupportShortFusePlayer", 2.4, 1.),
+        ("SupportShortFusePlayerTwo", 0.8, 0.7),
+        ("SupportLongFusePlayerTwo", 6.8, 1.35),
+    ] {
+        let mut linked = b.clone();
+        link_buff(&mut linked, bomb, support);
+        let actual = checked(pack_eval(linked, &[MainHandAvgHit]));
+        let projected = &actual.buff_stats[bomb];
+        approx(projected["detonation_time_seconds"], time);
+        approx(
+            projected["main_hand_avg_hit"],
+            row["main_hand_avg_hit"] * damage,
+        );
+        approx(
+            actual.metrics[&MainHandAvgHit],
+            base.metrics[&MainHandAvgHit],
+        );
+        assert_eq!(
+            actual.skill_use["pulse_exposure_pct"],
+            base.skill_use["pulse_exposure_pct"]
+        );
+        assert!(!actual.skill_use.contains_key("detonation_time_seconds"));
+        let main = checked(pack_eval(
+            with_support(skill(bomb, 20), support),
+            &[MainHandAvgHit],
+        ));
+        approx(main.skill_use["detonation_time_seconds"], time);
+        approx(
+            main.metrics[&MainHandAvgHit],
+            pack_metric(skill(bomb, 20), MainHandAvgHit) * damage,
+        );
+    }
+}
+
+#[test]
+fn secondary_attack_speed_and_chill_slow_belong_to_their_own_actions() {
+    let arrow = "ElectrocutingArrowPlayer";
+    let bomb = "FrostBombPlayer";
+    let mut b = fire_spell();
+    common::equip_bow(&mut b);
+    b.active_buffs.extend([level_20(arrow), level_20(bomb)]);
+    set_var(&mut b, ScenarioVar::SecondsSinceRodAttached, 0.);
+    let base = checked(pack_eval(b.clone(), &[MainHandAvgHit, CombinedDps]));
+    link_buff(&mut b, arrow, "SupportRapidAttacksPlayer");
+    link_buff(&mut b, bomb, "SupportSlowPotencyPlayer");
+    let r = checked(pack_eval(b, &[MainHandAvgHit, CombinedDps]));
+    assert_eq!(r.metrics, base.metrics);
+    approx(base.buff_stats[arrow]["attack_speed_mult"], 100.);
+    approx(base.buff_stats[bomb]["chill_slow_mult"], 100.);
+    approx(r.buff_stats[arrow]["attack_speed_mult"], 115.);
+    approx(r.buff_stats[bomb]["chill_slow_mult"], 115.);
+    for (skill, key) in [
+        (bomb, "chill_magnitude_hit"),
+        (bomb, "main_hand_avg_hit"),
+        (arrow, "main_hand_avg_hit"),
+    ] {
+        assert!(base.buff_stats[skill][key] > 0.);
+        approx(r.buff_stats[skill][key], base.buff_stats[skill][key]);
+    }
+    assert!(!r.buff_stats[bomb].contains_key("attack_speed_mult"));
+    assert!(!r.skill_use.contains_key("chill_slow_mult"));
+}
+
+#[test]
+fn observed_jolts_affect_lightning_taken_once_even_after_electrocution() {
+    let arrow = "ElectrocutingArrowPlayer";
+    let sup = "SupportProlongedElectrocutionPlayer";
+    let mut b = BuildSpec {
+        spell_base: Some(spell(&[DamageType::Lightning, DamageType::Fire], 100.)),
+        ..Default::default()
+    };
+    common::equip_bow(&mut b);
+    add_stat(
+        &mut b,
+        "electrocute",
+        "base_lightning_damage_can_electrocute",
+        1.,
+    );
+    b.active_buffs.push(level_20(arrow));
+    set_var(&mut b, ScenarioVar::SecondsSinceRodAttached, 30.);
+    set_var(&mut b, ScenarioVar::SecondsSinceSupportedElectrocute, 4.);
+    let base = checked(pack_eval(b.clone(), &[MainHandAvgHit]));
+    link_buff(&mut b, arrow, sup);
+    let inspect = |b| pack_eval(b, &[MainHandAvgHit]);
+    for stacks in [None, Some(-1.), Some(1.5), Some(7.)] {
+        let mut missing = b.clone();
+        if let Some(v) = stacks {
+            set_var(&mut missing, ScenarioVar::JoltStacks, v);
+        }
+        let r = inspect(missing);
+        assert_reason(&r, "missing_scenario_input:jolt_stacks");
+        assert!(r.relevant_vars.contains(&ScenarioVar::JoltStacks));
+        assert_eq!(r.metrics, base.metrics);
+    }
+    for n in [0., 1., 6.] {
+        set_var(&mut b, ScenarioVar::JoltStacks, n);
+        let r = checked(inspect(b.clone()));
+        approx(
+            r.metrics[&MainHandAvgHit],
+            base.metrics[&MainHandAvgHit] + n * 5.,
+        );
+        approx(
+            r.buff_stats[arrow]["electrocute_duration_seconds"],
+            base.buff_stats[arrow]["electrocute_duration_seconds"] * 1.25,
+        );
+    }
+    let mut main = skill("ArcPlayer", 20);
+    set_var(&mut main, ScenarioVar::JoltStacks, 6.);
+    add_stat(
+        &mut main,
+        "electrocute",
+        "base_lightning_damage_can_electrocute",
+        1.,
+    );
+    let hit = |b| checked(inspect(b)).metrics[&MainHandAvgHit];
+    let expected = hit(main.clone()) * 1.3;
+    link_main_support(&mut main, sup);
+    approx(hit(main.clone()), expected);
+    common::equip_bow(&mut main);
+    main.active_buffs.push(level_20(arrow));
+    link_buff(&mut main, arrow, sup);
+    set_var(&mut main, ScenarioVar::SecondsSinceRodAttached, 30.);
+    let duplicated = inspect(main);
+    assert_reason(&duplicated, "duplicate_global_support");
+    approx(duplicated.metrics[&MainHandAvgHit], expected);
+}
+
+#[test]
 fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     use ScenarioVar::{FrostBombPulses as Pulses, SecondsSinceRodAttached as Rod};
     let (bomb, arrow) = ("FrostBombPlayer", "ElectrocutingArrowPlayer");
@@ -1944,6 +2156,31 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     b.active_buffs.push((bomb.into(), 14));
     b.active_buff_qualities.push(level_20(bomb));
     link_buff(&mut b, bomb, "SupportPotentExposurePlayer");
+    let inspect = |build| {
+        pobr_core::Session::open_with_pack(build, load_pack())
+            .unwrap()
+            .eval_with_sources(&[MainHandAvgHit])
+    };
+    let original = inspect(b.clone());
+    let key = "buff_support:FrostBombPlayer:SupportPotentExposurePlayer";
+    assert_eq!(
+        original.source_routes["active_buff:FrostBombPlayer:14"],
+        [
+            pobr_core::SourceRoute::NeedsInput { var: Pulses },
+            pobr_core::SourceRoute::BuffGem {
+                target: bomb.into(),
+                level: 14,
+                quality: 20
+            }
+        ]
+    );
+    assert!(!original.skill_use.contains_key("pulse_exposure_pct"));
+    assert_eq!(
+        original.source_routes[key],
+        [pobr_core::SourceRoute::BuffLink {
+            target: bomb.into()
+        }]
+    );
     let hit = |b| pack_metric(b, MainHandAvgHit);
     let mut unobserved = b.clone();
     add_stat(&mut unobserved, "limit", "orb_skill_limit_+", 1.);
@@ -1976,6 +2213,22 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     }
     set_var(&mut b, Pulses, 20.);
     let before = pack_eval(b.clone(), &[MainHandAvgHit]);
+    let inspected = inspect(b.clone());
+    assert_eq!(
+        inspected.source_routes[key],
+        [pobr_core::SourceRoute::BuffLink {
+            target: bomb.into()
+        }]
+    );
+    assert_eq!(inspected.coverage_gate, before.coverage_gate);
+    assert_eq!(inspected.metrics, before.metrics);
+    assert!(before.source_routes.is_empty());
+    assert!(
+        serde_json::to_value(&before)
+            .unwrap()
+            .get("source_routes")
+            .is_none()
+    );
     approx(before.metrics[&MainHandAvgHit], 128.);
     let mut extra = b.clone();
     link_buff(&mut extra, bomb, "SupportIncreaseLimitPlayer");
@@ -2007,6 +2260,10 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     for (age, expected) in [(25., 100.), (24.99, 130.), (0., 130.)] {
         set_var(&mut b, Rod, age);
         approx(hit(b.clone()), expected);
+    }
+    let attached = pack_eval(b.clone(), &[]);
+    for flag in ["cannot_chain", "cannot_pierce"] {
+        approx(attached.buff_stats[arrow][flag], 1.);
     }
     b.minion = Some(pobr_core::MinionSpec {
         base_damage: 100.,
@@ -2457,6 +2714,13 @@ fn channel_hit_rates_distinguish_release_spells_and_sustained_attacks() {
     approx(storm.skill_use["hit_rate"], 1. / 0.3);
     approx(storm.metrics[&HitDps], storm.metrics[&MainHandAvgHit] / 0.3);
 
+    approx(storm.skill_use["channel_projectile_limit"], 20.);
+    let mut held = skill("BonestormPlayer", 20);
+    set_var(&mut held, ScenarioVar::ChannellingSeconds, 1.);
+    let held = pack_eval(held, &metrics);
+    approx(held.metrics[&CombinedAps], 8.);
+    approx(held.metrics[&HitDps], held.metrics[&MainHandAvgHit]);
+
     let mut charge = skill("ShieldChargePlayer", 20);
     charge.equipped_bases.push((WeaponOff, BASIC_SHIELD.into()));
     let charge_out = pack_eval(charge, &metrics);
@@ -2479,6 +2743,125 @@ fn channel_hit_rates_distinguish_release_spells_and_sustained_attacks() {
     approx(
         active.metrics[&HitDps],
         active.metrics[&MainHandAvgHit] * 8.,
+    );
+}
+
+#[test]
+fn crushing_earth_applies_stages_before_armour_and_redirects_projectile_count() {
+    let run = |b| {
+        pack_eval(
+            b,
+            &[MainHandAvgHit, StunBuildup, AreaOfEffect, ProjectileCount],
+        )
+    };
+    let mut b = skill("CrushingEarthPlayer", 20);
+    let unknown = run(b.clone());
+    assert_reason(&unknown, "missing_scenario_input:channel_stages");
+    approx(unknown.skill_use["channel_stage_limit"], 4.);
+    approx(unknown.skill_use["auto_release_delay_seconds"], 0.337);
+    let base = (391. + 586.) / 2.;
+    approx(unknown.metrics[&MainHandAvgHit], base);
+    set_var(&mut b, ScenarioVar::ChannelStages, 1.5);
+    let fractional = run(b.clone());
+    assert_reason(&fractional, "missing_scenario_input:channel_stages");
+    approx(fractional.metrics[&MainHandAvgHit], base);
+    b.scenario.enemy_armour = Some(5000.);
+    add_stat(
+        &mut b,
+        "projectiles",
+        "number_of_additional_projectiles",
+        2.,
+    );
+    for (input, stages) in [(0., 0.), (2., 2.), (9., 6.)] {
+        set_var(&mut b, ScenarioVar::ChannelStages, input);
+        let r = run(b.clone());
+        approx(r.skill_use["channel_stage_limit"], 6.);
+        approx(r.skill_use["channel_stages"], stages);
+        approx(r.metrics[&ProjectileCount], 1.);
+        let hit = base * (1. + 0.8 * stages);
+        approx(r.metrics[&MainHandAvgHit], hit * hit / (hit + 500.));
+        approx(r.metrics[&AreaOfEffect], 100. + 15. * stages);
+        approx(r.metrics[&StunBuildup], 100. + 20. * stages);
+    }
+    let chance = "chance_to_fire_1_additional_projectile_%_with_rollover";
+    add_stat(&mut b, "random", chance, 50.);
+    let random = run(b);
+    assert_rejected_stat(&random, "unexecuted_mod_key", chance);
+    approx(random.skill_use["channel_stage_limit"], 6.);
+}
+
+#[test]
+fn flame_breath_spends_one_available_power_charge_for_the_running_channel() {
+    let mut breath = physical(100.);
+    breath.skill_level = Some(level_20("WyvernFlameBreathPlayer"));
+    let eval = |b| pack_eval(b, &[MainHandAvgHit, HitDps]);
+    let base = eval(breath.clone());
+    assert!(base.relevant_vars.contains(&ScenarioVar::PowerCharges));
+    assert!(!base.skill_use.contains_key("empowered_gain_pct"));
+    for charges in [1., 3.] {
+        set_var(&mut breath, ScenarioVar::PowerCharges, charges);
+        let r = eval(breath.clone());
+        approx(r.skill_use["expected_charges_left"], charges - 1.);
+        approx(r.skill_use["empowered_gain_pct"], 50.);
+        approx(
+            r.skill_use["rage_cost_per_second"],
+            base.skill_use["rage_cost_per_second"] * 0.5,
+        );
+        approx(
+            r.skill_use["rage_cost_delay_seconds"],
+            base.skill_use["rage_cost_delay_seconds"],
+        );
+        approx(r.metrics[&HitDps], base.metrics[&HitDps] * 1.5);
+    }
+    let mut redirected = breath.clone();
+    add_passives(
+        &mut redirected,
+        "convert",
+        &[
+            ("non_skill_base_lightning_damage_%_to_convert_to_cold", 100.),
+            ("cold_damage_+%", 100.),
+        ],
+    );
+    approx(
+        eval(redirected).metrics[&HitDps],
+        base.metrics[&HitDps] * 2.,
+    );
+    add_stat(
+        &mut breath,
+        "no_charges",
+        "cannot_consume_power_frenzy_endurance_charges",
+        1.,
+    );
+    let blocked = eval(breath);
+    assert!(!blocked.skill_use.contains_key("empowered_gain_pct"));
+    approx(
+        blocked.skill_use["rage_cost_per_second"],
+        base.skill_use["rage_cost_per_second"],
+    );
+    approx(blocked.metrics[&HitDps], base.metrics[&HitDps]);
+}
+
+#[test]
+fn periodic_hits_count_one_instance_even_when_the_skill_repeats() {
+    let metrics = [MainHandAvgHit, CombinedAps, HitDps];
+    // Barrage repeats multiply per-use attacks, never a periodic instance's pulse rate.
+    let mut twister = physical(100.);
+    twister.skill_level = Some(level_20("TwisterPlayer"));
+    twister.active_buffs.push(level_20("BarragePlayer"));
+    let tw = pack_eval(twister, &metrics);
+    approx(tw.skill_use["expected_repeats"], 2.);
+    approx(tw.skill_use["hit_rate"], 1.);
+    approx(tw.metrics[&HitDps], tw.metrics[&MainHandAvgHit]);
+
+    let mut ice_shot = physical(100.);
+    ice_shot.skill_level = Some(level_20("IceShotPlayer"));
+    ice_shot.active_buffs.push(level_20("BarragePlayer"));
+    let is = pack_eval(ice_shot, &metrics);
+    approx(is.skill_use["expected_repeats"], 2.);
+    let repeat_scale = is.skill_use["repeat_damage_mult"] / 100.;
+    approx(
+        is.metrics[&HitDps],
+        is.metrics[&MainHandAvgHit] * (1. + 2. * repeat_scale) * is.metrics[&CombinedAps],
     );
 }
 
@@ -2523,11 +2906,19 @@ fn periodic_hit_intervals_preserve_usage_rate_and_avoid_repeat_overlap() {
 
     // Triggered periodic skills require an explicit trigger rate and then pulse at their interval.
     let screams = skill("EternalScreamsPlayer", 20);
-    let idle = pack_eval(screams.clone(), &metrics);
+    let unknown = pack_eval(screams.clone(), &metrics);
+    approx(unknown.skill_use["active_hit_rate"], 2.);
+    assert!(!unknown.skill_use.contains_key("hit_rate"));
+    assert!(unknown.unavailable_metrics.contains_key(&HitDps));
+    approx(unknown.metrics[&HitDps], 0.);
+    common::assert_no_unsupported_stat(&unknown, "active_skill_damage_tick_interval_ms");
+    assert_reason(&unknown, "missing_scenario_input:trigger_rate");
+    let mut stopped = screams.clone();
+    set_var(&mut stopped, ScenarioVar::TriggerRate, 0.);
+    let idle = pack_eval(stopped, &metrics);
     approx(idle.skill_use["hit_rate"], 0.);
     approx(idle.metrics[&HitDps], 0.);
-    common::assert_no_unsupported_stat(&idle, "active_skill_damage_tick_interval_ms");
-    assert_reason(&idle, "missing_scenario_input:trigger_rate");
+    assert!(!idle.unavailable_metrics.contains_key(&HitDps));
 
     let mut active_screams = screams;
     set_var(&mut active_screams, ScenarioVar::TriggerRate, 1.);
@@ -2586,6 +2977,62 @@ fn fire_spell_base_crit_applies_only_to_fire_spells() {
     approx(
         lightning_boost.metrics[&CritChance],
         lightning_base.metrics[&CritChance],
+    );
+}
+
+#[test]
+fn strength_keystones_replace_inherent_life_and_scale_only_eligible_damage() {
+    let grip = "keystone_iron_grip";
+    let will = "keystone_iron_will";
+    let transfer = "additive_spell_damage_modifiers_apply_to_attack_damage";
+    let mut melee = physical(100.);
+    add_stat(&mut melee, "attribute", "base_strength", 101.);
+    let mut projectile = melee.clone();
+    projectile.active_skill_types = vec!["Attack".into(), "Projectile".into(), "Hit".into()];
+    let mut caster = melee.clone();
+    caster.weapons.clear();
+    caster.spell_base = Some(spell(&[DamageType::Physical], 100.));
+    assert_pack(melee.clone(), [(MaxLife, 1202.), (MainHandAvgHit, 100.)]);
+    for (mut b, passives, hit) in [
+        (melee.clone(), vec![grip, will], 100.),
+        (projectile.clone(), vec![grip], 150.),
+        (projectile.clone(), vec![will], 100.),
+        (caster.clone(), vec![grip], 100.),
+        (caster, vec![will], 150.),
+        (melee, vec![will, transfer], 150.),
+        (
+            projectile,
+            vec![grip, will, transfer, "keystone_giants_blood"],
+            200.,
+        ),
+    ] {
+        for id in passives {
+            add_stat(&mut b, id, id, 1.);
+        }
+        assert_pack(
+            b,
+            [(MaxLife, 1000.), (Strength, 101.), (MainHandAvgHit, hit)],
+        );
+    }
+}
+
+#[test]
+fn spell_damage_transfer_keeps_other_increases_and_more_modifiers_separate() {
+    let grant = "additive_spell_damage_modifiers_apply_to_attack_damage";
+    let mods = [
+        (grant, 1.),
+        ("spell_damage_+%", 70.),
+        ("spell_damage_+%", -10.),
+        ("damage_+%", 20.),
+        ("wand_mod_all_spell_damage_+%_final", 50.),
+    ];
+    assert_hit(physical_with(100., "weapon", &mods), 180.);
+    let mut spell = skill("LightningBoltPlayer", 20);
+    let base = pack_eval(spell.clone(), &[MainHandAvgHit]);
+    add_passives(&mut spell, "weapon", &mods);
+    approx(
+        pack_eval(spell, &[MainHandAvgHit]).metrics[&MainHandAvgHit],
+        base.metrics[&MainHandAvgHit] * 1.8 * 1.5,
     );
 }
 
@@ -2659,6 +3106,18 @@ fn charged_shots_share_one_cycle_and_refund_only_mana_paid() {
         ("SupportChargedShotsPlayerTwo", 0.6, 48., 0.),
     ] {
         let mut b = with_support(shot.clone(), support);
+        let mut converted = b.clone();
+        set_var(&mut converted, ScenarioVar::ShotNumber, 3.);
+        add_passives(
+            &mut converted,
+            "convert",
+            &[
+                ("non_skill_base_lightning_damage_%_to_convert_to_fire", 100.),
+                ("fire_damage_+%", 100.),
+            ],
+        );
+        // The support adds Lightning after global conversion.
+        assert_pack_hit(converted, hit * (1. + gain));
         for (n, frequency) in [(0., 1. / 3.), (2., 0.), (3., 1.), (6., 1.)] {
             set_var(&mut b, ScenarioVar::ShotNumber, n);
             let r = assert_pack_hit(b.clone(), hit * (1. + gain * frequency));
@@ -3409,24 +3868,47 @@ fn current_mana_and_high_mana_scale_their_own_spell_effects() {
         }
         let r = run(unknown);
         assert_reason(&r, "missing_scenario_input:missing_mana_pct");
+        assert_eq!(
+            r.scenario_sources[&ScenarioVar::MissingManaPct],
+            pobr_core::ScenarioSource::Missing
+        );
         approx(r.metrics[&MainHandAvgHit], 984.);
         approx(r.skill_use["mana_cost"], 234.);
     }
     for (missing, cost, damage) in [
         (0., 295., 1.8),
         (35., 295., 1.48),
+        (35.01, 234., 1.24),
         (36., 234., 1.24),
         (61., 234., 1.12),
+        (80., 234., 1.08),
+        (80.01, 234., 1.04),
+        (90., 234., 1.04),
         (100., 234., 1.),
     ] {
         set_var(&mut b, ScenarioVar::MissingManaPct, missing);
         let r = run(b.clone());
         approx(r.skill_use["mana_cost"], cost);
+        approx(r.skill_use["current_mana"], 10. * (100. - missing));
+        approx(r.skill_use["pact_fire_gain_pct"], (damage - 1.) * 100.);
+        assert_eq!(
+            r.scenario_sources[&ScenarioVar::CurrentMana],
+            pobr_core::ScenarioSource::Derived
+        );
         approx(r.metrics[&MainHandAvgHit], 984. * damage);
+        assert_eq!(
+            r.scenario_sources[&ScenarioVar::MissingManaPct],
+            pobr_core::ScenarioSource::Explicit
+        );
     }
     b.skill_level = Some(level_20("IceShotPlayer"));
     b.active_buffs.push(level_20("ArchmagePlayer"));
+    let mut no_input = b.clone();
+    no_input.scenario.vars.clear();
+    assert_no_missing_mana(&run(no_input));
     let before = run(b.clone());
+    assert!(!before.skill_use.contains_key("pact_fire_gain_pct"));
+    assert_no_missing_mana(&before);
     add_stat(&mut b, "quiver", "archmage_affects_attacks", 1.);
     let r = run(b);
     approx(before.skill_use["mana_cost"], 40.);
@@ -3435,6 +3917,123 @@ fn current_mana_and_high_mana_scale_their_own_spell_effects() {
         r.metrics[&MainHandAvgHit],
         before.metrics[&MainHandAvgHit] * 1.4,
     );
+}
+
+fn assert_no_missing_mana(report: &EvalReport) {
+    assert!(
+        !report
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "missing_scenario_input:missing_mana_pct")
+    );
+}
+
+#[test]
+fn pact_uses_observed_points_after_pool_settlement_and_keeps_archmage_independent() {
+    use ScenarioVar::{CurrentMana, MissingManaPct};
+    use pobr_core::{BuildPatch, ScenarioSource, Session};
+    let mut b = BuildSpec {
+        base_mana: 900.,
+        active_buffs: vec![level_20("PyromanticPactPlayer"), level_20("ArchmagePlayer")],
+        ..skill("CometPlayer", 20)
+    };
+    add_stat(&mut b, "pool", "base_maximum_mana", 100.);
+    let eval = |b| pack_eval(b, &[MainHandAvgHit, MaxMana]);
+    let mut high = b.clone();
+    activate(&mut high, ConditionKey::HighMana);
+    let unknown = eval(high.clone());
+    assert_reason(&unknown, "missing_scenario_input:missing_mana_pct");
+    approx(unknown.metrics[&MainHandAvgHit], 984. * 1.4);
+    approx(unknown.skill_use["mana_cost"], 356.);
+    assert!(!unknown.skill_use.contains_key("current_mana"));
+    assert!(!unknown.skill_use.contains_key("pact_fire_gain_pct"));
+    set_var(&mut high, CurrentMana, 350.);
+    let low = checked(eval(high));
+    assert_eq!(
+        low.condition_sources[&ConditionKey::HighMana],
+        ScenarioSource::Derived
+    );
+    assert!(!low.derived_conditions.contains(&ConditionKey::HighMana));
+    assert!(low.derived_conditions.contains(&ConditionKey::OnLowMana));
+    approx(low.skill_use["pact_fire_gain_pct"], 12.);
+    approx(low.skill_use["mana_cost"], 295.);
+    for (points, pct, high) in [
+        (0., 0., false),
+        (199., 4., false),
+        (200., 8., false),
+        (649., 24., false),
+        (650., 48., true),
+        (1000., 80., true),
+        (1500., 120., true),
+    ] {
+        set_var(&mut b, CurrentMana, points);
+        let r = checked(eval(b.clone()));
+        assert_eq!(r.scenario_sources[&CurrentMana], ScenarioSource::Explicit);
+        assert_eq!(r.scenario_sources[&MissingManaPct], ScenarioSource::Derived);
+        approx(r.metrics[&MaxMana], 1000.);
+        approx(r.metrics[&MainHandAvgHit], 984. * (1.4 + pct / 100.));
+        assert_eq!(r.derived_conditions.contains(&ConditionKey::HighMana), high);
+        approx(r.skill_use["mana_cost"], if high { 356. } else { 295. });
+        approx(r.skill_use["pact_fire_gain_pct"], pct);
+    }
+
+    // Both batch and committed patches replace the other representation, even at zero.
+    let mut s = Session::open_with_pack(b.clone(), load_pack()).unwrap();
+    let loss = BuildPatch::SetScenarioVar {
+        var: MissingManaPct,
+        value: 80.,
+    };
+    let empty = BuildPatch::SetScenarioVar {
+        var: CurrentMana,
+        value: 0.,
+    };
+    let batch = s
+        .eval_batch(
+            &[vec![loss.clone()], vec![loss.clone(), empty.clone()]],
+            &[MainHandAvgHit],
+        )
+        .unwrap();
+    approx(batch.values[0], 984. * 1.48);
+    approx(batch.values[1], 984. * 1.4);
+    assert_eq!(batch.complete, [true, true]);
+    s.apply_patch(&loss);
+    approx(s.eval(&[]).skill_use["current_mana"], 200.);
+    s.apply_patch(&empty);
+    approx(s.eval(&[]).skill_use["current_mana"], 0.);
+
+    for (points, missing) in [
+        (Some(-1.), None),
+        (Some(1501.), None),
+        (Some(650.5), None),
+        (Some(500.), Some(0.)),
+        (None, Some(-1.)),
+        (None, Some(101.)),
+    ] {
+        let mut bad = b.clone();
+        bad.scenario.vars.clear();
+        if let Some(n) = points {
+            set_var(&mut bad, CurrentMana, n);
+        }
+        if let Some(p) = missing {
+            set_var(&mut bad, MissingManaPct, p);
+        }
+        let r = eval(bad);
+        assert_reason(&r, "invalid_event_input");
+        approx(r.metrics[&MainHandAvgHit], 984. * 1.4);
+        assert!(!r.skill_use.contains_key("pact_fire_gain_pct"));
+    }
+    b.scenario.vars.clear();
+    let mut channel = b.clone();
+    channel.skill_level = Some(level_20("BonestormPlayer"));
+    let r = eval(channel);
+    assert_no_missing_mana(&r);
+    assert!(!r.skill_use.contains_key("pact_fire_gain_pct"));
+    add_stat(&mut b, "bm", "keystone_blood_magic", 1.);
+    let r = eval(b);
+    assert_no_missing_mana(&r);
+    approx(r.metrics[&MaxMana], 0.);
+    approx(r.metrics[&MainHandAvgHit], 984.);
 }
 
 #[test]
@@ -3974,6 +4573,25 @@ fn granted_attacks_keep_their_own_base_and_shield_steps() {
 }
 
 #[test]
+fn periodic_triggers_distinguish_active_pulses_from_missing_and_zero_activation() {
+    for (skill_id, ms) in [("EternalScreamsPlayer", 500.), ("GeyserPlayer", 150.)] {
+        let mut b = skill(skill_id, 20);
+        let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit]);
+        let unknown = run(b.clone());
+        approx(unknown.skill_use["active_hit_rate"], 1000. / ms);
+        assert!(unknown.unavailable_metrics.contains_key(&HitDps));
+        assert!(unknown.metrics[&MainHandAvgHit] > 0.);
+        set_var(&mut b, ScenarioVar::TriggerRate, 0.);
+        let idle = run(b.clone());
+        assert!(idle.unavailable_metrics.is_empty());
+        approx(idle.metrics[&HitDps], 0.);
+        set_var(&mut b, ScenarioVar::TriggerRate, 1.);
+        let active = run(b);
+        approx(active.skill_use["hit_rate"], 1000. / ms);
+    }
+}
+
+#[test]
 fn triggered_hits_keep_their_own_damage_and_share_an_observed_rate() {
     let metrics = [
         MainHandAvgHit,
@@ -4002,12 +4620,43 @@ fn triggered_hits_keep_their_own_damage_and_share_an_observed_rate() {
                     .any(|e| e.reason == "missing_scenario_input:trigger_rate"),
                 rate.is_none()
             );
+            assert_eq!(
+                r.trigger_status,
+                Some(if rate.is_some() {
+                    pobr_core::TriggerStatus::Observed
+                } else {
+                    pobr_core::TriggerStatus::Missing
+                })
+            );
+            assert_eq!(
+                r.unavailable_metrics.contains_key(&CombinedDps),
+                rate.is_none()
+            );
+            assert!(!r.unavailable_metrics.contains_key(&MainHandAvgHit));
+            assert_eq!(r.trigger_rates.contains_key(id), rate.is_some());
+            assert_eq!(
+                r.scenario_sources[&ScenarioVar::TriggerRate],
+                if rate.is_some() {
+                    pobr_core::ScenarioSource::Explicit
+                } else {
+                    pobr_core::ScenarioSource::Missing
+                }
+            );
             let aps = rate.unwrap_or_default();
             for (key, value) in metrics.into_iter().zip([hit, crit, aps, aps, hit * aps]) {
                 approx(r.metrics[&key], value);
             }
         }
     }
+    let mut scheduled = skill("UniqueEarthboundTriggeredSparkPlayer", 20);
+    scheduled.triggers.push(pobr_core::TriggerSpec {
+        skill_id: "UniqueEarthboundTriggeredSparkPlayer".into(),
+        cooldown_s: 0.1,
+        source_trigger_rate: 2.,
+    });
+    let r = pack_eval(scheduled, &metrics);
+    assert_eq!(r.trigger_status, Some(pobr_core::TriggerStatus::Scheduled));
+    approx(r.metrics[&CombinedDps], 113.5 * 2.);
     for (id, hand_rate, scale) in [
         ("FireTrapPlayer", 1., 4.49),
         ("BloodstalkerProjectilePlayer", 2., 10.82 * 0.65),
@@ -4440,6 +5089,197 @@ fn codex_recheck_regressions() {
         .push(local_roll("oh_bleed", WeaponOff, bleed, 25.0));
     // Only the off hand has local 25% bleed chance: 100 physical * 30% per second * 25%.
     assert_values(dual, [(BleedDps, 7.5), (BleedDuration, 8.)]);
+}
+
+const EXCESS_CRIT: &str = "gain_additional_crit_chance_from_%_chance_to_hit_over_100";
+const WEAPON_ACC_PHYS: &str = "real_weapon_attack_added_physical_damage_%_of_weapon_item_accuracy";
+const AKOYAN_SPEAR: &str = "Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear10Endgame";
+
+#[test]
+fn excess_hit_chance_adds_base_crit_only_for_attacks() {
+    // At 6000 accuracy vs 1200 evasion, 118% hit gives (8 + 18 * 0.25) * 1.5 = 18.75% crit.
+    let mut atk = physical_with(
+        100.,
+        "crit_passives",
+        &[
+            ("accuracy_rating", 5466.),
+            ("critical_strike_chance_+%", 50.),
+            (EXCESS_CRIT, 25.),
+        ],
+    );
+    atk.level = 90;
+    atk.weapons[0].base_crit_pct = 8.;
+    atk.scenario.apply_crit_average = true;
+    atk.scenario.enemy_evasion = Some(1200.);
+    assert_values(
+        atk.clone(),
+        [(CritChance, 0.1875), (MainHandAvgHit, 118.75)],
+    );
+
+    let mut maimed = atk.clone();
+    activate(&mut maimed, ConditionKey::EnemyMaimed);
+    assert_values(maimed, [(CritChance, 0.19125)]);
+
+    // Range reduces the excess first and then the chance to hit.
+    for (distance, evasion, crit) in [
+        (55., Some(1200.), 0.16875),
+        (90., Some(1200.), 0.12 * 0.78),
+        (0., Some(50.), 0.21375),
+        (0., Some(0.), 0.21375),
+        (0., None, 0.12),
+    ] {
+        let mut b = atk.clone();
+        b.scenario.enemy_distance = Some(distance);
+        b.scenario.enemy_evasion = evasion;
+        assert_values(b, [(CritChance, crit)]);
+    }
+    let mut ranged = atk.clone();
+    ranged.scenario.enemy_distance = Some(90.);
+    ranged.packets.push(item_pkt(
+        "no_pen",
+        WeaponMain,
+        &[("local_weapon_accuracy_is_unaffected_by_distance", 1., true)],
+    ));
+    assert_values(ranged, [(CritChance, 0.1875)]);
+
+    // Pinning prevents misses but cannot create extra accuracy.
+    activate(&mut atk, ConditionKey::EnemyPinned);
+    assert_values(atk.clone(), [(CritChance, 0.1875)]);
+    atk.scenario.enemy_evasion = Some(50000.);
+    assert_values(atk, [(CritChance, 0.12), (MainHandAvgHit, 112.)]);
+
+    let mut spell = fire_spell();
+    spell.level = 90;
+    spell.scenario.enemy_evasion = Some(100.);
+    spell.spell_base.as_mut().unwrap().base_crit_pct = 10.;
+    add_passives(
+        &mut spell,
+        "spell_amazon",
+        &[("accuracy_rating", 6000.), (EXCESS_CRIT, 25.)],
+    );
+    assert_values(spell, [(CritChance, 0.10)]);
+
+    for (stat, bad_val) in [(EXCESS_CRIT, 0.), (WEAPON_ACC_PHYS, -10.)] {
+        let mut bad = physical(100.);
+        add_stat(&mut bad, "bad_roll", stat, bad_val);
+        assert_rejected_stat(
+            &eval_build(bad, &[MainHandAvgHit]),
+            "unexecuted_mod_key",
+            stat,
+        );
+    }
+}
+
+#[test]
+fn penetrate_adds_only_the_attacking_weapons_accuracy_before_conversion() {
+    // Each hand adds 25% of its local accuracy, then converts 80% to lightning at 1.5x.
+    let mut dw = BuildSpec {
+        weapons: vec![
+            weapon(WeaponMain, 100., 100.),
+            weapon(WeaponOff, 100., 100.),
+        ],
+        packets: vec![
+            item_pkt(
+                "mh_acc",
+                WeaponMain,
+                &[("local_accuracy_rating", 400., true)],
+            ),
+            item_pkt("oh_acc", WeaponOff, &[("local_accuracy_rating", 80., true)]),
+        ],
+        ..Default::default()
+    };
+    add_passives(
+        &mut dw,
+        "pen_conv",
+        &[
+            ("accuracy_rating", 1000.),
+            ("base_dexterity", 200.),
+            (WEAPON_ACC_PHYS, 25.),
+            (
+                "active_skill_base_physical_damage_%_to_convert_to_lightning",
+                80.,
+            ),
+            ("lightning_damage_+%", 50.),
+        ],
+    );
+    assert_values(dw.clone(), [(MainHandAvgHit, 280.), (OffHandAvgHit, 168.)]);
+    dw.scenario.enemy_evasion = Some(15000.);
+    let session = pobr_core::Session::open(dw.clone()).unwrap();
+    assert!(session.eval(&[MainHandAvgHit]).hit_breakdown.is_empty());
+    let report = session.eval_with_sources(&[MainHandAvgHit, OffHandAvgHit]);
+    assert_eq!(report.hit_breakdown.len(), 2);
+    for (slot, metric, phys, lightning) in [
+        (WeaponMain, MainHandAvgHit, 40., 240.),
+        (WeaponOff, OffHandAvgHit, 24., 144.),
+    ] {
+        let hit = report
+            .hit_breakdown
+            .iter()
+            .find(|h| h.slot == slot)
+            .unwrap();
+        assert!(hit.hit_chance > 0. && hit.hit_chance < 1.);
+        approx(hit.before_mitigation[0], phys);
+        approx(hit.before_mitigation[3], lightning);
+        approx(hit.after_mitigation.iter().sum(), phys + lightning);
+        approx(hit.average_hit, (phys + lightning) * hit.hit_chance);
+        approx(hit.sequence_damage, report.metrics[&metric]);
+    }
+    dw.deals_no_hit_damage = true;
+    let non_hit = pobr_core::Session::open(dw).unwrap().eval_with_sources(&[]);
+    assert!(non_hit.hit_breakdown.is_empty());
+
+    // Equipping a weapon does not give its accuracy bonus to spells or intrinsic attacks.
+    let pack = load_pack();
+    for mut non_weapon in [skill("ArcPlayer", 20), skill("AcidicConcoctionPlayer", 20)] {
+        non_weapon.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
+        non_weapon.skip_base_implicits = true;
+        non_weapon.weapons = vec![main_hand(100., 1., 5.)];
+        non_weapon.packets.push(item_pkt(
+            "spear_acc",
+            WeaponMain,
+            &[("local_accuracy_rating", 600., true)],
+        ));
+        let before =
+            eval_pack(&pack, non_weapon.clone(), &[MainHandAvgHit]).metrics[&MainHandAvgHit];
+        add_stat(&mut non_weapon, "pen", WEAPON_ACC_PHYS, 25.);
+        let after = eval_pack(&pack, non_weapon, &[MainHandAvgHit]);
+        common::assert_no_unsupported_stat(&after, WEAPON_ACC_PHYS);
+        approx(after.metrics[&MainHandAvgHit], before);
+    }
+}
+
+#[test]
+fn amazon_notables_apply_to_lightning_spear() {
+    let pack = load_pack();
+    let mut spear = skill("LightningSpearPlayer", 21);
+    spear.level = 95;
+    spear.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
+    spear.skip_base_implicits = true;
+    spear.packets.push(item_pkt(
+        "spear_mods",
+        WeaponMain,
+        &[
+            ("local_accuracy_rating", 698., true),
+            ("local_critical_strike_chance_+%", 23., true),
+        ],
+    ));
+    add_passives(
+        &mut spear,
+        "global_acc_crit",
+        &[
+            ("accuracy_rating", 4000.),
+            ("critical_strike_chance_+%", 65.),
+        ],
+    );
+    spear.scenario.enemy_evasion = Some(1175.);
+    let base_spear = eval_pack(&pack, spear.clone(), &[MainHandAvgHit, CritChance]);
+    spear.allocated_passives.extend([9294, 41008]);
+    let amazon_spear = eval_pack(&pack, spear, &[MainHandAvgHit, CritChance]);
+    for stat in [EXCESS_CRIT, WEAPON_ACC_PHYS] {
+        common::assert_no_unsupported_stat(&amazon_spear, stat);
+    }
+    assert!(amazon_spear.metrics[&CritChance] > base_spear.metrics[&CritChance] + 0.06);
+    assert!(amazon_spear.metrics[&MainHandAvgHit] > base_spear.metrics[&MainHandAvgHit] * 1.5);
 }
 
 #[test]
@@ -5377,6 +6217,74 @@ fn infernal_step_gains_before_striking_and_only_repeats_are_faster() {
             (n == 3.).then_some(60.)
         );
     }
+}
+
+#[test]
+fn weapon_local_chance_and_speed_do_not_change_the_other_hand() {
+    let mut b = BuildSpec {
+        weapons: vec![
+            main_hand(100., 2., 5.),
+            WeaponSpec {
+                slot: WeaponOff,
+                ..main_hand(100., 2., 5.)
+            },
+        ],
+        packets: vec![item_pkt(
+            "weapon",
+            WeaponMain,
+            &[
+                ("local_critical_strike_chance_+%", 50., true),
+                ("local_attack_speed_+%", -20., true),
+            ],
+        )],
+        ..Default::default()
+    };
+    b.scenario.apply_crit_average = true;
+    add_stat(&mut b, "attacks", "attack_speed_+%", 25.);
+    // Alternate one main-hand attack at 2/s with one off-hand attack at 2.5/s.
+    let cycle = 1. / (1. / 2. + 1. / 2.5);
+    assert_values(
+        b,
+        [
+            (MainHandAps, cycle),
+            (OffHandAps, cycle),
+            (MainHandAvgHit, 107.5),
+            (OffHandAvgHit, 105.),
+        ],
+    );
+}
+
+#[test]
+fn arrow_speed_transfers_only_additive_speed_and_only_once() {
+    let mut bow = physical_with(
+        100.,
+        "quiver",
+        &[
+            ("base_arrow_speed_+%", 20.),
+            ("base_projectile_speed_+%", 30.),
+            ("support_slower_projectiles_projectile_speed_+%_final", -30.),
+        ],
+    );
+    bow.active_skill_types = ["Attack", "Bow", "Projectile"].map(String::from).into();
+    assert_hit(bow.clone(), 100.);
+    add_stat(
+        &mut bow,
+        "fletching",
+        "arrow_speed_additive_modifiers_also_apply_to_bow_damage",
+        1.,
+    );
+    let r = assert_values(bow.clone(), [(MainHandAvgHit, 150.), (CombinedAps, 1.)]);
+    approx(r.skill_use["projectile_speed_mult"], 105.);
+    let mut crossbow = bow.clone();
+    crossbow.active_skill_types[1] = "CrossbowSkill".into();
+    assert_hit(crossbow, 100.);
+    add_stat(
+        &mut bow,
+        "speed",
+        "projectile_speed_additive_modifiers_also_apply_to_projectile_damage",
+        1.,
+    );
+    assert_hit(bow, 150.);
 }
 
 #[test]
@@ -6597,6 +7505,35 @@ fn conditional_shifts_require_the_body_armour_or_raised_shield() {
     }
     activate(&mut b, ConditionKey::RaisingShield);
     assert_values(b, [(PhysMaxHit, 1426. / 0.60)]);
+}
+
+#[test]
+fn observed_random_gain_applies_one_element_and_respects_avatar_of_fire() {
+    let gain = "non_skill_base_all_damage_%_to_gain_as_random_element";
+    let mut b = physical_with(100., "random", &[(gain, 30.)]);
+    let var = ScenarioVar::RandomGainElement;
+    for unknown in [None, Some(0.), Some(1.5), Some(4.)] {
+        let mut input = b.clone();
+        if let Some(value) = unknown {
+            set_var(&mut input, var, value);
+        }
+        let r = eval_build(input, &[MainHandAvgHit]);
+        assert_rejected_stat(&r, "in_game_random_effect", gain);
+        assert_eq!(r.scenario_sources[&var], pobr_core::ScenarioSource::Missing);
+        approx(r.metrics[&MainHandAvgHit], 100.);
+    }
+    b.scenario.enemy_resists = [0., 0., 50., 75., 0.];
+    for (element, hit, avatar) in [(1., 130., 105.), (2., 115., 75.), (3., 107.5, 75.)] {
+        set_var(&mut b, var, element);
+        let r = assert_values(b.clone(), [(MainHandAvgHit, hit)]);
+        assert_eq!(
+            r.scenario_sources[&var],
+            pobr_core::ScenarioSource::Explicit
+        );
+        let mut fire = b.clone();
+        add_stat(&mut fire, "avatar", "keystone_avatar_of_fire", 1.);
+        assert_hit(fire, avatar);
+    }
 }
 
 #[test]
@@ -8472,6 +9409,22 @@ fn with_sword(mut b: BuildSpec) -> BuildSpec {
 
 #[test]
 fn wave2b_sand_disks_and_blade_plunge() {
+    let creator = pack_eval(
+        with_sword(skill("SandblastPlayer", 20)),
+        &[MainHandAvgHit, HitDps],
+    );
+    approx(creator.metrics[&MainHandAvgHit], 0.);
+    approx(creator.metrics[&HitDps], 0.);
+    assert!(!creator.skill_use.contains_key("hit_rate"));
+    let disk = with_sword(level_20_part("SandblastPlayer", 1));
+    let report = pack_eval(disk, &[MainHandAvgHit, HitDps, CombinedAps]);
+    approx(report.skill_use["hit_rate"], 1000. / 150.);
+    assert!(report.metrics[&MainHandAvgHit] > 0.);
+    approx(
+        report.metrics[&HitDps],
+        report.metrics[&MainHandAvgHit] * 1000. / 150.,
+    );
+    assert!(report.metrics[&CombinedAps] < report.skill_use["hit_rate"]);
     // CyclonePlayer set 0 (CreatesSandDisk) + set 1 (CycloneSandPlayer).
     let sd0 = with_sword(skill("CyclonePlayer", 20));
     let sd1 = with_sword(level_20_part("CyclonePlayer", 1));
@@ -8680,8 +9633,9 @@ fn wave2b_twister_and_wind_elemental_ground() {
         set_var(&mut tw_stage, ScenarioVar::WhirlwindStages, stages);
         let r_stage = checked(pack_eval(
             tw_stage,
-            &[MainHandAvgHit, ProjectileCount, CombinedDps],
+            &[MainHandAvgHit, ProjectileCount, CombinedDps, HitDps],
         ));
+        approx(r_stage.metrics[&HitDps], r_stage.metrics[&MainHandAvgHit]);
         approx(r_stage.metrics[&ProjectileCount], expected_proj);
         approx(
             r_stage.metrics[&MainHandAvgHit],
@@ -8698,6 +9652,14 @@ fn wave2b_twister_and_wind_elemental_ground() {
         r_tw_base.metrics[&MainHandAvgHit],
     );
 
+    let mut invalid = twister.clone();
+    set_var(&mut invalid, ScenarioVar::WhirlwindStages, 1.5);
+    let result = pack_eval(invalid, &[MainHandAvgHit]);
+    assert_reason(&result, "invalid_event_input");
+    approx(
+        result.metrics[&MainHandAvgHit],
+        r_tw_base.metrics[&MainHandAvgHit],
+    );
     let mut tw_ign = twister.clone();
     activate(&mut tw_ign, ConditionKey::EnemyOnIgnitedGround);
     let r_tw_ign = checked(pack_eval(tw_ign, &[MainHandAvgHit]));
@@ -8967,6 +9929,10 @@ fn wave2b_main_supports_cascade_vampirism_sharpened_blazing_nova() {
         6.,
     );
     approx(r_vamp_ready.skill_use["vampiric_boost_active"], 1.);
+    assert_eq!(
+        r_vamp_ready.scenario_sources[&ScenarioVar::SecondsSinceVampiricBoost],
+        pobr_core::ScenarioSource::Assumed
+    );
     assert!(
         r_vamp_ready
             .relevant_vars
@@ -9608,6 +10574,13 @@ fn wave2b_mod_key_is_executed_on_rejects_mismatched_modes_and_targets() {
             S::SupportedSkill,
             M::Base,
             T::NONE,
+        ),
+        (K::ExcessHitToCritPct, S::Player, M::Base, T::ATTACK),
+        (
+            K::WeaponItemAccuracyToPhysPct,
+            S::Player,
+            M::Base,
+            T::ATTACK | T::WEAPON,
         ),
     ] {
         assert!(
@@ -12848,7 +13821,8 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
     );
     assert!(r_viper_on.skill_use["off_hand_corrupted_blood_inflicted_on_hit"] > 0.);
 
-    let mut sandblast = skill("SandblastPlayer", 20);
+    // The creation action does not hit. Malice belongs to the Sand Disk attack.
+    let mut sandblast = level_20_part("SandblastPlayer", 1);
     sandblast.equipped_bases = vec![(WeaponMain, ENDGAME_SWORD.into())];
     sandblast.skip_base_implicits = true;
     sandblast.allocated_passives.push(8478); // Weapon Mastery: Malice (30% Ambushing CB)
@@ -13507,6 +14481,19 @@ fn zero_cost_and_duration_modifiers_require_a_matching_primary_effect() {
     wolf.active_buffs.push(level_20("WolfPouncePlayer"));
     link_buff(&mut wolf, "WolfPouncePlayer", "SupportBloodMagicPlayer");
     link_buff(&mut wolf, "WolfPouncePlayer", "SupportEfficiencyPlayerTwo");
+    let trace = checked(
+        pobr_core::Session::open_with_pack(wolf.clone(), load_pack())
+            .unwrap()
+            .eval_with_sources(&[]),
+    );
+    for id in ["SupportBloodMagicPlayer", "SupportEfficiencyPlayerTwo"] {
+        assert_eq!(
+            trace.source_routes[&format!("buff_support:WolfPouncePlayer:{id}")],
+            [pobr_core::SourceRoute::OutsideProjection {
+                target: "WolfPounceMarkPlayer".into()
+            }]
+        );
+    }
     let _ = checked(run(wolf));
 
     let mut manual_mark = fire_spell();
@@ -13525,167 +14512,4 @@ fn zero_cost_and_duration_modifiers_require_a_matching_primary_effect() {
     );
     let r_mark = checked(run(manual_mark));
     assert!(r_mark.buff_stats["FreezingMarkPlayer"]["life_cost"] > 0.);
-}
-
-const EXCESS_CRIT: &str = "gain_additional_crit_chance_from_%_chance_to_hit_over_100";
-const WEAPON_ACC_PHYS: &str = "real_weapon_attack_added_physical_damage_%_of_weapon_item_accuracy";
-const AKOYAN_SPEAR: &str = "Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear10Endgame";
-
-#[test]
-fn excess_hit_chance_adds_base_crit_only_for_attacks() {
-    // At 6000 accuracy vs 1200 evasion, 118% hit gives (8 + 18 * 0.25) * 1.5 = 18.75% crit.
-    let mut atk = physical_with(
-        100.,
-        "crit_passives",
-        &[
-            ("accuracy_rating", 5466.),
-            ("critical_strike_chance_+%", 50.),
-            (EXCESS_CRIT, 25.),
-        ],
-    );
-    atk.level = 90;
-    atk.weapons[0].base_crit_pct = 8.;
-    atk.scenario.apply_crit_average = true;
-    atk.scenario.enemy_evasion = Some(1200.);
-    assert_values(
-        atk.clone(),
-        [(CritChance, 0.1875), (MainHandAvgHit, 118.75)],
-    );
-
-    // Range reduces the excess first and then the chance to hit.
-    for (distance, evasion, crit) in [
-        (55., Some(1200.), 0.16875),
-        (90., Some(1200.), 0.12 * 0.78),
-        (0., Some(50.), 0.21375),
-        (0., Some(0.), 0.21375),
-        (0., None, 0.12),
-    ] {
-        let mut b = atk.clone();
-        b.scenario.enemy_distance = Some(distance);
-        b.scenario.enemy_evasion = evasion;
-        assert_values(b, [(CritChance, crit)]);
-    }
-    let mut ranged = atk.clone();
-    ranged.scenario.enemy_distance = Some(90.);
-    ranged.packets.push(item_pkt(
-        "no_pen",
-        WeaponMain,
-        &[("local_weapon_accuracy_is_unaffected_by_distance", 1., true)],
-    ));
-    assert_values(ranged, [(CritChance, 0.1875)]);
-
-    // Pinning prevents misses but cannot create extra accuracy.
-    activate(&mut atk, ConditionKey::EnemyPinned);
-    assert_values(atk.clone(), [(CritChance, 0.1875)]);
-    atk.scenario.enemy_evasion = Some(50000.);
-    assert_values(atk, [(CritChance, 0.12), (MainHandAvgHit, 112.)]);
-
-    let mut spell = fire_spell();
-    spell.level = 90;
-    spell.scenario.enemy_evasion = Some(100.);
-    spell.spell_base.as_mut().unwrap().base_crit_pct = 10.;
-    add_passives(
-        &mut spell,
-        "spell_amazon",
-        &[("accuracy_rating", 6000.), (EXCESS_CRIT, 25.)],
-    );
-    assert_values(spell, [(CritChance, 0.10)]);
-
-    for (stat, bad_val) in [(EXCESS_CRIT, 0.), (WEAPON_ACC_PHYS, -10.)] {
-        let mut bad = physical(100.);
-        add_stat(&mut bad, "bad_roll", stat, bad_val);
-        assert_rejected_stat(
-            &eval_build(bad, &[MainHandAvgHit]),
-            "unexecuted_mod_key",
-            stat,
-        );
-    }
-}
-
-#[test]
-fn penetrate_adds_only_the_attacking_weapons_accuracy_before_conversion() {
-    // Each hand adds 25% of its local accuracy, then converts 80% to lightning at 1.5x.
-    let mut dw = BuildSpec {
-        weapons: vec![
-            weapon(WeaponMain, 100., 100.),
-            weapon(WeaponOff, 100., 100.),
-        ],
-        packets: vec![
-            item_pkt(
-                "mh_acc",
-                WeaponMain,
-                &[("local_accuracy_rating", 400., true)],
-            ),
-            item_pkt("oh_acc", WeaponOff, &[("local_accuracy_rating", 80., true)]),
-        ],
-        ..Default::default()
-    };
-    add_passives(
-        &mut dw,
-        "pen_conv",
-        &[
-            ("accuracy_rating", 1000.),
-            ("base_dexterity", 200.),
-            (WEAPON_ACC_PHYS, 25.),
-            (
-                "active_skill_base_physical_damage_%_to_convert_to_lightning",
-                80.,
-            ),
-            ("lightning_damage_+%", 50.),
-        ],
-    );
-    assert_values(dw, [(MainHandAvgHit, 280.), (OffHandAvgHit, 168.)]);
-
-    // Equipping a weapon does not give its accuracy bonus to spells or intrinsic attacks.
-    let pack = load_pack();
-    for mut non_weapon in [skill("ArcPlayer", 20), skill("AcidicConcoctionPlayer", 20)] {
-        non_weapon.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
-        non_weapon.skip_base_implicits = true;
-        non_weapon.weapons = vec![main_hand(100., 1., 5.)];
-        non_weapon.packets.push(item_pkt(
-            "spear_acc",
-            WeaponMain,
-            &[("local_accuracy_rating", 600., true)],
-        ));
-        let before =
-            eval_pack(&pack, non_weapon.clone(), &[MainHandAvgHit]).metrics[&MainHandAvgHit];
-        add_stat(&mut non_weapon, "pen", WEAPON_ACC_PHYS, 25.);
-        let after = eval_pack(&pack, non_weapon, &[MainHandAvgHit]);
-        common::assert_no_unsupported_stat(&after, WEAPON_ACC_PHYS);
-        approx(after.metrics[&MainHandAvgHit], before);
-    }
-}
-
-#[test]
-fn amazon_notables_apply_to_lightning_spear() {
-    let pack = load_pack();
-    let mut spear = skill("LightningSpearPlayer", 21);
-    spear.level = 95;
-    spear.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
-    spear.skip_base_implicits = true;
-    spear.packets.push(item_pkt(
-        "spear_mods",
-        WeaponMain,
-        &[
-            ("local_accuracy_rating", 698., true),
-            ("local_critical_strike_chance_+%", 23., true),
-        ],
-    ));
-    add_passives(
-        &mut spear,
-        "global_acc_crit",
-        &[
-            ("accuracy_rating", 4000.),
-            ("critical_strike_chance_+%", 65.),
-        ],
-    );
-    spear.scenario.enemy_evasion = Some(1175.);
-    let base_spear = eval_pack(&pack, spear.clone(), &[MainHandAvgHit, CritChance]);
-    spear.allocated_passives.extend([9294, 41008]);
-    let amazon_spear = eval_pack(&pack, spear, &[MainHandAvgHit, CritChance]);
-    for stat in [EXCESS_CRIT, WEAPON_ACC_PHYS] {
-        common::assert_no_unsupported_stat(&amazon_spear, stat);
-    }
-    assert!(amazon_spear.metrics[&CritChance] > base_spear.metrics[&CritChance] + 0.06);
-    assert!(amazon_spear.metrics[&MainHandAvgHit] > base_spear.metrics[&MainHandAvgHit] * 1.5);
 }

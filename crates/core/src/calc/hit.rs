@@ -456,12 +456,12 @@ impl super::ModView<'_> {
 
 /// Split conversion and gain-as-extra tables collected for one hit context.
 ///
-/// Phase 1 (`skill`) converts from the original hit base vector.
-/// Phase 2 (`global`) converts from the post-skill intermediate vector.
-/// Gains apply once from the post-conversion vector (never recursively).
+/// Inherent gains read the original hit and can be converted by global modifiers.
+/// Other gains read the converted base. Neither pass gains from another gain.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ConversionTable {
     pub skill: [[f64; 5]; 5],
+    pub skill_gains: Vec<(Option<DamageType>, DamageType, f64)>,
     pub global: [[f64; 5]; 5],
     pub gains: [[f64; 5]; 5],
     pub gain_all_as: [f64; 5],
@@ -539,18 +539,39 @@ pub(super) fn redistribute(input: [f64; 5], matrix: &[[f64; 5]; 5], normalize: b
     out
 }
 
-/// Applies PoE2 two-phase damage conversion followed by a single non-recursive
-/// gain-as-extra pass over the post-conversion vector.
+/// Keep inherent extras separate until global gains have read their base.
 pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable) -> [f64; 5] {
     let skill = redistribute(base, &table.skill, true);
     let after_conv = redistribute(skill, &table.global, true);
     let mut final_base = after_conv;
+    let destination = |dst| {
+        if table.gain_as_cold_instead {
+            DamageType::Cold.idx()
+        } else {
+            dst
+        }
+    };
+    if !table.skill_gains.is_empty() {
+        let mut extra = [0.; 5];
+        for &(from, to, pct) in &table.skill_gains {
+            let amount = match from {
+                Some(dt) => base[dt.idx()].max(0.),
+                None => base.iter().filter(|&&v| v > 0.).sum(),
+            };
+            extra[destination(to.idx())] += amount * pct / 100.;
+        }
+        for (total, added) in final_base
+            .iter_mut()
+            .zip(redistribute(extra, &table.global, true))
+        {
+            *total += added;
+        }
+    }
     for (src, &amt) in after_conv.iter().enumerate().filter(|&(_, &a)| a > 0.0) {
         for dst in 0..5 {
             let g_pct = table.gains[src][dst] + table.gain_all_as[dst];
             if g_pct > 0.0 {
-                final_base[if table.gain_as_cold_instead { 2 } else { dst }] +=
-                    amt * (g_pct / 100.0);
+                final_base[destination(dst)] += amt * (g_pct / 100.0);
             }
         }
     }

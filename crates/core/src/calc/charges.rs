@@ -34,7 +34,11 @@ pub(super) fn double_effect_kinds(
     buffs: &[super::buffs::BuffInput],
     is_src: bool,
 ) -> T {
-    let mut kinds = resolved.action.map_or(T::NONE, super::Action::charges);
+    // Flame Breath is empowered once, independently of the number of charges.
+    let mut kinds = resolved
+        .action
+        .filter(|a| !matches!(a, super::Action::FlameBreath(_)))
+        .map_or(T::NONE, super::Action::charges);
     if crate::resolve::has_ci(&build.active_skill_types, "SkillConsumesFrenzyChargesOnUse")
         && resolved.has_main_frenzy_var_effect()
     {
@@ -81,6 +85,28 @@ impl StatSnapshot {
             }
         }
         if self.var(V::PowerCharges) >= 1. {
+            if let Some(super::Action::FlameBreath([gain, rage])) = resolved.action
+                && !self.inhibited
+                && crate::resolve::has_ci(types, "SkillConsumesPowerChargesOnUse")
+                && ctx.contains(T::CHANNEL | T::ATTACK)
+            {
+                let (count, _, retained) = mods.view(TargetSel::Player, self).charge_use(T::POWER);
+                if count < 1. {
+                    return;
+                }
+                self.flame_breath_gain_pct = gain;
+                self.conditions.insert(C::EmpoweredAttack);
+                self.vars.insert(V::SecondsSincePowerChargeConsumed, 0.);
+                self.conditions.insert(C::ConsumedPowerChargeRecently);
+                skill_use.insert(
+                    "expected_charges_left".into(),
+                    count - 1. + retained / count,
+                );
+                skill_use.insert("empowered_gain_pct".into(), gain);
+                if let Some(cost) = skill_use.get_mut("rage_cost_per_second") {
+                    *cost *= 1. + rage / 100.;
+                }
+            }
             if matches!(resolved.action, Some(super::Action::Power(_))) {
                 self.vars.insert(V::SecondsSincePowerChargeConsumed, 0.);
                 self.conditions.insert(C::ConsumedPowerChargeRecently);

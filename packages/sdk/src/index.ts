@@ -20,6 +20,9 @@ export type MetricId =
   | "poison_chance"
   | "shock_chance"
   | "total_trigger_rate"
+  | "strength"
+  | "dexterity"
+  | "intelligence"
   | "max_life"
   | "max_mana"
   | "max_es"
@@ -198,6 +201,16 @@ export interface CoverageGate {
   ambiguous: string[];
 }
 
+/** Optional inspection evidence. A route alone does not establish a numeric effect. */
+export type SourceRoute =
+  | { kind: "equipment_defence" | "displayed_defence" | "equipment_effect" | "equipment_slot" | "reflected_ring"
+      | "sceptre_spirit" | "missing_spirit" | "gem_bonus" | "buff_effect" | "banner_maximum" | "unplanted_banner" | "granted_only"
+      | "jewel_sockets" | "jewel_affinity" | "jewel_radius" | "jewel_anoint" }
+  | { kind: "buff_link" | "granted_buff" | "outside_projection"; target: string }
+  | { kind: "buff_gem"; target: string; level: number; quality: number }
+  | { kind: "requires_grant"; stat: string }
+  | { kind: "needs_input"; var: string };
+
 export interface SourceSlot {
   stat_id: string;
   value: number;
@@ -240,7 +253,25 @@ export interface FlaskReport {
   continuous?: Record<string, number>;
 }
 
+export type ScenarioSource = "explicit" | "derived" | "assumed" | "missing";
+
+/** Successful player hit, ordered physical, fire, cold, lightning, chaos. */
+export interface HitBreakdown {
+  slot: SlotKind;
+  before_mitigation: [number, number, number, number, number];
+  after_mitigation: [number, number, number, number, number];
+  hit_chance: number;
+  /** Includes misses, before repeats. */
+  average_hit: number;
+  sequence_damage: number;
+}
+
 export interface EvalReport {
+  /** These numeric cells are compatibility placeholders. */
+  unavailable_metrics?: Partial<Record<MetricId, string>>;
+  trigger_status?: "observed" | "scheduled" | "energy" | "missing" | "inhibited" | "insufficient_capacity" | "invalid_group";
+  scenario_sources?: Record<string, ScenarioSource>;
+  condition_sources?: Record<string, ScenarioSource>;
   linked_supports?: string[];
   skill_level?: [string, number];
   skill_use?: Record<string, number>;
@@ -254,11 +285,15 @@ export interface EvalReport {
   metrics: Partial<Record<MetricId, number>>;
   coverage_gate: CoverageGate;
   source_stats?: Record<string, SourceSlot[]>;
+  source_routes?: Record<string, SourceRoute[]>;
+  hit_breakdown?: HitBreakdown[];
   active_skill_stats: Record<string, [number, string]>;
   trigger_rates: Record<string, number>;
 }
 
 export interface BatchEvalResult {
+  /** Sparse indices into the row-major values array. */
+  unavailable_indices?: number[];
   metric_ids: MetricId[];
   values: number[];
   complete: boolean[];

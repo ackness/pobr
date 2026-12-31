@@ -168,13 +168,23 @@ impl BuffInput {
                 } else {
                     mark.electrocute = buildup;
                 }
-                // A new mark does not establish that an earlier one triggered.
-                let first =
-                    mark.retained && snap.within(clock, self.duration.unwrap_or_default() * time);
-                let triggered = snap.within(clock, ms * time) && (!active || first);
-                let extra = if triggered { gain } else { 0. };
+                let duration = ms * time;
+                let mark_duration = self.duration.unwrap_or_default() * time;
+                // Duration multipliers can put an exact decimal expiry a few ULPs late.
+                let live = |age: f64, end: f64| age >= 0. && end - age > end * (4. * f64::EPSILON);
+                let remaining = snap
+                    .vars
+                    .get(&clock)
+                    .copied()
+                    .filter(|&age| live(age, duration))
+                    .filter(|&age| !active || mark.retained && live(age, mark_duration))
+                    .map_or(0., |age| duration - age);
+                let extra = if remaining > 0. { gain } else { 0. };
                 row.insert("mark_buildup_pct".into(), buildup);
-                row.insert("mark_buff_seconds".into(), ms * time);
+                row.insert("mark_buff_seconds".into(), duration);
+                if snap.vars.contains_key(&clock) {
+                    row.insert("mark_buff_remaining_seconds".into(), remaining);
+                }
                 row.insert("mark_extra_damage_pct".into(), extra);
                 snap.gain_all_as[kind.idx()] += extra;
             }
@@ -208,15 +218,35 @@ pub(in crate::calc) fn validate(
             issues.log0("scenario", id, "missing_mark_source");
         }
     }
+    let activation = V::SecondsSinceMarkActivation;
+    if sc
+        .vars
+        .get(&activation)
+        .is_some_and(|t| !t.is_finite() || *t < 0.)
+    {
+        snap.vars.remove(&activation);
+        issues.log0(
+            "scenario",
+            "seconds_since_mark_activation",
+            "invalid_event_input",
+        );
+    }
     for (id, _, _, clock) in MARKS {
-        if sc.vars.contains_key(&clock)
-            && !buffs.iter().any(|b| {
-                b.activation.as_ref().is_some_and(
-                    |m| matches!(m.effect, Effect::Elemental { clock: c, .. } if c == clock),
-                )
-            })
-        {
+        let Some(&age) = sc.vars.get(&clock) else {
+            continue;
+        };
+        if !age.is_finite() || age < 0. {
+            issues.log0("scenario", id, "invalid_event_input");
+        } else if !buffs.iter().any(|b| {
+            b.activation.as_ref().is_some_and(
+                |m| matches!(m.effect, Effect::Elemental { clock: c, .. } if c == clock),
+            )
+        }) {
             issues.log0("scenario", id, "missing_mark_source");
+        } else {
+            // A specific activation also starts generic rewards. Casting a Mark does not.
+            let latest = snap.vars.entry(activation).or_insert(age);
+            *latest = latest.min(age);
         }
     }
 }

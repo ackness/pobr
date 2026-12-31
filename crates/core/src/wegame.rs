@@ -10,7 +10,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::build_code::{
-    ImportedBuild, is_granted_skill_line, is_redundant_local_header_stat, strip_bonded_prefix,
+    ImportedBuild, RadiusGrants, is_granted_skill_line, is_redundant_local_header_stat,
+    strip_bonded_prefix,
 };
 use crate::build_document::{BuildMeta, Gem};
 use crate::calc::BuildSpec;
@@ -19,7 +20,7 @@ use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
 use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
 use crate::rules::{ConditionKey, UnsupportedEntry};
-use crate::types::{SlotKind, SourceDomain, SourcePacket};
+use crate::types::{SlotKind, SourceDomain, SourcePacket, StatSlot};
 
 pub const MAX_WEGAME_BYTES: usize = 4 * 1024 * 1024;
 
@@ -225,6 +226,12 @@ fn support_granted_level_bonus(item: &Value) -> u16 {
     0
 }
 
+enum ModContext<'a> {
+    Plain,
+    Socketed,
+    Tree(Option<&'a mut RadiusGrants>),
+}
+
 struct WeGameImport<'a> {
     pack: &'a GamePack,
     decoder: &'a ClipboardDecoder,
@@ -287,8 +294,9 @@ impl<'a> WeGameImport<'a> {
                     .filter(|b| b.name.eq_ignore_ascii_case(name)),
             );
         }
-        if bases.iter().any(|b| b.id.contains(slot_pat)) {
-            bases.retain(|b| b.id.contains(slot_pat));
+        let fits = |b: &&BaseItemRecord| equipment::matches_base_path(&b.id, slot_pat);
+        if slot_pat.starts_with("/Incursion/") || bases.iter().any(fits) {
+            bases.retain(fits);
         }
         bases
     }
@@ -373,15 +381,62 @@ impl<'a> WeGameImport<'a> {
         })
     }
 
+    // The China-realm keyword and passive tree names differ for this keystone.
+    fn resolve_jewel_passive(&self, raw: &str, name: &str) -> Option<u32> {
+        if !raw.starts_with("[WitheringDisintegration|") {
+            return self.resolve_passive_by_name(name);
+        }
+        let (_, "凋零崩解" | "凋零衰解" | "Withering Disintegration" | "枯萎崩解") =
+            parse_bracket_token(raw)?
+        else {
+            return None;
+        };
+        let &gid = self
+            .passive_by_id
+            .get("passive_keystone_withering_disintegration")?;
+        self.pack.passive(gid)?.is_keystone.then_some(gid)
+    }
+
+    fn resolve_historic_notable_override(&self, raw: &str) -> Option<u32> {
+        const PREFIXES: &[&str] = &[
+            "一个被抑制的核心天赋技能变为",
+            "一個被征服的核心天賦成為",
+            "One Conquered Notable Passive Skill becomes ",
+        ];
+        let target = PREFIXES
+            .iter()
+            .find_map(|p| raw.strip_prefix(p))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let is_proven_historic = |gid: u32| {
+            self.pack
+                .passive(gid)
+                .filter(|p| p.is_notable && p.id.starts_with("AbyssJewelHistoricOverrideNotable_"))
+        };
+        if let Some((key, display)) = parse_bracket_token(target) {
+            let &gid = self.passive_by_id.get(key)?;
+            let passive = is_proven_historic(gid)?;
+            let name_matches = display.eq_ignore_ascii_case(&passive.name)
+                || self.passive_by_name.get(display) == Some(&gid);
+            return name_matches.then_some(gid);
+        }
+        if target.contains(['[', ']']) {
+            return None;
+        }
+        let gid = self.resolve_passive_by_name(target)?;
+        is_proven_historic(gid).map(|p| p.graph_id)
+    }
+
     fn decode_mod_lines<'s>(
         &mut self,
         lines: impl IntoIterator<Item = &'s str>,
         slot: SlotKind,
         prefix: &str,
-        has_augments: bool,
+        mut context: ModContext<'_>,
         packets: &mut Vec<SourcePacket>,
         anoints: &mut Vec<u32>,
     ) -> Result<(), String> {
+        let has_augments = matches!(context, ModContext::Socketed);
         let mut raw_entries = Vec::new();
         let (mut raw_lines, mut raw_bytes) = (0usize, 0usize);
         for raw in lines {
@@ -396,6 +451,8 @@ impl<'a> WeGameImport<'a> {
         let decode = |text: &str| self.decoder.decode_block(text, None, slot);
         let mut results = Vec::new();
         let mut to_decode = Vec::new();
+        let mut local = Vec::new();
+        let mut historic_overrides = 0u8;
         for raw in raw_entries {
             // Named sockets supply Bonded stats at evaluation time; skip whole multi-line entries.
             if has_augments
@@ -437,6 +494,11 @@ impl<'a> WeGameImport<'a> {
                 {
                     continue;
                 }
+                if let ModContext::Tree(Some(grants)) = &mut context
+                    && grants.decode(self.decoder, &line)
+                {
+                    continue;
+                }
                 let notable = line
                     .strip_prefix("配置")
                     .map(str::trim_start)
@@ -449,10 +511,25 @@ impl<'a> WeGameImport<'a> {
                     .and_then(|name| self.resolve_passive_by_name(name.trim()));
                 // Unique jewels can grant a keystone or notable by bare name.
                 if let Some(gid) = notable.or_else(|| match slot {
-                    SlotKind::Jewel => self.resolve_passive_by_name(&line),
+                    SlotKind::Jewel => self.resolve_jewel_passive(sub.trim(), &line),
                     _ => None,
                 }) {
                     anoints.push(gid);
+                    continue;
+                }
+                // Preserve both native override slots for the alternate-tree exclusion.
+                if matches!(context, ModContext::Tree(_))
+                    && historic_overrides < 2
+                    && let Some(gid) = self.resolve_historic_notable_override(sub.trim())
+                {
+                    historic_overrides += 1;
+                    local.push(StatSlot {
+                        stat_id: format!(
+                            "local_historic_jewel_override_1_conquored_notable_to_passive_hash_{historic_overrides}"
+                        ),
+                        value: f64::from(gid),
+                        is_local: true,
+                    });
                     continue;
                 }
                 // Keep native keyword links until the decoder has broken any template ties.
@@ -463,14 +540,13 @@ impl<'a> WeGameImport<'a> {
                 });
             }
         }
-        if results.is_empty() && to_decode.is_empty() {
+        if results.is_empty() && to_decode.is_empty() && local.is_empty() {
             return Ok(());
         }
         if !to_decode.is_empty() {
             let block = to_decode.join("\n");
             results.extend(decode(&block)?);
         }
-        let mut local = Vec::new();
         let mut global = Vec::new();
         for result in results {
             let (line, code, reason) = match result {
@@ -579,28 +655,14 @@ fn is_noncombat_jewel_alloc_line(line: &str) -> bool {
         || line == "Passives in Radius can be Allocated without being connected to your tree"
 }
 
-fn strip_radius_grant_prefix(line: &str) -> Option<(bool, &str)> {
-    const PREFIXES: &[(bool, &str)] = &[
-        (true, "Notable Passive Skills in Radius also grant "),
-        (false, "Small Passive Skills in Radius also grant "),
-        (true, "范围内的核心天赋同时提供"),
-        (false, "范围内的小型天赋同时提供"),
-        (true, "范围内的核心天赋额外赋予："),
-        (true, "范围内的核心天赋额外赋予:"),
-        (false, "范围内的小型天赋额外赋予："),
-        (false, "范围内的小型天赋额外赋予:"),
-        (true, "範圍內的核心天賦同時提供"),
-        (false, "範圍內的小型天賦同時提供"),
-        (true, "範圍內的核心天賦額外賦予："),
-        (true, "範圍內的核心天賦額外賦予:"),
-        (false, "範圍內的小型天賦額外賦予："),
-        (false, "範圍內的小型天賦額外賦予:"),
-    ];
-    PREFIXES.iter().find_map(|&(notable, prefix)| {
-        line.strip_prefix(prefix)
-            .map(|rest| (notable, rest.trim_start()))
-            .filter(|(_, rest)| !rest.is_empty())
-    })
+fn parse_bracket_token(raw: &str) -> Option<(&str, &str)> {
+    let inner = raw.strip_circumfix("[", "]")?;
+    let (key, display) = inner.split_once('|')?;
+    (!key.is_empty()
+        && !display.is_empty()
+        && !key.contains(['[', ']', '|'])
+        && !display.contains(['[', ']', '|']))
+    .then_some((key, display))
 }
 
 fn match_legacy<'a>(raw: &str, pack: &'a GamePack) -> Option<&'a str> {
@@ -775,7 +837,7 @@ pub fn import_wegame_json(
             array_field(ov, "stats").iter().filter_map(Value::as_str),
             SlotKind::Jewellery,
             &format!("wg_override:{gid}"),
-            false,
+            ModContext::Plain,
             &mut build.packets,
             &mut Vec::new(),
         )?;
@@ -860,7 +922,7 @@ pub fn import_wegame_json(
                     item_mods(sub).into_iter().flatten(),
                     SlotKind::Jewel,
                     &format!("wg_gear_jewel:{i}:{si}"),
-                    false,
+                    ModContext::Plain,
                     &mut build.packets,
                     &mut build.allocated_passives,
                 )?;
@@ -904,7 +966,11 @@ pub fn import_wegame_json(
                 filtered,
                 mod_slot,
                 &format!("wg_item:{i}:{inv}{suffix}"),
-                !runes.is_empty(),
+                if runes.is_empty() {
+                    ModContext::Plain
+                } else {
+                    ModContext::Socketed
+                },
                 &mut build.packets,
                 &mut build.allocated_passives,
             )?;
@@ -1108,22 +1174,24 @@ pub fn import_wegame_json(
             },
         }
         let is_ring = tt_entry.is_some_and(|e| e.get("radiusMin").is_some());
-        let tt_radius = (!is_ring)
-            .then(|| {
-                tt_entry
-                    .and_then(|e| e.get("radius"))
-                    .and_then(Value::as_u64)
-                    .and_then(|r| u16::try_from(r).ok())
-            })
-            .flatten();
-        let base_radius = tt_radius.or_else(|| {
-            (!is_ring
-                && jewel_base
-                    .is_some_and(|b| b.implicit_mods.iter().any(|id| id == "JewelRadiusImplicit")))
-            .then(|| pack.jewel_radii.get("Small").map(|r| r[0]))
-            .flatten()
-        });
         let jewel_unique = item_unique(jewel);
+        // An explicit radius wins. Only a verified implicit can supply an omitted Small radius.
+        let base_radius = match tt_entry.and_then(|e| e.get("radius")) {
+            Some(r) => r
+                .as_u64()
+                .and_then(|n| u16::try_from(n).ok())
+                .filter(|&n| n > 0),
+            None => jewel_base
+                .filter(|base| {
+                    base.id.contains("/Jewels/")
+                        && base
+                            .implicit_mods
+                            .iter()
+                            .any(|id| id == "JewelRadiusImplicit")
+                })
+                .and_then(|_| pack.jewel_radii.get("Small").map(|r| r[0])),
+        }
+        .filter(|_| !is_ring && jewel_unique.is_some());
         let grant_start = build.radius_jewel_grants.len();
 
         let (packets, anoints) = socket.insert((Vec::new(), Vec::new()));
@@ -1136,83 +1204,28 @@ pub fn import_wegame_json(
         } else {
             item_mods(jewel).into_iter().flatten().collect()
         };
-        let mut remaining = Vec::with_capacity(lines.len());
-        for raw in lines {
-            if let Some(radius) = base_radius {
-                let cleaned = clean_wegame_text(raw);
-                if let Some((notable_only, rest)) = strip_radius_grant_prefix(&cleaned)
-                    && let Ok(mut decoded) =
-                        import.decoder.decode_block(rest, None, SlotKind::Jewel)
-                    && decoded.len() == 1
-                    && let LineDecode::Resolved(cand) = decoded.remove(0)
-                {
-                    for s in cand.slots {
-                        build.radius_jewel_grants.push((
-                            gid,
-                            radius,
-                            notable_only,
-                            s.stat_id,
-                            s.value,
-                        ));
-                    }
-                    continue;
-                }
-            }
-            remaining.push(raw);
-        }
+        let mut grants = RadiusGrants::default();
         import.decode_mod_lines(
-            remaining,
+            lines,
             SlotKind::Jewel,
             &format!("wg_tree_jewel:{gid}"),
-            false,
+            ModContext::Tree(base_radius.map(|_| &mut grants)),
             packets,
             anoints,
         )?;
         for packet in &mut *packets {
             packet.provenance.unique = jewel_unique;
         }
-        let mut changes = packets
-            .iter()
-            .flat_map(|p| &p.slots)
-            .filter(|s| s.stat_id == "local_jewel_display_radius_change");
-        let upgrade = match (changes.next().map(|s| s.value), changes.next()) {
-            (Some(1.), None) => Some("Medium"),
-            (Some(2.), None) => Some("Large"),
-            (Some(3.), None) => Some("VeryLarge"),
-            _ => None,
-        };
-        let final_radius = upgrade
-            .and_then(|k| pack.jewel_radii.get(k).map(|r| r[0]))
-            .or(base_radius);
-        if !is_ring && let Some(radius) = final_radius {
-            for p in &mut *packets {
-                p.slots.retain(|s| {
-                    let Some(notable) = crate::resolve::jewel_effect(&s.stat_id) else {
-                        return true;
-                    };
-                    build.radius_jewel_grants.push((
-                        gid,
-                        radius,
-                        notable,
-                        s.stat_id.clone(),
-                        s.value,
-                    ));
-                    false
-                });
-            }
-            if build.radius_jewel_grants.len() > grant_start {
-                for g in &mut build.radius_jewel_grants[grant_start..] {
-                    g.1 = radius;
-                }
-                if jewel_unique == Some(true) {
-                    build.unique_radius_jewel_sockets.insert(gid);
-                }
-            }
-            if upgrade.is_some() {
-                for p in &mut *packets {
-                    p.slots
-                        .retain(|s| s.stat_id != "local_jewel_display_radius_change");
-                }
+        if base_radius.is_some() {
+            grants.finish(
+                pack,
+                gid,
+                base_radius,
+                packets,
+                &mut build.radius_jewel_grants,
+            );
+            if jewel_unique == Some(true) && build.radius_jewel_grants.len() > grant_start {
+                build.unique_radius_jewel_sockets.insert(gid);
             }
             let before = packets.len();
             packets.retain(|p| !p.slots.is_empty());

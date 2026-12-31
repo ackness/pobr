@@ -215,6 +215,11 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         })
         .filter_map(|e| p.entry_value(e))
         .fold(1., |acc, v| acc * (1. + v / 100.).max(0.));
+    // Every linked producer refers to the same observed stack count on this target.
+    let jolt = p
+        .entries(K::JoltDamageTaken, T::NONE)
+        .filter_map(|e| p.entry_value(e))
+        .fold(0., f64::max);
     let stacks = snap.var(V::WitheredStacks);
     if stacks > 0. {
         let hits = [T::CHAOS, T::FIRE]
@@ -224,6 +229,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         snap.withered_pct = stacks * (5. * p.mult(K::WitheredEffect, T::NONE)).floor();
         snap.withered_hits = hits;
     }
+    snap.jolt_pct = jolt;
     snap.self_blind_effect = self_blind;
     if snap.has_cond(C::EnemyBlinded) {
         snap.blind_penalty = blind_penalty;

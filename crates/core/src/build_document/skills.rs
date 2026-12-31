@@ -405,6 +405,13 @@ impl BuildMeta {
                     gem.pob_minion_key = gem.skill_minion.replace(id.to_owned());
                 }
             }
+            for gem in &mut g.gems {
+                if let Some(key) = gem.skill_minion.as_deref()
+                    && let Some(id) = pack.and_then(|p| pob_minion_id(p, &gem.skill_id, key))
+                {
+                    gem.pob_minion_key = gem.skill_minion.replace(id.to_owned());
+                }
+            }
         }
         let requested = if let Some(pack) = pack {
             coalesce_redundant_passive_grants(groups, b, pack, requested)

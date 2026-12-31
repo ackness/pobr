@@ -619,6 +619,9 @@ impl<'a> ActorBuildCtx<'a> {
         };
         let v0 = slot_val(&bound.slot_values, 0);
 
+        if key == ModKey::JoltDamageTaken && (v0 != 1. || !is_pos_finite(roll)) {
+            return Applicability::Reject("invalid_skill_parameters");
+        }
         if !is_pos_finite(roll) && tags.iter().any(|t| matches!(t, ModTag::InvPerStat { .. })) {
             return Applicability::Reject("unexecuted_mod_key");
         }
@@ -645,6 +648,33 @@ impl<'a> ActorBuildCtx<'a> {
             };
         }
 
+        if let [ModTag::PerVar { var, .. }] = tags.as_slice() {
+            let active = scope.pkt_flags & PKT_ACTIVE != 0 && scope.to_p;
+            match var {
+                ScenarioVar::ChannelStages => {
+                    return (active && matches!(self.action, Some(Action::StagedProjectile(_))))
+                        .into();
+                }
+                ScenarioVar::WhirlwindStages => {
+                    if self.init_snap.vars.contains_key(var) && self.init_snap.count(*var).is_none()
+                    {
+                        return Applicability::Reject("invalid_event_input");
+                    }
+                    return (active && v0 == 1. && self.ctx.matches(req, exc)).into();
+                }
+                _ => {}
+            }
+        }
+        if matches!(self.action, Some(Action::StagedProjectile(_)))
+            && matches!(
+                key,
+                ModKey::ExtraProjectileChance | ModKey::ExtraVolleyChance(_)
+            )
+            && roll > 0.
+            && self.ctx.matches(req, exc)
+        {
+            return Applicability::Reject("unexecuted_mod_key");
+        }
         if matches!(key, ModKey::MaxEvade | ModKey::MaxPhysDamageReduction) {
             return if v0 == 0. {
                 Applicability::Skip
@@ -1191,6 +1221,17 @@ impl<'a> ActorBuildCtx<'a> {
         mode: AggMode,
         req: TagMask,
     ) -> bool {
+        if key == ModKey::DamageMax
+            && (target == TargetSel::Minion || scope.to_m)
+            && !self.build.minion.as_ref().is_some_and(|m| {
+                !m.deals_no_damage
+                    && (!scope.is_src || !m.is_secondary)
+                    && (m.native_damage_range.is_some()
+                        || m.is_squire && !self.build.squire_weapons.is_empty())
+            })
+        {
+            return false;
+        }
         match target {
             TargetSel::SelfItem => scope.has_weapon && key.is_executed_on(target, mode, req),
             TargetSel::BuffOwner => scope.to_p && key.is_executed_on(TargetSel::Player, mode, req),

@@ -14,6 +14,9 @@ use crate::types::DamageType;
 pub struct MinionSpec {
     pub base_damage: f64,
     pub base_damages: Option<[f64; 5]>,
+    /// Native endpoints are distinct from a monster's average-only attack.
+    #[serde(skip)]
+    pub native_damage_range: Option<[[f64; 5]; 2]>,
     pub base_aps: f64,
     pub added_attack_time_ms: f64,
     pub cooldown_ms: Option<f64>,
@@ -48,6 +51,7 @@ impl Default for MinionSpec {
         Self {
             base_damage: 0.0,
             base_damages: None,
+            native_damage_range: None,
             base_aps: 0.0,
             added_attack_time_ms: 0.0,
             cooldown_ms: None,
@@ -72,6 +76,14 @@ impl Default for MinionSpec {
 }
 
 impl MinionSpec {
+    pub(super) fn is_companion(&self, build: &BuildSpec) -> bool {
+        self.is_squire
+            || crate::resolve::has_ci(&self.skill_types, "Companion")
+            || crate::resolve::has_ci(&build.active_skill_types, "CreatesCompanion")
+            // An untyped manual actor previews both kinds of minion.
+            || (build.active_minion.is_none() && self.skill_types.is_empty())
+    }
+
     pub(crate) fn from_variety(
         var: &crate::MonsterVarietyRecord,
         level: &crate::MonsterLevelRecord,
@@ -420,6 +432,7 @@ impl super::ModView<'_> {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct MinionSummary {
+    pub unavailable: Option<&'static str>,
     pub avg_hit: f64,
     pub max_life: f64,
     pub aps: f64,
@@ -467,14 +480,13 @@ pub(super) fn evaluate_minion(
     let Some(m) = &build.minion else {
         return MinionSummary::default();
     };
-    // A manually supplied untyped actor is the combined minion/companion preview.
-    let companion = m.is_squire
-        || crate::resolve::has_ci(&m.skill_types, "Companion")
-        || crate::resolve::has_ci(&build.active_skill_types, "CreatesCompanion")
-        || (build.active_minion.is_none() && m.skill_types.is_empty());
+    let companion = m.is_companion(build);
     let pack = crate::resolve::has_ci(&build.active_skill_types, "CreatesPackCompanion");
     if companion && !pack && order.is_some() {
-        return MinionSummary::default();
+        return MinionSummary {
+            unavailable: Some("packleader_non_pack_companion"),
+            ..Default::default()
+        };
     }
     let actor = if companion {
         TagMask::MINION | TagMask::COMPANION
@@ -573,13 +585,14 @@ pub(super) fn evaluate_minion(
         report.insert("minion_duration_seconds".into(), base_dur * mult);
     }
     let use_squire_w = m.is_squire && !actors.settled_squire_weapons.is_empty();
-    let (elem_dmgs, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {
+    let (range, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {
         let n = actors.settled_squire_weapons.len() as f64;
         let (mut dmgs, mut aps_sum, mut crit_sum, mut pen, mut cm) =
-            ([0.0; 5], 0.0, 0.0, [0.0; 5], 0.0);
+            ([[0.0; 5]; 2], 0.0, 0.0, [0.0; 5], 0.0);
         for w in &actors.settled_squire_weapons {
             for i in 0..5 {
-                dmgs[i] += (w.base_min[i] + w.base_max[i]) * 0.5 / n;
+                dmgs[0][i] += w.base_min[i] / n;
+                dmgs[1][i] += w.base_max[i] / n;
                 pen[i] += w.lw.pen[i] / n;
             }
             aps_sum += w.local_aps / n;
@@ -593,12 +606,20 @@ pub(super) fn evaluate_minion(
             a[m.damage_type.unwrap_or(DamageType::Physical).idx()] = m.base_damage.max(0.0);
             a
         });
-        (dmgs, m.base_aps, m.base_crit_pct, [0.0; 5], 0.0)
+        (
+            m.native_damage_range.unwrap_or([dmgs; 2]),
+            m.base_aps,
+            m.base_crit_pct,
+            [0.0; 5],
+            0.0,
+        )
     };
     let crit_chance = if mv.flag(FlagId::CannotCrit, base_ctx) {
         0.0
     } else {
-        (base_crit_pct.max(0.0) * mv.mult(ModKey::CritChance, base_ctx) / 100.0).clamp(0.0, 1.0)
+        let weakness = snap.var(crate::ScenarioVar::CriticalWeaknessStacks);
+        ((base_crit_pct.max(0.) * mv.mult(ModKey::CritChance, base_ctx) + weakness) / 100.)
+            .clamp(0., 1.)
     };
     let crit_mult = (1.0 + mv.eval(ModKey::CritMult, base_ctx, 100.0 + local_cm) / 100.0).max(1.0);
     let (mut dealt, ..) = super::hit::DamageTaken::new(
@@ -608,16 +629,19 @@ pub(super) fn evaluate_minion(
         build.scenario.apply_crit_average,
     );
     let no_mit = !use_squire_w && m.base_damages.is_none() && m.damage_type.is_none();
-    let mut base_dmgs = [0.0_f64; 5];
-    if !m.deals_no_damage {
-        for dt in DamageType::ALL {
-            let ctx = base_ctx | TagMask::damage_ctx(dt);
-            base_dmgs[dt.idx()] =
-                elem_dmgs[dt.idx()].max(0.0) + mv.base(ModKey::Damage, ctx).max(0.0);
+    let conversion = mv.conversions(base_ctx, true);
+    let added = DamageType::ALL.map(|dt| {
+        mv.base(ModKey::Damage, base_ctx | TagMask::damage_ctx(dt))
+            .max(0.)
+    });
+    let [post_min, post_max] = range.map(|base| {
+        if m.deals_no_damage {
+            return [0.; 5];
         }
-    }
-    let post_dmgs = mv.conversions(base_ctx, true).map_or(base_dmgs, |table| {
-        super::hit::apply_conversion_and_gain(base_dmgs, &table)
+        let amounts = std::array::from_fn(|i| base[i].max(0.) + added[i]);
+        conversion.as_ref().map_or(amounts, |table| {
+            super::hit::apply_conversion_and_gain(amounts, table)
+        })
     });
     let mut damaging_hit = [0.; 5];
     let blocked = mv.prohibited_damage(base_ctx);
@@ -625,14 +649,14 @@ pub(super) fn evaluate_minion(
         super::hit::crit_factor(build.scenario.apply_crit_average, crit_chance, crit_mult);
     for dt in DamageType::ALL {
         let ctx = base_ctx | TagMask::damage_ctx(dt);
-        let base = post_dmgs[dt.idx()];
-        if base <= 0. || TagMask::damage_ctx(dt) & blocked != TagMask::NONE {
+        let i = dt.idx();
+        if post_max[i] <= 0. || TagMask::damage_ctx(dt) & blocked != TagMask::NONE {
             continue;
         }
-        let amount =
-            base * mv.hit_damage_mult(ctx, 0.) * order.filter(|_| pack).map_or(1., |o| o.damage);
-        dealt.draw(dt, amount, amount, 0., false);
-        damaging_hit[dt.idx()] = amount * critical;
+        let mult = mv.hit_damage_mult(ctx, 0.) * order.filter(|_| pack).map_or(1., |o| o.damage);
+        let min = post_min[i] * mult;
+        let max = (post_max[i] * mult * mv.more(ModKey::DamageMax, ctx)).max(min);
+        damaging_hit[i] = dealt.draw(dt, min, max, 0., false) * critical;
         if no_mit {
             dealt.settle(dt, ev, ctx, 0., |hit, _| hit);
         } else {
@@ -682,6 +706,7 @@ pub(super) fn evaluate_minion(
     let glory_gen_mult = 100.0 * mv.mult(ModKey::GloryGen, TagMask::MINION | TagMask::BANNER);
     let rage_regen = mv.eval(ModKey::RageRegen, TagMask::MINION, 0.0).max(0.0);
     MinionSummary {
+        unavailable: None,
         avg_hit,
         max_life,
         aps,

@@ -14,6 +14,14 @@ use crate::types::DamageType as D;
 // All parameters of a linked effect must come from the same support instance.
 #[rustfmt::skip]
 fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
+    // A previous Electrocution can leave Jolts after it ends. Its age alone cannot prove stacks.
+    let jolt = "targets_electrocuted_by_you_gain_1_jolt_per_second";
+    reg.require_input(jolt, V::JoltStacks);
+    reg.register_multi(
+        vec![jolt.into(), "jolt_lightning_damage_taken_+%_per_stack".into()],
+        vec![modifier(T::BuffOwner, K::JoltDamageTaken, PERCENT, TM::NONE, TM::NONE,
+            ValueExpr::Slot(1), vec![Tag::per_var(V::JoltStacks, 1.)])],
+    )?;
     let movement = V::MetresMovedSinceLastUse;
     let rate = "support_static_charge_charge_gain_per_metre";
     reg.require_input(rate, movement);
@@ -37,6 +45,14 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
             modifier(T::SupportedSkill, K::ProjectileChains, FLAT, projectile, TM::NONE, charged(3, 40), vec![]),
         ],
     )?;
+    let stages = Tag::per_var(V::ChannelStages, 1.);
+    let damage = "crushing_earth_damage_+%_final_per_stage";
+    reg.require_input(damage, V::ChannelStages);
+    bundle(reg, T::SupportedSkill, &[
+        (damage, K::Damage, MORE, TM::CHANNEL, [stages.clone()]),
+        ("crushing_earth_area_of_effect_+%_final_per_stage", K::AreaOfEffect, MORE, TM::CHANNEL, [stages.clone()]),
+        ("crushing_earth_stun_buildup_+%_final_per_stage", K::Buildup, MORE, TM::CHANNEL | TM::STUN, [stages]),
+    ])?;
     let cap = "skill_maximum_number_of_combo_stacks";
     reg.require_input(cap, V::Combo);
     bundle(reg, T::BuffOwner, &[
@@ -303,11 +319,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             window_ms: None,
             tags,
         };
-        if stat == SR::CurrentMana {
-            reg.register_input(damage, V::MissingManaPct, gain)?;
-        } else {
-            reg.register_single(damage, vec![gain])?;
-        }
+        // Current mana can be supplied in points. Validate it after the pool settles.
+        reg.register_single(damage, vec![gain])?;
         let mut tags = scale;
         tags.push(percent(SR::MaxMana));
         let op = modifier(

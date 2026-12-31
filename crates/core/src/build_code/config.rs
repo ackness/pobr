@@ -2,6 +2,8 @@
 use super::{BTreeMap, BTreeSet, BuildSpec, UnsupLog, UnsupportedEntry, XmlNode, quests};
 use crate::{ConditionKey as C, ScenarioVar as V};
 
+pub(crate) const GAIN_ELEMENTS: [(&str, f64); 3] = [("FIRE", 1.), ("COLD", 2.), ("LIGHTNING", 3.)];
+
 pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionLeeching", C::WhileLeeching),
     ("conditionLeechingLife", C::WhileLifeLeeching),
@@ -35,6 +37,8 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ),
     ("conditionLowLife", C::OnLowLife),
     ("conditionLowMana", C::OnLowMana),
+    ("conditionHighMana", C::HighMana),
+    ("companionInPresence", C::CompanionInPresence),
     ("conditionLowEnergyShield", C::OnLowEs),
     ("conditionOnConsecratedGround", C::OnConsecratedGround),
     ("conditionBeenSavageHitRecently", C::TakenSavageHitRecently),
@@ -101,6 +105,7 @@ pub(crate) const CONDS: &[(&str, C)] = &[
     ("conditionChannelling", C::Channelling),
     ("conditionNoLifeFlaskUsesLeft", C::NoLifeFlaskUses),
     ("conditionCastSpellRecently", C::CastSpellRecently),
+    ("conditionCastMarkRecently", C::UsedMarkRecently),
     ("conditionEnemyOnChilledGround", C::EnemyOnChilledGround),
     ("conditionEnemyOnShockedGround", C::EnemyOnShockedGround),
     ("conditionEnemyCoveredInAsh", C::EnemyCoveredInAsh),
@@ -127,6 +132,7 @@ pub(crate) const NEGATED_RECENT_CONDS: &[(&str, C, C)] = &[
 pub(crate) const VARS: &[(&str, V)] = &[
     ("multiplierCombo", V::Combo),
     ("multiplierChannelling", V::ChannellingSeconds),
+    ("sigilOfPowerStages", V::SigilStages),
     ("stoicismSeconds", V::StoicismSeconds),
     ("nearbySecondaryEnemyCount", V::NearbySecondaryEnemies),
     ("multiplierArmourBreak", V::EnemyArmourRemoved),
@@ -217,6 +223,8 @@ impl Inputs<'_> {
                 && match key {
                     "enemyLevel" => (1.0..=100.0).contains(&v),
                     "elementalConfluxElement" => matches!(v, 1. | 2. | 3. | 4.),
+                    "sigilOfPowerStages" => v >= 0. && v.fract() == 0.,
+                    "purpleFlameStacks" => (0.0..=10.0).contains(&v) && v.fract() == 0.,
                     MANA | LIFE => (0.0..=100.0).contains(&v),
                     _ if ENEMY_PENETRATION.iter().any(|&(k, _)| k == key) => v >= 0.,
                     "reservedNightguard" | "multiplierChannelling" | "stoicismSeconds" => v >= 0.,
@@ -279,6 +287,13 @@ pub(super) fn read(
     let lines = quests::import(cfg, build, versioned, native, &duplicates, errors);
     let sc = &mut build.scenario;
     let mut input = Inputs { nodes, errors };
+    // The average mode does not describe any one observed hit.
+    if let Some(mode) = input.read::<String>("physMode", "string", |m| {
+        m == "AVERAGE" || GAIN_ELEMENTS.iter().any(|(name, _)| name == m)
+    }) && let Some((_, value)) = GAIN_ELEMENTS.iter().find(|(name, _)| *name == mode)
+    {
+        sc.vars.insert(V::RandomGainElement, *value);
+    }
     for &(key, cond) in CONDS {
         match input.read::<bool>(key, "boolean", |_| true) {
             Some(true) => {
@@ -333,10 +348,23 @@ pub(super) fn read(
     }
     let full = input.enabled("conditionFullMana");
     let low = sc.conditions.contains(&C::OnLowMana);
+    let high = sc.conditions.contains(&C::HighMana);
+    if high && low {
+        sc.conditions.remove(&C::HighMana);
+        input
+            .errors
+            .log0("config_mana", "conditionHighMana", "invalid_config_input");
+    }
     let mana = input
         .number(MANA)
         .or_else(|| (full && !input.nodes.contains_key(MANA)).then_some(100.));
     if let Some(v) = mana {
+        if high && !low && v < 65. {
+            sc.conditions.remove(&C::HighMana);
+            input
+                .errors
+                .log0("config_mana", "conditionHighMana", "invalid_config_input");
+        }
         if low && v > 35. || full && v != 100. {
             input
                 .errors
