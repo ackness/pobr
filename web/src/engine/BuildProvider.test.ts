@@ -3418,6 +3418,21 @@ test("contextual 3-layer notes stay untracked in combat undo, duplicate cleanly,
   expect(tabs.a.activeRoute).toBe("items");
   expect(tabs.a.routeIntent.params.slot).toBe("weapon1");
 
+  // NotesPanel sidebar 1-click delete removes the note immediately and offers 1-click Undo restore.
+  const deleteWeaponBtn = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (btn) => btn.getAttribute("aria-label") === `${en["notes.deleteElementNote"]}: ${en["paper.weapon1"]}`,
+  );
+  expect(deleteWeaponBtn).toBeDefined();
+  await edit(() => deleteWeaponBtn!.click());
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBeUndefined();
+
+  const undoDeleteBtn = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (btn) => btn.textContent?.includes(en["notes.undoDelete"]),
+  );
+  expect(undoDeleteBtn).toBeDefined();
+  await edit(() => undoDeleteBtn!.click());
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBe("Updated weapon tip");
+
   // Clearing an annotation removes the key cleanly.
   await edit(tabs.a.setElementAnnotation, "passive:2", "   ");
   expect(tabs.a.stageAnnotations["passive:2"]).toBeUndefined();

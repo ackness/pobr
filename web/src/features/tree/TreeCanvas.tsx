@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { ASC_RADIUS, CELL_SIZE, bounds, radii, treeLayout } from "./treeLayout";
@@ -97,12 +98,14 @@ interface TreeCanvasProps {
   cameraCmd: TreeCameraCommand;
   onSelect: (node: UiPassiveNode) => void;
   onHoverChange: (hover: TreeHoverState | null) => void;
+  onNodeContextMenu?: (node: UiPassiveNode) => void;
 }
 
 export function TreeCanvas({
   visibleNodes: nodes, allocated: spent, paths, hover, hoverPath, attributeFor, searchMatches,
   heatmap, preview, compareOverlay, circles, comparison, radiusHighlight, bridges, weaponSetNodes, weaponViewMode,
   exclusiveOnly, filledSockets, annotatedNodes, activeClass, activeAscId, cameraCmd, onSelect, onHoverChange,
+  onNodeContextMenu,
 }: TreeCanvasProps) {
   const className = activeClass?.name;
   const startNode = activeClass?.start_node;
@@ -657,7 +660,7 @@ export function TreeCanvas({
     camera,
   ]);
 
-  const hitTest = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+  const hitTest = (e: ReactMouseEvent<HTMLCanvasElement> | ReactPointerEvent<HTMLCanvasElement>) => {
     const { offsetX: x, offsetY: y } = e.nativeEvent;
     const wx = (x - size.w / 2) / camera.scale + camera.x;
     const wy = (y - size.h / 2) / camera.scale + camera.y;
@@ -733,6 +736,15 @@ export function TreeCanvas({
     }
   };
 
+  const handleContextMenu = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (!onNodeContextMenu) return;
+    const hit = hitTest(e);
+    if (!hit || hit.node.kind === "class_start" || hit.node.kind === "ascendancy_start") return;
+    e.preventDefault();
+    onHoverChange(null);
+    onNodeContextMenu(hit.node);
+  };
+
   return (
     <canvas
       ref={canvasRef}
@@ -745,6 +757,7 @@ export function TreeCanvas({
       onPointerCancel={endDrag}
       onLostPointerCapture={endDrag}
       onPointerLeave={() => onHoverChange(null)}
+      onContextMenu={handleContextMenu}
     />
   );
 }

@@ -24,7 +24,11 @@ import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/t
 import { useI18n } from "../../i18n";
 import { ItemPreview, RARITY_TEXT } from "../items/ItemPreview";
 import { annotationKey } from "../notes/annotations";
-import { AnnotationEditorPopover, ElementNoteBanner } from "../notes/AnnotationEditorPopover";
+import {
+  AnnotationEditorPopover,
+  ElementNoteBanner,
+  type AnnotationEditorTarget,
+} from "../notes/AnnotationEditorPopover";
 import {
   allAttrCounts,
   countTravelAttrs,
@@ -116,6 +120,7 @@ interface TreeSidebarProps {
   toggleProtectedNode: (id: number) => void;
   clearProtectedNodes: () => void;
   getRefundJewelImpact: (removedIds: readonly number[]) => RefundJewelImpactEntry[];
+  onEditNote?: (target: AnnotationEditorTarget) => void;
 }
 
 function AllocatedSummary({
@@ -318,6 +323,7 @@ export function TreeSidebar({
   toggleProtectedNode,
   clearProtectedNodes,
   getRefundJewelImpact,
+  onEditNote,
 }: TreeSidebarProps) {
   const { t } = useI18n();
   const {
@@ -328,6 +334,8 @@ export function TreeSidebar({
     setAttributeChoices,
     setJewelSocket,
     stageAnnotations,
+    setElementAnnotation,
+    notify,
     developerMode,
   } = useBuild();
 
@@ -544,6 +552,25 @@ export function TreeSidebar({
                     <ElementNoteBanner
                       note={stageAnnotations[annotationKey("jewel", socketId)]}
                       compact
+                      onEdit={
+                        onEditNote
+                          ? () =>
+                              onEditNote({
+                                targetKey: annotationKey("jewel", socketId),
+                                targetLabel:
+                                  socketLabels.get(socketId) ??
+                                  t("tree.jewelSocketTitle", { id: socketId }),
+                                targetKindLabel: t("notes.kindJewel"),
+                              })
+                          : undefined
+                      }
+                      onDelete={() => {
+                        const label =
+                          socketLabels.get(socketId) ??
+                          t("tree.jewelSocketTitle", { id: socketId });
+                        setElementAnnotation(annotationKey("jewel", socketId), "");
+                        notify(t("notes.deletedToast", { name: label }), "info");
+                      }}
                     />
                     <JewelEditor
                       key={socketId}

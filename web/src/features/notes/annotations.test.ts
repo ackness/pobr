@@ -110,9 +110,17 @@ describe("contextual element annotations helpers", () => {
     expect([...annotatedNodeIds(map)].sort((a, b) => a - b)).toEqual([10, 50, 200]);
   });
 
-  test("pending notes target handoff consumes once", () => {
+  test("pending notes target handoff consumes once for elements and layers", () => {
     setPendingNotesTarget("slot:amulet");
     expect(consumePendingNotesTarget()).toBe("slot:amulet");
+    expect(consumePendingNotesTarget()).toBeNull();
+
+    setPendingNotesTarget("overview");
+    expect(consumePendingNotesTarget()).toBe("overview");
+    expect(consumePendingNotesTarget()).toBeNull();
+
+    setPendingNotesTarget("stage");
+    expect(consumePendingNotesTarget()).toBe("stage");
     expect(consumePendingNotesTarget()).toBeNull();
   });
 });

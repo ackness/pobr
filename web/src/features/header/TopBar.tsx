@@ -9,6 +9,7 @@ import {
   GitCompareArrowsIcon,
   KeyboardIcon,
   NewspaperIcon,
+  NotebookPenIcon,
   Redo2Icon,
   SearchIcon,
   Settings2Icon,
@@ -29,6 +30,7 @@ import { useBuild, WORKBENCH_ROUTES } from "../../engine/BuildProvider";
 import { localizeStageName } from "../../engine/catalog";
 import { useI18n } from "../../i18n";
 import { writeTreeSidebarIntent } from "../compare/compareSnapshot";
+import { setPendingNotesTarget } from "../notes/annotations";
 import { HistoryTimelineDialog } from "./HistoryTimelineDialog";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 
@@ -151,6 +153,28 @@ export function TopBar() {
       run: () => navigate("compare"),
       disabled: false,
     },
+    {
+      id: "action-stage-notes",
+      label: t("cmd.actionStageNotes"),
+      meta: "#/notes",
+      icon: NotebookPenIcon,
+      run: () => {
+        setPendingNotesTarget("stage");
+        navigate("notes");
+      },
+      disabled: false,
+    },
+    {
+      id: "action-overview-notes",
+      label: t("cmd.actionOverviewNotes"),
+      meta: "#/notes",
+      icon: NotebookPenIcon,
+      run: () => {
+        setPendingNotesTarget("overview");
+        navigate("notes");
+      },
+      disabled: false,
+    },
   ] as const;
 
   const navigationActionIds = new Set<string>([
@@ -158,6 +182,8 @@ export function TopBar() {
     "action-paste-item",
     "action-jewel-sockets",
     "action-compare-builds",
+    "action-stage-notes",
+    "action-overview-notes",
   ]);
 
   const shortcutsAction = {

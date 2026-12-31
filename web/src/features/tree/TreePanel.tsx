@@ -39,6 +39,11 @@ import { heroDamageMetric } from "../../engine/presets";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
 import { CanvasItemPreview } from "../items/ItemPreview";
 import { annotatedNodeIds, annotationKey } from "../notes/annotations";
+import {
+  AnnotationEditorDialog,
+  useQuickNoteShortcut,
+  type AnnotationEditorTarget,
+} from "../notes/AnnotationEditorPopover";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { useArtLoadingState } from "../../lib/artAtlas";
@@ -280,6 +285,7 @@ export function TreePanel() {
   const [cameraCmd, setCameraCmd] = useState<TreeCameraCommand>({ kind: "fitBuild" });
   const [hover, setHover] = useState<TreeHoverState | null>(null);
   const [preview, setPreview] = useState<TreePreview | null>(null);
+  const [quickNoteTarget, setQuickNoteTarget] = useState<AnnotationEditorTarget | null>(null);
   const focusNode = useCallback((nodeId: number, radius?: number) => {
     setCameraCmd({ kind: "focusNode", nodeId, radius });
   }, []);
@@ -373,6 +379,31 @@ export function TreePanel() {
         ? buildSocketLabelMap(catalog.raw.passives, localizePassive, (name) => t("tree.socketNear", { name }))
         : new Map<number, string>(),
     [catalog, localizePassive, t],
+  );
+
+  const openNodeAnnotation = useCallback(
+    (node: UiPassiveNode) => {
+      if (node.kind === "class_start" || node.kind === "ascendancy_start") return false;
+      const isJewel = node.kind === "jewel_socket";
+      setHover(null);
+      setQuickNoteTarget({
+        targetKey: annotationKey(isJewel ? "jewel" : "passive", node.id),
+        targetLabel: isJewel
+          ? (socketLabels.get(node.id) ?? t("tree.socketFallback", { id: node.id }))
+          : localizePassive(node.id),
+        targetKindLabel: t(isJewel ? "notes.kindJewel" : "notes.kindPassive"),
+      });
+      return true;
+    },
+    [socketLabels, localizePassive, t],
+  );
+
+  useQuickNoteShortcut(
+    () => {
+      if (!hover) return false;
+      return openNodeAnnotation(hover.node);
+    },
+    Boolean(hover) && !quickNoteTarget,
   );
 
   const classes = catalog?.raw.classes ?? [];
@@ -816,6 +847,7 @@ export function TreePanel() {
             cameraCmd={cameraCmd}
             onSelect={selectNode}
             onHoverChange={setHover}
+            onNodeContextMenu={openNodeAnnotation}
           />
         ) : (
           <div
@@ -1108,6 +1140,11 @@ export function TreePanel() {
           onFocusNode={focusNode}
         />
 
+        <AnnotationEditorDialog
+          target={quickNoteTarget}
+          onClose={() => setQuickNoteTarget(null)}
+        />
+
         <div className={cn(toolbar, "bottom-2")}>
           <div className={cn(controls, "gap-2 p-1 text-xs max-w-full")}>
             <Badge variant="primary">
@@ -1235,6 +1272,7 @@ export function TreePanel() {
           toggleProtectedNode={toggleProtectedNode}
           clearProtectedNodes={clearProtectedNodes}
           getRefundJewelImpact={getRefundJewelImpact}
+          onEditNote={setQuickNoteTarget}
         />
         </div>
       ) : null}

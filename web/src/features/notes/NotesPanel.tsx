@@ -7,6 +7,7 @@ import {
   NotebookPenIcon,
   PencilIcon,
   PlusIcon,
+  RotateCcwIcon,
   StickyNoteIcon,
   Trash2Icon,
   XIcon,
@@ -38,6 +39,10 @@ type NotesSelection =
   | { kind: "overview" }
   | { kind: "stage" }
   | { kind: "element"; key: AnnotationKey };
+type DeletedNoteUndo =
+  | { scope: string; kind: "overview"; label: string; text: string }
+  | { scope: string; kind: "stage"; label: string; text: string }
+  | { scope: string; kind: "element"; key: AnnotationKey; label: string; text: string };
 
 function InlineMarkdown({ text }: { text: string }) {
   const tokens = useMemo(() => parseInlineTokens(text), [text]);
@@ -174,7 +179,7 @@ function StageNameForm({
 export function NotesPanel() {
   const { t } = useI18n();
   const {
-    activeBuildId, activeBuildName, stages, activeStageId, activeStageName,
+    activeBuildId, activeBuildName, stages, activeStageId, activeStageName, routeIntent,
     activeClass, activeAsc, build, catalog, skillGroups,
     notes, setNotes, buildOverviewNotes, setBuildOverviewNotes,
     stageAnnotations, setElementAnnotation,
@@ -192,11 +197,16 @@ export function NotesPanel() {
   const [renameDraft, setRenameDraft] = useState("");
   // Keep raw typing smooth for element annotations without stripping trailing whitespace mid-edit.
   const [elementDraft, setElementDraft] = useState<{ token: string; value: string } | null>(null);
+  const [deletedUndo, setDeletedUndo] = useState<DeletedNoteUndo | null>(null);
+  const noteScope = `${activeBuildId}:${activeStageId}`;
+  const activeUndo = deletedUndo?.scope === noteScope ? deletedUndo : null;
 
   useEffect(() => {
     const pending = consumePendingNotesTarget();
-    if (pending) setSelection({ kind: "element", key: pending });
-  }, [activeBuildId, activeStageId]);
+    if (!pending) return;
+    if (pending === "overview" || pending === "stage") setSelection({ kind: pending });
+    else setSelection({ kind: "element", key: pending });
+  }, [activeBuildId, activeStageId, routeIntent.seq]);
 
   const effectiveSelection = useMemo<NotesSelection>(() => {
     if (selection.kind === "overview") return selection;
@@ -322,6 +332,57 @@ export function NotesPanel() {
     if (clean) renameStage(stageId, clean);
     setRenamingStageId(null);
     setRenameDraft("");
+  };
+
+  const handleDeleteElement = (key: AnnotationKey, label: string) => {
+    const prev = stageAnnotations[key];
+    if (prev?.trim()) {
+      setDeletedUndo({ scope: noteScope, kind: "element", key, label, text: prev });
+    }
+    setElementAnnotation(key, "");
+    if (elementDraft?.token === `${noteScope}:${key}`) setElementDraft(null);
+    if (effectiveSelection.kind === "element" && effectiveSelection.key === key) {
+      setSelection({ kind: "stage" });
+    }
+  };
+
+  const handleClearLayerNote = () => {
+    if (effectiveSelection.kind === "overview") {
+      if (!buildOverviewNotes.trim()) return;
+      setDeletedUndo({
+        scope: noteScope,
+        kind: "overview",
+        label: t("notes.layerOverview"),
+        text: buildOverviewNotes,
+      });
+      setBuildOverviewNotes("");
+      return;
+    }
+    if (effectiveSelection.kind === "stage") {
+      if (!notes.trim()) return;
+      setDeletedUndo({
+        scope: noteScope,
+        kind: "stage",
+        label: stageLabel,
+        text: notes,
+      });
+      setNotes("");
+    }
+  };
+
+  const handleUndoDelete = () => {
+    if (!activeUndo) return;
+    if (activeUndo.kind === "overview") {
+      setBuildOverviewNotes(activeUndo.text);
+      setSelection({ kind: "overview" });
+    } else if (activeUndo.kind === "stage") {
+      setNotes(activeUndo.text);
+      setSelection({ kind: "stage" });
+    } else {
+      setElementAnnotation(activeUndo.key, activeUndo.text);
+      setSelection({ kind: "element", key: activeUndo.key });
+    }
+    setDeletedUndo(null);
   };
 
   return (
@@ -484,7 +545,7 @@ export function NotesPanel() {
                             <div
                               key={entry.key}
                               className={cn(
-                                "flex items-center gap-1 rounded-app-sm border px-2 py-1.5 transition-colors",
+                                "group flex items-center gap-1 rounded-app-sm border px-2 py-1.5 transition-colors",
                                 isSelected ? "border-amber-500/50 bg-amber-500/12" : "border-transparent hover:bg-surface-raised/65",
                               )}
                             >
@@ -506,6 +567,15 @@ export function NotesPanel() {
                               >
                                 <ArrowUpRightIcon className="size-3.5" aria-hidden="true" />
                               </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteElement(entry.key, label)}
+                                title={`${t("notes.deleteElementNote")}: ${label}`}
+                                aria-label={`${t("notes.deleteElementNote")}: ${label}`}
+                                className="p-1 rounded text-muted opacity-65 group-hover:opacity-100 hover:text-negative hover:bg-negative/15 cursor-pointer shrink-0"
+                              >
+                                <Trash2Icon className="size-3" aria-hidden="true" />
+                              </button>
                             </div>
                           );
                         })}
@@ -519,6 +589,31 @@ export function NotesPanel() {
         </aside>
 
         <section className="surface-card flex-1 flex flex-col p-[var(--space-panel)] gap-3 min-h-[26rem] min-w-0">
+          {activeUndo ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-app-sm border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200"
+            >
+              <span className="truncate">
+                {t("notes.deletedBanner", { name: activeUndo.label })}
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button size="sm" variant="secondary" onClick={handleUndoDelete}>
+                  <RotateCcwIcon className="size-3.5" aria-hidden="true" />
+                  {t("notes.undoDelete")}
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setDeletedUndo(null)}
+                  aria-label={t("compare.snapshotClose")}
+                  className="p-1 rounded text-amber-300/75 hover:text-amber-100 hover:bg-amber-500/20 cursor-pointer"
+                >
+                  <XIcon className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5">
             <div className="flex items-center gap-2 min-w-0">
               <Badge
@@ -538,16 +633,17 @@ export function NotesPanel() {
                 <Button
                   size="sm"
                   variant="danger"
-                  onClick={() => {
-                    setElementAnnotation(editorMeta.elementKey!, "");
-                    setElementDraft(null);
-                    setSelection({ kind: "stage" });
-                  }}
+                  onClick={() => handleDeleteElement(editorMeta.elementKey!, editorMeta.title)}
                 >
                   <Trash2Icon className="size-3.5" aria-hidden="true" />
                   {t("notes.deleteElementNote")}
                 </Button>
               </div>
+            ) : editorMeta.value.trim() ? (
+              <Button size="sm" variant="ghost" onClick={handleClearLayerNote}>
+                <Trash2Icon className="size-3.5" aria-hidden="true" />
+                {t("notes.clearNoteText")}
+              </Button>
             ) : null}
           </div>
 

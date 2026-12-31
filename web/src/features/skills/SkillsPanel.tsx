@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { StarIcon, StickyNoteIcon } from "lucide-react";
 import { NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
@@ -13,7 +13,13 @@ import { PAPER_SLOT_MAP } from "../../engine/presets";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
 import { annotationKey } from "../notes/annotations";
-import { AnnotationEditorPopover, ElementNoteBanner } from "../notes/AnnotationEditorPopover";
+import {
+  AnnotationEditorDialog,
+  AnnotationEditorPopover,
+  ElementNoteBanner,
+  useQuickNoteShortcut,
+  type AnnotationEditorTarget,
+} from "../notes/AnnotationEditorPopover";
 import {
   GemInput,
   RemoveButton,
@@ -146,12 +152,15 @@ export function SkillsPanel() {
     activeSkillGroupId,
     activeWeaponSet,
     stageAnnotations,
+    setElementAnnotation,
+    notify,
     selectSkillGroup,
     addSkillGroup,
     removeSkillGroup,
     toggleSkillGroupEnabled,
   } = useBuild();
   const [inspection, inspect] = useState<{ main: string | null; id: string }>();
+  const [quickNoteTarget, setQuickNoteTarget] = useState<AnnotationEditorTarget | null>(null);
   if (inspection && inspection.main !== activeSkillGroupId) inspect(undefined);
 
   const reservesLifeIds = useMemo(() => {
@@ -246,6 +255,36 @@ export function SkillsPanel() {
   const activeId = build.skill_level?.[0];
   const empty = !activeId && !skillGroups.length;
 
+  const groupDisplayName = useCallback(
+    (group: ParsedSkillGroup) => {
+      const primary = group.gems.find((gem) => !gem.isSupport) ?? group.gems[0];
+      return primary?.skillId
+        ? localizeSkill(primary.skillId)
+        : primary?.nameSpec || group.label || group.id;
+    },
+    [localizeSkill],
+  );
+
+  const openSkillAnnotation = useCallback(
+    (group: ParsedSkillGroup) => {
+      setQuickNoteTarget({
+        targetKey: annotationKey("skill", group.id),
+        targetLabel: groupDisplayName(group),
+        targetKindLabel: t("notes.kindSkill"),
+      });
+    },
+    [groupDisplayName, t],
+  );
+
+  useQuickNoteShortcut(
+    () => {
+      if (!inspected) return false;
+      openSkillAnnotation(inspected);
+      return true;
+    },
+    Boolean(inspected) && !quickNoteTarget,
+  );
+
   function source(group?: ParsedSkillGroup) {
     if (group?.slot) {
       const slot = PAPER_SLOT_MAP.get(SLOT_NAME_TO_PAPER[group.slot]);
@@ -301,6 +340,10 @@ export function SkillsPanel() {
     return (
       <div
         key={group.id}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          openSkillAnnotation(group);
+        }}
         className={cn(
           "py-2 px-2 -mx-2 rounded-app-sm flex items-center gap-1.5 transition-colors",
           selected
@@ -496,7 +539,14 @@ export function SkillsPanel() {
                     showLabel
                   />
                 </div>
-                <ElementNoteBanner note={inspectedNote} />
+                <ElementNoteBanner
+                  note={inspectedNote}
+                  onEdit={() => openSkillAnnotation(inspected)}
+                  onDelete={() => {
+                    setElementAnnotation(inspectedNoteKey, "");
+                    notify(t("notes.deletedToast", { name: inspectedName }), "info");
+                  }}
+                />
               </div>
             ) : null}
             <SkillEditor
@@ -507,6 +557,11 @@ export function SkillsPanel() {
           </div>
         )}
       </div>
+
+      <AnnotationEditorDialog
+        target={quickNoteTarget}
+        onClose={() => setQuickNoteTarget(null)}
+      />
     </div>
   );
 }

@@ -14,6 +14,7 @@ import {
 } from "../../engine/presets";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
+import { annotationKey } from "../notes/annotations";
 import { ItemPreview, RARITY_TEXT } from "./ItemPreview";
 
 const RARITY_BORDER: Record<ItemRarity, string> = {
@@ -34,11 +35,13 @@ export function PaperDoll({
   selectedSlot,
   select,
   preview,
+  onSlotContextMenu,
 }: {
   slots: ReadonlyMap<PaperSlotId, SlotItem>;
   selectedSlot: PaperSlotId;
   select: (slot: PaperSlotId) => void;
   preview: boolean;
+  onSlotContextMenu?: (slot: PaperSlotId) => void;
 }) {
   const { t } = useI18n();
   const manifest = useArtManifest();
@@ -47,6 +50,7 @@ export function PaperDoll({
     localizeBase,
     translateName,
     skillGroups,
+    stageAnnotations,
     weaponSetSlotIds,
     weaponSetNodes,
     activeWeaponSet,
@@ -103,6 +107,8 @@ export function PaperDoll({
               ? 44
               : 50;
 
+    const hasNote = Boolean(stageAnnotations[annotationKey("slot", meta.id)]?.trim());
+
     return (
       <ItemPreview
         key={meta.id}
@@ -118,6 +124,11 @@ export function PaperDoll({
           />
         }
         onClick={() => select(meta.id)}
+        onContextMenu={(e) => {
+          if (!onSlotContextMenu) return;
+          e.preventDefault();
+          onSlotContextMenu(meta.id);
+        }}
         className={`group relative rounded-app-sm border flex flex-col items-center justify-center gap-1 p-1.5 text-center overflow-hidden cursor-pointer transition-colors ${
           isSelected
             ? "border-primary bg-accent/65 ring-1 ring-primary/50"
@@ -126,6 +137,13 @@ export function PaperDoll({
               : "border-dashed border-border/80 bg-bg/50 hover:border-border-strong hover:bg-surface-raised/40"
         }`}
       >
+        {hasNote ? (
+          <span
+            className="absolute top-1 left-1 size-1.5 rounded-full bg-amber-400"
+            title={t("notes.noteIndicator")}
+            aria-hidden="true"
+          />
+        ) : null}
         {sprite ? (
           <ArtSprite
             manifest={manifest}

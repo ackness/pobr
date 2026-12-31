@@ -170,12 +170,13 @@ export function TreeHoverTooltip({
 
       <ElementNoteBanner note={annotation} compact />
 
-      {isAllocated &&
-      hover.node.kind !== "class_start" &&
-      hover.node.kind !== "ascendancy_start" ? (
-        <p className="pt-1 border-t border-border/60 text-[0.625rem] text-muted">
-          {t(isProtected ? "tree.protectedAltHintUnprotect" : "tree.protectedAltHintProtect")}
-        </p>
+      {hover.node.kind !== "class_start" && hover.node.kind !== "ascendancy_start" ? (
+        <div className="pt-1 border-t border-border/60 space-y-0.5 text-[0.625rem] text-muted">
+          <p>{t(annotation?.trim() ? "notes.treeQuickHintEdit" : "notes.treeQuickHintAdd")}</p>
+          {isAllocated ? (
+            <p>{t(isProtected ? "tree.protectedAltHintUnprotect" : "tree.protectedAltHintProtect")}</p>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

@@ -40,6 +40,8 @@ export function ShortcutsDialog({
           label: t("cmd.actionRedo"),
         },
         { keys: [pasteKey], label: t("shortcuts.globalPaste") },
+        { keys: ["N"], label: t("shortcuts.quickNote") },
+        { keys: [t("shortcuts.rightClickKey")], label: t("shortcuts.rightClickNote") },
         { keys: ["?"], label: t("shortcuts.help") },
       ],
     },

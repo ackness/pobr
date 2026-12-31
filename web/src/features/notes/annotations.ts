@@ -169,14 +169,16 @@ export function annotatedNodeIds(map: AnnotationMap | undefined): Set<number> {
   return ids;
 }
 
-// Lightweight handoff so "Open in Notes" from an inline popover selects the exact element on arrival.
-let pendingNotesTarget: AnnotationKey | null = null;
+export type PendingNotesTarget = AnnotationKey | "overview" | "stage";
 
-export function setPendingNotesTarget(key: AnnotationKey): void {
-  pendingNotesTarget = key;
+// Lightweight handoff so "Open in Notes" or Command Palette selects the exact layer/element on arrival.
+let pendingNotesTarget: PendingNotesTarget | null = null;
+
+export function setPendingNotesTarget(target: PendingNotesTarget): void {
+  pendingNotesTarget = target;
 }
 
-export function consumePendingNotesTarget(): AnnotationKey | null {
+export function consumePendingNotesTarget(): PendingNotesTarget | null {
   const target = pendingNotesTarget;
   pendingNotesTarget = null;
   return target;

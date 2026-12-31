@@ -4522,6 +4522,19 @@ export const messages = {
   "cmd.actionPasteItem": ["Paste / check an item", "粘贴 / 评估一件装备", "貼上 / 評估一件裝備"],
   "cmd.actionSearchJewels": ["Search jewel sockets", "查看 / 搜索珠宝插槽", "檢視 / 搜尋珠寶插槽"],
   "cmd.actionCompareBuilds": ["Compare builds", "对比构筑", "對比構築"],
+  "cmd.actionStageNotes": ["Edit stage notes", "编辑当前阶段笔记", "編輯目前階段筆記"],
+  "cmd.actionOverviewNotes": ["Edit build overview", "编辑构筑总览笔记", "編輯構築總覽筆記"],
+  "shortcuts.quickNote": [
+    "Add or edit note on hovered tree node, selected item slot, or skill group",
+    "为悬停的天赋节点、当前选中装备槽位或技能组快速添加/编辑标注",
+    "為懸停的天賦節點、目前選中裝備欄位或技能組快速新增/編輯標註",
+  ],
+  "shortcuts.rightClickNote": [
+    "Right-click a tree node, gear slot, or skill row to add or edit its note",
+    "右键点击天赋节点、装备格子或技能行直接添加/编辑标注",
+    "右鍵點擊天賦節點、裝備格子或技能列直接新增/編輯標註",
+  ],
+  "shortcuts.rightClickKey": ["Right-click", "右键", "右鍵"],
   "shortcuts.treeProtectNode": [
     "Protect or unprotect an allocated node from refund planners",
     "保护或取消保护已点天赋，防止被规划器回退",
@@ -4948,6 +4961,26 @@ export const messages = {
   "notes.editElementNote": ["Edit note", "编辑标注", "編輯標註"],
   "notes.clearElementNote": ["Clear note", "清除标注", "清除標註"],
   "notes.saveElementNote": ["Save note", "保存标注", "儲存標註"],
+  "notes.revertDraft": ["Revert", "还原改动", "還原變動"],
+  "notes.undoDelete": ["Undo", "撤销删除", "復原刪除"],
+  "notes.clearNoteText": ["Clear", "清空内容", "清空內容"],
+  "notes.deletedToast": ["Removed note on {name}", "已移除「{name}」的标注", "已移除「{name}」的標註"],
+  "notes.deletedBanner": ["Removed note: {name}", "已删除笔记：{name}", "已刪除筆記：{name}"],
+  "notes.editorShortcutHint": [
+    "Ctrl/Cmd+Enter to save · Esc to discard changes",
+    "Ctrl/Cmd+Enter 保存 · Esc 放弃未保存改动",
+    "Ctrl/Cmd+Enter 儲存 · Esc 放棄未儲存變動",
+  ],
+  "notes.treeQuickHintAdd": [
+    "Right-click or press N to add note",
+    "右键或按 N 添加标注",
+    "右鍵或按 N 新增標註",
+  ],
+  "notes.treeQuickHintEdit": [
+    "Right-click or press N to edit/delete note",
+    "右键或按 N 编辑/删除标注",
+    "右鍵或按 N 編輯/刪除標註",
+  ],
   "notes.elementNoteHint": [
     "Shown inline and on hover for this stage (Markdown preview available in the Notes tab).",
     "将在当前阶段的界面与悬停卡片中显示（笔记页支持 Markdown 预览）。",
