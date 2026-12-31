@@ -1,0 +1,59 @@
+-- Run from the PoB2 checkout's src directory with its LuaJIT and Lua modules.
+local json = require("dkjson")
+local function reply(data)
+    io.stdout:write("@bench@", json.encode(data), "\n")
+    io.stdout:flush()
+end
+print = function() end
+-- The upstream wrapper waits for Enter on a startup error.
+io.read = function() error("headless startup failed") end
+dofile("HeadlessWrapper.lua")
+assert(build)
+reply({ready = true})
+
+local function evaluate(request)
+    local xml = request.xml
+    local env
+    if xml then
+        local previous = build.calcsTab.mainEnv
+        wipeGlobalCache()
+        loadBuildFromXML(xml, "benchmark")
+        env = build.calcsTab.mainEnv
+        assert(env and env ~= previous and not __mainObject__.promptMsg)
+    else
+        env = build.calcsTab.calcs.buildOutput(build, "MAIN")
+    end
+    local output = env.player.output
+    local effect = env.player.mainSkill.activeEffect
+    local gem = effect.srcInstance or {}
+    local minion = output.Minion or {}
+    return {
+        level = build.characterLevel, weapon = env.weaponSet, skill = effect.grantedEffect.id,
+        stat_set = effect.statSet.index, part = gem.skillPart or 1,
+        minion = env.minion and gem.skillMinion, attack = gem.skillMinionSkill or 1,
+        hit_rate = output.HitSpeed,
+        metrics = {
+            area_of_effect = request.mechanics and output.AreaOfEffectMod and 100 * output.AreaOfEffectMod,
+            skill_duration = request.mechanics and output.DurationMod and 100 * output.DurationMod,
+            interval_seconds = request.mechanics and output.Cooldown,
+            mana_cost = request.mechanics and output.ManaCost,
+            strength = output.Str, dexterity = output.Dex, intelligence = output.Int,
+            max_life = output.Life, max_mana = output.Mana, max_es = output.EnergyShield,
+            spirit = output.Spirit, max_ward = output.Ward, armour = output.Armour,
+            evasion = output.Evasion, block_chance = output.BlockChance,
+            fire_res = output.FireResist, cold_res = output.ColdResist,
+            lightning_res = output.LightningResist, chaos_res = output.ChaosResist,
+            movement_speed = output.MovementSpeedMod and 100 * output.MovementSpeedMod,
+            combined_dps = output.CombinedDPS, hit_dps = output.TotalDPS,
+            main_hand_avg_hit = output.MainHand and output.MainHand.AverageHit or output.AverageHit,
+            combined_aps = output.Speed,
+            minion_dps = minion.TotalDPS, minion_max_life = minion.Life,
+            minion_avg_hit = minion.AverageHit, minion_aps = minion.Speed,
+        }
+    }
+end
+
+for line in io.lines() do
+    local ok, result = pcall(function() return evaluate(assert(json.decode(line))) end)
+    reply(ok and result or {failed = true})
+end

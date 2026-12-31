@@ -171,6 +171,10 @@ The [README comparison](../README.md#speed-and-accuracy) used the same 100 priva
 
 For an accuracy check, isolate a rule, compare its native input with the client and change one variable at a time. See the [Archmage example](cli.md#check-an-archmage-quiver).
 
+### Replay private builds
+
+[Prepare and freeze the build list](build-benchmark.md#prepare-a-dataset) before replaying private poe.ninja and WeGame archives through the release CLI and a pinned PoB2 checkout. [Compare changing lists](build-benchmark.md#compare-changing-lists) on the same inputs and unchanged labels. Report [source coverage and controlled mechanism tests](build-benchmark.md#measure-feature-support) separately from related calculator agreement, game observations and latency. List the public [mechanism library](../scripts/benchmark_library.py) with `mise exec -- python3 -I scripts/benchmark_library.py`. [Run specific cases or compare the full suite](build-benchmark.md#shared-mechanism-checks) without private captures. After timing, [test individual affix occurrences](build-benchmark.md#per-occurrence-affix-tests) against the frozen archives and compare isolated responses across cohorts. Run the synthetic harness tests with `mise exec -- python3 -I scripts/test-benchmark.py`.
+
 ## Verify and document changes
 
 Use a separate worktree for each writer. In a fresh clone, enable the tracked hooks with `git -C . config core.hooksPath .githooks`. In a shared clone with different hook layouts, scope the setting to the worktree or use `git -C . -c core.hooksPath=.githooks` on each write. Review staged files and commit messages before pushing. If a sensitive value is found, remove it from the outgoing history and rotate any exposed credential. Never paste the value into a report.

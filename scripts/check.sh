@@ -174,6 +174,7 @@ case "$stage" in
     start_job hygiene-tests python3 -I scripts/test-hygiene.py
     start_job data-tests python3 -I scripts/test-data.py
     start_job ci-tools-tests python3 -I scripts/test-ci-tools.py
+    start_job benchmark-tests python3 -I scripts/test-benchmark.py
     start_job version-check python3 -I scripts/release.py version
     wait_jobs
     ;;
@@ -213,6 +214,7 @@ case "$stage" in
     start_job hygiene-tests python3 -I scripts/test-hygiene.py
     start_job data-tests python3 -I scripts/test-data.py
     start_job ci-tools-tests python3 -I scripts/test-ci-tools.py
+    start_job benchmark-tests python3 -I scripts/test-benchmark.py
     start_job runtime python3 -I scripts/prepare-data.py "$@"
     start_job dependencies pnpm --dir web install --frozen-lockfile
     start_job wasm build_wasm
