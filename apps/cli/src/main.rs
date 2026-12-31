@@ -239,6 +239,7 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
                     unsupported.to_string(),
                     excluded.to_string(),
                     ambiguous.to_string(),
+                    gate.inactive.len().to_string(),
                 ]
             });
             return render_csv(
@@ -249,6 +250,7 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
                     "unsupported",
                     "excluded",
                     "ambiguous",
+                    "inactive",
                 ],
                 rows,
             );
@@ -256,6 +258,9 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
         let mut out = format!("complete: {}\nunsupported: {unsupported}\n", rep.complete);
         if excluded > 0 {
             writeln!(out, "excluded: {excluded}").unwrap();
+        }
+        if !gate.inactive.is_empty() {
+            writeln!(out, "inactive: {}", gate.inactive.len()).unwrap();
         }
         let missing_inputs = gate
             .unsupported

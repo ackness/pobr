@@ -144,6 +144,7 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::EnemyLowLife,
     ConditionKey::EnemyImmobilised,
     ConditionKey::EnemyDebilitated,
+    ConditionKey::EnemyHaunted,
     ConditionKey::EnemyStunned,
     ConditionKey::EnemyElectrocuted,
     ConditionKey::SprintedRecently,
@@ -202,6 +203,8 @@ pub struct BatchEvalResult {
     /// combat history, alternate-tree jewels).
     #[serde(default)]
     pub excluded_counts: Vec<usize>,
+    #[serde(default)]
+    pub inactive_counts: Vec<usize>,
     /// New diagnostics compared by source, stat, reason and value, including duplicates.
     pub added_unsupported_counts: Vec<usize>,
 }
@@ -570,6 +573,7 @@ impl Session {
             let mut b = Cow::Borrowed(&self.build);
             self.eval_core(&mut b, metrics).0.resolved.coverage_gate
         });
+        let mut inactive_counts = Vec::with_capacity(n);
         let mut added_unsupported_counts = Vec::with_capacity(n);
         for patch_set in patches {
             let mut build = self.apply_patches(patch_set);
@@ -580,6 +584,7 @@ impl Session {
             complete.push(is_complete);
             unsupported_counts.push(gate.unsupported.len() + gate.ambiguous.len());
             excluded_counts.push(gate.excluded.len());
+            inactive_counts.push(gate.inactive.len());
             added_unsupported_counts.push(if is_complete {
                 0
             } else {
@@ -592,6 +597,7 @@ impl Session {
             complete,
             unsupported_counts,
             excluded_counts,
+            inactive_counts,
             added_unsupported_counts,
         })
     }
@@ -925,7 +931,18 @@ fn apply_patch_with_pack(
     }
 }
 
+fn clear_off_hand(build: &mut BuildSpec) {
+    build.weapon_quality[1] = 0.;
+    build
+        .weapons
+        .retain(|w| w.slot != crate::SlotKind::WeaponOff);
+    build
+        .packets
+        .retain(|p| !crate::resolve::equipment::is_off_hand_packet(p));
+}
+
 fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socketed_supports: bool) {
+    use crate::resolve::equipment::{is_off_hand_slot, item_category};
     use BuildPatch as P;
     match patch {
         P::SetSkillGroup {
@@ -1041,28 +1058,48 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
         }
         P::DeallocatePassive { graph_id } => build.allocated_passives.retain(|id| id != graph_id),
         P::EquipBase { slot, base_id } => {
+            let off_hand = is_off_hand_slot(*slot, base_id);
             let sub = equip_base_subslot(*slot, base_id);
             let matches: Vec<usize> = build
                 .equipped_bases
                 .iter()
                 .enumerate()
                 .filter_map(|(i, (s, id))| {
-                    (*s == *slot && (sub.is_none() || equip_base_subslot(*s, id) == sub))
-                        .then_some(i)
+                    let same = if off_hand {
+                        is_off_hand_slot(*s, id)
+                    } else {
+                        *s == *slot && (sub.is_none() || equip_base_subslot(*s, id) == sub)
+                    };
+                    same.then_some(i)
                 })
                 .collect();
             match matches.as_slice() {
                 [] => build.equipped_bases.push((*slot, base_id.clone())),
                 [idx] => {
-                    let old = &mut build.equipped_bases[*idx].1;
-                    if old != base_id {
-                        build.flask_quality.remove(old);
-                        build.flask_unique.remove(old);
-                        build
-                            .item_armour_overrides
-                            .retain(|r| r.0 != *slot || r.1 != *old);
-                        old.clone_from(base_id);
+                    let (old_slot, old_id) = &build.equipped_bases[*idx];
+                    if old_id == base_id {
+                        // The same item's displayed defences follow its slot alias.
+                        for row in &mut build.item_armour_overrides {
+                            if row.0 == *old_slot && row.1 == *old_id {
+                                row.0 = *slot;
+                            }
+                        }
+                        build.equipped_bases[*idx].0 = *slot;
+                        return;
                     }
+                    build.flask_quality.remove(old_id);
+                    build.flask_unique.remove(old_id);
+                    build
+                        .item_armour_overrides
+                        .retain(|r| r.0 != *old_slot || r.1 != *old_id);
+                    let old_cat = item_category(old_id);
+                    if off_hand
+                        && (old_cat != item_category(base_id)
+                            || (old_cat.is_none() && *old_slot != *slot))
+                    {
+                        clear_off_hand(build);
+                    }
+                    build.equipped_bases[*idx] = (*slot, base_id.clone());
                 }
                 _ => build.import_unsupported.log0(
                     format!("equip_base:{slot:?}:{base_id}"),
@@ -1072,14 +1109,28 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
             }
         }
         P::UnequipBase { slot } => {
-            build.item_armour_overrides.retain(|r| r.0 != *slot);
+            use crate::types::SlotKind as S;
+            let mut clear_off = *slot == S::WeaponOff;
+            let matches_entry =
+                |s: S, id: &str| s == *slot || (*slot == S::WeaponOff && is_off_hand_slot(s, id));
+            build
+                .item_armour_overrides
+                .retain(|r| !matches_entry(r.0, &r.1));
             build.equipped_bases.retain(|(s, id)| {
-                if s == slot {
+                let rm = matches_entry(*s, id);
+                if rm {
+                    clear_off |= is_off_hand_slot(*s, id);
                     build.flask_quality.remove(id);
                     build.flask_unique.remove(id);
                 }
-                s != slot
+                !rm
             });
+            if clear_off {
+                clear_off_hand(build);
+            } else if let Some(i) = slot.weapon_index() {
+                build.weapon_quality[i] = 0.0;
+                build.weapons.retain(|w| w.slot != *slot);
+            }
         }
     }
 }
@@ -1230,11 +1281,13 @@ define_metrics!(
     ManaCostEfficiency = mult(K::CostEfficiency, skill | T::MANA),
     EsRechargeDelay = out.survival.es_recharge_delay,
     EsRechargeRateMult = {
-        let extra = if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {
-            player.inc(K::ManaRegen, T::NONE)
-        } else {
-            0.
-        };
+        let mut extra = 0.;
+        if player.flag(crate::FlagId::ManaRegenToEsRecharge, T::NONE) {
+            extra += player.inc(K::ManaRegen, T::NONE);
+        }
+        if player.flag(crate::FlagId::MoveSpeedToEsRecharge, T::NONE) {
+            extra += player.inc(K::MovementSpeed, T::NONE);
+        }
         100. * player.mult_with_inc(K::EsRechargeRate, T::NONE, extra)
     },
     DodgeRollSpeedMult = mult(K::DodgeRollSpeed, T::NONE),

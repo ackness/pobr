@@ -194,6 +194,7 @@ export interface CoverageGate {
   no_combat_slots: number;
   unsupported: UnsupportedEntry[];
   excluded?: UnsupportedEntry[];
+  inactive?: UnsupportedEntry[];
   ambiguous: string[];
 }
 
@@ -263,6 +264,7 @@ export interface BatchEvalResult {
   complete: boolean[];
   unsupported_counts: number[];
   excluded_counts?: number[];
+  inactive_counts?: number[];
   added_unsupported_counts: number[];
 }
 
@@ -355,6 +357,7 @@ export interface ParsedGemMeta {
   statSetIndex: number;
   isSupport: boolean;
   skillMinion?: string;
+  pobMinionKey?: string;
   skillMinionSkill?: number;
 }
 
@@ -509,6 +512,7 @@ export interface InspectReport {
     no_combat_slots: number;
     unsupported_count: number;
     excluded_count?: number;
+    inactive_count?: number;
     ambiguous_count: number;
     missing_scenario_inputs: string[];
     by_category: Record<string, number>;
@@ -549,7 +553,9 @@ export interface BuildDiffReport {
   base_unsupported_count: number;
   target_unsupported_count: number;
   base_excluded_count?: number;
+  base_inactive_count?: number;
   target_excluded_count?: number;
+  target_inactive_count?: number;
   deltas: MetricDelta[];
   passives_added: number[];
   passives_removed: number[];
@@ -570,6 +576,7 @@ export interface ApplyPatchesReport<T = Record<string, unknown>> {
 
 /** Raw wasm-bindgen module surface exported by `pobr-wasm`. */
 export interface PobrWasmBindings {
+  coreVersion?(): string;
   loadPack(packBytes: Uint8Array): string;
   loadLocalePack(localeBytes: Uint8Array): string;
   openSession(buildJson: string): number;

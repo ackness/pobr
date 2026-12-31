@@ -49,8 +49,10 @@ impl<'a> Graph<'a> {
                     && (n.ascendancy.is_none() || n.ascendancy.as_ref() == asc)
                     // Statless mastery markers can link several clusters in the client graph.
                     // Keep real starts and ascendancy routing nodes out of this filter.
-                    && (scope.class_starts.contains(&n.graph_id)
-                        || (!n.name.trim().is_empty() && (n.ascendancy.is_some() || Self::allocatable(n))))
+                    && ((scope.class_starts.contains(&n.graph_id)
+                        && !pobr_core::is_decorative_mastery_passive(n))
+                        || (!n.name.trim().is_empty()
+                            && (n.ascendancy.is_some() || Self::allocatable(n))))
             })
             .map(|n| (n.graph_id, n))
             .collect();

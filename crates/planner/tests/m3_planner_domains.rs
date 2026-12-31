@@ -331,6 +331,8 @@ mod tree {
 
     #[test]
     fn empty_mastery_markers_cannot_connect_branches_or_cost_points() {
+        use pobr_planner::{CatalogKind, CatalogQuery, rank_passives, search_catalog};
+
         let s = session(&[10], |nodes| {
             let marker = node(nodes, 11);
             marker.name = "Banner Mastery".into();
@@ -338,7 +340,9 @@ mod tree {
             marker.stats.clear();
             marker.connections.push(22);
             node(nodes, 30).stats.clear();
-            node(nodes, 1).stats.clear();
+            let start = node(nodes, 1);
+            start.name = "WITCH".into();
+            start.stats.clear();
         });
         let TreeResult::Paths { paths, .. } = run(&s, scope(), TreeAction::Paths) else {
             panic!()
@@ -346,6 +350,26 @@ mod tree {
         assert_eq!(paths[&22], [20, 21, 22]);
         assert_eq!(paths[&30], [30]);
         assert!(!paths.contains_key(&11));
+
+        // Passive catalog excludes both decorative mastery markers and class-start markers.
+        let pack = s.pack().unwrap();
+        let catalog = search_catalog(
+            pack,
+            None,
+            CatalogKind::Passives,
+            &CatalogQuery {
+                limit: Some(100),
+                ..Default::default()
+            },
+        );
+        assert!(catalog.items.iter().all(|i| i.id != "11" && i.id != "1"));
+
+        // Direct passive ranking segregates decorative mastery markers into `incomplete`.
+        let ranked = rank_passives(&s, &[11, 20], LIFE, 5);
+        assert_eq!(ranked.ranked.len(), 1);
+        assert_eq!(ranked.ranked[0].id, "20");
+        assert_eq!(ranked.incomplete.len(), 1);
+        assert_eq!(ranked.incomplete[0].id, "11");
     }
 
     #[test]

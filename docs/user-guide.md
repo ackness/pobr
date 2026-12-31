@@ -6,6 +6,7 @@ Open [pobr.win](https://pobr.win) in a browser. Start with the [Arc Witch](examp
 
 | Task | Where to look |
 | --- | --- |
+| Review releases | [Updates](https://pobr.win/updates) shows the latest 10 versions. Expand an earlier series or select a version for the [full changelog](../CHANGELOG.md). |
 | Get a character into the workbench | [Import and export](#import-and-evaluate-a-build) · [Local and remote calculation](#choose-where-calculations-run) |
 | Try a change safely | [Edit, back up and compare](#edit-and-compare) · [Plan a passive route](#passive-routes-and-jewels) · [Compare equipment](#compare-equipment) |
 | Explain a number | [Coverage](#read-calculation-coverage) · [Damage and sources](#inspect-damage-and-sources) · [Survival](#survival-and-recovery) |
@@ -18,7 +19,7 @@ Open [pobr.win](https://pobr.win) in a browser. Start with the [Arc Witch](examp
 2. Paste a PoB2 code, share link, WeGame bundle or in-game Build Planner v1 JSON. Open or drop a single `.build`, `.json` or plain-text `.txt` file. Press Ctrl+Enter or ⌘+Enter to submit pasted text.
 3. Review the class, main skill and unmatched item count. Check **Coverage Gate** for missing mechanics.
 
-WeGame shares show gem levels with linked bonuses included. The editor displays the base level so switching groups applies the bonus once. Check **Config** for encounter conditions. Open **Items → Squire Equipment** to fill in missing Squire gear. The Squire has separate hand, helmet, body, glove and boot slots.
+WeGame shares show gem levels with linked bonuses included. The editor displays the base level so switching groups applies the bonus once. Check **Config** for encounter conditions. Open **Items → Squire Equipment** to fill in missing Squire gear. The Squire has separate hand, helmet, body, glove and boot slots. Its Strength does not grant Life. Increases and reductions to its maximum Life modify Toughness, while flat Life and more or less Life modifiers change its Life pool. The Strength modifier readout excludes innate and socketed gem attributes.
 
 For a first comparison, leave the imported skill selected and pin the result in **Compare**. Change one piece of equipment or one passive route. Check the loss in defences alongside the damage change.
 
@@ -32,7 +33,9 @@ With the local WASM engine, **Copy PoB2 code** shares the current stage includin
 
 The default browser worker processes pasted codes and local files on your device. Share links and trade searches contact external services. To calculate remotely, open **Appearance & Engine → Optional Remote API Endpoint**. Enter a trusted HTTP(S) base URL or a path such as `/engine` without credentials, query parameters or fragments. Choose **Save & Check**. The remote service receives build data for evaluation, item decoding and planning. Clear the field to restore local calculation.
 
-Keep raw build codes, WeGame links, backups, user directories and API credentials out of public issue reports. Include a small synthetic example, the version and the unsupported stat IDs when possible.
+The bottom of **Results** shows the active calculation core version and the game data patch when available. **Appearance & Engine** also shows the core version. An older engine may report no version, in which case the workbench displays **Core version unknown**.
+
+Keep raw build codes, WeGame links, backups, user directories and API credentials out of public issue reports. Include a small synthetic example, the core version, the data patch and the unsupported stat IDs when possible.
 
 ## Read calculation coverage
 
@@ -45,6 +48,10 @@ Use **Calcs → Coverage Ledger** to see what can change the result.
 - **Complex to model** covers effects that need combat history. Examples include the Seals stored before a cast, past resource levels for a rewind and the number of grants triggered every two seconds near a rare enemy. A current condition alone cannot establish those values.
 - **Not yet supported** covers explicitly deferred systems such as historic/alternate-tree jewel passive rewrites.
 - **Text & Jewels** shows unmatched or ambiguous item text. Check the import summary for the original lines.
+
+**Inactive** lists known modifiers that have no target in this calculation. For example, extra Shade life applies only when you have a skill that creates Shades. Switching skills recalculates the list. These entries appear in `coverage_gate.inactive` and do not make results incomplete.
+
+If two enabled groups grant the same buff with different levels, quality or supports, inspect both sources in the ledger. Check the active weapon set and disable the unintended group. PoBR keeps the preview incomplete while the conflict remains.
 
 Effects marked **Cannot model**, **Complex to model**, or **Not yet supported** have no configuration link. PoBR leaves them out of totals, keeps independent modifiers on the same item, reports them under `coverage_gate.excluded` separately from `coverage_gate.unsupported`, and still marks `complete: false` so partial totals are never mistaken for full simulation. The CLI identifies missing inputs as `missing_scenario_input:<field>` in `coverage_gate.unsupported` and intentional exclusions (`in_game_random_effect`, `complex_mechanic`, `unmodeled_alternate_tree`) in `coverage_gate.excluded`.
 
@@ -80,7 +87,7 @@ To add points, open **Tree → N-Point Route → Add**, set a target metric and 
 
 In **Tree → N-Point Route**, choose a metric and **Refund** to compare connected branches by the change per point. **Reallocate** searches for a net gain with exactly the same number of shared points removed and added. The search samples routes and may miss a better combination. Select a row to center it. Dashed amber marks (−) show refunds, solid green marks (+) show additions, and the dashed blue line previews the hovered path. Apply the preview to save it as one undoable edit.
 
-PoBR counts socketed Runes and Idols separately. **Runic Meridians** activates the five Rune-only sockets saved in the active item set. These Runes count toward your total. Refunding the passive keeps the selections and removes their bonuses. **Wisdom of the Maji** unlocks Bonded bonuses on equipment. Refunding it removes them unless you enable the manual override in **Config**.
+PoBR counts socketed Runes and Idols separately. A modifier that says **per Socket filled** counts verified augments on its own item, including Idols and Soul Cores. Empty sockets and skill gems contribute nothing. **Runic Meridians** activates the five Rune-only sockets saved in the active item set. These Runes count toward your total. Refunding the passive keeps the selections and removes their bonuses. **Wisdom of the Maji** unlocks Bonded bonuses on equipment. Refunding it removes them unless you enable the manual override in **Config**.
 
 **Unfurled Finger** enables the third ring and **Prospero's Blade** enables two Coins. Refunding a passive keeps the items in the saved build and removes their stat bonuses. PoB2 export also keeps equipment jewel sockets and Coin slots outside the paper doll.
 
@@ -181,7 +188,7 @@ Conversions and gains use the original base stats. Conversion removes the transf
 
 Discipline adds to **Total Maximum Energy Shield**. Aura magnitude scales this bonus. Increased Energy Shield does not scale it again. PoBR assumes a full conversion moves additions to the destination's total. With Eldritch Battery this adds the same amount to Mana, unaffected by increased Mana. The interaction still needs an in-game check.
 
-Aura magnitude combines the character's modifiers with that aura's own quality and links. Magnitudes use whole native units, truncating towards zero. Overwhelming Presence lowers the enemy's stun and elemental ailment thresholds in range for both you and your minions. Pin has its own buildup. A Herald's buff effect scales its grants separately from the damage of its explosion.
+Aura magnitude combines the character's modifiers with that aura's own quality and links. Positive aura grants to individual elemental resistances, maximum elemental resistances and the elemental ailment threshold round to the nearest whole unit. Other scaled grants truncate toward zero. Overwhelming Presence lowers the enemy's stun and elemental ailment thresholds in range for both you and your minions. Pin has its own buildup. A Herald's buff effect scales its grants separately from the damage of its explosion.
 
 Your Stun Threshold starts at maximum Life and your Ailment Threshold starts at half that amount. Both ignore the one-Life override from Chaos Inoculation. A bonus based on Item Armour uses equipped items before character modifiers. An Ailment Threshold bonus based on Evasion Rating uses your final rating. Freeze-specific bonuses apply only to Freeze Threshold. The chance to avoid a stun appears separately under **Effects on you**.
 
@@ -239,7 +246,9 @@ Wildwood Empowerment grants each distinct passive bonus once. Unique charms and 
 
 Enter **Incoming hit before mitigation** by damage type under **Config → Inspect Enemy Stats**. EHP and maximum hit apply enemy damage modifiers and extra damage within Presence before your mitigation. For damage taken as another type, each share comes from the original hit and uses the destination’s defences. Shares can exceed 100% in total. Each damage type applies flat damage taken after mitigation and before percentage modifiers. **Incoming hit is a projectile attack** enables both attack and projectile attack adjustments. An untyped hit gets neither.
 
-The Armour metric shows the armour used to defend against the selected hit. A chance to defend with double Armour weights the two mitigated hits for EHP and keeps the guaranteed max hit unchanged. Fixed limits cap the chance to evade and the physical damage reduction before Overwhelm. For other damage types, only the applicable shares of Armour and Evasion contribute after resistance. The physical limit applies only to the physical part of a mixed hit.
+The resistance panel reports the character’s resistances. Enemy elemental penetration affects incoming hits after the cap. Ignoring Lightning Resistance for lightning damage leaves the character’s resistance available for other effects.
+
+The Armour metric shows the armour used to defend against the selected hit. When this differs from the character sheet, **Armour before hit-specific modifiers** shows the rating before the hit changes it. A chance to defend with double Armour weights the two mitigated hits for EHP and keeps the guaranteed max hit unchanged. Fixed limits cap the chance to evade and the physical damage reduction before Overwhelm. For other damage types, only the applicable shares of Armour and Evasion contribute after resistance. The physical limit applies only to the physical part of a mixed hit.
 
 Rage from an incoming hit, regeneration and a hit that ignites appear separately. Duplicate bases without a clear slot assignment appear in the coverage report.
 
@@ -247,7 +256,7 @@ Enter the incoming damage before the critical bonus. Leave **Incoming critical d
 
 With **Sorcery Ward** active, maximum hit and EHP start with one full barrier. Its capacity uses your Armour and Evasion before hit-specific adjustments. Only elemental hits draw from it unless Ceremonial Ablution extends it to physical and chaos hits. All covered damage types share that capacity. For combinations with companion redirection, PoBR assumes the barrier absorbs damage first. That ordering still needs an in-game check. The skill details show the recharge delay. PoBR does not simulate refills during combat.
 
-For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP includes the life still owed over four seconds. The chaos hit example shows that loss per second separately.
+For Grasping Wounds and Restraint, maximum hit measures immediate survival. EHP includes the life still owed over four seconds. For Phased Form, EHP includes the extra damage due after four seconds. **Effective HP before delayed damage** shows the same expected hit with only its immediate cost. Both EHP values include avoidance. The chaos hit example shows deferred life loss per second separately.
 
 For Mountain’s Teachings, enter the stacks held before the hit. An optional time since the last gain expires the whole stack. Armour and resistances apply before the small-hit limit. A mixed hit must qualify as a whole. The gain per enemy Power is a forecast at the current cap.
 
@@ -263,7 +272,7 @@ An enabled curse represents a target already affected after the cast delay. A cu
 
 A curse socketed in Blasphemy uses its own quality. Blasphemy’s effective level sets the aura penalty and added radius. A support such as Vitality applies once to the persistent host, even with multiple curses. A hand-cast curse cannot grant that bonus. Keep the aura enabled for a nearby target. Disable the group to evaluate a separate hand-cast copy.
 
-Each Glory skill has its own cost, storage limit and generation events. **Calcs** shows Glory per eligible event. For gains based on monster power, choose **Unique enemy** to include the skill's unique-monster penalty. **Banner planted** activates banner auras. A banner socketed in **Enduring Legacy** stays continuously active at that meta skill's reduced aura effect and area of effect without toggling **Banner planted**, and applies its scaled banner passive bonuses (such as resistances and life regeneration) while leaving unsocketed banners inactive. Defiance Banner grants more armour and evasion, plus increased movement speed. The reservation skill keeps its original ID and owns its granted banner and links. Old PoB2 banner Valour values no longer increase their effect.
+Each Glory skill has its own cost, storage limit and generation events. **Calcs** shows Glory per eligible event. For gains based on monster power, choose **Unique enemy** to include the skill's unique-monster penalty. **Banner planted** activates banner auras. A banner socketed in **Enduring Legacy** stays continuously active at that meta skill's reduced aura effect and area of effect without toggling **Banner planted**, and applies its scaled banner passive bonuses (such as resistances and life regeneration) while leaving unsocketed banners inactive. Each distinct active banner rounds its passive grants down before they stack. Only supports that modify the meta skill count toward its conditional level bonuses. A nearby companion receives the resistance bonuses of your Purity auras and sustained banners when **Companion in Presence** is enabled. A standalone planted copy of a socketed banner replaces its reduced magnitude and area for the same banner. Defiance Banner grants more armour and evasion, plus increased movement speed. The reservation skill keeps its original ID and owns its granted banner and links. Old PoB2 banner Valour values no longer increase their effect.
 
 For a banner that inflicts Exposure, also select **Enemy in banner radius**. For a linked Exposure support, enter the seconds since that skill triggered the matching ailment or warcry hit. Leave the timer blank if it never triggered. A timer cannot make a secondary hit inflict an ailment it cannot cause. Potent Exposure needs a source on the same skill. The strongest active Exposure per element affects hits, damaging ailments and minions. Enter negative percentages for manual Exposure. Set the exact enemy rarity for reduced Exposure effectiveness. The general **Enemy Rare / Unique** switch does not distinguish the two.
 
@@ -273,7 +282,7 @@ In **Config**, enter Frost Bomb pulses after the initial application (0 for the 
 
 ### Projectiles and critical hits
 
-**Projectile path** in **Config** describes one impact. Leave it unspecified if the route is unknown. To inspect the first hit, choose **Set previous hits** with zero prior pierces and chains. Set the fork and terrain switches only for events that already occurred. A regular chain requires a valid next target. The calculator rejects paths blocked by guaranteed piercing or forking. Extra projectiles change the launch count without assuming simultaneous hits on one enemy. For Sione’s Temper, enter Wildshards at the roll. A successful volley adds eight projectiles and spends every shard. Lightning Rod shares the beam’s chain budget. Its actual activations depend on the rods in range.
+**Projectile path** in **Config** describes one impact. Leave it unspecified if the route is unknown. To inspect the first hit, choose **Set previous hits** with zero prior pierces and chains. Set the fork and terrain switches only for events that already occurred. A regular chain requires a valid next target. The calculator rejects paths blocked by guaranteed piercing or forking. Extra projectiles change the launch count without assuming simultaneous hits on one enemy. For Volt, enter the distance moved while charging since the previous use. The skill spends the accumulated charge on use. For Sione’s Temper, enter Wildshards at the roll. A successful volley adds eight projectiles and spends every shard. Lightning Rod shares the beam’s chain budget. Its actual activations depend on the rods in range.
 
 A bonus after piercing applies once. A modifier per pierced enemy scales with the count before this impact. The preview sums those steps within each modifier and floors the resulting damage at zero. Each skill part uses its own projectile restrictions. For example, extra arrows increase Ice Shot's initial volley while its ice shards keep their fixed count.
 
@@ -324,6 +333,10 @@ Selecting a channelling skill activates linked Steadfast immediately. For Burgeo
 If your gloves remove all Rage at maximum, enter the amount just before the loss. Reaching the cap clears Rage even while the random charge is on cooldown. **Calcs** shows the grant per eligible event and its cooldown. The count excludes extra rolls and does not change the observed charges.
 
 ### Triggers, echoes and cooldowns
+
+For sustained channels, hit DPS describes the active channel. A cooldown limits how often the skill can start. It does not impose a delay between hits within a channel. For release channels without stages and with a minimum channel time, the hit rate assumes one hit per earliest release unless the skill specifies a separate hit interval. Periodic-hit skills report one active instance's hit interval independently of attack/cast speed or per-use repeats. Extra projectile or instance overlaps and time spent between channels depend on the encounter.
+
+For crossbow ammunition, the selected gem provides magazine capacity and reload modifiers. Its granted attack provides the hit and cost per shot. The sustained attack rate includes the expected reload time per consumed bolt.
 
 For a triggered attack or spell, enter **Observed triggers of this skill per second** in **Config**. Enter 0 for an idle skill. Without an observed or calculated rate, DPS stays incomplete. You can still inspect a single hit, including its Chill magnitude, Freeze buildup and chance to inflict ailments. For example, Thunderous Impact needs the number of landings that trigger it each second.
 

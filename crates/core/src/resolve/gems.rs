@@ -284,6 +284,13 @@ pub(crate) fn normalize_grant_host(build: &mut BuildSpec, pack: &GamePack) {
         return;
     };
     build.skill_parent = Some(host_id.clone());
+    if let Some((_, actor_level, _)) = &mut build.active_minion
+        && pack
+            .primary_skill_set(&grant_id)
+            .is_some_and(|s| has_ci(&s.skill_types, "CreatesMinion"))
+    {
+        *actor_level = u16::from(*level);
+    }
     build.skill_level = Some((grant_id, u16::from(*level)));
     build.skill_corrupted = *corrupted;
     let first_active = build
@@ -376,6 +383,21 @@ pub(super) fn route_grant(
     };
     b.active_buff_supports
         .retain(|(bf, sup)| bf != host || keep_meta_only(sup));
+    // A second support-granted hit can also claim a main-hit link. Its eligibility
+    // alone does not make that link a modifier of the non-hitting parent.
+    if owner.additional_granted_effects.is_empty() && owner.minion_skill_types.is_empty() {
+        let direct = super::grant_rpn_links(owner, links);
+        let (selected, conflict) = eval_actor_rpn(&b.active_skill_types, links, false);
+        for (i, claim) in applies.iter_mut().enumerate() {
+            if selected[i]
+                && !conflict[i]
+                && !direct[i]
+                && links[i].additional_granted_effects.is_empty()
+            {
+                *claim = false;
+            }
+        }
+    }
     if let Some(meta) = meta {
         let (mm, mc) = eval_actor_rpn(&meta.skill_types, links, false);
         for i in 0..links.len() {
@@ -499,6 +521,7 @@ impl Bonus {
         value: f64,
         skill: &Skill,
         support_count: usize,
+        require_match: bool,
     ) -> bool {
         if let Some(required) = super::other_supports_required(stat) {
             if support_count == required + 1 {
@@ -509,15 +532,26 @@ impl Bonus {
         let Some(kind) = registry.gem_selector(stat) else {
             return false;
         };
+        if require_match && kind != "quality" && !matches(kind, skill, false) {
+            return false;
+        }
         self.add(kind, value as i32, skill, false);
         true
+    }
+}
+
+fn matches_type(kind: &str, types: &[String]) -> bool {
+    if kind == "crossbow" {
+        has_ci(types, "CrossbowSkill") || has_ci(types, "CrossbowAmmoSkill")
+    } else {
+        has_ci(types, kind)
     }
 }
 
 fn matches(kind: &str, skill: &Skill, corrupted: bool) -> bool {
     let has = |tag: &str| {
         if skill.gem_tags.is_empty() || matches!(tag, "bow" | "crossbow") {
-            has_ci(&skill.skill_types, tag)
+            matches_type(tag, &skill.skill_types)
         } else {
             has_ci(&skill.gem_tags, tag)
         }
@@ -567,15 +601,26 @@ pub(super) struct Bonuses<'a> {
     other: BTreeMap<&'a str, (&'a Skill, Bonus)>,
 }
 
-fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'a Skill> {
+fn meta_support<'a>(pack: &'a GamePack, owner: &Skill) -> Option<&'a Skill> {
     let [id] = owner.additional_granted_effects.as_slice() else {
         return None;
     };
     let link = pack.primary_skill_set(id)?;
-    (has_ci(&owner.skill_types, "Meta")
-        && link.is_support
-        && eval_actor_rpn(&target.skill_types, &[link], false).0[0])
-        .then_some(link)
+    (has_ci(&owner.skill_types, "Meta") && link.is_support).then_some(link)
+}
+
+fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'a Skill> {
+    let link = meta_support(pack, owner)?;
+    eval_actor_rpn(&target.skill_types, &[link], false).0[0].then_some(link)
+}
+
+pub(crate) fn is_meta_trigger_host(pack: &GamePack, id: &str) -> bool {
+    let Some(owner) = pack.primary_skill_set(id) else {
+        return false;
+    };
+    has_ci(&owner.skill_types, "TriggersOtherSkill")
+        && meta_support(pack, owner)
+            .is_some_and(|link| has_ci(&link.added_skill_types, "Triggered"))
 }
 
 pub(super) fn meta_trigger_link<'a>(
@@ -726,6 +771,7 @@ impl<'a> ResolveCtx<'a> {
             self.unsup
                 .log0("trigger_group", &g.owner.0, "unknown_trigger_level");
             self.out.deals_no_damage = true;
+            self.out.trigger_energy = None;
             return;
         };
         let mut slots = super::collect_skill_slots(link, Some(support));
@@ -786,6 +832,31 @@ impl<'a> ResolveCtx<'a> {
         }
     }
 
+    // Imports repeat a meta group's links on its projections. Count each support
+    // once, and only if it can modify the reserving skill itself.
+    pub(super) fn apply_meta_supports(
+        &self,
+        bonuses: &mut Bonuses<'a>,
+        links: &BTreeMap<&str, super::BuffLinks<'a>>,
+    ) {
+        let mut groups = BTreeMap::<_, super::BuffLinks>::new();
+        for (child, (host, _)) in &self.out.meta_links {
+            if let Some(supports) = links.get(child.as_str())
+                && is_meta_aura_link(self.pack, host, child)
+            {
+                groups.entry(host.as_str()).or_default().extend(supports);
+            }
+        }
+        for (host, supports) in groups {
+            let Some((owner, bonus)) = bonuses.other.get_mut(host) else {
+                continue;
+            };
+            let sets: Vec<_> = supports.into_values().collect();
+            let (eligible, _) = eval_actor_rpn(&owner.skill_types, &sets, false);
+            *bonus = self.preview_buff_gem(owner, &sets, &eligible, &[], Some(*bonus));
+        }
+    }
+
     pub(super) fn gem_bonuses(&mut self) -> Bonuses<'a> {
         let (b, pack) = (&mut *self.out, self.pack);
         let active = b
@@ -813,6 +884,8 @@ impl<'a> ResolveCtx<'a> {
         if active.is_none() && !minion && bonuses.other.is_empty() {
             return bonuses;
         }
+        let active_owns_buff_corruption =
+            !b.is_detached_from_meta() && !self.superseded_main_banner;
         let mut apply = |packet: &mut SourcePacket, link: bool| {
             let id = &packet.instance_id.0;
             let target = b.packet_targets.get(id).copied().unwrap_or_default();
@@ -857,7 +930,7 @@ impl<'a> ResolveCtx<'a> {
                         Some(s) => matches(kind, s, b.skill_corrupted),
                         None => {
                             matches!(kind, "all" | "minion")
-                                || has_ci(&b.active_minion_skill_types, kind)
+                                || matches_type(kind, &b.active_minion_skill_types)
                         }
                     };
                     if matched {
@@ -866,7 +939,9 @@ impl<'a> ResolveCtx<'a> {
                 }
                 if global {
                     for (id, (set, bonus)) in &mut bonuses.other {
-                        let corrupted = if active.is_some_and(|s| s.effect_id == *id) {
+                        let corrupted = if active_owns_buff_corruption
+                            && active.is_some_and(|s| s.effect_id == *id)
+                        {
                             b.skill_corrupted
                         } else {
                             b.corrupted_buffs.contains(*id)

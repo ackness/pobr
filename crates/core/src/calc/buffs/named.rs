@@ -298,9 +298,20 @@ pub(in crate::calc) fn inject_actor_buffs(
             &[C::OverflowingChalice.into()],
         );
     }
-    inject_persistent_buffs(mods, buffs);
+    if mods.contains(K::Flag(F::SandsOfTime)) {
+        let (speed, area) = crate::plugins::sands_of_time(snap.var(V::SecondsSinceSandsOfTime));
+        push_all(
+            mods,
+            &[
+                (TS::Player, K::Speed, M::Inc, T::NONE, speed),
+                (TS::Player, K::AreaOfEffect, M::Inc, T::NONE, area),
+            ],
+            &[],
+        );
+    }
+    inject_persistent_buffs(mods, buffs, snap);
 
-    let (has_valour, has_dance, has_fear, glory_rate, has_puppet) = {
+    let (has_valour, has_dance, has_fear, glory_rate, has_puppet, has_defiler) = {
         let p = mods.view(TS::Player, snap);
         (
             p.base(K::StackGain(V::ValourStacks), T::NONE) > 0.
@@ -309,6 +320,8 @@ pub(in crate::calc) fn inject_actor_buffs(
             p.base(K::StackGain(V::FearIncarnateStacks), T::NONE) > 0.,
             p.base(K::GloryConsumedAttackPct, T::ATTACK).max(0.),
             has_puppet_consumer && p.base(K::StackGain(V::PuppetMasterStacks), T::NONE) > 0.,
+            p.base(K::StackInterval(V::DefilerStacks), T::NONE) > 0.
+                || p.base(K::StackGain(V::DefilerStacks), T::NONE) > 0.,
         )
     };
     if has_valour {
@@ -371,10 +384,26 @@ pub(in crate::calc) fn inject_actor_buffs(
             ],
         );
     }
+    if has_defiler {
+        // `KeywordPopups[Defiler]`: having any amount of Defiler grants 10% more Physical Spell
+        // damage (scaled by `bones_buff_effect_+%`, independent of stack count).
+        push_all(
+            mods,
+            &[(TS::Player, K::Damage, M::More, T::SPELL | T::PHYS, 10.)],
+            &[
+                Tag::at_least(V::DefilerStacks, 1.),
+                Tag::BuffGrant(SR::DefilerEffect),
+            ],
+        );
+    }
     inject_adaptation(mods, snap, gate);
 }
 
-fn inject_persistent_buffs(mods: &mut super::ModStore, buffs: &[super::BuffInput]) {
+fn inject_persistent_buffs(
+    mods: &mut super::ModStore,
+    buffs: &[super::BuffInput],
+    snap: &super::StatSnapshot,
+) {
     for buff in buffs {
         if let Some([per_sec, max_seconds, cull_threshold]) = buff.attrition {
             let max_s = max_seconds.max(0.);
@@ -423,6 +452,34 @@ fn inject_persistent_buffs(mods: &mut super::ModStore, buffs: &[super::BuffInput
             );
         }
     }
+    // The strongest active source wins. A lower-tier buff can expire sooner.
+    let sources = buffs.iter().filter_map(|b| b.local.mysticism);
+    let lingering = sources
+        .clone()
+        .filter(|&(_, time)| snap.within(V::SecondsSinceLeavingFullEs, time));
+    let full = [C::OnFullEs.into()];
+    let after = [
+        Tag::Cond(C::OnFullEs, true),
+        Tag::StatThresh {
+            stat: SR::MaxEs,
+            op: crate::CmpOp::Gt,
+            val: 0.,
+        },
+    ];
+    for (bonus, tags) in [
+        (sources.map(|x| x.0).reduce(f64::max), full.as_slice()),
+        (lingering.map(|x| x.0).reduce(f64::max), after.as_slice()),
+    ] {
+        let Some(more_spell) = bonus else { continue };
+        push_all(
+            mods,
+            &[
+                (TS::Player, K::Damage, M::More, T::SPELL, more_spell),
+                (TS::Player, K::Flag(F::SpellsCostEs), M::Flag, T::SPELL, 1.),
+            ],
+            tags,
+        );
+    }
 }
 
 impl super::StatSnapshot {
@@ -433,11 +490,56 @@ impl super::StatSnapshot {
         active_key: &'static str,
         max_key: &'static str,
     ) -> f64 {
-        let stacks = self.var(var).floor().clamp(0., cap);
+        let raw = self.var(var);
+        let stacks = if raw.is_finite() {
+            raw.floor().clamp(0., cap)
+        } else {
+            0.
+        };
         self.vars.insert(var, stacks);
         self.skill_use
             .extend([(active_key.into(), stacks), (max_key.into(), cap)]);
         stacks
+    }
+
+    fn settle_defiler(&mut self, mods: &super::ModStore) {
+        let (interval, gain, loss, cap, effect) = {
+            let p = mods.view(TS::Player, self);
+            (
+                p.base(K::StackInterval(V::DefilerStacks), T::NONE),
+                p.base(K::StackGain(V::DefilerStacks), T::NONE),
+                p.base(K::StackLoss(V::DefilerStacks), T::NONE),
+                // `KeywordPopups[Defiler]`: base maximum is 10 Defiler.
+                p.eval(K::StackLimit(V::DefilerStacks), T::NONE, 10.)
+                    .floor()
+                    .max(0.),
+                p.mult(K::BuffEffect, T::DEFILER).max(0.),
+            )
+        };
+        if interval > 0. || gain > 0. {
+            self.defiler_effect = effect;
+            self.clamp_stacks(
+                V::DefilerStacks,
+                cap,
+                "defiler_stacks",
+                "max_defiler_stacks",
+            );
+            if effect != 1. {
+                self.skill_use
+                    .insert("defiler_effect_mult".into(), 100. * effect);
+            }
+            if interval > 0. {
+                self.skill_use
+                    .insert("defiler_corpse_interval_seconds".into(), 3.);
+            }
+        } else {
+            self.vars.remove(&V::DefilerStacks);
+            self.defiler_effect = 0.;
+        }
+        if loss > 0. {
+            self.skill_use
+                .insert("defiler_lost_on_physical_hit".into(), loss);
+        }
     }
 
     fn settle_gladiator_stances(&mut self, mods: &super::ModStore, buff_dur: f64) {
@@ -686,7 +788,7 @@ impl super::StatSnapshot {
                 .insert("fear_incarnate_duration_seconds".into(), 10. * buff_dur);
         }
 
-        let (pm_chance, pm_cap, pm_effect) = {
+        let (pm_chance, pm_cap, pm_effect, pm_dur) = {
             let p = mods.view(TS::Player, self);
             (
                 p.base(K::StackGain(V::PuppetMasterStacks), T::NONE),
@@ -694,10 +796,11 @@ impl super::StatSnapshot {
                     .floor()
                     .max(0.),
                 p.mult(K::PuppetMasterEffect, T::NONE).max(0.),
+                p.mult(K::PuppetMasterDuration, T::NONE).max(0.),
             )
         };
         if has_puppet_consumer && pm_chance > 0. {
-            // Baseline Puppet Master cap is 5 stacks (`BD[1261]`, `virtual_max_puppet_master_stacks`).
+            // Baseline Puppet Master cap is 5 stacks (`BD[1261]`); each stack lasts 8s independently.
             self.puppet_master_effect = pm_effect;
             self.clamp_stacks(
                 V::PuppetMasterStacks,
@@ -711,7 +814,19 @@ impl super::StatSnapshot {
             }
             self.skill_use
                 .insert("puppet_master_on_command_pct".into(), pm_chance);
+            self.skill_use.insert(
+                "puppet_master_duration_seconds".into(),
+                8. * pm_dur * buff_dur,
+            );
         }
+        if mods.view(TS::Player, self).flag(F::SandsOfTime, T::NONE) {
+            let (speed, area) = crate::plugins::sands_of_time(self.var(V::SecondsSinceSandsOfTime));
+            self.skill_use.extend([
+                ("sands_of_time_skill_speed_pct".into(), speed),
+                ("sands_of_time_area_of_effect_pct".into(), area),
+            ]);
+        }
+        self.settle_defiler(mods);
         self.settle_adaptation(mods);
     }
 }

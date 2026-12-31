@@ -3,7 +3,7 @@ import type { BuildDocument } from "./buildExchange";
 import type {
   BatchEvalResult, BuildDiffReport, CandidatePlanReport, CatalogItem, CatalogKind, CatalogPage,
   CatalogQuery, CharmEvent, DiagnoseReport, DiagnosticFinding, EvalReport, ImportedBuild as SdkImport,
-  InspectReport, MetricDelta, MetricId, PlannerExport, ProjectilePath, SkillDetailReport,
+  InspectReport, MetricDelta, MetricId, ParsedSkillGroup, PlannerExport, ProjectilePath, SkillDetailReport,
   SkillLevelSummary, SlotKind, SourceSlot, TargetRef, TreeRequest, TreeResult, UnsupportedEntry,
   WhatIfReport,
 } from "../../../packages/sdk/src/index";
@@ -191,6 +191,14 @@ export interface WeaponSpec {
 
 export type ArmourOverride = [SlotKind, string, [number, number, number, number], ward?: number, quality?: number];
 
+export interface StandaloneBannerSpec {
+  level: number;
+  quality?: number;
+  corrupted?: boolean;
+  supports?: string[];
+  group_actives?: string[];
+}
+
 export interface BuildSpec {
   level: number;
   class_name?: string;
@@ -219,6 +227,7 @@ export interface BuildSpec {
   socketed_skills?: string[];
   socketed_supports?: string[];
   meta_links?: Record<string, [string, number]>;
+  standalone_banners?: string[] | Record<string, StandaloneBannerSpec>;
   trigger_group?: { owner: [string, number]; quality: number; others: [string, number][] };
   skill_nodes?: Record<string, number>;
   skill_parent?: string;
@@ -236,6 +245,7 @@ export interface BuildSpec {
   active_buff_qualities?: Array<[string, number]>;
   active_buff_supports?: Array<[string, string]>;
   buff_group_actives?: Record<string, string[]>;
+  duplicate_buff_groups?: Record<string, Array<[number, ParsedSkillGroup]>>;
   active_minion?: [string, number, number] | null;
   squire_weapons?: WeaponSpec[];
   has_squire?: boolean;
@@ -362,6 +372,7 @@ export interface HealthResponse {
   wasm_bound?: boolean;
   status: string;
   runtime: string;
+  core_version?: string;
   pack?: string;
   locale?: string;
 }

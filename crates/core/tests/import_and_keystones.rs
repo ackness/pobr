@@ -230,6 +230,36 @@ fn keystones_ci_eb_ir_mom_and_zero_flag_semantics() {
 }
 
 #[test]
+fn name_only_armour_uses_local_rolls_before_filling_missing_defences() {
+    let data = imports();
+    let roll = item_roll(
+        "RARE",
+        &[
+            "Test",
+            "Runeforged Sacrificial Regalia",
+            "Quality: +20%",
+            "Evasion: 979",
+            "Energy Shield: 303",
+        ],
+        &[
+            "+150 to Evasion Rating",
+            "+47 to maximum Energy Shield",
+            "105% increased Armour, Evasion and Energy Shield",
+        ],
+    );
+    let gear = gear_xml(&[("Body Armour", &roll)]);
+    let b = data.build(&build_xml(90, "Warrior", &[&gear]));
+    assert!(
+        b.equipped_bases[0]
+            .1
+            .ends_with("FourBodyStrDexInt2Verisium3")
+    );
+    let r = data.eval(b, &[Armour, MaxEs]);
+    approx(r.metrics[&Armour], 0.);
+    approx(r.metrics[&MaxEs], 303.);
+}
+
+#[test]
 fn import_respects_active_sets_no_double_implicit_and_unequip_unallocate_cleanup() {
     let data = imports();
     let id = "Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSwordVerisium3c";
@@ -380,6 +410,32 @@ Implicits: 0
     let rc = data.eval(imp.build, &[FireRes]);
     // 40 * 1.20 = 48 (scaled by Xoph's) + 10 ({unscalable}) = 58.
     approx(rc.metrics[&FireRes], 58.0);
+    for (quality, tag, expected) in [
+        (33, "minion,gem", 3.),
+        (34, "minion,gem", 4.),
+        (40, "gem", 3.),
+    ] {
+        let amulet = item_roll(
+            "RARE",
+            &[
+                "Test",
+                "Solar Amulet",
+                "Catalyst: Necrotic",
+                &format!("CatalystQuality: {quality}"),
+            ],
+            &[&format!(
+                "{{tags:{tag}}}{{suffix}}+3 to Level of all Minion Skills"
+            )],
+        );
+        let build = data.gear(&[("Amulet", &amulet)]);
+        let level = build
+            .packets
+            .iter()
+            .flat_map(|p| &p.slots)
+            .find(|s| s.stat_id == "minion_skill_gem_level_+")
+            .unwrap();
+        approx(level.value, expected);
+    }
     let scale = "{tags:physical}{suffix}15% increased Explicit Physical Modifier magnitudes";
     let flat = "{tags:physical_damage,physical}{prefix}{fractured}Adds 29 to 42 Physical Damage";
     for [first, second] in [[scale, flat], [flat, scale]] {
@@ -603,6 +659,56 @@ fn wrapped_rolls_preserve_rune_tags_affix_scaling_and_incomplete_lines() {
     ] {
         assert_eq!(sorted(middle).summary.unmatched_item_lines, 2);
     }
+}
+
+#[test]
+fn pob_item_braced_tags_are_matched_case_insensitively() {
+    let data = imports();
+    let ring = [
+        "Rarity: RARE",
+        "Case Ring",
+        "Sapphire Ring",
+        "Catalyst: Flesh",
+        "CatalystQuality: 20",
+        "Variant: One",
+        "Variant: Two",
+        "Selected Variant: 1",
+        "Implicits: 1",
+        "{Implicit}{Prefix}{ range : 0 }+(20-30)% to Cold Resistance",
+        "{Tags:Resource,Life}{Prefix}{Range: 1}+(50-70) to maximum Life",
+        "{Suffix}+20% to Fire Resistance",
+        "{Variant:2}+(100-200) to maximum Mana",
+        "{Variant:1}{Range:1}{Range:0}+(10-20) to Strength",
+        "{Prefix}{Unscalable}+40 to Dexterity",
+        "50% increased Effect of Prefixes",
+        "50% increased Effect of Suffixes",
+    ]
+    .join("\n");
+    let doc = data.gear_import(&[("Ring 1", &ring)]);
+    assert_eq!(doc.summary.unmatched_item_lines, 0);
+    let b = &doc.build;
+
+    // { range : 0 } resolves to 20 (not midpoint 25), and {Implicit} suppresses {Prefix} scaling.
+    assert_item_stat(b, 1, "base_cold_damage_resistance_%", 20.);
+    // {Range: 1} resolves to 70, scaled by Flesh Catalyst (+20%) + Prefix Effect (+50%) = +70% -> 119.
+    assert_item_stat(b, 1, "base_maximum_life", 119.);
+    let life = b
+        .packets
+        .iter()
+        .find(|p| p.slots.iter().any(|s| s.stat_id == "base_maximum_life"))
+        .unwrap();
+    assert_eq!(life.provenance.mod_tags.as_deref(), Some("resource,life"));
+    // {Suffix} scales by +50% Suffix Effect -> 30.
+    assert_item_stat(b, 1, "base_fire_damage_resistance_%", 30.);
+    // {Variant:2} is filtered out when Selected Variant is 1.
+    assert!(
+        stat_sources(b, "base_maximum_mana").next().is_none(),
+        "unselected {{Variant:2}} line must be excluded"
+    );
+    // {Variant:1} is kept and duplicate {Range:1}{Range:0} takes the last range (0 -> 10).
+    assert_item_stat(b, 1, "additional_strength", 10.);
+    // {Unscalable} prevents Prefix Effect from scaling +40 Dexterity.
+    assert_item_stat(b, 1, "additional_dexterity", 40.);
 }
 
 #[test]
@@ -1268,17 +1374,50 @@ Allocates MissingNotable";
     assert_rejected_stat(&rep, "unknown_base_item", "Imaginary Jewel");
     assert_rejected_stat(&rep, "missing_gem_skill_id", "SupportMissing");
 
-    // Persistent minion buffs follow the same coverage rule.
-    for buff_id in ["SacrificePlayer", "GrimFeastPlayer"] {
-        let xml = indented_skills(&[&bolt, &gem_xml(buff_id, 20)]);
-        let build = data.build(&xml);
-        assert!(
-            build.active_buffs.iter().any(|(id, _)| id == buff_id),
-            "{buff_id} must be imported into active_buffs"
-        );
-        let rep = eval_dps(build);
-        assert_reason(&rep, "unmodeled_buff_stat");
-    }
+    // Persistent minion buffs import into `active_buffs`: Sacrifice fails closed without a
+    // reviving minion, while Grim Feast settles its native remnant parameters.
+    let sac_xml = indented_skills(&[&bolt, &gem_xml("SacrificePlayer", 20)]);
+    let sac_build = data.build(&sac_xml);
+    assert!(
+        sac_build
+            .active_buffs
+            .iter()
+            .any(|(id, _)| id == "SacrificePlayer"),
+        "SacrificePlayer must be imported into active_buffs"
+    );
+    assert_rejected_stat(
+        &eval_dps(sac_build),
+        "unexecuted_mod_key",
+        "harvester_minion_resummon_speed_+%_final",
+    );
+
+    let spectre = indented_skills(&[
+        &bolt,
+        &gem_xml("SacrificePlayer", 20),
+        &gem_xml("SummonSpectrePlayer", 20),
+    ]);
+    let timer = checked(eval_dps(data.build(&spectre)));
+    approx(timer.skill_use["minion_first_revive"], 8. / 0.6);
+    approx(timer.metrics[&CombinedDps], BOLT_DPS);
+
+    let grim_xml = indented_skills(&[&bolt, &gem_xml("GrimFeastPlayer", 20)]);
+    let grim_build = data.build(&grim_xml);
+    assert!(
+        grim_build
+            .active_buffs
+            .iter()
+            .any(|(id, _)| id == "GrimFeastPlayer"),
+        "GrimFeastPlayer must be imported into active_buffs"
+    );
+    let grim_rep = checked(eval_dps(grim_build));
+    approx(
+        grim_rep.buff_stats["GrimFeastPlayer"]["grim_remnant_life_stored_pct"],
+        35.0,
+    );
+    approx(
+        grim_rep.buff_stats["GrimFeastPlayer"]["grim_remnant_max_life_stored"],
+        66124.0,
+    );
 
     // Valid XML whitespace (`\n`, `\t`) inside `<Gem\n ...>` must never skip gems.
     let xml_nl_missing = bolt_with("<Gem\n\tnameSpec=\"SupportMissing\" enabled=\"true\"/>");
@@ -2032,10 +2171,66 @@ fn gem_tags_and_corruption_follow_the_owner_and_level_only_once() {
 }
 
 #[test]
+fn target_weakness_and_presence_speed_are_independent_config_inputs() {
+    for (open, nearby, hit, aps) in [
+        (false, true, 100., 1.4),
+        (true, false, 150., 1.),
+        (true, true, 150., 1.4),
+    ] {
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="80" className="Witch"/><Config>
+            <Input name="enemyIsBoss" string="Pinnacle"/>
+            <Input name="conditionEnemyHasOpenWeakness" boolean="{open}"/>
+            <Input name="conditionOpenWeaknessEnemyPresence" boolean="{nearby}"/>
+        </Config></PathOfBuilding2>"#
+        );
+        let mut b = physical(100.);
+        b.scenario = import_without_pack(&xml).build.scenario;
+        add_passives(
+            &mut b,
+            "weakness",
+            &[
+                ("bloodlust_reveal_weakness", 1.),
+                ("damage_+%_final_against_bloodlusting_enemies", 25.),
+                ("movement_speed_+%_against_bloodlusting_enemies", 20.),
+                ("skill_speed_+%_against_bloodlusting_enemies", 40.),
+            ],
+        );
+        assert_values(
+            b.clone(),
+            [
+                (MainHandAvgHit, hit),
+                (CombinedAps, aps),
+                (MovementSpeed, if nearby { 120. } else { 100. }),
+            ],
+        );
+        b.scenario.conditions.remove(&ConditionKey::EnemyUnique);
+        assert_values(b, [(MainHandAvgHit, hit)]);
+    }
+    let mut inflicted = physical(100.);
+    activate(&mut inflicted, ConditionKey::EnemyHasOpenWeakness);
+    assert_values(inflicted, [(MainHandAvgHit, 120.)]);
+    let mut reveal = physical(100.);
+    add_stat(&mut reveal, "reveal", "bloodlust_reveal_weakness", 1.);
+    for rare in [false, true] {
+        if rare {
+            activate(&mut reveal, ConditionKey::EnemyRare);
+        }
+        let r = assert_values(reveal.clone(), [(MainHandAvgHit, 100.)]);
+        assert_eq!(
+            r.relevant_conditions
+                .contains(&ConditionKey::EnemyHasOpenWeakness),
+            rare
+        );
+    }
+}
+
+#[test]
 fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
     let bad = r#"<PathOfBuilding2><Build level="80" className="Witch"/><Config>
         <Input name="conditionLowMana" boolean="true"/>
         <Input name="multiplierCurrentManaPercentage" number="101"/>
+        <Input name="enemyColdPen" number="-1"/><Placeholder name="enemyColdPen" number="3"/>
         <Input name="usePowerCharges" boolean="true"/>
         <Input name="overridePowerCharges" number="1"/><Input name="overridePowerCharges" number="2"/>
         <Input name="useFrenzyCharges" boolean="false"/><Input name="overrideFrenzyCharges" number="3"/>
@@ -2047,6 +2242,11 @@ fn ambiguous_config_does_not_grant_maximum_charges_or_full_mana() {
             && has_import_issue(&b, "duplicate_config_input")
     );
     assert!(b.scenario.conditions.contains(&ConditionKey::OnLowMana));
+    assert!(
+        !b.scenario
+            .vars
+            .contains_key(&ScenarioVar::EnemyColdPenetration)
+    );
     assert_eq!(b.use_max_charges, [false; 3]);
     for v in [
         ScenarioVar::MissingManaPct,
@@ -2079,6 +2279,9 @@ Implicits: 0
     <Gem skillId="SupportAcrimonyPlayer" level="2"/></Skill>
     <Skill><Gem skillId="HeraldOfAshPlayer" level="16" quality="7"/></Skill></Skills>
     <Config><Input name="enemyArmour" number="3000"/><Input name="conditionMoving" boolean="true"/>
+    <Placeholder name="enemyFirePen" number="3"/><Input name="enemyColdPen" number="5"/>
+    <Input name="conditionBeenHitRecently" boolean="false"/>
+    <Placeholder name="enemyColdPen" number="3"/><Input name="enemyLightningPen" number="0"/>
     <Input name="conditionTriggeredSkillRecently" boolean="true"/>
     <Input name="conditionBlockedAttackRecently" boolean="true"/>
     <Input name="conditionEnemyArmourBroken" boolean="true"/><Input name="multiplierArmourBreak" number="75"/>
@@ -2107,6 +2310,7 @@ Implicits: 0
     let sc = &reimported.build.scenario;
     assert!(sc.conditions.contains(&ConditionKey::EnemyArmourBroken));
     assert!(sc.conditions.contains(&ConditionKey::BlockedRecently));
+    assert!(sc.conditions.contains(&ConditionKey::NotHitRecently));
     assert_eq!(sc.vars[&ScenarioVar::EnemyArmourRemoved], 75.);
     for b in [&build, &reimported.build] {
         approx(b.base_evasion, 7.);
@@ -2124,6 +2328,9 @@ Implicits: 0
         assert_eq!(b.use_max_charges, [false, false, true]);
         for (k, v) in [
             (ScenarioVar::MissingManaPct, 36.5),
+            (ScenarioVar::EnemyFirePenetration, 3.),
+            (ScenarioVar::EnemyColdPenetration, 5.),
+            (ScenarioVar::EnemyLightningPenetration, 0.),
             (ScenarioVar::ReservedNightguard, 120.),
             (ScenarioVar::Combo, 0.),
             (ScenarioVar::ChannellingSeconds, 1.5),
@@ -2180,6 +2387,69 @@ Implicits: 0
     assert!(decoded.raw_items.contains(&raw[2]));
     let copy = data.code(&code).build;
     assert_eq!(copy, build);
+    let mut b_false = data.build(
+        r#"<PathOfBuilding2><Build level="90" className="Witch"/><Config activeConfigSet="1"><ConfigSet id="1">
+            <Input name="conditionBeenHitRecently" boolean="false"/>
+            <Input name="conditionCritRecently" boolean="false"/>
+            <Input name="conditionCastSpellRecently" boolean="false"/>
+            <Input name="conditionDodgeRolledRecently" boolean="false"/>
+        </ConfigSet></Config></PathOfBuilding2>"#,
+    );
+    for (pos, neg) in [
+        (ConditionKey::BeenHitRecently, ConditionKey::NotHitRecently),
+        (ConditionKey::CritRecently, ConditionKey::NotCritRecently),
+        (
+            ConditionKey::CastSpellRecently,
+            ConditionKey::NotCastSpellRecently,
+        ),
+        (
+            ConditionKey::DodgeRolledRecently,
+            ConditionKey::NotDodgeRolledRecently,
+        ),
+    ] {
+        assert!(b_false.scenario.conditions.contains(&neg));
+        assert!(!b_false.scenario.conditions.contains(&pos));
+    }
+    let rt_false = data.code(&data.export(BuildDocument {
+        build: b_false.clone(),
+        meta: Default::default(),
+    }));
+    assert!(!rt_false.meta.expect("meta").has_native_inputs);
+    assert!(rt_false.build.import_unsupported.is_empty());
+    assert_eq!(
+        rt_false.build.scenario.conditions,
+        b_false.scenario.conditions
+    );
+
+    // Absent keys stay unset; positive + negative conflict exports boolean="true" cleanly without duplicates.
+    let absent = data.build(
+        r#"<PathOfBuilding2><Build level="90" className="Witch"/><Config activeConfigSet="1"><ConfigSet id="1"/></Config></PathOfBuilding2>"#,
+    );
+    for c in [
+        ConditionKey::NotHitRecently,
+        ConditionKey::BeenHitRecently,
+        ConditionKey::NotCritRecently,
+        ConditionKey::CritRecently,
+        ConditionKey::NotCastSpellRecently,
+        ConditionKey::CastSpellRecently,
+        ConditionKey::NotDodgeRolledRecently,
+        ConditionKey::DodgeRolledRecently,
+    ] {
+        assert!(!absent.scenario.conditions.contains(&c));
+    }
+    b_false.scenario.conditions.extend([
+        ConditionKey::BeenHitRecently,
+        ConditionKey::CritRecently,
+        ConditionKey::CastSpellRecently,
+        ConditionKey::DodgeRolledRecently,
+    ]);
+    let conflict_code = data.export(BuildDocument {
+        build: b_false,
+        meta: Default::default(),
+    });
+    let conflict_rt = data.code(&conflict_code);
+    assert!(conflict_rt.build.import_unsupported.is_empty());
+
     let metrics = [MaxLife, MaxMana, CombinedDps, FireRes];
     let eval = |b| data.eval(b, &metrics).metrics;
     let expected = eval(build);
@@ -2243,6 +2513,74 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     let r = data.eval(extended, &[PoisonDps]);
     approx(r.skill_use["poison_duration_seconds"], 4. * 2.2 * 0.9);
 
+    // Crossbow ammo gems store stat set selection on their granted attack effect.
+    let xbow = item_roll("NORMAL", &["Makeshift Crossbow"], &[]);
+    let xbow_gear = gear_xml(&[("Weapon 1", &xbow)]);
+    let ammo_xml = |children: &str| {
+        format!(
+            r#"<Gem skillId="FragmentationRoundsAmmoPlayer" level="20" quality="20" enabled="true" statSetIndex="nil">{children}</Gem>"#
+        )
+    };
+    let ammo_set1 = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(
+            r#"<StatSetIndex grantedEffect="FragmentationRoundsAmmoPlayer" index="1"/>
+               <StatSetIndex grantedEffect="FragmentationRoundsPlayer" index="2"/>"#,
+        ),
+        &xbow_gear,
+    )
+    .build;
+    assert_eq!(
+        ammo_set1.skill_level,
+        Some(level_20("FragmentationRoundsAmmoPlayer"))
+    );
+    assert_eq!(ammo_set1.skill_set_index, 1);
+    let ammo_set0 = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(r#"<StatSetIndex grantedEffect="Unrelated" index="2"/>"#),
+        &xbow_gear,
+    )
+    .build;
+    assert_eq!(ammo_set0.skill_set_index, 0);
+    let shot_only = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(r#"<StatSetIndex grantedEffect="FragmentationRoundsPlayer" index="2"/>"#),
+        &xbow_gear,
+    )
+    .build;
+    assert_eq!(shot_only.skill_set_index, 1);
+    let rep_set1 = data.eval(ammo_set1, &[MainHandAvgHit, CombinedDps]);
+    let rep_set0 = data.eval(ammo_set0, &[MainHandAvgHit, CombinedDps]);
+    assert!(rep_set1.metrics[&MainHandAvgHit] > rep_set0.metrics[&MainHandAvgHit] * 10.);
+    approx(
+        rep_set1.skill_use["mana_cost"],
+        rep_set0.skill_use["mana_cost"],
+    );
+    let bad_set = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(r#"<StatSetIndex grantedEffect="FragmentationRoundsPlayer" index="9"/>"#),
+        &xbow_gear,
+    )
+    .build;
+    assert_eq!(bad_set.skill_set_index, 8);
+    let rep_bad = data.eval(bad_set, &[MainHandAvgHit, CombinedDps]);
+    assert_reason(&rep_bad, "unknown_skill_set_index");
+    approx(rep_bad.metrics[&CombinedDps], 0.);
+    let invalid_set = select_skill(
+        "Mercenary",
+        1,
+        &ammo_xml(r#"<StatSetIndex grantedEffect="FragmentationRoundsPlayer" index="0"/>"#),
+        &xbow_gear,
+    )
+    .build;
+    let rep_invalid = data.eval(invalid_set, &[MainHandAvgHit, CombinedDps]);
+    assert_reason(&rep_invalid, "invalid_skill_set_index");
+    approx(rep_invalid.metrics[&CombinedDps], 0.);
+
     // Despair stays active while its granted explosion triggers twice per 250 ms.
     let despair = |main, support: &str| {
         let gems = supported_gems("DespairPlayer", Some(20), support);
@@ -2287,6 +2625,28 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
     let hit = run(boosted).metrics[&MainHandAvgHit];
     assert!(hit > base_hit);
     approx(hit, run(higher).metrics[&MainHandAvgHit]);
+    let mut shared_hit = triggered.clone();
+    link_main_support(&mut shared_hit, "SupportImpendingDoomTwoPlayer");
+    link_main_support(&mut shared_hit, "SupportWitheringTouchPlayer");
+    shared_hit.scenario.enemy_ailment_threshold = Some(1000.);
+    let hits = run(shared_hit);
+    assert_rejected_stat(
+        &hits,
+        "complex_mechanic",
+        "trigger_doom_blast_when_curse_is_removed",
+    );
+    assert!(
+        hits.coverage_gate.unsupported.is_empty(),
+        "{:?}",
+        hits.coverage_gate
+    );
+    approx(hits.skill_use["wither_duration_seconds"], 4.);
+    approx(
+        hits.skill_use["expected_wither_per_hit"],
+        base_hit * 1.75 / 1000.,
+    );
+    approx(hits.buff_stats["DespairPlayer"]["duration_mult"], 40.);
+
     let mut sibling = triggered.clone();
     sibling.skill_level = Some(level_20("DoomBlastPlayerTwo"));
     link_main_support(&mut sibling, "SupportImpendingDoomTwoPlayer");
@@ -2685,6 +3045,36 @@ fn wave4_mystic_attunement_arcane_archery_phylactery_and_timelost_radius_effect(
     }
     let tailwind = build.scenario.vars.get(&ScenarioVar::TailwindStacks);
     approx(tailwind.copied().unwrap_or(0.0), 8.0);
+}
+
+#[test]
+fn item_grant_masks_follow_allocated_jewel_sockets_and_exclude_squire_slots() {
+    let xml = r#"<PathOfBuilding2><Build level="80" mainSocketGroup="1" className="Warrior"/>
+    <Skills>
+      <Skill><Gem skillId="Main"/></Skill>
+      <Skill source="Item:1:Unallocated"><Gem skillId="Unused"/></Skill>
+      <Skill source="Item:2:Swap"><Gem skillId="Swap"/></Skill>
+      <Skill source="Item:3:Shared"><Gem skillId="Shared"/></Skill>
+      <Skill source="Item:4:Squire"><Gem skillId="SquireOnly"/></Skill>
+      <Skill set2="false" source="Item:5:Third"><Gem skillId="Third"/></Skill>
+    </Skills>
+    <Tree><Spec nodes="22,33,44"><WeaponSet2 nodes="22"/><WeaponSet3 nodes="33"/>
+      <Sockets><Socket nodeId="11" itemId="1"/><Socket nodeId="22" itemId="2"/></Sockets>
+    </Spec></Tree>
+    <Items activeItemSet="1">
+      <Item id="1">Ruby</Item><Item id="2">Ruby</Item><Item id="3">Ruby</Item>
+      <Item id="4">Sword</Item><Item id="5">Ruby</Item>
+      <ItemSet id="1">
+        <Slot name="Jewel 44" itemId="3"/><Slot name="Squire Weapon 1" itemId="4"/>
+        <Slot name="Jewel 33" itemId="5"/>
+      </ItemSet>
+    </Items></PathOfBuilding2>"#;
+    let groups = import_without_pack(xml).meta.unwrap().skill_groups;
+    assert_eq!(groups[1].sets, Some([false; 3]));
+    assert_eq!(groups[2].sets, Some([false, true, false]));
+    assert_eq!(groups[3].sets, Some([true; 3]));
+    assert_eq!(groups[4].sets, Some([false; 3]));
+    assert_eq!(groups[5].sets, Some([false; 3]));
 }
 
 #[test]
@@ -3890,6 +4280,10 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
     };
     let mut b = data.gear(&[("Weapon 2", raw)]);
     check(b.clone(), "missing_sceptre_spirit");
+    let zero = raw.replace("50% increased", "100% reduced");
+    let mut zero_header = data.gear(&[("Weapon 1", &zero)]);
+    add_passives(&mut zero_header, "other", &global);
+    assert_pack_values(&data.pack, zero_header, [(Spirit, 120.)]);
     let values = [("base_spirit", 115.), ("base_spirit", 150.)];
     b.packets[0]
         .slots
@@ -3939,6 +4333,432 @@ fn lord_of_the_wilds_checks_the_sceptre_and_reduces_only_non_minion_efficiency()
             }
         }
         assert_reason(&run(&b), reason);
+    }
+}
+
+#[test]
+fn two_handed_weapon_and_offhand_combinations_require_their_keystones() {
+    let data = imports();
+    let eval = |b: BuildSpec| data.eval(b, &[MaxLife, MaxMana, MaxEs]);
+    let pair = |main: Option<&str>, off_slot: SlotKind, off: &str, passives: &[u32]| {
+        let mut equipped_bases = Vec::new();
+        if let Some(m) = main {
+            equipped_bases.push((SlotKind::WeaponMain, m.into()));
+        }
+        equipped_bases.push((off_slot, off.into()));
+        BuildSpec {
+            equipped_bases,
+            skip_base_implicits: true,
+            allocated_passives: passives.to_vec(),
+            ..Default::default()
+        }
+    };
+
+    const STAFF: &str = "Metadata/Items/Weapons/TwoHandWeapons/Staves/FourStaff1";
+    const QUARTERSTAFF: &str = "Metadata/Items/Weapons/TwoHandWeapons/Staves/FourQuarterstaff1";
+    const BOW: &str = "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1";
+    const CROSSBOW: &str = "Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1";
+    const TALISMAN: &str = "Metadata/Items/Weapons/TwoHandWeapons/Talismans/Talisman1";
+    const TWO_HAND_MACE: &str =
+        "Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace1";
+    const TWO_HAND_SWORD: &str =
+        "Metadata/Items/Weapons/TwoHandWeapons/TwoHandSwords/FourTwoHandSword1";
+    const ONE_HAND_SWORD: &str =
+        "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword1";
+    const WAND: &str = "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand1";
+    const FOCUS: &str = "Metadata/Items/Armours/Focii/FourFocus1";
+    const SHIELD: &str = "Metadata/Items/Armours/Shields/FourShieldStr1";
+    const QUIVER: &str = "Metadata/Items/Quivers/FourQuiver1";
+
+    for (main, slot, off, passives) in [
+        (Some(STAFF), SlotKind::WeaponOff, FOCUS, &[20701][..]),
+        (Some(BOW), SlotKind::WeaponOff, QUIVER, &[]),
+        (Some(BOW), SlotKind::Quiver, QUIVER, &[]),
+        (Some(BOW), SlotKind::WeaponOff, WAND, &[55208]),
+        (Some(TWO_HAND_MACE), SlotKind::WeaponOff, SHIELD, &[32349]),
+        (
+            Some(TWO_HAND_MACE),
+            SlotKind::WeaponOff,
+            TWO_HAND_SWORD,
+            &[32349],
+        ),
+        (None, SlotKind::WeaponOff, FOCUS, &[]),
+        (None, SlotKind::WeaponOff, SHIELD, &[]),
+    ] {
+        checked(eval(pair(main, slot, off, passives)));
+    }
+
+    for (main, slot, off, passives, reason) in [
+        (
+            Some(STAFF),
+            SlotKind::WeaponOff,
+            FOCUS,
+            &[][..],
+            "requires_instruments_of_power",
+        ),
+        (
+            Some(STAFF),
+            SlotKind::Armour,
+            FOCUS,
+            &[],
+            "requires_instruments_of_power",
+        ),
+        (
+            Some(QUARTERSTAFF),
+            SlotKind::WeaponOff,
+            FOCUS,
+            &[20701],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(STAFF),
+            SlotKind::WeaponOff,
+            SHIELD,
+            &[20701],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(BOW),
+            SlotKind::WeaponOff,
+            WAND,
+            &[],
+            "requires_arcane_archery",
+        ),
+        (
+            Some(BOW),
+            SlotKind::WeaponOff,
+            SHIELD,
+            &[55208],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(BOW),
+            SlotKind::WeaponOff,
+            TWO_HAND_SWORD,
+            &[32349],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(ONE_HAND_SWORD),
+            SlotKind::WeaponOff,
+            QUIVER,
+            &[],
+            "quiver_requires_bow",
+        ),
+        (
+            Some(TWO_HAND_MACE),
+            SlotKind::Quiver,
+            QUIVER,
+            &[32349],
+            "quiver_requires_bow",
+        ),
+        (
+            None,
+            SlotKind::WeaponOff,
+            QUIVER,
+            &[],
+            "quiver_requires_bow",
+        ),
+        (None, SlotKind::Quiver, QUIVER, &[], "quiver_requires_bow"),
+        (
+            Some(TWO_HAND_MACE),
+            SlotKind::WeaponOff,
+            SHIELD,
+            &[],
+            "requires_giants_blood",
+        ),
+        (
+            Some(TWO_HAND_MACE),
+            SlotKind::Shield,
+            SHIELD,
+            &[],
+            "requires_giants_blood",
+        ),
+        (
+            Some(ONE_HAND_SWORD),
+            SlotKind::WeaponOff,
+            TWO_HAND_SWORD,
+            &[],
+            "requires_giants_blood",
+        ),
+        (
+            None,
+            SlotKind::WeaponOff,
+            TWO_HAND_MACE,
+            &[],
+            "requires_giants_blood",
+        ),
+        (
+            Some(CROSSBOW),
+            SlotKind::WeaponOff,
+            SHIELD,
+            &[],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            Some(TALISMAN),
+            SlotKind::WeaponOff,
+            FOCUS,
+            &[61942],
+            "two_handed_weapon_offhand",
+        ),
+        (
+            None,
+            SlotKind::WeaponOff,
+            CROSSBOW,
+            &[],
+            "two_handed_weapon_in_off_hand",
+        ),
+        (
+            None,
+            SlotKind::WeaponOff,
+            BOW,
+            &[],
+            "two_handed_weapon_in_off_hand",
+        ),
+    ] {
+        assert_reason(&eval(pair(main, slot, off, passives)), reason);
+    }
+
+    // Dual 2H melee without Giant's Blood reports a single requires_giants_blood entry.
+    let dual_2h = eval(pair(
+        Some(TWO_HAND_MACE),
+        SlotKind::WeaponOff,
+        TWO_HAND_SWORD,
+        &[],
+    ));
+    assert_eq!(
+        dual_2h
+            .coverage_gate
+            .unsupported
+            .iter()
+            .filter(|u| u.reason == "requires_giants_blood")
+            .count(),
+        1
+    );
+
+    // Talisman + off-hand Sceptre stays delegated to `resolve_sceptres` (no duplicate error).
+    let talisman_sceptre = eval(pair(
+        Some(TALISMAN),
+        SlotKind::WeaponOff,
+        "Metadata/Items/Weapons/OneHandWeapons/Sceptres/FourSceptre1",
+        &[],
+    ));
+    assert!(
+        talisman_sceptre
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "requires_lord_of_the_wilds")
+            && !talisman_sceptre
+                .coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.reason == "two_handed_weapon_offhand"),
+        "{:?}",
+        talisman_sceptre.coverage_gate.unsupported
+    );
+
+    // Simultaneous off-hand aliases (`WeaponOff` + `Armour(Focus)` / `Shield` / `Quiver`) fail closed.
+    for (bases, passives) in [
+        (
+            vec![
+                (SlotKind::WeaponMain, STAFF.into()),
+                (SlotKind::WeaponOff, FOCUS.into()),
+                (SlotKind::Armour, FOCUS.into()),
+            ],
+            vec![20701],
+        ),
+        (
+            vec![
+                (SlotKind::WeaponMain, BOW.into()),
+                (SlotKind::Quiver, QUIVER.into()),
+                (SlotKind::WeaponOff, WAND.into()),
+            ],
+            vec![55208],
+        ),
+        (
+            vec![
+                (SlotKind::WeaponMain, ONE_HAND_SWORD.into()),
+                (SlotKind::Shield, SHIELD.into()),
+                (SlotKind::WeaponOff, SHIELD.into()),
+            ],
+            vec![],
+        ),
+    ] {
+        assert_reason(
+            &eval(BuildSpec {
+                equipped_bases: bases,
+                skip_base_implicits: true,
+                allocated_passives: passives,
+                ..Default::default()
+            }),
+            "duplicate_weapon_slot",
+        );
+    }
+
+    // EquipBase replaces off-hand slot aliases (`Shield`/`Quiver`) instead of stacking a second
+    // off-hand, drops displaced Clipboard/Item off-hand packets on cross-category swaps, preserves
+    // main-hand packets when dual-wielding identical weapon bases, and keeps mods on same-category swaps.
+    let bow_xml = item_roll("NORMAL", &["Crude Bow"], &[]);
+    let quiver_xml = item_roll(
+        "RARE",
+        &["Test Quiver", "Broadhead Quiver"],
+        &["20% increased Attack Speed"],
+    );
+    let tree = r#"<Tree activeSpec="1"><Spec nodes="55208"/></Tree>"#;
+    let imported = data.build(&build_xml(
+        80,
+        "Ranger",
+        &[
+            tree,
+            &gear_xml(&[("Weapon 1", &bow_xml), ("Quiver", &quiver_xml)]),
+        ],
+    ));
+    let session = data.session(imported.clone());
+    let with_quiver = checked(session.eval(&[HitDps]));
+    let swapped = checked(session.eval_patched(
+        &[BuildPatch::EquipBase {
+            slot: SlotKind::WeaponOff,
+            base_id: WAND.into(),
+        }],
+        &[HitDps],
+    ));
+    let mut wand_expected = imported.clone();
+    wand_expected.equipped_bases = vec![
+        (SlotKind::WeaponMain, BOW.into()),
+        (SlotKind::WeaponOff, WAND.into()),
+    ];
+    wand_expected.packets.clear();
+    let wand_only = checked(data.eval(wand_expected, &[HitDps]));
+    assert!(with_quiver.metrics[&HitDps] > wand_only.metrics[&HitDps]);
+    approx(swapped.metrics[&HitDps], wand_only.metrics[&HitDps]);
+
+    // Same-category alias swap (`Quiver` -> `WeaponOff(Quiver)`) preserves existing quiver mods.
+    const QUIVER2: &str = "Metadata/Items/Quivers/FourQuiver2";
+    let same_cat = checked(session.eval_patched(
+        &[BuildPatch::EquipBase {
+            slot: SlotKind::WeaponOff,
+            base_id: QUIVER2.into(),
+        }],
+        &[HitDps],
+    ));
+    approx(same_cat.metrics[&HitDps], with_quiver.metrics[&HitDps]);
+
+    // Dual-wielding identical weapon bases + off-hand swap preserves WeaponMain packets.
+    let mut dual_same = pair(
+        Some(ONE_HAND_SWORD),
+        SlotKind::WeaponOff,
+        ONE_HAND_SWORD,
+        &[],
+    );
+    let mut mh_pkt = item_pkt(
+        "mh_str",
+        SlotKind::WeaponMain,
+        &[("additional_strength", 20.0, false)],
+    );
+    mh_pkt.provenance.entity_id = ONE_HAND_SWORD.into();
+    let mut oh_pkt = item_pkt(
+        "oh_str",
+        SlotKind::WeaponOff,
+        &[("additional_strength", 10.0, false)],
+    );
+    oh_pkt.provenance.entity_id = ONE_HAND_SWORD.into();
+    dual_same.packets.extend([mh_pkt, oh_pkt]);
+    let dual_sess = data.session(dual_same);
+    let before_swap = checked(dual_sess.eval(&[MaxLife]));
+    let after_swap = checked(dual_sess.eval_patched(
+        &[BuildPatch::EquipBase {
+            slot: SlotKind::WeaponOff,
+            base_id: SHIELD.into(),
+        }],
+        &[MaxLife],
+    ));
+    // Dropping +10 Str (-20 Life) keeps main-hand +20 Str (+40 Life).
+    approx(
+        before_swap.metrics[&MaxLife] - after_swap.metrics[&MaxLife],
+        20.0,
+    );
+
+    // `(SlotKind::Armour, Focus)` matches `(SlotKind::WeaponOff, Focus)` for Focus ES scaling & export.
+    let focus_off = checked(data.eval(
+        pair(Some(STAFF), SlotKind::WeaponOff, FOCUS, &[20701, 10881]),
+        &[MaxEs],
+    ));
+    let mut focus_armour_spec = pair(Some(STAFF), SlotKind::Armour, FOCUS, &[20701, 10881]);
+    focus_armour_spec.class_name = "Sorceress".into();
+    let focus_armour = checked(data.eval(focus_armour_spec.clone(), &[MaxEs]));
+    approx(focus_armour.metrics[&MaxEs], focus_off.metrics[&MaxEs]);
+    let exported = data.export(BuildDocument {
+        build: focus_armour_spec,
+        meta: Default::default(),
+    });
+    let reimported = data.code(&exported);
+    assert!(reimported.build.import_unsupported.is_empty());
+
+    // `UnequipBase { slot: WeaponOff }` clears off-hand slot aliases (`Quiver` / `Armour(Focus)`).
+    let unequipped = checked(
+        data.session(pair(Some(STAFF), SlotKind::Armour, FOCUS, &[]))
+            .eval_patched(
+                &[BuildPatch::UnequipBase {
+                    slot: SlotKind::WeaponOff,
+                }],
+                &[MaxLife],
+            ),
+    );
+    assert!(unequipped.complete);
+}
+
+#[test]
+fn off_hand_alias_changes_keep_displayed_defences_until_the_item_is_removed() {
+    use SlotKind::WeaponOff;
+    let sword = BuildPatch::EquipBase {
+        slot: WeaponOff,
+        base_id: "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword1".into(),
+    };
+    for (alias, id, metric, shown) in [
+        (
+            SlotKind::Armour,
+            "Metadata/Items/Armours/Focii/FourFocus1",
+            MaxEs,
+            [0., 0., 200., 0.],
+        ),
+        (
+            SlotKind::Shield,
+            "Metadata/Items/Armours/Shields/FourShieldStr1",
+            Armour,
+            [200., 0., 0., 0.],
+        ),
+    ] {
+        let mut build = BuildSpec {
+            base_life: 1000.,
+            skip_base_implicits: true,
+            ..Default::default()
+        };
+        common::equip_armour(&mut build, WeaponOff, id, shown);
+        build.packets.push(entity_item_pkt(
+            "off_life",
+            alias,
+            id,
+            false,
+            &[("base_maximum_life", 50., false)],
+        ));
+        let mut session = imports().session(build);
+        session.apply_patch(&BuildPatch::EquipBase {
+            slot: alias,
+            base_id: id.into(),
+        });
+        let kept = checked(session.eval(&[metric, MaxLife]));
+        approx(kept.metrics[&metric], 200.);
+        approx(kept.metrics[&MaxLife], 1050.);
+
+        for slot in [WeaponOff, alias] {
+            let replaced = checked(session.eval_patched(
+                &[BuildPatch::UnequipBase { slot }, sword.clone()],
+                &[MaxLife],
+            ));
+            approx(replaced.metrics[&MaxLife], 1000.);
+        }
     }
 }
 
@@ -4302,6 +5122,130 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
 }
 
 #[test]
+fn trigger_groups_preserve_cooldowns_energy_caps_selection_and_inhibited_state() {
+    let data = imports();
+    let metrics = [
+        MainHandAvgHit,
+        CombinedAps,
+        HitDps,
+        TotalTriggerRate,
+        MetaEnergyGenMult,
+    ];
+    let load = |gems: &str| {
+        let xml = build_xml(90, "Witch", &[&skill_set_xml(2, &[gems])]);
+        let mut b = data.build(&xml);
+        b.scenario.apply_crit_average = false;
+        b
+    };
+
+    // Non-Meta `TriggersOtherSkill` first in a multi-active group must not hijack selection.
+    let non_meta = load(&(gem_xml("AncestralCryPlayer", 20) + &gem_xml("CometPlayer", 20)));
+    assert!(non_meta.trigger_group.is_none());
+    let r = data.eval(non_meta, &metrics);
+    approx(r.metrics[&MainHandAvgHit], 984.);
+    assert_no_unsupported_stat(&r, "trigger_rate");
+    assert!(
+        !r.coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "invalid_trigger_group")
+    );
+
+    // A trigger link's shorter cooldown (200ms) must not overwrite a spell's longer cooldown (6000ms).
+    let mut frost =
+        load(&(gem_xml("MetaCastOnMeleeKillPlayer", 8) + &gem_xml("FrostBombPlayer", 20)));
+    set_var(&mut frost, ScenarioVar::TriggerRate, 10.);
+    let rf = data.eval(frost, &metrics);
+    approx(rf.skill_use["interval_seconds"], 6.);
+    let frost_rate = 1. / (182. * 0.033);
+    approx(rf.metrics[&CombinedAps], frost_rate);
+    approx(rf.metrics[&TotalTriggerRate], frost_rate);
+
+    let mut comet_mk =
+        load(&(gem_xml("MetaCastOnMeleeKillPlayer", 8) + &gem_xml("CometPlayer", 20)));
+    set_var(&mut comet_mk, ScenarioVar::TriggerRate, 10.);
+    let rc = data.eval(comet_mk, &metrics);
+    approx(rc.skill_use["interval_seconds"], 0.2);
+    approx(rc.metrics[&CombinedAps], 1. / (7. * 0.033));
+
+    // Unknown trigger host level clears trigger_energy and leaves rate at 0 without asking for trigger_rate.
+    let mut bad_lv = load(&(gem_xml("MetaCastOnCritPlayer", 99) + &gem_xml("CometPlayer", 20)));
+    set_var(&mut bad_lv, ScenarioVar::TriggerRate, 2.);
+    let rb = data.eval(bad_lv, &metrics);
+    assert_reason(&rb, "unknown_trigger_level");
+    assert_no_unsupported_stat(&rb, "trigger_rate");
+    assert!(!rb.skill_use.contains_key("max_trigger_energy"));
+    approx(rb.metrics[&MainHandAvgHit], 0.);
+    approx(rb.metrics[&CombinedAps], 0.);
+    approx(rb.metrics[&TotalTriggerRate], 0.);
+
+    // Inhibited triggered spell does not emit a spurious missing trigger_rate.
+    let mut inhibited = load(
+        &(gem_xml("MetaCastOnCritPlayer", 20)
+            + &gem_xml("CometPlayer", 20)
+            + &gem_xml("SupportBloodMagicPlayer", 1)),
+    );
+    inhibited.base_es = 100.;
+    add_stat(
+        &mut inhibited,
+        "keystone",
+        "your_life_cannot_change_while_you_have_energy_shield",
+        1.,
+    );
+    let ri = data.eval(inhibited, &metrics);
+    assert_reason(&ri, "inhibited_life_cost");
+    assert_no_unsupported_stat(&ri, "trigger_rate");
+    approx(ri.metrics[&CombinedAps], 0.);
+    approx(ri.metrics[&TotalTriggerRate], 0.);
+
+    // SupportEnergyCapacitor scales Invocation max energy; capacity below cost blocks triggering.
+    let inv_cap = load(
+        &(gem_xml("MetaElementalInvocationPlayer", 20)
+            + &gem_xml("CometPlayer", 20)
+            + &gem_xml("SupportEnergyCapacitorPlayer", 1)),
+    );
+    let rcap = data.eval(inv_cap, &metrics);
+    assert_no_unsupported_stat(&rcap, "skill_maximum_energy_+%");
+    approx(rcap.skill_use["max_trigger_energy"], 900.);
+
+    let mut inv_low =
+        load(&(gem_xml("MetaElementalInvocationPlayer", 20) + &gem_xml("CometPlayer", 20)));
+    add_stat(
+        &mut inv_low,
+        "debuff",
+        "invocation_skill_maximum_energy_+%",
+        -60.,
+    );
+    let rlow_idle = data.eval(inv_low.clone(), &metrics);
+    approx(rlow_idle.skill_use["max_trigger_energy"], 200.);
+    approx(rlow_idle.skill_use["trigger_energy_cost"], 240.);
+    assert_no_unsupported_stat(&rlow_idle, "trigger_rate");
+    approx(rlow_idle.metrics[&CombinedAps], 0.);
+
+    set_var(&mut inv_low, ScenarioVar::TriggerRate, 2.);
+    let rlow = data.eval(inv_low.clone(), &metrics);
+    approx(rlow.metrics[&CombinedAps], 0.);
+    approx(rlow.metrics[&HitDps], 0.);
+    // Ritual Cadence halves cost to 120 <= 200, allowing the Invocation to trigger again.
+    inv_low.allocated_passives.push(11230);
+    let rlow_rc = data.eval(inv_low, &metrics);
+    approx(rlow_rc.skill_use["trigger_energy_cost"], 120.);
+    approx(rlow_rc.metrics[&CombinedAps], 2.);
+
+    // The Soul Springs Eternal (`ascendancy_energy_generated_+%_final`) scales Meta energy multiplicatively.
+    let mut soul =
+        load(&(gem_xml("MetaCastOnElementalAilmentPlayer", 20) + &gem_xml("CometPlayer", 20)));
+    soul.allocated_passives.push(63236);
+    set_var(&mut soul, ScenarioVar::TriggerEventsPerSecond, 3.);
+    set_var(&mut soul, ScenarioVar::TriggerEnergyPerEvent, 50.);
+    let rs = data.eval(soul, &metrics);
+    assert_no_unsupported_stat(&rs, "ascendancy_energy_generated_+%_final");
+    approx(rs.metrics[&MetaEnergyGenMult], 157. * 1.35);
+    approx(rs.skill_use["trigger_energy_gain"], 50. * 1.57 * 1.35);
+    approx(rs.metrics[&TotalTriggerRate], 1.);
+}
+
+#[test]
 fn socketed_curse_owns_its_quality_links_and_aura_penalty() {
     let data = imports();
     let weak = "ElementalWeaknessPlayer";
@@ -4432,7 +5376,7 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
     approx(r.buff_stats["WarBannerPlayer"]["area_mult"], 60.);
 
     // Linking a life-reservation support to Enduring Legacy reserves life for its socketed banner's 60 Spirit.
-    let mut reserved = b;
+    let mut reserved = b.clone();
     reserved.life_reserved_groups.push((
         "EnduringLegacyReservationPlayer".into(),
         20,
@@ -4449,6 +5393,438 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
         r_res.metrics[&LifeBeforeHit],
         r.metrics[&LifeBeforeHit]
     );
+
+    // Distinct active banners each grant their own floored Inspiring Leader resistance & life regen,
+    // while a standalone copy of an Enduring Legacy banner supersedes the reduced aura penalty when planted.
+    let dread = gem_xml("DreadBannerReservationPlayer", 20);
+    let legacy_three = gem_xml("EnduringLegacyReservationPlayer", 20) + &war + &dread + &defiance;
+    let xml_dual = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &legacy_three, &war])],
+    );
+    let mut dual = imp.build(&xml_dual);
+    assert_eq!(
+        dual.standalone_banners.get("WarBannerReservationPlayer"),
+        Some(&pobr_core::StandaloneBanner::new(20, 0, false, vec![]))
+    );
+    dual.packets.push(passive_pkt(
+        "banner_passives",
+        &[
+            ("banner_aura_effect_+%", 40.),
+            ("base_banner_resist_all_elements_%_to_apply", 25.),
+            (
+                "base_banner_life_regeneration_rate_per_minute_%_to_apply",
+                60.,
+            ),
+        ],
+    ));
+    dual.scenario.base_resistance_penalty = -60.;
+    // BannerPlanted OFF: 3 Enduring Legacy banners at 140% * 0.50 = 70% -> 3 * floor(25 * 0.70) = 51% all res.
+    let r_dual_off = eval_pack(pack, dual.clone(), &[FireRes, LifeRegen]);
+    assert_complete(&r_dual_off);
+    approx(r_dual_off.metrics[&FireRes], -9.);
+    approx(r_dual_off.buff_stats["WarBannerPlayer"]["area_mult"], 59.);
+    // BannerPlanted ON: standalone War Banner supersedes Enduring Legacy (140% -> floor(25 * 1.40) = 35%),
+    // while Dread + Defiance stay at 70% (17% each): 35 + 17 + 17 = 69% -> -60 + 69 = +9% fire res.
+    dual.scenario.conditions.insert(ConditionKey::BannerPlanted);
+    let r_dual_on = eval_pack(pack, dual, &[FireRes, LifeRegen]);
+    assert_complete(&r_dual_on);
+    approx(r_dual_on.metrics[&FireRes], 9.);
+    approx(r_dual_on.buff_stats["WarBannerPlayer"]["area_mult"], 100.);
+    assert!(r_dual_on.metrics[&LifeRegen] > r_dual_off.metrics[&LifeRegen]);
+}
+
+#[test]
+fn meta_banner_levels_count_only_supports_that_modify_the_host() {
+    let imp = imports();
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let group = gem_xml("EnduringLegacyReservationPlayer", 18)
+        + &gem_xml("DreadBannerReservationPlayer", 19)
+        + &gem_xml("WarBannerReservationPlayer", 19)
+        + &gem_xml("DefianceBannerReservationPlayer", 19)
+        + &gem_xml("SupportUhtredOmenPlayer", 1);
+    // A level 18 host retains 57% area, level 20 retains 59%. Expanse
+    // doubles the banners' area but cannot support the persistent host.
+    let clarity = gem_xml("SupportClarityPlayer", 1);
+    let expanse = gem_xml("SupportExpansePlayer", 1);
+    let vitality = gem_xml("SupportVitalityPlayer", 1);
+    for (links, area) in [
+        (String::new(), 57.),
+        (expanse.clone(), 114.),
+        (clarity.clone(), 59.),
+        (clarity.clone() + &expanse, 118.),
+        (clarity + &vitality, 57.),
+    ] {
+        let xml = build_xml(
+            90,
+            "Duelist",
+            &[&skill_set_xml(1, &[&strike, &(group.clone() + &links)])],
+        );
+        let r = checked(imp.eval(imp.build(&xml), &[FireRes]));
+        for banner in [
+            "DreadBannerPlayer",
+            "DefianceBannerPlayer",
+            "WarBannerPlayer",
+        ] {
+            approx(r.buff_stats[banner]["area_mult"], area);
+        }
+    }
+}
+
+#[test]
+fn banner_passives_require_an_active_banner_even_if_planted_is_checked() {
+    let mut b = passive_build(
+        "banner",
+        &[
+            (
+                "base_banner_life_regeneration_rate_per_minute_%_to_apply",
+                60.,
+            ),
+            ("base_banner_resist_all_elements_%_to_apply", 25.),
+        ],
+    );
+    activate(&mut b, ConditionKey::BannerPlanted);
+    assert_pack(b, [(FireRes, 0.), (LifeRegen, 0.)]);
+}
+
+#[test]
+fn standalone_banner_switch_preserves_source_and_session_state() {
+    use pobr_core::StandaloneBanner;
+
+    let imp = imports();
+    let war = "WarBannerReservationPlayer";
+    let prep = |b: &mut BuildSpec| {
+        b.base_armour = 2000.;
+        b.base_evasion = 1000.;
+        b.scenario.enemy_accuracy = Some(1000.);
+        b.scenario.enemy_hit_damage = Some([0., 2000., 0., 0., 0.]);
+        b.scenario.base_resistance_penalty = 0.;
+        b.packets.push(passive_pkt(
+            "corrupted_gem_bonus",
+            &[("corrupted_skill_gem_level_+", 1.)],
+        ));
+    };
+
+    let strike = gem_xml("IceStrikePlayer", 20);
+    let legacy_host = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + r#"<Gem skillId="WarBannerReservationPlayer" level="18" quality="10" enabled="true"/>"#
+        + &gem_xml("SupportRefractionPlayerTwo", 1);
+    let standalone_war = String::from(
+        r#"<Gem skillId="WarBannerReservationPlayer" level="21" quality="20" enabled="true" corrupted="true"/>"#,
+    ) + &gem_xml("SupportRefractionPlayer", 1)
+        + &gem_xml("SupportMagnifiedAreaPlayer", 1);
+    let xml = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &legacy_host, &standalone_war])],
+    );
+    let mut b = imp.build(&xml);
+    let standalone = StandaloneBanner::new(
+        21,
+        20,
+        true,
+        vec![
+            "SupportRefractionPlayer".into(),
+            "SupportMagnifiedAreaPlayer".into(),
+        ],
+    );
+    assert_eq!(b.standalone_banners.get(war), Some(&standalone));
+    assert!(!b.corrupted_buffs.contains(war));
+    assert_eq!(b.active_buff_qualities, vec![(war.into(), 10)]);
+    prep(&mut b);
+
+    let reference = |group: &str, planted| {
+        let xml = build_xml(90, "Duelist", &[&skill_set_xml(1, &[&strike, group])]);
+        let mut single = imp.build(&xml);
+        prep(&mut single);
+        if planted {
+            activate(&mut single, ConditionKey::BannerPlanted);
+        }
+        checked(imp.eval(single, &[FireMaxHit, Ehp]))
+    };
+    let r_pure_standalone = reference(&standalone_war, true);
+    let r_pure_host = reference(&legacy_host, false);
+
+    // A session toggle must be reversible.
+    let mut sess = imp.session(b);
+    let r_off = sess.eval(&[FireMaxHit, Ehp]);
+    assert_complete(&r_off);
+    approx(r_off.metrics[&FireMaxHit], r_pure_host.metrics[&FireMaxHit]);
+    approx(r_off.metrics[&Ehp], r_pure_host.metrics[&Ehp]);
+    assert_eq!(
+        r_off.buff_stats["WarBannerPlayer"],
+        r_pure_host.buff_stats["WarBannerPlayer"]
+    );
+    // Lv18 base radius = 5.9m, Enduring Legacy area_mult = 59% -> 5.9 * sqrt(0.59).
+    approx(r_off.buff_stats["WarBannerPlayer"]["area_mult"], 59.);
+
+    sess.apply_patch(&BuildPatch::SetCondition {
+        condition: ConditionKey::BannerPlanted,
+        active: true,
+    });
+    let r_on = sess.eval(&[FireMaxHit, Ehp]);
+    assert_complete(&r_on);
+    // Host Refraction II must NOT leak onto planted standalone War Banner (drops to Tier I).
+    assert!(r_on.metrics[&FireMaxHit] < r_off.metrics[&FireMaxHit]);
+    approx(
+        r_on.metrics[&FireMaxHit],
+        r_pure_standalone.metrics[&FireMaxHit],
+    );
+    approx(r_on.metrics[&Ehp], r_pure_standalone.metrics[&Ehp]);
+    // Lv21 + 1 (corrupted) = Lv22 base radius = 6.3m, Magnified Area = 135% area_mult.
+    assert_eq!(
+        r_on.buff_stats["WarBannerPlayer"],
+        r_pure_standalone.buff_stats["WarBannerPlayer"]
+    );
+    approx(r_on.buff_stats["WarBannerPlayer"]["area_mult"], 135.);
+    approx(r_on.buff_stats["WarBannerPlayer"]["radius_m"], 7.3);
+
+    // Toggling BannerPlanted back OFF restores the exact Enduring Legacy host copy.
+    sess.apply_patch(&BuildPatch::SetCondition {
+        condition: ConditionKey::BannerPlanted,
+        active: false,
+    });
+    let r_restored = sess.eval(&[FireMaxHit, Ehp]);
+    assert_complete(&r_restored);
+    assert_eq!(r_restored.metrics, r_off.metrics);
+    assert_eq!(r_restored.buff_stats, r_off.buff_stats);
+    // Selecting the hosted gem must preserve its level while switching buff sources.
+    let xml_main_host = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+<Skills activeSkillSet="1"><SkillSet id="1">
+  <Skill enabled="true" mainActiveSkill="2">{legacy_host}</Skill>
+  <Skill enabled="true" mainActiveSkill="1">{standalone_war}</Skill>
+</SkillSet></Skills></PathOfBuilding2>"#
+    );
+    let mut main_host_b = imp.build(&xml_main_host);
+    assert!(!main_host_b.skill_detached_from_meta);
+    assert_eq!(
+        main_host_b.skill_level,
+        Some(("WarBannerReservationPlayer".into(), 18))
+    );
+    prep(&mut main_host_b);
+    let r_main_host_off = checked(imp.eval(main_host_b.clone(), &[FireMaxHit, Ehp]));
+    approx(
+        r_main_host_off.metrics[&FireMaxHit],
+        r_pure_host.metrics[&FireMaxHit],
+    );
+    main_host_b
+        .scenario
+        .conditions
+        .insert(ConditionKey::BannerPlanted);
+    let r_main_host_on = checked(imp.eval(main_host_b, &[FireMaxHit, Ehp]));
+    assert_eq!(
+        r_main_host_on.skill_level,
+        Some(("WarBannerReservationPlayer".into(), 18))
+    );
+    approx(
+        r_main_host_on.metrics[&FireMaxHit],
+        r_pure_standalone.metrics[&FireMaxHit],
+    );
+    assert_eq!(
+        r_main_host_on.buff_stats["WarBannerPlayer"],
+        r_pure_standalone.buff_stats["WarBannerPlayer"]
+    );
+    // A sibling's support must disappear when the Web group is normalized.
+    let imported = imp.xml(&xml);
+    let mut web_doc = BuildDocument {
+        build: imported.build,
+        meta: imported.meta.unwrap(),
+    };
+    let spec = web_doc.build.standalone_banners.get_mut(war).unwrap();
+    spec.group_actives = vec![war.into(), "SparkPlayer".into()];
+    spec.supports.insert(0, "SupportArcaneSurgePlayer".into());
+    let sess_web = imp.session(web_doc.build.clone());
+    assert_eq!(
+        sess_web.build().standalone_banners.get(war),
+        Some(&standalone)
+    );
+    let exported = imp.export(web_doc.clone());
+    let reimported = imp.code(&exported);
+    assert!(
+        !reimported.meta.as_ref().unwrap().has_native_inputs,
+        "normalized standalone_banners matching XML groups should not emit <PoBR> delta"
+    );
+    assert_eq!(
+        reimported.build.standalone_banners.get(war),
+        Some(&standalone)
+    );
+    // Explicitly suppressing standalone_banners over XML groups must stay empty after round-trip.
+    let mut cleared_doc = web_doc;
+    cleared_doc.build.standalone_banners.clear();
+    let cleared_code = imp.export(cleared_doc);
+    let cleared_reimported = imp.code(&cleared_code);
+    assert!(cleared_reimported.build.standalone_banners.is_empty());
+    // Conflicting duplicate standalone banners and malformed non-legacy entries fail closed.
+    let standalone_dup_conflict = gem_xml("WarBannerReservationPlayer", 19);
+    let dup_b = imp.build(&build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(
+            1,
+            &[
+                &strike,
+                &legacy_host,
+                &standalone_war,
+                &standalone_dup_conflict,
+            ],
+        )],
+    ));
+    assert!(
+        dup_b
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff"
+                && u.stat_id == "WarBannerReservationPlayer")
+    );
+    let mut malformed = imp.build(&xml);
+    malformed.standalone_banners.insert(
+        "WarBannerReservationPlayer".into(),
+        StandaloneBanner {
+            level: None,
+            supports: vec!["SupportRefractionPlayer".into()],
+            ..Default::default()
+        },
+    );
+    let r_malformed = imp.eval(malformed, &[FireRes]);
+    assert!(!r_malformed.complete);
+    assert!(
+        r_malformed
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "invalid_standalone_banner")
+    );
+}
+
+#[test]
+fn hosted_banner_level_bonus_stays_with_the_remaining_banners() {
+    let imp = imports();
+    let strike = gem_xml("IceStrikePlayer", 20);
+    // Host-only Uhtred's Exodus (+3 levels) must NOT apply to planted standalone War Banner,
+    //    and partial override with a second banner in Enduring Legacy keeps Dread Banner hosted.
+    let legacy_uhtred = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + &gem_xml("WarBannerReservationPlayer", 18)
+        + &gem_xml("DreadBannerReservationPlayer", 18)
+        + &gem_xml("SupportUhtredExodusPlayer", 1);
+    let standalone_plain =
+        gem_xml("WarBannerReservationPlayer", 15) + &gem_xml("SupportMagnifiedAreaPlayer", 1);
+    let xml_partial = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(
+            1,
+            &[&strike, &legacy_uhtred, &standalone_plain],
+        )],
+    );
+    let mut partial = imp.build(&xml_partial);
+    let r_partial_off = checked(imp.eval(partial.clone(), &[FireRes]));
+    // Exodus raises both the level 18 child and the level 20 host (+3).
+    approx(
+        r_partial_off.buff_stats["WarBannerPlayer"]["area_mult"],
+        62.,
+    );
+    approx(r_partial_off.buff_stats["WarBannerPlayer"]["radius_m"], 4.8);
+    partial
+        .scenario
+        .conditions
+        .insert(ConditionKey::BannerPlanted);
+    let r_partial_on = checked(imp.eval(partial, &[FireRes]));
+    // Planted standalone War Banner uses Lv15 (56 units, NO Uhtred's Exodus!) at 135% area_mult.
+    approx(r_partial_on.buff_stats["WarBannerPlayer"]["radius_m"], 6.4);
+    // Dread Banner remains hosted by Enduring Legacy with Uhtred's Exodus (Lv21, 62% area_mult).
+    approx(
+        r_partial_on.buff_stats["DreadBannerPlayer"]["radius_m"],
+        4.8,
+    );
+}
+
+#[test]
+fn standalone_banner_quality_applies_to_its_own_reservation() {
+    let imp = imports();
+    let strike = gem_xml("IceStrikePlayer", 20);
+    // Dual life reservations: both Enduring Legacy (60 Spirit) and standalone War Banner (30 Spirit, q=20)
+    //    linked with Atziri's Communion stay active and complete across BannerPlanted OFF and ON,
+    //    and standalone quality (+10% reservation efficiency) applies even while BannerPlanted is OFF.
+    let legacy_life = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + &gem_xml("WarBannerReservationPlayer", 18)
+        + &gem_xml("SupportAtzirisCommunionPlayer", 1);
+    let reserved = |quality| {
+        let banner = supported_gems("WarBannerReservationPlayer", quality, COMMUNION);
+        imp.build(&build_xml(
+            90,
+            "Duelist",
+            &[&skill_set_xml(1, &[&strike, &legacy_life, &banner])],
+        ))
+    };
+    let b_res_q0 = reserved(None);
+    let mut b_res_q20 = reserved(Some(20));
+    assert_eq!(b_res_q20.life_reserved_groups.len(), 2);
+    let r_res_q0_off = imp.eval(b_res_q0, &[MaxLife, LifeBeforeHit]);
+    let r_res_q20_off = imp.eval(b_res_q20.clone(), &[MaxLife, LifeBeforeHit]);
+    assert_complete(&r_res_q0_off);
+    assert_complete(&r_res_q20_off);
+    assert!(
+        r_res_q20_off.metrics[&LifeBeforeHit] > r_res_q0_off.metrics[&LifeBeforeHit],
+        "standalone q=20 reservation efficiency should reserve less life even when BannerPlanted is OFF"
+    );
+    b_res_q20
+        .scenario
+        .conditions
+        .insert(ConditionKey::BannerPlanted);
+    let r_res_q20_on = checked(imp.eval(b_res_q20, &[MaxLife, LifeBeforeHit]));
+    approx(
+        r_res_q20_on.metrics[&LifeBeforeHit],
+        r_res_q20_off.metrics[&LifeBeforeHit],
+    );
+}
+
+#[test]
+fn legacy_banner_ids_round_trip_and_keep_shared_supports() {
+    let imp = imports();
+    let strike = gem_xml("IceStrikePlayer", 20);
+    use pobr_core::StandaloneBanner;
+    // Legacy serialized `standalone_banners: ["WarBannerReservationPlayer"]` array round-trips
+    //    and lifts Enduring Legacy penalty without false `duplicate_global_support` alongside
+    //    another banner sharing Vitality on Enduring Legacy.
+    let legacy_vit = gem_xml("EnduringLegacyReservationPlayer", 20)
+        + &gem_xml("WarBannerReservationPlayer", 20)
+        + &gem_xml("DreadBannerReservationPlayer", 20)
+        + &gem_xml("SupportVitalityPlayer", 1);
+    let mut legacy_json_val = serde_json::to_value(imp.build(&build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &legacy_vit])],
+    )))
+    .unwrap();
+    for invalid in [
+        r#"{"War":{}}"#,
+        r#"{"War":{"level":0}}"#,
+        r#"{"War":{"level":1},"War":{"level":2}}"#,
+    ] {
+        let json = format!(r#"{{"standalone_banners":{invalid}}}"#);
+        assert!(serde_json::from_str::<BuildSpec>(&json).is_err());
+    }
+    legacy_json_val["standalone_banners"] = serde_json::json!(["WarBannerReservationPlayer"]);
+    let mut legacy_b: BuildSpec = serde_json::from_value(legacy_json_val).unwrap();
+    assert!(
+        legacy_b
+            .standalone_banners
+            .get("WarBannerReservationPlayer")
+            .is_some_and(StandaloneBanner::is_legacy)
+    );
+    assert_eq!(
+        serde_json::to_value(&legacy_b).unwrap()["standalone_banners"],
+        serde_json::json!(["WarBannerReservationPlayer"])
+    );
+    legacy_b
+        .scenario
+        .conditions
+        .insert(ConditionKey::BannerPlanted);
+    let r_legacy = checked(imp.eval(legacy_b, &[LifeRegen]));
+    approx(r_legacy.buff_stats["WarBannerPlayer"]["area_mult"], 100.);
+    approx(r_legacy.buff_stats["DreadBannerPlayer"]["area_mult"], 59.);
 }
 
 #[test]
@@ -4473,6 +5849,45 @@ fn ezomyte_standard_curses_without_radius_bonus_and_all_attacks_exerted_derives_
     assert!(
         r.derived_conditions
             .contains(&ConditionKey::EmpoweredAttack)
+    );
+
+    // Heightened Curse (`SupportCurseEffectPlayer`, `allowed = [AppliesCurse, IsBlasphemy]`)
+    // routes solely to the socketed curse in an Ezomyte Standard group, and fails closed without one.
+    let ezomyte_curse_eff = gem_xml("CulturalBannerEzomytePlayer", 20)
+        + &gem_xml(weak, 20)
+        + &gem_xml("SupportCurseEffectPlayer", 1);
+    let xml_eff = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &ezomyte_curse_eff])],
+    );
+    let b_eff = imp.build(&xml_eff);
+    assert!(
+        !b_eff.active_buff_supports.contains(&(
+            "CulturalBannerEzomytePlayer".into(),
+            "SupportCurseEffectPlayer".into(),
+        )),
+        "Heightened Curse must route away from Ezomyte Standard to its socketed curse: {:?}",
+        b_eff.active_buff_supports
+    );
+    assert!(
+        b_eff
+            .active_buff_supports
+            .contains(&(weak.into(), "SupportCurseEffectPlayer".into(),))
+    );
+    assert_complete(&eval_pack(pack, b_eff, &[MainHandAvgHit]));
+
+    let ezomyte_no_curse =
+        gem_xml("CulturalBannerEzomytePlayer", 20) + &gem_xml("SupportCurseEffectPlayer", 1);
+    let xml_no_curse = build_xml(
+        90,
+        "Duelist",
+        &[&skill_set_xml(1, &[&strike, &ezomyte_no_curse])],
+    );
+    assert_rejected_stat(
+        &eval_pack(pack, imp.build(&xml_no_curse), &[MainHandAvgHit]),
+        "unmodeled_buff_support",
+        "curse_effect_+%",
     );
 }
 
@@ -5234,8 +6649,110 @@ fn tattooed_runes_follow_the_active_set_and_the_passive() {
 }
 
 #[test]
+fn elemental_resistance_modifiers_count_items_not_lines_or_unrelated_tags() {
+    let imp = imports();
+    for (element, pair, source, first, second) in [
+        ("Fire", "Cold and Lightning", FireRes, ColdRes, LightningRes),
+        ("Cold", "Fire and Lightning", ColdRes, FireRes, LightningRes),
+        ("Lightning", "Fire and Cold", LightningRes, FireRes, ColdRes),
+    ] {
+        let ring = item_roll(
+            "UNIQUE",
+            &["Test", "Iron Ring"],
+            &[&format!(
+                "+10% to {pair} Resistances per Equipped Item with a {element} Resistance Modifier"
+            )],
+        );
+        let roll = format!("+8% to {element} Resistance");
+        let gloves = item_roll("RARE", &["Test", "Gold Gloves"], &[&roll, &roll]);
+        let helm = item_roll(
+            "RARE",
+            &["Test", "Iron Crown"],
+            &[
+                &format!("{{tags:{}}}+5 to Strength", element.to_lowercase()),
+                "{tags:resistance}+5 to Dexterity",
+            ],
+        );
+        let blank = imp.gear(&[("Gloves", &gloves), ("Helmet", &helm)]);
+        let gear = imp.gear(&[("Ring 1", &ring), ("Gloves", &gloves), ("Helmet", &helm)]);
+        let metrics = &[source, first, second];
+        let before = checked(imp.eval(blank, metrics));
+        let after = checked(imp.eval(gear, metrics));
+        approx(after.metrics[&source], before.metrics[&source]);
+        for key in [first, second] {
+            approx(after.metrics[&key], before.metrics[&key] + 10.);
+        }
+        // A rare Chaos roll can belong to a hybrid. Do not infer the missing element.
+        let uncertain = item_roll(
+            "RARE",
+            &["Test", "Iron Crown"],
+            &["+8% to Chaos Resistance"],
+        );
+        let ambiguous = imp.gear(&[("Ring 1", &ring), ("Helmet", &uncertain)]);
+        let result = imp.eval(ambiguous, metrics);
+        assert_reason(&result, "ambiguous_affinity_tags");
+        approx(result.metrics[&first], before.metrics[&first]);
+    }
+}
+
+#[test]
+fn filled_socket_modifiers_use_only_their_own_verified_item() {
+    let imp = imports();
+    let chest = "Rarity: UNIQUE\nTest\nSacrificial Regalia\nArmour: 100\nEvasion: 100\nEnergy Shield: 100\nSockets: S S S S\nRune: Perfect Body Rune\nRune: Rabbit Idol\nRune: Atziri's Soul Core of Vitality\nImplicits: 0";
+    let gloves = "Rarity: RARE\nTest\nGold Gloves\nRune: Perfect Body Rune\nImplicits: 0";
+    let gear = |body: &str| imp.gear(&[("Body Armour", body), ("Gloves", gloves)]);
+    let rolls = "+12 to maximum Life per Socket filled\n+5 to Spirit per Socket filled\n+4% to all Elemental Resistances per Socket filled\n+2% to Chaos Resistance per Socket filled\n10% increased Global Armour, Evasion and Energy Shield per Socket filled";
+    let build = gear(&format!("{chest}\n{rolls}"));
+    let keys = [MaxLife, Spirit, FireRes, ChaosRes, Armour, Evasion, MaxEs];
+    let base = checked(imp.eval(gear(chest), &keys));
+    let r = checked(imp.eval(build.clone(), &keys));
+    for (key, delta) in [
+        (MaxLife, 36.),
+        (Spirit, 15.),
+        (FireRes, 12.),
+        (ChaosRes, 6.),
+    ] {
+        approx(r.metrics[&key] - base.metrics[&key], delta);
+    }
+    let mut reference = gear(chest);
+    add_stat(
+        &mut reference,
+        "global",
+        "global_armour_evasion_energy_shield_+%",
+        30.,
+    );
+    let expected = checked(imp.eval(reference, &keys));
+    for key in [Armour, Evasion, MaxEs] {
+        approx(r.metrics[&key], expected.metrics[&key]);
+    }
+    // Idolatry counts two equipment runes and a Soul Core, but not the Rabbit Idol.
+    let mut idolatry = gear(chest);
+    idolatry.allocated_passives.push(56489);
+    let resist = checked(imp.eval(idolatry, &[FireRes, ChaosRes]));
+    approx(resist.metrics[&FireRes], base.metrics[&FireRes] - 12.);
+    approx(resist.metrics[&ChaosRes], base.metrics[&ChaosRes]);
+    let mut invalid = build;
+    for p in &mut invalid.packets {
+        if let Some(aug) = &mut p.provenance.augments {
+            aug.names.push("Unknown Augment".into());
+        }
+    }
+    let r = imp.eval(invalid, &keys);
+    assert_reason(&r, "unknown_socket_grants");
+    approx(r.metrics[&MaxLife], base.metrics[&MaxLife]);
+}
+
+#[test]
 fn socket_grants_are_scaled_once_and_only_with_a_verified_origin() {
     let data = imports();
+    // A non-socketable slot must not consume a forged control as a verified empty socket.
+    let flask = format!("{LIFE_FLASK}\n60% increased effect of Socketed Augment Items");
+    let invalid = data.gear(&[("Flask 1", &flask)]);
+    assert_rejected_stat(
+        &data.eval(invalid, &[MaxLife]),
+        "unmapped_stat_id",
+        "local_socketed_items_effect_+%",
+    );
     let item = |rune: &str, line: &str| {
         let xml = format!(
             r#"<PathOfBuilding2><Build level="80"/><Items><Item id="1">
@@ -7118,7 +8635,38 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
         ),
     ]
     .into();
+    // The minion alone claims Meat Shield. The duplicate curse has the same effective support.
+    let mixed = imported.meta.as_ref().unwrap().skill_groups[1].clone();
+    let mut solo = mixed.clone();
+    solo.gems.retain(|gem| {
+        matches!(
+            gem.skill_id.as_str(),
+            "ElementalWeaknessPlayer" | "SupportHexBloomPlayer"
+        )
+    });
+    web_doc_build.duplicate_buff_groups.insert(
+        "ElementalWeaknessPlayer".into(),
+        vec![(1, mixed), (2, solo)],
+    );
+    let mut different = web_doc_build.clone();
+    different
+        .duplicate_buff_groups
+        .get_mut("ElementalWeaknessPlayer")
+        .unwrap()[1]
+        .1
+        .gems
+        .pop();
+    assert_rejected_stat(
+        &imp.session(different).eval(&[CombinedDps]),
+        "conflicting_duplicate_buff",
+        "ElementalWeaknessPlayer",
+    );
     let sess_buff = imp.session(web_doc_build.clone());
+    assert!(sess_buff.build().duplicate_buff_groups.is_empty());
+    assert_eq!(
+        sess_buff.build().import_unsupported,
+        imported.build.import_unsupported
+    );
     assert_eq!(
         sess_buff.build().active_buff_supports,
         imported.build.active_buff_supports
@@ -9211,9 +10759,13 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
         "{:?}",
         per_socket_mixed_imp.build.import_unsupported
     );
-    let mixed_socket_life: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "base_maximum_life")
-        .map(|(_, v)| v)
-        .collect();
+    // Retain the native roll until the resolver has verified the socket owner.
+    let mixed_socket_life: Vec<_> = stat_sources(
+        &per_socket_mixed_imp.build,
+        "local_base_maximum_life_+_per_rune_or_soul_core",
+    )
+    .map(|(_, v)| v)
+    .collect();
     assert_eq!(mixed_socket_life, [30.]);
     let mixed_spell: Vec<_> = stat_sources(&per_socket_mixed_imp.build, "spell_damage_+%")
         .map(|(_, v)| v)
@@ -9773,17 +11325,31 @@ fn wave3a1_banner_refractive_plating_max_tier_deduplication() {
         r_legacy_dread_r1_deflect.metrics[&Ehp],
     );
 
-    // Turning `BannerPlanted` ON activates the detached main Dread Banner's Refraction II (30% / 20%)
-    // and credits its 2 support slots!
+    // Turning `BannerPlanted` ON switches Dread Banner to the detached standalone copy:
+    // Enduring Legacy's Refraction I (-2 slots) and area penalty (-1 slot) are dropped,
+    // while standalone Refraction II (+2 slots) activates, restoring 100% area_mult and
+    // matching the pure standalone `r_single_r2` result.
     let r_detached_on =
         checked(imp.eval(prep_defence(b_detached_raw.clone(), 2000., true), metrics));
     assert!(r_detached_on.metrics[&FireMaxHit] > r_detached_off.metrics[&FireMaxHit]);
+    approx(
+        r_detached_on.metrics[&FireMaxHit],
+        r_single_r2.metrics[&FireMaxHit],
+    );
+    approx(
+        r_detached_on.buff_stats["DreadBannerPlayer"]["area_mult"],
+        100.,
+    );
     assert_eq!(
         r_detached_on.coverage_gate.modeled_slots,
-        r_detached_off.coverage_gate.modeled_slots + 2
+        r_detached_off.coverage_gate.modeled_slots - 1
     );
     let r_detached_on_deflect = checked(imp.eval(prep_defence(b_detached_raw, 0., true), &[Ehp]));
     assert!(r_detached_on_deflect.metrics[&Ehp] > r_detached_off_deflect.metrics[&Ehp]);
+    approx(
+        r_detached_on_deflect.metrics[&Ehp],
+        r_single_r2_deflect.metrics[&Ehp],
+    );
 
     // 6c. Direct exercise of `take_main_banner_refractive` `SupportSpec` (`out.supports`) path:
     //     - non-meta unplanted main Dread Banner + T2 `SupportSpec` alongside EnduringLegacy War Banner T1
@@ -10045,7 +11611,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
     //     `ShieldWallPlayer` (Lv20, corrupted) as `skill_parent`, NOT `UnearthPlayer` (Lv10).
     let unearth_sw = gem_xml("UnearthPlayer", 10)
         + r#"<Gem skillId="ShieldWallPlayer" level="20" quality="0" corrupted="true" enabled="true"/>"#
-        + &gem_xml("SupportSkitteringStonePlayer", 1);
+        + r#"<Gem skillId="SupportSkitteringStonePlayer" level="1" skillMinion="SkitteringStone" skillMinionSkill="1"/>"#;
     let b_unearth_sw = imp.build(&xml_main(1, &[(3, &unearth_sw)]));
     assert_eq!(
         b_unearth_sw.skill_parent.as_deref(),
@@ -10056,6 +11622,30 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         Some(level_20("TriggeredSkitteringStonePlayer"))
     );
     assert!(b_unearth_sw.skill_corrupted);
+    let actor = "Metadata/Monsters/Bugbot/BugbotRockyNoEmergePlayerSummoned";
+    assert_eq!(b_unearth_sw.active_minion, Some((actor.into(), 20, 1)));
+    let stone = gem_xml("EarthshatterPlayer", 20)
+        + r#"<Gem skillId="SupportSkitteringStonePlayerTwo" level="1" skillMinion="SkitteringStone" skillMinionSkill="1"/>"#;
+    assert_eq!(
+        imp.build(&xml_main(1, &[(2, &stone)])).active_minion,
+        b_unearth_sw.active_minion
+    );
+    assert_eq!(imp.build(&xml_main(1, &[(1, &stone)])).active_minion, None);
+    let web = BuildSpec {
+        skill_parent: Some("UnearthPlayer".into()),
+        skill_level: Some(("TriggeredSkitteringStonePlayer".into(), 10)),
+        linked_group_active_gems: vec![
+            ("UnearthPlayer".into(), 10, false),
+            ("ShieldWallPlayer".into(), 20, true),
+        ],
+        linked_supports: vec!["SupportSkitteringStonePlayer".into()],
+        active_minion: Some((actor.into(), 10, 1)),
+        ..Default::default()
+    };
+    assert_eq!(
+        imp.session(web).build().active_minion,
+        b_unearth_sw.active_minion
+    );
 
     // 5. `Session::init` syncs `projects_buff()` main skill supports into `active_buff_supports`
     //    so a subsequent `SetSkillGroup` to `SparkPlayer` preserves `ManaTempestPlayer` duration
@@ -10255,4 +11845,347 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         r_set_bdc.metrics[&CombinedDps],
         r_xml_bdc.metrics[&CombinedDps],
     );
+}
+
+#[test]
+fn passive_grant_stub_preserves_links_selection_and_full_dps() {
+    let data = imports();
+    let banner_tree = r#"<Tree><Spec nodes="36189"><Overrides><VariantOverride nodeId="36189" effectId="44073"/></Overrides></Spec></Tree>"#;
+
+    // 1. Passive-only `CulturalBannerVaalPlayer` (`Bannerlord` Tree:36189) split across a supported
+    //    untagged socket group and an unlinked `Tree:36189` stub coalesces cleanly in either order,
+    //    preserves `mainSocketGroup` after removal, excludes the passive grant from `socketed_skills`,
+    //    round-trips without `<PoBR>` delta, and deactivates when node 36189 is refunded.
+    for reversed in [false, true] {
+        let supported = format!(
+            r#"<Skill{}><Gem skillId="CulturalBannerVaalPlayer" level="20" quality="0"/>
+               <Gem skillId="SupportIncreaseLimitPlayerTwo" level="1"/>
+               <Gem skillId="ProlongedDurationSupportPlayerTwo" level="1"/>
+               <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/></Skill>"#,
+            if reversed {
+                r#" source="Tree:36189""#
+            } else {
+                ""
+            }
+        );
+        let stub = format!(
+            r#"<Skill{} includeInFullDPS="true"><Gem skillId="CulturalBannerVaalPlayer" level="20" quality="0" corrupted="false"/></Skill>"#,
+            if reversed {
+                ""
+            } else {
+                r#" source="Tree:36189""#
+            }
+        );
+        let xml = format!(
+            r#"<PathOfBuilding2><Build level="90" className="Duelist" ascendClassName="Duelist2" mainSocketGroup="3"/>
+            {banner_tree}
+            <Skills>{supported}{stub}<Skill><Gem skillId="SunderPlayer" level="20"/></Skill></Skills>
+            {EMPTY_ITEMS}</PathOfBuilding2>"#
+        );
+        let code = encode_pob_xml(&xml);
+        let (b, reimported) = data.round_trip(&code);
+        assert_eq!(b.skill_level, Some(level_20("SunderPlayer")));
+        assert_eq!(b.socketed_skills, ["SunderPlayer"]);
+        assert_eq!(b.skill_nodes.get("CulturalBannerVaalPlayer"), Some(&36189));
+        assert_eq!(b.active_buffs, [level_20("CulturalBannerVaalPlayer")]);
+        assert!(
+            !b.import_unsupported
+                .iter()
+                .any(|u| u.reason == "conflicting_duplicate_buff"),
+            "provably redundant passive-only grant stub must not fail closed: {:?}",
+            b.import_unsupported
+        );
+        let meta = reimported.meta.as_ref().unwrap();
+        assert_eq!(meta.skill_groups.len(), 2);
+        assert_eq!(meta.main_socket_group, 2);
+        assert_eq!(meta.skill_groups[0].source.as_deref(), Some("Tree:36189"));
+        assert!(meta.skill_groups[0].include_in_full_dps);
+        assert_eq!(reimported.build.socketed_skills, ["SunderPlayer"]);
+        assert_eq!(reimported.build.import_unsupported, b.import_unsupported);
+
+        let active_rep = checked(data.eval(b, &[CombinedDps]));
+        assert!(
+            active_rep
+                .buff_stats
+                .contains_key("CulturalBannerVaalPlayer")
+        );
+        let mut refunded = reimported.build;
+        refunded.allocated_passives.clear();
+        let refunded_rep = checked(data.eval(refunded, &[CombinedDps]));
+        assert!(
+            !refunded_rep
+                .buff_stats
+                .contains_key("CulturalBannerVaalPlayer")
+        );
+    }
+
+    // Counterexample 1a: Passive-only copies that differ in level or both carry distinct supports
+    // are NOT redundant and must stay fail-closed with exact source evidence.
+    let xml_passive_conflict = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" ascendClassName="Duelist2" mainSocketGroup="1"/>
+        {banner_tree}
+        <Skills>
+          <Skill><Gem skillId="SunderPlayer" level="20"/></Skill>
+          <Skill><Gem skillId="CulturalBannerVaalPlayer" level="20" quality="0"/>
+            <Gem skillId="ProlongedDurationSupportPlayerTwo" level="1"/></Skill>
+          <Skill source="Tree:36189"><Gem skillId="CulturalBannerVaalPlayer" level="18" quality="0"/></Skill>
+        </Skills>{EMPTY_ITEMS}</PathOfBuilding2>"#
+    );
+    let rep_passive_conflict = data.eval(data.build(&xml_passive_conflict), &[CombinedDps]);
+    assert_rejected_stat(
+        &rep_passive_conflict,
+        "conflicting_duplicate_buff",
+        "CulturalBannerVaalPlayer",
+    );
+    assert!(
+        rep_passive_conflict.coverage_gate.unsupported.iter().any(|u| {
+            u.reason == "conflicting_duplicate_buff"
+                && u.instance_id.0
+                    == "duplicate_buff:CulturalBannerVaalPlayer:#2[socket lv=20 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Tree:36189 lv=18 q=0 sup=none]"
+        }),
+        "unexpected duplicate diagnostic: {:?}",
+        rep_passive_conflict.coverage_gate.unsupported
+    );
+}
+
+#[test]
+fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
+    let data = imports();
+    // Cuttable gems (`HeraldOfAshPlayer`) mixing a supported socket group with an unlinked
+    //    same-level item grant are ambiguous (no support-precedence guessing), fail closed with
+    //    exact slot/item provenance, and round-trip cleanly without `<PoBR>` delta.
+    let amulet_raw = "Rarity: RARE\nOblivion Collar\nLament Amulet\nImplicits: 1\nGrants Skill: Level 18 Herald of Ash";
+    let xml_ambig_item = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+        {EMPTY_TREE}
+        <Skills>
+          <Skill set1="true" set2="false" set3="false"><Gem skillId="SunderPlayer" level="20"/></Skill>
+          <Skill set1="true" set2="false" set3="false">
+            <Gem skillId="HeraldOfAshPlayer" level="18" quality="0"/>
+            <Gem skillId="SupportFireMasteryPlayer" level="1"/>
+            <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>
+          </Skill>
+          <Skill set1="true" set2="false" set3="false" slot="Amulet" source="Item:18:Oblivion Collar, Lament Amulet">
+            <Gem skillId="HeraldOfAshPlayer" level="18" quality="0" corrupted="false"/>
+          </Skill>
+        </Skills>
+        <Items activeItemSet="1" weaponSet="2">
+          <Item id="18">{amulet_raw}</Item>
+          <ItemSet id="1" weaponSet="2"><Slot name="Amulet" itemId="18"/></ItemSet>
+        </Items></PathOfBuilding2>"#
+    );
+    let code_ambig = encode_pob_xml(&xml_ambig_item);
+    let (b_ambig, reimp_ambig) = data.round_trip(&code_ambig);
+    let expected_inst = "duplicate_buff:HeraldOfAshPlayer:#2[socket lv=18 q=0 sup=SupportFireMasteryPlayer+SupportMagnifiedAreaPlayerTwo] vs #3[Amulet(Item:18:Oblivion Collar, Lament Amulet) lv=18 q=0 sup=none]";
+    assert!(
+        b_ambig
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff" && u.instance_id.0 == expected_inst),
+        "expected exact item-grant conflict evidence, got {:?}",
+        b_ambig.import_unsupported
+    );
+    assert_eq!(
+        reimp_ambig.build.import_unsupported,
+        b_ambig.import_unsupported
+    );
+    let rep_ambig = data.eval(b_ambig, &[CombinedDps]);
+    assert_rejected_stat(
+        &rep_ambig,
+        "conflicting_duplicate_buff",
+        "HeraldOfAshPlayer",
+    );
+
+    // Dual weapon grants (`Weapon 1` vs `Weapon 2`) fail closed with exact weapon-slot evidence,
+    //    while stale `Item:<id>` grants from an inactive swap hand or unequipped vault item do NOT
+    //    leak into the active weapon set, and inactive `Tree:` groups do NOT poison `skill_nodes`.
+    let sword_19 = "Rarity: UNIQUE\nSable Edge\nCovetous Blade\nImplicits: 1\nGrants Skill: Level 19 Feasting Blade";
+    let sword_18 = "Rarity: UNIQUE\nSable Edge\nCovetous Blade\nImplicits: 1\nGrants Skill: Level 18 Feasting Blade";
+    let xml_dual_weapons = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+        {EMPTY_TREE}
+        <Skills>
+          <Skill set1="true" set2="false" set3="false"><Gem skillId="SunderPlayer" level="20"/></Skill>
+          <Skill set1="true" set2="false" set3="false" slot="Weapon 1" source="Item:7:Sable Edge, Covetous Blade">
+            <Gem skillId="BloodHarvestReservationPlayer" level="19" quality="0" corrupted="false"/>
+            <Gem skillId="ProlongedDurationSupportPlayerTwo" level="1"/>
+          </Skill>
+          <Skill set1="true" set2="false" set3="false" slot="Weapon 2" source="Item:11:Sable Edge, Covetous Blade">
+            <Gem skillId="BloodHarvestReservationPlayer" level="18" quality="0" corrupted="false"/>
+          </Skill>
+        </Skills>
+        <Items activeItemSet="1" weaponSet="1">
+          <Item id="7">{sword_19}</Item>
+          <Item id="11">{sword_18}</Item>
+          <ItemSet id="1" weaponSet="1">
+            <Slot name="Weapon 1" itemId="7"/>
+            <Slot name="Weapon 2" itemId="11"/>
+          </ItemSet>
+        </Items></PathOfBuilding2>"#
+    );
+    let mut sess_dual = data.session(data.build(&xml_dual_weapons));
+    let rep_dual = sess_dual.eval(&[CombinedDps]);
+    assert!(
+        rep_dual.coverage_gate.unsupported.iter().any(|u| {
+            u.reason == "conflicting_duplicate_buff"
+                && u.stat_id == "BloodHarvestReservationPlayer"
+                && u.instance_id.0
+                    == "duplicate_buff:BloodHarvestReservationPlayer:#2[Weapon 1(Item:7:Sable Edge, Covetous Blade) lv=19 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Weapon 2(Item:11:Sable Edge, Covetous Blade) lv=18 q=0 sup=none]"
+        }),
+        "unexpected dual-weapon conflict diagnostic: {:?}",
+        rep_dual.coverage_gate.unsupported
+    );
+    // `RemoveBuff` clears the group duplicate-buff diagnostic for that buff.
+    sess_dual.apply_patch(&BuildPatch::RemoveBuff {
+        id: "BloodHarvestReservationPlayer".into(),
+    });
+    assert!(
+        !sess_dual
+            .eval(&[CombinedDps])
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff")
+    );
+
+    let xml_inactive_sources = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+        {EMPTY_TREE}
+        <Skills>
+          <Skill><Gem skillId="SunderPlayer" level="20"/></Skill>
+          <Skill><Gem skillId="HeraldOfAshPlayer" level="18" quality="0"/>
+            <Gem skillId="SupportFireMasteryPlayer" level="1"/>
+            <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>
+            <Gem skillId="SupportAtzirisCommunionPlayer" level="1"/>
+          </Skill>
+          <Skill><Gem skillId="HeraldOfAshPlayer" level="18" quality="0" nameSpec="火焰之捷"/>
+            <Gem skillId="SupportAtzirisCommunionPlayer" level="1"/>
+            <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>
+            <Gem skillId="SupportFireMasteryPlayer" level="1"/>
+          </Skill>
+          <Skill source="Item:2:Swap Sword"><Gem skillId="HeraldOfAshPlayer" level="12" quality="0"/></Skill>
+          <Skill source="Item:5:Vault Amulet"><Gem skillId="HeraldOfAshPlayer" level="10" quality="0"/></Skill>
+          <Skill enabled="false" source="Tree:notanumber"><Gem skillId="HeraldOfAshPlayer" level="18"/></Skill>
+          <Skill set1="false" set2="true" set3="false" source="Tree:15622"><Gem skillId="HeraldOfAshPlayer" level="18"/></Skill>
+        </Skills>
+        <Items activeItemSet="1" weaponSet="1">
+          <Item id="2">{amulet_raw}</Item>
+          <Item id="5">{amulet_raw}</Item>
+          <ItemSet id="1" weaponSet="1"><Slot name="Weapon 1 Swap" itemId="2"/></ItemSet>
+        </Items></PathOfBuilding2>"#
+    );
+    let differing_part =
+        xml_inactive_sources.replace(r#"nameSpec="火焰之捷""#, r#"statSetIndex="2""#);
+    assert_rejected_stat(
+        &eval_pack(&data.pack, data.build(&differing_part), &[CombinedDps]),
+        "conflicting_duplicate_buff",
+        "HeraldOfAshPlayer",
+    );
+    let differing_link = xml_inactive_sources.replacen(
+        r#"skillId="SupportFireMasteryPlayer" level="1""#,
+        r#"skillId="SupportFireMasteryPlayer" level="2""#,
+        1,
+    );
+    let differing = data.build(&differing_link);
+    assert!(differing.import_unsupported.iter().any(|entry| {
+        entry.reason == "conflicting_duplicate_buff"
+            && entry
+                .instance_id
+                .0
+                .contains("SupportFireMasteryPlayer(lv=2")
+    }));
+    let b_clean = data.build(&xml_inactive_sources);
+    assert!(
+        b_clean.skill_nodes.is_empty(),
+        "inactive Tree: groups must not populate skill_nodes: {:?}",
+        b_clean.skill_nodes
+    );
+    assert_eq!(
+        b_clean.life_reserved_groups.len(),
+        1,
+        "identical duplicate buff groups must not double-reserve life: {:?}",
+        b_clean.life_reserved_groups
+    );
+    let rep_clean = checked(data.eval(b_clean, &[CombinedDps, MaxLife]));
+    assert!(rep_clean.buff_stats.contains_key("HeraldOfAshPlayer"));
+}
+
+#[test]
+fn decorative_mastery_markers_cannot_be_allocated_or_counted_by_radius_jewels() {
+    let data = imports();
+    const SOCKET: u32 = 50864;
+    const CURSE_MASTERY: u32 = 50540;
+    const REAL_SMALL: u32 = 18856;
+    const WITCH_START: u32 = 54447;
+    const QUEST_REWARD: u32 = 7855;
+    const ESTEEMED_MENTOR: u32 = 52006;
+    const CHAYULA_TEACHINGS: u32 = 41076;
+
+    // Baseline: socket 50864 with a full-tree radius jewel granting +5 Life per small passive.
+    let make = |passives: Vec<u32>| BuildSpec {
+        base_life: 1000.0,
+        allocated_passives: passives,
+        radius_jewel_grants: vec![(SOCKET, u16::MAX, false, "base_maximum_life".into(), 5.0)],
+        ..Default::default()
+    };
+    let baseline = checked(data.eval(make(vec![SOCKET]), &[MaxLife]));
+    // Positive control: a real allocated small passive inside the radius adds +5 Life.
+    let with_real_small = checked(data.eval(make(vec![SOCKET, REAL_SMALL]), &[MaxLife]));
+    approx(
+        with_real_small.metrics[&MaxLife] - baseline.metrics[&MaxLife],
+        5.0,
+    );
+
+    // Allocating a decorative mastery marker (even duplicated) fails closed once and
+    // must never increment radius-jewel small-passive grants.
+    let with_mastery = data.eval(make(vec![SOCKET, CURSE_MASTERY, CURSE_MASTERY]), &[MaxLife]);
+    assert_reason(&with_mastery, "unallocatable_passive");
+    assert_eq!(
+        with_mastery
+            .coverage_gate
+            .unsupported
+            .iter()
+            .filter(|u| u.reason == "unallocatable_passive")
+            .count(),
+        1
+    );
+    approx(with_mastery.metrics[&MaxLife], baseline.metrics[&MaxLife]);
+
+    // Decorative mastery markers in jewel anoints or variant overrides (source or target) fail closed.
+    let mut bad_anoint = make(vec![SOCKET]);
+    bad_anoint
+        .socketed_jewel_anoints
+        .push((SOCKET, vec![CURSE_MASTERY]));
+    assert_reason(&data.eval(bad_anoint, &[MaxLife]), "unallocatable_passive");
+
+    let mut bad_target_override = make(vec![SOCKET, REAL_SMALL]);
+    bad_target_override
+        .passive_variant_overrides
+        .push((REAL_SMALL, CURSE_MASTERY));
+    assert_reason(
+        &data.eval(bad_target_override, &[MaxLife]),
+        "unallocatable_passive",
+    );
+
+    // Forged variant override on a decorative source node must not grant its target's tree skill.
+    let mut bad_skill_override = make(vec![SOCKET, CURSE_MASTERY]);
+    bad_skill_override
+        .passive_variant_overrides
+        .push((CURSE_MASTERY, CHAYULA_TEACHINGS));
+    bad_skill_override.skill_level = Some(level_20("ChayulaCloneBodySwapPlayer"));
+    bad_skill_override
+        .skill_nodes
+        .insert("ChayulaCloneBodySwapPlayer".into(), CURSE_MASTERY);
+    let skill_rep = data.eval(bad_skill_override, &[CombinedDps]);
+    assert_reason(&skill_rep, "unallocatable_passive");
+    assert_reason(&skill_rep, "invalid_skill_grant");
+    approx(skill_rep.metrics[&CombinedDps], 0.0);
+
+    // Real statless nodes (class start, quest reward, skill-granting ascendancy notable,
+    // jewel socket) stay legal, and class starts never count as radius-jewel small passives.
+    let legal = checked(data.eval(
+        make(vec![SOCKET, WITCH_START, QUEST_REWARD, ESTEEMED_MENTOR]),
+        &[MaxLife],
+    ));
+    approx(legal.metrics[&MaxLife], baseline.metrics[&MaxLife]);
 }

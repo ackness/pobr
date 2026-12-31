@@ -208,6 +208,107 @@ pub struct ArmourOverride(
     #[serde(default)] pub f64,
 );
 
+fn is_zero_u16(v: &u16) -> bool {
+    *v == 0
+}
+
+/// Standalone banner copy that coexists with an `EnduringLegacy` copy of the same banner.
+/// When `BannerPlanted` is active, Core switches the banner to this copy before `gem_bonuses`
+/// so level, quality, corruption, and effective supports stay isolated from the meta host.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct StandaloneBanner {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub level: Option<u16>,
+    #[serde(skip_serializing_if = "is_zero_u16")]
+    pub quality: u16,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub corrupted: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub supports: Vec<String>,
+    /// Enabled active skill IDs in the standalone socket group when it has > 1 active skill.
+    /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub group_actives: Vec<String>,
+}
+
+impl StandaloneBanner {
+    pub fn new(level: u16, quality: u16, corrupted: bool, supports: Vec<String>) -> Self {
+        Self {
+            level: Some(level),
+            quality,
+            corrupted,
+            supports,
+            group_actives: Vec::new(),
+        }
+    }
+
+    pub fn is_legacy(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+fn serialize_standalone_banners<S>(
+    map: &BTreeMap<String, StandaloneBanner>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    if map.is_empty() || map.values().all(|s| s.level.is_some_and(|lv| lv > 0)) {
+        return map.serialize(serializer);
+    }
+    if map.values().all(StandaloneBanner::is_legacy) {
+        return serializer.collect_seq(map.keys());
+    }
+    Err(serde::ser::Error::custom(
+        "incomplete standalone banner data",
+    ))
+}
+
+fn deserialize_standalone_banners<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, StandaloneBanner>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct Visitor;
+    impl<'de> serde::de::Visitor<'de> for Visitor {
+        type Value = BTreeMap<String, StandaloneBanner>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a map of standalone banner specs or a legacy array of banner IDs")
+        }
+
+        fn visit_seq<A>(self, mut seq: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            let mut out = BTreeMap::new();
+            while let Some(id) = seq.next_element::<String>()? {
+                out.insert(id, StandaloneBanner::default());
+            }
+            Ok(out)
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: serde::de::MapAccess<'de>,
+        {
+            let mut out = BTreeMap::new();
+            while let Some((id, spec)) = map.next_entry::<String, StandaloneBanner>()? {
+                if spec.level.unwrap_or_default() == 0 || out.insert(id, spec).is_some() {
+                    return Err(serde::de::Error::custom(
+                        "expected a unique banner with a level",
+                    ));
+                }
+            }
+            Ok(out)
+        }
+    }
+    deserializer.deserialize_any(Visitor)
+}
+
 /// Minimal complete build specification consumed by `Session`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -302,6 +403,16 @@ pub struct BuildSpec {
     /// Socketed child effect -> owning meta gem and its level.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_links: BTreeMap<String, (String, u16)>,
+    /// Standalone banner copies that also appear in `meta_links`; when `BannerPlanted` is active,
+    /// each standalone copy supersedes Enduring Legacy's hosted copy with its own stats and links.
+    /// Deserializes legacy `["BannerId"]` arrays as bare legacy entries for backward compatibility.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        serialize_with = "serialize_standalone_banners",
+        deserialize_with = "deserialize_standalone_banners"
+    )]
+    pub standalone_banners: BTreeMap<String, StandaloneBanner>,
     pub active_buffs: Vec<(String, u16)>,
     pub active_buff_qualities: Vec<(String, u16)>,
     /// Secondary supports linked to active persistent buffs / auras / curses `(buff_effect_id, support_effect_id)`.
@@ -310,6 +421,9 @@ pub struct BuildSpec {
     /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub buff_group_actives: BTreeMap<String, Vec<String>>,
+    /// Indexed duplicate groups that need native support eligibility before comparing sources.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub duplicate_buff_groups: BTreeMap<String, Vec<(u32, crate::build_document::SkillGroup)>>,
     /// Equipped Squire weapons (`Squire Weapon 1` / `Squire Weapon 2`) fed into the Squire minion actor.
     pub squire_weapons: Vec<WeaponSpec>,
     /// True when `SquireCompanionPlayer` or Squire equipment is present on the build.
@@ -503,10 +617,12 @@ impl Default for BuildSpec {
             linked_group_active_gems: Vec::new(),
             linked_group_supports: Vec::new(),
             meta_links: BTreeMap::new(),
+            standalone_banners: BTreeMap::new(),
             active_buffs: Vec::new(),
             active_buff_qualities: Vec::new(),
             active_buff_supports: Vec::new(),
             buff_group_actives: BTreeMap::new(),
+            duplicate_buff_groups: BTreeMap::new(),
             squire_weapons: Vec::new(),
             has_squire: false,
             skill_base_multiplier: None,
@@ -553,6 +669,8 @@ pub(crate) const PKT_MINION: u8 = 2;
 pub(crate) const PKT_SKILL_SRC: u8 = 4;
 pub(crate) const PKT_ACTIVE: u8 = 8;
 pub(super) const PKT_REJECTED: u8 = 16;
+// Linked, local or coupled rolls cannot be dismissed for lacking a single target.
+const PKT_GLOBAL_ROLL: u8 = 32;
 
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedBuild {
@@ -624,6 +742,7 @@ pub(crate) struct HandHit {
     pub ctx: TagMask,
     pub local_aps: f64,
     pub local_bleed_chance: f64,
+    pub local_ignite_spread_dm: f64,
     pub always_ignite: bool,
     pub ignore_poison_cap: bool,
     pub base_poison_dps: f64,
@@ -646,6 +765,7 @@ pub(crate) struct AilmentsDot {
     pub ignite_dps: f64,
     pub ignite_mult: f64,
     pub ignite_chance: f64,
+    ignite_application: (DamageType, f64, f64),
     pub bleed_dps: f64,
     pub bleed_chance: f64,
     pub poison_dps: f64,
@@ -700,16 +820,20 @@ fn init_snapshot(
     pack: Option<&crate::GamePack>,
     skills: &crate::resolve::SkillInputs,
     ctx: TagMask,
-    charm_slots: f64,
     gate: &mut CoverageGate,
 ) -> StatSnapshot {
-    let mut initial = StatSnapshot::from_build(build, pack, charm_slots);
+    let mut initial = StatSnapshot::from_build(build, pack);
     if skills.is_detonation_hit
         || (pack.is_none()
             && crate::resolve::has_ci(&build.active_skill_types, "DetonatesAfterTime")
             && build.hit_context(ctx).matches(TagMask::AREA, TagMask::SLAM))
     {
         initial.conditions.insert(ConditionKey::DetonationHit);
+    }
+    if skills.buffs.iter().filter(|b| b.offering.is_some()).count() >= 2 {
+        initial
+            .conditions
+            .insert(ConditionKey::TwoDifferentActiveOfferings);
     }
     if ctx.matches(TagMask::CHANNEL, TagMask::NONE)
         || initial.var(ScenarioVar::ChannellingSeconds) > 0.
@@ -910,8 +1034,21 @@ fn settle_pre_hit_state(
         resolved,
         skill_use,
     );
-    snap.ancestral_boost(&actors.mods, ctx, &build.active_skill_types, skill_use);
-    snap.vampiric_boost(&actors.mods, ctx, &build.active_skill_types, skill_use);
+    let uses_weapon = build.spell_base.is_none() && actors.attack_base.is_none();
+    snap.ancestral_boost(
+        actors,
+        uses_weapon,
+        ctx,
+        &build.active_skill_types,
+        skill_use,
+    );
+    snap.vampiric_boost(
+        actors,
+        uses_weapon,
+        ctx,
+        &build.active_skill_types,
+        skill_use,
+    );
     settle_barrage_and_ash(build, actors, snap, ctx);
 
     let player = actors.mods.view(TargetSel::Player, snap);
@@ -929,6 +1066,18 @@ fn settle_pre_hit_state(
     );
 
     let rage_left = snap.check_requirements(&actors.mods);
+    let player = actors.mods.view(TargetSel::Player, snap);
+    if let Some(limit) = resolved.limit
+        && ctx.matches(TagMask::SLAM | TagMask::FISSURE, TagMask::NONE)
+        && let Some(&raw) = snap.vars.get(&ScenarioVar::EarthenPillars)
+    {
+        let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
+        let max_pillars = player.skill_limit(skill_tags, limit);
+        snap.vars.insert(
+            ScenarioVar::EarthenPillars,
+            raw.floor().clamp(0., max_pillars),
+        );
+    }
     let player = actors.mods.view(TargetSel::Player, snap);
     let det_base = player.base(ModKey::DetonationTime, ctx);
     if det_base > 0. {
@@ -1063,14 +1212,26 @@ pub(crate) fn evaluate_pipeline(
 
     let ctx = build_skill_ctx(build, None);
     let pctx = PipelineCtx { build, pack, ctx };
-    let mut initial = init_snapshot(
-        build,
-        pack,
-        &skills,
-        ctx,
-        resolved.charm_slots,
-        &mut resolved.coverage_gate,
-    );
+    let mut initial = init_snapshot(build, pack, &skills, ctx, &mut resolved.coverage_gate);
+    // Reuse validated equipment so flasks and ambiguous charm slots cannot grant life.
+    initial.equipped_charms = flasks
+        .iter()
+        .filter(|f| f.slot == SlotKind::Charm)
+        .count()
+        .min(6) as f64;
+    // A charm still occupies its slot when its rolls cannot be attributed.
+    let occupied = build
+        .equipped_bases
+        .iter()
+        .filter(|(slot, id)| {
+            *slot == SlotKind::Charm
+                && pack.is_none_or(|p| {
+                    p.base_item(id)
+                        .is_some_and(|b| crate::resolve::base_fits_slot(*slot, b))
+                })
+        })
+        .count();
+    initial.empty_charm_slots = (resolved.charm_slots.clamp(0., 6.) - occupied as f64).max(0.);
     let actors =
         actors::stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial, &skills.buffs);
     if let Some(hand) = actors
@@ -1093,6 +1254,20 @@ pub(crate) fn evaluate_pipeline(
     );
     snap.max_ward = survival.max_ward;
 
+    if let Some((_, recoup)) = skills.active_companion
+        && let Some(redirect) = &survival.companion_redirect
+        && build
+            .skill_level
+            .as_ref()
+            .is_some_and(|(id, _)| id == &redirect.skill_id)
+    {
+        resolved
+            .buff_vars
+            .insert(ScenarioVar::MissingCompanionLifePct);
+        redirect.report(recoup, &mut resolved.coverage_gate, |k, v| {
+            snap.skill_use.insert(k.into(), v);
+        });
+    }
     let buffs = skills.buffs;
     let mut buff_stats = BTreeMap::new();
     for buff in &buffs {
@@ -1201,7 +1376,7 @@ pub(crate) fn evaluate_pipeline(
         &hits,
         dual_wield_mode,
         &mut skill_use,
-        &mut resolved.coverage_gate,
+        &mut resolved,
     );
 
     // A single use has a known hit even when its trigger frequency is unknown.
@@ -1221,6 +1396,7 @@ pub(crate) fn evaluate_pipeline(
     let main = player.controls(
         ctx,
         average,
+        hands_per_use * hits.mean(|h| player.pin_damage(ctx, &h.dealt), 0.),
         build.can_hit() || build.chill_basis > 0.,
         &mut skill_use,
     );
@@ -1249,10 +1425,29 @@ pub(crate) fn evaluate_pipeline(
     };
     rates.cooldown.report("interval_seconds", &mut put);
     player.glory(ctx, put);
+    let ready_mult = actors.readied_stance_penalty_mult();
     if let Some(&(base, _)) = resolved.active_skill_stats.get(ACTION_MOVEMENT) {
+        let local_mult = if skill_tags.contains(TagMask::READIED_STANCE) {
+            ready_mult.unwrap_or(1.)
+        } else {
+            1.
+        };
         skill_use.insert(
             "opening_movement_speed_pct".into(),
-            player.opening_speed(skill_tags, survival.movement_speed, base),
+            player.opening_speed(skill_tags, survival.movement_speed, base * local_mult),
+        );
+    }
+    if let Some(mult) = ready_mult
+        && !skill_tags.contains(TagMask::READIED_STANCE)
+        && let Some(stance) = pack.and_then(|p| p.primary_skill_set("ReadiedStancePlayer"))
+    {
+        skill_use.insert(
+            "readied_stance_movement_speed_pct".into(),
+            player.opening_speed(
+                TagMask::CHANNEL | TagMask::READIED_STANCE,
+                survival.movement_speed,
+                stance.constant(ACTION_MOVEMENT) * mult,
+            ),
         );
     }
     let melee_range = compute_melee_range(build, &actors, player, ctx, &mut skill_use);
@@ -1439,10 +1634,26 @@ fn initial_revival_source(
     {
         return Some(RevivalSource::Active);
     }
-    buffs
-        .iter()
-        .any(|b| b.pack.is_some())
-        .then_some(RevivalSource::Pack)
+    if buffs.iter().any(|b| b.pack.is_some()) {
+        return Some(RevivalSource::Pack);
+    }
+    // A non-selected, enabled summon still uses the shared revival timer. It grants no actor stats.
+    let pack = pack?;
+    let revives = |set: &crate::SkillStatSetRecord| {
+        !set.is_support
+            && set.pack_member.is_none()
+            && crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion")
+            && ["CreatesMinion", "Persistent"]
+                .iter()
+                .all(|kind| crate::resolve::has_ci(&set.skill_types, kind))
+    };
+    (build.minion.is_none()
+        && build
+            .socketed_skills
+            .iter()
+            .filter_map(|id| pack.primary_skill_set(id))
+            .any(revives))
+    .then_some(RevivalSource::Active)
 }
 
 fn default_packet_flags(build: &BuildSpec, is_sup: bool, pkt: &SourcePacket) -> u8 {
@@ -1614,9 +1825,17 @@ fn stage1_resolve(
             acc.bind_local_stat(local_ctx, flasks, buffs, stat)
         });
         gate.merge(pkt_gate);
-        for (group, eff) in bound {
+        let resolved_player = pkt_flags == PKT_PLAYER
+            && build.skill_hit_tags.is_some()
+            && !matches!(pkt.domain, SourceDomain::Skill { .. });
+        for (group, independent, eff) in bound {
             let EffectOp::Plugin { id, stage } = eff.op else {
-                effects.push((slot, pkt_flags, group, eff));
+                let flags = if resolved_player && independent {
+                    pkt_flags | PKT_GLOBAL_ROLL
+                } else {
+                    pkt_flags
+                };
+                effects.push((slot, flags, group, eff));
                 continue;
             };
             if !acc.bind_plugin_effect(build, pkt_flags, id, stage, &eff, &mut post_hit) {
@@ -1676,16 +1895,22 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Rain" => TM::RAIN,
             "Fragment" => TM::FRAGMENT,
             "Bow" => TM::BOW,
+            "CrossbowSkill" | "CrossbowAmmoSkill" => TM::CROSSBOW,
             "Area" => TM::AREA,
             "Channel" => TM::CHANNEL,
             "Cascadable" => TM::CASCADABLE,
+            "Unleashable" => TM::REPEATABLE,
             "Triggered" => TM::TRIGGERED,
             "UsedByProxy" => TM::PROXY,
             "Slam" => TM::SLAM,
             "CreatesFissure" => TM::FISSURE,
+            "ReadiedStance" => TM::READIED_STANCE,
             "ComboStacking" => TM::COMBO,
             "Orb" => TM::ORB,
             "Storm" => TM::STORM,
+            "Plant" => TM::PLANT,
+            "Bone" => TM::BONE,
+            "Nova" => TM::NOVA,
             "Strike" => TM::STRIKE,
             "Instant" => TM::INSTANT,
             "ActiveBlock" => TM::ACTIVE_BLOCK,
@@ -1693,6 +1918,7 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "ShieldSkill" => TM::SHIELD_SKILL,
             "Warcry" => TM::WARCRY,
             "Minion" => TM::MINION,
+            "Offering" => TM::OFFERING,
             "Totem" | "SummonsTotem" | "UsedByTotem" => TM::TOTEM,
             "Trap" | "ThrowsTrap" | "TriggeredByTrap" => TM::TRAP,
             "Hazard" => TM::HAZARD,
@@ -1711,10 +1937,15 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
     })
 }
 
-/// Builds the orthogonal 128-bit `TagMask` describing the active skill and weapon hand.
+/// Builds the orthogonal `TagMask` describing the active skill and weapon hand.
 pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) -> TagMask {
     use TagMask as TM;
     let mut ctx = skill_types_to_mask(&build.active_skill_types) | build.skill_tags;
+    if crate::resolve::has_ci(&build.active_skill_types, "CreatesGroundEffect")
+        && !crate::resolve::has_ci(&build.active_skill_types, "Hit")
+    {
+        ctx |= TM::GROUND;
+    }
     if build.trigger_group.is_some() {
         ctx |= TM::TRIGGERED;
     }
@@ -1803,6 +2034,15 @@ fn resolve_5elem_hit(
         base_min[dt.idx()] += flat;
         base_max[dt.idx()] += flat + flat_max;
     }
+    // Amazon Penetrate adds flat Physical damage from the attacking weapon's own Accuracy Rating.
+    if attack && hand.lw.accuracy > 0.0 && skill_ctx.contains(TagMask::WEAPON) {
+        let added = hand.lw.accuracy
+            * p.base(ModKey::WeaponItemAccuracyToPhysPct, skill_ctx)
+                .max(0.0)
+            / 100.0;
+        base_min[0] += added;
+        base_max[0] += added;
+    }
 
     let mut conv = p
         .conversions(
@@ -1858,7 +2098,8 @@ fn resolve_5elem_hit(
 
     // A non-hitting poison cloud borrows attack damage without an accuracy check.
     let guaranteed = !attack || local.is_none() && build.deals_no_hit_damage;
-    let (hit_chance, crit_mult) = p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
+    let (hit_chance, excess_crit_pct, crit_mult) =
+        p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
     let reroll = !p.flag(FlagId::CannotRerollCrit, skill_ctx);
     let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
         0.0
@@ -1866,7 +2107,7 @@ fn resolve_5elem_hit(
         1.0
     } else {
         let (bc_add, _, _, bc_ov, ..) = p.agg(ModKey::BaseCritChance, skill_ctx);
-        let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add;
+        let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add + excess_crit_pct;
         let cw = snap.var(ScenarioVar::CriticalWeaknessStacks);
         ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0., 1.)
     };
@@ -1896,11 +2137,15 @@ fn resolve_5elem_hit(
             continue;
         }
         let dt_ctx = skill_ctx | TagMask::damage_ctx(dt);
-        let luck_frac = if p.flag(FlagId::LuckyDamage, dt_ctx) {
-            1.0
-        } else {
-            (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
-        };
+        let own_attack = attack
+            && !skill_ctx
+                .intersects(TagMask::TOTEM | TagMask::TRAP | TagMask::MINION | TagMask::TRIGGERED);
+        let luck_frac =
+            if (own_attack && hand.lw.lucky_damage) || p.flag(FlagId::LuckyDamage, dt_ctx) {
+                1.0
+            } else {
+                (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
+            };
         let common = p.hit_damage_mult(damage_tags | TagMask::damage_ctx(dt), projectile_inc)
             * rage_more
             * skill_base_mult
@@ -1995,7 +2240,13 @@ fn stage3_hand_hits(
     };
     let added_attack_time_s =
         build.skill_added_attack_time_ms.unwrap_or(0.0).max(0.0) / 1000.0 + stance_time_s;
-    let (repeat_count, repeat_damage) = p.extra_hits(default_ctx, row);
+    let (raw_repeats, repeat_damage) = p.extra_hits(default_ctx, row);
+    // Periodic hit intervals measure one active instance's pulse rate, not per-use repeats.
+    let repeat_count = if build.hit_rate_override.is_some() {
+        0.
+    } else {
+        raw_repeats
+    };
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
         let damage = build.hit_context(ctx);
@@ -2017,6 +2268,7 @@ fn stage3_hand_hits(
             ctx,
             local_aps: aps,
             local_bleed_chance: w.lw.bleed_chance,
+            local_ignite_spread_dm: w.lw.ignite_spread_dm,
             always_ignite: w.lw.always_ignite,
             ignore_poison_cap: w.ignore_poison_cap,
             base_poison_dps: w.base_poison_dps,
@@ -2099,6 +2351,7 @@ fn apply_xbow_reload_cap(
     p: ModView<'_>,
     skill_ctx: TagMask,
     combined_aps: f64,
+    row: &mut BTreeMap<String, f64>,
 ) -> f64 {
     let uses_xbow_reload = build.spell_base.is_none()
         && !p.flag(FlagId::CrossbowNoAmmo, skill_ctx)
@@ -2113,10 +2366,27 @@ fn apply_xbow_reload_cap(
     let Some(reload_ms) = build.skill_reload_time_ms.filter(|&r| r > 0.0) else {
         return combined_aps;
     };
-    let (b_add, _, _, b_ov, ..) = p.agg(ModKey::CrossbowBolts, skill_ctx | TagMask::CROSSBOW);
+    let reload_ctx = skill_ctx | TagMask::CROSSBOW;
+    let (b_add, _, _, b_ov, ..) = p.agg(ModKey::CrossbowBolts, reload_ctx);
     let bolts = (b_ov.unwrap_or(1.0) + b_add).max(1.0);
     let reload_s = (reload_ms / 1000.0) / p.mult(ModKey::ReloadSpeed, skill_ctx).max(0.01);
-    combined_aps.min(bolts / (bolts / combined_aps + reload_s))
+    let instant_pct = p
+        .base(ModKey::InstantReloadChance, reload_ctx)
+        .clamp(0.0, 100.0);
+    let conserve_pct = p
+        .base(ModKey::CrossbowAmmoConserveChance, reload_ctx)
+        .clamp(0.0, 100.0);
+    if instant_pct > 0.0 {
+        row.insert("instant_reload_chance_pct".into(), instant_pct);
+    }
+    if conserve_pct > 0.0 {
+        row.insert("ammo_conservation_chance_pct".into(), conserve_pct);
+    }
+    // A shot only contributes reload time if it uses ammo and the reload takes time.
+    let reload_per_shot = reload_s * (1. - instant_pct / 100.) * (1. - conserve_pct / 100.) / bolts;
+    (combined_aps.recip() + reload_per_shot)
+        .recip()
+        .min(combined_aps)
 }
 
 fn stage4_rates(
@@ -2126,7 +2396,7 @@ fn stage4_rates(
     hits: &HandHits,
     dual_wield_mode: DualWieldMode,
     row: &mut BTreeMap<String, f64>,
-    gate: &mut CoverageGate,
+    resolved: &mut ResolvedBuild,
 ) -> Rates {
     let p = actors.mods.view(TargetSel::Player, snap);
     let skill_ctx = hits.skill_ctx;
@@ -2146,8 +2416,17 @@ fn stage4_rates(
         && (skill_ctx.matches(TagMask::TRIGGERED, TagMask::NONE)
             || (skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
                 && crate::resolve::has_ci(&build.active_skill_types, "Persistent")));
-    let triggered = if build.trigger_group.is_some() || event_hit {
-        Some(p.trigger_rate(build, skill_ctx, scheduled, row, gate))
+    let needs_trigger = build.trigger_group.is_some() || event_hit;
+    let triggered = if snap.inhibited {
+        (needs_trigger || scheduled.is_some()).then_some(0.)
+    } else if needs_trigger {
+        Some(p.trigger_rate(
+            build,
+            skill_ctx,
+            scheduled,
+            row,
+            &mut resolved.coverage_gate,
+        ))
     } else {
         scheduled
     };
@@ -2171,6 +2450,13 @@ fn stage4_rates(
         [first, ..] => rate(first),
     });
 
+    let spell_repeats = p.spell_repeats(skill_ctx, |k, v| {
+        row.insert(k.into(), v);
+    });
+    // Each Repeat extends the use by 5% before the cooldown caps the use rate.
+    if fixed.is_none() {
+        combined_aps /= 1. + 0.05 * spell_repeats;
+    }
     let empowered_attack_ms = (snap.barrage_repeats > 0. && fixed.is_none() && combined_aps > 0.)
         .then_some(combined_aps)
         .map(|aps| 1000. / aps);
@@ -2181,9 +2467,12 @@ fn stage4_rates(
             .skill_stored_uses
             .max(u16::from(build.skill_cooldown_ms.is_some())),
     );
+    let uncapped_aps = combined_aps;
     // Active skill cooldown cap (quantized to PoE2 33ms server tick) and crossbow reload cycle.
     if combined_aps > 0.0 && build.fixed_trigger_rate.is_none() {
-        combined_aps = apply_xbow_reload_cap(build, p, skill_ctx, combined_aps);
+        if fixed.is_none() {
+            combined_aps = apply_xbow_reload_cap(build, p, skill_ctx, combined_aps, row);
+        }
         combined_aps = cooldown.limit(combined_aps);
     }
 
@@ -2195,12 +2484,29 @@ fn stage4_rates(
     let echoes = p.echoes(skill_ctx, |k, v| {
         row.insert(k.into(), v);
     });
+    let extra_casts = echoes + spell_repeats;
+    let channel = fixed.is_none() && build.can_hit() && skill_ctx.contains(TagMask::CHANNEL);
+    let sustained = channel && crate::resolve::has_ci(&build.active_skill_types, "Sustained");
     let hit_rate = if snap.inhibited || triggered.is_some() && combined_aps == 0. {
         Some(0.)
+    } else if build.hit_rate_override.is_some() {
+        build.hit_rate_override
+    } else if sustained && uncapped_aps > combined_aps {
+        // Cooldown limits new activations, not hits within a sustained channel.
+        Some(uncapped_aps)
+    } else if channel
+        && !sustained
+        && !crate::resolve::has_ci(&build.active_skill_types, "GainsStages")
+        && let Some(&(ms, _)) = resolved
+            .active_skill_stats
+            .get("base_minimum_channel_time_ms")
+        && ms > 0.
+        && combined_aps * ms > 1000.
+    {
+        // One release per channel. Stage-based skills need their own delivery rule.
+        Some(1000. / ms)
     } else {
-        build
-            .hit_rate_override
-            .or_else(|| (echoes > 0. && build.can_hit()).then_some(combined_aps * (1. + echoes)))
+        (extra_casts > 0. && build.can_hit()).then_some(combined_aps * (1. + extra_casts))
     };
     if let Some(rate) = hit_rate {
         row.insert("hit_rate".into(), rate);

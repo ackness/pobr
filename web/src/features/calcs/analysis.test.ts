@@ -70,6 +70,7 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
     complete: [true, false],
     unsupported_counts: [0, 2],
     excluded_counts: [0, 1],
+    inactive_counts: [3, 0],
   }));
   const result = await fullDps(createBlankBuild(), groups, batch, signal);
   expect(batch).toHaveBeenCalledTimes(1);
@@ -98,8 +99,8 @@ test("Full DPS batches selected groups once, preserves gem settings and respects
   expect("linked_group_actives" in batch.mock.calls[0][0][0][0]).toBe(false);
   expect(result).toEqual({
     rows: [
-      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0, excluded: 0 },
-      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2, excluded: 1 },
+      { id: "A", values: [100, 2, 3, 4, 205.5], complete: true, unsupported: 0, excluded: 0, inactive: 3 },
+      { id: "B", values: [80, 1, 0, 0, 91.25], complete: false, unsupported: 2, excluded: 1, inactive: 0 },
     ],
     total: 296.75,
     complete: false,
@@ -176,6 +177,14 @@ test("Full DPS and evaluateGroups forward full supports and linked_group_actives
     complete: [true, false],
     unsupported_counts: [0, 1],
   }));
+  const skillMinion = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
+  const wolf = { ...group, id: "wolf", gems: [{ ...gem, skillId: "WolfPackPlayer", skillMinion, pobMinionKey: "WolfMinion" }] };
+  const actors = damageGroups([wolf, arcSpark], catalog);
+  await evaluateGroups({ ...createBlankBuild(), skill_level: ["WolfPackPlayer", 19], active_minion: [skillMinion, 19, 1] },
+    actors, evalBatch, signal, ["combined_dps", "minion_dps"]);
+  expect(evalBatch.mock.calls[0][0][0][0].active_minion).toEqual([skillMinion, 19, 1]);
+  expect(evalBatch.mock.calls[0][0][1][0].active_minion).toBeUndefined();
+  evalBatch.mockClear();
   await evaluateGroups(createBlankBuild(), selected, evalBatch, signal, ["combined_dps", "minion_dps"]);
   expect(evalBatch).toHaveBeenCalledTimes(1);
   expect(evalBatch.mock.calls[0][0]).toMatchObject([
@@ -341,6 +350,7 @@ test("source probes isolate sibling rings, preserve occupied sockets and preserv
     metric_ids: ["max_life", "combined_dps"],
     values: patches.flatMap((p) => [p === ring1.patches ? 473 : 500, 333]),
     complete: patches.map(() => true),
+    added_unsupported_counts: patches.map((p) => (p === buff.patches ? 2 : 0)),
   }));
   const result = await ablate(sources, report, preview, signal);
   const probes = sources.filter((s) => s.patches.length).map((s) => s.patches);
@@ -350,6 +360,8 @@ test("source probes isolate sibling rings, preserve occupied sockets and preserv
   expect(preview).toHaveBeenCalledWith(probes, ["combined_dps", "max_life"], signal);
   expect(result.get(ring1)?.deltas.max_life).toBe(-27);
   expect(result.get(ring1)?.complete).toBe(false);
+  expect(result.get(ring1)?.addedUnsupported).toBe(0);
+  expect(result.get(buff)?.addedUnsupported).toBe(2);
   expect(result.has(byInstance.get("scenario")!)).toBe(false);
 });
 
@@ -402,7 +414,7 @@ test("inspectSources and overviewSupportCount prefer Core-normalized report.link
   // Older reports omitting `linked_supports` fall back cleanly to `build.linked_supports`.
   expect(overviewSupportCount(buildWithSibling, report)).toBe(2);
 
-  // Excluded coverage entries attach to their owning source with `excluded: true` separately from `unsupported`.
+  // Provenance retains the coverage bucket even when sources overlap.
   const excludedReport: EvalReport = {
     ...subsetReport,
     complete: false,
@@ -410,6 +422,7 @@ test("inspectSources and overviewSupportCount prefer Core-normalized report.link
       modeled_slots: 1,
       no_combat_slots: 0,
       unsupported: [{ instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id" }],
+      inactive: [{ instance_id: "ring", stat_id: "shade_duration_+%", value: 10, reason: "no_active_shade" }],
       excluded: [
         { instance_id: "ring", stat_id: "gain_rare_monster_mods_on_kill_ms", value: 60000, reason: "in_game_random_effect" },
       ],
@@ -419,27 +432,41 @@ test("inspectSources and overviewSupportCount prefer Core-normalized report.link
   const ringSource = inspectBuild({ packets: [packet("ring")] }, { ring1: "ring" }, excludedReport)
     .byInstance.get("ring")!;
   expect(ringSource.stats).toEqual([
-    { instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id" },
+    { instance_id: "ring", stat_id: "unmapped_gap", value: 1, reason: "unmapped_stat_id", bucket: "unsupported" },
     {
       instance_id: "ring",
       stat_id: "gain_rare_monster_mods_on_kill_ms",
       value: 60000,
       reason: "in_game_random_effect",
-      excluded: true,
+      bucket: "excluded",
     },
+    { instance_id: "ring", stat_id: "shade_duration_+%", value: 10, reason: "no_active_shade", bucket: "inactive" },
   ]);
 });
 
-test("Wave 1A coverage reason labels resolve to non-empty trilingual text", () => {
+test("Coverage reason labels resolve to non-empty trilingual text", () => {
   for (const key of [
+    "inapplicable_support",
+    "conflicting_support_types",
+    "duplicate_global_support",
+    "conflicting_duplicate_buff",
+    "unmodeled_buff_support",
     "inhibited_life_cost",
     "unmodeled_full_es_bypass",
+    "no_active_shade", "no_active_minion", "no_control_hit", "no_matching_limit", "no_damaging_action", "no_projectile",
     "missing_shade_source",
     "ambiguous_shade_redirect",
     "missing_companion_source",
     "unmodeled_companion_redirect",
     "ambiguous_companion_redirect",
     "invalid_cull_threshold",
+    "requires_instruments_of_power",
+    "requires_arcane_archery",
+    "requires_giants_blood",
+    "two_handed_weapon_offhand",
+    "two_handed_weapon_in_off_hand",
+    "quiver_requires_bow",
+    "unallocatable_passive",
   ]) {
     const labels = REASON_LABELS[key];
     expect(labels, key).toBeDefined();

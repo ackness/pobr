@@ -111,7 +111,7 @@ export function createWorkerHandler(
       if (request.method !== "GET") {
         return errorResponse(405, "method_not_allowed", "GET required", { allow: "GET, OPTIONS" });
       }
-      return jsonResponse({ status: "ok", runtime: "pobr-edge-worker" });
+      return jsonResponse({ status: "ok", runtime: "pobr-edge-worker", core_version: bindings.coreVersion?.() });
     }
 
     if (!POST_ROUTES.has(pathname)) {

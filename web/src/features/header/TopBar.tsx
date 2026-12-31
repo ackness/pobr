@@ -1,8 +1,9 @@
 import { lazy, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { useShortcut, useShortcutHint } from "@ui-sdk/react/shortcuts";
-import { BookmarkIcon, FolderOpenIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
+import { BookmarkIcon, FolderOpenIcon, NewspaperIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
 import { BrandMark } from "../../components/shared/BrandMark";
+import { LocaleSwitcher } from "../../components/shared/LocaleSwitcher";
 import { AsyncPanel } from "../../components/ui/AsyncPanel";
 import { Button as StyledButton } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
@@ -10,19 +11,11 @@ import {
   Dialog, DialogBackdrop, DialogCloseIconButton, DialogContent,
   DialogDescription, DialogShortcut, DialogTitle, DialogTrigger,
 } from "../../components/ui/Dialog";
-import {
-  SegmentedControl,
-  SegmentedControlIndicator,
-  SegmentedControlItem,
-} from "../../components/ui/SegmentedControl";
 import { useBuild, WORKBENCH_ROUTES } from "../../engine/BuildProvider";
 import { useI18n } from "../../i18n";
-import { LOCALES, type Locale } from "../../i18n/types";
 
 const ThemeSettingsPanel = lazy(() => import("../settings/ThemeSettingsPanel"));
 const CommandPalette = lazy(() => import("./CommandPalette").then((m) => ({ default: m.CommandPalette })));
-
-const LOCALE_SHORT: Record<Locale, string> = { en: "EN", "zh-CN": "简", "zh-TW": "繁" };
 
 function useHistoryShortcut(keys: string, run: () => void, enabled: boolean) {
   const { text, ariaKeyshortcuts } = useShortcutHint(keys);
@@ -197,19 +190,18 @@ export function TopBar() {
             <BookmarkIcon className="size-3.5" fill={baseline ? "currentColor" : "none"} aria-hidden="true" />
           </Button>
         )}
-        <SegmentedControl
-          aria-label={t("topbar.localeLabel")}
-          data-size="sm"
-          value={locale}
-          onValueChange={(value) => value && setLocale(value as Locale)}
+        <a
+          href="/updates"
+          target="_blank"
+          rel="noopener"
+          title={t("updates.title")}
+          aria-label={t("updates.title")}
+          className="inline-flex h-8 items-center justify-center gap-1.5 rounded-app-sm px-2 text-xs text-fg-subtle hover:bg-surface-raised hover:text-primary"
         >
-          <SegmentedControlIndicator />
-          {LOCALES.map((loc) => (
-            <SegmentedControlItem key={loc} value={loc} lang={loc}>
-              {LOCALE_SHORT[loc]}
-            </SegmentedControlItem>
-          ))}
-        </SegmentedControl>
+          <NewspaperIcon className="size-4" aria-hidden="true" />
+          <span className="hidden 2xl:inline">{t("updates.title")}</span>
+        </a>
+        <LocaleSwitcher locale={locale} setLocale={setLocale} />
         <Dialog>
           <DialogTrigger render={<StyledButton variant="outline" size="icon" aria-label={t("topbar.settings")} />}>
             <Settings2Icon className="size-4" aria-hidden="true" />

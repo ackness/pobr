@@ -39,9 +39,30 @@ function clearBuffSideFields(next: BuildSpec, effectId: string) {
     delete next.buff_group_actives[effectId];
     if (!Object.keys(next.buff_group_actives).length) delete next.buff_group_actives;
   }
+  if (next.duplicate_buff_groups && effectId in next.duplicate_buff_groups) {
+    delete next.duplicate_buff_groups[effectId];
+    if (!Object.keys(next.duplicate_buff_groups).length) delete next.duplicate_buff_groups;
+  }
   if (next.meta_links && effectId in next.meta_links) {
     delete next.meta_links[effectId];
     if (next.skill_level?.[0] === effectId) delete next.skill_detached_from_meta;
+  }
+  if (Array.isArray(next.standalone_banners)) {
+    next.standalone_banners = next.standalone_banners.filter((id) => id !== effectId);
+    if (!next.standalone_banners.length) delete next.standalone_banners;
+  } else if (next.standalone_banners && effectId in next.standalone_banners) {
+    delete next.standalone_banners[effectId];
+    if (!Object.keys(next.standalone_banners).length) delete next.standalone_banners;
+  }
+  if (next.import_unsupported) {
+    next.import_unsupported = next.import_unsupported.filter(
+      (u) =>
+        !(
+          u.reason === "conflicting_duplicate_buff" &&
+          u.instance_id.startsWith("duplicate_buff:") &&
+          u.stat_id === effectId
+        ),
+    );
   }
 }
 

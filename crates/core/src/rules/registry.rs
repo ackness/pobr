@@ -146,10 +146,25 @@ pub struct CoverageGate {
     /// `complete` false.
     #[serde(default)]
     pub excluded: Vec<UnsupportedEntry>,
+    /// Known modifiers without an eligible target in this evaluation. Non-blocking.
+    #[serde(default)]
+    pub inactive: Vec<UnsupportedEntry>,
     pub ambiguous: Vec<String>,
 }
 
 impl CoverageGate {
+    pub(crate) fn deactivate(&mut self, bound: &BoundEffect, reason: &str) {
+        self.modeled_slots = self.modeled_slots.saturating_sub(bound.slot_values.len());
+        for slot in &bound.slot_values {
+            self.inactive.log(
+                bound.instance_id.0.clone(),
+                &slot.stat_id,
+                slot.value,
+                reason,
+            );
+        }
+    }
+
     pub(crate) fn reject(&mut self, bound: &BoundEffect, reason: &str) {
         self.modeled_slots = self.modeled_slots.saturating_sub(bound.slot_values.len());
         for s in &bound.slot_values {
@@ -229,6 +244,7 @@ impl CoverageGate {
         self.no_combat_slots += other.no_combat_slots;
         self.unsupported.extend(other.unsupported);
         self.excluded.extend(other.excluded);
+        self.inactive.extend(other.inactive);
         self.ambiguous.extend(other.ambiguous);
     }
 }
@@ -340,7 +356,7 @@ impl BindingRegistry {
     /// then single slots. Any unconsumed slot lands in `CoverageGate::unsupported`.
     pub fn bind_packet(&self, packet: &SourcePacket) -> (Vec<BoundEffect>, CoverageGate) {
         let (effects, gate) = self.bind_with_local(packet, |_| false, |_| false);
-        (effects.into_iter().map(|(_, op)| op).collect(), gate)
+        (effects.into_iter().map(|(_, _, op)| op).collect(), gate)
     }
 
     pub(crate) fn bind_with_local(
@@ -348,7 +364,7 @@ impl BindingRegistry {
         packet: &SourcePacket,
         has_input: impl Fn(&ScenarioVar) -> bool,
         mut bind: impl FnMut(&StatSlot) -> bool,
-    ) -> (Vec<(usize, BoundEffect)>, CoverageGate) {
+    ) -> (Vec<(usize, bool, BoundEffect)>, CoverageGate) {
         let mut available = Vec::with_capacity(packet.slots.len());
         let mut paired = BTreeMap::<&str, VecDeque<usize>>::new();
         let (mut effects, mut gate) = (Vec::new(), CoverageGate::default());
@@ -396,6 +412,7 @@ impl BindingRegistry {
             gate.modeled_slots += sv.len();
             // Consecutive operations emitted for one tuple share its first effect index.
             let group = effects.len();
+            let independent = ops.len() == 1 && matches!(sv.as_slice(), [slot] if !slot.is_local);
             let mut values = sv;
             for (i, op) in ops.iter().enumerate() {
                 let slot_values = if i + 1 == ops.len() {
@@ -408,7 +425,7 @@ impl BindingRegistry {
                     op: op.clone(),
                     slot_values,
                 };
-                effects.push((group, effect));
+                effects.push((group, independent, effect));
             }
         };
         // Consume complete tuples in occurrence order, leaving unmatched rolls for single bindings.

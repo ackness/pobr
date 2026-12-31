@@ -229,7 +229,7 @@ struct Keystones {
 struct IncomingHitModel {
     taken: [(f64, f64); 5],
     physical: Reduction,
-    phys_arm: f64,
+    phys_rating: (f64, f64),
     ratings: [(f64, f64); 4],
     enemy_conv: Option<super::hit::ConversionTable>,
     dealt: f64,
@@ -246,6 +246,10 @@ struct IncomingHitModel {
 }
 
 impl IncomingHitModel {
+    fn phys_rating(&self, scale: f64) -> f64 {
+        self.phys_rating.0 * scale + self.phys_rating.1
+    }
+
     fn rating(&self, i: usize, scale: f64) -> f64 {
         self.ratings[i].0 * scale + self.ratings[i].1
     }
@@ -262,7 +266,7 @@ impl IncomingHitModel {
     }
 
     fn split_hit(&self, dmg: [f64; 5], scale: f64, res: [f64; 4]) -> [f64; 5] {
-        let phys = self.physical.taken(self.phys_arm * scale, dmg[0]);
+        let phys = self.physical.taken(self.phys_rating(scale), dmg[0]);
         let other: [f64; 4] = std::array::from_fn(|i| {
             let pr = dmg[i + 1] * (1. - res[i] / 100.).max(0.);
             Reduction::ARMOUR.taken(self.rating(i, scale), pr)
@@ -329,7 +333,7 @@ impl IncomingHitModel {
             };
             let budget = pool / factor - flat;
             let hit = if i == 0 {
-                self.physical.max_hit(budget, self.phys_arm)
+                self.physical.max_hit(budget, self.phys_rating(1.))
             } else {
                 let j = i - 1;
                 Reduction::ARMOUR.max_hit(budget, self.rating(j, 1.))
@@ -398,7 +402,7 @@ struct HitPoolSetup {
 /// Cross-stage intermediate scalars (never exported directly in `Survival`).
 #[derive(Default)]
 struct SurvivalState {
-    pieces: [[f64; 3]; 4],
+    pieces: [[f64; 3]; 6],
     keys: Keystones,
     ground: bool,
     despair: bool,
@@ -424,7 +428,7 @@ struct SurvivalState {
 }
 
 struct ResistMitigation {
-    raw_lit_res: f64,
+    hit_resists: [f64; 4],
     res90: [f64; 4],
     max_hit_res: [f64; 4],
 }
@@ -465,34 +469,51 @@ impl<'a> SurvivalPass<'a> {
         self.mods.view(TargetSel::Player, &self.snap)
     }
 
-    fn resistance(&self, view: ModView<'_>, dt: DamageType) -> f64 {
-        use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
-        if dt == D::Chaos && self.s.keys.ci {
-            return 100.;
-        }
-        let ctx = TM::damage_ctx(dt);
-        let eval = |key, share, base| {
-            let copy = match dt {
-                D::Cold | D::Lightning => {
-                    view.base(key, TM::FIRE) * view.base(share, TM::FIRE) / 100.
-                }
-                _ => 0.,
-            };
-            view.eval(key, ctx, base + copy)
+    fn resist_eval(
+        view: ModView<'_>,
+        dt: DamageType,
+        key: ModKey,
+        share: ModKey,
+        base: f64,
+    ) -> f64 {
+        use {DamageType as D, TagMask as TM};
+        let copy = match dt {
+            D::Cold | D::Lightning => view.base(key, TM::FIRE) * view.base(share, TM::FIRE) / 100.,
+            _ => 0.,
         };
+        view.eval(key, TM::damage_ctx(dt), base + copy)
+    }
+
+    fn uncapped_resistance(&self, view: ModView<'_>, dt: DamageType) -> f64 {
+        use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
+        if view.flag(F::NoResistance, TM::damage_ctx(dt)) {
+            return 0.;
+        }
         let penalty = if dt == D::Chaos {
             0.
         } else {
             self.build.scenario.base_resistance_penalty
         };
-        let mut r = eval(K::Resist, K::ShareResist, penalty);
+        let mut r = Self::resist_eval(view, dt, K::Resist, K::ShareResist, penalty);
         if dt == D::Chaos && self.s.despair {
             r -= (0.30 * self.out.curse_effect_on_self).floor();
         }
         if dt == D::Chaos && view.flag(F::ChaosResistDoubled, TM::NONE) {
             r *= 2.;
         }
-        r.min((75. + eval(K::MaxResist, K::ShareMaxResist, 0.)).clamp(0., 90.))
+        r
+    }
+
+    fn resistance(&self, view: ModView<'_>, dt: DamageType) -> f64 {
+        use ModKey as K;
+        let max_res =
+            Self::resist_eval(view, dt, K::MaxResist, K::ShareMaxResist, 75.).clamp(0., 90.);
+        self.uncapped_resistance(view, dt).clamp(-200., max_res)
+    }
+
+    fn refresh_uncapped_resists(&mut self) {
+        let view = self.player();
+        self.snap.uncapped_resists = NON_PHYS.map(|dt| self.uncapped_resistance(view, dt));
     }
 
     fn eval_slot_defence(
@@ -511,14 +532,23 @@ impl<'a> SurvivalPass<'a> {
             return (scale(gain).max(0.), fixed.unwrap_or(pool), total);
         }
         let value = fixed.unwrap_or_else(|| {
-            const SLOTS: [TagMask; 4] = [TM::BODY_ARMOUR, TM::HELMET, TM::SHIELD, TM::FOCUS];
+            const SLOTS: [TagMask; 6] = [
+                TM::BODY_ARMOUR,
+                TM::HELMET,
+                TM::SHIELD,
+                TM::FOCUS,
+                TM::BOOTS,
+                TM::GLOVES,
+            ];
+            // Only replace the global scaling already included for this piece.
+            let global_pct = 100. + inc;
             let bonus = self
                 .s
                 .pieces
                 .into_iter()
                 .zip(SLOTS)
                 .filter(|&(p, _)| p[idx] > 0.)
-                .map(|(p, m)| p[idx] * v.eval(sk, m, 0.) / 100.)
+                .map(|(p, m)| p[idx] * (v.eval(sk, m, global_pct) - global_pct) / 100.)
                 .sum::<f64>();
             scale(pool + gain) + bonus * more
         });
@@ -552,7 +582,7 @@ impl<'a> SurvivalPass<'a> {
                 }
                 (SlotKind::Armour, Some(Cat::Helmet)) => &mut helmet,
                 (SlotKind::Shield | SlotKind::WeaponOff, Some(Cat::Shield)) => &mut shield,
-                (SlotKind::WeaponOff, Some(Cat::Focus)) => &mut focus,
+                (SlotKind::Armour | SlotKind::WeaponOff, Some(Cat::Focus)) => &mut focus,
                 (SlotKind::Armour, Some(Cat::Boots)) => &mut boots,
                 (SlotKind::Armour, Some(Cat::Gloves)) => &mut gloves,
                 _ => continue,
@@ -586,9 +616,24 @@ impl<'a> SurvivalPass<'a> {
         [self.snap.shield_armour, self.snap.shield_evasion, _] = shield;
         self.snap.focus_es = focus[2];
         self.snap.gloves_armour = gloves[0];
-        self.s.pieces = [body, helmet, shield, focus];
+        self.s.pieces = [body, helmet, shield, focus, boots, gloves];
 
         let none = TM::NONE;
+        if self.player().flag(F::Feral, none) {
+            if self.snap.dual_wielding {
+                self.gate
+                    .unsupported
+                    .log0("equipment", "keystone_feral", "cannot_dual_wield");
+                self.snap.dual_wielding = false;
+            } else if skill_ctx.matches(TM::SHAPESHIFT, TM::NONE)
+                && super::weapon_context(self.build, SlotKind::WeaponMain)
+                    .matches(TM::MELEE_WEAPON, TM::NONE)
+            {
+                self.snap
+                    .skill_use
+                    .insert("feral_shapeshift_melee_weapon".into(), 1.);
+            }
+        }
         if self.player().flag(F::CannotUseCharms, none) {
             self.snap.conditions.remove(&ConditionKey::CharmActive);
         }
@@ -682,7 +727,13 @@ impl<'a> SurvivalPass<'a> {
         let none = TM::NONE;
         let v1 = self.player();
         let (life_base, life_inc, life_more, ..) = v1.agg(K::Life, none);
-        let life_per_str = if self.s.keys.gb { 1.0 } else { 2.0 };
+        let life_per_str = if v1.flag(F::IronGrip, none) || v1.flag(F::IronWill, none) {
+            0.
+        } else if self.s.keys.gb {
+            1.
+        } else {
+            2.
+        };
         let total_base_life =
             (self.snap.max_life + self.snap.strength.max(0.0) * life_per_str + life_base).max(0.0);
         // Both destinations draw from the same unscaled pool. Only the remainder scales as Life.
@@ -741,6 +792,7 @@ impl<'a> SurvivalPass<'a> {
         }
 
         // Stat gains use original base pools. Newly gained or converted ES cannot feed Battery.
+        self.refresh_uncapped_resists();
         let mana = self.snap.max_mana + self.snap.intelligence.max(0.) * 2.;
         self.snap.base_mana = if self.s.keys.bm {
             0.
@@ -764,18 +816,33 @@ impl<'a> SurvivalPass<'a> {
         self.out.max_mana = max_mana;
 
         self.settle_surge_and_archon(&skills.buffs, max_mana);
+        self.refresh_uncapped_resists();
 
         self.out.spirit = if self.player().flag(F::SpiritDoesNotExist, none) {
             0.0
         } else {
-            self.player().eval(K::Spirit, none, 0.0).max(0.0)
+            let sources = if self.player().flag(F::CannotGainEquipmentSpirit, none) {
+                none
+            } else {
+                TM::EQUIPMENT
+            };
+            self.player().eval(K::Spirit, sources, 0.0).max(0.0)
         };
         self.snap.spirit = self.out.spirit;
 
         let ev = (K::Evasion, K::SlotEvasionPct, 1, self.build.base_evasion);
         let (evasion, base_evasion, armour_total) = self.eval_slot_defence(ev, 0., self.s.keys.ir);
         self.snap.base_evasion = base_evasion;
-        let ir = if self.s.keys.ir { base_evasion } else { 0. };
+        let ir = if self.s.keys.ir && base_evasion > 0. {
+            // Converted piece evasion becomes piece armour so slot-specific armour modifiers apply.
+            for piece in &mut self.s.pieces {
+                piece[0] += piece[1];
+                piece[1] = 0.;
+            }
+            base_evasion
+        } else {
+            0.
+        };
         let ar = (K::Armour, K::SlotArmourPct, 0, self.build.base_armour);
         let barkskin: f64 = skills
             .buffs
@@ -806,6 +873,11 @@ impl<'a> SurvivalPass<'a> {
         }
         (self.s.defend, self.s.double) = v_def.defence_armour(self.s.incoming_tags, self.gate);
         self.out.armour = self.s.armour_raw * self.s.defend;
+        if self.out.armour != self.s.armour_raw {
+            self.snap
+                .skill_use
+                .insert("armour_before_hit_modifiers".into(), self.s.armour_raw);
+        }
         self.out.evasion = evasion;
         (self.snap.armour, self.snap.evasion) = (self.s.armour_raw, evasion);
     }
@@ -991,36 +1063,66 @@ impl<'a> SurvivalPass<'a> {
         if v.flag(F::EnemyAccuracyFalloff, none) {
             accuracy = accuracy.map(|a| v.accuracy_at_range(a, 1.));
         }
-        self.out.evade_chance = rating_chance(self.out.evasion, accuracy, 0.25, 95.)
-            .map(|pct| pct.min(v.eval(K::MaxEvade, none, 95.)));
+        self.out.evade_chance = rating_chance(self.out.evasion, accuracy, 0.25, 95.).map(|pct| {
+            let capped = pct.min(v.eval(K::MaxEvade, none, 95.));
+            reroll(capped, v.base(K::EvadeChanceLuck, none))
+        });
         self.out.deflection_rating = v.eval(K::DeflectionRating, none, 0.).max(0.);
         // The 0.5.0 curve caps the first roll. Luck changes the outcome, not the rating.
         self.snap.deflect_chance = rating_chance(self.out.deflection_rating, accuracy, 0.12, 150.);
         self.snap.low_elemental_resists = resists[..3].iter().filter(|&&r| r < 50.).count() as f64;
 
+        // The character sheet retains capped Chaos Resistance even when damage is prevented.
+        if self.s.keys.ci {
+            self.snap
+                .skill_use
+                .insert("chaos_resistance_before_immunity_pct".into(), resists[3]);
+            resists[3] = 100.;
+        }
         let v = self.mods.view(TargetSel::Player, &self.snap);
         let luck = v.base(K::DeflectChanceLuck, none);
         self.out.deflect_chance = self.snap.deflect_chance.map(|pct| reroll(pct, luck));
-        let raw_lit_res = resists[2];
+        // Hit-only mitigation rules leave the character sheet and offensive scaling intact.
+        self.out.resists = resists;
         let no_lit_res = v.flag(F::NoLightningResForLightning, none);
         if no_lit_res {
             resists[2] = 0.;
         }
-        self.out.resists = resists;
         self.s.res90_chance = (v.base(K::TreatResistsAs90Chance, none) / 100.).clamp(0., 1.);
-        let res90 = [
-            90.,
-            90.,
-            if no_lit_res { 0. } else { 90. },
-            if self.s.keys.ci { 100. } else { 90. },
-        ];
+        let mut res90 = NON_PHYS.map(|dt| {
+            if dt == DamageType::Chaos && self.s.keys.ci {
+                100.
+            } else if v.flag(F::NoResistance, TM::damage_ctx(dt))
+                || (dt == DamageType::Lightning && no_lit_res)
+            {
+                0.
+            } else {
+                90.
+            }
+        });
+        // Enemy penetration applies only to hits, after capping the player's resistances.
+        use crate::ScenarioVar as V;
+        for (i, var) in [
+            V::EnemyFirePenetration,
+            V::EnemyColdPenetration,
+            V::EnemyLightningPenetration,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let penetration = self.snap.var(var);
+            if penetration > 0. {
+                resists[i] = super::hit::apply_penetration(resists[i], penetration);
+                res90[i] = super::hit::apply_penetration(res90[i], penetration);
+            }
+        }
         let max_hit_res = if self.s.res90_chance >= 1. {
             res90
         } else {
             resists
         };
         ResistMitigation {
-            raw_lit_res,
+            hit_resists: resists,
             res90,
             max_hit_res,
         }
@@ -1126,14 +1228,10 @@ impl<'a> SurvivalPass<'a> {
         } else {
             (0., barrier)
         };
-        let (companion_slot, companion_redirect) = BuffInput::hit_share(
-            &skills.buffs,
-            skills.other_companions,
-            self.mods,
-            &self.snap,
-            self.build,
-            self.gate,
-        );
+        let (companion_slot, companion_redirect) =
+            crate::plugins::companions::CompanionPack::hit_share(
+                skills, self.mods, &self.snap, self.build, self.gate,
+            );
         self.out.companion_redirect = companion_redirect;
         let shade_slot = shade_redirect(
             &skills.buffs,
@@ -1213,7 +1311,11 @@ impl<'a> SurvivalPass<'a> {
                     .max(0.)
             };
             let ev = v.eval(K::ChaosDrFromEvasion, tags, 0.).max(0.);
-            (self.out.armour * pct / 100., self.out.evasion * ev / 100.)
+            let es_bonus = v.eval(K::PhysArmourBonus, tags, 0.).max(0.);
+            (
+                self.out.armour * pct / 100.,
+                self.out.evasion * ev / 100. + es_bonus,
+            )
         });
         let enemy = self.mods.view(TargetSel::Enemy, &self.snap);
         let enemy_conv = enemy.conversions(none, false);
@@ -1228,11 +1330,16 @@ impl<'a> SurvivalPass<'a> {
                 }
             }
         }
-        let es_phys_armour = v.eval(K::PhysArmourBonus, none, 0.).max(0.);
+        let es_phys_armour = v.eval(K::PhysArmourBonus, TM::PHYS, 0.).max(0.);
         let phys_arm = if armour_for_elem {
             0.0
         } else {
             (self.s.armour_raw + es_phys_armour) * self.s.defend
+        };
+        let phys_ev = if v.flag(F::EvasionAlsoReducesPhys, none) {
+            self.out.evasion
+        } else {
+            0.0
         };
         let (limit, _, small_hit, ..) = v.agg(K::SmallHitTaken, none);
         let cutoff = if limit > 0. {
@@ -1243,7 +1350,7 @@ impl<'a> SurvivalPass<'a> {
         IncomingHitModel {
             taken,
             physical,
-            phys_arm,
+            phys_rating: (phys_arm, phys_ev),
             ratings,
             enemy_conv,
             dealt,
@@ -1251,7 +1358,7 @@ impl<'a> SurvivalPass<'a> {
             small_hit,
             cutoff,
             elemental,
-            resists: self.out.resists,
+            resists: res.hit_resists,
             res90: res.res90,
             res90_chance: self.s.res90_chance,
             max_hit_res: res.max_hit_res,
@@ -1260,11 +1367,7 @@ impl<'a> SurvivalPass<'a> {
         }
     }
 
-    fn settle_recovery_and_block(
-        &mut self,
-        eternal_life: bool,
-        raw_lit_res: f64,
-    ) -> (f64, [f64; 5]) {
+    fn settle_recovery_and_block(&mut self, eternal_life: bool) -> (f64, [f64; 5]) {
         use {DamageType as D, FlagId as F, ModKey as K, TagMask as TM};
         let none = TM::NONE;
         let v = self.mods.view(TargetSel::Player, &self.snap);
@@ -1279,9 +1382,8 @@ impl<'a> SurvivalPass<'a> {
         let regen_pct = v.eval(K::LifeRegenPct, none, if self.s.ground { 5. } else { 0. });
         let pct_life_regen = self.out.max_life * (regen_pct / 100.);
         let base_life_regen = v.base(K::LifeRegen, none) + pct_life_regen;
-        let raw_net_life = v.eval(K::LifeRegen, none, pct_life_regen)
+        let raw_net_life = v.eval_regen(K::LifeRegen, none, TM::LIFE, pct_life_regen)
             * life_as_mult
-            * v.mult(K::RecoveryRate, TM::LIFE)
             - v.base(K::ResourceLoss, TM::LIFE).max(0.)
             - self.s.flask_life_loss;
         self.out.net_life_per_second = if eternal_life { 0.0 } else { raw_net_life };
@@ -1291,8 +1393,7 @@ impl<'a> SurvivalPass<'a> {
             self.out.max_mana * INHERENT_MANA_REGEN_FRAC_PS
         };
         let mom_m = if self.s.keys.mom { 0.5 } else { 1.0 };
-        let mana_rec_rate = v.mult(K::RecoveryRate, TM::MANA);
-        let recovery = v.eval(K::ManaRegen, none, base_mr) * mom_m * mana_as_mult * mana_rec_rate;
+        let recovery = v.eval_regen(K::ManaRegen, none, TM::MANA, base_mr) * mom_m * mana_as_mult;
         self.out.mana_regen = (recovery - v.base(K::ResourceLoss, TM::MANA).max(0.)).max(0.);
         self.s.ward_regen = v.eval(
             K::WardRegen,
@@ -1324,7 +1425,7 @@ impl<'a> SurvivalPass<'a> {
         self.out.block_chance = block_chance;
         self.snap.base_life_regen = base_life_regen;
         self.snap.block_chance = block_chance;
-        self.snap.lightning_resist = raw_lit_res;
+        self.snap.lightning_resist = self.out.resists[2];
         (block_dmg_taken, prevented)
     }
 
@@ -1392,8 +1493,7 @@ impl<'a> SurvivalPass<'a> {
         let mut setup = self.build_hit_pools(skills, active_shade);
         self.s.delayed = setup.delayed;
         let model = self.build_hit_model(setup.elemental, &res);
-        let (block_dmg_taken, prevented) =
-            self.settle_recovery_and_block(setup.eternal_life, res.raw_lit_res);
+        let (block_dmg_taken, prevented) = self.settle_recovery_and_block(setup.eternal_life);
         let hit = self
             .build
             .scenario
@@ -1441,14 +1541,28 @@ impl<'a> SurvivalPass<'a> {
             for (value, reduction) in hit.iter_mut().zip(prevented) {
                 *value *= 1. - chance * reduction;
             }
-            let drain = model.drain_ratio(hit, capacity(1.)) * (1.0 + delayed_hit);
             let eff_block = (self.out.block_chance / 100.0) * (1.0 - block_dmg_taken);
             let hp = ((1.0 - self.out.evade_chance? / 100.0) * (1.0 - eff_block)).max(1e-9);
-            Some(if drain == 0.0 {
-                f64::INFINITY
-            } else {
-                (dmg.iter().sum::<f64>() / drain) / hp
-            })
+            let incoming = dmg.iter().sum::<f64>();
+            let ehp = |drain: f64| {
+                if drain == 0. {
+                    f64::INFINITY
+                } else {
+                    (incoming / drain) / hp
+                }
+            };
+            // Compare the same expected hit before and after the deferred loss comes due.
+            if setup.delayed > 0. || delayed_hit > 0. {
+                let immediate = ehp(model.drain_ratio(hit, [full_pool, chaos_pool]));
+                if immediate.is_finite() {
+                    self.snap
+                        .skill_use
+                        .insert("ehp_before_delayed_damage".into(), immediate);
+                }
+            }
+            Some(ehp(
+                model.drain_ratio(hit, capacity(1.)) * (1.0 + delayed_hit)
+            ))
         });
 
         if let Some(pool) = setup.nightguard {
@@ -1514,6 +1628,7 @@ impl<'a> SurvivalPass<'a> {
         self.out.mana_remnant_gain = vu.eval(K::ManaRemnantGain, TM::MANA, 0.0).max(0.0)
             * (self.out.remnant_effect_mult / 100.0);
 
+        let dot_cannot_bypass_es = vu.flag(F::DotCannotBypassEs, none);
         let ward_gain = |key| self.snap.ward_recovery(vu.base(key, TM::WARD));
         let reports = [
             ("delayed_life_loss_pct", self.s.delayed * 100.),
@@ -1529,6 +1644,11 @@ impl<'a> SurvivalPass<'a> {
                 self.snap.ward_recovery(self.s.ward_regen) - self.s.drain,
             ),
             ("ward_on_block", ward_gain(K::BlockRecovery)),
+            // Per deflection, before recovery modifiers. No incoming event frequency is assumed.
+            (
+                "base_life_over_4s_on_deflect",
+                vu.base(K::LifeOnDeflect, TM::LIFE),
+            ),
             ("guard_on_block", self.s.guard_on_block),
             ("guard_duration_seconds", vu.base(K::GuardDuration, none)),
             (
@@ -1568,6 +1688,12 @@ impl<'a> SurvivalPass<'a> {
         }
         if let Some(dmg) = self.s.delayed_hit_damage {
             self.snap.skill_use.insert("delayed_hit_damage".into(), dmg);
+        }
+        if dot_cannot_bypass_es {
+            self.snap
+                .skill_use
+                .insert("dot_cannot_bypass_es".into(), 1.);
+            self.snap.skill_use.insert("dot_es_bypass_pct".into(), 0.);
         }
     }
 }

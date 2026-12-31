@@ -169,9 +169,14 @@ jobs:
           pattern: pobr-*
           merge-multiple: true
           path: bundle
-      - name: Verify the RC survives a v0.1 uninstall in both shells
+      - name: Verify the CLI install survives a v0.1 uninstall in both shells
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git -C . show v0.1.14:web/public/install.sh > "$RUNNER_TEMP/v1.sh"
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" \
+            --jq '[.[] | select(.draft == false and (.tag_name | test("^v(0\\.([2-9]|[1-9][0-9]+)|[1-9][0-9]*\\.[0-9]+)\\.")) and ([.assets[].name] | any(startswith("pobr-") and endswith("-x86_64-unknown-linux-musl.tar.gz"))))][0].tag_name')
+          test -n "$published"
           for shell in dash bash; do
             HOME=$(mktemp -d)
             export HOME
@@ -179,7 +184,7 @@ jobs:
             mkdir -p "$old/bin" "$old/share/pobr/data"
             echo v0.1.14 > "$old/bin/pobr"
             echo v0.1.14 > "$old/share/pobr/data/.pobr-release"
-            "$shell" < install.sh
+            "$shell" -s -- --version "$published" < install.sh
             grep -Fxq v0.1.14 "$old/bin/pobr"
             grep -Fxq v0.1.14 "$old/share/pobr/data/.pobr-release"
             env -i HOME="$HOME" TMPDIR="$HOME" PATH=/usr/bin:/bin "$shell" -s -- --uninstall < "$RUNNER_TEMP/v1.sh"
@@ -206,7 +211,8 @@ jobs:
           test "$(find . -type f | wc -l)" = "${#assets[@]}"
           tar -xzOf "pobr-data-$tag.tar.gz" game-pack.json > "$RUNNER_TEMP/pack"
           tar -xzOf "pobr-web-$tag.tar.gz" ./data/game-pack.gz | gzip -dc | cmp - "$RUNNER_TEMP/pack"
-          tar -xzOf "pobr-web-$tag.tar.gz" ./version.json | jq -e --arg sha "$GITHUB_SHA" '.revision == $sha'
+          tar -xzOf "pobr-web-$tag.tar.gz" ./version.json |
+            jq -e --arg sha "$GITHUB_SHA" --arg version "${tag#v}" '.revision == $sha and .core_version == $version'
           sha256sum "${assets[@]}" > SHA256SUMS
           sha256sum --check SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

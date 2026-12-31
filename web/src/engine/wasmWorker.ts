@@ -105,14 +105,20 @@ async function loadEngine() {
     }
     return result;
   }
-  return { client, patch: meta.game_patch ?? "unknown", loadLocale, loadItemLocales, importCode };
+  const health = {
+    status: "ok",
+    runtime: "pobr-wasm-worker",
+    core_version: wasm.coreVersion?.(),
+    pack: meta.game_patch ?? "unknown",
+  };
+  return { client, health, loadLocale, loadItemLocales, importCode };
 }
 
 async function dispatch(msg: WorkerCall, engine: Awaited<ReturnType<typeof loadEngine>>) {
-  const { client, patch, loadLocale } = engine;
+  const { client, loadLocale } = engine;
   switch (msg.op) {
     case "health":
-      return { status: "ok", runtime: "pobr-wasm-worker", pack: patch, locale: activeLocale };
+      return { ...engine.health, locale: activeLocale };
     case "setLocale":
       activeLocale = msg.locale;
       return { ok: true };

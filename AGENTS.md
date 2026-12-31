@@ -6,7 +6,11 @@ obsolete rules instead of appending history.
 ## Language, i18n & Releases
 - **Code, comments, commits, PRs, and docs**: English as the primary language.
 - **Version releases** (Release Notes / CHANGELOG / user-facing announcements):
-  bilingual (English + Simplified Chinese).
+  bilingual (English + Simplified Chinese). For each release, [write concise
+  technical highlights](RELEASING.md#write-the-highlights) in CHANGELOG.md for
+  GitHub and `/updates`. [Archive the previous series](RELEASING.md#archive-a-series)
+  when the major or minor version changes. Review the generated notes with
+  `mise run release:preflight`.
 - **Runtime i18n architecture**: core calculation runs strictly on canonical
   international-realm English/native IDs (language-independent), while the i18n
   boundary supports all international-realm client locales AND official China-realm
@@ -117,7 +121,7 @@ obsolete rules instead of appending history.
   over line count—never obscure a test or mechanic just to save lines. Include
   a new combination, an ineligible case, and a hand-checked value; retain
   distinct edge cases, tolerances, and coverage diagnostics. Use offline
-  comparisons and the 100-build sample for regressions, and report parsing
+  comparisons and the 141-build corpus for regressions, and report parsing
   coverage, numerical agreement, and verified game behavior separately.
 
 ## Code Quality & Anti-Bloat

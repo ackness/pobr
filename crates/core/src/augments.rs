@@ -11,11 +11,17 @@ use crate::{
 };
 
 const SCALE: &str = "local_socketed_items_effect_+%";
+const RUNE_SCALE: &str = "local_rune_effect_+%";
+const SOUL_CORE_SCALE: &str = "local_soul_core_effect_+%";
 const AS_IF: &str = "local_item_benefit_socketable_as_if_";
 const SOUL_CORE_AS_WELL_PFX: &str = "local_soul_core_gain_benefits_from_";
 const SOUL_CORE_AS_WELL_SFX: &str = "_as_well";
 const NON_FOX_IDOLS: &str = "local_non_fox_idols_gain_additional_socketable_mods";
 const BONDED: &str = "ascendancy_shaman_gain_additional_socketable_mods";
+
+fn is_effect_control(id: &str) -> bool {
+    matches!(id, SCALE | RUNE_SCALE | SOUL_CORE_SCALE)
+}
 
 fn is_as_if(id: &str) -> Option<&str> {
     id.strip_prefix(AS_IF)
@@ -114,30 +120,56 @@ fn classify_socket_category(id: &str) -> Option<Result<SocketCategory, ()>> {
 }
 
 #[derive(Default)]
-struct SocketCategorySeen {
+struct EmptySocketControls {
     as_if: bool,
     soul_core: bool,
+    scale: f64,
+    rune_scale: f64,
+    soul_core_scale: f64,
     invalid: bool,
 }
 
-impl SocketCategorySeen {
+impl EmptySocketControls {
     fn record(&mut self, id: &str, value: f64) -> Result<bool, ()> {
-        let Some(kind) = classify_socket_category(id) else {
-            return Ok(false);
-        };
-        let Ok(kind) = kind else {
-            self.invalid = true;
-            return Err(());
-        };
-        let seen = match kind {
-            SocketCategory::AsIf => &mut self.as_if,
-            SocketCategory::SoulCore => &mut self.soul_core,
-        };
-        if value != 1. || std::mem::replace(seen, true) {
-            self.invalid = true;
-            return Err(());
+        if let Some(kind) = classify_socket_category(id) {
+            let Ok(kind) = kind else {
+                self.invalid = true;
+                return Err(());
+            };
+            let seen = match kind {
+                SocketCategory::AsIf => &mut self.as_if,
+                SocketCategory::SoulCore => &mut self.soul_core,
+            };
+            if value != 1. || std::mem::replace(seen, true) {
+                self.invalid = true;
+                return Err(());
+            }
+            return Ok(true);
         }
-        Ok(true)
+        if is_effect_control(id) {
+            if !value.is_finite() {
+                self.invalid = true;
+                return Err(());
+            }
+            match id {
+                SCALE => self.scale += value,
+                RUNE_SCALE => self.rune_scale += value,
+                SOUL_CORE_SCALE => self.soul_core_scale += value,
+                _ => unreachable!(),
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn is_valid(&self) -> bool {
+        !self.invalid
+            && self.scale.is_finite()
+            && self.rune_scale.is_finite()
+            && self.soul_core_scale.is_finite()
+            && self.scale > -100.
+            && (self.scale + self.rune_scale) > -100.
+            && (self.scale + self.soul_core_scale) > -100.
     }
 
     fn collect_packet(&mut self, pi: usize, slots: &[StatSlot], out: &mut Vec<(usize, usize)>) {
@@ -171,6 +203,76 @@ impl Augments {
         }
     }
 
+    fn matches_grant(&self, g: &crate::pack::SocketGrant, class: u16) -> bool {
+        g.category == "all"
+            || self.as_if.as_ref().map_or_else(
+                || g.classes.contains(&class),
+                |s| s == &g.category || g.category == "armour",
+            )
+            || (g.kind == "SoulCore"
+                && self
+                    .soul_core_as_well
+                    .as_deref()
+                    .is_some_and(|s| s == g.category || g.category == "armour"))
+    }
+
+    // Collect unscalable item-local scaling controls supplied by socketed augments
+    // (e.g. Legacy of Runeseeker's Call `local_rune_effect_+%`) before scaling grants.
+    fn collect_augment_effects<'a>(
+        &self,
+        pack: &'a GamePack,
+        class: u16,
+    ) -> Option<BTreeMap<&'a str, Vec<f64>>> {
+        let mut effects: BTreeMap<&'a str, Vec<f64>> = BTreeMap::new();
+        for name in &self.names {
+            let grants = pack.socket_grants.get(name)?;
+            let mut matched = false;
+            for g in grants.iter().filter(|g| self.matches_grant(g, class)) {
+                matched = true;
+                for (id, value, scalable) in &g.stats {
+                    if !is_effect_control(id) {
+                        continue;
+                    }
+                    if *scalable {
+                        return None;
+                    }
+                    effects
+                        .entry(id.as_str())
+                        .or_default()
+                        .push(f64::from(*value));
+                }
+            }
+            if !matched {
+                return None;
+            }
+        }
+        Some(effects)
+    }
+
+    fn has_augment_effect_control(&self, pack: &GamePack) -> bool {
+        self.names
+            .iter()
+            .filter_map(|name| pack.socket_grants.get(name))
+            .flatten()
+            .flat_map(|g| &g.stats)
+            .any(|(id, _, _)| is_effect_control(id))
+    }
+
+    fn effects_well_formed(&self) -> bool {
+        self.effects
+            .iter()
+            .all(|(k, v)| is_effect_control(k) && v.is_finite())
+    }
+
+    fn validate_stored_effects(&self, pack: &GamePack, class: u16) -> Result<(), Vec<String>> {
+        if (!self.effects.is_empty() || self.has_augment_effect_control(pack))
+            && self.grants(pack, class, false, false).is_none()
+        {
+            return Err(Vec::new());
+        }
+        Ok(())
+    }
+
     fn grants<'a>(
         &self,
         pack: &'a GamePack,
@@ -178,8 +280,17 @@ impl Augments {
         bonded: bool,
         only_non_fox_idols: bool,
     ) -> Option<BTreeMap<&'a str, (f64, f64)>> {
+        if !self.effects_well_formed() {
+            return None;
+        }
+        let aug_effects = self.collect_augment_effects(pack, class)?;
         let mut totals = BTreeMap::new();
-        let effect = |stat: &str| self.effects.get(stat).copied().unwrap_or_default();
+        let effect = |stat: &str| {
+            self.effects.get(stat).copied().unwrap_or_default()
+                + aug_effects
+                    .get(stat)
+                    .map_or(0., |vs| vs.iter().copied().sum::<f64>())
+        };
         for name in &self.names {
             if only_non_fox_idols && name == "Fox Idol" {
                 continue;
@@ -190,17 +301,7 @@ impl Augments {
             }
             let mut matched = false;
             for g in grants.iter().filter(|g| {
-                (!only_non_fox_idols || g.kind == "Idol")
-                    && (g.category == "all"
-                        || self.as_if.as_ref().map_or_else(
-                            || g.classes.contains(&class),
-                            |s| s == &g.category || g.category == "armour",
-                        )
-                        || g.kind == "SoulCore"
-                            && self
-                                .soul_core_as_well
-                                .as_deref()
-                                .is_some_and(|s| s == g.category || g.category == "armour"))
+                (!only_non_fox_idols || g.kind == "Idol") && self.matches_grant(g, class)
             }) {
                 matched = true;
                 let pct = effect(SCALE) + g.effect_stat.as_deref().map_or(0., effect);
@@ -230,9 +331,9 @@ impl Augments {
         Some(totals)
     }
 
-    /// Clears socket-category redirect lines on items with no socketed augments.
+    /// Clears socket-category redirect and effect-scaling control lines on items with no socketed augments.
     pub(crate) fn strip_empty_socket_mods(rows: &mut [(usize, LineDecode)]) {
-        let mut seen = SocketCategorySeen::default();
+        let mut seen = EmptySocketControls::default();
         let mut to_clear = Vec::new();
         for (idx, (_, line)) in rows.iter().enumerate() {
             let LineDecode::Resolved(c) = line else {
@@ -244,6 +345,9 @@ impl Augments {
                 Ok(false) => {}
                 Err(()) => return,
             }
+        }
+        if !seen.is_valid() {
+            return;
         }
         for idx in to_clear {
             if let LineDecode::Resolved(c) = &mut rows[idx].1 {
@@ -271,10 +375,11 @@ impl Augments {
             }
             return Ok(true);
         }
-        if matches!(
-            id,
-            SCALE | "local_rune_effect_+%" | "local_soul_core_effect_+%"
-        ) {
+        self.consume_effect(id, value)
+    }
+
+    fn consume_effect(&mut self, id: &str, value: f64) -> Result<bool, ()> {
+        if is_effect_control(id) {
             if !value.is_finite() {
                 return Err(());
             }
@@ -564,9 +669,19 @@ impl Augments {
         if !self.redirects_allowed(pack, class, base_check) {
             return Err(Vec::new());
         }
-        if consumed.is_empty() {
+        let runes_have_effect_control = runes.iter().any(|(_, line)| {
+            matches!(
+                line,
+                LineDecode::Resolved(c) if c.slots.iter().any(|s| is_effect_control(&s.stat_id))
+            )
+        });
+        if consumed.is_empty()
+            && !runes_have_effect_control
+            && !self.has_augment_effect_control(pack)
+        {
             self.normalize_unscaled_rows(runes, class, pack)?;
             self.check_empty_unscaled(!runes.is_empty())?;
+            self.validate_stored_effects(pack, class)?;
             return Ok(Box::new(self));
         }
         let non_sceptre_weapon = is_non_sceptre_weapon_class(pack, class);
@@ -615,6 +730,11 @@ impl Augments {
                 c.slots.clear();
             }
         }
+        for (_, line) in runes {
+            if let LineDecode::Resolved(c) = line {
+                c.slots.retain(|s| !is_effect_control(&s.stat_id));
+            }
+        }
         for slots in consumed {
             slots.clear();
         }
@@ -632,10 +752,21 @@ impl Augments {
         pack: &GamePack,
     ) -> Result<(Box<Self>, usize), Vec<String>> {
         self.strip_skill_gems(pack);
+        let strict = rune_packets.is_some();
         let mut control_locs = Vec::new();
+        let mut mod_effect_slots: BTreeMap<String, Vec<(usize, usize, f64)>> = BTreeMap::new();
         for (pi, pkt) in mod_packets.iter().enumerate() {
             for (si, stat) in pkt.slots.iter().enumerate() {
-                if self
+                // In a combined clipboard packet the same control can come from either source.
+                if !strict && is_effect_control(&stat.stat_id) {
+                    if !stat.value.is_finite() {
+                        return Err(Vec::new());
+                    }
+                    mod_effect_slots
+                        .entry(stat.stat_id.clone())
+                        .or_default()
+                        .push((pi, si, stat.value));
+                } else if self
                     .consume_control(&stat.stat_id, stat.value)
                     .map_err(|()| Vec::new())?
                 {
@@ -649,17 +780,46 @@ impl Augments {
         let has_rune_slots = rune_packets
             .as_ref()
             .is_some_and(|r| r.iter().any(|p| !p.slots.is_empty()));
-        if control_locs.is_empty() {
-            let target_pkts = rune_packets.as_deref_mut().unwrap_or(mod_packets);
-            self.normalize_unscaled_packets(target_pkts, class, pack)?;
+        let needs_rune_check = rune_packets.as_deref().is_some_and(|r| {
+            self.has_augment_effect_control(pack)
+                || r.iter()
+                    .flat_map(|p| &p.slots)
+                    .any(|s| is_effect_control(&s.stat_id))
+        });
+        if control_locs.is_empty() && mod_effect_slots.is_empty() && !needs_rune_check {
+            self.validate_stored_effects(pack, class)?;
+            self.normalize_unscaled_packets(
+                rune_packets.as_deref_mut().unwrap_or(mod_packets),
+                class,
+                pack,
+            )?;
             self.check_empty_unscaled(has_rune_slots)?;
             return Ok((Box::new(self), 0));
+        }
+        if !strict {
+            let aug_effects = self
+                .collect_augment_effects(pack, class)
+                .ok_or_else(Vec::new)?;
+            for (stat_id, expected_vals) in &aug_effects {
+                let matched = mod_effect_slots
+                    .get_mut(*stat_id)
+                    .is_some_and(|slots| claim_augment_effect_slots(slots, expected_vals));
+                if !matched {
+                    return Err(vec![(*stat_id).to_owned()]);
+                }
+            }
+            for (stat_id, slots) in mod_effect_slots {
+                for (pi, si, val) in slots {
+                    self.consume_effect(&stat_id, val)
+                        .map_err(|()| Vec::new())?;
+                    control_locs.push((pi, si));
+                }
+            }
         }
         let non_sceptre_weapon = is_non_sceptre_weapon_class(pack, class);
         let mut expected = self
             .grants(pack, class, false, false)
             .ok_or_else(Vec::new)?;
-        let strict = rune_packets.is_some();
         let target_pkts: &mut [crate::SourcePacket] = match rune_packets {
             Some(r) => r,
             None => mod_packets,
@@ -685,6 +845,7 @@ impl Augments {
         }
         let (mut raw, mut scaled) = (true, true);
         let mut matched_runes = 0usize;
+        let mut consumed_aug_controls = 0usize;
         let mut updates = Vec::new();
         let mut renames = Vec::new();
         let mut drop_locs = clear_fox;
@@ -697,7 +858,10 @@ impl Augments {
                 .sum();
             raw &= (sum - base).abs() < 1e-7;
             scaled &= (sum - result).abs() < 1e-7;
-            if (sum - result).abs() >= 1e-7 {
+            if is_effect_control(canon) {
+                consumed_aug_controls += locs.len();
+                drop_locs.extend_from_slice(&locs);
+            } else if (sum - result).abs() >= 1e-7 {
                 updates.push((locs[0], result));
                 drop_locs.extend_from_slice(&locs[1..]);
             }
@@ -734,8 +898,27 @@ impl Augments {
             drop_locs.extend_from_slice(&control_locs);
             remove_packet_slots(mod_packets, &drop_locs);
         }
-        Ok((Box::new(self), control_locs.len()))
+        Ok((Box::new(self), control_locs.len() + consumed_aug_controls))
     }
+}
+
+fn claim_augment_effect_slots(slots: &mut Vec<(usize, usize, f64)>, expected_vals: &[f64]) -> bool {
+    let total: f64 = expected_vals.iter().copied().sum();
+    if let Some(pos) = slots.iter().position(|&(_, _, v)| (v - total).abs() < 1e-7) {
+        slots.remove(pos);
+        return true;
+    }
+    if expected_vals.len() <= 1 {
+        return false;
+    }
+    // The caller discards the temporary index on failure.
+    for &ev in expected_vals {
+        let Some(pos) = slots.iter().position(|&(_, _, v)| (v - ev).abs() < 1e-7) else {
+            return false;
+        };
+        slots.swap_remove(pos);
+    }
+    true
 }
 
 fn is_non_sceptre_weapon_class(pack: &GamePack, class: u16) -> bool {
@@ -837,7 +1020,7 @@ fn apply_chakra_tattoos(
 }
 
 // Extract the per-item owner prefix for multi-packet importer and UI sources.
-fn packet_item_owner(id: &str) -> Option<&str> {
+pub(crate) fn packet_item_owner(id: &str) -> Option<&str> {
     if let Some(rest) = id.strip_prefix("import_item_") {
         let (item_id, suffix) = rest.split_once('_')?;
         return (!item_id.is_empty() && !suffix.is_empty())
@@ -877,22 +1060,54 @@ fn is_item_or_clipboard(domain: &SourceDomain) -> bool {
     )
 }
 
-// Track items that have socketed augments so empty-socket items can cleanly discard
-// unique socket-category redirect mods while socketed or duplicate items stay fail-closed.
-fn strip_empty_socket_category_packets(build: &mut BuildSpec) {
+fn is_rune_packet_id(id: &str) -> bool {
+    id.ends_with("_rune") || id.ends_with(":rune") || id.contains(":rune:")
+}
+
+pub(crate) fn is_socketable_slot(slot: SlotKind) -> bool {
+    !matches!(
+        slot,
+        SlotKind::Jewel | SlotKind::Flask | SlotKind::Charm | SlotKind::Unknown
+    )
+}
+
+// Track items that have socketed or unverified augments so empty-socket items can cleanly
+// discard socket-category redirect and scaling control mods while socketed or failed items stay fail-closed.
+fn strip_empty_socket_category_packets(build: &mut BuildSpec, pack: &GamePack) {
     let socketed_items: BTreeSet<_> = build
         .packets
         .iter()
-        .filter(|p| !p.instance_id.is_squire() && p.provenance.augments.is_some())
+        .filter(|p| {
+            !p.instance_id.is_squire()
+                && (p.provenance.augments.is_some() || is_rune_packet_id(&p.instance_id.0))
+        })
         .map(item_socket_key)
         .collect();
-    let mut per_item: BTreeMap<_, (SocketCategorySeen, Vec<(usize, usize)>)> = BTreeMap::new();
+    let failed_augment_owners: BTreeSet<&str> = build
+        .import_unsupported
+        .iter()
+        .filter(|u| u.reason == "unverified_socket_grants")
+        .filter_map(|u| packet_item_owner(&u.instance_id.0))
+        .collect();
+    let mut per_item: BTreeMap<_, (EmptySocketControls, Vec<(usize, usize)>)> = BTreeMap::new();
     for (pi, p) in build.packets.iter().enumerate() {
-        if p.instance_id.is_squire() || !is_item_or_clipboard(&p.domain) {
+        if p.instance_id.is_squire()
+            || !is_item_or_clipboard(&p.domain)
+            || !is_socketable_slot(p.domain.slot())
+        {
             continue;
         }
         let key = item_socket_key(p);
-        if socketed_items.contains(&key) {
+        if p.slots.iter().any(|s| is_effect_control(&s.stat_id))
+            && equipped_base(&build.equipped_bases, pack, key.0, key.1).is_none()
+        {
+            continue;
+        }
+        if socketed_items.contains(&key)
+            || key
+                .3
+                .is_some_and(|owner| failed_augment_owners.contains(owner))
+        {
             continue;
         }
         let (seen, locs) = per_item.entry(key).or_default();
@@ -900,7 +1115,7 @@ fn strip_empty_socket_category_packets(build: &mut BuildSpec) {
     }
     let mut to_strip: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (_, (seen, locs)) in per_item {
-        if seen.invalid || locs.is_empty() {
+        if !seen.is_valid() || locs.is_empty() {
             continue;
         }
         for (pi, si) in locs {
@@ -1176,8 +1391,8 @@ fn count_socket_augments(
     pack: &GamePack,
     bonded: bool,
     issues: &mut Vec<UnsupportedEntry>,
-) -> (f64, f64) {
-    let (mut runes, mut idols) = (0., 0.);
+) -> (f64, f64, f64) {
+    let (mut runes, mut idols, mut non_idols) = (0., 0., 0.);
     for name in names {
         let kind = pack
             .socket_grants
@@ -1185,7 +1400,11 @@ fn count_socket_augments(
             .and_then(|v| v.first())
             .map(|g| g.kind.as_str());
         match kind {
-            Some("Rune") => runes += 1.,
+            Some("Rune") => {
+                runes += 1.;
+                non_idols += 1.;
+            }
+            Some("SoulCore" | "AbyssalEye" | "CongealedMist") => non_idols += 1.,
             Some("Idol") => idols += 1.,
             // A code can list a skill gem in a socket. It is not an augment.
             None if !bonded && !is_skill_gem_name(pack, name) => {
@@ -1194,7 +1413,7 @@ fn count_socket_augments(
             _ => {}
         }
     }
-    (runes, idols)
+    (runes, idols, non_idols)
 }
 
 fn emit_bonded_packet(
@@ -1229,15 +1448,100 @@ fn emit_bonded_packet(
     });
 }
 
+// The native text says "per Socket filled", including Idols. Resolve the local
+// roll against its own item's verified augments before ordinary stat binding.
+fn per_filled_socket(id: &str) -> Option<&str> {
+    let stat = id
+        .strip_prefix("local_")?
+        .strip_suffix("_per_rune_or_soul_core")?;
+    Some(match stat {
+        "all_attributes_+" => "additional_all_attributes",
+        "base_life_regeneration_rate_per_minute_+" => "base_life_regeneration_rate_per_minute",
+        "base_maximum_life_+" => "base_maximum_life",
+        "base_maximum_mana_+" => "base_maximum_mana",
+        "item_found_rarity_+%" => "base_item_found_rarity_+%",
+        "resist_all_elements_+%" => "base_resist_all_elements_%",
+        "spirit_+" => "base_spirit_from_equipment",
+        "all_attributes_+%"
+        | "base_chaos_damage_resistance_%"
+        | "base_self_critical_strike_multiplier_-%"
+        | "global_armour_evasion_energy_shield_+%"
+        | "maximum_life_+%"
+        | "maximum_mana_+%"
+        | "stun_threshold_+" => stat,
+        _ => return None,
+    })
+}
+
+pub(crate) fn resolve_filled_sockets(build: &mut BuildSpec, pack: &GamePack) {
+    // Imports may store the socket list and the explicit rolls in separate packets.
+    let mut owners = BTreeMap::new();
+    for (idx, p) in build.packets.iter().enumerate() {
+        if is_item_or_clipboard(&p.domain)
+            && !p.instance_id.is_squire()
+            && p.slots
+                .iter()
+                .any(|s| s.is_local && per_filled_socket(&s.stat_id).is_some())
+        {
+            owners
+                .entry(item_socket_key(p))
+                .or_insert_with(Vec::new)
+                .push(idx);
+        }
+    }
+    let mut changes = Vec::new();
+    if !owners.is_empty() {
+        let duplicates = find_duplicate_augment_items(&build.packets, &build.equipped_bases, pack);
+        for p in &build.packets {
+            let Some(sockets) = &p.provenance.augments else {
+                continue;
+            };
+            if p.instance_id.is_squire()
+                || !is_item_or_clipboard(&p.domain)
+                || duplicates.contains(&augment_slot_key(p))
+            {
+                continue;
+            }
+            let key = item_socket_key(p);
+            let Some(indices) = owners.get(&key) else {
+                continue;
+            };
+            let Some(base) = equipped_base(&build.equipped_bases, pack, key.0, key.1) else {
+                continue;
+            };
+            if !sockets.names.is_empty()
+                && sockets
+                    .grants(pack, base.item_class, false, false)
+                    .is_some()
+            {
+                changes.extend(indices.iter().map(|&idx| (idx, sockets.names.len())));
+            }
+        }
+    }
+    for (idx, count) in changes {
+        for slot in &mut build.packets[idx].slots {
+            if slot.is_local
+                && let Some(stat) = per_filled_socket(&slot.stat_id)
+            {
+                *slot = global_slot(stat, slot.value * count as f64);
+            }
+        }
+    }
+    // Drop empty augment marker packets once grants and counts are applied.
+    build
+        .packets
+        .retain(|p| !(p.slots.is_empty() && p.provenance.augments.is_some()));
+}
+
 fn apply_item_augments(
     build: &mut BuildSpec,
     pack: &GamePack,
     bonded: bool,
     issues: &mut Vec<UnsupportedEntry>,
-) -> (f64, f64) {
+) -> (f64, f64, f64) {
     let duplicates = find_duplicate_augment_items(&build.packets, &build.equipped_bases, pack);
     normalize_augment_packets(build, pack, &duplicates, issues);
-    let (mut runes, mut idols) = (0., 0.);
+    let (mut runes, mut idols, mut non_idols) = (0., 0., 0.);
     let mut bonded_out = Vec::new();
     let mut reported_duplicates = BTreeSet::new();
     for p in &mut build.packets {
@@ -1271,9 +1575,11 @@ fn apply_item_augments(
             log_unverified_grants(issues, &p.instance_id.0, Vec::new());
             continue;
         }
-        let (r, i) = count_socket_augments(&sockets.names, &p.instance_id.0, pack, bonded, issues);
+        let (r, i, n) =
+            count_socket_augments(&sockets.names, &p.instance_id.0, pack, bonded, issues);
         runes += r;
         idols += i;
+        non_idols += n;
         if sockets.idol_bonded && !sockets.has_valid_idol_bonded(pack, base.item_class) {
             issues.log0(&p.instance_id.0, NON_FOX_IDOLS, "unverified_socket_grants");
             continue;
@@ -1302,7 +1608,7 @@ fn apply_item_augments(
         }
     }
     build.packets.extend(bonded_out);
-    (runes, idols)
+    (runes, idols, non_idols)
 }
 
 // Socket grants follow the current passive allocation, including temporary planner patches.
@@ -1325,16 +1631,16 @@ pub(crate) fn apply(build: &mut BuildSpec, pack: &GamePack, issues: &mut Vec<Uns
         0.
     };
     strip_skill_gem_augments(build, pack);
-    strip_empty_socket_category_packets(build);
-    let (item_runes, idols) = apply_item_augments(build, pack, bonded, issues);
+    strip_empty_socket_category_packets(build, pack);
+    let (item_runes, idols, non_idols) = apply_item_augments(build, pack, bonded, issues);
     runes += item_runes;
-    for (var, n) in [(SocketedRunes, runes), (SocketedIdols, idols)] {
+    for (var, n) in [
+        (SocketedRunes, runes),
+        (SocketedIdols, idols),
+        (crate::ScenarioVar::SocketedNonIdolAugments, non_idols),
+    ] {
         build.scenario.vars.entry(var).or_insert(n);
     }
-    // Drop empty augment marker packets once grants and counts are applied.
-    build
-        .packets
-        .retain(|p| !(p.slots.is_empty() && p.provenance.augments.is_some()));
 }
 
 #[cfg(test)]
@@ -1374,6 +1680,7 @@ mod tests {
 
     #[test]
     fn empty_socket_category_strip_is_fail_closed_for_duplicates_and_bad_values() {
+        let pack = fox_test_pack();
         const CHEST: &str = "Metadata/Items/Armours/BodyArmours/FourBodyInt1";
         const HELM: &str = "Metadata/Items/Armours/Helmets/FourHelmetInt1";
         const RING: &str = "Metadata/Items/Rings/FourRing1";
@@ -1391,7 +1698,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        strip_empty_socket_category_packets(&mut ok);
+        strip_empty_socket_category_packets(&mut ok, &pack);
         assert_eq!(ok.resolved_slots, 3);
         assert_eq!(ok.packets.len(), 1);
         assert_eq!(ok.packets[0].instance_id.0, "marker");
@@ -1428,7 +1735,7 @@ mod tests {
                 packets,
                 ..Default::default()
             };
-            strip_empty_socket_category_packets(&mut isolated);
+            strip_empty_socket_category_packets(&mut isolated, &pack);
             assert_eq!(isolated.resolved_slots, 2);
             assert!(isolated.packets.is_empty());
         }
@@ -1444,7 +1751,7 @@ mod tests {
             ],
             ..Default::default()
         };
-        strip_empty_socket_category_packets(&mut mixed);
+        strip_empty_socket_category_packets(&mut mixed, &pack);
         assert_eq!(mixed.resolved_slots, 1);
         assert_eq!(mixed.packets.len(), 2);
         assert_eq!(mixed.packets[0].instance_id.0, "import_item_1_0_1");
@@ -1517,7 +1824,7 @@ mod tests {
                 packets,
                 ..Default::default()
             };
-            strip_empty_socket_category_packets(&mut bad);
+            strip_empty_socket_category_packets(&mut bad, &pack);
             assert_eq!(bad.resolved_slots, 0);
             let remaining: usize = bad.packets.iter().map(|p| p.slots.len()).sum();
             assert_eq!(remaining, expected_slots);
@@ -2339,5 +2646,74 @@ mod tests {
             .filter(|s| s.stat_id == "minion_skill_area_of_effect_+%" && s.value == 30.)
             .count();
         assert_eq!(aoe_grants, 2);
+    }
+
+    #[test]
+    fn combined_packet_claims_only_socket_supplied_scales() {
+        let mut pack = fox_test_pack();
+        pack.socket_grants.insert(
+            "Scale".into(),
+            vec![crate::pack::SocketGrant {
+                kind: "Rune".into(),
+                category: "wand".into(),
+                classes: vec![8],
+                effect_stat: Some(RUNE_SCALE.into()),
+                stats: vec![(RUNE_SCALE.into(), 65, false)],
+                bonded: vec![("base_maximum_mana".into(), 100, true)],
+            }],
+        );
+        let aug = Augments::new(vec!["Scale".into(), "Scale".into()]);
+        for values in [&[65., 65., 100.][..], &[130., 100.]] {
+            let stats: Vec<_> = values.iter().map(|&v| (RUNE_SCALE, v)).collect();
+            let mut pkt = slot_item_packet(SlotKind::WeaponMain, "wand", "", &stats);
+            let (out, consumed) = aug
+                .clone()
+                .normalize_packets(std::slice::from_mut(&mut pkt), None, 8, None, &pack)
+                .unwrap();
+            assert!(pkt.slots.is_empty());
+            assert_eq!(consumed, values.len());
+            assert_eq!(out.effects[RUNE_SCALE], 100.);
+            assert_eq!(
+                out.grants(&pack, 8, true, false).unwrap()["base_maximum_mana"].1,
+                660.
+            );
+        }
+        let mut partial = slot_item_packet(SlotKind::WeaponMain, "wand", "", &[(RUNE_SCALE, 65.)]);
+        assert!(
+            aug.clone()
+                .normalize_packets(std::slice::from_mut(&mut partial), None, 8, None, &pack)
+                .is_err()
+        );
+        assert_eq!(partial.slots.len(), 1);
+        assert!(aug.grants(&pack, 24, true, false).is_none());
+        pack.socket_grants.get_mut("Scale").unwrap()[0].stats[0].2 = true;
+        assert!(aug.grants(&pack, 8, true, false).is_none());
+    }
+
+    #[test]
+    fn empty_effect_controls_require_valid_scales_and_an_equipped_owner() {
+        let pack = fox_test_pack();
+        let shield = "Metadata/Items/Armours/Shields/FourShieldStr1";
+        for (equipped, scale, rune, stripped) in [
+            (true, 75., 0., true),
+            (false, 75., 0., false),
+            (true, -60., -40., false),
+            (true, 75., f64::NAN, false),
+        ] {
+            let mut b = BuildSpec {
+                packets: vec![slot_item_packet(
+                    SlotKind::Shield,
+                    "offhand",
+                    shield,
+                    &[(SCALE, scale), (RUNE_SCALE, rune)],
+                )],
+                ..Default::default()
+            };
+            if equipped {
+                b.equipped_bases.push((SlotKind::WeaponOff, shield.into()));
+            }
+            strip_empty_socket_category_packets(&mut b, &pack);
+            assert_eq!(b.packets.is_empty(), stripped);
+        }
     }
 }

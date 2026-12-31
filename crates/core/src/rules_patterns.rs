@@ -53,6 +53,7 @@ fn needs_recipient_state(id: &str) -> bool {
         "keystone_emergency_aid"
             | "totems_cannot_die_if_summoned_recently"
             | "allies_in_your_presence_share_charges_with_you"
+            | "remnants_affect_allies_in_presence_instead"
     ) {
         return true;
     }
@@ -74,6 +75,8 @@ fn requires_history(id: &str) -> bool {
         || id.ends_with("_snapshot_interval")
         || id.ends_with("_maximum_snapshots")
         || id.starts_with("seal_gain_")
+        // Unleash's damage penalty applies only to repeats from broken seals.
+        || id == "support_spell_rapid_fire_repeat_use_damage_+%_final"
         || id.contains("_blood_tithe_")
         || id.split('_').any(|w| matches!(w, "skill" | "spell"))
             && id
@@ -294,6 +297,7 @@ fn event_window(id: &str) -> Option<(&str, ModTag)> {
         "used_mana_flask" | "you_have_used_a_mana_flask" => V::SecondsSinceManaFlaskUse,
         "used_flask" => return Some((stem, C::UsedFlaskWithin(seconds).into())),
         "consumed_power_charge" => V::SecondsSincePowerChargeConsumed,
+        "consumed_endurance_charge" => V::SecondsSinceEnduranceChargeConsumed,
         "consumed_frenzy_charge" => V::SecondsSinceFrenzyChargeConsumed,
         "energy_shield_recharge_started" => V::SecondsSinceEsRechargeStart,
         "glory_skill_used" => V::SecondsSinceGlorySkill,
@@ -318,14 +322,16 @@ fn try_condition_suffix(
         (&["_while_surrounded"], Cond(C::WhileSurrounded, false)),
         (&["_while_there_no_enemies_surrounding_you"], Cond(C::NoNearbyEnemies, false)),
         (&["_against_full_life_enemies", "_vs_enemies_on_full_life"], Cond(C::EnemyFullLife, false)),
-        (&["_if_not_dodge_rolled_recently"], Cond(C::DodgeRolledRecently, true)),
+        (&["_if_not_dodge_rolled_recently"], Cond(C::NotDodgeRolledRecently, false)),
         (&["_if_cast_spell_recently"], Cond(C::CastSpellRecently, false)),
-        (&["_if_not_cast_spell_recently"], Cond(C::CastSpellRecently, true)),
+        (&["_if_not_cast_spell_recently"], Cond(C::NotCastSpellRecently, false)),
         (&["_if_sprinted_recently"], Cond(C::SprintedRecently, false)),
         (&["_while_you_have_arcane_surge"], Cond(C::ArcaneSurge, false)),
         (&["_while_archon", "_while_affected_by_archon"], Cond(C::ArchonActive, false)),
         (&["_while_dual_wielding"], Cond(C::DualWielding, false)),
         (&["_while_bleeding"], Cond(C::WhileBleeding, false)),
+        (&["_while_ignited"], Cond(C::WhileIgnited, false)),
+        (&["_while_chilled"], Cond(C::WhileChilled, false)),
         (&["_while_frozen"], Cond(C::WhileFrozen, false)),
         (&["_while_shocked"], Cond(C::WhileShocked, false)),
         (&["_while_poisoned"], Cond(C::WhilePoisoned, false)),
@@ -348,8 +354,9 @@ fn try_condition_suffix(
         (&["_during_flask_effect", "_while_using_flask"], Cond(C::DuringFlask, false)),
         (&["_during_mana_flask_effect"], Cond(C::DuringManaFlask, false)),
         (&["_if_have_crit_recently", "_if_crit_recently", "_if_you_have_dealt_a_critical_strike_recently"], Cond(C::CritRecently, false)),
-        (&["_if_have_not_dealt_critical_strike_recently"], Cond(C::CritRecently, true)),
-        (&["_if_blocked_recently"], Cond(C::BlockedRecently, false)),
+        (&["_if_have_not_dealt_critical_strike_recently"], Cond(C::NotCritRecently, false)),
+        (&["_if_you_have_deflected_a_hit_recently"], Cond(C::DeflectedHitRecently, false)),
+        (&["_if_blocked_recently", "_if_have_blocked_recently"], Cond(C::BlockedRecently, false)),
         (&["_if_hit_recently", "_if_have_been_hit_recently"], Cond(C::BeenHitRecently, false)),
         (&["_if_stunned_recently", "_if_you_have_been_stunned_recently"], Cond(C::StunnedRecently, false)),
         (&["_if_not_been_hit_recently", "_if_have_not_been_hit_recently", "_if_you_havent_been_hit_recently"], Cond(C::NotHitRecently, false)),
@@ -399,6 +406,7 @@ fn try_condition_suffix(
         (&["_vs_stunned_enemies"], Cond(C::EnemyStunned, false)),
         (&["_if_you_have_hit_an_enemy_recently", "_if_enemy_hit_recently"], Cond(C::HitEnemyRecently, false)),
         (&["_if_enemy_killed_recently", "_for_4_seconds_on_kill"], Cond(C::KilledRecently, false)),
+        (&["_if_consumed_power_charge_recently"], Cond(C::ConsumedPowerChargeRecently, false)),
         (&["_if_consumed_endurance_charge_recently"], Cond(C::ConsumedEnduranceChargeRecently, false)),
         (&["_if_consumed_frenzy_charge_recently"], Cond(C::ConsumedFrenzyChargeRecently, false)),
         (&["_if_minion_died_recently"], Cond(C::Within(V::SecondsSinceMinionDeath, 4), false)),
@@ -484,7 +492,8 @@ fn base_ops(stem: &str, single: &BTreeMap<String, Vec<EffectOp>>) -> Option<Vec<
                 "projectiles_fork_chance_%" => "projectile_chance_to_fork_%",
                 "armour_+%" => "physical_damage_reduction_rating_+%",
                 "evasion_+%" => "evasion_rating_+%",
-                "maximum_es_+%" => "maximum_energy_shield_+%",
+                "evasion_rating_+" => "base_evasion_rating",
+                "maximum_es_+%" | "energy_shield_+%" => "maximum_energy_shield_+%",
                 "armour_evasion_energy_shield_+%" => "global_armour_evasion_energy_shield_+%",
                 _ => return None,
             })

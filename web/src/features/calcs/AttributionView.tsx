@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { ArrowUpRightIcon } from "lucide-react";
 import { useBuild } from "../../engine/BuildProvider";
+import { coverageCounts } from "../../engine/coverage";
 import { sourceToRoute } from "../../engine/routes";
 import { formatDelta, formatMetricValue } from "../../engine/format";
 import { useI18n } from "../../i18n";
@@ -17,7 +18,7 @@ export function AttributionView({
 }) {
   const { t } = useI18n();
   const { navigate, evalBatch, hasContent, evalError, build, localizeSkill } = useBuild();
-  const { index, report, label, reason, instanceLabel } = labels;
+  const { index, report, label, reason, instanceLabel, formatStatGroup, sourceScope } = labels;
   const run = useMemo(
     () =>
       index && report
@@ -33,20 +34,28 @@ export function AttributionView({
       </p>
     );
   const metrics = ATTR_METRICS.filter((m) => report.metrics[m] !== undefined);
+  const baselineComplete = report.complete;
+  const baselineIssues = coverageCounts(report.coverage_gate).total;
   function row(s: Source) {
     const name = label(s);
+    const formatted = formatStatGroup(s.stats, sourceScope(s));
     const stats =
       !query || name.toLowerCase().includes(query)
-        ? s.stats
-        : s.stats.filter((x) =>
-            [x.stat_id, x.instance_id, x.reason, instanceLabel(x.instance_id)].some((v) =>
-              v?.toLowerCase().includes(query),
-            ),
+        ? formatted
+        : formatted.filter((entry) =>
+            [
+              entry.text,
+              entry.instance_id,
+              entry.reason,
+              instanceLabel(entry.instance_id),
+              ...entry.slots.map((slot) => slot.stat_id),
+            ].some((v) => v?.toLowerCase().includes(query)),
           );
     if (query && !stats.length && !name.toLowerCase().includes(query)) return null;
     const result = data?.get(s);
-    const unsupported = s.stats.filter((x) => x.reason && !x.excluded).length + s.ambiguous.length;
-    const excluded = s.stats.filter((x) => x.reason && x.excluded).length;
+    const unsupported = s.stats.filter((x) => x.bucket === "unsupported").length + s.ambiguous.length;
+    const excluded = s.stats.filter((x) => x.bucket === "excluded").length;
+    const inactive = s.stats.filter((x) => x.bucket === "inactive").length;
     const dest = sourceToRoute(s);
     return (
       <div key={s.id} className="py-2">
@@ -65,27 +74,48 @@ export function AttributionView({
                   {t("results.excludedHeading", { count: excluded })}
                 </span>
               )}
+              {inactive > 0 && (
+                <span className="text-fg-subtle ml-2">
+                  {t("results.inactiveHeading", { count: inactive })}
+                </span>
+              )}
             </summary>
             <ul className="max-h-64 overflow-auto divide-y divide-border/60 mt-1 text-[0.6875rem]">
               {s.ambiguous.map((id, i) => (
-                <li className="text-warning" key={`amb-${i}`}>
+                <li className="text-warning py-1.5" key={`amb-${i}`}>
                   {id} · {reason("ambiguous_item_line")}
                 </li>
               ))}
-              {stats.map((x, i) => (
-                <li className="flex flex-wrap gap-x-3 py-1.5" key={i}>
-                  <span className="text-muted break-all">
-                    {instanceLabel(x.instance_id)} · {x.instance_id}
-                  </span>
-                  <code className="break-all">{x.stat_id}</code>
-                  <span className="font-mono tabular-nums">{x.value}</span>
-                  {x.reason && (
-                    <span className={`${x.excluded ? "text-fg-subtle" : "text-warning"} wrap-anywhere`}>
-                      {reason(x.reason)}
-                    </span>
-                  )}
-                </li>
-              ))}
+              {stats.map((entry, i) => {
+                const subSource = instanceLabel(entry.instance_id);
+                const detail = entry.isRawLine
+                  ? entry.instance_id
+                  : `${entry.slots.map((slot) => `${slot.stat_id} = ${slot.value}`).join(", ")} · ${entry.instance_id}`;
+                return (
+                  <li
+                    className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 py-1.5"
+                    key={i}
+                    title={detail}
+                  >
+                    {subSource !== name && (
+                      <span className="text-muted break-words">{subSource}</span>
+                    )}
+                    {entry.text ? (
+                      <span className="text-fg whitespace-pre-line break-words">{entry.text}</span>
+                    ) : (
+                      <>
+                        <code className="break-all">{entry.slots[0]!.stat_id}</code>
+                        <span className="font-mono tabular-nums">{entry.slots[0]!.value}</span>
+                      </>
+                    )}
+                    {entry.reason && (
+                      <span className={`${entry.bucket && entry.bucket !== "unsupported" ? "text-fg-subtle" : "text-warning"} wrap-anywhere`}>
+                        {reason(entry.reason)}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </details>
           {dest && (
@@ -116,7 +146,13 @@ export function AttributionView({
                 </span>
               );
             })}
-            {!result.complete && <span className="text-warning">{t("plan.incomplete")}</span>}
+            {result.addedUnsupported > 0 ? (
+              <span className="text-warning">
+                {t("calcs.removalAddedIncomplete", { count: result.addedUnsupported })}
+              </span>
+            ) : baselineComplete && !result.complete ? (
+              <span className="text-warning">{t("plan.incomplete")}</span>
+            ) : null}
           </div>
         )}
       </div>
@@ -138,6 +174,13 @@ export function AttributionView({
           </span>
         ))}
       </div>
+      {!report.complete && (
+        <p role="note" className="text-warning">
+          {baselineIssues > 0
+            ? t("calcs.incompleteBaseline", { count: baselineIssues })
+            : t("calcs.incompleteBaselineNoCount")}
+        </p>
+      )}
       {pending && <p role="status">{t("overview.loadingSample")}</p>}
       {error && (
         <p role="alert" className="text-warning">

@@ -79,6 +79,9 @@ pub(super) fn cmd_inspect(g: &Options) -> Result<(), CliErr> {
             report.gear.len(),
             report.coverage.unsupported_count
         );
+        if report.coverage.inactive_count > 0 {
+            writeln!(out, "inactive: {}", report.coverage.inactive_count).unwrap();
+        }
         if report.coverage.excluded_count > 0 {
             writeln!(out, "excluded: {}", report.coverage.excluded_count).unwrap();
         }
