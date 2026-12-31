@@ -9,6 +9,7 @@ import { isTimelessSeedInvalid, resolveTimelessSearchFilter } from "./TimelessTr
 import { buildTradeStatGroups, computeEngineWeights } from "./weightedSum";
 import {
   buildCategoryQueryPayload,
+  buildOfficialTradeQueryUrl,
   buildOfficialTradeUrl,
   buildTradeQueryStats,
   categoriesForSlot,
@@ -350,6 +351,20 @@ describe("equipped modifier extraction, stat search, and removal contribution", 
     expect(buildOfficialTradeUrl("intl", "Standard")).toBe(
       "https://www.pathofexile.com/trade2/search/poe2/Standard",
     );
+    const prefilled = buildOfficialTradeQueryUrl({
+      realm: "cn",
+      league: "测试赛季",
+      category: "jewel",
+      unique: true,
+      statGroups: [{ type: "and", filters: [{ id: "explicit.stat_3418580811|21", value: { min: 100, max: 100 } }] }],
+      price: { max: 5, currency: "divine" },
+    });
+    expect(prefilled.startsWith("https://poe.game.qq.com/trade2/search/poe2/%E6%B5%8B%E8%AF%95%E8%B5%9B%E5%AD%A3?q=")).toBe(true);
+    const decodedQ = JSON.parse(decodeURIComponent(prefilled.split("?q=")[1]!));
+    expect(decodedQ.query.filters.type_filters.filters.category.option).toBe("jewel");
+    expect(decodedQ.query.filters.type_filters.filters.rarity.option).toBe("unique");
+    expect(decodedQ.query.filters.trade_filters.filters.price).toEqual({ max: 5, option: "divine" });
+    expect(decodedQ.query.stats[0].filters[0].id).toBe("explicit.stat_3418580811|21");
     expect(defaultRealmForLocale("zh-CN")).toBe("cn");
     expect(defaultRealmForLocale("en")).toBe("intl");
     expect(defaultRealmForLocale("zh-TW")).toBe("intl");

@@ -136,9 +136,9 @@ export function TradeFilterPanels({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* Category-specific filters & item state */}
-      <div className="border-t border-border/70 pt-3.5 space-y-3">
+      <div className="border-t border-border/70 pt-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-medium text-fg">{t("tradePage.categoryFiltersHeading")}</span>
         </div>
@@ -151,8 +151,8 @@ export function TradeFilterPanels({
               </span>
               <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterPdps")}</span>
                 <Input
                   type="number"
@@ -162,7 +162,7 @@ export function TradeFilterPanels({
                   onValueChange={(v) => onChangeCategoryFilters({ ...categoryFilters, minPdps: v })}
                 />
               </label>
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterEdps")}</span>
                 <Input
                   type="number"
@@ -172,7 +172,7 @@ export function TradeFilterPanels({
                   onValueChange={(v) => onChangeCategoryFilters({ ...categoryFilters, minEdps: v })}
                 />
               </label>
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterAps")}</span>
                 <Input
                   type="number"
@@ -183,7 +183,7 @@ export function TradeFilterPanels({
                   onValueChange={(v) => onChangeCategoryFilters({ ...categoryFilters, minAps: v })}
                 />
               </label>
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterRuneSockets")}</span>
                 <Input
                   type="number"
@@ -208,8 +208,8 @@ export function TradeFilterPanels({
               </span>
               <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterArmour")}</span>
                 <Input
                   type="number"
@@ -221,7 +221,7 @@ export function TradeFilterPanels({
                   }
                 />
               </label>
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterEvasion")}</span>
                 <Input
                   type="number"
@@ -233,7 +233,7 @@ export function TradeFilterPanels({
                   }
                 />
               </label>
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterEs")}</span>
                 <Input
                   type="number"
@@ -243,7 +243,7 @@ export function TradeFilterPanels({
                   onValueChange={(v) => onChangeCategoryFilters({ ...categoryFilters, minEs: v })}
                 />
               </label>
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterRuneSockets")}</span>
                 <Input
                   type="number"
@@ -268,8 +268,8 @@ export function TradeFilterPanels({
               </span>
               <Badge variant="outline" title={t("tradePage.filterLocalTooltip")}>{t("tradePage.filterLocalBadge")}</Badge>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterJewelFamily")}</span>
                 <NativeSelect
                   aria-label={t("tradePage.filterJewelFamily")}
@@ -289,7 +289,7 @@ export function TradeFilterPanels({
                   ))}
                 </NativeSelect>
               </label>
-              <label className="space-y-1 text-[0.6875rem] text-muted">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t("tradePage.filterJewelRadius")}</span>
                 <NativeSelect
                   aria-label={t("tradePage.filterJewelRadius")}
@@ -320,8 +320,8 @@ export function TradeFilterPanels({
             </span>
             <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <label className="space-y-1 text-[0.6875rem] text-muted">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
               <span className="block truncate">{t("tradePage.filterCorrupted")}</span>
               <NativeSelect
                 aria-label={t("tradePage.filterCorrupted")}
@@ -338,7 +338,7 @@ export function TradeFilterPanels({
                 ))}
               </NativeSelect>
             </label>
-            <label className="space-y-1 text-[0.6875rem] text-muted">
+            <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
               <span className="block truncate">{t("tradePage.filterFractured")}</span>
               <NativeSelect
                 aria-label={t("tradePage.filterFractured")}
@@ -355,7 +355,7 @@ export function TradeFilterPanels({
                 ))}
               </NativeSelect>
             </label>
-            <label className="space-y-1 text-[0.6875rem] text-muted">
+            <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
               <span className="block truncate">{t("tradePage.filterDesecrated")}</span>
               <NativeSelect
                 aria-label={t("tradePage.filterDesecrated")}
@@ -372,7 +372,7 @@ export function TradeFilterPanels({
                 ))}
               </NativeSelect>
             </label>
-            <label className="space-y-1 text-[0.6875rem] text-muted">
+            <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
               <span className="block truncate">{t("tradePage.filterMinIlvl")}</span>
               <Input
                 type="number"
@@ -394,7 +394,7 @@ export function TradeFilterPanels({
           <div className="text-xs font-medium text-fg-subtle">{t("tradePage.goalsHeading")}</div>
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
             {ALL_RESIST_METRICS.map((res) => (
-              <label key={res} className="space-y-1 text-[0.6875rem] text-muted">
+              <label key={res} className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t(`metric.${res}`)} (%)</span>
                 <Input
                   type="number"
@@ -408,7 +408,7 @@ export function TradeFilterPanels({
               </label>
             ))}
             {ATTR_KEYS.map((attr) => (
-              <label key={attr} className="space-y-1 text-[0.6875rem] text-muted">
+              <label key={attr} className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t(`attr.${attr}`)}</span>
                 <Input
                   type="number"
@@ -564,7 +564,7 @@ export function TradeFilterPanels({
       )}
 
       {/* Searchable stat filter input (EN / zh-CN / zh-TW / pinyin, IME-safe Enter) */}
-      <div className="border-t border-border/70 pt-3.5 space-y-2.5">
+      <div className="border-t border-border/70 pt-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="trade-stat-search" className="font-medium text-fg block">
             {t("tradePage.statSearchLabel")}

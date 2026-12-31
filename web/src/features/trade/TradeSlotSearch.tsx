@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangleIcon, LoaderCircleIcon, XIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  CopyIcon,
+  ExternalLinkIcon,
+  LoaderCircleIcon,
+  XIcon,
+} from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
@@ -46,6 +53,7 @@ import {
 } from "./weightedSum";
 import {
   buildCategoryQueryPayload,
+  buildOfficialTradeQueryUrl,
   buildOfficialTradeUrl,
   buildTradeQueryStats,
   categoriesForSlot,
@@ -166,6 +174,7 @@ export function TradeSlotSearch({
   const [marketTotal, setMarketTotal] = useState<number | null>(null);
   const [searchError, setSearchError] = useState<TranslationKey>();
   const [searching, setSearching] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [searchUrl, setSearchUrl] = useState("");
   const [realmResetNotice, setRealmResetNotice] = useState(false);
   const [weightMetric, setWeightMetric] = useState<WeightTargetMetric>("combined_dps");
@@ -601,7 +610,56 @@ export function TradeSlotSearch({
   ]);
   const evaluated = useAnalysis(evaluateRequest);
 
-  const effectiveMarketUrl = searchUrl || buildOfficialTradeUrl(market.realm, market.league);
+  const prefilledOfficialUrl = useMemo(() => {
+    const trimmedLeague = market.league.trim();
+    if (!trimmedLeague || !category) return buildOfficialTradeUrl(market.realm, market.league);
+    const sumToBeatNum = sumToBeatInput.trim() ? Number(sumToBeatInput) : undefined;
+    const { statGroups, sort } = buildTradeStatGroups({
+      andStats: apiStats,
+      weightedRows: isJewelMode ? undefined : weightRows,
+      sumToBeat: sumToBeatNum,
+      useWeightedSum: !isJewelMode && weightEnabled,
+      timelessFilter,
+    });
+    return buildOfficialTradeQueryUrl({
+      realm: market.realm,
+      league: trimmedLeague,
+      category,
+      unique: uniqueOnly || Boolean(timelessFilter),
+      statGroups,
+      sort,
+      equipment: categoryQuery.equipment,
+      misc: categoryQuery.misc,
+      price: maxPrice && Number(maxPrice) > 0 ? { max: Number(maxPrice), currency } : undefined,
+    });
+  }, [
+    market.realm,
+    market.league,
+    category,
+    uniqueOnly,
+    timelessFilter,
+    apiStats,
+    isJewelMode,
+    weightRows,
+    sumToBeatInput,
+    weightEnabled,
+    categoryQuery.equipment,
+    categoryQuery.misc,
+    maxPrice,
+    currency,
+  ]);
+  const effectiveMarketUrl = searchUrl || prefilledOfficialUrl;
+
+  async function handleCopyMarketLink() {
+    if (!effectiveMarketUrl) return;
+    try {
+      await navigator.clipboard.writeText(effectiveMarketUrl);
+      setCopiedLink(true);
+      window.setTimeout(() => setCopiedLink(false), 1800);
+    } catch {
+      // Ignore clipboard failures in restricted environments.
+    }
+  }
   const selectableSlots = useMemo(
     () => PAPER_SLOTS.filter((s) => s.section === "body" || s.section === "utility" || s.id === "ring3"),
     [],
@@ -635,7 +693,7 @@ export function TradeSlotSearch({
           </div>
         </CardHeader>
 
-        <CardContent className="space-y-4">
+        <CardContent className="space-y-5">
           <TradeSavedSearchesBar
             realm={market.realm}
             league={market.league}
@@ -726,9 +784,9 @@ export function TradeSlotSearch({
             </div>
           )}
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {!isJewelMode && (
-              <label className="space-y-1">
+              <label className="flex flex-col gap-1.5">
                 <span className="text-[0.6875rem] text-muted">{t("tradePage.targetModeSlot")}</span>
                 <NativeSelect
                   aria-label={t("tradePage.targetModeSlot")}
@@ -743,7 +801,7 @@ export function TradeSlotSearch({
               </label>
             )}
             {categoryOptions.length > 1 && (
-              <label className="space-y-1">
+              <label className="flex flex-col gap-1.5">
                 <span className="text-[0.6875rem] text-muted">{t("items.editBase")}</span>
                 <NativeSelect
                   aria-label={t("items.editBase")}
@@ -759,7 +817,7 @@ export function TradeSlotSearch({
                 </NativeSelect>
               </label>
             )}
-            <label className="space-y-1">
+            <label className="flex flex-col gap-1.5">
               <span className="text-[0.6875rem] text-muted">{t("trade.price")}</span>
               <div className="flex gap-1.5">
                 <Input type="number" min={0} placeholder={t("trade.min")} value={maxPrice} onValueChange={setMaxPrice} className="flex-1" />
@@ -822,7 +880,7 @@ export function TradeSlotSearch({
             />
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-5">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
               <span className="text-[0.6875rem] text-muted">{t("tradePage.proposedFilters")}:</span>
               {!apiStats.length &&
@@ -927,6 +985,30 @@ export function TradeSlotSearch({
                     <span className="text-[0.6875rem] text-warning">{disabledReason}</span>
                   )}
                   <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={!market.league.trim() || !category || timelessSeedInvalid}
+                    onClick={() => void handleCopyMarketLink()}
+                  >
+                    {copiedLink ? (
+                      <CheckIcon className="size-3.5 text-positive" aria-hidden="true" />
+                    ) : (
+                      <CopyIcon className="size-3.5" aria-hidden="true" />
+                    )}
+                    {t(copiedLink ? "tradePage.copiedMarketLink" : "tradePage.copyMarketLink")}
+                  </Button>
+                  {market.league.trim() && category && !timelessSeedInvalid && (
+                    <a
+                      href={effectiveMarketUrl}
+                      target="_blank"
+                      rel="noreferrer noopener"
+                      className="inline-flex items-center justify-center gap-1.5 h-[calc(var(--control-h)-0.25rem)] px-2.5 rounded-app-sm border border-border bg-surface text-xs font-medium text-fg-subtle hover:bg-surface-raised hover:text-fg transition-colors"
+                    >
+                      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+                      {t("tradePage.openPrefilledMarket")}
+                    </a>
+                  )}
+                  <Button
                     variant="primary"
                     title={disabledReason ?? undefined}
                     disabled={searching || Boolean(disabledReason) || !category}
@@ -940,9 +1022,21 @@ export function TradeSlotSearch({
             })()}
           </div>
 
-          {searchError && <p role="alert" className="text-negative">{t(searchError)}</p>}
+          {searchError && (
+            <div
+              role="alert"
+              className="rounded-app-sm border border-negative/35 bg-negative-bg/35 px-3.5 py-2.5 space-y-1.5 text-xs"
+            >
+              <p className="font-medium text-negative">{t(searchError)}</p>
+              {(searchError === "trade.blocked" || searchError === "trade.limit") && (
+                <p className="text-[0.6875rem] text-fg-subtle leading-relaxed">
+                  {t("tradePage.blockedFallbackGuide")}
+                </p>
+              )}
+            </div>
+          )}
 
-          <details className="border-t border-border/70 pt-3">
+          <details className="border-t border-border/70 pt-4">
             <summary className="cursor-pointer font-medium text-fg-subtle">{t("tradePage.advancedToggle")}</summary>
             <div className="mt-2.5 space-y-2">
               <Textarea rows={3} maxLength={1048577} value={rawJson} onValueChange={setRawJson} placeholder={t("trade.paste")} />

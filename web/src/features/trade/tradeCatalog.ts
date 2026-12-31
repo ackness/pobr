@@ -182,6 +182,78 @@ export function buildOfficialTradeUrl(
     : `${host}/trade2/search/poe2/${encodedLeague}`;
 }
 
+export interface OfficialTradeQueryInput {
+  realm: TradeRealm;
+  league: string;
+  category: string;
+  unique?: boolean;
+  statGroups?: ReadonlyArray<{
+    type: "and" | "count" | "not" | "weight";
+    disabled?: boolean;
+    value?: { min?: number; max?: number };
+    filters: ReadonlyArray<{
+      id: string;
+      disabled?: boolean;
+      value?: { min?: number; max?: number; weight?: number };
+    }>;
+  }>;
+  sort?: string;
+  equipment?: Record<string, { min?: number; max?: number }>;
+  misc?: Record<string, { min?: number; max?: number } | boolean | "true" | "false">;
+  price?: { max?: number; currency: string };
+}
+
+/**
+ * Builds an official PoE2 Trade2 URL with a `?q=` prefilled search query so users can open
+ * or copy the exact search directly in their logged-in browser even when anonymous API proxy
+ * requests hit 403/429 verification walls.
+ */
+export function buildOfficialTradeQueryUrl(input: OfficialTradeQueryInput): string {
+  const base = buildOfficialTradeUrl(input.realm, input.league);
+  if (!input.league.trim() || !input.category) return base;
+
+  const groups = input.statGroups?.length ? input.statGroups : [{ type: "and" as const, filters: [] }];
+  const miscFilters: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input.misc ?? {})) {
+    if (typeof v === "boolean" || v === "true" || v === "false") {
+      miscFilters[k] = { option: String(v) };
+    } else if (v && typeof v === "object") {
+      miscFilters[k] = v;
+    }
+  }
+  const filters: Record<string, unknown> = {
+    type_filters: {
+      filters: {
+        category: { option: input.category },
+        ...(input.unique ? { rarity: { option: "unique" } } : {}),
+      },
+    },
+    ...(input.price && input.price.max && input.price.max > 0
+      ? { trade_filters: { filters: { price: { max: input.price.max, option: input.price.currency } } } }
+      : {}),
+    ...(input.equipment && Object.keys(input.equipment).length > 0
+      ? { equipment_filters: { filters: input.equipment } }
+      : {}),
+    ...(Object.keys(miscFilters).length > 0 ? { misc_filters: { filters: miscFilters } } : {}),
+  };
+
+  let sortObj: Record<string, "asc" | "desc"> = { price: "asc" };
+  if (input.sort === "statgroup_desc") {
+    const idx = groups.findIndex((g) => g.type === "weight" && !g.disabled);
+    if (idx >= 0) sortObj = { [`statgroup.${idx}`]: "desc" };
+  }
+
+  const payload = {
+    query: {
+      status: { option: input.realm === "cn" ? "any" : "online" },
+      stats: groups,
+      filters,
+    },
+    sort: sortObj,
+  };
+  return `${base}?q=${encodeURIComponent(JSON.stringify(payload))}`;
+}
+
 export interface EquippedModOption {
   id: string;
   text: string;

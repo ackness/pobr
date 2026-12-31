@@ -4145,6 +4145,14 @@ export const messages = {
     "最高价格必须大于 0",
     "最高價格必須大於 0",
   ],
+  "tradePage.copyMarketLink": ["Copy market link", "复制市集链接", "複製市集連結"],
+  "tradePage.copiedMarketLink": ["Link copied", "已复制链接", "已複製連結"],
+  "tradePage.openPrefilledMarket": ["Open in Trade", "打开官方市集", "開啟官方市集"],
+  "tradePage.blockedFallbackGuide": [
+    "The official market requested login or anti-bot verification for anonymous proxy queries. Click “Open in Trade” or “Copy market link” above (all filters are prefilled) to browse in your signed-in browser, then paste items or JSON below.",
+    "官方市集对匿名代理触发了登录或人机验证，无法直接代查（国服市集通常需在官网登录）。点击上方「打开官方市集」或「复制市集链接」（已自动预填所有筛选条件）在已登录浏览器中搜索，再用油猴脚本一键复制并粘贴到下方对比。",
+    "官方市集對匿名代理觸發了登入或人機驗證，無法直接代查。點擊上方「開啟官方市集」或「複製市集連結」（已自動預填所有篩選條件）在已登入瀏覽器中搜尋，再用油猴腳本一鍵複製並貼到下方對比。",
+  ],
 
   "tradePage.sortGain": ["Gain", "收益优先", "收益優先"],
   "tradePage.sortPriceLowest": ["Price (lowest)", "价格最低", "價格最低"],
