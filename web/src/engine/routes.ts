@@ -7,6 +7,7 @@ export const WORKBENCH_ROUTES = [
   "skills",
   "items",
   "tree",
+  "trade",
   "config",
   "compare",
   "calcs",
@@ -14,6 +15,9 @@ export const WORKBENCH_ROUTES = [
 ] as const;
 
 export type WorkbenchRoute = (typeof WORKBENCH_ROUTES)[number];
+
+export const TRADE_TABS = ["equipped", "search", "saved"] as const;
+export type TradeTab = (typeof TRADE_TABS)[number];
 
 export const ITEMS_TABS = [
   "details",
@@ -50,11 +54,12 @@ export type CoverageFilter = (typeof COVERAGE_FILTERS)[number];
 
 export interface RouteParams {
   slot?: PaperSlotId;
-  tab?: ItemsTab | CalcsTab;
+  tab?: ItemsTab | CalcsTab | TradeTab;
   group?: string;
   gem?: string;
   node?: number;
   socket?: number;
+  returnRoute?: WorkbenchRoute;
   filter?: CoverageFilter;
   q?: string;
   target?: string;
@@ -113,6 +118,23 @@ export function sanitizeRouteParams(route: WorkbenchRoute, raw: RouteParams | un
       }
       break;
     }
+    case "trade": {
+      if (raw.slot && PAPER_SLOT_MAP.has(raw.slot)) out.slot = raw.slot;
+      if (raw.socket !== undefined && Number.isSafeInteger(raw.socket) && raw.socket > 0) {
+        out.socket = raw.socket;
+      }
+      if (raw.tab && (TRADE_TABS as readonly string[]).includes(raw.tab)) {
+        out.tab = raw.tab as TradeTab;
+      }
+      if (
+        raw.returnRoute &&
+        raw.returnRoute !== "trade" &&
+        (WORKBENCH_ROUTES as readonly string[]).includes(raw.returnRoute)
+      ) {
+        out.returnRoute = raw.returnRoute;
+      }
+      break;
+    }
     case "calcs": {
       if (raw.tab && (CALCS_TABS as readonly string[]).includes(raw.tab)) {
         out.tab = raw.tab as CalcsTab;
@@ -153,16 +175,18 @@ export function parseHash(rawHash: string): RouteTarget {
   const slotRaw = sp.get("slot");
   const tabRaw = sp.get("tab");
   const filterRaw = sp.get("filter");
+  const returnRaw = sp.get("returnRoute");
 
   return {
     route,
     params: sanitizeRouteParams(route, {
       slot: slotRaw && PAPER_SLOT_MAP.has(slotRaw as PaperSlotId) ? (slotRaw as PaperSlotId) : undefined,
-      tab: (tabRaw ?? undefined) as ItemsTab | CalcsTab | undefined,
+      tab: (tabRaw ?? undefined) as ItemsTab | CalcsTab | TradeTab | undefined,
       group: sp.get("group") ?? undefined,
       gem: sp.get("gem") ?? undefined,
       node: readPositiveInt(sp.get("node")),
       socket: readPositiveInt(sp.get("socket")),
+      returnRoute: (returnRaw ?? undefined) as WorkbenchRoute | undefined,
       filter: (filterRaw ?? undefined) as CoverageFilter | undefined,
       q: sp.get("q") ?? undefined,
       target: sp.get("target") ?? undefined,

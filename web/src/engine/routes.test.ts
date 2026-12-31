@@ -33,6 +33,22 @@ describe("typed workbench routes", () => {
       route: "config",
       params: { field: "enemy_level" },
     });
+    expect(parseHash("#/trade?slot=ring1&returnRoute=items&tab=search")).toEqual({
+      route: "trade",
+      params: { slot: "ring1", returnRoute: "items", tab: "search" },
+    });
+    expect(parseHash("#/trade?socket=4567&returnRoute=tree")).toEqual({
+      route: "trade",
+      params: { socket: 4567, returnRoute: "tree" },
+    });
+    expect(parseHash("#/trade?slot=bogus&socket=-3&returnRoute=trade&tab=nope")).toEqual({
+      route: "trade",
+      params: {},
+    });
+    expect(parseHash("#/trade?returnRoute=bogus&tab=saved")).toEqual({
+      route: "trade",
+      params: { tab: "saved" },
+    });
     expect(parseHash("#/unknown?foo=bar")).toEqual({
       route: "overview",
       params: {},
@@ -47,6 +63,16 @@ describe("typed workbench routes", () => {
       params: { group: "grp_1", gem: "ArcPlayer" },
     });
     expect(buildHash("overview", { slot: "weapon1" })).toBe("#/overview");
+    const tradeHash = buildHash("trade", { slot: "ring2", returnRoute: "items" });
+    expect(tradeHash).toBe("#/trade?slot=ring2&returnRoute=items");
+    expect(parseHash(tradeHash)).toEqual({
+      route: "trade",
+      params: { slot: "ring2", returnRoute: "items" },
+    });
+    expect(buildHash("trade", { socket: 9001, returnRoute: "tree" })).toBe(
+      "#/trade?socket=9001&returnRoute=tree",
+    );
+    expect(buildHash("trade", { returnRoute: "trade" })).toBe("#/trade");
   });
 
   test("maps inspectSources entries and Rust TargetRefs to validated routes", () => {
