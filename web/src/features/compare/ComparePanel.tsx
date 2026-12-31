@@ -12,6 +12,7 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
+import { Switch } from "../../components/ui/Switch";
 import { useBuild } from "../../engine/BuildProvider";
 import { characterFor, localizeStageName } from "../../engine/catalog";
 import { withAscendancyEffects } from "../../engine/passiveGraph";
@@ -20,13 +21,18 @@ import { heroDamageMetric } from "../../engine/presets";
 import type { BuildSpec, EvalReport, MetricId, ProjectilePath } from "../../engine/types";
 import type { BuildStageEntry } from "../../engine/workspaceStore";
 import { MESSAGES, useI18n, type TranslationKey } from "../../i18n";
+import { ItemPreview, RARITY_TEXT } from "../items/ItemPreview";
 import {
   diffBuildMismatches,
   diffEquippedSlots,
   diffPassives,
   diffScenario,
+  diffSkillGroups,
+  diffSocketedJewels,
+  type JewelDiffStatus,
   type PassiveDiffKind,
   type ScenarioDiffRow,
+  type SkillGroupDiffStatus,
 } from "./compareDiff";
 import { CompareGearDiff } from "./CompareGearDiff";
 import { CompareImportBox } from "./CompareImportBox";
@@ -100,7 +106,41 @@ const COMPARE_METRICS: readonly MetricId[] = [
   "phys_max_hit",
 ];
 
-type CompareView = "all" | "gear" | "tree" | "config";
+type CompareView = "all" | "gear" | "skills" | "tree" | "config";
+
+const JEWEL_STATUS_VARIANT: Record<JewelDiffStatus, "positive" | "negative" | "warning"> = {
+  added: "positive",
+  removed: "negative",
+  changed: "warning",
+};
+
+const JEWEL_STATUS_KEY: Record<JewelDiffStatus, TranslationKey> = {
+  added: "compare.jewelAdded",
+  removed: "compare.jewelRemoved",
+  changed: "compare.jewelChanged",
+};
+
+const SKILL_STATUS_VARIANT: Record<SkillGroupDiffStatus, "positive" | "negative" | "warning"> = {
+  added: "positive",
+  removed: "negative",
+  changed: "warning",
+};
+
+const SKILL_STATUS_KEY: Record<SkillGroupDiffStatus, TranslationKey> = {
+  added: "compare.skillAdded",
+  removed: "compare.skillRemoved",
+  changed: "compare.skillChanged",
+};
+
+function formatWeaponSets(
+  sets: [boolean, boolean, boolean] | null,
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string,
+): string {
+  if (!sets) return "—";
+  const active = [1, 2, 3].filter((n) => sets[n - 1]);
+  if (!active.length) return "—";
+  return active.map((set) => t("compare.skillSetShort", { set })).join("/");
+}
 
 interface CompareOption {
   id: string;
@@ -162,6 +202,8 @@ export function ComparePanel() {
     activeBuildId,
     activeStageId,
     build,
+    skillGroups,
+    jewelSocketItemIds,
     vaultItems,
     slotItemIds,
     slotItemTexts,
@@ -213,6 +255,7 @@ export function ComparePanel() {
   const importOpen = importOpenOverride ?? !hasOtherSavedBuilds;
   const [view, setView] = useState<CompareView>("all");
   const [selectedId, setSelectedId] = useState<string>(options[0]?.id ?? "");
+  const [useCommonEncounter, setUseCommonEncounter] = useState(false);
 
   // Resolve explicit deep-link targets synchronously before useAnalysis so the first render
   // never schedules an evaluation for an unrelated fallback build.
@@ -225,14 +268,27 @@ export function ComparePanel() {
   const selected = missingTarget
     ? undefined
     : (explicitMatch ?? options.find((o) => o.id === selectedId) ?? options[0]);
-  const target = selected?.cached ? null : selected?.build;
+  const scenarioRows = useMemo(
+    () => (selected ? diffScenario(build.scenario, selected.build.scenario) : []),
+    [build.scenario, selected],
+  );
+  const commonEncounterDiffers = useCommonEncounter && scenarioRows.length > 0;
+  const target = useMemo(() => {
+    if (!selected) return null;
+    if (selected.cached && !commonEncounterDiffers) return null;
+    if (!commonEncounterDiffers) return selected.build;
+    return {
+      ...selected.build,
+      scenario: build.scenario ? structuredClone(build.scenario) : undefined,
+    };
+  }, [selected, commonEncounterDiffers, build.scenario]);
   const analysis = useAnalysis(
     useMemo(
       () => (target ? (signal: AbortSignal) => evalSpec(target, signal) : null),
       [target, evalSpec],
     ),
   );
-  const targetReport = selected?.cached ?? analysis.data;
+  const targetReport = selected?.cached && !commonEncounterDiffers ? selected.cached : analysis.data;
 
   const handleImported = (targetId: string) => {
     setSelectedId(targetId);
@@ -304,7 +360,24 @@ export function ComparePanel() {
     localizePassive,
   );
   const mismatches = diffBuildMismatches(build, selected.build);
-  const scenarioRows = diffScenario(build.scenario, selected.build.scenario);
+  const jewelDiffs = diffSocketedJewels(
+    { build, vaultItems, jewelSocketItemIds },
+    {
+      build: selected.build,
+      vaultItems: selected.stage?.vaultItems,
+      jewelSocketItemIds: selected.stage?.jewelSocketItemIds,
+    },
+    {
+      passives: catalog?.raw.passives,
+      passiveById: catalog?.passiveById,
+      localizePassive,
+      formatSocketNear: (name) => t("tradePage.jewelSocketNear", { name }),
+    },
+  );
+  const skillDiffs = diffSkillGroups(
+    { build, skillGroups },
+    { build: selected.build, skillGroups: selected.stage?.skillGroups },
+  );
 
   const slotDiffs = selected.stage
     ? diffEquippedSlots(
@@ -329,7 +402,7 @@ export function ComparePanel() {
   });
 
   const gearDiffCount = slotDiffs ? slotDiffs.length : addedBases.length + removedBases.length;
-  const treeDiffCount = passiveDiff.added.length + passiveDiff.removed.length;
+  const treeDiffCount = passiveDiff.added.length + passiveDiff.removed.length + jewelDiffs.length;
 
   const formatSkillValue = (val: [string, number] | null) =>
     val ? `${localizeSkill(val[0])} (Lv.${val[1]})` : "—";
@@ -391,9 +464,189 @@ export function ComparePanel() {
   const viewOptions = [
     ["all", t("compare.tabAll")],
     ["gear", t("compare.tabGear", { count: gearDiffCount })],
+    ["skills", t("compare.tabSkills", { count: skillDiffs.length })],
     ["tree", t("compare.tabTree", { count: treeDiffCount })],
     ["config", t("compare.tabConfig", { count: scenarioRows.length })],
   ] as const;
+
+  const skillSection = (
+    <section className="surface-card p-[var(--space-panel)] space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-fg">{t("compare.skillsDiff")}</h2>
+        {skillDiffs.length > 0 && (
+          <Badge variant="outline" className="tabular-nums">
+            {skillDiffs.length}
+          </Badge>
+        )}
+      </div>
+
+      {skillDiffs.length === 0 ? (
+        <p className="text-xs text-muted">{t("compare.noDiff")}</p>
+      ) : (
+        <div className="divide-y divide-border/70 max-h-72 overflow-y-auto text-xs">
+          {skillDiffs.map((diff) => {
+            const title = diff.activeSkillId ? localizeSkill(diff.activeSkillId) : diff.label;
+            const levelChanged = diff.status === "changed" && diff.curLevel !== diff.refLevel;
+            const qualityChanged = diff.status === "changed" && diff.curQuality !== diff.refQuality;
+            return (
+              <div key={diff.key} className="py-2 first:pt-0.5 last:pb-0.5 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate("skills")}
+                    className="inline-flex items-center gap-1.5 min-w-0 text-left font-medium text-fg hover:text-primary cursor-pointer"
+                  >
+                    <span className="truncate">{title}</span>
+                    {!diff.curEnabled && diff.status !== "removed" && (
+                      <Badge variant="outline">{t("compare.skillDisabled")}</Badge>
+                    )}
+                    <ArrowUpRightIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
+                  <Badge variant={SKILL_STATUS_VARIANT[diff.status]} className="shrink-0">
+                    {t(SKILL_STATUS_KEY[diff.status])}
+                  </Badge>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[0.6875rem] tabular-nums text-fg-subtle">
+                  {diff.status === "added" && diff.curLevel !== null && (
+                    <span className="text-positive font-mono">
+                      Lv.{diff.curLevel}
+                      {diff.curQuality ? ` / ${diff.curQuality}%` : ""}
+                    </span>
+                  )}
+                  {diff.status === "removed" && diff.refLevel !== null && (
+                    <span className="text-negative font-mono">
+                      Lv.{diff.refLevel}
+                      {diff.refQuality ? ` / ${diff.refQuality}%` : ""}
+                    </span>
+                  )}
+                  {levelChanged && (
+                    <span className="font-mono">
+                      Lv.{diff.refLevel ?? "—"} → <strong className="text-fg">Lv.{diff.curLevel ?? "—"}</strong>
+                    </span>
+                  )}
+                  {qualityChanged && (
+                    <span className="font-mono">
+                      Q {diff.refQuality ?? 0}% → <strong className="text-fg">{diff.curQuality ?? 0}%</strong>
+                    </span>
+                  )}
+                  {diff.weaponSetsChanged && (
+                    <span className="font-mono text-warning">
+                      {t("compare.skillWeaponSets")}: {formatWeaponSets(diff.refWeaponSets, t)} →{" "}
+                      {formatWeaponSets(diff.curWeaponSets, t)}
+                    </span>
+                  )}
+                </div>
+
+                {(diff.addedSupports.length > 0 ||
+                  diff.removedSupports.length > 0 ||
+                  diff.changedSupports.length > 0) && (
+                  <div className="flex flex-wrap gap-1 pt-0.5">
+                    {diff.addedSupports.map((sup) => (
+                      <Badge key={`+${sup.skillId}`} variant="positive" className="font-normal">
+                        + {localizeSkill(sup.skillId)} (Lv.{sup.level}
+                        {sup.quality ? `/${sup.quality}%` : ""})
+                      </Badge>
+                    ))}
+                    {diff.removedSupports.map((sup) => (
+                      <Badge key={`-${sup.skillId}`} variant="negative" className="font-normal">
+                        - {localizeSkill(sup.skillId)} (Lv.{sup.level}
+                        {sup.quality ? `/${sup.quality}%` : ""})
+                      </Badge>
+                    ))}
+                    {diff.changedSupports.map((sup) => (
+                      <Badge key={`~${sup.skillId}`} variant="warning" className="font-normal tabular-nums">
+                        {localizeSkill(sup.skillId)} Lv.{sup.refLevel}→{sup.curLevel}
+                        {sup.refQuality !== sup.curQuality ? ` (${sup.refQuality}%→${sup.curQuality}%)` : ""}
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+
+  const jewelSection = (
+    <section className="surface-card p-[var(--space-panel)] space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-fg">{t("compare.jewelsDiff")}</h2>
+        {jewelDiffs.length > 0 && (
+          <Badge variant="outline" className="tabular-nums">
+            {jewelDiffs.length}
+          </Badge>
+        )}
+      </div>
+
+      {jewelDiffs.length === 0 ? (
+        <p className="text-xs text-muted">{t("compare.noDiff")}</p>
+      ) : (
+        <div className="divide-y divide-border/70 max-h-64 overflow-y-auto text-xs">
+          {jewelDiffs.map((row) => {
+            const curName = row.curItem
+              ? translateName(row.curItem.title || row.curItem.baseName)
+              : row.curPacketCount > 0
+                ? t("compare.jewelPacketSummary", { count: row.curPacketCount })
+                : t("compare.gearEmpty");
+            const refName = row.refItem
+              ? translateName(row.refItem.title || row.refItem.baseName)
+              : row.refPacketCount > 0
+                ? t("compare.jewelPacketSummary", { count: row.refPacketCount })
+                : t("compare.gearEmpty");
+
+            return (
+              <div key={row.socketId} className="py-2 first:pt-0.5 last:pb-0.5 space-y-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => navigate("tree", { node: row.socketId })}
+                    className="inline-flex items-center gap-1 text-[0.6875rem] font-medium text-muted hover:text-primary cursor-pointer truncate"
+                  >
+                    <span className="truncate">{row.socketLabel}</span>
+                    <ArrowUpRightIcon className="size-3 shrink-0 opacity-70" aria-hidden="true" />
+                  </button>
+                  <Badge variant={JEWEL_STATUS_VARIANT[row.status]} className="shrink-0">
+                    {t(JEWEL_STATUS_KEY[row.status])}
+                  </Badge>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                  {row.curItem ? (
+                    <ItemPreview
+                      render={<span />}
+                      item={row.curItem}
+                      side="left"
+                      className={`font-medium cursor-help ${RARITY_TEXT[row.curItem.rarity]}`}
+                    >
+                      {curName}
+                    </ItemPreview>
+                  ) : (
+                    <span className="text-muted">{curName}</span>
+                  )}
+                  <span className="text-muted">←</span>
+                  {row.refItem ? (
+                    <ItemPreview
+                      render={<span />}
+                      item={row.refItem}
+                      side="left"
+                      className={`cursor-help ${RARITY_TEXT[row.refItem.rarity]}`}
+                    >
+                      {refName}
+                    </ItemPreview>
+                  ) : (
+                    <span className="text-muted">{refName}</span>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
 
   const passiveSection = (
     <section className="surface-card p-[var(--space-panel)] space-y-3">
@@ -520,6 +773,17 @@ export function ComparePanel() {
               </option>
             ))}
           </NativeSelect>
+          <label
+            title={t("compare.commonEncounterHint")}
+            className="inline-flex items-center gap-1.5 rounded-app-sm border border-border bg-surface px-2 h-8 text-xs text-fg-subtle cursor-pointer select-none"
+          >
+            <Switch
+              checked={useCommonEncounter}
+              onCheckedChange={setUseCommonEncounter}
+              aria-label={t("compare.commonEncounter")}
+            />
+            <span className="whitespace-nowrap">{t("compare.commonEncounter")}</span>
+          </label>
           <Button
             size="sm"
             variant={importOpen ? "secondary" : "outline"}
@@ -551,6 +815,20 @@ export function ComparePanel() {
         <p role="alert" className="text-sm text-negative">
           {t("compare.colCurrent")} · {evalError}
         </p>
+      )}
+
+      {useCommonEncounter && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-app-sm border border-primary/35 bg-accent/35 px-3 py-2 text-xs text-accent-fg"
+        >
+          <span className="font-medium">{t("compare.commonEncounterActive")}</span>
+          {scenarioRows.length > 0 && (
+            <Badge variant="outline" className="tabular-nums">
+              {t("compare.tabConfig", { count: scenarioRows.length })}
+            </Badge>
+          )}
+        </div>
       )}
 
       {mismatches.length > 0 && (
@@ -631,8 +909,13 @@ export function ComparePanel() {
 
       {view === "gear" ? (
         gearSection
+      ) : view === "skills" ? (
+        skillSection
       ) : view === "tree" ? (
-        passiveSection
+        <div className="space-y-4">
+          {passiveSection}
+          {jewelSection}
+        </div>
       ) : view === "config" ? (
         scenarioSection
       ) : (
@@ -701,10 +984,12 @@ export function ComparePanel() {
             </table>
           </section>
 
-          {/* Structural Diffs: Gear & Try-on, Passives, Scenario */}
+          {/* Structural Diffs: Gear & Ranker, Skills, Passives, Jewels, Scenario */}
           <div className="space-y-4">
             {gearSection}
+            {skillSection}
             {passiveSection}
+            {jewelSection}
             {scenarioSection}
           </div>
         </div>

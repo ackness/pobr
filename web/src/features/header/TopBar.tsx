@@ -3,6 +3,7 @@ import { Button } from "@ui-sdk/react/button";
 import { useShortcut, useShortcutHint } from "@ui-sdk/react/shortcuts";
 import { BookmarkIcon, FolderOpenIcon, KeyboardIcon, NewspaperIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
 import { BrandMark } from "../../components/shared/BrandMark";
+import { DataVersionNotice } from "../../components/shared/DataVersionNotice";
 import { LocaleSwitcher } from "../../components/shared/LocaleSwitcher";
 import { AsyncPanel } from "../../components/ui/AsyncPanel";
 import { Button as StyledButton } from "../../components/ui/Button";
@@ -157,6 +158,7 @@ export function TopBar() {
       </nav>
 
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <DataVersionNotice />
         <Dialog open={palette === "open"} onOpenChange={(open) => setPalette(open ? "open" : "closed")}>
           <DialogTrigger
             shortcut="mod+k"
