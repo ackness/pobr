@@ -492,6 +492,20 @@ export function buildSocketLabelMap(
   return labels;
 }
 
+export function formatSocketLabelById(
+  socketId: number,
+  passives: readonly UiPassiveNode[] | undefined,
+  passiveById: ReadonlyMap<number, UiPassiveNode> | undefined,
+  localizePassive: (id: number) => string,
+  formatNear?: (notableName: string) => string,
+): string {
+  const socketNode = passiveById?.get(socketId);
+  if (socketNode && passives?.length) {
+    return jewelSocketLabel(socketNode, passives, localizePassive, formatNear);
+  }
+  return `#${socketId}`;
+}
+
 export function activeWeaponSetAllocated(
   allocated: ReadonlySet<number>,
   weaponSetNodes?: readonly [readonly number[], readonly number[], readonly number[]],

@@ -264,16 +264,25 @@ export function WeGameReviewCard() {
 
                 {/* Main skill + quick selector */}
                 <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="text-muted">{t("wegame.mainSkill")}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-muted">
+                      <span>{t("wegame.mainSkill")}</span>
+                      {verified.mainSkillProvenance === "inferred" && (
+                        <Badge variant="warning">{t("wegame.badgeInferred")}</Badge>
+                      )}
+                    </span>
                     <strong className="text-fg">{mainSkillLabel}</strong>
                   </div>
                   <p className="text-[0.6875rem] text-muted tabular-nums">
                     {t("wegame.skillMeta", {
-                      level: verified.mainSkillLevel,
+                      level: verified.effectiveSkillLevel ?? verified.mainSkillLevel,
                       quality: verified.mainSkillQuality,
                       supports: verified.supportCount,
                     })}
+                    {verified.effectiveSkillLevel !== null &&
+                      verified.effectiveSkillLevel !== verified.mainSkillLevel && (
+                        <span> (Base Lv.{verified.mainSkillLevel})</span>
+                      )}
                   </p>
                   {verified.skillChoices.length > 1 && (
                     <NativeSelect
@@ -292,7 +301,12 @@ export function WeGameReviewCard() {
 
                 {/* Active weapon set quick switch */}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-border/60">
-                  <span className="text-muted">{t("wegame.weaponSet")}</span>
+                  <span className="inline-flex items-center gap-1.5 text-muted">
+                    <span>{t("wegame.weaponSet")}</span>
+                    {verified.weaponSetProvenance === "inferred" && (
+                      <Badge variant="warning">{t("wegame.badgeInferred")}</Badge>
+                    )}
+                  </span>
                   <div className="flex items-center gap-1" role="group" aria-label={t("wegame.weaponSet")}>
                     {([1, 2, 3] as const).map((set) => (
                       <Button

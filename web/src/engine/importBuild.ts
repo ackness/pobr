@@ -45,13 +45,20 @@ export async function importStage(
   if (size > MAX_BUILD_BYTES) throw new Error(messages?.fileTooLarge ?? "Build file exceeds maximum size");
   const trimmed = (typeof input === "string" ? input : await input.text()).trim();
   const filename = typeof input === "string" ? "" : input.name;
+  const loadedPatch = catalog?.raw?.meta?.game_patch?.trim();
+  const gamePatch = loadedPatch && loadedPatch.toLowerCase() !== "unknown" ? loadedPatch : undefined;
   let wegameBundle: WeGameBundle | null = parseWeGameJsonBundle(trimmed);
   if (!wegameBundle && (/\.(?:json|build)$/i.test(filename) || trimmed.startsWith("{"))) {
     const native = parseBuildFile(trimmed, filename);
     if (native) {
       await adapter.eval(native, ["max_life"]);
       const title = filename.replace(/\.json$/i, "") || native.class_name || stageName;
-      return { result: null, title, nextStage: createBlankStage(native, stageName) };
+      const blank = createBlankStage(native, stageName);
+      return {
+        result: null,
+        title,
+        nextStage: gamePatch ? { ...blank, gamePatch } : blank,
+      };
     }
   }
   let result: ImportedBuild;
@@ -108,6 +115,7 @@ export async function importStage(
     jewelSocketItemIds: display?.jewelSocketItemIds ?? {},
     weaponSetNodes: meta.weaponSetNodes,
     activeWeaponSet: meta.activeWeaponSet,
+    ...(gamePatch ? { gamePatch } : {}),
     ...(wegameBundle ? { sourceRealm: "cn" as const } : {}),
   };
   return { result, title, nextStage };

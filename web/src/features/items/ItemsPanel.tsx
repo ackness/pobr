@@ -89,7 +89,13 @@ function ItemsTradeSplitPane({
             </div>
             <div className="flex items-center gap-1 shrink-0">
               {canUndo ? (
-                <Button size="sm" variant="ghost" onClick={onUndo} title={`${t("topbar.undo")} (Ctrl+Z)`}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={onUndo}
+                  aria-label={t("topbar.undo")}
+                  title={`${t("topbar.undo")} (Ctrl+Z)`}
+                >
                   <Undo2Icon className="size-3.5" aria-hidden="true" />
                 </Button>
               ) : null}

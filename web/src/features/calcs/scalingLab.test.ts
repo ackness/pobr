@@ -362,7 +362,10 @@ describe("inspectSustainedDps trigger-rate honesty and known hit preservation", 
     expect(minionState.hero).toBe("minion_dps");
     expect(minionState.dpsUnavailable).toBe(true);
     expect(minionState.knownHit).toEqual({ metric: "minion_avg_hit", value: 9_400 });
-    expect(availableScalingSortMetrics(minionReport)[0]).toBe("minion_dps");
+    expect(availableScalingSortMetrics(minionReport).slice(0, 2)).toEqual([
+      "minion_dps",
+      "minion_avg_hit",
+    ]);
   });
 
   test("reads active trigger rate from trigger_rates map when present", () => {

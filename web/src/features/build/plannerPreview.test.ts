@@ -272,5 +272,14 @@ describe("Localized Markdown upgrade checklist & privacy defaults", () => {
     });
     expect(twRes.markdown).toContain("# 構築升級清單:");
     expect(twRes.markdown).toContain("## 裝備升級項");
+
+    // Subdomain WeGame / QQ / PoE profile URLs are stripped too
+    const subSanitized = sanitizePrivateLinks(
+      "Links: https://m.wegame.com.cn/s/abc https://rail.wegame.com.cn/x https://poe2.qq.com/char/1 https://cn.pathofexile.com/account/view-profile/me",
+    );
+    expect(subSanitized.strippedCount).toBe(4);
+    expect(subSanitized.text).not.toContain("wegame.com");
+    expect(subSanitized.text).not.toContain("poe2.qq.com");
+    expect(subSanitized.text).not.toContain("view-profile");
   });
 });

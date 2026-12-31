@@ -717,7 +717,13 @@ export function TreePanel() {
   const artLoading = useArtLoadingState();
 
   return (
-    <div ref={measurePanel} className="h-full w-full flex flex-col min-[35rem]:flex-row overflow-hidden">
+    <div
+      ref={measurePanel}
+      className={cn(
+        "h-full w-full flex flex-col overflow-hidden",
+        treeJewelSplit && sidebarOpen ? "md:flex-row" : "min-[35rem]:flex-row",
+      )}
+    >
       {treeJewelSplit && sidebarOpen ? (
         <div
           role="tablist"

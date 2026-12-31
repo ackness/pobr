@@ -93,7 +93,7 @@ export function WeGamePanelChecker({
             return t("wegame.reasonEnemyRes");
           case "conditions":
             return t("wegame.reasonConditions", {
-              count: build.scenario?.conditions?.length ?? 1,
+              count: Math.max(1, row.activeConditionAndVarCount),
             });
           case "res_penalty":
             return t("wegame.reasonResPenalty");

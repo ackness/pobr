@@ -1,4 +1,4 @@
-import { lazy, useLayoutEffect, useRef, useState } from "react";
+import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { useShortcut, useShortcutHint } from "@ui-sdk/react/shortcuts";
 import {
@@ -80,18 +80,36 @@ export function TopBar() {
     run: baseline ? clearBaseline : () => pinBaseline(),
     disabled: !baseline && !evalReport,
   };
+  const focusTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (focusTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(focusTimerRef.current);
+      }
+    },
+    [],
+  );
+
   const focusImportTextarea = () => {
+    if (typeof window === "undefined") return;
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
     let attempts = 0;
     const tryFocus = () => {
+      focusTimerRef.current = null;
       const el = document.getElementById("pob2-import-textarea");
       if (el instanceof HTMLElement) {
         el.focus();
         el.scrollIntoView({ block: "center" });
         return;
       }
-      if (++attempts < 20) window.setTimeout(tryFocus, 40);
+      if (++attempts < 20) {
+        focusTimerRef.current = window.setTimeout(tryFocus, 40);
+      }
     };
-    window.setTimeout(tryFocus, 20);
+    focusTimerRef.current = window.setTimeout(tryFocus, 20);
   };
 
   const quickActions = [

@@ -257,6 +257,89 @@ describe("compareSnapshot codec", () => {
     expect(stage.notes).toBe("");
     expect(extractStageGamePatch(stage)).toBe("0.4.0g");
   });
+
+  test("rejects malformed scenario/build shapes, drops hit_rate_override, and strips private text in import_unsupported", () => {
+    const dirtyBuild = {
+      ...sampleBuild(),
+      hit_rate_override: 2.5,
+      import_unsupported: [
+        {
+          instance_id: "wg_item:0:Ring:unm",
+          stat_id: "Note: ~price 10 divine https://www.wegame.com.cn/share/SECRET_TOKEN",
+          reason: "unmatched_item_line",
+          value: 0,
+        },
+      ],
+    };
+    const encoded = encodeCompareSnapshot({
+      gamePatch: "0.4.0g",
+      goalMetric: "combined_dps",
+      useCommonEncounter: false,
+      current: {
+        label: "A",
+        realm: "cn",
+        build: dirtyBuild,
+        metrics: { combined_dps: 1000 },
+        complete: false,
+        unsupportedCount: 1,
+      },
+      target: {
+        label: "B",
+        realm: "intl",
+        build: sampleBuild(),
+        metrics: { combined_dps: 1200 },
+        complete: true,
+        unsupportedCount: 0,
+      },
+    });
+    const decoded = decodeCompareSnapshot(encoded);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect("hit_rate_override" in decoded.snapshot.current.build).toBe(false);
+    const leaked = decoded.snapshot.current.build.import_unsupported?.[0]?.stat_id ?? "";
+    expect(leaked).not.toContain("SECRET_TOKEN");
+    expect(leaked).not.toContain("~price");
+
+    // Crafted snapshot with malformed scenario (`conditions: 123`) or passthrough (`skill_level: 123`) must be rejected.
+    const makeCrafted = (mutateBuild: Record<string, unknown>) => {
+      const payload = {
+        version: 1,
+        createdAt: "2026-12-31T00:00:00.000Z",
+        goalMetric: "combined_dps",
+        useCommonEncounter: false,
+        current: {
+          label: "Bad",
+          realm: "intl",
+          build: { ...sampleBuild(), ...mutateBuild },
+          metrics: {},
+          complete: true,
+          unsupportedCount: 0,
+        },
+        target: {
+          label: "Good",
+          realm: "intl",
+          build: sampleBuild(),
+          metrics: {},
+          complete: true,
+          unsupportedCount: 0,
+        },
+      };
+      const b64 = btoa(JSON.stringify(payload)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      return `${COMPARE_SNAPSHOT_PREFIX}${b64}`;
+    };
+
+    expect(
+      decodeCompareSnapshot(makeCrafted({ scenario: { conditions: 123, enemy_resists: {} } })),
+    ).toEqual({ ok: false, error: "invalid" });
+    expect(decodeCompareSnapshot(makeCrafted({ skill_level: 123 }))).toEqual({
+      ok: false,
+      error: "invalid",
+    });
+    expect(decodeCompareSnapshot(makeCrafted({ allocated_passives: ["bad"] }))).toEqual({
+      ok: false,
+      error: "invalid",
+    });
+  });
 });
 
 describe("patch mismatch & dual-language helpers", () => {

@@ -23,6 +23,7 @@ export const SCALING_SORT_METRICS = [
   "combined_dps",
   "minion_dps",
   "main_hand_avg_hit",
+  "minion_avg_hit",
   "ehp",
   "max_life",
   "max_es",
@@ -568,7 +569,9 @@ export function availableScalingSortMetrics(
   report: EvalReport | null | undefined,
 ): ScalingSortMetric[] {
   const hero = heroDamageMetric(report);
-  return [hero, "main_hand_avg_hit", "ehp", "max_life", "max_es", "worst_max_hit"];
+  const hitMetric: ScalingSortMetric =
+    hero === "minion_dps" ? "minion_avg_hit" : "main_hand_avg_hit";
+  return [hero, hitMetric, "ehp", "max_life", "max_es", "worst_max_hit"];
 }
 
 /**

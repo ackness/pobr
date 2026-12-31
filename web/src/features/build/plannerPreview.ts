@@ -1,5 +1,5 @@
 import type { CatalogIndex } from "../../engine/catalog";
-import { jewelSocketLabel } from "../../engine/jewelRadius";
+import { formatSocketLabelById } from "../../engine/jewelRadius";
 import { assignBasesToPaperSlots, PAPER_SLOTS, PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import { isReward } from "../../engine/questRewards";
 import type { ActiveMarket } from "../../engine/realm";
@@ -345,7 +345,7 @@ export function categorizePlannerExportWarnings(warnings: readonly string[]): Ca
 /* ── Privacy-Safe Localized Markdown Upgrade Checklist ── */
 
 const PRIVATE_URL_RE =
-  /https?:\/\/(?:www\.)?(?:wegame\.com\.cn|wegame\.com|poe\.game\.qq\.com|pathofexile\.com\/account\/view-profile)[^\s)>\]"'`]*/gi;
+  /https?:\/\/(?:[a-z0-9-]+\.)*(?:wegame\.com\.cn|wegame\.com|qq\.com|pathofexile\.com\/account\/view-profile)[^\s)>\]"'`]*/gi;
 
 export function sanitizePrivateLinks(text: string): { text: string; strippedCount: number } {
   let strippedCount = 0;
@@ -530,8 +530,13 @@ export function generateUpgradeChecklistMarkdown(input: UpgradeChecklistInput): 
       const vaultById = new Map((currentStage.vaultItems ?? []).map((item) => [item.id, item]));
       for (const [key, itemId] of standaloneSockets) {
         const socketId = Number(key);
-        const node = catalog?.passiveById.get(socketId);
-        const label = node && catalog?.raw.passives.length ? jewelSocketLabel(node, catalog.raw.passives, localizePassive, formatSocketNear) : `#${socketId}`;
+        const label = formatSocketLabelById(
+          socketId,
+          catalog?.raw.passives,
+          catalog?.passiveById,
+          localizePassive,
+          formatSocketNear,
+        );
         const item = vaultById.get(itemId);
         lines.push(`- [ ] **${label}**: ${clean(item?.title || item?.baseName || itemId)}`);
       }

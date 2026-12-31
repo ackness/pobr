@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { CatalogIndex } from "../../engine/catalog";
-import type { ParsedItemMeta, ParsedSkillGroup } from "../../engine/pobXmlMeta";
+import { parseRawItemText, type ParsedItemMeta, type ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import { createBlankBuild, ENEMY_TIER_SCENARIOS } from "../../engine/presets";
 import type { BuildSpec, LineDecode, UiPassiveNode } from "../../engine/types";
 import {
@@ -441,5 +441,91 @@ describe("Unit-safe read-only WeGame panel comparison checker", () => {
     });
     expect(unexplainedRows.find((r) => r.metric === "max_life")?.bucket).toBe("unexplained_difference");
     expect(unexplainedRows.find((r) => r.metric === "combined_dps")?.bucket).toBe("unexplained_difference");
+
+    // 4. Scenario with empty conditions[] but non-empty vars reports activeConditionAndVarCount >= 1
+    const varsOnlyBuild: BuildSpec = {
+      ...createBlankBuild("Witch"),
+      scenario: {
+        ...structuredClone(ENEMY_TIER_SCENARIOS.mapping),
+        conditions: [],
+        vars: { power_charges: 3 },
+      },
+    };
+    const varsOnlyRows = compareWeGamePanel({
+      observed: { combined_dps: 50000 },
+      build: varsOnlyBuild,
+      evalReport: {
+        complete: true,
+        metrics: { combined_dps: 70000 },
+        coverage_gate: { modeled_slots: 12, no_combat_slots: 0, unsupported: [], ambiguous: [] },
+      },
+    });
+    expect(varsOnlyRows[0]?.bucket).toBe("different_assumptions");
+    expect(varsOnlyRows[0]?.assumptionReasons).toContain("conditions");
+    expect(varsOnlyRows[0]?.activeConditionAndVarCount).toBe(1);
+  });
+
+  test("marks multi-skill and multi-weapon-set WeGame choices as inferred, tracks effective gem level, and links wg_gear_jewel diagnostics", () => {
+    const summary = buildWeGameReviewSummary({
+      build: {
+        ...createBlankBuild("Witch"),
+        skill_level: ["SparkPlayer", 20],
+        skill_quality: 20,
+      },
+      evalReport: {
+        complete: true,
+        metrics: { combined_dps: 10000 },
+        coverage_gate: { modeled_slots: 10, no_combat_slots: 0, unsupported: [], ambiguous: [] },
+        active_skill_stats: {},
+        trigger_rates: {},
+        skill_level: ["SparkPlayer", 25],
+      },
+      catalog: null,
+      skillGroups: [
+        {
+          id: "g1",
+          label: "Spark",
+          enabled: true,
+          mainActiveSkill: 1,
+          gems: [{ skillId: "SparkPlayer", nameSpec: "Spark", level: 20, quality: 20, enabled: true, statSetIndex: 0, isSupport: false }],
+        },
+        {
+          id: "g2",
+          label: "Arc",
+          enabled: true,
+          mainActiveSkill: 1,
+          gems: [{ skillId: "ArcPlayer", nameSpec: "Arc", level: 19, quality: 0, enabled: true, statSetIndex: 0, isSupport: false }],
+        },
+      ],
+      activeSkillGroupId: "g1",
+      activeWeaponSet: 1,
+      weaponSetSlotIds: [{ weapon1: "wg_eq_1" }, { weapon1: "wg_eq_2" }, {}],
+      jewelSocketItemIds: {},
+      vaultItems: [],
+      localizePassive: (id) => `#${id}`,
+    });
+
+    expect(summary.verified.mainSkillProvenance).toBe("inferred");
+    expect(summary.verified.weaponSetProvenance).toBe("inferred");
+    expect(summary.verified.mainSkillLevel).toBe(20);
+    expect(summary.verified.effectiveSkillLevel).toBe(25);
+
+    const chest = parseRawItemText("wg_eq_1", "Rarity: RARE\nTest Armour\nPlate Armour\nImplicits: 0\n无法识别的宝石词条");
+    const issues = collectUnresolvedCnMods({
+      build: {
+        ...createBlankBuild("Warrior"),
+        import_unsupported: [
+          { instance_id: "wg_gear_jewel:0:0", stat_id: "无法识别的宝石词条", reason: "unmatched_item_line", value: 0 },
+        ],
+      },
+      catalog: null,
+      slotItemIds: { bodyarmour: "wg_eq_1" },
+      jewelSocketItemIds: {},
+      vaultItems: [chest],
+      localizePassive: (id) => `#${id}`,
+    });
+    expect(issues).toHaveLength(1);
+    expect(issues[0]?.slot).toBe("bodyarmour");
+    expect(issues[0]?.route).toEqual({ route: "items", params: { slot: "bodyarmour", tab: "details" } });
   });
 });

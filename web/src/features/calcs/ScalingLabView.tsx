@@ -149,10 +149,13 @@ export function ScalingLabView({ query }: { query: string }) {
 
   const sortOptions = useMemo(() => availableScalingSortMetrics(report), [report]);
   const dpsState = useMemo(() => inspectSustainedDps(report, build), [report, build]);
-  const defaultSort: ScalingSortMetric =
-    dpsState.dpsUnavailable && report?.metrics.main_hand_avg_hit !== undefined
-      ? "main_hand_avg_hit"
-      : sortOptions[0]!;
+  const knownHitSortable =
+    dpsState.knownHit && sortOptions.includes(dpsState.knownHit.metric as ScalingSortMetric)
+      ? (dpsState.knownHit.metric as ScalingSortMetric)
+      : null;
+  const defaultSort: ScalingSortMetric = dpsState.dpsUnavailable
+    ? (knownHitSortable ?? "ehp")
+    : sortOptions[0]!;
 
   const [category, setCategory] = useState<ScalingCategory>("all");
   const [selectedSort, setSelectedSort] = useState<ScalingSortMetric | null>(null);

@@ -1,12 +1,12 @@
 import { coverageCounts, coverageEntries } from "../../engine/coverage";
 import type { CatalogIndex } from "../../engine/catalog";
 import { decodeEquipment, findItemBase, parseEquipmentText, parseJewelText } from "../../engine/equipment";
-import { jewelSocketLabel } from "../../engine/jewelRadius";
+import { formatSocketLabelById } from "../../engine/jewelRadius";
 import { detectModLocale, type ParsedItemMeta, type ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import { assignBasesToPaperSlots, detectEnemyTier, matchesSlotPacket, PAPER_SLOTS, type EnemyTierId, type PaperSlotId } from "../../engine/presets";
 import { isReward } from "../../engine/questRewards";
 import type { RouteTarget } from "../../engine/routes";
-import type { BuildSpec, EngineAdapter, EvalReport, ImportSummary, LineDecode, MetricId, SlotKind, UnsupportedEntry } from "../../engine/types";
+import type { BuildSpec, EngineAdapter, EvalReport, ImportSummary, LineDecode, MetricId, UnsupportedEntry } from "../../engine/types";
 import type { Locale } from "../../i18n/types";
 import { variableIsSet } from "../../lib/scenarioFields";
 
@@ -36,11 +36,7 @@ function formatSocketLabel(
   localizePassive: (id: number) => string,
   formatSocketNear?: (notableName: string) => string,
 ): string {
-  const socketNode = catalog?.passiveById.get(socketId);
-  if (socketNode && catalog?.raw.passives.length) {
-    return jewelSocketLabel(socketNode, catalog.raw.passives, localizePassive, formatSocketNear);
-  }
-  return `#${socketId}`;
+  return formatSocketLabelById(socketId, catalog?.raw.passives, catalog?.passiveById, localizePassive, formatSocketNear);
 }
 
 export interface WeGameImportCheckInput {
@@ -82,12 +78,15 @@ export interface WeGameReviewSummary {
     provenance: "verified";
     mainSkillId: string | null;
     mainSkillLevel: number;
+    effectiveSkillLevel: number | null;
     mainSkillQuality: number;
+    mainSkillProvenance: ReviewProvenance;
     supportCount: number;
     activeGroupId: string | null;
     skillChoices: WeGameSkillChoice[];
     activeWeaponSet: 1 | 2 | 3;
     weaponSetHasItems: [boolean, boolean, boolean];
+    weaponSetProvenance: ReviewProvenance;
     jewelBindings: WeGameJewelBinding[];
     gearCount: number;
     passiveCount: number;
@@ -172,19 +171,31 @@ export function buildWeGameReviewSummary(input: BuildWeGameReviewInput): WeGameR
     Boolean(weaponSetSlotIds?.[1]?.weapon1 || weaponSetSlotIds?.[1]?.weapon2),
     Boolean(weaponSetSlotIds?.[2]?.weapon1 || weaponSetSlotIds?.[2]?.weapon2),
   ];
+  const populatedWeaponSetCount = weaponSetHasItems.filter(Boolean).length;
+  const mainSkillId = build.skill_level?.[0] ?? activeChoice?.skillId ?? null;
+  const mainSkillLevel = build.skill_level?.[1] ?? activeChoice?.level ?? 1;
+  const effectiveSkillLevel =
+    mainSkillId && evalReport?.skill_level?.[0] === mainSkillId
+      ? evalReport.skill_level[1]
+      : null;
 
   const sc = build.scenario;
   return {
     verified: {
       provenance: "verified",
-      mainSkillId: build.skill_level?.[0] ?? activeChoice?.skillId ?? null,
-      mainSkillLevel: build.skill_level?.[1] ?? activeChoice?.level ?? 1,
+      mainSkillId,
+      mainSkillLevel,
+      effectiveSkillLevel,
       mainSkillQuality: build.skill_quality ?? activeChoice?.quality ?? 0,
+      // WeGame shares do not mark an active main skill or active weapon set (`wegame.rs`),
+      // so multi-choice imports are heuristically inferred and tagged for player confirmation.
+      mainSkillProvenance: skillChoices.length > 1 ? "inferred" : "verified",
       supportCount: (evalReport?.linked_supports ?? build.linked_supports ?? []).length + (build.supports?.length ?? 0),
       activeGroupId: activeSkillGroupId,
       skillChoices,
       activeWeaponSet,
       weaponSetHasItems,
+      weaponSetProvenance: populatedWeaponSetCount > 1 ? "inferred" : "verified",
       jewelBindings,
       gearCount: build.equipped_bases?.length ?? 0,
       passiveCount: build.allocated_passives?.filter((id) => !isReward(id)).length ?? 0,
@@ -253,6 +264,16 @@ function resolveEntryOwner(
     return mappedSlot
       ? slotOwner(mappedSlot, item)
       : { item, ownerLabel: item?.title || wgItem[2]!, route: { route: "items", params: {} } };
+  }
+
+  const wgGearJewel = /^wg_gear_jewel:(\d+):(\d+)/.exec(instanceId);
+  if (wgGearJewel) {
+    const eqId = `wg_eq_${Number(wgGearJewel[1]) + 1}`;
+    const mappedSlot = PAPER_SLOTS.find(({ id }) => slotItemIds[id] === eqId)?.id;
+    const item = vaultById.get(eqId);
+    return mappedSlot
+      ? slotOwner(mappedSlot, item)
+      : { item, ownerLabel: item?.title || instanceId, route: { route: "items", params: {} } };
   }
 
   const treeJewel = /^(?:wg_tree_jewel|socket_jewel(?:_\w+)?):(\d+)/.exec(instanceId);
@@ -408,7 +429,7 @@ export async function recheckUnresolvedItemsLocally(input: {
     const parsed = parseJewelText(vaultItem.id, vaultItem.rawText);
     const text = [...parsed.implicits, ...parsed.explicits].join("\n").trim();
     if (!text) continue;
-    const lines = await decodeItemText(text, detectModLocale(text, locale), "jewel" as SlotKind, signal);
+    const lines = await decodeItemText(text, detectModLocale(text, locale), "jewel", signal);
     signal?.throwIfAborted();
     const label = formatSocketLabel(socketId, catalog, localizePassive);
     results.push({
@@ -469,6 +490,7 @@ export interface PanelComparisonRow {
   bucket: PanelExplanationBucket;
   missingCount: number;
   assumptionReasons: Array<"enemy_tier" | "enemy_resists" | "conditions" | "res_penalty" | "buffs">;
+  activeConditionAndVarCount: number;
 }
 
 function parseObservedNumber(raw: string | number | undefined): number | null {
@@ -513,6 +535,10 @@ export function compareWeGamePanel(input: {
   );
   const hasMissingCoverage = missingCount > 0 || evalReport?.complete === false;
 
+  const activeConditionAndVarCount =
+    (build.scenario?.conditions?.length ?? 0) +
+    Object.entries(build.scenario?.vars ?? {}).filter(([k, v]) => variableIsSet(k, v)).length;
+
   const rows: PanelComparisonRow[] = [];
   for (const def of PANEL_METRIC_DEFS) {
     const obs = parseObservedNumber(observed[def.id]);
@@ -521,7 +547,7 @@ export function compareWeGamePanel(input: {
     const pobr = typeof rawPobr === "number" && Number.isFinite(rawPobr) ? rawPobr * def.coreScale : null;
     const assumptionReasons = collectAssumptionReasons(def, build);
     if (pobr === null) {
-      rows.push({ metric: def.id, unit: def.unit, observed: obs, pobr: null, delta: null, deltaPct: null, bucket: "missing_data", missingCount, assumptionReasons });
+      rows.push({ metric: def.id, unit: def.unit, observed: obs, pobr: null, delta: null, deltaPct: null, bucket: "missing_data", missingCount, assumptionReasons, activeConditionAndVarCount });
       continue;
     }
     const delta = pobr - obs;
@@ -534,7 +560,7 @@ export function compareWeGamePanel(input: {
         : assumptionReasons.length > 0
           ? "different_assumptions"
           : "unexplained_difference";
-    rows.push({ metric: def.id, unit: def.unit, observed: obs, pobr, delta, deltaPct, bucket, missingCount, assumptionReasons });
+    rows.push({ metric: def.id, unit: def.unit, observed: obs, pobr, delta, deltaPct, bucket, missingCount, assumptionReasons, activeConditionAndVarCount });
   }
   return rows;
 }

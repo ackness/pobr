@@ -21,6 +21,7 @@ import {
 } from "../../components/ui/Dialog";
 import { boundedNumberProps, Input, NativeSelect, Textarea } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
+import { MAX_BUILD_BYTES } from "../../engine/buildExchange";
 import { localizeStageName } from "../../engine/catalog";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import type { BuildStageEntry } from "../../engine/workspaceStore";
@@ -188,6 +189,10 @@ export function BuildChecklistDialog({
   );
 
   async function handleFileLoad(file: File) {
+    if (file.size > MAX_BUILD_BYTES) {
+      notify(t("library.fileTooLarge"), "negative");
+      return;
+    }
     const text = await file.text();
     setExternalJson(text);
     setPreviewSource("external");
@@ -365,9 +370,9 @@ export function BuildChecklistDialog({
                       )}
                     </div>
                     <ul className="m-0 list-none space-y-1.5 p-0">
-                      {previewReport.skills.map((skill) => (
+                      {previewReport.skills.map((skill, idx) => (
                         <li
-                          key={`${skill.id}:${skill.weaponSet}`}
+                          key={`${skill.id}:${skill.weaponSet}:${idx}`}
                           className="flex flex-wrap items-baseline justify-between gap-2 rounded-app-sm bg-surface-raised/40 px-2.5 py-1.5"
                         >
                           <span className={skill.activeAtLevel ? "font-medium text-fg" : "text-muted line-through"}>

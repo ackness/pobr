@@ -17,7 +17,12 @@ import {
   type SourceProvenance,
   type SupportSpec,
 } from "../../engine/types";
-import { createBlankStage, type BuildStageEntry } from "../../engine/workspaceStore";
+import {
+  createBlankStage,
+  validScenario,
+  validStage,
+  type BuildStageEntry,
+} from "../../engine/workspaceStore";
 
 /* ── Split-view layout persistence ── */
 
@@ -439,8 +444,9 @@ function sanitizePacket(raw: unknown): SourcePacket | null {
   };
 }
 
-function sanitizeScenario(raw: unknown): ScenarioSpec | undefined {
-  if (!isRecord(raw)) return undefined;
+function sanitizeScenario(raw: unknown): { ok: true; value: ScenarioSpec | undefined } | { ok: false } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (!isRecord(raw)) return { ok: false };
   const allowedKeys = [
     "charm_event",
     "active_mark",
@@ -468,12 +474,13 @@ function sanitizeScenario(raw: unknown): ScenarioSpec | undefined {
     if (val === undefined) continue;
     target[key] = structuredClone(val);
   }
-  return Object.keys(out).length > 0 ? out : undefined;
+  if (!validScenario(out)) return { ok: false };
+  return { ok: true, value: Object.keys(out).length > 0 ? out : undefined };
 }
 
 /**
- * Canonical Rust `BuildSpec` field allowlist (excluding private/unknown fields).
- * Packets, socketed jewels, supports, and scenario are deep-sanitized separately.
+ * Canonical Rust `BuildSpec` field allowlist (excluding private/unknown/`#[serde(skip)]` fields).
+ * Packets, socketed jewels, supports, import_unsupported, and scenario are deep-sanitized separately.
  */
 const PASSTHROUGH_BUILD_KEYS = [
   "class_name",
@@ -486,7 +493,6 @@ const PASSTHROUGH_BUILD_KEYS = [
   "passive_attribute_choices",
   "socketed_jewel_anoints",
   "rune_slots",
-  "import_unsupported",
   "flask_quality",
   "flask_unique",
   "weapon_quality",
@@ -530,12 +536,36 @@ const PASSTHROUGH_BUILD_KEYS = [
   "minion",
   "active_minion",
   "passive_variant_overrides",
-  "hit_rate_override",
   "life_reserved_groups",
   "radius_jewel_grants",
   "unique_radius_jewel_sockets",
   "use_max_charges",
 ] as const;
+
+function sanitizeImportUnsupported(raw: unknown): BuildSpec["import_unsupported"] | null {
+  if (raw === undefined) return undefined;
+  if (!Array.isArray(raw)) return null;
+  const out: NonNullable<BuildSpec["import_unsupported"]> = [];
+  for (const item of raw) {
+    if (
+      !isRecord(item) ||
+      typeof item.instance_id !== "string" ||
+      typeof item.stat_id !== "string" ||
+      typeof item.reason !== "string" ||
+      typeof item.value !== "number" ||
+      !Number.isFinite(item.value)
+    ) {
+      return null;
+    }
+    out.push({
+      instance_id: stripPrivateText(item.instance_id).slice(0, 160),
+      stat_id: stripPrivateText(item.stat_id).slice(0, 240),
+      reason: stripPrivateText(item.reason).slice(0, 120),
+      value: item.value,
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
 
 export function sanitizeSnapshotBuild(raw: unknown): BuildSpec | null {
   if (!isRecord(raw)) return null;
@@ -606,8 +636,15 @@ export function sanitizeSnapshotBuild(raw: unknown): BuildSpec | null {
     if (supports.length > 0) out.supports = supports;
   }
 
-  const scenario = sanitizeScenario(raw.scenario);
-  if (scenario) out.scenario = scenario;
+  const importUnsupported = sanitizeImportUnsupported(raw.import_unsupported);
+  if (importUnsupported === null) return null;
+  if (importUnsupported) out.import_unsupported = importUnsupported;
+
+  const scenarioRes = sanitizeScenario(raw.scenario);
+  if (!scenarioRes.ok) return null;
+  if (scenarioRes.value) out.scenario = scenarioRes.value;
+
+  if (!validStage(createBlankStage(out, "snapshot"))) return null;
 
   return out;
 }
