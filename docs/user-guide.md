@@ -6,6 +6,7 @@ Open [pobr.win](https://pobr.win) in a browser. Start with the [Arc Witch](examp
 
 | Task | Where to look |
 | --- | --- |
+| Review recent releases | [Updates](https://pobr.win/updates) · [Full changelog](../CHANGELOG.md) |
 | Get a character into the workbench | [Import and export](#import-and-evaluate-a-build) · [Local and remote calculation](#choose-where-calculations-run) |
 | Try a change safely | [Edit, back up and compare](#edit-and-compare) · [Plan a passive route](#passive-routes-and-jewels) · [Compare equipment](#compare-equipment) |
 | Explain a number | [Coverage](#read-calculation-coverage) · [Damage and sources](#inspect-damage-and-sources) · [Survival](#survival-and-recovery) |

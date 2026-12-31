@@ -1,8 +1,10 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
+import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleApiRequest } from "./public/_worker.js";
+import { readReleases } from "./src/features/updates/releases";
 
 function apiProxyPlugin(): Plugin {
   const middleware = (
@@ -11,6 +13,11 @@ function apiProxyPlugin(): Plugin {
     next: () => void,
   ) => {
     const rawUrl = req.url ?? "";
+    // Match static hosts that serve directory indexes without a trailing slash.
+    if (rawUrl.split("?", 1)[0] === "/updates") {
+      req.url = rawUrl.replace("/updates", "/updates/index.html");
+      return next();
+    }
     if (!rawUrl.startsWith("/api/import/") && !rawUrl.startsWith("/api/trade/")) {
       next();
       return;
@@ -76,15 +83,20 @@ function apiProxyPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), apiProxyPlugin()],
+  define: {
+    __POBR_RELEASES__: JSON.stringify(readReleases(readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8"))),
+  },
   build: {
     // Separate from pre-404.html /assets/* URLs that edge or browser caches could hold as immutable text/html.
     assetsDir: "assets/v2",
     rolldownOptions: {
+      input: ["index.html", "updates/index.html"],
       output: {
         codeSplitting: {
           groups: [
             { name: "react", test: /node_modules\/(react|react-dom|scheduler)\// },
             { name: "messages", test: /\/src\/i18n\/locales\// },
+            { name: "shared", test: /\/(?:BrandMark|LocaleSwitcher|ThemeProvider)\.tsx$|\/lucide-react\// },
             { name: "workbench", test: /\/src\/App\.tsx$/ },
           ],
         },

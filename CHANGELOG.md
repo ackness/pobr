@@ -6,9 +6,26 @@ See [GitHub Releases](https://github.com/ackness/pobr/releases) for published bi
 
 ## [0.2.0-rc.2] - 2026-12-29
 
-This is the second release candidate for the rewritten PoBR workbench. It adopts the unified PoBR Data runtime (`data/1.0.1.2.2-3`), expands shared modifier mechanics and coverage reporting, adds item keyword definitions, Abyssal Lich ascendancy variants and lossless jewel swaps, and refreshes the Config panel and light-mode UI. Back up existing workspaces before upgrading and check the coverage report before comparing damage.
+### Highlights
 
-这是新版 PoBR 工作台的第二个候选版本。本次更新切换至统一数据包（`data/1.0.1.2.2-3`），扩展共享词缀机制与覆盖报告分类，新增物品卡片术语说明、深渊巫妖升华变体与无损珠宝互换，并改进配置面板与浅色模式界面。升级前请先备份工作区，比较伤害前请先查看覆盖报告。
+- Moved pack compilation to pobr-data. Source builds now use one pinned runtime archive, data/1.0.1.2.2-3.
+- Coverage reports distinguish missing combat inputs, random effects and mechanics that depend on an event sequence.
+- Applied Abyssal Lich passive overrides to calculations, comparisons and exports. Jewel swaps now preserve radius effects and anoints.
+- Prebuilt CLI packages for this release target Linux x86-64 and ARM64.
+
+### 更新要点
+
+- 数据包编译迁至 pobr-data，源码构建统一使用锁定的运行数据包 data/1.0.1.2.2-3。
+- 覆盖报告区分缺失的战斗条件、随机效果和依赖事件顺序的机制。
+- 深渊巫妖的天赋替换现已同步到计算、对比和导出。互换珠宝时保留范围效果和涂油。
+- 本版 CLI 预编译包支持 Linux x86-64 和 ARM64。
+
+### 更新重點
+
+- 資料包編譯移至 pobr-data，從原始碼建置時統一使用鎖定的執行資料包 data/1.0.1.2.2-3。
+- 覆蓋報告區分缺少的戰鬥條件、隨機效果和取決於事件順序的機制。
+- 深淵妖巫的天賦替換已套用至計算、比較和匯出。交換珠寶時保留範圍效果和塗油。
+- 本版 CLI 預編譯套件支援 Linux x86-64 和 ARM64。
 
 ### Breaking changes
 
@@ -57,9 +74,23 @@ This is the second release candidate for the rewritten PoBR workbench. It adopts
 
 ## [0.2.0-rc.1] - 2026-12-27
 
-This is the first release candidate for the rewritten PoBR workbench. It runs locally. The stable website stays on its current deployment. Try a copy of your build and check the coverage report before comparing damage.
+### Highlights
 
-这是新版 PoBR 工作台的首个候选版本，供本地试用。正式站点继续使用当前版本。建议用构筑副本测试，比较伤害前请先查看覆盖报告。
+- Rewrote the entire PoBR engine for v0.2.0. The initial rewrite cut Rust library source lines by over 90% compared with v0.1.14.
+- The Web app, CLI and TypeScript SDK share one Rust evaluator and planner. The browser runs calculations locally through WASM by default.
+- RC1 omitted the live-market CLI, checkpoint commands and standalone solvers. Older browser saves may require reimporting the original PoB2 code.
+
+### 更新要点
+
+- v0.2.0 全面重写了 PoBR 引擎。与 v0.1.14 相比，重写初版的 Rust 库源码行数减少了 90% 以上。
+- 网页版、CLI 和 TypeScript SDK 共用一套 Rust 计算与规划引擎。网页默认通过 WASM 在本地计算。
+- RC1 未保留 CLI 实时市集查询、检查点命令和独立求解器。旧版浏览器存档可能需要用原始 PoB2 代码重新导入。
+
+### 更新重點
+
+- v0.2.0 全面重寫了 PoBR 引擎。與 v0.1.14 相比，重寫初版的 Rust 函式庫原始碼行數減少了 90% 以上。
+- 網頁版、CLI 與 TypeScript SDK 共用一套 Rust 計算與規劃引擎。網頁預設透過 WASM 在本機計算。
+- RC1 未保留 CLI 即時市集查詢、檢查點指令和獨立求解器。舊版瀏覽器存檔可能需要用原始 PoB2 代碼重新匯入。
 
 ### Breaking changes
 
@@ -70,16 +101,20 @@ This is the first release candidate for the rewritten PoBR workbench. It runs lo
 
 ### Getting started
 
+- RC1 was available for local use. The stable website stayed on its previous version.
 - For the CLI, extract the archive for your platform and `pobr-data-v0.2.0-rc.1.tar.gz` into one directory. Run `./pobr doctor --pack game-pack.json` and `./pobr --skill list`. Check the archives against `SHA256SUMS`.
 - For the browser, serve the contents of `pobr-web-v0.2.0-rc.1.tar.gz` from the web root on localhost or HTTPS. The separate WASM archive is for integrations. See the [Web guide](https://github.com/ackness/pobr/blob/v0.2.0-rc.1/web/README.md).
+- RC1 供本地试用，正式站点当时仍运行旧版。
 - 使用命令行时，请把对应平台的程序包和 `pobr-data-v0.2.0-rc.1.tar.gz` 解压到同一目录，用 `./pobr doctor --pack game-pack.json` 检查数据，运行 `./pobr --skill list` 查看帮助。下载后请按 `SHA256SUMS` 校验文件。
 - 使用网页版时，请把 `pobr-web-v0.2.0-rc.1.tar.gz` 解压到本地或 HTTPS 站点的根目录，通过 localhost 或 HTTPS 访问。网页已包含 WASM，单独的 WASM 包供开发者集成。
 
 ### Changed
 
-- The browser workbench and CLI share one Rust evaluator and planner. Compare gear, plan passive routes and inspect unresolved mechanics through the coverage report. Local WASM is the default.
+- Counting all lines in `crates/*/src/**/*.rs`, including files directly under `src`, gives 222,177 for v0.1.14, 7,000 for the [initial rewrite](https://github.com/ackness/pobr/commit/c9e8fb193ab82f475a94b6057f3b9f3c092ff7b9) and 30,369 for RC1 as functionality returned.
+- Compare gear, plan passive routes and inspect unresolved mechanics through the coverage report.
 - In a private 100-build check, 64 saves had positive Combined DPS. The median absolute relative difference was 15.61% and 20 were within 5%. All 100 had unresolved inputs. These differences measure agreement with the saves. In-game accuracy remains unverified.
-- 浏览器工作台和 CLI 共用 Rust 计算与规划逻辑，可以比较装备、规划天赋路线，并查看未能计算的机制。网页默认在本地计算。
+- 按各 crate 的 `src` 目录及其子目录下所有 Rust 源文件的总行数统计，v0.1.14 为 222,177 行，[重写初版](https://github.com/ackness/pobr/commit/c9e8fb193ab82f475a94b6057f3b9f3c092ff7b9)为 7,000 行，陆续补回部分功能后，RC1 为 30,369 行。
+- 支持比较装备、规划天赋路线，并通过覆盖报告查看未能计算的机制。
 - 在 100 份私有构筑中，64 份存档记录了正数综合 DPS。与存档相比，绝对相对偏差的中位数为 15.61%，其中 20 份在 5% 以内。100 份构筑都有未解决的输入。这些数值反映与存档的一致程度，不能当作游戏内准确率。
 
 ### Data
@@ -89,7 +124,23 @@ This is the first release candidate for the rewritten PoBR workbench. It runs lo
 
 ## [0.1.14] - 2026-12-25
 
-This release upgrades PoBR to Path of Exile 2 `1.0.1.2.2` across game data, China-realm localization, visual art atlases, compiler rules, and calculation parity, while introducing a comprehensive CLI-only AI agent platform in `pobr` and fixing Enduring Legacy banners, Dread Banner max resistances, Summon Squire sub-effects, Parry modifiers, and WeGame campaign quest imports.
+### Highlights
+
+- Updated game data and localization to PoE 2 1.0.1.2.2. The base trap limit now follows the game constant, increasing from 5 to 7.
+- WeGame imports now read all seven campaign reward choices. Fixed double counting when the passive tree and legacy configuration recorded the same reward.
+- Corrected Spirit reservation for banners socketed in Enduring Legacy and the maximum resistance bonus from Dread Banner.
+
+### 更新要点
+
+- 游戏数据和本地化同步至 PoE 2 1.0.1.2.2。陷阱基础上限改为读取游戏常量，从 5 提高到 7。
+- WeGame 导入支持全部 7 项剧情任务奖励选择。修复天赋树与旧配置同时记录同一奖励时重复计算的问题。
+- 修正不灭传承中战旗的精魂保留量，以及恐怖战旗提供的抗性上限加成。
+
+### 更新重點
+
+- 遊戲資料與在地化同步至 PoE 2 1.0.1.2.2。陷阱基礎上限改為讀取遊戲常數，從 5 提高至 7。
+- WeGame 匯入支援全部 7 項劇情任務獎勵選擇。修正天賦樹與舊設定同時記錄同一獎勵時重複計算的問題。
+- 修正傳承堅決中旗幟的精魂保留量，以及恐懼之旗提供的抗性上限加成。
 
 ### Breaking changes
 
@@ -117,7 +168,20 @@ This release upgrades PoBR to Path of Exile 2 `1.0.1.2.2` across game data, Chin
 
 ## [0.1.13] - 2026-12-23
 
-This release introduces a build-aware unique jewel trade search workbench covering Megalomaniac, Pale Sovereign's Demand, Heart of the Well, Against the Darkness, and standard or Time-Lost jewels across international and China-realm Trade2 markets, paired with a colorblind-safe passive tree weapon-set view, instant cached weapon-set switching, and over 100 newly modeled PoE 2 1.0 modifiers. It also ships `locale/1.0.0.5.3-2` with official PoE 2 1.0 China-realm client stat descriptions and all 97 official Simplified Chinese Affinity names, alongside WASM schema 30 Affinity catalog and tag-analysis APIs.
+### Highlights
+
+- Added build-aware jewel searches for the international and China Trade2 markets, including Affinity tag counts and radius filters.
+- Updated the standalone WASM API to schema 30 for Affinity catalogs and tag analysis. Added official Simplified Chinese names for all 97 Affinities.
+
+### 更新要点
+
+- 国际服和国服 Trade2 支持按当前构筑搜索珠宝，可统计亲和标签并按作用范围筛选。
+- 独立 WASM API 升至 schema 30，新增亲和目录和标签分析接口，补齐 97 种亲和的国服官方名称。
+
+### 更新重點
+
+- 國際服與中國服 Trade2 支援依目前流派搜尋珠寶，可統計親和標籤並依作用範圍篩選。
+- 獨立 WASM API 升至 schema 30，新增親和目錄與標籤分析介面，補齊 97 種親和的中國服官方名稱。
 
 ### Breaking changes
 
@@ -149,7 +213,20 @@ This release introduces a build-aware unique jewel trade search workbench coveri
 
 ## [0.1.12] - 2026-12-21
 
-This release delivers a major wave of calculation and planner accuracy fixes across `FullDPS`, minion support compatibility, Spirit reservation, support-granted triggers, trap cooldowns, and native crafting affixes. On the Web side, it repairs the rune socket picker, adds an interactive editable equipment hover preview, and resolves localized and diacritic item artwork, alongside fully internationalized developer documentation and refreshed agent skills.
+### Highlights
+
+- Fixed FullDPS and FullDotDPS evaluation in the planners and CLI so comparisons retain weapon-set passives and the selected main skill.
+- Fixed support compatibility checks for minion sub-skills and Spirit reservation rounding for multiple instances of a skill.
+
+### 更新要点
+
+- 修复规划器和 CLI 计算 FullDPS、FullDotDPS 时丢失武器组天赋和主技能选择的问题。
+- 修正召唤物子技能的辅助宝石兼容性判断，以及同一技能有多个实例时的精魂保留取整。
+
+### 更新重點
+
+- 修正規劃器與 CLI 計算 FullDPS、FullDotDPS 時遺失武器組天賦與主技能選擇的問題。
+- 修正召喚物子技能的輔助寶石相容性判斷，以及同一技能有多個實例時的精魂保留取整。
 
 ### Breaking changes
 

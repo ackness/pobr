@@ -8,7 +8,8 @@ import { API_BASE_STORAGE_KEY } from "./engine/httpAdapter";
 import { parseRawItemText } from "./engine/pobXmlMeta";
 import { createBlankBuild } from "./engine/presets";
 import { createBlankStage, WORKSPACE_STORAGE_KEY } from "./engine/workspaceStore";
-import { MESSAGES, formatMessage } from "./i18n";
+import { readReleases } from "./features/updates/releases";
+import { I18nProvider, MESSAGES, formatMessage } from "./i18n";
 import { LOCALE_STORAGE_KEY } from "./i18n/types";
 
 const missing = (field: string) => `missing_scenario_input:${field}`;
@@ -20,6 +21,20 @@ const loadCalcs = () => act(async () => { await import("./features/calcs/CalcsPa
 
 // The SDK binds shortcuts to the document at import, and the catalog caches its first request.
 if (isMainThread) {
+  test("updates include only dated highlights and keep translations scoped to each release", () => {
+    const notes = [
+      "## [Unreleased]", "### Highlights", "- draft",
+      "## [0.2.0-rc.2] - 2026-12-29", "### Highlights", "- one", "- two",
+      "### 更新要点", "- 甲", "### 更新重點", "- 乙", "### Fixed", "- details",
+      "## [0.2.0-rc.1] - 2026-12-27", "### Added", "- details",
+      "## [0.1.14] - 2026-12-25", "### Highlights", "- three",
+    ];
+    expect(readReleases(notes.join("\r\n"))).toEqual([
+      { version: "0.2.0-rc.2", date: "2026-12-29", highlights: { en: ["one", "two"], "zh-CN": ["甲"], "zh-TW": ["乙"] } },
+      { version: "0.1.14", date: "2026-12-25", highlights: { en: ["three"] } },
+    ]);
+  });
+
   const scenarios = ["navigation and focus", "live stats and retry", "scenario links", "storage recovery", "tree jewels"];
   test.each(scenarios)("workbench: %s", async (scenario: string) => {
     const worker = new Worker(new URL(import.meta.url), { workerData: scenario });
@@ -470,5 +485,20 @@ if (isMainThread) {
     expectExpanded(true);
     await resize(mobile);
     expectExpanded(false);
+
+    expect(find('header a[href="/updates"]').getAttribute("aria-label")).toBe(MESSAGES["zh-CN"]["updates.title"]);
+    const { UpdatesPage } = await import("./features/updates/UpdatesPage");
+    const releases = readReleases(await Bun.file(new URL("../../CHANGELOG.md", import.meta.url)).text());
+    const workspace = stored();
+    await act(async () => root.render(createElement(I18nProvider, null, createElement(UpdatesPage, { releases }))));
+    expect(queryAll("main article").length).toBeGreaterThan(0);
+    const changelog = "https://github.com/ackness/pobr/blob/master/CHANGELOG.md";
+    expect(find<HTMLAnchorElement>("main a").href).toBe(changelog);
+    expect(find<HTMLAnchorElement>('article[id="v0.2.0-rc.2"] h2 a').href).toBe(`${changelog}#020-rc2---2026-12-29`);
+    const selector = agent.snapshot().find((entry) => entry.label === MESSAGES["zh-CN"]["topbar.localeLabel"])!;
+    await setValue(selector.ref, "zh-TW");
+    expect(document.documentElement.lang).toBe("zh-TW");
+    expect(find("article ul").lang).toBe(releases[0].highlights["zh-TW"] ? "zh-TW" : "en");
+    expect(stored()).toBe(workspace);
   }
 }

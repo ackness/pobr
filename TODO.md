@@ -155,7 +155,7 @@ cannot produce a best-seed recommendation.
 - [ ] Add searchable commands and keyboard shortcuts for import, item paste, socket search, comparison and undo. Make the same actions available by touch.
 - [ ] Share a fixed comparison snapshot with the selected goal, assumptions and coverage. Let recipients inspect both sides before importing either one. Keep local-only use available.
 - [ ] Explore an opt-in guide library with revision history, creator updates and filters for patch, realm, league, skill and progression stage. Label the author's combat settings and let readers open a fixed revision.
-- [ ] Add a bilingual `/updates` page with a player question, screenshot, short explanation and direct link to a safe example for each major feature. Link to the [changelog](CHANGELOG.md) for release details.
+- [x] Publish concise technical release notes at `/updates` using the dated highlights in the [changelog](CHANGELOG.md).
 
 ## Checks for every recommendation
 

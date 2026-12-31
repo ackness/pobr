@@ -10,6 +10,11 @@ export const messages = {
   ],
   "app.reload": ["Reload page", "刷新页面", "重新整理頁面"],
 
+  "updates.title": ["Updates", "更新日志", "更新日誌"],
+  "updates.back": ["Back to workbench", "返回工作台", "返回工作台"],
+  "updates.changelog": ["Full changelog on GitHub", "在 GitHub 查看完整记录", "在 GitHub 查看完整紀錄"],
+  "updates.notes": ["Release notes for {version}", "{version} 版本说明", "{version} 版本說明"],
+
   "cli.install": ["Install PoBR CLI", "安装 PoBR CLI", "安裝 PoBR CLI"],
   "cli.script": ["Download script", "下载脚本", "下載指令碼"],
   "cli.copy": ["Copy command", "复制命令", "複製指令"],
