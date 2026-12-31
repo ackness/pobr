@@ -80,13 +80,15 @@ export function TopBar() {
           <span className="hidden min-[26rem]:inline text-sm font-semibold tracking-tight">PoBR</span>
         </Button>
 
-        <div className="hidden sm:flex items-center gap-1 min-w-0">
+        <span aria-hidden="true" className="hidden sm:block h-4 w-px bg-border/80 mx-0.5 shrink-0" />
+
+        <div className="hidden sm:flex items-center gap-1.5 min-w-0">
           <NativeSelect
             size="sm"
             aria-label={t("library.savedHeading", { count: builds.length })}
             value={activeBuildId}
             onValueChange={selectBuild}
-            className="max-w-[11rem] font-medium bg-bg/70 truncate"
+            className="max-w-[11rem] font-medium border-border/80 bg-surface-raised/65 hover:bg-surface-raised truncate"
           >
             {buildOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </NativeSelect>
@@ -95,11 +97,13 @@ export function TopBar() {
             aria-label={t("library.stagesHeading")}
             value={activeStageId}
             onValueChange={selectStage}
-            className="max-w-[7.5rem] text-fg-subtle bg-bg/70 truncate"
+            className="max-w-[7.5rem] text-fg-subtle border-border/80 bg-surface-raised/65 hover:bg-surface-raised truncate"
           >
             {stageOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </NativeSelect>
         </div>
+
+        <span aria-hidden="true" className="hidden md:block h-4 w-px bg-border/80 mx-0.5 shrink-0" />
 
         <div className="hidden md:flex items-center gap-0.5">
           {history.map(({ id, icon: Icon, run, disabled, meta, ariaKeyshortcuts }) => (

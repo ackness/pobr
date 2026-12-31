@@ -9,9 +9,9 @@ import { Textarea as SdkTextarea } from "@ui-sdk/react/textarea";
 import { cn } from "./cn";
 
 const control =
-  "min-w-0 rounded-app-sm border border-border-input bg-surface-raised text-fg text-xs focus:border-primary disabled:opacity-50 transition-colors duration-140 ease-out";
+  "min-w-0 rounded-app-sm border border-border-strong hover:border-border-input bg-surface-raised/80 hover:bg-surface-raised text-fg text-xs focus:border-primary disabled:opacity-50 transition-colors duration-140 ease-out";
 const singleLine = cn(control, "h-[var(--control-h)] px-2.5");
-const compactLine = cn(control, "h-[calc(var(--control-h)-0.375rem)] px-2");
+const compactLine = cn(control, "h-[calc(var(--control-h)-0.375rem)] px-2.5");
 const text = "w-full placeholder:text-muted";
 
 function withClass<Props extends { className?: unknown }>(props: Props, ...base: string[]) {
@@ -63,7 +63,7 @@ export function NativeSelect({
 }) {
   return (
     <select
-      {...withClass(props, size === "sm" ? compactLine : singleLine, "max-w-full cursor-pointer")}
+      {...withClass(props, size === "sm" ? compactLine : singleLine, "native-select max-w-full cursor-pointer")}
       onChange={(event) => onValueChange(event.currentTarget.value)}
     />
   );
