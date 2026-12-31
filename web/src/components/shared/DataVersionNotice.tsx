@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { RefreshCwIcon, XIcon } from "lucide-react";
 import { useBuild } from "../../engine/BuildProvider";
 import { useI18n } from "../../i18n";
 
-export const SESSION_VERSION_KEY = "pobr.sessionVersion.v1";
 export const DISMISSED_VERSION_KEY = "pobr.dismissedVersion.v1";
+const RECHECK_MIN_INTERVAL_MS = 60_000;
 
 /** Exact JSON schema emitted by `web/scripts/finalize.mjs` into `/version.json`. */
 export interface DeployedVersionInfo {
@@ -80,43 +80,6 @@ function defaultStorage(): Storage | null {
   }
 }
 
-export function readSessionVersionSnapshot(
-  storage: Storage | null = defaultStorage(),
-): DeployedVersionInfo | null {
-  if (!storage) return null;
-  try {
-    const raw = storage.getItem(SESSION_VERSION_KEY);
-    if (!raw) return null;
-    return parseVersionInfo(JSON.parse(raw));
-  } catch {
-    return null;
-  }
-}
-
-export function writeSessionVersionSnapshot(
-  info: DeployedVersionInfo,
-  storage: Storage | null = defaultStorage(),
-): void {
-  if (!storage) return;
-  try {
-    storage.setItem(SESSION_VERSION_KEY, JSON.stringify(info));
-  } catch {
-    // Ignore storage quota or private-mode restrictions.
-  }
-}
-
-export function clearSessionVersionSnapshot(
-  storage: Storage | null = defaultStorage(),
-): void {
-  if (!storage) return;
-  try {
-    storage.removeItem(SESSION_VERSION_KEY);
-    storage.removeItem(DISMISSED_VERSION_KEY);
-  } catch {
-    // Ignore storage restrictions.
-  }
-}
-
 export function isDismissedFingerprint(
   fingerprint: string,
   storage: Storage | null = defaultStorage(),
@@ -137,19 +100,31 @@ export function dismissFingerprint(
   try {
     storage.setItem(DISMISSED_VERSION_KEY, fingerprint);
   } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
+export function clearDismissedVersion(
+  storage: Storage | null = defaultStorage(),
+): void {
+  if (!storage) return;
+  try {
+    storage.removeItem(DISMISSED_VERSION_KEY);
+  } catch {
     // Ignore storage restrictions.
   }
 }
 
 /**
  * Compares the freshly fetched `/version.json` against the loaded runtime pack/core
- * and an optional initial session snapshot.
+ * and an optional in-memory baseline fetched when this page loaded.
+ * Keeping the revision baseline strictly in memory prevents false positives after F5.
  */
 export function detectVersionMismatch(
   deployed: DeployedVersionInfo,
   loaded: LoadedRuntimeVersion,
-  sessionBaseline?: DeployedVersionInfo | null,
-): { mismatch: VersionMismatch | null; refreshedBaseline: boolean } {
+  inMemoryBaseline?: DeployedVersionInfo | null,
+): VersionMismatch | null {
   const fingerprint = versionFingerprint(deployed);
   const loadedPack =
     loaded.pack && loaded.pack !== "unknown" ? loaded.pack.trim() : undefined;
@@ -158,70 +133,50 @@ export function detectVersionMismatch(
 
   if (loadedSha && deployed.facts_sha256 && loadedSha !== deployed.facts_sha256) {
     return {
-      mismatch: {
-        reason: "pack",
-        fingerprint,
-        currentPack: loadedPack,
-        nextPack: deployed.game_patch,
-      },
-      refreshedBaseline: false,
+      reason: "pack",
+      fingerprint,
+      currentPack: loadedPack,
+      nextPack: deployed.game_patch,
     };
   }
 
   if (loadedPack && deployed.game_patch && loadedPack !== deployed.game_patch) {
     return {
-      mismatch: {
-        reason: "pack",
-        fingerprint,
-        currentPack: loadedPack,
-        nextPack: deployed.game_patch,
-      },
-      refreshedBaseline: false,
+      reason: "pack",
+      fingerprint,
+      currentPack: loadedPack,
+      nextPack: deployed.game_patch,
     };
   }
 
   if (loadedCore && deployed.core_version && loadedCore !== deployed.core_version) {
     return {
-      mismatch: {
-        reason: "build",
-        fingerprint,
-        currentCore: loadedCore,
-        nextCore: deployed.core_version,
-      },
-      refreshedBaseline: false,
+      reason: "build",
+      fingerprint,
+      currentCore: loadedCore,
+      nextCore: deployed.core_version,
     };
   }
 
-  if (sessionBaseline) {
-    const baselineFp = versionFingerprint(sessionBaseline);
-    if (baselineFp !== fingerprint) {
-      // If the runtime was already manually reloaded onto `deployed` (e.g. F5),
-      // its loaded pack/core now matches `deployed` while `sessionBaseline` lags behind.
-      const runtimeCaughtUp =
-        Boolean(loadedSha && deployed.facts_sha256 === loadedSha && sessionBaseline.facts_sha256 && sessionBaseline.facts_sha256 !== loadedSha) ||
-        Boolean(loadedPack && deployed.game_patch === loadedPack && sessionBaseline.game_patch && sessionBaseline.game_patch !== loadedPack) ||
-        Boolean(loadedCore && deployed.core_version === loadedCore && sessionBaseline.core_version && sessionBaseline.core_version !== loadedCore);
-      if (runtimeCaughtUp) {
-        return { mismatch: null, refreshedBaseline: true };
-      }
-      const packChanged =
-        (deployed.facts_sha256 && sessionBaseline.facts_sha256 && deployed.facts_sha256 !== sessionBaseline.facts_sha256) ||
-        (deployed.game_patch && sessionBaseline.game_patch && deployed.game_patch !== sessionBaseline.game_patch);
-      return {
-        mismatch: {
-          reason: packChanged ? "pack" : "build",
-          fingerprint,
-          currentPack: sessionBaseline.game_patch ?? loadedPack,
-          nextPack: deployed.game_patch,
-          currentCore: sessionBaseline.core_version ?? loadedCore,
-          nextCore: deployed.core_version,
-        },
-        refreshedBaseline: false,
-      };
-    }
+  if (inMemoryBaseline && versionFingerprint(inMemoryBaseline) !== fingerprint) {
+    const packChanged =
+      (deployed.facts_sha256 &&
+        inMemoryBaseline.facts_sha256 &&
+        deployed.facts_sha256 !== inMemoryBaseline.facts_sha256) ||
+      (deployed.game_patch &&
+        inMemoryBaseline.game_patch &&
+        deployed.game_patch !== inMemoryBaseline.game_patch);
+    return {
+      reason: packChanged ? "pack" : "build",
+      fingerprint,
+      currentPack: inMemoryBaseline.game_patch ?? loadedPack,
+      nextPack: deployed.game_patch,
+      currentCore: inMemoryBaseline.core_version ?? loadedCore,
+      nextCore: deployed.core_version,
+    };
   }
 
-  return { mismatch: null, refreshedBaseline: false };
+  return null;
 }
 
 export async function fetchDeployedVersion(
@@ -247,11 +202,19 @@ export async function fetchDeployedVersion(
   }
 }
 
-export function DataVersionNotice() {
+export function DataVersionNotice({
+  enabled = !import.meta.env?.DEV,
+  recheckIntervalMs = RECHECK_MIN_INTERVAL_MS,
+}: {
+  enabled?: boolean;
+  recheckIntervalMs?: number;
+} = {}) {
   const { t } = useI18n();
   const { healthState, engineMode, catalog } = useBuild();
-  const [mismatch, setMismatch] = useState<VersionMismatch | null>(null);
-  const checkedRef = useRef(false);
+  const [deployed, setDeployed] = useState<DeployedVersionInfo | null>(null);
+  const [dismissedFp, setDismissedFp] = useState<string>("");
+  const initialDeployedRef = useRef<DeployedVersionInfo | null>(null);
+  const lastFetchedAtRef = useRef<number>(0);
 
   const loadedPack = healthState.status === "online" ? healthState.info.pack : undefined;
   const loadedCore =
@@ -259,35 +222,63 @@ export function DataVersionNotice() {
       ? healthState.info.core_version
       : undefined;
   const loadedSha = catalog?.raw?.meta?.facts_sha256;
-  const ready = healthState.status === "online" || Boolean(loadedSha);
 
+  // Fetch `/version.json` independently of staggered runtime/catalog hydration so loading
+  // either source never aborts the check, and re-check on tab visibility return.
   useEffect(() => {
-    if (import.meta.env?.DEV || typeof window === "undefined" || typeof window.fetch !== "function") {
+    if (!enabled || typeof window === "undefined" || typeof globalThis.fetch !== "function") {
       return;
     }
-    if (!ready || checkedRef.current) return;
-    checkedRef.current = true;
+    let activeController: AbortController | null = null;
+    let unmounted = false;
 
-    const controller = new AbortController();
-    void fetchDeployedVersion(window.fetch.bind(window), controller.signal).then((deployed) => {
-      if (controller.signal.aborted || !deployed) return;
-      const baseline = readSessionVersionSnapshot();
-      const { mismatch: detected, refreshedBaseline } = detectVersionMismatch(
-        deployed,
-        { pack: loadedPack, factsSha256: loadedSha, coreVersion: loadedCore },
-        baseline,
-      );
-      if (!detected) {
-        if (!baseline || refreshedBaseline) writeSessionVersionSnapshot(deployed);
-        return;
-      }
-      if (!isDismissedFingerprint(detected.fingerprint)) {
-        setMismatch(detected);
-      }
-    });
+    const checkNow = (force: boolean) => {
+      const now = Date.now();
+      if (!force && now - lastFetchedAtRef.current < recheckIntervalMs) return;
+      lastFetchedAtRef.current = now;
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      void fetchDeployedVersion(globalThis.fetch.bind(globalThis), controller.signal).then((info) => {
+        if (unmounted || controller.signal.aborted || !info) return;
+        if (!initialDeployedRef.current) initialDeployedRef.current = info;
+        setDeployed(info);
+      });
+    };
 
-    return () => controller.abort();
-  }, [ready, loadedPack, loadedSha, loadedCore]);
+    checkNow(true);
+
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "visible") {
+        checkNow(false);
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
+
+    return () => {
+      unmounted = true;
+      activeController?.abort();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
+    };
+  }, [enabled, recheckIntervalMs]);
+
+  const mismatch = useMemo(() => {
+    if (!deployed) return null;
+    const detected = detectVersionMismatch(
+      deployed,
+      { pack: loadedPack, factsSha256: loadedSha, coreVersion: loadedCore },
+      initialDeployedRef.current,
+    );
+    if (!detected) return null;
+    if (dismissedFp === detected.fingerprint || isDismissedFingerprint(detected.fingerprint)) {
+      return null;
+    }
+    return detected;
+  }, [deployed, loadedPack, loadedSha, loadedCore, dismissedFp]);
 
   if (!mismatch) return null;
 
@@ -313,7 +304,7 @@ export function DataVersionNotice() {
       <span className="hidden md:inline font-medium whitespace-nowrap">{label}</span>
       <Button
         onClick={() => {
-          clearSessionVersionSnapshot();
+          clearDismissedVersion();
           window.location.reload();
         }}
         className="px-1.5 py-0.5 rounded-app-sm bg-primary/15 hover:bg-primary/25 text-primary font-semibold cursor-pointer transition-colors"
@@ -323,7 +314,7 @@ export function DataVersionNotice() {
       <Button
         onClick={() => {
           dismissFingerprint(mismatch.fingerprint);
-          setMismatch(null);
+          setDismissedFp(mismatch.fingerprint);
         }}
         aria-label={t("version.dismiss")}
         title={t("version.dismiss")}

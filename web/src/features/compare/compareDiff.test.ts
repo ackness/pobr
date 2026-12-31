@@ -39,19 +39,34 @@ describe("compareDiff", () => {
     expect(res.removed).toEqual([{ id: 50, kind: "notable" }]);
   });
 
-  test("detects class, level, and main skill mismatches", () => {
+  test("detects class, level, main skill, skill part, and weapon set mismatches", () => {
     expect(
       diffBuildMismatches(
-        { class_name: "Witch", level: 90, skill_level: ["Spark", 20] },
-        { class_name: "Witch", level: 90, skill_level: ["Spark", 20] },
+        { class_name: "Witch", level: 90, skill_level: ["Spark", 20], skill_set_index: 0 },
+        { class_name: "Witch", level: 90, skill_level: ["Spark", 20], skill_set_index: 0 },
+        { currentWeaponSet: 1, targetWeaponSet: 1 },
       ),
     ).toEqual([]);
 
     const mismatches = diffBuildMismatches(
-      { class_name: "Witch", level: 92, skill_level: ["Spark", 21] },
-      { class_name: "Ranger", level: 90, skill_level: ["Spark", 20] },
+      { class_name: "Witch", level: 92, skill_level: ["Spark", 21], skill_set_index: 1 },
+      { class_name: "Ranger", level: 90, skill_level: ["Spark", 20], skill_set_index: 2 },
+      { currentWeaponSet: 1, targetWeaponSet: 2 },
     );
-    expect(mismatches.map((m) => m.field)).toEqual(["class_name", "level", "skill_level"]);
+    expect(mismatches.map((m) => m.field)).toEqual([
+      "class_name",
+      "level",
+      "skill_level",
+      "skill_set_index",
+      "active_weapon_set",
+    ]);
+
+    // Different active skills do not also emit a spurious skill_set_index mismatch.
+    const diffSkills = diffBuildMismatches(
+      { class_name: "Witch", level: 90, skill_level: ["Spark", 20], skill_set_index: 1 },
+      { class_name: "Witch", level: 90, skill_level: ["Arc", 20], skill_set_index: 0 },
+    );
+    expect(diffSkills.map((m) => m.field)).toEqual(["skill_level"]);
   });
 
   test("returns empty scenario diff for identical or equivalent configs", () => {

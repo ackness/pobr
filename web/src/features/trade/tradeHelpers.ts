@@ -12,7 +12,11 @@ import {
   type PaperSlotId,
   type PaperSlotMeta,
 } from "../../engine/presets";
-import { nearestNotableForSocket } from "../../engine/jewelRadius";
+import {
+  classifyJewelFamily,
+  detectJewelRadiusSize,
+  nearestNotableForSocket,
+} from "../../engine/jewelRadius";
 import type { Candidate } from "../../engine/trade";
 import type { UiBaseItem, UiPassiveNode } from "../../engine/types";
 import {
@@ -506,39 +510,38 @@ function sumItemAttributeBonus(lines: readonly string[], key: AttrKey): number {
   return total;
 }
 
-const JEWEL_FAMILY_PATTERNS: Record<Exclude<JewelFamilyFilter, "">, RegExp> = {
-  ruby: /\bruby\b|红玉|紅玉|紅寶石/i,
-  emerald: /\bemerald\b|翡翠|綠寶石/i,
-  sapphire: /\bsapphire\b|蓝玉|藍玉|藍寶石/i,
-  time_lost: /time-lost|失落的|時迭/i,
-  timeless: /timeless jewel|heroic tragedy|undying hate|永恒珠宝|永恆珠寶|英雄的悲歌|不朽之恨/i,
-};
-
-const JEWEL_RADIUS_PATTERNS: readonly [Exclude<JewelRadiusFilter, "">, RegExp][] = [
-  ["VeryLarge", /^(?:very[\s-]+large|极大|極大|非常大)/i],
-  ["Massive", /^(?:massive|巨大)/i],
-  ["Large", /^(?:large|大)/i],
-  ["Medium", /^(?:medium|中)/i],
-  ["Small", /^(?:small|小)/i],
+export const JEWEL_FAMILY_OPTIONS: readonly {
+  value: JewelFamilyFilter;
+  labelKey: TranslationKey;
+}[] = [
+  { value: "", labelKey: "tradePage.jewelFamilyAny" },
+  { value: "ruby", labelKey: "tradePage.jewelFamilyRuby" },
+  { value: "emerald", labelKey: "tradePage.jewelFamilyEmerald" },
+  { value: "sapphire", labelKey: "tradePage.jewelFamilySapphire" },
+  { value: "time_lost", labelKey: "tradePage.jewelFamilyTimeLost" },
+  { value: "timeless", labelKey: "tradePage.jewelFamilyTimeless" },
 ];
 
-function detectJewelRadiusSize(item: ParsedItemMeta): Exclude<JewelRadiusFilter, ""> | null {
-  const text = cleanPoeMarkup(item.rawText || [item.title, item.baseName, ...item.implicits, ...item.explicits].join("\n"));
-  const ring =
-    /Only affects Passives in (.+?) Ring/i.exec(text)?.[1] ??
-    /只影响(.+?)环形范围内的天赋/.exec(text)?.[1] ??
-    /只會影響(.+?)範圍內的天賦/.exec(text)?.[1];
-  const label =
-    ring ??
-    /(?:Upgrades Radius to |将范围升级为|升級範圍至|將範圍升級至)(.+)/i.exec(text)?.[1] ??
-    /^(?:Radius|半径|半徑|范围|範圍)[:：]\s*(.+)/im.exec(text)?.[1];
-  if (label) {
-    const found = JEWEL_RADIUS_PATTERNS.find(([, re]) => re.test(label.trim()));
-    if (found) return found[0];
+export const JEWEL_RADIUS_OPTIONS: readonly {
+  value: JewelRadiusFilter;
+  labelKey: TranslationKey;
+}[] = [
+  { value: "", labelKey: "tradePage.jewelRadiusAny" },
+  { value: "Small", labelKey: "tradePage.jewelRadiusSmall" },
+  { value: "Medium", labelKey: "tradePage.jewelRadiusMedium" },
+  { value: "Large", labelKey: "tradePage.jewelRadiusLarge" },
+  { value: "VeryLarge", labelKey: "tradePage.jewelRadiusVeryLarge" },
+  { value: "Massive", labelKey: "tradePage.jewelRadiusMassive" },
+];
+
+export function formatCurrencyLabel(
+  currency: string,
+  t: (key: TranslationKey) => string,
+): string {
+  if (currency === "divine" || currency === "exalted" || currency === "chaos") {
+    return t(`trade.${currency}` as TranslationKey);
   }
-  if (JEWEL_FAMILY_PATTERNS.timeless.test(text)) return "VeryLarge";
-  if (/Against the Darkness|抗衡黑暗|力抗黑暗|Time-Lost|失落的|時迭/i.test(text)) return "Small";
-  return null;
+  return currency;
 }
 
 export function matchesLocalConditions(
@@ -557,7 +560,7 @@ export function matchesLocalConditions(
   const normalizedLines = rawLines.map((l) =>
     l.replace(/[+-]?\d+(?:\.\d+)?/g, "#").toLowerCase(),
   );
-  const fullText = cleanPoeMarkup([item.title, item.baseName, item.rawText].filter(Boolean).join("\n"));
+  const fullText = [item.title, item.baseName, item.rawText].filter(Boolean).join("\n");
   let matched = 0;
   const missingLabels: string[] = [];
   for (const cond of active) {
@@ -567,12 +570,17 @@ export function matchesLocalConditions(
       continue;
     }
     if (cond.kind === "jewel_family" && cond.jewelFamily) {
-      if (JEWEL_FAMILY_PATTERNS[cond.jewelFamily].test(fullText)) matched += 1;
+      const detected = classifyJewelFamily(item.rawText, item.baseName, item.title);
+      const isMatch =
+        cond.jewelFamily === "time_lost"
+          ? detected === "time_lost" || detected === "against_the_darkness"
+          : detected === cond.jewelFamily;
+      if (isMatch) matched += 1;
       else missingLabels.push(cond.label);
       continue;
     }
     if (cond.kind === "jewel_radius" && cond.jewelRadius) {
-      if (detectJewelRadiusSize(item) === cond.jewelRadius) matched += 1;
+      if (detectJewelRadiusSize(fullText) === cond.jewelRadius) matched += 1;
       else missingLabels.push(cond.label);
       continue;
     }
@@ -976,9 +984,11 @@ export function rankTradeListings<T extends RankableListing>(
       ? requested
       : (currencies[0]?.currency ?? null);
 
-  const byGainDesc = (a: T, b: T) =>
-    bestEvaluationGain(b.evaluations, options.gainMetric) -
-    bestEvaluationGain(a.evaluations, options.gainMetric);
+  const byGainDesc = (a: T, b: T) => {
+    const ga = bestEvaluationGain(a.evaluations, options.gainMetric);
+    const gb = bestEvaluationGain(b.evaluations, options.gainMetric);
+    return ga === gb ? 0 : gb - ga;
+  };
 
   unpriced.sort(byGainDesc);
 

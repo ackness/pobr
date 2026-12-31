@@ -57,35 +57,29 @@ import {
   summarizeSlotEvaluation,
   TRADE_STAT_FILTER_MAP,
   type CategoryFilters,
+  JEWEL_FAMILY_OPTIONS,
+  JEWEL_RADIUS_OPTIONS,
+  type CategoryFilters,
   type CharacterGoals,
   type ClearedCategoryFilter,
   type CustomStatFilterRow,
   type DeficitOverride,
-  type JewelFamilyFilter,
-  type JewelRadiusFilter,
   type LocalFilterCondition,
   type TradeCurrency,
   type TradeGainMetric,
 } from "./tradeHelpers";
+import { consumeSocketTradeHandoff } from "../tree/socketJewelEval";
 import type { TradeMarketState } from "./TradeRealmBar";
 import type { EvaluatedListing } from "./TradeResultCard";
 import { TradeSearchResults, type TradeSortMode } from "./TradeSearchResults";
 
-const JEWEL_FAMILY_LABEL_KEYS: Record<Exclude<JewelFamilyFilter, "">, TranslationKey> = {
-  ruby: "tradePage.jewelFamilyRuby",
-  emerald: "tradePage.jewelFamilyEmerald",
-  sapphire: "tradePage.jewelFamilySapphire",
-  time_lost: "tradePage.jewelFamilyTimeLost",
-  timeless: "tradePage.jewelFamilyTimeless",
-};
+const JEWEL_FAMILY_LABEL_KEYS = Object.fromEntries(
+  JEWEL_FAMILY_OPTIONS.filter((o) => o.value !== "").map((o) => [o.value, o.labelKey]),
+) as Record<string, TranslationKey>;
 
-const JEWEL_RADIUS_LABEL_KEYS: Record<Exclude<JewelRadiusFilter, "">, TranslationKey> = {
-  Small: "tradePage.jewelRadiusSmall",
-  Medium: "tradePage.jewelRadiusMedium",
-  Large: "tradePage.jewelRadiusLarge",
-  VeryLarge: "tradePage.jewelRadiusVeryLarge",
-  Massive: "tradePage.jewelRadiusMassive",
-};
+const JEWEL_RADIUS_LABEL_KEYS = Object.fromEntries(
+  JEWEL_RADIUS_OPTIONS.filter((o) => o.value !== "").map((o) => [o.value, o.labelKey]),
+) as Record<string, TranslationKey>;
 
 const UNMAPPED_REASON_KEYS: Record<UnmappedFilterReason, TranslationKey> = {
   unsupported_realm: "tradePage.savedSearchReasonRealm",
@@ -191,6 +185,7 @@ export function TradeSlotSearch({
   const prevMarketKeyRef = useRef(`${market.realm}:${market.league}`);
   const hadPriorSearchRef = useRef(false);
   const skipNextWeightResetRef = useRef(false);
+  const skipNextLocalClearRef = useRef(false);
   const categoryFiltersRef = useRef(categoryFilters);
   categoryFiltersRef.current = categoryFilters;
   hadPriorSearchRef.current = entries !== null || Boolean(searchUrl) || searching;
@@ -226,7 +221,29 @@ export function TradeSlotSearch({
   useEffect(() => {
     setDeficitOverrides({});
     setKeptModIds({});
+    if (skipNextLocalClearRef.current) {
+      skipNextLocalClearRef.current = false;
+      return;
+    }
+    setCarriedLocalConditions([]);
+    setAppliedBanner(null);
   }, [selectedSlot, isJewelMode]);
+
+  // Consume one-shot Socket->Jewels filter handoff when navigating from Tree to Trade.
+  useEffect(() => {
+    if (!isJewelMode) return;
+    const handoff = consumeSocketTradeHandoff(selectedSocket);
+    if (!handoff) return;
+    if (handoff.maxPrice !== undefined) setMaxPrice(handoff.maxPrice);
+    if (handoff.currency) setCurrency(handoff.currency);
+    if (handoff.jewelFamily || handoff.jewelRadius) {
+      setCategoryFilters((prev) => ({
+        ...prev,
+        ...(handoff.jewelFamily ? { jewelFamily: handoff.jewelFamily } : {}),
+        ...(handoff.jewelRadius ? { jewelRadius: handoff.jewelRadius } : {}),
+      }));
+    }
+  }, [isJewelMode, selectedSocket]);
 
   useEffect(() => {
     if (skipNextWeightResetRef.current) {
@@ -366,22 +383,38 @@ export function TradeSlotSearch({
         ...(group ? { group } : {}),
         ...(isLocal !== undefined ? { isLocal } : {}),
       })),
-      keptMods: selectedKeptMods.map((mod) => ({
-        text: mod.text,
-        ...(mod.matchedFilterId ? { matchedFilterId: mod.matchedFilterId } : {}),
-        ...(mod.matchedValue !== undefined ? { matchedValue: mod.matchedValue } : {}),
-        localOnly: mod.localOnly,
-      })),
+      keptMods: [
+        ...selectedKeptMods.map((mod) => ({
+          text: mod.text,
+          ...(mod.matchedFilterId ? { matchedFilterId: mod.matchedFilterId } : {}),
+          ...(mod.matchedValue !== undefined ? { matchedValue: mod.matchedValue } : {}),
+          localOnly: mod.localOnly,
+        })),
+        ...carriedLocalConditions
+          .filter(
+            (c) =>
+              c.rawText &&
+              !selectedKeptMods.some((m) => m.text.trim() === c.rawText!.trim()),
+          )
+          .map((c) => ({
+            text: c.rawText!,
+            localOnly: true,
+          })),
+      ],
       categoryFilters,
     };
   }
 
   function handleApplySavedSearch(search: SavedTradeSearch) {
     const applied = applySavedSearchToMarket(search, market.realm, fullCatalog);
+    const slotOrModeWillChange =
+      applied.slot !== selectedSlot || applied.isJewelMode !== isJewelMode;
     const weightDepsWillChange =
-      applied.slot !== selectedSlot ||
-      applied.isJewelMode !== isJewelMode ||
+      slotOrModeWillChange ||
       (applied.weightedMetric !== undefined && applied.weightedMetric !== weightMetric);
+    if (slotOrModeWillChange) {
+      skipNextLocalClearRef.current = true;
+    }
     if (applied.searchMode === "weighted" && applied.weightedRows.length > 0 && weightDepsWillChange) {
       skipNextWeightResetRef.current = true;
     }

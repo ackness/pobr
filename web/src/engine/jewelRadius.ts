@@ -344,6 +344,35 @@ export function jewelCircleForSize(
   };
 }
 
+export function detectJewelRadiusSize(raw: string): (typeof RADIUS_SIZE_ORDER)[number] | null {
+  const text = stripVariantText(raw);
+  if (/From Nothing|无根之源|無根之源/i.test(text)) {
+    return /Passives in Radius of .+? can be Allocated|^.+?\s*(?:范围内的天赋|範圍內的天賦)(?:可以|无需|無需)|^範圍.+?內的天賦可以/im.test(text)
+      ? "Small"
+      : null;
+  }
+  const ring =
+    /Only affects Passives in (.+?) Ring/i.exec(text)?.[1] ??
+    /只影响(.+?)环形范围内的天赋/.exec(text)?.[1] ??
+    /只會影響(.+?)範圍內的天賦/.exec(text)?.[1];
+  const label =
+    ring ??
+    /(?:Upgrades Radius to |将范围升级为|升級範圍至|將範圍升級至)(.+)/i.exec(text)?.[1] ??
+    /^(?:Radius|半径|半徑|范围|範圍)[:：]\s*(.+)/im.exec(text)?.[1];
+  if (label) {
+    return SIZES.find(([, pattern]) => pattern.test(label.trim()))?.[0] ?? null;
+  }
+  if (TIMELESS_JEWEL_RE.test(text)) return "VeryLarge";
+  if (
+    /Against the Darkness|抗衡黑暗|力抗黑暗|Time-Lost (?:Ruby|Diamond|Sapphire|Emerald)|失落的(?:红玉|蓝玉|宝钻|翡翠)|時迭(?:紅寶石|藍寶石|鑽石|綠寶石)/i.test(
+      text,
+    )
+  ) {
+    return "Small";
+  }
+  return null;
+}
+
 export function jewelCircle(
   socket: UiPassiveNode,
   raw: string,
@@ -373,12 +402,7 @@ export function jewelCircle(
   const ring = /Only affects Passives in (.+?) Ring/i.exec(text)?.[1]
     ?? /只影响(.+?)环形范围内的天赋/.exec(text)?.[1]
     ?? /只會影響(.+?)範圍內的天賦/.exec(text)?.[1];
-  const label = ring ?? /(?:Upgrades Radius to |将范围升级为|升級範圍至|將範圍升級至)(.+)/i.exec(text)?.[1]
-    ?? /^(?:Radius|半径|半徑|范围|範圍)[:：]\s*(.+)/im.exec(text)?.[1];
-  const size = label ? SIZES.find(([, pattern]) => pattern.test(label.trim()))?.[0] :
-    TIMELESS_JEWEL_RE.test(text) ? "VeryLarge" :
-    /Against the Darkness|抗衡黑暗|力抗黑暗|Time-Lost (?:Ruby|Diamond|Sapphire|Emerald)|失落的(?:红玉|蓝玉|宝钻|翡翠)|時迭(?:紅寶石|藍寶石|鑽石|綠寶石)/i.test(text)
-      ? "Small" : undefined;
+  const size = detectJewelRadiusSize(raw);
   if (!size || !radii[size]) return;
   const nonUniquePct = options?.nonUniqueRadiusPct ??
     (options?.allocated ? nonUniqueJewelRadiusPct(nodes, options.allocated) : 0);
@@ -704,22 +728,37 @@ export function filterSocketJewelCandidates<T extends SocketJewelCandidateInput>
       : null;
   const priceCurrency = filters?.priceCurrency?.trim().toLowerCase() ?? "";
 
+  const pastedCurrencies = new Set<string>();
+  for (const candidate of candidates) {
+    if (
+      candidate.source === "paste" &&
+      candidate.price &&
+      Number.isFinite(candidate.price.amount) &&
+      candidate.price.amount > 0 &&
+      candidate.price.currency.trim()
+    ) {
+      pastedCurrencies.add(candidate.price.currency.trim().toLowerCase());
+    }
+  }
+
   const matched: MatchedSocketJewelCandidate<T>[] = [];
   for (const candidate of candidates) {
     const family = classifyJewelFamily(candidate.rawText, candidate.baseName, candidate.title);
     if (familyFilter !== "all" && family !== familyFilter) continue;
 
     if (candidate.source === "paste") {
-      if (
-        priceCurrency &&
-        priceCurrency !== "any" &&
-        candidate.price &&
-        candidate.price.currency.toLowerCase() !== priceCurrency
-      ) {
-        continue;
+      const price = candidate.price;
+      const hasValidPrice = Boolean(
+        price && Number.isFinite(price.amount) && price.amount > 0 && price.currency.trim().length > 0,
+      );
+      if (priceCurrency && priceCurrency !== "any") {
+        if (!hasValidPrice || price!.currency.trim().toLowerCase() !== priceCurrency) continue;
       }
-      if (maxPrice != null && candidate.price && candidate.price.amount > maxPrice) {
-        continue;
+      if (maxPrice != null) {
+        // Never let unpriced listings bypass a budget cap, and never compare raw numbers across mixed currencies.
+        if (!hasValidPrice) continue;
+        if ((!priceCurrency || priceCurrency === "any") && pastedCurrencies.size > 1) continue;
+        if (price!.amount > maxPrice) continue;
       }
     }
 

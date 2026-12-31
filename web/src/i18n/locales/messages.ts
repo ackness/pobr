@@ -3817,6 +3817,8 @@ export const messages = {
   "compare.mismatchClass": ["Class", "职业", "職業"],
   "compare.mismatchLevel": ["Level", "等级", "等級"],
   "compare.mismatchSkill": ["Main skill", "主技能", "主技能"],
+  "compare.mismatchSkillPart": ["Skill part", "技能形态", "技能形態"],
+  "compare.mismatchWeaponSet": ["Weapon set", "当前武器组", "目前武器組"],
   "compare.passivesShared": ["{count} shared", "{count} 共有", "{count} 共有"],
   "compare.kindKeystone": ["Keystone", "基石", "關鍵"],
   "compare.kindNotable": ["Notable", "大点", "核心"],

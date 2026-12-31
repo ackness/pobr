@@ -143,7 +143,38 @@ export function toEquippableJewel(decoded: DecodedPasteJewel): {
   return { item, packet: undefined, omitted: 0 };
 }
 
-function buildCandidateSpec(
+export function isJewelVaultItem(
+  item: ParsedItemMeta,
+  catalog: CatalogIndex | null,
+  localeNames: Parameters<typeof findItemBase>[2],
+): boolean {
+  const base = findItemBase(item, catalog, localeNames);
+  if (base) return base.slot_group === "jewel";
+  return /jewel|ruby|emerald|sapphire|diamond|珠宝|珠寶|红玉|翡翠|蓝玉|宝钻|紅寶石|綠寶石|藍寶石|鑽石/i.test(
+    `${item.baseName} ${item.title} ${item.rawText}`,
+  );
+}
+
+export function listVaultJewels(
+  vaultItems: readonly ParsedItemMeta[],
+  jewelSocketItemIds: Record<number, string>,
+  catalog: CatalogIndex | null,
+  localeNames: Parameters<typeof findItemBase>[2],
+): Array<{ item: ParsedItemMeta; source?: number }> {
+  const equipped = new Map(
+    Object.entries(jewelSocketItemIds).map(([sock, id]) => [id, Number(sock)]),
+  );
+  return vaultItems.flatMap((item) => {
+    const source = equipped.get(item.id);
+    if (item.assignedSlot) return [];
+    if (source == null && !item.storedJewel && !isJewelVaultItem(item, catalog, localeNames)) {
+      return [];
+    }
+    return [{ item, source }];
+  });
+}
+
+export function buildCandidateSpec(
   baseBuild: BuildSpec,
   vaultItems: readonly ParsedItemMeta[],
   jewelSocketItemIds: Record<number, string>,

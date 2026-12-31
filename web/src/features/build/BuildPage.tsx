@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button as Action } from "@ui-sdk/react/button";
 import {
   ArrowRightIcon,
@@ -18,16 +18,13 @@ import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
 import { localizeStageName } from "../../engine/catalog";
 import { importStage } from "../../engine/importBuild";
-import type { ScenarioSpec } from "../../engine/types";
 import {
-  createEntryId,
   downloadJson,
   MAX_WORKSPACE_BYTES,
   readWorkspaceBackup,
   type SavedBuildEntry,
   type WorkspaceState,
 } from "../../engine/workspaceStore";
-import { diffScenario } from "../compare/compareDiff";
 import { BuildCardGrid } from "./BuildCardGrid";
 import { CliHandoffDialog } from "./CliHandoffDialog";
 import { RefreshPreviewDialog, type PendingRefreshImport } from "./RefreshPreviewDialog";
@@ -76,9 +73,7 @@ export function BuildPage() {
     setAscendancyName,
     notes,
     setNotes,
-    vaultItems,
-    upsertVaultItem,
-    updateScenario,
+    stageKey,
     setClassName,
     setLevel,
     createBuild,
@@ -94,6 +89,7 @@ export function BuildPage() {
     exportBuildCode,
     exportPlannerFile,
     importBuildCode,
+    applyImportedStage,
     setActiveRoute,
     notify,
     developerMode,
@@ -110,10 +106,17 @@ export function BuildPage() {
   const [importPending, setImportPending] = useState(false);
   const [importError, setImportError] = useState("");
   const [pendingRefresh, setPendingRefresh] = useState<PendingRefreshImport | null>(null);
-  const [refreshApplying, setRefreshApplying] = useState(false);
   const [refreshError, setRefreshError] = useState("");
   const importFilePicker = useRef<HTMLInputElement>(null);
+  const importSeqRef = useRef(0);
+  const stageKeyRef = useRef(stageKey);
+  stageKeyRef.current = stageKey;
   const currentStageEntry = stages.find((s) => s.id === activeStageId) ?? stages[0]!;
+
+  useEffect(() => {
+    setPendingRefresh(null);
+    setRefreshError("");
+  }, [stageKey]);
 
   const displayStageName = (name: string) =>
     localizeStageName(name, (index) => t("library.stageIndex", { index }));
@@ -193,22 +196,10 @@ export function BuildPage() {
     setRename(null);
   }
 
-  function buildScenarioRestorePatch(
-    incomingScenario: ScenarioSpec | undefined,
-    preservedScenario: ScenarioSpec | undefined,
-  ): Partial<ScenarioSpec> {
-    const patch: Partial<ScenarioSpec> = {};
-    for (const key of Object.keys(incomingScenario ?? {})) {
-      patch[key] = undefined;
-    }
-    if (preservedScenario) {
-      Object.assign(patch, structuredClone(preservedScenario));
-    }
-    return patch;
-  }
-
   async function submitImport(input: File | string) {
     if (importPending || (typeof input === "string" && !input.trim())) return;
+    const seq = ++importSeqRef.current;
+    const originStageKey = stageKeyRef.current;
     setImportPending(true);
     setImportError("");
     try {
@@ -224,93 +215,53 @@ export function BuildPage() {
             wasmRequired: t("library.wasmRequired"),
           },
         );
+        if (seq !== importSeqRef.current || originStageKey !== stageKeyRef.current) return;
         setRefreshError("");
-        setPendingRefresh({ rawInput: input, title, nextStage });
+        setPendingRefresh({ title, nextStage });
         return;
       }
       await importBuildCode(input, importMode);
+      if (seq !== importSeqRef.current) return;
       setImportDraft("");
       notify(t("topbar.pasteDetectedBuild"), "positive");
       setActiveRoute("overview");
     } catch (err) {
-      setImportError(err instanceof Error ? err.message : String(err));
+      if (seq === importSeqRef.current) {
+        setImportError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setImportPending(false);
+      if (seq === importSeqRef.current) setImportPending(false);
     }
   }
 
-  async function confirmReplaceStage(keepScenario: boolean) {
+  function confirmReplaceStage(keepScenario: boolean) {
     const pending = pendingRefresh;
-    if (!pending || refreshApplying) return;
-    setRefreshApplying(true);
-    setRefreshError("");
-    const prevNotes = notes;
-    const prevVault = vaultItems;
-    const prevScenario = build.scenario ? structuredClone(build.scenario) : undefined;
-    const prevBuildName = activeBuildName;
-    const incomingScenario = pending.nextStage.build.scenario;
-    const scenarioDiffs = diffScenario(incomingScenario, prevScenario);
-    try {
-      await importBuildCode(pending.rawInput, "replace");
-      if (prevNotes && prevNotes !== (pending.nextStage.notes ?? "")) {
-        setNotes(prevNotes);
-      }
-      const incomingRawTexts = new Set(
-        (pending.nextStage.vaultItems ?? []).map((item) => item.rawText.trim()).filter(Boolean),
-      );
-      const usedIds = new Set((pending.nextStage.vaultItems ?? []).map((item) => item.id));
-      for (const localItem of prevVault) {
-        const trimmed = localItem.rawText.trim();
-        if (!trimmed || incomingRawTexts.has(trimmed)) continue;
-        const safeId = usedIds.has(localItem.id) ? createEntryId("itm") : localItem.id;
-        usedIds.add(safeId);
-        upsertVaultItem({ ...localItem, id: safeId, assignedSlot: undefined });
-      }
-      if (prevBuildName && prevBuildName !== pending.title) {
-        renameBuild(activeBuildId, prevBuildName);
-      }
-      if (keepScenario && scenarioDiffs.length > 0) {
-        updateScenario(buildScenarioRestorePatch(incomingScenario, prevScenario));
-      }
-      setPendingRefresh(null);
-      setImportDraft("");
-      notify(t("refresh.replacedToast"), "positive");
-      setActiveRoute("overview");
-    } catch (err) {
-      setRefreshError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setRefreshApplying(false);
-    }
+    if (!pending) return;
+    applyImportedStage(pending.nextStage, {
+      mode: "replace",
+      preserveNotes: true,
+      preserveVault: true,
+      preserveScenario: keepScenario,
+    });
+    setPendingRefresh(null);
+    setImportDraft("");
+    notify(t("refresh.replacedToast"), "positive");
+    setActiveRoute("overview");
   }
 
-  async function confirmSaveNewStage(keepScenario: boolean) {
+  function confirmSaveNewStage(keepScenario: boolean) {
     const pending = pendingRefresh;
-    if (!pending || refreshApplying) return;
-    setRefreshApplying(true);
-    setRefreshError("");
-    const prevScenario = build.scenario ? structuredClone(build.scenario) : undefined;
-    const prevBuildName = activeBuildName;
-    const incomingScenario = pending.nextStage.build.scenario;
-    const scenarioDiffs = diffScenario(incomingScenario, prevScenario);
+    if (!pending) return;
     const nextStageLabel = t("library.stageIndex", { index: stages.length + 1 });
-    try {
-      createStage(nextStageLabel);
-      await importBuildCode(pending.rawInput, "replace");
-      if (prevBuildName) {
-        renameBuild(activeBuildId, prevBuildName);
-      }
-      if (keepScenario && scenarioDiffs.length > 0) {
-        updateScenario(buildScenarioRestorePatch(incomingScenario, prevScenario));
-      }
-      setPendingRefresh(null);
-      setImportDraft("");
-      notify(t("refresh.savedStageToast"), "positive");
-      setActiveRoute("overview");
-    } catch (err) {
-      setRefreshError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setRefreshApplying(false);
-    }
+    applyImportedStage(pending.nextStage, {
+      mode: "newStage",
+      stageName: nextStageLabel,
+      preserveScenario: keepScenario,
+    });
+    setPendingRefresh(null);
+    setImportDraft("");
+    notify(t("refresh.savedStageToast"), "positive");
+    setActiveRoute("overview");
   }
 
   const nameEditor = rename && (
@@ -646,10 +597,10 @@ export function BuildPage() {
         stageName={displayStageName(activeStageName)}
         currentStage={currentStageEntry}
         pending={pendingRefresh}
-        applying={refreshApplying}
+        applying={false}
         error={refreshError}
-        onReplaceStage={(keepScenario) => void confirmReplaceStage(keepScenario)}
-        onSaveNewStage={(keepScenario) => void confirmSaveNewStage(keepScenario)}
+        onReplaceStage={confirmReplaceStage}
+        onSaveNewStage={confirmSaveNewStage}
         onCancel={() => {
           setPendingRefresh(null);
           setRefreshError("");

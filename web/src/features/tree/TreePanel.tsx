@@ -24,7 +24,6 @@ import { cn } from "../../components/ui/cn";
 import {
   buildSocketLabelMap,
   computeRefundJewelImpact,
-  filterUnprotectedNodeIds,
   jewelCircle,
   mergeProtectedNodeIds,
   type EquippedRadiusJewelInfo,
@@ -366,21 +365,22 @@ export function TreePanel() {
   const graph = result?.mode === "paths" ? result : null;
   const bridgesSet = useMemo(() => new Set(graph?.bridges ?? []), [graph]);
 
-  const powerQuery = useMemo(() => {
+  const untakenPowerQuery = useMemo(() => {
     if (!catalog) return null;
-    if (powerMode === "untaken") {
-      return async (signal: AbortSignal): Promise<TreeRow[]> => {
-        const res = await planTree({ mode: "power", scope, metric, include_small: includeSmall }, signal);
-        return res.mode === "power" ? res.rows : [];
-      };
-    }
+    return async (signal: AbortSignal): Promise<TreeRow[]> => {
+      const res = await planTree({ mode: "power", scope, metric, include_small: includeSmall }, signal);
+      return res.mode === "power" ? res.rows : [];
+    };
+  }, [catalog, scope, planTree, metric, includeSmall]);
+
+  // Keep taken-notable scans independent of `activeProtectedSet` so toggling protection
+  // updates the row's Protected badge in place instead of wiping the active scan.
+  const takenPowerQuery = useMemo(() => {
+    if (!catalog) return null;
     const base = evalReport?.metrics[metric];
     if (base == null) return null;
-    const takenNotables = filterUnprotectedNodeIds(
-      visibleNodes.filter(
-        (n) => allocated.has(n.id) && !isReward(n.id) && n.kind === "notable",
-      ),
-      activeProtectedSet,
+    const takenNotables = visibleNodes.filter(
+      (n) => allocated.has(n.id) && !isReward(n.id) && n.kind === "notable",
     );
     return async (signal: AbortSignal): Promise<TreeRow[]> => {
       if (!takenNotables.length) return [];
@@ -418,7 +418,9 @@ export function TreePanel() {
       }
       return rows;
     };
-  }, [catalog, powerMode, scope, planTree, metric, includeSmall, evalReport, visibleNodes, allocated, activeProtectedSet, evalBatch, previewWhatIf]);
+  }, [catalog, evalReport, metric, visibleNodes, allocated, evalBatch, previewWhatIf]);
+
+  const powerQuery = powerMode === "untaken" ? untakenPowerQuery : takenPowerQuery;
 
   const { data: powerScan, run: scanPower, pending: powerLoading, error: powerError } = useManualAnalysis(powerQuery);
   const scanNodes = useCallback(() => {

@@ -4,6 +4,15 @@ import { createBlankBuild } from "./presets";
 import { createBlankStage } from "./workspaceStore";
 import { decodeRadiusJewelPaste, toEquippableJewel } from "../features/tree/jewelEval";
 import {
+  buildSocketTradeHandoff,
+  consumeSocketTradeHandoff,
+  sortSocketJewelMatches,
+  writeSocketTradeHandoff,
+  type FinderCandidate,
+} from "../features/tree/socketJewelEval";
+import { memoryStorage } from "../test/memoryStorage";
+import { parseRawItemText } from "./pobXmlMeta";
+import {
   aggregateAllocatedTreeStats,
   buildSocketLabelMap,
   classifyJewelFamily,
@@ -570,6 +579,56 @@ test("Socket -> Jewels candidate filtering handles family, radius/ring, mod+roll
   });
   expect(lifeMin10.map((m) => m.candidate.id)).toEqual(["std-ruby"]);
 
+  // Unpriced pasted listings must NOT bypass maxPrice or specific priceCurrency, and mixed currencies never mix under maxPrice with currency="any"
+  const unpricedAndMixed: SocketJewelCandidateInput[] = [
+    ...candidates,
+    {
+      id: "unpriced-paste",
+      source: "paste",
+      title: "Unpriced Ruby",
+      baseName: "Ruby",
+      rawText: "Rarity: RARE\nUnpriced Ruby\nRuby\n10% increased Maximum Life",
+      modLines: ["10% increased Maximum Life"],
+      isUnique: false,
+    },
+    {
+      id: "chaos-paste",
+      source: "paste",
+      title: "Cheap Chaos Ruby",
+      baseName: "Ruby",
+      rawText: "Rarity: RARE\nCheap Chaos Ruby\nRuby\n10% increased Maximum Life",
+      modLines: ["10% increased Maximum Life"],
+      isUnique: false,
+      price: { amount: 2, currency: "chaos" },
+    },
+  ];
+  const divOnly = filterSocketJewelCandidates({
+    socket,
+    candidates: unpricedAndMixed,
+    catalog: cat,
+    allocated,
+    filters: { maxPrice: 5, priceCurrency: "divine" },
+  });
+  expect(divOnly.filter((m) => m.candidate.source === "paste").map((m) => m.candidate.id)).toEqual(["atd-cheap"]);
+
+  const currencyOnly = filterSocketJewelCandidates({
+    socket,
+    candidates: unpricedAndMixed,
+    catalog: cat,
+    allocated,
+    filters: { priceCurrency: "chaos" },
+  });
+  expect(currencyOnly.filter((m) => m.candidate.source === "paste").map((m) => m.candidate.id)).toEqual(["chaos-paste"]);
+
+  const mixedAnyCurrencyMax = filterSocketJewelCandidates({
+    socket,
+    candidates: unpricedAndMixed,
+    catalog: cat,
+    allocated,
+    filters: { maxPrice: 5, priceCurrency: "any" },
+  });
+  expect(mixedAnyCurrencyMax.filter((m) => m.candidate.source === "paste")).toEqual([]);
+
   // Baryanic Leylines expands non-unique Time-Lost Ruby to cover baryanicNotable (1100), preserving baseRadius=840
   const tlMatch = filterSocketJewelCandidates({
     socket, candidates, catalog: cat, allocated, filters: { family: "time_lost" },
@@ -711,4 +770,85 @@ test("computeRefundJewelImpact detects covered nodes, socket removal, Baryanic L
   expect(mergedProtected).toEqual([1, 10, 99]);
   const refundableNotables = filterUnprotectedNodeIds([insideNotable, outerBaryanicNotable, outsideNotable], mergedProtected);
   expect(refundableNotables.map((n) => n.id)).toEqual([12]);
+});
+
+test("sortSocketJewelMatches isolates currencies without mixing and hands off supported filters to Trade", () => {
+  const makeMatch = (
+    id: string,
+    source: "vault" | "paste",
+    price?: { amount: number; currency: string },
+  ) => {
+    const raw = `Rarity: RARE\n${id}\nRuby`;
+    const candidate: FinderCandidate = {
+      id,
+      source,
+      item: parseRawItemText(id, raw),
+      title: id,
+      baseName: "Ruby",
+      rawText: raw,
+      modLines: [],
+      isUnique: false,
+      price,
+    };
+    return {
+      candidate,
+      family: "ruby" as const,
+      circle: null,
+      baseRadius: 0,
+      scope: null,
+      affectedIds: [],
+      allocatedNotables: [],
+      affectedNodes: [],
+      counts: null,
+    };
+  };
+
+  const matches = [
+    makeMatch("unpriced", "paste"),
+    makeMatch("cheap-div", "paste", { amount: 1, currency: "divine" }),
+    makeMatch("chaos-10", "paste", { amount: 10, currency: "chaos" }),
+    makeMatch("chaos-2", "paste", { amount: 2, currency: "chaos" }),
+    makeMatch("owned-vault", "vault"),
+  ];
+
+  // Dominant currency is chaos (2 listings vs 1 divine): vault first, then chaos ascending, then divine grouped separately, then unpriced last.
+  const byChaos = sortSocketJewelMatches(matches, new Map(), "price");
+  expect(byChaos.activeCurrency).toBe("chaos");
+  expect(byChaos.sorted.map((m) => m.candidate.id)).toEqual([
+    "owned-vault",
+    "chaos-2",
+    "chaos-10",
+    "cheap-div",
+    "unpriced",
+  ]);
+
+  // Explicitly selecting divine isolates divine first without mixing chaos ahead of it.
+  const byDivine = sortSocketJewelMatches(matches, new Map(), "price", "divine");
+  expect(byDivine.activeCurrency).toBe("divine");
+  expect(byDivine.sorted.map((m) => m.candidate.id)).toEqual([
+    "owned-vault",
+    "cheap-div",
+    "chaos-2",
+    "chaos-10",
+    "unpriced",
+  ]);
+
+  // Socket -> Trade one-shot handoff carries supported filters and clears after consumption.
+  const storage = memoryStorage();
+  const handoff = buildSocketTradeHandoff({
+    socketId: 42,
+    family: "time_lost",
+    radius: "Large",
+    maxPrice: "5",
+    priceCurrency: "divine",
+  });
+  writeSocketTradeHandoff(handoff, storage);
+  expect(consumeSocketTradeHandoff(42, storage)).toEqual({
+    socketId: 42,
+    jewelFamily: "time_lost",
+    jewelRadius: "Large",
+    maxPrice: "5",
+    currency: "divine",
+  });
+  expect(consumeSocketTradeHandoff(42, storage)).toBeNull();
 });

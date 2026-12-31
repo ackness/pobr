@@ -3291,3 +3291,69 @@ test("BuildCardGrid gates coverage warnings behind developerMode and deep-links 
   expect(tabs.a.routeIntent.params.target).toBe(`bd_b:${stageB.id}`);
   expect(decodeURIComponent(window.location.hash)).toBe(`#/compare?target=bd_b:${stageB.id}`);
 });
+
+test("applyImportedStage preserves detached jewels/notes/scenario and reverts in one undo step", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+
+  await edit(() => {
+    tabs.a.renameBuild(tabs.a.activeBuildId, "My Main Build");
+    tabs.a.setLevel(82);
+    tabs.a.setNotes("Boss swap notes");
+    tabs.a.updateScenario({ enemy_level: 84, conditions: ["onslaught"] });
+    tabs.a.replaceBuild({
+      ...tabs.a.build,
+      level: 82,
+      scenario: { enemy_level: 84, conditions: ["onslaught"] },
+      radius_jewel_grants: [[4, 840, false, "max_life", 15]],
+    });
+  });
+  // Detach radius-only jewel so it lives in vaultItems with empty rawText + storedJewel.
+  await edit(tabs.a.setJewelSocket, 4);
+  const detached = tabs.a.vaultItems.find((v) => v.title === "Jewel #4");
+  expect(detached?.rawText).toBe("");
+  expect(detached?.storedJewel?.grants).toEqual([[840, false, "max_life", 15]]);
+
+  const incoming = createBlankStage(
+    {
+      ...createBlankBuild("Warrior"),
+      level: 95,
+      scenario: { enemy_level: 82, conditions: [] },
+    },
+    "Stage 1",
+  );
+  incoming.notes = "Incoming notes";
+  incoming.vaultItems = [parseRawItemText("in_1", "Rarity: RARE\nFresh Axe\nHelmet\nImplicits: 0")];
+
+  await edit(tabs.a.applyImportedStage, incoming, {
+    mode: "replace",
+    preserveNotes: true,
+    preserveVault: true,
+    preserveScenario: true,
+  });
+
+  expect(tabs.a.activeBuildName).toBe("My Main Build");
+  expect(tabs.a.build.level).toBe(95);
+  expect(tabs.a.notes).toBe("Boss swap notes");
+  expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.vaultItems.some((v) => v.title === "Jewel #4" && v.storedJewel?.grants?.length === 1)).toBe(true);
+  expect(tabs.a.vaultItems.some((v) => v.id === "in_1")).toBe(true);
+
+  // Single undo reverts gear/level/vault/scenario atomically.
+  await edit(tabs.a.undo);
+  expect(tabs.a.build.level).toBe(82);
+  expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.vaultItems.some((v) => v.id === "in_1")).toBe(false);
+
+  // Saving as a new stage inserts it atomically with scenario preserved.
+  const stageCountBefore = tabs.a.stages.length;
+  await edit(tabs.a.applyImportedStage, incoming, {
+    mode: "newStage",
+    stageName: "Stage 2",
+    preserveScenario: true,
+  });
+  expect(tabs.a.stages).toHaveLength(stageCountBefore + 1);
+  expect(tabs.a.activeStageName).toBe("Stage 2");
+  expect(tabs.a.build.level).toBe(95);
+  expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+});

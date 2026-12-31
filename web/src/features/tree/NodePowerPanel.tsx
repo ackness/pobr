@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
-import { AlertTriangleIcon, ArrowUpDownIcon, ShieldIcon, SparklesIcon } from "lucide-react";
+import { ArrowUpDownIcon, ShieldIcon, SparklesIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
@@ -9,6 +9,7 @@ import { formatDelta, formatPct } from "../../engine/format";
 import type { RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, TreeRow } from "../../engine/types";
 import { useI18n } from "../../i18n";
+import { RefundJewelImpactList } from "./RefundJewelImpactList";
 import { TreeButton, TreePaths } from "./TreeOptimizer";
 
 export type PowerScanMode = "untaken" | "taken_notables";
@@ -248,23 +249,7 @@ export function NodePowerPanel({
                       </span>
                     ) : null}
                   </div>
-                  {jewelImpacts.length > 0 ? (
-                    <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[0.6875rem] text-warning tabular-nums">
-                      <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
-                      {jewelImpacts.map((impact) => (
-                        <span key={impact.socketId}>
-                          {t(
-                            impact.socketRemoved
-                              ? "tree.refundJewelImpactSocket"
-                              : impact.radiusShrunk
-                                ? "tree.refundJewelImpactShrink"
-                                : "tree.refundJewelImpactLine",
-                            { name: impact.jewelName, count: impact.droppedNodeIds.length },
-                          )}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
+                  <RefundJewelImpactList impacts={jewelImpacts} variant="inline" className="pt-0.5" />
                 </div>
               );
             })}

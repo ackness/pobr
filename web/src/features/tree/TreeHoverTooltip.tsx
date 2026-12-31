@@ -1,10 +1,11 @@
-import { AlertTriangleIcon, ShieldIcon } from "lucide-react";
+import { ShieldIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
 import type { RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, UiPassiveNode, WhatIfReport } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { RefundJewelImpactList } from "./RefundJewelImpactList";
 import type { TreeHoverState } from "./TreeCanvas";
 
 interface TreeHoverTooltipProps {
@@ -147,25 +148,8 @@ export function TreeHoverTooltip({
           </div>
         </div>
       ) : null}
-      {hoverDeltaMode === "remove" && refundJewelImpact && refundJewelImpact.length > 0 ? (
-        <div className="pt-1.5 border-t border-warning/35 space-y-0.5 text-[0.6875rem] text-warning">
-          <div className="flex items-center gap-1 font-semibold">
-            <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
-            <span>{t("tree.refundJewelImpactTitle")}</span>
-          </div>
-          {refundJewelImpact.map((impact) => (
-            <div key={impact.socketId} className="tabular-nums">
-              {t(
-                impact.socketRemoved
-                  ? "tree.refundJewelImpactSocket"
-                  : impact.radiusShrunk
-                    ? "tree.refundJewelImpactShrink"
-                    : "tree.refundJewelImpactLine",
-                { name: impact.jewelName, count: impact.droppedNodeIds.length },
-              )}
-            </div>
-          ))}
-        </div>
+      {hoverDeltaMode === "remove" && refundJewelImpact ? (
+        <RefundJewelImpactList impacts={refundJewelImpact} variant="section" />
       ) : null}
 
       {isAllocated &&

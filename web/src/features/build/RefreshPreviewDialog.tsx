@@ -27,7 +27,6 @@ import {
 } from "../compare/compareDiff";
 
 export interface PendingRefreshImport {
-  rawInput: string | File;
   title: string;
   nextStage: BuildStageEntry;
 }

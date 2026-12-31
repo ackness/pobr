@@ -16,6 +16,8 @@ import {
   ALL_RESIST_METRICS,
   ATTR_KEYS,
   categoryFilterGroup,
+  JEWEL_FAMILY_OPTIONS,
+  JEWEL_RADIUS_OPTIONS,
   searchTradeStatFilters,
   TRADE_STAT_FILTER_MAP,
   type CategoryFilters,
@@ -28,24 +30,6 @@ import {
   type SlotDeficitItem,
   type TriStateFilter,
 } from "./tradeHelpers";
-
-const JEWEL_FAMILY_OPTIONS: readonly { value: JewelFamilyFilter; labelKey: TranslationKey }[] = [
-  { value: "", labelKey: "tradePage.jewelFamilyAny" },
-  { value: "ruby", labelKey: "tradePage.jewelFamilyRuby" },
-  { value: "emerald", labelKey: "tradePage.jewelFamilyEmerald" },
-  { value: "sapphire", labelKey: "tradePage.jewelFamilySapphire" },
-  { value: "time_lost", labelKey: "tradePage.jewelFamilyTimeLost" },
-  { value: "timeless", labelKey: "tradePage.jewelFamilyTimeless" },
-];
-
-const JEWEL_RADIUS_OPTIONS: readonly { value: JewelRadiusFilter; labelKey: TranslationKey }[] = [
-  { value: "", labelKey: "tradePage.jewelRadiusAny" },
-  { value: "Small", labelKey: "tradePage.jewelRadiusSmall" },
-  { value: "Medium", labelKey: "tradePage.jewelRadiusMedium" },
-  { value: "Large", labelKey: "tradePage.jewelRadiusLarge" },
-  { value: "VeryLarge", labelKey: "tradePage.jewelRadiusVeryLarge" },
-  { value: "Massive", labelKey: "tradePage.jewelRadiusMassive" },
-];
 
 const TRI_STATE_OPTIONS: readonly { value: TriStateFilter; labelKey: TranslationKey }[] = [
   { value: "any", labelKey: "tradePage.triAny" },

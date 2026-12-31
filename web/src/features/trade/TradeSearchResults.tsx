@@ -11,6 +11,7 @@ import type { UiBaseItem } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 import {
   bestEvaluationGain,
+  formatCurrencyLabel,
   gainPerCurrencyUnit,
   isListingPriced,
   matchesLocalConditions,
@@ -30,16 +31,6 @@ const GAIN_METRIC_FORMAT_KEY: Record<TradeGainMetric, string> = {
   life: "max_life",
   es: "max_es",
 };
-
-function formatCurrencyLabel(
-  currency: string,
-  t: (key: TranslationKey) => string,
-): string {
-  if (currency === "divine" || currency === "exalted" || currency === "chaos") {
-    return t(`trade.${currency}` as TranslationKey);
-  }
-  return currency;
-}
 
 export function TradeSearchResults({
   totalCount,
@@ -153,6 +144,33 @@ export function TradeSearchResults({
 
   const otherCurrencyBuckets = activeCurrencies.filter((c) => c.currency !== activeCurrency);
 
+  const renderJewelEntry = ({ candidate, base }: { candidate: Candidate; base: UiBaseItem }) => {
+    const stored = vaultItems.find((v) => v.rawText === candidate.item.rawText);
+    const localMatch = matchesLocalConditions(candidate.item, localConditions);
+    return (
+      <div key={candidate.item.id} className="space-y-1">
+        {localMatch.total > 0 && (
+          <div className="flex justify-end">
+            <Badge variant={localMatch.matched === localMatch.total ? "positive" : "warning"}>
+              {t("tradePage.localFilterMismatch", {
+                matched: localMatch.matched,
+                total: localMatch.total,
+              })}
+            </Badge>
+          </div>
+        )}
+        <TradeJewelCard
+          candidate={candidate}
+          base={base}
+          marketUrl={marketUrl}
+          isSaved={!!stored}
+          onSave={() => onSaveItem(candidate.item)}
+          onOpenTree={onOpenTree}
+        />
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -242,34 +260,7 @@ export function TradeSearchResults({
 
       {/* Primary priced ranked section */}
       {isJewelMode
-        ? jewelSplit.priced.map(({ candidate, base }) => {
-            const stored = vaultItems.find((v) => v.rawText === candidate.item.rawText);
-            const localMatch = matchesLocalConditions(candidate.item, localConditions);
-            return (
-              <div key={candidate.item.id} className="space-y-1">
-                {localMatch.total > 0 && (
-                  <div className="flex justify-end">
-                    <Badge
-                      variant={localMatch.matched === localMatch.total ? "positive" : "warning"}
-                    >
-                      {t("tradePage.localFilterMismatch", {
-                        matched: localMatch.matched,
-                        total: localMatch.total,
-                      })}
-                    </Badge>
-                  </div>
-                )}
-                <TradeJewelCard
-                  candidate={candidate}
-                  base={base}
-                  marketUrl={marketUrl}
-                  isSaved={!!stored}
-                  onSave={() => onSaveItem(candidate.item)}
-                  onOpenTree={onOpenTree}
-                />
-              </div>
-            );
-          })
+        ? jewelSplit.priced.map(renderJewelEntry)
         : rankedSlots.ranked.map((entry) => {
             const stored = vaultItems.find((v) => v.rawText === entry.candidate.item.rawText);
             const gain = bestEvaluationGain(entry.evaluations, gainMetric);
@@ -341,34 +332,7 @@ export function TradeSearchResults({
           </div>
 
           {isJewelMode
-            ? jewelSplit.unpriced.map(({ candidate, base }) => {
-                const stored = vaultItems.find((v) => v.rawText === candidate.item.rawText);
-                const localMatch = matchesLocalConditions(candidate.item, localConditions);
-                return (
-                  <div key={candidate.item.id} className="space-y-1">
-                    {localMatch.total > 0 && (
-                      <div className="flex justify-end">
-                        <Badge
-                          variant={localMatch.matched === localMatch.total ? "positive" : "warning"}
-                        >
-                          {t("tradePage.localFilterMismatch", {
-                            matched: localMatch.matched,
-                            total: localMatch.total,
-                          })}
-                        </Badge>
-                      </div>
-                    )}
-                    <TradeJewelCard
-                      candidate={candidate}
-                      base={base}
-                      marketUrl={marketUrl}
-                      isSaved={!!stored}
-                      onSave={() => onSaveItem(candidate.item)}
-                      onOpenTree={onOpenTree}
-                    />
-                  </div>
-                );
-              })
+            ? jewelSplit.unpriced.map(renderJewelEntry)
             : rankedSlots.unpriced.map((entry) => {
                 const stored = vaultItems.find((v) => v.rawText === entry.candidate.item.rawText);
                 return (

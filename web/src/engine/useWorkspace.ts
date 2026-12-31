@@ -234,6 +234,32 @@ export function useLibrary(
     return { buildId: entry.id, stageId: entry.activeStageId, title: entry.name };
   }, [setWorkspace]);
 
+  const insertStage = useCallback(
+    (stage: BuildStageEntry, name?: string) => {
+      setWorkspace((ws) => ({
+        ...ws,
+        builds: ws.builds.map((b) => {
+          if (b.id !== ws.activeId) return b;
+          const label =
+            name?.trim() ||
+            stage.name.trim() ||
+            t("library.stageIndex", { index: b.stages.length + 1 });
+          const fresh: BuildStageEntry = {
+            ...stage,
+            ...createNamedEntry(label, "stg"),
+          };
+          return {
+            ...b,
+            activeStageId: fresh.id,
+            stages: [...b.stages, fresh],
+            updatedAt: fresh.updatedAt,
+          };
+        }),
+      }));
+    },
+    [setWorkspace, t],
+  );
+
   const actions = useMemo(() => {
     const changeBuild = (change: (b: SavedBuildEntry) => SavedBuildEntry, id?: string) =>
       setWorkspace((ws) => ({
@@ -329,9 +355,11 @@ export function useLibrary(
   return {
     insertBuild,
     insertBackgroundBuild,
+    insertStage,
     library: {
       ...actions,
       insertBackgroundBuild,
+      insertStage,
       editorKey,
       saveError,
       retrySave,

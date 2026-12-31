@@ -5,7 +5,6 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect, Textarea } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
-import { findItemBase } from "../../engine/equipment";
 import { formatDelta, formatPct } from "../../engine/format";
 import {
   searchSocketsForJewel,
@@ -19,6 +18,7 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import {
   decodeRadiusJewelPaste,
   evaluateSocketPlacements,
+  listVaultJewels,
   toEquippableJewel,
   type EvaluatedSocket,
 } from "./jewelEval";
@@ -111,17 +111,10 @@ export function JewelCoverage({
   const [evaluating, setEvaluating] = useState(false);
   const evalCtrl = useRef<AbortController | null>(null);
 
-  const vaultJewels = useMemo(() => {
-    const equipped = new Map(Object.entries(jewelSocketItemIds).map(([sock, id]) => [id, Number(sock)]));
-    return vaultItems.flatMap((item) => {
-      const source = equipped.get(item.id);
-      if (item.assignedSlot) return [];
-      const base = findItemBase(item, catalog, localeNames);
-      const isJewel = base ? base.slot_group === "jewel" : /\b(jewel|ruby|emerald|sapphire|diamond)$/i.test(item.baseName);
-      if (!source && !item.storedJewel && !isJewel) return [];
-      return [{ item, source }];
-    });
-  }, [vaultItems, jewelSocketItemIds, catalog, localeNames]);
+  const vaultJewels = useMemo(
+    () => listVaultJewels(vaultItems, jewelSocketItemIds, catalog, localeNames),
+    [vaultItems, jewelSocketItemIds, catalog, localeNames],
+  );
 
   const effectiveSource: JewelSourceKind =
     sourceKind === "active" && !activeJewel?.rawText

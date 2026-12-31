@@ -60,6 +60,7 @@ export function TradeSavedSearchesBar({
 
   const [shareOpen, setShareOpen] = useState(false);
   const [shareCode, setShareCode] = useState("");
+  const [sharePayload, setSharePayload] = useState<SavedTradeSearchDraft | null>(null);
   const [shareCopied, setShareCopied] = useState(false);
 
   const [importOpen, setImportOpen] = useState(false);
@@ -141,8 +142,11 @@ export function TradeSavedSearchesBar({
     if (inlineMode === "rename") setInlineMode(null);
   }
 
-  function openShareDialog(target: SavedTradeSearch | null) {
-    const payload = target ?? buildDraft(defaultName || `${realm}/${league || "trade"}`);
+  function openShareDialog() {
+    const payload = buildDraft(
+      selected?.name || defaultName || `${realm}/${league || "trade"}`,
+    );
+    setSharePayload(payload);
     setShareCode(encodeSharedTradeSearch(payload));
     setShareCopied(false);
     setShareOpen(true);
@@ -277,7 +281,7 @@ export function TradeSavedSearchesBar({
           <Button
             size="sm"
             variant="outline"
-            onClick={() => openShareDialog(selected)}
+            onClick={openShareDialog}
           >
             <Share2Icon className="size-3" aria-hidden="true" />
             {t("tradePage.savedSearchShare")}
@@ -357,8 +361,8 @@ export function TradeSavedSearchesBar({
               {t(shareCopied ? "tradePage.savedSearchShareCopied" : "tradePage.savedSearchShareCopy")}
             </Button>
             <Badge variant="outline">
-              {t(`trade.${realm}` as TranslationKey)}
-              {league ? ` · ${league}` : ""}
+              {t(`trade.${sharePayload?.realm ?? realm}` as TranslationKey)}
+              {(sharePayload?.league ?? league) ? ` · ${sharePayload?.league ?? league}` : ""}
             </Badge>
           </div>
           <p className="flex items-start gap-1.5 text-[0.6875rem] text-muted leading-relaxed">

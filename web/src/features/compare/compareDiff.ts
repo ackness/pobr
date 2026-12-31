@@ -28,7 +28,7 @@ export interface PassiveDiffResult {
 }
 
 export interface BuildMismatch {
-  field: "class_name" | "level" | "skill_level";
+  field: "class_name" | "level" | "skill_level" | "skill_set_index" | "active_weapon_set";
   current: string | number | [string, number] | null;
   target: string | number | [string, number] | null;
 }
@@ -126,8 +126,9 @@ export function diffPassives(
 }
 
 export function diffBuildMismatches(
-  current: Pick<BuildSpec, "class_name" | "level" | "skill_level">,
-  target: Pick<BuildSpec, "class_name" | "level" | "skill_level">,
+  current: Pick<BuildSpec, "class_name" | "level" | "skill_level" | "skill_set_index">,
+  target: Pick<BuildSpec, "class_name" | "level" | "skill_level" | "skill_set_index">,
+  opts?: { currentWeaponSet?: 1 | 2 | 3; targetWeaponSet?: 1 | 2 | 3 },
 ): BuildMismatch[] {
   const out: BuildMismatch[] = [];
   const curClass = current.class_name ?? null;
@@ -142,6 +143,24 @@ export function diffBuildMismatches(
   const refSkill = target.skill_level ?? null;
   if (curSkill?.[0] !== refSkill?.[0] || curSkill?.[1] !== refSkill?.[1]) {
     out.push({ field: "skill_level", current: curSkill, target: refSkill });
+  }
+  if (curSkill?.[0] && curSkill[0] === refSkill?.[0]) {
+    const curSet = current.skill_set_index ?? 0;
+    const refSet = target.skill_set_index ?? 0;
+    if (curSet !== refSet) {
+      out.push({ field: "skill_set_index", current: curSet, target: refSet });
+    }
+  }
+  if (
+    opts?.currentWeaponSet !== undefined &&
+    opts?.targetWeaponSet !== undefined &&
+    opts.currentWeaponSet !== opts.targetWeaponSet
+  ) {
+    out.push({
+      field: "active_weapon_set",
+      current: opts.currentWeaponSet,
+      target: opts.targetWeaponSet,
+    });
   }
   return out;
 }
