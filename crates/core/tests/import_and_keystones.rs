@@ -4710,6 +4710,59 @@ fn two_handed_weapon_and_offhand_combinations_require_their_keystones() {
 }
 
 #[test]
+fn off_hand_alias_changes_keep_displayed_defences_until_the_item_is_removed() {
+    use SlotKind::WeaponOff;
+    let sword = BuildPatch::EquipBase {
+        slot: WeaponOff,
+        base_id: "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword1".into(),
+    };
+    for (alias, id, metric, shown) in [
+        (
+            SlotKind::Armour,
+            "Metadata/Items/Armours/Focii/FourFocus1",
+            MaxEs,
+            [0., 0., 200., 0.],
+        ),
+        (
+            SlotKind::Shield,
+            "Metadata/Items/Armours/Shields/FourShieldStr1",
+            Armour,
+            [200., 0., 0., 0.],
+        ),
+    ] {
+        let mut build = BuildSpec {
+            base_life: 1000.,
+            skip_base_implicits: true,
+            ..Default::default()
+        };
+        common::equip_armour(&mut build, WeaponOff, id, shown);
+        build.packets.push(entity_item_pkt(
+            "off_life",
+            alias,
+            id,
+            false,
+            &[("base_maximum_life", 50., false)],
+        ));
+        let mut session = imports().session(build);
+        session.apply_patch(&BuildPatch::EquipBase {
+            slot: alias,
+            base_id: id.into(),
+        });
+        let kept = checked(session.eval(&[metric, MaxLife]));
+        approx(kept.metrics[&metric], 200.);
+        approx(kept.metrics[&MaxLife], 1050.);
+
+        for slot in [WeaponOff, alias] {
+            let replaced = checked(session.eval_patched(
+                &[BuildPatch::UnequipBase { slot }, sword.clone()],
+                &[MaxLife],
+            ));
+            approx(replaced.metrics[&MaxLife], 1000.);
+        }
+    }
+}
+
+#[test]
 fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
     let reservation_mods = [
         ("reservation_efficiency_+%_of_non_minion_skills", 10.),
