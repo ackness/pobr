@@ -562,5 +562,29 @@ Corrupted`);
     expect(unboundVault.storedJewel?.uniqueRadius).toBe(true);
     const reequippedUnbound = replaceJewel(detachedUnbound, 6, unboundVault);
     expect(reequippedUnbound.build.unique_radius_jewel_sockets).toEqual([6]);
+
+    // Removing a 0-slot WeGame `:meta` jewel marker cleans up matching `wg_tree_jewel:<id>:*` diagnostics.
+    const wgMetaStage = createBlankStage({
+      ...createBlankBuild("Sorceress"),
+      socketed_jewels: [[41263, [{
+        instance_id: "wg_tree_jewel:41263:meta",
+        domain: { kind: "item", slot: "jewel", is_local_section: false },
+        slots: [],
+        provenance: {
+          entity_id: "Metadata/Items/Jewels/JewelTimeless",
+          origin: "wegame",
+          unique: true,
+          unique_name: "Heroic Tragedy",
+        },
+      }]]],
+      import_unsupported: [
+        { instance_id: "wg_tree_jewel:41263:0", stat_id: "item_lines", value: 1, reason: "unmatched_item_line" },
+        { instance_id: "wg_tree_jewel:99999:0", stat_id: "item_lines", value: 1, reason: "unmatched_item_line" },
+      ],
+    }, "WeGameMeta");
+    const removedMeta = replaceJewel(wgMetaStage, 41263);
+    expect(removedMeta.build.import_unsupported).toEqual([
+      { instance_id: "wg_tree_jewel:99999:0", stat_id: "item_lines", value: 1, reason: "unmatched_item_line" },
+    ]);
   });
 });

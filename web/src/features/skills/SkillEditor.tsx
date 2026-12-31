@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowUpRightIcon, ChevronDownIcon, InfoIcon, LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
+import { AlertTriangleIcon, ArrowUpRightIcon, ChevronDownIcon, InfoIcon, LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
@@ -32,6 +32,10 @@ import {
   useSkillIcon,
 } from "./SkillControls";
 import { skillTags } from "./skillTags";
+import {
+  conflictingSupportFamilies,
+  duplicateLineageSupports,
+} from "./supportConstraints";
 
 const SUPPORT_RANK_METRICS = [
   "combined_dps",
@@ -142,6 +146,7 @@ export function SkillEditor({
     evalReport,
     localizeSkill,
     translateSupport,
+    skillGroups,
     activeSkillGroupId,
     selectSkillGroup,
     updateSkillGroup,
@@ -161,6 +166,28 @@ export function SkillEditor({
     () => inspectGroup(group, build, catalog),
     [group, build, catalog],
   );
+  const familyConflicts = useMemo(
+    () => conflictingSupportFamilies(group?.gems ?? view.supports, catalog),
+    [group?.gems, view.supports, catalog],
+  );
+  const duplicateLineage = useMemo(
+    () => duplicateLineageSupports(skillGroups, catalog),
+    [skillGroups, catalog],
+  );
+  const groupDuplicateLineageIds = useMemo(() => {
+    if (!duplicateLineage.size) return [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const gem of view.supports) {
+      if (!gem.enabled || !gem.skillId || seen.has(gem.skillId)) continue;
+      const groups = duplicateLineage.get(gem.skillId);
+      if (groups && (!group || groups.includes(group.id))) {
+        seen.add(gem.skillId);
+        out.push(gem.skillId);
+      }
+    }
+    return out;
+  }, [duplicateLineage, view.supports, group]);
   const { id, entry, displayed, primary, socketed, supports } = view;
   const main = !group || group.id === activeSkillGroupId;
   const activeId = build.skill_level?.[0];
@@ -168,6 +195,18 @@ export function SkillEditor({
   const dps = heroDamageMetric(evalReport);
   const metric = rankMetric ?? dps;
   const targetBuffs = !main && view.buffs.length ? view.buffs : undefined;
+  const otherGroupLineageIds = useMemo(() => {
+    const used = new Set<string>();
+    if (!catalog) return used;
+    for (const g of skillGroups) {
+      if (!g.enabled || (group && g.id === group.id)) continue;
+      for (const gem of g.gems) {
+        if (!gem.enabled || !gem.isSupport || !gem.skillId) continue;
+        if (catalog.skillById.get(gem.skillId)?.is_lineage) used.add(gem.skillId);
+      }
+    }
+    return used;
+  }, [skillGroups, group, catalog]);
   const request = useMemo(() => {
     if (!view.id || !catalog) return null;
     return (signal: AbortSignal) => {
@@ -176,7 +215,13 @@ export function SkillEditor({
           ? applySkillGroupToBuild(build, group, catalog)
           : build;
       const candidates = view.compatible
-        .filter((s) => s.base_id && !view.linked.has(s.id))
+        .filter(
+          (s) =>
+            s.base_id &&
+            !view.linked.has(s.id) &&
+            !familyConflicts.blockedBySupport.has(s.id) &&
+            !otherGroupLineageIds.has(s.id),
+        )
         .map((s) => ({ gem: s.id, buffs: targetBuffs }));
       return runPlan(
         { kind: "supports", candidates, metric, top_k: 15 },
@@ -184,7 +229,7 @@ export function SkillEditor({
         target,
       );
     };
-  }, [catalog, group, main, targetBuffs, build, view, metric, runPlan]);
+  }, [catalog, group, main, targetBuffs, build, view, familyConflicts.blockedBySupport, otherGroupLineageIds, metric, runPlan]);
   const ranking = useManualAnalysis(request);
 
   function addGem(skillId: string, isSupport: boolean) {
@@ -270,7 +315,7 @@ export function SkillEditor({
                 <div className="flex items-center gap-2 min-w-0 flex-1 basis-32">
                   {icon(skillId, info?.base_id)}
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span
                         className="text-xs font-medium text-fg truncate"
                         title={name}
@@ -288,6 +333,23 @@ export function SkillEditor({
                           {t(gemRoleKey(info))}
                         </Badge>
                       )}
+                      {!isSupport && info?.uncraftable_gem ? (
+                        <Badge variant="outline" className="px-1.5 py-0 text-[0.625rem]">
+                          {t("skills.uncraftableBadge")}
+                        </Badge>
+                      ) : null}
+                      {isSupport && info?.is_lineage ? (
+                        <Badge variant="primary" className="px-1.5 py-0 text-[0.625rem]">
+                          {t("skills.lineageBadge")}
+                        </Badge>
+                      ) : null}
+                      {isSupport &&
+                      gem.enabled &&
+                      familyConflicts.conflictingGroupSupportIds.has(skillId) ? (
+                        <Badge variant="warning" className="px-1.5 py-0 text-[0.625rem]">
+                          {t("skills.sameFamilyBadge")}
+                        </Badge>
+                      ) : null}
                     </div>
                     <div
                       className="text-[0.6875rem] text-muted truncate tabular-nums"
@@ -512,10 +574,35 @@ export function SkillEditor({
           ) : (
             <p className="text-xs text-muted">{t("skills.supportsEmpty")}</p>
           )}
+          {(familyConflicts.groupConflicts.length > 0 || groupDuplicateLineageIds.length > 0) && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-app-sm border border-warning/35 bg-warning-bg/45 px-2.5 py-2 text-xs text-warning"
+            >
+              <AlertTriangleIcon className="size-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1 min-w-0">
+                {familyConflicts.groupConflicts.map(({ family, supportIds }) => (
+                  <p key={family} className="leading-snug">
+                    {t("skills.sameFamilyConflictWarning", {
+                      names: supportIds.map((sid) => localizeSkill(sid)).join(" / "),
+                    })}
+                  </p>
+                ))}
+                {groupDuplicateLineageIds.length > 0 && (
+                  <p className="leading-snug">
+                    {t("skills.duplicateLineageWarning", {
+                      names: groupDuplicateLineageIds.map((sid) => localizeSkill(sid)).join(", "),
+                    })}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
           <SkillPicker
             kind="support"
             items={onlyCompatible ? view.compatible : catalog?.supportSkills}
             selected={view.linked}
+            conflictingSupports={familyConflicts.blockedBySupport}
             onPick={linkSupport}
           />
         </div>

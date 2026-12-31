@@ -352,6 +352,9 @@ fn ailment_mult(p: crate::calc::ModView<'_>, snap: &StatSnapshot, ctx: T, kind: 
     if kind == T::IGNITE && snap.has_cond(crate::ConditionKey::EnemyCoveredInAsh) {
         mult *= 2.;
     }
+    if kind == T::SHOCK && snap.drenched_shock > 0. {
+        mult *= 1. + snap.drenched_shock / 100.;
+    }
     mult
 }
 

@@ -1951,3 +1951,337 @@ fn wegame_tree_jewel_overrides_preserve_independent_rolls_and_keyword_identity()
         assert!(rep.coverage_gate.excluded.is_empty());
     }
 }
+
+#[test]
+fn jewel_limits_enforce_unique_name_and_shared_historic_caps_fail_closed() {
+    use pobr_core::{
+        BuildSpec, Provenance, SlotKind, SourceDomain, SourceInstanceId, SourcePacket, StatSlot,
+    };
+
+    let (pack, zh, decoder) = &*DATA;
+    // Pick 4 real jewel sockets from the pack's jewel_slots table.
+    let sockets: Vec<u32> = pack
+        .jewel_slots
+        .iter()
+        .map(|&(_, gid)| gid)
+        .filter(|&gid| {
+            pack.passive(gid)
+                .is_some_and(|n| n.is_jewel_socket && !n.is_blighted)
+        })
+        .take(4)
+        .collect();
+    assert_eq!(sockets.len(), 4);
+
+    let jewel_pkt =
+        |id: &str, entity_id: &str, unique_name: Option<&str>, slots: Vec<StatSlot>| SourcePacket {
+            instance_id: SourceInstanceId(id.into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots,
+            provenance: Provenance {
+                entity_id: entity_id.into(),
+                unique: Some(true),
+                unique_name: unique_name.map(Into::into),
+                ..Default::default()
+            },
+        };
+    let slot = |stat_id: &str, value| StatSlot {
+        stat_id: stat_id.into(),
+        value,
+        is_local: false,
+    };
+
+    // 1. Per-unique-name cap: Prism of Belief (limit 1) -> second socket fails closed.
+    let prism = |id| {
+        jewel_pkt(
+            id,
+            "Metadata/Items/Jewels/JewelDiamond",
+            Some("Prism of Belief"),
+            vec![slot("base_maximum_life", 10.0)],
+        )
+    };
+    let mut b_prism = BuildSpec {
+        allocated_passives: vec![sockets[0], sockets[1]],
+        socketed_jewels: vec![(sockets[0], vec![prism("p1")])],
+        ..Default::default()
+    };
+    let one_life =
+        common::checked(common::eval_pack(pack, b_prism.clone(), &[MaxLife])).metrics[&MaxLife];
+    b_prism
+        .socketed_jewels
+        .push((sockets[1], vec![prism("p2")]));
+    let two_prism = common::eval_pack(pack, b_prism, &[MaxLife]);
+    common::assert_reason(&two_prism, "jewel_limit_exceeded");
+    common::approx(two_prism.metrics[&MaxLife], one_life);
+
+    // 2. Per-unique-name cap: Grand Spectrum (limit 3) -> 3 allowed, 4th fails closed.
+    let spectrum = |id| {
+        jewel_pkt(
+            id,
+            "Metadata/Items/Jewels/JewelStr",
+            None,
+            vec![slot("maximum_life_+%_per_stackable_unique_jewel", 2.0)],
+        )
+    };
+    let mut b_gs = BuildSpec {
+        base_life: 1000.0,
+        allocated_passives: sockets.clone(),
+        socketed_jewels: vec![
+            (sockets[0], vec![spectrum("gs1")]),
+            (sockets[1], vec![spectrum("gs2")]),
+            (sockets[2], vec![spectrum("gs3")]),
+        ],
+        ..Default::default()
+    };
+    let three_gs = common::checked(common::eval_pack(pack, b_gs.clone(), &[MaxLife]));
+    b_gs.socketed_jewels
+        .push((sockets[3], vec![spectrum("gs4")]));
+    let four_gs = common::eval_pack(pack, b_gs, &[MaxLife]);
+    common::assert_reason(&four_gs, "jewel_limit_exceeded");
+    common::approx(four_gs.metrics[&MaxLife], three_gs.metrics[&MaxLife]);
+
+    // 3. Shared Historic cap (limit 1): single Timeless Jewel carrying BOTH base ID and
+    //    `local_is_alternate_tree_jewel` counts once, while Heroic Tragedy + Undying Hate fails closed.
+    let heroic = jewel_pkt(
+        "ht",
+        "Metadata/Items/Jewels/JewelTimeless",
+        Some("Heroic Tragedy"),
+        vec![
+            slot("local_is_alternate_tree_jewel", 1.0),
+            slot("base_maximum_life", 25.0),
+        ],
+    );
+    let undying_base_only = jewel_pkt(
+        "uh",
+        "Metadata/Items/Jewels/JewelTimeless",
+        Some("Undying Hate"),
+        vec![slot("base_maximum_life", 30.0)],
+    );
+    let mut b_hist = BuildSpec {
+        allocated_passives: vec![sockets[0], sockets[1]],
+        socketed_jewels: vec![(sockets[0], vec![heroic])],
+        ..Default::default()
+    };
+    let one_hist = common::checked(common::eval_pack(pack, b_hist.clone(), &[MaxLife]));
+    b_hist
+        .socketed_jewels
+        .push((sockets[1], vec![undying_base_only]));
+    let two_hist = common::eval_pack(pack, b_hist, &[MaxLife]);
+    common::assert_reason(&two_hist, "jewel_limit_exceeded");
+    assert!(
+        two_hist
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "jewel_limit_exceeded" && u.stat_id == "Historic")
+    );
+    common::approx(two_hist.metrics[&MaxLife], one_hist.metrics[&MaxLife]);
+
+    // 4. WeGame import stacking two Timeless Jewels without `"Limited to: 1 Historic"` line.
+    let wg = serde_json::json!({
+        "format": "wegame", "version": 1,
+        "role": { "level": 90, "class_name": "游侠" },
+        "equipments": [],
+        "talent_tree": {"hashes": [41263, 28475]},
+        "jewel_data": [
+            {
+                "socket_id": "PassiveJewel_3",
+                "jewel": {
+                    "name": "永恒珠宝", "display_name": "英勇悲剧", "rarity": 3,
+                    "mod_descriptions": [{"type": 0, "values": ["+10 [Strength|力量]"]}]
+                }
+            },
+            {
+                "socket_id": "PassiveJewel_7",
+                "jewel": {
+                    "name": "永恒珠宝", "display_name": "不朽怨恨", "rarity": 3,
+                    "mod_descriptions": [{"type": 0, "values": ["+10 [Strength|力量]"]}]
+                }
+            }
+        ]
+    });
+    let imp = import_wegame_json(&wg.to_string(), pack, Some(zh), decoder).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    let rep = common::eval_pack(pack, imp.build, &[MaxLife]);
+    common::assert_reason(&rep, "jewel_limit_exceeded");
+
+    // 5. Anoint-only unique jewel (Megalomaniac, limit 1) via PoB XML import:
+    //    second socket fails closed and its anoint must NOT apply.
+    let life_notables: Vec<&pobr_core::PassiveNodeRecord> = pack
+        .passives
+        .iter()
+        .filter(|n| {
+            n.is_notable
+                && n.ascendancy.is_none()
+                && !n.name.is_empty()
+                && n.stats
+                    .iter()
+                    .any(|(s, v)| (s == "base_maximum_life" || s == "base_strength") && *v > 0)
+        })
+        .take(2)
+        .collect();
+    assert_eq!(life_notables.len(), 2);
+    let pob_mega_xml = |two: bool| {
+        let mut sockets_xml = format!(r#"<Socket nodeId="{}" itemId="1"/>"#, sockets[0]);
+        let mut items_xml = format!(
+            r#"<Item id="1">Rarity: UNIQUE
+Megalomaniac
+Diamond
+Allocates {}
+</Item>"#,
+            life_notables[0].name
+        );
+        if two {
+            sockets_xml.push_str(&format!(r#"<Socket nodeId="{}" itemId="2"/>"#, sockets[1]));
+            items_xml.push_str(&format!(
+                r#"<Item id="2">Rarity: UNIQUE
+Megalomaniac
+Diamond
+Allocates {}
+</Item>"#,
+                life_notables[1].name
+            ));
+        }
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Witch"/>
+<Tree><Spec nodes="{},{}"><Sockets>{sockets_xml}</Sockets></Spec></Tree>
+<Items>{items_xml}</Items>
+</PathOfBuilding2>"#,
+            sockets[0], sockets[1]
+        )
+    };
+    let import_xml = |xml: &str| {
+        let code = pobr_core::build_export::encode_pob_xml(xml).unwrap();
+        pobr_core::import_build_code(&code, Some(pack), Some(decoder)).unwrap()
+    };
+    let one_mega = import_xml(&pob_mega_xml(false));
+    let two_mega = import_xml(&pob_mega_xml(true));
+    let one_mega_rep = common::checked(common::eval_pack(pack, one_mega.build, &[MaxLife]));
+    let two_mega_rep = common::eval_pack(pack, two_mega.build, &[MaxLife]);
+    common::assert_reason(&two_mega_rep, "jewel_limit_exceeded");
+    common::approx(
+        two_mega_rep.metrics[&MaxLife],
+        one_mega_rep.metrics[&MaxLife],
+    );
+
+    // 6. Radius-grant-only unique jewel (Against the Darkness, limit 1) via PoB XML import:
+    //    second socket fails closed and its radius grant must NOT apply.
+    let small_near = |sock_gid: u32| -> u32 {
+        let (sx, sy) = pack.passive(sock_gid).and_then(|n| n.pos).unwrap();
+        let r = i64::from(pack.jewel_radii["Small"][0]);
+        pack.passives
+            .iter()
+            .find(|n| {
+                n.graph_id != sock_gid
+                    && !n.is_notable
+                    && !n.is_keystone
+                    && !n.is_jewel_socket
+                    && n.ascendancy.is_none()
+                    && !n.stats.is_empty()
+                    && n.pos.is_some_and(|(nx, ny)| {
+                        let (dx, dy) = (i64::from(nx.abs_diff(sx)), i64::from(ny.abs_diff(sy)));
+                        dx * dx + dy * dy <= r * r
+                    })
+            })
+            .expect("small passive within Small radius")
+            .graph_id
+    };
+    let near0 = small_near(sockets[0]);
+    let near1 = small_near(sockets[1]);
+    let pob_atd_xml = |two: bool| {
+        let mut sockets_xml = format!(r#"<Socket nodeId="{}" itemId="1"/>"#, sockets[0]);
+        let mut items_xml = r#"<Item id="1">Rarity: UNIQUE
+Against the Darkness
+Time-Lost Diamond
+Radius: Small
+Small Passive Skills in Radius also grant +20 to maximum Life
+</Item>"#
+            .to_owned();
+        if two {
+            sockets_xml.push_str(&format!(r#"<Socket nodeId="{}" itemId="2"/>"#, sockets[1]));
+            items_xml.push_str(
+                r#"<Item id="2">Rarity: UNIQUE
+Against the Darkness
+Time-Lost Diamond
+Radius: Small
+Small Passive Skills in Radius also grant +50 to maximum Life
+</Item>"#,
+            );
+        }
+        format!(
+            r#"<PathOfBuilding2>
+<Build level="90" className="Witch"/>
+<Tree><Spec nodes="{},{},{},{}"><Sockets>{sockets_xml}</Sockets></Spec></Tree>
+<Items>{items_xml}</Items>
+</PathOfBuilding2>"#,
+            sockets[0], sockets[1], near0, near1
+        )
+    };
+    let one_atd = import_xml(&pob_atd_xml(false));
+    let two_atd = import_xml(&pob_atd_xml(true));
+    let one_atd_rep = common::checked(common::eval_pack(pack, one_atd.build, &[MaxLife]));
+    let two_atd_rep = common::eval_pack(pack, two_atd.build, &[MaxLife]);
+    common::assert_reason(&two_atd_rep, "jewel_limit_exceeded");
+    common::approx(two_atd_rep.metrics[&MaxLife], one_atd_rep.metrics[&MaxLife]);
+
+    // 7. Mixed stat + anoint unique jewel: exceeded socket drops BOTH its packet and its anoint.
+    let mixed = |id| {
+        jewel_pkt(
+            id,
+            "Metadata/Items/Jewels/JewelDiamond",
+            Some("Flesh Crucible"),
+            vec![slot("base_maximum_life", 15.0)],
+        )
+    };
+    let one_fc = BuildSpec {
+        allocated_passives: vec![sockets[0], sockets[1]],
+        socketed_jewels: vec![(sockets[0], vec![mixed("fc1")])],
+        socketed_jewel_anoints: vec![(sockets[0], vec![life_notables[0].graph_id])],
+        ..Default::default()
+    };
+    let one_fc_life =
+        common::checked(common::eval_pack(pack, one_fc.clone(), &[MaxLife])).metrics[&MaxLife];
+    let mut two_fc = one_fc;
+    two_fc
+        .socketed_jewels
+        .push((sockets[1], vec![mixed("fc2")]));
+    two_fc
+        .socketed_jewel_anoints
+        .push((sockets[1], vec![life_notables[1].graph_id]));
+    let two_fc_rep = common::eval_pack(pack, two_fc, &[MaxLife]);
+    common::assert_reason(&two_fc_rep, "jewel_limit_exceeded");
+    common::approx(two_fc_rep.metrics[&MaxLife], one_fc_life);
+
+    // 8. Gear-socketed jewel + tree-socketed jewel share one jewel_limits pool (limit 1).
+    let gear_plus_tree = BuildSpec {
+        allocated_passives: vec![sockets[0]],
+        packets: vec![prism("import_item_10_0")],
+        socketed_jewels: vec![(sockets[0], vec![prism("p_tree")])],
+        ..Default::default()
+    };
+    let gear_only = BuildSpec {
+        allocated_passives: vec![sockets[0]],
+        packets: vec![prism("import_item_10_0")],
+        ..Default::default()
+    };
+    let gear_only_life =
+        common::checked(common::eval_pack(pack, gear_only, &[MaxLife])).metrics[&MaxLife];
+    let gear_plus_tree_rep = common::eval_pack(pack, gear_plus_tree, &[MaxLife]);
+    common::assert_reason(&gear_plus_tree_rep, "jewel_limit_exceeded");
+    common::approx(gear_plus_tree_rep.metrics[&MaxLife], gear_only_life);
+
+    // 9. Single WeGame gear-socketed limit-1 jewel emitting BOTH `:local` and `:global` packets
+    //    must group under one owner and NOT false-trigger `jewel_limit_exceeded`.
+    let single_wg_dual_pkt = BuildSpec {
+        packets: vec![
+            prism("wg_gear_jewel:0:0:local"),
+            prism("wg_gear_jewel:0:0:global"),
+        ],
+        ..Default::default()
+    };
+    let single_wg_rep = common::checked(common::eval_pack(pack, single_wg_dual_pkt, &[MaxLife]));
+    common::approx(single_wg_rep.metrics[&MaxLife], gear_only_life + 10.0);
+}

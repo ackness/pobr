@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { LoaderCircleIcon, SparklesIcon } from "lucide-react";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { boundedNumberProps, Input, NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
@@ -8,6 +9,7 @@ import { AffixPicker } from "./AffixPicker";
 import { RunePicker } from "./RunePicker";
 import { ImpactSummary } from "./EquipmentImpact";
 import { ItemDecode, useEquipItem, useItemDecode } from "./ItemDecode";
+import { baseAttributeReqs, computeSocketCap } from "./baseItemHelpers";
 import { evaluateEquipment, findItemBase, fitsSlot } from "../../engine/equipment";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import {
@@ -50,7 +52,7 @@ export function ItemEditor({
 }: ItemEditorProps) {
   const { t, locale } = useI18n();
   const engine = useBuild();
-  const { build, catalog, localizeBase, translateName, evalBatch, evalSpec } = engine;
+  const { build, catalog, localizeBase, localizeSkill, translateName, evalBatch, evalSpec } = engine;
   const equip = useEquipItem();
 
   const initLines = useMemo(() => extractRawLines(initialMeta), [initialMeta]);
@@ -71,6 +73,34 @@ export function ItemEditor({
   const [implicits, setImplicits] = useState<string[]>(initLines.imp);
   const [explicits, setExplicits] = useState<string[]>(initLines.exp);
 
+  const selectedBase = useMemo(
+    () => (baseId ? catalog?.baseById.get(baseId) : undefined),
+    [catalog, baseId],
+  );
+  // Only preserve imported extra sockets above naturalCap while the original base is kept
+  // and either the item is still corrupted, was imported uncorrupted, or is a Unique.
+  const importedSocketsFor = (
+    nextBaseId: string | undefined,
+    nextCorrupted: boolean,
+    nextRarity: ItemRarity,
+  ) =>
+    nextBaseId === originalBase &&
+    (nextCorrupted || !initialMeta.corrupted || nextRarity === "UNIQUE")
+      ? (initialMeta.runeCount ?? 0)
+      : 0;
+  const importedSocketCount = importedSocketsFor(baseId, corrupted, rarity);
+  const socketCap = useMemo(
+    () => computeSocketCap(selectedBase, corrupted, runes.length, importedSocketCount),
+    [selectedBase, corrupted, runes.length, importedSocketCount],
+  );
+  const effectiveSocketCount = Math.min(socketCount, socketCap.effectiveMax);
+  const socketOptions = useMemo(
+    () => Array.from({ length: socketCap.effectiveMax + 1 }, (_, n) => n),
+    [socketCap.effectiveMax],
+  );
+  const baseAttrReqs = useMemo(() => baseAttributeReqs(selectedBase), [selectedBase]);
+  const baseGrantedSkills = selectedBase?.granted_skills ?? [];
+
   const [showRawEn, setShowRawEn] = useState(false);
   const hasCjkItem = /[\u4e00-\u9fff]/.test([title, baseName, ...implicits, ...explicits].join("\n"));
   const localizeInputs = (locale !== "en" || hasCjkItem) && !showRawEn;
@@ -80,7 +110,9 @@ export function ItemEditor({
 
   const draftMeta = useMemo<ParsedItemMeta>(() => {
     const socketsStr =
-      socketCount > 0 ? Array.from({ length: socketCount }, () => "S").join(" ") : undefined;
+      effectiveSocketCount > 0
+        ? Array.from({ length: effectiveSocketCount }, () => "S").join(" ")
+        : undefined;
     const seed: ParsedItemMeta = {
       ...initialMeta,
       // Printed totals cease to describe an edited item.
@@ -94,7 +126,7 @@ export function ItemEditor({
       itemLevel,
       quality,
       sockets: socketsStr,
-      runeCount: Math.max(socketCount, runes.length),
+      runeCount: Math.max(effectiveSocketCount, runes.length),
       runes,
       corrupted,
       implicits: cleanImp,
@@ -113,7 +145,7 @@ export function ItemEditor({
     baseId,
     itemLevel,
     quality,
-    socketCount,
+    effectiveSocketCount,
     runes,
     corrupted,
     cleanImp,
@@ -150,7 +182,16 @@ export function ItemEditor({
             <button
               key={r}
               type="button"
-              onClick={() => setRarity(r)}
+              onClick={() => {
+                setRarity(r);
+                const nextCap = computeSocketCap(
+                  selectedBase,
+                  corrupted,
+                  runes.length,
+                  importedSocketsFor(baseId, corrupted, r),
+                ).effectiveMax;
+                setSocketCount((prev) => Math.min(prev, nextCap));
+              }}
               className={`h-8 rounded-app-sm border text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                 rarity === r
                   ? "border-primary bg-accent text-accent-fg"
@@ -181,7 +222,17 @@ export function ItemEditor({
                     : translateName(baseName)
                   : baseName
               }
-              onValueChange={setBaseName}
+              onValueChange={(nextName) => {
+                setBaseName(nextName);
+                const nextBaseId =
+                  nextName === initialMeta.baseName
+                    ? originalBase
+                    : findItemBase({ ...initialMeta, baseName: nextName, baseTypeId: undefined }, catalog, engine.localeNames)?.id;
+                const nextBase = nextBaseId ? catalog?.baseById.get(nextBaseId) : undefined;
+                const nextImported = importedSocketsFor(nextBaseId, corrupted, rarity);
+                const nextCap = computeSocketCap(nextBase, corrupted, runes.length, nextImported).effectiveMax;
+                setSocketCount((prev) => Math.min(prev, nextCap));
+              }}
             />
           </label>
         </div>
@@ -190,6 +241,55 @@ export function ItemEditor({
           <p role="alert" className="text-xs text-warning">
             {t("trade.skipped", { count: 1 })}
           </p>
+        )}
+        {(baseAttrReqs.length > 0 || baseGrantedSkills.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-app-sm border border-border/80 bg-bg/45 px-2.5 py-1.5 text-[0.6875rem]">
+            {baseAttrReqs.length > 0 ? (
+              <div className="inline-flex flex-wrap items-center gap-1.5 mr-1">
+                <span className="text-muted">{t("items.baseReqsLabel")}:</span>
+                {baseAttrReqs.map(({ code, value }) => (
+                  <span
+                    key={code}
+                    className="font-medium tabular-nums"
+                    style={{
+                      color:
+                        code === "str"
+                          ? "var(--color-str)"
+                          : code === "dex"
+                            ? "var(--color-dex)"
+                            : "var(--color-int)",
+                    }}
+                  >
+                    {t(`attr.${code}Short` as TranslationKey)} {value}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {baseGrantedSkills.length > 0 ? (
+              <div className="inline-flex flex-wrap items-center gap-1">
+                <span className="text-muted">{t("items.grantedSkillLabel")}:</span>
+                {baseGrantedSkills.slice(0, 3).map((skillId) => (
+                  <Badge key={skillId} variant="primary" className="px-1.5 py-0 text-[0.625rem]">
+                    {localizeSkill(skillId)}
+                  </Badge>
+                ))}
+                {baseGrantedSkills.length > 3 ? (
+                  <Badge
+                    variant="outline"
+                    title={baseGrantedSkills.map((id) => localizeSkill(id)).join(", ")}
+                    className="px-1.5 py-0 text-[0.625rem]"
+                  >
+                    {t("items.moreSkillsCount", { count: baseGrantedSkills.length - 3 })}
+                  </Badge>
+                ) : null}
+                {selectedBase?.no_reservation_grants ? (
+                  <Badge variant="positive" className="px-1.5 py-0 text-[0.625rem]">
+                    {t("items.noReservationBadge")}
+                  </Badge>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
         )}
         {/* iLvl + Quality + Sockets + Corrupted (clean horizontal wrapping, never vertical char stacking) */}
         <div className="flex flex-wrap items-end gap-2.5">
@@ -204,10 +304,11 @@ export function ItemEditor({
           <label className="flex flex-col gap-1 text-xs text-muted flex-1 min-w-[5rem]">
             <span className="whitespace-nowrap">{t("items.socketsLabel")}</span>
             <NativeSelect
-              value={socketCount}
+              disabled={!socketCap.canSocket}
+              value={effectiveSocketCount}
               onValueChange={(value) => setSocketCount(Number(value) || 0)}
             >
-              {[0, 1, 2, 3].map((n) => (
+              {socketOptions.map((n) => (
                 <option key={n} value={n} disabled={n < runes.length}>
                   {n}
                 </option>
@@ -218,7 +319,17 @@ export function ItemEditor({
             <input
               type="checkbox"
               checked={corrupted}
-              onChange={(e) => setCorrupted(e.target.checked)}
+              onChange={(e) => {
+                const nextCorrupted = e.target.checked;
+                setCorrupted(nextCorrupted);
+                const nextCap = computeSocketCap(
+                  selectedBase,
+                  nextCorrupted,
+                  runes.length,
+                  importedSocketsFor(baseId, nextCorrupted, rarity),
+                ).effectiveMax;
+                setSocketCount((prev) => Math.min(prev, nextCap));
+              }}
               className="accent-[var(--primary)]"
             />
             <span>{t("items.corrupted")}</span>
@@ -228,10 +339,11 @@ export function ItemEditor({
         <RunePicker
           baseId={baseId}
           slotId={slotId}
+          maxSockets={socketCap.effectiveMax}
           runes={runes}
           setRunes={setRunes}
           setImplicits={setImplicits}
-          socketCount={socketCount}
+          socketCount={effectiveSocketCount}
           setSocketCount={setSocketCount}
         />
         <AffixPicker

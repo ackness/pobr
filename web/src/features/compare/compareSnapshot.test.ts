@@ -213,6 +213,35 @@ describe("compareSnapshot codec", () => {
     expect(decoded.snapshot.current.build.packets?.[0]?.provenance.raw_text).toContain(
       "+80 to maximum Life",
     );
+
+    // 0-slot unique jewel marker provenance (`unique_name`) survives snapshot sanitization.
+    const markerInput: CompareSnapshotInput = {
+      ...base,
+      current: {
+        ...base.current,
+        build: {
+          ...base.current.build,
+          socketed_jewels: [[41263, [{
+            instance_id: "import_item_1_jewel_meta",
+            domain: { kind: "item", slot: "jewel", is_local_section: false },
+            slots: [],
+            provenance: {
+              entity_id: "Metadata/Items/Jewels/JewelDiamond",
+              origin: "import",
+              unique: true,
+              unique_name: "Megalomaniac",
+            },
+          }]]],
+        },
+      },
+    };
+    const decodedMarker = decodeCompareSnapshot(encodeCompareSnapshot(markerInput));
+    expect(decodedMarker.ok).toBe(true);
+    if (decodedMarker.ok) {
+      expect(
+        decodedMarker.snapshot.current.build.socketed_jewels?.[0]?.[1]?.[0]?.provenance?.unique_name,
+      ).toBe("Megalomaniac");
+    }
   });
 
   test("rejects empty, malformed, wrong-version, bad-schema, and oversized payloads", () => {

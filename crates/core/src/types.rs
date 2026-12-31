@@ -159,6 +159,8 @@ pub struct Provenance {
     pub entity_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unique: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unique_name: Option<Box<str>>,
     /// Native modifier tags from the item line. An empty set excludes socketed grants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mod_tags: Option<Box<str>>,

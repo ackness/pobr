@@ -11,6 +11,8 @@ pub(super) struct Graph<'a> {
     edges: BTreeMap<u32, Nodes>,
     start: Option<u32>,
     asc_start: Option<u32>,
+    unlock_asc: Option<&'a str>,
+    initially_unlocked: Nodes,
     sets: [Nodes; 3],
     exclusive: Nodes,
     protected: Nodes,
@@ -31,26 +33,35 @@ impl<'a> Graph<'a> {
 
     pub fn new(session: &'a Session, scope: TreeScope) -> Result<Self, String> {
         let pack = session.pack().ok_or("tree planning requires a game pack")?;
-        // Packs with an official tree can also contain unplaced definitions
-        // (e.g. unfinished ascendancy branches) that the editor cannot show.
+        let build = session.build();
+        let allocated: Nodes = build.allocated_passives.iter().copied().collect();
         let positioned = pack.passives.iter().any(|n| n.pos.is_some());
         let asc = pack
             .passives
             .iter()
             .find(|n| Some(n.graph_id) == scope.ascendancy_start)
             .and_then(|n| n.ascendancy.as_ref());
+        let unlock_asc = asc
+            .map(String::as_str)
+            .or_else(|| crate::active_ascendancy(pack, build));
         let nodes: BTreeMap<_, _> = pack
             .passives
             .iter()
             .filter(|n| {
+                let is_allocated = allocated.contains(&n.graph_id);
                 (!positioned || n.pos.is_some())
                     && !n.id.starts_with("QuestFlagRewardPassive")
                     && !n.name.starts_with("[DNT")
                     && (n.ascendancy.is_none() || n.ascendancy.as_ref() == asc)
+                    && (is_allocated
+                        || (!n.is_blighted
+                            && crate::unlock_constraint_satisfied(n, unlock_asc, &allocated)
+                            && !crate::multiple_choice_conflict(pack, n, &allocated)))
                     // Statless mastery markers can link several clusters in the client graph.
                     // Keep real starts and ascendancy routing nodes out of this filter.
                     && ((scope.class_starts.contains(&n.graph_id)
-                        && !pobr_core::is_decorative_mastery_passive(n))
+                        && (pack.classes.values().any(|c| c.start_node == Some(n.graph_id))
+                            || !pobr_core::is_decorative_mastery_passive(n)))
                         || (!n.name.trim().is_empty()
                             && (n.ascendancy.is_some() || Self::allocatable(n))))
             })
@@ -83,21 +94,45 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        let build = session.build();
         let mut protected = scope.protected_ids;
         protected.extend(occupied(&build.socketed_jewels));
         protected.extend(occupied(&build.socketed_jewel_anoints));
         protected.extend(build.radius_jewel_grants.iter().map(|g| g.0));
+        // Track currently allocated constrained nodes whose prerequisites are satisfied so
+        // refunds/cuts never strand them while pre-existing broken trees stay editable.
+        let initially_unlocked: Nodes = allocated
+            .iter()
+            .copied()
+            .filter(|id| {
+                nodes.get(id).is_some_and(|n| {
+                    n.unlock_constraint.is_some()
+                        && crate::unlock_constraint_satisfied(n, unlock_asc, &allocated)
+                })
+            })
+            .collect();
         Ok(Self {
             nodes,
             edges,
             start,
             asc_start,
+            unlock_asc,
+            initially_unlocked,
             protected,
             exclusive: scope.weapon_sets.iter().flatten().copied().collect(),
             sets: scope.weapon_sets,
-            allocated: build.allocated_passives.iter().copied().collect(),
+            allocated,
         })
+    }
+
+    fn unlocks_intact(&self, remaining: &Nodes) -> bool {
+        self.initially_unlocked
+            .iter()
+            .filter(|id| remaining.contains(id))
+            .all(|id| {
+                self.nodes.get(id).is_none_or(|n| {
+                    crate::unlock_constraint_satisfied(n, self.unlock_asc, remaining)
+                })
+            })
     }
 
     fn connected(&self, root: u32, allocated: &Nodes, blocked: &Nodes) -> Nodes {
@@ -118,6 +153,9 @@ impl<'a> Graph<'a> {
     pub fn paths(&self, added: &[u32], removed: &[u32], limit: usize) -> BTreeMap<u32, Vec<u32>> {
         let swap = !removed.is_empty();
         let mut allocated = self.allocated.clone();
+        for id in removed {
+            allocated.remove(id);
+        }
         allocated.extend(added);
         let mut blocked = self.exclusive.clone();
         if !swap {
@@ -163,7 +201,38 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        paths.retain(|id, _| !allocated.contains(id) && Self::allocatable(self.nodes[id]));
+        let chosen_parents: Nodes = allocated
+            .iter()
+            .filter_map(|id| self.nodes.get(id)?.multiple_choice_parent)
+            .collect();
+        paths.retain(|id, path| {
+            let node = self.nodes[id];
+            if allocated.contains(id)
+                || !Self::allocatable(node)
+                || node
+                    .multiple_choice_parent
+                    .is_some_and(|p| chosen_parents.contains(&p))
+            {
+                return false;
+            }
+            // Ensure every step along the path satisfies its unlock_constraint given the
+            // remaining allocated set plus earlier nodes on the same path.
+            if !path
+                .iter()
+                .any(|s| self.nodes[s].unlock_constraint.is_some())
+            {
+                return true;
+            }
+            let mut active = allocated.clone();
+            for step in path.iter().copied() {
+                if !crate::unlock_constraint_satisfied(self.nodes[&step], self.unlock_asc, &active)
+                {
+                    return false;
+                }
+                active.insert(step);
+            }
+            true
+        });
         paths
     }
 
@@ -209,7 +278,9 @@ impl<'a> Graph<'a> {
         ) {
             let before = self.connected(start, &nodes, &Nodes::new());
             for &id in before.intersection(&self.allocated) {
-                if self.connected(start, &nodes, &Nodes::from([id])).len() + 1 < before.len() {
+                if self.connected(start, &nodes, &Nodes::from([id])).len() + 1 < before.len()
+                    || !self.unlocks_intact(&(&self.allocated - &Nodes::from([id])))
+                {
                     bridges.insert(id);
                 }
             }
@@ -233,7 +304,8 @@ impl<'a> Graph<'a> {
             .map(|s| {
                 let nodes = &shared | s;
                 let count = self.connected(start, &nodes, &Nodes::new()).len();
-                (nodes, count)
+                let intact = self.unlocks_intact(&nodes);
+                (nodes, count, intact)
             })
             .collect();
         let mut cuts = Vec::new();
@@ -246,11 +318,13 @@ impl<'a> Graph<'a> {
             if cut.len() > limit
                 || !cut.is_disjoint(&self.protected)
                 || cut.iter().any(|n| !Self::allocatable(self.nodes[n]))
+                || !self.unlocks_intact(&(&self.allocated - &cut))
             {
                 continue;
             }
-            if sets.iter().all(|(nodes, count)| {
+            if sets.iter().all(|(nodes, count, intact)| {
                 self.connected(start, nodes, &cut).len() + cut.len() == *count
+                    && (!*intact || self.unlocks_intact(&(nodes - &cut)))
             }) {
                 let mut ids = previous.to_vec();
                 ids.push(id);

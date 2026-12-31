@@ -286,6 +286,7 @@ export interface SourceProvenance {
   entity_id: string;
   origin: string;
   unique?: boolean;
+  unique_name?: string | null;
   mod_tags?: string | null;
   raw_text?: string | null;
   [key: string]: unknown;
@@ -483,6 +484,11 @@ export type UiPassiveKind =
   | "ascendancy_start"
   | "class_start";
 
+export interface UiPassiveUnlockConstraint {
+  ascendancy?: string;
+  nodes?: number[];
+}
+
 export interface UiPassiveNode {
   id: number;
   key: string;
@@ -497,6 +503,12 @@ export interface UiPassiveNode {
   out?: number[];
   recipe?: readonly string[];
   anoint?: readonly string[];
+  unlock_constraint?: UiPassiveUnlockConstraint;
+  is_blighted?: boolean;
+  is_free?: boolean;
+  multiple_choice_parent?: number;
+  granted_passive_points?: number;
+  weapon_passive_points?: number;
 }
 
 export interface UiSkillEntry {
@@ -517,6 +529,9 @@ export interface UiSkillEntry {
   support_text?: string;
   allowed?: string[];
   excluded?: string[];
+  gem_families?: string[];
+  is_lineage?: boolean;
+  uncraftable_gem?: boolean;
 }
 
 export interface UiBaseItem {
@@ -526,6 +541,14 @@ export interface UiBaseItem {
   drop_level: number;
   weapon?: [number, number, number, number];
   armour?: [number, number, number, number];
+  tags?: string[];
+  req_str?: number;
+  req_dex?: number;
+  req_int?: number;
+  hidden?: boolean;
+  max_sockets?: number;
+  granted_skills?: string[];
+  no_reservation_grants?: boolean;
 }
 
 export interface UiMinionEntry {

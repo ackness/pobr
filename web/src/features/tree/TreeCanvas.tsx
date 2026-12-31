@@ -8,6 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { ASC_RADIUS, CELL_SIZE, bounds, radii, treeLayout } from "./treeLayout";
+import { evaluateUnlockConstraint } from "./nodeConstraints";
 import { formatPct } from "../../engine/format";
 import type { JewelCircle } from "../../engine/jewelRadius";
 import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
@@ -130,6 +131,15 @@ export function TreeCanvas({
   }, [spent, startNode, ascStart]);
   const plannedSet = useMemo(() => new Set(preview?.added), [preview]);
   const refunded = useMemo(() => new Set(preview?.removed), [preview]);
+  const lockedNodes = useMemo(() => {
+    const set = new Set<number>();
+    for (const node of visibleNodes) {
+      if (!allocated.has(node.id) && evaluateUnlockConstraint(node, activeAscId, allocated).locked) {
+        set.add(node.id);
+      }
+    }
+    return set;
+  }, [visibleNodes, activeAscId, allocated]);
 
   const weaponView = useMemo(() => {
     const shared = weaponViewMode === "shared" || !exclusiveOnly;
@@ -407,6 +417,8 @@ export function TreeCanvas({
         stroke("#e5c27b", minPixels(13, 2.65));
       } else if (a.asc) {
         stroke("#aca89e", minPixels(6, 1.5));
+      } else if (lockedNodes.has(a.id) || lockedNodes.has(b.id)) {
+        stroke("rgba(126, 134, 152, 0.14)", minPixels(6, 1));
       } else {
         stroke("rgba(126, 134, 152, 0.31)", minPixels(6, 1));
       }
@@ -435,6 +447,9 @@ export function TreeCanvas({
       const isHovered = hover?.node.id === n.id;
       const isOnHoverPath = hoverEdges.has(n.id);
       const isOnPlan = plannedSet.has(n.id);
+      const isLocked = lockedNodes.has(n.id);
+      const isLockedHighlighted =
+        isLocked && (isHovered || isOnHoverPath || searchMatches.has(n.id) || highlightNodes.has(n.id));
       const power = heatmap?.scores.get(n.id);
       const powerRank = heatmap?.ranks.get(n.id);
 
@@ -493,11 +508,19 @@ export function TreeCanvas({
         ring(n, r * 1.38, "#f8fafc", minPixels(12, 2.4));
       }
 
+      if (isLockedHighlighted) {
+        ring(n, r * 1.44, "rgba(245, 158, 11, 0.85)", minPixels(11, 2.2), [5 * invScale, 4 * invScale]);
+      }
+
       const base = isAlloc ? "#2a2315"
         : isOnHoverPath ? "#0d2a36"
         : isOnPlan ? "#132924"
         : isCan ? "#1f232c"
         : "#131519";
+      if (isLocked) {
+        ctx.save();
+        ctx.globalAlpha = isLockedHighlighted ? 0.82 : 0.42;
+      }
       fill(n, r, base);
 
       const drewIcon = showIcons && n.kind !== "ascendancy_start" && n.icon && sprite(
@@ -519,6 +542,7 @@ export function TreeCanvas({
           : "#3e424c";
         ring(n, r, color, ws || isAlloc || isOnPlan ? 9 : 5);
       }
+      if (isLocked) ctx.restore();
 
       if (jewel !== undefined) {
         const frame = jewel && resolveSocketSprite(manifest, jewel);
@@ -636,6 +660,7 @@ export function TreeCanvas({
     manifest,
     sheetRev,
     allocated,
+    lockedNodes,
     paths,
     hover,
     hoverEdges,

@@ -451,12 +451,14 @@ pub(crate) fn import_build_xml(
         else {
             continue;
         };
+        let mut jewel_base = None;
         if pack.is_some() {
             let Some(br) =
                 sink.resolve_base(raw, &hdr, true, format!("socket_jewel_base:{nid}:{id}"))
             else {
                 continue;
             };
+            jewel_base = Some(br);
             record_color(&br.name);
             if hdr.radius.is_empty()
                 && br
@@ -477,7 +479,7 @@ pub(crate) fn import_build_xml(
             ItemSource::TreeJewel(nid),
             &id,
             raw,
-            (&hdr, None),
+            (&hdr, jewel_base),
             false,
         )?;
     }
@@ -801,12 +803,52 @@ impl<'a> ItemDecodeSink<'a> {
             };
             self.unsupported.log0(format!("anoint:{t}"), t, r);
         }
+        let is_jewel_source = matches!(
+            source,
+            ItemSource::TreeJewel(_) | ItemSource::Equipped(SlotKind::Jewel)
+        );
+        let jewel_unique_name = (is_jewel_source && hdr.unique == Some(true))
+            .then(|| extract_unique_item_name(raw_text))
+            .flatten();
+        let pack_ref = self.pack;
+        let push_jewel_limit_marker = |out_packets: &mut Vec<SourcePacket>, start: usize| {
+            if !out_packets[start..].is_empty() {
+                return;
+            }
+            let base_limited =
+                base.is_some_and(|b| pack_ref.is_some_and(|p| p.jewel_limits.contains_key(&b.id)));
+            let name_limited = jewel_unique_name
+                .is_some_and(|name| pack_ref.is_none_or(|p| p.jewel_limits.contains_key(name)));
+            if !base_limited && !name_limited {
+                return;
+            }
+            out_packets.push(SourcePacket {
+                instance_id: crate::types::SourceInstanceId(format!(
+                    "import_item_{item_id}_jewel_meta"
+                )),
+                domain: SourceDomain::Item {
+                    slot: SlotKind::Jewel,
+                    is_local_section: false,
+                },
+                slots: Vec::new(),
+                provenance: crate::types::Provenance {
+                    entity_id: base.map(|b| b.id.clone()).unwrap_or_default(),
+                    unique: hdr.unique,
+                    unique_name: jewel_unique_name.map(Into::into),
+                    ..Default::default()
+                },
+            });
+        };
         if let ItemSource::TreeJewel(nid) = source
             && !jewel_anoints.is_empty()
         {
             build.socketed_jewel_anoints.push((nid, jewel_anoints));
         }
         if clean_mods.is_empty() && runes.is_empty() {
+            if is_jewel_source {
+                let start = out_packets.len();
+                push_jewel_limit_marker(out_packets, start);
+            }
             return Ok(((hdr.socket_class.is_some() || self.pack.is_none())
                 && !aug_names.is_empty())
             .then(|| Box::new(crate::Augments::new(aug_names))));
@@ -883,19 +925,36 @@ impl<'a> ItemDecodeSink<'a> {
             &mut lines,
             out_packets,
         )?;
-        if let (ItemSource::TreeJewel(nid), Some(pack)) = (source, self.pack) {
-            let start = build.radius_jewel_grants.len();
-            grants.finish(
-                pack,
-                nid,
-                pack.jewel_radii.get(&hdr.radius).map(|r| r[0]),
-                &mut out_packets[out_start..],
-                &mut build.radius_jewel_grants,
-            );
-            if hdr.unique == Some(true) && build.radius_jewel_grants.len() > start {
-                build.unique_radius_jewel_sockets.insert(nid);
+        if is_jewel_source {
+            for p in &mut out_packets[out_start..] {
+                if p.provenance.entity_id.is_empty()
+                    && let Some(br) = base
+                {
+                    p.provenance.entity_id = br.id.clone();
+                }
+                if p.provenance.unique_name.is_none()
+                    && let Some(name) = jewel_unique_name
+                {
+                    p.provenance.unique_name = Some(name.into());
+                }
             }
-            out_packets.retain(|p| !p.slots.is_empty());
+            if let ItemSource::TreeJewel(nid) = source
+                && let Some(pack) = self.pack
+            {
+                let start = build.radius_jewel_grants.len();
+                grants.finish(
+                    pack,
+                    nid,
+                    pack.jewel_radii.get(&hdr.radius).map(|r| r[0]),
+                    &mut out_packets[out_start..],
+                    &mut build.radius_jewel_grants,
+                );
+                if hdr.unique == Some(true) && build.radius_jewel_grants.len() > start {
+                    build.unique_radius_jewel_sockets.insert(nid);
+                }
+                out_packets.retain(|p| !p.slots.is_empty());
+            }
+            push_jewel_limit_marker(out_packets, out_start);
         }
         Ok(augments)
     }
@@ -1602,6 +1661,16 @@ fn catalyst_matches_tags(catalyst: &str, tags: &str) -> bool {
         .filter_map(|p| p.split_once(':'))
         .find(|&(k, _)| k == norm)
         .is_some_and(|(_, needle)| tags.split(',').any(|t| t.trim() == needle))
+}
+
+fn extract_unique_item_name(raw_text: &str) -> Option<&str> {
+    let mut it = raw_text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("Rarity:"))
+        .take_while(|l| !l.starts_with("--------") && !is_item_header_line(l));
+    let first = it.next()?;
+    it.next().is_some().then_some(first)
 }
 
 fn extract_item_base_name(raw_text: &str) -> Option<&str> {

@@ -58,6 +58,10 @@ export const REASON_LABELS: Record<string, [string, string, string]> = {
   unexecuted_mod_key: ["Unmodeled mechanic", "机制未参与计算", "機制未參與計算"],
   inapplicable_support: ["No linked skill meets this support's requirements", "没有符合该辅助要求的关联技能", "沒有符合該輔助需求的連結技能"],
   conflicting_support_types: ["The linked supports have conflicting skill requirements", "关联辅助的技能要求互相冲突", "連結輔助的技能需求互相衝突"],
+  duplicate_support_family: ["Multiple linked supports belong to the same mutually exclusive family", "多个关联辅助属于同一互斥家族", "多個連結輔助屬於同一互斥家族"],
+  jewel_limit_exceeded: ["Socketed jewels exceed this unique or Historic limit", "镶嵌的珠宝超过该传奇或史实上限", "鑲嵌的珠寶超過該傳奇或威宏史觀上限"],
+  enemy_above_level_limit: ["Target enemy level exceeds this skill's maximum level limit", "目标敌人等级超过该技能的最高等级限制", "目標敵人等級超過此技能的最高等級限制"],
+  missing_debuff_source: ["Encounter debuff input is set without the matching skill or buff", "场景配置了减益参数，但当前未启用对应技能或增益", "場景配置了減益參數，但目前未啟用對應技能或增益"],
   duplicate_global_support: ["Multiple skills grant the same global support effect", "多个技能提供了相同的全局辅助效果", "多個技能提供了相同的全域輔助效果"],
   conflicting_duplicate_buff: ["Multiple versions of this buff have different levels or links", "同一增益的多个来源使用了不同等级或辅助", "同一增益的多個來源使用了不同等級或輔助"],
   unmodeled_buff_support: [

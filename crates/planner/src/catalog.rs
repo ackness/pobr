@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pobr_core::pack::SkillStatSetRecord;
+use pobr_core::pack_domains::UnlockConstraint;
 use pobr_core::{GamePack, LocalePack, SlotKind};
 use serde::{Deserialize, Serialize};
 
@@ -34,15 +35,31 @@ pub enum CatalogItemDetail {
     Skill {
         #[serde(skip_serializing_if = "Option::is_none")]
         base_id: Option<String>,
-        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        #[serde(default, skip_serializing_if = "is_zero")]
         colour: u8,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         allowed: Vec<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        gem_families: Vec<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_lineage: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        uncraftable_gem: bool,
     },
     Passive {
         graph_id: u32,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         stats: Vec<(String, i32)>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        unlock_constraint: Option<UnlockConstraint>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_blighted: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        is_free: bool,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        granted_passive_points: i16,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        weapon_passive_points: i16,
     },
     Base {
         drop_level: u16,
@@ -50,11 +67,21 @@ pub enum CatalogItemDetail {
         weapon_dps: Option<(i32, i32, i32, i32)>,
         #[serde(skip_serializing_if = "Option::is_none")]
         armour: Option<(i32, i32, i32, i32)>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        max_sockets: u8,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        req_str: u16,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        req_dex: u16,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        req_int: u16,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        granted_skills: Vec<String>,
     },
 }
 
-fn is_zero_u8(v: &u8) -> bool {
-    *v == 0
+fn is_zero<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -111,6 +138,12 @@ pub struct SkillDetailReport {
     pub name: String,
     pub is_support: bool,
     pub support_colour: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub gem_families: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_lineage: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncraftable_gem: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub gem_tags: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -264,6 +297,9 @@ fn search_skills(
                 base_id: names.base_id(&set.effect_id).map(str::to_owned),
                 colour: set.support_colour,
                 allowed: set.allowed_skill_types.clone(),
+                gem_families: set.gem_families.clone(),
+                is_lineage: set.is_lineage,
+                uncraftable_gem: set.uncraftable_gem,
             },
         });
     }
@@ -302,6 +338,12 @@ fn search_passives(
             tags.push("ascendancy".into());
             tags.push(asc.clone());
         }
+        if node.is_blighted {
+            tags.push("anoint_only".into());
+        }
+        if node.is_free {
+            tags.push("free".into());
+        }
         if !matches_tags(&tags, required_tags) {
             continue;
         }
@@ -330,6 +372,11 @@ fn search_passives(
             detail: CatalogItemDetail::Passive {
                 graph_id: node.graph_id,
                 stats: node.stats.clone(),
+                unlock_constraint: node.unlock_constraint.clone(),
+                is_blighted: node.is_blighted,
+                is_free: node.is_free,
+                granted_passive_points: node.granted_passive_points,
+                weapon_passive_points: node.weapon_passive_points,
             },
         });
     }
@@ -345,7 +392,7 @@ fn search_bases(
 ) -> Vec<CatalogItem> {
     let mut matched = Vec::new();
     for base in &pack.base_items {
-        if base.name.trim().is_empty() || base.name.starts_with("[DNT") {
+        if base.hidden || base.name.trim().is_empty() || base.name.starts_with("[DNT") {
             continue;
         }
         if let Some(slot) = slot
@@ -388,6 +435,11 @@ fn search_bases(
                 armour: base
                     .armour
                     .map(|a| (a.armour, a.evasion, a.energy_shield, a.block)),
+                max_sockets: base.max_sockets,
+                req_str: base.req_str,
+                req_dex: base.req_dex,
+                req_int: base.req_int,
+                granted_skills: base.granted_skills.clone(),
             },
         });
     }
@@ -497,6 +549,9 @@ pub fn skill_detail(
         name: names.name(pack, locale, effect_id),
         is_support: set.is_support,
         support_colour: set.support_colour,
+        gem_families: set.gem_families.clone(),
+        is_lineage: set.is_lineage,
+        uncraftable_gem: set.uncraftable_gem,
         gem_tags: set.gem_tags.clone(),
         skill_types: set.skill_types.clone(),
         allowed_skill_types: set.allowed_skill_types.clone(),

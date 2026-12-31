@@ -7,6 +7,7 @@ import {
 } from "@ui-sdk/react/command";
 import { CheckIcon, PlusIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
+import { Badge } from "../../components/ui/Badge";
 import { boundedNumberProps, Input, NativeSelect } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
@@ -42,7 +43,10 @@ const PICKERS = {
   minion: ["skills.searchMinion", 20],
 } as const;
 
-type Option = Pick<UiSkillEntry, "id" | "name" | "base_id" | "types" | "allowed" | "excluded">;
+type Option = Pick<
+  UiSkillEntry,
+  "id" | "name" | "base_id" | "types" | "allowed" | "excluded" | "is_lineage" | "uncraftable_gem"
+>;
 
 function filterTagsForOption(item: Option, kind: keyof typeof PICKERS): Set<string> {
   if (item.types?.length) return new Set(item.types);
@@ -54,11 +58,13 @@ export function SkillPicker({
   kind,
   items,
   selected,
+  conflictingSupports,
   onPick,
 }: {
   kind: keyof typeof PICKERS;
   items?: readonly Option[];
   selected?: ReadonlySet<string>;
+  conflictingSupports?: ReadonlyMap<string, readonly string[]>;
   onPick: (id: string) => void;
 }) {
   const { t, locale } = useI18n();
@@ -123,6 +129,7 @@ export function SkillPicker({
       onQueryChange={setQuery}
       filter={false}
       onAction={(id) => {
+        if (kind === "support" && !selected?.has(id) && conflictingSupports?.has(id)) return;
         onPick(id);
         if (kind !== "buff") setQuery("");
       }}
@@ -184,21 +191,32 @@ export function SkillPicker({
               : "max-h-56 divide-y divide-border rounded-app-sm border border-border bg-bg",
         )}
       >
-        {results.map(({ item: { id, base_id, types }, label }) => {
+        {results.map(({ item: { id, base_id, types, is_lineage, uncraftable_gem }, label }) => {
           const picked = selected?.has(id);
+          const conflictOwners =
+            kind === "support" && !picked ? conflictingSupports?.get(id) : undefined;
+          const isFamilyBlocked = Boolean(conflictOwners?.length);
+          const conflictTitle = conflictOwners?.length
+            ? t("skills.sameFamilyConflictTitle", {
+                names: conflictOwners.map((cid) => localizeSkill(cid)).join(", "),
+              })
+            : undefined;
           return (
             <CommandItem
               key={id}
               value={id}
               label={label}
+              title={conflictTitle}
               aria-label={
                 picked && kind === "buff"
                   ? `${t("skills.remove")} · ${label}`
-                  : undefined
+                  : conflictTitle
+                    ? `${label} · ${conflictTitle}`
+                    : undefined
               }
-              disabled={picked && kind !== "buff"}
+              disabled={(picked && kind !== "buff") || isFamilyBlocked}
               className={cn(
-                "flex min-w-0 items-center gap-2 px-2.5 py-2 text-xs cursor-pointer hover:bg-surface-raised data-highlighted:bg-accent data-highlighted:text-accent-fg data-disabled:cursor-default data-disabled:opacity-50",
+                "flex min-w-0 items-center gap-2 px-2.5 py-2 text-xs cursor-pointer hover:bg-surface-raised data-highlighted:bg-accent data-highlighted:text-accent-fg data-disabled:cursor-default data-disabled:opacity-55",
                 (first || grid) &&
                   "rounded-app-sm border border-border bg-bg/60 data-highlighted:border-primary",
               )}
@@ -207,7 +225,19 @@ export function SkillPicker({
                 kind !== "buff" &&
                 icon(id, base_id, first ? 26 : 20)}
               <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{label}</span>
+                <span className="flex items-center gap-1.5 min-w-0">
+                  <span className="truncate font-medium">{label}</span>
+                  {kind === "support" && is_lineage ? (
+                    <Badge variant="primary" className="px-1.5 py-0 text-[0.625rem] shrink-0">
+                      {t("skills.lineageBadge")}
+                    </Badge>
+                  ) : null}
+                  {kind !== "support" && kind !== "minion" && uncraftable_gem ? (
+                    <Badge variant="outline" className="px-1.5 py-0 text-[0.625rem] shrink-0">
+                      {t("skills.uncraftableBadge")}
+                    </Badge>
+                  ) : null}
+                </span>
                 {first && types && (
                   <span className="block truncate text-[0.6875rem] text-muted">
                     {skillTags(types, locale, true)}
@@ -217,6 +247,10 @@ export function SkillPicker({
               {!first &&
                 (picked ? (
                   <CheckIcon className="size-3.5 shrink-0 text-positive" />
+                ) : isFamilyBlocked ? (
+                  <Badge variant="warning" className="px-1.5 py-0 text-[0.625rem] shrink-0">
+                    {t("skills.sameFamilyBadge")}
+                  </Badge>
                 ) : (
                   <PlusIcon className="size-3.5 shrink-0 text-primary" />
                 ))}

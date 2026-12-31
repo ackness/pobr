@@ -281,6 +281,7 @@ pub enum ScenarioVar {
     MarkedTargetEnemies,
     FrostBombPulses,
     SecondsSinceRodAttached,
+    SecondsSinceDrenched,
     SecondsSinceInsideManaTempest,
     SecondsSincePinnacleOfPower,
     SigilStages,

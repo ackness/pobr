@@ -536,6 +536,224 @@ pub fn inspect_build(
     }
 }
 
+fn diagnose_pack_rules(
+    build: &BuildSpec,
+    pack: &pobr_core::GamePack,
+    meta: Option<&BuildMeta>,
+    findings: &mut Vec<DiagnosticFinding>,
+) {
+    // 1. Duplicate support gem families within a skill group.
+    let check_group_families =
+        |supports: &[&str], group_id: Option<&str>, findings: &mut Vec<DiagnosticFinding>| {
+            let mut seen = BTreeMap::<&str, &str>::new();
+            let mut reported = BTreeSet::<(&str, &str)>::new();
+            for &sid in supports {
+                let Some(set) = pack.primary_skill_set(sid).filter(|s| s.is_support) else {
+                    continue;
+                };
+                for fam in &set.gem_families {
+                    if let Some(&first) = seen.get(fam.as_str()) {
+                        if first != set.effect_id
+                            && reported.insert((set.effect_id.as_str(), fam.as_str()))
+                        {
+                            findings.push(DiagnosticFinding {
+                                field: Some(fam.clone()),
+                                ..DiagnosticFinding::new(
+                                    Severity::Error,
+                                    "duplicate_support_family",
+                                    TargetRef::Skill {
+                                        skill_id: set.effect_id.clone(),
+                                        group_id: group_id.map(str::to_owned),
+                                    },
+                                )
+                            });
+                        }
+                    } else {
+                        seen.insert(fam.as_str(), set.effect_id.as_str());
+                    }
+                }
+            }
+        };
+
+    if let Some(m) = meta
+        && !m.skill_groups.is_empty()
+    {
+        for group in m.skill_groups.iter().filter(|g| g.enabled) {
+            let sups: Vec<&str> = group
+                .gems
+                .iter()
+                .filter(|g| g.enabled)
+                .map(|g| g.skill_id.as_str())
+                .collect();
+            check_group_families(&sups, Some(&group.id), findings);
+        }
+    } else {
+        let main_supports: Vec<&str> = build
+            .linked_supports
+            .iter()
+            .map(String::as_str)
+            .chain(build.supports.iter().map(|s| s.id.as_str()))
+            .collect();
+        check_group_families(&main_supports, None, findings);
+
+        let mut buff_groups = BTreeMap::<&str, Vec<&str>>::new();
+        for (bf, sup) in &build.active_buff_supports {
+            buff_groups
+                .entry(bf.as_str())
+                .or_default()
+                .push(sup.as_str());
+        }
+        for sups in buff_groups.values() {
+            check_group_families(sups, None, findings);
+        }
+    }
+
+    // 2. Duplicate Lineage support gems across skill groups (limited to 1 per character).
+    let mut lineage_counts = BTreeMap::<&str, (usize, Option<String>)>::new();
+    if let Some(m) = meta
+        && !m.skill_groups.is_empty()
+    {
+        for group in m.skill_groups.iter().filter(|g| g.enabled) {
+            for gem in group.gems.iter().filter(|g| g.enabled) {
+                if let Some(set) = pack
+                    .primary_skill_set(&gem.skill_id)
+                    .filter(|s| s.is_support && s.is_lineage)
+                {
+                    let entry = lineage_counts
+                        .entry(set.effect_id.as_str())
+                        .or_insert((0, Some(group.id.clone())));
+                    entry.0 += 1;
+                }
+            }
+        }
+    } else if !build.socketed_supports.is_empty() {
+        for sid in &build.socketed_supports {
+            if let Some(set) = pack
+                .primary_skill_set(sid)
+                .filter(|s| s.is_support && s.is_lineage)
+            {
+                lineage_counts
+                    .entry(set.effect_id.as_str())
+                    .or_insert((0, None))
+                    .0 += 1;
+            }
+        }
+    } else {
+        let main_id = build.skill_level.as_ref().map(|(id, _)| id.as_str());
+        let mut seen_pairs = BTreeSet::<(Option<&str>, &str)>::new();
+        for sid in &build.linked_supports {
+            if let Some(set) = pack
+                .primary_skill_set(sid)
+                .filter(|s| s.is_support && s.is_lineage)
+                && seen_pairs.insert((main_id, set.effect_id.as_str()))
+            {
+                lineage_counts
+                    .entry(set.effect_id.as_str())
+                    .or_insert((0, None))
+                    .0 += 1;
+            }
+        }
+        for (bf, sid) in &build.active_buff_supports {
+            if let Some(set) = pack
+                .primary_skill_set(sid)
+                .filter(|s| s.is_support && s.is_lineage)
+                && seen_pairs.insert((Some(bf.as_str()), set.effect_id.as_str()))
+            {
+                lineage_counts
+                    .entry(set.effect_id.as_str())
+                    .or_insert((0, None))
+                    .0 += 1;
+            }
+        }
+    }
+    for (effect_id, (count, group_id)) in lineage_counts {
+        if count > 1 {
+            findings.push(DiagnosticFinding {
+                count: Some(count),
+                ..DiagnosticFinding::new(
+                    Severity::Error,
+                    "duplicate_lineage_support",
+                    TargetRef::Skill {
+                        skill_id: effect_id.to_owned(),
+                        group_id,
+                    },
+                )
+            });
+        }
+    }
+
+    // 3. Unsatisfied passive unlock constraints or conflicting mutually-exclusive choices.
+    let allocated: BTreeSet<u32> = build.allocated_passives.iter().copied().collect();
+    let active_asc = crate::active_ascendancy(pack, build);
+    for &graph_id in &allocated {
+        let Some(node) = pack.passive(graph_id) else {
+            continue;
+        };
+        if !crate::unlock_constraint_satisfied(node, active_asc, &allocated) {
+            findings.push(DiagnosticFinding::new(
+                Severity::Error,
+                "unsatisfied_passive_unlock",
+                TargetRef::Passive { graph_id },
+            ));
+        }
+        if crate::multiple_choice_conflict(pack, node, &allocated) {
+            findings.push(DiagnosticFinding::new(
+                Severity::Error,
+                "conflicting_passive_choice",
+                TargetRef::Passive { graph_id },
+            ));
+        }
+    }
+
+    // 4. Inherent uncraftable item-granted skills whose granting base item is not equipped.
+    let equipped: BTreeSet<&str> = build
+        .equipped_bases
+        .iter()
+        .map(|(_, id)| id.as_str())
+        .collect();
+    let mut checked_skills = BTreeSet::<&str>::new();
+    let active_skills = build
+        .skill_level
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .chain(build.active_buffs.iter().map(|(id, _)| id.as_str()));
+    for skill_id in active_skills {
+        if !checked_skills.insert(skill_id) {
+            continue;
+        }
+        let Some(grant) = pack
+            .item_granted_skills
+            .get(skill_id)
+            .filter(|g| !g.base_items.is_empty())
+        else {
+            continue;
+        };
+        if !pack
+            .primary_skill_set(skill_id)
+            .is_some_and(|s| s.uncraftable_gem)
+        {
+            continue;
+        }
+        if !grant
+            .base_items
+            .iter()
+            .any(|base| equipped.contains(base.as_str()))
+        {
+            findings.push(DiagnosticFinding {
+                field: grant.base_items.first().cloned(),
+                ..DiagnosticFinding::new(
+                    Severity::Warn,
+                    "missing_skill_granting_base",
+                    TargetRef::Skill {
+                        skill_id: skill_id.to_owned(),
+                        group_id: None,
+                    },
+                )
+            });
+        }
+    }
+}
+
 pub fn diagnose_build(
     session: &Session,
     meta: Option<&BuildMeta>,
@@ -557,6 +775,10 @@ pub fn diagnose_build(
                 group_id: None,
             },
         ));
+    }
+
+    if let Some(pack) = session.pack() {
+        diagnose_pack_rules(build, pack, meta, &mut findings);
     }
 
     for (metric, code, target) in [

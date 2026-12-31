@@ -621,7 +621,9 @@ pub(super) fn evaluate_minion(
         ((base_crit_pct.max(0.) * mv.mult(ModKey::CritChance, base_ctx) + weakness) / 100.)
             .clamp(0., 1.)
     };
-    let crit_mult = (1.0 + mv.eval(ModKey::CritMult, base_ctx, 100.0 + local_cm) / 100.0).max(1.0);
+    let crit_mult = (1.0
+        + (mv.eval(ModKey::CritMult, base_ctx, 100.0 + local_cm) + snap.mark.crit_mult) / 100.0)
+        .max(1.0);
     let (mut dealt, ..) = super::hit::DamageTaken::new(
         crit_chance,
         crit_mult,

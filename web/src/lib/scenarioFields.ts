@@ -549,6 +549,7 @@ const variables = {
   sacrificial_flames: ["Sacrificial Flames before use (0–3)", "使用前的奉献之焰层数（0–3）", "使用前的獻祭之火層數（0–3）", { max: 3 }],
   frost_bomb_pulses: ["Frost Bomb pulses after initial Exposure", "寒霜爆初始曝露后的脉冲数", "寒霜爆初始曝曬後的脈衝數", count],
   seconds_since_rod_attached: ["Seconds since Electrocuting Arrow attached", "电殛箭附着后经过的秒数", "電極箭矢附著後經過的秒數"],
+  seconds_since_drenched: ["Seconds since enemy Drenched by Thunderstorm", "雷暴施加潮湿后经过的秒数", "雷暴施加潮濕後經過的秒數"],
   seconds_since_inside_mana_tempest: ["Seconds since leaving Mana Tempest (0 inside)", "离开魔力风暴后的秒数（场内填 0）", "離開魔力暴風後的秒數（範圍內填 0）"],
   seconds_since_pinnacle_of_power: ["Seconds since using Pinnacle of Power", "施放力量巅峰后经过的秒数", "施放力量巔峰後經過的秒數"],
   sigil_stages: ["Sigil of Power stages while inside", "威能法印内当前阶段数", "咒符之力範圍內的當前階段數"],

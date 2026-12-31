@@ -114,7 +114,7 @@ export function replaceJewel(
   const uniqueRadius = build.unique_radius_jewel_sockets?.includes(node) ?? false;
   const prevItem = previous ? stage.vaultItems?.find((entry) => entry.id === previous) : undefined;
   const packetPrefixes = packets
-    .map((p) => p.instance_id.match(/^(wg_tree_jewel:\d+):(?:local|global)$/)?.[1])
+    .map((p) => p.instance_id.match(/^(wg_tree_jewel:\d+):(?:local|global|meta)$/)?.[1])
     .filter((prefix): prefix is string => Boolean(prefix));
   const belongs = ({ instance_id: key }: UnsupportedEntry) =>
     packets.some((p) => p.instance_id === key) ||

@@ -8,7 +8,12 @@ pub mod dossier;
 mod rank;
 pub mod tree;
 
-use pobr_core::{BuildPatch, CoverageGate, MetricId, Session, SupportSpec};
+use std::collections::BTreeSet;
+
+use pobr_core::{
+    BuildPatch, BuildSpec, CoverageGate, GamePack, MetricId, PassiveNodeRecord, Session,
+    SupportSpec,
+};
 use serde::{Deserialize, Serialize};
 
 pub use catalog::{
@@ -44,6 +49,150 @@ impl From<SupportSpec> for SupportCandidate {
     }
 }
 
+pub(crate) fn active_ascendancy<'a>(pack: &'a GamePack, build: &BuildSpec) -> Option<&'a str> {
+    build
+        .allocated_passives
+        .iter()
+        .filter_map(|&id| pack.passive(id))
+        .find_map(|node| node.ascendancy.as_deref())
+}
+
+pub(crate) fn unlock_constraint_satisfied(
+    node: &PassiveNodeRecord,
+    active_asc: Option<&str>,
+    allocated: &BTreeSet<u32>,
+) -> bool {
+    let Some(uc) = &node.unlock_constraint else {
+        return true;
+    };
+    let asc_ok = uc
+        .ascendancy
+        .as_deref()
+        .is_none_or(|req| active_asc == Some(req));
+    asc_ok && uc.nodes.iter().all(|id| allocated.contains(id))
+}
+
+pub(crate) fn multiple_choice_conflict(
+    pack: &GamePack,
+    node: &PassiveNodeRecord,
+    allocated: &BTreeSet<u32>,
+) -> bool {
+    let Some(parent) = node.multiple_choice_parent else {
+        return false;
+    };
+    allocated.iter().any(|&other_id| {
+        other_id != node.graph_id
+            && pack
+                .passive(other_id)
+                .is_some_and(|other| other.multiple_choice_parent == Some(parent))
+    })
+}
+
+fn target_linked_supports<'a>(
+    pack: &'a GamePack,
+    build: &BuildSpec,
+    buffs: &[String],
+) -> Vec<&'a pobr_core::SkillStatSetRecord> {
+    let mut out = Vec::new();
+    let mut seen = BTreeSet::new();
+    let mut add = |id: &str| {
+        if let Some(set) = pack.primary_skill_set(id).filter(|s| s.is_support)
+            && seen.insert(set.effect_id.as_str())
+        {
+            out.push(set);
+        }
+    };
+    let main_id = build.skill_level.as_ref().map(|(id, _)| id.as_str());
+    if buffs.is_empty() {
+        for id in &build.linked_supports {
+            add(id);
+        }
+        for sup in &build.supports {
+            add(&sup.id);
+        }
+        if let Some(main) = main_id
+            && pack
+                .primary_skill_set(main)
+                .is_some_and(pobr_core::SkillStatSetRecord::projects_buff)
+        {
+            for (bf, sup) in &build.active_buff_supports {
+                if bf == main {
+                    add(sup);
+                }
+            }
+        }
+    } else {
+        for bf in buffs {
+            for (b, sup) in &build.active_buff_supports {
+                if b == bf {
+                    add(sup);
+                }
+            }
+            if main_id == Some(bf.as_str()) {
+                for id in &build.linked_supports {
+                    add(id);
+                }
+            }
+        }
+    }
+    out
+}
+
+fn conflicts_with_linked_family(
+    session: &Session,
+    candidate_id: &str,
+    buffs: &[String],
+    allow_same_id: bool,
+) -> bool {
+    let Some(pack) = session.pack() else {
+        return false;
+    };
+    let Some(set) = pack
+        .primary_skill_set(candidate_id)
+        .filter(|s| s.is_support && !s.gem_families.is_empty())
+    else {
+        return false;
+    };
+    target_linked_supports(pack, session.build(), buffs)
+        .into_iter()
+        .filter(|existing| !allow_same_id || existing.effect_id != set.effect_id)
+        .any(|existing| {
+            existing
+                .gem_families
+                .iter()
+                .any(|fam| set.gem_families.contains(fam))
+        })
+}
+
+fn conflicts_with_socketed_lineage(session: &Session, candidate_id: &str) -> bool {
+    let Some(pack) = session.pack() else {
+        return false;
+    };
+    let Some(set) = pack
+        .primary_skill_set(candidate_id)
+        .filter(|s| s.is_support && s.is_lineage)
+    else {
+        return false;
+    };
+    let build = session.build();
+    let matches_candidate = |id: &str| {
+        pack.primary_skill_set(id)
+            .is_some_and(|s| s.is_support && s.effect_id == set.effect_id)
+    };
+    if !build.socketed_supports.is_empty() {
+        return build
+            .socketed_supports
+            .iter()
+            .any(|id| matches_candidate(id));
+    }
+    build.linked_supports.iter().any(|id| matches_candidate(id))
+        || build
+            .active_buff_supports
+            .iter()
+            .any(|(_, id)| matches_candidate(id))
+        || build.supports.iter().any(|s| matches_candidate(&s.id))
+}
+
 pub fn rank_supports(
     session: &Session,
     candidates: &[impl Clone + Into<SupportCandidate>],
@@ -53,14 +202,21 @@ pub fn rank_supports(
     let items: Vec<_> = candidates
         .iter()
         .cloned()
-        .map(|candidate| match candidate.into() {
+        .filter_map(|candidate| match candidate.into() {
             SupportCandidate::Packet(support) => {
-                (support.id.clone(), vec![BuildPatch::AddSupport { support }])
+                (!conflicts_with_linked_family(session, &support.id, &[], true))
+                    .then(|| (support.id.clone(), vec![BuildPatch::AddSupport { support }]))
             }
-            SupportCandidate::Gem { gem, buffs } => (
-                gem.clone(),
-                vec![BuildPatch::LinkSupport { id: gem, buffs }],
-            ),
+            SupportCandidate::Gem { gem, buffs } => {
+                (!conflicts_with_linked_family(session, &gem, &buffs, false)
+                    && !conflicts_with_socketed_lineage(session, &gem))
+                .then(|| {
+                    (
+                        gem.clone(),
+                        vec![BuildPatch::LinkSupport { id: gem, buffs }],
+                    )
+                })
+            }
         })
         .collect();
     rank_candidates(session, &items, metric, top_k)

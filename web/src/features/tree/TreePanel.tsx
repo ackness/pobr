@@ -51,6 +51,7 @@ import { AllocatedStatsModal } from "./AllocatedStatsModal";
 import type { RadiusHighlight } from "./JewelCoverage";
 import { useSocketedJewels } from "./JewelEditor";
 import type { PowerScanMode } from "./NodePowerPanel";
+import { summarizePassivePoints } from "./nodeConstraints";
 import { TreeHoverTooltip } from "./TreeHoverTooltip";
 import { TreeButton, type TreePreview } from "./TreeOptimizer";
 import {
@@ -372,7 +373,16 @@ export function TreePanel() {
     return { rewards, attrNodes, attributes, attributeFor, sockets };
   }, [allocated, catalog, build.passive_attribute_choices, filledSockets, t]);
   const { rewards, attrNodes, attributes, attributeFor, sockets } = selection;
-  const treeCount = allocated.size - rewards.length;
+  const pointSummary = useMemo(
+    () => summarizePassivePoints(allocated, catalog),
+    [allocated, catalog],
+  );
+  const treeCount = pointSummary.totalSpent;
+  const hasAllocatedNodes = allocated.size - rewards.length > 0;
+  const hasPointBonuses =
+    pointSummary.freeNodes > 0 ||
+    pointSummary.grantedPassivePoints > 0 ||
+    pointSummary.weaponPassivePoints > 0;
   const socketLabels = useMemo(
     () =>
       catalog
@@ -1061,7 +1071,7 @@ export function TreePanel() {
               title={t("tree.allocatedStatsBtn")}
               icon={SigmaIcon}
               variant={statsModalOpen ? "secondary" : "ghost"}
-              disabled={treeCount === 0}
+              disabled={!hasAllocatedNodes}
               onClick={() => setStatsModalOpen(true)}
             >
               <span className="@max-xl:sr-only">{t("tree.allocatedStatsShort")}</span>
@@ -1118,6 +1128,8 @@ export function TreePanel() {
             isAllocated={allocated.has(hover.node.id)}
             isBridge={bridgesSet.has(hover.node.id)}
             isProtected={activeProtectedSet.has(hover.node.id)}
+            allocated={allocated}
+            activeAscId={activeAscId}
             jewelMissingText={hoveredJewel === null}
             socketLabel={socketLabels.get(hover.node.id)}
             localizePassive={localizePassive}
@@ -1146,10 +1158,39 @@ export function TreePanel() {
         />
 
         <div className={cn(toolbar, "bottom-2")}>
-          <div className={cn(controls, "gap-2 p-1 text-xs max-w-full")}>
-            <Badge variant="primary">
+          <div className={cn(controls, "gap-2 p-1 text-xs max-w-full flex-wrap")}>
+            <Badge
+              variant="primary"
+              className="tabular-nums"
+              title={
+                hasPointBonuses
+                  ? t("tree.pointsBreakdownTitle", {
+                      normal: pointSummary.normalPoints,
+                      asc: pointSummary.ascendancyPoints,
+                      free: pointSummary.freeNodes,
+                      granted: pointSummary.grantedPassivePoints,
+                      weapon: pointSummary.weaponPassivePoints,
+                    })
+                  : undefined
+              }
+            >
               {t("tree.allocatedCount", { count: treeCount })}
             </Badge>
+            {pointSummary.freeNodes > 0 ? (
+              <Badge variant="positive" className="tabular-nums">
+                {t("tree.pointsFreeShort", { count: pointSummary.freeNodes })}
+              </Badge>
+            ) : null}
+            {pointSummary.grantedPassivePoints > 0 ? (
+              <Badge variant="positive" className="tabular-nums">
+                {t("tree.pointsGrantedShort", { count: pointSummary.grantedPassivePoints })}
+              </Badge>
+            ) : null}
+            {pointSummary.weaponPassivePoints > 0 ? (
+              <Badge variant="outline" className="tabular-nums">
+                {t("tree.pointsWeaponShort", { count: pointSummary.weaponPassivePoints })}
+              </Badge>
+            ) : null}
             {activeProtectedSet.size > 0 ? (
               <PlainButton
                 onClick={() => {
@@ -1199,7 +1240,7 @@ export function TreePanel() {
                 onClick={() => setCameraCmd({ kind })}
               />
             ))}
-            {treeCount > 0 ? (
+            {hasAllocatedNodes ? (
               <TreeButton icon={Trash2Icon} variant="danger" onClick={() => setPassiveNodes(rewards)}>
                 {t("tree.clearAll")}
               </TreeButton>

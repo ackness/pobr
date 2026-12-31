@@ -1032,6 +1032,12 @@ pub(crate) fn packet_item_owner(id: &str) -> Option<&str> {
         return (!idx.is_empty() && !inv.is_empty() && !suffix.is_empty())
             .then(|| &id[.."wg_item:".len() + idx.len() + 1 + inv.len()]);
     }
+    if let Some(rest) = id.strip_prefix("wg_gear_jewel:") {
+        let (idx, after_idx) = rest.split_once(':')?;
+        let (si, suffix) = after_idx.split_once(':')?;
+        return (!idx.is_empty() && !si.is_empty() && !suffix.is_empty())
+            .then(|| &id[.."wg_gear_jewel:".len() + idx.len() + 1 + si.len()]);
+    }
     if id.starts_with("ui_slot:") {
         let owner = id
             .strip_suffix("_rune")

@@ -5,7 +5,7 @@ use crate::{ConditionKey as C, DamageType as D, ScenarioVar as V};
 pub(super) const GROUND: &str = "support_trigger_shocked_ground_on_mark_activate";
 const DURATION: &str = "base_secondary_skill_effect_duration";
 const LIMIT: &str = "number_of_marks_allowed_per_type";
-use pobr_data_model::skills::{FREEZING_MARK, VOLTAIC_MARK, WOLF_MARK as PER_ENEMY};
+use pobr_data_model::skills::{FREEZING_MARK, SNIPERS_MARK, VOLTAIC_MARK, WOLF_MARK as PER_ENEMY};
 const CAP: &str = "skill_wolf_mark_damage_taken_+%_cap";
 #[rustfmt::skip]
 const MARKS: [(&str, &str, D, V); 2] = [
@@ -18,6 +18,7 @@ pub(crate) struct Mark {
     pub leech: [f64; 2],
     pub armour_break: f64,
     pub taken: f64,
+    pub crit_mult: f64,
     pub freeze: f64,
     pub electrocute: f64,
     retained: bool,
@@ -52,6 +53,9 @@ enum Effect {
         per: f64,
         cap: f64,
     },
+    Sniper {
+        crit_mult: f64,
+    },
 }
 
 pub(super) struct Activation {
@@ -64,10 +68,11 @@ impl Activation {
         self.ground.is_some()
     }
 
-    pub(super) fn relevant_var(&self) -> V {
+    pub(super) fn relevant_var(&self) -> Option<V> {
         match self.effect {
-            Effect::Elemental { clock, .. } => clock,
-            Effect::Predator { .. } => V::MarkedTargetEnemies,
+            Effect::Elemental { clock, .. } => Some(clock),
+            Effect::Predator { .. } => Some(V::MarkedTargetEnemies),
+            Effect::Sniper { .. } => None,
         }
     }
 
@@ -97,6 +102,9 @@ impl Activation {
                 stats.remove(id);
             }
             Effect::Predator { per, cap }
+        } else if let Some(&crit_mult) = stats.get(SNIPERS_MARK).filter(|&&v| v > 0.) {
+            stats.remove(SNIPERS_MARK);
+            Effect::Sniper { crit_mult }
         } else {
             let (gain, buildup, kind, clock) =
                 MARKS.into_iter().find(|&(id, ..)| stats.contains_key(id))?;
@@ -154,6 +162,11 @@ impl BuffInput {
                     mark.taken = ((per * n).min(cap) * scale).trunc();
                 }
                 row.insert("mark_damage_taken_pct".into(), mark.taken);
+            }
+            Effect::Sniper { crit_mult } => {
+                let scaled = (crit_mult * scale).trunc();
+                mark.crit_mult = scaled;
+                row.insert("mark_crit_mult_pct".into(), scaled);
             }
             Effect::Elemental {
                 clock,

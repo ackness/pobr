@@ -759,11 +759,24 @@ fn check_equipment(pack: &Arc<GamePack>) {
 
 fn check_lightning_passives(pack: &Arc<GamePack>) {
     // Elemental and lightning skill speed must leave per-element damage isolated.
+    // Oracle-gated node 3544 (`Druid1` + 5571) is excluded until unlocked.
     let bolt = open(pack, skill(BOLT, &[]));
-    let speed = rank_passives(&bolt, &[3544, 13738], CombinedDps, 5);
+    let speed = rank_passives(&bolt, &[3544, 8821, 13738], CombinedDps, 5);
     assert!(speed.baseline_complete && speed.incomplete.is_empty());
+    assert_eq!(speed.ranked.len(), 2);
     assert_after(&speed.ranked[0], "13738", 422.94, 1e-4);
-    assert_after(&speed.ranked[1], "3544", 402.5, 1e-4);
+    assert_after(&speed.ranked[1], "8821", 392.0, 1e-4);
+
+    let oracle = open(
+        pack,
+        BuildSpec {
+            allocated_passives: vec![5571],
+            ..skill(BOLT, &[])
+        },
+    );
+    let unlocked = rank_passives(&oracle, &[3544], CombinedDps, 5);
+    assert_eq!(unlocked.ranked.len(), 1);
+    assert_after(&unlocked.ranked[0], "3544", 402.5, 1e-4);
     let both = open(
         pack,
         BuildSpec {
