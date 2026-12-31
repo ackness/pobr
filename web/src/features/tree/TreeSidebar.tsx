@@ -40,6 +40,7 @@ import {
 import { JewelCoverage, type RadiusHighlight } from "./JewelCoverage";
 import { JewelEditor } from "./JewelEditor";
 import { NodePowerPanel, type PowerScanMode } from "./NodePowerPanel";
+import { AnointRecipe, PassiveNodeFlags } from "./TreeHoverTooltip";
 import { TreeOptimizer, type TreePreview } from "./TreeOptimizer";
 
 export const SIDEBAR_TABS = [
@@ -137,7 +138,7 @@ function AllocatedSummary({
   toggleProtectedNode: (id: number) => void;
 }) {
   const { t } = useI18n();
-  const { catalog, localizePassive, translateMod, stageAnnotations } = useBuild();
+  const { catalog, activeAsc, localizePassive, translateMod, stageAnnotations } = useBuild();
 
   const groups = useMemo(() => {
     const keystones: UiPassiveNode[] = [];
@@ -209,7 +210,7 @@ function AllocatedSummary({
                   >
                     <PlainButton
                       onClick={() => focusNode(node.id)}
-                      className="min-w-0 flex-1 text-left cursor-pointer space-y-0.5"
+                      className="min-w-0 flex-1 text-left cursor-pointer space-y-1"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-fg truncate">
@@ -219,6 +220,8 @@ function AllocatedSummary({
                           #{node.id}
                         </Badge>
                       </div>
+                      <PassiveNodeFlags node={node} activeAscId={activeAsc?.id} allocated={allocated} />
+                      <AnointRecipe node={node} className="text-[0.625rem]" />
                       {showStats && node.stats?.length ? (
                         <ul className="p-0 list-none space-y-0.5 text-[0.6875rem] text-muted">
                           {node.stats.slice(0, 4).map((line) => (

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { LoaderCircleIcon, SparklesIcon } from "lucide-react";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { boundedNumberProps, Input, NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
@@ -8,6 +9,7 @@ import { AffixPicker } from "./AffixPicker";
 import { RunePicker } from "./RunePicker";
 import { ImpactSummary } from "./EquipmentImpact";
 import { ItemDecode, useEquipItem, useItemDecode } from "./ItemDecode";
+import { baseAttributeReqs, computeSocketCap } from "./baseItemHelpers";
 import { evaluateEquipment, findItemBase, fitsSlot } from "../../engine/equipment";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import {
@@ -50,7 +52,7 @@ export function ItemEditor({
 }: ItemEditorProps) {
   const { t, locale } = useI18n();
   const engine = useBuild();
-  const { build, catalog, localizeBase, translateName, evalBatch, evalSpec } = engine;
+  const { build, catalog, localizeBase, localizeSkill, translateName, evalBatch, evalSpec } = engine;
   const equip = useEquipItem();
 
   const initLines = useMemo(() => extractRawLines(initialMeta), [initialMeta]);
@@ -70,6 +72,21 @@ export function ItemEditor({
   const [runes, setRunes] = useState<string[]>(initialMeta.runes ?? []);
   const [implicits, setImplicits] = useState<string[]>(initLines.imp);
   const [explicits, setExplicits] = useState<string[]>(initLines.exp);
+
+  const selectedBase = useMemo(
+    () => (baseId ? catalog?.baseById.get(baseId) : undefined),
+    [catalog, baseId],
+  );
+  const socketCap = useMemo(
+    () => computeSocketCap(selectedBase, corrupted, runes.length, socketCount),
+    [selectedBase, corrupted, runes.length, socketCount],
+  );
+  const socketOptions = useMemo(
+    () => Array.from({ length: socketCap.effectiveMax + 1 }, (_, n) => n),
+    [socketCap.effectiveMax],
+  );
+  const baseAttrReqs = useMemo(() => baseAttributeReqs(selectedBase), [selectedBase]);
+  const baseGrantedSkills = selectedBase?.granted_skills ?? [];
 
   const [showRawEn, setShowRawEn] = useState(false);
   const hasCjkItem = /[\u4e00-\u9fff]/.test([title, baseName, ...implicits, ...explicits].join("\n"));
@@ -191,6 +208,55 @@ export function ItemEditor({
             {t("trade.skipped", { count: 1 })}
           </p>
         )}
+        {(baseAttrReqs.length > 0 || baseGrantedSkills.length > 0) && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-app-sm border border-border/80 bg-bg/45 px-2.5 py-1.5 text-[0.6875rem]">
+            {baseAttrReqs.length > 0 ? (
+              <div className="inline-flex flex-wrap items-center gap-1.5 mr-1">
+                <span className="text-muted">{t("items.baseReqsLabel")}:</span>
+                {baseAttrReqs.map(({ code, value }) => (
+                  <span
+                    key={code}
+                    className="font-medium tabular-nums"
+                    style={{
+                      color:
+                        code === "str"
+                          ? "var(--color-str)"
+                          : code === "dex"
+                            ? "var(--color-dex)"
+                            : "var(--color-int)",
+                    }}
+                  >
+                    {t(`attr.${code}Short` as TranslationKey)} {value}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            {baseGrantedSkills.length > 0 ? (
+              <div className="inline-flex flex-wrap items-center gap-1">
+                <span className="text-muted">{t("items.grantedSkillLabel")}:</span>
+                {baseGrantedSkills.slice(0, 3).map((skillId) => (
+                  <Badge key={skillId} variant="primary" className="px-1.5 py-0 text-[0.625rem]">
+                    {localizeSkill(skillId)}
+                  </Badge>
+                ))}
+                {baseGrantedSkills.length > 3 ? (
+                  <Badge
+                    variant="outline"
+                    title={baseGrantedSkills.map((id) => localizeSkill(id)).join(", ")}
+                    className="px-1.5 py-0 text-[0.625rem]"
+                  >
+                    {t("items.moreSkillsCount", { count: baseGrantedSkills.length - 3 })}
+                  </Badge>
+                ) : null}
+                {selectedBase?.no_reservation_grants ? (
+                  <Badge variant="positive" className="px-1.5 py-0 text-[0.625rem]">
+                    {t("items.noReservationBadge")}
+                  </Badge>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        )}
         {/* iLvl + Quality + Sockets + Corrupted (clean horizontal wrapping, never vertical char stacking) */}
         <div className="flex flex-wrap items-end gap-2.5">
           <label className="flex flex-col gap-1 text-xs text-muted flex-1 min-w-[5rem]">
@@ -204,10 +270,11 @@ export function ItemEditor({
           <label className="flex flex-col gap-1 text-xs text-muted flex-1 min-w-[5rem]">
             <span className="whitespace-nowrap">{t("items.socketsLabel")}</span>
             <NativeSelect
-              value={socketCount}
+              disabled={!socketCap.canSocket}
+              value={Math.min(socketCount, socketCap.effectiveMax)}
               onValueChange={(value) => setSocketCount(Number(value) || 0)}
             >
-              {[0, 1, 2, 3].map((n) => (
+              {socketOptions.map((n) => (
                 <option key={n} value={n} disabled={n < runes.length}>
                   {n}
                 </option>
@@ -228,6 +295,7 @@ export function ItemEditor({
         <RunePicker
           baseId={baseId}
           slotId={slotId}
+          maxSockets={socketCap.effectiveMax}
           runes={runes}
           setRunes={setRunes}
           setImplicits={setImplicits}
