@@ -463,6 +463,7 @@ test("Coverage reason labels resolve to non-empty trilingual text", () => {
     "two_handed_weapon_offhand",
     "two_handed_weapon_in_off_hand",
     "quiver_requires_bow",
+    "unallocatable_passive",
   ]) {
     const labels = REASON_LABELS[key];
     expect(labels, key).toBeDefined();

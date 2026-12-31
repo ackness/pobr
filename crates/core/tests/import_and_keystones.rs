@@ -12109,3 +12109,83 @@ fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
     let rep_clean = checked(data.eval(b_clean, &[CombinedDps, MaxLife]));
     assert!(rep_clean.buff_stats.contains_key("HeraldOfAshPlayer"));
 }
+
+#[test]
+fn decorative_mastery_markers_cannot_be_allocated_or_counted_by_radius_jewels() {
+    let data = imports();
+    const SOCKET: u32 = 50864;
+    const CURSE_MASTERY: u32 = 50540;
+    const REAL_SMALL: u32 = 18856;
+    const WITCH_START: u32 = 54447;
+    const QUEST_REWARD: u32 = 7855;
+    const ESTEEMED_MENTOR: u32 = 52006;
+    const CHAYULA_TEACHINGS: u32 = 41076;
+
+    // Baseline: socket 50864 with a full-tree radius jewel granting +5 Life per small passive.
+    let make = |passives: Vec<u32>| BuildSpec {
+        base_life: 1000.0,
+        allocated_passives: passives,
+        radius_jewel_grants: vec![(SOCKET, u16::MAX, false, "base_maximum_life".into(), 5.0)],
+        ..Default::default()
+    };
+    let baseline = checked(data.eval(make(vec![SOCKET]), &[MaxLife]));
+    // Positive control: a real allocated small passive inside the radius adds +5 Life.
+    let with_real_small = checked(data.eval(make(vec![SOCKET, REAL_SMALL]), &[MaxLife]));
+    approx(
+        with_real_small.metrics[&MaxLife] - baseline.metrics[&MaxLife],
+        5.0,
+    );
+
+    // Allocating a decorative mastery marker (even duplicated) fails closed once and
+    // must never increment radius-jewel small-passive grants.
+    let with_mastery = data.eval(make(vec![SOCKET, CURSE_MASTERY, CURSE_MASTERY]), &[MaxLife]);
+    assert_reason(&with_mastery, "unallocatable_passive");
+    assert_eq!(
+        with_mastery
+            .coverage_gate
+            .unsupported
+            .iter()
+            .filter(|u| u.reason == "unallocatable_passive")
+            .count(),
+        1
+    );
+    approx(with_mastery.metrics[&MaxLife], baseline.metrics[&MaxLife]);
+
+    // Decorative mastery markers in jewel anoints or variant overrides (source or target) fail closed.
+    let mut bad_anoint = make(vec![SOCKET]);
+    bad_anoint
+        .socketed_jewel_anoints
+        .push((SOCKET, vec![CURSE_MASTERY]));
+    assert_reason(&data.eval(bad_anoint, &[MaxLife]), "unallocatable_passive");
+
+    let mut bad_target_override = make(vec![SOCKET, REAL_SMALL]);
+    bad_target_override
+        .passive_variant_overrides
+        .push((REAL_SMALL, CURSE_MASTERY));
+    assert_reason(
+        &data.eval(bad_target_override, &[MaxLife]),
+        "unallocatable_passive",
+    );
+
+    // Forged variant override on a decorative source node must not grant its target's tree skill.
+    let mut bad_skill_override = make(vec![SOCKET, CURSE_MASTERY]);
+    bad_skill_override
+        .passive_variant_overrides
+        .push((CURSE_MASTERY, CHAYULA_TEACHINGS));
+    bad_skill_override.skill_level = Some(level_20("ChayulaCloneBodySwapPlayer"));
+    bad_skill_override
+        .skill_nodes
+        .insert("ChayulaCloneBodySwapPlayer".into(), CURSE_MASTERY);
+    let skill_rep = data.eval(bad_skill_override, &[CombinedDps]);
+    assert_reason(&skill_rep, "unallocatable_passive");
+    assert_reason(&skill_rep, "invalid_skill_grant");
+    approx(skill_rep.metrics[&CombinedDps], 0.0);
+
+    // Real statless nodes (class start, quest reward, skill-granting ascendancy notable,
+    // jewel socket) stay legal, and class starts never count as radius-jewel small passives.
+    let legal = checked(data.eval(
+        make(vec![SOCKET, WITCH_START, QUEST_REWARD, ESTEEMED_MENTOR]),
+        &[MaxLife],
+    ));
+    approx(legal.metrics[&MaxLife], baseline.metrics[&MaxLife]);
+}

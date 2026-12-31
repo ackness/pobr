@@ -738,6 +738,18 @@ pub fn import_wegame_json(
         let Ok(gid) = gid_str.parse::<u32>() else {
             continue;
         };
+        if pack
+            .passive(gid)
+            .is_some_and(crate::is_decorative_mastery_passive)
+        {
+            import.unsupported.log(
+                format!("wg_override:{gid}"),
+                format!("passive_graph_id:{gid}"),
+                f64::from(gid),
+                "unallocatable_passive",
+            );
+            continue;
+        }
         let ov_name = clean_wegame_text(str_field(ov, "name"));
         let attr_choice = match ov_name.as_str() {
             "力量" | "Strength" => Some("str"),

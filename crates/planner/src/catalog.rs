@@ -283,6 +283,8 @@ fn search_passives(
             || node.id.starts_with("QuestFlagRewardPassive")
             || node.name.trim().is_empty()
             || node.name.starts_with("[DNT")
+            || pobr_core::is_class_start_passive(node)
+            || pobr_core::is_decorative_mastery_passive(node)
         {
             continue;
         }
