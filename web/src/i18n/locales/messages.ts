@@ -3745,6 +3745,55 @@ export const messages = {
   "tree.statCat.minions": ["Minions & Totems", "召唤物与图腾", "召喚物與圖騰"],
   "tree.statCat.utility": ["Utility & Other", "功能与其他", "功能與其他"],
   "tree.anointRecipe": ["Anoint", "涂油配方", "塗油配方"],
+  // Trade userscript dialog
+  "tradePage.scriptBtn": ["Market script", "市集脚本", "市集腳本"],
+  "tradePage.scriptDrawerLink": ["One-click copy from market?", "从市集一键复制？", "從市集一鍵複製？"],
+  "tradePage.scriptTitle": ["Market Copy Userscript", "市集装备一键复制脚本", "市集裝備一鍵複製腳本"],
+  "tradePage.scriptDesc": [
+    "Adds a “Copy for PoBR” button beside each official CN or International PoE2 trade listing, keeping requirements, runes, and all modifier groups.",
+    "在国服或国际服 PoE2 官方市集的每件商品旁添加「复制到 PoBR」，完整保留需求、符文、隐式与全部词缀。",
+    "在國服或國際服 PoE2 官方市集的每件商品旁加上「複製到 PoBR」，完整保留需求、符文、隱式與全部詞綴。",
+  ],
+  "tradePage.scriptInstall": ["Install script (.user.js)", "安装脚本 (.user.js)", "安裝腳本 (.user.js)"],
+  "tradePage.scriptCopy": ["Copy script", "复制脚本源码", "複製腳本原始碼"],
+  "tradePage.scriptCopied": ["Copied", "已复制源码", "已複製原始碼"],
+  "tradePage.scriptOpenMarket": ["Open official market", "前往官方市集", "前往官方市集"],
+  "tradePage.scriptLoadError": [
+    "Could not load the script file. Refresh and try again.",
+    "脚本文件读取失败，请刷新后重试。",
+    "腳本檔案讀取失敗，請重新整理後重試。",
+  ],
+  "tradePage.scriptStep1Title": ["Install a userscript manager", "安装浏览器脚本管理器", "安裝瀏覽器腳本管理器"],
+  "tradePage.scriptStep1Body": [
+    "Install an extension such as",
+    "在浏览器中先安装扩展，推荐使用",
+    "在瀏覽器中先安裝擴充功能，推薦使用",
+  ],
+  "tradePage.scriptStep2Title": ["Add the PoBR copy script", "安装或粘贴 PoBR 复制脚本", "安裝或貼上 PoBR 複製腳本"],
+  "tradePage.scriptStep2Body": [
+    "Click “Install script” above and confirm. If the browser displays plain text instead, click “Copy script” and paste it into a new script in your extension.",
+    "点击上方「安装脚本」并确认。若浏览器直接打开了源码，请点「复制脚本源码」后在扩展中新建脚本粘贴保存。",
+    "點擊上方「安裝腳本」並確認。若瀏覽器直接顯示原始碼，請點「複製腳本原始碼」後在擴充功能中新增腳本貼上儲存。",
+  ],
+  "tradePage.scriptStep3Title": ["Copy from trade and paste here", "在市集点击复制，回到这里粘贴", "在市集點擊複製，回到這裡貼上"],
+  "tradePage.scriptStep3Body": [
+    "Reload your official PoE2 market search, click “Copy for PoBR” on a listing, then open “Check an item” here and paste to inspect exact gains.",
+    "刷新国服或国际服市集搜索页，点击商品旁的「复制到 PoBR」，回到本页打开「检查装备」粘贴即可试穿对比。",
+    "重新整理國服或國際服市集搜尋頁，點擊商品旁的「複製到 PoBR」，回到本頁開啟「檢查裝備」貼上即可試穿比較。",
+  ],
+  "tradePage.scriptPrivacyShort": [
+    "Reads only the clicked item; never copies seller or account data.",
+    "仅在点击时读取单件商品，不碰账号、Cookie 或卖家信息。",
+    "僅在點擊時讀取單件商品，不碰帳號、Cookie 或賣家資訊。",
+  ],
+  "tradePage.scriptViewSource": ["View source", "查看源码", "檢視原始碼"],
+  "tradePage.scriptHideSource": ["Hide source", "收起源码", "收合原始碼"],
+  "tradePage.scriptScopeSummary": ["What it copies & privacy details", "复制范围与隐私说明", "複製範圍與隱私說明"],
+  "tradePage.scriptScopeDetail": [
+    "Copies base, rarity, level/attribute requirements, quality, displayed defences, sockets/runes, implicit, enchant, crafted, fractured, desecrated, and mutated modifiers while excluding search-only pseudo aggregates. Runs only on poe.game.qq.com/trade2/search/* and www.pathofexile.com/trade2/search/* via same-origin fetch when clicked; never sends whispers or purchases.",
+    "完整复制基底、稀有度、需求、品质、防御值、插槽/符文以及隐式/附魔/工艺/破裂/亵渎/异变等词缀，并排除市集聚合 pseudo 汇总项。仅在点击时于官方市集搜索页通过同源接口读取该件商品，不会自动密语、购买或上传任何私密信息。",
+    "完整複製基底、稀有度、需求、品質、防禦值、插槽/符文與隱式/附魔/工藝/破裂/褻瀆/異變等詞綴，並排除市集聚合 pseudo 彙總項。僅在點擊時於官方市集搜尋頁透過同源介面讀取該件商品，不會自動密語、購買或上傳任何私密資訊。",
+  ],
 } satisfies Record<string, [english: string, simplified: string, traditional: string]>;
 
 export type TranslationKey = keyof typeof messages;

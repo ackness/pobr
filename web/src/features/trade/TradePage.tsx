@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftIcon, ClipboardCheckIcon } from "lucide-react";
+import { ArrowLeftIcon, ClipboardCheckIcon, PuzzleIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
@@ -18,6 +18,7 @@ import {
 } from "./TradeRealmBar";
 import { TradeSavedView } from "./TradeSavedView";
 import { TradeSlotSearch } from "./TradeSlotSearch";
+import { TradeUserscriptDialog } from "./TradeUserscriptDialog";
 
 interface ReturnOrigin {
   route: WorkbenchRoute;
@@ -39,6 +40,7 @@ export function TradePage() {
   const [lastSearchUrl, setLastSearchUrl] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerInitialText, setDrawerInitialText] = useState<string | undefined>(undefined);
+  const [scriptOpen, setScriptOpen] = useState(false);
 
   useEffect(() => {
     if (routeIntent.route !== "trade") return;
@@ -116,6 +118,10 @@ export function TradePage() {
               {t("tradePage.returnTo", { target: returnLabel })}
             </Button>
           )}
+          <Button size="sm" variant="outline" onClick={() => setScriptOpen(true)}>
+            <PuzzleIcon className="size-3.5" aria-hidden="true" />
+            {t("tradePage.scriptBtn")}
+          </Button>
           <Button size="sm" variant="primary" onClick={() => openCheckDrawer(undefined)}>
             <ClipboardCheckIcon className="size-3.5" aria-hidden="true" />
             {t("tradePage.checkItem")}
@@ -164,6 +170,16 @@ export function TradePage() {
         initialText={drawerInitialText}
         selectedSlot={selectedSlot}
         goals={goals}
+        onOpenUserscript={() => {
+          setDrawerOpen(false);
+          setScriptOpen(true);
+        }}
+      />
+
+      <TradeUserscriptDialog
+        open={scriptOpen}
+        onOpenChange={setScriptOpen}
+        realm={market.realm}
       />
     </div>
   );

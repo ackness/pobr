@@ -41,12 +41,14 @@ export function CheckItemDrawer({
   initialText,
   selectedSlot,
   goals,
+  onOpenUserscript,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialText?: string;
   selectedSlot?: PaperSlotId;
   goals: CharacterGoals;
+  onOpenUserscript?: () => void;
 }) {
   const { t } = useI18n();
   const manifest = useArtManifest();
@@ -125,13 +127,24 @@ export function CheckItemDrawer({
 
         <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pr-0.5 text-xs">
           <div className="space-y-1.5">
-            <label
-              htmlFor="trade-check-item-paste"
-              className="font-medium text-fg-subtle flex items-center gap-1.5"
-            >
-              <ClipboardPasteIcon className="size-3.5 text-primary" aria-hidden="true" />
-              {t("tradePage.drawerPasteLabel")}
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="trade-check-item-paste"
+                className="font-medium text-fg-subtle flex items-center gap-1.5"
+              >
+                <ClipboardPasteIcon className="size-3.5 text-primary" aria-hidden="true" />
+                {t("tradePage.drawerPasteLabel")}
+              </label>
+              {onOpenUserscript && (
+                <button
+                  type="button"
+                  onClick={onOpenUserscript}
+                  className="text-[0.6875rem] font-medium text-primary hover:underline cursor-pointer"
+                >
+                  {t("tradePage.scriptDrawerLink")}
+                </button>
+              )}
+            </div>
             <Textarea
               id="trade-check-item-paste"
               rows={6}

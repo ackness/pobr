@@ -32,3 +32,7 @@
 /install-cli.sh
   Content-Type: text/plain; charset=utf-8
   Cache-Control: no-cache
+
+/userscripts/*.user.js
+  Content-Type: text/javascript; charset=utf-8
+  Cache-Control: no-cache
