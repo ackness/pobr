@@ -63,6 +63,11 @@ export function observeSize(element: Element | null, update: (size: DOMRectReadO
   return () => observer.disconnect();
 }
 
+export interface TreeCompareOverlaySets {
+  added: ReadonlySet<number>;
+  removed: ReadonlySet<number>;
+}
+
 interface TreeCanvasProps {
   visibleNodes: readonly UiPassiveNode[];
   allocated: ReadonlySet<number>;
@@ -77,6 +82,7 @@ interface TreeCanvasProps {
     pcts: ReadonlyMap<number, number>;
   };
   preview: TreePreview | null;
+  compareOverlay?: TreeCompareOverlaySets | null;
   circles: ReadonlyMap<number, JewelCircle>;
   comparison: JewelCircle | null;
   radiusHighlight?: RadiusHighlight | null;
@@ -94,7 +100,7 @@ interface TreeCanvasProps {
 
 export function TreeCanvas({
   visibleNodes: nodes, allocated: spent, paths, hover, hoverPath, attributeFor, searchMatches,
-  heatmap, preview, circles, comparison, radiusHighlight, bridges, weaponSetNodes, weaponViewMode,
+  heatmap, preview, compareOverlay, circles, comparison, radiusHighlight, bridges, weaponSetNodes, weaponViewMode,
   exclusiveOnly, filledSockets, activeClass, activeAscId, cameraCmd, onSelect, onHoverChange,
 }: TreeCanvasProps) {
   const className = activeClass?.name;
@@ -452,6 +458,13 @@ export function TreeCanvas({
       if (isOnPlan || isRefund) {
         ring(n, r * 1.48, planColor, minPixels(14, 2.8), isRefund ? [4 * invScale, 3 * invScale] : undefined);
       }
+      if (compareOverlay?.added.has(n.id)) {
+        fill(n, r * 1.76, "rgba(16, 185, 129, 0.22)");
+        ring(n, r * 1.56, "#10b981", minPixels(15, 3));
+      } else if (compareOverlay?.removed.has(n.id)) {
+        fill(n, r * 1.76, "rgba(244, 63, 94, 0.20)");
+        ring(n, r * 1.56, "#f43f5e", minPixels(15, 3), [6 * invScale, 4 * invScale]);
+      }
       if (searchMatches.has(n.id)) {
         ring(n, r * 1.7, "#f2c86b", minPixels(16, 3.2));
       }
@@ -588,6 +601,7 @@ export function TreeCanvas({
     heatmap,
     plannedSet,
     refunded,
+    compareOverlay,
     circles,
     comparison,
     radiusHighlight,

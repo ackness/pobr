@@ -27,6 +27,7 @@ export function ShortcutsDialog({
   const redoPrimary = useShortcutHint("mod+y").text;
   const redoAlt = useShortcutHint("mod+shift+z").text;
   const pasteKey = useShortcutHint("mod+v").text;
+  const submitKey = useShortcutHint("mod+enter").text;
 
   const sections: readonly { title: string; rows: readonly ShortcutRow[] }[] = [
     {
@@ -46,8 +47,13 @@ export function ShortcutsDialog({
       title: t("shortcuts.groupTree"),
       rows: [
         { keys: ["Enter", "Shift+Enter"], label: t("shortcuts.treeSearchNav") },
+        { keys: ["Alt+Click"], label: t("shortcuts.treeProtectNode") },
         { keys: ["Esc"], label: t("shortcuts.treeEscape") },
       ],
+    },
+    {
+      title: t("shortcuts.groupForms"),
+      rows: [{ keys: [submitKey], label: t("shortcuts.submitImport") }],
     },
   ];
 

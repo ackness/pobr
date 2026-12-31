@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { EyeIcon, Trash2Icon, Undo2Icon } from "lucide-react";
+import { Columns2Icon, EyeIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
@@ -14,6 +14,10 @@ import {
   type PaperSlotId,
 } from "../../engine/presets";
 import { useI18n } from "../../i18n";
+import { loadSplitLayout, updateSplitLayout } from "../compare/compareSnapshot";
+import { DEFAULT_CHARACTER_GOALS, type CharacterGoals } from "../trade/tradeHelpers";
+import { TradeRealmBar, useDefaultTradeMarketState } from "../trade/TradeRealmBar";
+import { TradeSlotSearch } from "../trade/TradeSlotSearch";
 import { BasePicker } from "./BasePicker";
 import { EquipmentImpact } from "./EquipmentImpact";
 import { ItemEditor } from "./ItemEditor";
@@ -23,6 +27,111 @@ import { PaperDoll, type SlotItem } from "./PaperDoll";
 import { Poe2ItemFrame } from "./Poe2ItemFrame";
 import { TradeWorkbench } from "./TradeWorkbench";
 import { UniqueGallery } from "./UniqueGallery";
+
+function ItemsTradeSplitPane({
+  slots,
+  selectedSlot,
+  onSelectSlot,
+  hoverPreviewOn,
+  slotLabel,
+  itemTitle,
+  hasItem,
+  canUndo,
+  onUndo,
+  onRemove,
+}: {
+  slots: Map<PaperSlotId, SlotItem>;
+  selectedSlot: PaperSlotId;
+  onSelectSlot: (slot: PaperSlotId) => void;
+  hoverPreviewOn: boolean;
+  slotLabel: string;
+  itemTitle: string;
+  hasItem: boolean;
+  canUndo: boolean;
+  onUndo: () => void;
+  onRemove?: () => void;
+}) {
+  const { t } = useI18n();
+  const market = useDefaultTradeMarketState();
+  const [goals, setGoals] = useState<CharacterGoals>(DEFAULT_CHARACTER_GOALS);
+  const [lastSearchUrl, setLastSearchUrl] = useState("");
+  const [isJewelMode, setIsJewelMode] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"gear" | "trade">("gear");
+
+  const mobileTabs = [
+    ["gear", `${t("split.paneGear")} · ${slotLabel}`],
+    ["trade", t("split.paneTrade")],
+  ] as const;
+
+  const handleSelectSlot = (slot: PaperSlotId) => {
+    onSelectSlot(slot);
+    setIsJewelMode(false);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="xl:hidden flex flex-wrap items-center justify-between gap-2">
+        <PanelChoices options={mobileTabs} value={mobilePane} onValueChange={setMobilePane} />
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-[27.5rem_minmax(0,1fr)] gap-5 items-start">
+        <div
+          className={`${
+            mobilePane === "gear" ? "block" : "hidden xl:block"
+          } min-w-0 max-w-[28rem] xl:max-w-none mx-auto xl:mx-0 w-full space-y-3`}
+        >
+          <div className="surface-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Badge variant="primary">{slotLabel}</Badge>
+              <span className="font-semibold text-fg truncate">
+                {hasItem ? itemTitle : t("items.empty")}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {canUndo ? (
+                <Button size="sm" variant="ghost" onClick={onUndo} title={`${t("topbar.undo")} (Ctrl+Z)`}>
+                  <Undo2Icon className="size-3.5" aria-hidden="true" />
+                </Button>
+              ) : null}
+              {onRemove ? (
+                <Button size="sm" variant="ghost" onClick={onRemove} aria-label={t("items.remove")}>
+                  <Trash2Icon className="size-3.5 text-negative" aria-hidden="true" />
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          <PaperDoll
+            slots={slots}
+            selectedSlot={selectedSlot}
+            select={handleSelectSlot}
+            preview={hoverPreviewOn}
+          />
+          <EquipmentImpact select={handleSelectSlot} />
+        </div>
+
+        <div
+          className={`${
+            mobilePane === "trade" ? "block" : "hidden xl:block"
+          } min-w-0 space-y-3`}
+        >
+          <TradeRealmBar market={market} lastSearchUrl={lastSearchUrl} />
+          <TradeSlotSearch
+            market={market}
+            selectedSlot={selectedSlot}
+            onSelectSlot={handleSelectSlot}
+            isJewelMode={isJewelMode}
+            selectedSocket={null}
+            onToggleJewelMode={setIsJewelMode}
+            goals={goals}
+            onChangeGoals={setGoals}
+            onSearchUrl={setLastSearchUrl}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function ItemsPanel({
   incomingPaste,
@@ -61,8 +170,21 @@ export function ItemsPanel({
   const [selectedSlot, setSelectedSlot] = useState<PaperSlotId>("weapon1");
   const [hoverPreviewOn, setHoverPreviewOn] = useState(true);
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number][0]>("details");
+  const [gearTradeSplit, setGearTradeSplit] = useState(() => loadSplitLayout().gearTradeSplit);
+
+  const toggleGearTradeSplit = () => {
+    setGearTradeSplit((prev) => {
+      const next = !prev;
+      updateSplitLayout({ gearTradeSplit: next });
+      return next;
+    });
+  };
+
   useEffect(() => {
-    if (incomingPaste) setActiveTab("paste");
+    if (incomingPaste) {
+      setGearTradeSplit(false);
+      setActiveTab("paste");
+    }
   }, [incomingPaste]);
 
   useEffect(() => {
@@ -70,7 +192,10 @@ export function ItemsPanel({
     if (!consumeRouteIntent(routeIntent.seq)) return;
     if (routeIntent.params.slot) setSelectedSlot(routeIntent.params.slot);
     if (routeIntent.params.tab && tabs.some(([id]) => id === routeIntent.params.tab)) {
+      setGearTradeSplit(false);
       setActiveTab(routeIntent.params.tab as (typeof tabs)[number][0]);
+    } else {
+      setGearTradeSplit(loadSplitLayout().gearTradeSplit);
     }
   }, [routeIntent, consumeRouteIntent]);
 
@@ -121,18 +246,44 @@ export function ItemsPanel({
   return (
     <div className="flex flex-col gap-5">
       <PanelHeader title={t("items.title")} description={t("items.description")}>
-        <label className="inline-flex items-center gap-2 text-xs text-fg-subtle cursor-pointer">
-          <EyeIcon className="size-3.5 text-muted" aria-hidden="true" />
-          <input
-            type="checkbox"
-            checked={hoverPreviewOn}
-            onChange={(e) => setHoverPreviewOn(e.target.checked)}
-            className="accent-[var(--primary)]"
-          />
-          <span>{t("items.hoverPreview")}</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            size="sm"
+            variant={gearTradeSplit ? "primary" : "outline"}
+            aria-pressed={gearTradeSplit}
+            title={t("split.gearTradeHint")}
+            onClick={toggleGearTradeSplit}
+          >
+            <Columns2Icon className="size-3.5" aria-hidden="true" />
+            {t("split.gearTradeToggle")}
+          </Button>
+          <label className="inline-flex items-center gap-2 text-xs text-fg-subtle cursor-pointer">
+            <EyeIcon className="size-3.5 text-muted" aria-hidden="true" />
+            <input
+              type="checkbox"
+              checked={hoverPreviewOn}
+              onChange={(e) => setHoverPreviewOn(e.target.checked)}
+              className="accent-[var(--primary)]"
+            />
+            <span>{t("items.hoverPreview")}</span>
+          </label>
+        </div>
       </PanelHeader>
 
+      {gearTradeSplit ? (
+        <ItemsTradeSplitPane
+          slots={slots}
+          selectedSlot={selectedSlot}
+          onSelectSlot={setSelectedSlot}
+          hoverPreviewOn={hoverPreviewOn}
+          slotLabel={t(slotMeta.labelKey)}
+          itemTitle={translateName(activeItem.title)}
+          hasItem={hasItem}
+          canUndo={canUndo}
+          onUndo={undo}
+          onRemove={selected ? () => removePaperSlotBase(selectedSlot) : undefined}
+        />
+      ) : (
       <div className="grid grid-cols-1 xl:grid-cols-[27.5rem_minmax(0,1fr)] 2xl:grid-cols-[27rem_minmax(0,1.15fr)_21rem] gap-5 items-start">
         <div className="min-w-0 max-w-[28rem] xl:max-w-none mx-auto xl:mx-0 w-full">
           <PaperDoll
@@ -264,6 +415,7 @@ export function ItemsPanel({
           preview={hoverPreviewOn}
         />
       </div>
+      )}
     </div>
   );
 }

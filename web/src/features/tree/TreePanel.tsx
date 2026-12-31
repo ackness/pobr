@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
 import {
+  Columns2Icon,
   CompassIcon,
   CrosshairIcon,
   FlameIcon,
+  LayersIcon,
   LoaderCircleIcon,
   Maximize2Icon,
   Minimize2Icon,
@@ -50,10 +52,19 @@ import {
   TreeCanvas,
   WEAPON_SETS,
   type TreeCameraCommand,
+  type TreeCompareOverlaySets,
   type TreeHoverState,
   type TreeWeaponViewMode,
 } from "./TreeCanvas";
 import { TreeSidebar, type SidebarTab } from "./TreeSidebar";
+import {
+  clearTreeCompareOverlay,
+  consumeTreeSidebarIntent,
+  loadSplitLayout,
+  readTreeCompareOverlay,
+  updateSplitLayout,
+  type TreeCompareOverlay,
+} from "../compare/compareSnapshot";
 
 const cameraActions = [
   ["fitBuild", "tree.fitBuild", CrosshairIcon],
@@ -75,6 +86,7 @@ const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
 const TREE_SIDE_COLLAPSED_STORAGE_KEY = "pobr.treeSideCollapsed.v1";
 const TREE_PROTECTED_NODES_KEY = "pobr.treeProtectedNodes.v1";
 const TREE_SIDE_DEFAULT = 396;
+const TREE_JEWEL_SPLIT_WIDTH = 460;
 const TREE_SIDE_MIN = 280;
 const TREE_SIDE_MAX = 640;
 
@@ -156,22 +168,56 @@ export function TreePanel() {
 
   const [search, setSearch] = useState("");
   const [searchListOpen, setSearchListOpen] = useState(true);
+  const [treeJewelSplit, setTreeJewelSplit] = useState(() => loadSplitLayout().treeJewelSplit);
+  const [mobileSplitPane, setMobileSplitPane] = useState<"tree" | "jewels">("tree");
+  const [compareOverlay, setCompareOverlay] = useState<TreeCompareOverlay | null>(() =>
+    readTreeCompareOverlay(),
+  );
   const [sidebarOpen, setSidebarOpen] = useState(() => {
+    if (loadSplitLayout().treeJewelSplit) return true;
     const desktop = window.matchMedia?.("(min-width: 64rem)").matches ?? true;
     return desktop ? !readStoredTreeSideCollapsed() : false;
   });
   const [preferredWidth, setPreferredWidth] = useState(readStoredTreeSideWidth);
   const handleSidebarOpen = useCallback((next: boolean) => {
     setSidebarOpen(next);
+    if (!next) {
+      setTreeJewelSplit(false);
+      updateSplitLayout({ treeJewelSplit: false });
+    }
     try {
       window.localStorage.setItem(TREE_SIDE_COLLAPSED_STORAGE_KEY, String(!next));
     } catch {
       // Storage may be disabled.
     }
   }, []);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("route");
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() =>
+    loadSplitLayout().treeJewelSplit ? "attr" : "route",
+  );
+  const handleSidebarTabChange = useCallback((next: SidebarTab) => {
+    setSidebarTab(next);
+    if (next !== "attr") {
+      setTreeJewelSplit(false);
+      updateSplitLayout({ treeJewelSplit: false });
+    }
+  }, []);
+  const toggleTreeJewelSplit = useCallback(() => {
+    setTreeJewelSplit((prev) => {
+      const next = !prev;
+      updateSplitLayout({ treeJewelSplit: next });
+      if (next) {
+        setSidebarOpen(true);
+        setSidebarTab("attr");
+        setMobileSplitPane("jewels");
+      }
+      return next;
+    });
+  }, []);
   const [sideLimit, setSideLimit] = useState(TREE_SIDE_MAX);
-  const sideWidth = Math.min(preferredWidth, sideLimit);
+  const effectiveSideWidth = treeJewelSplit
+    ? Math.min(Math.max(preferredWidth, TREE_JEWEL_SPLIT_WIDTH), sideLimit)
+    : Math.min(preferredWidth, sideLimit);
+  const sideWidth = effectiveSideWidth;
   const measurePanel = useCallback((panel: HTMLDivElement | null) => observeSize(panel, ({ width }) => {
     setSideLimit(clampWidth(width - 320, TREE_SIDE_MIN, TREE_SIDE_MAX));
   }), []);
@@ -569,6 +615,30 @@ export function TreePanel() {
   };
 
   useEffect(() => {
+    const intent = consumeTreeSidebarIntent();
+    if (intent) {
+      setSidebarOpen(true);
+      setSidebarTab(intent);
+      if (intent === "attr") setMobileSplitPane("jewels");
+    }
+    const storedOverlay = readTreeCompareOverlay();
+    if (storedOverlay) setCompareOverlay(storedOverlay);
+  }, [routeIntent.seq]);
+
+  const compareOverlaySets = useMemo<TreeCompareOverlaySets | null>(() => {
+    if (!compareOverlay) return null;
+    return {
+      added: new Set(compareOverlay.added),
+      removed: new Set(compareOverlay.removed),
+    };
+  }, [compareOverlay]);
+
+  const dismissCompareOverlay = useCallback(() => {
+    clearTreeCompareOverlay();
+    setCompareOverlay(null);
+  }, []);
+
+  useEffect(() => {
     if (routeIntent.route !== "tree" || !catalog) return;
     if (!consumeRouteIntent(routeIntent.seq)) return;
     const { socket, node } = routeIntent.params;
@@ -577,6 +647,7 @@ export function TreePanel() {
       if (target) {
         setSidebarOpen(true);
         setSidebarTab("attr");
+        setMobileSplitPane("jewels");
         selectSocket(socket);
         setComparison(null);
         focusNode(socket, circles.get(socket)?.radius);
@@ -619,6 +690,7 @@ export function TreePanel() {
       }
       setSidebarOpen(true);
       setSidebarTab("attr");
+      setMobileSplitPane("jewels");
       setComparison(null);
       selectSocket(node.id);
       requestAnimationFrame(() => jewelSection.current?.scrollIntoView({ block: "start" }));
@@ -646,8 +718,38 @@ export function TreePanel() {
 
   return (
     <div ref={measurePanel} className="h-full w-full flex flex-col min-[35rem]:flex-row overflow-hidden">
+      {treeJewelSplit && sidebarOpen ? (
+        <div
+          role="tablist"
+          aria-label={t("split.treeJewelToggle")}
+          className="md:hidden shrink-0 flex items-center gap-1 p-1.5 border-b border-border bg-surface text-xs z-20"
+        >
+          <PlainButton
+            role="tab"
+            aria-selected={mobileSplitPane === "tree"}
+            aria-pressed={mobileSplitPane === "tree"}
+            onClick={() => setMobileSplitPane("tree")}
+            className={cn(toggleStyle, "flex-1 justify-center h-8 px-2")}
+          >
+            {t("split.paneTree")}
+          </PlainButton>
+          <PlainButton
+            role="tab"
+            aria-selected={mobileSplitPane === "jewels"}
+            aria-pressed={mobileSplitPane === "jewels"}
+            onClick={() => setMobileSplitPane("jewels")}
+            className={cn(toggleStyle, "flex-1 justify-center h-8 px-2")}
+          >
+            {t("split.paneJewels", { count: sockets.length })}
+          </PlainButton>
+        </div>
+      ) : null}
+
       <div
-        className="@container flex-1 min-w-0 min-h-0 relative h-full"
+        className={cn(
+          "@container flex-1 min-w-0 min-h-0 relative h-full",
+          treeJewelSplit && sidebarOpen && mobileSplitPane === "jewels" && "max-md:hidden",
+        )}
         onPointerDownCapture={(e) => {
           altKeyRef.current = e.altKey;
         }}
@@ -666,6 +768,7 @@ export function TreePanel() {
             searchMatches={searchMatches}
             heatmap={showHeatmap ? heatmap : undefined}
             preview={preview}
+            compareOverlay={compareOverlaySets}
             weaponSetNodes={weaponSetNodes}
             weaponViewMode={weaponViewMode}
             exclusiveOnly={hasWeapons && exclusiveOnly}
@@ -714,6 +817,38 @@ export function TreePanel() {
         ) : null}
 
         {pathError || powerError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
+
+        {compareOverlay ? (
+          <div
+            role="status"
+            className="surface-overlay pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center gap-2 rounded-app-sm border border-primary/40 bg-surface/94 px-3 py-1.5 text-xs backdrop-blur max-w-[calc(100%-1rem)]"
+          >
+            <LayersIcon className="size-3.5 text-primary shrink-0" aria-hidden="true" />
+            <span className="font-medium text-fg truncate max-w-[16rem] sm:max-w-[24rem]">
+              {t("tree.compareOverlayBanner", { label: compareOverlay.label })}
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-mono text-[0.6875rem] tabular-nums shrink-0">
+              <span className="inline-flex items-center gap-1 text-positive">
+                <span className="size-2 rounded-full bg-[#10b981]" aria-hidden="true" />
+                {t("tree.compareOverlayAdded", { count: compareOverlay.added.length })}
+              </span>
+              <span className="text-muted">/</span>
+              <span className="inline-flex items-center gap-1 text-negative">
+                <span className="size-2 rounded-full border border-dashed border-[#f43f5e]" aria-hidden="true" />
+                {t("tree.compareOverlayRemoved", { count: compareOverlay.removed.length })}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={dismissCompareOverlay}
+              title={t("tree.compareOverlayDismiss")}
+              aria-label={t("tree.compareOverlayDismiss")}
+              className="p-0.5 rounded text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
+            >
+              <XIcon className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
 
         <div className={cn(toolbar, "top-2")}>
           <div className="relative pointer-events-auto min-w-0 @max-xl:flex-1 @xl:w-72">
@@ -847,6 +982,15 @@ export function TreePanel() {
           </fieldset>
 
           <div className={cn(controls, "gap-1 p-1")}>
+            <TreeButton
+              title={t("split.treeJewelHint")}
+              icon={Columns2Icon}
+              variant={treeJewelSplit ? "primary" : "ghost"}
+              aria-pressed={treeJewelSplit}
+              onClick={toggleTreeJewelSplit}
+            >
+              <span className="@max-xl:sr-only">{t("split.treeJewelToggle")}</span>
+            </TreeButton>
             <TreeButton
               title={t("tree.allocatedStatsBtn")}
               icon={SigmaIcon}
@@ -988,16 +1132,23 @@ export function TreePanel() {
       </div>
 
       {sidebarOpen ? (
-        <TreeSidebar
-          sideWidth={sideWidth}
-          sideMin={TREE_SIDE_MIN}
-          sideLimit={sideLimit}
-          sideDefault={TREE_SIDE_DEFAULT}
-          onSideWidthChange={handleSideWidth}
-          onCollapse={() => handleSidebarOpen(false)}
-          sidebarTab={sidebarTab}
-          onTabChange={setSidebarTab}
-          metric={metric}
+        <div
+          className={cn(
+            "contents",
+            treeJewelSplit && mobileSplitPane === "tree" && "max-md:hidden",
+            treeJewelSplit && mobileSplitPane === "jewels" && "max-md:flex max-md:flex-1 max-md:min-h-0 max-md:w-full max-md:[&>aside]:max-h-none max-md:[&>aside]:w-full max-md:[&>aside]:flex-1",
+          )}
+        >
+          <TreeSidebar
+            sideWidth={sideWidth}
+            sideMin={TREE_SIDE_MIN}
+            sideLimit={sideLimit}
+            sideDefault={treeJewelSplit ? TREE_JEWEL_SPLIT_WIDTH : TREE_SIDE_DEFAULT}
+            onSideWidthChange={handleSideWidth}
+            onCollapse={() => handleSidebarOpen(false)}
+            sidebarTab={sidebarTab}
+            onTabChange={handleSidebarTabChange}
+            metric={metric}
           onMetricChange={setMetric}
           issues={issues}
           scope={scope}
@@ -1045,6 +1196,7 @@ export function TreePanel() {
           clearProtectedNodes={clearProtectedNodes}
           getRefundJewelImpact={getRefundJewelImpact}
         />
+        </div>
       ) : null}
     </div>
   );

@@ -1,10 +1,14 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAnalysis } from "../../engine/useAnalysis";
 import {
   AlertTriangleIcon,
   BookmarkIcon,
+  EyeIcon,
   FolderOpenIcon,
+  LanguagesIcon,
+  LayersIcon,
   LoaderCircleIcon,
+  Share2Icon,
   UploadIcon,
 } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
@@ -13,7 +17,19 @@ import { NativeSelect } from "../../components/ui/Field";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
 import { Switch } from "../../components/ui/Switch";
 import { useBuild } from "../../engine/BuildProvider";
-import { characterFor, localizeStageName } from "../../engine/catalog";
+import {
+  characterFor,
+  displayAscendancyName,
+  displayBaseName,
+  displaySkillName,
+  loadDisplayPack,
+  loadLocalePackSingle,
+  localizeStageName,
+  translateDisplayName,
+  type DisplayLocalePack,
+  type LocaleNameMaps,
+} from "../../engine/catalog";
+import { coverageCounts } from "../../engine/coverage";
 import { withAscendancyEffects } from "../../engine/passiveGraph";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { heroDamageMetric } from "../../engine/presets";
@@ -36,6 +52,14 @@ import {
 } from "./CompareDiffSections";
 import { CompareGearDiff } from "./CompareGearDiff";
 import { CompareImportBox } from "./CompareImportBox";
+import { CompareSnapshotDialog } from "./CompareSnapshotDialog";
+import {
+  detectPatchMismatch,
+  extractStageGamePatch,
+  formatDualLanguageTerm,
+  writeTreeCompareOverlay,
+  type CompareSnapshotInput,
+} from "./compareSnapshot";
 import { deltaTone } from "./CompareUpgradeRanker";
 
 const COMPARE_METRICS: readonly MetricId[] = [
@@ -108,15 +132,21 @@ function HeadlineTile({
 }
 
 export function ComparePanel() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const {
     routeIntent,
     navigate,
     builds,
     catalog,
+    localeNames,
+    displayPacks,
     activeBuildId,
+    activeBuildName,
     activeStageId,
+    activeStageName,
+    activeMarket,
     activeWeaponSet,
+    ascendancyName,
     build,
     skillGroups,
     jewelSocketItemIds,
@@ -128,6 +158,7 @@ export function ComparePanel() {
     baseline,
     pinBaseline,
     evalSpec,
+    localizeBase,
     localizePassive,
     localizeSkill,
     localizeAscendancy,
@@ -172,6 +203,47 @@ export function ComparePanel() {
   const [view, setView] = useState<CompareView>("all");
   const [selectedId, setSelectedId] = useState<string>(options[0]?.id ?? "");
   const [useCommonEncounter, setUseCommonEncounter] = useState(false);
+  const [dualLang, setDualLang] = useState(false);
+  const [snapshotDialog, setSnapshotDialog] = useState<{ open: boolean; tab: "share" | "inspect" }>({
+    open: false,
+    tab: "share",
+  });
+  const [extraCnDisplay, setExtraCnDisplay] = useState<DisplayLocalePack | null>(null);
+  const [extraCnNames, setExtraCnNames] = useState<LocaleNameMaps["zh-CN"] | null>(null);
+
+  useEffect(() => {
+    if (!dualLang || locale !== "en") return;
+    let alive = true;
+    if (!displayPacks["zh-CN"] && !extraCnDisplay) {
+      void loadDisplayPack("zh-CN").then((pack) => {
+        if (alive && pack) setExtraCnDisplay(pack);
+      });
+    }
+    if (!localeNames["zh-CN"].active_skills && !extraCnNames) {
+      void loadLocalePackSingle("zh-CN").then((pack) => {
+        if (alive && Object.keys(pack).length > 0) setExtraCnNames(pack);
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [dualLang, locale, displayPacks, extraCnDisplay, localeNames, extraCnNames]);
+
+  const dualLocaleNames = useMemo<LocaleNameMaps>(
+    () =>
+      extraCnNames
+        ? { ...localeNames, "zh-CN": { ...localeNames["zh-CN"], ...extraCnNames } }
+        : localeNames,
+    [localeNames, extraCnNames],
+  );
+  const dualDisplayPacks = useMemo(
+    () =>
+      extraCnDisplay && !displayPacks["zh-CN"]
+        ? { ...displayPacks, "zh-CN": extraCnDisplay }
+        : displayPacks,
+    [displayPacks, extraCnDisplay],
+  );
+  const loadedPatch = catalog?.raw?.meta?.game_patch;
 
   // Resolve explicit deep-link targets synchronously before useAnalysis so the first render
   // never schedules an evaluation for an unrelated fallback build.
@@ -251,16 +323,31 @@ export function ComparePanel() {
           <p className="text-xs text-muted leading-relaxed">{t("compare.noTarget")}</p>
         </div>
         <CompareImportBox onImported={handleImported} />
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <Button variant="secondary" size="sm" disabled={!evalReport} onClick={() => pinBaseline()}>
             <BookmarkIcon className="size-3.5" aria-hidden="true" />
             {t("compare.pinNow")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setSnapshotDialog({ open: true, tab: "inspect" })}
+          >
+            <EyeIcon className="size-3.5" aria-hidden="true" />
+            {t("compare.snapshotInspectBtn")}
           </Button>
           <Button variant="outline" size="sm" onClick={() => setActiveRoute("build")}>
             <FolderOpenIcon className="size-3.5" aria-hidden="true" />
             {t("compare.goLibrary")}
           </Button>
         </div>
+        <CompareSnapshotDialog
+          open={snapshotDialog.open}
+          onOpenChange={(open) => setSnapshotDialog((prev) => ({ ...prev, open }))}
+          initialTab="inspect"
+          activeComparison={null}
+          loadedPatch={loadedPatch}
+        />
       </div>
     );
   }
@@ -323,8 +410,56 @@ export function ComparePanel() {
   const gearDiffCount = slotDiffs ? slotDiffs.length : addedBases.length + removedBases.length;
   const treeDiffCount = passiveDiff.added.length + passiveDiff.removed.length + jewelDiffs.length;
 
+  const currentStage = builds
+    .find((b) => b.id === activeBuildId)
+    ?.stages.find((s) => s.id === activeStageId);
+  const comparedPatch = extractStageGamePatch(selected.stage);
+  const patchMismatch = detectPatchMismatch(loadedPatch, comparedPatch);
+
+  const dualAsc = (ascId: string, fallback: string) => {
+    const localized = localizeAscendancy(ascId, fallback);
+    if (!dualLang) return localized;
+    const alt =
+      locale === "en"
+        ? displayAscendancyName(ascId, fallback, "zh-CN", dualLocaleNames)
+        : fallback;
+    return formatDualLanguageTerm(localized, alt);
+  };
+
+  const dualSkill = (skillId: string) => {
+    const localized = localizeSkill(skillId);
+    if (!dualLang) return localized;
+    const entry = catalog?.skillById.get(skillId);
+    const alt =
+      locale === "en"
+        ? displaySkillName(entry, skillId, "zh-CN", dualLocaleNames)
+        : (entry?.name ?? skillId);
+    return formatDualLanguageTerm(localized, alt);
+  };
+
+  const dualBase = (baseId: string) => {
+    const localized = localizeBase(baseId);
+    if (!dualLang) return localized;
+    const entry = catalog?.baseById.get(baseId);
+    const alt =
+      locale === "en"
+        ? displayBaseName(entry, baseId, "zh-CN", dualLocaleNames)
+        : (entry?.name ?? baseId);
+    return formatDualLanguageTerm(localized, alt);
+  };
+
+  const dualItemName = (raw: string) => {
+    const localized = translateName(raw);
+    if (!dualLang) return localized;
+    const alt =
+      locale === "en"
+        ? translateDisplayName(raw, "zh-CN", dualDisplayPacks)
+        : translateDisplayName(raw, "en", dualDisplayPacks);
+    return formatDualLanguageTerm(localized, alt !== localized ? alt : raw);
+  };
+
   const formatSkillValue = (val: [string, number] | null) =>
-    val ? `${localizeSkill(val[0])} (Lv.${val[1]})` : "—";
+    val ? `${dualSkill(val[0])} (Lv.${val[1]})` : "—";
 
   const formatStatSetLabel = (idx: number) => {
     const skillId = build.skill_level?.[0];
@@ -335,8 +470,8 @@ export function ComparePanel() {
 
   const formatMismatchLabel = (m: (typeof mismatches)[number]) => {
     if (m.field === "class_name") {
-      const a = typeof m.current === "string" ? localizeAscendancy(m.current, m.current) : "—";
-      const b = typeof m.target === "string" ? localizeAscendancy(m.target, m.target) : "—";
+      const a = typeof m.current === "string" ? dualAsc(m.current, m.current) : "—";
+      const b = typeof m.target === "string" ? dualAsc(m.target, m.target) : "—";
       return `${t("compare.mismatchClass")}: ${a} ≠ ${b}`;
     }
     if (m.field === "level") {
@@ -354,6 +489,89 @@ export function ComparePanel() {
     }
     return `${t("compare.mismatchSkill")}: ${formatSkillValue(m.current as [string, number] | null)} ≠ ${formatSkillValue(m.target as [string, number] | null)}`;
   };
+
+  const canOverlayTree = passiveDiff.added.length > 0 || passiveDiff.removed.length > 0;
+  const handleOverlayOnTree = () => {
+    if (!canOverlayTree) return;
+    writeTreeCompareOverlay({
+      label: selected.label,
+      added: passiveDiff.added.map((node) => node.id),
+      removed: passiveDiff.removed.map((node) => node.id),
+      createdAt: Date.now(),
+    });
+    navigate("tree");
+  };
+
+  const currentStageLabel = `${translateName(activeBuildName)} / ${localizeStageName(
+    activeStageName,
+    (index) => t("library.stageIndex", { index }),
+  )}`;
+  const targetEvalReport =
+    selected.cached && !commonEncounterDiffers ? null : analysis.data;
+  const targetUnsupported = targetEvalReport
+    ? coverageCounts(targetEvalReport.coverage_gate).unsupported
+    : (selected.build.import_unsupported?.length ?? 0);
+  const currentUnsupported = coverageCounts(evalReport?.coverage_gate).unsupported;
+
+  const activeComparisonSnapshot: CompareSnapshotInput = {
+    gamePatch: loadedPatch ?? "",
+    goalMetric: heroMetric,
+    useCommonEncounter,
+    current: {
+      label: currentStageLabel,
+      realm: currentStage?.sourceRealm ?? activeMarket.realm,
+      build,
+      metrics: curMetrics,
+      complete: evalReport?.complete ?? false,
+      unsupportedCount: currentUnsupported,
+    },
+    target: {
+      label: selected.label,
+      realm: selected.stage?.sourceRealm ?? activeMarket.realm,
+      build: selected.build,
+      metrics: refMetrics,
+      complete: targetReport?.complete ?? false,
+      unsupportedCount: targetUnsupported,
+    },
+  };
+
+  const dualTermItems = dualLang
+    ? (() => {
+        const curAscId = ascendancyName || build.class_name || "";
+        const refAscId =
+          selected.stage?.ascendancyName ??
+          selected.stage?.importSummary?.ascendancy_name ??
+          selected.build.class_name ??
+          "";
+        const skillIds = new Set<string>();
+        if (build.skill_level?.[0]) skillIds.add(build.skill_level[0]);
+        if (selected.build.skill_level?.[0]) skillIds.add(selected.build.skill_level[0]);
+        for (const diff of skillDiffs.slice(0, 6)) {
+          if (diff.activeSkillId) skillIds.add(diff.activeSkillId);
+          for (const sup of [...diff.addedSupports, ...diff.removedSupports].slice(0, 3)) {
+            skillIds.add(sup.skillId);
+          }
+        }
+        const itemLabels = new Set<string>();
+        if (slotDiffs) {
+          for (const row of slotDiffs.slice(0, 8)) {
+            if (row.curItem?.title) itemLabels.add(dualItemName(row.curItem.title));
+            else if (row.curBaseId) itemLabels.add(dualBase(row.curBaseId));
+            if (row.refItem?.title) itemLabels.add(dualItemName(row.refItem.title));
+            else if (row.refBaseId) itemLabels.add(dualBase(row.refBaseId));
+          }
+        } else {
+          for (const [, baseId] of [...addedBases, ...removedBases].slice(0, 8)) {
+            itemLabels.add(dualBase(baseId));
+          }
+        }
+        return {
+          classes: [...new Set([curAscId, refAscId].filter(Boolean))].map((id) => dualAsc(id, id)),
+          skills: [...skillIds].map(dualSkill),
+          items: [...itemLabels].filter(Boolean),
+        };
+      })()
+    : null;
 
   const lifeDelta =
     refMetrics.max_life !== undefined && curMetrics.max_life !== undefined
@@ -415,6 +633,34 @@ export function ComparePanel() {
           </label>
           <Button
             size="sm"
+            variant={dualLang ? "secondary" : "outline"}
+            aria-pressed={dualLang}
+            title={t("compare.dualLangHint")}
+            onClick={() => setDualLang((v) => !v)}
+          >
+            <LanguagesIcon className="size-3.5" aria-hidden="true" />
+            {t("compare.dualLangToggle")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canOverlayTree}
+            title={t("compare.overlayOnTreeHint")}
+            onClick={handleOverlayOnTree}
+          >
+            <LayersIcon className="size-3.5" aria-hidden="true" />
+            {t("compare.overlayOnTree")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setSnapshotDialog({ open: true, tab: "share" })}
+          >
+            <Share2Icon className="size-3.5" aria-hidden="true" />
+            {t("compare.snapshotBtn")}
+          </Button>
+          <Button
+            size="sm"
             variant={importOpen ? "secondary" : "outline"}
             onClick={() => setImportOpenOverride(!importOpen)}
           >
@@ -426,6 +672,71 @@ export function ComparePanel() {
           ) : null}
         </div>
       </PanelHeader>
+
+      {patchMismatch && (
+        <div
+          role="status"
+          className="flex flex-wrap items-start gap-2 rounded-app-sm border border-warning/40 bg-warning-bg/50 px-3 py-2 text-xs text-warning"
+        >
+          <AlertTriangleIcon className="size-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-0.5">
+            <div className="font-semibold">
+              {t("compare.patchMismatchBanner", {
+                compared: patchMismatch.comparedPatch,
+                loaded: patchMismatch.loadedPatch,
+              })}
+            </div>
+            <div className="text-[0.6875rem] text-fg-subtle">{t("compare.patchMismatchDesc")}</div>
+          </div>
+        </div>
+      )}
+
+      {dualTermItems && (
+        <section className="surface-card p-3 space-y-2 text-xs">
+          <div className="flex items-center gap-1.5 font-semibold text-fg">
+            <LanguagesIcon className="size-3.5 text-primary" aria-hidden="true" />
+            <span>{t("compare.dualLangTitle")}</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[0.6875rem]">
+            {dualTermItems.classes.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-muted font-medium">{t("compare.dualLangClass")}</div>
+                <div className="flex flex-wrap gap-1">
+                  {dualTermItems.classes.map((label) => (
+                    <Badge key={label} variant="outline" className="font-normal">
+                      {label}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+            {dualTermItems.skills.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-muted font-medium">{t("compare.dualLangSkills")}</div>
+                <div className="flex flex-wrap gap-1">
+                  {dualTermItems.skills.map((label) => (
+                    <Badge key={label} variant="outline" className="font-normal">
+                      {label}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+            {dualTermItems.items.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-muted font-medium">{t("compare.dualLangItems")}</div>
+                <div className="flex flex-wrap gap-1">
+                  {dualTermItems.items.map((label) => (
+                    <Badge key={label} variant="outline" className="font-normal">
+                      {label}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {importOpen && (
         <CompareImportBox
@@ -542,6 +853,14 @@ export function ComparePanel() {
         <CompareSkillsSection skillDiffs={skillDiffs} />
       ) : view === "tree" ? (
         <div className="space-y-4">
+          {canOverlayTree && (
+            <div className="flex items-center justify-end">
+              <Button size="sm" variant="primary" onClick={handleOverlayOnTree}>
+                <LayersIcon className="size-3.5" aria-hidden="true" />
+                {t("compare.overlayOnTree")}
+              </Button>
+            </div>
+          )}
           <ComparePassivesSection passiveDiff={passiveDiff} />
           <CompareJewelsSection jewelDiffs={jewelDiffs} />
         </div>
@@ -623,6 +942,14 @@ export function ComparePanel() {
           </div>
         </div>
       )}
+
+      <CompareSnapshotDialog
+        open={snapshotDialog.open}
+        onOpenChange={(open) => setSnapshotDialog((prev) => ({ ...prev, open }))}
+        initialTab={snapshotDialog.tab}
+        activeComparison={activeComparisonSnapshot}
+        loadedPatch={loadedPatch}
+      />
     </div>
   );
 }
