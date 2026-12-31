@@ -24,6 +24,7 @@ import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import type { MetricId } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { useTransientFlag } from "../../lib/useTransientFlag";
 import { diffScenario } from "./compareDiff";
 import {
   buildStageFromSnapshotSide,
@@ -281,16 +282,16 @@ export function CompareSnapshotDialog({
   const { insertBackgroundBuild, notify } = useBuild();
 
   const [tab, setTab] = useState<SnapshotTab>(activeComparison ? initialTab : "inspect");
-  const [copied, setCopied] = useState(false);
+  const [copied, triggerCopied, clearCopied] = useTransientFlag(1800);
   const [pasteText, setPasteText] = useState("");
   const [importedSides, setImportedSides] = useState({ a: false, b: false });
 
   useEffect(() => {
     if (!open) return;
     setTab(activeComparison ? initialTab : "inspect");
-    setCopied(false);
+    clearCopied();
     setImportedSides({ a: false, b: false });
-  }, [open, initialTab, activeComparison]);
+  }, [open, initialTab, activeComparison, clearCopied]);
 
   const encoded = useMemo(() => {
     if (!open || tab !== "share" || !activeComparison) return { code: "", error: "" };
@@ -310,8 +311,7 @@ export function CompareSnapshotDialog({
     if (!encoded.code) return;
     try {
       await navigator.clipboard.writeText(encoded.code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
+      triggerCopied();
     } catch {
       notify(t("compare.snapshotCopy"), "warning");
     }

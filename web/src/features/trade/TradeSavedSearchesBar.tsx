@@ -24,6 +24,7 @@ import {
 import { Input, NativeSelect, Textarea } from "../../components/ui/Field";
 import type { RealmId } from "../../engine/realm";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { useTransientFlag } from "../../lib/useTransientFlag";
 import {
   createSavedSearch,
   decodeSharedTradeSearch,
@@ -61,7 +62,7 @@ export function TradeSavedSearchesBar({
   const [shareOpen, setShareOpen] = useState(false);
   const [shareCode, setShareCode] = useState("");
   const [sharePayload, setSharePayload] = useState<SavedTradeSearchDraft | null>(null);
-  const [shareCopied, setShareCopied] = useState(false);
+  const [shareCopied, triggerShareCopied, clearShareCopied] = useTransientFlag(2000);
 
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState("");
@@ -148,7 +149,7 @@ export function TradeSavedSearchesBar({
     );
     setSharePayload(payload);
     setShareCode(encodeSharedTradeSearch(payload));
-    setShareCopied(false);
+    clearShareCopied();
     setShareOpen(true);
   }
 
@@ -156,8 +157,7 @@ export function TradeSavedSearchesBar({
     if (!shareCode) return;
     try {
       await navigator.clipboard.writeText(shareCode);
-      setShareCopied(true);
-      window.setTimeout(() => setShareCopied(false), 2000);
+      triggerShareCopied();
     } catch {
       // Clipboard may be unavailable; textarea remains selectable.
     }

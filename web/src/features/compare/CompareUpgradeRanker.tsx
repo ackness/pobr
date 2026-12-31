@@ -35,7 +35,7 @@ import type { GearSlotDiff } from "./compareDiff";
 
 const ELE_RES_METRICS = ["fire_res", "cold_res", "lightning_res"] as const;
 
-export const RANK_METRICS = [
+const RANK_METRICS = [
   "combined_dps",
   "minion_dps",
   "ehp",

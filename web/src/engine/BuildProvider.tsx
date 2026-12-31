@@ -67,7 +67,7 @@ export interface ApplyImportedStageOptions {
  * and opt-in local notes, vault items (including detached `storedJewel` entries with
  * empty `rawText`), and combat scenario in a single atomic stage value.
  */
-export function mergeRefreshedStage(
+function mergeRefreshedStage(
   current: BuildStageEntry,
   incoming: BuildStageEntry,
   opts: Pick<ApplyImportedStageOptions, "preserveNotes" | "preserveVault" | "preserveScenario"> = {},

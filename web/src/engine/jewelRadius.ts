@@ -853,15 +853,6 @@ export function mergeProtectedNodeIds(
   return [...merged].sort((a, b) => a - b);
 }
 
-export function filterUnprotectedNodeIds<T extends { id: number }>(
-  nodes: readonly T[],
-  protectedIds: Iterable<number>,
-): T[] {
-  const protectedSet = protectedIds instanceof Set ? protectedIds : new Set(protectedIds);
-  if (protectedSet.size === 0) return [...nodes];
-  return nodes.filter((node) => !protectedSet.has(node.id));
-}
-
 export function computeRefundJewelImpact({
   removedIds,
   passives,

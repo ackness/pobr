@@ -367,7 +367,7 @@ export function sortSocketJewelMatches(
 
 /* ── One-shot Socket -> Trade handoff ── */
 
-export const SOCKET_TRADE_HANDOFF_KEY = "pobr.socketTradeHandoff.v1";
+const SOCKET_TRADE_HANDOFF_KEY = "pobr.socketTradeHandoff.v1";
 
 export interface SocketTradeHandoff {
   socketId: number;

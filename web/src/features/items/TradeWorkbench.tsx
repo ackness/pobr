@@ -8,6 +8,7 @@ import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import { isValidLeagueName } from "../../engine/realm";
 import { parseTradeItems, type Candidate } from "../../engine/trade";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { useTransientFlag } from "../../lib/useTransientFlag";
 import {
   buildOfficialTradeQueryUrl,
   buildOfficialTradeUrl,
@@ -57,7 +58,7 @@ function TradeSearch({
   const [stats, setStats] = useState<Record<string, string>>({});
   const [leagueNotice, setLeagueNotice] = useState<TranslationKey>();
   const [loadingLeagues, setLoadingLeagues] = useState(false);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedLink, triggerCopiedLink] = useTransientFlag(1800);
   const pending = useRef<AbortController | null>(null);
   const requestSeq = useRef(0);
   const prevContext = useRef({ stageKey, realm });
@@ -175,25 +176,12 @@ function TradeSearch({
     }
   }
 
-  const copiedTimerRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-    },
-    [],
-  );
-
   async function handleCopyLink() {
     if (!canOpen) return;
     commitCurrentLeague();
     try {
       await navigator.clipboard.writeText(prefilledUrl);
-      setCopiedLink(true);
-      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => {
-        copiedTimerRef.current = null;
-        setCopiedLink(false);
-      }, 1800);
+      triggerCopiedLink();
     } catch {
       // Ignore clipboard failures in restricted environments.
     }

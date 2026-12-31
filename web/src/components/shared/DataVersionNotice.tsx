@@ -4,7 +4,7 @@ import { RefreshCwIcon, XIcon } from "lucide-react";
 import { useBuild } from "../../engine/BuildProvider";
 import { useI18n } from "../../i18n";
 
-export const DISMISSED_VERSION_KEY = "pobr.dismissedVersion.v1";
+const DISMISSED_VERSION_KEY = "pobr.dismissedVersion.v1";
 const RECHECK_MIN_INTERVAL_MS = 60_000;
 
 /** Exact JSON schema emitted by `web/scripts/finalize.mjs` into `/version.json`. */

@@ -6,6 +6,7 @@
 import type { PaperSlotId } from "../../engine/presets";
 import { PAPER_SLOT_MAP } from "../../engine/presets";
 import { isRealmId, type RealmId } from "../../engine/realm";
+import { decodeBase64Url, encodeBase64Url } from "../../lib/base64url";
 import { TIMELESS_FAMILIES, type TimelessFamily } from "../../engine/timeless";
 import { createEntryId } from "../../engine/workspaceStore";
 import type { IndexedTradeStat } from "./tradeCatalogLoader";
@@ -204,7 +205,7 @@ function sanitizeStatGroups(raw: unknown): SavedStatGroupsSnapshot {
  * Strictly allowlists and sanitizes a saved search record, dropping any private or unknown fields
  * (e.g. seller names, whisper tokens, account handles, character names).
  */
-export function sanitizeSavedSearch(raw: unknown, fallbackId?: string): SavedTradeSearch | null {
+function sanitizeSavedSearch(raw: unknown, fallbackId?: string): SavedTradeSearch | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const obj = raw as Record<string, unknown>;
   const name = safeText(obj.name, 80);
@@ -363,26 +364,6 @@ export function deleteSavedSearch(
   id: string,
 ): SavedTradeSearch[] {
   return list.filter((item) => item.id !== id);
-}
-
-function encodeBase64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]!);
-  }
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function decodeBase64Url(encoded: string): string {
-  const padded = encoded.replace(/-/g, "+").replace(/_/g, "/") +
-    "=".repeat((4 - (encoded.length % 4)) % 4);
-  const binary = atob(padded);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
 interface SharePayloadV1 {

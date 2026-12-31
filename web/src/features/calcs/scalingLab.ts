@@ -44,7 +44,7 @@ export const SCALING_DEFENCE_METRICS = [
   "worst_max_hit",
 ] as const satisfies readonly MetricId[];
 
-export const SCALING_TRACKED_METRICS = [
+const SCALING_TRACKED_METRICS = [
   "combined_dps",
   "minion_dps",
   "hit_dps",

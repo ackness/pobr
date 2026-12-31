@@ -3989,7 +3989,6 @@ export const messages = {
   // Track 1: Trade saved searches
   "tradePage.savedSearchesLabel": ["Saved searches", "已保存搜索", "已儲存搜尋"],
   "tradePage.savedSearchesEmpty": ["No saved searches yet", "暂无已保存搜索", "尚無已儲存搜尋"],
-  "tradePage.savedSearchSelectPlaceholder": ["Select saved search…", "选择已保存搜索…", "選擇已儲存搜尋…"],
   "tradePage.savedSearchSave": ["Save", "保存", "儲存"],
   "tradePage.savedSearchSaveNew": ["Save as new", "另存为", "另存新檔"],
   "tradePage.savedSearchUpdate": ["Update", "覆盖保存", "覆蓋儲存"],

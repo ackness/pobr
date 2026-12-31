@@ -7,6 +7,7 @@
  * with Rust's `#[serde(deny_unknown_fields)]`.
  */
 import { isRealmId, type RealmId } from "../../engine/realm";
+import { decodeBase64Url, encodeBase64Url } from "../../lib/base64url";
 import {
   METRIC_IDS,
   type BuildSpec,
@@ -101,7 +102,7 @@ export function updateSplitLayout(
 
 /* ── Passive tree compare overlay handoff (sessionStorage) ── */
 
-export const TREE_COMPARE_OVERLAY_KEY = "pobr.treeCompareOverlay.v1";
+const TREE_COMPARE_OVERLAY_KEY = "pobr.treeCompareOverlay.v1";
 
 export interface TreeCompareOverlay {
   label: string;
@@ -180,7 +181,7 @@ export function clearTreeCompareOverlay(storage?: Storage | null): void {
 
 /* ── Passive tree sidebar intent handoff (sessionStorage) ── */
 
-export const TREE_SIDEBAR_INTENT_KEY = "pobr.treeSidebarIntent.v1";
+const TREE_SIDEBAR_INTENT_KEY = "pobr.treeSidebarIntent.v1";
 
 export type TreeSidebarIntent = "route" | "power" | "attr" | "summary";
 
@@ -274,7 +275,7 @@ export function formatDualLanguageTerm(
 
 export const COMPARE_SNAPSHOT_PREFIX = "pobr-cmp1:";
 export const MAX_COMPARE_SNAPSHOT_CHARS = 262_144;
-export const MAX_COMPARE_SNAPSHOT_BYTES = 262_144;
+const MAX_COMPARE_SNAPSHOT_BYTES = 262_144;
 
 export interface CompareSnapshotSide {
   label: string;
@@ -567,7 +568,7 @@ function sanitizeImportUnsupported(raw: unknown): BuildSpec["import_unsupported"
   return out.length > 0 ? out : undefined;
 }
 
-export function sanitizeSnapshotBuild(raw: unknown): BuildSpec | null {
+function sanitizeSnapshotBuild(raw: unknown): BuildSpec | null {
   if (!isRecord(raw)) return null;
   const level = raw.level;
   const baseLife = raw.base_life;
@@ -673,30 +674,6 @@ function sanitizeSnapshotSide(raw: unknown): CompareSnapshotSide | null {
   };
 }
 
-function encodeUtf8Base64Url(text: string): string {
-  const bytes = new TextEncoder().encode(text);
-  const chunks: string[] = [];
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    chunks.push(String.fromCharCode(...bytes.subarray(i, i + chunkSize)));
-  }
-  return btoa(chunks.join("")).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function decodeUtf8Base64Url(encoded: string): string {
-  const padded =
-    encoded.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (encoded.length % 4)) % 4);
-  const binary = atob(padded);
-  if (binary.length > MAX_COMPARE_SNAPSHOT_BYTES) {
-    throw new Error("too_large");
-  }
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-}
-
 export interface CompareSnapshotInput {
   createdAt?: string;
   gamePatch?: string;
@@ -733,7 +710,7 @@ export function encodeCompareSnapshot(input: CompareSnapshotInput): string {
   if (byteLength > MAX_COMPARE_SNAPSHOT_BYTES) {
     throw new Error("Comparison snapshot exceeds maximum size.");
   }
-  const encoded = COMPARE_SNAPSHOT_PREFIX + encodeUtf8Base64Url(json);
+  const encoded = COMPARE_SNAPSHOT_PREFIX + encodeBase64Url(json);
   if (encoded.length > MAX_COMPARE_SNAPSHOT_CHARS) {
     throw new Error("Comparison snapshot exceeds maximum size.");
   }
@@ -756,7 +733,7 @@ export function decodeCompareSnapshot(raw: string): CompareSnapshotDecodeResult 
 
   let jsonText: string;
   try {
-    jsonText = decodeUtf8Base64Url(body);
+    jsonText = decodeBase64Url(body, MAX_COMPARE_SNAPSHOT_BYTES);
   } catch (err) {
     if (err instanceof Error && err.message === "too_large") {
       return { ok: false, error: "too_large" };

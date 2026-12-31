@@ -107,7 +107,7 @@ function normalizeEntry(raw: unknown): PlannerDetailEntry | null {
   };
 }
 
-export function isIntervalActiveAtLevel(interval: PlannerLevelInterval | undefined, level: number): boolean {
+function isIntervalActiveAtLevel(interval: PlannerLevelInterval | undefined, level: number): boolean {
   if (interval === undefined) return true;
   return typeof interval === "number" ? level >= interval : level >= interval[0] && level <= interval[1];
 }

@@ -24,6 +24,7 @@ import { parseTradeItems, type Candidate } from "../../engine/trade";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { createEntryId } from "../../engine/workspaceStore";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { useTransientFlag } from "../../lib/useTransientFlag";
 import { useEquipItem } from "../items/ItemDecode";
 import { TradeFilterPanels } from "./TradeFilterPanels";
 import { TradeSavedSearchesBar } from "./TradeSavedSearchesBar";
@@ -171,7 +172,7 @@ export function TradeSlotSearch({
   const [rawJson, setRawJson] = useState("");
   const [jsonError, setJsonError] = useState(false);
   const [entries, setEntries] = useState<Candidate[] | null>(null);
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedLink, triggerCopiedLink] = useTransientFlag(1800);
   const [realmResetNotice, setRealmResetNotice] = useState(false);
   const [weightMetric, setWeightMetric] = useState<WeightTargetMetric>("combined_dps");
   const [weightEnabled, setWeightEnabled] = useState(false);
@@ -581,25 +582,12 @@ export function TradeSlotSearch({
 
   useEffect(() => () => onSearchUrl?.(""), [onSearchUrl]);
 
-  const copiedTimerRef = useRef<number | null>(null);
-  useEffect(
-    () => () => {
-      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-    },
-    [],
-  );
-
   async function handleCopyMarketLink() {
     if (!canOpenMarket || !prefilledOfficialUrl) return;
     market.commitLeague(market.realm, trimmedLeague);
     try {
       await navigator.clipboard.writeText(prefilledOfficialUrl);
-      setCopiedLink(true);
-      if (copiedTimerRef.current !== null) window.clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = window.setTimeout(() => {
-        copiedTimerRef.current = null;
-        setCopiedLink(false);
-      }, 1800);
+      triggerCopiedLink();
     } catch {
       // Ignore clipboard failures in restricted environments.
     }

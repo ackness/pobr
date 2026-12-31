@@ -26,6 +26,7 @@ import { localizeStageName } from "../../engine/catalog";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import type { BuildStageEntry } from "../../engine/workspaceStore";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { useTransientFlag } from "../../lib/useTransientFlag";
 import {
   generateUpgradeChecklistMarkdown,
   parsePlannerJsonForPreview,
@@ -90,15 +91,15 @@ export function BuildChecklistDialog({
   // Upgrade checklist state (privacy-safe default: private info OFF)
   const [targetKey, setTargetKey] = useState<string>("standalone");
   const [includePrivate, setIncludePrivate] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copied, triggerCopied, clearCopied] = useTransientFlag(1800);
 
   useEffect(() => {
     if (open) {
       setTab(initialTab);
       setPreviewLevel(currentStage.build.level);
-      setCopied(false);
+      clearCopied();
     }
-  }, [open, initialTab, currentStage.build.level]);
+  }, [open, initialTab, currentStage.build.level, clearCopied]);
 
   const targetOptions = useMemo(() => {
     const list: Array<{ key: string; label: string; stage: BuildStageEntry; name: string }> = [];
@@ -201,9 +202,8 @@ export function BuildChecklistDialog({
   async function handleCopyMarkdown() {
     try {
       await navigator.clipboard.writeText(checklistResult.markdown);
-      setCopied(true);
+      triggerCopied();
       notify(t("checklist.copiedToast"), "positive");
-      window.setTimeout(() => setCopied(false), 1800);
     } catch {
       notify(t("cli.manual"), "info");
     }

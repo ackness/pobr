@@ -18,7 +18,6 @@ import {
   classifyJewelFamily,
   computeRefundJewelImpact,
   filterSocketJewelCandidates,
-  filterUnprotectedNodeIds,
   jewelCircle,
   jewelCoverage,
   jewelSocketLabel,
@@ -765,11 +764,9 @@ test("computeRefundJewelImpact detects covered nodes, socket removal, Baryanic L
     socketRemoved: false,
   });
 
-  // Protected node merging & exclusion from refund candidates
+  // Protected node merging deduplicates and sorts socket + manual protected IDs
   const mergedProtected = mergeProtectedNodeIds([socket.id], [10, 99, socket.id]);
   expect(mergedProtected).toEqual([1, 10, 99]);
-  const refundableNotables = filterUnprotectedNodeIds([insideNotable, outerBaryanicNotable, outsideNotable], mergedProtected);
-  expect(refundableNotables.map((n) => n.id)).toEqual([12]);
 });
 
 test("sortSocketJewelMatches isolates currencies without mixing and hands off supported filters to Trade", () => {
