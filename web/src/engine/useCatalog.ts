@@ -74,10 +74,21 @@ export function useCatalog(
     let alive = true;
     // Load active locale + English fallback progressively (avoid fetching 5.4 MB zh-TW pack when in zh-CN).
     const needed: Locale[] = locale === "en" ? ["en"] : [locale, "en"];
+    const timers: number[] = [];
     for (const lang of needed) {
-      void loadLocalePackSingle(lang).then((pack) => {
-        if (!alive) return;
+      const apply = (pack: LocaleNameMaps[Locale]) => {
+        if (!alive || Object.keys(pack).length === 0) return false;
         setLocaleNames((prev) => (prev[lang] === pack ? prev : { ...prev, [lang]: pack }));
+        return true;
+      };
+      void loadLocalePackSingle(lang).then((pack) => {
+        if (apply(pack) || !alive) return;
+        // Retry once after transient disconnects / preview restarts so a switched locale never stays stuck in English fallback.
+        const id = window.setTimeout(() => {
+          if (!alive) return;
+          void loadLocalePackSingle(lang).then(apply);
+        }, 350);
+        timers.push(id);
       });
     }
     void loadDisplayPacks(locale, crossLocale).then((displays) => {
@@ -86,7 +97,10 @@ export function useCatalog(
       registerArtLocaleEntries(displays["zh-CN"]?.entries, "zh-CN");
       registerArtLocaleEntries(displays["zh-TW"]?.entries, "zh-TW");
     });
-    return () => { alive = false; };
+    return () => {
+      alive = false;
+      for (const id of timers) window.clearTimeout(id);
+    };
   }, [locale, crossLocale]);
 
   // Synthesize base_items lookup maps from loaded display packs when cross-locale CJK items
@@ -123,8 +137,8 @@ export function useCatalog(
 
   const localizeBase = useCallback(
     (baseId: string) =>
-      displayBaseName(catalog?.baseById.get(baseId), baseId, locale, localeNames),
-    [catalog, locale, localeNames],
+      displayBaseName(catalog?.baseById.get(baseId), baseId, locale, effectiveLocaleNames),
+    [catalog, locale, effectiveLocaleNames],
   );
   const itemHelp = useMemo(() => localeFallbackOrder(locale).flatMap((lang) =>
     localeNames[lang].itemHelp ?? [],
