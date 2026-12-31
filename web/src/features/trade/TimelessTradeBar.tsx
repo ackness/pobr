@@ -8,10 +8,26 @@ import {
 } from "../../engine/timeless";
 import { useI18n } from "../../i18n";
 
+type Locale = ReturnType<typeof useI18n>["locale"];
+
 export interface TimelessSearchSelection {
   family: "" | TimelessFamily;
   conquerorId: number;
   seed: string;
+}
+
+export function formatTimelessSelectionLabel(
+  selection: TimelessSearchSelection,
+  locale: Locale,
+): string | null {
+  if (!selection.family) return null;
+  const spec = TIMELESS_FAMILIES[selection.family];
+  const pick = (item: { en: string; cn: string; tw: string }) =>
+    locale === "zh-CN" ? item.cn : locale === "zh-TW" ? item.tw : item.en;
+  const conq = spec.conquerors.find((c) => c.id === selection.conquerorId);
+  const base = conq ? `${pick(spec)} · ${pick(conq)}` : pick(spec);
+  const trimmed = selection.seed.trim();
+  return trimmed ? `${base} #${trimmed}` : base;
 }
 
 export function isTimelessSeedInvalid(selection: TimelessSearchSelection): boolean {
@@ -48,14 +64,14 @@ export function TimelessTradeBar({
     locale === "zh-CN" ? item.cn : locale === "zh-TW" ? item.tw : item.en;
 
   return (
-    <div className="border-t border-border/70 pt-3.5 space-y-2.5">
+    <div className="border-t border-border/70 pt-5 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <SparklesIcon className="size-3.5 text-primary" aria-hidden="true" />
         <span className="font-medium text-fg">{t("tradePage.timelessHeading")}</span>
         <Badge variant="outline">{t("tradePage.timelessMetadataOnly")}</Badge>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-        <label className="space-y-1">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <label className="flex flex-col gap-1.5">
           <span className="text-[0.6875rem] text-muted">{t("tradePage.timelessFamily")}</span>
           <NativeSelect
             aria-label={t("tradePage.timelessFamily")}
@@ -78,7 +94,7 @@ export function TimelessTradeBar({
 
         {spec && (
           <>
-            <label className="space-y-1">
+            <label className="flex flex-col gap-1.5">
               <span className="text-[0.6875rem] text-muted">{t("tradePage.timelessConqueror")}</span>
               <NativeSelect
                 aria-label={t("tradePage.timelessConqueror")}
@@ -93,7 +109,7 @@ export function TimelessTradeBar({
                 ))}
               </NativeSelect>
             </label>
-            <label className="space-y-1">
+            <label className="flex flex-col gap-1.5">
               <span className="text-[0.6875rem] text-muted">
                 {t("tradePage.timelessSeed", { min: spec.minSeed, max: spec.maxSeed })}
               </span>

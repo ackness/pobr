@@ -1,5 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import { ArrowUpRightIcon, CheckIcon, LoaderCircleIcon, SparklesIcon, XIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  LoaderCircleIcon,
+  SparklesIcon,
+  XIcon,
+} from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useBuild } from "../../engine/BuildProvider";
@@ -12,6 +18,7 @@ import {
   type Impact,
 } from "../../engine/equipment";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
 import {
   heroDamageMetric,
   PAPER_SLOT_MAP,
@@ -23,30 +30,24 @@ import { slotKindToPaperSlot } from "../../engine/routes";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { useEquipItem } from "../items/ItemDecode";
 import { ItemPreview, RARITY_TEXT } from "../items/ItemPreview";
+import { DEFAULT_CHARACTER_GOALS, type CharacterGoals } from "../trade/tradeHelpers";
 import type { GearSlotDiff } from "./compareDiff";
-
-const ELE_RES_METRICS = ["fire_res", "cold_res", "lightning_res"] as const;
-
-function lowestEleRes(metrics: Partial<Record<MetricId, number>>): number | undefined {
-  let lowest: number | undefined;
-  for (const key of ELE_RES_METRICS) {
-    const val = metrics[key];
-    if (typeof val === "number" && Number.isFinite(val)) {
-      lowest = lowest === undefined ? val : Math.min(lowest, val);
-    }
-  }
-  return lowest;
-}
+import {
+  CompareRankerControls,
+  CompareRankerGoals,
+  CompareUpgradeRankerList,
+  deltaTone,
+  lowestEleRes,
+  metricDeltaFromImpact,
+  rankUpgradeProposals,
+  type RankedProposalRaw,
+  type RankMetric,
+} from "./CompareUpgradeRanker";
 
 interface TryOnState {
   slot: PaperSlotId;
   decoded: DecodedEquipment;
   impact: Impact;
-}
-
-function deltaTone(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value) || Math.abs(value) <= 1e-4) return "text-muted";
-  return value > 0 ? "text-positive" : "text-negative";
 }
 
 function TryOnPreview({
@@ -63,19 +64,10 @@ function TryOnPreview({
   const { impact, decoded } = state;
   const dpsMetric = heroDamageMetric(impact.before);
 
-  const statDelta = (metric: MetricId) => {
-    const before = impact.before.metrics[metric];
-    const after = impact.after.metrics[metric];
-    if (before === undefined || after === undefined) return { delta: undefined, pct: undefined };
-    const delta = after - before;
-    const pct = Math.abs(before) > 1e-6 ? (delta / Math.abs(before)) * 100 : undefined;
-    return { delta, pct };
-  };
-
-  const dps = statDelta(dpsMetric);
-  const ehp = statDelta("ehp");
-  const life = statDelta("max_life");
-  const es = statDelta("max_es");
+  const dps = metricDeltaFromImpact(impact, dpsMetric);
+  const ehp = metricDeltaFromImpact(impact, "ehp");
+  const life = metricDeltaFromImpact(impact, "max_life");
+  const es = metricDeltaFromImpact(impact, "max_es");
   const resBefore = lowestEleRes(impact.before.metrics);
   const resAfter = lowestEleRes(impact.after.metrics);
   const resDelta = resBefore !== undefined && resAfter !== undefined ? resAfter - resBefore : undefined;
@@ -158,7 +150,7 @@ export function CompareGearDiff({
 }) {
   const { t, locale } = useI18n();
   const engine = useBuild();
-  const { build, catalog, localeNames, localizeBase, translateName, navigate, notify } = engine;
+  const { build, evalReport, catalog, localeNames, localizeBase, translateName, navigate, notify } = engine;
   const equipItem = useEquipItem();
 
   const [tryOn, setTryOn] = useState<TryOnState | null>(null);
@@ -166,33 +158,147 @@ export function CompareGearDiff({
   const [errorState, setErrorState] = useState<{ slot: PaperSlotId; message: string } | null>(null);
   const running = useRef<AbortController | null>(null);
 
+  const [metricOverride, setMetricOverride] = useState<RankMetric | null>(null);
+  const rankMetric: RankMetric = metricOverride ?? heroDamageMetric(evalReport);
+  const [goals, setGoals] = useState<CharacterGoals>(DEFAULT_CHARACTER_GOALS);
+  const [goalsOpen, setGoalsOpen] = useState(false);
+  const [rankLoading, setRankLoading] = useState(false);
+  const [rankError, setRankError] = useState<string | null>(null);
+  const [rankSkipped, setRankSkipped] = useState(0);
+  const [rawProposals, setRawProposals] = useState<RankedProposalRaw[] | null>(null);
+  const rankAbort = useRef<AbortController | null>(null);
+  const recomputePendingRef = useRef(false);
+
+  const buildCandidate = useCallback(
+    (row: GearSlotDiff) => {
+      const baseName = row.refBaseId
+        ? catalog?.baseById.get(row.refBaseId)?.name ?? row.refBaseId
+        : row.refItem?.baseName ?? "";
+      const candidate =
+        row.refItem && row.refItem.rawText.trim()
+          ? row.refItem
+          : row.refBaseId
+            ? parseEquipmentText(`ref:${row.slot}`, `Rarity: NORMAL\n${baseName}\nImplicits: 0`)
+            : null;
+      if (!candidate) return null;
+      const resolvedBase =
+        (row.refBaseId ? catalog?.baseById.get(row.refBaseId) : undefined) ??
+        findItemBase(candidate, catalog, localeNames);
+      return { candidate, resolvedBase };
+    },
+    [catalog, localeNames],
+  );
+
+  const runRankAll = useCallback(async () => {
+    if (!slotDiffs?.length) {
+      setRawProposals([]);
+      setRankSkipped(0);
+      return;
+    }
+    rankAbort.current?.abort();
+    const controller = new AbortController();
+    rankAbort.current = controller;
+    setRankLoading(true);
+    setRankError(null);
+
+    try {
+      const decodedEntries: Array<{
+        row: GearSlotDiff;
+        candidate: ParsedItemMeta;
+        decoded: DecodedEquipment;
+      }> = [];
+      let skipped = 0;
+
+      for (const row of slotDiffs) {
+        if (!row.refItem && !row.refBaseId) continue;
+        const resolved = buildCandidate(row);
+        if (!resolved) continue;
+        if (resolved.resolvedBase && !fitsSlot(row.slot, resolved.resolvedBase)) {
+          skipped += 1;
+          continue;
+        }
+        const decoded = await decodeEquipment(
+          engine,
+          row.slot,
+          resolved.candidate,
+          resolved.resolvedBase?.id ?? row.refBaseId ?? null,
+          locale,
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        decodedEntries.push({ row, candidate: resolved.candidate, decoded });
+      }
+
+      if (!decodedEntries.length) {
+        setRawProposals([]);
+        setRankSkipped(skipped);
+        return;
+      }
+
+      // Include attribute metrics alongside impactMetrics so resistance & attribute cap warnings use exact post-swap engine values.
+      const evalEngine = {
+        ...engine,
+        evalBatch: (
+          patches: Parameters<typeof engine.evalBatch>[0],
+          metrics: MetricId[],
+          signal?: AbortSignal,
+        ) =>
+          engine.evalBatch(
+            patches,
+            [...new Set<MetricId>([...metrics, "strength", "dexterity", "intelligence"])],
+            signal,
+          ),
+      };
+
+      const impacts = await evaluateEquipment(
+        evalEngine,
+        decodedEntries.map(({ row, decoded }) => ({ slot: row.slot, item: decoded })),
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+
+      setRankSkipped(skipped);
+      setRawProposals(decodedEntries.map((entry, i) => ({ ...entry, impact: impacts[i]! })));
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setRankError(err instanceof Error ? err.message : t("results.errorTitle"));
+      }
+    } finally {
+      if (!controller.signal.aborted) setRankLoading(false);
+    }
+  }, [slotDiffs, buildCandidate, engine, locale, t]);
+
   useEffect(() => {
     setTryOn(null);
     setLoadingSlot(null);
     setErrorState(null);
-    return () => running.current?.abort();
+    if (recomputePendingRef.current) {
+      recomputePendingRef.current = false;
+      void runRankAll();
+    } else {
+      setRawProposals(null);
+      setRankError(null);
+      setRankSkipped(0);
+    }
+    return () => {
+      running.current?.abort();
+      rankAbort.current?.abort();
+    };
   }, [build, targetId, locale]);
+
+  const rankedProposals = useMemo(
+    () => (rawProposals ? rankUpgradeProposals(rawProposals, goals, build.level, rankMetric) : null),
+    [rawProposals, goals, build.level, rankMetric],
+  );
 
   const handleTryOn = async (row: GearSlotDiff) => {
     if (tryOn?.slot === row.slot) {
       setTryOn(null);
       return;
     }
-    const baseName = row.refBaseId
-      ? catalog?.baseById.get(row.refBaseId)?.name ?? row.refBaseId
-      : row.refItem?.baseName ?? "";
-    const candidate =
-      row.refItem && row.refItem.rawText.trim()
-        ? row.refItem
-        : row.refBaseId
-          ? parseEquipmentText(`ref:${row.slot}`, `Rarity: NORMAL\n${baseName}\nImplicits: 0`)
-          : null;
-    if (!candidate) return;
-
-    const resolvedBase =
-      (row.refBaseId ? catalog?.baseById.get(row.refBaseId) : undefined) ??
-      findItemBase(candidate, catalog, localeNames);
-    if (resolvedBase && !fitsSlot(row.slot, resolvedBase)) {
+    const resolved = buildCandidate(row);
+    if (!resolved) return;
+    if (resolved.resolvedBase && !fitsSlot(row.slot, resolved.resolvedBase)) {
       notify(t("items.noSlot"), "warning");
       return;
     }
@@ -206,8 +312,8 @@ export function CompareGearDiff({
       const decoded = await decodeEquipment(
         engine,
         row.slot,
-        candidate,
-        resolvedBase?.id ?? row.refBaseId ?? null,
+        resolved.candidate,
+        resolved.resolvedBase?.id ?? row.refBaseId ?? null,
         locale,
         controller.signal,
       );
@@ -280,16 +386,63 @@ export function CompareGearDiff({
     );
   }
 
+  const evaluableCount = slotDiffs.filter((row) => row.refItem || row.refBaseId).length;
+
   return (
     <section className="surface-card p-[var(--space-panel)] space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-fg">{t("compare.itemsDiff")}</h2>
-        {slotDiffs.length > 0 && (
-          <Badge variant="outline" className="tabular-nums">
-            {slotDiffs.length}
-          </Badge>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <h2 className="text-sm font-semibold text-fg">{t("compare.itemsDiff")}</h2>
+          {slotDiffs.length > 0 && (
+            <Badge variant="outline" className="tabular-nums">
+              {slotDiffs.length}
+            </Badge>
+          )}
+        </div>
+
+        {evaluableCount > 0 && (
+          <CompareRankerControls
+            rankMetric={rankMetric}
+            onMetricChange={setMetricOverride}
+            goalsOpen={goalsOpen}
+            onToggleGoals={() => setGoalsOpen((open) => !open)}
+            rankLoading={rankLoading}
+            hasResults={rankedProposals !== null}
+            onRun={() => void runRankAll()}
+          />
         )}
       </div>
+
+      {goalsOpen && evaluableCount > 0 && (
+        <CompareRankerGoals goals={goals} onChange={setGoals} />
+      )}
+
+      {rankError && (
+        <p role="alert" className="text-xs text-negative wrap-anywhere">
+          {rankError}
+        </p>
+      )}
+
+      {rankedProposals !== null && (
+        <CompareUpgradeRankerList
+          proposals={rankedProposals}
+          rankMetric={rankMetric}
+          rankSkipped={rankSkipped}
+          rankLoading={rankLoading}
+          onClear={() => {
+            setRawProposals(null);
+            setRankError(null);
+          }}
+          onEquip={(slot, decoded) => {
+            recomputePendingRef.current = true;
+            if (!equipItem(slot, decoded)) {
+              recomputePendingRef.current = false;
+            } else {
+              setTryOn(null);
+            }
+          }}
+        />
+      )}
 
       {slotDiffs.length === 0 ? (
         <p className="text-xs text-muted">{t("compare.noDiff")}</p>
@@ -365,7 +518,7 @@ export function CompareGearDiff({
                     <Button
                       size="sm"
                       variant={isTrying ? "secondary" : "outline"}
-                      disabled={loadingSlot !== null && !isLoading}
+                      disabled={(loadingSlot !== null && !isLoading) || rankLoading}
                       onClick={() => void handleTryOn(row)}
                       className="shrink-0"
                     >

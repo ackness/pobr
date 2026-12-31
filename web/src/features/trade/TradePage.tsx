@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { ArrowLeftIcon, ClipboardCheckIcon, PuzzleIcon } from "lucide-react";
+import { ArrowLeftIcon, ClipboardCheckIcon, Columns2Icon, PuzzleIcon } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import { TRADE_TABS, type TradeTab, type WorkbenchRoute } from "../../engine/routes";
 import { useI18n } from "../../i18n";
+import { updateSplitLayout } from "../compare/compareSnapshot";
 import { CheckItemDrawer } from "./CheckItemDrawer";
 import { TradeEquippedView } from "./TradeEquippedView";
 import {
@@ -118,6 +119,18 @@ export function TradePage() {
               {t("tradePage.returnTo", { target: returnLabel })}
             </Button>
           )}
+          <Button
+            size="sm"
+            variant="outline"
+            title={t("split.gearTradeHint")}
+            onClick={() => {
+              updateSplitLayout({ gearTradeSplit: true });
+              navigate("items", { slot: selectedSlot });
+            }}
+          >
+            <Columns2Icon className="size-3.5" aria-hidden="true" />
+            {t("split.gearTradeFromTrade")}
+          </Button>
           <Button size="sm" variant="outline" onClick={() => setScriptOpen(true)}>
             <PuzzleIcon className="size-3.5" aria-hidden="true" />
             {t("tradePage.scriptBtn")}

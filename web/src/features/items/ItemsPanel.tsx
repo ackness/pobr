@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { EyeIcon, Trash2Icon, Undo2Icon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Columns2Icon, EyeIcon, EyeOffIcon, StickyNoteIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
@@ -14,6 +14,18 @@ import {
   type PaperSlotId,
 } from "../../engine/presets";
 import { useI18n } from "../../i18n";
+import { loadSplitLayout, updateSplitLayout } from "../compare/compareSnapshot";
+import { annotationKey } from "../notes/annotations";
+import {
+  AnnotationEditorDialog,
+  AnnotationEditorPopover,
+  useQuickNoteShortcut,
+  type AnnotationEditorTarget,
+} from "../notes/AnnotationEditorPopover";
+import { FloatingNoteCard } from "../notes/FloatingNoteCard";
+import { DEFAULT_CHARACTER_GOALS, type CharacterGoals } from "../trade/tradeHelpers";
+import { TradeRealmBar, useDefaultTradeMarketState } from "../trade/TradeRealmBar";
+import { TradeSlotSearch } from "../trade/TradeSlotSearch";
 import { BasePicker } from "./BasePicker";
 import { EquipmentImpact } from "./EquipmentImpact";
 import { ItemEditor } from "./ItemEditor";
@@ -23,6 +35,139 @@ import { PaperDoll, type SlotItem } from "./PaperDoll";
 import { Poe2ItemFrame } from "./Poe2ItemFrame";
 import { TradeWorkbench } from "./TradeWorkbench";
 import { UniqueGallery } from "./UniqueGallery";
+
+const FLOATING_NOTES_STORAGE_KEY = "pobr.showFloatingNotes.v1";
+
+function loadShowFloatingNotes(): boolean {
+  try {
+    return window.localStorage.getItem(FLOATING_NOTES_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function ItemsTradeSplitPane({
+  slots,
+  selectedSlot,
+  onSelectSlot,
+  onSlotContextMenu,
+  hoverPreviewOn,
+  showNotes,
+  slotLabel,
+  itemTitle,
+  hasItem,
+  canUndo,
+  onUndo,
+  onRemove,
+}: {
+  slots: Map<PaperSlotId, SlotItem>;
+  selectedSlot: PaperSlotId;
+  onSelectSlot: (slot: PaperSlotId) => void;
+  onSlotContextMenu: (slot: PaperSlotId) => void;
+  hoverPreviewOn: boolean;
+  showNotes: boolean;
+  slotLabel: string;
+  itemTitle: string;
+  hasItem: boolean;
+  canUndo: boolean;
+  onUndo: () => void;
+  onRemove?: () => void;
+}) {
+  const { t } = useI18n();
+  const market = useDefaultTradeMarketState();
+  const [goals, setGoals] = useState<CharacterGoals>(DEFAULT_CHARACTER_GOALS);
+  const [lastSearchUrl, setLastSearchUrl] = useState("");
+  const [isJewelMode, setIsJewelMode] = useState(false);
+  const [mobilePane, setMobilePane] = useState<"gear" | "trade">("gear");
+
+  const mobileTabs = [
+    ["gear", `${t("split.paneGear")} · ${slotLabel}`],
+    ["trade", t("split.paneTrade")],
+  ] as const;
+
+  const handleSelectSlot = (slot: PaperSlotId) => {
+    onSelectSlot(slot);
+    setIsJewelMode(false);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="xl:hidden flex flex-wrap items-center justify-between gap-2">
+        <PanelChoices options={mobileTabs} value={mobilePane} onValueChange={setMobilePane} />
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-[27.5rem_minmax(0,1fr)] gap-5 items-start">
+        <div
+          className={`${
+            mobilePane === "gear" ? "block" : "hidden xl:block"
+          } min-w-0 max-w-[28rem] xl:max-w-none mx-auto xl:mx-0 w-full space-y-3`}
+        >
+          <div className="surface-card px-3 py-2 flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <Badge variant="primary">{slotLabel}</Badge>
+              <span className="font-semibold text-fg truncate">
+                {hasItem ? itemTitle : t("items.empty")}
+              </span>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <AnnotationEditorPopover
+                targetKey={annotationKey("slot", selectedSlot)}
+                targetLabel={slotLabel}
+                targetKindLabel={t("notes.kindSlot")}
+                size="xs"
+              />
+              {canUndo ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={onUndo}
+                  aria-label={t("topbar.undo")}
+                  title={`${t("topbar.undo")} (Ctrl+Z)`}
+                >
+                  <Undo2Icon className="size-3.5" aria-hidden="true" />
+                </Button>
+              ) : null}
+              {onRemove ? (
+                <Button size="sm" variant="ghost" onClick={onRemove} aria-label={t("items.remove")}>
+                  <Trash2Icon className="size-3.5 text-negative" aria-hidden="true" />
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          <PaperDoll
+            slots={slots}
+            selectedSlot={selectedSlot}
+            select={handleSelectSlot}
+            preview={hoverPreviewOn}
+            showNotes={showNotes}
+            onSlotContextMenu={onSlotContextMenu}
+          />
+          <EquipmentImpact select={handleSelectSlot} />
+        </div>
+
+        <div
+          className={`${
+            mobilePane === "trade" ? "block" : "hidden xl:block"
+          } min-w-0 space-y-3`}
+        >
+          <TradeRealmBar market={market} lastSearchUrl={lastSearchUrl} />
+          <TradeSlotSearch
+            market={market}
+            selectedSlot={selectedSlot}
+            onSelectSlot={handleSelectSlot}
+            isJewelMode={isJewelMode}
+            selectedSocket={null}
+            onToggleJewelMode={setIsJewelMode}
+            goals={goals}
+            onChangeGoals={setGoals}
+            onSearchUrl={setLastSearchUrl}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 export function ItemsPanel({
   incomingPaste,
@@ -47,6 +192,9 @@ export function ItemsPanel({
     slotItemTexts,
     vaultItems,
     slotItemIds,
+    stageAnnotations,
+    setElementAnnotation,
+    notify,
     removePaperSlotBase,
   } = useBuild();
 
@@ -60,9 +208,47 @@ export function ItemsPanel({
   ] as const;
   const [selectedSlot, setSelectedSlot] = useState<PaperSlotId>("weapon1");
   const [hoverPreviewOn, setHoverPreviewOn] = useState(true);
+  const [showNotes, setShowNotes] = useState(loadShowFloatingNotes);
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number][0]>("details");
+  const [gearTradeSplit, setGearTradeSplit] = useState(() => loadSplitLayout().gearTradeSplit);
+  const [quickNoteTarget, setQuickNoteTarget] = useState<AnnotationEditorTarget | null>(null);
+
+  const updateShowNotes = useCallback((next: boolean) => {
+    setShowNotes(next);
+    try {
+      window.localStorage.setItem(FLOATING_NOTES_STORAGE_KEY, String(next));
+    } catch {
+      // Storage may be disabled.
+    }
+  }, []);
+
+  const openSlotAnnotation = useCallback(
+    (slot: PaperSlotId) => {
+      const meta = PAPER_SLOT_MAP.get(slot);
+      setQuickNoteTarget({
+        targetKey: annotationKey("slot", slot),
+        targetLabel: meta ? t(meta.labelKey) : slot,
+        targetKindLabel: t("notes.kindSlot"),
+      });
+    },
+    [t],
+  );
+
+  useQuickNoteShortcut(() => openSlotAnnotation(selectedSlot), !quickNoteTarget);
+
+  const toggleGearTradeSplit = () => {
+    setGearTradeSplit((prev) => {
+      const next = !prev;
+      updateSplitLayout({ gearTradeSplit: next });
+      return next;
+    });
+  };
+
   useEffect(() => {
-    if (incomingPaste) setActiveTab("paste");
+    if (incomingPaste) {
+      setGearTradeSplit(false);
+      setActiveTab("paste");
+    }
   }, [incomingPaste]);
 
   useEffect(() => {
@@ -70,7 +256,10 @@ export function ItemsPanel({
     if (!consumeRouteIntent(routeIntent.seq)) return;
     if (routeIntent.params.slot) setSelectedSlot(routeIntent.params.slot);
     if (routeIntent.params.tab && tabs.some(([id]) => id === routeIntent.params.tab)) {
+      setGearTradeSplit(false);
       setActiveTab(routeIntent.params.tab as (typeof tabs)[number][0]);
+    } else {
+      setGearTradeSplit(loadSplitLayout().gearTradeSplit);
     }
   }, [routeIntent, consumeRouteIntent]);
 
@@ -101,6 +290,8 @@ export function ItemsPanel({
   }, [build.equipped_bases, catalog, localeNames, slotItemIds, slotItemTexts, vault]);
 
   const slotMeta = PAPER_SLOT_MAP.get(selectedSlot)!;
+  const slotKey = annotationKey("slot", selectedSlot);
+  const slotNote = stageAnnotations[slotKey];
   const selected = slots.get(selectedSlot);
   const baseId = selected?.baseId;
   const hasItem = !!(selected?.item || baseId);
@@ -121,18 +312,64 @@ export function ItemsPanel({
   return (
     <div className="flex flex-col gap-5">
       <PanelHeader title={t("items.title")} description={t("items.description")}>
-        <label className="inline-flex items-center gap-2 text-xs text-fg-subtle cursor-pointer">
-          <EyeIcon className="size-3.5 text-muted" aria-hidden="true" />
-          <input
-            type="checkbox"
-            checked={hoverPreviewOn}
-            onChange={(e) => setHoverPreviewOn(e.target.checked)}
-            className="accent-[var(--primary)]"
-          />
-          <span>{t("items.hoverPreview")}</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            size="sm"
+            variant={gearTradeSplit ? "primary" : "outline"}
+            aria-pressed={gearTradeSplit}
+            title={t("split.gearTradeHint")}
+            onClick={toggleGearTradeSplit}
+          >
+            <Columns2Icon className="size-3.5" aria-hidden="true" />
+            {t("split.gearTradeToggle")}
+          </Button>
+          <Button
+            size="sm"
+            variant={hoverPreviewOn ? "secondary" : "outline"}
+            aria-pressed={hoverPreviewOn}
+            onClick={() => setHoverPreviewOn((v) => !v)}
+          >
+            {hoverPreviewOn ? (
+              <EyeIcon className="size-3.5 text-primary" aria-hidden="true" />
+            ) : (
+              <EyeOffIcon className="size-3.5 text-muted" aria-hidden="true" />
+            )}
+            <span>{t("items.hoverPreview")}</span>
+          </Button>
+          <Button
+            size="sm"
+            variant={showNotes ? "secondary" : "outline"}
+            aria-pressed={showNotes}
+            title={t(showNotes ? "notes.hideFloatingNotes" : "notes.showFloatingNotes")}
+            onClick={() => updateShowNotes(!showNotes)}
+          >
+            <StickyNoteIcon
+              className={showNotes ? "size-3.5 text-amber-400" : "size-3.5 text-muted"}
+              fill={showNotes ? "currentColor" : "none"}
+              fillOpacity={showNotes ? 0.25 : 0}
+              aria-hidden="true"
+            />
+            <span>{t("notes.floatingNotesToggle")}</span>
+          </Button>
+        </div>
       </PanelHeader>
 
+      {gearTradeSplit ? (
+        <ItemsTradeSplitPane
+          slots={slots}
+          selectedSlot={selectedSlot}
+          onSelectSlot={setSelectedSlot}
+          onSlotContextMenu={openSlotAnnotation}
+          hoverPreviewOn={hoverPreviewOn}
+          showNotes={showNotes}
+          slotLabel={t(slotMeta.labelKey)}
+          itemTitle={translateName(activeItem.title)}
+          hasItem={hasItem}
+          canUndo={canUndo}
+          onUndo={undo}
+          onRemove={selected ? () => removePaperSlotBase(selectedSlot) : undefined}
+        />
+      ) : (
       <div className="grid grid-cols-1 xl:grid-cols-[27.5rem_minmax(0,1fr)] 2xl:grid-cols-[27rem_minmax(0,1.15fr)_21rem] gap-5 items-start">
         <div className="min-w-0 max-w-[28rem] xl:max-w-none mx-auto xl:mx-0 w-full">
           <PaperDoll
@@ -140,6 +377,8 @@ export function ItemsPanel({
             selectedSlot={selectedSlot}
             select={setSelectedSlot}
             preview={hoverPreviewOn}
+            showNotes={showNotes}
+            onSlotContextMenu={openSlotAnnotation}
           />
           <EquipmentImpact select={setSelectedSlot} />
         </div>
@@ -154,6 +393,13 @@ export function ItemsPanel({
             </div>
 
             <div className="flex items-center gap-1.5">
+              <AnnotationEditorPopover
+                targetKey={slotKey}
+                targetLabel={t(slotMeta.labelKey)}
+                targetKindLabel={t("notes.kindSlot")}
+                size="sm"
+                showLabel
+              />
               {canUndo ? (
                 <Button
                   variant="secondary"
@@ -264,6 +510,26 @@ export function ItemsPanel({
           preview={hoverPreviewOn}
         />
       </div>
+      )}
+
+      {showNotes ? (
+        <FloatingNoteCard
+          note={slotNote}
+          targetLabel={t(slotMeta.labelKey)}
+          anchorSelector={`[data-slot="${selectedSlot}"]`}
+          onEdit={() => openSlotAnnotation(selectedSlot)}
+          onDelete={() => {
+            setElementAnnotation(slotKey, "");
+            notify(t("notes.deletedToast", { name: t(slotMeta.labelKey) }), "info");
+          }}
+          onHide={() => updateShowNotes(false)}
+        />
+      ) : null}
+
+      <AnnotationEditorDialog
+        target={quickNoteTarget}
+        onClose={() => setQuickNoteTarget(null)}
+      />
     </div>
   );
 }

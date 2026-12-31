@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { ASC_RADIUS, CELL_SIZE, bounds, radii, treeLayout } from "./treeLayout";
@@ -63,6 +64,11 @@ export function observeSize(element: Element | null, update: (size: DOMRectReadO
   return () => observer.disconnect();
 }
 
+export interface TreeCompareOverlaySets {
+  added: ReadonlySet<number>;
+  removed: ReadonlySet<number>;
+}
+
 interface TreeCanvasProps {
   visibleNodes: readonly UiPassiveNode[];
   allocated: ReadonlySet<number>;
@@ -77,6 +83,7 @@ interface TreeCanvasProps {
     pcts: ReadonlyMap<number, number>;
   };
   preview: TreePreview | null;
+  compareOverlay?: TreeCompareOverlaySets | null;
   circles: ReadonlyMap<number, JewelCircle>;
   comparison: JewelCircle | null;
   radiusHighlight?: RadiusHighlight | null;
@@ -85,17 +92,20 @@ interface TreeCanvasProps {
   weaponViewMode: TreeWeaponViewMode;
   exclusiveOnly: boolean;
   filledSockets: ReadonlyMap<number, ParsedItemMeta | null>;
+  annotatedNodes?: ReadonlySet<number>;
   activeClass?: UiClass;
   activeAscId?: string;
   cameraCmd: TreeCameraCommand;
   onSelect: (node: UiPassiveNode) => void;
   onHoverChange: (hover: TreeHoverState | null) => void;
+  onNodeContextMenu?: (node: UiPassiveNode) => void;
 }
 
 export function TreeCanvas({
   visibleNodes: nodes, allocated: spent, paths, hover, hoverPath, attributeFor, searchMatches,
-  heatmap, preview, circles, comparison, radiusHighlight, bridges, weaponSetNodes, weaponViewMode,
-  exclusiveOnly, filledSockets, activeClass, activeAscId, cameraCmd, onSelect, onHoverChange,
+  heatmap, preview, compareOverlay, circles, comparison, radiusHighlight, bridges, weaponSetNodes, weaponViewMode,
+  exclusiveOnly, filledSockets, annotatedNodes, activeClass, activeAscId, cameraCmd, onSelect, onHoverChange,
+  onNodeContextMenu,
 }: TreeCanvasProps) {
   const className = activeClass?.name;
   const startNode = activeClass?.start_node;
@@ -452,6 +462,13 @@ export function TreeCanvas({
       if (isOnPlan || isRefund) {
         ring(n, r * 1.48, planColor, minPixels(14, 2.8), isRefund ? [4 * invScale, 3 * invScale] : undefined);
       }
+      if (compareOverlay?.added.has(n.id)) {
+        fill(n, r * 1.76, "rgba(16, 185, 129, 0.22)");
+        ring(n, r * 1.56, "#10b981", minPixels(15, 3));
+      } else if (compareOverlay?.removed.has(n.id)) {
+        fill(n, r * 1.76, "rgba(244, 63, 94, 0.20)");
+        ring(n, r * 1.56, "#f43f5e", minPixels(15, 3), [6 * invScale, 4 * invScale]);
+      }
       if (searchMatches.has(n.id)) {
         ring(n, r * 1.7, "#f2c86b", minPixels(16, 3.2));
       }
@@ -519,6 +536,15 @@ export function TreeCanvas({
         badge(n.x - r * 0.95, n.y - r * 0.95, minPixels(r * 0.58, 9.5),
           powerRank, "#fde047", true);
       }
+      if (annotatedNodes?.has(n.id)) {
+        const nr = minPixels(r * 0.34, 4.5);
+        const nx = n.x - r * 0.85;
+        const ny = n.y + r * 0.85;
+        ctx.fillStyle = "#fbbf24";
+        circle(nx, ny, nr);
+        ctx.fill();
+        stroke("#0a0c10", minPixels(5, 1.5));
+      }
 
       if (isOnPlan || isRefund) {
         const br = Math.max(7 * invScale, r * 0.5);
@@ -539,32 +565,64 @@ export function TreeCanvas({
       }
     }
 
-    // Floating +X.X% Node Power pills rendered above nodes so icons never obscure them.
-    if (heatmap && scale >= 0.04) {
-      const fontPx = 11 * invScale;
-      const padX = 5 * invScale;
-      const pillH = 17 * invScale;
-      const cornerR = 4 * invScale;
+    // Floating +X.X% Node Power pills rendered above nodes with screen-space collision avoidance
+    // so high-impact clusters stand out cleanly even when zoomed out.
+    if (heatmap && scale >= 0.022) {
+      const fontPx = (scale >= 0.05 ? 12 : 11) * invScale;
+      const padX = 5.5 * invScale;
+      const pillH = (scale >= 0.05 ? 19 : 17) * invScale;
+      const cornerR = 4.5 * invScale;
+      const gap = 4 * invScale;
       ctx.font = `700 ${fontPx}px ui-sans-serif, system-ui, sans-serif`;
+
+      const candidates: Array<{ node: UiPassiveNode; pct: number; priority: number }> = [];
       for (const n of visibleNodes) {
         if (outside(n)) continue;
         const pct = heatmap.pcts.get(n.id);
         if (pct == null || Math.abs(pct) < 0.05) continue;
-        if (!heatmap.ranks.has(n.id) && hover?.node.id !== n.id) continue;
+        const isHover = hover?.node.id === n.id;
+        const isRanked = heatmap.ranks.has(n.id);
+        if (!isHover && !isRanked && Math.abs(pct) < 0.5) continue;
+        candidates.push({
+          node: n,
+          pct,
+          priority: isHover ? 1e9 : (isRanked ? 1e6 : 0) + Math.abs(pct),
+        });
+      }
+      candidates.sort((a, b) => b.priority - a.priority);
+
+      const placed: Array<[number, number, number, number]> = [];
+      for (const { node: n, pct } of candidates) {
         const label = formatPct(pct);
         const textW = ctx.measureText(label).width;
         const pillW = textW + padX * 2;
         const r = radii[n.kind];
         const px = n.x - pillW / 2;
-        const py = n.y - r * 1.45 - pillH - 3 * invScale;
+        const py = n.y - r * 1.45 - pillH - 3.5 * invScale;
+        const isHover = hover?.node.id === n.id;
+        if (
+          !isHover &&
+          placed.some(
+            ([x1, y1, x2, y2]) =>
+              px - gap < x2 && px + pillW + gap > x1 && py - gap < y2 && py + pillH + gap > y1,
+          )
+        ) {
+          continue;
+        }
+        placed.push([px, py, px + pillW, py + pillH]);
         const positive = pct >= 0;
 
         ctx.beginPath();
         if (typeof ctx.roundRect === "function") ctx.roundRect(px, py, pillW, pillH, cornerR);
         else ctx.rect(px, py, pillW, pillH);
-        ctx.fillStyle = "rgba(10, 14, 18, 0.92)";
+        ctx.fillStyle = "rgba(9, 12, 16, 0.92)";
         ctx.fill();
-        stroke(positive ? "rgba(74, 222, 128, 0.85)" : "rgba(248, 113, 113, 0.85)", 1.25 * invScale);
+        stroke(
+          positive
+            ? isHover ? "#86efac" : "rgba(74, 222, 128, 0.9)"
+            : isHover ? "#fca5a5" : "rgba(248, 113, 113, 0.9)",
+          (isHover ? 1.6 : 1.25) * invScale,
+        );
         ctx.fillStyle = positive ? "#4ade80" : "#f87171";
         ctx.fillText(label, n.x, py + pillH * 0.54);
       }
@@ -588,19 +646,21 @@ export function TreeCanvas({
     heatmap,
     plannedSet,
     refunded,
+    compareOverlay,
     circles,
     comparison,
     radiusHighlight,
     bridges,
     weaponView,
     filledSockets,
+    annotatedNodes,
     className,
     activeAscId,
     ascStart,
     camera,
   ]);
 
-  const hitTest = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+  const hitTest = (e: ReactMouseEvent<HTMLCanvasElement> | ReactPointerEvent<HTMLCanvasElement>) => {
     const { offsetX: x, offsetY: y } = e.nativeEvent;
     const wx = (x - size.w / 2) / camera.scale + camera.x;
     const wy = (y - size.h / 2) / camera.scale + camera.y;
@@ -676,6 +736,15 @@ export function TreeCanvas({
     }
   };
 
+  const handleContextMenu = (e: ReactMouseEvent<HTMLCanvasElement>) => {
+    if (!onNodeContextMenu) return;
+    const hit = hitTest(e);
+    if (!hit || hit.node.kind === "class_start" || hit.node.kind === "ascendancy_start") return;
+    e.preventDefault();
+    onHoverChange(null);
+    onNodeContextMenu(hit.node);
+  };
+
   return (
     <canvas
       ref={canvasRef}
@@ -688,6 +757,7 @@ export function TreeCanvas({
       onPointerCancel={endDrag}
       onLostPointerCapture={endDrag}
       onPointerLeave={() => onHoverChange(null)}
+      onContextMenu={handleContextMenu}
     />
   );
 }

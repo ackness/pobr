@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
 import {
+  Columns2Icon,
   CompassIcon,
   CrosshairIcon,
   FlameIcon,
+  LayersIcon,
   LoaderCircleIcon,
   Maximize2Icon,
   Minimize2Icon,
@@ -12,6 +14,7 @@ import {
   PanelRightOpenIcon,
   RotateCcwIcon,
   SearchIcon,
+  ShieldIcon,
   SigmaIcon,
   Trash2Icon,
   XIcon,
@@ -20,7 +23,14 @@ import { clampWidth } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
 import { NativeSelect } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
-import { buildSocketLabelMap, jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
+import {
+  buildSocketLabelMap,
+  computeRefundJewelImpact,
+  jewelCircle,
+  mergeProtectedNodeIds,
+  type EquippedRadiusJewelInfo,
+  type JewelCircle,
+} from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { coverageCounts } from "../../engine/coverage";
@@ -28,6 +38,12 @@ import { isAllocatablePlannerNode, isVisibleTreeNode } from "../../engine/passiv
 import { heroDamageMetric } from "../../engine/presets";
 import { useAnalysis, useManualAnalysis } from "../../engine/useAnalysis";
 import { CanvasItemPreview } from "../items/ItemPreview";
+import { annotatedNodeIds, annotationKey } from "../notes/annotations";
+import {
+  AnnotationEditorDialog,
+  useQuickNoteShortcut,
+  type AnnotationEditorTarget,
+} from "../notes/AnnotationEditorPopover";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { useArtLoadingState } from "../../lib/artAtlas";
@@ -42,10 +58,19 @@ import {
   TreeCanvas,
   WEAPON_SETS,
   type TreeCameraCommand,
+  type TreeCompareOverlaySets,
   type TreeHoverState,
   type TreeWeaponViewMode,
 } from "./TreeCanvas";
 import { TreeSidebar, type SidebarTab } from "./TreeSidebar";
+import {
+  clearTreeCompareOverlay,
+  consumeTreeSidebarIntent,
+  loadSplitLayout,
+  readTreeCompareOverlay,
+  updateSplitLayout,
+  type TreeCompareOverlay,
+} from "../compare/compareSnapshot";
 
 const cameraActions = [
   ["fitBuild", "tree.fitBuild", CrosshairIcon],
@@ -65,9 +90,47 @@ const toggleStyle = "inline-flex items-center gap-1.5 rounded-app-sm cursor-poin
 
 const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
 const TREE_SIDE_COLLAPSED_STORAGE_KEY = "pobr.treeSideCollapsed.v1";
+const TREE_PROTECTED_NODES_KEY = "pobr.treeProtectedNodes.v1";
 const TREE_SIDE_DEFAULT = 396;
+const TREE_JEWEL_SPLIT_WIDTH = 460;
 const TREE_SIDE_MIN = 280;
 const TREE_SIDE_MAX = 640;
+
+function readProtectedNodesMap(): Record<string, number[]> {
+  try {
+    const raw = window.localStorage.getItem(TREE_PROTECTED_NODES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number[]> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(value)) continue;
+      const clean = mergeProtectedNodeIds(
+        value.filter((v): v is number => typeof v === "number"),
+      );
+      if (clean.length) out[key] = clean;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function readStoredProtectedNodes(stageKey: string): number[] {
+  return readProtectedNodesMap()[stageKey] ?? [];
+}
+
+function writeStoredProtectedNodes(stageKey: string, ids: readonly number[]): void {
+  try {
+    const map = readProtectedNodesMap();
+    const clean = mergeProtectedNodeIds(ids);
+    if (clean.length) map[stageKey] = clean;
+    else delete map[stageKey];
+    window.localStorage.setItem(TREE_PROTECTED_NODES_KEY, JSON.stringify(map));
+  } catch {
+    // Storage may be disabled.
+  }
+}
 
 const KIND_PRIORITY: Record<UiPassiveNode["kind"], number> = {
   keystone: 0,
@@ -104,32 +167,81 @@ export function TreePanel() {
     treeFullscreen,
     setTreeFullscreen,
     build, catalog, evalReport, activeClass: selectedClass, activeAsc, setAscendancyName, setClassName,
-    localizePassive, localizeAscendancy, translateMod, displayPacks,
-    weaponSetNodes, setPassiveNodes,
+    localizePassive, localizeAscendancy, translateMod, translateName, displayPacks,
+    stageKey, stageAnnotations, weaponSetNodes, activeWeaponSet, setPassiveNodes,
     evalBatch, planTree, previewWhatIf, notify,
   } = useBuild();
 
   const [search, setSearch] = useState("");
   const [searchListOpen, setSearchListOpen] = useState(true);
+  const [treeJewelSplit, setTreeJewelSplit] = useState(() => loadSplitLayout().treeJewelSplit);
+  const [mobileSplitPane, setMobileSplitPane] = useState<"tree" | "jewels">("tree");
+  const [compareOverlay, setCompareOverlay] = useState<TreeCompareOverlay | null>(() =>
+    readTreeCompareOverlay(),
+  );
   const [sidebarOpen, setSidebarOpen] = useState(() => {
+    if (loadSplitLayout().treeJewelSplit) return true;
     const desktop = window.matchMedia?.("(min-width: 64rem)").matches ?? true;
     return desktop ? !readStoredTreeSideCollapsed() : false;
   });
   const [preferredWidth, setPreferredWidth] = useState(readStoredTreeSideWidth);
   const handleSidebarOpen = useCallback((next: boolean) => {
     setSidebarOpen(next);
+    if (!next) {
+      setTreeJewelSplit(false);
+      updateSplitLayout({ treeJewelSplit: false });
+    }
     try {
       window.localStorage.setItem(TREE_SIDE_COLLAPSED_STORAGE_KEY, String(!next));
     } catch {
       // Storage may be disabled.
     }
   }, []);
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("route");
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>(() =>
+    loadSplitLayout().treeJewelSplit ? "attr" : "route",
+  );
+  const handleSidebarTabChange = useCallback((next: SidebarTab) => {
+    setSidebarTab(next);
+    if (next !== "attr") {
+      setTreeJewelSplit(false);
+      updateSplitLayout({ treeJewelSplit: false });
+    }
+  }, []);
+  const toggleTreeJewelSplit = useCallback(() => {
+    setTreeJewelSplit((prev) => {
+      const next = !prev;
+      updateSplitLayout({ treeJewelSplit: next });
+      if (next) {
+        setSidebarOpen(true);
+        setSidebarTab("attr");
+        setMobileSplitPane("jewels");
+      }
+      return next;
+    });
+  }, []);
   const [sideLimit, setSideLimit] = useState(TREE_SIDE_MAX);
-  const sideWidth = Math.min(preferredWidth, sideLimit);
+  const effectiveSideWidth = treeJewelSplit
+    ? Math.min(Math.max(preferredWidth, TREE_JEWEL_SPLIT_WIDTH), sideLimit)
+    : Math.min(preferredWidth, sideLimit);
+  const sideWidth = effectiveSideWidth;
   const measurePanel = useCallback((panel: HTMLDivElement | null) => observeSize(panel, ({ width }) => {
     setSideLimit(clampWidth(width - 320, TREE_SIDE_MIN, TREE_SIDE_MAX));
   }), []);
+
+  const sidebarBeforeFullscreen = useRef<boolean | null>(null);
+  const toggleTreeFullscreen = useCallback(() => {
+    setTreeFullscreen((prev) => {
+      const next = !prev;
+      if (next) {
+        sidebarBeforeFullscreen.current = sidebarOpen;
+        setSidebarOpen(false);
+      } else if (sidebarBeforeFullscreen.current !== null) {
+        setSidebarOpen(sidebarBeforeFullscreen.current);
+        sidebarBeforeFullscreen.current = null;
+      }
+      return next;
+    });
+  }, [setTreeFullscreen, sidebarOpen]);
 
   useEffect(() => {
     if (!treeFullscreen) return;
@@ -138,6 +250,10 @@ export function TreePanel() {
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [role="dialog"]')) return;
       setTreeFullscreen(false);
+      if (sidebarBeforeFullscreen.current !== null) {
+        setSidebarOpen(sidebarBeforeFullscreen.current);
+        sidebarBeforeFullscreen.current = null;
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -169,13 +285,59 @@ export function TreePanel() {
   const [cameraCmd, setCameraCmd] = useState<TreeCameraCommand>({ kind: "fitBuild" });
   const [hover, setHover] = useState<TreeHoverState | null>(null);
   const [preview, setPreview] = useState<TreePreview | null>(null);
+  const [quickNoteTarget, setQuickNoteTarget] = useState<AnnotationEditorTarget | null>(null);
   const focusNode = useCallback((nodeId: number, radius?: number) => {
     setCameraCmd({ kind: "focusNode", nodeId, radius });
   }, []);
 
   const allocated = useMemo(() => new Set(build.allocated_passives), [build.allocated_passives]);
+  const [protectedState, setProtectedState] = useState<{ key: string; ids: number[] }>(() => ({
+    key: stageKey,
+    ids: readStoredProtectedNodes(stageKey),
+  }));
+  const storedProtectedIds =
+    protectedState.key === stageKey ? protectedState.ids : readStoredProtectedNodes(stageKey);
+  if (protectedState.key !== stageKey) {
+    setProtectedState({ key: stageKey, ids: storedProtectedIds });
+  }
+  const activeProtectedSet = useMemo(() => {
+    const set = new Set<number>();
+    for (const id of storedProtectedIds) {
+      if (allocated.has(id)) set.add(id);
+    }
+    return set;
+  }, [storedProtectedIds, allocated]);
+
+  const toggleProtectedNode = useCallback((id: number) => {
+    const wasProtected = activeProtectedSet.has(id);
+    const next = wasProtected
+      ? storedProtectedIds.filter((entry) => entry !== id)
+      : mergeProtectedNodeIds(storedProtectedIds, [id]);
+    setProtectedState({ key: stageKey, ids: next });
+    writeStoredProtectedNodes(stageKey, next);
+    notify(
+      t(wasProtected ? "tree.protectedRemoved" : "tree.protectedAdded", {
+        name: localizePassive(id),
+      }),
+      "info",
+    );
+  }, [activeProtectedSet, storedProtectedIds, stageKey, notify, t, localizePassive]);
+
+  const clearProtectedNodes = useCallback(() => {
+    setProtectedState({ key: stageKey, ids: [] });
+    writeStoredProtectedNodes(stageKey, []);
+  }, [stageKey]);
+
+  const altKeyRef = useRef(false);
   const filledSockets = useSocketedJewels();
+  const annotatedNodes = useMemo(() => annotatedNodeIds(stageAnnotations), [stageAnnotations]);
   const hoveredJewel = hover?.node.kind === "jewel_socket" ? filledSockets.get(hover.node.id) : undefined;
+  const hoveredAnnotation = hover
+    ? hover.node.kind === "jewel_socket"
+      ? (stageAnnotations[annotationKey("jewel", hover.node.id)] ??
+        stageAnnotations[annotationKey("passive", hover.node.id)])
+      : stageAnnotations[annotationKey("passive", hover.node.id)]
+    : undefined;
   const selection = useMemo(() => {
     const attributes = ([
       ["str", "#ef7a68", "var(--color-str)"],
@@ -217,6 +379,31 @@ export function TreePanel() {
         ? buildSocketLabelMap(catalog.raw.passives, localizePassive, (name) => t("tree.socketNear", { name }))
         : new Map<number, string>(),
     [catalog, localizePassive, t],
+  );
+
+  const openNodeAnnotation = useCallback(
+    (node: UiPassiveNode) => {
+      if (node.kind === "class_start" || node.kind === "ascendancy_start") return false;
+      const isJewel = node.kind === "jewel_socket";
+      setHover(null);
+      setQuickNoteTarget({
+        targetKey: annotationKey(isJewel ? "jewel" : "passive", node.id),
+        targetLabel: isJewel
+          ? (socketLabels.get(node.id) ?? t("tree.socketFallback", { id: node.id }))
+          : localizePassive(node.id),
+        targetKindLabel: t(isJewel ? "notes.kindJewel" : "notes.kindPassive"),
+      });
+      return true;
+    },
+    [socketLabels, localizePassive, t],
+  );
+
+  useQuickNoteShortcut(
+    () => {
+      if (!hover) return false;
+      return openNodeAnnotation(hover.node);
+    },
+    Boolean(hover) && !quickNoteTarget,
   );
 
   const classes = catalog?.raw.classes ?? [];
@@ -272,8 +459,8 @@ export function TreePanel() {
       ? visibleNodes.find((n) => n.asc === activeAscId && n.kind === "ascendancy_start")?.id
       : undefined,
     weapon_sets: weaponSetNodes,
-    protected_ids: [...filledSockets.keys()],
-  }), [visibleNodes, activeClass, activeAscId, weaponSetNodes, filledSockets]);
+    protected_ids: mergeProtectedNodeIds(filledSockets.keys(), activeProtectedSet),
+  }), [visibleNodes, activeClass, activeAscId, weaponSetNodes, filledSockets, activeProtectedSet]);
 
   const loadPaths = useMemo(() => catalog
     ? (signal: AbortSignal) => planTree({ mode: "paths", scope }, signal)
@@ -282,14 +469,18 @@ export function TreePanel() {
   const graph = result?.mode === "paths" ? result : null;
   const bridgesSet = useMemo(() => new Set(graph?.bridges ?? []), [graph]);
 
-  const powerQuery = useMemo(() => {
+  const untakenPowerQuery = useMemo(() => {
     if (!catalog) return null;
-    if (powerMode === "untaken") {
-      return async (signal: AbortSignal): Promise<TreeRow[]> => {
-        const res = await planTree({ mode: "power", scope, metric, include_small: includeSmall }, signal);
-        return res.mode === "power" ? res.rows : [];
-      };
-    }
+    return async (signal: AbortSignal): Promise<TreeRow[]> => {
+      const res = await planTree({ mode: "power", scope, metric, include_small: includeSmall }, signal);
+      return res.mode === "power" ? res.rows : [];
+    };
+  }, [catalog, scope, planTree, metric, includeSmall]);
+
+  // Keep taken-notable scans independent of `activeProtectedSet` so toggling protection
+  // updates the row's Protected badge in place instead of wiping the active scan.
+  const takenPowerQuery = useMemo(() => {
+    if (!catalog) return null;
     const base = evalReport?.metrics[metric];
     if (base == null) return null;
     const takenNotables = visibleNodes.filter(
@@ -331,7 +522,9 @@ export function TreePanel() {
       }
       return rows;
     };
-  }, [catalog, powerMode, scope, planTree, metric, includeSmall, evalReport, visibleNodes, allocated, evalBatch, previewWhatIf]);
+  }, [catalog, evalReport, metric, visibleNodes, allocated, evalBatch, previewWhatIf]);
+
+  const powerQuery = powerMode === "untaken" ? untakenPowerQuery : takenPowerQuery;
 
   const { data: powerScan, run: scanPower, pending: powerLoading, error: powerError } = useManualAnalysis(powerQuery);
   const scanNodes = useCallback(() => {
@@ -367,7 +560,7 @@ export function TreePanel() {
       if (magnitude <= 0) continue;
       scores.set(id, magnitude);
       pcts.set(id, row.pct_change);
-      if (row.complete && ranks.size < 10) ranks.set(id, ranks.size + 1);
+      if (ranks.size < 15) ranks.set(id, ranks.size + 1);
     }
     return { scores, ranks, pcts };
   }, [filteredPowerScan, powerMode]);
@@ -421,6 +614,42 @@ export function TreePanel() {
     return areas;
   }, [sockets, filledSockets, allocated, catalog, displayPacks, build.unique_radius_jewel_sockets]);
 
+  const equippedRadiusJewels = useMemo<EquippedRadiusJewelInfo[]>(() => {
+    const list: EquippedRadiusJewelInfo[] = [];
+    for (const [sid, circle] of circles) {
+      const item = filledSockets.get(sid);
+      const name = item ? translateName(item.title) : (socketLabels.get(sid) ?? `#${sid}`);
+      list.push({
+        socketId: sid,
+        name,
+        circle,
+        rawText: item?.rawText,
+      });
+    }
+    return list;
+  }, [circles, filledSockets, translateName, socketLabels]);
+
+  const getRefundJewelImpact = useCallback(
+    (removedIds: readonly number[]) => {
+      if (!catalog || !removedIds.length || !equippedRadiusJewels.length) return [];
+      return computeRefundJewelImpact({
+        removedIds,
+        passives: catalog.raw.passives,
+        allocated,
+        equippedRadiusJewels,
+        jewelRadii: catalog.raw.jewel_radii,
+        weaponSetNodes,
+        activeWeaponSet,
+      });
+    },
+    [catalog, allocated, equippedRadiusJewels, weaponSetNodes, activeWeaponSet],
+  );
+
+  const hoverRefundImpact = useMemo(
+    () => (hover && hoverDeltaMode === "remove" ? getRefundJewelImpact([hover.node.id]) : []),
+    [hover, hoverDeltaMode, getRefundJewelImpact],
+  );
+
   const [socketChoice, selectSocket] = useState(sockets[0]?.id);
   const socketId = (sockets.find((socket) => socket.id === socketChoice) ?? sockets[0])?.id;
   if (socketId !== socketChoice) selectSocket(socketId);
@@ -444,6 +673,30 @@ export function TreePanel() {
   };
 
   useEffect(() => {
+    const intent = consumeTreeSidebarIntent();
+    if (intent) {
+      setSidebarOpen(true);
+      setSidebarTab(intent);
+      if (intent === "attr") setMobileSplitPane("jewels");
+    }
+    const storedOverlay = readTreeCompareOverlay();
+    if (storedOverlay) setCompareOverlay(storedOverlay);
+  }, [routeIntent.seq]);
+
+  const compareOverlaySets = useMemo<TreeCompareOverlaySets | null>(() => {
+    if (!compareOverlay) return null;
+    return {
+      added: new Set(compareOverlay.added),
+      removed: new Set(compareOverlay.removed),
+    };
+  }, [compareOverlay]);
+
+  const dismissCompareOverlay = useCallback(() => {
+    clearTreeCompareOverlay();
+    setCompareOverlay(null);
+  }, []);
+
+  useEffect(() => {
     if (routeIntent.route !== "tree" || !catalog) return;
     if (!consumeRouteIntent(routeIntent.seq)) return;
     const { socket, node } = routeIntent.params;
@@ -452,6 +705,7 @@ export function TreePanel() {
       if (target) {
         setSidebarOpen(true);
         setSidebarTab("attr");
+        setMobileSplitPane("jewels");
         selectSocket(socket);
         setComparison(null);
         focusNode(socket, circles.get(socket)?.radius);
@@ -472,12 +726,17 @@ export function TreePanel() {
   const attributeSection = useRef<HTMLDivElement>(null);
   const refundNode = (id: number) => {
     if (!graph) return;
+    if (activeProtectedSet.has(id)) return notify(t("tree.protectedCannotRefund"), "warning");
     if (graph.bridges.includes(id)) return notify(t("tree.bridge"), "warning");
     applyNodes({ removed: [id] });
   };
   const selectedSocketPath = socketId == null ? null : pathFor(catalog?.passiveById.get(socketId));
   const selectNode = (node: UiPassiveNode) => {
     if (node.kind === "class_start" || node.kind === "ascendancy_start") return;
+    if (altKeyRef.current && allocated.has(node.id)) {
+      toggleProtectedNode(node.id);
+      return;
+    }
     if (node.kind === "jewel_socket") {
       if (!allocated.has(node.id)) {
         const path = pathFor(node);
@@ -489,6 +748,7 @@ export function TreePanel() {
       }
       setSidebarOpen(true);
       setSidebarTab("attr");
+      setMobileSplitPane("jewels");
       setComparison(null);
       selectSocket(node.id);
       requestAnimationFrame(() => jewelSection.current?.scrollIntoView({ block: "start" }));
@@ -515,8 +775,52 @@ export function TreePanel() {
   const artLoading = useArtLoadingState();
 
   return (
-    <div ref={measurePanel} className="h-full w-full flex flex-col min-[35rem]:flex-row overflow-hidden">
-      <div className="@container flex-1 min-w-0 min-h-0 relative h-full">
+    <div
+      ref={measurePanel}
+      className={cn(
+        "h-full w-full flex flex-col overflow-hidden",
+        treeJewelSplit && sidebarOpen ? "md:flex-row" : "min-[35rem]:flex-row",
+      )}
+    >
+      {treeJewelSplit && sidebarOpen ? (
+        <div
+          role="tablist"
+          aria-label={t("split.treeJewelToggle")}
+          className="md:hidden shrink-0 flex items-center gap-1 p-1.5 border-b border-border bg-surface text-xs z-20"
+        >
+          <PlainButton
+            role="tab"
+            aria-selected={mobileSplitPane === "tree"}
+            aria-pressed={mobileSplitPane === "tree"}
+            onClick={() => setMobileSplitPane("tree")}
+            className={cn(toggleStyle, "flex-1 justify-center h-8 px-2")}
+          >
+            {t("split.paneTree")}
+          </PlainButton>
+          <PlainButton
+            role="tab"
+            aria-selected={mobileSplitPane === "jewels"}
+            aria-pressed={mobileSplitPane === "jewels"}
+            onClick={() => setMobileSplitPane("jewels")}
+            className={cn(toggleStyle, "flex-1 justify-center h-8 px-2")}
+          >
+            {t("split.paneJewels", { count: sockets.length })}
+          </PlainButton>
+        </div>
+      ) : null}
+
+      <div
+        className={cn(
+          "@container flex-1 min-w-0 min-h-0 relative h-full",
+          treeJewelSplit && sidebarOpen && mobileSplitPane === "jewels" && "max-md:hidden",
+        )}
+        onPointerDownCapture={(e) => {
+          altKeyRef.current = e.altKey;
+        }}
+        onPointerUpCapture={(e) => {
+          altKeyRef.current = e.altKey;
+        }}
+      >
         {catalog ? (
           <TreeCanvas
             visibleNodes={visibleNodes}
@@ -528,10 +832,12 @@ export function TreePanel() {
             searchMatches={searchMatches}
             heatmap={showHeatmap ? heatmap : undefined}
             preview={preview}
+            compareOverlay={compareOverlaySets}
             weaponSetNodes={weaponSetNodes}
             weaponViewMode={weaponViewMode}
             exclusiveOnly={hasWeapons && exclusiveOnly}
             filledSockets={filledSockets}
+            annotatedNodes={annotatedNodes}
             circles={circles}
             comparison={comparison}
             radiusHighlight={sidebarTab === "attr" ? radiusHighlight : null}
@@ -541,6 +847,7 @@ export function TreePanel() {
             cameraCmd={cameraCmd}
             onSelect={selectNode}
             onHoverChange={setHover}
+            onNodeContextMenu={openNodeAnnotation}
           />
         ) : (
           <div
@@ -576,6 +883,38 @@ export function TreePanel() {
         ) : null}
 
         {pathError || powerError ? <p role="alert" className="absolute top-16 left-3 text-warning">{t("tree.planError")}</p> : null}
+
+        {compareOverlay ? (
+          <div
+            role="status"
+            className="surface-overlay pointer-events-auto absolute top-14 left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center gap-2 rounded-app-sm border border-primary/40 bg-surface/94 px-3 py-1.5 text-xs backdrop-blur max-w-[calc(100%-1rem)]"
+          >
+            <LayersIcon className="size-3.5 text-primary shrink-0" aria-hidden="true" />
+            <span className="font-medium text-fg truncate max-w-[16rem] sm:max-w-[24rem]">
+              {t("tree.compareOverlayBanner", { label: compareOverlay.label })}
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-mono text-[0.6875rem] tabular-nums shrink-0">
+              <span className="inline-flex items-center gap-1 text-positive">
+                <span className="size-2 rounded-full bg-[#10b981]" aria-hidden="true" />
+                {t("tree.compareOverlayAdded", { count: compareOverlay.added.length })}
+              </span>
+              <span className="text-muted">/</span>
+              <span className="inline-flex items-center gap-1 text-negative">
+                <span className="size-2 rounded-full border border-dashed border-[#f43f5e]" aria-hidden="true" />
+                {t("tree.compareOverlayRemoved", { count: compareOverlay.removed.length })}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={dismissCompareOverlay}
+              title={t("tree.compareOverlayDismiss")}
+              aria-label={t("tree.compareOverlayDismiss")}
+              className="p-0.5 rounded text-muted hover:text-fg hover:bg-surface-raised cursor-pointer"
+            >
+              <XIcon className="size-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
 
         <div className={cn(toolbar, "top-2")}>
           <div className="relative pointer-events-auto min-w-0 @max-xl:flex-1 @xl:w-72">
@@ -710,6 +1049,15 @@ export function TreePanel() {
 
           <div className={cn(controls, "gap-1 p-1")}>
             <TreeButton
+              title={t("split.treeJewelHint")}
+              icon={Columns2Icon}
+              variant={treeJewelSplit ? "primary" : "ghost"}
+              aria-pressed={treeJewelSplit}
+              onClick={toggleTreeJewelSplit}
+            >
+              <span className="@max-xl:sr-only">{t("split.treeJewelToggle")}</span>
+            </TreeButton>
+            <TreeButton
               title={t("tree.allocatedStatsBtn")}
               icon={SigmaIcon}
               variant={statsModalOpen ? "secondary" : "ghost"}
@@ -732,7 +1080,7 @@ export function TreePanel() {
               icon={treeFullscreen ? Minimize2Icon : Maximize2Icon}
               variant={treeFullscreen ? "secondary" : "ghost"}
               aria-pressed={treeFullscreen}
-              onClick={() => setTreeFullscreen((v) => !v)}
+              onClick={toggleTreeFullscreen}
             />
             <TreeButton
               title={t("tree.sidebarToggle")}
@@ -757,22 +1105,30 @@ export function TreePanel() {
         ) : null}
 
         {hover && hoveredJewel ? (
-          <CanvasItemPreview key={hover.node.id} item={hoveredJewel} rect={hover.rect} />
+          <CanvasItemPreview
+            key={hover.node.id}
+            item={hoveredJewel}
+            rect={hover.rect}
+            note={hoveredAnnotation}
+          />
         ) : hover ? (
           <TreeHoverTooltip
             hover={hover}
             hoverPath={hoverPath}
             isAllocated={allocated.has(hover.node.id)}
             isBridge={bridgesSet.has(hover.node.id)}
+            isProtected={activeProtectedSet.has(hover.node.id)}
             jewelMissingText={hoveredJewel === null}
             socketLabel={socketLabels.get(hover.node.id)}
             localizePassive={localizePassive}
             translateMod={translateMod}
             hoverDelta={hoverDelta}
             hoverDeltaMode={hoverDeltaMode}
+            refundJewelImpact={hoverRefundImpact}
             baselineMetrics={evalReport?.metrics}
             powerRank={showHeatmap ? heatmap.ranks.get(hover.node.id) : undefined}
             powerPct={showHeatmap ? heatmap.pcts.get(hover.node.id) : undefined}
+            annotation={hoveredAnnotation}
           />
         ) : null}
 
@@ -784,11 +1140,29 @@ export function TreePanel() {
           onFocusNode={focusNode}
         />
 
+        <AnnotationEditorDialog
+          target={quickNoteTarget}
+          onClose={() => setQuickNoteTarget(null)}
+        />
+
         <div className={cn(toolbar, "bottom-2")}>
           <div className={cn(controls, "gap-2 p-1 text-xs max-w-full")}>
             <Badge variant="primary">
               {t("tree.allocatedCount", { count: treeCount })}
             </Badge>
+            {activeProtectedSet.size > 0 ? (
+              <PlainButton
+                onClick={() => {
+                  handleSidebarOpen(true);
+                  setSidebarTab("summary");
+                }}
+                title={t("tree.protectedHeading", { count: activeProtectedSet.size })}
+                className="inline-flex items-center gap-1 rounded-app-sm border border-primary/40 bg-accent/50 px-2 py-0.5 text-[0.6875rem] font-medium text-accent-fg hover:bg-accent cursor-pointer tabular-nums"
+              >
+                <ShieldIcon className="size-3 shrink-0" aria-hidden="true" />
+                {t("tree.protectedCount", { count: activeProtectedSet.size })}
+              </PlainButton>
+            ) : null}
 
             <NativeSelect
               aria-label={t("tree.classLabel")}
@@ -835,16 +1209,23 @@ export function TreePanel() {
       </div>
 
       {sidebarOpen ? (
-        <TreeSidebar
-          sideWidth={sideWidth}
-          sideMin={TREE_SIDE_MIN}
-          sideLimit={sideLimit}
-          sideDefault={TREE_SIDE_DEFAULT}
-          onSideWidthChange={handleSideWidth}
-          onCollapse={() => handleSidebarOpen(false)}
-          sidebarTab={sidebarTab}
-          onTabChange={setSidebarTab}
-          metric={metric}
+        <div
+          className={cn(
+            "contents",
+            treeJewelSplit && mobileSplitPane === "tree" && "max-md:hidden",
+            treeJewelSplit && mobileSplitPane === "jewels" && "max-md:flex max-md:flex-1 max-md:min-h-0 max-md:w-full max-md:[&>aside]:max-h-none max-md:[&>aside]:w-full max-md:[&>aside]:flex-1",
+          )}
+        >
+          <TreeSidebar
+            sideWidth={sideWidth}
+            sideMin={TREE_SIDE_MIN}
+            sideLimit={sideLimit}
+            sideDefault={treeJewelSplit ? TREE_JEWEL_SPLIT_WIDTH : TREE_SIDE_DEFAULT}
+            onSideWidthChange={handleSideWidth}
+            onCollapse={() => handleSidebarOpen(false)}
+            sidebarTab={sidebarTab}
+            onTabChange={handleSidebarTabChange}
+            metric={metric}
           onMetricChange={setMetric}
           issues={issues}
           scope={scope}
@@ -887,7 +1268,13 @@ export function TreePanel() {
           attrNodes={attrNodes}
           jewelSection={jewelSection}
           attributeSection={attributeSection}
+          protectedNodes={activeProtectedSet}
+          toggleProtectedNode={toggleProtectedNode}
+          clearProtectedNodes={clearProtectedNodes}
+          getRefundJewelImpact={getRefundJewelImpact}
+          onEditNote={setQuickNoteTarget}
         />
+        </div>
       ) : null}
     </div>
   );

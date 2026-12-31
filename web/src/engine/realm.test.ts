@@ -6,6 +6,9 @@ import { RealmSelector } from "../components/shared/RealmSelector";
 import { Dialog } from "../components/ui/Dialog";
 import { Candidates } from "../features/items/Candidates";
 import { TradeWorkbench } from "../features/items/TradeWorkbench";
+import { DEFAULT_CHARACTER_GOALS } from "../features/trade/tradeHelpers";
+import { TradeRealmBar, useDefaultTradeMarketState } from "../features/trade/TradeRealmBar";
+import { TradeSlotSearch } from "../features/trade/TradeSlotSearch";
 import ThemeSettingsPanel from "../features/settings/ThemeSettingsPanel";
 import { I18nProvider, useI18n } from "../i18n";
 import { LOCALE_STORAGE_KEY, type Locale } from "../i18n/types";
@@ -455,8 +458,8 @@ async function mountWorkbench(
   };
 }
 
-describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates integration", () => {
-  test("switches between WeGame and international stages during pending search, ignores late responses, and persists manual overrides", async () => {
+describe("realm switching, TradeWorkbench direct links, Settings, and Candidates integration", () => {
+  test("switches between WeGame and international stages during pending league fetch, ignores late responses, updates prefilled links, and persists manual overrides", async () => {
     const cnStage = {
       ...createBlankStage(createBlankBuild("Warrior"), "WeGame Stage"),
       sourceRealm: "cn" as const,
@@ -476,7 +479,6 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
 
     const pendingRequests: Array<{
       url: string;
-      body?: string;
       signal: AbortSignal;
       resolve: (res: Response) => void;
     }> = [];
@@ -489,7 +491,6 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
           const { promise, resolve } = Promise.withResolvers<Response>();
           pendingRequests.push({
             url: String(input),
-            body: typeof init?.body === "string" ? init.body : undefined,
             signal: init!.signal!,
             resolve,
           });
@@ -511,9 +512,10 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
         env.container.querySelector('input[placeholder="赛季名称"]') as HTMLInputElement;
       const priceInput = () =>
         env.container.querySelector('input[placeholder="最高价格"]') as HTMLInputElement;
+      const openLink = () => env.container.querySelector("a[href]") as HTMLAnchorElement | null;
       expect(leagueInput().value).toBe("Dawn CN");
 
-      // Set a portable filter (max price = 2) and start a search on CN.
+      // Set a portable filter (max price = 2) and inspect the prefilled CN official link.
       await act(async () => {
         const setter = Object.getOwnPropertyDescriptor(
           env.dom.HTMLInputElement.prototype,
@@ -522,19 +524,25 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
         setter.call(priceInput(), "2");
         priceInput().dispatchEvent(new env.dom.Event("input", { bubbles: true }) as unknown as Event);
       });
-      const searchBtn = () =>
+      const cnHref = openLink()?.getAttribute("href") ?? "";
+      expect(cnHref.startsWith("https://poe.game.qq.com/trade2/search/poe2/Dawn%20CN?q=")).toBe(true);
+      const cnQuery = JSON.parse(decodeURIComponent(cnHref.split("?q=")[1]!));
+      expect(cnQuery.query.status.option).toBe("any");
+      expect(cnQuery.query.filters.trade_filters.filters.price).toEqual({ max: 2, option: "divine" });
+
+      // Start a public league lookup on CN.
+      const loadLeaguesBtn = () =>
         [...env.container.querySelectorAll("button")].find((b) =>
-          b.textContent?.includes("搜索前 10 件"),
+          b.textContent?.includes("获取赛季"),
         ) as HTMLButtonElement;
       await act(async () => {
-        searchBtn().click();
+        loadLeaguesBtn().click();
       });
       expect(pendingRequests).toHaveLength(1);
-      expect(JSON.parse(pendingRequests[0]!.body!).realm).toBe("cn");
-      expect(JSON.parse(pendingRequests[0]!.body!).league).toBe("Dawn CN");
+      expect(pendingRequests[0]!.url).toBe("/api/trade/leagues?realm=cn");
       expect(pendingRequests[0]!.signal.aborted).toBe(false);
 
-      // Switch to international build while CN search is pending.
+      // Switch to international build while CN league fetch is pending.
       await act(async () => {
         env.state().selectBuild(intlBuild.id);
       });
@@ -550,16 +558,18 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
       // Portable max-price filter is preserved across stage/realm switches.
       expect(priceInput().value).toBe("2");
 
-      // Late CN response resolves after switch — must be discarded completely (no stale link/listings).
+      // Prefilled link immediately switches to the international Trade host with preserved price filter.
+      const intlHref = openLink()?.getAttribute("href") ?? "";
+      expect(intlHref.startsWith("https://www.pathofexile.com/trade2/search/poe2/Dawn%20Intl?q=")).toBe(true);
+      const intlQuery = JSON.parse(decodeURIComponent(intlHref.split("?q=")[1]!));
+      expect(intlQuery.query.status.option).toBe("online");
+      expect(intlQuery.query.filters.trade_filters.filters.price).toEqual({ max: 2, option: "divine" });
+
+      // Late CN leagues response resolves after switch — must be discarded completely.
       await act(async () => {
-        pendingRequests[0]!.resolve(
-          Response.json({
-            url: "https://poe.game.qq.com/trade2/search/poe2/Dawn%20CN/late",
-            result: [],
-          }),
-        );
+        pendingRequests[0]!.resolve(Response.json({ leagues: ["Late CN League"] }));
       });
-      expect(env.container.querySelector("a[href]")).toBeNull();
+      expect(leagueInput().value).toBe("Dawn Intl");
 
       // Switch back to CN build and pin manual override to intl, then return to Auto.
       await act(async () => {
@@ -578,8 +588,9 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
         sourceRealm: "cn",
         isOverride: true,
       });
-      // CN verified league must NOT bleed into overridden intl market.
+      // CN verified league must NOT bleed into overridden intl market, and no link renders while league is blank.
       expect(leagueInput().value).toBe("");
+      expect(openLink()).toBeNull();
 
       // Workspace storage persists both sourceRealm and marketOverride.
       const saved = JSON.parse(env.dom.localStorage.getItem(WORKSPACE_STORAGE_KEY)!) as WorkspaceState;
@@ -587,7 +598,7 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
       expect(savedCnStage.sourceRealm).toBe("cn");
       expect(savedCnStage.marketOverride).toBe("intl");
 
-      // Returning to Auto restores character sourceRealm ("cn") and its verified league.
+      // Returning to Auto restores character sourceRealm ("cn") and its verified league + prefilled CN link.
       await act(async () => {
         env.state().setMarketOverride(undefined);
       });
@@ -598,23 +609,26 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
         sourceRealm: "cn",
         isOverride: false,
       });
+      expect(openLink()?.getAttribute("href")?.startsWith("https://poe.game.qq.com/trade2/search/poe2/Dawn%20CN?q=")).toBe(true);
+      // Never sends anonymous /api/trade/search proxy queries.
+      expect(pendingRequests.some((r) => r.url.includes("/api/trade/search"))).toBe(false);
     } finally {
       await env.unmount();
     }
   });
 
-  test("stops requests on HTTP 429 without redirecting across realms while keeping paste comparison available", async () => {
+  test("degrades calmly on HTTP 403/429 league lookup without blocking direct links or paste comparison", async () => {
     const fetchCalls: string[] = [];
     const env = await mountWorkbench(
       () => h(TradeWorkbench, { slot: "ring1", onEquip: () => {} }),
       {
         locale: "en",
         realmLeagues: { intl: "Standard" },
-        fetchOverride: async (input, init) => {
-          fetchCalls.push(`${String(input)}:${String(init?.body ?? "")}`);
+        fetchOverride: async (input) => {
+          fetchCalls.push(String(input));
           return Response.json(
-            { error_code: "trade_429" },
-            { status: 429, headers: { "retry-after": "30" } },
+            { error_code: "trade_403" },
+            { status: 403 },
           );
         },
       },
@@ -622,20 +636,27 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
 
     try {
       expect(env.state().activeMarket.realm).toBe("intl");
-      const searchBtn = [...env.container.querySelectorAll("button")].find((b) =>
-        b.textContent?.includes("Search up to 10 listings"),
+      const leaguesBtn = [...env.container.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Load leagues"),
       ) as HTMLButtonElement;
       await act(async () => {
-        searchBtn.click();
+        leaguesBtn.click();
       });
 
-      // Exactly one request to intl; never redirected to cn.
-      expect(fetchCalls).toHaveLength(1);
-      expect(fetchCalls[0]).toContain('"realm":"intl"');
+      // Exactly one request to intl leagues; never redirected to cn and never hits /api/trade/search.
+      expect(fetchCalls).toEqual(["/api/trade/leagues?realm=intl"]);
       expect(env.state().activeMarket.realm).toBe("intl");
-      expect(env.container.textContent).toContain("Trade rate limit reached");
+      expect(env.container.textContent).toContain("Could not load leagues automatically");
 
-      // Paste comparison box remains enabled and usable while live search is blocked.
+      // Direct Open in Trade link, Copy market link button, league input, and paste comparison all stay enabled.
+      const openLink = env.container.querySelector("a[href]") as HTMLAnchorElement | null;
+      expect(openLink?.getAttribute("href")?.startsWith("https://www.pathofexile.com/trade2/search/poe2/Standard?q=")).toBe(true);
+      const copyBtn = [...env.container.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Copy market link"),
+      ) as HTMLButtonElement;
+      expect(copyBtn.disabled).toBe(false);
+      const leagueInput = env.container.querySelector('input[placeholder="League name"]') as HTMLInputElement;
+      expect(leagueInput.disabled).toBe(false);
       const textarea = env.container.querySelector("textarea") as HTMLTextAreaElement;
       expect(textarea.disabled).toBe(false);
     } finally {
@@ -643,7 +664,7 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
     }
   });
 
-  test("cancels pending fetch and clears stale link when league changes while preserving filters", async () => {
+  test("cancels pending league fetch, updates prefilled URL, and persists league on manual edit while preserving filters", async () => {
     const pendingRequests: Array<{ signal: AbortSignal; resolve: (res: Response) => void }> = [];
     const env = await mountWorkbench(
       () => h(TradeWorkbench, { slot: "ring1", onEquip: () => {} }),
@@ -663,33 +684,42 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
         env.container.querySelector('input[placeholder="League name"]') as HTMLInputElement;
       const priceInput = () =>
         env.container.querySelector('input[placeholder="Max price"]') as HTMLInputElement;
+      const openLink = () => env.container.querySelector("a[href]") as HTMLAnchorElement | null;
       const setVal = (el: HTMLInputElement, value: string) => {
         Object.getOwnPropertyDescriptor(env.dom.HTMLInputElement.prototype, "value")!.set!.call(el, value);
         el.dispatchEvent(new env.dom.Event("input", { bubbles: true }) as unknown as Event);
       };
 
       await act(async () => setVal(priceInput(), "3"));
-      const searchBtn = [...env.container.querySelectorAll("button")].find((b) =>
-        b.textContent?.includes("Search up to 10 listings"),
+      const leaguesBtn = [...env.container.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Load leagues"),
       ) as HTMLButtonElement;
-      await act(async () => searchBtn.click());
+      await act(async () => leaguesBtn.click());
       expect(pendingRequests).toHaveLength(1);
 
-      // Edit league while request is in flight: aborts pending search and preserves price filter.
+      // Edit league while league lookup is in flight: aborts pending lookup and preserves price filter.
       await act(async () => setVal(leagueInput(), "Standard"));
       expect(pendingRequests[0]!.signal.aborted).toBe(true);
       expect(priceInput().value).toBe("3");
 
-      // Late response from old league is discarded.
+      // Late response from old lookup is discarded.
       await act(async () => {
-        pendingRequests[0]!.resolve(
-          Response.json({
-            url: "https://www.pathofexile.com/trade2/search/poe2/Dawn/stale",
-            result: [],
-          }),
-        );
+        pendingRequests[0]!.resolve(Response.json({ leagues: ["Stale League"] }));
       });
-      expect(env.container.querySelector("a[href]")).toBeNull();
+      expect(leagueInput().value).toBe("Standard");
+
+      // Prefilled link immediately reflects the new league and preserved price, and clicking persists it.
+      const href = openLink()?.getAttribute("href") ?? "";
+      expect(href.startsWith("https://www.pathofexile.com/trade2/search/poe2/Standard?q=")).toBe(true);
+      const q = JSON.parse(decodeURIComponent(href.split("?q=")[1]!));
+      expect(q.query.filters.trade_filters.filters.price).toEqual({ max: 3, option: "divine" });
+
+      await act(async () => {
+        openLink()!.dispatchEvent(new env.dom.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+      });
+      expect(JSON.parse(env.dom.localStorage.getItem(REALM_LEAGUES_STORAGE_KEY)!)).toEqual({
+        intl: "Standard",
+      });
     } finally {
       await env.unmount();
     }
@@ -836,6 +866,72 @@ describe("realm switching, TradeWorkbench cancellation, Settings, and Candidates
         await new Promise((r) => setTimeout(r, 20));
       });
       expect(decodeCalls.some((c) => c.text.includes("maximum Life") && c.locale === "en")).toBe(true);
+    } finally {
+      await env.unmount();
+    }
+  });
+
+  test("TradeRealmBar + TradeSlotSearch promote prefilled direct links, keep paste comparison visible, and never block on 403 league lookup", async () => {
+    const fetchCalls: string[] = [];
+    function TradeHarness() {
+      const market = useDefaultTradeMarketState();
+      return h(
+        "div",
+        null,
+        h(TradeRealmBar, { market }),
+        h(TradeSlotSearch, {
+          market,
+          selectedSlot: "ring1",
+          onSelectSlot: () => {},
+          isJewelMode: false,
+          selectedSocket: null,
+          onToggleJewelMode: () => {},
+          goals: DEFAULT_CHARACTER_GOALS,
+          onChangeGoals: () => {},
+        }),
+      );
+    }
+
+    const env = await mountWorkbench(() => h(TradeHarness), {
+      locale: "zh-CN",
+      realmLeagues: { cn: "测试赛季" },
+      fetchOverride: async (input) => {
+        fetchCalls.push(String(input));
+        return Response.json({ error_code: "trade_403" }, { status: 403 });
+      },
+    });
+
+    try {
+      const openLink = () =>
+        [...env.container.querySelectorAll("a[href]")].find((a) =>
+          a.textContent?.includes("打开官方市集"),
+        ) as HTMLAnchorElement | undefined;
+      expect(
+        openLink()?.getAttribute("href")?.startsWith(
+          "https://poe.game.qq.com/trade2/search/poe2/%E6%B5%8B%E8%AF%95%E8%B5%9B%E5%AD%A3?q=",
+        ),
+      ).toBe(true);
+
+      // Paste textarea is directly visible (not inside a collapsed <details>) and no proxy search button exists.
+      const pasteTextarea = env.container.querySelector("textarea") as HTMLTextAreaElement;
+      expect(pasteTextarea).not.toBeNull();
+      expect(pasteTextarea.closest("details")).toBeNull();
+      expect(env.container.textContent).not.toContain("搜索前 10 件");
+
+      // 403 on public league lookup shows a calm fallback hint without disabling Open in Trade or Copy market link.
+      const loadLeaguesBtn = [...env.container.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("获取赛季"),
+      ) as HTMLButtonElement;
+      await act(async () => {
+        loadLeaguesBtn.click();
+      });
+      expect(fetchCalls).toEqual(["/api/trade/leagues?realm=cn"]);
+      expect(env.container.textContent).toContain("未能自动获取赛季列表");
+      expect(openLink()).toBeDefined();
+      const copyBtn = [...env.container.querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("复制市集链接"),
+      ) as HTMLButtonElement;
+      expect(copyBtn.disabled).toBe(false);
     } finally {
       await env.unmount();
     }

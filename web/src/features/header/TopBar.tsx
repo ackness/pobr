@@ -1,8 +1,23 @@
-import { lazy, useLayoutEffect, useRef, useState } from "react";
+import { lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@ui-sdk/react/button";
 import { useShortcut, useShortcutHint } from "@ui-sdk/react/shortcuts";
-import { BookmarkIcon, FolderOpenIcon, KeyboardIcon, NewspaperIcon, Redo2Icon, SearchIcon, Settings2Icon, Undo2Icon } from "lucide-react";
+import {
+  BookmarkIcon,
+  ClipboardPasteIcon,
+  FolderOpenIcon,
+  GemIcon,
+  GitCompareArrowsIcon,
+  KeyboardIcon,
+  NewspaperIcon,
+  NotebookPenIcon,
+  Redo2Icon,
+  SearchIcon,
+  Settings2Icon,
+  Undo2Icon,
+  UploadIcon,
+} from "lucide-react";
 import { BrandMark } from "../../components/shared/BrandMark";
+import { DataVersionNotice } from "../../components/shared/DataVersionNotice";
 import { LocaleSwitcher } from "../../components/shared/LocaleSwitcher";
 import { AsyncPanel } from "../../components/ui/AsyncPanel";
 import { Button as StyledButton } from "../../components/ui/Button";
@@ -14,6 +29,8 @@ import {
 import { useBuild, WORKBENCH_ROUTES } from "../../engine/BuildProvider";
 import { localizeStageName } from "../../engine/catalog";
 import { useI18n } from "../../i18n";
+import { writeTreeSidebarIntent } from "../compare/compareSnapshot";
+import { setPendingNotesTarget } from "../notes/annotations";
 import { HistoryTimelineDialog } from "./HistoryTimelineDialog";
 import { ShortcutsDialog } from "./ShortcutsDialog";
 
@@ -29,7 +46,7 @@ function useHistoryShortcut(keys: string, run: () => void, enabled: boolean) {
 export function TopBar() {
   const { locale, setLocale, t } = useI18n();
   const {
-    activeRoute, setActiveRoute, translateName,
+    activeRoute, navigate, setActiveRoute, translateName,
     builds, activeBuildId, selectBuild, stages, activeStageId, selectStage,
     baseline, pinBaseline, clearBaseline,
     hasContent, evalReport,
@@ -37,7 +54,7 @@ export function TopBar() {
   } = useBuild();
   const nav = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDivElement>(null);
-  const [palette, setPalette] = useState<"closed" | "open" | "navigated">("closed");
+  const [palette, setPalette] = useState<"closed" | "open" | "navigated" | "focusImport">("closed");
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   useShortcut(palette === "open" ? "mod+k" : null, () => setPalette("closed"), { layer: dialog });
   useShortcut("?", () => setShortcutsOpen((open) => !open), {
@@ -65,6 +82,110 @@ export function TopBar() {
     run: baseline ? clearBaseline : () => pinBaseline(),
     disabled: !baseline && !evalReport,
   };
+  const focusTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (focusTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(focusTimerRef.current);
+      }
+    },
+    [],
+  );
+
+  const focusImportTextarea = () => {
+    if (typeof window === "undefined") return;
+    if (focusTimerRef.current !== null) {
+      window.clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
+    let attempts = 0;
+    const tryFocus = () => {
+      focusTimerRef.current = null;
+      const el = document.getElementById("pob2-import-textarea");
+      if (el instanceof HTMLElement) {
+        el.focus();
+        el.scrollIntoView({ block: "center" });
+        return;
+      }
+      if (++attempts < 20) {
+        focusTimerRef.current = window.setTimeout(tryFocus, 40);
+      }
+    };
+    focusTimerRef.current = window.setTimeout(tryFocus, 20);
+  };
+
+  const quickActions = [
+    {
+      id: "action-import-build",
+      label: t("cmd.actionImportBuild"),
+      meta: "#/build",
+      icon: UploadIcon,
+      run: () => {
+        navigate("build");
+        focusImportTextarea();
+      },
+      disabled: false,
+    },
+    {
+      id: "action-paste-item",
+      label: t("cmd.actionPasteItem"),
+      meta: "#/items?tab=paste",
+      icon: ClipboardPasteIcon,
+      run: () => navigate("items", { tab: "paste" }),
+      disabled: false,
+    },
+    {
+      id: "action-jewel-sockets",
+      label: t("cmd.actionSearchJewels"),
+      meta: t("tree.tabJewels"),
+      icon: GemIcon,
+      run: () => {
+        writeTreeSidebarIntent("attr");
+        navigate("tree");
+      },
+      disabled: false,
+    },
+    {
+      id: "action-compare-builds",
+      label: t("cmd.actionCompareBuilds"),
+      meta: "#/compare",
+      icon: GitCompareArrowsIcon,
+      run: () => navigate("compare"),
+      disabled: false,
+    },
+    {
+      id: "action-stage-notes",
+      label: t("cmd.actionStageNotes"),
+      meta: "#/notes",
+      icon: NotebookPenIcon,
+      run: () => {
+        setPendingNotesTarget("stage");
+        navigate("notes");
+      },
+      disabled: false,
+    },
+    {
+      id: "action-overview-notes",
+      label: t("cmd.actionOverviewNotes"),
+      meta: "#/notes",
+      icon: NotebookPenIcon,
+      run: () => {
+        setPendingNotesTarget("overview");
+        navigate("notes");
+      },
+      disabled: false,
+    },
+  ] as const;
+
+  const navigationActionIds = new Set<string>([
+    ...routes.map((route) => route.id),
+    "action-paste-item",
+    "action-jewel-sockets",
+    "action-compare-builds",
+    "action-stage-notes",
+    "action-overview-notes",
+  ]);
+
   const shortcutsAction = {
     id: "shortcuts",
     label: t("shortcuts.title"),
@@ -103,7 +224,7 @@ export function TopBar() {
             aria-label={t("library.savedHeading", { count: builds.length })}
             value={activeBuildId}
             onValueChange={selectBuild}
-            className="max-w-[11rem] font-medium border-border/80 bg-surface-raised/65 hover:bg-surface-raised truncate"
+            className="max-w-[8.5rem] md:max-w-[11rem] font-medium border-border/80 bg-surface-raised/65 hover:bg-surface-raised truncate"
           >
             {buildOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </NativeSelect>
@@ -112,7 +233,7 @@ export function TopBar() {
             aria-label={t("library.stagesHeading")}
             value={activeStageId}
             onValueChange={selectStage}
-            className="max-w-[7.5rem] text-fg-subtle border-border/80 bg-surface-raised/65 hover:bg-surface-raised truncate"
+            className="max-w-[6rem] md:max-w-[7.5rem] text-fg-subtle border-border/80 bg-surface-raised/65 hover:bg-surface-raised truncate"
           >
             {stageOptions.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
           </NativeSelect>
@@ -120,7 +241,7 @@ export function TopBar() {
 
         <span aria-hidden="true" className="hidden md:block h-4 w-px bg-border/80 mx-0.5 shrink-0" />
 
-        <div className="hidden md:flex items-center gap-0.5">
+        <div className="flex items-center gap-0.5 shrink-0">
           {history.map(({ id, icon: Icon, run, disabled, meta, ariaKeyshortcuts }) => (
             <Button
               key={id}
@@ -129,12 +250,14 @@ export function TopBar() {
               title={`${t(`topbar.${id}`)} (${meta})`}
               aria-label={t(`topbar.${id}`)}
               aria-keyshortcuts={ariaKeyshortcuts}
-              className="size-8 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
+              className="size-7 md:size-8 inline-flex items-center justify-center rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised disabled:opacity-35 disabled:pointer-events-none cursor-pointer transition-colors"
             >
               <Icon className="size-3.5" aria-hidden="true" />
             </Button>
           ))}
-          <HistoryTimelineDialog />
+          <span className="hidden md:inline-flex">
+            <HistoryTimelineDialog />
+          </span>
         </div>
       </div>
 
@@ -157,33 +280,52 @@ export function TopBar() {
       </nav>
 
       <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+        <DataVersionNotice />
         <Dialog open={palette === "open"} onOpenChange={(open) => setPalette(open ? "open" : "closed")}>
           <DialogTrigger
             shortcut="mod+k"
             title={t("cmd.title")}
             aria-label={t("cmd.title")}
-            className="inline-flex items-center justify-center gap-1.5 h-8 px-2 rounded-app-sm border border-border-input bg-bg/70 text-muted hover:text-fg hover:border-primary/60 cursor-pointer transition-colors"
+            className="inline-flex items-center justify-center sm:justify-between gap-2 h-8 w-8 sm:w-auto sm:min-w-[5.75rem] px-0 sm:px-2.5 rounded-app-sm border border-border-input bg-bg/70 text-muted hover:text-fg hover:border-primary/60 cursor-pointer transition-colors leading-none"
           >
-            <SearchIcon className="size-3.5" aria-hidden="true" />
-            <DialogShortcut className="hidden sm:inline font-mono text-[0.6875rem]" />
+            <SearchIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            <DialogShortcut className="hidden sm:inline-flex items-center justify-center rounded border border-border/80 bg-surface-raised/85 px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-fg-subtle" />
           </DialogTrigger>
           <DialogBackdrop />
           <DialogContent
             ref={dialog}
             className="command-palette"
             initialFocus="input"
-            finalFocus={palette === "navigated" ? "#workspace-main" : undefined}
+            finalFocus={
+              palette === "focusImport"
+                ? "#pob2-import-textarea"
+                : palette === "navigated"
+                  ? "#workspace-main"
+                  : undefined
+            }
           >
             <DialogTitle className="sr-only">{t("cmd.title")}</DialogTitle>
             <AsyncPanel name={t("cmd.title")}>
               <CommandPalette
                 groups={[
                   { title: t("cmd.groupNav"), items: routes },
-                  { title: t("cmd.groupActions"), items: [bookmark, ...history, shortcutsAction].filter((item) => !item.disabled) },
+                  {
+                    title: t("cmd.groupActions"),
+                    items: [
+                      ...quickActions,
+                      ...history,
+                      ...(bookmark.disabled ? [] : [bookmark]),
+                      shortcutsAction,
+                    ],
+                  },
                   { title: t("cmd.groupBuilds"), items: buildOptions },
                   { title: t("library.stagesHeading"), items: stageOptions.filter((s) => s.id !== activeStageId) },
                 ]}
-                onAction={(id) => setPalette(routes.some((route) => route.id === id) ? "navigated" : "closed")}
+                onAction={(id) => {
+                  if (id === "action-import-build") setPalette("focusImport");
+                  else if (navigationActionIds.has(id)) setPalette("navigated");
+                  else setPalette("closed");
+                }}
               />
             </AsyncPanel>
             <DialogCloseIconButton label={t("import.close")} />

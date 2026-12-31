@@ -8,19 +8,26 @@ import { formatMessage } from "../../i18n";
 import { isTimelessSeedInvalid, resolveTimelessSearchFilter } from "./TimelessTradeBar";
 import { buildTradeStatGroups, computeEngineWeights } from "./weightedSum";
 import {
+  buildCategoryQueryPayload,
+  buildOfficialTradeQueryUrl,
   buildOfficialTradeUrl,
   buildTradeQueryStats,
   categoriesForSlot,
+  clearIncompatibleCategoryFilters,
   compatibleTradeSlots,
   computeRemovalContribution,
   computeSlotDeficits,
   DEFAULT_CHARACTER_GOALS,
+  EMPTY_CATEGORY_FILTERS,
   extractEquippedModifiers,
   findWeakestSlotId,
+  gainPerCurrencyUnit,
   matchesLocalConditions,
   nearestNotableName,
+  rankTradeListings,
   searchTradeStatFilters,
   summarizeSlotEvaluation,
+  type SlotEvaluationSummary,
 } from "./tradeHelpers";
 
 const RING_BASE: UiBaseItem = {
@@ -305,6 +312,28 @@ describe("equipped modifier extraction, stat search, and removal contribution", 
         { slot: "ring1", contribution: ring1 },
       ]),
     ).toBe("ring1");
+    // Flasks & charms (utility slots) must not steal the weakest gear slot badge.
+    const zeroFlask = computeRemovalContribution(
+      makeImpact({ combined_dps: 100_000, ehp: 20_000 }, { combined_dps: 100_000, ehp: 20_000 }),
+    );
+    expect(
+      findWeakestSlotId([
+        { slot: "weapon1", contribution: weapon },
+        { slot: "ring1", contribution: ring1 },
+        { slot: "flask1", contribution: zeroFlask },
+        { slot: "charm4", contribution: zeroFlask },
+      ]),
+    ).toBe("ring1");
+    // Explicit focus distinguishes DPS vs EHP weakest slot.
+    expect(
+      findWeakestSlotId(
+        [
+          { slot: "weapon1", contribution: weapon },
+          { slot: "ring1", contribution: ring1 },
+        ],
+        "ehp",
+      ),
+    ).toBe("weapon1");
     expect(findWeakestSlotId([{ slot: "ring1", contribution: ring1 }])).toBeNull();
   });
 
@@ -322,6 +351,20 @@ describe("equipped modifier extraction, stat search, and removal contribution", 
     expect(buildOfficialTradeUrl("intl", "Standard")).toBe(
       "https://www.pathofexile.com/trade2/search/poe2/Standard",
     );
+    const prefilled = buildOfficialTradeQueryUrl({
+      realm: "cn",
+      league: "测试赛季",
+      category: "jewel",
+      unique: true,
+      statGroups: [{ type: "and", filters: [{ id: "explicit.stat_3418580811|21", value: { min: 100, max: 100 } }] }],
+      price: { max: 5, currency: "divine" },
+    });
+    expect(prefilled.startsWith("https://poe.game.qq.com/trade2/search/poe2/%E6%B5%8B%E8%AF%95%E8%B5%9B%E5%AD%A3?q=")).toBe(true);
+    const decodedQ = JSON.parse(decodeURIComponent(prefilled.split("?q=")[1]!));
+    expect(decodedQ.query.filters.type_filters.filters.category.option).toBe("jewel");
+    expect(decodedQ.query.filters.type_filters.filters.rarity.option).toBe("unique");
+    expect(decodedQ.query.filters.trade_filters.filters.price).toEqual({ max: 5, option: "divine" });
+    expect(decodedQ.query.stats[0].filters[0].id).toBe("explicit.stat_3418580811|21");
     expect(defaultRealmForLocale("zh-CN")).toBe("cn");
     expect(defaultRealmForLocale("en")).toBe("intl");
     expect(defaultRealmForLocale("zh-TW")).toBe("intl");
@@ -457,5 +500,231 @@ describe("equipped modifier extraction, stat search, and removal contribution", 
       { id: "explicit.forgemarked|11" },
       { id: "desecrated.stat_8816597", min: 4 },
     ]);
+  });
+});
+
+describe("category-specific filters and visible clearing", () => {
+  test("builds remote weapon/armour/item-state payloads and local jewel conditions", () => {
+    const weaponPayload = buildCategoryQueryPayload("weapon.bow", {
+      ...EMPTY_CATEGORY_FILTERS,
+      minPdps: "420",
+      minEdps: "180",
+      minAps: "1.45",
+      minRuneSockets: "2",
+      corrupted: "no",
+      minItemLevel: "81",
+    });
+    expect(weaponPayload.equipment).toEqual({
+      pdps: { min: 420 },
+      edps: { min: 180 },
+      aps: { min: 1.45 },
+      rune_sockets: { min: 2 },
+    });
+    expect(weaponPayload.misc).toEqual({
+      ilvl: { min: 81 },
+      corrupted: false,
+    });
+    expect(weaponPayload.localConditions).toEqual([]);
+
+    const armourPayload = buildCategoryQueryPayload("armour.chest", {
+      ...EMPTY_CATEGORY_FILTERS,
+      minArmour: "900",
+      minEvasion: "600",
+      minEs: "350",
+      minRuneSockets: "2",
+      fractured: "yes",
+      desecrated: "no",
+    });
+    expect(armourPayload.equipment).toEqual({
+      ar: { min: 900 },
+      ev: { min: 600 },
+      es: { min: 350 },
+      rune_sockets: { min: 2 },
+    });
+    expect(armourPayload.misc).toEqual({
+      fractured_item: true,
+      desecrated: false,
+    });
+
+    // Quiver must not send armour defence equipment filters.
+    const quiverPayload = buildCategoryQueryPayload("armour.quiver", {
+      ...EMPTY_CATEGORY_FILTERS,
+      minArmour: "500",
+      corrupted: "no",
+    });
+    expect(quiverPayload.equipment).toBeUndefined();
+    expect(quiverPayload.misc).toEqual({ corrupted: false });
+
+    // Jewel family and radius run locally on the returned sample.
+    const jewelPayload = buildCategoryQueryPayload("jewel", {
+      ...EMPTY_CATEGORY_FILTERS,
+      jewelFamily: "time_lost",
+      jewelRadius: "Large",
+      corrupted: "no",
+    });
+    expect(jewelPayload.equipment).toBeUndefined();
+    expect(jewelPayload.misc).toEqual({ corrupted: false });
+    expect(jewelPayload.localConditions).toHaveLength(2);
+
+    const matchingJewel = parseRawItemText(
+      "j1",
+      "Rarity: RARE\nLost Gem\nTime-Lost Ruby\nRadius: Large\nImplicits: 0\n+10% to Fire Resistance",
+    );
+    const nonMatchingJewel = parseRawItemText(
+      "j2",
+      "Rarity: RARE\nPlain Gem\nSapphire\nImplicits: 0\n+10% to Cold Resistance",
+    );
+    expect(matchesLocalConditions(matchingJewel, jewelPayload.localConditions)).toEqual({
+      matched: 2,
+      total: 2,
+      missingLabels: [],
+    });
+    expect(matchesLocalConditions(nonMatchingJewel, jewelPayload.localConditions).matched).toBe(0);
+  });
+
+  test("clears incompatible category filters visibly while preserving compatible ones", () => {
+    const startWeapon = {
+      ...EMPTY_CATEGORY_FILTERS,
+      minPdps: "500",
+      minAps: "1.5",
+      minRuneSockets: "2",
+      corrupted: "no" as const,
+      minItemLevel: "80",
+    };
+
+    // Weapon -> Armour keeps rune sockets and item state, clears weapon DPS/APS visibly.
+    const toArmour = clearIncompatibleCategoryFilters(startWeapon, "armour.chest");
+    expect(toArmour.cleared).toEqual([
+      { field: "minPdps", value: "500" },
+      { field: "minAps", value: "1.5" },
+    ]);
+    expect(toArmour.next.minPdps).toBe("");
+    expect(toArmour.next.minAps).toBe("");
+    expect(toArmour.next.minRuneSockets).toBe("2");
+    expect(toArmour.next.corrupted).toBe("no");
+    expect(toArmour.next.minItemLevel).toBe("80");
+
+    // Armour -> Ring clears armour defences AND rune sockets, keeps item state.
+    const toRing = clearIncompatibleCategoryFilters(
+      { ...toArmour.next, minEs: "400" },
+      "accessory.ring",
+    );
+    expect(toRing.cleared).toEqual([
+      { field: "minEs", value: "400" },
+      { field: "minRuneSockets", value: "2" },
+    ]);
+    expect(toRing.next.minEs).toBe("");
+    expect(toRing.next.minRuneSockets).toBe("");
+    expect(toRing.next.corrupted).toBe("no");
+
+    // Jewel -> Ring clears jewel family & radius visibly.
+    const fromJewel = clearIncompatibleCategoryFilters(
+      { ...EMPTY_CATEGORY_FILTERS, jewelFamily: "ruby", jewelRadius: "Medium" },
+      "accessory.ring",
+    );
+    expect(fromJewel.cleared).toEqual([
+      { field: "jewelFamily", value: "ruby" },
+      { field: "jewelRadius", value: "Medium" },
+    ]);
+  });
+});
+
+describe("result sorting without mixing economies", () => {
+  function makeListing(
+    id: string,
+    dpsDelta: number,
+    ehpDelta: number,
+    price?: { amount: number; currency: string },
+  ) {
+    const item = parseRawItemText(id, `Rarity: RARE\nItem ${id}\nIron Ring\nImplicits: 0\n+20 to maximum Life`);
+    const evaluation: SlotEvaluationSummary = {
+      slot: "ring1",
+      dpsMetric: "combined_dps",
+      dpsDelta,
+      dpsPct: dpsDelta / 1000,
+      lifeDelta: 50,
+      esDelta: 0,
+      ehpDelta,
+      ehpPct: ehpDelta / 100,
+      lowestResist: { metric: "fire_res", value: 75 },
+      afterResists: { fire_res: 75, cold_res: 75, lightning_res: 75 },
+      complete: true,
+      omitted: 0,
+      passed: true,
+      hasUnknownRequirements: false,
+      reasons: [{ kind: "pass" }],
+    };
+    return {
+      candidate: { item, price },
+      evaluations: [evaluation],
+    };
+  }
+
+  test("ranks by price and gain-per-currency strictly within one currency and separates unpriced items", () => {
+    const listings = [
+      makeListing("div_expensive", 10_000, 500, { amount: 5, currency: "divine" }), // 2000 DPS/div
+      makeListing("div_value", 6_000, 200, { amount: 1, currency: "divine" }), // 6000 DPS/div
+      makeListing("div_downgrade", -500, 100, { amount: 10, currency: "divine" }), // negative gain
+      makeListing("ex_cheap", 4_000, 800, { amount: 20, currency: "exalted" }),
+      makeListing("ex_mid", 8_000, 1_200, { amount: 50, currency: "exalted" }),
+      makeListing("unpriced_high", 15_000, 900, undefined),
+      makeListing("unpriced_zero", 2_000, 100, { amount: 0, currency: "divine" }),
+    ];
+
+    // Gain mode: ranks all priced listings by metric without converting currencies; unpriced stays separate.
+    const byGain = rankTradeListings(listings, { sortMode: "gain", gainMetric: "dps" });
+    expect(byGain.pricedCount).toBe(5);
+    expect(byGain.unpriced.map((x) => x.candidate.item.id)).toEqual(["unpriced_high", "unpriced_zero"]);
+    expect(byGain.ranked.map((x) => x.candidate.item.id)).toEqual([
+      "div_expensive",
+      "ex_mid",
+      "div_value",
+      "ex_cheap",
+      "div_downgrade",
+    ]);
+    expect(byGain.otherCurrencyPriced).toEqual([]);
+
+    // Price mode defaults to most frequent currency (divine: 3 vs exalted: 2) and never mixes exalted into divine!
+    const byPriceDiv = rankTradeListings(listings, { sortMode: "price", gainMetric: "dps" });
+    expect(byPriceDiv.activeCurrency).toBe("divine");
+    expect(byPriceDiv.currencies).toEqual([
+      { currency: "divine", count: 3 },
+      { currency: "exalted", count: 2 },
+    ]);
+    expect(byPriceDiv.ranked.map((x) => x.candidate.item.id)).toEqual([
+      "div_value",
+      "div_expensive",
+      "div_downgrade",
+    ]);
+    expect(byPriceDiv.otherCurrencyPriced.map((x) => x.candidate.item.id)).toEqual([
+      "ex_mid",
+      "ex_cheap",
+    ]);
+    expect(byPriceDiv.unpriced).toHaveLength(2);
+
+    // Efficiency mode (gain per unit of divine): div_value (6000/div) beats div_expensive (2000/div); downgrade stays last.
+    const byEffDiv = rankTradeListings(listings, {
+      sortMode: "efficiency",
+      gainMetric: "dps",
+      currency: "divine",
+    });
+    expect(byEffDiv.ranked.map((x) => x.candidate.item.id)).toEqual([
+      "div_value",
+      "div_expensive",
+      "div_downgrade",
+    ]);
+    expect(gainPerCurrencyUnit(6_000, 1)).toBe(6_000);
+    expect(gainPerCurrencyUnit(6_000, 0)).toBeNull();
+
+    // Switching currency selector to exalted ranks strictly exalted items by EHP/exalted.
+    const byEffEx = rankTradeListings(listings, {
+      sortMode: "efficiency",
+      gainMetric: "ehp",
+      currency: "exalted",
+    });
+    expect(byEffEx.activeCurrency).toBe("exalted");
+    // ex_cheap: 800/20 = 40 EHP/ex > ex_mid: 1200/50 = 24 EHP/ex
+    expect(byEffEx.ranked.map((x) => x.candidate.item.id)).toEqual(["ex_cheap", "ex_mid"]);
+    expect(byEffEx.otherCurrencyPriced).toHaveLength(3);
   });
 });

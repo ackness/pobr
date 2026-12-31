@@ -5,7 +5,6 @@ import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect, Textarea } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
-import { findItemBase } from "../../engine/equipment";
 import { formatDelta, formatPct } from "../../engine/format";
 import {
   searchSocketsForJewel,
@@ -19,10 +18,12 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import {
   decodeRadiusJewelPaste,
   evaluateSocketPlacements,
+  listVaultJewels,
   toEquippableJewel,
   type EvaluatedSocket,
 } from "./jewelEval";
 import { PassiveSocketFinder } from "./PassiveSocketFinder";
+import { SocketJewelsFinder } from "./SocketJewelsFinder";
 import { TreeButton } from "./TreeOptimizer";
 
 export interface RadiusHighlight {
@@ -31,7 +32,7 @@ export interface RadiusHighlight {
   path?: readonly number[] | null;
 }
 
-type FinderMode = "jewel" | "passive";
+type FinderMode = "jewel" | "socket" | "passive";
 type JewelSourceKind = "active" | "vault" | "paste";
 type SortColumn = "affected" | "points" | "gain" | "perPoint";
 
@@ -110,17 +111,10 @@ export function JewelCoverage({
   const [evaluating, setEvaluating] = useState(false);
   const evalCtrl = useRef<AbortController | null>(null);
 
-  const vaultJewels = useMemo(() => {
-    const equipped = new Map(Object.entries(jewelSocketItemIds).map(([sock, id]) => [id, Number(sock)]));
-    return vaultItems.flatMap((item) => {
-      const source = equipped.get(item.id);
-      if (item.assignedSlot) return [];
-      const base = findItemBase(item, catalog, localeNames);
-      const isJewel = base ? base.slot_group === "jewel" : /\b(jewel|ruby|emerald|sapphire|diamond)$/i.test(item.baseName);
-      if (!source && !item.storedJewel && !isJewel) return [];
-      return [{ item, source }];
-    });
-  }, [vaultItems, jewelSocketItemIds, catalog, localeNames]);
+  const vaultJewels = useMemo(
+    () => listVaultJewels(vaultItems, jewelSocketItemIds, catalog, localeNames),
+    [vaultItems, jewelSocketItemIds, catalog, localeNames],
+  );
 
   const effectiveSource: JewelSourceKind =
     sourceKind === "active" && !activeJewel?.rawText
@@ -298,16 +292,19 @@ export function JewelCoverage({
   const selectedEval = selectedMatch ? evalMap.get(selectedMatch.socket.id) : undefined;
 
   return (
-    <section className="space-y-2.5 text-xs border-t border-border pt-3">
-      <h3 className="font-semibold text-fg">{t("tree.radiusFinderTitle")}</h3>
+    <section className="space-y-2.5 text-xs">
       <div className="flex gap-1">
         {(
-          [["jewel", "tree.radiusModeJewel"], ["passive", "tree.radiusModePassive"]] as const
+          [
+            ["jewel", "tree.radiusModeJewel"],
+            ["socket", "tree.radiusModeSocket"],
+            ["passive", "tree.radiusModePassive"],
+          ] as const
         ).map(([id, key]) => (
           <Button
             key={id}
             size="sm"
-            className="flex-1"
+            className="flex-1 px-1.5!"
             variant={finderMode === id ? "primary" : "outline"}
             aria-pressed={finderMode === id}
             onClick={() => { setFinderMode(id); onHighlight(null); }}
@@ -317,7 +314,20 @@ export function JewelCoverage({
         ))}
       </div>
 
-      {finderMode === "passive" ? (
+      {finderMode === "socket" ? (
+        <SocketJewelsFinder
+          activeSocketId={activeSocketId}
+          allocated={allocated}
+          filledSockets={filledSockets}
+          socketLabels={socketLabels}
+          metric={metric}
+          knownPaths={knownPaths}
+          startNode={startNode}
+          onFocusCircle={onFocusCircle}
+          onHighlight={onHighlight}
+          onFocusPassive={onFocusPassive}
+        />
+      ) : finderMode === "passive" ? (
         <PassiveSocketFinder
           allocated={allocated}
           occupiedSockets={occupiedSockets}

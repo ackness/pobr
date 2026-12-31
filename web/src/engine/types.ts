@@ -495,6 +495,8 @@ export interface UiPassiveNode {
   icon?: string;
   stats?: string[];
   out?: number[];
+  recipe?: readonly string[];
+  anoint?: readonly string[];
 }
 
 export interface UiSkillEntry {

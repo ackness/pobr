@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { StarIcon } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { StarIcon, StickyNoteIcon } from "lucide-react";
 import { NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
@@ -12,6 +12,14 @@ import {
 import { PAPER_SLOT_MAP } from "../../engine/presets";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
+import { annotationKey } from "../notes/annotations";
+import {
+  AnnotationEditorDialog,
+  AnnotationEditorPopover,
+  ElementNoteBanner,
+  useQuickNoteShortcut,
+  type AnnotationEditorTarget,
+} from "../notes/AnnotationEditorPopover";
 import {
   GemInput,
   RemoveButton,
@@ -143,12 +151,16 @@ export function SkillsPanel() {
     skillGroups,
     activeSkillGroupId,
     activeWeaponSet,
+    stageAnnotations,
+    setElementAnnotation,
+    notify,
     selectSkillGroup,
     addSkillGroup,
     removeSkillGroup,
     toggleSkillGroupEnabled,
   } = useBuild();
   const [inspection, inspect] = useState<{ main: string | null; id: string }>();
+  const [quickNoteTarget, setQuickNoteTarget] = useState<AnnotationEditorTarget | null>(null);
   if (inspection && inspection.main !== activeSkillGroupId) inspect(undefined);
 
   const reservesLifeIds = useMemo(() => {
@@ -230,8 +242,48 @@ export function SkillsPanel() {
     skillGroups.find((group) => group.id === inspection?.id) ??
     skillGroups.find((group) => group.id === activeSkillGroupId) ??
     skillGroups[0];
+  const inspectedPrimary = inspected
+    ? (inspected.gems.find((gem) => !gem.isSupport) ?? inspected.gems[0])
+    : undefined;
+  const inspectedName = inspected
+    ? inspectedPrimary?.skillId
+      ? localizeSkill(inspectedPrimary.skillId)
+      : inspectedPrimary?.nameSpec || inspected.label || inspected.id
+    : "";
+  const inspectedNoteKey = inspected ? annotationKey("skill", inspected.id) : null;
+  const inspectedNote = inspectedNoteKey ? stageAnnotations[inspectedNoteKey] : undefined;
   const activeId = build.skill_level?.[0];
   const empty = !activeId && !skillGroups.length;
+
+  const groupDisplayName = useCallback(
+    (group: ParsedSkillGroup) => {
+      const primary = group.gems.find((gem) => !gem.isSupport) ?? group.gems[0];
+      return primary?.skillId
+        ? localizeSkill(primary.skillId)
+        : primary?.nameSpec || group.label || group.id;
+    },
+    [localizeSkill],
+  );
+
+  const openSkillAnnotation = useCallback(
+    (group: ParsedSkillGroup) => {
+      setQuickNoteTarget({
+        targetKey: annotationKey("skill", group.id),
+        targetLabel: groupDisplayName(group),
+        targetKindLabel: t("notes.kindSkill"),
+      });
+    },
+    [groupDisplayName, t],
+  );
+
+  useQuickNoteShortcut(
+    () => {
+      if (!inspected) return false;
+      openSkillAnnotation(inspected);
+      return true;
+    },
+    Boolean(inspected) && !quickNoteTarget,
+  );
 
   function source(group?: ParsedSkillGroup) {
     if (group?.slot) {
@@ -284,9 +336,14 @@ export function SkillsPanel() {
       .filter(Boolean)
       .join(" · ");
     const action = t(main ? "skills.activeBadge" : "skills.setAsMain");
+    const hasGroupNote = Boolean(stageAnnotations[annotationKey("skill", group.id)]);
     return (
       <div
         key={group.id}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          openSkillAnnotation(group);
+        }}
         className={cn(
           "py-2 px-2 -mx-2 rounded-app-sm flex items-center gap-1.5 transition-colors",
           selected
@@ -316,11 +373,19 @@ export function SkillsPanel() {
         >
           {icon(id, id ? catalog?.skillById.get(id)?.base_id : undefined)}
           <span className="min-w-0 flex-1">
-            <span
-              className="block text-xs font-semibold text-fg truncate"
-              title={name}
-            >
-              {name}
+            <span className="flex items-center gap-1 min-w-0">
+              <span
+                className="text-xs font-semibold text-fg truncate"
+                title={name}
+              >
+                {name}
+              </span>
+              {hasGroupNote ? (
+                <StickyNoteIcon
+                  className="size-3 shrink-0 text-amber-400"
+                  aria-label={t("notes.noteIndicator")}
+                />
+              ) : null}
             </span>
             <span
               className="block text-[0.6875rem] text-muted truncate tabular-nums"
@@ -459,13 +524,44 @@ export function SkillsPanel() {
           {!empty && <BuffsAndMinion />}
         </div>
         {!empty && (
-          <SkillEditor
-            group={inspected}
-            source={source(inspected)}
-            sourceRoute={sourceRoute(inspected)}
-          />
+          <div className="space-y-3 min-w-0">
+            {inspected && inspectedNoteKey ? (
+              <div className="surface-card px-3.5 py-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-fg truncate">
+                    {inspectedName}
+                  </span>
+                  <AnnotationEditorPopover
+                    targetKey={inspectedNoteKey}
+                    targetLabel={inspectedName}
+                    targetKindLabel={t("notes.kindSkill")}
+                    size="sm"
+                    showLabel
+                  />
+                </div>
+                <ElementNoteBanner
+                  note={inspectedNote}
+                  onEdit={() => openSkillAnnotation(inspected)}
+                  onDelete={() => {
+                    setElementAnnotation(inspectedNoteKey, "");
+                    notify(t("notes.deletedToast", { name: inspectedName }), "info");
+                  }}
+                />
+              </div>
+            ) : null}
+            <SkillEditor
+              group={inspected}
+              source={source(inspected)}
+              sourceRoute={sourceRoute(inspected)}
+            />
+          </div>
         )}
       </div>
+
+      <AnnotationEditorDialog
+        target={quickNoteTarget}
+        onClose={() => setQuickNoteTarget(null)}
+      />
     </div>
   );
 }

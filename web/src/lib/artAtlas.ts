@@ -347,8 +347,30 @@ export function resolveSocketSprite(
   item: { title: string; baseName: string; baseTypeId?: string },
 ) {
   const sockets = manifest?.jewel_sockets;
-  return sockets?.[item.title] ?? sockets?.[item.baseTypeId ?? ""] ??
-    sockets?.[item.baseName] ?? resolveItemSprite(manifest, item.baseTypeId, item.title, item.baseName);
+  if (sockets) {
+    const direct = sockets[item.title] ?? sockets[item.baseTypeId ?? ""] ?? sockets[item.baseName];
+    if (direct && item.title && sockets[item.title]) return direct;
+    // Check localized -> canonical English aliases so CN/TW unique jewels (e.g. 苍白王谕 / 抗衡黑暗)
+    // resolve to their bespoke socket sprites instead of falling back to generic base dots.
+    const lookupLocalized = (name?: string) => {
+      const trimmed = name?.trim();
+      if (!trimmed) return null;
+      const aliases = localizedToEnglish.get(trimmed.toLowerCase());
+      if (aliases) {
+        for (const en of aliases) {
+          if (sockets[en]) return sockets[en];
+        }
+      }
+      if (/[^\x00-\x7f]/.test(trimmed)) ensureLocalizedArtAliases();
+      return null;
+    };
+    const byLocalizedTitle = lookupLocalized(item.title);
+    if (byLocalizedTitle) return byLocalizedTitle;
+    if (direct) return direct;
+    const byLocalizedBase = lookupLocalized(item.baseName);
+    if (byLocalizedBase) return byLocalizedBase;
+  }
+  return resolveItemSprite(manifest, item.baseTypeId, item.title, item.baseName);
 }
 
 export function resolveAscBackgroundKey(

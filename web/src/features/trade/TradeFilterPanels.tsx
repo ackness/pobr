@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircleIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { Input } from "../../components/ui/Field";
+import { Input, NativeSelect } from "../../components/ui/Field";
+import { useBuild } from "../../engine/BuildProvider";
 import { formatMetricValue } from "../../engine/format";
 import type { RealmId } from "../../engine/realm";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -15,18 +16,34 @@ import {
 import {
   ALL_RESIST_METRICS,
   ATTR_KEYS,
+  categoryFilterGroup,
+  JEWEL_FAMILY_OPTIONS,
+  JEWEL_RADIUS_OPTIONS,
   searchTradeStatFilters,
   TRADE_STAT_FILTER_MAP,
+  type CategoryFilters,
   type CharacterGoals,
   type CustomStatFilterRow,
   type DeficitOverride,
   type EquippedModOption,
+  type JewelFamilyFilter,
+  type JewelRadiusFilter,
   type SlotDeficitItem,
+  type TriStateFilter,
 } from "./tradeHelpers";
+
+const TRI_STATE_OPTIONS: readonly { value: TriStateFilter; labelKey: TranslationKey }[] = [
+  { value: "any", labelKey: "tradePage.triAny" },
+  { value: "yes", labelKey: "tradePage.triYes" },
+  { value: "no", labelKey: "tradePage.triNo" },
+];
 
 export function TradeFilterPanels({
   realm,
+  category,
   isJewelMode,
+  categoryFilters,
+  onChangeCategoryFilters,
   goals,
   onChangeGoals,
   deficits,
@@ -40,7 +57,10 @@ export function TradeFilterPanels({
   onChangeCustomFilters,
 }: {
   realm: RealmId;
+  category: string;
   isJewelMode: boolean;
+  categoryFilters: CategoryFilters;
+  onChangeCategoryFilters: (next: CategoryFilters) => void;
   goals: CharacterGoals;
   onChangeGoals: (next: CharacterGoals) => void;
   deficits: readonly SlotDeficitItem[];
@@ -60,9 +80,11 @@ export function TradeFilterPanels({
   ) => void;
 }) {
   const { t, locale } = useI18n();
+  const { translateMod } = useBuild();
   const [statQuery, setStatQuery] = useState("");
   const [fullCatalog, setFullCatalog] = useState<IndexedTradeStat[] | null>(null);
   const composingRef = useRef(false);
+  const filterGroup = categoryFilterGroup(category);
 
   useEffect(() => {
     let active = true;
@@ -114,13 +136,265 @@ export function TradeFilterPanels({
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      {/* Category-specific filters & item state */}
+      <div className="border-t border-border/70 pt-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-medium text-fg">{t("tradePage.categoryFiltersHeading")}</span>
+        </div>
+
+        {filterGroup === "weapon" && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <span className="text-[0.6875rem] font-medium text-fg-subtle">
+                {t("tradePage.categoryWeaponHeading")}
+              </span>
+              <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterPdps")}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  placeholder={t("trade.min")}
+                  value={categoryFilters.minPdps}
+                  onValueChange={(v) => onChangeCategoryFilters({ ...categoryFilters, minPdps: v })}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterEdps")}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  placeholder={t("trade.min")}
+                  value={categoryFilters.minEdps}
+                  onValueChange={(v) => onChangeCategoryFilters({ ...categoryFilters, minEdps: v })}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterAps")}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.05"
+                  placeholder={t("trade.min")}
+                  value={categoryFilters.minAps}
+                  onValueChange={(v) => onChangeCategoryFilters({ ...categoryFilters, minAps: v })}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterRuneSockets")}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={6}
+                  placeholder={t("trade.min")}
+                  value={categoryFilters.minRuneSockets}
+                  onValueChange={(v) =>
+                    onChangeCategoryFilters({ ...categoryFilters, minRuneSockets: v })
+                  }
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {filterGroup === "armour" && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <span className="text-[0.6875rem] font-medium text-fg-subtle">
+                {t("tradePage.categoryArmourHeading")}
+              </span>
+              <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterArmour")}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  placeholder={t("trade.min")}
+                  value={categoryFilters.minArmour}
+                  onValueChange={(v) =>
+                    onChangeCategoryFilters({ ...categoryFilters, minArmour: v })
+                  }
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterEvasion")}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  placeholder={t("trade.min")}
+                  value={categoryFilters.minEvasion}
+                  onValueChange={(v) =>
+                    onChangeCategoryFilters({ ...categoryFilters, minEvasion: v })
+                  }
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterEs")}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  placeholder={t("trade.min")}
+                  value={categoryFilters.minEs}
+                  onValueChange={(v) => onChangeCategoryFilters({ ...categoryFilters, minEs: v })}
+                />
+              </label>
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterRuneSockets")}</span>
+                <Input
+                  type="number"
+                  min={0}
+                  max={6}
+                  placeholder={t("trade.min")}
+                  value={categoryFilters.minRuneSockets}
+                  onValueChange={(v) =>
+                    onChangeCategoryFilters({ ...categoryFilters, minRuneSockets: v })
+                  }
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {filterGroup === "jewel" && (
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <span className="text-[0.6875rem] font-medium text-fg-subtle">
+                {t("tradePage.categoryJewelHeading")}
+              </span>
+              <Badge variant="outline" title={t("tradePage.filterLocalTooltip")}>{t("tradePage.filterLocalBadge")}</Badge>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterJewelFamily")}</span>
+                <NativeSelect
+                  aria-label={t("tradePage.filterJewelFamily")}
+                  value={categoryFilters.jewelFamily}
+                  onValueChange={(v) =>
+                    onChangeCategoryFilters({
+                      ...categoryFilters,
+                      jewelFamily: v as JewelFamilyFilter,
+                    })
+                  }
+                  className="w-full"
+                >
+                  {JEWEL_FAMILY_OPTIONS.map((opt) => (
+                    <option key={opt.value || "any"} value={opt.value}>
+                      {t(opt.labelKey)}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </label>
+              <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+                <span className="block truncate">{t("tradePage.filterJewelRadius")}</span>
+                <NativeSelect
+                  aria-label={t("tradePage.filterJewelRadius")}
+                  value={categoryFilters.jewelRadius}
+                  onValueChange={(v) =>
+                    onChangeCategoryFilters({
+                      ...categoryFilters,
+                      jewelRadius: v as JewelRadiusFilter,
+                    })
+                  }
+                  className="w-full"
+                >
+                  {JEWEL_RADIUS_OPTIONS.map((opt) => (
+                    <option key={opt.value || "any"} value={opt.value}>
+                      {t(opt.labelKey)}
+                    </option>
+                  ))}
+                </NativeSelect>
+              </label>
+            </div>
+          </div>
+        )}
+
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-2">
+            <span className="text-[0.6875rem] font-medium text-fg-subtle">
+              {t("tradePage.categoryItemStateHeading")}
+            </span>
+            <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+              <span className="block truncate">{t("tradePage.filterCorrupted")}</span>
+              <NativeSelect
+                aria-label={t("tradePage.filterCorrupted")}
+                value={categoryFilters.corrupted}
+                onValueChange={(v) =>
+                  onChangeCategoryFilters({ ...categoryFilters, corrupted: v as TriStateFilter })
+                }
+                className="w-full"
+              >
+                {TRI_STATE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {t(opt.labelKey)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+            <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+              <span className="block truncate">{t("tradePage.filterFractured")}</span>
+              <NativeSelect
+                aria-label={t("tradePage.filterFractured")}
+                value={categoryFilters.fractured}
+                onValueChange={(v) =>
+                  onChangeCategoryFilters({ ...categoryFilters, fractured: v as TriStateFilter })
+                }
+                className="w-full"
+              >
+                {TRI_STATE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {t(opt.labelKey)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+            <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+              <span className="block truncate">{t("tradePage.filterDesecrated")}</span>
+              <NativeSelect
+                aria-label={t("tradePage.filterDesecrated")}
+                value={categoryFilters.desecrated}
+                onValueChange={(v) =>
+                  onChangeCategoryFilters({ ...categoryFilters, desecrated: v as TriStateFilter })
+                }
+                className="w-full"
+              >
+                {TRI_STATE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {t(opt.labelKey)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+            <label className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
+              <span className="block truncate">{t("tradePage.filterMinIlvl")}</span>
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                placeholder={t("trade.min")}
+                value={categoryFilters.minItemLevel}
+                onValueChange={(v) =>
+                  onChangeCategoryFilters({ ...categoryFilters, minItemLevel: v })
+                }
+              />
+            </label>
+          </div>
+        </div>
+      </div>
+
       {!isJewelMode && (
         <div className="border-t border-border/70 pt-3.5 space-y-2">
           <div className="text-xs font-medium text-fg-subtle">{t("tradePage.goalsHeading")}</div>
           <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
             {ALL_RESIST_METRICS.map((res) => (
-              <label key={res} className="space-y-1 text-[0.6875rem] text-muted">
+              <label key={res} className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t(`metric.${res}`)} (%)</span>
                 <Input
                   type="number"
@@ -134,7 +408,7 @@ export function TradeFilterPanels({
               </label>
             ))}
             {ATTR_KEYS.map((attr) => (
-              <label key={attr} className="space-y-1 text-[0.6875rem] text-muted">
+              <label key={attr} className="flex flex-col gap-1.5 text-[0.6875rem] text-muted">
                 <span className="block truncate">{t(`attr.${attr}`)}</span>
                 <Input
                   type="number"
@@ -276,7 +550,7 @@ export function TradeFilterPanels({
                       htmlFor={`keep-${mod.id}`}
                       className="flex-1 text-fg-subtle cursor-pointer leading-snug"
                     >
-                      {mod.text}
+                      {translateMod(mod.text)}
                     </label>
                     <Badge variant={mod.localOnly ? "outline" : "primary"} className="shrink-0">
                       {t(mod.localOnly ? "tradePage.filterLocalOnly" : "tradePage.filterApiQuery")}
@@ -290,7 +564,7 @@ export function TradeFilterPanels({
       )}
 
       {/* Searchable stat filter input (EN / zh-CN / zh-TW / pinyin, IME-safe Enter) */}
-      <div className="border-t border-border/70 pt-3.5 space-y-2.5">
+      <div className="border-t border-border/70 pt-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="trade-stat-search" className="font-medium text-fg block">
             {t("tradePage.statSearchLabel")}
@@ -363,6 +637,7 @@ export function TradeFilterPanels({
                   <span className="font-medium text-fg flex-1 min-w-36 truncate" title={label}>
                     {label}
                   </span>
+                  <Badge variant="primary" title={t("tradePage.filterRemoteTooltip")}>{t("tradePage.filterRemoteBadge")}</Badge>
                   <Badge variant="outline">
                     {groupLabel} ·{" "}
                     {t(isLocal ? "tradePage.filterScopeLocal" : "tradePage.filterScopeGlobal")}

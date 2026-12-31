@@ -18,6 +18,7 @@ import {
   type RealmLeagueMap,
   type RealmPreference,
 } from "./realm";
+import { isValidAnnotationMap } from "../features/notes/annotations";
 import { validTimelessMeta } from "./timeless";
 import { ARROWS, type BuildSpec, type ImportSummary, type MetricId, type ScenarioSpec, type SourcePacket, type UnsupportedEntry } from "./types";
 
@@ -48,6 +49,8 @@ export interface BuildStageEntry extends NamedEntry {
   build: BuildSpec;
   ascendancyName?: string;
   notes?: string;
+  /** Element-level contextual annotations keyed by `passive:<id>`, `slot:<id>`, `jewel:<id>`, `skill:<id>`. */
+  annotations?: Record<string, string>;
   plannerSource?: string;
   importSummary?: ImportSummary | null;
   /** Rich multi-group skill metadata parsed from PoB2 XML or created in Skills panel. */
@@ -74,11 +77,15 @@ export interface BuildStageEntry extends NamedEntry {
   verifiedLeague?: string;
   /** Per-stage manual trade market override; cleared when returning to Auto. */
   marketOverride?: RealmId;
+  /** Game patch tag stamped at import or snapshot time for cross-patch warnings. */
+  gamePatch?: string;
 }
 
 export interface SavedBuildEntry extends NamedEntry {
   activeStageId: string;
   stages: BuildStageEntry[];
+  /** Build-level overview notes shared across all progression stages. */
+  overviewNotes?: string;
 }
 
 export interface WorkspaceState {
@@ -176,7 +183,7 @@ function optionalList<T>(items: T[] | undefined, valid: (item: T) => boolean) {
 }
 
 // Check the shapes consumed by the editors. Core owns game IDs and calculation rules.
-function validScenario(sc: ScenarioSpec) {
+export function validScenario(sc: ScenarioSpec) {
   if (!record(sc)) return false;
   const path = sc.projectile;
   return (path == null || (record(path) &&
@@ -257,7 +264,7 @@ function validGroup(g: ParsedSkillGroup) {
       optionalBoolean(gem.corrupted) && isBoolean(gem.enabled) && isBoolean(gem.isSupport));
 }
 
-function validStage(s: BuildStageEntry) {
+export function validStage(s: BuildStageEntry) {
   const b = s?.build;
   if (!validLevel(b?.level) || (b.base_pool_level != null && !validLevel(b.base_pool_level))) return false;
   if (![b.base_life, b.base_mana, b.base_es].every(Number.isFinite)) return false;
@@ -269,8 +276,9 @@ function validStage(s: BuildStageEntry) {
   if (s.verifiedLeague !== undefined && !isValidLeagueName(s.verifiedLeague)) return false;
   if (s.weaponSetSlotIds && s.weaponSetSlotIds.length !== 3) return false;
   if (s.weaponSetNodes && s.weaponSetNodes.length !== 3) return false;
+  if (!isValidAnnotationMap(s.annotations)) return false;
   return [b.class_name, b.skill_parent, s.notes, s.ascendancyName, s.customModsText, s.plannerSource,
-      s.activeSkillGroupId, s.importSummary?.ascendancy_name].every(optionalText) &&
+      s.activeSkillGroupId, s.importSummary?.ascendancy_name, s.gamePatch].every(optionalText) &&
     [s.slotItemIds, s.slotItemTexts, s.jewelSocketItemIds].every((v) => optionalMap(v, isText)) &&
     optionalList(b.allocated_passives, Number.isInteger) && optionalMap(b.flask_quality, Number.isFinite) &&
     optionalMap(b.flask_unique, isBoolean) &&
@@ -315,7 +323,7 @@ function readWorkspace(parsed: WorkspaceState, recover = false) {
   if (!Array.isArray(parsed?.builds)) return null;
   let readFailed = false;
   const builds = namedEntries(parsed.builds.flatMap((b) => {
-    if (!Array.isArray(b?.stages)) return [];
+    if (!Array.isArray(b?.stages) || !optionalText(b.overviewNotes)) return [];
     const stages = namedEntries(b.stages.filter(validStage));
     if (!stages.length) return [];
     const activeStageId = selectedId(stages, b.activeStageId);
@@ -412,14 +420,20 @@ function mergeEntries<T extends NamedEntry>(
 function mergeBuild(base: SavedBuildEntry, local: SavedBuildEntry, remote: SavedBuildEntry) {
   const name = mergeValue(base.name, local.name, remote.name);
   if (name === null) return null;
+  const overviewNotes = mergeValue(base.overviewNotes, local.overviewNotes, remote.overviewNotes);
+  if (overviewNotes === null) return null;
   const stages = mergeEntries(base.stages, local.stages, remote.stages);
-  return stages && {
+  if (!stages) return null;
+  const merged: SavedBuildEntry = {
     ...local,
     name,
     updatedAt: Math.max(local.updatedAt ?? 0, remote.updatedAt ?? 0),
     activeStageId: selectedId(stages, local.activeStageId),
     stages,
   };
+  if (overviewNotes === undefined) delete merged.overviewNotes;
+  else merged.overviewNotes = overviewNotes;
+  return merged;
 }
 
 export function saveWorkspace(

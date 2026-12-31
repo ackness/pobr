@@ -14,11 +14,13 @@ import { type WeaponSetHandSlots } from "./pobXmlMeta";
 import { cloneBuildSpec, detectEnemyTier } from "./presets";
 import { type EngineAdapter, type MetricId } from "./types";
 import {
+  createEntryId,
   loadDeveloperMode,
   loadPinnedMetrics,
   saveDeveloperMode,
   savePinnedMetrics,
   type BaselineSnapshot,
+  type BuildStageEntry,
 } from "./workspaceStore";
 import { useLibrary, useMarket, useWorkspace } from "./useWorkspace";
 import { useEvaluation } from "./useEvaluation";
@@ -51,10 +53,74 @@ export interface ToastNotice {
   tone: "info" | "positive" | "warning" | "negative";
 }
 
+export interface ApplyImportedStageOptions {
+  mode: "replace" | "newStage";
+  stageName?: string;
+  buildName?: string;
+  preserveNotes?: boolean;
+  preserveVault?: boolean;
+  preserveScenario?: boolean;
+}
+
+/**
+ * Pure merge for stage refresh replacement: keeps stage identity, realm metadata,
+ * and opt-in local notes, vault items (including detached `storedJewel` entries with
+ * empty `rawText`), and combat scenario in a single atomic stage value.
+ */
+function mergeRefreshedStage(
+  current: BuildStageEntry,
+  incoming: BuildStageEntry,
+  opts: Pick<ApplyImportedStageOptions, "preserveNotes" | "preserveVault" | "preserveScenario"> = {},
+): BuildStageEntry {
+  const base = preserveStageRealm(incoming, current);
+  const nextBuild = opts.preserveScenario
+    ? {
+        ...base.build,
+        scenario: current.build.scenario ? structuredClone(current.build.scenario) : undefined,
+      }
+    : base.build;
+
+  let nextVault = base.vaultItems;
+  if (opts.preserveVault && current.vaultItems?.length) {
+    const merged = [...(base.vaultItems ?? [])];
+    const incomingRawTexts = new Set(merged.map((item) => item.rawText.trim()).filter(Boolean));
+    const usedIds = new Set(merged.map((item) => item.id));
+    for (const localItem of current.vaultItems) {
+      const trimmed = localItem.rawText.trim();
+      if (trimmed && incomingRawTexts.has(trimmed)) continue;
+      if (!trimmed && !localItem.storedJewel && !localItem.title.trim()) continue;
+      const safeId = usedIds.has(localItem.id) ? createEntryId("itm") : localItem.id;
+      usedIds.add(safeId);
+      if (trimmed) incomingRawTexts.add(trimmed);
+      merged.push({ ...localItem, id: safeId, assignedSlot: undefined });
+    }
+    nextVault = merged;
+  }
+
+  const nextNotes =
+    opts.preserveNotes && current.notes ? current.notes : base.notes;
+  const nextAnnotations =
+    opts.preserveNotes && current.annotations && Object.keys(current.annotations).length > 0
+      ? structuredClone(current.annotations)
+      : base.annotations;
+
+  return {
+    ...base,
+    id: current.id,
+    name: current.name,
+    build: nextBuild,
+    ...(nextNotes !== undefined ? { notes: nextNotes } : {}),
+    ...(nextAnnotations !== undefined ? { annotations: nextAnnotations } : {}),
+    ...(nextVault !== undefined ? { vaultItems: nextVault } : {}),
+  };
+}
+
 function readRouteIntent(seq: number): RouteIntent {
   const hash = typeof window === "undefined" ? "" : window.location.hash;
   return { ...parseHash(hash), seq };
 }
+
+const EMPTY_ANNOTATIONS: Readonly<Record<string, string>> = {};
 
 type BuildContextValue = ReturnType<typeof useBuildState>;
 const BuildContext = createContext<BuildContextValue | null>(null);
@@ -114,6 +180,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const variant = names.activeAsc?.variant;
   const build = useMemo(() => withAscendancyEffects(activeStage.build, variant), [activeStage.build, variant]);
   const notes = activeStage.notes ?? "";
+  const buildOverviewNotes = activeBuild.overviewNotes ?? "";
+  const stageAnnotations = activeStage.annotations ?? EMPTY_ANNOTATIONS;
   const skillGroups = useMemo(() => activeStage.skillGroups ?? [], [activeStage.skillGroups]);
   const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
   const slotItemIds = useMemo(() => activeStage.slotItemIds ?? {}, [activeStage.slotItemIds]);
@@ -147,7 +215,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     locale,
   );
   const edits = useBuildEdits(workspace, equipment.decodeItemText, variant, catalog);
-  const { library, insertBuild, insertBackgroundBuild } = useLibrary(workspace, resetAnalysis);
+  const { library, insertBuild, insertBackgroundBuild, insertStage } = useLibrary(workspace, resetAnalysis);
   const market = useMarket(activeStage, library.setStageMarketOverride);
   const navigate = useCallback((route: WorkbenchRoute, rawParams?: RouteParams) => {
     const params = sanitizeRouteParams(route, rawParams);
@@ -269,6 +337,33 @@ function useBuildState(adapterOverride?: EngineAdapter) {
       resetAnalysis,
     ],
   );
+  const applyImportedStage = useCallback(
+    (nextStage: BuildStageEntry, opts: ApplyImportedStageOptions) => {
+      if (opts.mode === "newStage") {
+        const current = activeStageRef.current;
+        const base = preserveStageRealm(nextStage, current);
+        const readyStage: BuildStageEntry = opts.preserveScenario
+          ? {
+              ...base,
+              build: {
+                ...base.build,
+                scenario: current.build.scenario
+                  ? structuredClone(current.build.scenario)
+                  : undefined,
+              },
+            }
+          : base;
+        insertStage(readyStage, opts.stageName);
+      } else {
+        updateStage(
+          (stage) => mergeRefreshedStage(stage, nextStage, opts),
+          { pushUndo: true, ...(opts.buildName ? { buildName: opts.buildName } : {}) },
+        );
+      }
+      resetAnalysis();
+    },
+    [activeStageRef, insertStage, updateStage, resetAnalysis],
+  );
   const importBuildForCompare = useCallback(
     async (rawInput: string | File) => {
       const { title, nextStage } = await importStage(
@@ -306,6 +401,8 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     stageKey,
     ascendancyName,
     notes,
+    buildOverviewNotes,
+    stageAnnotations,
     skillGroups,
     activeSkillGroupId,
     vaultItems,
@@ -330,6 +427,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     exportBuildCode,
     exportPlannerFile,
     importBuildCode,
+    applyImportedStage,
     importBuildForCompare,
     toast,
     notify,

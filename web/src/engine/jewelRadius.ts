@@ -152,6 +152,104 @@ export interface AggregateTreeStatsOptions {
   formatAttributeStat?: (code: "str" | "dex" | "int") => string;
 }
 
+export type JewelFamily =
+  | "all"
+  | "time_lost"
+  | "against_the_darkness"
+  | "controlled_metamorphosis"
+  | "from_nothing"
+  | "timeless"
+  | "ruby"
+  | "emerald"
+  | "sapphire"
+  | "diamond"
+  | "other";
+
+export type JewelRadiusFilter =
+  | "all"
+  | "any_radius"
+  | "non_radius"
+  | "ring"
+  | (typeof RADIUS_SIZE_ORDER)[number];
+
+export interface SocketJewelCandidateInput {
+  id: string;
+  source: "vault" | "paste";
+  title: string;
+  baseName: string;
+  rawText: string;
+  modLines: readonly string[];
+  isUnique?: boolean;
+  sourceSocketId?: number;
+  price?: { amount: number; currency: string };
+}
+
+export interface SocketJewelFilterOptions {
+  family?: JewelFamily;
+  radius?: JewelRadiusFilter;
+  modQuery?: string;
+  minRoll?: number | null;
+  maxPrice?: number | null;
+  priceCurrency?: string;
+  translateMod?: (line: string) => string;
+}
+
+export interface SocketJewelSearchOptions<T extends SocketJewelCandidateInput = SocketJewelCandidateInput> {
+  socket: UiPassiveNode;
+  candidates: readonly T[];
+  catalog: Pick<UiCatalog, "passives" | "jewel_radii">;
+  allocated: ReadonlySet<number>;
+  filters?: SocketJewelFilterOptions;
+  translations?: DisplayLocaleMaps;
+  weaponSetNodes?: readonly [readonly number[], readonly number[], readonly number[]];
+  activeWeaponSet?: 1 | 2 | 3;
+  localizePassive?: (id: number) => string;
+}
+
+export interface MatchedSocketJewelCandidate<T extends SocketJewelCandidateInput = SocketJewelCandidateInput> {
+  candidate: T;
+  family: Exclude<JewelFamily, "all">;
+  circle: JewelCircle | null;
+  /** Unscaled base radius (without Baryanic Leylines multiplier) for engine grant payloads. */
+  baseRadius: number;
+  scope: JewelRadiusScope | null;
+  affectedIds: number[];
+  allocatedNotables: PassiveNodeRef[];
+  affectedNodes: PassiveNodeRef[];
+  counts: JewelCoverageCounts | null;
+  matchedModLine?: string;
+  matchedRoll?: number;
+}
+
+export interface EquippedRadiusJewelInfo {
+  socketId: number;
+  name: string;
+  circle: JewelCircle;
+  scope?: JewelRadiusScope;
+  rawText?: string;
+}
+
+export interface RefundJewelImpactEntry {
+  socketId: number;
+  jewelName: string;
+  droppedNodeIds: number[];
+  droppedNotables: number;
+  droppedNormals: number;
+  droppedKeystones: number;
+  socketRemoved: boolean;
+  radiusShrunk: boolean;
+}
+
+export interface RefundJewelImpactOptions {
+  removedIds: readonly number[];
+  passives: readonly UiPassiveNode[];
+  allocated: ReadonlySet<number>;
+  equippedRadiusJewels: readonly EquippedRadiusJewelInfo[];
+  jewelRadii?: UiCatalog["jewel_radii"];
+  weaponSetNodes?: readonly [readonly number[], readonly number[], readonly number[]];
+  activeWeaponSet?: 1 | 2 | 3;
+}
+
 export const RADIUS_SIZE_ORDER = [
   "VerySmall", "Small", "MediumSmall", "Medium", "MediumLarge", "Large", "VeryLarge", "Massive",
 ] as const;
@@ -246,6 +344,35 @@ export function jewelCircleForSize(
   };
 }
 
+export function detectJewelRadiusSize(raw: string): (typeof RADIUS_SIZE_ORDER)[number] | null {
+  const text = stripVariantText(raw);
+  if (/From Nothing|无根之源|無根之源/i.test(text)) {
+    return /Passives in Radius of .+? can be Allocated|^.+?\s*(?:范围内的天赋|範圍內的天賦)(?:可以|无需|無需)|^範圍.+?內的天賦可以/im.test(text)
+      ? "Small"
+      : null;
+  }
+  const ring =
+    /Only affects Passives in (.+?) Ring/i.exec(text)?.[1] ??
+    /只影响(.+?)环形范围内的天赋/.exec(text)?.[1] ??
+    /只會影響(.+?)範圍內的天賦/.exec(text)?.[1];
+  const label =
+    ring ??
+    /(?:Upgrades Radius to |将范围升级为|升級範圍至|將範圍升級至)(.+)/i.exec(text)?.[1] ??
+    /^(?:Radius|半径|半徑|范围|範圍)[:：]\s*(.+)/im.exec(text)?.[1];
+  if (label) {
+    return SIZES.find(([, pattern]) => pattern.test(label.trim()))?.[0] ?? null;
+  }
+  if (TIMELESS_JEWEL_RE.test(text)) return "VeryLarge";
+  if (
+    /Against the Darkness|抗衡黑暗|力抗黑暗|Time-Lost (?:Ruby|Diamond|Sapphire|Emerald)|失落的(?:红玉|蓝玉|宝钻|翡翠)|時迭(?:紅寶石|藍寶石|鑽石|綠寶石)/i.test(
+      text,
+    )
+  ) {
+    return "Small";
+  }
+  return null;
+}
+
 export function jewelCircle(
   socket: UiPassiveNode,
   raw: string,
@@ -275,12 +402,7 @@ export function jewelCircle(
   const ring = /Only affects Passives in (.+?) Ring/i.exec(text)?.[1]
     ?? /只影响(.+?)环形范围内的天赋/.exec(text)?.[1]
     ?? /只會影響(.+?)範圍內的天賦/.exec(text)?.[1];
-  const label = ring ?? /(?:Upgrades Radius to |将范围升级为|升級範圍至|將範圍升級至)(.+)/i.exec(text)?.[1]
-    ?? /^(?:Radius|半径|半徑|范围|範圍)[:：]\s*(.+)/im.exec(text)?.[1];
-  const size = label ? SIZES.find(([, pattern]) => pattern.test(label.trim()))?.[0] :
-    TIMELESS_JEWEL_RE.test(text) ? "VeryLarge" :
-    /Against the Darkness|抗衡黑暗|力抗黑暗|Time-Lost (?:Ruby|Diamond|Sapphire|Emerald)|失落的(?:红玉|蓝玉|宝钻|翡翠)|時迭(?:紅寶石|藍寶石|鑽石|綠寶石)/i.test(text)
-      ? "Small" : undefined;
+  const size = detectJewelRadiusSize(raw);
   if (!size || !radii[size]) return;
   const nonUniquePct = options?.nonUniqueRadiusPct ??
     (options?.allocated ? nonUniqueJewelRadiusPct(nodes, options.allocated) : 0);
@@ -368,6 +490,20 @@ export function buildSocketLabelMap(
     }
   }
   return labels;
+}
+
+export function formatSocketLabelById(
+  socketId: number,
+  passives: readonly UiPassiveNode[] | undefined,
+  passiveById: ReadonlyMap<number, UiPassiveNode> | undefined,
+  localizePassive: (id: number) => string,
+  formatNear?: (notableName: string) => string,
+): string {
+  const socketNode = passiveById?.get(socketId);
+  if (socketNode && passives?.length) {
+    return jewelSocketLabel(socketNode, passives, localizePassive, formatNear);
+  }
+  return `#${socketId}`;
 }
 
 export function activeWeaponSetAllocated(
@@ -496,6 +632,311 @@ export function inspectCircle(
     if (scope[node.kind] && (isAlloc || scope.includesUnallocated)) affectedIds.push(node.id);
   }
   return { inCircleNodes, inCircleIds, allocatedIds, affectedIds, counts };
+}
+
+const AGAINST_DARKNESS_RE = /Against the Darkness|抗衡黑暗|力抗黑暗/i;
+const CONTROLLED_META_RE = /Controlled Metamorphosis|受控的(?:蜕变|蛻變)/i;
+const FROM_NOTHING_RE = /From Nothing|无根之源|無根之源/i;
+const TIME_LOST_RE =
+  /Time-Lost\s+(?:Ruby|Emerald|Sapphire|Diamond)|失落的(?:红玉|翡翠|蓝玉|宝钻)|時迭(?:紅寶石|綠寶石|藍寶石|鑽石)/i;
+const STANDARD_RUBY_RE = /\bRuby\b|红玉|紅寶石/i;
+const STANDARD_EMERALD_RE = /\bEmerald\b|翡翠|綠寶石/i;
+const STANDARD_SAPPHIRE_RE = /\bSapphire\b|蓝玉|藍寶石/i;
+const STANDARD_DIAMOND_RE = /\bDiamond\b|宝钻|鑽石/i;
+const LISTING_PRICE_RE =
+  /(?:^|\n)\s*(?:Note|备注|備註)\s*[:：]\s*~(?:price|b\/o)\s+(\d+(?:\.\d+)?)\s+([a-zA-Z_-]+)/i;
+const SIGNED_NUMBER_RE = /[+-]?\d+(?:\.\d+)?/g;
+
+export function classifyJewelFamily(
+  rawText: string,
+  baseName = "",
+  title = "",
+): Exclude<JewelFamily, "all"> {
+  const combined = cleanPoeMarkup(`${title}\n${baseName}\n${rawText}`);
+  if (AGAINST_DARKNESS_RE.test(combined)) return "against_the_darkness";
+  if (CONTROLLED_META_RE.test(combined)) return "controlled_metamorphosis";
+  if (FROM_NOTHING_RE.test(combined)) return "from_nothing";
+  if (TIMELESS_JEWEL_RE.test(combined)) return "timeless";
+  if (TIME_LOST_RE.test(combined)) return "time_lost";
+  const baseCheck = cleanPoeMarkup(`${baseName}\n${title}`);
+  if (STANDARD_RUBY_RE.test(baseCheck) || STANDARD_RUBY_RE.test(combined)) return "ruby";
+  if (STANDARD_EMERALD_RE.test(baseCheck) || STANDARD_EMERALD_RE.test(combined)) return "emerald";
+  if (STANDARD_SAPPHIRE_RE.test(baseCheck) || STANDARD_SAPPHIRE_RE.test(combined)) return "sapphire";
+  if (STANDARD_DIAMOND_RE.test(baseCheck) || STANDARD_DIAMOND_RE.test(combined)) return "diamond";
+  return "other";
+}
+
+export function parseListingPriceLine(
+  rawText: string,
+): { amount: number; currency: string } | undefined {
+  const match = LISTING_PRICE_RE.exec(rawText);
+  if (!match) return undefined;
+  const amount = Number(match[1]);
+  const currency = match[2]!.toLowerCase();
+  return Number.isFinite(amount) && amount >= 0 && currency ? { amount, currency } : undefined;
+}
+
+function matchesRadiusFilter(circle: JewelCircle | null, filter: JewelRadiusFilter | undefined): boolean {
+  if (!filter || filter === "all") return true;
+  if (filter === "any_radius") return circle !== null;
+  if (filter === "non_radius") return circle === null;
+  if (filter === "ring") return circle !== null && circle.inner != null;
+  return circle !== null && circle.size === filter;
+}
+
+function matchModAndRoll(
+  lines: readonly string[],
+  modQuery: string,
+  minRoll: number | null,
+  translateMod?: (line: string) => string,
+): { matched: boolean; line?: string; roll?: number } {
+  if (!modQuery && minRoll == null) return { matched: true };
+  for (const rawLine of lines) {
+    const clean = cleanPoeMarkup(rawLine).trim();
+    if (!clean) continue;
+    const translated = translateMod ? cleanPoeMarkup(translateMod(rawLine)).trim() : "";
+    if (
+      modQuery &&
+      !clean.toLowerCase().includes(modQuery) &&
+      !translated.toLowerCase().includes(modQuery)
+    ) {
+      continue;
+    }
+    const nums = [...clean.matchAll(SIGNED_NUMBER_RE)]
+      .map((m) => Number(m[0]))
+      .filter((n) => Number.isFinite(n));
+    const bestRoll = nums.length ? Math.max(...nums) : undefined;
+    if (minRoll != null) {
+      if (bestRoll == null || bestRoll < minRoll) continue;
+      return { matched: true, line: clean, roll: bestRoll };
+    }
+    return { matched: true, line: clean, roll: bestRoll };
+  }
+  return { matched: false };
+}
+
+export function filterSocketJewelCandidates<T extends SocketJewelCandidateInput>({
+  socket,
+  candidates,
+  catalog,
+  allocated,
+  filters,
+  translations,
+  weaponSetNodes,
+  activeWeaponSet = 1,
+  localizePassive,
+}: SocketJewelSearchOptions<T>): MatchedSocketJewelCandidate<T>[] {
+  const activeAllocated = activeWeaponSetAllocated(allocated, weaponSetNodes, activeWeaponSet);
+  const nonUniquePct = nonUniqueJewelRadiusPct(catalog.passives, activeAllocated);
+  const localize =
+    localizePassive ?? ((id: number) => catalog.passives.find((n) => n.id === id)?.name ?? `#${id}`);
+
+  const familyFilter = filters?.family ?? "all";
+  const radiusFilter = filters?.radius ?? "all";
+  const modQuery = filters?.modQuery?.trim().toLowerCase() ?? "";
+  const minRoll =
+    filters?.minRoll != null && Number.isFinite(filters.minRoll) ? filters.minRoll : null;
+  const maxPrice =
+    filters?.maxPrice != null && Number.isFinite(filters.maxPrice) && filters.maxPrice >= 0
+      ? filters.maxPrice
+      : null;
+  const priceCurrency = filters?.priceCurrency?.trim().toLowerCase() ?? "";
+
+  const pastedCurrencies = new Set<string>();
+  for (const candidate of candidates) {
+    if (
+      candidate.source === "paste" &&
+      candidate.price &&
+      Number.isFinite(candidate.price.amount) &&
+      candidate.price.amount > 0 &&
+      candidate.price.currency.trim()
+    ) {
+      pastedCurrencies.add(candidate.price.currency.trim().toLowerCase());
+    }
+  }
+
+  const matched: MatchedSocketJewelCandidate<T>[] = [];
+  for (const candidate of candidates) {
+    const family = classifyJewelFamily(candidate.rawText, candidate.baseName, candidate.title);
+    if (familyFilter !== "all" && family !== familyFilter) continue;
+
+    if (candidate.source === "paste") {
+      const price = candidate.price;
+      const hasValidPrice = Boolean(
+        price && Number.isFinite(price.amount) && price.amount > 0 && price.currency.trim().length > 0,
+      );
+      if (priceCurrency && priceCurrency !== "any") {
+        if (!hasValidPrice || price!.currency.trim().toLowerCase() !== priceCurrency) continue;
+      }
+      if (maxPrice != null) {
+        // Never let unpriced listings bypass a budget cap, and never compare raw numbers across mixed currencies.
+        if (!hasValidPrice) continue;
+        if ((!priceCurrency || priceCurrency === "any") && pastedCurrencies.size > 1) continue;
+        if (price!.amount > maxPrice) continue;
+      }
+    }
+
+    const circle =
+      jewelCircle(socket, candidate.rawText, catalog, translations, {
+        isUnique: candidate.isUnique,
+        nonUniqueRadiusPct: nonUniquePct,
+      }) ?? null;
+    if (!matchesRadiusFilter(circle, radiusFilter)) continue;
+
+    const lines = candidate.modLines.length
+      ? candidate.modLines
+      : candidate.rawText.split(/\r?\n/);
+    const modCheck = matchModAndRoll(lines, modQuery, minRoll, filters?.translateMod);
+    if (!modCheck.matched) continue;
+
+    const unscaled = circle
+      ? jewelCircle(socket, candidate.rawText, catalog, translations, {
+          isUnique: candidate.isUnique,
+          nonUniqueRadiusPct: 0,
+        })
+      : null;
+    const baseRadius = unscaled?.radius ?? circle?.radius ?? 0;
+
+    let scope: JewelRadiusScope | null = null;
+    let affectedIds: number[] = [];
+    let counts: JewelCoverageCounts | null = null;
+    const allocatedNotables: PassiveNodeRef[] = [];
+    const affectedNodes: PassiveNodeRef[] = [];
+
+    if (circle) {
+      scope = jewelAffectedScope(candidate.rawText, circle);
+      const inspected = inspectCircle(catalog.passives, activeAllocated, circle, scope);
+      affectedIds = inspected.affectedIds;
+      counts = inspected.counts;
+      const affectedSet = new Set(inspected.affectedIds);
+      for (const node of inspected.inCircleNodes) {
+        const isAlloc = activeAllocated.has(node.id);
+        const ref: PassiveNodeRef = {
+          id: node.id,
+          name: cleanPoeMarkup(localize(node.id)),
+          kind: node.kind,
+          allocated: isAlloc,
+        };
+        if (affectedSet.has(node.id)) affectedNodes.push(ref);
+        if (isAlloc && node.kind === "notable") allocatedNotables.push(ref);
+      }
+    }
+
+    matched.push({
+      candidate,
+      family,
+      circle,
+      baseRadius,
+      scope,
+      affectedIds,
+      allocatedNotables,
+      affectedNodes,
+      counts,
+      matchedModLine: modCheck.line,
+      matchedRoll: modCheck.roll,
+    });
+  }
+
+  return matched;
+}
+
+export function mergeProtectedNodeIds(
+  ...sources: ReadonlyArray<Iterable<number> | null | undefined>
+): number[] {
+  const merged = new Set<number>();
+  for (const src of sources) {
+    if (!src) continue;
+    for (const id of src) {
+      if (Number.isSafeInteger(id) && id > 0) merged.add(id);
+    }
+  }
+  return [...merged].sort((a, b) => a - b);
+}
+
+export function computeRefundJewelImpact({
+  removedIds,
+  passives,
+  allocated,
+  equippedRadiusJewels,
+  jewelRadii,
+  weaponSetNodes,
+  activeWeaponSet = 1,
+}: RefundJewelImpactOptions): RefundJewelImpactEntry[] {
+  if (!removedIds.length || !equippedRadiusJewels.length) return [];
+  const removedSet = new Set(removedIds);
+  const activeAllocated = activeWeaponSetAllocated(allocated, weaponSetNodes, activeWeaponSet);
+  const nextAllocated = new Set<number>();
+  for (const id of activeAllocated) {
+    if (!removedSet.has(id)) nextAllocated.add(id);
+  }
+  const prevNonUniquePct = jewelRadii ? nonUniqueJewelRadiusPct(passives, activeAllocated) : 0;
+  const nextNonUniquePct = jewelRadii ? nonUniqueJewelRadiusPct(passives, nextAllocated) : prevNonUniquePct;
+
+  const impacts: RefundJewelImpactEntry[] = [];
+  for (const jewel of equippedRadiusJewels) {
+    const scope =
+      jewel.scope ??
+      (jewel.rawText ? jewelAffectedScope(jewel.rawText, jewel.circle) : ALL_ALLOCATED_SCOPE);
+    const socketRemoved = removedSet.has(jewel.socketId);
+    const before = inspectCircle(passives, activeAllocated, jewel.circle, scope);
+
+    let shrunkInCircle: Set<number> | null = null;
+    let radiusShrunk = false;
+    if (
+      !socketRemoved &&
+      jewelRadii &&
+      !jewel.circle.isUnique &&
+      jewel.circle.inner == null &&
+      jewel.circle.size &&
+      nextNonUniquePct < prevNonUniquePct
+    ) {
+      const shrunk = jewelCircleForSize(jewel.circle.center, jewel.circle.size, jewelRadii, {
+        isUnique: false,
+        nonUniqueRadiusPct: nextNonUniquePct,
+      });
+      if (shrunk && shrunk.radius < jewel.circle.radius) {
+        radiusShrunk = true;
+        shrunkInCircle = new Set(inspectCircle(passives, nextAllocated, shrunk, scope).inCircleIds);
+      }
+    }
+
+    const droppedNodeIds: number[] = [];
+    let droppedNotables = 0;
+    let droppedNormals = 0;
+    let droppedKeystones = 0;
+
+    for (const node of before.inCircleNodes) {
+      if (!activeAllocated.has(node.id)) continue;
+      if (node.kind !== "notable" && node.kind !== "normal" && node.kind !== "keystone") continue;
+      if (!scope[node.kind]) continue;
+      const dropped =
+        socketRemoved ||
+        removedSet.has(node.id) ||
+        (shrunkInCircle !== null && !shrunkInCircle.has(node.id));
+      if (!dropped) continue;
+      droppedNodeIds.push(node.id);
+      if (node.kind === "notable") droppedNotables++;
+      else if (node.kind === "keystone") droppedKeystones++;
+      else if (node.kind === "normal") droppedNormals++;
+    }
+
+    if (droppedNodeIds.length > 0 || socketRemoved) {
+      droppedNodeIds.sort((a, b) => a - b);
+      impacts.push({
+        socketId: jewel.socketId,
+        jewelName: jewel.name,
+        droppedNodeIds,
+        droppedNotables,
+        droppedNormals,
+        droppedKeystones,
+        socketRemoved,
+        radiusShrunk,
+      });
+    }
+  }
+
+  impacts.sort((a, b) => b.droppedNodeIds.length - a.droppedNodeIds.length || a.socketId - b.socketId);
+  return impacts;
 }
 
 export { aggregateAllocatedTreeStats, searchSocketsForJewel, searchSocketsForPassives } from "./jewelSearch";

@@ -7,6 +7,7 @@ import {
   PanelRightCloseIcon,
   PlusIcon,
   RouteIcon,
+  ShieldIcon,
   SparklesIcon,
 } from "lucide-react";
 import { ResizeHandle } from "../../components/shared/ResizeHandle";
@@ -16,12 +17,18 @@ import { NativeSelect } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
 import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
-import type { JewelCircle } from "../../engine/jewelRadius";
+import type { JewelCircle, RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
 import { isReward } from "../../engine/questRewards";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
 import { useI18n } from "../../i18n";
-import { ItemPreview } from "../items/ItemPreview";
+import { ItemPreview, RARITY_TEXT } from "../items/ItemPreview";
+import { annotationKey } from "../notes/annotations";
+import {
+  AnnotationEditorPopover,
+  ElementNoteBanner,
+  type AnnotationEditorTarget,
+} from "../notes/AnnotationEditorPopover";
 import {
   allAttrCounts,
   countTravelAttrs,
@@ -109,19 +116,28 @@ interface TreeSidebarProps {
   attrNodes: ReadonlyMap<number, string>;
   jewelSection: RefObject<HTMLDivElement | null>;
   attributeSection: RefObject<HTMLDivElement | null>;
+  protectedNodes: ReadonlySet<number>;
+  toggleProtectedNode: (id: number) => void;
+  clearProtectedNodes: () => void;
+  getRefundJewelImpact: (removedIds: readonly number[]) => RefundJewelImpactEntry[];
+  onEditNote?: (target: AnnotationEditorTarget) => void;
 }
 
 function AllocatedSummary({
   allocated,
   socketLabels,
   focusNode,
+  protectedNodes,
+  toggleProtectedNode,
 }: {
   allocated: ReadonlySet<number>;
   socketLabels: ReadonlyMap<number, string>;
   focusNode: (nodeId: number) => void;
+  protectedNodes: ReadonlySet<number>;
+  toggleProtectedNode: (id: number) => void;
 }) {
   const { t } = useI18n();
-  const { catalog, localizePassive, translateMod } = useBuild();
+  const { catalog, localizePassive, translateMod, stageAnnotations } = useBuild();
 
   const groups = useMemo(() => {
     const keystones: UiPassiveNode[] = [];
@@ -178,31 +194,65 @@ function AllocatedSummary({
               {t(titleKey, { count: nodes.length })}
             </h3>
             <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-              {nodes.map((node) => (
-                <PlainButton
-                  key={node.id}
-                  onClick={() => focusNode(node.id)}
-                  className="block w-full px-2.5 py-2 text-left hover:bg-surface-raised/60 cursor-pointer space-y-0.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-fg truncate">
-                      {node.kind === "jewel_socket"
-                        ? (socketLabels.get(node.id) ?? localizePassive(node.id))
-                        : localizePassive(node.id)}
-                    </span>
-                    <Badge variant="outline" className="font-mono shrink-0">
-                      #{node.id}
-                    </Badge>
+              {nodes.map((node) => {
+                const isProtected = protectedNodes.has(node.id);
+                const isJewel = node.kind === "jewel_socket";
+                const label = isJewel
+                  ? (socketLabels.get(node.id) ?? localizePassive(node.id))
+                  : localizePassive(node.id);
+                const noteKey = annotationKey(isJewel ? "jewel" : "passive", node.id);
+                const nodeNote = stageAnnotations[noteKey];
+                return (
+                  <div
+                    key={node.id}
+                    className="flex items-start gap-1.5 px-2.5 py-2 hover:bg-surface-raised/60"
+                  >
+                    <PlainButton
+                      onClick={() => focusNode(node.id)}
+                      className="min-w-0 flex-1 text-left cursor-pointer space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-fg truncate">
+                          {label}
+                        </span>
+                        <Badge variant="outline" className="font-mono shrink-0">
+                          #{node.id}
+                        </Badge>
+                      </div>
+                      {showStats && node.stats?.length ? (
+                        <ul className="p-0 list-none space-y-0.5 text-[0.6875rem] text-muted">
+                          {node.stats.slice(0, 4).map((line) => (
+                            <li key={line}>{translateMod(line)}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                      {nodeNote ? (
+                        <p className="text-[0.6875rem] text-amber-300/90 truncate">
+                          {nodeNote}
+                        </p>
+                      ) : null}
+                    </PlainButton>
+                    <AnnotationEditorPopover
+                      targetKey={noteKey}
+                      targetLabel={label}
+                      targetKindLabel={t(isJewel ? "notes.kindJewel" : "notes.kindPassive")}
+                      size="xs"
+                      className="mt-0.5"
+                    />
+                    <Button
+                      size="icon"
+                      variant={isProtected ? "primary" : "ghost"}
+                      className="size-6! shrink-0 mt-0.5"
+                      aria-pressed={isProtected}
+                      title={t(isProtected ? "tree.protectedToggleUnprotect" : "tree.protectedToggleProtect")}
+                      aria-label={`${t(isProtected ? "tree.protectedToggleUnprotect" : "tree.protectedToggleProtect")} ${label}`}
+                      onClick={() => toggleProtectedNode(node.id)}
+                    >
+                      <ShieldIcon className="size-3" aria-hidden="true" />
+                    </Button>
                   </div>
-                  {showStats && node.stats?.length ? (
-                    <ul className="p-0 list-none space-y-0.5 text-[0.6875rem] text-muted">
-                      {node.stats.slice(0, 4).map((line) => (
-                        <li key={line}>{translateMod(line)}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </PlainButton>
-              ))}
+                );
+              })}
             </div>
           </section>
         ) : null,
@@ -269,6 +319,11 @@ export function TreeSidebar({
   attrNodes,
   jewelSection,
   attributeSection,
+  protectedNodes,
+  toggleProtectedNode,
+  clearProtectedNodes,
+  getRefundJewelImpact,
+  onEditNote,
 }: TreeSidebarProps) {
   const { t } = useI18n();
   const {
@@ -278,6 +333,9 @@ export function TreeSidebar({
     setAttributeChoice,
     setAttributeChoices,
     setJewelSocket,
+    stageAnnotations,
+    setElementAnnotation,
+    notify,
     developerMode,
   } = useBuild();
 
@@ -373,6 +431,10 @@ export function TreeSidebar({
               focus={focusNode}
               preview={preview}
               setPreview={setPreview}
+              protectedNodes={protectedNodes}
+              onToggleProtected={toggleProtectedNode}
+              onClearProtected={clearProtectedNodes}
+              getRefundJewelImpact={getRefundJewelImpact}
             />
           ) : null}
 
@@ -397,14 +459,22 @@ export function TreeSidebar({
               allocate={(added) => applyNodes({ added })}
               refundNode={refundNode}
               graphReady={graphReady}
+              protectedNodes={protectedNodes}
+              onToggleProtected={toggleProtectedNode}
+              getRefundJewelImpact={getRefundJewelImpact}
             />
           ) : null}
 
           {sidebarTab === "attr" ? (
-            <div className="space-y-5">
+            <div className="space-y-4">
               <div ref={jewelSection} className="space-y-3">
-                <div className="text-xs font-semibold text-fg">
-                  {t("tree.jewelSelect")} ({sockets.length})
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-fg">
+                    {t("tree.jewelSelect")} ({sockets.length})
+                  </span>
+                  <span className="text-[0.6875rem] text-muted tabular-nums">
+                    {sockets.filter((s) => filledSockets.has(s.id)).length}/{sockets.length}
+                  </span>
                 </div>
                 {socketId == null ? (
                   <p className="text-xs text-muted">{t("passives.empty")}</p>
@@ -413,28 +483,56 @@ export function TreeSidebar({
                     <div className="flex flex-wrap gap-1.5">
                       {sockets.map(({ id }) => {
                         const item = filledSockets.get(id);
+                        const hasJewel = filledSockets.has(id);
                         const label = socketLabels.get(id) ?? t("tree.socketFallback", { id });
+                        const chipNote = stageAnnotations[annotationKey("jewel", id)];
                         return (
                           <ItemPreview
                             key={id}
                             item={item ?? undefined}
                             baseId={item?.baseTypeId}
+                            note={chipNote}
                             side="left"
                             title={label}
                             aria-pressed={socketId === id}
                             onClick={() => focusSocket(id)}
-                            className={cn(toggleStyle, "px-2.5 py-1 border border-border bg-bg text-xs max-w-full truncate")}
+                            className={cn(
+                              toggleStyle,
+                              "px-2.5 py-1 border border-border bg-bg text-xs max-w-full truncate gap-1.5",
+                            )}
                           >
-                            {item ? translateName(item.title) : label}
+                            <span
+                              className={cn(
+                                "size-1.5 rounded-full shrink-0",
+                                hasJewel ? "bg-primary" : "border border-muted/70",
+                              )}
+                              aria-hidden="true"
+                            />
+                            <span className={cn("truncate", item ? RARITY_TEXT[item.rarity] : undefined)}>
+                              {item ? translateName(item.title) : label}
+                            </span>
+                            {chipNote ? (
+                              <span
+                                className="size-1.5 rounded-full bg-amber-400 shrink-0"
+                                title={t("notes.noteIndicator")}
+                                aria-hidden="true"
+                              />
+                            ) : null}
                           </ItemPreview>
                         );
                       })}
                     </div>
-                    <div className="flex items-center justify-between gap-2 text-xs font-medium text-fg-subtle">
+                    <div className="flex items-center justify-between gap-2 pt-1 border-t border-border/60 text-xs font-medium text-fg-subtle">
                       <span className="truncate" title={socketLabels.get(socketId) ?? `#${socketId}`}>
                         {socketLabels.get(socketId) ?? t("tree.jewelSocketTitle", { id: socketId })}
                       </span>
                       <div className="flex items-center gap-1 shrink-0">
+                        <AnnotationEditorPopover
+                          targetKey={annotationKey("jewel", socketId)}
+                          targetLabel={socketLabels.get(socketId) ?? t("tree.jewelSocketTitle", { id: socketId })}
+                          targetKindLabel={t("notes.kindJewel")}
+                          size="xs"
+                        />
                         {!allocated.has(socketId) && selectedSocketPath?.length ? (
                           <Button size="sm" variant="ghost" onClick={() => applyNodes({ added: selectedSocketPath })}>
                             {t("passives.allocate")}
@@ -451,29 +549,60 @@ export function TreeSidebar({
                         )}
                       </div>
                     </div>
+                    <ElementNoteBanner
+                      note={stageAnnotations[annotationKey("jewel", socketId)]}
+                      compact
+                      onEdit={
+                        onEditNote
+                          ? () =>
+                              onEditNote({
+                                targetKey: annotationKey("jewel", socketId),
+                                targetLabel:
+                                  socketLabels.get(socketId) ??
+                                  t("tree.jewelSocketTitle", { id: socketId }),
+                                targetKindLabel: t("notes.kindJewel"),
+                              })
+                          : undefined
+                      }
+                      onDelete={() => {
+                        const label =
+                          socketLabels.get(socketId) ??
+                          t("tree.jewelSocketTitle", { id: socketId });
+                        setElementAnnotation(annotationKey("jewel", socketId), "");
+                        notify(t("notes.deletedToast", { name: label }), "info");
+                      }}
+                    />
                     <JewelEditor
                       key={socketId}
                       socketId={socketId}
                       jewel={jewel}
+                      filledSockets={filledSockets}
                       draft={draftText ?? rawJewel}
                       setDraft={onDraftChange}
                       socketLabels={socketLabels}
                     />
                   </>
                 )}
-                <JewelCoverage
-                  activeSocketId={socketId}
-                  activeJewel={jewel}
-                  allocated={allocated}
-                  filledSockets={filledSockets}
-                  socketLabels={socketLabels}
-                  metric={metric}
-                  knownPaths={knownPaths}
-                  startNode={startNode}
-                  onFocusCircle={onPreviewCircle}
-                  onHighlight={onRadiusHighlight}
-                  onFocusPassive={focusNode}
-                />
+                <details className="rounded-app-sm border border-border/80 bg-bg/35">
+                  <summary className="px-3 py-2 text-xs font-semibold text-fg-subtle cursor-pointer select-none hover:text-fg">
+                    {t("tree.radiusFinderTitle")}
+                  </summary>
+                  <div className="px-3 pb-3 pt-1">
+                    <JewelCoverage
+                      activeSocketId={socketId}
+                      activeJewel={jewel}
+                      allocated={allocated}
+                      filledSockets={filledSockets}
+                      socketLabels={socketLabels}
+                      metric={metric}
+                      knownPaths={knownPaths}
+                      startNode={startNode}
+                      onFocusCircle={onPreviewCircle}
+                      onHighlight={onRadiusHighlight}
+                      onFocusPassive={focusNode}
+                    />
+                  </div>
+                </details>
               </div>
 
               {attrNodes.size > 0 ? (
@@ -573,7 +702,13 @@ export function TreeSidebar({
           ) : null}
 
           {sidebarTab === "summary" ? (
-            <AllocatedSummary allocated={allocated} socketLabels={socketLabels} focusNode={focusNode} />
+            <AllocatedSummary
+              allocated={allocated}
+              socketLabels={socketLabels}
+              focusNode={focusNode}
+              protectedNodes={protectedNodes}
+              toggleProtectedNode={toggleProtectedNode}
+            />
           ) : null}
         </div>
       </aside>

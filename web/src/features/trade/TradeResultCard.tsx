@@ -15,6 +15,7 @@ import { RARITY_TEXT } from "../items/ItemPreview";
 import { Poe2ItemFrame } from "../items/Poe2ItemFrame";
 import {
   type LocalFilterCondition,
+  formatCurrencyLabel,
   matchesLocalConditions,
   type SlotEvalReason,
   type SlotEvaluationSummary,
@@ -111,11 +112,7 @@ export function TradeResultCard({
     item.rarity === "UNIQUE" ? item.title : undefined,
     item.baseName,
   );
-  const currency = price?.currency;
-  const priceLabel =
-    currency === "divine" || currency === "exalted" || currency === "chaos"
-      ? t(`trade.${currency}`)
-      : currency;
+  const priceLabel = price ? formatCurrencyLabel(price.currency, t) : undefined;
 
   const primaryEval = evaluations[0];
   const localMatch = matchesLocalConditions(item, localConditions);
@@ -329,9 +326,7 @@ export function TradeJewelCard({
     item.rarity === "UNIQUE" ? item.title : undefined,
     item.baseName,
   );
-  const cur = price?.currency;
-  const priceLabel =
-    cur === "divine" || cur === "exalted" || cur === "chaos" ? t(`trade.${cur}`) : cur;
+  const priceLabel = price ? formatCurrencyLabel(price.currency, t) : undefined;
 
   return (
     <article className="surface-card p-3.5 space-y-2.5 text-xs">

@@ -7,6 +7,7 @@ import {
   CopyIcon,
   PencilIcon,
   RefreshCwIcon,
+  StickyNoteIcon,
   Trash2Icon,
 } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
@@ -28,6 +29,7 @@ import { assignBasesToPaperSlots, heroDamageMetric, type PaperSlotId } from "../
 import { isReward } from "../../engine/questRewards";
 import type { BuildStageEntry, SavedBuildEntry } from "../../engine/workspaceStore";
 import { useI18n } from "../../i18n";
+import { countAnnotations } from "../notes/annotations";
 import {
   resolveAscBackgroundFrame,
   resolveItemSprite,
@@ -287,6 +289,8 @@ function BuildCard({
   const thumbs = gearThumbnails(stage, catalog, manifest, localizeBase, translateName);
   const compareTarget = `${entry.id}:${stage.id}`;
   const canCompare = !(isActive && stage.id === activeStageId);
+  const notePreview = entry.overviewNotes?.trim() || stage.notes?.trim() || "";
+  const annotationCount = countAnnotations(stage.annotations);
 
   return (
     <article
@@ -378,10 +382,29 @@ function BuildCard({
         </div>
       )}
 
-      {stage.notes?.trim() && (
-        <p className="relative text-[0.6875rem] text-muted truncate" title={stage.notes}>
-          {stage.notes.trim()}
-        </p>
+      {(notePreview || annotationCount > 0) && (
+        <Action
+          onClick={() => {
+            selectBuild(entry.id);
+            navigate("notes");
+          }}
+          title={notePreview || t("notes.openNotesAction")}
+          aria-label={`${t("notes.openNotesAction")}: ${translateName(entry.name)}`}
+          className="relative flex items-center gap-2 rounded-app-sm border border-border/70 bg-bg/45 px-2.5 py-1.5 text-left text-[0.6875rem] text-muted hover:border-amber-500/40 hover:text-fg transition-colors cursor-pointer min-w-0"
+        >
+          <StickyNoteIcon className="size-3 shrink-0 text-amber-400" aria-hidden="true" />
+          <span className="truncate flex-1 min-w-0">
+            {notePreview || t("notes.openNotesAction")}
+          </span>
+          {annotationCount > 0 ? (
+            <Badge
+              variant="outline"
+              className="shrink-0 border-amber-500/40 bg-amber-500/10 text-amber-300 tabular-nums"
+            >
+              {t("notes.annotationCountBadge", { count: annotationCount })}
+            </Badge>
+          ) : null}
+        </Action>
       )}
 
       <div className="relative mt-auto pt-2.5 border-t border-border/70 flex flex-wrap items-center gap-1">
@@ -529,6 +552,7 @@ export function BuildCardGrid({
             translateName(entry.name),
             classLabel,
             skillName,
+            entry.overviewNotes ?? "",
             stage.notes ?? "",
           ].some((text) => text.toLowerCase().includes(q)),
         );

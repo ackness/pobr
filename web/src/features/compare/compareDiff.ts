@@ -1,6 +1,7 @@
 import { variableIsSet } from "../../lib/scenarioFields";
 import { parseEquipmentText } from "../../engine/equipment";
-import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
+import { jewelSocketLabel } from "../../engine/jewelRadius";
+import type { ParsedGemMeta, ParsedItemMeta, ParsedSkillGroup } from "../../engine/pobXmlMeta";
 import { assignBasesToPaperSlots, PAPER_SLOTS, type PaperSlotId } from "../../engine/presets";
 import type {
   BuildSpec,
@@ -27,7 +28,7 @@ export interface PassiveDiffResult {
 }
 
 export interface BuildMismatch {
-  field: "class_name" | "level" | "skill_level";
+  field: "class_name" | "level" | "skill_level" | "skill_set_index" | "active_weapon_set";
   current: string | number | [string, number] | null;
   target: string | number | [string, number] | null;
 }
@@ -125,8 +126,9 @@ export function diffPassives(
 }
 
 export function diffBuildMismatches(
-  current: Pick<BuildSpec, "class_name" | "level" | "skill_level">,
-  target: Pick<BuildSpec, "class_name" | "level" | "skill_level">,
+  current: Pick<BuildSpec, "class_name" | "level" | "skill_level" | "skill_set_index">,
+  target: Pick<BuildSpec, "class_name" | "level" | "skill_level" | "skill_set_index">,
+  opts?: { currentWeaponSet?: 1 | 2 | 3; targetWeaponSet?: 1 | 2 | 3 },
 ): BuildMismatch[] {
   const out: BuildMismatch[] = [];
   const curClass = current.class_name ?? null;
@@ -141,6 +143,24 @@ export function diffBuildMismatches(
   const refSkill = target.skill_level ?? null;
   if (curSkill?.[0] !== refSkill?.[0] || curSkill?.[1] !== refSkill?.[1]) {
     out.push({ field: "skill_level", current: curSkill, target: refSkill });
+  }
+  if (curSkill?.[0] && curSkill[0] === refSkill?.[0]) {
+    const curSet = current.skill_set_index ?? 0;
+    const refSet = target.skill_set_index ?? 0;
+    if (curSet !== refSet) {
+      out.push({ field: "skill_set_index", current: curSet, target: refSet });
+    }
+  }
+  if (
+    opts?.currentWeaponSet !== undefined &&
+    opts?.targetWeaponSet !== undefined &&
+    opts.currentWeaponSet !== opts.targetWeaponSet
+  ) {
+    out.push({
+      field: "active_weapon_set",
+      current: opts.currentWeaponSet,
+      target: opts.targetWeaponSet,
+    });
   }
   return out;
 }
@@ -295,4 +315,545 @@ export function diffEquippedSlots(
     diffs.push({ slot, curBaseId, curItem, refBaseId, refItem });
   }
   return diffs;
+}
+
+/* ── Socketed jewels diff ── */
+
+export type JewelDiffStatus = "added" | "removed" | "changed";
+
+export interface JewelSocketDiff {
+  socketId: number;
+  socketLabel: string;
+  status: JewelDiffStatus;
+  curItem?: ParsedItemMeta;
+  refItem?: ParsedItemMeta;
+  curPacketCount: number;
+  refPacketCount: number;
+}
+
+export interface JewelStageSlice {
+  build: Pick<BuildSpec, "socketed_jewels" | "socketed_jewel_anoints" | "radius_jewel_grants">;
+  vaultItems?: BuildStageEntry["vaultItems"];
+  jewelSocketItemIds?: BuildStageEntry["jewelSocketItemIds"];
+}
+
+export interface JewelDiffOptions {
+  passives?: readonly UiPassiveNode[];
+  passiveById?: ReadonlyMap<number, UiPassiveNode>;
+  localizePassive?: (id: number) => string;
+  formatSocketNear?: (notableName: string) => string;
+}
+
+interface ResolvedSocketJewel {
+  item?: ParsedItemMeta;
+  packetCount: number;
+  signature: string;
+}
+
+function resolveSocketJewel(
+  socketId: number,
+  slice: JewelStageSlice,
+  vaultById: ReadonlyMap<string, ParsedItemMeta>,
+): ResolvedSocketJewel | null {
+  const itemId = slice.jewelSocketItemIds?.[socketId];
+  const item = itemId ? vaultById.get(itemId) : undefined;
+  const packets = slice.build.socketed_jewels?.find(([id]) => id === socketId)?.[1] ?? [];
+  const anoints = slice.build.socketed_jewel_anoints?.find(([id]) => id === socketId)?.[1] ?? [];
+  const grants = (slice.build.radius_jewel_grants ?? []).filter(([id]) => id === socketId);
+
+  if (!item && packets.length === 0 && anoints.length === 0 && grants.length === 0) return null;
+
+  const rawText = item?.rawText?.trim() ?? "";
+  const packetSig = packets.map((p) =>
+    p.slots
+      .map((s) => `${s.stat_id}:${s.value}:${s.is_local ? 1 : 0}`)
+      .sort()
+      .join(","),
+  );
+  const signature = JSON.stringify({
+    rawText,
+    packets: rawText ? [] : packetSig,
+    anoints: [...anoints].sort((a, b) => a - b),
+    grants: grants.map(([, r, n, s, v]) => `${r}:${n ? 1 : 0}:${s}:${v}`).sort(),
+  });
+
+  return {
+    item,
+    packetCount: packets.length,
+    signature,
+  };
+}
+
+function collectSocketIds(slice: JewelStageSlice, target: Set<number>) {
+  for (const key of Object.keys(slice.jewelSocketItemIds ?? {})) {
+    const id = Number(key);
+    if (Number.isInteger(id)) target.add(id);
+  }
+  for (const [id] of slice.build.socketed_jewels ?? []) target.add(id);
+  for (const [id] of slice.build.socketed_jewel_anoints ?? []) target.add(id);
+  for (const [id] of slice.build.radius_jewel_grants ?? []) target.add(id);
+}
+
+const JEWEL_STATUS_ORDER: Record<JewelDiffStatus, number> = {
+  changed: 0,
+  added: 1,
+  removed: 2,
+};
+
+export function diffSocketedJewels(
+  current: JewelStageSlice,
+  reference: JewelStageSlice,
+  options: JewelDiffOptions = {},
+): JewelSocketDiff[] {
+  const socketIds = new Set<number>();
+  collectSocketIds(current, socketIds);
+  collectSocketIds(reference, socketIds);
+  if (socketIds.size === 0) return [];
+
+  const curVault = new Map((current.vaultItems ?? []).map((item) => [item.id, item]));
+  const refVault = new Map((reference.vaultItems ?? []).map((item) => [item.id, item]));
+  const passives = options.passives;
+  const byId =
+    options.passiveById ??
+    (passives ? new Map(passives.map((node) => [node.id, node])) : undefined);
+  const localize =
+    options.localizePassive ?? ((id: number) => byId?.get(id)?.name ?? `#${id}`);
+
+  const labelFor = (socketId: number) => {
+    const socket = byId?.get(socketId);
+    if (socket && passives?.length) {
+      return jewelSocketLabel(socket, passives, localize, options.formatSocketNear);
+    }
+    return `#${socketId}`;
+  };
+
+  const diffs: JewelSocketDiff[] = [];
+  for (const socketId of socketIds) {
+    const cur = resolveSocketJewel(socketId, current, curVault);
+    const ref = resolveSocketJewel(socketId, reference, refVault);
+    if (!cur && !ref) continue;
+    if (cur && ref && cur.signature === ref.signature) continue;
+
+    const status: JewelDiffStatus = cur && ref ? "changed" : cur ? "added" : "removed";
+    diffs.push({
+      socketId,
+      socketLabel: labelFor(socketId),
+      status,
+      curItem: cur?.item,
+      refItem: ref?.item,
+      curPacketCount: cur?.packetCount ?? 0,
+      refPacketCount: ref?.packetCount ?? 0,
+    });
+  }
+
+  return diffs.sort(
+    (a, b) =>
+      JEWEL_STATUS_ORDER[a.status] - JEWEL_STATUS_ORDER[b.status] ||
+      a.socketLabel.localeCompare(b.socketLabel) ||
+      a.socketId - b.socketId,
+  );
+}
+
+/* ── Skill groups & gem links diff ── */
+
+export type SkillGroupDiffStatus = "added" | "removed" | "changed";
+
+export interface SkillGemRef {
+  skillId: string;
+  nameSpec: string;
+  level: number;
+  quality: number;
+  enabled: boolean;
+}
+
+export interface SkillSupportDelta {
+  skillId: string;
+  nameSpec: string;
+  curLevel: number;
+  refLevel: number;
+  curQuality: number;
+  refQuality: number;
+}
+
+export interface SkillGroupDiff {
+  key: string;
+  status: SkillGroupDiffStatus;
+  activeSkillId: string | null;
+  label: string;
+  curEnabled: boolean;
+  refEnabled: boolean;
+  curLevel: number | null;
+  refLevel: number | null;
+  curQuality: number | null;
+  refQuality: number | null;
+  curWeaponSets: [boolean, boolean, boolean] | null;
+  refWeaponSets: [boolean, boolean, boolean] | null;
+  weaponSetsChanged: boolean;
+  curSupports: SkillGemRef[];
+  refSupports: SkillGemRef[];
+  addedSupports: SkillGemRef[];
+  removedSupports: SkillGemRef[];
+  changedSupports: SkillSupportDelta[];
+}
+
+export interface SkillStageSlice {
+  build: Pick<
+    BuildSpec,
+    | "skill_level"
+    | "skill_quality"
+    | "linked_supports"
+    | "linked_support_levels"
+    | "active_buffs"
+    | "active_buff_qualities"
+    | "active_buff_supports"
+  >;
+  skillGroups?: readonly ParsedSkillGroup[];
+}
+
+function normalizeWeaponSets(
+  sets: [boolean, boolean, boolean] | null | undefined,
+): [boolean, boolean, boolean] {
+  if (!sets) return [true, true, true];
+  return [Boolean(sets[0]), Boolean(sets[1]), Boolean(sets[2])];
+}
+
+function weaponSetsEqual(
+  a: [boolean, boolean, boolean],
+  b: [boolean, boolean, boolean],
+): boolean {
+  return a[0] === b[0] && a[1] === b[1] && a[2] === b[2];
+}
+
+function synthesizeSkillGroups(build: SkillStageSlice["build"]): ParsedSkillGroup[] {
+  const groups: ParsedSkillGroup[] = [];
+  if (build.skill_level) {
+    const [skillId, level] = build.skill_level;
+    const supportLevels = new Map(build.linked_support_levels ?? []);
+    const gems: ParsedGemMeta[] = [
+      {
+        skillId,
+        nameSpec: skillId,
+        level,
+        quality: build.skill_quality ?? 0,
+        enabled: true,
+        statSetIndex: 0,
+        isSupport: false,
+      },
+      ...(build.linked_supports ?? []).map((supId): ParsedGemMeta => ({
+        skillId: supId,
+        nameSpec: supId,
+        level: supportLevels.get(supId) ?? 1,
+        quality: 0,
+        enabled: true,
+        statSetIndex: 0,
+        isSupport: true,
+      })),
+    ];
+    groups.push({
+      id: `synth:main:${skillId}`,
+      label: skillId,
+      enabled: true,
+      mainActiveSkill: 1,
+      gems,
+    });
+  }
+  const buffQualities = new Map(build.active_buff_qualities ?? []);
+  const buffSupports = new Map<string, string[]>();
+  for (const [buffId, supId] of build.active_buff_supports ?? []) {
+    const list = buffSupports.get(buffId);
+    if (list) list.push(supId);
+    else buffSupports.set(buffId, [supId]);
+  }
+  for (const [buffId, level] of build.active_buffs ?? []) {
+    if (build.skill_level?.[0] === buffId) continue;
+    const gems: ParsedGemMeta[] = [
+      {
+        skillId: buffId,
+        nameSpec: buffId,
+        level,
+        quality: buffQualities.get(buffId) ?? 0,
+        enabled: true,
+        statSetIndex: 0,
+        isSupport: false,
+      },
+      ...(buffSupports.get(buffId) ?? []).map((supId): ParsedGemMeta => ({
+        skillId: supId,
+        nameSpec: supId,
+        level: 1,
+        quality: 0,
+        enabled: true,
+        statSetIndex: 0,
+        isSupport: true,
+      })),
+    ];
+    groups.push({
+      id: `synth:buff:${buffId}`,
+      label: buffId,
+      enabled: true,
+      mainActiveSkill: 1,
+      gems,
+    });
+  }
+  return groups;
+}
+
+interface NormalizedSkillGroup {
+  baseKey: string;
+  activeSkillId: string | null;
+  label: string;
+  enabled: boolean;
+  level: number | null;
+  quality: number | null;
+  weaponSets: [boolean, boolean, boolean];
+  supports: SkillGemRef[];
+}
+
+function normalizeSkillGroup(group: ParsedSkillGroup): NormalizedSkillGroup {
+  const actives = group.gems.filter((g) => !g.isSupport && (g.skillId || g.nameSpec));
+  const enabledActives = actives.filter((g) => g.enabled);
+  const pickIndex = Math.max(0, (group.mainActiveSkill || 1) - 1);
+  const primary =
+    enabledActives[pickIndex] ??
+    enabledActives[0] ??
+    actives[pickIndex] ??
+    actives[0];
+  const activeSkillId = primary?.skillId || null;
+  const label = primary?.nameSpec || primary?.skillId || group.label || group.slot || group.id;
+  const baseKey = activeSkillId || `label:${label.trim().toLowerCase()}`;
+
+  const supports: SkillGemRef[] = group.gems
+    .filter((g) => g.isSupport && g.enabled && (g.skillId || g.nameSpec))
+    .map((g) => ({
+      skillId: g.skillId || g.nameSpec,
+      nameSpec: g.nameSpec || g.skillId,
+      level: g.level,
+      quality: g.quality,
+      enabled: g.enabled,
+    }))
+    .sort((a, b) => a.skillId.localeCompare(b.skillId) || b.level - a.level);
+
+  return {
+    baseKey,
+    activeSkillId,
+    label,
+    enabled: group.enabled,
+    level: primary ? primary.level : null,
+    quality: primary ? primary.quality : null,
+    weaponSets: normalizeWeaponSets(group.sets),
+    supports,
+  };
+}
+
+function keyGroups(groups: readonly ParsedSkillGroup[]): Map<string, NormalizedSkillGroup> {
+  const counts = new Map<string, number>();
+  const out = new Map<string, NormalizedSkillGroup>();
+  for (const group of groups) {
+    if (!group.gems.length && !group.label.trim()) continue;
+    const norm = normalizeSkillGroup(group);
+    const idx = counts.get(norm.baseKey) ?? 0;
+    counts.set(norm.baseKey, idx + 1);
+    const key = idx === 0 ? norm.baseKey : `${norm.baseKey}#${idx}`;
+    out.set(key, norm);
+  }
+  return out;
+}
+
+const SKILL_STATUS_ORDER: Record<SkillGroupDiffStatus, number> = {
+  changed: 0,
+  added: 1,
+  removed: 2,
+};
+
+export function diffSkillGroups(
+  current: SkillStageSlice,
+  reference: SkillStageSlice,
+): SkillGroupDiff[] {
+  const curRaw = current.skillGroups?.length
+    ? current.skillGroups
+    : synthesizeSkillGroups(current.build);
+  const refRaw = reference.skillGroups?.length
+    ? reference.skillGroups
+    : synthesizeSkillGroups(reference.build);
+
+  const curMap = keyGroups(curRaw);
+  const refMap = keyGroups(refRaw);
+  const allKeys = new Set([...curMap.keys(), ...refMap.keys()]);
+  const mainSkillId = current.build.skill_level?.[0] ?? reference.build.skill_level?.[0] ?? null;
+
+  const diffs: SkillGroupDiff[] = [];
+  for (const key of allKeys) {
+    const cur = curMap.get(key);
+    const ref = refMap.get(key);
+    if (cur && !ref) {
+      diffs.push({
+        key,
+        status: "added",
+        activeSkillId: cur.activeSkillId,
+        label: cur.label,
+        curEnabled: cur.enabled,
+        refEnabled: false,
+        curLevel: cur.level,
+        refLevel: null,
+        curQuality: cur.quality,
+        refQuality: null,
+        curWeaponSets: cur.weaponSets,
+        refWeaponSets: null,
+        weaponSetsChanged: false,
+        curSupports: cur.supports,
+        refSupports: [],
+        addedSupports: cur.supports,
+        removedSupports: [],
+        changedSupports: [],
+      });
+      continue;
+    }
+    if (!cur && ref) {
+      diffs.push({
+        key,
+        status: "removed",
+        activeSkillId: ref.activeSkillId,
+        label: ref.label,
+        curEnabled: false,
+        refEnabled: ref.enabled,
+        curLevel: null,
+        refLevel: ref.level,
+        curQuality: null,
+        refQuality: ref.quality,
+        curWeaponSets: null,
+        refWeaponSets: ref.weaponSets,
+        weaponSetsChanged: false,
+        curSupports: [],
+        refSupports: ref.supports,
+        addedSupports: [],
+        removedSupports: ref.supports,
+        changedSupports: [],
+      });
+      continue;
+    }
+    if (!cur || !ref) continue;
+
+    const curSupMap = new Map(cur.supports.map((s) => [s.skillId, s]));
+    const refSupMap = new Map(ref.supports.map((s) => [s.skillId, s]));
+    const addedSupports: SkillGemRef[] = [];
+    const removedSupports: SkillGemRef[] = [];
+    const changedSupports: SkillSupportDelta[] = [];
+
+    for (const [id, sup] of curSupMap) {
+      const other = refSupMap.get(id);
+      if (!other) {
+        addedSupports.push(sup);
+      } else if (sup.level !== other.level || sup.quality !== other.quality) {
+        changedSupports.push({
+          skillId: id,
+          nameSpec: sup.nameSpec || other.nameSpec,
+          curLevel: sup.level,
+          refLevel: other.level,
+          curQuality: sup.quality,
+          refQuality: other.quality,
+        });
+      }
+    }
+    for (const [id, sup] of refSupMap) {
+      if (!curSupMap.has(id)) removedSupports.push(sup);
+    }
+
+    const weaponSetsChanged = !weaponSetsEqual(cur.weaponSets, ref.weaponSets);
+    const hasDiff =
+      cur.enabled !== ref.enabled ||
+      cur.level !== ref.level ||
+      cur.quality !== ref.quality ||
+      weaponSetsChanged ||
+      addedSupports.length > 0 ||
+      removedSupports.length > 0 ||
+      changedSupports.length > 0;
+
+    if (!hasDiff) continue;
+
+    diffs.push({
+      key,
+      status: "changed",
+      activeSkillId: cur.activeSkillId ?? ref.activeSkillId,
+      label: cur.label || ref.label,
+      curEnabled: cur.enabled,
+      refEnabled: ref.enabled,
+      curLevel: cur.level,
+      refLevel: ref.level,
+      curQuality: cur.quality,
+      refQuality: ref.quality,
+      curWeaponSets: cur.weaponSets,
+      refWeaponSets: ref.weaponSets,
+      weaponSetsChanged,
+      curSupports: cur.supports,
+      refSupports: ref.supports,
+      addedSupports,
+      removedSupports,
+      changedSupports,
+    });
+  }
+
+  return diffs.sort((a, b) => {
+    const aMain = a.activeSkillId && a.activeSkillId === mainSkillId ? 0 : 1;
+    const bMain = b.activeSkillId && b.activeSkillId === mainSkillId ? 0 : 1;
+    return (
+      aMain - bMain ||
+      SKILL_STATUS_ORDER[a.status] - SKILL_STATUS_ORDER[b.status] ||
+      a.label.localeCompare(b.label)
+    );
+  });
+}
+
+/* ── Refresh preview diff summary ── */
+
+export interface StageRefreshDiffOptions extends JewelDiffOptions {
+  baseById?: ReadonlyMap<string, UiBaseItem>;
+}
+
+export interface StageRefreshDiff {
+  gear: GearSlotDiff[];
+  passives: PassiveDiffResult;
+  skills: SkillGroupDiff[];
+  jewels: JewelSocketDiff[];
+  scenario: ScenarioDiffRow[];
+  levelBefore: number;
+  levelAfter: number;
+  classBefore: string | null;
+  classAfter: string | null;
+  ascBefore: string;
+  ascAfter: string;
+}
+
+/**
+ * Computes the concrete delta when replacing `currentStage` with `incomingStage`.
+ * Positive/added entries represent what the incoming stage adds; removed entries
+ * represent what the current stage has that the incoming stage drops.
+ */
+export function diffStageRefresh(
+  currentStage: BuildStageEntry,
+  incomingStage: BuildStageEntry,
+  options: StageRefreshDiffOptions = {},
+): StageRefreshDiff {
+  const gear = diffEquippedSlots(incomingStage, currentStage, options.baseById);
+  const passives = diffPassives(
+    incomingStage.build.allocated_passives,
+    currentStage.build.allocated_passives,
+    options.passiveById,
+    options.localizePassive,
+  );
+  const skills = diffSkillGroups(incomingStage, currentStage);
+  const jewels = diffSocketedJewels(incomingStage, currentStage, options);
+  const scenario = diffScenario(incomingStage.build.scenario, currentStage.build.scenario);
+
+  return {
+    gear,
+    passives,
+    skills,
+    jewels,
+    scenario,
+    levelBefore: currentStage.build.level,
+    levelAfter: incomingStage.build.level,
+    classBefore: currentStage.build.class_name ?? null,
+    classAfter: incomingStage.build.class_name ?? null,
+    ascBefore: currentStage.ascendancyName ?? currentStage.importSummary?.ascendancy_name ?? "",
+    ascAfter: incomingStage.ascendancyName ?? incomingStage.importSummary?.ascendancy_name ?? "",
+  };
 }

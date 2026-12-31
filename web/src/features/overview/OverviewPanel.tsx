@@ -28,6 +28,7 @@ import { BuildImport } from "../build/BuildImport";
 import { ablate, ATTR_METRICS } from "../calcs/attribution";
 import { damageGroups, evaluateGroups } from "../calcs/fullDps";
 import { useSourceLabels } from "../calcs/sourceLabels";
+import { WeGameReviewCard } from "./WeGameReviewCard";
 
 const JUMPS = {
   skills: "overview.quickJumpSkills",
@@ -486,6 +487,7 @@ export function OverviewPanel() {
         {tile("max_life", stat("max_mana"), "text-[var(--color-life)]")}
         {tile("worst_max_hit", stat("phys_max_hit"))}
       </dl>
+      <WeGameReviewCard />
       {guide}
 
       <div className="grid gap-5 items-start @4xl:grid-cols-2 @4xl:grid-rows-[auto_1fr] @6xl:grid-cols-3 @6xl:grid-rows-1">

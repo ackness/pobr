@@ -174,20 +174,23 @@ export function buildCatalogIndex(raw: UiCatalog): CatalogIndex {
   };
 }
 
-// A single promise per resource shares the fetch and the index work between views.
+// A single promise per window shares the fetch and index work between views without leaking across test DOMs.
 function asset<T, R>(name: string, select: (data: T) => R) {
-  let cached: Promise<R | null> | undefined;
+  const cache = new WeakMap<object, Promise<R | null>>();
   return () => {
     if (typeof window === "undefined" || typeof fetch !== "function") return Promise.resolve(null);
-    if (cached) return cached;
+    const scope = window;
+    const hit = cache.get(scope);
+    if (hit) return hit;
     const pending = fetch(`/data/${name}.json`)
       .then(async (res) => (res.ok ? select(await res.json()) : null))
       .catch(() => null)
       .then((result) => {
-        if (result === null && cached === pending) cached = undefined;
+        if (result === null && cache.get(scope) === pending) cache.delete(scope);
         return result;
       });
-    return (cached = pending);
+    cache.set(scope, pending);
+    return pending;
   };
 }
 

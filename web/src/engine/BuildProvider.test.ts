@@ -13,6 +13,7 @@ import { SkillPicker } from "../features/skills/SkillControls";
 import { formatSkillTypeRpn } from "../features/skills/skillTags";
 import { formatOtherCost } from "../features/skills/GemDetailCard";
 import { ScenarioPanel } from "../features/scenario/ScenarioPanel";
+import { NotesPanel } from "../features/notes/NotesPanel";
 import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i18n";
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { coverageTone, formatCoverageLabel } from "./coverage";
@@ -2288,12 +2289,17 @@ test("comparison keeps pinned coverage and hides stale or failed target results"
   expect(app.query("thead th:nth-child(2) span")).not.toBeNull();
   const delayed = pendingRequest<EvalReport>();
   app.adapter.eval = async () => delayed.wait();
-  await app.select(1);
+  const pickTarget = async (index: number) => {
+    await edit(() => app.query<HTMLButtonElement>(`button[aria-label="${en["compare.targetLabel"]}"]`)!.click());
+    const choices = [...document.querySelectorAll<HTMLButtonElement>("button[data-compare-option]")];
+    await edit(() => choices[index]!.click());
+  };
+  await pickTarget(1);
   expect(firstMetric()).not.toBe(pinned);
   await delayed.reject("comparison failed");
   expect(app.alert()?.textContent).toContain("comparison failed");
   expect(firstMetric()).not.toBe(pinned);
-  await app.select(0);
+  await pickTarget(0);
   expect(firstMetric()).toBe(pinned);
   expect(app.alert()).toBeNull();
 });
@@ -3290,4 +3296,144 @@ test("BuildCardGrid gates coverage warnings behind developerMode and deep-links 
   expect(tabs.a.routeIntent.route).toBe("compare");
   expect(tabs.a.routeIntent.params.target).toBe(`bd_b:${stageB.id}`);
   expect(decodeURIComponent(window.location.hash)).toBe(`#/compare?target=bd_b:${stageB.id}`);
+});
+
+test("applyImportedStage preserves detached jewels/notes/scenario and reverts in one undo step", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+
+  await edit(() => {
+    tabs.a.renameBuild(tabs.a.activeBuildId, "My Main Build");
+    tabs.a.setLevel(82);
+    tabs.a.setNotes("Boss swap notes");
+    tabs.a.updateScenario({ enemy_level: 84, conditions: ["onslaught"] });
+    tabs.a.replaceBuild({
+      ...tabs.a.build,
+      level: 82,
+      scenario: { enemy_level: 84, conditions: ["onslaught"] },
+      radius_jewel_grants: [[4, 840, false, "max_life", 15]],
+    });
+  });
+  // Detach radius-only jewel so it lives in vaultItems with empty rawText + storedJewel.
+  await edit(tabs.a.setJewelSocket, 4);
+  const detached = tabs.a.vaultItems.find((v) => v.title === "Jewel #4");
+  expect(detached?.rawText).toBe("");
+  expect(detached?.storedJewel?.grants).toEqual([[840, false, "max_life", 15]]);
+
+  const incoming = createBlankStage(
+    {
+      ...createBlankBuild("Warrior"),
+      level: 95,
+      scenario: { enemy_level: 82, conditions: [] },
+    },
+    "Stage 1",
+  );
+  incoming.notes = "Incoming notes";
+  incoming.vaultItems = [parseRawItemText("in_1", "Rarity: RARE\nFresh Axe\nHelmet\nImplicits: 0")];
+
+  await edit(tabs.a.applyImportedStage, incoming, {
+    mode: "replace",
+    preserveNotes: true,
+    preserveVault: true,
+    preserveScenario: true,
+  });
+
+  expect(tabs.a.activeBuildName).toBe("My Main Build");
+  expect(tabs.a.build.level).toBe(95);
+  expect(tabs.a.notes).toBe("Boss swap notes");
+  expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.vaultItems.some((v) => v.title === "Jewel #4" && v.storedJewel?.grants?.length === 1)).toBe(true);
+  expect(tabs.a.vaultItems.some((v) => v.id === "in_1")).toBe(true);
+
+  // Single undo reverts gear/level/vault/scenario atomically.
+  await edit(tabs.a.undo);
+  expect(tabs.a.build.level).toBe(82);
+  expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.vaultItems.some((v) => v.id === "in_1")).toBe(false);
+
+  // Saving as a new stage inserts it atomically with scenario preserved.
+  const stageCountBefore = tabs.a.stages.length;
+  await edit(tabs.a.applyImportedStage, incoming, {
+    mode: "newStage",
+    stageName: "Stage 2",
+    preserveScenario: true,
+  });
+  expect(tabs.a.stages).toHaveLength(stageCountBefore + 1);
+  expect(tabs.a.activeStageName).toBe("Stage 2");
+  expect(tabs.a.build.level).toBe(95);
+  expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+});
+
+test("contextual 3-layer notes stay untracked in combat undo, duplicate cleanly, and navigate from NotesPanel", async () => {
+  await using app = workspaceTabs();
+  const tabs = await app.render(h(NotesPanel));
+
+  await edit(() => {
+    tabs.a.setLevel(40);
+    tabs.a.setBuildOverviewNotes("Budget league starter overview");
+    tabs.a.setNotes("Act 1-3 notes");
+    tabs.a.setElementAnnotation("passive:2", "Take early for mana");
+    tabs.a.setElementAnnotation("slot:weapon1", "Upgrade every 10 levels");
+    tabs.a.setElementAnnotation("jewel:1", "Slot Time-Lost jewel here");
+    tabs.a.undo();
+  });
+
+  // Combat level reverts, while overview notes, stage notes, and element annotations persist.
+  expect(tabs.a.build.level).toBe(1);
+  expect(tabs.a.buildOverviewNotes).toBe("Budget league starter overview");
+  expect(tabs.a.notes).toBe("Act 1-3 notes");
+  expect(tabs.a.stageAnnotations).toEqual({
+    "passive:2": "Take early for mana",
+    "slot:weapon1": "Upgrade every 10 levels",
+    "jewel:1": "Slot Time-Lost jewel here",
+  });
+
+  await edit(() => {
+    tabs.a.setElementAnnotation("slot:weapon1", "Updated weapon tip");
+    tabs.a.redo();
+  });
+  expect(tabs.a.build.level).toBe(40);
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBe("Updated weapon tip");
+
+  // Duplicating stage clones annotations independently.
+  const firstStageId = tabs.a.activeStageId;
+  await edit(tabs.a.duplicateStage, "Endgame");
+  expect(tabs.a.activeStageName).toBe("Endgame");
+  expect(tabs.a.stageAnnotations).toEqual({
+    "passive:2": "Take early for mana",
+    "slot:weapon1": "Updated weapon tip",
+    "jewel:1": "Slot Time-Lost jewel here",
+  });
+  await edit(tabs.a.setElementAnnotation, "slot:weapon1", "Mirror-tier wand");
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBe("Mirror-tier wand");
+  await edit(tabs.a.selectStage, firstStageId);
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBe("Updated weapon tip");
+
+  // NotesPanel jump button navigates to the corresponding element route.
+  const jumpWeaponBtn = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (btn) => btn.getAttribute("aria-label") === `${en["notes.jumpToElement"]}: ${en["paper.weapon1"]}`,
+  );
+  expect(jumpWeaponBtn).toBeDefined();
+  await edit(() => jumpWeaponBtn!.click());
+  expect(tabs.a.activeRoute).toBe("items");
+  expect(tabs.a.routeIntent.params.slot).toBe("weapon1");
+
+  // NotesPanel sidebar 1-click delete removes the note immediately and offers 1-click Undo restore.
+  const deleteWeaponBtn = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (btn) => btn.getAttribute("aria-label") === `${en["notes.deleteElementNote"]}: ${en["paper.weapon1"]}`,
+  );
+  expect(deleteWeaponBtn).toBeDefined();
+  await edit(() => deleteWeaponBtn!.click());
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBeUndefined();
+
+  const undoDeleteBtn = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (btn) => btn.textContent?.includes(en["notes.undoDelete"]),
+  );
+  expect(undoDeleteBtn).toBeDefined();
+  await edit(() => undoDeleteBtn!.click());
+  expect(tabs.a.stageAnnotations["slot:weapon1"]).toBe("Updated weapon tip");
+
+  // Clearing an annotation removes the key cleanly.
+  await edit(tabs.a.setElementAnnotation, "passive:2", "   ");
+  expect(tabs.a.stageAnnotations["passive:2"]).toBeUndefined();
 });

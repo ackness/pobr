@@ -76,6 +76,9 @@ export const REASON_LABELS: Record<string, [string, string, string]> = {
   unmatched_item_line: ["Unmatched text", "文本未匹配", "文字未匹配"],
   ambiguous_base_item: ["Cannot distinguish same-name bases from item defences", "无法根据装备防御值区分同名底材", "無法根據裝備防禦值區分同名基底"],
   ambiguous_item_line: ["Ambiguous text", "文本有歧义", "文字有歧義"],
+  unresolved_item_lines: ["Unresolved item lines", "装备存在未解析词缀", "裝備存在未解析詞綴"],
+  unknown_base_item: ["Unknown base item", "未知装备底材", "未知裝備基底"],
+  unknown_skill: ["Unknown skill gem", "未知技能宝石", "未知技能寶石"],
 };
 
 export function useSourceLabels(active: boolean) {

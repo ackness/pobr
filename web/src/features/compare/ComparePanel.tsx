@@ -1,82 +1,66 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAnalysis } from "../../engine/useAnalysis";
 import {
   AlertTriangleIcon,
-  ArrowUpRightIcon,
   BookmarkIcon,
+  EyeIcon,
   FolderOpenIcon,
+  LanguagesIcon,
+  LayersIcon,
   LoaderCircleIcon,
+  Share2Icon,
   UploadIcon,
 } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { NativeSelect } from "../../components/ui/Field";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
+import { Switch } from "../../components/ui/Switch";
 import { useBuild } from "../../engine/BuildProvider";
-import { characterFor, localizeStageName } from "../../engine/catalog";
+import {
+  characterFor,
+  displayAscendancyName,
+  displayBaseName,
+  displaySkillName,
+  loadDisplayPack,
+  loadLocalePackSingle,
+  localizeStageName,
+  translateDisplayName,
+  type DisplayLocalePack,
+  type LocaleNameMaps,
+} from "../../engine/catalog";
+import { coverageCounts } from "../../engine/coverage";
 import { withAscendancyEffects } from "../../engine/passiveGraph";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import { heroDamageMetric } from "../../engine/presets";
-import type { BuildSpec, EvalReport, MetricId, ProjectilePath } from "../../engine/types";
+import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
 import type { BuildStageEntry } from "../../engine/workspaceStore";
-import { MESSAGES, useI18n, type TranslationKey } from "../../i18n";
+import { useI18n, type TranslationKey } from "../../i18n";
 import {
   diffBuildMismatches,
   diffEquippedSlots,
   diffPassives,
   diffScenario,
-  type PassiveDiffKind,
-  type ScenarioDiffRow,
+  diffSkillGroups,
+  diffSocketedJewels,
 } from "./compareDiff";
+import {
+  CompareJewelsSection,
+  ComparePassivesSection,
+  CompareScenarioSection,
+  CompareSkillsSection,
+} from "./CompareDiffSections";
 import { CompareGearDiff } from "./CompareGearDiff";
 import { CompareImportBox } from "./CompareImportBox";
-
-const SCENARIO_LABELS: Record<
-  | "enemy_level"
-  | "enemy_armour"
-  | "enemy_evasion"
-  | "enemy_accuracy"
-  | "enemy_ailment_threshold"
-  | "enemy_distance"
-  | "enemy_resists"
-  | "enemy_exposures"
-  | "enemy_hit_damage",
-  TranslationKey
-> = {
-  enemy_level: "scenario.enemyLevel",
-  enemy_armour: "scenario.enemyArmour",
-  enemy_evasion: "scenario.enemyEvasion",
-  enemy_accuracy: "scenario.enemyAccuracy",
-  enemy_ailment_threshold: "scenario.enemyAilmentThreshold",
-  enemy_distance: "scenario.enemyDistance",
-  enemy_resists: "scenario.enemyResists",
-  enemy_exposures: "scenario.enemyExposures",
-  enemy_hit_damage: "scenario.enemyHit",
-};
-
-const PASSIVE_KIND_KEYS: Record<PassiveDiffKind, TranslationKey> = {
-  keystone: "compare.kindKeystone",
-  notable: "compare.kindNotable",
-  jewel_socket: "compare.kindJewel",
-  small: "compare.kindSmall",
-};
-
-const PASSIVE_KIND_VARIANT: Record<PassiveDiffKind, "primary" | "warning" | "outline"> = {
-  keystone: "warning",
-  notable: "primary",
-  jewel_socket: "outline",
-  small: "outline",
-};
-
-function formatProjectile(path: ProjectilePath | null, t: (key: TranslationKey) => string): string {
-  if (!path) return "—";
-  const parts: string[] = [];
-  if (path.pierced) parts.push(`${t("shot.pierced")}: ${path.pierced}`);
-  if (path.chained) parts.push(`${t("shot.chained")}: ${path.chained}`);
-  if (path.forked) parts.push(t("shot.forked"));
-  if (path.terrain_chain) parts.push(t("shot.terrain_chain"));
-  return parts.length ? parts.join(" · ") : t("shot.specify");
-}
+import { CompareSnapshotDialog } from "./CompareSnapshotDialog";
+import { CompareTargetPicker } from "./CompareTargetPicker";
+import {
+  detectPatchMismatch,
+  extractStageGamePatch,
+  formatDualLanguageTerm,
+  writeTreeCompareOverlay,
+  type CompareSnapshotInput,
+} from "./compareSnapshot";
+import { deltaTone } from "./CompareUpgradeRanker";
 
 const COMPARE_METRICS: readonly MetricId[] = [
   "combined_dps",
@@ -100,7 +84,7 @@ const COMPARE_METRICS: readonly MetricId[] = [
   "phys_max_hit",
 ];
 
-type CompareView = "all" | "gear" | "tree" | "config";
+type CompareView = "all" | "gear" | "skills" | "tree" | "config";
 
 interface CompareOption {
   id: string;
@@ -108,11 +92,6 @@ interface CompareOption {
   build: BuildSpec;
   stage?: BuildStageEntry;
   cached?: Pick<EvalReport, "metrics" | "complete">;
-}
-
-function deltaTone(delta: number | undefined): string {
-  if (delta === undefined || Math.abs(delta) <= 1e-4) return "text-muted";
-  return delta > 0 ? "text-positive" : "text-negative";
 }
 
 function HeadlineTile({
@@ -153,15 +132,24 @@ function HeadlineTile({
 }
 
 export function ComparePanel() {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const {
     routeIntent,
     navigate,
     builds,
     catalog,
+    localeNames,
+    displayPacks,
     activeBuildId,
+    activeBuildName,
     activeStageId,
+    activeStageName,
+    activeMarket,
+    activeWeaponSet,
+    ascendancyName,
     build,
+    skillGroups,
+    jewelSocketItemIds,
     vaultItems,
     slotItemIds,
     slotItemTexts,
@@ -170,6 +158,7 @@ export function ComparePanel() {
     baseline,
     pinBaseline,
     evalSpec,
+    localizeBase,
     localizePassive,
     localizeSkill,
     localizeAscendancy,
@@ -213,6 +202,48 @@ export function ComparePanel() {
   const importOpen = importOpenOverride ?? !hasOtherSavedBuilds;
   const [view, setView] = useState<CompareView>("all");
   const [selectedId, setSelectedId] = useState<string>(options[0]?.id ?? "");
+  const [useCommonEncounter, setUseCommonEncounter] = useState(false);
+  const [dualLang, setDualLang] = useState(false);
+  const [snapshotDialog, setSnapshotDialog] = useState<{ open: boolean; tab: "share" | "inspect" }>({
+    open: false,
+    tab: "share",
+  });
+  const [extraCnDisplay, setExtraCnDisplay] = useState<DisplayLocalePack | null>(null);
+  const [extraCnNames, setExtraCnNames] = useState<LocaleNameMaps["zh-CN"] | null>(null);
+
+  useEffect(() => {
+    if (!dualLang || locale !== "en") return;
+    let alive = true;
+    if (!displayPacks["zh-CN"] && !extraCnDisplay) {
+      void loadDisplayPack("zh-CN").then((pack) => {
+        if (alive && pack) setExtraCnDisplay(pack);
+      });
+    }
+    if (!localeNames["zh-CN"].active_skills && !extraCnNames) {
+      void loadLocalePackSingle("zh-CN").then((pack) => {
+        if (alive && Object.keys(pack).length > 0) setExtraCnNames(pack);
+      });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [dualLang, locale, displayPacks, extraCnDisplay, localeNames, extraCnNames]);
+
+  const dualLocaleNames = useMemo<LocaleNameMaps>(
+    () =>
+      extraCnNames
+        ? { ...localeNames, "zh-CN": { ...localeNames["zh-CN"], ...extraCnNames } }
+        : localeNames,
+    [localeNames, extraCnNames],
+  );
+  const dualDisplayPacks = useMemo(
+    () =>
+      extraCnDisplay && !displayPacks["zh-CN"]
+        ? { ...displayPacks, "zh-CN": extraCnDisplay }
+        : displayPacks,
+    [displayPacks, extraCnDisplay],
+  );
+  const loadedPatch = catalog?.raw?.meta?.game_patch;
 
   // Resolve explicit deep-link targets synchronously before useAnalysis so the first render
   // never schedules an evaluation for an unrelated fallback build.
@@ -225,14 +256,27 @@ export function ComparePanel() {
   const selected = missingTarget
     ? undefined
     : (explicitMatch ?? options.find((o) => o.id === selectedId) ?? options[0]);
-  const target = selected?.cached ? null : selected?.build;
+  const scenarioRows = useMemo(
+    () => (selected ? diffScenario(build.scenario, selected.build.scenario) : []),
+    [build.scenario, selected],
+  );
+  const commonEncounterDiffers = useCommonEncounter && scenarioRows.length > 0;
+  const target = useMemo(() => {
+    if (!selected) return null;
+    if (selected.cached && !commonEncounterDiffers) return null;
+    if (!commonEncounterDiffers) return selected.build;
+    return {
+      ...selected.build,
+      scenario: build.scenario ? structuredClone(build.scenario) : undefined,
+    };
+  }, [selected, commonEncounterDiffers, build.scenario]);
   const analysis = useAnalysis(
     useMemo(
       () => (target ? (signal: AbortSignal) => evalSpec(target, signal) : null),
       [target, evalSpec],
     ),
   );
-  const targetReport = selected?.cached ?? analysis.data;
+  const targetReport = selected?.cached && !commonEncounterDiffers ? selected.cached : analysis.data;
 
   const handleImported = (targetId: string) => {
     setSelectedId(targetId);
@@ -279,16 +323,31 @@ export function ComparePanel() {
           <p className="text-xs text-muted leading-relaxed">{t("compare.noTarget")}</p>
         </div>
         <CompareImportBox onImported={handleImported} />
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <Button variant="secondary" size="sm" disabled={!evalReport} onClick={() => pinBaseline()}>
             <BookmarkIcon className="size-3.5" aria-hidden="true" />
             {t("compare.pinNow")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setSnapshotDialog({ open: true, tab: "inspect" })}
+          >
+            <EyeIcon className="size-3.5" aria-hidden="true" />
+            {t("compare.snapshotInspectBtn")}
           </Button>
           <Button variant="outline" size="sm" onClick={() => setActiveRoute("build")}>
             <FolderOpenIcon className="size-3.5" aria-hidden="true" />
             {t("compare.goLibrary")}
           </Button>
         </div>
+        <CompareSnapshotDialog
+          open={snapshotDialog.open}
+          onOpenChange={(open) => setSnapshotDialog((prev) => ({ ...prev, open }))}
+          initialTab="inspect"
+          activeComparison={null}
+          loadedPatch={loadedPatch}
+        />
       </div>
     );
   }
@@ -303,8 +362,28 @@ export function ComparePanel() {
     catalog?.passiveById,
     localizePassive,
   );
-  const mismatches = diffBuildMismatches(build, selected.build);
-  const scenarioRows = diffScenario(build.scenario, selected.build.scenario);
+  const mismatches = diffBuildMismatches(build, selected.build, {
+    currentWeaponSet: activeWeaponSet,
+    targetWeaponSet: selected.stage ? (selected.stage.activeWeaponSet ?? 1) : undefined,
+  });
+  const jewelDiffs = diffSocketedJewels(
+    { build, vaultItems, jewelSocketItemIds },
+    {
+      build: selected.build,
+      vaultItems: selected.stage?.vaultItems,
+      jewelSocketItemIds: selected.stage?.jewelSocketItemIds,
+    },
+    {
+      passives: catalog?.raw.passives,
+      passiveById: catalog?.passiveById,
+      localizePassive,
+      formatSocketNear: (name) => t("tradePage.jewelSocketNear", { name }),
+    },
+  );
+  const skillDiffs = diffSkillGroups(
+    { build, skillGroups },
+    { build: selected.build, skillGroups: selected.stage?.skillGroups },
+  );
 
   const slotDiffs = selected.stage
     ? diffEquippedSlots(
@@ -329,55 +408,170 @@ export function ComparePanel() {
   });
 
   const gearDiffCount = slotDiffs ? slotDiffs.length : addedBases.length + removedBases.length;
-  const treeDiffCount = passiveDiff.added.length + passiveDiff.removed.length;
+  const treeDiffCount = passiveDiff.added.length + passiveDiff.removed.length + jewelDiffs.length;
+
+  const currentStage = builds
+    .find((b) => b.id === activeBuildId)
+    ?.stages.find((s) => s.id === activeStageId);
+  const comparedPatch = extractStageGamePatch(selected.stage);
+  const patchMismatch = detectPatchMismatch(loadedPatch, comparedPatch);
+
+  const dualAsc = (ascId: string, fallback: string) => {
+    const localized = localizeAscendancy(ascId, fallback);
+    if (!dualLang) return localized;
+    const alt =
+      locale === "en"
+        ? displayAscendancyName(ascId, fallback, "zh-CN", dualLocaleNames)
+        : fallback;
+    return formatDualLanguageTerm(localized, alt);
+  };
+
+  const dualSkill = (skillId: string) => {
+    const localized = localizeSkill(skillId);
+    if (!dualLang) return localized;
+    const entry = catalog?.skillById.get(skillId);
+    const alt =
+      locale === "en"
+        ? displaySkillName(entry, skillId, "zh-CN", dualLocaleNames)
+        : (entry?.name ?? skillId);
+    return formatDualLanguageTerm(localized, alt);
+  };
+
+  const dualBase = (baseId: string) => {
+    const localized = localizeBase(baseId);
+    if (!dualLang) return localized;
+    const entry = catalog?.baseById.get(baseId);
+    const alt =
+      locale === "en"
+        ? displayBaseName(entry, baseId, "zh-CN", dualLocaleNames)
+        : (entry?.name ?? baseId);
+    return formatDualLanguageTerm(localized, alt);
+  };
+
+  const dualItemName = (raw: string) => {
+    const localized = translateName(raw);
+    if (!dualLang) return localized;
+    const alt =
+      locale === "en"
+        ? translateDisplayName(raw, "zh-CN", dualDisplayPacks)
+        : translateDisplayName(raw, "en", dualDisplayPacks);
+    return formatDualLanguageTerm(localized, alt !== localized ? alt : raw);
+  };
 
   const formatSkillValue = (val: [string, number] | null) =>
-    val ? `${localizeSkill(val[0])} (Lv.${val[1]})` : "—";
+    val ? `${dualSkill(val[0])} (Lv.${val[1]})` : "—";
+
+  const formatStatSetLabel = (idx: number) => {
+    const skillId = build.skill_level?.[0];
+    const sets = skillId ? catalog?.skillById.get(skillId)?.stat_sets : undefined;
+    const found = sets?.find((s) => s.index === idx);
+    return found?.label ?? found?.set_id ?? `#${idx + 1}`;
+  };
 
   const formatMismatchLabel = (m: (typeof mismatches)[number]) => {
     if (m.field === "class_name") {
-      const a = typeof m.current === "string" ? localizeAscendancy(m.current, m.current) : "—";
-      const b = typeof m.target === "string" ? localizeAscendancy(m.target, m.target) : "—";
+      const a = typeof m.current === "string" ? dualAsc(m.current, m.current) : "—";
+      const b = typeof m.target === "string" ? dualAsc(m.target, m.target) : "—";
       return `${t("compare.mismatchClass")}: ${a} ≠ ${b}`;
     }
     if (m.field === "level") {
       return `${t("compare.mismatchLevel")}: Lv.${m.current} ≠ Lv.${m.target}`;
     }
+    if (m.field === "skill_set_index") {
+      const a = typeof m.current === "number" ? formatStatSetLabel(m.current) : "—";
+      const b = typeof m.target === "number" ? formatStatSetLabel(m.target) : "—";
+      return `${t("compare.mismatchSkillPart")}: ${a} ≠ ${b}`;
+    }
+    if (m.field === "active_weapon_set") {
+      const a = typeof m.current === "number" ? t("compare.skillSetShort", { set: m.current }) : "—";
+      const b = typeof m.target === "number" ? t("compare.skillSetShort", { set: m.target }) : "—";
+      return `${t("compare.mismatchWeaponSet")}: ${a} ≠ ${b}`;
+    }
     return `${t("compare.mismatchSkill")}: ${formatSkillValue(m.current as [string, number] | null)} ≠ ${formatSkillValue(m.target as [string, number] | null)}`;
   };
 
-  const scenarioRowLabel = (row: ScenarioDiffRow): string => {
-    if (row.kind === "scalar" || row.kind === "tuple") return t(SCENARIO_LABELS[row.field]);
-    if (row.kind === "mark") return t("scenario.activeMark");
-    if (row.kind === "charm") return t("scenario.charmEvent");
-    if (row.kind === "projectile") return t("shot.path");
-    if (row.kind === "condition") return t(`cond.${row.field}` as TranslationKey);
-    const varKey = `var.${row.field}`;
-    return varKey in MESSAGES.en ? t(varKey as TranslationKey) : row.field;
+  const canOverlayTree = passiveDiff.added.length > 0 || passiveDiff.removed.length > 0;
+  const handleOverlayOnTree = () => {
+    if (!canOverlayTree) return;
+    writeTreeCompareOverlay({
+      label: selected.label,
+      added: passiveDiff.added.map((node) => node.id),
+      removed: passiveDiff.removed.map((node) => node.id),
+      createdAt: Date.now(),
+    });
+    navigate("tree");
   };
 
-  const formatScenarioValue = (row: ScenarioDiffRow, side: "current" | "target"): string => {
-    if (row.kind === "scalar" || row.kind === "var") {
-      const val = row[side];
-      return val != null ? String(val) : "—";
-    }
-    if (row.kind === "tuple") {
-      const val = row[side];
-      return val ? val.join(" / ") : "—";
-    }
-    if (row.kind === "mark") {
-      const val = row[side];
-      return val ? localizeSkill(val) : "—";
-    }
-    if (row.kind === "charm") {
-      const val = row[side];
-      return val ? t(`charm.${val}` as TranslationKey) : t("charm.none");
-    }
-    if (row.kind === "projectile") {
-      return formatProjectile(row[side], t);
-    }
-    return t(row[side] ? "compare.condOn" : "compare.condOff");
+  const currentStageLabel = `${translateName(activeBuildName)} / ${localizeStageName(
+    activeStageName,
+    (index) => t("library.stageIndex", { index }),
+  )}`;
+  const targetEvalReport =
+    selected.cached && !commonEncounterDiffers ? null : analysis.data;
+  const targetUnsupported = targetEvalReport
+    ? coverageCounts(targetEvalReport.coverage_gate).unsupported
+    : (selected.build.import_unsupported?.length ?? 0);
+  const currentUnsupported = coverageCounts(evalReport?.coverage_gate).unsupported;
+
+  const activeComparisonSnapshot: CompareSnapshotInput = {
+    gamePatch: loadedPatch ?? "",
+    goalMetric: heroMetric,
+    useCommonEncounter,
+    current: {
+      label: currentStageLabel,
+      realm: currentStage?.sourceRealm ?? activeMarket.realm,
+      build,
+      metrics: curMetrics,
+      complete: evalReport?.complete ?? false,
+      unsupportedCount: currentUnsupported,
+    },
+    target: {
+      label: selected.label,
+      realm: selected.stage?.sourceRealm ?? activeMarket.realm,
+      build: selected.build,
+      metrics: refMetrics,
+      complete: targetReport?.complete ?? false,
+      unsupportedCount: targetUnsupported,
+    },
   };
+
+  const dualTermItems = dualLang
+    ? (() => {
+        const curAscId = ascendancyName || build.class_name || "";
+        const refAscId =
+          selected.stage?.ascendancyName ??
+          selected.stage?.importSummary?.ascendancy_name ??
+          selected.build.class_name ??
+          "";
+        const skillIds = new Set<string>();
+        if (build.skill_level?.[0]) skillIds.add(build.skill_level[0]);
+        if (selected.build.skill_level?.[0]) skillIds.add(selected.build.skill_level[0]);
+        for (const diff of skillDiffs.slice(0, 6)) {
+          if (diff.activeSkillId) skillIds.add(diff.activeSkillId);
+          for (const sup of [...diff.addedSupports, ...diff.removedSupports].slice(0, 3)) {
+            skillIds.add(sup.skillId);
+          }
+        }
+        const itemLabels = new Set<string>();
+        if (slotDiffs) {
+          for (const row of slotDiffs.slice(0, 8)) {
+            if (row.curItem?.title) itemLabels.add(dualItemName(row.curItem.title));
+            else if (row.curBaseId) itemLabels.add(dualBase(row.curBaseId));
+            if (row.refItem?.title) itemLabels.add(dualItemName(row.refItem.title));
+            else if (row.refBaseId) itemLabels.add(dualBase(row.refBaseId));
+          }
+        } else {
+          for (const [, baseId] of [...addedBases, ...removedBases].slice(0, 8)) {
+            itemLabels.add(dualBase(baseId));
+          }
+        }
+        return {
+          classes: [...new Set([curAscId, refAscId].filter(Boolean))].map((id) => dualAsc(id, id)),
+          skills: [...skillIds].map(dualSkill),
+          items: [...itemLabels].filter(Boolean),
+        };
+      })()
+    : null;
 
   const lifeDelta =
     refMetrics.max_life !== undefined && curMetrics.max_life !== undefined
@@ -391,104 +585,10 @@ export function ComparePanel() {
   const viewOptions = [
     ["all", t("compare.tabAll")],
     ["gear", t("compare.tabGear", { count: gearDiffCount })],
+    ["skills", t("compare.tabSkills", { count: skillDiffs.length })],
     ["tree", t("compare.tabTree", { count: treeDiffCount })],
     ["config", t("compare.tabConfig", { count: scenarioRows.length })],
   ] as const;
-
-  const passiveSection = (
-    <section className="surface-card p-[var(--space-panel)] space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-fg">{t("compare.passivesDiff")}</h2>
-        <div className="flex flex-wrap items-center gap-1.5 tabular-nums">
-          <Badge variant="positive">
-            {t("compare.passivesAdded", { count: passiveDiff.added.length })}
-          </Badge>
-          <Badge variant="negative">
-            {t("compare.passivesRemoved", { count: passiveDiff.removed.length })}
-          </Badge>
-          <Badge variant="outline">
-            {t("compare.passivesShared", { count: passiveDiff.sharedCount })}
-          </Badge>
-        </div>
-      </div>
-
-      {passiveDiff.added.length === 0 && passiveDiff.removed.length === 0 ? (
-        <p className="text-xs text-muted">{t("compare.noDiff")}</p>
-      ) : (
-        <div className="divide-y divide-border/70 max-h-64 overflow-y-auto text-xs">
-          {passiveDiff.added.map(({ id, kind }) => (
-            <button
-              key={`+${id}`}
-              type="button"
-              onClick={() => navigate("tree", { node: id })}
-              className="flex w-full items-center justify-between gap-2 px-1.5 py-1.5 text-left text-positive hover:bg-surface-raised cursor-pointer"
-            >
-              <span className="truncate min-w-0">+ {localizePassive(id)}</span>
-              <span className="inline-flex items-center gap-1.5 shrink-0">
-                <Badge variant={PASSIVE_KIND_VARIANT[kind]}>{t(PASSIVE_KIND_KEYS[kind])}</Badge>
-                <ArrowUpRightIcon className="size-3 opacity-70" aria-hidden="true" />
-              </span>
-            </button>
-          ))}
-          {passiveDiff.removed.map(({ id, kind }) => (
-            <button
-              key={`-${id}`}
-              type="button"
-              onClick={() => navigate("tree", { node: id })}
-              className="flex w-full items-center justify-between gap-2 px-1.5 py-1.5 text-left text-negative hover:bg-surface-raised cursor-pointer"
-            >
-              <span className="truncate min-w-0">- {localizePassive(id)}</span>
-              <span className="inline-flex items-center gap-1.5 shrink-0">
-                <Badge variant={PASSIVE_KIND_VARIANT[kind]}>{t(PASSIVE_KIND_KEYS[kind])}</Badge>
-                <ArrowUpRightIcon className="size-3 opacity-70" aria-hidden="true" />
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-
-  const scenarioSection = (
-    <section className="surface-card p-[var(--space-panel)] space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-fg">{t("compare.scenarioDiff")}</h2>
-        {scenarioRows.length > 0 && (
-          <Badge variant="outline" className="tabular-nums">
-            {scenarioRows.length}
-          </Badge>
-        )}
-      </div>
-      {scenarioRows.length === 0 ? (
-        <p className="text-xs text-muted">{t("compare.noDiff")}</p>
-      ) : (
-        <div className="overflow-x-auto max-h-64 overflow-y-auto border-t border-border">
-          <table className="w-full border-collapse text-xs">
-            <thead className="bg-surface-raised text-muted">
-              <tr className="border-b border-border text-left">
-                <th className="py-1.5 pr-2 font-medium">{t("compare.scenarioColField")}</th>
-                <th className="py-1.5 px-2 font-medium text-right">{t("compare.colCurrent")}</th>
-                <th className="py-1.5 pl-2 font-medium text-right">{t("compare.colTarget")}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/70 tabular-nums">
-              {scenarioRows.map((row) => (
-                <tr key={`${row.kind}:${row.field}`}>
-                  <td className="py-1.5 pr-2 text-fg">{scenarioRowLabel(row)}</td>
-                  <td className="py-1.5 px-2 text-right font-mono text-fg">
-                    {formatScenarioValue(row, "current")}
-                  </td>
-                  <td className="py-1.5 pl-2 text-right font-mono text-muted">
-                    {formatScenarioValue(row, "target")}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
-  );
 
   const gearSection = (
     <CompareGearDiff
@@ -504,22 +604,52 @@ export function ComparePanel() {
       <PanelHeader title={t("compare.title")} description={t("compare.desc")}>
         <div className="flex flex-wrap min-w-0 items-center gap-2">
           <span className="text-xs text-muted">{t("compare.targetLabel")}</span>
-          <NativeSelect
-            size="sm"
-            aria-label={t("compare.targetLabel")}
-            value={selected.id}
-            onValueChange={(next) => {
+          <CompareTargetPicker
+            selected={{ id: selected.id, label: selected.label }}
+            onSelect={(next) => {
               setSelectedId(next);
               navigate("compare", { target: next });
             }}
-            className="bg-surface"
+          />
+          <label
+            title={t("compare.commonEncounterHint")}
+            className="inline-flex items-center gap-1.5 rounded-app-sm border border-border bg-surface px-2 h-8 text-xs text-fg-subtle cursor-pointer select-none"
           >
-            {options.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </NativeSelect>
+            <Switch
+              checked={useCommonEncounter}
+              onCheckedChange={setUseCommonEncounter}
+              aria-label={t("compare.commonEncounter")}
+            />
+            <span className="whitespace-nowrap">{t("compare.commonEncounter")}</span>
+          </label>
+          <Button
+            size="sm"
+            variant={dualLang ? "secondary" : "outline"}
+            aria-pressed={dualLang}
+            title={t("compare.dualLangHint")}
+            onClick={() => setDualLang((v) => !v)}
+          >
+            <LanguagesIcon className="size-3.5" aria-hidden="true" />
+            {t("compare.dualLangToggle")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!canOverlayTree}
+            title={t("compare.overlayOnTreeHint")}
+            onClick={handleOverlayOnTree}
+          >
+            <LayersIcon className="size-3.5" aria-hidden="true" />
+            {t("compare.overlayOnTree")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setSnapshotDialog({ open: true, tab: "share" })}
+          >
+            <Share2Icon className="size-3.5" aria-hidden="true" />
+            {t("compare.snapshotBtn")}
+          </Button>
           <Button
             size="sm"
             variant={importOpen ? "secondary" : "outline"}
@@ -533,6 +663,71 @@ export function ComparePanel() {
           ) : null}
         </div>
       </PanelHeader>
+
+      {patchMismatch && (
+        <div
+          role="status"
+          className="flex flex-wrap items-start gap-2 rounded-app-sm border border-warning/40 bg-warning-bg/50 px-3 py-2 text-xs text-warning"
+        >
+          <AlertTriangleIcon className="size-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+          <div className="space-y-0.5">
+            <div className="font-semibold">
+              {t("compare.patchMismatchBanner", {
+                compared: patchMismatch.comparedPatch,
+                loaded: patchMismatch.loadedPatch,
+              })}
+            </div>
+            <div className="text-[0.6875rem] text-fg-subtle">{t("compare.patchMismatchDesc")}</div>
+          </div>
+        </div>
+      )}
+
+      {dualTermItems && (
+        <section className="surface-card p-3 space-y-2 text-xs">
+          <div className="flex items-center gap-1.5 font-semibold text-fg">
+            <LanguagesIcon className="size-3.5 text-primary" aria-hidden="true" />
+            <span>{t("compare.dualLangTitle")}</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-[0.6875rem]">
+            {dualTermItems.classes.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-muted font-medium">{t("compare.dualLangClass")}</div>
+                <div className="flex flex-wrap gap-1">
+                  {dualTermItems.classes.map((label) => (
+                    <Badge key={label} variant="outline" className="font-normal">
+                      {label}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+            {dualTermItems.skills.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-muted font-medium">{t("compare.dualLangSkills")}</div>
+                <div className="flex flex-wrap gap-1">
+                  {dualTermItems.skills.map((label) => (
+                    <Badge key={label} variant="outline" className="font-normal">
+                      {label}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+            {dualTermItems.items.length > 0 && (
+              <div className="space-y-1">
+                <div className="text-muted font-medium">{t("compare.dualLangItems")}</div>
+                <div className="flex flex-wrap gap-1">
+                  {dualTermItems.items.map((label) => (
+                    <Badge key={label} variant="outline" className="font-normal">
+                      {label}
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
 
       {importOpen && (
         <CompareImportBox
@@ -551,6 +746,20 @@ export function ComparePanel() {
         <p role="alert" className="text-sm text-negative">
           {t("compare.colCurrent")} · {evalError}
         </p>
+      )}
+
+      {useCommonEncounter && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-app-sm border border-primary/35 bg-accent/35 px-3 py-2 text-xs text-accent-fg"
+        >
+          <span className="font-medium">{t("compare.commonEncounterActive")}</span>
+          {scenarioRows.length > 0 && (
+            <Badge variant="outline" className="tabular-nums">
+              {t("compare.tabConfig", { count: scenarioRows.length })}
+            </Badge>
+          )}
+        </div>
       )}
 
       {mismatches.length > 0 && (
@@ -631,10 +840,23 @@ export function ComparePanel() {
 
       {view === "gear" ? (
         gearSection
+      ) : view === "skills" ? (
+        <CompareSkillsSection skillDiffs={skillDiffs} />
       ) : view === "tree" ? (
-        passiveSection
+        <div className="space-y-4">
+          {canOverlayTree && (
+            <div className="flex items-center justify-end">
+              <Button size="sm" variant="primary" onClick={handleOverlayOnTree}>
+                <LayersIcon className="size-3.5" aria-hidden="true" />
+                {t("compare.overlayOnTree")}
+              </Button>
+            </div>
+          )}
+          <ComparePassivesSection passiveDiff={passiveDiff} />
+          <CompareJewelsSection jewelDiffs={jewelDiffs} />
+        </div>
       ) : view === "config" ? (
-        scenarioSection
+        <CompareScenarioSection scenarioRows={scenarioRows} />
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1.2fr)_minmax(21rem,0.95fr)] gap-5 items-start">
           {/* Metric Comparison Table */}
@@ -701,14 +923,24 @@ export function ComparePanel() {
             </table>
           </section>
 
-          {/* Structural Diffs: Gear & Try-on, Passives, Scenario */}
+          {/* Structural Diffs: Gear & Ranker, Skills, Passives, Jewels, Scenario */}
           <div className="space-y-4">
             {gearSection}
-            {passiveSection}
-            {scenarioSection}
+            <CompareSkillsSection skillDiffs={skillDiffs} />
+            <ComparePassivesSection passiveDiff={passiveDiff} />
+            <CompareJewelsSection jewelDiffs={jewelDiffs} />
+            <CompareScenarioSection scenarioRows={scenarioRows} />
           </div>
         </div>
       )}
+
+      <CompareSnapshotDialog
+        open={snapshotDialog.open}
+        onOpenChange={(open) => setSnapshotDialog((prev) => ({ ...prev, open }))}
+        initialTab={snapshotDialog.tab}
+        activeComparison={activeComparisonSnapshot}
+        loadedPatch={loadedPatch}
+      />
     </div>
   );
 }

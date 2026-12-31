@@ -34,11 +34,15 @@ export function PaperDoll({
   selectedSlot,
   select,
   preview,
+  showNotes = true,
+  onSlotContextMenu,
 }: {
   slots: ReadonlyMap<PaperSlotId, SlotItem>;
   selectedSlot: PaperSlotId;
   select: (slot: PaperSlotId) => void;
   preview: boolean;
+  showNotes?: boolean;
+  onSlotContextMenu?: (slot: PaperSlotId) => void;
 }) {
   const { t } = useI18n();
   const manifest = useArtManifest();
@@ -108,6 +112,7 @@ export function PaperDoll({
         key={meta.id}
         item={item}
         baseId={baseId}
+        showNote={showNotes}
         disabled={!preview || isSelected}
         render={
           <button
@@ -118,6 +123,11 @@ export function PaperDoll({
           />
         }
         onClick={() => select(meta.id)}
+        onContextMenu={(e) => {
+          if (!onSlotContextMenu) return;
+          e.preventDefault();
+          onSlotContextMenu(meta.id);
+        }}
         className={`group relative rounded-app-sm border flex flex-col items-center justify-center gap-1 p-1.5 text-center overflow-hidden cursor-pointer transition-colors ${
           isSelected
             ? "border-primary bg-accent/65 ring-1 ring-primary/50"
@@ -179,7 +189,7 @@ export function PaperDoll({
   const visibleWeaponSets: Array<1 | 2 | 3> = hasSet3 ? [1, 2, 3] : [1, 2];
 
   return (
-    <div className="flex flex-col gap-3">
+    <div data-paper-doll="" className="flex flex-col gap-3">
       <div className="surface-card px-2.5 py-2 flex items-center justify-between gap-2">
         <span className="text-[0.6875rem] font-medium text-muted">
           {t("items.weaponSet")}

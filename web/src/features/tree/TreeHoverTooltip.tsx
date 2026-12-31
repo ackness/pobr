@@ -1,8 +1,12 @@
+import { ShieldIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
+import type { RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, UiPassiveNode, WhatIfReport } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { ElementNoteBanner } from "../notes/AnnotationEditorPopover";
+import { RefundJewelImpactList } from "./RefundJewelImpactList";
 import type { TreeHoverState } from "./TreeCanvas";
 
 interface TreeHoverTooltipProps {
@@ -10,15 +14,18 @@ interface TreeHoverTooltipProps {
   hoverPath: readonly number[];
   isAllocated: boolean;
   isBridge: boolean;
+  isProtected?: boolean;
   jewelMissingText: boolean;
   socketLabel?: string;
   localizePassive: (id: number) => string;
   translateMod: (stat: string) => string;
   hoverDelta: WhatIfReport | null;
   hoverDeltaMode: "allocate" | "remove" | null;
+  refundJewelImpact?: readonly RefundJewelImpactEntry[];
   baselineMetrics?: Partial<Record<MetricId, number>>;
   powerRank?: number;
   powerPct?: number;
+  annotation?: string;
 }
 
 function deltaThreshold(metric: MetricId): number {
@@ -28,10 +35,33 @@ function deltaThreshold(metric: MetricId): number {
   return 0.5;
 }
 
-function readAnointRecipe(node: UiPassiveNode): readonly string[] | undefined {
-  const candidate = (node as UiPassiveNode & { recipe?: readonly string[]; anoint?: readonly string[] });
-  const list = candidate.recipe ?? candidate.anoint;
+export function readAnointRecipe(node?: UiPassiveNode): readonly string[] | undefined {
+  if (!node) return undefined;
+  const list = node.recipe ?? node.anoint;
   return Array.isArray(list) && list.length > 0 ? list : undefined;
+}
+
+export function AnointRecipe({
+  node,
+  className = "text-[0.6875rem]",
+}: {
+  node?: UiPassiveNode;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  const { translateName } = useBuild();
+  const recipe = readAnointRecipe(node);
+  if (!recipe) return null;
+  return (
+    <div className={`flex flex-wrap items-center gap-1 text-muted ${className}`}>
+      <span>{t("tree.anointRecipe")}:</span>
+      {recipe.map((oil, idx) => (
+        <Badge key={`${oil}-${idx}`} variant="outline" className="px-1.5 py-0 text-[0.625rem]">
+          {translateName(oil)}
+        </Badge>
+      ))}
+    </div>
+  );
 }
 
 export function TreeHoverTooltip({
@@ -39,22 +69,24 @@ export function TreeHoverTooltip({
   hoverPath,
   isAllocated,
   isBridge,
+  isProtected,
   jewelMissingText,
   socketLabel,
   localizePassive,
   translateMod,
   hoverDelta,
   hoverDeltaMode,
+  refundJewelImpact,
   baselineMetrics,
   powerRank,
   powerPct,
+  annotation,
 }: TreeHoverTooltipProps) {
   const { t } = useI18n();
   const { developerMode } = useBuild();
   const title = hover.node.kind === "jewel_socket" && socketLabel
     ? socketLabel
     : localizePassive(hover.node.id);
-  const recipe = hover.node.kind === "notable" ? readAnointRecipe(hover.node) : undefined;
   const visibleDeltas = hoverDelta?.deltas.filter(
     ({ metric: id, delta }) => Math.abs(delta) > deltaThreshold(id),
   ) ?? [];
@@ -70,6 +102,12 @@ export function TreeHoverTooltip({
       <div className="flex items-start justify-between gap-2">
         <span className="text-xs font-semibold text-primary leading-snug">{title}</span>
         <div className="flex items-center gap-1 shrink-0">
+          {isProtected ? (
+            <Badge variant="primary" className="gap-1">
+              <ShieldIcon className="size-2.5" aria-hidden="true" />
+              {t("tree.protectedBadge")}
+            </Badge>
+          ) : null}
           {hoverPath.length > 0 ? (
             <Badge variant="positive">{t("tree.pathPoints", { count: hoverPath.length })}</Badge>
           ) : isAllocated && isBridge ? (
@@ -78,16 +116,7 @@ export function TreeHoverTooltip({
         </div>
       </div>
 
-      {recipe ? (
-        <div className="flex flex-wrap items-center gap-1 text-[0.6875rem] text-muted">
-          <span>{t("tree.anointRecipe")}:</span>
-          {recipe.map((oil, idx) => (
-            <Badge key={`${oil}-${idx}`} variant="outline" className="px-1.5 py-0 text-[0.625rem]">
-              {oil}
-            </Badge>
-          ))}
-        </div>
-      ) : null}
+      <AnointRecipe node={hover.node} />
 
       {powerPct != null && Math.abs(powerPct) >= 0.05 ? (
         <div className="flex items-center gap-1.5">
@@ -133,6 +162,20 @@ export function TreeHoverTooltip({
               );
             })}
           </div>
+        </div>
+      ) : null}
+      {hoverDeltaMode === "remove" && refundJewelImpact ? (
+        <RefundJewelImpactList impacts={refundJewelImpact} variant="section" />
+      ) : null}
+
+      <ElementNoteBanner note={annotation} compact />
+
+      {hover.node.kind !== "class_start" && hover.node.kind !== "ascendancy_start" ? (
+        <div className="pt-1 border-t border-border/60 space-y-0.5 text-[0.625rem] text-muted">
+          <p>{t(annotation?.trim() ? "notes.treeQuickHintEdit" : "notes.treeQuickHintAdd")}</p>
+          {isAllocated ? (
+            <p>{t(isProtected ? "tree.protectedAltHintUnprotect" : "tree.protectedAltHintProtect")}</p>
+          ) : null}
         </div>
       ) : null}
     </div>

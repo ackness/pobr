@@ -113,7 +113,7 @@ export function TradeSavedView({
                           {isEquipped && <Badge variant="primary">{t("library.activeBadge")}</Badge>}
                         </div>
                         <div className="text-[0.6875rem] text-muted truncate">
-                          {base ? localizeBase(base.id) : item.baseName}
+                          {base ? localizeBase(base.id) : translateName(item.baseName)}
                         </div>
                       </div>
                     </div>

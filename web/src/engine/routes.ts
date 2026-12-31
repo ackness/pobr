@@ -1,6 +1,6 @@
 import { SLOT_NAME_TO_PAPER } from "./pobXmlMeta";
 import { PAPER_SLOT_MAP, type PaperSlotId } from "./presets";
-import type { SlotKind, TargetRef } from "./types";
+import type { MetricId, SlotKind, TargetRef } from "./types";
 
 export const WORKBENCH_ROUTES = [
   "overview",
@@ -34,6 +34,7 @@ export const CALCS_TABS = [
   "metrics",
   "full",
   "attribution",
+  "scaling",
   "coverage",
   "json",
 ] as const;
@@ -322,4 +323,93 @@ export function targetRefToRoute(ref: TargetRef): RouteTarget | null {
       return { route: "calcs", params: { tab: "attribution", q: ref.instance_id } };
     }
   }
+}
+
+const METRIC_ATTRIBUTION_QUERY: Partial<Record<MetricId, string>> = {
+  max_life: "life",
+  max_es: "energy_shield",
+  max_mana: "mana",
+  fire_res: "resist",
+  cold_res: "resist",
+  lightning_res: "resist",
+  chaos_res: "resist",
+  armour: "physical_damage_reduction",
+  evasion: "evasion",
+  evade_chance: "evasion",
+  block_chance: "block",
+  crit_chance: "critical_strike",
+  crit_mult: "critical_strike",
+  combined_aps: "speed",
+  main_hand_aps: "speed",
+  off_hand_aps: "speed",
+  ignite_dps: "ignite",
+  ignite_chance: "ignite",
+  ignite_mult: "ignite",
+  bleed_dps: "bleed",
+  bleed_chance: "bleed",
+  bleed_duration: "bleed",
+  poison_dps: "poison",
+  poison_chance: "poison",
+  shock_effect: "shock",
+  shock_chance: "shock",
+  shock_duration: "shock",
+  strength: "strength",
+  dexterity: "dexterity",
+  intelligence: "intelligence",
+  spirit: "spirit",
+  movement_speed: "movement",
+  life_regen: "life_regeneration",
+  mana_regen: "mana_regeneration",
+  es_regen: "energy_shield_regeneration",
+  projectile_count: "projectile",
+  projectile_chains: "projectile",
+  area_of_effect: "area_of_effect",
+  skill_duration: "duration",
+  skill_duration_sec: "duration",
+  minion_dps: "minion",
+  minion_avg_hit: "minion",
+  minion_max_life: "minion",
+  minion_aps: "minion",
+  minion_elem_resist: "minion",
+  minion_chaos_resist: "minion",
+};
+
+const MAX_HIT_METRICS = new Set<MetricId>([
+  "worst_max_hit",
+  "phys_max_hit",
+  "fire_max_hit",
+  "cold_max_hit",
+  "lightning_max_hit",
+  "chaos_max_hit",
+]);
+
+const DAMAGE_HIT_METRICS = new Set<MetricId>([
+  "hit_dps",
+  "main_hand_avg_hit",
+  "off_hand_avg_hit",
+]);
+
+/** Maps a headline or detailed metric to its target Calculations view without empty filters. */
+export function metricCalcTarget(
+  metric: MetricId,
+  from: "rail" | "metrics" = "rail",
+): RouteTarget {
+  const attrQuery = METRIC_ATTRIBUTION_QUERY[metric];
+  if (attrQuery) {
+    return { route: "calcs", params: { tab: "attribution", q: attrQuery } };
+  }
+  if (DAMAGE_HIT_METRICS.has(metric)) {
+    return { route: "calcs", params: { tab: "attribution", q: "damage" } };
+  }
+  if (metric === "combined_dps" || metric === "ehp") {
+    return { route: "calcs", params: { tab: "attribution" } };
+  }
+  if (MAX_HIT_METRICS.has(metric)) {
+    return from === "rail"
+      ? { route: "calcs", params: { tab: "metrics", q: "max_hit" } }
+      : { route: "calcs", params: { tab: "attribution" } };
+  }
+  return from === "rail"
+    ? { route: "calcs", params: { tab: "metrics", q: metric } }
+    : { route: "calcs", params: { tab: "attribution" } };
 }
