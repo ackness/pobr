@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Columns2Icon, EyeIcon, EyeOffIcon, Trash2Icon, Undo2Icon } from "lucide-react";
+import { Columns2Icon, EyeIcon, EyeOffIcon, StickyNoteIcon, Trash2Icon, Undo2Icon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { PanelChoices, PanelHeader } from "../../components/ui/Panel";
@@ -19,7 +19,6 @@ import { annotationKey } from "../notes/annotations";
 import {
   AnnotationEditorDialog,
   AnnotationEditorPopover,
-  ElementNoteBanner,
   useQuickNoteShortcut,
   type AnnotationEditorTarget,
 } from "../notes/AnnotationEditorPopover";
@@ -36,6 +35,16 @@ import { Poe2ItemFrame } from "./Poe2ItemFrame";
 import { TradeWorkbench } from "./TradeWorkbench";
 import { UniqueGallery } from "./UniqueGallery";
 
+const FLOATING_NOTES_STORAGE_KEY = "pobr.showFloatingNotes.v1";
+
+function loadShowFloatingNotes(): boolean {
+  try {
+    return window.localStorage.getItem(FLOATING_NOTES_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
 function ItemsTradeSplitPane({
   slots,
   selectedSlot,
@@ -44,8 +53,9 @@ function ItemsTradeSplitPane({
   onEditSlotNote,
   onDeleteSlotNote,
   hoverPreviewOn,
+  showNotes,
+  onHideNotes,
   slotLabel,
-  slotNote,
   itemTitle,
   hasItem,
   canUndo,
@@ -59,8 +69,9 @@ function ItemsTradeSplitPane({
   onEditSlotNote: () => void;
   onDeleteSlotNote: () => void;
   hoverPreviewOn: boolean;
+  showNotes: boolean;
+  onHideNotes: () => void;
   slotLabel: string;
-  slotNote?: string;
   itemTitle: string;
   hasItem: boolean;
   canUndo: boolean;
@@ -129,19 +140,16 @@ function ItemsTradeSplitPane({
             </div>
           </div>
 
-          <ElementNoteBanner
-            note={slotNote}
-            compact
-            onEdit={onEditSlotNote}
-            onDelete={onDeleteSlotNote}
-          />
-
           <PaperDoll
             slots={slots}
             selectedSlot={selectedSlot}
             select={handleSelectSlot}
             preview={hoverPreviewOn}
+            showNotes={showNotes}
+            onHideNotes={onHideNotes}
             onSlotContextMenu={onSlotContextMenu}
+            onEditSelectedNote={onEditSlotNote}
+            onDeleteSelectedNote={onDeleteSlotNote}
           />
           <EquipmentImpact select={handleSelectSlot} />
         </div>
@@ -192,7 +200,6 @@ export function ItemsPanel({
     slotItemTexts,
     vaultItems,
     slotItemIds,
-    stageAnnotations,
     setElementAnnotation,
     notify,
     removePaperSlotBase,
@@ -208,9 +215,19 @@ export function ItemsPanel({
   ] as const;
   const [selectedSlot, setSelectedSlot] = useState<PaperSlotId>("weapon1");
   const [hoverPreviewOn, setHoverPreviewOn] = useState(true);
+  const [showNotes, setShowNotes] = useState(loadShowFloatingNotes);
   const [activeTab, setActiveTab] = useState<(typeof tabs)[number][0]>("details");
   const [gearTradeSplit, setGearTradeSplit] = useState(() => loadSplitLayout().gearTradeSplit);
   const [quickNoteTarget, setQuickNoteTarget] = useState<AnnotationEditorTarget | null>(null);
+
+  const updateShowNotes = useCallback((next: boolean) => {
+    setShowNotes(next);
+    try {
+      window.localStorage.setItem(FLOATING_NOTES_STORAGE_KEY, String(next));
+    } catch {
+      // Storage may be disabled.
+    }
+  }, []);
 
   const openSlotAnnotation = useCallback(
     (slot: PaperSlotId) => {
@@ -281,7 +298,6 @@ export function ItemsPanel({
 
   const slotMeta = PAPER_SLOT_MAP.get(selectedSlot)!;
   const slotKey = annotationKey("slot", selectedSlot);
-  const slotNote = stageAnnotations[slotKey];
   const selected = slots.get(selectedSlot);
   const baseId = selected?.baseId;
   const hasItem = !!(selected?.item || baseId);
@@ -326,6 +342,21 @@ export function ItemsPanel({
             )}
             <span>{t("items.hoverPreview")}</span>
           </Button>
+          <Button
+            size="sm"
+            variant={showNotes ? "secondary" : "outline"}
+            aria-pressed={showNotes}
+            title={t(showNotes ? "notes.hideFloatingNotes" : "notes.showFloatingNotes")}
+            onClick={() => updateShowNotes(!showNotes)}
+          >
+            <StickyNoteIcon
+              className={showNotes ? "size-3.5 text-amber-400" : "size-3.5 text-muted"}
+              fill={showNotes ? "currentColor" : "none"}
+              fillOpacity={showNotes ? 0.25 : 0}
+              aria-hidden="true"
+            />
+            <span>{t("notes.floatingNotesToggle")}</span>
+          </Button>
         </div>
       </PanelHeader>
 
@@ -341,8 +372,9 @@ export function ItemsPanel({
             notify(t("notes.deletedToast", { name: t(slotMeta.labelKey) }), "info");
           }}
           hoverPreviewOn={hoverPreviewOn}
+          showNotes={showNotes}
+          onHideNotes={() => updateShowNotes(false)}
           slotLabel={t(slotMeta.labelKey)}
-          slotNote={slotNote}
           itemTitle={translateName(activeItem.title)}
           hasItem={hasItem}
           canUndo={canUndo}
@@ -357,7 +389,14 @@ export function ItemsPanel({
             selectedSlot={selectedSlot}
             select={setSelectedSlot}
             preview={hoverPreviewOn}
+            showNotes={showNotes}
+            onHideNotes={() => updateShowNotes(false)}
             onSlotContextMenu={openSlotAnnotation}
+            onEditSelectedNote={() => openSlotAnnotation(selectedSlot)}
+            onDeleteSelectedNote={() => {
+              setElementAnnotation(slotKey, "");
+              notify(t("notes.deletedToast", { name: t(slotMeta.labelKey) }), "info");
+            }}
           />
           <EquipmentImpact select={setSelectedSlot} />
         </div>
@@ -402,15 +441,6 @@ export function ItemsPanel({
               ) : null}
             </div>
           </div>
-
-          <ElementNoteBanner
-            note={slotNote}
-            onEdit={() => openSlotAnnotation(selectedSlot)}
-            onDelete={() => {
-              setElementAnnotation(slotKey, "");
-              notify(t("notes.deletedToast", { name: t(slotMeta.labelKey) }), "info");
-            }}
-          />
 
           <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2.5">
             <PanelChoices options={tabs} value={activeTab} onValueChange={setActiveTab} />

@@ -4981,6 +4981,9 @@ export const messages = {
     "右键或按 N 编辑/删除标注",
     "右鍵或按 N 編輯/刪除標註",
   ],
+  "notes.floatingNotesToggle": ["Notes", "显示标注", "顯示標註"],
+  "notes.showFloatingNotes": ["Show floating slot notes", "开启悬浮标注", "開啟懸浮標註"],
+  "notes.hideFloatingNotes": ["Hide floating slot notes", "隐藏悬浮标注", "隱藏懸浮標註"],
   "notes.elementNoteHint": [
     "Shown inline and on hover for this stage (Markdown preview available in the Notes tab).",
     "将在当前阶段的界面与悬停卡片中显示（笔记页支持 Markdown 预览）。",

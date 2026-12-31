@@ -79,6 +79,7 @@ type Props = ComponentProps<typeof TooltipTrigger> & {
   item?: ParsedItemMeta;
   baseId?: string;
   note?: string;
+  showNote?: boolean;
   side?: "left" | "right";
 };
 
@@ -91,7 +92,16 @@ function inferPaperSlot(renderProp: Props["render"]): PaperSlotId | undefined {
   return undefined;
 }
 
-export function ItemPreview({ item, baseId, note, side = "right", disabled, children, ...trigger }: Props) {
+export function ItemPreview({
+  item,
+  baseId,
+  note,
+  showNote = true,
+  side = "right",
+  disabled,
+  children,
+  ...trigger
+}: Props) {
   const { t } = useI18n();
   const { localizeBase, stageAnnotations } = useBuild();
   const anchor = useRef<HTMLButtonElement>(null);
@@ -105,7 +115,8 @@ export function ItemPreview({ item, baseId, note, side = "right", disabled, chil
         ? stageAnnotations[annotationKey("slot", inferredSlot)]
         : undefined;
   const hasNote = Boolean(resolvedNote?.trim());
-  const enabled = !disabled && !!(item || baseId || hasNote);
+  const visibleNote = showNote ? resolvedNote : undefined;
+  const enabled = !disabled && !!(item || baseId || (showNote && hasNote));
   if (!enabled && open) setOpen(false);
   const preview = open ? item ?? (baseId ? parseRawItemText("preview", localizeBase(baseId)) : undefined) : undefined;
 
@@ -152,7 +163,7 @@ export function ItemPreview({ item, baseId, note, side = "right", disabled, chil
               )
           : children}
       </TooltipTrigger>
-      <ItemPreviewContent item={preview} baseId={baseId} note={resolvedNote} side={placement} />
+      <ItemPreviewContent item={preview} baseId={baseId} note={visibleNote} side={placement} />
     </Tooltip>
   );
 }
