@@ -7,6 +7,7 @@ import {
   PanelRightCloseIcon,
   PlusIcon,
   RouteIcon,
+  ShieldIcon,
   SparklesIcon,
 } from "lucide-react";
 import { ResizeHandle } from "../../components/shared/ResizeHandle";
@@ -16,7 +17,7 @@ import { NativeSelect } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
 import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
-import type { JewelCircle } from "../../engine/jewelRadius";
+import type { JewelCircle, RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
 import { isReward } from "../../engine/questRewards";
 import type { MetricId, TreeRow, TreeScope, UiPassiveNode } from "../../engine/types";
@@ -109,16 +110,24 @@ interface TreeSidebarProps {
   attrNodes: ReadonlyMap<number, string>;
   jewelSection: RefObject<HTMLDivElement | null>;
   attributeSection: RefObject<HTMLDivElement | null>;
+  protectedNodes: ReadonlySet<number>;
+  toggleProtectedNode: (id: number) => void;
+  clearProtectedNodes: () => void;
+  getRefundJewelImpact: (removedIds: readonly number[]) => RefundJewelImpactEntry[];
 }
 
 function AllocatedSummary({
   allocated,
   socketLabels,
   focusNode,
+  protectedNodes,
+  toggleProtectedNode,
 }: {
   allocated: ReadonlySet<number>;
   socketLabels: ReadonlyMap<number, string>;
   focusNode: (nodeId: number) => void;
+  protectedNodes: ReadonlySet<number>;
+  toggleProtectedNode: (id: number) => void;
 }) {
   const { t } = useI18n();
   const { catalog, localizePassive, translateMod } = useBuild();
@@ -178,31 +187,50 @@ function AllocatedSummary({
               {t(titleKey, { count: nodes.length })}
             </h3>
             <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-              {nodes.map((node) => (
-                <PlainButton
-                  key={node.id}
-                  onClick={() => focusNode(node.id)}
-                  className="block w-full px-2.5 py-2 text-left hover:bg-surface-raised/60 cursor-pointer space-y-0.5"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-fg truncate">
-                      {node.kind === "jewel_socket"
-                        ? (socketLabels.get(node.id) ?? localizePassive(node.id))
-                        : localizePassive(node.id)}
-                    </span>
-                    <Badge variant="outline" className="font-mono shrink-0">
-                      #{node.id}
-                    </Badge>
+              {nodes.map((node) => {
+                const isProtected = protectedNodes.has(node.id);
+                const label = node.kind === "jewel_socket"
+                  ? (socketLabels.get(node.id) ?? localizePassive(node.id))
+                  : localizePassive(node.id);
+                return (
+                  <div
+                    key={node.id}
+                    className="flex items-start gap-1.5 px-2.5 py-2 hover:bg-surface-raised/60"
+                  >
+                    <PlainButton
+                      onClick={() => focusNode(node.id)}
+                      className="min-w-0 flex-1 text-left cursor-pointer space-y-0.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium text-fg truncate">
+                          {label}
+                        </span>
+                        <Badge variant="outline" className="font-mono shrink-0">
+                          #{node.id}
+                        </Badge>
+                      </div>
+                      {showStats && node.stats?.length ? (
+                        <ul className="p-0 list-none space-y-0.5 text-[0.6875rem] text-muted">
+                          {node.stats.slice(0, 4).map((line) => (
+                            <li key={line}>{translateMod(line)}</li>
+                          ))}
+                        </ul>
+                      ) : null}
+                    </PlainButton>
+                    <Button
+                      size="icon"
+                      variant={isProtected ? "primary" : "ghost"}
+                      className="size-6! shrink-0 mt-0.5"
+                      aria-pressed={isProtected}
+                      title={t(isProtected ? "tree.protectedToggleUnprotect" : "tree.protectedToggleProtect")}
+                      aria-label={`${t(isProtected ? "tree.protectedToggleUnprotect" : "tree.protectedToggleProtect")} ${label}`}
+                      onClick={() => toggleProtectedNode(node.id)}
+                    >
+                      <ShieldIcon className="size-3" aria-hidden="true" />
+                    </Button>
                   </div>
-                  {showStats && node.stats?.length ? (
-                    <ul className="p-0 list-none space-y-0.5 text-[0.6875rem] text-muted">
-                      {node.stats.slice(0, 4).map((line) => (
-                        <li key={line}>{translateMod(line)}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </PlainButton>
-              ))}
+                );
+              })}
             </div>
           </section>
         ) : null,
@@ -269,6 +297,10 @@ export function TreeSidebar({
   attrNodes,
   jewelSection,
   attributeSection,
+  protectedNodes,
+  toggleProtectedNode,
+  clearProtectedNodes,
+  getRefundJewelImpact,
 }: TreeSidebarProps) {
   const { t } = useI18n();
   const {
@@ -373,6 +405,10 @@ export function TreeSidebar({
               focus={focusNode}
               preview={preview}
               setPreview={setPreview}
+              protectedNodes={protectedNodes}
+              onToggleProtected={toggleProtectedNode}
+              onClearProtected={clearProtectedNodes}
+              getRefundJewelImpact={getRefundJewelImpact}
             />
           ) : null}
 
@@ -397,6 +433,9 @@ export function TreeSidebar({
               allocate={(added) => applyNodes({ added })}
               refundNode={refundNode}
               graphReady={graphReady}
+              protectedNodes={protectedNodes}
+              onToggleProtected={toggleProtectedNode}
+              getRefundJewelImpact={getRefundJewelImpact}
             />
           ) : null}
 
@@ -573,7 +612,13 @@ export function TreeSidebar({
           ) : null}
 
           {sidebarTab === "summary" ? (
-            <AllocatedSummary allocated={allocated} socketLabels={socketLabels} focusNode={focusNode} />
+            <AllocatedSummary
+              allocated={allocated}
+              socketLabels={socketLabels}
+              focusNode={focusNode}
+              protectedNodes={protectedNodes}
+              toggleProtectedNode={toggleProtectedNode}
+            />
           ) : null}
         </div>
       </aside>

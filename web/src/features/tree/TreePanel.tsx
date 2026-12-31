@@ -12,6 +12,7 @@ import {
   PanelRightOpenIcon,
   RotateCcwIcon,
   SearchIcon,
+  ShieldIcon,
   SigmaIcon,
   Trash2Icon,
   XIcon,
@@ -20,7 +21,15 @@ import { clampWidth } from "../../components/shared/ResizeHandle";
 import { Badge } from "../../components/ui/Badge";
 import { NativeSelect } from "../../components/ui/Field";
 import { cn } from "../../components/ui/cn";
-import { buildSocketLabelMap, jewelCircle, type JewelCircle } from "../../engine/jewelRadius";
+import {
+  buildSocketLabelMap,
+  computeRefundJewelImpact,
+  filterUnprotectedNodeIds,
+  jewelCircle,
+  mergeProtectedNodeIds,
+  type EquippedRadiusJewelInfo,
+  type JewelCircle,
+} from "../../engine/jewelRadius";
 import { isReward } from "../../engine/questRewards";
 import { useBuild } from "../../engine/BuildProvider";
 import { coverageCounts } from "../../engine/coverage";
@@ -65,9 +74,46 @@ const toggleStyle = "inline-flex items-center gap-1.5 rounded-app-sm cursor-poin
 
 const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
 const TREE_SIDE_COLLAPSED_STORAGE_KEY = "pobr.treeSideCollapsed.v1";
+const TREE_PROTECTED_NODES_KEY = "pobr.treeProtectedNodes.v1";
 const TREE_SIDE_DEFAULT = 396;
 const TREE_SIDE_MIN = 280;
 const TREE_SIDE_MAX = 640;
+
+function readProtectedNodesMap(): Record<string, number[]> {
+  try {
+    const raw = window.localStorage.getItem(TREE_PROTECTED_NODES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, number[]> = {};
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(value)) continue;
+      const clean = mergeProtectedNodeIds(
+        value.filter((v): v is number => typeof v === "number"),
+      );
+      if (clean.length) out[key] = clean;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function readStoredProtectedNodes(stageKey: string): number[] {
+  return readProtectedNodesMap()[stageKey] ?? [];
+}
+
+function writeStoredProtectedNodes(stageKey: string, ids: readonly number[]): void {
+  try {
+    const map = readProtectedNodesMap();
+    const clean = mergeProtectedNodeIds(ids);
+    if (clean.length) map[stageKey] = clean;
+    else delete map[stageKey];
+    window.localStorage.setItem(TREE_PROTECTED_NODES_KEY, JSON.stringify(map));
+  } catch {
+    // Storage may be disabled.
+  }
+}
 
 const KIND_PRIORITY: Record<UiPassiveNode["kind"], number> = {
   keystone: 0,
@@ -104,8 +150,8 @@ export function TreePanel() {
     treeFullscreen,
     setTreeFullscreen,
     build, catalog, evalReport, activeClass: selectedClass, activeAsc, setAscendancyName, setClassName,
-    localizePassive, localizeAscendancy, translateMod, displayPacks,
-    weaponSetNodes, setPassiveNodes,
+    localizePassive, localizeAscendancy, translateMod, translateName, displayPacks,
+    stageKey, weaponSetNodes, activeWeaponSet, setPassiveNodes,
     evalBatch, planTree, previewWhatIf, notify,
   } = useBuild();
 
@@ -174,6 +220,44 @@ export function TreePanel() {
   }, []);
 
   const allocated = useMemo(() => new Set(build.allocated_passives), [build.allocated_passives]);
+  const [protectedState, setProtectedState] = useState<{ key: string; ids: number[] }>(() => ({
+    key: stageKey,
+    ids: readStoredProtectedNodes(stageKey),
+  }));
+  const storedProtectedIds =
+    protectedState.key === stageKey ? protectedState.ids : readStoredProtectedNodes(stageKey);
+  if (protectedState.key !== stageKey) {
+    setProtectedState({ key: stageKey, ids: storedProtectedIds });
+  }
+  const activeProtectedSet = useMemo(() => {
+    const set = new Set<number>();
+    for (const id of storedProtectedIds) {
+      if (allocated.has(id)) set.add(id);
+    }
+    return set;
+  }, [storedProtectedIds, allocated]);
+
+  const toggleProtectedNode = useCallback((id: number) => {
+    const wasProtected = activeProtectedSet.has(id);
+    const next = wasProtected
+      ? storedProtectedIds.filter((entry) => entry !== id)
+      : mergeProtectedNodeIds(storedProtectedIds, [id]);
+    setProtectedState({ key: stageKey, ids: next });
+    writeStoredProtectedNodes(stageKey, next);
+    notify(
+      t(wasProtected ? "tree.protectedRemoved" : "tree.protectedAdded", {
+        name: localizePassive(id),
+      }),
+      "info",
+    );
+  }, [activeProtectedSet, storedProtectedIds, stageKey, notify, t, localizePassive]);
+
+  const clearProtectedNodes = useCallback(() => {
+    setProtectedState({ key: stageKey, ids: [] });
+    writeStoredProtectedNodes(stageKey, []);
+  }, [stageKey]);
+
+  const altKeyRef = useRef(false);
   const filledSockets = useSocketedJewels();
   const hoveredJewel = hover?.node.kind === "jewel_socket" ? filledSockets.get(hover.node.id) : undefined;
   const selection = useMemo(() => {
@@ -272,8 +356,8 @@ export function TreePanel() {
       ? visibleNodes.find((n) => n.asc === activeAscId && n.kind === "ascendancy_start")?.id
       : undefined,
     weapon_sets: weaponSetNodes,
-    protected_ids: [...filledSockets.keys()],
-  }), [visibleNodes, activeClass, activeAscId, weaponSetNodes, filledSockets]);
+    protected_ids: mergeProtectedNodeIds(filledSockets.keys(), activeProtectedSet),
+  }), [visibleNodes, activeClass, activeAscId, weaponSetNodes, filledSockets, activeProtectedSet]);
 
   const loadPaths = useMemo(() => catalog
     ? (signal: AbortSignal) => planTree({ mode: "paths", scope }, signal)
@@ -292,8 +376,11 @@ export function TreePanel() {
     }
     const base = evalReport?.metrics[metric];
     if (base == null) return null;
-    const takenNotables = visibleNodes.filter(
-      (n) => allocated.has(n.id) && !isReward(n.id) && n.kind === "notable",
+    const takenNotables = filterUnprotectedNodeIds(
+      visibleNodes.filter(
+        (n) => allocated.has(n.id) && !isReward(n.id) && n.kind === "notable",
+      ),
+      activeProtectedSet,
     );
     return async (signal: AbortSignal): Promise<TreeRow[]> => {
       if (!takenNotables.length) return [];
@@ -331,7 +418,7 @@ export function TreePanel() {
       }
       return rows;
     };
-  }, [catalog, powerMode, scope, planTree, metric, includeSmall, evalReport, visibleNodes, allocated, evalBatch, previewWhatIf]);
+  }, [catalog, powerMode, scope, planTree, metric, includeSmall, evalReport, visibleNodes, allocated, activeProtectedSet, evalBatch, previewWhatIf]);
 
   const { data: powerScan, run: scanPower, pending: powerLoading, error: powerError } = useManualAnalysis(powerQuery);
   const scanNodes = useCallback(() => {
@@ -421,6 +508,42 @@ export function TreePanel() {
     return areas;
   }, [sockets, filledSockets, allocated, catalog, displayPacks, build.unique_radius_jewel_sockets]);
 
+  const equippedRadiusJewels = useMemo<EquippedRadiusJewelInfo[]>(() => {
+    const list: EquippedRadiusJewelInfo[] = [];
+    for (const [sid, circle] of circles) {
+      const item = filledSockets.get(sid);
+      const name = item ? translateName(item.title) : (socketLabels.get(sid) ?? `#${sid}`);
+      list.push({
+        socketId: sid,
+        name,
+        circle,
+        rawText: item?.rawText,
+      });
+    }
+    return list;
+  }, [circles, filledSockets, translateName, socketLabels]);
+
+  const getRefundJewelImpact = useCallback(
+    (removedIds: readonly number[]) => {
+      if (!catalog || !removedIds.length || !equippedRadiusJewels.length) return [];
+      return computeRefundJewelImpact({
+        removedIds,
+        passives: catalog.raw.passives,
+        allocated,
+        equippedRadiusJewels,
+        jewelRadii: catalog.raw.jewel_radii,
+        weaponSetNodes,
+        activeWeaponSet,
+      });
+    },
+    [catalog, allocated, equippedRadiusJewels, weaponSetNodes, activeWeaponSet],
+  );
+
+  const hoverRefundImpact = useMemo(
+    () => (hover && hoverDeltaMode === "remove" ? getRefundJewelImpact([hover.node.id]) : []),
+    [hover, hoverDeltaMode, getRefundJewelImpact],
+  );
+
   const [socketChoice, selectSocket] = useState(sockets[0]?.id);
   const socketId = (sockets.find((socket) => socket.id === socketChoice) ?? sockets[0])?.id;
   if (socketId !== socketChoice) selectSocket(socketId);
@@ -472,12 +595,17 @@ export function TreePanel() {
   const attributeSection = useRef<HTMLDivElement>(null);
   const refundNode = (id: number) => {
     if (!graph) return;
+    if (activeProtectedSet.has(id)) return notify(t("tree.protectedCannotRefund"), "warning");
     if (graph.bridges.includes(id)) return notify(t("tree.bridge"), "warning");
     applyNodes({ removed: [id] });
   };
   const selectedSocketPath = socketId == null ? null : pathFor(catalog?.passiveById.get(socketId));
   const selectNode = (node: UiPassiveNode) => {
     if (node.kind === "class_start" || node.kind === "ascendancy_start") return;
+    if (altKeyRef.current && allocated.has(node.id)) {
+      toggleProtectedNode(node.id);
+      return;
+    }
     if (node.kind === "jewel_socket") {
       if (!allocated.has(node.id)) {
         const path = pathFor(node);
@@ -516,7 +644,15 @@ export function TreePanel() {
 
   return (
     <div ref={measurePanel} className="h-full w-full flex flex-col min-[35rem]:flex-row overflow-hidden">
-      <div className="@container flex-1 min-w-0 min-h-0 relative h-full">
+      <div
+        className="@container flex-1 min-w-0 min-h-0 relative h-full"
+        onPointerDownCapture={(e) => {
+          altKeyRef.current = e.altKey;
+        }}
+        onPointerUpCapture={(e) => {
+          altKeyRef.current = e.altKey;
+        }}
+      >
         {catalog ? (
           <TreeCanvas
             visibleNodes={visibleNodes}
@@ -764,12 +900,14 @@ export function TreePanel() {
             hoverPath={hoverPath}
             isAllocated={allocated.has(hover.node.id)}
             isBridge={bridgesSet.has(hover.node.id)}
+            isProtected={activeProtectedSet.has(hover.node.id)}
             jewelMissingText={hoveredJewel === null}
             socketLabel={socketLabels.get(hover.node.id)}
             localizePassive={localizePassive}
             translateMod={translateMod}
             hoverDelta={hoverDelta}
             hoverDeltaMode={hoverDeltaMode}
+            refundJewelImpact={hoverRefundImpact}
             baselineMetrics={evalReport?.metrics}
             powerRank={showHeatmap ? heatmap.ranks.get(hover.node.id) : undefined}
             powerPct={showHeatmap ? heatmap.pcts.get(hover.node.id) : undefined}
@@ -789,6 +927,19 @@ export function TreePanel() {
             <Badge variant="primary">
               {t("tree.allocatedCount", { count: treeCount })}
             </Badge>
+            {activeProtectedSet.size > 0 ? (
+              <PlainButton
+                onClick={() => {
+                  handleSidebarOpen(true);
+                  setSidebarTab("summary");
+                }}
+                title={t("tree.protectedHeading", { count: activeProtectedSet.size })}
+                className="inline-flex items-center gap-1 rounded-app-sm border border-primary/40 bg-accent/50 px-2 py-0.5 text-[0.6875rem] font-medium text-accent-fg hover:bg-accent cursor-pointer tabular-nums"
+              >
+                <ShieldIcon className="size-3 shrink-0" aria-hidden="true" />
+                {t("tree.protectedCount", { count: activeProtectedSet.size })}
+              </PlainButton>
+            ) : null}
 
             <NativeSelect
               aria-label={t("tree.classLabel")}
@@ -887,6 +1038,10 @@ export function TreePanel() {
           attrNodes={attrNodes}
           jewelSection={jewelSection}
           attributeSection={attributeSection}
+          protectedNodes={activeProtectedSet}
+          toggleProtectedNode={toggleProtectedNode}
+          clearProtectedNodes={clearProtectedNodes}
+          getRefundJewelImpact={getRefundJewelImpact}
         />
       ) : null}
     </div>

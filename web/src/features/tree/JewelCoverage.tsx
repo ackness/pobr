@@ -23,6 +23,7 @@ import {
   type EvaluatedSocket,
 } from "./jewelEval";
 import { PassiveSocketFinder } from "./PassiveSocketFinder";
+import { SocketJewelsFinder } from "./SocketJewelsFinder";
 import { TreeButton } from "./TreeOptimizer";
 
 export interface RadiusHighlight {
@@ -31,7 +32,7 @@ export interface RadiusHighlight {
   path?: readonly number[] | null;
 }
 
-type FinderMode = "jewel" | "passive";
+type FinderMode = "jewel" | "socket" | "passive";
 type JewelSourceKind = "active" | "vault" | "paste";
 type SortColumn = "affected" | "points" | "gain" | "perPoint";
 
@@ -302,12 +303,16 @@ export function JewelCoverage({
       <h3 className="font-semibold text-fg">{t("tree.radiusFinderTitle")}</h3>
       <div className="flex gap-1">
         {(
-          [["jewel", "tree.radiusModeJewel"], ["passive", "tree.radiusModePassive"]] as const
+          [
+            ["jewel", "tree.radiusModeJewel"],
+            ["socket", "tree.radiusModeSocket"],
+            ["passive", "tree.radiusModePassive"],
+          ] as const
         ).map(([id, key]) => (
           <Button
             key={id}
             size="sm"
-            className="flex-1"
+            className="flex-1 px-1.5!"
             variant={finderMode === id ? "primary" : "outline"}
             aria-pressed={finderMode === id}
             onClick={() => { setFinderMode(id); onHighlight(null); }}
@@ -317,7 +322,20 @@ export function JewelCoverage({
         ))}
       </div>
 
-      {finderMode === "passive" ? (
+      {finderMode === "socket" ? (
+        <SocketJewelsFinder
+          activeSocketId={activeSocketId}
+          allocated={allocated}
+          filledSockets={filledSockets}
+          socketLabels={socketLabels}
+          metric={metric}
+          knownPaths={knownPaths}
+          startNode={startNode}
+          onFocusCircle={onFocusCircle}
+          onHighlight={onHighlight}
+          onFocusPassive={onFocusPassive}
+        />
+      ) : finderMode === "passive" ? (
         <PassiveSocketFinder
           allocated={allocated}
           occupiedSockets={occupiedSockets}

@@ -1,6 +1,8 @@
+import { AlertTriangleIcon, ShieldIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
+import type { RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, UiPassiveNode, WhatIfReport } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 import type { TreeHoverState } from "./TreeCanvas";
@@ -10,12 +12,14 @@ interface TreeHoverTooltipProps {
   hoverPath: readonly number[];
   isAllocated: boolean;
   isBridge: boolean;
+  isProtected?: boolean;
   jewelMissingText: boolean;
   socketLabel?: string;
   localizePassive: (id: number) => string;
   translateMod: (stat: string) => string;
   hoverDelta: WhatIfReport | null;
   hoverDeltaMode: "allocate" | "remove" | null;
+  refundJewelImpact?: readonly RefundJewelImpactEntry[];
   baselineMetrics?: Partial<Record<MetricId, number>>;
   powerRank?: number;
   powerPct?: number;
@@ -39,12 +43,14 @@ export function TreeHoverTooltip({
   hoverPath,
   isAllocated,
   isBridge,
+  isProtected,
   jewelMissingText,
   socketLabel,
   localizePassive,
   translateMod,
   hoverDelta,
   hoverDeltaMode,
+  refundJewelImpact,
   baselineMetrics,
   powerRank,
   powerPct,
@@ -70,6 +76,12 @@ export function TreeHoverTooltip({
       <div className="flex items-start justify-between gap-2">
         <span className="text-xs font-semibold text-primary leading-snug">{title}</span>
         <div className="flex items-center gap-1 shrink-0">
+          {isProtected ? (
+            <Badge variant="primary" className="gap-1">
+              <ShieldIcon className="size-2.5" aria-hidden="true" />
+              {t("tree.protectedBadge")}
+            </Badge>
+          ) : null}
           {hoverPath.length > 0 ? (
             <Badge variant="positive">{t("tree.pathPoints", { count: hoverPath.length })}</Badge>
           ) : isAllocated && isBridge ? (
@@ -134,6 +146,34 @@ export function TreeHoverTooltip({
             })}
           </div>
         </div>
+      ) : null}
+      {hoverDeltaMode === "remove" && refundJewelImpact && refundJewelImpact.length > 0 ? (
+        <div className="pt-1.5 border-t border-warning/35 space-y-0.5 text-[0.6875rem] text-warning">
+          <div className="flex items-center gap-1 font-semibold">
+            <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
+            <span>{t("tree.refundJewelImpactTitle")}</span>
+          </div>
+          {refundJewelImpact.map((impact) => (
+            <div key={impact.socketId} className="tabular-nums">
+              {t(
+                impact.socketRemoved
+                  ? "tree.refundJewelImpactSocket"
+                  : impact.radiusShrunk
+                    ? "tree.refundJewelImpactShrink"
+                    : "tree.refundJewelImpactLine",
+                { name: impact.jewelName, count: impact.droppedNodeIds.length },
+              )}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {isAllocated &&
+      hover.node.kind !== "class_start" &&
+      hover.node.kind !== "ascendancy_start" ? (
+        <p className="pt-1 border-t border-border/60 text-[0.625rem] text-muted">
+          {t(isProtected ? "tree.protectedAltHintUnprotect" : "tree.protectedAltHintProtect")}
+        </p>
       ) : null}
     </div>
   );

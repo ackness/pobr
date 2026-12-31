@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
-import { ArrowUpDownIcon, SparklesIcon } from "lucide-react";
+import { AlertTriangleIcon, ArrowUpDownIcon, ShieldIcon, SparklesIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatPct } from "../../engine/format";
+import type { RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, TreeRow } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { TreeButton, TreePaths } from "./TreeOptimizer";
@@ -34,6 +35,9 @@ interface NodePowerPanelProps {
   allocate: (ids: number[]) => void;
   refundNode: (id: number) => void;
   graphReady: boolean;
+  protectedNodes?: ReadonlySet<number>;
+  onToggleProtected?: (id: number) => void;
+  getRefundJewelImpact?: (removedIds: readonly number[]) => RefundJewelImpactEntry[];
 }
 
 export function NodePowerPanel({
@@ -56,6 +60,9 @@ export function NodePowerPanel({
   allocate,
   refundNode,
   graphReady,
+  protectedNodes,
+  onToggleProtected,
+  getRefundJewelImpact,
 }: NodePowerPanelProps) {
   const { t } = useI18n();
   const { evalReport, localizePassive, developerMode } = useBuild();
@@ -172,52 +179,96 @@ export function NodePowerPanel({
           </p>
         )
       ) : takenRows.length > 0 ? (
-        <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
-          {takenRows.map((row) => {
-            const id = row.ids[0]!;
-            const name = localizePassive(id);
-            const isBridge = bridges.has(id);
-            return (
-              <div key={id} className="relative p-2.5 space-y-1 hover:bg-surface-raised/50 transition-colors">
-                <div className="flex items-center gap-1.5">
-                  <PlainButton
-                    onClick={() => focusNode(id)}
-                    className="min-w-0 flex-1 text-left text-xs font-semibold text-fg hover:text-primary cursor-pointer truncate after:absolute after:inset-0"
-                  >
-                    {name}
-                  </PlainButton>
-                  {isBridge ? (
-                    <Badge variant="warning" title={t("tree.bridge")}>
-                      {t("tree.powerBridge")}
-                    </Badge>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={!graphReady}
-                      className="relative"
-                      onClick={() => {
-                        refundNode(id);
-                        focusNode(id);
-                      }}
+        <div className="space-y-2">
+          {protectedNodes && protectedNodes.size > 0 ? (
+            <p className="flex items-center gap-1.5 text-[0.6875rem] text-muted">
+              <ShieldIcon className="size-3 shrink-0 text-primary" aria-hidden="true" />
+              <span>{t("tree.protectedExcludedNote", { count: protectedNodes.size })}</span>
+            </p>
+          ) : null}
+          <div className="divide-y divide-border rounded-app-sm border border-border bg-bg/40">
+            {takenRows.map((row) => {
+              const id = row.ids[0]!;
+              const name = localizePassive(id);
+              const isBridge = bridges.has(id);
+              const isProtected = protectedNodes?.has(id) ?? false;
+              const jewelImpacts = getRefundJewelImpact?.(row.ids) ?? [];
+              return (
+                <div key={id} className="relative p-2.5 space-y-1 hover:bg-surface-raised/50 transition-colors">
+                  <div className="flex items-center gap-1.5">
+                    <PlainButton
+                      onClick={() => focusNode(id)}
+                      className="min-w-0 flex-1 text-left text-xs font-semibold text-fg hover:text-primary cursor-pointer truncate after:absolute after:inset-0"
                     >
-                      {t("tree.mode.refund")}
-                    </Button>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] text-muted tabular-nums">
-                  <span className={row.delta > 0 ? "font-semibold text-positive" : row.delta < 0 ? "font-semibold text-negative" : ""}>
-                    {t("tree.powerIfRemoved")}: {formatDelta(row.delta, metric)} ({formatPct(row.pct_change)})
-                  </span>
-                  {developerMode ? (
-                    <span className={row.complete ? "text-positive font-medium" : "text-warning font-medium"}>
-                      {row.complete ? t("plan.complete") : t("plan.incomplete")}
+                      {name}
+                    </PlainButton>
+                    {onToggleProtected ? (
+                      <Button
+                        size="icon"
+                        variant={isProtected ? "primary" : "ghost"}
+                        className="relative size-6!"
+                        aria-pressed={isProtected}
+                        title={t(isProtected ? "tree.protectedToggleUnprotect" : "tree.protectedToggleProtect")}
+                        aria-label={`${t(isProtected ? "tree.protectedToggleUnprotect" : "tree.protectedToggleProtect")} ${name}`}
+                        onClick={() => onToggleProtected(id)}
+                      >
+                        <ShieldIcon className="size-3" aria-hidden="true" />
+                      </Button>
+                    ) : null}
+                    {isProtected ? (
+                      <Badge variant="primary" className="relative gap-1">
+                        {t("tree.protectedBadge")}
+                      </Badge>
+                    ) : isBridge ? (
+                      <Badge variant="warning" title={t("tree.bridge")}>
+                        {t("tree.powerBridge")}
+                      </Badge>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!graphReady}
+                        className="relative"
+                        onClick={() => {
+                          refundNode(id);
+                          focusNode(id);
+                        }}
+                      >
+                        {t("tree.mode.refund")}
+                      </Button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[0.6875rem] text-muted tabular-nums">
+                    <span className={row.delta > 0 ? "font-semibold text-positive" : row.delta < 0 ? "font-semibold text-negative" : ""}>
+                      {t("tree.powerIfRemoved")}: {formatDelta(row.delta, metric)} ({formatPct(row.pct_change)})
                     </span>
+                    {developerMode ? (
+                      <span className={row.complete ? "text-positive font-medium" : "text-warning font-medium"}>
+                        {row.complete ? t("plan.complete") : t("plan.incomplete")}
+                      </span>
+                    ) : null}
+                  </div>
+                  {jewelImpacts.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[0.6875rem] text-warning tabular-nums">
+                      <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
+                      {jewelImpacts.map((impact) => (
+                        <span key={impact.socketId}>
+                          {t(
+                            impact.socketRemoved
+                              ? "tree.refundJewelImpactSocket"
+                              : impact.radiusShrunk
+                                ? "tree.refundJewelImpactShrink"
+                                : "tree.refundJewelImpactLine",
+                            { name: impact.jewelName, count: impact.droppedNodeIds.length },
+                          )}
+                        </span>
+                      ))}
+                    </div>
                   ) : null}
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
       ) : (
         <p className="text-xs text-muted">

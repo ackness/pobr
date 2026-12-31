@@ -1,13 +1,21 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useState } from "react";
 import { Button as PlainButton } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
-import { LoaderCircleIcon, RouteIcon, type LucideIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  LoaderCircleIcon,
+  RouteIcon,
+  ShieldIcon,
+  XIcon,
+  type LucideIcon,
+} from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button, type ButtonProps } from "../../components/ui/Button";
 import { cn } from "../../components/ui/cn";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import { useBuild } from "../../engine/BuildProvider";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import { mergeProtectedNodeIds, type RefundJewelImpactEntry } from "../../engine/jewelRadius";
 import type { MetricId, TreeResult, TreeRow, TreeScope } from "../../engine/types";
 import { useI18n } from "../../i18n";
 
@@ -42,10 +50,24 @@ interface Props {
   focus: (id: number) => void;
   preview: TreePreview | null;
   setPreview: (value: TreePreview | null) => void;
+  protectedNodes?: ReadonlySet<number>;
+  onToggleProtected?: (id: number) => void;
+  onClearProtected?: () => void;
+  getRefundJewelImpact?: (removedIds: readonly number[]) => RefundJewelImpactEntry[];
 }
 
 export function TreeOptimizer({
-  onApply, scope, metric, filledSockets, focus, preview, setPreview,
+  onApply,
+  scope,
+  metric,
+  filledSockets,
+  focus,
+  preview,
+  setPreview,
+  protectedNodes,
+  onToggleProtected,
+  onClearProtected,
+  getRefundJewelImpact,
 }: Props) {
   const { t } = useI18n();
   const { catalog, evalReport, planTree, localizePassive, developerMode } = useBuild();
@@ -57,7 +79,13 @@ export function TreeOptimizer({
   const request = useMemo(() => {
     if (!catalog || evalReport?.metrics[metric] == null) return null;
     if ((refund || swap) && scope.start_node == null) return null;
-    const options = { metric, scope: { ...scope, protected_ids: [...filledSockets.keys()] } };
+    const options = {
+      metric,
+      scope: {
+        ...scope,
+        protected_ids: mergeProtectedNodeIds(scope.protected_ids, filledSockets.keys()),
+      },
+    };
     return (signal: AbortSignal) => planTree(
       refund ? { ...options, mode: "refund" } : { ...options, mode: "route", budget, reallocate: swap },
       signal,
@@ -83,6 +111,14 @@ export function TreeOptimizer({
 
   const applyKey = refund ? "tree.applyRefund" : swap ? "tree.applySwap" : "tree.routeApply";
   const runKey = refund ? "tree.scanRefund" : swap ? "tree.runSwap" : "tree.routeRun";
+  const protectedList = useMemo(
+    () => (protectedNodes ? [...protectedNodes] : []),
+    [protectedNodes],
+  );
+  const previewJewelImpacts = useMemo(
+    () => (preview?.removed.length ? (getRefundJewelImpact?.(preview.removed) ?? []) : []),
+    [preview, getRefundJewelImpact],
+  );
   return (
     <form className="space-y-3 text-xs" onSubmit={(event) => {
       event.preventDefault();
@@ -113,6 +149,48 @@ export function TreeOptimizer({
         </div>
       ) : null}
       {mode !== "add" ? <p className="text-muted leading-relaxed">{t("tree.refundHint")}</p> : null}
+      {protectedList.length > 0 ? (
+        <div className="rounded-app-sm border border-border bg-bg/40 p-2 space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[0.6875rem]">
+            <span className="inline-flex items-center gap-1 font-medium text-fg-subtle">
+              <ShieldIcon className="size-3 text-primary shrink-0" aria-hidden="true" />
+              {t("tree.protectedHeading", { count: protectedList.length })}
+            </span>
+            {onClearProtected ? (
+              <button
+                type="button"
+                onClick={onClearProtected}
+                className="text-muted hover:text-fg cursor-pointer"
+              >
+                {t("tree.protectedClear")}
+              </button>
+            ) : null}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {protectedList.map((id) => (
+              <Badge key={id} variant="outline" className="gap-1 pr-1 max-w-full">
+                <button
+                  type="button"
+                  onClick={() => focus(id)}
+                  className="truncate max-w-36 hover:text-primary cursor-pointer"
+                >
+                  {localizePassive(id)}
+                </button>
+                {onToggleProtected ? (
+                  <button
+                    type="button"
+                    aria-label={`${t("tree.protectedToggleUnprotect")} ${localizePassive(id)}`}
+                    onClick={() => onToggleProtected(id)}
+                    className="p-0.5 text-muted hover:text-fg cursor-pointer"
+                  >
+                    <XIcon className="size-2.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </Badge>
+            ))}
+          </div>
+        </div>
+      ) : null}
       <TreeButton type="submit" icon={RouteIcon} variant="primary" size="md" className="w-full"
         disabled={!request} busy={busy}>
         {busy ? t("tree.routeRunning") : t(runKey, { count: budget })}
@@ -153,6 +231,26 @@ export function TreeOptimizer({
                   </PlainButton>
                 ))}
               </div>
+              {previewJewelImpacts.length > 0 ? (
+                <div className="mt-2 rounded-app-sm border border-warning/40 bg-warning-bg/35 p-2 space-y-0.5 text-[0.6875rem] text-warning">
+                  <div className="flex items-center gap-1 font-semibold">
+                    <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
+                    <span>{t("tree.refundJewelImpactTitle")}</span>
+                  </div>
+                  {previewJewelImpacts.map((impact) => (
+                    <div key={impact.socketId} className="tabular-nums">
+                      {t(
+                        impact.socketRemoved
+                          ? "tree.refundJewelImpactSocket"
+                          : impact.radiusShrunk
+                            ? "tree.refundJewelImpactShrink"
+                            : "tree.refundJewelImpactLine",
+                        { name: impact.jewelName, count: impact.droppedNodeIds.length },
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : null}
           <div className="flex flex-wrap gap-1">
@@ -168,20 +266,40 @@ export function TreeOptimizer({
       ) : null}
       {rows?.length ? (
         <div className="divide-y divide-border">
-          {rows.map((row) => (
-            <PlainButton key={row.ids[0]} onClick={() => selectCut(row)}
-              aria-pressed={preview?.removed[0] === row.ids[0]}
-              className="w-full p-2 text-left cursor-pointer hover:bg-surface-raised aria-pressed:bg-accent">
-              <span className="flex justify-between gap-2 tabular-nums">
-                <span className="truncate">−{row.ids.length} · {localizePassive(row.ids[0])}</span>
-                <strong>{formatDelta(row.delta, metric)}</strong>
-              </span>
-              <span className="flex justify-between text-muted mt-1 tabular-nums">
-                <span>#{row.ids[0]} {developerMode && !row.complete ? t("plan.incomplete") : null}</span>
-                {t("tree.perPoint", { value: formatDelta(row.per_point, metric) })}
-              </span>
-            </PlainButton>
-          ))}
+          {rows.map((row) => {
+            const rowImpacts = getRefundJewelImpact?.(row.ids) ?? [];
+            return (
+              <PlainButton key={row.ids[0]} onClick={() => selectCut(row)}
+                aria-pressed={preview?.removed[0] === row.ids[0]}
+                className="w-full p-2 text-left cursor-pointer hover:bg-surface-raised aria-pressed:bg-accent">
+                <span className="flex justify-between gap-2 tabular-nums">
+                  <span className="truncate">−{row.ids.length} · {localizePassive(row.ids[0])}</span>
+                  <strong>{formatDelta(row.delta, metric)}</strong>
+                </span>
+                <span className="flex justify-between text-muted mt-1 tabular-nums">
+                  <span>#{row.ids[0]} {developerMode && !row.complete ? t("plan.incomplete") : null}</span>
+                  {t("tree.perPoint", { value: formatDelta(row.per_point, metric) })}
+                </span>
+                {rowImpacts.length > 0 ? (
+                  <span className="mt-1 flex flex-wrap items-center gap-1 text-[0.6875rem] text-warning tabular-nums">
+                    <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
+                    {rowImpacts.map((impact) => (
+                      <span key={impact.socketId}>
+                        {t(
+                          impact.socketRemoved
+                            ? "tree.refundJewelImpactSocket"
+                            : impact.radiusShrunk
+                              ? "tree.refundJewelImpactShrink"
+                              : "tree.refundJewelImpactLine",
+                          { name: impact.jewelName, count: impact.droppedNodeIds.length },
+                        )}
+                      </span>
+                    ))}
+                  </span>
+                ) : null}
+              </PlainButton>
+            );
+          })}
         </div>
       ) : null}
       {plan ? <TreePaths rows={plan.steps} focus={focus} metric={metric} /> : null}
