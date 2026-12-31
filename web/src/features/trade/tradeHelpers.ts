@@ -13,6 +13,7 @@ import {
   type PaperSlotMeta,
 } from "../../engine/presets";
 import { nearestNotableForSocket } from "../../engine/jewelRadius";
+import type { Candidate } from "../../engine/trade";
 import type { UiBaseItem, UiPassiveNode } from "../../engine/types";
 import {
   ALL_RESIST_METRICS,
@@ -25,6 +26,7 @@ import {
   type EquippedModOption,
   type ResistMetric,
 } from "./tradeCatalog";
+import type { TranslationKey } from "../../i18n";
 
 export * from "./tradeCatalog";
 
@@ -115,17 +117,306 @@ export interface DeficitOverride {
   min: string;
 }
 
+export type TriStateFilter = "any" | "yes" | "no";
+export type JewelFamilyFilter = "" | "ruby" | "emerald" | "sapphire" | "time_lost" | "timeless";
+export type JewelRadiusFilter = "" | "Small" | "Medium" | "Large" | "VeryLarge" | "Massive";
+export type CategoryFilterGroup = "weapon" | "armour" | "jewel" | "other";
+
+export interface CategoryFilters {
+  minPdps: string;
+  minEdps: string;
+  minAps: string;
+  minArmour: string;
+  minEvasion: string;
+  minEs: string;
+  minRuneSockets: string;
+  jewelFamily: JewelFamilyFilter;
+  jewelRadius: JewelRadiusFilter;
+  corrupted: TriStateFilter;
+  fractured: TriStateFilter;
+  desecrated: TriStateFilter;
+  minItemLevel: string;
+}
+
+export const EMPTY_CATEGORY_FILTERS: CategoryFilters = {
+  minPdps: "",
+  minEdps: "",
+  minAps: "",
+  minArmour: "",
+  minEvasion: "",
+  minEs: "",
+  minRuneSockets: "",
+  jewelFamily: "",
+  jewelRadius: "",
+  corrupted: "any",
+  fractured: "any",
+  desecrated: "any",
+  minItemLevel: "",
+};
+
+export const CATEGORY_FILTER_LABEL_KEYS: Record<keyof CategoryFilters, TranslationKey> = {
+  minPdps: "tradePage.filterPdps",
+  minEdps: "tradePage.filterEdps",
+  minAps: "tradePage.filterAps",
+  minArmour: "tradePage.filterArmour",
+  minEvasion: "tradePage.filterEvasion",
+  minEs: "tradePage.filterEs",
+  minRuneSockets: "tradePage.filterRuneSockets",
+  jewelFamily: "tradePage.filterJewelFamily",
+  jewelRadius: "tradePage.filterJewelRadius",
+  corrupted: "tradePage.filterCorrupted",
+  fractured: "tradePage.filterFractured",
+  desecrated: "tradePage.filterDesecrated",
+  minItemLevel: "tradePage.filterMinIlvl",
+};
+
 export interface LocalFilterCondition {
   id: string;
   label: string;
-  kind: "deficit" | "equipped_mod";
+  kind: "deficit" | "equipped_mod" | "jewel_family" | "jewel_radius";
   minValue?: number;
   attrKey?: AttrKey;
   rawText?: string;
+  jewelFamily?: Exclude<JewelFamilyFilter, "">;
+  jewelRadius?: Exclude<JewelRadiusFilter, "">;
 }
 
 const TRADE_STAT_ID_RE =
   /^(?:(?:explicit|implicit|enchant|rune|fractured|desecrated|crafted)\.(?:stat_\d{1,12}(?:\|\d{1,10})?|forgemarked\|\d{1,6})|pseudo\.pseudo_[a-z0-9_]{1,64}|skill\.[a-z0-9_]{1,64})$/;
+
+export function isValidTradeStatId(id: string): boolean {
+  return TRADE_STAT_ID_RE.test(id);
+}
+
+export function categoryFilterGroup(category: string): CategoryFilterGroup {
+  if (category.startsWith("weapon.")) return "weapon";
+  if (category.startsWith("armour.") && category !== "armour.quiver") return "armour";
+  if (category === "jewel") return "jewel";
+  return "other";
+}
+
+const VALID_TRI_STATES = new Set<TriStateFilter>(["any", "yes", "no"]);
+const VALID_JEWEL_FAMILIES = new Set<JewelFamilyFilter>([
+  "",
+  "ruby",
+  "emerald",
+  "sapphire",
+  "time_lost",
+  "timeless",
+]);
+const VALID_JEWEL_RADII = new Set<JewelRadiusFilter>([
+  "",
+  "Small",
+  "Medium",
+  "Large",
+  "VeryLarge",
+  "Massive",
+]);
+
+function cleanNumString(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim().slice(0, 16);
+  if (!trimmed) return "";
+  const num = Number(trimmed);
+  return Number.isFinite(num) && num > 0 ? trimmed : "";
+}
+
+export function sanitizeCategoryFilters(raw: unknown): CategoryFilters {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ...EMPTY_CATEGORY_FILTERS };
+  }
+  const obj = raw as Record<string, unknown>;
+  return {
+    minPdps: cleanNumString(obj.minPdps),
+    minEdps: cleanNumString(obj.minEdps),
+    minAps: cleanNumString(obj.minAps),
+    minArmour: cleanNumString(obj.minArmour),
+    minEvasion: cleanNumString(obj.minEvasion),
+    minEs: cleanNumString(obj.minEs),
+    minRuneSockets: cleanNumString(obj.minRuneSockets),
+    jewelFamily: VALID_JEWEL_FAMILIES.has(obj.jewelFamily as JewelFamilyFilter)
+      ? (obj.jewelFamily as JewelFamilyFilter)
+      : "",
+    jewelRadius: VALID_JEWEL_RADII.has(obj.jewelRadius as JewelRadiusFilter)
+      ? (obj.jewelRadius as JewelRadiusFilter)
+      : "",
+    corrupted: VALID_TRI_STATES.has(obj.corrupted as TriStateFilter)
+      ? (obj.corrupted as TriStateFilter)
+      : "any",
+    fractured: VALID_TRI_STATES.has(obj.fractured as TriStateFilter)
+      ? (obj.fractured as TriStateFilter)
+      : "any",
+    desecrated: VALID_TRI_STATES.has(obj.desecrated as TriStateFilter)
+      ? (obj.desecrated as TriStateFilter)
+      : "any",
+    minItemLevel: cleanNumString(obj.minItemLevel),
+  };
+}
+
+export interface ClearedCategoryFilter {
+  field: keyof CategoryFilters;
+  value: string;
+}
+
+/**
+ * Clears category-specific filters incompatible with `nextCategory` and returns every cleared
+ * filter explicitly so the UI can show a visible notice instead of silently dropping conditions.
+ */
+export function clearIncompatibleCategoryFilters(
+  filters: CategoryFilters,
+  nextCategory: string,
+): { next: CategoryFilters; cleared: ClearedCategoryFilter[] } {
+  const group = categoryFilterGroup(nextCategory);
+  const next: CategoryFilters = { ...filters };
+  const cleared: ClearedCategoryFilter[] = [];
+
+  const dropIf = <K extends keyof CategoryFilters>(
+    field: K,
+    allowed: boolean,
+    emptyValue: CategoryFilters[K],
+  ) => {
+    if (allowed) return;
+    const current = next[field];
+    if (current !== emptyValue && String(current).trim() !== "") {
+      cleared.push({ field, value: String(current).trim() });
+      next[field] = emptyValue;
+    }
+  };
+
+  dropIf("minPdps", group === "weapon", "");
+  dropIf("minEdps", group === "weapon", "");
+  dropIf("minAps", group === "weapon", "");
+  dropIf("minArmour", group === "armour", "");
+  dropIf("minEvasion", group === "armour", "");
+  dropIf("minEs", group === "armour", "");
+  dropIf("minRuneSockets", group === "weapon" || group === "armour", "");
+  dropIf("jewelFamily", group === "jewel", "");
+  dropIf("jewelRadius", group === "jewel", "");
+
+  return { next, cleared };
+}
+
+export interface CategoryRemoteBadge {
+  field: keyof CategoryFilters;
+  value: string;
+}
+
+export interface CategoryQueryPayload {
+  equipment?: Record<string, { min: number }>;
+  misc?: Record<string, { min: number } | boolean>;
+  remoteBadges: CategoryRemoteBadge[];
+  localConditions: LocalFilterCondition[];
+}
+
+function positiveNumber(raw: string, opts?: { integer?: boolean; max?: number }): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  if (opts?.max !== undefined && n > opts.max) return null;
+  return opts?.integer ? Math.floor(n) : n;
+}
+
+/**
+ * Splits active category & item-state filters into proxy-verified remote `equipment`/`misc`
+ * query sections and local sample-only conditions (e.g., jewel family & radius).
+ */
+export function buildCategoryQueryPayload(
+  category: string,
+  filters: CategoryFilters,
+): CategoryQueryPayload {
+  const group = categoryFilterGroup(category);
+  const equipment: Record<string, { min: number }> = {};
+  const misc: Record<string, { min: number } | boolean> = {};
+  const remoteBadges: CategoryRemoteBadge[] = [];
+  const localConditions: LocalFilterCondition[] = [];
+
+  if (group === "weapon") {
+    const pdps = positiveNumber(filters.minPdps, { max: 1e7 });
+    if (pdps !== null) {
+      equipment.pdps = { min: pdps };
+      remoteBadges.push({ field: "minPdps", value: `≥ ${pdps}` });
+    }
+    const edps = positiveNumber(filters.minEdps, { max: 1e7 });
+    if (edps !== null) {
+      equipment.edps = { min: edps };
+      remoteBadges.push({ field: "minEdps", value: `≥ ${edps}` });
+    }
+    const aps = positiveNumber(filters.minAps, { max: 100 });
+    if (aps !== null) {
+      equipment.aps = { min: aps };
+      remoteBadges.push({ field: "minAps", value: `≥ ${aps}` });
+    }
+  } else if (group === "armour") {
+    const ar = positiveNumber(filters.minArmour, { max: 1e7 });
+    if (ar !== null) {
+      equipment.ar = { min: ar };
+      remoteBadges.push({ field: "minArmour", value: `≥ ${ar}` });
+    }
+    const ev = positiveNumber(filters.minEvasion, { max: 1e7 });
+    if (ev !== null) {
+      equipment.ev = { min: ev };
+      remoteBadges.push({ field: "minEvasion", value: `≥ ${ev}` });
+    }
+    const es = positiveNumber(filters.minEs, { max: 1e7 });
+    if (es !== null) {
+      equipment.es = { min: es };
+      remoteBadges.push({ field: "minEs", value: `≥ ${es}` });
+    }
+  }
+
+  if (group === "weapon" || group === "armour") {
+    const runes = positiveNumber(filters.minRuneSockets, { integer: true, max: 10 });
+    if (runes !== null && runes >= 1) {
+      equipment.rune_sockets = { min: runes };
+      remoteBadges.push({ field: "minRuneSockets", value: `≥ ${runes}` });
+    }
+  }
+
+  if (group === "jewel") {
+    if (filters.jewelFamily) {
+      localConditions.push({
+        id: `cat:jewelFamily:${filters.jewelFamily}`,
+        label: `Jewel: ${filters.jewelFamily}`,
+        kind: "jewel_family",
+        jewelFamily: filters.jewelFamily,
+      });
+    }
+    if (filters.jewelRadius) {
+      localConditions.push({
+        id: `cat:jewelRadius:${filters.jewelRadius}`,
+        label: `Radius: ${filters.jewelRadius}`,
+        kind: "jewel_radius",
+        jewelRadius: filters.jewelRadius,
+      });
+    }
+  }
+
+  const ilvl = positiveNumber(filters.minItemLevel, { integer: true, max: 1000 });
+  if (ilvl !== null && ilvl >= 1) {
+    misc.ilvl = { min: ilvl };
+    remoteBadges.push({ field: "minItemLevel", value: `≥ ${ilvl}` });
+  }
+  if (filters.corrupted !== "any") {
+    misc.corrupted = filters.corrupted === "yes";
+    remoteBadges.push({ field: "corrupted", value: filters.corrupted });
+  }
+  if (filters.fractured !== "any") {
+    misc.fractured_item = filters.fractured === "yes";
+    remoteBadges.push({ field: "fractured", value: filters.fractured });
+  }
+  if (filters.desecrated !== "any") {
+    misc.desecrated = filters.desecrated === "yes";
+    remoteBadges.push({ field: "desecrated", value: filters.desecrated });
+  }
+
+  return {
+    ...(Object.keys(equipment).length ? { equipment } : {}),
+    ...(Object.keys(misc).length ? { misc } : {}),
+    remoteBadges,
+    localConditions,
+  };
+}
 
 export function buildTradeQueryStats(
   deficits: readonly SlotDeficitItem[],
@@ -215,23 +506,73 @@ function sumItemAttributeBonus(lines: readonly string[], key: AttrKey): number {
   return total;
 }
 
+const JEWEL_FAMILY_PATTERNS: Record<Exclude<JewelFamilyFilter, "">, RegExp> = {
+  ruby: /\bruby\b|红玉|紅玉|紅寶石/i,
+  emerald: /\bemerald\b|翡翠|綠寶石/i,
+  sapphire: /\bsapphire\b|蓝玉|藍玉|藍寶石/i,
+  time_lost: /time-lost|失落的|時迭/i,
+  timeless: /timeless jewel|heroic tragedy|undying hate|永恒珠宝|永恆珠寶|英雄的悲歌|不朽之恨/i,
+};
+
+const JEWEL_RADIUS_PATTERNS: readonly [Exclude<JewelRadiusFilter, "">, RegExp][] = [
+  ["VeryLarge", /^(?:very[\s-]+large|极大|極大|非常大)/i],
+  ["Massive", /^(?:massive|巨大)/i],
+  ["Large", /^(?:large|大)/i],
+  ["Medium", /^(?:medium|中)/i],
+  ["Small", /^(?:small|小)/i],
+];
+
+function detectJewelRadiusSize(item: ParsedItemMeta): Exclude<JewelRadiusFilter, ""> | null {
+  const text = cleanPoeMarkup(item.rawText || [item.title, item.baseName, ...item.implicits, ...item.explicits].join("\n"));
+  const ring =
+    /Only affects Passives in (.+?) Ring/i.exec(text)?.[1] ??
+    /只影响(.+?)环形范围内的天赋/.exec(text)?.[1] ??
+    /只會影響(.+?)範圍內的天賦/.exec(text)?.[1];
+  const label =
+    ring ??
+    /(?:Upgrades Radius to |将范围升级为|升級範圍至|將範圍升級至)(.+)/i.exec(text)?.[1] ??
+    /^(?:Radius|半径|半徑|范围|範圍)[:：]\s*(.+)/im.exec(text)?.[1];
+  if (label) {
+    const found = JEWEL_RADIUS_PATTERNS.find(([, re]) => re.test(label.trim()));
+    if (found) return found[0];
+  }
+  if (JEWEL_FAMILY_PATTERNS.timeless.test(text)) return "VeryLarge";
+  if (/Against the Darkness|抗衡黑暗|力抗黑暗|Time-Lost|失落的|時迭/i.test(text)) return "Small";
+  return null;
+}
+
 export function matchesLocalConditions(
   item: ParsedItemMeta,
   conditions: readonly LocalFilterCondition[],
 ): { matched: number; total: number; missingLabels: string[] } {
   const active = conditions.filter(
-    (c) => (c.kind === "equipped_mod" && c.rawText) || (c.kind === "deficit" && c.attrKey && (c.minValue ?? 0) > 0),
+    (c) =>
+      (c.kind === "equipped_mod" && c.rawText) ||
+      (c.kind === "deficit" && c.attrKey && (c.minValue ?? 0) > 0) ||
+      (c.kind === "jewel_family" && c.jewelFamily) ||
+      (c.kind === "jewel_radius" && c.jewelRadius),
   );
   if (!active.length) return { matched: 0, total: 0, missingLabels: [] };
   const rawLines = [...item.implicits, ...item.explicits].map((l) => cleanPoeMarkup(l).trim());
   const normalizedLines = rawLines.map((l) =>
     l.replace(/[+-]?\d+(?:\.\d+)?/g, "#").toLowerCase(),
   );
+  const fullText = cleanPoeMarkup([item.title, item.baseName, item.rawText].filter(Boolean).join("\n"));
   let matched = 0;
   const missingLabels: string[] = [];
   for (const cond of active) {
     if (cond.kind === "deficit" && cond.attrKey && cond.minValue !== undefined) {
       if (sumItemAttributeBonus(rawLines, cond.attrKey) >= cond.minValue) matched += 1;
+      else missingLabels.push(cond.label);
+      continue;
+    }
+    if (cond.kind === "jewel_family" && cond.jewelFamily) {
+      if (JEWEL_FAMILY_PATTERNS[cond.jewelFamily].test(fullText)) matched += 1;
+      else missingLabels.push(cond.label);
+      continue;
+    }
+    if (cond.kind === "jewel_radius" && cond.jewelRadius) {
+      if (detectJewelRadiusSize(item) === cond.jewelRadius) matched += 1;
       else missingLabels.push(cond.label);
       continue;
     }
@@ -527,4 +868,173 @@ export function nearestNotableName(
   if (!socket) return null;
   const notable = nearestNotableForSocket(socket, passives);
   return notable ? translateName(notable.name) : null;
+}
+
+export type TradeGainMetric = "dps" | "ehp" | "life" | "es";
+export type TradeSortMode = "gain" | "price" | "efficiency";
+
+export interface CurrencyBucketSummary {
+  currency: string;
+  count: number;
+}
+
+export interface RankableListing {
+  candidate: Candidate;
+  evaluations: readonly SlotEvaluationSummary[];
+}
+
+export interface RankedTradeListings<T extends RankableListing> {
+  ranked: T[];
+  otherCurrencyPriced: T[];
+  unpriced: T[];
+  currencies: CurrencyBucketSummary[];
+  activeCurrency: string | null;
+  evaluatedCount: number;
+  pricedCount: number;
+}
+
+const CURRENCY_ORDER: Record<string, number> = {
+  divine: 0,
+  exalted: 1,
+  chaos: 2,
+};
+
+export function isListingPriced(candidate: Candidate): boolean {
+  const p = candidate.price;
+  return Boolean(p && Number.isFinite(p.amount) && p.amount > 0 && p.currency.trim().length > 0);
+}
+
+export function bestEvaluationGain(
+  evaluations: readonly SlotEvaluationSummary[],
+  metric: TradeGainMetric,
+): number {
+  let best = -Infinity;
+  for (const ev of evaluations) {
+    const val =
+      metric === "ehp"
+        ? ev.ehpDelta
+        : metric === "life"
+          ? ev.lifeDelta
+          : metric === "es"
+            ? ev.esDelta
+            : ev.dpsDelta;
+    if (Number.isFinite(val) && val > best) best = val;
+  }
+  return best;
+}
+
+export function gainPerCurrencyUnit(gain: number, priceAmount: number): number | null {
+  if (!Number.isFinite(gain) || !Number.isFinite(priceAmount) || priceAmount <= 0) return null;
+  return gain / priceAmount;
+}
+
+export function summarizeListingCurrencies(
+  candidates: readonly Candidate[],
+): CurrencyBucketSummary[] {
+  const counts = new Map<string, number>();
+  for (const cand of candidates) {
+    if (!isListingPriced(cand)) continue;
+    const cur = cand.price!.currency.trim();
+    counts.set(cur, (counts.get(cur) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([currency, count]) => ({ currency, count }))
+    .sort((a, b) => {
+      if (b.count !== a.count) return b.count - a.count;
+      const ao = CURRENCY_ORDER[a.currency] ?? 99;
+      const bo = CURRENCY_ORDER[b.currency] ?? 99;
+      return ao !== bo ? ao - bo : a.currency.localeCompare(b.currency);
+    });
+}
+
+/**
+ * Ranks evaluated listings without ever mixing currencies or assuming exchange rates.
+ * - Unpriced listings are always separated into `unpriced` below priced items.
+ * - `price` and `efficiency` (gain per currency unit) strictly rank listings priced in `activeCurrency`,
+ *   moving listings priced in other currencies to `otherCurrencyPriced`.
+ * - `gain` ranks all priced listings by the chosen gain metric without comparing prices across currencies.
+ */
+export function rankTradeListings<T extends RankableListing>(
+  listings: readonly T[],
+  options: {
+    sortMode: TradeSortMode;
+    gainMetric: TradeGainMetric;
+    currency?: string;
+  },
+): RankedTradeListings<T> {
+  const priced: T[] = [];
+  const unpriced: T[] = [];
+  for (const item of listings) {
+    if (isListingPriced(item.candidate)) priced.push(item);
+    else unpriced.push(item);
+  }
+
+  const currencies = summarizeListingCurrencies(priced.map((entry) => entry.candidate));
+  const requested = options.currency?.trim() || "";
+  const activeCurrency =
+    requested && currencies.some((c) => c.currency === requested)
+      ? requested
+      : (currencies[0]?.currency ?? null);
+
+  const byGainDesc = (a: T, b: T) =>
+    bestEvaluationGain(b.evaluations, options.gainMetric) -
+    bestEvaluationGain(a.evaluations, options.gainMetric);
+
+  unpriced.sort(byGainDesc);
+
+  if (options.sortMode === "gain" || !activeCurrency) {
+    const ranked = [...priced].sort(byGainDesc);
+    return {
+      ranked,
+      otherCurrencyPriced: [],
+      unpriced,
+      currencies,
+      activeCurrency,
+      evaluatedCount: listings.length,
+      pricedCount: priced.length,
+    };
+  }
+
+  const sameCurrency: T[] = [];
+  const otherCurrencyPriced: T[] = [];
+  for (const item of priced) {
+    if (item.candidate.price!.currency.trim() === activeCurrency) sameCurrency.push(item);
+    else otherCurrencyPriced.push(item);
+  }
+
+  if (options.sortMode === "price") {
+    sameCurrency.sort((a, b) => {
+      const diff = a.candidate.price!.amount - b.candidate.price!.amount;
+      return diff !== 0 ? diff : byGainDesc(a, b);
+    });
+  } else {
+    // Positive gains rank by gain / price desc; non-positive gains stay below them ordered by raw gain desc.
+    sameCurrency.sort((a, b) => {
+      const ga = bestEvaluationGain(a.evaluations, options.gainMetric);
+      const gb = bestEvaluationGain(b.evaluations, options.gainMetric);
+      const pa = a.candidate.price!.amount;
+      const pb = b.candidate.price!.amount;
+      const aPos = Number.isFinite(ga) && ga > 0;
+      const bPos = Number.isFinite(gb) && gb > 0;
+      if (aPos !== bPos) return aPos ? -1 : 1;
+      if (aPos && bPos) {
+        const effDiff = gb / pb - ga / pa;
+        if (Math.abs(effDiff) > 1e-9) return effDiff;
+      }
+      if (gb !== ga) return gb - ga;
+      return pa - pb;
+    });
+  }
+
+  otherCurrencyPriced.sort(byGainDesc);
+
+  return {
+    ranked: sameCurrency,
+    otherCurrencyPriced,
+    unpriced,
+    currencies,
+    activeCurrency,
+    evaluatedCount: listings.length,
+    pricedCount: priced.length,
+  };
 }

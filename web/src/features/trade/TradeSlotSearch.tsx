@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { LoaderCircleIcon } from "lucide-react";
+import { AlertTriangleIcon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../../components/ui/Card";
@@ -12,13 +12,23 @@ import {
   fitsSlot,
 } from "../../engine/equipment";
 import { parseRawItemText, type ParsedItemMeta } from "../../engine/pobXmlMeta";
-import { PAPER_SLOTS, type PaperSlotId } from "../../engine/presets";
+import { PAPER_SLOT_MAP, PAPER_SLOTS, type PaperSlotId } from "../../engine/presets";
 import { parseTradeItems, type Candidate } from "../../engine/trade";
 import { useAnalysis } from "../../engine/useAnalysis";
 import { createEntryId } from "../../engine/workspaceStore";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { useEquipItem } from "../items/ItemDecode";
 import { TradeFilterPanels } from "./TradeFilterPanels";
+import { TradeSavedSearchesBar } from "./TradeSavedSearchesBar";
+import {
+  applySavedSearchToMarket,
+  type SavedSearchMode,
+  type SavedTradeSearch,
+  type SavedTradeSearchDraft,
+  type UnmappedFilterReason,
+  type UnmappedSavedFilter,
+} from "./savedSearches";
+import { loadTradeCatalog, type IndexedTradeStat } from "./tradeCatalogLoader";
 import {
   isTimelessSeedInvalid,
   resolveTimelessSearchFilter,
@@ -34,22 +44,64 @@ import {
   type WeightTargetMetric,
 } from "./weightedSum";
 import {
+  buildCategoryQueryPayload,
   buildOfficialTradeUrl,
   buildTradeQueryStats,
   categoriesForSlot,
+  CATEGORY_FILTER_LABEL_KEYS,
+  clearIncompatibleCategoryFilters,
   compatibleTradeSlots,
   computeSlotDeficits,
+  EMPTY_CATEGORY_FILTERS,
   extractEquippedModifiers,
   summarizeSlotEvaluation,
   TRADE_STAT_FILTER_MAP,
+  type CategoryFilters,
   type CharacterGoals,
+  type ClearedCategoryFilter,
   type CustomStatFilterRow,
   type DeficitOverride,
+  type JewelFamilyFilter,
+  type JewelRadiusFilter,
+  type LocalFilterCondition,
   type TradeCurrency,
+  type TradeGainMetric,
 } from "./tradeHelpers";
 import type { TradeMarketState } from "./TradeRealmBar";
 import type { EvaluatedListing } from "./TradeResultCard";
 import { TradeSearchResults, type TradeSortMode } from "./TradeSearchResults";
+
+const JEWEL_FAMILY_LABEL_KEYS: Record<Exclude<JewelFamilyFilter, "">, TranslationKey> = {
+  ruby: "tradePage.jewelFamilyRuby",
+  emerald: "tradePage.jewelFamilyEmerald",
+  sapphire: "tradePage.jewelFamilySapphire",
+  time_lost: "tradePage.jewelFamilyTimeLost",
+  timeless: "tradePage.jewelFamilyTimeless",
+};
+
+const JEWEL_RADIUS_LABEL_KEYS: Record<Exclude<JewelRadiusFilter, "">, TranslationKey> = {
+  Small: "tradePage.jewelRadiusSmall",
+  Medium: "tradePage.jewelRadiusMedium",
+  Large: "tradePage.jewelRadiusLarge",
+  VeryLarge: "tradePage.jewelRadiusVeryLarge",
+  Massive: "tradePage.jewelRadiusMassive",
+};
+
+const UNMAPPED_REASON_KEYS: Record<UnmappedFilterReason, TranslationKey> = {
+  unsupported_realm: "tradePage.savedSearchReasonRealm",
+  invalid_stat_id: "tradePage.savedSearchReasonInvalid",
+  incompatible_category: "tradePage.savedSearchReasonCategory",
+  unverified_cross_realm: "tradePage.savedSearchReasonUnverified",
+  local_only_mod: "tradePage.savedSearchReasonLocal",
+};
+
+interface AppliedSearchBanner {
+  searchName: string;
+  originRealm: "intl" | "cn";
+  originLeague: string;
+  crossRealm: boolean;
+  unmappedFilters: UnmappedSavedFilter[];
+}
 
 export function TradeSlotSearch({
   market,
@@ -97,7 +149,17 @@ export function TradeSlotSearch({
   const [maxPrice, setMaxPrice] = useState("");
   const [currency, setCurrency] = useState<TradeCurrency>("divine");
   const [uniqueOnly, setUniqueOnly] = useState(false);
-  const [sortMode, setSortMode] = useState<TradeSortMode>("dps");
+  const [sortMode, setSortMode] = useState<TradeSortMode>("gain");
+  const [gainMetric, setGainMetric] = useState<TradeGainMetric>("dps");
+  const [sortCurrency, setSortCurrency] = useState("");
+
+  const [categoryFilters, setCategoryFilters] = useState<CategoryFilters>(() => ({
+    ...EMPTY_CATEGORY_FILTERS,
+  }));
+  const [clearedCategoryFilters, setClearedCategoryFilters] = useState<ClearedCategoryFilter[]>([]);
+  const [carriedLocalConditions, setCarriedLocalConditions] = useState<LocalFilterCondition[]>([]);
+  const [appliedBanner, setAppliedBanner] = useState<AppliedSearchBanner | null>(null);
+  const [fullCatalog, setFullCatalog] = useState<IndexedTradeStat[] | null>(null);
 
   const [deficitOverrides, setDeficitOverrides] = useState<Record<string, DeficitOverride>>({});
   const [keptModIds, setKeptModIds] = useState<Record<string, boolean>>({});
@@ -128,11 +190,38 @@ export function TradeSlotSearch({
   const weightSeqRef = useRef(0);
   const prevMarketKeyRef = useRef(`${market.realm}:${market.league}`);
   const hadPriorSearchRef = useRef(false);
+  const skipNextWeightResetRef = useRef(false);
+  const categoryFiltersRef = useRef(categoryFilters);
+  categoryFiltersRef.current = categoryFilters;
   hadPriorSearchRef.current = entries !== null || Boolean(searchUrl) || searching;
 
   useEffect(() => {
-    setCategory((prev) => (categoryOptions.includes(prev) ? prev : (categoryOptions[0] ?? "")));
-  }, [categoryOptions]);
+    let active = true;
+    void loadTradeCatalog().then((loaded) => {
+      if (active && loaded?.length) setFullCatalog(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  function transitionCategory(nextCategory: string) {
+    setCategory(nextCategory);
+    const { next, cleared } = clearIncompatibleCategoryFilters(
+      categoryFiltersRef.current,
+      nextCategory,
+    );
+    setCategoryFilters(next);
+    setClearedCategoryFilters(cleared);
+  }
+
+  useEffect(() => {
+    const nextCategory = categoryOptions.includes(category)
+      ? category
+      : (categoryOptions[0] ?? "");
+    if (nextCategory === category) return;
+    transitionCategory(nextCategory);
+  }, [categoryOptions, category]);
 
   useEffect(() => {
     setDeficitOverrides({});
@@ -140,6 +229,10 @@ export function TradeSlotSearch({
   }, [selectedSlot, isJewelMode]);
 
   useEffect(() => {
+    if (skipNextWeightResetRef.current) {
+      skipNextWeightResetRef.current = false;
+      return;
+    }
     weightAbortRef.current?.abort();
     weightAbortRef.current = null;
     weightSeqRef.current += 1;
@@ -215,9 +308,17 @@ export function TradeSlotSearch({
     [equippedMods, keptModIds],
   );
 
-  const { apiStats, localConditions } = useMemo(
+  const { apiStats, localConditions: baseLocalConditions } = useMemo(
     () => buildTradeQueryStats(deficits, deficitOverrides, customFilters, selectedKeptMods),
     [deficits, deficitOverrides, customFilters, selectedKeptMods],
+  );
+  const categoryQuery = useMemo(
+    () => buildCategoryQueryPayload(category, categoryFilters),
+    [category, categoryFilters],
+  );
+  const localConditions = useMemo(
+    () => [...baseLocalConditions, ...categoryQuery.localConditions, ...carriedLocalConditions],
+    [baseLocalConditions, categoryQuery.localConditions, carriedLocalConditions],
   );
   const timelessSeedInvalid = useMemo(
     () => isJewelMode && isTimelessSeedInvalid(timelessSel),
@@ -227,6 +328,97 @@ export function TradeSlotSearch({
     () => (isJewelMode ? resolveTimelessSearchFilter(timelessSel) : null),
     [isJewelMode, timelessSel],
   );
+
+  function buildCurrentDraft(name: string): SavedTradeSearchDraft {
+    const searchMode: SavedSearchMode = isJewelMode && timelessSel.family
+      ? "timeless"
+      : !isJewelMode && weightEnabled && weightRows.length > 0
+        ? "weighted"
+        : "standard";
+    return {
+      name,
+      realm: market.realm,
+      league: market.league.trim(),
+      slot: selectedSlot,
+      isJewelMode,
+      category,
+      budget: { maxPrice, currency },
+      uniqueOnly,
+      searchMode,
+      statGroups: {
+        ...(searchMode === "weighted"
+          ? {
+              weightedMetric: weightMetric,
+              sumToBeat: sumToBeatInput,
+              weightedRows: weightRows.map((r) => ({
+                statId: r.statId,
+                weight: r.weight,
+                enabled: r.enabled,
+              })),
+            }
+          : {}),
+        ...(searchMode === "timeless" ? { timeless: timelessSel } : {}),
+      },
+      customFilters: customFilters.map(({ statId, min, label, group, isLocal }) => ({
+        statId,
+        min,
+        ...(label ? { label } : {}),
+        ...(group ? { group } : {}),
+        ...(isLocal !== undefined ? { isLocal } : {}),
+      })),
+      keptMods: selectedKeptMods.map((mod) => ({
+        text: mod.text,
+        ...(mod.matchedFilterId ? { matchedFilterId: mod.matchedFilterId } : {}),
+        ...(mod.matchedValue !== undefined ? { matchedValue: mod.matchedValue } : {}),
+        localOnly: mod.localOnly,
+      })),
+      categoryFilters,
+    };
+  }
+
+  function handleApplySavedSearch(search: SavedTradeSearch) {
+    const applied = applySavedSearchToMarket(search, market.realm, fullCatalog);
+    const weightDepsWillChange =
+      applied.slot !== selectedSlot ||
+      applied.isJewelMode !== isJewelMode ||
+      (applied.weightedMetric !== undefined && applied.weightedMetric !== weightMetric);
+    if (applied.searchMode === "weighted" && applied.weightedRows.length > 0 && weightDepsWillChange) {
+      skipNextWeightResetRef.current = true;
+    }
+    onToggleJewelMode(applied.isJewelMode);
+    onSelectSlot(applied.slot);
+    setCategory(applied.category);
+    setMaxPrice(applied.maxPrice);
+    setCurrency(applied.currency);
+    setUniqueOnly(applied.uniqueOnly);
+    setCustomFilters(applied.customFilters);
+    setCategoryFilters(applied.categoryFilters);
+    setClearedCategoryFilters([]);
+    setTimelessSel(applied.timelessSel);
+    setCarriedLocalConditions(applied.carriedLocalConditions);
+    setSortCurrency("");
+    if (applied.searchMode === "weighted" && applied.weightedRows.length > 0) {
+      if (applied.weightedMetric) setWeightMetric(applied.weightedMetric);
+      setWeightRows(applied.weightedRows);
+      setSumToBeatInput(applied.sumToBeat ?? "");
+      setWeightEnabled(true);
+    } else {
+      setWeightEnabled(false);
+    }
+    // Clear previous market results so the recipient fetches fresh prices on their active market.
+    setEntries(null);
+    setMarketTotal(null);
+    setSearchUrl("");
+    onSearchUrl("");
+    setSearchError(undefined);
+    setAppliedBanner({
+      searchName: search.name,
+      originRealm: applied.originRealm,
+      originLeague: applied.originLeague,
+      crossRealm: applied.crossRealm,
+      unmappedFilters: applied.unmappedFilters,
+    });
+  }
 
   async function runWeightCompute() {
     if (isJewelMode) return;
@@ -261,6 +453,7 @@ export function TradeSlotSearch({
     setSearching(true);
     setSearchError(undefined);
     setRealmResetNotice(false);
+    setSortCurrency("");
     try {
       const sumToBeatNum = sumToBeatInput.trim() ? Number(sumToBeatInput) : undefined;
       const { statGroups, sort } = buildTradeStatGroups({
@@ -278,6 +471,8 @@ export function TradeSlotSearch({
         category,
         unique: uniqueOnly || Boolean(timelessFilter),
         ...(useGroups ? { statGroups, sort } : { stats: apiStats }),
+        ...(categoryQuery.equipment ? { equipment: categoryQuery.equipment } : {}),
+        ...(categoryQuery.misc ? { misc: categoryQuery.misc } : {}),
         price: maxPrice && Number(maxPrice) > 0 ? { max: Number(maxPrice), currency } : undefined,
       };
       const response = await fetch("/api/trade/search", {
@@ -372,25 +567,14 @@ export function TradeSlotSearch({
   ]);
   const evaluated = useAnalysis(evaluateRequest);
 
-  const sortedListings = useMemo(() => {
-    const list = evaluated.data ? [...evaluated.data] : [];
-    const bestValue = (entry: EvaluatedListing, key: "dpsDelta" | "ehpDelta") =>
-      Math.max(...entry.evaluations.map((e) => (Number.isFinite(e[key]) ? e[key] : -Infinity)));
-    list.sort((a, b) => {
-      if (sortMode === "price") {
-        return (a.candidate.price?.amount ?? Infinity) - (b.candidate.price?.amount ?? Infinity);
-      }
-      return bestValue(b, sortMode === "ehp" ? "ehpDelta" : "dpsDelta") -
-        bestValue(a, sortMode === "ehp" ? "ehpDelta" : "dpsDelta");
-    });
-    return list;
-  }, [evaluated.data, sortMode]);
-
   const effectiveMarketUrl = searchUrl || buildOfficialTradeUrl(market.realm, market.league);
   const selectableSlots = useMemo(
     () => PAPER_SLOTS.filter((s) => s.section === "body" || s.section === "utility" || s.id === "ring3"),
     [],
   );
+  const defaultSavedName = isJewelMode
+    ? t("tradePage.targetModeJewel")
+    : t(PAPER_SLOT_MAP.get(selectedSlot)?.labelKey ?? "tradePage.targetModeSlot");
 
   return (
     <div className="space-y-4 text-xs">
@@ -418,6 +602,96 @@ export function TradeSlotSearch({
         </CardHeader>
 
         <CardContent className="space-y-4">
+          <TradeSavedSearchesBar
+            realm={market.realm}
+            league={market.league}
+            defaultName={defaultSavedName}
+            buildDraft={buildCurrentDraft}
+            onApplySearch={handleApplySavedSearch}
+          />
+
+          {appliedBanner && (
+            <div
+              role="status"
+              className="rounded-app-sm border border-primary/35 bg-accent/25 px-3 py-2 space-y-1.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="space-y-0.5 text-fg-subtle">
+                  <p className="font-medium text-fg">
+                    {t("tradePage.savedSearchApplied", {
+                      name: appliedBanner.searchName,
+                      realm: t(`trade.${market.realm}` as TranslationKey),
+                      league: market.league.trim() || "—",
+                    })}
+                  </p>
+                  {(appliedBanner.crossRealm || appliedBanner.originLeague !== market.league.trim()) && (
+                    <p className="text-[0.6875rem] text-muted">
+                      {t("tradePage.savedSearchCrossRealm", {
+                        originRealm: t(`trade.${appliedBanner.originRealm}` as TranslationKey),
+                        originLeague: appliedBanner.originLeague || "—",
+                        targetRealm: t(`trade.${market.realm}` as TranslationKey),
+                      })}
+                    </p>
+                  )}
+                </div>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  aria-label={t("tradePage.savedSearchDismiss")}
+                  onClick={() => setAppliedBanner(null)}
+                >
+                  <XIcon className="size-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+              {appliedBanner.unmappedFilters.length > 0 && (
+                <div className="space-y-1 pt-1 border-t border-border/50">
+                  <p className="inline-flex items-center gap-1.5 text-[0.6875rem] font-medium text-warning">
+                    <AlertTriangleIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                    {t("tradePage.savedSearchUnmappedHeading", {
+                      count: appliedBanner.unmappedFilters.length,
+                    })}
+                  </p>
+                  <ul className="p-0 m-0 list-none flex flex-wrap gap-1.5">
+                    {appliedBanner.unmappedFilters.map((uf, idx) => (
+                      <li key={`${uf.id}:${idx}`}>
+                        <Badge variant="warning">
+                          {uf.label} · {t(UNMAPPED_REASON_KEYS[uf.reason])}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {clearedCategoryFilters.length > 0 && (
+            <div
+              role="status"
+              className="rounded-app-sm border border-warning/40 bg-warning-bg px-3 py-2 flex items-start justify-between gap-2 text-warning"
+            >
+              <span className="inline-flex items-start gap-1.5">
+                <AlertTriangleIcon className="size-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  {t("tradePage.clearedCategoryNotice", {
+                    count: clearedCategoryFilters.length,
+                    items: clearedCategoryFilters
+                      .map((c) => `${t(CATEGORY_FILTER_LABEL_KEYS[c.field])}: ${c.value}`)
+                      .join(", "),
+                  })}
+                </span>
+              </span>
+              <Button
+                size="icon"
+                variant="ghost"
+                aria-label={t("tradePage.savedSearchDismiss")}
+                onClick={() => setClearedCategoryFilters([])}
+              >
+                <XIcon className="size-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
             {!isJewelMode && (
               <label className="space-y-1">
@@ -440,7 +714,7 @@ export function TradeSlotSearch({
                 <NativeSelect
                   aria-label={t("items.editBase")}
                   value={category}
-                  onValueChange={setCategory}
+                  onValueChange={transitionCategory}
                   className="w-full"
                 >
                   {categoryOptions.map((cat) => (
@@ -472,7 +746,10 @@ export function TradeSlotSearch({
 
           <TradeFilterPanels
             realm={market.realm}
+            category={category}
             isJewelMode={isJewelMode}
+            categoryFilters={categoryFilters}
+            onChangeCategoryFilters={setCategoryFilters}
             goals={goals}
             onChangeGoals={onChangeGoals}
             deficits={deficits}
@@ -514,31 +791,69 @@ export function TradeSlotSearch({
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3.5">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
               <span className="text-[0.6875rem] text-muted">{t("tradePage.proposedFilters")}:</span>
-              {!apiStats.length && !localConditions.length && !timelessFilter ? (
+              {!apiStats.length &&
+              !localConditions.length &&
+              !timelessFilter &&
+              !categoryQuery.remoteBadges.length ? (
                 <span className="text-[0.6875rem] text-muted">{t("tradePage.proposedNone")}</span>
               ) : (
                 <>
                   {timelessFilter && (
                     <Badge variant="primary" className="tabular-nums">
-                      {timelessFilter.id}
+                      {t("tradePage.filterRemoteBadge")}: {timelessFilter.id}
                       {timelessFilter.seed !== undefined ? ` = ${timelessFilter.seed}` : ""}
                     </Badge>
                   )}
+                  {categoryQuery.remoteBadges.map((b) => (
+                    <Badge key={`cat:${b.field}`} variant="primary" className="tabular-nums">
+                      {t("tradePage.filterRemoteBadge")}: {t(CATEGORY_FILTER_LABEL_KEYS[b.field])}{" "}
+                      {b.value === "yes"
+                        ? t("tradePage.triYes")
+                        : b.value === "no"
+                          ? t("tradePage.triNo")
+                          : b.value}
+                    </Badge>
+                  ))}
                   {apiStats.map((s) => {
                     const def = TRADE_STAT_FILTER_MAP.get(s.id);
                     const custom = customFilters.find((f) => f.statId === s.id);
                     return (
                       <Badge key={s.id} variant="primary" className="tabular-nums">
-                        {def ? t(def.labelKey) : (custom?.label ?? s.id)}
+                        {t("tradePage.filterRemoteBadge")}: {def ? t(def.labelKey) : (custom?.label ?? s.id)}
                         {s.min !== undefined ? ` ≥ ${s.min}` : ""}
                       </Badge>
                     );
                   })}
-                  {localConditions.map((c) => (
-                    <Badge key={c.id} variant="outline">
-                      {t("tradePage.filterLocalOnly")}: {c.label}
-                    </Badge>
-                  ))}
+                  {localConditions.map((c) => {
+                    const displayLabel =
+                      c.kind === "jewel_family" && c.jewelFamily
+                        ? `${t("tradePage.filterJewelFamily")}: ${t(JEWEL_FAMILY_LABEL_KEYS[c.jewelFamily])}`
+                        : c.kind === "jewel_radius" && c.jewelRadius
+                          ? `${t("tradePage.filterJewelRadius")}: ${t(JEWEL_RADIUS_LABEL_KEYS[c.jewelRadius])}`
+                          : c.label;
+                    const isCarried = carriedLocalConditions.some((cc) => cc.id === c.id);
+                    return (
+                      <Badge key={c.id} variant="outline">
+                        <span>
+                          {t("tradePage.filterLocalBadge")}: {displayLabel}
+                        </span>
+                        {isCarried && (
+                          <button
+                            type="button"
+                            className="ml-0.5 inline-flex items-center hover:text-fg cursor-pointer"
+                            aria-label={t("tradePage.removeFilter")}
+                            onClick={() =>
+                              setCarriedLocalConditions((prev) =>
+                                prev.filter((item) => item.id !== c.id),
+                              )
+                            }
+                          >
+                            <XIcon className="size-3" aria-hidden="true" />
+                          </button>
+                        )}
+                      </Badge>
+                    );
+                  })}
                 </>
               )}
               {marketTotal !== null && (
@@ -591,10 +906,14 @@ export function TradeSlotSearch({
         <TradeSearchResults
           totalCount={entries.length}
           compatibleJewels={compatibleCandidates}
-          sortedListings={sortedListings}
+          evaluatedListings={evaluated.data ?? []}
           isJewelMode={isJewelMode}
           sortMode={sortMode}
           onSortModeChange={setSortMode}
+          gainMetric={gainMetric}
+          onGainMetricChange={setGainMetric}
+          sortCurrency={sortCurrency}
+          onSortCurrencyChange={setSortCurrency}
           evaluating={evaluated.pending}
           evalError={evaluated.error}
           equippedBySlot={equippedBySlot}
