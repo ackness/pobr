@@ -56,6 +56,9 @@ test("workspace backups round-trip all stages and reject partial or oversized in
   stage.build.scenario = { enemy_distance: 15, vars: { defiler_stacks: 3 } };
   stage.buffOrder = ["TemporalChainsPlayer", "EnfeeblePlayer"];
   stage.suppressedBuffs = ["g1:TemporalChainsPlayer", "EnfeeblePlayer"];
+  stage.sourceRealm = "cn";
+  stage.verifiedLeague = "Dawn CN";
+  stage.marketOverride = "intl";
   const item = parseRawItemText("item", "Rarity: NORMAL\nAxe\n获得技能: 等级 20 不灭传承\nImplicits: 0\n+10 to Strength");
   item.modLines![0]!.wrappedLines = ["+10 to Strength"];
   item.storedJewel = {
@@ -160,6 +163,9 @@ test("workspace backups round-trip all stages and reject partial or oversized in
     { ...other, weaponSetSlotIds: [{}, { w1Packets: [badPacket] }, {}] },
     { ...other, buffOrder: null }, { ...other, buffOrder: [1] },
     { ...other, suppressedBuffs: "EnfeeblePlayer" }, { ...other, suppressedBuffs: [false] },
+    { ...other, sourceRealm: "jp" }, { ...other, sourceRealm: "constructor" }, { ...other, sourceRealm: null },
+    { ...other, marketOverride: "auto" }, { ...other, marketOverride: "jp" }, { ...other, marketOverride: 1 },
+    { ...other, verifiedLeague: "" }, { ...other, verifiedLeague: "a/b" }, { ...other, verifiedLeague: 123 },
     { ...other, skillGroups: [{ ...group, sets: [true, false] }] },
     ...[{ level: {} }, { nameSpec: [] }, { enabled: "false" }, { corrupted: null }].map(withGem),
     ...[{ properties: [null] }, { runes: {} }, { grantedSkills: [1] }, { grantedSkills: "Grants Skill: X" },

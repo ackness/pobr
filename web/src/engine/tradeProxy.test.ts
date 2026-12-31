@@ -112,4 +112,42 @@ describe("anonymous Trade2 proxy", () => {
         if (status === 429) expect(res.headers.get("retry-after")).toBe("30");
       }
   });
+  test("keeps identical league names isolated per realm and never fails over across realms", async () => {
+    const sharedLeague = { ...payload, league: "Standard" };
+    for (const [realm, host, expectedStatus] of [
+      ["intl", "www.pathofexile.com", "online"],
+      ["cn", "poe.game.qq.com", "any"],
+    ] as const) {
+      const urls: string[] = [];
+      const res = await handleApiRequest(
+        search({ ...sharedLeague, realm }),
+        async (url: string, opts: RequestInit) => {
+          urls.push(url);
+          if (urls.length === 1) {
+            expect(JSON.parse(opts.body as string).query.status.option).toBe(expectedStatus);
+            return Response.json({ id: `q_${realm}`, result: [] });
+          }
+          throw new Error("unexpected extra fetch");
+        },
+      );
+      expect(res.status).toBe(200);
+      expect(urls).toEqual([`https://${host}/api/trade2/search/poe2/Standard`]);
+      expect(await res.json()).toEqual({
+        result: [],
+        url: `https://${host}/trade2/search/poe2/Standard/q_${realm}`,
+      });
+    }
+
+    // A 429 on intl never retries or redirects to cn.
+    const failedHosts: string[] = [];
+    const failed = await handleApiRequest(
+      search({ ...sharedLeague, realm: "intl" }),
+      async (url: string) => {
+        failedHosts.push(new URL(url).host);
+        return new Response("limited", { status: 429 });
+      },
+    );
+    expect(failed.status).toBe(429);
+    expect(failedHosts).toEqual(["www.pathofexile.com"]);
+  });
 });

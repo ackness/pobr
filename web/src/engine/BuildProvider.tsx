@@ -14,12 +14,12 @@ import { type WeaponSetHandSlots } from "./pobXmlMeta";
 import { cloneBuildSpec, detectEnemyTier } from "./presets";
 import { type EngineAdapter, type MetricId } from "./types";
 import { loadPinnedMetrics, savePinnedMetrics, type BaselineSnapshot } from "./workspaceStore";
-import { useLibrary, useWorkspace } from "./useWorkspace";
+import { useLibrary, useMarket, useWorkspace } from "./useWorkspace";
 import { useEvaluation } from "./useEvaluation";
 import { useCatalog } from "./useCatalog";
 import { useEquipment } from "./useEquipment";
 import { useSkillGroups } from "./skillGroups";
-import { importStage } from "./importBuild";
+import { importStage, preserveStageRealm } from "./importBuild";
 import { useBuildEdits } from "./buildEdits";
 import { withAscendancyEffects } from "./passiveGraph";
 import {
@@ -120,6 +120,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   );
   const edits = useBuildEdits(workspace, equipment.decodeItemText, variant, catalog);
   const { library, insertBuild } = useLibrary(workspace, resetAnalysis);
+  const market = useMarket(activeStage, library.setStageMarketOverride);
   const navigate = useCallback((route: WorkbenchRoute, rawParams?: RouteParams) => {
     const params = sanitizeRouteParams(route, rawParams);
     const seq = ++routeSeq.current;
@@ -219,7 +220,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
       else {
         updateStage(
           (stage) => ({
-            ...nextStage,
+            ...preserveStageRealm(nextStage, stage),
             id: stage.id,
             name: stage.name,
           }),
@@ -252,10 +253,12 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     adapter,
     ...names,
     ...library,
+    ...market,
     ...evaluation,
     ...groups,
     ...equipment,
     ...edits,
+    stageKey,
     ascendancyName,
     notes,
     skillGroups,

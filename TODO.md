@@ -24,23 +24,26 @@ parallel. Trade and radius search can ship while seed effects remain unverified.
 
 Keep the character's source realm, the market used for shopping and the
 interface language independent. In Auto mode the market follows the active
-character. Show the effective realm, league and reason for the selection
-wherever a player can search or open an external link.
+character's verified source realm; when a stage has no verified source realm,
+it falls back to the global default realm in Settings (`Follow language (default)`:
+`zh-CN` → `cn`, `en` / `zh-TW` → `intl`; or an explicit realm). Show the
+effective realm, league and reason for the selection wherever a player can
+search or open an external link.
 
 | Action | Expected behavior in Auto mode |
 | --- | --- |
 | Import a WeGame character or open its saved stage | Select China (`cn`) and use the China market. |
 | Import a character from a verified international source or reopen its stage | Select International (`intl`) and use the international market. |
-| Load a PoB2 code or `.build` without reliable realm metadata | Preserve a known destination stage's realm. For a new character, leave it unset and offer a choice when a market is needed. |
+| Load a PoB2 code or `.build` without reliable realm metadata | Preserve a known destination stage's realm. For a new character, leave `sourceRealm` unset and fall back to Settings' default realm (`Follow language (default)` maps `zh-CN` → `cn`, `en`/`zh-TW` → `intl`; or explicit China / International). |
 | Open a foreign guide as a comparison | Keep the active character's market. Preserve the guide's source for reference. |
-| Change display language or paste gear in another language | Update labels or decode the item. Keep the current realm and league. |
+| Change display language or paste gear in another language | Update labels or decode the item without altering canonical IDs or metrics. Keep the active realm and league for stages with a verified source realm, manual override or explicit Settings default. |
 
-- [ ] Persist source realm and any explicit market override with each stage across reloads and workspace backups. Existing saves without a realm must still open offline. Never infer a realm from language, IP address or an item name.
-- [ ] Offer Auto, 国际服 and 国服 from one shared selector. A manual choice overrides detection for that stage until the player returns to Auto. Keep the original character source intact for refresh.
-- [ ] Resolve the active market once for gear, radius jewels, Timeless Jewels, upgrade recommendations and official links. Use the same selection when navigating between panels or switching back to a character.
-- [ ] Restore a valid league for the selected realm. Prefer a verified character league, then the player's last valid choice on that realm. If neither is available, ask for a league before search. Treat identical league names on different realms as separate markets.
-- [ ] Cancel pending lookups on a realm or league change, ignore late responses and clear stale listings, prices and links. Keep the build, selected slot, socket and portable filter criteria. Revalidate realm-specific options and budgets before searching.
-- [ ] Keep local calculations available during outages. Never redirect a failed request to another realm. Require verified sources, trade destinations and representative import and search tests before enabling another realm.
+- [x] Persist source realm, verified league and per-stage market override with each stage across reloads and workspace backups, plus global default realm preference and per-realm last valid leagues in browser storage. Existing saves without a realm still open offline. Never infer `sourceRealm` from item names or IP address.
+- [x] Offer Auto, 国际服 and 国服 from one shared selector (`RealmSelector`) and a Language & Realm section in Settings (`Follow language (default)` / China / International). A manual choice overrides detection for that stage until the player returns to Auto. Keep the original character source intact for refresh.
+- [ ] Resolve the active market once (`resolveActiveMarket`) for gear, radius jewels, Timeless Jewels, upgrade recommendations and official links. *(Wired for `BuildProvider` and `TradeWorkbench`; reuse across upcoming jewel/upgrade panels.)*
+- [x] Restore a valid league for the selected realm. Prefer a verified character league on that realm, then the player's last valid choice on that realm. If neither is available, ask for a league before search. Treat identical league names on different realms as separate markets.
+- [x] Cancel pending lookups on a realm, league or active stage change, ignore late responses and clear stale listings, prices and links. Keep the build, selected slot and portable filter criteria. *(Revalidate realm-specific filter catalogs once Trade across realms lands.)*
+- [x] Keep local calculations available during outages/403/429. Never redirect a failed request to another realm. Require verified sources, trade destinations and representative import and search tests before enabling another realm.
 
 **Acceptance example.** With the UI in Simplified Chinese, switch from a
 WeGame stage to an international character and back while a search is pending.

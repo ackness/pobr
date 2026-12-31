@@ -4,7 +4,34 @@ import type {
   WeaponSetHandSlots,
 } from "./pobXmlMeta";
 import { createBlankBuild, PAPER_SLOT_MAP, type PaperSlotId } from "./presets";
+import {
+  DEFAULT_REALM_STORAGE_KEY,
+  isRealmId,
+  isValidLeagueName,
+  loadDefaultRealm,
+  loadRealmLeagues,
+  REALM_LEAGUES_STORAGE_KEY,
+  rememberRealmLeague,
+  saveDefaultRealm,
+  saveRealmLeagues,
+  type RealmId,
+  type RealmLeagueMap,
+  type RealmPreference,
+} from "./realm";
 import { ARROWS, type BuildSpec, type ImportSummary, type MetricId, type ScenarioSpec, type SourcePacket, type UnsupportedEntry } from "./types";
+
+export {
+  DEFAULT_REALM_STORAGE_KEY,
+  REALM_LEAGUES_STORAGE_KEY,
+  loadDefaultRealm,
+  saveDefaultRealm,
+  loadRealmLeagues,
+  saveRealmLeagues,
+  rememberRealmLeague,
+  type RealmId,
+  type RealmLeagueMap,
+  type RealmPreference,
+};
 
 export const WORKSPACE_STORAGE_KEY = "pobr.workspace.v3";
 export const PINNED_METRICS_KEY = "pobr.pinnedMetrics.v1";
@@ -39,6 +66,12 @@ export interface BuildStageEntry extends NamedEntry {
   activeWeaponSet?: 1 | 2 | 3;
   /** Free-form custom modifier lines (applied via `custom_mods` packet). */
   customModsText?: string;
+  /** Verified character source realm (e.g. "cn" for WeGame imports). */
+  sourceRealm?: RealmId;
+  /** Verified character league on `sourceRealm`, when supplied by the import source. */
+  verifiedLeague?: string;
+  /** Per-stage manual trade market override; cleared when returning to Auto. */
+  marketOverride?: RealmId;
 }
 
 export interface SavedBuildEntry extends NamedEntry {
@@ -228,6 +261,9 @@ function validStage(s: BuildStageEntry) {
   if (b.skill_level != null && !namedValue(b.skill_level)) return false;
   if (b.scenario !== undefined && !validScenario(b.scenario)) return false;
   if (s.activeWeaponSet !== undefined && ![1, 2, 3].includes(s.activeWeaponSet)) return false;
+  if (s.sourceRealm !== undefined && !isRealmId(s.sourceRealm)) return false;
+  if (s.marketOverride !== undefined && !isRealmId(s.marketOverride)) return false;
+  if (s.verifiedLeague !== undefined && !isValidLeagueName(s.verifiedLeague)) return false;
   if (s.weaponSetSlotIds && s.weaponSetSlotIds.length !== 3) return false;
   if (s.weaponSetNodes && s.weaponSetNodes.length !== 3) return false;
   return [b.class_name, b.skill_parent, s.notes, s.ascendancyName, s.customModsText, s.plannerSource,

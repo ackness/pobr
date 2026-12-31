@@ -2,7 +2,14 @@ import { useState, type ReactNode } from "react";
 import { MonitorIcon, MoonIcon, RotateCcwIcon, SunIcon } from "lucide-react";
 import { useBuild } from "../../engine/BuildProvider";
 import { normalizeApiBase } from "../../engine/httpAdapter";
+import {
+  defaultRealmForLocale,
+  isRealmPreference,
+  REALM_IDS,
+  REALMS,
+} from "../../engine/realm";
 import { useI18n } from "../../i18n";
+import { LOCALES, type Locale } from "../../i18n/types";
 import { useTheme } from "../../theme/ThemeProvider";
 import { DEFAULT_THEME_SETTINGS, THEME_OPTIONS, type ThemeSettings } from "../../theme/theme";
 import { CliInstall } from "../../components/shared/CliInstall";
@@ -25,11 +32,19 @@ const PRESET_SWATCHES: Record<ThemeSettings["preset"], string> = {
 };
 
 export default function ThemeSettingsPanel() {
-  const { t } = useI18n();
+  const { locale, setLocale, t } = useI18n();
   const [settings, update] = useTheme();
-  const { apiBase, setApiBase, engineLabel, healthState } = useBuild();
+  const {
+    apiBase,
+    setApiBase,
+    engineLabel,
+    healthState,
+    defaultRealm,
+    setDefaultRealm,
+  } = useBuild();
   const [endpoint, setEndpoint] = useState(apiBase);
   const normalized = normalizeApiBase(endpoint);
+  const localeDefaultRealmLabel = t(REALMS[defaultRealmForLocale(locale)].labelKey);
 
   function picker<K extends Exclude<keyof typeof THEME_OPTIONS, "preset">>(
     key: K,
@@ -58,6 +73,51 @@ export default function ThemeSettingsPanel() {
 
   return (
     <>
+      <Separator />
+      <section className="space-y-3" aria-label={t("settings.languageAndRealm")}>
+        <h3 className="text-xs font-semibold text-fg">{t("settings.languageAndRealm")}</h3>
+        <Field>
+          <FieldLabel>{t("settings.language")}</FieldLabel>
+          <SegmentedControl
+            aria-label={t("settings.language")}
+            value={locale}
+            onValueChange={(value) => {
+              if (value && LOCALES.includes(value as Locale)) setLocale(value as Locale);
+            }}
+          >
+            <SegmentedControlIndicator />
+            {LOCALES.map((loc) => (
+              <SegmentedControlItem key={loc} value={loc} lang={loc}>
+                {t(`settings.language.${loc}`)}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        </Field>
+        <Field>
+          <FieldLabel>{t("settings.defaultRealm")}</FieldLabel>
+          <SegmentedControl
+            aria-label={t("settings.defaultRealm")}
+            value={defaultRealm}
+            onValueChange={(value) => {
+              if (isRealmPreference(value)) setDefaultRealm(value);
+            }}
+          >
+            <SegmentedControlIndicator />
+            <SegmentedControlItem value="auto">
+              {t("settings.defaultRealm.auto")}
+            </SegmentedControlItem>
+            {REALM_IDS.map((realmId) => (
+              <SegmentedControlItem key={realmId} value={realmId}>
+                {t(REALMS[realmId].labelKey)}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+          <FieldDescription>
+            {t("settings.defaultRealmHint", { realm: localeDefaultRealmLabel })}
+          </FieldDescription>
+        </Field>
+      </section>
+
       <Separator />
       {picker("mode", (mode) => {
         const Icon = modeIcons[mode];

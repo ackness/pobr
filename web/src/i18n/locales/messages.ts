@@ -3419,6 +3419,38 @@ export const messages = {
   "calcs.colValue": ["Value", "数值", "數值"],
   "calcs.colReason": ["Reason", "原因", "原因"],
   "calcs.colSource": ["Source", "来源", "來源"],
+
+  // Realm & market
+  "realm.selectorLabel": ["Trade realm", "市集区服", "市集伺服器"],
+  "realm.auto": ["Auto", "自动", "自動"],
+  "realm.activeMarket": ["Market: {realm}", "当前市集：{realm}", "目前市集：{realm}"],
+  "realm.leagueLabel": ["League: {league}", "赛季：{league}", "聯盟：{league}"],
+  "realm.leagueUnset": ["Pick a league before searching", "搜索前请先选择赛季", "搜尋前請先選擇聯盟"],
+  "realm.reason.override": ["Manual override for this stage", "当前阶段手动指定", "目前階段手動指定"],
+  "realm.reason.overrideFromSource": [
+    "Manual override (character: {source})",
+    "手动指定（角色来源：{source}）",
+    "手動指定（角色來源：{source}）",
+  ],
+  "realm.reason.character": ["From character source", "跟随角色来源", "跟隨角色來源"],
+  "realm.reason.setting": ["From Settings default", "跟随设置默认区服", "跟隨設定預設伺服器"],
+  "realm.reason.locale": ["From UI language default", "跟随界面语言默认", "跟隨介面語言預設"],
+  "settings.languageAndRealm": ["Language & Realm", "语言与区服", "語言與伺服器"],
+  "settings.language": ["Display Language", "界面语言", "介面語言"],
+  "settings.language.en": ["English", "English", "English"],
+  "settings.language.zh-CN": ["简体中文", "简体中文", "简体中文"],
+  "settings.language.zh-TW": ["繁體中文", "繁體中文", "繁體中文"],
+  "settings.defaultRealm": ["Default Trade Realm", "默认市集区服", "預設市集伺服器"],
+  "settings.defaultRealm.auto": [
+    "Follow language (default)",
+    "跟随语言（默认）",
+    "跟隨語言（預設）",
+  ],
+  "settings.defaultRealmHint": [
+    "Used when a build has no verified character realm. Current language defaults to {realm}. Verified imports (e.g. WeGame) and per-stage overrides still take priority.",
+    "当构筑没有已验证的角色来源区服时生效。当前界面语言默认对应{realm}。已验证的角色导入（如 WeGame）与单阶段手动锁定仍优先于此设置。",
+    "當流派沒有已驗證的角色來源伺服器時生效。目前介面語言預設對應{realm}。已驗證的角色匯入（如 WeGame）與單階段手動鎖定仍優先於此設定。",
+  ],
 } satisfies Record<string, [english: string, simplified: string, traditional: string]>;
 
 export type TranslationKey = keyof typeof messages;

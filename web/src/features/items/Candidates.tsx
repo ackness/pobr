@@ -74,7 +74,7 @@ export function Candidates({
     evalSpec,
     decodeItemText,
   } = engine;
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const equip = useEquipItem();
   const compatible = useMemo(
     () =>
@@ -90,7 +90,7 @@ export function Candidates({
     return async (signal: AbortSignal) => {
       const decoded = await Promise.all(
         compatible.map(({ item, base }) =>
-          decodeEquipment(engine, slot, item, base.id, "zh-CN", signal),
+          decodeEquipment(engine, slot, item, base.id, locale, signal),
         ),
       );
       const impacts = await evaluateEquipment(
@@ -110,6 +110,7 @@ export function Candidates({
     jewels,
     slotItemIds,
     slotItemTexts,
+    locale,
   ]);
   const { data: results, error } = useAnalysis(compare);
   const current = vaultItems.find((v) => v.id === slotItemIds[slot]);
