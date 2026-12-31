@@ -36,7 +36,7 @@ function deltaThreshold(metric: MetricId): number {
 }
 
 export function readAnointRecipe(node?: UiPassiveNode): readonly string[] | undefined {
-  if (!node || node.kind !== "notable") return undefined;
+  if (!node) return undefined;
   const list = node.recipe ?? node.anoint;
   return Array.isArray(list) && list.length > 0 ? list : undefined;
 }
