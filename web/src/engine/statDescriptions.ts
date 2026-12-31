@@ -27,6 +27,8 @@ export interface StatDescriptionIndex {
   byIds: Map<string, CsdBranch[]>;
   /** Distinct multi-stat tuple lengths (>1) starting with a given stat_id, longest first. */
   multiLengths: Map<string, number[]>;
+  /** Multi-stat CSD records indexed by every member stat_id (for PoE2 zero-default sibling matching). */
+  multiByMember: Map<string, CsdRecord[]>;
   /** Per-skill override indexes keyed by active_id or active_id/statset_N. */
   bySkill?: Map<string, StatDescriptionIndex>;
 }
@@ -61,10 +63,15 @@ export function isRawLineReason(reason?: string): boolean {
   return !!reason && RAW_LINE_REASONS.has(reason);
 }
 
-function buildRecordMap(records: readonly CsdRecord[]): StatDescriptionIndex | undefined {
+function buildRecordMap(
+  records: readonly CsdRecord[],
+  indexMultiByMember = true,
+): StatDescriptionIndex | undefined {
   if (!records.length) return undefined;
   const byIds = new Map<string, CsdBranch[]>();
   const lengths = new Map<string, Set<number>>();
+  const multiByMember = new Map<string, CsdRecord[]>();
+  const multiByKey = new Map<string, CsdRecord>();
   for (const record of records) {
     if (!record.ids.length || !record.branches.length) continue;
     const key = record.ids.join(SEP);
@@ -79,6 +86,23 @@ function buildRecordMap(records: readonly CsdRecord[]): StatDescriptionIndex | u
         lengths.set(first, set);
       }
       set.add(record.ids.length);
+      if (indexMultiByMember) {
+        let mergedRec = multiByKey.get(key);
+        if (!mergedRec) {
+          mergedRec = { ids: record.ids, branches: [...record.branches] };
+          multiByKey.set(key, mergedRec);
+          for (const id of record.ids) {
+            let list = multiByMember.get(id);
+            if (!list) {
+              list = [];
+              multiByMember.set(id, list);
+            }
+            list.push(mergedRec);
+          }
+        } else {
+          mergedRec.branches.push(...record.branches);
+        }
+      }
     }
   }
   if (!byIds.size) return undefined;
@@ -86,7 +110,7 @@ function buildRecordMap(records: readonly CsdRecord[]): StatDescriptionIndex | u
   for (const [id, set] of lengths) {
     multiLengths.set(id, [...set].sort((a, b) => b - a));
   }
-  return { byIds, multiLengths };
+  return { byIds, multiLengths, multiByMember };
 }
 
 function branchSignature(branches: readonly CsdBranch[]): string {
@@ -125,15 +149,25 @@ export function indexStatDescriptions(
   // Precedence (highest to lowest): skill_csd (latest canonical definitions first)
   // -> item csd (latest first) -> unambiguous specific-skill fallback last.
   // Complementary non-overlapping condition branches are appended instead of overwritten.
-  const base = buildRecordMap([
+  // Zero-default multi-stat indexing ONLY includes canonical global skill_csd/csd (never
+  // cross-skill fallbackSpecific records, which could bleed another skill's wording).
+  const globalOnly = buildRecordMap([
     ...[...skillRecords].reverse(),
     ...[...itemRecords].reverse(),
-    ...fallbackSpecific,
   ]);
+  const base = buildRecordMap(
+    [
+      ...[...skillRecords].reverse(),
+      ...[...itemRecords].reverse(),
+      ...fallbackSpecific,
+    ],
+    false,
+  );
   if (!base && !bySkill.size) return undefined;
   return {
     byIds: base?.byIds ?? new Map(),
     multiLengths: base?.multiLengths ?? new Map(),
+    multiByMember: globalOnly?.multiByMember ?? new Map(),
     bySkill: bySkill.size ? bySkill : undefined,
   };
 }
@@ -374,20 +408,33 @@ export function formatStatPairs(
       continue;
     }
 
-    // Try matching any remaining 2-stat tuple starting with headId even if non-adjacent
-    // (e.g., min/max damage separated by another stat in pack output).
-    if (sortedLengths.includes(2)) {
-      for (let j = i + 1; j < pairs.length; j++) {
-        if (used[j]) continue;
-        const ids = [headId, pairs[j]![0]];
-        const vals = [headVal, pairs[j]![1]];
-        const text = formatStatTuple(sources, ids, vals, scope);
+    // Try matching any remaining 2-stat tuple involving headId even if non-adjacent
+    // or reversed relative to the CSD tuple order (e.g., constant mode + level stat).
+    for (let j = i + 1; j < pairs.length; j++) {
+      if (used[j]) continue;
+      const [otherId, otherVal] = pairs[j]!;
+      let ids: string[] | null = null;
+      let vals: number[] | null = null;
+      let text: string | null = null;
+      if (sortedLengths.includes(2)) {
+        text = formatStatTuple(sources, [headId, otherId], [headVal, otherVal], scope);
         if (text !== null) {
-          used[i] = true;
-          used[j] = true;
-          matched = { ids, values: vals, text };
-          break;
+          ids = [headId, otherId];
+          vals = [headVal, otherVal];
         }
+      }
+      if (text === null && active.some((src) => src.multiLengths.get(otherId)?.includes(2))) {
+        text = formatStatTuple(sources, [otherId, headId], [otherVal, headVal], scope);
+        if (text !== null) {
+          ids = [otherId, headId];
+          vals = [otherVal, headVal];
+        }
+      }
+      if (text !== null && ids && vals) {
+        used[i] = true;
+        used[j] = true;
+        matched = { ids, values: vals, text };
+        break;
       }
     }
 
@@ -396,9 +443,84 @@ export function formatStatPairs(
       continue;
     }
 
+    const singleText = formatStatTuple(sources, [headId], [headVal], scope);
+    if (singleText !== null) {
+      used[i] = true;
+      out.push({ ids: [headId], values: [headVal], text: singleText });
+      continue;
+    }
+
+    // PoE2 CSD evaluates multi-stat tuples with absent sibling stats defaulting to 0
+    // (e.g. conversion suppress flags, projectile mode flags, 4-stat dual-wield tuples).
+    let zeroDefaultMatch: FormattedStatPair | null = null;
+    const unusedIndexById = new Map<string, number>();
+    for (let k = 0; k < pairs.length; k++) {
+      if (!used[k] && !unusedIndexById.has(pairs[k]![0])) {
+        unusedIndexById.set(pairs[k]![0], k);
+      }
+    }
+    for (const src of active) {
+      const candidates = src.multiByMember.get(headId);
+      if (!candidates?.length) continue;
+      for (const rec of candidates) {
+        const presentIndices: number[] = [];
+        const presentIds: string[] = [];
+        const presentVals: number[] = [];
+        const fullVals: number[] = [];
+        const absentFlags: boolean[] = [];
+        let conflictsWithConsumed = false;
+        for (const id of rec.ids) {
+          const idx = unusedIndexById.get(id);
+          if (idx !== undefined) {
+            presentIndices.push(idx);
+            presentIds.push(id);
+            presentVals.push(pairs[idx]![1]);
+            fullVals.push(pairs[idx]![1]);
+            absentFlags.push(false);
+          } else {
+            // Do not steal a stat already formatted by a prior line.
+            if (pairs.some(([pid], idx2) => used[idx2] && pid === id)) {
+              conflictsWithConsumed = true;
+              break;
+            }
+            fullVals.push(0);
+            absentFlags.push(true);
+          }
+        }
+        if (conflictsWithConsumed) continue;
+        for (const branch of rec.branches) {
+          // Guard against gem_stat_descriptions.csd quality_display_* wildcards bleeding into base skill stats.
+          let unsafeQualityWildcard = false;
+          for (let m = 0; m < rec.ids.length; m++) {
+            if (
+              absentFlags[m] &&
+              rec.ids[m]!.startsWith("quality_display_") &&
+              branch.conditions[m] !== "0"
+            ) {
+              unsafeQualityWildcard = true;
+              break;
+            }
+          }
+          if (unsafeQualityWildcard) continue;
+          const text = renderBranch(branch, fullVals);
+          if (text !== null) {
+            for (const idx of presentIndices) used[idx] = true;
+            zeroDefaultMatch = { ids: presentIds, values: presentVals, text };
+            break;
+          }
+        }
+        if (zeroDefaultMatch) break;
+      }
+      if (zeroDefaultMatch) break;
+    }
+
+    if (zeroDefaultMatch) {
+      out.push(zeroDefaultMatch);
+      continue;
+    }
+
     used[i] = true;
-    const text = formatStatTuple(sources, [headId], [headVal], scope);
-    out.push({ ids: [headId], values: [headVal], text });
+    out.push({ ids: [headId], values: [headVal], text: null });
   }
 
   return out;

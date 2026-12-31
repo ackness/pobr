@@ -7,7 +7,6 @@ import { useBuild } from "../../engine/BuildProvider";
 import { itemTerms } from "../../engine/itemHelp";
 import {
   formatStatPairs,
-  formatStatTuple,
   type SkillDescriptionScope,
 } from "../../engine/statDescriptions";
 import type { SkillLevelSummary } from "../../engine/types";
@@ -29,6 +28,8 @@ function buildLevelList(currentLevel: number, showAll: boolean): number[] {
   if (clamped < 40) set.add(clamped + 1);
   return [...set].sort((a, b) => a - b);
 }
+
+const HIDDEN_SENTINEL_STATS = new Set(["dummy_stat_display_nothing"]);
 
 function formatFallbackStat(id: string, value: number): string {
   const clean = Number(value.toFixed(2));
@@ -88,6 +89,7 @@ function ScalingTable({
   pending,
   showAllLevels,
   onToggleAllLevels,
+  developerMode,
 }: {
   levels: readonly SkillLevelSummary[];
   currentLevel: number;
@@ -96,6 +98,7 @@ function ScalingTable({
   pending: boolean;
   showAllLevels: boolean;
   onToggleAllLevels: () => void;
+  developerMode: boolean;
 }) {
   const { t, locale } = useI18n();
   const { statDescriptions } = useBuild();
@@ -162,10 +165,16 @@ function ScalingTable({
             <tbody className="divide-y divide-border/70 bg-surface">
               {levels.map((row) => {
                 const isCurrent = row.level === currentLevel;
-                const effectiveLevelStats: [string, number][] = (row.level_stats ?? []).map(
-                  ([id, val]) => [id, val + (constantMap.get(id) ?? 0)],
-                );
-                const formatted = formatStatPairs(statDescriptions, effectiveLevelStats, scope)
+                const levelStatIds = new Set((row.level_stats ?? []).map(([id]) => id));
+                // Merge constant_stats so multi-stat CSD tuples (e.g. skill_specific_stat_description_mode + level stat) resolve cleanly.
+                const merged = mergeWithBase(constantMap, row.level_stats ?? []);
+                const formatted = formatStatPairs(statDescriptions, merged, scope)
+                  .filter(
+                    (item) =>
+                      item.ids.some((id) => levelStatIds.has(id)) &&
+                      !item.ids.every((id) => HIDDEN_SENTINEL_STATS.has(id)) &&
+                      (item.text !== null || developerMode),
+                  )
                   .map(
                     (item) =>
                       item.text ??
@@ -228,7 +237,7 @@ export function GemDetailCard({
   compact?: boolean;
 }) {
   const { t, locale } = useI18n();
-  const { adapter, catalog, statDescriptions, translateSupport, itemHelp } = useBuild();
+  const { adapter, catalog, statDescriptions, translateSupport, itemHelp, developerMode } = useBuild();
   const [showAllLevels, setShowAllLevels] = useState(false);
 
   const entry = catalog?.skillById.get(effectId);
@@ -290,36 +299,57 @@ export function GemDetailCard({
 
   const currentEffectLines = useMemo(() => {
     if (!detail) return [];
-    const merged = mergeWithBase(constantMap, currentRow?.level_stats ?? []);
-    return formatStatPairs(statDescriptions, merged, scope).map((item) => ({
-      key: item.ids.join("+"),
-      text:
-        item.text ??
-        item.ids.map((id, i) => formatFallbackStat(id, item.values[i]!)).join(" · "),
-      isFallback: item.text === null,
-    }));
-  }, [detail, constantMap, currentRow, statDescriptions, scope]);
+    const merged = mergeWithBase(constantMap, currentRow?.level_stats ?? []).filter(
+      ([id]) => !HIDDEN_SENTINEL_STATS.has(id),
+    );
+    return formatStatPairs(statDescriptions, merged, scope)
+      .filter((item) => item.text !== null || developerMode)
+      .map((item) => ({
+        key: item.ids.join("+"),
+        text:
+          item.text ??
+          item.ids.map((id, i) => formatFallbackStat(id, item.values[i]!)).join(" · "),
+        isFallback: item.text === null,
+      }));
+  }, [detail, constantMap, currentRow, statDescriptions, scope, developerMode]);
 
   const qualityLines = useMemo(() => {
-    const qStats = detail?.quality_stats ?? [];
+    const qStats = (detail?.quality_stats ?? []).filter(
+      ([statId, pm]) => pm !== 0 && !HIDDEN_SENTINEL_STATS.has(statId),
+    );
     if (!qStats.length) return [];
     const previewQ = currentQuality > 0 ? currentQuality : 20;
-    return qStats.map(([statId, pm]) => {
+    const pmById = new Map<string, number>();
+    const qPairs: [string, number][] = [];
+    for (const [statId, pm] of qStats) {
+      pmById.set(statId, (pmById.get(statId) ?? 0) + pm);
       // Exact PoE2 quality formula from pobr-data-model: floor(q * pm / 1000).
       const atPreview = Math.trunc((previewQ * pm) / 1000);
-      const formatted =
-        atPreview !== 0
-          ? formatStatTuple(statDescriptions, [statId], [atPreview], scope)
-          : null;
-      const perPct = Number((pm / 1000).toFixed(3));
-      return {
-        statId,
-        previewQ,
-        text: formatted ?? `${statId}: ${atPreview >= 0 ? "+" : ""}${atPreview}`,
-        rate: `${perPct >= 0 ? "+" : ""}${perPct} / 1% Q`,
-      };
-    });
-  }, [detail, currentQuality, statDescriptions, scope]);
+      if (atPreview !== 0) qPairs.push([statId, atPreview]);
+    }
+    if (!qPairs.length) return [];
+    const qIdSet = new Set(qPairs.map(([id]) => id));
+    const modeVal = constantMap.get("skill_specific_stat_description_mode");
+    const pairsWithContext: [string, number][] =
+      modeVal !== undefined && !qIdSet.has("skill_specific_stat_description_mode")
+        ? [["skill_specific_stat_description_mode", modeVal], ...qPairs]
+        : qPairs;
+    return formatStatPairs(statDescriptions, pairsWithContext, scope)
+      .filter((item) => item.ids.some((id) => qIdSet.has(id)) && (item.text !== null || developerMode))
+      .map((item) => {
+        const primaryId = item.ids.find((id) => qIdSet.has(id)) ?? item.ids[0]!;
+        const pm = pmById.get(primaryId) ?? 0;
+        const perPct = Number((pm / 1000).toFixed(3));
+        return {
+          statId: item.ids.join("+"),
+          previewQ,
+          text:
+            item.text ??
+            item.ids.map((id, i) => `${id}: ${item.values[i]! >= 0 ? "+" : ""}${item.values[i]!}`).join(" · "),
+          rate: `${perPct >= 0 ? "+" : ""}${perPct} / 1% Q`,
+        };
+      });
+  }, [detail, constantMap, currentQuality, statDescriptions, scope, developerMode]);
 
   const metaPills = useMemo(() => {
     if (!currentRow) return [];
@@ -478,6 +508,7 @@ export function GemDetailCard({
               pending={pending}
               showAllLevels={showAllLevels}
               onToggleAllLevels={() => setShowAllLevels((v) => !v)}
+              developerMode={developerMode}
             />
           )}
         </>

@@ -355,4 +355,101 @@ describe("statDescriptions CSD formatter", () => {
     // Unmatched -> null (caller falls back to bidirectional template translation)
     expect(formatDecodedModLine({ status: "unmatched", raw_line: "特殊词条" }, [enCsd])).toBeNull();
   });
+
+  test("formatStatPairs resolves zero-default multi-stat tuples and reversed pairs without cross-skill or quality bleed", () => {
+    const idx = indexStatDescriptions({
+      skill_csd: [
+        {
+          ids: [
+            "active_skill_base_physical_damage_%_to_convert_to_cold",
+            "active_skill_display_suppress_physical_to_cold_damage_conversion",
+          ],
+          branches: [
+            { conditions: ["1|#", "0"], template: "Converts {0}% of Physical Damage to Cold Damage" },
+          ],
+        },
+        {
+          ids: [
+            "display_skill_hits_with_both_weapons_when_dual_wielding",
+            "active_skill_damage_+%_final_while_dual_wielding",
+            "active_skill_attack_speed_+%_final_while_dual_wielding",
+            "attack_speed_modifiers_apply_to_over_time_cost",
+          ],
+          branches: [
+            {
+              conditions: ["0", "#|-1", "0", "0"],
+              template: "{1}% less damage while Dual Wielding",
+              units: [[1, 0], [-1, 0], [1, 0], [1, 0]],
+            },
+          ],
+        },
+        {
+          ids: [
+            "active_skill_base_area_of_effect_radius",
+            "quality_display_active_skill_base_area_of_effect_radius_is_gem",
+          ],
+          branches: [
+            {
+              conditions: ["1|#", "#"],
+              template: "Socketed Skills have {0:+d} metres to base radius",
+              units: [[10, 0], [1, 0]],
+            },
+          ],
+        },
+      ],
+      specific_skill_csd: {
+        insulting_cry: [
+          {
+            ids: ["skill_specific_stat_description_mode", "insulting_cry_max_triggered_shockwaves_per_action"],
+            branches: [
+              { conditions: ["#", "#"], template: "Triggers up to {1} Shockwaves" },
+            ],
+          },
+        ],
+        other_skill: [
+          {
+            ids: ["base_skill_effect_duration", "other_skill_only_flag"],
+            branches: [
+              { conditions: ["#", "#"], template: "Other skill duration {0}s", units: [[1000, 0], [1, 0]] },
+            ],
+          },
+        ],
+      },
+    })!;
+
+    // 1. Zero-default 2-stat and 4-stat tuples resolve cleanly.
+    const out = formatStatPairs(
+      [idx],
+      [
+        ["active_skill_base_physical_damage_%_to_convert_to_cold", 80],
+        ["active_skill_damage_+%_final_while_dual_wielding", -30],
+      ],
+    );
+    expect(out.map((x) => x.text)).toEqual([
+      "Converts 80% of Physical Damage to Cold Damage",
+      "30% less damage while Dual Wielding",
+    ]);
+
+    // 2. Reversed order [levelStat, modeStat] matches scoped tuple [modeStat, levelStat].
+    const reversed = formatStatPairs(
+      [idx],
+      [
+        ["insulting_cry_max_triggered_shockwaves_per_action", 7],
+        ["skill_specific_stat_description_mode", 1],
+      ],
+      { activeId: "insulting_cry", statSetIndex: 0 },
+    );
+    expect(reversed.map((x) => x.text)).toEqual(["Triggers up to 7 Shockwaves"]);
+
+    // 3. Guards: absent quality_display_* wildcard and unrelated skill_specific_csd never bleed.
+    const guarded = formatStatPairs(
+      [idx],
+      [
+        ["active_skill_base_area_of_effect_radius", 32],
+        ["base_skill_effect_duration", 8000],
+      ],
+      { activeId: "ice_nova", statSetIndex: 0 },
+    );
+    expect(guarded.map((x) => x.text)).toEqual([null, null]);
+  });
 });
