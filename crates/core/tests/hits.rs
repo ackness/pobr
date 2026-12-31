@@ -14228,12 +14228,18 @@ fn granted_skills_receive_matching_masteries_and_ice_bite() {
     ff_b.active_buffs.push(level_20(ff));
     let r_ff0 = no_unsup(run(ff_b.clone()));
     approx(r_ff0.buff_stats[ff_hit]["main_hand_avg_hit"], 101.5);
-    link_buff(&mut ff_b, ff, "SupportColdMasteryPlayer");
-    let r_ff1 = no_unsup(run(ff_b.clone()));
-    approx(r_ff1.buff_stats[ff_hit]["main_hand_avg_hit"], 117.5);
-    link_buff(&mut ff_b, ff, "SupportFireMasteryPlayer");
-    let r_ff2 = no_unsup(run(ff_b.clone()));
-    assert!(r_ff2.buff_stats[ff_hit]["main_hand_avg_hit"] > 117.5);
+    let mut ff_cold = ff_b.clone();
+    link_buff(&mut ff_cold, ff, "SupportColdMasteryPlayer");
+    let r_ff_cold = no_unsup(run(ff_cold.clone()));
+    approx(r_ff_cold.buff_stats[ff_hit]["main_hand_avg_hit"], 117.5);
+    let mut ff_fire = ff_b.clone();
+    link_buff(&mut ff_fire, ff, "SupportFireMasteryPlayer");
+    let r_ff_fire = no_unsup(run(ff_fire));
+    approx(r_ff_fire.buff_stats[ff_hit]["main_hand_avg_hit"], 117.5);
+    // Cold Mastery and Fire Mastery share the `Mastery` support gem family and cannot stack.
+    let mut ff_both = ff_cold;
+    link_buff(&mut ff_both, ff, "SupportFireMasteryPlayer");
+    assert_reason(&run(ff_both), "duplicate_support_family");
     let mut bad_ff = ff_b.clone();
     link_buff(&mut bad_ff, ff, "SupportLightningMasteryPlayer");
     assert_rejected_stat(
@@ -14512,4 +14518,147 @@ fn zero_cost_and_duration_modifiers_require_a_matching_primary_effect() {
     );
     let r_mark = checked(run(manual_mark));
     assert!(r_mark.buff_stats["FreezingMarkPlayer"]["life_cost"] > 0.);
+}
+
+#[test]
+fn snipers_mark_scales_crit_mult_by_mark_effect_and_requires_active_mark() {
+    let mark = "SnipersMarkPlayer";
+    let run = |b| pack_eval(b, &[CritMult, MainHandAvgHit]);
+
+    // Missing mark source fails closed when active_mark points at SnipersMarkPlayer.
+    let mut missing = common::physical(100.);
+    missing.scenario.active_mark = Some(mark.into());
+    assert_reason(&run(missing), "missing_mark_source");
+
+    // Level 20 (77%) + 20% quality (+15%) = 92% base critical damage bonus.
+    let mut b = common::physical(100.);
+    b.weapons[0].base_crit_pct = 50.0;
+    b.scenario.apply_crit_average = true;
+    b.active_buffs.push(level_20(mark));
+    b.active_buff_qualities.push(level_20(mark));
+
+    // Inactive mark reports its buff row without altering combat CritMult.
+    let inactive = checked(run(b.clone()));
+    approx(inactive.buff_stats[mark]["mark_crit_mult_pct"], 92.0);
+    approx(inactive.metrics[&CritMult], 2.0);
+
+    // Active mark adds scaled bonus directly to critical damage multiplier.
+    b.scenario.active_mark = Some(mark.into());
+    let active = checked(run(b.clone()));
+    approx(active.buff_stats[mark]["mark_crit_mult_pct"], 92.0);
+    approx(active.metrics[&CritMult], 2.92);
+    // 50% crit -> 100 * (1 + 0.5 * 1.92) = 196.
+    approx(active.metrics[&MainHandAvgHit], 196.0);
+
+    // Mark effect scales `(val * scale).trunc()`, while player inc crit bonus scales base only.
+    add_stat(&mut b, "mark_eff", "mark_effect_+%", 50.0);
+    add_stat(&mut b, "player_crit", "critical_strike_multiplier_+", 50.0);
+    let scaled = checked(run(b));
+    approx(scaled.buff_stats[mark]["mark_crit_mult_pct"], 138.0);
+    // Base bonus = 100 * 1.5 = 150, + mark 138 = 288 -> CritMult = 3.88.
+    approx(scaled.metrics[&CritMult], 3.88);
+}
+
+#[test]
+fn thunderstorm_drenched_scales_freeze_and_shock_and_enforces_enemy_level_limit() {
+    use ScenarioVar::SecondsSinceDrenched as Drenched;
+    let storm = "ThunderstormPlayer";
+    let run = |b| pack_eval(b, &[FreezeBuildup, ShockChance]);
+
+    // Drenched clock without a Thunderstorm source fails closed.
+    let mut missing_src = BuildSpec {
+        spell_base: Some(spell(&[DamageType::Cold, DamageType::Lightning], 100.)),
+        ..Default::default()
+    };
+    missing_src.scenario.enemy_ailment_threshold = Some(1000.0);
+    set_var(&mut missing_src, Drenched, 0.0);
+    assert_reason(&run(missing_src.clone()), "missing_debuff_source");
+
+    // Level 14 Thunderstorm has `cannot_apply_to_targets_above_level = 72`.
+    let mut lv14 = missing_src.clone();
+    lv14.active_buffs.push((storm.into(), 14));
+    assert_reason(&run(lv14.clone()), "missing_scenario_input:enemy_level");
+
+    let mut too_high = lv14.clone();
+    too_high.scenario.enemy_level = Some(73);
+    assert_reason(&run(too_high), "enemy_above_level_limit");
+
+    // Baseline without Drenched (expired at t = 2.0s).
+    lv14.scenario.enemy_level = Some(72);
+    let mut expired = lv14.clone();
+    set_var(&mut expired, Drenched, 2.0);
+    let base = checked(run(expired));
+    approx(base.skill_use["drenched_duration_seconds"], 2.0);
+    approx(base.skill_use["drenched_freeze_more_pct"], 0.0);
+    approx(base.skill_use["drenched_shock_more_pct"], 0.0);
+    approx(base.metrics[&FreezeBuildup], 100.0);
+
+    // Active Drenched at 0% quality: +25% more freeze buildup, +50% more shock chance.
+    let active = checked(run(lv14.clone()));
+    approx(active.skill_use["drenched_freeze_more_pct"], 25.0);
+    approx(active.skill_use["drenched_shock_more_pct"], 50.0);
+    approx(active.metrics[&FreezeBuildup], 125.0);
+    approx(
+        active.metrics[&ShockChance],
+        base.metrics[&ShockChance] * 1.5,
+    );
+
+    // 20% quality adds `active_skill_drenched_magnitude_+%_final = 20` -> 30% freeze, 60% shock.
+    let mut q20 = lv14;
+    q20.active_buff_qualities.push((storm.into(), 20));
+    let active_q20 = checked(run(q20));
+    approx(active_q20.skill_use["drenched_freeze_more_pct"], 30.0);
+    approx(active_q20.skill_use["drenched_shock_more_pct"], 60.0);
+    approx(active_q20.metrics[&FreezeBuildup], 130.0);
+    approx(
+        active_q20.metrics[&ShockChance],
+        base.metrics[&ShockChance] * 1.6,
+    );
+
+    // Level 20 Thunderstorm has level cap = 0 (unrestricted) and works at high enemy levels.
+    let mut lv20 = missing_src;
+    lv20.active_buffs.push(level_20(storm));
+    lv20.scenario.enemy_level = Some(82);
+    let active_lv20 = checked(run(lv20));
+    approx(active_lv20.metrics[&FreezeBuildup], 125.0);
+    assert!(active_lv20.relevant_vars.contains(&Drenched));
+}
+
+#[test]
+fn support_gem_family_mutual_exclusivity_fails_closed() {
+    let run = |b| pack_eval(b, &[SkillDuration, MainHandAvgHit]);
+
+    // Main skill: two ProlongedDuration supports cannot stack.
+    let mut one = skill("SparkPlayer", 20);
+    link_main_support(&mut one, "ProlongedDurationSupportPlayer");
+    let r_one = checked(run(one.clone()));
+
+    let mut two = one;
+    link_main_support(&mut two, "ProlongedDurationSupportPlayerTwo");
+    let r_two = run(two);
+    assert_reason(&r_two, "duplicate_support_family");
+    approx(r_two.metrics[&SkillDuration], r_one.metrics[&SkillDuration]);
+
+    // Active buff: two supports sharing `ProlongedDuration` fail closed without stacking.
+    let mut buff_one = fire_spell();
+    buff_one.active_buffs.push(level_20("FreezingMarkPlayer"));
+    link_buff(
+        &mut buff_one,
+        "FreezingMarkPlayer",
+        "ProlongedDurationSupportPlayer",
+    );
+    let rb_one = checked(run(buff_one.clone()));
+
+    let mut buff_two = buff_one;
+    link_buff(
+        &mut buff_two,
+        "FreezingMarkPlayer",
+        "ProlongedDurationSupportPlayerTwo",
+    );
+    let rb_two = run(buff_two);
+    assert_reason(&rb_two, "duplicate_support_family");
+    approx(
+        rb_two.buff_stats["FreezingMarkPlayer"]["duration_seconds"],
+        rb_one.buff_stats["FreezingMarkPlayer"]["duration_seconds"],
+    );
 }

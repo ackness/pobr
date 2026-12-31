@@ -1213,8 +1213,27 @@ pub fn import_wegame_json(
             packets,
             anoints,
         )?;
+        let jewel_unique_name = (jewel_unique == Some(true))
+            .then(|| {
+                let display = clean_wegame_text(str_field(jewel, "display_name"));
+                let name = clean_wegame_text(str_field(jewel, "name"));
+                [display, name]
+                    .into_iter()
+                    .find(|s| !s.is_empty() && pack.jewel_limits.contains_key(s.as_str()))
+            })
+            .flatten();
         for packet in &mut *packets {
             packet.provenance.unique = jewel_unique;
+            if packet.provenance.entity_id.is_empty()
+                && let Some(base) = jewel_base
+            {
+                packet.provenance.entity_id = base.id.clone();
+            }
+            if packet.provenance.unique_name.is_none()
+                && let Some(name) = &jewel_unique_name
+            {
+                packet.provenance.unique_name = Some(name.clone().into_boxed_str());
+            }
         }
         if base_radius.is_some() {
             grants.finish(

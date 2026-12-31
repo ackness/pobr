@@ -1427,6 +1427,64 @@ fn is_grand_spectrum(p: &SourcePacket, pack: &GamePack) -> bool {
         })
 }
 
+fn shares_gem_family(
+    a: &crate::pack::SkillStatSetRecord,
+    b: &crate::pack::SkillStatSetRecord,
+) -> bool {
+    a.gem_families
+        .iter()
+        .any(|f| b.gem_families.iter().any(|g| g == f))
+}
+
+fn jewel_limit_buckets<'a>(pack: &'a GamePack, pkts: &[SourcePacket]) -> BTreeMap<&'a str, u8> {
+    let mut buckets = BTreeMap::<&'a str, u8>::new();
+    if pack.jewel_limits.is_empty() {
+        return buckets;
+    }
+    let mut record = |key: &str| {
+        if let Some((rule_key, rule)) = pack.jewel_limits.get_key_value(key) {
+            let bucket = rule.group.as_deref().unwrap_or(rule_key.as_str());
+            buckets
+                .entry(bucket)
+                .and_modify(|lim| *lim = (*lim).min(rule.limit))
+                .or_insert(rule.limit);
+        }
+    };
+    for p in pkts {
+        if !p.provenance.entity_id.is_empty() {
+            record(&p.provenance.entity_id);
+        }
+        if let Some(name) = p.provenance.unique_name.as_deref() {
+            record(name);
+        }
+        if let Some(raw) = p.provenance.raw_text.as_deref() {
+            for line in raw
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty() && !l.starts_with("Rarity:"))
+                .take(2)
+            {
+                record(line);
+            }
+        }
+        for s in &p.slots {
+            record(&s.stat_id);
+        }
+        if p.provenance.unique != Some(false) {
+            if is_grand_spectrum(p, pack) {
+                record("Grand Spectrum");
+            }
+            if p.slots.iter().any(|s| s.stat_id == gems::SPECIFIC_SKILL) {
+                record("Prism of Belief");
+            }
+            if p.slots.iter().any(|s| s.stat_id == VOICES) {
+                record("Voices");
+            }
+        }
+    }
+    buckets
+}
+
 fn is_voices_socket(node: &crate::pack::PassiveNodeRecord) -> bool {
     node.is_jewel_socket && node.id.starts_with("voices_jewel_slot")
 }
@@ -2064,6 +2122,7 @@ impl<'a> ResolveCtx<'a> {
             None,
         );
         let mut spectra = 0;
+        let mut jewel_counts = BTreeMap::<&str, usize>::new();
         for (gid, mut pkts) in std::mem::take(&mut self.out.socketed_jewels) {
             if !active.contains(&gid) {
                 continue;
@@ -2075,6 +2134,26 @@ impl<'a> ResolveCtx<'a> {
                     false
                 }
             });
+            let buckets = jewel_limit_buckets(pack, &pkts);
+            let mut exceeded = false;
+            for (bucket, limit) in &buckets {
+                let count = jewel_counts.get(bucket).copied().unwrap_or(0);
+                if count >= usize::from(*limit) {
+                    self.unsup.log(
+                        format!("socket_jewel:{gid}"),
+                        *bucket,
+                        f64::from(*limit),
+                        "jewel_limit_exceeded",
+                    );
+                    exceeded = true;
+                }
+            }
+            if exceeded {
+                continue;
+            }
+            for bucket in buckets.keys() {
+                *jewel_counts.entry(bucket).or_default() += 1;
+            }
             if !sinister(gid) {
                 let (_, n) = strip_stat_sum(&mut pkts, VOICES);
                 self.out.resolved_slots += n;
@@ -2664,7 +2743,7 @@ impl<'a> ResolveCtx<'a> {
                     .sum()
             }) {
                 let n = slots.len();
-                slots.retain(|s| !effect.params().0.contains(&s.stat_id.as_str()));
+                slots.retain(|s| !effect.owns_stat(&s.stat_id));
                 out.resolved_slots += n - slots.len();
                 out.skill_debuff = Some(effect);
             }
@@ -3030,6 +3109,7 @@ impl<'a> ResolveCtx<'a> {
                     || (level == 1 && pack.skill_level_slice(id, 0).is_empty()))
         };
         let (mut resolved_sets, mut seen) = (Vec::new(), BTreeSet::new());
+        let mut seen_families = BTreeSet::<&str>::new();
         for (idx, sid) in out.linked_supports.clone().into_iter().enumerate() {
             let Some(set) = pack.primary_skill_set(&sid) else {
                 if seen.insert(sid.clone()) {
@@ -3051,6 +3131,15 @@ impl<'a> ResolveCtx<'a> {
                 fl(u, idx, &sid, f64::from(lv), "unknown_support_level");
                 continue;
             }
+            if set
+                .gem_families
+                .iter()
+                .any(|f| seen_families.contains(f.as_str()))
+            {
+                fl(u, idx, &sid, 0.0, "duplicate_support_family");
+                continue;
+            }
+            seen_families.extend(set.gem_families.iter().map(String::as_str));
             let rec = level.map_or_else(
                 || pack.skill_level_slice(&sid, 0).first(),
                 |lv| pack.find_skill_level(&sid, 0, lv),
@@ -3085,7 +3174,17 @@ impl<'a> ResolveCtx<'a> {
                 Some(s) if !seen.insert(s.effect_id.clone()) => {
                     fc(u, idx, &sup.id, &s.effect_id, "duplicate_linked_support");
                 }
-                Some(s) => pack_sups.push((idx, sup, s)),
+                Some(s)
+                    if s.gem_families
+                        .iter()
+                        .any(|f| seen_families.contains(f.as_str())) =>
+                {
+                    fc(u, idx, &sup.id, &s.effect_id, "duplicate_support_family");
+                }
+                Some(s) => {
+                    seen_families.extend(s.gem_families.iter().map(String::as_str));
+                    pack_sups.push((idx, sup, s));
+                }
             }
         }
         let all_sets: Vec<_> = resolved_sets
@@ -3320,7 +3419,7 @@ impl<'a> ResolveCtx<'a> {
 
     fn buff_links(&mut self) -> BTreeMap<&'a str, BuffLinks<'a>> {
         let pack = self.pack;
-        let mut links = BTreeMap::<&str, BTreeMap<&str, _>>::new();
+        let mut links = BTreeMap::<&str, BuffLinks<'a>>::new();
         for (bf, sup) in &self.out.active_buff_supports {
             let reason = match (pack.primary_skill_set(bf), pack.primary_skill_set(sup)) {
                 (_, None) => "unknown_buff_support",
@@ -3329,10 +3428,17 @@ impl<'a> ResolveCtx<'a> {
                 _ if !self.out.active_buffs.iter().any(|(id, _)| id == bf) => "orphan_buff_support",
                 (Some(buff), Some(support)) => {
                     let group = links.entry(&buff.effect_id).or_default();
-                    if group.insert(&support.effect_id, support).is_none() {
+                    if group.contains_key(support.effect_id.as_str()) {
+                        "duplicate_linked_support"
+                    } else if group
+                        .values()
+                        .any(|existing| shares_gem_family(existing, support))
+                    {
+                        "duplicate_support_family"
+                    } else {
+                        group.insert(&support.effect_id, support);
                         continue;
                     }
-                    "duplicate_linked_support"
                 }
             };
             self.unsup

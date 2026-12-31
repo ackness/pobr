@@ -31,26 +31,35 @@ impl<'a> Graph<'a> {
 
     pub fn new(session: &'a Session, scope: TreeScope) -> Result<Self, String> {
         let pack = session.pack().ok_or("tree planning requires a game pack")?;
-        // Packs with an official tree can also contain unplaced definitions
-        // (e.g. unfinished ascendancy branches) that the editor cannot show.
+        let build = session.build();
+        let allocated: Nodes = build.allocated_passives.iter().copied().collect();
         let positioned = pack.passives.iter().any(|n| n.pos.is_some());
         let asc = pack
             .passives
             .iter()
             .find(|n| Some(n.graph_id) == scope.ascendancy_start)
             .and_then(|n| n.ascendancy.as_ref());
+        let unlock_asc = asc
+            .map(String::as_str)
+            .or_else(|| crate::active_ascendancy(pack, build));
         let nodes: BTreeMap<_, _> = pack
             .passives
             .iter()
             .filter(|n| {
+                let is_allocated = allocated.contains(&n.graph_id);
                 (!positioned || n.pos.is_some())
                     && !n.id.starts_with("QuestFlagRewardPassive")
                     && !n.name.starts_with("[DNT")
                     && (n.ascendancy.is_none() || n.ascendancy.as_ref() == asc)
+                    && (is_allocated
+                        || (!n.is_blighted
+                            && crate::unlock_constraint_satisfied(n, unlock_asc, &allocated)
+                            && !crate::multiple_choice_conflict(pack, n, &allocated)))
                     // Statless mastery markers can link several clusters in the client graph.
                     // Keep real starts and ascendancy routing nodes out of this filter.
                     && ((scope.class_starts.contains(&n.graph_id)
-                        && !pobr_core::is_decorative_mastery_passive(n))
+                        && (pack.classes.values().any(|c| c.start_node == Some(n.graph_id))
+                            || !pobr_core::is_decorative_mastery_passive(n)))
                         || (!n.name.trim().is_empty()
                             && (n.ascendancy.is_some() || Self::allocatable(n))))
             })
@@ -83,7 +92,6 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        let build = session.build();
         let mut protected = scope.protected_ids;
         protected.extend(occupied(&build.socketed_jewels));
         protected.extend(occupied(&build.socketed_jewel_anoints));
@@ -96,7 +104,7 @@ impl<'a> Graph<'a> {
             protected,
             exclusive: scope.weapon_sets.iter().flatten().copied().collect(),
             sets: scope.weapon_sets,
-            allocated: build.allocated_passives.iter().copied().collect(),
+            allocated,
         })
     }
 
@@ -163,7 +171,18 @@ impl<'a> Graph<'a> {
                 }
             }
         }
-        paths.retain(|id, _| !allocated.contains(id) && Self::allocatable(self.nodes[id]));
+        let chosen_parents: Nodes = allocated
+            .iter()
+            .filter_map(|id| self.nodes.get(id)?.multiple_choice_parent)
+            .collect();
+        paths.retain(|id, _| {
+            let node = self.nodes[id];
+            !allocated.contains(id)
+                && Self::allocatable(node)
+                && node
+                    .multiple_choice_parent
+                    .is_none_or(|p| !chosen_parents.contains(&p))
+        });
         paths
     }
 

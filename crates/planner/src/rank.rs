@@ -127,12 +127,23 @@ pub fn rank_passives(
     metric: MetricId,
     top_k: usize,
 ) -> CandidatePlanReport {
-    let allocated = &session.build().allocated_passives;
+    let build = session.build();
+    let allocated: std::collections::BTreeSet<u32> =
+        build.allocated_passives.iter().copied().collect();
+    let pack = session.pack();
+    let active_asc = pack.and_then(|p| crate::active_ascendancy(p, build));
     let mut seen = std::collections::BTreeSet::new();
     let candidates: Vec<(String, Vec<BuildPatch>)> = candidate_graph_ids
         .iter()
         .copied()
-        .filter(|id| !allocated.contains(id) && seen.insert(*id))
+        .filter(|id| {
+            !allocated.contains(id)
+                && seen.insert(*id)
+                && pack.and_then(|p| p.passive(*id)).is_none_or(|node| {
+                    crate::unlock_constraint_satisfied(node, active_asc, &allocated)
+                        && !crate::multiple_choice_conflict(pack.unwrap(), node, &allocated)
+                })
+        })
         .map(|graph_id| {
             (
                 graph_id.to_string(),

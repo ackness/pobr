@@ -478,6 +478,9 @@ fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
                 base_id: None,
                 colour: 0,
                 allowed: vec![],
+                gem_families: vec![],
+                is_lineage: false,
+                uncraftable_gem: false,
             },
         }],
     };

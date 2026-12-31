@@ -518,6 +518,9 @@ impl StageOutputs {
         for &cond in &self.resolved.buff_conds {
             record_cond(cond, &mut conds, &mut vars);
         }
+        if let Some(super::buffs::debuff::Debuff::Drenched(_)) = build.skill_debuff {
+            vars.insert(V::SecondsSinceDrenched);
+        }
         for &var in &self.resolved.buff_vars {
             record_var(var, &mut conds, &mut vars);
         }

@@ -446,19 +446,46 @@ export interface CatalogQuery {
   limit?: number;
 }
 
+export interface PassiveUnlockConstraint {
+  ascendancy?: string;
+  nodes?: number[];
+}
+
 export interface CatalogItem {
   id: string;
   name: string;
   kind: CatalogKind;
   tags?: string[];
   detail:
-    | { kind: "skill"; base_id?: string; colour?: number; allowed?: string[] }
-    | { kind: "passive"; graph_id: number; stats?: [string, number][] }
+    | {
+        kind: "skill";
+        base_id?: string;
+        colour?: number;
+        allowed?: string[];
+        gem_families?: string[];
+        is_lineage?: boolean;
+        uncraftable_gem?: boolean;
+      }
+    | {
+        kind: "passive";
+        graph_id: number;
+        stats?: [string, number][];
+        unlock_constraint?: PassiveUnlockConstraint;
+        is_blighted?: boolean;
+        is_free?: boolean;
+        granted_passive_points?: number;
+        weapon_passive_points?: number;
+      }
     | {
         kind: "base";
         drop_level: number;
         weapon_dps?: [number, number, number, number];
         armour?: [number, number, number, number];
+        max_sockets?: number;
+        req_str?: number;
+        req_dex?: number;
+        req_int?: number;
+        granted_skills?: string[];
       };
 }
 
@@ -495,6 +522,9 @@ export interface SkillDetailReport {
   name: string;
   is_support: boolean;
   support_colour: number;
+  gem_families?: string[];
+  is_lineage?: boolean;
+  uncraftable_gem?: boolean;
   gem_tags?: string[];
   skill_types?: string[];
   allowed_skill_types?: string[];

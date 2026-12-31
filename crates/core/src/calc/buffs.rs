@@ -345,7 +345,7 @@ impl BuffInput {
                     local.details.push((name, *v));
                     return false;
                 }
-                !d.params().0.contains(id)
+                !d.owns_stat(id)
             });
         }
         // Native skill modifiers (including quality) have the same scope as linked ones.
@@ -542,6 +542,9 @@ impl BuffInput {
             Some(debuff::Debuff::Rod(_)) => {
                 vars.insert(V::SecondsSinceRodAttached);
             }
+            Some(debuff::Debuff::Drenched(_)) => {
+                vars.insert(V::SecondsSinceDrenched);
+            }
             None => {}
         }
         if let Some(remnants) = &self.remnants {
@@ -563,8 +566,10 @@ impl BuffInput {
                 vars.insert(V::PowerCharges);
             }
         }
-        if let Some(act) = &self.activation {
-            vars.insert(act.relevant_var());
+        if let Some(act) = &self.activation
+            && let Some(var) = act.relevant_var()
+        {
+            vars.insert(var);
         }
         if let Some(cycle) = &self.cycle {
             cycle.relevant_vars(vars);

@@ -78,6 +78,8 @@ pub(crate) struct StatSnapshot {
     pub enemy_distance: Option<f64>,
     pub exposures: [f64; 5],
     pub rod: f64,
+    pub drenched_freeze: f64,
+    pub drenched_shock: f64,
     pub pinnacle: f64,
     pub tempest: f64,
     pub ambrosia: f64,

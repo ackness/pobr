@@ -145,6 +145,9 @@ impl ModView<'_> {
         let mut amount = 100. * self.mult_with_inc(K::Buildup, ctx | tags, extra);
         if kind == T::FREEZE {
             amount *= 1. + self.snap.mark.freeze / 100.;
+            if self.snap.drenched_freeze > 0. {
+                amount *= 1. + self.snap.drenched_freeze / 100.;
+            }
         }
         if kind == T::STUN && self.snap.has_cond(crate::ConditionKey::EnemyDazed) {
             amount *= 1. + 0.5 * self.mult(K::BuffEffect, T::DAZE);
@@ -872,7 +875,10 @@ fn settle_poison(
 fn settle_shock(acx: &AilmentCtx<'_>, shk_ctx: TagMask) -> (f64, f64, f64) {
     let c = &acx.snap.constants;
     let shock = acx.effect_pair(shk_ctx);
-    let shock_terms = acx.chance_terms(shk_ctx);
+    let mut shock_terms = acx.chance_terms(shk_ctx);
+    if acx.snap.drenched_shock > 0. {
+        shock_terms.2 *= 1. + acx.snap.drenched_shock / 100.;
+    }
     let cannot_shock = acx.blocked(shk_ctx);
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
     let shock_duration = acx.duration(TagMask::SHOCK, c.base_shock_duration);

@@ -708,7 +708,7 @@ impl super::ModView<'_> {
             .sum();
         let base = 100. + hand.crit_mult;
         let (flat, inc, more, ..) = self.agg(K::CritMult, ctx);
-        let bonus = (base + flat) * (1. + (inc + extra) / 100.) * more;
+        let bonus = (base + flat) * (1. + (inc + extra) / 100.) * more + s.mark.crit_mult;
         (hit, excess_crit_pct, 1. + bonus.max(0.) / 100.)
     }
 

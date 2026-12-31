@@ -28,6 +28,11 @@ impl TreeScope {
     ) -> Result<Self, String> {
         let pack = session.pack().ok_or("tree planning requires a game pack")?;
         let mut class_starts = Nodes::new();
+        for class in pack.classes.values() {
+            if let Some(gid) = class.start_node {
+                class_starts.insert(gid);
+            }
+        }
         let mut by_marker = BTreeMap::<&str, u32>::new();
         for node in &pack.passives {
             if pobr_core::is_class_start_passive(node) {
@@ -36,16 +41,24 @@ impl TreeScope {
             }
         }
         let build = session.build();
-        let marker = match build.class_name.trim().to_ascii_lowercase().as_str() {
-            "marauder" | "warrior" => Some("MARAUDER"),
-            "witch" | "sorceress" => Some("WITCH"),
-            "ranger" | "huntress" => Some("RANGER"),
-            "duelist" | "mercenary" => Some("DUELIST"),
-            "shadow" | "monk" => Some("SIX"),
-            "templar" | "druid" => Some("TEMPLAR"),
-            _ => None,
-        };
-        let start_node = marker.and_then(|key| by_marker.get(key).copied());
+        let class_key = build.class_name.trim();
+        let start_node = pack
+            .classes
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(class_key))
+            .and_then(|(_, class)| class.start_node)
+            .or_else(|| {
+                let marker = match class_key.to_ascii_lowercase().as_str() {
+                    "marauder" | "warrior" => Some("MARAUDER"),
+                    "witch" | "sorceress" => Some("WITCH"),
+                    "ranger" | "huntress" => Some("RANGER"),
+                    "duelist" | "mercenary" => Some("DUELIST"),
+                    "shadow" | "monk" => Some("SIX"),
+                    "templar" | "druid" => Some("TEMPLAR"),
+                    _ => None,
+                };
+                marker.and_then(|key| by_marker.get(key).copied())
+            });
 
         let positioned = pack.passives.iter().any(|n| n.pos.is_some());
         let is_valid_asc_node = |n: &pobr_core::PassiveNodeRecord| {

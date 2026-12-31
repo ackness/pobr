@@ -1019,4 +1019,414 @@ mod tree {
         let dnt_scope = TreeScope::infer_from_session(&s_dnt, None).unwrap();
         assert_eq!(dnt_scope.ascendancy_start, None);
     }
+
+    #[test]
+    fn rev7_planner_adaptation_covers_families_constraints_classes_catalog_and_dossier() {
+        use pobr_core::pack_domains::{ClassRecord, UnlockConstraint};
+        use pobr_planner::{
+            CatalogItemDetail, CatalogKind, CatalogQuery, SupportCandidate, TargetRef,
+            diagnose_build, rank_passives, rank_supports, search_catalog, skill_detail,
+        };
+
+        // --- 1. Synthetic pack checks: pack.classes start_node, is_blighted exclusion,
+        //        multi-node ALL unlock_constraint, and multiple_choice_parent exclusivity. ---
+        let mut synth = (*sample_pack()).clone();
+        synth.passives = [
+            (1u32, "CUSTOM_START", vec![2, 3, 4, 5, 6], 0),
+            (2, "Prereq A", vec![1, 3], 10),
+            (3, "Prereq B", vec![1, 2, 4], 10),
+            (4, "Gated Notable", vec![3], 200),
+            (5, "Anoint Notable", vec![1], 300),
+            (6, "Choice Alpha", vec![1, 7], 40),
+            (7, "Choice Beta", vec![6], 80),
+        ]
+        .into_iter()
+        .map(|(graph_id, name, connections, life)| PassiveNodeRecord {
+            graph_id,
+            id: format!("n{graph_id}"),
+            name: name.into(),
+            is_keystone: false,
+            is_notable: matches!(graph_id, 4..=7),
+            is_jewel_socket: false,
+            is_attribute: false,
+            is_quest_reward: false,
+            ascendancy: None,
+            unlock_constraint: (graph_id == 4).then(|| UnlockConstraint {
+                ascendancy: None,
+                nodes: vec![2, 3],
+            }),
+            is_blighted: graph_id == 5,
+            is_free: false,
+            multiple_choice_parent: matches!(graph_id, 6 | 7).then_some(99),
+            granted_passive_points: 0,
+            weapon_passive_points: 0,
+            connections,
+            stats: if life > 0 {
+                vec![("base_maximum_life".into(), life)]
+            } else {
+                vec![]
+            },
+            pos: Some((graph_id as i32 * 10, 0)),
+        })
+        .collect();
+        synth.classes.insert(
+            "Druid".into(),
+            ClassRecord {
+                base_str: 11,
+                base_dex: 7,
+                base_int: 11,
+                start_node: Some(1),
+                ascendancies: vec!["Druid1".into()],
+            },
+        );
+        synth.sort_for_lookup();
+        let synth = Arc::new(synth);
+
+        // TreeScope consults pack.classes first even when start node name is not a legacy marker.
+        let mut b = BuildSpec {
+            class_name: "Druid".into(),
+            allocated_passives: vec![2, 6],
+            ..Default::default()
+        };
+        let sess = Session::open_with_pack(b.clone(), Arc::clone(&synth)).unwrap();
+        let scope = TreeScope::infer_from_session(&sess, None).unwrap();
+        assert_eq!(scope.start_node, Some(1));
+        assert!(scope.class_starts.contains(&1));
+
+        // Main-tree BFS excludes unallocated blighted node 5, unsatisfied multi-prereq node 4
+        // (only prereq 2 allocated, missing 3), and conflicting sibling 7 (sibling 6 allocated).
+        let TreeResult::Paths { paths, .. } = plan_tree(
+            &sess,
+            TreeRequest {
+                scope: scope.clone(),
+                action: TreeAction::Paths,
+            },
+        )
+        .unwrap() else {
+            panic!("expected Paths");
+        };
+        assert!(paths.contains_key(&3));
+        assert!(!paths.contains_key(&4), "4 requires ALL of [2, 3]");
+        assert!(!paths.contains_key(&5), "5 is is_blighted");
+        assert!(
+            !paths.contains_key(&7),
+            "7 conflicts with allocated sibling 6"
+        );
+
+        // rank_passives enforces unlock_constraint and multiple_choice_parent too.
+        let rp = rank_passives(&sess, &[3, 4, 7], LIFE, 5);
+        assert_eq!(
+            rp.ranked.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["3"]
+        );
+
+        // Allocating BOTH prerequisites (2 and 3) unlocks node 4 in both BFS and rank_passives.
+        b.allocated_passives.push(3);
+        let sess_unlocked = Session::open_with_pack(b, Arc::clone(&synth)).unwrap();
+        let TreeResult::Paths { paths: p2, .. } = plan_tree(
+            &sess_unlocked,
+            TreeRequest {
+                scope,
+                action: TreeAction::Paths,
+            },
+        )
+        .unwrap() else {
+            panic!("expected Paths");
+        };
+        assert!(p2.contains_key(&4));
+        let rp2 = rank_passives(&sess_unlocked, &[4, 7], LIFE, 5);
+        assert_eq!(
+            rp2.ranked.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+            vec!["4"]
+        );
+
+        // --- 2. Real data/1.0.1.2.2-7 pack verification ---
+        let pack_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../web/public/data/game-pack.json");
+        let bytes = std::fs::read(&pack_path).expect("rev7 game-pack.json");
+        let pack = Arc::new(GamePack::from_json_slice(&bytes).expect("valid game-pack"));
+
+        // 2a. TreeScope::infer_from_session resolves real class start nodes from pack.classes.
+        let druid_sess = Session::open_with_pack(
+            BuildSpec {
+                class_name: "Druid".into(),
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let druid_scope = TreeScope::infer_from_session(&druid_sess, None).unwrap();
+        assert_eq!(druid_scope.start_node, pack.classes["Druid"].start_node);
+
+        // 2b. rank_supports excludes candidate supports sharing gem_families with linked supports.
+        let spark_sess = Session::open_with_pack(
+            BuildSpec {
+                skill_level: Some(("SparkPlayer".into(), 20)),
+                linked_supports: vec!["ProlongedDurationSupportPlayer".into()],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let sup_plan = rank_supports(
+            &spark_sess,
+            &[
+                SupportCandidate::Gem {
+                    gem: "ProlongedDurationSupportPlayerTwo".into(),
+                    buffs: vec![],
+                },
+                SupportCandidate::Gem {
+                    gem: "SupportControlledDestructionPlayer".into(),
+                    buffs: vec![],
+                },
+            ],
+            MetricId::CombinedDps,
+            5,
+        );
+        assert!(
+            sup_plan
+                .ranked
+                .iter()
+                .chain(&sup_plan.incomplete)
+                .all(|c| c.id != "ProlongedDurationSupportPlayerTwo")
+        );
+        assert!(
+            sup_plan
+                .ranked
+                .iter()
+                .any(|c| c.id == "SupportControlledDestructionPlayer")
+        );
+
+        // 2c. Real multi-node unlock_constraint (22247 Vial of Tainted Blood requires BOTH 6475 and 8827).
+        let one_prereq = Session::open_with_pack(
+            BuildSpec {
+                allocated_passives: vec![6475],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        assert!(
+            rank_passives(&one_prereq, &[22247], LIFE, 5)
+                .ranked
+                .is_empty()
+        );
+        let both_prereqs = Session::open_with_pack(
+            BuildSpec {
+                allocated_passives: vec![6475, 8827],
+                ..Default::default()
+            },
+            Arc::clone(&pack),
+        )
+        .unwrap();
+        let unlocked_vial = rank_passives(&both_prereqs, &[22247], LIFE, 5);
+        assert!(
+            unlocked_vial
+                .ranked
+                .iter()
+                .chain(&unlocked_vial.incomplete)
+                .any(|c| c.id == "22247")
+        );
+
+        // 2d. Catalog & skill_detail expose rev7 metadata and filter hidden bases.
+        let sup_page = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Supports,
+            &CatalogQuery {
+                query: "ArbitersReachWardPlayer".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(sup_page.items.len(), 1);
+        let CatalogItemDetail::Skill {
+            gem_families,
+            is_lineage,
+            uncraftable_gem,
+            ..
+        } = &sup_page.items[0].detail
+        else {
+            panic!("expected Skill detail");
+        };
+        assert_eq!(gem_families, &["ArbitersReach"]);
+        assert!(*is_lineage);
+        assert!(*uncraftable_gem);
+
+        let det = skill_detail(&pack, None, "ArbitersReachWardPlayer", 0, &[]).unwrap();
+        assert_eq!(det.gem_families, vec!["ArbitersReach"]);
+        assert!(det.is_lineage);
+        assert!(det.uncraftable_gem);
+
+        // Passives catalog exposes anoint_only / free tags, unlock_constraint, and point grants.
+        let anoint_page = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Passives,
+            &CatalogQuery {
+                query: "Kaom's Blessing".into(),
+                tags: vec!["anoint_only".into()],
+                ..Default::default()
+            },
+        );
+        assert!(anoint_page.total >= 1);
+        assert!(matches!(
+            anoint_page.items[0].detail,
+            CatalogItemDetail::Passive {
+                is_blighted: true,
+                ..
+            }
+        ));
+
+        let free_page = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Passives,
+            &CatalogQuery {
+                query: "Sanguimancy".into(),
+                tags: vec!["free".into()],
+                ..Default::default()
+            },
+        );
+        assert!(free_page.total >= 1);
+        assert!(matches!(
+            free_page.items[0].detail,
+            CatalogItemDetail::Passive { is_free: true, .. }
+        ));
+
+        let wp_page = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Passives,
+            &CatalogQuery {
+                query: "Weapon Master".into(),
+                ..Default::default()
+            },
+        );
+        assert!(wp_page.items.iter().any(|it| matches!(
+            it.detail,
+            CatalogItemDetail::Passive {
+                granted_passive_points: -100,
+                weapon_passive_points: 100,
+                ..
+            }
+        )));
+
+        // Bases catalog excludes hidden bases while exposing max_sockets, reqs, granted_skills.
+        let hidden_page = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Bases,
+            &CatalogQuery {
+                query: "Veridical Chain".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hidden_page.total, 0);
+        assert!(
+            pack.base_item("Metadata/Items/Amulets/FourAmuletUnique1")
+                .is_some()
+        );
+
+        let sceptre_page = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Bases,
+            &CatalogQuery {
+                query: "Wrath Sceptre".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(sceptre_page.total, 1);
+        let CatalogItemDetail::Base {
+            max_sockets,
+            req_dex,
+            granted_skills,
+            ..
+        } = &sceptre_page.items[0].detail
+        else {
+            panic!("expected Base detail");
+        };
+        assert_eq!(*max_sockets, 1);
+        assert_eq!(*req_dex, 87);
+        assert_eq!(granted_skills, &["FulminationPlayer"]);
+
+        // 2e. diagnose_build reports all 4 new actionable findings.
+        let mc_nodes: Vec<u32> = pack
+            .passives
+            .iter()
+            .filter(|n| n.multiple_choice_parent == Some(16433))
+            .map(|n| n.graph_id)
+            .collect();
+        assert_eq!(mc_nodes.len(), 2);
+
+        let bad_build = BuildSpec {
+            skill_level: Some(("BoneBlastPlayer".into(), 20)),
+            linked_supports: vec![
+                "ProlongedDurationSupportPlayer".into(),
+                "ProlongedDurationSupportPlayerTwo".into(),
+            ],
+            socketed_supports: vec![
+                "ArbitersReachWardPlayer".into(),
+                "ArbitersReachWardPlayer".into(),
+            ],
+            allocated_passives: vec![3544, mc_nodes[0], mc_nodes[1]],
+            active_buffs: vec![("ArcticArmourPlayer".into(), 20)],
+            ..Default::default()
+        };
+        let diag_sess = Session::open_with_pack(bad_build.clone(), Arc::clone(&pack)).unwrap();
+        let diag = diagnose_build(&diag_sess, None, None, false);
+        assert!(
+            diag.findings
+                .iter()
+                .any(|f| f.code == "duplicate_support_family")
+        );
+        assert!(
+            diag.findings
+                .iter()
+                .any(|f| f.code == "duplicate_lineage_support")
+        );
+        assert!(
+            diag.findings
+                .iter()
+                .any(|f| f.code == "unsatisfied_passive_unlock"
+                    && f.target_ref == TargetRef::Passive { graph_id: 3544 })
+        );
+        assert!(
+            diag.findings
+                .iter()
+                .any(|f| f.code == "conflicting_passive_choice")
+        );
+        assert!(diag.findings.iter().any(|f| {
+            f.code == "missing_skill_granting_base"
+                && f.target_ref
+                    == TargetRef::Skill {
+                        skill_id: "BoneBlastPlayer".into(),
+                        group_id: None,
+                    }
+        }));
+        // Craftable skill ArcticArmourPlayer must NOT trigger missing_skill_granting_base.
+        assert!(!diag.findings.iter().any(|f| {
+            f.code == "missing_skill_granting_base"
+                && f.target_ref
+                    == TargetRef::Skill {
+                        skill_id: "ArcticArmourPlayer".into(),
+                        group_id: None,
+                    }
+        }));
+
+        // Equipping the granting wand clears missing_skill_granting_base for BoneBlastPlayer.
+        let mut with_wand = bad_build;
+        with_wand.equipped_bases.push((
+            SlotKind::WeaponMain,
+            "Metadata/Items/Weapons/OneHandWeapons/Wands/FourWand2".into(),
+        ));
+        let wand_sess = Session::open_with_pack(with_wand, Arc::clone(&pack)).unwrap();
+        let diag2 = diagnose_build(&wand_sess, None, None, false);
+        assert!(
+            !diag2
+                .findings
+                .iter()
+                .any(|f| f.code == "missing_skill_granting_base")
+        );
+    }
 }
