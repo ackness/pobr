@@ -56,7 +56,6 @@ import {
   extractEquippedModifiers,
   summarizeSlotEvaluation,
   TRADE_STAT_FILTER_MAP,
-  type CategoryFilters,
   JEWEL_FAMILY_OPTIONS,
   JEWEL_RADIUS_OPTIONS,
   type CategoryFilters,

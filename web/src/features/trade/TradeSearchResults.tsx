@@ -8,7 +8,7 @@ import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
 import type { DecodedEquipment, PaperSlotId } from "../../engine/presets";
 import type { Candidate } from "../../engine/trade";
 import type { UiBaseItem } from "../../engine/types";
-import { useI18n, type TranslationKey } from "../../i18n";
+import { useI18n } from "../../i18n";
 import {
   bestEvaluationGain,
   formatCurrencyLabel,

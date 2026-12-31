@@ -29,7 +29,7 @@ import {
   summarizeSlotEvaluation,
   type CharacterGoals,
   type SlotEvalReason,
-  type SlotEvalSummary,
+  type SlotEvaluationSummary,
 } from "../trade/tradeHelpers";
 import type { GearSlotDiff } from "./compareDiff";
 
@@ -64,7 +64,7 @@ export interface RankedProposalRaw {
 }
 
 export interface RankedProposal extends RankedProposalRaw {
-  summary: SlotEvalSummary;
+  summary: SlotEvaluationSummary;
   capWarnings: SlotEvalReason[];
   primaryDelta: number | undefined;
   primaryPct: number | undefined;
