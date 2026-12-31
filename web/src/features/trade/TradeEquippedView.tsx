@@ -24,6 +24,7 @@ import {
 import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
+import { RARITY_TEXT } from "../items/ItemPreview";
 import {
   ALL_RESIST_METRICS,
   computeRemovalContribution,
@@ -311,7 +312,7 @@ export function TradeEquippedView({
                           </span>
                           <span
                             className={`text-xs font-semibold truncate ${
-                              item?.rarity === "UNIQUE" ? "text-[var(--rarity-unique)]" : "text-fg"
+                              item ? RARITY_TEXT[item.rarity] : "text-fg"
                             }`}
                           >
                             {title}
@@ -397,7 +398,11 @@ export function TradeEquippedView({
                   onClick={() => onSelectSocket(socketId)}
                   className="min-w-0 flex-1 text-left hover:text-primary transition-colors cursor-pointer"
                 >
-                  <div className="font-semibold text-fg truncate">
+                  <div
+                    className={`font-semibold truncate ${
+                      item ? RARITY_TEXT[item.rarity] : "text-fg"
+                    }`}
+                  >
                     {item ? translateName(item.title) : label}
                   </div>
                   <div className="text-[0.6875rem] text-muted truncate">{label}</div>

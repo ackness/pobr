@@ -4,6 +4,7 @@ import {
   GemIcon,
   ListTreeIcon,
   MinusIcon,
+  PanelRightCloseIcon,
   PlusIcon,
   RouteIcon,
   SparklesIcon,
@@ -62,6 +63,7 @@ interface TreeSidebarProps {
   sideLimit: number;
   sideDefault: number;
   onSideWidthChange: (next: number) => void;
+  onCollapse?: () => void;
   sidebarTab: SidebarTab;
   onTabChange: (tab: SidebarTab) => void;
   metric: MetricId;
@@ -221,6 +223,7 @@ export function TreeSidebar({
   sideLimit,
   sideDefault,
   onSideWidthChange,
+  onCollapse,
   sidebarTab,
   onTabChange,
   metric,
@@ -316,6 +319,16 @@ export function TreeSidebar({
               <span className="truncate">{t(key)}</span>
             </PlainButton>
           ))}
+          {onCollapse ? (
+            <PlainButton
+              title={t("layout.collapseRightSidebar")}
+              aria-label={t("layout.collapseRightSidebar")}
+              onClick={onCollapse}
+              className="hidden min-[35rem]:inline-flex items-center justify-center shrink-0 size-8 rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised cursor-pointer transition-colors"
+            >
+              <PanelRightCloseIcon className="size-3.5" aria-hidden="true" />
+            </PlainButton>
+          ) : null}
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">

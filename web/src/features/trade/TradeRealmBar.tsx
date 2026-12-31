@@ -146,14 +146,14 @@ export function TradeRealmBar({
   const marketUrl = lastSearchUrl || buildOfficialTradeUrl(market.realm, market.league);
 
   return (
-    <div className="surface-card px-[var(--space-panel)] py-3 space-y-2 text-xs">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <RealmSelector variant="inline" league={market.league} />
-        <span className="hidden lg:block h-5 w-px bg-border shrink-0" aria-hidden="true" />
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[16rem]">
+    <div className="@container surface-card px-[var(--space-panel)] py-3 space-y-2 text-xs">
+      <div className="flex flex-wrap @5xl:flex-nowrap items-center justify-between gap-x-3 gap-y-2.5">
+        <RealmSelector variant="inline" league={market.league} className="min-w-0" />
+        <span className="hidden @5xl:block h-5 w-px bg-border shrink-0" aria-hidden="true" />
+        <div className="order-3 @5xl:order-2 flex items-center gap-2 w-full @5xl:w-auto @5xl:flex-1 min-w-0">
           <Input
             aria-label={t("trade.league")}
-            className="flex-1 min-w-36 max-w-60"
+            className="flex-1 min-w-0 max-w-64 @5xl:max-w-56"
             placeholder={t("trade.league")}
             value={market.league}
             onValueChange={market.setLeague}
@@ -168,6 +168,7 @@ export function TradeRealmBar({
           </datalist>
           <Button
             variant="outline"
+            className="shrink-0 whitespace-nowrap"
             disabled={market.loadingLeagues || market.blocked}
             onClick={() => void market.loadLeagues()}
           >
@@ -177,16 +178,16 @@ export function TradeRealmBar({
             />
             {t("trade.leagues")}
           </Button>
-          <a
-            href={marketUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="ml-auto inline-flex items-center gap-1 h-[var(--control-h)] text-primary hover:underline font-medium whitespace-nowrap"
-          >
-            {t("trade.open")}
-            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-          </a>
         </div>
+        <a
+          href={marketUrl}
+          target="_blank"
+          rel="noreferrer"
+          className="order-2 @5xl:order-3 ml-auto inline-flex items-center gap-1 h-[var(--control-h)] text-primary hover:underline font-medium whitespace-nowrap shrink-0"
+        >
+          {t("trade.open")}
+          <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+        </a>
       </div>
       {market.realmError && (
         <p role="alert" className="text-negative">

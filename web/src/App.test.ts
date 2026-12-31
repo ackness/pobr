@@ -212,6 +212,13 @@ if (isMainThread) {
     await pointer("pointerup");
     await settle();
     expect(savedStage(0).build.allocated_passives).toEqual([2]);
+    // Collapsing and expanding the right tree sidebar persists preference and toggles the edge pill.
+    await click(find(`main button[aria-label="${en["layout.collapseRightSidebar"]}"]`));
+    expect(getItem("pobr.treeSideCollapsed.v1")).toBe("true");
+    expect(document.querySelector("main aside")).toBeNull();
+    await click(find(`main button[aria-label="${en["layout.expandRightSidebar"]}"]`));
+    expect(getItem("pobr.treeSideCollapsed.v1")).toBe("false");
+    expect(document.querySelector("main aside")).not.toBeNull();
   } else if (recovery) {
     function blockStorage(method: "getItem" | "setItem", error: DOMException) {
       let blocked = true;
@@ -284,7 +291,14 @@ if (isMainThread) {
     ] as const) {
       await settle("#/calcs");
       await loadCalcs();
-      await clickMain(en[tab]);
+      if (tab === "calcs.tabCoverage") {
+        // Clicking the header coverage badge jumps straight to coverage ledger and clears search.
+        await searchStats("no_such_stat_xyz");
+        await click(find('main button[aria-label*="open coverage ledger"]'));
+        expect(find<HTMLInputElement>(`main input[aria-label="${en["calcs.searchStats"]}"]`).value).toBe("");
+      } else {
+        await clickMain(en[tab]);
+      }
       if (tab === "calcs.attribution") await searchStats("missing_scenario_input");
       else {
         const expectedUnsupported = unsupported.length + 1;
@@ -385,6 +399,11 @@ if (isMainThread) {
     }
     await settle();
     await resize();
+    // Collapsing and expanding the desktop left stats rail persists and toggles the left-edge tab.
+    await click(find(`aside button[aria-label="${en["layout.collapseLeftRail"]}"]`));
+    expect(getItem("pobr.leftRailCollapsed.v1")).toBe("true");
+    await click(find(`button[aria-label="${en["layout.expandLeftRail"]}"]`));
+    expect(getItem("pobr.leftRailCollapsed.v1")).toBe("false");
     const calcs = [...find("aside").querySelectorAll("button")].find((b) => b.textContent.includes(en["nav.calcs"]))!;
     await click(calcs);
     await loadCalcs();

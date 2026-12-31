@@ -3844,6 +3844,32 @@ export const messages = {
     "退出天赋全屏或关闭搜索结果列表",
     "退出天賦全螢幕或關閉搜尋結果列表",
   ],
+  // Polish pass A
+  "layout.collapseLeftRail": [
+    "Collapse left stats rail",
+    "折叠左侧面板",
+    "收合左側面板",
+  ],
+  "layout.expandLeftRail": [
+    "Expand left stats rail",
+    "展开左侧面板",
+    "展開左側面板",
+  ],
+  "layout.collapseRightSidebar": [
+    "Collapse right sidebar",
+    "折叠右侧边栏",
+    "收合右側邊欄",
+  ],
+  "layout.expandRightSidebar": [
+    "Expand right sidebar",
+    "展开右侧边栏",
+    "展開右側邊欄",
+  ],
+  "calcs.jumpToCoverageAria": [
+    "{status}: open coverage ledger",
+    "{status}：查看覆盖率与词缀账本",
+    "{status}：檢視覆蓋率與詞綴帳本",
+  ],
 } satisfies Record<string, [english: string, simplified: string, traditional: string]>;
 
 export type TranslationKey = keyof typeof messages;

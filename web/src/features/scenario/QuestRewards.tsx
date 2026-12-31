@@ -8,17 +8,18 @@ export function QuestRewards() {
   const { build, changeReward } = useBuild();
   const { t } = useI18n();
   const toggles = (ids: typeof fixedRewards | typeof logbookBoons) => (
-    <div className="grid gap-x-5 sm:grid-cols-2 xl:grid-cols-3">
+    <div className="grid gap-x-6 sm:grid-cols-2 xl:grid-cols-3">
       {ids.map((id) => (
-        <label key={id} className="flex items-center justify-between gap-2 border-b border-border/60 py-2 text-xs cursor-pointer">
-          <span>
+        <label key={id} className="flex items-center justify-between gap-3 min-h-[2.75rem] border-b border-border/60 py-2 text-xs cursor-pointer">
+          <span className="flex-1 min-w-0 leading-snug">
             <span className="block font-medium text-fg">{t(`quest.${id}`)}</span>
-            <span className="text-muted">{t(`reward.${id}`)}</span>
+            <span className="block text-muted">{t(`reward.${id}`)}</span>
           </span>
           <Switch
             aria-label={t(`quest.${id}`)}
             checked={readReward(build, id) !== undefined}
             onCheckedChange={(on) => changeReward(id, on ? id : undefined)}
+            className="shrink-0"
           />
         </label>
       ))}

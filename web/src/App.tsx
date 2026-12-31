@@ -1,4 +1,5 @@
 import { Component, lazy, useEffect, useRef, useState, type ReactNode } from "react";
+import { PanelLeftOpenIcon } from "lucide-react";
 import { clampWidth, ResizeHandle } from "./components/shared/ResizeHandle";
 import { AsyncPanel } from "./components/ui/AsyncPanel";
 import { Button } from "./components/ui/Button";
@@ -48,6 +49,7 @@ function looksLikeItemText(text: string): boolean {
 }
 
 const LEFT_RAIL_STORAGE_KEY = "pobr.leftRailWidth.v1";
+const LEFT_RAIL_COLLAPSED_KEY = "pobr.leftRailCollapsed.v1";
 const LEFT_RAIL_DEFAULT = 288;
 const LEFT_RAIL_MIN = 220;
 const LEFT_RAIL_MAX = 460;
@@ -77,6 +79,15 @@ function readStoredRailWidth(): number {
   }
 }
 
+function readStoredRailCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(LEFT_RAIL_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 function WorkbenchShell() {
   const { t } = useI18n();
   const {
@@ -97,11 +108,21 @@ function WorkbenchShell() {
   const previousRoute = useRef(activeRoute);
   const [pastedItemText, setPastedItemText] = useState<string | null>(null);
   const [leftRailWidth, setLeftRailWidth] = useState<number>(readStoredRailWidth);
+  const [leftRailCollapsed, setLeftRailCollapsed] = useState<boolean>(readStoredRailCollapsed);
 
   const handleLeftRailWidth = (next: number) => {
     setLeftRailWidth(next);
     try {
       window.localStorage.setItem(LEFT_RAIL_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  };
+
+  const handleLeftRailCollapsed = (next: boolean) => {
+    setLeftRailCollapsed(next);
+    try {
+      window.localStorage.setItem(LEFT_RAIL_COLLAPSED_KEY, String(next));
     } catch {
       // ignore storage quota errors
     }
@@ -182,25 +203,41 @@ function WorkbenchShell() {
         </div>
       )}
 
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row">
+      <div className="flex-1 min-h-0 flex flex-col lg:flex-row relative">
         {!isTreeFullscreen && (
           <>
             <div
-              className="w-full lg:w-[var(--left-rail-w)] lg:shrink-0 lg:h-full min-w-0"
+              className={
+                leftRailCollapsed
+                  ? "w-full min-w-0 lg:hidden"
+                  : "w-full lg:w-[var(--left-rail-w)] lg:shrink-0 lg:h-full min-w-0"
+              }
               style={{ "--left-rail-w": `${leftRailWidth}px` } as React.CSSProperties}
             >
-              <ResultsRail />
+              <ResultsRail onCollapse={() => handleLeftRailCollapsed(true)} />
             </div>
 
-            <ResizeHandle
-              side="left"
-              width={leftRailWidth}
-              min={LEFT_RAIL_MIN}
-              max={LEFT_RAIL_MAX}
-              defaultWidth={LEFT_RAIL_DEFAULT}
-              label={t("layout.resizeLeftRail")}
-              onChange={handleLeftRailWidth}
-            />
+            {!leftRailCollapsed ? (
+              <ResizeHandle
+                side="left"
+                width={leftRailWidth}
+                min={LEFT_RAIL_MIN}
+                max={LEFT_RAIL_MAX}
+                defaultWidth={LEFT_RAIL_DEFAULT}
+                label={t("layout.resizeLeftRail")}
+                onChange={handleLeftRailWidth}
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => handleLeftRailCollapsed(false)}
+                title={t("layout.expandLeftRail")}
+                aria-label={t("layout.expandLeftRail")}
+                className="hidden lg:inline-flex items-center justify-center absolute left-0 top-1/2 -translate-y-1/2 z-30 h-10 w-6 bg-surface/95 hover:bg-surface-raised border border-l-0 border-border hover:border-border-strong rounded-r-app-sm text-muted hover:text-fg shadow-sm backdrop-blur cursor-pointer transition-colors"
+              >
+                <PanelLeftOpenIcon className="size-3.5" aria-hidden="true" />
+              </button>
+            )}
           </>
         )}
 
@@ -247,7 +284,9 @@ const RESET_STORAGE_KEYS = [
   THEME_STORAGE_KEY,
   LOCALE_STORAGE_KEY,
   LEFT_RAIL_STORAGE_KEY,
+  LEFT_RAIL_COLLAPSED_KEY,
   "pobr.treeSideWidth.v1",
+  "pobr.treeSideCollapsed.v1",
   PINNED_METRICS_KEY,
   API_BASE_STORAGE_KEY,
 ];

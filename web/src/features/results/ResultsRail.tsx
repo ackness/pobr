@@ -2,7 +2,7 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 import { Button as Action } from "@ui-sdk/react/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Toggle } from "@ui-sdk/react/toggle";
-import { AlertTriangleIcon, ChevronRightIcon, RefreshCwIcon, StarIcon } from "lucide-react";
+import { AlertTriangleIcon, ChevronRightIcon, PanelLeftCloseIcon, RefreshCwIcon, StarIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
 import { Button } from "../../components/ui/Button";
 import { NativeSelect } from "../../components/ui/Field";
@@ -22,7 +22,23 @@ const POOL_COLORS: Partial<Record<MetricId, string>> = {
   max_mana: "text-[var(--color-mana)]",
 };
 
-function SkillControls() {
+function CollapseRailButton({ onCollapse }: { onCollapse?: () => void }) {
+  const { t } = useI18n();
+  if (!onCollapse) return null;
+  return (
+    <button
+      type="button"
+      onClick={onCollapse}
+      title={t("layout.collapseLeftRail")}
+      aria-label={t("layout.collapseLeftRail")}
+      className="hidden lg:inline-flex items-center justify-center shrink-0 size-5 -my-1 -mr-1 rounded-app-sm text-muted hover:text-fg hover:bg-surface-raised cursor-pointer transition-colors"
+    >
+      <PanelLeftCloseIcon className="size-3.5" aria-hidden="true" />
+    </button>
+  );
+}
+
+function SkillControls({ onCollapse }: { onCollapse?: () => void }) {
   const { t } = useI18n();
   const manifest = useArtManifest();
   const {
@@ -43,8 +59,11 @@ function SkillControls() {
   return (
     <div className="space-y-2.5">
       <div className="space-y-1">
-        <div className="text-[0.6875rem] font-medium text-muted leading-none">
-          {t("results.calcSkillLabel")}
+        <div className="flex items-center justify-between gap-2">
+          <div className="text-[0.6875rem] font-medium text-muted leading-none">
+            {t("results.calcSkillLabel")}
+          </div>
+          <CollapseRailButton onCollapse={onCollapse} />
         </div>
         <div className="flex items-center gap-2">
           {activeSkillSprite ? (
@@ -146,7 +165,7 @@ export function MetricPin({ metric }: { metric: MetricId }) {
   );
 }
 
-export function ResultsRail() {
+export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
   const { t, locale } = useI18n();
   const {
     activeRoute, setActiveRoute, hasContent, build,
@@ -300,7 +319,10 @@ export function ResultsRail() {
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain max-lg:max-h-[60dvh] px-3.5 py-3.5 space-y-3">
           {!hasContent ? (
             <>
-              <div className="hidden lg:block text-xs font-semibold text-fg-subtle">{t("results.title")}</div>
+              <div className="hidden lg:flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-fg-subtle">{t("results.title")}</span>
+                <CollapseRailButton onCollapse={onCollapse} />
+              </div>
               <p className="text-xs text-muted leading-relaxed">{t("results.emptyPrompt")}</p>
               <Action
                 onClick={() => setActiveRoute("build")}
@@ -312,7 +334,7 @@ export function ResultsRail() {
             </>
           ) : (
             <>
-              <SkillControls />
+              <SkillControls onCollapse={onCollapse} />
               {alertCount > 0 && (
                 <Action
                   onClick={() => setActiveRoute("overview")}

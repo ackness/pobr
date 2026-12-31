@@ -474,6 +474,84 @@ describe("catalog index, RPN, and localization", () => {
     expect(localizeStageName("Stage 3", fmt)).toBe("Stage 3");
     expect(localizeStageName("Boss Setup", fmt)).toBe("Boss Setup");
   });
+
+  test("translates Chinese magic flask, charm, and 2-token magic names to EN and zh-TW", () => {
+    const disp: DisplayLocaleMaps = {
+      "zh-CN": {
+        entries: {
+          Potent: "强力的",
+          "of the Plentiful": "丰厚之",
+          "Ultimate Life Flask": "终极生命药剂",
+          Vibrant: "鲜活的",
+          "of the Mixologist": "调剂之",
+          "Golden Charm": "黄金咒符",
+          Concentrated: "浓缩的",
+          "of the Bottomless": "无底之",
+          "Ultimate Mana Flask": "终极魔力药剂",
+        },
+        rare_words: {},
+        monsters: {},
+        support_texts: {},
+        templates: {},
+      },
+      "zh-TW": {
+        entries: {
+          Potent: "強力的",
+          "of the Plentiful": "豐厚之",
+          "Ultimate Life Flask": "終極生命藥劑",
+          Vibrant: "鮮活的",
+          "of the Mixologist": "調劑之",
+          "Golden Charm": "黃金護符",
+          Concentrated: "濃縮的",
+          "of the Bottomless": "無底之",
+          "Ultimate Mana Flask": "終極魔力藥劑",
+        },
+        rare_words: {},
+        monsters: {},
+        support_texts: {},
+        templates: {},
+      },
+    };
+
+    // 3-token Chinese magic titles: zh-CN -> EN
+    expect(translateDisplayName("强力的 丰厚之 终极生命药剂", "en", disp)).toBe(
+      "Potent Ultimate Life Flask of the Plentiful",
+    );
+    expect(translateDisplayName("鲜活的 调剂之 黄金咒符", "en", disp)).toBe(
+      "Vibrant Golden Charm of the Mixologist",
+    );
+    expect(translateDisplayName("浓缩的 无底之 终极魔力药剂", "en", disp)).toBe(
+      "Concentrated Ultimate Mana Flask of the Bottomless",
+    );
+
+    // 3-token Chinese magic titles: zh-CN -> zh-TW pivot & native zh-CN preservation
+    expect(translateDisplayName("强力的 丰厚之 终极生命药剂", "zh-TW", disp)).toBe(
+      "豐厚之強力的終極生命藥劑",
+    );
+    expect(translateDisplayName("鲜活的 调剂之 黄金咒符", "zh-TW", disp)).toBe(
+      "調劑之鮮活的黃金護符",
+    );
+    expect(translateDisplayName("浓缩的 无底之 终极魔力药剂", "zh-TW", disp)).toBe(
+      "無底之濃縮的終極魔力藥劑",
+    );
+    expect(translateDisplayName("强力的 丰厚之 终极生命药剂", "zh-CN", disp)).toBe(
+      "强力的 丰厚之 终极生命药剂",
+    );
+
+    // 2-token Chinese magic titles (suffix + base and prefix + base)
+    expect(translateDisplayName("丰厚之 终极生命药剂", "en", disp)).toBe(
+      "Ultimate Life Flask of the Plentiful",
+    );
+    expect(translateDisplayName("丰厚之 终极生命药剂", "zh-TW", disp)).toBe(
+      "豐厚之終極生命藥劑",
+    );
+    expect(translateDisplayName("强力的 终极生命药剂", "en", disp)).toBe(
+      "Potent Ultimate Life Flask",
+    );
+    expect(translateDisplayName("强力的 终极生命药剂", "zh-TW", disp)).toBe(
+      "強力的終極生命藥劑",
+    );
+  });
 });
 
 test("rune previews use the actual equipment bucket and never a random effect", () => {

@@ -534,8 +534,52 @@ function reversePacksOrder(
     .filter((rev): rev is ReverseDisplayIndex => rev !== null);
 }
 
+const ENGLISH_SUFFIX_RE = /^of\s+/i;
+
+function lookupEntryOrRare(rev: ReverseDisplayIndex, token: string): string | undefined {
+  return rev.entryToEn.get(token) ?? rev.rareWordToEn.get(token);
+}
+
 function lookupRareWord(rev: ReverseDisplayIndex, token: string): string | undefined {
   return rev.rareWordToEn.get(token) ?? rev.entryToEn.get(token);
+}
+
+function assembleSplitChineseTitle(
+  parts: readonly string[],
+  rev: ReverseDisplayIndex,
+): string | null {
+  if (parts.length === 3) {
+    const [t1, t2, t3] = parts;
+    const e1 = t1 ? lookupEntryOrRare(rev, t1) : undefined;
+    const e2 = t2 ? lookupEntryOrRare(rev, t2) : undefined;
+    const e3 = t3 ? lookupEntryOrRare(rev, t3) : undefined;
+    if (!e1 || !e2 || !e3) return null;
+    const s1 = ENGLISH_SUFFIX_RE.test(e1);
+    const s2 = ENGLISH_SUFFIX_RE.test(e2);
+    const s3 = ENGLISH_SUFFIX_RE.test(e3);
+    if (s2 && !s1 && !s3) return `${e1} ${e3} ${e2}`;
+    if (s1 && !s2 && !s3) return `${e2} ${e3} ${e1}`;
+    if (s3 && !s1 && !s2) return `${e1} ${e2} ${e3}`;
+    return `${e1} ${e2} ${e3}`;
+  }
+  if (parts.length === 2) {
+    const [t1, t2] = parts;
+    if (!t1 || !t2) return null;
+    const baseEntry = rev.entryToEn.get(t2);
+    const first = lookupEntryOrRare(rev, t1);
+    if (baseEntry && first && ENGLISH_SUFFIX_RE.test(first)) {
+      return `${baseEntry} ${first}`;
+    }
+    const r1 = rev.rareWordToEn.get(t1);
+    const r2 = rev.rareWordToEn.get(t2);
+    if (r1 && r2) return `${r1} ${r2}`;
+    const preEntry = rev.entryToEn.get(t1);
+    if (preEntry && baseEntry) return `${preEntry} ${baseEntry}`;
+    const e1 = lookupRareWord(rev, t1);
+    const e2 = lookupRareWord(rev, t2);
+    if (e1 && e2) return ENGLISH_SUFFIX_RE.test(e1) ? `${e2} ${e1}` : `${e1} ${e2}`;
+  }
+  return null;
 }
 
 function toCanonicalEnglishName(
@@ -557,14 +601,12 @@ function toCanonicalEnglishName(
     const er = toCanonicalEnglishName(right, packs, preferredSource);
     if (el || er) return `${el ?? left} - ${er ?? right}`;
   }
-  // Space-separated 2-word CJK rare item names (e.g. `乱世 之旋` -> `Entropy Spiral`)
+  // Space-separated 2- or 3-token CJK rare & magic titles (e.g. `乱世 之旋`, `强力的 丰厚之 终极生命药剂`)
   const parts = clean.split(/\s+/);
-  if (parts.length === 2) {
-    const [w1, w2] = parts;
+  if (parts.length === 2 || parts.length === 3) {
     for (const rev of revs) {
-      const e1 = w1 ? lookupRareWord(rev, w1) : undefined;
-      const e2 = w2 ? lookupRareWord(rev, w2) : undefined;
-      if (e1 && e2) return `${e1} ${e2}`;
+      const assembled = assembleSplitChineseTitle(parts, rev);
+      if (assembled) return assembled;
     }
   }
   // Unspaced 2-word CJK rare item names (3-8 CJK chars)
@@ -589,9 +631,8 @@ function isKnownPackDisplayName(clean: string, pack: DisplayLocalePack | null): 
   if (!rev) return false;
   if (rev.entryToEn.has(clean)) return true;
   const parts = clean.split(/\s+/);
-  if (parts.length === 2) {
-    const [w1, w2] = parts;
-    return Boolean(w1 && w2 && lookupRareWord(rev, w1) && lookupRareWord(rev, w2));
+  if (parts.length === 2 || parts.length === 3) {
+    return parts.every((part) => Boolean(part && lookupEntryOrRare(rev, part)));
   }
   return false;
 }

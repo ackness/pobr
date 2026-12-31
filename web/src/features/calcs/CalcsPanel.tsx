@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangleIcon, ArrowUpRightIcon, CheckCircle2Icon } from "lucide-react";
-import { Badge } from "../../components/ui/Badge";
+import { AlertTriangleIcon, ArrowUpRightIcon, CheckCircle2Icon, ChevronRightIcon } from "lucide-react";
+import { BADGE_VARIANT_CLASSES } from "../../components/ui/Badge";
+import { cn } from "../../components/ui/cn";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { coverageCounts, coverageEntries, coverageTone, formatCoverageLabel, type LedgerEntry } from "../../engine/coverage";
@@ -80,6 +81,9 @@ export function CalcsPanel() {
   const counts = coverageCounts(gate);
   const complete = evalReport?.complete && counts.total === 0;
   const CoverageIcon = complete ? CheckCircle2Icon : AlertTriangleIcon;
+  const coverageLabel = formatCoverageLabel(t, complete, counts.unsupported, counts.excluded);
+  const coverageVariant = coverageTone(complete, counts.unsupported, counts.excluded);
+  const onCoverageTab = tab === "coverage";
   const activeStats = evalReport?.active_skill_stats ?? {};
   const q = search.trim().toLowerCase();
 
@@ -126,10 +130,25 @@ export function CalcsPanel() {
     <div className="space-y-5">
       <PanelHeader title={t("calcs.title")} description={t("calcs.desc")}>
         {gate && tab !== "full" && (
-          <Badge variant={coverageTone(complete, counts.unsupported, counts.excluded)}>
-            <CoverageIcon className="size-3.5" aria-hidden="true" />
-            {formatCoverageLabel(t, complete, counts.unsupported, counts.excluded)}
-          </Badge>
+          <button
+            type="button"
+            onClick={() => {
+              setTab("coverage");
+              setCovFilter("all");
+              setSearch("");
+            }}
+            aria-label={t("calcs.jumpToCoverageAria", { status: coverageLabel })}
+            aria-current={onCoverageTab ? "page" : undefined}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-app-sm px-2.5 py-1 text-[0.6875rem] font-medium leading-tight whitespace-nowrap cursor-pointer transition-[filter,border-color,background-color,transform] duration-140 ease-out hover:brightness-110 active:scale-[0.98]",
+              BADGE_VARIANT_CLASSES[coverageVariant],
+              !onCoverageTab && "hover:border-current/60",
+            )}
+          >
+            <CoverageIcon className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{coverageLabel}</span>
+            {!onCoverageTab && <ChevronRightIcon className="size-3 shrink-0 opacity-80" aria-hidden="true" />}
+          </button>
         )}
       </PanelHeader>
 

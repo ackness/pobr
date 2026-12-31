@@ -62,6 +62,7 @@ const selectStyle = "cursor-pointer [--control-h:1.75rem]";
 const toggleStyle = "inline-flex items-center gap-1.5 rounded-app-sm cursor-pointer text-muted hover:text-fg hover:bg-surface-raised aria-pressed:bg-accent aria-pressed:text-accent-fg aria-pressed:border aria-pressed:border-primary/40 aria-pressed:font-semibold";
 
 const TREE_SIDE_STORAGE_KEY = "pobr.treeSideWidth.v1";
+const TREE_SIDE_COLLAPSED_STORAGE_KEY = "pobr.treeSideCollapsed.v1";
 const TREE_SIDE_DEFAULT = 396;
 const TREE_SIDE_MIN = 280;
 const TREE_SIDE_MAX = 640;
@@ -85,6 +86,14 @@ function readStoredTreeSideWidth(): number {
   return TREE_SIDE_DEFAULT;
 }
 
+function readStoredTreeSideCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(TREE_SIDE_COLLAPSED_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
 export function TreePanel() {
   const { t } = useI18n();
   const {
@@ -100,8 +109,19 @@ export function TreePanel() {
 
   const [search, setSearch] = useState("");
   const [searchListOpen, setSearchListOpen] = useState(true);
-  const [sidebarOpen, setSidebarOpen] = useState(() => window.matchMedia?.("(min-width: 64rem)").matches ?? true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    const desktop = window.matchMedia?.("(min-width: 64rem)").matches ?? true;
+    return desktop ? !readStoredTreeSideCollapsed() : false;
+  });
   const [preferredWidth, setPreferredWidth] = useState(readStoredTreeSideWidth);
+  const handleSidebarOpen = useCallback((next: boolean) => {
+    setSidebarOpen(next);
+    try {
+      window.localStorage.setItem(TREE_SIDE_COLLAPSED_STORAGE_KEY, String(!next));
+    } catch {
+      // Storage may be disabled.
+    }
+  }, []);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("route");
   const [sideLimit, setSideLimit] = useState(TREE_SIDE_MAX);
   const sideWidth = Math.min(preferredWidth, sideLimit);
@@ -685,10 +705,22 @@ export function TreePanel() {
               icon={sidebarOpen ? PanelRightCloseIcon : PanelRightOpenIcon}
               variant={sidebarOpen ? "secondary" : "ghost"}
               aria-expanded={sidebarOpen}
-              onClick={() => setSidebarOpen((v) => !v)}
+              onClick={() => handleSidebarOpen(!sidebarOpen)}
             />
           </div>
         </div>
+
+        {!sidebarOpen ? (
+          <button
+            type="button"
+            onClick={() => handleSidebarOpen(true)}
+            title={t("layout.expandRightSidebar")}
+            aria-label={t("layout.expandRightSidebar")}
+            className="surface-overlay absolute right-0 top-1/2 -translate-y-1/2 z-20 inline-flex items-center justify-center h-10 w-6 rounded-l-app-sm rounded-r-none border border-r-0 border-border hover:border-border-strong bg-surface/95 hover:bg-surface-raised text-muted hover:text-fg backdrop-blur cursor-pointer transition-colors"
+          >
+            <PanelRightOpenIcon className="size-3.5" aria-hidden="true" />
+          </button>
+        ) : null}
 
         {hover && hoveredJewel ? (
           <CanvasItemPreview key={hover.node.id} item={hoveredJewel} rect={hover.rect} />
@@ -775,6 +807,7 @@ export function TreePanel() {
           sideLimit={sideLimit}
           sideDefault={TREE_SIDE_DEFAULT}
           onSideWidthChange={handleSideWidth}
+          onCollapse={() => handleSidebarOpen(false)}
           sidebarTab={sidebarTab}
           onTabChange={setSidebarTab}
           metric={metric}

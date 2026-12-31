@@ -11,6 +11,7 @@ import { findItemBase } from "../../engine/equipment";
 import type { PaperSlotId } from "../../engine/presets";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
+import { RARITY_TEXT } from "../items/ItemPreview";
 import { compatibleTradeSlots } from "./tradeHelpers";
 
 export function TradeSavedView({
@@ -106,11 +107,7 @@ export function TradeSavedView({
                       <ArtSprite manifest={manifest} frame={sprite} size={32} className="shrink-0" />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`font-semibold truncate ${
-                              item.rarity === "UNIQUE" ? "text-[var(--rarity-unique)]" : "text-fg"
-                            }`}
-                          >
+                          <span className={`font-semibold truncate ${RARITY_TEXT[item.rarity]}`}>
                             {translateName(item.title)}
                           </span>
                           {isEquipped && <Badge variant="primary">{t("library.activeBadge")}</Badge>}

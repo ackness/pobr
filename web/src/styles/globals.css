@@ -58,9 +58,9 @@
   --color-dex: #6bc482;
   --color-int: #75b9ef;
   --rarity-normal: #c8c8c8;
-  --rarity-magic: #9696ff;
-  --rarity-rare: #e6c86e;
-  --rarity-unique: #e28848;
+  --rarity-magic: #8888ff;
+  --rarity-rare: #ffff77;
+  --rarity-unique: #d97736;
   --ws-1: #38bdf8;
   --ws-1-bg: rgba(56, 189, 248, 0.16);
   --ws-1-border: rgba(56, 189, 248, 0.5);
@@ -820,9 +820,9 @@
   --accent-fg: #f1dfb4;
   --focus-ring: #d8b66f;
   --rarity-normal: #c8c8c8;
-  --rarity-magic: #9696ff;
-  --rarity-rare: #e6c86e;
-  --rarity-unique: #e28848;
+  --rarity-magic: #8888ff;
+  --rarity-rare: #ffff77;
+  --rarity-unique: #d97736;
   background: #0d0e11;
   color: var(--fg);
   border: 1px solid color-mix(in srgb, var(--rarity-c, #8c8980) 45%, #242529);
@@ -831,8 +831,8 @@
 }
 .poe2-item-card[data-rarity="NORMAL"] { --rarity-c: var(--rarity-normal, #c8c8c8); }
 .poe2-item-card[data-rarity="MAGIC"]  { --rarity-c: var(--rarity-magic, #8888ff); }
-.poe2-item-card[data-rarity="RARE"]   { --rarity-c: var(--rarity-rare, #e6c86e); }
-.poe2-item-card[data-rarity="UNIQUE"] { --rarity-c: var(--rarity-unique, #d97a38); }
+.poe2-item-card[data-rarity="RARE"]   { --rarity-c: var(--rarity-rare, #ffff77); }
+.poe2-item-card[data-rarity="UNIQUE"] { --rarity-c: var(--rarity-unique, #d97736); }
 
 .poe2-header-bar {
   position: relative;

@@ -11,6 +11,7 @@ import type { Candidate } from "../../engine/trade";
 import type { UiBaseItem } from "../../engine/types";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
+import { RARITY_TEXT } from "../items/ItemPreview";
 import { Poe2ItemFrame } from "../items/Poe2ItemFrame";
 import {
   type LocalFilterCondition,
@@ -127,11 +128,7 @@ export function TradeResultCard({
         <div className="flex items-center gap-2.5 min-w-0 flex-1">
           <ArtSprite manifest={manifest} frame={sprite} size={36} className="shrink-0" />
           <div className="min-w-0">
-            <div
-              className={`font-semibold truncate ${
-                item.rarity === "UNIQUE" ? "text-[var(--rarity-unique)]" : "text-fg"
-              }`}
-            >
+            <div className={`font-semibold truncate ${RARITY_TEXT[item.rarity]}`}>
               {translateName(item.title)}
             </div>
             <div className="text-[0.6875rem] text-muted truncate">{localizeBase(base.id)}</div>
@@ -342,7 +339,9 @@ export function TradeJewelCard({
         <div className="flex items-center gap-2.5 min-w-0">
           <ArtSprite manifest={manifest} frame={sprite} size={32} className="shrink-0" />
           <div className="min-w-0">
-            <div className="font-semibold text-fg truncate">{translateName(item.title)}</div>
+            <div className={`font-semibold truncate ${RARITY_TEXT[item.rarity]}`}>
+              {translateName(item.title)}
+            </div>
             <div className="text-[0.6875rem] text-muted truncate">{localizeBase(base.id)}</div>
           </div>
         </div>
