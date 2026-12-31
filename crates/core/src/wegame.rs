@@ -397,6 +397,16 @@ impl<'a> WeGameImport<'a> {
         self.pack.passive(gid)?.is_keystone.then_some(gid)
     }
 
+    fn has_historic_override_prefix(raw: &str) -> bool {
+        [
+            "一个被抑制的核心天赋技能变为",
+            "一個被征服的核心天賦成為",
+            "One Conquered Notable Passive Skill becomes ",
+        ]
+        .iter()
+        .any(|p| raw.starts_with(p))
+    }
+
     fn resolve_historic_notable_override(&self, raw: &str) -> Option<u32> {
         const PREFIXES: &[&str] = &[
             "一个被抑制的核心天赋技能变为",
@@ -519,17 +529,24 @@ impl<'a> WeGameImport<'a> {
                 }
                 // Preserve both native override slots for the alternate-tree exclusion.
                 if matches!(context, ModContext::Tree(_))
-                    && historic_overrides < 2
-                    && let Some(gid) = self.resolve_historic_notable_override(sub.trim())
+                    && Self::has_historic_override_prefix(sub.trim())
                 {
-                    historic_overrides += 1;
-                    local.push(StatSlot {
-                        stat_id: format!(
-                            "local_historic_jewel_override_1_conquored_notable_to_passive_hash_{historic_overrides}"
-                        ),
-                        value: f64::from(gid),
-                        is_local: true,
-                    });
+                    if historic_overrides < 2
+                        && let Some(gid) = self.resolve_historic_notable_override(sub.trim())
+                    {
+                        historic_overrides += 1;
+                        local.push(StatSlot {
+                            stat_id: format!(
+                                "local_historic_jewel_override_1_conquored_notable_to_passive_hash_{historic_overrides}"
+                            ),
+                            value: f64::from(gid),
+                            is_local: true,
+                        });
+                    } else {
+                        results.push(LineDecode::Unmatched {
+                            raw_line: sub.trim().to_owned(),
+                        });
+                    }
                     continue;
                 }
                 // Keep native keyword links until the decoder has broken any template ties.
@@ -586,17 +603,17 @@ impl<'a> WeGameImport<'a> {
     }
 }
 
-fn item_mods(item: &Value) -> [impl Iterator<Item = &str>; 2] {
-    const FIELDS: [&[&str]; 2] = [
+fn item_mods(item: &Value) -> [impl Iterator<Item = &str>; 3] {
+    const FIELDS: [&[&str]; 3] = [
         &[
             "implicitMods",
-            "enchantMods",
             "fracturedMods",
             "desecratedMods",
             "mutatedMods",
             "explicitMods",
             "craftedMods",
         ],
+        &["enchantMods"],
         &["runeMods"],
     ];
     FIELDS.map(|fields| {
@@ -985,12 +1002,12 @@ pub fn import_wegame_json(
         let header_spirit = if emit_spirit { spirit.as_slice() } else { &[] };
         let mut rune_start = start;
         let mut legacies = Vec::new();
-        for (suffix, mods) in ["", ":rune"].into_iter().zip(item_mods(item)) {
+        for (suffix, mods) in ["", ":enchant", ":rune"].into_iter().zip(item_mods(item)) {
             let from = build.packets.len();
-            if !suffix.is_empty() {
+            if suffix == ":rune" {
                 rune_start = from;
             }
-            let filtered: Vec<&str> = if suffix.is_empty() {
+            let filtered: Vec<&str> = if suffix != ":rune" {
                 let mut kept = Vec::new();
                 for raw in mods {
                     if let Some(key) = match_legacy(raw, pack) {
@@ -1017,7 +1034,7 @@ pub fn import_wegame_json(
             )?;
             for packet in &mut build.packets[from..] {
                 packet.provenance.unique = unique;
-                packet.provenance.mod_tags = (!suffix.is_empty()).then(|| "".into());
+                packet.provenance.mod_tags = (suffix == ":rune").then(|| "".into());
             }
         }
         let base = equipment::armour_variant(

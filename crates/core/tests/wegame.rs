@@ -2285,3 +2285,275 @@ Small Passive Skills in Radius also grant +50 to maximum Life
     let single_wg_rep = common::checked(common::eval_pack(pack, single_wg_dual_pkt, &[MaxLife]));
     common::approx(single_wg_rep.metrics[&MaxLife], gear_only_life + 10.0);
 }
+
+#[test]
+fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() {
+    let (pack, cn, decoder) = &*DATA;
+    let run_wg = |val: serde_json::Value| {
+        import_wegame_json(&val.to_string(), pack, Some(cn), decoder).unwrap()
+    };
+
+    // 1. Affinity disambiguation on untagged WeGame items:
+    //    - Standalone armour% + standalone chaos res + heist physical mod effect on Rare gear
+    //      disambiguate Life (0 items), Armour (1 item), Physical (1 item), and Fire res count (0 items).
+    //    - Corrupted Unique belt (`懦夫之遗`) `:enchant` `护甲提高 21%` resolves via gt=5 (`armour` tag).
+    let base_wg = run_wg(serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "战士" },
+        "talent_tree": { "hashes": [41263] }
+    }));
+    let base_metrics = common::checked(common::eval_pack(
+        pack,
+        base_wg.build,
+        &[MaxLife, FireRes, ColdRes, LightningRes],
+    ))
+    .metrics;
+
+    let resolved_wg = run_wg(serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "战士" },
+        "talent_tree": {
+            "hashes": [41263],
+            "jewel_data": { "3": { "type": "JewelStr" } }
+        },
+        "jewel_data": [{
+            "socket_id": "PassiveJewel_3",
+            "jewel": {
+                "baseType": "红玉",
+                "frameType": 2,
+                "explicitMods": [
+                    "前缀效果提高 51%",
+                    "后缀效果提高 45%",
+                    "生命上限提高 7%"
+                ]
+            }
+        }],
+        "equipments": [
+            {
+                "inventoryId": "Boots",
+                "baseType": "镶边胫甲",
+                "frameType": 2,
+                "explicitMods": [
+                    "护甲提高 37%",
+                    "混沌抗性 +8%",
+                    "外延物理词缀增幅提高 15%"
+                ]
+            },
+            {
+                "inventoryId": "Ring",
+                "baseType": "青金戒指",
+                "frameType": 2,
+                "explicitMods": [
+                    "火焰抗性 +54%",
+                    "外延抗性词缀增幅提高 27%"
+                ]
+            },
+            {
+                "inventoryId": "Ring2",
+                "baseType": "锻铁戒指",
+                "frameType": 3,
+                "explicitMods": [
+                    "每件有火焰抗性词缀的装备物品，使冰霜与闪电抗性 +10%"
+                ]
+            },
+            {
+                "inventoryId": "Belt",
+                "baseType": "重革腰带",
+                "frameType": 3,
+                "corrupted": true,
+                "enchantMods": ["[Armour|护甲]提高 21%"],
+                "explicitMods": ["+25 [Strength|力量]"]
+            }
+        ]
+    }));
+    assert_eq!(resolved_wg.summary.unmatched_item_lines, 0);
+    assert!(
+        resolved_wg.build.import_unsupported.is_empty(),
+        "{:?}",
+        resolved_wg.build.import_unsupported
+    );
+
+    // Attach Conqueror's Demand selections for Life (7 -> 0 items), Armour (9 -> 2 items: Boots + Belt enchant),
+    // and Physical (5 -> 1 item: Boots heist physical enchant before consumption).
+    let eval_choice = |choice: f64| {
+        let mut b = resolved_wg.build.clone();
+        b.packets.push(pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId("conq_test".into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot: pobr_core::SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
+                value: choice,
+                is_local: false,
+            }],
+            provenance: Default::default(),
+        });
+        common::eval_pack(pack, b, &[MaxLife, FireRes, ColdRes, LightningRes])
+    };
+    let rep_life = common::checked(eval_choice(7.0));
+    let rep_armour = common::checked(eval_choice(9.0));
+    let rep_phys = common::checked(eval_choice(5.0));
+    // Pre-scaled Ring (+54% Fire Res with 27% heist resistance enchant) is NOT double-scaled,
+    // and Ring 2 counts only Ring 1 (not Boots' standalone Chaos Res) as a Fire Resistance item (+10% Cold/Lightning).
+    common::approx(rep_life.metrics[&FireRes] - base_metrics[&FireRes], 54.0);
+    common::approx(rep_life.metrics[&ColdRes] - base_metrics[&ColdRes], 10.0);
+    common::approx(
+        rep_life.metrics[&LightningRes] - base_metrics[&LightningRes],
+        10.0,
+    );
+    // Pre-scaled Jewel (+7% Max Life with 51% prefix / 45% suffix magnitude lines) applies +7% once,
+    // and Life affinity sees 0 Life-tagged gear items (+0 flat Life from choice 7).
+    let expected_life = (base_metrics[&MaxLife] + 50.0) * 1.07;
+    common::approx(rep_life.metrics[&MaxLife], expected_life);
+    common::approx(rep_armour.metrics[&MaxLife], expected_life);
+    common::approx(rep_phys.metrics[&MaxLife], expected_life);
+
+    // Genuinely ambiguous Rare boots (`护甲提高 37%` + `+80 晕眩阈值`) and boots with an unmatched line
+    // both stay fail-closed with `ambiguous_affinity_tags`.
+    for (mods, choice) in [
+        (vec!["护甲提高 37%", "+80 晕眩阈值"], 9.0),
+        (vec!["护甲提高 37%", "未知合成词缀测试行"], 7.0),
+    ] {
+        let mut b = run_wg(serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": "战士" },
+            "equipments": [{
+                "inventoryId": "Boots",
+                "baseType": "镶边胫甲",
+                "frameType": 2,
+                "explicitMods": mods
+            }]
+        }))
+        .build;
+        b.packets.push(pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId("conq_amb".into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot: pobr_core::SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
+                value: choice,
+                is_local: false,
+            }],
+            provenance: Default::default(),
+        });
+        common::assert_reason(
+            &common::eval_pack(pack, b, &[MaxLife]),
+            "ambiguous_affinity_tags",
+        );
+    }
+
+    // Synthetic or Unique packets carrying magnitude enchants MUST fail closed (never globally silenced).
+    for (id, unique, stat_id) in [
+        (
+            "synthetic_pkt",
+            Some(false),
+            "local_non_unique_item_explicit_suffix_mod_magnitudes_+%",
+        ),
+        (
+            "wg_item:0:Ring:local",
+            Some(true),
+            "heist_enchantment_resistance_mod_effect_+%",
+        ),
+    ] {
+        let mut b = pobr_core::BuildSpec::default();
+        b.packets.push(pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId(id.into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot: pobr_core::SlotKind::Jewellery,
+                is_local_section: true,
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: stat_id.into(),
+                value: 25.0,
+                is_local: true,
+            }],
+            provenance: pobr_core::Provenance {
+                unique,
+                ..Default::default()
+            },
+        });
+        let r = common::eval_pack(pack, b, &[MaxLife]);
+        assert!(!r.complete);
+        assert!(
+            r.coverage_gate
+                .unsupported
+                .iter()
+                .any(|u| u.stat_id == stat_id),
+            "expected {stat_id} to fail closed: {:?}",
+            r.coverage_gate.unsupported
+        );
+    }
+
+    // 2. Headhunter string-parameterized corruption mods, Passion of Aldur crafting marker, and
+    //    unique body/gloves item-rarity-only synonym.
+    let hh_and_aldur = run_wg(serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "战士" },
+        "equipments": [
+            {
+                "inventoryId": "Belt",
+                "baseType": "重革腰带",
+                "frameType": 3,
+                "corrupted": true,
+                "enchantMods": [
+                    "偷取 [MonsterFireResistance1|火焰抗性] 时改为获得一个随机[Shrine|神龛]增益，持续 20 秒",
+                    "偷取 必定流血 时改为获得一个随机稀有怪物词缀，持续 20 秒"
+                ]
+            },
+            {
+                "inventoryId": "Gloves",
+                "baseType": "增固护手",
+                "frameType": 3,
+                "explicitMods": [
+                    "[ItemRarity|物品稀有度]提高 20%\n你的其他 [ItemRarity|物品稀有度]词缀均不生效"
+                ]
+            },
+            {
+                "inventoryId": "Weapon",
+                "baseType": "锯刃长剑",
+                "frameType": 2,
+                "socketedItems": [{
+                    "frameType": 5,
+                    "baseType": "奥杜尔之热情",
+                    "typeLine": "奥杜尔之热情"
+                }],
+                "runeMods": [
+                    "由奥杜尔之热情铸造",
+                    "[ShamanOnlyMods|羁绊]： [Fire|火焰]伤害提高 25%"
+                ],
+                "explicitMods": [
+                    "镶嵌的符文效果提高 50%"
+                ]
+            }
+        ]
+    }));
+    assert_eq!(hh_and_aldur.summary.unmatched_item_lines, 0);
+    assert!(
+        hh_and_aldur.build.import_unsupported.is_empty(),
+        "{:?}",
+        hh_and_aldur.build.import_unsupported
+    );
+    let rep_hh = common::eval_pack(pack, hh_and_aldur.build, &[MaxLife]);
+    assert!(
+        rep_hh.coverage_gate.unsupported.is_empty(),
+        "{:?}",
+        rep_hh.coverage_gate.unsupported
+    );
+    assert_eq!(
+        rep_hh
+            .coverage_gate
+            .excluded
+            .iter()
+            .filter(|e| e.reason == "in_game_random_effect")
+            .count(),
+        2
+    );
+}

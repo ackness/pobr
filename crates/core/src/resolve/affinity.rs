@@ -1,34 +1,259 @@
 //! Affinity thresholds refer to distinct equipped items, never to the number of matching lines.
+use std::collections::BTreeSet;
+
 use super::{
-    BTreeMap, ResolveCtx, SlotKind as S, SourcePacket, UnsupLog, global_slot, is_player_jewel,
+    BTreeMap, BaseItemRecord, GamePack, ResolveCtx, SlotKind as S, SourcePacket, UnsupLog,
+    equipment, global_slot, is_player_jewel,
 };
-use crate::pack::Affinities;
+use crate::pack::{Affinities, ModRecord};
+
+fn eligible(mask: u32, required: u32) -> u32 {
+    if mask & required == required { mask } else { 0 }
+}
+
+fn slot_fallback_bounds(
+    rules: &Affinities,
+    stat_id: &str,
+    unique: Option<bool>,
+    required: u32,
+) -> Option<[u32; 2]> {
+    let groups = rules.modifiers.get(stat_id)?;
+    let [lo, hi] = match unique {
+        Some(unique) => groups[usize::from(unique)]?,
+        None => groups
+            .iter()
+            .flatten()
+            .copied()
+            .reduce(|[a, b], [c, d]| [a & c, b | d])?,
+    };
+    Some([eligible(lo, required), eligible(hi, required)])
+}
 
 fn bounds(rules: &Affinities, packet: &SourcePacket, required: u32) -> [u32; 2] {
     // Check both tags on one modifier before combining different lines from the same item.
-    let eligible = |mask: u32| if mask & required == required { mask } else { 0 };
     if let Some(tags) = &packet.provenance.mod_tags {
         let mask = tags
             .split(',')
             .filter_map(|s| rules.tags.get(s.trim()))
             .fold(0, |a, b| a | b);
-        return [eligible(mask); 2];
+        return [eligible(mask, required); 2];
     }
     packet
         .slots
         .iter()
-        .filter_map(|s| rules.modifiers.get(&s.stat_id))
-        .filter_map(|groups| match packet.provenance.unique {
-            Some(unique) => groups[usize::from(unique)],
-            None => groups
-                .iter()
-                .flatten()
-                .copied()
-                .reduce(|[a, b], [c, d]| [a & c, b | d]),
-        })
-        .fold([0; 2], |[a, b], [lo, hi]| {
-            [a | eligible(lo), b | eligible(hi)]
-        })
+        .filter_map(|s| slot_fallback_bounds(rules, &s.stat_id, packet.provenance.unique, required))
+        .fold([0; 2], |[a, b], [lo, hi]| [a | lo, b | hi])
+}
+
+fn canon_companion(id: &str) -> &str {
+    if id == "local_spirit" {
+        "base_spirit_from_equipment"
+    } else {
+        crate::clipboard::canonical_stat(id)
+    }
+}
+
+fn is_weapon_only_local_stat(id: &str) -> bool {
+    matches!(
+        id,
+        "local_physical_damage_+%"
+            | "local_attack_speed_+%"
+            | "local_critical_strike_chance"
+            | "local_critical_strike_chance_+%"
+            | "local_critical_strike_multiplier_+"
+            | "local_accuracy_rating"
+            | "local_weapon_range_+"
+            | "local_+%_weapon_range"
+    ) || id.starts_with("local_minimum_added_")
+        || id.starts_with("local_maximum_added_")
+}
+
+fn local_stat_fits_base(stat_id: &str, base: &BaseItemRecord) -> bool {
+    if equipment::channels(stat_id).is_some() {
+        return base.armour.is_some();
+    }
+    if matches!(stat_id, "local_spirit" | "local_spirit_+%") {
+        return equipment::item_category(&base.id) == Some(equipment::ItemCategory::Sceptre);
+    }
+    if is_weapon_only_local_stat(stat_id) {
+        return base.weapon.is_some();
+    }
+    true
+}
+
+fn is_wegame_enchant(packet: &SourcePacket) -> bool {
+    packet.instance_id.0.starts_with("wg_item:") && packet.instance_id.0.contains(":enchant:")
+}
+
+fn is_rune_packet(packet: &SourcePacket) -> bool {
+    let id = &packet.instance_id.0;
+    id.contains(":rune:") || id.ends_with("_rune") || id.contains("_rune_")
+}
+
+struct ModAffinityIndex<'a> {
+    pack: &'a GamePack,
+    mods_by_stat: BTreeMap<&'a str, Vec<(&'a ModRecord, i32, i32)>>,
+    csd_stats: BTreeSet<&'a str>,
+    cancellable: BTreeSet<&'a str>,
+}
+
+impl<'a> ModAffinityIndex<'a> {
+    fn new(pack: &'a GamePack) -> Self {
+        let base_implicits: BTreeSet<&str> = pack
+            .base_items
+            .iter()
+            .flat_map(|b| b.implicit_mods.iter().map(String::as_str))
+            .collect();
+        let mut mods_by_stat: BTreeMap<&'a str, Vec<(&'a ModRecord, i32, i32)>> = BTreeMap::new();
+        let (mut neg, mut pos) = (BTreeSet::new(), BTreeSet::new());
+        for m in &pack.mods {
+            for s in &m.stats {
+                if s.min < 0 {
+                    neg.insert(canon_companion(&s.stat_id));
+                }
+                if s.max > 0 {
+                    pos.insert(canon_companion(&s.stat_id));
+                }
+            }
+            if (m.domain == 1 && m.generation_type != 3) || base_implicits.contains(m.id.as_str()) {
+                for s in &m.stats {
+                    mods_by_stat
+                        .entry(s.stat_id.as_str())
+                        .or_default()
+                        .push((m, s.min, s.max));
+                }
+            }
+        }
+        let csd_stats = pack
+            .csd
+            .iter()
+            .filter(|rec| {
+                rec.branches
+                    .iter()
+                    .any(|b| !b.template.is_empty() && !b.template.starts_with("[DNT"))
+            })
+            .flat_map(|rec| rec.ids.iter().map(String::as_str))
+            .collect();
+        let cancellable = neg.intersection(&pos).copied().collect();
+        Self {
+            pack,
+            mods_by_stat,
+            csd_stats,
+            cancellable,
+        }
+    }
+
+    fn item_bounds<'b>(
+        &self,
+        base: &BaseItemRecord,
+        packets: &[&'b SourcePacket],
+        incomplete_owners: &BTreeSet<&str>,
+        required: u32,
+    ) -> [u32; 2] {
+        let rules = &self.pack.affinities;
+        let non_sceptre_weapon = base.id.contains("/Weapons/")
+            && equipment::item_category(&base.id) != Some(equipment::ItemCategory::Sceptre);
+        let normalize_id = |id: &'b str| -> &'b str {
+            if non_sceptre_weapon {
+                equipment::non_sceptre_weapon_spirit_stat(id).unwrap_or(id)
+            } else {
+                id
+            }
+        };
+        let allow_companion_prune = !packets.iter().any(|p| {
+            crate::augments::packet_item_owner(&p.instance_id.0)
+                .is_some_and(|owner| incomplete_owners.contains(owner))
+        });
+        let mut present_canon = BTreeSet::new();
+        let mut has_spirit_header = false;
+        for p in packets {
+            if p.slots.iter().any(|s| s.stat_id == "base_spirit") {
+                has_spirit_header = true;
+            }
+            if !is_wegame_enchant(p)
+                && (p.provenance.mod_tags.is_none()
+                    || (p.provenance.mod_tags.as_deref() == Some("") && !is_rune_packet(p)))
+            {
+                for s in &p.slots {
+                    present_canon.insert(canon_companion(normalize_id(&s.stat_id)));
+                }
+            }
+        }
+        if has_spirit_header {
+            present_canon.insert(canon_companion("local_spirit"));
+            present_canon.insert(canon_companion("local_spirit_+%"));
+        }
+        let incursion_limb =
+            base.id.contains("/Incursion/Arm") || base.id.contains("/Incursion/Leg");
+
+        let mut acc = [0u32; 2];
+        for p in packets {
+            if p.provenance.mod_tags.is_some() {
+                let [lo, hi] = bounds(rules, p, required);
+                acc[0] |= lo;
+                acc[1] |= hi;
+                continue;
+            }
+            let enchant = is_wegame_enchant(p);
+            if !enchant && p.provenance.unique != Some(false) {
+                let [lo, hi] = bounds(rules, p, required);
+                acc[0] |= lo;
+                acc[1] |= hi;
+                continue;
+            }
+            for s in &p.slots {
+                let sid = normalize_id(&s.stat_id);
+                let cands = self.mods_by_stat.get(sid).and_then(|entries| {
+                    entries
+                        .iter()
+                        .filter(|&&(m, min, max)| {
+                            let source_ok = if enchant {
+                                m.domain == 1 && m.generation_type == 5
+                            } else if incursion_limb {
+                                base.implicit_mods.contains(&m.id)
+                            } else {
+                                (m.domain == 1 && m.generation_type != 3)
+                                    || base.implicit_mods.contains(&m.id)
+                            };
+                            if !source_ok
+                                || (s.value > 0. && max <= 0)
+                                || (s.value < 0. && min >= 0)
+                                || !m
+                                    .stats
+                                    .iter()
+                                    .all(|ms| local_stat_fits_base(&ms.stat_id, base))
+                            {
+                                return false;
+                            }
+                            if enchant || !allow_companion_prune {
+                                return true;
+                            }
+                            m.stats.iter().all(|ms| {
+                                ms.stat_id == sid
+                                    || (ms.min <= 0 && 0 <= ms.max)
+                                    || !self.csd_stats.contains(ms.stat_id.as_str())
+                                    || self.cancellable.contains(canon_companion(&ms.stat_id))
+                                    || present_canon.contains(canon_companion(&ms.stat_id))
+                            })
+                        })
+                        .map(|&(m, _, _)| {
+                            let mask = m.affinity_tags.unwrap_or(0);
+                            [mask; 2]
+                        })
+                        .reduce(|[a, b], [c, d]| [a & c, b | d])
+                });
+                let Some([lo, hi]) = cands
+                    .map(|[lo, hi]| [eligible(lo, required), eligible(hi, required)])
+                    .or_else(|| slot_fallback_bounds(rules, sid, p.provenance.unique, required))
+                else {
+                    continue;
+                };
+                acc[0] |= lo;
+                acc[1] |= hi;
+            }
+        }
+        acc
+    }
 }
 
 #[derive(Default)]
@@ -57,27 +282,67 @@ impl ResolveCtx<'_> {
                 && let Some(base) = self.pack.base_item(id)
             {
                 equipped
-                    .entry((super::equipment::mod_slot(base, *slot), id))
-                    .or_insert_with(Equipped::default)
+                    .entry((equipment::mod_slot(base, *slot), id))
+                    .or_insert_with(|| {
+                        (
+                            base,
+                            Equipped::default(),
+                            BTreeMap::<Option<u8>, Vec<&SourcePacket>>::new(),
+                        )
+                    })
+                    .1
                     .copies += 1;
             }
         }
         for p in &self.out.packets {
             let src = &p.provenance;
             let key = (p.domain.slot(), &src.entity_id);
-            if let Some(piece) = equipped.get_mut(&key)
+            if let Some((_, _, by_ring)) = equipped.get_mut(&key)
                 && !p.instance_id.is_squire()
             {
-                let [lo, hi] = bounds(&self.pack.affinities, p, required);
-                let item = piece.tags.entry(src.ring).or_default();
-                item[0] |= lo;
-                item[1] |= hi;
+                by_ring.entry(src.ring).or_default().push(p);
             }
         }
-        equipped.into_values().collect()
+        let mod_index = self
+            .pack
+            .has_mod_affinity_tags()
+            .then(|| ModAffinityIndex::new(self.pack));
+        let incomplete_owners: BTreeSet<&str> = self
+            .out
+            .import_unsupported
+            .iter()
+            .filter(|u| {
+                matches!(
+                    u.reason.as_str(),
+                    "unmatched_item_line" | "ambiguous_item_line"
+                )
+            })
+            .filter_map(|u| crate::augments::packet_item_owner(&u.instance_id.0))
+            .collect();
+        equipped
+            .into_values()
+            .map(|(base, mut piece, by_ring)| {
+                for (ring, pkts) in by_ring {
+                    let [lo, hi] = match &mod_index {
+                        Some(index) => index.item_bounds(base, &pkts, &incomplete_owners, required),
+                        None => pkts
+                            .iter()
+                            .map(|p| bounds(&self.pack.affinities, p, required))
+                            .fold([0; 2], |[a, b], [lo, hi]| [a | lo, b | hi]),
+                    };
+                    piece.tags.insert(ring, [lo, hi]);
+                }
+                piece
+            })
+            .collect()
     }
 
     pub(super) fn resolve_resistance_mod_counts(&mut self) {
+        self.apply_resistance_mod_counts();
+        equipment::resolve_preapplied_explicit_magnitudes(self.out, self.trace);
+    }
+
+    fn apply_resistance_mod_counts(&mut self) {
         let tags = &self.pack.affinities.tags;
         let Some(&resistance) = tags.get("resistance") else {
             return;

@@ -7096,11 +7096,24 @@ fn elemental_resistance_modifiers_count_items_not_lines_or_unrelated_tags() {
         for key in [first, second] {
             approx(after.metrics[&key], before.metrics[&key] + 10.);
         }
-        // A rare Chaos roll can belong to a hybrid. Do not infer the missing element.
-        let uncertain = item_roll(
+        // A standalone rare Chaos roll has no elemental companion stat; a unique max-res roll
+        // can belong to an all-elemental unique modifier and must stay fail-closed.
+        let standalone_chaos = item_roll(
             "RARE",
             &["Test", "Iron Crown"],
             &["+8% to Chaos Resistance"],
+        );
+        let resolved_chaos = checked(imp.eval(
+            imp.gear(&[("Ring 1", &ring), ("Helmet", &standalone_chaos)]),
+            metrics,
+        ));
+        approx(resolved_chaos.metrics[&first], before.metrics[&first]);
+
+        let other_elem = if element == "Fire" { "Cold" } else { "Fire" };
+        let uncertain = item_roll(
+            "UNIQUE",
+            &["Test", "Iron Crown"],
+            &[&format!("+2% to maximum {other_elem} Resistance")],
         );
         let ambiguous = imp.gear(&[("Ring 1", &ring), ("Helmet", &uncertain)]);
         let result = imp.eval(ambiguous, metrics);
@@ -11256,17 +11269,52 @@ Implicits: 0
     let r_header = checked(eval_life_affinity(&header_only_boots));
     approx(r_header.metrics[&MaxLife] - baseline, 60.);
 
-    // 3. Negative fail-closed counterexamples:
-    //    - Raw clipboard Rare (no `Crafted: true`, no `Prefix:`/`Suffix:`, no `{prefix}`)
-    //    - `{custom}` explicit line on a `Crafted: true` item
-    //    - Untagged `{implicit}` line on a `Crafted: true` item
-    //    ALL keep `mod_tags: None` and emit `ambiguous_affinity_tags`.
+    // 3. With `pack.mods` companion-stat pruning, a standalone `37% increased Armour` without
+    //    `+Life` resolves cleanly for Life affinity, whereas `37% increased Armour` paired with
+    //    `+80 to Stun Threshold` remains genuinely ambiguous for Armour affinity (`LocalArmourAndStunThreshold5`
+    //    has zero tags vs `LocalIncreasedPhysicalDamageReductionRatingPercent2` + `StunThreshold2` with `armour`)
+    //    whenever `zero_tag_affix` is NOT proven (raw clipboard, `{custom}`, or `{implicit}`).
+    let eval_armour_affinity = |boots_raw: &str| {
+        let mut b = imp.gear(&[("Boots", boots_raw)]);
+        b.packets.push(SourcePacket {
+            instance_id: SourceInstanceId("conquerors_demand".into()),
+            domain: SourceDomain::Item {
+                slot: SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
+                value: 9.,
+                is_local: false,
+            }],
+            provenance: Default::default(),
+        });
+        imp.eval(b, &[Armour])
+    };
+    let standalone_armour =
+        "Rarity: RARE\nPlain Boots\nVaal Greaves\nImplicits: 0\n37% increased Armour";
+    approx(
+        checked(eval_life_affinity(standalone_armour)).metrics[&MaxLife] - baseline,
+        60.,
+    );
+    let crafted_zero_tag_only = "\
+Rarity: RARE
+Foe Span
+Vaal Greaves
+Crafted: true
+Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
+Implicits: 0
+{prefix}{range:0.8}(33-38)% increased Armour
+{prefix}{range:0.266667}+(64-94) to Stun Threshold";
+    checked(eval_armour_affinity(crafted_zero_tag_only));
+
     let raw_boots = "\
 Rarity: RARE
 Plain Boots
 Vaal Greaves
 Implicits: 0
-37% increased Armour";
+37% increased Armour
++80 to Stun Threshold";
     let custom_boots = "\
 Rarity: RARE
 Custom Boots
@@ -11274,7 +11322,8 @@ Vaal Greaves
 Crafted: true
 Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
 Implicits: 0
-{custom}{prefix}37% increased Armour";
+{custom}{prefix}37% increased Armour
+{prefix}+80 to Stun Threshold";
     let implicit_boots = "\
 Rarity: RARE
 Implicit Boots
@@ -11282,9 +11331,10 @@ Vaal Greaves
 Crafted: true
 Prefix: {range:0.8,0.266667}LocalArmourAndStunThreshold5
 Implicits: 1
-{implicit}37% increased Armour";
+{implicit}37% increased Armour
+{prefix}+80 to Stun Threshold";
     for bad in [raw_boots, custom_boots, implicit_boots] {
-        assert_reason(&eval_life_affinity(bad), "ambiguous_affinity_tags");
+        assert_reason(&eval_armour_affinity(bad), "ambiguous_affinity_tags");
     }
 }
 
