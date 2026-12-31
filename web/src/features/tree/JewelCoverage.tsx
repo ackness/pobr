@@ -50,7 +50,6 @@ interface JewelCoverageProps {
   onFocusCircle: (circle: JewelCircle) => void;
   onHighlight: (highlight: RadiusHighlight | null) => void;
   onFocusPassive: (nodeId: number) => void;
-  onAllocatePath: (added: number[]) => void;
 }
 
 function sortSocketRows(
@@ -90,7 +89,6 @@ export function JewelCoverage({
   onFocusCircle,
   onHighlight,
   onFocusPassive,
-  onAllocatePath,
 }: JewelCoverageProps) {
   const { t, locale } = useI18n();
   const {
@@ -223,15 +221,13 @@ export function JewelCoverage({
 
     if (sourceSocketId != null) {
       if (!(await verifyJewelSwap(sourceSocketId, target))) return notify(t("tree.radiusIllegalSinister"), "warning");
-      if (match.path?.length) onAllocatePath(match.path);
-      swapJewelSockets(sourceSocketId, target);
+      swapJewelSockets(sourceSocketId, target, match.path ?? undefined);
       setSelectedSocketId(null);
       return;
     }
     if (sourceItem?.storedJewel) {
       if (!(await verifyJewelEquip(target, sourceItem))) return notify(t("tree.radiusIllegalSinister"), "warning");
-      if (match.path?.length) onAllocatePath(match.path);
-      setJewelSocket(target, sourceItem);
+      setJewelSocket(target, sourceItem, undefined, undefined, match.path ?? undefined);
       setSelectedSocketId(null);
       return;
     }
@@ -245,8 +241,7 @@ export function JewelCoverage({
       if (!(await verifyJewelEquip(target, item, packet, omitted, ctrl.signal))) {
         return notify(t("tree.radiusIllegalSinister"), "warning");
       }
-      if (match.path?.length) onAllocatePath(match.path);
-      setJewelSocket(target, item, packet, omitted);
+      setJewelSocket(target, item, packet, omitted, match.path ?? undefined);
       setSelectedSocketId(null);
     } catch {
       notify(t("scenario.customModsFailed"), "negative");

@@ -443,7 +443,6 @@ export function TreeSidebar({
                   onFocusCircle={(area) => focusSocket(area.socketId, area)}
                   onHighlight={onRadiusHighlight}
                   onFocusPassive={focusNode}
-                  onAllocatePath={(added) => applyNodes({ added })}
                 />
               </div>
 

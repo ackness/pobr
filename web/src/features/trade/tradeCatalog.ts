@@ -1,3 +1,8 @@
+import {
+  defaultRealmForLocale,
+  REALMS,
+  type RealmId,
+} from "../../engine/realm";
 import { cleanPoeMarkup } from "../../engine/format";
 import {
   BONDED_PREFIX,
@@ -9,7 +14,7 @@ import { PAPER_SLOT_MAP, type PaperSlotId } from "../../engine/presets";
 import type { TranslationKey } from "../../i18n";
 import type { Locale } from "../../i18n/types";
 
-export type TradeRealm = "intl" | "cn";
+export type TradeRealm = RealmId;
 export type TradeCurrency = "divine" | "exalted" | "chaos";
 export type ResistMetric = "fire_res" | "cold_res" | "lightning_res" | "chaos_res";
 export type AttrKey = "str" | "dex" | "int";
@@ -30,8 +35,8 @@ export const ATTR_KEYS: readonly AttrKey[] = ["str", "dex", "int"];
 export const DEFICIT_KEYS: readonly DeficitKey[] = [...ALL_RESIST_METRICS, ...ATTR_KEYS];
 
 export const TRADE_REALM_HOSTS: Record<TradeRealm, string> = {
-  intl: "https://www.pathofexile.com",
-  cn: "https://poe.game.qq.com",
+  intl: REALMS.intl.tradeHost,
+  cn: REALMS.cn.tradeHost,
 };
 
 // Verified Trade2 explicit stat filter IDs shared with the anonymous Trade2 proxy.
@@ -166,7 +171,7 @@ export function categoriesForSlot(slot: PaperSlotId, isJewel = false): string[] 
 }
 
 export function defaultTradeRealmForLocale(locale: Locale): TradeRealm {
-  return locale === "zh-CN" ? "cn" : "intl";
+  return defaultRealmForLocale(locale);
 }
 
 export function buildOfficialTradeUrl(

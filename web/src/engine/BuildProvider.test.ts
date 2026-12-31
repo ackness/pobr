@@ -282,6 +282,17 @@ test("swapping imported jewels moves socket effects together in a single undo st
   expect(unbound.storedJewel?.grants).toEqual([[840, false, "max_life", 15]]);
   await edit(tabs.a.setJewelSocket, 4, unbound);
   expect(tabs.a.build.radius_jewel_grants).toContainEqual([4, 840, false, "max_life", 15]);
+
+  // Allocating a path to an unallocated socket and placing/swapping a jewel commits in a single undo step.
+  const beforeAtomic = tabs.a.build;
+  await edit(tabs.a.swapJewelSockets, 2, 5, [5, 6]);
+  expect(tabs.a.jewelSocketItemIds[5]).toBe("ruby");
+  expect(tabs.a.jewelSocketItemIds[2]).toBeUndefined();
+  expect(tabs.a.build.allocated_passives).toEqual([1, 2, 3, 5, 6]);
+  await edit(tabs.a.undo);
+  expect(tabs.a.build).toEqual(beforeAtomic);
+  expect(tabs.a.jewelSocketItemIds[2]).toBe("ruby");
+  expect(tabs.a.jewelSocketItemIds[5]).toBeUndefined();
 });
 
 test("unresolved jewel lines affect coverage only while the jewel is equipped", async () => {

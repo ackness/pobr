@@ -12,6 +12,7 @@ import {
   type PaperSlotId,
   type PaperSlotMeta,
 } from "../../engine/presets";
+import { nearestNotableForSocket } from "../../engine/jewelRadius";
 import type { UiBaseItem, UiPassiveNode } from "../../engine/types";
 import {
   ALL_RESIST_METRICS,
@@ -481,11 +482,6 @@ export function nearestNotableName(
   if (!passives?.length) return null;
   const socket = passives.find((n) => n.id === socketId);
   if (!socket) return null;
-  let best: { node: UiPassiveNode; dist: number } | null = null;
-  for (const node of passives) {
-    if (node.kind !== "notable" || node.asc) continue;
-    const dist = Math.hypot(node.x - socket.x, node.y - socket.y);
-    if (!best || dist < best.dist) best = { node, dist };
-  }
-  return best ? translateName(best.node.name) : null;
+  const notable = nearestNotableForSocket(socket, passives);
+  return notable ? translateName(notable.name) : null;
 }
