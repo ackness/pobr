@@ -1,7 +1,80 @@
 //! A drop, a pickup and a delayed payout are distinct events.
 use super::{BTreeMap, K, LocalBonuses, StatSlot, Survival, TagMask};
-use crate::calc::ModView;
+use crate::ScenarioVar as V;
+use crate::calc::{ModView, StatSnapshot};
+use crate::resolve::UnsupLog;
 use Unit::*;
+
+const FLAME_SECONDS: f64 = 8.;
+
+impl super::BuffInput {
+    pub(in crate::calc) fn has_purple_flame(&self) -> bool {
+        self.remnants
+            .as_ref()
+            .is_some_and(Remnants::has_purple_flame)
+    }
+}
+
+pub(in crate::calc) fn validate(
+    buffs: &[super::BuffInput],
+    snap: &mut StatSnapshot,
+    issues: &mut Vec<crate::UnsupportedEntry>,
+) {
+    let clock = V::SecondsSincePurpleFlamePickup;
+    let general = V::SecondsSinceRemnantPickup;
+    if snap
+        .vars
+        .get(&general)
+        .is_some_and(|t| !t.is_finite() || *t < 0.)
+    {
+        snap.vars.remove(&general);
+        issues.log0(
+            "scenario",
+            "seconds_since_remnant_pickup",
+            "invalid_event_input",
+        );
+    }
+    let age = snap.vars.get(&clock).copied();
+    let count = snap.vars.get(&V::PurpleFlames).copied();
+    if age.is_none() && count.is_none() {
+        return;
+    }
+    if count.is_some() && snap.count(V::PurpleFlames).is_none() {
+        issues.log0("scenario", "purple_flames", "invalid_event_input");
+    }
+    let Some(source) = buffs.iter().find(|b| b.has_purple_flame()) else {
+        if age.is_some() || count.is_some_and(|n| n > 0.) {
+            issues.log0("scenario", "purple_flames", "missing_buff_source");
+        }
+        return;
+    };
+    if let Some(t) = age {
+        if !t.is_finite() || t < 0. {
+            snap.vars.remove(&clock);
+            issues.log0(
+                "scenario",
+                "seconds_since_purple_flame_pickup",
+                "invalid_event_input",
+            );
+        } else {
+            // A later pickup of another colour cannot refresh this batch.
+            let latest = snap.vars.entry(general).or_insert(t);
+            *latest = latest.min(t);
+            if count.is_none()
+                && !source.local.shared
+                && (0. ..FLAME_SECONDS).contains(&(t - source.local.remnant_delay))
+            {
+                issues.log0("scenario", "purple_flames", V::PurpleFlames.missing());
+            }
+        }
+    } else if source.local.remnant_delay > 0.
+        && !source.local.shared
+        && count.is_some_and(|n| n > 0.)
+        && !snap.vars.contains_key(&general)
+    {
+        issues.log0("scenario", "purple_flames", clock.missing());
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Unit {
@@ -97,6 +170,7 @@ impl Remnants {
         l: &LocalBonuses,
         tags: TagMask,
         survival: &mut Survival,
+        scenario: &crate::ScenarioInput,
         mut put: impl FnMut(&str, f64),
     ) -> f64 {
         let snap = p.snap;
@@ -125,14 +199,26 @@ impl Remnants {
                 .clamp(0.0, 100.0),
         );
         // The whole effect is delayed *after* pickup, including the base amount.
-        let elapsed = snap
-            .vars
-            .get(&crate::ScenarioVar::SecondsSinceRemnantPickup)
-            .map(|t| t - l.remnant_delay);
+        // A derived recent pickup must not pay out a different remnant's reward.
+        let valid = |var| {
+            scenario
+                .vars
+                .get(&var)
+                .copied()
+                .filter(|t| t.is_finite() && *t >= 0.)
+        };
+        let pickup = valid(V::SecondsSinceRemnantPickup);
+        let purple = valid(V::SecondsSincePurpleFlamePickup).or(pickup);
+        let elapsed = pickup.map(|t| t - l.remnant_delay);
         if l.remnant_delay > 0. {
+            let age = if self.only_flame == Some(2) {
+                purple
+            } else {
+                pickup
+            };
             put(
                 "remnant_wait_seconds",
-                (-elapsed.unwrap_or(-l.remnant_delay)).max(0.),
+                (l.remnant_delay - age.unwrap_or_default()).max(0.),
             );
         }
         let ready = !l.shared && elapsed.map_or(l.remnant_delay == 0., |t| t >= 0.);
@@ -176,15 +262,31 @@ impl Remnants {
             }
         }
         if flame(2) {
-            let stacks = snap
-                .var(crate::ScenarioVar::PurpleFlames)
-                .floor()
-                .clamp(0., 10.);
-            let gain = if elapsed.is_some_and(|t| t >= 8.) {
+            let elapsed = purple.map(|t| t - l.remnant_delay);
+            if !l.shared {
+                put("purple_flame_delay_seconds", l.remnant_delay);
+            }
+            let active = !l.shared
+                && elapsed.map_or(l.remnant_delay == 0., |t| (0. ..FLAME_SECONDS).contains(&t));
+            let stacks = if active {
+                snap.count(V::PurpleFlames).unwrap_or_default().min(10.)
+            } else {
+                0.
+            };
+            let per = if l.shared {
                 0.
             } else {
-                (self.flames[2] * amount).floor() * stacks
+                (self.flames[2] * effect).floor()
             };
+            let gain = per * stacks;
+            put("purple_flame_stacks", stacks);
+            put("purple_flame_per_stack_pct", per);
+            if let Some(t) = elapsed {
+                put(
+                    "purple_flame_remaining_seconds",
+                    if stacks > 0. { FLAME_SECONDS - t } else { 0. },
+                );
+            }
             put("purple_flame_gain_pct", gain);
             return gain;
         }

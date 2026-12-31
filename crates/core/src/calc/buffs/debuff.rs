@@ -43,6 +43,15 @@ pub(crate) fn debuff(set: &SkillStatSetRecord, get: impl Fn(&str) -> f64) -> Opt
 }
 
 impl Debuff {
+    // These describe delivery of the secondary skill, independent of the target window.
+    pub(super) fn delivery_detail(self, stat: &str, value: f64) -> Option<&'static str> {
+        match (self, stat) {
+            (Self::Rod(_), "base_projectiles_cannot_chain") if value == 1. => Some("cannot_chain"),
+            (Self::Rod(_), "cannot_pierce") if value == 1. => Some("cannot_pierce"),
+            _ => None,
+        }
+    }
+
     pub(crate) fn params(&self) -> (&'static [&'static str], &[f64]) {
         match self {
             Self::Pulses(v) => (&PULSE, v),

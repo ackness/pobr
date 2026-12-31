@@ -522,7 +522,11 @@ export function syncSkillGroups(
   return finish();
 }
 
-type SelectedGem = ParsedGemMeta & { parentId?: string; trigger?: BuildSpec["trigger_group"] };
+type SelectedGem = ParsedGemMeta & {
+  parentId?: string;
+  trigger?: BuildSpec["trigger_group"];
+  sourceGem?: ParsedGemMeta;
+};
 
 // The UI catalog omits hidden supports. These Meta links do not add Triggered in the locked pack.
 const NON_TRIGGER_LINKS = new Set([
@@ -545,7 +549,7 @@ export function enabledActiveGem(
       links?.length !== 1 || !links[0].startsWith("Support") || NON_TRIGGER_LINKS.has(links[0])
     ) return active[index];
     const pair = (g: ParsedGemMeta): [string, number] => [g.skillId, g.level];
-    return { ...active[index], trigger: {
+    return { ...active[index], sourceGem: active[index], trigger: {
       owner: pair(owner), quality: owner.quality, others: active.filter((_, i) => i && i !== index).map(pair),
     } };
   }
@@ -563,6 +567,7 @@ export function enabledActiveGem(
   return {
     parentId,
     skillId,
+    sourceGem: summons ? source : undefined,
     skillMinion: summons ? source.skillMinion : undefined,
     skillMinionSkill: summons ? source.skillMinionSkill : undefined,
     nameSpec: skillId,
@@ -644,9 +649,7 @@ export function groupFields(
     skill_set_index: gem.statSetIndex,
     active_minion: !squire && gem.skillMinion
       ? [gem.skillMinion, gem.level, gem.skillMinionSkill ?? 1]
-      : !squire && !gem.parentId && build.skill_level?.[0] === gem.skillId
-        ? build.active_minion
-        : undefined,
+      : undefined,
     has_squire: squire || !!build.has_squire,
     ...linkedSupports(group, !!gem.parentId),
   };

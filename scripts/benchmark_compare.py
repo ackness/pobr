@@ -61,13 +61,18 @@ def timing(pairs):
         r["match"] == "matched" and not r.get("failed") for r in (a, b))]
     result = {}
     for phase in ("first_ms", "warm_ms"):
-        def latency(row):
-            value = row["pobr"][phase]
-            return median(value) if phase == "warm_ms" else value
-        values = [(latency(a), latency(b)) for a, b in aligned]
+        values = []
+        for a, b in aligned:
+            pair = [a["pobr"].get(phase), b["pobr"].get(phase)]
+            if phase == "warm_ms":
+                if not all(pair):
+                    continue
+                pair = list(map(median, pair))
+            if all(SCORE["numeric"](v) and v > 0 for v in pair):
+                values.append(pair)
         result[phase] = dict(before=SCORE["distribution"]([a for a, _ in values]),
                              after=SCORE["distribution"]([b for _, b in values]),
-                             after_over_before=SCORE["distribution"]([b / a for a, b in values if a > 0]))
+                             after_over_before=SCORE["distribution"]([b / a for a, b in values]))
     return result
 
 
@@ -145,6 +150,8 @@ def compare(before, after):
     left, right = index(before), index(after)
     changes = [k for k in ("schema", "data", "pob2", "lua_sha256", "harness", "platform",
                             "warmup", "repeats", "limit", "review_sha256") if before[k] != after[k]]
+    if before.get("unavailable_observations") != after.get("unavailable_observations"):
+        changes.append("unavailable_observations")
     result = dict(schema=1, protocol_changes=changes, smoke=any(r["limit"] for r in (before, after)),
                   before=before["binary_sha256"], after=after["binary_sha256"], sources={})
     if "mechanics" in before and "mechanics" in after:
@@ -155,8 +162,6 @@ def compare(before, after):
             raise ValueError("Duplicate public timing input")
         if before["release_runner_sha256"] != after["release_runner_sha256"]:
             changes.append("release_runner_sha256")
-        if before.get("unavailable_observations") != after.get("unavailable_observations"):
-            changes.append("unavailable_observations")
         result["revisions"] = {k: [before[k], after[k]] for k in ("pobr", "pob2")}
         result["public_inputs"] = dict(added=len(new.keys() - old.keys()), removed=len(old.keys() - new.keys()),
                                        common=len(old.keys() & new.keys()))

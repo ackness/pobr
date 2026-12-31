@@ -92,11 +92,13 @@ pub(crate) struct StatSnapshot {
     pub debuff_duration: f64,
     pub broken_hits: (TagMask, f64),
     pub withered_pct: f64,
+    pub jolt_pct: f64,
     pub withered_hits: TagMask,
     pub blind_penalty: f64,
     pub self_blind_effect: f64,
     pub stolen_sight: f64,
     pub gain_all_as: [f64; 5],
+    pub flame_breath_gain_pct: f64,
     pub barrage_repeats: f64,
     pub ancestral_bonus: f64,
     pub vampiric_boosted: bool,
@@ -283,6 +285,44 @@ impl StatSnapshot {
         snap
     }
 
+    /// Resolve one observation against the final pool. Never turn a malformed value into full mana.
+    pub(super) fn settle_mana(&mut self, gate: &mut crate::CoverageGate) {
+        use crate::resolve::UnsupLog;
+        use ScenarioVar::{CurrentMana, MissingManaPct};
+        let points = self.vars.get(&CurrentMana).copied();
+        let loss = self.vars.get(&MissingManaPct).copied();
+        let max = self.max_mana.max(0.);
+        let current = match (points, loss) {
+            (None, None) => return,
+            (Some(n), None) if n >= 0. && n.fract() == 0. && n <= 1.5 * max => {
+                // Overflow supplies real mana for Pact, but never negative missing mana.
+                let pct = if n < max { (max - n) * 100. / max } else { 0. };
+                self.vars.insert(MissingManaPct, pct);
+                n
+            }
+            (None, Some(pct)) if (0. ..=100.).contains(&pct) => {
+                // Subtract before dividing so 80% missing from 1000 gives two complete hundreds.
+                max * (100. - pct) / 100.
+            }
+            _ => {
+                self.vars.remove(&CurrentMana);
+                self.vars.remove(&MissingManaPct);
+                gate.unsupported.log0(
+                    "scenario",
+                    if points.is_some() {
+                        "current_mana"
+                    } else {
+                        "missing_mana_pct"
+                    },
+                    "invalid_event_input",
+                );
+                return;
+            }
+        };
+        self.vars.insert(CurrentMana, current);
+        self.skill_use.insert("current_mana".into(), current);
+    }
+
     pub(crate) fn stat(&self, stat: StatRef) -> f64 {
         use StatRef as S;
         match stat {
@@ -299,7 +339,7 @@ impl StatSnapshot {
             S::MainHandDamage(dt) => self.main_hand_damage[dt.idx()],
             S::MaxRage => self.max_rage,
             S::MaxMana => self.max_mana,
-            S::CurrentMana => self.max_mana * (1. - self.var(ScenarioVar::MissingManaPct) / 100.),
+            S::CurrentMana => self.var(ScenarioVar::CurrentMana),
             S::MaxEs => self.max_es,
             S::CurrentEs => {
                 self.max_es * (1. - self.var(ScenarioVar::MissingEnergyShieldPct) / 100.)
@@ -921,12 +961,15 @@ impl ModStore {
             to,
             tags,
             is_gain,
+            expr,
             ..
         } = op
         else {
             unreachable!()
         };
-        let skill_phase = *target == TargetSel::SupportedSkill;
+        // Periodic gains from Charged Shots belong to the support, even on a qualifying shot.
+        let skill_only = *target == TargetSel::SupportedSkill;
+        let skill_phase = skill_only && matches!(expr, crate::ValueExpr::Slot(_));
         self.conversions.push(Conversion {
             actor,
             from: *from,
@@ -934,7 +977,7 @@ impl ModStore {
             gain: *is_gain,
             skill_phase,
             modifier: ModEntry {
-                skill_only: local || skill_phase,
+                skill_only: local || skill_only,
                 mode: AggMode::Base,
                 val,
                 req: *req,
@@ -1087,11 +1130,22 @@ impl<'a> ModView<'a> {
             let table = table.get_or_insert_with(super::hit::ConversionTable::default);
             let dst = c.to.idx();
             match (c.gain, c.from) {
+                (true, from) if c.skill_phase => table.skill_gains.push((from, c.to, pct)),
                 (true, Some(src)) => table.gains[src.idx()][dst] += pct,
                 (true, None) => table.gain_all_as[dst] += pct,
                 (false, Some(src)) if c.skill_phase => table.skill[src.idx()][dst] += pct,
                 (false, Some(src)) => table.global[src.idx()][dst] += pct,
                 (false, None) => unreachable!(),
+            }
+        }
+        if hit && self.flag(FlagId::AvatarOfFire, ctx) {
+            // The keystone converts every non-Fire source in the global phase, including Chaos.
+            let fire = crate::DamageType::Fire.idx();
+            let global = &mut table.get_or_insert_default().global;
+            for (src, row) in global.iter_mut().enumerate() {
+                if src != fire {
+                    row[fire] += 75.;
+                }
             }
         }
         let chaos = self.unholy_might_gain();
@@ -1141,7 +1195,10 @@ impl<'a> ModView<'a> {
                 0.
             };
             if weight > 0. {
-                table.get_or_insert_default().gain_all_as[dt.idx()] += ground_gain * weight;
+                table
+                    .get_or_insert_default()
+                    .skill_gains
+                    .push((None, dt, ground_gain * weight));
             }
         }
     }
@@ -1215,11 +1272,13 @@ impl<'a> ModView<'a> {
 
     fn strength_and_spell_increases(self, ctx: TagMask) -> f64 {
         use TagMask as T;
-        let transfer =
-            ctx.matches(T::ATTACK, T::SPELL) && self.flag(FlagId::SpellDamageToAttacks, T::NONE);
+        let transfer = ctx.matches(T::ATTACK, T::SPELL | T::SECONDARY)
+            && self.flag(FlagId::SpellDamageToAttacks, T::NONE);
         let per_two = (self.snap.strength.max(0.) / 2.).floor();
         let mut inc = 0.;
-        if ctx.contains(T::ATTACK | T::PROJECTILE) && self.flag(FlagId::IronGrip, T::NONE) {
+        if ctx.matches(T::ATTACK | T::PROJECTILE, T::SPELL | T::SECONDARY)
+            && self.flag(FlagId::IronGrip, T::NONE)
+        {
             inc += per_two;
         }
         if (ctx.contains(T::SPELL) || transfer) && self.flag(FlagId::IronWill, T::NONE) {
@@ -1254,24 +1313,32 @@ impl<'a> ModView<'a> {
         }
         if k == ModKey::Damage {
             *inc += self.strength_and_spell_increases(c);
-            // A visible open segment can be inflicted or revealed. Overlap never stacks.
-            if self.snap.has_cond(ConditionKey::EnemyHasOpenWeakness) {
-                *more *= 1.2;
-            }
             if c.matches(TagMask::ELEM, TagMask::NONE) {
                 *more *= 1. + self.snap.pinnacle / 100.;
             }
-            if self.flag(FlagId::CompanionDamageToPlayer, TagMask::NONE) {
-                // Only global increases/reductions to companion damage transfer.
-                *inc += self
-                    .store
-                    .view(TargetSel::Minion, self.snap)
-                    .entries(k, TagMask::COMPANION)
-                    .filter(|e| {
-                        !e.skill_only && e.mode == AggMode::Inc && e.req == TagMask::COMPANION
-                    })
-                    .filter_map(|e| self.entry_value(e))
-                    .sum::<f64>();
+            // Copy only the matching global increase. Shared damage and local supports already
+            // belong to their own recipients and must never be copied a second time.
+            for (enabled, source, tag) in [
+                (
+                    self.flag(FlagId::CompanionDamageToPlayer, TagMask::NONE),
+                    TargetSel::Minion,
+                    TagMask::COMPANION,
+                ),
+                (
+                    self.flag(FlagId::MinionDamageToPlayer, TagMask::NONE),
+                    TargetSel::Minion,
+                    TagMask::MINION,
+                ),
+            ] {
+                if enabled {
+                    *inc += self
+                        .store
+                        .view(source, self.snap)
+                        .entries(k, tag)
+                        .filter(|e| !e.skill_only && e.mode == AggMode::Inc && e.req == tag)
+                        .filter_map(|e| self.entry_value(e))
+                        .sum::<f64>();
+                }
             }
         }
         if self.local.is_none() {
@@ -1301,7 +1368,18 @@ impl<'a> ModView<'a> {
                 }
             }
             ModKey::EnemyDamageTaken => {
+                // A visible segment increases damage taken after mitigation. Overlap never stacks.
+                if self.snap.has_cond(ConditionKey::EnemyHasOpenWeakness)
+                    && !c.intersects(
+                        TagMask::MINION | TagMask::PROXY | TagMask::TOTEM | TagMask::TRAP,
+                    )
+                {
+                    *more *= 1.2;
+                }
                 *inc += self.snap.intimidate_pct + self.snap.mark.taken;
+                if c.intersects(TagMask::LIGHTNING) {
+                    *inc += self.snap.jolt_pct;
+                }
                 if self.snap.has_cond(ConditionKey::EnemyShocked) {
                     *inc += self
                         .snap

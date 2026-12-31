@@ -693,7 +693,11 @@ impl Equipped<'_> {
                 }
             }
             if r.mana_overflow {
-                let current = snap.max_mana * (1. - snap.var(V::MissingManaPct) / 100.);
+                let current = snap
+                    .vars
+                    .get(&V::CurrentMana)
+                    .copied()
+                    .unwrap_or(snap.max_mana);
                 put(
                     "overflow_mana",
                     ((current + mana) - snap.max_mana).clamp(0., snap.max_mana.max(0.) * 0.5),

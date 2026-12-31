@@ -155,6 +155,10 @@ fn import_code_pipes_build_and_diagnostics_into_calc() {
 
 #[test]
 fn calc_csv_reports_coverage_per_metric() {
+    let metric = ["calc", "--metrics", "ehp"];
+    assert!(stdout(&metric).contains("ehp: unavailable (missing_enemy_hit_damage)"));
+    let csv = stdout(&[&metric[..], &["--csv"]].concat());
+    assert!(csv.ends_with("ehp,,false,1,0,0,0\n"));
     for (stat, reason, excluded) in [
         (
             "randomly_possessed_every_x_ms",

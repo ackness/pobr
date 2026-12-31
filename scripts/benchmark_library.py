@@ -192,6 +192,35 @@ def library():
          {"ring": "20% increased maximum Energy Shield", "other_ring": "+40 to maximum Energy Shield"},
          ("global_es_scale", "max_es", "delta", 8))
 
+    # 45–75 plus 80–175 gives 125–250. Both ends stay integral at 312% and after a 20% increase.
+    bow = "Rarity: RARE\nSample\nHeavy Bow\nImplicits: 0\nAdds 80 to 175 Physical Damage\nYour Hits can't be Evaded"
+    attack = dict(skill="MeleeBowPlayer", weapon=bow, enemy_armour=0)
+    pair("affix", "local_critical_strike_chance_+%", "A 50% local increase changes 5% base crit to 7.5%.",
+         attack, dict(attack, weapon=bow + "\n50% increased Critical Hit Chance"),
+         ("weapon_crit_hit", "main_hand_avg_hit", "ratio", 1.075 / 1.05),
+         ("weapon_crit_speed", "combined_aps", "ratio", 1))
+    pair("affix", "local_attack_speed_+%", "20% reduced local speed changes the rate only.",
+         attack, dict(attack, weapon=bow + "\n20% reduced Attack Speed"),
+         ("weapon_speed_rate", "combined_aps", "ratio", .8),
+         ("weapon_speed_hit", "main_hand_avg_hit", "ratio", 1))
+    quiver = "Rarity: RARE\nSample\nVolant Quiver\nImplicits: "
+    amulet = "Rarity: RARE\nSample\nAmber Amulet\nImplicits: 0"
+    fletching = dict(attack, amulet=amulet + "\nAllocates Feathered Fletching")
+    for label, setup, expected in [("plain", attack, 1), ("fletching", fletching, 1.2)]:
+        pair("affix", "base_arrow_speed_+%", "Only Feathered Fletching transfers Arrow Speed to bow damage.",
+             dict(setup, quiver=quiver + "0"), dict(setup, quiver=quiver + "1\n20% increased Arrow Speed"),
+             ("arrow_speed_hit_" + label, "main_hand_avg_hit", "ratio", expected),
+             ("arrow_speed_rate_" + label, "combined_aps", "ratio", 1))
+    pair("affix", "base_projectile_speed_+%", "A generic projectile speed roll exercises the same bow passive.",
+         dict(fletching, ring=""), dict(fletching, ring="20% increased Projectile Speed"),
+         ("fletching_projectile_speed", "main_hand_avg_hit", "ratio", 1.2))
+    # Level 3 Essence Drain has 8–16 base Chaos damage, so both converted endpoints are integers.
+    for element, skill, level, ratio in [("cold", "CometPlayer", 20, .75), ("chaos", "EssenceDrainPlayer", 3, .75),
+                                         ("fire", "FireballPlayer", 20, 1)]:
+        pair("affix", "keystone_avatar_of_fire", "Convert 75% of each non-Fire hit and suppress the remainder.",
+             dict(skill=skill, level=level, amulet=amulet), dict(skill=skill, level=level, amulet=amulet + "\nAvatar of Fire"),
+             ("avatar_" + element, "main_hand_avg_hit", "ratio", ratio))
+
     # Sum of the minimum and maximum of each primary spell at levels 19 and 20.
     # The factor 1/2 cancels. No added damage, infusions, charges or level modifiers.
     for name, skill, lo, hi in [

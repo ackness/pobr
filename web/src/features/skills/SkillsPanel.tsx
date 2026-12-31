@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { StarIcon } from "lucide-react";
+import { NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
@@ -31,6 +32,7 @@ function BuffsAndMinion() {
   } = useBuild();
   const buffs = build.active_buffs ?? [];
   const minion = build.active_minion;
+  const attacks = minion ? catalog?.minionById.get(minion[0])?.skill_count ?? 0 : 0;
   const name =
     minion &&
     localizeMinion(
@@ -89,6 +91,17 @@ function BuffsAndMinion() {
                 Lv.{minion[1]} · #{minion[2]}
               </div>
             </div>
+            {attacks > 1 && (
+              <NativeSelect
+                aria-label={t("skills.minionAttack")}
+                size="sm"
+                value={minion[2]}
+                onValueChange={(index) => setActiveMinion([minion[0], minion[1], Number(index)])}
+              >
+                {(minion[2] < 1 || minion[2] > attacks) && <option disabled value={minion[2]}>#{minion[2]}</option>}
+                {Array.from({ length: attacks }, (_, i) => <option key={i} value={i + 1}>#{i + 1}</option>)}
+              </NativeSelect>
+            )}
             <RemoveButton
               name={name ?? minion[0]}
               onRemove={() => setActiveMinion(null)}

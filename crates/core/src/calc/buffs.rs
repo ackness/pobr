@@ -13,6 +13,19 @@ const BARRAGE_PER_CHARGE: &str = "empower_barrage_number_of_barrage_repeats_per_
 const OVERKILL: &str = "herald_of_ash_overkill_threshold_%";
 const SLOW: &str = "base_skill_debuff_action_speed_+%_final_to_inflict";
 const MOVE_SLOW: &str = "active_skill_base_slow_debuff_movement_speed_+%_final";
+fn variable_attack_time(set: &SkillStatSetRecord) -> bool {
+    has_ci(&set.skill_types, "Attack")
+        && ![
+            "Instant",
+            "FixedAttackTime",
+            "NoAttackOrCastTime",
+            "Triggered",
+            "UsedByProxy",
+        ]
+        .iter()
+        .any(|ty| has_ci(&set.skill_types, ty))
+}
+
 fn can_cast(set: &SkillStatSetRecord) -> bool {
     (has_ci(&set.skill_types, "Spell") || set.empowering_cry() || set.supported_mark())
         && ![
@@ -37,6 +50,7 @@ pub(crate) struct LocalBonuses {
     added_cooldown: Option<(f64, u16)>,
     has_cooldown: bool,
     pub(crate) arcane_surge_ms: Option<f64>,
+    pub(crate) conflux: Option<f64>,
     chalice_duration: bool,
     cost_multiplier: Option<f64>,
     support_spirit: f64,
@@ -88,7 +102,7 @@ pub(crate) use debuff::{debuff, debuff_input};
 pub(crate) use links::{SupportBindings, curse_ground};
 pub(super) mod marks;
 mod named;
-mod remnants;
+pub(super) mod remnants;
 
 pub(super) mod spell;
 mod stages;
@@ -301,6 +315,23 @@ impl BuffInput {
         }
         let n = stats.len();
         let offering = Offering::take(set, level, stats, local.offering_effect_pct, pack);
+        // Report the on-kill spread limits without assuming a kill or nearby enemies.
+        if has_ci(&set.skill_types, "Herald")
+            && let Some([radius, targets, hinder]) = take_stats(
+                stats,
+                [
+                    "herald_of_agony_poison_spread_on_kill_radius_base_magnitude_to_grant",
+                    "skill_spreads_each_poison_X_times_across_available_targets_when_spreading_poisons",
+                    "hinder_chance_%_on_spreading_poioson",
+                ],
+            )
+        {
+            local.details.extend([
+                ("poison_spread_base_radius_m", radius / 10.),
+                ("poison_spread_targets", targets),
+                ("poison_spread_hinder_pct", hinder),
+            ]);
+        }
         let shade = stats
             .get(Shade::LIFE)
             .and_then(|v| Shade::new(&set.skill_types, *v));
@@ -309,7 +340,13 @@ impl BuffInput {
         }
         let debuff = debuff(set, |id| stats.get(id).copied().unwrap_or_default());
         if let Some(d) = debuff {
-            stats.retain(|id, _| !d.params().0.contains(id));
+            stats.retain(|id, v| {
+                if let Some(name) = d.delivery_detail(id, *v) {
+                    local.details.push((name, *v));
+                    return false;
+                }
+                !d.params().0.contains(id)
+            });
         }
         // Native skill modifiers (including quality) have the same scope as linked ones.
         stats.retain(|id, v| {
@@ -469,6 +506,9 @@ impl BuffInput {
     ) {
         use {crate::ConditionKey as C, crate::ScenarioVar as V};
         self.local.mods.collect_relevant(conds, vars);
+        if self.local.conflux.is_some() {
+            vars.insert(V::ConfluxElement);
+        }
         if self.local.mods.contains(K::BannerExposure) {
             conds.extend([C::BannerPlanted, C::EnemyInBanner]);
         }
@@ -511,6 +551,7 @@ impl BuffInput {
             }
             if purple {
                 vars.insert(V::PurpleFlames);
+                vars.insert(V::SecondsSincePurpleFlamePickup);
             }
         }
         if let Some(cry) = &self.cry {
@@ -732,6 +773,9 @@ impl BuffInput {
                 p.exposures(tags, [0.; 5], Some(events), &mut put)
             });
         self.settle_geometry_and_duration(mods, snap, p, &mut put);
+        if let Some(bonus) = l.conflux {
+            put("conflux_more_pct", bonus);
+        }
         self.settle_persistent_buffs(snap, p, &mut put);
         let mut barrage_repeats = 0.;
         if let Some([per, ..]) = self.barrage {
@@ -741,7 +785,7 @@ impl BuffInput {
         }
         if let Some(remnants) = &self.remnants {
             snap.gain_all_as[crate::DamageType::Chaos.idx()] +=
-                remnants.settle(p, l, tags, survival, put);
+                remnants.settle(p, l, tags, survival, &build.scenario, put);
         }
         if let Some(exposures) = exposures {
             snap.exposures = exposures;

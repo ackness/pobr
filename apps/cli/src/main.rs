@@ -234,7 +234,11 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
             let rows = rep.metrics.iter().map(|(&metric, value)| {
                 [
                     metric_name(metric),
-                    value.to_string(),
+                    if rep.unavailable_metrics.contains_key(&metric) {
+                        String::new()
+                    } else {
+                        value.to_string()
+                    },
                     rep.complete.to_string(),
                     unsupported.to_string(),
                     excluded.to_string(),
@@ -281,7 +285,11 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
             writeln!(out, "ambiguous: {ambiguous}").unwrap();
         }
         for (&metric, value) in &rep.metrics {
-            writeln!(out, "{}: {value:.4}", metric_name(metric)).unwrap();
+            if let Some(reason) = rep.unavailable_metrics.get(&metric) {
+                writeln!(out, "{}: unavailable ({reason})", metric_name(metric)).unwrap();
+            } else {
+                writeln!(out, "{}: {value:.4}", metric_name(metric)).unwrap();
+            }
         }
         out
     })

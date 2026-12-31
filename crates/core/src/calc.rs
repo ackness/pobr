@@ -694,6 +694,58 @@ pub(crate) struct ResolvedBuild {
 }
 
 impl ResolvedBuild {
+    /// Only a hit that can receive the gain needs an observed amount. The cost uses max mana.
+    fn check_mana_gains(
+        &mut self,
+        ctx: TagMask,
+        buffs: &[buffs::BuffInput],
+        snap: &mut StatSnapshot,
+    ) {
+        for (_, flags, _, bound) in &self.effects {
+            let EffectOp::ConvertOrGain {
+                req,
+                exc,
+                tags,
+                expr,
+                ..
+            } = &bound.op
+            else {
+                continue;
+            };
+            if flags & PKT_REJECTED != 0
+                || !tags.iter().any(|tag| {
+                    matches!(
+                        tag,
+                        ModTag::PerStat {
+                            stat: crate::StatRef::CurrentMana,
+                            ..
+                        }
+                    )
+                })
+            {
+                continue;
+            }
+            let selected = ctx.matches(*req, *exc);
+            if !selected && !buffs.iter().any(|b| b.hit_matches(*req, *exc)) {
+                continue;
+            }
+            if snap.max_mana > 0. && !snap.vars.contains_key(&ScenarioVar::CurrentMana) {
+                self.coverage_gate
+                    .reject(bound, &ScenarioVar::MissingManaPct.missing());
+                continue;
+            }
+            if selected
+                && let Some(base) = expr.eval(&bound.slot_values, |v| snap.var(v))
+                && let Some(gain) = eval_tags(base, tags, snap)
+            {
+                *snap
+                    .skill_use
+                    .entry("pact_fire_gain_pct".into())
+                    .or_default() += gain;
+            }
+        }
+    }
+
     pub(super) fn has_main_frenzy_var_effect(&self) -> bool {
         self.effects.iter().any(|(_, flags, _, bound)| {
             flags & PKT_SKILL_SRC != 0
@@ -748,12 +800,53 @@ pub(crate) struct HandHit {
     pub base_poison_dps: f64,
 }
 
+/// One player hit in damage type order, before applying action frequency.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HitBreakdown {
+    pub slot: SlotKind,
+    /// Both arrays include the selected critical averaging policy and exclude misses.
+    pub before_mitigation: [f64; 5],
+    pub after_mitigation: [f64; 5],
+    pub hit_chance: f64,
+    /// Expected damage including misses, for the first hit and the whole sequence.
+    pub average_hit: f64,
+    pub sequence_damage: f64,
+}
+
+impl From<&HandHit> for HitBreakdown {
+    fn from(hand: &HandHit) -> Self {
+        Self {
+            slot: hand.slot,
+            before_mitigation: hand.hit.damaging_hit,
+            after_mitigation: hand.hit.dealt.by_type(),
+            hit_chance: hand.hit.hit_chance,
+            average_hit: hand.hit.avg_hit,
+            sequence_damage: hand.sequence_damage,
+        }
+    }
+}
+
+/// Origin or limiting condition of the selected skill's activation rate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerStatus {
+    Observed,
+    Scheduled,
+    Energy,
+    Missing,
+    Inhibited,
+    InsufficientCapacity,
+    InvalidGroup,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct Rates {
+    pub trigger_status: Option<TriggerStatus>,
     empowered_attack_ms: Option<f64>,
     pub combined_aps: f64,
     pub hand_aps: f64,
     hand_hit_rate: f64,
+    channel_release: bool,
     pub cooldown: skill::Cooldown,
     pub trigger_rates: BTreeMap<String, f64>,
     pub total_trigger_rate: f64,
@@ -846,6 +939,16 @@ fn init_snapshot(
         &mut initial,
         &mut gate.unsupported,
     );
+    buffs::remnants::validate(&skills.buffs, &mut initial, &mut gate.unsupported);
+    if initial.vars.contains_key(&ScenarioVar::ConfluxElement)
+        && !skills.buffs.iter().any(|b| b.local.conflux.is_some())
+    {
+        gate.unsupported.log0(
+            "scenario",
+            crate::resolve::CONFLUX_DAMAGE,
+            "missing_buff_source",
+        );
+    }
     initial
 }
 
@@ -1065,6 +1168,19 @@ fn settle_pre_hit_state(
         &mut resolved.coverage_gate,
     );
 
+    if let Some(Action::StagedProjectile([base, per, _])) = resolved.action {
+        // Only deterministic projectile modifiers change a known stage ceiling.
+        let p = actors.mods.view(TargetSel::Player, snap);
+        let limit = (p.eval(ModKey::ExtraProjectiles, ctx, base / per) * per)
+            .floor()
+            .max(0.);
+        skill_use.insert("channel_stage_limit".into(), limit);
+        if let Some(count) = snap.count(ScenarioVar::ChannelStages) {
+            let stages = count.min(limit);
+            snap.vars.insert(ScenarioVar::ChannelStages, stages);
+            skill_use.insert("channel_stages".into(), stages);
+        }
+    }
     let rage_left = snap.check_requirements(&actors.mods);
     let player = actors.mods.view(TargetSel::Player, snap);
     if let Some(limit) = resolved.limit
@@ -1269,6 +1385,7 @@ pub(crate) fn evaluate_pipeline(
         });
     }
     let buffs = skills.buffs;
+    resolved.check_mana_gains(ctx, &buffs, &mut snap);
     let mut buff_stats = BTreeMap::new();
     for buff in &buffs {
         let row = buff.settle(
@@ -1563,7 +1680,12 @@ impl ResolveAcc {
             && ctx.slot == SlotKind::Armour
             && ctx.pkt_flags == PKT_PLAYER
             && self.pack_order.is_none()
-            && buffs.iter().any(|b| b.pack.is_some())
+            && (buffs.iter().any(|b| b.pack.is_some())
+                || ctx
+                    .build
+                    .minion
+                    .as_ref()
+                    .is_some_and(|m| m.is_companion(ctx.build)))
             && let Some(order) = ctx
                 .pack
                 .and_then(|p| PackOrder::from_item(p, &ctx.build.scenario))
@@ -1615,6 +1737,12 @@ impl ResolveAcc {
             && self.action.is_none()
             && let Some(bound) = Action::bind(id, &eff.slot_values)
         {
+            if matches!(bound, Action::StagedProjectile(_))
+                && !build_skill_ctx(build, None)
+                    .contains(TagMask::CHANNEL | TagMask::PROJECTILE_NUMBER)
+            {
+                return false;
+            }
             self.action = Some(bound);
             return true;
         }
@@ -1763,11 +1891,38 @@ fn stage1_resolve(
     gate.modeled_slots = build.resolved_slots;
     // Required event windows span at least four seconds. A positive recent flag
     // proves the event, but an absent flag does not rule out an earlier use.
+    let purple_pickup = build
+        .scenario
+        .vars
+        .get(&ScenarioVar::SecondsSincePurpleFlamePickup)
+        .is_some_and(|age| age.is_finite() && *age >= 0.)
+        && buffs.iter().any(buffs::BuffInput::has_purple_flame);
     let known = |key: &ScenarioVar| {
         let conditions = &build.scenario.conditions;
+        if *key == ScenarioVar::RandomGainElement {
+            return matches!(build.scenario.vars.get(key).copied(), Some(1. | 2. | 3.));
+        }
+        if *key == ScenarioVar::JoltStacks {
+            return build
+                .scenario
+                .vars
+                .get(key)
+                .is_some_and(|v| (0.0..=6.).contains(v) && v.fract() == 0.);
+        }
+        if matches!(
+            key,
+            ScenarioVar::RevivingUndeadMinionTypes | ScenarioVar::ChannelStages
+        ) {
+            return build
+                .scenario
+                .vars
+                .get(key)
+                .is_some_and(|v| *v >= 0. && v.fract() == 0.);
+        }
         build.scenario.vars.contains_key(key)
             || match key {
                 ScenarioVar::Rage => conditions.contains(&ConditionKey::AtMaxRage),
+                ScenarioVar::SecondsSinceRemnantPickup => purple_pickup,
                 ScenarioVar::MissingLifePct => conditions.contains(&ConditionKey::OnFullLife),
                 _ => mod_store::RECENT
                     .iter()
@@ -2055,6 +2210,10 @@ fn resolve_5elem_hit(
         *pct += extra;
     }
 
+    if local.is_none() && snap.flame_breath_gain_pct > 0. {
+        conv.skill_gains
+            .push((None, DamageType::Lightning, snap.flame_breath_gain_pct));
+    }
     let life_cost = snap.var(ScenarioVar::SkillLifeCost).max(0.0);
     if local.is_none() && life_cost > 0.0 {
         let add_p = life_cost * p.base(ModKey::LifeCostDamagePct, skill_ctx).max(0.0) / 100.0;
@@ -2066,16 +2225,6 @@ fn resolve_5elem_hit(
             conv.gain_all_as[0] += gain_p.min(40.0);
         }
     }
-    if p.flag(FlagId::AvatarOfFire, skill_ctx) {
-        for src in [
-            DamageType::Physical,
-            DamageType::Cold,
-            DamageType::Lightning,
-        ] {
-            conv.global[src.idx()][DamageType::Fire.idx()] += 75.0;
-        }
-    }
-
     let (post_min, post_max) = (
         hit::apply_conversion_and_gain(base_min, &conv),
         hit::apply_conversion_and_gain(base_max, &conv),
@@ -2305,7 +2454,10 @@ fn stage3_hand_hits(
             .next_back()
             .unwrap_or(1),
     );
-    let projectile_count = p.projectile_count(default_ctx, base_proj);
+    let projectile_count = match resolved.action {
+        Some(Action::StagedProjectile([_, _, count])) => count,
+        _ => p.projectile_count(default_ctx, base_proj),
+    };
     HandHits {
         skill_ctx: default_ctx,
         hands,
@@ -2418,7 +2570,7 @@ fn stage4_rates(
                 && crate::resolve::has_ci(&build.active_skill_types, "Persistent")));
     let needs_trigger = build.trigger_group.is_some() || event_hit;
     let triggered = if snap.inhibited {
-        (needs_trigger || scheduled.is_some()).then_some(0.)
+        (needs_trigger || scheduled.is_some()).then_some((0., TriggerStatus::Inhibited))
     } else if needs_trigger {
         Some(p.trigger_rate(
             build,
@@ -2428,9 +2580,13 @@ fn stage4_rates(
             &mut resolved.coverage_gate,
         ))
     } else {
-        scheduled
+        scheduled.map(|rate| (rate, TriggerStatus::Scheduled))
     };
-    let fixed = snap.inhibited.then_some(0.).or(triggered);
+    let trigger_status = triggered.map(|(_, status)| status);
+    let fixed = snap
+        .inhibited
+        .then_some(0.)
+        .or(triggered.map(|(rate, _)| rate));
     let alternating = hits.hands.len() == 2 && dual_wield_mode == DualWieldMode::Alternating;
     let rate = |h: &HandHit| h.local_aps * speed(h.ctx);
     let mut combined_aps = fixed.unwrap_or_else(|| match hits.hands.as_slice() {
@@ -2476,7 +2632,12 @@ fn stage4_rates(
         combined_aps = cooldown.limit(combined_aps);
     }
 
+    let unknown = matches!(
+        trigger_status,
+        Some(TriggerStatus::Missing | TriggerStatus::InvalidGroup)
+    );
     if triggered.is_some()
+        && !unknown
         && let Some(id) = skill_id
     {
         trigger_rates.insert(id.clone(), combined_aps);
@@ -2487,12 +2648,13 @@ fn stage4_rates(
     let extra_casts = echoes + spell_repeats;
     let channel = fixed.is_none() && build.can_hit() && skill_ctx.contains(TagMask::CHANNEL);
     let sustained = channel && crate::resolve::has_ci(&build.active_skill_types, "Sustained");
+    let mut channel_release = false;
     let hit_rate = if snap.inhibited || triggered.is_some() && combined_aps == 0. {
         Some(0.)
     } else if build.hit_rate_override.is_some() {
         build.hit_rate_override
     } else if sustained && uncapped_aps > combined_aps {
-        // Cooldown limits new activations, not hits within a sustained channel.
+        // Cooldown limits activations. Hits during a running channel use the attack or cast cadence.
         Some(uncapped_aps)
     } else if channel
         && !sustained
@@ -2501,23 +2663,29 @@ fn stage4_rates(
             .active_skill_stats
             .get("base_minimum_channel_time_ms")
         && ms > 0.
-        && combined_aps * ms > 1000.
     {
-        // One release per channel. Stage-based skills need their own delivery rule.
-        Some(1000. / ms)
+        // Count one release per channel. A longer observed channel raises the minimum cycle time.
+        channel_release = true;
+        let seconds = (ms / 1000.).max(snap.var(ScenarioVar::ChannellingSeconds));
+        Some(combined_aps.min(1. / seconds))
     } else {
         (extra_casts > 0. && build.can_hit()).then_some(combined_aps * (1. + extra_casts))
     };
-    if let Some(rate) = hit_rate {
+    if !unknown && let Some(rate) = hit_rate {
         row.insert("hit_rate".into(), rate);
+    } else if unknown && let Some(rate) = build.hit_rate_override {
+        // Pulse timing describes a running effect, not its activation or uptime.
+        row.insert("active_hit_rate".into(), rate);
     }
     // Both hands participate once in a cycle, even at a fixed or capped rate.
     let per_hand = if alternating { 0.5 } else { 1. };
     Rates {
+        trigger_status,
         empowered_attack_ms,
         cooldown,
         combined_aps,
         hand_aps: combined_aps * per_hand,
+        channel_release,
         hand_hit_rate: hit_rate.unwrap_or(combined_aps) * per_hand * hits.primary_hits,
         total_trigger_rate: trigger_rates.values().sum(),
         trigger_rates,

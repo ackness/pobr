@@ -9,6 +9,7 @@ import { NativeSelect } from "../../components/ui/Field";
 import { ENEMY_TIERS, useBuild, type EnemyTierId } from "../../engine/BuildProvider";
 import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
+import { heroDamageMetric } from "../../engine/presets";
 import { enabledActiveGem } from "../../engine/skillGroups";
 import { METRIC_IDS, type MetricId } from "../../engine/types";
 import { useI18n } from "../../i18n";
@@ -161,8 +162,8 @@ export function ResultsRail() {
   }, [activeRoute]);
 
   const metrics = report?.metrics ?? {};
-  const hero = (metrics.combined_dps ?? 0) < 1 && (metrics.minion_dps ?? 0) > 0
-    ? "minion_dps" : "combined_dps";
+  const minionIssue = report?.unavailable_metrics?.minion_dps;
+  const hero = heroDamageMetric(report);
   const gate = report?.coverage_gate;
   const { unsupported, excluded, total: issues } = coverageCounts(gate);
   const complete = report?.complete && issues === 0;
@@ -347,6 +348,19 @@ export function ResultsRail() {
                     )}
                     {delta(hero, true)}
                   </div>
+                  {report?.trigger_status === "missing" && (
+                    <a className="text-xs text-warning underline" href="#/config?field=trigger_rate">
+                      {t("results.missingTrigger")}
+                    </a>
+                  )}
+                  {report?.trigger_status && ["inhibited", "insufficient_capacity", "invalid_group"].includes(report.trigger_status) && (
+                    <p className="text-xs text-warning">{t("results.blockedTrigger")}</p>
+                  )}
+                  {minionIssue && (
+                    <p className="text-xs text-warning">
+                      {t(minionIssue === "packleader_non_pack_companion" ? "results.packleader" : "results.unknownMinion")}
+                    </p>
+                  )}
                   {baseline && (
                     <p className="mt-1 truncate text-[0.6875rem] text-muted" title={baseline.label}>
                       {t("results.vsBaseline", { label: baseline.label })}

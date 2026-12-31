@@ -949,6 +949,7 @@ impl<'a> ResolveCtx<'a> {
                         bonus.add(kind, delta, set, corrupted);
                     }
                 }
+                self.trace.record(id, || super::SourceRoute::GemBonus);
                 b.resolved_slots += 1;
                 false
             });

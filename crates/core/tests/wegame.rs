@@ -14,6 +14,104 @@ static DATA: LazyLock<Fixture> = LazyLock::new(|| {
 });
 
 #[test]
+fn wegame_ascendancies_resolve_to_exportable_base_classes() {
+    let (pack, zh, dec) = &*DATA;
+    for (name, class) in [("Spirit Walker", "Huntress"), ("Assassin", "Shadow")] {
+        let json = serde_json::json!({"format": "wegame", "version": 1, "role": {"level": 90, "class_name": name}});
+        let imported = import_wegame_json(&json.to_string(), pack, Some(zh), dec).unwrap();
+        assert_eq!(imported.summary.class_name, class);
+        assert_eq!(imported.summary.ascendancy_name, name);
+    }
+}
+
+#[test]
+fn wegame_unique_arm_survives_export_and_cannot_fill_a_leg_slot() {
+    let (pack, cn, decoder) = &*DATA;
+    let import = |slot| {
+        let input = serde_json::json!({"format": "wegame", "version": 1,
+            "role": {"level": 90, "class_name": "Witch"},
+            "equipments": [{"inventoryId": slot, "baseType": "马雷格罗的完美", "frameType": 3}]});
+        import_wegame_json(&input.to_string(), pack, Some(cn), decoder).unwrap()
+    };
+    let arm = import("IncursionArmLeft");
+    let bases = arm.build.equipped_bases.clone();
+    assert_eq!(
+        bases,
+        [(
+            pobr_core::SlotKind::Jewellery,
+            "Metadata/Items/MaligarosPerfectionArm".into()
+        )]
+    );
+    let doc = pobr_core::BuildDocument {
+        build: arm.build,
+        meta: arm.meta.unwrap(),
+    };
+    let code = pobr_core::export_build_code(doc, pack, None, decoder).unwrap();
+    let round_trip = pobr_core::import_build_code(&code, Some(pack), Some(decoder)).unwrap();
+    assert_eq!(round_trip.build.equipped_bases, bases);
+    assert!(round_trip.meta.unwrap().slot_item_ids.contains_key("Arm 1"));
+    let leg = import("IncursionLegLeft");
+    assert!(leg.build.equipped_bases.is_empty());
+    assert_eq!(leg.build.import_unsupported[0].reason, "unknown_base_item");
+}
+
+#[test]
+fn wegame_radius_grants_require_a_recognized_socket_base_and_stay_scoped() {
+    let (pack, zh, dec) = &*DATA;
+    let import = |base: &str, rarity: u8, extra: &str| {
+        let json = serde_json::json!({
+            "format": "wegame", "version": 1, "role": {"level": 90, "class_name": "Witch"},
+            "talent_tree": {"hashes": [41263]},
+            "jewel_data": [{"socket_id": "PassiveJewel_3", "jewel": {
+                "name": base, "rarity": rarity,
+                "mod_descriptions": [{"values": [
+                    "范围内的核心天赋同时提供 +2 [Spirit|精魂]", extra
+                ]}]
+            }}]
+        });
+        import_wegame_json(&json.to_string(), pack, Some(zh), dec)
+            .unwrap()
+            .build
+    };
+    let unique = import("失落的宝钻", 3, "将范围升级为中型");
+    assert_eq!(
+        unique.radius_jewel_grants,
+        [(41263, 966, true, "base_spirit".into(), 2.)]
+    );
+    assert!(unique.unique_radius_jewel_sockets.contains(&41263));
+    assert!(unique.socketed_jewels.is_empty());
+    let rare = import("失落的蓝玉", 2, "范围内的核心天赋效果提高 10%");
+    assert_eq!(rare.radius_jewel_grants.len(), 2);
+    assert!(
+        rare.radius_jewel_grants
+            .iter()
+            .all(|g| g.0 == 41263 && g.1 == 840 && g.2)
+    );
+    assert!(rare.unique_radius_jewel_sockets.is_empty());
+    let session = Session::open_with_pack(rare, pack.clone()).unwrap();
+    let trace = session.eval_with_sources(&[Spirit]);
+    assert_eq!(
+        trace.source_routes["socket_jewel:41263"],
+        [pobr_core::SourceRoute::JewelRadius]
+    );
+    // Foil and Runic Unique use the same unique radius policy.
+    for rarity in [9, 14] {
+        let special = import("失落的蓝玉", rarity, "");
+        assert!(special.unique_radius_jewel_sockets.contains(&41263));
+    }
+    for (base, rarity) in [("宝钻", 3), ("unknown", 2), ("失落的蓝玉", 255)] {
+        let invalid = import(base, rarity, "");
+        assert!(invalid.radius_jewel_grants.is_empty());
+        assert!(
+            invalid
+                .import_unsupported
+                .iter()
+                .any(|e| e.reason == "unmatched_item_line")
+        );
+    }
+}
+
+#[test]
 fn wegame_imports_poe2_1_0_object_mods_choice_quests_jewel_slots_and_ws2_auto_select() {
     let (pack, zh, dec) = &*DATA;
     let sample = r#"{
@@ -353,7 +451,8 @@ fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
     let decoder = ClipboardDecoder::from_pack_with_locales(&pack, &[cn, tw]).unwrap();
     let input = r#"{"format":"wegame","version":1,"role":{"level":90},"jewel_data":[
       {"socket_id":"PassiveJewel_3","jewel":{"explicitMods":[
-        "+2 to Level of all Spark Skills","所有电球技能等级 +2","全部電球技能+2等級"]}},
+        "+2 to Level of all Spark Skills","所有电球技能等级 +2","全部電球技能+2等級",
+        "[passive_keystone_heartstopper|凝心者]范围内的天赋可以在\n未连结至天赋树的情况下配置"]}},
       {"socket_id":"invalid","jewel":{}},
       {"socket_id":"PassiveJewel_3","jewel":{"explicitMods":["+10 to Strength"]}}
     ]}"#;
@@ -1707,4 +1806,148 @@ fn wegame_1_0_tree_jewel_sinister_rarity_radius_grants_and_noncombat_lines() {
         "decorative mastery skill_override must not emit fallback packets: {:?}",
         mov_imp.build.packets
     );
+}
+
+#[test]
+fn wegame_tree_jewel_overrides_preserve_independent_rolls_and_keyword_identity() {
+    let (pack, cn, _) = &*DATA;
+    let decoder =
+        ClipboardDecoder::from_pack_with_locales(pack, &[cn, common::locale(LocaleCode::ZhTw)])
+            .unwrap();
+    let import = |base: &str, lines: &[&str]| {
+        let input = serde_json::json!({
+            "format": "wegame", "version": 1,
+            "role": { "level": 90, "class_name": "游侠" },
+            "talent_tree": { "hashes": [41263] },
+            "jewel_data": [{
+                "socket_id": "PassiveJewel_3",
+                "jewel": { "name": base, "rarity": 3, "mod_descriptions": [{ "values": lines }] }
+            }]
+        });
+        import_wegame_json(&input.to_string(), pack, Some(cn), &decoder).unwrap()
+    };
+    let eval = |lines: &[&str]| {
+        let imp = import("宝钻", lines);
+        assert!(imp.build.import_unsupported.is_empty());
+        common::checked(common::eval_pack(pack, imp.build, &[MaxLife])).metrics[&MaxLife]
+    };
+    let base_life = eval(&[]);
+    let first = "一个被抑制的核心天赋技能变为 [AbyssJewelHistoricOverrideNotable_T_T_21|守魂者]";
+    let second = "一个被抑制的核心天赋技能变为 [AbyssJewelHistoricOverrideNotable_T_T_16|强化暗影]";
+    let third = "一个被抑制的核心天赋技能变为 [AbyssJewelHistoricOverrideNotable_T_T_24|弑君者]";
+    let fourth = "一个被抑制的核心天赋技能变为 [AbyssJewelHistoricOverrideNotable_T_T_25|重创之血]";
+    for (lines, expected) in [
+        ([first, second], [46501., 58943.]),
+        ([third, fourth], [64435., 12628.]),
+        (
+            [
+                "一个被抑制的核心天赋技能变为 守魂者",
+                "One Conquered Notable Passive Skill becomes Twice Bled",
+            ],
+            [46501., 12628.],
+        ),
+    ] {
+        let imp = import(
+            "永恒珠宝",
+            &["[Historic|史实]", lines[0], lines[1], "+10 [Strength|力量]"],
+        );
+        assert_eq!(imp.summary.unmatched_item_lines, 0);
+        let rep = common::eval_pack(pack, imp.build, &[MaxLife]);
+        assert!(!rep.complete);
+        assert!(rep.coverage_gate.unsupported.is_empty());
+        assert_eq!(rep.coverage_gate.excluded.len(), 2);
+        for (i, entry) in rep.coverage_gate.excluded.iter().enumerate() {
+            assert_eq!(entry.reason, "unmodeled_alternate_tree");
+            assert_eq!(entry.instance_id.0, "wg_tree_jewel:41263:local");
+            assert_eq!(
+                entry.stat_id,
+                format!(
+                    "local_historic_jewel_override_1_conquored_notable_to_passive_hash_{}",
+                    i + 1
+                )
+            );
+            common::approx(entry.value, expected[i]);
+        }
+        common::approx(rep.metrics[&MaxLife], base_life + 20.);
+    }
+    assert_eq!(
+        import("永恒珠宝", &[first, second, third])
+            .summary
+            .unmatched_item_lines,
+        1
+    );
+    let ring = serde_json::json!({"format":"wegame","version":1,"role":{"level":90,"class_name":"游侠"},
+        "equipments":[{"inventoryId":"Ring","baseType":"金光戒指","frameType":2,"explicitMods":[first]}]});
+    let ring = import_wegame_json(&ring.to_string(), pack, Some(cn), &decoder).unwrap();
+    assert_eq!(ring.summary.unmatched_item_lines, 1);
+
+    let flesh = ["生命上限总降 18%", "[WitheringDisintegration|凋零崩解]"];
+    assert_eq!(
+        import("宝钻", &flesh).build.socketed_jewel_anoints,
+        [(41263, vec![59451])]
+    );
+    common::approx(eval(&flesh), base_life * 0.82);
+    for line in [
+        "所有召唤灵体技能等级 +3",
+        "+3 to Level of all Summon Spectre Skills",
+        "全部召喚幽魂技能+3等級",
+    ] {
+        let imp = import("宝钻", &[line, "+10 [Strength|力量]"]);
+        assert_eq!(imp.summary.unmatched_item_lines, 0);
+        let slots = &imp.build.socketed_jewels[0].1[0].slots;
+        assert_eq!(slots.len(), 3);
+        assert_eq!(
+            slots[0].stat_id,
+            "unique_jewel_specific_skill_level_+_level"
+        );
+        common::approx(slots[0].value, 3.);
+        assert_eq!(
+            slots[1].stat_id,
+            "unique_jewel_specific_skill_level_+_skill"
+        );
+        assert_eq!(
+            pack.specific_gems[&(slots[1].value as u16)],
+            "Metadata/Items/Gems/SkillGemSummonSpectre"
+        );
+        let mut unrelated = imp.build.clone();
+        unrelated.skill_level = Some(("ArcPlayer".into(), 10));
+        let r = common::checked(common::eval_pack(
+            pack,
+            unrelated,
+            &[MaxLife, MainHandAvgHit],
+        ));
+        common::approx(r.metrics[&MaxLife], base_life + 20.);
+        let mut reference = import("宝钻", &["+10 [Strength|力量]"]).build;
+        reference.skill_level = Some(("ArcPlayer".into(), 10));
+        let arc = common::checked(common::eval_pack(
+            pack,
+            reference.clone(),
+            &[MainHandAvgHit],
+        ));
+        common::approx(r.metrics[&MainHandAvgHit], arc.metrics[&MainHandAvgHit]);
+        let spectre = |mut b: pobr_core::BuildSpec, level| {
+            b.skill_level = Some(("SummonSpectrePlayer".into(), level));
+            b.active_minion = Some(("Metadata/Monsters/Act2/ForsakenSon".into(), level, 1));
+            common::checked(common::eval_pack(pack, b, &[MinionDps])).metrics[&MinionDps]
+        };
+        let expected = spectre(reference.clone(), 13);
+        assert!(expected > spectre(reference, 10));
+        common::approx(spectre(imp.build, 10), expected);
+    }
+    for line in [
+        "一个被抑制的核心天赋技能变为 不存在的核心",
+        "一个被抑制的核心天赋技能变为 灭世之语",
+        "一个被抑制的核心天赋技能变为 [AbyssJewelHistoricOverrideNotable_T_T_21|弑君者]",
+        "一个被抑制的核心天赋技能变为 [FakeId|守魂者]",
+        "[FakeKeystone|凋零崩解]",
+        "[WitheringDisintegration|守魂者]",
+        "[WitheringDisintegration|凋零崩解] 额外",
+        "所有不存在技能技能等级 +3",
+    ] {
+        let imp = import("宝钻", &[line]);
+        assert_eq!(imp.summary.unmatched_item_lines, 1, "{line}");
+        let rep = common::eval_pack(pack, imp.build, &[MaxLife]);
+        common::assert_reason(&rep, "unmatched_item_line");
+        assert!(rep.coverage_gate.excluded.is_empty());
+    }
 }

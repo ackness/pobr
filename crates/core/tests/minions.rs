@@ -349,12 +349,25 @@ fn pack_minion_resolution_scales_life_aps_and_supported_skill_mods() {
         "allies_in_presence_attack_speed_+%",
         50.0,
     );
-    let remote = pack_eval(build.clone(), &[MinionDps, MinionAps]).metrics;
+    let report = pack_eval(build.clone(), &[MinionDps, MinionAps]);
+    assert_eq!(
+        report.condition_sources[&HasAllyInPresence],
+        pobr_core::ScenarioSource::Assumed
+    );
+    let mut near = build.clone();
+    common::activate(&mut near, pobr_core::ConditionKey::CompanionInPresence);
+    let inferred = pack_eval(near, &[MinionDps, MinionAps]);
+    assert_eq!(
+        inferred.condition_sources[&HasAllyInPresence],
+        pobr_core::ScenarioSource::Derived
+    );
+    let remote = report.metrics;
     for metric in [MinionAps, MinionDps] {
         approx(remote[&metric], base[&metric]);
     }
     common::activate(&mut build, HasAllyInPresence);
     let boosted = pack_eval(build, &[MinionDps, MinionAps]).metrics;
+    assert_eq!(boosted, inferred.metrics);
     approx(boosted[&MinionAps], base[&MinionAps] * 1.5);
     assert!(boosted[&MinionDps] > base[&MinionDps] * 1.4);
 }
@@ -726,6 +739,15 @@ fn companion_groups_keep_links_and_melee_windows_separate() {
         approx(row["minion_elem_resist"], (30. + 75. + 60.) / 3.);
         approx(r.buff_stats["WolfPackPlayer"]["minion_elem_resist"], 30.);
     }
+    let mut ordinary = monster_with_skill(GORE_CHARGER, 12, 1, "SummonBeastPlayer");
+    ordinary.packets.push(b.packets[0].clone());
+    let blocked = pack_eval(ordinary, &[MinionDps, MinionMaxLife]);
+    for metric in [MinionDps, MinionMaxLife] {
+        assert_eq!(
+            blocked.unavailable_metrics[&metric],
+            "packleader_non_pack_companion"
+        );
+    }
     b.skill_level = Some(level_20(wolf));
     link_main_support(&mut b, "SupportRomirasRequitalPlayer");
     b.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
@@ -943,6 +965,11 @@ fn codex_minion_and_pack_validation_regressions() {
     let anchorite = |crit_avg| {
         let mut build = spectre(ANCHORITE_MOTHER, 4);
         link_main_support(&mut build, "SupportControlledDestructionPlayer");
+        set_var(
+            &mut build,
+            pobr_core::ScenarioVar::CriticalWeaknessStacks,
+            5.,
+        );
         build.scenario.apply_crit_average = crit_avg;
         build
     };
@@ -2563,6 +2590,21 @@ fn selected_minion_grants_use_native_damage_level_and_timing() {
     ));
     approx(beetle_lv20.metrics[&MinionAvgHit], (245. + 489.) * 0.5);
     approx(beetle_lv20.skill_use["minion_armour_break_on_hit"], 2459.);
+    let swarm = monster_with_skill(
+        "Metadata/Monsters/Monsters/BeetleSwarmBeetlePlayerSummoned",
+        20,
+        1,
+        "RavenousSwarmPlayer",
+    );
+    let heft = eval(with_support(swarm, "SupportHeftPlayer"));
+    assert_no_unsupported_stat(&heft, "support_heft_maximum_physical_damage_+%_final");
+    approx(heft.metrics[&MinionAvgHit], (245. + 489. * 1.3) * 0.5);
+    let beetle_lv1 = eval(monster(
+        "Metadata/Monsters/Monsters/BeetleSwarmBeetlePlayerSummoned",
+        1,
+        1,
+    ));
+    approx(beetle_lv1.metrics[&MinionAvgHit], (6. + 12.) * 0.5);
     let fire_djinn = eval(monster(
         "Metadata/Monsters/MarakethTimeDjinn/FireDjinn",
         20,
@@ -2853,6 +2895,12 @@ fn minion_area_modifiers_follow_the_granted_hits_implicit_flag() {
         "WardboundMinionsPlayer",
     );
     let r_wb_base = checked(eval(wb.clone()));
+    // A host-only support must respect the native ignore_minion_types flag.
+    let host_only = checked(eval(with_support(
+        wb.clone(),
+        "SupportConsideredCastingPlayer",
+    )));
+    assert_eq!(host_only.metrics, r_wb_base.metrics);
     let r_wb_conc = checked(eval(with_support(wb, "SupportConcentratedAreaPlayer")));
     approx(
         r_wb_conc.metrics[&MinionAvgHit],
@@ -2868,4 +2916,131 @@ fn minion_area_modifiers_follow_the_granted_hits_implicit_flag() {
         r_boar_area.metrics[&MinionAvgHit],
         r_boar_base.metrics[&MinionAvgHit],
     );
+}
+
+#[test]
+fn minion_hit_rewards_and_armour_break_stay_on_the_attacking_actor() {
+    let pack = load_pack();
+    let eval = |b| eval_pack(&pack, b, &[MinionAvgHit, RageOnHit]);
+    let support = |mut b: BuildSpec| {
+        link_main_support(&mut b, "SupportRagePlayerThree");
+        link_main_support(&mut b, "SupportUruksSmeltingPlayer");
+        b
+    };
+    let swarm = eval(support(monster_with_skill(
+        "RavenousSwarm",
+        18,
+        1,
+        "RavenousSwarmPlayer",
+    )));
+    approx(swarm.metrics[&RageOnHit], 0.);
+    approx(swarm.skill_use["minion_rage_on_hit"], 5.);
+    approx(swarm.skill_use["minion_armour_break_mult"], 170.);
+    // RavenousSwarmAttack grants 112 flat Armour Break at gem level 18.
+    approx(swarm.skill_use["minion_armour_break_on_hit"], 112. * 1.7);
+
+    let bear = |idx| {
+        monster_with_skill(
+            "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned",
+            20,
+            idx,
+            "WildProtectorPlayer",
+        )
+    };
+    let mut maul = support(bear(1));
+    add_stat(
+        &mut maul,
+        "minion_break",
+        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+        20.,
+    );
+    let r = eval(maul);
+    approx(
+        r.skill_use["minion_armour_break_on_hit"],
+        r.metrics[&MinionAvgHit] * 0.25 * 1.7,
+    );
+    approx(r.skill_use["minion_rage_on_hit"], 5.);
+    approx(r.metrics[&RageOnHit], 0.);
+    for idx in [3, 4] {
+        let r = eval(support(bear(idx)));
+        assert!(!r.skill_use.contains_key("minion_rage_on_hit"));
+        assert_rejected_stat(&r, "unexecuted_mod_key", "gain_x_rage_on_melee_hit");
+    }
+    let mut pack_buff = BuildSpec {
+        skill_level: Some(level_20("SparkPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    link_buff(&mut pack_buff, "WolfPackPlayer", "SupportRagePlayerThree");
+    let pack = eval(pack_buff);
+    approx(pack.metrics[&RageOnHit], 0.);
+    approx(pack.buff_stats["WolfPackPlayer"]["minion_rage_on_hit"], 5.);
+}
+
+#[test]
+fn muster_counts_distinct_reviving_undead_and_requires_a_known_roster() {
+    use pobr_core::ScenarioVar::{PersistentMinionTypesInPresence, RevivingUndeadMinionTypes};
+    let pack = load_pack();
+    let eval = |b| eval_pack(&pack, b, &[MinionAvgHit]);
+    let zombie = monster_with_skill(
+        "Metadata/Monsters/Zombies/PlayerSummoned/PlayerSummonedZombie_",
+        20,
+        1,
+        "RaiseZombiePlayer",
+    );
+    let baseline = eval(zombie.clone()).metrics[&MinionAvgHit];
+    assert!(baseline > 0.);
+    let mut b = with_support(zombie, "SupportMusterPlayer");
+    set_var(&mut b, PersistentMinionTypesInPresence, 5.);
+    for count in [None, Some(-1.), Some(1.5)] {
+        if let Some(value) = count {
+            set_var(&mut b, RevivingUndeadMinionTypes, value);
+        }
+        let r = eval(b.clone());
+        assert_reason(&r, "missing_scenario_input:reviving_undead_minion_types");
+        approx(r.metrics[&MinionAvgHit], baseline);
+    }
+    for count in [0., 3.] {
+        set_var(&mut b, RevivingUndeadMinionTypes, count);
+        let r = eval(b.clone());
+        assert_no_unsupported_stat(
+            &r,
+            "support_undead_minion_damage_+%_final_per_different_persistent_undead_minion",
+        );
+        approx(r.metrics[&MinionAvgHit], baseline * (1. + 0.07 * count));
+    }
+    // Apply the bonus before armour. A larger physical hit loses a smaller fraction.
+    b.scenario.enemy_armour = Some(5000.);
+    let boosted = baseline * 1.21;
+    approx(
+        eval(b).metrics[&MinionAvgHit],
+        boosted * boosted / (boosted + 500.),
+    );
+}
+
+#[test]
+fn minion_crit_uses_enemy_weakness_after_increases_and_damage_transfer_is_one_way() {
+    let mut b = physical(100.);
+    b.minion = Some(MinionSpec {
+        base_crit_pct: 10.,
+        ..explicit_minion(100., 1.)
+    });
+    b.scenario.apply_crit_average = true;
+    set_var(&mut b, pobr_core::ScenarioVar::CriticalWeaknessStacks, 4.);
+    add_passives(
+        &mut b,
+        "minion",
+        &[
+            ("minion_critical_strike_chance_+%", 100.),
+            ("minion_damage_+%", 50.),
+            ("active_skill_minion_damage_+%_final", 20.),
+            (
+                "minion_damage_increases_and_reductions_also_affects_you",
+                1.,
+            ),
+        ],
+    );
+    assert_pack(b.clone(), [(MinionAvgHit, 100. * 1.5 * 1.2 * 1.24)]);
+    b.scenario.apply_crit_average = false;
+    assert_pack(b, [(MinionAvgHit, 180.), (MainHandAvgHit, 150.)]);
 }

@@ -1105,6 +1105,13 @@ fn incoming_hit_kind_selects_armour_separately_from_critical_damage() {
 
 #[test]
 fn primary_attributes_settle_once_before_pools_and_accuracy() {
+    let mut ranger = passive_build("attributes", &[("additional_intelligence", 5.)]);
+    ranger.class_name = "Ranger".into();
+    assert_values(
+        ranger,
+        [(Strength, 7.), (Dexterity, 15.), (Intelligence, 12.)],
+    );
+
     // At 13% increased, 49/50/51 points become 55.37/56.50/57.63.
     for (base, points, hit) in [(49., 55., 76.), (50., 57., 77.), (51., 58., 78.)] {
         let mut b = common::physical(100.);
@@ -1118,6 +1125,9 @@ fn primary_attributes_settle_once_before_pools_and_accuracy() {
         assert_values(
             b,
             [
+                (Strength, points),
+                (Dexterity, points),
+                (Intelligence, points),
                 (MaxLife, 1000. + 2. * points),
                 (MaxMana, 300. + 2. * points),
                 (MainHandAvgHit, hit),

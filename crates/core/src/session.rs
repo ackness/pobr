@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::calc::{BuildSpec, StageOutputs, SupportSpec, evaluate_pipeline};
 use crate::pack::GamePack;
-use crate::resolve::{UnsupLog, has_unresolved_pack_refs, resolve_build_with_pack};
+use crate::resolve::{SourceTrace, UnsupLog, has_unresolved_pack_refs, resolve_build_with_pack};
 use crate::rules::{BindingRegistry, ConditionKey, CoverageGate, ScenarioVar};
 use crate::rules_items::build_default_registry;
 use crate::types::{SourceInstanceId, SourcePacket, StatOrigin, StatSlot};
@@ -102,6 +102,7 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::OnFullLife,
     ConditionKey::OnLowLife,
     ConditionKey::OnLowMana,
+    ConditionKey::HighMana,
     ConditionKey::OnLowEs,
     ConditionKey::OnConsecratedGround,
     ConditionKey::Onslaught,
@@ -153,11 +154,29 @@ const UI_DERIVED_CONDS: &[ConditionKey] = &[
     ConditionKey::BladePillarInPresence,
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenarioSource {
+    Explicit,
+    Derived,
+    Assumed,
+    Missing,
+}
+
 /// Single evaluation output always carrying honest `coverage_gate`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EvalReport {
     pub complete: bool,
     pub metrics: BTreeMap<MetricId, f64>,
+    /// A numeric placeholder in these cells is not a measurement.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub unavailable_metrics: BTreeMap<MetricId, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_status: Option<crate::TriggerStatus>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub scenario_sources: BTreeMap<ScenarioVar, ScenarioSource>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub condition_sources: BTreeMap<ConditionKey, ScenarioSource>,
     pub coverage_gate: CoverageGate,
     /// Core-normalized linked supports for the active skill group (always serialized so `[]`
     /// remains distinct from older responses omitting this field).
@@ -169,6 +188,11 @@ pub struct EvalReport {
     /// Resolved input slots, only requested by the interactive inspection view.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_stats: BTreeMap<String, Vec<StatSlot>>,
+    /// Resolution paths for original inputs, independent of surviving packets.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source_routes: BTreeMap<String, Vec<crate::SourceRoute>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hit_breakdown: Vec<crate::HitBreakdown>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skill_use: BTreeMap<String, f64>,
@@ -197,6 +221,9 @@ pub struct BatchEvalResult {
     pub metric_ids: Vec<MetricId>,
     /// Row-major matrix: `patch_idx * metric_ids.len() + metric_idx`.
     pub values: Vec<f64>,
+    /// Sparse indices into the row-major values array.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable_indices: Vec<usize>,
     pub complete: Vec<bool>,
     pub unsupported_counts: Vec<usize>,
     /// Intentionally excluded / deferred entry counts per patch (e.g. random rolls, complex
@@ -351,7 +378,7 @@ impl Session {
         Self::init(build, Some(pack))
     }
 
-    fn eval_build(&self, build: &mut Cow<'_, BuildSpec>) -> StageOutputs {
+    fn eval_build(&self, build: &mut Cow<'_, BuildSpec>, trace: &mut SourceTrace) -> StageOutputs {
         let (mut extra, b, sc) = (Vec::new(), build.as_ref(), &build.scenario);
         for (opt, stat) in [
             (b.skill_base_multiplier, "skill_base_multiplier"),
@@ -417,7 +444,7 @@ impl Session {
             }
         }
         let skills = self.pack.as_deref().map_or_default(|pack| {
-            resolve_build_with_pack(build.to_mut(), pack, self.registry, &mut extra)
+            resolve_build_with_pack(build.to_mut(), pack, self.registry, &mut extra, trace)
         });
         if let Err(reason) = build.scenario.remaining_armour() {
             extra.log0("scenario", "enemy_armour_removed", reason);
@@ -460,13 +487,23 @@ impl Session {
         &self,
         build: &mut Cow<'_, BuildSpec>,
         metrics: &[MetricId],
-    ) -> (StageOutputs, BTreeMap<MetricId, f64>) {
-        let mut out = self.eval_build(build);
+        trace: &mut SourceTrace,
+    ) -> (
+        StageOutputs,
+        BTreeMap<MetricId, f64>,
+        BTreeMap<MetricId, String>,
+    ) {
+        let mut out = self.eval_build(build, trace);
         let mut map = BTreeMap::new();
+        let mut unavailable = BTreeMap::new();
         for &m in metrics {
+            if let Some(reason) = unavailable_reason(&out, m, build) {
+                unavailable.insert(m, reason.into());
+            }
             let val = project_metric(&out, m, build)
                 .and_then(|v| v.is_finite().then_some(v).ok_or("non_finite_metric"))
                 .unwrap_or_else(|r| {
+                    unavailable.insert(m, r.into());
                     let i = if r == "non_finite_metric" {
                         "calc"
                     } else {
@@ -480,7 +517,7 @@ impl Session {
                 });
             map.insert(m, val);
         }
-        (out, map)
+        (out, map, unavailable)
     }
 
     fn apply_patches(&self, patches: &[BuildPatch]) -> Cow<'_, BuildSpec> {
@@ -509,18 +546,73 @@ impl Session {
         include_sources: bool,
     ) -> EvalReport {
         let mut build = self.apply_patches(patches);
-        let explicit = build.scenario.conditions.clone();
+        let mut explicit = build.scenario.conditions.clone();
+        let explicit_vars: BTreeSet<_> = build.scenario.vars.keys().copied().collect();
         // Capture normalized active-group supports before `eval_core` drains `projects_buff` links.
         let linked_supports = build.linked_supports.clone();
-        let (out, map) = self.eval_core(&mut build, metrics);
+        let mut trace = SourceTrace(include_sources.then(BTreeMap::new));
+        let (out, map, unavailable_metrics) = self.eval_core(&mut build, metrics, &mut trace);
+        // A numeric observation supersedes saved threshold toggles, including stale ones.
+        let observed_mana = out.snapshot.vars.contains_key(&ScenarioVar::CurrentMana);
+        if observed_mana {
+            explicit.remove(&ConditionKey::HighMana);
+            explicit.remove(&ConditionKey::OnLowMana);
+        }
         let skill_level = build.skill_level.clone();
         let derived_conditions = UI_DERIVED_CONDS
             .iter()
             .copied()
             .filter(|&c| !explicit.contains(&c) && out.snapshot.has_cond(c))
             .collect();
-        let (relevant_conditions, relevant_vars) =
+        let (relevant_conditions, relevant_vars, missing) =
             out.relevant_inputs(&build, self.pack.as_deref());
+        let trigger_status = out.rates.trigger_status;
+        let scenario_sources = relevant_vars
+            .iter()
+            .map(|&v| {
+                let derived_rate = v == ScenarioVar::TriggerRate
+                    && matches!(
+                        trigger_status,
+                        Some(crate::TriggerStatus::Energy | crate::TriggerStatus::Scheduled)
+                    );
+                let newer_event = matches!(
+                    v,
+                    ScenarioVar::SecondsSinceMarkActivation
+                        | ScenarioVar::SecondsSinceRemnantPickup
+                ) && out
+                    .snapshot
+                    .vars
+                    .get(&v)
+                    .zip(build.scenario.vars.get(&v))
+                    .is_some_and(|(resolved, saved)| resolved < saved);
+                let source = if missing.contains(&v) {
+                    ScenarioSource::Missing
+                } else if explicit_vars.contains(&v) && !newer_event {
+                    ScenarioSource::Explicit
+                } else if derived_rate || out.snapshot.vars.contains_key(&v) {
+                    ScenarioSource::Derived
+                } else {
+                    ScenarioSource::Assumed
+                };
+                (v, source)
+            })
+            .collect();
+        let condition_sources = relevant_conditions
+            .iter()
+            .map(|&c| {
+                let source = if explicit.contains(&c) {
+                    ScenarioSource::Explicit
+                } else if out.snapshot.has_cond(c)
+                    || observed_mana
+                        && matches!(c, ConditionKey::HighMana | ConditionKey::OnLowMana)
+                {
+                    ScenarioSource::Derived
+                } else {
+                    ScenarioSource::Assumed
+                };
+                (c, source)
+            })
+            .collect();
         let mut source_stats = BTreeMap::new();
         if include_sources {
             for p in build
@@ -537,10 +629,24 @@ impl Session {
             relevant_conditions,
             relevant_vars,
             source_stats,
+            source_routes: trace.0.unwrap_or_default(),
+            hit_breakdown: if include_sources && build.can_hit() {
+                out.hits
+                    .hands
+                    .iter()
+                    .map(crate::HitBreakdown::from)
+                    .collect()
+            } else {
+                Vec::new()
+            },
             linked_supports,
             skill_level,
-            complete: out.resolved.coverage_gate.is_complete(),
+            complete: unavailable_metrics.is_empty() && out.resolved.coverage_gate.is_complete(),
             metrics: map,
+            trigger_status,
+            unavailable_metrics,
+            scenario_sources,
+            condition_sources,
             coverage_gate: out.resolved.coverage_gate,
             active_skill_stats: out.resolved.active_skill_stats,
             skill_use: out.skill_use,
@@ -571,16 +677,26 @@ impl Session {
         );
         let baseline = LazyCell::new(|| {
             let mut b = Cow::Borrowed(&self.build);
-            self.eval_core(&mut b, metrics).0.resolved.coverage_gate
+            self.eval_core(&mut b, metrics, &mut SourceTrace::default())
+                .0
+                .resolved
+                .coverage_gate
         });
         let mut inactive_counts = Vec::with_capacity(n);
         let mut added_unsupported_counts = Vec::with_capacity(n);
+        let mut unavailable_indices = Vec::new();
         for patch_set in patches {
             let mut build = self.apply_patches(patch_set);
-            let (out, map) = self.eval_core(&mut build, metrics);
+            let (out, map, unavailable) =
+                self.eval_core(&mut build, metrics, &mut SourceTrace::default());
             let gate = &out.resolved.coverage_gate;
-            let is_complete = gate.is_complete();
-            values.extend(metrics.iter().map(|m| map[m]));
+            let is_complete = unavailable.is_empty() && gate.is_complete();
+            for m in metrics {
+                if unavailable.contains_key(m) {
+                    unavailable_indices.push(values.len());
+                }
+                values.push(map[m]);
+            }
             complete.push(is_complete);
             unsupported_counts.push(gate.unsupported.len() + gate.ambiguous.len());
             excluded_counts.push(gate.excluded.len());
@@ -594,6 +710,7 @@ impl Session {
         Ok(BatchEvalResult {
             metric_ids: metrics.to_vec(),
             values,
+            unavailable_indices,
             complete,
             unsupported_counts,
             excluded_counts,
@@ -625,7 +742,7 @@ fn equip_base_subslot(slot: crate::types::SlotKind, base_id: &str) -> Option<&'s
     };
     pats.iter()
         .copied()
-        .find(|p| base_id.contains(p))
+        .find(|p| crate::resolve::equipment::matches_base_path(base_id, p))
         .map(|p| if p == "/Focii/" { "/Foci/" } else { p })
 }
 
@@ -1046,6 +1163,15 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
             }
         }
         P::SetScenarioVar { var, value } => {
+            match var {
+                ScenarioVar::CurrentMana => {
+                    build.scenario.vars.remove(&ScenarioVar::MissingManaPct);
+                }
+                ScenarioVar::MissingManaPct => {
+                    build.scenario.vars.remove(&ScenarioVar::CurrentMana);
+                }
+                _ => {}
+            }
             if let Some(i) = ScenarioVar::CHARGES.iter().position(|v| v == var) {
                 build.use_max_charges[i] = false;
             }
@@ -1159,6 +1285,32 @@ macro_rules! define_metrics {
     };
 }
 
+fn unavailable_reason(
+    out: &StageOutputs,
+    metric: MetricId,
+    build: &BuildSpec,
+) -> Option<&'static str> {
+    use crate::TriggerStatus;
+    use MetricId::*;
+    match metric {
+        CombinedDps | HitDps | CombinedAps | MainHandAps | OffHandAps | TotalTriggerRate
+        | IgniteDps | BleedDps | PoisonDps => match out.rates.trigger_status {
+            Some(TriggerStatus::Missing) => Some("missing_scenario_input:trigger_rate"),
+            Some(TriggerStatus::InvalidGroup) => Some("invalid_trigger_group"),
+            _ => None,
+        },
+        MinionDps | MinionAvgHit | MinionAps | MinionMaxLife | MinionElemResist
+        | MinionChaosResist | MinionLifeRegen | MinionGloryGenMult | MinionRageRegen => {
+            if build.active_minion.is_some() && build.minion.is_none() {
+                Some("unresolved_minion")
+            } else {
+                out.minion.unavailable
+            }
+        }
+        _ => None,
+    }
+}
+
 define_metrics!(
     (out, build),
     {
@@ -1209,6 +1361,9 @@ define_metrics!(
     PoisonChance = out.ailments.poison_chance,
     ShockChance = out.ailments.shock_chance,
     TotalTriggerRate = out.rates.total_trigger_rate,
+    Strength = out.snapshot.strength,
+    Dexterity = out.snapshot.dexterity,
+    Intelligence = out.snapshot.intelligence,
     MaxLife = out.survival.max_life,
     MaxMana = out.survival.max_mana,
     MaxEs = out.survival.max_es,

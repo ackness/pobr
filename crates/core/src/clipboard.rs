@@ -77,22 +77,33 @@ impl ClipboardDecoder {
     fn skill_names(&mut self, pack: &GamePack, locale: LocaleCode, lp: Option<&crate::LocalePack>) {
         let names = self.skills.entry(locale).or_default();
         names.clear();
-        for (&key, id) in &pack.specific_gems {
-            let Some(name) = (match lp {
-                Some(lp) => lp.base_items.get(id),
-                None => pack.base_item(id).map(|base| &base.name),
-            }) else {
-                continue;
-            };
+        let mut insert = |raw: &str, key: u16, id: &String| {
             // Multiple native indices can name the same gem. Different gems are ambiguous.
             names
-                .entry(normalize_text(name))
+                .entry(normalize_text(raw))
                 .and_modify(|prior| {
                     if pack.specific_gems.get(prior) != Some(id) {
                         *prior = 0;
                     }
                 })
                 .or_insert(key);
+        };
+        for (&key, id) in &pack.specific_gems {
+            if let Some(name) = match lp {
+                Some(lp) => lp.base_items.get(id),
+                None => pack.base_item(id).map(|base| &base.name),
+            } {
+                insert(name, key, id);
+            }
+            // Prism of Belief names the skill without its captured-monster placeholder.
+            if id == "Metadata/Items/Gems/SkillGemSummonSpectre" {
+                let alias = match locale {
+                    LocaleCode::En => "Summon Spectre",
+                    LocaleCode::ZhCn => "召唤灵体",
+                    LocaleCode::ZhTw => "召喚幽魂",
+                };
+                insert(alias, key, id);
+            }
         }
         names.retain(|name, key| *key != 0 && !name.is_empty());
     }

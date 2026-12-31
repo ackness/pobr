@@ -64,6 +64,7 @@ export const ENEMY_DAMAGE = [
 export function scenarioFieldLabel(field: string) {
   if (field === "projectile") return "shot.path";
   if (field === "conflux_element") return "var.conflux_element";
+  if (field === "random_gain_element") return "var.random_gain_element";
   const key = SCENARIO_VARS.find((id) => id === field);
   return key ? `var.${key}` as const : [...ENEMY_FIELDS, ...ENEMY_DAMAGE].find(([id]) => id === field)?.[1];
 }

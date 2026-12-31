@@ -3,11 +3,10 @@ import { characterFor, type CatalogIndex } from "./catalog";
 import { coverageCounts } from "./coverage";
 import { withAscendancyEffects } from "./passiveGraph";
 import { hasBuildContent } from "./presets";
-import type { BuildSpec, EvalReport, MetricId } from "./types";
+import type { BuildSpec, EvalReport } from "./types";
 import type { BuildStageEntry, SavedBuildEntry } from "./workspaceStore";
 
-export interface CardSummaryData {
-  metrics: Partial<Record<MetricId, number>>;
+export interface CardSummaryData extends Pick<EvalReport, "metrics" | "unavailable_metrics"> {
   complete: boolean;
   issues: number;
   excluded: number;
@@ -95,6 +94,7 @@ function toSummaryData(report: EvalReport): CardSummaryData {
   const { unsupported, excluded, total } = coverageCounts(report.coverage_gate);
   return {
     metrics: report.metrics,
+    unavailable_metrics: report.unavailable_metrics,
     complete: report.complete && total === 0,
     issues: unsupported,
     excluded,

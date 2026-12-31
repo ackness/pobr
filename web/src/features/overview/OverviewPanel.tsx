@@ -37,7 +37,7 @@ const JUMPS = {
 } as const;
 
 function damageMetric(combined?: number, minion?: number) {
-  return heroDamageMetric({ combined_dps: combined, minion_dps: minion });
+  return heroDamageMetric({ metrics: { combined_dps: combined, minion_dps: minion } });
 }
 
 type DamageMetric = ReturnType<typeof damageMetric>;
@@ -93,9 +93,9 @@ function SkillDamage({ fallback }: { fallback: string }) {
     const row = data?.find((r) => r.id === group.id);
     const combined = current ? evalReport?.metrics.combined_dps : row?.values[0];
     const minion = current ? evalReport?.metrics.minion_dps : row?.values[1];
-    // Other skills can inherit the build's active minion in a batch.
     const ownsMinion = gem.skillMinion || entry?.is_minion || entry?.types?.includes("Companion");
-    const metric = ownsMinion ? damageMetric(combined, minion) : "combined_dps";
+    const metric = gem.skillMinion && minion === undefined ? "minion_dps"
+      : ownsMinion ? damageMetric(combined, minion) : "combined_dps";
     const value = metric === "minion_dps" ? minion : combined;
     const complete = current
       ? Boolean(evalReport?.complete && coverageCounts(evalReport.coverage_gate).total === 0)
@@ -354,7 +354,7 @@ export function OverviewPanel() {
   const name = ascendancyName || build.class_name || "Warrior";
   const stage = activeStageName.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index }));
   const metrics = report?.metrics ?? {};
-  const hero = damageMetric(metrics.combined_dps, metrics.minion_dps);
+  const hero = heroDamageMetric(report);
   const skill = main ? localizeSkill(main) : "—";
   const minion = build.active_minion?.[0];
   const damageSource = hero === "minion_dps" && minion

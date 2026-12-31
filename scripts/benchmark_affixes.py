@@ -141,7 +141,7 @@ def probe(cli, doc, xml, row):
             case["failure"] = "xml_disagreement"
         case.update(xml=True, xml_sha256=sha256(data).hexdigest(), lines=positions)
         if case["mode"] != "coupled" and not case.get("failure"):
-            candidates.append((case, zlib.compress(data, 1), RUN["details"](imported, result)))
+            candidates.append((case, zlib.compress(data, 1), RUN["details"](imported, result), int(entries[i][0])))
     return [c for _, _, c in entries], candidates
 
 
@@ -168,13 +168,14 @@ def test_shard(tasks):
             doc = cli("import_build_code", code=code)
             cases, candidates = probe(cli, doc, xml, row)
             builds.append(dict(source=source, id=row["id"], xml_sha256=row["xml_sha256"], cases=cases))
-            for record, encoded, details in candidates:
+            original = zlib.compress(xml.encode(), 1)
+            for record, encoded, details, owner in candidates:
                 # Select one certified representative per type, independent of the measured response.
                 rank = (row["match"] != "matched", row["id"], record["instance"])
                 # Unidentified lines have no stable identity. Keep every isolated diagnostic.
                 key = source, record["key"] or "", () if record["key"] else rank
                 if key not in selected or rank < selected[key][0]:
-                    selected[key] = (rank, encoded, details)
+                    selected[key] = (rank, encoded, details, original, owner, len(record["lines"]))
     return builds, selected
 
 
@@ -185,7 +186,12 @@ def compare_response(before, after):
             or match({"pobr": before["pobr"], "pob2": after["pobr"]}) != "matched"):
         return dict(status="unaligned")
     compared, responses = 0, {}
+    incompatible = {}
     for key in RUN["METRICS"]:
+        if key == "combined_dps" and any(r["pob2"].get("combined_unit") == "average_damage"
+                                         for r in (before, after)):
+            incompatible[key] = "average_damage"
+            continue
         readings = [r[engine] for engine in ("pobr", "pob2") for r in (before, after)]
         if any(key in r.get("unavailable", {}) or not RUN["SCORING"]["numeric"](r["metrics"].get(key))
                for r in readings):
@@ -205,17 +211,26 @@ def compare_response(before, after):
             relation = "same_direction" if x * y > 0 else "opposite"
         responses[key] = dict(pobr=x, pob2=y, relation=relation)
     status = "changed" if responses else "unchanged" if compared else "unavailable"
-    return dict(status=status, compared=compared, responses=responses)
+    return dict(status=status, compared=compared, responses=responses, incompatible_units=incompatible)
 
 
 def peer_shard(task):
     lua, checkout, entries = task
     results = []
     with RUN["process"]([lua, HERE / "benchmark-pob2.lua"], cwd=checkout / "src", lua=True) as pb:
-        for (source, key, _), (rank, encoded, measured), before in entries:
+        loaded = None
+        for (source, key, _), (rank, encoded, measured, original, owner, removed), before in entries:
             try:
-                pb("load", xml=zlib.decompress(encoded).decode())
-                comparison = compare_response(before, dict(pobr=measured, pob2=pb("recalc")))
+                if loaded != rank[1]:
+                    loaded = None
+                    pb("load", xml=zlib.decompress(original).decode(), reference=True)
+                    loaded = rank[1]
+                check = pb("load", xml=zlib.decompress(encoded).decode(), owner=owner, removed=removed)["roll_check"]
+                if check == "verified":
+                    comparison = compare_response(before, dict(pobr=measured, pob2=pb("recalc")))
+                else:
+                    comparison = dict(status="not_isolated")
+                comparison["roll_check"] = check
             except RUN["Failed"]:
                 comparison = dict(status="failed")
             results.append(dict(source=source, key=key or None, id=rank[1],
@@ -235,6 +250,8 @@ def summarize(builds, peers):
                                             for c in all_cases),
                    peer_status=Counter(p["status"] for p in peers if p["key"]),
                    diagnostic_peer_status=Counter(p["status"] for p in peers if not p["key"]),
+                   roll_checks=Counter(p["roll_check"] for p in peers if "roll_check" in p),
+                   incompatible_units=Counter(k for p in peers for k in p.get("incompatible_units", {})),
                    peer_cells=Counter(r["relation"] for p in peers if p["key"] for r in p.get("responses", {}).values()))
     for name, group in (("identified", identified), ("tested", tested), ("isolated", isolated), ("changed", changed)):
         summary[name] = dict(types=len({c["key"] for c in group}), occurrences=len(group))
@@ -265,7 +282,9 @@ def run(args):
     files = RUN["harness"]()
     raw = args.report.read_bytes()
     report = json.loads(raw)
-    if any(files[name] != report["harness"].get(name) for name in ("benchmark-wegame.ts", "benchmark_support.py")):
+    bridge_files = [k for k in files if k in ("benchmark-wegame.ts", "benchmark_support.py")
+                    or k.startswith("web/src/engine/")]
+    if any(files[name] != report["harness"].get(name) for name in bridge_files):
         raise ValueError("The projection or inventory code changed. Regenerate the reference report.")
     pending = list(tasks(args, report))
     if args.pob2:
@@ -288,7 +307,10 @@ def run(args):
             index = {row["id"]: row for _, row, _ in pending}
             reps = [(k, v, index[v[0][1]]) for k, v in sorted(selected.items())]
             print("Paired XML variants", len(reps), flush=True)
-            chunks = [(lua, args.pob2, reps[i::jobs]) for i in range(min(jobs, len(reps)))]
+            # Keep each original next to its variants so a worker only loads it once.
+            reps.sort(key=lambda r: r[1][0][1])
+            size = max(1, math.ceil(len(reps) / jobs))
+            chunks = [(lua, args.pob2, reps[i:i+size]) for i in range(0, len(reps), size)]
             for group in pool.map(peer_shard, chunks):
                 peers.extend(group)
                 print("Compared", len(peers), "variants", flush=True)

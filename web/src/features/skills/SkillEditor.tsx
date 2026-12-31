@@ -165,7 +165,7 @@ export function SkillEditor({
   const main = !group || group.id === activeSkillGroupId;
   const activeId = build.skill_level?.[0];
   const metrics = evalReport?.metrics;
-  const dps = heroDamageMetric(metrics);
+  const dps = heroDamageMetric(evalReport);
   const metric = rankMetric ?? dps;
   const targetBuffs = !main && view.buffs.length ? view.buffs : undefined;
   const request = useMemo(() => {

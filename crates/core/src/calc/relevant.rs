@@ -20,7 +20,6 @@ const ELEM_AILMENTS: [C; 5] = [
 ];
 
 const DERIVED_VARS: &[V] = &[
-    V::ConfluxElement,
     V::FreezeConsumed,
     V::PlayerLevel,
     V::PlayerInt,
@@ -40,7 +39,6 @@ const DERIVED_VARS: &[V] = &[
 
 const DERIVED_CONDS: &[C] = &[
     C::EnemyCursedByYou,
-    C::UsedMarkRecently,
     C::WeaponSetOne,
     C::WeaponSetTwo,
     C::DualWielding,
@@ -122,7 +120,11 @@ fn record_cond(cond: C, conds: &mut BTreeSet<C>, vars: &mut BTreeSet<V>) {
         C::EnemyPoisoned => &[V::PoisonStacksOnEnemy],
         C::EnemyWasting => &[V::SecondsSinceHitOnTarget],
         C::HasCharge => &[V::PowerCharges, V::FrenzyCharges, V::EnduranceCharges],
-        C::HighMana | C::Above90PctMana => &[V::MissingManaPct],
+        C::HighMana => {
+            conds.insert(C::HighMana);
+            &[V::MissingManaPct]
+        }
+        C::Above90PctMana => &[V::MissingManaPct],
         C::OnLowEs => {
             conds.insert(C::OnLowEs);
             &[V::MissingEnergyShieldPct]
@@ -315,6 +317,9 @@ fn record_effect_key(
         ModKey::Flag(FlagId::GrantExecutioner) => {
             conds.insert(C::EnemyLowLife);
         }
+        ModKey::ExcessHitToCritPct => {
+            conds.extend([C::EnemyMaimed, C::EnemyPinned, C::EnemyBlinded]);
+        }
         ModKey::MaimAfterUnpinSeconds => {
             conds.extend([C::EnemyMaimed, C::EnemyPinned]);
             vars.insert(V::SecondsSinceEnemyUnpinned);
@@ -457,11 +462,15 @@ impl StageOutputs {
         &self,
         build: &BuildSpec,
         pack: Option<&crate::GamePack>,
-    ) -> (Vec<C>, Vec<V>) {
+    ) -> (Vec<C>, Vec<V>, BTreeSet<V>) {
+        let mut missing = BTreeSet::new();
         let (mut conds, mut vars) = (BTreeSet::new(), BTreeSet::new());
 
         for (_, _, _, bound) in &self.resolved.effects {
             record_effect(self, build, &bound.op, &mut conds, &mut vars);
+            if bound.op.modifies(crate::TargetSel::AlliesInPresence) {
+                conds.insert(C::HasAllyInPresence);
+            }
         }
 
         let player = self
@@ -476,15 +485,33 @@ impl StageOutputs {
         }
         for &var in &self.resolved.required_vars {
             record_var(var, &mut conds, &mut vars);
+            if var == V::RandomGainElement && !matches!(self.snapshot.var(var), 1. | 2. | 3.) {
+                missing.insert(var);
+            }
         }
         for entry in &self.resolved.coverage_gate.unsupported {
             if let Some(field) = entry.reason.strip_prefix("missing_scenario_input:")
                 && let Ok(var) = serde_json::from_str::<V>(&format!("\"{field}\""))
             {
+                missing.insert(var);
                 record_var(var, &mut conds, &mut vars);
             }
         }
-        if self.resolved.pack_order.is_some() {
+        if build.scenario.apply_crit_average && build.minion.is_some() {
+            vars.insert(V::CriticalWeaknessStacks);
+        }
+        if self.rates.channel_release {
+            vars.insert(V::ChannellingSeconds);
+        }
+        if self.rates.trigger_status.is_some() {
+            vars.insert(V::TriggerRate);
+            if build.trigger_energy.is_some()
+                && !self.hits.skill_ctx.intersects(TagMask::INVOCATION)
+            {
+                vars.extend([V::TriggerEventsPerSecond, V::TriggerEnergyPerEvent]);
+            }
+        }
+        if self.resolved.pack_order.is_some() && self.minion.unavailable.is_none() {
             conds.insert(C::PackCommanded);
             vars.extend([V::MeleeAttacksUsedRecently, V::PriorMeleeAttacks]);
         }
@@ -523,6 +550,23 @@ impl StageOutputs {
             vars.remove(&V::DefilerStacks);
         }
 
-        (conds.into_iter().collect(), vars.into_iter().collect())
+        if conds.contains(&C::HasAllyInPresence) {
+            conds.insert(C::CompanionInPresence);
+        }
+        if vars.contains(&V::MissingManaPct)
+            || conds.contains(&C::OnLowMana)
+            || build.scenario.vars.contains_key(&V::CurrentMana)
+        {
+            vars.extend([V::CurrentMana, V::MissingManaPct]);
+            conds.extend([C::HighMana, C::OnLowMana]);
+            if missing.contains(&V::MissingManaPct) {
+                missing.insert(V::CurrentMana);
+            }
+        }
+        (
+            conds.into_iter().collect(),
+            vars.into_iter().collect(),
+            missing,
+        )
     }
 }

@@ -192,6 +192,11 @@ impl ModView<'_> {
                 format!("{prefix}chill_magnitude_hit"),
                 cold * self.mult(ModKey::ChillDamage, tags),
             );
+            // Slow magnitude changes the resulting slow, not the damage used for its threshold.
+            row.insert(
+                format!("{prefix}chill_slow_mult"),
+                100. * self.mult(ModKey::SlowPotency, tags),
+            );
         }
     }
 

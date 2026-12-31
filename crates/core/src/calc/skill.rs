@@ -223,7 +223,8 @@ impl ModView<'_> {
         scheduled: Option<f64>,
         row: &mut BTreeMap<String, f64>,
         gate: &mut crate::CoverageGate,
-    ) -> f64 {
+    ) -> (f64, super::TriggerStatus) {
+        use super::TriggerStatus as Status;
         use crate::ScenarioVar as V;
         let input = |key| {
             self.snap
@@ -232,17 +233,19 @@ impl ModView<'_> {
                 .copied()
                 .filter(|v| v.is_finite() && *v >= 0.)
         };
-        let rate = input(V::TriggerRate).or(scheduled);
+        let rate = input(V::TriggerRate)
+            .map(|v| (v, Status::Observed))
+            .or_else(|| scheduled.map(|v| (v, Status::Scheduled)));
         let mut missing = || {
             gate.unsupported
                 .log0("scenario", "trigger_rate", V::TriggerRate.missing());
-            0.
+            (0., Status::Missing)
         };
         if build.trigger_group.is_none() {
             return rate.unwrap_or_else(missing);
         }
         let Some((cost, max)) = build.trigger_energy else {
-            return 0.;
+            return (0., Status::InvalidGroup);
         };
         let auto_inv =
             ctx.matches(T::INVOCATION | T::SPELL, T::NONE) && self.flag(F::AutoInvocation, ctx);
@@ -261,7 +264,7 @@ impl ModView<'_> {
         );
         // A host that cannot store enough energy for the spell can never trigger it.
         if maximum <= 0. || maximum + 1e-9 < cost {
-            return 0.;
+            return (0., Status::InsufficientCapacity);
         }
         if let Some(rate) = rate {
             return rate;
@@ -278,10 +281,13 @@ impl ModView<'_> {
             let gain = base * self.mult(K::MetaEnergyGen, ctx);
             row.insert("trigger_energy_gain".into(), gain);
             if gain <= 0. {
-                return 0.;
+                return (0., Status::Energy);
             }
             let need = |fraction: f64| (maximum * fraction / gain).ceil().max(1.);
-            return events / ((1. - refund) * need(1.) + refund * need(0.5));
+            return (
+                events / ((1. - refund) * need(1.) + refund * need(0.5)),
+                Status::Energy,
+            );
         }
         missing()
     }

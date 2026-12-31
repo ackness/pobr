@@ -1855,13 +1855,99 @@ test("optional scenario values keep an explicit zero until cleared", async () =>
   const tabs = await app.render(null);
   const keys = [
     "seconds_since_enemy_hit_you", "seconds_since_supported_crit",
-    "missing_mana_pct", "missing_energy_shield_pct", "reserved_nightguard",
+    "seconds_since_freezing_mark_activated", "seconds_since_purple_flame_pickup",
+    "missing_mana_pct", "missing_energy_shield_pct", "reserved_nightguard", "purple_flames", "trigger_rate",
     "persistent_minion_types_in_presence", "nearby_secondary_enemies", "nearby_enemies", "rage",
   ];
   for (const value of [0, undefined]) {
     await edit(() => { for (const key of keys) tabs.a.setScenarioVar(key, value); });
     for (const key of keys) expect(tabs.a.build.scenario?.vars?.[key]).toBe(value);
   }
+  const vars = () => tabs.a.build.scenario?.vars;
+  await edit(tabs.a.setScenarioVar, "missing_mana_pct", 80);
+  await edit(tabs.a.setScenarioVar, "current_mana", 0);
+  expect(vars()?.current_mana).toBe(0);
+  expect(vars()?.missing_mana_pct).toBeUndefined();
+  await edit(tabs.a.setScenarioVar, "missing_mana_pct", undefined);
+  expect(vars()?.current_mana).toBe(0);
+  await edit(tabs.a.setScenarioVar, "missing_mana_pct", 0);
+  expect(vars()?.current_mana).toBeUndefined();
+  expect(vars()?.missing_mana_pct).toBe(0);
+});
+
+test("mana comparisons are opt-in, preserve the saved scenario and mask unavailable trigger DPS", async () => {
+  const batch = mock(async (_build: BuildSpec, patches: unknown[][]) => ({
+    metric_ids: ["combined_dps", "hit_dps", "main_hand_avg_hit"] as const,
+    values: patches.flatMap(() => [0, 0, 150]),
+    unavailable_indices: patches.flatMap((_, i) => [3 * i, 3 * i + 1]),
+    complete: patches.map(() => false),
+    unsupported_counts: patches.map(() => 1),
+    added_unsupported_counts: patches.map(() => 0),
+  }));
+  await using app = createWorkbench({
+    eval: async () => ({ ...evaluation(0), scenario_sources: { current_mana: "missing" } }),
+    evalBatch: async (build, patches) => {
+      const report = await batch(build, patches);
+      return { ...report, metric_ids: [...report.metric_ids] };
+    },
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "ArcPlayer");
+  await edit(tabs.a.runEval);
+  const saved = tabs.a.build;
+  expect(batch).not.toHaveBeenCalled();
+  await app.click("scenario.compareMana");
+  expect(batch).toHaveBeenCalledTimes(1);
+  expect(batch.mock.calls[0][1]).toEqual([100, 65, 50, 36, 35, 0].map((value) =>
+    [{ op: "set_scenario_var", var: "missing_mana_pct", value }]));
+  expect(tabs.a.build).toBe(saved);
+  expect(app.queryAll("tbody tr")).toHaveLength(6);
+  expect([...app.queryAll("tbody tr:first-child td")].map((td) => td.textContent)).toEqual(["150.0", "—", "—"]);
+  await edit(tabs.a.setScenarioVar, "current_mana", 200);
+  expect(app.query("tbody")).toBeNull();
+});
+
+test("buff comparisons respect delivery time and average only the three elemental outcomes", async () => {
+  const batch = mock(async (patches: unknown[][]) => ({
+    metric_ids: ["combined_dps", "hit_dps", "main_hand_avg_hit"] as const,
+    values: patches.flatMap((_, i) => [100 * i, 50 * i, 10 * i]),
+    unavailable_indices: [3 * 10],
+    complete: patches.map((_, i) => i !== 10),
+    unsupported_counts: patches.map((_, i) => Number(i === 10)),
+    added_unsupported_counts: patches.map(() => 0),
+  }));
+  await using app = createWorkbench({
+    eval: async () => ({ ...evaluation(0), buff_stats: {
+      FreezingMarkPlayer: { mark_buff_seconds: 13.5, mark_activations: 2 },
+      IntoTheBreachPlayer: { purple_flame_delay_seconds: 5 },
+      ElementalConfluxPlayer: { conflux_more_pct: 69 },
+    } }),
+    evalBatch: async (_, patches) => {
+      const report = await batch(patches);
+      return { ...report, metric_ids: [...report.metric_ids] };
+    },
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "ArcPlayer");
+  await edit(tabs.a.runEval);
+  const saved = tabs.a.build;
+  expect(batch).not.toHaveBeenCalled();
+  await app.click("scenario.compareBuffs");
+  expect(batch).toHaveBeenCalledTimes(1);
+  const patch = (key: string, value: number) => ({ op: "set_scenario_var", var: key, value });
+  const activation = (age: number) => patch("seconds_since_freezing_mark_activated", age);
+  const flames = (n: number) => [patch("purple_flames", n), patch("seconds_since_purple_flame_pickup", 5)];
+  expect(batch.mock.calls[0][0]).toEqual([
+    [], [activation(0)], [activation(4)], [activation(13.5)],
+    [patch("purple_flames", 0)], flames(1), flames(5), flames(10), [activation(0), ...flames(10)],
+    ...[1, 2, 3, 4].map((n) => [patch("conflux_element", n)]),
+  ]);
+  expect(tabs.a.build).toBe(saved);
+  expect(app.queryAll("tbody tr")).toHaveLength(14);
+  expect([...app.queryAll("tbody tr:last-child td")].map((td) => td.textContent)).toEqual(["110.0", "550.0", "—"]);
+  expect(app.query("tbody tr:last-child th")?.textContent).toContain(en["plan.incomplete"]);
+  await edit(tabs.a.setScenarioVar, "purple_flames", 3);
+  expect(app.query("tbody")).toBeNull();
 });
 
 test("exact enemy rarity switches in one edit and leaves the broader condition independent", async () => {
@@ -1939,6 +2025,27 @@ test("ScenarioPanel opens enemy details by default and displays auto-derived con
   });
   expect(tabs.a.build.scenario?.vars?.trinity_resonance).toBe(300);
   expect(trinityInput()).not.toBe(initialInput);
+});
+
+test("missing trigger DPS is distinct from an observed zero and keeps per-hit damage", async () => {
+  await using app = createWorkbench({
+    eval: async (build) => build.scenario?.vars?.trigger_rate === 0 ? evaluation(0) : {
+      ...evaluation(0), complete: false,
+      metrics: { combined_dps: 0, main_hand_avg_hit: 500 },
+      unavailable_metrics: { combined_dps: "missing_scenario_input:trigger_rate" },
+      trigger_status: "missing", relevant_vars: ["trigger_rate"], scenario_sources: { trigger_rate: "missing" },
+    },
+  });
+  const tabs = await app.render(h("div", null, h(ResultsRail), h(ScenarioPanel)));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  expect(tabs.a.evalReport?.metrics).toEqual({ main_hand_avg_hit: 500 });
+  expect(app.container.querySelector('a[href="#/config?field=trigger_rate"]')).toBeTruthy();
+  expect(app.container.textContent).toContain(en["scenario.source.missing"]);
+  await edit(tabs.a.setScenarioVar, "trigger_rate", 0);
+  await edit(tabs.a.runEval);
+  expect(tabs.a.evalReport?.metrics.combined_dps).toBe(0);
+  expect(app.container.querySelector('a[href="#/config?field=trigger_rate"]')).toBeNull();
 });
 
 test("ScenarioPanel surfaces build-referenced conditions and vars at the top without auto-enabling them", async () => {
@@ -2382,7 +2489,7 @@ test("calcs attribution and coverage render CSD descriptions and separate baseli
   expect(cell.querySelector("code")?.textContent).toBe("local_socketed_items_effect_+%");
 });
 
-test("group changes use the resolved actor and never transfer it to an unrelated skill", () => {
+test("group changes use the resolved actor and never transfer it to an unrelated skill", async () => {
   const skillMinion = "Metadata/Monsters/Wolves/WolfCompanionPlayerSummoned";
   const wolf = { ...pobGroups[0], gems: [{
     ...gem("WolfPackPlayer", 20), skillMinion, pobMinionKey: "WolfMinion", skillMinionSkill: 2,
@@ -2392,6 +2499,21 @@ test("group changes use the resolved actor and never transfer it to an unrelated
   const edited = { ...wolf, gems: [{ ...wolf.gems[0], level: 18 }] };
   expect(applySkillGroupToBuild(selected, edited, null).active_minion).toEqual([skillMinion, 18, 2]);
   expect(applySkillGroupToBuild(selected, pobGroups[1], null).active_minion).toBeUndefined();
+  const other = { ...wolf, id: "another", gems: [gem("WolfPackPlayer", 20)] };
+  expect(applySkillGroupToBuild(selected, other, null).active_minion).toBeUndefined();
+  await using app = createWorkbench();
+  const ws = createBlankWorkspace("Companions");
+  Object.assign(ws.builds[0].stages[0], { build: selected, skillGroups: [wolf, other], activeSkillGroupId: wolf.id });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(null);
+  await edit(tabs.a.setActiveMinion, [skillMinion, 20, 1]);
+  await edit(tabs.a.selectSkillGroup, other.id);
+  expect(tabs.a.build.active_minion).toBeUndefined();
+  await edit(tabs.a.selectSkillGroup, wolf.id);
+  expect(tabs.a.build.active_minion).toEqual([skillMinion, 20, 1]);
+  expect(tabs.a.skillGroups[0].gems[0].pobMinionKey).toBe("WolfMinion");
+  await edit(tabs.a.setActiveMinion, null);
+  expect(tabs.a.skillGroups[0].gems[0].skillMinion).toBeUndefined();
 });
 
 test("multi-active support-granted groups delegate host selection to Core via linked_group_active_gems", () => {

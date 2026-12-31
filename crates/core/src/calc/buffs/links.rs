@@ -51,6 +51,10 @@ pub(crate) struct SupportBindings {
 }
 
 impl SupportBindings {
+    pub fn bound(&self) -> bool {
+        self.direct || self.hit || self.cost
+    }
+
     pub fn bind(
         &mut self,
         local: &mut LocalBonuses,
@@ -98,7 +102,7 @@ impl SupportBindings {
         pack: &GamePack,
         (source, damaging): (&str, bool),
     ) -> bool {
-        if !(self.direct || self.hit || self.cost) {
+        if !self.bound() {
             return false;
         }
         if !damaging && local.bind_companion_inert(slot, set, registry, pack) {
@@ -208,6 +212,7 @@ impl LocalBonuses {
         self.count == 0
             && self.cosmetic == 0
             && self.mysticism.is_none()
+            && self.conflux.is_none()
             && self.hit_links.is_empty()
             && self.cost_links.is_empty()
             && self.legion_links.is_empty()
@@ -912,6 +917,12 @@ fn local_mod_hit(
         }
         (K::Flag(F::RetainLeech | F::ElementalLeech), M::Flag) => {
             value == 1. && ctx.matches(TagMask::ATTACK, TagMask::NONE)
+        }
+        (K::SlowPotency, M::Inc | M::More) => {
+            has_ci(&set.skill_types, "Cold") && ctx.matches(req, exc)
+        }
+        (K::Speed, M::Inc | M::More) => {
+            req == TagMask::ATTACK && ctx.matches(req, exc) && super::variable_attack_time(set)
         }
         (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) => req == TagMask::CHILL,
         (K::Buildup, M::Inc | M::More) => {

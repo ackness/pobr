@@ -117,6 +117,8 @@ pub enum FlagId {
     NecroticPoison,
     CrossbowNoAmmo,
     GiantsBlood,
+    IronGrip,
+    IronWill,
     UnwaveringStance,
     CannotBeLightStunned,
     CannotBeHeavyStunned,
@@ -144,9 +146,8 @@ pub enum FlagId {
     NoExtraCritDamageTaken,
     RunicInflux,
     CompanionDamageToPlayer,
+    MinionDamageToPlayer,
     SpellDamageToAttacks,
-    IronGrip,
-    IronWill,
     ManaRegenToEsRecharge,
     MoveSpeedToEsRecharge,
     EvasionAlsoReducesPhys,
@@ -328,6 +329,8 @@ pub enum PluginId {
     DarkEffigyTargetCount,
     FrenzyStrikes,
     PowerStrikes,
+    FlameBreath,
+    StagedProjectile,
     FlameStrikes,
     ShieldWall,
     RaiseShield,
@@ -630,6 +633,7 @@ pub enum ModKey {
     AggravateBleedChance,
     AggravateDelay,
     WitheredEffect,
+    JoltDamageTaken,
     ExposureEffect,
     ExposureDuration,
     BannerExposure,
@@ -1067,6 +1071,24 @@ impl ModKey {
                 .into_iter()
                 .any(|kind| kind.ailment_ctx().matches(req, T::NONE))
             }
+            TargetSel::Minion if self == Self::GainOnHit => {
+                mode == AggMode::Base
+                    && (req == TagMask::RAGE || req == (TagMask::MELEE | TagMask::RAGE))
+            }
+            TargetSel::Minion if self == Self::ArmourBreakAmount => {
+                matches!(mode, AggMode::Base | AggMode::Inc | AggMode::More) && req == TagMask::NONE
+            }
+            TargetSel::Minion if self == Self::ArmourBreakFromDamage => {
+                mode == AggMode::Base
+                    && (req == TagMask::NONE
+                        || DamageType::ALL.into_iter().any(|d| {
+                            req == TagMask::element_req(d)
+                                || req == (TagMask::MINION | TagMask::element_req(d))
+                        }))
+            }
+            TargetSel::Minion if self == Self::DamageMax => {
+                mode == AggMode::More && req == TagMask::PHYS
+            }
             TargetSel::Minion => matches!(
                 self,
                 Self::Damage
@@ -1158,6 +1180,7 @@ impl ModKey {
                 }
                 Self::BuriedBladeTriggerLimit => mode == AggMode::Base && req == TagMask::NONE,
                 Self::JaggedGroundChance => mode == AggMode::Base && req == TagMask::SLAM,
+                Self::JoltDamageTaken => mode == AggMode::Base && req == TagMask::NONE,
                 Self::FrenzyOnParryConsume
                 | Self::ExtraChargesConsumed
                 | Self::DefaultStanceAttackTime

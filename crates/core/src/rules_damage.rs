@@ -400,8 +400,7 @@ pub(crate) fn damage_taken_as(id: &str) -> Option<Vec<EffectOp>> {
     }
 }
 
-/// Skill conversion runs before global conversion. Gains read the settled pool
-/// once, so an elemental gain can include the destination itself.
+/// Keep inherent skill transfers distinct from global conversion and gain.
 pub(crate) fn damage_transfer(id: &str, req: TM) -> Option<Vec<EffectOp>> {
     let (source, action) = id.split_once("_damage_%_to_")?;
     let (target, source) = [
@@ -463,6 +462,22 @@ fn register_conversions(reg: &mut BindingRegistry) -> Result<(), String> {
 }
 
 fn register_named_gains(reg: &mut BindingRegistry) -> Result<(), String> {
+    // One observed outcome applies to this gain. Independent incoming shifts remain unresolved.
+    let random = "non_skill_base_all_damage_%_to_gain_as_random_element";
+    reg.require_input(random, V::RandomGainElement);
+    reg.register_single(
+        random,
+        ELEMENTS
+            .map(|to| {
+                let selected = Tag::VarThresh {
+                    var: V::RandomGainElement,
+                    op: crate::rules::CmpOp::Eq,
+                    val: to.idx() as f64,
+                };
+                gain(T::Player, TM::NONE, None, to, vec![selected])
+            })
+            .into(),
+    )?;
     #[rustfmt::skip]
     let buffs = [
         (D::Lightning, TM::NONE, vec![V::SecondsSinceSupportedShock, V::SecondsSinceSupportedElectrocute], None, None,

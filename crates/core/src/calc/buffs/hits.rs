@@ -13,6 +13,8 @@ use crate::{
 };
 
 pub(super) struct Hit {
+    detonates: bool,
+    variable_attack_time: bool,
     tags: T,
     source: Source,
     multiplier: f64,
@@ -169,6 +171,8 @@ impl Hit {
             }
         }
         Some(Self {
+            detonates: raw.detonates(owner, pack),
+            variable_attack_time: super::variable_attack_time(owner),
             tags,
             source,
             multiplier,
@@ -465,6 +469,12 @@ impl BuffInput {
         events
     }
 
+    pub(in crate::calc) fn hit_matches(&self, req: T, exc: T) -> bool {
+        self.hit
+            .as_ref()
+            .is_some_and(|hit| hit.tags.matches(req, exc))
+    }
+
     pub(in crate::calc) fn settle_hits(
         &self,
         build: &BuildSpec,
@@ -483,17 +493,22 @@ impl BuffInput {
             self.record_hit_links(false, false, None, gate);
             return T::NONE;
         };
-        // Global spell damage checks the cost of this skill, not the main skill.
+        // Both costs and detonation bonuses belong to the hit being settled.
         let life_cost = row.get("life_cost").copied().unwrap_or_default();
-        let mut own_cost;
-        let snap = if snap.var(ScenarioVar::SkillLifeCost) != life_cost {
-            own_cost = snap.clone();
-            own_cost.vars.insert(ScenarioVar::SkillLifeCost, life_cost);
-            &own_cost
+        let detonation = crate::ConditionKey::DetonationHit;
+        let mut own;
+        let snap = if snap.var(ScenarioVar::SkillLifeCost) != life_cost
+            || snap.has_cond(detonation) != hit.detonates
+        {
+            own = snap.clone();
+            own.vars.insert(ScenarioVar::SkillLifeCost, life_cost);
+            own.set_condition(detonation, hit.detonates);
+            &own
         } else {
             snap
         };
         let tags = hit.tags;
+        let variable_attack_time = hit.variable_attack_time;
         let mut eligible = [0.; 5];
         let mut hands = Vec::new();
         let mut applied = false;
@@ -508,6 +523,14 @@ impl BuffInput {
                 "main_hand_avg_hit"
             };
             row.insert(name.into(), hit.avg_hit);
+            if variable_attack_time && ctx.intersects(T::ATTACK) {
+                let key = if hand.slot == SlotKind::WeaponOff {
+                    "off_hand_attack_speed_mult"
+                } else {
+                    "attack_speed_mult"
+                };
+                row.insert(key.into(), 100. * p.action_speed(ctx, false));
+            }
             for (sum, damage) in eligible.iter_mut().zip(hit.dealt.by_type()) {
                 *sum += damage;
             }

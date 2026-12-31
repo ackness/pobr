@@ -818,6 +818,9 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
     reg.register_single("temporary_minion_limit_+", vec![
         m(T::Player, K::ExtraLimit, FLAT, TM::MINION),
     ])?;
+    let undead = V::RevivingUndeadMinionTypes;
+    reg.register_input("support_undead_minion_damage_+%_final_per_different_persistent_undead_minion",
+        undead, mt(T::Minion, K::Damage, MORE, TM::MINION, vec![Tag::per_var(undead, 1.)]))?;
     let types = V::PersistentMinionTypesInPresence;
     reg.register_input("minion_commanded_skill_damage_+%_per_different_persistent_minion_in_presence",
         types, mt(T::Minion, K::Damage, INC, TM::MINION | TM::COMMAND, vec![Tag::per_var(types, 1.)]))?;

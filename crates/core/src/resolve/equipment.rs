@@ -12,6 +12,12 @@ pub(crate) const COINS: &str = "/AssassinCoins/";
 pub(super) const RING_GRANT: &str = "enable_ring_slot_3";
 pub(super) const COIN_GRANT: &str = "has_ascendancy_assassin_contracts";
 
+// Maligaro's Perfection has the Arm class but lives outside the Incursion directory.
+pub(crate) fn matches_base_path(id: &str, pattern: &str) -> bool {
+    id.contains(pattern)
+        || (pattern == "/Incursion/Arm" && id == "Metadata/Items/MaligarosPerfectionArm")
+}
+
 pub(crate) fn required_grant(p: &SourcePacket) -> Option<&'static str> {
     match p.domain.slot() {
         S::Jewellery if p.provenance.ring == Some(3) => Some(RING_GRANT),
@@ -414,6 +420,7 @@ struct DefenceExtractCtx<'a> {
     base: &'a BaseItemRecord,
     level: f64,
     allow_req_convert: bool,
+    shown: [f64; 5],
 }
 
 struct ItemDefenceStats {
@@ -448,6 +455,7 @@ pub(crate) fn armour_variant<'a>(
             base,
             level: f64::from(level),
             allow_req_convert: false,
+            shown: [0.; 5],
         };
         let mut stats = ItemDefenceStats::new(base);
         for roll in packets.iter().flat_map(|p| &p.slots) {
@@ -557,6 +565,7 @@ fn extract_item_defence_stats(
     kind: S,
     unique_slot: bool,
     ctx: &DefenceExtractCtx<'_>,
+    trace: &mut super::SourceTrace,
 ) -> ItemDefenceStats {
     let mut stats = ItemDefenceStats::new(ctx.base);
     out.packets.retain_mut(|p| {
@@ -571,6 +580,17 @@ fn extract_item_defence_stats(
         }
         p.slots.retain(|s| {
             let consumed = stats.consume_slot(s, ctx);
+            if consumed {
+                trace.record(&p.instance_id.0, || {
+                    if channels(&s.stat_id)
+                        .is_some_and(|(fields, _)| fields.iter().all(|&i| ctx.shown[i] > 0.))
+                    {
+                        super::SourceRoute::DisplayedDefence
+                    } else {
+                        super::SourceRoute::EquipmentDefence
+                    }
+                });
+            }
             out.resolved_slots += usize::from(consumed);
             !consumed
         });
@@ -762,6 +782,13 @@ impl ResolveCtx<'_> {
                 p.slots.retain(|s| match s.stat_id.as_str() {
                     SPIRIT => valid,
                     "local_spirit" | "local_spirit_+%" | "spirit_+%" => {
+                        self.trace.record(&p.instance_id.0, || {
+                            if valid {
+                                super::SourceRoute::SceptreSpirit
+                            } else {
+                                super::SourceRoute::MissingSpirit
+                            }
+                        });
                         self.out.resolved_slots += usize::from(valid);
                         false
                     }
@@ -770,6 +797,16 @@ impl ResolveCtx<'_> {
                 !p.slots.is_empty()
             });
         }
+    }
+
+    fn resolve_slot_rule(&mut self, stat: &str) {
+        let (_, n) = super::strip_stat_sums_where(
+            &mut self.out.packets,
+            [stat],
+            |_| true,
+            |id| self.trace.record(id, || super::SourceRoute::EquipmentSlot),
+        );
+        self.out.resolved_slots += n;
     }
 
     pub(super) fn resolve_hand_wraps(&mut self, gear: &[(S, &BaseItemRecord)]) {
@@ -783,8 +820,7 @@ impl ResolveCtx<'_> {
             .filter(|(_, b)| item_category(&b.id) == Some(ItemCategory::Gloves))
             .all(|(_, b)| b.id.contains("FourGlovesDexIntAscendancy"));
         if ok {
-            let (_, n) = super::strip_stat_sum(&mut self.out.packets, "ascendancy_hand_wraps");
-            self.out.resolved_slots += n;
+            self.resolve_slot_rule("ascendancy_hand_wraps");
         }
     }
 
@@ -809,8 +845,7 @@ impl ResolveCtx<'_> {
                 .iter()
                 .any(|(slot, _)| slot.starts_with("Body Armour"));
         if !has_body {
-            let (_, n) = super::strip_stat_sum(&mut self.out.packets, "disable_chest_slot");
-            self.out.resolved_slots += n;
+            self.resolve_slot_rule("disable_chest_slot");
         }
     }
 
@@ -835,8 +870,9 @@ impl ResolveCtx<'_> {
                 base,
                 level: f64::from(out.level),
                 allow_req_convert: !is_bgh || !uses_bgh_req_str,
+                shown,
             };
-            let stats = extract_item_defence_stats(out, slot, kind, unique_slot, &ctx);
+            let stats = extract_item_defence_stats(out, slot, kind, unique_slot, &ctx, self.trace);
             if is_bgh && base.req_str > 0 {
                 out.boots_gloves_helmet_req_str +=
                     (f64::from(base.req_str) * (1. + stats.req_str_inc / 100.).max(0.)).floor();
@@ -916,7 +952,7 @@ pub(crate) fn restore_rolls(build: &mut BuildSpec, unsup: &mut Vec<crate::Unsupp
 const REFLECT: &str = "local_ring_duplicate_other_ring";
 
 // Only the two original rings can reflect one another. The third ring has no opposite.
-fn reflect_ring(build: &mut BuildSpec, preview: bool) {
+fn reflect_ring(build: &mut BuildSpec, preview: bool, trace: &mut super::SourceTrace) {
     let packets = &mut build.packets;
     let mut markers = packets.iter().enumerate().filter_map(|(i, p)| {
         let n @ (1 | 2) = p.provenance.ring? else {
@@ -953,6 +989,7 @@ fn reflect_ring(build: &mut BuildSpec, preview: bool) {
         copies.push(copy);
     }
     if !preview && !copies.is_empty() {
+        trace.record(&owner.instance_id.0, || super::SourceRoute::ReflectedRing);
         packets.remove(index);
         build.resolved_slots += 1;
     }
@@ -993,8 +1030,13 @@ fn scale_item_filtered(
     }
 }
 
-pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool) {
-    reflect_ring(build, preview);
+pub(crate) fn item_bonuses(
+    pack: &GamePack,
+    build: &mut BuildSpec,
+    preview: bool,
+    trace: &mut super::SourceTrace,
+) {
+    reflect_ring(build, preview, trace);
     let (mut rings, mut amulet, mut quiver, mut focus, mut archery) = ([0.; 3], 0., 0., 0., false);
     let mut effect = |stat: &str, v: f64| {
         match stat {
@@ -1031,7 +1073,10 @@ pub(crate) fn item_bonuses(pack: &GamePack, build: &mut BuildSpec, preview: bool
         }
         p.slots.retain(|s| {
             let applied = effect(&s.stat_id, s.value);
-            build.resolved_slots += usize::from(applied && !preview);
+            if applied && !preview {
+                trace.record(&p.instance_id.0, || super::SourceRoute::EquipmentEffect);
+                build.resolved_slots += 1;
+            }
             preview || !applied
         });
         !p.slots.is_empty()

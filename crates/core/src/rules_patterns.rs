@@ -15,6 +15,7 @@ use crate::rules::{
 pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
     if id.starts_with("local_unique_jewel_alternate_tree_")
         || id.starts_with("local_historic_abyss_jewel_")
+        || id.starts_with("local_historic_jewel_override_")
     {
         "unmodeled_alternate_tree"
     } else if id == "head_hunt_without_a_corpse"
@@ -394,6 +395,7 @@ fn try_condition_suffix(
         (&["_if_used_warcry_recently"], Cond(C::UsedWarcryRecently, false)),
         (&["_if_used_travel_skill_recently"], Cond(C::UsedTravelSkillRecently, false)),
         (&["_if_used_a_mark_recently"], Cond(C::UsedMarkRecently, false)),
+        (&["_if_mark_activated_recently"], Cond(C::Within(V::SecondsSinceMarkActivation, 4), false)),
         (&["_if_triggered_skill_recently"], Cond(C::TriggeredSkillRecently, false)),
         (&["_if_you_have_used_a_skill_from_readied_stance_recently"], Cond(C::UsedFromReadiedRecently, false)),
         (&["_if_enemy_stunned_with_two_handed_melee_weapon_recently"], Cond(C::StunnedWithTwoHandedMeleeRecently, false)),

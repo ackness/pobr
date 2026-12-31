@@ -148,6 +148,7 @@ check_sdk() {
 }
 
 build_web() {
+  python3 -I scripts/release-benchmark.py check-data
   pnpm --dir web run build
   python3 -I .githooks/scan-hygiene.py files web/dist
 }

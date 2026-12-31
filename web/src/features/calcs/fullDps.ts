@@ -38,27 +38,41 @@ export async function evaluateGroups(
   const patches: SimulationPatch[][] = selected.map(({ group, gem }) => [
     { op: "set_skill_group", ...groupFields(build, group, gem), edit_active_group: false },
   ]);
+  const rows = await evaluateRows(patches, evalBatch, signal, metrics);
+  return rows?.map((row, i) => ({ id: selected[i].group.id, ...row })) ?? null;
+}
+
+export async function evaluateRows(
+  patches: SimulationPatch[][],
+  evalBatch: EvalBatch,
+  signal: AbortSignal,
+  metrics: readonly MetricId[],
+) {
   const result = await evalBatch(patches, [...metrics], signal);
   if (!result) return null;
   const { metric_ids, values, complete, unsupported_counts, excluded_counts, inactive_counts } = result;
   const positions = metrics.map((m) => metric_ids.indexOf(m));
+  const unavailable = new Set(result.unavailable_indices);
   if (
     positions.includes(-1) ||
-    values.length !== selected.length * metric_ids.length ||
+    values.length !== patches.length * metric_ids.length ||
     !values.every(Number.isFinite) ||
-    complete.length !== selected.length ||
-    unsupported_counts.length !== selected.length ||
-    (inactive_counts !== undefined && inactive_counts.length !== selected.length) ||
-    (excluded_counts !== undefined && excluded_counts.length !== selected.length)
+    [...unavailable].some((i) => !Number.isInteger(i) || i < 0 || i >= values.length) ||
+    complete.length !== patches.length ||
+    unsupported_counts.length !== patches.length ||
+    (inactive_counts !== undefined && inactive_counts.length !== patches.length) ||
+    (excluded_counts !== undefined && excluded_counts.length !== patches.length)
   )
     return null;
-  return selected.map(({ group }, i) => ({
-    id: group.id,
+  return patches.map((_, i) => ({
     complete: complete[i],
     unsupported: unsupported_counts[i],
     excluded: excluded_counts?.[i] ?? 0,
     inactive: inactive_counts?.[i] ?? 0,
-    values: positions.map((j) => values[i * metric_ids.length + j]),
+    values: positions.map((j) => {
+      const index = i * metric_ids.length + j;
+      return unavailable.has(index) ? undefined : values[index];
+    }),
   }));
 }
 
@@ -73,6 +87,9 @@ export async function fullDps(
   if (!rows) return null;
   // Combined DPS includes engine-only adjustments. Never reconstruct it from the visible components.
   const combined = DPS_COLUMNS.indexOf("combined_dps");
-  const total = rows.reduce((sum, row) => sum + row.values[combined], 0);
-  return { rows, total, complete: rows.every((r) => r.complete) };
+  const total = rows.reduce<number | undefined>((sum, row) => {
+    const value = row.values[combined];
+    return sum === undefined || value === undefined ? undefined : sum + value;
+  }, 0);
+  return { rows, total, complete: total !== undefined && rows.every((r) => r.complete) };
 }

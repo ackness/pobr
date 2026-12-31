@@ -115,7 +115,8 @@ def details(imported, result):
             reason = problem["reason"].split(":")[0]
             reasons[category + "." + (reason if re.fullmatch("[a-z0-9_]+", reason) else "other")] += 1
     return dict(level=build["level"], weapon=imported["meta"]["activeWeaponSet"],
-                skill=(result.get("skill_level") or [None])[0], stat_set=build.get("skill_set_index", 0) + 1,
+                skill=(result.get("skill_level") or build.get("skill_level") or [None])[0],
+                stat_set=build.get("skill_set_index", 0) + 1,
                 part=1, minion=key, native_minion=actor[0] if actor else None, attack=actor[2] if actor else 1,
                 trigger_status=result.get("trigger_status"), unavailable=result.get("unavailable_metrics", {}),
                 scenario_sources=result.get("scenario_sources", {}), condition_sources=result.get("condition_sources", {}),
@@ -163,11 +164,21 @@ def audit_projection(native, shared, bridge):
         unique = set(build.get("unique_radius_jewel_sockets", []))
         return Counter((*grant, grant[0] in unique) for grant in build.get("radius_jewel_grants", []))
 
-    for kind, extract in (("sceptre_spirit", spirit), ("radius_grants", radius)):
+    def anoints(build):
+        return Counter((node, passive) for node, ids in build.get("socketed_jewel_anoints", []) for passive in ids)
+
+    def selectors(build):
+        return Counter((node, slot["stat_id"], slot["value"])
+                       for node, packets in build.get("socketed_jewels", [])
+                       for packet in packets for slot in packet["slots"]
+                       if slot["stat_id"].startswith("unique_jewel_specific_skill_level_+_"))
+
+    for kind, extract in (("sceptre_spirit", spirit), ("radius_grants", radius),
+                          ("jewel_anoints", anoints), ("jewel_selector_slots", selectors)):
         before, after = extract(native), extract(shared)
         missing, extra = before - after, after - before
         bridge[kind] = dict(native=before.total(), missing=missing.total(), extra=extra.total())
-        if kind == "radius_grants":
+        if kind != "sceptre_spirit":
             for node, *_ in missing.keys() | extra.keys():
                 bridge.setdefault("jewelInputs", {}).setdefault(str(node), "projection_gap")
 
@@ -214,6 +225,7 @@ def replay(row, source, payload, item, cli, pob, project, args, catalog):
 
         times = {key: [] for key in order}
         first_metrics = {}
+        first_unavailable = {}
         for step in range(args.warmup + args.repeats):
             for engine in order if step % 2 == 0 else reversed(order):
                 try:
@@ -225,16 +237,20 @@ def replay(row, source, payload, item, cli, pob, project, args, catalog):
                     return
                 if step >= args.warmup:
                     times[engine].append(latency)
-                if step == args.warmup:
-                    first_metrics[engine] = result["metrics"].copy()
                     if engine == "pobr":
                         result = details(document, result)
+                if step == args.warmup:
+                    first_metrics[engine] = result["metrics"].copy()
+                    first_unavailable[engine] = set(result.get("unavailable", {}))
                     row[engine].update(result)
                 elif step > args.warmup:
+                    cur_unavailable = set(result.get("unavailable", {}))
                     for key, initial in first_metrics[engine].items():
                         current = result["metrics"].get(key)
-                        if current != initial and (current is None or initial is None or
-                                                   not math.isclose(current, initial, abs_tol=1e-8)):
+                        changed_availability = (key in cur_unavailable) != (key in first_unavailable[engine])
+                        if changed_availability or (
+                                current != initial and (current is None or initial is None or
+                                                        not math.isclose(current, initial, abs_tol=1e-8))):
                             row[engine].setdefault("unstable", {})[key] = True
         for engine in order:
             row[engine]["warm_ms"] = times[engine]
@@ -244,7 +260,7 @@ def replay(row, source, payload, item, cli, pob, project, args, catalog):
         def evaluate_variant(build):
             sid = cli("open_session", build=build)["session_id"]
             try:
-                return cli("eval", session_id=sid, metrics=METRICS)
+                return cli("eval", session_id=sid, metrics=METRICS, sources=True)
             finally:
                 cli("close_session", session_id=sid)
 
@@ -254,8 +270,10 @@ def replay(row, source, payload, item, cli, pob, project, args, catalog):
             row["route_counts"] = Counter(route["kind"] for entries in trace.get("source_routes", {}).values()
                                           for route in entries)
             if args.mechanics:
+                responses = []
                 row["link_checks"] = SUPPORT["probe_links"](
-                    document["build"], trace, row["support"], evaluate_variant)
+                    document["build"], trace, row["support"], evaluate_variant, responses=responses)
+                row["link_responses"] = responses
         except Failed:
             row["support_failed"] = True
 
@@ -289,8 +307,14 @@ def git(path, *args):
 
 
 def harness():
-    return {p.name: digest(p) for p in sorted(HERE.glob("benchmark*"))
-            if p.is_file() and p.name != "benchmark_compare.py"}
+    files = {p.name: digest(p) for p in sorted(HERE.glob("benchmark*"))
+             if p.is_file() and p.name != "benchmark_compare.py"}
+    bridge = (HERE / "benchmark-wegame.ts").read_text(encoding="utf-8")
+    for rel in sorted(set(re.findall(r'from "\.\./(web/src/engine/[^"]+)"', bridge))):
+        path = ROOT / (rel + ".ts")
+        if path.is_file():
+            files[rel + ".ts"] = digest(path)
+    return files
 
 
 def verify_runner(files, binary_sha256):
@@ -315,6 +339,10 @@ def run(args, *, measure=None):
         raise ValueError("Review the mechanism fixtures for the new runtime patch")
     if meta["facts_sha256"] != pin["facts_sha256"] or not pin["tag"].startswith("data/" + meta["game_patch"] + "-"):
         raise ValueError("Runtime differs from data lock")
+    for name in ("ui-catalog.json", "locale-en.json", "locale-zh-CN.json", "locale-zh-TW.json"):
+        other = json.loads((DATA / name).read_bytes()).get("meta", {})
+        if other.get("facts_sha256") != pin["facts_sha256"] or other.get("game_patch") != meta["game_patch"]:
+            raise ValueError(f"Runtime file {name} differs from data lock")
     lua = shutil.which(args.luajit)
     if not lua or git(args.pob2, "status", "--porcelain"):
         raise ValueError("Expected LuaJIT and a clean PoB2 checkout")
@@ -357,7 +385,7 @@ def run(args, *, measure=None):
             print(source, len(rows), "builds,", summary["failures"], "failures", flush=True)
         if args.mechanics:
             report["mechanics"] = CASES["run"](lambda payload: paired_case(cli, pob, payload, measure), cases)
-    if reviews:
+    if reviews and not args.limit:
         raise ValueError("Unused review records")
     verify_runner(report["harness"], report["binary_sha256"])
     return report

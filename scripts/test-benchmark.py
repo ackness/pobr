@@ -37,6 +37,7 @@ def annotate(case, panel, damage=(), review=None):
 class FixtureInput(unittest.TestCase):
     def test_projection_changed_during_a_run_invalidates_the_result(self):
         files = runner["harness"]()
+        self.assertIn("web/src/engine/wegameMeta.ts", files)
         files["benchmark-wegame.ts"] = "stale"
         with self.assertRaisesRegex(ValueError, "changed during replay"):
             runner["verify_runner"](files, "unchanged")
@@ -87,7 +88,26 @@ class Agreement(unittest.TestCase):
         self.assertEqual(set(summary["fields"]), {"max_life", "fire_res", "max_es"})
         es = summary["fields"]["max_es"]
         self.assertEqual((es["labels"], es["n"], es["pobr_available"], es["pob2_available"]), (2, 1, 2, 1))
+        self.assertEqual((es["pobr_unavailable"], es["pob2_unavailable"]), (0, 1))
+        self.assertEqual((es["all_eligible"]["n"], es["all_eligible"]["pobr_hits"], es["all_eligible"]["pob2_hits"]),
+                         (2, 1, 1))
+        self.assertEqual(summary["all_eligible_build_mean"]["pobr_pct"], 50)
+        self.assertEqual(summary["all_eligible_build_mean"]["pob2_pct"], 50)
         self.assertEqual(es["pobr"]["median_signed"], 9)
+        # Missing PoBR panel output cannot inflate all_eligible_build_mean.
+        missing = row(dict(max_life=100, fire_res=75), dict(max_life=100, fire_res=75))
+        missing["pobr"]["unavailable"] = {"fire_res": "missing"}
+        annotate(missing, dict(life=100, fireResistance=75))
+        panel = scoring["agreement"]([missing], "panel")
+        self.assertEqual(panel["build_mean"]["pobr_pct"], 100)
+        self.assertEqual(panel["all_eligible_build_mean"]["pobr_pct"], 50)
+        self.assertEqual(panel["all_eligible_build_mean"]["pob2_pct"], 100)
+        missing["pobr"].update(coverage=dict(unsupported=0, ambiguous=0, unmatched=0, import_unsupported=0),
+                               reasons={}, first_ms=1, warm_ms=[1])
+        missing["pob2"].update(first_ms=1, warm_ms=[1])
+        summarized = scoring["summarize"]([missing])["panel"]
+        self.assertEqual((summarized["build_mean"]["pp_to_tie"], summarized["all_eligible_build_mean"]["pp_to_tie"]),
+                         (0, 50))
 
     def test_dps_has_one_actor_one_unit_and_one_matching_observation(self):
         dps = dict(name="Spell", value_kind="dps", dps=100)
@@ -120,6 +140,15 @@ class Agreement(unittest.TestCase):
         tied = scoring["agreement"](rows, "site_hit_dps")["fields"]["hit_dps"]["all_eligible"]
         self.assertEqual((tied["pobr_only"], tied["pob2_only"], tied["hits_to_tie"]), (1, 1, 0))
 
+    def test_per_use_output_stays_visible_but_cannot_be_scored_as_dps(self):
+        case = row(dict(combined_dps=100, hit_dps=100), dict(hit_dps=100))
+        case["pob2"].update(combined_unit="average_damage", average_damage=100)
+        annotate(case, {}, [dict(name="Spell", value_kind="dps", dps=100)])
+        field = scoring["agreement"]([case], "site_dps")["fields"]["combined_dps"]
+        self.assertEqual((field["labels"], field["pob2_average_damage"], field["n"]), (1, 1, 0))
+        self.assertNotIn("all_eligible", field)
+        self.assertEqual(scoring["agreement"]([case], "site_hit_dps")["fields"]["hit_dps"]["n"], 1)
+
     def test_saved_minion_is_separate_and_attack_must_match(self):
         case = row(dict(minion_dps=99), dict(minion_dps=103))
         case["saved_minion"] = {"TotalDPS": 100}
@@ -130,6 +159,12 @@ class Agreement(unittest.TestCase):
         case["pob2"]["attack"] = 2
         annotate(case, {})
         self.assertFalse(scoring["comparable"](case, "saved_minion", "minion_dps"))
+        # Background saved_minion stats do not override a player-skill selection.
+        player = row(dict(combined_dps=100), dict(combined_dps=100))
+        player["saved_minion"] = {"Life": 300}
+        annotate(player, {}, [dict(name="Spell", value_kind="dps", dps=100)])
+        self.assertEqual(player["labels"]["site_dps"], {"combined_dps": 100})
+        self.assertEqual(player["dps_status"], "combined_dps")
 
     def test_wegame_proxy_uses_the_selected_catalog_id_and_checked_scale(self):
         case = row(dict(combined_dps=80), dict(combined_dps=100))
@@ -160,6 +195,15 @@ class Agreement(unittest.TestCase):
         self.assertEqual(summary["panel"]["fields"]["max_life"]["n"], 0)
         self.assertEqual(summary["speed"]["warm_ms"]["pob2_over_pobr"]["n"], 0)
         self.assertNotIn("pobr_leads", summary["speed"]["warm_ms"])
+        # Availability drift across the bridge counts as bridge_changes, and empty warm_ms does not crash.
+        drifted = row(dict(max_life=100), dict(max_life=100))
+        drifted["pobr"]["unavailable"] = {"max_life": "missing"}
+        drifted["native"] = dict(native, warm_ms=[])
+        scoring["annotate"](drifted, "wegame", {}, dict(defensiveStats={"life": 100},
+                            stats_source="wegame_panel_attr"), {})
+        ns = scoring["native_summary"]([drifted])
+        self.assertEqual((ns["bridge_changed_builds"], ns["bridge_changes"]["max_life"], ns["warm_ms"]["n"]),
+                         (1, 1, 0))
 
     def test_verified_interval_and_quarantine_are_bound_to_one_xml(self):
         case = row(dict(max_life=101), dict(max_life=102))
@@ -182,6 +226,13 @@ class Agreement(unittest.TestCase):
         self.assertFalse(warm["pobr_leads"])
         rows[3]["pob2"]["warm_ms"] = [101, 101, 300]
         self.assertTrue(scoring["speed"](rows)["warm_ms"]["pobr_leads"])
+
+    def test_timing_discards_invalid_pairs_and_reports_empty_distributions(self):
+        for a, b in [(0, 1), (2, -1), (float("nan"), 1), (1, float("inf"))]:
+            result = scoring["speed"]([dict(match="matched", pobr=dict(first_ms=a, warm_ms=[a]),
+                                           pob2=dict(first_ms=b, warm_ms=[b]))])
+            for phase in result.values():
+                self.assertEqual(phase, {key: {"n": 0} for key in ("pobr", "pob2", "pob2_over_pobr")})
 
 
 class Snapshots(unittest.TestCase):
@@ -280,6 +331,13 @@ class Snapshots(unittest.TestCase):
         diff = comparison["compare"](old, new)
         speed = diff["sources"]["ninja"]["pobr_latency"]["warm_ms"]["after_over_before"]
         self.assertEqual((speed["n"], speed["p50"]), (2, 1.5))
+        changed = comparison["compare"](old, dict(new, unavailable_observations=["strength"]))
+        self.assertEqual(changed["protocol_changes"], ["unavailable_observations"])
+        self.assertNotIn("pobr_latency", changed["sources"]["ninja"])
+        # Invalid or empty timings in compare.timing are discarded cleanly without crashing.
+        empty_warm = dict(a, pobr=dict(a["pobr"], warm_ms=[], first_ms=0))
+        empty_diff = comparison["timing"]([(empty_warm, b)])
+        self.assertEqual((empty_diff["first_ms"]["before"]["n"], empty_diff["warm_ms"]["before"]["n"]), (0, 0))
         new["pob2"] = "new-version"
         changed = comparison["compare"](old, new)
         self.assertEqual(changed["protocol_changes"], ["pob2"])
@@ -300,6 +358,31 @@ class SupportEvidence(unittest.TestCase):
         self.assertEqual(bridge["radius_grants"], dict(native=2, missing=2, extra=1))
         self.assertEqual(bridge["jewelInputs"], {"42": "projection_gap"})
         self.assertEqual(bridge["sceptre_spirit"]["missing"], 1)
+
+    def test_jewel_projection_checks_socket_and_selector_values(self):
+        def jewel(socket, gem):
+            slot = dict(stat_id="unique_jewel_specific_skill_level_+_skill", value=gem)
+            return dict(socketed_jewel_anoints=[[socket, [7]]],
+                        socketed_jewels=[[42, [dict(slots=[slot])]]])
+        bridge = {"jewelInputs": {"43": "decode_gap"}}
+        runner["audit_projection"](jewel(42, 10), jewel(43, 11), bridge)
+        for kind in ("jewel_anoints", "jewel_selector_slots"):
+            self.assertEqual(bridge[kind], dict(native=1, missing=1, extra=1))
+        self.assertEqual(bridge["jewelInputs"], {"42": "projection_gap", "43": "decode_gap"})
+
+    def test_inactive_rolls_preserve_the_denominator_and_do_not_earn_trace_credit(self):
+        instance = "import_item_7_0_1"
+        slots = [dict(stat_id="roll"), dict(stat_id="roll")]
+        doc = dict(build=dict(packets=[dict(instance_id=instance, slots=slots)]),
+                   meta=dict(activeWeaponSet=1, skillGroups=[], slotItemIds={"Ring 1": "7"}))
+        issue = dict(instance_id=instance, stat_id="roll", reason="no_recipient")
+        for count, expected in [(0, "traced"), (1, "partial"), (2, "conditional")]:
+            gate = dict(unsupported=[], ambiguous=[], inactive=[issue] * count)
+            result = dict(coverage_gate=gate, source_stats={instance: slots})
+            evidence = runner["SUPPORT"]["observe"](doc, result, {})
+            self.assertEqual(evidence["affix"][0][1], expected)
+            stats = runner["SUPPORT"]["summary"]([dict(support=evidence)])["categories"]["affix"]
+            self.assertEqual((stats["eligible"], stats["located_pct"]), (1, 0 if count else 100))
 
     def test_routes_keep_missing_unknown_and_blocked_sources_out_of_located_counts(self):
         support = runner["SUPPORT"]
@@ -328,6 +411,13 @@ class SupportEvidence(unittest.TestCase):
         self.assertEqual(obs["jewel"], [[None, "routed"]])
         result["coverage_gate"]["unsupported"] = [dict(instance_id=keys[1], reason="unknown_stat")]
         self.assertEqual(observe(doc, result, {})["unique"][0][1], "decode_gap")
+        # Item-level marker and jewel-item diagnostics attach to their owning unique/jewel.
+        result["coverage_gate"]["unsupported"] = [
+            dict(instance_id="import_item_7_augments", reason="duplicate_augment"),
+            dict(instance_id="socket_jewel_item:44", reason="missing_item"),
+        ]
+        obs = observe(doc, result, {})
+        self.assertEqual((obs["unique"][0][1], obs["jewel"][0][1]), ("rule_gap", "rule_gap"))
 
     def test_links_follow_their_host_and_do_not_claim_unknown_or_sibling_effects(self):
         group = lambda host: dict(enabled=True, gems=[
@@ -341,6 +431,24 @@ class SupportEvidence(unittest.TestCase):
         obs = runner["SUPPORT"]["observe"](doc, result, {"A": "skill", "B": "skill", "Link": "support"})
         self.assertEqual(obs["support"], [["Link", "routed"], ["Link", "missing_input"]])
         self.assertEqual(obs["skill"], [["A", "routed"], ["B", "untraced"]])
+        result["source_routes"]["buff_support:B:Link"] = [dict(kind="unplanted_banner")]
+        obs = runner["SUPPORT"]["observe"](doc, result, {"A": "skill", "B": "skill", "Link": "support"})
+        self.assertEqual(obs["support"], [["Link", "routed"], ["Link", "conditional"]])
+        result["coverage_gate"]["unsupported"] = [
+            dict(instance_id="active_buff_q:B", reason="orphan_buff_quality"),
+            dict(instance_id="meta_link:A", reason="orphan_meta_link"),
+        ]
+        obs = runner["SUPPORT"]["observe"](doc, result, {"A": "skill", "B": "skill", "Link": "support"})
+        self.assertEqual(obs["skill"], [["A", "rule_gap"], ["B", "rule_gap"]])
+        # Older binaries without EvalReport.skill_level still align and trace via build.skill_level.
+        legacy_doc = dict(build=dict(level=90, skill_level=["A", 20]),
+                          meta=dict(activeWeaponSet=1, mainSocketGroup=1, skillGroups=[group("A")]),
+                          summary=dict(unmatched_item_lines=0))
+        legacy_res = dict(complete=True, metrics={}, coverage_gate=dict(unsupported=[], ambiguous=[], modeled_slots=1),
+                          active_skill_stats={"damage": [1, "base"]})
+        self.assertEqual(runner["details"](legacy_doc, legacy_res)["skill"], "A")
+        self.assertEqual(runner["SUPPORT"]["observe"](legacy_doc, legacy_res, {"A": "skill", "Link": "support"})["skill"],
+                         [["A", "traced"]])
 
     def test_multistat_one_observation_with_gaps_inactive_and_unselected_separate(self):
         support = runner["SUPPORT"]
@@ -402,6 +510,29 @@ class SupportEvidence(unittest.TestCase):
             self.assertEqual(probe(build, report, {"support": [[key, state]]}, remove)[0]["status"], "changed")
         observed["support"].append([key, "inactive"])
         self.assertEqual(probe(build, report, observed, remove), [])
+
+    def test_local_response_separates_resolved_gem_from_same_target_output(self):
+        def result(level=20, target="Child", **metrics):
+            gem = dict(kind="buff_gem", target=target, level=level, quality=0)
+            routes = {"active_buff:Host:19": [gem]}
+            return dict(source_routes=routes, buff_stats={target: metrics, "Host": {"other": level}})
+
+        measured = result(cost=10)
+        compare = runner["SUPPORT"]["host_response"]
+        for variant, expected in [(result(19, cost=10), "gem_only"), (result(cost=8), "output_changed"),
+                                  (result(cost=10), "unchanged"), (result(), "availability_only"),
+                                  (result(target="Other", cost=8), "unaligned"), ({}, "unavailable")]:
+            self.assertEqual(compare("Host", "Link", measured, variant)["status"], expected)
+        responses = []
+        checks = runner["SUPPORT"]["probe_links"](
+            dict(active_buff_supports=[["Host", "Link"]]), measured, {"support": [["Link", "routed"]]},
+            lambda _: result(19, cost=10), responses=responses)
+        self.assertEqual(checks, [])
+        self.assertEqual(responses[0]["gem"], {"level": [20, 19]})
+        self.assertEqual(responses[0]["changed"], {})
+        for route in [dict(kind="outside_projection", target="Child"), dict(kind="unplanted_banner")]:
+            measured["source_routes"]["buff_support:Host:Link"] = [route]
+            self.assertEqual(compare("Host", "Link", measured, result(cost=8))["status"], route["kind"])
 
     def test_mechanics_require_the_right_actor_and_a_measured_positive_baseline_for_ratios(self):
         cases = runner["CASES"]
@@ -563,6 +694,25 @@ class AffixAblation(unittest.TestCase):
         self.assertEqual((result[0], result[3]), (4, [2]))
         self.assertNotIn(b"roll", result[2])
 
+    def test_deletion_cannot_shift_positional_ranges_to_a_different_roll(self):
+        text = "Base\nImplicits: 1\n{range:0.2}(20-30)% increased Arrow Speed\n{range:1}+(28-30) to Dexterity"
+        item = '<Item id="{}">' + text.replace("{", "{{").replace("}", "}}") + (
+            '<ModRange id="1" range="0.2"/><ModRange id="2" range="1"/></Item>')
+        xml = "<root><Items>" + item.format(1) + item.format(2) + "</Items></root>"
+        expected = {str(n): {self.edits["fingerprint"]({"level": n}): [n]} for n in (1, 2)}
+
+        def verify(encoded):
+            root = ET.fromstring(runner["decode"](encoded.encode()))
+            edited, = [e for e in root.findall("Items/Item") if not e.findall("ModRange")]
+            self.assertEqual(edited.text, "Base\nImplicits: 0\n{range:1}+(28-30) to Dexterity")
+            return dict(build={"level": int(edited.get("id"))})
+
+        actual = list(self.edits["isolate"](xml, expected, verify))
+        self.assertEqual([(i, positions) for i, _, _, positions in actual], [(1, [2]), (2, [2])])
+        legacy = ET.fromstring(item.format(1).replace("{range:1}", ""))
+        self.assertFalse(self.edits["inline_rolls"](legacy))
+        self.assertEqual(len(legacy.findall("ModRange")), 2)
+
     def test_mask_unavailable_batch_cells_before_comparing_zero_and_deltas(self):
         keys = self.suite["METRICS"]
         size = len(keys)
@@ -585,6 +735,15 @@ class AffixAblation(unittest.TestCase):
         for engine in ("pobr", "pob2"):
             after[engine]["skill"] = "Other"
         self.assertEqual(compare(before, after), {"status": "unaligned"})
+
+    def test_average_damage_does_not_hide_the_attack_rate_comparison(self):
+        before = row(dict(combined_aps=2, combined_dps=200), dict(combined_aps=2, combined_dps=200))
+        after = row(dict(combined_aps=3, combined_dps=300), dict(combined_aps=3))
+        after["pob2"].update(combined_unit="average_damage", average_damage=100)
+        result = self.suite["compare_response"](before, after)
+        self.assertEqual(result["incompatible_units"], {"combined_dps": "average_damage"})
+        self.assertEqual(result["compared"], 1)
+        self.assertEqual(result["responses"]["combined_aps"]["relation"], "close")
 
     def test_distinguish_exercise_isolation_response_and_diagnostics(self):
         case = dict(key="a", mode="packet", xml=True, delta={})
@@ -626,6 +785,9 @@ class AffixAblation(unittest.TestCase):
 class ReleaseBenchmark(unittest.TestCase):
     release = runpy.run_path(str(Path(__file__).with_name("release-benchmark.py")))
 
+    def test_locked_patch_matches_public_mechanism_cases(self):
+        self.release["RELEASE"]["check_data_lock"]()
+
     def test_only_stable_releases_and_peeled_tag_commits(self):
         stable = self.release["stable_tag"]
         published = dict(tag_name="v1.2.3", draft=False, prerelease=False, published_at="2026-03-16")
@@ -665,6 +827,9 @@ class ReleaseBenchmark(unittest.TestCase):
                       samples=samples, mechanics=suite, speed=scoring["speed"](samples))
         expected = [report[k] for k in ("pobr", "pobr_tag", "tag", "pob2", "binary_sha256")]
         release["verify"](report, *expected)
+        unaligned = [dict(sample, match="skill") for sample in samples]
+        with self.assertRaisesRegex(ValueError, "No valid paired timing summary"):
+            release["verify"](dict(report, samples=unaligned, speed=scoring["speed"](unaligned)), *expected)
         notes = release["notes"](report)
         for key in ("pobr", "pob2"):
             self.assertIn("/commit/" + report[key], notes)

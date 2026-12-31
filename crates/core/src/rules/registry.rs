@@ -399,7 +399,11 @@ impl BindingRegistry {
                 .filter_map(|s| self.required.get(&s.stat_id))
                 .find(|v| !has_input(v))
             {
-                let reason = var.missing();
+                let reason = if var == &ScenarioVar::RandomGainElement {
+                    "in_game_random_effect".into()
+                } else {
+                    var.missing()
+                };
                 for s in sv {
                     u.log(id.0.clone(), s.stat_id, s.value, &reason);
                 }

@@ -43,6 +43,8 @@ The preview implements part of the PoE2 ruleset. An import can succeed while lea
 
 Use **Calcs → Coverage Ledger** to see what can change the result.
 
+In **Config**, relevant fields show whether a value was provided, calculated or left at its default. **Required** marks a missing input. Defaults describe one possible combat state. For example, an empty Vampiric Boost timer assumes the next strike is ready. Set the elapsed time to inspect a strike during the cooldown.
+
 - **Needs input** links to a shared combat setting, such as current mana.
 - **Cannot model** covers unknown random outcomes such as stolen monster modifiers, random Runic modifiers, shrine buffs, arrow prefixes and a random element for damage gained or taken.
 - **Complex to model** covers effects that need combat history. Examples include the Seals stored before a cast, past resource levels for a rewind and the number of grants triggered every two seconds near a rare enemy. A current condition alone cannot establish those values.
@@ -101,6 +103,8 @@ In Traditional Chinese, saved jewels from v0.2.0-rc.1 can use older names for th
 
 Select a radius jewel to see its coverage. Violet circles show equipped ranges. The engine and the tree use the same client radii, including radius upgrades. The table counts allocated and total nodes by type. Select a socket ID to preview a dashed comparison circle without changing equipment. From Nothing uses its named keystone as the center. Counts describe geometry only and do not predict Timeless Jewel seed effects.
 
+Reimport older WeGame shares to recover Time-Lost jewel effects. The importer checks the base item, rarity and socket before applying grants to small or notable passives. A missing modifier description leaves the roll unknown.
+
 ## Compare equipment
 
 The item editor lists affixes for the selected base. Choose a prefix or suffix, then pick an available tier. The roll slider controls all values on a hybrid modifier together. The same pool supplies tier badges on rare and magic items. A badge requires an unambiguous roll within one tier and the required item level. A scaled or unresolved line can have no badge.
@@ -128,6 +132,14 @@ For hits that can invert elemental resistance, each outcome applies penetration 
 
 With Barrage active, DPS describes the next empowered attack at the selected attack speed. The skill details show expected repeats and their damage multiplier. Each smaller hit checks armour separately. A fixed on-hit grant counts each hit in full. Barrage's cooldown includes the empowered attack time, capped before cooldown recovery. Sustained rotations between empowered and ordinary attacks are outside this estimate.
 
+For a periodic projectile such as Twister, the hit rate describes one active instance. Extra launches from Barrage do not establish how many instances overlap a target.
+
+For **Twister**, enter the number of Whirlwind stages consumed, from zero to three. Each stage adds a Twister and increases the damage of each hit. The estimate still counts one active instance on the target. For **Crushing Earth**, enter **Stages at release**. Extra projectiles raise the stage limit. Leaving the field blank shows the base hit with a coverage warning. Zero records an actual release without stages.
+
+Select **Plant is Overgrown** only for the affected plant. Vine Arrow and Thrashing Vines gain damage and area. Entangle expires more slowly. For **Sigil of Power**, enter the stages while standing inside it. Imported placeholders leave this state unset.
+
+For **Flame Breath**, the cooldown limits activations. Hit DPS uses the attack cadence during the channel. One available Power Charge empowers the channel, granting extra Lightning damage and reducing ongoing Rage consumption. Check the cost delay separately. For **Bonestorm**, the minimum channel time limits releases. Enter a longer **Time channelling this skill** in Config to model a longer cycle. The projectile limit describes capacity. The estimate counts one hit per release and does not infer extra hits or time spent moving between uses.
+
 For Slams, the same fields show the expected number of Aftershocks and their damage. A Surpassing chance can grant more than one. Only personal Slams use bonuses that specify skills you use yourself. Aftershock area is listed separately when it differs from the initial area.
 
 For **Armour Break**, enter the amount already removed from the target’s starting Armour. Leave it at zero for a full break. If you can break Armour below zero, enter the total removed. For example, removing 1,500 from 1,000 Armour leaves −500. Negative Armour increases physical hit damage and cannot exceed the starting Armour in magnitude. Enable **Enemy already has Sundered Armour** for subsequent hits against a sundered target. Neither status increases damage over time.
@@ -153,6 +165,12 @@ Intimidate and Consecrated Ground each apply once even if several sources overla
 ### Minions and packs
 
 **Minion average hit** measures one hit. **Minion APS** includes speed modifiers and cooldown limits. Multiply the two for **Minion DPS**. For example, 234.6 damage every 1.5 seconds gives 156.4 DPS.
+
+**Heft** scales the maximum Physical roll when the selected attack has a known range. An average-only attack keeps a coverage warning. Enemy Critical Weakness affects eligible minion hits when averaging critical strikes. Minion Rage gained and Armour broken per hit describe the result of that hit. They do not increase the player's current Rage or reduce armour for the same hit.
+
+For **Muster**, enter the number of distinct Reviving Undead types currently summoned. Multiple copies of a type count once. Enter 0 for none. A blank entry leaves the bonus unresolved. The count of persistent minion types in your Presence measures a separate condition.
+
+In **Skills → Active Minion**, choose the numbered skill when the minion has multiple actions. The selection stays with its socket group. In **Config**, enable **Ally in your Presence** only if the minion is in range. **Companion in your Presence** also enables the ally condition. Packleader prevents non-Pack Companions, so their results are unavailable.
 
 For **Packleader**, set the number of melee attacks used in the last four seconds and the four seconds before that. Both windows count toward damage. Only the recent window or **Pack ordered to attack** lets the pack attack. In **Calcs**, each pack shows its full complement, time between first and last summon and per-member stats. These group estimates exclude special attacks and do not add to the player's DPS.
 
@@ -202,7 +220,13 @@ For **Raise Shield**, the Shield Bash window is the full duration after a qualif
 
 ### Mana and temporary spell buffs
 
-**Missing mana (%)** sets the current mana for this hit. Enter 0 for full mana. A blank field leaves Pyromantic Pact’s extra fire damage unresolved and shows its normal cost. At 65% mana or higher, Pact doubles both its added cost and its damage per full 100 current mana. Zenith requires more than 90%. Archmage uses maximum mana. Both Pact and Archmage exclude channelling skills.
+**Wildsurge Incantation** uses the Storm and Plant skill types. A spell with both types gets the bonus once. Check the skill tags in the editor. For example, Bonestorm lacks the Storm type. Bonuses for spells that cost Life check the payment of each individual spell, including hits from other groups.
+
+In **Config**, enter either **Current mana (points)** or **Missing mana (%)**. Editing one replaces the other. Zero points means empty. Zero percent missing means full. Use whole points for an observed overflow, up to 150% of maximum. A percentage tracks changes to your maximum mana. An amount stays fixed. The engine calculates High and Low Mana from the observation.
+
+**Pyromantic Pact** adds Fire damage per full 100 current mana. Its additional cost uses maximum mana. At 65% mana or higher both effects double. A modifier that makes Low Mana count as full can also double them while leaving the actual points unchanged. High Mana alone determines the cost multiplier. Leave both numeric fields blank if you do not know the amount. The result then omits the unresolved extra damage and flags missing input. Zenith requires more than 90%. Archmage uses maximum mana. Pact and Archmage exclude channelling skills.
+
+Use **Compare mana levels** to preview a hit and its DPS at different mana percentages without editing the build. These snapshots assume the skill can be used. They do not predict how long your mana will last. Check the actual mana and Pact gain under **Calcs → One skill use**. If the trigger rate is unknown, the comparison still shows the hit and leaves DPS blank.
 
 **Minimum mana to start** can drop to zero while the nominal cost stays the same. Enter seconds since reaching Low Mana for Atmospheric Mana. For Arcane Surge, track the linked skill's spending separately from the character's total. The timer starts when a threshold is reached. Multiple active sources grant one buff.
 
@@ -215,6 +239,8 @@ For a spell buff, enter the observed state in **Config**. Clearing its field rem
 - **Sigil of Power** and **Rite of Restoration** each use their own observed stage while inside. Each stage requires mana spent in the area and at least one second between gains.
 
 ### Survival and recovery
+
+**Iron Grip** and **Iron Will** each remove the Life normally granted by Strength. Every two points of Strength instead grant 1% increased projectile attack damage with Iron Grip or 1% increased spell damage with Iron Will. Equipping both preserves both damage bonuses. The Life contribution is removed only once.
 
 PoBR rounds each primary attribute to the nearest whole point after applying its modifiers. Life, Mana, Accuracy and bonuses per attribute point use that same value. A half point rounds up.
 
@@ -278,9 +304,19 @@ For a banner that inflicts Exposure, also select **Enemy in banner radius**. For
 
 In **Config**, select the Mark currently on the target. For Freezing Mark and Voltaic Mark, enter the seconds since activation to inspect the separate damage buff. Leave the time blank if it never triggered or you reapplied the Mark. An active Mark can coexist with its buff on the first activation with Eternal Mark. For Predator’s Mark from Pounce, enter the number of the target’s enemies within 6 metres of it. Socketing another Mark replaces the built-in one. A generic **Marked** target does not identify a skill.
 
+**Used a Mark recently** records a cast. The activation timer starts only when a Mark triggers. A specific activation also starts rewards such as Onslaught. When several timers apply, the latest activation controls the generic reward. A frozen enemy alone leaves the timer unknown. **Compare damage buffs** previews the instant Freezing Mark activates, four seconds later and the end of its damage buff. To simulate a consumed Mark, clear it from the target first.
+
 In **Config**, enter Frost Bomb pulses after the initial application (0 for the initial Exposure). Set the enemy level so the engine can check the limit. The strongest active Exposure wins for each element. For Electrocuting Arrow, enter seconds since a rod attached to the target. Its bonus ends at expiry or when the target is Electrocuted. Clear these fields when the effects end. Linking either skill alone does not activate it.
 
+For an active secondary Frost Bomb, **Calcs** shows its own detonation time and explosion hit. Short Fuse and Long Fuse affect those values independently of the selected attack. The timer never supplies an unobserved pulse count. Herald of Plague shows the base spread radius, target limit and Hinder chance. Those values describe what can happen on a kill without assuming any nearby targets.
+
 ### Projectiles and critical hits
+
+The Amazon's **Penetrate** adds Physical damage from the attacking weapon's own Accuracy before damage conversion. Each hand uses its own roll. Excess hit chance uses total Accuracy after range penalties and enemy Evasion. A guaranteed hit alone grants no excess.
+
+**Target has an Open Weakness you can see** applies the target's damage taken bonus once, after mitigation. **Enemy with an Open Weakness in your Presence** controls nearby speed bonuses. Revealing weaknesses alone leaves both conditions unset.
+
+Damage gained by the skill itself uses the original hit. For example, Lunar Assault's extra Cold damage from quality uses the full Physical base, including the portion the skill converts to Cold. Global conversion can then change the extra damage to another type. Damage bonuses scale the final type.
 
 **Projectile path** in **Config** describes one impact. Leave it unspecified if the route is unknown. To inspect the first hit, choose **Set previous hits** with zero prior pierces and chains. Set the fork and terrain switches only for events that already occurred. A regular chain requires a valid next target. The calculator rejects paths blocked by guaranteed piercing or forking. Extra projectiles change the launch count without assuming simultaneous hits on one enemy. For Volt, enter the distance moved while charging since the previous use. The skill spends the accumulated charge on use. For Sione’s Temper, enter Wildshards at the roll. A successful volley adds eight projectiles and spends every shard. Lightning Rod shares the beam’s chain budget. Its actual activations depend on the rods in range.
 
@@ -310,7 +346,7 @@ For **Charged Shots**, leave the shot number at zero to average the extra damage
 
 For **Infernal Cry** and **Whispers of the Damned**, enter enemy power before modifiers to preview the number of empowered uses per warcry. Select the corresponding empowerment only for an attack that benefits from it. Infernal Cry requires a non-triggered melee attack. Whispers can also empower triggered attacks. Its target count includes the target taking Chaos damage. Linked life loss is shown per other target. A recent warcry, additional uses and echoes do not imply continuous empowerment.
 
-Charge counts in **Config** describe the current hit. PoB2 import and export preserve fixed counts (including zero), automatic maximum charges, and the current mana percentage. Conflicting or duplicate inputs appear under coverage. **Calcs** shows gains per eligible trigger or per minute before storage limits. Extra charges roll for the original type before Resonance converts the grant once. Random grants stay separate. With Conduit, select **Ally in your Presence** to see gains per nearby ally. Charge Regulation predicts the next removal using current counts and retention chance.
+Charge counts in **Config** describe the current hit. PoB2 import and export preserve fixed counts (including zero), automatic maximum charges, and the current mana percentage. Absolute mana points round-trip through the PoBR extension only. Conflicting or duplicate inputs appear under coverage. **Calcs** shows gains per eligible trigger or per minute before storage limits. Extra charges roll for the original type before Resonance converts the grant once. Random grants stay separate. With Conduit, select **Ally in your Presence** to see gains per nearby ally. Charge Regulation predicts the next removal using current counts and retention chance.
 
 Fissures and branches are separate counts per use. Creating extra walls or waves does not imply repeated hits on a single target. Impact and expansion delays describe events within a use and leave attack and cast speed unchanged.
 
@@ -322,7 +358,7 @@ For Arc, enable **Use a Lightning Infusion** to apply its extra damage and chain
 
 The pickup timer controls separate eight-second bonuses. **Consumed an infusion recently** refers to an earlier use. Neither establishes that you still hold an infusion, so bonuses requiring one in reserve remain unmodelled. Retention reduces the expected number removed while the skill still counts as consuming the infusion. The three elemental limits, infusion duration and extra Combo chance have separate metrics.
 
-For **Elemental Conflux**, select the active element or choose **Average bonus** to apply one third of the bonus to each element. Leaving it unspecified keeps the effect unresolved. Select **Active element** in the coverage report to jump to this choice.
+For **Elemental Conflux**, select the active element or choose **Average bonus** to apply one third of the bonus to each element. Leaving it unspecified keeps the effect unresolved. Select **Active element** in the coverage report to jump to this choice. Use **Compare damage buffs** to recalculate Lightning, Cold and Fire separately. The last row gives their equally weighted mean after the calculations. Thresholds can make this differ from **Average bonus**. A missing result in any of the three outcomes leaves its mean blank. These comparisons run only on request and leave the saved configuration unchanged.
 
 For Momentum, enter the distance already moved in the current use, excluding teleportation. This overrides **Have Momentum** and affects only hits from that point onward. Enter Rage before spending. The engine caps it at your maximum and shows inherent loss and its start delay separately from skill costs. Rageforged’s expected remaining Rage includes the chance to avoid spending it.
 
@@ -338,7 +374,7 @@ For sustained channels, hit DPS describes the active channel. A cooldown limits 
 
 For crossbow ammunition, the selected gem provides magazine capacity and reload modifiers. Its granted attack provides the hit and cost per shot. The sustained attack rate includes the expected reload time per consumed bolt.
 
-For a triggered attack or spell, enter **Observed triggers of this skill per second** in **Config**. Enter 0 for an idle skill. Without an observed or calculated rate, DPS stays incomplete. You can still inspect a single hit, including its Chill magnitude, Freeze buildup and chance to inflict ailments. For example, Thunderous Impact needs the number of landings that trigger it each second.
+For a triggered attack or spell, enter **Observed triggers of this skill per second** in **Config**. Enter 0 for an idle skill. Without an observed or calculated rate, DPS shows a dash. You can still inspect a single hit, including its Chill magnitude, Freeze buildup and chance to inflict ailments. For example, Thunderous Impact needs the number of landings that trigger it each second. For a periodic effect, **Hits per second while active** describes the running effect. It cannot tell you how often the skill activates.
 
 An automatic trigger gem can also use regular, equal events. Supply **Energy events per second** and **Base energy per event** before energy gain modifiers. Each event can trigger the group once. Excess energy is lost. For Invocations or mixed events, use the observed rate.
 
@@ -353,6 +389,12 @@ When a skill creates a repeating effect, **Calcs** shows its cooldown and repeat
 For Witchtoads, the estimated rate assumes each area is at its limit of activity and every spawn reaches a target. An observed rate overrides this estimate. The spawn limit counts simultaneous toads. Herald of Ash shows Ignite DPS per 100 points of overkill. Once the threshold is met, the full overkill amount counts. The elemental hit multiplier from supports does not scale this amount. The Ignite stays separate from primary DPS.
 
 For Combustion, enter seconds since killing a foe ignited by the linked skill. Its temporary fire damage applies to attacks. Innervate uses the last Shock or Electrocute from the linked skill. Ice Bite uses its last Freeze, with a longer window against Unique enemies. An explicit timer takes precedence over the Ice Bite checkbox. The elemental hit multiplier only measures linked supports.
+
+For a support that grants **Jolt**, enter the observed number of **Jolts on target** from 0 to 6. Each stack increases Lightning damage taken by 5%. Jolts can persist after Electrocution ends. The timer alone cannot establish the count. Leave it blank when unknown. The report flags the missing input and keeps the separate Electrocution duration modifier.
+
+**Avatar of Fire** converts 75% of each non-Fire damage type, including Chaos, after skill conversion. Only Fire damage survives. When a modifier grants a percentage of all damage as extra damage of a random element, select **Observed extra damage element** to inspect one outcome. Fire, Cold and Lightning choices round-trip through the PoB XML `physMode` field. An empty selection or an imported average leaves this roll unknown. This choice does not select a random damage type for incoming hits.
+
+For secondary hits, inspect the linked skill's attack speed and Chill slow magnitude on its own row. A slow modifier leaves the hit damage used to determine Chill magnitude unchanged. The reported multiplier does not establish that the target was Chilled.
 
 Whispers of Doom permits one more curse and doubles the activation delay. Temporal Chains extends enemy ailments only while applied. It leaves reflected poisons on you unchanged. Slow magnitude is shown before enemy modifiers. When the base value is unavailable, the panel can show a multiplier alone.
 
@@ -394,7 +436,9 @@ Linked skills show their own effects per hit. For guaranteed Blind, Debilitate a
 
 For stacking buffs, **Calcs** shows the maximum and time to refill from empty. Select **Lost a Ghost Shroud recently** only if a hit consumed a shroud. For Virtuous Barrier, enter the current Strength, Dexterity and Intelligence Motes in **Config**, including zero. The limits depend on equipped skill gems. Random gains and losses are never assumed.
 
-Select a persistent remnant skill to inspect its generation and pickup effects. Drop counts include extra remnants per eligible event. A duplicate pickup only repeats the reward. A delayed remnant pays out only after the configured time since pickup reaches the support delay. Enter the number of purple flames collected together (up to 10) to include their eight-second damage buff. No stacks are assumed. For the passive that grants regeneration on a recent pickup, enter seconds since collection. Its four-second window starts at pickup, even if the reward is delayed.
+Select a persistent remnant skill to inspect its generation and pickup effects. Drop counts include extra remnants per eligible event. A duplicate pickup only repeats the reward. A delayed remnant pays out only after the configured time since pickup reaches the support delay. For the passive that grants regeneration on a recent pickup, enter seconds since collection. Its four-second window starts at pickup, even if the reward is delayed.
+
+Enter the number of **Purple Flames** in one batch (up to 10). Their eight-second damage buff starts when the reward arrives. With a delayed reward, also enter the time since pickup. The Purple Flame timer takes precedence over the general remnant timer, so a later pickup of another colour cannot refresh this batch. The timer alone cannot establish the count. **Calcs** shows the delay, effective stacks and bonus per stack. **Compare damage buffs** previews 0, 1, 5 and 10 stacks at delivery and, when available, 10 stacks together with a fresh Freezing Mark activation. Selfless Remnants grants no personal damage bonus.
 
 ## Use the CLI
 

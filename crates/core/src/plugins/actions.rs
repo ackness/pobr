@@ -38,6 +38,10 @@ pub(crate) fn detail(
         "aftershock_delay_ms" => ("aftershock_delay_seconds", Milliseconds),
         "cascade_aftershock_spacing_area_%_override" => ("aftershock_spacing_pct", PercentPoints),
         "cascade_aftershock_angle_offset_override" => ("aftershock_angle_degrees", Flat),
+        "crushing_earth_automatically_end_channelling_at_max_stats_after_x_ms" => {
+            ("auto_release_delay_seconds", Milliseconds)
+        }
+        "base_number_of_allowed_bone_storm_projectiles" => ("channel_projectile_limit", Flat),
         "base_minimum_channel_time_ms" => ("minimum_channel_seconds", Milliseconds),
         "channel_skill_end_animation_duration_override_ms" => {
             ("channel_release_seconds", Milliseconds)
@@ -167,6 +171,21 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
         ],
     )?;
     group(
+        P::StagedProjectile,
+        &[
+            "crushing_earth_max_stages",
+            "crushing_earth_max_stages_per_additional_projectile",
+            "number_of_projectiles_override",
+        ],
+    )?;
+    group(
+        P::FlameBreath,
+        &[
+            "wyvern_devour_empowered_flame_breath_base_all_damage_%_to_gain_as_lightning",
+            "wyvern_devour_empowered_flame_breath_rage_consumption_+%",
+        ],
+    )?;
+    group(
         P::FlameStrikes,
         &[
             "passions_rebuke_base_flicker_count",
@@ -207,6 +226,8 @@ pub(crate) enum Action {
     Cores(f64),
     Frenzy([f64; 12]),
     Power([f64; 3]),
+    FlameBreath([f64; 2]),
+    StagedProjectile([f64; 3]),
     Flame([f64; 6]),
     Wall([f64; 5]),
     Wave([f64; 3]),
@@ -229,6 +250,8 @@ impl Action {
             P::ProfaneRitual => Self::Ritual(values::<1>(slots)?[0]),
             P::CorpseCores => Self::Cores(values::<1>(slots)?[0]),
             P::FrenzyStrikes => Self::Frenzy(values(slots)?),
+            P::StagedProjectile => Self::StagedProjectile(values(slots)?),
+            P::FlameBreath => Self::FlameBreath(values(slots)?),
             P::PowerStrikes => Self::Power(values(slots)?),
             P::FlameStrikes => Self::Flame(values(slots)?),
             P::Wave => Self::Wave(values(slots)?),
@@ -249,6 +272,12 @@ impl Action {
             }
             Self::Ritual(n) | Self::Cores(n) if positive_count(n) => Some(action),
             Self::Frenzy([min, per, .., 1., 1.]) if min >= 1. && per > 0. => Some(action),
+            Self::StagedProjectile(values) if values.into_iter().all(positive_count) => {
+                Some(action)
+            }
+            Self::FlameBreath([gain, rage]) if gain > 0. && (-100. ..=0.).contains(&rage) => {
+                Some(action)
+            }
             Self::Power([per, _, 1.]) if per > 0. => Some(action),
             Self::Flame([base, per, _, _, taken, 1.]) if base >= 1. && per >= 0. && taken >= 0. => {
                 Some(action)
@@ -270,8 +299,9 @@ impl Action {
     pub fn charges(self) -> T {
         match self {
             Self::Frenzy(_) => T::FRENZY,
-            Self::Power(_) => T::POWER,
+            Self::Power(_) | Self::FlameBreath(_) => T::POWER,
             Self::RaiseShield(_)
+            | Self::StagedProjectile(_)
             | Self::Wall(_)
             | Self::Wave(_)
             | Self::Flame(_)
@@ -294,7 +324,10 @@ impl Action {
                 V::MagicKillsDuringSkill,
                 V::RareOrUniqueKillsDuringSkill,
             ]),
-            Self::Power(_) => {
+            Self::StagedProjectile(_) => {
+                vars.insert(V::ChannelStages);
+            }
+            Self::Power(_) | Self::FlameBreath(_) => {
                 vars.insert(V::PowerCharges);
             }
             Self::Flame(_) => {
@@ -545,6 +578,7 @@ impl SkillUse {
                 put("dismembered", kills);
                 (0., normal * n + magic * m + rare * r, per, speed, step)
             }
+            Action::FlameBreath(_) | Action::StagedProjectile(_) => return out,
             Action::Power([per, speed, _]) => (1., 0., per, speed, 0.),
             Action::Flame([base, per, speed, bonus, taken, _]) => {
                 let flames = count(V::SacrificialFlames);

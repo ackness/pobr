@@ -9,8 +9,8 @@ use serde_json::Value;
 use crate::build_code::{
     MAX_DECODED_BYTES, MAX_ENCODED_BYTES,
     config::{
-        CHARGES, CONDS, ENEMY_KEYS, ENEMY_PENETRATION, EXPOSURES, LIFE, MANA, NEGATED_RECENT_CONDS,
-        RISING_TEMPEST, VARS,
+        CHARGES, CONDS, ENEMY_KEYS, ENEMY_PENETRATION, EXPOSURES, GAIN_ELEMENTS, LIFE, MANA,
+        NEGATED_RECENT_CONDS, RISING_TEMPEST, VARS,
     },
     import_build_xml,
 };
@@ -83,6 +83,11 @@ fn write_skills(xml: &mut String, m: &BuildMeta, pack: &GamePack) {
 fn write_config(xml: &mut String, b: &BuildSpec) {
     let s = &b.scenario;
     xml.push_str(r#"<Config activeConfigSet="1"><ConfigSet id="1">"#);
+    if let Some(value) = s.vars.get(&V::RandomGainElement)
+        && let Some((name, _)) = GAIN_ELEMENTS.iter().find(|(_, v)| v == value)
+    {
+        write!(xml, r#"<Input name="physMode" string="{name}"/>"#).unwrap();
+    }
     let boss = if s.conditions.contains(&C::EnemyUnique) {
         "Pinnacle"
     } else {
@@ -106,7 +111,12 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
             .filter(|v| v.is_finite())
             .map(|v| (100. - v).clamp(0., 100.))
     };
-    let cur_mana = cur_pct(V::MissingManaPct);
+    // PoB's percentage field cannot encode absolute observations or overflow.
+    let cur_mana = s
+        .vars
+        .get(&V::MissingManaPct)
+        .filter(|&&pct| (0. ..=100.).contains(&pct) && !s.vars.contains_key(&V::CurrentMana))
+        .map(|&pct| 100. - pct);
     let cur_life = cur_pct(V::MissingLifePct);
     flag(
         "conditionEnemyRareOrUnique",
@@ -117,6 +127,9 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
             C::OnFullLife => cur_life.is_none_or(|v| v == 100.),
             C::OnLowLife => cur_life.is_none_or(|v| v <= 35.),
             C::OnLowMana => cur_mana.is_none_or(|v| v <= 35.),
+            C::HighMana => {
+                cur_mana.is_none_or(|v| v >= 65.) && !s.conditions.contains(&C::OnLowMana)
+            }
             _ => true,
         };
         flag(k, allow && s.conditions.contains(&c));
