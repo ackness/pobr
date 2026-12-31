@@ -240,14 +240,28 @@ impl Inputs<'_> {
     }
 }
 
+pub(super) struct ConfigDefaults {
+    pub(super) in_demon_form: bool,
+    pub(super) companion_in_presence: bool,
+}
+
+impl Default for ConfigDefaults {
+    fn default() -> Self {
+        Self {
+            in_demon_form: true,
+            companion_in_presence: false,
+        }
+    }
+}
+
 pub(super) fn read(
     root: &XmlNode<'_>,
     build: &mut BuildSpec,
     native: bool,
     errors: &mut Vec<UnsupportedEntry>,
-) -> Result<(Vec<String>, bool), String> {
+) -> Result<(Vec<String>, ConfigDefaults), String> {
     let Some(cfg) = root.active_set(("Config", "activeConfigSet", "ConfigSet"))? else {
-        return Ok((Vec::new(), true));
+        return Ok((Vec::new(), ConfigDefaults::default()));
     };
     let index = |tag: &'static str| {
         let mut nodes = BTreeMap::new();
@@ -439,8 +453,59 @@ pub(super) fn read(
     if dmg.iter().sum::<f64>() > 0. {
         sc.enemy_hit_damage = Some(dmg);
     }
+    // Versioned non-native PoB2 XML omits unchecked recent-event boxes (`false` in PoB2).
+    // Skip `conditionCastSpellRecently` because PoB2 auto-sets it for spell main skills.
+    if versioned && !native {
+        let hit_taken = [
+            C::BeenHitRecently,
+            C::LostGhostShroudRecently,
+            C::TakenSavageHitRecently,
+            C::DeflectedHitRecently,
+            C::HitByFireRecently,
+            C::HitByColdRecently,
+            C::HitByLightningRecently,
+        ]
+        .into_iter()
+        .any(|c| sc.conditions.contains(&c))
+            || sc
+                .vars
+                .get(&V::SecondsSinceHitTaken)
+                .is_some_and(|&t| t.is_finite() && t < 4.)
+            || sc
+                .vars
+                .get(&V::EnemyHitsTakenRecently)
+                .is_some_and(|&n| n >= 1.)
+            || sc
+                .vars
+                .get(&V::EsLostToHitsRecently)
+                .is_some_and(|&v| v > 0.);
+        if !input.nodes.contains_key("conditionBeenHitRecently") && !hit_taken {
+            sc.conditions.insert(C::NotHitRecently);
+        }
+        if !input.nodes.contains_key("conditionCritRecently")
+            && !sc.conditions.contains(&C::CritRecently)
+            && !sc
+                .vars
+                .get(&V::SecondsSinceCrit)
+                .is_some_and(|&t| t.is_finite() && t < 4.)
+        {
+            sc.conditions.insert(C::NotCritRecently);
+        }
+        if !input.nodes.contains_key("conditionDodgeRolledRecently")
+            && !sc.conditions.contains(&C::DodgeRolledRecently)
+        {
+            sc.conditions.insert(C::NotDodgeRolledRecently);
+        }
+    }
     Ok((
         lines,
-        !input.nodes.contains_key("inDemonForm") || input.enabled("inDemonForm"),
+        ConfigDefaults {
+            in_demon_form: !input.nodes.contains_key("inDemonForm") || input.enabled("inDemonForm"),
+            // PoB2 `ConfigOptions.lua` sets `companionInPresence` `defaultState = true` when a
+            // `CreatesCompanion` skill is active, so PoB2 XML omits it when enabled.
+            companion_in_presence: versioned
+                && !native
+                && !input.nodes.contains_key("companionInPresence"),
+        },
     ))
 }

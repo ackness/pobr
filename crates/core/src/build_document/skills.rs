@@ -132,24 +132,34 @@ impl BuildSpec {
             if !self.active_buffs.iter().any(|(buff, _)| *buff == id) {
                 continue;
             }
-            let mut first = None;
-            for (index, group) in &groups {
+            let rpns: Vec<_> = groups
+                .iter()
+                .map(|(_, group)| GroupRpn::new(pack, &self.meta_links, group))
+                .collect();
+            let mut entries = Vec::new();
+            for ((index, group), rpn) in groups.iter().zip(&rpns) {
                 let Some(gem) = group.enabled(false).find(|gem| gem.skill_id == id) else {
                     self.import_unsupported
                         .log0(&group.id, &id, "unknown_active_buff");
                     continue;
                 };
-                let rpn = GroupRpn::new(pack, &self.meta_links, group);
-                let current = SeenBuff {
+                entries.push(SeenBuff {
                     index: *index as usize,
                     group,
                     gem,
-                    supports: effective_buff_supports(group, Some(&rpn), &id),
-                };
+                    supports: effective_buff_supports(group, Some(rpn), &id),
+                });
+            }
+            let dominated = dominated_item_indices(&entries, None);
+            let mut first = None;
+            for entry in entries {
+                if dominated.contains(&entry.index) {
+                    continue;
+                }
                 if let Some(previous) = &first {
-                    current.check_duplicate(previous, self);
+                    entry.check_duplicate(previous, self);
                 } else {
-                    first = Some(current);
+                    first = Some(entry);
                 }
             }
         }
@@ -373,6 +383,17 @@ impl BuildSpec {
 }
 
 impl BuildMeta {
+    pub(crate) fn has_active_companion_skill(&self, pack: &GamePack, ws: usize) -> bool {
+        self.skill_groups
+            .iter()
+            .filter(|g| g.active_on(ws))
+            .flat_map(|g| g.enabled(false))
+            .any(|gem| {
+                pack.primary_skill_set(&gem.skill_id)
+                    .is_some_and(|s| crate::resolve::has_ci(&s.skill_types, "CreatesCompanion"))
+            })
+    }
+
     pub(crate) fn project_skills(
         &mut self,
         b: &mut BuildSpec,
@@ -474,13 +495,17 @@ impl BuildMeta {
                 record_group_meta_links(b, pack, group);
             }
         }
+        let rpns: Vec<_> = enabled()
+            .map(|(i, group)| (i, pack.map(|p| GroupRpn::new(p, &b.meta_links, group))))
+            .collect();
+        let dominated_item_buffs =
+            find_dominated_item_buffs(groups, &rpns, &b.meta_links, selected);
         let mut seen = BTreeMap::<_, SeenBuff<'_>>::new();
         let mut seen_standalone = BTreeMap::<_, SeenBuff<'_>>::new();
         let mut main_name = String::new();
-        for (i, group) in enabled() {
+        for ((i, group), (_, rpn)) in enabled().zip(&rpns) {
             b.socketed_supports
                 .extend(group.enabled(true).map(|g| g.skill_id.clone()));
-            let rpn = pack.map(|p| GroupRpn::new(p, &b.meta_links, group));
             let mut skip = None;
             if selected == Some(i) {
                 let Some(selected_skip) =
@@ -523,6 +548,7 @@ impl BuildMeta {
                 secondary,
                 in_demon_form,
                 owner,
+                &dominated_item_buffs,
                 &mut seen,
                 &mut seen_standalone,
             );
@@ -1004,6 +1030,75 @@ enum BuffRegistration {
     Skipped,
 }
 
+/// True when `cand` is an unlinked item-granted stub (`source: Item:...`, no effective supports)
+/// dominated or matched on every gem property by `other` for the same persistent buff skill.
+fn is_dominated_item_stub(cand: &SeenBuff<'_>, other: &SeenBuff<'_>) -> bool {
+    cand.group
+        .source
+        .as_deref()
+        .is_some_and(|s| s.starts_with("Item:"))
+        && cand.supports.is_empty()
+        && other.gem.level >= cand.gem.level
+        && other.gem.quality >= cand.gem.quality
+        && (!cand.gem.corrupted || other.gem.corrupted)
+        && (cand.gem.stat_set_index == 0 || other.gem.stat_set_index == cand.gem.stat_set_index)
+        && (cand.gem.skill_minion.is_none() || cand.gem.skill_minion == other.gem.skill_minion)
+        && (cand.gem.skill_minion.is_none()
+            || cand.gem.skill_minion_skill == other.gem.skill_minion_skill)
+}
+
+fn dominated_item_indices(entries: &[SeenBuff<'_>], selected: Option<usize>) -> BTreeSet<usize> {
+    let mut dominated = BTreeSet::new();
+    if entries.len() < 2 {
+        return dominated;
+    }
+    for cand in entries {
+        if selected == Some(cand.index) {
+            continue;
+        }
+        let is_dom = entries.iter().any(|other| {
+            other.index != cand.index
+                && is_dominated_item_stub(cand, other)
+                && !(is_dominated_item_stub(other, cand) && other.index > cand.index)
+        });
+        if is_dom {
+            dominated.insert(cand.index);
+        }
+    }
+    dominated
+}
+
+fn find_dominated_item_buffs<'a>(
+    groups: &'a [SkillGroup],
+    rpns: &[(usize, Option<GroupRpn<'a>>)],
+    meta_links: &BTreeMap<String, (String, u16)>,
+    selected: Option<usize>,
+) -> BTreeSet<(usize, &'a str)> {
+    let mut by_skill = BTreeMap::<&'a str, Vec<SeenBuff<'a>>>::new();
+    for (i, rpn) in rpns {
+        let group = &groups[*i];
+        for gem in group.enabled(false).filter(|g| !g.skill_id.is_empty()) {
+            let id = gem.skill_id.as_str();
+            if meta_links.contains_key(id) {
+                continue;
+            }
+            by_skill.entry(id).or_default().push(SeenBuff {
+                index: *i,
+                group,
+                gem,
+                supports: effective_buff_supports(group, rpn.as_ref(), id),
+            });
+        }
+    }
+    let mut out = BTreeSet::new();
+    for (id, entries) in by_skill {
+        for idx in dominated_item_indices(&entries, selected) {
+            out.insert((idx, id));
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_group_buffs<'a>(
     b: &mut BuildSpec,
@@ -1015,6 +1110,7 @@ fn collect_group_buffs<'a>(
     secondary: bool,
     in_demon_form: bool,
     owner: Option<&Gem>,
+    dominated_item_buffs: &BTreeSet<(usize, &str)>,
     seen: &mut BTreeMap<&'a String, SeenBuff<'a>>,
     seen_standalone: &mut BTreeMap<&'a String, SeenBuff<'a>>,
 ) -> (Vec<&'a String>, bool) {
@@ -1029,6 +1125,9 @@ fn collect_group_buffs<'a>(
             continue;
         }
         if matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode") {
+            continue;
+        }
+        if dominated_item_buffs.contains(&(group_idx, id.as_str())) {
             continue;
         }
         b.has_squire |= id == "SquireCompanionPlayer";

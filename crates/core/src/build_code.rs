@@ -218,7 +218,7 @@ pub(crate) fn import_build_xml(
         }
     }
 
-    let (quest_lines, in_demon_form) =
+    let (quest_lines, cfg_defaults) =
         config::read(&root, &mut build, native.is_some(), &mut unsup)?;
     let mut meta = BuildMeta {
         notes: decoded.notes,
@@ -234,10 +234,19 @@ pub(crate) fn import_build_xml(
         active_item_set,
         &item_sets,
         pack,
-        in_demon_form,
+        cfg_defaults.in_demon_form,
         &mut build,
         &mut meta,
     )?;
+    if cfg_defaults.companion_in_presence
+        && let Some(pack) = pack
+        && meta.has_active_companion_skill(pack, eff_ws)
+    {
+        build
+            .scenario
+            .conditions
+            .insert(ConditionKey::CompanionInPresence);
+    }
     let mut seen_item_ids = BTreeSet::new();
     let (equipped_slots, slot_jewels, squire_slots, active_flasks) = parse_equipped_slots(
         active_item_set,

@@ -5842,6 +5842,11 @@ fn standalone_banner_switch_preserves_source_and_session_state() {
         build: imported.build,
         meta: imported.meta.unwrap(),
     };
+    web_doc.build.scenario.conditions.extend([
+        ConditionKey::NotHitRecently,
+        ConditionKey::NotCritRecently,
+        ConditionKey::NotDodgeRolledRecently,
+    ]);
     let spec = web_doc.build.standalone_banners.get_mut(war).unwrap();
     spec.group_actives = vec![war.into(), "SparkPlayer".into()];
     spec.supports.insert(0, "SupportArcaneSurgePlayer".into());
@@ -9102,8 +9107,14 @@ fn multi_active_web_group_normalization_matches_core_rpn_and_preserves_candidate
     assert!(sess_buff.build().linked_group_actives.is_empty());
     assert!(sess_buff.build().linked_group_supports.is_empty());
 
+    let mut export_doc_build = web_doc_build.clone();
+    export_doc_build.scenario.conditions.extend([
+        ConditionKey::NotHitRecently,
+        ConditionKey::NotCritRecently,
+        ConditionKey::NotDodgeRolledRecently,
+    ]);
     let exported = imp.export(BuildDocument {
-        build: web_doc_build.clone(),
+        build: export_doc_build,
         meta: imported.meta.clone().unwrap(),
     });
     let reimported = imp.code(&exported);
@@ -12441,32 +12452,73 @@ fn passive_grant_stub_preserves_links_selection_and_full_dps() {
 #[test]
 fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
     let data = imports();
-    // Cuttable gems (`HeraldOfAshPlayer`) mixing a supported socket group with an unlinked
-    //    same-level item grant are ambiguous (no support-precedence guessing), fail closed with
-    //    exact slot/item provenance, and round-trip cleanly without `<PoBR>` delta.
+    // Unlinked item-granted buff stubs dominated on every gem property by a supported/stronger
+    // active copy resolve cleanly in either XML group order without emitting `<PoBR>` delta.
     let amulet_raw = "Rarity: RARE\nOblivion Collar\nLament Amulet\nImplicits: 1\nGrants Skill: Level 18 Herald of Ash";
+    let socket_herald = r#"<Skill set1="true" set2="false" set3="false">
+            <Gem skillId="HeraldOfAshPlayer" level="18" quality="0" statSetIndex="2"/>
+            <Gem skillId="SupportFireMasteryPlayer" level="1"/>
+            <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>
+          </Skill>"#;
+    let amulet_herald = |lvl: u16| {
+        format!(
+            r#"<Skill set1="true" set2="false" set3="false" slot="Amulet" source="Item:18:Oblivion Collar, Lament Amulet">
+            <Gem skillId="HeraldOfAshPlayer" level="{lvl}" quality="0" corrupted="false"/>
+          </Skill>"#
+        )
+    };
+    for (first, second) in [
+        (socket_herald.to_owned(), amulet_herald(18)),
+        (amulet_herald(14), socket_herald.to_owned()),
+    ] {
+        let xml_dom = format!(
+            r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+            {EMPTY_TREE}
+            <Skills>
+              <Skill set1="true" set2="false" set3="false"><Gem skillId="SunderPlayer" level="20"/></Skill>
+              {first}
+              {second}
+            </Skills>
+            <Items activeItemSet="1" weaponSet="2">
+              <Item id="18">{amulet_raw}</Item>
+              <ItemSet id="1" weaponSet="2"><Slot name="Amulet" itemId="18"/></ItemSet>
+            </Items></PathOfBuilding2>"#
+        );
+        let (b_dom, reimp_dom) = data.round_trip(&encode_pob_xml(&xml_dom));
+        assert!(
+            !b_dom
+                .import_unsupported
+                .iter()
+                .any(|u| u.reason == "conflicting_duplicate_buff"),
+            "dominated unlinked item stub should resolve cleanly: {:?}",
+            b_dom.import_unsupported
+        );
+        assert_eq!(b_dom.active_buffs, vec![("HeraldOfAshPlayer".into(), 18)]);
+        assert_eq!(b_dom.active_buff_supports.len(), 2);
+        assert_eq!(reimp_dom.build.import_unsupported, b_dom.import_unsupported);
+        let rep_dom = checked(data.eval(b_dom, &[CombinedDps]));
+        assert!(rep_dom.buff_stats.contains_key("HeraldOfAshPlayer"));
+    }
+
+    // Counterexample: a higher-level unlinked item grant vs lower-level linked socket gem is NOT
+    // dominated and must fail closed with exact slot/item provenance.
     let xml_ambig_item = format!(
         r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
         {EMPTY_TREE}
         <Skills>
           <Skill set1="true" set2="false" set3="false"><Gem skillId="SunderPlayer" level="20"/></Skill>
-          <Skill set1="true" set2="false" set3="false">
-            <Gem skillId="HeraldOfAshPlayer" level="18" quality="0"/>
-            <Gem skillId="SupportFireMasteryPlayer" level="1"/>
-            <Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>
-          </Skill>
-          <Skill set1="true" set2="false" set3="false" slot="Amulet" source="Item:18:Oblivion Collar, Lament Amulet">
-            <Gem skillId="HeraldOfAshPlayer" level="18" quality="0" corrupted="false"/>
-          </Skill>
+          {socket_herald}
+          {}
         </Skills>
         <Items activeItemSet="1" weaponSet="2">
           <Item id="18">{amulet_raw}</Item>
           <ItemSet id="1" weaponSet="2"><Slot name="Amulet" itemId="18"/></ItemSet>
-        </Items></PathOfBuilding2>"#
+        </Items></PathOfBuilding2>"#,
+        amulet_herald(20),
     );
     let code_ambig = encode_pob_xml(&xml_ambig_item);
     let (b_ambig, reimp_ambig) = data.round_trip(&code_ambig);
-    let expected_inst = "duplicate_buff:HeraldOfAshPlayer:#2[socket lv=18 q=0 sup=SupportFireMasteryPlayer+SupportMagnifiedAreaPlayerTwo] vs #3[Amulet(Item:18:Oblivion Collar, Lament Amulet) lv=18 q=0 sup=none]";
+    let expected_inst = "duplicate_buff:HeraldOfAshPlayer:#2[socket lv=18 q=0 sup=SupportFireMasteryPlayer+SupportMagnifiedAreaPlayerTwo] vs #3[Amulet(Item:18:Oblivion Collar, Lament Amulet) lv=20 q=0 sup=none]";
     assert!(
         b_ambig
             .import_unsupported
@@ -12486,13 +12538,13 @@ fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
         "HeraldOfAshPlayer",
     );
 
-    // Dual weapon grants (`Weapon 1` vs `Weapon 2`) fail closed with exact weapon-slot evidence,
-    //    while stale `Item:<id>` grants from an inactive swap hand or unequipped vault item do NOT
-    //    leak into the active weapon set, and inactive `Tree:` groups do NOT poison `skill_nodes`.
+    // Dual weapon grants: an unlinked lower-level off-hand copy is dominated by the linked
+    // main-hand copy, whereas two linked weapon copies fail closed with exact weapon-slot evidence.
     let sword_19 = "Rarity: UNIQUE\nSable Edge\nCovetous Blade\nImplicits: 1\nGrants Skill: Level 19 Feasting Blade";
     let sword_18 = "Rarity: UNIQUE\nSable Edge\nCovetous Blade\nImplicits: 1\nGrants Skill: Level 18 Feasting Blade";
-    let xml_dual_weapons = format!(
-        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+    let dual_xml = |w2_sup: &str| {
+        format!(
+            r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
         {EMPTY_TREE}
         <Skills>
           <Skill set1="true" set2="false" set3="false"><Gem skillId="SunderPlayer" level="20"/></Skill>
@@ -12502,6 +12554,7 @@ fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
           </Skill>
           <Skill set1="true" set2="false" set3="false" slot="Weapon 2" source="Item:11:Sable Edge, Covetous Blade">
             <Gem skillId="BloodHarvestReservationPlayer" level="18" quality="0" corrupted="false"/>
+            {w2_sup}
           </Skill>
         </Skills>
         <Items activeItemSet="1" weaponSet="1">
@@ -12512,15 +12565,31 @@ fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
             <Slot name="Weapon 2" itemId="11"/>
           </ItemSet>
         </Items></PathOfBuilding2>"#
+        )
+    };
+    let b_dual_dom = data.build(&dual_xml(""));
+    assert!(
+        !b_dual_dom
+            .import_unsupported
+            .iter()
+            .any(|u| u.reason == "conflicting_duplicate_buff"),
+        "unlinked lower-level dual-weapon stub should resolve cleanly: {:?}",
+        b_dual_dom.import_unsupported
     );
-    let mut sess_dual = data.session(data.build(&xml_dual_weapons));
+    assert_eq!(
+        b_dual_dom.active_buffs,
+        vec![("BloodHarvestReservationPlayer".into(), 19)]
+    );
+    let mut sess_dual = data.session(data.build(&dual_xml(
+        r#"<Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>"#,
+    )));
     let rep_dual = sess_dual.eval(&[CombinedDps]);
     assert!(
         rep_dual.coverage_gate.unsupported.iter().any(|u| {
             u.reason == "conflicting_duplicate_buff"
                 && u.stat_id == "BloodHarvestReservationPlayer"
                 && u.instance_id.0
-                    == "duplicate_buff:BloodHarvestReservationPlayer:#2[Weapon 1(Item:7:Sable Edge, Covetous Blade) lv=19 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Weapon 2(Item:11:Sable Edge, Covetous Blade) lv=18 q=0 sup=none]"
+                    == "duplicate_buff:BloodHarvestReservationPlayer:#2[Weapon 1(Item:7:Sable Edge, Covetous Blade) lv=19 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Weapon 2(Item:11:Sable Edge, Covetous Blade) lv=18 q=0 sup=SupportMagnifiedAreaPlayerTwo]"
         }),
         "unexpected dual-weapon conflict diagnostic: {:?}",
         rep_dual.coverage_gate.unsupported
@@ -12536,6 +12605,24 @@ fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
             .unsupported
             .iter()
             .any(|u| u.reason == "conflicting_duplicate_buff")
+    );
+
+    // Two socketed gems with non-dominated level/quality (`lv20 q0` vs `lv19 q20`) must fail closed.
+    let xml_two_sockets = format!(
+        r#"<PathOfBuilding2><Build level="90" className="Duelist" mainSocketGroup="1"/>
+        {EMPTY_TREE}
+        <Skills>
+          <Skill><Gem skillId="SunderPlayer" level="20"/></Skill>
+          <Skill><Gem skillId="HeraldOfAshPlayer" level="20" quality="0"/>
+            <Gem skillId="SupportFireMasteryPlayer" level="1"/></Skill>
+          <Skill><Gem skillId="HeraldOfAshPlayer" level="19" quality="20"/>
+            <Gem skillId="SupportFireMasteryPlayer" level="1"/></Skill>
+        </Skills>{EMPTY_ITEMS}</PathOfBuilding2>"#
+    );
+    assert_rejected_stat(
+        &data.eval(data.build(&xml_two_sockets), &[CombinedDps]),
+        "conflicting_duplicate_buff",
+        "HeraldOfAshPlayer",
     );
 
     let xml_inactive_sources = format!(
@@ -12678,4 +12765,188 @@ fn decorative_mastery_markers_cannot_be_allocated_or_counted_by_radius_jewels() 
         &[MaxLife],
     ));
     approx(legal.metrics[&MaxLife], baseline.metrics[&MaxLife]);
+}
+
+#[test]
+fn pob2_omitted_defaults_and_wrapper_skill_alignment() {
+    use ConditionKey::{
+        BeenHitRecently, CompanionInPresence, CritRecently, DodgeRolledRecently,
+        NotCastSpellRecently, NotCritRecently, NotDodgeRolledRecently, NotHitRecently,
+        TakenSavageHitRecently,
+    };
+    let data = imports();
+    let companion_xml = |ver: &str, cfg: &str, extra: &str, skill: &str| {
+        format!(
+            r#"<PathOfBuilding2><Build {ver} level="90" className="Huntress" mainSocketGroup="1"/>
+            {EMPTY_TREE}
+            <Skills activeSkillSet="1"><SkillSet id="1">
+              <Skill enabled="true" set1="true" set2="true" mainActiveSkill="1">
+                <Gem skillId="{skill}" level="20" quality="0" enabled="true"/>
+              </Skill>
+            </SkillSet></Skills>
+            <Config activeConfigSet="1"><ConfigSet id="1">{cfg}</ConfigSet></Config>{extra}</PathOfBuilding2>"#
+        )
+    };
+
+    // 1. Versioned non-native PoB2 XML applies PoB2 omitted defaults (`companionInPresence` when a
+    // `CreatesCompanion` skill is active, and unchecked `NotHitRecently`/`NotCritRecently`/
+    // `NotDodgeRolledRecently` while leaving `NotCastSpellRecently` unset).
+    let pob_comp = data.build(&companion_xml(
+        r#"targetVersion="0_1""#,
+        "",
+        "",
+        "SummonBeastPlayer",
+    ));
+    for c in [
+        CompanionInPresence,
+        NotHitRecently,
+        NotCritRecently,
+        NotDodgeRolledRecently,
+    ] {
+        assert!(pob_comp.scenario.conditions.contains(&c), "missing {c:?}");
+    }
+    assert!(!pob_comp.scenario.conditions.contains(&NotCastSpellRecently));
+
+    // Without a companion skill, `companionInPresence` is never defaulted.
+    let pob_no_comp = data.build(&companion_xml(
+        r#"targetVersion="0_1""#,
+        "",
+        "",
+        "ArcPlayer",
+    ));
+    assert!(
+        !pob_no_comp
+            .scenario
+            .conditions
+            .contains(&CompanionInPresence)
+    );
+    assert!(pob_no_comp.scenario.conditions.contains(&NotHitRecently));
+
+    // Explicit `companionInPresence="false"` and conflicting hit-taken states suppress defaults.
+    let pob_explicit_off = data.build(&companion_xml(
+        r#"targetVersion="0_1""#,
+        r#"<Input name="companionInPresence" boolean="false"/>
+           <Input name="conditionBeenSavageHitRecently" boolean="true"/>
+           <Input name="conditionCritRecently" boolean="true"/>
+           <Input name="conditionDodgeRolledRecently" boolean="true"/>"#,
+        "",
+        "SummonBeastPlayer",
+    ));
+    assert!(
+        !pob_explicit_off
+            .scenario
+            .conditions
+            .contains(&CompanionInPresence)
+    );
+    assert!(
+        pob_explicit_off
+            .scenario
+            .conditions
+            .contains(&TakenSavageHitRecently)
+    );
+    assert!(
+        !pob_explicit_off
+            .scenario
+            .conditions
+            .contains(&NotHitRecently)
+    );
+    assert!(pob_explicit_off.scenario.conditions.contains(&CritRecently));
+    assert!(
+        !pob_explicit_off
+            .scenario
+            .conditions
+            .contains(&NotCritRecently)
+    );
+    assert!(
+        pob_explicit_off
+            .scenario
+            .conditions
+            .contains(&DodgeRolledRecently)
+    );
+    assert!(
+        !pob_explicit_off
+            .scenario
+            .conditions
+            .contains(&NotDodgeRolledRecently)
+    );
+    // Exporting explicit `companionInPresence="false"` round-trips without `<PoBR>` delta.
+    let (_, rt_off) = data.round_trip(&encode_pob_xml(&companion_xml(
+        r#"targetVersion="0_1""#,
+        r#"<Input name="companionInPresence" boolean="false"/>"#,
+        "",
+        "SummonBeastPlayer",
+    )));
+    assert!(!rt_off.meta.as_ref().unwrap().has_native_inputs);
+    assert!(
+        !rt_off
+            .build
+            .scenario
+            .conditions
+            .contains(&CompanionInPresence)
+    );
+
+    // 2. Native PoBR (`<PoBR>`), unversioned XML, fresh `BuildSpec`, and exported fail-closed
+    // builds MUST stay strictly fail-closed.
+    let native_pobr = data.build(&companion_xml(
+        r#"targetVersion="0_1""#,
+        "",
+        "<PoBR>{}</PoBR>",
+        "SummonBeastPlayer",
+    ));
+    let unversioned = data.build(&companion_xml("", "", "", "SummonBeastPlayer"));
+    let fresh = BuildSpec {
+        level: 90,
+        class_name: "Huntress".into(),
+        skill_level: Some(("SummonBeastPlayer".into(), 20)),
+        ..Default::default()
+    };
+    let exported_fail_closed = data.code(&data.export(BuildDocument {
+        build: fresh.clone(),
+        meta: pobr_core::BuildMeta::default(),
+    }));
+    for b in [
+        &native_pobr,
+        &unversioned,
+        &fresh,
+        &exported_fail_closed.build,
+    ] {
+        for c in [
+            CompanionInPresence,
+            NotHitRecently,
+            BeenHitRecently,
+            NotCritRecently,
+            NotDodgeRolledRecently,
+        ] {
+            assert!(!b.scenario.conditions.contains(&c), "unexpected {c:?}");
+        }
+    }
+
+    // 3. Wrapper skills report their resolved active effect via `active_skill_effect` while
+    // keeping `skill_level` on the socketed gem ID.
+    let eval_effect = |skill: &str| {
+        let b = BuildSpec {
+            level: 90,
+            class_name: "Mercenary".into(),
+            skill_level: Some((skill.into(), 19)),
+            ..Default::default()
+        };
+        let rep = data.eval(b, &[MaxLife]);
+        (rep.skill_level, rep.active_skill_effect)
+    };
+    for (gem, expected) in [
+        ("DreadBannerReservationPlayer", Some("DreadBannerPlayer")),
+        ("WarBannerReservationPlayer", Some("WarBannerPlayer")),
+        (
+            "DefianceBannerReservationPlayer",
+            Some("DefianceBannerPlayer"),
+        ),
+        ("GalvanicRoundsAmmoPlayer", Some("GalvanicRoundsPlayer")),
+        ("RapidShotAmmoPlayer", Some("RapidShotPlayer")),
+        ("EnduringLegacyReservationPlayer", None),
+        ("ArcPlayer", None),
+    ] {
+        let (sl, eff) = eval_effect(gem);
+        assert_eq!(sl, Some((gem.to_owned(), 19)));
+        assert_eq!(eff.as_deref(), expected, "mismatch for {gem}");
+    }
 }

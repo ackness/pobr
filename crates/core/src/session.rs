@@ -185,6 +185,9 @@ pub struct EvalReport {
     /// Core-normalized active skill `(effect_id, level)` after multi-active grant host resolution.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_level: Option<(String, u16)>,
+    /// Underlying active effect ID when the socketed gem is a crossbow ammo or banner reservation wrapper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_skill_effect: Option<String>,
     /// Resolved input slots, only requested by the interactive inspection view.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub source_stats: BTreeMap<String, Vec<StatSlot>>,
@@ -559,6 +562,21 @@ impl Session {
             explicit.remove(&ConditionKey::OnLowMana);
         }
         let skill_level = build.skill_level.clone();
+        let active_skill_effect = skill_level.as_ref().and_then(|(eid, _)| {
+            let pack = self.pack.as_deref()?;
+            let set = pack.primary_skill_set(eid).filter(|s| !s.is_support)?;
+            if build.skill_parent.is_some() {
+                return None;
+            }
+            if let Some(shot) = crate::resolve::crossbow_ammo_attack(pack, set) {
+                return Some(shot.effect_id.clone());
+            }
+            pack.buff_set(eid)
+                .filter(|(_, ss)| {
+                    ss.effect_id != *eid && crate::resolve::has_ci(&ss.skill_types, "Banner")
+                })
+                .map(|(_, ss)| ss.effect_id.clone())
+        });
         let derived_conditions = UI_DERIVED_CONDS
             .iter()
             .copied()
@@ -641,6 +659,7 @@ impl Session {
             },
             linked_supports,
             skill_level,
+            active_skill_effect,
             complete: unavailable_metrics.is_empty() && out.resolved.coverage_gate.is_complete(),
             metrics: map,
             trigger_status,
