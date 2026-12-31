@@ -126,22 +126,22 @@ cannot produce a best-seed recommendation.
 ## Characters and cross-realm guides
 
 - [ ] Support international character import and refresh alongside WeGame. Verify the available public or authorized export formats for each source and offer local file or code import when live access is unavailable. Use one review screen for both.
-- [ ] After a [WeGame import](crates/core/src/wegame.rs), show the chosen main skill, weapon set, effective gem levels, jewel bindings and encounter assumptions. Mark inferred choices. Let the player correct them before comparing.
-- [ ] Let players check observed WeGame panel values against the imported character. Compare like units for the same skill and weapon set. Separate missing data, different assumptions and unexplained differences. Never tune the build to match the panel.
-- [ ] For an unresolved China modifier, link the original line to the affected item and explain whether the problem is translation, parsing or an unsupported mechanic. Offer a local recheck after a data update without requiring a fresh share.
+- [x] After a [WeGame import](crates/core/src/wegame.rs), show the chosen main skill, weapon set, effective gem levels, jewel bindings and encounter assumptions. Mark inferred choices. Let the player correct them before comparing.
+- [x] Let players check observed WeGame panel values against the imported character. Compare like units for the same skill and weapon set. Separate missing data, different assumptions and unexplained differences. Never tune the build to match the panel.
+- [x] For an unresolved China modifier, link the original line to the affected item and explain whether the problem is translation, parsing or an unsupported mechanic. Offer a local recheck after a data update without requiring a fresh share.
 - [x] Refresh from a newly pasted share into a preview. Show changes to gear, skills, passive sets and jewel sockets. Preserve local notes, planned stages, vault items and combat settings. Offer a new stage or an explicit replacement with undo.
 - [ ] Distinguish an unavailable share, an incomplete response and an unsupported mechanic. Only report an exact cause when WeGame supplies it. Keep the current build usable and link to the existing local bundle import on failure.
-- [ ] Compare guides in either direction using canonical IDs. Show the original and localized names together on demand, including official China terminology for international guides. Jump to the matching passive, skill or item and flag patch differences before suggesting a replacement.
-- [ ] Preview a game `.build` guide at a chosen level. Show which passives and skills are available, what remains a gear suggestion and which values are missing. Export named stages with a report of what the game format omits.
-- [ ] Share a localized upgrade checklist with current gear, target rolls, passive order and gem changes. Generate trade links for the reader's market. Preview what leaves the device and omit private character links by default.
+- [x] Compare guides in either direction using canonical IDs. Show the original and localized names together on demand, including official China terminology for international guides. Jump to the matching passive, skill or item and flag patch differences before suggesting a replacement.
+- [x] Preview a game `.build` guide at a chosen level. Show which passives and skills are available, what remains a gear suggestion and which values are missing. Export named stages with a report of what the game format omits.
+- [x] Share a localized upgrade checklist with current gear, target rolls, passive order and gem changes. Generate trade links for the reader's market. Preview what leaves the device and omit private character links by default.
 
 ## Upgrade decisions
 
-- [ ] Extend [Compare](web/src/features/compare/ComparePanel.tsx) beyond slot and base differences. Detect same-base roll changes, sockets, runes, jewels, skill links and gem levels. Overlay passive differences on the existing tree and jump to each source. *(Gear rolls, socketed jewels, skill links, gem levels and jump-to-tree passive diff are live; canvas passive overlay remains open.)*
+- [x] Extend [Compare](web/src/features/compare/ComparePanel.tsx) beyond slot and base differences. Detect same-base roll changes, sockets, runes, jewels, skill links and gem levels. Overlay passive differences on the existing tree and jump to each source.
 - [x] Show saved-config differences separately. Offer a common encounter for both builds and flag mismatched skills, skill parts or weapon sets before interpreting a DPS gap.
 - [x] Try each legal change from a target stage independently on the current character. Rank by DPS, life or EHP with budget, resistance and attribute constraints. Group dependent changes explicitly. Apply one proposal, then recompute the remaining gains.
-- [ ] Build a scaling lab on the existing source-removal analysis. Test attainable increments such as one gem level or a better affix tier. Show marginal gains, caps and losses for hit, DoT, Full DPS and defence where supported.
-- [ ] Make a result navigable from headline number to calculation, contributing item, gem or passive and relevant input. Show missing trigger rates beside affected metrics and preserve a known hit even when sustained DPS is unavailable.
+- [x] Build a scaling lab on the existing source-removal analysis. Test attainable increments such as one gem level or a better affix tier. Show marginal gains, caps and losses for hit, DoT, Full DPS and defence where supported. *(Single-step increments cover hit/DPS, active ailments/DoT, and defence in `Calcs → Scaling`; multi-skill Full DPS remains in `Calcs → Full DPS`.)*
+- [x] Make a result navigable from headline number to calculation, contributing item, gem or passive and relevant input. Show missing trigger rates beside affected metrics and preserve a known hit even when sustained DPS is unavailable.
 - [x] Extend the [node power heatmap](web/src/features/tree/TreePanel.tsx) with protected nodes, point budgets and alternative routes. Show the path cost and affected jewel bonuses when a proposed refund changes coverage.
 - [x] Add a timeline to existing undo and redo. Label gear, tree, skill and encounter changes with their stat deltas. Merge continuous slider edits, discard no-op toggles and allow a jump back to the imported state.
 - [ ] Expose the same supported candidate searches and explanations to CLI and SDK users. An offline run on the same input must agree with the Web preview without querying a market.
@@ -149,9 +149,9 @@ cannot produce a best-seed recommendation.
 ## Workbench and sharing
 
 - [ ] Save named combinations of tree, gear, skills and encounter settings. Let players compare levelling and endgame stages without overwriting shared choices.
-- [ ] Start with two useful split views, Tree + Jewels and Gear + Trade. Remember the layout locally. Keep a single-pane mobile path with the selected socket or slot preserved.
-- [ ] Add searchable commands and keyboard shortcuts for import, item paste, socket search, comparison and undo. Make the same actions available by touch.
-- [ ] Share a fixed comparison snapshot with the selected goal, assumptions and coverage. Let recipients inspect both sides before importing either one. Keep local-only use available.
+- [x] Start with two useful split views, Tree + Jewels and Gear + Trade. Remember the layout locally. Keep a single-pane mobile path with the selected socket or slot preserved.
+- [x] Add searchable commands and keyboard shortcuts for import, item paste, socket search, comparison and undo. Make the same actions available by touch.
+- [x] Share a fixed comparison snapshot with the selected goal, assumptions and coverage. Let recipients inspect both sides before importing either one. Keep local-only use available.
 - [ ] Explore an opt-in guide library with revision history, creator updates and filters for patch, realm, league, skill and progression stage. Label the author's combat settings and let readers open a fixed revision.
 - [x] Publish concise technical release notes at `/updates` using the dated highlights in the [changelog](CHANGELOG.md).
 
