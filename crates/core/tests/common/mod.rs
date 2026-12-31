@@ -250,7 +250,9 @@ pub fn empty_pack() -> GamePack {
         csd: vec![],
         skill_sets: vec![],
         passives: vec![],
+        classes: Default::default(),
         base_items: vec![],
+        item_classes: Default::default(),
         skill_levels: vec![],
         monster_levels: vec![],
         monster_varieties: vec![],
@@ -263,9 +265,12 @@ pub fn empty_pack() -> GamePack {
         jewel_slots: vec![],
         jewel_radii: Default::default(),
         constants: Default::default(),
+        extra_constants: Default::default(),
         gem_effects: Default::default(),
         specific_gems: Default::default(),
         passive_skills: Default::default(),
+        item_granted_skills: Default::default(),
+        jewel_limits: Default::default(),
     }
 }
 
