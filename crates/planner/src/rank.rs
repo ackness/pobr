@@ -139,9 +139,11 @@ pub fn rank_passives(
         .filter(|id| {
             !allocated.contains(id)
                 && seen.insert(*id)
-                && pack.and_then(|p| p.passive(*id)).is_none_or(|node| {
-                    crate::unlock_constraint_satisfied(node, active_asc, &allocated)
-                        && !crate::multiple_choice_conflict(pack.unwrap(), node, &allocated)
+                && pack.is_none_or(|p| {
+                    p.passive(*id).is_none_or(|node| {
+                        crate::unlock_constraint_satisfied(node, active_asc, &allocated)
+                            && !crate::multiple_choice_conflict(p, node, &allocated)
+                    })
                 })
         })
         .map(|graph_id| {

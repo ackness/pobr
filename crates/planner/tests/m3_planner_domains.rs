@@ -1122,11 +1122,11 @@ mod tree {
 
         // Allocating BOTH prerequisites (2 and 3) unlocks node 4 in both BFS and rank_passives.
         b.allocated_passives.push(3);
-        let sess_unlocked = Session::open_with_pack(b, Arc::clone(&synth)).unwrap();
+        let sess_unlocked = Session::open_with_pack(b.clone(), Arc::clone(&synth)).unwrap();
         let TreeResult::Paths { paths: p2, .. } = plan_tree(
             &sess_unlocked,
             TreeRequest {
-                scope,
+                scope: scope.clone(),
                 action: TreeAction::Paths,
             },
         )
@@ -1139,6 +1139,71 @@ mod tree {
             rp2.ranked.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
             vec!["4"]
         );
+
+        // Route { reallocate: true } cannot refund prerequisite 2 and allocate gated node 4.
+        let TreeResult::Route(route) = plan_tree(
+            &sess_unlocked,
+            TreeRequest {
+                scope: scope.clone(),
+                action: TreeAction::Route {
+                    metric: LIFE,
+                    budget: 0,
+                    reallocate: true,
+                },
+            },
+        )
+        .unwrap() else {
+            panic!("expected Route");
+        };
+        assert!(!(route.removed.contains(&2) && route.added.contains(&4)));
+
+        // Once gated node 4 is allocated, non-adjacent prerequisite 2 is protected in bridges & Refund.
+        let mut with_gated = b;
+        with_gated.allocated_passives.push(4);
+        let sess_gated = Session::open_with_pack(with_gated, Arc::clone(&synth)).unwrap();
+        let TreeResult::Paths { bridges, .. } = plan_tree(
+            &sess_gated,
+            TreeRequest {
+                scope: scope.clone(),
+                action: TreeAction::Paths,
+            },
+        )
+        .unwrap() else {
+            panic!("expected Paths");
+        };
+        assert!(bridges.contains(&2));
+        let TreeResult::Refund { rows } = plan_tree(
+            &sess_gated,
+            TreeRequest {
+                scope: scope.clone(),
+                action: TreeAction::Refund { metric: LIFE },
+            },
+        )
+        .unwrap() else {
+            panic!("expected Refund");
+        };
+        assert!(
+            !rows
+                .iter()
+                .any(|row| row.ids.contains(&2) && !row.ids.contains(&4))
+        );
+
+        // When prerequisite 2 is exclusive to weapon set 1 and weapon set 2 already lacks it,
+        // unrelated shared leaf node 6 must still remain refundable.
+        let mut ws_scope = scope;
+        ws_scope.weapon_sets[1].insert(2);
+        ws_scope.weapon_sets[2].insert(5);
+        let TreeResult::Refund { rows: ws_rows } = plan_tree(
+            &sess_gated,
+            TreeRequest {
+                scope: ws_scope,
+                action: TreeAction::Refund { metric: LIFE },
+            },
+        )
+        .unwrap() else {
+            panic!("expected Refund");
+        };
+        assert!(ws_rows.iter().any(|row| row.ids == vec![6]));
 
         // --- 2. Real data/1.0.1.2.2-7 pack verification ---
         let pack_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1428,5 +1493,74 @@ mod tree {
                 .iter()
                 .any(|f| f.code == "missing_skill_granting_base")
         );
+
+        // With BuildMeta skill_groups present, duplicate_support_family preserves each group_id
+        // and reports conflicts independently across multiple groups.
+        let gem = |skill_id: &str, is_support: bool| pobr_core::build_document::Gem {
+            skill_id: skill_id.into(),
+            gem_id: None,
+            name_spec: skill_id.into(),
+            level: 20,
+            quality: 0,
+            corrupted: false,
+            enabled: true,
+            stat_set_index: 0,
+            is_support,
+            skill_minion: None,
+            pob_minion_key: None,
+            skill_minion_skill: None,
+        };
+        let group = |id: &str, active: &str| pobr_core::build_document::SkillGroup {
+            id: id.into(),
+            label: id.into(),
+            slot: None,
+            source: None,
+            enabled: true,
+            include_in_full_dps: false,
+            main_active_skill: 1,
+            sets: None,
+            gems: vec![
+                gem(active, false),
+                gem("ProlongedDurationSupportPlayer", true),
+                gem("ProlongedDurationSupportPlayerTwo", true),
+            ],
+        };
+        let meta = pobr_core::build_document::BuildMeta {
+            skill_groups: vec![
+                group("grp-main", "BoneBlastPlayer"),
+                group("grp-second", "ArcticArmourPlayer"),
+            ],
+            ..Default::default()
+        };
+        let diag_meta = diagnose_build(&wand_sess, Some(&meta), None, false);
+        let group_ids: Vec<_> = diag_meta
+            .findings
+            .iter()
+            .filter(|f| f.code == "duplicate_support_family")
+            .filter_map(|f| match &f.target_ref {
+                TargetRef::Skill { group_id, .. } => group_id.as_deref(),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(group_ids, vec!["grp-main", "grp-second"]);
+
+        // Already-socketed Lineage support must be excluded from rank_supports candidates.
+        let lineage_build = BuildSpec {
+            skill_level: Some(("FireballPlayer".into(), 20)),
+            socketed_supports: vec!["ArbitersReachWardPlayer".into()],
+            ..Default::default()
+        };
+        let lineage_sess = Session::open_with_pack(lineage_build, Arc::clone(&pack)).unwrap();
+        let lineage_rank = rank_supports(
+            &lineage_sess,
+            &[SupportCandidate::Gem {
+                gem: "ArbitersReachWardPlayer".into(),
+                buffs: vec![],
+            }],
+            MetricId::CombinedDps,
+            5,
+        );
+        assert!(lineage_rank.ranked.is_empty());
+        assert!(lineage_rank.incomplete.is_empty());
     }
 }

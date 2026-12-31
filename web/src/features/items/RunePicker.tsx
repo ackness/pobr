@@ -31,7 +31,7 @@ export function RunePicker({
   const { build, socketables, translateName } = useBuild();
   const manifest = useArtManifest();
   const [runeQuery, setRuneQuery] = useState("");
-  const effectiveMax = Math.max(maxSockets, runes.length, socketCount);
+  const effectiveMax = Math.max(maxSockets, runes.length);
   const playerLevel = build.level;
 
   // Filter official Runes & Soul Cores

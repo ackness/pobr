@@ -286,6 +286,7 @@ export interface SourceProvenance {
   entity_id: string;
   origin: string;
   unique?: boolean;
+  unique_name?: string | null;
   mod_tags?: string | null;
   raw_text?: string | null;
   [key: string]: unknown;

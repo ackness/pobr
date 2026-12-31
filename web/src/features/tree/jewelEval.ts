@@ -133,7 +133,8 @@ export function toEquippableJewel(decoded: DecodedPasteJewel): {
     ...decoded.parsed,
     ...(unsupported.length ? { diagnosticPrefix: decoded.packet.instance_id } : {}),
     storedJewel: {
-      packets: decoded.packet.slots.length > 0 ? [decoded.packet] : [],
+      // Keep 0-slot packets (e.g. radius-only uniques) so core `jewel_limits` sees provenance.
+      packets: [decoded.packet],
       anoints: [],
       grants: decoded.grants,
       unsupported,

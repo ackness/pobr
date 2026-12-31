@@ -112,6 +112,18 @@ describe("baseItemHelpers", () => {
     expect(computeSocketCap(bodyBase, false, 0, 0).effectiveMax).toBe(2);
     expect(computeSocketCap(bodyBase, true, 0, 0).effectiveMax).toBe(3);
 
+    // Unchecking corrupted returns the cap to baseMax when no extra imported/rune sockets exist.
+    expect(computeSocketCap(bodyBase, true, 0, 2).effectiveMax).toBe(3);
+    expect(computeSocketCap(bodyBase, false, 0, 2).effectiveMax).toBe(2);
+
+    // Switching from a socketable base to a non-socketable base resets imported sockets to 0.
+    expect(computeSocketCap(ringBase, false, 0, 0)).toEqual({
+      baseMax: 0,
+      naturalCap: 0,
+      effectiveMax: 0,
+      canSocket: false,
+    });
+
     // Imported extra-socket unique never loses sockets.
     expect(computeSocketCap(helmetBase, false, 3, 2).effectiveMax).toBe(3);
 

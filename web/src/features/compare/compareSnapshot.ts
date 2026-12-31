@@ -355,6 +355,10 @@ function sanitizeProvenance(raw: unknown): SourceProvenance | null {
     out.counts_corrupted_item = raw.counts_corrupted_item;
   }
   if (typeof raw.unique === "boolean") out.unique = raw.unique;
+  if (typeof raw.unique_name === "string") {
+    const cleaned = stripPrivateText(raw.unique_name).slice(0, 160);
+    if (cleaned) out.unique_name = cleaned;
+  }
   if (typeof raw.ring === "number" && [1, 2, 3].includes(raw.ring)) out.ring = raw.ring;
   if (typeof raw.mod_tags === "string") out.mod_tags = raw.mod_tags.slice(0, 256);
   if (typeof raw.raw_text === "string") {

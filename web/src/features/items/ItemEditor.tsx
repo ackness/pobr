@@ -77,10 +77,23 @@ export function ItemEditor({
     () => (baseId ? catalog?.baseById.get(baseId) : undefined),
     [catalog, baseId],
   );
+  // Only preserve imported extra sockets above naturalCap while the original base is kept
+  // and either the item is still corrupted, was imported uncorrupted, or is a Unique.
+  const importedSocketsFor = (
+    nextBaseId: string | undefined,
+    nextCorrupted: boolean,
+    nextRarity: ItemRarity,
+  ) =>
+    nextBaseId === originalBase &&
+    (nextCorrupted || !initialMeta.corrupted || nextRarity === "UNIQUE")
+      ? (initialMeta.runeCount ?? 0)
+      : 0;
+  const importedSocketCount = importedSocketsFor(baseId, corrupted, rarity);
   const socketCap = useMemo(
-    () => computeSocketCap(selectedBase, corrupted, runes.length, socketCount),
-    [selectedBase, corrupted, runes.length, socketCount],
+    () => computeSocketCap(selectedBase, corrupted, runes.length, importedSocketCount),
+    [selectedBase, corrupted, runes.length, importedSocketCount],
   );
+  const effectiveSocketCount = Math.min(socketCount, socketCap.effectiveMax);
   const socketOptions = useMemo(
     () => Array.from({ length: socketCap.effectiveMax + 1 }, (_, n) => n),
     [socketCap.effectiveMax],
@@ -97,7 +110,9 @@ export function ItemEditor({
 
   const draftMeta = useMemo<ParsedItemMeta>(() => {
     const socketsStr =
-      socketCount > 0 ? Array.from({ length: socketCount }, () => "S").join(" ") : undefined;
+      effectiveSocketCount > 0
+        ? Array.from({ length: effectiveSocketCount }, () => "S").join(" ")
+        : undefined;
     const seed: ParsedItemMeta = {
       ...initialMeta,
       // Printed totals cease to describe an edited item.
@@ -111,7 +126,7 @@ export function ItemEditor({
       itemLevel,
       quality,
       sockets: socketsStr,
-      runeCount: Math.max(socketCount, runes.length),
+      runeCount: Math.max(effectiveSocketCount, runes.length),
       runes,
       corrupted,
       implicits: cleanImp,
@@ -130,7 +145,7 @@ export function ItemEditor({
     baseId,
     itemLevel,
     quality,
-    socketCount,
+    effectiveSocketCount,
     runes,
     corrupted,
     cleanImp,
@@ -167,7 +182,16 @@ export function ItemEditor({
             <button
               key={r}
               type="button"
-              onClick={() => setRarity(r)}
+              onClick={() => {
+                setRarity(r);
+                const nextCap = computeSocketCap(
+                  selectedBase,
+                  corrupted,
+                  runes.length,
+                  importedSocketsFor(baseId, corrupted, r),
+                ).effectiveMax;
+                setSocketCount((prev) => Math.min(prev, nextCap));
+              }}
               className={`h-8 rounded-app-sm border text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap ${
                 rarity === r
                   ? "border-primary bg-accent text-accent-fg"
@@ -198,7 +222,17 @@ export function ItemEditor({
                     : translateName(baseName)
                   : baseName
               }
-              onValueChange={setBaseName}
+              onValueChange={(nextName) => {
+                setBaseName(nextName);
+                const nextBaseId =
+                  nextName === initialMeta.baseName
+                    ? originalBase
+                    : findItemBase({ ...initialMeta, baseName: nextName, baseTypeId: undefined }, catalog, engine.localeNames)?.id;
+                const nextBase = nextBaseId ? catalog?.baseById.get(nextBaseId) : undefined;
+                const nextImported = importedSocketsFor(nextBaseId, corrupted, rarity);
+                const nextCap = computeSocketCap(nextBase, corrupted, runes.length, nextImported).effectiveMax;
+                setSocketCount((prev) => Math.min(prev, nextCap));
+              }}
             />
           </label>
         </div>
@@ -271,7 +305,7 @@ export function ItemEditor({
             <span className="whitespace-nowrap">{t("items.socketsLabel")}</span>
             <NativeSelect
               disabled={!socketCap.canSocket}
-              value={Math.min(socketCount, socketCap.effectiveMax)}
+              value={effectiveSocketCount}
               onValueChange={(value) => setSocketCount(Number(value) || 0)}
             >
               {socketOptions.map((n) => (
@@ -285,7 +319,17 @@ export function ItemEditor({
             <input
               type="checkbox"
               checked={corrupted}
-              onChange={(e) => setCorrupted(e.target.checked)}
+              onChange={(e) => {
+                const nextCorrupted = e.target.checked;
+                setCorrupted(nextCorrupted);
+                const nextCap = computeSocketCap(
+                  selectedBase,
+                  nextCorrupted,
+                  runes.length,
+                  importedSocketsFor(baseId, nextCorrupted, rarity),
+                ).effectiveMax;
+                setSocketCount((prev) => Math.min(prev, nextCap));
+              }}
               className="accent-[var(--primary)]"
             />
             <span>{t("items.corrupted")}</span>
@@ -299,7 +343,7 @@ export function ItemEditor({
           runes={runes}
           setRunes={setRunes}
           setImplicits={setImplicits}
-          socketCount={socketCount}
+          socketCount={effectiveSocketCount}
           setSocketCount={setSocketCount}
         />
         <AffixPicker

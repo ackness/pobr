@@ -35,7 +35,7 @@ pub enum CatalogItemDetail {
     Skill {
         #[serde(skip_serializing_if = "Option::is_none")]
         base_id: Option<String>,
-        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        #[serde(default, skip_serializing_if = "is_zero")]
         colour: u8,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         allowed: Vec<String>,
@@ -56,9 +56,9 @@ pub enum CatalogItemDetail {
         is_blighted: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         is_free: bool,
-        #[serde(default, skip_serializing_if = "is_zero_i16")]
+        #[serde(default, skip_serializing_if = "is_zero")]
         granted_passive_points: i16,
-        #[serde(default, skip_serializing_if = "is_zero_i16")]
+        #[serde(default, skip_serializing_if = "is_zero")]
         weapon_passive_points: i16,
     },
     Base {
@@ -67,29 +67,21 @@ pub enum CatalogItemDetail {
         weapon_dps: Option<(i32, i32, i32, i32)>,
         #[serde(skip_serializing_if = "Option::is_none")]
         armour: Option<(i32, i32, i32, i32)>,
-        #[serde(default, skip_serializing_if = "is_zero_u8")]
+        #[serde(default, skip_serializing_if = "is_zero")]
         max_sockets: u8,
-        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        #[serde(default, skip_serializing_if = "is_zero")]
         req_str: u16,
-        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        #[serde(default, skip_serializing_if = "is_zero")]
         req_dex: u16,
-        #[serde(default, skip_serializing_if = "is_zero_u16")]
+        #[serde(default, skip_serializing_if = "is_zero")]
         req_int: u16,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         granted_skills: Vec<String>,
     },
 }
 
-fn is_zero_u8(v: &u8) -> bool {
-    *v == 0
-}
-
-fn is_zero_u16(v: &u16) -> bool {
-    *v == 0
-}
-
-fn is_zero_i16(v: &i16) -> bool {
-    *v == 0
+fn is_zero<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -927,8 +927,49 @@ pub fn import_wegame_json(
                     &mut build.allocated_passives,
                 )?;
                 let sub_unique = item_unique(sub);
+                let sub_unique_name = (sub_unique == Some(true))
+                    .then(|| {
+                        let display = clean_wegame_text(str_field(sub, "display_name"));
+                        let name = clean_wegame_text(str_field(sub, "name"));
+                        [display, name]
+                            .into_iter()
+                            .find(|s| !s.is_empty() && pack.jewel_limits.contains_key(s.as_str()))
+                    })
+                    .flatten();
                 for packet in &mut build.packets[sub_start..] {
                     packet.provenance.unique = sub_unique;
+                    if packet.provenance.entity_id.is_empty()
+                        && let Some(b) = socket
+                    {
+                        packet.provenance.entity_id = b.id.clone();
+                    }
+                    if packet.provenance.unique_name.is_none()
+                        && let Some(name) = &sub_unique_name
+                    {
+                        packet.provenance.unique_name = Some(name.clone().into_boxed_str());
+                    }
+                }
+                let sub_base_limited =
+                    socket.is_some_and(|b| pack.jewel_limits.contains_key(&b.id));
+                if build.packets[sub_start..].is_empty()
+                    && (sub_unique_name.is_some() || sub_base_limited)
+                {
+                    build.packets.push(SourcePacket {
+                        instance_id: crate::types::SourceInstanceId(format!(
+                            "wg_gear_jewel:{i}:{si}:meta"
+                        )),
+                        domain: SourceDomain::Item {
+                            slot: SlotKind::Jewel,
+                            is_local_section: false,
+                        },
+                        slots: Vec::new(),
+                        provenance: crate::types::Provenance {
+                            entity_id: socket.map(|b| b.id.clone()).unwrap_or_default(),
+                            unique: sub_unique,
+                            unique_name: sub_unique_name.map(String::into_boxed_str),
+                            ..Default::default()
+                        },
+                    });
                 }
             } else if !utility {
                 runes.push(socket.map_or(name, |b| b.name.clone()));
@@ -1213,6 +1254,9 @@ pub fn import_wegame_json(
             packets,
             anoints,
         )?;
+        // shortcut: `pack.jewel_limits` uses English `Words.Text`; Chinese WeGame `display_name`
+        // lookups await localized unique names in `LocalePack` (base-ID / stat-fingerprinted
+        // limits like Timeless/Historic, Grand Spectrum, Prism of Belief, and Voices still apply).
         let jewel_unique_name = (jewel_unique == Some(true))
             .then(|| {
                 let display = clean_wegame_text(str_field(jewel, "display_name"));
@@ -1249,6 +1293,23 @@ pub fn import_wegame_json(
             let before = packets.len();
             packets.retain(|p| !p.slots.is_empty());
             import.decoded -= before - packets.len();
+        }
+        let base_limited = jewel_base.is_some_and(|b| pack.jewel_limits.contains_key(&b.id));
+        if packets.is_empty() && (jewel_unique_name.is_some() || base_limited) {
+            packets.push(SourcePacket {
+                instance_id: crate::types::SourceInstanceId(format!("wg_tree_jewel:{gid}:meta")),
+                domain: SourceDomain::Item {
+                    slot: SlotKind::Jewel,
+                    is_local_section: false,
+                },
+                slots: Vec::new(),
+                provenance: crate::types::Provenance {
+                    entity_id: jewel_base.map(|b| b.id.clone()).unwrap_or_default(),
+                    unique: jewel_unique,
+                    unique_name: jewel_unique_name.map(String::into_boxed_str),
+                    ..Default::default()
+                },
+            });
         }
     }
     for (gid, (packets, anoints)) in jewels {

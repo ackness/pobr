@@ -195,6 +195,18 @@ export function SkillEditor({
   const dps = heroDamageMetric(evalReport);
   const metric = rankMetric ?? dps;
   const targetBuffs = !main && view.buffs.length ? view.buffs : undefined;
+  const otherGroupLineageIds = useMemo(() => {
+    const used = new Set<string>();
+    if (!catalog) return used;
+    for (const g of skillGroups) {
+      if (!g.enabled || (group && g.id === group.id)) continue;
+      for (const gem of g.gems) {
+        if (!gem.enabled || !gem.isSupport || !gem.skillId) continue;
+        if (catalog.skillById.get(gem.skillId)?.is_lineage) used.add(gem.skillId);
+      }
+    }
+    return used;
+  }, [skillGroups, group, catalog]);
   const request = useMemo(() => {
     if (!view.id || !catalog) return null;
     return (signal: AbortSignal) => {
@@ -203,7 +215,13 @@ export function SkillEditor({
           ? applySkillGroupToBuild(build, group, catalog)
           : build;
       const candidates = view.compatible
-        .filter((s) => s.base_id && !view.linked.has(s.id) && !familyConflicts.blockedBySupport.has(s.id))
+        .filter(
+          (s) =>
+            s.base_id &&
+            !view.linked.has(s.id) &&
+            !familyConflicts.blockedBySupport.has(s.id) &&
+            !otherGroupLineageIds.has(s.id),
+        )
         .map((s) => ({ gem: s.id, buffs: targetBuffs }));
       return runPlan(
         { kind: "supports", candidates, metric, top_k: 15 },
@@ -211,7 +229,7 @@ export function SkillEditor({
         target,
       );
     };
-  }, [catalog, group, main, targetBuffs, build, view, familyConflicts.blockedBySupport, metric, runPlan]);
+  }, [catalog, group, main, targetBuffs, build, view, familyConflicts.blockedBySupport, otherGroupLineageIds, metric, runPlan]);
   const ranking = useManualAnalysis(request);
 
   function addGem(skillId: string, isSupport: boolean) {

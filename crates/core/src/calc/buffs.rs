@@ -341,8 +341,8 @@ impl BuffInput {
         let debuff = debuff(set, |id| stats.get(id).copied().unwrap_or_default());
         if let Some(d) = debuff {
             stats.retain(|id, v| {
-                if let Some(name) = d.delivery_detail(id, *v) {
-                    local.details.push((name, *v));
+                if let Some((name, val)) = d.delivery_detail(id, *v) {
+                    local.details.push((name, val));
                     return false;
                 }
                 !d.owns_stat(id)
@@ -535,17 +535,8 @@ impl BuffInput {
         {
             vars.insert(var);
         }
-        match self.debuff {
-            Some(debuff::Debuff::Pulses(_)) => {
-                vars.insert(V::FrostBombPulses);
-            }
-            Some(debuff::Debuff::Rod(_)) => {
-                vars.insert(V::SecondsSinceRodAttached);
-            }
-            Some(debuff::Debuff::Drenched(_)) => {
-                vars.insert(V::SecondsSinceDrenched);
-            }
-            None => {}
+        if let Some(debuff) = self.debuff {
+            vars.insert(debuff.input_var());
         }
         if let Some(remnants) = &self.remnants {
             let purple = remnants.has_purple_flame();

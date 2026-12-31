@@ -64,23 +64,25 @@ pub(crate) fn debuff(set: &SkillStatSetRecord, get: impl Fn(&str) -> f64) -> Opt
 
 impl Debuff {
     // These describe delivery of the secondary skill, independent of the target window.
-    pub(super) fn delivery_detail(self, stat: &str, value: f64) -> Option<&'static str> {
+    pub(super) fn delivery_detail(self, stat: &str, value: f64) -> Option<(&'static str, f64)> {
         match (self, stat) {
-            (Self::Rod(_), "base_projectiles_cannot_chain") if value == 1. => Some("cannot_chain"),
-            (Self::Rod(_), "cannot_pierce") if value == 1. => Some("cannot_pierce"),
+            (Self::Rod(_), "base_projectiles_cannot_chain") if value == 1. => {
+                Some(("cannot_chain", value))
+            }
+            (Self::Rod(_), "cannot_pierce") if value == 1. => Some(("cannot_pierce", value)),
             (Self::Drenched(_), "lightning_storm_hit_frequency_ms") if value > 0. => {
-                Some("storm_hit_frequency_ms")
+                Some(("storm_hit_frequency_seconds", value / 1000.))
             }
             (Self::Drenched(_), "lightning_storm_hit_frequency_variance_ms") if value > 0. => {
-                Some("storm_hit_frequency_variance_ms")
+                Some(("storm_hit_frequency_variance_seconds", value / 1000.))
             }
             (Self::Drenched(_), "lightning_storm_hit_prevention_duration_ms") if value > 0. => {
-                Some("storm_hit_prevention_duration_ms")
+                Some(("storm_hit_prevention_duration_seconds", value / 1000.))
             }
             (Self::Drenched(_), "active_skill_base_secondary_area_of_effect_radius")
                 if value > 0. =>
             {
-                Some("secondary_area_radius_dm")
+                Some(("secondary_area_radius_m", value / 10.))
             }
             _ => None,
         }
@@ -89,6 +91,14 @@ impl Debuff {
     pub(crate) fn owns_stat(self, stat: &str) -> bool {
         self.params().0.contains(&stat)
             || matches!(self, Self::Drenched(_)) && stat == "base_inflicts_drenched"
+    }
+
+    pub(crate) fn input_var(self) -> V {
+        match self {
+            Self::Pulses(_) => V::FrostBombPulses,
+            Self::Rod(_) => V::SecondsSinceRodAttached,
+            Self::Drenched(_) => V::SecondsSinceDrenched,
+        }
     }
 
     pub(crate) fn params(&self) -> (&'static [&'static str], &[f64]) {

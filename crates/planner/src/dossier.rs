@@ -543,10 +543,10 @@ fn diagnose_pack_rules(
     findings: &mut Vec<DiagnosticFinding>,
 ) {
     // 1. Duplicate support gem families within a skill group.
-    let mut reported_families = BTreeSet::<(String, String)>::new();
-    let mut check_group_families =
+    let check_group_families =
         |supports: &[&str], group_id: Option<&str>, findings: &mut Vec<DiagnosticFinding>| {
             let mut seen = BTreeMap::<&str, &str>::new();
+            let mut reported = BTreeSet::<(&str, &str)>::new();
             for &sid in supports {
                 let Some(set) = pack.primary_skill_set(sid).filter(|s| s.is_support) else {
                     continue;
@@ -554,7 +554,7 @@ fn diagnose_pack_rules(
                 for fam in &set.gem_families {
                     if let Some(&first) = seen.get(fam.as_str()) {
                         if first != set.effect_id
-                            && reported_families.insert((set.effect_id.clone(), fam.clone()))
+                            && reported.insert((set.effect_id.as_str(), fam.as_str()))
                         {
                             findings.push(DiagnosticFinding {
                                 field: Some(fam.clone()),
@@ -575,26 +575,9 @@ fn diagnose_pack_rules(
             }
         };
 
-    let main_supports: Vec<&str> = build
-        .linked_supports
-        .iter()
-        .map(String::as_str)
-        .chain(build.supports.iter().map(|s| s.id.as_str()))
-        .collect();
-    check_group_families(&main_supports, None, findings);
-
-    let mut buff_groups = BTreeMap::<&str, Vec<&str>>::new();
-    for (bf, sup) in &build.active_buff_supports {
-        buff_groups
-            .entry(bf.as_str())
-            .or_default()
-            .push(sup.as_str());
-    }
-    for sups in buff_groups.values() {
-        check_group_families(sups, None, findings);
-    }
-
-    if let Some(m) = meta {
+    if let Some(m) = meta
+        && !m.skill_groups.is_empty()
+    {
         for group in m.skill_groups.iter().filter(|g| g.enabled) {
             let sups: Vec<&str> = group
                 .gems
@@ -603,6 +586,25 @@ fn diagnose_pack_rules(
                 .map(|g| g.skill_id.as_str())
                 .collect();
             check_group_families(&sups, Some(&group.id), findings);
+        }
+    } else {
+        let main_supports: Vec<&str> = build
+            .linked_supports
+            .iter()
+            .map(String::as_str)
+            .chain(build.supports.iter().map(|s| s.id.as_str()))
+            .collect();
+        check_group_families(&main_supports, None, findings);
+
+        let mut buff_groups = BTreeMap::<&str, Vec<&str>>::new();
+        for (bf, sup) in &build.active_buff_supports {
+            buff_groups
+                .entry(bf.as_str())
+                .or_default()
+                .push(sup.as_str());
+        }
+        for sups in buff_groups.values() {
+            check_group_families(sups, None, findings);
         }
     }
 

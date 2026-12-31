@@ -18,16 +18,17 @@ const UNKNOWN_BASE_FALLBACK_MAX = 3;
  * - Non-socketable bases (`max_sockets` omitted or `0`, e.g. rings/amulets/belts/quivers/jewels/flasks)
  *   default to `0` even when corrupted.
  * - Socketable bases (`max_sockets > 0`) allow `baseMax` uncorrupted and `baseMax + 1` corrupted.
- * - Always preserves `Math.max(naturalCap, runeCount, socketCount)` so imported special uniques
- *   with extra sockets never lose sockets.
+ * - Preserves `Math.max(naturalCap, runeCount, importedSocketCount)` so imported special uniques
+ *   with extra sockets never lose sockets. Callers must pass the imported/persisted socket count
+ *   (not mutable editor state) so unchecking corrupted or switching bases drops the cap cleanly.
  */
 export function computeSocketCap(
   base: UiBaseItem | undefined,
   corrupted: boolean,
   runeCount: number,
-  socketCount: number,
+  importedSocketCount = 0,
 ): SocketCapInfo {
-  const existing = Math.max(0, runeCount, socketCount);
+  const existing = Math.max(0, runeCount, importedSocketCount);
   if (!base) {
     const effectiveMax = Math.max(UNKNOWN_BASE_FALLBACK_MAX, existing);
     return {

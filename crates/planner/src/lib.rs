@@ -164,6 +164,35 @@ fn conflicts_with_linked_family(
         })
 }
 
+fn conflicts_with_socketed_lineage(session: &Session, candidate_id: &str) -> bool {
+    let Some(pack) = session.pack() else {
+        return false;
+    };
+    let Some(set) = pack
+        .primary_skill_set(candidate_id)
+        .filter(|s| s.is_support && s.is_lineage)
+    else {
+        return false;
+    };
+    let build = session.build();
+    let matches_candidate = |id: &str| {
+        pack.primary_skill_set(id)
+            .is_some_and(|s| s.is_support && s.effect_id == set.effect_id)
+    };
+    if !build.socketed_supports.is_empty() {
+        return build
+            .socketed_supports
+            .iter()
+            .any(|id| matches_candidate(id));
+    }
+    build.linked_supports.iter().any(|id| matches_candidate(id))
+        || build
+            .active_buff_supports
+            .iter()
+            .any(|(_, id)| matches_candidate(id))
+        || build.supports.iter().any(|s| matches_candidate(&s.id))
+}
+
 pub fn rank_supports(
     session: &Session,
     candidates: &[impl Clone + Into<SupportCandidate>],
@@ -179,7 +208,9 @@ pub fn rank_supports(
                     .then(|| (support.id.clone(), vec![BuildPatch::AddSupport { support }]))
             }
             SupportCandidate::Gem { gem, buffs } => {
-                (!conflicts_with_linked_family(session, &gem, &buffs, false)).then(|| {
+                (!conflicts_with_linked_family(session, &gem, &buffs, false)
+                    && !conflicts_with_socketed_lineage(session, &gem))
+                .then(|| {
                     (
                         gem.clone(),
                         vec![BuildPatch::LinkSupport { id: gem, buffs }],
