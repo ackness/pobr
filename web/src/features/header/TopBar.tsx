@@ -147,7 +147,7 @@ export function TopBar() {
             aria-current={activeRoute === id ? "page" : undefined}
             data-divider={id === "skills" || id === "compare" || undefined}
             onClick={run}
-            className="workspace-link grow sm:grow-0 shrink-0 px-1 sm:px-3 text-xs sm:text-[0.8125rem] font-medium text-muted hover:text-fg aria-[current=page]:font-semibold aria-[current=page]:text-primary cursor-pointer transition-colors"
+            className="workspace-link grow sm:grow-0 shrink-0 px-1.5 sm:px-2.5 2xl:px-3 text-xs sm:text-[0.8125rem] font-medium text-muted hover:text-fg aria-[current=page]:font-semibold aria-[current=page]:text-primary cursor-pointer transition-colors"
           >
             {label}
           </Button>

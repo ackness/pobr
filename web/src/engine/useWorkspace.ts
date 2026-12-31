@@ -221,6 +221,12 @@ export function useLibrary(
     setWorkspace((ws) => ({ activeId: entry.id, builds: [entry, ...ws.builds] }));
   }, [setWorkspace]);
 
+  const insertBackgroundBuild = useCallback((stage: BuildStageEntry, name: string) => {
+    const entry = createSavedBuild(stage, name);
+    setWorkspace((ws) => ({ ...ws, builds: [entry, ...ws.builds] }));
+    return { buildId: entry.id, stageId: entry.activeStageId, title: entry.name };
+  }, [setWorkspace]);
+
   const actions = useMemo(() => {
     const changeBuild = (change: (b: SavedBuildEntry) => SavedBuildEntry, id?: string) =>
       setWorkspace((ws) => ({
@@ -310,8 +316,10 @@ export function useLibrary(
 
   return {
     insertBuild,
+    insertBackgroundBuild,
     library: {
       ...actions,
+      insertBackgroundBuild,
       editorKey,
       saveError,
       retrySave,

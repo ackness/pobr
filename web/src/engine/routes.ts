@@ -11,6 +11,7 @@ export const WORKBENCH_ROUTES = [
   "config",
   "compare",
   "calcs",
+  "notes",
   "build",
 ] as const;
 

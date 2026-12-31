@@ -27,6 +27,7 @@ const panels = {
   calcs: lazy(() => import("./features/calcs/CalcsPanel").then((m) => ({ default: m.CalcsPanel }))),
   compare: lazy(() => import("./features/compare/ComparePanel").then((m) => ({ default: m.ComparePanel }))),
   config: lazy(() => import("./features/scenario/ScenarioPanel").then((m) => ({ default: m.ScenarioPanel }))),
+  notes: lazy(() => import("./features/notes/NotesPanel").then((m) => ({ default: m.NotesPanel }))),
   skills: lazy(() => import("./features/skills/SkillsPanel").then((m) => ({ default: m.SkillsPanel }))),
   trade: lazy(() => import("./features/trade/TradePage").then((m) => ({ default: m.TradePage }))),
   tree: lazy(() => import("./features/tree/TreePanel").then((m) => ({ default: m.TreePanel }))),

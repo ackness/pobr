@@ -3222,3 +3222,66 @@ test("setAttributeChoices updates multiple travel nodes in one undoable edit whi
     new Map([[10, "str"], [20, "str"], [30, "dex"], [99, "int"]]),
   );
 });
+
+test("insertBackgroundBuild and importBuildForCompare add to library without switching activeId or wiping undo", async () => {
+  await using app = createWorkbench({
+    importBuildCode: async () => importedBuild("ArcPlayer", pobGroups),
+  });
+  const tabs = await app.render(null);
+  const originalActiveId = tabs.a.activeBuildId;
+  await edit(tabs.a.setLevel, 42);
+  expect(tabs.a.canUndo).toBe(true);
+
+  let inserted!: { buildId: string; stageId: string; title: string };
+  await edit(() => {
+    inserted = tabs.a.insertBackgroundBuild(
+      createBlankStage({ ...createBlankBuild("Witch"), level: 95 }, "Stage 1"),
+      "Background Ref",
+    );
+  });
+  expect(tabs.a.activeBuildId).toBe(originalActiveId);
+  expect(tabs.a.build.level).toBe(42);
+  expect(tabs.a.canUndo).toBe(true);
+  expect(tabs.a.builds.some((b) => b.id === inserted.buildId && b.name === "Background Ref")).toBe(true);
+
+  let imported!: { buildId: string; stageId: string; title: string };
+  await edit(async () => {
+    imported = await tabs.a.importBuildForCompare(pobCode);
+  });
+  expect(tabs.a.activeBuildId).toBe(originalActiveId);
+  expect(tabs.a.build.level).toBe(42);
+  expect(tabs.a.canUndo).toBe(true);
+  expect(tabs.a.builds.some((b) => b.id === imported.buildId && b.activeStageId === imported.stageId)).toBe(true);
+});
+
+test("BuildCardGrid gates coverage warnings behind developerMode and deep-links Compare to exact target", async () => {
+  await using app = createWorkbench({ eval: async () => partialReport });
+  const stageA = createBlankStage({ ...createBlankBuild("Warrior"), level: 11, skill_level: ["Multi", 20] }, "Stage 1");
+  const stageB = createBlankStage({ ...createBlankBuild("Witch"), level: 88, skill_level: ["Single", 20] }, "Stage 1");
+  window.localStorage.setItem(
+    WORKSPACE_STORAGE_KEY,
+    JSON.stringify({
+      activeId: "bd_a",
+      builds: [
+        { id: "bd_a", name: "Active Build", updatedAt: 1, activeStageId: stageA.id, stages: [stageA] },
+        { id: "bd_b", name: "Ref Build", updatedAt: 2, activeStageId: stageB.id, stages: [stageB] },
+      ],
+    }),
+  );
+  const tabs = await app.render(h(BuildPage));
+  await edit(tabs.a.runEval);
+  const incompleteText = formatMessage("en", "topbar.coverageIncomplete", { count: 1 });
+  expect(app.container.textContent).not.toContain(incompleteText);
+
+  await edit(tabs.a.setDeveloperMode, true);
+  expect(app.container.textContent).toContain(incompleteText);
+
+  const compareBtn = [...app.queryAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent?.trim() === en["library.compareAction"],
+  );
+  expect(compareBtn).toBeDefined();
+  await edit(() => compareBtn!.click());
+  expect(tabs.a.routeIntent.route).toBe("compare");
+  expect(tabs.a.routeIntent.params.target).toBe(`bd_b:${stageB.id}`);
+  expect(decodeURIComponent(window.location.hash)).toBe(`#/compare?target=bd_b:${stageB.id}`);
+});

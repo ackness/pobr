@@ -23,6 +23,7 @@ import {
 import { characterFor } from "../../engine/catalog";
 import { coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { formatMetricValue } from "../../engine/format";
+import type { ItemRarity } from "../../engine/pobXmlMeta";
 import { assignBasesToPaperSlots, heroDamageMetric, type PaperSlotId } from "../../engine/presets";
 import { isReward } from "../../engine/questRewards";
 import type { BuildStageEntry, SavedBuildEntry } from "../../engine/workspaceStore";
@@ -46,6 +47,13 @@ const PREVIEW_SLOTS: readonly PaperSlotId[] = [
   "belt",
 ];
 
+const THUMB_RARITY_BORDER: Record<ItemRarity, string> = {
+  UNIQUE: "border-[var(--rarity-unique)]/55",
+  RARE: "border-[var(--rarity-rare)]/45",
+  MAGIC: "border-[var(--rarity-magic)]/45",
+  NORMAL: "border-[var(--rarity-normal)]/35",
+};
+
 function gearThumbnails(
   stage: BuildStageEntry,
   catalog: ReturnType<typeof useBuild>["catalog"],
@@ -59,7 +67,12 @@ function gearThumbnails(
     slotItemTexts: stage.slotItemTexts,
   });
   const vault = new Map((stage.vaultItems ?? []).map((item) => [item.id, item]));
-  const thumbs: Array<{ key: string; frame: NonNullable<ReturnType<typeof resolveItemSprite>>; label: string }> = [];
+  const thumbs: Array<{
+    key: string;
+    frame: NonNullable<ReturnType<typeof resolveItemSprite>>;
+    label: string;
+    rarity?: ItemRarity;
+  }> = [];
   for (const slot of PREVIEW_SLOTS) {
     if (thumbs.length >= 5) break;
     const bound = bindings.get(slot);
@@ -70,7 +83,7 @@ function gearThumbnails(
     const frame = resolveItemSprite(manifest, baseId, item?.title, item?.baseName);
     if (!frame) continue;
     const label = item?.title ? translateName(item.title) : baseId ? localizeBase(baseId) : slot;
-    thumbs.push({ key: slot, frame, label });
+    thumbs.push({ key: slot, frame, label, rarity: item?.rarity ?? "NORMAL" });
   }
   return thumbs;
 }
@@ -78,10 +91,12 @@ function gearThumbnails(
 function MetricStrip({
   state,
   engineMode,
+  developerMode,
   onCalculate,
 }: {
   state: CardSummaryState;
   engineMode: "wasm" | "http";
+  developerMode: boolean;
   onCalculate: () => void;
 }) {
   const { t } = useI18n();
@@ -178,23 +193,25 @@ function MetricStrip({
             </span>
           ))}
         </div>
-        <span
-          className={cn(
-            "inline-flex items-center gap-1 font-medium",
-            tone === "positive"
-              ? "text-positive"
-              : tone === "neutral"
-                ? "text-fg-subtle"
-                : "text-warning",
-          )}
-        >
-          {tone === "positive" ? (
-            <CheckCircle2Icon className="size-3 shrink-0" aria-hidden="true" />
-          ) : (
-            <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
-          )}
-          {formatCoverageLabel(t, complete, issues, excluded)}
-        </span>
+        {developerMode && (
+          <span
+            className={cn(
+              "inline-flex items-center gap-1 font-medium",
+              tone === "positive"
+                ? "text-positive"
+                : tone === "neutral"
+                  ? "text-fg-subtle"
+                  : "text-warning",
+            )}
+          >
+            {tone === "positive" ? (
+              <CheckCircle2Icon className="size-3 shrink-0" aria-hidden="true" />
+            ) : (
+              <AlertTriangleIcon className="size-3 shrink-0" aria-hidden="true" />
+            )}
+            {formatCoverageLabel(t, complete, issues, excluded)}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -239,6 +256,7 @@ function BuildCard({
   const {
     catalog,
     engineMode,
+    developerMode,
     selectBuild,
     duplicateBuild,
     navigate,
@@ -280,9 +298,9 @@ function BuildCard({
       {ascFrame && (
         <div
           aria-hidden="true"
-          className="pointer-events-none select-none absolute -top-2 -right-2 size-28 overflow-hidden opacity-[0.16] [mask-image:radial-gradient(circle_at_75%_25%,black_20%,transparent_72%)]"
+          className="pointer-events-none select-none absolute -top-3 -right-3 w-44 h-44 overflow-hidden opacity-[0.36] [mask-image:radial-gradient(ellipse_at_80%_30%,black_42%,transparent_84%)]"
         >
-          <ArtSprite manifest={manifest} frame={ascFrame} size={112} />
+          <ArtSprite manifest={manifest} frame={ascFrame} size={176} />
         </div>
       )}
 
@@ -335,18 +353,26 @@ function BuildCard({
       </div>
 
       <div className="relative">
-        <MetricStrip state={state} engineMode={engineMode} onCalculate={onCalculate} />
+        <MetricStrip
+          state={state}
+          engineMode={engineMode}
+          developerMode={developerMode}
+          onCalculate={onCalculate}
+        />
       </div>
 
       {thumbs.length > 0 && (
         <div className="relative flex items-center gap-1.5 pt-0.5">
-          {thumbs.map(({ key, frame, label }) => (
+          {thumbs.map(({ key, frame, label, rarity }) => (
             <span
               key={key}
               title={label}
-              className="inline-flex items-center justify-center size-7 rounded-app-sm border border-border/80 bg-bg/70 overflow-hidden shrink-0"
+              className={cn(
+                "inline-flex items-center justify-center size-9 rounded-app-sm border bg-bg/75 overflow-hidden shrink-0",
+                rarity ? THUMB_RARITY_BORDER[rarity] : "border-border/80",
+              )}
             >
-              <ArtSprite manifest={manifest} frame={frame} size={22} />
+              <ArtSprite manifest={manifest} frame={frame} size={30} />
             </span>
           ))}
         </div>
@@ -374,7 +400,7 @@ function BuildCard({
         {canCompare && (
           <Button
             size="sm"
-            variant="ghost"
+            variant="outline"
             onClick={() => navigate("compare", { target: compareTarget })}
           >
             <ArrowLeftRightIcon className="size-3.5" aria-hidden="true" />

@@ -147,7 +147,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     locale,
   );
   const edits = useBuildEdits(workspace, equipment.decodeItemText, variant, catalog);
-  const { library, insertBuild } = useLibrary(workspace, resetAnalysis);
+  const { library, insertBuild, insertBackgroundBuild } = useLibrary(workspace, resetAnalysis);
   const market = useMarket(activeStage, library.setStageMarketOverride);
   const navigate = useCallback((route: WorkbenchRoute, rawParams?: RouteParams) => {
     const params = sanitizeRouteParams(route, rawParams);
@@ -269,6 +269,23 @@ function useBuildState(adapterOverride?: EngineAdapter) {
       resetAnalysis,
     ],
   );
+  const importBuildForCompare = useCallback(
+    async (rawInput: string | File) => {
+      const { title, nextStage } = await importStage(
+        rawInput,
+        adapter,
+        catalog,
+        localizeAscendancy,
+        t("library.defaultStageName"),
+        {
+          fileTooLarge: t("library.fileTooLarge"),
+          wasmRequired: t("library.wasmRequired"),
+        },
+      );
+      return insertBackgroundBuild(nextStage, title);
+    },
+    [adapter, catalog, localizeAscendancy, t, insertBackgroundBuild],
+  );
   return {
     activeRoute,
     routeIntent,
@@ -313,6 +330,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
     exportBuildCode,
     exportPlannerFile,
     importBuildCode,
+    importBuildForCompare,
     toast,
     notify,
   };

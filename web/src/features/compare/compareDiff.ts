@@ -1,12 +1,17 @@
 import { variableIsSet } from "../../lib/scenarioFields";
+import { parseEquipmentText } from "../../engine/equipment";
+import type { ParsedItemMeta } from "../../engine/pobXmlMeta";
+import { assignBasesToPaperSlots, PAPER_SLOTS, type PaperSlotId } from "../../engine/presets";
 import type {
   BuildSpec,
   ConditionKey,
   ProjectilePath,
   ScenarioSpec,
+  UiBaseItem,
   UiPassiveKind,
   UiPassiveNode,
 } from "../../engine/types";
+import type { BuildStageEntry } from "../../engine/workspaceStore";
 
 export type PassiveDiffKind = "keystone" | "notable" | "jewel_socket" | "small";
 
@@ -222,4 +227,72 @@ export function diffScenario(
   }
 
   return rows;
+}
+
+export interface GearSlotDiff {
+  slot: PaperSlotId;
+  curBaseId?: string;
+  curItem?: ParsedItemMeta;
+  refBaseId?: string;
+  refItem?: ParsedItemMeta;
+}
+
+export interface GearStageSlice {
+  build: Pick<BuildSpec, "equipped_bases" | "has_squire">;
+  vaultItems?: BuildStageEntry["vaultItems"];
+  slotItemIds?: BuildStageEntry["slotItemIds"];
+  slotItemTexts?: BuildStageEntry["slotItemTexts"];
+}
+
+function resolveSlotItem(
+  slot: PaperSlotId,
+  slice: GearStageSlice,
+  vaultById: ReadonlyMap<string, ParsedItemMeta>,
+): ParsedItemMeta | undefined {
+  const itemId = slice.slotItemIds?.[slot];
+  if (itemId) {
+    const found = vaultById.get(itemId);
+    if (found) return found;
+  }
+  const raw = slice.slotItemTexts?.[slot]?.trim();
+  if (raw) return parseEquipmentText(`slot:${slot}`, raw);
+  return undefined;
+}
+
+export function diffEquippedSlots(
+  current: GearStageSlice,
+  reference: GearStageSlice,
+  baseById?: ReadonlyMap<string, UiBaseItem>,
+): GearSlotDiff[] {
+  const curBindings = assignBasesToPaperSlots(current.build.equipped_bases, baseById, {
+    slotItemIds: current.slotItemIds,
+    slotItemTexts: current.slotItemTexts,
+  });
+  const refBindings = assignBasesToPaperSlots(reference.build.equipped_bases, baseById, {
+    slotItemIds: reference.slotItemIds,
+    slotItemTexts: reference.slotItemTexts,
+  });
+  const curVault = new Map((current.vaultItems ?? []).map((item) => [item.id, item]));
+  const refVault = new Map((reference.vaultItems ?? []).map((item) => [item.id, item]));
+  const includeSquire = !!(current.build.has_squire || reference.build.has_squire);
+
+  const diffs: GearSlotDiff[] = [];
+  for (const meta of PAPER_SLOTS) {
+    if (meta.section === "squire" && !includeSquire) continue;
+    const slot = meta.id;
+    const curBaseId = curBindings.get(slot)?.baseId;
+    const refBaseId = refBindings.get(slot)?.baseId;
+    const curItem = resolveSlotItem(slot, current, curVault);
+    const refItem = resolveSlotItem(slot, reference, refVault);
+    if (!curBaseId && !refBaseId && !curItem && !refItem) continue;
+
+    const curRaw = curItem?.rawText?.trim() ?? "";
+    const refRaw = refItem?.rawText?.trim() ?? "";
+    const sameBase = (curBaseId ?? "") === (refBaseId ?? "");
+    const sameText = curRaw === refRaw;
+    if (sameBase && sameText) continue;
+
+    diffs.push({ slot, curBaseId, curItem, refBaseId, refItem });
+  }
+  return diffs;
 }

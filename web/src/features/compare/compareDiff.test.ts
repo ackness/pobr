@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import type { UiPassiveNode } from "../../engine/types";
-import { diffBuildMismatches, diffPassives, diffScenario } from "./compareDiff";
+import { parseRawItemText } from "../../engine/pobXmlMeta";
+import type { UiBaseItem, UiPassiveNode } from "../../engine/types";
+import { diffBuildMismatches, diffEquippedSlots, diffPassives, diffScenario } from "./compareDiff";
 
 function node(id: number, kind: UiPassiveNode["kind"], name: string): UiPassiveNode {
   return { id, key: String(id), name, kind, x: 0, y: 0 };
@@ -115,5 +116,38 @@ describe("compareDiff", () => {
     expect(byKey.get("var:rage")).toEqual({
       kind: "var", field: "rage", current: 0, target: null,
     });
+  });
+
+  test("diffEquippedSlots skips identical slots and returns differing items with vault metadata", () => {
+    const bases = new Map<string, UiBaseItem>([
+      ["WandA", { id: "WandA", name: "Siphoning Wand", slot_group: "weapon_main", drop_level: 1 }],
+      ["RingA", { id: "RingA", name: "Iron Ring", slot_group: "ring", drop_level: 1 }],
+    ]);
+    const sameRing = parseRawItemText("r1", "Rarity: RARE\nSame Ring\nIron Ring\nImplicits: 0\n+20 to maximum Life");
+    const curWand = parseRawItemText("w1", "Rarity: RARE\nOld Wand\nSiphoning Wand\nImplicits: 0\n+10% Spell Damage");
+    const refWand = parseRawItemText("w2", "Rarity: UNIQUE\nLifesprig\nSiphoning Wand\nImplicits: 0\n+3 to Level of all Spell Skills");
+
+    const diffs = diffEquippedSlots(
+      {
+        build: { equipped_bases: [["weapon_main", "WandA"], ["jewellery", "RingA"]] },
+        vaultItems: [curWand, sameRing],
+        slotItemIds: { weapon1: "w1", ring1: "r1" },
+      },
+      {
+        build: { equipped_bases: [["weapon_main", "WandA"], ["jewellery", "RingA"]] },
+        vaultItems: [refWand, sameRing],
+        slotItemIds: { weapon1: "w2", ring1: "r1" },
+      },
+      bases,
+    );
+
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]).toMatchObject({
+      slot: "weapon1",
+      curBaseId: "WandA",
+      refBaseId: "WandA",
+    });
+    expect(diffs[0]!.refItem?.rarity).toBe("UNIQUE");
+    expect(diffs[0]!.refItem?.title).toBe("Lifesprig");
   });
 });
