@@ -24,7 +24,8 @@ QUEST_FLAGS = (
 def fixture(*, skill="CometPlayer", level=20, quality=0, support=None, ring=None, other_ring=None,
             socket=None, jewel=None, amulet=None, belt=None, buff=None, buff_quality=0,
             chilled=False, ignited=False, enemy_low=False, element=None, cold_resist=0,
-            life_reward=False, mana_reward=False, buff_level=20, flames=None, boots=None, enemy_armour=None):
+            life_reward=False, mana_reward=False, buff_level=20, flames=None, boots=None, enemy_armour=None,
+            weapon=None, quiver=None):
     root = ET.Element("PathOfBuilding2")
     ET.SubElement(root, "Build", level="90", className="Witch", targetVersion="0_1", mainSocketGroup="1")
     nodes = "" if socket is None else PATH + ("," + SOCKET if socket else "")
@@ -34,7 +35,8 @@ def fixture(*, skill="CometPlayer", level=20, quality=0, support=None, ring=None
     gear = ET.SubElement(root, "Items", activeItemSet="1", weaponSet="1")
     slots = ET.Element("ItemSet", id="1")
     for item_id, slot, text in [("1", "Ring 1", ring), ("2", None, jewel), ("3", "Amulet", amulet),
-                                ("4", "Ring 2", other_ring), ("5", "Belt", belt), ("6", "Boots", boots)]:
+                                ("4", "Ring 2", other_ring), ("5", "Belt", belt), ("6", "Boots", boots),
+                                ("7", "Weapon 1", weapon), ("8", "Weapon 2", quiver)]:
         if text is None:
             continue
         if slot in ("Ring 1", "Ring 2") and not text.startswith("Rarity:"):

@@ -77,20 +77,30 @@ def observe(doc, result, catalog, bridge=None):
         problems[entry["instance_id"]].add(issue_state(entry["reason"]))
     for entry in gate.get("excluded", []):
         problems[entry["instance_id"]].add("deferred")
+    inactive = defaultdict(Counter)
+    for entry in gate.get("inactive", []):
+        instance = entry["instance_id"]
+        inactive[instance][entry["stat_id"]] += 1
+        problems[instance].add("conditional")
     for instance in gate["ambiguous"]:
         problems[instance].add("ambiguous")
 
     def evidence(instance):
         states = set(problems.get(instance, ()))
-        if sources.get(instance):
+        if instance in inactive:
+            # A surviving packet may contain only rolls without an eligible recipient.
+            slots = Counter(s["stat_id"] for s in sources.get(instance, []))
+            if slots - inactive[instance]:
+                states.add("partial")
+        elif sources.get(instance):
             states.add("traced")
         for route in routes.get(instance, ()):
             if route["kind"] in ("missing_spirit", "needs_input"):
                 states.add("missing_input")
-            elif route["kind"] in ("requires_grant", "outside_projection", "granted_only"):
+            elif route["kind"] in ("requires_grant", "outside_projection", "granted_only", "unplanted_banner"):
                 states.add("conditional")
             elif route["kind"] in ROUTED:
-                states.add("routed")
+                states.add("partial" if instance in inactive else "routed")
         return states
 
     observed = {k: [] for k in CATEGORIES}
@@ -105,7 +115,7 @@ def observe(doc, result, catalog, bridge=None):
         parts = instance.split(":")
         if len(parts) < 2:
             continue
-        if parts[0] in ("active_skill", "active_buff", "skill"):
+        if parts[0] in ("active_skill", "active_buff", "active_buff_q", "meta_link", "skill"):
             key = ("skill", parts[1])
         elif parts[0] == "buff_support" and len(parts) == 3:
             key = (parts[1], parts[2])
@@ -114,14 +124,14 @@ def observe(doc, result, catalog, bridge=None):
         else:
             continue
         gem_states[key].update(evidence(instance))
-    if result.get("skill_level") and result.get("active_skill_stats"):
-        gem_states["skill", result["skill_level"][0]].add("traced")
+    selected = (result.get("skill_level") or build.get("skill_level") or [None])[0]
+    if selected and result.get("active_skill_stats"):
+        gem_states["skill", selected].add("traced")
     for skill, stats in result.get("buff_stats", {}).items():
         if stats:
             gem_states["skill", skill].add("traced")
 
     weapon = meta["activeWeaponSet"]
-    selected = (result.get("skill_level") or [None])[0]
     buffs = {skill for skill, _ in build.get("active_buffs", [])}
     buff_links = {tuple(link) for link in build.get("active_buff_supports", [])}
     for index, group in enumerate(meta["skillGroups"], 1):
@@ -159,9 +169,14 @@ def observe(doc, result, catalog, bridge=None):
             continue
         states = set(problems.get("slot_base:" + item, ()))
         states.update(problems.get("slot_mismatch:" + item, ()))
+        for suffix in ("corrupted", "augments", "spirit"):
+            states.update(problems.get(f"import_item_{item}_{suffix}", ()))
         if slot.startswith("Jewel "):
             node = slot[6:]
             states.update(problems.get(f"socket_jewel_base:{node}:{item}", ()))
+            states.update(problems.get(f"socket_jewel_item:{node}", ()))
+            states.update(problems.get(f"socket_jewel_dup:{node}:{item}", ()))
+            states.update(problems.get(f"socket_jewel_item_dup:{node}:{item}", ()))
             states.update(evidence(f"socket_jewel:{node}"))
             states.update(problems.get(f"radius_jewel:{node}", ()))
             for key, issues_here in problems.items():
@@ -198,22 +213,62 @@ HOST_METRICS = {
 }
 
 
-def probe_links(build, result, observed, evaluate):
+def host_response(host, support, first, second):
+    """Keep resolved gem parameters separate from numerical changes on the same actor."""
+    def gem(report):
+        matches = [r for key, routes in report.get("source_routes", {}).items()
+                   if key.startswith(f"active_buff:{host}:") for r in routes if r["kind"] == "buff_gem"]
+        return matches[0] if len(matches) == 1 else None
+
+    start, end = gem(first), gem(second)
+    if first.get("skill_level") != second.get("skill_level") or (
+            start and end and start["target"] != end["target"]):
+        return dict(status="unaligned")
+    links = first.get("source_routes", {}).get(f"buff_support:{host}:{support}", [])
+    for route in links:
+        if route["kind"] in ("unplanted_banner", "outside_projection"):
+            return dict(status=route["kind"])
+    if not start or not end:
+        return dict(status="unavailable")
+    targets = {r["target"] for r in links if r["kind"] == "buff_link"}
+    if len(targets) > 1:
+        return dict(status="unaligned")
+    target = next(iter(targets), start["target"])
+    a, b = (report.get("buff_stats", {}).get(target, {}) for report in (first, second))
+    changed = {k: [a[k], b[k]] for k in sorted(a.keys() & b.keys())
+               if not math.isclose(a[k], b[k], abs_tol=1e-8)}
+    params = {k: [start[k], end[k]] for k in ("level", "quality") if start[k] != end[k]}
+    if changed:
+        status = "output_changed"
+    elif params:
+        status = "gem_only"
+    elif a.keys() != b.keys():
+        status = "availability_only"
+    else:
+        status = "unchanged" if a else "unavailable"
+    return dict(status=status, target=target, gem=params, changed=changed)
+
+
+def probe_links(build, result, observed, evaluate, *, responses=None):
     """Isolate a single buff link while keeping global socket counts and gear fixed."""
     links = build.get("active_buff_supports", [])
     counts = Counter(key for key, _ in observed["support"])
     hosts = Counter(s for _, s in links)
     eligible = {key for key, state in observed["support"]
                 if state in ("untraced", "routed", "missing_input", "conditional")
-                and key in HOST_METRICS
+                and (key in HOST_METRICS or responses is not None)
                 and counts[key] == hosts[key] == 1 and key not in build.get("linked_supports", [])}
     checks = []
     for i, (host, key) in enumerate(links):
         if key not in eligible:
             continue
-        metric = HOST_METRICS[key]
         variant = dict(build, active_buff_supports=links[:i] + links[i+1:])
         other = evaluate(variant)
+        if responses is not None:
+            responses.append(dict(host=host, support=key, **host_response(host, key, result, other)))
+        if key not in HOST_METRICS:
+            continue
+        metric = HOST_METRICS[key]
         a = result.get("buff_stats", {}).get(host, {}).get(metric)
         b = other.get("buff_stats", {}).get(host, {}).get(metric)
         if other.get("skill_level") != result.get("skill_level"):
@@ -290,4 +345,6 @@ def summary(rows):
         report["route_counts"] = counts
     if any("link_checks" in row for row in rows):
         report["link_checks"] = Counter(c["status"] for row in rows for c in row.get("link_checks", []))
+    if any("link_responses" in row for row in rows):
+        report["link_responses"] = Counter(c["status"] for row in rows for c in row.get("link_responses", []))
     return report

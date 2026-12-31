@@ -65,6 +65,12 @@ def inventory():
     return rows
 
 
+def check_inventory(rows):
+    runtime_ids = {row["id"] for row in json.loads((BENCH["DATA"] / "game-pack.json").read_bytes())["stats"]}
+    missing = sorted({stat for row in rows for stat in row} - runtime_ids)
+    require(not missing, f"Unknown affix IDs in the locked runtime: {missing}")
+
+
 def measure(samples, xml, pair, calls):
     """Time one warm pair per distinct XML input, even if several assertions use it."""
     row = dict(xml_sha256=sha256(xml.encode()).hexdigest(), match=BENCH["SCORING"]["match"](pair))
@@ -106,9 +112,7 @@ def run(checkout, out):
     report.update(pobr_tag="v" + RELEASE["version"](), tag=tag, pob2_repo=UPSTREAM,
                   affix_inventory=inventory(), samples=samples, speed=BENCH["SCORING"]["speed"](samples),
                   release_runner_sha256=BENCH["digest"](Path(__file__)))
-    runtime_ids = {row["id"] for row in json.loads((BENCH["DATA"] / "game-pack.json").read_bytes())["stats"]}
-    require(all(stat in runtime_ids for row in report["affix_inventory"] for stat in row),
-            "Review the public affix inventory against the locked runtime")
+    check_inventory(report["affix_inventory"])
     BENCH["FIXTURES"]["write_report"](out, report)
 
 
@@ -192,6 +196,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("resolve")
+    commands.add_parser("check-data", help="validate the public inventory against the installed game pack")
     execute = commands.add_parser("run")
     execute.add_argument("--pob2", type=Path, required=True)
     execute.add_argument("--out", type=Path, required=True)
@@ -201,6 +206,8 @@ def main():
     args = parser.parse_args()
     if args.command == "resolve":
         resolve()
+    elif args.command == "check-data":
+        check_inventory(inventory())
     elif args.command == "run":
         run(args.pob2, args.out)
     else:

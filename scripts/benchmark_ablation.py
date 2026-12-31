@@ -93,6 +93,22 @@ def candidate_edits(raw, used):
         yield fragments, "\n".join(line for i, line in enumerate(lines) if i not in fragments)
 
 
+def inline_rolls(item):
+    """Drop positional overrides only on a self-contained, editable item."""
+    ranges = item.findall("ModRange")
+    if not ranges:
+        return True
+    # A legacy-only range cannot be recovered from its ordinal after a deletion.
+    for line in (item.text or "").splitlines():
+        if re.search(r"\(-?\d+(?:\.\d+)?--?\d+(?:\.\d+)?\)", line):
+            match = re.search(r"\{range:(\d+(?:\.\d+)?)\}", line)
+            if not match or not 0 <= float(match[1]) <= 1:
+                return False
+    for child in ranges:
+        item.remove(child)
+    return True
+
+
 def isolate(xml, expected, import_code):
     """Only accept raw edits that re-import as the precomputed single-deletion state."""
     root = ET.fromstring(xml)
@@ -103,6 +119,10 @@ def isolate(xml, expected, import_code):
         if len(items[owner]) != 1:
             continue
         item = items[owner][0]
+        # Restrict normalization to the edited item. Other items keep their original XML.
+        children = list(item)
+        if not inline_rolls(item):
+            continue
         original = item.text or ""
         used = set()
         for positions, text in candidate_edits(original, used):
@@ -128,3 +148,4 @@ def isolate(xml, expected, import_code):
                 del targets[key]
             used.update(positions)
             yield index, doc, data, positions
+        item[:] = children

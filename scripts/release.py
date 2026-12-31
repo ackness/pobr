@@ -128,7 +128,10 @@ def notes(value):
 def check_data_lock():
     lock = json.loads(Path("pipeline/data.lock.json").read_text(encoding="utf-8"))
     validate_lock = runpy.run_path(str(Path(__file__).with_name("prepare-data.py")))["validate_lock"]
-    return validate_lock(lock)
+    tag = validate_lock(lock)
+    patch = runpy.run_path(str(Path(__file__).with_name("benchmark_library.py")))["PATCH"]
+    require(tag.startswith(f"data/{patch}-"), "Review the mechanism fixtures for the new runtime patch")
+    return tag
 
 
 def preflight():

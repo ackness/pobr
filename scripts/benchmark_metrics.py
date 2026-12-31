@@ -81,7 +81,8 @@ def annotate(row, source, item, stats, review):
         elif not numeric(matches[0].get("dps")) or matches[0]["dps"] < 0:
             row["dps_status"] = "invalid"
         else:
-            metric = "minion_dps" if row.get("saved_minion") else "combined_dps"
+            actor = row["pobr"].get("minion") if "pobr" in row else row.get("saved_minion")
+            metric = "minion_dps" if actor else "combined_dps"
             labels["site_dps"] = {metric: matches[0]["dps"]}
             row["dps_status"] = metric if row.get("skill_name_match") else "name_mismatch"
         if row.get("saved_minion"):
@@ -111,6 +112,8 @@ def comparable(row, group, metric):
         return False
     if metric in PANEL:
         return True
+    if metric == "combined_dps" and row["pob2"].get("combined_unit") == "average_damage":
+        return False
     if group in ("site_dps", "site_hit_dps") and not row.get("skill_name_match"):
         return False
     if group == "api_proxy" and row["native"]["skill"] != row["pobr"]["skill"]:
@@ -164,22 +167,28 @@ def agreement(rows, group):
     paired = defaultdict(list)
     factors = defaultdict(list)
     by_build = []
+    by_build_eligible = []
     eligible = defaultdict(list)
     for row in rows:
         hits = []
+        eligible_hits = []
         labels = targets(row, group)
         for metric, target in labels.items():
             counts[metric]["labels"] += 1
+            if metric == "combined_dps" and row.get("pob2", {}).get("combined_unit") == "average_damage":
+                counts[metric]["pob2_average_damage"] += 1
             predictions = [value(row, engine, metric) for engine in ENGINES]
             for engine, prediction in zip(ENGINES, predictions):
                 counts[metric][engine + "_available"] += numeric(prediction)
             if not comparable(row, group, metric):
                 continue
-            if metric in DAMAGE:
-                # Missing output cannot earn a hit, even for an observed zero.
-                eligible[metric].append([numeric(p) and error(metric, p, target)[1] for p in predictions])
-                for engine, prediction in zip(ENGINES, predictions):
-                    counts[metric][engine + "_unavailable"] += not numeric(prediction)
+            # Missing output cannot earn a hit, even for an observed zero or panel field.
+            pair_hits = [numeric(p) and error(metric, p, target)[1] for p in predictions]
+            eligible[metric].append(pair_hits)
+            eligible_hits.append(pair_hits)
+            for engine, prediction in zip(ENGINES, predictions):
+                counts[metric][engine + "_unavailable"] += not numeric(prediction)
+                if metric in DAMAGE:
                     counts[metric][engine + "_zero"] += numeric(prediction) and prediction == 0
             if not all(map(numeric, predictions)):
                 continue
@@ -191,9 +200,13 @@ def agreement(rows, group):
             hits.append([hit for _, hit in errors])
         if hits:
             by_build.append(tuple(map(fmean, zip(*hits))))
+        if eligible_hits:
+            by_build_eligible.append(tuple(map(fmean, zip(*eligible_hits))))
     result = {"fields": {}}
     if by_build:
         result["build_mean"] = paired_rates(by_build)
+    if by_build_eligible:
+        result["all_eligible_build_mean"] = paired_rates(by_build_eligible)
     for metric, totals in counts.items():
         field = result["fields"][metric] = dict(totals, n=len(paired[metric]))
         if eligible[metric]:
@@ -231,8 +244,13 @@ def speed(rows):
             if row["match"] != "matched" or row.get("failed"):
                 continue
             pair = [row[engine][key] for engine in ENGINES]
-            times.append(list(map(median, pair)) if key == "warm_ms" else pair)
-        result[key] = {engine: distribution(list(values)) for engine, values in zip(ENGINES, zip(*times))}
+            if key == "warm_ms":
+                if not all(pair):
+                    continue
+                pair = list(map(median, pair))
+            if all(numeric(t) and t > 0 for t in pair):
+                times.append(pair)
+        result[key] = {engine: distribution([t[i] for t in times]) for i, engine in enumerate(ENGINES)}
         result[key]["pob2_over_pobr"] = distribution([b / a for a, b in times])
         if times:
             data = result[key]
@@ -260,7 +278,7 @@ def native_summary(rows):
     summary = coverage(rows, "native")
     summary["first_ms"] = distribution([r["native"]["first_ms"] for r in results])
     summary["warm_ms"] = distribution([median(r["native"]["warm_ms"]) for r in results
-                                       if "warm_ms" in r["native"]])
+                                       if r["native"].get("warm_ms")])
     changes = Counter()
     rates = []
     dps_hits = []
@@ -270,7 +288,7 @@ def native_summary(rows):
         drift = False
         for key in PANEL:
             a, b = (value(row, k, key) for k in ("native", "pobr"))
-            if numeric(a) and numeric(b) and abs(a - b) > band(key, a):
+            if "pobr" in row and (numeric(a) != numeric(b) or (numeric(a) and numeric(b) and abs(a - b) > band(key, a))):
                 changes[key] += 1
                 drift = True
             target = row["labels"]["panel"].get(key)
@@ -304,9 +322,10 @@ def summarize(rows):
     for group in GROUPS:
         summary[group] = agreement(rows, group)
     # Keep label sources separate. The two site interpretations share observations.
-    panel = summary["panel"].get("build_mean")
-    if panel:
-        panel["pp_to_tie"] = max(0., -panel["delta_pp"])
+    for key in ("build_mean", "all_eligible_build_mean"):
+        panel = summary["panel"].get(key)
+        if panel:
+            panel["pp_to_tie"] = max(0., -panel["delta_pp"])
     if any("native" in row for row in rows):
         summary["native"] = native_summary(rows)
     return summary
