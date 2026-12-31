@@ -4,10 +4,9 @@ import { RealmSelector } from "../../components/shared/RealmSelector";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
+import { isValidLeagueName } from "../../engine/realm";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { buildOfficialTradeUrl, type TradeRealm } from "./tradeHelpers";
-
-export type TradeBlockReason = "trade.limit" | "trade.blocked";
 
 /**
  * Shared trade market state contract used by TradePage & TradeSlotSearch.
@@ -18,11 +17,9 @@ export interface TradeMarketState {
   league: string;
   leagues: readonly string[];
   loadingLeagues: boolean;
-  blocked: boolean;
-  realmError?: TranslationKey;
+  leagueNotice?: TranslationKey;
   setLeague: (league: string) => void;
   commitLeague: (realm?: TradeRealm, league?: string) => void;
-  markRealmBlocked: (realm: TradeRealm, reason: TradeBlockReason) => void;
   loadLeagues: () => Promise<void>;
 }
 
@@ -36,9 +33,8 @@ export function useDefaultTradeMarketState(): TradeMarketState {
     intl: [],
     cn: [],
   });
-  const [blockedByRealm, setBlockedByRealm] = useState<Partial<Record<TradeRealm, TradeBlockReason>>>({});
   const [loadingLeagues, setLoadingLeagues] = useState(false);
-  const [lookupError, setLookupError] = useState<TranslationKey>();
+  const [leagueNotice, setLeagueNotice] = useState<TranslationKey>();
   const pendingRef = useRef<AbortController | null>(null);
   const seqRef = useRef(0);
 
@@ -48,7 +44,7 @@ export function useDefaultTradeMarketState(): TradeMarketState {
     pendingRef.current = null;
     seqRef.current += 1;
     setLoadingLeagues(false);
-    setLookupError(undefined);
+    setLeagueNotice(undefined);
     setLeagueInput(activeLeagueRef.current);
   }, [realm, stageKey]);
 
@@ -65,6 +61,7 @@ export function useDefaultTradeMarketState(): TradeMarketState {
   const setLeague = useCallback(
     (next: string) => {
       setLeagueInput(next);
+      setLeagueNotice(undefined);
       // Persist immediately when selecting a known league from the datalist.
       if (leaguesByRealm[realm].includes(next)) {
         setRealmLeague(realm, next);
@@ -73,19 +70,14 @@ export function useDefaultTradeMarketState(): TradeMarketState {
     [realm, leaguesByRealm, setRealmLeague],
   );
 
-  const markRealmBlocked = useCallback((targetRealm: TradeRealm, reason: TradeBlockReason) => {
-    setBlockedByRealm((prev) => (prev[targetRealm] === reason ? prev : { ...prev, [targetRealm]: reason }));
-  }, []);
-
   const loadLeagues = useCallback(async () => {
-    if (blockedByRealm[realm]) return;
     pendingRef.current?.abort();
     const controller = new AbortController();
     pendingRef.current = controller;
     const seq = ++seqRef.current;
     const targetRealm = realm;
     setLoadingLeagues(true);
-    setLookupError(undefined);
+    setLeagueNotice(undefined);
     try {
       const response = await fetch(`/api/trade/leagues?realm=${targetRealm}`, {
         signal: controller.signal,
@@ -94,18 +86,14 @@ export function useDefaultTradeMarketState(): TradeMarketState {
       });
       if (seq !== seqRef.current || controller.signal.aborted) return;
       if (!response.ok) {
-        if (response.status === 429) {
-          markRealmBlocked(targetRealm, "trade.limit");
-        } else if (response.status === 403) {
-          markRealmBlocked(targetRealm, "trade.blocked");
-        } else {
-          setLookupError("trade.error");
-        }
+        setLeagueNotice("tradePage.leaguesFallbackHint");
         return;
       }
-      const data = (await response.json()) as { leagues?: string[] };
+      const data = (await response.json()) as { leagues?: unknown[] };
       if (seq !== seqRef.current || controller.signal.aborted) return;
-      const nextLeagues = Array.isArray(data.leagues) ? data.leagues : [];
+      const nextLeagues = Array.isArray(data.leagues)
+        ? data.leagues.filter((item): item is string => isValidLeagueName(item))
+        : [];
       setLeaguesByRealm((prev) => ({ ...prev, [targetRealm]: nextLeagues }));
       if (!leagueInput.trim() && nextLeagues[0]) {
         setLeagueInput(nextLeagues[0]);
@@ -113,24 +101,21 @@ export function useDefaultTradeMarketState(): TradeMarketState {
       }
     } catch (err) {
       if (seq === seqRef.current && (err as { name?: string })?.name !== "AbortError") {
-        setLookupError("trade.error");
+        setLeagueNotice("tradePage.leaguesFallbackHint");
       }
     } finally {
       if (seq === seqRef.current) setLoadingLeagues(false);
     }
-  }, [realm, leagueInput, blockedByRealm, markRealmBlocked, setRealmLeague]);
+  }, [realm, leagueInput, setRealmLeague]);
 
-  const blockedReason = blockedByRealm[realm];
   return {
     realm,
     league: leagueInput,
     leagues: leaguesByRealm[realm],
     loadingLeagues,
-    blocked: Boolean(blockedReason),
-    realmError: blockedReason ?? lookupError,
+    leagueNotice,
     setLeague,
     commitLeague,
-    markRealmBlocked,
     loadLeagues,
   };
 }
@@ -169,7 +154,7 @@ export function TradeRealmBar({
           <Button
             variant="outline"
             className="shrink-0 whitespace-nowrap"
-            disabled={market.loadingLeagues || market.blocked}
+            disabled={market.loadingLeagues}
             onClick={() => void market.loadLeagues()}
           >
             <RefreshCwIcon
@@ -182,16 +167,16 @@ export function TradeRealmBar({
         <a
           href={marketUrl}
           target="_blank"
-          rel="noreferrer"
+          rel="noreferrer noopener"
           className="order-2 @5xl:order-3 ml-auto inline-flex items-center gap-1 h-[var(--control-h)] text-primary hover:underline font-medium whitespace-nowrap shrink-0"
         >
           {t("trade.open")}
           <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
         </a>
       </div>
-      {market.realmError && (
-        <p role="alert" className="text-negative">
-          {t(market.realmError)}
+      {market.leagueNotice && (
+        <p role="status" className="text-[0.6875rem] text-muted">
+          {t(market.leagueNotice)}
         </p>
       )}
     </div>

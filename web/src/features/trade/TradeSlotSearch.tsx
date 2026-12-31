@@ -4,7 +4,6 @@ import {
   CheckIcon,
   CopyIcon,
   ExternalLinkIcon,
-  LoaderCircleIcon,
   XIcon,
 } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
@@ -124,7 +123,7 @@ export function TradeSlotSearch({
   onToggleJewelMode: (jewel: boolean) => void;
   goals: CharacterGoals;
   onChangeGoals: (next: CharacterGoals) => void;
-  onSearchUrl: (url: string) => void;
+  onSearchUrl?: (url: string) => void;
 }) {
   const { t, locale } = useI18n();
   const engine = useBuild();
@@ -171,11 +170,7 @@ export function TradeSlotSearch({
   const [rawJson, setRawJson] = useState("");
   const [jsonError, setJsonError] = useState(false);
   const [entries, setEntries] = useState<Candidate[] | null>(null);
-  const [marketTotal, setMarketTotal] = useState<number | null>(null);
-  const [searchError, setSearchError] = useState<TranslationKey>();
-  const [searching, setSearching] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [searchUrl, setSearchUrl] = useState("");
   const [realmResetNotice, setRealmResetNotice] = useState(false);
   const [weightMetric, setWeightMetric] = useState<WeightTargetMetric>("combined_dps");
   const [weightEnabled, setWeightEnabled] = useState(false);
@@ -188,8 +183,6 @@ export function TradeSlotSearch({
     conquerorId: 1,
     seed: "",
   });
-  const searchAbortRef = useRef<AbortController | null>(null);
-  const searchSeqRef = useRef(0);
   const weightAbortRef = useRef<AbortController | null>(null);
   const weightSeqRef = useRef(0);
   const prevMarketKeyRef = useRef(`${market.realm}:${market.league}`);
@@ -198,7 +191,7 @@ export function TradeSlotSearch({
   const skipNextLocalClearRef = useRef(false);
   const categoryFiltersRef = useRef(categoryFilters);
   categoryFiltersRef.current = categoryFilters;
-  hadPriorSearchRef.current = entries !== null || Boolean(searchUrl) || searching;
+  hadPriorSearchRef.current = entries !== null;
 
   useEffect(() => {
     let active = true;
@@ -274,22 +267,13 @@ export function TradeSlotSearch({
     const key = `${market.realm}:${market.league}`;
     if (prevMarketKeyRef.current === key) return;
     prevMarketKeyRef.current = key;
-    searchAbortRef.current?.abort();
-    searchAbortRef.current = null;
-    searchSeqRef.current += 1;
     const cleared = hadPriorSearchRef.current;
-    setSearching(false);
     setEntries(null);
-    setMarketTotal(null);
-    setSearchUrl("");
-    onSearchUrl("");
-    setSearchError(undefined);
     setRealmResetNotice(cleared);
-  }, [market.realm, market.league, onSearchUrl]);
+  }, [market.realm, market.league]);
 
   useEffect(
     () => () => {
-      searchAbortRef.current?.abort();
       weightAbortRef.current?.abort();
     },
     [],
@@ -448,12 +432,8 @@ export function TradeSlotSearch({
     } else {
       setWeightEnabled(false);
     }
-    // Clear previous market results so the recipient fetches fresh prices on their active market.
+    // Clear previous pasted listings so the recipient compares fresh items on their active market.
     setEntries(null);
-    setMarketTotal(null);
-    setSearchUrl("");
-    onSearchUrl("");
-    setSearchError(undefined);
     setAppliedBanner({
       searchName: search.name,
       originRealm: applied.originRealm,
@@ -481,76 +461,6 @@ export function TradeSlotSearch({
       // Ignore abort / transient engine eval errors.
     } finally {
       if (seq === weightSeqRef.current) setWeightComputing(false);
-    }
-  }
-
-  async function runMarketSearch() {
-    const trimmedLeague = market.league.trim();
-    if (!trimmedLeague || !category || market.blocked || timelessSeedInvalid) return;
-    searchAbortRef.current?.abort();
-    const controller = new AbortController();
-    searchAbortRef.current = controller;
-    const seq = ++searchSeqRef.current;
-    const targetRealm = market.realm;
-    market.commitLeague(targetRealm, trimmedLeague);
-    setSearching(true);
-    setSearchError(undefined);
-    setRealmResetNotice(false);
-    setSortCurrency("");
-    try {
-      const sumToBeatNum = sumToBeatInput.trim() ? Number(sumToBeatInput) : undefined;
-      const { statGroups, sort } = buildTradeStatGroups({
-        andStats: apiStats,
-        weightedRows: isJewelMode ? undefined : weightRows,
-        sumToBeat: sumToBeatNum,
-        useWeightedSum: !isJewelMode && weightEnabled,
-        timelessFilter,
-      });
-      const useGroups =
-        statGroups.some((g) => g.type !== "and") || Boolean(timelessFilter);
-      const payload = {
-        realm: targetRealm,
-        league: trimmedLeague,
-        category,
-        unique: uniqueOnly || Boolean(timelessFilter),
-        ...(useGroups ? { statGroups, sort } : { stats: apiStats }),
-        ...(categoryQuery.equipment ? { equipment: categoryQuery.equipment } : {}),
-        ...(categoryQuery.misc ? { misc: categoryQuery.misc } : {}),
-        price: maxPrice && Number(maxPrice) > 0 ? { max: Number(maxPrice), currency } : undefined,
-      };
-      const response = await fetch("/api/trade/search", {
-        signal: controller.signal,
-        method: "POST",
-        credentials: "omit",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      if (seq !== searchSeqRef.current || controller.signal.aborted) return;
-      if (!response.ok) {
-        if (response.status === 429) {
-          market.markRealmBlocked(targetRealm, "trade.limit");
-          setSearchError("trade.limit");
-        } else if (response.status === 403) {
-          market.markRealmBlocked(targetRealm, "trade.blocked");
-          setSearchError("trade.blocked");
-        } else {
-          setSearchError("trade.error");
-        }
-        return;
-      }
-      const data = (await response.json()) as { result?: unknown[]; url?: string; total?: number };
-      if (seq !== searchSeqRef.current || controller.signal.aborted) return;
-      const nextUrl = typeof data.url === "string" ? data.url : "";
-      setSearchUrl(nextUrl);
-      onSearchUrl(nextUrl);
-      setMarketTotal(typeof data.total === "number" ? data.total : null);
-      setEntries(data.result?.length ? parseTradeItems(JSON.stringify(data)) : []);
-    } catch (err) {
-      if (seq === searchSeqRef.current && (err as { name?: string })?.name !== "AbortError") {
-        setSearchError("trade.error");
-      }
-    } finally {
-      if (seq === searchSeqRef.current) setSearching(false);
     }
   }
 
@@ -648,12 +558,18 @@ export function TradeSlotSearch({
     maxPrice,
     currency,
   ]);
-  const effectiveMarketUrl = searchUrl || prefilledOfficialUrl;
+  useEffect(() => {
+    onSearchUrl?.(prefilledOfficialUrl);
+  }, [prefilledOfficialUrl, onSearchUrl]);
+
+  useEffect(() => () => onSearchUrl?.(""), [onSearchUrl]);
 
   async function handleCopyMarketLink() {
-    if (!effectiveMarketUrl) return;
+    const trimmedLeague = market.league.trim();
+    if (!trimmedLeague || !category || !prefilledOfficialUrl) return;
+    market.commitLeague(market.realm, trimmedLeague);
     try {
-      await navigator.clipboard.writeText(effectiveMarketUrl);
+      await navigator.clipboard.writeText(prefilledOfficialUrl);
       setCopiedLink(true);
       window.setTimeout(() => setCopiedLink(false), 1800);
     } catch {
@@ -962,32 +878,26 @@ export function TradeSlotSearch({
                   })}
                 </>
               )}
-              {marketTotal !== null && (
-                <Badge variant="outline" className="tabular-nums">
-                  {t("tradePage.marketTotal", { total: marketTotal })}
-                </Badge>
-              )}
             </div>
             {(() => {
-              const invalidPrice = !!maxPrice && Number(maxPrice) <= 0;
-              const disabledReason = market.blocked
-                ? t("tradePage.searchDisabledBlocked")
-                : !market.league.trim()
-                  ? t("tradePage.searchDisabledNoLeague")
-                  : timelessSeedInvalid
-                    ? t("tradePage.searchDisabledSeed")
-                    : invalidPrice
-                      ? t("tradePage.searchDisabledPrice")
-                      : null;
+              const invalidPrice = !!maxPrice && (!Number.isFinite(Number(maxPrice)) || Number(maxPrice) <= 0);
+              const disabledReason = !market.league.trim()
+                ? t("tradePage.searchDisabledNoLeague")
+                : timelessSeedInvalid
+                  ? t("tradePage.searchDisabledSeed")
+                  : invalidPrice
+                    ? t("tradePage.searchDisabledPrice")
+                    : null;
+              const canOpen = !disabledReason && Boolean(category);
               return (
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   {disabledReason && (
                     <span className="text-[0.6875rem] text-warning">{disabledReason}</span>
                   )}
                   <Button
-                    size="sm"
                     variant="outline"
-                    disabled={!market.league.trim() || !category || timelessSeedInvalid}
+                    disabled={!canOpen}
+                    title={disabledReason ?? undefined}
                     onClick={() => void handleCopyMarketLink()}
                   >
                     {copiedLink ? (
@@ -997,70 +907,76 @@ export function TradeSlotSearch({
                     )}
                     {t(copiedLink ? "tradePage.copiedMarketLink" : "tradePage.copyMarketLink")}
                   </Button>
-                  {market.league.trim() && category && !timelessSeedInvalid && (
+                  {canOpen ? (
                     <a
-                      href={effectiveMarketUrl}
+                      href={prefilledOfficialUrl}
                       target="_blank"
                       rel="noreferrer noopener"
-                      className="inline-flex items-center justify-center gap-1.5 h-[calc(var(--control-h)-0.25rem)] px-2.5 rounded-app-sm border border-border bg-surface text-xs font-medium text-fg-subtle hover:bg-surface-raised hover:text-fg transition-colors"
+                      onClick={() => market.commitLeague(market.realm, market.league)}
+                      className="inline-flex items-center justify-center gap-1.5 h-[var(--control-h)] px-3.5 rounded-app-sm bg-primary text-primary-fg border border-primary hover:bg-primary/90 shadow-[var(--shadow-sm)] text-xs font-medium whitespace-nowrap select-none transition-[transform,background-color,border-color,color,opacity] duration-140 ease-out active:scale-[0.98]"
                     >
                       <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
                       {t("tradePage.openPrefilledMarket")}
                     </a>
+                  ) : (
+                    <Button variant="primary" disabled title={disabledReason ?? undefined}>
+                      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+                      {t("tradePage.openPrefilledMarket")}
+                    </Button>
                   )}
-                  <Button
-                    variant="primary"
-                    title={disabledReason ?? undefined}
-                    disabled={searching || Boolean(disabledReason) || !category}
-                    onClick={() => void runMarketSearch()}
-                  >
-                    {searching && <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />}
-                    {t(searching ? "overview.loadingSample" : "trade.search")}
-                  </Button>
                 </div>
               );
             })()}
           </div>
+        </CardContent>
+      </Card>
 
-          {searchError && (
-            <div
-              role="alert"
-              className="rounded-app-sm border border-negative/35 bg-negative-bg/35 px-3.5 py-2.5 space-y-1.5 text-xs"
+      <Card>
+        <CardHeader>
+          <div>
+            <CardTitle>{t("tradePage.pasteSectionTitle")}</CardTitle>
+            <CardDescription>{t("tradePage.pasteSectionHint")}</CardDescription>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-2.5">
+          <Textarea
+            rows={3}
+            maxLength={1048577}
+            value={rawJson}
+            onValueChange={setRawJson}
+            placeholder={t("trade.paste")}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!rawJson.trim()}
+              onClick={() => {
+                try {
+                  setEntries(parseTradeItems(rawJson));
+                  setJsonError(false);
+                } catch {
+                  setEntries(null);
+                  setJsonError(true);
+                }
+              }}
             >
-              <p className="font-medium text-negative">{t(searchError)}</p>
-              {(searchError === "trade.blocked" || searchError === "trade.limit") && (
-                <p className="text-[0.6875rem] text-fg-subtle leading-relaxed">
-                  {t("tradePage.blockedFallbackGuide")}
-                </p>
-              )}
-            </div>
-          )}
-
-          <details className="border-t border-border/70 pt-4">
-            <summary className="cursor-pointer font-medium text-fg-subtle">{t("tradePage.advancedToggle")}</summary>
-            <div className="mt-2.5 space-y-2">
-              <Textarea rows={3} maxLength={1048577} value={rawJson} onValueChange={setRawJson} placeholder={t("trade.paste")} />
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={!rawJson.trim()}
-                  onClick={() => {
-                    try {
-                      setEntries(parseTradeItems(rawJson));
-                      setJsonError(false);
-                    } catch {
-                      setEntries(null);
-                      setJsonError(true);
-                    }
-                  }}
-                >
-                  {t(isJewelMode ? "trade.read" : "trade.compare")}
-                </Button>
-                {jsonError && <span role="alert" className="text-negative">{t("trade.invalid")}</span>}
-              </div>
-            </div>
-          </details>
+              {t(isJewelMode ? "trade.read" : "trade.compare")}
+            </Button>
+            {rawJson && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setRawJson("");
+                  setJsonError(false);
+                }}
+              >
+                {t("tradePage.pasteClear")}
+              </Button>
+            )}
+            {jsonError && <span role="alert" className="text-negative">{t("trade.invalid")}</span>}
+          </div>
         </CardContent>
       </Card>
 
@@ -1080,7 +996,7 @@ export function TradeSlotSearch({
           evalError={evaluated.error}
           equippedBySlot={equippedBySlot}
           vaultItems={vaultItems}
-          marketUrl={effectiveMarketUrl}
+          marketUrl={prefilledOfficialUrl}
           localConditions={localConditions}
           onSaveItem={(item) => upsertVaultItem({ ...item, id: createEntryId("itm") })}
           onEquipSlot={(slot, decoded, storedId) => {

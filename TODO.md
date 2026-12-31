@@ -82,6 +82,7 @@ never become a request for 75% fire resistance on the ring itself.
 - [x] Save, rename, duplicate and share searches with realm, league, currency and filters. Let a recipient reuse the criteria on their own market. Rebuild the query from supported filters, flag unmapped ones and fetch fresh prices. Keep seller and character data private.
 - [x] Sort by gain, price or gain per unit of the same currency. Show unpriced items separately. Do not mix economies or assume an exchange rate. Label the size of the sample being ranked.
 - [x] On HTTP 403, 429 or a challenge, stop requests and keep the query editable for manual use. Preserve anonymous access, fixed hosts, bounded responses and pasted-item comparison.
+- [ ] Explore an optional, opt-in **local-browser-only session cookie** setting for authenticated Trade search. Any session credential (`POESESSID` or equivalent) must remain strictly inside the player's local browser (never transmitted to, logged by, or stored on shared PoBR servers), with explicit security and privacy boundaries plus one-click revocation.
 
 ## Radius jewels
 

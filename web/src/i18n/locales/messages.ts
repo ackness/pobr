@@ -677,7 +677,6 @@ export const messages = {
   "trade.chaos": ["Chaos Orb", "混沌石", "混沌石"],
   "trade.filters": ["Minimum stat values", "词缀最低值", "詞綴最低值"],
   "trade.min": ["Any", "不限", "不限"],
-  "trade.search": ["Search up to 10 listings", "搜索前 10 件", "搜尋前 10 件"],
   "trade.open": ["View on official trade site", "前往官方市集", "前往官方市集"],
   "trade.paste": [
     "Paste item or trade result JSON, up to 30 items",
@@ -692,21 +691,6 @@ export const messages = {
     "請貼上含物品詳情的有效資料，限 1 至 30 件，最多 1 MB。",
   ],
   "trade.empty": ["No listings found.", "没有匹配的在售物品。", "沒有符合的販售物品。"],
-  "trade.error": [
-    "Trade unavailable. Check the league or paste results above.",
-    "市集暂不可用。请检查赛季名称，或在上方粘贴结果。",
-    "市集暫時無法使用。請檢查聯盟名稱，或在上方貼上結果。",
-  ],
-  "trade.limit": [
-    "Trade rate limit reached. Requests stopped. You can still paste results.",
-    "已触发市集限流，已停止请求。仍可粘贴结果。",
-    "已達市集請求上限，已停止請求。仍可貼上結果。",
-  ],
-  "trade.blocked": [
-    "Trade requires verification. Requests stopped. Paste results from the official site.",
-    "市集要求验证，已停止请求。请粘贴官方市集结果。",
-    "市集要求驗證，已停止請求。請貼上官方市集結果。",
-  ],
   "trade.attack": ["Attack speed %", "攻击速度 %", "攻擊速度 %"],
   "trade.cast": ["Cast speed %", "施法速度 %", "施法速度 %"],
   "trade.crit": ["Critical damage bonus %", "暴击伤害加成 %", "暴擊傷害加成 %"],
@@ -3543,7 +3527,6 @@ export const messages = {
   "tradePage.removeFilter": ["Remove filter", "移除筛选", "移除篩選"],
   "tradePage.proposedFilters": ["Proposed filters before search", "本次搜索将发送的筛选条件", "本次搜尋將發送的篩選條件"],
   "tradePage.proposedNone": ["No stat minimums active — searching by category and price only.", "未启用词缀下限，将仅按类别与价格搜索。", "未啟用詞綴下限，將僅依類別與價格搜尋。"],
-  "tradePage.advancedToggle": ["Advanced & Trade JSON paste", "高级选项与市集 JSON 粘贴", "進階選項與市集 JSON 貼上"],
   "tradePage.sortBy": ["Sort results", "结果排序", "結果排序"],
   "tradePage.sortDps": ["DPS gain", "按 DPS 提升", "依 DPS 提升"],
   "tradePage.sortEhp": ["EHP gain", "按 EHP 提升", "依 EHP 提升"],
@@ -3984,7 +3967,6 @@ export const messages = {
     "永恆珠寶的天賦改寫暫未計入 DPS 模擬；類型、征服者、種子、征服詞綴與影響範圍已完整保留。",
   ],
   "tradePage.catalogLoaded": ["Full Trade2 catalog active", "已载入完整市集词缀目录", "已載入完整市集詞綴目錄"],
-  "tradePage.marketTotal": ["{total} listings on Trade", "市集共找到 {total} 件", "市集共找到 {total} 件"],
   "history.title": ["History Timeline", "历史时间轴", "歷史時間軸"],
   "history.description": [
     "Click any snapshot to jump directly without losing redo steps.",
@@ -4130,11 +4112,6 @@ export const messages = {
     "请先在上方加载或填写赛季",
     "請先在上方載入或填寫賽季",
   ],
-  "tradePage.searchDisabledBlocked": [
-    "Market temporarily rate-limited; use paste below",
-    "市集暂时限流，可使用下方粘贴对比",
-    "市集暫時限流，可使用下方貼上對比",
-  ],
   "tradePage.searchDisabledSeed": [
     "Enter a valid Timeless seed or leave blank",
     "请填写有效的永恒珠宝种子号或留空",
@@ -4148,11 +4125,6 @@ export const messages = {
   "tradePage.copyMarketLink": ["Copy market link", "复制市集链接", "複製市集連結"],
   "tradePage.copiedMarketLink": ["Link copied", "已复制链接", "已複製連結"],
   "tradePage.openPrefilledMarket": ["Open in Trade", "打开官方市集", "開啟官方市集"],
-  "tradePage.blockedFallbackGuide": [
-    "The official market requested login or anti-bot verification for anonymous proxy queries. Click “Open in Trade” or “Copy market link” above (all filters are prefilled) to browse in your signed-in browser, then paste items or JSON below.",
-    "官方市集对匿名代理触发了登录或人机验证，无法直接代查（国服市集通常需在官网登录）。点击上方「打开官方市集」或「复制市集链接」（已自动预填所有筛选条件）在已登录浏览器中搜索，再用油猴脚本一键复制并粘贴到下方对比。",
-    "官方市集對匿名代理觸發了登入或人機驗證，無法直接代查。點擊上方「開啟官方市集」或「複製市集連結」（已自動預填所有篩選條件）在已登入瀏覽器中搜尋，再用油猴腳本一鍵複製並貼到下方對比。",
-  ],
 
   "tradePage.sortGain": ["Gain", "收益优先", "收益優先"],
   "tradePage.sortPriceLowest": ["Price (lowest)", "价格最低", "價格最低"],
@@ -4952,6 +4924,24 @@ export const messages = {
     "找不到符合「{query}」的構築或階段。",
   ],
   "compare.pickerStageCount": ["{count} stages", "{count} 个阶段", "{count} 個階段"],
+
+  // Trade direct links
+  "tradePage.leaguesFallbackHint": [
+    "Could not load leagues automatically — enter your league name above to open or copy prefilled Trade links.",
+    "未能自动获取赛季列表，请在上方手动输入赛季名称，仍可直接打开或复制预填市集链接。",
+    "未能自動取得聯盟列表，請在上方手動輸入聯盟名稱，仍可直接開啟或複製預填市集連結。",
+  ],
+  "tradePage.pasteSectionTitle": [
+    "Paste listings or JSON to compare",
+    "粘贴市集物品或 JSON 进行对比",
+    "貼上市集物品或 JSON 進行比較",
+  ],
+  "tradePage.pasteSectionHint": [
+    "Open the prefilled Trade search in your signed-in browser, copy listings with the built-in Tampermonkey copy userscript (or raw item text / Trade JSON), and paste below to compare.",
+    "在已登录浏览器中打开预填的官方市集链接，使用内置的油猴一键复制脚本（或市集 JSON / 装备文本）复制物品后粘贴到下方对比。",
+    "在已登入瀏覽器中開啟預填的官方市集連結，使用內建的油猴一鍵複製腳本（或市集 JSON / 裝備文字）複製物品後貼到下方比較。",
+  ],
+  "tradePage.pasteClear": ["Clear", "清空", "清空"],
 } satisfies Record<string, [english: string, simplified: string, traditional: string]>;
 
 export type TranslationKey = keyof typeof messages;
