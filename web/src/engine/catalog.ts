@@ -212,10 +212,14 @@ function names(lang: Locale) {
 
 const namePacks = { en: names("en"), "zh-CN": names("zh-CN"), "zh-TW": names("zh-TW") };
 
+export function loadLocalePackSingle(lang: Locale): Promise<LocaleNameMaps[Locale]> {
+  return namePacks[lang]().then((pack) => pack ?? {});
+}
+
 export async function loadLocaleNames(locale: Locale): Promise<LocaleNameMaps> {
   const result: LocaleNameMaps = { en: {}, "zh-TW": {}, "zh-CN": {} };
   await Promise.all(localeFallbackOrder(locale).map(async (lang) => {
-    result[lang] = await namePacks[lang]() ?? {};
+    result[lang] = await loadLocalePackSingle(lang);
   }));
   return result;
 }

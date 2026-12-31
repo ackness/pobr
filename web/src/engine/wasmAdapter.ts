@@ -27,6 +27,7 @@ export class WasmEngineAdapter implements EngineAdapter {
     { resolve: (value: unknown) => void; reject: (err: Error) => void }
   >();
   private readonly skillDetailCache = new Map<string, Promise<SkillDetailReport>>();
+  private readonly skillDetailResolved = new Map<string, SkillDetailReport>();
 
   private ensureWorker(): Worker {
     if (this.worker) return this.worker;
@@ -131,6 +132,21 @@ export class WasmEngineAdapter implements EngineAdapter {
     signal,
   ) => this.call({ op: "searchCatalog", kind, query, locale }, signal);
 
+  peekSkillDetail: NonNullable<EngineAdapter["peekSkillDetail"]> = (
+    effectId,
+    setIndex = 0,
+    levels = [],
+  ) => {
+    const cached = this.skillDetailResolved.get(`${effectId}|${setIndex}`);
+    if (!cached) return null;
+    if (!levels.length) return cached;
+    const wanted = new Set(levels);
+    return {
+      ...cached,
+      levels: cached.levels.filter((row) => wanted.has(row.level)),
+    };
+  };
+
   skillDetail: NonNullable<EngineAdapter["skillDetail"]> = (
     effectId,
     setIndex = 0,
@@ -142,6 +158,16 @@ export class WasmEngineAdapter implements EngineAdapter {
       return Promise.reject(new DOMException("Aborted", "AbortError"));
     }
     const cacheKey = `${effectId}|${setIndex}`;
+    const slice = (report: SkillDetailReport): SkillDetailReport => {
+      if (!levels.length) return report;
+      const wanted = new Set(levels);
+      return {
+        ...report,
+        levels: report.levels.filter((row) => wanted.has(row.level)),
+      };
+    };
+    const resolved = this.skillDetailResolved.get(cacheKey);
+    if (resolved) return Promise.resolve(slice(resolved));
     let fullPromise = this.skillDetailCache.get(cacheKey);
     if (!fullPromise) {
       // Request all levels once and deduplicate concurrent Spirit + GemDetailCard calls.
@@ -151,20 +177,17 @@ export class WasmEngineAdapter implements EngineAdapter {
         setIndex,
         levels: [],
         locale,
-      }).catch((err) => {
-        this.skillDetailCache.delete(cacheKey);
-        throw err;
-      });
+      })
+        .then((report) => {
+          this.skillDetailResolved.set(cacheKey, report);
+          return report;
+        })
+        .catch((err) => {
+          this.skillDetailCache.delete(cacheKey);
+          throw err;
+        });
       this.skillDetailCache.set(cacheKey, fullPromise);
     }
-    const slice = (report: SkillDetailReport): SkillDetailReport => {
-      if (!levels.length) return report;
-      const wanted = new Set(levels);
-      return {
-        ...report,
-        levels: report.levels.filter((row) => wanted.has(row.level)),
-      };
-    };
     if (!signal) return fullPromise.then(slice);
     return new Promise<SkillDetailReport>((resolve, reject) => {
       const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
@@ -206,6 +229,7 @@ export class WasmEngineAdapter implements EngineAdapter {
     this.worker?.terminate();
     this.worker = null;
     this.skillDetailCache.clear();
+    this.skillDetailResolved.clear();
     for (const entry of this.pending.values()) entry.reject(error);
     this.pending.clear();
   }

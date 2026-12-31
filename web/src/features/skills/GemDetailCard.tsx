@@ -102,6 +102,7 @@ function ScalingTable({
 }) {
   const { t, locale } = useI18n();
   const { statDescriptions } = useBuild();
+  const [open, setOpen] = useState(false);
 
   const columns = useMemo(() => {
     const hasCost = levels.some(
@@ -124,7 +125,10 @@ function ScalingTable({
   }, [levels]);
 
   return (
-    <details className="group border-t border-border/60 pt-2">
+    <details
+      className="group border-t border-border/60 pt-2"
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
       <summary className="flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none list-none text-[0.6875rem] font-semibold text-muted hover:text-fg transition-colors [&::-webkit-details-marker]:hidden">
         <span className="inline-flex items-center gap-1">
           <ChevronRightIcon
@@ -138,85 +142,87 @@ function ScalingTable({
         </span>
       </summary>
 
-      <div className="mt-2 space-y-2">
-        <div className="flex justify-end">
-          <Button size="sm" variant="ghost" disabled={pending} onClick={onToggleAllLevels}>
-            {t(showAllLevels ? "skills.detailsKeyLevels" : "skills.detailsAllLevels")}
-          </Button>
-        </div>
+      {open && (
+        <div className="mt-2 space-y-2">
+          <div className="flex justify-end">
+            <Button size="sm" variant="ghost" disabled={pending} onClick={onToggleAllLevels}>
+              {t(showAllLevels ? "skills.detailsKeyLevels" : "skills.detailsAllLevels")}
+            </Button>
+          </div>
 
-        <div className="max-h-64 overflow-auto rounded-app-sm border border-border">
-          <table className="w-full border-collapse text-[0.6875rem] tabular-nums">
-            <thead className="sticky top-0 bg-surface-raised text-muted">
-              <tr className="border-b border-border text-left">
-                <th className="py-1.5 px-2 font-medium">{t("skills.detailsColLv")}</th>
-                {columns.hasCost && (
-                  <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCost")}</th>
-                )}
-                {columns.hasMult && (
-                  <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColMult")}</th>
-                )}
-                {columns.hasCrit && (
-                  <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCrit")}</th>
-                )}
-                <th className="py-1.5 px-2 font-medium">{t("skills.detailsColEffects")}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/70 bg-surface">
-              {levels.map((row) => {
-                const isCurrent = row.level === currentLevel;
-                const levelStatIds = new Set((row.level_stats ?? []).map(([id]) => id));
-                // Merge constant_stats so multi-stat CSD tuples (e.g. skill_specific_stat_description_mode + level stat) resolve cleanly.
-                const merged = mergeWithBase(constantMap, row.level_stats ?? []);
-                const formatted = formatStatPairs(statDescriptions, merged, scope)
-                  .filter(
-                    (item) =>
-                      item.ids.some((id) => levelStatIds.has(id)) &&
-                      !item.ids.every((id) => HIDDEN_SENTINEL_STATS.has(id)) &&
-                      (item.text !== null || developerMode),
-                  )
-                  .map(
-                    (item) =>
-                      item.text ??
-                      item.ids.map((id, i) => formatFallbackStat(id, item.values[i]!)).join(", "),
-                  )
-                  .join(" · ");
-                const crit = rowCritPct(row);
-                return (
-                  <tr
-                    key={row.level}
-                    className={cn(
-                      isCurrent
-                        ? "bg-accent/55 font-semibold text-fg"
-                        : "hover:bg-surface-raised/50 text-fg-subtle",
-                    )}
-                  >
-                    <td className="py-1 px-2 font-mono whitespace-nowrap">Lv.{row.level}</td>
-                    {columns.hasCost && (
-                      <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                        {rowCostLabel(row, locale)}
-                      </td>
-                    )}
-                    {columns.hasMult && (
-                      <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                        {row.attack_multiplier != null
-                          ? `${Number((row.attack_multiplier * 100).toFixed(1))}%`
-                          : "—"}
-                      </td>
-                    )}
-                    {columns.hasCrit && (
-                      <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
-                        {crit != null ? `${Number(crit.toFixed(2))}%` : "—"}
-                      </td>
-                    )}
-                    <td className="py-1 px-2 leading-snug">{formatted || "—"}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="max-h-64 overflow-auto rounded-app-sm border border-border">
+            <table className="w-full border-collapse text-[0.6875rem] tabular-nums">
+              <thead className="sticky top-0 bg-surface-raised text-muted">
+                <tr className="border-b border-border text-left">
+                  <th className="py-1.5 px-2 font-medium">{t("skills.detailsColLv")}</th>
+                  {columns.hasCost && (
+                    <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCost")}</th>
+                  )}
+                  {columns.hasMult && (
+                    <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColMult")}</th>
+                  )}
+                  {columns.hasCrit && (
+                    <th className="py-1.5 px-2 font-medium text-right">{t("skills.detailsColCrit")}</th>
+                  )}
+                  <th className="py-1.5 px-2 font-medium">{t("skills.detailsColEffects")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border/70 bg-surface">
+                {levels.map((row) => {
+                  const isCurrent = row.level === currentLevel;
+                  const levelStatIds = new Set((row.level_stats ?? []).map(([id]) => id));
+                  // Merge constant_stats so multi-stat CSD tuples (e.g. skill_specific_stat_description_mode + level stat) resolve cleanly.
+                  const merged = mergeWithBase(constantMap, row.level_stats ?? []);
+                  const formatted = formatStatPairs(statDescriptions, merged, scope)
+                    .filter(
+                      (item) =>
+                        item.ids.some((id) => levelStatIds.has(id)) &&
+                        !item.ids.every((id) => HIDDEN_SENTINEL_STATS.has(id)) &&
+                        (item.text !== null || developerMode),
+                    )
+                    .map(
+                      (item) =>
+                        item.text ??
+                        item.ids.map((id, i) => formatFallbackStat(id, item.values[i]!)).join(", "),
+                    )
+                    .join(" · ");
+                  const crit = rowCritPct(row);
+                  return (
+                    <tr
+                      key={row.level}
+                      className={cn(
+                        isCurrent
+                          ? "bg-accent/55 font-semibold text-fg"
+                          : "hover:bg-surface-raised/50 text-fg-subtle",
+                      )}
+                    >
+                      <td className="py-1 px-2 font-mono whitespace-nowrap">Lv.{row.level}</td>
+                      {columns.hasCost && (
+                        <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                          {rowCostLabel(row, locale)}
+                        </td>
+                      )}
+                      {columns.hasMult && (
+                        <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                          {row.attack_multiplier != null
+                            ? `${Number((row.attack_multiplier * 100).toFixed(1))}%`
+                            : "—"}
+                        </td>
+                      )}
+                      {columns.hasCrit && (
+                        <td className="py-1 px-2 text-right font-mono whitespace-nowrap">
+                          {crit != null ? `${Number(crit.toFixed(2))}%` : "—"}
+                        </td>
+                      )}
+                      <td className="py-1 px-2 leading-snug">{formatted || "—"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         </div>
-      </div>
+      )}
     </details>
   );
 }
@@ -245,12 +251,19 @@ export function GemDetailCard({
     () => buildLevelList(currentLevel, showAllLevels),
     [currentLevel, showAllLevels],
   );
+  const cachedDetail = useMemo(
+    () => adapter.peekSkillDetail?.(effectId, setIndex, levels) ?? null,
+    [adapter, effectId, setIndex, levels],
+  );
   const request = useMemo(() => {
-    if (!adapter.skillDetail) return null;
+    if (!adapter.skillDetail || cachedDetail) return null;
     return (signal: AbortSignal) =>
       adapter.skillDetail!(effectId, setIndex, levels, locale, signal);
-  }, [adapter, effectId, setIndex, levels, locale]);
-  const { data: detail, pending, error } = useAnalysis(request);
+  }, [adapter, cachedDetail, effectId, setIndex, levels, locale]);
+  const analysis = useAnalysis(request);
+  const detail = cachedDetail ?? analysis.data;
+  const pending = !cachedDetail && analysis.pending;
+  const error = cachedDetail ? null : analysis.error;
 
   const scope = useMemo<SkillDescriptionScope>(
     () => ({ activeId: detail?.active_id ?? entry?.active_id ?? effectId, statSetIndex: setIndex }),

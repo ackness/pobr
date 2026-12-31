@@ -16,7 +16,7 @@ import {
   forClass,
   loadCraftMods,
   loadDisplayPacks,
-  loadLocaleNames,
+  loadLocalePackSingle,
   loadSocketables,
   loadUiCatalog,
   localeFallbackOrder,
@@ -72,9 +72,16 @@ export function useCatalog(
   /* ── Localization helpers ── */
   useEffect(() => {
     let alive = true;
-    void Promise.all([loadLocaleNames(locale), loadDisplayPacks(locale, crossLocale)]).then(([names, displays]) => {
+    // Load active locale + English fallback progressively (avoid fetching 5.4 MB zh-TW pack when in zh-CN).
+    const needed: Locale[] = locale === "en" ? ["en"] : [locale, "en"];
+    for (const lang of needed) {
+      void loadLocalePackSingle(lang).then((pack) => {
+        if (!alive) return;
+        setLocaleNames((prev) => (prev[lang] === pack ? prev : { ...prev, [lang]: pack }));
+      });
+    }
+    void loadDisplayPacks(locale, crossLocale).then((displays) => {
       if (!alive) return;
-      setLocaleNames(names);
       setDisplayPacks(displays);
       registerArtLocaleEntries(displays["zh-CN"]?.entries, "zh-CN");
       registerArtLocaleEntries(displays["zh-TW"]?.entries, "zh-TW");
