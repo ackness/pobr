@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { Button as Action } from "@ui-sdk/react/button";
 import {
+  AlertTriangleIcon,
   ArrowRightIcon,
+  ClipboardListIcon,
   CopyIcon,
   DownloadIcon,
   FileUpIcon,
+  LayersIcon,
   PencilIcon,
   PlusIcon,
   Trash2Icon,
   UploadIcon,
+  XIcon,
 } from "lucide-react";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { ConfirmDialog } from "../../components/ui/ConfirmDialog";
 import { boundedNumberProps, Input, NativeSelect, Textarea } from "../../components/ui/Field";
@@ -26,9 +31,23 @@ import {
   type WorkspaceState,
 } from "../../engine/workspaceStore";
 import { BuildCardGrid } from "./BuildCardGrid";
+import { BuildChecklistDialog } from "./BuildChecklistDialog";
 import { CliHandoffDialog } from "./CliHandoffDialog";
+import {
+  categorizePlannerExportWarnings,
+  type ExportOmissionCategory,
+} from "./plannerPreview";
 import { RefreshPreviewDialog, type PendingRefreshImport } from "./RefreshPreviewDialog";
-import { useI18n } from "../../i18n";
+import { useI18n, type TranslationKey } from "../../i18n";
+
+const OMISSION_CAT_KEYS: Record<ExportOmissionCategory, TranslationKey> = {
+  passive_variants: "planner.omissionCatVariants",
+  passives: "planner.omissionCatPassives",
+  gem_corruption: "planner.omissionCatGemCorruption",
+  weapon_masks: "planner.omissionCatWeaponMasks",
+  skills: "planner.omissionCatSkills",
+  items: "planner.omissionCatItems",
+};
 
 const characterSteps = [
   ["skills", "overview.guideStepSkill"],
@@ -107,6 +126,8 @@ export function BuildPage() {
   const [importError, setImportError] = useState("");
   const [pendingRefresh, setPendingRefresh] = useState<PendingRefreshImport | null>(null);
   const [refreshError, setRefreshError] = useState("");
+  const [checklistDialog, setChecklistDialog] = useState<"preview" | "checklist" | null>(null);
+  const [exportWarnings, setExportWarnings] = useState<string[]>([]);
   const importFilePicker = useRef<HTMLInputElement>(null);
   const importSeqRef = useRef(0);
   const stageKeyRef = useRef(stageKey);
@@ -116,6 +137,7 @@ export function BuildPage() {
   useEffect(() => {
     setPendingRefresh(null);
     setRefreshError("");
+    setExportWarnings([]);
   }, [stageKey]);
 
   const displayStageName = (name: string) =>
@@ -184,6 +206,7 @@ export function BuildPage() {
       } else {
         const { json, warnings } = await exportPlannerFile();
         downloadJson(json, `${filename}.build`);
+        setExportWarnings(warnings);
         if (warnings.length) notify(t("library.omitted", { entries: warnings.join(", ") }), "info");
       }
     } catch (err) {
@@ -300,6 +323,14 @@ export function BuildPage() {
             <DownloadIcon className="size-3.5" aria-hidden="true" />
             {t("library.exportPlanner")}
           </Button>
+          <Button size="sm" variant="outline" onClick={() => setChecklistDialog("preview")}>
+            <LayersIcon className="size-3.5" aria-hidden="true" />
+            {t("planner.previewBtn")}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => setChecklistDialog("checklist")}>
+            <ClipboardListIcon className="size-3.5" aria-hidden="true" />
+            {t("planner.checklistBtn")}
+          </Button>
           <CliHandoffDialog filename={filename} />
           {developerMode && (
             <Button size="sm" onClick={() => downloadJson(JSON.stringify(build, null, 2), `${filename}.json`)}>
@@ -320,6 +351,49 @@ export function BuildPage() {
           </Button>
         </div>
       </PanelHeader>
+
+      {exportWarnings.length > 0 && (
+        <section
+          role="status"
+          className="rounded-app border border-warning/40 bg-warning-bg/25 p-3.5 space-y-2.5 text-xs"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0">
+              <AlertTriangleIcon className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <h2 className="font-semibold text-fg">
+                  {t("planner.omissionTitle", { count: exportWarnings.length })}
+                </h2>
+                <p className="text-muted">{t("planner.omissionDesc")}</p>
+              </div>
+            </div>
+            <Button
+              size="icon"
+              variant="ghost"
+              aria-label={t("planner.omissionDismiss")}
+              onClick={() => setExportWarnings([])}
+            >
+              <XIcon className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+            {categorizePlannerExportWarnings(exportWarnings).map((group) => (
+              <div
+                key={group.category}
+                className="rounded-app-sm border border-border/80 bg-surface p-2 space-y-1"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-fg">{t(OMISSION_CAT_KEYS[group.category])}</span>
+                  <Badge variant="outline" className="tabular-nums">{group.entries.length}</Badge>
+                </div>
+                <p className="text-[0.6875rem] text-muted wrap-anywhere">
+                  {group.entries.join(", ")}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Primary BD Card Library showcase */}
       <section className="surface-card p-[var(--space-panel)] space-y-4">
@@ -605,6 +679,13 @@ export function BuildPage() {
           setPendingRefresh(null);
           setRefreshError("");
         }}
+      />
+
+      <BuildChecklistDialog
+        open={checklistDialog !== null}
+        initialTab={checklistDialog ?? "preview"}
+        filename={filename}
+        onOpenChange={(next) => !next && setChecklistDialog(null)}
       />
     </div>
   );
