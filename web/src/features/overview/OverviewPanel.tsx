@@ -14,6 +14,7 @@ import { BrandMark } from "../../components/shared/BrandMark";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { useBuild, type RouteParams, type WorkbenchRoute } from "../../engine/BuildProvider";
+import { localizeStageName } from "../../engine/catalog";
 import { coverageCounts, coverageTone, formatCoverageLabel } from "../../engine/coverage";
 import { heroDamageMetric } from "../../engine/presets";
 import { sourceToRoute } from "../../engine/routes";
@@ -352,7 +353,7 @@ export function OverviewPanel() {
   }
 
   const name = ascendancyName || build.class_name || "Warrior";
-  const stage = activeStageName.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index }));
+  const stage = localizeStageName(activeStageName, (index) => t("library.stageIndex", { index }));
   const metrics = report?.metrics ?? {};
   const hero = heroDamageMetric(report);
   const skill = main ? localizeSkill(main) : "—";

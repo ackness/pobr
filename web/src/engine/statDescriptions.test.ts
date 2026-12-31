@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  formatDecodedModLine,
   formatStat,
   formatStatGroup,
   formatStatPairs,
@@ -234,5 +235,124 @@ describe("statDescriptions CSD formatter", () => {
       [null, false, 1, undefined, undefined],
       ["raw text line", true, 1, "unmatched_item_line", "unsupported"],
     ]);
+  });
+
+  test("formatDecodedModLine renders canonical stat_id slots via active CSD and handles local/global ambiguity", () => {
+    const enCsd = indexStatDescriptions({
+      csd: [
+        {
+          ids: ["base_maximum_life"],
+          branches: [{ conditions: ["#"], template: "{0:+d} to maximum Life" }],
+        },
+        {
+          ids: ["attack_minimum_added_fire_damage", "attack_maximum_added_fire_damage"],
+          branches: [{ conditions: ["#", "#"], template: "Adds {0} to {1} [Fire] damage to [Attack|Attacks]" }],
+        },
+        {
+          ids: ["local_armour_+%"],
+          branches: [{ conditions: ["1|#"], template: "{0}% increased Armour" }],
+        },
+        {
+          ids: ["global_armour_+%"],
+          branches: [{ conditions: ["1|#"], template: "{0}% increased Armour" }],
+        },
+        {
+          ids: ["local_crit_chance_+%"],
+          branches: [{ conditions: ["1|#"], template: "{0}% increased Critical Hit Chance (Local)" }],
+        },
+        {
+          ids: ["global_crit_chance_+%"],
+          branches: [{ conditions: ["1|#"], template: "{0}% increased Critical Hit Chance" }],
+        },
+      ],
+    })!;
+
+    // Single-stat resolved line
+    expect(
+      formatDecodedModLine(
+        {
+          status: "resolved",
+          stat_ids: ["base_maximum_life"],
+          slots: [{ stat_id: "base_maximum_life", value: 78, is_local: false }],
+          template: "",
+          any_local: false,
+        },
+        [enCsd],
+        "jewellery",
+      ),
+    ).toBe("+78 to maximum Life");
+
+    // Multi-stat resolved line (min + max added damage)
+    expect(
+      formatDecodedModLine(
+        {
+          status: "resolved",
+          stat_ids: ["attack_minimum_added_fire_damage", "attack_maximum_added_fire_damage"],
+          slots: [
+            { stat_id: "attack_minimum_added_fire_damage", value: 12, is_local: false },
+            { stat_id: "attack_maximum_added_fire_damage", value: 25, is_local: false },
+          ],
+          template: "",
+          any_local: false,
+        },
+        [enCsd],
+        "jewellery",
+      ),
+    ).toBe("Adds 12 to 25 Fire damage to Attacks");
+
+    // Ambiguous candidates that format identically -> resolved cleanly
+    expect(
+      formatDecodedModLine(
+        {
+          status: "ambiguous",
+          raw_line: "护甲提高 50%",
+          candidates: [
+            {
+              stat_ids: ["local_armour_+%"],
+              slots: [{ stat_id: "local_armour_+%", value: 50, is_local: true }],
+              template: "",
+              any_local: true,
+            },
+            {
+              stat_ids: ["global_armour_+%"],
+              slots: [{ stat_id: "global_armour_+%", value: 50, is_local: false }],
+              template: "",
+              any_local: false,
+            },
+          ],
+        },
+        [enCsd],
+        "armour",
+      ),
+    ).toBe("50% increased Armour");
+
+    // Ambiguous candidates differing by local/global -> disambiguated by equipment slot
+    expect(
+      formatDecodedModLine(
+        {
+          status: "ambiguous",
+          raw_line: "暴击率提高 20%",
+          candidates: [
+            {
+              stat_ids: ["local_crit_chance_+%"],
+              slots: [{ stat_id: "local_crit_chance_+%", value: 20, is_local: true }],
+              template: "",
+              any_local: true,
+            },
+            {
+              stat_ids: ["global_crit_chance_+%"],
+              slots: [{ stat_id: "global_crit_chance_+%", value: 20, is_local: false }],
+              template: "",
+              any_local: false,
+            },
+          ],
+        },
+        [enCsd],
+        "jewellery",
+      ),
+    ).toBe("20% increased Critical Hit Chance");
+
+    // Unmatched -> null (caller falls back to bidirectional template translation)
+    expect(formatDecodedModLine({ status: "unmatched", raw_line: "特殊词条" }, [enCsd])).toBeNull();
   });
 });

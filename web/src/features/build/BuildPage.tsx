@@ -15,6 +15,7 @@ import { boundedNumberProps, Input, NativeSelect, Textarea } from "../../compone
 import { PanelHeader } from "../../components/ui/Panel";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
+import { localizeStageName } from "../../engine/catalog";
 import {
   downloadJson,
   MAX_WORKSPACE_BYTES,
@@ -92,7 +93,7 @@ export function BuildPage() {
   const picker = useRef<HTMLInputElement>(null);
 
   const displayStageName = (name: string) =>
-    name.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index }));
+    localizeStageName(name, (index) => t("library.stageIndex", { index }));
   const classes = catalog?.raw.classes ?? [];
   const classOption = ({ name, id = name }: { name: string; id?: string }) => (
     <option key={id} value={name}>{localizeAscendancy(id, name)}</option>

@@ -12,6 +12,7 @@ import {
   DialogDescription, DialogShortcut, DialogTitle, DialogTrigger,
 } from "../../components/ui/Dialog";
 import { useBuild, WORKBENCH_ROUTES } from "../../engine/BuildProvider";
+import { localizeStageName } from "../../engine/catalog";
 import { useI18n } from "../../i18n";
 
 const ThemeSettingsPanel = lazy(() => import("../settings/ThemeSettingsPanel"));
@@ -63,7 +64,7 @@ export function TopBar() {
     disabled: b.id === activeBuildId, run: () => selectBuild(b.id), icon: FolderOpenIcon,
   }));
   const stageOptions = stages.map(({ id, name }) => ({
-    id, label: name.replace(/^Stage\s+(\d+)$/i, (_, index) => t("library.stageIndex", { index })),
+    id, label: localizeStageName(name, (index) => t("library.stageIndex", { index })),
     run: () => selectStage(id), icon: FolderOpenIcon,
   }));
 

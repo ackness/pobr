@@ -91,14 +91,31 @@ function useBuildState(adapterOverride?: EngineAdapter) {
   const { activeBuild, activeStage, activeStageRef, updateStage, commitBuild } = workspace;
   const importSummary = activeStage.importSummary ?? null;
   const slotItemTexts = useMemo(() => activeStage.slotItemTexts ?? {}, [activeStage.slotItemTexts]);
+  const vaultItems = useMemo(() => activeStage.vaultItems ?? [], [activeStage.vaultItems]);
   const ascendancyName = activeStage.ascendancyName ?? importSummary?.ascendancy_name ?? "";
-  const names = useCatalog(locale, activeStage.build.class_name, ascendancyName);
+  const crossLocale = useMemo(() => {
+    const hasCjk = (s?: string) => !!s && /[\u4e00-\u9fff]/.test(s);
+    if (activeStage.sourceRealm === "cn") return true;
+    if (workspace.workspace.builds.some((b) => hasCjk(b.name))) return true;
+    if (
+      vaultItems.some(
+        (item) =>
+          hasCjk(item.title) ||
+          hasCjk(item.baseName) ||
+          item.explicits.some(hasCjk) ||
+          item.implicits.some(hasCjk),
+      )
+    ) {
+      return true;
+    }
+    return Object.values(slotItemTexts).some(hasCjk);
+  }, [activeStage.sourceRealm, workspace.workspace.builds, vaultItems, slotItemTexts]);
+  const names = useCatalog(locale, activeStage.build.class_name, ascendancyName, crossLocale);
   const variant = names.activeAsc?.variant;
   const build = useMemo(() => withAscendancyEffects(activeStage.build, variant), [activeStage.build, variant]);
   const notes = activeStage.notes ?? "";
   const skillGroups = useMemo(() => activeStage.skillGroups ?? [], [activeStage.skillGroups]);
   const activeSkillGroupId = activeStage.activeSkillGroupId ?? null;
-  const vaultItems = useMemo(() => activeStage.vaultItems ?? [], [activeStage.vaultItems]);
   const slotItemIds = useMemo(() => activeStage.slotItemIds ?? {}, [activeStage.slotItemIds]);
   const weaponSetSlotIds: [WeaponSetHandSlots, WeaponSetHandSlots, WeaponSetHandSlots] =
     activeStage.weaponSetSlotIds ?? [{}, {}, {}];

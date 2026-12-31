@@ -1,4 +1,5 @@
 import { cleanPoeMarkup } from "./format";
+import type { LineDecode, SlotKind, SourceSlot } from "./types";
 
 export interface CsdBranch {
   conditions: string[];
@@ -401,4 +402,56 @@ export function formatStatPairs(
   }
 
   return out;
+}
+
+function isLocalPreferredSlot(slot?: SlotKind): boolean {
+  return slot === "weapon_main" || slot === "weapon_off" || slot === "armour" || slot === "shield";
+}
+
+function formatDecodedSlots(
+  sources: readonly StatDescriptionIndex[],
+  slots: readonly SourceSlot[],
+  scope?: SkillDescriptionScope,
+): string | null {
+  if (!sources.length || !slots.length) return null;
+  const formatted = formatStatPairs(
+    sources,
+    slots.map((slot) => [slot.stat_id, slot.value] as const),
+    scope,
+  );
+  if (!formatted.length || formatted.some((entry) => entry.text === null)) return null;
+  return formatted.map((entry) => entry.text!).join("\n");
+}
+
+/**
+ * Formats a Core-decoded item line (`LineDecode`) directly from its canonical
+ * `(stat_id, value)` slots using the active locale's official PoE2 CSD index.
+ */
+export function formatDecodedModLine(
+  row: LineDecode,
+  sources: readonly StatDescriptionIndex[],
+  slot?: SlotKind,
+  scope?: SkillDescriptionScope,
+): string | null {
+  if (!sources.length || row.status === "unmatched") return null;
+  if (row.status === "resolved") {
+    return formatDecodedSlots(sources, row.slots, scope);
+  }
+  const rendered = row.candidates
+    .map((candidate) => ({
+      anyLocal: candidate.any_local,
+      text: formatDecodedSlots(sources, candidate.slots, scope),
+    }))
+    .filter((entry): entry is { anyLocal: boolean; text: string } => entry.text !== null);
+  if (!rendered.length) return null;
+  const unique = new Set(rendered.map((entry) => entry.text));
+  if (unique.size === 1) return rendered[0]!.text;
+  if (slot) {
+    const preferLocal = isLocalPreferredSlot(slot);
+    const preferred = new Set(
+      rendered.filter((entry) => entry.anyLocal === preferLocal).map((entry) => entry.text),
+    );
+    if (preferred.size === 1) return [...preferred][0]!;
+  }
+  return null;
 }

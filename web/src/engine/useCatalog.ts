@@ -35,6 +35,7 @@ export function useCatalog(
   locale: Locale,
   className?: string | null,
   ascendancyName?: string | null,
+  crossLocale = false,
 ) {
   const [index, setCatalog] = useState<CatalogIndex | null>(null);
   const { activeClass, activeAsc } = characterFor(index?.raw.classes, className, ascendancyName);
@@ -71,7 +72,7 @@ export function useCatalog(
   /* ── Localization helpers ── */
   useEffect(() => {
     let alive = true;
-    void Promise.all([loadLocaleNames(locale), loadDisplayPacks(locale)]).then(([names, displays]) => {
+    void Promise.all([loadLocaleNames(locale), loadDisplayPacks(locale, crossLocale)]).then(([names, displays]) => {
       if (!alive) return;
       setLocaleNames(names);
       setDisplayPacks(displays);
@@ -79,7 +80,39 @@ export function useCatalog(
       registerArtLocaleEntries(displays["zh-TW"]?.entries, "zh-TW");
     });
     return () => { alive = false; };
-  }, [locale]);
+  }, [locale, crossLocale]);
+
+  // Synthesize base_items lookup maps from loaded display packs when cross-locale CJK items
+  // are viewed in another UI locale (e.g. WeGame zh-CN build viewed in EN) so findItemBase works
+  // without fetching the 5MB locale-zh-*.json CSD pack.
+  const effectiveLocaleNames = useMemo<LocaleNameMaps>(() => {
+    const bases = catalog?.raw.bases;
+    if (!bases?.length) return localeNames;
+    let cnPack = localeNames["zh-CN"];
+    let twPack = localeNames["zh-TW"];
+    let changed = false;
+    if (!cnPack.base_items && displayPacks["zh-CN"]?.entries) {
+      const entries = displayPacks["zh-CN"].entries;
+      const base_items: Record<string, string> = {};
+      for (const b of bases) {
+        const zh = entries[b.name];
+        if (zh) base_items[b.id] = zh;
+      }
+      cnPack = { ...cnPack, base_items };
+      changed = true;
+    }
+    if (!twPack.base_items && displayPacks["zh-TW"]?.entries) {
+      const entries = displayPacks["zh-TW"].entries;
+      const base_items: Record<string, string> = {};
+      for (const b of bases) {
+        const zh = entries[b.name];
+        if (zh) base_items[b.id] = zh;
+      }
+      twPack = { ...twPack, base_items };
+      changed = true;
+    }
+    return changed ? { ...localeNames, "zh-CN": cnPack, "zh-TW": twPack } : localeNames;
+  }, [catalog, localeNames, displayPacks]);
 
   const localizeBase = useCallback(
     (baseId: string) =>
@@ -146,7 +179,7 @@ export function useCatalog(
     catalog,
     activeClass,
     activeAsc,
-    localeNames,
+    localeNames: effectiveLocaleNames,
     displayPacks,
     itemHelp,
     statDescriptions,

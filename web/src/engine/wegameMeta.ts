@@ -351,6 +351,13 @@ export function parseWeGameMetadata(
   const weaponSetSlotIds: ParsedBuildMeta["weaponSetSlotIds"] = [{}, {}, {}];
 
   const resolved = assignBasesToPaperSlots(equipped, catalog?.baseById);
+  const ringEquipCount = bundle.equipments.filter(
+    (eq) => typeof eq?.inventoryId === "string" && eq.inventoryId.startsWith("Ring"),
+  ).length;
+  const ringBaseIds = (equipped ?? [])
+    .map(([, id]) => id)
+    .filter((id) => catalog?.baseById.get(id)?.slot_group === "ring");
+  let ringIndex = 0;
   bundle.equipments.forEach((eq, idx) => {
     if (!eq || typeof eq !== "object") return;
     const inv = typeof eq.inventoryId === "string" ? eq.inventoryId : "";
@@ -358,8 +365,13 @@ export function parseWeGameMetadata(
     const set = Number(hand?.[2] || 1);
     const slot = hand?.[1] === "Weapon" ? "weapon1" : "weapon2";
     const active = hand ? (set === activeWeaponSet ? slot : undefined) : paperSlots.get(inv);
-    // Keep Core's chosen variant across editing and XML export. Rings share one slot family.
-    const baseId = active && !inv.startsWith("Ring") ? resolved.get(active)?.baseId : undefined;
+    // Core pushes ring bases in bundle.equipments order; bind them when counts match 1:1.
+    const isRing = inv.startsWith("Ring");
+    const baseId = isRing
+      ? (ringBaseIds.length === ringEquipCount ? ringBaseIds[ringIndex++] : undefined)
+      : active
+        ? resolved.get(active)?.baseId
+        : undefined;
     const item = parseApiItem(eq, `wg_eq_${idx + 1}`, baseId);
     items.push(item);
     if (hand) {

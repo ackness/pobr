@@ -272,7 +272,11 @@ export function TradeEquippedView({
                     : baseId
                       ? localizeBase(baseId)
                       : t(slot.labelKey);
-                  const sub = baseId ? localizeBase(baseId) : item?.baseName;
+                  const sub = baseId
+                    ? localizeBase(baseId)
+                    : item?.baseName
+                      ? translateName(item.baseName)
+                      : undefined;
                   const dpsVal =
                     contribution?.dpsPct !== null && contribution?.dpsPct !== undefined
                       ? formatPct(contribution.dpsPct)

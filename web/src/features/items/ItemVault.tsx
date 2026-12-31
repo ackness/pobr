@@ -45,6 +45,7 @@ export function ItemVault({
 }) {
   const engine = useBuild();
   const {
+    localizeBase,
     translateName,
     translateMod,
     decodeItemText,
@@ -139,7 +140,7 @@ export function ItemVault({
             const isTryOn = tryOnResult?.itemId === item.id;
             const loadingThis = tryOnLoadingId === item.id;
             const localizedTitle = translateName(item.title);
-            const localizedBase = translateName(item.baseName);
+            const localizedBase = base ? localizeBase(base.id) : translateName(item.baseName);
             const itemSprite = resolveItemSprite(
               manifest,
               base?.id,
@@ -155,10 +156,7 @@ export function ItemVault({
             const previewMods = [...item.explicits, ...item.implicits]
               .filter(Boolean)
               .slice(0, 2)
-              .map((m) => {
-                const text = m.replace(/^\{[^}]+\}/, "");
-                return locale === "en" ? text : translateMod(text);
-              });
+              .map((m) => translateMod(m.replace(/^\{[^}]+\}/, "")));
             return (
               <ItemPreview
                 key={item.id}

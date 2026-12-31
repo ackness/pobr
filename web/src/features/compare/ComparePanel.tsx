@@ -7,7 +7,7 @@ import { NativeSelect } from "../../components/ui/Field";
 import { PanelHeader } from "../../components/ui/Panel";
 import { useBuild } from "../../engine/BuildProvider";
 import { slotKindToPaperSlot } from "../../engine/routes";
-import { characterFor } from "../../engine/catalog";
+import { characterFor, localizeStageName } from "../../engine/catalog";
 import { withAscendancyEffects } from "../../engine/passiveGraph";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
 import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
@@ -77,11 +77,7 @@ export function ComparePanel() {
     for (const b of builds) {
       for (const s of b.stages) {
         if (b.id === activeBuildId && s.id === activeStageId) continue;
-        const stageName = /^Stage\s+(\d+)$/i.test(s.name)
-          ? t("library.stageIndex", {
-              index: Number(s.name.match(/\d+/)?.[0] ?? 1),
-            })
-          : s.name;
+        const stageName = localizeStageName(s.name, (index) => t("library.stageIndex", { index }));
         const { activeAsc } = characterFor(catalog?.raw.classes, s.build.class_name, s.ascendancyName ?? s.importSummary?.ascendancy_name);
         out.push({
           id: `${b.id}:${s.id}`,

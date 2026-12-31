@@ -228,10 +228,25 @@ const traditional = display("zh-TW");
 export function loadDisplayPack(lang: "zh-CN" | "zh-TW"): Promise<DisplayLocalePack | null> {
   return lang === "zh-CN" ? simplified() : traditional();
 }
-export async function loadDisplayPacks(locale: Locale): Promise<DisplayLocaleMaps> {
+export async function loadDisplayPacks(
+  locale: Locale,
+  loadCrossLocale = false,
+): Promise<DisplayLocaleMaps> {
+  if (loadCrossLocale) {
+    const [cn, tw] = await Promise.all([simplified(), traditional()]);
+    return { "zh-CN": cn, "zh-TW": tw };
+  }
   const cn = locale === "zh-CN" ? await simplified() : null;
   const tw = locale !== "en" && !cn ? await traditional() : null;
   return { "zh-CN": cn, "zh-TW": tw };
+}
+
+const DEFAULT_STAGE_RE = /^(?:Stage|阶段|階段)\s*(\d+)$/i;
+
+/** Localizes auto-generated default stage labels (`Stage N` / `阶段 N` / `階段 N`) across UI locales. */
+export function localizeStageName(name: string, format: (index: string) => string): string {
+  const match = DEFAULT_STAGE_RE.exec(name.trim());
+  return match ? format(match[1]!) : name;
 }
 
 function displayRoll(tier: CraftTier, i: number, ratio: number) {
@@ -441,15 +456,153 @@ const uniqueTitlesTW = new Map([
   ["Aegis Aurora", "幻芒聖盾"],
 ]);
 
-export function translateDisplayName(
-  text: string,
+const CJK_RE = /[\u4e00-\u9fff]/;
+
+interface ReverseTemplateEntry {
+  enSkeleton: string;
+  order: number[];
+}
+
+interface ReverseDisplayIndex {
+  entryToEn: Map<string, string>;
+  rareWordToEn: Map<string, string>;
+  templateToEn: Map<string, ReverseTemplateEntry>;
+}
+
+const reverseDisplayCache = new WeakMap<DisplayLocalePack, ReverseDisplayIndex>();
+
+function englishKeyScore(key: string): number {
+  let score = 0;
+  if (!/^[,."'“《]/.test(key)) score += 4;
+  if (/^[A-Z]/.test(key)) score += 2;
+  if (!/\s/.test(key)) score += 1;
+  return score;
+}
+
+function preferEnglishKey(existing: string | undefined, candidate: string): string {
+  if (!existing) return candidate;
+  const diff = englishKeyScore(candidate) - englishKeyScore(existing);
+  if (diff !== 0) return diff > 0 ? candidate : existing;
+  return candidate.length < existing.length ? candidate : existing;
+}
+
+function getReverseDisplayIndex(pack: DisplayLocalePack | null): ReverseDisplayIndex | null {
+  if (!pack) return null;
+  const cached = reverseDisplayCache.get(pack);
+  if (cached) return cached;
+  const entryToEn = new Map<string, string>();
+  for (const [en, zh] of Object.entries(pack.entries ?? {})) {
+    const key = zh.trim();
+    if (!key) continue;
+    entryToEn.set(key, preferEnglishKey(entryToEn.get(key), en));
+  }
+  const rareWordToEn = new Map<string, string>();
+  for (const [en, zh] of Object.entries(pack.rare_words ?? {})) {
+    const key = zh.trim();
+    if (!key) continue;
+    rareWordToEn.set(key, preferEnglishKey(rareWordToEn.get(key), en));
+  }
+  const templateToEn = new Map<string, ReverseTemplateEntry>();
+  for (const [enSkeleton, zhTemplate] of Object.entries(pack.templates ?? {})) {
+    const order: number[] = [];
+    const zhSkeleton = cleanPoeMarkup(zhTemplate)
+      .trim()
+      .replace(/[+-]?\{(\d+)(?::[^}]+)?\}/g, (_, idx: string) => {
+        order.push(Number(idx));
+        return "#";
+      })
+      .toLowerCase();
+    if (zhSkeleton && order.length > 0 && !templateToEn.has(zhSkeleton)) {
+      templateToEn.set(zhSkeleton, { enSkeleton, order });
+    }
+  }
+  const built = { entryToEn, rareWordToEn, templateToEn };
+  reverseDisplayCache.set(pack, built);
+  return built;
+}
+
+function reversePacksOrder(
+  packs: DisplayLocaleMaps,
+  preferredSource?: "zh-CN" | "zh-TW",
+): ReverseDisplayIndex[] {
+  const ordered =
+    preferredSource === "zh-TW"
+      ? [packs["zh-TW"], packs["zh-CN"]]
+      : [packs["zh-CN"], packs["zh-TW"]];
+  return ordered
+    .map((pack) => getReverseDisplayIndex(pack))
+    .filter((rev): rev is ReverseDisplayIndex => rev !== null);
+}
+
+function lookupRareWord(rev: ReverseDisplayIndex, token: string): string | undefined {
+  return rev.rareWordToEn.get(token) ?? rev.entryToEn.get(token);
+}
+
+function toCanonicalEnglishName(
+  clean: string,
+  packs: DisplayLocaleMaps,
+  preferredSource?: "zh-CN" | "zh-TW",
+): string | null {
+  const revs = reversePacksOrder(packs, preferredSource);
+  for (const rev of revs) {
+    const exact = rev.entryToEn.get(clean);
+    if (exact) return exact;
+  }
+  // Compound unique/item title: e.g. `普罗斯佩罗的硬币 - ...`
+  const dashIdx = clean.indexOf(" - ");
+  if (dashIdx > 0) {
+    const left = clean.slice(0, dashIdx).trim();
+    const right = clean.slice(dashIdx + 3).trim();
+    const el = toCanonicalEnglishName(left, packs, preferredSource);
+    const er = toCanonicalEnglishName(right, packs, preferredSource);
+    if (el || er) return `${el ?? left} - ${er ?? right}`;
+  }
+  // Space-separated 2-word CJK rare item names (e.g. `乱世 之旋` -> `Entropy Spiral`)
+  const parts = clean.split(/\s+/);
+  if (parts.length === 2) {
+    const [w1, w2] = parts;
+    for (const rev of revs) {
+      const e1 = w1 ? lookupRareWord(rev, w1) : undefined;
+      const e2 = w2 ? lookupRareWord(rev, w2) : undefined;
+      if (e1 && e2) return `${e1} ${e2}`;
+    }
+  }
+  // Unspaced 2-word CJK rare item names (3-8 CJK chars)
+  if (parts.length === 1 && clean.length >= 2 && clean.length <= 8) {
+    const splits: number[] = [];
+    for (let i = 2; i <= clean.length - 2; i++) splits.push(i);
+    if (clean.length >= 2) splits.push(1);
+    if (clean.length >= 3) splits.push(clean.length - 1);
+    for (const rev of revs) {
+      for (const splitAt of splits) {
+        const e1 = rev.rareWordToEn.get(clean.slice(0, splitAt));
+        const e2 = rev.rareWordToEn.get(clean.slice(splitAt));
+        if (e1 && e2) return `${e1} ${e2}`;
+      }
+    }
+  }
+  return null;
+}
+
+function isKnownPackDisplayName(clean: string, pack: DisplayLocalePack | null): boolean {
+  const rev = getReverseDisplayIndex(pack);
+  if (!rev) return false;
+  if (rev.entryToEn.has(clean)) return true;
+  const parts = clean.split(/\s+/);
+  if (parts.length === 2) {
+    const [w1, w2] = parts;
+    return Boolean(w1 && w2 && lookupRareWord(rev, w1) && lookupRareWord(rev, w2));
+  }
+  return false;
+}
+
+function translateEnglishDisplayName(
+  clean: string,
   locale: Locale,
   packs: DisplayLocaleMaps,
 ): string {
-  if (locale === "en" || !text) return text;
   const pack = activeDisplayPack(locale, packs);
-  if (!pack) return text;
-  const clean = text.trim();
+  if (!pack) return clean;
   if (pack.entries[clean]) return pack.entries[clean]!;
   if (locale === "zh-TW" && uniqueTitlesTW.has(clean)) return uniqueTitlesTW.get(clean)!;
   // Compound unique/item title: e.g. `Prospero's Coin - Lead me through Grace`
@@ -457,8 +610,8 @@ export function translateDisplayName(
   if (dashIdx > 0) {
     const left = clean.slice(0, dashIdx).trim();
     const right = clean.slice(dashIdx + 3).trim();
-    const tl = translateDisplayName(left, locale, packs);
-    const tr = translateDisplayName(right, locale, packs);
+    const tl = translateEnglishDisplayName(left, locale, packs);
+    const tr = translateEnglishDisplayName(right, locale, packs);
     if (tl !== left || tr !== right) return `${tl} - ${tr}`;
   }
   // Translate 2-word English Rare item names via the bundled client dictionary (e.g. `Sol Breaker` -> `日象 坏甲者`)
@@ -492,7 +645,29 @@ export function translateDisplayName(
       }
     }
   }
-  return text;
+  return clean;
+}
+
+export function translateDisplayName(
+  text: string,
+  locale: Locale,
+  packs: DisplayLocaleMaps,
+): string {
+  if (!text) return text;
+  const clean = text.trim();
+  if (!clean) return text;
+  if (CJK_RE.test(clean)) {
+    if (locale === "en") {
+      return toCanonicalEnglishName(clean, packs) ?? text;
+    }
+    const targetPack = locale === "zh-CN" ? packs["zh-CN"] : packs["zh-TW"];
+    if (isKnownPackDisplayName(clean, targetPack)) return text;
+    const preferredSource = locale === "zh-CN" ? "zh-TW" : "zh-CN";
+    const canonicalEn = toCanonicalEnglishName(clean, packs, preferredSource);
+    return canonicalEn ? translateEnglishDisplayName(canonicalEn, locale, packs) : text;
+  }
+  if (locale === "en") return text;
+  return translateEnglishDisplayName(clean, locale, packs);
 }
 
 export function localizeMinionName(
@@ -521,8 +696,64 @@ export function translateSupportText(
   return cleanFb;
 }
 
+const FIXED_UI_MODS: readonly [en: string, cn: string, tw: string][] = [
+  [
+    "Ignites inflicted with this weapon spread to other enemies that stay within 2 metres for 0.5 seconds",
+    "此武器造成的点燃会扩散至在 2 米内停留 0.5 秒的其他敌人",
+    "此武器造成的點燃會擴散至在 2 公尺內停留 0.5 秒的其他敵人",
+  ],
+  ["Twice Corrupted", "双重腐化", "雙重腐化"],
+  ["Requires no Charge to use", "使用时无需充能", "使用時無需充能"],
+  ["Cannot be used more than once per second", "每秒最多使用一次", "每秒最多使用一次"],
+];
+
+function reconstructEnglishTemplate(
+  enSkeleton: string,
+  captured: readonly string[],
+  order: readonly number[],
+): string {
+  const bySlot = new Map<number, string>();
+  for (let i = 0; i < order.length; i++) {
+    const val = captured[i];
+    if (val !== undefined) bySlot.set(order[i]!, val);
+  }
+  let slot = 0;
+  return enSkeleton.replace(/[+-]?#/g, (tok) => {
+    const val = bySlot.get(slot++);
+    if (val === undefined) return tok;
+    if (tok.startsWith("+") && !/^[+-]/.test(val)) return `+${val}`;
+    if (tok.startsWith("+") && val.startsWith("+")) return val;
+    return val;
+  });
+}
+
+function toCanonicalEnglishModLine(
+  clean: string,
+  packs: DisplayLocaleMaps,
+  preferredSource?: "zh-CN" | "zh-TW",
+): string | null {
+  const revs = reversePacksOrder(packs, preferredSource);
+  for (const rev of revs) {
+    const exact = rev.entryToEn.get(clean);
+    if (exact) return exact;
+  }
+  const captured: string[] = [];
+  const skeleton = clean
+    .replace(NUM_OR_RANGE_RE, (tok) => {
+      captured.push(tok);
+      return "#";
+    })
+    .toLowerCase();
+  if (!captured.length) return null;
+  for (const rev of revs) {
+    const hit = rev.templateToEn.get(skeleton);
+    if (hit) return reconstructEnglishTemplate(hit.enSkeleton, captured, hit.order);
+  }
+  return null;
+}
+
 /**
- * Translates an English PoE2 item mod line or passive stat line into official `zh-CN` / `zh-TW`
+ * Translates a PoE2 item mod line or passive stat line bidirectionally across `en` / `zh-CN` / `zh-TW`
  * using the compiled skeleton template table while preserving exact roll values & `(min-max)` ranges.
  */
 export function translateModLine(
@@ -531,69 +762,89 @@ export function translateModLine(
   packs: DisplayLocaleMaps,
 ): string {
   const clean = cleanPoeMarkup(rawLine).trim();
-  if (!clean || locale === "en") return clean;
-  const pack = activeDisplayPack(locale, packs);
-  if (!pack) return clean;
+  if (!clean) return clean;
 
-  // Handle "Bonded: <mod>" prefix cleanly
-  const bondedMatch = /^Bonded:\s*(.+)$/i.exec(clean);
+  // Handle "Bonded: <mod>" / "羁绊：<mod>" / "羈絆：<mod>" prefix across all locales
+  const bondedMatch = /^(?:Bonded|羁绊|羈絆)\s*[:：]\s*(.+)$/i.exec(clean);
   if (bondedMatch) {
-    const prefix = locale === "zh-TW" ? "羈絆：" : "羁绊：";
+    const prefix = locale === "en" ? "Bonded: " : locale === "zh-TW" ? "羈絆：" : "羁绊：";
     return `${prefix}${translateModLine(bondedMatch[1]!, locale, packs)}`;
   }
 
-  // Handle "Grants Skill: Level N <SkillName>" or "Grants Skill: <SkillName>"
-  const grantMatch = /^Grants Skill:\s*(?:Level\s+(\d+)\s+)?(.+)$/i.exec(clean);
+  // Handle "Grants Skill: [Level N] <Skill>" / "赋予技能：..." / "获得技能: ..." across all locales
+  const grantMatch =
+    /^(?:Grants Skill|赋予技能|获得技能|賦予技能|獲得技能)\s*[:：]\s*(?:(?:Level|等级|等級)\s*(\d+)\s+)?(.+)$/i.exec(
+      clean,
+    );
   if (grantMatch) {
     const lv = grantMatch[1];
     const skName = translateDisplayName(grantMatch[2]!.trim(), locale, packs);
-    if (locale === "zh-TW") {
-      return lv ? `賦予技能：等級 ${lv} ${skName}` : `賦予技能：${skName}`;
-    }
+    if (locale === "en") return lv ? `Grants Skill: Level ${lv} ${skName}` : `Grants Skill: ${skName}`;
+    if (locale === "zh-TW") return lv ? `賦予技能：等級 ${lv} ${skName}` : `賦予技能：${skName}`;
     return lv ? `赋予技能：等级 ${lv} ${skName}` : `赋予技能：${skName}`;
   }
 
-  // Handle "Allocates <Notable>"
-  const allocMatch = /^Allocates\s+(.+)$/i.exec(clean);
+  // Handle "Allocates <Notable>" / "配置 <Notable>"
+  const allocMatch = /^(?:Allocates|配置)\s+(.+)$/i.exec(clean);
   if (allocMatch) {
     const notable = translateDisplayName(allocMatch[1]!.trim(), locale, packs);
+    if (locale === "en") return `Allocates ${notable}`;
     return locale === "zh-TW" ? `配置 ${notable}` : `配置 ${notable}`;
   }
 
-  // Handle radius jewel grants & keystone allocation lines cleanly
-  const radiusAllocMatch = /^Passives in Radius of (.+) can be Allocated$/i.exec(clean);
-  if (radiusAllocMatch) {
-    const ks = translateDisplayName(radiusAllocMatch[1]!.trim(), locale, packs);
+  // Handle radius jewel keystone allocation & notable/small passive grant lines bidirectionally
+  const radiusAllocEn = /^Passives in Radius of (.+) can be Allocated$/i.exec(clean);
+  const radiusAllocZh = /^(.+?)\s*(?:范围内的天赋无需连接即可配置|範圍內的天賦無需連接即可配置)$/.exec(clean);
+  const radiusKeystone = radiusAllocEn?.[1] ?? radiusAllocZh?.[1];
+  if (radiusKeystone) {
+    const ks = translateDisplayName(radiusKeystone.trim(), locale, packs);
+    if (locale === "en") return `Passives in Radius of ${ks} can be Allocated`;
     return locale === "zh-TW"
       ? `${ks} 範圍內的天賦無需連接即可配置`
       : `${ks} 范围内的天赋无需连接即可配置`;
   }
   const radiusGrantMatch = RADIUS_GRANT_PREFIX.exec(clean);
-  if (radiusGrantMatch?.[1]) {
-    const kindZh =
-      radiusGrantMatch[1]!.toLowerCase() === "notable"
-        ? locale === "zh-TW"
-          ? "核心天賦"
-          : "核心天赋"
-        : locale === "zh-TW"
-          ? "小型天賦"
-          : "小型天赋";
+  if (radiusGrantMatch) {
+    const isNotable = /notable|核心/i.test(radiusGrantMatch[0]);
     const inner = translateModLine(clean.slice(radiusGrantMatch[0].length), locale, packs);
+    if (locale === "en") {
+      return `${isNotable ? "Notable" : "Small"} Passive Skills in Radius also grant ${inner}`;
+    }
+    const kindZh = isNotable
+      ? locale === "zh-TW"
+        ? "核心天賦"
+        : "核心天赋"
+      : locale === "zh-TW"
+        ? "小型天賦"
+        : "小型天赋";
     return locale === "zh-TW"
       ? `範圍內的${kindZh}額外賦予：${inner}`
       : `范围内的${kindZh}额外赋予：${inner}`;
   }
-  const fixedUiMods: Record<string, [string, string]> = {
-    "ignites inflicted with this weapon spread to other enemies that stay within 2 metres for 0.5 seconds": [
-      "此武器造成的点燃会扩散至在 2 米内停留 0.5 秒的其他敌人",
-      "此武器造成的點燃會擴散至在 2 公尺內停留 0.5 秒的其他敵人",
-    ],
-    "twice corrupted": ["双重腐化", "雙重腐化"],
-    "requires no charge to use": ["使用时无需充能", "使用時無需充能"],
-    "cannot be used more than once per second": ["每秒最多使用一次", "每秒最多使用一次"],
-  };
-  const fixedHit = fixedUiMods[clean.toLowerCase()];
-  if (fixedHit) return locale === "zh-TW" ? fixedHit[1] : fixedHit[0];
+
+  const lower = clean.toLowerCase();
+  const fixedHit = FIXED_UI_MODS.find(
+    ([en, cn, tw]) => en.toLowerCase() === lower || cn === clean || tw === clean,
+  );
+  if (fixedHit) {
+    return locale === "en" ? fixedHit[0] : locale === "zh-TW" ? fixedHit[2] : fixedHit[1];
+  }
+
+  // CJK input -> pivot to canonical English when translating to EN or the other Chinese script
+  if (CJK_RE.test(clean)) {
+    if (locale === "en") {
+      return toCanonicalEnglishModLine(clean, packs) ?? clean;
+    }
+    const targetPack = locale === "zh-CN" ? packs["zh-CN"] : packs["zh-TW"];
+    if (isKnownPackDisplayName(clean, targetPack)) return clean;
+    const preferredSource = locale === "zh-CN" ? "zh-TW" : "zh-CN";
+    const canonicalEn = toCanonicalEnglishModLine(clean, packs, preferredSource);
+    return canonicalEn ? translateModLine(canonicalEn, locale, packs) : clean;
+  }
+
+  if (locale === "en") return clean;
+  const pack = activeDisplayPack(locale, packs);
+  if (!pack) return clean;
 
   // Exact entry lookup first
   if (pack.entries[clean]) return pack.entries[clean]!;
