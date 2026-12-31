@@ -325,10 +325,18 @@ impl BuildMeta {
             let base = pack
                 .base_item(id)
                 .ok_or_else(|| format!("unknown base {id}"))?;
+            let export_kind = if *kind == SlotKind::Armour
+                && crate::resolve::equipment::item_category(id)
+                    == Some(crate::resolve::equipment::ItemCategory::Focus)
+            {
+                SlotKind::WeaponOff
+            } else {
+                *kind
+            };
             let Some(slot) = SLOTS
                 .iter()
                 .filter(|&&(_, ws, k, pat)| {
-                    k == *kind
+                    k == export_kind
                         && ws.is_none_or(|i| i + 1 == usize::from(self.active_weapon_set))
                         && base_matches_pat(base, pat)
                 })

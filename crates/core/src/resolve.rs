@@ -1946,6 +1946,7 @@ impl<'a> ResolveCtx<'a> {
         let pack = self.pack;
         let mut seen_weapon_slots = BTreeSet::new();
         let mut gear = Vec::new();
+        let mut hand_gear = Vec::new();
 
         let fail_base = |u: &mut Vec<UnsupportedEntry>, i, b: String, r| {
             u.log0(format!("base:{i}:{b}"), b, r);
@@ -1964,12 +1965,25 @@ impl<'a> ResolveCtx<'a> {
                 fail_base(self.unsup, idx, base_id, "missing_flask_properties");
                 continue;
             }
-            if slot.is_weapon() && !seen_weapon_slots.insert(slot) {
+            let off_hand = equipment::is_off_hand_slot(slot, &base.id);
+            let physical_slot = if off_hand {
+                Some(SlotKind::WeaponOff)
+            } else if slot == SlotKind::WeaponMain {
+                Some(SlotKind::WeaponMain)
+            } else {
+                None
+            };
+            if let Some(ps) = physical_slot
+                && !seen_weapon_slots.insert(ps)
+            {
                 fail_base(self.unsup, idx, base_id, "duplicate_weapon_slot");
                 continue;
             }
             if base.armour.is_some() || slot.is_weapon() {
                 gear.push((slot, base));
+            }
+            if physical_slot.is_some() {
+                hand_gear.push((slot, base));
             }
             if let Some(wp) = base.weapon
                 && slot.is_weapon()
@@ -2039,6 +2053,7 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         crate::augments::apply(self.out, pack, self.unsup);
+        self.resolve_weapon_offhand_legality(&hand_gear);
         equipment::item_bonuses(pack, self.out, false);
         self.resolve_affinities();
         self.resolve_resistance_mod_counts();

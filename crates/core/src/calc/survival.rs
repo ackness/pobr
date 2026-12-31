@@ -582,7 +582,7 @@ impl<'a> SurvivalPass<'a> {
                 }
                 (SlotKind::Armour, Some(Cat::Helmet)) => &mut helmet,
                 (SlotKind::Shield | SlotKind::WeaponOff, Some(Cat::Shield)) => &mut shield,
-                (SlotKind::WeaponOff, Some(Cat::Focus)) => &mut focus,
+                (SlotKind::Armour | SlotKind::WeaponOff, Some(Cat::Focus)) => &mut focus,
                 (SlotKind::Armour, Some(Cat::Boots)) => &mut boots,
                 (SlotKind::Armour, Some(Cat::Gloves)) => &mut gloves,
                 _ => continue,
