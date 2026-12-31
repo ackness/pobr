@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ClipboardPasteIcon, LoaderCircleIcon } from "lucide-react";
 import { ArtSprite } from "../../components/shared/ArtSprite";
+import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Textarea } from "../../components/ui/Field";
 import { useBuild } from "../../engine/BuildProvider";
@@ -11,7 +12,9 @@ import {
   replacementSlots,
 } from "../../engine/equipment";
 import type { PaperSlotId } from "../../engine/presets";
+import { formatTimelessSummary } from "../../engine/timeless";
 import { useAnalysis } from "../../engine/useAnalysis";
+import { createEntryId } from "../../engine/workspaceStore";
 import { useI18n } from "../../i18n";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
 import { ImpactSummary } from "./EquipmentImpact";
@@ -28,7 +31,7 @@ export function ItemPasteBox({
   incomingPaste?: string | null;
   onConsumePaste?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const manifest = useArtManifest();
   const engine = useBuild();
   const {
@@ -38,6 +41,8 @@ export function ItemPasteBox({
     build,
     slotItemIds,
     slotItemTexts,
+    vaultItems,
+    upsertVaultItem,
     evalBatch,
     evalSpec,
   } = engine;
@@ -117,9 +122,28 @@ export function ItemPasteBox({
         </Button>
       </div>
       {item.rawText && !targets.length && (
-        <p role="status" className="text-xs text-warning">
-          {!catalog ? t("overview.loadingSample") : t(base ? "items.noSlot" : "items.unknownBase")}
-        </p>
+        base?.slot_group === "jewel" ? (
+          <div className="rounded-app-sm border border-border bg-bg/50 p-2.5 space-y-2 text-xs">
+            {item.timeless && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant="primary">{formatTimelessSummary(item.timeless, locale)}</Badge>
+                <span className="text-muted text-[0.6875rem]">{t("tradePage.timelessHonestNote")}</span>
+              </div>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={vaultItems.some((v) => v.rawText === item.rawText)}
+              onClick={() => upsertVaultItem({ ...item, id: createEntryId("itm") })}
+            >
+              {t(vaultItems.some((v) => v.rawText === item.rawText) ? "items.stored" : "items.store")}
+            </Button>
+          </div>
+        ) : (
+          <p role="status" className="text-xs text-warning">
+            {!catalog ? t("overview.loadingSample") : t(base ? "items.noSlot" : "items.unknownBase")}
+          </p>
+        )
       )}
       <ItemDecode decode={decode} detailed />
       {preview.pending && <LoaderCircleIcon className="size-3.5 motion-safe:animate-spin text-primary" aria-hidden="true" />}

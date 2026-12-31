@@ -106,6 +106,9 @@ export interface CustomStatFilterRow {
   uid: string;
   statId: string;
   min: string;
+  label?: string;
+  group?: string;
+  isLocal?: boolean;
 }
 
 export interface DeficitOverride {

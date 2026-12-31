@@ -3950,6 +3950,58 @@ export const messages = {
   "compare.lowestRes": ["Lowest Res", "最低抗性", "最低抗性"],
   "compare.equipRef": ["Equip", "装备", "裝備"],
   "compare.cancel": ["Cancel", "取消", "取消"],
+
+  // Wave 2: Weighted Sum, Timeless & History Timeline
+  "tradePage.weightedHeading": ["Weighted Sum (engine)", "加权总和（引擎评估）", "加權總和（引擎評估）"],
+  "tradePage.weightedMetric": ["Optimize metric", "优化目标指标", "最佳化目標指標"],
+  "tradePage.weightedCompute": ["Compute from build", "从构筑计算权重", "從構築計算權重"],
+  "tradePage.weightedHint": [
+    "Derives marginal stat weights and Sum to beat from live engine evaluations—no approximate formulas.",
+    "所有词缀权重与待超越阈值均由核心引擎实时评估，不使用估算公式。",
+    "所有詞綴權重與待超越門檻均由核心引擎即時評估，不使用估算公式。",
+  ],
+  "tradePage.sumToBeat": ["Sum to beat", "待超越总分", "待超越總分"],
+  "tradePage.equippedGainNote": [
+    "Current item adds +{pct}%",
+    "当前已装备提供 +{pct}%",
+    "目前已裝備提供 +{pct}%",
+  ],
+  "tradePage.timelessHeading": ["Timeless Jewel exact seed", "永恒珠宝精确种子筛选", "永恆珠寶精確種子篩選"],
+  "tradePage.timelessMetadataOnly": ["Metadata & radius only", "仅保留元数据与范围", "僅保留中繼資料與範圍"],
+  "tradePage.timelessFamily": ["Timeless jewel", "永恒珠宝类型", "永恆珠寶類型"],
+  "tradePage.timelessOff": ["Any jewel", "不限（任意珠宝）", "不限（任意珠寶）"],
+  "tradePage.timelessConqueror": ["Conqueror", "征服者", "征服者"],
+  "tradePage.timelessSeed": ["Seed ({min}–{max})", "种子编号（{min}–{max}）", "種子編號（{min}–{max}）"],
+  "tradePage.timelessSeedInvalid": [
+    "Seed must be an integer between {min} and {max}.",
+    "种子编号必须是 {min} 到 {max} 之间的整数。",
+    "種子編號必須是 {min} 到 {max} 之間的整數。",
+  ],
+  "tradePage.timelessHonestNote": [
+    "Timeless passive rewrites are not simulated in DPS yet; family, conqueror, seed, conquered mods, and radius are preserved.",
+    "永恒珠宝的天赋改写暂未计入 DPS 模拟；类型、征服者、种子、征服词缀与影响范围已完整保留。",
+    "永恆珠寶的天賦改寫暫未計入 DPS 模擬；類型、征服者、種子、征服詞綴與影響範圍已完整保留。",
+  ],
+  "tradePage.catalogLoaded": ["Full Trade2 catalog active", "已载入完整市集词缀目录", "已載入完整市集詞綴目錄"],
+  "tradePage.marketTotal": ["{total} listings on Trade", "市集共找到 {total} 件", "市集共找到 {total} 件"],
+  "history.title": ["History Timeline", "历史时间轴", "歷史時間軸"],
+  "history.description": [
+    "Click any snapshot to jump directly without losing redo steps.",
+    "点击任意记录点可直接跳转，不会丢失重做步骤。",
+    "點擊任意紀錄點可直接跳轉，不會遺失重做步驟。",
+  ],
+  "history.current": ["Current", "当前", "目前"],
+  "history.empty": ["No edits in this stage yet.", "当前阶段暂无编辑记录。", "目前階段尚無編輯紀錄。"],
+  "history.initial": ["Initial state", "初始状态", "初始狀態"],
+  "history.passivesAdded": ["Allocated +{count} passive(s)", "配置了 +{count} 个天赋点", "配置了 +{count} 個天賦點"],
+  "history.passivesRemoved": ["Refunded -{count} passive(s)", "回退了 -{count} 个天赋点", "退回了 -{count} 個天賦點"],
+  "history.passivesChanged": ["Updated passives ({count})", "调整了天赋配置（{count}）", "調整了天賦配置（{count}）"],
+  "history.jewelsChanged": ["Updated socketed jewels", "调整了插槽珠宝", "調整了插槽珠寶"],
+  "history.equipmentChanged": ["Updated equipped items", "更换了装备", "更換了裝備"],
+  "history.skillsChanged": ["Updated skills / gems", "调整了技能与辅助宝石", "調整了技能與輔助寶石"],
+  "history.scenarioChanged": ["Updated config / scenario", "调整了配置与场景条件", "調整了配置與場景條件"],
+  "history.characterChanged": ["Updated class / ascendancy / level", "调整了职业、升华或等级", "調整了職業、昇華或等級"],
+  "history.genericEdit": ["Edited build", "修改了构筑", "修改了構築"],
 } satisfies Record<string, [english: string, simplified: string, traditional: string]>;
 
 export type TranslationKey = keyof typeof messages;

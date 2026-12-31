@@ -20,6 +20,19 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import { useEquipItem } from "../items/ItemDecode";
 import { TradeFilterPanels } from "./TradeFilterPanels";
 import {
+  resolveTimelessSearchFilter,
+  TimelessTradeBar,
+  type TimelessSearchSelection,
+} from "./TimelessTradeBar";
+import { WeightedSumPanel } from "./WeightedSumPanel";
+import {
+  buildTradeStatGroups,
+  computeEngineWeights,
+  type ComputedWeightSummary,
+  type WeightedStatRow,
+  type WeightTargetMetric,
+} from "./weightedSum";
+import {
   buildOfficialTradeUrl,
   buildTradeQueryStats,
   categoriesForSlot,
@@ -92,12 +105,25 @@ export function TradeSlotSearch({
   const [rawJson, setRawJson] = useState("");
   const [jsonError, setJsonError] = useState(false);
   const [entries, setEntries] = useState<Candidate[] | null>(null);
+  const [marketTotal, setMarketTotal] = useState<number | null>(null);
   const [searchError, setSearchError] = useState<TranslationKey>();
   const [searching, setSearching] = useState(false);
   const [searchUrl, setSearchUrl] = useState("");
   const [realmResetNotice, setRealmResetNotice] = useState(false);
+  const [weightMetric, setWeightMetric] = useState<WeightTargetMetric>("combined_dps");
+  const [weightEnabled, setWeightEnabled] = useState(false);
+  const [weightComputing, setWeightComputing] = useState(false);
+  const [weightSummary, setWeightSummary] = useState<ComputedWeightSummary | null>(null);
+  const [weightRows, setWeightRows] = useState<WeightedStatRow[]>([]);
+  const [sumToBeatInput, setSumToBeatInput] = useState("");
+  const [timelessSel, setTimelessSel] = useState<TimelessSearchSelection>({
+    family: "",
+    conquerorId: 1,
+    seed: "",
+  });
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef(0);
+  const weightAbortRef = useRef<AbortController | null>(null);
   const prevMarketKeyRef = useRef(`${market.realm}:${market.league}`);
   const hadPriorSearchRef = useRef(false);
   hadPriorSearchRef.current = entries !== null || Boolean(searchUrl) || searching;
@@ -109,6 +135,9 @@ export function TradeSlotSearch({
   useEffect(() => {
     setDeficitOverrides({});
     setKeptModIds({});
+    setWeightSummary(null);
+    setWeightRows([]);
+    setSumToBeatInput("");
   }, [selectedSlot, isJewelMode]);
 
   useEffect(() => {
@@ -121,13 +150,20 @@ export function TradeSlotSearch({
     const cleared = hadPriorSearchRef.current;
     setSearching(false);
     setEntries(null);
+    setMarketTotal(null);
     setSearchUrl("");
     onSearchUrl("");
     setSearchError(undefined);
     setRealmResetNotice(cleared);
   }, [market.realm, market.league, onSearchUrl]);
 
-  useEffect(() => () => searchAbortRef.current?.abort(), []);
+  useEffect(
+    () => () => {
+      searchAbortRef.current?.abort();
+      weightAbortRef.current?.abort();
+    },
+    [],
+  );
 
   const deficitRequest = useMemo(() => {
     if (isJewelMode) return null;
@@ -173,6 +209,30 @@ export function TradeSlotSearch({
     () => buildTradeQueryStats(deficits, deficitOverrides, customFilters, selectedKeptMods),
     [deficits, deficitOverrides, customFilters, selectedKeptMods],
   );
+  const timelessFilter = useMemo(
+    () => (isJewelMode ? resolveTimelessSearchFilter(timelessSel) : null),
+    [isJewelMode, timelessSel],
+  );
+
+  async function runWeightCompute() {
+    if (isJewelMode) return;
+    weightAbortRef.current?.abort();
+    const controller = new AbortController();
+    weightAbortRef.current = controller;
+    setWeightComputing(true);
+    try {
+      const summary = await computeEngineWeights(engine, selectedSlot, weightMetric, controller.signal);
+      if (controller.signal.aborted) return;
+      setWeightSummary(summary);
+      setWeightRows(summary.weights);
+      setSumToBeatInput(summary.sumToBeat > 0 ? String(summary.sumToBeat) : "");
+      if (summary.weights.length > 0) setWeightEnabled(true);
+    } catch {
+      // Ignore abort / transient engine eval errors.
+    } finally {
+      if (weightAbortRef.current === controller) setWeightComputing(false);
+    }
+  }
 
   async function runMarketSearch() {
     const trimmedLeague = market.league.trim();
@@ -187,12 +247,22 @@ export function TradeSlotSearch({
     setSearchError(undefined);
     setRealmResetNotice(false);
     try {
+      const sumToBeatNum = sumToBeatInput.trim() ? Number(sumToBeatInput) : undefined;
+      const { statGroups, sort } = buildTradeStatGroups({
+        andStats: apiStats,
+        weightedRows: isJewelMode ? undefined : weightRows,
+        sumToBeat: sumToBeatNum,
+        useWeightedSum: !isJewelMode && weightEnabled,
+        timelessFilter,
+      });
+      const useGroups =
+        statGroups.some((g) => g.type !== "and") || Boolean(timelessFilter);
       const payload = {
         realm: targetRealm,
         league: trimmedLeague,
         category,
-        unique: uniqueOnly,
-        stats: apiStats,
+        unique: uniqueOnly || Boolean(timelessFilter),
+        ...(useGroups ? { statGroups, sort } : { stats: apiStats }),
         price: maxPrice && Number(maxPrice) > 0 ? { max: Number(maxPrice), currency } : undefined,
       };
       const response = await fetch("/api/trade/search", {
@@ -215,11 +285,12 @@ export function TradeSlotSearch({
         }
         return;
       }
-      const data = (await response.json()) as { result?: unknown[]; url?: string };
+      const data = (await response.json()) as { result?: unknown[]; url?: string; total?: number };
       if (seq !== searchSeqRef.current || controller.signal.aborted) return;
       const nextUrl = typeof data.url === "string" ? data.url : "";
       setSearchUrl(nextUrl);
       onSearchUrl(nextUrl);
+      setMarketTotal(typeof data.total === "number" ? data.total : null);
       setEntries(data.result?.length ? parseTradeItems(JSON.stringify(data)) : []);
     } catch (err) {
       if (seq === searchSeqRef.current && (err as { name?: string })?.name !== "AbortError") {
@@ -385,6 +456,7 @@ export function TradeSlotSearch({
           </div>
 
           <TradeFilterPanels
+            realm={market.realm}
             isJewelMode={isJewelMode}
             goals={goals}
             onChangeGoals={onChangeGoals}
@@ -399,18 +471,50 @@ export function TradeSlotSearch({
             onChangeCustomFilters={setCustomFilters}
           />
 
+          {isJewelMode ? (
+            <TimelessTradeBar value={timelessSel} onChange={setTimelessSel} />
+          ) : (
+            <WeightedSumPanel
+              metric={weightMetric}
+              onMetricChange={setWeightMetric}
+              enabled={weightEnabled}
+              onToggleEnabled={setWeightEnabled}
+              computing={weightComputing}
+              summary={weightSummary}
+              rows={weightRows}
+              sumToBeatInput={sumToBeatInput}
+              onSumToBeatChange={setSumToBeatInput}
+              onCompute={() => void runWeightCompute()}
+              onToggleRow={(statId, next) =>
+                setWeightRows((prev) => prev.map((r) => (r.statId === statId ? { ...r, enabled: next } : r)))
+              }
+              onWeightChange={(statId, val) =>
+                setWeightRows((prev) =>
+                  prev.map((r) => (r.statId === statId ? { ...r, weight: Number(val) || 0 } : r)),
+                )
+              }
+            />
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
               <span className="text-[0.6875rem] text-muted">{t("tradePage.proposedFilters")}:</span>
-              {!apiStats.length && !localConditions.length ? (
+              {!apiStats.length && !localConditions.length && !timelessFilter ? (
                 <span className="text-[0.6875rem] text-muted">{t("tradePage.proposedNone")}</span>
               ) : (
                 <>
+                  {timelessFilter && (
+                    <Badge variant="primary" className="tabular-nums">
+                      {timelessFilter.id}
+                      {timelessFilter.seed !== undefined ? ` = ${timelessFilter.seed}` : ""}
+                    </Badge>
+                  )}
                   {apiStats.map((s) => {
                     const def = TRADE_STAT_FILTER_MAP.get(s.id);
+                    const custom = customFilters.find((f) => f.statId === s.id);
                     return (
                       <Badge key={s.id} variant="primary" className="tabular-nums">
-                        {def ? t(def.labelKey) : s.id} ≥ {s.min}
+                        {def ? t(def.labelKey) : (custom?.label ?? s.id)} ≥ {s.min}
                       </Badge>
                     );
                   })}
@@ -420,6 +524,11 @@ export function TradeSlotSearch({
                     </Badge>
                   ))}
                 </>
+              )}
+              {marketTotal !== null && (
+                <Badge variant="outline" className="tabular-nums">
+                  {t("tradePage.marketTotal", { total: marketTotal })}
+                </Badge>
               )}
             </div>
             <Button

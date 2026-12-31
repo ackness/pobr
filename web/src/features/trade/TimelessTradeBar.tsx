@@ -1,0 +1,124 @@
+import { SparklesIcon } from "lucide-react";
+import { Badge } from "../../components/ui/Badge";
+import { Input, NativeSelect } from "../../components/ui/Field";
+import {
+  TIMELESS_FAMILIES,
+  timelessTradeFilterId,
+  type TimelessFamily,
+} from "../../engine/timeless";
+import { useI18n } from "../../i18n";
+
+export interface TimelessSearchSelection {
+  family: "" | TimelessFamily;
+  conquerorId: number;
+  seed: string;
+}
+
+export function resolveTimelessSearchFilter(
+  selection: TimelessSearchSelection,
+): { id: string; seed?: number } | null {
+  if (!selection.family) return null;
+  const spec = TIMELESS_FAMILIES[selection.family];
+  const filterId = timelessTradeFilterId(selection.family, selection.conquerorId);
+  if (!filterId) return null;
+  const trimmed = selection.seed.trim();
+  if (!trimmed) return { id: filterId };
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < spec.minSeed || parsed > spec.maxSeed) {
+    return null;
+  }
+  return { id: filterId, seed: parsed };
+}
+
+export function TimelessTradeBar({
+  value,
+  onChange,
+}: {
+  value: TimelessSearchSelection;
+  onChange: (next: TimelessSearchSelection) => void;
+}) {
+  const { t, locale } = useI18n();
+  const spec = value.family ? TIMELESS_FAMILIES[value.family] : null;
+  const seedNum = Number(value.seed.trim());
+  const seedInvalid =
+    !!spec &&
+    value.seed.trim() !== "" &&
+    (!Number.isInteger(seedNum) || seedNum < spec.minSeed || seedNum > spec.maxSeed);
+
+  const labelFor = (item: { en: string; cn: string; tw: string }) =>
+    locale === "zh-CN" ? item.cn : locale === "zh-TW" ? item.tw : item.en;
+
+  return (
+    <div className="rounded-app-sm border border-border bg-bg/45 p-3 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <SparklesIcon className="size-3.5 text-primary" aria-hidden="true" />
+        <span className="font-medium text-fg">{t("tradePage.timelessHeading")}</span>
+        <Badge variant="outline">{t("tradePage.timelessMetadataOnly")}</Badge>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <label className="space-y-1">
+          <span className="text-[0.6875rem] text-muted">{t("tradePage.timelessFamily")}</span>
+          <NativeSelect
+            size="sm"
+            aria-label={t("tradePage.timelessFamily")}
+            value={value.family}
+            onValueChange={(next) => {
+              const fam = next as "" | TimelessFamily;
+              onChange({
+                family: fam,
+                conquerorId: fam ? TIMELESS_FAMILIES[fam].conquerors[0]!.id : 1,
+                seed: "",
+              });
+            }}
+            className="w-full"
+          >
+            <option value="">{t("tradePage.timelessOff")}</option>
+            <option value="heroic_tragedy">{labelFor(TIMELESS_FAMILIES.heroic_tragedy)}</option>
+            <option value="undying_hate">{labelFor(TIMELESS_FAMILIES.undying_hate)}</option>
+          </NativeSelect>
+        </label>
+
+        {spec && (
+          <>
+            <label className="space-y-1">
+              <span className="text-[0.6875rem] text-muted">{t("tradePage.timelessConqueror")}</span>
+              <NativeSelect
+                size="sm"
+                aria-label={t("tradePage.timelessConqueror")}
+                value={String(value.conquerorId)}
+                onValueChange={(v) => onChange({ ...value, conquerorId: Number(v) })}
+                className="w-full"
+              >
+                {spec.conquerors.map((c) => (
+                  <option key={c.id} value={String(c.id)}>
+                    {labelFor(c)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </label>
+            <label className="space-y-1">
+              <span className="text-[0.6875rem] text-muted">
+                {t("tradePage.timelessSeed", { min: spec.minSeed, max: spec.maxSeed })}
+              </span>
+              <Input
+                type="number"
+                min={spec.minSeed}
+                max={spec.maxSeed}
+                aria-label={t("tradePage.timelessSeed", { min: spec.minSeed, max: spec.maxSeed })}
+                placeholder={`${spec.minSeed}–${spec.maxSeed}`}
+                value={value.seed}
+                onValueChange={(seed) => onChange({ ...value, seed })}
+              />
+            </label>
+          </>
+        )}
+      </div>
+      {seedInvalid && spec && (
+        <p role="alert" className="text-[0.6875rem] text-negative">
+          {t("tradePage.timelessSeedInvalid", { min: spec.minSeed, max: spec.maxSeed })}
+        </p>
+      )}
+      <p className="text-[0.6875rem] text-muted">{t("tradePage.timelessHonestNote")}</p>
+    </div>
+  );
+}

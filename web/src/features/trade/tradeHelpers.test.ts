@@ -5,6 +5,9 @@ import { createBlankBuild } from "../../engine/presets";
 import { defaultRealmForLocale } from "../../engine/realm";
 import type { UiBaseItem } from "../../engine/types";
 import { formatMessage } from "../../i18n";
+import { createBlankBuild } from "../../engine/presets";
+import { resolveTimelessSearchFilter } from "./TimelessTradeBar";
+import { buildTradeStatGroups, computeEngineWeights } from "./weightedSum";
 import {
   buildOfficialTradeUrl,
   buildTradeQueryStats,
@@ -363,5 +366,76 @@ describe("equipped modifier extraction, stat search, and removal contribution", 
     expect(cnClip.levelReq).toBe(64);
     expect(cnClip.requirements).toEqual({ str: 40, dex: 30, int: 20 });
     expect(cnClip.explicits).toEqual(["+65 最大生命"]);
+  });
+
+  test("derives engine-driven Weighted Sum weights and Sum to beat via evalBatch", async () => {
+    const build = createBlankBuild("Sorceress");
+    const fakeEngine = {
+      build,
+      catalog: null,
+      slotItemIds: {},
+      slotItemTexts: {},
+      decodeItemText: async (text: string) => [
+        {
+          line: text,
+          status: "resolved" as const,
+          slots: [{ stat_id: text.includes("Cast") ? "cast_speed_+%" : "max_life", value: 15 }],
+        },
+      ],
+      evalBatch: async (patchSets: unknown[][]) => ({
+        metric_ids: ["combined_dps" as const],
+        complete: patchSets.map(() => true),
+        // [0] current equipped = 1100 (+10% over base 1000), [1] without slot = 1000, probes follow
+        values: patchSets.map((patches, idx) => {
+          if (idx === 0) return 1100;
+          if (idx === 1) return 1000;
+          const added = (patches as Array<{ packet?: { slots?: Array<{ stat_id: string }> } }>).some(
+            (p) => p.packet?.slots?.some((s) => s.stat_id === "cast_speed_+%"),
+          );
+          return added ? 1060 : 1000;
+        }),
+      }),
+      evalSpec: async () => ({ complete: true, metrics: { combined_dps: 1000 } }),
+    };
+
+    const summary = await computeEngineWeights(
+      fakeEngine as unknown as Parameters<typeof computeEngineWeights>[0],
+      "helmet",
+      "combined_dps",
+    );
+    expect(summary.equippedGainPct).toBeCloseTo(10, 5);
+    expect(summary.sumToBeat).toBeCloseTo(1000, 1);
+    expect(summary.weights).toHaveLength(1);
+    expect(summary.weights[0]?.statId).toBe("explicit.stat_2891184298");
+    // +6% over 15% Cast Speed => 0.4% per 1% => weight = 40.
+    expect(summary.weights[0]?.weight).toBeCloseTo(40, 2);
+
+    const built = buildTradeStatGroups({
+      andStats: [{ id: "explicit.stat_3372524247", min: 30 }],
+      weightedRows: summary.weights,
+      sumToBeat: summary.sumToBeat,
+      useWeightedSum: true,
+    });
+    expect(built.sort).toBe("statgroup_desc");
+    expect(built.statGroups).toEqual([
+      { type: "and", filters: [{ id: "explicit.stat_3372524247", value: { min: 30 } }] },
+      {
+        type: "weight",
+        value: { min: 1000 },
+        filters: [{ id: "explicit.stat_2891184298", value: { weight: 40 } }],
+      },
+    ]);
+  });
+
+  test("resolves Timeless exact-seed filter and rejects out-of-range seeds", () => {
+    expect(resolveTimelessSearchFilter({ family: "", conquerorId: 1, seed: "" })).toBeNull();
+    expect(resolveTimelessSearchFilter({ family: "heroic_tragedy", conquerorId: 1, seed: "4321" })).toEqual({
+      id: "explicit.stat_3418580811|21",
+      seed: 4321,
+    });
+    expect(resolveTimelessSearchFilter({ family: "heroic_tragedy", conquerorId: 1, seed: "99999" })).toBeNull();
+    expect(resolveTimelessSearchFilter({ family: "undying_hate", conquerorId: 4, seed: "" })).toEqual({
+      id: "explicit.stat_3418580811|27",
+    });
   });
 });

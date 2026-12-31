@@ -1,10 +1,17 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircleIcon, PlusIcon, SearchIcon, XIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Field";
 import { formatMetricValue } from "../../engine/format";
+import type { RealmId } from "../../engine/realm";
 import { useI18n, type TranslationKey } from "../../i18n";
+import {
+  formatIndexedTradeStat,
+  loadTradeCatalog,
+  searchIndexedTradeStats,
+  type IndexedTradeStat,
+} from "./tradeCatalogLoader";
 import {
   ALL_RESIST_METRICS,
   ATTR_KEYS,
@@ -18,6 +25,7 @@ import {
 } from "./tradeHelpers";
 
 export function TradeFilterPanels({
+  realm,
   isJewelMode,
   goals,
   onChangeGoals,
@@ -31,6 +39,7 @@ export function TradeFilterPanels({
   customFilters,
   onChangeCustomFilters,
 }: {
+  realm: RealmId;
   isJewelMode: boolean;
   goals: CharacterGoals;
   onChangeGoals: (next: CharacterGoals) => void;
@@ -50,16 +59,56 @@ export function TradeFilterPanels({
     updater: (prev: CustomStatFilterRow[]) => CustomStatFilterRow[],
   ) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [statQuery, setStatQuery] = useState("");
+  const [fullCatalog, setFullCatalog] = useState<IndexedTradeStat[] | null>(null);
   const composingRef = useRef(false);
-  const statMatches = useMemo(() => searchTradeStatFilters(statQuery, t), [statQuery, t]);
 
-  function addStatFilter(statId: string) {
+  useEffect(() => {
+    let active = true;
+    void loadTradeCatalog().then((loaded) => {
+      if (active && loaded?.length) setFullCatalog(loaded);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const statMatches = useMemo(() => {
+    const curated = searchTradeStatFilters(statQuery, t).map((f) => ({
+      id: f.id,
+      label: t(f.labelKey),
+      group: f.group as string,
+      isLocal: f.scope === "local",
+    }));
+    if (!fullCatalog || !statQuery.trim()) return curated;
+    const seen = new Set(curated.map((c) => c.id));
+    const extra = searchIndexedTradeStats(fullCatalog, statQuery, realm, locale, 12)
+      .filter((entry) => !seen.has(entry.id))
+      .map((entry) => ({
+        id: entry.id,
+        label: formatIndexedTradeStat(entry, locale),
+        group: entry.group,
+        isLocal: entry.isLocal,
+      }));
+    return [...curated, ...extra].slice(0, 10);
+  }, [statQuery, t, fullCatalog, realm, locale]);
+
+  function addStatFilter(match: { id: string; label: string; group: string; isLocal: boolean }) {
     onChangeCustomFilters((prev) =>
-      prev.some((r) => r.statId === statId)
+      prev.some((r) => r.statId === match.id)
         ? prev
-        : [...prev, { uid: `${statId}:${Date.now()}`, statId, min: "" }],
+        : [
+            ...prev,
+            {
+              uid: `${match.id}:${Date.now()}`,
+              statId: match.id,
+              min: "",
+              label: match.label,
+              group: match.group,
+              isLocal: match.isLocal,
+            },
+          ],
     );
     setStatQuery("");
   }
@@ -242,9 +291,12 @@ export function TradeFilterPanels({
 
       {/* Searchable stat filter input (EN / zh-CN / zh-TW / pinyin, IME-safe Enter) */}
       <div className="rounded-app-sm border border-border bg-bg/45 p-3 space-y-2.5">
-        <label htmlFor="trade-stat-search" className="font-medium text-fg block">
-          {t("tradePage.statSearchLabel")}
-        </label>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor="trade-stat-search" className="font-medium text-fg block">
+            {t("tradePage.statSearchLabel")}
+          </label>
+          {fullCatalog && <Badge variant="outline">{t("tradePage.catalogLoaded")}</Badge>}
+        </div>
         <div className="relative">
           <SearchIcon
             className="size-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -267,7 +319,7 @@ export function TradeFilterPanels({
               if (e.nativeEvent.isComposing || composingRef.current || e.keyCode === 229) return;
               if (statQuery.trim() && statMatches[0]) {
                 e.preventDefault();
-                addStatFilter(statMatches[0].id);
+                addStatFilter(statMatches[0]);
               }
             }}
           />
@@ -278,14 +330,14 @@ export function TradeFilterPanels({
             {!statMatches.length ? (
               <span className="text-muted">{t("tradePage.statSearchNoMatch")}</span>
             ) : (
-              statMatches.slice(0, 6).map((f) => (
-                <Button key={f.id} size="sm" variant="outline" onClick={() => addStatFilter(f.id)}>
+              statMatches.slice(0, 8).map((f) => (
+                <Button key={f.id} size="sm" variant="outline" onClick={() => addStatFilter(f)}>
                   <PlusIcon className="size-3" aria-hidden="true" />
-                  <span>{t(f.labelKey)}</span>
+                  <span className="max-w-56 truncate">{f.label}</span>
                   <span className="text-[0.625rem] text-muted">
-                    {t("tradePage.filterGroupExplicit")} ·{" "}
+                    {f.group === "explicit" ? t("tradePage.filterGroupExplicit") : f.group} ·{" "}
                     {t(
-                      f.scope === "local"
+                      f.isLocal
                         ? "tradePage.filterScopeLocal"
                         : "tradePage.filterScopeGlobal",
                     )}
@@ -300,22 +352,25 @@ export function TradeFilterPanels({
           <div className="space-y-1.5 pt-1">
             {customFilters.map((row) => {
               const def = TRADE_STAT_FILTER_MAP.get(row.statId);
-              if (!def) return null;
+              const label = def ? t(def.labelKey) : (row.label ?? row.statId);
+              const isLocal = def ? def.scope === "local" : Boolean(row.isLocal);
+              const groupLabel =
+                !row.group || row.group === "explicit"
+                  ? t("tradePage.filterGroupExplicit")
+                  : row.group;
               return (
                 <div key={row.uid} className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-fg flex-1 min-w-36">{t(def.labelKey)}</span>
+                  <span className="font-medium text-fg flex-1 min-w-36 truncate" title={label}>
+                    {label}
+                  </span>
                   <Badge variant="outline">
-                    {t("tradePage.filterGroupExplicit")} ·{" "}
-                    {t(
-                      def.scope === "local"
-                        ? "tradePage.filterScopeLocal"
-                        : "tradePage.filterScopeGlobal",
-                    )}
+                    {groupLabel} ·{" "}
+                    {t(isLocal ? "tradePage.filterScopeLocal" : "tradePage.filterScopeGlobal")}
                   </Badge>
                   <Input
                     type="number"
                     min={0}
-                    aria-label={`${t(def.labelKey)} ${t("trade.min")}`}
+                    aria-label={`${label} ${t("trade.min")}`}
                     placeholder={t("trade.min")}
                     value={row.min}
                     onValueChange={(val) =>
