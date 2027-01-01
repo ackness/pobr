@@ -2595,4 +2595,140 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
         assert!(!rep.complete);
         common::assert_reason(&rep, "ambiguous_affinity_tags");
     }
+
+    // 4. Jewel `runeMods` magnitude modifiers must preserve `:rune` provenance and remain
+    //    fail-closed (never silently consumed) on both gear-socketed and tree-socketed jewels.
+    let gear_jewel_rune = run_wg(serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "Warrior" },
+        "equipments": [{
+            "inventoryId": "BodyArmour",
+            "baseType": "Vile Robe",
+            "frameType": 2,
+            "socketedItems": [{
+                "baseType": "Ruby",
+                "typeLine": "Ruby",
+                "frameType": 2,
+                "runeMods": ["51% increased Effect of Prefixes"]
+            }]
+        }]
+    }));
+    assert_eq!(gear_jewel_rune.summary.unmatched_item_lines, 0);
+    let rep_gj = common::eval_pack(pack, gear_jewel_rune.build, &[MaxLife]);
+    assert!(!rep_gj.complete);
+    common::assert_reason(&rep_gj, "unexecuted_mod_key");
+
+    let (slot_idx, slot_gid) = pack.jewel_slots[0];
+    let tree_jewel_rune = run_wg(serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "Warrior" },
+        "talent_tree": { "hashes": [slot_gid] },
+        "jewel_data": [{
+            "socket_id": format!("PassiveJewel_{slot_idx}"),
+            "jewel": {
+                "baseType": "Ruby",
+                "typeLine": "Ruby",
+                "frameType": 2,
+                "runeMods": ["51% increased Effect of Prefixes"]
+            }
+        }]
+    }));
+    assert_eq!(tree_jewel_rune.summary.unmatched_item_lines, 0);
+    let rep_tj = common::eval_pack(pack, tree_jewel_rune.build, &[MaxLife]);
+    assert!(!rep_tj.complete);
+    common::assert_reason(&rep_tj, "unexecuted_mod_key");
+
+    // 5. Historic notable override validation & 2-slot jewel cap must hold across multiline entries
+    //    and across explicit/enchant sections (preserving raw `[Key|Display]` link validation).
+    let historic_multiline_cap = run_wg(serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "Warrior" },
+        "talent_tree": { "hashes": [slot_gid] },
+        "jewel_data": [{
+            "socket_id": format!("PassiveJewel_{slot_idx}"),
+            "jewel": {
+                "baseType": "Timeless Jewel",
+                "typeLine": "Timeless Jewel",
+                "frameType": 3,
+                "explicitMods": [
+                    "One Conquered Notable Passive Skill becomes Kingslayer\n",
+                    "One Conquered Notable Passive Skill becomes Kingslayer",
+                    "One Conquered Notable Passive Skill becomes Kingslayer"
+                ]
+            }
+        }]
+    }));
+    let historic_slots: Vec<&str> = historic_multiline_cap
+        .build
+        .socketed_jewels
+        .iter()
+        .flat_map(|(_, pkts)| pkts.iter())
+        .flat_map(|p| p.slots.iter())
+        .map(|s| s.stat_id.as_str())
+        .collect();
+    assert_eq!(
+        historic_slots,
+        vec![
+            "local_historic_jewel_override_1_conquored_notable_to_passive_hash_1",
+            "local_historic_jewel_override_1_conquored_notable_to_passive_hash_2",
+        ]
+    );
+    assert_eq!(
+        historic_multiline_cap.summary.unmatched_item_lines, 1,
+        "3rd historic override must fail closed even when 1st has trailing newline: {:?}",
+        historic_multiline_cap.build.import_unsupported
+    );
+
+    let historic_cross_section = run_wg(serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "Warrior" },
+        "talent_tree": { "hashes": [slot_gid] },
+        "jewel_data": [{
+            "socket_id": format!("PassiveJewel_{slot_idx}"),
+            "jewel": {
+                "baseType": "Timeless Jewel",
+                "typeLine": "Timeless Jewel",
+                "frameType": 3,
+                "explicitMods": [
+                    "One Conquered Notable Passive Skill becomes Kingslayer",
+                    "One Conquered Notable Passive Skill becomes Kingslayer"
+                ],
+                "enchantMods": [
+                    "One Conquered Notable Passive Skill becomes Kingslayer"
+                ]
+            }
+        }]
+    }));
+    assert_eq!(
+        historic_cross_section.summary.unmatched_item_lines, 1,
+        "3rd historic override across explicit+enchant sections must fail closed: {:?}",
+        historic_cross_section.build.import_unsupported
+    );
+
+    let historic_bad_link = run_wg(serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "Warrior" },
+        "talent_tree": { "hashes": [slot_gid] },
+        "jewel_data": [{
+            "socket_id": format!("PassiveJewel_{slot_idx}"),
+            "jewel": {
+                "baseType": "Timeless Jewel",
+                "typeLine": "Timeless Jewel",
+                "frameType": 3,
+                "explicitMods": [
+                    "One Conquered Notable Passive Skill becomes [bad|Kingslayer]\n"
+                ]
+            }
+        }]
+    }));
+    assert_eq!(
+        historic_bad_link.summary.unmatched_item_lines, 1,
+        "mismatched [bad|Kingslayer] link with trailing newline must fail closed: {:?}",
+        historic_bad_link.build.import_unsupported
+    );
 }

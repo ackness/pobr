@@ -620,9 +620,11 @@ pub(crate) fn is_preapplied_explicit_magnitude_stat(id: &str) -> bool {
 }
 
 fn is_wegame_non_rune_packet(id: &str) -> bool {
-    (id.starts_with("wg_item:") && !id.contains(":rune:"))
-        || id.starts_with("wg_gear_jewel:")
-        || id.starts_with("wg_tree_jewel:")
+    !id.contains(":rune:")
+        && !id.ends_with(":rune")
+        && (id.starts_with("wg_item:")
+            || id.starts_with("wg_gear_jewel:")
+            || id.starts_with("wg_tree_jewel:"))
 }
 
 pub(super) fn resolve_preapplied_explicit_magnitudes(

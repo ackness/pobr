@@ -1090,7 +1090,7 @@ test("weapon swaps and unrelated edits preserve leading and interleaved manual c
   let manualFirstStage = {
     ...createBlankStage(manualFirstBase),
     skillGroups: [enfeebleSet1],
-    activeSkillGroupId: enfeebleSet1.id,
+    activeSkillGroupId: null,
   };
   const swapManualFirst = (set: 1 | 2) =>
     switchWeapons(manualFirstStage, set, orderCatalog, String, "en", async () => [], (apply) => {
@@ -1116,7 +1116,7 @@ test("weapon swaps and unrelated edits preserve leading and interleaved manual c
   let groupFirstStage = {
     ...createBlankStage(soloBase),
     skillGroups: [enfeebleSet1],
-    activeSkillGroupId: enfeebleSet1.id,
+    activeSkillGroupId: null,
   };
   const swapGroupFirst = (set: 1 | 2) =>
     switchWeapons(groupFirstStage, set, orderCatalog, String, "en", async () => [], (apply) => {
@@ -3228,6 +3228,69 @@ test("duplicate buff conflicts stay fail-closed with source evidence across Web 
     ["HeraldOfIcePlayer", "SupportTest"],
     ["HeraldOfIcePlayer", "OtherSupport"],
   ]);
+
+  // Selected non-projects_buff curse (DespairPlayer lv20) must NOT dominate an unlinked Item: copy
+  // (lv14); mirrors Core regression test where the item copy stays active without conflict.
+  const curseCatalog = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [],
+    bases: [],
+    passives: [],
+    minions: [],
+    skills: [
+      { id: "DespairPlayer", name: "Despair", color: 3, is_curse: true, types: ["AppliesCurse", "Spell", "Duration"] },
+      { id: "ArcPlayer", name: "Arc", color: 3, types: ["Hit", "Lightning", "Spell"] },
+    ],
+  });
+  const selectedCurse: ParsedSkillGroup = {
+    id: "g_despair_main",
+    label: "",
+    enabled: true,
+    mainActiveSkill: 1,
+    gems: [gem("DespairPlayer", 20)],
+  };
+  const itemCurse: ParsedSkillGroup = {
+    id: "g_despair_item",
+    label: "",
+    enabled: true,
+    mainActiveSkill: 1,
+    source: "Item:1:Ring",
+    gems: [gem("DespairPlayer", 14)],
+  };
+  const syncedCurse = syncSkillGroups(
+    createBlankBuild(),
+    [selectedCurse, itemCurse],
+    [selectedCurse, itemCurse],
+    curseCatalog,
+    1,
+    undefined,
+    undefined,
+    selectedCurse.id,
+  );
+  expect(syncedCurse.active_buffs).toEqual([["DespairPlayer", 14]]);
+  expect(syncedCurse.import_unsupported ?? []).toEqual([]);
+
+  // Deselecting Despair (switching activeSkillGroupId to an unrelated skill) restores normal
+  // domination so socketed lv20 dominates the unlinked lv14 Item: stub.
+  const arcGroup: ParsedSkillGroup = {
+    id: "g_arc",
+    label: "",
+    enabled: true,
+    mainActiveSkill: 1,
+    gems: [gem("ArcPlayer", 20)],
+  };
+  const deselectedCurse = syncSkillGroups(
+    syncedCurse,
+    [arcGroup, selectedCurse, itemCurse],
+    [arcGroup, selectedCurse, itemCurse],
+    curseCatalog,
+    1,
+    undefined,
+    undefined,
+    arcGroup.id,
+  );
+  expect(deselectedCurse.active_buffs).toEqual([["DespairPlayer", 20]]);
+  expect(deselectedCurse.import_unsupported ?? []).toEqual([]);
 });
 
 test("setAttributeChoices updates multiple travel nodes in one undoable edit while preserving unlisted entries", async () => {

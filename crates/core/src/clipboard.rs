@@ -608,9 +608,9 @@ fn rune_convert_marker_csd(
     out
 }
 
-const HISTORIC_OVERRIDE_1: &str =
+pub(crate) const HISTORIC_OVERRIDE_1: &str =
     "local_historic_jewel_override_1_conquored_notable_to_passive_hash_1";
-const HISTORIC_OVERRIDE_2: &str =
+pub(crate) const HISTORIC_OVERRIDE_2: &str =
     "local_historic_jewel_override_1_conquored_notable_to_passive_hash_2";
 
 // Exact semantic synonym families with identical CSD wording in PoE2 1.0.1.2.2
