@@ -582,6 +582,9 @@ impl StageOutputs {
         if mod_store::cannot_ambush(build) {
             conds.remove(&C::Ambushing);
         }
+        if player.flag(FlagId::CannotUseCharms, TagMask::NONE) {
+            conds.remove(&C::CharmActive);
+        }
         if !self.skill_use.contains_key("defiler_stacks") {
             vars.remove(&V::DefilerStacks);
         }

@@ -805,6 +805,7 @@ export function applySkillGroupToBuild(
     delete cleared.linked_group_actives;
     delete cleared.linked_group_active_gems;
     delete cleared.linked_group_supports;
+    delete cleared.meta_totem_host;
     delete cleared.skill_detached_from_meta;
     return cleared;
   }
@@ -813,6 +814,7 @@ export function applySkillGroupToBuild(
   if (!fields.linked_group_actives) delete next.linked_group_actives;
   if (!fields.linked_group_active_gems) delete next.linked_group_active_gems;
   delete next.linked_group_supports;
+  delete next.meta_totem_host;
   if (!fields.skill_detached_from_meta) delete next.skill_detached_from_meta;
   if (!next.has_squire && prev.has_squire === undefined) delete next.has_squire;
   if (next.active_minion === undefined) delete next.active_minion;

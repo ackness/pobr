@@ -261,6 +261,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.linked_group_actives.is_empty()
         || !build.linked_group_active_gems.is_empty()
         || !build.linked_group_supports.is_empty()
+        || build.meta_totem_host.is_some()
         || !build.meta_links.is_empty()
         || !build.standalone_banners.is_empty()
         || !build.active_buffs.is_empty()
@@ -3991,10 +3992,14 @@ impl<'a> ResolveCtx<'a> {
                     .get(id)
                     .is_some_and(|t| !t.stats.is_empty())
             }) && self.out.packets.iter().any(|p| {
-                self.out
+                let flags = self
+                    .out
                     .packet_targets
                     .get(&p.instance_id.0)
-                    .is_none_or(|&m| m & (PKT_SKILL_SRC | crate::calc::PKT_MINION) == 0)
+                    .copied()
+                    .unwrap_or_else(|| crate::calc::default_packet_flags(self.out, false, p));
+                flags & (crate::calc::PKT_PLAYER | crate::calc::PKT_MINION | PKT_SKILL_SRC)
+                    == crate::calc::PKT_PLAYER
                     && p.slots.iter().any(|s| {
                         s.stat_id == "tactician_grants_aura_to_deployed_totems" && s.value == 1.
                     })

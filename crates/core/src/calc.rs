@@ -401,6 +401,11 @@ pub struct BuildSpec {
     /// filtering. Consumed by `Session` for incremental link updates and cleared on normalization.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_group_supports: Vec<(String, u16)>,
+    /// Resolved meta-totem container hosting the active main skill in the same socket group
+    /// (e.g. `MetaMortarCannonPlayer` for `ExplosiveGrenadePlayer`), captured before
+    /// `normalize_linked_group_links` clears transient `linked_group_actives`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meta_totem_host: Option<String>,
     /// Socketed child effect -> owning meta gem and its level.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub meta_links: BTreeMap<String, (String, u16)>,
@@ -619,6 +624,7 @@ impl Default for BuildSpec {
             linked_group_actives: Vec::new(),
             linked_group_active_gems: Vec::new(),
             linked_group_supports: Vec::new(),
+            meta_totem_host: None,
             meta_links: BTreeMap::new(),
             standalone_banners: BTreeMap::new(),
             active_buffs: Vec::new(),
@@ -1842,7 +1848,7 @@ fn initial_revival_source(
         .then_some(RevivalSource::Active)
 }
 
-fn default_packet_flags(build: &BuildSpec, is_sup: bool, pkt: &SourcePacket) -> u8 {
+pub(crate) fn default_packet_flags(build: &BuildSpec, is_sup: bool, pkt: &SourcePacket) -> u8 {
     let flag = |on, f| if on { f } else { 0 };
     if is_sup {
         PKT_SKILL_SRC

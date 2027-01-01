@@ -6106,6 +6106,138 @@ fn rev9_charm_active_buffs_slot_cap_dedup_effect_scaling_and_immunities() {
     assert_reason(&r_ambig, "ambiguous_flask_base");
     approx(r_ambig.metrics[&FireRes], 0.);
     approx(r_ambig.metrics[&ChaosRes], 0.);
+
+    // 11. Mixed slotted + unslotted AND slotted + ambiguous duplicate charms still sort by slot
+    // order so Slot 1 beats Slot 3 under cap=1, and conflicting Slot 1 charms block Slot 2 fail-closed.
+    let mut mixed_unslotted = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![
+            (SlotKind::Charm, amethyst.into()),
+            (SlotKind::Charm, sapphire.into()),
+            (SlotKind::Charm, ruby.into()),
+        ],
+        packets: vec![
+            passive_pkt("slots", &[("num_charm_slots", 1.)]),
+            charm_pkt("c3", amethyst, 3, "local_flask_use_on_chaos_damage_taken"),
+            charm_pkt("c1", sapphire, 1, "local_flask_use_on_cold_damage_taken"),
+        ],
+        ..Default::default()
+    };
+    activate(&mut mixed_unslotted, ConditionKey::CharmActive);
+    let r_mixed = checked(eval_pack(&pack, mixed_unslotted, &res_metrics));
+    approx(r_mixed.metrics[&ColdRes], 25.);
+    approx(r_mixed.metrics[&ChaosRes], 0.);
+    approx(r_mixed.metrics[&FireRes], 0.);
+
+    let mut mixed_ambig = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![
+            (SlotKind::Charm, amethyst.into()),
+            (SlotKind::Charm, sapphire.into()),
+            (SlotKind::Charm, ruby.into()),
+            (SlotKind::Charm, ruby.into()),
+        ],
+        packets: vec![
+            passive_pkt("slots", &[("num_charm_slots", 1.)]),
+            charm_pkt("c3", amethyst, 3, "local_flask_use_on_chaos_damage_taken"),
+            charm_pkt("c1", sapphire, 1, "local_flask_use_on_cold_damage_taken"),
+        ],
+        ..Default::default()
+    };
+    activate(&mut mixed_ambig, ConditionKey::CharmActive);
+    let r_mixed_ambig = eval_pack(&pack, mixed_ambig, &res_metrics);
+    assert_reason(&r_mixed_ambig, "ambiguous_flask_base");
+    approx(r_mixed_ambig.metrics[&ColdRes], 25.);
+    approx(r_mixed_ambig.metrics[&ChaosRes], 0.);
+
+    let mut conflict_slot1 = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![
+            (SlotKind::Charm, amethyst.into()),
+            (SlotKind::Charm, ruby.into()),
+            (SlotKind::Charm, sapphire.into()),
+        ],
+        packets: vec![
+            passive_pkt("slots", &[("num_charm_slots", 1.)]),
+            charm_pkt("c2", amethyst, 2, "local_flask_use_on_chaos_damage_taken"),
+            charm_pkt("c1a", ruby, 1, "local_flask_use_on_fire_damage_taken"),
+            charm_pkt("c1b", sapphire, 1, "local_flask_use_on_cold_damage_taken"),
+        ],
+        ..Default::default()
+    };
+    activate(&mut conflict_slot1, ConditionKey::CharmActive);
+    let r_c1 = eval_pack(&pack, conflict_slot1, &res_metrics);
+    assert_reason(&r_c1, "ambiguous_flask_base");
+    approx(r_c1.metrics[&FireRes], 0.);
+    approx(r_c1.metrics[&ColdRes], 0.);
+    approx(r_c1.metrics[&ChaosRes], 0.);
+
+    // 12. Invalid-parameter or unusable (uses_from_full == 0) charms grant 0 buffs and omit CharmActive.
+    let mut invalid_cost = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![(SlotKind::Charm, ruby.into())],
+        packets: vec![
+            passive_pkt(
+                "slots",
+                &[("num_charm_slots", 1.), ("charm_charges_used_+%", -100.)],
+            ),
+            charm_pkt("c1", ruby, 1, "local_flask_use_on_fire_damage_taken"),
+        ],
+        ..Default::default()
+    };
+    activate(&mut invalid_cost, ConditionKey::CharmActive);
+    let r_inv = eval_pack(&pack, invalid_cost, &res_metrics);
+    assert_reason(&r_inv, "invalid_flask_parameters");
+    approx(r_inv.metrics[&FireRes], 0.);
+    assert!(
+        !r_inv
+            .relevant_conditions
+            .contains(&ConditionKey::CharmActive)
+    );
+
+    let mut unusable_cost = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![(SlotKind::Charm, ruby.into())],
+        packets: vec![
+            passive_pkt(
+                "slots",
+                &[("num_charm_slots", 1.), ("charm_charges_used_+%", 150.)],
+            ),
+            charm_pkt("c1", ruby, 1, "local_flask_use_on_fire_damage_taken"),
+        ],
+        ..Default::default()
+    };
+    activate(&mut unusable_cost, ConditionKey::CharmActive);
+    let r_unusable = checked(eval_pack(&pack, unusable_cost, &res_metrics));
+    assert_eq!(r_unusable.flasks[0].uses_from_full, 0);
+    approx(r_unusable.metrics[&FireRes], 0.);
+    assert!(
+        !r_unusable
+            .relevant_conditions
+            .contains(&ConditionKey::CharmActive)
+    );
+
+    // 13. CannotUseCharms also suppresses CharmActive on unique charms with explicit CharmActive mods.
+    let mut unique_blocked = passive_build(
+        "sanguis_pragmatism",
+        &[
+            ("charm_create_consecrated_ground_when_used", 1.),
+            ("cannot_use_charms", 1.),
+        ],
+    );
+    activate(&mut unique_blocked, ConditionKey::CharmActive);
+    let r_ub = checked(eval_pack(&pack, unique_blocked, &[CurseEffectOnSelf]));
+    approx(r_ub.metrics[&CurseEffectOnSelf], 100.);
+    assert!(
+        !r_ub
+            .relevant_conditions
+            .contains(&ConditionKey::CharmActive)
+    );
 }
 
 #[test]
@@ -6204,27 +6336,155 @@ fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
         1.30,
     );
 
-    // 3. Shockwave Totem (+30% AoE), Ancestral Warrior Totem (+40% Glory Gen),
-    // Dark Effigy (+40% DoT), Meta Mortar Cannon (+25% gain as Fire), and
-    // Spell Totem (+50% Crit Chance) all bind and execute cleanly with zero new unsupported stats.
-    for skill in [
-        "ShockwaveTotemPlayer",
-        "ShockwaveTotemQuakePlayer",
-        "DarkEffigyPlayer",
-        "DarkEffigyProjectilePlayer",
-        "AncestralWarriorTotemPlayer",
-        "MetaMortarCannonPlayer",
-        "SummonMetaTotemSpellTotemPlayer",
-    ] {
-        let base = eval_pack(&pack, mk_totem(skill, false, 0.), &[MainHandAvgHit]);
-        let with_aura = eval_pack(&pack, mk_totem(skill, true, 20.), &[MainHandAvgHit]);
-        assert_eq!(
-            with_aura.coverage_gate.unsupported, base.coverage_gate.unsupported,
-            "{skill} embankment aura introduced unsupported entries"
-        );
-    }
+    // 3. Shockwave Totem (+30% AoE), Dark Effigy (+40% DoT), Ancestral Warrior Totem (+40% Glory),
+    // Meta Mortar Cannon (+25% Fire gain), and Spell Totem (+50% Crit Chance) all deliver concrete
+    // metric deltas on both direct and socketed/linked active skills.
+    let r_sq_base = eval_pack(
+        &pack,
+        mk_totem("ShockwaveTotemQuakePlayer", false, 0.),
+        &[AreaOfEffect],
+    );
+    let r_sq_aura = eval_pack(
+        &pack,
+        mk_totem("ShockwaveTotemQuakePlayer", true, 20.),
+        &[AreaOfEffect],
+    );
+    assert_eq!(
+        r_sq_aura.coverage_gate.unsupported,
+        r_sq_base.coverage_gate.unsupported
+    );
+    approx(
+        r_sq_aura.metrics[&AreaOfEffect] / r_sq_base.metrics[&AreaOfEffect],
+        1.36,
+    );
 
-    // 4. Shared aura_effect_+% coexists cleanly with an active Banner buff (WarBannerPlayer)
+    // Dark Effigy (+40% DoT, +48% at +20% aura_effect) via non-ailment Chaos DoT on DarkEffigyProjectilePlayer.
+    let mk_dark = |with_node: bool, aura_eff: f64| {
+        let mut b = mk_totem("DarkEffigyProjectilePlayer", with_node, aura_eff);
+        b.base_chaos_dot_dps = 100.;
+        b
+    };
+    let r_dk_base = eval_pack(&pack, mk_dark(false, 0.), &[MainHandAvgHit]);
+    let r_dk_aura = eval_pack(&pack, mk_dark(true, 20.), &[MainHandAvgHit]);
+    assert_eq!(
+        r_dk_aura.coverage_gate.unsupported,
+        r_dk_base.coverage_gate.unsupported
+    );
+    approx(r_dk_base.skill_use["chaos_dot_dps"], 100.);
+    approx(r_dk_aura.skill_use["chaos_dot_dps"], 148.);
+
+    // 4. Meta Totem containers via imported multi-active socket groups (PoB2 XML / linked_group_actives)
+    // AND direct linked meta-totem supports:
+    // - MetaMortarCannonPlayer + ExplosiveGrenadePlayer: +25% damage gained as extra Fire (+30% at +20% aura_effect)
+    // - SummonMetaTotemSpellTotemPlayer + SparkPlayer: +50% inc Crit Chance
+    // - AncestralWarriorTotemPlayer + SunderPlayer: +40% inc Glory Generation
+    let import_group = |main_idx: usize, gems: &[&str], with_node: bool| {
+        let nodes = if with_node { "4086" } else { "" };
+        let gems_xml: String = gems
+            .iter()
+            .map(|id| format!(r#"<Gem skillId="{id}" level="20" enabled="true"/>"#))
+            .collect();
+        let xml = format!(
+            r#"<PathOfBuilding2>
+              <Build level="90" className="Mercenary" ascendClassName="Tactician" mainSocketGroup="1"/>
+              <Tree activeSpec="1"><Spec nodes="{nodes}"/></Tree>
+              <Skills activeSkillSet="1"><SkillSet id="1">
+                <Skill enabled="true" mainActiveSkill="{main_idx}">{gems_xml}</Skill>
+              </SkillSet></Skills>
+            </PathOfBuilding2>"#
+        );
+        let code = pobr_core::build_export::encode_pob_xml(&xml).unwrap();
+        let mut build = pobr_core::import_build_code(&code, Some(&pack), None)
+            .unwrap()
+            .build;
+        build.weapons = vec![bow.clone()];
+        build
+    };
+
+    // 4a. Mortar Cannon + Explosive Grenade (mainActiveSkill=1 auto-normalized to ExplosiveGrenadePlayer)
+    let mc_base = import_group(
+        1,
+        &["MetaMortarCannonPlayer", "ExplosiveGrenadePlayer"],
+        false,
+    );
+    let mut mc_aura = import_group(
+        1,
+        &["MetaMortarCannonPlayer", "ExplosiveGrenadePlayer"],
+        true,
+    );
+    add_stat(&mut mc_aura, "aura_eff", "aura_effect_+%", 20.);
+    let r_mc_base = eval_pack(&pack, mc_base, &[MainHandAvgHit]);
+    let r_mc_aura = eval_pack(&pack, mc_aura, &[MainHandAvgHit]);
+    assert_eq!(
+        r_mc_aura.coverage_gate.unsupported,
+        r_mc_base.coverage_gate.unsupported
+    );
+    assert!(r_mc_aura.coverage_gate.inactive.is_empty());
+    approx(
+        r_mc_aura.metrics[&MainHandAvgHit] / r_mc_base.metrics[&MainHandAvgHit],
+        1.30,
+    );
+
+    // 4b. Direct linked SupportMortarCannonPlayer on ExplosiveGrenadePlayer vs incompatible SparkPlayer
+    let mut mc_sup_base = BuildSpec {
+        base_life: 1000.,
+        weapons: vec![bow.clone()],
+        skill_level: Some(("ExplosiveGrenadePlayer".into(), 20)),
+        linked_supports: vec!["SupportMortarCannonPlayer".into()],
+        ..Default::default()
+    };
+    let mut mc_sup_aura = mc_sup_base.clone();
+    mc_sup_aura.allocated_passives.push(4086);
+    let r_msb = eval_pack(&pack, mc_sup_base.clone(), &[MainHandAvgHit]);
+    let r_msa = eval_pack(&pack, mc_sup_aura, &[MainHandAvgHit]);
+    assert_eq!(
+        r_msa.coverage_gate.unsupported,
+        r_msb.coverage_gate.unsupported
+    );
+    approx(
+        r_msa.metrics[&MainHandAvgHit] / r_msb.metrics[&MainHandAvgHit],
+        1.25,
+    );
+    mc_sup_base.skill_level = Some(("SparkPlayer".into(), 20));
+    mc_sup_base.allocated_passives.push(4086);
+    let r_incompat = eval_pack(&pack, mc_sup_base, &[MainHandAvgHit]);
+    assert!(
+        r_incompat
+            .coverage_gate
+            .inactive
+            .iter()
+            .any(|e| e.reason == "no_active_totem")
+    );
+
+    // 4c. Spell Totem + Spark (mainActiveSkill=2): +50% inc Crit Chance
+    let st_base = import_group(
+        2,
+        &["SummonMetaTotemSpellTotemPlayer", "SparkPlayer"],
+        false,
+    );
+    let st_aura = import_group(2, &["SummonMetaTotemSpellTotemPlayer", "SparkPlayer"], true);
+    let r_st_base = checked(eval_pack(&pack, st_base, &[CritChance]));
+    let r_st_aura = checked(eval_pack(&pack, st_aura, &[CritChance]));
+    assert!(r_st_aura.coverage_gate.inactive.is_empty());
+    approx(
+        r_st_aura.metrics[&CritChance] / r_st_base.metrics[&CritChance],
+        1.50,
+    );
+
+    // 4d. Ancestral Warrior Totem + Sunder (mainActiveSkill=2): +40% inc Glory Generation
+    let aw_base = import_group(2, &["AncestralWarriorTotemPlayer", "SunderPlayer"], false);
+    let aw_aura = import_group(2, &["AncestralWarriorTotemPlayer", "SunderPlayer"], true);
+    let r_aw_base = eval_pack(&pack, aw_base, &[GloryGenMult]);
+    let r_aw_aura = eval_pack(&pack, aw_aura, &[GloryGenMult]);
+    assert_eq!(
+        r_aw_aura.coverage_gate.unsupported,
+        r_aw_base.coverage_gate.unsupported
+    );
+    assert!(r_aw_aura.coverage_gate.inactive.is_empty());
+    approx(r_aw_base.metrics[&GloryGenMult], 100.);
+    approx(r_aw_aura.metrics[&GloryGenMult], 140.);
+
+    // 5. Shared aura_effect_+% coexists cleanly with an active Banner buff (WarBannerPlayer)
     // and still scales ArtilleryBallistaProjectilePlayer's Embankment Aura (+25% at +25% aura_effect).
     let mut with_banner_base = mk_totem("ArtilleryBallistaProjectilePlayer", false, 25.);
     with_banner_base
@@ -6243,24 +6503,9 @@ fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
         1.25,
     );
 
-    // 5. ShockwaveTotemQuakePlayer gains +30% inc AoE (+36% with +20% aura_effect).
-    let r_sq_base = eval_pack(
-        &pack,
-        mk_totem("ShockwaveTotemQuakePlayer", false, 0.),
-        &[AreaOfEffect],
-    );
-    let r_sq_aura = eval_pack(
-        &pack,
-        mk_totem("ShockwaveTotemQuakePlayer", true, 20.),
-        &[AreaOfEffect],
-    );
-    approx(
-        r_sq_aura.metrics[&AreaOfEffect] / r_sq_base.metrics[&AreaOfEffect],
-        1.36,
-    );
-
     // 6. Non-totem skill with node 4086 marks Strategic Embankments inactive cleanly,
     // and leaves aura_effect_+% fail-closed when no aura or active totem is present;
+    // rejected Tactician packets (Squire / Skill source) also keep aura_effect_+% fail-closed;
     // pack=None also fails closed.
     let mut spark_plain = BuildSpec {
         base_life: 1000.,
@@ -6280,6 +6525,42 @@ fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
     add_stat(&mut spark_plain, "unused_aura", "aura_effect_+%", 20.);
     let r_unused_aura = eval_pack(&pack, spark_plain, &[MainHandAvgHit]);
     common::assert_rejected_stat(&r_unused_aura, "unexecuted_mod_key", "aura_effect_+%");
+
+    for (pkt_id, domain) in [
+        (
+            "squire_helmet",
+            pobr_core::SourceDomain::Item {
+                slot: SlotKind::Armour,
+                is_local_section: false,
+            },
+        ),
+        (
+            "skill_tactician",
+            pobr_core::SourceDomain::Skill {
+                effect_id: "ArtilleryBallistaPlayer".into(),
+                set_id: "ArtilleryBallistaPlayer".into(),
+            },
+        ),
+    ] {
+        let mut bad_src = mk_totem("ArtilleryBallistaPlayer", false, 20.);
+        bad_src.packets.push(pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId(pkt_id.into()),
+            domain,
+            provenance: pobr_core::Provenance::default(),
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "tactician_grants_aura_to_deployed_totems".into(),
+                value: 1.,
+                is_local: false,
+            }],
+        });
+        let r_bad = eval_pack(&pack, bad_src, &[CombinedAps]);
+        common::assert_rejected_stat(
+            &r_bad,
+            "unexecuted_mod_key",
+            "tactician_grants_aura_to_deployed_totems",
+        );
+        common::assert_rejected_stat(&r_bad, "unexecuted_mod_key", "aura_effect_+%");
+    }
     let r_no_pack = eval_build(
         passive_build(
             "bad_tac",

@@ -499,7 +499,91 @@ pub(super) fn equipped<'a>(
     (items, conflicts)
 }
 
+struct ChargeTimings {
+    max_charges: u32,
+    charges_used: u32,
+    uses_from_full: u32,
+    gain: f64,
+    charges_per_minute: f64,
+    duration: f64,
+    seconds: f64,
+    quality: f64,
+    blocked: bool,
+    disabled: bool,
+}
+
 impl Equipped<'_> {
+    fn charge_timings(&self, p: ModView<'_>, tags: T) -> ChargeTimings {
+        let charm = self.slot == SlotKind::Charm;
+        let r = &self.rolls;
+        let rate = p.mult(K::FlaskRecoveryRate, tags);
+        let factor = |pct: f64| (1.0 + pct / 100.0).max(0.0);
+        let quality = factor(f64::from(self.quality));
+        // Local and character charge costs are rounded at their own stages.
+        let charges = |v: f64| {
+            if (1.0..=f64::from(u32::MAX)).contains(&v) {
+                (v + 1e-9).floor() as u32
+            } else {
+                0
+            }
+        };
+        let max_charges = charges(f64::from(self.base.max_charges) * factor(r.capacity));
+        let local = charges(f64::from(self.base.charges_used) * factor(r.cost));
+        let charges_used = if r.bloodwell_seconds > 0. {
+            max_charges
+        } else if r.uses_no_charges {
+            0
+        } else {
+            charges(f64::from(local) * p.mult(K::ChargesUsed, tags))
+        };
+        let blocked = self.life_effect != LifeEffect::Normal;
+        let disabled = blocked || charm && p.flag(FlagId::CannotUseCharms, T::NONE);
+        let uses_from_full = if disabled {
+            0
+        } else {
+            max_charges.checked_div(charges_used).unwrap_or_default()
+        };
+        let gain = p.mult_with_inc(K::ChargesPerMinute, tags, r.gain);
+        let charges_per_minute = (r.generated + p.base(K::ChargesPerMinute, tags)) * gain;
+        let time = f64::from(self.base.duration_ms) / 1000.0;
+        let local_time = if charm {
+            time * quality * factor(r.duration)
+        } else {
+            time * factor(r.duration) / factor(r.rate)
+        };
+        let duration = p.mult(K::ItemDuration, tags);
+        let seconds = (local_time * 10.0).round() / 10.0 * duration / rate;
+        ChargeTimings {
+            max_charges,
+            charges_used,
+            uses_from_full,
+            gain,
+            charges_per_minute,
+            duration,
+            seconds,
+            quality,
+            blocked,
+            disabled,
+        }
+    }
+
+    pub(super) fn is_usable_charm(&self, p: ModView<'_>) -> bool {
+        if self.slot != SlotKind::Charm {
+            return false;
+        }
+        let t = self.charge_timings(p, T::CHARM);
+        let r = &self.rolls;
+        if (!r.uses_no_charges && t.charges_used == 0)
+            || t.max_charges == 0
+            || !super::is_pos_finite(t.seconds)
+            || !(t.gain * 100.0).is_finite()
+            || !t.charges_per_minute.is_finite()
+        {
+            return false;
+        }
+        !t.disabled && (t.uses_from_full > 0 || (r.uses_no_charges && r.bloodwell_seconds == 0.))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn settle(
         self,
@@ -512,18 +596,8 @@ impl Equipped<'_> {
         uses: &mut Uses,
     ) {
         let snap = p.snap;
-        let Self {
-            index,
-            id,
-            slot,
-            charm: charm_src,
-            base,
-            quality,
-            life_effect,
-            rolls: r,
-        } = self;
-        let charm = slot == SlotKind::Charm;
-        let (tags, low, clock) = if base.life > 0 {
+        let charm = self.slot == SlotKind::Charm;
+        let (tags, low, clock) = if self.base.life > 0 {
             (
                 T::FLASK | T::LIFE,
                 ConditionKey::OnLowLife,
@@ -537,43 +611,29 @@ impl Equipped<'_> {
             )
         };
         let tags = if charm { T::CHARM } else { tags };
-        let rate = p.mult(K::FlaskRecoveryRate, tags);
+        let ChargeTimings {
+            max_charges,
+            charges_used,
+            uses_from_full,
+            gain,
+            charges_per_minute,
+            duration,
+            seconds,
+            quality,
+            blocked,
+            disabled,
+        } = self.charge_timings(p, tags);
+        let Self {
+            index,
+            id,
+            slot: _,
+            charm: charm_src,
+            base,
+            quality: _,
+            life_effect,
+            rolls: r,
+        } = self;
         let factor = |pct: f64| (1.0 + pct / 100.0).max(0.0);
-        let quality = factor(f64::from(quality));
-        // Local and character charge costs are rounded at their own stages.
-        let charges = |v: f64| {
-            if (1.0..=f64::from(u32::MAX)).contains(&v) {
-                (v + 1e-9).floor() as u32
-            } else {
-                0
-            }
-        };
-        let max_charges = charges(f64::from(base.max_charges) * factor(r.capacity));
-        let local = charges(f64::from(base.charges_used) * factor(r.cost));
-        let charges_used = if r.bloodwell_seconds > 0. {
-            max_charges
-        } else if r.uses_no_charges {
-            0
-        } else {
-            charges(f64::from(local) * p.mult(K::ChargesUsed, tags))
-        };
-        let blocked = life_effect != LifeEffect::Normal;
-        let disabled = blocked || charm && p.flag(FlagId::CannotUseCharms, T::NONE);
-        let uses_from_full = if disabled {
-            0
-        } else {
-            max_charges.checked_div(charges_used).unwrap_or_default()
-        };
-        let gain = p.mult_with_inc(K::ChargesPerMinute, tags, r.gain);
-        let charges_per_minute = (r.generated + p.base(K::ChargesPerMinute, tags)) * gain;
-        let time = f64::from(base.duration_ms) / 1000.0;
-        let local_time = if charm {
-            time * quality * factor(r.duration)
-        } else {
-            time * factor(r.duration) / factor(r.rate)
-        };
-        let duration = p.mult(K::ItemDuration, tags);
-        let seconds = (local_time * 10.0).round() / 10.0 * duration / rate;
         let instant_pct = if blocked {
             0.
         } else {

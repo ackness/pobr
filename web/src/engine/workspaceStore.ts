@@ -296,6 +296,7 @@ export function validStage(s: BuildStageEntry) {
     optionalList(b.life_reserved_groups, (v) => Array.isArray(v) && v.length === 3 &&
       isText(v[0]) && Number.isFinite(v[1]) && strings(v[2])) &&
     optionalBoolean(b.skill_corrupted) && optionalBoolean(b.skill_detached_from_meta) &&
+    optionalText(b.meta_totem_host) &&
     optionalList(b.active_buff_supports, stringPair) &&
     optionalMap(b.buff_group_actives, strings) &&
     optionalMap(b.duplicate_buff_groups, (groups) => Array.isArray(groups) && groups.length >= 2 &&

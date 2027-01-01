@@ -1123,6 +1123,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
                 .linked_group_active_gems
                 .clone_from(linked_group_active_gems);
             build.linked_group_supports.clear();
+            build.meta_totem_host = None;
             build.active_minion.clone_from(active_minion);
             build.has_squire = *has_squire;
         }

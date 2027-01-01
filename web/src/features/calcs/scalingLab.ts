@@ -366,6 +366,7 @@ export function applyProbeToSpec(build: BuildSpec, probe: ScalingProbe): BuildSp
         ? patch.linked_group_active_gems.map(([id, lv, c]) => [id, lv, c])
         : [];
       next.linked_group_supports = [];
+      next.meta_totem_host = undefined;
       next.active_minion = patch.active_minion ? [...patch.active_minion] : undefined;
       next.has_squire = patch.has_squire;
     }

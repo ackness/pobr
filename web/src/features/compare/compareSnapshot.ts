@@ -525,6 +525,7 @@ const PASSTHROUGH_BUILD_KEYS = [
   "linked_group_actives",
   "linked_group_active_gems",
   "linked_group_supports",
+  "meta_totem_host",
   "meta_links",
   "standalone_banners",
   "active_buffs",

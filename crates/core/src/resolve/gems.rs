@@ -619,7 +619,11 @@ fn meta_support<'a>(pack: &'a GamePack, owner: &Skill) -> Option<&'a Skill> {
     (has_ci(&owner.skill_types, "Meta") && link.is_support).then_some(link)
 }
 
-fn meta_link<'a>(pack: &'a GamePack, owner: &Skill, target: &Skill) -> Option<&'a Skill> {
+pub(crate) fn meta_link<'a>(
+    pack: &'a GamePack,
+    owner: &Skill,
+    target: &Skill,
+) -> Option<&'a Skill> {
     let link = meta_support(pack, owner)?;
     eval_actor_rpn(&target.skill_types, &[link], false).0[0].then_some(link)
 }

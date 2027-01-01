@@ -2000,8 +2000,9 @@ pub(crate) fn active_tactician_totem_buff<'a>(
     pack: &'a crate::GamePack,
 ) -> Option<&'a str> {
     let main = build.skill_level.as_ref().map(|(id, _)| id.as_str());
+    let main_set = main.and_then(|id| pack.primary_skill_set(id).filter(|s| !s.is_support));
     let trigger_host = build.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());
-    [main, build.skill_parent.as_deref(), trigger_host]
+    if let Some(buff) = [main, build.skill_parent.as_deref(), trigger_host]
         .into_iter()
         .flatten()
         .find_map(|id| {
@@ -2020,6 +2021,45 @@ pub(crate) fn active_tactician_totem_buff<'a>(
                     .and_then(|s| s.tactician_buff.as_deref())
             })
         })
+    {
+        return Some(buff);
+    }
+    let main_set = main_set?;
+    // Meta-totem container in the same socket group (e.g. Mortar Cannon + Explosive Grenade).
+    if let Some(host_id) = build.meta_totem_host.as_deref()
+        && let Some(owner) = pack.primary_skill_set(host_id).filter(|s| !s.is_support)
+        && let Some(buff) = owner.tactician_buff.as_deref()
+        && crate::resolve::gems::meta_link(pack, owner, main_set).is_some()
+    {
+        return Some(buff);
+    }
+    // Direct meta-totem support link (e.g. `linked_supports: ["SupportMortarCannonPlayer"]`).
+    let support_ids =
+        build
+            .linked_supports
+            .iter()
+            .map(String::as_str)
+            .chain(
+                build
+                    .supports
+                    .iter()
+                    .filter_map(|s| match &s.packet.domain {
+                        crate::SourceDomain::Skill { effect_id, .. } => Some(effect_id.as_str()),
+                        _ => None,
+                    }),
+            );
+    for sup_id in support_ids {
+        if let Some(owner) = pack.skill_sets.iter().find(|s| {
+            s.is_primary
+                && !s.is_support
+                && s.tactician_buff.is_some()
+                && s.additional_granted_effects.iter().any(|g| g == sup_id)
+        }) && crate::resolve::gems::meta_link(pack, owner, main_set).is_some()
+        {
+            return owner.tactician_buff.as_deref();
+        }
+    }
+    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2145,6 +2185,7 @@ fn inject_charm_buffs(
     registry: &crate::BindingRegistry,
     flasks: &[super::flasks::Equipped<'_>],
     charm_slots: f64,
+    init_snap: &StatSnapshot,
     mods: &mut ModStore,
     extra_conds: &mut BTreeSet<ConditionKey>,
     gate: &mut CoverageGate,
@@ -2156,7 +2197,28 @@ fn inject_charm_buffs(
     if cap == 0 {
         return false;
     }
-    let mut equipped: Vec<(Option<u8>, usize, Option<&crate::BaseItemRecord>)> = build
+    // Preserve packet slot positions for rejected/ambiguous charms so they still occupy their
+    // real belt slots fail-closed instead of losing sort order to higher slots.
+    let mut fallback_slots = BTreeMap::<&str, (Vec<u8>, Option<u8>)>::new();
+    for p in &build.packets {
+        if p.domain.slot() == SlotKind::Charm
+            && let Some(c) = p.provenance.charm
+            && (1..=6).contains(&c.slot)
+        {
+            let (slots, min_slot) = fallback_slots
+                .entry(p.provenance.entity_id.as_str())
+                .or_default();
+            if !slots.contains(&c.slot) {
+                slots.push(c.slot);
+            }
+            *min_slot = Some(min_slot.map_or(c.slot, |prev| prev.min(c.slot)));
+        }
+    }
+    for (slots, _) in fallback_slots.values_mut() {
+        slots.sort_unstable();
+        slots.reverse();
+    }
+    let mut equipped: Vec<_> = build
         .equipped_bases
         .iter()
         .enumerate()
@@ -2170,22 +2232,29 @@ fn inject_charm_buffs(
             let validated = flasks
                 .iter()
                 .find(|f| f.slot == SlotKind::Charm && f.index == index);
-            let slot_order = validated.and_then(|f| f.charm).map(|c| c.slot);
-            Some((slot_order, index, validated.map(|_| base)))
+            let slot_order = validated.and_then(|f| f.charm).map(|c| c.slot).or_else(|| {
+                validated.is_none().then(|| {
+                    fallback_slots
+                        .get_mut(id.as_str())
+                        .and_then(|(s, min)| s.pop().or(*min))
+                })?
+            });
+            Some((slot_order, index, validated.map(|f| (base, f))))
         })
         .collect();
-    if equipped.iter().all(|(slot_order, ..)| slot_order.is_some()) {
-        equipped.sort_unstable_by_key(|&(slot_order, index, _)| (slot_order, index));
-    }
+    equipped.sort_unstable_by_key(|&(slot_order, index, _)| (slot_order.unwrap_or(u8::MAX), index));
 
     let mut seen_bases = BTreeSet::new();
     let mut any_combat = false;
     let fixed_tags = [ModTag::Cond(ConditionKey::CharmActive, false)];
     let scale_tag = ModTag::BuffGrant(crate::rules::StatRef::CharmEffect);
-    for (_, index, maybe_base) in equipped.into_iter().take(cap) {
-        let Some(base) = maybe_base else {
+    for (_, index, maybe_entry) in equipped.into_iter().take(cap) {
+        let Some((base, flask)) = maybe_entry else {
             continue;
         };
+        if !flask.is_usable_charm(mods.view(TargetSel::Player, init_snap)) {
+            continue;
+        }
         if !seen_bases.insert(base.id.as_str()) {
             continue;
         }
@@ -2288,6 +2357,7 @@ pub(super) fn stage2_actor_inputs(
         registry,
         flasks,
         resolved.charm_slots,
+        init_snap,
         &mut router.mods,
         &mut resolved.buff_conds,
         &mut resolved.coverage_gate,
