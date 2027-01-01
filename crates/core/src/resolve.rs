@@ -1064,22 +1064,6 @@ pub(crate) fn resolve_build_with_pack(
     }
     let mut global_supports = BTreeMap::new();
     let gems = ctx.resolve_linked_supports(&mut global_supports);
-    // Resolve `use{Power,Frenzy,Endurance}Charges` flags to actual max charge counts
-    // (3 + max_*_charges from passives/items) before Eviscerate/Barrage consume them.
-    for (ci, (stat, var)) in [
-        "max_power_charges",
-        "max_frenzy_charges",
-        "max_endurance_charges",
-    ]
-    .into_iter()
-    .zip(crate::rules::ScenarioVar::CHARGES)
-    .enumerate()
-    {
-        if ctx.out.use_max_charges[ci] {
-            let bonus = packet_sum(&ctx.out.packets, stat);
-            ctx.out.scenario.vars.insert(var, (3.0 + bonus).max(0.0));
-        }
-    }
     ctx.out.life_reservations.clear();
     let reservations = ctx
         .out

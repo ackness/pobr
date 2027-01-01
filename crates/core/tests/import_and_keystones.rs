@@ -2420,6 +2420,33 @@ fn current_mana_round_trips_without_promoting_a_placeholder_or_clamping_overflow
 }
 
 #[test]
+fn legacy_automatic_charge_counts_do_not_create_native_overrides() {
+    let data = imports();
+    let xml = build_xml(
+        90,
+        "Witch",
+        &[
+            EMPTY_TREE,
+            r#"<Config><Input name="useFrenzyCharges" boolean="true"/>
+        <Input name="usePowerCharges" boolean="true"/><Input name="overridePowerCharges" number="0"/></Config>"#,
+        ],
+    );
+    let input = data.xml(&xml);
+    let mut doc = BuildDocument {
+        build: input.build,
+        meta: input.meta.unwrap(),
+    };
+    let expected = data.export(doc.clone());
+    set_var(&mut doc.build, ScenarioVar::FrenzyCharges, 3.);
+    let exported = data.export(doc);
+    assert_eq!(exported, expected);
+    let b = data.code(&exported).build;
+    assert_eq!(b.use_max_charges, [false, true, false]);
+    assert!(!b.scenario.vars.contains_key(&ScenarioVar::FrenzyCharges));
+    approx(b.scenario.vars[&ScenarioVar::PowerCharges], 0.);
+}
+
+#[test]
 fn export_reimports_active_stage_and_evaluates_equivalently() {
     use pobr_core::{BuildMeta, decode_build_code};
     let data = imports();
@@ -2501,6 +2528,7 @@ Implicits: 0
                 .contains(&ConditionKey::OpenWeaknessInPresence)
         );
         assert_eq!(b.use_max_charges, [false, false, true]);
+        assert!(!b.scenario.vars.contains_key(&ScenarioVar::EnduranceCharges));
         assert!(
             b.scenario
                 .conditions
@@ -2518,7 +2546,6 @@ Implicits: 0
             (ScenarioVar::StoicismSeconds, 0.),
             (ScenarioVar::PowerCharges, 2.),
             (ScenarioVar::FrenzyCharges, 0.),
-            (ScenarioVar::EnduranceCharges, 3.),
             (ScenarioVar::ElementalSkillsUsedLastEightSeconds, 2.),
         ] {
             approx(b.scenario.vars[&k], v);
@@ -5276,6 +5303,17 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
         approx(r.skill_use[key], 984.);
     }
     assert_reason(&r, "missing_scenario_input:trigger_rate");
+    assert_eq!(
+        r.scenario_sources[&ScenarioVar::TriggerRate],
+        pobr_core::ScenarioSource::Missing
+    );
+    assert!(!r.unavailable_metrics.contains_key(&MainHandAvgHit));
+    for metric in [HitDps, CombinedAps, TotalTriggerRate] {
+        assert_eq!(
+            r.unavailable_metrics[&metric],
+            "missing_scenario_input:trigger_rate"
+        );
+    }
     approx(r.metrics[&MetaEnergyGenMult], 202.);
     approx(r.skill_use["max_trigger_energy"], 240.);
     let batch = data
@@ -5313,6 +5351,20 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
                 .contains(&ScenarioVar::TriggerEnergyPerEvent)
         );
     }
+    // An observed zero supersedes even a calculable energy rate.
+    set_var(&mut b, ScenarioVar::TriggerRate, 0.);
+    let observed = run(b);
+    assert_eq!(
+        observed.trigger_status,
+        Some(pobr_core::TriggerStatus::Observed)
+    );
+    assert_eq!(
+        observed.scenario_sources[&ScenarioVar::TriggerRate],
+        pobr_core::ScenarioSource::Explicit
+    );
+    assert!(observed.unavailable_metrics.is_empty());
+    approx(observed.metrics[&HitDps], 0.);
+    approx(observed.metrics[&MainHandAvgHit], 984.);
     let mut two = load("MetaCastOnCritPlayer", &gem_xml("ArcPlayer", 20));
     set_var(&mut two, ScenarioVar::TriggerRate, 0.);
     let r = run(two);
@@ -5450,6 +5502,12 @@ fn trigger_groups_preserve_cooldowns_energy_caps_selection_and_inhibited_state()
 
     set_var(&mut inv_low, ScenarioVar::TriggerRate, 2.);
     let rlow = data.eval(inv_low.clone(), &metrics);
+    assert_eq!(
+        rlow.trigger_status,
+        Some(pobr_core::TriggerStatus::InsufficientCapacity)
+    );
+    assert!(rlow.unavailable_metrics.is_empty());
+    approx(rlow.metrics[&MainHandAvgHit], 984.);
     approx(rlow.metrics[&CombinedAps], 0.);
     approx(rlow.metrics[&HitDps], 0.);
     // Ritual Cadence halves cost to 120 <= 200, allowing the Invocation to trigger again.

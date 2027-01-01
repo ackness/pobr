@@ -357,7 +357,9 @@ pub(super) fn read(
         let n = input.number(count);
         if active && (n.is_some() || !input.nodes.contains_key(count)) {
             build.use_max_charges[i] = n.is_none();
-            sc.vars.insert(V::CHARGES[i], n.unwrap_or(3.));
+            if let Some(count) = n {
+                sc.vars.insert(V::CHARGES[i], count);
+            }
         }
     }
     let full = input.enabled("conditionFullMana");

@@ -397,6 +397,12 @@ pub fn export_build_code(
 ) -> Result<String, String> {
     // Normalize multi-active group links before diffing so transient hints never leak into <PoBR>.
     doc.build.normalize_group_links(pack);
+    // Old builds stored a provisional count even when PoB2 requested the maximum.
+    for (var, automatic) in V::CHARGES.into_iter().zip(doc.build.use_max_charges) {
+        if automatic {
+            doc.build.scenario.vars.remove(&var);
+        }
+    }
     let (b, m) = (&doc.build, &mut doc.meta);
     (1..=100)
         .contains(&b.level)

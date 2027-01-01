@@ -397,6 +397,58 @@ fn build_input_rejects_foreign_documents_and_misspellings() {
 }
 
 #[test]
+fn charge_limits_follow_routed_modifiers_and_manual_counts_override_them() {
+    use pobr_core::ScenarioSource::{Derived, Explicit};
+    let mut b = common::physical(100.);
+    b.use_max_charges[1] = true;
+    // Old imports saved a provisional 3 alongside the "use maximum" flag.
+    common::set_var(&mut b, ScenarioVar::FrenzyCharges, 3.);
+    common::add_stat(&mut b, "limit", "max_frenzy_charges", 2.);
+    common::add_passives(
+        &mut b,
+        "cold",
+        &[
+            ("minimum_added_cold_damage_per_frenzy_charge", 10.),
+            ("maximum_added_cold_damage_per_frenzy_charge", 10.),
+        ],
+    );
+    let metrics = [MaxFrenzyCharges, MainHandAvgHit];
+    let manual = |value| BuildPatch::SetScenarioVar {
+        var: ScenarioVar::FrenzyCharges,
+        value,
+    };
+    for session in [
+        Session::open(b.clone()).unwrap(),
+        Session::open_with_pack(b, common::load_pack()).unwrap(),
+    ] {
+        let r = common::checked(session.eval_with_sources(&metrics));
+        assert_eq!(r.scenario_sources[&ScenarioVar::FrenzyCharges], Derived);
+        approx(r.metrics[&MaxFrenzyCharges], 5.);
+        approx(r.metrics[&MainHandAvgHit], 150.);
+        let fixed = common::checked(session.eval_patched(&[manual(3.)], &metrics));
+        assert_eq!(
+            fixed.scenario_sources[&ScenarioVar::FrenzyCharges],
+            Explicit
+        );
+        approx(fixed.metrics[&MainHandAvgHit], 130.);
+        let batch = session
+            .eval_batch(
+                &[
+                    vec![manual(0.)],
+                    vec![BuildPatch::RemovePacket {
+                        instance_id: SourceInstanceId("limit".into()),
+                    }],
+                    vec![],
+                ],
+                &metrics,
+            )
+            .unwrap();
+        assert_eq!(batch.values, [5., 100., 3., 130., 5., 150.]);
+        assert!(batch.complete.iter().all(|&ok| ok));
+    }
+}
+
+#[test]
 fn manual_charge_overrides_only_disable_the_edited_maximum() {
     let mut session = Session::open(BuildSpec {
         use_max_charges: [true; 3],

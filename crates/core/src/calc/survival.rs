@@ -824,6 +824,9 @@ impl<'a> SurvivalPass<'a> {
         self.snap.max_mana = max_mana;
         self.out.max_mana = max_mana;
         self.snap.settle_mana(self.gate);
+        // Life and mana thresholds are now known, before charge-dependent actions.
+        self.snap
+            .select_max_charges(self.mods, self.build.use_max_charges);
 
         self.settle_surge_and_archon(&skills.buffs, max_mana);
         self.refresh_uncapped_resists();
@@ -1769,6 +1772,9 @@ pub(super) fn evaluate_survival(
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
     let mut pass = SurvivalPass::new(build, actors, snap, gate);
     pass.stage1_equipment_and_flags(&mut items, &skills.buffs);
+    // Equipment, charm and attribute conditions can change limits used by defences.
+    pass.snap
+        .select_max_charges(pass.mods, build.use_max_charges);
     pass.stage2_pools_and_defences(skills);
     let reports = pass.stage3_costs_ward_and_flasks(items, &skills.buffs);
     pass.stage4_mitigation_and_recovery(skills, active_shade);

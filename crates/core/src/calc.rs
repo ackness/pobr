@@ -489,6 +489,7 @@ pub struct BuildSpec {
     pub is_sand_disk: bool,
     #[serde(skip)]
     pub is_parry_skill: bool,
+    /// Power, Frenzy, Endurance. A selected limit supersedes any legacy count.
     #[serde(default)]
     pub use_max_charges: [bool; 3],
     #[serde(skip)]
@@ -1377,6 +1378,7 @@ pub(crate) fn evaluate_pipeline(
         skills.aura_eff,
         skills.tactician_buff.as_deref(),
     );
+    initial.select_max_charges(&actors.mods, build.use_max_charges);
     if let Some(hand) = actors
         .settled_weapons
         .iter()

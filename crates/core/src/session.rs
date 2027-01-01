@@ -566,7 +566,13 @@ impl Session {
     ) -> EvalReport {
         let mut build = self.apply_patches(patches);
         let mut explicit = build.scenario.conditions.clone();
-        let explicit_vars: BTreeSet<_> = build.scenario.vars.keys().copied().collect();
+        let mut explicit_vars: BTreeSet<_> = build.scenario.vars.keys().copied().collect();
+        // Older imports stored 3 as a placeholder for a selected maximum.
+        for (var, selected) in ScenarioVar::CHARGES.into_iter().zip(build.use_max_charges) {
+            if selected {
+                explicit_vars.remove(&var);
+            }
+        }
         // Capture normalized active-group supports before `eval_core` drains `projects_buff` links.
         let linked_supports = build.linked_supports.clone();
         let mut trace = SourceTrace(include_sources.then(BTreeMap::new));
@@ -621,7 +627,7 @@ impl Session {
                     .is_some_and(|(resolved, saved)| resolved < saved);
                 let source = if missing.contains(&v) {
                     ScenarioSource::Missing
-                } else if explicit_vars.contains(&v) && !newer_event {
+                } else if explicit_vars.contains(&v) && !newer_event && !derived_rate {
                     ScenarioSource::Explicit
                 } else if derived_rate || out.snapshot.vars.contains_key(&v) {
                     ScenarioSource::Derived
@@ -1349,7 +1355,6 @@ define_metrics!(
         let skill = out.hits.skill_ctx;
         let amount = |key, tags| player.eval(key, tags, 0.).max(0.);
         let pct = |key, tags| player.eval(key, tags, 0.).clamp(0., 100.);
-        let max_charges = |kind| player.eval(K::MaxCharges, kind, 3.).max(0.);
         let max_infusions = |element| player.eval(K::MaxInfusions, element, 3.).max(0.);
         let charm = || {
             if player.flag(crate::FlagId::CannotUseCharms, T::NONE) {
@@ -1597,9 +1602,9 @@ define_metrics!(
     ArchonEffectMult = mult(K::BuffEffect, T::ARCHON),
     ParryDebuffMult = mult(K::ParryEffect, T::NONE),
     FissureChance = amount(K::FissureChance, skill),
-    MaxFrenzyCharges = max_charges(T::FRENZY),
-    MaxPowerCharges = max_charges(T::POWER),
-    MaxEnduranceCharges = max_charges(T::ENDURANCE),
+    MaxFrenzyCharges = player.max_charges(T::FRENZY),
+    MaxPowerCharges = player.max_charges(T::POWER),
+    MaxEnduranceCharges = player.max_charges(T::ENDURANCE),
     ChargeGenChance = player
         .base(K::Charge(crate::rules::Charge::Extra), T::NONE)
         .clamp(0., 100.),

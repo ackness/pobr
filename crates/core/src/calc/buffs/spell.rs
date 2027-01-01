@@ -1,5 +1,5 @@
 //! Timed spell buffs use the source's own level and supports, and the recipient's paid cost.
-use super::{BTreeMap, BuffInput, K, ModStore, StatSnapshot, TagMask as T, TargetSel, UnsupLog};
+use super::{BTreeMap, BuffInput, ModStore, StatSnapshot, TagMask as T, TargetSel, UnsupLog};
 use crate::{CoverageGate, FlagId, ScenarioVar as V, SkillStatSetRecord};
 
 use pobr_data_model::skills::{POWER, SIGIL, TEMPEST};
@@ -128,9 +128,7 @@ pub(in crate::calc) fn apply(
                     continue;
                 }
                 let (n, double, left) = p.charge_use(T::POWER);
-                if n == 0.
-                    || n != p.eval(K::MaxCharges, T::POWER, 3.)
-                    || snap.count(V::PowerCharges) != Some(n)
+                if n == 0. || n != p.max_charges(T::POWER) || snap.count(V::PowerCharges) != Some(n)
                 {
                     gate.unsupported
                         .log0(&b.id, stat, "requires_max_power_charges");

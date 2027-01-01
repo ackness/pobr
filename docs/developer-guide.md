@@ -56,7 +56,7 @@ Open a session with a game pack. Send `plan_tree` over stdio, call `session.plan
 {"op":"plan_tree","session_id":1,"request":{"scope":{"class_starts":[44683,47175,50459,50986,54447,61525],"start_node":47175},"mode":"route","metric":"max_life","budget":5,"reallocate":false}}
 ```
 
-[TreeAction](../crates/planner/src/tree/mod.rs) also supports `paths` for hover paths and bridge checks, `power` for gain per point, and `refund` for connected cuts. Routes with `reallocate` spend exactly the refunded budget or return an empty plan.
+[TreeAction](../crates/planner/src/tree/mod.rs) also supports `paths` for hover paths and bridge checks, `power` for gain per point, and `refund` for connected cuts. Power and refund scans prioritize coverage before gain. They omit candidates when the selected projectile path is impossible in the baseline or the candidate. Routes with `reallocate` spend exactly the refunded budget or return an empty plan.
 
 ### Exchange an active stage
 
@@ -143,6 +143,8 @@ Use `AggMode::Total` for amounts added to a defence's total after increases and 
 For a share of equipped weapon damage, use `ModTag::PercentStat` with `StatRef::MainHandDamage(damage_type)` in place of `EffectOp::CrossActorSnapshot`. Bind each eligible type to base attack damage on the recipient. The grant preview and the selected minion read the same entries. The preview reports the mean. The minion keeps each bound through conversion and maximum damage modifiers. A known grant range does not supply missing endpoints for an average-only monster attack.
 
 Bind flat and percentage-derived Deflection to `ModKey::DeflectionRating` with `PercentStat` for armour or evasion contributions. This replaces `DeflectionFromArmour` and `DeflectionFromEvasion`. `DeflectChanceLuck` replaces `FlagId::LuckyDeflect` and accepts either sign. Elemental armour steps use `ArmourAppliesToElem` with `PerStat` on `DeflectChance` or `LowElementalResists`, replacing `ArmourToElemPerLowRes`.
+
+`use_max_charges` selects the player limits in Power, Frenzy, Endurance order. A selected limit takes precedence over any placeholder in older builds. New imports omit the numeric count for this mode. Export drops stale counts for automatic charge types before comparing the native extension. Read the corresponding `max_*_charges` metric to display the value. For relevant charge variables, `scenario_sources` reports `derived` for the limit and `explicit` for a fixed value, including zero. `SetScenarioVar` clears the corresponding maximum selection.
 
 To evaluate one projectile impact, set `scenario.projectile` to `{}` for the first hit or supply the previous events, for example `{"pierced":1,"forked":true,"chained":0,"terrain_chain":false}`. A missing path remains unresolved where the result depends on it. Use [the SDK](../packages/sdk/src/index.ts) for the accepted values.
 

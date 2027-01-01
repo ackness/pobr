@@ -2120,6 +2120,48 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
 }
 
 #[test]
+fn pinnacle_uses_the_limit_after_equipment_and_pool_conditions_settle() {
+    use ScenarioVar::{PowerCharges, SecondsSincePinnacleOfPower};
+    let power = "PinnacleOfPowerPlayer";
+    let mut b = skill("ArcPlayer", 20);
+    b.active_buffs.push(level_20(power));
+    set_var(&mut b, SecondsSincePinnacleOfPower, 0.);
+    b.use_max_charges[0] = true;
+    add_passives(
+        &mut b,
+        "limits",
+        &[
+            ("body_armour_grants_max_power_charges", 1.),
+            ("max_power_charges_while_on_low_life", 2.),
+        ],
+    );
+    let run = |b| pack_eval(b, &[MaxPowerCharges, MainHandAvgHit]);
+    for expected in [3., 4., 6.] {
+        if expected == 4. {
+            b.item_armour_overrides.push(armour_override(
+                SlotKind::Armour,
+                "/BodyArmours/test",
+                0.,
+                0.,
+            ));
+        }
+        if expected == 6. {
+            set_var(&mut b, ScenarioVar::MissingLifePct, 80.);
+        }
+        let r = checked(run(b.clone()));
+        approx(r.metrics[&MaxPowerCharges], expected);
+        approx(r.buff_stats[power]["more_elemental_pct"], 15. * expected);
+        assert_eq!(
+            r.scenario_sources[&PowerCharges],
+            pobr_core::ScenarioSource::Derived
+        );
+    }
+    b.use_max_charges[0] = false;
+    set_var(&mut b, PowerCharges, 3.);
+    assert_reason(&run(b), "requires_max_power_charges");
+}
+
+#[test]
 fn spell_buffs_use_paid_cost_whole_stages_and_charge_windows() {
     use ScenarioVar::{
         PowerCharges, RestorationStages, SecondsSinceInsideManaTempest as Storm,
@@ -4853,6 +4895,10 @@ fn triggered_hits_keep_their_own_damage_and_share_an_observed_rate() {
     let r = pack_eval(scheduled, &metrics);
     assert_eq!(r.trigger_status, Some(pobr_core::TriggerStatus::Scheduled));
     approx(r.metrics[&CombinedDps], 113.5 * 2.);
+    assert_eq!(
+        r.scenario_sources[&ScenarioVar::TriggerRate],
+        pobr_core::ScenarioSource::Derived
+    );
     for (id, hand_rate, scale) in [
         ("FireTrapPlayer", 1., 4.49),
         ("BloodstalkerProjectilePlayer", 2., 10.82 * 0.65),
@@ -6635,6 +6681,53 @@ fn projectile_parts_keep_their_own_count_kind_and_collision_rules() {
     let field = run(b);
     approx(field.metrics[&ProjectileCount], 3.);
     approx(field.metrics[&MainHandAvgHit], 0.);
+}
+
+#[test]
+fn ice_shot_damage_is_conditional_on_one_reachable_impact() {
+    use pobr_core::ProjectilePath;
+    let mut b = physical_with(
+        100.,
+        "delivery",
+        &[
+            ("number_of_additional_arrows", 2.),
+            (FORK, 1.),
+            (FORK_DAMAGE, -30.),
+            ("number_of_chains", 1.),
+            ("support_chain_hit_damage_+%_final_after_chaining", -50.),
+        ],
+    );
+    b.skill_level = Some(level_20("IceShotPlayer"));
+    let pack = load_pack();
+    let run = |path| {
+        let mut shot = b.clone();
+        shot.scenario.projectile = path;
+        eval_pack(&pack, shot, &[MainHandAvgHit, CombinedDps, ProjectileCount])
+    };
+    let unknown = run(None);
+    assert_reason(&unknown, "missing_scenario_input:projectile");
+    let impact = |forked, chained| {
+        Some(ProjectilePath {
+            forked,
+            chained,
+            ..Default::default()
+        })
+    };
+    let first = checked(run(impact(false, 0)));
+    approx(first.metrics[&ProjectileCount], 3.);
+    approx(first.metrics[&MainHandAvgHit], 344.);
+    for (forked, chained, factor) in [(true, 0, 0.7), (true, 1, 0.35)] {
+        let r = checked(run(impact(forked, chained)));
+        for metric in [MainHandAvgHit, CombinedDps] {
+            approx(r.metrics[&metric], first.metrics[&metric] * factor);
+        }
+    }
+    // Guaranteed fork precedes chaining. One chain cannot pay for two.
+    for path in [impact(false, 1), impact(true, 2)] {
+        let invalid = run(path);
+        assert_reason(&invalid, "impossible_projectile_path");
+        assert!(!invalid.complete);
+    }
 }
 
 #[test]
