@@ -37,7 +37,40 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
         "ascendancy_gemling_enable_thaumaturgy_quality_stats"
         // Requires character-wide gem attribute-requirement weighting and unextracted Thaumaturgical Dynamism buff parameters.
         | "ascendancy_gemling_charge_generator_buff_display"
-    ) || requires_history(id)
+        // Reflected self-curses feed enemy-style debuff formulas back onto player stats with live uptime and self-curse effect.
+        | "curses_reflected_to_self"
+        // Sequential crossbow barrage volley cadence, recoil debuff stacks, and per-projectile cooldown expenditure.
+        | "projectiles_crossbow_barrage"
+        // Incoming multi-ailment concurrency cap on player (PoBR does not simulate live enemy ailment stacks on self).
+        | "cannot_have_more_than_1_damaging_ailment"
+        // Dual-hand Parry infliction/retention/duration state machine (Greentusk & parry duration mods).
+        | "local_unique_greentusk"
+        | "additional_parry_duration_seconds"
+        // Multi-stack Impale pool depth / multi-extraction / Electrified Impale explosion + chain beam.
+        | "surpassing_chance_%_to_extract_up_to_an_additional_impale_stack"
+        | "number_of_additional_maximum_impale_stacks"
+        | "extract_up_to_X_additional_impale_stacks_on_hit"
+        | "local_impales_are_electrified"
+        // Crossbow Heat cross-skill accumulation and consumption resource.
+        | "non_skill_all_damage_%_as_fire_if_heat_is_consumed"
+        | "consume_X_heat_on_skill_use"
+        // Cross-weapon grenade eligibility + 10 Mana Flask charge cost per grenade.
+        | "keystone_trarthan_rebellion_technique"
+        // Glory generated from life spent across other skills in rotation.
+        | "active_skill_generates_%_of_life_spent_as_glory"
+        // Self-hit fire damage triggered on every enemy ignite event.
+        | "fire_damage_taken_when_enemy_ignited"
+        // Dodge-roll missing-ES guard and ES-scaled maximum guard cap.
+        | "gain_guard_equal_to_%_of_your_missing_energy_shield_for_4_seconds_on_dodge_roll"
+        | "maximum_guard_is_based_on_energy_shield"
+        // Satiated / Blood Ground moving ground-effect ramp.
+        | "bat_idol_drop_blood_ground_while_moving"
+        | "gain_stack_of_satiated_every_X_ms_while_on_blood_ground"
+        | "gain_onslaught_while_at_maximum_stacks_of_satiated"
+        // Multi-target on-kill Decay propagation.
+        | "inflict_%_of_killed_targets_decay_to_another_target"
+    ) || id.starts_with("crossbow_barrage_")
+        || requires_history(id)
         || needs_recipient_state(id)
     {
         "complex_mechanic"
@@ -53,9 +86,12 @@ fn needs_recipient_state(id: &str) -> bool {
         id,
         "keystone_emergency_aid"
             | "totems_cannot_die_if_summoned_recently"
+            | "damage_removed_from_your_nearest_totem_before_life_or_es_%"
             | "allies_in_your_presence_share_charges_with_you"
             | "remnants_affect_allies_in_presence_instead"
-    ) {
+            | "tame_beast_can_target_unique_beasts"
+    ) || id.starts_with("tame_beasts_unique_")
+    {
         return true;
     }
     let Some(("minion" | "companion" | "minions" | "companions", rest)) = id.split_once('_') else {
@@ -203,6 +239,8 @@ fn strict_prefix_tags(prefix: &str, req: TagMask) -> Option<TagMask> {
             "projectile" | "projectiles" => t |= TM::PROJECTILE,
             "area" => t |= TM::AREA,
             "totem" | "totems" => t |= TM::TOTEM,
+            "ballista" | "ballistas" => t |= TM::BALLISTA,
+            "merging" => t |= TM::MERGING,
             "grenade" | "grenades" => t |= TM::GRENADE,
             // Element + Trap is a skill name, not a damage qualifier.
             "trap" | "traps" if t == TM::NONE => t |= TM::TRAP,

@@ -377,9 +377,10 @@ impl CompanionPack {
             .settle_instability(mv, build, Self::ACTOR, max_life, |k, v| {
                 out.push((k, v));
             });
-        self.member.settle_defences(mv, build, Self::ACTOR, |k, v| {
-            out.push((k, v));
-        });
+        self.member
+            .settle_defences(mv, build, Self::ACTOR, max_life, |k, v| {
+                out.push((k, v));
+            });
         if attacking && dmg_mult > 0. {
             mv.settle_minion_hit_procs(attack_ctx, hit_dmgs, |k, v| out.push((k, v)));
             mv.report_minion_armour_break(attack_ctx, None, |k, v| out.push((k, v)));

@@ -43,7 +43,7 @@ pub(crate) struct LocalBonuses {
     count: usize,
     cosmetic: usize,
     pub(crate) mods: ModStore,
-    hit_links: Vec<(String, StatSlot)>,
+    hit_links: Vec<(String, StatSlot, bool)>,
     cost_links: Vec<(String, StatSlot, bool)>,
     pub(crate) legion_links: Vec<(String, StatSlot)>,
     exposure_links: Vec<(TagMask, String, StatSlot)>,
@@ -59,8 +59,10 @@ pub(crate) struct LocalBonuses {
     ally_guard: f64,
     pub(crate) share: f64,
     pub(crate) recoup: f64,
+    pub(crate) aura_chill_pct: Option<f64>,
     pub curse_inc: f64,
     pub aura_curse: Option<f64>,
+    pub(crate) ignores_curse_limit: bool,
     pub(crate) offering_effect_pct: f64,
     pub ground: Option<links::Ground>,
     remnant_delay: f64,
@@ -75,6 +77,15 @@ pub(crate) struct LocalBonuses {
 }
 
 impl LocalBonuses {
+    pub(crate) fn add_modeled(&mut self, n: usize) {
+        self.count += n;
+    }
+
+    pub(crate) fn set_aura_chill_pct(&mut self, pct: f64) {
+        self.aura_chill_pct = Some(pct);
+        self.count += 1;
+    }
+
     pub(super) fn can_overflowing_chalice(&self, set: &SkillStatSetRecord) -> bool {
         self.has_cooldown
             && !has_ci(&set.skill_types, "Triggered")
@@ -228,6 +239,8 @@ pub(crate) struct BuffInput {
     demon_cap: Option<f64>,
     cooldown_after_form: bool,
     radius: Option<f64>,
+    secondary_radius: Option<f64>,
+    unscalable_radius: Option<f64>,
     area_per_stage: f64,
     knockback_per_stage: f64,
     innate_knockback: bool,
@@ -236,6 +249,8 @@ pub(crate) struct BuffInput {
     manual_use: bool,
     costs: Option<super::skill::SkillCosts>,
     duration: Option<f64>,
+    secondary_duration: Option<f64>,
+    prey_kill_life_recovery_pct: Option<f64>,
     cooldown_ms: Option<f64>,
     repeat_ms: [Option<f64>; 2],
     cycle: Option<Cycle>,
@@ -394,6 +409,33 @@ impl BuffInput {
             .remove("base_skill_effect_duration")
             .or_else(|| stats.remove("skill_buff_grants_jagged_edge_base_buff_duration_ms"))
             .filter(|&ms| ms > 0.);
+        let secondary_duration = stats
+            .remove("base_secondary_skill_effect_duration")
+            .filter(|&ms| ms > 0.);
+        let secondary_radius = stats
+            .remove("active_skill_base_secondary_area_of_effect_radius")
+            .filter(|&r| r > 0.);
+        let unscalable_radius = stats
+            .remove("active_skill_unscalable_area_of_effect_radius")
+            .filter(|&r| r > 0.);
+        if let Some(hits) = stats.remove("bell_hit_limit").filter(|&v| v > 0.) {
+            local.details.push(("bell_hit_limit", hits));
+        }
+        if has_ci(&set.skill_types, "GrantsStealth")
+            && let Some(ms) = stats.remove("base_skill_buff_movement_speed_+%_to_apply")
+        {
+            local.details.push(("stealth_movement_speed_pct", ms));
+        }
+        let prey_kill_life_recovery_pct = stats
+            .remove("bloodstalker_%_maximum_life_recovered_on_marked_kill")
+            .filter(|&v| v > 0.);
+        if stats.remove("skill_reset_a_cooldown_charge_only_from_empty_on_kill_with_any_skill")
+            == Some(1.)
+        {
+            local
+                .details
+                .push(("reset_cooldown_from_empty_on_kill", 1.));
+        }
         let repeat_ms = [
             stats.remove("base_cooldown_modifiable_repeat_interval_ms"),
             stats.remove("base_secondary_cooldown_modifiable_repeat_interval_ms"),
@@ -466,6 +508,8 @@ impl BuffInput {
             demon_cap: None,
             cooldown_after_form,
             radius,
+            secondary_radius,
+            unscalable_radius,
             area_per_stage: stat("wind_dancer_area_of_effect_+%_final_per_stage")
                 .unwrap_or_default(),
             knockback_per_stage: stat("wind_dancer_knockback_+%_final_per_stage")
@@ -477,6 +521,8 @@ impl BuffInput {
             local,
             costs,
             duration,
+            secondary_duration,
+            prey_kill_life_recovery_pct,
             cooldown_ms,
             repeat_ms,
             cycle,
@@ -529,6 +575,14 @@ impl BuffInput {
         }
         if self.barrage.is_some() {
             vars.insert(V::FrenzyCharges);
+        }
+        if self.grant.is_some()
+            && self
+                .activation
+                .as_ref()
+                .is_some_and(marks::Activation::is_sniper)
+        {
+            conds.extend([C::EnemyRare, C::EnemyUnique, C::EnemyRareOrUnique]);
         }
         if let Some(hit) = &self.hit
             && let Some(var) = hit.relevant_var()
@@ -952,10 +1006,16 @@ impl BuffInput {
         self.settle_costs_and_use(p, gate, put);
         let has_rearm = l.mods.contains(K::RearmChance)
             || (tags.matches(TagMask::HAZARD, TagMask::NONE)
-                || tags.matches(TagMask::TRAP, TagMask::NONE))
+                || tags.matches(TagMask::TRAP, TagMask::NONE)
+                || tags.matches(TagMask::GRENADE, TagMask::NONE))
                 && p.base(K::RearmChance, tags) > 0.;
         if has_rearm {
-            let chance = p.base(K::RearmChance, tags).max(0.);
+            let raw = p.base(K::RearmChance, tags).max(0.);
+            let chance = if tags.matches(TagMask::GRENADE, TagMask::NONE) {
+                raw.min(100.)
+            } else {
+                raw
+            };
             put("rearm_chance_pct", chance);
             put("expected_rearms", chance / 100.);
         }
@@ -1009,7 +1069,25 @@ impl BuffInput {
             put("prevent_elemental_ailments", 1.0);
         }
         if let Some(tag) = self.grant {
-            p.grant_charges(tag, 1., "per_trigger", &mut *put);
+            let (base, event) = if self
+                .activation
+                .as_ref()
+                .is_some_and(marks::Activation::is_sniper)
+            {
+                // Mirror `StatSnapshot::base_cull_threshold`: explicit Rare selects 2,
+                // Unique or generic Rare-or-Unique (WeGame default) selects 3, else 1.
+                let count = if snap.has_cond(crate::ConditionKey::EnemyRare) {
+                    2.
+                } else if snap.has_cond(crate::ConditionKey::EnemyRareOrUnique) {
+                    3.
+                } else {
+                    1.
+                };
+                (count, "on_mark_activate")
+            } else {
+                (1., "per_trigger")
+            };
+            p.grant_charges(tag, base, event, &mut *put);
             gate.modeled_slots += 1;
         }
         if let Some(ms) = self.charge_interval {
@@ -1033,6 +1111,13 @@ impl BuffInput {
             if warcry_explode > 0. {
                 put("warcry_corpse_explode_pct", warcry_explode);
             }
+            if p.flag(crate::FlagId::WarcryInflictsBlind, tags) {
+                put("blind_chance", 1.0);
+                let blind_eff = 100. * p.mult(K::BlindEffect, tags | TagMask::BLIND);
+                if blind_eff != 100. {
+                    put("blind_effect_mult", blind_eff);
+                }
+            }
         }
     }
 
@@ -1050,12 +1135,19 @@ impl BuffInput {
             .floor()
             .max(0.0);
         if l.mods.contains(K::OnHitChance) {
+            let warcry_blinds = tags.matches(TagMask::WARCRY, TagMask::NONE)
+                && p.flag(crate::FlagId::WarcryInflictsBlind, tags);
             for (name, kind) in [
                 ("maim_chance", TagMask::MAIM),
                 ("blind_chance", TagMask::BLIND),
                 ("knockback_chance", TagMask::KNOCKBACK),
             ] {
-                put(name, p.chance_on_hit(tags, kind));
+                let ch = if kind == TagMask::BLIND && warcry_blinds {
+                    1.0
+                } else {
+                    p.chance_on_hit(tags, kind)
+                };
+                put(name, ch);
             }
         }
         if l.mods.contains(K::BlindEffect) {
@@ -1079,7 +1171,10 @@ impl BuffInput {
                 p.mult(K::KnockbackDistance, tags) * (100. + stages * self.knockback_per_stage),
             );
         }
-        if self.radius.is_some() || l.mods.contains(K::AreaOfEffect) {
+        if self.radius.is_some()
+            || self.secondary_radius.is_some()
+            || l.mods.contains(K::AreaOfEffect)
+        {
             let area = if matches!(self.spell, Some(spell::Grant::Tempest(_))) {
                 1.
             } else {
@@ -1089,6 +1184,12 @@ impl BuffInput {
             if let Some(base) = self.radius {
                 put("radius_m", super::area_radius(base, area));
             }
+            if let Some(base) = self.secondary_radius {
+                put("secondary_radius_m", super::area_radius(base, area));
+            }
+        }
+        if let Some(base) = self.unscalable_radius {
+            put("unscalable_radius_m", base / 10.0);
         }
         let duration = p.duration_mult(tags);
         if l.ally_guard > 0. {
@@ -1103,6 +1204,7 @@ impl BuffInput {
         if infinite_curse {
             put("infinite_duration", 1.);
         } else if self.duration.is_some()
+            || self.secondary_duration.is_some()
             || l.mods.contains(K::SkillDuration)
             || l.arcane_surge_ms.is_some()
             || self.has_active_overflowing_chalice(p)
@@ -1112,6 +1214,9 @@ impl BuffInput {
                 let s = ms * duration / 1000.0;
                 curse_duration_s = Some(s);
                 put("duration_seconds", s);
+            }
+            if let Some(ms) = self.secondary_duration {
+                put("secondary_duration_seconds", ms * duration / 1000.0);
             }
         }
         if let Some(seconds) = self.arcane_surge_seconds(mods, snap) {
@@ -1170,6 +1275,10 @@ impl BuffInput {
                 "blood_harvest_active",
                 f64::from(snap.has_cond(crate::ConditionKey::BloodHarvest)),
             );
+        }
+        if let Some(pct) = self.prey_kill_life_recovery_pct {
+            put("prey_kill_life_recovery_pct", pct);
+            put("prey_kill_life_recovered", snap.max_life * pct / 100.);
         }
         if let Some((more_spell, linger_s)) = self.local.mysticism {
             put("mysticism_more_spell_damage_pct", more_spell);

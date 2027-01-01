@@ -113,6 +113,15 @@ impl SupportBindings {
     }
 }
 
+fn has_distance_ramp(ops: &[EffectOp]) -> bool {
+    ops.iter().any(|op| match op {
+        EffectOp::Mod { tags, .. } | EffectOp::ConvertOrGain { tags, .. } => tags
+            .iter()
+            .any(|t| matches!(t, ModTag::DistanceRamp { .. })),
+        _ => false,
+    })
+}
+
 fn is_cost_mod(op: &EffectOp) -> bool {
     matches!(
         op,
@@ -128,8 +137,9 @@ pub(super) fn is_ignited_ground_set(set: &SkillStatSetRecord) -> bool {
     has_ci(&set.skill_types, "Hit")
         && has_ci(&set.skill_types, "Persistent")
         && has_ci(&set.skill_types, "DamageOverTime")
-        && has_ci(&set.skill_types, "CreatesGroundEffect")
         && has_ci(&set.skill_types, "Fire")
+        && (has_ci(&set.skill_types, "CreatesGroundEffect")
+            || has_ci(&set.implicit_stats, "display_skill_deals_secondary_damage"))
 }
 
 pub(super) fn is_ignited_ground_range(range: crate::resolve::BaseRange) -> bool {
@@ -576,7 +586,7 @@ impl LocalBonuses {
             });
         if inert {
             if let Some(source) = hit_link {
-                self.hit_links.push((source.into(), slot.clone()));
+                self.hit_links.push((source.into(), slot.clone(), false));
             } else {
                 self.count += 1;
             }
@@ -642,17 +652,21 @@ impl LocalBonuses {
             return true;
         }
         let distance = link.is_some_and(|(_, known)| known);
+        let has_ramp = has_distance_ramp(&ops);
         if !self.bind_ops(set, pack, &ops, slot.value, distance, false) {
             // A support roll is covered only when its owner has a real hit source.
+            // Defer missing enemy_distance checks on DistanceRamp hit links until settle_hits
+            // so non-settling skills still fail closed as unmodeled_buff_support.
             let Some((instance, _)) = link else {
                 return false;
             };
             if !has_ci(&set.skill_types, "Hit")
-                || !self.bind_ops(set, pack, &ops, slot.value, distance, true)
+                || !self.bind_ops(set, pack, &ops, slot.value, distance || has_ramp, true)
             {
                 return false;
             }
-            self.hit_links.push((instance.into(), slot.clone()));
+            self.hit_links
+                .push((instance.into(), slot.clone(), has_ramp));
             return true;
         }
         if let Some((source, _)) = link
@@ -890,7 +904,8 @@ fn local_mod_hit(
                 | F::CannotBreakArmour
                 | F::DealNoElementalDamage
                 | F::DealNoChaosDamage
-                | F::CullingStrike,
+                | F::CullingStrike
+                | F::SurpassingWither,
             ),
             M::Flag,
         ) => value == 1.,
@@ -925,6 +940,9 @@ fn local_mod_hit(
             req == TagMask::ATTACK && ctx.matches(req, exc) && super::variable_attack_time(set)
         }
         (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) => req == TagMask::CHILL,
+        (K::AilmentFaster, M::Inc | M::More) => TagMask::IGNITE.ailment_ctx().matches(req, exc),
+        (K::WitherThresholdChance, M::Base) => value > 0. && ctx.matches(req, exc),
+        (K::BuffDuration, M::Override) => value > 0. && req == TagMask::WITHER,
         (K::Buildup, M::Inc | M::More) => {
             matches!(
                 req,
@@ -998,7 +1016,7 @@ fn local_mod_player(
                 && !has("Triggered")
                 && value > 0.
         }
-        (K::RearmChance, M::Base) => (has("Hazard") || has("Trap")) && value > 0.,
+        (K::RearmChance, M::Base) => (has("Hazard") || has("Trap") || has("Grenade")) && value > 0.,
         (K::DetonationTime, M::Base | M::Inc | M::More) => {
             has("DetonatesAfterTime")
                 && set.constant("base_skill_detonation_time") > 0.

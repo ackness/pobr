@@ -212,6 +212,7 @@ pub enum FlagId {
     ChargeCycle,
     LoseRageAtMaximum,
     BlindOnShock,
+    WarcryInflictsBlind,
     AlwaysFreeze,
     AlwaysIgnite,
     IgniteDealsChaos,
@@ -579,6 +580,7 @@ pub enum ModKey {
     BaseProjectiles,
     ExtraProjectiles,
     ExtraProjectileChance,
+    DoubleProjectilesChance,
     ExtraVolleyChance(u8),
     WildshardsPerCast,
     NonProjectileLightningChains,
@@ -1086,6 +1088,9 @@ impl ModKey {
                     | Self::LifeRegenPct
                     | Self::Armour
                     | Self::Evasion
+                    | Self::PhysDamageReduction
+                    | Self::GainedEnergyShield
+                    | Self::ExtraProjectileChance
                     | Self::SkillDuration
                     | Self::Strength
                     | Self::CritChance
@@ -1182,7 +1187,8 @@ impl ModKey {
                 | Self::VampiricBoostInterval
                 | Self::SelfCorruptedBloodOnHitPct
                 | Self::SharpenedBladesDuration
-                | Self::ManaWaveRegenPct => mode == AggMode::Base,
+                | Self::ManaWaveRegenPct
+                | Self::DoubleProjectilesChance => mode == AggMode::Base,
                 Self::PhysArmourBonus => {
                     target == TargetSel::Player
                         && mode == AggMode::Base
@@ -1197,6 +1203,9 @@ impl ModKey {
                 Self::Flag(FlagId::FasterBurnAppliesToSpread) => req == TagMask::IGNITE,
                 Self::Flag(FlagId::BoneSpellConsumesDefiler) => {
                     target == TargetSel::Player && req == (TagMask::BONE | TagMask::SPELL)
+                }
+                Self::Flag(FlagId::WarcryInflictsBlind) => {
+                    target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::NONE
                 }
                 Self::Flag(FlagId::ReflectBlind | FlagId::SelfBlind | FlagId::InvertSelfBlind) => {
                     target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::BLIND

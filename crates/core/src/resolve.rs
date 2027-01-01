@@ -142,6 +142,7 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "scavenged_plating_thorns_minimum_physical_damage|scavenged_plating_thorns_maximum_physical_damage|",
     "skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final|",
     "skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final|",
+    "enemies_in_presence_freeze_threshold_+%_final|",
     "skill_base_rage_effect_+%_to_apply|ceaseless_rage_base_rage_regeneration_per_minute|",
     "skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply|",
     "skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently|",
@@ -270,6 +271,14 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.life_reserved_groups.is_empty()
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()
+}
+
+/// Persistent Aura buffs that also carry a `Hit` tag (e.g. `HeartOfIcePlayer`) still
+/// project through `active_buffs` so main-skill selection never duplicates or bypasses the aura.
+pub(crate) fn projects_buff(s: &crate::pack::SkillStatSetRecord) -> bool {
+    let has = |tag| has_ci(&s.skill_types, tag);
+    s.projects_buff()
+        || has("Buff") && has("Persistent") && has("Aura") && !has("CreatesMinion") && !has("Meta")
 }
 
 pub(crate) fn is_no_dmg_set(s: Option<&crate::pack::SkillStatSetRecord>) -> bool {
@@ -1019,7 +1028,7 @@ pub(crate) fn resolve_build_with_pack(
         if !ctx.superseded_main_banner {
             if ctx.out.is_main_meta_child() {
                 merge_meta_child_supports(ctx.out, &eid);
-            } else if set.projects_buff() && !ctx.out.is_detached_from_meta() {
+            } else if projects_buff(set) && !ctx.out.is_detached_from_meta() {
                 sync_projected_buff_links(ctx.out, set, &eid, ctx.unsup);
             }
         }
@@ -1680,6 +1689,7 @@ impl<'a> ResolveCtx<'a> {
                             | "active_skill_base_secondary_area_of_effect_radius"
                             | "active_skill_base_tertiary_area_of_effect_radius"
                             | "melee_conditional_step_distance"
+                            | "moving_melee_conditional_step_distance"
                             | "spell_maximum_action_distance_+%"
                             | "attack_maximum_action_distance_+"
                             | crate::calc::ACTION_MOVEMENT
@@ -2488,6 +2498,19 @@ impl<'a> ResolveCtx<'a> {
         }
         // Zero represents a 100% attack only for attacks. A Hit tag on its own
         // says nothing about the source of the damage.
+        let is_ballista = |s: &crate::SkillStatSetRecord| {
+            has_ci(&s.implicit_stats, "base_skill_is_ballistified")
+                || has_ci(&s.implicit_stats, "base_skill_summons_ballista_totems")
+        };
+        if selected_set.is_some_and(is_ballista)
+            || out
+                .skill_parent
+                .as_deref()
+                .and_then(|id| pack.primary_skill_set(id))
+                .is_some_and(|p| has_ci(&p.skill_types, "TotemsAreBallistae") || is_ballista(p))
+        {
+            out.skill_tags |= crate::TagMask::BALLISTA;
+        }
         let no_attack =
             rec.base_multiplier.unwrap_or(0) == 0 && !has_ci(&out.active_skill_types, "Attack");
         if let Some(BaseRange { source, min, max }) = range {
@@ -2559,7 +2582,7 @@ impl<'a> ResolveCtx<'a> {
             let missing = match hand {
                 Some(SlotKind::Shield) if !out.has_shield() => Some(("shield", "missing_shield")),
                 None if has_ci(&out.active_skill_types, "NonWeaponAttack")
-                    && !owner.is_some_and(|s| s.projects_buff()) =>
+                    && !owner.is_some_and(projects_buff) =>
                 {
                     Some((eid, "missing_intrinsic_attack_base"))
                 }
@@ -2615,7 +2638,7 @@ impl<'a> ResolveCtx<'a> {
             {
                 out.is_parry_skill = true;
             }
-            if owner.is_some_and(|s| s.projects_buff()) && !out.is_detached_from_meta() {
+            if owner.is_some_and(projects_buff) && !out.is_detached_from_meta() {
                 out.deals_no_damage = true;
                 if !self.superseded_main_banner {
                     sync_projected_buff(out, eid, rec.level, q);
@@ -3337,6 +3360,17 @@ impl<'a> ResolveCtx<'a> {
             {
                 global_supports.insert(s.effect_id.as_str(), main_host);
             }
+            let mut sup = sup;
+            if out.is_detached_from_meta()
+                && mask & PKT_PLAYER != 0
+                && has_ci(&out.active_skill_types, "AppliesCurse")
+            {
+                let before = sup.packet.slots.len();
+                sup.packet
+                    .slots
+                    .retain(|s| !(s.stat_id == "curse_ignores_curse_limit" && s.value == 1.));
+                out.resolved_slots += before - sup.packet.slots.len();
+            }
             out.packet_targets
                 .insert(sup.packet.instance_id.0.clone(), mask | PKT_SKILL_SRC);
             kept.push(sup);
@@ -3410,6 +3444,14 @@ impl<'a> ResolveCtx<'a> {
                 .any(|slot| self.registry.grants_player_buff(&slot.stat_id))
             {
                 global_supports.insert(set.effect_id.as_str(), main_host);
+            }
+            if self.out.is_detached_from_meta()
+                && mask & PKT_PLAYER != 0
+                && has_ci(&self.out.active_skill_types, "AppliesCurse")
+            {
+                let before = slots.len();
+                slots.retain(|s| !(s.stat_id == "curse_ignores_curse_limit" && s.value == 1.));
+                self.out.resolved_slots += before - slots.len();
             }
             let id = format!("linked_support:{idx}:{sid}");
             self.emit_skill(id, set, slots, Some(mask | PKT_SKILL_SRC));
@@ -3705,6 +3747,14 @@ impl<'a> ResolveCtx<'a> {
                 } else if id == "curse_effect_+%" && eligible && has("AppliesCurse") {
                     bonus.curse += v;
                     buff_flags.direct = true;
+                } else if id == "curse_ignores_curse_limit"
+                    && v == 1.
+                    && eligible
+                    && has("AppliesCurse")
+                {
+                    bonus.local.ignores_curse_limit = true;
+                    bonus.local.add_modeled(1);
+                    buff_flags.direct = true;
                 } else if id == "aura_effect_+%" && eligible && (has("Aura") || has("Banner")) {
                     bonus.aura += v;
                     buff_flags.direct = true;
@@ -3919,6 +3969,7 @@ impl<'a> ResolveCtx<'a> {
         self.apply_meta_supports(&mut gems, &links);
         let mut seen = BTreeMap::new();
         let mut curse_count = 0;
+        let mut active_curse_count = 0;
         let mut legacy_banner_active = false;
         let mut main_legacy_active = false;
         let conditions = &self.out.scenario.conditions;
@@ -4079,7 +4130,7 @@ impl<'a> ResolveCtx<'a> {
             let projected = !self.out.is_detached_from_meta()
                 && !self.superseded_main_banner
                 && self.out.skill_parent.is_none()
-                && (owner.projects_buff() || self.out.meta_links.contains_key(&eff))
+                && (projects_buff(owner) || self.out.meta_links.contains_key(&eff))
                 && self
                     .out
                     .skill_level
@@ -4244,6 +4295,9 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut local = bonus.local;
+            if is_aura && all_stats.remove("skill_chill_magnitude_is_aura_magnitude") == Some(1.) {
+                local.set_aura_chill_pct(buff_pct);
+            }
             if BuffInput::is_offering(&ss.effect_id) {
                 local.offering_effect_pct = buff_pct;
             }
@@ -4309,8 +4363,9 @@ impl<'a> ResolveCtx<'a> {
             } else {
                 0.
             };
+            let ignores_curse_limit = local.ignores_curse_limit;
             let curse_applies = is_curse
-                && curse_count < curse_limit
+                && (ignores_curse_limit || curse_count < curse_limit)
                 && !(ground
                     && self
                         .out
@@ -4387,10 +4442,13 @@ impl<'a> ResolveCtx<'a> {
                 if !curse_applies {
                     continue;
                 }
-                curse_count += 1;
+                if !ignores_curse_limit {
+                    curse_count += 1;
+                }
+                active_curse_count += 1;
                 target.conditions.insert(C::EnemyCursedByYou);
                 let count = target.vars.entry(V::CursesOnEnemy).or_default();
-                *count = count.max(curse_count as f64);
+                *count = count.max(active_curse_count as f64);
             }
             let damage_known = target.enemy_hit().is_some();
             let u = &mut *self.unsup;

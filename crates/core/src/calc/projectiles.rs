@@ -17,7 +17,9 @@ impl ModView<'_> {
         }
         let extra =
             self.base(K::ExtraProjectileChance, ctx).max(0.) / 100. + self.snap.impact.extra_volley;
-        self.eval(K::ExtraProjectiles, ctx, base + extra).max(0.)
+        let fired = self.eval(K::ExtraProjectiles, ctx, base + extra).max(0.);
+        let double_chance = self.base(K::DoubleProjectilesChance, ctx).clamp(0., 100.) / 100.;
+        fired * (1. + double_chance)
     }
 
     fn projectile_speed_inc(self, ctx: T) -> f64 {

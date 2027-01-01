@@ -148,6 +148,7 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("skills_count_as_consuming_darkness_amount_+%", K::DarknessConsumed, INC, TM::NONE),
         ("hazard_rearm_surpassing_%_chance", K::RearmChance, PERCENT, TM::HAZARD),
         ("trap_rearm_surpassing_%_chance", K::RearmChance, PERCENT, TM::TRAP),
+        ("grenade_skill_%_chance_to_explode_twice", K::RearmChance, PERCENT, TM::GRENADE),
         ("additional_strength", K::Strength, FLAT, TM::NONE),
         ("additional_dexterity", K::Dexterity, FLAT, TM::NONE),
         ("additional_intelligence", K::Intelligence, FLAT, TM::NONE),
@@ -806,7 +807,8 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         ("minion_hit_damage_immobilisation_multiplier_+%", K::Buildup, INC, TM::MINION),
         ("minion_base_damaging_ailment_effect_+%", K::AilmentEffect, INC, TM::DAMAGING_AILMENT),
         ("minion_cooldown_recovery_+%", K::CooldownRecovery, INC, TM::MINION),
-        ("minion_chance_to_fire_1_additional_projectile_%_with_rollover", K::Unmodeled, PERCENT, TM::MINION),
+        ("minion_chance_to_fire_1_additional_projectile_%_with_rollover", K::ExtraProjectileChance, PERCENT, TM::MINION),
+        ("minion_maximum_life_%_to_gain_as_maximum_energy_shield", K::GainedEnergyShield, PERCENT, TM::MINION),
         ("minion_armour_break_physical_damage_%_dealt_as_armour_break", K::ArmourBreakFromDamage, PERCENT, TM::MINION | TM::PHYS),
         ("minion_melee_splash", K::Flag(F::MeleeSplash), FLAG, TM::MINION | TM::MELEE | TM::STRIKE),
         ("minions_are_gigantic_if_have_revived_recently", K::Unmodeled, FLAG, TM::MINION),
@@ -1134,6 +1136,16 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "monster_no_life_es_scaling_from_rarity",
         // `Mods.datc64: ExtraBlood` (`Stats.datc64`: Semantic 4): cosmetic gore VFX only.
         "blood_price_extra_blood",
+        // Audited projectile-spread visual variance, bounce physics, and animation markers.
+        "fixed_projectile_spread",
+        "active_skill_projectile_speed_+%_variation_final_if_multiple_projectiles",
+        "active_skill_projectile_speed_+%_variation_final",
+        "ballistic_projectiles_always_bounce",
+        "can_be_used_instantly_in_any_set",
+        "leap_slam_animation_distance_threshold",
+        "enable_unfettered_authority_roll_variation",
+        // Structural marker consumed into `TagMask::BALLISTA` during skill resolution.
+        "base_skill_is_ballistified",
     ];
     // Warping runes only unlock crafting tags. Their bonded grants bind separately.
     for index in 1..=6 {
