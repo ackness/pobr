@@ -155,6 +155,7 @@ pub enum FlagId {
     ConsecratedGround,
     AlwaysLowLife,
     CannotUseCharms,
+    TacticianTotemAuras,
     DefendWithDoubleArmour,
     CharmStartsEsRecharge,
     EnemyLowestElemRes,
@@ -1268,7 +1269,7 @@ impl ModKey {
                 Self::ArmourBreakOnHeavyStunPct => {
                     target == TargetSel::Player && mode == AggMode::Base && req == TagMask::NONE
                 }
-                Self::Flag(FlagId::WarcryInflictsBlind) => {
+                Self::Flag(FlagId::WarcryInflictsBlind | FlagId::TacticianTotemAuras) => {
                     target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::NONE
                 }
                 Self::Flag(FlagId::ReflectBlind | FlagId::SelfBlind | FlagId::InvertSelfBlind) => {

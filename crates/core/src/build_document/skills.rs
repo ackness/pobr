@@ -180,6 +180,28 @@ impl BuildSpec {
     pub(crate) fn normalize_linked_group_links(&mut self, pack: &GamePack) {
         crate::resolve::gems::normalize_grant_host(self, pack);
         let linked_actives = std::mem::take(&mut self.linked_group_actives);
+        if !linked_actives.is_empty() {
+            self.meta_totem_host = if self.skill_parent.is_none()
+                && self.trigger_group.is_none()
+                && let Some((main_id, _)) = &self.skill_level
+                && let Some(main_set) = pack.primary_skill_set(main_id)
+            {
+                linked_actives
+                    .iter()
+                    .find(|id| {
+                        id.as_str() != main_id.as_str()
+                            && pack.primary_skill_set(id).is_some_and(|owner| {
+                                !owner.is_support
+                                    && owner.tactician_buff.is_some()
+                                    && crate::resolve::gems::meta_link(pack, owner, main_set)
+                                        .is_some()
+                            })
+                    })
+                    .cloned()
+            } else {
+                None
+            };
+        }
         self.linked_group_supports.clear();
         normalize_linked_group(self, pack, linked_actives);
     }

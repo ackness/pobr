@@ -242,6 +242,7 @@ export interface BuildSpec {
   linked_group_actives?: string[];
   linked_group_active_gems?: Array<[string, number, boolean]>;
   linked_group_supports?: Array<[string, number]>;
+  meta_totem_host?: string;
   active_buffs?: Array<[string, number]>;
   active_buff_qualities?: Array<[string, number]>;
   active_buff_supports?: Array<[string, string]>;

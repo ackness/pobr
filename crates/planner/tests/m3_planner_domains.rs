@@ -50,6 +50,7 @@ fn sample_pack() -> Arc<GamePack> {
         }),
         armour: None,
         flask: None,
+        flask_buff_stats: vec![],
         req_str: 0,
         req_dex: 0,
         req_int: 0,
@@ -717,6 +718,7 @@ mod tree {
                 weapon: None,
                 armour,
                 flask: None,
+                flask_buff_stats: vec![],
                 implicit_mods: vec![],
             }
         };

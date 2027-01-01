@@ -261,6 +261,7 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.linked_group_actives.is_empty()
         || !build.linked_group_active_gems.is_empty()
         || !build.linked_group_supports.is_empty()
+        || build.meta_totem_host.is_some()
         || !build.meta_links.is_empty()
         || !build.standalone_banners.is_empty()
         || !build.active_buffs.is_empty()
@@ -855,11 +856,15 @@ struct ResolveCtx<'a> {
     companion_share: (f64, f64),
     /// True when the selected main skill is a meta-hosted banner superseded by a planted standalone copy.
     superseded_main_banner: bool,
+    valid_trigger_host: Option<&'a str>,
+    accepted_player_supports: Vec<&'a str>,
 }
 
 #[derive(Default)]
 pub(crate) struct SkillInputs {
     pub buffs: Vec<BuffInput>,
+    pub aura_eff: f64,
+    pub tactician_buff: Option<String>,
     pub reservations: Vec<Option<reservation::LifeReservation>>,
     pub other_companions: usize,
     pub active_companion: Option<(f64, f64)>,
@@ -886,6 +891,8 @@ pub(crate) fn resolve_build_with_pack(
         forge: None,
         companion_share: (0., 0.),
         superseded_main_banner: false,
+        valid_trigger_host: None,
+        accepted_player_supports: Vec::new(),
     };
     let mut keep = |id: &SourceInstanceId| {
         ctx.seen_ids.insert(id.clone()) || {
@@ -1147,8 +1154,13 @@ pub(crate) fn resolve_build_with_pack(
         .filter(|s| is_single_companion(s))
         .map(|_| ctx.companion_share);
     let other_companions = other_companions.len();
+    let tactician_buff = ctx.resolve_tactician_totem_buff().map(str::to_owned);
+    let (buffs, aura_eff) =
+        ctx.resolve_active_buffs(gems, &mut global_supports, tactician_buff.as_deref());
     SkillInputs {
-        buffs: ctx.resolve_active_buffs(gems, &mut global_supports),
+        buffs,
+        aura_eff,
+        tactician_buff,
         reservations,
         other_companions,
         active_companion,
@@ -1653,17 +1665,25 @@ fn dedup_node_overrides<T: PartialEq>(
 }
 
 impl<'a> ResolveCtx<'a> {
-    fn emit(&mut self, id: String, dom: SourceDomain, slots: Vec<StatSlot>, tgt: Option<u8>) {
+    fn emit(
+        &mut self,
+        id: String,
+        dom: SourceDomain,
+        slots: Vec<StatSlot>,
+        tgt: Option<u8>,
+    ) -> bool {
         if slots.is_empty() {
-            return;
+            return false;
         }
         if !self.seen_ids.insert(SourceInstanceId(id.clone())) {
-            return self.unsup.log0(id, "", "duplicate_instance_id");
+            self.unsup.log0(id, "", "duplicate_instance_id");
+            return false;
         }
         if let Some(t) = tgt {
             self.out.packet_targets.insert(id.clone(), t);
         }
         self.out.packets.push_src(id, dom, slots);
+        true
     }
 
     fn emit_skill(
@@ -1672,7 +1692,7 @@ impl<'a> ResolveCtx<'a> {
         set: &crate::pack::SkillStatSetRecord,
         mut slots: Vec<StatSlot>,
         tgt: Option<u8>,
-    ) {
+    ) -> bool {
         // Spatial and movement parameters belong to the selected skill, not the character.
         // Keep separate names for a minion and its owner's simultaneous active skill.
         let minion = id.starts_with("minion_skill:");
@@ -1723,7 +1743,7 @@ impl<'a> ResolveCtx<'a> {
             effect_id: set.effect_id.clone(),
             set_id: set.set_id.clone(),
         };
-        self.emit(id, dom, slots, tgt);
+        self.emit(id, dom, slots, tgt)
     }
 
     fn unambiguous_jewel(&self, gid: u32, p: &SourcePacket) -> bool {
@@ -3366,6 +3386,7 @@ impl<'a> ResolveCtx<'a> {
             (Vec::new(), Vec::new())
         };
         let linked_n = resolved_sets.len();
+        let mut accepted_sups = Vec::new();
         for (k, (idx, sup, s)) in pack_sups.into_iter().enumerate() {
             let (i, mask) = (linked_n + k, mask_of(linked_n + k));
             if pc[i] || mc[i] {
@@ -3402,9 +3423,14 @@ impl<'a> ResolveCtx<'a> {
             }
             out.packet_targets
                 .insert(sup.packet.instance_id.0.clone(), mask | PKT_SKILL_SRC);
+            if mask & PKT_PLAYER != 0 {
+                accepted_sups.push(s.effect_id.as_str());
+            }
             kept.push(sup);
         }
         out.supports = kept;
+        self.valid_trigger_host = trigger.map(|(owner, _, _)| owner.effect_id.as_str());
+        self.accepted_player_supports.extend(accepted_sups);
         let active_companion = self.out.active_minion.is_some()
             && self
                 .out
@@ -3483,7 +3509,10 @@ impl<'a> ResolveCtx<'a> {
                 self.out.resolved_slots += before - slots.len();
             }
             let id = format!("linked_support:{idx}:{sid}");
-            self.emit_skill(id, set, slots, Some(mask | PKT_SKILL_SRC));
+            if self.emit_skill(id, set, slots, Some(mask | PKT_SKILL_SRC)) && mask & PKT_PLAYER != 0
+            {
+                self.accepted_player_supports.push(set.effect_id.as_str());
+            }
         }
         // Level-granting supports and equipment settle before level-copying supports.
         let gems = self.gem_bonuses();
@@ -3495,6 +3524,10 @@ impl<'a> ResolveCtx<'a> {
             let host = gems.active.socket_level(pack, self.out);
             if self.emit_scaled_link(id, support, host, mask | PKT_SKILL_SRC) {
                 global_supports.insert(support.effect_id.as_str(), main_host);
+                if mask & PKT_PLAYER != 0 {
+                    self.accepted_player_supports
+                        .push(support.effect_id.as_str());
+                }
             }
         }
         gems
@@ -3937,17 +3970,84 @@ impl<'a> ResolveCtx<'a> {
             })
     }
 
+    fn resolve_tactician_totem_buff(&self) -> Option<&'a str> {
+        let pack = self.pack;
+        let main = self.out.skill_level.as_ref().map(|(id, _)| id.as_str());
+        if let Some(buff) = [
+            main,
+            self.out.skill_parent.as_deref(),
+            self.valid_trigger_host,
+        ]
+        .into_iter()
+        .flatten()
+        .find_map(|id| {
+            let set = pack.primary_skill_set(id).filter(|s| !s.is_support)?;
+            set.tactician_buff.as_deref().or_else(|| {
+                // Totem attack/projectile sub-skills (e.g. SiegeBallistaProjectilePlayer,
+                // ShockwaveTotemQuakePlayer) are granted by their owning totem skill set.
+                pack.skill_sets
+                    .iter()
+                    .find(|s| {
+                        s.is_primary
+                            && !s.is_support
+                            && s.tactician_buff.is_some()
+                            && s.additional_granted_effects.iter().any(|g| g == id)
+                    })
+                    .and_then(|s| s.tactician_buff.as_deref())
+            })
+        }) {
+            return Some(buff);
+        }
+        // Meta-totem container in the same socket group (e.g. Mortar Cannon + Explosive Grenade).
+        if self.out.skill_parent.is_none()
+            && self.out.trigger_group.is_none()
+            && let Some(host_id) = self.out.meta_totem_host.as_deref()
+            && let Some(owner) = pack.primary_skill_set(host_id).filter(|s| !s.is_support)
+            && let Some(buff) = owner.tactician_buff.as_deref()
+            && let Some(link) = gems::meta_support(pack, owner)
+            && !self.out.active_skill_types.is_empty()
+        {
+            let (pm, pc) = eval_actor_rpn(&self.out.active_skill_types, &[link], false);
+            if pm[0] && !pc[0] {
+                return Some(buff);
+            }
+        }
+        // Accepted canonical player supports from `resolve_linked_supports` (`linked_supports`
+        // and `supports`), already validated for level, conflicts, RPN, and player actor mask.
+        for &sup_id in &self.accepted_player_supports {
+            if let Some(owner) = pack.skill_sets.iter().find(|s| {
+                s.is_primary
+                    && !s.is_support
+                    && s.tactician_buff.is_some()
+                    && gems::meta_support(pack, s).is_some_and(|link| link.effect_id == sup_id)
+            }) {
+                return owner.tactician_buff.as_deref();
+            }
+        }
+        None
+    }
+
     fn strip_sums<const N: usize>(&mut self, keys: [&str; N]) -> [f64; N] {
-        // Active-skill and linked-support packets belong only to the selected main skill,
-        // never to global buff/aura/curse modifiers consumed across `active_buffs`.
-        let targets = &self.out.packet_targets;
+        // Active-skill, linked-support, and minion/squire packets never supply global
+        // player buff/aura/curse modifiers consumed across `active_buffs`.
+        let BuildSpec {
+            packets,
+            packet_targets,
+            minion,
+            ..
+        } = &mut *self.out;
+        let is_squire_minion = minion.as_ref().is_some_and(|m| m.is_squire);
         let (sums, n) = strip_stat_sums_where(
-            &mut self.out.packets,
+            packets,
             keys,
             |pkt| {
-                targets
+                let flags = packet_targets
                     .get(&pkt.instance_id.0)
-                    .is_none_or(|&m| m & PKT_SKILL_SRC == 0)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        crate::calc::non_support_packet_flags(is_squire_minion, pkt)
+                    });
+                flags & (PKT_PLAYER | PKT_MINION | PKT_SKILL_SRC) == PKT_PLAYER
             },
             |id| self.trace.record(id, || SourceRoute::BuffEffect),
         );
@@ -3963,7 +4063,8 @@ impl<'a> ResolveCtx<'a> {
         &mut self,
         mut gems: gems::Bonuses<'a>,
         global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
-    ) -> Vec<BuffInput> {
+        tactician_buff: Option<&str>,
+    ) -> (Vec<BuffInput>, f64) {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
         // Consume banner effect modifiers even when no banner buff is active.
         let [
@@ -3981,6 +4082,24 @@ impl<'a> ResolveCtx<'a> {
             "base_banner_resist_all_elements_%_to_apply",
             "base_banner_life_regeneration_rate_per_minute_%_to_apply",
         ]);
+        let pack = self.pack;
+        let is_squire_minion = self.out.minion.as_ref().is_some_and(|m| m.is_squire);
+        let has_tactician_aura = tactician_buff.is_some_and(|id| {
+            pack.buff_templates
+                .get(id)
+                .is_some_and(|t| !t.stats.is_empty())
+        }) && self.out.packets.iter().any(|p| {
+            let flags = self
+                .out
+                .packet_targets
+                .get(&p.instance_id.0)
+                .copied()
+                .unwrap_or_else(|| crate::calc::non_support_packet_flags(is_squire_minion, p));
+            flags & (PKT_PLAYER | PKT_MINION | PKT_SKILL_SRC) == PKT_PLAYER
+                && p.slots.iter().any(|s| {
+                    s.stat_id == "tactician_grants_aura_to_deployed_totems" && s.value == 1.
+                })
+        });
         let mut buffs = Vec::new();
         let detached_main_refractive = self.take_main_banner_refractive(global_supports);
         if self.out.active_buffs.is_empty()
@@ -3990,9 +4109,13 @@ impl<'a> ResolveCtx<'a> {
             && detached_main_refractive.is_empty()
         {
             self.strip_sum("curse_effect_+%");
-            return buffs;
+            let aura_eff = if has_tactician_aura {
+                self.strip_sum("aura_effect_+%")
+            } else {
+                0.0
+            };
+            return (buffs, aura_eff);
         }
-        let pack = self.pack;
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
         let mut links = self.buff_links();
         self.apply_meta_supports(&mut gems, &links);
@@ -4022,6 +4145,7 @@ impl<'a> ResolveCtx<'a> {
         };
         let aura_eff = if has_any(self.out, "Aura")
             || has_any(self.out, "Banner")
+            || has_tactician_aura
             || self
                 .out
                 .active_buffs
@@ -4614,7 +4738,7 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         refractive.emit(self);
-        buffs
+        (buffs, aura_eff)
     }
 
     fn resolve_monster_level(&mut self, level: u16) {

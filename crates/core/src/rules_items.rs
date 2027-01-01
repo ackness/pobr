@@ -206,6 +206,13 @@ fn register_attribute_pool_and_defence(reg: &mut BindingRegistry) -> Result<(), 
         ("essence_display_elemental_damage_taken_while_not_moving_+%", K::Unmodeled, INC, TM::ELEM),
     ])?;
     reg.register_single(
+        "base_cannot_be_stunned",
+        vec![
+            m(T::Player, K::Flag(F::CannotBeLightStunned), FLAG, TM::NONE),
+            m(T::Player, K::Flag(F::CannotBeHeavyStunned), FLAG, TM::NONE),
+        ],
+    )?;
+    reg.register_single(
         "elemental_ailment_types_apply_damage_taken_+%",
         vec![mt(T::Enemy, K::EnemyDamageTaken, INC, TM::NONE, vec![Tag::per_var(V::EnemyElementalAilments, 1.0)])],
     )

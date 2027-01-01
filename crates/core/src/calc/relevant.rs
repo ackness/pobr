@@ -206,6 +206,9 @@ pub(super) fn record_tag(tag: &ModTag, conds: &mut BTreeSet<C>, vars: &mut BTree
                 vars.insert(V::MinionsInPresence);
                 conds.insert(C::CompanionInPresence);
             }
+            StatRef::CharmEffect => {
+                conds.insert(C::CharmActive);
+            }
             _ => {}
         },
         _ => {}
@@ -503,6 +506,9 @@ impl StageOutputs {
         {
             conds.insert(C::Sprinting);
         }
+        if self.actors.has_charm_buff && !player.flag(FlagId::CannotUseCharms, TagMask::NONE) {
+            conds.insert(C::CharmActive);
+        }
         if self.skill_use.contains_key("archon_duration_seconds") {
             conds.insert(C::ArchonActive);
             vars.insert(V::SecondsSinceArchonLost);
@@ -575,6 +581,9 @@ impl StageOutputs {
         record_flask_guards(&self.flasks, pack, &mut conds, &mut vars);
         if mod_store::cannot_ambush(build) {
             conds.remove(&C::Ambushing);
+        }
+        if player.flag(FlagId::CannotUseCharms, TagMask::NONE) {
+            conds.remove(&C::CharmActive);
         }
         if !self.skill_use.contains_key("defiler_stacks") {
             vars.remove(&V::DefilerStacks);

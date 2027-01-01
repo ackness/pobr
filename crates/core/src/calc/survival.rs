@@ -670,6 +670,11 @@ impl<'a> SurvivalPass<'a> {
                 .conditions
                 .insert(ConditionKey::OnConsecratedGround);
         }
+        self.snap.charm_effect = if self.snap.has_cond(ConditionKey::CharmActive) {
+            self.player().mult(K::CharmUtility, TM::CHARM)
+        } else {
+            0.
+        };
         let v = self.mods.view(TargetSel::Player, &self.snap);
         self.s.ground = self.snap.has_cond(ConditionKey::OnConsecratedGround);
         let immune = v.flag(F::CurseImmune, none);

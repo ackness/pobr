@@ -540,6 +540,7 @@ pub enum StatRef {
     DetonationTime,
     EmptyCharmSlots,
     EquippedCharms,
+    CharmEffect,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

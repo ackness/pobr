@@ -62,6 +62,7 @@ pub(crate) struct StatSnapshot {
     pub boots_gloves_helmet_req_str: f64,
     pub empty_charm_slots: f64,
     pub equipped_charms: f64,
+    pub charm_effect: f64,
     pub indomitable_will: bool,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
@@ -422,6 +423,7 @@ impl StatSnapshot {
             S::DetonationTime => self.detonation_time,
             S::EmptyCharmSlots => self.empty_charm_slots,
             S::EquippedCharms => self.equipped_charms,
+            S::CharmEffect => self.charm_effect,
         }
     }
 
@@ -878,7 +880,7 @@ fn eval_with_links(
                 val = cap.map_or(raw, |c| raw.min(c));
             }
             ModTag::During(since) if !snap.within_or_recent(since, val) => return None,
-            ModTag::BuffGrant(stat) => val = (val * snap.stat(stat)).trunc(),
+            ModTag::BuffGrant(stat) => val = super::trunc_scaled(val * snap.stat(stat)),
             ModTag::Scale(f) => val *= f,
             ModTag::ScaleWhen(c, factor) if snap.has_cond(c) => val *= factor,
             ModTag::DistanceRamp {
