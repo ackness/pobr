@@ -308,7 +308,7 @@ def git(path, *args):
 
 def harness():
     files = {p.name: digest(p) for p in sorted(HERE.glob("benchmark*"))
-             if p.is_file() and p.name != "benchmark_compare.py"}
+             if p.is_file() and p.name not in ("benchmark_compare.py", "benchmark-universe-baseline.json")}
     bridge = (HERE / "benchmark-wegame.ts").read_text(encoding="utf-8")
     for rel in sorted(set(re.findall(r'from "\.\./(web/src/engine/[^"]+)"', bridge))):
         path = ROOT / (rel + ".ts")
@@ -331,18 +331,28 @@ def run(args, *, measure=None):
     binary = ROOT / "target/release/pobr"
     pack = DATA / "game-pack.json"
     pin = json.loads((ROOT / "pipeline/data.lock.json").read_bytes())
+    want_universe = bool(getattr(args, "universe", False))
     runtime = json.loads(pack.read_bytes())
     meta = runtime["meta"]
     catalog = {s["effect_id"]: "support" if s["is_support"] else "skill" for s in runtime["skill_sets"]}
-    del runtime
+    if not want_universe:
+        del runtime
     if args.mechanics and meta["game_patch"] != CASES["PATCH"]:
         raise ValueError("Review the mechanism fixtures for the new runtime patch")
     if meta["facts_sha256"] != pin["facts_sha256"] or not pin["tag"].startswith("data/" + meta["game_patch"] + "-"):
         raise ValueError("Runtime differs from data lock")
-    for name in ("ui-catalog.json", "locale-en.json", "locale-zh-CN.json", "locale-zh-TW.json"):
-        other = json.loads((DATA / name).read_bytes()).get("meta", {})
+    # ui-catalog.json is only required for WeGame archive projection, not archive-free release runs.
+    runtime_files = ("locale-en.json", "locale-zh-CN.json", "locale-zh-TW.json")
+    if args.archives:
+        runtime_files = ("ui-catalog.json", *runtime_files)
+    loaded_locales = {}
+    for name in runtime_files:
+        payload = json.loads((DATA / name).read_bytes())
+        other = payload.get("meta", {})
         if other.get("facts_sha256") != pin["facts_sha256"] or other.get("game_patch") != meta["game_patch"]:
             raise ValueError(f"Runtime file {name} differs from data lock")
+        if want_universe and name.startswith("locale-"):
+            loaded_locales[name.removeprefix("locale-").removesuffix(".json")] = payload
     lua = shutil.which(args.luajit)
     if not lua or git(args.pob2, "status", "--porcelain"):
         raise ValueError("Expected LuaJIT and a clean PoB2 checkout")
@@ -385,6 +395,12 @@ def run(args, *, measure=None):
             print(source, len(rows), "builds,", summary["failures"], "failures", flush=True)
         if args.mechanics:
             report["mechanics"] = CASES["run"](lambda payload: paired_case(cli, pob, payload, measure), cases)
+        if want_universe:
+            universe = runpy.run_path(str(HERE / "benchmark_universe.py"))
+            report["universe"] = universe["run_universe"](
+                cli, runtime, loaded_locales, pin=pin, binary_sha256=report["binary_sha256"],
+                quick=bool(args.limit), bd_report=report if report["datasets"] else None,
+            )
     if reviews and not args.limit:
         raise ValueError("Unused review records")
     verify_runner(report["harness"], report["binary_sha256"])
@@ -396,6 +412,7 @@ def main():
     parser.add_argument("archives", type=Path, nargs="*")
     parser.add_argument("--snapshot", type=Path, help="require an exact benchmark_data.py freeze manifest")
     parser.add_argument("--mechanics", action="store_true", help="also run public paired mechanism checks")
+    parser.add_argument("--universe", action="store_true", help="also run the full pobr-data universe audit")
     parser.add_argument("--only", action="append", help="restrict --mechanics to a category, subject or case (repeatable)")
     parser.add_argument("--out", type=Path, required=True, help="new private report outside the checkout")
     parser.add_argument("--review", type=Path, help="private review JSON keyed by input SHA-256")
@@ -416,9 +433,10 @@ def main():
     FIXTURES["write_report"](args.out, report)
     failures = any(d["summary"]["failures"] or any(row.get("support_failed") for row in d["rows"])
                    for d in report["datasets"])
-    return int(failures or any(case["pobr"]["status"] != "pass"
-                               or case["pob2"]["status"] in ("unavailable", "unaligned")
-                               for case in report.get("mechanics", {}).get("cases", [])))
+    uni_failed = bool("universe" in report and not report["universe"]["invariants"]["all_passed"])
+    return int(failures or uni_failed or any(case["pobr"]["status"] != "pass"
+                                             or case["pob2"]["status"] in ("unavailable", "unaligned")
+                                             for case in report.get("mechanics", {}).get("cases", [])))
 
 
 if __name__ == "__main__":

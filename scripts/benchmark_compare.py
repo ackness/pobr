@@ -144,9 +144,78 @@ def compare_affixes(before, after):
     return result
 
 
+def compare_universe(before, after):
+    if before.get("evidence") != "data_universe" or after.get("evidence") != "data_universe":
+        raise ValueError("Expected two data-universe audit reports")
+    if before.get("schema") != 1 or after.get("schema") != 1:
+        raise ValueError("Unsupported data-universe report schema")
+    changes = [k for k in ("data", "harness", "platform") if before.get(k) != after.get(k)]
+    smoke = bool(before.get("smoke") or after.get("smoke"))
+    domains = {}
+    bdoms, adoms = before["domains"], after["domains"]
+    for name in sorted(bdoms.keys() & adoms.keys()):
+        bd, ad = bdoms[name], adoms[name]
+        if name == "active_skills":
+            keys = ("complete", "complete_with_output", "unsupported", "excluded")
+            domains[name] = {k: dict(before=bd.get(k, 0), after=ad.get(k, 0), delta=ad.get(k, 0) - bd.get(k, 0))
+                             for k in keys}
+        else:
+            comp_key = "complete_on_archetype" if name == "supports" else "complete"
+            bc, ac = bd.get("counts", {}), ad.get("counts", {})
+            domains[name] = {
+                comp_key: dict(before=bd.get(comp_key, 0), after=ad.get(comp_key, 0),
+                               delta=ad.get(comp_key, 0) - bd.get(comp_key, 0)),
+                **{k: dict(before=bc.get(k, 0), after=ac.get(k, 0), delta=ac.get(k, 0) - bc.get(k, 0))
+                   for k in ("modeled_observable", "modeled_aux", "unsupported", "excluded", "unobserved_on_rigs")},
+            }
+    csd = {}
+    blocs, alocs = before["csd"]["locales"], after["csd"]["locales"]
+    for lang in sorted(blocs.keys() & alocs.keys()):
+        bl, al = blocs[lang], alocs[lang]
+        bpr, apr = bl["player_reachable"], al["player_reachable"]
+        bc, ac = bl.get("counts", {}), al.get("counts", {})
+        csd[lang] = dict(
+            exact=dict(before=bl["exact"], after=al["exact"], delta=al["exact"] - bl["exact"]),
+            player_exact=dict(before=bpr["exact"], after=apr["exact"], delta=apr["exact"] - bpr["exact"]),
+            unmatched=dict(before=bc.get("unmatched", 0), after=ac.get("unmatched", 0),
+                           delta=ac.get("unmatched", 0) - bc.get("unmatched", 0)),
+            multiline_split=dict(before=bc.get("multiline_split", 0), after=ac.get("multiline_split", 0),
+                                 delta=ac.get("multiline_split", 0) - bc.get("multiline_split", 0)),
+            wrong_stat_id=dict(before=bc.get("wrong_stat_id", 0), after=ac.get("wrong_stat_id", 0),
+                               delta=ac.get("wrong_stat_id", 0) - bc.get("wrong_stat_id", 0)),
+            wrong_value=dict(before=bc.get("wrong_value", 0), after=ac.get("wrong_value", 0),
+                             delta=ac.get("wrong_value", 0) - bc.get("wrong_value", 0)),
+        )
+    binv, ainv = before["invariants"]["checks"], after["invariants"]["checks"]
+    gained = [k for k in sorted(binv.keys() & ainv.keys()) if not binv[k]["passed"] and ainv[k]["passed"]]
+    lost = [k for k in sorted(binv.keys() & ainv.keys()) if binv[k]["passed"] and not ainv[k]["passed"]]
+    out = dict(
+        schema=1,
+        evidence="data_universe",
+        protocol_changes=changes,
+        smoke=smoke,
+        before=before.get("binary_sha256"),
+        after=after.get("binary_sha256"),
+        domains=domains,
+        csd=csd,
+        invariants=dict(gained=gained, lost=lost, all_passed_after=after["invariants"]["all_passed"]),
+    )
+    if not changes and not smoke and "throughput" in before and "throughput" in after:
+        tp = {}
+        for key in ("eval_batch_200", "eval_batch_500", "plan_passives_200", "plan_supports_100", "plan_tree_power"):
+            bv = before["throughput"].get(key, {}).get("p50")
+            av = after["throughput"].get(key, {}).get("p50")
+            if SCORE["numeric"](bv) and SCORE["numeric"](av) and bv > 0 and av > 0:
+                tp[key] = dict(before_p50_ms=bv, after_p50_ms=av, after_over_before=round(av / bv, 4))
+        out["throughput"] = tp
+    return out
+
+
 def compare(before, after):
     if any(r.get("evidence") == "affix_ablation" for r in (before, after)):
         return compare_affixes(before, after)
+    if any(r.get("evidence") == "data_universe" for r in (before, after)):
+        return compare_universe(before, after)
     left, right = index(before), index(after)
     changes = [k for k in ("schema", "data", "pob2", "lua_sha256", "harness", "platform",
                             "warmup", "repeats", "limit", "review_sha256") if before[k] != after[k]]
@@ -156,6 +225,8 @@ def compare(before, after):
                   before=before["binary_sha256"], after=after["binary_sha256"], sources={})
     if "mechanics" in before and "mechanics" in after:
         result["mechanics"] = compare_mechanics(before["mechanics"], after["mechanics"])
+    if "universe" in before and "universe" in after:
+        result["universe"] = compare_universe(before["universe"], after["universe"])
     if "samples" in before and "samples" in after:
         old, new = ({row["xml_sha256"]: row for row in r["samples"]} for r in (before, after))
         if len(old) != len(before["samples"]) or len(new) != len(after["samples"]):

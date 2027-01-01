@@ -45,6 +45,8 @@ pub enum LineDecode {
 struct CompiledTemplate {
     /// Numeric-first templates share an empty prefix. Cache fixed trailing bytes for early rejection.
     suffix: Option<[u8; 4]>,
+    /// Relative blank-line positions inside multi-line CSD templates (e.g. `\n\n`).
+    blank_mask: u32,
     ids: Vec<String>,
     is_local: Vec<bool>,
     raw_template: String,
@@ -191,10 +193,27 @@ impl ClipboardDecoder {
             // Some shorter branches are exact prefixes of the full multi-stat description.
             let wrapped = self.by_lines.range(2..).rev().find_map(|(&n, group)| {
                 let chunk = lines.get(i..i + n)?;
-                if (i + 1..i + n).any(|j| separator(lines[j]) || !continues(j)) {
+                let mut chunk_blanks = 0u32;
+                for (offset, &line) in chunk.iter().enumerate().skip(1) {
+                    if line.starts_with("--------") || !continues(i + offset) {
+                        return None;
+                    }
+                    if line.is_empty() {
+                        if offset >= u32::BITS as usize {
+                            return None;
+                        }
+                        chunk_blanks |= 1u32 << offset;
+                    }
+                }
+                if chunk_blanks != 0
+                    && !group
+                        .values()
+                        .any(|ts| ts.iter().any(|t| t.blank_mask == chunk_blanks))
+                {
                     return None;
                 }
-                let result = self.decode_with(&chunk.join("\n"), locale, slot, [group]);
+                let result =
+                    self.decode_with(&chunk.join("\n"), locale, slot, [group], Some(chunk_blanks));
                 (!matches!(result, LineDecode::Unmatched { .. })).then_some((n, result))
             });
             let (n, line) =
@@ -213,7 +232,7 @@ impl ClipboardDecoder {
     ) -> LineDecode {
         // A single physical line may already contain a flattened description.
         let locale = locale.into();
-        let result = self.decode_with(raw_line, locale, slot, self.by_lines.values());
+        let result = self.decode_with(raw_line, locale, slot, self.by_lines.values(), None);
         if !matches!(result, LineDecode::Unmatched { .. })
             || !matches!(slot, SlotKind::Flask | SlotKind::Charm)
             || locale.is_some_and(|lang| lang != LocaleCode::ZhCn)
@@ -231,8 +250,13 @@ impl ClipboardDecoder {
         if alias == raw_line {
             return result;
         }
-        let decoded =
-            self.decode_with(&alias, Some(LocaleCode::ZhCn), slot, self.by_lines.values());
+        let decoded = self.decode_with(
+            &alias,
+            Some(LocaleCode::ZhCn),
+            slot,
+            self.by_lines.values(),
+            None,
+        );
         if let LineDecode::Resolved(c) = &decoded
             && let [id] = c.stat_ids.as_slice()
             && matches!(
@@ -254,6 +278,7 @@ impl ClipboardDecoder {
         locale: Option<LocaleCode>,
         slot: SlotKind,
         groups: impl IntoIterator<Item = &'a Templates>,
+        expected_blanks: Option<u32>,
     ) -> LineDecode {
         let norm = normalize_text(raw_line);
         let suffix = norm.as_bytes().last_chunk().copied();
@@ -272,6 +297,9 @@ impl ClipboardDecoder {
             });
         let mut matches = Vec::<DecodeCandidate>::new();
         for (lang, skills, tpl) in templates {
+            if expected_blanks.is_some_and(|mask| tpl.blank_mask != mask) {
+                continue;
+            }
             if tpl.suffix.is_some() && tpl.suffix != suffix {
                 continue;
             }
@@ -304,7 +332,9 @@ impl ClipboardDecoder {
                     any_local,
                     slots,
                     template: tpl.raw_template.clone(),
-                    source_lines: raw_line.contains('\n').then(|| raw_line.lines().count()),
+                    source_lines: raw_line
+                        .contains('\n')
+                        .then(|| raw_line.split('\n').count()),
                     source_locale: locale.is_none().then_some(lang),
                 });
             }
@@ -315,9 +345,16 @@ impl ClipboardDecoder {
         }
         if matches.len() > 1 {
             // A sign can distinguish a bonus from an override even before we know the slot.
+            // Unsigned positive inputs (no `+` or `-` before a digit) prefer non-`:+` templates.
             // Keep every tie in source order. Armour prefers local defences over global stats;
             // non-armour slots never prefer armour-local defence channels (e.g. `local_ward`).
-            let signed = norm.contains('+');
+            let has_sign = |sign: u8| {
+                norm.as_bytes()
+                    .array_windows()
+                    .any(|&[a, b]| a == sign && b.is_ascii_digit())
+            };
+            let signed = has_sign(b'+');
+            let unsigned = !signed && !has_sign(b'-');
             let annotated = keywords(raw_line).next().is_some();
             let priority = |c: &DecodeCandidate| {
                 const DEFENCES: &str =
@@ -340,8 +377,9 @@ impl ClipboardDecoder {
                         .all(|id| id.contains("charm") == (slot == SlotKind::Charm)),
                     _ => !c.any_local,
                 };
+                let plus_tpl = c.template.contains(":+");
                 (
-                    signed && c.template.contains(":+"),
+                    (signed && plus_tpl) || (unsigned && !plus_tpl),
                     local_defence,
                     slot == SlotKind::Unknown || slot.is_armour_or_shield() || !armour_local,
                     fits,
@@ -403,7 +441,7 @@ fn legacy_en_csd(local_map: &BTreeMap<&str, bool>) -> Vec<CsdRecord> {
     }]
 }
 
-// Exact semantic synonym families with identical CSD wording in PoE2 1.0.1.2.2
+// Exact semantic synonym families with identical CSD wording in at least one locale in PoE2 1.0.1.2.2
 #[rustfmt::skip]
 const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
     ("recover_%_maximum_life_on_kill", &["maximum_life_%_lost_on_kill"]),
@@ -429,6 +467,8 @@ const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
     ),
     ("spirit_+%", &["local_spirit_+%"]),
     ("immune_to_bleeding", &["base_cannot_gain_bleeding"]),
+    ("attack_and_cast_speed_+%_during_flask_effect", &["attack_and_cast_speed_+%_while_using_flask"]),
+    ("critical_strike_chance_+%_vs_marked_enemies", &["critical_strike_chance_+%_against_enemies_marked_by_you"]),
     (
         "oracle_maximum_life_+%_final",
         &[
@@ -490,6 +530,14 @@ fn pick_canonical_synonym(candidates: &[DecodeCandidate]) -> Option<DecodeCandid
         .cloned()
 }
 
+fn unescape_newlines(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains("\\n") {
+        std::borrow::Cow::Owned(s.replace("\\n", "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
 fn compile_csd_record(
     rec: &CsdRecord,
     local_map: &BTreeMap<&str, bool>,
@@ -508,24 +556,55 @@ fn compile_csd_record(
             && let Some((literals, placeholder_indices)) = parse_template_parts(&norm_tpl)
             && placeholder_indices.iter().all(|&i| i < rec.ids.len())
         {
-            let lines = 1 + br.template.matches("\\n").count() + br.template.matches('\n').count();
-            out.entry(lines)
-                .or_default()
-                .entry(locale)
-                .or_default()
-                .push(CompiledTemplate {
-                    suffix: literals
-                        .last()
-                        .and_then(|s| s.as_bytes().last_chunk())
-                        .copied(),
-                    ids: rec.ids.clone(),
-                    is_local: is_local.clone(),
-                    raw_template: br.template.clone(),
-                    units: br.units.clone(),
-                    conditions: br.conditions.clone(),
-                    literals,
-                    placeholder_indices,
-                });
+            let raw_normalized = unescape_newlines(&br.template);
+            let raw_lines: Vec<&str> = raw_normalized.split('\n').collect();
+            let physical_lines = raw_lines.len();
+            let mut blank_mask = 0u32;
+            let mut mask_ok = true;
+            for (idx, line) in raw_lines.iter().enumerate() {
+                if line.trim().is_empty() {
+                    if idx < u32::BITS as usize {
+                        blank_mask |= 1u32 << idx;
+                    } else {
+                        mask_ok = false;
+                    }
+                }
+            }
+            let non_empty_lines = raw_lines.iter().filter(|l| !l.trim().is_empty()).count();
+            let tpl = CompiledTemplate {
+                suffix: literals
+                    .last()
+                    .and_then(|s| s.as_bytes().last_chunk())
+                    .copied(),
+                blank_mask,
+                ids: rec.ids.clone(),
+                is_local: is_local.clone(),
+                raw_template: br.template.clone(),
+                units: br.units.clone(),
+                conditions: br.conditions.clone(),
+                literals,
+                placeholder_indices,
+            };
+            if (blank_mask != 0 || !mask_ok)
+                && non_empty_lines >= 2
+                && non_empty_lines != physical_lines
+            {
+                // Exporters (PoB XML, WeGame) may strip blank lines from `\n\n` templates.
+                let mut compacted = tpl.clone();
+                compacted.blank_mask = 0;
+                out.entry(non_empty_lines)
+                    .or_default()
+                    .entry(locale)
+                    .or_default()
+                    .push(compacted);
+            }
+            if mask_ok {
+                out.entry(physical_lines)
+                    .or_default()
+                    .entry(locale)
+                    .or_default()
+                    .push(tpl);
+            }
         }
     }
 }
@@ -551,18 +630,30 @@ fn keywords(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Strips PoE2 bracket annotations like `[Attack]` or `[Armour|Physical]` -> visible label,
-/// collapses whitespace, and lowercases.
+/// collapses whitespace, and lowercases. Terminates unclosed tags at line breaks or nested `[`
+/// so malformed client templates (e.g. `zh-TW` `keystone_auto_invocation`) never swallow lines.
 fn normalize_text(input: &str) -> String {
-    let (mut out, mut chars) = (String::with_capacity(input.len()), input.chars());
+    let input = unescape_newlines(input);
+    let (mut out, mut chars) = (String::with_capacity(input.len()), input.chars().peekable());
     while let Some(c) = chars.next() {
         if c == '[' {
-            let inner: String = chars.by_ref().take_while(|&nc| nc != ']').collect();
+            let mut inner = String::new();
+            while let Some(&nc) = chars.peek() {
+                if nc == ']' {
+                    chars.next();
+                    break;
+                }
+                if nc == '\n' || nc == '[' {
+                    break;
+                }
+                inner.push(nc);
+                chars.next();
+            }
             out.push_str(inner.rsplit('|').next().unwrap_or(&inner));
         } else {
             out.push(c);
         }
     }
-    let out = out.replace("\\n", " ");
     out.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
