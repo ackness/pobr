@@ -67,6 +67,13 @@ local function evaluate(request)
     local effect = env.player.mainSkill.activeEffect
     local gem = effect.srcInstance or {}
     local minion = output.Minion or {}
+    -- Attack outputs can expose the selected minion's hit only on its weapon.
+    local minionHit = minion.AverageHit
+    -- PoB2 allocates an empty OffHand table even for a single attack pass.
+    local off = minion.OffHand
+    if minionHit == nil and minion.MainHand and (not off or next(off) == nil) then
+        minionHit = minion.MainHand.AverageHit
+    end
     local average = env.player.mainSkill.skillData.showAverage
     return {
         roll_check = audit(request),
@@ -92,7 +99,7 @@ local function evaluate(request)
             main_hand_avg_hit = output.MainHand and output.MainHand.AverageHit or output.AverageHit,
             combined_aps = output.Speed,
             minion_dps = minion.TotalDPS, minion_max_life = minion.Life,
-            minion_avg_hit = minion.AverageHit, minion_aps = minion.Speed,
+            minion_avg_hit = minionHit, minion_aps = minion.Speed,
         }
     }
 end
