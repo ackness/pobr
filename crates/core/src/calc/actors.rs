@@ -1692,7 +1692,6 @@ impl ActorRouter {
         let EffectOp::AddDamageRange {
             target,
             req,
-            exc,
             element,
             min_slot,
             max_slot,
@@ -1732,22 +1731,12 @@ impl ActorRouter {
             && (*target == TargetSel::Minion
                 || (scope.is_squire_pkt && *target == TargetSel::Player));
         if scope.grant || to_minion {
-            self.mods.add(
-                if scope.grant {
-                    *target
-                } else {
-                    TargetSel::Minion
-                },
-                ModKey::Damage,
-                mod_store::ModEntry {
-                    skill_only: scope.is_src,
-                    mode: AggMode::Base,
-                    val: (lo + hi) * 0.5,
-                    req: *req | TagMask::damage_ctx(*element),
-                    exc: *exc,
-                    tags: tags.clone(),
-                },
-            );
+            let actor = if scope.grant {
+                *target
+            } else {
+                TargetSel::Minion
+            };
+            self.mods.add_range(actor, &bound.op, lo, hi, scope.is_src);
             return;
         }
         let ok = acx.hit_player_ok(scope, *target, *req);
@@ -1757,7 +1746,8 @@ impl ActorRouter {
         if ok {
             let skill_only = *target != TargetSel::BuffOwner
                 && (scope.is_src || *target == TargetSel::SupportedSkill);
-            self.mods.add_range(&bound.op, lo, hi, skill_only);
+            self.mods
+                .add_range(TargetSel::Player, &bound.op, lo, hi, skill_only);
         }
     }
 
@@ -1899,23 +1889,22 @@ fn emit_rally_aura(settled_weapons: &[SettledWeapon], mods: &mut ModStore) {
             continue;
         }
         for dt in DamageType::ALL {
-            let avg = (w.base_min[dt.idx()] + w.base_max[dt.idx()]) * 0.5;
-            let granted = avg * w.lw.ally_rally_pct / 100.;
-            if granted <= 0. {
+            let scale = w.lw.ally_rally_pct / 100.;
+            let min = w.base_min[dt.idx()] * scale;
+            let max = w.base_max[dt.idx()] * scale;
+            if min + max <= 0. {
                 continue;
             }
-            mods.add(
-                TargetSel::AlliesInPresence,
-                ModKey::Damage,
-                mod_store::ModEntry {
-                    skill_only: false,
-                    mode: AggMode::Base,
-                    val: granted,
-                    req: TagMask::ATTACK | TagMask::element_req(dt),
-                    exc: TagMask::NONE,
-                    tags: Vec::new(),
-                },
-            );
+            mods.ranges.push(super::AddedRangeEntry {
+                actor: TargetSel::AlliesInPresence,
+                skill_only: false,
+                req: TagMask::ATTACK,
+                exc: TagMask::NONE,
+                element: dt,
+                min,
+                max,
+                tags: Vec::new(),
+            });
         }
     }
 }

@@ -1433,14 +1433,13 @@ define_metrics!(
     BlockChance = out.survival.block_chance,
     ChaosEsAbsorbed = out.survival.chaos_es_absorbed,
     ChaosLifeTaken = out.survival.chaos_life_taken,
-    AllyInPresenceBonusDamage = crate::DamageType::ALL
-        .into_iter()
-        .map(|dt| {
-            player
-                .for_target(TargetSel::AlliesInPresence)
-                .base(K::Damage, T::ATTACK | T::damage_ctx(dt))
-        })
-        .sum(),
+    AllyInPresenceBonusDamage = player
+        .for_target(TargetSel::AlliesInPresence)
+        .granted_damage(T::ATTACK)
+        .iter()
+        .flatten()
+        .sum::<f64>()
+        * 0.5,
     AllyOutOfPresenceBonusDamage = 0.0,
     MinionDps = out.minion.avg_hit * out.minion.aps,
     MinionAvgHit = out.minion.avg_hit,

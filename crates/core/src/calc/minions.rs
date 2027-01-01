@@ -656,15 +656,12 @@ pub(super) fn evaluate_minion(
     );
     let no_mit = !use_squire_w && m.base_damages.is_none() && m.damage_type.is_none();
     let conversion = mv.conversions(base_ctx, true);
-    let added = DamageType::ALL.map(|dt| {
-        mv.base(ModKey::Damage, base_ctx | TagMask::damage_ctx(dt))
-            .max(0.)
-    });
-    let [post_min, post_max] = range.map(|base| {
+    let added = mv.granted_damage(base_ctx);
+    let [post_min, post_max] = [0, 1].map(|bound| {
         if m.deals_no_damage {
             return [0.; 5];
         }
-        let amounts = std::array::from_fn(|i| base[i].max(0.) + added[i]);
+        let amounts = std::array::from_fn(|i| range[bound][i].max(0.) + added[bound][i].max(0.));
         conversion.as_ref().map_or(amounts, |table| {
             super::hit::apply_conversion_and_gain(amounts, table, None)
         })

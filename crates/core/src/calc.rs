@@ -766,6 +766,7 @@ impl ResolvedBuild {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AddedRangeEntry {
+    pub actor: TargetSel,
     pub skill_only: bool,
     pub req: TagMask,
     pub exc: TagMask,
@@ -1381,8 +1382,7 @@ pub(crate) fn evaluate_pipeline(
         .iter()
         .find(|w| w.slot == SlotKind::WeaponMain)
     {
-        initial.main_hand_damage =
-            std::array::from_fn(|i| (hand.base_min[i] + hand.base_max[i]) * 0.5);
+        initial.main_hand_damage = [hand.base_min, hand.base_max];
     }
 
     let (mut survival, mut snap, mut flasks) = survival::evaluate_survival(
@@ -2240,22 +2240,9 @@ fn resolve_5elem_hit(
     let (mut base_min, mut base_max) = (hand.base_min, hand.base_max);
 
     // Add global flat damage ranges + Base Damage/DamageMax mods (`% of max life/mana as added`).
-    for e in actors
-        .mods
-        .ranges
-        .iter()
-        .filter(|e| local.is_none() || !e.skill_only)
-        .chain(local.into_iter().flat_map(|m| &m.ranges))
-        .filter(|e| skill_ctx.matches(e.req, e.exc))
-    {
-        if let (Some(lo), Some(hi)) = (
-            eval_tags(e.min, &e.tags, snap),
-            eval_tags(e.max, &e.tags, snap),
-        ) {
-            let i = e.element.idx();
-            base_min[i] += lo;
-            base_max[i] += hi;
-        }
+    for (dt, lo, hi) in p.added_ranges(skill_ctx) {
+        base_min[dt.idx()] += lo;
+        base_max[dt.idx()] += hi;
     }
     for dt in DamageType::ALL {
         let dt_req = skill_ctx | TagMask::element_req(dt);
