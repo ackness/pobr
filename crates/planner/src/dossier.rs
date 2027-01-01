@@ -853,7 +853,11 @@ pub fn diagnose_build(
                 },
             )
         {
-            refundable_passives = rows.into_iter().take(5).collect();
+            refundable_passives = rows
+                .into_iter()
+                .filter(|row| row.added_unsupported == 0)
+                .take(5)
+                .collect();
         }
     }
 

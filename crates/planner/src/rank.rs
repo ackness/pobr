@@ -31,6 +31,7 @@ pub(crate) struct Score {
     pub complete: bool,
     pub unsupported: usize,
     pub added: usize,
+    pub impossible_path: bool,
 }
 
 pub(crate) struct Scorer<'a> {
@@ -38,6 +39,12 @@ pub(crate) struct Scorer<'a> {
     metric: MetricId,
     pub base: Score,
     gate: pobr_core::CoverageGate,
+}
+
+fn impossible_path(gate: &pobr_core::CoverageGate) -> bool {
+    gate.unsupported
+        .iter()
+        .any(|entry| entry.reason == "impossible_projectile_path")
 }
 
 impl<'a> Scorer<'a> {
@@ -51,6 +58,7 @@ impl<'a> Scorer<'a> {
                 complete: report.complete,
                 unsupported: report.coverage_gate.issue_count(),
                 added: 0,
+                impossible_path: impossible_path(&report.coverage_gate),
             },
             gate: report.coverage_gate,
         }
@@ -63,6 +71,7 @@ impl<'a> Scorer<'a> {
             complete: self.base.complete && report.complete,
             unsupported: report.coverage_gate.issue_count(),
             added: report.coverage_gate.added_since(&self.gate),
+            impossible_path: self.base.impossible_path || impossible_path(&report.coverage_gate),
         }
     }
 }
@@ -105,7 +114,11 @@ pub fn rank_candidates(
         b.delta.total_cmp(&a.delta).then_with(|| a.id.cmp(&b.id))
     };
     ranked.sort_by(cmp_desc);
-    incomplete.sort_by(cmp_desc);
+    incomplete.sort_by(|a, b| {
+        (a.added_unsupported_count > 0)
+            .cmp(&(b.added_unsupported_count > 0))
+            .then_with(|| cmp_desc(a, b))
+    });
     if top_k > 0 {
         ranked.truncate(top_k);
     }

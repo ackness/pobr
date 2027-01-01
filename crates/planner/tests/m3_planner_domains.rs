@@ -426,6 +426,40 @@ mod tree {
     }
 
     #[test]
+    fn tree_suggestions_must_keep_the_selected_chain_reachable() {
+        let s = session(&[10, 11, 20], |nodes| {
+            node(nodes, 11).stats = vec![("number_of_chains".into(), 1)];
+            node(nodes, 22).stats = vec![("projectiles_fork".into(), 1), ("damage_+%".into(), 100)];
+        });
+        let mut b = s.build().clone();
+        b.active_skill_types = vec!["Projectile".into(), "Attack".into()];
+        b.scenario.projectile = Some(pobr_core::ProjectilePath {
+            chained: 1,
+            ..Default::default()
+        });
+        let s = Session::open_with_pack(b, s.pack().unwrap().clone()).unwrap();
+        let metric = MetricId::CombinedDps;
+        assert!(s.eval(&[metric]).complete);
+        let TreeResult::Refund { rows } = run(&s, scope(), TreeAction::Refund { metric }) else {
+            panic!()
+        };
+        assert!(rows.iter().any(|r| r.ids == [20]));
+        assert!(rows.iter().all(|r| !r.ids.contains(&11)));
+        let TreeResult::Power { rows } = run(
+            &s,
+            scope(),
+            TreeAction::Power {
+                metric,
+                include_small: false,
+            },
+        ) else {
+            panic!()
+        };
+        assert!(rows.iter().any(|r| r.ids.contains(&23)));
+        assert!(rows.iter().all(|r| !r.ids.contains(&22)));
+    }
+
+    #[test]
     fn power_separates_added_diagnostics_from_incomplete_baseline() {
         let s = session(&[500], |nodes| {
             for n in nodes.iter_mut().filter(|n| matches!(n.graph_id, 11 | 500)) {

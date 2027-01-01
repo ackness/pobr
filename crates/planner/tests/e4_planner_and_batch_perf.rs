@@ -161,6 +161,50 @@ fn assert_unsupported(report: &EvalReport, reason: &str, input: impl Debug) {
 }
 
 #[test]
+fn a_support_that_blocks_the_selected_chain_cannot_be_ranked() {
+    let mut build = BuildSpec {
+        active_skill_types: vec!["Projectile".into(), "Attack".into()],
+        ..Default::default()
+    };
+    build.scenario.projectile = Some(pobr_core::ProjectilePath {
+        chained: 1,
+        ..Default::default()
+    });
+    build
+        .supports
+        .push(support("chain", &[("number_of_chains", 1.)]));
+    let session = Session::open(build).unwrap();
+    let fork = support(
+        "fork",
+        &[("projectiles_fork", 1.), ("support_damage_+%_final", 100.)],
+    );
+    let invalid = session.eval_patched(
+        &[BuildPatch::AddSupport {
+            support: fork.clone(),
+        }],
+        &[CombinedDps],
+    );
+    assert_unsupported(&invalid, "impossible_projectile_path", &fork);
+    let report = rank_one(&session, &fork, CombinedDps);
+    assert!(report.baseline_complete);
+    assert_rejected(&report, 1);
+
+    let mut partial = session.build().clone();
+    partial
+        .supports
+        .push(support("unknown", &[("unmodeled_support_stat", 1.)]));
+    let report = rank_supports(
+        &Session::open(partial).unwrap(),
+        &[fork, support("safe", &[("support_damage_+%_final", 10.)])],
+        CombinedDps,
+        2,
+    );
+    assert!(!report.baseline_complete);
+    assert_rejected(&report, 2);
+    assert_eq!(ids(&report.incomplete), ["safe", "fork"]);
+}
+
+#[test]
 fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministically() {
     let sess = Session::open(BuildSpec::default()).unwrap();
     let candidates = [

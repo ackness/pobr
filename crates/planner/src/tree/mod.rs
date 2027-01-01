@@ -209,6 +209,11 @@ const EPSILON: f64 = 1e-6;
 const WIDTH: usize = 2;
 
 impl TreeRow {
+    fn by_coverage(&self, other: &Self) -> std::cmp::Ordering {
+        (!self.complete, self.added_unsupported > 0)
+            .cmp(&(!other.complete, other.added_unsupported > 0))
+    }
+
     fn new(ids: Vec<u32>, before: Score, after: Score) -> Self {
         let delta = after.value - before.value;
         Self {
@@ -250,16 +255,14 @@ pub fn plan_tree(session: &Session, request: TreeRequest) -> Result<TreeResult, 
             let paths = graph.candidates(&[], &[], 14, if include_small { 3 } else { 0 }, 180);
             let mut rows: Vec<_> = paths
                 .into_iter()
-                .map(|ids| {
+                .filter_map(|ids| {
                     let score = scorer.score(&patches(&[], &ids));
-                    TreeRow::new(ids, scorer.base, score)
+                    (!score.impossible_path).then(|| TreeRow::new(ids, scorer.base, score))
                 })
                 .collect();
             rows.sort_by(|a, b| {
-                (b.delta > EPSILON)
-                    .cmp(&(a.delta > EPSILON))
-                    .then_with(|| b.complete.cmp(&a.complete))
-                    .then_with(|| (a.added_unsupported > 0).cmp(&(b.added_unsupported > 0)))
+                a.by_coverage(b)
+                    .then_with(|| (b.delta > EPSILON).cmp(&(a.delta > EPSILON)))
                     .then_with(|| b.per_point.total_cmp(&a.per_point))
                     .then_with(|| b.delta.total_cmp(&a.delta))
                     .then_with(|| a.ids.len().cmp(&b.ids.len()))
@@ -286,14 +289,14 @@ fn refunds(graph: &Graph, scorer: &Scorer, previous: &[u32], limit: usize) -> Ve
     let mut rows: Vec<_> = graph
         .cuts(previous, limit)
         .into_iter()
-        .map(|ids| {
+        .filter_map(|ids| {
             let score = scorer.score(&patches(&ids, &[]));
-            TreeRow::new(ids, scorer.base, score)
+            (!score.impossible_path).then(|| TreeRow::new(ids, scorer.base, score))
         })
         .collect();
     rows.sort_by(|a, b| {
-        b.per_point
-            .total_cmp(&a.per_point)
+        a.by_coverage(b)
+            .then_with(|| b.per_point.total_cmp(&a.per_point))
             .then_with(|| b.delta.total_cmp(&a.delta))
             .then_with(|| a.ids.cmp(&b.ids))
     });
@@ -362,6 +365,9 @@ fn route(graph: &Graph, scorer: &Scorer, budget: usize, swap: bool) -> Route {
                 let mut added = parent.added.clone();
                 added.extend(&path);
                 let score = scorer.score(&patches(&parent.removed, &added));
+                if score.impossible_path {
+                    continue;
+                }
                 let before = Score {
                     value: parent.after,
                     complete: parent.complete,
