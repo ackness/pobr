@@ -449,6 +449,11 @@ class SupportEvidence(unittest.TestCase):
         self.assertEqual(runner["details"](legacy_doc, legacy_res)["skill"], "A")
         self.assertEqual(runner["SUPPORT"]["observe"](legacy_doc, legacy_res, {"A": "skill", "Link": "support"})["skill"],
                          [["A", "traced"]])
+        # Wrapper skills align via EvalReport.active_skill_effect while tracing keeps build/skill_level.
+        wrapped_res = dict(legacy_res, skill_level=["A", 20], active_skill_effect="A_Child")
+        self.assertEqual(runner["details"](legacy_doc, wrapped_res)["skill"], "A_Child")
+        self.assertEqual(runner["SUPPORT"]["observe"](legacy_doc, wrapped_res, {"A": "skill", "Link": "support"})["skill"],
+                         [["A", "traced"]])
 
     def test_multistat_one_observation_with_gaps_inactive_and_unselected_separate(self):
         support = runner["SUPPORT"]

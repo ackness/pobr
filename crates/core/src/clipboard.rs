@@ -64,6 +64,7 @@ type Templates = BTreeMap<LocaleCode, Vec<CompiledTemplate>>;
 pub struct ClipboardDecoder {
     by_lines: BTreeMap<usize, Templates>,
     skills: BTreeMap<LocaleCode, BTreeMap<String, u16>>,
+    historic_notables: BTreeMap<LocaleCode, BTreeMap<String, (u32, String)>>,
 }
 
 impl ClipboardDecoder {
@@ -72,7 +73,13 @@ impl ClipboardDecoder {
         let local_map = pack_local_map(pack);
         decoder.add_locale_templates(LocaleCode::En, &pack.csd, &local_map);
         decoder.add_locale_templates(LocaleCode::En, &legacy_en_csd(&local_map), &local_map);
+        decoder.add_locale_templates(
+            LocaleCode::En,
+            &rune_convert_marker_csd(pack, LocaleCode::En, None, &local_map),
+            &local_map,
+        );
         decoder.skill_names(pack, LocaleCode::En, None);
+        decoder.historic_notable_names(pack, LocaleCode::En, None);
         decoder
     }
 
@@ -96,6 +103,10 @@ impl ClipboardDecoder {
                 None => pack.base_item(id).map(|base| &base.name),
             } {
                 insert(name, key, id);
+                let bare = name.trim_suffix(": {0}").trim_suffix("：{0}").trim();
+                if bare != name && !bare.is_empty() {
+                    insert(bare, key, id);
+                }
             }
             // Prism of Belief names the skill without its captured-monster placeholder.
             if id == "Metadata/Items/Gems/SkillGemSummonSpectre" {
@@ -108,6 +119,31 @@ impl ClipboardDecoder {
             }
         }
         names.retain(|name, key| *key != 0 && !name.is_empty());
+    }
+
+    fn historic_notable_names(
+        &mut self,
+        pack: &GamePack,
+        locale: LocaleCode,
+        lp: Option<&crate::LocalePack>,
+    ) {
+        let names = self.historic_notables.entry(locale).or_default();
+        names.clear();
+        for p in &pack.passives {
+            if !p.is_notable || !p.id.starts_with("AbyssJewelHistoricOverrideNotable_") {
+                continue;
+            }
+            let name = lp.and_then(|lp| lp.passives.get(&p.id)).unwrap_or(&p.name);
+            names
+                .entry(normalize_text(name))
+                .and_modify(|prior| {
+                    if prior.0 != p.graph_id {
+                        prior.0 = 0;
+                    }
+                })
+                .or_insert_with(|| (p.graph_id, p.id.clone()));
+        }
+        names.retain(|name, (gid, _)| *gid != 0 && !name.is_empty());
     }
 
     pub fn from_pack_with_locales(
@@ -133,9 +169,16 @@ impl ClipboardDecoder {
             "zh-TW" => LocaleCode::ZhTw,
             other => return Err(format!("unsupported locale-pack lang '{other}'")),
         };
+        let local_map = pack_local_map(pack);
         self.skill_names(pack, loc, Some(lp));
+        self.historic_notable_names(pack, loc, Some(lp));
         if loc != LocaleCode::En || !pack.csd.starts_with(&lp.csd) {
-            self.add_locale_templates(loc, &lp.csd, &pack_local_map(pack));
+            self.add_locale_templates(loc, &lp.csd, &local_map);
+            self.add_locale_templates(
+                loc,
+                &rune_convert_marker_csd(pack, loc, Some(lp), &local_map),
+                &local_map,
+            );
         }
         Ok(())
     }
@@ -184,10 +227,15 @@ impl ClipboardDecoder {
             .ok_or_else(|| format!("clipboard input exceeds {MAX_CLIPBOARD_LINES} lines"))?;
         let separator = |s: &str| s.is_empty() || s.starts_with("--------");
         let mut rows = Vec::new();
+        let mut section_start = 0;
+        let mut historic_overrides = 0u8;
         let mut i = 0;
         while i < lines.len() {
             if separator(lines[i]) {
+                self.rejoin_rotated_section(&mut rows, section_start, locale, slot, &continues);
                 i += 1;
+                section_start = rows.len();
+                historic_overrides = 0;
                 continue;
             }
             // Some shorter branches are exact prefixes of the full multi-stat description.
@@ -216,12 +264,107 @@ impl ClipboardDecoder {
                     self.decode_with(&chunk.join("\n"), locale, slot, [group], Some(chunk_blanks));
                 (!matches!(result, LineDecode::Unmatched { .. })).then_some((n, result))
             });
-            let (n, line) =
+            let (n, mut line) =
                 wrapped.unwrap_or_else(|| (1, self.decode_line(lines[i], locale, slot)));
+            if let LineDecode::Resolved(c) = &mut line
+                && let [s] = c.slots.as_slice()
+                && s.stat_id == HISTORIC_OVERRIDE_1
+            {
+                if historic_overrides >= 2 {
+                    line = LineDecode::Unmatched {
+                        raw_line: lines[i].to_owned(),
+                    };
+                } else {
+                    historic_overrides += 1;
+                    if historic_overrides == 2 {
+                        c.stat_ids[0] = HISTORIC_OVERRIDE_2.into();
+                        c.slots[0].stat_id = HISTORIC_OVERRIDE_2.into();
+                    }
+                }
+            }
             rows.push((i, line));
             i += n;
         }
+        self.rejoin_rotated_section(&mut rows, section_start, locale, slot, &continues);
         Ok(rows)
+    }
+
+    // Exporters can sort a tagged head line after its untagged continuation lines when an
+    // independent tagged line (e.g. `{tags:red_herring}Historic`) sorts earlier alphabetically.
+    fn rejoin_rotated_section(
+        &self,
+        rows: &mut Vec<(usize, LineDecode)>,
+        start: usize,
+        locale: Option<LocaleCode>,
+        slot: SlotKind,
+        continues: &impl Fn(usize) -> bool,
+    ) {
+        let unm: Vec<usize> = (start..rows.len())
+            .filter(|&r| matches!(rows[r].1, LineDecode::Unmatched { .. }))
+            .collect();
+        let k = unm.len();
+        let (2..=4) = k else { return };
+        let Some(group) = self.by_lines.get(&k) else {
+            return;
+        };
+        let (first, last) = (unm[0], unm[k - 1]);
+        for (r, &(line_idx, ref dec)) in rows[first..=last].iter().enumerate() {
+            if !unm.contains(&(first + r))
+                && (!matches!(dec, LineDecode::Resolved(_)) || continues(line_idx))
+            {
+                return;
+            }
+        }
+        let mut found: Option<(usize, DecodeCandidate)> = None;
+        for rot in 1..k {
+            let head_row = unm[rot];
+            if continues(rows[head_row].0) {
+                continue;
+            }
+            let order: Vec<usize> = (0..k).map(|j| unm[(rot + j) % k]).collect();
+            // Continuation fragments following the rotated head must remain contiguous untagged lines.
+            let mut contiguous = true;
+            for pos in 1..k {
+                if pos != k - rot {
+                    let (prev_li, cur_li) = (rows[order[pos - 1]].0, rows[order[pos]].0);
+                    if cur_li != prev_li + 1 || !continues(cur_li) {
+                        contiguous = false;
+                        break;
+                    }
+                }
+            }
+            if !contiguous {
+                continue;
+            }
+            let joined = order
+                .iter()
+                .filter_map(|&r| match &rows[r].1 {
+                    LineDecode::Unmatched { raw_line } => Some(raw_line.as_str()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            if let LineDecode::Resolved(cand) =
+                self.decode_with(&joined, locale, slot, [group], Some(0))
+            {
+                if found
+                    .as_ref()
+                    .is_some_and(|(_, prev)| prev.slots != cand.slots)
+                {
+                    return;
+                }
+                found = Some((head_row, cand));
+            }
+        }
+        if let Some((head_row, cand)) = found {
+            rows[head_row].1 = LineDecode::Resolved(cand);
+            let mut idx = 0usize;
+            rows.retain(|_| {
+                let keep = idx == head_row || !unm.contains(&idx);
+                idx += 1;
+                keep
+            });
+        }
     }
 
     pub fn decode_line(
@@ -285,6 +428,8 @@ impl ClipboardDecoder {
         let unm = || LineDecode::Unmatched {
             raw_line: raw_line.to_owned(),
         };
+        let single_line = !raw_line.contains('\n');
+        let jewel_notables = slot == SlotKind::Jewel;
         // Pool candidates before disambiguation so pack load order cannot decide a roll.
         let language = locale.or_else(|| raw_line.is_ascii().then_some(LocaleCode::En));
         let templates = groups
@@ -293,17 +438,23 @@ impl ClipboardDecoder {
             .filter(|&(&lang, _)| language.is_none_or(|l| l == lang))
             .flat_map(|(&lang, templates)| {
                 let skills = self.skills.get(&lang);
-                templates.iter().map(move |tpl| (lang, skills, tpl))
+                let notables = jewel_notables
+                    .then(|| self.historic_notables.get(&lang))
+                    .flatten();
+                templates
+                    .iter()
+                    .map(move |tpl| (lang, skills, notables, tpl))
             });
         let mut matches = Vec::<DecodeCandidate>::new();
-        for (lang, skills, tpl) in templates {
+        for (lang, skills, notables, tpl) in templates {
             if expected_blanks.is_some_and(|mask| tpl.blank_mask != mask) {
                 continue;
             }
             if tpl.suffix.is_some() && tpl.suffix != suffix {
                 continue;
             }
-            let Some(vals) = match_template(tpl, &norm, skills) else {
+            let Some(vals) = match_template(tpl, raw_line, &norm, single_line, skills, notables)
+            else {
                 continue;
             };
             let n = tpl.ids.len();
@@ -385,6 +536,9 @@ impl ClipboardDecoder {
                     fits,
                     slot == SlotKind::Flask
                         && c.stat_ids.iter().all(|id| id.contains("local_flask_")),
+                    slot == SlotKind::Unknown
+                        || slot == SlotKind::Flask
+                        || !c.stat_ids.iter().any(|id| id.contains("_flask_display_")),
                     annotated && keywords(raw_line).eq(keywords(&c.template)),
                 )
             };
@@ -441,6 +595,64 @@ fn legacy_en_csd(local_map: &BTreeMap<&str, bool>) -> Vec<CsdRecord> {
     }]
 }
 
+fn rune_convert_marker_csd(
+    pack: &GamePack,
+    locale: LocaleCode,
+    lp: Option<&crate::LocalePack>,
+    local_map: &BTreeMap<&str, bool>,
+) -> Vec<CsdRecord> {
+    const MARKERS: &[(&str, &str)] = &[
+        (
+            "Metadata/Items/SoulCores/RuneConvertChaos",
+            "dummy_display_stat_rune_chaos_convert",
+        ),
+        (
+            "Metadata/Items/SoulCores/RuneConvertCold",
+            "dummy_display_stat_rune_cold_convert",
+        ),
+        (
+            "Metadata/Items/SoulCores/RuneConvertFire",
+            "dummy_display_stat_rune_fire_convert",
+        ),
+        (
+            "Metadata/Items/SoulCores/RuneConvertLightning",
+            "dummy_display_stat_rune_lightning_convert",
+        ),
+    ];
+    let mut out = Vec::new();
+    for &(base_id, stat_id) in MARKERS {
+        if !local_map.contains_key(stat_id) {
+            continue;
+        }
+        let Some(name) = (match lp {
+            Some(lp) => lp.base_items.get(base_id),
+            None => pack.base_item(base_id).map(|b| &b.name),
+        }) else {
+            continue;
+        };
+        let template = match locale {
+            LocaleCode::En => format!("Forged by {name}"),
+            LocaleCode::ZhCn => format!("由{name}铸造"),
+            LocaleCode::ZhTw => format!("由{name}鑄造"),
+        };
+        out.push(CsdRecord {
+            ids: vec![stat_id.into()],
+            lang: None,
+            branches: vec![CsdBranch {
+                conditions: vec!["1".into()],
+                template,
+                units: Vec::new(),
+            }],
+        });
+    }
+    out
+}
+
+pub(crate) const HISTORIC_OVERRIDE_1: &str =
+    "local_historic_jewel_override_1_conquored_notable_to_passive_hash_1";
+pub(crate) const HISTORIC_OVERRIDE_2: &str =
+    "local_historic_jewel_override_1_conquored_notable_to_passive_hash_2";
+
 // Exact semantic synonym families with identical CSD wording in at least one locale in PoE2 1.0.1.2.2
 #[rustfmt::skip]
 const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
@@ -454,6 +666,8 @@ const EXACT_SYNONYMS: &[(&str, &[&str])] = &[
     ("life_lost_%_per_minute_nonlethal", &["life_degeneration_%_per_minute_not_in_grace"]),
     ("oracle_maximum_mana_+%_final", &["vivisection_maximum_mana_+%_final"]),
     ("berserker_damage_+%_final", &["doedre_aura_damage_+%_final", "vivisection_damage_+%_final"]),
+    (HISTORIC_OVERRIDE_1, &[HISTORIC_OVERRIDE_2]),
+    ("unique_body_armour_item_rarity_only_+%", &["unique_gloves_item_rarity_only_+%"]),
     (
         "display_can_take_character_start_point",
         &[
@@ -678,12 +892,45 @@ fn parse_template_parts(tpl: &str) -> Option<(Vec<String>, Vec<usize>)> {
     Some((literals, indices))
 }
 
+fn match_historic_notable(
+    raw_line: &str,
+    trimmed: &str,
+    notables: Option<&BTreeMap<String, (u32, String)>>,
+) -> Option<f64> {
+    let &(gid, ref passive_id) = notables?.get(trimmed)?;
+    if raw_line.contains(['[', ']']) {
+        let mut kw = keywords(raw_line);
+        let pair = kw.next()?;
+        if kw.next().is_some() {
+            return None;
+        }
+        let (key, display) = pair.split_once('|')?;
+        if key != passive_id || normalize_text(display) != trimmed {
+            return None;
+        }
+    }
+    Some(f64::from(gid))
+}
+
 fn match_template(
     tpl: &CompiledTemplate,
+    raw_line: &str,
     norm: &str,
+    single_line: bool,
     skills: Option<&BTreeMap<String, u16>>,
+    notables: Option<&BTreeMap<String, (u32, String)>>,
 ) -> Option<Vec<Option<f64>>> {
-    let mut rest = norm.strip_prefix(tpl.literals[0].as_str())?;
+    let first = tpl.literals[0].as_str();
+    let is_historic = tpl
+        .ids
+        .iter()
+        .any(|id| matches!(id.as_str(), HISTORIC_OVERRIDE_1 | HISTORIC_OVERRIDE_2));
+    let mut rest = norm.strip_prefix(first).or_else(|| {
+        let trimmed = first.trim_end();
+        (is_historic && trimmed != first && !trimmed.is_ascii())
+            .then(|| norm.strip_prefix(trimmed))
+            .flatten()
+    })?;
     if tpl.placeholder_indices.is_empty() {
         return rest.is_empty().then(|| vec![None; tpl.ids.len()]);
     }
@@ -701,10 +948,23 @@ fn match_template(
             rest = &rest[end + next_lit.len()..];
             s
         };
+        let trimmed = num_str.trim();
         let parsed = if tpl.ids[slot_idx] == crate::resolve::gems::SPECIFIC_SKILL {
-            f64::from(*skills?.get(num_str.trim())?)
+            f64::from(*skills?.get(trimmed)?)
+        } else if matches!(
+            tpl.ids[slot_idx].as_str(),
+            HISTORIC_OVERRIDE_1 | HISTORIC_OVERRIDE_2
+        ) {
+            match_historic_notable(raw_line, trimmed, notables)?
+        } else if let Ok(v) = trimmed.trim_prefix('+').parse::<f64>() {
+            v
+        } else if single_line
+            && !trimmed.is_empty()
+            && tpl.ids[slot_idx].starts_with("headhunter_corruption_mod_index_X_into_random_")
+        {
+            1.0
         } else {
-            num_str.trim().trim_prefix('+').parse::<f64>().ok()?
+            return None;
         };
         let [scale, offset] = tpl.units.get(slot_idx).copied().unwrap_or([1., 0.]);
         // Native scaled stats are integers. The client can show 37 per minute as 0.62/s.

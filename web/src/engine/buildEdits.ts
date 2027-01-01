@@ -80,7 +80,9 @@ function resyncReaddedBuff(
   const ws = stage.activeWeaponSet ?? 1;
   const matchingGroups = groups.filter((g) => groupProjectsBuff(g, effectId, catalog, ws));
   if (!matchingGroups.length) return build;
-  const synced = syncSkillGroups(build, groups, matchingGroups, catalog, ws, buffOrder, suppressed);
+  const synced = syncSkillGroups(
+    build, groups, matchingGroups, catalog, ws, buffOrder, suppressed, stage.activeSkillGroupId,
+  );
   return syncDetachedMeta(synced, groups, stage.activeSkillGroupId, catalog);
 }
 

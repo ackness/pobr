@@ -15,12 +15,15 @@ use crate::build_code::{
 };
 use crate::build_document::{BuildMeta, Gem};
 use crate::calc::BuildSpec;
-use crate::clipboard::{ClipboardDecoder, LineDecode, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_LINES};
+use crate::clipboard::{
+    ClipboardDecoder, HISTORIC_OVERRIDE_1, HISTORIC_OVERRIDE_2, LineDecode, MAX_CLIPBOARD_BYTES,
+    MAX_CLIPBOARD_LINES,
+};
 use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
 use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
 use crate::rules::{ConditionKey, UnsupportedEntry};
-use crate::types::{SlotKind, SourceDomain, SourcePacket, StatSlot};
+use crate::types::{SlotKind, SourceDomain, SourcePacket};
 
 pub const MAX_WEGAME_BYTES: usize = 4 * 1024 * 1024;
 
@@ -131,24 +134,30 @@ pub(crate) fn infer_class_from_asc_id(id: &str) -> &'static str {
         .unwrap_or("Warrior")
 }
 
-/// Strips PoE2 bracket annotations (`[Key|Display]` -> `Display`, `[Display]` -> `Display`)
-/// and inline tag wrappers (`<underline>{Text}` -> `Text`), trimming whitespace.
-fn clean_wegame_text(input: &str) -> String {
+/// Strips PoE2 inline tag wrappers (`<underline>{Text}` -> `Text`) and, when `strip_links` is
+/// true, bracket annotations (`[Key|Display]` -> `Display`, `[Display]` -> `Display`).
+fn clean_wegame_text_inner(input: &str, strip_links: bool) -> String {
     let mut out = String::with_capacity(input.len());
     let mut chars = input.chars();
     while let Some(c) = chars.next() {
         match c {
-            '[' | '<' => {
-                let end = if c == '[' { ']' } else { '>' };
-                let Some((inner, rest)) = chars.as_str().split_once(end) else {
+            '[' if strip_links => {
+                let Some((inner, rest)) = chars.as_str().split_once(']') else {
                     out.push(c);
                     out.push_str(chars.as_str());
                     break;
                 };
                 chars = rest.chars();
-                if c == '[' {
-                    out.push_str(inner.rsplit('|').next().unwrap_or(inner));
-                } else if let Some(body) = rest.strip_prefix('{') {
+                out.push_str(inner.rsplit('|').next().unwrap_or(inner));
+            }
+            '<' => {
+                let Some((_, rest)) = chars.as_str().split_once('>') else {
+                    out.push(c);
+                    out.push_str(chars.as_str());
+                    break;
+                };
+                chars = rest.chars();
+                if let Some(body) = rest.strip_prefix('{') {
                     let (text, rest) = body.split_once('}').unwrap_or((body, ""));
                     out.push_str(text);
                     chars = rest.chars();
@@ -160,6 +169,14 @@ fn clean_wegame_text(input: &str) -> String {
         }
     }
     out.trim().to_owned()
+}
+
+fn clean_wegame_text(input: &str) -> String {
+    clean_wegame_text_inner(input, true)
+}
+
+fn clean_wegame_style_keep_links(input: &str) -> String {
+    clean_wegame_text_inner(input, false)
 }
 
 fn array_field<'a>(item: &'a Value, key: &str) -> &'a [Value] {
@@ -397,42 +414,14 @@ impl<'a> WeGameImport<'a> {
         self.pack.passive(gid)?.is_keystone.then_some(gid)
     }
 
-    fn resolve_historic_notable_override(&self, raw: &str) -> Option<u32> {
-        const PREFIXES: &[&str] = &[
-            "一个被抑制的核心天赋技能变为",
-            "一個被征服的核心天賦成為",
-            "One Conquered Notable Passive Skill becomes ",
-        ];
-        let target = PREFIXES
-            .iter()
-            .find_map(|p| raw.strip_prefix(p))
-            .map(str::trim)
-            .filter(|s| !s.is_empty())?;
-        let is_proven_historic = |gid: u32| {
-            self.pack
-                .passive(gid)
-                .filter(|p| p.is_notable && p.id.starts_with("AbyssJewelHistoricOverrideNotable_"))
-        };
-        if let Some((key, display)) = parse_bracket_token(target) {
-            let &gid = self.passive_by_id.get(key)?;
-            let passive = is_proven_historic(gid)?;
-            let name_matches = display.eq_ignore_ascii_case(&passive.name)
-                || self.passive_by_name.get(display) == Some(&gid);
-            return name_matches.then_some(gid);
-        }
-        if target.contains(['[', ']']) {
-            return None;
-        }
-        let gid = self.resolve_passive_by_name(target)?;
-        is_proven_historic(gid).map(|p| p.graph_id)
-    }
-
+    #[allow(clippy::too_many_arguments)]
     fn decode_mod_lines<'s>(
         &mut self,
         lines: impl IntoIterator<Item = &'s str>,
         slot: SlotKind,
         prefix: &str,
         mut context: ModContext<'_>,
+        historic_overrides: &mut u8,
         packets: &mut Vec<SourcePacket>,
         anoints: &mut Vec<u32>,
     ) -> Result<(), String> {
@@ -449,10 +438,8 @@ impl<'a> WeGameImport<'a> {
             raw_entries.push(raw);
         }
         let decode = |text: &str| self.decoder.decode_block(text, None, slot);
-        let mut results = Vec::new();
         let mut to_decode = Vec::new();
         let mut local = Vec::new();
-        let mut historic_overrides = 0u8;
         for raw in raw_entries {
             // Named sockets supply Bonded stats at evaluation time; skip whole multi-line entries.
             if has_augments
@@ -465,14 +452,16 @@ impl<'a> WeGameImport<'a> {
                 continue;
             }
             if raw.contains('\n') {
-                let joined = clean_wegame_text(&raw.replace('\n', " "));
-                if is_noncombat_jewel_alloc_line(&joined) {
+                let joined_raw = raw.replace('\n', " ");
+                let joined_clean = clean_wegame_text(&joined_raw);
+                if is_noncombat_jewel_alloc_line(&joined_clean) {
                     continue;
                 }
+                let joined = clean_wegame_style_keep_links(&joined_raw);
                 if !joined.is_empty() {
-                    let mut res = decode(&joined)?;
+                    let res = decode(&joined)?;
                     if res.len() == 1 && matches!(res[0], LineDecode::Resolved(_)) {
-                        results.push(res.pop().unwrap());
+                        to_decode.push(joined);
                         continue;
                     }
                 }
@@ -517,40 +506,46 @@ impl<'a> WeGameImport<'a> {
                     anoints.push(gid);
                     continue;
                 }
-                // Preserve both native override slots for the alternate-tree exclusion.
-                if matches!(context, ModContext::Tree(_))
-                    && historic_overrides < 2
-                    && let Some(gid) = self.resolve_historic_notable_override(sub.trim())
-                {
-                    historic_overrides += 1;
-                    local.push(StatSlot {
-                        stat_id: format!(
-                            "local_historic_jewel_override_1_conquored_notable_to_passive_hash_{historic_overrides}"
-                        ),
-                        value: f64::from(gid),
-                        is_local: true,
-                    });
-                    continue;
-                }
                 // Keep native keyword links until the decoder has broken any template ties.
-                to_decode.push(if sub.contains('[') && !sub.contains('<') {
-                    sub.trim().to_owned()
-                } else {
-                    line
-                });
+                to_decode.push(clean_wegame_style_keep_links(sub));
             }
         }
-        if results.is_empty() && to_decode.is_empty() && local.is_empty() {
+        if to_decode.is_empty() && local.is_empty() {
             return Ok(());
         }
-        if !to_decode.is_empty() {
+        let results = if to_decode.is_empty() {
+            Vec::new()
+        } else {
             let block = to_decode.join("\n");
-            results.extend(decode(&block)?);
-        }
+            decode(&block)?
+        };
         let mut global = Vec::new();
         for result in results {
             let (line, code, reason) = match result {
-                LineDecode::Resolved(c) => {
+                LineDecode::Resolved(mut c) => {
+                    if let [s] = c.slots.as_mut_slice()
+                        && matches!(
+                            s.stat_id.as_str(),
+                            HISTORIC_OVERRIDE_1 | HISTORIC_OVERRIDE_2
+                        )
+                    {
+                        if *historic_overrides >= 2 {
+                            self.unmatched += 1;
+                            self.unsupported.log0(
+                                format!("{prefix}:unm:{}", self.unmatched),
+                                clean_wegame_text(&c.template),
+                                "unmatched_item_line",
+                            );
+                            continue;
+                        }
+                        *historic_overrides += 1;
+                        s.stat_id = if *historic_overrides == 1 {
+                            HISTORIC_OVERRIDE_1
+                        } else {
+                            HISTORIC_OVERRIDE_2
+                        }
+                        .into();
+                    }
                     for s in c.slots {
                         if s.is_local {
                             local.push(s);
@@ -586,17 +581,17 @@ impl<'a> WeGameImport<'a> {
     }
 }
 
-fn item_mods(item: &Value) -> [impl Iterator<Item = &str>; 2] {
-    const FIELDS: [&[&str]; 2] = [
+fn item_mods(item: &Value) -> [impl Iterator<Item = &str>; 3] {
+    const FIELDS: [&[&str]; 3] = [
         &[
             "implicitMods",
-            "enchantMods",
             "fracturedMods",
             "desecratedMods",
             "mutatedMods",
             "explicitMods",
             "craftedMods",
         ],
+        &["enchantMods"],
         &["runeMods"],
     ];
     FIELDS.map(|fields| {
@@ -833,11 +828,13 @@ pub fn import_wegame_json(
             build.passive_variant_overrides.push((gid, target));
             continue;
         }
+        let mut override_historic = 0u8;
         import.decode_mod_lines(
             array_field(ov, "stats").iter().filter_map(Value::as_str),
             SlotKind::Jewellery,
             &format!("wg_override:{gid}"),
             ModContext::Plain,
+            &mut override_historic,
             &mut build.packets,
             &mut Vec::new(),
         )?;
@@ -918,14 +915,24 @@ pub fn import_wegame_json(
             let socket = import.base_candidates(&name, "/Jewels/").first().copied();
             if socket.is_some_and(|b| b.id.contains("/Jewels/")) {
                 let sub_start = build.packets.len();
-                import.decode_mod_lines(
-                    item_mods(sub).into_iter().flatten(),
-                    SlotKind::Jewel,
-                    &format!("wg_gear_jewel:{i}:{si}"),
-                    ModContext::Plain,
-                    &mut build.packets,
-                    &mut build.allocated_passives,
-                )?;
+                let mut jewel_historic = 0u8;
+                for (suffix, mods) in ["", ":enchant", ":rune"].into_iter().zip(item_mods(sub)) {
+                    let from = build.packets.len();
+                    import.decode_mod_lines(
+                        mods,
+                        SlotKind::Jewel,
+                        &format!("wg_gear_jewel:{i}:{si}{suffix}"),
+                        ModContext::Plain,
+                        &mut jewel_historic,
+                        &mut build.packets,
+                        &mut build.allocated_passives,
+                    )?;
+                    if suffix == ":rune" {
+                        for packet in &mut build.packets[from..] {
+                            packet.provenance.mod_tags = Some("".into());
+                        }
+                    }
+                }
                 let sub_unique = item_unique(sub);
                 let sub_unique_name = (sub_unique == Some(true))
                     .then(|| {
@@ -985,12 +992,13 @@ pub fn import_wegame_json(
         let header_spirit = if emit_spirit { spirit.as_slice() } else { &[] };
         let mut rune_start = start;
         let mut legacies = Vec::new();
-        for (suffix, mods) in ["", ":rune"].into_iter().zip(item_mods(item)) {
+        let mut item_historic = 0u8;
+        for (suffix, mods) in ["", ":enchant", ":rune"].into_iter().zip(item_mods(item)) {
             let from = build.packets.len();
-            if !suffix.is_empty() {
+            if suffix == ":rune" {
                 rune_start = from;
             }
-            let filtered: Vec<&str> = if suffix.is_empty() {
+            let filtered: Vec<&str> = if suffix != ":rune" {
                 let mut kept = Vec::new();
                 for raw in mods {
                     if let Some(key) = match_legacy(raw, pack) {
@@ -1012,12 +1020,13 @@ pub fn import_wegame_json(
                 } else {
                     ModContext::Socketed
                 },
+                &mut item_historic,
                 &mut build.packets,
                 &mut build.allocated_passives,
             )?;
             for packet in &mut build.packets[from..] {
                 packet.provenance.unique = unique;
-                packet.provenance.mod_tags = (!suffix.is_empty()).then(|| "".into());
+                packet.provenance.mod_tags = (suffix == ":rune").then(|| "".into());
             }
         }
         let base = equipment::armour_variant(
@@ -1236,24 +1245,59 @@ pub fn import_wegame_json(
         let grant_start = build.radius_jewel_grants.len();
 
         let (packets, anoints) = socket.insert((Vec::new(), Vec::new()));
-        let lines: Vec<_> = if let Some(descriptions) = jewel["mod_descriptions"].as_array() {
-            descriptions
+        let mut grants = RadiusGrants::default();
+        let mut jewel_historic = 0u8;
+        if let Some(descriptions) = jewel["mod_descriptions"].as_array() {
+            let lines = descriptions
                 .iter()
                 .flat_map(|md| array_field(md, "values"))
-                .filter_map(Value::as_str)
-                .collect()
+                .filter_map(Value::as_str);
+            import.decode_mod_lines(
+                lines,
+                SlotKind::Jewel,
+                &format!("wg_tree_jewel:{gid}"),
+                ModContext::Tree(base_radius.map(|_| &mut grants)),
+                &mut jewel_historic,
+                packets,
+                anoints,
+            )?;
+            let rune_from = packets.len();
+            let [_, _, rune_mods] = item_mods(jewel);
+            import.decode_mod_lines(
+                rune_mods,
+                SlotKind::Jewel,
+                &format!("wg_tree_jewel:{gid}:rune"),
+                ModContext::Plain,
+                &mut jewel_historic,
+                packets,
+                anoints,
+            )?;
+            for packet in &mut packets[rune_from..] {
+                packet.provenance.mod_tags = Some("".into());
+            }
         } else {
-            item_mods(jewel).into_iter().flatten().collect()
-        };
-        let mut grants = RadiusGrants::default();
-        import.decode_mod_lines(
-            lines,
-            SlotKind::Jewel,
-            &format!("wg_tree_jewel:{gid}"),
-            ModContext::Tree(base_radius.map(|_| &mut grants)),
-            packets,
-            anoints,
-        )?;
+            for (suffix, mods) in ["", ":enchant", ":rune"].into_iter().zip(item_mods(jewel)) {
+                let from = packets.len();
+                import.decode_mod_lines(
+                    mods,
+                    SlotKind::Jewel,
+                    &format!("wg_tree_jewel:{gid}{suffix}"),
+                    if suffix == ":rune" {
+                        ModContext::Plain
+                    } else {
+                        ModContext::Tree(base_radius.map(|_| &mut grants))
+                    },
+                    &mut jewel_historic,
+                    packets,
+                    anoints,
+                )?;
+                if suffix == ":rune" {
+                    for packet in &mut packets[from..] {
+                        packet.provenance.mod_tags = Some("".into());
+                    }
+                }
+            }
+        }
         // shortcut: `pack.jewel_limits` uses English `Words.Text`; Chinese WeGame `display_name`
         // lookups await localized unique names in `LocalePack` (base-ID / stat-fingerprinted
         // limits like Timeless/Historic, Grand Spectrum, Prism of Belief, and Voices still apply).

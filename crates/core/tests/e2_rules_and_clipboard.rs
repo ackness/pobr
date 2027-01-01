@@ -1419,3 +1419,156 @@ Maximum Quality is 50%
         baseline.coverage_gate.no_combat_slots + 2
     );
 }
+
+#[test]
+fn track1_clipboard_spectre_companion_prism_abyssal_undying_hate_and_onslaught() {
+    use pobr_core::{
+        BuildSpec, LineDecode, LocaleCode, MetricId::*, SlotKind, build_export::encode_pob_xml,
+        import_build_code,
+    };
+
+    let pack = load_pack();
+    let decoder = &*DECODER;
+
+    // 1. Prism of Belief `+N to Level of all Spectre / Companion Skills` (bare name without `: {0}`).
+    for (line, expected_id, expected_lv) in [
+        (
+            "+2 to Level of all Spectre Skills",
+            "Metadata/Items/Gems/SkillGemSummonSpectre",
+            2.0,
+        ),
+        (
+            "+1 to Level of all Companion Skills",
+            "Metadata/Items/Gems/SkillGemSummonBeast",
+            1.0,
+        ),
+    ] {
+        let LineDecode::Resolved(c) = decoder.decode_line(line, LocaleCode::En, SlotKind::Jewel)
+        else {
+            panic!("expected {line} to resolve");
+        };
+        assert_eq!(
+            c.slots[0].stat_id,
+            "unique_jewel_specific_skill_level_+_level"
+        );
+        common::approx(c.slots[0].value, expected_lv);
+        assert_eq!(pack.specific_gems[&(c.slots[1].value as u16)], expected_id);
+    }
+
+    // 2. Headhunter string-parameterized corruption line in English + Forged by Passion of Aldur.
+    let LineDecode::Resolved(hh_en) = decoder.decode_line(
+        "When stealing Fire Resistance, instead gain a random Shrine buff for 20 seconds",
+        LocaleCode::En,
+        SlotKind::Jewellery,
+    ) else {
+        panic!("expected EN Headhunter corruption line to resolve");
+    };
+    assert_eq!(
+        hh_en.slots[0].stat_id,
+        "headhunter_corruption_mod_index_X_into_random_shrine_mod"
+    );
+    common::approx(hh_en.slots[0].value, 1.0);
+
+    let LineDecode::Resolved(forged_en) = decoder.decode_line(
+        "Forged by Passion of Aldur",
+        LocaleCode::En,
+        SlotKind::WeaponMain,
+    ) else {
+        panic!("expected EN Forged by Passion of Aldur to resolve");
+    };
+    assert_eq!(
+        forged_en.slots[0].stat_id,
+        "dummy_display_stat_rune_fire_convert"
+    );
+
+    // 3. Split PoB2-sorted `Undying Hate` (Ulaman/Tecrod sorting after `{tags:red_herring}Historic`)
+    //    + `One Conquered Notable Passive Skill becomes Kingslayer`, plus `Thrillsteel` `Onslaught`
+    //    and `Loreweave` item-rarity-only modifier.
+    let socket_gid = pack.jewel_slots[0].1;
+    let xml = format!(
+        r#"<PathOfBuilding2>
+      <Build level="90" className="Witch"/>
+      <Tree activeSpec="1">
+        <Spec treeVersion="0_1" nodes="{socket_gid}">
+          <Sockets><Socket nodeId="{socket_gid}" itemId="1"/></Sockets>
+        </Spec>
+      </Tree>
+      <Items activeItemSet="1">
+        <Item id="1">
+Rarity: UNIQUE
+Undying Hate
+Timeless Jewel
+Radius: Very Large
+Implicits: 0
+Passives in radius are Conquered by the Abyssals
+Desecration makes this item unstable
+{{tags:red_herring}}Historic
+{{tags:red_herring}}Glorifying the defilement of 24549 souls in tribute to Ulaman
+{{desecrated}}One Conquered Notable Passive Skill becomes Kingslayer
+        </Item>
+        <Item id="2">
+Rarity: UNIQUE
+Thrillsteel
+Spired Greathelm
+Armour: 200
+Implicits: 0
+Onslaught
+        </Item>
+        <Item id="3">
+Rarity: UNIQUE
+Loreweave
+Full Plate
+Armour: 300
+Implicits: 0
+99% reduced Rarity of Items found
+Your other Modifiers to Rarity of Items found do not apply
+        </Item>
+        <ItemSet id="1">
+          <Slot name="Helmet" itemId="2"/>
+          <Slot name="Body Armour" itemId="3"/>
+        </ItemSet>
+      </Items>
+    </PathOfBuilding2>"#
+    );
+    let imp =
+        import_build_code(&encode_pob_xml(&xml).unwrap(), Some(&pack), Some(decoder)).unwrap();
+    assert_eq!(imp.summary.unmatched_item_lines, 0);
+    assert!(
+        imp.build.import_unsupported.is_empty(),
+        "{:?}",
+        imp.build.import_unsupported
+    );
+    let mut b = imp.build;
+    b.skill_level = Some(common::level_20("ArcPlayer"));
+    let rep = common::eval_pack(&pack, b, &[MainHandAps]);
+    assert!(
+        rep.coverage_gate.unsupported.is_empty(),
+        "{:?}",
+        rep.coverage_gate.unsupported
+    );
+    assert!(
+        rep.coverage_gate
+            .excluded
+            .iter()
+            .all(|e| e.reason == "unmodeled_alternate_tree")
+            && rep.coverage_gate.excluded.len() >= 4,
+        "expected alternate-tree exclusions, got: {:?}",
+        rep.coverage_gate.excluded
+    );
+    let no_onslaught = BuildSpec {
+        skill_level: Some(common::level_20("ArcPlayer")),
+        ..Default::default()
+    };
+    let base_cast = common::checked(common::eval_pack(&pack, no_onslaught, &[MainHandAps])).metrics
+        [&MainHandAps];
+    // Thrillsteel's permanent Onslaught increases CastRate by +20%.
+    common::approx(rep.metrics[&MainHandAps], base_cast * 1.2);
+
+    // `Onslaught` stays fail-closed (`Ambiguous`) when slot is Unknown or Flask.
+    for slot in [SlotKind::Unknown, SlotKind::Flask] {
+        assert!(matches!(
+            decoder.decode_line("Onslaught", LocaleCode::En, slot),
+            LineDecode::Ambiguous { .. }
+        ));
+    }
+}

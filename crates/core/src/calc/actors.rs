@@ -1759,6 +1759,84 @@ fn emit_rally_aura(settled_weapons: &[SettledWeapon], mods: &mut ModStore) {
     }
 }
 
+/// Inherent animal form bonuses verified from official PoE2 1.0 form keywords.
+fn inject_shapeshift_form_bonuses(build: &BuildSpec, snap: &StatSnapshot, mods: &mut ModStore) {
+    let has = |ty| crate::resolve::has_ci(&build.active_skill_types, ty);
+    let (wolf, bear, wyvern) = (has("Wolf"), has("Bear"), has("Wyvern"));
+    if !wolf && !bear && !wyvern {
+        return;
+    }
+    let scale = mods
+        .view(TargetSel::Player, snap)
+        .mult(ModKey::BuffEffect, TagMask::SHAPESHIFT);
+    let mut push = |key, mode, req, val: f64, tags| {
+        let val = val * scale;
+        if val != 0. {
+            mods.add(
+                TargetSel::Player,
+                key,
+                mod_store::ModEntry {
+                    skill_only: false,
+                    mode,
+                    val,
+                    req,
+                    exc: TagMask::NONE,
+                    tags,
+                },
+            );
+        }
+    };
+    if wolf {
+        push(
+            ModKey::MovementSpeed,
+            AggMode::Inc,
+            TagMask::NONE,
+            30.,
+            vec![ModTag::Cond(ConditionKey::Sprinting, true)],
+        );
+    }
+    if bear {
+        push(
+            ModKey::Armour,
+            AggMode::Base,
+            TagMask::NONE,
+            10. + 10. * f64::from(build.level),
+            Vec::new(),
+        );
+        push(
+            ModKey::ArmourAppliesToElem,
+            AggMode::Base,
+            TagMask::ELEM,
+            30.,
+            Vec::new(),
+        );
+    }
+    if wyvern {
+        // `EsRechargeDelay` stores negated percent (`1.0 - inc/100`), so `-50` is 50% faster start.
+        push(
+            ModKey::EsRechargeDelay,
+            AggMode::Inc,
+            TagMask::NONE,
+            -50.,
+            Vec::new(),
+        );
+        push(
+            ModKey::StunThreshold,
+            AggMode::Inc,
+            TagMask::NONE,
+            50.,
+            Vec::new(),
+        );
+        push(
+            ModKey::AilmentThreshold,
+            AggMode::Inc,
+            TagMask::NONE,
+            50.,
+            Vec::new(),
+        );
+    }
+}
+
 pub(super) fn stage2_actor_inputs(
     build: &BuildSpec,
     resolved: &mut ResolvedBuild,
@@ -1786,6 +1864,7 @@ pub(super) fn stage2_actor_inputs(
         has_puppet_consumer(build, buffs, ctx),
         &mut resolved.coverage_gate,
     );
+    inject_shapeshift_form_bonuses(build, init_snap, &mut router.mods);
 
     let settled_weapons = settle_weapons(&build.weapons, &router.local_w, build.weapon_quality);
     emit_rally_aura(&settled_weapons, &mut router.mods);

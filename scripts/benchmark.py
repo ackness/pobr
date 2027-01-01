@@ -115,7 +115,7 @@ def details(imported, result):
             reason = problem["reason"].split(":")[0]
             reasons[category + "." + (reason if re.fullmatch("[a-z0-9_]+", reason) else "other")] += 1
     return dict(level=build["level"], weapon=imported["meta"]["activeWeaponSet"],
-                skill=(result.get("skill_level") or build.get("skill_level") or [None])[0],
+                skill=result.get("active_skill_effect") or (result.get("skill_level") or build.get("skill_level") or [None])[0],
                 stat_set=build.get("skill_set_index", 0) + 1,
                 part=1, minion=key, native_minion=actor[0] if actor else None, attack=actor[2] if actor else 1,
                 trigger_status=result.get("trigger_status"), unavailable=result.get("unavailable_metrics", {}),

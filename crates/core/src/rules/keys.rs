@@ -791,7 +791,8 @@ impl ModKey {
                             | TagMask::ARCHON
                             | TagMask::ARCANE_SURGE
                             | TagMask::UNHOLY_MIGHT
-                            | TagMask::DEFILER,
+                            | TagMask::DEFILER
+                            | TagMask::SHAPESHIFT,
                     )))
             || (matches!(
                 self,

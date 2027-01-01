@@ -480,6 +480,11 @@ impl StageOutputs {
         if player.flag(FlagId::RevealWeakness, TagMask::NONE) {
             conds.insert(C::EnemyHasOpenWeakness);
         }
+        if crate::resolve::has_ci(&build.active_skill_types, "Wolf")
+            && player.mult(ModKey::BuffEffect, TagMask::SHAPESHIFT) > 0.
+        {
+            conds.insert(C::Sprinting);
+        }
         if let Some(action) = self.resolved.action {
             action.relevant_inputs(&mut conds, &mut vars);
         }

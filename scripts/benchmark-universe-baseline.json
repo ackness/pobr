@@ -5,9 +5,9 @@
       "max_player_unmatched": 0,
       "max_player_wrong_stat_id": 17,
       "max_unmatched": 5,
-      "max_wrong_stat_id": 104,
+      "max_wrong_stat_id": 107,
       "max_wrong_value": 6,
-      "min_exact": 15961,
+      "min_exact": 15965,
       "min_player_exact": 3253
     },
     "zh-CN": {
@@ -15,9 +15,9 @@
       "max_player_unmatched": 0,
       "max_player_wrong_stat_id": 16,
       "max_unmatched": 4,
-      "max_wrong_stat_id": 101,
+      "max_wrong_stat_id": 104,
       "max_wrong_value": 7,
-      "min_exact": 16077,
+      "min_exact": 16081,
       "min_player_exact": 3253
     },
     "zh-TW": {
@@ -25,9 +25,9 @@
       "max_player_unmatched": 0,
       "max_player_wrong_stat_id": 14,
       "max_unmatched": 4,
-      "max_wrong_stat_id": 94,
+      "max_wrong_stat_id": 97,
       "max_wrong_value": 7,
-      "min_exact": 16110,
+      "min_exact": 16114,
       "min_player_exact": 3251
     }
   },
@@ -45,9 +45,9 @@
     },
     "item_mods": {
       "max_excluded": 4,
-      "max_unobserved_on_rigs": 303,
-      "max_unsupported": 575,
-      "min_complete": 2605,
+      "max_unobserved_on_rigs": 305,
+      "max_unsupported": 573,
+      "min_complete": 2607,
       "min_modeled_observable": 2055
     },
     "passives": {
