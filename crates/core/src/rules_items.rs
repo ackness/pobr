@@ -1119,6 +1119,9 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "disable_quadruped_head_movement_when_turning",
         "monster_projectile_variation",
         "skill_animation_duration_multiplier_override",
+        // Client input-queue / facing-angle animation metadata on skill constant_stats.
+        "action_allowed_queue_time_override_ms",
+        "action_required_target_facing_angle_tolerance_degrees",
         "projectiles_move_with_precise_movement",
         "triggerable_in_any_set",
         "skill_has_trigger_from_unique_item",

@@ -823,13 +823,77 @@ class ReleaseBenchmark(unittest.TestCase):
         hashes = {h for row in suite["cases"] for h in row["xml_sha256"]}
         timing = dict(first_ms=5, warm_ms=[1] * release["REPEATS"])
         samples = [dict(xml_sha256=h, match="matched", pobr=timing, pob2=timing) for h in hashes]
+        universe_mod = release["UNIVERSE"]
+        base_uni = json.loads(universe_mod["BASELINE_DEFAULT"].read_bytes())
+        expected_invs = universe_mod["EXPECTED_INVARIANTS"]
+        data_lock = json.loads((runner["ROOT"] / "pipeline/data.lock.json").read_bytes())
+        harness_map = runner["harness"]()
+
+        def make_synth_uni(base, *, harness, platform_val):
+            def fill_domain(name, b, extra_total):
+                c = dict(
+                    modeled_observable=b["min_modeled_observable"],
+                    unsupported=b["max_unsupported"],
+                    excluded=b["max_excluded"],
+                )
+                if "max_unobserved_on_rigs" in b:
+                    c["unobserved_on_rigs"] = b["max_unobserved_on_rigs"]
+                if "max_host_incompatible_only" in b:
+                    c["host_incompatible_only"] = b["max_host_incompatible_only"]
+                comp_key = "complete_on_archetype" if name == "supports" else "complete"
+                min_comp = b["min_complete_on_archetype"] if name == "supports" else b["min_complete"]
+                non_comp = b["max_unsupported"] + b["max_excluded"] + b.get("max_host_incompatible_only", 0)
+                used_comp = sum(v for k, v in c.items() if k not in ("unsupported", "excluded", "host_incompatible_only"))
+                c["no_combat_effect"] = max(0, min_comp - used_comp) + extra_total
+                total = min_comp + extra_total + non_comp
+                return {comp_key: min_comp + extra_total, "total": total, "counts": c}
+
+            sk_b = base["domains"]["active_skills"]
+            sk_tot = sk_b["min_complete"] + sk_b["max_unsupported"] + sk_b["max_excluded"]
+            return dict(
+                schema=1, evidence="data_universe", smoke=False, binary_sha256="c" * 64,
+                data=base["data"], harness=harness, platform=platform_val,
+                inventory=dict(stats_total=10),
+                domains=dict(
+                    passives=fill_domain("passives", base["domains"]["passives"], 0),
+                    item_mods=fill_domain("item_mods", base["domains"]["item_mods"], 0),
+                    active_skills=dict(total=sk_tot, complete=sk_b["min_complete"],
+                                       complete_with_output=sk_b["min_complete_with_output"],
+                                       unsupported=sk_b["max_unsupported"], excluded=sk_b["max_excluded"],
+                                       no_level_data=0),
+                    supports=fill_domain("supports", base["domains"]["supports"], 0),
+                    socket_grants=fill_domain("socket_grants", base["domains"]["socket_grants"], 0),
+                ),
+                invariants=dict(all_passed=True, passed_count=len(expected_invs), total_count=len(expected_invs),
+                                checks={k: {"passed": True} for k in expected_invs}),
+                csd=dict(locales={
+                    lang: dict(
+                        tested=b["min_exact"] + b["max_unmatched"] + b["max_multiline_split"]
+                        + b["max_wrong_value"] + b["max_wrong_stat_id"],
+                        exact=b["min_exact"], exact_pct=95.0,
+                        counts=dict(exact=b["min_exact"], unmatched=b["max_unmatched"],
+                                    multiline_split=b["max_multiline_split"], wrong_value=b["max_wrong_value"],
+                                    wrong_stat_id=b["max_wrong_stat_id"]),
+                        player_reachable=dict(
+                            tested=b["min_player_exact"] + b["max_player_unmatched"] + b["max_player_wrong_stat_id"],
+                            exact=b["min_player_exact"], exact_pct=97.6,
+                            counts=dict(exact=b["min_player_exact"], unmatched=b["max_player_unmatched"],
+                                        wrong_stat_id=b["max_player_wrong_stat_id"]),
+                        ),
+                    )
+                    for lang, b in base["csd"].items()
+                }),
+                throughput=dict(eval_batch_500=dict(n=5, p50=35.0, p95=40.0, evals_per_sec_p50=14000.0)),
+            )
+
+        synth_uni = make_synth_uni(base_uni, harness=harness_map, platform_val=["Linux", "x86_64"])
         report = dict(schema=3, datasets=[], review_sha256=None, dirty=False, limit=None,
                       pobr="a" * 40, pobr_tag="v0.1.0", pob2_repo=release["UPSTREAM"], tag="v1.2.3",
-                      pob2="b" * 40, binary_sha256="c" * 64, harness=runner["harness"](),
+                      pob2="b" * 40, binary_sha256="c" * 64, harness=harness_map, platform=["Linux", "x86_64"],
                       release_runner_sha256=runner["digest"](Path(release["__file__"])),
-                      data=json.loads((runner["ROOT"] / "pipeline/data.lock.json").read_bytes()),
-                      warmup=release["WARMUP"], repeats=release["REPEATS"], affix_inventory=release["inventory"](),
-                      samples=samples, mechanics=suite, speed=scoring["speed"](samples))
+                      data=data_lock, warmup=release["WARMUP"], repeats=release["REPEATS"],
+                      affix_inventory=release["inventory"](), samples=samples, mechanics=suite,
+                      speed=scoring["speed"](samples), universe=synth_uni)
         expected = [report[k] for k in ("pobr", "pobr_tag", "tag", "pob2", "binary_sha256")]
         release["verify"](report, *expected)
         unaligned = [dict(sample, match="skill") for sample in samples]
@@ -838,17 +902,32 @@ class ReleaseBenchmark(unittest.TestCase):
         notes = release["notes"](report)
         for key in ("pobr", "pob2"):
             self.assertIn("/commit/" + report[key], notes)
+        self.assertIn("Data-universe audit (PoBR-only)", notes)
+        bad_uni = dict(synth_uni, invariants=dict(all_passed=False, passed_count=len(expected_invs) - 1,
+                                                  total_count=len(expected_invs),
+                                                  checks={k: {"passed": k != expected_invs[0]} for k in expected_invs}))
+        missing_uni = {k: v for k, v in report.items() if k != "universe"}
+        with self.assertRaisesRegex(ValueError, "Missing data-universe audit"):
+            release["verify"](missing_uni, *expected)
         for change in (dict(pobr="b" * 40), dict(pob2="a" * 40), dict(tag="v1.2.4"), dict(dirty=True),
                        dict(binary_sha256="d" * 64), dict(datasets=[{}]), dict(affix_inventory=[]),
-                       dict(samples=samples[1:]), dict(mechanics=dict(suite, cases=suite["cases"][1:]))):
+                       dict(samples=samples[1:]), dict(mechanics=dict(suite, cases=suite["cases"][1:])),
+                       dict(universe=bad_uni),
+                       dict(universe=dict(synth_uni, data=dict(base_uni["data"], tag="data/1.0.1.2.2-99")))):
             with self.subTest(field=next(iter(change))), self.assertRaises(ValueError):
                 release["verify"](dict(report, **change), *expected)
         compare = runpy.run_path(str(Path(__file__).with_name("benchmark_compare.py")))["compare"]
-        report.update(lua_sha256="hash", platform=["Linux", "x86_64"])
+        report.update(lua_sha256="hash")
         changed = dict(report, samples=samples[:-1])
         diff = compare(report, changed)
         self.assertEqual(diff["public_inputs"]["removed"], 1)
         self.assertEqual(diff["public_latency"]["warm_ms"]["before"]["n"], len(samples) - 1)
+        self.assertIn("universe", diff)
+        self.assertIn("throughput", diff["universe"])
+        # Cross-platform release diff omits throughput on compacted universe summaries.
+        diff_plat = compare(report, dict(changed, platform=["Darwin", "arm64"],
+                                         universe=dict(synth_uni, platform=["Darwin", "arm64"])))
+        self.assertNotIn("throughput", diff_plat["universe"])
         self.assertNotIn("public_latency", compare(report, dict(changed, pob2="d" * 40)))
         with self.assertRaisesRegex(ValueError, "Duplicate"):
             compare(report, dict(changed, samples=samples + samples))
@@ -864,6 +943,280 @@ class ReleaseBenchmark(unittest.TestCase):
         calls = {key: lambda: {"metrics": {"strength": next(values)}} for key in pair if key in ("pobr", "pob2")}
         with self.assertRaisesRegex(ValueError, "Unstable"):
             self.release["measure"]([], "<xml/>", pair, calls)
+
+
+class DataUniverse(unittest.TestCase):
+    uni = runpy.run_path(str(Path(__file__).with_name("benchmark_universe.py")))
+    audit = uni["AUDIT"]
+    csd = uni["CSD"]
+    cmp_mod = runpy.run_path(str(Path(__file__).with_name("benchmark_compare.py")))
+
+    def test_stratification_and_clean_bases_skip_hidden_gamble_placeholders(self):
+        pack = dict(
+            passives=[
+                dict(graph_id=1, id="k1", is_keystone=True, stats=[["s1", 1]], pos=[0, 0]),
+                dict(graph_id=2, id="sock", is_jewel_socket=True, stats=[], pos=[1, 1]),
+                dict(graph_id=3, id="atlas", is_notable=True, stats=[["map_s", 1]], pos=None),
+            ],
+            mods=[
+                dict(id="m1", domain=1, stats=[dict(stat_id="s1", min=1, max=5)]),
+                dict(id="m2", domain=39, stats=[dict(stat_id="s2", min=1, max=2)]),
+                dict(id="m3", domain=5, stats=[dict(stat_id="map_s", min=1, max=2)]),
+            ],
+            gem_effects={"g1": "Fireball", "g2": "RapidCast", "g3": "Tier3Sup"},
+            item_granted_skills={"ItemSkill": {}},
+            passive_skills={"p1": ["PassiveSkill", 1]},
+            skill_sets=[
+                dict(effect_id="Fireball", is_primary=True, is_support=False),
+                dict(effect_id="ItemSkill", is_primary=True, is_support=False),
+                dict(effect_id="PassiveSkill", is_primary=True, is_support=False),
+                dict(effect_id="MonsterSlam", is_primary=True, is_support=False),
+                dict(effect_id="RapidCast", is_primary=True, is_support=True),
+                dict(effect_id="Tier3Sup", is_primary=True, is_support=True, uncraftable_gem=True),
+                dict(effect_id="LineageSup", is_primary=True, is_support=True, is_lineage=True),
+                dict(effect_id="UncraftSup", is_primary=True, is_support=True, uncraftable_gem=True),
+                dict(effect_id="Secondary", is_primary=False, is_support=False),
+            ],
+            item_classes={
+                "1": {"id": "HiddenItem"}, "2": {"id": "BodyArmour"}, "3": {"id": "Helmet"},
+                "4": {"id": "Boots"}, "5": {"id": "TowerShield"}, "6": {"id": "Bow"},
+                "7": {"id": "Crossbow"}, "8": {"id": "Quiver"}, "9": {"id": "One Hand Mace"},
+                "10": {"id": "Wand"}, "11": {"id": "Warstaff"}, "12": {"id": "Staff"},
+                "13": {"id": "Spear"}, "14": {"id": "LifeFlask"}, "15": {"id": "ManaFlask"},
+                "16": {"id": "UtilityFlask"},
+            },
+            base_items=[
+                dict(id="Metadata/Items/Armours/BodyArmours/B1", item_class=2, armour={"armour": 100}),
+                dict(id="Metadata/Items/Armours/Helmets/H1", item_class=3, armour={"evasion": 100}),
+                dict(id="Metadata/Items/Armours/Boots/Bt1", item_class=4, armour={"energy_shield": 50}),
+                dict(id="Metadata/Items/Armours/Shields/S1", item_class=5, armour={"block": 25}),
+                dict(id="Metadata/Items/Weapons/TwoHandWeapons/Bows/Bow1", item_class=6, weapon={"damage_min": 5}),
+                dict(id="Metadata/Items/Weapons/TwoHandWeapons/Crossbows/X1", item_class=7, weapon={"damage_min": 5}),
+                dict(id="Metadata/Items/Quivers/FourQuiverGamble", item_class=1),
+                dict(id="Metadata/Items/Quivers/FourQuiver1", item_class=8, implicit_mods=["Imp1"]),
+                dict(id="Metadata/Items/Weapons/OneHandWeapons/OneHandMaces/M1", item_class=9, weapon={"damage_min": 5}),
+                dict(id="Metadata/Items/Weapons/OneHandWeapons/Wands/W1", item_class=10),
+                dict(id="Metadata/Items/Weapons/TwoHandWeapons/Staves/Q1", item_class=11, weapon={"damage_min": 5}),
+                dict(id="Metadata/Items/Weapons/TwoHandWeapons/Staves/St1", item_class=12),
+                dict(id="Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpearGamble", item_class=1),
+                dict(id="Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1", item_class=13,
+                     weapon={"damage_min": 5}, implicit_mods=["Imp2"]),
+                dict(id="Metadata/Items/Flasks/Life1", item_class=14),
+                dict(id="Metadata/Items/Flasks/Mana1", item_class=15),
+                dict(id="Metadata/Items/Flasks/FourCharm1", item_class=16, implicit_mods=["Imp3"]),
+            ],
+        )
+        p = self.uni["stratify_passives"](pack)
+        self.assertEqual((p["char_total"], len(p["char_with_stats"]), p["char_empty"], p["non_char_total"]),
+                         (2, 1, 1, 1))
+        m = self.uni["stratify_mods"](pack)
+        self.assertEqual((len(m["player"]), m["non_player"], m["by_domain"]), (2, 1, {"charm": 1, "item": 1}))
+        s = self.uni["stratify_skills"](pack)
+        self.assertEqual((len(s["active_player"]), s["active_non_player"]), (3, 1))
+        # Tier3Sup is in gem_effects with uncraftable_gem=True -> shared support_kind classifies it as regular.
+        self.assertEqual(s["support_kinds"], dict(regular=2, lineage=1, non_gem=1))
+        self.assertEqual(self.uni["support_kind"](pack["skill_sets"][5], s["gem_ids"]), "regular")
+        bases = self.uni["select_clean_bases"](pack)
+        self.assertEqual(bases["quiver"], "Metadata/Items/Quivers/FourQuiver1")
+        self.assertEqual(bases["spear"], "Metadata/Items/Weapons/OneHandWeapons/OneHandSpears/FourSpear1")
+        self.assertEqual(bases["charm"], "Metadata/Items/Flasks/FourCharm1")
+        with self.assertRaises(ValueError):
+            self.uni["parse_scenario_enums"](Path("/nonexistent/scenario.rs"))
+
+    def test_domain_auditors_require_all_rigs_for_inactive_and_catch_minion_unsupported(self):
+        # Verify unsupported on minion is never masked by inactive on spell, and active-0-delta hits classify_zero_effect.
+        rigs = {}
+        for name in ("spell", "minion"):
+            rigs[name] = dict(
+                sid=1 if name == "spell" else 2,
+                build=dict(scenario=dict(conditions=["on_full_life"], vars={}), packets=[]),
+                base_vals=[100.0], base_unavail=set(),
+                base_aux={k: {} for k in self.audit["AUX_FIELDS"]},
+                base_modeled_slots=1, base_no_combat_slots=0,
+                base_rel_conds=set(), base_rel_vars=set(),
+                uncond_metrics={"max_life": 100.0}, uncond_unavail=set(),
+                uncond_aux={k: {} for k in self.audit["AUX_FIELDS"]},
+            )
+        passives = [
+            dict(graph_id=10, id="minion_unsup", name="M", stats=[["m_stat", 1]]),
+            dict(graph_id=11, id="negated_cond", name="N", stats=[["n_stat", 1]]),
+            dict(graph_id=12, id="all_inact", name="I", stats=[["i_stat", 1]]),
+        ]
+        opened = {}
+
+        def fake_cli(op, **kw):
+            if op == "eval_batch":
+                if kw["session_id"] == 1:  # spell rig
+                    return dict(values=[100.0, 100.0, 100.0], unavailable_indices=[],
+                                complete=[True, True, True], unsupported_counts=[0, 0, 0],
+                                excluded_counts=[0, 0, 0], inactive_counts=[1, 0, 1])
+                # minion rig: passive 10 is unsupported; passive 11 is active with 0 delta; passive 12 is inactive
+                return dict(values=[100.0, 100.0, 100.0], unavailable_indices=[],
+                            complete=[False, True, True], unsupported_counts=[1, 0, 0],
+                            excluded_counts=[0, 0, 0], inactive_counts=[0, 0, 1])
+            if op == "open_session":
+                sid = len(opened) + 10
+                opened[sid] = kw["build"]
+                return {"session_id": sid}
+            if op == "close_session":
+                return {"closed": True}
+            if op == "eval":
+                b = opened[kw["session_id"]]
+                conds = b["scenario"]["conditions"]
+                # Negated condition fires only when conditions=[]!
+                val = 120.0 if not conds else 100.0
+                return dict(
+                    metrics={"max_life": val}, unavailable_metrics={},
+                    coverage_gate=dict(unsupported=[], excluded=[], inactive=[], modeled_slots=2, no_combat_slots=0),
+                    relevant_conditions=["on_full_life"], relevant_vars=[],
+                    **{k: {} for k in self.audit["AUX_FIELDS"]},
+                )
+            raise AssertionError(op)
+
+        res = self.audit["audit_passives"](fake_cli, rigs, passives, ["max_life"], [0])
+        self.assertEqual(res["counts"], dict(inactive_recipient=1, modeled_observable=1, unsupported=1))
+        self.assertEqual(res["complete"], 2)
+
+    def test_csd_renderer_scales_ms_to_seconds_and_preserves_duplicate_id_parity(self):
+        render = self.uni["render_csd_branch"]
+        grade = self.uni["grade_csd_decode"]
+        # Scaled ms -> seconds template must round-trip as exact (not 17/1000 -> "0.02" wrong_value).
+        plain_ms, exp_ms, _ = render(
+            ["adaptation_duration_ms"],
+            dict(conditions=["#"], template="Lasts {0} seconds", units=[[1000.0, 0.0]]),
+            {"adaptation_duration_ms": False},
+            ("1", "Comet"),
+        )
+        self.assertEqual(plain_ms, "Lasts 17 seconds")
+        self.assertEqual(exp_ms, [("adaptation_duration_ms", 17000.0)])
+        self.assertEqual(grade(exp_ms, dict(status="resolved", stat_ids=["adaptation_duration_ms"],
+                                            slots=[dict(value=17000.0)])), "exact")
+
+        # Unclosed bracket + double newline rendering.
+        plain, exp, slot = render(
+            ["base_maximum_life"],
+            dict(conditions=["1|#"], template="[Life|最大生命] {0:+d}\n\n[Unclosed|額外", units=[]),
+            {"base_maximum_life": False},
+            ("1", "Comet"),
+        )
+        self.assertEqual(plain, "最大生命 +17\n\n額外")
+        self.assertEqual((exp, slot), ([("base_maximum_life", 17.0)], "jewellery"))
+        self.assertEqual(grade(exp, dict(status="resolved", stat_ids=["base_maximum_life"],
+                                         slots=[dict(value=99.0)])), "wrong_value")
+        self.assertEqual(grade(exp, dict(status="ambiguous",
+                                         candidates=[dict(stat_ids=["base_maximum_life"])])),
+                         "ambiguous_contains_expected")
+        self.assertEqual(grade(exp, dict(status="unmatched")), "unmatched")
+
+        # Duplicate `ids` records & EN singular/plural vs single-branch zh-CN stay aligned at record level.
+        pack = dict(specific_gems={"1": "Gem1"}, base_items=[dict(id="Gem1", name="Comet")])
+        locales = {
+            "en": dict(csd=[
+                dict(ids=["stat_a"], branches=[dict(conditions=["1"], template="1 Thing", units=[]),
+                                               dict(conditions=["2|#"], template="{0} Things", units=[])]),
+                dict(ids=["stat_a"], branches=[dict(conditions=["#"], template="Aura {0} Things", units=[])]),
+            ]),
+            "zh-CN": dict(csd=[
+                dict(ids=["stat_a"], branches=[dict(conditions=["#"], template="{0} 个物品", units=[])]),
+                dict(ids=["stat_a"], branches=[dict(conditions=["#"], template="光环 {0} 个物品", units=[])]),
+            ]),
+            "zh-TW": dict(csd=[
+                dict(ids=["stat_a"], branches=[dict(conditions=["#"], template="{0} 個物品", units=[])]),
+                dict(ids=["stat_a"], branches=[dict(conditions=["#"], template="光環 {0} 個物品", units=[])]),
+            ]),
+        }
+
+        def fake_decode(op, **kw):
+            lines = [l for l in kw["text"].split("\n") if l != "--------"]
+            return [dict(status="resolved", stat_ids=["stat_a"],
+                         slots=[dict(value=1.0 if l.startswith("1 ") else 17.0)]) for l in lines]
+
+        csd_res = self.uni["audit_csd"](fake_decode, pack, locales, {"stat_a": False}, {"stat_a"})
+        self.assertEqual(csd_res["en_exact_parity"]["zh-CN"]["all"], {})
+        self.assertEqual(csd_res["en_exact_parity"]["zh-TW"]["all"], {})
+
+    def test_dark_matter_filters_inactive_and_baseline_catches_excluded_tag_and_accounting(self):
+        with self.assertRaisesRegex(ValueError, "schema 3"):
+            self.uni["dark_matter_overlap"](dict(active_skills={"A"}, supports=set(), affix_signatures=set()), {})
+        dm = self.uni["dark_matter_overlap"](
+            dict(active_skills={"A", "B", "C"}, supports={"S1", "S2"}, affix_signatures={"h1", "h2"}),
+            dict(schema=3, datasets=[dict(source="ninja", rows=[
+                dict(support=dict(
+                    skill=[["A", "traced"], ["B", "not_selected"], ["C", "inactive"]],
+                    support=[["S1", "routed"], ["S2", "inapplicable"]],
+                    affix=[["h1", "traced"]],
+                ))
+            ])]),
+        )
+        self.assertEqual(dm["domains"]["active_skills"]["bd_exercised"], 1)
+        self.assertEqual(dm["domains"]["supports"]["bd_exercised"], 1)
+        self.assertEqual(dm["domains"]["affix_signatures"]["bd_exercised"], 1)
+
+        invs = self.uni["EXPECTED_INVARIANTS"]
+
+        def sample_report(exact=100, unsup=5, excl=2, passed=True, p50=20.0, tag="data/1.0-1"):
+            return dict(
+                schema=1, evidence="data_universe", smoke=False, binary_sha256="a" * 64,
+                data=dict(tag=tag, game_patch="1.0", facts_sha256="f" * 64),
+                harness={}, platform=["Linux", "x86_64"],
+                inventory={},
+                domains=dict(
+                    passives=dict(total=100, complete=100 - unsup - excl,
+                                  counts=dict(modeled_observable=80, unsupported=unsup, excluded=excl,
+                                              unobserved_on_rigs=5, no_combat_effect=15 - unsup - excl)),
+                    item_mods=dict(total=100, complete=88,
+                                   counts=dict(modeled_observable=70, unsupported=10, excluded=2,
+                                               unobserved_on_rigs=5, no_combat_effect=13)),
+                    active_skills=dict(total=50, complete=38, complete_with_output=35, unsupported=10, excluded=2,
+                                       no_level_data=0),
+                    supports=dict(total=50, complete_on_archetype=30,
+                                  counts=dict(modeled_observable=25, unsupported=10, excluded=2,
+                                              host_incompatible_only=8, unobserved_on_rigs=2, no_combat_effect=3)),
+                    socket_grants=dict(total=20, complete=17,
+                                       counts=dict(modeled_observable=15, unsupported=2, excluded=1,
+                                                   complete_other=2)),
+                ),
+                invariants=dict(all_passed=passed, passed_count=len(invs) if passed else len(invs) - 1,
+                                total_count=len(invs),
+                                checks={k: dict(passed=passed or k != invs[0]) for k in invs}),
+                csd=dict(locales={
+                    lang: dict(
+                        tested=exact + 3, exact=exact, exact_pct=97.0,
+                        counts=dict(exact=exact, unmatched=1, multiline_split=0, wrong_value=1, wrong_stat_id=1),
+                        player_reachable=dict(tested=45, exact=45, exact_pct=100.0,
+                                              counts=dict(exact=45, unmatched=0, wrong_stat_id=0)),
+                    )
+                    for lang in self.uni["LOCALES"]
+                }),
+                throughput=dict(eval_batch_200=dict(n=5, p50=p50, p95=p50, evals_per_sec_p50=10000.0),
+                                eval_batch_500=dict(n=5, p50=p50 * 2, p95=p50 * 2, evals_per_sec_p50=12000.0)),
+            )
+
+        base_rep = sample_report()
+        baseline = self.uni["make_baseline"](base_rep)
+        self.assertTrue(self.uni["check_baseline"](base_rep, baseline)["passed"])
+        self.assertFalse(self.uni["check_baseline"](sample_report(exact=99), baseline)["passed"])
+        self.assertFalse(self.uni["check_baseline"](sample_report(unsup=6), baseline)["passed"])
+        # Routing unsupported -> excluded cannot bypass the gate even with identical complete count!
+        self.assertFalse(self.uni["check_baseline"](sample_report(unsup=4, excl=3), baseline)["passed"])
+        # Same facts_sha256 with bumped data.tag must fail unless allow_data_change=True.
+        self.assertFalse(self.uni["check_baseline"](sample_report(tag="data/1.0-2"), baseline)["passed"])
+        self.assertTrue(self.uni["check_baseline"](sample_report(tag="data/1.0-2"), baseline,
+                                                   allow_data_change=True)["passed"])
+        self.assertFalse(self.uni["check_baseline"](sample_report(passed=False), baseline)["passed"])
+        self.assertFalse(self.uni["check_baseline"](dict(base_rep, smoke=True), baseline)["passed"])
+        # Tampered counts sum or missing invariant fails accounting check.
+        bad_acct = sample_report()
+        bad_acct["domains"]["passives"]["total"] = 999
+        self.assertFalse(self.uni["check_baseline"](bad_acct, baseline)["passed"])
+
+        after_rep = sample_report(exact=102, unsup=3, p50=15.0)
+        diff = self.cmp_mod["compare"](base_rep, after_rep)
+        self.assertEqual(diff["domains"]["passives"]["unsupported"]["delta"], -2)
+        self.assertEqual(diff["csd"]["en"]["exact"]["delta"], 2)
+        self.assertEqual(diff["throughput"]["eval_batch_200"]["after_over_before"], 0.75)
+        compact = self.uni["compact_summary"](base_rep)
+        self.assertEqual((compact["harness"], compact["platform"]), (base_rep["harness"], base_rep["platform"]))
 
 
 if __name__ == "__main__":

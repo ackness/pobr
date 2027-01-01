@@ -14,6 +14,7 @@ import urllib.request
 
 HERE = Path(__file__).resolve().parent
 BENCH = runpy.run_path(str(HERE / "benchmark.py"))
+UNIVERSE = runpy.run_path(str(HERE / "benchmark_universe.py"))
 RELEASE = runpy.run_path(str(HERE / "release.py"))
 CASES = BENCH["CASES"]
 UPSTREAM = "PathOfBuildingCommunity/PathOfBuilding-PoE2"
@@ -103,12 +104,13 @@ def run(checkout, out):
     require(git(checkout, "rev-parse", "HEAD") == git(checkout, "rev-parse", f"refs/tags/{tag}^{{commit}}")
             == upstream, "PoB2 release tag moved or checkout differs")
     BENCH["FIXTURES"]["output_path"](out)
-    args = argparse.Namespace(archives=[], snapshot=None, review=None, mechanics=True, only=None, limit=None,
-                              pob2=checkout, luajit=os.environ["LUAJIT"], warmup=WARMUP, repeats=REPEATS)
+    args = argparse.Namespace(archives=[], snapshot=None, review=None, mechanics=True, universe=True, only=None,
+                              limit=None, pob2=checkout, luajit=os.environ["LUAJIT"], warmup=WARMUP, repeats=REPEATS)
     samples = []
     report = BENCH["run"](args, measure=lambda *args: measure(samples, *args))
     require(report["pobr"] == sha and report["pob2"] == upstream
             and git(checkout, "rev-parse", "HEAD") == upstream, "Benchmark checkout changed")
+    report["universe"] = UNIVERSE["compact_summary"](report["universe"])
     report.update(pobr_tag="v" + RELEASE["version"](), tag=tag, pob2_repo=UPSTREAM,
                   affix_inventory=inventory(), samples=samples, speed=BENCH["SCORING"]["speed"](samples),
                   release_runner_sha256=BENCH["digest"](Path(__file__)))
@@ -163,6 +165,18 @@ def verify(report, sha, version, tag, upstream, binary_sha256):
                     "Invalid benchmark timings")
     require(report["speed"] == BENCH["SCORING"]["speed"](samples)
             and report["speed"]["warm_ms"]["pobr"]["n"] > 0, "No valid paired timing summary")
+    require("universe" in report, "Missing data-universe audit")
+    uni = report["universe"]
+    baseline = json.loads(UNIVERSE["BASELINE_DEFAULT"].read_bytes())
+    require(uni.get("schema") == 1 and uni.get("evidence") == "data_universe"
+            and uni.get("binary_sha256") == binary_sha256
+            and uni.get("harness") == report["harness"]
+            and uni.get("platform") == report.get("platform")
+            and uni.get("data", {}).get("tag") == report["data"]["tag"]
+            and uni.get("data", {}).get("facts_sha256") == report["data"]["facts_sha256"],
+            "Universe audit identity mismatch")
+    gate = UNIVERSE["check_baseline"](uni, baseline)
+    require(gate["passed"], f"Universe audit gate failed: {gate['failures']}")
 
 
 def notes(report):
@@ -172,6 +186,17 @@ def notes(report):
     missing_a, missing_b = (sum(suite["totals"][e].get(k, 0) for k in ("unavailable", "unaligned", "subject_missing"))
                             for e in ENGINES)
     p, q = (timing[e]["p50"] for e in ENGINES)
+    uni_block = ""
+    if "universe" in report:
+        uni = report["universe"]
+        d, inv, csd, tp = uni["domains"], uni["invariants"], uni["csd"]["locales"], uni["throughput"]
+        uni_block = f"""
+### Data-universe audit (PoBR-only) / 官方数据全集审计（仅 PoBR）
+
+- Passives / 角色天赋：`{d['passives']['complete']}/{d['passives']['total']}` complete · Item mods / 玩家词缀：`{d['item_mods']['complete']}/{d['item_mods']['total']}` complete · Socket grants / 镶嵌物：`{d['socket_grants']['complete']}/{d['socket_grants']['total']}` complete
+- 3-locale player CSD exact / 三语玩家描述精确回解：EN `{csd['en']['player_reachable']['exact_pct']:.2f}%` · zh-CN `{csd['zh-CN']['player_reachable']['exact_pct']:.2f}%` · zh-TW `{csd['zh-TW']['player_reachable']['exact_pct']:.2f}%`
+- Data-driven invariants / 数据不变量：`{inv['passed_count']}/{inv['total_count']}` passed · CoW batch-500 P50：`{tp['eval_batch_500']['p50']:.2f} ms` (`{tp['eval_batch_500']['evals_per_sec_p50']:.0f}` evals/s)
+"""
     return f"""
 ## Public benchmark / 公开评测
 
@@ -183,7 +208,7 @@ def notes(report):
 | Synthetic checks passed / 合成用例通过数 | {a}/{count} | {b}/{count} |
 | Unavailable or unaligned / 缺失或未对齐 | {missing_a} | {missing_b} |
 | Warm RPC P50 / 热重算中位耗时 | {p:.3f} ms | {q:.3f} ms |
-
+{uni_block}
 [Evaluation scripts / 评测脚本](https://github.com/ackness/pobr/tree/{report['pobr']}/scripts) · [Protocol / 评测说明](https://github.com/ackness/pobr/blob/{report['pobr']}/docs/build-benchmark.md)
 
 The JSON asset includes {len(report['affix_inventory'])} affix targets and {timing['pobr']['n']} paired timing inputs. Synthetic checks do not establish in-game accuracy.
