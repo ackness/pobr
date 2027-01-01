@@ -1386,12 +1386,8 @@ fn record_recoup(p: ModView<'_>, put: &mut impl FnMut(&str, &str, f64, f64)) {
             if taken != base {
                 put(pool, &format!("{name}_taken_pct"), taken, base);
             }
-            let prevented = p.base(K::PreventedRecoup, kind | tag)
-                + if extra_life {
-                    p.base(K::PreventedRecoup, kind | T::LIFE)
-                } else {
-                    0.
-                };
+            // Sacrosanctum applies only to damage taken recouped as Life, not prevented damage recoup.
+            let prevented = p.base(K::PreventedRecoup, kind | tag);
             if prevented != 0. {
                 put(pool, &format!("{name}_prevented_pct"), prevented, 0.);
             }

@@ -130,7 +130,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("attack_and_cast_speed_+%_with_chaos_skills", K::Speed, INC, TM::CHAOS),
         ("attack_and_cast_speed_+%_with_physical_skills", K::Speed, INC, TM::PHYS),
         ("attack_and_cast_speed_+%_with_channelling_skills", K::Speed, INC, TM::CHANNEL),
-        ("attack_and_cast_speed_+%_with_shield_skills", K::Speed, INC, TM::SHIELD),
+        ("attack_and_cast_speed_+%_with_shield_skills", K::Speed, INC, TM::SHIELD_SKILL),
         ("ancestral_slam_every_other_slam", K::Flag(F::AlternateSlam), FLAG, TM::SLAM),
         ("double_ancestral_boost_effect", K::Flag(F::DoubleAncestral), FLAG, TM::NONE),
         ("strikes_are_ancestrally_boosted", K::Flag(F::AncestralReady), FLAG, TM::ATTACK),
@@ -1246,7 +1246,11 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
             low_ward(),
         )],
     )?;
-    let mut low_ward_minion = vec![Tag::Cond(C::HasAllyInPresence, false)];
+    let mut low_ward_minion = vec![Tag::StatThresh {
+        stat: SR::MinionInPresence,
+        op: CmpOp::Gt,
+        val: 0.,
+    }];
     low_ward_minion.extend(low_ward());
     reg.register_single(
         "minions_in_presence_have_onslaught_while_you_are_on_low_ward",

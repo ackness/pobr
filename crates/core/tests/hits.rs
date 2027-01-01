@@ -15416,12 +15416,18 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
     );
 
     // 4. `FlameblastPlayer`: missing/fractional stages fail closed, valid stages clamp at 10,
-    //    scale damage by `1 + 0.75 * stages`, and report `explosion_radius_m` scaled by AoE.
+    //    scale damage by `1 + 0.75 * stages`, report `explosion_radius_m` scaled by AoE,
+    //    and throttle sustained `HitDps` by release cadence (`max(min_channel, hold, stages/aps)`).
     let mut fb = skill("FlameblastPlayer", 20);
-    let fb_miss = pack_eval(fb.clone(), &[MainHandAvgHit, AreaOfEffect]);
+    let fb_miss = pack_eval(fb.clone(), &[MainHandAvgHit, AreaOfEffect, HitDps]);
     assert_reason(&fb_miss, "missing_scenario_input:channel_stages");
     approx(fb_miss.skill_use["channel_stage_limit"], 10.);
     assert!(!fb_miss.skill_use.contains_key("explosion_radius_m"));
+    assert!(
+        fb_miss
+            .relevant_vars
+            .contains(&pobr_core::ScenarioVar::ChannellingSeconds)
+    );
     let fb_base = fb_miss.metrics[&MainHandAvgHit];
 
     set_var(&mut fb, ChannelStages, 1.5);
@@ -15431,11 +15437,19 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
     );
 
     add_stat(&mut fb, "aoe", "base_skill_area_of_effect_+%", 100.);
-    for (input, clamped) in [(0., 0.), (4., 4.), (15., 10.)] {
+    for (input, clamped, expected_cycle_s) in [
+        (0., 0., 0.49),
+        (1., 1., 0.49),
+        (4., 4., 1.0),
+        (15., 10., 2.5),
+    ] {
         set_var(&mut fb, ChannelStages, input);
-        let r = checked(pack_eval(fb.clone(), &[MainHandAvgHit]));
+        let r = checked(pack_eval(fb.clone(), &[MainHandAvgHit, HitDps]));
         approx(r.skill_use["channel_stages"], clamped);
-        approx(r.metrics[&MainHandAvgHit], fb_base * (1. + 0.75 * clamped));
+        let expected_hit = fb_base * (1. + 0.75 * clamped);
+        approx(r.metrics[&MainHandAvgHit], expected_hit);
+        approx(r.skill_use["hit_rate"], 1. / expected_cycle_s);
+        approx(r.metrics[&HitDps], expected_hit / expected_cycle_s);
         if clamped > 0. {
             approx(
                 r.skill_use["explosion_radius_m"],
@@ -15445,6 +15459,16 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
             assert!(!r.skill_use.contains_key("explosion_radius_m"));
         }
     }
+    // Explicit longer hold (`ChannellingSeconds = 3.0`) overrides stage buildup time (`2.5s`).
+    set_var(&mut fb, ChannelStages, 10.);
+    set_var(&mut fb, pobr_core::ScenarioVar::ChannellingSeconds, 3.0);
+    let r_fb_held = checked(pack_eval(fb, &[MainHandAvgHit, HitDps]));
+    approx(r_fb_held.skill_use["hit_rate"], 1. / 3.0);
+    approx(
+        r_fb_held.metrics[&HitDps],
+        r_fb_held.metrics[&MainHandAvgHit] / 3.0,
+    );
+
     // Non-Flameblast skill rejects `charged_blast_spell_damage_+%_final_per_stack`.
     let mut bad_fb = fire_spell();
     set_var(&mut bad_fb, ChannelStages, 5.);
@@ -15460,12 +15484,17 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
         "charged_blast_spell_damage_+%_final_per_stack",
     );
 
-    // 5. `EmberFusilladePlayer` (set 0 & set 1 with quality) and `ScatteringCalamityPlayer` (set 1 quality not double-counted).
+    // 5. `EmberFusilladePlayer` & `ScatteringCalamityPlayer`: projectile modifiers redirect to
+    //    accumulated embers per use (capped at native ceiling), keep `ProjectileCount == 1`,
+    //    and reject probabilistic extra-projectile rolls.
     let mut ef0 = skill("EmberFusilladePlayer", 20);
     // EmberFusilladePlayer has unmodeled lightning infusion consumption on set 0; check Action outputs directly.
-    let r_ef0 = pack_eval(ef0.clone(), &[MainHandAvgHit]);
+    let r_ef0 = pack_eval(ef0.clone(), &[MainHandAvgHit, ProjectileCount]);
+    approx(r_ef0.metrics[&ProjectileCount], 1.);
+    approx(r_ef0.skill_use["embers_per_use"], 1.);
     approx(r_ef0.skill_use["max_accumulated_embers"], 10.);
     approx(r_ef0.skill_use["ember_damage_step_pct"], 5.);
+    approx(r_ef0.skill_use["single_use_avg_ember_mult_pct"], 100.);
     approx(r_ef0.skill_use["full_volley_avg_ember_mult_pct"], 122.5);
     approx(r_ef0.skill_use["final_ember_damage_mult_pct"], 145.);
 
@@ -15488,6 +15517,39 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
     approx(r_sc1.skill_use["max_accumulated_embers"], 10.);
     // 10% base + 2% quality = 12% (never 14% from double-counted quality).
     approx(r_sc1.skill_use["ember_damage_step_pct"], 12.);
+
+    // SupportMultishotPlayer (+2 projectiles) redirects to `embers_per_use = 3` (NOT `ProjectileCount = 3`),
+    // updates single-use volley multipliers, preserves ceiling `10`, and rejects stochastic projectile rolls.
+    let mut sc_ms = skill("ScatteringCalamityPlayer", 20);
+    link_main_support(&mut sc_ms, "SupportMultishotPlayer");
+    let r_sc_ms = checked(pack_eval(sc_ms.clone(), &[MainHandAvgHit, ProjectileCount]));
+    approx(r_sc_ms.metrics[&ProjectileCount], 1.);
+    approx(r_sc_ms.skill_use["embers_per_use"], 3.);
+    approx(r_sc_ms.skill_use["max_accumulated_embers"], 10.);
+    approx(r_sc_ms.skill_use["single_use_avg_ember_mult_pct"], 110.);
+    approx(r_sc_ms.skill_use["single_use_final_ember_mult_pct"], 120.);
+    approx(r_sc_ms.skill_use["full_volley_avg_ember_mult_pct"], 145.);
+
+    let mut sc_cap = sc_ms.clone();
+    add_stat(
+        &mut sc_cap,
+        "many_proj",
+        "number_of_additional_projectiles",
+        15.,
+    );
+    let r_sc_cap = checked(pack_eval(sc_cap, &[ProjectileCount]));
+    approx(r_sc_cap.metrics[&ProjectileCount], 1.);
+    approx(r_sc_cap.skill_use["embers_per_use"], 10.);
+    approx(r_sc_cap.skill_use["single_use_avg_ember_mult_pct"], 145.);
+
+    let mut sc_rng = sc_ms;
+    let rng_proj = "chance_to_fire_1_additional_projectile_%_with_rollover";
+    add_stat(&mut sc_rng, "rng_proj", rng_proj, 50.);
+    assert_rejected_stat(
+        &pack_eval(sc_rng, &[ProjectileCount]),
+        "unexecuted_mod_key",
+        rng_proj,
+    );
 
     // 6. Minions in presence capped attack damage, 8s ailment/impale windows, and heavy-stun armour break.
     let mut pack_enc = common::physical(100.);
@@ -15545,23 +15607,94 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
         &mut hs_brk,
         "hs_brk",
         "armour_break_%_of_armour_on_heavy_stunning",
-        50.,
+        20.,
     );
-    add_stat(&mut hs_brk, "ab_inc", "armour_break_amount_+%", 50.);
-    let r_hs = checked(pack_eval(hs_brk.clone(), &[MainHandAvgHit]));
-    approx(r_hs.skill_use["armour_break_on_heavy_stun_pct"], 75.);
-    approx(r_hs.skill_use["armour_break_on_heavy_stun"], 1500.);
-    // `cannot_break_armour` suppresses heavy-stun armour break cleanly.
-    add_stat(&mut hs_brk, "no_brk", "cannot_break_armour", 1.);
-    let r_no_brk = checked(pack_eval(hs_brk, &[MainHandAvgHit]));
-    assert!(
-        !r_no_brk
-            .skill_use
-            .contains_key("armour_break_on_heavy_stun_pct")
+    // Rarity scaling: Normal 3x (60% -> 1200), Magic 2x (40% -> 800), Rare/Unique 1x (20% -> 400).
+    let r_hs_norm = checked(pack_eval(hs_brk.clone(), &[MainHandAvgHit]));
+    approx(r_hs_norm.skill_use["armour_break_on_heavy_stun_pct"], 60.);
+    approx(r_hs_norm.skill_use["armour_break_on_heavy_stun"], 1200.);
+    let mut hs_magic = hs_brk.clone();
+    activate(&mut hs_magic, ConditionKey::EnemyMagic);
+    let r_hs_magic = checked(pack_eval(hs_magic, &[MainHandAvgHit]));
+    approx(r_hs_magic.skill_use["armour_break_on_heavy_stun_pct"], 40.);
+    approx(r_hs_magic.skill_use["armour_break_on_heavy_stun"], 800.);
+    let mut hs_rare = hs_brk.clone();
+    activate(&mut hs_rare, ConditionKey::EnemyRare);
+    let r_hs_rare = checked(pack_eval(hs_rare.clone(), &[MainHandAvgHit]));
+    approx(r_hs_rare.skill_use["armour_break_on_heavy_stun_pct"], 20.);
+    approx(r_hs_rare.skill_use["armour_break_on_heavy_stun"], 400.);
+    // Armour break amount scaling + 100% cap: 50% * 1.5 = 75% on Rare (1500), 225% -> 100% on Normal (2000).
+    add_stat(
+        &mut hs_rare,
+        "hs_brk2",
+        "armour_break_%_of_armour_on_heavy_stunning",
+        30.,
     );
+    add_stat(&mut hs_rare, "ab_inc", "armour_break_amount_+%", 50.);
+    let r_hs_scaled = checked(pack_eval(hs_rare.clone(), &[MainHandAvgHit]));
+    approx(r_hs_scaled.skill_use["armour_break_on_heavy_stun_pct"], 75.);
+    approx(r_hs_scaled.skill_use["armour_break_on_heavy_stun"], 1500.);
+    let mut hs_cap = hs_brk.clone();
+    add_stat(
+        &mut hs_cap,
+        "hs_brk2",
+        "armour_break_%_of_armour_on_heavy_stunning",
+        30.,
+    );
+    add_stat(&mut hs_cap, "ab_inc", "armour_break_amount_+%", 50.);
+    let r_hs_cap = checked(pack_eval(hs_cap, &[MainHandAvgHit]));
+    approx(r_hs_cap.skill_use["armour_break_on_heavy_stun_pct"], 100.);
+    approx(r_hs_cap.skill_use["armour_break_on_heavy_stun"], 2000.);
+    // `cannot_break_armour`, `cannot_heavy_stun`, and `support_pin_buildup_pin_instead_of_stun`
+    // all suppress heavy-stun armour break cleanly.
+    for blocker in [
+        "cannot_break_armour",
+        "cannot_heavy_stun",
+        "support_pin_buildup_pin_instead_of_stun",
+    ] {
+        let mut blocked = hs_brk.clone();
+        add_stat(&mut blocked, "blk", blocker, 1.);
+        let r_blk = checked(pack_eval(blocked, &[MainHandAvgHit]));
+        assert!(
+            !r_blk
+                .skill_use
+                .contains_key("armour_break_on_heavy_stun_pct"),
+            "blocker {blocker} must suppress heavy-stun armour break"
+        );
+    }
 
-    // 7. Dual-wield projectile scaling, skill-type speed, hazard AoE, active_skill_faster_burn,
-    //    and honest complex_mechanic exclusions.
+    // 7. Shield-skill speed applies ONLY to Shield Skills (never unrelated spells holding a shield),
+    //    dual-wield projectile scaling, and honest complex_mechanic exclusions.
+    let mut arc_shield = skill("ArcPlayer", 20);
+    arc_shield
+        .equipped_bases
+        .push((WeaponOff, BASIC_SHIELD.into()));
+    let arc_base_aps = checked(pack_eval(arc_shield.clone(), &[CombinedAps])).metrics[&CombinedAps];
+    add_stat(
+        &mut arc_shield,
+        "sh_spd",
+        "attack_and_cast_speed_+%_with_shield_skills",
+        20.,
+    );
+    approx(
+        checked(pack_eval(arc_shield, &[CombinedAps])).metrics[&CombinedAps],
+        arc_base_aps,
+    );
+    let mut sh_wall = skill("ShieldWallPlayer", 20);
+    sh_wall
+        .equipped_bases
+        .push((WeaponOff, BASIC_SHIELD.into()));
+    let sw_base_aps = checked(pack_eval(sh_wall.clone(), &[CombinedAps])).metrics[&CombinedAps];
+    add_stat(
+        &mut sh_wall,
+        "sh_spd",
+        "attack_and_cast_speed_+%_with_shield_skills",
+        20.,
+    );
+    approx(
+        checked(pack_eval(sh_wall, &[CombinedAps])).metrics[&CombinedAps],
+        sw_base_aps * 1.2,
+    );
     let mut dw_proj = common::physical(100.);
     dw_proj.active_skill_types = vec![
         "Attack".into(),

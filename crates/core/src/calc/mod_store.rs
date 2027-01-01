@@ -402,6 +402,16 @@ impl StatSnapshot {
                 100. - self.var(ScenarioVar::MissingWardPct).clamp(0., 100.)
             }
             S::CurrentWardPct => 0.,
+            S::MinionInPresence => {
+                let present = self.vars.get(&ScenarioVar::MinionsInPresence).map_or_else(
+                    || {
+                        self.has_cond(ConditionKey::CompanionInPresence)
+                            || self.var(ScenarioVar::PersistentMinionTypesInPresence) >= 1.
+                    },
+                    |&v| v.floor() >= 1.,
+                );
+                f64::from(present)
+            }
             S::DetonationTime => self.detonation_time,
             S::EmptyCharmSlots => self.empty_charm_slots,
             S::EquippedCharms => self.equipped_charms,

@@ -684,14 +684,16 @@ impl<'a> ActorBuildCtx<'a> {
                 _ => {}
             }
         }
-        if matches!(self.action, Some(Action::StagedProjectile(_)))
-            && matches!(
-                key,
-                ModKey::ExtraProjectileChance
-                    | ModKey::DoubleProjectilesChance
-                    | ModKey::ExtraVolleyChance(_)
-            )
-            && roll > 0.
+        if matches!(
+            self.action,
+            Some(Action::StagedProjectile(_) | Action::EmberFusillade(_))
+        ) && matches!(
+            key,
+            ModKey::ExtraProjectileChance
+                | ModKey::DoubleProjectilesChance
+                | ModKey::ExtraVolleyChance(_)
+                | ModKey::WildshardsPerCast
+        ) && roll > 0.
             && self.ctx.matches(req, exc)
         {
             return Applicability::Reject("unexecuted_mod_key");

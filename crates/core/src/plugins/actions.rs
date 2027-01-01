@@ -647,8 +647,30 @@ impl SkillUse {
                 return out;
             }
             Action::EmberFusillade([max_embers, step]) => {
+                // Modifiers to number of projectiles apply to Embers/Wellsprites accumulated per use,
+                // capped by the skill's native accumulation ceiling.
+                let base = p.base(K::BaseProjectiles, ctx);
+                let base = if base > 0. { base } else { 1. };
+                let per_use = if !ctx.matches(T::PROJECTILE_NUMBER, T::NONE)
+                    || ctx.matches(T::FIXED_PROJECTILES, T::NONE)
+                {
+                    base.clamp(1., max_embers)
+                } else {
+                    p.eval(K::ExtraProjectiles, ctx, base)
+                        .floor()
+                        .clamp(1., max_embers)
+                };
+                put("embers_per_use", per_use);
                 put("max_accumulated_embers", max_embers);
                 put("ember_damage_step_pct", step);
+                put(
+                    "single_use_avg_ember_mult_pct",
+                    100. * (1. + step * (per_use - 1.) / 200.),
+                );
+                put(
+                    "single_use_final_ember_mult_pct",
+                    100. * (1. + step * (per_use - 1.) / 100.),
+                );
                 put(
                     "full_volley_avg_ember_mult_pct",
                     100. * (1. + step * (max_embers - 1.) / 200.),

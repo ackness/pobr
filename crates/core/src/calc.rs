@@ -2468,11 +2468,18 @@ fn stage3_hand_hits(
     let heavy_stun_break = p
         .base(ModKey::ArmourBreakOnHeavyStunPct, default_ctx)
         .max(0.);
-    if heavy_stun_break > 0.
-        && build.can_hit()
-        && !p.flag(FlagId::CannotBuild, default_ctx | TagMask::STUN)
-    {
-        let pct = (heavy_stun_break * p.armour_break_mult(default_ctx)).clamp(0., 100.);
+    let can_heavy_stun = hands.iter().any(|h| h.hit.stun_buildup > 0.);
+    if heavy_stun_break > 0. && build.can_hit() && can_heavy_stun {
+        // Official PoE2 Armour Break scales 3x vs Normal and 2x vs Magic monsters.
+        let rarity_mult = if snap.has_cond(ConditionKey::EnemyRareOrUnique) {
+            1.
+        } else if snap.has_cond(ConditionKey::EnemyMagic) {
+            2.
+        } else {
+            3.
+        };
+        let pct =
+            (heavy_stun_break * p.armour_break_mult(default_ctx) * rarity_mult).clamp(0., 100.);
         if pct > 0. {
             row.insert("armour_break_on_heavy_stun_pct".into(), pct);
             if let Some(armour) = build.scenario.enemy_armour.filter(|&a| a > 0.) {
@@ -2497,6 +2504,7 @@ fn stage3_hand_hits(
     );
     let projectile_count = match resolved.action {
         Some(Action::StagedProjectile([_, _, count])) => count,
+        Some(Action::EmberFusillade(_)) => 1.,
         _ => p.projectile_count(default_ctx, base_proj),
     };
     HandHits {
@@ -2705,15 +2713,24 @@ fn stage4_rates(
         Some(uncapped_aps)
     } else if channel
         && !sustained
-        && !crate::resolve::has_ci(&build.active_skill_types, "GainsStages")
+        && (!crate::resolve::has_ci(&build.active_skill_types, "GainsStages")
+            || matches!(resolved.action, Some(Action::Flameblast(_))))
         && let Some(&(ms, _)) = resolved
             .active_skill_stats
             .get("base_minimum_channel_time_ms")
         && ms > 0.
     {
-        // Count one release per channel. A longer observed channel raises the minimum cycle time.
+        // Count one release per channel. Longer observed channels or stage buildup extend the cycle.
         channel_release = true;
-        let seconds = (ms / 1000.).max(snap.var(ScenarioVar::ChannellingSeconds));
+        let stage_s = if matches!(resolved.action, Some(Action::Flameblast(_))) && combined_aps > 0.
+        {
+            snap.count(ScenarioVar::ChannelStages).unwrap_or(0.) / combined_aps
+        } else {
+            0.
+        };
+        let seconds = (ms / 1000.)
+            .max(snap.var(ScenarioVar::ChannellingSeconds))
+            .max(stage_s);
         Some(combined_aps.min(1. / seconds))
     } else {
         (extra_casts > 0. && build.can_hit()).then_some(combined_aps * (1. + extra_casts))

@@ -5507,23 +5507,30 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
     let pack = load_pack();
 
     // 1. Sacrosanctum (`life_recoup_also_applies_to_energy_shield`) copies base, per-type, and
-    //    deflected life recoup onto `es_recoup` without altering `life_recoup`.
+    //    deflected taken-damage life recoup onto `es_recoup`, while keeping prevented-damage recoup
+    //    (e.g. Made to Last) independent of `es_recoup`.
     let mut rec = passive_build(
         "recoup",
         &[
             ("damage_taken_goes_to_life_over_4_seconds_%", 12.),
             ("physical_damage_taken_recouped_as_life_%", 8.),
+            ("physical_damage_prevented_recouped_as_life_%", 15.),
             ("deflected_hit_damage_taken_%_recouped_as_life", 10.),
             ("recoup_%_elemental_damage_as_energy_shield", 5.),
             ("life_recoup_also_applies_to_energy_shield", 1.),
         ],
     );
     let r_rec = checked(eval_pack(&pack, rec.clone(), &[MaxLife]));
+    approx(
+        r_rec.self_effects["life_recoup"]["physical_prevented_pct"],
+        15.,
+    );
     let es_rec = &r_rec.self_effects["es_recoup"];
     approx(es_rec["any_taken_pct"], 12.);
     approx(es_rec["physical_taken_pct"], 20.);
     approx(es_rec["fire_taken_pct"], 17.);
     approx(es_rec["deflected_bonus_pct"], 10.);
+    assert!(!es_rec.contains_key("physical_prevented_pct"));
     // Removing the flag keeps ES recoup at its own elemental 5% with no base/physical/deflected ES recoup.
     rec.packets[0].slots.pop();
     let r_no_sac = checked(eval_pack(&pack, rec, &[MaxLife]));
@@ -5688,7 +5695,91 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
         1.,
     );
     activate(&mut ward_b, ConditionKey::Shapeshifted);
-    let r_dedup = checked(eval_pack(&pack, ward_b, &[pobr_core::MetricId::MinionDps]));
+    let r_dedup = checked(eval_pack(
+        &pack,
+        ward_b.clone(),
+        &[pobr_core::MetricId::MinionDps],
+    ));
     approx(r_dedup.metrics[&pobr_core::MetricId::MinionDps], 120.);
     approx(r_dedup.skill_use["minion_movement_speed_mult"], 110.);
+
+    // Minion-specific presence: generic `HasAllyInPresence` alone or explicit `MinionsInPresence = 0`
+    // must NOT grant Low-Ward minion Onslaught, while `MinionsInPresence = 1` alone DOES grant it.
+    let mut minion_pres = BuildSpec {
+        base_ward: 500.,
+        skill_level: Some(("ArcPlayer".into(), 20)),
+        minion: Some(pobr_core::MinionSpec {
+            base_life: 500.,
+            base_damage: 100.,
+            base_aps: 1.0,
+            damage_type: Some(pobr_core::DamageType::Physical),
+            skill_types: vec!["Attack".into()],
+            ..Default::default()
+        }),
+        ..passive_build(
+            "low_ward_minion_pres",
+            &[(
+                "minions_in_presence_have_onslaught_while_you_are_on_low_ward",
+                1.,
+            )],
+        )
+    };
+    set_var(&mut minion_pres, MissingWardPct, 65.);
+    let mut ally_only = minion_pres.clone();
+    activate(&mut ally_only, ConditionKey::HasAllyInPresence);
+    approx(
+        checked(eval_pack(
+            &pack,
+            ally_only.clone(),
+            &[pobr_core::MetricId::MinionDps],
+        ))
+        .metrics[&pobr_core::MetricId::MinionDps],
+        100.,
+    );
+    set_var(
+        &mut ally_only,
+        pobr_core::ScenarioVar::MinionsInPresence,
+        0.,
+    );
+    approx(
+        checked(eval_pack(
+            &pack,
+            ally_only,
+            &[pobr_core::MetricId::MinionDps],
+        ))
+        .metrics[&pobr_core::MetricId::MinionDps],
+        100.,
+    );
+    let mut explicit_one = minion_pres.clone();
+    set_var(
+        &mut explicit_one,
+        pobr_core::ScenarioVar::MinionsInPresence,
+        1.,
+    );
+    approx(
+        checked(eval_pack(
+            &pack,
+            explicit_one,
+            &[pobr_core::MetricId::MinionDps],
+        ))
+        .metrics[&pobr_core::MetricId::MinionDps],
+        120.,
+    );
+    // Explicit `MinionsInPresence = 0` overrides `CompanionInPresence` fallback.
+    let mut explicit_zero_comp = minion_pres;
+    activate(&mut explicit_zero_comp, ConditionKey::CompanionInPresence);
+    set_var(
+        &mut explicit_zero_comp,
+        pobr_core::ScenarioVar::MinionsInPresence,
+        0.,
+    );
+    approx(
+        checked(eval_pack(
+            &pack,
+            explicit_zero_comp,
+            &[pobr_core::MetricId::MinionDps],
+        ))
+        .metrics[&pobr_core::MetricId::MinionDps],
+        100.,
+    );
 }

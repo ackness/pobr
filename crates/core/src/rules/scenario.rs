@@ -535,6 +535,7 @@ pub enum StatRef {
     TargetsPierced,
     MaxWard,
     CurrentWardPct,
+    MinionInPresence,
     DetonationTime,
     EmptyCharmSlots,
     EquippedCharms,
