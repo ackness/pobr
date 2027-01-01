@@ -1100,6 +1100,9 @@ impl ModKey {
                     | Self::LifeRegenPct
                     | Self::Armour
                     | Self::Evasion
+                    | Self::PhysDamageReduction
+                    | Self::GainedEnergyShield
+                    | Self::ExtraProjectileChance
                     | Self::SkillDuration
                     | Self::Strength
                     | Self::CritChance

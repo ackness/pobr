@@ -268,6 +268,7 @@ impl MinionSpec {
         mv: super::ModView<'_>,
         build: &BuildSpec,
         actor: TagMask,
+        max_life: f64,
         mut put: impl FnMut(&'static str, f64),
     ) {
         // The pack does not supply base mana regeneration or ailment thresholds.
@@ -315,6 +316,15 @@ impl MinionSpec {
         }
         if minion_evasion > 0. {
             put("minion_evasion", minion_evasion);
+        }
+        let minion_pdr = mv.base(ModKey::PhysDamageReduction, actor).clamp(0., 90.);
+        if minion_pdr > 0. {
+            put("minion_phys_damage_reduction_pct", minion_pdr);
+        }
+        let minion_extra_es =
+            max_life.max(0.) * mv.base(ModKey::GainedEnergyShield, actor).max(0.) / 100.;
+        if minion_extra_es > 0. {
+            put("minion_max_es", minion_extra_es);
         }
     }
 }
@@ -557,9 +567,15 @@ pub(super) fn evaluate_minion(
             report.insert("mana_wave_mana_regen_rate_pct".into(), rate);
         }
     }
-    m.settle_defences(mv, build, actor, |name, val| {
+    m.settle_defences(mv, build, actor, max_life, |name, val| {
         report.insert(name.into(), val);
     });
+    if !m.deals_no_damage {
+        let extra_proj = mv.base(ModKey::ExtraProjectileChance, base_ctx).max(0.);
+        if extra_proj > 0. {
+            report.insert("minion_extra_projectiles".into(), extra_proj / 100.);
+        }
+    }
     let own_dur = mv.base(ModKey::SkillDuration, base_ctx);
     let (base_dur, mut inc, mut more) = if m.is_secondary {
         (own_dur, 0., 1.)

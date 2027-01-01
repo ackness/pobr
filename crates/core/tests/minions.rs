@@ -3044,3 +3044,54 @@ fn minion_crit_uses_enemy_weakness_after_increases_and_damage_transfer_is_one_wa
     b.scenario.apply_crit_average = false;
     assert_pack(b, [(MinionAvgHit, 180.), (MainHandAvgHit, 150.)]);
 }
+
+#[test]
+fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
+    let run = |b| pack_eval(b, &[MinionAvgHit]);
+    let mut b = BuildSpec {
+        minion: Some(MinionSpec {
+            base_life: 1000.,
+            ..explicit_minion(100., 1.)
+        }),
+        ..physical(100.)
+    };
+    add_passives(
+        &mut b,
+        "minion_track3",
+        &[
+            ("minion_additional_physical_damage_reduction_%", 15.),
+            (
+                "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
+                25.,
+            ),
+            (
+                "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
+                140.,
+            ),
+        ],
+    );
+    let r = checked(run(b.clone()));
+    approx(r.skill_use["minion_phys_damage_reduction_pct"], 15.);
+    approx(r.skill_use["minion_max_es"], 250.);
+    approx(r.skill_use["minion_extra_projectiles"], 1.4);
+
+    // PDR caps at 90%.
+    add_passives(
+        &mut b,
+        "minion_pdr_cap",
+        &[("minion_additional_physical_damage_reduction_%", 100.)],
+    );
+    let capped = checked(run(b.clone()));
+    approx(capped.skill_use["minion_phys_damage_reduction_pct"], 90.);
+
+    // Without an active minion, all three classify cleanly as inactive (`no_active_minion`).
+    b.minion = None;
+    let no_minion = checked(run(b));
+    assert!(
+        !no_minion
+            .skill_use
+            .contains_key("minion_phys_damage_reduction_pct")
+    );
+    assert!(!no_minion.skill_use.contains_key("minion_max_es"));
+    assert!(!no_minion.skill_use.contains_key("minion_extra_projectiles"));
+}
