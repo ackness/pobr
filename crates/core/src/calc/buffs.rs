@@ -43,7 +43,7 @@ pub(crate) struct LocalBonuses {
     count: usize,
     cosmetic: usize,
     pub(crate) mods: ModStore,
-    hit_links: Vec<(String, StatSlot)>,
+    hit_links: Vec<(String, StatSlot, bool)>,
     cost_links: Vec<(String, StatSlot, bool)>,
     pub(crate) legion_links: Vec<(String, StatSlot)>,
     exposure_links: Vec<(TagMask, String, StatSlot)>,
@@ -59,6 +59,7 @@ pub(crate) struct LocalBonuses {
     ally_guard: f64,
     pub(crate) share: f64,
     pub(crate) recoup: f64,
+    pub(crate) aura_chill_pct: Option<f64>,
     pub curse_inc: f64,
     pub aura_curse: Option<f64>,
     pub(crate) ignores_curse_limit: bool,
@@ -80,21 +81,8 @@ impl LocalBonuses {
         self.count += n;
     }
 
-    pub(crate) fn add_aura_chill_effect(&mut self, pct: f64) {
-        if pct != 0. {
-            self.mods.add(
-                TargetSel::Player,
-                K::AilmentEffect,
-                super::mod_store::ModEntry {
-                    skill_only: true,
-                    mode: crate::AggMode::Inc,
-                    val: pct,
-                    req: TagMask::CHILL,
-                    exc: TagMask::NONE,
-                    tags: Vec::new(),
-                },
-            );
-        }
+    pub(crate) fn set_aura_chill_pct(&mut self, pct: f64) {
+        self.aura_chill_pct = Some(pct);
         self.count += 1;
     }
 
@@ -587,6 +575,14 @@ impl BuffInput {
         }
         if self.barrage.is_some() {
             vars.insert(V::FrenzyCharges);
+        }
+        if self.grant.is_some()
+            && self
+                .activation
+                .as_ref()
+                .is_some_and(marks::Activation::is_sniper)
+        {
+            conds.extend([C::EnemyRare, C::EnemyUnique]);
         }
         if let Some(hit) = &self.hit
             && let Some(var) = hit.relevant_var()

@@ -519,6 +519,16 @@ impl<'a> ActorBuildCtx<'a> {
                     .as_ref()
                     .is_some_and(|m| !m.deals_no_damage && (!scope.is_src || !m.is_secondary)),
             ),
+            ModKey::ExtraProjectileChance if target == TargetSel::Minion || scope.to_m => {
+                Some(self.build.minion.as_ref().is_some_and(|m| {
+                    (!scope.is_src || !m.is_secondary)
+                        && super::minions::uses_projectiles(
+                            m,
+                            self.build,
+                            m.skill_context(self.build, TagMask::MINION),
+                        )
+                }))
+            }
             ModKey::MinionInstabilityPct if minion_scoped => {
                 let damageable = self.build.minion.as_ref().is_some_and(|m| {
                     m.base_life > 0.
@@ -668,7 +678,9 @@ impl<'a> ActorBuildCtx<'a> {
         if matches!(self.action, Some(Action::StagedProjectile(_)))
             && matches!(
                 key,
-                ModKey::ExtraProjectileChance | ModKey::ExtraVolleyChance(_)
+                ModKey::ExtraProjectileChance
+                    | ModKey::DoubleProjectilesChance
+                    | ModKey::ExtraVolleyChance(_)
             )
             && roll > 0.
             && self.ctx.matches(req, exc)
@@ -770,17 +782,22 @@ impl<'a> ActorBuildCtx<'a> {
             return Applicability::Reject("missing_scenario_input:enemy_ailment_threshold");
         }
         if let Some(ok) = self.check_minion_or_ailment_mod(scope, target, key, req, v0) {
-            if !ok
-                && target == TargetSel::Minion
-                && key == ModKey::AilmentEffect
-                && req == TagMask::DAMAGING_AILMENT
-                && !self.has_minion_target(false, false)
-                && self.build.active_minion.is_none()
-                && !self.build.has_squire
-                && !self.has_native_target("Minion")
-                && !self.has_native_target("CreatesMinion")
-            {
-                return Applicability::Inactive("no_active_minion");
+            if !ok && target == TargetSel::Minion {
+                let no_minion = !self.has_minion_target(false, false)
+                    && self.build.active_minion.is_none()
+                    && !self.build.has_squire
+                    && !self.has_native_target("Minion")
+                    && !self.has_native_target("CreatesMinion");
+                if key == ModKey::AilmentEffect && req == TagMask::DAMAGING_AILMENT && no_minion {
+                    return Applicability::Inactive("no_active_minion");
+                }
+                if key == ModKey::ExtraProjectileChance {
+                    return Applicability::Inactive(if no_minion {
+                        "no_active_minion"
+                    } else {
+                        "no_projectile_minion"
+                    });
+                }
             }
             return ok.into();
         }

@@ -157,13 +157,16 @@ impl Hit {
         let native = set
             .constant_stats
             .iter()
-            .map(|(id, v)| (id, *v))
-            .chain(set.implicit_stats.iter().map(|id| (id, 1.)));
-        for (id, value) in native {
+            .map(|(id, v)| (id, Some(*v)))
+            .chain(set.implicit_stats.iter().map(|id| (id, Some(1.))))
+            .chain(set.quality_stats.iter().map(|(id, _)| (id, None)));
+        for (id, fallback) in native {
+            let Some(value) = stats.get(id.as_str()).copied().or(fallback) else {
+                continue;
+            };
             let Some(ops) = registry.single_ops(id) else {
                 continue;
             };
-            let value = stats.get(id.as_str()).copied().unwrap_or(value);
             if local.bind_ops(owner, pack, &ops, value, false, true)
                 && stats.remove(id.as_str()).is_some()
             {
@@ -493,7 +496,7 @@ impl BuffInput {
             .view(TargetSel::Player, snap)
             .kill_charges(&self.id, flasks, row);
         let Some(hit) = &self.hit else {
-            self.record_hit_links(false, false, false, None, gate);
+            self.record_hit_links(false, false, false, false, None, gate);
             return T::NONE;
         };
         // Both costs and detonation bonuses belong to the hit being settled.
@@ -606,6 +609,20 @@ impl BuffInput {
                 .map(|hand| p.pin_damage(hand.ctx, &hand.hit.dealt))
                 .sum();
             let sources = p.controls(tags, eligible, pin_damage, true, row);
+            if let Some(aura_pct) = self.local.aura_chill_pct {
+                // `skill_chill_magnitude_is_aura_magnitude` replaces player Chill Magnitude
+                // with Aura Magnitude while preserving skill-local `More` chill scaling (e.g. quality).
+                let chill = tags | T::CHILL.ailment_ctx();
+                let allowed = f64::from(!p.flag(crate::FlagId::CannotBuild, chill));
+                let normal = aura_pct * own.more(K::AilmentEffect, chill) * allowed;
+                let critical = aura_pct * own.more(K::AilmentEffect, chill | T::CRITICAL) * allowed;
+                row.insert("chill_effect_mult".into(), normal);
+                if critical != normal {
+                    row.insert("critical_chill_effect_mult".into(), critical);
+                } else {
+                    row.remove("critical_chill_effect_mult");
+                }
+            }
             let (reject_spread, missing_wither_threshold) =
                 report_settled_buff_hit(build, p, own, snap, tags, &hands, can_ignite, row);
             (sources, reject_spread, missing_wither_threshold)
@@ -616,6 +633,7 @@ impl BuffInput {
             applied,
             reject_spread,
             missing_wither_threshold,
+            build.scenario.enemy_distance.is_none(),
             reason.as_deref(),
             gate,
         );
@@ -627,22 +645,30 @@ impl BuffInput {
         applied: bool,
         reject_spread: bool,
         missing_wither_threshold: bool,
+        missing_distance: bool,
         reason: Option<&str>,
         gate: &mut CoverageGate,
     ) {
         if !applied {
             let fallback = reason.unwrap_or("unmodeled_buff_support");
-            for (id, slot) in &self.local.hit_links {
+            for (id, slot, _) in &self.local.hit_links {
                 gate.unsupported
                     .log(id, &slot.stat_id, slot.value, fallback);
             }
             return;
         }
         gate.modeled_slots += 2 * self.local.mods.ranges.len();
-        for (id, slot) in &self.local.hit_links {
+        for (id, slot, needs_distance) in &self.local.hit_links {
             if reject_spread && slot.stat_id == "support_ignite_proliferation_radius" {
                 gate.unsupported
                     .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
+            } else if *needs_distance && missing_distance {
+                gate.unsupported.log(
+                    id,
+                    &slot.stat_id,
+                    slot.value,
+                    "missing_scenario_input:enemy_distance",
+                );
             } else if missing_wither_threshold
                 && slot.stat_id
                     == "withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage"
@@ -701,13 +727,15 @@ fn report_settled_buff_hit(
         row.insert("ignite_faster_mult".into(), mult);
     }
     let has_wither_thresh = affects(K::WitherThresholdChance, T::NONE);
-    let threshold = build.scenario.enemy_ailment_threshold.filter(|&t| t > 0.);
-    let missing_wither_threshold = has_wither_thresh && threshold.is_none();
+    let raw_threshold = build.scenario.enemy_ailment_threshold.filter(|&t| t > 0.);
+    let missing_wither_threshold = has_wither_thresh && raw_threshold.is_none();
+    let threshold = raw_threshold.map(|t| t * p.enemy_threshold_mult(T::AILMENT));
     if has_wither_thresh
         || affects(K::Flag(crate::FlagId::SurpassingWither), T::NONE)
         || affects(K::BuffDuration, T::WITHER)
     {
         let wither_ctx = tags | T::WITHER;
+        let wither_never_expires = p.flag(crate::FlagId::WitherNeverExpires, wither_ctx);
         let (_, _, _, wither_base_ov, ..) = p.agg(K::BuffDuration, wither_ctx);
         let wither_dur = wither_base_ov.unwrap_or(4.)
             * p.mult(K::BuffDuration, wither_ctx)
@@ -736,9 +764,13 @@ fn report_settled_buff_hit(
             if wither_exp > 0. {
                 row.insert("expected_wither_per_hit".into(), wither_exp);
             }
-            if wither_exp > 0. || wither_base_ov.is_some() {
+            if wither_never_expires {
+                row.insert("wither_infinite_duration".into(), 1.);
+            } else if wither_exp > 0. || wither_base_ov.is_some() {
                 row.insert("wither_duration_seconds".into(), wither_dur);
             }
+        } else if wither_never_expires {
+            row.insert("wither_infinite_duration".into(), 1.);
         }
     }
     if affects(K::ArmourBreakAmount, T::NONE)

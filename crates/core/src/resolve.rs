@@ -2485,12 +2485,16 @@ impl<'a> ResolveCtx<'a> {
         }
         // Zero represents a 100% attack only for attacks. A Hit tag on its own
         // says nothing about the source of the damage.
-        if selected_set.is_some_and(|s| has_ci(&s.implicit_stats, "base_skill_is_ballistified"))
+        let is_ballista = |s: &crate::SkillStatSetRecord| {
+            has_ci(&s.implicit_stats, "base_skill_is_ballistified")
+                || has_ci(&s.implicit_stats, "base_skill_summons_ballista_totems")
+        };
+        if selected_set.is_some_and(is_ballista)
             || out
                 .skill_parent
                 .as_deref()
                 .and_then(|id| pack.primary_skill_set(id))
-                .is_some_and(|p| has_ci(&p.skill_types, "TotemsAreBallistae"))
+                .is_some_and(|p| has_ci(&p.skill_types, "TotemsAreBallistae") || is_ballista(p))
         {
             out.skill_tags |= crate::TagMask::BALLISTA;
         }
@@ -3343,6 +3347,17 @@ impl<'a> ResolveCtx<'a> {
             {
                 global_supports.insert(s.effect_id.as_str(), main_host);
             }
+            let mut sup = sup;
+            if out.is_detached_from_meta()
+                && mask & PKT_PLAYER != 0
+                && has_ci(&out.active_skill_types, "AppliesCurse")
+            {
+                let before = sup.packet.slots.len();
+                sup.packet
+                    .slots
+                    .retain(|s| !(s.stat_id == "curse_ignores_curse_limit" && s.value == 1.));
+                out.resolved_slots += before - sup.packet.slots.len();
+            }
             out.packet_targets
                 .insert(sup.packet.instance_id.0.clone(), mask | PKT_SKILL_SRC);
             kept.push(sup);
@@ -3416,6 +3431,14 @@ impl<'a> ResolveCtx<'a> {
                 .any(|slot| self.registry.grants_player_buff(&slot.stat_id))
             {
                 global_supports.insert(set.effect_id.as_str(), main_host);
+            }
+            if self.out.is_detached_from_meta()
+                && mask & PKT_PLAYER != 0
+                && has_ci(&self.out.active_skill_types, "AppliesCurse")
+            {
+                let before = slots.len();
+                slots.retain(|s| !(s.stat_id == "curse_ignores_curse_limit" && s.value == 1.));
+                self.out.resolved_slots += before - slots.len();
             }
             let id = format!("linked_support:{idx}:{sid}");
             self.emit_skill(id, set, slots, Some(mask | PKT_SKILL_SRC));
@@ -3803,48 +3826,12 @@ impl<'a> ResolveCtx<'a> {
                             )
                         });
                 if !bound_inert {
-                    let can_buff_hit = |s: &crate::SkillStatSetRecord, has_dmg: bool| {
-                        has_ci(&s.skill_types, "Hit")
-                            && (!is_no_dmg_set(Some(s)) || has_dmg)
-                            && (!has_ci(&s.skill_types, "ShieldSkill") || self.out.has_shield())
-                            && (!has_ci(&s.skill_types, "Attack")
-                                || has_ci(&s.skill_types, "NonWeaponAttack")
-                                || has_martial)
-                    };
-                    let missing_dist = !distance
-                        && (eligible
-                            && can_buff_hit(buff, buff_part_damages)
-                            && bonus.local.needs_distance_for_slot(
-                                &slot,
-                                buff,
-                                self.registry,
-                                pack,
-                            )
-                            || child_ok
-                                && bonus.granted.as_mut().is_some_and(|(child, local)| {
-                                    can_buff_hit(child, child_part_damages)
-                                        && local.needs_distance_for_slot(
-                                            &slot,
-                                            child,
-                                            self.registry,
-                                            pack,
-                                        )
-                                }));
-                    if missing_dist {
-                        self.unsup.log(
-                            instance.clone(),
-                            &slot.stat_id,
-                            slot.value,
-                            "missing_scenario_input:enemy_distance",
-                        );
-                    } else {
-                        self.unsup.unbound(
-                            instance.clone(),
-                            &slot.stat_id,
-                            slot.value,
-                            "unmodeled_buff_support",
-                        );
-                    }
+                    self.unsup.unbound(
+                        instance.clone(),
+                        &slot.stat_id,
+                        slot.value,
+                        "unmodeled_buff_support",
+                    );
                 }
             }
             if buff_flags.bound() && !player_bound {
@@ -4296,7 +4283,7 @@ impl<'a> ResolveCtx<'a> {
             }
             let mut local = bonus.local;
             if is_aura && all_stats.remove("skill_chill_magnitude_is_aura_magnitude") == Some(1.) {
-                local.add_aura_chill_effect(buff_pct - 100.);
+                local.set_aura_chill_pct(buff_pct);
             }
             if BuffInput::is_offering(&ss.effect_id) {
                 local.offering_effect_pct = buff_pct;

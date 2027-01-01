@@ -14564,12 +14564,23 @@ fn snipers_mark_scales_crit_mult_by_mark_effect_and_requires_active_mark() {
     // Base bonus = 100 * 1.5 = 150, + mark 138 = 288 -> CritMult = 3.88.
     approx(scaled.metrics[&CritMult], 3.88);
 
-    // Sniper's Mark grants 1/2/3 Frenzy Charges by enemy rarity (Normal/Rare/Unique) and
-    // scales with SupportChargeProfusionPlayerTwo (+30% chance for an additional charge).
+    // Sniper's Mark grants 1/2/3 Frenzy Charges by enemy rarity (Normal/Rare/Unique),
+    // reports EnemyRare/EnemyUnique as relevant conditions, and scales with Charge Profusion II.
     link_buff(&mut b, mark, "SupportChargeProfusionPlayerTwo");
+    let normal_mark = checked(run(b.clone()));
     approx(
-        checked(run(b.clone())).buff_stats[mark]["frenzy_charges_on_mark_activate"],
+        normal_mark.buff_stats[mark]["frenzy_charges_on_mark_activate"],
         1.3,
+    );
+    assert!(
+        normal_mark
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyRare)
+    );
+    assert!(
+        normal_mark
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyUnique)
     );
     let mut rare = b.clone();
     activate(&mut rare, ConditionKey::EnemyRare);
@@ -14612,6 +14623,27 @@ fn track3_buff_support_atziri_radiance_distance_and_wither() {
     assert!(r_atziri.coverage_gate.unsupported.is_empty());
     assert_rejected_stat(&r_atziri, "complex_mechanic", "curses_reflected_to_self");
 
+    // Detached hand-cast curse alongside Blasphemy + SupportAtzirisAllurePlayer settles
+    // `curse_ignores_curse_limit` cleanly without `unmapped_stat_id`.
+    let mut detached_curse = skill("DespairPlayer", 20);
+    detached_curse.skill_detached_from_meta = true;
+    detached_curse.active_buffs.push(level_20("DespairPlayer"));
+    detached_curse
+        .meta_links
+        .insert("DespairPlayer".into(), ("BlasphemyPlayer".into(), 20));
+    link_main_support(&mut detached_curse, "SupportAtzirisAllurePlayer");
+    let r_detached = run(detached_curse);
+    assert!(
+        !r_detached
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "curse_ignores_curse_limit"),
+        "unexpected unsupported on detached curse: {:?}",
+        r_detached.coverage_gate.unsupported
+    );
+    assert_rejected_stat(&r_detached, "complex_mechanic", "curses_reflected_to_self");
+
     // 2. RadiancePlayer settles secondary Fire Ignite and supports Swift Affliction II + Ignite III.
     let rad = "RadiancePlayer";
     let mut b_rad = fire_spell();
@@ -14651,7 +14683,30 @@ fn track3_buff_support_atziri_radiance_distance_and_wither() {
         "support_close_combat_attack_damage_+%_final_from_distance",
     );
 
-    // 4. SupportWitheringTouchPlayer on secondary hit requires enemy_ailment_threshold and reports Wither stats.
+    // Non-settling Attack+Hit buff skills stay `unmodeled_buff_support` whether enemy_distance is unset or set.
+    let mut non_settling = with_sword(fire_spell());
+    non_settling
+        .active_buffs
+        .push(level_20("FreezingWordPlayer"));
+    link_buff(
+        &mut non_settling,
+        "FreezingWordPlayer",
+        "SupportFarCombatPlayerTwo",
+    );
+    assert_rejected_stat(
+        &run(non_settling.clone()),
+        "unmodeled_buff_support",
+        "support_far_combat_attack_damage_+%_final_from_distance",
+    );
+    non_settling.scenario.enemy_distance = Some(70.);
+    assert_rejected_stat(
+        &run(non_settling),
+        "unmodeled_buff_support",
+        "support_far_combat_attack_damage_+%_final_from_distance",
+    );
+
+    // 4. SupportWitheringTouchPlayer on secondary hit requires enemy_ailment_threshold,
+    //    scales threshold with enemy_threshold_mult (Overwhelming Presence), and respects WitherNeverExpires.
     let mut wd = with_sword(fire_spell());
     wd.active_buffs.push(level_20("WindDancerPlayer"));
     set_var(&mut wd, ScenarioVar::WindDancerStacks, 3.);
@@ -14670,11 +14725,42 @@ fn track3_buff_support_atziri_radiance_distance_and_wither() {
         "withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage",
     );
     wd.scenario.enemy_ailment_threshold = Some(1000.);
-    let r_wd = checked(run(wd));
-    assert!(r_wd.buff_stats["TriggeredWindDancerPlayer"]["expected_wither_per_hit"] > 0.);
+    let r_wd = checked(run(wd.clone()));
+    let base_wither = r_wd.buff_stats["TriggeredWindDancerPlayer"]["expected_wither_per_hit"];
+    assert!(base_wither > 0.);
     approx(
         r_wd.buff_stats["TriggeredWindDancerPlayer"]["wither_duration_seconds"],
         4.,
+    );
+
+    // Overwhelming Presence lowers enemy ailment threshold -> higher expected wither per hit.
+    let mut wd_pres = wd.clone();
+    wd_pres
+        .active_buffs
+        .push(level_20("OverwhelmingPresencePlayer"));
+    wd_pres.scenario.enemy_distance = Some(10.);
+    let r_wd_pres = checked(run(wd_pres));
+    assert!(
+        r_wd_pres.buff_stats["TriggeredWindDancerPlayer"]["expected_wither_per_hit"] > base_wither,
+        "expected OverwhelmingPresencePlayer to increase buff-hit wither"
+    );
+
+    // WitherNeverExpires reports `wither_infinite_duration: 1.0` instead of finite `wither_duration_seconds`.
+    let mut wd_inf = wd;
+    add_stat(
+        &mut wd_inf,
+        "wither_inf",
+        "enemies_you_ignite_wither_does_not_expire",
+        1.,
+    );
+    activate(&mut wd_inf, ConditionKey::EnemyIgnited);
+    let r_wd_inf = checked(run(wd_inf));
+    approx(
+        r_wd_inf.buff_stats["TriggeredWindDancerPlayer"]["wither_infinite_duration"],
+        1.,
+    );
+    assert!(
+        !r_wd_inf.buff_stats["TriggeredWindDancerPlayer"].contains_key("wither_duration_seconds")
     );
 }
 
@@ -14714,10 +14800,23 @@ fn track3_buff_stats_scrap_heart_hollow_shard_bloodstalker() {
     // Freeze threshold * 0.8 -> effective buildup / 0.8 = 125.0.
     approx(in_presence.metrics[&FreezeBuildup], 125.);
     assert!(in_presence.buff_stats[heart]["main_hand_avg_hit"] > 0.);
-    // Aura effect scales both freeze threshold reduction (-20% * 1.5 = -30% -> 100 / 0.7) and chill magnitude.
+    approx(in_presence.buff_stats[heart]["chill_effect_mult"], 100.);
+    // Global player chill_effect_+% must NOT stack onto HeartOfIcePlayer (`skill_chill_magnitude_is_aura_magnitude`).
+    add_stat(&mut b_heart, "global_chill", "chill_effect_+%", 50.);
+    let with_global_chill = checked(run(b_heart.clone()));
+    approx(
+        with_global_chill.buff_stats[heart]["chill_effect_mult"],
+        100.,
+    );
+    // Aura effect scales both freeze threshold reduction (-20% * 1.5 = -30% -> 100 / 0.7) and chill magnitude (150%).
     add_stat(&mut b_heart, "aura_eff", "aura_effect_+%", 50.);
-    let scaled_heart = checked(run(b_heart));
+    let scaled_heart = checked(run(b_heart.clone()));
     approx(scaled_heart.metrics[&FreezeBuildup], 100. / 0.7);
+    approx(scaled_heart.buff_stats[heart]["chill_effect_mult"], 150.);
+    // Quality 20 grants `active_skill_chill_effect_+%_final = 20` (150% * 1.2 = 180%) cleanly.
+    b_heart.active_buff_qualities.push((heart.into(), 20));
+    let q20_heart = checked(run(b_heart));
+    approx(q20_heart.buff_stats[heart]["chill_effect_mult"], 180.);
 
     // 3. HollowFocusPlayer (secondary duration 21s, secondary radius 3.0m, bell_hit_limit 1)
     //    and ShardScavengerPlayer (duration 3s, secondary duration 7s).
@@ -14825,13 +14924,37 @@ fn track3_unmapped_combat_rules_details_and_exclusions() {
         "active_skill_generates_%_of_life_spent_as_glory",
     );
 
-    // 3. Ballista damage applies to ballista totems (`TotemsAreBallistae`) and not to non-ballista skills.
+    // 3. Ballista damage applies to ballista totems (`TotemsAreBallistae`), Mortar Cannon
+    //    (`SupportedByMortarTotem`), and Ballista Totem (`SupportedByBallistaTotem`), not non-ballista skills.
     let base_arc = checked(run(skill("ArcPlayer", 20)));
     let mut bal = common::physical(100.);
     bal.active_skill_types = vec!["Attack".into(), "Totem".into(), "TotemsAreBallistae".into()];
     approx(checked(run(bal.clone())).metrics[&MainHandAvgHit], 100.);
     add_stat(&mut bal, "bal_dmg", "ballista_damage_+%", 100.);
     approx(checked(run(bal)).metrics[&MainHandAvgHit], 200.);
+
+    let mut mortar = skill("ExplosiveGrenadePlayer", 20);
+    mortar.weapons = vec![weapon(WeaponMain, 100., 100.)];
+    mortar.equipped_bases.push((
+        WeaponMain,
+        "Metadata/Items/Weapons/TwoHandWeapons/Crossbows/FourCrossbow1".into(),
+    ));
+    link_main_support(&mut mortar, "SupportMortarCannonPlayer");
+    let mortar_base = run(mortar.clone()).metrics[&MainHandAvgHit];
+    add_stat(&mut mortar, "bal_dmg", "ballista_damage_+%", 100.);
+    approx(run(mortar).metrics[&MainHandAvgHit], mortar_base * 2.0);
+
+    let mut btot = skill("LightningArrowPlayer", 20);
+    btot.weapons = vec![weapon(WeaponMain, 100., 100.)];
+    btot.equipped_bases.push((
+        WeaponMain,
+        "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow1".into(),
+    ));
+    link_main_support(&mut btot, "SupportMetaTotemBallistaPlayer");
+    let btot_base = run(btot.clone()).metrics[&MainHandAvgHit];
+    add_stat(&mut btot, "bal_dmg", "ballista_damage_+%", 100.);
+    approx(run(btot).metrics[&MainHandAvgHit], btot_base * 2.0);
+
     let mut arc_bal = skill("ArcPlayer", 20);
     add_stat(&mut arc_bal, "bal_dmg", "ballista_damage_+%", 100.);
     approx(
@@ -14839,7 +14962,8 @@ fn track3_unmapped_combat_rules_details_and_exclusions() {
         base_arc.metrics[&MainHandAvgHit],
     );
 
-    // 4. Dagger & Merging double-projectile chance scale expected ProjectileCount on eligible skills only.
+    // 4. Dagger & Merging double-projectile chance clamp at 100%, multiply with ExtraProjectiles INC,
+    //    apply only to eligible skills, and reject on Action::StagedProjectile.
     let mut frag = skill("FragmentationRoundsPlayer", 20);
     frag.weapons = vec![weapon(WeaponMain, 100., 100.)];
     frag.equipped_bases
@@ -14851,7 +14975,74 @@ fn track3_unmapped_combat_rules_details_and_exclusions() {
         "merging_skills_%_chance_to_fire_doubled_amount_of_projectiles",
         25.,
     );
-    approx(run(frag).metrics[&ProjectileCount], frag_base * 1.25);
+    approx(
+        run(frag.clone()).metrics[&ProjectileCount],
+        frag_base * 1.25,
+    );
+    add_stat(
+        &mut frag,
+        "merge_dbl_over",
+        "merging_skills_%_chance_to_fire_doubled_amount_of_projectiles",
+        125.,
+    );
+    // Clamped at 100% -> 2.0x (never 2.5x).
+    approx(run(frag).metrics[&ProjectileCount], frag_base * 2.0);
+
+    let mut dagger = common::physical(100.);
+    dagger.weapons = vec![weapon(WeaponMain, 100., 100.)];
+    dagger.equipped_bases.push((
+        WeaponMain,
+        "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1".into(),
+    ));
+    dagger.active_skill_types = vec![
+        "Attack".into(),
+        "Projectile".into(),
+        "ProjectileNumber".into(),
+    ];
+    add_stat(&mut dagger, "base_proj", "base_number_of_projectiles", 4.);
+    add_stat(
+        &mut dagger,
+        "dagger_dbl",
+        "dagger_skills_%_chance_to_fire_doubled_amount_of_projectiles",
+        50.,
+    );
+    approx(checked(run(dagger.clone())).metrics[&ProjectileCount], 6.0);
+    // Double-projectile chance multiplies with ExtraProjectiles INC (does not sum additively) and caps at 100%.
+    let mut dagger_inc = dagger.clone();
+    dagger_inc.skill_tags |= TagMask::BOW | TagMask::RAIN;
+    add_stat(
+        &mut dagger_inc,
+        "rain_inc",
+        "bow_rain_skills_number_of_arrows_+%",
+        50.,
+    );
+    // 4 * (1 + 0.5 INC) * (1 + 0.5 double chance) = 9.0 (additive would be 8.0).
+    approx(checked(run(dagger_inc)).metrics[&ProjectileCount], 9.0);
+    add_stat(
+        &mut dagger,
+        "dagger_dbl_over",
+        "dagger_skills_%_chance_to_fire_doubled_amount_of_projectiles",
+        100.,
+    );
+    approx(checked(run(dagger.clone())).metrics[&ProjectileCount], 8.0);
+    // Non-dagger weapon ignores dagger double-projectile chance.
+    dagger.equipped_bases[0].1 = BASIC_SPEAR.into();
+    approx(checked(run(dagger)).metrics[&ProjectileCount], 4.0);
+
+    let mut staged = skill("CrushingEarthPlayer", 20);
+    set_var(&mut staged, ScenarioVar::ChannelStages, 2.);
+    staged.skill_tags |= TagMask::MERGING;
+    add_stat(
+        &mut staged,
+        "merge_dbl_staged",
+        "merging_skills_%_chance_to_fire_doubled_amount_of_projectiles",
+        50.,
+    );
+    assert_rejected_stat(
+        &run(staged),
+        "unexecuted_mod_key",
+        "merging_skills_%_chance_to_fire_doubled_amount_of_projectiles",
+    );
 
     // 5. Empowered attack freeze buildup + Warcry blind + Companion Onslaught while shapeshifted.
     let mut emp = common::physical(100.);

@@ -579,6 +579,7 @@ pub enum ModKey {
     BaseProjectiles,
     ExtraProjectiles,
     ExtraProjectileChance,
+    DoubleProjectilesChance,
     ExtraVolleyChance(u8),
     WildshardsPerCast,
     NonProjectileLightningChains,
@@ -1184,7 +1185,8 @@ impl ModKey {
                 | Self::VampiricBoostInterval
                 | Self::SelfCorruptedBloodOnHitPct
                 | Self::SharpenedBladesDuration
-                | Self::ManaWaveRegenPct => mode == AggMode::Base,
+                | Self::ManaWaveRegenPct
+                | Self::DoubleProjectilesChance => mode == AggMode::Base,
                 Self::PhysArmourBonus => {
                     target == TargetSel::Player
                         && mode == AggMode::Base

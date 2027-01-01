@@ -480,6 +480,14 @@ pub(super) fn has_minion_duration(
     })
 }
 
+pub(super) fn uses_projectiles(m: &MinionSpec, build: &BuildSpec, base_ctx: TagMask) -> bool {
+    !m.deals_no_damage
+        && base_ctx.intersects(TagMask::PROJECTILE | TagMask::PROJECTILE_NUMBER)
+        && (build.active_minion_skill_types.is_empty()
+            || crate::resolve::has_ci(&build.active_minion_skill_types, "Projectile")
+            || crate::resolve::has_ci(&build.active_minion_skill_types, "ProjectileNumber"))
+}
+
 pub(super) fn evaluate_minion(
     build: &BuildSpec,
     actors: &ActorInputs,
@@ -570,7 +578,7 @@ pub(super) fn evaluate_minion(
     m.settle_defences(mv, build, actor, max_life, |name, val| {
         report.insert(name.into(), val);
     });
-    if !m.deals_no_damage {
+    if uses_projectiles(m, build, base_ctx) {
         let extra_proj = mv.base(ModKey::ExtraProjectileChance, base_ctx).max(0.);
         if extra_proj > 0. {
             report.insert("minion_extra_projectiles".into(), extra_proj / 100.);

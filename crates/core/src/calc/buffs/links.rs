@@ -113,6 +113,15 @@ impl SupportBindings {
     }
 }
 
+fn has_distance_ramp(ops: &[EffectOp]) -> bool {
+    ops.iter().any(|op| match op {
+        EffectOp::Mod { tags, .. } | EffectOp::ConvertOrGain { tags, .. } => tags
+            .iter()
+            .any(|t| matches!(t, ModTag::DistanceRamp { .. })),
+        _ => false,
+    })
+}
+
 fn is_cost_mod(op: &EffectOp) -> bool {
     matches!(
         op,
@@ -218,38 +227,6 @@ impl LocalBonuses {
             && self.cost_links.is_empty()
             && self.legion_links.is_empty()
             && self.exposure_links.is_empty()
-    }
-
-    pub fn needs_distance_for_slot(
-        &self,
-        slot: &StatSlot,
-        set: &SkillStatSetRecord,
-        registry: &BindingRegistry,
-        pack: &GamePack,
-    ) -> bool {
-        let Some(ops) = registry.single_ops(&slot.stat_id) else {
-            return false;
-        };
-        let has_ramp = ops.iter().any(|op| match op {
-            EffectOp::Mod { tags, .. } | EffectOp::ConvertOrGain { tags, .. } => tags
-                .iter()
-                .any(|t| matches!(t, ModTag::DistanceRamp { .. })),
-            _ => false,
-        });
-        if !has_ramp {
-            return false;
-        }
-        let mut probe = LocalBonuses {
-            aura_curse: self.aura_curse,
-            added_cooldown: self.added_cooldown,
-            has_cooldown: self.has_cooldown,
-            arcane_surge_ms: self.arcane_surge_ms,
-            chalice_duration: self.chalice_duration,
-            ..LocalBonuses::default()
-        };
-        probe.bind_ops(set, pack, &ops, slot.value, true, false)
-            || has_ci(&set.skill_types, "Hit")
-                && probe.bind_ops(set, pack, &ops, slot.value, true, true)
     }
 
     pub fn bind_pairs(
@@ -609,7 +586,7 @@ impl LocalBonuses {
             });
         if inert {
             if let Some(source) = hit_link {
-                self.hit_links.push((source.into(), slot.clone()));
+                self.hit_links.push((source.into(), slot.clone(), false));
             } else {
                 self.count += 1;
             }
@@ -675,17 +652,21 @@ impl LocalBonuses {
             return true;
         }
         let distance = link.is_some_and(|(_, known)| known);
+        let has_ramp = has_distance_ramp(&ops);
         if !self.bind_ops(set, pack, &ops, slot.value, distance, false) {
             // A support roll is covered only when its owner has a real hit source.
+            // Defer missing enemy_distance checks on DistanceRamp hit links until settle_hits
+            // so non-settling skills still fail closed as unmodeled_buff_support.
             let Some((instance, _)) = link else {
                 return false;
             };
             if !has_ci(&set.skill_types, "Hit")
-                || !self.bind_ops(set, pack, &ops, slot.value, distance, true)
+                || !self.bind_ops(set, pack, &ops, slot.value, distance || has_ramp, true)
             {
                 return false;
             }
-            self.hit_links.push((instance.into(), slot.clone()));
+            self.hit_links
+                .push((instance.into(), slot.clone(), has_ramp));
             return true;
         }
         if let Some((source, _)) = link

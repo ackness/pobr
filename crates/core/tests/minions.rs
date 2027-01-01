@@ -3051,6 +3051,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     let mut b = BuildSpec {
         minion: Some(MinionSpec {
             base_life: 1000.,
+            skill_types: vec!["Attack".into(), "Projectile".into(), "Hit".into()],
             ..explicit_minion(100., 1.)
         }),
         ..physical(100.)
@@ -3084,9 +3085,82 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     let capped = checked(run(b.clone()));
     approx(capped.skill_use["minion_phys_damage_reduction_pct"], 90.);
 
-    // Without an active minion, all three classify cleanly as inactive (`no_active_minion`).
-    b.minion = None;
-    let no_minion = checked(run(b));
+    // Melee-only minion rejects synthetic projectile chance and never emits `minion_extra_projectiles`.
+    let mut melee = b.clone();
+    melee.minion.as_mut().unwrap().skill_types =
+        vec!["Attack".into(), "Melee".into(), "Hit".into()];
+    let r_melee = run(melee);
+    assert!(!r_melee.skill_use.contains_key("minion_extra_projectiles"));
+    assert_rejected_stat(
+        &r_melee,
+        "unexecuted_mod_key",
+        "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
+    );
+
+    // Melee CompanionPack (`WolfPackPlayer`) without a projectile minion must NOT silently succeed:
+    // synthetic build rejects; resolved global passive deactivates with `no_projectile_minion`.
+    let mut wolf_synth = BuildSpec {
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    add_passives(
+        &mut wolf_synth,
+        "wolf_proj",
+        &[(
+            "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
+            140.,
+        )],
+    );
+    assert_rejected_stat(
+        &run(wolf_synth),
+        "unexecuted_mod_key",
+        "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
+    );
+
+    let mut wolf_resolved = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        active_buffs: vec![level_20("WolfPackPlayer")],
+        ..Default::default()
+    };
+    add_passives(
+        &mut wolf_resolved,
+        "wolf_proj",
+        &[(
+            "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
+            140.,
+        )],
+    );
+    let r_wolf = checked(run(wolf_resolved));
+    assert!(
+        r_wolf.coverage_gate.inactive.iter().any(|u| {
+            u.stat_id == "minion_chance_to_fire_1_additional_projectile_%_with_rollover"
+                && u.reason == "no_projectile_minion"
+        }),
+        "expected no_projectile_minion inactive entry: {:?}",
+        r_wolf.coverage_gate.inactive
+    );
+
+    // Without any active minion on a resolved build, projectile chance deactivates cleanly as `no_active_minion`.
+    let mut no_minion_resolved = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        ..Default::default()
+    };
+    add_passives(
+        &mut no_minion_resolved,
+        "no_m",
+        &[
+            ("minion_additional_physical_damage_reduction_%", 15.),
+            (
+                "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
+                25.,
+            ),
+            (
+                "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
+                140.,
+            ),
+        ],
+    );
+    let no_minion = checked(run(no_minion_resolved));
     assert!(
         !no_minion
             .skill_use
@@ -3094,4 +3168,12 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     );
     assert!(!no_minion.skill_use.contains_key("minion_max_es"));
     assert!(!no_minion.skill_use.contains_key("minion_extra_projectiles"));
+    assert!(
+        no_minion.coverage_gate.inactive.iter().any(|u| {
+            u.stat_id == "minion_chance_to_fire_1_additional_projectile_%_with_rollover"
+                && u.reason == "no_active_minion"
+        }),
+        "expected no_active_minion inactive entry: {:?}",
+        no_minion.coverage_gate.inactive
+    );
 }

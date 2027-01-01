@@ -1133,9 +1133,7 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "monster_no_life_es_scaling_from_rarity",
         // `Mods.datc64: ExtraBlood` (`Stats.datc64`: Semantic 4): cosmetic gore VFX only.
         "blood_price_extra_blood",
-        // Audited client input-queue, facing-angle, projectile-spread visual variance, bounce physics, and animation markers.
-        "action_required_target_facing_angle_tolerance_degrees",
-        "action_allowed_queue_time_override_ms",
+        // Audited projectile-spread visual variance, bounce physics, and animation markers.
         "fixed_projectile_spread",
         "active_skill_projectile_speed_+%_variation_final_if_multiple_projectiles",
         "active_skill_projectile_speed_+%_variation_final",
