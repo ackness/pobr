@@ -490,13 +490,14 @@ export function generateUpgradeChecklistMarkdown(input: UpgradeChecklistInput): 
   // 3. Skills, Gems & Links
   lines.push("", `## ${L.skillsHeading}`);
   if (targetStage) {
-    const sDiff = diffSkillGroups(targetStage, currentStage);
+    const sDiff = diffSkillGroups(targetStage, currentStage, catalog?.skillById);
     if (sDiff.length === 0) lines.push(`- ${L.skillsNoDiff}`);
     for (const s of sDiff) {
       const name = s.activeSkillId ? localizeSkill(s.activeSkillId) : clean(s.label);
       const parts: string[] = [];
       if (s.curLevel !== undefined && s.refLevel !== undefined && s.curLevel !== s.refLevel) parts.push(`Lv.${s.refLevel} -> Lv.${s.curLevel}`);
       else if (s.curLevel !== undefined) parts.push(`Lv.${s.curLevel}`);
+      if (s.curCount !== s.refCount) parts.push(`×${s.refCount ?? "?"} -> ×${s.curCount ?? "?"}`);
       if (s.addedSupports.length) parts.push(`+${s.addedSupports.map((g) => localizeSkill(g.skillId)).join(", ")}`);
       if (s.removedSupports.length) parts.push(`-${s.removedSupports.map((g) => localizeSkill(g.skillId)).join(", ")}`);
       lines.push(`- [ ] **${name}** (${s.status}${parts.length ? ` · ${parts.join(" · ")}` : ""})`);

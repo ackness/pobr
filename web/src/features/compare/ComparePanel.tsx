@@ -380,6 +380,7 @@ export function ComparePanel() {
   const skillDiffs = diffSkillGroups(
     { build, skillGroups },
     { build: selected.build, skillGroups: selected.stage?.skillGroups },
+    catalog?.skillById,
   );
 
   const slotDiffs = selected.stage

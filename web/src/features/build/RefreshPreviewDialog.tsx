@@ -82,6 +82,7 @@ export function RefreshPreviewDialog({
     if (!pending) return null;
     return diffStageRefresh(currentStage, pending.nextStage, {
       baseById: catalog?.baseById,
+      skillById: catalog?.skillById,
       passives: catalog?.raw.passives,
       passiveById: catalog?.passiveById,
       localizePassive,

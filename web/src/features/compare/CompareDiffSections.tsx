@@ -150,6 +150,11 @@ export function CompareSkillsSection({ skillDiffs }: { skillDiffs: readonly Skil
                       Q {diff.refQuality ?? 0}% → <strong className="text-fg">{diff.curQuality ?? 0}%</strong>
                     </span>
                   )}
+                  {diff.curCount !== diff.refCount && (
+                    <span className="font-mono">
+                      {t("skills.reservationCount")} {diff.refCount ?? "—"} → <strong className="text-fg">{diff.curCount ?? "—"}</strong>
+                    </span>
+                  )}
                   {diff.weaponSetsChanged && (
                     <span className="font-mono text-warning">
                       {t("compare.skillWeaponSets")}: {formatWeaponSets(diff.refWeaponSets, t)} →{" "}

@@ -430,3 +430,22 @@ describe("compareDiff", () => {
     expect(summary.scenario.length).toBeGreaterThan(0);
   });
 });
+
+test("skill comparisons retain zero, unknown and changed reservation counts", () => {
+  const stage = (count?: number) => ({
+    build: { reservation_groups: [{
+      id: "one", label: "", enabled: true, mainActiveSkill: 1,
+      gems: [{ skillId: "SummonSkeletalSnipersPlayer", nameSpec: "", level: 20, quality: 0,
+        enabled: true, statSetIndex: 0, isSupport: false, count }],
+    }] },
+  });
+  const a = stage(3).build.reservation_groups;
+  const b = stage(1).build.reservation_groups;
+  expect(diffSkillGroups({ build: {}, skillGroups: a }, { build: {}, skillGroups: b })[0])
+    .toMatchObject({ status: "changed", refCount: 1, curCount: 3 });
+  expect(diffSkillGroups(stage(1), stage(), new Map([["SummonSkeletalSnipersPlayer", { types: ["Spell"] }]]))).toEqual([]);
+  expect(diffSkillGroups(stage(0), stage())[0])
+    .toMatchObject({ status: "changed", refCount: null, curCount: 0 });
+  expect(diffSkillGroups(stage(3), { build: {} })[0]).toMatchObject({ status: "added", curCount: 3 });
+  expect(diffSkillGroups({ build: {} }, stage(0))[0]).toMatchObject({ status: "removed", refCount: 0 });
+});
