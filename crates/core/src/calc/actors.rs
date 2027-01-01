@@ -1,9 +1,10 @@
 //! Stage 2 actor input settlement: packet filtering, modifier applicability checks,
 //! local weapon aggregation (`TargetSel::SelfItem`), and actor `ModStore` routing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::plugins::Action;
+use crate::resolve::UnsupLog;
 use crate::rules::{
     AdaptationStat, AggMode, BoundEffect, BuffWindow, ConditionKey, CoverageGate, EffectOp, FlagId,
     ModKey, ModTag, ScenarioVar, TagMask, TargetSel, ValueExpr,
@@ -24,6 +25,7 @@ pub(crate) struct ActorInputs {
     pub attack_base: Option<Vec<SettledWeapon>>,
     pub settled_squire_weapons: Vec<SettledWeapon>,
     pub archon_duration: Option<f64>,
+    pub has_charm_buff: bool,
     pub mods: ModStore,
 }
 
@@ -621,6 +623,7 @@ impl<'a> ActorBuildCtx<'a> {
         bound: &BoundEffect,
         roll: f64,
         archon: &mut Option<ArchonGrants>,
+        tactician_buff: &mut Option<String>,
     ) -> Applicability {
         let EffectOp::Mod {
             target,
@@ -737,6 +740,25 @@ impl<'a> ActorBuildCtx<'a> {
             }
             if !self.has_native_target("CreatesShades") {
                 return Applicability::Inactive("no_active_shade");
+            }
+            return Applicability::Reject("unexecuted_mod_key");
+        }
+        if key == ModKey::Flag(FlagId::TacticianTotemAuras) {
+            if scope.to_p && !scope.to_m && !scope.is_src && v0 == 1. && tags.is_empty() {
+                let Some(pack) = self.pack else {
+                    return Applicability::Reject("unexecuted_mod_key");
+                };
+                let Some(buff_id) = active_tactician_totem_buff(self.build, pack) else {
+                    return Applicability::Inactive("no_active_totem");
+                };
+                if pack
+                    .buff_templates
+                    .get(buff_id)
+                    .is_some_and(|t| !t.stats.is_empty())
+                {
+                    *tactician_buff = Some(buff_id.to_owned());
+                    return Applicability::Allow;
+                }
             }
             return Applicability::Reject("unexecuted_mod_key");
         }
@@ -1393,6 +1415,7 @@ struct ActorRouter {
     local_w: BTreeMap<SlotKind, LocalWeaponMods>,
     squire_local_w: BTreeMap<SlotKind, LocalWeaponMods>,
     archon: Option<ArchonGrants>,
+    tactician_buff: Option<String>,
     gate: CoverageGate,
     last_rejected: Option<(SourceInstanceId, usize)>,
     rejected_sources: Vec<(SourceInstanceId, usize)>,
@@ -1414,6 +1437,7 @@ impl ActorRouter {
             local_w: BTreeMap::new(),
             squire_local_w: BTreeMap::new(),
             archon: None,
+            tactician_buff: None,
             gate,
             last_rejected: None,
             rejected_sources: Vec::new(),
@@ -1521,7 +1545,13 @@ impl ActorRouter {
         else {
             unreachable!()
         };
-        match acx.check_mod_applicability(scope, bound, roll, &mut self.archon) {
+        match acx.check_mod_applicability(
+            scope,
+            bound,
+            roll,
+            &mut self.archon,
+            &mut self.tactician_buff,
+        ) {
             Applicability::Allow => {}
             Applicability::Skip => return,
             Applicability::Inactive(reason) => {
@@ -1965,13 +1995,260 @@ fn inject_shapeshift_form_bonuses(build: &BuildSpec, snap: &StatSnapshot, mods: 
     }
 }
 
+pub(crate) fn active_tactician_totem_buff<'a>(
+    build: &BuildSpec,
+    pack: &'a crate::GamePack,
+) -> Option<&'a str> {
+    let main = build.skill_level.as_ref().map(|(id, _)| id.as_str());
+    let trigger_host = build.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());
+    [main, build.skill_parent.as_deref(), trigger_host]
+        .into_iter()
+        .flatten()
+        .find_map(|id| {
+            let set = pack.primary_skill_set(id).filter(|s| !s.is_support)?;
+            set.tactician_buff.as_deref().or_else(|| {
+                // Totem attack/projectile sub-skills (e.g. SiegeBallistaProjectilePlayer,
+                // ShockwaveTotemQuakePlayer) are granted by their owning totem skill set.
+                pack.skill_sets
+                    .iter()
+                    .find(|s| {
+                        s.is_primary
+                            && !s.is_support
+                            && s.tactician_buff.is_some()
+                            && s.additional_granted_effects.iter().any(|g| g == id)
+                    })
+                    .and_then(|s| s.tactician_buff.as_deref())
+            })
+        })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inject_template_stat(
+    registry: &crate::BindingRegistry,
+    mods: &mut ModStore,
+    extra_conds: &mut BTreeSet<ConditionKey>,
+    gate: &mut CoverageGate,
+    source: &str,
+    stat_id: &str,
+    raw_val: f64,
+    fixed_tags: &[ModTag],
+    scale_tag: Option<&ModTag>,
+) -> bool {
+    let Some(ops) = registry.single_ops(stat_id) else {
+        gate.unsupported
+            .log(source, stat_id, raw_val, "unmapped_stat_id");
+        return false;
+    };
+    let mut injected = false;
+    for op in ops.iter() {
+        match op {
+            EffectOp::NoCombatEffect => {}
+            EffectOp::Mod {
+                target: TargetSel::Player,
+                key,
+                mode,
+                unit,
+                req,
+                exc,
+                expr,
+                tags,
+            } => {
+                let roll = match expr {
+                    ValueExpr::Slot(0) => raw_val,
+                    ValueExpr::Const(v) => *v,
+                    _ => {
+                        gate.unsupported
+                            .log(source, stat_id, raw_val, "unexecuted_mod_key");
+                        continue;
+                    }
+                };
+                if !key.is_executed_on(TargetSel::Player, *mode, *req) {
+                    gate.unsupported
+                        .log(source, stat_id, raw_val, "unexecuted_mod_key");
+                    continue;
+                }
+                let mut combined = tags.clone();
+                combined.extend(fixed_tags.iter().cloned());
+                if let Some(scale) = scale_tag
+                    && matches!(expr, ValueExpr::Slot(_))
+                    && !matches!(key, ModKey::Flag(_) | ModKey::SelfImmunity)
+                {
+                    combined.push(scale.clone());
+                }
+                for tag in tags {
+                    if let ModTag::Cond(c, _) = *tag {
+                        extra_conds.insert(c);
+                    }
+                }
+                mods.add(
+                    TargetSel::Player,
+                    *key,
+                    mod_store::ModEntry {
+                        skill_only: false,
+                        mode: *mode,
+                        val: unit.normalize(roll),
+                        req: *req,
+                        exc: *exc,
+                        tags: combined,
+                    },
+                );
+                injected = true;
+            }
+            EffectOp::ConvertOrGain {
+                target: TargetSel::Player,
+                expr,
+                tags,
+                window_ms: None,
+                ..
+            } => {
+                let roll = match expr {
+                    ValueExpr::Slot(0) => raw_val,
+                    ValueExpr::Const(v) => *v,
+                    _ => {
+                        gate.unsupported
+                            .log(source, stat_id, raw_val, "unexecuted_mod_key");
+                        continue;
+                    }
+                };
+                let mut combined = tags.clone();
+                combined.extend(fixed_tags.iter().cloned());
+                if let Some(scale) = scale_tag
+                    && matches!(expr, ValueExpr::Slot(_))
+                {
+                    combined.push(scale.clone());
+                }
+                for tag in tags {
+                    if let ModTag::Cond(c, _) = *tag {
+                        extra_conds.insert(c);
+                    }
+                }
+                let mut adjusted = op.clone();
+                if let EffectOp::ConvertOrGain { tags: op_tags, .. } = &mut adjusted {
+                    *op_tags = combined;
+                }
+                mods.add_conversion(TargetSel::Player, &adjusted, roll, false);
+                injected = true;
+            }
+            _ => {
+                gate.unsupported
+                    .log(source, stat_id, raw_val, "unexecuted_mod_key");
+            }
+        }
+    }
+    injected
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inject_charm_buffs(
+    build: &BuildSpec,
+    pack: Option<&crate::GamePack>,
+    registry: &crate::BindingRegistry,
+    flasks: &[super::flasks::Equipped<'_>],
+    charm_slots: f64,
+    mods: &mut ModStore,
+    extra_conds: &mut BTreeSet<ConditionKey>,
+    gate: &mut CoverageGate,
+) -> bool {
+    let Some(pack) = pack else {
+        return false;
+    };
+    let cap = charm_slots.clamp(0., 6.).floor() as usize;
+    if cap == 0 {
+        return false;
+    }
+    let mut equipped: Vec<(Option<u8>, usize, Option<&crate::BaseItemRecord>)> = build
+        .equipped_bases
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (slot, id))| {
+            if *slot != SlotKind::Charm {
+                return None;
+            }
+            let base = pack
+                .base_item(id)
+                .filter(|b| crate::resolve::base_fits_slot(SlotKind::Charm, b))?;
+            let validated = flasks
+                .iter()
+                .find(|f| f.slot == SlotKind::Charm && f.index == index);
+            let slot_order = validated.and_then(|f| f.charm).map(|c| c.slot);
+            Some((slot_order, index, validated.map(|_| base)))
+        })
+        .collect();
+    if equipped.iter().all(|(slot_order, ..)| slot_order.is_some()) {
+        equipped.sort_unstable_by_key(|&(slot_order, index, _)| (slot_order, index));
+    }
+
+    let mut seen_bases = BTreeSet::new();
+    let mut any_combat = false;
+    let fixed_tags = [ModTag::Cond(ConditionKey::CharmActive, false)];
+    let scale_tag = ModTag::BuffGrant(crate::rules::StatRef::CharmEffect);
+    for (_, index, maybe_base) in equipped.into_iter().take(cap) {
+        let Some(base) = maybe_base else {
+            continue;
+        };
+        if !seen_bases.insert(base.id.as_str()) {
+            continue;
+        }
+        let source = format!("base:{index}:{}", base.id);
+        for (stat_id, raw_val) in &base.flask_buff_stats {
+            any_combat |= inject_template_stat(
+                registry,
+                mods,
+                extra_conds,
+                gate,
+                &source,
+                stat_id,
+                f64::from(*raw_val),
+                &fixed_tags,
+                Some(&scale_tag),
+            );
+        }
+    }
+    any_combat
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inject_tactician_aura(
+    buff_id: &str,
+    aura_eff: f64,
+    pack: Option<&crate::GamePack>,
+    registry: &crate::BindingRegistry,
+    mods: &mut ModStore,
+    extra_conds: &mut BTreeSet<ConditionKey>,
+    gate: &mut CoverageGate,
+) {
+    let Some(template) = pack.and_then(|p| p.buff_templates.get(buff_id)) else {
+        return;
+    };
+    let source = format!("tactician_aura:{buff_id}");
+    let aura_mult = (1.0 + aura_eff / 100.0).max(0.0);
+    for (stat_id, raw_val) in &template.stats {
+        let scaled = (f64::from(*raw_val) * aura_mult).trunc();
+        inject_template_stat(
+            registry,
+            mods,
+            extra_conds,
+            gate,
+            &source,
+            stat_id,
+            scaled,
+            &[],
+            None,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub(super) fn stage2_actor_inputs(
     build: &BuildSpec,
     resolved: &mut ResolvedBuild,
+    registry: &crate::BindingRegistry,
     pack: Option<&crate::GamePack>,
+    flasks: &[super::flasks::Equipped<'_>],
     ctx: TagMask,
     init_snap: &StatSnapshot,
     buffs: &[buffs::BuffInput],
+    aura_eff: f64,
 ) -> ActorInputs {
     let mut router = ActorRouter::new(build, pack, std::mem::take(&mut resolved.coverage_gate));
     {
@@ -1994,6 +2271,27 @@ pub(super) fn stage2_actor_inputs(
     if let Some((_, grants)) = archon_grants {
         inject_archon_grants(&mut router.mods, grants);
     }
+    if let Some(buff_id) = router.tactician_buff.as_deref() {
+        inject_tactician_aura(
+            buff_id,
+            aura_eff,
+            pack,
+            registry,
+            &mut router.mods,
+            &mut resolved.buff_conds,
+            &mut resolved.coverage_gate,
+        );
+    }
+    let has_charm_buff = inject_charm_buffs(
+        build,
+        pack,
+        registry,
+        flasks,
+        resolved.charm_slots,
+        &mut router.mods,
+        &mut resolved.buff_conds,
+        &mut resolved.coverage_gate,
+    );
     buffs::inject_actor_buffs(
         &mut router.mods,
         init_snap,
@@ -2016,6 +2314,7 @@ pub(super) fn stage2_actor_inputs(
         attack_base,
         settled_squire_weapons,
         archon_duration,
+        has_charm_buff,
         mods: router.mods,
     }
 }

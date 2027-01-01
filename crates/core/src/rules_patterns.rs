@@ -36,7 +36,7 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
         id,
         // Data boundary: locked game-pack.json carries only primary quality stats, not alternate Thaumaturgy quality rows.
         "ascendancy_gemling_enable_thaumaturgy_quality_stats"
-        // Requires character-wide gem attribute-requirement weighting and unextracted Thaumaturgical Dynamism buff parameters.
+        // Requires character-wide socketed gem attribute-requirement weighting for random charge selection.
         | "ascendancy_gemling_charge_generator_buff_display"
         // Reflected self-curses feed enemy-style debuff formulas back onto player stats with live uptime and self-curse effect.
         | "curses_reflected_to_self"

@@ -5886,3 +5886,517 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
         1.,
     );
 }
+
+#[test]
+fn rev9_charm_active_buffs_slot_cap_dedup_effect_scaling_and_immunities() {
+    let pack = load_pack();
+    let ruby = "Metadata/Items/Flasks/FourCharm8";
+    let sapphire = "Metadata/Items/Flasks/FourCharm9";
+    let topaz = "Metadata/Items/Flasks/FourCharm10";
+    let amethyst = "Metadata/Items/Flasks/FourCharm11";
+    let golden = "Metadata/Items/Flasks/FourCharm12";
+    let thawing = "Metadata/Items/Flasks/FourCharm1";
+    let stone = "Metadata/Items/Flasks/FourCharm6";
+    let silver = "Metadata/Items/Flasks/FourCharm7";
+    let cleansing = "Metadata/Items/Flasks/FourCharm13";
+
+    // 1. Fail-closed when CharmActive is off, while surfacing CharmActive in relevant_conditions.
+    let mut b = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![
+            (SlotKind::Charm, ruby.into()),
+            (SlotKind::Charm, amethyst.into()),
+        ],
+        packets: vec![
+            passive_pkt("slots", &[("num_charm_slots", 3.)]),
+            charm_pkt("c1", ruby, 1, "local_flask_use_on_fire_damage_taken"),
+            charm_pkt("c2", amethyst, 2, "local_flask_use_on_chaos_damage_taken"),
+        ],
+        ..Default::default()
+    };
+    let res_metrics = [
+        FireRes,
+        ColdRes,
+        LightningRes,
+        ChaosRes,
+        CurseEffectOnSelf,
+        SelfImmunityCount,
+    ];
+    let r_off = checked(eval_pack(&pack, b.clone(), &res_metrics));
+    approx(r_off.metrics[&FireRes], 0.);
+    approx(r_off.metrics[&ChaosRes], 0.);
+    assert!(
+        r_off
+            .relevant_conditions
+            .contains(&ConditionKey::CharmActive)
+    );
+
+    // 2. Activating CharmActive grants Ruby (+25% Fire) and Amethyst (+18% Chaos).
+    activate(&mut b, ConditionKey::CharmActive);
+    let r_on = checked(eval_pack(&pack, b.clone(), &res_metrics));
+    approx(r_on.metrics[&FireRes], 25.);
+    approx(r_on.metrics[&ChaosRes], 18.);
+
+    // 3. Charm effect scaling (charm_effect_+% + per empty charm slot) truncates per PoE2 rules.
+    // 3 slots - 2 equipped = 1 empty slot (+10%) + 15% flat = +25% charm effect -> 1.25x:
+    // Ruby: floor(25 * 1.25) = 31; Amethyst: floor(18 * 1.25) = 22.
+    let mut scaled = b.clone();
+    scaled.packets.push(passive_pkt(
+        "charm_eff",
+        &[
+            ("charm_effect_+%", 15.),
+            ("charm_effect_+%_per_empty_charm_slot", 10.),
+        ],
+    ));
+    let r_scaled = checked(eval_pack(&pack, scaled, &res_metrics));
+    approx(r_scaled.metrics[&FireRes], 31.);
+    approx(r_scaled.metrics[&ChaosRes], 22.);
+
+    // 4. Duplicate identical bases do NOT stack, and still consume charm slot capacity.
+    // 2 slots with [Ruby@1, Ruby@2, Amethyst@3]: Amethyst@3 is outside cap=2, Ruby applies once.
+    let mut dup = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![
+            (SlotKind::Charm, amethyst.into()),
+            (SlotKind::Charm, ruby.into()),
+            (SlotKind::Charm, ruby.into()),
+        ],
+        packets: vec![
+            passive_pkt("slots", &[("num_charm_slots", 2.)]),
+            charm_pkt("c3", amethyst, 3, "local_flask_use_on_chaos_damage_taken"),
+            charm_pkt("c1", ruby, 1, "local_flask_use_on_fire_damage_taken"),
+            charm_pkt("c2", ruby, 2, "local_flask_use_on_fire_damage_taken"),
+        ],
+        ..Default::default()
+    };
+    activate(&mut dup, ConditionKey::CharmActive);
+    let r_dup = checked(eval_pack(&pack, dup, &res_metrics));
+    approx(r_dup.metrics[&FireRes], 25.);
+    approx(r_dup.metrics[&ChaosRes], 0.);
+
+    // 5. Slot gaps (Charm 2 + Charm 3 with cap=2) both activate cleanly.
+    let mut gap = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![
+            (SlotKind::Charm, sapphire.into()),
+            (SlotKind::Charm, topaz.into()),
+        ],
+        packets: vec![
+            passive_pkt("slots", &[("num_charm_slots", 2.)]),
+            charm_pkt("c2", sapphire, 2, "local_flask_use_on_cold_damage_taken"),
+            charm_pkt("c3", topaz, 3, "local_flask_use_on_lightning_damage_taken"),
+        ],
+        ..Default::default()
+    };
+    activate(&mut gap, ConditionKey::CharmActive);
+    let r_gap = checked(eval_pack(&pack, gap, &res_metrics));
+    approx(r_gap.metrics[&ColdRes], 25.);
+    approx(r_gap.metrics[&LightningRes], 25.);
+
+    // 6. Zero charm slots (no belt) grants 0 buffs and omits CharmActive from relevant_conditions.
+    let mut no_slots = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![(SlotKind::Charm, ruby.into())],
+        packets: vec![charm_pkt(
+            "c1",
+            ruby,
+            1,
+            "local_flask_use_on_fire_damage_taken",
+        )],
+        ..Default::default()
+    };
+    activate(&mut no_slots, ConditionKey::CharmActive);
+    let r_no_slots = checked(eval_pack(&pack, no_slots, &res_metrics));
+    approx(r_no_slots.metrics[&FireRes], 0.);
+    assert!(
+        !r_no_slots
+            .relevant_conditions
+            .contains(&ConditionKey::CharmActive)
+    );
+
+    // 7. CannotUseCharms (Pragmatism / Oasis) suppresses active charm buffs and relevant toggle.
+    let mut pragmatism = b.clone();
+    add_stat(&mut pragmatism, "pragmatism", "cannot_use_charms", 1.);
+    let r_prag = checked(eval_pack(&pack, pragmatism, &res_metrics));
+    approx(r_prag.metrics[&FireRes], 0.);
+    approx(r_prag.metrics[&ChaosRes], 0.);
+    assert!(
+        !r_prag
+            .relevant_conditions
+            .contains(&ConditionKey::CharmActive)
+    );
+
+    // 8. Golden Charm (rarity-only NoCombatEffect) does not spuriously surface CharmActive.
+    let golden_only = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![(SlotKind::Charm, golden.into())],
+        packets: vec![
+            passive_pkt("slots", &[("num_charm_slots", 1.)]),
+            charm_pkt(
+                "c1",
+                golden,
+                1,
+                "local_flask_use_on_killing_rare_or_unique_enemy",
+            ),
+        ],
+        ..Default::default()
+    };
+    let r_gold = checked(eval_pack(&pack, golden_only, &res_metrics));
+    assert!(
+        !r_gold
+            .relevant_conditions
+            .contains(&ConditionKey::CharmActive)
+    );
+
+    // 9. Immunity charms: Thawing (freeze), Stone (light+heavy stun), Silver (slow), Cleansing (curse).
+    // Binary immunities and -100% slow potency must NOT scale numerically with charm_effect_+%.
+    let mut imm = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![
+            (SlotKind::Charm, thawing.into()),
+            (SlotKind::Charm, stone.into()),
+            (SlotKind::Charm, silver.into()),
+            (SlotKind::Charm, cleansing.into()),
+        ],
+        packets: vec![
+            passive_pkt(
+                "slots",
+                &[("num_charm_slots", 4.), ("charm_effect_+%", 50.)],
+            ),
+            charm_pkt("c1", thawing, 1, "local_flask_use_on_affected_by_freeze"),
+            charm_pkt("c2", stone, 2, "local_flask_use_on_stunned"),
+            charm_pkt("c3", silver, 3, "local_flask_use_on_affected_by_slow"),
+            charm_pkt("c4", cleansing, 4, "local_charm_trigger_when_cursed"),
+        ],
+        ..Default::default()
+    };
+    let r_imm_off = checked(eval_pack(&pack, imm.clone(), &res_metrics));
+    approx(r_imm_off.metrics[&SelfImmunityCount], 0.);
+    approx(r_imm_off.metrics[&CurseEffectOnSelf], 100.);
+    assert!(!r_imm_off.self_effects.contains_key("stun"));
+
+    activate(&mut imm, ConditionKey::CharmActive);
+    let r_imm_on = checked(eval_pack(&pack, imm, &res_metrics));
+    approx(r_imm_on.metrics[&SelfImmunityCount], 1.);
+    approx(r_imm_on.metrics[&CurseEffectOnSelf], 0.);
+    approx(r_imm_on.self_effects["stun"]["light_stun_chance_mult"], 0.);
+    approx(r_imm_on.self_effects["stun"]["heavy_stun_immune"], 1.);
+    approx(r_imm_on.self_effects["slow"]["effect_mult"], 0.);
+
+    // 10. Ambiguous duplicate unslotted charms consume slots and fail closed without granting buffs.
+    let mut ambig = BuildSpec {
+        base_life: 1000.,
+        skip_base_implicits: true,
+        equipped_bases: vec![
+            (SlotKind::Charm, ruby.into()),
+            (SlotKind::Charm, ruby.into()),
+            (SlotKind::Charm, amethyst.into()),
+        ],
+        packets: vec![passive_pkt("slots", &[("num_charm_slots", 2.)])],
+        ..Default::default()
+    };
+    activate(&mut ambig, ConditionKey::CharmActive);
+    let r_ambig = eval_pack(&pack, ambig, &res_metrics);
+    assert_reason(&r_ambig, "ambiguous_flask_base");
+    approx(r_ambig.metrics[&FireRes], 0.);
+    approx(r_ambig.metrics[&ChaosRes], 0.);
+}
+
+#[test]
+fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
+    let pack = load_pack();
+
+    // 1. Artillery Ballista + Strategic Embankments (node 4086): +20% inc skill speed,
+    // scaled by aura_effect_+% with PoE2 integer truncation.
+    let bow = pobr_core::WeaponSpec {
+        slot: SlotKind::WeaponMain,
+        base_phys_min: 100.,
+        base_phys_max: 100.,
+        base_aps: 1.0,
+        base_crit_pct: 5.,
+        ..Default::default()
+    };
+    let mk_totem = |skill: &str, with_node: bool, aura_eff: f64| {
+        let mut b = BuildSpec {
+            base_life: 1000.,
+            weapons: vec![bow.clone()],
+            skill_level: Some((skill.into(), 20)),
+            ..Default::default()
+        };
+        if with_node {
+            b.allocated_passives.push(4086);
+        }
+        if aura_eff != 0. {
+            add_stat(&mut b, "aura_eff", "aura_effect_+%", aura_eff);
+        }
+        b
+    };
+
+    let base_art = eval_pack(
+        &pack,
+        mk_totem("ArtilleryBallistaPlayer", false, 0.),
+        &[CombinedAps],
+    );
+    let aura_art = eval_pack(
+        &pack,
+        mk_totem("ArtilleryBallistaPlayer", true, 0.),
+        &[CombinedAps],
+    );
+    let scaled_art = eval_pack(
+        &pack,
+        mk_totem("ArtilleryBallistaPlayer", true, 25.),
+        &[CombinedAps],
+    );
+    assert_eq!(
+        aura_art.coverage_gate.unsupported,
+        base_art.coverage_gate.unsupported
+    );
+    assert_eq!(
+        scaled_art.coverage_gate.unsupported,
+        base_art.coverage_gate.unsupported
+    );
+    approx(
+        aura_art.metrics[&CombinedAps] / base_art.metrics[&CombinedAps],
+        1.20,
+    );
+    approx(
+        scaled_art.metrics[&CombinedAps] / base_art.metrics[&CombinedAps],
+        1.25,
+    );
+
+    // 2. Siege Ballista (granted projectile sub-skill): +25% MORE damage ONLY when
+    // EnemyImmobilised, surfacing EnemyImmobilised, and scaling with aura_effect_+%.
+    let mk_siege_hit = |with_node: bool, aura_eff: f64| {
+        mk_totem("SiegeBallistaProjectilePlayer", with_node, aura_eff)
+    };
+    let siege_off = eval_pack(&pack, mk_siege_hit(true, 0.), &[MainHandAvgHit]);
+    let siege_base = eval_pack(&pack, mk_siege_hit(false, 0.), &[MainHandAvgHit]);
+    assert_eq!(
+        siege_off.coverage_gate.unsupported,
+        siege_base.coverage_gate.unsupported
+    );
+    assert!(siege_base.metrics[&MainHandAvgHit] > 0.);
+    approx(
+        siege_off.metrics[&MainHandAvgHit],
+        siege_base.metrics[&MainHandAvgHit],
+    );
+    assert!(
+        siege_off
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyImmobilised)
+    );
+    let mut siege_immob = mk_siege_hit(true, 20.);
+    activate(&mut siege_immob, ConditionKey::EnemyImmobilised);
+    let r_siege_immob = eval_pack(&pack, siege_immob, &[MainHandAvgHit]);
+    assert_eq!(
+        r_siege_immob.coverage_gate.unsupported,
+        siege_base.coverage_gate.unsupported
+    );
+    // floor(25 * 1.2) = 30% MORE damage.
+    approx(
+        r_siege_immob.metrics[&MainHandAvgHit] / siege_base.metrics[&MainHandAvgHit],
+        1.30,
+    );
+
+    // 3. Shockwave Totem (+30% AoE), Ancestral Warrior Totem (+40% Glory Gen),
+    // Dark Effigy (+40% DoT), Meta Mortar Cannon (+25% gain as Fire), and
+    // Spell Totem (+50% Crit Chance) all bind and execute cleanly with zero new unsupported stats.
+    for skill in [
+        "ShockwaveTotemPlayer",
+        "ShockwaveTotemQuakePlayer",
+        "DarkEffigyPlayer",
+        "DarkEffigyProjectilePlayer",
+        "AncestralWarriorTotemPlayer",
+        "MetaMortarCannonPlayer",
+        "SummonMetaTotemSpellTotemPlayer",
+    ] {
+        let base = eval_pack(&pack, mk_totem(skill, false, 0.), &[MainHandAvgHit]);
+        let with_aura = eval_pack(&pack, mk_totem(skill, true, 20.), &[MainHandAvgHit]);
+        assert_eq!(
+            with_aura.coverage_gate.unsupported, base.coverage_gate.unsupported,
+            "{skill} embankment aura introduced unsupported entries"
+        );
+    }
+
+    // 4. Shared aura_effect_+% coexists cleanly with an active Banner buff (WarBannerPlayer)
+    // and still scales ArtilleryBallistaProjectilePlayer's Embankment Aura (+25% at +25% aura_effect).
+    let mut with_banner_base = mk_totem("ArtilleryBallistaProjectilePlayer", false, 25.);
+    with_banner_base
+        .active_buffs
+        .push(("WarBannerPlayer".into(), 20));
+    let mut with_banner_aura = with_banner_base.clone();
+    with_banner_aura.allocated_passives.push(4086);
+    let r_bb = eval_pack(&pack, with_banner_base, &[CombinedAps]);
+    let r_ba = eval_pack(&pack, with_banner_aura, &[CombinedAps]);
+    assert_eq!(
+        r_ba.coverage_gate.unsupported,
+        r_bb.coverage_gate.unsupported
+    );
+    approx(
+        r_ba.metrics[&CombinedAps] / r_bb.metrics[&CombinedAps],
+        1.25,
+    );
+
+    // 5. ShockwaveTotemQuakePlayer gains +30% inc AoE (+36% with +20% aura_effect).
+    let r_sq_base = eval_pack(
+        &pack,
+        mk_totem("ShockwaveTotemQuakePlayer", false, 0.),
+        &[AreaOfEffect],
+    );
+    let r_sq_aura = eval_pack(
+        &pack,
+        mk_totem("ShockwaveTotemQuakePlayer", true, 20.),
+        &[AreaOfEffect],
+    );
+    approx(
+        r_sq_aura.metrics[&AreaOfEffect] / r_sq_base.metrics[&AreaOfEffect],
+        1.36,
+    );
+
+    // 6. Non-totem skill with node 4086 marks Strategic Embankments inactive cleanly,
+    // and leaves aura_effect_+% fail-closed when no aura or active totem is present;
+    // pack=None also fails closed.
+    let mut spark_plain = BuildSpec {
+        base_life: 1000.,
+        skill_level: Some(("SparkPlayer".into(), 20)),
+        allocated_passives: vec![4086],
+        ..Default::default()
+    };
+    let r_inactive = checked(eval_pack(&pack, spark_plain.clone(), &[MainHandAvgHit]));
+    assert!(
+        r_inactive
+            .coverage_gate
+            .inactive
+            .iter()
+            .any(|e| e.stat_id == "tactician_grants_aura_to_deployed_totems"
+                && e.reason == "no_active_totem")
+    );
+    add_stat(&mut spark_plain, "unused_aura", "aura_effect_+%", 20.);
+    let r_unused_aura = eval_pack(&pack, spark_plain, &[MainHandAvgHit]);
+    common::assert_rejected_stat(&r_unused_aura, "unexecuted_mod_key", "aura_effect_+%");
+    let r_no_pack = eval_build(
+        passive_build(
+            "bad_tac",
+            &[("tactician_grants_aura_to_deployed_totems", 1.)],
+        ),
+        &[MaxLife],
+    );
+    common::assert_rejected_stat(
+        &r_no_pack,
+        "unexecuted_mod_key",
+        "tactician_grants_aura_to_deployed_totems",
+    );
+
+    // 6. Real rev-9 game-pack consistency guard:
+    // - All 13 charms carry non-empty flask_buff_stats and every stat binds cleanly.
+    // - All 7 Tactician totem skills link to valid buff_templates.
+    // - Hardcoded named-buff constants in pobr-core match official rev-9 buff_templates.
+    let charm_bases: Vec<_> = pack
+        .base_items
+        .iter()
+        .filter(|b| !b.flask_buff_stats.is_empty())
+        .collect();
+    assert_eq!(charm_bases.len(), 13);
+    let tactician_skills: Vec<_> = pack
+        .skill_sets
+        .iter()
+        .filter(|s| s.is_primary && !s.is_support && s.tactician_buff.is_some())
+        .collect();
+    assert!(tactician_skills.len() >= 7);
+    for ss in tactician_skills {
+        let tid = ss.tactician_buff.as_deref().unwrap();
+        let tmpl = pack
+            .buff_templates
+            .get(tid)
+            .unwrap_or_else(|| panic!("missing tactician buff template {tid}"));
+        assert!(!tmpl.stats.is_empty(), "empty tactician template {tid}");
+    }
+    let check_tmpl = |id: &str, expected: &[(&str, i32)]| {
+        let tmpl = pack
+            .buff_templates
+            .get(id)
+            .unwrap_or_else(|| panic!("missing buff template {id}"));
+        for &(stat, val) in expected {
+            assert_eq!(
+                tmpl.stats.get(stat).copied(),
+                Some(val),
+                "buff_template {id}.{stat} drifted"
+            );
+        }
+    };
+    check_tmpl(
+        "DeadeyeTailwind",
+        &[
+            ("skill_speed_+%", 2),
+            ("base_movement_velocity_+%", 1),
+            ("evasion_rating_+%", 10),
+        ],
+    );
+    check_tmpl(
+        "BloodthirstyGladiator",
+        &[
+            ("faster_bleed_%", 10),
+            ("physical_damage_reduction_rating_+%", 30),
+        ],
+    );
+    check_tmpl(
+        "SkilledGladiator",
+        &[("skill_speed_+%", 10), ("evasion_rating_+%", 30)],
+    );
+    check_tmpl(
+        "GladiatorsProwess",
+        &[
+            ("skill_speed_+%", 15),
+            ("faster_bleed_%", 15),
+            ("evasion_and_physical_damage_reduction_rating_+%", 30),
+        ],
+    );
+    check_tmpl(
+        "PuppetMaster",
+        &[
+            ("minion_commanded_skill_damage_+%", 10),
+            ("command_skill_cast_speed_+%", 5),
+            (
+                "movement_speed_penalty_+%_while_performing_command_skill",
+                -3,
+            ),
+            ("minion_movement_speed_+%", 2),
+            ("minion_skill_speed_+%", 3),
+        ],
+    );
+    check_tmpl(
+        "Executioner",
+        &[
+            ("base_culling_strike_threshold_+%", 100),
+            ("damage_vs_enemies_on_low_life_+%", 100),
+        ],
+    );
+    check_tmpl(
+        "OverflowingChalice",
+        &[
+            (
+                "generate_x_charges_for_life_and_mana_flasks_per_minute",
+                120,
+            ),
+            ("flask_life_and_mana_to_recover_+%", 30),
+        ],
+    );
+    check_tmpl(
+        "DaressosDance",
+        &[
+            ("base_deflection_rating_%_of_evasion_rating", 10),
+            ("skill_speed_+%", 2),
+        ],
+    );
+    check_tmpl("FearIncarnate", &[("base_culling_strike_threshold_+%", 10)]);
+    check_tmpl(
+        "BonesBuff",
+        &[("bones_buff_spell_physical_damage_+%_final", 10)],
+    );
+}

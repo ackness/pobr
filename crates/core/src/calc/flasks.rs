@@ -325,7 +325,7 @@ struct Rolls {
 }
 
 pub(super) struct Equipped<'a> {
-    index: usize,
+    pub(super) index: usize,
     pub(super) id: &'a str,
     pub(super) slot: SlotKind,
     pub(super) charm: Option<CharmSource>,

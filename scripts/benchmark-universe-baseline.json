@@ -32,9 +32,9 @@
     }
   },
   "data": {
-    "facts_sha256": "77eb8e298293d8b25d1036cd2d78702bd1de42be95edd1a8c9309d0680e56f8b",
+    "facts_sha256": "86364893a581a5f1bca71d3fce73dae78d64767f23d160883686263c72a39821",
     "game_patch": "1.0.1.2.2",
-    "tag": "data/1.0.1.2.2-8"
+    "tag": "data/1.0.1.2.2-9"
   },
   "domains": {
     "active_skills": {
@@ -52,16 +52,16 @@
     },
     "passives": {
       "max_excluded": 39,
-      "max_unobserved_on_rigs": 602,
-      "max_unsupported": 407,
-      "min_complete": 4418,
-      "min_modeled_observable": 3194
+      "max_unobserved_on_rigs": 601,
+      "max_unsupported": 406,
+      "min_complete": 4419,
+      "min_modeled_observable": 3195
     },
     "socket_grants": {
       "max_excluded": 12,
       "max_unsupported": 125,
       "min_complete": 404,
-      "min_modeled_observable": 338
+      "min_modeled_observable": 339
     },
     "supports": {
       "max_excluded": 47,

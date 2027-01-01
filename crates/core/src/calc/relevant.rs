@@ -206,6 +206,9 @@ pub(super) fn record_tag(tag: &ModTag, conds: &mut BTreeSet<C>, vars: &mut BTree
                 vars.insert(V::MinionsInPresence);
                 conds.insert(C::CompanionInPresence);
             }
+            StatRef::CharmEffect => {
+                conds.insert(C::CharmActive);
+            }
             _ => {}
         },
         _ => {}
@@ -502,6 +505,9 @@ impl StageOutputs {
             && player.mult(ModKey::BuffEffect, TagMask::SHAPESHIFT) > 0.
         {
             conds.insert(C::Sprinting);
+        }
+        if self.actors.has_charm_buff && !player.flag(FlagId::CannotUseCharms, TagMask::NONE) {
+            conds.insert(C::CharmActive);
         }
         if self.skill_use.contains_key("archon_duration_seconds") {
             conds.insert(C::ArchonActive);

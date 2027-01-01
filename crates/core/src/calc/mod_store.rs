@@ -62,6 +62,7 @@ pub(crate) struct StatSnapshot {
     pub boots_gloves_helmet_req_str: f64,
     pub empty_charm_slots: f64,
     pub equipped_charms: f64,
+    pub charm_effect: f64,
     pub indomitable_will: bool,
     pub surrounded_offset: f64,
     pub dual_wielding: bool,
@@ -422,6 +423,7 @@ impl StatSnapshot {
             S::DetonationTime => self.detonation_time,
             S::EmptyCharmSlots => self.empty_charm_slots,
             S::EquippedCharms => self.equipped_charms,
+            S::CharmEffect => self.charm_effect,
         }
     }
 

@@ -11,6 +11,7 @@ const WITHER_LIMIT: f64 = 10.;
 pub(crate) const CRITICAL_WEAKNESS_LIMIT: f64 = 10.;
 
 mod actors;
+pub(crate) use actors::active_tactician_totem_buff;
 mod ailments;
 pub(crate) mod buffs;
 mod charges;
@@ -1359,8 +1360,17 @@ pub(crate) fn evaluate_pipeline(
         })
         .count();
     initial.empty_charm_slots = (resolved.charm_slots.clamp(0., 6.) - occupied as f64).max(0.);
-    let actors =
-        actors::stage2_actor_inputs(build, &mut resolved, pack, ctx, &initial, &skills.buffs);
+    let actors = actors::stage2_actor_inputs(
+        build,
+        &mut resolved,
+        registry,
+        pack,
+        &flasks,
+        ctx,
+        &initial,
+        &skills.buffs,
+        skills.aura_eff,
+    );
     if let Some(hand) = actors
         .settled_weapons
         .iter()

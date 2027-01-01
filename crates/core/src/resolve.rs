@@ -860,6 +860,7 @@ struct ResolveCtx<'a> {
 #[derive(Default)]
 pub(crate) struct SkillInputs {
     pub buffs: Vec<BuffInput>,
+    pub aura_eff: f64,
     pub reservations: Vec<Option<reservation::LifeReservation>>,
     pub other_companions: usize,
     pub active_companion: Option<(f64, f64)>,
@@ -1147,8 +1148,10 @@ pub(crate) fn resolve_build_with_pack(
         .filter(|s| is_single_companion(s))
         .map(|_| ctx.companion_share);
     let other_companions = other_companions.len();
+    let (buffs, aura_eff) = ctx.resolve_active_buffs(gems, &mut global_supports);
     SkillInputs {
-        buffs: ctx.resolve_active_buffs(gems, &mut global_supports),
+        buffs,
+        aura_eff,
         reservations,
         other_companions,
         active_companion,
@@ -3963,7 +3966,7 @@ impl<'a> ResolveCtx<'a> {
         &mut self,
         mut gems: gems::Bonuses<'a>,
         global_supports: &mut BTreeMap<&'a str, Option<&'a str>>,
-    ) -> Vec<BuffInput> {
+    ) -> (Vec<BuffInput>, f64) {
         use crate::rules::{ConditionKey as C, ScenarioVar as V};
         // Consume banner effect modifiers even when no banner buff is active.
         let [
@@ -3981,6 +3984,21 @@ impl<'a> ResolveCtx<'a> {
             "base_banner_resist_all_elements_%_to_apply",
             "base_banner_life_regeneration_rate_per_minute_%_to_apply",
         ]);
+        let pack = self.pack;
+        let has_tactician_aura =
+            crate::calc::active_tactician_totem_buff(self.out, pack).is_some_and(|id| {
+                pack.buff_templates
+                    .get(id)
+                    .is_some_and(|t| !t.stats.is_empty())
+            }) && self.out.packets.iter().any(|p| {
+                self.out
+                    .packet_targets
+                    .get(&p.instance_id.0)
+                    .is_none_or(|&m| m & (PKT_SKILL_SRC | crate::calc::PKT_MINION) == 0)
+                    && p.slots.iter().any(|s| {
+                        s.stat_id == "tactician_grants_aura_to_deployed_totems" && s.value == 1.
+                    })
+            });
         let mut buffs = Vec::new();
         let detached_main_refractive = self.take_main_banner_refractive(global_supports);
         if self.out.active_buffs.is_empty()
@@ -3990,9 +4008,13 @@ impl<'a> ResolveCtx<'a> {
             && detached_main_refractive.is_empty()
         {
             self.strip_sum("curse_effect_+%");
-            return buffs;
+            let aura_eff = if has_tactician_aura {
+                self.strip_sum("aura_effect_+%")
+            } else {
+                0.0
+            };
+            return (buffs, aura_eff);
         }
-        let pack = self.pack;
         let banner_planted = self.out.scenario.conditions.contains(&C::BannerPlanted);
         let mut links = self.buff_links();
         self.apply_meta_supports(&mut gems, &links);
@@ -4022,6 +4044,7 @@ impl<'a> ResolveCtx<'a> {
         };
         let aura_eff = if has_any(self.out, "Aura")
             || has_any(self.out, "Banner")
+            || has_tactician_aura
             || self
                 .out
                 .active_buffs
@@ -4614,7 +4637,7 @@ impl<'a> ResolveCtx<'a> {
             }
         }
         refractive.emit(self);
-        buffs
+        (buffs, aura_eff)
     }
 
     fn resolve_monster_level(&mut self, level: u16) {
