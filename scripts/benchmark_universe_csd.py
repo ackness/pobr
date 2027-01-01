@@ -7,6 +7,10 @@ import re
 LOCALES = ("en", "zh-CN", "zh-TW")
 PLACEHOLDER_RE = re.compile(r"\{(\d*)(?::([^}]*))?\}")
 DEFENCE_KEYS = ("armour", "evasion", "energy_shield", "physical_damage_reduction", "block", "ward")
+HISTORIC_OVERRIDE_STATS = frozenset({
+    "local_historic_jewel_override_1_conquored_notable_to_passive_hash_1",
+    "local_historic_jewel_override_1_conquored_notable_to_passive_hash_2",
+})
 
 
 def strip_poe_brackets(text):
@@ -99,7 +103,7 @@ def infer_csd_slot(expected, local_map):
     return "weapon_main" if any_local else "jewellery"
 
 
-def render_csd_branch(ids, branch, local_map, spec_gem):
+def render_csd_branch(ids, branch, local_map, spec_gem, historic_notable=None):
     """Render one CSD branch to concrete clipboard text and expected (stat_id, native_value) pairs."""
     tpl = branch["template"]
     conds = branch.get("conditions", [])
@@ -109,6 +113,9 @@ def render_csd_branch(ids, branch, local_map, spec_gem):
     for i, sid in enumerate(ids):
         if sid == "unique_jewel_specific_skill_level_+_skill_id":
             natives.append(float(spec_key))
+            continue
+        if historic_notable is not None and sid in HISTORIC_OVERRIDE_STATS:
+            natives.append(float(historic_notable[0]))
             continue
         cond = conds[i] if i < len(conds) else "#"
         unit = units[i] if i < len(units) else (1.0, 0.0)
@@ -130,6 +137,8 @@ def render_csd_branch(ids, branch, local_map, spec_gem):
         used.add(idx)
         if ids[idx] == "unique_jewel_specific_skill_level_+_skill_id":
             return spec_name
+        if historic_notable is not None and ids[idx] in HISTORIC_OVERRIDE_STATS:
+            return historic_notable[1]
         scale, offset = units[idx] if idx < len(units) else (1.0, 0.0)
         if scale == 0.0:
             bad[0] = True
@@ -196,12 +205,23 @@ def audit_csd(cli, pack, locales, local_map, reachable_stats):
     """Full 3-locale CSD round-trip fuzzer separating DNT-UNUSED and player-reachable subsets."""
     spec_gem_key, spec_gem_id = next(iter(pack["specific_gems"].items()))
     base_name_fallback = next(b["name"] for b in pack["base_items"] if b["id"] == spec_gem_id)
+    historic_passives = [
+        p for p in pack.get("passives", [])
+        if p.get("is_notable") and p.get("id", "").startswith("AbyssJewelHistoricOverrideNotable_") and p.get("name")
+    ]
     per_locale = {}
     rec_outcomes_by_lang = {}
 
     for lang in LOCALES:
         lp = locales[lang]
         spec_name = lp.get("base_items", {}).get(spec_gem_id) or base_name_fallback
+        lp_passives = lp.get("passives", {})
+        name_counts = Counter(lp_passives.get(p["id"]) or p["name"] for p in historic_passives)
+        historic_notable = next(
+            ((p["graph_id"], lp_passives.get(p["id"]) or p["name"])
+             for p in historic_passives if name_counts[lp_passives.get(p["id"]) or p["name"]] == 1),
+            None,
+        )
         counts_all, counts_player = Counter(), Counter()
         dnt_unused = unbalanced_brackets = 0
         double_newline_raw_ok = double_newline_compact_ok = double_newline_total = 0
@@ -224,7 +244,9 @@ def audit_csd(cli, pack, locales, local_map, reachable_stats):
                     continue
                 if tpl.count("[") != tpl.count("]"):
                     unbalanced_brackets += 1
-                rendered = render_csd_branch(ids, br, local_map, (spec_gem_key, spec_name))
+                rendered = render_csd_branch(
+                    ids, br, local_map, (spec_gem_key, spec_name), historic_notable=historic_notable
+                )
                 if rendered is None:
                     counts_all["skipped_render"] += 1
                     continue

@@ -138,6 +138,7 @@ function applyWeaponSwitch(
     );
     build = syncSkillGroups(
       build, stage.skillGroups, changed, catalog, targetSet, prevOrder, stage.suppressedBuffs,
+      stage.activeSkillGroupId,
     );
     build = syncDetachedMeta(build, stage.skillGroups, stage.activeSkillGroupId, catalog);
     buffOrder = recordBuffOrder(prevOrder, build.active_buffs, stage.skillGroups);

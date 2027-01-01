@@ -3654,7 +3654,7 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
     let decoder = common::load_decoder();
     let import_xml = |inputs: &str| {
         let xml = format!(
-            r#"<PathOfBuilding2><Build level="90" className="Druid"/><Config activeConfigSet="1"><ConfigSet id="1">{inputs}</ConfigSet></Config></PathOfBuilding2>"#
+            r#"<PathOfBuilding2><Build targetVersion="0_1" level="90" className="Druid"/><Config activeConfigSet="1"><ConfigSet id="1">{inputs}</ConfigSet></Config></PathOfBuilding2>"#
         );
         let code = pobr_core::build_export::encode_pob_xml(&xml).expect("encode xml");
         import_build_code(&code, Some(&pack), Some(decoder))
@@ -3735,6 +3735,11 @@ fn pob_config_decodes_recent_elemental_hits_and_current_life_percentage() {
     assert!(ok.scenario.conditions.contains(&HitByFireRecently));
     assert!(!ok.scenario.conditions.contains(&HitByColdRecently));
     assert!(ok.scenario.conditions.contains(&HitByLightningRecently));
+    assert!(
+        !ok.scenario
+            .conditions
+            .contains(&ConditionKey::NotHitRecently)
+    );
     approx(ok.scenario.vars[&MissingLifePct], 27.5);
 
     // Boundary combinations matching Low Life (<= 35%) and Full Life (== 100%).
@@ -5370,4 +5375,128 @@ fn charm_life_and_spectrum_bonuses_scale_converted_spirit() {
     let report = pack_eval(pools, &[MaxLife, Spirit]);
     approx(report.metrics[&MaxLife], 1138. * 1.37);
     approx(report.metrics[&Spirit], 162. * 1.06);
+}
+
+#[test]
+fn shapeshift_inherent_form_bonuses_and_effect_scaling() {
+    use pobr_core::MetricId::{
+        AilmentThreshold, Armour, ChaosMaxHit, EsRechargeDelay, FireMaxHit, MovementSpeed,
+        StunThreshold,
+    };
+    let make = |skill_id: &str| {
+        let mut b = BuildSpec {
+            level: 90,
+            class_name: "Druid".into(),
+            base_life: 1000.,
+            base_es: 500.,
+            base_armour: 1000.,
+            skill_level: Some((skill_id.into(), 20)),
+            ..Default::default()
+        };
+        b.scenario.base_resistance_penalty = 0.;
+        b.scenario.enemy_hit_damage = Some([0., 1000., 0., 0., 1000.]);
+        b
+    };
+
+    // Negative case: non-shapeshift skill receives zero form bonuses.
+    let human = pack_eval(
+        make("ArcPlayer"),
+        &[
+            MovementSpeed,
+            Armour,
+            EsRechargeDelay,
+            StunThreshold,
+            AilmentThreshold,
+            FireMaxHit,
+            ChaosMaxHit,
+        ],
+    );
+    // Druid base Strength (11) adds +22 life -> 1022 threshold life.
+    let life = 1022.;
+    approx(human.metrics[&MovementSpeed], 100.);
+    approx(human.metrics[&Armour], 1000.);
+    approx(human.metrics[&EsRechargeDelay], 4.0);
+    approx(human.metrics[&StunThreshold], life);
+    approx(human.metrics[&AilmentThreshold], life * 0.5);
+
+    // Wolf form: +30% increased Movement Speed when not Sprinting; drops while Sprinting,
+    // and exposes `ConditionKey::Sprinting` in `relevant_conditions`.
+    let wolf = pack_eval(make("WolfShredPlayer"), &[MovementSpeed, Armour]);
+    approx(wolf.metrics[&MovementSpeed], 130.);
+    approx(wolf.metrics[&Armour], 1000.);
+    assert!(wolf.relevant_conditions.contains(&ConditionKey::Sprinting));
+    let mut wolf_sprint = make("WolfShredPlayer");
+    activate(&mut wolf_sprint, ConditionKey::Sprinting);
+    let wolf_sprint_rep = pack_eval(wolf_sprint, &[MovementSpeed]);
+    approx(wolf_sprint_rep.metrics[&MovementSpeed], 150.);
+
+    // Bear form (lv 90): +(10 + 10 * 90) = +910 base Armour and 30% Armour applies to Elemental.
+    let mut bear_build = make("BearRampagePlayer");
+    add_stat(
+        &mut bear_build,
+        "ar",
+        "physical_damage_reduction_rating_+%",
+        50.,
+    );
+    let bear = pack_eval(
+        bear_build,
+        &[Armour, MovementSpeed, FireMaxHit, ChaosMaxHit],
+    );
+    approx(bear.metrics[&Armour], (1000. + 910.) * 1.5);
+    approx(bear.metrics[&MovementSpeed], 100.);
+    assert!(bear.metrics[&FireMaxHit] > human.metrics[&FireMaxHit] * 1.05);
+    approx(bear.metrics[&ChaosMaxHit], human.metrics[&ChaosMaxHit]);
+
+    // Wyvern form: +50% faster ES recharge start (4 / 1.5s), +50% Stun & Ailment Threshold.
+    let wyvern = pack_eval(
+        make("WyvernFlameBreathPlayer"),
+        &[EsRechargeDelay, StunThreshold, AilmentThreshold, Armour],
+    );
+    approx(wyvern.metrics[&EsRechargeDelay], 4.0 / 1.5);
+    approx(wyvern.metrics[&StunThreshold], life * 1.5);
+    approx(wyvern.metrics[&AilmentThreshold], life * 0.5 * 1.5);
+    approx(wyvern.metrics[&Armour], 1000.);
+
+    // `shapeshift_form_stats_effect_+%` scales inherent form bonuses cleanly (no unexecuted key).
+    let mut wolf_scaled = make("WolfShredPlayer");
+    add_stat(
+        &mut wolf_scaled,
+        "form",
+        "shapeshift_form_stats_effect_+%",
+        20.,
+    );
+    let wolf_scaled_rep = pack_eval(wolf_scaled, &[MovementSpeed]);
+    assert!(
+        !wolf_scaled_rep
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "shapeshift_form_stats_effect_+%")
+    );
+    approx(wolf_scaled_rep.metrics[&MovementSpeed], 136.);
+
+    let mut wyvern_scaled = make("WyvernFlameBreathPlayer");
+    add_stat(
+        &mut wyvern_scaled,
+        "form",
+        "shapeshift_form_stats_effect_+%",
+        20.,
+    );
+    let wyvern_scaled_rep = pack_eval(
+        wyvern_scaled,
+        &[EsRechargeDelay, StunThreshold, AilmentThreshold],
+    );
+    assert!(
+        !wyvern_scaled_rep
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "shapeshift_form_stats_effect_+%")
+    );
+    approx(wyvern_scaled_rep.metrics[&EsRechargeDelay], 4.0 / 1.6);
+    approx(wyvern_scaled_rep.metrics[&StunThreshold], life * 1.6);
+    approx(
+        wyvern_scaled_rep.metrics[&AilmentThreshold],
+        life * 0.5 * 1.6,
+    );
 }

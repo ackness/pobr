@@ -132,24 +132,41 @@ impl BuildSpec {
             if !self.active_buffs.iter().any(|(buff, _)| *buff == id) {
                 continue;
             }
-            let mut first = None;
-            for (index, group) in &groups {
-                let Some(gem) = group.enabled(false).find(|gem| gem.skill_id == id) else {
+            let rpns: Vec<_> = groups
+                .iter()
+                .map(|(_, group)| GroupRpn::new(pack, &self.meta_links, group))
+                .collect();
+            let mut entries = Vec::new();
+            for ((index, group), rpn) in groups.iter().zip(&rpns) {
+                let mut found = false;
+                for (gem_idx, gem) in group.gems.iter().enumerate() {
+                    if !gem.enabled || gem.is_support || gem.skill_id != id {
+                        continue;
+                    }
+                    found = true;
+                    entries.push(SeenBuff {
+                        index: *index as usize,
+                        gem_idx,
+                        group,
+                        gem,
+                        supports: effective_buff_supports(group, Some(rpn), &id),
+                    });
+                }
+                if !found {
                     self.import_unsupported
                         .log0(&group.id, &id, "unknown_active_buff");
+                }
+            }
+            let dominated = dominated_item_keys(&entries, None);
+            let mut first = None;
+            for entry in entries {
+                if dominated.contains(&(entry.index, entry.gem_idx)) {
                     continue;
-                };
-                let rpn = GroupRpn::new(pack, &self.meta_links, group);
-                let current = SeenBuff {
-                    index: *index as usize,
-                    group,
-                    gem,
-                    supports: effective_buff_supports(group, Some(&rpn), &id),
-                };
+                }
                 if let Some(previous) = &first {
-                    current.check_duplicate(previous, self);
+                    entry.check_duplicate(previous, self);
                 } else {
-                    first = Some(current);
+                    first = Some(entry);
                 }
             }
         }
@@ -373,6 +390,46 @@ impl BuildSpec {
 }
 
 impl BuildMeta {
+    /// Effective 0-based weapon set after applying the selected main skill group's weapon-set fallback.
+    pub(crate) fn effective_weapon_set(&self) -> usize {
+        let raw = usize::from(self.active_weapon_set.saturating_sub(1));
+        let groups = &self.skill_groups;
+        let available = |g: &SkillGroup| {
+            g.enabled
+                && g.sets.is_none_or(|s| s.contains(&true))
+                && (g.main_active_skill != 1
+                    || g.enabled(false)
+                        .next()
+                        .is_some_and(|gem| !gem.skill_id.is_empty() || !gem.name_spec.is_empty()))
+        };
+        let requested = (self.main_socket_group > 0).then_some(self.main_socket_group);
+        let selected = match requested {
+            Some(0) => None,
+            Some(i) if i > groups.len() => None,
+            Some(i) if available(&groups[i - 1]) => Some(i - 1),
+            _ => groups
+                .iter()
+                .position(|g| g.active_on(raw) && available(g))
+                .or_else(|| groups.iter().position(available)),
+        };
+        selected
+            .and_then(|i| groups[i].sets)
+            .filter(|sets| !sets[raw])
+            .and_then(|sets| sets.iter().position(|&b| b))
+            .unwrap_or(raw)
+    }
+
+    pub(crate) fn has_active_companion_skill(&self, pack: &GamePack, ws: usize) -> bool {
+        self.skill_groups
+            .iter()
+            .filter(|g| g.active_on(ws))
+            .flat_map(|g| g.enabled(false))
+            .any(|gem| {
+                pack.primary_skill_set(&gem.skill_id)
+                    .is_some_and(|s| crate::resolve::has_ci(&s.skill_types, "CreatesCompanion"))
+            })
+    }
+
     pub(crate) fn project_skills(
         &mut self,
         b: &mut BuildSpec,
@@ -474,13 +531,17 @@ impl BuildMeta {
                 record_group_meta_links(b, pack, group);
             }
         }
+        let rpns: Vec<_> = enabled()
+            .map(|(i, group)| (i, pack.map(|p| GroupRpn::new(p, &b.meta_links, group))))
+            .collect();
+        let dominated_item_buffs =
+            find_dominated_item_buffs(groups, &rpns, pack, &b.meta_links, selected, in_demon_form);
         let mut seen = BTreeMap::<_, SeenBuff<'_>>::new();
         let mut seen_standalone = BTreeMap::<_, SeenBuff<'_>>::new();
         let mut main_name = String::new();
-        for (i, group) in enabled() {
+        for ((i, group), (_, rpn)) in enabled().zip(&rpns) {
             b.socketed_supports
                 .extend(group.enabled(true).map(|g| g.skill_id.clone()));
-            let rpn = pack.map(|p| GroupRpn::new(p, &b.meta_links, group));
             let mut skip = None;
             if selected == Some(i) {
                 let Some(selected_skip) =
@@ -505,14 +566,7 @@ impl BuildMeta {
             });
 
             // A socketed skill replaces a meta gem's default secondary effect.
-            let secondary = active().nth(1).is_none()
-                && active().next().is_some_and(|gem| {
-                    pack.is_some_and(|p| {
-                        p.primary_skill_set(&gem.skill_id)
-                            .and_then(|set| p.secondary_effect(set))
-                            .is_some()
-                    })
-                });
+            let secondary = group_has_secondary_effect(pack, group);
             let (buffs, owner_accepted) = collect_group_buffs(
                 b,
                 pack,
@@ -523,6 +577,7 @@ impl BuildMeta {
                 secondary,
                 in_demon_form,
                 owner,
+                &dominated_item_buffs,
                 &mut seen,
                 &mut seen_standalone,
             );
@@ -904,6 +959,7 @@ struct BuffLink<'a> {
 
 struct SeenBuff<'a> {
     index: usize,
+    gem_idx: usize,
     group: &'a SkillGroup,
     gem: &'a Gem,
     supports: Vec<BuffLink<'a>>,
@@ -955,6 +1011,7 @@ impl SeenBuff<'_> {
     fn describe(&self) -> String {
         let Self {
             index,
+            gem_idx: _,
             group,
             gem,
             supports: sups,
@@ -1004,6 +1061,144 @@ enum BuffRegistration {
     Skipped,
 }
 
+fn group_has_secondary_effect(pack: Option<&GamePack>, group: &SkillGroup) -> bool {
+    let mut active = group.enabled(false).filter(|g| !g.skill_id.is_empty());
+    let Some(gem) = active.next() else {
+        return false;
+    };
+    active.next().is_none()
+        && pack.is_some_and(|p| {
+            p.primary_skill_set(&gem.skill_id)
+                .and_then(|set| p.secondary_effect(set))
+                .is_some()
+        })
+}
+
+/// True when `cand` is an unlinked item-granted stub (`source: Item:...`, no effective supports)
+/// dominated or matched on every gem property by `other` for the same persistent buff skill.
+fn is_dominated_item_stub(cand: &SeenBuff<'_>, other: &SeenBuff<'_>) -> bool {
+    cand.group
+        .source
+        .as_deref()
+        .is_some_and(|s| s.starts_with("Item:"))
+        && cand.supports.is_empty()
+        && other.gem.level >= cand.gem.level
+        && other.gem.quality >= cand.gem.quality
+        && (!cand.gem.corrupted || other.gem.corrupted)
+        && (cand.gem.stat_set_index == 0 || other.gem.stat_set_index == cand.gem.stat_set_index)
+        && (cand.gem.skill_minion.is_none() || cand.gem.skill_minion == other.gem.skill_minion)
+        && (cand.gem.skill_minion.is_none()
+            || cand.gem.skill_minion_skill == other.gem.skill_minion_skill)
+}
+
+fn dominated_item_keys(
+    entries: &[SeenBuff<'_>],
+    selected: Option<usize>,
+) -> BTreeSet<(usize, usize)> {
+    let mut dominated = BTreeSet::new();
+    if entries.len() < 2 {
+        return dominated;
+    }
+    for cand in entries {
+        if selected == Some(cand.index) {
+            continue;
+        }
+        let cand_key = (cand.index, cand.gem_idx);
+        let is_dom = entries.iter().any(|other| {
+            let other_key = (other.index, other.gem_idx);
+            other_key != cand_key
+                && is_dominated_item_stub(cand, other)
+                && !(is_dominated_item_stub(other, cand) && other_key > cand_key)
+        });
+        if is_dom {
+            dominated.insert(cand_key);
+        }
+    }
+    dominated
+}
+
+fn find_dominated_item_buffs<'a>(
+    groups: &'a [SkillGroup],
+    rpns: &[(usize, Option<GroupRpn<'a>>)],
+    pack: Option<&GamePack>,
+    meta_links: &BTreeMap<String, (String, u16)>,
+    selected: Option<usize>,
+    in_demon_form: bool,
+) -> BTreeSet<(usize, usize)> {
+    let mut by_pool = BTreeMap::<(bool, &'a str), Vec<SeenBuff<'a>>>::new();
+    for (i, rpn) in rpns {
+        let group = &groups[*i];
+        let secondary = group_has_secondary_effect(pack, group);
+        let mut skip: Option<&str> = None;
+        if selected == Some(*i) {
+            let Some((gem, _, granted)) = group.main(pack) else {
+                continue;
+            };
+            if granted.is_none() {
+                let in_meta_host_group = rpn.as_ref().is_some_and(|r| {
+                    meta_links
+                        .get(&gem.skill_id)
+                        .is_some_and(|(h, _)| r.active_ids.first() == Some(&h.as_str()))
+                });
+                let projects_buff = pack
+                    .and_then(|p| p.primary_skill_set(&gem.skill_id))
+                    .is_some_and(crate::SkillStatSetRecord::projects_buff);
+                if !projects_buff && !in_meta_host_group {
+                    skip = Some(gem.skill_id.as_str());
+                }
+            }
+        }
+        let first_active = group.enabled(false).find(|g| !g.skill_id.is_empty());
+        for (gem_idx, gem) in group.gems.iter().enumerate() {
+            if !gem.enabled || gem.is_support || gem.skill_id.is_empty() {
+                continue;
+            }
+            let id = gem.skill_id.as_str();
+            if skip == Some(id) && !secondary {
+                continue;
+            }
+            if matches!(id, "ThornsPlayer" | "EnemyExplode") {
+                continue;
+            }
+            let Some(set) = pack.and_then(|p| p.primary_skill_set(id)) else {
+                continue;
+            };
+            let level = pack.and_then(|p| p.find_skill_level(id, 0, gem.level));
+            if !(secondary || set.is_buff(level, in_demon_form)) {
+                continue;
+            }
+            let is_standalone = if let Some((host, _)) = meta_links.get(id)
+                && first_active.is_none_or(|g| g.skill_id != *host)
+            {
+                if !pack
+                    .and_then(|p| p.buff_set(id))
+                    .is_some_and(|(_, ss)| crate::resolve::has_ci(&ss.skill_types, "Banner"))
+                {
+                    continue;
+                }
+                true
+            } else {
+                false
+            };
+            by_pool
+                .entry((is_standalone, id))
+                .or_default()
+                .push(SeenBuff {
+                    index: *i,
+                    gem_idx,
+                    group,
+                    gem,
+                    supports: effective_buff_supports(group, rpn.as_ref(), id),
+                });
+        }
+    }
+    let mut out = BTreeSet::new();
+    for entries in by_pool.into_values() {
+        out.extend(dominated_item_keys(&entries, selected));
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn collect_group_buffs<'a>(
     b: &mut BuildSpec,
@@ -1015,13 +1210,16 @@ fn collect_group_buffs<'a>(
     secondary: bool,
     in_demon_form: bool,
     owner: Option<&Gem>,
+    dominated_item_buffs: &BTreeSet<(usize, usize)>,
     seen: &mut BTreeMap<&'a String, SeenBuff<'a>>,
     seen_standalone: &mut BTreeMap<&'a String, SeenBuff<'a>>,
 ) -> (Vec<&'a String>, bool) {
-    let active = || group.enabled(false).filter(|g| !g.skill_id.is_empty());
     let mut buffs = Vec::new();
     let mut owner_accepted = false;
-    for gem in active() {
+    for (gem_idx, gem) in group.gems.iter().enumerate() {
+        if !gem.enabled || gem.is_support || gem.skill_id.is_empty() {
+            continue;
+        }
         let id = &gem.skill_id;
         let is_owner = owner.is_some_and(|g| g.skill_id == *id);
         if skip == Some(id) && !secondary {
@@ -1029,6 +1227,9 @@ fn collect_group_buffs<'a>(
             continue;
         }
         if matches!(id.as_str(), "ThornsPlayer" | "EnemyExplode") {
+            continue;
+        }
+        if dominated_item_buffs.contains(&(group_idx, gem_idx)) {
             continue;
         }
         b.has_squire |= id == "SquireCompanionPlayer";
@@ -1051,7 +1252,7 @@ fn collect_group_buffs<'a>(
             match register_group_buff(
                 b,
                 pack,
-                (group_idx, group),
+                (group_idx, gem_idx, group),
                 rpn,
                 gem,
                 &mut buffs,
@@ -1083,7 +1284,7 @@ fn collect_group_buffs<'a>(
 fn register_group_buff<'a>(
     b: &mut BuildSpec,
     pack: Option<&GamePack>,
-    (group_idx, group): (usize, &'a SkillGroup),
+    (group_idx, gem_idx, group): (usize, usize, &'a SkillGroup),
     rpn: Option<&GroupRpn<'a>>,
     gem: &'a Gem,
     buffs: &mut Vec<&'a String>,
@@ -1100,12 +1301,19 @@ fn register_group_buff<'a>(
             .and_then(|p| p.buff_set(id))
             .is_some_and(|(_, ss)| crate::resolve::has_ci(&ss.skill_types, "Banner"))
         {
-            return register_standalone_banner(b, (group_idx, group), rpn, gem, seen_standalone);
+            return register_standalone_banner(
+                b,
+                (group_idx, gem_idx, group),
+                rpn,
+                gem,
+                seen_standalone,
+            );
         }
         return BuffRegistration::Skipped;
     }
     let current = SeenBuff {
         index: group_idx,
+        gem_idx,
         group,
         gem,
         supports: effective_buff_supports(group, rpn, id),
@@ -1122,7 +1330,7 @@ fn register_group_buff<'a>(
 
 fn register_standalone_banner<'a>(
     b: &mut BuildSpec,
-    (group_idx, group): (usize, &'a SkillGroup),
+    (group_idx, gem_idx, group): (usize, usize, &'a SkillGroup),
     rpn: Option<&GroupRpn<'a>>,
     gem: &'a Gem,
     seen_standalone: &mut BTreeMap<&'a String, SeenBuff<'a>>,
@@ -1130,6 +1338,7 @@ fn register_standalone_banner<'a>(
     let id = &gem.skill_id;
     let current = SeenBuff {
         index: group_idx,
+        gem_idx,
         group,
         gem,
         supports: effective_buff_supports(group, rpn, id),

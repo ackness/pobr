@@ -315,9 +315,13 @@ impl Augments {
                     } else {
                         crate::clipboard::canonical_stat(id)
                     };
+                    let unscalable = pack
+                        .stats
+                        .binary_search_by(|row| row.id.as_str().cmp(id))
+                        .is_ok_and(|i| pack.stats[i].unscalable);
                     let (raw, scaled) = totals.entry(id).or_insert((0., 0.));
                     *raw += v;
-                    *scaled += if *scalable {
+                    *scaled += if *scalable && !unscalable {
                         (v * (100. + pct) / 100.).trunc()
                     } else {
                         v

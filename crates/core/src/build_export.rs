@@ -80,7 +80,7 @@ fn write_skills(xml: &mut String, m: &BuildMeta, pack: &GamePack) {
     xml.push_str("</SkillSet></Skills>");
 }
 
-fn write_config(xml: &mut String, b: &BuildSpec) {
+fn write_config(xml: &mut String, b: &BuildSpec, has_companion: bool) {
     let s = &b.scenario;
     xml.push_str(r#"<Config activeConfigSet="1"><ConfigSet id="1">"#);
     if let Some(value) = s.vars.get(&V::RandomGainElement)
@@ -94,6 +94,9 @@ fn write_config(xml: &mut String, b: &BuildSpec) {
         "None"
     };
     write!(xml, r#"<Input name="enemyIsBoss" string="{boss}"/>"#).unwrap();
+    if has_companion && !s.conditions.contains(&C::CompanionInPresence) {
+        xml.push_str(r#"<Input name="companionInPresence" boolean="false"/>"#);
+    }
     for &(key, pos, neg) in NEGATED_RECENT_CONDS {
         if s.conditions.contains(&neg) && !s.conditions.contains(&pos) {
             write!(xml, r#"<Input name="{key}" boolean="false"/>"#).unwrap();
@@ -411,7 +414,8 @@ pub fn export_build_code(
     xml.push_str("/>");
     write_tree_items(&mut xml, b, m, m.ascendancy_id(pack, en)?, pack)?;
     write_skills(&mut xml, m, pack);
-    write_config(&mut xml, b);
+    let has_companion = m.has_active_companion_skill(pack, m.effective_weapon_set());
+    write_config(&mut xml, b, has_companion);
     write!(xml, "<Notes>{}</Notes>", text(&m.notes)).unwrap();
     (xml.len() <= MAX_DECODED_BYTES).ok_or("build XML too large")?;
     let normal = import_build_xml(

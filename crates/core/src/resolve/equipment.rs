@@ -607,6 +607,50 @@ pub(crate) fn non_sceptre_weapon_spirit_stat(stat_id: &str) -> Option<&'static s
     }
 }
 
+pub(crate) fn is_preapplied_explicit_magnitude_stat(id: &str) -> bool {
+    matches!(
+        id,
+        "local_non_unique_item_explicit_prefix_mod_magnitudes_+%"
+            | "local_non_unique_item_explicit_suffix_mod_magnitudes_+%"
+    ) || id
+        .strip_prefix("heist_enchantment_")
+        .or_else(|| id.strip_prefix("local_explicit_"))
+        .and_then(|s| s.strip_suffix("_mod_effect_+%"))
+        .is_some()
+}
+
+fn is_wegame_non_rune_packet(id: &str) -> bool {
+    !id.contains(":rune:")
+        && !id.ends_with(":rune")
+        && (id.starts_with("wg_item:")
+            || id.starts_with("wg_gear_jewel:")
+            || id.starts_with("wg_tree_jewel:"))
+}
+
+pub(super) fn resolve_preapplied_explicit_magnitudes(
+    out: &mut BuildSpec,
+    trace: &mut super::SourceTrace,
+) {
+    out.packets.retain_mut(|p| {
+        if p.slots.is_empty()
+            || p.instance_id.is_squire()
+            || p.provenance.unique != Some(false)
+            || !is_wegame_non_rune_packet(&p.instance_id.0)
+        {
+            return true;
+        }
+        p.slots.retain(|s| {
+            let consumed = s.value.is_finite() && is_preapplied_explicit_magnitude_stat(&s.stat_id);
+            if consumed {
+                trace.record(&p.instance_id.0, || super::SourceRoute::EquipmentEffect);
+                out.resolved_slots += 1;
+            }
+            !consumed
+        });
+        !p.slots.is_empty() || p.provenance.augments.is_some()
+    });
+}
+
 /// Clipboard decoding prefers local stats on weapons, which turns non-sceptre weapon
 /// Spirit lines (`+X to Spirit`, `X% increased/reduced Spirit`) into `local_spirit*`.
 /// Restore global IDs only on clipboard and WeGame (`wg_item:`) packets bound to an
