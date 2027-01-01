@@ -333,6 +333,21 @@ fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
 }
 
 #[test]
+fn wegame_amulet_waiver_belongs_to_the_matching_socket_only() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+        "equipments":[{"inventoryId":"Amulet","baseType":"Lament Amulet","socketedItems":[
+            {"frameType":4,"baseType":"Ghost Dance"}]}],
+        "skills":[{"frameType":4,"baseType":"Ghost Dance"},{"frameType":4,"baseType":"Ghost Dance"}]}"#;
+    let imported = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let groups = imported.build.reservation_groups.as_ref().unwrap();
+    assert_eq!(groups[0].slot.as_deref(), Some("Amulet"));
+    assert!(groups[1].source.is_none());
+    let report = common::pack_eval(imported.build, &[pobr_core::MetricId::Spirit]);
+    assert_eq!(report.spirit_budget.unwrap().reserved, Some(30.));
+}
+
+#[test]
 fn wegame_filters_only_matching_inactive_weapon_grants() {
     let (pack, zh, dec) = &*DATA;
     let input = r#"{"format":"wegame","version":1,"role":{"level":90},

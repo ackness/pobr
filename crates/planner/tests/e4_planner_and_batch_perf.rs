@@ -1139,6 +1139,54 @@ fn multi_active_group_rpn_support_routing_and_stale_hints() {
 }
 
 #[test]
+fn ranking_separates_spirit_shortfalls_from_calculation_coverage() {
+    use pobr_core::SpiritStatus::{OverBudget, WithinBudget};
+    let pack = load_pack();
+    let xml = r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
+        <Skills><Skill><Gem skillId="GhostDancePlayer" level="20"/></Skill></Skills></PathOfBuilding2>"#;
+    let code = pobr_core::build_export::encode_pob_xml(xml).unwrap();
+    let mut build = pobr_core::import_build_code(&code, Some(pack), None)
+        .unwrap()
+        .build;
+    build.packets.push(packet(
+        "pool",
+        SourceDomain::Passive,
+        &[("base_spirit", 30.)],
+    ));
+    let session = open(pack, build);
+    let link = BuildPatch::LinkSupport {
+        id: "SupportClarityPlayer".into(),
+        buffs: vec!["GhostDancePlayer".into()],
+    };
+    let plan = pobr_planner::rank_candidates(
+        &session,
+        &[("original".into(), vec![]), ("costly".into(), vec![link])],
+        MaxLife,
+        2,
+    );
+    assert_eq!(plan.baseline_spirit_status, Some(WithinBudget));
+    assert_eq!(only_ranked(&plan).id, "original");
+    assert_eq!(plan.incomplete.len(), 1);
+    assert_eq!(plan.incomplete[0].spirit_status, Some(OverBudget));
+    assert_eq!(plan.incomplete[0].unsupported_count, 0);
+
+    let mut short = session.build().clone();
+    short.packets.last_mut().unwrap().slots[0].value = 20.;
+    let repair = BuildPatch::AddPacket {
+        packet: packet("extra", SourceDomain::Passive, &[("base_spirit", 10.)]),
+    };
+    let repaired = pobr_planner::rank_candidates(
+        &open(pack, short),
+        &[("repair".into(), vec![repair])],
+        MaxLife,
+        1,
+    );
+    assert!(repaired.baseline_complete);
+    assert_eq!(repaired.baseline_spirit_status, Some(OverBudget));
+    assert_eq!(only_ranked(&repaired).spirit_status, Some(WithinBudget));
+}
+
+#[test]
 fn projected_buff_main_skill_support_ranking() {
     let pack = load_pack();
     let buff_cand = |gem: &str, buff: &str| pobr_planner::SupportCandidate::Gem {

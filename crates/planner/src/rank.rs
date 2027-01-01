@@ -1,10 +1,12 @@
 //! Generic CoW candidate ranking shared across supports, passives, and base items.
 
-use pobr_core::{BuildPatch, MetricId, Session, SlotKind};
+use pobr_core::{BuildPatch, MetricId, Session, SlotKind, SpiritStatus};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RankedCandidate {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spirit_status: Option<SpiritStatus>,
     pub id: String,
     pub before: f64,
     pub after: f64,
@@ -17,6 +19,8 @@ pub struct RankedCandidate {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CandidatePlanReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_spirit_status: Option<SpiritStatus>,
     pub metric: MetricId,
     pub baseline: f64,
     pub baseline_complete: bool,
@@ -31,7 +35,9 @@ pub(crate) struct Score {
     pub complete: bool,
     pub unsupported: usize,
     pub added: usize,
+    pub blocked: bool,
     pub impossible_path: bool,
+    pub spirit_status: Option<SpiritStatus>,
 }
 
 pub(crate) struct Scorer<'a> {
@@ -41,10 +47,25 @@ pub(crate) struct Scorer<'a> {
     gate: pobr_core::CoverageGate,
 }
 
-fn impossible_path(gate: &pobr_core::CoverageGate) -> bool {
-    gate.unsupported
-        .iter()
-        .any(|entry| entry.reason == "impossible_projectile_path")
+impl Score {
+    fn from_report(report: &pobr_core::EvalReport, metric: MetricId) -> Self {
+        let spirit_status = report.spirit_budget.as_ref().map(|b| b.status);
+        let invalid_budget = spirit_status.is_some_and(|s| s != SpiritStatus::WithinBudget);
+        let impossible_path = report
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|entry| entry.reason == "impossible_projectile_path");
+        Self {
+            value: report.metrics[&metric],
+            complete: report.complete,
+            impossible_path,
+            unsupported: report.coverage_gate.issue_count(),
+            added: 0,
+            blocked: invalid_budget || impossible_path,
+            spirit_status,
+        }
+    }
 }
 
 impl<'a> Scorer<'a> {
@@ -53,26 +74,20 @@ impl<'a> Scorer<'a> {
         Self {
             session,
             metric,
-            base: Score {
-                value: report.metrics[&metric],
-                complete: report.complete,
-                unsupported: report.coverage_gate.issue_count(),
-                added: 0,
-                impossible_path: impossible_path(&report.coverage_gate),
-            },
+            base: Score::from_report(&report, metric),
             gate: report.coverage_gate,
         }
     }
 
     pub fn score(&self, patches: &[BuildPatch]) -> Score {
         let report = self.session.eval_patched(patches, &[self.metric]);
-        Score {
-            value: report.metrics[&self.metric],
-            complete: self.base.complete && report.complete,
-            unsupported: report.coverage_gate.issue_count(),
-            added: report.coverage_gate.added_since(&self.gate),
-            impossible_path: self.base.impossible_path || impossible_path(&report.coverage_gate),
-        }
+        let mut score = Score::from_report(&report, self.metric);
+        // A legal upgrade can repair a shortfall. Incomplete calculations
+        // and unreachable projectile paths still invalidate the comparison.
+        score.blocked |= self.base.impossible_path;
+        score.complete &= self.base.complete && !score.blocked;
+        score.added = report.coverage_gate.added_since(&self.gate);
+        score
     }
 }
 
@@ -94,6 +109,7 @@ pub fn rank_candidates(
         let after = score.value;
         let delta = after - baseline;
         let row = RankedCandidate {
+            spirit_status: score.spirit_status,
             id: id.clone(),
             before: baseline,
             after,
@@ -127,6 +143,7 @@ pub fn rank_candidates(
         metric,
         baseline,
         baseline_complete: scorer.base.complete,
+        baseline_spirit_status: scorer.base.spirit_status,
         baseline_unsupported_count: scorer.base.unsupported,
         ranked,
         incomplete,

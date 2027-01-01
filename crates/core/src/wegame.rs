@@ -869,7 +869,8 @@ pub fn import_wegame_json(
     }
 
     let mut granted_levels = BTreeMap::new();
-    let mut grants = HashMap::<&Value, [usize; 2]>::new();
+    let mut grants = HashMap::<&Value, (Vec<usize>, usize)>::new();
+    let mut free_amulets = BTreeMap::new();
     for (i, item) in share.equipments.iter_mut().enumerate() {
         let set = weapon_set(str_field(item, "inventoryId"));
         let inactive = set.is_some_and(|ws| ws != active_ws);
@@ -882,7 +883,12 @@ pub fn import_wegame_json(
             .iter()
             .filter(|g| is_socketed_gem(g))
         {
-            grants.entry(gem).or_default()[usize::from(inactive)] += 1;
+            let (active, other) = grants.entry(gem).or_default();
+            if inactive {
+                *other += 1;
+            } else {
+                active.push(i);
+            }
         }
         let inv = str_field(item, "inventoryId");
         if inactive {
@@ -909,6 +915,11 @@ pub fn import_wegame_json(
         let base_name = item_name(item);
         let bases = import.base_candidates(&base_name, pat);
         let base = bases.first().copied();
+        if inv == "Amulet"
+            && let Some(base) = base.filter(|b| b.no_reservation_grants)
+        {
+            free_amulets.insert(i, base);
+        }
         if slot == SlotKind::Flask && base.is_some_and(|b| b.id.contains("Charm")) {
             slot = SlotKind::Charm;
         }
@@ -1392,9 +1403,10 @@ pub fn import_wegame_json(
         // Equipment grants reappear in skills with null inventory coordinates.
         // Match entire copies one to one, keeping active grants first on ties.
         strip_null_coordinates(&mut skill);
-        if let Some([active, inactive]) = grants.get_mut(&skill) {
-            if *active > 0 {
-                *active -= 1;
+        let mut free_grant = None;
+        if let Some((active, inactive)) = grants.get_mut(&skill) {
+            if let Some(index) = active.pop() {
+                free_grant = free_amulets.get(&index).map(|base| (index, *base));
             } else if *inactive > 0 {
                 *inactive -= 1;
                 continue;
@@ -1447,7 +1459,13 @@ pub fn import_wegame_json(
             gem.name_spec = name;
             gem.corrupted = item["corrupted"] == true;
             if i == 0 {
-                meta.add_group(gem);
+                let group = meta.add_group(gem);
+                if let Some((index, base)) = free_grant
+                    && base.granted_skills.iter().any(|s| s == id)
+                {
+                    group.source = Some(format!("Item:wg_{index}"));
+                    group.slot = Some("Amulet".into());
+                }
             } else {
                 meta.skill_groups.last_mut().unwrap().gems.push(gem);
             }

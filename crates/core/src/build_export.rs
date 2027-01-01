@@ -37,8 +37,12 @@ fn csv(ids: impl Iterator<Item = u32>) -> String {
     ids.map(|id| id.to_string()).collect::<Vec<_>>().join(",")
 }
 
-fn write_skills(xml: &mut String, m: &BuildMeta, pack: &GamePack) {
-    xml.push_str(r#"<Skills activeSkillSet="1"><SkillSet id="1">"#);
+fn write_skills(xml: &mut String, m: &BuildMeta, pack: &GamePack, projected: bool) {
+    xml.push_str(r#"<Skills activeSkillSet="1"><SkillSet id="1""#);
+    if !projected && !m.skill_groups.is_empty() {
+        xml.push_str(r#" pobrReservationGroups="unknown""#);
+    }
+    xml.push('>');
     for group in &m.skill_groups {
         let [a, b, c] = group.sets.unwrap_or([true; 3]);
         write!(
@@ -58,6 +62,9 @@ fn write_skills(xml: &mut String, m: &BuildMeta, pack: &GamePack) {
                 r#"<Gem skillId="{}" nameSpec="{}" level="{}" quality="{}" enabled="{}" statSetIndex="{}""#,
                 esc(&g.skill_id), esc(&g.name_spec), g.level, g.quality, g.enabled, u16::from(g.stat_set_index)+1
             ).unwrap();
+            if let Some(count) = g.count {
+                write!(xml, r#" count="{count}""#).unwrap();
+            }
             if g.corrupted {
                 xml.push_str(r#" corrupted="true""#);
             }
@@ -365,6 +372,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "corrupted_buffs",
     "active_buff_supports",
     "life_reserved_groups",
+    "reservation_groups",
     "radius_jewel_grants",
     "unique_radius_jewel_sockets",
     "use_max_charges",
@@ -397,6 +405,9 @@ pub fn export_build_code(
 ) -> Result<String, String> {
     // Normalize multi-active group links before diffing so transient hints never leak into <PoBR>.
     doc.build.normalize_group_links(pack);
+    for group in doc.build.reservation_groups.iter_mut().flatten() {
+        group.normalize_reservation();
+    }
     // Old builds stored a provisional count even when PoB2 requested the maximum.
     for (var, automatic) in V::CHARGES.into_iter().zip(doc.build.use_max_charges) {
         if automatic {
@@ -408,6 +419,16 @@ pub fn export_build_code(
         .contains(&b.level)
         .ok_or("invalid character level")?;
     m.prepare(b, pack)?;
+    // The XML reader assigns IDs by position, including disabled groups.
+    // Keep any native overrides aligned with those same IDs.
+    if let Some(groups) = &mut doc.build.reservation_groups {
+        for group in groups {
+            if let Some(i) = m.skill_groups.iter().position(|g| g.id == group.id) {
+                group.id = format!("grp_{}", i + 1);
+            }
+        }
+    }
+    let b = &doc.build;
     let mut xml = format!(
         r#"<PathOfBuilding2><Build targetVersion="0_1" level="{}" className="{}" ascendClassName="{}""#,
         b.level,
@@ -419,7 +440,7 @@ pub fn export_build_code(
     }
     xml.push_str("/>");
     write_tree_items(&mut xml, b, m, m.ascendancy_id(pack, en)?, pack)?;
-    write_skills(&mut xml, m, pack);
+    write_skills(&mut xml, m, pack, b.reservation_groups.is_some());
     let has_companion = m.has_active_companion_skill(pack, m.effective_weapon_set());
     write_config(&mut xml, b, has_companion);
     write!(xml, "<Notes>{}</Notes>", text(&m.notes)).unwrap();
@@ -438,6 +459,9 @@ pub fn export_build_code(
             let (b_val, a_val) = (&before[k], &after[k]);
             if b_val == a_val {
                 return None;
+            }
+            if k == "reservation_groups" {
+                return (!b_val.is_null()).then(|| (k, b_val.clone()));
             }
             if k == "unique_radius_jewel_sockets" && b_val.is_null() {
                 return Some((k, serde_json::json!([])));

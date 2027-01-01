@@ -311,7 +311,20 @@ export interface BarrageComparison {
   recharge_per_second: number;
 }
 
+export type SpiritStatus = "within_budget" | "over_budget" | "unknown";
+
+export interface SpiritBudget {
+  status: SpiritStatus;
+  total: number | null;
+  reserved: number | null;
+  remaining: number | null;
+  groups: Array<{ group_id: string; skill_id: string; count: number; spirit: number }>;
+  unknown_groups: string[];
+}
+
 export interface EvalReport {
+  /** Absent when the build has no active group projection. */
+  spirit_budget?: SpiritBudget;
   /** These numeric cells are compatibility placeholders. */
   unavailable_metrics?: Partial<Record<MetricId, string>>;
   trigger_status?: "observed" | "scheduled" | "energy" | "missing" | "inhibited" | "insufficient_capacity" | "invalid_group";
@@ -390,6 +403,7 @@ export type TreeResult =
     };
 
 export interface RankedCandidate {
+  spirit_status?: SpiritStatus;
   id: string;
   before: number;
   after: number;
@@ -401,6 +415,7 @@ export interface RankedCandidate {
 }
 
 export interface CandidatePlanReport {
+  baseline_spirit_status?: SpiritStatus;
   metric: MetricId;
   baseline: number;
   baseline_complete: boolean;
@@ -429,6 +444,7 @@ export interface ImportSummary {
 }
 
 export interface ParsedGemMeta {
+  count?: number;
   skillId: string;
   corrupted?: boolean;
   gemId?: string;

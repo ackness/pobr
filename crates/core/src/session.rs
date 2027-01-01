@@ -199,6 +199,9 @@ pub struct EvalReport {
     /// Conditional direct attacks, only in detailed evaluations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub barrage_comparison: Option<crate::BarrageComparison>,
+    /// Absent when a legacy build has no active group projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spirit_budget: Option<crate::SpiritBudget>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skill_use: BTreeMap<String, f64>,
@@ -357,6 +360,11 @@ impl Session {
             .is_some_and(|v| !(1..=100).contains(&v))
         {
             return Err("invalid base_pool_level".into());
+        }
+        if let Some(groups) = &build.reservation_groups
+            && (groups.len() > 512 || groups.iter().any(|g| g.gems.len() > 64))
+        {
+            return Err("too many reservation groups or gems".into());
         }
         let tracks_socketed_supports = !build.socketed_supports.is_empty();
         let group_context = pack.as_deref().and_then(|pack| {
@@ -675,6 +683,7 @@ impl Session {
             source_routes: trace.0.unwrap_or_default(),
             hit_breakdown: out.hits.breakdown,
             barrage_comparison: out.barrage_comparison,
+            spirit_budget: out.survival.spirit_budget,
             linked_supports,
             skill_level,
             active_skill_effect,
@@ -976,8 +985,45 @@ fn apply_patch_with_pack(
             if !build.linked_supports.contains(id)
                 && group_ctx.as_ref().is_some_and(|ctx| ctx.has_support(id))
     );
+    if let Some(pack) = pack
+        && build.reservation_groups.is_some()
+    {
+        build.patch_reservations(
+            pack,
+            patch,
+            group_ctx.as_ref().map(|ctx| ctx.actives.as_slice()),
+        );
+    }
     let socketed_len_before = build.socketed_supports.len();
+    let grants = pack
+        .filter(|_| {
+            matches!(
+                patch,
+                BuildPatch::EquipBase { .. }
+                    | BuildPatch::UnequipBase { .. }
+                    | BuildPatch::UnequipBaseAt { .. }
+            )
+        })
+        .map(|pack| {
+            build
+                .reservation_groups
+                .iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(i, g)| {
+                    g.waived_item_grant(pack, &build.equipped_bases)
+                        .then_some(i)
+                })
+                .collect::<Vec<_>>()
+        });
     apply_patch_to_build(build, patch, tracks_socketed_supports);
+    if let (Some(pack), Some(grants)) = (pack, grants)
+        && !grants.is_empty()
+        && build.drop_lost_grants(pack, grants)
+    {
+        *group_ctx = GroupLinkContext::capture(build, pack);
+        build.normalize_linked_group_links(pack);
+    }
     if (was_in_group_only || already_linked_only_main)
         && build.socketed_supports.len() > socketed_len_before
     {

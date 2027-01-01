@@ -257,7 +257,7 @@ pub fn plan_tree(session: &Session, request: TreeRequest) -> Result<TreeResult, 
                 .into_iter()
                 .filter_map(|ids| {
                     let score = scorer.score(&patches(&[], &ids));
-                    (!score.impossible_path).then(|| TreeRow::new(ids, scorer.base, score))
+                    (!score.blocked).then(|| TreeRow::new(ids, scorer.base, score))
                 })
                 .collect();
             rows.sort_by(|a, b| {
@@ -291,7 +291,7 @@ fn refunds(graph: &Graph, scorer: &Scorer, previous: &[u32], limit: usize) -> Ve
         .into_iter()
         .filter_map(|ids| {
             let score = scorer.score(&patches(&ids, &[]));
-            (!score.impossible_path).then(|| TreeRow::new(ids, scorer.base, score))
+            (!score.blocked).then(|| TreeRow::new(ids, scorer.base, score))
         })
         .collect();
     rows.sort_by(|a, b| {
@@ -365,7 +365,7 @@ fn route(graph: &Graph, scorer: &Scorer, budget: usize, swap: bool) -> Route {
                 let mut added = parent.added.clone();
                 added.extend(&path);
                 let score = scorer.score(&patches(&parent.removed, &added));
-                if score.impossible_path {
+                if score.blocked {
                     continue;
                 }
                 let before = Score {

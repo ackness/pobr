@@ -9,7 +9,7 @@ impl SkillGroup {
         self.enabled && self.sets.is_none_or(|s| s[ws])
     }
 
-    fn enabled(&self, support: bool) -> impl Iterator<Item = &Gem> {
+    pub(crate) fn enabled(&self, support: bool) -> impl Iterator<Item = &Gem> + Clone {
         self.gems
             .iter()
             .filter(move |g| g.enabled && g.is_support == support)
@@ -109,7 +109,101 @@ impl BuildSpec {
         pack.passive_skills.get(&id)
     }
 
+    // Only retire grants confirmed on the previous equipment. Imported item
+    // modifiers without a matching base grant have independent provenance.
+    pub(crate) fn drop_lost_grants(&mut self, pack: &GamePack, indices: Vec<usize>) -> bool {
+        let Some(mut groups) = self.reservation_groups.take() else {
+            return false;
+        };
+        let mut affected = BTreeSet::new();
+        for index in indices.into_iter().rev() {
+            if groups[index].waived_item_grant(pack, &self.equipped_bases) {
+                continue;
+            }
+            let lost = groups.remove(index);
+            self.ambiguous_reservations.remove(&lost.id);
+            for support in lost.enabled(true) {
+                if let Some(i) = self
+                    .socketed_supports
+                    .iter()
+                    .position(|s| *s == support.skill_id)
+                {
+                    self.socketed_supports.remove(i);
+                }
+            }
+            affected.extend(lost.enabled(false).map(|g| g.skill_id.clone()));
+        }
+        let lost_main = self
+            .skill_parent
+            .as_ref()
+            .or_else(|| self.skill_level.as_ref().map(|g| &g.0))
+            .is_some_and(|s| affected.contains(s));
+        for id in &affected {
+            let was_active = self.active_buffs.iter().any(|(s, _)| s == id);
+            self.remove_buff(id);
+            if !was_active {
+                continue;
+            }
+            if let Some((i, group, gem)) = groups
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.enabled)
+                .find_map(|(i, g)| {
+                    g.enabled(false)
+                        .find(|gem| gem.skill_id == *id)
+                        .map(|gem| (i, g, gem))
+                })
+            {
+                self.active_buffs.push((id.clone(), gem.level));
+                if gem.corrupted {
+                    self.corrupted_buffs.insert(id.clone());
+                }
+                if gem.quality > 0 {
+                    self.active_buff_qualities.push((id.clone(), gem.quality));
+                }
+                let rpn = GroupRpn::new(pack, &self.meta_links, group);
+                attach_group_buff_supports(self, i, group, &[id], &rpn, false);
+            }
+        }
+        if lost_main {
+            let previous = self.skill_level.take();
+            self.skill_parent = None;
+            self.trigger_group = None;
+            self.active_minion = None;
+            self.skill_quality = 0;
+            self.skill_set_index = 0;
+            self.skill_corrupted = false;
+            self.skill_detached_from_meta = false;
+            self.linked_supports.clear();
+            self.linked_support_levels.clear();
+            self.linked_group_actives.clear();
+            self.linked_group_active_gems.clear();
+            self.linked_group_supports.clear();
+            self.meta_totem_host = None;
+            if let Some((i, group)) = groups.iter().enumerate().find(|(_, g)| {
+                g.enabled
+                    && g.main(Some(pack)).is_some_and(|(gem, _, grant)| {
+                        previous
+                            .as_ref()
+                            .is_some_and(|(id, _)| id == grant.unwrap_or(&gem.skill_id))
+                    })
+            }) {
+                let rpn = GroupRpn::new(pack, &self.meta_links, group);
+                project_main_group(self, Some(pack), i, group, Some(&rpn), &mut String::new());
+            }
+        }
+        self.reservation_groups = Some(groups);
+        lost_main
+    }
+
     pub(crate) fn remove_buff(&mut self, id: &str) {
+        for group in self.reservation_groups.iter_mut().flatten() {
+            for gem in &mut group.gems {
+                if !gem.is_support && gem.skill_id == id {
+                    gem.enabled = false;
+                }
+            }
+        }
         self.meta_links.remove(id);
         self.standalone_banners.remove(id);
         self.active_buffs.retain(|(s, _)| s != id);
@@ -118,6 +212,9 @@ impl BuildSpec {
         self.buff_group_actives.remove(id);
         self.duplicate_buff_groups.remove(id);
         self.life_reserved_groups.retain(|(s, ..)| s != id);
+        for (_, _, links) in &mut self.life_reserved_groups {
+            links.retain(|s| s != id);
+        }
         self.corrupted_buffs.remove(id);
         self.import_unsupported.retain(|u| {
             !(u.reason == "conflicting_duplicate_buff"
@@ -534,6 +631,15 @@ impl BuildMeta {
         }
         // A curse or banner sustained by a meta aura owns its links even if a manual copy appears first.
         let enabled = || groups.iter().enumerate().filter(|(_, g)| g.active_on(ws));
+        b.reservation_groups = (!groups.is_empty()).then(|| {
+            enabled()
+                .map(|(_, g)| {
+                    let mut group = g.clone();
+                    group.normalize_reservation();
+                    group
+                })
+                .collect()
+        });
         for (_, g) in enabled() {
             if let Some(raw_node) = g.source.as_deref().and_then(|s| s.strip_prefix("Tree:"))
                 && let Some(gem) = g.gems.first()
@@ -580,12 +686,8 @@ impl BuildMeta {
                 b.socketed_skills
                     .extend(active().map(|g| g.skill_id.clone()));
             }
-            let owner = active().next().filter(|_| {
-                group.enabled(true).any(|s| {
-                    pack.and_then(|p| p.primary_skill_set(&s.skill_id))
-                        .is_some_and(|s| s.life_reservation_per_spirit() > 0.)
-                })
-            });
+            let reservation = pack.and_then(|p| group.life_reservation(p));
+            let owner = reservation.as_ref().and_then(|_| active().next());
 
             // A socketed skill replaces a meta gem's default secondary effect.
             let secondary = group_has_secondary_effect(pack, group);
@@ -603,16 +705,8 @@ impl BuildMeta {
                 &mut seen,
                 &mut seen_standalone,
             );
-            if let Some(gem) = owner
-                && owner_accepted
-            {
-                let others = group
-                    .enabled(true)
-                    .chain(active().skip(1))
-                    .map(|g| g.skill_id.clone())
-                    .collect();
-                b.life_reserved_groups
-                    .push((gem.skill_id.clone(), gem.level, others));
+            if owner_accepted && let Some(reservation) = reservation {
+                b.life_reserved_groups.push(reservation);
             }
             if (skip.is_none() || secondary || !buffs.is_empty())
                 && let Some(rpn) = rpn.as_ref()

@@ -1533,6 +1533,7 @@ mod tree {
         // With BuildMeta skill_groups present, duplicate_support_family preserves each group_id
         // and reports conflicts independently across multiple groups.
         let gem = |skill_id: &str, is_support: bool| pobr_core::build_document::Gem {
+            count: None,
             skill_id: skill_id.into(),
             gem_id: None,
             name_spec: skill_id.into(),

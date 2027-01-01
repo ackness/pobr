@@ -1137,7 +1137,7 @@ pub(crate) const SLOTS: &[SlotSpec] = {
     ]
 };
 
-fn parse_slot_spec(name: &str) -> Option<(Option<usize>, SlotKind, &'static str)> {
+pub(crate) fn parse_slot_spec(name: &str) -> Option<(Option<usize>, SlotKind, &'static str)> {
     let socket = name.rsplit_once(" Jewel Socket ");
     let host = socket.map_or(name, |(host, _)| host);
     let &(_, ws, kind, pat) = SLOTS.iter().find(|(names, ..)| names.contains(&host))?;
@@ -1964,6 +1964,12 @@ fn parse_skills(
                     0
                 }
             });
+            let count = gnode.non_nil("count").and_then(|value| {
+                value
+                    .parse::<u16>()
+                    .map_err(|_| miss(lbl, "invalid_gem_count"))
+                    .ok()
+            });
             let is_support = is_sup(&sid);
             if sid.is_empty() {
                 miss(lbl, "missing_gem_skill_id");
@@ -2023,6 +2029,7 @@ fn parse_skills(
                 enabled,
                 stat_set_index: set_index,
                 is_support,
+                count,
                 skill_minion_skill: minion_skill,
                 skill_minion: minion.map(str::to_owned),
                 pob_minion_key: None,
@@ -2034,6 +2041,10 @@ fn parse_skills(
     }
 
     let (name, ws) = meta.project_skills(build, pack, main_grp, in_demon_form);
+    // Flat legacy builds synthesize display groups that cannot prove a complete inventory.
+    if skill_set.attr("pobrReservationGroups") == Some("unknown") {
+        build.reservation_groups = None;
+    }
     for (gid, errors) in issues {
         if let Some(i) = meta.skill_groups.iter().position(|g| g.id == gid)
             && meta.skill_groups[i].active_on(ws)

@@ -48,6 +48,7 @@ pub(crate) struct Survival {
     pub chaos_es_absorbed: f64,
     pub chaos_life_taken: f64,
     pub spirit: f64,
+    pub spirit_budget: Option<super::SpiritBudget>,
     pub movement_speed: f64,
     pub es_recharge_delay: f64,
     pub stun_threshold: f64,
@@ -831,17 +832,20 @@ impl<'a> SurvivalPass<'a> {
         self.settle_surge_and_archon(&skills.buffs, max_mana);
         self.refresh_uncapped_resists();
 
-        self.out.spirit = if self.player().flag(F::SpiritDoesNotExist, none) {
-            0.0
+        let disabled = self.player().flag(F::SpiritDoesNotExist, none);
+        let gear = !disabled && !self.player().flag(F::CannotGainEquipmentSpirit, none);
+        self.out.spirit = if disabled {
+            0.
         } else {
-            let sources = if self.player().flag(F::CannotGainEquipmentSpirit, none) {
-                none
-            } else {
-                TM::EQUIPMENT
-            };
-            self.player().eval(K::Spirit, sources, 0.0).max(0.0)
+            let sources = if gear { TM::EQUIPMENT } else { none };
+            self.player().eval(K::Spirit, sources, 0.).max(0.)
         };
         self.snap.spirit = self.out.spirit;
+        if self.build.reservation_groups.is_some() {
+            let known = self.out.spirit.is_finite() && !(gear && skills.unknown_equipment_spirit);
+            let total = known.then(|| (self.out.spirit + 1e-9).floor());
+            self.out.spirit_budget = Some(self.player().spirit_budget(total, &skills.reservations));
+        }
 
         let max_ward = self
             .player()

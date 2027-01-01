@@ -270,6 +270,10 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.buff_group_actives.is_empty()
         || !build.duplicate_buff_groups.is_empty()
         || !build.life_reserved_groups.is_empty()
+        || build
+            .reservation_groups
+            .as_ref()
+            .is_some_and(|g| !g.is_empty())
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()
 }
@@ -865,7 +869,8 @@ pub(crate) struct SkillInputs {
     pub buffs: Vec<BuffInput>,
     pub aura_eff: f64,
     pub tactician_buff: Option<String>,
-    pub reservations: Vec<Option<reservation::LifeReservation>>,
+    pub reservations: Vec<reservation::ReservationGroup>,
+    pub unknown_equipment_spirit: bool,
     pub other_companions: usize,
     pub active_companion: Option<(f64, f64)>,
     pub is_detonation_hit: bool,
@@ -1063,14 +1068,18 @@ pub(crate) fn resolve_build_with_pack(
         ctx.out.active_minion_skill_types = m.skill_types.clone();
     }
     let mut global_supports = BTreeMap::new();
+    // A flat list is only an input for legacy builds. Buff link validation
+    // and quality checks must see the same owners as the reservation pass.
+    if let Some(groups) = &ctx.out.reservation_groups {
+        ctx.out.life_reserved_groups = groups
+            .iter()
+            .filter(|g| g.enabled)
+            .filter_map(|g| g.life_reservation(pack))
+            .collect();
+    }
     let gems = ctx.resolve_linked_supports(&mut global_supports);
     ctx.out.life_reservations.clear();
-    let reservations = ctx
-        .out
-        .life_reserved_groups
-        .iter()
-        .map(|group| ctx.life_reservation(group, gems.for_group(&group.0)))
-        .collect();
+    let reservations = ctx.reservations(&gems);
     let mut is_detonation_hit = false;
     if let Some((eid, lv)) = ctx.out.skill_level.clone() {
         is_detonation_hit = ctx.resolve_skill_level(&eid, lv, gems.active, shot);
@@ -1146,6 +1155,12 @@ pub(crate) fn resolve_build_with_pack(
         aura_eff,
         tactician_buff,
         reservations,
+        unknown_equipment_spirit: ctx.unsup.iter().any(|e| {
+            matches!(
+                e.reason.as_str(),
+                "missing_sceptre_spirit" | "invalid_sceptre_spirit"
+            )
+        }),
         other_companions,
         active_companion,
         is_detonation_hit,

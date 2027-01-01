@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 const WITHER_LIMIT: f64 = 10.;
 pub(crate) const CRITICAL_WEAKNESS_LIMIT: f64 = 10.;
 
+mod spirit;
+pub use spirit::{SpiritBudget, SpiritCost, SpiritStatus};
 mod action;
 use action::{ActionMode, ActionPass, PlayerAction};
 pub use action::{AttackSample, BarrageComparison};
@@ -482,6 +484,13 @@ pub struct BuildSpec {
     pub hit_rate_override: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub life_reserved_groups: Vec<(String, u16, Vec<String>)>,
+    /// All active groups on the selected set, including non-buffs and repeated owners.
+    /// Older flat builds have no such projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservation_groups: Option<Vec<crate::build_document::SkillGroup>>,
+    /// An unindexed session patch matched several copies of a reserving owner.
+    #[serde(skip)]
+    pub ambiguous_reservations: BTreeSet<String>,
     /// Radius jewel grants `(socket_graph_id, radius, notable_only, stat_id, value)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub radius_jewel_grants: Vec<(u32, u16, bool, String, f64)>,
@@ -664,6 +673,8 @@ impl Default for BuildSpec {
             trigger_energy: None,
             hit_rate_override: None,
             life_reserved_groups: Vec::new(),
+            reservation_groups: None,
+            ambiguous_reservations: BTreeSet::new(),
             radius_jewel_grants: Vec::new(),
             unique_radius_jewel_sockets: BTreeSet::new(),
             is_sand_disk: false,

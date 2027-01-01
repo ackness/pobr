@@ -609,6 +609,8 @@ pub(super) struct Bonuses<'a> {
     pub active: Bonus,
     pub minion: i32,
     other: BTreeMap<&'a str, (&'a Skill, Bonus)>,
+    // Corruption belongs to a socket, even when two groups use the same skill.
+    reservation_bonus: BTreeMap<&'a str, [Bonus; 2]>,
 }
 
 pub(super) fn meta_support<'a>(pack: &'a GamePack, owner: &Skill) -> Option<&'a Skill> {
@@ -767,6 +769,12 @@ impl Bonuses<'_> {
         ))
     }
 
+    pub fn for_reservation(&self, id: &str, corrupted: bool) -> Bonus {
+        self.reservation_bonus
+            .get(id)
+            .map_or_else(|| self.for_group(id), |b| b[usize::from(corrupted)])
+    }
+
     pub fn for_group(&self, id: &str) -> Bonus {
         self.other.get(id).map(|p| p.1).unwrap_or_default()
     }
@@ -886,12 +894,26 @@ impl<'a> ResolveCtx<'a> {
             .iter()
             .map(|g| &g.0)
             .chain(b.life_reserved_groups.iter().map(|g| &g.0))
+            .chain(b.reservation_groups.iter().flatten().filter_map(|group| {
+                let gem = group.enabled(false).next()?;
+                let set = pack.primary_skill_set(&gem.skill_id)?;
+                has_ci(&set.skill_types, "HasReservation").then_some(&gem.skill_id)
+            }))
             .chain(b.meta_links.values().map(|g| &g.0))
             .chain(b.trigger_group.iter().map(|g| &g.owner.0))
             .filter_map(|id| pack.primary_skill_set(id))
             .map(|set| (set.effect_id.as_str(), (set, Bonus::default())))
             .collect();
+        let reservation_bonus = b
+            .reservation_groups
+            .iter()
+            .flatten()
+            .filter_map(|g| pack.primary_skill_set(&g.enabled(false).next()?.skill_id))
+            .filter(|s| has_ci(&s.skill_types, "HasReservation"))
+            .map(|s| (s.effect_id.as_str(), [Bonus::default(); 2]))
+            .collect();
         let mut bonuses = Bonuses {
+            reservation_bonus,
             other,
             ..Default::default()
         };
@@ -953,6 +975,10 @@ impl<'a> ResolveCtx<'a> {
                 }
                 if global {
                     for (id, (set, bonus)) in &mut bonuses.other {
+                        if let Some([plain, corrupted]) = bonuses.reservation_bonus.get_mut(id) {
+                            plain.add(kind, delta, set, false);
+                            corrupted.add(kind, delta, set, true);
+                        }
                         let corrupted = if active_owns_buff_corruption
                             && active.is_some_and(|s| s.effect_id == *id)
                         {

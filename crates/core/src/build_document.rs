@@ -1,4 +1,5 @@
 //! Active stage shared by PoB2, WeGame and Build Planner exchange.
+mod reservations;
 mod skills;
 
 use crate::build_code::{SLOTS, base_matches_pat};
@@ -88,6 +89,9 @@ pub struct Gem {
     pub pob_minion_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_minion_skill: Option<u8>,
+    /// Explicit number of reserved minions for MultipleReservation gems.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u16>,
 }
 
 impl Gem {
@@ -105,6 +109,7 @@ impl Gem {
             skill_minion: None,
             pob_minion_key: None,
             skill_minion_skill: None,
+            count: None,
         }
     }
 
