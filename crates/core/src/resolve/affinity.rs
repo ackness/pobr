@@ -96,8 +96,23 @@ fn is_rune_packet(packet: &SourcePacket) -> bool {
 #[derive(Debug)]
 pub(crate) struct ModAffinityIndex {
     mods_by_stat: BTreeMap<String, Vec<(usize, i32, i32)>>,
+    unique_mods_by_stat: BTreeMap<String, Vec<(usize, i32, i32)>>,
     csd_stats: BTreeSet<String>,
     cancellable: BTreeSet<String>,
+    unique_cancellable: BTreeSet<String>,
+}
+
+fn stat_aliases(sid: &str, base: &BaseItemRecord) -> &'static [&'static str] {
+    if sid == "local_accuracy_rating" && base.weapon.is_some() {
+        &["accuracy_rating"]
+    } else if sid == "foci_mod_all_spell_damage_+%_final" && base.id.contains("/Weapons/") {
+        &[
+            "wand_mod_all_spell_damage_+%_final",
+            "staff_mod_all_spell_damage_+%_final",
+        ]
+    } else {
+        &[]
+    }
 }
 
 impl ModAffinityIndex {
@@ -127,6 +142,23 @@ impl ModAffinityIndex {
                 }
             }
         }
+        let cancellable: BTreeSet<String> = neg.intersection(&pos).cloned().collect();
+        let mut unique_mods_by_stat: BTreeMap<String, Vec<(usize, i32, i32)>> = BTreeMap::new();
+        for (um_idx, m) in pack.affinities.unique_mods.iter().enumerate() {
+            for &(ref stat_id, min, max) in &m.stats {
+                if min < 0 {
+                    neg.insert(canon_companion(stat_id).to_owned());
+                }
+                if max > 0 {
+                    pos.insert(canon_companion(stat_id).to_owned());
+                }
+                unique_mods_by_stat
+                    .entry(stat_id.clone())
+                    .or_default()
+                    .push((um_idx, min, max));
+            }
+        }
+        let unique_cancellable = neg.intersection(&pos).cloned().collect();
         let csd_stats = pack
             .csd
             .iter()
@@ -137,32 +169,117 @@ impl ModAffinityIndex {
             })
             .flat_map(|rec| rec.ids.iter().cloned())
             .collect();
-        let cancellable = neg.intersection(&pos).cloned().collect();
         Self {
             mods_by_stat,
+            unique_mods_by_stat,
             csd_stats,
             cancellable,
+            unique_cancellable,
         }
     }
 
     fn candidate_entries(&self, sid: &str, base: &BaseItemRecord) -> Vec<(usize, i32, i32)> {
-        let extra: &[&str] = if sid == "local_accuracy_rating" && base.weapon.is_some() {
-            &["accuracy_rating"]
-        } else if sid == "foci_mod_all_spell_damage_+%_final" && base.id.contains("/Weapons/") {
-            &[
-                "wand_mod_all_spell_damage_+%_final",
-                "staff_mod_all_spell_damage_+%_final",
-            ]
-        } else {
-            &[]
-        };
         let mut out = self.mods_by_stat.get(sid).cloned().unwrap_or_default();
-        for &alt in extra {
+        for &alt in stat_aliases(sid, base) {
             if let Some(entries) = self.mods_by_stat.get(alt) {
                 out.extend_from_slice(entries);
             }
         }
         out
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn unique_stat_bounds(
+        &self,
+        pack: &GamePack,
+        base: &BaseItemRecord,
+        sid: &str,
+        value: f64,
+        present_canon: &BTreeSet<&str>,
+        allow_companion_prune: bool,
+        incursion_limb: bool,
+        is_wegame_item: bool,
+        required: u32,
+    ) -> Option<[u32; 2]> {
+        let rules = &pack.affinities;
+        let fallback = slot_fallback_bounds(rules, sid, Some(true), required)?;
+        if fallback[0] == fallback[1] {
+            return Some(fallback);
+        }
+        let canon_sid = canon_companion(sid);
+        let sign_ok = |min: i32, max: i32| !(value > 0. && max <= 0) && !(value < 0. && min >= 0);
+        let companion_ok = |stat_id: &str, min: i32, max: i32| {
+            let ms_canon = canon_companion(stat_id);
+            ms_canon == canon_sid
+                || (min <= 0 && 0 <= max)
+                || !self.csd_stats.contains(stat_id)
+                || self.unique_cancellable.contains(ms_canon)
+                || present_canon.contains(ms_canon)
+        };
+        let mut cands: Option<[u32; 2]> = None;
+        let mut push = |mask: u32| {
+            cands = Some(match cands {
+                Some([a, b]) => [a & mask, b | mask],
+                None => [mask, mask],
+            });
+        };
+        if !incursion_limb {
+            for id in std::iter::once(sid).chain(stat_aliases(sid, base).iter().copied()) {
+                let Some(entries) = self.unique_mods_by_stat.get(id) else {
+                    continue;
+                };
+                for &(um_idx, min, max) in entries {
+                    let um = &rules.unique_mods[um_idx];
+                    if !sign_ok(min, max)
+                        || !um
+                            .stats
+                            .iter()
+                            .all(|(s, _, _)| local_stat_fits_base(s, base))
+                    {
+                        continue;
+                    }
+                    if allow_companion_prune
+                        && !um.stats.iter().all(|(s, mn, mx)| companion_ok(s, *mn, *mx))
+                    {
+                        continue;
+                    }
+                    push(um.tags);
+                }
+            }
+        }
+        for (mod_idx, min, max) in self.candidate_entries(sid, base) {
+            let m = &pack.mods[mod_idx];
+            // WeGame separates corrupted enchants into `:enchant` packets; untagged non-WeGame
+            // unique items may mix `generation_type == 5` enchants in with explicit/implicit lines.
+            let extra_ok = base.implicit_mods.contains(&m.id)
+                || (!is_wegame_item && m.domain == 1 && m.generation_type == 5);
+            if !extra_ok
+                || !sign_ok(min, max)
+                || !m
+                    .stats
+                    .iter()
+                    .all(|ms| local_stat_fits_base(&ms.stat_id, base))
+            {
+                continue;
+            }
+            if allow_companion_prune
+                && !m
+                    .stats
+                    .iter()
+                    .all(|ms| companion_ok(&ms.stat_id, ms.min, ms.max))
+            {
+                continue;
+            }
+            let Some(mask) = m.affinity_tags else {
+                return Some(fallback);
+            };
+            push(mask);
+        }
+        Some(
+            cands
+                .map(|[lo, hi]| [eligible(lo, required), eligible(hi, required)])
+                .unwrap_or(fallback),
+        )
     }
 
     fn item_bounds<'b>(
@@ -218,10 +335,35 @@ impl ModAffinityIndex {
                 continue;
             }
             let enchant = is_wegame_enchant(p);
-            if !enchant && p.provenance.unique != Some(false) {
+            let unique_index =
+                !enchant && p.provenance.unique == Some(true) && !rules.unique_mods.is_empty();
+            let non_unique_index =
+                pack.has_mod_affinity_tags() && (enchant || p.provenance.unique == Some(false));
+            if !unique_index && !non_unique_index {
                 let [lo, hi] = bounds(rules, p, required);
                 acc[0] |= lo;
                 acc[1] |= hi;
+                continue;
+            }
+            if unique_index {
+                let is_wegame_item = p.instance_id.0.starts_with("wg_item:");
+                for s in &p.slots {
+                    let sid = normalize_id(&s.stat_id);
+                    if let Some([lo, hi]) = self.unique_stat_bounds(
+                        pack,
+                        base,
+                        sid,
+                        s.value,
+                        &present_canon,
+                        allow_companion_prune,
+                        incursion_limb,
+                        is_wegame_item,
+                        required,
+                    ) {
+                        acc[0] |= lo;
+                        acc[1] |= hi;
+                    }
+                }
                 continue;
             }
             for s in &p.slots {
@@ -328,11 +470,17 @@ impl ResolveCtx<'_> {
                 by_ring.entry(src.ring).or_default().push(p);
             }
         }
-        let needs_mod_index = self.pack.has_mod_affinity_tags()
+        let has_mod_tags = self.pack.has_mod_affinity_tags();
+        let has_unique_mods = !self.pack.affinities.unique_mods.is_empty();
+        let needs_mod_index = (has_mod_tags || has_unique_mods)
             && equipped.values().any(|(_, _, by_ring)| {
                 by_ring.values().flat_map(|pkts| pkts.iter()).any(|p| {
                     p.provenance.mod_tags.is_none()
-                        && (is_wegame_enchant(p) || p.provenance.unique == Some(false))
+                        && ((has_mod_tags
+                            && (is_wegame_enchant(p) || p.provenance.unique == Some(false)))
+                            || (has_unique_mods
+                                && !is_wegame_enchant(p)
+                                && p.provenance.unique == Some(true)))
                 })
             });
         let mod_index = needs_mod_index.then(|| {

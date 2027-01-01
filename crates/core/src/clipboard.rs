@@ -65,6 +65,7 @@ pub struct ClipboardDecoder {
     by_lines: BTreeMap<usize, Templates>,
     skills: BTreeMap<LocaleCode, BTreeMap<String, u16>>,
     historic_notables: BTreeMap<LocaleCode, BTreeMap<String, (u32, String)>>,
+    unique_jewels: BTreeMap<LocaleCode, BTreeMap<String, String>>,
 }
 
 impl ClipboardDecoder {
@@ -146,6 +147,55 @@ impl ClipboardDecoder {
         names.retain(|name, (gid, _)| *gid != 0 && !name.is_empty());
     }
 
+    fn unique_jewel_names(&mut self, pack: &GamePack, locale: LocaleCode, lp: &crate::LocalePack) {
+        let names = self.unique_jewels.entry(locale).or_default();
+        names.clear();
+        for (canonical, localized) in &lp.unique_jewel_names {
+            let key = localized.trim();
+            if key.is_empty() || !pack.jewel_limits.contains_key(canonical.as_str()) {
+                continue;
+            }
+            // Keep an empty tombstone on collision so another locale cannot shadow the ambiguity.
+            names
+                .entry(key.to_owned())
+                .and_modify(|prior| {
+                    if prior != canonical {
+                        prior.clear();
+                    }
+                })
+                .or_insert_with(|| canonical.clone());
+        }
+    }
+
+    /// Resolves a canonical English or loaded localized unique jewel name to its
+    /// `pack.jewel_limits` key. Ambiguous collisions fail closed (`None`).
+    pub fn canonical_unique_jewel_name<'a>(
+        &'a self,
+        pack: &'a GamePack,
+        raw: &str,
+    ) -> Option<&'a str> {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some((key, _)) = pack.jewel_limits.get_key_value(trimmed) {
+            return Some(key.as_str());
+        }
+        let mut found: Option<&str> = None;
+        for names in self.unique_jewels.values() {
+            if let Some(canonical) = names.get(trimmed) {
+                if canonical.is_empty() || !pack.jewel_limits.contains_key(canonical.as_str()) {
+                    return None;
+                }
+                if found.is_some_and(|prev| prev != canonical.as_str()) {
+                    return None;
+                }
+                found = Some(canonical.as_str());
+            }
+        }
+        found
+    }
+
     pub fn from_pack_with_locales(
         pack: &GamePack,
         locales: &[&crate::LocalePack],
@@ -172,6 +222,7 @@ impl ClipboardDecoder {
         let local_map = pack_local_map(pack);
         self.skill_names(pack, loc, Some(lp));
         self.historic_notable_names(pack, loc, Some(lp));
+        self.unique_jewel_names(pack, loc, lp);
         if loc != LocaleCode::En || !pack.csd.starts_with(&lp.csd) {
             self.add_locale_templates(loc, &lp.csd, &local_map);
             self.add_locale_templates(
@@ -374,45 +425,7 @@ impl ClipboardDecoder {
         slot: SlotKind,
     ) -> LineDecode {
         // A single physical line may already contain a flattened description.
-        let locale = locale.into();
-        let result = self.decode_with(raw_line, locale, slot, self.by_lines.values(), None);
-        if !matches!(result, LineDecode::Unmatched { .. })
-            || !matches!(slot, SlotKind::Flask | SlotKind::Charm)
-            || locale.is_some_and(|lang| lang != LocaleCode::ZhCn)
-            || !raw_line.contains("充能")
-        {
-            return result;
-        }
-        // The China share uses 充能 where the locked flask templates say 能量球.
-        // Only accept an exact local charge roll, never an actor charge modifier.
-        let alias = raw_line
-            .replace("一点充能", "一个能量球")
-            .replace(" 点充能", " 个能量球")
-            .replace("充能上限", "能量球上限")
-            .replace("消耗全部充能", "消耗全部能量球");
-        if alias == raw_line {
-            return result;
-        }
-        let decoded = self.decode_with(
-            &alias,
-            Some(LocaleCode::ZhCn),
-            slot,
-            self.by_lines.values(),
-            None,
-        );
-        if let LineDecode::Resolved(c) = &decoded
-            && let [id] = c.stat_ids.as_slice()
-            && matches!(
-                id.as_str(),
-                "local_max_charges_+%"
-                    | "local_%_chance_to_gain_flask_charge_on_kill"
-                    | "unique_local_flask_gain_x_charges_for_each_%_of_maximum_life_spent_on_upfront_skill_costs"
-                    | "unique_local_flask_consumes_all_charges_on_use_to_grant_bloodwell_for_x_seconds"
-            )
-        {
-            return decoded;
-        }
-        result
+        self.decode_with(raw_line, locale.into(), slot, self.by_lines.values(), None)
     }
 
     fn decode_with<'a>(

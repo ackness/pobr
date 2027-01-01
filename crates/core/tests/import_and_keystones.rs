@@ -904,8 +904,24 @@ Allocates Cooked</Item>
     let raw = with_rings.replace("{tags:cold,resistance}", "");
     let normal = data.eval(data.build(&raw), &[FireRes]);
     approx(normal.metrics[&FireRes], 8.);
+    // Rev-8 `affinities.unique_mods` disambiguates untagged unique cold/lightning resistances
+    // when their zero-tag immunity companion stats (`Cannot be Chilled/Shocked`) are absent,
+    // while keeping genuine unique mod collisions fail-closed.
     let unique = raw.replace("Rarity: RARE", "Rarity: UNIQUE");
-    let unknown = data.eval(data.build(&unique), &[FireRes]);
+    let disambiguated_unique = data.eval(data.build(&unique), &[FireRes]);
+    approx(disambiguated_unique.metrics[&FireRes], 8.);
+    assert!(
+        disambiguated_unique
+            .coverage_gate
+            .unsupported
+            .iter()
+            .all(|u| u.reason != "ambiguous_affinity_tags")
+    );
+    let colliding_unique = unique.replace(
+        "+12% to Lightning Resistance\n+16% to Cold Resistance",
+        "+12% to Lightning Resistance\nCannot be Shocked\n+16% to Cold Resistance\nCannot be Chilled",
+    );
+    let unknown = data.eval(data.build(&colliding_unique), &[FireRes]);
     approx(unknown.metrics[&FireRes], 0.);
     assert!(
         unknown

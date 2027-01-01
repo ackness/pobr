@@ -822,7 +822,13 @@ impl<'a> ItemDecodeSink<'a> {
         );
         let jewel_unique_name = (is_jewel_source && hdr.unique == Some(true))
             .then(|| extract_unique_item_name(raw_text))
-            .flatten();
+            .flatten()
+            .map(|name| {
+                self.pack
+                    .zip(self.decoder)
+                    .and_then(|(p, dec)| dec.canonical_unique_jewel_name(p, name))
+                    .unwrap_or(name)
+            });
         let pack_ref = self.pack;
         let push_jewel_limit_marker = |out_packets: &mut Vec<SourcePacket>, start: usize| {
             if !out_packets[start..].is_empty() {

@@ -541,7 +541,9 @@ test("Socket -> Jewels candidate filtering handles family, radius/ring, mod+roll
   expect(classifyJewelFamily(candidates[0]!.rawText, candidates[0]!.baseName, candidates[0]!.title)).toBe("time_lost");
   expect(classifyJewelFamily(candidates[1]!.rawText, candidates[1]!.baseName, candidates[1]!.title)).toBe("against_the_darkness");
   expect(classifyJewelFamily(candidates[3]!.rawText, candidates[3]!.baseName, candidates[3]!.title)).toBe("controlled_metamorphosis");
+  expect(classifyJewelFamily("Rarity: UNIQUE\n可控变形\n宝钻", "宝钻", "可控变形")).toBe("controlled_metamorphosis");
   expect(classifyJewelFamily(candidates[4]!.rawText, candidates[4]!.baseName, candidates[4]!.title)).toBe("from_nothing");
+  expect(classifyJewelFamily("Rarity: UNIQUE\n從無到有\n鑽石", "鑽石", "從無到有")).toBe("from_nothing");
   expect(classifyJewelFamily(candidates[5]!.rawText, candidates[5]!.baseName, candidates[5]!.title)).toBe("ruby");
   expect(parseListingPriceLine("Rarity: RARE\nRuby\nNote: ~price 4.5 divine")).toEqual({ amount: 4.5, currency: "divine" });
 

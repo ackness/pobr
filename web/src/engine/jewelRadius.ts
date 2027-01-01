@@ -266,7 +266,7 @@ const SIZES = [
 ] as const;
 
 const UNIQUE_JEWEL_RE =
-  /^(?:Rarity|稀\s*有\s*度)\s*[:：]\s*(?:UNIQUE|RELIC|传奇|傳奇|独特|獨特|遗物|遺物)|Against the Darkness|抗衡黑暗|力抗黑暗|From Nothing|无根之源|無根之源|Controlled Metamorphosis|受控的(?:蜕变|蛻變)|Timeless Jewel|Heroic Tragedy|Undying Hate|永恒珠宝|永恆珠寶|英雄的悲歌|不朽之恨|Prism of Belief|Heart of the Well|Megalomaniac/im;
+  /^(?:Rarity|稀\s*有\s*度)\s*[:：]\s*(?:UNIQUE|RELIC|传奇|傳奇|独特|獨特|遗物|遺物)|Against the Darkness|抗衡黑暗|力抗黑暗|From Nothing|无根之源|無根之源|從無到有|Controlled Metamorphosis|可控变形|受控的(?:蜕变|蛻變)|Timeless Jewel|Heroic Tragedy|Undying Hate|永恒珠宝|永恆珠寶|英雄的悲歌|不朽之恨|Prism of Belief|信念的棱镜|信仰棱鏡|Heart of the Well|泉井之心|水井之心|Megalomaniac|妄想症/im;
 
 const TIMELESS_JEWEL_RE =
   /Timeless Jewel|Heroic Tragedy|Undying Hate|永恒珠宝|永恆珠寶|英雄的悲歌|不朽之恨/i;
@@ -635,8 +635,8 @@ export function inspectCircle(
 }
 
 const AGAINST_DARKNESS_RE = /Against the Darkness|抗衡黑暗|力抗黑暗/i;
-const CONTROLLED_META_RE = /Controlled Metamorphosis|受控的(?:蜕变|蛻變)/i;
-const FROM_NOTHING_RE = /From Nothing|无根之源|無根之源/i;
+const CONTROLLED_META_RE = /Controlled Metamorphosis|可控变形|受控的(?:蜕变|蛻變)/i;
+const FROM_NOTHING_RE = /From Nothing|无根之源|無根之源|從無到有/i;
 const TIME_LOST_RE =
   /Time-Lost\s+(?:Ruby|Emerald|Sapphire|Diamond)|失落的(?:红玉|翡翠|蓝玉|宝钻)|時迭(?:紅寶石|綠寶石|藍寶石|鑽石)/i;
 const STANDARD_RUBY_RE = /\bRuby\b|红玉|紅寶石/i;
