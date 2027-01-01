@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { AlertTriangleIcon, ArrowUpRightIcon, ChevronDownIcon, InfoIcon, LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { NativeSelect } from "../../components/ui/Field";
+import { Input, NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
@@ -511,6 +511,21 @@ export function SkillEditor({
                   />
                 ))}
                 {statSetInput(primary, entry)}
+                {primary && entry?.types?.includes("MultipleReservation") && (
+                  <label className="flex flex-col gap-1 text-xs text-muted">
+                    {t("skills.reservationCount")}
+                    <Input
+                      type="number" min={0} max={65535} step={1}
+                      value={primary.count == null ? "" : String(primary.count)}
+                      placeholder="—"
+                      onValueChange={(raw) => {
+                        const count = Number(raw);
+                        if (Number.isInteger(count) && count >= 0 && count <= 65535)
+                          editGem(primary.index, { count: raw === "" ? undefined : count });
+                      }}
+                    />
+                  </label>
+                )}
               </div>
               <Button
                 size="sm"

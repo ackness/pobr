@@ -1,3 +1,5 @@
+import { applySkillGroupToBuild, isGroupActiveInSet, syncSkillGroups } from "./skillGroups";
+import type { BuildStageEntry } from "./workspaceStore";
 import type { useBuild } from "./BuildProvider";
 import type { CatalogIndex, LocaleNameMaps } from "./catalog";
 import {
@@ -392,6 +394,46 @@ interface Change {
   slot: PaperSlotId;
   item?: DecodedEquipment;
 }
+type GrantStage = Pick<BuildStageEntry, "build" | "skillGroups" | "activeSkillGroupId" |
+  "activeWeaponSet" | "buffOrder" | "suppressedBuffs" | "slotItemIds" | "slotItemTexts">;
+
+// Only the amulet bases in the current catalog identify a free granted skill.
+// Use the same group projection for a preview and the applied equipment edit.
+export function reconcileItemGrants(
+  stage: GrantStage, build: BuildSpec, slot: PaperSlotId, catalog: CatalogIndex | null,
+) {
+  if (slot !== "amulet" || !catalog) return { build };
+  const base = (spec: BuildSpec) => {
+    const id = assignBasesToPaperSlots(spec.equipped_bases, catalog.baseById, stage).get(slot)?.baseId;
+    return id ? catalog.baseById.get(id) : undefined;
+  };
+  const old = base(stage.build);
+  if (!old?.no_reservation_grants) return { build };
+  const next = base(build);
+  const groups = stage.skillGroups?.length ? stage.skillGroups : stage.build.reservation_groups ?? [];
+  const lost = groups.filter((g) => {
+    if (g.slot !== "Amulet" || !g.source?.startsWith("Item:")) return false;
+    const owner = g.gems.find((gem) => gem.enabled && !gem.isSupport);
+    return owner && old.granted_skills?.includes(owner.skillId) &&
+      !(next?.no_reservation_grants && next.granted_skills?.includes(owner.skillId));
+  });
+  if (!lost.length) return { build };
+  const skillGroups = groups.filter((g) => !lost.includes(g));
+  const main = build.skill_parent ?? build.skill_level?.[0];
+  const selected = stage.activeSkillGroupId
+    ? lost.some((g) => g.id === stage.activeSkillGroupId)
+    : lost.some((g) => g.gems.some((gem) => gem.skillId === main));
+  const replacement = selected ? skillGroups.find((g) => isGroupActiveInSet(g, stage.activeWeaponSet) &&
+    g.gems.some((gem) => gem.enabled && gem.skillId === main)) : undefined;
+  const activeSkillGroupId = selected ? replacement?.id ?? null : stage.activeSkillGroupId;
+  const projected = syncSkillGroups(build, skillGroups, lost, catalog, stage.activeWeaponSet,
+    stage.buffOrder, stage.suppressedBuffs, activeSkillGroupId);
+  return {
+    ...(stage.skillGroups?.length ? { skillGroups, activeSkillGroupId } : {}),
+    build: selected ? applySkillGroupToBuild(projected, replacement, catalog) : projected,
+  };
+}
+
 export function equipmentProbe(engine: Engine, { slot, item }: Change) {
   const { build, catalog, slotItemIds } = engine;
   const previous = slotItemIds[slot];
@@ -399,9 +441,11 @@ export function equipmentProbe(engine: Engine, { slot, item }: Change) {
   const base = item?.baseId && bases?.get(item.baseId);
   if (base && !fitsSlot(slot, base)) throw new RangeError("Incompatible equipment slot");
   const old = assignBasesToPaperSlots(build.equipped_bases, bases, engine).get(slot);
-  const spec = item
+  const updated = item
     ? replaceSlotItem(build, slot, bases, previous, item, engine)
     : setHandWeaponQuality(clearPaperSlotBase(build, slot, bases, previous, engine), slot, 0);
+  const { build: spec } = reconcileItemGrants(engine, updated, slot, catalog);
+  if (spec !== updated) return { spec };
   // UnequipBase removes the entire SlotKind. Replacing a shared kind, overrides,
   // squire weapons and quality changes require an exact spec instead.
   const kind = old?.slot ?? PAPER_SLOT_MAP.get(slot)!.engineSlot;

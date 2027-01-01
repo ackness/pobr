@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { StarIcon, StickyNoteIcon } from "lucide-react";
 import { NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
@@ -10,7 +10,6 @@ import {
   type ParsedSkillGroup,
 } from "../../engine/pobXmlMeta";
 import { PAPER_SLOT_MAP } from "../../engine/presets";
-import { useAnalysis } from "../../engine/useAnalysis";
 import { useI18n } from "../../i18n";
 import { annotationKey } from "../notes/annotations";
 import {
@@ -27,12 +26,6 @@ import {
   useSkillIcon,
 } from "./SkillControls";
 import { SkillEditor } from "./SkillEditor";
-import {
-  collectSpiritQueries,
-  summarizeSpiritBudget,
-  type GemSpiritDetail,
-  type SpiritDetailQuery,
-} from "./spiritSummary";
 
 function BuffsAndMinion() {
   const { t } = useI18n();
@@ -143,14 +136,12 @@ export function SkillsPanel() {
   const {
     routeIntent,
     consumeRouteIntent,
-    adapter,
     build,
     catalog,
     evalReport,
     localizeSkill,
     skillGroups,
     activeSkillGroupId,
-    activeWeaponSet,
     stageAnnotations,
     setElementAnnotation,
     notify,
@@ -163,67 +154,10 @@ export function SkillsPanel() {
   const [quickNoteTarget, setQuickNoteTarget] = useState<AnnotationEditorTarget | null>(null);
   if (inspection && inspection.main !== activeSkillGroupId) inspect(undefined);
 
-  const reservesLifeIds = useMemo(() => {
-    const ids = new Set<string>();
-    for (const s of catalog?.supportSkills ?? []) {
-      if (s.reserves_life) ids.add(s.id);
-    }
-    return ids;
-  }, [catalog]);
-
-  const spiritQueryJson = useMemo(
-    () => JSON.stringify(collectSpiritQueries(skillGroups, activeWeaponSet, reservesLifeIds)),
-    [skillGroups, activeWeaponSet, reservesLifeIds],
-  );
-  const hasSpiritQueries = spiritQueryJson !== "[]";
-  const spiritRequest = useMemo(() => {
-    if (!adapter.skillDetail || !hasSpiritQueries) return null;
-    const queries = JSON.parse(spiritQueryJson) as SpiritDetailQuery[];
-    return async (signal: AbortSignal) => {
-      // Yield one macrotask so the visible GemDetailCard enters the single-threaded WASM queue first.
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      const details = new Map<string, GemSpiritDetail>();
-      // Batch in small chunks so interactive GemDetailCard clicks never queue behind 20+ background lookups.
-      for (let i = 0; i < queries.length; i += 4) {
-        if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-        const chunk = queries.slice(i, i + 4);
-        const entries = await Promise.all(
-          chunk.map(async (q) => {
-            try {
-              const report = await adapter.skillDetail!(q.skillId, q.setIndex, [q.level], "en", signal);
-              const row = report.levels.find((l) => l.level === q.level) ?? report.levels[0];
-              return row ? ([q.key, row] as const) : null;
-            } catch {
-              if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-              return null;
-            }
-          }),
-        );
-        for (const item of entries) {
-          if (item) details.set(item[0], item[1]);
-        }
-      }
-      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      return details;
-    };
-  }, [adapter, hasSpiritQueries, spiritQueryJson]);
-  const spiritAnalysis = useAnalysis(spiritRequest);
-  const spiritKnown = !hasSpiritQueries || (!!adapter.skillDetail && spiritAnalysis.data !== null);
-  const spiritSummary = useMemo(
-    () =>
-      summarizeSpiritBudget(
-        skillGroups,
-        activeWeaponSet,
-        spiritAnalysis.data ?? new Map(),
-        evalReport?.metrics?.spirit,
-        reservesLifeIds,
-      ),
-    [skillGroups, activeWeaponSet, spiritAnalysis.data, evalReport?.metrics?.spirit, reservesLifeIds],
-  );
-  const showSpiritBar =
-    (!hasSpiritQueries || !!adapter.skillDetail) &&
-    ((spiritSummary.total !== null && spiritSummary.total > 0) || spiritSummary.groups.length > 0);
+  const budget = evalReport?.spirit_budget;
+  const total = budget ? budget.total : evalReport?.metrics?.spirit;
+  const showSpiritBar = evalReport && ((total ?? 0) > 0 ||
+    (budget ? budget.status !== "within_budget" || budget.groups.length > 0 : skillGroups.length > 0));
 
   // Deep-link arrival updates local inspection once per navigation — never mutates activeSkillGroupId.
   useEffect(() => {
@@ -428,52 +362,47 @@ export function SkillsPanel() {
             <div className="flex items-baseline gap-2">
               <span className="font-semibold text-fg">{t("skills.spiritTitle")}</span>
               <span className="font-mono text-fg tabular-nums">
-                {spiritKnown ? spiritSummary.reserved : "…"}
-                <span className="text-muted">
-                  {" / "}
-                  {spiritSummary.total !== null ? spiritSummary.total : "—"}
-                </span>
+                {budget?.reserved ?? "—"} <span className="text-muted">/ {total ?? "—"}</span>
               </span>
             </div>
-            {spiritKnown && spiritSummary.remaining !== null && (
-              <span
-                className={cn(
-                  "tabular-nums font-mono",
-                  spiritSummary.overBudget ? "text-negative font-semibold" : "text-muted",
-                )}
-              >
-                {spiritSummary.overBudget
-                  ? t("skills.spiritOverBudget", { amount: Math.abs(spiritSummary.remaining) })
-                  : t("skills.spiritRemaining", { amount: spiritSummary.remaining })}
+            {budget?.remaining == null ? (
+              <span className="text-warning">
+                {t(budget?.reserved == null ? "skills.spiritUnknown" : "skills.spiritTotalUnknown")}
+              </span>
+            ) : (
+              <span className={cn("tabular-nums font-mono",
+                budget.status === "over_budget" ? "text-negative font-semibold" : "text-muted")}>
+                {budget.status === "over_budget"
+                  ? t("skills.spiritOverBudget", { amount: Math.abs(budget.remaining) })
+                  : t("skills.spiritRemaining", { amount: budget.remaining })}
               </span>
             )}
           </div>
-          <div
-            role="progressbar"
-            aria-valuenow={spiritSummary.reserved}
-            aria-valuemin={0}
-            aria-valuemax={spiritSummary.total ?? Math.max(spiritSummary.reserved, 1)}
-            aria-label={t("skills.spiritTitle")}
-            className="h-1.5 w-full rounded-full bg-surface-raised overflow-hidden"
-          >
-            <div
-              className={cn(
-                "h-full rounded-full transition-[width] duration-150 ease-out",
-                spiritSummary.overBudget ? "bg-negative" : "bg-primary",
-              )}
-              style={{ width: `${spiritSummary.usagePct}%` }}
+          {budget?.reserved != null && budget.total != null && budget.total > 0 && (
+            <progress
+              value={budget.reserved}
+              max={budget.total}
+              aria-label={t("skills.spiritTitle")}
+              className={cn("block h-1.5 w-full overflow-hidden rounded-full",
+                budget.status === "over_budget" ? "accent-negative" : "accent-primary")}
             />
-          </div>
-          {spiritSummary.groups.length > 0 && (
+          )}
+          {budget && (budget.groups.length > 0 || budget.unknown_groups.length > 0) && (
             <div className="flex flex-wrap items-center gap-1.5">
-              {spiritSummary.groups.map((item) => {
-                const label = item.skillId ? localizeSkill(item.skillId) : item.fallbackName;
-                const active = inspected?.id === item.groupId;
+              {[...budget.groups, ...budget.unknown_groups.map((group_id) => ({
+                group_id, skill_id: skillGroups.find((g) => g.id === group_id)?.gems
+                  .find((gem) => gem.enabled && !gem.isSupport)?.skillId, spirit: null,
+              }))].map((item) => {
+                const label = item.skill_id ? localizeSkill(item.skill_id) : item.group_id;
+                if (!skillGroups.some((g) => g.id === item.group_id)) {
+                  return <span key={item.group_id}>{label} · {item.spirit ?? "—"}</span>;
+                }
+                const active = inspected?.id === item.group_id;
                 return (
                   <button
-                    key={item.groupId}
+                    key={item.group_id}
                     type="button"
-                    onClick={() => inspect({ main: activeSkillGroupId, id: item.groupId })}
+                    onClick={() => inspect({ main: activeSkillGroupId, id: item.group_id })}
                     className={cn(
                       "inline-flex items-center gap-1 rounded-app-sm border px-2 py-0.5 text-[0.6875rem] tabular-nums cursor-pointer transition-colors",
                       active
@@ -482,7 +411,7 @@ export function SkillsPanel() {
                     )}
                   >
                     <span className="truncate max-w-[12rem]">{label}</span>
-                    <span className="font-mono text-muted">· {item.spirit}</span>
+                    <span className="font-mono text-muted">· {item.spirit ?? "—"}</span>
                   </button>
                 );
               })}

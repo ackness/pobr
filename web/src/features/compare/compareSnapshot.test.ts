@@ -118,6 +118,11 @@ function sampleSnapshotInput(): CompareSnapshotInput {
 describe("compareSnapshot codec", () => {
   test("round-trips Unicode zh-CN and zh-TW snapshots with full metadata", () => {
     const input = sampleSnapshotInput();
+    input.current.build.reservation_groups = [{
+      id: "g1", label: "editor label", enabled: true, mainActiveSkill: 1, includeInFullDps: true,
+      gems: [{ skillId: "SummonSkeletalSnipersPlayer", gemId: "gem", pobMinionKey: "display",
+        nameSpec: "editor gem", level: 20, quality: 0, enabled: true, statSetIndex: 0, isSupport: false, count: 2 }],
+    }];
     input.current.build.skill_added_attack_time_ms = 250;
     input.current.build.skill_minimum_use_time_ms = 2000;
     const encoded = encodeCompareSnapshot(input);
@@ -139,6 +144,14 @@ describe("compareSnapshot codec", () => {
     expect(decoded.snapshot.current.unsupportedCount).toBe(0);
     expect(decoded.snapshot.current.metrics.combined_dps).toBe(482500.5);
     expect(decoded.snapshot.current.build.allocated_passives).toEqual([101, 202, 404]);
+    const group = decoded.snapshot.current.build.reservation_groups![0];
+    expect(group.label).toBe("");
+    expect(group.includeInFullDps).toBeUndefined();
+    expect(group.gems[0].nameSpec).toBe("");
+    expect(group.gems[0].count).toBe(2);
+    expect(group.gems[0].gemId).toBeUndefined();
+    expect(group.gems[0].pobMinionKey).toBeUndefined();
+    expect(input.current.build.reservation_groups[0].label).toBe("editor label");
     expect(decoded.snapshot.current.build.skill_added_attack_time_ms).toBe(250);
     expect(decoded.snapshot.current.build.skill_minimum_use_time_ms).toBe(2000);
 

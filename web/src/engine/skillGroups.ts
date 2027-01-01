@@ -514,7 +514,22 @@ export function syncSkillGroups(
       }
     }
   }
-  const build: BuildSpec = { ...prev, socketed_skills, socketed_supports };
+  const reservation_groups = activeEntries.map(({ group }) => {
+    if (!suppressed.size) return group;
+    const gems = group.gems.map((gem) =>
+      isGroupBuffSuppressed(suppressed, group.id, gem.skillId) ? { ...gem, enabled: false } : gem,
+    );
+    return { ...group, gems };
+  });
+  // Explicit manual buffs have no editor group. Keep only the ones that
+  // have not since been replaced by an enabled socket group.
+  for (const manual of prev.reservation_groups ?? []) {
+    if (manual.id.startsWith("manual:") &&
+        !activeEntries.some(({ group }) => groupHasSkill(group, manual.gems[0]?.skillId ?? ""))) {
+      reservation_groups.push(manual);
+    }
+  }
+  const build: BuildSpec = { ...prev, socketed_skills, socketed_supports, reservation_groups };
   const allTreeCandidates = new Set(
     [...groups, ...changed.filter((g): g is ParsedSkillGroup => !!g)]
       .filter((g) => g.source?.startsWith("Tree:"))
@@ -621,7 +636,8 @@ export function syncSkillGroups(
       if (isPrimaryOwner || isStandaloneOwner) {
         canonicalReserveOrder.push(owner.skillId);
         if (changedIds.has(owner.skillId)) {
-          groupReservations.push(reservation);
+          groupReservations.push([reservation[0], reservation[1],
+            reservation[2].filter((id) => !isGroupBuffSuppressed(suppressed, group.id, id))]);
           if (isPrimaryOwner) record(owner);
         }
       }

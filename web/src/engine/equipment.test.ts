@@ -8,6 +8,7 @@ import {
   occupiedSlots,
   parseEquipmentText,
   parseJewelText,
+  reconcileItemGrants,
   replacementSlots,
   resolveEquipmentLines,
 } from "./equipment";
@@ -73,6 +74,34 @@ test("jewel pastes keep every modifier with and without a clipboard header", () 
 });
 
 describe("equipment comparison", () => {
+  test("amulet swaps remove the granted copy from previews and saved groups", () => {
+    const baseId = "Metadata/Items/Amulets/FourAmuletB1a";
+    const skillId = "GhostDancePlayer";
+    const catalog = {
+      baseById: new Map([[baseId, { id: baseId, slot_group: "amulet", no_reservation_grants: true, granted_skills: [skillId] }]]),
+      skillById: new Map([[skillId, { id: skillId, is_buff: true, types: ["Buff", "Persistent"] }]]),
+    } as import("./catalog").CatalogIndex;
+    const granted = { id: "grant", enabled: true, label: "", slot: "Amulet", source: "Item:1", mainActiveSkill: 1,
+      gems: [{ skillId, nameSpec: "", level: 20, quality: 0, statSetIndex: 0, enabled: true, isSupport: false }] };
+    const build = equipped(["jewellery", baseId]);
+    build.reservation_groups = [granted];
+    build.active_buffs = [[skillId, 20]];
+    build.skill_level = [skillId, 20];
+    const ctx = { ...engine(build), catalog };
+    const { spec } = equipmentProbe(ctx, { slot: "amulet" });
+    expect(spec.active_buffs).toEqual([]);
+    expect(spec.skill_level).toBeNull();
+    expect(spec.reservation_groups).toEqual([]);
+    expect(build.active_buffs).toEqual([[skillId, 20]]);
+    const copy = { ...granted, id: "socket", source: undefined, slot: undefined };
+    const stage = { ...ctx, skillGroups: [granted, copy], activeSkillGroupId: "grant" };
+    const after = reconcileItemGrants(stage, { ...build, equipped_bases: [] }, "amulet", catalog);
+    expect(after.skillGroups).toEqual([copy]);
+    expect(after.activeSkillGroupId).toBe("socket");
+    expect(after.build.active_buffs).toEqual([[skillId, 20]]);
+    expect(after.build.reservation_groups).toEqual([copy]);
+  });
+
   test("a wrapped modifier consumes both lines without covering an unrelated roll", () => {
     const item = parseRawItemText("item", "Rarity: RARE\nName\nIron Ring\nImplicits: 0\nFirst\nSecond\nOther");
     const candidate = { slots, source_lines: 2, stat_ids: ["life"], any_local: false, template: "" };

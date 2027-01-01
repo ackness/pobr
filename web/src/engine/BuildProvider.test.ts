@@ -3100,6 +3100,53 @@ test("ComparePanel resolves explicit deep-link target synchronously without spur
   expect(app.alert()).toBeNull();
 });
 
+test("buff edits survive group projection and manual toggles", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+  await edit(tabs.a.toggleActiveBuff, "GhostDancePlayer", 20);
+  expect(tabs.a.build.reservation_groups?.[0].gems[0].skillId).toBe("GhostDancePlayer");
+  await edit(tabs.a.addSkillGroup, "Multi", "Multi");
+  await edit(tabs.a.setActiveBuffLevel, "Multi", 16);
+  await edit(tabs.a.setActiveBuffQuality, "Multi", 8);
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  expect(tabs.a.skillGroups[0].gems[0]).toMatchObject({ level: 16, quality: 8 });
+  expect(tabs.a.build.reservation_groups?.[0].gems[0]).toMatchObject({ level: 16, quality: 8 });
+  expect(tabs.a.build.reservation_groups).toHaveLength(3);
+  await edit(tabs.a.toggleActiveBuff, "GhostDancePlayer");
+  expect(tabs.a.build.reservation_groups).toHaveLength(2);
+});
+
+test("SkillsPanel renders the active set budget from core and preserves unknown costs", async () => {
+  let known = true;
+  await using app = createWorkbench({
+    eval: async (build) => ({
+      ...evaluation(1),
+      spirit_budget: {
+        status: known ? "over_budget" : "unknown", total: 70,
+        reserved: known ? 80 : null, remaining: known ? -10 : null,
+        groups: [{ group_id: build.reservation_groups![0].id, skill_id: "Multi", count: 1, spirit: 80 }],
+        unknown_groups: known ? [] : build.reservation_groups!.slice(1).map((g) => g.id),
+      },
+    }),
+  });
+  const tabs = await app.render(h(SkillsPanel));
+  await edit(tabs.a.addSkillGroup, "Multi", "Multi");
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  await edit(tabs.a.runEval);
+  const section = () => app.query(`section[aria-label="${en["skills.spiritTitle"]}"]`)!;
+  expect(section().textContent).toContain("80 / 70");
+  expect(section().textContent).toContain("Over by 10");
+  expect(section().querySelector("progress")?.max).toBe(70);
+  known = false;
+  await edit(tabs.a.runEval);
+  expect(section().textContent).toContain(en["skills.spiritUnknown"]);
+  expect(section().querySelector("progress")).toBeNull();
+  expect(section().querySelectorAll("button")).toHaveLength(2);
+  const second = tabs.a.skillGroups[1];
+  await edit(tabs.a.toggleSkillGroupEnabled, second.id);
+  expect(tabs.a.build.reservation_groups?.map((g) => g.id)).toEqual([tabs.a.skillGroups[0].id]);
+});
+
 test("SkillsPanel deep-link inspects target group once without reverting later edits", async () => {
   await using app = createWorkbench();
   const tabs = await app.render(h(SkillsPanel));

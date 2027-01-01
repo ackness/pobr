@@ -23,8 +23,15 @@ import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
 const EXACT_RARITIES: readonly ConditionKey[] = ["enemy_magic", "enemy_rare", "enemy_unique"];
 
 function clearBuffSideFields(next: BuildSpec, effectId: string) {
+  if (next.reservation_groups) {
+    next.reservation_groups = next.reservation_groups.filter((g) => g.id !== `manual:${effectId}`);
+  }
+  for (const group of next.reservation_groups ?? []) {
+    for (const gem of group.gems) if (gem.skillId === effectId) gem.enabled = false;
+  }
   if (next.life_reserved_groups) {
-    next.life_reserved_groups = next.life_reserved_groups.filter(([id]) => id !== effectId);
+    next.life_reserved_groups = next.life_reserved_groups.filter(([id]) => id !== effectId)
+      .map(([id, level, links]) => [id, level, links.filter((link) => link !== effectId)]);
   }
   if (next.active_buff_qualities) {
     next.active_buff_qualities = next.active_buff_qualities.filter(([id]) => id !== effectId);
@@ -111,6 +118,35 @@ export function useBuildEdits(
         const draft = cloneBuildSpec(prev);
         mutate(draft);
         return draft;
+      });
+    const editBuff = (effectId: string, change: { level?: number; quality?: number }) =>
+      updateStage((stage) => {
+        const next = cloneBuildSpec(stage.build);
+        const ws = stage.activeWeaponSet ?? 1;
+        const groups = stage.skillGroups?.map((group) => {
+          if (!isGroupActiveInSet(group, ws)) return group;
+          return { ...group, gems: group.gems.map((gem) =>
+            gem.enabled && gem.skillId === effectId ? { ...gem, ...change } : gem) };
+        });
+        for (const group of next.reservation_groups ?? []) {
+          for (const gem of group.gems) if (gem.skillId === effectId) Object.assign(gem, change);
+        }
+        const { level, quality } = change;
+        if (level !== undefined) {
+          for (const group of next.life_reserved_groups ?? []) {
+            if (group[0] === effectId) group[1] = level;
+          }
+          next.active_buffs = (next.active_buffs ?? []).map(([id, cur]) =>
+            id === effectId ? [id, level] : [id, cur]);
+          if (next.skill_level?.[0] === effectId) next.skill_level[1] = level;
+        }
+        if (quality !== undefined) {
+          const list = (next.active_buff_qualities ?? []).filter(([id]) => id !== effectId);
+          if (quality > 0) list.push([effectId, quality]);
+          next.active_buff_qualities = list;
+          if (next.skill_level?.[0] === effectId) next.skill_quality = quality;
+        }
+        return { ...stage, build: next, skillGroups: groups };
       });
     return {
       applyCustomMods: async (text: string, language: Locale, signal?: AbortSignal) => {
@@ -260,7 +296,15 @@ export function useBuildEdits(
             if (!inAnyGroup) buffOrder = buffOrder.filter((id) => id !== effectId);
             next.active_buffs = list;
           } else {
-            list.push([effectId, Math.max(1, Math.min(40, Math.round(level)))]);
+            const lv = Math.max(1, Math.min(40, Math.round(level)));
+            if (!inAnyGroup && (next.reservation_groups || (!list.length && !next.skill_level))) {
+              (next.reservation_groups ??= []).push({
+                id: `manual:${effectId}`, label: "", enabled: true, mainActiveSkill: 1,
+                gems: [{ skillId: effectId, nameSpec: "", level: lv, quality: 0,
+                  statSetIndex: 0, enabled: true, isSupport: false }],
+              });
+            }
+            list.push([effectId, lv]);
             next.active_buffs = list;
             for (const g of projectingGroups) {
               suppressed.delete(suppressionKey(g.id, effectId));
@@ -278,26 +322,11 @@ export function useBuildEdits(
         });
       },
 
-      setActiveBuffLevel: (effectId: string, level: number) => {
-        edit((next) => {
-          const lv = Math.max(1, Math.min(40, Math.round(level)));
-          for (const group of next.life_reserved_groups ?? []) {
-            if (group[0] === effectId) group[1] = lv;
-          }
-          next.active_buffs = (next.active_buffs ?? []).map(([id, cur]) =>
-            id === effectId ? [id, lv] : [id, cur],
-          );
-        });
-      },
+      setActiveBuffLevel: (effectId: string, level: number) =>
+        editBuff(effectId, { level: Math.max(1, Math.min(40, Math.round(level))) }),
 
-      setActiveBuffQuality: (effectId: string, quality: number) => {
-        edit((next) => {
-          const q = Math.max(0, Math.min(30, Math.round(quality)));
-          const list = (next.active_buff_qualities ?? []).filter(([id]) => id !== effectId);
-          if (q > 0) list.push([effectId, q]);
-          next.active_buff_qualities = list;
-        });
-      },
+      setActiveBuffQuality: (effectId: string, quality: number) =>
+        editBuff(effectId, { quality: Math.max(0, Math.min(30, Math.round(quality))) }),
 
       setActiveMinion: (minion: [string, number, number] | null) => {
         updateStage((stage) => {
