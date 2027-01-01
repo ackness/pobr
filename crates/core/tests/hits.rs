@@ -1143,18 +1143,64 @@ fn inherent_gains_read_the_original_hit_and_undergo_global_conversion_once() {
     }
 }
 
+fn first_hit_min(b: BuildSpec) -> pobr_core::HitStageBound {
+    let session = pobr_core::Session::open_with_pack(b, load_pack()).unwrap();
+    let report = checked(session.eval_with_sources(&[MainHandAvgHit]));
+    let [hand] = report.hit_breakdown.as_slice() else {
+        panic!("expected one player hit")
+    };
+    hand.first_hit_stages.as_ref().unwrap().min.clone()
+}
+
+#[test]
+fn embitter_redirects_inherent_and_global_gains_at_their_own_stages() {
+    // Converting all Cold to Lightning distinguishes a redirected skill gain
+    // from a global gain. Neither gain may feed the other's base.
+    for (skill, global) in [(0., 0.), (10., 0.), (0., 50.), (10., 50.)] {
+        let mut b = physical(100.);
+        b.skill_level = Some(level_20("IceShotPlayer"));
+        add_stat(
+            &mut b,
+            "convert",
+            "non_skill_base_cold_damage_%_to_convert_to_lightning",
+            100.,
+        );
+        if skill > 0. {
+            add_stat(
+                &mut b,
+                "skill",
+                "active_skill_base_physical_damage_%_to_gain_as_fire",
+                skill,
+            );
+        }
+        if global > 0. {
+            add_stat(
+                &mut b,
+                "global",
+                "non_skill_base_all_damage_%_to_gain_as_fire",
+                global,
+            );
+        }
+        let plain = first_hit_min(b.clone());
+        let cold = first_hit_min(with_support(b, "SupportEmbitterPlayer"));
+        assert_eq!(cold.after_flat, [100., 0., 0., 0., 0.]);
+        assert_eq!(cold.after_skill_conversion, plain.after_skill_conversion);
+        assert_eq!(cold.after_global_conversion, plain.after_global_conversion);
+        assert_eq!(plain.inherent_gains, [0., skill, 0., 0., 0.]);
+        assert_eq!(plain.global_gains, [0., global, 0., 0., 0.]);
+        assert_eq!(cold.inherent_gains, [0., 0., 0., skill, 0.]);
+        assert_eq!(cold.global_gains, [0., 0., global, 0., 0.]);
+        let mut expected = plain.after_global_conversion;
+        expected[DamageType::Lightning.idx()] += skill;
+        expected[DamageType::Cold.idx()] += global;
+        assert_eq!(cold.after_all_gains, expected);
+    }
+}
+
 #[test]
 fn embitter_redirects_only_the_extra_damage_from_active_buffs() {
     use DamageType::{Chaos, Cold, Lightning};
     use ScenarioVar::{PurpleFlames, SecondsSinceInsideManaTempest};
-    let stages = |b| {
-        let session = pobr_core::Session::open_with_pack(b, load_pack()).unwrap();
-        let report = checked(session.eval_with_sources(&[MainHandAvgHit]));
-        let [hand] = report.hit_breakdown.as_slice() else {
-            panic!("expected one player hit")
-        };
-        hand.first_hit_stages.as_ref().unwrap().min.clone()
-    };
     // Two 10% flames on 100 physical, or 78% of Spark's minimum 11 lightning.
     for (skill_id, buff, var, active, inactive, element, extra) in [
         (
@@ -1180,15 +1226,15 @@ fn embitter_redirects_only_the_extra_damage_from_active_buffs() {
         b.skill_level = Some(level_20(skill_id));
         b.active_buffs.push(level_20(buff));
         set_var(&mut b, var, active);
-        let plain = stages(b.clone());
+        let plain = first_hit_min(b.clone());
         approx(plain.global_gains[element.idx()], extra);
         let mut linked = with_support(b, "SupportEmbitterPlayer");
-        let cold = stages(linked.clone());
+        let cold = first_hit_min(linked.clone());
         assert_eq!(cold.after_global_conversion, plain.after_global_conversion);
         approx(cold.global_gains[Cold.idx()], extra);
         approx(cold.global_gains[element.idx()], 0.);
         set_var(&mut linked, var, inactive);
-        assert_eq!(stages(linked).global_gains, [0.; 5]);
+        assert_eq!(first_hit_min(linked).global_gains, [0.; 5]);
     }
 }
 
