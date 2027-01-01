@@ -703,7 +703,9 @@ impl<'a> ItemDecodeSink<'a> {
         mods: &mut [ItemLine],
         out_packets: &mut Vec<SourcePacket>,
     ) -> Result<Option<Box<crate::Augments>>, String> {
-        if text.is_empty() || (!mods.is_empty() && mods.iter().all(|m| m.bonded)) {
+        if text.trim().is_empty()
+            || (!mods.is_empty() && mods.iter().all(|m| m.bonded || m.text.is_empty()))
+        {
             return Ok(item.and_then(|(hdr, _, _, _)| {
                 let names = self.filter_runes(&hdr.runes);
                 ((hdr.socket_class.is_some() || self.pack.is_none()) && !names.is_empty())
@@ -1435,7 +1437,10 @@ fn rejoin_sorted_mod(
     };
     let last = rows.iter().rposition(missing).unwrap();
     let (a, b) = (rows[first].0, rows[last].0);
-    if first == last || mods[a].row + (b - a) != mods[b].row {
+    if first == last
+        || mods[a].row + (b - a) != mods[b].row
+        || mods[a..=b].iter().any(|m| m.text.is_empty())
+    {
         return;
     }
     let mut parts = Vec::new();
@@ -1511,6 +1516,22 @@ fn parse_item_mods_and_anoints(
         if entry.is_empty() || entry == "--------" || is_item_header_line(entry) {
             seen_end |= ((entry.is_empty() || entry == "--------") && non_hdr > 0)
                 || entry.starts_with("Implicits:");
+            if entry.is_empty()
+                && seen_end
+                && out
+                    .last()
+                    .is_some_and(|m| !m.text.is_empty() && m.row + 1 == row)
+            {
+                out.push(ItemLine {
+                    row,
+                    continues: true,
+                    bonded: false,
+                    text: String::new(),
+                    pct: 0.,
+                    affix: None,
+                    tags: None,
+                });
+            }
             continue;
         }
         if !seen_end {
@@ -1583,6 +1604,9 @@ fn parse_item_mods_and_anoints(
         } else {
             (false, line)
         };
+        if line.is_empty() {
+            continue;
+        }
         let s = expand_pob_ranges(line, range);
         // Socket counts are native CSD modifiers. Only named allocations are anoints.
         if !bonded
@@ -1641,6 +1665,9 @@ fn parse_item_mods_and_anoints(
                 tags_norm.map(String::into_boxed_str)
             },
         });
+    }
+    while out.last().is_some_and(|m| m.text.is_empty()) {
+        out.pop();
     }
     for m in &mut out {
         if let Some(i) = m.affix {

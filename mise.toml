@@ -21,3 +21,7 @@ run = "python3 -I scripts/prepare-data.py"
 [tasks."release:preflight"]
 description = "Verify version, highlights and data lock, then preview the GitHub Release notes"
 run = "python3 -I scripts/release.py preflight"
+
+[tasks."bench:universe"]
+description = "Audit PoBR coverage, invariants, 3-locale CSD fidelity and CoW throughput across the full locked data pack"
+run = "python3 -I scripts/benchmark_universe.py --baseline scripts/benchmark-universe-baseline.json"

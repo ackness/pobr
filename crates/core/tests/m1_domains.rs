@@ -271,6 +271,86 @@ Unknown future modifier</Item>
         bleed,
         LineDecode::Resolved(c) if c.stat_ids == ["immune_to_bleeding"]
     );
+
+    // Unsigned zh-CN resistance override ("火焰抗性 17%") prefers non-`:+` over signed bonus,
+    // signed bonus ("火焰抗性 +17%") resolves to base_*_resistance_%, and negative stays Ambiguous.
+    for (line, expected) in [
+        ("火焰抗性 17%", "fire_damage_resistance_is_%"),
+        ("冰霜抗性 0%", "cold_damage_resistance_is_%"),
+        ("闪电抗性 30%", "lightning_damage_resistance_is_%"),
+        ("火焰抗性 +17%", "base_fire_damage_resistance_%"),
+    ] {
+        let got = with_loc.decode_line(line, LocaleCode::ZhCn, SlotKind::Jewellery);
+        assert_matches!(got, LineDecode::Resolved(c) if c.stat_ids == [expected], "{line}");
+    }
+    assert_matches!(
+        with_loc.decode_line("火焰抗性 -17%", LocaleCode::ZhCn, SlotKind::Jewellery),
+        LineDecode::Ambiguous { .. }
+    );
+
+    // zh-TW unclosed bracket in official keystone_auto_invocation template still decodes cleanly,
+    // and exact semantic synonyms resolve without ambiguity.
+    let auto_inv = "祈願技能改為每2秒觸發法術\n\
+        祈願技能在觸發法術期間無法獲得能量\n\
+        祈求法術消耗50%更少能量";
+    let auto_rows = with_loc
+        .decode_block(auto_inv, LocaleCode::ZhTw, SlotKind::Jewellery)
+        .unwrap();
+    assert_matches!(
+        auto_rows.as_slice(),
+        [LineDecode::Resolved(c)] if c.stat_ids == ["keystone_auto_invocation"] && c.source_lines == Some(3)
+    );
+    for (line, expected, val) in [
+        (
+            "在任何藥劑效果期間，增加17%攻擊和施法速度",
+            "attack_and_cast_speed_+%_during_flask_effect",
+            17.,
+        ),
+        (
+            "對帶有印記的敵人增加17%暴擊率",
+            "critical_strike_chance_+%_vs_marked_enemies",
+            17.,
+        ),
+        (
+            "盟友有10%機率擊中時造成中毒",
+            "companion_chance_to_poison_on_hit_%",
+            10.,
+        ),
+    ] {
+        let got = with_loc.decode_line(line, LocaleCode::ZhTw, SlotKind::Jewellery);
+        assert_matches!(
+            got,
+            LineDecode::Resolved(c) if c.stat_ids == [expected] && c.slots[0].value == val,
+            "{line}"
+        );
+    }
+    let cn_marked = with_loc.decode_line(
+        "对抗标记的敌人时，暴击率提高 17%",
+        LocaleCode::ZhCn,
+        SlotKind::Jewellery,
+    );
+    assert_matches!(
+        cn_marked,
+        LineDecode::Resolved(c)
+            if c.stat_ids == ["critical_strike_chance_+%_against_enemies_marked_by_you"]
+                && c.slots[0].value == 17.
+    );
+
+    // `\n\n` templates also decode cleanly in zh-CN and zh-TW (both raw and blank-stripped).
+    let cn_overgrown = "你的近战图腾可以蔓生\n\n\
+        蔓生图腾使用的技能具有：\n\
+        •裂缝额外分叉一次\n\
+        •打击造成溅射伤害\n\
+        •猛击有 20% 的几率额外造成一次余震";
+    for text in [cn_overgrown.to_owned(), cn_overgrown.replace("\n\n", "\n")] {
+        let rows = with_loc
+            .decode_block(&text, LocaleCode::ZhCn, SlotKind::Jewellery)
+            .unwrap();
+        assert_matches!(
+            rows.as_slice(),
+            [LineDecode::Resolved(c)] if c.stat_ids == ["melee_totems_are_overgrown"]
+        );
+    }
 }
 
 #[test]

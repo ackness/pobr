@@ -1,0 +1,77 @@
+{
+  "csd": {
+    "en": {
+      "max_multiline_split": 0,
+      "max_player_unmatched": 0,
+      "max_player_wrong_stat_id": 17,
+      "max_unmatched": 5,
+      "max_wrong_stat_id": 104,
+      "max_wrong_value": 6,
+      "min_exact": 15961,
+      "min_player_exact": 3253
+    },
+    "zh-CN": {
+      "max_multiline_split": 0,
+      "max_player_unmatched": 0,
+      "max_player_wrong_stat_id": 16,
+      "max_unmatched": 4,
+      "max_wrong_stat_id": 101,
+      "max_wrong_value": 7,
+      "min_exact": 16077,
+      "min_player_exact": 3253
+    },
+    "zh-TW": {
+      "max_multiline_split": 0,
+      "max_player_unmatched": 0,
+      "max_player_wrong_stat_id": 14,
+      "max_unmatched": 4,
+      "max_wrong_stat_id": 94,
+      "max_wrong_value": 7,
+      "min_exact": 16110,
+      "min_player_exact": 3251
+    }
+  },
+  "data": {
+    "facts_sha256": "b40a60cb86c67fb35dade0c2ff5e607ec79ce6341258abbd07da0036bb5e9530",
+    "game_patch": "1.0.1.2.2",
+    "tag": "data/1.0.1.2.2-7"
+  },
+  "domains": {
+    "active_skills": {
+      "max_excluded": 8,
+      "max_unsupported": 907,
+      "min_complete": 311,
+      "min_complete_with_output": 267
+    },
+    "item_mods": {
+      "max_excluded": 4,
+      "max_unobserved_on_rigs": 303,
+      "max_unsupported": 575,
+      "min_complete": 2605,
+      "min_modeled_observable": 2055
+    },
+    "passives": {
+      "max_excluded": 18,
+      "max_unobserved_on_rigs": 575,
+      "max_unsupported": 469,
+      "min_complete": 4377,
+      "min_modeled_observable": 3183
+    },
+    "socket_grants": {
+      "max_excluded": 10,
+      "max_unsupported": 132,
+      "min_complete": 399,
+      "min_modeled_observable": 336
+    },
+    "supports": {
+      "max_excluded": 45,
+      "max_host_incompatible_only": 273,
+      "max_unobserved_on_rigs": 7,
+      "max_unsupported": 236,
+      "min_complete_on_archetype": 233,
+      "min_modeled_observable": 182
+    }
+  },
+  "require_all_invariants": true,
+  "schema": 1
+}

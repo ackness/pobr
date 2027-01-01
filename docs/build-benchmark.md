@@ -286,3 +286,33 @@ Warm both paths four times and time 11 stdio round trips per build. PoBR calls `
 For each timing series, `pobr_leads` requires both a median paired ratio above one and a lower PoBR P95. The field is absent with no matched timings. Compare first results and warm recomputations separately. A fast run never offsets an agreement gap. Keep performance, reference agreement and independently verified game intervals separate.
 
 Before comparing releases, check the dataset and XML hashes, patch, review hash, harness, warmup, sample counts, host and PoB2 revision. Rebaseline when these change. First investigate lost imports, coverage, alignment or verified game hits. Then inspect paired field regressions and P95 timing on the same IDs. Repeat timing runs before treating a change as persistent. Add a minimal independent mechanics test for confirmed defects. Keep the corpus out of production rules.
+
+## Audit the full data universe
+
+Real player cohorts only exercise a fraction of the official game pack (typically 30–60% of skills, supports, and rollable item mod signatures). [The universe runner](../scripts/benchmark_universe.py) complements private build replay by auditing PoBR directly against the entire locked `pobr-data` release (`game-pack.json` and `locale-{en,zh-CN,zh-TW}.json`), with no private builds or PoB2 checkout required.
+
+```sh
+# Run the full 4-layer audit and enforce the tracked monotonic baseline gate.
+mise run bench:universe
+
+# Or run the full prepare + release CLI build + universe gate stage together.
+scripts/check.sh --stage universe
+
+# Save a full JSON report outside the checkout and compute dark-matter overlap vs a schema 3 BD run.
+mise exec -- python3 -I scripts/benchmark_universe.py \
+  --bd-report "$PRIVATE/run.json" --baseline scripts/benchmark-universe-baseline.json \
+  --out "$PRIVATE/universe.json"
+
+# Compare two standalone universe reports (or combined `--universe` runs) across revisions.
+mise exec -- python3 -I scripts/benchmark_compare.py \
+  "$PRIVATE/previous-universe.json" "$PRIVATE/universe.json" --out "$PRIVATE/universe-diff.json"
+```
+
+Keep these four layers strictly separate from paired PoB2 accuracy and latency scores:
+
+1. **Universe inventory & 8-state coverage ledger.** Stratifies character-tree passives (`pos != null`, keeping Atlas/hidden passives out of the player denominator), player item mods (domains `1/2/11/39`), player active skills, player supports (regular, lineage, non-gem), and socket grants. Probes every item across six non-zero, non-saturated archetype rigs (`spell`, `proj_dur`, `cd`, `bow`, `melee`, `minion`) via `eval_batch`, separating `modeled_observable`, `modeled_aux`, `no_combat_effect`, `inactive_recipient`, `conditional_untriggered`, `unobserved_on_rigs`, `excluded`, and `unsupported`. Passing `--bd-report` reports exact BD coverage vs dark matter.
+2. **Algebraic, parity, and structural invariants.** Checks additive sign/linearity (`+10` / `+20` / `-10`), `eval_batch == eval` parity across values, availability masks, and gate counts, data-driven `jewel_limits` (`jewel_limit_exceeded`), `gem_families` (`duplicate_support_family`), lineage duplicate diagnosis (`diagnose`), passive metadata integrity, and zero non-finite metric values across the full sweep.
+3. **Full 3-locale CSD round-trip fuzzer.** Synthesizes and decodes all active branches across `en`, `zh-CN`, and `zh-TW` (separating `DNT-UNUSED`), reporting both full-locale and player-reachable exact rates, `\n\n` raw/compacted health, unbalanced source brackets, and EN-vs-CN/TW divergence.
+4. **PoBR-native CoW batch & planner throughput (`pobr_native_throughput`).** Times persistent `eval_batch` (200 and 500 passive patches), `plan_passives`, `plan_supports`, and `plan_tree` (`power`). Never pool or compare these numbers directly against single-build PoB2 paired latency.
+
+The tracked [baseline ledger](../scripts/benchmark-universe-baseline.json) pins monotonic coverage floors, defect ceilings, and required invariant passes for the locked `pipeline/data.lock.json` revision. Refresh it only after reviewing deliberate engine or data-lock updates via `--write-baseline scripts/benchmark-universe-baseline.json`; `--quick` smoke runs cannot update or pass the gate. Pass `--universe` to `scripts/benchmark.py` to attach the same audit to a combined private or public run.
