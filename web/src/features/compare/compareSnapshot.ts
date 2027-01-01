@@ -537,6 +537,7 @@ const PASSTHROUGH_BUILD_KEYS = [
   "skill_base_multiplier",
   "skill_attack_speed_multiplier",
   "skill_added_attack_time_ms",
+  "skill_minimum_use_time_ms",
   "spell_base",
   "minion",
   "active_minion",

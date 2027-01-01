@@ -124,7 +124,13 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("skills_used_by_totem_mana_cost_efficiency_+%", K::CostEfficiency, INC, TM::TOTEM | TM::MANA),
         ("skill_speed_+%_with_channelling_skills", K::Speed, INC, TM::CHANNEL),
         ("attack_and_cast_speed_+%_with_elemental_skills", K::Speed, INC, TM::ELEM),
+        ("attack_and_cast_speed_+%_with_fire_skills", K::Speed, INC, TM::FIRE),
+        ("attack_and_cast_speed_+%_with_cold_skills", K::Speed, INC, TM::COLD),
         ("attack_and_cast_speed_+%_with_lightning_skills", K::Speed, INC, TM::LIGHTNING),
+        ("attack_and_cast_speed_+%_with_chaos_skills", K::Speed, INC, TM::CHAOS),
+        ("attack_and_cast_speed_+%_with_physical_skills", K::Speed, INC, TM::PHYS),
+        ("attack_and_cast_speed_+%_with_channelling_skills", K::Speed, INC, TM::CHANNEL),
+        ("attack_and_cast_speed_+%_with_shield_skills", K::Speed, INC, TM::SHIELD_SKILL),
         ("ancestral_slam_every_other_slam", K::Flag(F::AlternateSlam), FLAG, TM::SLAM),
         ("double_ancestral_boost_effect", K::Flag(F::DoubleAncestral), FLAG, TM::NONE),
         ("strikes_are_ancestrally_boosted", K::Flag(F::AncestralReady), FLAG, TM::ATTACK),
@@ -240,6 +246,7 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("chance_%_for_extra_infusion_on_infused_remnant_pickup", K::ExtraInfusionChance, PERCENT, TM::NONE),
         ("armour_break_taken_+%", K::ArmourBreakTaken, INC, TM::NONE),
         ("armour_break_+%_on_critical_strikes", K::ArmourBreakAmount, INC, TM::CRITICAL),
+        ("armour_break_%_of_armour_on_heavy_stunning", K::ArmourBreakOnHeavyStunPct, PERCENT, TM::NONE),
         ("non_damaging_ailment_effect_+%_on_self", K::SelfAilmentEffect, INC, TM::NON_DAMAGING_AILMENT),
         ("exposure_you_inflict_lowers_affected_resistance_by_extra_%", K::ExposureEffect, PERCENT, TM::NONE),
         ("invocation_spell_critical_strike_multiplier_+", K::CritMult, INC, TM::SPELL | TM::INVOCATION),
@@ -714,6 +721,8 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("withered_on_hit_%_chance_with_ambushing_dagger_skills", K::OnHitChance, PERCENT, TM::ATTACK | TM::DAGGER | TM::WITHER, C::Ambushing),
         ("projectiles_pierce_enemies_with_fully_broken_armour", K::Projectile(P::PierceChance), PERCENT, TM::NONE, C::EnemyArmourBroken),
         ("sand_disk_damage_+%_final_against_frozen_enemies", K::SandDiskDamage, MORE, TM::NONE, C::EnemyFrozen),
+        ("damage_+%_if_applied_damage_ailment_past_8_seconds", K::Damage, INC, TM::NONE, C::Within(V::SecondsSinceInflictedDamagingAilment, 8)),
+        ("damage_+%_if_extracted_impale_past_8_seconds", K::Damage, INC, TM::NONE, C::Within(V::SecondsSinceExtractedImpale, 8)),
     ])?;
     reg.register_single(
         "crossbow_damage_+%_per_ammo_type_fired_in_past_10_seconds",
@@ -1013,6 +1022,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("energy_shield_+_per_8_helmet_armour", K::EnergyShield, FLAT, TM::NONE, per(SR::HelmetArmour, 8.0)),
         ("damage_+%_per_1%_block_chance", K::Damage, INC, TM::NONE, per(SR::BlockChance, 1.0)),
         ("damage_+%_vs_enemies_affected_by_status_ailments", K::HitDamage, INC, TM::NONE, positive(V::EnemyElementalAilments)),
+        ("exposure_does_not_expire_on_enemies_affected_by_elemental_ailments", K::Flag(F::ExposureNeverExpires), FLAG, TM::EXPOSURE, positive(V::EnemyElementalAilments)),
         ("spell_damage_+%_with_spells_that_cost_life", K::Damage, INC, TM::SPELL, positive(V::SkillLifeCost)),
         ("abyss_mod_spell_damage_+%_final_with_spells_that_cost_life", K::Damage, MORE, TM::SPELL, positive(V::SkillLifeCost)),
         ("ascendancy_beidats_gaze_mana_+_per_X_maximum_life", K::Mana, FLAT, TM::NONE, Tag::InvPerStat { stat: SR::MaxLife }),
@@ -1048,6 +1058,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
         ("movement_speed_+%_for_4_seconds_on_block", K::MovementSpeed, TM::NONE, V::BlocksLastTenSeconds, 1., None),
         ("cast_speed_+%_per_num_unique_spells_cast_in_last_8_seconds", K::Speed, TM::SPELL, V::UniqueSpellsCastRecently, 1.0, None),
         ("damage_+%_per_active_curse_on_self", K::Damage, TM::NONE, V::SelfCurses, 1.0, None),
+        ("gain_attack_damage_+%_for_each_your_minion_in_presence_capped", K::Damage, TM::ATTACK, V::MinionsInPresence, 1.0, Some(80.0)),
     ];
     for (id, key, req, var, div, cap) in per_var {
         let tag = Tag::PerVar { var, div, cap };
@@ -1205,34 +1216,68 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
     }
     // Crimson Assault replaces the base duration before duration and speed modifiers.
+    let low_ward = || {
+        vec![
+            Tag::StatThresh {
+                stat: SR::MaxWard,
+                op: CmpOp::Gt,
+                val: 0.,
+            },
+            Tag::StatThresh {
+                stat: SR::CurrentWardPct,
+                op: CmpOp::Le,
+                val: 35.,
+            },
+        ]
+    };
+    reg.register_single(
+        "armour_and_evasion_rating_+%_while_on_low_ward",
+        [K::Armour, K::Evasion]
+            .map(|key| mt(T::Player, key, INC, TM::NONE, low_ward()))
+            .into(),
+    )?;
+    reg.register_single(
+        "spells_penetrates_elemental_resist_%_while_on_low_ward",
+        vec![mt(
+            T::Player,
+            K::Penetration,
+            PERCENT,
+            TM::SPELL | TM::ELEM,
+            low_ward(),
+        )],
+    )?;
+    let mut low_ward_minion = vec![Tag::StatThresh {
+        stat: SR::MinionInPresence,
+        op: CmpOp::Gt,
+        val: 0.,
+    }];
+    low_ward_minion.extend(low_ward());
+    reg.register_single(
+        "minions_in_presence_have_onslaught_while_you_are_on_low_ward",
+        vec![modifier(
+            T::Minion,
+            K::Flag(F::GrantOnslaught),
+            FLAG,
+            TM::MINION,
+            TM::NONE,
+            ValueExpr::Const(1.),
+            low_ward_minion,
+        )],
+    )?;
     reg.register_single(
         "companions_in_presence_have_onslaught_while_you_are_shapeshifted",
-        vec![
-            modifier(
-                T::Minion,
-                K::Speed,
-                INC,
-                TM::COMPANION,
-                TM::NONE,
-                ValueExpr::Const(20.),
-                vec![
-                    Tag::Cond(C::CompanionInPresence, false),
-                    Tag::Cond(C::Shapeshifted, false),
-                ],
-            ),
-            modifier(
-                T::Minion,
-                K::MovementSpeed,
-                INC,
-                TM::COMPANION | TM::MOVE,
-                TM::NONE,
-                ValueExpr::Const(10.),
-                vec![
-                    Tag::Cond(C::CompanionInPresence, false),
-                    Tag::Cond(C::Shapeshifted, false),
-                ],
-            ),
-        ],
+        vec![modifier(
+            T::Minion,
+            K::Flag(F::GrantOnslaught),
+            FLAG,
+            TM::COMPANION,
+            TM::NONE,
+            ValueExpr::Const(1.),
+            vec![
+                Tag::Cond(C::CompanionInPresence, false),
+                Tag::Cond(C::Shapeshifted, false),
+            ],
+        )],
     )?;
     reg.register_single(
         "keystone_crimson_assault",

@@ -199,6 +199,13 @@ pub(super) fn record_tag(tag: &ModTag, conds: &mut BTreeSet<C>, vars: &mut BTree
             StatRef::CurrentEs | StatRef::CurrentEsPct => {
                 vars.insert(V::MissingEnergyShieldPct);
             }
+            StatRef::CurrentWardPct => {
+                vars.insert(V::MissingWardPct);
+            }
+            StatRef::MinionInPresence => {
+                vars.insert(V::MinionsInPresence);
+                conds.insert(C::CompanionInPresence);
+            }
             _ => {}
         },
         _ => {}
@@ -263,6 +270,14 @@ fn record_effect_key(
         }
         ModKey::StackLimit(V::JadeStacks) => {
             vars.insert(V::JadeStacks);
+        }
+        ModKey::ArmourBreakOnHeavyStunPct => {
+            conds.extend([
+                C::EnemyMagic,
+                C::EnemyRare,
+                C::EnemyUnique,
+                C::EnemyRareOrUnique,
+            ]);
         }
         ModKey::StackInterval(V::DefilerStacks) if out.skill_use.contains_key("defiler_stacks") => {
             vars.insert(V::DefilerStacks);

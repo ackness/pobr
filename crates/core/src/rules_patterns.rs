@@ -53,7 +53,13 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
         | "local_impales_are_electrified"
         // Crossbow Heat cross-skill accumulation and consumption resource.
         | "non_skill_all_damage_%_as_fire_if_heat_is_consumed"
+        | "active_skill_all_damage_%_as_fire_if_heat_is_consumed"
+        | "ignite_effect_+%_final_if_heat_is_consumed"
         | "consume_X_heat_on_skill_use"
+        // Multi-projectile single-target shotgun overlap count depends on target hitbox geometry.
+        | "projectiles_can_shotgun"
+        | "ignite_duration_+%_per_shotgun_pellet_hit"
+        | "incendiary_shot_ignite_duration_+%_final_per_shotgun_pellet_hit"
         // Cross-weapon grenade eligibility + 10 Mana Flask charge cost per grenade.
         | "keystone_trarthan_rebellion_technique"
         // Glory generated from life spent across other skills in rotation.

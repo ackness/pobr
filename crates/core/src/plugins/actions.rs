@@ -221,6 +221,20 @@ pub(crate) fn register_actions(reg: &mut BindingRegistry) -> Result<(), String> 
         ],
     )?;
     group(
+        P::Flameblast,
+        &[
+            "flameblast_maximum_stages",
+            "vaal_flameblast_radius_+_per_stage",
+        ],
+    )?;
+    group(
+        P::EmberFusillade,
+        &[
+            "blazing_cluster_maximum_number_of_projectiles_allowed",
+            "ember_fusillade_damage_+%_final_per_ember_fired",
+        ],
+    )?;
+    group(
         P::ShieldWall,
         &[
             "is_shield_barricade_segment",
@@ -247,6 +261,8 @@ pub(crate) enum Action {
     Flame([f64; 6]),
     Wall([f64; 5]),
     Wave([f64; 3]),
+    Flameblast([f64; 2]),
+    EmberFusillade([f64; 2]),
 }
 
 impl Action {
@@ -271,6 +287,8 @@ impl Action {
             P::PowerStrikes => Self::Power(values(slots)?),
             P::FlameStrikes => Self::Flame(values(slots)?),
             P::Wave => Self::Wave(values(slots)?),
+            P::Flameblast => Self::Flameblast(values(slots)?),
+            P::EmberFusillade => Self::EmberFusillade(values(slots)?),
             P::ShieldWall => Self::Wall(values(slots)?),
             P::DarkEffigyTargetCount | P::Ambrosia => return None,
         };
@@ -299,6 +317,16 @@ impl Action {
                 Some(action)
             }
             Self::Wave([_, steps, limit]) if steps >= 1. && limit > 0. => Some(action),
+            Self::Flameblast([max_stages, radius])
+                if positive_count(max_stages) && radius > 0. && radius.is_finite() =>
+            {
+                Some(action)
+            }
+            Self::EmberFusillade([max_embers, step])
+                if positive_count(max_embers) && step >= 0. && step.is_finite() =>
+            {
+                Some(action)
+            }
             Self::Wall([1., _, limit, ..]) if positive_count(limit) => Some(action),
             _ => None,
         }
@@ -320,6 +348,8 @@ impl Action {
             | Self::StagedProjectile(_)
             | Self::Wall(_)
             | Self::Wave(_)
+            | Self::Flameblast(_)
+            | Self::EmberFusillade(_)
             | Self::Flame(_)
             | Self::Ritual(_)
             | Self::Cores(_)
@@ -340,7 +370,7 @@ impl Action {
                 V::MagicKillsDuringSkill,
                 V::RareOrUniqueKillsDuringSkill,
             ]),
-            Self::StagedProjectile(_) => {
+            Self::StagedProjectile(_) | Self::Flameblast(_) => {
                 vars.insert(V::ChannelStages);
             }
             Self::Power(_) | Self::FlameBreath(_) => {
@@ -360,7 +390,8 @@ impl Action {
             | Self::Bomb(_)
             | Self::Ritual(_)
             | Self::Cores(_)
-            | Self::Wave(_) => {}
+            | Self::Wave(_)
+            | Self::EmberFusillade(_) => {}
         }
     }
 }
@@ -603,6 +634,53 @@ impl SkillUse {
                 (0., normal * n + magic * m + rare * r, per, speed, step)
             }
             Action::FlameBreath(_) | Action::StagedProjectile(_) => return out,
+            Action::Flameblast([_, radius_per_stage]) => {
+                if let Some(stages) = s.count(V::ChannelStages)
+                    && stages > 0.
+                {
+                    let area = p.mult(K::AreaOfEffect, ctx | T::AREA);
+                    put(
+                        "explosion_radius_m",
+                        crate::calc::area_radius(radius_per_stage * stages, area),
+                    );
+                }
+                return out;
+            }
+            Action::EmberFusillade([max_embers, step]) => {
+                // Modifiers to number of projectiles apply to Embers/Wellsprites accumulated per use,
+                // capped by the skill's native accumulation ceiling.
+                let base = p.base(K::BaseProjectiles, ctx);
+                let base = if base > 0. { base } else { 1. };
+                let per_use = if !ctx.matches(T::PROJECTILE_NUMBER, T::NONE)
+                    || ctx.matches(T::FIXED_PROJECTILES, T::NONE)
+                {
+                    base.clamp(1., max_embers)
+                } else {
+                    p.eval(K::ExtraProjectiles, ctx, base)
+                        .floor()
+                        .clamp(1., max_embers)
+                };
+                put("embers_per_use", per_use);
+                put("max_accumulated_embers", max_embers);
+                put("ember_damage_step_pct", step);
+                put(
+                    "single_use_avg_ember_mult_pct",
+                    100. * (1. + step * (per_use - 1.) / 200.),
+                );
+                put(
+                    "single_use_final_ember_mult_pct",
+                    100. * (1. + step * (per_use - 1.) / 100.),
+                );
+                put(
+                    "full_volley_avg_ember_mult_pct",
+                    100. * (1. + step * (max_embers - 1.) / 200.),
+                );
+                put(
+                    "final_ember_damage_mult_pct",
+                    100. * (1. + step * (max_embers - 1.) / 100.),
+                );
+                return out;
+            }
             Action::Power([per, speed, _]) => (1., 0., per, speed, 0.),
             Action::Flame([base, per, speed, bonus, taken, _]) => {
                 let flames = count(V::SacrificialFlames);

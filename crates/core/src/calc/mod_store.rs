@@ -398,6 +398,20 @@ impl StatSnapshot {
             S::DefilerEffect => self.defiler_effect,
             S::TargetsPierced => self.impact.path.map_or(0., |p| f64::from(p.pierced)),
             S::MaxWard => self.max_ward,
+            S::CurrentWardPct if self.max_ward > 0. => {
+                100. - self.var(ScenarioVar::MissingWardPct).clamp(0., 100.)
+            }
+            S::CurrentWardPct => 0.,
+            S::MinionInPresence => {
+                let present = self.vars.get(&ScenarioVar::MinionsInPresence).map_or_else(
+                    || {
+                        self.has_cond(ConditionKey::CompanionInPresence)
+                            || self.var(ScenarioVar::PersistentMinionTypesInPresence) >= 1.
+                    },
+                    |&v| v.floor() >= 1.,
+                );
+                f64::from(present)
+            }
             S::DetonationTime => self.detonation_time,
             S::EmptyCharmSlots => self.empty_charm_slots,
             S::EquippedCharms => self.equipped_charms,
@@ -430,6 +444,7 @@ impl StatSnapshot {
             | ScenarioVar::ElementalSkillsUsedLastEightSeconds
             | ScenarioVar::WhirlwindStages => value.floor().clamp(0., 3.),
             ScenarioVar::EarthenPillars
+            | ScenarioVar::MinionsInPresence
             | ScenarioVar::CrossbowAmmoTypesFiredLastTenSeconds
             | ScenarioVar::CrossbowBoltsReloadedLastFourSeconds
             | ScenarioVar::CrossbowBoltsReloadedLastEightSeconds => value.floor().max(0.),
@@ -446,7 +461,7 @@ impl StatSnapshot {
         }
     }
 
-    pub(super) fn count(&self, var: ScenarioVar) -> Option<f64> {
+    pub(crate) fn count(&self, var: ScenarioVar) -> Option<f64> {
         self.vars
             .get(&var)
             .copied()
@@ -516,6 +531,7 @@ impl StatSnapshot {
                     active(V::SecondsSinceEnemyHitYou) || active(V::SecondsSinceEnemyHitOnLowLife)
                 }
                 V::SecondsSinceCrit => active(V::SecondsSinceSupportedCrit),
+                V::SecondsSinceInflictedDamagingAilment => active(V::SecondsSinceSupportedIgnite),
                 _ => false,
             }
     }
@@ -1417,6 +1433,15 @@ impl<'a> ModView<'a> {
                 self.apply_player_synthetic(k, c, &mut base, &mut inc, &mut more);
             }
             TargetSel::Enemy => self.apply_enemy_synthetic(k, c, &mut inc, &mut more),
+            TargetSel::Minion
+                if matches!(k, ModKey::Speed | ModKey::MovementSpeed)
+                    && self.flag(
+                        FlagId::GrantOnslaught,
+                        c & (TagMask::MINION | TagMask::COMPANION),
+                    ) =>
+            {
+                inc += if k == ModKey::Speed { 20. } else { 10. };
+            }
             _ => {}
         }
         (base, inc, more, ov, total)

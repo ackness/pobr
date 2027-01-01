@@ -185,6 +185,8 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     let cannot_act = p.flag(F::EnemyCannotAct, T::NONE);
     let unlucky_crit = p.flag(F::EnemyCritChanceUnlucky, T::NONE);
     let infinite_curses = p.flag(F::InfiniteCurseDuration, T::CURSE);
+    let ignore_hexproof = p.flag(F::CursesIgnoreHexproof, T::CURSE);
+    let infinite_exposure = p.flag(F::ExposureNeverExpires, T::EXPOSURE);
     let intimidate = 10. * p.mult(K::IntimidateEffect, T::NONE);
     const BASE_BLIND: f64 = 0.20;
     let blind_effect = p.mult(K::BlindEffect, T::BLIND);
@@ -277,6 +279,12 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
     }
     if infinite_curses {
         row.insert("curses_never_expire".into(), 1.);
+    }
+    if ignore_hexproof {
+        row.insert("curses_ignore_hexproof".into(), 1.);
+    }
+    if infinite_exposure {
+        row.insert("exposure_never_expires".into(), 1.);
     }
     if collect {
         row.insert("stealth_pickup_radius_m".into(), radius);

@@ -2939,3 +2939,214 @@ Diamond</Item>
     assert!(!rep_xml.complete);
     common::assert_reason(&rep_xml, "jewel_limit_exceeded");
 }
+
+#[test]
+fn wave3_zh_charm_slot_disambiguation_inevitable_crit_and_uses_no_charges() {
+    use pobr_core::{BuildSpec, SlotKind};
+    let (pack, zh, dec) = &*DATA;
+    let add_slot = |build: &mut BuildSpec, id: &str, slot: SlotKind, stat: &str, value: f64| {
+        build.packets.push(pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId(id.into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot,
+                is_local_section: false,
+            },
+            provenance: pobr_core::Provenance::default(),
+            slots: vec![pobr_core::StatSlot {
+                stat_id: stat.into(),
+                value,
+                is_local: false,
+            }],
+        });
+    };
+
+    // 1. zh-CN `[Charm|咒符]栏 +1` resolves to global `num_charm_slots` across weapon/armour/jewellery
+    //    (never belt-only `local_additional_charm_slots` on Weapons/Armour), while English Belt text
+    //    `Has +1 Charm Slot` still resolves `local_additional_charm_slots`.
+    for (line, locale, slot, expected) in [
+        (
+            "[Charm|咒符]栏 +1",
+            pobr_core::LocaleCode::ZhCn,
+            SlotKind::WeaponMain,
+            "num_charm_slots",
+        ),
+        (
+            "[Charm|咒符]栏 +1",
+            pobr_core::LocaleCode::ZhCn,
+            SlotKind::WeaponOff,
+            "num_charm_slots",
+        ),
+        (
+            "[Charm|咒符]栏 +1",
+            pobr_core::LocaleCode::ZhCn,
+            SlotKind::Armour,
+            "num_charm_slots",
+        ),
+        (
+            "[Charm|咒符]栏 +1",
+            pobr_core::LocaleCode::ZhCn,
+            SlotKind::Shield,
+            "num_charm_slots",
+        ),
+        (
+            "[Charm|咒符]栏 +1",
+            pobr_core::LocaleCode::ZhCn,
+            SlotKind::Jewellery,
+            "num_charm_slots",
+        ),
+        (
+            "Has +1 Charm Slot",
+            pobr_core::LocaleCode::En,
+            SlotKind::Jewellery,
+            "local_additional_charm_slots",
+        ),
+    ] {
+        let pobr_core::LineDecode::Resolved(cand) = dec.decode_line(line, locale, slot) else {
+            panic!("charm slot line should decode for {slot:?}: {line}");
+        };
+        assert_eq!(cand.slots.len(), 1);
+        assert_eq!(cand.slots[0].stat_id, expected, "slot={slot:?}");
+        common::approx(cand.slots[0].value, 1.0);
+    }
+
+    // 2. Inevitable [Attack] Critical Hits decoded from clipboard/WeGame (marker `v0 == 1.0`)
+    //    resolves its native -50% per-reroll penalty on Attacks, ignores Spells, and fails closed on v0 == 2.0.
+    let crit_stat =
+        "attack_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll";
+    let pobr_core::LineDecode::Resolved(decoded_crit) = dec.decode_line(
+        "Inevitable Attack Critical Hits",
+        pobr_core::LocaleCode::En,
+        SlotKind::Jewellery,
+    ) else {
+        panic!("inevitable attack crit line should decode");
+    };
+    assert_eq!(decoded_crit.slots[0].stat_id, crit_stat);
+    common::approx(decoded_crit.slots[0].value, 1.0);
+
+    let mut atk = common::physical(100.);
+    atk.weapons[0].base_crit_pct = 50.0;
+    atk.scenario.apply_crit_average = true;
+    add_slot(&mut atk, "amulet_crit", SlotKind::Jewellery, crit_stat, 1.0);
+    let r_atk = common::checked(common::eval_pack(
+        pack,
+        atk.clone(),
+        &[pobr_core::MetricId::MainHandAvgHit],
+    ));
+    let mut atk_native = common::physical(100.);
+    atk_native.weapons[0].base_crit_pct = 50.0;
+    atk_native.scenario.apply_crit_average = true;
+    add_slot(
+        &mut atk_native,
+        "amulet_crit_native",
+        SlotKind::Jewellery,
+        crit_stat,
+        -50.0,
+    );
+    let r_native = common::checked(common::eval_pack(
+        pack,
+        atk_native,
+        &[pobr_core::MetricId::MainHandAvgHit],
+    ));
+    // Marker `1.0` matches native `-50.0` penalty exactly (50% crit -> 162.5 avg hit).
+    common::approx(
+        r_atk.metrics[&pobr_core::MetricId::MainHandAvgHit],
+        r_native.metrics[&pobr_core::MetricId::MainHandAvgHit],
+    );
+    common::approx(r_atk.metrics[&pobr_core::MetricId::MainHandAvgHit], 162.5);
+
+    // Malformed non-marker value (`v0 == 2.0`) stays fail-closed.
+    let mut bad_crit = common::physical(100.);
+    bad_crit.weapons[0].base_crit_pct = 50.0;
+    add_slot(
+        &mut bad_crit,
+        "bad_crit",
+        SlotKind::Jewellery,
+        crit_stat,
+        2.0,
+    );
+    let r_bad = common::eval_pack(pack, bad_crit, &[pobr_core::MetricId::MainHandAvgHit]);
+    common::assert_rejected_stat(&r_bad, "unexecuted_mod_key", crit_stat);
+
+    // Spells do not gain Attack inevitable crits.
+    let mut sp = common::spell(&[pobr_core::DamageType::Fire], 100.);
+    sp.base_crit_pct = 50.0;
+    let mut spell_b = BuildSpec {
+        spell_base: Some(sp),
+        ..Default::default()
+    };
+    spell_b.scenario.apply_crit_average = true;
+    add_slot(
+        &mut spell_b,
+        "amulet_spell",
+        SlotKind::Jewellery,
+        crit_stat,
+        1.0,
+    );
+    let r_spell = common::checked(common::eval_pack(
+        pack,
+        spell_b,
+        &[pobr_core::MetricId::MainHandAvgHit],
+    ));
+    // Standard 50% crit with +100% crit bonus -> 150 avg hit.
+    common::approx(r_spell.metrics[&pobr_core::MetricId::MainHandAvgHit], 150.);
+
+    // 3. `unique_local_flask_uses_no_charges`: works for Bloodwell & standalone flasks,
+    //    and fails closed on Charms or invalid marker values (`v != 1.0`).
+    let life_flask = "Metadata/Items/Flasks/FourFlaskLife7";
+    let mut no_charge = BuildSpec {
+        equipped_bases: vec![(SlotKind::Flask, life_flask.into())],
+        packets: vec![pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId("flask:no_charge".into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot: SlotKind::Flask,
+                is_local_section: true,
+            },
+            provenance: pobr_core::Provenance {
+                entity_id: life_flask.into(),
+                unique: Some(true),
+                ..Default::default()
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "unique_local_flask_uses_no_charges".into(),
+                value: 1.0,
+                is_local: true,
+            }],
+        }],
+        ..Default::default()
+    };
+    let r_fl = common::checked(common::eval_pack(pack, no_charge.clone(), &[MaxLife]));
+    assert_eq!(r_fl.flasks.len(), 1);
+    assert_eq!(r_fl.flasks[0].charges_used, 0);
+    common::approx(r_fl.flasks[0].on_use["uses_no_charges"], 1.0);
+    common::approx(r_fl.flasks[0].on_use["cooldown_seconds"], 1.0);
+
+    // Invalid marker value `2.0` fails closed.
+    no_charge.packets[0].slots[0].value = 2.0;
+    let r_fl_bad = common::eval_pack(pack, no_charge, &[MaxLife]);
+    common::assert_rejected_stat(
+        &r_fl_bad,
+        "unmapped_stat_id",
+        "unique_local_flask_uses_no_charges",
+    );
+
+    // WeGame import of `使用时无需充能` on a Life Flask settles cleanly with 0 unmatched lines.
+    let wg_flask = serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "战士" },
+        "equipments": [{
+            "inventoryId": "Flask",
+            "typeLine": "终极生命药剂",
+            "name": "测试药剂",
+            "frameType": 3,
+            "x": 0,
+            "explicitMods": ["使用时无需充能"]
+        }]
+    })
+    .to_string();
+    let imp_fl = import_wegame_json(&wg_flask, pack, Some(zh), dec).unwrap();
+    assert_eq!(imp_fl.summary.unmatched_item_lines, 0);
+    let rep_fl = common::checked(common::eval_pack(pack, imp_fl.build, &[MaxLife]));
+    assert_eq!(rep_fl.flasks[0].charges_used, 0);
+    common::approx(rep_fl.flasks[0].on_use["uses_no_charges"], 1.0);
+}

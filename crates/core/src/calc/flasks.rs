@@ -306,6 +306,7 @@ struct Rolls {
     restore: [f64; 2],
     from_flask: [f64; 2],
     no_mana: bool,
+    uses_no_charges: bool,
     guard: f64,
     guard_slots: usize,
     ward_guard: [Option<f64>; 3],
@@ -537,6 +538,8 @@ impl Equipped<'_> {
         let local = charges(f64::from(base.charges_used) * factor(r.cost));
         let charges_used = if r.bloodwell_seconds > 0. {
             max_charges
+        } else if r.uses_no_charges {
+            0
         } else {
             charges(f64::from(local) * p.mult(K::ChargesUsed, tags))
         };
@@ -581,7 +584,7 @@ impl Equipped<'_> {
         } else {
             f64::from(base.mana) * amount
         };
-        if charges_used == 0
+        if (!r.uses_no_charges && charges_used == 0)
             || max_charges == 0
             || !super::is_pos_finite(seconds)
             || ![life, mana, gain * 100.0, charges_per_minute]
@@ -593,7 +596,8 @@ impl Equipped<'_> {
             gate.modeled_slots = gate.modeled_slots.saturating_sub(r.count);
             return;
         }
-        let usable = uses_from_full > 0;
+        let usable =
+            !disabled && (uses_from_full > 0 || (r.uses_no_charges && r.bloodwell_seconds == 0.));
         let eff_end = if instant_pct == 100.0 { 0.0 } else { seconds };
         let ward_expiry = uses.settle_ward_expiry_guard(
             (index, id),
@@ -631,6 +635,10 @@ impl Equipped<'_> {
             }
         }
         if usable {
+            if r.uses_no_charges {
+                put("uses_no_charges", 1.);
+                put("cooldown_seconds", 1.);
+            }
             if r.charge_on_kill > 0. {
                 put("charge_on_kill_pct", r.charge_on_kill.min(100.));
             }
@@ -641,7 +649,7 @@ impl Equipped<'_> {
             if r.rage_on_expiry > 0. && snap.strength >= 200. {
                 put("rage_on_expiry", room.min(r.rage_on_expiry));
             }
-            if r.retain > 0. {
+            if r.retain > 0. && uses_from_full > 0 {
                 put(
                     "expected_uses_from_full",
                     f64::from(uses_from_full) / (1. - r.retain / 100.),

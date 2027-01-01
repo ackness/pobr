@@ -255,6 +255,8 @@ export interface BuildSpec {
   scenario?: ScenarioSpec;
   skill_base_multiplier?: number | null;
   skill_attack_speed_multiplier?: number | null;
+  skill_added_attack_time_ms?: number | null;
+  skill_minimum_use_time_ms?: number | null;
   flask_quality?: Record<string, number>;
   flask_unique?: Record<string, boolean>;
   weapon_quality?: [number, number];

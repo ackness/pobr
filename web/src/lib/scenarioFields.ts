@@ -269,6 +269,7 @@ const variables = {
   missing_companion_life_pct: ["Missing pack life (%)", "兽群已损失生命（%）", "獸群已損失生命（%）"],
   reviving_undead_minion_types: ["Distinct summoned Reviving Undead types", "已召唤的可复生亡灵种类数", "已召喚的可復生不死生物種類數", count],
   persistent_minion_types_in_presence: ["Distinct persistent minion types in your Presence", "存在范围内的常驻召唤生物种类数", "存在範圍內的永久召喚物種類數", count],
+  minions_in_presence: ["Minions in your Presence", "存在范围内的召唤生物数", "存在範圍內的召喚物數量", count],
   normal_kills_during_skill: [
     "Normal enemies killed this use",
     "本次技能击杀普通敌人数",
@@ -609,6 +610,16 @@ const variables = {
     "Since Sands of Time began (s)",
     "时之沙已持续（秒）",
     "時之沙已持續（秒）",
+  ],
+  seconds_since_inflicted_damaging_ailment: [
+    "Since last damaging ailment inflicted (s)",
+    "距上次施加伤害性异常状态（秒）",
+    "距上次施加傷害性異常狀態（秒）",
+  ],
+  seconds_since_extracted_impale: [
+    "Since last Impale extracted (s)",
+    "距上次提取穿刺（秒）",
+    "距上次提取穿刺（秒）",
   ],
 } satisfies Record<string, Field>;
 

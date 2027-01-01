@@ -5500,3 +5500,286 @@ fn shapeshift_inherent_form_bonuses_and_effect_scaling() {
         life * 0.5 * 1.6,
     );
 }
+
+#[test]
+fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
+    use pobr_core::ScenarioVar::MissingWardPct;
+    let pack = load_pack();
+
+    // 1. Sacrosanctum (`life_recoup_also_applies_to_energy_shield`) copies base, per-type, and
+    //    deflected taken-damage life recoup onto `es_recoup`, while keeping prevented-damage recoup
+    //    (e.g. Made to Last) independent of `es_recoup`.
+    let mut rec = passive_build(
+        "recoup",
+        &[
+            ("damage_taken_goes_to_life_over_4_seconds_%", 12.),
+            ("physical_damage_taken_recouped_as_life_%", 8.),
+            ("physical_damage_prevented_recouped_as_life_%", 15.),
+            ("deflected_hit_damage_taken_%_recouped_as_life", 10.),
+            ("recoup_%_elemental_damage_as_energy_shield", 5.),
+            ("life_recoup_also_applies_to_energy_shield", 1.),
+        ],
+    );
+    let r_rec = checked(eval_pack(&pack, rec.clone(), &[MaxLife]));
+    approx(
+        r_rec.self_effects["life_recoup"]["physical_prevented_pct"],
+        15.,
+    );
+    let es_rec = &r_rec.self_effects["es_recoup"];
+    approx(es_rec["any_taken_pct"], 12.);
+    approx(es_rec["physical_taken_pct"], 20.);
+    approx(es_rec["fire_taken_pct"], 17.);
+    approx(es_rec["deflected_bonus_pct"], 10.);
+    assert!(!es_rec.contains_key("physical_prevented_pct"));
+    // Removing the flag keeps ES recoup at its own elemental 5% with no base/physical/deflected ES recoup.
+    rec.packets[0].slots.pop();
+    let r_no_sac = checked(eval_pack(&pack, rec, &[MaxLife]));
+    let es_no_sac = &r_no_sac.self_effects["es_recoup"];
+    assert!(!es_no_sac.contains_key("any_taken_pct"));
+    assert!(!es_no_sac.contains_key("physical_taken_pct"));
+    approx(es_no_sac["fire_taken_pct"], 5.);
+    assert!(!es_no_sac.contains_key("deflected_bonus_pct"));
+
+    // 2. Deflected light-stun immunity, sprinting+hit-recently heavy-stun immunity,
+    //    curses ignore hexproof, exposure never expires (only with enemy elemental ailment),
+    //    wither never expires, and spirit reservation efficiency per 100 max life.
+    let mut flags = passive_build(
+        "flags",
+        &[
+            ("cannot_be_light_stunned_by_deflected_hits", 1.),
+            (
+                "cannot_be_heavy_stunned_while_sprinting_if_hit_recently",
+                1.,
+            ),
+            ("ignore_hexproof", 1.),
+            (
+                "exposure_does_not_expire_on_enemies_affected_by_elemental_ailments",
+                1.,
+            ),
+            ("wither_never_expires", 1.),
+            (
+                "buff_skills_spirit_reservation_efficiency_+%_per_100_maximum_life",
+                2.,
+            ),
+            ("base_spirit", 200.),
+        ],
+    );
+    flags.base_life = 1000.;
+    flags.weapons.push(common::main_hand(100., 1.0, 0.));
+    flags.active_buffs.push(("HeraldOfIcePlayer".into(), 20));
+    let r_off = checked(eval_pack(&pack, flags.clone(), &[MaxLife, Spirit]));
+    approx(
+        r_off.self_effects["stun"]["deflected_light_stun_immune"],
+        1.,
+    );
+    assert!(!r_off.self_effects["stun"].contains_key("heavy_stun_immune"));
+    approx(r_off.skill_use["curses_ignore_hexproof"], 1.);
+    approx(r_off.skill_use["wither_infinite_duration"], 1.);
+    assert!(!r_off.skill_use.contains_key("exposure_never_expires"));
+    // 1000 life -> 10 steps * 2% = +20% spirit reservation efficiency for Herald of Ice -> 120%.
+    approx(
+        r_off.buff_stats["HeraldOfIcePlayer"]["reservation_efficiency_mult"],
+        120.,
+    );
+
+    // Only Sprinting (not hit recently) does NOT activate heavy-stun immunity.
+    activate(&mut flags, ConditionKey::Sprinting);
+    let r_sprint = checked(eval_pack(&pack, flags.clone(), &[MaxLife]));
+    assert!(!r_sprint.self_effects["stun"].contains_key("heavy_stun_immune"));
+
+    // Both Sprinting AND BeenHitRecently + EnemyIgnited activate heavy-stun immunity & exposure_never_expires.
+    activate(&mut flags, ConditionKey::BeenHitRecently);
+    activate(&mut flags, ConditionKey::EnemyIgnited);
+    let r_on = checked(eval_pack(&pack, flags, &[MaxLife]));
+    approx(r_on.self_effects["stun"]["heavy_stun_immune"], 1.);
+    approx(r_on.skill_use["exposure_never_expires"], 1.);
+
+    // 3. Low Runic Ward (`<= 35%` of max ward, i.e. `MissingWardPct >= 65` when `max_ward > 0`):
+    //    armour/evasion, spell elemental penetration, and minion Onslaught (with non-double-stacking
+    //    and `no_active_minion` inactive handling when no minion is present).
+    let mut ward_b = BuildSpec {
+        base_armour: 1000.,
+        base_evasion: 1000.,
+        base_ward: 0.,
+        skill_level: Some(("ArcPlayer".into(), 20)),
+        ..passive_build(
+            "low_ward",
+            &[
+                ("armour_and_evasion_rating_+%_while_on_low_ward", 50.),
+                (
+                    "spells_penetrates_elemental_resist_%_while_on_low_ward",
+                    15.,
+                ),
+                (
+                    "minions_in_presence_have_onslaught_while_you_are_on_low_ward",
+                    1.,
+                ),
+            ],
+        )
+    };
+    ward_b.scenario.enemy_resists[3] = 30.;
+    // Zero max ward -> NOT on low ward even at 100% missing ward; absent minion -> Inactive("no_active_minion").
+    set_var(&mut ward_b, MissingWardPct, 100.);
+    let r_zero_ward = checked(eval_pack(
+        &pack,
+        ward_b.clone(),
+        &[Armour, Evasion, pobr_core::MetricId::MainHandAvgHit],
+    ));
+    let arc_base_hit = r_zero_ward.metrics[&pobr_core::MetricId::MainHandAvgHit];
+    approx(r_zero_ward.metrics[&Armour], 1000.);
+    approx(r_zero_ward.metrics[&Evasion], 1000.);
+    assert!(r_zero_ward.relevant_vars.contains(&MissingWardPct));
+    assert!(
+        r_zero_ward
+            .coverage_gate
+            .inactive
+            .iter()
+            .any(|e| e.reason == "no_active_minion")
+    );
+
+    // With max_ward = 500: 64% missing (36% ward left) is NOT low ward; 65% missing (35% left) IS low ward.
+    ward_b.base_ward = 500.;
+    ward_b.minion = Some(pobr_core::MinionSpec {
+        base_life: 500.,
+        base_damage: 100.,
+        base_aps: 1.0,
+        damage_type: Some(pobr_core::DamageType::Physical),
+        skill_types: vec!["Attack".into(), "Companion".into()],
+        ..Default::default()
+    });
+    activate(&mut ward_b, ConditionKey::CompanionInPresence);
+    set_var(&mut ward_b, MissingWardPct, 64.);
+    let r_high = checked(eval_pack(
+        &pack,
+        ward_b.clone(),
+        &[
+            Armour,
+            Evasion,
+            pobr_core::MetricId::MainHandAvgHit,
+            pobr_core::MetricId::MinionDps,
+        ],
+    ));
+    approx(r_high.metrics[&Armour], 1000.);
+    approx(
+        r_high.metrics[&pobr_core::MetricId::MainHandAvgHit],
+        arc_base_hit,
+    );
+    approx(r_high.metrics[&pobr_core::MetricId::MinionDps], 100.);
+
+    set_var(&mut ward_b, MissingWardPct, 65.);
+    let r_low = checked(eval_pack(
+        &pack,
+        ward_b.clone(),
+        &[
+            Armour,
+            Evasion,
+            pobr_core::MetricId::MainHandAvgHit,
+            pobr_core::MetricId::MinionDps,
+        ],
+    ));
+    approx(r_low.metrics[&Armour], 1500.);
+    approx(r_low.metrics[&Evasion], 1500.);
+    // 15% lightning penetration turns 30% enemy lightning res (0.70x) into 15% (0.85x).
+    approx(
+        r_low.metrics[&pobr_core::MetricId::MainHandAvgHit],
+        arc_base_hit * (0.85 / 0.70),
+    );
+    approx(r_low.metrics[&pobr_core::MetricId::MinionDps], 120.);
+    approx(r_low.skill_use["minion_movement_speed_mult"], 110.);
+
+    // Adding a second Onslaught source (shapeshifted companion) must NEVER double-stack Onslaught.
+    add_stat(
+        &mut ward_b,
+        "dup_ons",
+        "companions_in_presence_have_onslaught_while_you_are_shapeshifted",
+        1.,
+    );
+    activate(&mut ward_b, ConditionKey::Shapeshifted);
+    let r_dedup = checked(eval_pack(
+        &pack,
+        ward_b.clone(),
+        &[pobr_core::MetricId::MinionDps],
+    ));
+    approx(r_dedup.metrics[&pobr_core::MetricId::MinionDps], 120.);
+    approx(r_dedup.skill_use["minion_movement_speed_mult"], 110.);
+
+    // Minion-specific presence: generic `HasAllyInPresence` alone or explicit `MinionsInPresence = 0`
+    // must NOT grant Low-Ward minion Onslaught, while `MinionsInPresence = 1` alone DOES grant it.
+    let mut minion_pres = BuildSpec {
+        base_ward: 500.,
+        skill_level: Some(("ArcPlayer".into(), 20)),
+        minion: Some(pobr_core::MinionSpec {
+            base_life: 500.,
+            base_damage: 100.,
+            base_aps: 1.0,
+            damage_type: Some(pobr_core::DamageType::Physical),
+            skill_types: vec!["Attack".into()],
+            ..Default::default()
+        }),
+        ..passive_build(
+            "low_ward_minion_pres",
+            &[(
+                "minions_in_presence_have_onslaught_while_you_are_on_low_ward",
+                1.,
+            )],
+        )
+    };
+    set_var(&mut minion_pres, MissingWardPct, 65.);
+    let mut ally_only = minion_pres.clone();
+    activate(&mut ally_only, ConditionKey::HasAllyInPresence);
+    approx(
+        checked(eval_pack(
+            &pack,
+            ally_only.clone(),
+            &[pobr_core::MetricId::MinionDps],
+        ))
+        .metrics[&pobr_core::MetricId::MinionDps],
+        100.,
+    );
+    set_var(
+        &mut ally_only,
+        pobr_core::ScenarioVar::MinionsInPresence,
+        0.,
+    );
+    approx(
+        checked(eval_pack(
+            &pack,
+            ally_only,
+            &[pobr_core::MetricId::MinionDps],
+        ))
+        .metrics[&pobr_core::MetricId::MinionDps],
+        100.,
+    );
+    let mut explicit_one = minion_pres.clone();
+    set_var(
+        &mut explicit_one,
+        pobr_core::ScenarioVar::MinionsInPresence,
+        1.,
+    );
+    approx(
+        checked(eval_pack(
+            &pack,
+            explicit_one,
+            &[pobr_core::MetricId::MinionDps],
+        ))
+        .metrics[&pobr_core::MetricId::MinionDps],
+        120.,
+    );
+    // Explicit `MinionsInPresence = 0` overrides `CompanionInPresence` fallback.
+    let mut explicit_zero_comp = minion_pres;
+    activate(&mut explicit_zero_comp, ConditionKey::CompanionInPresence);
+    set_var(
+        &mut explicit_zero_comp,
+        pobr_core::ScenarioVar::MinionsInPresence,
+        0.,
+    );
+    approx(
+        checked(eval_pack(
+            &pack,
+            explicit_zero_comp,
+            &[pobr_core::MetricId::MinionDps],
+        ))
+        .metrics[&pobr_core::MetricId::MinionDps],
+        100.,
+    );
+}

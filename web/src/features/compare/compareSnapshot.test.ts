@@ -118,6 +118,8 @@ function sampleSnapshotInput(): CompareSnapshotInput {
 describe("compareSnapshot codec", () => {
   test("round-trips Unicode zh-CN and zh-TW snapshots with full metadata", () => {
     const input = sampleSnapshotInput();
+    input.current.build.skill_added_attack_time_ms = 250;
+    input.current.build.skill_minimum_use_time_ms = 2000;
     const encoded = encodeCompareSnapshot(input);
     expect(encoded.startsWith(COMPARE_SNAPSHOT_PREFIX)).toBe(true);
     expect(/^[A-Za-z0-9_-]+$/.test(encoded.slice(COMPARE_SNAPSHOT_PREFIX.length))).toBe(true);
@@ -137,6 +139,8 @@ describe("compareSnapshot codec", () => {
     expect(decoded.snapshot.current.unsupportedCount).toBe(0);
     expect(decoded.snapshot.current.metrics.combined_dps).toBe(482500.5);
     expect(decoded.snapshot.current.build.allocated_passives).toEqual([101, 202, 404]);
+    expect(decoded.snapshot.current.build.skill_added_attack_time_ms).toBe(250);
+    expect(decoded.snapshot.current.build.skill_minimum_use_time_ms).toBe(2000);
 
     expect(decoded.snapshot.target.label).toBe("閃電箭銳眼 · 國際服參考");
     expect(decoded.snapshot.target.realm).toBe("intl");

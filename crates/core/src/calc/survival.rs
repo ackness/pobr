@@ -831,6 +831,20 @@ impl<'a> SurvivalPass<'a> {
         };
         self.snap.spirit = self.out.spirit;
 
+        let max_ward = self
+            .player()
+            .eval(K::Ward, none, self.build.base_ward)
+            .max(0.)
+            .floor();
+        let missing_ward = self.snap.var(crate::ScenarioVar::MissingWardPct);
+        let ward = max_ward * (1. - missing_ward / 100.);
+        self.out.max_ward = max_ward;
+        self.snap.max_ward = max_ward;
+        self.snap.ward = ward;
+        if missing_ward > 0. && max_ward > 0. {
+            self.snap.conditions.insert(ConditionKey::WhileMissingWard);
+        }
+
         let ev = (K::Evasion, K::SlotEvasionPct, 1, self.build.base_evasion);
         let (evasion, base_evasion, armour_total) = self.eval_slot_defence(ev, 0., self.s.keys.ir);
         self.snap.base_evasion = base_evasion;
@@ -954,22 +968,14 @@ impl<'a> SurvivalPass<'a> {
                 .insert("conditional_life_cost".into(), if paid { cost } else { 0. });
         }
         let v = self.player();
-        let max_ward = v.eval(K::Ward, none, self.build.base_ward).max(0.).floor();
-        let missing_ward = self.snap.var(crate::ScenarioVar::MissingWardPct);
-        let ward = max_ward * (1. - missing_ward / 100.);
-        self.s.drain = if ward > 0. {
+        self.s.drain = if self.snap.ward > 0. {
             v.base(K::ResourceLoss, TM::WARD).max(0.)
         } else {
             0.
         };
-        self.out.max_ward = max_ward;
-        self.snap.ward = ward;
         // A depleted Leyline dissipates. The ward drain is a loss, not a skill cost.
         self.snap
             .set_condition(ConditionKey::OnLeyline, self.s.drain > 0.);
-        if missing_ward > 0. && max_ward > 0. {
-            self.snap.conditions.insert(ConditionKey::WhileMissingWard);
-        }
         let skill_tags = super::build_skill_ctx(self.build, None)
             | super::skill_elem_mask(&self.build.active_skill_types);
         self.snap.settle_overflowing_chalice(

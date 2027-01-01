@@ -38,30 +38,30 @@
   },
   "domains": {
     "active_skills": {
-      "max_excluded": 13,
-      "max_unsupported": 898,
-      "min_complete": 315,
-      "min_complete_with_output": 271
+      "max_excluded": 15,
+      "max_unsupported": 893,
+      "min_complete": 318,
+      "min_complete_with_output": 274
     },
     "item_mods": {
       "max_excluded": 6,
       "max_unobserved_on_rigs": 306,
-      "max_unsupported": 569,
-      "min_complete": 2609,
-      "min_modeled_observable": 2055
+      "max_unsupported": 568,
+      "min_complete": 2610,
+      "min_modeled_observable": 2056
     },
     "passives": {
       "max_excluded": 38,
-      "max_unobserved_on_rigs": 586,
-      "max_unsupported": 431,
-      "min_complete": 4395,
-      "min_modeled_observable": 3188
+      "max_unobserved_on_rigs": 595,
+      "max_unsupported": 420,
+      "min_complete": 4406,
+      "min_modeled_observable": 3190
     },
     "socket_grants": {
       "max_excluded": 12,
-      "max_unsupported": 128,
-      "min_complete": 401,
-      "min_modeled_observable": 337
+      "max_unsupported": 126,
+      "min_complete": 403,
+      "min_modeled_observable": 338
     },
     "supports": {
       "max_excluded": 47,

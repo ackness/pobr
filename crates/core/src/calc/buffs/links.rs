@@ -900,6 +900,7 @@ fn local_mod_hit(
                 | F::IgnoreEnemyRes
                 | F::IgnorePositiveElemRes
                 | F::CritIgnorePositiveElemRes
+                | F::CritIgnoreEnemyRes
                 | F::StunToPin
                 | F::CannotBreakArmour
                 | F::DealNoElementalDamage
