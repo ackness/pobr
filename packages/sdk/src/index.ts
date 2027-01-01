@@ -255,11 +255,36 @@ export interface FlaskReport {
 
 export type ScenarioSource = "explicit" | "derived" | "assumed" | "missing";
 
-/** Successful player hit, ordered physical, fire, cold, lightning, chaos. */
+/** Physical, fire, cold, lightning, chaos, in that order. */
+export type HitDamage = [number, number, number, number, number];
+
+export interface HitStageBound {
+  entry: HitDamage;
+  after_flat: HitDamage;
+  after_skill_conversion: HitDamage;
+  after_global_conversion: HitDamage;
+  /** Inherent extra damage after global conversion, excluding the converted base. */
+  inherent_gains: HitDamage;
+  /** Extra damage from the converted base, excluding inherent gains. */
+  global_gains: HitDamage;
+  after_all_gains: HitDamage;
+  after_scaling: HitDamage;
+}
+
+export interface HitStageTrace {
+  min: HitStageBound;
+  max: HitStageBound;
+  /** Expected roll including luck and endpoint selection, before critical scaling. */
+  pre_crit_roll: HitDamage;
+  unscalable_phys: number;
+}
+
 export interface HitBreakdown {
   slot: SlotKind;
-  before_mitigation: [number, number, number, number, number];
-  after_mitigation: [number, number, number, number, number];
+  /** Primary hit only. Omitted on older reports or if any stage is non-finite. */
+  first_hit_stages?: HitStageTrace;
+  before_mitigation: HitDamage;
+  after_mitigation: HitDamage;
   hit_chance: number;
   /** Includes misses, before repeats. */
   average_hit: number;

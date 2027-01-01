@@ -178,6 +178,20 @@ Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a 
 
 Use Rust `eval_with_sources`, the SDK's single-session `eval`, or CLI `eval` with `"sources":true` for `hit_breakdown`. Each player hand reports `before_mitigation` and `after_mitigation` in Physical, Fire, Cold, Lightning, Chaos order. Both use the selected critical averaging policy. Sum the latter and multiply by `hit_chance` (0–1) to recover `average_hit`. The `sequence_damage` field includes repeats with each hit mitigated separately. No action rate has been applied yet. A missing trigger rate can leave this breakdown available. Non-hitting skills and batch queries omit it.
 
+Use `pobr calc -b @build.json --fields hit_breakdown --json` to inspect each hand's `first_hit_stages`. The two bounds (`min`, `max`) follow the same damage type order as the hit. Read them independently.
+
+| Field | Meaning |
+| --- | --- |
+| `entry` | Settled weapon or spell input. An intrinsic attack can start at zero and supply its range through flat additions. |
+| `after_flat` | Input to conversion, including applicable additions from accuracy and life cost. |
+| `after_skill_conversion`, `after_global_conversion` | Converted base before adding any gains. |
+| `inherent_gains` | Extra damage based on `after_flat`, after redirection and global conversion. |
+| `global_gains` | Extra damage based on `after_global_conversion`, after redirection. |
+| `after_all_gains` | Converted base plus both gain contributions. |
+| `after_scaling` | Damage bounds after multipliers and damage-type restrictions. |
+
+`pre_crit_roll` is the expected roll across those bounds including luck and endpoint selection. The engine applies the selected critical policy before adding eligible `unscalable_phys` to the pre-mitigation result. Repeats and secondary effects do not overwrite the first hit. Older reports and hits with non-finite intermediate values omit `first_hit_stages`. Check coverage and metric availability separately.
+
 The same inspection requests return `source_stats` for remaining packets and optional `source_routes` for inputs handled during resolution. Each original instance maps to a list of distinct typed routes. A `buff_link` identifies its target. The `buff_gem` entry on the host records the resolved target, level and quality used to select its stats. Compare these separately from changes in `buff_stats`. A `needs_input` entry names the missing scenario variable and `displayed_defence` identifies rolls already covered by an item total. Tree grants use `socket_jewel:<graph_id>`. A route records processing even when the value is capped or no eligible target benefits. Check `coverage_gate` independently. Ordinary Rust `eval`, CLI evaluations without sources and batch evaluation omit these records.
 
 Independent skill damage rates appear under `skill_use` as `<damage_type>_dot_dps`. Each contributes once to `combined_dps`. For the same critical averaging as imported builds, set `scenario.apply_crit_average` to `true` when constructing a native build. Ignite overlap also requires `enemy_ailment_threshold` or `enemy_level`.

@@ -258,7 +258,9 @@ impl IncomingHitModel {
         let hit = self
             .enemy_conv
             .as_ref()
-            .map_or(base, |t| super::hit::apply_conversion_and_gain(base, t))
+            .map_or(base, |t| {
+                super::hit::apply_conversion_and_gain(base, t, None)
+            })
             .map(|amount| amount * self.dealt);
         self.shifts
             .as_ref()

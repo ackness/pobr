@@ -18,6 +18,7 @@ mod flasks;
 mod hit;
 pub use flasks::{CharmEvent, FlaskReport};
 pub(crate) use hit::apply_conversion_and_gain;
+pub use hit::{HitStageBound, HitStageTrace};
 mod minions;
 mod mod_store;
 mod projectiles;
@@ -778,6 +779,7 @@ pub(crate) struct AddedRangeEntry {
 pub(crate) struct HandHits {
     pub skill_ctx: TagMask,
     pub hands: Vec<HandHit>,
+    pub breakdown: Vec<HitBreakdown>,
     pub projectile_count: f64,
     // Full-strength hits per use. Repeats can have a different damage multiplier.
     pub primary_hits: f64,
@@ -813,6 +815,9 @@ pub(crate) struct HandHit {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HitBreakdown {
     pub slot: SlotKind,
+    /// Primary hit only. Omitted on older reports or if any stage is non-finite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_hit_stages: Option<HitStageTrace>,
     /// Both arrays include the selected critical averaging policy and exclude misses.
     pub before_mitigation: [f64; 5],
     pub after_mitigation: [f64; 5],
@@ -822,10 +827,11 @@ pub struct HitBreakdown {
     pub sequence_damage: f64,
 }
 
-impl From<&HandHit> for HitBreakdown {
-    fn from(hand: &HandHit) -> Self {
+impl HitBreakdown {
+    fn new(hand: &HandHit, stages: HitStageTrace) -> Self {
         Self {
             slot: hand.slot,
+            first_hit_stages: stages.is_finite().then_some(stages),
             before_mitigation: hand.hit.damaging_hit,
             after_mitigation: hand.hit.dealt.by_type(),
             hit_chance: hand.hit.hit_chance,
@@ -1275,16 +1281,8 @@ fn report_melee_splash(
         hit_dps
     } else {
         rates.damage_per_second(actors.attack_hands().iter().map(|w| {
-            resolve_5elem_hit(
-                build,
-                actors,
-                snap,
-                w,
-                build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA,
-                scale,
-                None,
-            )
-            .avg_hit
+            let damage = build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA;
+            resolve_5elem_hit(build, actors, snap, w, (damage, scale), None, None).avg_hit
         }))
     };
     skill_use.insert("splash_secondary_dps".into(), dps * targets);
@@ -1338,6 +1336,7 @@ pub(crate) fn evaluate_pipeline(
     registry: &BindingRegistry,
     pack: Option<&crate::GamePack>,
     mut skills: crate::resolve::SkillInputs,
+    trace_hits: bool,
 ) -> StageOutputs {
     let (mut flasks, conflicts) = flasks::equipped(build, pack);
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut skills.buffs);
@@ -1495,12 +1494,12 @@ pub(crate) fn evaluate_pipeline(
         &survival,
     );
     let hits = stage3_hand_hits(
-        build,
+        pctx,
         &resolved,
         &actors,
         &snap,
         &usage,
-        ctx,
+        trace_hits && build.can_hit(),
         &mut skill_use,
     );
     let player = actors.mods.view(TargetSel::Player, &snap);
@@ -2231,9 +2230,9 @@ fn resolve_5elem_hit(
     actors: &ActorInputs,
     snap: &StatSnapshot,
     hand: &SettledWeapon,
-    skill_ctx: TagMask,
-    skill_base_mult: f64,
+    (skill_ctx, skill_base_mult): (TagMask, f64),
     local: Option<&ModStore>,
+    mut trace: Option<&mut HitStageTrace>,
 ) -> hit::ResolvedHit {
     let attack = skill_ctx.matches(TagMask::ATTACK, TagMask::SPELL | TagMask::SECONDARY);
     let player = actors.mods.view(TargetSel::Player, snap);
@@ -2303,10 +2302,16 @@ fn resolve_5elem_hit(
             conv.gain_all_as[0] += gain_p.min(40.0);
         }
     }
-    let (post_min, post_max) = (
-        hit::apply_conversion_and_gain(base_min, &conv),
-        hit::apply_conversion_and_gain(base_max, &conv),
-    );
+    let (lo, hi) = match trace.as_deref_mut() {
+        Some(t) => {
+            t.min.entry = hand.base_min;
+            t.max.entry = hand.base_max;
+            (Some(&mut t.min), Some(&mut t.max))
+        }
+        None => (None, None),
+    };
+    let post_min = hit::apply_conversion_and_gain(base_min, &conv, lo);
+    let post_max = hit::apply_conversion_and_gain(base_max, &conv, hi);
     let blocked = p.prohibited_damage(skill_ctx);
 
     let rage_eff = p.mult(ModKey::BuffEffect, TagMask::RAGE);
@@ -2380,6 +2385,10 @@ fn resolve_5elem_hit(
         let min = (post_min[i] * common).max(0.);
         let max = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(min);
         let endpoints = hand.lw.min_or_max[i] || p.flag(FlagId::MinOrMaxDamage, dt_ctx);
+        if let Some(t) = trace.as_deref_mut() {
+            t.min.after_scaling[i] = min;
+            t.max.after_scaling[i] = max;
+        }
         damaging_hit[i] = dealt.draw(dt, min, max, luck_frac, endpoints);
 
         if local.is_none() && build.deals_no_hit_damage {
@@ -2388,9 +2397,15 @@ fn resolve_5elem_hit(
         dealt.mitigate(p, build, skill_ctx, dt, hand.lw.pen[i], fixed);
     }
 
+    if let Some(t) = &mut trace {
+        t.pre_crit_roll = damaging_hit;
+    }
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
     if blocked & TagMask::PHYS == TagMask::NONE {
         damaging_hit[0] += hand.unscalable_phys;
+        if let Some(t) = trace {
+            t.unscalable_phys = hand.unscalable_phys;
+        }
     }
     let local_stun_inc = if attack { hand.lw.stun_buildup_inc } else { 0. };
     let normal_stun = p.buildup_with_inc(skill_ctx, TagMask::STUN, local_stun_inc);
@@ -2460,7 +2475,7 @@ pub(super) fn main_skill_can_ignite(
     }
     let check = |hand: &SettledWeapon, hand_ctx: TagMask| {
         let damage = build.hit_context(hand_ctx);
-        let hit = resolve_5elem_hit(build, actors, snap, hand, damage, 1.0, None);
+        let hit = resolve_5elem_hit(build, actors, snap, hand, (damage, 1.0), None, None);
         let h_ign = damage | TagMask::IGNITE.ailment_ctx();
         !p.flag(FlagId::CannotBuild, h_ign)
             && p.mult(ModKey::AilmentChance, h_ign) > 0.
@@ -2478,14 +2493,15 @@ pub(super) fn main_skill_can_ignite(
 }
 
 fn stage3_hand_hits(
-    build: &BuildSpec,
+    pctx: PipelineCtx<'_>,
     resolved: &ResolvedBuild,
     actors: &ActorInputs,
     snap: &StatSnapshot,
     usage: &SkillUse,
-    default_ctx: TagMask,
+    trace_hits: bool,
     row: &mut BTreeMap<String, f64>,
 ) -> HandHits {
+    let (build, default_ctx) = (pctx.build, pctx.ctx);
     if snap.inhibited {
         return HandHits {
             skill_ctx: default_ctx,
@@ -2510,21 +2526,25 @@ fn stage3_hand_hits(
     } else {
         raw_repeats
     };
+    let mut breakdown = Vec::new();
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
         let damage = build.hit_context(ctx);
-        let resolve = |scale| resolve_5elem_hit(build, actors, snap, w, damage, mult * scale, None);
-        let hit = resolve(1.);
+        let resolve = |scale, trace| {
+            resolve_5elem_hit(build, actors, snap, w, (damage, mult * scale), None, trace)
+        };
+        let mut stages = trace_hits.then(HitStageTrace::default);
+        let hit = resolve(1., stages.as_mut());
         // Armour mitigates each smaller hit separately.
         let repeat = if repeat_count > 0. && repeat_damage != 1. {
-            resolve(repeat_damage).avg_hit
+            resolve(repeat_damage, None).avg_hit
         } else {
             hit.avg_hit
         };
         if build.can_hit() {
             p.on_damage(damage, w, &hit, row);
         }
-        HandHit {
+        let hand = HandHit {
             slot: w.slot,
             sequence_damage: hit.avg_hit + repeat_count * repeat,
             hit,
@@ -2535,7 +2555,11 @@ fn stage3_hand_hits(
             always_ignite: w.lw.always_ignite,
             ignore_poison_cap: w.ignore_poison_cap,
             base_poison_dps: w.base_poison_dps,
+        };
+        if let Some(stages) = stages {
+            breakdown.push(HitBreakdown::new(&hand, stages));
         }
+        hand
     };
     // Non-hitting fields can still launch a known number of projectiles.
     let hands = if build.deals_no_damage {
@@ -2607,6 +2631,7 @@ fn stage3_hand_hits(
     HandHits {
         skill_ctx: default_ctx,
         hands,
+        breakdown,
         projectile_count,
         primary_hits: base_proj,
         repeat_count,
@@ -2901,7 +2926,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let empty = evaluate_pipeline(&build, &reg, None, crate::resolve::SkillInputs::default());
+        let empty = evaluate_pipeline(&build, &reg, None, Default::default(), false);
         assert_eq!(empty.resolved.coverage_gate.unsupported.len(), 2);
         assert!(
             empty
@@ -2916,7 +2941,7 @@ mod tests {
             base_evasion: 100.,
             ..Default::default()
         });
-        let active = evaluate_pipeline(&build, &reg, None, crate::resolve::SkillInputs::default());
+        let active = evaluate_pipeline(&build, &reg, None, Default::default(), false);
         assert!(active.resolved.coverage_gate.unsupported.is_empty());
         assert!((active.skill_use["minion_armour"] - 150.).abs() < 1e-9);
         assert!((active.skill_use["minion_evasion"] - 140.).abs() < 1e-9);

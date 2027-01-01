@@ -2,6 +2,8 @@
 //! non-recursive gain-as-extra, Lucky damage expectation, PoE2 accuracy hit chance, and
 //! zero-floored resistance penetration.
 
+use serde::{Deserialize, Serialize};
+
 use super::{DamageType, FlagId as F, ModKey as K, TagMask as T, TargetSel};
 
 impl super::ActorInputs {
@@ -39,9 +41,9 @@ impl super::ActorInputs {
             self,
             snap,
             &source,
-            T::THORNS,
-            1.,
+            (T::THORNS, 1.),
             Some(&super::mod_store::NO_LINKS),
+            None,
         );
         row.insert("thorns_crit_chance".into(), hit.crit_chance);
         p.on_damage(T::THORNS, &source, &hit, row);
@@ -539,10 +541,71 @@ pub(super) fn redistribute(input: [f64; 5], matrix: &[[f64; 5]; 5], normalize: b
     out
 }
 
+/// One end of the first hit's damage range in Physical, Fire, Cold, Lightning, Chaos order.
+#[derive(Debug, Default, PartialEq, Clone, Serialize, Deserialize)]
+pub struct HitStageBound {
+    pub entry: [f64; 5],
+    pub after_flat: [f64; 5],
+    pub after_skill_conversion: [f64; 5],
+    pub after_global_conversion: [f64; 5],
+    /// Inherent extra damage after global conversion, added to the converted base.
+    pub inherent_gains: [f64; 5],
+    /// Extra damage from the converted base, excluding inherent gains.
+    pub global_gains: [f64; 5],
+    pub after_all_gains: [f64; 5],
+    pub after_scaling: [f64; 5],
+}
+
+impl HitStageBound {
+    fn is_finite(&self) -> bool {
+        [
+            &self.entry,
+            &self.after_flat,
+            &self.after_skill_conversion,
+            &self.after_global_conversion,
+            &self.inherent_gains,
+            &self.global_gains,
+            &self.after_all_gains,
+            &self.after_scaling,
+        ]
+        .into_iter()
+        .flatten()
+        .all(|v| v.is_finite())
+    }
+}
+
+/// Player first-hit arithmetic before critical averaging and enemy mitigation.
+#[derive(Debug, Default, PartialEq, Clone, Serialize, Deserialize)]
+pub struct HitStageTrace {
+    pub min: HitStageBound,
+    pub max: HitStageBound,
+    /// Expected roll including luck and endpoint selection, before critical scaling.
+    pub pre_crit_roll: [f64; 5],
+    pub unscalable_phys: f64,
+}
+
+impl HitStageTrace {
+    pub(super) fn is_finite(&self) -> bool {
+        self.min.is_finite()
+            && self.max.is_finite()
+            && self.pre_crit_roll.iter().all(|v| v.is_finite())
+            && self.unscalable_phys.is_finite()
+    }
+}
+
 /// Keep inherent extras separate until global gains have read their base.
-pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable) -> [f64; 5] {
+pub(crate) fn apply_conversion_and_gain(
+    base: [f64; 5],
+    table: &ConversionTable,
+    mut trace: Option<&mut HitStageBound>,
+) -> [f64; 5] {
     let skill = redistribute(base, &table.skill, true);
     let after_conv = redistribute(skill, &table.global, true);
+    if let Some(t) = trace.as_deref_mut() {
+        t.after_flat = base;
+        t.after_skill_conversion = skill;
+        t.after_global_conversion = after_conv;
+    }
     let mut final_base = after_conv;
     let destination = |dst| {
         if table.gain_as_cold_instead {
@@ -560,10 +623,11 @@ pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable)
             };
             extra[destination(to.idx())] += amount * pct / 100.;
         }
-        for (total, added) in final_base
-            .iter_mut()
-            .zip(redistribute(extra, &table.global, true))
-        {
+        let inherent = redistribute(extra, &table.global, true);
+        if let Some(t) = trace.as_deref_mut() {
+            t.inherent_gains = inherent;
+        }
+        for (total, added) in final_base.iter_mut().zip(inherent) {
             *total += added;
         }
     }
@@ -571,9 +635,17 @@ pub(crate) fn apply_conversion_and_gain(base: [f64; 5], table: &ConversionTable)
         for dst in 0..5 {
             let g_pct = table.gains[src][dst] + table.gain_all_as[dst];
             if g_pct > 0.0 {
-                final_base[destination(dst)] += amt * (g_pct / 100.0);
+                let target = destination(dst);
+                let added = amt * (g_pct / 100.0);
+                final_base[target] += added;
+                if let Some(t) = trace.as_deref_mut() {
+                    t.global_gains[target] += added;
+                }
             }
         }
+    }
+    if let Some(t) = trace {
+        t.after_all_gains = final_base;
     }
     final_base
 }
@@ -853,7 +925,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let h1 = &evaluate_pipeline(&b1, &reg, None, Default::default())
+        let h1 = &evaluate_pipeline(&b1, &reg, None, Default::default(), false)
             .hits
             .hands[0]
             .hit;
@@ -868,7 +940,7 @@ mod tests {
             },
             ..Default::default()
         };
-        let h2 = &evaluate_pipeline(&b2, &reg, None, Default::default())
+        let h2 = &evaluate_pipeline(&b2, &reg, None, Default::default(), false)
             .hits
             .hands[0]
             .hit;

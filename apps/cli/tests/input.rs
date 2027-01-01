@@ -260,6 +260,37 @@ fn projected_reports_keep_incomplete_verdicts_and_sources() {
 }
 
 #[test]
+fn source_projections_and_stdio_trace_only_the_requested_hits() {
+    let field = "hit_breakdown.0.first_hit_stages.min.entry.0";
+    let hit = parse(stdout(&["calc", "--fields", field, "--compact"]));
+    assert_eq!(hit[field], 100.);
+    let empty = parse(stdout(&[
+        "calc",
+        "-b",
+        r#"{"weapons":[]}"#,
+        "--fields",
+        "metrics,hit_breakdown",
+        "--compact",
+    ]));
+    assert!(empty.get("hit_breakdown").is_none());
+    assert_eq!(empty["metrics"]["combined_dps"], 0.);
+
+    let replies = session(
+        br#"{"op":"open_session","build":{}}
+{"op":"eval","session_id":1,"metrics":["main_hand_avg_hit"]}
+{"op":"eval","session_id":1,"metrics":["main_hand_avg_hit"],"sources":true}"#,
+    );
+    let plain = &replies[1]["result"];
+    let detailed = &replies[2]["result"];
+    assert_eq!(plain["metrics"], detailed["metrics"]);
+    assert!(plain.get("hit_breakdown").is_none());
+    assert_eq!(
+        detailed["hit_breakdown"][0]["first_hit_stages"]["max"]["entry"][0],
+        200.
+    );
+}
+
+#[test]
 fn stdio_plans_accept_typed_candidates_in_flat_requests() {
     let replies = session(
         br#"{"op":"open_session","build":{}}
@@ -401,6 +432,21 @@ fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
     };
     std::fs::write(&pack_path, serde_json::to_string(&minimal_pack).unwrap()).unwrap();
     let pack_str = pack_path.to_str().unwrap();
+
+    // Ring 3 has a resolution route even when the passive grant is missing.
+    let third_ring = r#"{"packets":[{"instance_id":"ring","domain":{"kind":"clipboard","slot":"jewellery","locale":"en"},"provenance":{"entity_id":"test-ring","ring":3},"slots":[]}]}"#;
+    let routes = parse(stdout(&[
+        "calc",
+        "-b",
+        third_ring,
+        "--pack",
+        pack_str,
+        "--fields",
+        "source_routes",
+        "--compact",
+    ]));
+    assert_eq!(routes["source_routes"]["ring"][0]["kind"], "requires_grant");
+
     let input_doc = r#"{"build":{"class_name":"Witch","level":20},"meta":{"name":"Arc Test","notes":"Keep fire res capped"}}"#;
     let exported_raw = stdout(&["export-planner", input_doc, "--pack", pack_str]);
     let roundtrip = parse(stdout(&[

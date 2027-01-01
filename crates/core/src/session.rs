@@ -462,7 +462,13 @@ impl Session {
         if let Err(reason) = build.scenario.remaining_armour() {
             extra.log0("scenario", "enemy_armour_removed", reason);
         }
-        let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), skills);
+        let mut out = evaluate_pipeline(
+            build,
+            self.registry,
+            self.pack.as_deref(),
+            skills,
+            trace.0.is_some(),
+        );
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out.resolved.coverage_gate.partition_excluded();
         out
@@ -658,15 +664,7 @@ impl Session {
             relevant_vars,
             source_stats,
             source_routes: trace.0.unwrap_or_default(),
-            hit_breakdown: if include_sources && build.can_hit() {
-                out.hits
-                    .hands
-                    .iter()
-                    .map(crate::HitBreakdown::from)
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            hit_breakdown: out.hits.breakdown,
             linked_supports,
             skill_level,
             active_skill_effect,

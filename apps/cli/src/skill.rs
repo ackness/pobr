@@ -65,7 +65,7 @@ Without a pack, this checks the built-in rules only.
     ("calc", r#"pobr calc -b '{"base_life":1234}' --metrics max_life --fields metrics.max_life --compact
 pobr calc -b @build.json --metrics max_life,max_mana --csv
 CSV repeats the evaluation's complete flag and unsupported, excluded, ambiguous, and inactive counts on every row.
-Use a partial BuildSpec. To inspect stat inputs, request --fields source_stats,metrics.
+Use a partial BuildSpec. Inspect inputs, resolution paths and first-hit stages with --fields source_stats,source_routes,hit_breakdown,metrics.
 Inspect coverage_gate.unsupported[].reason and coverage_gate.excluded[].reason. Set missing_scenario_input fields in scenario.
 coverage_gate.inactive records known modifiers without eligible targets in the current evaluation. These do not block completeness.
 coverage_gate.excluded holds intentional exclusions (in_game_random_effect, complex_mechanic, unmodeled_alternate_tree).

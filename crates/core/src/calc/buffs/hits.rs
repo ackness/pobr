@@ -197,9 +197,9 @@ impl Hit {
                 actors,
                 snap,
                 hand,
-                ctx,
-                self.multiplier * mult,
+                (ctx, self.multiplier * mult),
                 Some(local),
+                None,
             );
             apply(hand, ctx, hit);
         };
