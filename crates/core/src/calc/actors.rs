@@ -246,6 +246,7 @@ struct ActorBuildCtx<'a> {
     skill_tags: TagMask,
     main_has_infernal_legion: bool,
     any_pack_has_infernal_legion: bool,
+    tactician_totem_buff: Option<&'a str>,
 }
 
 impl<'a> ActorBuildCtx<'a> {
@@ -256,6 +257,7 @@ impl<'a> ActorBuildCtx<'a> {
         ctx: TagMask,
         init_snap: &'a StatSnapshot,
         buffs: &'a [buffs::BuffInput],
+        tactician_totem_buff: Option<&'a str>,
     ) -> Self {
         let action_limit = resolved.action.and_then(Action::limit_scope);
         let limited = resolved.limit.is_some()
@@ -308,6 +310,7 @@ impl<'a> ActorBuildCtx<'a> {
             skill_tags: ctx | skill_elem_mask(&build.active_skill_types),
             main_has_infernal_legion,
             any_pack_has_infernal_legion,
+            tactician_totem_buff,
         }
     }
 
@@ -748,7 +751,7 @@ impl<'a> ActorBuildCtx<'a> {
                 let Some(pack) = self.pack else {
                     return Applicability::Reject("unexecuted_mod_key");
                 };
-                let Some(buff_id) = active_tactician_totem_buff(self.build, pack) else {
+                let Some(buff_id) = self.tactician_totem_buff else {
                     return Applicability::Inactive("no_active_totem");
                 };
                 if pack
@@ -1995,73 +1998,6 @@ fn inject_shapeshift_form_bonuses(build: &BuildSpec, snap: &StatSnapshot, mods: 
     }
 }
 
-pub(crate) fn active_tactician_totem_buff<'a>(
-    build: &BuildSpec,
-    pack: &'a crate::GamePack,
-) -> Option<&'a str> {
-    let main = build.skill_level.as_ref().map(|(id, _)| id.as_str());
-    let main_set = main.and_then(|id| pack.primary_skill_set(id).filter(|s| !s.is_support));
-    let trigger_host = build.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());
-    if let Some(buff) = [main, build.skill_parent.as_deref(), trigger_host]
-        .into_iter()
-        .flatten()
-        .find_map(|id| {
-            let set = pack.primary_skill_set(id).filter(|s| !s.is_support)?;
-            set.tactician_buff.as_deref().or_else(|| {
-                // Totem attack/projectile sub-skills (e.g. SiegeBallistaProjectilePlayer,
-                // ShockwaveTotemQuakePlayer) are granted by their owning totem skill set.
-                pack.skill_sets
-                    .iter()
-                    .find(|s| {
-                        s.is_primary
-                            && !s.is_support
-                            && s.tactician_buff.is_some()
-                            && s.additional_granted_effects.iter().any(|g| g == id)
-                    })
-                    .and_then(|s| s.tactician_buff.as_deref())
-            })
-        })
-    {
-        return Some(buff);
-    }
-    let main_set = main_set?;
-    // Meta-totem container in the same socket group (e.g. Mortar Cannon + Explosive Grenade).
-    if let Some(host_id) = build.meta_totem_host.as_deref()
-        && let Some(owner) = pack.primary_skill_set(host_id).filter(|s| !s.is_support)
-        && let Some(buff) = owner.tactician_buff.as_deref()
-        && crate::resolve::gems::meta_link(pack, owner, main_set).is_some()
-    {
-        return Some(buff);
-    }
-    // Direct meta-totem support link (e.g. `linked_supports: ["SupportMortarCannonPlayer"]`).
-    let support_ids =
-        build
-            .linked_supports
-            .iter()
-            .map(String::as_str)
-            .chain(
-                build
-                    .supports
-                    .iter()
-                    .filter_map(|s| match &s.packet.domain {
-                        crate::SourceDomain::Skill { effect_id, .. } => Some(effect_id.as_str()),
-                        _ => None,
-                    }),
-            );
-    for sup_id in support_ids {
-        if let Some(owner) = pack.skill_sets.iter().find(|s| {
-            s.is_primary
-                && !s.is_support
-                && s.tactician_buff.is_some()
-                && s.additional_granted_effects.iter().any(|g| g == sup_id)
-        }) && crate::resolve::gems::meta_link(pack, owner, main_set).is_some()
-        {
-            return owner.tactician_buff.as_deref();
-        }
-    }
-    None
-}
-
 #[allow(clippy::too_many_arguments)]
 fn inject_template_stat(
     registry: &crate::BindingRegistry,
@@ -2292,7 +2228,7 @@ fn inject_tactician_aura(
     let source = format!("tactician_aura:{buff_id}");
     let aura_mult = (1.0 + aura_eff / 100.0).max(0.0);
     for (stat_id, raw_val) in &template.stats {
-        let scaled = (f64::from(*raw_val) * aura_mult).trunc();
+        let scaled = super::trunc_scaled(f64::from(*raw_val) * aura_mult);
         inject_template_stat(
             registry,
             mods,
@@ -2318,10 +2254,19 @@ pub(super) fn stage2_actor_inputs(
     init_snap: &StatSnapshot,
     buffs: &[buffs::BuffInput],
     aura_eff: f64,
+    tactician_totem_buff: Option<&str>,
 ) -> ActorInputs {
     let mut router = ActorRouter::new(build, pack, std::mem::take(&mut resolved.coverage_gate));
     {
-        let acx = ActorBuildCtx::new(build, resolved, pack, ctx, init_snap, buffs);
+        let acx = ActorBuildCtx::new(
+            build,
+            resolved,
+            pack,
+            ctx,
+            init_snap,
+            buffs,
+            tactician_totem_buff,
+        );
         for &(raw_slot, pkt_flags, group, ref bound) in &resolved.effects {
             router.process_effect(&acx, raw_slot, pkt_flags, group, bound);
         }

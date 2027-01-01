@@ -11,7 +11,6 @@ const WITHER_LIMIT: f64 = 10.;
 pub(crate) const CRITICAL_WEAKNESS_LIMIT: f64 = 10.;
 
 mod actors;
-pub(crate) use actors::active_tactician_totem_buff;
 mod ailments;
 pub(crate) mod buffs;
 mod charges;
@@ -1376,6 +1375,7 @@ pub(crate) fn evaluate_pipeline(
         &initial,
         &skills.buffs,
         skills.aura_eff,
+        skills.tactician_buff.as_deref(),
     );
     if let Some(hand) = actors
         .settled_weapons
@@ -1848,6 +1848,25 @@ fn initial_revival_source(
         .then_some(RevivalSource::Active)
 }
 
+/// Truncates a scaled stat toward zero while preserving exact integer boundaries perturbed
+/// downward by binary floating-point rounding (e.g. `25.0 * 1.16 = 28.999999999999996`).
+pub(crate) fn trunc_scaled(val: f64) -> f64 {
+    (val + val.signum() * 1e-9 * val.abs().max(1.0)).trunc()
+}
+
+pub(crate) fn non_support_packet_flags(is_squire_minion: bool, pkt: &SourcePacket) -> u8 {
+    let flag = |on, f| if on { f } else { 0 };
+    if pkt.instance_id.is_squire() {
+        flag(is_squire_minion, PKT_MINION)
+    } else {
+        PKT_PLAYER
+            | flag(
+                matches!(pkt.domain, SourceDomain::Skill { .. }),
+                PKT_SKILL_SRC,
+            )
+    }
+}
+
 pub(crate) fn default_packet_flags(build: &BuildSpec, is_sup: bool, pkt: &SourcePacket) -> u8 {
     let flag = |on, f| if on { f } else { 0 };
     if is_sup {
@@ -1857,17 +1876,8 @@ pub(crate) fn default_packet_flags(build: &BuildSpec, is_sup: bool, pkt: &Source
                 build.minion.as_ref().is_some_and(|m| !m.is_secondary),
                 PKT_MINION,
             )
-    } else if pkt.instance_id.is_squire() {
-        flag(
-            build.minion.as_ref().is_some_and(|m| m.is_squire),
-            PKT_MINION,
-        )
     } else {
-        PKT_PLAYER
-            | flag(
-                matches!(pkt.domain, SourceDomain::Skill { .. }),
-                PKT_SKILL_SRC,
-            )
+        non_support_packet_flags(build.minion.as_ref().is_some_and(|m| m.is_squire), pkt)
     }
 }
 

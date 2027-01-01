@@ -5953,6 +5953,18 @@ fn rev9_charm_active_buffs_slot_cap_dedup_effect_scaling_and_immunities() {
     approx(r_scaled.metrics[&FireRes], 31.);
     approx(r_scaled.metrics[&ChaosRes], 22.);
 
+    // Exact IEEE-754 integer boundary: 25 * 1.16 = 28.999999999999996 must preserve 29,
+    // while non-integer 25 * 1.15 = 28.75 still truncates to 28.
+    for (eff, expected_fire) in [(16., 29.), (15., 28.)] {
+        let mut exact_b = b.clone();
+        exact_b.packets.push(passive_pkt(
+            "charm_eff_boundary",
+            &[("charm_effect_+%", eff)],
+        ));
+        let r_exact = checked(eval_pack(&pack, exact_b, &res_metrics));
+        approx(r_exact.metrics[&FireRes], expected_fire);
+    }
+
     // 4. Duplicate identical bases do NOT stack, and still consume charm slot capacity.
     // 2 slots with [Ruby@1, Ruby@2, Amethyst@3]: Amethyst@3 is outside cap=2, Ruby applies once.
     let mut dup = BuildSpec {
@@ -6457,6 +6469,8 @@ fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
     );
 
     // 4c. Spell Totem + Spark (mainActiveSkill=2): +50% inc Crit Chance
+    // Plus IEEE-754 integer boundary: 50 * 1.16 = 57.99999999999999 -> 58 (9 * 1.58 = 14.22%),
+    // while 50 * 1.15 = 57.5 -> 57 (9 * 1.57 = 14.13%).
     let st_base = import_group(
         2,
         &["SummonMetaTotemSpellTotemPlayer", "SparkPlayer"],
@@ -6464,12 +6478,114 @@ fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
     );
     let st_aura = import_group(2, &["SummonMetaTotemSpellTotemPlayer", "SparkPlayer"], true);
     let r_st_base = checked(eval_pack(&pack, st_base, &[CritChance]));
-    let r_st_aura = checked(eval_pack(&pack, st_aura, &[CritChance]));
+    let r_st_aura = checked(eval_pack(&pack, st_aura.clone(), &[CritChance]));
     assert!(r_st_aura.coverage_gate.inactive.is_empty());
     approx(
         r_st_aura.metrics[&CritChance] / r_st_base.metrics[&CritChance],
         1.50,
     );
+    for (eff, expected_crit) in [(16., 0.1422), (15., 0.1413)] {
+        let mut st_eff = st_aura.clone();
+        add_stat(&mut st_eff, "aura_eff_boundary", "aura_effect_+%", eff);
+        let r_st_eff = checked(eval_pack(&pack, st_eff, &[CritChance]));
+        approx(r_st_eff.metrics[&CritChance], expected_crit);
+    }
+
+    // 4c-ii. Direct SupportSpec with canonical `id` and Passive domain activates Spell Totem aura,
+    // while rejected linked_supports (invalid level 999) and conflicting/skill-local aura_effect
+    // packets fail closed without applying or scaling the Embankment Aura.
+    let mut direct_sup = BuildSpec {
+        base_life: 1000.,
+        skill_level: Some(("SparkPlayer".into(), 20)),
+        allocated_passives: vec![4086],
+        supports: vec![pobr_core::SupportSpec {
+            id: "SupportMetaTotemSpellTotemPlayer".into(),
+            packet: passive_pkt("t", &[("spell_damage_+%", 10.)]),
+        }],
+        ..Default::default()
+    };
+    let r_direct_sup = checked(eval_pack(&pack, direct_sup.clone(), &[CritChance]));
+    assert!(r_direct_sup.coverage_gate.inactive.is_empty());
+    approx(r_direct_sup.metrics[&CritChance], 0.135);
+    direct_sup.supports[0].packet.domain = pobr_core::SourceDomain::Skill {
+        effect_id: "SupportMortarCannonPlayer".into(),
+        set_id: "SupportMortarCannonPlayer".into(),
+    };
+    let r_conflict_sup = eval_pack(&pack, direct_sup, &[CritChance]);
+    assert!(
+        r_conflict_sup
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|e| e.reason == "conflicting_support_id")
+    );
+    assert!(
+        r_conflict_sup
+            .coverage_gate
+            .inactive
+            .iter()
+            .any(|e| e.reason == "no_active_totem")
+    );
+    approx(r_conflict_sup.metrics[&CritChance], 0.09);
+
+    let bad_lv_sup = BuildSpec {
+        base_life: 1000.,
+        skill_level: Some(("SparkPlayer".into(), 20)),
+        allocated_passives: vec![4086],
+        linked_supports: vec!["SupportMetaTotemSpellTotemPlayer".into()],
+        linked_support_levels: vec![("SupportMetaTotemSpellTotemPlayer".into(), 999)],
+        ..Default::default()
+    };
+    let r_bad_lv = eval_pack(&pack, bad_lv_sup, &[CritChance]);
+    assert!(
+        r_bad_lv
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|e| e.reason == "unknown_support_level")
+    );
+    assert!(
+        r_bad_lv
+            .coverage_gate
+            .inactive
+            .iter()
+            .any(|e| e.reason == "no_active_totem")
+    );
+    approx(r_bad_lv.metrics[&CritChance], 0.09);
+
+    // Skill-local and Squire `aura_effect_+%` packets (even without packet_targets entries)
+    // must never strip into global Embankment Aura scaling.
+    for (pkt_id, domain) in [
+        (
+            "spark_local_aura",
+            pobr_core::SourceDomain::Skill {
+                effect_id: "SparkPlayer".into(),
+                set_id: "SparkPlayer".into(),
+            },
+        ),
+        (
+            "squire_aura_helmet",
+            pobr_core::SourceDomain::Item {
+                slot: SlotKind::Armour,
+                is_local_section: false,
+            },
+        ),
+    ] {
+        let mut bad_aura_eff = st_aura.clone();
+        bad_aura_eff.packets.push(pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId(pkt_id.into()),
+            domain,
+            provenance: pobr_core::Provenance::default(),
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "aura_effect_+%".into(),
+                value: 100.,
+                is_local: false,
+            }],
+        });
+        let r_bad_aura = eval_pack(&pack, bad_aura_eff, &[CritChance]);
+        common::assert_rejected_stat(&r_bad_aura, "unexecuted_mod_key", "aura_effect_+%");
+        approx(r_bad_aura.metrics[&CritChance], 0.135);
+    }
 
     // 4d. Ancestral Warrior Totem + Sunder (mainActiveSkill=2): +40% inc Glory Generation
     let aw_base = import_group(2, &["AncestralWarriorTotemPlayer", "SunderPlayer"], false);

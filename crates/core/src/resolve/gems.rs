@@ -611,7 +611,7 @@ pub(super) struct Bonuses<'a> {
     other: BTreeMap<&'a str, (&'a Skill, Bonus)>,
 }
 
-fn meta_support<'a>(pack: &'a GamePack, owner: &Skill) -> Option<&'a Skill> {
+pub(super) fn meta_support<'a>(pack: &'a GamePack, owner: &Skill) -> Option<&'a Skill> {
     let [id] = owner.additional_granted_effects.as_slice() else {
         return None;
     };

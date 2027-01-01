@@ -880,7 +880,7 @@ fn eval_with_links(
                 val = cap.map_or(raw, |c| raw.min(c));
             }
             ModTag::During(since) if !snap.within_or_recent(since, val) => return None,
-            ModTag::BuffGrant(stat) => val = (val * snap.stat(stat)).trunc(),
+            ModTag::BuffGrant(stat) => val = super::trunc_scaled(val * snap.stat(stat)),
             ModTag::Scale(f) => val *= f,
             ModTag::ScaleWhen(c, factor) if snap.has_cond(c) => val *= factor,
             ModTag::DistanceRamp {
