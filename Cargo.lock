@@ -85,7 +85,7 @@ dependencies = [
 [[package]]
 name = "pobr-data-model"
 version = "0.1.0"
-source = "git+https://github.com/ackness/pobr-data.git?rev=3d14add82c69efa42ba0f5dcfc060809186dce50#3d14add82c69efa42ba0f5dcfc060809186dce50"
+source = "git+https://github.com/ackness/pobr-data.git?rev=02ef8a0d4169a0447dcbd1c228a59ed037fe13eb#02ef8a0d4169a0447dcbd1c228a59ed037fe13eb"
 dependencies = [
  "serde",
  "serde_json",

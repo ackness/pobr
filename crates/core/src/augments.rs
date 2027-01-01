@@ -1950,6 +1950,7 @@ mod tests {
                     weapon: None,
                     armour: None,
                     flask: None,
+                    flask_buff_stats: vec![],
                     implicit_mods,
                 }
             };
