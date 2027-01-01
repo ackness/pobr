@@ -13515,17 +13515,17 @@ fn crossbow_bolt_pierce_excludes_grenades_and_keeps_barrage_explicit() {
     );
     approx(r_bolt.skill_use["pierce_targets"], 1.0);
 
-    // Unverified crossbow_barrage_* and base_knockback_distance stay fail-closed on the basic bolt.
+    // Crossbow barrage family routes to excluded `complex_mechanic`; `base_knockback_distance` stays `unmapped_stat_id`.
     for stat in [
         "projectiles_crossbow_barrage",
         "crossbow_barrage_attack_time_ratio_%",
         "crossbow_barrage_recoil_per_shot",
         "crossbow_barrage_total_recoil_buff_count",
         "crossbow_barrage_debuff_duration_ms",
-        "base_knockback_distance",
     ] {
-        assert_rejected_stat(&r_bolt, "unmapped_stat_id", stat);
+        assert_rejected_stat(&r_bolt, "complex_mechanic", stat);
     }
+    assert_rejected_stat(&r_bolt, "unmapped_stat_id", "base_knockback_distance");
 
     for non_bolt in [
         xbow_skill("ExplosiveGrenadePlayer", 20),
@@ -13562,7 +13562,7 @@ fn crossbow_bolt_pierce_excludes_grenades_and_keeps_barrage_explicit() {
             "crossbow_barrage_attack_time_ratio_%",
             "crossbow_barrage_uses_manual_cooldown_each_time",
         ] {
-            assert_rejected_stat(&r_g, "unmapped_stat_id", stat);
+            assert_rejected_stat(&r_g, "complex_mechanic", stat);
         }
     }
 }

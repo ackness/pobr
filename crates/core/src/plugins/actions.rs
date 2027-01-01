@@ -111,13 +111,6 @@ pub(crate) fn detail(
             ("projectile_volley_delay_seconds", Milliseconds)
         }
         "ice_nova_number_of_frost_bolts_to_cast_on" => ("frostbolt_targets_per_cast", Flat),
-        "base_knockback_distance" => ("base_knockback_distance_m", Decimetres),
-        "generic_knockback_+%_final_at_max_distance" => {
-            ("knockback_at_max_distance_pct", PercentPoints)
-        }
-        "generic_knockback_+%_final_at_min_distance" => {
-            ("knockback_at_min_distance_pct", PercentPoints)
-        }
         "leap_slam_always_knockback_within_range" => ("guaranteed_knockback_radius_m", Decimetres),
         "skill_added_attack_time_by_distance_ms" => {
             ("max_distance_added_attack_time_seconds", Milliseconds)
