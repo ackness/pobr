@@ -1094,26 +1094,11 @@ impl<'a> SurvivalPass<'a> {
         if let Some(&life) = self.snap.skill_use.get("life_cost") {
             self.snap.vars.insert(var, life);
         }
-        let life_cost = self
-            .snap
-            .skill_use
-            .get("life_cost")
-            .copied()
-            .unwrap_or_default();
-        let life_ps = self
-            .snap
-            .skill_use
-            .get("life_cost_per_second")
-            .copied()
-            .unwrap_or_default();
-        if self.player().flag(F::EternalLife, TM::NONE) && (life_cost > 0. || life_ps > 0.) {
+        if let Some(cost) = self.player().inhibited_life_cost(&self.snap.skill_use) {
             self.snap.inhibited = true;
-            self.gate.unsupported.log(
-                "active_skill",
-                "life_cost",
-                if life_cost > 0. { life_cost } else { life_ps },
-                "inhibited_life_cost",
-            );
+            self.gate
+                .unsupported
+                .log("active_skill", "life_cost", cost, "inhibited_life_cost");
         }
     }
 

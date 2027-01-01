@@ -224,9 +224,14 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
         .iter()
         .filter_map(|path| path.split('.').next())
         .any(|field| {
-            ["source_stats", "source_routes", "hit_breakdown"]
-                .iter()
-                .any(|key| field.eq_ignore_ascii_case(key))
+            [
+                "source_stats",
+                "source_routes",
+                "hit_breakdown",
+                "barrage_comparison",
+            ]
+            .iter()
+            .any(|key| field.eq_ignore_ascii_case(key))
         });
     let rep = eval(&load_session(g)?, metrics, sources);
     g.emit(&rep, || {

@@ -196,6 +196,9 @@ pub struct EvalReport {
     pub source_routes: BTreeMap<String, Vec<crate::SourceRoute>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hit_breakdown: Vec<crate::HitBreakdown>,
+    /// Conditional direct attacks, only in detailed evaluations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub barrage_comparison: Option<crate::BarrageComparison>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skill_use: BTreeMap<String, f64>,
@@ -671,6 +674,7 @@ impl Session {
             source_stats,
             source_routes: trace.0.unwrap_or_default(),
             hit_breakdown: out.hits.breakdown,
+            barrage_comparison: out.barrage_comparison,
             linked_supports,
             skill_level,
             active_skill_effect,

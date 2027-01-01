@@ -709,6 +709,10 @@ fn repeats_count_full_applications_but_mitigate_their_own_damage() {
     approx(r.metrics[&MainHandAvgHit], 50.);
     approx(r.metrics[&HitDps], 50. + 2. * 50. / 3.);
     approx(r.buff_stats["BarragePlayer"]["interval_seconds"], 6.1);
+    let comparison = r.barrage_comparison.as_ref().unwrap();
+    approx(comparison.without_barrage.damage_per_use, 50.);
+    approx(comparison.with_barrage.first_hit, 50.);
+    approx(comparison.with_barrage.damage_per_use, hand.sequence_damage);
     approx(r.skill_use["decay_per_second"], 30.);
     approx(r.metrics[&PoisonDps], 20.);
     add_stat(&mut b, "stacks", common::EXTRA_POISON_STACKS, 15.);
@@ -2516,6 +2520,114 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
 }
 
 #[test]
+fn barrage_comparison_keeps_independent_empowerment_and_recovery() {
+    let barrage = "BarragePlayer";
+    let metrics = [MainHandAvgHit, CombinedDps, CombinedAps];
+    let run = |build| {
+        let session = pobr_core::Session::open_with_pack(build, load_pack()).unwrap();
+        let plain = session.eval(&metrics);
+        assert!(plain.barrage_comparison.is_none());
+        let report = session.eval_with_sources(&metrics);
+        assert_eq!(report.metrics, plain.metrics);
+        assert_eq!(report.complete, plain.complete);
+        report
+    };
+    let mut shot = physical_with(100., "bonus", &[("empowered_attack_damage_+%", 100.)]);
+    shot.skill_level = Some(level_20("IceShotPlayer"));
+    let ordinary = checked(run(shot.clone()));
+    assert!(ordinary.barrage_comparison.is_none());
+    shot.active_buffs.push(level_20(barrage));
+    let selected = checked(run(shot.clone()));
+    let pair = selected.barrage_comparison.unwrap();
+    assert_eq!(pair.buff_id, barrage);
+    assert!(!pair.without_barrage.empowered);
+    assert!(pair.with_barrage.empowered);
+    approx(
+        pair.without_barrage.first_hit,
+        ordinary.metrics[&MainHandAvgHit],
+    );
+    approx(pair.without_barrage.damage_per_use, 344.);
+    approx(pair.with_barrage.first_hit, 688.);
+    approx(pair.with_barrage.expected_repeats, 2.);
+    approx(pair.with_barrage.damage_per_use, 1376.);
+    approx(pair.with_barrage.uses_per_second, 0.9);
+    let cooldown = 2. + 4.1 / 0.9;
+    approx(pair.cooldown_seconds.unwrap(), cooldown);
+    approx(pair.recharge_per_second, 1. / (199. * 0.033));
+    approx(pair.stored_uses, 1.);
+    approx(selected.skill_use["mana_cost"], 40.);
+    approx(selected.buff_stats[barrage]["mana_cost"], 51.);
+
+    for (support, recovery, capacity, mana) in [
+        ("SupportCooldownRecoveryPlayerTwo", 1.4, 1., 66.),
+        ("SupportUhtredsConstellation", 0.5, 3., 76.),
+    ] {
+        let mut linked = shot.clone();
+        link_buff(&mut linked, barrage, support);
+        let r = checked(run(linked));
+        let p = r.barrage_comparison.unwrap();
+        assert_eq!(p.without_barrage, pair.without_barrage);
+        assert_eq!(p.with_barrage, pair.with_barrage);
+        approx(p.stored_uses, capacity);
+        approx(p.cooldown_seconds.unwrap(), cooldown / recovery);
+        approx(
+            p.recharge_per_second,
+            1. / ((cooldown / recovery / 0.033).ceil() * 0.033),
+        );
+        approx(r.buff_stats[barrage]["mana_cost"], mana);
+        approx(r.skill_use["mana_cost"], 40.);
+    }
+    let mut cast = shot.clone();
+    link_buff(&mut cast, barrage, "SupportRapidCastingPlayerTwo");
+    let r = checked(run(cast));
+    approx(r.buff_stats[barrage]["cast_time_seconds"], 0.7 / 1.2);
+    assert_eq!(r.barrage_comparison.unwrap(), pair);
+
+    for manual in [true, false] {
+        let mut active = shot.clone();
+        if manual {
+            activate(&mut active, ConditionKey::EmpoweredAttack);
+        } else {
+            add_stat(&mut active, "all", "all_attacks_count_as_exerted", 1.);
+        }
+        let p = checked(run(active)).barrage_comparison.unwrap();
+        assert!(p.without_barrage.empowered);
+        approx(p.without_barrage.damage_per_use, 688.);
+        assert_eq!(p.with_barrage, pair.with_barrage);
+    }
+    let mut locked = shot.clone();
+    locked.base_es = 500.;
+    locked.allocated_passives.push(28431);
+    link_buff(&mut locked, barrage, "SupportBloodMagicPlayer");
+    let r = run(locked.clone());
+    approx(r.buff_stats[barrage]["life_cost"], 51.);
+    assert!(r.barrage_comparison.is_none());
+    set_var(&mut locked, ScenarioVar::MissingEnergyShieldPct, 100.);
+    assert!(run(locked).barrage_comparison.is_some());
+
+    let mut stalled = shot.clone();
+    add_stat(&mut stalled, "timer", "base_cooldown_speed_+%", -100.);
+    let p = checked(run(stalled)).barrage_comparison.unwrap();
+    assert_eq!(p.cooldown_seconds, None);
+    approx(p.recharge_per_second, 0.);
+    approx(p.stored_uses, 1.);
+    let mut triggered = shot.clone();
+    triggered.fixed_trigger_rate = Some(2.);
+    assert!(run(triggered).barrage_comparison.is_none());
+
+    shot.scenario.projectile = Some(pobr_core::ProjectilePath {
+        chained: 1,
+        ..Default::default()
+    });
+    let invalid = run(shot);
+    assert_reason(&invalid, "impossible_projectile_path");
+    assert!(invalid.barrage_comparison.is_none());
+    let mut spark = skill("SparkPlayer", 20);
+    spark.active_buffs.push(level_20(barrage));
+    assert!(run(spark).barrage_comparison.is_none());
+}
+
+#[test]
 fn granted_cooldowns_and_stored_uses_stay_on_their_skill() {
     let curse = "ElementalWeaknessPlayer";
     let barrage = "BarragePlayer";
@@ -3083,7 +3195,10 @@ fn periodic_hits_count_one_instance_even_when_the_skill_repeats() {
     let mut twister = physical(100.);
     twister.skill_level = Some(level_20("TwisterPlayer"));
     twister.active_buffs.push(level_20("BarragePlayer"));
-    let tw = pack_eval(twister, &metrics);
+    let tw = pobr_core::Session::open_with_pack(twister, load_pack())
+        .unwrap()
+        .eval_with_sources(&metrics);
+    assert!(tw.barrage_comparison.is_none());
     approx(tw.skill_use["expected_repeats"], 2.);
     approx(tw.skill_use["hit_rate"], 1.);
     approx(tw.metrics[&HitDps], tw.metrics[&MainHandAvgHit]);

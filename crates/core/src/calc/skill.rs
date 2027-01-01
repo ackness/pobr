@@ -359,6 +359,14 @@ impl ModView<'_> {
         }
     }
 
+    pub(super) fn inhibited_life_cost(self, costs: &BTreeMap<String, f64>) -> Option<f64> {
+        ["life_cost", "life_cost_per_second"]
+            .into_iter()
+            .filter_map(|key| costs.get(key).copied())
+            .find(|&cost| cost > 0.)
+            .filter(|_| self.flag(F::EternalLife, T::NONE))
+    }
+
     pub(super) fn costs(
         self,
         ctx: T,

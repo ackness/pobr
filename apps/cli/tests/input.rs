@@ -261,6 +261,25 @@ fn projected_reports_keep_incomplete_verdicts_and_sources() {
 
 #[test]
 fn source_projections_and_stdio_trace_only_the_requested_hits() {
+    let pack = std::env::var("POBR_NEXT_PACK").unwrap_or_else(|_| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/public/data/game-pack.json"
+        )
+        .into()
+    });
+    let damage = "barrage_comparison.with_barrage.damage_per_use";
+    let comparison = parse(stdout(&[
+        "calc",
+        "--pack",
+        &pack,
+        "-b",
+        r#"{"skill_level":["IceShotPlayer",20],"active_buffs":[["BarragePlayer",20]]}"#,
+        "--fields",
+        damage,
+        "--compact",
+    ]));
+    assert_eq!(comparison[damage], 1032.);
     let field = "hit_breakdown.0.first_hit_stages.min.entry.0";
     let hit = parse(stdout(&["calc", "--fields", field, "--compact"]));
     assert_eq!(hit[field], 100.);

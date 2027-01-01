@@ -79,7 +79,7 @@ export function FullDpsView() {
             <tfoot className="border-t border-border text-sm font-semibold bg-surface-raised">
               <tr>
                 <th className="text-left" colSpan={DPS_COLUMNS.length}>
-                  {t("calcs.fullDps")} ({data.rows.length})
+                  {t("calcs.independentSum")} ({data.rows.length})
                 </th>
                 <td className="text-primary font-mono">
                   {formatMetricValue("combined_dps", data.total)}

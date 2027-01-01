@@ -13,6 +13,7 @@ import { useI18n } from "../../i18n";
 import { RawBuildPanel } from "../json/RawBuildPanel";
 import { projectileIssue } from "../scenario/fields";
 import { MetricPin } from "../results/ResultsRail";
+import { BarrageView } from "./BarrageView";
 import { FullDpsView } from "./FullDpsView";
 import { AttributionView } from "./AttributionView";
 import { LocalStats } from "./LocalStats";
@@ -185,6 +186,7 @@ export function CalcsPanel() {
       {tab === "metrics" ? (
         <div className="space-y-4">
           {pathIssue && <a className="block text-xs text-warning underline" href="#/config?field=projectile">{t(pathIssue)}</a>}
+          {evalReport?.barrage_comparison && <BarrageView report={evalReport} />}
           {evalReport && (dpsState.triggerMissing || dpsState.triggerBlocked || triggerEntries.length > 0) && (
             <div className="flex flex-wrap items-center gap-2 rounded-app-sm border border-border bg-surface-raised px-3 py-2 text-xs">
               {dpsState.triggerMissing ? (

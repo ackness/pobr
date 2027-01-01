@@ -1768,6 +1768,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   });
   expect(tabs.a.build).toBe(restored);
   expect(tabs.a.skillGroups.every((g) => g.includeInFullDps)).toBe(true);
+  expect(app.query("tfoot th")?.textContent).toContain(en["calcs.independentSum"]);
   expect(app.query("tfoot td")?.textContent).toBe("200.0");
   await edit(tabs.a.undo);
   expect(tabs.a.skillGroups[1].includeInFullDps).toBeFalsy();
@@ -2100,6 +2101,38 @@ test("projectile path notices follow core diagnostics and distinguish the first 
   await edit(tabs.a.runEval);
   expect(notice()?.textContent).toBe(en["shot.invalid"]);
   expect(app.container.textContent).not.toContain(en["shot.first"]);
+});
+
+test("Calcs distinguishes Barrage recharge, attack damage and each skill's cost", async () => {
+  const attack = { empowered: true, first_hit: 120, expected_repeats: 0, damage_per_use: 120, uses_per_second: 2 };
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(480),
+      skill_use: { mana_cost: 40 },
+      buff_stats: { BarragePlayer: { life_cost: 51, cast_time_seconds: 0.7 } },
+      barrage_comparison: {
+        buff_id: "BarragePlayer",
+        without_barrage: attack,
+        with_barrage: { ...attack, expected_repeats: 2, damage_per_use: 240 },
+        stored_uses: 3, cooldown_seconds: 5, recharge_per_second: 0.199,
+      },
+    }),
+  });
+  const tabs = await app.render(h(CalcsPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  const section = app.query(`section[aria-label="${en["calcs.attackComparison"]}"]`)!;
+  const rows = [...section.querySelectorAll("tbody tr")];
+  expect(rows.map((row) => row.querySelector("th")?.textContent)).toEqual([
+    expect.stringContaining(en["calcs.empowered"]), expect.stringContaining(en["calcs.empowered"]),
+  ]);
+  expect(rows.map((row) => row.querySelectorAll("td")[2].textContent)).toEqual(["120", "240"]);
+  const details = section.querySelectorAll("dl");
+  expect(details[0].textContent).toContain(en["local.mana_cost"]);
+  expect(details[0].textContent).not.toContain(en["local.life_cost"]);
+  expect(details[1].textContent).toContain(en["local.life_cost"]);
+  expect(details[1].textContent).toContain("0.199");
+  expect(section.textContent).toContain(en["calcs.barrageHint"]);
 });
 
 test("unrelated unavailable metrics keep their own badge during a missing trigger", async () => {

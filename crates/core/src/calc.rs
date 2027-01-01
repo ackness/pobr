@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 const WITHER_LIMIT: f64 = 10.;
 pub(crate) const CRITICAL_WEAKNESS_LIMIT: f64 = 10.;
 
+mod action;
+use action::{ActionMode, ActionPass, PlayerAction};
+pub use action::{AttackSample, BarrageComparison};
 mod actors;
 mod ailments;
 pub(crate) mod buffs;
@@ -896,6 +899,7 @@ pub(crate) use survival::Survival;
 
 #[derive(Debug, Clone)]
 pub(crate) struct StageOutputs {
+    pub barrage_comparison: Option<BarrageComparison>,
     pub skill_use: BTreeMap<String, f64>,
     pub resolved: ResolvedBuild,
     pub flasks: Vec<FlaskReport>,
@@ -1055,17 +1059,21 @@ fn settle_combo_spent(
     }
 }
 
+fn barrageable(build: &BuildSpec, ctx: TagMask) -> bool {
+    let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
+    has("Barrageable")
+        && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
+        && (ctx.matches(TagMask::BOW, TagMask::NONE) || (has("Spear") && has("Projectile")))
+}
+
 fn settle_barrage_and_ash(
     build: &BuildSpec,
     actors: &ActorInputs,
     snap: &mut StatSnapshot,
     ctx: TagMask,
+    apply_barrage: bool,
 ) {
-    let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
-    let barrageable = has("Barrageable")
-        && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
-        && (ctx.matches(TagMask::BOW, TagMask::NONE) || (has("Spear") && has("Projectile")));
-    snap.barrage_repeats = if barrageable {
+    snap.barrage_repeats = if apply_barrage && barrageable(build, ctx) {
         let p = actors.mods.view(TargetSel::Player, snap);
         (p.base(ModKey::BarrageRepeats, ctx) + snap.barrage_repeats).max(0.)
     } else {
@@ -1140,6 +1148,7 @@ fn settle_pre_hit_state(
     snap: &mut StatSnapshot,
     flasks: &mut [FlaskReport],
     skill_use: &mut BTreeMap<String, f64>,
+    apply_barrage: bool,
 ) -> Option<f64> {
     let (build, ctx) = (pctx.build, pctx.ctx);
     if let Some(Action::Flame(_)) = resolved.action {
@@ -1169,7 +1178,7 @@ fn settle_pre_hit_state(
         &build.active_skill_types,
         skill_use,
     );
-    settle_barrage_and_ash(build, actors, snap, ctx);
+    settle_barrage_and_ash(build, actors, snap, ctx, apply_barrage);
 
     let player = actors.mods.view(TargetSel::Player, snap);
     player.event_rewards(ctx, build, skill_use);
@@ -1476,65 +1485,67 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate,
     );
 
-    let rage_left = settle_pre_hit_state(
+    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
+    let pass = ActionPass {
         pctx,
+        actors: &actors,
+        survival: &survival,
+        skill_tags,
+    };
+    // Compare the same socketed setup before Barrage empowers this use. The
+    // other sources of EmpoweredAttack and the selected scenario stay intact.
+    let ordinary = (trace_hits
+        && barrageable(build, ctx)
+        && buffs.iter().filter(|b| b.is_barrage()).count() == 1
+        && build.can_hit()
+        && build.hit_rate_override.is_none()
+        && !snap.inhibited)
+        .then(|| {
+            let mut plain = snap.clone();
+            let mut alternate = resolved.clone();
+            let action = pass.run(
+                &mut alternate,
+                &mut plain,
+                &mut flasks.clone(),
+                &mut skill_use.clone(),
+                ActionMode::WithoutBarrage,
+            );
+            action.sample(&plain, &alternate)
+        })
+        .flatten();
+    let action = pass.run(
         &mut resolved,
-        &actors,
         &mut snap,
         &mut flasks,
         &mut skill_use,
-    );
-
-    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
-    let usage = SkillUse::new(
-        build,
-        &resolved,
-        actors.mods.view(TargetSel::Player, &snap),
-        &snap,
-        skill_tags,
-        skill_use.get("ward_cost").copied(),
-        &survival,
-    );
-    let hits = stage3_hand_hits(
-        pctx,
-        &resolved,
-        &actors,
-        &snap,
-        &usage,
-        trace_hits && build.can_hit(),
-        &mut skill_use,
+        if trace_hits {
+            ActionMode::Trace
+        } else {
+            ActionMode::Selected
+        },
     );
     let player = actors.mods.view(TargetSel::Player, &snap);
-    let dual_wield_mode = if build.dual_wield_mode == DualWieldMode::Simultaneous
-        || (snap.dual_wielding
-            && snap.has_cond(ConditionKey::Ambushing)
-            && player.flag(FlagId::SimultaneousWhenAmbushing, hits.skill_ctx))
-    {
-        DualWieldMode::Simultaneous
-    } else {
-        DualWieldMode::Alternating
-    };
-    let rates = stage4_rates(
-        build,
-        &actors,
-        &snap,
-        &hits,
-        dual_wield_mode,
-        &mut skill_use,
-        &mut resolved,
-    );
-
-    // A single use has a known hit even when its trigger frequency is unknown.
-    let hands_per_use = match dual_wield_mode {
-        DualWieldMode::Alternating => 1.,
-        DualWieldMode::Simultaneous => hits.hands.len() as f64,
-    };
-    let average =
-        std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
+    let hands_per_use = action.hands_per_use;
+    let mut barrage_comparison = None;
     for buff in &buffs {
         let row = buff_stats.get_mut(&buff.id).expect("settled buff");
-        buff.timing(player, rates.empowered_attack_ms, row);
+        let cooldown = buff.timing(player, action.rates.empowered_attack_ms, row);
+        if let Some(without) = ordinary
+            && buff.is_barrage()
+            && player.inhibited_life_cost(row).is_none()
+        {
+            barrage_comparison = action.barrage(&snap, &resolved, without, &buff.id, cooldown);
+        }
     }
+    let PlayerAction {
+        hits,
+        rates,
+        usage,
+        rage_left,
+        ..
+    } = action;
+    let average =
+        std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
     let thorns_damage = actors.thorns(build, &snap, ctx, &mut skill_use);
     // Chilling fields supply a magnitude without a hit or Freeze buildup.
     player.chill(ctx, build.chill_basis, "", &mut skill_use);
@@ -1643,6 +1654,7 @@ pub(crate) fn evaluate_pipeline(
     resolved.coverage_gate.partition_excluded();
 
     StageOutputs {
+        barrage_comparison,
         skill_use,
         freeze_buildup,
         melee_range,

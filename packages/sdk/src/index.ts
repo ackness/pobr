@@ -291,6 +291,26 @@ export interface HitBreakdown {
   sequence_damage: number;
 }
 
+/** One direct attack under the selected conditions, excluding damage over time. */
+export interface AttackSample {
+  empowered: boolean;
+  first_hit: number;
+  expected_repeats: number;
+  damage_per_use: number;
+  uses_per_second: number;
+}
+
+export interface BarrageComparison {
+  /** Activation time and upfront costs are in buff_stats[buff_id]. */
+  buff_id: string;
+  without_barrage: AttackSample;
+  with_barrage: AttackSample;
+  stored_uses: number;
+  cooldown_seconds?: number;
+  /** Single-use recharge after server tick rounding, independent of stored uses. */
+  recharge_per_second: number;
+}
+
 export interface EvalReport {
   /** These numeric cells are compatibility placeholders. */
   unavailable_metrics?: Partial<Record<MetricId, string>>;
@@ -313,6 +333,7 @@ export interface EvalReport {
   source_stats?: Record<string, SourceSlot[]>;
   source_routes?: Record<string, SourceRoute[]>;
   hit_breakdown?: HitBreakdown[];
+  barrage_comparison?: BarrageComparison;
   active_skill_stats: Record<string, [number, string]>;
   trigger_rates: Record<string, number>;
 }

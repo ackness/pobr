@@ -130,7 +130,9 @@ In **Config → Quest Rewards**, toggle campaign rewards and Expedition logbook 
 
 For hits that can invert elemental resistance, each outcome applies penetration and its floor independently. Calcs shows their weighted average. Rakiata’s Flow requires an empowered attack.
 
-With Barrage active, DPS describes the next empowered attack at the selected attack speed. The skill details show expected repeats and their damage multiplier. Each smaller hit checks armour separately. A fixed on-hit grant counts each hit in full. Barrage's cooldown includes the empowered attack time, capped before cooldown recovery. Sustained rotations between empowered and ordinary attacks are outside this estimate.
+With Barrage active, **Calcs → Metrics** compares a direct attack with and without Barrage. An attack can still be empowered by another source. The first hit includes the chance to miss. Damage per use includes repeats, with armour applied separately to each hit. A fixed on-hit grant counts each hit in full.
+
+The attack and Barrage have separate costs. Barrage's cooldown includes the empowered attack time, capped before cooldown recovery. Stored uses allow a burst. The recovery rate shows how often a single use recharges after server tick rounding. Combined DPS describes the selected state. Sustaining that output would depend on time spent casting Barrage, available resources and skill order.
 
 For a periodic projectile such as Twister, the hit rate describes one active instance. Extra launches from Barrage do not establish how many instances overlap a target.
 
@@ -188,7 +190,7 @@ For Loyalty or Romira’s Requital, **Missing pack life (%)** limits the damage 
 
 ## Inspect damage and sources
 
-In **Calcs → Full DPS**, check the enabled damage groups to include. Imported PoB2 selections are preserved. Changing a checkbox leaves the calculated skill unchanged and supports undo and redo. The total sums the engine’s Combined DPS for the selected groups on the current weapon set. It excludes minion DPS and does not simulate rotations or shared ailment limits. Hit and ailment columns do not necessarily add up to Combined DPS.
+In **Calcs → Full DPS**, check the enabled damage groups to include. Imported PoB2 selections are preserved. Changing a checkbox leaves the calculated skill unchanged and supports undo and redo. The **Sum of independent skill outputs** adds each selected group’s Combined DPS on the current weapon set. It excludes minion DPS and does not simulate rotations or shared ailment limits. Hit and ailment columns do not necessarily add up to Combined DPS.
 
 In **Calcs → Attribution**, expand an equipment slot, the passive tree, a support, a buff or a jewel to inspect resolved stats and unsupported inputs. Each delta is the engine’s result after removing that source alone, minus the current value. A negative delta means a loss. The tree comparison keeps occupied jewel sockets allocated. Effects can overlap, so do not sum these deltas. Sources without a removal operation show diagnostics only.
 

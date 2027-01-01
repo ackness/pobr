@@ -735,13 +735,17 @@ impl BuffInput {
         }
     }
 
+    pub(super) fn is_barrage(&self) -> bool {
+        self.barrage.is_some()
+    }
+
     // Dynamic cooldowns use the empowered action's time before its own recharge or reload cap.
     pub(super) fn timing(
         &self,
         player: super::ModView<'_>,
         attack_ms: Option<f64>,
         row: &mut BTreeMap<String, f64>,
-    ) {
+    ) -> super::skill::Cooldown {
         let tags = self.tags;
         let l = &self.local;
         let p = player.for_skill(&l.mods);
@@ -793,6 +797,7 @@ impl BuffInput {
                 &mut put,
             );
         }
+        cooldown
     }
 
     pub(super) fn settle(
@@ -919,15 +924,7 @@ impl BuffInput {
                 gate,
             );
             paid_cost = !cost.is_empty();
-            let life_cost = cost.get("life_cost").copied().unwrap_or_default();
-            let life_ps = cost
-                .get("life_cost_per_second")
-                .copied()
-                .unwrap_or_default();
-            if p.flag(crate::FlagId::EternalLife, TagMask::NONE) && (life_cost > 0. || life_ps > 0.)
-            {
-                buff_inhibited = true;
-            }
+            buff_inhibited = p.inhibited_life_cost(&cost).is_some();
             for (key, value) in cost {
                 put(&key, value);
             }

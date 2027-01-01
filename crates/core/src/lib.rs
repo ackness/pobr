@@ -29,10 +29,10 @@ pub use build_code::{
 pub use build_document::{BuildDocument, BuildMeta};
 pub use build_export::export_build_code;
 pub use calc::{
-    ArmourOverride, Arrow, BuildSpec, CharmEvent, DualWieldMode, FlaskReport, HitBreakdown,
-    HitStageBound, HitStageTrace, MinionSpec, ProjectilePath, SERVER_TICK_S, ScenarioInput,
-    SkillSetInput, SpellSpec, StandaloneBanner, SupportSpec, TriggerGroup, TriggerSpec,
-    TriggerStatus, WeaponSpec,
+    ArmourOverride, Arrow, AttackSample, BarrageComparison, BuildSpec, CharmEvent, DualWieldMode,
+    FlaskReport, HitBreakdown, HitStageBound, HitStageTrace, MinionSpec, ProjectilePath,
+    SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec, StandaloneBanner, SupportSpec,
+    TriggerGroup, TriggerSpec, TriggerStatus, WeaponSpec,
 };
 pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};

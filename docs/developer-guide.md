@@ -180,6 +180,10 @@ Keep enabled packs in `active_buffs`. A `CreatesPackCompanion` skill requires a 
 
 Use Rust `eval_with_sources`, the SDK's single-session `eval`, or CLI `eval` with `"sources":true` for `hit_breakdown`. Each player hand reports `before_mitigation` and `after_mitigation` in Physical, Fire, Cold, Lightning, Chaos order. Both use the selected critical averaging policy. Sum the latter and multiply by `hit_chance` (0–1) to recover `average_hit`. The `sequence_damage` field includes repeats with each hit mitigated separately. No action rate has been applied yet. A missing trigger rate can leave this breakdown available. Non-hitting skills and batch queries omit it.
 
+For a direct attack such as Ice Shot with Barrage enabled, request `--fields barrage_comparison,skill_use,buff_stats,metrics` with the game pack. Detailed evaluations can include two samples from the same setup. The `without_barrage` pass suppresses Barrage repeats and their automatic empowerment. Explicit empowerment and other sources remain in effect. The `with_barrage` pass is the selected attack. Both report a miss-weighted first hit, expected repeats, direct hit damage per use and attack frequency. The comparison is omitted for periodic instances, triggered attacks, impossible projectile paths and activations blocked by a life cost under Eternal Life.
+
+Read the attack costs from `skill_use` and the activation costs and cast time from `buff_stats[barrage_comparison.buff_id]`. The exact cooldown uses the empowered attack time. Only `recharge_per_second` rounds the timer up to server ticks. Stored uses describe capacity. When recovery is disabled, the timer is omitted and the recharge rate is zero. No rotation or resource sustainability is inferred. Check coverage for missing conditions before interpreting either row. The comparison leaves `combined_dps` and batch evaluation unchanged.
+
 Use `pobr calc -b @build.json --fields hit_breakdown --json` to inspect each hand's `first_hit_stages`. The two bounds (`min`, `max`) follow the same damage type order as the hit. Read them independently.
 
 | Field | Meaning |
