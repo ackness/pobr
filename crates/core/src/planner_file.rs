@@ -122,13 +122,25 @@ fn alternate_gem_id(id: &str) -> String {
     }
 }
 
-fn gem_hint(text: &str) -> Option<(u16, u16)> {
-    let s = text.strip_prefix("Level ")?;
+const HINT_SEPARATOR: &str = "\nPoBR: ";
+
+fn gem_hint(text: &str) -> Option<(u16, u16, Option<u16>)> {
+    let hint = text.rsplit_once(HINT_SEPARATOR).map_or(text, |(_, h)| h);
+    let s = hint.strip_prefix("Level ")?;
+    let (s, count) = match s.split_once(", Count ") {
+        Some((s, value)) => (s, Some(value.parse().ok()?)),
+        None => (s, None),
+    };
     let (level, q) = match s.split_once(", ") {
         Some((l, q)) => (l, q.strip_suffix("% Quality")?.parse().ok()?),
         None => (s, 0),
     };
-    Some((level.parse().ok().filter(|l| *l > 0)?, q))
+    Some((level.parse().ok().filter(|l| *l > 0)?, q, count))
+}
+
+fn multiple_reservation(pack: &GamePack, id: &str) -> bool {
+    pack.primary_skill_set(id)
+        .is_some_and(|s| crate::resolve::has_ci(&s.skill_types, "MultipleReservation"))
 }
 
 #[derive(Serialize)]
@@ -209,12 +221,15 @@ pub fn import_planner_file(
         pack.primary_skill_set(sid)
             .is_some_and(|s| s.is_support == support)
             .ok_or("invalid planner support or active gem")?;
-        let (l, q) = d
+        let (l, q, count) = d
             .additional_text
             .as_deref()
             .and_then(gem_hint)
-            .unwrap_or((1, 0));
+            .unwrap_or((1, 0, None));
         let mut g = Gem::new(sid, l, q, support);
+        if multiple_reservation(pack, sid) {
+            g.count = count;
+        }
         g.gem_id = Some(id.clone());
         g.resolve(pack);
         Ok(g)
@@ -282,18 +297,26 @@ fn prior(entries: Vec<Entry>) -> BTreeMap<String, Detail> {
         .collect()
 }
 
-fn gem_entry(g: &Gem, previous: &mut BTreeMap<String, Detail>) -> Detail {
+fn gem_entry(pack: &GamePack, g: &Gem, previous: &mut BTreeMap<String, Detail>) -> Detail {
     let id = g.gem_id.as_ref().unwrap();
     let mut d = previous
         .remove(id)
         .or_else(|| previous.remove(&alternate_gem_id(id)))
         .unwrap_or_default();
     d.id.clone_from(id);
-    if d.additional_text
-        .as_deref()
-        .is_none_or(|t| gem_hint(t).is_some())
-    {
-        d.additional_text = Some(format!("Level {}, {}% Quality", g.level, g.quality));
+    let count = g.count.filter(|_| multiple_reservation(pack, &g.skill_id));
+    let mut hint = format!("Level {}, {}% Quality", g.level, g.quality);
+    if let Some(n) = count {
+        hint.push_str(&format!(", Count {n}"));
+    }
+    let text = d.additional_text.as_deref().unwrap_or_default();
+    if text.is_empty() || gem_hint(text).is_some() {
+        if let Some((note, _)) = text.rsplit_once(HINT_SEPARATOR) {
+            hint = format!("{note}{HINT_SEPARATOR}{hint}");
+        }
+        d.additional_text = Some(hint);
+    } else if count.is_some() {
+        d.additional_text = Some(format!("{text}{HINT_SEPARATOR}{hint}"));
     }
     d
 }
@@ -305,6 +328,12 @@ pub fn export_planner_file(
 ) -> Result<PlannerExport, String> {
     doc.build.normalize_group_links(pack);
     let (b, m) = (&doc.build, &mut doc.meta);
+    // A native client can send just the active groups, without editor metadata.
+    if m.skill_groups.is_empty()
+        && let Some(groups) = &b.reservation_groups
+    {
+        m.skill_groups.clone_from(groups);
+    }
     m.prepare(b, pack)?;
     let mut p = match m.planner_source.as_deref() {
         Some(raw) => parse(raw)?,
@@ -385,7 +414,7 @@ pub fn export_planner_file(
             }
         }
         for g in gems.iter().filter(|g| !g.is_support) {
-            let mut d = gem_entry(g, &mut old);
+            let mut d = gem_entry(pack, g, &mut old);
             let mask = group.sets.unwrap_or([true; 3]);
             d.weapon_set = match mask.iter().filter(|&&b| b).count() {
                 1 => mask.iter().position(|&b| b).unwrap() as u8 + 1,
@@ -399,7 +428,7 @@ pub fn export_planner_file(
             d.support_skills = gems
                 .iter()
                 .filter(|g| g.is_support)
-                .map(|s| Entry::Detail(gem_entry(s, &mut supports)))
+                .map(|s| Entry::Detail(gem_entry(pack, s, &mut supports)))
                 .collect();
             p.skills.push(Entry::Detail(d));
         }
