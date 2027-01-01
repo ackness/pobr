@@ -3213,4 +3213,107 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
             no_minion.coverage_gate.inactive
         );
     }
+
+    // Wave 4: `RaiseZombiePlayer` executes `temporary_minion_limit_+`, non-minion/non-storm skills
+    // deactivate global minion/storm limits cleanly (`no_matching_limit`), `initial_revival_source`
+    // detects reviving persistent minions/companions even alongside a non-reviving active minion,
+    // and `WolfPackPlayer` + `SupportEssenceHarvestPlayer` executes `recoup_mana_%_on_minion_death`.
+    let mut zombie = BuildSpec {
+        skill_level: Some(level_20("RaiseZombiePlayer")),
+        ..Default::default()
+    };
+    let z_base = run(zombie.clone()).skill_use["skill_limit"];
+    add_passives(&mut zombie, "z_lim", &[("temporary_minion_limit_+", 2.)]);
+    let r_z = run(zombie);
+    assert!(
+        !r_z.coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "temporary_minion_limit_+")
+    );
+    approx(r_z.skill_use["skill_limit"], z_base + 2.);
+
+    let mut non_lim = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        ..Default::default()
+    };
+    add_passives(
+        &mut non_lim,
+        "lim_inactive",
+        &[
+            ("temporary_minion_limit_+", 2.),
+            ("storm_skill_limit_+", 1.),
+        ],
+    );
+    let r_non_lim = checked(run(non_lim));
+    for stat in ["temporary_minion_limit_+", "storm_skill_limit_+"] {
+        assert!(
+            r_non_lim
+                .coverage_gate
+                .inactive
+                .iter()
+                .any(|u| u.stat_id == stat && u.reason == "no_matching_limit"),
+            "expected no_matching_limit for {stat}: {:?}",
+            r_non_lim.coverage_gate.inactive
+        );
+    }
+
+    let mut unearth_rev = BuildSpec {
+        skill_level: Some(level_20("UnearthPlayer")),
+        socketed_skills: vec!["SummonSpectrePlayer".into()],
+        ..Default::default()
+    };
+    add_passives(
+        &mut unearth_rev,
+        "rev",
+        &[("minion_resummon_speed_+%", 25.)],
+    );
+    let r_unearth = run(unearth_rev);
+    assert!(
+        !r_unearth
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "minion_resummon_speed_+%")
+    );
+    approx(r_unearth.skill_use["minion_first_revive"], 8. / 1.25);
+
+    let mut swarm_squire = BuildSpec {
+        skill_level: Some(level_20("RavenousSwarmPlayer")),
+        has_squire: true,
+        ..Default::default()
+    };
+    add_passives(
+        &mut swarm_squire,
+        "rev",
+        &[("minion_resummon_speed_+%", 60.)],
+    );
+    let r_swarm = run(swarm_squire);
+    assert!(
+        !r_swarm
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "minion_resummon_speed_+%")
+    );
+    approx(r_swarm.skill_use["minion_first_revive"], 5.);
+
+    let mut wolf_mana = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        active_buffs: vec![("WolfPackPlayer".into(), 20)],
+        active_buff_supports: vec![(
+            "WolfPackPlayer".into(),
+            "SupportEssenceHarvestPlayer".into(),
+        )],
+        ..Default::default()
+    };
+    approx(
+        checked(run(wolf_mana.clone())).buff_stats["WolfPackPlayer"]["mana_recoup_on_minion_death_pct"],
+        8.,
+    );
+    wolf_mana.active_buff_supports.clear();
+    assert!(
+        !checked(run(wolf_mana)).buff_stats["WolfPackPlayer"]
+            .contains_key("mana_recoup_on_minion_death_pct")
+    );
 }

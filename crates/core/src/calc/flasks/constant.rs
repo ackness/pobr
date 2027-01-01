@@ -63,8 +63,14 @@ pub(super) fn recovery(
     ward: f64,
 ) -> BTreeMap<String, f64> {
     let mut row = BTreeMap::from([("flask_life_per_second".into(), life)]);
-    if transfer > 0. {
-        row.insert("flask_mana_per_second".into(), life * transfer / 100.);
+    let mana_per_sec = life * transfer / 100.
+        + if p.flag(FlagId::CrossFlaskRecovery, T::NONE) {
+            life
+        } else {
+            0.
+        };
+    if mana_per_sec > 0. {
+        row.insert("flask_mana_per_second".into(), mana_per_sec);
     }
     if ward > 0. {
         row.insert(

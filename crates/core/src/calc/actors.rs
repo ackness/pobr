@@ -684,16 +684,20 @@ impl<'a> ActorBuildCtx<'a> {
                 _ => {}
             }
         }
-        if matches!(
-            self.action,
-            Some(Action::StagedProjectile(_) | Action::EmberFusillade(_))
-        ) && matches!(
-            key,
-            ModKey::ExtraProjectileChance
-                | ModKey::DoubleProjectilesChance
-                | ModKey::ExtraVolleyChance(_)
-                | ModKey::WildshardsPerCast
-        ) && roll > 0.
+        if (matches!(self.action, Some(Action::StagedProjectile(_)))
+            && matches!(
+                key,
+                ModKey::ExtraProjectileChance
+                    | ModKey::DoubleProjectilesChance
+                    | ModKey::ExtraVolleyChance(_)
+                    | ModKey::WildshardsPerCast
+            )
+            || matches!(self.action, Some(Action::EmberFusillade(_)))
+                && matches!(
+                    key,
+                    ModKey::ExtraVolleyChance(8) | ModKey::WildshardsPerCast
+                ))
+            && roll > 0.
             && self.ctx.matches(req, exc)
         {
             return Applicability::Reject("unexecuted_mod_key");
@@ -737,6 +741,17 @@ impl<'a> ActorBuildCtx<'a> {
         }
         if key == ModKey::Flag(FlagId::GrantElementalArchon) {
             if scope.to_p && !scope.to_m && v0 == 1. {
+                *archon = self.pack.and_then(crate::plugins::archon::grants);
+                return archon.is_some().into();
+            }
+            return Applicability::Reject("unexecuted_mod_key");
+        }
+        if key == ModKey::ArchonOnIgniteChance {
+            if scope.to_p
+                && !scope.to_m
+                && is_pos_finite(v0)
+                && (!scope.is_src || !self.build.deals_no_damage)
+            {
                 *archon = self.pack.and_then(crate::plugins::archon::grants);
                 return archon.is_some().into();
             }
@@ -824,8 +839,14 @@ impl<'a> ActorBuildCtx<'a> {
                 return Applicability::Allow;
             }
             if roll.fract() == 0.
-                && matches!(req, TagMask::ORB | TagMask::ELEM)
-                && !self.has_native_target("Limit")
+                && !scope.is_src
+                && ((matches!(req, TagMask::ORB | TagMask::ELEM)
+                    && !self.has_native_target("Limit"))
+                    || (req == TagMask::STORM && !self.has_native_target("Storm"))
+                    || (req == TagMask::MINION
+                        && !self.has_native_target("Limit")
+                        && !self.has_native_target("CreatesMinion")
+                        && self.build.minion.is_none()))
             {
                 return Applicability::Inactive("no_matching_limit");
             }
@@ -1144,8 +1165,26 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::CorpseRetention => {
                 matches!(self.action, Some(Action::Cores(_) | Action::Ritual(_)))
             }
-            ModKey::Flag(FlagId::LoseRageAtMaximum | FlagId::WarcryInflictsBlind) => {
-                !scope.is_src && v0 == 1.
+            ModKey::Flag(
+                FlagId::LoseRageAtMaximum
+                | FlagId::WarcryInflictsBlind
+                | FlagId::ChillingGroundOnFreeze
+                | FlagId::NoInherentRageLoss
+                | FlagId::CrossFlaskRecovery
+                | FlagId::BlindedEnemiesNoDamagingAilments
+                | FlagId::LightRadiusToIgniteMagnitude,
+            ) => !scope.is_src && v0 == 1.,
+            ModKey::Flag(FlagId::LightRadiusToAreaOfEffect) => {
+                v0 == 1. && (!scope.is_src || has_type("Area"))
+            }
+            ModKey::ImmobiliseThreshold => !scope.is_src && roll > 0. && roll <= 100.,
+            ModKey::FreeCharmChance => !scope.is_src && is_pos_finite(roll),
+            ModKey::MinionDeathManaRecoupPct => {
+                scope.is_src
+                    && is_pos_finite(roll)
+                    && self.revival.is_some()
+                    && has_type("Persistent")
+                    && has_type("CreatesMinion")
             }
             ModKey::Charge(crate::rules::Charge::RandomOnMaxRage) => !scope.is_src && v0 > 0.,
             ModKey::RageRetention => self.has_mod(
@@ -1264,7 +1303,11 @@ impl<'a> ActorBuildCtx<'a> {
             return false;
         }
         if req == TagMask::MINION {
-            return self.action_limit == Some(req);
+            return self.action_limit == Some(req)
+                || (self.limited
+                    && self.skill_tags.matches(TagMask::MINION, TagMask::NONE)
+                    && self.has_native_target("CreatesMinion")
+                    && !self.has_native_target("Offering"));
         }
         (self.limited && self.skill_tags.matches(req, exc))
             || (!scope.is_src
@@ -1901,7 +1944,14 @@ pub(super) fn stage2_actor_inputs(
     }
     router.mark_rejected_effects(&mut resolved.effects);
     resolved.coverage_gate = router.gate;
-    if let Some(grants) = router.archon {
+    let buff_archon = buffs
+        .iter()
+        .any(|b| b.local.mods.contains(ModKey::ArchonOnIgniteChance));
+    if let Some(grants) = router.archon.or_else(|| {
+        buff_archon
+            .then(|| pack.and_then(crate::plugins::archon::grants))
+            .flatten()
+    }) {
         inject_archon_grants(&mut router.mods, grants);
     }
     buffs::inject_actor_buffs(
@@ -1946,6 +1996,10 @@ fn skill_mod_applicable(
             is_src && ctx.matches(TagMask::BEAR, TagMask::NONE) && slot_v(0) >= 0.
         }
         ModKey::SandDiskFinalArea => is_src && build.is_sand_disk,
+        ModKey::SandDiskArmourBreak => {
+            is_src && roll > 0. && (build.is_sand_disk || has_type("CreatesSandDisk"))
+        }
+        ModKey::StealthDarknessGain => is_src && roll > 0. && has_type("GrantsStealth"),
         ModKey::BuriedBladeLimit if target == TargetSel::SupportedSkill => {
             is_src && has_type("CreatesBuriedBlades")
         }

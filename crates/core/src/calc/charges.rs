@@ -229,6 +229,16 @@ impl ModView<'_> {
         if per_power > 0. && can_hit && self.buildup(ctx, T::STUN) > 0. {
             self.grant_charges(T::ENDURANCE, per_power, "per_power_on_heavy_stun", &mut add);
         }
+        let break_power =
+            self.base(K::Charge(Q::EndurancePerPowerOnFullArmourBreak), T::NONE) / 100.;
+        if break_power > 0. && can_hit && !self.flag(crate::FlagId::CannotBreakArmour, ctx) {
+            self.grant_charges(
+                T::ENDURANCE,
+                break_power,
+                "per_power_on_full_armour_break",
+                &mut add,
+            );
+        }
         let power = self.granted_name(T::POWER);
         for (kind, charge, event) in [
             (Q::PowerOnCrit, power, "crit"),

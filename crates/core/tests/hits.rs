@@ -15484,12 +15484,12 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
         "charged_blast_spell_damage_+%_final_per_stack",
     );
 
-    // 5. `EmberFusilladePlayer` & `ScatteringCalamityPlayer`: projectile modifiers redirect to
-    //    accumulated embers per use (capped at native ceiling), keep `ProjectileCount == 1`,
-    //    and reject probabilistic extra-projectile rolls.
+    // 5. `EmberFusilladePlayer` & `ScatteringCalamityPlayer`: projectile modifiers (including
+    //    probabilistic +1/+2/double rolls) redirect to accumulated embers per use with exact
+    //    per-outcome ceiling clamping, keep `ProjectileCount == 1`, model Lightning Infusion on
+    //    `EmberFusilladeBeamPlayer`, and still reject Wildshards nova rolls.
     let mut ef0 = skill("EmberFusilladePlayer", 20);
-    // EmberFusilladePlayer has unmodeled lightning infusion consumption on set 0; check Action outputs directly.
-    let r_ef0 = pack_eval(ef0.clone(), &[MainHandAvgHit, ProjectileCount]);
+    let r_ef0 = checked(pack_eval(ef0.clone(), &[MainHandAvgHit, ProjectileCount]));
     approx(r_ef0.metrics[&ProjectileCount], 1.);
     approx(r_ef0.skill_use["embers_per_use"], 1.);
     approx(r_ef0.skill_use["max_accumulated_embers"], 10.);
@@ -15500,15 +15500,14 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
 
     ef0.skill_set_index = 1;
     ef0.skill_quality = 20;
-    let r_ef1 = pack_eval(ef0, &[MainHandAvgHit]);
-    assert_eq!(r_ef1.coverage_gate.unsupported.len(), 1);
-    assert_eq!(
-        r_ef1.coverage_gate.unsupported[0].stat_id,
-        "active_skill_consumes_a_lightning_infusion"
-    );
+    let r_ef1 = checked(pack_eval(ef0.clone(), &[MainHandAvgHit]));
     approx(r_ef1.skill_use["max_accumulated_embers"], 10.);
     approx(r_ef1.skill_use["ember_damage_step_pct"], 7.);
     approx(r_ef1.skill_use["final_ember_damage_mult_pct"], 163.);
+
+    ef0.skill_set_index = 2;
+    let r_ef2 = checked(pack_eval(ef0, &[MainHandAvgHit]));
+    assert!(r_ef2.metrics[&MainHandAvgHit] > 0.);
 
     let mut sc1 = skill("ScatteringCalamityPlayer", 20);
     sc1.skill_set_index = 1;
@@ -15519,7 +15518,8 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
     approx(r_sc1.skill_use["ember_damage_step_pct"], 12.);
 
     // SupportMultishotPlayer (+2 projectiles) redirects to `embers_per_use = 3` (NOT `ProjectileCount = 3`),
-    // updates single-use volley multipliers, preserves ceiling `10`, and rejects stochastic projectile rolls.
+    // updates single-use volley multipliers, preserves ceiling `10`, executes +1/+2 stochastic rolls
+    // with exact ceiling clamping, and still rejects Wildshards nova.
     let mut sc_ms = skill("ScatteringCalamityPlayer", 20);
     link_main_support(&mut sc_ms, "SupportMultishotPlayer");
     let r_sc_ms = checked(pack_eval(sc_ms.clone(), &[MainHandAvgHit, ProjectileCount]));
@@ -15542,13 +15542,43 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
     approx(r_sc_cap.skill_use["embers_per_use"], 10.);
     approx(r_sc_cap.skill_use["single_use_avg_ember_mult_pct"], 145.);
 
-    let mut sc_rng = sc_ms;
-    let rng_proj = "chance_to_fire_1_additional_projectile_%_with_rollover";
-    add_stat(&mut sc_rng, "rng_proj", rng_proj, 50.);
+    // Surpassing +1 (50%) on base 3 -> 0.5*3 + 0.5*4 = 3.5; +2 volley (50%) near ceiling 10
+    // on base 9 -> 0.5*9 + 0.5*min(11,10) = 9.5 (clamped per outcome).
+    let mut sc_rng = sc_ms.clone();
+    add_stat(
+        &mut sc_rng,
+        "rng_proj",
+        "chance_to_fire_1_additional_projectile_%_with_rollover",
+        50.,
+    );
+    let r_sc_rng = checked(pack_eval(sc_rng, &[ProjectileCount]));
+    approx(r_sc_rng.metrics[&ProjectileCount], 1.);
+    approx(r_sc_rng.skill_use["embers_per_use"], 3.5);
+    approx(r_sc_rng.skill_use["single_use_avg_ember_mult_pct"], 112.5);
+
+    let mut sc_near_cap = sc_ms.clone();
+    add_stat(
+        &mut sc_near_cap,
+        "extra6",
+        "number_of_additional_projectiles",
+        6.,
+    );
+    add_stat(
+        &mut sc_near_cap,
+        "volley2",
+        "spell_skills_fire_2_additional_projectiles_final_chance_%",
+        50.,
+    );
+    let r_sc_nc = checked(pack_eval(sc_near_cap, &[ProjectileCount]));
+    approx(r_sc_nc.skill_use["embers_per_use"], 9.5);
+    approx(r_sc_nc.skill_use["single_use_avg_ember_mult_pct"], 142.5);
+
+    let mut sc_wild = skill("ScatteringCalamityPlayer", 20);
+    link_main_support(&mut sc_wild, "SupportWildshardsPlayerThree");
     assert_rejected_stat(
-        &pack_eval(sc_rng, &[ProjectileCount]),
+        &pack_eval(sc_wild, &[ProjectileCount]),
         "unexecuted_mod_key",
-        rng_proj,
+        "gain_X_wildshard_stacks_on_cast",
     );
 
     // 6. Minions in presence capped attack damage, 8s ailment/impale windows, and heavy-stun armour break.
@@ -15740,5 +15770,293 @@ fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fu
             .excluded
             .iter()
             .all(|e| e.reason == "complex_mechanic")
+    );
+}
+
+#[test]
+fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
+    use pobr_core::ConditionKey::{
+        ArchonActive, EnemyMagic, EnemyOnChilledGround, EnemyRareOrUnique,
+    };
+    use pobr_core::MetricId::{CritMult, IgniteDps, MainHandAvgHit};
+
+    let pack = load_pack();
+    let skill = |id: &str, lv: u16| BuildSpec {
+        skill_level: Some((id.into(), lv)),
+        ..Default::default()
+    };
+
+    // 1. Elemental Archon on Ignite: main skill support and buff-hit support.
+    let mut archon_base = skill("EmberFusilladePlayer", 20);
+    let fb_base =
+        checked(eval_pack(&pack, archon_base.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+    link_main_support(&mut archon_base, "SupportArbitersIgnitionPlayer");
+    let r_arch_idle = checked(eval_pack(&pack, archon_base.clone(), &[MainHandAvgHit]));
+    approx(r_arch_idle.skill_use["archon_on_ignite_chance_pct"], 100.);
+    assert!(r_arch_idle.skill_use["archon_duration_seconds"] > 0.);
+    assert!(r_arch_idle.relevant_conditions.contains(&ArchonActive));
+    approx(r_arch_idle.metrics[&MainHandAvgHit], fb_base);
+    archon_base.scenario.conditions.insert(ArchonActive);
+    let r_arch_on = checked(eval_pack(&pack, archon_base, &[MainHandAvgHit]));
+    approx(r_arch_on.metrics[&MainHandAvgHit], fb_base * 1.25);
+
+    let mut exp_buff = skill("ArcPlayer", 20);
+    add_stat(
+        &mut exp_buff,
+        "gain_fire",
+        "non_skill_base_all_damage_%_to_gain_as_fire",
+        20.,
+    );
+    let arc_base =
+        checked(eval_pack(&pack, exp_buff.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+    exp_buff
+        .active_buffs
+        .push(("ExplosiveTransmutationPlayer".into(), 20));
+    exp_buff.active_buff_supports.push((
+        "ExplosiveTransmutationPlayer".into(),
+        "SupportArbitersIgnitionPlayer".into(),
+    ));
+    let r_exp = checked(eval_pack(&pack, exp_buff.clone(), &[MainHandAvgHit]));
+    approx(
+        r_exp.buff_stats["TriggeredExplosiveTransmutationExplosionPlayer"]["archon_on_ignite_chance_pct"],
+        100.,
+    );
+    assert!(
+        !r_exp
+            .buff_stats
+            .get("ExplosiveTransmutationPlayer")
+            .is_some_and(|m| m.contains_key("archon_on_ignite_chance_pct"))
+    );
+    assert!(r_exp.skill_use["archon_duration_seconds"] > 0.);
+    assert!(r_exp.relevant_conditions.contains(&ArchonActive));
+    let mut exp_on = exp_buff.clone();
+    exp_on.scenario.conditions.insert(ArchonActive);
+    approx(
+        checked(eval_pack(&pack, exp_on, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        arc_base * 1.25,
+    );
+    // Blocking Ignite on the buff suppresses both buff-row chance and Elemental Archon grant.
+    exp_buff.active_buff_supports.push((
+        "ExplosiveTransmutationPlayer".into(),
+        "SupportElementalFocusPlayer".into(),
+    ));
+    exp_buff.scenario.conditions.insert(ArchonActive);
+    let r_exp_blocked = checked(eval_pack(&pack, exp_buff, &[MainHandAvgHit]));
+    assert!(
+        !r_exp_blocked.buff_stats["TriggeredExplosiveTransmutationExplosionPlayer"]
+            .contains_key("archon_on_ignite_chance_pct")
+    );
+    approx(r_exp_blocked.metrics[&MainHandAvgHit], arc_base);
+
+    // 2. Sand Disk travel distance + armour break (rarity scaling & CannotBreakArmour guard).
+    let mut sd = skill("SandblastPlayer", 20);
+    add_stat(&mut sd, "sd_travel", "sand_disk_movement_speed_+%", 30.);
+    add_stat(&mut sd, "sd_break_inc", "armour_break_amount_+%", 50.);
+    link_main_support(&mut sd, "SupportErodingSandsPlayer");
+    let r_sd_norm = checked(eval_pack(&pack, sd.clone(), &[MainHandAvgHit]));
+    approx(r_sd_norm.skill_use["sand_disk_travel_distance_mult"], 130.);
+    assert!(r_sd_norm.relevant_conditions.contains(&EnemyMagic));
+    let brk_norm = r_sd_norm.skill_use["sand_disk_armour_break"];
+    assert!(brk_norm > 0.);
+    let mut sd_magic = sd.clone();
+    sd_magic.scenario.conditions.insert(EnemyMagic);
+    approx(
+        checked(eval_pack(&pack, sd_magic, &[MainHandAvgHit])).skill_use["sand_disk_armour_break"],
+        brk_norm * 2. / 3.,
+    );
+    let mut sd_rare = sd.clone();
+    sd_rare.scenario.conditions.insert(EnemyRareOrUnique);
+    approx(
+        checked(eval_pack(&pack, sd_rare, &[MainHandAvgHit])).skill_use["sand_disk_armour_break"],
+        brk_norm / 3.,
+    );
+    let mut sd_no_break = sd;
+    add_stat(&mut sd_no_break, "no_brk", "cannot_break_armour", 1.);
+    assert!(
+        !checked(eval_pack(&pack, sd_no_break, &[MainHandAvgHit]))
+            .skill_use
+            .contains_key("sand_disk_armour_break")
+    );
+
+    let mut bad_sd = skill("ArcPlayer", 20);
+    link_main_support(&mut bad_sd, "SupportErodingSandsPlayer");
+    assert_rejected_stat(
+        &eval_pack(&pack, bad_sd, &[MainHandAvgHit]),
+        "inapplicable_support",
+        "SupportErodingSandsPlayer",
+    );
+    let mut bad_sd_stat = skill("ArcPlayer", 20);
+    add_stat(
+        &mut bad_sd_stat,
+        "bad_sd",
+        "support_sand_disk_break_X_armour_on_hit",
+        500.,
+    );
+    assert_rejected_stat(
+        &eval_pack(&pack, bad_sd_stat, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "support_sand_disk_break_X_armour_on_hit",
+    );
+
+    // 3. Surpassing Endurance Charge per monster power on full armour break.
+    let mut end_brk = common::physical(100.);
+    link_main_support(&mut end_brk, "SupportEnduranceChargeOnArmourBreak");
+    let r_end_brk = checked(eval_pack(&pack, end_brk.clone(), &[MainHandAvgHit]));
+    assert!(r_end_brk.skill_use["endurance_charges_per_power_on_full_armour_break"] > 0.);
+    add_stat(&mut end_brk, "no_brk", "cannot_break_armour", 1.);
+    assert!(
+        !checked(eval_pack(&pack, end_brk, &[MainHandAvgHit]))
+            .skill_use
+            .contains_key("endurance_charges_per_power_on_full_armour_break")
+    );
+
+    // 4. Immobilise buildup threshold (`50%` -> 2x Freeze buildup; invalid `0` rejected).
+    let mut poise = skill("FrostboltPlayer", 20);
+    let base_freeze =
+        checked(eval_pack(&pack, poise.clone(), &[MainHandAvgHit])).skill_use["freeze_buildup_hit"];
+    add_stat(
+        &mut poise,
+        "poise50",
+        "crowd_control_effects_are_triggered_at_%_poise_threshold_instead",
+        50.,
+    );
+    let r_poise = checked(eval_pack(&pack, poise, &[MainHandAvgHit]));
+    approx(r_poise.skill_use["immobilise_buildup_threshold_pct"], 50.);
+    approx(r_poise.skill_use["freeze_buildup_hit"], base_freeze * 2.);
+
+    let mut bad_poise = skill("FrostboltPlayer", 20);
+    add_stat(
+        &mut bad_poise,
+        "poise0",
+        "crowd_control_effects_are_triggered_at_%_poise_threshold_instead",
+        0.,
+    );
+    assert_rejected_stat(
+        &eval_pack(&pack, bad_poise, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "crowd_control_effects_are_triggered_at_%_poise_threshold_instead",
+    );
+
+    // 5. Chilling ground on Freeze + relevant condition surfacing.
+    let mut cg = skill("FrostboltPlayer", 20);
+    add_stat(&mut cg, "cg", "create_chilling_ground_on_freeze", 1.);
+    let r_cg = checked(eval_pack(&pack, cg.clone(), &[MainHandAvgHit]));
+    approx(r_cg.skill_use["creates_chilling_ground_on_freeze"], 1.);
+    assert!(r_cg.relevant_conditions.contains(&EnemyOnChilledGround));
+    add_stat(&mut cg, "no_frz", "cannot_inflict_elemental_ailments", 1.);
+    assert!(
+        !checked(eval_pack(&pack, cg, &[MainHandAvgHit]))
+            .skill_use
+            .contains_key("creates_chilling_ground_on_freeze")
+    );
+    let mut cg_no_cold = skill("ArcPlayer", 20);
+    add_stat(
+        &mut cg_no_cold,
+        "cg",
+        "create_chilling_ground_on_freeze",
+        1.,
+    );
+    assert!(
+        !checked(eval_pack(&pack, cg_no_cold, &[MainHandAvgHit]))
+            .skill_use
+            .contains_key("creates_chilling_ground_on_freeze")
+    );
+
+    // 6. Light Radius -> Ignite Magnitude AND RadiancePlayer local Light Radius -> Area (no leak).
+    let mut lr_ign = skill("EmberFusilladePlayer", 20);
+    add_stat(&mut lr_ign, "lr", "light_radius_+%", 50.);
+    let ign_before = checked(eval_pack(&pack, lr_ign.clone(), &[IgniteDps])).metrics[&IgniteDps];
+    add_stat(
+        &mut lr_ign,
+        "lr_to_ign",
+        "additive_modifiers_to_light_radius_also_apply_to_ignite_magnitude",
+        1.,
+    );
+    let ign_after = checked(eval_pack(&pack, lr_ign, &[IgniteDps])).metrics[&IgniteDps];
+    approx(ign_after, ign_before * 1.5);
+
+    let mut rad = skill("EmberFusilladePlayer", 20);
+    rad.skill_set_index = 1;
+    rad.active_buffs.push(("RadiancePlayer".into(), 20));
+    let r_rad_base = checked(eval_pack(&pack, rad.clone(), &[MainHandAvgHit]));
+    let fb_area_base = r_rad_base.skill_use.get("area_mult").copied();
+    let rad_area_base = r_rad_base.buff_stats["RadiancePlayer"]["area_mult"];
+    add_stat(&mut rad, "lr", "light_radius_+%", 40.);
+    let r_rad_lr = checked(eval_pack(&pack, rad, &[MainHandAvgHit]));
+    approx(
+        r_rad_lr.buff_stats["RadiancePlayer"]["area_mult"],
+        rad_area_base * 1.4,
+    );
+    assert_eq!(r_rad_lr.skill_use.get("area_mult").copied(), fb_area_base);
+
+    // 7. Stealth darkness (`BloodstalkerPlayer` + `SupportConcealPlayer`), `CloakOfDarknessPlayer`,
+    //    `no_inherent_rage_loss`, `ballista_critical_damage_+%`, and honest `decimating_strike` exclusion.
+    let mut stealth = skill("ArcPlayer", 20);
+    stealth.active_buffs.push(("BloodstalkerPlayer".into(), 20));
+    stealth
+        .active_buff_supports
+        .push(("BloodstalkerPlayer".into(), "SupportConcealPlayer".into()));
+    stealth
+        .active_buffs
+        .push(("CloakOfDarknessPlayer".into(), 20));
+    add_stat(&mut stealth, "no_rage_loss", "no_inherent_rage_loss", 1.);
+    let r_sb = checked(eval_pack(&pack, stealth, &[MainHandAvgHit]));
+    approx(
+        r_sb.buff_stats["BloodstalkerPlayer"]["stealth_darkness_gained"],
+        10.,
+    );
+    approx(
+        r_sb.buff_stats["CloakOfDarknessPlayer"]["guard_per_darkness_consumed"],
+        22.,
+    );
+    approx(
+        r_sb.buff_stats["CloakOfDarknessPlayer"]["guard_on_darkness_consumed_duration_seconds"],
+        4.,
+    );
+    approx(r_sb.skill_use["no_inherent_rage_loss"], 1.);
+    approx(r_sb.skill_use["rage_loss_per_second"], 0.);
+
+    let mut ballista = BuildSpec {
+        weapons: vec![common::main_hand(100., 1., 100.)],
+        active_skill_types: vec!["Attack".into(), "Totem".into(), "TotemsAreBallistae".into()],
+        ..Default::default()
+    };
+    approx(
+        checked(eval_build(ballista.clone(), &[CritMult])).metrics[&CritMult],
+        2.0,
+    );
+    add_stat(&mut ballista, "b_crit", "ballista_critical_damage_+%", 50.);
+    approx(
+        checked(eval_build(ballista, &[CritMult])).metrics[&CritMult],
+        2.5,
+    );
+
+    let mut non_ballista = BuildSpec {
+        weapons: vec![common::main_hand(100., 1., 100.)],
+        active_skill_types: vec!["Attack".into()],
+        ..Default::default()
+    };
+    add_stat(
+        &mut non_ballista,
+        "b_crit",
+        "ballista_critical_damage_+%",
+        50.,
+    );
+    approx(
+        checked(eval_build(non_ballista, &[CritMult])).metrics[&CritMult],
+        2.0,
+    );
+
+    let mut dec = skill("ArcPlayer", 20);
+    add_stat(&mut dec, "dec", "decimating_strike", 1.);
+    let r_dec = eval_pack(&pack, dec, &[MainHandAvgHit]);
+    assert!(!r_dec.complete);
+    assert!(r_dec.coverage_gate.unsupported.is_empty());
+    assert!(
+        r_dec
+            .coverage_gate
+            .excluded
+            .iter()
+            .any(|e| e.stat_id == "decimating_strike" && e.reason == "in_game_random_effect")
     );
 }

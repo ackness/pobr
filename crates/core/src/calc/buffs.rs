@@ -230,6 +230,7 @@ pub(crate) struct BuffInput {
     pub(crate) local: LocalBonuses,
     barrage: Option<[f64; 3]>,
     barrier: Option<[f64; 3]>,
+    darkness_guard: Option<[f64; 2]>,
     pub(super) attrition: Option<[f64; 3]>,
     barkskin_pct: Option<f64>,
     pub(super) blood_harvest: Option<f64>,
@@ -374,7 +375,10 @@ impl BuffInput {
                                 | K::AreaOfEffect
                                 | K::SkillDuration
                                 | K::DetonationTime
-                                | K::Flag(crate::FlagId::InfiniteInfusionPickupRange),
+                                | K::Flag(
+                                    crate::FlagId::InfiniteInfusionPickupRange
+                                        | crate::FlagId::LightRadiusToAreaOfEffect,
+                                ),
                             ..
                         }]
                     ) && local.bind_ops(set, pack, &ops, *v, false, false)
@@ -393,6 +397,14 @@ impl BuffInput {
                 "aegis_recharge_delay_ms",
             ],
         );
+        let darkness_guard = take_stats(
+            stats,
+            [
+                "skill_buff_grants_gain_X_guard_per_darkness_consumed",
+                "skill_buff_grants_guard_on_darkness_consumed_duration_ms",
+            ],
+        )
+        .filter(|&[guard, ms]| guard > 0. && ms > 0.);
         let attrition = take_attrition(stats);
         const BARKSKIN: &str = "barkskin_armour_to_gain_as_%_of_energy_shield_lost_to_enemy_hits";
         let barkskin_pct = stats
@@ -475,6 +487,7 @@ impl BuffInput {
             && charge_interval.is_none()
             && grant.is_none()
             && remnants.is_none()
+            && darkness_guard.is_none()
             && move_slow.is_none()
             && !level.has_cost()
             && local.is_empty()
@@ -496,6 +509,7 @@ impl BuffInput {
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
             barrage,
             barrier,
+            darkness_guard,
             attrition,
             barkskin_pct,
             blood_harvest,
@@ -947,6 +961,36 @@ impl BuffInput {
             };
             put(key, capacity);
             put("barrier_recharge_seconds", seconds);
+        }
+        if let Some([guard, ms]) = self.darkness_guard {
+            put("guard_per_darkness_consumed", guard);
+            put(
+                "guard_on_darkness_consumed_duration_seconds",
+                ms * p.duration_mult(tags) / 1000.,
+            );
+        }
+        if l.mods.contains(K::StealthDarknessGain) {
+            let gain = p.base(K::StealthDarknessGain, tags);
+            if gain > 0. {
+                put("stealth_darkness_gained", gain);
+            }
+        }
+        let minion_death_mana = if l
+            .mods
+            .contains_for(TargetSel::Minion, K::MinionDeathManaRecoupPct)
+        {
+            p.for_target(TargetSel::Minion)
+                .base(K::MinionDeathManaRecoupPct, tags | TagMask::MINION)
+        } else if l
+            .mods
+            .contains_for(TargetSel::Player, K::MinionDeathManaRecoupPct)
+        {
+            p.base(K::MinionDeathManaRecoupPct, tags | TagMask::MINION)
+        } else {
+            0.
+        };
+        if minion_death_mana > 0. {
+            put("mana_recoup_on_minion_death_pct", minion_death_mana);
         }
         if l.mods.contains(K::DetonationTime) {
             let time = p.base(K::DetonationTime, tags) * p.mult(K::DetonationTime, tags);

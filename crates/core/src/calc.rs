@@ -1777,7 +1777,7 @@ fn initial_revival_source(
     pack: Option<&crate::GamePack>,
     buffs: &[buffs::BuffInput],
 ) -> Option<RevivalSource> {
-    if build.minion.as_ref().is_some_and(|m| m.is_squire)
+    if (build.has_squire || build.minion.as_ref().is_some_and(|m| m.is_squire))
         && pack
             .and_then(|p| p.primary_skill_set("SquireCompanionPlayer"))
             .is_some_and(|set| crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion"))
@@ -1787,23 +1787,23 @@ fn initial_revival_source(
     if buffs.iter().any(|b| b.pack.is_some()) {
         return Some(RevivalSource::Pack);
     }
-    // A non-selected, enabled summon still uses the shared revival timer. It grants no actor stats.
+    // A non-selected, enabled summon still uses the shared revival timer (even when the selected
+    // active skill summons a separate non-reviving minion like Unearth or Ravenous Swarm).
     let pack = pack?;
     let revives = |set: &crate::SkillStatSetRecord| {
         !set.is_support
             && set.pack_member.is_none()
             && crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion")
-            && ["CreatesMinion", "Persistent"]
-                .iter()
-                .all(|kind| crate::resolve::has_ci(&set.skill_types, kind))
+            && crate::resolve::has_ci(&set.skill_types, "Persistent")
+            && (crate::resolve::has_ci(&set.skill_types, "CreatesMinion")
+                || crate::resolve::has_ci(&set.skill_types, "CreatesCompanion"))
     };
-    (build.minion.is_none()
-        && build
-            .socketed_skills
-            .iter()
-            .filter_map(|id| pack.primary_skill_set(id))
-            .any(revives))
-    .then_some(RevivalSource::Active)
+    build
+        .socketed_skills
+        .iter()
+        .filter_map(|id| pack.primary_skill_set(id))
+        .any(revives)
+        .then_some(RevivalSource::Active)
 }
 
 fn default_packet_flags(build: &BuildSpec, is_sup: bool, pkt: &SourcePacket) -> u8 {
@@ -2486,6 +2486,15 @@ fn stage3_hand_hits(
                 row.insert("armour_break_on_heavy_stun".into(), armour * pct / 100.);
             }
         }
+    }
+    if p.flag(FlagId::ChillingGroundOnFreeze, TagMask::NONE)
+        && build.can_hit()
+        && hands.iter().any(|h| {
+            p.contribution(h.ctx, TagMask::FREEZE, h.hit.dealt.by_type()) > 0.
+                && p.buildup(h.ctx, TagMask::FREEZE) > 0.
+        })
+    {
+        row.insert("creates_chilling_ground_on_freeze".into(), 1.);
     }
     let post_hit_in = PostHitInput {
         can_hit: !hands.is_empty(),

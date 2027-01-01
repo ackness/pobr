@@ -925,9 +925,35 @@ impl<'a> SurvivalPass<'a> {
                 .skill_use
                 .insert("surge_on_crit_pct".into(), 100. * on_crit);
         }
-        if let Some(buff) = crate::plugins::archon::resolve(self.build, self.mods, &self.snap) {
+        let p = self.player();
+        let skill_ctx = super::build_skill_ctx(self.build, None);
+        let skill_cannot_ignite = p.flag(F::CannotBuild, skill_ctx | TM::IGNITE.ailment_ctx());
+        let buff_archon = buffs.iter().any(|b| {
+            b.local.mods.contains(K::ArchonOnIgniteChance)
+                && !p
+                    .for_skill(&b.local.mods)
+                    .flag(F::CannotBuild, b.tags | TM::IGNITE.ailment_ctx())
+        });
+        let on_ignite = p
+            .entries(K::ArchonOnIgniteChance, TM::IGNITE)
+            .filter(|e| !(e.skill_only && skill_cannot_ignite))
+            .filter_map(|e| p.entry_value(e))
+            .sum::<f64>()
+            .clamp(0., 100.);
+        let archon_on_ignite = on_ignite > 0. || buff_archon;
+        let grants_elemental =
+            self.mods.contains(K::Flag(F::GrantElementalArchon)) || archon_on_ignite;
+        let only_blocked_ignite = !grants_elemental
+            && (self.mods.contains(K::ArchonOnIgniteChance)
+                || buffs
+                    .iter()
+                    .any(|b| b.local.mods.contains(K::ArchonOnIgniteChance)));
+        if !only_blocked_ignite
+            && let Some(buff) =
+                crate::plugins::archon::resolve(self.build, self.mods, &self.snap, archon_on_ignite)
+        {
             if buff.active {
-                self.snap.elemental_archon = self.mods.contains(K::Flag(F::GrantElementalArchon));
+                self.snap.elemental_archon = grants_elemental;
                 self.snap.archon_effect = buff.effect;
             }
             self.snap
@@ -940,6 +966,11 @@ impl<'a> SurvivalPass<'a> {
                     100. * self.snap.archon_effect,
                 ),
             ]);
+            if on_ignite > 0. {
+                self.snap
+                    .skill_use
+                    .insert("archon_on_ignite_chance_pct".into(), on_ignite);
+            }
         }
     }
 

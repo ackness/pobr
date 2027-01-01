@@ -715,6 +715,15 @@ fn report_settled_buff_hit(
     } else {
         affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx())
     };
+    if can_ignite
+        && affects(K::ArchonOnIgniteChance, T::IGNITE)
+        && let pct = p
+            .base(K::ArchonOnIgniteChance, tags | T::IGNITE)
+            .clamp(0., 100.)
+        && pct > 0.
+    {
+        row.insert("archon_on_ignite_chance_pct".into(), pct);
+    }
     if hands.is_empty() {
         return (reject_spread, false);
     }

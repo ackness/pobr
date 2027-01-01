@@ -620,8 +620,9 @@ impl Equipped<'_> {
                     snap.max_mana * (charm_mana_drain / 100.0),
                 );
             }
-            if r.free_charm > 0. {
-                put("free_charm_chance_pct", r.free_charm.min(100.));
+            let free_charm = (r.free_charm + p.base(K::FreeCharmChance, T::CHARM)).clamp(0., 100.);
+            if free_charm > 0. {
+                put("free_charm_chance_pct", free_charm);
             }
             let effect = p.mult(K::CharmUtility, T::CHARM);
             if r.chaos_recoup > 0. {
@@ -737,6 +738,13 @@ impl Equipped<'_> {
                 (&mut mana, "mana_removed")
             };
             *other += recovery * r.transfer.max(0.);
+            if p.flag(FlagId::CrossFlaskRecovery, T::NONE) {
+                if base.life > 0 && base.mana == 0 && !r.no_mana {
+                    mana += life;
+                } else if base.mana > 0 && base.life == 0 {
+                    life += mana;
+                }
+            }
             if r.removed > 0. {
                 put(removed, recovery * r.removed);
             }

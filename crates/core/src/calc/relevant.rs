@@ -271,7 +271,7 @@ fn record_effect_key(
         ModKey::StackLimit(V::JadeStacks) => {
             vars.insert(V::JadeStacks);
         }
-        ModKey::ArmourBreakOnHeavyStunPct => {
+        ModKey::ArmourBreakOnHeavyStunPct | ModKey::SandDiskArmourBreak => {
             conds.extend([
                 C::EnemyMagic,
                 C::EnemyRare,
@@ -354,6 +354,13 @@ fn record_effect_key(
             if req == TagMask::ES || req == TagMask::NONE {
                 vars.insert(V::SecondsSinceEsRechargeStart);
             }
+        }
+        ModKey::ArchonOnIgniteChance => {
+            conds.insert(C::ArchonActive);
+            vars.insert(V::SecondsSinceArchonLost);
+        }
+        ModKey::Flag(FlagId::ChillingGroundOnFreeze) => {
+            conds.insert(C::EnemyOnChilledGround);
         }
         ModKey::Flag(FlagId::RunicInflux) => {
             vars.insert(V::SecondsSinceRunicInflux);
@@ -499,6 +506,10 @@ impl StageOutputs {
             && player.mult(ModKey::BuffEffect, TagMask::SHAPESHIFT) > 0.
         {
             conds.insert(C::Sprinting);
+        }
+        if self.skill_use.contains_key("archon_duration_seconds") {
+            conds.insert(C::ArchonActive);
+            vars.insert(V::SecondsSinceArchonLost);
         }
         if let Some(action) = self.resolved.action {
             action.relevant_inputs(&mut conds, &mut vars);

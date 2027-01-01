@@ -5782,4 +5782,55 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
         .metrics[&pobr_core::MetricId::MinionDps],
         100.,
     );
+
+    // Wave 4: cross-flask recovery (`life_mana_flasks_restore_mana_life`), global free charm
+    // chance (`charms_%_chance_on_use_to_use_another_charm_without_consuming_charges`), and
+    // `enemies_blinded_by_you_cannot_inflict_damaging_ailments`.
+    let life_id = "Metadata/Items/Flasks/FourFlaskLife7";
+    let mana_id = "Metadata/Items/Flasks/FourFlaskMana7";
+    let charm_id = "Metadata/Items/Flasks/FourCharm1";
+    let mut flask_b = BuildSpec {
+        equipped_bases: vec![
+            (SlotKind::Flask, life_id.into()),
+            (SlotKind::Flask, mana_id.into()),
+            (SlotKind::Charm, charm_id.into()),
+        ],
+        ..Default::default()
+    };
+    let r_fbase = checked(eval_pack(&pack, flask_b.clone(), &[MaxLife]));
+    assert!(r_fbase.flasks[0].life > 0. && r_fbase.flasks[0].mana == 0.);
+    assert!(r_fbase.flasks[1].mana > 0. && r_fbase.flasks[1].life == 0.);
+    flask_b.packets.push(passive_pkt(
+        "wave4_flask_charm",
+        &[
+            ("life_mana_flasks_restore_mana_life", 1.),
+            (
+                "charms_%_chance_on_use_to_use_another_charm_without_consuming_charges",
+                15.,
+            ),
+            (
+                "enemies_blinded_by_you_cannot_inflict_damaging_ailments",
+                1.,
+            ),
+        ],
+    ));
+    let r_cross = checked(eval_pack(&pack, flask_b.clone(), &[MaxLife]));
+    approx(r_cross.flasks[0].mana, r_fbase.flasks[0].life);
+    approx(r_cross.flasks[1].life, r_fbase.flasks[1].mana);
+    approx(r_cross.flasks[2].on_use["free_charm_chance_pct"], 15.);
+    assert!(
+        r_cross
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyBlinded)
+    );
+    assert!(
+        !r_cross
+            .skill_use
+            .contains_key("blinded_enemies_no_damaging_ailments")
+    );
+    activate(&mut flask_b, ConditionKey::EnemyBlinded);
+    approx(
+        checked(eval_pack(&pack, flask_b, &[MaxLife])).skill_use["blinded_enemies_no_damaging_ailments"],
+        1.,
+    );
 }

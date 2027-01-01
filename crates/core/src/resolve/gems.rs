@@ -47,24 +47,34 @@ pub(super) fn infusion_part(
         .collect();
     let mut use_tag = None;
     for part in parts(pack, owner) {
-        let Some(role) = part.set_id.trim_suffix("Player").strip_prefix(prefix) else {
-            continue;
-        };
-        let Some(name) = role
-            .strip_suffix("Infusion")
-            .or_else(|| role.split_once("Infused").map(|p| p.0))
-        else {
-            continue;
-        };
-        let Some(dt) = crate::rules_damage::ELEMENTS.into_iter().find(|&dt| {
-            if name.is_empty() {
-                declared == [dt]
-            } else {
-                name.eq_ignore_ascii_case(D::NAMES[dt.idx()])
-                    && (declared.is_empty() || declared.contains(&dt))
-            }
-        }) else {
-            continue;
+        let dt = if part.set_id == "EmberFusilladeBeamPlayer"
+            && declared == [D::Lightning]
+            && has_ci(
+                &part.implicit_stats,
+                "is_source_of_chaining_lightning_damage",
+            ) {
+            D::Lightning
+        } else {
+            let Some(role) = part.set_id.trim_suffix("Player").strip_prefix(prefix) else {
+                continue;
+            };
+            let Some(name) = role
+                .strip_suffix("Infusion")
+                .or_else(|| role.split_once("Infused").map(|p| p.0))
+            else {
+                continue;
+            };
+            let Some(dt) = crate::rules_damage::ELEMENTS.into_iter().find(|&dt| {
+                if name.is_empty() {
+                    declared == [dt]
+                } else {
+                    name.eq_ignore_ascii_case(D::NAMES[dt.idx()])
+                        && (declared.is_empty() || declared.contains(&dt))
+                }
+            }) else {
+                continue;
+            };
+            dt
         };
         slots.retain(|s| s.value != 1. || element(&s.stat_id) != Some(dt));
         use_tag.get_or_insert(T::NONE);
