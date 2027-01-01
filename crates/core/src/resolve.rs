@@ -2366,6 +2366,18 @@ impl<'a> ResolveCtx<'a> {
                 );
                 if let Some(pkt) = self.out.packets.get_mut(start) {
                     pkt.provenance.entity_id.clone_from(&base_id);
+                    if let Some(mask) = m.affinity_tags {
+                        pkt.provenance.mod_tags = Some(
+                            pack.affinities
+                                .tags
+                                .iter()
+                                .filter(|&(_, &bit)| mask & bit != 0)
+                                .map(|(name, _)| name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(",")
+                                .into_boxed_str(),
+                        );
+                    }
                 }
             }
         }

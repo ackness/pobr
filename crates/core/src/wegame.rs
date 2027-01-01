@@ -742,6 +742,34 @@ fn jewel_base_name(jewel: &Value) -> String {
     }
 }
 
+fn resolve_unique_jewel_name(
+    pack: &GamePack,
+    zh_cn: Option<&LocalePack>,
+    decoder: &ClipboardDecoder,
+    item: &Value,
+) -> Option<String> {
+    let display = clean_wegame_text(str_field(item, "display_name"));
+    let name = clean_wegame_text(str_field(item, "name"));
+    [display, name].into_iter().find_map(|cand| {
+        let cand = cand.trim();
+        if cand.is_empty() {
+            return None;
+        }
+        if let Some(key) = decoder.canonical_unique_jewel_name(pack, cand) {
+            return Some(key.to_owned());
+        }
+        zh_cn.and_then(|lp| {
+            let mut matches = lp
+                .unique_jewel_names
+                .iter()
+                .filter(|(k, v)| v.as_str() == cand && pack.jewel_limits.contains_key(k.as_str()))
+                .map(|(k, _)| k.as_str());
+            let first = matches.next()?;
+            matches.next().is_none().then(|| first.to_owned())
+        })
+    })
+}
+
 /// Imports a WeGame share JSON bundle (`{ "format": "wegame", "version": 1, ... }`)
 /// directly into a live [`ImportedBuild`] (`BuildSpec` + `ImportSummary`).
 pub fn import_wegame_json(
@@ -935,13 +963,7 @@ pub fn import_wegame_json(
                 }
                 let sub_unique = item_unique(sub);
                 let sub_unique_name = (sub_unique == Some(true))
-                    .then(|| {
-                        let display = clean_wegame_text(str_field(sub, "display_name"));
-                        let name = clean_wegame_text(str_field(sub, "name"));
-                        [display, name]
-                            .into_iter()
-                            .find(|s| !s.is_empty() && pack.jewel_limits.contains_key(s.as_str()))
-                    })
+                    .then(|| resolve_unique_jewel_name(pack, zh_cn, decoder, sub))
                     .flatten();
                 for packet in &mut build.packets[sub_start..] {
                     packet.provenance.unique = sub_unique;
@@ -1298,17 +1320,8 @@ pub fn import_wegame_json(
                 }
             }
         }
-        // shortcut: `pack.jewel_limits` uses English `Words.Text`; Chinese WeGame `display_name`
-        // lookups await localized unique names in `LocalePack` (base-ID / stat-fingerprinted
-        // limits like Timeless/Historic, Grand Spectrum, Prism of Belief, and Voices still apply).
         let jewel_unique_name = (jewel_unique == Some(true))
-            .then(|| {
-                let display = clean_wegame_text(str_field(jewel, "display_name"));
-                let name = clean_wegame_text(str_field(jewel, "name"));
-                [display, name]
-                    .into_iter()
-                    .find(|s| !s.is_empty() && pack.jewel_limits.contains_key(s.as_str()))
-            })
+            .then(|| resolve_unique_jewel_name(pack, zh_cn, decoder, jewel))
             .flatten();
         for packet in &mut *packets {
             packet.provenance.unique = jewel_unique;

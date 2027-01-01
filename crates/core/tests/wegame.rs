@@ -526,6 +526,7 @@ fn wegame_charge_wording_uses_local_flask_rolls_only() {
             "unique_local_flask_consumes_all_charges_on_use_to_grant_bloodwell_for_x_seconds",
             8.,
         ),
+        ("使用时无需充能", "unique_local_flask_uses_no_charges", 1.),
     ] {
         let LineDecode::Resolved(c) = dec.decode_line(line, None, SlotKind::Flask) else {
             panic!("{line}")
@@ -533,10 +534,30 @@ fn wegame_charge_wording_uses_local_flask_rolls_only() {
         assert_eq!(c.stat_ids, [id]);
         common::approx(c.slots[0].value, value);
     }
-    assert!(matches!(
-        dec.decode_line("充能上限提高 40%", None, SlotKind::Armour),
-        LineDecode::Unmatched { .. }
-    ));
+    // Native China CSD now decodes 充能上限 identically to 能量球上限, and placing a local flask
+    // charge stat on Armour still fails closed instead of mutating actor charges.
+    let LineDecode::Resolved(armour_line) =
+        dec.decode_line("充能上限提高 40%", None, SlotKind::Armour)
+    else {
+        panic!("expected native zh-CN local_max_charges_+% decode")
+    };
+    assert_eq!(armour_line.stat_ids, ["local_max_charges_+%"]);
+    let armour_sample = r#"{"format":"wegame","version":1,"role":{"level":90,"class_name":"Knight"},
+    "equipments":[{"inventoryId":"BodyArmour","baseType":"Vile Robe",
+    "explicitMods":["充能上限提高 40%"]}],
+    "talent_tree":{"hashes":[]},"skills":[]}"#;
+    let armour_imp = import_wegame_json(armour_sample, pack, Some(zh), dec).unwrap();
+    let armour_rep = common::eval_pack(pack, armour_imp.build, &[]);
+    assert!(!armour_rep.complete);
+    assert!(
+        armour_rep
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_max_charges_+%"),
+        "{:?}",
+        armour_rep.coverage_gate.unsupported
+    );
 }
 
 #[test]
@@ -2731,4 +2752,190 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
         "mismatched [bad|Kingslayer] link with trailing newline must fail closed: {:?}",
         historic_bad_link.build.import_unsupported
     );
+}
+
+#[test]
+fn rev8_unique_affinity_disambiguation_and_localized_jewel_limits() {
+    let (pack, zh, dec) = &*DATA;
+    assert!(
+        !pack.affinities.unique_mods.is_empty(),
+        "expected rev-8 pack with affinities.unique_mods"
+    );
+    assert!(
+        zh.unique_jewel_names
+            .get("Controlled Metamorphosis")
+            .map(String::as_str)
+            == Some("可控变形"),
+        "expected rev-8 zh-CN unique_jewel_names"
+    );
+    let run_wg = |val: serde_json::Value| {
+        import_wegame_json(&val.to_string(), pack, Some(zh), dec).expect("import wegame")
+    };
+
+    // 1. Untagged unique gloves with +45% Cold Resistance (intentionally above raw unique max to
+    //    verify Catalyst/Sanctified rolls are not hard-rejected) and NO `Cannot be Chilled`
+    //    disambiguate cleanly to `cold | resistance`, while adding `Cannot be Chilled` reintroduces
+    //    the zero-tag 2-stat unique mod and stays fail-closed `ambiguous_affinity_tags`.
+    let cold_choice = *pack
+        .affinities
+        .choices
+        .get("unique_jewel_conquerors_demand_greater_affinity_selection")
+        .and_then(|m| {
+            let cold = *pack.affinities.tags.get("cold")?;
+            m.iter().find_map(|(k, g)| (g.tag == cold).then_some(k))
+        })
+        .expect("cold greater affinity choice");
+    let eval_unique_gloves = |mods: Vec<&str>| {
+        let mut doc = run_wg(serde_json::json!({
+            "format": "wegame",
+            "version": 1,
+            "role": { "level": 90, "class_name": "战士" },
+            "equipments": [{
+                "inventoryId": "Gloves",
+                "baseType": "海灵鳞缀手套",
+                "frameType": 3,
+                "explicitMods": mods
+            }]
+        }));
+        assert_eq!(doc.summary.unmatched_item_lines, 0);
+        doc.build.packets.push(pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId("rev8_unique_affinity_probe".into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot: pobr_core::SlotKind::Jewel,
+                is_local_section: false,
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
+                value: f64::from(cold_choice),
+                is_local: false,
+            }],
+            provenance: Default::default(),
+        });
+        common::eval_pack(pack, doc.build, &[MaxLife, ColdRes])
+    };
+    let clean = eval_unique_gloves(vec!["[Resistances|冰霜抗性] +45%"]);
+    assert!(
+        clean
+            .coverage_gate
+            .unsupported
+            .iter()
+            .all(|u| u.reason != "ambiguous_affinity_tags"),
+        "expected unique cold res without cannot-be-chilled to disambiguate: {:?}",
+        clean.coverage_gate.unsupported
+    );
+    let colliding = eval_unique_gloves(vec!["[Resistances|冰霜抗性] +35%", "无法被[Chill|冰缓]"]);
+    assert!(!colliding.complete);
+    common::assert_reason(&colliding, "ambiguous_affinity_tags");
+
+    // 1b. Base implicit packets emitted from `pack.mods` (e.g. Charged Dirk's hidden lightning
+    //     conversion implicit with `affinity_tags = 0`) carry exact `mod_tags` instead of
+    //     falling back to the cross-base ambiguous bounds of `local_weapon_implicit_hidden_*`.
+    let lightning_choice = *pack
+        .affinities
+        .choices
+        .get("unique_jewel_conquerors_demand_greater_affinity_selection")
+        .and_then(|m| {
+            let lightning = *pack.affinities.tags.get("lightning")?;
+            m.iter()
+                .find_map(|(k, g)| (g.tag == lightning).then_some(k))
+        })
+        .expect("lightning greater affinity choice");
+    let mut dirk = run_wg(serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "战士" },
+        "equipments": [{
+            "inventoryId": "Weapon",
+            "baseType": "充能短剑",
+            "frameType": 2,
+            "implicitMods": ["使用此[MartialWeapon|武器]施加的[Impale|穿刺]为[ElectrifiedImpale|电化]穿刺"]
+        }]
+    }));
+    dirk.build.packets.push(pobr_core::SourcePacket {
+        instance_id: pobr_core::SourceInstanceId("rev8_dirk_affinity_probe".into()),
+        domain: pobr_core::SourceDomain::Item {
+            slot: pobr_core::SlotKind::Jewel,
+            is_local_section: false,
+        },
+        slots: vec![pobr_core::StatSlot {
+            stat_id: "unique_jewel_conquerors_demand_greater_affinity_selection".into(),
+            value: f64::from(lightning_choice),
+            is_local: false,
+        }],
+        provenance: Default::default(),
+    });
+    let dirk_rep = common::eval_pack(pack, dirk.build, &[MaxLife]);
+    assert!(
+        dirk_rep
+            .coverage_gate
+            .unsupported
+            .iter()
+            .all(|u| u.reason != "ambiguous_affinity_tags"),
+        "expected Charged Dirk hidden base implicit to resolve exact affinity_tags: {:?}",
+        dirk_rep.coverage_gate.unsupported
+    );
+
+    // 2. Chinese WeGame localized unique jewel names (`可控变形` -> `Controlled Metamorphosis`)
+    //    enforce `pack.jewel_limits` both via `decoder` and via direct `zh_cn` fallback.
+    let (slot0, gid0) = pack.jewel_slots[0];
+    let (slot1, gid1) = pack.jewel_slots[1];
+    let dup_cn_jewels = serde_json::json!({
+        "format": "wegame",
+        "version": 1,
+        "role": { "level": 90, "class_name": "战士" },
+        "talent_tree": { "hashes": [gid0, gid1] },
+        "jewel_data": [
+            {
+                "socket_id": format!("PassiveJewel_{slot0}"),
+                "jewel": {
+                    "display_name": "可控变形",
+                    "name": "宝钻",
+                    "rarity": 3,
+                    "mod_descriptions": []
+                }
+            },
+            {
+                "socket_id": format!("PassiveJewel_{slot1}"),
+                "jewel": {
+                    "display_name": "可控变形",
+                    "name": "宝钻",
+                    "rarity": 3,
+                    "mod_descriptions": []
+                }
+            }
+        ]
+    })
+    .to_string();
+    let en_only_dec = pobr_core::ClipboardDecoder::from_pack(pack);
+    for decoder in [dec, &en_only_dec] {
+        let imp = import_wegame_json(&dup_cn_jewels, pack, Some(zh), decoder).unwrap();
+        let rep = common::eval_pack(pack, imp.build, &[MaxLife]);
+        assert!(!rep.complete);
+        common::assert_reason(&rep, "jewel_limit_exceeded");
+    }
+
+    // 3. PoB2 XML / clipboard localized unique jewels also canonicalize through `ClipboardDecoder`.
+    let xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<PathOfBuilding2><Build level="90" className="Warrior"/>
+<Tree activeSpec="1"><Spec nodes="{gid0},{gid1}"><Sockets>
+<Socket nodeId="{gid0}" itemId="1"/><Socket nodeId="{gid1}" itemId="2"/>
+</Sockets></Spec></Tree>
+<Items activeItemSet="1">
+<Item id="1">Rarity: UNIQUE
+可控变形
+Diamond</Item>
+<Item id="2">Rarity: UNIQUE
+受控的蛻變
+Diamond</Item>
+<ItemSet id="1"/>
+</Items></PathOfBuilding2>"#
+    );
+    let tw = common::locale(pobr_core::LocaleCode::ZhTw);
+    let multi_dec = pobr_core::ClipboardDecoder::from_pack_with_locales(pack, &[zh, tw]).unwrap();
+    let code = pobr_core::build_export::encode_pob_xml(&xml).unwrap();
+    let imp_xml = pobr_core::import_build_code(&code, Some(pack), Some(&multi_dec)).unwrap();
+    let rep_xml = common::eval_pack(pack, imp_xml.build, &[MaxLife]);
+    assert!(!rep_xml.complete);
+    common::assert_reason(&rep_xml, "jewel_limit_exceeded");
 }
