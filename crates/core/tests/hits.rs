@@ -14679,6 +14679,86 @@ fn track3_buff_support_atziri_radiance_distance_and_wither() {
 }
 
 #[test]
+fn track3_buff_stats_scrap_heart_hollow_shard_bloodstalker() {
+    let run = |b| pack_eval(b, &[FreezeBuildup, MovementSpeed, MaxLife]);
+
+    // 1. ScrapCollectorPlayer (Lv20: 85% surpassing Scrap Part chance, 4 parts -> 1 Ordnance, +1 max Ordnance -> 4).
+    let scrap = "ScrapCollectorPlayer";
+    let mut b_scrap = fire_spell();
+    b_scrap.active_buffs.push(level_20(scrap));
+    let r_scrap = checked(run(b_scrap));
+    approx(
+        r_scrap.buff_stats[scrap]["scrap_part_remnants_per_detonation"],
+        0.85,
+    );
+    approx(r_scrap.buff_stats[scrap]["scrap_parts_per_ordnance"], 4.0);
+    approx(
+        r_scrap.buff_stats[scrap]["expected_ordnance_per_detonation"],
+        0.85 / 4.0,
+    );
+    approx(r_scrap.buff_stats[scrap]["max_ordnance"], 4.0);
+
+    // 2. HeartOfIcePlayer (Lv20: -20% enemy freeze threshold in presence + aura magnitude scales chill).
+    let heart = "HeartOfIcePlayer";
+    let mut b_heart = BuildSpec {
+        spell_base: Some(spell(&[DamageType::Cold], 100.)),
+        active_buffs: vec![level_20(heart)],
+        ..Default::default()
+    };
+    b_heart.scenario.enemy_ailment_threshold = Some(1000.);
+    b_heart.scenario.enemy_distance = Some(100.);
+    let out_of_presence = checked(run(b_heart.clone()));
+    approx(out_of_presence.metrics[&FreezeBuildup], 100.);
+    b_heart.scenario.enemy_distance = Some(10.);
+    let in_presence = checked(run(b_heart.clone()));
+    // Freeze threshold * 0.8 -> effective buildup / 0.8 = 125.0.
+    approx(in_presence.metrics[&FreezeBuildup], 125.);
+    assert!(in_presence.buff_stats[heart]["main_hand_avg_hit"] > 0.);
+    // Aura effect scales both freeze threshold reduction (-20% * 1.5 = -30% -> 100 / 0.7) and chill magnitude.
+    add_stat(&mut b_heart, "aura_eff", "aura_effect_+%", 50.);
+    let scaled_heart = checked(run(b_heart));
+    approx(scaled_heart.metrics[&FreezeBuildup], 100. / 0.7);
+
+    // 3. HollowFocusPlayer (secondary duration 21s, secondary radius 3.0m, bell_hit_limit 1)
+    //    and ShardScavengerPlayer (duration 3s, secondary duration 7s).
+    let mut b_hs = fire_spell();
+    b_hs.active_buffs.push(level_20("HollowFocusPlayer"));
+    b_hs.active_buffs.push(level_20("ShardScavengerPlayer"));
+    let r_hs = checked(run(b_hs));
+    approx(
+        r_hs.buff_stats["HollowFocusPlayer"]["secondary_duration_seconds"],
+        21.0,
+    );
+    approx(
+        r_hs.buff_stats["HollowFocusPlayer"]["secondary_radius_m"],
+        3.0,
+    );
+    approx(r_hs.buff_stats["HollowFocusPlayer"]["bell_hit_limit"], 1.0);
+    approx(
+        r_hs.buff_stats["ShardScavengerPlayer"]["secondary_duration_seconds"],
+        6.05,
+    );
+
+    // 4. BloodstalkerPlayer: unscalable 5.0m radius, stealth MS reported locally without changing
+    //    unconditional player MovementSpeed, prey kill 15% max life recovery, cooldown reset flag.
+    let base_ms = checked(run(fire_spell())).metrics[&MovementSpeed];
+    let mut b_bs = fire_spell();
+    b_bs.base_life = 2000.;
+    b_bs.active_buffs.push(level_20("BloodstalkerPlayer"));
+    let r_bs = checked(run(b_bs));
+    approx(r_bs.metrics[&MovementSpeed], base_ms);
+    let bs = &r_bs.buff_stats["BloodstalkerPlayer"];
+    approx(bs["unscalable_radius_m"], 5.0);
+    approx(bs["stealth_movement_speed_pct"], 10.0);
+    approx(bs["prey_kill_life_recovery_pct"], 15.0);
+    approx(
+        bs["prey_kill_life_recovered"],
+        r_bs.metrics[&MaxLife] * 0.15,
+    );
+    approx(bs["reset_cooldown_from_empty_on_kill"], 1.0);
+}
+
+#[test]
 fn thunderstorm_drenched_scales_freeze_and_shock_and_enforces_enemy_level_limit() {
     use ScenarioVar::SecondsSinceDrenched as Drenched;
     let storm = "ThunderstormPlayer";

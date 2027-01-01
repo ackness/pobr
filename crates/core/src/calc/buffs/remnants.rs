@@ -89,6 +89,7 @@ pub(super) struct Remnants {
     flames: [f64; 3],
     grim_stored_pct: f64,
     grim_max_stored: f64,
+    ordnance: Option<(f64, f64, f64)>,
     only_flame: Option<usize>,
     events: Vec<(&'static str, f64, Unit)>,
 }
@@ -115,6 +116,20 @@ impl Remnants {
         .map(&mut take);
         let grim_stored_pct = take("grim_remnant_health_stored_in_globe_%");
         let grim_max_stored = take("grim_remnant_max_health_stored");
+        let ordnance = stats
+            .get("x_scrap_parts_become_1_ordnance")
+            .copied()
+            .filter(|&parts| parts > 0.)
+            .and_then(|parts| {
+                let chance = stats.remove(
+                    "surpassing_chance_%_to_gain_x_scrap_part_remnants_on_grenade_or_trap_detonation",
+                )?;
+                stats.remove("x_scrap_parts_become_1_ordnance");
+                let extra_max = stats
+                    .remove("skill_buff_grants_maximum_ordnance_+")
+                    .unwrap_or_default();
+                Some((chance.max(0.), parts, extra_max))
+            });
 
         #[rustfmt::skip]
         let sources = [
@@ -145,6 +160,7 @@ impl Remnants {
             flames,
             grim_stored_pct,
             grim_max_stored,
+            ordnance,
             only_flame: None,
             events,
         }
@@ -241,6 +257,20 @@ impl Remnants {
         }
         if self.grim_max_stored > 0. {
             put("grim_remnant_max_life_stored", self.grim_max_stored);
+        }
+        if let Some((chance_pct, parts_per_ordnance, extra_max)) = self.ordnance {
+            // Surpassing chance overflows >100% into additional Scrap Part remnants; base Ordnance cap is 3.
+            let per_detonation = chance_pct / 100. * (1. + extra / 100.);
+            put("scrap_part_remnants_per_detonation", per_detonation);
+            put("scrap_parts_per_ordnance", parts_per_ordnance);
+            put(
+                "expected_ordnance_per_detonation",
+                per_detonation / parts_per_ordnance,
+            );
+            put("max_ordnance", 3. + extra_max);
+            if extra_max != 0. {
+                put("extra_max_ordnance", extra_max);
+            }
         }
         survival.mana_remnant_gain += mana * amount;
         let flame = |i| self.only_flame.is_none_or(|colour| colour == i) && self.flames[i] > 0.;

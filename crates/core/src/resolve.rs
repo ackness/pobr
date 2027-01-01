@@ -141,6 +141,7 @@ const DIRECT_BUFF_STATS: &str = concat!(
     "scavenged_plating_thorns_minimum_physical_damage|scavenged_plating_thorns_maximum_physical_damage|",
     "skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final|",
     "skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final|",
+    "enemies_in_presence_freeze_threshold_+%_final|",
     "skill_base_rage_effect_+%_to_apply|ceaseless_rage_base_rage_regeneration_per_minute|",
     "skill_base_life_loss_%_per_minute_per_rage_while_not_losing_rage_to_apply|",
     "skill_base_ghost_dance_grants_%_evasion_as_es_regeneration_per_minute_if_have_lost_ghost_dance_shroud_recently|",
@@ -4284,6 +4285,9 @@ impl<'a> ResolveCtx<'a> {
                 }
             }
             let mut local = bonus.local;
+            if is_aura && all_stats.remove("skill_chill_magnitude_is_aura_magnitude") == Some(1.) {
+                local.add_aura_chill_effect(buff_pct - 100.);
+            }
             if BuffInput::is_offering(&ss.effect_id) {
                 local.offering_effect_pct = buff_pct;
             }

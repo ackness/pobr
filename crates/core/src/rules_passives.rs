@@ -776,6 +776,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
     reg_tagged(reg, T::Enemy, &[
         ("skill_overwhelming_pressure_aura_enemy_ailment_threshold_+%_final", K::EnemyThreshold, MORE, TM::AILMENT, C::EnemyInPresence),
         ("skill_overwhelming_pressure_aura_enemy_stun_threshold_+%_final", K::EnemyThreshold, MORE, TM::STUN, C::EnemyInPresence),
+        ("enemies_in_presence_freeze_threshold_+%_final", K::EnemyThreshold, MORE, TM::FREEZE, C::EnemyInPresence),
         ("ignites_apply_fire_resistance_+", K::EnemyResist, PERCENT, TM::FIRE, C::EnemyIgnitedByYou),
         ("pinned_enemies_have_damage_+%", K::Damage, INC, TM::NONE, C::EnemyPinnedByYou),
         ("extra_damage_taken_from_crit_+%_while_totem_active", K::CritMult, INC, TM::NONE, C::TotemActive),

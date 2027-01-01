@@ -80,6 +80,24 @@ impl LocalBonuses {
         self.count += n;
     }
 
+    pub(crate) fn add_aura_chill_effect(&mut self, pct: f64) {
+        if pct != 0. {
+            self.mods.add(
+                TargetSel::Player,
+                K::AilmentEffect,
+                super::mod_store::ModEntry {
+                    skill_only: true,
+                    mode: crate::AggMode::Inc,
+                    val: pct,
+                    req: TagMask::CHILL,
+                    exc: TagMask::NONE,
+                    tags: Vec::new(),
+                },
+            );
+        }
+        self.count += 1;
+    }
+
     pub(super) fn can_overflowing_chalice(&self, set: &SkillStatSetRecord) -> bool {
         self.has_cooldown
             && !has_ci(&set.skill_types, "Triggered")
@@ -233,6 +251,8 @@ pub(crate) struct BuffInput {
     demon_cap: Option<f64>,
     cooldown_after_form: bool,
     radius: Option<f64>,
+    secondary_radius: Option<f64>,
+    unscalable_radius: Option<f64>,
     area_per_stage: f64,
     knockback_per_stage: f64,
     innate_knockback: bool,
@@ -241,6 +261,8 @@ pub(crate) struct BuffInput {
     manual_use: bool,
     costs: Option<super::skill::SkillCosts>,
     duration: Option<f64>,
+    secondary_duration: Option<f64>,
+    prey_kill_life_recovery_pct: Option<f64>,
     cooldown_ms: Option<f64>,
     repeat_ms: [Option<f64>; 2],
     cycle: Option<Cycle>,
@@ -399,6 +421,33 @@ impl BuffInput {
             .remove("base_skill_effect_duration")
             .or_else(|| stats.remove("skill_buff_grants_jagged_edge_base_buff_duration_ms"))
             .filter(|&ms| ms > 0.);
+        let secondary_duration = stats
+            .remove("base_secondary_skill_effect_duration")
+            .filter(|&ms| ms > 0.);
+        let secondary_radius = stats
+            .remove("active_skill_base_secondary_area_of_effect_radius")
+            .filter(|&r| r > 0.);
+        let unscalable_radius = stats
+            .remove("active_skill_unscalable_area_of_effect_radius")
+            .filter(|&r| r > 0.);
+        if let Some(hits) = stats.remove("bell_hit_limit").filter(|&v| v > 0.) {
+            local.details.push(("bell_hit_limit", hits));
+        }
+        if has_ci(&set.skill_types, "GrantsStealth")
+            && let Some(ms) = stats.remove("base_skill_buff_movement_speed_+%_to_apply")
+        {
+            local.details.push(("stealth_movement_speed_pct", ms));
+        }
+        let prey_kill_life_recovery_pct = stats
+            .remove("bloodstalker_%_maximum_life_recovered_on_marked_kill")
+            .filter(|&v| v > 0.);
+        if stats.remove("skill_reset_a_cooldown_charge_only_from_empty_on_kill_with_any_skill")
+            == Some(1.)
+        {
+            local
+                .details
+                .push(("reset_cooldown_from_empty_on_kill", 1.));
+        }
         let repeat_ms = [
             stats.remove("base_cooldown_modifiable_repeat_interval_ms"),
             stats.remove("base_secondary_cooldown_modifiable_repeat_interval_ms"),
@@ -471,6 +520,8 @@ impl BuffInput {
             demon_cap: None,
             cooldown_after_form,
             radius,
+            secondary_radius,
+            unscalable_radius,
             area_per_stage: stat("wind_dancer_area_of_effect_+%_final_per_stage")
                 .unwrap_or_default(),
             knockback_per_stage: stat("wind_dancer_knockback_+%_final_per_stage")
@@ -482,6 +533,8 @@ impl BuffInput {
             local,
             costs,
             duration,
+            secondary_duration,
+            prey_kill_life_recovery_pct,
             cooldown_ms,
             repeat_ms,
             cycle,
@@ -1100,7 +1153,10 @@ impl BuffInput {
                 p.mult(K::KnockbackDistance, tags) * (100. + stages * self.knockback_per_stage),
             );
         }
-        if self.radius.is_some() || l.mods.contains(K::AreaOfEffect) {
+        if self.radius.is_some()
+            || self.secondary_radius.is_some()
+            || l.mods.contains(K::AreaOfEffect)
+        {
             let area = if matches!(self.spell, Some(spell::Grant::Tempest(_))) {
                 1.
             } else {
@@ -1110,6 +1166,12 @@ impl BuffInput {
             if let Some(base) = self.radius {
                 put("radius_m", super::area_radius(base, area));
             }
+            if let Some(base) = self.secondary_radius {
+                put("secondary_radius_m", super::area_radius(base, area));
+            }
+        }
+        if let Some(base) = self.unscalable_radius {
+            put("unscalable_radius_m", base / 10.0);
         }
         let duration = p.duration_mult(tags);
         if l.ally_guard > 0. {
@@ -1124,6 +1186,7 @@ impl BuffInput {
         if infinite_curse {
             put("infinite_duration", 1.);
         } else if self.duration.is_some()
+            || self.secondary_duration.is_some()
             || l.mods.contains(K::SkillDuration)
             || l.arcane_surge_ms.is_some()
             || self.has_active_overflowing_chalice(p)
@@ -1133,6 +1196,9 @@ impl BuffInput {
                 let s = ms * duration / 1000.0;
                 curse_duration_s = Some(s);
                 put("duration_seconds", s);
+            }
+            if let Some(ms) = self.secondary_duration {
+                put("secondary_duration_seconds", ms * duration / 1000.0);
             }
         }
         if let Some(seconds) = self.arcane_surge_seconds(mods, snap) {
@@ -1191,6 +1257,10 @@ impl BuffInput {
                 "blood_harvest_active",
                 f64::from(snap.has_cond(crate::ConditionKey::BloodHarvest)),
             );
+        }
+        if let Some(pct) = self.prey_kill_life_recovery_pct {
+            put("prey_kill_life_recovery_pct", pct);
+            put("prey_kill_life_recovered", snap.max_life * pct / 100.);
         }
         if let Some((more_spell, linger_s)) = self.local.mysticism {
             put("mysticism_more_spell_damage_pct", more_spell);
