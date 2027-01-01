@@ -418,6 +418,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage", K::WitherThresholdChance, PERCENT, TM::NONE),
         ("armour_break_for_%_of_poison_damage_over_poison_duration", K::CorrosionArmourBreakPct, PERCENT, TM::NONE),
         ("support_concentrated_effect_skill_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::NONE),
+        ("support_zerphis_legacy_area_of_effect_+%", K::AreaOfEffect, INC, TM::NONE),
+        ("support_zerphis_legacy_damage_+%_final", K::Damage, MORE, TM::NONE),
         ("support_fork_forked_projectile_damage_+%_final", K::Projectile(P::AfterFork), MORE, TM::NONE),
         ("support_pierce_projectile_damage_+%_final_if_pierced_enemy", K::Projectile(P::AfterPierce), MORE, TM::NONE),
         ("support_chain_hit_damage_+%_final_after_chaining", K::Projectile(P::AfterChain), MORE, TM::NONE),

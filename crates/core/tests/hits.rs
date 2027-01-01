@@ -14759,6 +14759,142 @@ fn track3_buff_stats_scrap_heart_hollow_shard_bloodstalker() {
 }
 
 #[test]
+fn track3_unmapped_combat_rules_details_and_exclusions() {
+    let run = |b| {
+        pack_eval(
+            b,
+            &[
+                MainHandAvgHit,
+                AreaOfEffect,
+                FreezeBuildup,
+                ProjectileCount,
+                MinionDps,
+                BlindChance,
+            ],
+        )
+    };
+
+    // 1. Grenade fuse duration & double-explode chance (capped at 100%) on OilGrenadePlayer,
+    //    plus oil exposure/slow details and complex_mechanic classification for crossbow barrage.
+    let mut oil = skill("OilGrenadePlayer", 20);
+    oil.weapons = vec![weapon(WeaponMain, 100., 100.)];
+    oil.equipped_bases
+        .push((WeaponMain, "Makeshift Crossbow".into()));
+    add_stat(&mut oil, "fuse", "grenade_fuse_duration_+%", -25.);
+    add_stat(
+        &mut oil,
+        "double",
+        "grenade_skill_%_chance_to_explode_twice",
+        50.,
+    );
+    let r_oil = run(oil.clone());
+    approx(r_oil.skill_use["detonation_time_seconds"], 1.6 * 0.75);
+    approx(r_oil.skill_use["rearm_chance_pct"], 50.0);
+    approx(r_oil.skill_use["expected_rearms"], 0.5);
+    approx(r_oil.skill_use["oil_exposure_pct"], 30.0);
+    approx(r_oil.skill_use["oil_slow_pct"], -40.0);
+    // All crossbow barrage stats route to excluded (complex_mechanic), zero unmapped_stat_id.
+    assert!(
+        !r_oil
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unmapped_stat_id"),
+        "unexpected unmapped stats on OilGrenadePlayer: {:?}",
+        r_oil.coverage_gate.unsupported
+    );
+    assert_rejected_stat(&r_oil, "complex_mechanic", "projectiles_crossbow_barrage");
+
+    // 2. Zerphi's Legacy (`allowed: [Attack, Warcry]`): +50% AoE and +50% more Damage execute
+    //    on an eligible Attack skill while cross-skill life->glory is excluded.
+    let mut z_base = with_sword(skill("SunderPlayer", 20));
+    let base_sunder = checked(run(z_base.clone()));
+    link_main_support(&mut z_base, "SupportZerphisLegacyPlayer");
+    let r_z = run(z_base);
+    approx(
+        r_z.metrics[&MainHandAvgHit],
+        base_sunder.metrics[&MainHandAvgHit] * 1.5,
+    );
+    approx(
+        r_z.metrics[&AreaOfEffect],
+        base_sunder.metrics[&AreaOfEffect] + 50.,
+    );
+    assert_rejected_stat(
+        &r_z,
+        "complex_mechanic",
+        "active_skill_generates_%_of_life_spent_as_glory",
+    );
+
+    // 3. Ballista damage applies to ballista totems (`TotemsAreBallistae`) and not to non-ballista skills.
+    let base_arc = checked(run(skill("ArcPlayer", 20)));
+    let mut bal = common::physical(100.);
+    bal.active_skill_types = vec!["Attack".into(), "Totem".into(), "TotemsAreBallistae".into()];
+    approx(checked(run(bal.clone())).metrics[&MainHandAvgHit], 100.);
+    add_stat(&mut bal, "bal_dmg", "ballista_damage_+%", 100.);
+    approx(checked(run(bal)).metrics[&MainHandAvgHit], 200.);
+    let mut arc_bal = skill("ArcPlayer", 20);
+    add_stat(&mut arc_bal, "bal_dmg", "ballista_damage_+%", 100.);
+    approx(
+        checked(run(arc_bal)).metrics[&MainHandAvgHit],
+        base_arc.metrics[&MainHandAvgHit],
+    );
+
+    // 4. Dagger & Merging double-projectile chance scale expected ProjectileCount on eligible skills only.
+    let mut frag = skill("FragmentationRoundsPlayer", 20);
+    frag.weapons = vec![weapon(WeaponMain, 100., 100.)];
+    frag.equipped_bases
+        .push((WeaponMain, "Makeshift Crossbow".into()));
+    let frag_base = run(frag.clone()).metrics[&ProjectileCount];
+    add_stat(
+        &mut frag,
+        "merge_dbl",
+        "merging_skills_%_chance_to_fire_doubled_amount_of_projectiles",
+        25.,
+    );
+    approx(run(frag).metrics[&ProjectileCount], frag_base * 1.25);
+
+    // 5. Empowered attack freeze buildup + Warcry blind + Companion Onslaught while shapeshifted.
+    let mut emp = common::physical(100.);
+    add_stat(
+        &mut emp,
+        "emp_frz",
+        "hit_damage_freeze_multiplier_+%_with_empowered_attacks",
+        40.,
+    );
+    approx(checked(run(emp.clone())).metrics[&FreezeBuildup], 100.);
+    activate(&mut emp, ConditionKey::EmpoweredAttack);
+    approx(checked(run(emp)).metrics[&FreezeBuildup], 140.);
+
+    let mut cry = fire_spell();
+    cry.active_skill_types = vec!["Warcry".into(), "Spell".into(), "Hit".into()];
+    add_stat(&mut cry, "wc_blind", "warcries_inflict_blind", 1.);
+    let r_cry = checked(run(cry));
+    approx(r_cry.metrics[&BlindChance], 1.0);
+
+    let mut comp = BuildSpec {
+        minion: Some(pobr_core::MinionSpec {
+            base_damage: 100.,
+            base_aps: 1.,
+            base_crit_pct: 0.,
+            skill_types: vec!["Attack".into(), "Companion".into()],
+            ..Default::default()
+        }),
+        ..fire_spell()
+    };
+    add_stat(
+        &mut comp,
+        "comp_ons",
+        "companions_in_presence_have_onslaught_while_you_are_shapeshifted",
+        1.,
+    );
+    approx(checked(run(comp.clone())).metrics[&MinionDps], 100.);
+    activate(&mut comp, ConditionKey::CompanionInPresence);
+    approx(checked(run(comp.clone())).metrics[&MinionDps], 100.);
+    activate(&mut comp, ConditionKey::Shapeshifted);
+    approx(checked(run(comp)).metrics[&MinionDps], 120.);
+}
+
+#[test]
 fn thunderstorm_drenched_scales_freeze_and_shock_and_enforces_enemy_level_limit() {
     use ScenarioVar::SecondsSinceDrenched as Drenched;
     let storm = "ThunderstormPlayer";

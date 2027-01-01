@@ -2075,6 +2075,8 @@ pub(super) fn skill_types_to_mask(types: &[String]) -> TagMask {
             "Minion" => TM::MINION,
             "Offering" => TM::OFFERING,
             "Totem" | "SummonsTotem" | "UsedByTotem" => TM::TOTEM,
+            "TotemsAreBallistae" => TM::BALLISTA,
+            "Merging" => TM::MERGING,
             "Trap" | "ThrowsTrap" | "TriggeredByTrap" => TM::TRAP,
             "Hazard" => TM::HAZARD,
             "Grenade" => TM::GRENADE,

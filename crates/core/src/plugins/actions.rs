@@ -100,6 +100,29 @@ pub(crate) fn detail(
         "ball_lightning_infused_burning_ground_interval_ms" if infused && value > 0. => {
             ("infused_ignited_ground_interval_seconds", Milliseconds)
         }
+        "skill_base_oil_exposure_-_to_total_elemental_resistance" => {
+            ("oil_exposure_pct", PercentPoints)
+        }
+        "skill_base_oil_movement_speed_+%_final_to_apply" => ("oil_slow_pct", PercentPoints),
+        "blazing_cluster_subsequent_targeting_radius" => {
+            ("subsequent_targeting_radius_m", Decimetres)
+        }
+        "blazing_cluster_delay_between_projectiles_ms" => {
+            ("projectile_volley_delay_seconds", Milliseconds)
+        }
+        "ice_nova_number_of_frost_bolts_to_cast_on" => ("frostbolt_targets_per_cast", Flat),
+        "base_knockback_distance" => ("base_knockback_distance_m", Decimetres),
+        "generic_knockback_+%_final_at_max_distance" => {
+            ("knockback_at_max_distance_pct", PercentPoints)
+        }
+        "generic_knockback_+%_final_at_min_distance" => {
+            ("knockback_at_min_distance_pct", PercentPoints)
+        }
+        "leap_slam_always_knockback_within_range" => ("guaranteed_knockback_radius_m", Decimetres),
+        "skill_added_attack_time_by_distance_ms" => {
+            ("max_distance_added_attack_time_seconds", Milliseconds)
+        }
+        "channel_start_duration_as_%_of_use_time" => ("channel_start_use_time_pct", PercentPoints),
         _ => return None,
     })
 }
@@ -461,11 +484,19 @@ impl SkillUse {
                 put(name, unit.normalize(v));
             }
         }
-        if ctx.matches(T::HAZARD, T::NONE) || ctx.matches(T::TRAP, T::NONE) {
+        if ctx.matches(T::HAZARD, T::NONE)
+            || ctx.matches(T::TRAP, T::NONE)
+            || ctx.matches(T::GRENADE, T::NONE)
+        {
             let rearm = p.base(K::RearmChance, ctx).max(0.);
             if rearm > 0. {
-                put("rearm_chance_pct", rearm);
-                put("expected_rearms", rearm / 100.);
+                let chance = if ctx.matches(T::GRENADE, T::NONE) {
+                    rearm.min(100.)
+                } else {
+                    rearm
+                };
+                put("rearm_chance_pct", chance);
+                put("expected_rearms", chance / 100.);
             }
         }
         if let Some(shade) = resolved.shade {

@@ -1677,6 +1677,7 @@ impl<'a> ResolveCtx<'a> {
                             | "active_skill_base_secondary_area_of_effect_radius"
                             | "active_skill_base_tertiary_area_of_effect_radius"
                             | "melee_conditional_step_distance"
+                            | "moving_melee_conditional_step_distance"
                             | "spell_maximum_action_distance_+%"
                             | "attack_maximum_action_distance_+"
                             | crate::calc::ACTION_MOVEMENT
@@ -2484,6 +2485,15 @@ impl<'a> ResolveCtx<'a> {
         }
         // Zero represents a 100% attack only for attacks. A Hit tag on its own
         // says nothing about the source of the damage.
+        if selected_set.is_some_and(|s| has_ci(&s.implicit_stats, "base_skill_is_ballistified"))
+            || out
+                .skill_parent
+                .as_deref()
+                .and_then(|id| pack.primary_skill_set(id))
+                .is_some_and(|p| has_ci(&p.skill_types, "TotemsAreBallistae"))
+        {
+            out.skill_tags |= crate::TagMask::BALLISTA;
+        }
         let no_attack =
             rec.base_multiplier.unwrap_or(0) == 0 && !has_ci(&out.active_skill_types, "Attack");
         if let Some(BaseRange { source, min, max }) = range {

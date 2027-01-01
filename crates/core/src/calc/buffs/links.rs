@@ -1035,7 +1035,7 @@ fn local_mod_player(
                 && !has("Triggered")
                 && value > 0.
         }
-        (K::RearmChance, M::Base) => (has("Hazard") || has("Trap")) && value > 0.,
+        (K::RearmChance, M::Base) => (has("Hazard") || has("Trap") || has("Grenade")) && value > 0.,
         (K::DetonationTime, M::Base | M::Inc | M::More) => {
             has("DetonatesAfterTime")
                 && set.constant("base_skill_detonation_time") > 0.

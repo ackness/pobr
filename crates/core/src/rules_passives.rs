@@ -162,6 +162,9 @@ pub(crate) fn register_passive_and_defence_rules(reg: &mut BindingRegistry) -> R
         ("projectile_ailment_chance_+%", K::AilmentChance, INC, TM::PROJECTILE | TM::AILMENT),
         ("impale_magnitude_+%", K::ImpaleMagnitude, INC, TM::NONE),
         ("trap_arming_duration_+%", K::DetonationTime, INC, TM::TRAP),
+        ("grenade_fuse_duration_+%", K::DetonationTime, INC, TM::GRENADE),
+        ("dagger_skills_%_chance_to_fire_doubled_amount_of_projectiles", K::ExtraProjectiles, INC, TM::DAGGER),
+        ("merging_skills_%_chance_to_fire_doubled_amount_of_projectiles", K::ExtraProjectiles, INC, TM::MERGING),
         ("blind_effect_+%", K::BlindEffect, INC, TM::BLIND),
         ("blind_duration_+%", K::BuffDuration, INC, TM::BLIND),
         ("blind_on_shock_inflicted", K::Flag(F::BlindOnShock), FLAG, TM::NONE),
@@ -617,6 +620,7 @@ fn register_conditions(reg: &mut BindingRegistry) -> Result<(), String> {
         ("pin_stops_enemies", K::Flag(F::EnemyCannotAct), FLAG, TM::NONE, C::EnemyPinned),
         ("armour_from_equipped_boots_+%_final_while_totem_active", K::SlotArmourPct, MORE, TM::BOOTS, C::TotemActive),
         ("pinned_enemies_have_impale_magnitude_on_self_+%", K::ImpaleMagnitude, INC, TM::NONE, C::EnemyPinnedByYou),
+        ("hit_damage_freeze_multiplier_+%_with_empowered_attacks", K::Buildup, INC, TM::FREEZE | TM::ATTACK, C::EmpoweredAttack),
         ("aggravate_bleeding_when_inflicted_vs_enemies_on_jagged_ground_chance_%", K::AggravateBleedChance, PERCENT, TM::BLEED, C::EnemyOnJaggedGround),
         ("pinned_enemies_have_hex_time_does_not_tick", K::Flag(F::InfiniteCurseDuration), FLAG, TM::CURSE, C::EnemyPinnedByYou),
         ("empowered_slam_aftershock_chance_%", K::AftershockChance, PERCENT, TM::SLAM, C::EmpoweredAttack),
@@ -1152,12 +1156,14 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
     let guaranteed = [
         ("modifiers_to_maximum_fire_resistance_apply_to_maximum_cold_and_lightning_resistance", K::ShareMaxResist, TM::FIRE, None),
         ("global_knockback", K::OnHitChance, TM::KNOCKBACK, None),
+        ("global_maim_on_hit", K::OnHitChance, TM::MAIM, None),
         ("global_bleed_on_hit", K::AilmentChance, TM::BLEED, None),
         ("global_poison_on_hit", K::AilmentChance, TM::POISON, None),
         ("apply_exposure_on_hit_while_ruby_emerald_socketed", K::OnHitChance, TM::EXPOSURE, Some(C::HasRubyEmerald)),
         ("apply_debilitate_on_hit_while_emerald_sapphire_socketed", K::OnHitChance, TM::DEBILITATE, Some(C::HasEmeraldSapphire)),
         ("apply_blind_on_hit_while_ruby_sapphire_socketed", K::OnHitChance, TM::BLIND, Some(C::HasRubySapphire)),
         ("blind_on_hit_vs_enemies_on_full_life", K::OnHitChance, TM::BLIND, Some(C::EnemyFullLife)),
+        ("warcries_inflict_blind", K::OnHitChance, TM::WARCRY | TM::BLIND, None),
         ("opening_blows_crush_targets", K::OnHitChance, TM::CRUSH, Some(C::EnemyFullLife)),
         ("knockback_on_crit_with_quarterstaff", K::OnHitChance, TM::ATTACK | TM::QUARTERSTAFF | TM::CRITICAL | TM::KNOCKBACK, None),
         ("physical_spells_inflict_bleed", K::AilmentChance, TM::BLEED | TM::SPELL | TM::PHYS, None),
@@ -1199,6 +1205,35 @@ fn register_grants(reg: &mut BindingRegistry) -> Result<(), String> {
         reg.register_single(id, vec![fixed(key, kind, req, value, tags)])?;
     }
     // Crimson Assault replaces the base duration before duration and speed modifiers.
+    reg.register_single(
+        "companions_in_presence_have_onslaught_while_you_are_shapeshifted",
+        vec![
+            modifier(
+                T::Minion,
+                K::Speed,
+                INC,
+                TM::COMPANION,
+                TM::NONE,
+                ValueExpr::Const(20.),
+                vec![
+                    Tag::Cond(C::CompanionInPresence, false),
+                    Tag::Cond(C::Shapeshifted, false),
+                ],
+            ),
+            modifier(
+                T::Minion,
+                K::MovementSpeed,
+                INC,
+                TM::COMPANION | TM::MOVE,
+                TM::NONE,
+                ValueExpr::Const(10.),
+                vec![
+                    Tag::Cond(C::CompanionInPresence, false),
+                    Tag::Cond(C::Shapeshifted, false),
+                ],
+            ),
+        ],
+    )?;
     reg.register_single(
         "keystone_crimson_assault",
         vec![

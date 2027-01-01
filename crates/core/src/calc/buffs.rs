@@ -1010,10 +1010,16 @@ impl BuffInput {
         self.settle_costs_and_use(p, gate, put);
         let has_rearm = l.mods.contains(K::RearmChance)
             || (tags.matches(TagMask::HAZARD, TagMask::NONE)
-                || tags.matches(TagMask::TRAP, TagMask::NONE))
+                || tags.matches(TagMask::TRAP, TagMask::NONE)
+                || tags.matches(TagMask::GRENADE, TagMask::NONE))
                 && p.base(K::RearmChance, tags) > 0.;
         if has_rearm {
-            let chance = p.base(K::RearmChance, tags).max(0.);
+            let raw = p.base(K::RearmChance, tags).max(0.);
+            let chance = if tags.matches(TagMask::GRENADE, TagMask::NONE) {
+                raw.min(100.)
+            } else {
+                raw
+            };
             put("rearm_chance_pct", chance);
             put("expected_rearms", chance / 100.);
         }

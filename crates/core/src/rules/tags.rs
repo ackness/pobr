@@ -162,6 +162,8 @@ impl TagMask {
     pub const DEFILER: Self = Self::bit(138);
     pub const BOOTS: Self = Self::bit(139);
     pub const GLOVES: Self = Self::bit(140);
+    pub const BALLISTA: Self = Self::bit(141);
+    pub const MERGING: Self = Self::bit(142);
     pub const INDIRECT: Self = Self::PROXY
         .or(Self::TOTEM)
         .or(Self::TRAP)
