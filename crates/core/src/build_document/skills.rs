@@ -342,7 +342,7 @@ impl BuildSpec {
             && !self.meta_links.contains_key(main_id)
             && pack
                 .primary_skill_set(main_id)
-                .is_some_and(crate::SkillStatSetRecord::projects_buff);
+                .is_some_and(crate::resolve::projects_buff);
         let main_is_meta_child = self.is_main_meta_child();
         let targets: Vec<&str> = active_ids
             .iter()
@@ -758,7 +758,7 @@ fn project_main_group<'a>(
         }
         let projects_buff = pack
             .and_then(|p| p.primary_skill_set(id))
-            .is_some_and(crate::SkillStatSetRecord::projects_buff);
+            .is_some_and(crate::resolve::projects_buff);
         if !projects_buff && !is_meta_child {
             skip = Some(id);
         }
@@ -1142,7 +1142,7 @@ fn find_dominated_item_buffs<'a>(
                 });
                 let projects_buff = pack
                     .and_then(|p| p.primary_skill_set(&gem.skill_id))
-                    .is_some_and(crate::SkillStatSetRecord::projects_buff);
+                    .is_some_and(crate::resolve::projects_buff);
                 if !projects_buff && !in_meta_host_group {
                     skip = Some(gem.skill_id.as_str());
                 }

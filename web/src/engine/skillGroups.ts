@@ -64,7 +64,10 @@ function projectsBuff(entry: UiSkillEntry | undefined): boolean {
   if (hasSkillType(types, "Persistent")) {
     return (
       hasSkillType(types, "Buff") &&
-      !["CreatesMinion", "Meta", "Hit", "Attack", "DamageOverTime"].some((t) => hasSkillType(types, t))
+      !hasSkillType(types, "CreatesMinion") &&
+      !hasSkillType(types, "Meta") &&
+      (hasSkillType(types, "Aura") ||
+        !["Hit", "Attack", "DamageOverTime"].some((t) => hasSkillType(types, t)))
     );
   }
   if (

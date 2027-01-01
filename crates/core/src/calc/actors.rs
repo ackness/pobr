@@ -547,6 +547,8 @@ impl<'a> ActorBuildCtx<'a> {
             | ModKey::InfernalLegionRadius
             | ModKey::Armour
             | ModKey::Evasion
+            | ModKey::PhysDamageReduction
+            | ModKey::GainedEnergyShield
                 if minion_scoped =>
             {
                 Some(self.has_minion_target(false, scope.is_src))
@@ -788,7 +790,13 @@ impl<'a> ActorBuildCtx<'a> {
                     && !self.build.has_squire
                     && !self.has_native_target("Minion")
                     && !self.has_native_target("CreatesMinion");
-                if key == ModKey::AilmentEffect && req == TagMask::DAMAGING_AILMENT && no_minion {
+                if (key == ModKey::AilmentEffect && req == TagMask::DAMAGING_AILMENT
+                    || matches!(
+                        key,
+                        ModKey::PhysDamageReduction | ModKey::GainedEnergyShield
+                    ))
+                    && no_minion
+                {
                     return Applicability::Inactive("no_active_minion");
                 }
                 if key == ModKey::ExtraProjectileChance {
@@ -1123,7 +1131,9 @@ impl<'a> ActorBuildCtx<'a> {
             ModKey::CorpseRetention => {
                 matches!(self.action, Some(Action::Cores(_) | Action::Ritual(_)))
             }
-            ModKey::Flag(FlagId::LoseRageAtMaximum) => !scope.is_src && v0 == 1.,
+            ModKey::Flag(FlagId::LoseRageAtMaximum | FlagId::WarcryInflictsBlind) => {
+                !scope.is_src && v0 == 1.
+            }
             ModKey::Charge(crate::rules::Charge::RandomOnMaxRage) => !scope.is_src && v0 > 0.,
             ModKey::RageRetention => self.has_mod(
                 ModKey::UseThreshold,

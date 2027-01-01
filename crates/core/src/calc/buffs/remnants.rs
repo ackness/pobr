@@ -209,11 +209,10 @@ impl Remnants {
                 },
             );
         }
-        put(
-            "duplicate_pickup_chance_pct",
-            p.base(K::DuplicateRemnantPickupChance, tags)
-                .clamp(0.0, 100.0),
-        );
+        let dup = p
+            .base(K::DuplicateRemnantPickupChance, tags)
+            .clamp(0.0, 100.0);
+        put("duplicate_pickup_chance_pct", dup);
         // The whole effect is delayed *after* pickup, including the base amount.
         // A derived recent pickup must not pay out a different remnant's reward.
         let valid = |var| {
@@ -259,13 +258,15 @@ impl Remnants {
             put("grim_remnant_max_life_stored", self.grim_max_stored);
         }
         if let Some((chance_pct, parts_per_ordnance, extra_max)) = self.ordnance {
-            // Surpassing chance overflows >100% into additional Scrap Part remnants; base Ordnance cap is 3.
+            // Surpassing chance overflows >100% into additional Scrap Part remnants;
+            // duplicate pickup doubles parts granted on collection (base Ordnance cap is 3).
             let per_detonation = chance_pct / 100. * (1. + extra / 100.);
+            let collected_parts = per_detonation * (1. + dup / 100.);
             put("scrap_part_remnants_per_detonation", per_detonation);
             put("scrap_parts_per_ordnance", parts_per_ordnance);
             put(
                 "expected_ordnance_per_detonation",
-                per_detonation / parts_per_ordnance,
+                collected_parts / parts_per_ordnance,
             );
             put("max_ordnance", 3. + extra_max);
             if extra_max != 0. {

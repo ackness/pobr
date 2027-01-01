@@ -14582,6 +14582,17 @@ fn snipers_mark_scales_crit_mult_by_mark_effect_and_requires_active_mark() {
             .relevant_conditions
             .contains(&ConditionKey::EnemyUnique)
     );
+    assert!(
+        normal_mark
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyRareOrUnique)
+    );
+    let mut rare_or_unique = b.clone();
+    activate(&mut rare_or_unique, ConditionKey::EnemyRareOrUnique);
+    approx(
+        checked(run(rare_or_unique)).buff_stats[mark]["frenzy_charges_on_mark_activate"],
+        3.9,
+    );
     let mut rare = b.clone();
     activate(&mut rare, ConditionKey::EnemyRare);
     approx(
@@ -14768,11 +14779,12 @@ fn track3_buff_support_atziri_radiance_distance_and_wither() {
 fn track3_buff_stats_scrap_heart_hollow_shard_bloodstalker() {
     let run = |b| pack_eval(b, &[FreezeBuildup, MovementSpeed, MaxLife]);
 
-    // 1. ScrapCollectorPlayer (Lv20: 85% surpassing Scrap Part chance, 4 parts -> 1 Ordnance, +1 max Ordnance -> 4).
+    // 1. ScrapCollectorPlayer (Lv20: 85% surpassing Scrap Part chance, 4 parts -> 1 Ordnance, +1 max Ordnance -> 4;
+    //    duplicate pickup doubles collected parts while preserving physical spawn count).
     let scrap = "ScrapCollectorPlayer";
     let mut b_scrap = fire_spell();
     b_scrap.active_buffs.push(level_20(scrap));
-    let r_scrap = checked(run(b_scrap));
+    let r_scrap = checked(run(b_scrap.clone()));
     approx(
         r_scrap.buff_stats[scrap]["scrap_part_remnants_per_detonation"],
         0.85,
@@ -14783,6 +14795,26 @@ fn track3_buff_stats_scrap_heart_hollow_shard_bloodstalker() {
         0.85 / 4.0,
     );
     approx(r_scrap.buff_stats[scrap]["max_ordnance"], 4.0);
+
+    add_stat(
+        &mut b_scrap,
+        "dup_scrap",
+        "created_remnants_have_%_chance_to_duplicate_pick_up_results",
+        100.,
+    );
+    let r_scrap_dup = checked(run(b_scrap));
+    approx(
+        r_scrap_dup.buff_stats[scrap]["scrap_part_remnants_per_detonation"],
+        0.85,
+    );
+    approx(
+        r_scrap_dup.buff_stats[scrap]["duplicate_pickup_chance_pct"],
+        100.0,
+    );
+    approx(
+        r_scrap_dup.buff_stats[scrap]["expected_ordnance_per_detonation"],
+        0.425,
+    );
 
     // 2. HeartOfIcePlayer (Lv20: -20% enemy freeze threshold in presence + aura magnitude scales chill).
     let heart = "HeartOfIcePlayer";
@@ -14817,6 +14849,19 @@ fn track3_buff_stats_scrap_heart_hollow_shard_bloodstalker() {
     b_heart.active_buff_qualities.push((heart.into(), 20));
     let q20_heart = checked(run(b_heart));
     approx(q20_heart.buff_stats[heart]["chill_effect_mult"], 180.);
+
+    // Selecting HeartOfIcePlayer directly as main skill (alone or alongside active_buffs) projects
+    // a single aura owner with no unmapped stats and no doubled freeze threshold reduction.
+    let mut heart_main = skill(heart, 20);
+    heart_main.scenario.enemy_ailment_threshold = Some(1000.);
+    heart_main.scenario.enemy_distance = Some(10.);
+    let r_heart_main = checked(run(heart_main.clone()));
+    approx(r_heart_main.metrics[&FreezeBuildup], 125.);
+    approx(r_heart_main.buff_stats[heart]["chill_effect_mult"], 100.);
+    heart_main.active_buffs.push(level_20(heart));
+    let r_heart_both = checked(run(heart_main));
+    approx(r_heart_both.metrics[&FreezeBuildup], 125.);
+    approx(r_heart_both.buff_stats[heart]["chill_effect_mult"], 100.);
 
     // 3. HollowFocusPlayer (secondary duration 21s, secondary radius 3.0m, bell_hit_limit 1)
     //    and ShardScavengerPlayer (duration 3s, secondary duration 7s).
@@ -15029,6 +15074,25 @@ fn track3_unmapped_combat_rules_details_and_exclusions() {
     dagger.equipped_bases[0].1 = BASIC_SPEAR.into();
     approx(checked(run(dagger)).metrics[&ProjectileCount], 4.0);
 
+    // Spell holding a Dagger (`SparkPlayer` + `FourDagger1`) MUST ignore dagger double-projectile chance.
+    let mut spark_dagger = skill("SparkPlayer", 20);
+    spark_dagger.weapons = vec![weapon(WeaponMain, 100., 100.)];
+    spark_dagger.equipped_bases.push((
+        WeaponMain,
+        "Metadata/Items/Weapons/OneHandWeapons/Daggers/FourDagger1".into(),
+    ));
+    let spark_base_proj = checked(run(spark_dagger.clone())).metrics[&ProjectileCount];
+    add_stat(
+        &mut spark_dagger,
+        "dagger_dbl_spark",
+        "dagger_skills_%_chance_to_fire_doubled_amount_of_projectiles",
+        50.,
+    );
+    approx(
+        checked(run(spark_dagger)).metrics[&ProjectileCount],
+        spark_base_proj,
+    );
+
     let mut staged = skill("CrushingEarthPlayer", 20);
     set_var(&mut staged, ScenarioVar::ChannelStages, 2.);
     staged.skill_tags |= TagMask::MERGING;
@@ -15061,6 +15125,32 @@ fn track3_unmapped_combat_rules_details_and_exclusions() {
     add_stat(&mut cry, "wc_blind", "warcries_inflict_blind", 1.);
     let r_cry = checked(run(cry));
     approx(r_cry.metrics[&BlindChance], 1.0);
+
+    // Non-hitting projected Warcry (`InfernalCryPlayer`) also inflicts Blind via `warcries_inflict_blind`
+    // (both as main skill and as projected buff), while hit-only blind does not fire without a hit.
+    let mut infernal = skill("InfernalCryPlayer", 20);
+    add_stat(
+        &mut infernal,
+        "hit_blind",
+        "blind_on_hit_vs_enemies_on_full_life",
+        1.,
+    );
+    activate(&mut infernal, ConditionKey::EnemyFullLife);
+    approx(checked(run(infernal.clone())).metrics[&BlindChance], 0.0);
+    add_stat(&mut infernal, "wc_blind", "warcries_inflict_blind", 1.);
+    let r_inf = checked(run(infernal));
+    approx(r_inf.metrics[&BlindChance], 1.0);
+    approx(r_inf.buff_stats["InfernalCryPlayer"]["blind_chance"], 1.0);
+
+    let mut buff_cry = fire_spell();
+    buff_cry.active_buffs.push(level_20("InfernalCryPlayer"));
+    add_stat(&mut buff_cry, "wc_blind", "warcries_inflict_blind", 1.);
+    let r_buff_cry = checked(run(buff_cry));
+    approx(r_buff_cry.metrics[&BlindChance], 0.0);
+    approx(
+        r_buff_cry.buff_stats["InfernalCryPlayer"]["blind_chance"],
+        1.0,
+    );
 
     let mut comp = BuildSpec {
         minion: Some(pobr_core::MinionSpec {

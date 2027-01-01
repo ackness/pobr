@@ -781,7 +781,7 @@ fn projected_buff_main_skill<'a>(build: &'a BuildSpec, pack: &GamePack) -> Optio
         && !build.meta_links.contains_key(main_id)
         && pack
             .primary_skill_set(main_id)
-            .is_some_and(crate::SkillStatSetRecord::projects_buff);
+            .is_some_and(crate::resolve::projects_buff);
     valid.then_some(main_id.as_str())
 }
 
@@ -1495,7 +1495,13 @@ define_metrics!(
     ArmourBreakAmount = 100. * player.armour_break_mult(skill),
     SlowPotency = player.eval(K::SlowPotency, skill, 100.),
     MaimChance = chance(T::MAIM),
-    BlindChance = chance(T::BLIND),
+    BlindChance = if skill.matches(T::WARCRY, T::NONE)
+        && player.flag(crate::FlagId::WarcryInflictsBlind, skill)
+    {
+        1.0
+    } else {
+        chance(T::BLIND)
+    },
     KnockbackChance = on_hit(match out.hits.hands.as_slice() {
         [] => player.chance_on_hit(skill, T::KNOCKBACK),
         hands => {

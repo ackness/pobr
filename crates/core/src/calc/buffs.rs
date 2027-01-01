@@ -582,7 +582,7 @@ impl BuffInput {
                 .as_ref()
                 .is_some_and(marks::Activation::is_sniper)
         {
-            conds.extend([C::EnemyRare, C::EnemyUnique]);
+            conds.extend([C::EnemyRare, C::EnemyUnique, C::EnemyRareOrUnique]);
         }
         if let Some(hit) = &self.hit
             && let Some(var) = hit.relevant_var()
@@ -1074,10 +1074,12 @@ impl BuffInput {
                 .as_ref()
                 .is_some_and(marks::Activation::is_sniper)
             {
-                let count = if snap.has_cond(crate::ConditionKey::EnemyUnique) {
-                    3.
-                } else if snap.has_cond(crate::ConditionKey::EnemyRare) {
+                // Mirror `StatSnapshot::base_cull_threshold`: explicit Rare selects 2,
+                // Unique or generic Rare-or-Unique (WeGame default) selects 3, else 1.
+                let count = if snap.has_cond(crate::ConditionKey::EnemyRare) {
                     2.
+                } else if snap.has_cond(crate::ConditionKey::EnemyRareOrUnique) {
+                    3.
                 } else {
                     1.
                 };
@@ -1109,6 +1111,13 @@ impl BuffInput {
             if warcry_explode > 0. {
                 put("warcry_corpse_explode_pct", warcry_explode);
             }
+            if p.flag(crate::FlagId::WarcryInflictsBlind, tags) {
+                put("blind_chance", 1.0);
+                let blind_eff = 100. * p.mult(K::BlindEffect, tags | TagMask::BLIND);
+                if blind_eff != 100. {
+                    put("blind_effect_mult", blind_eff);
+                }
+            }
         }
     }
 
@@ -1126,12 +1135,19 @@ impl BuffInput {
             .floor()
             .max(0.0);
         if l.mods.contains(K::OnHitChance) {
+            let warcry_blinds = tags.matches(TagMask::WARCRY, TagMask::NONE)
+                && p.flag(crate::FlagId::WarcryInflictsBlind, tags);
             for (name, kind) in [
                 ("maim_chance", TagMask::MAIM),
                 ("blind_chance", TagMask::BLIND),
                 ("knockback_chance", TagMask::KNOCKBACK),
             ] {
-                put(name, p.chance_on_hit(tags, kind));
+                let ch = if kind == TagMask::BLIND && warcry_blinds {
+                    1.0
+                } else {
+                    p.chance_on_hit(tags, kind)
+                };
+                put(name, ch);
             }
         }
         if l.mods.contains(K::BlindEffect) {

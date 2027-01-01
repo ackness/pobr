@@ -3097,8 +3097,8 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
         "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
     );
 
-    // Melee CompanionPack (`WolfPackPlayer`) without a projectile minion must NOT silently succeed:
-    // synthetic build rejects; resolved global passive deactivates with `no_projectile_minion`.
+    // Melee CompanionPack (`WolfPackPlayer`) consumes PDR and extra ES, while rejecting synthetic
+    // projectile chance and deactivating resolved global projectile chance as `no_projectile_minion`.
     let mut wolf_synth = BuildSpec {
         active_buffs: vec![level_20("WolfPackPlayer")],
         ..Default::default()
@@ -3106,13 +3106,26 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     add_passives(
         &mut wolf_synth,
         "wolf_proj",
-        &[(
-            "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
-            140.,
-        )],
+        &[
+            ("minion_additional_physical_damage_reduction_%", 15.),
+            (
+                "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
+                25.,
+            ),
+            (
+                "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
+                140.,
+            ),
+        ],
     );
+    let r_wolf_synth = run(wolf_synth);
+    approx(
+        r_wolf_synth.buff_stats["WolfPackPlayer"]["minion_phys_damage_reduction_pct"],
+        15.,
+    );
+    assert!(r_wolf_synth.buff_stats["WolfPackPlayer"]["minion_max_es"] > 0.);
     assert_rejected_stat(
-        &run(wolf_synth),
+        &r_wolf_synth,
         "unexecuted_mod_key",
         "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
     );
@@ -3125,12 +3138,24 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     add_passives(
         &mut wolf_resolved,
         "wolf_proj",
-        &[(
-            "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
-            140.,
-        )],
+        &[
+            ("minion_additional_physical_damage_reduction_%", 15.),
+            (
+                "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
+                25.,
+            ),
+            (
+                "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
+                140.,
+            ),
+        ],
     );
     let r_wolf = checked(run(wolf_resolved));
+    approx(
+        r_wolf.buff_stats["WolfPackPlayer"]["minion_phys_damage_reduction_pct"],
+        15.,
+    );
+    assert!(r_wolf.buff_stats["WolfPackPlayer"]["minion_max_es"] > 0.);
     assert!(
         r_wolf.coverage_gate.inactive.iter().any(|u| {
             u.stat_id == "minion_chance_to_fire_1_additional_projectile_%_with_rollover"
@@ -3140,11 +3165,15 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
         r_wolf.coverage_gate.inactive
     );
 
-    // Without any active minion on a resolved build, projectile chance deactivates cleanly as `no_active_minion`.
+    // Without any active minion on a resolved build, all three deactivate cleanly as `no_active_minion`
+    // (never silently inflating `modeled_slots`).
     let mut no_minion_resolved = BuildSpec {
         skill_level: Some(level_20("ArcPlayer")),
         ..Default::default()
     };
+    let arc_base_slots = checked(run(no_minion_resolved.clone()))
+        .coverage_gate
+        .modeled_slots;
     add_passives(
         &mut no_minion_resolved,
         "no_m",
@@ -3161,6 +3190,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
         ],
     );
     let no_minion = checked(run(no_minion_resolved));
+    assert_eq!(no_minion.coverage_gate.modeled_slots, arc_base_slots);
     assert!(
         !no_minion
             .skill_use
@@ -3168,12 +3198,19 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     );
     assert!(!no_minion.skill_use.contains_key("minion_max_es"));
     assert!(!no_minion.skill_use.contains_key("minion_extra_projectiles"));
-    assert!(
-        no_minion.coverage_gate.inactive.iter().any(|u| {
-            u.stat_id == "minion_chance_to_fire_1_additional_projectile_%_with_rollover"
-                && u.reason == "no_active_minion"
-        }),
-        "expected no_active_minion inactive entry: {:?}",
-        no_minion.coverage_gate.inactive
-    );
+    for stat in [
+        "minion_additional_physical_damage_reduction_%",
+        "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
+        "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
+    ] {
+        assert!(
+            no_minion
+                .coverage_gate
+                .inactive
+                .iter()
+                .any(|u| u.stat_id == stat && u.reason == "no_active_minion"),
+            "expected no_active_minion inactive entry for {stat}: {:?}",
+            no_minion.coverage_gate.inactive
+        );
+    }
 }

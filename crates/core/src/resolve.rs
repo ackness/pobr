@@ -273,6 +273,14 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || build.scenario.enemy_level.is_some()
 }
 
+/// Persistent Aura buffs that also carry a `Hit` tag (e.g. `HeartOfIcePlayer`) still
+/// project through `active_buffs` so main-skill selection never duplicates or bypasses the aura.
+pub(crate) fn projects_buff(s: &crate::pack::SkillStatSetRecord) -> bool {
+    let has = |tag| has_ci(&s.skill_types, tag);
+    s.projects_buff()
+        || has("Buff") && has("Persistent") && has("Aura") && !has("CreatesMinion") && !has("Meta")
+}
+
 pub(crate) fn is_no_dmg_set(s: Option<&crate::pack::SkillStatSetRecord>) -> bool {
     s.is_some_and(|s| {
         s.projects_buff()
@@ -1020,7 +1028,7 @@ pub(crate) fn resolve_build_with_pack(
         if !ctx.superseded_main_banner {
             if ctx.out.is_main_meta_child() {
                 merge_meta_child_supports(ctx.out, &eid);
-            } else if set.projects_buff() && !ctx.out.is_detached_from_meta() {
+            } else if projects_buff(set) && !ctx.out.is_detached_from_meta() {
                 sync_projected_buff_links(ctx.out, set, &eid, ctx.unsup);
             }
         }
@@ -2574,7 +2582,7 @@ impl<'a> ResolveCtx<'a> {
             let missing = match hand {
                 Some(SlotKind::Shield) if !out.has_shield() => Some(("shield", "missing_shield")),
                 None if has_ci(&out.active_skill_types, "NonWeaponAttack")
-                    && !owner.is_some_and(|s| s.projects_buff()) =>
+                    && !owner.is_some_and(projects_buff) =>
                 {
                     Some((eid, "missing_intrinsic_attack_base"))
                 }
@@ -2630,7 +2638,7 @@ impl<'a> ResolveCtx<'a> {
             {
                 out.is_parry_skill = true;
             }
-            if owner.is_some_and(|s| s.projects_buff()) && !out.is_detached_from_meta() {
+            if owner.is_some_and(projects_buff) && !out.is_detached_from_meta() {
                 out.deals_no_damage = true;
                 if !self.superseded_main_banner {
                     sync_projected_buff(out, eid, rec.level, q);
@@ -4122,7 +4130,7 @@ impl<'a> ResolveCtx<'a> {
             let projected = !self.out.is_detached_from_meta()
                 && !self.superseded_main_banner
                 && self.out.skill_parent.is_none()
-                && (owner.projects_buff() || self.out.meta_links.contains_key(&eff))
+                && (projects_buff(owner) || self.out.meta_links.contains_key(&eff))
                 && self
                     .out
                     .skill_level
