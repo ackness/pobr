@@ -38,10 +38,10 @@
   },
   "domains": {
     "active_skills": {
-      "max_excluded": 15,
-      "max_unsupported": 893,
-      "min_complete": 318,
-      "min_complete_with_output": 274
+      "max_excluded": 16,
+      "max_unsupported": 890,
+      "min_complete": 320,
+      "min_complete_with_output": 276
     },
     "item_mods": {
       "max_excluded": 6,
@@ -51,25 +51,25 @@
       "min_modeled_observable": 2056
     },
     "passives": {
-      "max_excluded": 38,
-      "max_unobserved_on_rigs": 595,
-      "max_unsupported": 420,
-      "min_complete": 4406,
-      "min_modeled_observable": 3190
+      "max_excluded": 39,
+      "max_unobserved_on_rigs": 600,
+      "max_unsupported": 407,
+      "min_complete": 4418,
+      "min_modeled_observable": 3194
     },
     "socket_grants": {
       "max_excluded": 12,
-      "max_unsupported": 126,
-      "min_complete": 403,
+      "max_unsupported": 123,
+      "min_complete": 406,
       "min_modeled_observable": 338
     },
     "supports": {
       "max_excluded": 47,
       "max_host_incompatible_only": 273,
       "max_unobserved_on_rigs": 7,
-      "max_unsupported": 234,
-      "min_complete_on_archetype": 233,
-      "min_modeled_observable": 182
+      "max_unsupported": 229,
+      "min_complete_on_archetype": 238,
+      "min_modeled_observable": 183
     }
   },
   "require_all_invariants": true,
