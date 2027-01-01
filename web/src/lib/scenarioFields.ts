@@ -212,8 +212,8 @@ const enemy = {
 } satisfies Record<string, Labels>;
 
 const variables = {
-  power_charges: ["Power Charges", "暴击球", "暴擊球"],
-  frenzy_charges: ["Frenzy Charges", "狂怒球", "狂怒球"],
+  power_charges: ["Power Charges", "暴击球", "暴擊球", count],
+  frenzy_charges: ["Frenzy Charges", "狂怒球", "狂怒球", count],
   combo: ["Combo before use", "使用前的连击", "使用前的連擊", count],
   channel_stages: ["Stages at release", "释放时的引导阶段数", "釋放時的引導階段數", count],
   channelling_seconds: ["Time channelling this skill (s)", "本次技能已引导时间（秒）", "本次技能已引導時間（秒）", observed],
@@ -296,7 +296,7 @@ const variables = {
     "单段盾墙已承受伤害",
     "單段盾牆已承受傷害",
   ],
-  endurance_charges: ["Endurance Charges", "耐力球", "耐力球"],
+  endurance_charges: ["Endurance Charges", "耐力球", "耐力球", count],
   rage: ["Rage", "怒火层数", "盛怒層數", observed],
   rage_spent_recently: ["Rage spent in the last 4 s", "过去 4 秒内消耗的怒火", "過去 4 秒內消耗的盛怒"],
   demon_flame_stacks: ["Demonflame stacks", "恶魔之焰层数", "惡魔之焰層數", observed],

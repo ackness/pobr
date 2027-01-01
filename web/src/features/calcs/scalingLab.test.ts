@@ -6,6 +6,7 @@ import {
   availableScalingSortMetrics,
   buildScalingProbes,
   inspectSustainedDps,
+  unavailableBadgeKey,
   runScalingLab,
   sortScalingRows,
   VERIFIED_PROBE_STATS,
@@ -325,6 +326,12 @@ describe("scalingLab batched evaluation, capped detection, and trade-offs", () =
 });
 
 describe("inspectSustainedDps trigger-rate honesty and known hit preservation", () => {
+  test("metric badges describe only their own unavailability", () => {
+    expect(unavailableBadgeKey("missing_scenario_input:trigger_rate")).toBe("calcs.metricTriggerMissing");
+    expect(unavailableBadgeKey("invalid_trigger_group")).toBe("calcs.metricTriggerBlocked");
+    expect(unavailableBadgeKey("unresolved_minion")).toBe("calcs.metricUnavailable");
+  });
+
   test("preserves main_hand_avg_hit when combined_dps is unavailable due to missing trigger rate", () => {
     const build = makeActiveBuild();
     const report = makeReport({
@@ -342,12 +349,12 @@ describe("inspectSustainedDps trigger-rate honesty and known hit preservation", 
     expect(state.knownHit).toEqual({ metric: "main_hand_avg_hit", value: 6_250 });
   });
 
-  test("detects blocked trigger status and preserves minion_avg_hit when minion_dps is unavailable", () => {
+  test("preserves known hits when the trigger group or minion is unavailable", () => {
     const build = makeActiveBuild({ active_minion: ["Wolf", 20, 1] });
     const blockedReport = makeReport({
       metrics: { main_hand_avg_hit: 3_100 },
-      unavailable_metrics: { combined_dps: "trigger_inhibited" },
-      trigger_status: "inhibited",
+      unavailable_metrics: { combined_dps: "invalid_trigger_group" },
+      trigger_status: "invalid_group",
     });
     const blockedState = inspectSustainedDps(blockedReport, build);
     expect(blockedState.triggerBlocked).toBe(true);
@@ -366,6 +373,46 @@ describe("inspectSustainedDps trigger-rate honesty and known hit preservation", 
       "minion_dps",
       "minion_avg_hit",
     ]);
+  });
+
+  test("a blocked trigger keeps its measured zero even with a damaging background companion", () => {
+    const build = makeActiveBuild({ has_squire: true });
+    for (const status of ["inhibited", "insufficient_capacity"] as const) {
+      for (const minion_dps of [0, 4000]) {
+        const state = inspectSustainedDps(makeReport({
+          metrics: { combined_dps: 0, main_hand_avg_hit: 800, minion_dps },
+          trigger_status: status, trigger_rates: { ArcPlayer: 0 },
+        }), build);
+        expect(state.dpsUnavailable).toBe(false);
+        expect(state.hero).toBe("combined_dps");
+        expect(state.triggerBlocked).toBe(true);
+        expect(state.triggerMissing).toBe(false);
+        expect(state.activeTriggerRate).toBe(0);
+      }
+    }
+  });
+
+  test("does not substitute another trigger or actor for a missing or idle skill", () => {
+    const build = makeActiveBuild();
+    const idle = inspectSustainedDps(makeReport({
+      metrics: { combined_dps: 0, total_trigger_rate: 7, minion_dps: 900 },
+      trigger_status: "observed", trigger_rates: { ArcPlayer: 0, Other: 7 },
+    }), build);
+    expect(idle.hero).toBe("combined_dps");
+    expect(idle.activeTriggerRate).toBe(0);
+    expect(idle.dpsUnavailable).toBe(false);
+    const missing = inspectSustainedDps(makeReport({
+      metrics: { main_hand_avg_hit: 900, total_trigger_rate: 7, minion_avg_hit: 44 },
+      unavailable_metrics: { main_hand_avg_hit: "non_finite_metric" },
+      trigger_status: "missing", trigger_rates: { Other: 7 },
+    }), build);
+    expect(missing.activeTriggerRate).toBeUndefined();
+    expect(missing.knownHit).toBeUndefined();
+    const blocked = inspectSustainedDps(makeReport({
+      metrics: {}, trigger_status: "insufficient_capacity", trigger_rates: { ArcPlayer: 0 },
+    }), build);
+    expect(blocked.triggerMissing).toBe(false);
+    expect(blocked.triggerBlocked).toBe(true);
   });
 
   test("reads active trigger rate from trigger_rates map when present", () => {

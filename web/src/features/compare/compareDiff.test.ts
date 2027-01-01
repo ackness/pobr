@@ -72,27 +72,39 @@ describe("compareDiff", () => {
   test("returns empty scenario diff for identical or equivalent configs", () => {
     expect(
       diffScenario(
-        {
+        { scenario: {
           enemy_level: 82,
           enemy_resists: [0, 50, 50, 50, 30],
           conditions: ["enemy_shocked", "onslaught"],
-          vars: { power_charges: 3, frenzy_charges: 0 },
+          vars: { power_charges: 3, withered_stacks: 0 },
           projectile: { pierced: 0, chained: 2, forked: false },
-        },
-        {
+        } },
+        { scenario: {
           enemy_level: 82,
           enemy_resists: [0, 50, 50, 50, 30],
           conditions: ["onslaught", "enemy_shocked"],
           vars: { power_charges: 3 },
           projectile: { chained: 2 },
-        },
+        } },
       ),
     ).toEqual([]);
   });
 
+  test("distinguishes charge limits from counts and ignores stale counts under the limit flag", () => {
+    const maximum = { use_max_charges: [false, true, false] as [boolean, boolean, boolean] };
+    const manual = { scenario: { vars: { frenzy_charges: 3 } } };
+    expect(diffScenario({ ...maximum, ...manual }, maximum)).toEqual([]);
+    expect(diffScenario(maximum, manual)).toEqual([
+      { kind: "var", field: "frenzy_charges", current: "maximum", target: 3 },
+    ]);
+    expect(diffScenario({ scenario: { vars: { frenzy_charges: 0 } } }, {})).toEqual([
+      { kind: "var", field: "frenzy_charges", current: 0, target: null },
+    ]);
+  });
+
   test("detects scalar, tuple, mark, charm, projectile, condition, and var differences", () => {
     const rows = diffScenario(
-      {
+      { scenario: {
         enemy_level: 84,
         enemy_resists: [0, 75, 50, 50, 30],
         enemy_exposures: [0, -20, 0, 0, 0],
@@ -102,8 +114,8 @@ describe("compareDiff", () => {
         projectile: { pierced: 2, forked: true },
         conditions: ["onslaught", "enemy_shocked"],
         vars: { power_charges: 4, rage: 0 },
-      },
-      {
+      } },
+      { scenario: {
         enemy_level: 82,
         enemy_resists: [0, 50, 50, 50, 30],
         enemy_distance: 10,
@@ -111,7 +123,7 @@ describe("compareDiff", () => {
         projectile: null,
         conditions: ["onslaught", "enemy_cursed"],
         vars: { power_charges: 3 },
-      },
+      } },
     );
 
     const byKey = new Map(rows.map((r) => [`${r.kind}:${r.field}`, r]));

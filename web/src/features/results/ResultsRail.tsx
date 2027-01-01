@@ -15,7 +15,8 @@ import { enabledActiveGem } from "../../engine/skillGroups";
 import { METRIC_IDS, type MetricId } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { resolveSkillSprite, useArtManifest } from "../../lib/artAtlas";
-import { inspectSustainedDps } from "../calcs/scalingLab";
+import { projectileIssue } from "../scenario/fields";
+import { inspectSustainedDps, unavailableBadgeKey } from "../calcs/scalingLab";
 
 const AILMENTS = ["ignite_dps", "bleed_dps", "poison_dps", "shock_effect"] as const;
 const POOL_COLORS: Partial<Record<MetricId, string>> = {
@@ -189,6 +190,7 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
   const unavailableMetrics = report?.unavailable_metrics ?? {};
   const minionIssue = unavailableMetrics.minion_dps;
   const dpsState = inspectSustainedDps(report, build);
+  const pathIssue = projectileIssue(report);
   const hero = dpsState.hero;
   const heroDest = metricCalcTarget(
     dpsState.dpsUnavailable && dpsState.knownHit ? dpsState.knownHit.metric : hero,
@@ -244,9 +246,6 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
       const color = POOL_COLORS[metric];
       const dest = metricCalcTarget(metric, "rail");
       const unavailReason = unavailableMetrics[metric];
-      const triggerMissingRow = Boolean(
-        unavailReason?.includes("trigger_rate") || (unavailReason && dpsState.triggerMissing),
-      );
       return (
         <div key={metric} className="group flex items-center gap-1.5 min-h-7 text-xs">
           <div className="min-w-0 flex-1 flex items-center gap-1">
@@ -263,7 +262,7 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
           <span className="text-[0.6875rem] font-medium tabular-nums shrink-0">{delta(metric)}</span>
           {unavailReason ? (
             <Badge variant="warning" className="shrink-0">
-              {t(triggerMissingRow ? "calcs.metricTriggerMissing" : "calcs.metricUnavailable")}
+              {t(unavailableBadgeKey(unavailReason))}
             </Badge>
           ) : (
             <button
@@ -407,7 +406,7 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
                       >
                         {t(`metric.${hero}`)}
                       </button>
-                      {dpsState.dpsUnavailable && (
+                      {(dpsState.dpsUnavailable || dpsState.triggerBlocked) && (
                         <Badge variant="warning" className="shrink-0">
                           {t(
                             dpsState.triggerMissing
@@ -450,13 +449,21 @@ export function ResultsRail({ onCollapse }: { onCollapse?: () => void } = {}) {
                     )}
                     {!dpsState.dpsUnavailable && delta(hero, true)}
                   </div>
+                  {pathIssue && (
+                    <a className="block text-xs text-warning underline" href="#/config?field=projectile">{t(pathIssue)}</a>
+                  )}
                   {dpsState.triggerMissing && (
                     <a className="text-xs text-warning underline" href="#/config?field=trigger_rate">
                       {t("results.missingTrigger")}
                     </a>
                   )}
                   {dpsState.triggerBlocked && (
-                    <p className="text-xs text-warning">{t("results.blockedTrigger")}</p>
+                    <p className="text-xs text-warning">{t(dpsState.triggerLabel ?? "results.blockedTrigger")}</p>
+                  )}
+                  {dpsState.activeTriggerRate !== undefined && !dpsState.triggerBlocked && dpsState.triggerLabel && (
+                    <a className="block text-xs text-fg-subtle underline" href="#/config?field=trigger_rate">
+                      {t(dpsState.triggerLabel)} · {dpsState.activeTriggerRate.toFixed(2)}/s
+                    </a>
                   )}
                   {minionIssue && (
                     <p className="text-xs text-warning">

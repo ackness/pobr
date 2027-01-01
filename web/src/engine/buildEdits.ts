@@ -3,7 +3,7 @@ import type { Locale } from "../i18n/types";
 import type { CatalogIndex } from "./catalog";
 import { resolveModifierLines } from "./equipment";
 import { detectModLocale } from "./pobXmlMeta";
-import { applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
+import { CHARGE_VARS, applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
 import { setReward } from "./questRewards";
 import {
   enabledActiveGem,
@@ -371,6 +371,11 @@ export function useBuildEdits(
 
       setLevel: (level: number) => edit((next) => {
         next.level = level;
+      }),
+
+      setChargeMaximum: (key: typeof CHARGE_VARS[number], enabled: boolean) => edit((next) => {
+        (next.use_max_charges ??= [false, false, false])[CHARGE_VARS.indexOf(key)] = enabled;
+        delete next.scenario?.vars?.[key];
       }),
 
       setScenarioVar: (key: string, value?: number) => {

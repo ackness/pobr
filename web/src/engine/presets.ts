@@ -1,3 +1,4 @@
+import { variableIsSet } from "../lib/scenarioFields";
 import type { Locale } from "../i18n/types";
 import type { TranslationKey } from "../i18n";
 import {
@@ -494,14 +495,35 @@ export function setPaperSlotPacket(
 }
 
 export function heroDamageMetric(
-  report?: Pick<EvalReport, "metrics" | "unavailable_metrics"> | null,
+  report?: Pick<EvalReport, "metrics" | "unavailable_metrics" | "trigger_status"> | null,
 ): "combined_dps" | "minion_dps" {
   const metrics = report?.metrics;
-  if (report?.unavailable_metrics?.combined_dps) return "combined_dps";
+  // An idle or blocked player trigger still owns its zero, even with a Squire.
+  if (report?.trigger_status !== undefined || report?.unavailable_metrics?.combined_dps) return "combined_dps";
   if (report?.unavailable_metrics?.minion_dps) return "minion_dps";
   return (metrics?.combined_dps ?? 0) < 1 && (metrics?.minion_dps ?? 0) > 0
     ? "minion_dps"
     : "combined_dps";
+}
+
+// Indexed in the same order as BuildSpec.use_max_charges.
+export const CHARGE_VARS = ["power_charges", "frenzy_charges", "endurance_charges"] as const;
+export type ScenarioSettings = Pick<BuildSpec, "scenario" | "use_max_charges">;
+
+export function withScenarioOf(target: BuildSpec, source: ScenarioSettings): BuildSpec {
+  const { scenario, use_max_charges } = source;
+  return { ...target, ...structuredClone({ scenario, use_max_charges }) };
+}
+
+export function selectedVariables(build: ScenarioSettings) {
+  const selected = new Map<string, number | "maximum">();
+  for (const [key, value] of Object.entries(build.scenario?.vars ?? {})) {
+    if (variableIsSet(key, value)) selected.set(key, value);
+  }
+  CHARGE_VARS.forEach((key, index) => {
+    if (build.use_max_charges?.[index]) selected.set(key, "maximum");
+  });
+  return selected;
 }
 
 export function applyScenarioPatches(
@@ -527,7 +549,7 @@ export function applyScenarioPatches(
       (scenario.vars ??= {})[patch.var] = patch.value;
       if (patch.var === "current_mana") delete scenario.vars.missing_mana_pct;
       if (patch.var === "missing_mana_pct") delete scenario.vars.current_mana;
-      const charge = ["power_charges", "frenzy_charges", "endurance_charges"].indexOf(patch.var);
+      const charge = CHARGE_VARS.findIndex((key) => key === patch.var);
       if (next.use_max_charges && charge >= 0) next.use_max_charges[charge] = false;
     }
   }

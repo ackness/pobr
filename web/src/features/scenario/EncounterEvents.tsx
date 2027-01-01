@@ -7,6 +7,7 @@ import { formatMetricValue } from "../../engine/format";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import { CHARM_EVENTS, type ProjectilePath, type ScenarioPatch } from "../../engine/types";
 import { useI18n } from "../../i18n";
+import { formatProjectile, projectileIssue } from "./fields";
 import { evaluateRows } from "../calcs/fullDps";
 
 const comparisonMetrics = ["main_hand_avg_hit", "hit_dps", "combined_dps"] as const;
@@ -116,7 +117,7 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
     .filter((id) => catalog?.skillById.get(id)?.types?.includes("Mark")));
   if (sc.active_mark) marks.add(sc.active_mark);
   const path = sc.projectile;
-  const invalid = issues?.some((u) => u.reason === "impossible_projectile_path");
+  const issue = projectileIssue(evalReport);
   const shot = (change: ProjectilePath) => updateScenario({ projectile: { ...path, ...change } });
   const showMark = marks.size > 0;
   const showRandomGain =
@@ -213,8 +214,9 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
                 <Switch checked={!!path[field]} onCheckedChange={(active) => shot({ [field]: active })} className="shrink-0" />
               </label>)}
           </div>
-          {invalid && <p role="alert" className="text-warning">{t("shot.invalid")}</p>}
+          {!issue && <p className="text-fg-subtle">{t("scenario.source.explicit")} · {formatProjectile(path, t)}</p>}
         </>}
+        {issue && <p role="alert" className="text-warning">{t(issue)}</p>}
       </section>
     )}
   </>;

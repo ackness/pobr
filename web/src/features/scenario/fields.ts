@@ -1,9 +1,10 @@
+import type { EvalReport, ProjectilePath } from "../../engine/types";
+import type { TranslationKey } from "../../i18n";
+import { CHARGE_VARS } from "../../engine/presets";
 import { SCENARIO_VARS, type ConditionKey } from "../../lib/scenarioFields";
 
 export const COMMON_SCENARIO_VARS = new Set<string>([
-  "power_charges",
-  "frenzy_charges",
-  "endurance_charges",
+  ...CHARGE_VARS,
   "rage",
   "withered_stacks",
   "enemy_shock_effect",
@@ -67,4 +68,20 @@ export function scenarioFieldLabel(field: string) {
   if (field === "random_gain_element") return "var.random_gain_element";
   const key = SCENARIO_VARS.find((id) => id === field);
   return key ? `var.${key}` as const : [...ENEMY_FIELDS, ...ENEMY_DAMAGE].find(([id]) => id === field)?.[1];
+}
+
+export function formatProjectile(path: ProjectilePath | null, t: (key: TranslationKey) => string): string {
+  if (!path) return "—";
+  const parts: string[] = [];
+  if (path.pierced) parts.push(`${t("shot.pierced")}: ${path.pierced}`);
+  if (path.chained) parts.push(`${t("shot.chained")}: ${path.chained}`);
+  if (path.forked) parts.push(t("shot.forked"));
+  if (path.terrain_chain) parts.push(t("shot.terrain_chain"));
+  return parts.length ? parts.join(" · ") : t("shot.first");
+}
+
+export function projectileIssue(report?: EvalReport | null) {
+  const issues = report?.coverage_gate.unsupported;
+  if (issues?.some((issue) => issue.reason === "impossible_projectile_path")) return "shot.invalid";
+  if (issues?.some((issue) => issue.reason === "missing_scenario_input:projectile")) return "shot.missing";
 }

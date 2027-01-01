@@ -1787,7 +1787,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   expect(tabs.a.build.life_reserved_groups).toEqual([]);
   await edit(tabs.a.setScenarioVar, "frenzy_charges", 0);
   expect(tabs.a.build.use_max_charges).toEqual([true, false, true]);
-  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
+  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBe(0);
 });
 
 test("toggling and removing skill groups updates socketed projections, reservations, and main skill selection", async () => {
@@ -1860,6 +1860,39 @@ test("file imports trim build codes, create named builds, and discard superseded
     await expect(importing).rejects.toThrow(en["library.importSuperseded"]);
   });
   expect(tabs.a.notes).toBe("keep");
+});
+
+test("charge selections show the resolved limit and a manual zero disables only that limit", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(1),
+      metrics: { max_frenzy_charges: 5 },
+      relevant_vars: ["frenzy_charges"],
+      scenario_sources: { frenzy_charges: "derived" },
+    }),
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build, use_max_charges: [true, true, false],
+    scenario: { vars: { frenzy_charges: 3 } },
+  });
+  await edit(tabs.a.runEval);
+  const input = () => app.query<HTMLInputElement>(`input[aria-label="${en["var.frenzy_charges"]}"]`)!;
+  expect(input().value).toBe("5");
+  expect(input().closest("label")?.textContent).toContain(en["scenario.source.derived"]);
+  await edit(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input(), "0");
+    input().dispatchEvent(new window.InputEvent("input", { bubbles: true }));
+  });
+  expect(tabs.a.build.use_max_charges).toEqual([true, false, false]);
+  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBe(0);
+  const label = formatMessage("en", "scenario.chargeMaximum", { charge: en["var.frenzy_charges"] });
+  await edit(() => app.query<HTMLElement>(`[aria-label="${label}"]`)!.click());
+  expect(tabs.a.build.use_max_charges).toEqual([true, true, false]);
+  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
+  await edit(tabs.a.undo);
+  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBe(0);
 });
 
 test("optional scenario values keep an explicit zero until cleared", async () => {
@@ -2041,9 +2074,65 @@ test("ScenarioPanel opens enemy details by default and displays auto-derived con
   expect(trinityInput()).not.toBe(initialInput);
 });
 
+test("projectile path notices follow core diagnostics and distinguish the first impact", async () => {
+  await using app = createWorkbench({
+    eval: async (build) => {
+      const path = build.scenario?.projectile;
+      const reason = !path ? "missing_scenario_input:projectile" : path.forked ? "impossible_projectile_path" : "";
+      const report = evaluation(100);
+      if (reason) {
+        report.complete = false;
+        report.coverage_gate.unsupported.push({ instance_id: "scenario", stat_id: "projectile", value: 0, reason });
+      }
+      return report;
+    },
+  });
+  const tabs = await app.render(h("div", null, h(ResultsRail), h(ScenarioPanel)));
+  await edit(tabs.a.setMainSkill, "First");
+  const notice = () => app.container.querySelector('a[href="#/config?field=projectile"]');
+  await edit(tabs.a.runEval);
+  expect(notice()?.textContent).toBe(en["shot.missing"]);
+  await edit(tabs.a.updateScenario, { projectile: {} });
+  await edit(tabs.a.runEval);
+  expect(notice()).toBeNull();
+  expect(app.container.textContent).toContain(en["shot.first"]);
+  await edit(tabs.a.updateScenario, { projectile: { forked: true } });
+  await edit(tabs.a.runEval);
+  expect(notice()?.textContent).toBe(en["shot.invalid"]);
+  expect(app.container.textContent).not.toContain(en["shot.first"]);
+});
+
+test("unrelated unavailable metrics keep their own badge during a missing trigger", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(0), complete: false,
+      metrics: { combined_dps: 0, main_hand_avg_hit: 500, minion_dps: 0, armour: 0 },
+      unavailable_metrics: {
+        combined_dps: "missing_scenario_input:trigger_rate", minion_dps: "unresolved_minion",
+        armour: "non_finite_metric",
+      },
+      trigger_status: "missing",
+    }),
+  });
+  const tabs = await app.render(h("div", null, h(ResultsRail), h(CalcsPanel)));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  const rows = [...app.queryAll("button")].filter((b) => b.textContent?.includes(en["metric.armour"]));
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    expect(row.closest(".group")?.textContent).toContain(en["calcs.metricUnavailable"]);
+  }
+  const minion = [...app.queryAll("button")].find((b) => b.textContent?.includes(en["metric.minion_dps"]));
+  expect(minion?.textContent).toContain(en["calcs.metricUnavailable"]);
+  expect(minion?.textContent).not.toContain(en["metric.main_hand_avg_hit"]);
+});
+
 test("missing trigger DPS is distinct from an observed zero and keeps per-hit damage", async () => {
   await using app = createWorkbench({
-    eval: async (build) => build.scenario?.vars?.trigger_rate === 0 ? evaluation(0) : {
+    eval: async (build) => build.scenario?.vars?.trigger_rate === 0 ? {
+      ...evaluation(0), trigger_status: "observed", trigger_rates: { First: 0 },
+      scenario_sources: { trigger_rate: "explicit" },
+    } : {
       ...evaluation(0), complete: false,
       metrics: { combined_dps: 0, main_hand_avg_hit: 500 },
       unavailable_metrics: { combined_dps: "missing_scenario_input:trigger_rate" },
@@ -2059,7 +2148,10 @@ test("missing trigger DPS is distinct from an observed zero and keeps per-hit da
   await edit(tabs.a.setScenarioVar, "trigger_rate", 0);
   await edit(tabs.a.runEval);
   expect(tabs.a.evalReport?.metrics.combined_dps).toBe(0);
-  expect(app.container.querySelector('a[href="#/config?field=trigger_rate"]')).toBeNull();
+  const rate = app.container.querySelector('a[href="#/config?field=trigger_rate"]');
+  expect(rate?.textContent).toContain(en["results.trigger.observed"]);
+  expect(rate?.textContent).toContain("0.00/s");
+  expect(app.container.textContent).not.toContain(en["results.missingTrigger"]);
 });
 
 test("ScenarioPanel surfaces build-referenced conditions and vars at the top without auto-enabling them", async () => {
@@ -3392,6 +3484,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
       ...tabs.a.build,
       level: 82,
       scenario: { enemy_level: 84, conditions: ["onslaught"] },
+      use_max_charges: [false, true, false],
       radius_jewel_grants: [[4, 840, false, "max_life", 15]],
     });
   });
@@ -3406,6 +3499,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
       ...createBlankBuild("Warrior"),
       level: 95,
       scenario: { enemy_level: 82, conditions: [] },
+      use_max_charges: [true, false, false],
     },
     "Stage 1",
   );
@@ -3423,6 +3517,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
   expect(tabs.a.build.level).toBe(95);
   expect(tabs.a.notes).toBe("Boss swap notes");
   expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.build.use_max_charges).toEqual([false, true, false]);
   expect(tabs.a.vaultItems.some((v) => v.title === "Jewel #4" && v.storedJewel?.grants?.length === 1)).toBe(true);
   expect(tabs.a.vaultItems.some((v) => v.id === "in_1")).toBe(true);
 
@@ -3430,6 +3525,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
   await edit(tabs.a.undo);
   expect(tabs.a.build.level).toBe(82);
   expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.build.use_max_charges).toEqual([false, true, false]);
   expect(tabs.a.vaultItems.some((v) => v.id === "in_1")).toBe(false);
 
   // Saving as a new stage inserts it atomically with scenario preserved.
@@ -3443,6 +3539,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
   expect(tabs.a.activeStageName).toBe("Stage 2");
   expect(tabs.a.build.level).toBe(95);
   expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.build.use_max_charges).toEqual([false, true, false]);
 });
 
 test("contextual 3-layer notes stay untracked in combat undo, duplicate cleanly, and navigate from NotesPanel", async () => {

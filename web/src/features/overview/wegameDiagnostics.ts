@@ -3,12 +3,11 @@ import type { CatalogIndex } from "../../engine/catalog";
 import { decodeEquipment, findItemBase, parseEquipmentText, parseJewelText } from "../../engine/equipment";
 import { formatSocketLabelById } from "../../engine/jewelRadius";
 import { detectModLocale, type ParsedItemMeta, type ParsedSkillGroup } from "../../engine/pobXmlMeta";
-import { assignBasesToPaperSlots, detectEnemyTier, matchesSlotPacket, PAPER_SLOTS, type EnemyTierId, type PaperSlotId } from "../../engine/presets";
+import { assignBasesToPaperSlots, detectEnemyTier, selectedVariables, matchesSlotPacket, PAPER_SLOTS, type EnemyTierId, type PaperSlotId } from "../../engine/presets";
 import { isReward } from "../../engine/questRewards";
 import type { RouteTarget } from "../../engine/routes";
 import type { BuildSpec, EngineAdapter, EvalReport, ImportSummary, LineDecode, MetricId, UnsupportedEntry } from "../../engine/types";
 import type { Locale } from "../../i18n/types";
-import { variableIsSet } from "../../lib/scenarioFields";
 
 export type ReviewProvenance = "verified" | "inferred";
 export type CnModDiagnosisCategory = "translation" | "parsing" | "unsupported_mechanic";
@@ -205,7 +204,7 @@ export function buildWeGameReviewSummary(input: BuildWeGameReviewInput): WeGameR
       enemyTier: detectEnemyTier(sc),
       enemyResists: sc?.enemy_resists ?? [0, 0, 0, 0, 0],
       activeConditions: sc?.conditions ?? [],
-      activeVarCount: Object.entries(sc?.vars ?? {}).filter(([k, v]) => variableIsSet(k, v)).length,
+      activeVarCount: selectedVariables(build).size,
       hasActiveMark: Boolean(sc?.active_mark),
       hasCharmEvent: Boolean(sc?.charm_event),
       configRoute: { route: "config", params: {} },
@@ -532,7 +531,7 @@ function collectAssumptionReasons(def: PanelMetricDef, build: BuildSpec): PanelC
   const reasons: PanelComparisonRow["assumptionReasons"] = [];
   const hasCondsOrVars =
     (sc?.conditions?.length ?? 0) > 0 ||
-    Object.entries(sc?.vars ?? {}).some(([k, v]) => variableIsSet(k, v));
+    selectedVariables(build).size > 0;
   const hasBuffsOrMark = Boolean(sc?.active_mark || sc?.charm_event || build.active_buffs?.length);
 
   if (def.group === "offence") {
@@ -562,7 +561,7 @@ export function compareWeGamePanel(input: {
 
   const activeConditionAndVarCount =
     (build.scenario?.conditions?.length ?? 0) +
-    Object.entries(build.scenario?.vars ?? {}).filter(([k, v]) => variableIsSet(k, v)).length;
+    selectedVariables(build).size;
 
   const rows: PanelComparisonRow[] = [];
   for (const def of PANEL_METRIC_DEFS) {

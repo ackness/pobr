@@ -625,7 +625,10 @@ export function describeStageDelta(prev: BuildStageEntry, next: BuildStageEntry)
   ) {
     return { kind: "characterChanged" };
   }
-  if (jsonChanged(prev.build.scenario ?? {}, next.build.scenario ?? {})) {
+  if (
+    jsonChanged(prev.build.scenario ?? {}, next.build.scenario ?? {}) ||
+    jsonChanged(prev.build.use_max_charges ?? [false, false, false], next.build.use_max_charges ?? [false, false, false])
+  ) {
     return { kind: "scenarioChanged" };
   }
   return { kind: "genericEdit" };

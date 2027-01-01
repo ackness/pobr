@@ -1,8 +1,7 @@
-import { variableIsSet } from "../../lib/scenarioFields";
 import { parseEquipmentText } from "../../engine/equipment";
 import { jewelSocketLabel } from "../../engine/jewelRadius";
 import type { ParsedGemMeta, ParsedItemMeta, ParsedSkillGroup } from "../../engine/pobXmlMeta";
-import { assignBasesToPaperSlots, PAPER_SLOTS, type PaperSlotId } from "../../engine/presets";
+import { assignBasesToPaperSlots, PAPER_SLOTS, selectedVariables, type ScenarioSettings, type PaperSlotId } from "../../engine/presets";
 import type {
   BuildSpec,
   ConditionKey,
@@ -50,7 +49,7 @@ export type ScenarioDiffRow =
   | { kind: "charm"; field: "charm_event"; current: ScenarioSpec["charm_event"] | null; target: ScenarioSpec["charm_event"] | null }
   | { kind: "projectile"; field: "projectile"; current: ProjectilePath | null; target: ProjectilePath | null }
   | { kind: "condition"; field: ConditionKey; current: boolean; target: boolean }
-  | { kind: "var"; field: string; current: number | null; target: number | null };
+  | { kind: "var"; field: string; current: number | "maximum" | null; target: number | "maximum" | null };
 
 const KIND_ORDER: Record<PassiveDiffKind, number> = {
   keystone: 0,
@@ -189,11 +188,11 @@ function projectilesEqual(
 }
 
 export function diffScenario(
-  current: ScenarioSpec | undefined,
-  target: ScenarioSpec | undefined,
+  current: ScenarioSettings,
+  target: ScenarioSettings,
 ): ScenarioDiffRow[] {
-  const cur = current ?? {};
-  const ref = target ?? {};
+  const cur = current.scenario ?? {};
+  const ref = target.scenario ?? {};
   const rows: ScenarioDiffRow[] = [];
 
   for (const field of SCALAR_FIELDS) {
@@ -237,12 +236,12 @@ export function diffScenario(
     }
   }
 
-  const curVars = cur.vars ?? {};
-  const refVars = ref.vars ?? {};
-  const allVars = [...new Set([...Object.keys(curVars), ...Object.keys(refVars)])].sort();
+  const curVars = selectedVariables(current);
+  const refVars = selectedVariables(target);
+  const allVars = [...new Set([...curVars.keys(), ...refVars.keys()])].sort();
   for (const key of allVars) {
-    const a = variableIsSet(key, curVars[key]) ? curVars[key]! : null;
-    const b = variableIsSet(key, refVars[key]) ? refVars[key]! : null;
+    const a = curVars.get(key) ?? null;
+    const b = refVars.get(key) ?? null;
     if (a !== b) rows.push({ kind: "var", field: key, current: a, target: b });
   }
 
@@ -841,7 +840,7 @@ export function diffStageRefresh(
   );
   const skills = diffSkillGroups(incomingStage, currentStage);
   const jewels = diffSocketedJewels(incomingStage, currentStage, options);
-  const scenario = diffScenario(incomingStage.build.scenario, currentStage.build.scenario);
+  const scenario = diffScenario(incomingStage.build, currentStage.build);
 
   return {
     gear,

@@ -222,6 +222,10 @@ describe("workspaceStore history stack", () => {
     expect(describeStageDelta(base, withJewel)).toEqual({ kind: "jewelsChanged" });
     const withAsc = { ...base, ascendancyName: "Lich" };
     expect(describeStageDelta(base, withAsc)).toEqual({ kind: "characterChanged" });
+    const automatic = structuredClone(base);
+    automatic.build.use_max_charges = [false, true, false];
+    expect(describeStageDelta(base, automatic)).toEqual({ kind: "scenarioChanged" });
+    expect(describeStageDelta(automatic, base)).toEqual({ kind: "scenarioChanged" });
   });
 
   test("caps history length at MAX_HISTORY", () => {

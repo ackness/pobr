@@ -125,11 +125,18 @@ export interface ScalingLabReport {
   baselineComplete: boolean;
 }
 
+export function unavailableBadgeKey(reason: string): TranslationKey {
+  if (reason === "missing_scenario_input:trigger_rate") return "calcs.metricTriggerMissing";
+  if (reason === "invalid_trigger_group") return "calcs.metricTriggerBlocked";
+  return "calcs.metricUnavailable";
+}
+
 export interface SustainedDpsState {
   hero: "combined_dps" | "minion_dps";
   unavailableReason?: string;
   triggerMissing: boolean;
   triggerBlocked: boolean;
+  triggerLabel?: TranslationKey;
   dpsUnavailable: boolean;
   activeTriggerRate?: number;
   knownHit?: {
@@ -586,62 +593,34 @@ export function inspectSustainedDps(
   const hero = heroDamageMetric(report);
   const unavailableReason = report?.unavailable_metrics?.[hero];
   const skillId = report?.skill_level?.[0] ?? build.skill_level?.[0];
-  const rateFromMap =
-    skillId && report?.trigger_rates ? report.trigger_rates[skillId] : undefined;
-  const activeTriggerRate =
-    rateFromMap !== undefined && Number.isFinite(rateFromMap) && rateFromMap > 0
-      ? rateFromMap
-      : report?.metrics.total_trigger_rate !== undefined &&
-          Number.isFinite(report.metrics.total_trigger_rate) &&
-          report.metrics.total_trigger_rate > 0
-        ? report.metrics.total_trigger_rate
-        : undefined;
-
-  const triggerBlocked =
-    report?.trigger_status !== undefined &&
-    BLOCKED_TRIGGER_STATUSES.has(report.trigger_status);
-
-  const missingInMap =
-    skillId !== undefined &&
-    report?.trigger_rates !== undefined &&
-    skillId in report.trigger_rates &&
-    report.trigger_rates[skillId]! <= 0 &&
-    report.metrics[hero] === undefined;
-
-  const triggerMissing =
-    report?.trigger_status === "missing" ||
+  const rate = skillId ? report?.trigger_rates?.[skillId] : undefined;
+  const player = hero === "combined_dps";
+  const status = player ? report?.trigger_status : undefined;
+  const triggerBlocked = status !== undefined && BLOCKED_TRIGGER_STATUSES.has(status);
+  const triggerMissing = player && !triggerBlocked && (
+    status === "missing" ||
     Boolean(unavailableReason?.includes("trigger_rate")) ||
-    report?.scenario_sources?.trigger_rate === "missing" ||
-    missingInMap;
-
-  const dpsUnavailable = Boolean(
-    report &&
-      (unavailableReason !== undefined ||
-        triggerMissing ||
-        triggerBlocked ||
-        report.metrics[hero] === undefined),
+    report?.scenario_sources?.trigger_rate === "missing"
   );
+  // A measured zero is valid. Other triggers can contribute to the total rate.
+  const activeTriggerRate = player && !triggerMissing && rate !== undefined &&
+    Number.isFinite(rate) && rate >= 0 ? rate : undefined;
+  const dpsUnavailable = Boolean(report && (
+    unavailableReason !== undefined || triggerMissing || report.metrics[hero] === undefined
+  ));
 
-  const metrics = report?.metrics;
   let knownHit: SustainedDpsState["knownHit"];
-  if (hero === "minion_dps") {
-    const val = metrics?.minion_avg_hit;
-    if (val !== undefined && Number.isFinite(val) && val > 0) {
-      knownHit = { metric: "minion_avg_hit", value: val };
-    }
-  } else {
-    const mh = metrics?.main_hand_avg_hit;
-    const hb = report?.hit_breakdown?.[0]?.average_hit;
-    const oh = metrics?.off_hand_avg_hit;
-    const mn = metrics?.minion_avg_hit;
-    if (mh !== undefined && Number.isFinite(mh) && mh > 0) {
-      knownHit = { metric: "main_hand_avg_hit", value: mh };
-    } else if (hb !== undefined && Number.isFinite(hb) && hb > 0) {
-      knownHit = { metric: "main_hand_avg_hit", value: hb };
-    } else if (oh !== undefined && Number.isFinite(oh) && oh > 0) {
-      knownHit = { metric: "off_hand_avg_hit", value: oh };
-    } else if (mn !== undefined && Number.isFinite(mn) && mn > 0) {
-      knownHit = { metric: "minion_avg_hit", value: mn };
+  const candidates = player
+    ? ["main_hand_avg_hit", "off_hand_avg_hit"] as const
+    : ["minion_avg_hit"] as const;
+  for (const metric of candidates) {
+    if (report?.unavailable_metrics?.[metric] !== undefined) continue;
+    const slot = metric === "main_hand_avg_hit" ? "weapon_main" : "weapon_off";
+    const value = report?.metrics[metric] ??
+      (player ? report?.hit_breakdown?.find((hit) => hit.slot === slot)?.average_hit : undefined);
+    if (value !== undefined && Number.isFinite(value) && value > 0) {
+      knownHit = { metric, value };
+      break;
     }
   }
 
@@ -650,6 +629,7 @@ export function inspectSustainedDps(
     unavailableReason,
     triggerMissing,
     triggerBlocked,
+    triggerLabel: status && status !== "missing" ? `results.trigger.${status}` : undefined,
     dpsUnavailable,
     activeTriggerRate,
     knownHit,
