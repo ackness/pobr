@@ -392,6 +392,7 @@ impl Session {
                 "skill_attack_speed_multiplier",
             ),
             (b.skill_added_attack_time_ms, "skill_added_attack_time_ms"),
+            (b.skill_minimum_use_time_ms, "skill_minimum_use_time_ms"),
             (sc.enemy_armour, "enemy_armour"),
             (sc.enemy_distance, "enemy_distance"),
             (sc.enemy_evasion, "enemy_evasion"),

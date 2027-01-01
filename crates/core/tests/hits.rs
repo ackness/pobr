@@ -15278,3 +15278,334 @@ fn support_gem_family_mutual_exclusivity_fails_closed() {
         rb_one.buff_stats["FreezingMarkPlayer"]["duration_seconds"],
     );
 }
+
+#[test]
+fn wave3_crit_ignore_res_blackfire_duration_min_use_time_flameblast_and_ember_fusillade() {
+    use pobr_core::ScenarioVar::{
+        ChannelStages, MinionsInPresence, SecondsSinceExtractedImpale,
+        SecondsSinceInflictedDamagingAilment, SecondsSinceSupportedIgnite,
+    };
+    let add_slot = |build: &mut BuildSpec, id: &str, slot: SlotKind, stat: &str, value: f64| {
+        build.packets.push(pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId(id.into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot,
+                is_local_section: true,
+            },
+            provenance: pobr_core::Provenance::default(),
+            slots: vec![pobr_core::StatSlot {
+                stat_id: stat.into(),
+                value,
+                is_local: true,
+            }],
+        });
+    };
+
+    // 1. `CritIgnoreEnemyRes`: crits ignore BOTH positive and negative enemy resistance (1.0x),
+    //    while non-crits still respect resistance, and lightning-only leaves fire untouched.
+    let mut crit_b = BuildSpec {
+        spell_base: Some(spell(&[DamageType::Fire, DamageType::Lightning], 100.)),
+        ..Default::default()
+    };
+    crit_b.spell_base.as_mut().unwrap().base_crit_pct = 50.0;
+    crit_b.scenario.apply_crit_average = true;
+    crit_b.scenario.enemy_resists[1] = 50.0; // Fire +50%
+    crit_b.scenario.enemy_resists[3] = -50.0; // Lightning -50%
+    add_stat(
+        &mut crit_b,
+        "ign_light",
+        "critical_strikes_ignore_lightning_resistance",
+        1.,
+    );
+    // Fire: 50% non-crit (100 * 0.5 = 50) + 50% crit (200 * 0.5 = 100) => avg 75.
+    // Lightning: 50% non-crit (100 * 1.5 = 150) + 50% crit ignoring -50% res (200 * 1.0 = 200) => avg 175.
+    approx(
+        checked(pack_eval(crit_b.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        250.0,
+    );
+    // Adding `critical_strikes_ignore_elemental_resistances` makes Fire crits ignore +50% res (200 * 1.0 = 200) => Fire avg 125, total 300.
+    add_stat(
+        &mut crit_b,
+        "ign_elem",
+        "critical_strikes_ignore_elemental_resistances",
+        1.,
+    );
+    approx(
+        checked(pack_eval(crit_b, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        300.0,
+    );
+
+    // 2. `local_blackfire_implicit_ignite_duration_+%_final` applies to Attacks using that weapon,
+    //    NOT to Spells holding the weapon, and fails closed on non-weapon slots or dual wield.
+    let ign_dur = |b: BuildSpec| {
+        checked(pack_eval(b, &[IgniteDps]))
+            .skill_use
+            .get("ignite_duration_seconds")
+            .copied()
+            .unwrap_or(5.0)
+    };
+    let mut bf_atk = common::physical(100.);
+    bf_atk.scenario.enemy_ailment_threshold = Some(1000.);
+    add_stat(
+        &mut bf_atk,
+        "fire_conv",
+        "base_physical_damage_%_to_convert_to_fire",
+        100.,
+    );
+    add_stat(&mut bf_atk, "ign_ch", "base_chance_to_ignite_%", 100.);
+    let base_ign = ign_dur(bf_atk.clone());
+    add_slot(
+        &mut bf_atk,
+        "xbow_bf",
+        WeaponMain,
+        "local_blackfire_implicit_ignite_duration_+%_final",
+        20.,
+    );
+    approx(ign_dur(bf_atk), base_ign * 1.2);
+    // Non-weapon slot fails closed.
+    let mut bf_bad_slot = common::physical(100.);
+    add_slot(
+        &mut bf_bad_slot,
+        "ring_bf",
+        SlotKind::Jewellery,
+        "local_blackfire_implicit_ignite_duration_+%_final",
+        20.,
+    );
+    assert_rejected_stat(
+        &pack_eval(bf_bad_slot, &[IgniteDps]),
+        "unexecuted_mod_key",
+        "local_blackfire_implicit_ignite_duration_+%_final",
+    );
+    // Spell holding the weapon does NOT gain weapon-local Attack ignite duration.
+    let mut bf_spell = fire_spell();
+    bf_spell.weapons = vec![weapon(WeaponMain, 100., 100.)];
+    bf_spell.scenario.enemy_ailment_threshold = Some(1000.);
+    add_stat(&mut bf_spell, "ign_ch", "base_chance_to_ignite_%", 100.);
+    let spell_ign_base = ign_dur(bf_spell.clone());
+    add_slot(
+        &mut bf_spell,
+        "xbow_bf",
+        WeaponMain,
+        "local_blackfire_implicit_ignite_duration_+%_final",
+        20.,
+    );
+    approx(ign_dur(bf_spell), spell_ign_base);
+
+    // 3. `skill_minimum_use_time_ms` caps high-speed Leap Slam (`650ms`) and rejects negative values.
+    let mut leap = skill("LeapSlamPlayer", 20);
+    leap.weapons = vec![weapon(WeaponMain, 100., 100.)];
+    leap.equipped_bases.push((
+        WeaponMain,
+        "Metadata/Items/Weapons/TwoHandWeapons/TwoHandMaces/FourTwoHandMace1".into(),
+    ));
+    add_stat(&mut leap, "fast", "attack_speed_+%", 5000.);
+    let r_leap = checked(pack_eval(leap.clone(), &[CombinedAps, StunBuildup]));
+    approx(r_leap.skill_use["minimum_use_time_seconds"], 0.65);
+    approx(r_leap.metrics[&CombinedAps], 1000. / 650.);
+    // `active_skill_consume_enemy_fully_broken_armour_to_gain_hit_damage_stun_multiplier_+%` activates on broken armour.
+    let stun_off = r_leap.metrics[&StunBuildup];
+    activate(&mut leap, ConditionKey::EnemyArmourBroken);
+    let r_leap_brk = checked(pack_eval(leap, &[StunBuildup]));
+    approx(r_leap_brk.metrics[&StunBuildup], stun_off * 6.0);
+
+    let mut bad_min = common::physical(100.);
+    bad_min.skill_minimum_use_time_ms = Some(-100.);
+    assert_reason(
+        &pack_eval(bad_min, &[CombinedAps]),
+        "invalid_skill_minimum_use_time",
+    );
+
+    // 4. `FlameblastPlayer`: missing/fractional stages fail closed, valid stages clamp at 10,
+    //    scale damage by `1 + 0.75 * stages`, and report `explosion_radius_m` scaled by AoE.
+    let mut fb = skill("FlameblastPlayer", 20);
+    let fb_miss = pack_eval(fb.clone(), &[MainHandAvgHit, AreaOfEffect]);
+    assert_reason(&fb_miss, "missing_scenario_input:channel_stages");
+    approx(fb_miss.skill_use["channel_stage_limit"], 10.);
+    assert!(!fb_miss.skill_use.contains_key("explosion_radius_m"));
+    let fb_base = fb_miss.metrics[&MainHandAvgHit];
+
+    set_var(&mut fb, ChannelStages, 1.5);
+    assert_reason(
+        &pack_eval(fb.clone(), &[MainHandAvgHit]),
+        "missing_scenario_input:channel_stages",
+    );
+
+    add_stat(&mut fb, "aoe", "base_skill_area_of_effect_+%", 100.);
+    for (input, clamped) in [(0., 0.), (4., 4.), (15., 10.)] {
+        set_var(&mut fb, ChannelStages, input);
+        let r = checked(pack_eval(fb.clone(), &[MainHandAvgHit]));
+        approx(r.skill_use["channel_stages"], clamped);
+        approx(r.metrics[&MainHandAvgHit], fb_base * (1. + 0.75 * clamped));
+        if clamped > 0. {
+            approx(
+                r.skill_use["explosion_radius_m"],
+                (6. * clamped * 2.0_f64.sqrt()).floor() / 10.,
+            );
+        } else {
+            assert!(!r.skill_use.contains_key("explosion_radius_m"));
+        }
+    }
+    // Non-Flameblast skill rejects `charged_blast_spell_damage_+%_final_per_stack`.
+    let mut bad_fb = fire_spell();
+    set_var(&mut bad_fb, ChannelStages, 5.);
+    add_stat(
+        &mut bad_fb,
+        "bad_fb",
+        "charged_blast_spell_damage_+%_final_per_stack",
+        75.,
+    );
+    assert_rejected_stat(
+        &pack_eval(bad_fb, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "charged_blast_spell_damage_+%_final_per_stack",
+    );
+
+    // 5. `EmberFusilladePlayer` (set 0 & set 1 with quality) and `ScatteringCalamityPlayer` (set 1 quality not double-counted).
+    let mut ef0 = skill("EmberFusilladePlayer", 20);
+    // EmberFusilladePlayer has unmodeled lightning infusion consumption on set 0; check Action outputs directly.
+    let r_ef0 = pack_eval(ef0.clone(), &[MainHandAvgHit]);
+    approx(r_ef0.skill_use["max_accumulated_embers"], 10.);
+    approx(r_ef0.skill_use["ember_damage_step_pct"], 5.);
+    approx(r_ef0.skill_use["full_volley_avg_ember_mult_pct"], 122.5);
+    approx(r_ef0.skill_use["final_ember_damage_mult_pct"], 145.);
+
+    ef0.skill_set_index = 1;
+    ef0.skill_quality = 20;
+    let r_ef1 = pack_eval(ef0, &[MainHandAvgHit]);
+    assert_eq!(r_ef1.coverage_gate.unsupported.len(), 1);
+    assert_eq!(
+        r_ef1.coverage_gate.unsupported[0].stat_id,
+        "active_skill_consumes_a_lightning_infusion"
+    );
+    approx(r_ef1.skill_use["max_accumulated_embers"], 10.);
+    approx(r_ef1.skill_use["ember_damage_step_pct"], 7.);
+    approx(r_ef1.skill_use["final_ember_damage_mult_pct"], 163.);
+
+    let mut sc1 = skill("ScatteringCalamityPlayer", 20);
+    sc1.skill_set_index = 1;
+    sc1.skill_quality = 20;
+    let r_sc1 = checked(pack_eval(sc1, &[MainHandAvgHit]));
+    approx(r_sc1.skill_use["max_accumulated_embers"], 10.);
+    // 10% base + 2% quality = 12% (never 14% from double-counted quality).
+    approx(r_sc1.skill_use["ember_damage_step_pct"], 12.);
+
+    // 6. Minions in presence capped attack damage, 8s ailment/impale windows, and heavy-stun armour break.
+    let mut pack_enc = common::physical(100.);
+    add_stat(
+        &mut pack_enc,
+        "pack_enc",
+        "gain_attack_damage_+%_for_each_your_minion_in_presence_capped",
+        5.,
+    );
+    set_var(&mut pack_enc, MinionsInPresence, 4.9);
+    approx(
+        checked(pack_eval(pack_enc.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        120.,
+    );
+    set_var(&mut pack_enc, MinionsInPresence, 20.);
+    approx(
+        checked(pack_eval(pack_enc, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        180.,
+    );
+
+    let mut wp = common::physical(100.);
+    add_stat(
+        &mut wp,
+        "wp1",
+        "damage_+%_if_applied_damage_ailment_past_8_seconds",
+        16.,
+    );
+    add_stat(
+        &mut wp,
+        "wp2",
+        "damage_+%_if_extracted_impale_past_8_seconds",
+        16.,
+    );
+    approx(
+        checked(pack_eval(wp.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        100.,
+    );
+    set_var(&mut wp, SecondsSinceSupportedIgnite, 5.);
+    set_var(&mut wp, SecondsSinceExtractedImpale, 7.5);
+    approx(
+        checked(pack_eval(wp.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        132.,
+    );
+    set_var(&mut wp, SecondsSinceInflictedDamagingAilment, 8.0);
+    set_var(&mut wp, SecondsSinceSupportedIgnite, 9.0);
+    set_var(&mut wp, SecondsSinceExtractedImpale, 8.0);
+    approx(
+        checked(pack_eval(wp, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        100.,
+    );
+
+    let mut hs_brk = common::physical(100.);
+    hs_brk.scenario.enemy_armour = Some(2000.);
+    add_stat(
+        &mut hs_brk,
+        "hs_brk",
+        "armour_break_%_of_armour_on_heavy_stunning",
+        50.,
+    );
+    add_stat(&mut hs_brk, "ab_inc", "armour_break_amount_+%", 50.);
+    let r_hs = checked(pack_eval(hs_brk.clone(), &[MainHandAvgHit]));
+    approx(r_hs.skill_use["armour_break_on_heavy_stun_pct"], 75.);
+    approx(r_hs.skill_use["armour_break_on_heavy_stun"], 1500.);
+    // `cannot_break_armour` suppresses heavy-stun armour break cleanly.
+    add_stat(&mut hs_brk, "no_brk", "cannot_break_armour", 1.);
+    let r_no_brk = checked(pack_eval(hs_brk, &[MainHandAvgHit]));
+    assert!(
+        !r_no_brk
+            .skill_use
+            .contains_key("armour_break_on_heavy_stun_pct")
+    );
+
+    // 7. Dual-wield projectile scaling, skill-type speed, hazard AoE, active_skill_faster_burn,
+    //    and honest complex_mechanic exclusions.
+    let mut dw_proj = common::physical(100.);
+    dw_proj.active_skill_types = vec![
+        "Attack".into(),
+        "Projectile".into(),
+        "ProjectileNumber".into(),
+    ];
+    dw_proj.weapons = vec![
+        weapon(WeaponMain, 100., 100.),
+        weapon(WeaponOff, 100., 100.),
+    ];
+    add_stat(&mut dw_proj, "base_p", "base_number_of_projectiles", 4.);
+    add_stat(
+        &mut dw_proj,
+        "dw_p",
+        "active_skill_projectile_count_+%_final_while_dual_wielding",
+        50.,
+    );
+    approx(
+        checked(pack_eval(dw_proj, &[ProjectileCount])).metrics[&ProjectileCount],
+        6.0,
+    );
+
+    let mut excl_b = common::physical(100.);
+    add_stat(&mut excl_b, "sg", "projectiles_can_shotgun", 1.);
+    add_stat(
+        &mut excl_b,
+        "heat",
+        "active_skill_all_damage_%_as_fire_if_heat_is_consumed",
+        50.,
+    );
+    add_stat(
+        &mut excl_b,
+        "pvp",
+        "pvp_skill_dot_attack_time_override_ms",
+        100.,
+    );
+    let r_excl = pack_eval(excl_b, &[MainHandAvgHit]);
+    assert!(r_excl.coverage_gate.unsupported.is_empty());
+    assert_eq!(r_excl.coverage_gate.excluded.len(), 2);
+    assert!(
+        r_excl
+            .coverage_gate
+            .excluded
+            .iter()
+            .all(|e| e.reason == "complex_mechanic")
+    );
+}

@@ -1335,36 +1335,63 @@ fn record_self_ailments(
 }
 
 fn record_recoup(p: ModView<'_>, put: &mut impl FnMut(&str, &str, f64, f64)) {
-    use {ModKey as K, TagMask as T};
+    use {FlagId as F, ModKey as K, TagMask as T};
+    let life_to_es = p.flag(F::LifeRecoupAlsoAppliesToEs, T::NONE);
     // A prevented amount and the damage that got through have different denominators.
     for (pool, key, tag) in [
         ("life_recoup", K::LifeRecoup, T::LIFE),
         ("mana_recoup", K::ManaRecoup, T::MANA),
         ("es_recoup", K::EsRecoup, T::ES),
     ] {
-        let base = p.base(key, T::NONE);
+        let extra_life = tag == T::ES && life_to_es;
+        let life_base = if extra_life {
+            p.base(K::LifeRecoup, T::NONE)
+        } else {
+            0.
+        };
+        let base = p.base(key, T::NONE) + life_base;
         if tag == T::ES {
             put(pool, "any_taken_pct", base, 0.);
         }
         put(
             pool,
             "deflected_bonus_pct",
-            p.base(K::DeflectedRecoup, tag),
+            p.base(K::DeflectedRecoup, tag)
+                + if extra_life {
+                    p.base(K::DeflectedRecoup, T::LIFE)
+                } else {
+                    0.
+                },
             0.,
         );
         put(
             pool,
             "channel_bonus_pct",
-            p.base(key, T::CHANNEL) - base,
+            (p.base(key, T::CHANNEL) - p.base(key, T::NONE))
+                + if extra_life {
+                    p.base(K::LifeRecoup, T::CHANNEL) - life_base
+                } else {
+                    0.
+                },
             0.,
         );
         for (name, dt) in crate::rules_damage::types() {
             let kind = T::damage_ctx(dt);
-            let taken = p.base(key, kind);
+            let taken = p.base(key, kind)
+                + if extra_life {
+                    p.base(K::LifeRecoup, kind)
+                } else {
+                    0.
+                };
             if taken != base {
                 put(pool, &format!("{name}_taken_pct"), taken, base);
             }
-            let prevented = p.base(K::PreventedRecoup, kind | tag);
+            let prevented = p.base(K::PreventedRecoup, kind | tag)
+                + if extra_life {
+                    p.base(K::PreventedRecoup, kind | T::LIFE)
+                } else {
+                    0.
+                };
             if prevented != 0. {
                 put(pool, &format!("{name}_prevented_pct"), prevented, 0.);
             }
@@ -1460,6 +1487,8 @@ impl super::StageOutputs {
         let stance = p.flag(F::UnwaveringStance, T::NONE);
         if stance || p.flag(F::CannotBeLightStunned, T::NONE) {
             put("stun", "light_stun_chance_mult", 0., 100.);
+        } else if p.flag(F::CannotBeLightStunnedByDeflected, T::NONE) {
+            put("stun", "deflected_light_stun_immune", 1., 0.);
         }
         if p.flag(F::CannotBeHeavyStunned, T::NONE) {
             put("stun", "heavy_stun_immune", 1., 0.);

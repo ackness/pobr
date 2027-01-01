@@ -160,6 +160,7 @@ impl Equipped<'_> {
                 r.mana_overflow = true
             }
             "unique_local_flask_recovers_no_mana" if mana && v == 1. => r.no_mana = true,
+            "unique_local_flask_uses_no_charges" if !charm && v == 1. => r.uses_no_charges = true,
             "local_flask_removes_%_of_life_recovery_from_mana_on_use" if life => r.removed += v,
             "local_flask_removes_%_of_mana_recovery_from_life_on_use" if mana => r.removed += v,
             _ if local("local_flask_amount_to_recover_+%_when_on_low_") => r.low_bonus += v,

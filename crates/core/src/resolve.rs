@@ -2661,6 +2661,14 @@ impl<'a> ResolveCtx<'a> {
             if out.attack_base.is_some() && weapon_ms > 0. && stats.remove(ATTACK_MS).is_some() {
                 out.resolved_slots += 1;
             }
+            if stats
+                .get("skill_minimum_use_time_ms")
+                .is_some_and(|&ms| ms.is_finite() && ms > 0.0)
+                && let Some(ms) = stats.remove("skill_minimum_use_time_ms")
+            {
+                out.skill_minimum_use_time_ms = Some(ms);
+                out.resolved_slots += 1;
+            }
             // Limits and spending belong to the use. A part can also omit the
             // quality of the action that launched it while sharing its timing.
             let corpses = crate::plugins::CORPSES;
@@ -2676,6 +2684,15 @@ impl<'a> ResolveCtx<'a> {
                         stats.insert(id, value);
                     }
                 }
+            }
+            // Secondary Ember Fusillade sets inherit the primary level-stat cap (step is already inherited).
+            const EMBER_CAP: &str = "blazing_cluster_maximum_number_of_projectiles_allowed";
+            if let (Some(row), Some(parent)) = (primary, owner)
+                && rec.set_index > 0
+                && stats.contains_key("ember_fusillade_damage_+%_final_per_ember_fired")
+                && stat_of(row, Some(parent), EMBER_CAP) > 0.
+            {
+                stats.insert(EMBER_CAP, stat_of(row, Some(parent), EMBER_CAP));
             }
             if let Some(parent) = owner.filter(|_| primary.is_some()) {
                 use crate::ModKey::{CooldownRecovery, Speed};

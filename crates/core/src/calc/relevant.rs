@@ -199,6 +199,9 @@ pub(super) fn record_tag(tag: &ModTag, conds: &mut BTreeSet<C>, vars: &mut BTree
             StatRef::CurrentEs | StatRef::CurrentEsPct => {
                 vars.insert(V::MissingEnergyShieldPct);
             }
+            StatRef::CurrentWardPct => {
+                vars.insert(V::MissingWardPct);
+            }
             _ => {}
         },
         _ => {}

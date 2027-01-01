@@ -553,6 +553,9 @@ impl<'a> ActorBuildCtx<'a> {
             {
                 Some(self.has_minion_target(false, scope.is_src))
             }
+            ModKey::Flag(FlagId::GrantOnslaught) if minion_scoped => {
+                Some(self.has_minion_target(false, scope.is_src) && v0 == 1.)
+            }
             ModKey::SkillDuration if target == TargetSel::Minion => Some(self.has_minion_dur),
             _ => None,
         }
@@ -664,8 +667,12 @@ impl<'a> ActorBuildCtx<'a> {
             let active = scope.pkt_flags & PKT_ACTIVE != 0 && scope.to_p;
             match var {
                 ScenarioVar::ChannelStages => {
-                    return (active && matches!(self.action, Some(Action::StagedProjectile(_))))
-                        .into();
+                    return (active
+                        && matches!(
+                            self.action,
+                            Some(Action::StagedProjectile(_) | Action::Flameblast(_))
+                        ))
+                    .into();
                 }
                 ScenarioVar::WhirlwindStages => {
                     if self.init_snap.vars.contains_key(var) && self.init_snap.count(*var).is_none()
@@ -794,7 +801,8 @@ impl<'a> ActorBuildCtx<'a> {
                     || matches!(
                         key,
                         ModKey::PhysDamageReduction | ModKey::GainedEnergyShield
-                    ))
+                    )
+                    || (key == ModKey::Flag(FlagId::GrantOnslaught) && v0 == 1.))
                     && no_minion
                 {
                     return Applicability::Inactive("no_active_minion");
@@ -856,7 +864,7 @@ impl<'a> ActorBuildCtx<'a> {
         let v0 = slot_v(0);
         let has_type = |ty| crate::resolve::has_ci(&self.build.active_skill_types, ty);
         match key {
-            ModKey::RerollCritLoss => (1.0..=100.0).contains(&-v0),
+            ModKey::RerollCritLoss => self.reroll_crit_loss_pct(scope, v0).is_some(),
             ModKey::ItemChargesOnKill | ModKey::DelayedItemChargesOnKill => {
                 scope.is_src
                     && scope.to_p
@@ -923,6 +931,9 @@ impl<'a> ActorBuildCtx<'a> {
             }
             ModKey::ProjectileSpeed | ModKey::ProjectileSpeedFromCast if mode != AggMode::Inc => {
                 self.ctx.matches(TagMask::PROJECTILE_SPEED, TagMask::NONE)
+            }
+            ModKey::AilmentDuration if target == TargetSel::SelfItem => {
+                scope.has_weapon && !scope.is_squire_pkt
             }
             ModKey::AilmentDuration if req == TagMask::IGNITE || req == TagMask::CHILL => {
                 // The default physical attack alone establishes no enemy ailment window.
@@ -1220,6 +1231,25 @@ impl<'a> ActorBuildCtx<'a> {
             })
     }
 
+    fn reroll_crit_loss_pct(&self, scope: PacketScope, v0: f64) -> Option<f64> {
+        if (1.0..=100.0).contains(&-v0) {
+            return Some(-v0);
+        }
+        // CSD for Inevitable [Attack] Critical Hits has no numeric placeholder, so clipboard/WeGame
+        // decodes it as `1.0`; resolve the official per-reroll penalty from `pack.passives`.
+        if v0 != 1.0 || scope.is_src {
+            return None;
+        }
+        const KEY: &str =
+            "oracle_hits_eventually_crit_with_critical_strike_multiplier_+%_final_per_failed_roll";
+        let native = self.pack?.passives.iter().find_map(|p| {
+            p.stats
+                .iter()
+                .find_map(|(id, v)| (id == KEY).then_some(f64::from(*v)))
+        })?;
+        (1.0..=100.0).contains(&-native).then_some(-native)
+    }
+
     fn extra_limit_applicable(
         &self,
         scope: PacketScope,
@@ -1441,7 +1471,12 @@ impl ActorRouter {
             return;
         }
 
-        let val = unit.normalize(roll);
+        let val = if *key == ModKey::RerollCritLoss {
+            acx.reroll_crit_loss_pct(scope, slot_val(&bound.slot_values, 0))
+                .unwrap_or_else(|| unit.normalize(roll))
+        } else {
+            unit.normalize(roll)
+        };
         // A local proc belongs to the striking weapon. A dual-wield kill needs a hand.
         let local_proc = *target == TargetSel::SelfItem
             && matches!(

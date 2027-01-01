@@ -670,7 +670,9 @@ impl super::ModView<'_> {
         } else {
             damage(90.)
         };
-        let crit = if elem && self.flag(F::CritIgnorePositiveElemRes, ctx) {
+        let crit = if self.flag(F::CritIgnoreEnemyRes, ctx) {
+            1.
+        } else if elem && self.flag(F::CritIgnorePositiveElemRes, ctx) {
             damage(0.)
         } else {
             normal

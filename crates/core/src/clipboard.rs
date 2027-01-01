@@ -532,9 +532,13 @@ impl ClipboardDecoder {
                     && c.stat_ids
                         .iter()
                         .all(|id| crate::resolve::equipment::channels(id).is_some());
+                let belt_local = c.any_local
+                    && c.stat_ids
+                        .iter()
+                        .all(|id| id == "local_additional_charm_slots");
                 let fits = match slot {
                     SlotKind::Unknown => false,
-                    s if s.is_weapon() => c.any_local && !armour_local,
+                    s if s.is_weapon() => c.any_local && !armour_local && !belt_local,
                     SlotKind::Charm | SlotKind::Flask => c
                         .stat_ids
                         .iter()
@@ -546,6 +550,7 @@ impl ClipboardDecoder {
                     (signed && plus_tpl) || (unsigned && !plus_tpl),
                     local_defence,
                     slot == SlotKind::Unknown || slot.is_armour_or_shield() || !armour_local,
+                    !(slot.is_weapon() || slot.is_armour_or_shield()) || !belt_local,
                     fits,
                     slot == SlotKind::Flask
                         && c.stat_ids.iter().all(|id| id.contains("local_flask_")),

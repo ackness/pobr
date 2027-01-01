@@ -431,6 +431,8 @@ pub struct BuildSpec {
     pub skill_base_multiplier: Option<f64>,
     pub skill_attack_speed_multiplier: Option<f64>,
     pub skill_added_attack_time_ms: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_minimum_use_time_ms: Option<f64>,
     #[serde(skip)]
     pub skill_cooldown_ms: Option<f64>,
     #[serde(skip)]
@@ -628,6 +630,7 @@ impl Default for BuildSpec {
             skill_base_multiplier: None,
             skill_attack_speed_multiplier: None,
             skill_added_attack_time_ms: None,
+            skill_minimum_use_time_ms: None,
             skill_cooldown_ms: None,
             skill_stored_uses: 0,
             skill_costs: None,
@@ -1168,12 +1171,20 @@ fn settle_pre_hit_state(
         &mut resolved.coverage_gate,
     );
 
-    if let Some(Action::StagedProjectile([base, per, _])) = resolved.action {
-        // Only deterministic projectile modifiers change a known stage ceiling.
-        let p = actors.mods.view(TargetSel::Player, snap);
-        let limit = (p.eval(ModKey::ExtraProjectiles, ctx, base / per) * per)
-            .floor()
-            .max(0.);
+    let stage_limit = match resolved.action {
+        Some(Action::StagedProjectile([base, per, _])) => {
+            // Only deterministic projectile modifiers change a known stage ceiling.
+            let p = actors.mods.view(TargetSel::Player, snap);
+            Some(
+                (p.eval(ModKey::ExtraProjectiles, ctx, base / per) * per)
+                    .floor()
+                    .max(0.),
+            )
+        }
+        Some(Action::Flameblast([max_stages, _])) => Some(max_stages),
+        _ => None,
+    };
+    if let Some(limit) = stage_limit {
         skill_use.insert("channel_stage_limit".into(), limit);
         if let Some(count) = snap.count(ScenarioVar::ChannelStages) {
             let stages = count.min(limit);
@@ -1740,6 +1751,17 @@ impl ResolveAcc {
             if matches!(bound, Action::StagedProjectile(_))
                 && !build_skill_ctx(build, None)
                     .contains(TagMask::CHANNEL | TagMask::PROJECTILE_NUMBER)
+            {
+                return false;
+            }
+            if matches!(bound, Action::Flameblast(_))
+                && (!build_skill_ctx(build, None).contains(TagMask::CHANNEL)
+                    || !crate::resolve::has_ci(&build.active_skill_types, "GainsStages"))
+            {
+                return false;
+            }
+            if matches!(bound, Action::EmberFusillade(_))
+                && !build_skill_ctx(build, None).contains(TagMask::SPELL | TagMask::PROJECTILE)
             {
                 return false;
             }
@@ -2443,6 +2465,21 @@ fn stage3_hand_hits(
             })
             .collect()
     };
+    let heavy_stun_break = p
+        .base(ModKey::ArmourBreakOnHeavyStunPct, default_ctx)
+        .max(0.);
+    if heavy_stun_break > 0.
+        && build.can_hit()
+        && !p.flag(FlagId::CannotBuild, default_ctx | TagMask::STUN)
+    {
+        let pct = (heavy_stun_break * p.armour_break_mult(default_ctx)).clamp(0., 100.);
+        if pct > 0. {
+            row.insert("armour_break_on_heavy_stun_pct".into(), pct);
+            if let Some(armour) = build.scenario.enemy_armour.filter(|&a| a > 0.) {
+                row.insert("armour_break_on_heavy_stun".into(), armour * pct / 100.);
+            }
+        }
+    }
     let post_hit_in = PostHitInput {
         can_hit: !hands.is_empty(),
         is_panel_mode: build.scenario.is_panel_mode,
@@ -2616,6 +2653,12 @@ fn stage4_rates(
     // Each Repeat extends the use by 5% before the cooldown caps the use rate.
     if fixed.is_none() {
         combined_aps /= 1. + 0.05 * spell_repeats;
+    }
+    if let Some(min_ms) = build.skill_minimum_use_time_ms.filter(|&ms| ms > 0.0) {
+        row.insert("minimum_use_time_seconds".into(), min_ms / 1000.0);
+        if fixed.is_none() && combined_aps > 0.0 {
+            combined_aps = combined_aps.min(1000.0 / min_ms);
+        }
     }
     let empowered_attack_ms = (snap.barrage_repeats > 0. && fixed.is_none() && combined_aps > 0.)
         .then_some(combined_aps)

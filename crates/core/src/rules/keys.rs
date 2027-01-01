@@ -121,6 +121,7 @@ pub enum FlagId {
     IronWill,
     UnwaveringStance,
     CannotBeLightStunned,
+    CannotBeLightStunnedByDeflected,
     CannotBeHeavyStunned,
     UnaffectedByAilment,
     RemoveAilment,
@@ -159,6 +160,7 @@ pub enum FlagId {
     EnemyLowestElemRes,
     IgnorePositiveElemRes,
     CritIgnorePositiveElemRes,
+    CritIgnoreEnemyRes,
     ElemPenBelowZero,
     BrokenArmourHits,
     ArmourOverbreak,
@@ -218,6 +220,9 @@ pub enum FlagId {
     IgniteDealsChaos,
     DoubleFlammability,
     InfiniteCurseDuration,
+    CursesIgnoreHexproof,
+    ExposureNeverExpires,
+    LifeRecoupAlsoAppliesToEs,
     SurpassingWither,
     WitherNeverExpires,
     DestroyOnKill,
@@ -336,6 +341,8 @@ pub enum PluginId {
     ShieldWall,
     RaiseShield,
     Wave,
+    Flameblast,
+    EmberFusillade,
     Ambrosia,
 }
 
@@ -656,6 +663,7 @@ pub enum ModKey {
     EnemyThreshold,
     ArmourBreakAmount,
     ArmourBreakFromDamage,
+    ArmourBreakOnHeavyStunPct,
     ArmourBreakTaken,
     BrokenArmourEffect,
     ArmourBreakDuration,
@@ -1074,6 +1082,9 @@ impl ModKey {
                 .into_iter()
                 .any(|kind| kind.ailment_ctx().matches(req, T::NONE))
             }
+            TargetSel::Minion if self == Self::Flag(FlagId::GrantOnslaught) => {
+                mode == AggMode::Flag && (req == TagMask::MINION || req == TagMask::COMPANION)
+            }
             TargetSel::Minion if self == Self::DamageMax => {
                 mode == AggMode::More && req == TagMask::PHYS
             }
@@ -1140,7 +1151,6 @@ impl ModKey {
                 | Self::OnKillChance
                 | Self::OnHitChance
                 | Self::GainOnHit
-                | Self::AilmentDuration
                 | Self::Flag(
                     FlagId::LocalWeaponNoPhys
                     | FlagId::AlwaysHit
@@ -1161,6 +1171,10 @@ impl ModKey {
                 Self::Flag(FlagId::LuckyDamage) => req == TagMask::ATTACK,
                 Self::MovementPenalty => mode == AggMode::More && req == TagMask::READIED_STANCE,
                 Self::IgniteSpreadRadius => mode == AggMode::Base && req == TagMask::IGNITE,
+                Self::AilmentDuration => {
+                    (mode == AggMode::Inc && req == (TagMask::STUN | TagMask::ATTACK))
+                        || (mode == AggMode::More && req == (TagMask::ATTACK | TagMask::IGNITE))
+                }
                 _ => false,
             },
             TargetSel::Player | TargetSel::SupportedSkill | TargetSel::BuffOwner => match self {
@@ -1203,6 +1217,21 @@ impl ModKey {
                 Self::Flag(FlagId::FasterBurnAppliesToSpread) => req == TagMask::IGNITE,
                 Self::Flag(FlagId::BoneSpellConsumesDefiler) => {
                     target == TargetSel::Player && req == (TagMask::BONE | TagMask::SPELL)
+                }
+                Self::Flag(
+                    FlagId::LifeRecoupAlsoAppliesToEs | FlagId::CannotBeLightStunnedByDeflected,
+                ) => target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::NONE,
+                Self::Flag(FlagId::CursesIgnoreHexproof) => {
+                    target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::CURSE
+                }
+                Self::Flag(FlagId::ExposureNeverExpires) => {
+                    target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::EXPOSURE
+                }
+                Self::Flag(FlagId::CritIgnoreEnemyRes) => {
+                    mode == AggMode::Flag && (req == TagMask::ELEM || req == TagMask::LIGHTNING)
+                }
+                Self::ArmourBreakOnHeavyStunPct => {
+                    target == TargetSel::Player && mode == AggMode::Base && req == TagMask::NONE
                 }
                 Self::Flag(FlagId::WarcryInflictsBlind) => {
                     target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::NONE

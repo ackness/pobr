@@ -167,7 +167,8 @@ impl CompanionPack {
                     | FlagId::CullingStrike
                     | FlagId::DealNoElementalDamage
                     | FlagId::DealNoChaosDamage
-                    | FlagId::GainAllAsColdInstead,
+                    | FlagId::GainAllAsColdInstead
+                    | FlagId::GrantOnslaught,
                 ),
                 AggMode::Flag,
             ) => value == 1. && ctx.matches(req, exc),

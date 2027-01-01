@@ -51,8 +51,14 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
     bundle(reg, T::SupportedSkill, &[
         (damage, K::Damage, MORE, TM::CHANNEL, [stages.clone()]),
         ("crushing_earth_area_of_effect_+%_final_per_stage", K::AreaOfEffect, MORE, TM::CHANNEL, [stages.clone()]),
-        ("crushing_earth_stun_buildup_+%_final_per_stage", K::Buildup, MORE, TM::CHANNEL | TM::STUN, [stages]),
+        ("crushing_earth_stun_buildup_+%_final_per_stage", K::Buildup, MORE, TM::CHANNEL | TM::STUN, [stages.clone()]),
     ])?;
+    let flameblast = "charged_blast_spell_damage_+%_final_per_stack";
+    reg.require_input(flameblast, V::ChannelStages);
+    reg.register_single(
+        flameblast,
+        vec![mt(T::SupportedSkill, K::Damage, MORE, TM::CHANNEL | TM::SPELL, vec![stages])],
+    )?;
     let cap = "skill_maximum_number_of_combo_stacks";
     reg.require_input(cap, V::Combo);
     bundle(reg, T::BuffOwner, &[
@@ -486,6 +492,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("blood_magic_skill_life_cost_+%_final", K::Cost, MORE, TM::LIFE),
         ("support_increased_armour_break_armour_break_amount_+%_final", K::ArmourBreakAmount, MORE, TM::NONE),
         ("armour_breaker_armour_break_amount_+%_final", K::ArmourBreakAmount, MORE, TM::NONE),
+        ("active_skill_faster_burn_%_final", K::AilmentFaster, MORE, TM::IGNITE),
         ("support_blasphemy_curse_effect_+%_final", K::Unmodeled, MORE, TM::NONE),
         ("enduring_legacy_aura_effect_+%_final", K::Unmodeled, MORE, TM::BANNER),
         ("enduring_legacy_banner_area_of_effect_+%_final", K::AreaOfEffect, MORE, TM::BANNER),
@@ -657,6 +664,8 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("culling_strike_vs_rare_or_unique_enemy", K::Flag(F::CullingStrike), FLAG, TM::NONE, C::EnemyRareOrUnique),
         ("support_culling_strike_threshold_+%_on_cull_for_seconds_from_code", K::CullThreshold, INC, TM::NONE, C::Within(V::SecondsSinceSupportedCull, 20)),
         ("active_skill_damage_+%_final_vs_fully_broken_armour", K::Damage, MORE, TM::NONE, C::EnemyArmourBroken),
+        ("active_skill_consume_enemy_fully_broken_armour_to_gain_hit_damage_stun_multiplier_+%", K::Buildup, MORE, TM::STUN, C::EnemyArmourBroken),
+        ("active_skill_projectile_count_+%_final_while_dual_wielding", K::ExtraProjectiles, MORE, TM::NONE, C::DualWielding),
         ("support_morrigans_refuge_damage_+%_final_vs_frozen_enemies", K::Damage, MORE, TM::NONE, C::EnemyFrozen),
         ("support_voranas_siege_hit_damage_+%_final_vs_isolated_enemies", K::HitDamage, MORE, TM::NONE, C::EnemyIsolated),
         ("support_spell_damage_+%_final_while_above_90%_maximum_mana", K::Damage, MORE, TM::SPELL, C::Above90PctMana),
