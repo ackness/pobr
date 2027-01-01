@@ -529,6 +529,7 @@ pub enum StatRef {
     BootsGlovesHelmetReqStr,
     ThresholdEsPool,
     ArchonEffect,
+    ElementalArchonEffect,
     StolenSightEffect,
     PuppetMasterEffect,
     DefilerEffect,

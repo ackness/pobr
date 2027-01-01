@@ -393,6 +393,13 @@ impl StatSnapshot {
                 }
             }
             S::ArchonEffect => self.archon_effect,
+            S::ElementalArchonEffect => {
+                if self.elemental_archon {
+                    self.archon_effect
+                } else {
+                    0.
+                }
+            }
             S::StolenSightEffect => self.stolen_sight,
             S::PuppetMasterEffect => self.puppet_master_effect,
             S::DefilerEffect => self.defiler_effect,
@@ -1366,6 +1373,16 @@ impl<'a> ModView<'a> {
                 *base += self.local_attack_chain_chance;
             }
             self.apply_main_skill_synthetic(k, c, base, inc, more);
+        }
+        if k == ModKey::AreaOfEffect && self.flag(FlagId::LightRadiusToAreaOfEffect, TagMask::NONE)
+        {
+            *inc += self.inc(ModKey::LightRadius, TagMask::NONE);
+        }
+        if k == ModKey::AilmentEffect
+            && c.matches(TagMask::IGNITE, TagMask::NONE)
+            && self.flag(FlagId::LightRadiusToIgniteMagnitude, TagMask::NONE)
+        {
+            *inc += self.inc(ModKey::LightRadius, TagMask::NONE);
         }
         if self.snap.conditions.contains(&ConditionKey::Onslaught) {
             match k {

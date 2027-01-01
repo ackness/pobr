@@ -1941,6 +1941,46 @@ export const messages = {
   "local.archon_recovery_seconds": ["Archon recovery (s)", "执政官恢复期（秒）", "統治者恢復期（秒）"],
   "local.archon_duration_seconds": ["Archon duration (s)", "执政官持续时间（秒）", "統治者持續時間（秒）"],
   "local.archon_active_effect_pct": ["Active Archon effect", "当前执政官效果", "目前統治者效果"],
+  "local.archon_on_ignite_chance_pct": [
+    "Archon on Ignite chance",
+    "点燃获得执政官几率",
+    "點燃獲得統治者機率",
+  ],
+  "local.immobilise_buildup_threshold_pct": [
+    "Immobilise buildup threshold",
+    "定身积蓄阈值",
+    "禁錮累積門檻",
+  ],
+  "local.creates_chilling_ground_on_freeze": [
+    "Creates Chilled Ground on Freeze",
+    "冻结时制造冰缓地面",
+    "冰凍時製造冰緩地面",
+  ],
+  "local.guard_per_darkness_consumed": [
+    "Guard per Darkness consumed",
+    "每消耗点黑暗获得的防卫",
+    "每消耗點黑暗獲得的守護",
+  ],
+  "local.guard_on_darkness_consumed_duration_seconds": [
+    "Darkness Guard duration (s)",
+    "黑暗防卫持续时间（秒）",
+    "黑暗守護持續時間（秒）",
+  ],
+  "local.stealth_darkness_gained": [
+    "Darkness gained on entering Stealth",
+    "进入潜行时获得的黑暗",
+    "進入潛行時獲得的黑暗",
+  ],
+  "local.mana_recoup_on_minion_death_pct": [
+    "Maximum Mana recouped on minion death",
+    "召唤物死亡时魔力回复比例",
+    "召喚物死亡時魔力回復比例",
+  ],
+  "local.blinded_enemies_no_damaging_ailments": [
+    "Blinded enemies cannot inflict Damaging Ailments",
+    "被致盲敌人无法施加伤害性异常状态",
+    "被致盲敵人無法施加傷害性異常狀態",
+  ],
   "local.recharge_on_kill_pct": ["ES recharge on kill", "击杀时开始充能的几率", "擊殺時開始充能的機率"],
   "local.mana_gain_on_hit": ["Mana gained per hit", "每次击中获得的魔力", "每次擊中獲得的魔力"],
   "local.expected_mana_on_use": ["Expected mana recovered per skill use", "每次使用技能预计回复的魔力", "每次使用技能預計回復的魔力"],
@@ -2117,6 +2157,26 @@ export const messages = {
   "local.endurance_charges_per_power_on_heavy_stun": ["Endurance charges per Power on Heavy Stun", "重度眩晕时每点威力值获得的耐力球", "重度暈眩時每點強度獲得的耐力球"],
   "local.frenzy_charges_per_power_on_heavy_stun": ["Frenzy charges per Power on Heavy Stun", "重度眩晕时每点威力值获得的狂怒球", "重度暈眩時每點強度獲得的狂怒球"],
   "local.random_charges_per_power_on_heavy_stun": ["Random charges per Power on Heavy Stun", "重度眩晕时每点威力值获得的随机球", "重度暈眩時每點強度獲得的隨機球"],
+  "local.endurance_charges_per_power_on_full_armour_break": [
+    "Endurance charges per Power on Full Armour Break",
+    "完全破甲时每点威力值获得的耐力球",
+    "完全破甲時每點強度獲得的耐力球",
+  ],
+  "local.frenzy_charges_per_power_on_full_armour_break": [
+    "Frenzy charges per Power on Full Armour Break",
+    "完全破甲时每点威力值获得的狂怒球",
+    "完全破甲時每點強度獲得的狂怒球",
+  ],
+  "local.power_charges_per_power_on_full_armour_break": [
+    "Power charges per Power on Full Armour Break",
+    "完全破甲时每点威力值获得的暴击球",
+    "完全破甲時每點強度獲得的暴擊球",
+  ],
+  "local.random_charges_per_power_on_full_armour_break": [
+    "Random charges per Power on Full Armour Break",
+    "完全破甲时每点威力值获得的随机球",
+    "完全破甲時每點強度獲得的隨機球",
+  ],
   "local.endurance_charges_per_trigger": [
     "Endurance charges per trigger",
     "每次触发获得的耐力球",
@@ -3034,6 +3094,16 @@ export const messages = {
     "Sand Disk damage multiplier",
     "沙盘伤害倍率",
     "沙盤傷害倍率",
+  ],
+  "local.sand_disk_travel_distance_mult": [
+    "Sand Disk travel distance multiplier",
+    "沙盘移动距离倍率",
+    "沙盤移動距離倍率",
+  ],
+  "local.sand_disk_armour_break": [
+    "Sand Disk Armour Break on hit",
+    "沙盘击中护甲破损",
+    "沙盤擊中護甲破損",
   ],
   "local.wind_ignited_ground_boost_pct": [
     "Wind skill Ignited Ground boost chance",

@@ -1542,6 +1542,32 @@ pub(crate) fn evaluate_pipeline(
 
     let ailments =
         ailments::compute_ailments_dot(build, &actors, &snap, &hits, &rates, &mut skill_use);
+    let break_power = player.base(
+        ModKey::Charge(crate::rules::Charge::EndurancePerPowerOnFullArmourBreak),
+        TagMask::NONE,
+    ) / 100.;
+    let has_armour_break = [
+        "armour_break_on_hit",
+        "main_hand_armour_break_on_hit",
+        "off_hand_armour_break_on_hit",
+        "armour_break_on_heavy_stun_pct",
+        "sand_disk_armour_break",
+        "poison_armour_break_per_second",
+    ]
+    .iter()
+    .any(|k| skill_use.get(*k).is_some_and(|&v| v > 0.));
+    if break_power > 0.
+        && build.can_hit()
+        && !player.flag(FlagId::CannotBreakArmour, ctx)
+        && has_armour_break
+    {
+        player.grant_charges(
+            TagMask::ENDURANCE,
+            break_power,
+            "per_power_on_full_armour_break",
+            |k, v| *skill_use.entry(k.into()).or_default() += v,
+        );
+    }
     let minion =
         minions::evaluate_minion(build, &actors, &snap, resolved.pack_order, &mut skill_use);
 
@@ -1777,7 +1803,7 @@ fn initial_revival_source(
     pack: Option<&crate::GamePack>,
     buffs: &[buffs::BuffInput],
 ) -> Option<RevivalSource> {
-    if build.minion.as_ref().is_some_and(|m| m.is_squire)
+    if (build.has_squire || build.minion.as_ref().is_some_and(|m| m.is_squire))
         && pack
             .and_then(|p| p.primary_skill_set("SquireCompanionPlayer"))
             .is_some_and(|set| crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion"))
@@ -1787,23 +1813,23 @@ fn initial_revival_source(
     if buffs.iter().any(|b| b.pack.is_some()) {
         return Some(RevivalSource::Pack);
     }
-    // A non-selected, enabled summon still uses the shared revival timer. It grants no actor stats.
+    // A non-selected, enabled summon still uses the shared revival timer (even when the selected
+    // active skill summons a separate non-reviving minion like Unearth or Ravenous Swarm).
     let pack = pack?;
     let revives = |set: &crate::SkillStatSetRecord| {
         !set.is_support
             && set.pack_member.is_none()
             && crate::resolve::has_ci(&set.implicit_stats, "is_resummoning_minion")
-            && ["CreatesMinion", "Persistent"]
-                .iter()
-                .all(|kind| crate::resolve::has_ci(&set.skill_types, kind))
+            && crate::resolve::has_ci(&set.skill_types, "Persistent")
+            && (crate::resolve::has_ci(&set.skill_types, "CreatesMinion")
+                || crate::resolve::has_ci(&set.skill_types, "CreatesCompanion"))
     };
-    (build.minion.is_none()
-        && build
-            .socketed_skills
-            .iter()
-            .filter_map(|id| pack.primary_skill_set(id))
-            .any(revives))
-    .then_some(RevivalSource::Active)
+    build
+        .socketed_skills
+        .iter()
+        .filter_map(|id| pack.primary_skill_set(id))
+        .any(revives)
+        .then_some(RevivalSource::Active)
 }
 
 fn default_packet_flags(build: &BuildSpec, is_sup: bool, pkt: &SourcePacket) -> u8 {
@@ -2389,6 +2415,42 @@ fn attack_hand_aps(
     aps * speed
 }
 
+pub(super) fn main_skill_can_ignite(
+    build: &BuildSpec,
+    actors: &ActorInputs,
+    snap: &StatSnapshot,
+) -> bool {
+    let p = actors.mods.view(TargetSel::Player, snap);
+    let ctx = build_skill_ctx(build, None);
+    let ign_ctx = ctx | TagMask::IGNITE.ailment_ctx();
+    if p.flag(FlagId::CannotBuild, ign_ctx) || p.mult(ModKey::AilmentChance, ign_ctx) <= 0. {
+        return false;
+    }
+    if build.base_ignite_dps > 0. {
+        return true;
+    }
+    if !build.can_hit() {
+        return false;
+    }
+    let check = |hand: &SettledWeapon, hand_ctx: TagMask| {
+        let damage = build.hit_context(hand_ctx);
+        let hit = resolve_5elem_hit(build, actors, snap, hand, damage, 1.0, None);
+        let h_ign = damage | TagMask::IGNITE.ailment_ctx();
+        !p.flag(FlagId::CannotBuild, h_ign)
+            && p.mult(ModKey::AilmentChance, h_ign) > 0.
+            && buffs::hits::can_inflict_ailment(p, damage, TagMask::IGNITE, &hit)
+    };
+    if let Some(sp) = &build.spell_base {
+        let sw = spell_base_weapon(sp);
+        check(&sw, ctx)
+    } else {
+        actors
+            .attack_hands()
+            .iter()
+            .any(|w| check(w, build_skill_ctx(build, Some(w.slot))))
+    }
+}
+
 fn stage3_hand_hits(
     build: &BuildSpec,
     resolved: &ResolvedBuild,
@@ -2486,6 +2548,15 @@ fn stage3_hand_hits(
                 row.insert("armour_break_on_heavy_stun".into(), armour * pct / 100.);
             }
         }
+    }
+    if p.flag(FlagId::ChillingGroundOnFreeze, TagMask::NONE)
+        && build.can_hit()
+        && hands.iter().any(|h| {
+            p.contribution(h.ctx, TagMask::FREEZE, h.hit.dealt.by_type()) > 0.
+                && p.buildup(h.ctx, TagMask::FREEZE) > 0.
+        })
+    {
+        row.insert("creates_chilling_ground_on_freeze".into(), 1.);
     }
     let post_hit_in = PostHitInput {
         can_hit: !hands.is_empty(),

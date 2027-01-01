@@ -849,6 +849,7 @@ fn local_mod_overkill(
         | K::AilmentDuration
         | K::AilmentFaster
         | K::IgniteSpreadRadius
+        | K::ArchonOnIgniteChance
         | K::Flag(F::CannotBuild) => TagMask::IGNITE.ailment_ctx(),
         _ => return None,
     };
@@ -874,7 +875,9 @@ fn local_mod_ignited_ground(
         (K::AilmentEffect | K::AilmentDuration | K::AilmentFaster, M::Inc | M::More) => {
             ignite_ctx.matches(req, exc)
         }
-        (K::IgniteSpreadRadius, M::Base) => value > 0. && ignite_ctx.matches(req, exc),
+        (K::IgniteSpreadRadius | K::ArchonOnIgniteChance, M::Base) => {
+            value > 0. && ignite_ctx.matches(req, exc)
+        }
         (K::Flag(F::CannotBuild), M::Flag) => value == 1. && ignite_ctx.matches(req, exc),
         _ => false,
     };
@@ -957,7 +960,7 @@ fn local_mod_hit(
         | (K::BaseCritChance | K::CritMult, M::Base)
         | (K::ImpalesOnHit | K::CriticalWeaknessOnHit, M::Base)
         | (K::ImpaleMagnitude, M::Inc | M::More) => ctx.matches(req, exc),
-        (K::IgniteSpreadRadius, M::Base) => {
+        (K::IgniteSpreadRadius | K::ArchonOnIgniteChance, M::Base) => {
             TagMask::IGNITE.ailment_ctx().matches(req, exc) && value > 0.
         }
         (K::GainOnHit, M::Base) => {
@@ -1025,6 +1028,17 @@ fn local_mod_player(
         }
         (K::Flag(F::InfiniteInfusionPickupRange), M::Flag) => {
             has("GeneratesInfusion") && value == 1.
+        }
+        (K::Flag(F::LightRadiusToAreaOfEffect), M::Flag) => {
+            set.effect_id == "RadiancePlayer" && has("Area") && value == 1.
+        }
+        (K::StealthDarknessGain, M::Base) => has("GrantsStealth") && value > 0.,
+        (K::MinionDeathManaRecoupPct, M::Base) => {
+            value > 0.
+                && (set.pack_member.is_some()
+                    || (has("Persistent")
+                        && has("CreatesMinion")
+                        && has_ci(&set.implicit_stats, "is_resummoning_minion")))
         }
         (K::ExtraLimit, M::Base) => {
             let level = pack.skill_level_slice(&set.effect_id, 0).first();

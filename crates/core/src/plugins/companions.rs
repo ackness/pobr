@@ -155,6 +155,9 @@ impl CompanionPack {
             (K::MinionInstabilityPct, AggMode::Base) => {
                 value > 0. && (actor_ctx | TagMask::FIRE | TagMask::AREA).matches(req, exc)
             }
+            (K::MinionDeathManaRecoupPct, AggMode::Base) => {
+                value > 0. && Self::ACTOR.matches(req, exc)
+            }
             (K::AilmentEffect | K::AilmentFaster, AggMode::Inc | AggMode::More) => {
                 req != TagMask::NONE && ignite_ctx.matches(req, exc)
             }

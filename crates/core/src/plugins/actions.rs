@@ -648,29 +648,55 @@ impl SkillUse {
             }
             Action::EmberFusillade([max_embers, step]) => {
                 // Modifiers to number of projectiles apply to Embers/Wellsprites accumulated per use,
-                // capped by the skill's native accumulation ceiling.
+                // capped by the skill's native accumulation ceiling on every probabilistic outcome.
                 let base = p.base(K::BaseProjectiles, ctx);
                 let base = if base > 0. { base } else { 1. };
-                let per_use = if !ctx.matches(T::PROJECTILE_NUMBER, T::NONE)
+                let (per_use, avg_mult, final_mult) = if !ctx.matches(T::PROJECTILE_NUMBER, T::NONE)
                     || ctx.matches(T::FIXED_PROJECTILES, T::NONE)
                 {
-                    base.clamp(1., max_embers)
+                    let c = base.clamp(1., max_embers);
+                    (c, 1. + step * (c - 1.) / 200., 1. + step * (c - 1.) / 100.)
                 } else {
-                    p.eval(K::ExtraProjectiles, ctx, base)
-                        .floor()
-                        .clamp(1., max_embers)
+                    let surpass = p.base(K::ExtraProjectileChance, ctx).max(0.) / 100.;
+                    let guaranteed = surpass.floor();
+                    let rem = surpass - guaranteed;
+                    let volley2 = p.base(K::ExtraVolleyChance(2), ctx).clamp(0., 100.) / 100.;
+                    let double = p.base(K::DoubleProjectilesChance, ctx).clamp(0., 100.) / 100.;
+                    // Convolve the independent Bernoulli rolls (at most 8 outcomes) before clamping.
+                    let mut dist = vec![(1.0, base + guaranteed)];
+                    let split = |dist: Vec<(f64, f64)>, prob: f64, f: fn(f64) -> f64| {
+                        if prob <= 0. {
+                            return dist;
+                        }
+                        let mut next = Vec::with_capacity(dist.len() * 2);
+                        for (w, n) in dist {
+                            if prob < 1. {
+                                next.push((w * (1. - prob), n));
+                            }
+                            next.push((w * prob, f(n)));
+                        }
+                        next
+                    };
+                    dist = split(dist, rem, |n| n + 1.);
+                    dist = split(dist, volley2, |n| n + 2.);
+                    for (_, n) in &mut dist {
+                        *n = p.eval(K::ExtraProjectiles, ctx, *n).floor().max(0.);
+                    }
+                    dist = split(dist, double, |n| n * 2.);
+                    let (mut exp_n, mut exp_avg, mut exp_final) = (0., 0., 0.);
+                    for (w, n) in dist {
+                        let c = n.clamp(1., max_embers);
+                        exp_n += w * c;
+                        exp_avg += w * (1. + step * (c - 1.) / 200.);
+                        exp_final += w * (1. + step * (c - 1.) / 100.);
+                    }
+                    (exp_n, exp_avg, exp_final)
                 };
                 put("embers_per_use", per_use);
                 put("max_accumulated_embers", max_embers);
                 put("ember_damage_step_pct", step);
-                put(
-                    "single_use_avg_ember_mult_pct",
-                    100. * (1. + step * (per_use - 1.) / 200.),
-                );
-                put(
-                    "single_use_final_ember_mult_pct",
-                    100. * (1. + step * (per_use - 1.) / 100.),
-                );
+                put("single_use_avg_ember_mult_pct", 100. * avg_mult);
+                put("single_use_final_ember_mult_pct", 100. * final_mult);
                 put(
                     "full_volley_avg_ember_mult_pct",
                     100. * (1. + step * (max_embers - 1.) / 200.),

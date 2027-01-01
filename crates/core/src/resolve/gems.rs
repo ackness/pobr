@@ -34,10 +34,6 @@ pub(super) fn infusion_part(
     slots: &mut Vec<crate::StatSlot>,
 ) -> Option<crate::TagMask> {
     use crate::{DamageType as D, TagMask as T};
-    if !has_ci(&owner.skill_types, "ConsumesInfusion") {
-        return None;
-    }
-    let prefix = owner.set_id.trim_suffix("Player");
     let element =
         |id: &str| D::from_name(id.strip_circumfix("active_skill_consumes_a_", "_infusion")?);
     let declared: Vec<_> = owner
@@ -45,26 +41,40 @@ pub(super) fn infusion_part(
         .iter()
         .filter_map(|s| element(s))
         .collect();
+    if !has_ci(&owner.skill_types, "ConsumesInfusion") && declared.is_empty() {
+        return None;
+    }
+    let prefix = owner.set_id.trim_suffix("Player");
     let mut use_tag = None;
     for part in parts(pack, owner) {
-        let Some(role) = part.set_id.trim_suffix("Player").strip_prefix(prefix) else {
-            continue;
-        };
-        let Some(name) = role
-            .strip_suffix("Infusion")
-            .or_else(|| role.split_once("Infused").map(|p| p.0))
-        else {
-            continue;
-        };
-        let Some(dt) = crate::rules_damage::ELEMENTS.into_iter().find(|&dt| {
-            if name.is_empty() {
-                declared == [dt]
-            } else {
-                name.eq_ignore_ascii_case(D::NAMES[dt.idx()])
-                    && (declared.is_empty() || declared.contains(&dt))
-            }
-        }) else {
-            continue;
+        let dt = if part.set_id == "EmberFusilladeBeamPlayer"
+            && declared == [D::Lightning]
+            && has_ci(
+                &part.implicit_stats,
+                "is_source_of_chaining_lightning_damage",
+            ) {
+            D::Lightning
+        } else {
+            let Some(role) = part.set_id.trim_suffix("Player").strip_prefix(prefix) else {
+                continue;
+            };
+            let Some(name) = role
+                .strip_suffix("Infusion")
+                .or_else(|| role.split_once("Infused").map(|p| p.0))
+            else {
+                continue;
+            };
+            let Some(dt) = crate::rules_damage::ELEMENTS.into_iter().find(|&dt| {
+                if name.is_empty() {
+                    declared == [dt]
+                } else {
+                    name.eq_ignore_ascii_case(D::NAMES[dt.idx()])
+                        && (declared.is_empty() || declared.contains(&dt))
+                }
+            }) else {
+                continue;
+            };
+            dt
         };
         slots.retain(|s| s.value != 1. || element(&s.stat_id) != Some(dt));
         use_tag.get_or_insert(T::NONE);

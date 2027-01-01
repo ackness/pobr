@@ -737,6 +737,41 @@ impl ModView<'_> {
             if sd_dmg != 1. {
                 row.insert("sand_disk_damage_mult".into(), 100. * sd_dmg);
             }
+            let sd_travel = self.mult(K::SandDiskTravel, ctx);
+            if sd_travel != 1. {
+                row.insert("sand_disk_travel_distance_mult".into(), 100. * sd_travel);
+            }
+            let sd_break = self.base(K::SandDiskArmourBreak, ctx);
+            if sd_break > 0. && !self.flag(F::CannotBreakArmour, ctx) {
+                let rarity_mult = if self.snap.has_cond(crate::ConditionKey::EnemyRareOrUnique) {
+                    1.
+                } else if self.snap.has_cond(crate::ConditionKey::EnemyMagic) {
+                    2.
+                } else {
+                    3.
+                };
+                row.insert(
+                    "sand_disk_armour_break".into(),
+                    sd_break * self.armour_break_mult(ctx) * rarity_mult,
+                );
+            }
+        }
+        if let Some(poise) = self
+            .entries(K::ImmobiliseThreshold, T::NONE)
+            .filter_map(|e| self.entry_value(e))
+            .filter(|&v| v > 0. && v <= 100.)
+            .reduce(f64::min)
+            && poise < 100.
+        {
+            row.insert("immobilise_buildup_threshold_pct".into(), poise);
+        }
+        let stealth_darkness = self.base(K::StealthDarknessGain, ctx);
+        if stealth_darkness > 0. {
+            row.insert("stealth_darkness_gained".into(), stealth_darkness);
+        }
+        let minion_death_mana = self.base(K::MinionDeathManaRecoupPct, ctx | T::MINION);
+        if minion_death_mana > 0. {
+            row.insert("mana_recoup_on_minion_death_pct".into(), minion_death_mana);
         }
         if self.snap.is_wind_ground_skill {
             for (dt, key) in [
@@ -812,10 +847,14 @@ impl ModView<'_> {
                 row.insert(name.into(), value);
             }
         }
+        let no_loss = self.flag(F::NoInherentRageLoss, T::NONE);
         let decay = self.mult(K::RageDecay, T::NONE);
         let delay = self.base(K::RageLossDelay, T::NONE);
         let rate = self.mult(K::RageLossDelay, T::NONE);
-        if decay != 1. || delay != 0. || rate != 1. || self.snap.var(V::Rage) > 0. {
+        if no_loss {
+            row.insert("no_inherent_rage_loss".into(), 1.);
+            row.insert("rage_loss_per_second".into(), 0.);
+        } else if decay != 1. || delay != 0. || rate != 1. || self.snap.var(V::Rage) > 0. {
             let rules = &self.snap.constants;
             let loss = rules.base_rage_loss_per_minute / 60. * decay.max(0.);
             row.insert(

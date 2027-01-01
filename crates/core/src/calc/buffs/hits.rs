@@ -321,7 +321,7 @@ struct ProjectedHand {
     hit: crate::calc::hit::ResolvedHit,
 }
 
-fn can_inflict_ailment(
+pub(in crate::calc) fn can_inflict_ailment(
     p: crate::calc::ModView<'_>,
     ctx: T,
     kind: T,
@@ -479,6 +479,43 @@ impl BuffInput {
         self.hit
             .as_ref()
             .is_some_and(|hit| hit.tags.matches(req, exc))
+    }
+
+    pub(in crate::calc) fn can_ignite(
+        &self,
+        build: &BuildSpec,
+        actors: &ActorInputs,
+        snap: &StatSnapshot,
+    ) -> bool {
+        let Some(hit) = &self.hit else {
+            return false;
+        };
+        let p = actors
+            .mods
+            .view(TargetSel::Player, snap)
+            .for_skill(&self.local.mods);
+        let tags = hit.tags;
+        match hit.source {
+            Source::Overkill(_, fire) => p.unscaled_ignite(build, tags, fire).0 > 0.,
+            Source::IgnitedGround { min, max, .. } => {
+                let fire = (min + max)
+                    * 0.5
+                    * p.mult(K::Damage, tags | T::damage_ctx(crate::DamageType::Fire));
+                p.unscaled_ignite(build, tags, fire).0 > 0.
+            }
+            Source::Intrinsic { .. } | Source::Weapon(_) => {
+                let mut ok = false;
+                let _ = hit.project(build, actors, snap, &self.local.mods, |_hand, ctx, h| {
+                    let ign_ctx = ctx | T::IGNITE.ailment_ctx();
+                    if can_inflict_ailment(p, ctx, T::IGNITE, &h)
+                        && p.mult(K::AilmentChance, ign_ctx) > 0.
+                    {
+                        ok = true;
+                    }
+                });
+                ok
+            }
+        }
     }
 
     pub(in crate::calc) fn settle_hits(
@@ -715,6 +752,23 @@ fn report_settled_buff_hit(
     } else {
         affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx())
     };
+    if can_ignite
+        && affects(K::ArchonOnIgniteChance, T::IGNITE)
+        && let pct = p
+            .base(K::ArchonOnIgniteChance, tags | T::IGNITE)
+            .clamp(0., 100.)
+        && pct > 0.
+    {
+        row.insert("archon_on_ignite_chance_pct".into(), pct);
+    }
+    if p.flag(crate::FlagId::ChillingGroundOnFreeze, T::NONE)
+        && hands.iter().any(|h| {
+            p.contribution(h.ctx, T::FREEZE, h.hit.dealt.by_type()) > 0.
+                && p.buildup(h.ctx, T::FREEZE) > 0.
+        })
+    {
+        row.insert("creates_chilling_ground_on_freeze".into(), 1.);
+    }
     if hands.is_empty() {
         return (reject_spread, false);
     }

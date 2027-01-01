@@ -152,7 +152,18 @@ impl ModView<'_> {
         if kind == T::STUN && self.snap.has_cond(crate::ConditionKey::EnemyDazed) {
             amount *= 1. + 0.5 * self.mult(K::BuffEffect, T::DAZE);
         }
-        amount / self.enemy_threshold_mult(kind.ailment_ctx()).max(0.01)
+        let poise = if self.target == TargetSel::Player
+            && matches!(kind, T::FREEZE | T::PIN | T::STUN | T::ELECTROCUTE)
+        {
+            self.entries(K::ImmobiliseThreshold, T::NONE)
+                .filter_map(|e| self.entry_value(e))
+                .filter(|&v| v > 0. && v <= 100.)
+                .reduce(f64::min)
+                .unwrap_or(100.)
+        } else {
+            100.
+        };
+        amount / (self.enemy_threshold_mult(kind.ailment_ctx()) * (poise / 100.)).max(0.01)
     }
 
     pub(super) fn ailment_duration(self, ctx: TagMask, kind: TagMask, base: f64) -> f64 {

@@ -383,6 +383,7 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
     #[rustfmt::skip]
     reg_all(reg, T::SupportedSkill, &[
         ("surpassing_chance_x%_to_gain_endurance_charge_per_monster_power_on_heavy_stun", K::Charge(crate::rules::Charge::EndurancePerPowerOnHeavyStun), PERCENT, TM::NONE),
+        ("surpassing_chance_%_to_gain_endurance_charge_per_monster_power_on_full_armour_break", K::Charge(crate::rules::Charge::EndurancePerPowerOnFullArmourBreak), PERCENT, TM::NONE),
         (crate::resolve::COMBO_COST, K::UseThreshold, FLAT, TM::COMBO),
         ("gain_X_flask_and_charm_charges_on_kill", K::ItemChargesOnKill, FLAT, TM::NONE),
         ("gain_X_flask_and_charm_charges_after_4_seconds_after_on_kill", K::DelayedItemChargesOnKill, FLAT, TM::NONE),
@@ -509,6 +510,9 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("support_critical_strike_multiplier_+", K::CritMult, PERCENT, TM::NONE),
         ("projectiles_nova", K::Flag(F::ProjectileNova), FLAG, TM::PROJECTILE),
         ("sand_disk_final_area_of_effect_+%_final", K::SandDiskFinalArea, PERCENT, TM::NONE),
+        ("support_sand_disk_break_X_armour_on_hit", K::SandDiskArmourBreak, FLAT, TM::NONE),
+        ("support_enter_shadow_gain_darkness_on_entering_stealth", K::StealthDarknessGain, FLAT, TM::NONE),
+        ("recoup_mana_%_on_minion_death", K::MinionDeathManaRecoupPct, PERCENT, TM::MINION),
         ("twister_gain_%_elemental_damage_of_corresponding_type", K::ElementalGroundGainPct, PERCENT, TM::NONE),
         ("dummy_+_maximum_number_of_blade_pillars_allowed", K::BuriedBladeLimit, FLAT, TM::NONE),
         ("support_spell_cascade_number_of_cascades_per_side", K::SpellCascadesPerSide, FLAT, TM::SPELL | TM::CASCADABLE),

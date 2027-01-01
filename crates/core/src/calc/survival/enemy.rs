@@ -222,6 +222,7 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         .entries(K::JoltDamageTaken, T::NONE)
         .filter_map(|e| p.entry_value(e))
         .fold(0., f64::max);
+    let blinded_no_ailments = p.flag(F::BlindedEnemiesNoDamagingAilments, T::NONE);
     let stacks = snap.var(V::WitheredStacks);
     if stacks > 0. {
         let hits = [T::CHAOS, T::FIRE]
@@ -237,6 +238,10 @@ pub(super) fn settle(snap: &mut StatSnapshot, mods: &ModStore, can_hit: bool) {
         snap.blind_penalty = blind_penalty;
         if snap.has_cond(C::EnemyInPresence) && snap.var(V::BlindedEnemiesInPresence) < 1. {
             snap.vars.insert(V::BlindedEnemiesInPresence, 1.);
+        }
+        if blinded_no_ailments {
+            snap.skill_use
+                .insert("blinded_enemies_no_damaging_ailments".into(), 1.);
         }
     }
     if snap.var(V::BlindedEnemiesInPresence) >= 1. {

@@ -249,6 +249,12 @@ pub enum FlagId {
     BleedEffectToBloodGround,
     FasterBurnAppliesToSpread,
     BoneSpellConsumesDefiler,
+    ChillingGroundOnFreeze,
+    NoInherentRageLoss,
+    CrossFlaskRecovery,
+    BlindedEnemiesNoDamagingAilments,
+    LightRadiusToIgniteMagnitude,
+    LightRadiusToAreaOfEffect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -262,6 +268,7 @@ pub enum Charge {
     PowerOnBlock,
     PowerOnStun,
     EndurancePerPowerOnHeavyStun,
+    EndurancePerPowerOnFullArmourBreak,
     PowerOnInfusion,
     RandomOnKill,
     RandomOnMaxRage,
@@ -552,6 +559,14 @@ pub enum ModKey {
     SandDiskArea,
     SandDiskFinalArea,
     SandDiskDamage,
+    SandDiskTravel,
+    SandDiskArmourBreak,
+    ArchonOnIgniteChance,
+    ImmobiliseThreshold,
+    LightRadius,
+    FreeCharmChance,
+    StealthDarknessGain,
+    MinionDeathManaRecoupPct,
     ElementalGroundGainPct,
     WindGroundBoostChance,
     BuriedBladeLimit,
@@ -1180,7 +1195,10 @@ impl ModKey {
             TargetSel::Player | TargetSel::SupportedSkill | TargetSel::BuffOwner => match self {
                 Self::ParryDamage | Self::CascadeSideArea => mode == AggMode::Inc,
                 Self::SandDiskDamage => mode == AggMode::More,
-                Self::SandDiskArea | Self::JaggedGroundEffect => {
+                Self::SandDiskArea
+                | Self::SandDiskTravel
+                | Self::LightRadius
+                | Self::JaggedGroundEffect => {
                     matches!(mode, AggMode::Inc | AggMode::More)
                 }
                 Self::BuriedBladeTriggerLimit => mode == AggMode::Base && req == TagMask::NONE,
@@ -1190,6 +1208,12 @@ impl ModKey {
                 | Self::ExtraChargesConsumed
                 | Self::DefaultStanceAttackTime
                 | Self::SandDiskFinalArea
+                | Self::SandDiskArmourBreak
+                | Self::ArchonOnIgniteChance
+                | Self::ImmobiliseThreshold
+                | Self::FreeCharmChance
+                | Self::StealthDarknessGain
+                | Self::MinionDeathManaRecoupPct
                 | Self::ElementalGroundGainPct
                 | Self::WindGroundBoostChance
                 | Self::BuriedBladeLimit
@@ -1219,8 +1243,19 @@ impl ModKey {
                     target == TargetSel::Player && req == (TagMask::BONE | TagMask::SPELL)
                 }
                 Self::Flag(
-                    FlagId::LifeRecoupAlsoAppliesToEs | FlagId::CannotBeLightStunnedByDeflected,
-                ) => target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::NONE,
+                    FlagId::LifeRecoupAlsoAppliesToEs
+                    | FlagId::CannotBeLightStunnedByDeflected
+                    | FlagId::ChillingGroundOnFreeze
+                    | FlagId::NoInherentRageLoss
+                    | FlagId::CrossFlaskRecovery
+                    | FlagId::BlindedEnemiesNoDamagingAilments
+                    | FlagId::LightRadiusToIgniteMagnitude
+                    | FlagId::LightRadiusToAreaOfEffect,
+                ) => {
+                    matches!(target, TargetSel::Player | TargetSel::SupportedSkill)
+                        && mode == AggMode::Flag
+                        && req == TagMask::NONE
+                }
                 Self::Flag(FlagId::CursesIgnoreHexproof) => {
                     target == TargetSel::Player && mode == AggMode::Flag && req == TagMask::CURSE
                 }

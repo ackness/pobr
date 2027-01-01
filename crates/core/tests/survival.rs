@@ -5782,4 +5782,107 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
         .metrics[&pobr_core::MetricId::MinionDps],
         100.,
     );
+
+    // Wave 4: cross-flask recovery (`life_mana_flasks_restore_mana_life`), global free charm
+    // chance (`charms_%_chance_on_use_to_use_another_charm_without_consuming_charges`), and
+    // `enemies_blinded_by_you_cannot_inflict_damaging_ailments`.
+    let life_id = "Metadata/Items/Flasks/FourFlaskLife7";
+    let mana_id = "Metadata/Items/Flasks/FourFlaskMana7";
+    let charm_id = "Metadata/Items/Flasks/FourCharm1";
+    let mut flask_b = BuildSpec {
+        equipped_bases: vec![
+            (SlotKind::Flask, life_id.into()),
+            (SlotKind::Flask, mana_id.into()),
+            (SlotKind::Charm, charm_id.into()),
+        ],
+        ..Default::default()
+    };
+    let r_fbase = checked(eval_pack(&pack, flask_b.clone(), &[MaxLife]));
+    assert!(r_fbase.flasks[0].life > 0. && r_fbase.flasks[0].mana == 0.);
+    assert!(r_fbase.flasks[1].mana > 0. && r_fbase.flasks[1].life == 0.);
+    flask_b.packets.push(passive_pkt(
+        "wave4_flask_charm",
+        &[
+            ("life_mana_flasks_restore_mana_life", 1.),
+            (
+                "charms_%_chance_on_use_to_use_another_charm_without_consuming_charges",
+                15.,
+            ),
+            (
+                "enemies_blinded_by_you_cannot_inflict_damaging_ailments",
+                1.,
+            ),
+        ],
+    ));
+    let r_cross = checked(eval_pack(&pack, flask_b.clone(), &[MaxLife]));
+    approx(r_cross.flasks[0].mana, r_fbase.flasks[0].life);
+    approx(r_cross.flasks[1].life, r_fbase.flasks[1].mana);
+    // A single equipped charm cannot trigger another charm.
+    assert!(
+        !r_cross.flasks[2]
+            .on_use
+            .contains_key("free_charm_chance_pct")
+    );
+    assert!(
+        r_cross
+            .relevant_conditions
+            .contains(&ConditionKey::EnemyBlinded)
+    );
+    let mut two_charms = flask_b.clone();
+    two_charms
+        .equipped_bases
+        .push((SlotKind::Charm, "Metadata/Items/Flasks/FourCharm2".into()));
+    let r_two_charms = checked(eval_pack(&pack, two_charms, &[MaxLife]));
+    approx(r_two_charms.flasks[2].on_use["free_charm_chance_pct"], 15.);
+    approx(r_two_charms.flasks[3].on_use["free_charm_chance_pct"], 15.);
+
+    // Local requirement conversion to Dex/Int stays fail-closed on Str BGH when BGH armour-from-req is active.
+    let boots = "Metadata/Items/Armours/Boots/FourBootsStr2";
+    let mut req_b = BuildSpec {
+        equipped_bases: vec![(SlotKind::Armour, boots.into())],
+        skip_base_implicits: true,
+        packets: vec![pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId("boots_req".into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot: SlotKind::Armour,
+                is_local_section: true,
+            },
+            provenance: pobr_core::Provenance {
+                entity_id: boots.into(),
+                ..Default::default()
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "local_requirements_%_to_convert_to_dexterity".into(),
+                value: 40.,
+                is_local: true,
+            }],
+        }],
+        ..Default::default()
+    };
+    let _ = checked(eval_pack(&pack, req_b.clone(), &[Armour]));
+    req_b.packets.push(passive_pkt(
+        "bgh_req",
+        &[(
+            "armour_+_from_%_strength_requirements_from_boots_gloves_helmets",
+            100.,
+        )],
+    ));
+    let r_req_fail = eval_pack(&pack, req_b, &[Armour]);
+    assert!(
+        r_req_fail
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_requirements_%_to_convert_to_dexterity")
+    );
+    assert!(
+        !r_cross
+            .skill_use
+            .contains_key("blinded_enemies_no_damaging_ailments")
+    );
+    activate(&mut flask_b, ConditionKey::EnemyBlinded);
+    approx(
+        checked(eval_pack(&pack, flask_b, &[MaxLife])).skill_use["blinded_enemies_no_damaging_ailments"],
+        1.,
+    );
 }

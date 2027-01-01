@@ -19,6 +19,7 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
     {
         "unmodeled_alternate_tree"
     } else if id == "head_hunt_without_a_corpse"
+        || id == "decimating_strike"
         || id.contains("monster_mods_on_kill")
         || id.contains("_gain_abyssal_modifier_")
         || id.rsplit_once("_chance_%_for_").is_some_and(|(_, tail)| {

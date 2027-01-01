@@ -491,6 +491,12 @@ impl ItemDefenceStats {
                 return true;
             }
             "local_requirements_%_to_convert_to_strength" if ctx.allow_req_convert => return true,
+            "local_requirements_%_to_convert_to_dexterity"
+            | "local_requirements_%_to_convert_to_intelligence"
+                if ctx.allow_req_convert || ctx.base.req_str == 0 =>
+            {
+                return true;
+            }
             "local_%_of_item_armour_granted_to_allies_in_presence" if ctx.base.armour.is_some() => {
                 self.ally_armour_share += s.value;
                 return true;
