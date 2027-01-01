@@ -61,6 +61,7 @@ pub(crate) struct LocalBonuses {
     pub(crate) recoup: f64,
     pub curse_inc: f64,
     pub aura_curse: Option<f64>,
+    pub(crate) ignores_curse_limit: bool,
     pub(crate) offering_effect_pct: f64,
     pub ground: Option<links::Ground>,
     remnant_delay: f64,
@@ -75,6 +76,10 @@ pub(crate) struct LocalBonuses {
 }
 
 impl LocalBonuses {
+    pub(crate) fn add_modeled(&mut self, n: usize) {
+        self.count += n;
+    }
+
     pub(super) fn can_overflowing_chalice(&self, set: &SkillStatSetRecord) -> bool {
         self.has_cooldown
             && !has_ci(&set.skill_types, "Triggered")
@@ -1009,7 +1014,23 @@ impl BuffInput {
             put("prevent_elemental_ailments", 1.0);
         }
         if let Some(tag) = self.grant {
-            p.grant_charges(tag, 1., "per_trigger", &mut *put);
+            let (base, event) = if self
+                .activation
+                .as_ref()
+                .is_some_and(marks::Activation::is_sniper)
+            {
+                let count = if snap.has_cond(crate::ConditionKey::EnemyUnique) {
+                    3.
+                } else if snap.has_cond(crate::ConditionKey::EnemyRare) {
+                    2.
+                } else {
+                    1.
+                };
+                (count, "on_mark_activate")
+            } else {
+                (1., "per_trigger")
+            };
+            p.grant_charges(tag, base, event, &mut *put);
             gate.modeled_slots += 1;
         }
         if let Some(ms) = self.charge_interval {

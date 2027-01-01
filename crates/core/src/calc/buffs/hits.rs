@@ -493,7 +493,7 @@ impl BuffInput {
             .view(TargetSel::Player, snap)
             .kill_charges(&self.id, flasks, row);
         let Some(hit) = &self.hit else {
-            self.record_hit_links(false, false, None, gate);
+            self.record_hit_links(false, false, false, None, gate);
             return T::NONE;
         };
         // Both costs and detonation bonuses belong to the hit being settled.
@@ -599,20 +599,26 @@ impl BuffInput {
             }
             applied = true;
         }
-        let (sources, reject_spread) = if applied {
+        let (sources, reject_spread, missing_wither_threshold) = if applied {
             let own = local.view(TargetSel::Player, snap);
             let pin_damage = hands
                 .iter()
                 .map(|hand| p.pin_damage(hand.ctx, &hand.hit.dealt))
                 .sum();
             let sources = p.controls(tags, eligible, pin_damage, true, row);
-            let reject_spread =
-                report_settled_buff_hit(p, own, snap, tags, &hands, can_ignite, row);
-            (sources, reject_spread)
+            let (reject_spread, missing_wither_threshold) =
+                report_settled_buff_hit(build, p, own, snap, tags, &hands, can_ignite, row);
+            (sources, reject_spread, missing_wither_threshold)
         } else {
-            (T::NONE, false)
+            (T::NONE, false, false)
         };
-        self.record_hit_links(applied, reject_spread, reason.as_deref(), gate);
+        self.record_hit_links(
+            applied,
+            reject_spread,
+            missing_wither_threshold,
+            reason.as_deref(),
+            gate,
+        );
         sources
     }
 
@@ -620,6 +626,7 @@ impl BuffInput {
         &self,
         applied: bool,
         reject_spread: bool,
+        missing_wither_threshold: bool,
         reason: Option<&str>,
         gate: &mut CoverageGate,
     ) {
@@ -636,6 +643,16 @@ impl BuffInput {
             if reject_spread && slot.stat_id == "support_ignite_proliferation_radius" {
                 gate.unsupported
                     .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
+            } else if missing_wither_threshold
+                && slot.stat_id
+                    == "withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage"
+            {
+                gate.unsupported.log(
+                    id,
+                    &slot.stat_id,
+                    slot.value,
+                    "missing_scenario_input:enemy_ailment_threshold",
+                );
             } else {
                 gate.modeled_slots += 1;
             }
@@ -643,7 +660,9 @@ impl BuffInput {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn report_settled_buff_hit(
+    build: &BuildSpec,
     p: crate::calc::ModView<'_>,
     own: crate::calc::ModView<'_>,
     snap: &StatSnapshot,
@@ -651,7 +670,7 @@ fn report_settled_buff_hit(
     hands: &[ProjectedHand],
     can_ignite: bool,
     row: &mut BTreeMap<String, f64>,
-) -> bool {
+) -> (bool, bool) {
     let affects = |key, kind| own.entries(key, tags | kind).next().is_some();
     let local_spread_dm = hands
         .iter()
@@ -671,7 +690,56 @@ fn report_settled_buff_hit(
         affects(K::IgniteSpreadRadius, T::IGNITE.ailment_ctx())
     };
     if hands.is_empty() {
-        return reject_spread;
+        return (reject_spread, false);
+    }
+    if affects(K::AilmentFaster, T::IGNITE.ailment_ctx()) {
+        let mult = if can_ignite {
+            100. * p.mult(K::AilmentFaster, tags | T::IGNITE.ailment_ctx())
+        } else {
+            0.
+        };
+        row.insert("ignite_faster_mult".into(), mult);
+    }
+    let has_wither_thresh = affects(K::WitherThresholdChance, T::NONE);
+    let threshold = build.scenario.enemy_ailment_threshold.filter(|&t| t > 0.);
+    let missing_wither_threshold = has_wither_thresh && threshold.is_none();
+    if has_wither_thresh
+        || affects(K::Flag(crate::FlagId::SurpassingWither), T::NONE)
+        || affects(K::BuffDuration, T::WITHER)
+    {
+        let wither_ctx = tags | T::WITHER;
+        let (_, _, _, wither_base_ov, ..) = p.agg(K::BuffDuration, wither_ctx);
+        let wither_dur = wither_base_ov.unwrap_or(4.)
+            * p.mult(K::BuffDuration, wither_ctx)
+            * snap.debuff_duration;
+        if !missing_wither_threshold {
+            let flat_wither = p.base(K::WitherStacksOnHit, tags).max(0.);
+            let thresh_pct = p.base(K::WitherThresholdChance, tags).max(0.);
+            let surpassing = p.flag(crate::FlagId::SurpassingWither, tags);
+            let (ch_sum, exp_sum) = hands.iter().fold((0., 0.), |(cs, es), h| {
+                let (hc, he) = crate::calc::ailments::hit_wither(
+                    p,
+                    h.ctx,
+                    &h.hit.dealt,
+                    threshold,
+                    flat_wither,
+                    thresh_pct,
+                    surpassing,
+                );
+                (cs + hc, es + he)
+            });
+            let n = hands.len() as f64;
+            let (wither_ch, wither_exp) = (ch_sum / n, exp_sum / n);
+            if wither_ch > 0. {
+                row.insert("wither_on_hit_pct".into(), 100. * wither_ch);
+            }
+            if wither_exp > 0. {
+                row.insert("expected_wither_per_hit".into(), wither_exp);
+            }
+            if wither_exp > 0. || wither_base_ov.is_some() {
+                row.insert("wither_duration_seconds".into(), wither_dur);
+            }
+        }
     }
     if affects(K::ArmourBreakAmount, T::NONE)
         || affects(K::Flag(crate::FlagId::CannotBreakArmour), T::NONE)
@@ -763,5 +831,5 @@ fn report_settled_buff_hit(
     if affects(K::CriticalWeaknessOnHit, T::NONE) && !row.contains_key("critical_weakness_on_hit") {
         row.insert("critical_weakness_on_hit".into(), 0.);
     }
-    reject_spread
+    (reject_spread, missing_wither_threshold)
 }

@@ -21,8 +21,9 @@ pub(super) fn grant_kind(set: &SkillStatSetRecord, pack: &GamePack) -> Option<T>
     {
         Some(T::ENDURANCE)
     } else {
-        set.has_stat(pack.skill_level_slice(&set.effect_id, 0).first(), |id| {
-            id == "skill_combat_frenzy_x_ms_cooldown"
+        let lv = pack.skill_level_slice(&set.effect_id, 0).first();
+        set.has_stat(lv, |id| {
+            id == "skill_combat_frenzy_x_ms_cooldown" || id == pobr_data_model::skills::SNIPERS_MARK
         })
         .then_some(T::FRENZY)
     }

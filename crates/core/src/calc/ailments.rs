@@ -911,22 +911,20 @@ fn settle_shock(acx: &AilmentCtx<'_>, shk_ctx: TagMask) -> (f64, f64, f64) {
     (shk_eff, shk_ch, shock_duration)
 }
 
-fn hand_wither(
-    acx: &AilmentCtx<'_>,
-    h: &HandHit,
+pub(super) fn hit_wither(
+    p: ModView<'_>,
+    ctx: TagMask,
+    dealt: &super::hit::DamageTaken,
+    threshold: Option<f64>,
     flat_wither: f64,
     thresh_pct: f64,
     surpassing: bool,
 ) -> (f64, f64) {
-    let on_hit_pct = acx
-        .p
-        .base(ModKey::OnHitChance, h.ctx | TagMask::WITHER)
-        .max(0.);
+    let on_hit_pct = p.base(ModKey::OnHitChance, ctx | TagMask::WITHER).max(0.);
     let (mut h_ch, mut h_exp) = (0., 0.);
-    for r in h.hit.dealt.rolls() {
+    for r in dealt.rolls() {
         let chaos_hit = r.hit[DamageType::Chaos.idx()];
-        let from_thresh = acx
-            .threshold
+        let from_thresh = threshold
             .filter(|&t| t > 0. && chaos_hit > 0.)
             .map_or(0., |t| chaos_hit / t * thresh_pct);
         let raw = (on_hit_pct + from_thresh) / 100.;
@@ -940,6 +938,24 @@ fn hand_wither(
         h_exp += r.weight * stacks;
     }
     (h_ch, h_exp)
+}
+
+fn hand_wither(
+    acx: &AilmentCtx<'_>,
+    h: &HandHit,
+    flat_wither: f64,
+    thresh_pct: f64,
+    surpassing: bool,
+) -> (f64, f64) {
+    hit_wither(
+        acx.p,
+        h.ctx,
+        &h.hit.dealt,
+        acx.threshold,
+        flat_wither,
+        thresh_pct,
+        surpassing,
+    )
 }
 
 fn settle_wither(acx: &AilmentCtx<'_>, report: &mut BTreeMap<String, f64>) {

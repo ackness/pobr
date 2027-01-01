@@ -3700,6 +3700,14 @@ impl<'a> ResolveCtx<'a> {
                 } else if id == "curse_effect_+%" && eligible && has("AppliesCurse") {
                     bonus.curse += v;
                     buff_flags.direct = true;
+                } else if id == "curse_ignores_curse_limit"
+                    && v == 1.
+                    && eligible
+                    && has("AppliesCurse")
+                {
+                    bonus.local.ignores_curse_limit = true;
+                    bonus.local.add_modeled(1);
+                    buff_flags.direct = true;
                 } else if id == "aura_effect_+%" && eligible && (has("Aura") || has("Banner")) {
                     bonus.aura += v;
                     buff_flags.direct = true;
@@ -3784,12 +3792,48 @@ impl<'a> ResolveCtx<'a> {
                             )
                         });
                 if !bound_inert {
-                    self.unsup.unbound(
-                        instance.clone(),
-                        &slot.stat_id,
-                        slot.value,
-                        "unmodeled_buff_support",
-                    );
+                    let can_buff_hit = |s: &crate::SkillStatSetRecord, has_dmg: bool| {
+                        has_ci(&s.skill_types, "Hit")
+                            && (!is_no_dmg_set(Some(s)) || has_dmg)
+                            && (!has_ci(&s.skill_types, "ShieldSkill") || self.out.has_shield())
+                            && (!has_ci(&s.skill_types, "Attack")
+                                || has_ci(&s.skill_types, "NonWeaponAttack")
+                                || has_martial)
+                    };
+                    let missing_dist = !distance
+                        && (eligible
+                            && can_buff_hit(buff, buff_part_damages)
+                            && bonus.local.needs_distance_for_slot(
+                                &slot,
+                                buff,
+                                self.registry,
+                                pack,
+                            )
+                            || child_ok
+                                && bonus.granted.as_mut().is_some_and(|(child, local)| {
+                                    can_buff_hit(child, child_part_damages)
+                                        && local.needs_distance_for_slot(
+                                            &slot,
+                                            child,
+                                            self.registry,
+                                            pack,
+                                        )
+                                }));
+                    if missing_dist {
+                        self.unsup.log(
+                            instance.clone(),
+                            &slot.stat_id,
+                            slot.value,
+                            "missing_scenario_input:enemy_distance",
+                        );
+                    } else {
+                        self.unsup.unbound(
+                            instance.clone(),
+                            &slot.stat_id,
+                            slot.value,
+                            "unmodeled_buff_support",
+                        );
+                    }
                 }
             }
             if buff_flags.bound() && !player_bound {
@@ -3914,6 +3958,7 @@ impl<'a> ResolveCtx<'a> {
         self.apply_meta_supports(&mut gems, &links);
         let mut seen = BTreeMap::new();
         let mut curse_count = 0;
+        let mut active_curse_count = 0;
         let mut legacy_banner_active = false;
         let mut main_legacy_active = false;
         let conditions = &self.out.scenario.conditions;
@@ -4304,8 +4349,9 @@ impl<'a> ResolveCtx<'a> {
             } else {
                 0.
             };
+            let ignores_curse_limit = local.ignores_curse_limit;
             let curse_applies = is_curse
-                && curse_count < curse_limit
+                && (ignores_curse_limit || curse_count < curse_limit)
                 && !(ground
                     && self
                         .out
@@ -4382,10 +4428,13 @@ impl<'a> ResolveCtx<'a> {
                 if !curse_applies {
                     continue;
                 }
-                curse_count += 1;
+                if !ignores_curse_limit {
+                    curse_count += 1;
+                }
+                active_curse_count += 1;
                 target.conditions.insert(C::EnemyCursedByYou);
                 let count = target.vars.entry(V::CursesOnEnemy).or_default();
-                *count = count.max(curse_count as f64);
+                *count = count.max(active_curse_count as f64);
             }
             let damage_known = target.enemy_hit().is_some();
             let u = &mut *self.unsup;

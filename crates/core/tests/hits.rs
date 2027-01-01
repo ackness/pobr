@@ -11380,10 +11380,10 @@ fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
         assert!(!r_unlinked.buff_stats[wd_hit].contains_key("ignite_chance_mult"));
 
         link_buff(&mut wd_zero_ign, wd, "SupportIgnitePlayer");
-        let r_linked = run(wd_zero_ign);
-        assert_unsupported_stats(&r_linked, &["faster_burn_%"]);
+        let r_linked = checked(run(wd_zero_ign));
         assert!(!r_linked.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
         approx(r_linked.buff_stats[wd_hit]["ignite_chance_mult"], 130.);
+        approx(r_linked.buff_stats[wd_hit]["ignite_faster_mult"], 120.);
     }
     for val in [0., -25.] {
         let mut wd_zero_shk = with_sword(skill("CometPlayer", 20));
@@ -11428,12 +11428,15 @@ fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
 
     let mut wd_cond_linked = wd_cond_ign.clone();
     link_buff(&mut wd_cond_linked, wd, "SupportIgnitePlayer");
-    let r_not_ll_linked = run(wd_cond_linked.clone());
-    assert_unsupported_stats(&r_not_ll_linked, &["faster_burn_%"]);
+    let r_not_ll_linked = checked(run(wd_cond_linked.clone()));
     assert!(!r_not_ll_linked.buff_stats[wd_hit].contains_key("ignite_chance_pct"));
     approx(
         r_not_ll_linked.buff_stats[wd_hit]["ignite_chance_mult"],
         130.,
+    );
+    approx(
+        r_not_ll_linked.buff_stats[wd_hit]["ignite_faster_mult"],
+        120.,
     );
 
     activate(&mut wd_cond_ign, ConditionKey::OnLowLife);
@@ -11442,9 +11445,12 @@ fn wave2c_herald_ignite_wind_dancer_impale_and_ambush_supports() {
     assert!(!r_on_ll.buff_stats[wd_hit].contains_key("ignite_chance_mult"));
 
     activate(&mut wd_cond_linked, ConditionKey::OnLowLife);
-    let r_on_ll_linked = run(wd_cond_linked);
-    assert_unsupported_stats(&r_on_ll_linked, &["faster_burn_%"]);
+    let r_on_ll_linked = checked(run(wd_cond_linked));
     approx(r_on_ll_linked.buff_stats[wd_hit]["ignite_chance_pct"], 65.);
+    approx(
+        r_on_ll_linked.buff_stats[wd_hit]["ignite_faster_mult"],
+        120.,
+    );
     assert!(!r_on_ll_linked.buff_stats[wd_hit].contains_key("ignite_chance_mult"));
 
     // WindDancerPlayer + 50% weapon local stun buildup + Overwhelming Strike (node 57388):
@@ -14553,10 +14559,123 @@ fn snipers_mark_scales_crit_mult_by_mark_effect_and_requires_active_mark() {
     // Mark effect scales `(val * scale).trunc()`, while player inc crit bonus scales base only.
     add_stat(&mut b, "mark_eff", "mark_effect_+%", 50.0);
     add_stat(&mut b, "player_crit", "critical_strike_multiplier_+", 50.0);
-    let scaled = checked(run(b));
+    let scaled = checked(run(b.clone()));
     approx(scaled.buff_stats[mark]["mark_crit_mult_pct"], 138.0);
     // Base bonus = 100 * 1.5 = 150, + mark 138 = 288 -> CritMult = 3.88.
     approx(scaled.metrics[&CritMult], 3.88);
+
+    // Sniper's Mark grants 1/2/3 Frenzy Charges by enemy rarity (Normal/Rare/Unique) and
+    // scales with SupportChargeProfusionPlayerTwo (+30% chance for an additional charge).
+    link_buff(&mut b, mark, "SupportChargeProfusionPlayerTwo");
+    approx(
+        checked(run(b.clone())).buff_stats[mark]["frenzy_charges_on_mark_activate"],
+        1.3,
+    );
+    let mut rare = b.clone();
+    activate(&mut rare, ConditionKey::EnemyRare);
+    approx(
+        checked(run(rare)).buff_stats[mark]["frenzy_charges_on_mark_activate"],
+        2.6,
+    );
+    let mut unique = b;
+    activate(&mut unique, ConditionKey::EnemyUnique);
+    approx(
+        checked(run(unique)).buff_stats[mark]["frenzy_charges_on_mark_activate"],
+        3.9,
+    );
+}
+
+#[test]
+fn track3_buff_support_atziri_radiance_distance_and_wither() {
+    let run = |b| pack_eval(b, &[MainHandAvgHit, MaxLife, MaxMana, MaxEs]);
+
+    // 1. Atziri's Allure lets a second curse ignore the default curse limit of 1,
+    //    while `curses_reflected_to_self` classifies cleanly as `complex_mechanic`.
+    let mut two_curses = fire_spell();
+    two_curses.scenario.enemy_resists[1] = 50.;
+    two_curses.scenario.enemy_level = Some(80);
+    two_curses.active_buffs.push(level_20("DespairPlayer"));
+    two_curses
+        .active_buffs
+        .push(level_20("ElementalWeaknessPlayer"));
+    let base_hit = checked(run(two_curses.clone())).metrics[&MainHandAvgHit];
+    // Without Atziri's Allure, Despair uses the 1 curse slot so Elemental Weakness does not apply.
+    approx(base_hit, 50.);
+
+    link_buff(
+        &mut two_curses,
+        "ElementalWeaknessPlayer",
+        "SupportAtzirisAllurePlayer",
+    );
+    let r_atziri = run(two_curses);
+    assert!(r_atziri.metrics[&MainHandAvgHit] > base_hit);
+    assert!(r_atziri.coverage_gate.unsupported.is_empty());
+    assert_rejected_stat(&r_atziri, "complex_mechanic", "curses_reflected_to_self");
+
+    // 2. RadiancePlayer settles secondary Fire Ignite and supports Swift Affliction II + Ignite III.
+    let rad = "RadiancePlayer";
+    let mut b_rad = fire_spell();
+    b_rad.active_buffs.push(level_20(rad));
+    link_buff(&mut b_rad, rad, "SupportSwiftAfflictionPlayerTwo");
+    link_buff(&mut b_rad, rad, "SupportIgnitePlayerThree");
+    let r_rad = run(b_rad);
+    assert!(r_rad.buff_stats[rad]["ground_ignite_dps"] > 0.);
+    assert!(r_rad.buff_stats[rad]["ignite_duration_seconds"] > 0.);
+    assert!(
+        !r_rad
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.reason == "unmodeled_buff_support")
+    );
+
+    // 3. DistanceRamp on hit-capable buffs (HeraldOfIce + FarCombat II) emits
+    //    missing_scenario_input:enemy_distance when unset, whereas non-hitting buffs stay unmodeled_buff_support.
+    let mut ice = with_sword(fire_spell());
+    ice.active_buffs.push(level_20("HeraldOfIcePlayer"));
+    link_buff(&mut ice, "HeraldOfIcePlayer", "SupportFarCombatPlayerTwo");
+    assert_rejected_stat(
+        &run(ice.clone()),
+        "missing_scenario_input:enemy_distance",
+        "support_far_combat_attack_damage_+%_final_from_distance",
+    );
+    ice.scenario.enemy_distance = Some(70.);
+    let _ = checked(run(ice));
+
+    let mut cf = with_sword(fire_spell());
+    cf.active_buffs.push(level_20("CombatFrenzyPlayer"));
+    link_buff(&mut cf, "CombatFrenzyPlayer", "SupportCloseCombatPlayerTwo");
+    assert_rejected_stat(
+        &run(cf),
+        "unmodeled_buff_support",
+        "support_close_combat_attack_damage_+%_final_from_distance",
+    );
+
+    // 4. SupportWitheringTouchPlayer on secondary hit requires enemy_ailment_threshold and reports Wither stats.
+    let mut wd = with_sword(fire_spell());
+    wd.active_buffs.push(level_20("WindDancerPlayer"));
+    set_var(&mut wd, ScenarioVar::WindDancerStacks, 3.);
+    add_passives(
+        &mut wd,
+        "chaos_add",
+        &[
+            ("attack_minimum_added_chaos_damage", 100.),
+            ("attack_maximum_added_chaos_damage", 100.),
+        ],
+    );
+    link_buff(&mut wd, "WindDancerPlayer", "SupportWitheringTouchPlayer");
+    assert_rejected_stat(
+        &run(wd.clone()),
+        "missing_scenario_input:enemy_ailment_threshold",
+        "withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage",
+    );
+    wd.scenario.enemy_ailment_threshold = Some(1000.);
+    let r_wd = checked(run(wd));
+    assert!(r_wd.buff_stats["TriggeredWindDancerPlayer"]["expected_wither_per_hit"] > 0.);
+    approx(
+        r_wd.buff_stats["TriggeredWindDancerPlayer"]["wither_duration_seconds"],
+        4.,
+    );
 }
 
 #[test]

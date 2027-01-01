@@ -37,6 +37,8 @@ pub(crate) fn unbound_reason(id: &str, fallback: &'static str) -> &'static str {
         "ascendancy_gemling_enable_thaumaturgy_quality_stats"
         // Requires character-wide gem attribute-requirement weighting and unextracted Thaumaturgical Dynamism buff parameters.
         | "ascendancy_gemling_charge_generator_buff_display"
+        // Reflected self-curses feed enemy-style debuff formulas back onto player stats with live uptime and self-curse effect.
+        | "curses_reflected_to_self"
     ) || requires_history(id)
         || needs_recipient_state(id)
     {

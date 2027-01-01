@@ -128,8 +128,9 @@ pub(super) fn is_ignited_ground_set(set: &SkillStatSetRecord) -> bool {
     has_ci(&set.skill_types, "Hit")
         && has_ci(&set.skill_types, "Persistent")
         && has_ci(&set.skill_types, "DamageOverTime")
-        && has_ci(&set.skill_types, "CreatesGroundEffect")
         && has_ci(&set.skill_types, "Fire")
+        && (has_ci(&set.skill_types, "CreatesGroundEffect")
+            || has_ci(&set.implicit_stats, "display_skill_deals_secondary_damage"))
 }
 
 pub(super) fn is_ignited_ground_range(range: crate::resolve::BaseRange) -> bool {
@@ -217,6 +218,38 @@ impl LocalBonuses {
             && self.cost_links.is_empty()
             && self.legion_links.is_empty()
             && self.exposure_links.is_empty()
+    }
+
+    pub fn needs_distance_for_slot(
+        &self,
+        slot: &StatSlot,
+        set: &SkillStatSetRecord,
+        registry: &BindingRegistry,
+        pack: &GamePack,
+    ) -> bool {
+        let Some(ops) = registry.single_ops(&slot.stat_id) else {
+            return false;
+        };
+        let has_ramp = ops.iter().any(|op| match op {
+            EffectOp::Mod { tags, .. } | EffectOp::ConvertOrGain { tags, .. } => tags
+                .iter()
+                .any(|t| matches!(t, ModTag::DistanceRamp { .. })),
+            _ => false,
+        });
+        if !has_ramp {
+            return false;
+        }
+        let mut probe = LocalBonuses {
+            aura_curse: self.aura_curse,
+            added_cooldown: self.added_cooldown,
+            has_cooldown: self.has_cooldown,
+            arcane_surge_ms: self.arcane_surge_ms,
+            chalice_duration: self.chalice_duration,
+            ..LocalBonuses::default()
+        };
+        probe.bind_ops(set, pack, &ops, slot.value, true, false)
+            || has_ci(&set.skill_types, "Hit")
+                && probe.bind_ops(set, pack, &ops, slot.value, true, true)
     }
 
     pub fn bind_pairs(
@@ -890,7 +923,8 @@ fn local_mod_hit(
                 | F::CannotBreakArmour
                 | F::DealNoElementalDamage
                 | F::DealNoChaosDamage
-                | F::CullingStrike,
+                | F::CullingStrike
+                | F::SurpassingWither,
             ),
             M::Flag,
         ) => value == 1.,
@@ -925,6 +959,9 @@ fn local_mod_hit(
             req == TagMask::ATTACK && ctx.matches(req, exc) && super::variable_attack_time(set)
         }
         (K::AilmentEffect | K::ChillDamage, M::Inc | M::More) => req == TagMask::CHILL,
+        (K::AilmentFaster, M::Inc | M::More) => TagMask::IGNITE.ailment_ctx().matches(req, exc),
+        (K::WitherThresholdChance, M::Base) => value > 0. && ctx.matches(req, exc),
+        (K::BuffDuration, M::Override) => value > 0. && req == TagMask::WITHER,
         (K::Buildup, M::Inc | M::More) => {
             matches!(
                 req,
