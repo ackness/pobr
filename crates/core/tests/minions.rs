@@ -3220,6 +3220,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     // and `WolfPackPlayer` + `SupportEssenceHarvestPlayer` executes `recoup_mana_%_on_minion_death`.
     let mut zombie = BuildSpec {
         skill_level: Some(level_20("RaiseZombiePlayer")),
+        active_buffs: vec![("BoneOfferingPlayer".into(), 20)],
         ..Default::default()
     };
     let z_base = run(zombie.clone()).skill_use["skill_limit"];
@@ -3232,9 +3233,35 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
             .any(|u| u.stat_id == "temporary_minion_limit_+")
     );
     approx(r_z.skill_use["skill_limit"], z_base + 2.);
+    approx(r_z.buff_stats["BoneOfferingPlayer"]["skill_limit"], 1.);
+
+    let mut srs_buff = BuildSpec {
+        skill_level: Some(level_20("ArcPlayer")),
+        active_buffs: vec![("RagingSpiritsPlayer".into(), 20)],
+        ..Default::default()
+    };
+    let srs_base = run(srs_buff.clone()).buff_stats["RagingSpiritsPlayer"]["skill_limit"];
+    add_passives(
+        &mut srs_buff,
+        "srs_lim",
+        &[("temporary_minion_limit_+", 2.)],
+    );
+    let r_srs = run(srs_buff);
+    assert!(
+        !r_srs
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "temporary_minion_limit_+")
+    );
+    approx(
+        r_srs.buff_stats["RagingSpiritsPlayer"]["skill_limit"],
+        srs_base + 2.,
+    );
 
     let mut non_lim = BuildSpec {
         skill_level: Some(level_20("ArcPlayer")),
+        active_buffs: vec![("WolfPackPlayer".into(), 20)],
         ..Default::default()
     };
     add_passives(
@@ -3257,6 +3284,42 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
             r_non_lim.coverage_gate.inactive
         );
     }
+
+    // Player-only `ImmobiliseThreshold` must never leak onto minion buildups.
+    let mut minion_poise = BuildSpec {
+        minion: Some(explicit_minion(100., 1.)),
+        ..Default::default()
+    };
+    add_passives(
+        &mut minion_poise,
+        "poise50",
+        &[(
+            "crowd_control_effects_are_triggered_at_%_poise_threshold_instead",
+            50.,
+        )],
+    );
+    let r_mpoise = checked(run(minion_poise));
+    for k in [
+        "minion_stun_buildup_mult",
+        "minion_pin_buildup_mult",
+        "minion_freeze_buildup_mult",
+        "minion_electrocute_buildup_mult",
+    ] {
+        assert!(!r_mpoise.skill_use.contains_key(k), "leaked {k}");
+    }
+
+    // `SupportEssenceHarvestPlayer` requires the supported skill itself to revive (not `has_squire`).
+    let mut non_rev_main = BuildSpec {
+        skill_level: Some(level_20("SummonBloodboundCourtesanPlayer")),
+        has_squire: true,
+        ..Default::default()
+    };
+    link_main_support(&mut non_rev_main, "SupportEssenceHarvestPlayer");
+    assert_rejected_stat(
+        &run(non_rev_main),
+        "unexecuted_mod_key",
+        "recoup_mana_%_on_minion_death",
+    );
 
     let mut unearth_rev = BuildSpec {
         skill_level: Some(level_20("UnearthPlayer")),

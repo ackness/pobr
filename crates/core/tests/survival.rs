@@ -5817,11 +5817,63 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
     let r_cross = checked(eval_pack(&pack, flask_b.clone(), &[MaxLife]));
     approx(r_cross.flasks[0].mana, r_fbase.flasks[0].life);
     approx(r_cross.flasks[1].life, r_fbase.flasks[1].mana);
-    approx(r_cross.flasks[2].on_use["free_charm_chance_pct"], 15.);
+    // A single equipped charm cannot trigger another charm.
+    assert!(
+        !r_cross.flasks[2]
+            .on_use
+            .contains_key("free_charm_chance_pct")
+    );
     assert!(
         r_cross
             .relevant_conditions
             .contains(&ConditionKey::EnemyBlinded)
+    );
+    let mut two_charms = flask_b.clone();
+    two_charms
+        .equipped_bases
+        .push((SlotKind::Charm, "Metadata/Items/Flasks/FourCharm2".into()));
+    let r_two_charms = checked(eval_pack(&pack, two_charms, &[MaxLife]));
+    approx(r_two_charms.flasks[2].on_use["free_charm_chance_pct"], 15.);
+    approx(r_two_charms.flasks[3].on_use["free_charm_chance_pct"], 15.);
+
+    // Local requirement conversion to Dex/Int stays fail-closed on Str BGH when BGH armour-from-req is active.
+    let boots = "Metadata/Items/Armours/Boots/FourBootsStr2";
+    let mut req_b = BuildSpec {
+        equipped_bases: vec![(SlotKind::Armour, boots.into())],
+        skip_base_implicits: true,
+        packets: vec![pobr_core::SourcePacket {
+            instance_id: pobr_core::SourceInstanceId("boots_req".into()),
+            domain: pobr_core::SourceDomain::Item {
+                slot: SlotKind::Armour,
+                is_local_section: true,
+            },
+            provenance: pobr_core::Provenance {
+                entity_id: boots.into(),
+                ..Default::default()
+            },
+            slots: vec![pobr_core::StatSlot {
+                stat_id: "local_requirements_%_to_convert_to_dexterity".into(),
+                value: 40.,
+                is_local: true,
+            }],
+        }],
+        ..Default::default()
+    };
+    let _ = checked(eval_pack(&pack, req_b.clone(), &[Armour]));
+    req_b.packets.push(passive_pkt(
+        "bgh_req",
+        &[(
+            "armour_+_from_%_strength_requirements_from_boots_gloves_helmets",
+            100.,
+        )],
+    ));
+    let r_req_fail = eval_pack(&pack, req_b, &[Armour]);
+    assert!(
+        r_req_fail
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "local_requirements_%_to_convert_to_dexterity")
     );
     assert!(
         !r_cross

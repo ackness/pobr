@@ -15848,6 +15848,85 @@ fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
     );
     approx(r_exp_blocked.metrics[&MainHandAvgHit], arc_base);
 
+    // Non-igniting skills/buffs, global CannotBuild(IGNITE), and unrelated Archon stats stay sound.
+    let mut cold_arch = skill("FrostboltPlayer", 20);
+    let cold_base =
+        checked(eval_pack(&pack, cold_arch.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+    link_main_support(&mut cold_arch, "SupportArbitersIgnitionPlayer");
+    cold_arch.scenario.conditions.insert(ArchonActive);
+    let r_cold_arch = checked(eval_pack(&pack, cold_arch, &[MainHandAvgHit]));
+    assert!(
+        !r_cold_arch
+            .skill_use
+            .contains_key("archon_on_ignite_chance_pct")
+    );
+    approx(r_cold_arch.metrics[&MainHandAvgHit], cold_base);
+
+    let mut zero_fire_buff = skill("ArcPlayer", 20);
+    let pure_arc = checked(eval_pack(&pack, zero_fire_buff.clone(), &[MainHandAvgHit])).metrics
+        [&MainHandAvgHit];
+    zero_fire_buff
+        .active_buffs
+        .push(("ExplosiveTransmutationPlayer".into(), 20));
+    zero_fire_buff.active_buff_supports.push((
+        "ExplosiveTransmutationPlayer".into(),
+        "SupportArbitersIgnitionPlayer".into(),
+    ));
+    zero_fire_buff.scenario.conditions.insert(ArchonActive);
+    approx(
+        checked(eval_pack(&pack, zero_fire_buff, &[MainHandAvgHit])).metrics[&MainHandAvgHit],
+        pure_arc,
+    );
+
+    let mut global_block = skill("EmberFusilladePlayer", 20);
+    let ember_base =
+        checked(eval_pack(&pack, global_block.clone(), &[MainHandAvgHit])).metrics[&MainHandAvgHit];
+    add_stat(
+        &mut global_block,
+        "fire44",
+        "gain_archon_elemental_when_you_ignite_enemy_chance_%",
+        20.,
+    );
+    add_stat(
+        &mut global_block,
+        "no_elem_ail",
+        "cannot_inflict_elemental_ailments",
+        1.,
+    );
+    global_block.scenario.conditions.insert(ArchonActive);
+    let r_gblock = checked(eval_pack(&pack, global_block, &[MainHandAvgHit]));
+    assert!(
+        !r_gblock
+            .skill_use
+            .contains_key("archon_on_ignite_chance_pct")
+    );
+    approx(r_gblock.metrics[&MainHandAvgHit], ember_base);
+
+    // Blocked Ignite support must NOT wipe unrelated Archon duration/effect stats.
+    let mut unrelated_arch = skill("EmberFusilladePlayer", 20);
+    link_main_support(&mut unrelated_arch, "SupportElementalFocusPlayer");
+    link_main_support(&mut unrelated_arch, "SupportArbitersIgnitionPlayer");
+    add_stat(&mut unrelated_arch, "adur", "archon_duration_+%", 50.);
+    add_stat(&mut unrelated_arch, "aeff", "archon_effect_on_you_+%", 20.);
+    unrelated_arch.scenario.conditions.insert(ArchonActive);
+    let r_unrel = checked(eval_pack(&pack, unrelated_arch, &[MainHandAvgHit]));
+    approx(r_unrel.skill_use["archon_duration_seconds"], 15.);
+    approx(r_unrel.skill_use["archon_recovery_seconds"], 20.);
+    approx(r_unrel.skill_use["archon_active_effect_pct"], 120.);
+    approx(r_unrel.metrics[&MainHandAvgHit], ember_base * 1.25);
+
+    // Unique Dusk Vigil Blazing Cluster recognizes `EmberFusilladeBeamPlayer` without `ConsumesInfusion`.
+    let mut dusk = skill("UniqueDuskVigilTriggeredBlazingClusterPlayer", 20);
+    dusk.skill_set_index = 2;
+    let r_dusk = eval_pack(&pack, dusk, &[MainHandAvgHit]);
+    assert!(
+        !r_dusk
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|u| u.stat_id == "active_skill_consumes_a_lightning_infusion")
+    );
+
     // 2. Sand Disk travel distance + armour break (rarity scaling & CannotBreakArmour guard).
     let mut sd = skill("SandblastPlayer", 20);
     add_stat(&mut sd, "sd_travel", "sand_disk_movement_speed_+%", 30.);
@@ -15899,7 +15978,20 @@ fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
     );
 
     // 3. Surpassing Endurance Charge per monster power on full armour break.
+    let mut no_brk_arc = skill("ArcPlayer", 20);
+    link_main_support(&mut no_brk_arc, "SupportEnduranceChargeOnArmourBreak");
+    assert!(
+        !checked(eval_pack(&pack, no_brk_arc, &[MainHandAvgHit]))
+            .skill_use
+            .contains_key("endurance_charges_per_power_on_full_armour_break")
+    );
     let mut end_brk = common::physical(100.);
+    add_stat(
+        &mut end_brk,
+        "phys_brk",
+        "armour_break_physical_damage_%_dealt_as_armour_break",
+        50.,
+    );
     link_main_support(&mut end_brk, "SupportEnduranceChargeOnArmourBreak");
     let r_end_brk = checked(eval_pack(&pack, end_brk.clone(), &[MainHandAvgHit]));
     assert!(r_end_brk.skill_use["endurance_charges_per_power_on_full_armour_break"] > 0.);
@@ -15957,9 +16049,24 @@ fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
         1.,
     );
     assert!(
-        !checked(eval_pack(&pack, cg_no_cold, &[MainHandAvgHit]))
+        !checked(eval_pack(&pack, cg_no_cold.clone(), &[MainHandAvgHit]))
             .skill_use
             .contains_key("creates_chilling_ground_on_freeze")
+    );
+    // Freezing buff hit still reports `creates_chilling_ground_on_freeze` on the buff row.
+    cg_no_cold
+        .active_buffs
+        .push(("ExplosiveTransmutationPlayer".into(), 20));
+    add_stat(
+        &mut cg_no_cold,
+        "gain_cold",
+        "non_skill_base_all_damage_%_to_gain_as_cold",
+        20.,
+    );
+    let r_cg_buff = checked(eval_pack(&pack, cg_no_cold, &[MainHandAvgHit]));
+    approx(
+        r_cg_buff.buff_stats["TriggeredExplosiveTransmutationExplosionPlayer"]["creates_chilling_ground_on_freeze"],
+        1.,
     );
 
     // 6. Light Radius -> Ignite Magnitude AND RadiancePlayer local Light Radius -> Area (no leak).

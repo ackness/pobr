@@ -34,10 +34,6 @@ pub(super) fn infusion_part(
     slots: &mut Vec<crate::StatSlot>,
 ) -> Option<crate::TagMask> {
     use crate::{DamageType as D, TagMask as T};
-    if !has_ci(&owner.skill_types, "ConsumesInfusion") {
-        return None;
-    }
-    let prefix = owner.set_id.trim_suffix("Player");
     let element =
         |id: &str| D::from_name(id.strip_circumfix("active_skill_consumes_a_", "_infusion")?);
     let declared: Vec<_> = owner
@@ -45,6 +41,10 @@ pub(super) fn infusion_part(
         .iter()
         .filter_map(|s| element(s))
         .collect();
+    if !has_ci(&owner.skill_types, "ConsumesInfusion") && declared.is_empty() {
+        return None;
+    }
+    let prefix = owner.set_id.trim_suffix("Player");
     let mut use_tag = None;
     for part in parts(pack, owner) {
         let dt = if part.set_id == "EmberFusilladeBeamPlayer"

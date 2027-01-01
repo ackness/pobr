@@ -5,8 +5,10 @@ use crate::{
     TargetSel,
 };
 
+pub(crate) type Grants = (f64, [(K, T, f64); 4]);
+
 #[rustfmt::skip]
-pub(crate) fn grants(pack: &GamePack) -> Option<[(K, T, f64); 5]> {
+pub(crate) fn grants(pack: &GamePack) -> Option<Grants> {
     let buff = pack.buff_templates.get("ArchonElemental")?;
     let stats = &buff.stats;
     let more = |id: &str| stats.get(id).copied().filter(|v| *v > 0).map(f64::from);
@@ -16,13 +18,15 @@ pub(crate) fn grants(pack: &GamePack) -> Option<[(K, T, f64); 5]> {
     {
         return None;
     }
-    Some([
-        (K::BuffDuration, T::ARCHON, buff.duration),
-        (K::Damage, T::SPELL | T::ELEM, more("elemental_damage_with_spell_skills_+%_final_from_archon_buff")?),
-        (K::Buildup, T::SPELL | T::FREEZE, more("archon_spells_hit_damage_freeze_multiplier_+%_final")?),
-        (K::AilmentChance, T::SPELL | T::IGNITE, more("archon_spells_ignite_chance_+%_final")?),
-        (K::AilmentChance, T::SPELL | T::SHOCK, more("archon_spells_shock_chance_+%_final")?),
-    ])
+    Some((
+        buff.duration,
+        [
+            (K::Damage, T::SPELL | T::ELEM, more("elemental_damage_with_spell_skills_+%_final_from_archon_buff")?),
+            (K::Buildup, T::SPELL | T::FREEZE, more("archon_spells_hit_damage_freeze_multiplier_+%_final")?),
+            (K::AilmentChance, T::SPELL | T::IGNITE, more("archon_spells_ignite_chance_+%_final")?),
+            (K::AilmentChance, T::SPELL | T::SHOCK, more("archon_spells_shock_chance_+%_final")?),
+        ],
+    ))
 }
 
 pub(crate) struct Archon {
@@ -36,10 +40,9 @@ pub(crate) fn resolve(
     build: &BuildSpec,
     mods: &ModStore,
     snap: &StatSnapshot,
-    extra_grant: bool,
+    elemental_duration: Option<f64>,
 ) -> Option<Archon> {
-    let source = K::Flag(F::GrantElementalArchon);
-    let has_grant = mods.contains(source) || extra_grant;
+    let has_grant = elemental_duration.is_some();
     let known = snap.has_cond(ConditionKey::ArchonActive);
     let p = mods.view(TargetSel::Player, snap);
     if !known
@@ -51,7 +54,11 @@ pub(crate) fn resolve(
         return None;
     }
     let duration = p
-        .eval(K::BuffDuration, T::ARCHON, if has_grant { 0. } else { 10. })
+        .eval(
+            K::BuffDuration,
+            T::ARCHON,
+            elemental_duration.unwrap_or(10.),
+        )
         .max(0.);
     let recovery = if p.flag(F::NoBuffRecovery, T::ARCHON) {
         0.

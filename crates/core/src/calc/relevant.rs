@@ -355,10 +355,6 @@ fn record_effect_key(
                 vars.insert(V::SecondsSinceEsRechargeStart);
             }
         }
-        ModKey::ArchonOnIgniteChance => {
-            conds.insert(C::ArchonActive);
-            vars.insert(V::SecondsSinceArchonLost);
-        }
         ModKey::Flag(FlagId::ChillingGroundOnFreeze) => {
             conds.insert(C::EnemyOnChilledGround);
         }

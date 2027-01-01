@@ -833,7 +833,7 @@ fn register_minion_and_ally_stats(reg: &mut BindingRegistry) -> Result<(), Strin
         modifier(T::Minion, K::DamageTaken, MORE, TM::MINION, TM::DOT, ValueExpr::Slot(0), vec![]),
     ])?;
     reg.register_single("temporary_minion_limit_+", vec![
-        m(T::Player, K::ExtraLimit, FLAT, TM::MINION),
+        modifier(T::Player, K::ExtraLimit, FLAT, TM::MINION, TM::OFFERING, ValueExpr::Slot(0), vec![]),
     ])?;
     let undead = V::RevivingUndeadMinionTypes;
     reg.register_input("support_undead_minion_damage_+%_final_per_different_persistent_undead_minion",
@@ -1134,8 +1134,6 @@ fn register_audited_no_combat_stats(reg: &mut BindingRegistry) -> Result<(), Str
         "local_intelligence_requirement_+",
         "phylactery_can_only_contain_non_unique_jewel",
         "cannot_use_non_normal_body_armour",
-        "local_requirements_%_to_convert_to_intelligence",
-        "local_requirements_%_to_convert_to_dexterity",
         "item_found_rarity_+%_when_on_low_life",
         "can_see_monster_categories",
         "terrain_arrow_attachment_chance_reduction_+%",

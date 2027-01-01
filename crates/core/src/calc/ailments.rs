@@ -152,10 +152,11 @@ impl ModView<'_> {
         if kind == T::STUN && self.snap.has_cond(crate::ConditionKey::EnemyDazed) {
             amount *= 1. + 0.5 * self.mult(K::BuffEffect, T::DAZE);
         }
-        let poise = if matches!(kind, T::FREEZE | T::PIN | T::STUN | T::ELECTROCUTE) {
-            let pv = self.for_target(TargetSel::Player);
-            pv.entries(K::ImmobiliseThreshold, T::NONE)
-                .filter_map(|e| pv.entry_value(e))
+        let poise = if self.target == TargetSel::Player
+            && matches!(kind, T::FREEZE | T::PIN | T::STUN | T::ELECTROCUTE)
+        {
+            self.entries(K::ImmobiliseThreshold, T::NONE)
+                .filter_map(|e| self.entry_value(e))
                 .filter(|&v| v > 0. && v <= 100.)
                 .reduce(f64::min)
                 .unwrap_or(100.)

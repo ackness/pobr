@@ -285,7 +285,6 @@ struct Rolls {
     count: usize,
     on_use: BTreeMap<String, f64>,
     rage_on_expiry: f64,
-    free_charm: f64,
     chaos_recoup: f64,
     capacity: f64,
     cost: f64,
@@ -349,8 +348,13 @@ pub(super) fn settle_all(
     gate: &mut CoverageGate,
 ) -> Uses {
     let mut resource_counts = [0usize; 2];
-    for item in items.iter().filter(|f| f.slot == SlotKind::Flask) {
-        resource_counts[usize::from(item.base.mana > 0)] += 1;
+    let mut charm_count = 0usize;
+    for item in &items {
+        if item.slot == SlotKind::Flask {
+            resource_counts[usize::from(item.base.mana > 0)] += 1;
+        } else if item.slot == SlotKind::Charm {
+            charm_count += 1;
+        }
     }
     let raw_drain = p.base(K::CharmManaDrainPct, T::CHARM);
     let charm_mana_drain = if super::is_pos_finite(raw_drain) {
@@ -371,7 +375,15 @@ pub(super) fn settle_all(
     }
     let mut uses = Uses::default();
     for item in items {
-        item.settle(p, event, resource_counts, charm_mana_drain, gate, &mut uses);
+        item.settle(
+            p,
+            event,
+            resource_counts,
+            charm_count,
+            charm_mana_drain,
+            gate,
+            &mut uses,
+        );
     }
     uses.reports.sort_unstable_by_key(|f| f.base_index);
     uses
@@ -488,11 +500,13 @@ pub(super) fn equipped<'a>(
 }
 
 impl Equipped<'_> {
+    #[allow(clippy::too_many_arguments)]
     fn settle(
         self,
         p: ModView<'_>,
         event: Option<CharmEvent>,
         resource_counts: [usize; 2],
+        charm_count: usize,
         charm_mana_drain: f64,
         gate: &mut CoverageGate,
         uses: &mut Uses,
@@ -620,9 +634,11 @@ impl Equipped<'_> {
                     snap.max_mana * (charm_mana_drain / 100.0),
                 );
             }
-            let free_charm = (r.free_charm + p.base(K::FreeCharmChance, T::CHARM)).clamp(0., 100.);
-            if free_charm > 0. {
-                put("free_charm_chance_pct", free_charm);
+            if charm_count >= 2 {
+                let free_charm = p.base(K::FreeCharmChance, T::CHARM).clamp(0., 100.);
+                if free_charm > 0. {
+                    put("free_charm_chance_pct", free_charm);
+                }
             }
             let effect = p.mult(K::CharmUtility, T::CHARM);
             if r.chaos_recoup > 0. {

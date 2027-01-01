@@ -392,7 +392,13 @@ impl StatSnapshot {
                     self.max_es
                 }
             }
-            S::ArchonEffect => self.archon_effect,
+            S::ArchonEffect => {
+                if self.elemental_archon {
+                    self.archon_effect
+                } else {
+                    0.
+                }
+            }
             S::StolenSightEffect => self.stolen_sight,
             S::PuppetMasterEffect => self.puppet_master_effect,
             S::DefilerEffect => self.defiler_effect,

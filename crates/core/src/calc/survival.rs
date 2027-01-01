@@ -437,6 +437,7 @@ struct ResistMitigation {
 /// ordering on `StatSnapshot` while avoiding intermediate struct copying.
 struct SurvivalPass<'a> {
     build: &'a BuildSpec,
+    actors: &'a ActorInputs,
     mods: &'a ModStore,
     snap: StatSnapshot,
     gate: &'a mut crate::CoverageGate,
@@ -447,13 +448,14 @@ struct SurvivalPass<'a> {
 impl<'a> SurvivalPass<'a> {
     fn new(
         build: &'a BuildSpec,
-        mods: &'a ModStore,
+        actors: &'a ActorInputs,
         snap: StatSnapshot,
         gate: &'a mut crate::CoverageGate,
     ) -> Self {
         Self {
             build,
-            mods,
+            actors,
+            mods: &actors.mods,
             snap,
             gate,
             out: Survival::default(),
@@ -926,31 +928,37 @@ impl<'a> SurvivalPass<'a> {
                 .insert("surge_on_crit_pct".into(), 100. * on_crit);
         }
         let p = self.player();
-        let skill_ctx = super::build_skill_ctx(self.build, None);
-        let skill_cannot_ignite = p.flag(F::CannotBuild, skill_ctx | TM::IGNITE.ailment_ctx());
+        let ign_ctx = TM::IGNITE.ailment_ctx();
+        let global_cannot_ignite = p
+            .entries(K::Flag(F::CannotBuild), ign_ctx)
+            .any(|e| !e.skill_only && p.entry_value(e) == Some(1.));
+        let has_skill_archon = p
+            .entries(K::ArchonOnIgniteChance, TM::IGNITE)
+            .any(|e| e.skill_only);
+        let skill_can_ignite =
+            has_skill_archon && super::main_skill_can_ignite(self.build, self.actors, &self.snap);
         let buff_archon = buffs.iter().any(|b| {
             b.local.mods.contains(K::ArchonOnIgniteChance)
-                && !p
-                    .for_skill(&b.local.mods)
-                    .flag(F::CannotBuild, b.tags | TM::IGNITE.ailment_ctx())
+                && b.can_ignite(self.build, self.actors, &self.snap)
         });
         let on_ignite = p
             .entries(K::ArchonOnIgniteChance, TM::IGNITE)
-            .filter(|e| !(e.skill_only && skill_cannot_ignite))
+            .filter(|e| {
+                if e.skill_only {
+                    skill_can_ignite
+                } else {
+                    !global_cannot_ignite
+                }
+            })
             .filter_map(|e| p.entry_value(e))
             .sum::<f64>()
             .clamp(0., 100.);
-        let archon_on_ignite = on_ignite > 0. || buff_archon;
         let grants_elemental =
-            self.mods.contains(K::Flag(F::GrantElementalArchon)) || archon_on_ignite;
-        let only_blocked_ignite = !grants_elemental
-            && (self.mods.contains(K::ArchonOnIgniteChance)
-                || buffs
-                    .iter()
-                    .any(|b| b.local.mods.contains(K::ArchonOnIgniteChance)));
-        if !only_blocked_ignite
-            && let Some(buff) =
-                crate::plugins::archon::resolve(self.build, self.mods, &self.snap, archon_on_ignite)
+            self.mods.contains(K::Flag(F::GrantElementalArchon)) || on_ignite > 0. || buff_archon;
+        let elemental_duration =
+            grants_elemental.then(|| self.actors.archon_duration.unwrap_or(10.));
+        if let Some(buff) =
+            crate::plugins::archon::resolve(self.build, self.mods, &self.snap, elemental_duration)
         {
             if buff.active {
                 self.snap.elemental_archon = grants_elemental;
@@ -1745,7 +1753,7 @@ pub(super) fn evaluate_survival(
     active_shade: Option<Shade>,
     gate: &mut crate::CoverageGate,
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
-    let mut pass = SurvivalPass::new(build, &actors.mods, snap, gate);
+    let mut pass = SurvivalPass::new(build, actors, snap, gate);
     pass.stage1_equipment_and_flags(&mut items, &skills.buffs);
     pass.stage2_pools_and_defences(skills);
     let reports = pass.stage3_costs_ward_and_flasks(items, &skills.buffs);

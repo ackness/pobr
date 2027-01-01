@@ -21,15 +21,6 @@ pub(in crate::calc) fn bind_use(
     corpses: bool,
 ) -> bool {
     let (id, value) = (slot.stat_id.as_str(), slot.value);
-    if id == "charms_%_chance_on_use_to_use_another_charm_without_consuming_charges" && value > 0. {
-        if items.iter().filter(|f| f.slot == SlotKind::Charm).count() < 2 {
-            return false;
-        }
-        for charm in items.iter_mut().filter(|f| f.slot == SlotKind::Charm) {
-            charm.rolls.free_charm += value;
-        }
-        return true;
-    }
     if id == "charms_%_chance_to_not_consume_charges" && value >= 0. {
         let mut used = false;
         for charm in items.iter_mut().filter(|f| f.slot == SlotKind::Charm) {

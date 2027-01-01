@@ -107,7 +107,7 @@ impl LocalBonuses {
 }
 
 pub(super) mod debuff;
-mod hits;
+pub(super) mod hits;
 mod links;
 pub(crate) use debuff::{debuff, debuff_input};
 pub(crate) use links::{SupportBindings, curse_ground};
@@ -227,6 +227,7 @@ pub(crate) struct BuffInput {
     pub(crate) offering: Option<Offering>,
     pub(super) shade: Option<Shade>,
     pub(super) tags: TagMask,
+    pub(super) is_temp_minion: bool,
     pub(crate) local: LocalBonuses,
     barrage: Option<[f64; 3]>,
     barrier: Option<[f64; 3]>,
@@ -507,6 +508,7 @@ impl BuffInput {
             offering,
             shade,
             tags: skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types),
+            is_temp_minion: super::actors::is_temp_minion_set(set),
             barrage,
             barrier,
             darkness_guard,
