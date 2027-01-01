@@ -52,10 +52,10 @@
     },
     "passives": {
       "max_excluded": 39,
-      "max_unobserved_on_rigs": 603,
+      "max_unobserved_on_rigs": 602,
       "max_unsupported": 407,
       "min_complete": 4418,
-      "min_modeled_observable": 3193
+      "min_modeled_observable": 3194
     },
     "socket_grants": {
       "max_excluded": 12,

@@ -1029,7 +1029,9 @@ fn local_mod_player(
         (K::Flag(F::InfiniteInfusionPickupRange), M::Flag) => {
             has("GeneratesInfusion") && value == 1.
         }
-        (K::Flag(F::LightRadiusToAreaOfEffect), M::Flag) => has("Area") && value == 1.,
+        (K::Flag(F::LightRadiusToAreaOfEffect), M::Flag) => {
+            set.effect_id == "RadiancePlayer" && has("Area") && value == 1.
+        }
         (K::StealthDarknessGain, M::Base) => has("GrantsStealth") && value > 0.,
         (K::MinionDeathManaRecoupPct, M::Base) => {
             value > 0.

@@ -932,22 +932,29 @@ impl<'a> SurvivalPass<'a> {
         let global_cannot_ignite = p
             .entries(K::Flag(F::CannotBuild), ign_ctx)
             .any(|e| !e.skill_only && p.entry_value(e) == Some(1.));
-        let has_skill_archon = p
+        let has_archon_on_ignite = p
             .entries(K::ArchonOnIgniteChance, TM::IGNITE)
-            .any(|e| e.skill_only);
-        let skill_can_ignite =
-            has_skill_archon && super::main_skill_can_ignite(self.build, self.actors, &self.snap);
+            .next()
+            .is_some();
+        let skill_can_ignite = has_archon_on_ignite
+            && super::main_skill_can_ignite(self.build, self.actors, &self.snap);
+        let any_buff_can_ignite = has_archon_on_ignite
+            && !global_cannot_ignite
+            && buffs
+                .iter()
+                .any(|b| b.can_ignite(self.build, self.actors, &self.snap));
         let buff_archon = buffs.iter().any(|b| {
             b.local.mods.contains(K::ArchonOnIgniteChance)
                 && b.can_ignite(self.build, self.actors, &self.snap)
         });
+        let global_can_ignite = !global_cannot_ignite && (skill_can_ignite || any_buff_can_ignite);
         let on_ignite = p
             .entries(K::ArchonOnIgniteChance, TM::IGNITE)
             .filter(|e| {
                 if e.skill_only {
                     skill_can_ignite
                 } else {
-                    !global_cannot_ignite
+                    global_can_ignite
                 }
             })
             .filter_map(|e| p.entry_value(e))

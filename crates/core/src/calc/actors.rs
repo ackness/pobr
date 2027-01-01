@@ -1175,7 +1175,14 @@ impl<'a> ActorBuildCtx<'a> {
                 | FlagId::LightRadiusToIgniteMagnitude,
             ) => !scope.is_src && v0 == 1.,
             ModKey::Flag(FlagId::LightRadiusToAreaOfEffect) => {
-                v0 == 1. && (!scope.is_src || has_type("Area"))
+                scope.is_src
+                    && v0 == 1.
+                    && has_type("Area")
+                    && self
+                        .build
+                        .skill_level
+                        .as_ref()
+                        .is_some_and(|(id, _)| id == "RadiancePlayer")
             }
             ModKey::ImmobiliseThreshold => !scope.is_src && roll > 0. && roll <= 100.,
             ModKey::FreeCharmChance => !scope.is_src && is_pos_finite(roll),
@@ -1813,7 +1820,9 @@ fn inject_archon_grants(mods: &mut ModStore, grants: [(ModKey, TagMask, f64); 4]
                 req,
                 exc: TagMask::NONE,
                 mode: AggMode::More,
-                tags: vec![ModTag::BuffGrant(crate::rules::StatRef::ArchonEffect)],
+                tags: vec![ModTag::BuffGrant(
+                    crate::rules::StatRef::ElementalArchonEffect,
+                )],
             },
         );
     }

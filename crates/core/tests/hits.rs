@@ -15902,6 +15902,33 @@ fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
     );
     approx(r_gblock.metrics[&MainHandAvgHit], ember_base);
 
+    // Global `Archon of the Flame` (`33646`) requires an actual pre-Archon Ignite source.
+    let mut cold_global = skill("FrostboltPlayer", 20);
+    cold_global.allocated_passives.push(33646);
+    cold_global.scenario.conditions.insert(ArchonActive);
+    let r_cold_global = checked(eval_pack(&pack, cold_global.clone(), &[MainHandAvgHit]));
+    assert!(
+        !r_cold_global
+            .skill_use
+            .contains_key("archon_on_ignite_chance_pct")
+    );
+    approx(r_cold_global.metrics[&MainHandAvgHit], cold_base);
+    // Adding an igniting buff (`RadiancePlayer`) activates the global passive cleanly.
+    cold_global.active_buffs.push(("RadiancePlayer".into(), 20));
+    let r_cold_rad = checked(eval_pack(&pack, cold_global, &[MainHandAvgHit]));
+    approx(r_cold_rad.skill_use["archon_on_ignite_chance_pct"], 20.);
+    approx(r_cold_rad.metrics[&MainHandAvgHit], cold_base * 1.25);
+
+    // Generic Archon passives (e.g. `41394`: all elemental res) still scale with `ArchonActive`
+    // even when Elemental Archon is NOT granted.
+    let mut generic_arch = skill("FrostboltPlayer", 20);
+    generic_arch.allocated_passives.push(41394);
+    generic_arch.scenario.conditions.insert(ArchonActive);
+    let r_gen_arch = checked(eval_pack(&pack, generic_arch, &[MainHandAvgHit, FireRes]));
+    approx(r_gen_arch.skill_use["archon_active_effect_pct"], 100.);
+    approx(r_gen_arch.metrics[&FireRes], 20.);
+    approx(r_gen_arch.metrics[&MainHandAvgHit], cold_base);
+
     // Blocked Ignite support must NOT wipe unrelated Archon duration/effect stats.
     let mut unrelated_arch = skill("EmberFusilladePlayer", 20);
     link_main_support(&mut unrelated_arch, "SupportElementalFocusPlayer");
@@ -16095,6 +16122,24 @@ fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
         rad_area_base * 1.4,
     );
     assert_eq!(r_rad_lr.skill_use.get("area_mult").copied(), fb_area_base);
+
+    // Non-owning global packet for Radiance-only `LightRadiusToAreaOfEffect` fails closed.
+    let mut bad_rad = skill("FrostboltPlayer", 20);
+    bad_rad
+        .active_buffs
+        .push(("ExplosiveTransmutationPlayer".into(), 20));
+    add_stat(&mut bad_rad, "lr", "light_radius_+%", 50.);
+    add_stat(
+        &mut bad_rad,
+        "bad_lr_aoe",
+        "additive_modifiers_to_light_radius_also_apply_to_area_of_effect",
+        1.,
+    );
+    assert_rejected_stat(
+        &eval_pack(&pack, bad_rad, &[MainHandAvgHit]),
+        "unexecuted_mod_key",
+        "additive_modifiers_to_light_radius_also_apply_to_area_of_effect",
+    );
 
     // 7. Stealth darkness (`BloodstalkerPlayer` + `SupportConcealPlayer`), `CloakOfDarknessPlayer`,
     //    `no_inherent_rage_loss`, `ballista_critical_damage_+%`, and honest `decimating_strike` exclusion.

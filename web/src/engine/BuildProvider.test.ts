@@ -2066,7 +2066,7 @@ test("ScenarioPanel surfaces build-referenced conditions and vars at the top wit
   await using app = createWorkbench({
     eval: async () => ({
       ...evaluation(500),
-      relevant_conditions: ["enemy_shocked", "while_surrounded"],
+      relevant_conditions: ["enemy_shocked", "while_surrounded", "archon_active"],
       relevant_vars: ["trinity_resonance"],
     }),
   });
@@ -2074,11 +2074,11 @@ test("ScenarioPanel surfaces build-referenced conditions and vars at the top wit
   await edit(tabs.a.setMainSkill, "First");
   await edit(tabs.a.runEval);
   const heading = [...app.queryAll("h2")].find((h2) =>
-    h2.textContent?.includes("Relevant to Your Build (3)"),
+    h2.textContent?.includes("Relevant to Your Build (4)"),
   );
   expect(heading).toBeTruthy();
   // Each surfaced condition renders exactly once and stays unchecked/enabled by default.
-  for (const key of ["cond.enemy_shocked", "cond.while_surrounded"] as const) {
+  for (const key of ["cond.enemy_shocked", "cond.while_surrounded", "cond.archon_active"] as const) {
     const labels = [...app.queryAll("label")].filter((l) => l.textContent?.trim() === en[key]);
     expect(labels).toHaveLength(1);
     const sw = labels[0]!.querySelector<HTMLElement>('[role="switch"]')!;
@@ -2089,12 +2089,18 @@ test("ScenarioPanel surfaces build-referenced conditions and vars at the top wit
     l.textContent?.includes(en["var.trinity_resonance"]),
   );
   expect(trinityLabels).toHaveLength(1);
-  // Toggling a surfaced condition updates scenario.conditions cleanly.
-  const shockSwitch = [...app.queryAll("label")]
-    .find((l) => l.textContent?.trim() === en["cond.enemy_shocked"])!
-    .querySelector<HTMLElement>('[role="switch"]')!;
-  await edit(() => shockSwitch.click());
-  expect(tabs.a.build.scenario?.conditions).toEqual(["enemy_shocked"]);
+  // Toggling surfaced conditions (including archon_active) updates scenario.conditions cleanly.
+  for (const [key, expected] of [
+    ["cond.enemy_shocked", ["enemy_shocked"]],
+    ["cond.archon_active", ["enemy_shocked", "archon_active"]],
+  ] as const) {
+    const sw = [...app.queryAll("label")]
+      .find((l) => l.textContent?.trim() === en[key])!
+      .querySelector<HTMLElement>('[role="switch"]')!;
+    await edit(() => sw.click());
+    expect(tabs.a.build.scenario?.conditions).toEqual([...expected]);
+    await edit(tabs.a.runEval);
+  }
 });
 
 test("wrapped modifiers stay in source order across language boundaries", async () => {

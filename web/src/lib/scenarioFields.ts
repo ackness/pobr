@@ -73,6 +73,7 @@ const combat = {
   on_full_es: ["On Full Energy Shield", "满能量护盾", "滿能量護盾"],
   charm_active: ["Charm Active", "咒符生效中", "護符生效中"],
   guard_active: ["Guard Active", "防卫生效中", "守護生效中"],
+  archon_active: ["Archon Active", "执政官生效中", "統治者生效中"],
   not_hit_recently: ["Not Hit Recently", "近期未被击中", "近期未被擊中"],
   been_hit_recently: ["Been Hit Recently", "近期被击中过", "近期被擊中過"],
   hit_by_fire_recently: ["Hit by Fire Damage recently", "近期受到过火焰伤害击中", "近期受到過火焰傷害擊中"],

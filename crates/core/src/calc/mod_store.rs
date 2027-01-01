@@ -392,7 +392,8 @@ impl StatSnapshot {
                     self.max_es
                 }
             }
-            S::ArchonEffect => {
+            S::ArchonEffect => self.archon_effect,
+            S::ElementalArchonEffect => {
                 if self.elemental_archon {
                     self.archon_effect
                 } else {
