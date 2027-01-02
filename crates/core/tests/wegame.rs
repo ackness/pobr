@@ -2136,12 +2136,30 @@ fn jewel_limits_enforce_unique_name_and_shared_historic_caps_fail_closed() {
         ],
         ..Default::default()
     };
+    b_gs.weapons.push(common::main_hand(100., 1., 0.));
+    common::add_stat(
+        &mut b_gs,
+        "blind",
+        "apply_blind_on_hit_while_ruby_sapphire_socketed",
+        1.,
+    );
     let three_gs = common::checked(common::eval_pack(pack, b_gs.clone(), &[MaxLife]));
-    b_gs.socketed_jewels
-        .push((sockets[3], vec![spectrum("gs4")]));
-    let four_gs = common::eval_pack(pack, b_gs, &[MaxLife]);
-    common::assert_reason(&four_gs, "jewel_limit_exceeded");
+    // The fourth jewel must not contribute its colour until a slot frees up.
+    let mut sapphire = spectrum("gs4");
+    sapphire.provenance.entity_id = "Metadata/Items/Jewels/JewelInt".into();
+    b_gs.socketed_jewels.push((sockets[3], vec![sapphire]));
+    let session = Session::open_with_pack(b_gs, pack.clone()).unwrap();
+    let four_gs = session.eval(&[MaxLife, BlindChance]);
+    common::assert_rejected_stat(&four_gs, "jewel_limit_exceeded", "Grand Spectrum");
     common::approx(four_gs.metrics[&MaxLife], three_gs.metrics[&MaxLife]);
+    common::approx(four_gs.metrics[&BlindChance], 0.);
+    let freed = session.eval_patched(
+        &[pobr_core::BuildPatch::RemoveJewel {
+            graph_id: sockets[0],
+        }],
+        &[BlindChance],
+    );
+    common::approx(common::checked(freed).metrics[&BlindChance], 1.);
 
     // 3. Shared Historic cap (limit 1): single Timeless Jewel carrying BOTH base ID and
     //    `local_is_alternate_tree_jewel` counts once, while Heroic Tragedy + Undying Hate fails closed.
