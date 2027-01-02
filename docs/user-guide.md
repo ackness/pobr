@@ -45,6 +45,10 @@ Use **Calcs → Coverage Ledger** to see what can change the result.
 
 In **Config**, relevant fields show whether a value was provided, calculated or left at its default. **Required** marks a missing input. Defaults describe one possible combat state. For example, an empty Vampiric Boost timer assumes the next strike is ready. Set the elapsed time to inspect a strike during the cooldown.
 
+**Missing scenario inputs** groups requests by field. Select a field name to jump to its control. **Try values** gives you a temporary copy of the scenario. Enter the observations you want to test, then choose **Compare results**. The table shows changes in reported metrics, reserved Spirit, Life reserved by each converted skill group, skill costs and buff effects. A dash means a value was unavailable or absent. Entering zero for an observed trigger rate means the skill did not trigger. Leaving it blank allows other evidence to determine the rate.
+
+Choose **Apply values** to save the trial in a single undoable edit, or **Discard** to leave the current scenario alone. A path the skill cannot take must be corrected before applying. Switching builds or editing the underlying build clears the trial.
+
 - **Needs input** links to a shared combat setting, such as current mana.
 - **Cannot model** covers unknown random outcomes such as stolen monster modifiers, random Runic modifiers, shrine buffs, arrow prefixes and a random element for damage gained or taken.
 - **Complex to model** covers effects that need combat history. Examples include the Seals stored before a cast, past resource levels for a rewind and the number of grants triggered every two seconds near a rare enemy. A current condition alone cannot establish those values.

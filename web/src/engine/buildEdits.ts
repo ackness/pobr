@@ -3,7 +3,8 @@ import type { Locale } from "../i18n/types";
 import type { CatalogIndex } from "./catalog";
 import { resolveModifierLines } from "./equipment";
 import { detectModLocale } from "./pobXmlMeta";
-import { CHARGE_VARS, applyScenarioPatches, cloneBuildSpec, ENEMY_TIER_SCENARIOS, type EnemyTierId } from "./presets";
+import { cloneBuildSpec, withScenarioOf, type ScenarioSettings } from "./presets";
+import { scenarioEdits } from "./scenarioEdits";
 import { setReward } from "./questRewards";
 import {
   enabledActiveGem,
@@ -15,12 +16,9 @@ import {
   syncSkillGroups,
   withBuffMeta,
 } from "./skillGroups";
-import type { BuildSpec, ConditionKey, EngineAdapter, ScenarioSpec, UiAscendancy } from "./types";
-import { variableIsSet } from "../lib/scenarioFields";
+import type { BuildSpec, EngineAdapter, UiAscendancy } from "./types";
 import type { useWorkspace } from "./useWorkspace";
 import { createBlankStage, type BuildStageEntry } from "./workspaceStore";
-
-const EXACT_RARITIES: readonly ConditionKey[] = ["enemy_magic", "enemy_rare", "enemy_unique"];
 
 function clearBuffSideFields(next: BuildSpec, effectId: string, set: number) {
   if (next.reservation_groups) {
@@ -192,12 +190,8 @@ export function useBuildEdits(
         return result;
       },
 
-      setEnemyTier: (tier: EnemyTierId) => {
-        const preset = ENEMY_TIER_SCENARIOS[tier];
-        edit((next) => {
-          next.scenario = { ...next.scenario, ...preset };
-        });
-      },
+      ...scenarioEdits(commitBuild),
+      applyScenarioDraft: (draft: ScenarioSettings) => commitBuild((prev) => withScenarioOf(prev, draft)),
 
       replaceBuild: (next: BuildSpec, name?: string) => {
         updateStage(
@@ -401,42 +395,10 @@ export function useBuildEdits(
         });
       },
 
-      updateScenario: (patch: Partial<ScenarioSpec>) => {
-        edit((next) => {
-          next.scenario = { ...next.scenario, ...patch };
-        });
-      },
-
       setLevel: (level: number) => edit((next) => {
         next.level = level;
       }),
 
-      setChargeMaximum: (key: typeof CHARGE_VARS[number], enabled: boolean) => edit((next) => {
-        (next.use_max_charges ??= [false, false, false])[CHARGE_VARS.indexOf(key)] = enabled;
-        delete next.scenario?.vars?.[key];
-      }),
-
-      setScenarioVar: (key: string, value?: number) => {
-        commitBuild((prev) => {
-          if (value === undefined && (key === "current_mana" || key === "missing_mana_pct")) {
-            const next = cloneBuildSpec(prev);
-            delete next.scenario?.vars?.[key];
-            return next;
-          }
-          const next = applyScenarioPatches(prev, [{ op: "set_scenario_var", var: key, value: value ?? 0 }]);
-          if (!variableIsSet(key, value)) delete next.scenario?.vars?.[key];
-          return next;
-        });
-      },
-
-      setCondition: (condition: ConditionKey, active: boolean) => {
-        const keys = active && EXACT_RARITIES.includes(condition) ? EXACT_RARITIES : [condition];
-        commitBuild((prev) =>
-          applyScenarioPatches(prev, keys.map((key) => ({
-            op: "set_condition", condition: key, active: active && key === condition,
-          }))),
-        );
-      },
     };
   }, [updateStage, commitBuild, activeStageRef, decodeItemText, variant, catalog]);
 }

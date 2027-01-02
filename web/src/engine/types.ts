@@ -9,7 +9,7 @@ import type {
 } from "../../../packages/sdk/src/index";
 
 export {
-  ARROWS, CHARM_EVENTS, SLOT_KINDS, type CoverageGate, type ImportSummary, type RankedCandidate,
+  ARROWS, CHARM_EVENTS, SLOT_KINDS, scenarioRequirements, type CoverageGate, type ImportSummary, type RankedCandidate,
   type TreeRow, type TreeScope, type SpiritBudget, type ReservationBreakdown, type ReservationIssue,
 } from "../../../packages/sdk/src/index";
 export type {

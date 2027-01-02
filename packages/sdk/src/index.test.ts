@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { METRIC_IDS } from "../../../web/src/engine/types.ts";
 import { syncMetricIds } from "../../../scripts/sync-metric-ids.ts";
-import { createWasmClient, type PobrWasmBindings } from "./index";
+import { createWasmClient, scenarioRequirements, type PobrWasmBindings } from "./index";
 
 function createFakeBindings(): { bindings: PobrWasmBindings; calls: string[] } {
   const calls: string[] = [];
@@ -226,4 +226,20 @@ describe("@pobr/sdk", () => {
     expect(session.close()).toBe(true);
     expect(calls.length).toBe(14);
   });
+});
+
+test("scenario requirements group sources and list only explicitly unavailable metrics", () => {
+  const source = { instance_id: "one", stat_id: "stat", value: 1, reason: "missing_scenario_input:trigger_rate" };
+  const second = { ...source, instance_id: "two" };
+  const shot = { ...source, reason: "missing_scenario_input:projectile" };
+  expect(scenarioRequirements({
+    coverage_gate: {
+      unsupported: [source, { ...source, reason: "invalid_gem" }, second, shot],
+      modeled_slots: 0, no_combat_slots: 0, ambiguous: [],
+    },
+    unavailable_metrics: { combined_dps: source.reason, minion_dps: "unresolved_minion" },
+  })).toEqual([
+    { field: "trigger_rate", sources: [source, second], blocked: ["combined_dps"] },
+    { field: "projectile", sources: [shot], blocked: [] },
+  ]);
 });

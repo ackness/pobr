@@ -8,10 +8,10 @@ import { coverageCounts, coverageEntries, coverageTone, formatCoverageLabel, typ
 import { metricCalcTarget, sourceToRoute, type CalcsTab, type CoverageFilter } from "../../engine/routes";
 import { formatMetricValue } from "../../engine/format";
 import { isRawLineReason } from "../../engine/statDescriptions";
-import { METRIC_GROUPS, type MetricId } from "../../engine/types";
+import { METRIC_GROUPS, scenarioRequirements, type MetricId } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { RawBuildPanel } from "../json/RawBuildPanel";
-import { projectileIssue } from "../scenario/fields";
+import { projectileIssue, scenarioFieldLabel } from "../scenario/fields";
 import { MetricPin } from "../results/ResultsRail";
 import { BarrageView } from "./BarrageView";
 import { FullDpsView } from "./FullDpsView";
@@ -90,6 +90,11 @@ export function CalcsPanel() {
     [evalReport?.trigger_rates],
   );
   const pathIssue = projectileIssue(evalReport);
+  const missing = useMemo(() => evalReport ? scenarioRequirements(evalReport).flatMap(({ field }) => {
+    if (field === "projectile" || field === "trigger_rate" && dpsState.triggerMissing) return [];
+    const key = scenarioFieldLabel(field);
+    return key ? [{ field, key } as const] : [];
+  }) : [], [evalReport, dpsState.triggerMissing]);
   const gate = evalReport?.coverage_gate;
   const counts = coverageCounts(gate);
   const complete = evalReport?.complete && counts.total === 0;
@@ -185,7 +190,21 @@ export function CalcsPanel() {
       {tab === "scaling" && <ScalingLabView query={q} />}
       {tab === "metrics" ? (
         <div className="space-y-4">
+          {missing.length > 0 && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-warning">
+              {missing.map(({ field, key }) => (
+                <a key={field} className="underline" href={`#/config?field=${field}`}>
+                  {t("calcs.requiredInput", { field: t(key) })}
+                </a>
+              ))}
+            </div>
+          )}
           {pathIssue && <a className="block text-xs text-warning underline" href="#/config?field=projectile">{t(pathIssue)}</a>}
+          {evalReport?.reservation_owner && (
+            <p className="text-xs text-muted">
+              {t("calcs.reservationOwner", { name: localizeSkill(evalReport.reservation_owner) })}
+            </p>
+          )}
           {(evalReport?.skill_executor === "clone" || evalReport?.skill_executor === "companion") && (
             <p className="text-xs text-warning">
               {t(evalReport.skill_executor === "clone" ? "calcs.cloneAction" : "calcs.companionAction")}

@@ -1139,6 +1139,24 @@ export const messages = {
 
   "tree.tabJewels": ["Jewels", "珠宝", "珠寶"],
 
+  "scenario.trialTitle": ["Missing scenario inputs", "待补充的战斗输入", "待補充的戰鬥輸入"],
+  "scenario.trialBlocked": ["Unavailable", "暂不可算", "暫不可算"],
+  "scenario.trialStart": ["Try values", "试填并比较", "試填並比較"],
+  "scenario.trialDiscard": ["Discard", "放弃试填", "放棄試填"],
+  "scenario.trialCompare": ["Compare results", "对照计算", "對照計算"],
+  "scenario.trialApply": ["Apply values", "应用试填值", "套用試填值"],
+  "scenario.requirementsHint": [
+    "Select an input to edit it. Each row lists the sources requesting it and any metrics the engine explicitly withheld.",
+    "点击输入项可定位到编辑位置。每行列出需要该项的来源，以及核心明确标记为暂不可算的指标。",
+    "點選輸入項可定位到編輯位置。每列列出需要該項的來源，以及核心明確標記為暫不可算的指標。",
+  ],
+  "scenario.trialHint": [
+    "Preview mode. Change the fields below, then compare. The table shows changes across all trial values. The saved build stays unchanged until you apply.",
+    "试填中。编辑下方字段，再点“对照计算”。表格显示本次试填共同带来的变化，应用前不会写入构筑。",
+    "試填中。編輯下方欄位，再按「對照計算」。表格顯示本次試填共同帶來的變化，套用前不會寫入流派。",
+  ],
+  "scenario.trialRemaining": ["{count} inputs still missing", "仍缺 {count} 项输入", "仍缺 {count} 項輸入"],
+  "scenario.trialUnchanged": ["No reported metric changed", "已返回的指标没有变化", "已回傳的指標沒有變化"],
   "scenario.tabOptions": ["Conditions & Options", "条件与选项", "條件與選項"],
   "scenario.tabCustom": ["Custom Modifiers", "自定义词缀", "自訂詞綴"],
   "scenario.tabWhatIf": ["What-If Simulator", "假设对比", "假設對比"],
@@ -1329,6 +1347,11 @@ export const messages = {
   "calcs.perUse": ["Hit damage per use", "每次攻击总击中伤害", "每次攻擊總擊中傷害"],
   "calcs.useRate": ["Attacks/s", "每秒攻击次数", "每秒攻擊次數"],
   "calcs.rechargeRate": ["Uses recovered/s", "每秒恢复使用次数", "每秒恢復使用次數"],
+  "calcs.reservationOwner": [
+    "Spirit efficiency uses the skill types of {name}, the reserving skill.",
+    "精魂保留效率按实际保留技能「{name}」的类型计算。",
+    "精魂保留效率依實際保留技能「{name}」的類型計算。",
+  ],
   "calcs.cloneAction": [
     "A clone uses this skill. Its hit damage and action rate are unavailable.",
     "该技能由分身使用，暂时无法计算分身的击中伤害和动作频率。",

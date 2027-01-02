@@ -24,6 +24,7 @@ import {
 } from "./fields";
 import { EncounterEvents } from "./EncounterEvents";
 import { QuestRewards } from "./QuestRewards";
+import { ScenarioTrial, useScenarioTrial } from "./ScenarioTrial";
 
 const patchOps = ["set_condition", "set_scenario_var", "allocate_passive", "deallocate_passive"] as const;
 
@@ -32,15 +33,7 @@ export function ScenarioPanel() {
   const {
     routeIntent,
     consumeRouteIntent,
-    build,
-    evalReport,
     configField,
-    enemyTier,
-    setEnemyTier,
-    updateScenario,
-    setCondition,
-    setScenarioVar,
-    setChargeMaximum,
     activeBuildId,
     activeStageId,
     customModsText,
@@ -58,6 +51,8 @@ export function ScenarioPanel() {
     developerMode,
   } = useBuild();
 
+  const trial = useScenarioTrial();
+  const { build, evalReport, enemyTier, setEnemyTier, updateScenario, setCondition, setScenarioVar, setChargeMaximum } = trial.controls;
   const tabs: readonly (readonly ["options" | "rewards" | "custom" | "whatif", string])[] =
     developerMode
       ? [
@@ -82,17 +77,18 @@ export function ScenarioPanel() {
     bucket: "relevant" | "primary" | "extra";
   } | null>(null);
   const [focusField, setFocusField] = useState<string | null>(null);
-  useEffect(() => {
-    if (routeIntent.route !== "config") return;
-    if (!consumeRouteIntent(routeIntent.seq)) return;
-    if (!configField || !scenarioFieldLabel(configField)) return;
+  const showField = useCallback((field: string) => {
     setTab("options");
     setSearch("");
     setOnlyActive(false);
-    if ([...ENEMY_FIELDS, ...ENEMY_DAMAGE].some(([key]) => key === configField)) setShowEnemyDetails(true);
+    if ([...ENEMY_FIELDS, ...ENEMY_DAMAGE].some(([key]) => key === field)) setShowEnemyDetails(true);
     setShowMoreOptions(true);
-    setFocusField(configField);
-  }, [configField, routeIntent, consumeRouteIntent]);
+    setFocusField(field);
+  }, []);
+  useEffect(() => {
+    if (routeIntent.route !== "config" || !consumeRouteIntent(routeIntent.seq)) return;
+    if (configField && scenarioFieldLabel(configField)) showField(configField);
+  }, [configField, routeIntent, consumeRouteIntent, showField]);
 
   function focusInput(input: HTMLElement | null) {
     if (!input) return;
@@ -342,6 +338,8 @@ export function ScenarioPanel() {
         </div>
       </PanelHeader>
 
+      {tab === "options" && <ScenarioTrial trial={trial} focus={showField} />}
+
       <section className="surface-card px-[var(--space-panel)] py-3 space-y-3">
         <button
           type="button"
@@ -421,10 +419,13 @@ export function ScenarioPanel() {
         ) : null}
       </section>
 
-      {tab === "options" && <EncounterEvents focus={focus} />}
+      {tab === "options" && <EncounterEvents focus={focus} trial={trial} />}
 
       <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">
-        <PanelChoices options={tabs} value={tab} onValueChange={setTab} />
+        <PanelChoices options={tabs} value={tab} onValueChange={(next) => {
+          if (next !== "options") trial.discard();
+          setTab(next);
+        }} />
       </div>
 
       {tab === "rewards" ? <QuestRewards /> : null}

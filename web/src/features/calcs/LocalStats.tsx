@@ -5,27 +5,44 @@ import { useI18n, type TranslationKey } from "../../i18n";
 
 type Group = [string, string, Record<string, number | string>];
 
-export function LocalStats({ report, query }: { report: EvalReport; query: string }) {
-  const { build, localizeSkill, localizeBase } = useBuild();
+export function useSelfEffectLabel() {
+  const { t } = useI18n();
+  return (id: string) => t(`charm.${id}` as TranslationKey) ?? t(`metric.${id}` as TranslationKey) ?? t(`local.${id}` as TranslationKey) ?? id;
+}
+
+export function useLocalStatFormat() {
   const { t, locale } = useI18n();
   const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+
+  return (key: string) => {
+    const base = key.replace(/^(ally_|unresisted_)/, "");
+    const source = base === "off_hand_avg_hit" ? null : /^(off_hand|thorns)_(.+)$/.exec(base);
+    const field = source?.[2] ?? base;
+    const damage = /^(physical|fire|cold|lightning|chaos)_(taken_pct|prevented_pct|dot_dps|gain_pct)$/.exec(field);
+    const local = damage
+      ? t(`local.${damage[2]}` as TranslationKey, { type: t(`damage.${damage[1]}` as TranslationKey) })
+      : t(`local.${field}` as TranslationKey);
+    let label = local ?? t(`metric.${field}` as TranslationKey) ?? key;
+    if (source) label = t(source[1] === "thorns" ? "local.thorns" : "local.offHand", { stat: label });
+    if (base !== key) label = t(key.startsWith("ally_") ? "local.toAlly" : "local.unresisted", { stat: label });
+    const format = (value: number) => local
+      ? number.format(value) + (/_(pct|mult)$/.test(key) ? "%" : "")
+      : formatMetricValue(field, value);
+    return { label, format };
+  };
+}
+
+export function LocalStats({ report, query }: { report: EvalReport; query: string }) {
+  const { build, localizeSkill, localizeBase } = useBuild();
+  const { t } = useI18n();
+  const describe = useLocalStatFormat();
+  const selfLabel = useSelfEffectLabel();
 
   function section(title: string, groups: Group[]) {
     const rows = groups.flatMap(([id, name, stats]) => {
       const entries = Object.entries(stats).flatMap(([key, value]) => {
-        const base = key.replace(/^(ally_|unresisted_)/, "");
-        const source = base === "off_hand_avg_hit" ? null : /^(off_hand|thorns)_(.+)$/.exec(base);
-        const field = source?.[2] ?? base;
-        const damage = /^(physical|fire|cold|lightning|chaos)_(taken_pct|prevented_pct|dot_dps|gain_pct)$/.exec(field);
-        const local = damage
-          ? t(`local.${damage[2]}` as TranslationKey, { type: t(`damage.${damage[1]}` as TranslationKey) })
-          : t(`local.${field}` as TranslationKey);
-        let label = local ?? t(`metric.${field}` as TranslationKey) ?? key;
-        if (source) label = t(source[1] === "thorns" ? "local.thorns" : "local.offHand", { stat: label });
-        if (base !== key) label = t(key.startsWith("ally_") ? "local.toAlly" : "local.unresisted", { stat: label });
-        const text = typeof value === "string" ? value : local
-          ? number.format(value) + (/_(pct|mult)$/.test(key) ? "%" : "")
-          : formatMetricValue(field, value);
+        const { label, format } = describe(key);
+        const text = typeof value === "string" ? value : format(value);
         if (query && ![id, name, label, key, text].some((s) => s.toLowerCase().includes(query)))
           return [];
         return (
@@ -77,7 +94,7 @@ export function LocalStats({ report, query }: { report: EvalReport; query: strin
     {section(t("local.self_effects"), Object.entries(report.self_effects ?? {}).map(
       ([id, stats]) => [
         id,
-        t(`charm.${id}` as TranslationKey) ?? t(`metric.${id}` as TranslationKey) ?? t(`local.${id}` as TranslationKey) ?? id,
+        selfLabel(id),
         stats,
       ],
     ))}

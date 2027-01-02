@@ -9,6 +9,7 @@ import { CHARM_EVENTS, type ProjectilePath, type ScenarioPatch } from "../../eng
 import { useI18n } from "../../i18n";
 import { formatProjectile, projectileIssue } from "./fields";
 import { evaluateRows } from "../calcs/fullDps";
+import type { useScenarioTrial } from "./ScenarioTrial";
 
 const comparisonMetrics = ["main_hand_avg_hit", "hit_dps", "combined_dps"] as const;
 const elements = ["damage.light", "damage.cold", "damage.fire"] as const;
@@ -106,8 +107,12 @@ function DamageComparison({ mana = false }: { mana?: boolean }) {
   );
 }
 
-export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref<HTMLSelectElement> | undefined }) {
-  const { build, updateScenario, setScenarioVar, localizeSkill, catalog, evalReport, configField } = useBuild();
+export function EncounterEvents({ focus, trial }: {
+  focus: (field: string) => React.Ref<HTMLSelectElement> | undefined;
+  trial: ReturnType<typeof useScenarioTrial>;
+}) {
+  const { localizeSkill, catalog, configField } = useBuild();
+  const { build, updateScenario, setScenarioVar, evalReport } = trial.controls;
   const { t } = useI18n();
   const sc = build.scenario ?? {};
   const issues = evalReport?.coverage_gate.unsupported;
@@ -134,9 +139,9 @@ export function EncounterEvents({ focus }: { focus: (field: string) => React.Ref
   const hasSelectors = showMark || showRandomGain || showConflux || showCharm;
 
   return <>
-    {(evalReport?.skill_use?.pact_fire_gain_pct != null ||
+    {!trial.active && (evalReport?.skill_use?.pact_fire_gain_pct != null ||
       evalReport?.scenario_sources?.current_mana === "missing") && <DamageComparison mana />}
-    <DamageComparison />
+    {!trial.active && <DamageComparison />}
     {hasSelectors && (
       <section className="surface-card p-[var(--space-panel)]">
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 items-end">

@@ -2260,7 +2260,12 @@ test("Calcs identifies the executor without prompting for a trigger rate", async
   await using app = createWorkbench({
     eval: async () => ({
       ...evaluation(0), complete: false,
-      skill_executor: "clone",
+      skill_executor: "clone", reservation_owner: "Multi",
+      coverage_gate: {
+        ...coverageGate([]), unsupported: ["first", "second"].map((id) => ({
+          instance_id: id, stat_id: "effect", value: 1, reason: "missing_scenario_input:missing_life_pct",
+        })),
+      },
       unavailable_metrics: { combined_dps: "unmodeled_proxy_damage" },
     }),
   });
@@ -2268,6 +2273,8 @@ test("Calcs identifies the executor without prompting for a trigger rate", async
   await edit(tabs.a.setMainSkill, "First");
   await edit(tabs.a.runEval);
   expect([...app.queryAll("p")].some((p) => p.textContent?.includes(en["calcs.cloneAction"]))).toBe(true);
+  expect(app.container.textContent).toContain(formatMessage("en", "calcs.reservationOwner", { name: "Multi" }));
+  expect(app.queryAll('a[href="#/config?field=missing_life_pct"]')).toHaveLength(1);
   expect(app.query('a[href="#/config?field=trigger_rate"]')).toBeNull();
 });
 
@@ -2321,6 +2328,113 @@ test("missing trigger DPS is distinct from an observed zero and keeps per-hit da
   expect(rate?.textContent).toContain(en["results.trigger.observed"]);
   expect(rate?.textContent).toContain("0.00/s");
   expect(app.container.textContent).not.toContain(en["results.missingTrigger"]);
+});
+
+test("scenario trials explain missing sources, compare observed zero and apply only the current result", async () => {
+  const reason = "missing_scenario_input:trigger_rate";
+  await using app = createWorkbench({
+    eval: async (build) => {
+      const rate = build.scenario?.vars?.trigger_rate;
+      const report = evaluation(100);
+      report.metrics = { combined_dps: (rate ?? 0) * 100, main_hand_avg_hit: 100 };
+      if (rate === 0) report.buff_stats = { Multi: { mana_cost: 20 } };
+      const fixed = rate === 2 ? 218 : 198;
+      report.spirit_budget = {
+        status: "within_budget", total: 60, reserved: 0, remaining: 60, groups: [], unknown_groups: [],
+        breakdown: [{
+          group_id: "g1", skill_id: "Converted", resource: "life", level: 20, quality: 0,
+          count: 1, paid_count: 1, base_spirit: 30, added_spirit: 0, base_percent: 0,
+          support_multiplier: 1, amount_multiplier: 1, efficiency_multiplier: 1,
+          life_percent_per_spirit: 0.66, unrounded_per_paid: fixed, unrounded_per_free: 0,
+          fixed, unrounded_percent: 0, percent: 0, all_weapon_sets: false, links: [],
+        }],
+      };
+      report.relevant_vars = ["trigger_rate"];
+      report.scenario_sources = { trigger_rate: rate == null ? "missing" : "explicit" };
+      if (rate == null) {
+        report.complete = false;
+        report.unavailable_metrics = { combined_dps: reason };
+        report.coverage_gate.unsupported.push({ reason, instance_id: "rate_source", stat_id: "rate_stat", value: 1 });
+      }
+      return report;
+    },
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  const section = () => app.query(`section[aria-label="${en["scenario.trialTitle"]}"]`)!;
+  expect(section().textContent).toContain("rate_source");
+  expect(section().textContent).toContain(en["metric.combined_dps"]);
+  expect(section().textContent).not.toContain(en["metric.main_hand_avg_hit"]);
+  const typeRate = (value: string) => edit(() => {
+    const input = app.query<HTMLInputElement>(`input[aria-label="${en["var.trigger_rate"]}"]`)!;
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await app.click("scenario.trialStart");
+  expect(app.button("scenario.trialCompare").disabled).toBe(true);
+  await typeRate("0");
+  await app.click("scenario.trialCompare");
+  expect(tabs.a.build.scenario?.vars?.trigger_rate).toBeUndefined();
+  const cells = [...section().querySelectorAll("tbody td")].map((c) => c.textContent);
+  expect(cells[0]).toBe("—");
+  expect(Number(cells[1])).toBe(0);
+  expect(cells[2]).toBe("—");
+  expect(section().querySelector("tbody")?.textContent).toContain(en["local.mana_cost"]);
+  expect(cells[4]).toBe("20");
+  await typeRate("2");
+  expect(section().querySelector("table")).toBeNull();
+  expect(app.button("scenario.trialApply").disabled).toBe(true);
+  await app.click("scenario.trialCompare");
+  const converted = [...section().querySelectorAll("tbody tr")].find((r) =>
+    r.querySelector("th")?.textContent?.includes("Converted"));
+  expect([...converted!.querySelectorAll("td")].map((c) => c.textContent)).toEqual(["198", "218", "+20"]);
+  await app.click("scenario.trialApply");
+  expect(tabs.a.build.scenario?.vars?.trigger_rate).toBe(2);
+  await edit(tabs.a.undo);
+  await edit(tabs.a.runEval);
+  expect(tabs.a.build.scenario?.vars?.trigger_rate).toBeUndefined();
+  await app.click("scenario.trialStart");
+  await typeRate("1");
+  await app.click("scenario.trialDiscard");
+  expect(tabs.a.build.scenario?.vars?.trigger_rate).toBeUndefined();
+});
+
+test("projectile trials keep invalid paths out of the build and clear a preview on a stage edit", async () => {
+  await using app = createWorkbench({
+    eval: async (build) => {
+      const r = evaluation(100);
+      const path = build.scenario?.projectile;
+      if (!path || path.forked) {
+        r.complete = false;
+        r.coverage_gate.unsupported.push({
+          reason: path ? "impossible_projectile_path" : "missing_scenario_input:projectile",
+          instance_id: "shot", stat_id: "pierce", value: 1,
+        });
+      }
+      return r;
+    },
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  await app.click("scenario.trialStart");
+  const path = app.query<HTMLOptionElement>('option[value="set"]')!.parentElement as HTMLSelectElement;
+  await edit(() => {
+    path.value = "set";
+    path.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  await app.click("scenario.trialCompare");
+  expect(app.button("scenario.trialApply").disabled).toBe(false);
+  const fork = [...app.queryAll("label")].find((label) => label.textContent?.includes(en["shot.forked"]))!;
+  await edit(() => fork.querySelector<HTMLElement>('[role="switch"]')!.click());
+  await app.click("scenario.trialCompare");
+  expect(app.button("scenario.trialApply").disabled).toBe(true);
+  expect(tabs.a.build.scenario?.projectile).toBeUndefined();
+  await edit(tabs.a.setLevel, 90);
+  await edit(tabs.a.runEval);
+  expect(app.button("scenario.trialApply")).toBeUndefined();
+  expect(tabs.a.build.scenario?.projectile).toBeUndefined();
 });
 
 test("ScenarioPanel surfaces build-referenced conditions and vars at the top without auto-enabling them", async () => {

@@ -382,6 +382,34 @@ export interface SpiritBudget {
   unknown_groups: string[];
 }
 
+export interface ScenarioRequirement {
+  field: string;
+  sources: UnsupportedEntry[];
+  /** Only metrics explicitly blocked by this field. Other changes require a second evaluation. */
+  blocked: MetricId[];
+}
+
+/** Group the engine's evidence without inferring numeric dependencies from stat names. */
+export function scenarioRequirements(report: Pick<EvalReport, "coverage_gate" | "unavailable_metrics">) {
+  const groups = new Map<string, ScenarioRequirement>();
+  const prefix = "missing_scenario_input:";
+  function group(reason: string) {
+    if (!reason.startsWith(prefix) || reason.length === prefix.length) return;
+    const field = reason.slice(prefix.length);
+    let entry = groups.get(field);
+    if (!entry) {
+      entry = { field, sources: [], blocked: [] };
+      groups.set(field, entry);
+    }
+    return entry;
+  }
+  for (const source of report.coverage_gate.unsupported) group(source.reason)?.sources.push(source);
+  for (const [id, reason] of Object.entries(report.unavailable_metrics ?? {})) {
+    if (reason) group(reason)?.blocked.push(id as MetricId);
+  }
+  return [...groups.values()];
+}
+
 export interface EvalReport {
   /** Absent when the build has no active group projection. */
   spirit_budget?: SpiritBudget;
