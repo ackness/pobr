@@ -65,8 +65,8 @@ impl ModView<'_> {
             (None, None)
         };
         [
-            apply_conversion_and_gain(base_min, &conv, lo),
-            apply_conversion_and_gain(base_max, &conv, hi),
+            apply_conversion_and_gain(base_min, Some(&conv), lo),
+            apply_conversion_and_gain(base_max, Some(&conv), hi),
         ]
     }
 
@@ -141,15 +141,14 @@ impl ModView<'_> {
             && hand.lw.lucky_damage
             && !ctx.intersects(T::TOTEM | T::TRAP | T::MINION | T::TRIGGERED);
         let mut damaging_hit = [0.; 5];
-        for dt in DamageType::ALL {
+        for (dt, tags) in super::damage_channels(blocked) {
             let i = dt.idx();
-            let tags = T::damage_ctx(dt);
             let fixed = if dt == DamageType::Physical {
                 hand.unscalable_phys
             } else {
                 0.
             };
-            if tags.intersects(blocked) || post_min[i] <= 0. && post_max[i] <= 0. && fixed <= 0. {
+            if post_min[i] <= 0. && post_max[i] <= 0. && fixed <= 0. {
                 continue;
             }
             let dt_ctx = ctx | tags;
@@ -191,7 +190,7 @@ impl ModView<'_> {
         let crit_stun = self.buildup_with_inc(ctx | T::CRITICAL, T::STUN, local_stun_inc);
         let stun_buildup = (1. - crit_chance) * normal_stun + crit_chance * crit_stun;
         ResolvedHit {
-            avg_hit: dealt.expected(|v| v.iter().sum()) * hit_chance,
+            avg_hit: dealt.total() * hit_chance,
             dealt,
             damaging_hit,
             hit_chance,

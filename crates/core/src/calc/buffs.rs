@@ -819,15 +819,16 @@ impl BuffInput {
         };
         if let Some(group) = &self.pack {
             let mv = self.pack_minion_view(mods, snap, build);
-            for (name, value) in group.settle(
-                self,
-                mv,
-                build,
-                order,
-                survival.companion_redirect.as_ref(),
-                gate,
-            ) {
-                put(name, value);
+            group.settle(l, mv, build, order, gate, &mut put);
+            if let Some(redirect) = survival
+                .companion_redirect
+                .as_ref()
+                .filter(|r| r.skill_id == self.id)
+            {
+                redirect.report(l.recoup, gate, &mut put);
+            } else if l.recoup > 0. {
+                gate.unsupported
+                    .log(&self.id, RECOUP, 100. * l.recoup, "missing_companion_hit");
             }
         }
         self.settle_demon_form(mods, snap, survival, gate, &mut put);

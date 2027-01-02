@@ -25,7 +25,6 @@ mod events;
 mod flasks;
 mod hit;
 pub use flasks::{CharmEvent, FlaskReport};
-pub(crate) use hit::apply_conversion_and_gain;
 pub use hit::{HitStageBound, HitStageTrace};
 mod minions;
 mod mod_store;

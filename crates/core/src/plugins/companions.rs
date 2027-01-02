@@ -1,7 +1,7 @@
 //! A pack is one persistent skill. Its member count comes from the summoning grant.
 use std::collections::BTreeMap;
 
-use crate::calc::buffs::BuffInput;
+use crate::calc::buffs::LocalBonuses;
 use crate::calc::{ModStore, ModView, StatSnapshot};
 use crate::resolve::UnsupLog;
 use crate::{
@@ -295,129 +295,90 @@ impl CompanionPack {
 
     pub(crate) fn settle(
         &self,
-        buff: &BuffInput,
+        local: &LocalBonuses,
         mv: ModView<'_>,
         build: &BuildSpec,
         order: Option<PackOrder>,
-        companion_redirect: Option<&CompanionRedirect>,
         gate: &mut CoverageGate,
-    ) -> Vec<(&'static str, f64)> {
-        let l = &buff.local;
-        let ctx = Self::ATTACK;
+        mut put: impl FnMut(&'static str, f64),
+    ) {
+        let member = &self.member;
+        let (actor, ctx) = (Self::ACTOR, Self::ATTACK);
         let attack_ctx = ctx.without(TagMask::PHYS);
         let attacking = order.is_none_or(|o| o.attacks);
         let bonus = order.map_or(1., |o| o.damage);
         let base_dmgs = [1., 0., 0., 0., 0.];
-        let post_dmgs = mv.conversions(attack_ctx, true).map_or(base_dmgs, |table| {
-            crate::calc::apply_conversion_and_gain(base_dmgs, &table, None)
-        });
-        let blocked = mv.prohibited_damage(attack_ctx);
         let mut hit_dmgs = [0.; 5];
-        for dt in DamageType::ALL {
-            if !TagMask::damage_ctx(dt).intersects(blocked) {
-                hit_dmgs[dt.idx()] = post_dmgs[dt.idx()]
-                    * mv.hit_damage_mult(attack_ctx | TagMask::damage_ctx(dt), 0.);
-            }
+        for (dt, tags, amount) in mv.converted_hit(attack_ctx, base_dmgs) {
+            hit_dmgs[dt.idx()] = amount * mv.hit_damage_mult(tags, 0.);
         }
         let dmg_mult: f64 = hit_dmgs.iter().sum();
-        let max_life = self.member.max_life(mv, ctx);
-        let mut out = vec![
-            ("pack_size", self.size),
-            ("pack_summon_span", self.span),
-            ("pack_attackers", if attacking { self.size } else { 0. }),
-            ("pack_damage_mult", 100. * bonus * dmg_mult),
+        let max_life = member.max_life(mv, ctx);
+        put("pack_size", self.size);
+        put("pack_summon_span", self.span);
+        put("pack_attackers", if attacking { self.size } else { 0. });
+        put("pack_damage_mult", 100. * bonus * dmg_mult);
+        put(
+            "pack_damage_taken_mult",
+            100. * mv.mult(K::DamageTaken, ctx),
+        );
+        put("minion_max_life", max_life);
+        put("minion_elem_resist", member.elemental_resistance(mv, actor));
+        put("minion_chaos_resist", member.chaos_resistance(mv, actor));
+        put("minion_life_regen", member.life_regen(mv, actor, max_life));
+        for (name, key, tags) in [
             (
-                "pack_damage_taken_mult",
-                100. * mv.mult(K::DamageTaken, ctx),
+                "minion_movement_speed_mult",
+                K::MovementSpeed,
+                actor | TagMask::MOVE,
             ),
-            ("minion_max_life", max_life),
-            (
-                "minion_elem_resist",
-                self.member.elemental_resistance(mv, Self::ACTOR),
-            ),
-            (
-                "minion_chaos_resist",
-                self.member.chaos_resistance(mv, Self::ACTOR),
-            ),
-            (
-                "minion_life_regen",
-                self.member.life_regen(mv, Self::ACTOR, max_life),
-            ),
-        ];
-        let movement = mv.mult(K::MovementSpeed, Self::ACTOR | TagMask::MOVE);
-        if movement != 1. {
-            out.push(("minion_movement_speed_mult", 100. * movement));
+            ("minion_area_mult", K::AreaOfEffect, attack_ctx),
+        ] {
+            let factor = mv.mult(key, tags);
+            if factor != 1. {
+                put(name, 100. * factor);
+            }
         }
-        let area = mv.mult(K::AreaOfEffect, attack_ctx);
-        if area != 1. {
-            out.push(("minion_area_mult", 100. * area));
+        if let Some(radius) = mv.minion_splash_radius(attack_ctx) {
+            put("minion_splash_radius_m", radius);
         }
-        if mv.flag(FlagId::MeleeSplash, attack_ctx) {
-            let splash_area = mv.mult(K::AreaOfEffect, attack_ctx | TagMask::AREA);
-            out.push((
-                "minion_splash_radius_m",
-                crate::calc::area_radius(15., splash_area),
-            ));
-        }
-        let has_legion = mv.eval(K::InfernalLegionLifePct, Self::ACTOR | TagMask::FIRE, 0.) > 0.;
+        let has_legion = member.settle_infernal_legion(mv, build, actor, max_life, &mut put);
         if has_legion {
-            gate.modeled_slots += l.legion_links.len();
+            gate.modeled_slots += local.legion_links.len();
         } else {
-            for (id, slot) in &l.legion_links {
+            for (id, slot) in &local.legion_links {
                 gate.unsupported
                     .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
             }
         }
-        self.member
-            .settle_infernal_legion(mv, build, Self::ACTOR, max_life, |k, v| {
-                out.push((k, v));
-            });
-        self.member
-            .settle_instability(mv, build, Self::ACTOR, max_life, |k, v| {
-                out.push((k, v));
-            });
-        self.member
-            .settle_defences(mv, build, Self::ACTOR, max_life, |k, v| {
-                out.push((k, v));
-            });
-        if attacking && dmg_mult > 0. {
-            mv.settle_minion_hit_procs(attack_ctx, hit_dmgs, |k, v| out.push((k, v)));
-            mv.report_minion_armour_break(attack_ctx, None, |k, v| out.push((k, v)));
-            if l.mods
-                .contains_for(TargetSel::Minion, K::Flag(FlagId::CullingStrike))
-                || l.mods.contains_for(TargetSel::Minion, K::CullThreshold)
-                || mv.flag(FlagId::CullingStrike, attack_ctx)
+        member.settle_instability(mv, build, actor, max_life, &mut put);
+        member.settle_defences(mv, build, actor, max_life, &mut put);
+        let hits = attacking && dmg_mult > 0.;
+        if hits {
+            mv.settle_minion_hit_procs(attack_ctx, hit_dmgs, &mut put);
+            mv.report_minion_armour_break(attack_ctx, None, &mut put);
+            if mv.flag(FlagId::CullingStrike, attack_ctx) {
+                put("minion_cull_threshold_pct", mv.cull_threshold(attack_ctx));
+            } else if [K::Flag(FlagId::CullingStrike), K::CullThreshold]
+                .into_iter()
+                .any(|k| local.mods.contains_for(TargetSel::Minion, k))
             {
-                let threshold = if mv.flag(FlagId::CullingStrike, attack_ctx) {
-                    mv.cull_threshold(attack_ctx)
-                } else {
-                    0.
-                };
-                out.push(("minion_cull_threshold_pct", threshold));
+                put("minion_cull_threshold_pct", 0.);
             }
         }
-        if (attacking && dmg_mult > 0.) || has_legion {
-            mv.report_minion_explosions(|k, v| out.push((k, v)));
+        if hits || has_legion {
+            mv.report_minion_explosions(&mut put);
         }
-        out.push((
-            "minion_aps",
-            if attacking {
-                self.member.base_aps * mv.mult(K::Speed, ctx)
-            } else {
-                0.
-            },
-        ));
+        let aps = if attacking {
+            member.base_aps * mv.mult(K::Speed, ctx)
+        } else {
+            0.
+        };
+        put("minion_aps", aps);
         if let Some(seconds) = mv.first_revive() {
-            out.push(("pack_first_revive", l.death_delay + seconds));
-        }
-        if let Some(redirect) = companion_redirect.filter(|r| r.skill_id == buff.id) {
-            redirect.report(l.recoup, gate, |k, v| out.push((k, v)));
-        } else if l.recoup > 0. {
-            gate.unsupported
-                .log(&buff.id, RECOUP, 100. * l.recoup, "missing_companion_hit");
+            put("pack_first_revive", local.death_delay + seconds);
         }
         gate.modeled_slots += 3;
-        out
     }
 }
 

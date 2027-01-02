@@ -191,6 +191,7 @@ impl MinionSpec {
             .max(0.)
     }
 
+    /// Return whether the support supplies a burn, even if mitigation nullifies its damage.
     pub(crate) fn settle_infernal_legion(
         &self,
         mv: super::ModView<'_>,
@@ -198,7 +199,7 @@ impl MinionSpec {
         actor: TagMask,
         max_life: f64,
         mut put: impl FnMut(&'static str, f64),
-    ) {
+    ) -> bool {
         let self_fire = mv.eval(ModKey::MinionSelfFireTakenPct, actor | TagMask::FIRE, 0.);
         if self_fire > 0. {
             let fire_res = self.resist(mv, actor, DamageType::Fire);
@@ -226,6 +227,7 @@ impl MinionSpec {
                 super::area_radius(legion_radius, burn_area),
             );
         }
+        legion_pct > 0.
     }
 
     pub(crate) fn settle_instability(
@@ -245,22 +247,17 @@ impl MinionSpec {
         }
         let exp_ctx = actor | TagMask::AREA | TagMask::SECONDARY;
         let base_dmgs = [0., max_life * (pct / 100.), 0., 0., 0.];
-        let post_dmgs = mv.conversions(exp_ctx, true).map_or(base_dmgs, |table| {
-            super::hit::apply_conversion_and_gain(base_dmgs, &table, None)
-        });
-        let blocked = mv.prohibited_damage(exp_ctx);
         let (mut dealt, ..) = super::hit::DamageTaken::new(0., 1., 0., false);
-        for dt in DamageType::ALL {
-            let base = post_dmgs[dt.idx()];
-            if base <= 0. || TagMask::damage_ctx(dt).intersects(blocked) {
+        for (dt, ctx, base) in mv.converted_hit(exp_ctx, base_dmgs) {
+            if base <= 0. {
                 continue;
             }
-            let amount = base * mv.hit_damage_mult(exp_ctx | TagMask::damage_ctx(dt), 0.);
+            let amount = base * mv.hit_damage_mult(ctx, 0.);
             dealt.draw(dt, amount, amount, 0., false);
             dealt.mitigate(mv, build, exp_ctx, dt, 0., 0.);
         }
         put("minion_instability_life_pct", pct);
-        put("minion_instability_hit", dealt.expected(|v| v.iter().sum()));
+        put("minion_instability_hit", dealt.total());
     }
 
     pub(crate) fn settle_defences(
@@ -301,30 +298,19 @@ impl MinionSpec {
         } else {
             0.
         };
-        let minion_armour = mv
-            .eval(
-                ModKey::Armour,
-                actor,
-                self.base_armour.max(0.) + ally_armour,
-            )
-            .max(0.);
-        let minion_evasion = mv
-            .eval(ModKey::Evasion, actor, self.base_evasion.max(0.))
-            .max(0.);
-        if minion_armour > 0. {
-            put("minion_armour", minion_armour);
-        }
-        if minion_evasion > 0. {
-            put("minion_evasion", minion_evasion);
-        }
-        let minion_pdr = mv.base(ModKey::PhysDamageReduction, actor).clamp(0., 90.);
-        if minion_pdr > 0. {
-            put("minion_phys_damage_reduction_pct", minion_pdr);
-        }
-        let minion_extra_es =
-            max_life.max(0.) * mv.base(ModKey::GainedEnergyShield, actor).max(0.) / 100.;
-        if minion_extra_es > 0. {
-            put("minion_max_es", minion_extra_es);
+        let armour = self.base_armour.max(0.) + ally_armour;
+        let evasion = self.base_evasion.max(0.);
+        let pdr = mv.base(ModKey::PhysDamageReduction, actor).clamp(0., 90.);
+        let extra_es = max_life.max(0.) * mv.base(ModKey::GainedEnergyShield, actor).max(0.) / 100.;
+        for (name, value) in [
+            ("minion_armour", mv.eval(ModKey::Armour, actor, armour)),
+            ("minion_evasion", mv.eval(ModKey::Evasion, actor, evasion)),
+            ("minion_phys_damage_reduction_pct", pdr),
+            ("minion_max_es", extra_es),
+        ] {
+            if value > 0. {
+                put(name, value);
+            }
         }
     }
 }
@@ -334,6 +320,11 @@ impl super::ModView<'_> {
     pub(crate) fn first_revive(self) -> Option<f64> {
         let speed = self.mult(ModKey::RevivalSpeed, TagMask::MINION);
         (speed > 0.).then_some(8. / speed)
+    }
+
+    pub(crate) fn minion_splash_radius(self, ctx: TagMask) -> Option<f64> {
+        self.flag(FlagId::MeleeSplash, ctx)
+            .then(|| super::area_radius(15., self.mult(ModKey::AreaOfEffect, ctx | TagMask::AREA)))
     }
 
     pub(crate) fn settle_minion_hit_procs(
@@ -535,20 +526,17 @@ pub(super) fn evaluate_minion(
     ] {
         multiplier(name, mv.buildup(base_ctx, kind));
     }
-    if !m.deals_no_damage && mv.flag(FlagId::MeleeSplash, base_ctx) {
-        let splash_area = mv.mult(ModKey::AreaOfEffect, base_ctx | TagMask::AREA);
-        report.insert(
-            "minion_splash_radius_m".into(),
-            super::area_radius(15., splash_area),
-        );
-    }
-    m.settle_infernal_legion(mv, build, actor, max_life, |name, val| {
+    let mut put = |name: &str, val| {
         report.insert(name.into(), val);
-    });
+    };
+    if !m.deals_no_damage
+        && let Some(radius) = mv.minion_splash_radius(base_ctx)
+    {
+        put("minion_splash_radius_m", radius);
+    }
+    m.settle_infernal_legion(mv, build, actor, max_life, &mut put);
     if !crate::resolve::has_ci(&build.active_skill_types, "MinionsAreUndamagable") {
-        m.settle_instability(mv, build, actor, max_life, |name, val| {
-            report.insert(name.into(), val);
-        });
+        m.settle_instability(mv, build, actor, max_life, &mut put);
     }
     if let Some((radius_dm, dur_ms)) = m.mana_wave {
         let rate = mv
@@ -557,25 +545,20 @@ pub(super) fn evaluate_minion(
         // The monster grants the wave geometry and duration independently of the summon's regen roll.
         let wave_area = mv.mult(ModKey::AreaOfEffect, actor | TagMask::SPELL | TagMask::AREA);
         let wave_dur = mv.mult(ModKey::SkillDuration, actor | TagMask::SPELL);
-        report.insert(
-            "mana_wave_radius_m".into(),
+        put(
+            "mana_wave_radius_m",
             super::area_radius(radius_dm, wave_area),
         );
-        report.insert(
-            "mana_wave_duration_seconds".into(),
-            dur_ms * wave_dur / 1000.,
-        );
+        put("mana_wave_duration_seconds", dur_ms * wave_dur / 1000.);
         if rate > 0. {
-            report.insert("mana_wave_mana_regen_rate_pct".into(), rate);
+            put("mana_wave_mana_regen_rate_pct", rate);
         }
     }
-    m.settle_defences(mv, build, actor, max_life, |name, val| {
-        report.insert(name.into(), val);
-    });
+    m.settle_defences(mv, build, actor, max_life, &mut put);
     if uses_projectiles(m, build, base_ctx) {
         let extra_proj = mv.base(ModKey::ExtraProjectileChance, base_ctx).max(0.);
         if extra_proj > 0. {
-            report.insert("minion_extra_projectiles".into(), extra_proj / 100.);
+            put("minion_extra_projectiles", extra_proj / 100.);
         }
     }
     let own_dur = mv.base(ModKey::SkillDuration, base_ctx);
@@ -600,7 +583,7 @@ pub(super) fn evaluate_minion(
             }
         }
         let mult = (1. + inc / 100.).max(0.) * more;
-        report.insert("minion_duration_seconds".into(), base_dur * mult);
+        put("minion_duration_seconds", base_dur * mult);
     }
     let use_squire_w = m.is_squire && !actors.settled_squire_weapons.is_empty();
     let (range, base_aps, base_crit_pct, local_pen, local_cm) = if use_squire_w {
@@ -656,53 +639,46 @@ pub(super) fn evaluate_minion(
             return [0.; 5];
         }
         let amounts = std::array::from_fn(|i| range[bound][i].max(0.) + added[bound][i].max(0.));
-        conversion.as_ref().map_or(amounts, |table| {
-            super::hit::apply_conversion_and_gain(amounts, table, None)
-        })
+        super::hit::apply_conversion_and_gain(amounts, conversion.as_ref(), None)
     });
     let mut damaging_hit = [0.; 5];
     let blocked = mv.prohibited_damage(base_ctx);
     let critical =
         super::hit::crit_factor(build.scenario.apply_crit_average, crit_chance, crit_mult);
-    for dt in DamageType::ALL {
-        let ctx = base_ctx | TagMask::damage_ctx(dt);
+    let order_mult = order.filter(|_| pack).map_or(1., |o| o.damage);
+    for (dt, tags) in super::hit::damage_channels(blocked) {
+        let ctx = base_ctx | tags;
         let i = dt.idx();
-        if post_max[i] <= 0. || TagMask::damage_ctx(dt) & blocked != TagMask::NONE {
+        if post_max[i] <= 0. {
             continue;
         }
-        let mult = mv.hit_damage_mult(ctx, 0.) * order.filter(|_| pack).map_or(1., |o| o.damage);
+        let mult = mv.hit_damage_mult(ctx, 0.) * order_mult;
         let min = post_min[i] * mult;
         let max = (post_max[i] * mult * mv.more(ModKey::DamageMax, ctx)).max(min);
         damaging_hit[i] = dealt.draw(dt, min, max, 0., false) * critical;
         if no_mit {
             dealt.settle(dt, ev, ctx, 0., |hit, _| hit);
         } else {
-            dealt.mitigate(mv, build, base_ctx, dt, local_pen[dt.idx()], 0.);
+            dealt.mitigate(mv, build, base_ctx, dt, local_pen[i], 0.);
         }
     }
-    let avg_hit = dealt.expected(|v| v.iter().sum());
+    let avg_hit = dealt.total();
     mv.cold_ailments(base_ctx, dealt.by_type(), "minion_", report);
+    let mut put = |name: &str, val| {
+        report.insert(name.into(), val);
+    };
     if avg_hit > 0. {
-        mv.settle_minion_hit_procs(base_ctx, damaging_hit, |name, val| {
-            report.insert(name.into(), val);
-        });
+        mv.settle_minion_hit_procs(base_ctx, damaging_hit, &mut put);
         if mv.flag(FlagId::CullingStrike, base_ctx) {
-            report.insert(
-                "minion_cull_threshold_pct".into(),
-                mv.cull_threshold(base_ctx),
-            );
+            put("minion_cull_threshold_pct", mv.cull_threshold(base_ctx));
         }
     }
     if !m.deals_no_damage {
         let dealt_break = mv
             .armour_break(base_ctx, &super::LocalWeaponMods::default(), &dealt)
             .0;
-        mv.report_minion_armour_break(base_ctx, Some(dealt_break), |name, val| {
-            report.insert(name.into(), val);
-        });
-        mv.report_minion_explosions(|name, val| {
-            report.insert(name.into(), val);
-        });
+        mv.report_minion_armour_break(base_ctx, Some(dealt_break), &mut put);
+        mv.report_minion_explosions(put);
     }
 
     let mut aps = base_aps.max(0.0) * mv.mult(ModKey::Speed, base_ctx);

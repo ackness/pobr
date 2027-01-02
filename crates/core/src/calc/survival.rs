@@ -212,12 +212,7 @@ impl IncomingHitModel {
     }
 
     fn incoming(&self, base: [f64; 5]) -> [f64; 5] {
-        let hit = self
-            .enemy_conv
-            .as_ref()
-            .map_or(base, |t| {
-                super::hit::apply_conversion_and_gain(base, t, None)
-            })
+        let hit = super::hit::apply_conversion_and_gain(base, self.enemy_conv.as_ref(), None)
             .map(|amount| amount * self.dealt);
         self.shifts
             .as_ref()
