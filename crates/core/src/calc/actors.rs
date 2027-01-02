@@ -1,10 +1,11 @@
 //! Stage 2 actor input settlement: packet filtering, modifier applicability checks,
 //! local weapon aggregation (`TargetSel::SelfItem`), and actor `ModStore` routing.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod templates;
+
+use std::collections::BTreeMap;
 
 use crate::plugins::Action;
-use crate::resolve::UnsupLog;
 use crate::rules::{
     AdaptationStat, AggMode, BoundEffect, BuffWindow, ConditionKey, CoverageGate, EffectOp, FlagId,
     ModKey, ModTag, ScenarioVar, TagMask, TargetSel, ValueExpr,
@@ -1477,6 +1478,25 @@ impl ActorRouter {
         }
     }
 
+    fn reject_ambiguous_es(
+        &mut self,
+        acx: &ActorBuildCtx<'_>,
+        group: usize,
+        bound: &BoundEffect,
+        tags: &[ModTag],
+    ) -> bool {
+        let missing = acx.init_snap.has_ambiguous_low_es()
+            && tags.iter().any(mod_store::tag_reads_current_es);
+        if missing {
+            self.reject(
+                bound,
+                group,
+                "missing_scenario_input:missing_energy_shield_pct",
+            );
+        }
+        missing
+    }
+
     fn local_map_mut(&mut self, is_squire_pkt: bool) -> &mut BTreeMap<SlotKind, LocalWeaponMods> {
         if is_squire_pkt {
             &mut self.squire_local_w
@@ -1608,14 +1628,7 @@ impl ActorRouter {
             return;
         }
         if *target == TargetSel::SelfItem && !local_proc {
-            if acx.init_snap.has_ambiguous_low_es()
-                && tags.iter().any(mod_store::tag_reads_current_es)
-            {
-                self.reject(
-                    bound,
-                    group,
-                    "missing_scenario_input:missing_energy_shield_pct",
-                );
+            if self.reject_ambiguous_es(acx, group, bound, tags) {
                 return;
             }
             let Some(ev) = eval_tags(val, tags, acx.init_snap) else {
@@ -1704,14 +1717,7 @@ impl ActorRouter {
         let lo = slot_val(&bound.slot_values, *min_slot);
         let hi = bound.slot_values.get(*max_slot).map_or(lo, |s| s.value);
         if *target == TargetSel::SelfItem && scope.has_weapon {
-            if acx.init_snap.has_ambiguous_low_es()
-                && tags.iter().any(mod_store::tag_reads_current_es)
-            {
-                self.reject(
-                    bound,
-                    group,
-                    "missing_scenario_input:missing_energy_shield_pct",
-                );
+            if self.reject_ambiguous_es(acx, group, bound, tags) {
                 return;
             }
             if let (Some(a), Some(b)) = (
@@ -1963,272 +1969,13 @@ fn inject_shapeshift_form_bonuses(build: &BuildSpec, snap: &StatSnapshot, mods: 
     }
     if wyvern {
         // `EsRechargeDelay` stores negated percent (`1.0 - inc/100`), so `-50` is 50% faster start.
-        push(
-            ModKey::EsRechargeDelay,
-            AggMode::Inc,
-            TagMask::NONE,
-            -50.,
-            Vec::new(),
-        );
-        push(
-            ModKey::StunThreshold,
-            AggMode::Inc,
-            TagMask::NONE,
-            50.,
-            Vec::new(),
-        );
-        push(
-            ModKey::AilmentThreshold,
-            AggMode::Inc,
-            TagMask::NONE,
-            50.,
-            Vec::new(),
-        );
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn inject_template_stat(
-    registry: &crate::BindingRegistry,
-    mods: &mut ModStore,
-    extra_conds: &mut BTreeSet<ConditionKey>,
-    gate: &mut CoverageGate,
-    source: &str,
-    stat_id: &str,
-    raw_val: f64,
-    fixed_tags: &[ModTag],
-    scale_tag: Option<&ModTag>,
-) -> bool {
-    let Some(ops) = registry.single_ops(stat_id) else {
-        gate.unsupported
-            .log(source, stat_id, raw_val, "unmapped_stat_id");
-        return false;
-    };
-    let mut injected = false;
-    for op in ops.iter() {
-        match op {
-            EffectOp::NoCombatEffect => {}
-            EffectOp::Mod {
-                target: TargetSel::Player,
-                key,
-                mode,
-                unit,
-                req,
-                exc,
-                expr,
-                tags,
-            } => {
-                let roll = match expr {
-                    ValueExpr::Slot(0) => raw_val,
-                    ValueExpr::Const(v) => *v,
-                    _ => {
-                        gate.unsupported
-                            .log(source, stat_id, raw_val, "unexecuted_mod_key");
-                        continue;
-                    }
-                };
-                if !key.is_executed_on(TargetSel::Player, *mode, *req) {
-                    gate.unsupported
-                        .log(source, stat_id, raw_val, "unexecuted_mod_key");
-                    continue;
-                }
-                let mut combined = tags.clone();
-                combined.extend(fixed_tags.iter().cloned());
-                if let Some(scale) = scale_tag
-                    && matches!(expr, ValueExpr::Slot(_))
-                    && !matches!(key, ModKey::Flag(_) | ModKey::SelfImmunity)
-                {
-                    combined.push(scale.clone());
-                }
-                for tag in tags {
-                    if let ModTag::Cond(c, _) = *tag {
-                        extra_conds.insert(c);
-                    }
-                }
-                mods.add(
-                    TargetSel::Player,
-                    *key,
-                    mod_store::ModEntry {
-                        skill_only: false,
-                        mode: *mode,
-                        val: unit.normalize(roll),
-                        req: *req,
-                        exc: *exc,
-                        tags: combined,
-                    },
-                );
-                injected = true;
-            }
-            EffectOp::ConvertOrGain {
-                target: TargetSel::Player,
-                expr,
-                tags,
-                window_ms: None,
-                ..
-            } => {
-                let roll = match expr {
-                    ValueExpr::Slot(0) => raw_val,
-                    ValueExpr::Const(v) => *v,
-                    _ => {
-                        gate.unsupported
-                            .log(source, stat_id, raw_val, "unexecuted_mod_key");
-                        continue;
-                    }
-                };
-                let mut combined = tags.clone();
-                combined.extend(fixed_tags.iter().cloned());
-                if let Some(scale) = scale_tag
-                    && matches!(expr, ValueExpr::Slot(_))
-                {
-                    combined.push(scale.clone());
-                }
-                for tag in tags {
-                    if let ModTag::Cond(c, _) = *tag {
-                        extra_conds.insert(c);
-                    }
-                }
-                let mut adjusted = op.clone();
-                if let EffectOp::ConvertOrGain { tags: op_tags, .. } = &mut adjusted {
-                    *op_tags = combined;
-                }
-                mods.add_conversion(TargetSel::Player, &adjusted, roll, false);
-                injected = true;
-            }
-            _ => {
-                gate.unsupported
-                    .log(source, stat_id, raw_val, "unexecuted_mod_key");
-            }
+        for (key, pct) in [
+            (ModKey::EsRechargeDelay, -50.),
+            (ModKey::StunThreshold, 50.),
+            (ModKey::AilmentThreshold, 50.),
+        ] {
+            push(key, AggMode::Inc, TagMask::NONE, pct, Vec::new());
         }
-    }
-    injected
-}
-
-#[allow(clippy::too_many_arguments)]
-fn inject_charm_buffs(
-    build: &BuildSpec,
-    pack: Option<&crate::GamePack>,
-    registry: &crate::BindingRegistry,
-    flasks: &[super::flasks::Equipped<'_>],
-    charm_slots: f64,
-    init_snap: &StatSnapshot,
-    mods: &mut ModStore,
-    extra_conds: &mut BTreeSet<ConditionKey>,
-    gate: &mut CoverageGate,
-) -> bool {
-    let Some(pack) = pack else {
-        return false;
-    };
-    let cap = charm_slots.clamp(0., 6.).floor() as usize;
-    if cap == 0 {
-        return false;
-    }
-    // Preserve packet slot positions for rejected/ambiguous charms so they still occupy their
-    // real belt slots fail-closed instead of losing sort order to higher slots.
-    let mut fallback_slots = BTreeMap::<&str, (Vec<u8>, Option<u8>)>::new();
-    for p in &build.packets {
-        if p.domain.slot() == SlotKind::Charm
-            && let Some(c) = p.provenance.charm
-            && (1..=6).contains(&c.slot)
-        {
-            let (slots, min_slot) = fallback_slots
-                .entry(p.provenance.entity_id.as_str())
-                .or_default();
-            if !slots.contains(&c.slot) {
-                slots.push(c.slot);
-            }
-            *min_slot = Some(min_slot.map_or(c.slot, |prev| prev.min(c.slot)));
-        }
-    }
-    for (slots, _) in fallback_slots.values_mut() {
-        slots.sort_unstable();
-        slots.reverse();
-    }
-    let mut equipped: Vec<_> = build
-        .equipped_bases
-        .iter()
-        .enumerate()
-        .filter_map(|(index, (slot, id))| {
-            if *slot != SlotKind::Charm {
-                return None;
-            }
-            let base = pack
-                .base_item(id)
-                .filter(|b| crate::resolve::base_fits_slot(SlotKind::Charm, b))?;
-            let validated = flasks
-                .iter()
-                .find(|f| f.slot == SlotKind::Charm && f.index == index);
-            let slot_order = validated.and_then(|f| f.charm).map(|c| c.slot).or_else(|| {
-                validated.is_none().then(|| {
-                    fallback_slots
-                        .get_mut(id.as_str())
-                        .and_then(|(s, min)| s.pop().or(*min))
-                })?
-            });
-            Some((slot_order, index, validated.map(|f| (base, f))))
-        })
-        .collect();
-    equipped.sort_unstable_by_key(|&(slot_order, index, _)| (slot_order.unwrap_or(u8::MAX), index));
-
-    let mut seen_bases = BTreeSet::new();
-    let mut any_combat = false;
-    let fixed_tags = [ModTag::Cond(ConditionKey::CharmActive, false)];
-    let scale_tag = ModTag::BuffGrant(crate::rules::StatRef::CharmEffect);
-    for (_, index, maybe_entry) in equipped.into_iter().take(cap) {
-        let Some((base, flask)) = maybe_entry else {
-            continue;
-        };
-        if !flask.is_usable_charm(mods.view(TargetSel::Player, init_snap)) {
-            continue;
-        }
-        if !seen_bases.insert(base.id.as_str()) {
-            continue;
-        }
-        let source = format!("base:{index}:{}", base.id);
-        for (stat_id, raw_val) in &base.flask_buff_stats {
-            any_combat |= inject_template_stat(
-                registry,
-                mods,
-                extra_conds,
-                gate,
-                &source,
-                stat_id,
-                f64::from(*raw_val),
-                &fixed_tags,
-                Some(&scale_tag),
-            );
-        }
-    }
-    any_combat
-}
-
-#[allow(clippy::too_many_arguments)]
-fn inject_tactician_aura(
-    buff_id: &str,
-    aura_eff: f64,
-    pack: Option<&crate::GamePack>,
-    registry: &crate::BindingRegistry,
-    mods: &mut ModStore,
-    extra_conds: &mut BTreeSet<ConditionKey>,
-    gate: &mut CoverageGate,
-) {
-    let Some(template) = pack.and_then(|p| p.buff_templates.get(buff_id)) else {
-        return;
-    };
-    let source = format!("tactician_aura:{buff_id}");
-    let aura_mult = (1.0 + aura_eff / 100.0).max(0.0);
-    for (stat_id, raw_val) in &template.stats {
-        let scaled = super::trunc_scaled(f64::from(*raw_val) * aura_mult);
-        inject_template_stat(
-            registry,
-            mods,
-            extra_conds,
-            gate,
-            &source,
-            stat_id,
-            scaled,
-            &[],
-            None,
-        );
     }
 }
 
@@ -2261,7 +2008,6 @@ pub(super) fn stage2_actor_inputs(
         }
     }
     router.mark_rejected_effects(&mut resolved.effects);
-    resolved.coverage_gate = router.gate;
     let buff_archon = buffs
         .iter()
         .any(|b| b.local.mods.contains(ModKey::ArchonOnIgniteChance));
@@ -2274,28 +2020,10 @@ pub(super) fn stage2_actor_inputs(
     if let Some((_, grants)) = archon_grants {
         inject_archon_grants(&mut router.mods, grants);
     }
-    if let Some(buff_id) = router.tactician_buff.as_deref() {
-        inject_tactician_aura(
-            buff_id,
-            aura_eff,
-            pack,
-            registry,
-            &mut router.mods,
-            &mut resolved.buff_conds,
-            &mut resolved.coverage_gate,
-        );
-    }
-    let has_charm_buff = inject_charm_buffs(
-        build,
-        pack,
-        registry,
-        flasks,
-        resolved.charm_slots,
-        init_snap,
-        &mut router.mods,
-        &mut resolved.buff_conds,
-        &mut resolved.coverage_gate,
-    );
+    router.inject_tactician_aura(aura_eff, pack, registry, &mut resolved.buff_conds);
+    let has_charm_buff =
+        router.inject_charm_buffs(build, pack, registry, flasks, init_snap, resolved);
+    resolved.coverage_gate = router.gate;
     buffs::inject_actor_buffs(
         &mut router.mods,
         init_snap,
