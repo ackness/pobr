@@ -22,6 +22,10 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         vec![modifier(T::BuffOwner, K::JoltDamageTaken, PERCENT, TM::NONE, TM::NONE,
             ValueExpr::Slot(1), vec![Tag::per_var(V::JoltStacks, 1.)])],
     )?;
+    let gain = |target, req, to, expr| EffectOp::ConvertOrGain {
+        target, req, exc: TM::NONE, from: None, to, expr,
+        is_gain: true, window_ms: None, tags: vec![],
+    };
     let movement = V::MetresMovedSinceLastUse;
     let rate = "support_static_charge_charge_gain_per_metre";
     reg.require_input(rate, movement);
@@ -37,11 +41,7 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
             "support_static_charge_X_chains_per_40_charge".into(),
         ],
         vec![
-            EffectOp::ConvertOrGain {
-                target: T::SupportedSkill, req: projectile, exc: TM::NONE,
-                from: None, to: D::Lightning, expr: charged(2, 10),
-                is_gain: true, window_ms: None, tags: vec![],
-            },
+            gain(T::SupportedSkill, projectile, D::Lightning, charged(2, 10)),
             modifier(T::SupportedSkill, K::ProjectileChains, FLAT, projectile, TM::NONE, charged(3, 40), vec![]),
         ],
     )?;
@@ -53,11 +53,9 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ("crushing_earth_area_of_effect_+%_final_per_stage", K::AreaOfEffect, MORE, TM::CHANNEL, [stages.clone()]),
         ("crushing_earth_stun_buildup_+%_final_per_stage", K::Buildup, MORE, TM::CHANNEL | TM::STUN, [stages.clone()]),
     ])?;
-    let flameblast = "charged_blast_spell_damage_+%_final_per_stack";
-    reg.require_input(flameblast, V::ChannelStages);
-    reg.register_single(
-        flameblast,
-        vec![mt(T::SupportedSkill, K::Damage, MORE, TM::CHANNEL | TM::SPELL, vec![stages])],
+    reg.register_input(
+        "charged_blast_spell_damage_+%_final_per_stack", V::ChannelStages,
+        mt(T::SupportedSkill, K::Damage, MORE, TM::CHANNEL | TM::SPELL, vec![stages]),
     )?;
     let cap = "skill_maximum_number_of_combo_stacks";
     reg.require_input(cap, V::Combo);
@@ -127,6 +125,11 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
         ("ancestral_advantage_cooldown_ms", K::ParryBoostCooldown, MILLISECONDS, TM::NONE, None),
         ("ancestral_advantage_duration_ms", K::ParryBoostDuration, MILLISECONDS, TM::NONE, None),
     ])?;
+    let whirlwind = || Some(Tag::per_var(V::WhirlwindStages, 1.));
+    group(&[
+        ("twister_consumes_wind_storm", K::ExtraProjectiles, FLAT, TM::PROJECTILE, whirlwind()),
+        ("twister_damage_+%_final_per_whirling_slash_stage", K::Damage, MORE, TM::PROJECTILE, whirlwind()),
+    ])?;
     reg.register_multi(
         vec!["support_chanelling_damage_+%_final_per_second_channelling".into(), "support_channelling_damage_cap".into()],
         vec![modifier(T::SupportedSkill, K::Damage, MORE, TM::CHANNEL, TM::NONE,
@@ -144,40 +147,29 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
     let shot = |slot| ValueExpr::Periodic { slot, period_slot: 0, var: V::ShotNumber };
     let mut ids = vec!["support_charged_shots_applies_every_X_shots".into(),
                        "support_charged_shots_%_damage_to_gain_as_lightning".into()];
-    let gain = EffectOp::ConvertOrGain {
-        target: T::SupportedSkill, req: TM::ATTACK, exc: TM::NONE, from: None, to: D::Lightning,
-        expr: shot(1), is_gain: true, window_ms: None, tags: vec![],
-    };
-    reg.register_multi(ids.clone(), vec![gain.clone()])?;
+    let lightning = gain(T::SupportedSkill, TM::ATTACK, D::Lightning, shot(1));
+    reg.register_multi(ids.clone(), vec![lightning.clone()])?;
     ids.push("support_charged_shots_recover_%_mana_cost_on_use".into());
     let refund = modifier(T::SupportedSkill, K::ManaCostRefund, PERCENT, TM::ATTACK, TM::NONE, shot(2), vec![]);
-    reg.register_multi(ids, vec![gain, refund])?;
+    reg.register_multi(ids, vec![lightning, refund])?;
+
+    // Parameter slots are consumed before the owner gains damage from slot zero.
+    let parameter = |key, kind, slot| {
+        modifier(T::SupportedSkill, key, kind, TM::NONE, TM::NONE, ValueExpr::Slot(slot), vec![])
+    };
     reg.register_multi(
         vec![
             "support_buried_blade_fountain_melee_weapon_damage_+%_final".into(),
             "buried_blade_damage_font_radius".into(),
         ],
         vec![
-            modifier(
-                T::SupportedSkill,
-                K::BuriedBladeFontRadius,
-                (M::Base, U::Decimetres),
-                TM::NONE,
-                TM::NONE,
-                ValueExpr::Slot(1),
-                vec![],
-            ),
-            modifier(
-                T::BuffOwner,
-                K::Damage,
-                MORE,
-                TM::MELEE | TM::MELEE_WEAPON,
-                TM::NONE,
-                ValueExpr::Slot(0),
-                vec![Tag::per_var(V::NearbyBuriedBlades, 1.)],
-            ),
+            parameter(K::BuriedBladeFontRadius, (M::Base, U::Decimetres), 1),
+            mt(T::BuffOwner, K::Damage, MORE, TM::MELEE | TM::MELEE_WEAPON,
+                vec![Tag::per_var(V::NearbyBuriedBlades, 1.)]),
         ],
     )?;
+    let blades = V::SharpenedBladesStacks;
+    let per_stack = ValueExpr::PerVarCappedStacks { per_slot: 0, max_stacks_slot: 2, var: blades };
     reg.register_multi(
         vec![
             "sharpened_blades_gain_%_of_damage_as_physical_on_slicing".into(),
@@ -185,65 +177,9 @@ fn linked_parameters(reg: &mut BindingRegistry) -> Result<(), String> {
             "sharpened_blades_max_stacks".into(),
         ],
         vec![
-            modifier(
-                T::SupportedSkill,
-                K::SharpenedBladesDuration,
-                MILLISECONDS,
-                TM::NONE,
-                TM::NONE,
-                ValueExpr::Slot(1),
-                vec![],
-            ),
-            modifier(
-                T::SupportedSkill,
-                K::StackLimit(V::SharpenedBladesStacks),
-                FLAT,
-                TM::NONE,
-                TM::NONE,
-                ValueExpr::Slot(2),
-                vec![],
-            ),
-            EffectOp::ConvertOrGain {
-                target: T::BuffOwner,
-                req: TM::NONE,
-                exc: TM::NONE,
-                from: None,
-                to: D::Physical,
-                expr: ValueExpr::PerVarCappedStacks {
-                    per_slot: 0,
-                    max_stacks_slot: 2,
-                    var: V::SharpenedBladesStacks,
-                },
-                is_gain: true,
-                window_ms: None,
-                tags: vec![],
-            },
-        ],
-    )?;
-    reg.register_multi(
-        vec![
-            "twister_consumes_wind_storm".into(),
-            "twister_damage_+%_final_per_whirling_slash_stage".into(),
-        ],
-        vec![
-            modifier(
-                T::SupportedSkill,
-                K::ExtraProjectiles,
-                FLAT,
-                TM::PROJECTILE,
-                TM::NONE,
-                ValueExpr::Slot(0),
-                vec![Tag::per_var(V::WhirlwindStages, 1.)],
-            ),
-            modifier(
-                T::SupportedSkill,
-                K::Damage,
-                MORE,
-                TM::PROJECTILE,
-                TM::NONE,
-                ValueExpr::Slot(1),
-                vec![Tag::per_var(V::WhirlwindStages, 1.)],
-            ),
+            parameter(K::SharpenedBladesDuration, MILLISECONDS, 1),
+            parameter(K::StackLimit(blades), FLAT, 2),
+            gain(T::BuffOwner, TM::NONE, D::Physical, per_stack),
         ],
     )
 }
@@ -545,24 +481,29 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
         ("self_targeted_storm_skills_target_a_location_instead", K::Flag(F::StormTargetsLocation), FLAG, TM::STORM),
         ("nova_skills_cast_at_target_location", K::Flag(F::NovaTargetsLocation), FLAG, TM::NOVA),
     ])?;
-    reg.register_single(
-        "lose_%_of_life_es_and_mana_when_skill_is_used",
-        [
-            (TM::LIFE, SR::MaxLife),
-            (TM::MANA, SR::MaxMana),
-            (TM::ES, SR::MaxEs),
-        ]
-        .map(|(pool, stat)| {
-            mt(
-                T::SupportedSkill,
-                K::OnUseResourceLoss,
-                PERCENT,
-                pool,
-                vec![percent(stat)],
-            )
-        })
-        .into(),
-    )?;
+    let life = (TM::LIFE, SR::MaxLife);
+    let mana = (TM::MANA, SR::MaxMana);
+    let es = (TM::ES, SR::MaxEs);
+    #[rustfmt::skip]
+    let losses = [
+        ("lose_%_of_life_es_and_mana_when_skill_is_used", T::SupportedSkill, TM::NONE, &[life, mana, es][..]),
+        ("lose_%_of_life_and_energy_shield_when_you_use_a_chaos_skill", T::Player, TM::CHAOS, &[life, es][..]),
+    ];
+    for (id, target, scope, pools) in losses {
+        let ops = pools
+            .iter()
+            .map(|&(pool, stat)| {
+                mt(
+                    target,
+                    K::OnUseResourceLoss,
+                    PERCENT,
+                    scope | pool,
+                    vec![percent(stat)],
+                )
+            })
+            .collect();
+        reg.register_single(id, ops)?;
+    }
     #[rustfmt::skip]
     reg_all(reg, T::Player, &[
         ("guard_on_stun_guard_duration_ms", K::GuardDuration, MILLISECONDS, TM::NONE),
@@ -736,16 +677,11 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
             vec![C::EnemyFrozen.into(), C::EnemyFrozenByBrittleArmour.into()],
         )],
     )?;
+    let ambush = vec![C::DualWielding.into(), C::Ambushing.into()];
     reg.register_single(
         "active_skill_damage_+%_final_while_dual_wielding_when_ambushing",
         vec![
-            mt(
-                T::SupportedSkill,
-                K::Damage,
-                MORE,
-                TM::NONE,
-                vec![C::DualWielding.into(), C::Ambushing.into()],
-            ),
+            mt(T::SupportedSkill, K::Damage, MORE, TM::NONE, ambush.clone()),
             modifier(
                 T::SupportedSkill,
                 K::Flag(F::SimultaneousWhenAmbushing),
@@ -753,11 +689,10 @@ pub(crate) fn register_supports(reg: &mut BindingRegistry) -> Result<(), String>
                 TM::NONE,
                 TM::NONE,
                 ValueExpr::Const(1.),
-                vec![C::DualWielding.into(), C::Ambushing.into()],
+                ambush,
             ),
         ],
-    )?;
-    Ok(())
+    )
 }
 
 fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {

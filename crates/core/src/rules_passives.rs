@@ -1050,20 +1050,7 @@ fn register_scaling(reg: &mut BindingRegistry) -> Result<(), String> {
             vec![modifier(T::Player, key, INC, req, TM::NONE, expr, vec![])],
         )?;
     }
-    reg.register_single(
-        "lose_%_of_life_and_energy_shield_when_you_use_a_chaos_skill",
-        [(TM::LIFE, SR::MaxLife), (TM::ES, SR::MaxEs)]
-            .map(|(pool, stat)| {
-                mt(
-                    T::Player,
-                    K::OnUseResourceLoss,
-                    PERCENT,
-                    TM::CHAOS | pool,
-                    vec![percent(stat)],
-                )
-            })
-            .into(),
-    )
+    Ok(())
 }
 
 fn register_groups(reg: &mut BindingRegistry) -> Result<(), String> {
