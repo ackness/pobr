@@ -1,5 +1,6 @@
 //! One use of a direct attack in the selected scenario. No rotation is implied.
 mod prepare;
+mod report;
 
 use std::collections::BTreeMap;
 
@@ -53,7 +54,7 @@ pub(super) struct PlayerAction {
     pub hits: HandHits,
     pub rates: Rates,
     pub rage_left: Option<f64>,
-    pub hands_per_use: f64,
+    hands_per_use: f64,
 }
 
 impl ActionPass<'_> {

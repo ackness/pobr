@@ -398,7 +398,7 @@ impl Action {
 
 pub(crate) struct SkillUse {
     pub speed: f64,
-    pub damage: f64,
+    damage: f64,
     strikes: f64,
     stats: BTreeMap<String, f64>,
 }
@@ -754,6 +754,10 @@ impl SkillUse {
             put("expected_charges_left", left);
         }
         out
+    }
+
+    pub fn attack_scale(&self, build: &crate::BuildSpec) -> f64 {
+        build.skill_base_multiplier.unwrap_or(1.).max(0.) * self.damage
     }
 
     pub fn report(mut self, aps: f64, rage_left: Option<f64>) -> BTreeMap<String, f64> {
