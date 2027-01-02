@@ -169,7 +169,7 @@ impl<'a> WeGameImport<'a> {
             .filter(|b| Colour::from_base(&b.id).is_some())
             .or(named_base)
             .or_else(|| {
-                let id = Colour::named_base(base_name.rsplit(' ').next()?)?;
+                let id = crate::clipboard::named_jewel_base(base_name.rsplit(' ').next()?)?;
                 pack.base_item(id)
             });
         (jewel_base, base_radius)

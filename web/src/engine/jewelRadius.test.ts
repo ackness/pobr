@@ -448,7 +448,7 @@ test("decodeRadiusJewelPaste does not count resolved radius grants as omitted an
 test("tree and gear edits discard imported pair conditions without mutating the saved build", () => {
   const marker = (id: string, base: string) => ({
     instance_id: id, domain: { kind: "item", slot: "jewel" }, slots: [],
-    provenance: { entity_id: `Metadata/Items/Jewels/${base}`, origin: "imported" },
+    provenance: { entity_id: `Metadata/Items/Jewels/${base}`, origin: "authored" },
   });
   const conditions = ["weapon_set_one", "has_ruby_emerald", "has_ruby_sapphire", "has_emerald_sapphire"];
   const imported = parseBuildFile(JSON.stringify({

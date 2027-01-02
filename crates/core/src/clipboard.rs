@@ -841,9 +841,62 @@ fn compile_csd_record(
     }
 }
 
+const JEWEL_BASES: &[(&str, &[&str])] = &[
+    (
+        "Metadata/Items/Jewels/JewelStr",
+        &["Ruby", "红玉", "紅寶石"],
+    ),
+    (
+        "Metadata/Items/Jewels/JewelDex",
+        &["Emerald", "绿宝石", "翡翠", "綠寶石"],
+    ),
+    (
+        "Metadata/Items/Jewels/JewelInt",
+        &["Sapphire", "蓝宝石", "蓝玉", "藍寶石"],
+    ),
+];
+
+pub(crate) fn named_jewel_base(label: &str) -> Option<&'static str> {
+    JEWEL_BASES
+        .iter()
+        .find(|(_, names)| names.contains(&label))
+        .map(|&(id, _)| id)
+}
+
+// Magic titles include affixes. A different or competing base makes the colour uncertain.
+fn magic_jewel_base(title: &str) -> Option<&'static str> {
+    let matches = |&name: &&str| {
+        if name.is_ascii() {
+            title
+                .split_whitespace()
+                .any(|word| word.eq_ignore_ascii_case(name))
+        } else {
+            title.contains(name)
+        }
+    };
+    let other_bases = [
+        "Diamond",
+        "Timeless",
+        "Ring",
+        "宝钻",
+        "鑽石",
+        "永恒珠宝",
+        "永恆珠寶",
+        "戒指",
+    ];
+    if other_bases.iter().any(matches) {
+        return None;
+    }
+    let mut bases = JEWEL_BASES
+        .iter()
+        .filter(|(_, names)| names.iter().any(matches));
+    let &(id, _) = bases.next()?;
+    bases.next().is_none().then_some(id)
+}
+
 /// Older web saves used the display title as entity_id. Only read an explicit
 /// clipboard header, never a rare name or a modifier mentioning another jewel.
-pub(crate) fn jewel_base_label(packet: &SourcePacket) -> Option<&str> {
+pub(crate) fn saved_jewel_base(packet: &SourcePacket) -> Option<&'static str> {
     if !packet.instance_id.0.starts_with("ui_jewel:")
         || !matches!(
             packet.domain,
@@ -866,25 +919,34 @@ pub(crate) fn jewel_base_label(packet: &SourcePacket) -> Option<&str> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .take_while(|line| !line.starts_with("--------"));
-    let rarity = header.by_ref().take(2).find_map(|line| {
-        let (key, value) = line.split_once([':', '：'])?;
-        let chinese = key
+    let mut field = || header.next()?.split_once([':', '：']);
+    let (mut key, mut value) = field()?;
+    if matches!(key.trim(), "Item Class" | "物品类别" | "物品種類") {
+        if !matches!(value.trim(), "Jewels" | "珠宝" | "珠寶") {
+            return None;
+        }
+        (key, value) = field()?;
+    }
+    if !key.trim().eq_ignore_ascii_case("Rarity")
+        && !key
             .chars()
             .filter(|c| !c.is_whitespace())
-            .eq("稀有度".chars());
-        (key.trim().eq_ignore_ascii_case("Rarity") || chinese).then(|| value.trim())
-    })?;
+            .eq("稀有度".chars())
+    {
+        return None;
+    }
     let title = header.next()?;
     if title != packet.provenance.entity_id {
         return None;
     }
-    let base = match rarity.to_ascii_uppercase().as_str() {
+    let base = match value.trim().to_ascii_uppercase().as_str() {
         "RARE" | "UNIQUE" | "RELIC" | "稀有" | "传奇" | "傳奇" | "独特" | "獨特" | "遗物"
         | "遺物" => header.next()?,
-        "NORMAL" | "MAGIC" | "普通" | "魔法" => title,
+        "MAGIC" | "魔法" => return magic_jewel_base(title),
+        "NORMAL" | "普通" => title,
         _ => return None,
     };
-    Some(
+    named_jewel_base(
         base.trim_prefix("Time-Lost ")
             .trim_prefix("失落的")
             .trim_prefix("時迭"),

@@ -3033,6 +3033,20 @@ fn jewel_exposure_tracks_the_last_active_ruby_across_edits() {
     approx(one.metrics[&MaxLife], life);
 
     // Older clipboard packets stored the display title instead of a native base ID.
+    let original = build(red);
+    let check_saved = |entity: &str, raw: &str, damage| {
+        let mut saved = original.clone();
+        let p = &mut saved
+            .socketed_jewels
+            .iter_mut()
+            .find(|(node, _)| *node == 32763)
+            .unwrap()
+            .1[0];
+        p.instance_id = SourceInstanceId("ui_jewel:saved".into());
+        p.provenance.entity_id = entity.to_owned();
+        p.provenance.raw_text = Some(raw.into());
+        assert_pack(saved, [(MainHandAvgHit, damage)]);
+    };
     for (entity, raw, damage) in [
         (
             "Red Gem",
@@ -3051,23 +3065,36 @@ fn jewel_exposure_tracks_the_last_active_ruby_across_edits() {
         ),
         ("Ruby", "Rarity: RARE\nRuby\n--------\nRuby", 80.),
         ("紅寶石", "稀有度：普通\n紅寶石\n--------", 110.),
+        ("Ruby", "Rarity: Magic\nFaded Ruby\n--------", 80.),
+        (
+            "Ruby",
+            "Item Class: Rings\nRarity: Magic\nRuby\n--------",
+            80.,
+        ),
         (
             "Metadata/Items/Jewels/JewelDiamond",
             "Rarity: NORMAL\nRuby",
             80.,
         ),
     ] {
-        let mut saved = build(red);
-        let p = &mut saved
-            .socketed_jewels
-            .iter_mut()
-            .find(|(node, _)| *node == 32763)
-            .unwrap()
-            .1[0];
-        p.instance_id = SourceInstanceId("ui_jewel:saved".into());
-        p.provenance.entity_id = entity.into();
-        p.provenance.raw_text = Some(raw.into());
-        assert_pack(saved, [(MainHandAvgHit, damage)]);
+        check_saved(entity, raw, damage);
+    }
+    for (rarity, title, damage) in [
+        (
+            "Item Class: Jewels\nRarity: Magic",
+            "Humming Ruby of the Lynx",
+            110.,
+        ),
+        ("Rarity: MAGIC", "Swift Time-Lost Ruby", 110.),
+        ("稀 有 度: 魔法", "迅捷的红玉", 110.),
+        ("稀有度：魔法", "迅捷的時迭紅寶石", 110.),
+        ("Rarity: Magic", "Rubylicious", 80.),
+        ("Rarity: Magic", "Ruby of Sapphire", 80.),
+        ("Rarity: Magic", "Ruby Diamond", 80.),
+        ("Rarity: Magic", "Ruby Ring", 80.),
+        ("稀有度：魔法", "红玉翡翠", 80.),
+    ] {
+        check_saved(title, &format!("{rarity}\n{title}\n--------\nRuby"), damage);
     }
 }
 
