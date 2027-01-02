@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::pack::{CsdBranch, CsdRecord, GamePack};
-use crate::types::{LocaleCode, SlotKind, StatSlot};
+use crate::types::{LocaleCode, SlotKind, SourceDomain, SourcePacket, StatSlot};
 
 pub const MAX_CLIPBOARD_BYTES: usize = 64 * 1024;
 pub const MAX_CLIPBOARD_LINES: usize = 256;
@@ -839,6 +839,56 @@ fn compile_csd_record(
             }
         }
     }
+}
+
+/// Older web saves used the display title as entity_id. Only read an explicit
+/// clipboard header, never a rare name or a modifier mentioning another jewel.
+pub(crate) fn jewel_base_label(packet: &SourcePacket) -> Option<&str> {
+    if !packet.instance_id.0.starts_with("ui_jewel:")
+        || !matches!(
+            packet.domain,
+            SourceDomain::Clipboard {
+                slot: SlotKind::Jewel,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    let raw = packet
+        .provenance
+        .raw_text
+        .as_deref()
+        .filter(|s| s.len() <= MAX_CLIPBOARD_BYTES)?;
+    let mut header = raw
+        .lines()
+        .take(MAX_CLIPBOARD_LINES)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .take_while(|line| !line.starts_with("--------"));
+    let rarity = header.by_ref().take(2).find_map(|line| {
+        let (key, value) = line.split_once([':', '：'])?;
+        let chinese = key
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .eq("稀有度".chars());
+        (key.trim().eq_ignore_ascii_case("Rarity") || chinese).then(|| value.trim())
+    })?;
+    let title = header.next()?;
+    if title != packet.provenance.entity_id {
+        return None;
+    }
+    let base = match rarity.to_ascii_uppercase().as_str() {
+        "RARE" | "UNIQUE" | "RELIC" | "稀有" | "传奇" | "傳奇" | "独特" | "獨特" | "遗物"
+        | "遺物" => header.next()?,
+        "NORMAL" | "MAGIC" | "普通" | "魔法" => title,
+        _ => return None,
+    };
+    Some(
+        base.trim_prefix("Time-Lost ")
+            .trim_prefix("失落的")
+            .trim_prefix("時迭"),
+    )
 }
 
 fn condition_matches(token: &str, value: f64) -> bool {

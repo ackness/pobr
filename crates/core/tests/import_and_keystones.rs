@@ -2980,6 +2980,44 @@ fn jewel_exposure_tracks_the_last_active_ruby_across_edits() {
     let one = checked(two.eval_patched(&[remove], &metrics));
     approx(one.metrics[&MainHandAvgHit], 110.);
     approx(one.metrics[&MaxLife], life);
+
+    // Older clipboard packets stored the display title instead of a native base ID.
+    for (entity, raw, damage) in [
+        (
+            "Red Gem",
+            "Item Class: Jewels\nRarity: Rare\nRed Gem\nRuby\n--------",
+            110.,
+        ),
+        (
+            "风暴",
+            "物品类别: 珠宝\n稀 有 度: 稀有\n风暴\n失落的红玉\n--------",
+            110.,
+        ),
+        (
+            "False Ruby",
+            "Rarity: RARE\nFalse Ruby\nDiamond\nImplicits: 0",
+            80.,
+        ),
+        ("Ruby", "Rarity: RARE\nRuby\n--------\nRuby", 80.),
+        ("紅寶石", "稀有度：普通\n紅寶石\n--------", 110.),
+        (
+            "Metadata/Items/Jewels/JewelDiamond",
+            "Rarity: NORMAL\nRuby",
+            80.,
+        ),
+    ] {
+        let mut saved = build(red);
+        let p = &mut saved
+            .socketed_jewels
+            .iter_mut()
+            .find(|(node, _)| *node == 32763)
+            .unwrap()
+            .1[0];
+        p.instance_id = SourceInstanceId("ui_jewel:saved".into());
+        p.provenance.entity_id = entity.into();
+        p.provenance.raw_text = Some(raw.into());
+        assert_pack(saved, [(MainHandAvgHit, damage)]);
+    }
 }
 
 #[test]

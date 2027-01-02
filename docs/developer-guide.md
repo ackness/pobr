@@ -42,7 +42,7 @@ Pass a partial `BuildSpec` to `calc` or `open_session`. Unknown top-level fields
 
 PoB2 tree groups retain `skill_nodes` on import. The engine resolves the selected passive variant, drops a refunded buff from the evaluation and rejects a mismatched active grant.
 
-For socketed jewels, keep the native base ID in `provenance.entity_id` and the unique name in `provenance.unique_name`. A jewel with no ordinary modifiers can carry its identity in a packet with empty `slots`. Imported colour pairs describe the socket inventory. With a game pack, each evaluation recomputes Ruby, Emerald and Sapphire pairs from eligible jewels after applying shared limits and socket grants. Custom builds without a jewel inventory can supply the conditions explicitly.
+For socketed jewels, keep the native base ID in `provenance.entity_id` and the unique name in `provenance.unique_name`. A jewel with no ordinary modifiers can carry its identity in a packet with empty `slots`. For older web clipboard packets with a display title in place of the ID, a matching item header can supply the base. Imported colour pairs describe the socket inventory. With a game pack, each evaluation recomputes Ruby, Emerald and Sapphire pairs from eligible jewels after applying shared limits and socket grants. Custom builds without a jewel inventory can supply the conditions explicitly.
 
 The optional `rune_slots` array stores PoB2 `[slotName, runeName]` pairs from the active item set. The engine resolves these separately from item sockets when the tree grants `enable_chakras`. Unverified grants, including duplicate sockets and item-local modifiers without an owning item, remain in the coverage report.
 

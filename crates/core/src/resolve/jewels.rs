@@ -53,6 +53,28 @@ pub(crate) enum Colour {
 }
 
 impl Colour {
+    pub(crate) fn named_base(label: &str) -> Option<&'static str> {
+        match label {
+            "Ruby" | "红玉" | "紅寶石" => Some("Metadata/Items/Jewels/JewelStr"),
+            "Emerald" | "绿宝石" | "翡翠" | "綠寶石" => {
+                Some("Metadata/Items/Jewels/JewelDex")
+            }
+            "Sapphire" | "蓝宝石" | "蓝玉" | "藍寶石" => {
+                Some("Metadata/Items/Jewels/JewelInt")
+            }
+            _ => None,
+        }
+    }
+
+    fn from_packet(packet: &SourcePacket) -> Option<Self> {
+        let id = &packet.provenance.entity_id;
+        if id.starts_with("Metadata/") {
+            return Self::from_base(id);
+        }
+        let label = crate::clipboard::jewel_base_label(packet)?;
+        Self::from_base(Self::named_base(label)?)
+    }
+
     pub(crate) fn from_base(id: &str) -> Option<Self> {
         match id.strip_prefix("Metadata/Items/Jewels/")? {
             "JewelStr" | "JewelRadiusStr" => Some(Self::Ruby),
@@ -81,7 +103,7 @@ impl Colours {
 
     fn include(&mut self, packet: &SourcePacket) {
         if is_player_jewel(packet)
-            && let Some(colour) = Colour::from_base(&packet.provenance.entity_id)
+            && let Some(colour) = Colour::from_packet(packet)
         {
             self.record(colour);
         }

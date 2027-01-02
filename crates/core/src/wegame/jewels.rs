@@ -169,13 +169,8 @@ impl<'a> WeGameImport<'a> {
             .filter(|b| Colour::from_base(&b.id).is_some())
             .or(named_base)
             .or_else(|| {
-                let kind = match base_name.rsplit(' ').next()? {
-                    "Ruby" | "红玉" | "紅寶石" => "JewelStr",
-                    "Emerald" | "绿宝石" | "翡翠" | "綠寶石" => "JewelDex",
-                    "Sapphire" | "蓝宝石" | "蓝玉" | "藍寶石" => "JewelInt",
-                    _ => return None,
-                };
-                pack.base_item(&format!("Metadata/Items/Jewels/{kind}"))
+                let id = Colour::named_base(base_name.rsplit(' ').next()?)?;
+                pack.base_item(id)
             });
         (jewel_base, base_radius)
     }
