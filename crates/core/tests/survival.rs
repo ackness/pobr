@@ -490,33 +490,34 @@ fn armour_grants_use_equipped_totals_before_character_multipliers() {
     }
 }
 
-#[test]
-fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
-    use pobr_core::ScenarioVar as V;
-    let id = "BarkskinPlayer";
+fn barkskin_with_armour() -> BuildSpec {
     let mut b = BuildSpec {
         base_armour: 100.,
         base_es: 1000.,
         skip_base_implicits: true,
-        allocated_passives: vec![60095],
-        active_buffs: vec![common::level_20(id)],
+        active_buffs: vec![common::level_20("BarkskinPlayer")],
         ..passive_build("armour", &[("global_armour_evasion_energy_shield_+%", 50.)])
     };
     equip_armour(&mut b, SlotKind::Armour, BODY_ARMOUR, [400., 0., 0., 0.]);
+    b
+}
+
+#[test]
+fn prior_hit_history_never_becomes_guard_or_armour_on_the_current_hit() {
+    let id = "BarkskinPlayer";
+    let mut b = barkskin_with_armour();
+    b.allocated_passives.push(60095);
     link_buff(&mut b, id, "ProlongedDurationSupportPlayerTwo");
     set_physical_hit(&mut b, 600.);
-    let run = |b: &BuildSpec| pack_eval(b.clone(), &[Armour, GuardPool]);
-    let before = checked(run(&b));
-    approx(before.metrics[&Armour], 750.);
-    approx(before.metrics[&GuardPool], 0.);
+    let before = common::assert_pack(b.clone(), [(Armour, 750.), (GuardPool, 0.)]);
     approx(before.buff_stats[id]["duration_seconds"], 8.1);
     approx(before.buff_stats[id]["barkskin_armour_cap"], 400.);
     approx(before.buff_stats[id]["barkskin_armour_gained"], 0.);
     // Neither current missing ES nor having blocked recently proves a previous loss amount.
     activate(&mut b, ConditionKey::BlockedRecently);
-    set_var(&mut b, V::MissingEnergyShieldPct, 50.);
+    set_var(&mut b, pobr_core::ScenarioVar::MissingEnergyShieldPct, 50.);
     b.active_buff_qualities.push(common::level_20(id));
-    let after = checked(run(&b));
+    let after = checked(pack_eval(b, &[Armour, GuardPool]));
     assert_eq!(after.metrics, before.metrics);
     approx(after.buff_stats[id]["barkskin_armour_gained"], 0.);
 }
@@ -4545,44 +4546,27 @@ fn wave3_barkskin_armour_from_es_lost() {
 
     let pack = load_pack();
 
-    // BarkskinPlayer (Lv20 = 62%, Q20 = 77%): base Armour capped at equipped_armour.
     let bark = "BarkskinPlayer";
-    let mut b = BuildSpec {
-        base_armour: 100.,
-        base_es: 1000.,
-        skip_base_implicits: true,
-        active_buffs: vec![common::level_20(bark)],
-        ..passive_build("armour", &[("global_armour_evasion_energy_shield_+%", 50.)])
-    };
-    equip_armour(&mut b, SlotKind::Armour, BODY_ARMOUR, [400., 0., 0., 0.]);
-    let r0 = checked(eval_pack(&pack, b.clone(), &[Armour]));
-    assert!(r0.relevant_vars.contains(&V::EsLostToHitsRecently));
-    approx(r0.metrics[&Armour], 750.);
-    approx(r0.buff_stats[bark]["barkskin_armour_cap"], 400.);
-    approx(r0.buff_stats[bark]["barkskin_armour_gained"], 0.);
-    approx(r0.buff_stats[bark]["duration_seconds"], 6.);
-
-    // Uncapped gain: 500 * 62% = 310 -> (100 + 400 + 310) * 1.5 = 1215.
-    let mut b_mid = b.clone();
-    set_var(&mut b_mid, V::EsLostToHitsRecently, 500.);
-    let r_mid = checked(eval_pack(&pack, b_mid, &[Armour]));
-    approx(r_mid.buff_stats[bark]["barkskin_armour_gained"], 310.);
-    approx(r_mid.metrics[&Armour], 1215.);
-
-    // Capped at equipped_armour = 400: 1000 * 62% = 620 -> min(620, 400) = 400 -> (500 + 400) * 1.5 = 1350.
-    let mut b_cap = b.clone();
-    set_var(&mut b_cap, V::EsLostToHitsRecently, 1000.);
-    let r_cap = checked(eval_pack(&pack, b_cap, &[Armour]));
-    approx(r_cap.buff_stats[bark]["barkskin_armour_gained"], 400.);
-    approx(r_cap.metrics[&Armour], 1350.);
-
-    // Q20 adds +15% (62% -> 77%): 400 * 77% = 308 -> (500 + 308) * 1.5 = 1212.
-    let mut b_q20 = b;
-    b_q20.active_buff_qualities.push(common::level_20(bark));
-    set_var(&mut b_q20, V::EsLostToHitsRecently, 400.);
-    let r_q20 = checked(eval_pack(&pack, b_q20, &[Armour]));
-    approx(r_q20.buff_stats[bark]["barkskin_armour_gained"], 308.);
-    approx(r_q20.metrics[&Armour], 1212.);
+    // 62% of recent ES loss at level 20, 77% at quality 20, capped before global armour.
+    for (loss, quality, gain, armour) in [
+        (None, false, 0., 750.),
+        (Some(500.), false, 310., 1215.),
+        (Some(1000.), false, 400., 1350.),
+        (Some(400.), true, 308., 1212.),
+    ] {
+        let mut b = barkskin_with_armour();
+        if quality {
+            b.active_buff_qualities.push(common::level_20(bark));
+        }
+        if let Some(value) = loss {
+            set_var(&mut b, V::EsLostToHitsRecently, value);
+        }
+        let r = common::assert_pack(b, [(Armour, armour)]);
+        assert!(r.relevant_vars.contains(&V::EsLostToHitsRecently));
+        approx(r.buff_stats[bark]["barkskin_armour_cap"], 400.);
+        approx(r.buff_stats[bark]["barkskin_armour_gained"], gain);
+        approx(r.buff_stats[bark]["duration_seconds"], 6.);
+    }
 
     // Zero equipped armour -> cap = 0, gained = 0.
     let mut b_naked = BuildSpec {

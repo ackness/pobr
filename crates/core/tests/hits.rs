@@ -3190,23 +3190,25 @@ fn flame_breath_spends_one_available_power_charge_for_the_running_channel() {
 
 #[test]
 fn periodic_hits_count_one_instance_even_when_the_skill_repeats() {
-    let metrics = [MainHandAvgHit, CombinedAps, HitDps];
-    // Barrage repeats multiply per-use attacks, never a periodic instance's pulse rate.
-    let mut twister = physical(100.);
-    twister.skill_level = Some(level_20("TwisterPlayer"));
-    twister.active_buffs.push(level_20("BarragePlayer"));
-    let tw = pobr_core::Session::open_with_pack(twister, load_pack())
-        .unwrap()
-        .eval_with_sources(&metrics);
+    let metrics = [MainHandAvgHit, OffHandAvgHit, CombinedAps, HitDps];
+    let barrage = |id| BuildSpec {
+        skill_level: Some(level_20(id)),
+        active_buffs: vec![level_20("BarragePlayer")],
+        ..physical(100.)
+    };
+    let session =
+        pobr_core::Session::open_with_pack(barrage("TwisterPlayer"), load_pack()).unwrap();
+    let tw = session.eval_with_sources(&metrics);
     assert!(tw.barrage_comparison.is_none());
+    let plain = session.eval(&metrics);
+    assert_eq!(tw.metrics, plain.metrics);
+    assert_eq!(tw.skill_use, plain.skill_use);
     approx(tw.skill_use["expected_repeats"], 2.);
     approx(tw.skill_use["hit_rate"], 1.);
     approx(tw.metrics[&HitDps], tw.metrics[&MainHandAvgHit]);
 
-    let mut ice_shot = physical(100.);
-    ice_shot.skill_level = Some(level_20("IceShotPlayer"));
-    ice_shot.active_buffs.push(level_20("BarragePlayer"));
-    let is = pack_eval(ice_shot, &metrics);
+    // Repeats multiply per-use attacks, never a periodic instance's pulse rate.
+    let is = pack_eval(barrage("IceShotPlayer"), &metrics);
     approx(is.skill_use["expected_repeats"], 2.);
     let repeat_scale = is.skill_use["repeat_damage_mult"] / 100.;
     approx(
@@ -3216,7 +3218,7 @@ fn periodic_hits_count_one_instance_even_when_the_skill_repeats() {
 }
 
 #[test]
-fn periodic_hit_intervals_preserve_usage_rate_and_avoid_repeat_overlap() {
+fn dual_wielded_sand_disks_pulse_independently_of_attack_speed() {
     let metrics = [MainHandAvgHit, OffHandAvgHit, CombinedAps, HitDps];
 
     // Sand disks pulse at 1000/150 Hz and strike simultaneously when dual wielding.
@@ -3253,51 +3255,6 @@ fn periodic_hit_intervals_preserve_usage_rate_and_avoid_repeat_overlap() {
             common::assert_no_unsupported_stat(&out, stat);
         }
     }
-
-    // Triggered periodic skills require an explicit trigger rate and then pulse at their interval.
-    let screams = skill("EternalScreamsPlayer", 20);
-    let unknown = pack_eval(screams.clone(), &metrics);
-    approx(unknown.skill_use["active_hit_rate"], 2.);
-    assert!(!unknown.skill_use.contains_key("hit_rate"));
-    assert!(unknown.unavailable_metrics.contains_key(&HitDps));
-    approx(unknown.metrics[&HitDps], 0.);
-    common::assert_no_unsupported_stat(&unknown, "active_skill_damage_tick_interval_ms");
-    assert_reason(&unknown, "missing_scenario_input:trigger_rate");
-    let mut stopped = screams.clone();
-    set_var(&mut stopped, ScenarioVar::TriggerRate, 0.);
-    let idle = pack_eval(stopped, &metrics);
-    approx(idle.skill_use["hit_rate"], 0.);
-    approx(idle.metrics[&HitDps], 0.);
-    assert!(!idle.unavailable_metrics.contains_key(&HitDps));
-
-    let mut active_screams = screams;
-    set_var(&mut active_screams, ScenarioVar::TriggerRate, 1.);
-    let active = pack_eval(active_screams, &metrics);
-    approx(active.skill_use["hit_rate"], 2.);
-    approx(
-        active.metrics[&HitDps],
-        active.metrics[&MainHandAvgHit] * 2.,
-    );
-
-    // Barrage repeats multiply per-use attacks, never a periodic instance's pulse rate.
-    let mut twister = physical(100.);
-    twister.skill_level = Some(level_20("TwisterPlayer"));
-    twister.active_buffs.push(level_20("BarragePlayer"));
-    let tw = pack_eval(twister, &metrics);
-    approx(tw.skill_use["expected_repeats"], 2.);
-    approx(tw.skill_use["hit_rate"], 1.);
-    approx(tw.metrics[&HitDps], tw.metrics[&MainHandAvgHit]);
-
-    let mut ice_shot = physical(100.);
-    ice_shot.skill_level = Some(level_20("IceShotPlayer"));
-    ice_shot.active_buffs.push(level_20("BarragePlayer"));
-    let is = pack_eval(ice_shot, &metrics);
-    approx(is.skill_use["expected_repeats"], 2.);
-    let repeat_scale = is.skill_use["repeat_damage_mult"] / 100.;
-    approx(
-        is.metrics[&HitDps],
-        is.metrics[&MainHandAvgHit] * (1. + 2. * repeat_scale) * is.metrics[&CombinedAps],
-    );
 }
 
 #[test]
@@ -4923,18 +4880,30 @@ fn granted_attacks_keep_their_own_base_and_shield_steps() {
 fn periodic_triggers_distinguish_active_pulses_from_missing_and_zero_activation() {
     for (skill_id, ms) in [("EternalScreamsPlayer", 500.), ("GeyserPlayer", 150.)] {
         let mut b = skill(skill_id, 20);
-        let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit]);
+        let rate = 1000. / ms;
+        let run = |b| pack_eval(b, &[HitDps, MainHandAvgHit, OffHandAvgHit, CombinedAps]);
         let unknown = run(b.clone());
-        approx(unknown.skill_use["active_hit_rate"], 1000. / ms);
+        approx(unknown.skill_use["active_hit_rate"], rate);
         assert!(unknown.unavailable_metrics.contains_key(&HitDps));
         assert!(unknown.metrics[&MainHandAvgHit] > 0.);
+        assert!(!unknown.skill_use.contains_key("hit_rate"));
+        approx(unknown.metrics[&HitDps], 0.);
+        common::assert_no_unsupported_stat(&unknown, "active_skill_damage_tick_interval_ms");
+        assert_reason(&unknown, "missing_scenario_input:trigger_rate");
+
         set_var(&mut b, ScenarioVar::TriggerRate, 0.);
         let idle = run(b.clone());
         assert!(idle.unavailable_metrics.is_empty());
+        approx(idle.skill_use["hit_rate"], 0.);
         approx(idle.metrics[&HitDps], 0.);
+
         set_var(&mut b, ScenarioVar::TriggerRate, 1.);
         let active = run(b);
-        approx(active.skill_use["hit_rate"], 1000. / ms);
+        approx(active.skill_use["hit_rate"], rate);
+        approx(
+            active.metrics[&HitDps],
+            active.metrics[&MainHandAvgHit] * rate,
+        );
     }
 }
 
@@ -13642,57 +13611,38 @@ fn crossbow_ammo_and_reload_counts_keep_their_own_windows() {
     // Loading is non-damaging. Each shot uses the granted attack and pays
     // the weapon reload once per magazine, including ammunition quality.
     let metrics = [MainHandAvgHit, CombinedAps];
-    for (ammo, shot, bolts, speed) in [
-        ("GalvanicRoundsAmmoPlayer", "GalvanicRoundsPlayer", 23., 0.8),
-        ("RapidShotAmmoPlayer", "RapidShotPlayer", 100., 1.),
-    ] {
-        let mut loaded = xbow_skill(ammo, 20);
-        loaded.skill_quality = 20;
-        let mut direct = xbow_skill(shot, 20);
-        direct.skill_quality = 20;
-        let actual = eval_pack(&pack, loaded, &metrics);
-        let reference = eval_pack(&pack, direct, &metrics);
-        assert!(actual.metrics[&MainHandAvgHit] > 0.);
-        approx(
-            actual.metrics[&MainHandAvgHit],
-            reference.metrics[&MainHandAvgHit],
-        );
-        approx(
-            actual.skill_use["mana_cost"],
-            reference.skill_use["mana_cost"],
-        );
-        let reload = f64::from(xbow_base.weapon.unwrap().reload_time_ms) / 1000.;
-        let shot_time = reference.metrics[&CombinedAps].recip() - reload;
-        approx(
-            actual.metrics[&CombinedAps].recip(),
-            shot_time + reload / (bolts * speed),
-        );
-    }
-
-    // Nonzero stat sets on crossbow ammo select the granted attack's part while
-    // keeping ammo reload stats, attack timing, shot cost, and support types.
+    let reload = f64::from(xbow_base.weapon.unwrap().reload_time_ms) / 1000.;
     for (ammo, shot, set_index, bolts, speed) in [
+        (
+            "GalvanicRoundsAmmoPlayer",
+            "GalvanicRoundsPlayer",
+            0,
+            23.,
+            0.8,
+        ),
+        ("RapidShotAmmoPlayer", "RapidShotPlayer", 0, 100., 1.),
         (
             "FragmentationRoundsAmmoPlayer",
             "FragmentationRoundsPlayer",
-            1u8,
+            1,
             1.,
             1.,
         ),
         (
             "GalvanicRoundsAmmoPlayer",
             "GalvanicRoundsPlayer",
-            1u8,
+            1,
             23.,
             0.8,
         ),
     ] {
-        let mut loaded = xbow_skill(ammo, 20);
-        loaded.skill_quality = 20;
-        loaded.skill_set_index = set_index;
-        let mut direct = xbow_skill(shot, 20);
-        direct.skill_quality = 20;
-        direct.skill_set_index = set_index;
+        let part = |id| BuildSpec {
+            skill_quality: 20,
+            skill_set_index: set_index,
+            ..xbow_skill(id, 20)
+        };
+        let loaded = part(ammo);
+        let direct = part(shot);
         let actual = eval_pack(&pack, loaded.clone(), &metrics);
         let reference = eval_pack(&pack, direct, &metrics);
         assert!(actual.metrics[&MainHandAvgHit] > 0.);
@@ -13704,14 +13654,17 @@ fn crossbow_ammo_and_reload_counts_keep_their_own_windows() {
             actual.skill_use["mana_cost"],
             reference.skill_use["mana_cost"],
         );
-        let reload = f64::from(xbow_base.weapon.unwrap().reload_time_ms) / 1000.;
         let shot_time = reference.metrics[&CombinedAps].recip() - reload;
         approx(
             actual.metrics[&CombinedAps].recip(),
             shot_time + reload / (bolts * speed),
         );
-        let set0 = eval_pack(&pack, xbow_skill(ammo, 20), &[MainHandAvgHit]);
+        // Nonzero sets must select the granted attack's part and retain support eligibility.
+        if set_index == 0 {
+            continue;
+        }
         if ammo == "FragmentationRoundsAmmoPlayer" {
+            let set0 = eval_pack(&pack, xbow_skill(ammo, 20), &[MainHandAvgHit]);
             assert!(actual.metrics[&MainHandAvgHit] > set0.metrics[&MainHandAvgHit] * 10.);
         }
         let supported = with_support(loaded, "SupportFreshClipPlayerTwo");
@@ -16121,11 +16074,6 @@ fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
     use pobr_core::MetricId::{CritMult, IgniteDps, MainHandAvgHit};
 
     let pack = load_pack();
-    let skill = |id: &str, lv: u16| BuildSpec {
-        skill_level: Some((id.into(), lv)),
-        ..Default::default()
-    };
-
     // 1. Elemental Archon on Ignite: main skill support and buff-hit support.
     let mut archon_base = skill("EmberFusilladePlayer", 20);
     let fb_base =

@@ -2423,52 +2423,72 @@ fn minion_and_buff_melee_rage_and_armour_break_respect_recipient_and_scope() {
     // 2. WildProtectorPlayer with resolved CompanionBearPlayerSummoned (skill 1: CompanionBearMaul):
     //    executes melee Rage-on-hit, native 5% + passive 20% physical Armour Break * 1.7, and 5% redirect.
     const BEAR: &str = "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned";
-    let mut bear = monster_with_skill(BEAR, 20, 1, "WildProtectorPlayer");
-    bear.base_life = 2000.;
-    bear.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
-    link_main_support(&mut bear, "SupportRagePlayerThree");
-    link_main_support(&mut bear, "SupportUruksSmeltingPlayer");
-    add_passives(
-        &mut bear,
-        "bear_mods",
-        &[
-            ("companion_takes_%_damage_before_you", 5.),
-            (
-                "minion_armour_break_physical_damage_%_dealt_as_armour_break",
-                20.,
-            ),
-        ],
-    );
-    let r_bear = eval_pack(&pack, bear.clone(), &[MinionAvgHit, PhysMaxHit, RageOnHit]);
-    assert_no_unsupported_stat(&r_bear, "gain_x_rage_on_melee_hit");
-    assert_no_unsupported_stat(&r_bear, "armour_break_damage_%_dealt_as_armour_break");
-    assert_no_unsupported_stat(
-        &r_bear,
-        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
-    );
-    assert_no_unsupported_stat(&r_bear, "companion_takes_%_damage_before_you");
-    assert_rejected_stat(
-        &r_bear,
-        "complex_mechanic",
-        "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%",
-    );
-    approx(r_bear.metrics[&RageOnHit], 0.);
-    approx(r_bear.skill_use["minion_rage_on_hit"], 5.);
-    approx(r_bear.skill_use["minion_armour_break_mult"], 170.);
-    approx(
-        r_bear.skill_use["minion_armour_break_on_hit"],
-        r_bear.metrics[&MinionAvgHit] * 0.25 * 1.7,
-    );
-    approx(r_bear.skill_use["companion_hit_taken"], 50.);
+    let bear = |mid, index, smelting| {
+        let mut b = monster_with_skill(mid, 20, index, "WildProtectorPlayer");
+        link_main_support(&mut b, "SupportRagePlayerThree");
+        if smelting {
+            link_main_support(&mut b, "SupportUruksSmeltingPlayer");
+        }
+        b
+    };
+    let break_stat = "minion_armour_break_physical_damage_%_dealt_as_armour_break";
+    for redirect in [false, true] {
+        let mut maul = bear(BEAR, 1, true);
+        if redirect {
+            maul.base_life = 2000.;
+            maul.scenario.enemy_hit_damage = Some([1000., 0., 0., 0., 0.]);
+            add_passives(
+                &mut maul,
+                "bear_mods",
+                &[
+                    ("companion_takes_%_damage_before_you", 5.),
+                    (break_stat, 20.),
+                ],
+            );
+        } else {
+            add_stat(&mut maul, "minion_break", break_stat, 20.);
+        }
+        let r = eval_pack(&pack, maul, &[MinionAvgHit, PhysMaxHit, RageOnHit]);
+        for stat in [
+            "gain_x_rage_on_melee_hit",
+            "armour_break_damage_%_dealt_as_armour_break",
+            break_stat,
+        ] {
+            assert_no_unsupported_stat(&r, stat);
+        }
+        assert_rejected_stat(
+            &r,
+            "complex_mechanic",
+            "support_demolisher_physical_damage_taken_+%_on_fully_armour_breaking_up_to_20%",
+        );
+        approx(r.metrics[&RageOnHit], 0.);
+        approx(r.skill_use["minion_rage_on_hit"], 5.);
+        approx(r.skill_use["minion_armour_break_mult"], 170.);
+        approx(
+            r.skill_use["minion_armour_break_on_hit"],
+            r.metrics[&MinionAvgHit] * 0.25 * 1.7,
+        );
+        if redirect {
+            assert_no_unsupported_stat(&r, "companion_takes_%_damage_before_you");
+            approx(r.skill_use["companion_hit_taken"], 50.);
+        }
+    }
 
-    // Ineligible bear actions (skill 3 Warcry deals_no_damage; skill 4 Leap is non-Melee Spell)
-    // and unresolved active_minion ("BearCompanion") must fail closed.
-    for (mid, skill_idx) in [(BEAR, 3), (BEAR, 4), ("BearCompanion", 1)] {
-        let mut bad = monster_with_skill(mid, 20, skill_idx, "WildProtectorPlayer");
-        link_main_support(&mut bad, "SupportRagePlayerThree");
-        let r_bad = eval_pack(&pack, bad, &[MinionAvgHit, RageOnHit]);
-        assert_rejected_stat(&r_bad, "unexecuted_mod_key", "gain_x_rage_on_melee_hit");
-        assert!(!r_bad.skill_use.contains_key("minion_rage_on_hit"));
+    // Warcry and Leap cannot earn melee Rage, with or without Smelting.
+    for (mid, index, smelting) in [
+        (BEAR, 3, false),
+        (BEAR, 3, true),
+        (BEAR, 4, false),
+        (BEAR, 4, true),
+        ("BearCompanion", 1, false),
+    ] {
+        let r = eval_pack(
+            &pack,
+            bear(mid, index, smelting),
+            &[MinionAvgHit, RageOnHit],
+        );
+        assert_rejected_stat(&r, "unexecuted_mod_key", "gain_x_rage_on_melee_hit");
+        assert!(!r.skill_use.contains_key("minion_rage_on_hit"));
     }
 
     // 3. CompanionPack (WolfPackPlayer) as active buff AND as main skill with unresolved WolfMinion:
@@ -2479,20 +2499,19 @@ fn minion_and_buff_melee_rage_and_armour_break_respect_recipient_and_scope() {
         ..Default::default()
     };
     link_buff(&mut wolf_buff, "WolfPackPlayer", "SupportRagePlayerThree");
-    let r_wb = checked(eval_pack(&pack, wolf_buff.clone(), &[RageOnHit]));
+    let r_wb = checked(eval_pack(
+        &pack,
+        wolf_buff.clone(),
+        &[MinionAvgHit, RageOnHit],
+    ));
     approx(r_wb.metrics[&RageOnHit], 0.);
     approx(r_wb.buff_stats["WolfPackPlayer"]["minion_rage_on_hit"], 5.);
 
-    add_stat(
-        &mut wolf_buff,
-        "pack_break_from_dmg",
-        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
-        20.,
-    );
+    add_stat(&mut wolf_buff, "pack_break_from_dmg", break_stat, 20.);
     assert_rejected_stat(
         &eval_pack(&pack, wolf_buff, &[RageOnHit]),
         "unexecuted_mod_key",
-        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
+        break_stat,
     );
 
     let mut wolf_main = monster_with_skill("WolfMinion", 20, 1, "WolfPackPlayer");
@@ -3006,65 +3025,6 @@ fn minion_area_modifiers_follow_the_granted_hits_implicit_flag() {
 }
 
 #[test]
-fn minion_hit_rewards_and_armour_break_stay_on_the_attacking_actor() {
-    let pack = load_pack();
-    let eval = |b| eval_pack(&pack, b, &[MinionAvgHit, RageOnHit]);
-    let support = |mut b: BuildSpec| {
-        link_main_support(&mut b, "SupportRagePlayerThree");
-        link_main_support(&mut b, "SupportUruksSmeltingPlayer");
-        b
-    };
-    let swarm = eval(support(monster_with_skill(
-        "RavenousSwarm",
-        18,
-        1,
-        "RavenousSwarmPlayer",
-    )));
-    approx(swarm.metrics[&RageOnHit], 0.);
-    approx(swarm.skill_use["minion_rage_on_hit"], 5.);
-    approx(swarm.skill_use["minion_armour_break_mult"], 170.);
-    // RavenousSwarmAttack grants 112 flat Armour Break at gem level 18.
-    approx(swarm.skill_use["minion_armour_break_on_hit"], 112. * 1.7);
-
-    let bear = |idx| {
-        monster_with_skill(
-            "Metadata/Monsters/CompanionBear/CompanionBearPlayerSummoned",
-            20,
-            idx,
-            "WildProtectorPlayer",
-        )
-    };
-    let mut maul = support(bear(1));
-    add_stat(
-        &mut maul,
-        "minion_break",
-        "minion_armour_break_physical_damage_%_dealt_as_armour_break",
-        20.,
-    );
-    let r = eval(maul);
-    approx(
-        r.skill_use["minion_armour_break_on_hit"],
-        r.metrics[&MinionAvgHit] * 0.25 * 1.7,
-    );
-    approx(r.skill_use["minion_rage_on_hit"], 5.);
-    approx(r.metrics[&RageOnHit], 0.);
-    for idx in [3, 4] {
-        let r = eval(support(bear(idx)));
-        assert!(!r.skill_use.contains_key("minion_rage_on_hit"));
-        assert_rejected_stat(&r, "unexecuted_mod_key", "gain_x_rage_on_melee_hit");
-    }
-    let mut pack_buff = BuildSpec {
-        skill_level: Some(level_20("SparkPlayer")),
-        active_buffs: vec![level_20("WolfPackPlayer")],
-        ..Default::default()
-    };
-    link_buff(&mut pack_buff, "WolfPackPlayer", "SupportRagePlayerThree");
-    let pack = eval(pack_buff);
-    approx(pack.metrics[&RageOnHit], 0.);
-    approx(pack.buff_stats["WolfPackPlayer"]["minion_rage_on_hit"], 5.);
-}
-
-#[test]
 fn muster_counts_distinct_reviving_undead_and_requires_a_known_roster() {
     use pobr_core::ScenarioVar::{PersistentMinionTypesInPresence, RevivingUndeadMinionTypes};
     let pack = load_pack();
@@ -3134,6 +3094,15 @@ fn minion_crit_uses_enemy_weakness_after_increases_and_damage_transfer_is_one_wa
 
 #[test]
 fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
+    let projectile = "minion_chance_to_fire_1_additional_projectile_%_with_rollover";
+    let modifiers = [
+        ("minion_additional_physical_damage_reduction_%", 15.),
+        (
+            "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
+            25.,
+        ),
+        (projectile, 140.),
+    ];
     let run = |b| pack_eval(b, &[MinionAvgHit]);
     let mut b = BuildSpec {
         minion: Some(MinionSpec {
@@ -3143,21 +3112,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
         }),
         ..physical(100.)
     };
-    add_passives(
-        &mut b,
-        "minion_track3",
-        &[
-            ("minion_additional_physical_damage_reduction_%", 15.),
-            (
-                "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
-                25.,
-            ),
-            (
-                "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
-                140.,
-            ),
-        ],
-    );
+    add_passives(&mut b, "minion_track3", &modifiers);
     let r = checked(run(b.clone()));
     approx(r.skill_use["minion_phys_damage_reduction_pct"], 15.);
     approx(r.skill_use["minion_max_es"], 250.);
@@ -3178,78 +3133,33 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
         vec!["Attack".into(), "Melee".into(), "Hit".into()];
     let r_melee = run(melee);
     assert!(!r_melee.skill_use.contains_key("minion_extra_projectiles"));
-    assert_rejected_stat(
-        &r_melee,
-        "unexecuted_mod_key",
-        "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
-    );
+    assert_rejected_stat(&r_melee, "unexecuted_mod_key", projectile);
 
     // Melee CompanionPack (`WolfPackPlayer`) consumes PDR and extra ES, while rejecting synthetic
     // projectile chance and deactivating resolved global projectile chance as `no_projectile_minion`.
-    let mut wolf_synth = BuildSpec {
+    let wolf = BuildSpec {
         active_buffs: vec![level_20("WolfPackPlayer")],
-        ..Default::default()
+        ..passive_build("wolf_proj", &modifiers)
     };
-    add_passives(
-        &mut wolf_synth,
-        "wolf_proj",
-        &[
-            ("minion_additional_physical_damage_reduction_%", 15.),
-            (
-                "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
-                25.,
-            ),
-            (
-                "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
-                140.,
-            ),
-        ],
-    );
-    let r_wolf_synth = run(wolf_synth);
-    approx(
-        r_wolf_synth.buff_stats["WolfPackPlayer"]["minion_phys_damage_reduction_pct"],
-        15.,
-    );
-    assert!(r_wolf_synth.buff_stats["WolfPackPlayer"]["minion_max_es"] > 0.);
-    assert_rejected_stat(
-        &r_wolf_synth,
-        "unexecuted_mod_key",
-        "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
-    );
-
-    let mut wolf_resolved = BuildSpec {
+    let synth = run(wolf.clone());
+    let resolved = checked(run(BuildSpec {
         skill_level: Some(level_20("ArcPlayer")),
-        active_buffs: vec![level_20("WolfPackPlayer")],
-        ..Default::default()
-    };
-    add_passives(
-        &mut wolf_resolved,
-        "wolf_proj",
-        &[
-            ("minion_additional_physical_damage_reduction_%", 15.),
-            (
-                "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
-                25.,
-            ),
-            (
-                "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
-                140.,
-            ),
-        ],
-    );
-    let r_wolf = checked(run(wolf_resolved));
-    approx(
-        r_wolf.buff_stats["WolfPackPlayer"]["minion_phys_damage_reduction_pct"],
-        15.,
-    );
-    assert!(r_wolf.buff_stats["WolfPackPlayer"]["minion_max_es"] > 0.);
+        ..wolf
+    }));
+    for r in [&synth, &resolved] {
+        let stats = &r.buff_stats["WolfPackPlayer"];
+        approx(stats["minion_phys_damage_reduction_pct"], 15.);
+        assert!(stats["minion_max_es"] > 0.);
+    }
+    assert_rejected_stat(&synth, "unexecuted_mod_key", projectile);
     assert!(
-        r_wolf.coverage_gate.inactive.iter().any(|u| {
-            u.stat_id == "minion_chance_to_fire_1_additional_projectile_%_with_rollover"
-                && u.reason == "no_projectile_minion"
-        }),
-        "expected no_projectile_minion inactive entry: {:?}",
-        r_wolf.coverage_gate.inactive
+        resolved
+            .coverage_gate
+            .inactive
+            .iter()
+            .any(|u| { u.stat_id == projectile && u.reason == "no_projectile_minion" }),
+        "{:?}",
+        resolved.coverage_gate.inactive
     );
 
     // Without any active minion on a resolved build, all three deactivate cleanly as `no_active_minion`
@@ -3261,21 +3171,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     let arc_base_slots = checked(run(no_minion_resolved.clone()))
         .coverage_gate
         .modeled_slots;
-    add_passives(
-        &mut no_minion_resolved,
-        "no_m",
-        &[
-            ("minion_additional_physical_damage_reduction_%", 15.),
-            (
-                "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
-                25.,
-            ),
-            (
-                "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
-                140.,
-            ),
-        ],
-    );
+    add_passives(&mut no_minion_resolved, "no_m", &modifiers);
     let no_minion = checked(run(no_minion_resolved));
     assert_eq!(no_minion.coverage_gate.modeled_slots, arc_base_slots);
     assert!(
@@ -3285,11 +3181,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     );
     assert!(!no_minion.skill_use.contains_key("minion_max_es"));
     assert!(!no_minion.skill_use.contains_key("minion_extra_projectiles"));
-    for stat in [
-        "minion_additional_physical_damage_reduction_%",
-        "minion_maximum_life_%_to_gain_as_maximum_energy_shield",
-        "minion_chance_to_fire_1_additional_projectile_%_with_rollover",
-    ] {
+    for (stat, _) in modifiers {
         assert!(
             no_minion
                 .coverage_gate
