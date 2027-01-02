@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 use super::{BuffInput, K, LocalBonuses, has_ci};
 use crate::calc::hit::ResolvedHit;
 use crate::calc::{
-    ActorInputs, BuildSpec, FlaskReport, ModView, SettledWeapon, StatSnapshot, resolve_5elem_hit,
-    weapon_context,
+    ActorInputs, BuildSpec, FlaskReport, ModView, SettledWeapon, StatSnapshot, weapon_context,
 };
 use crate::resolve::{BaseRange, UnsupLog, damage_row, is_no_dmg_set};
 use crate::{
@@ -190,20 +189,11 @@ impl Hit {
         &self,
         build: &BuildSpec,
         actors: &ActorInputs,
-        snap: &StatSnapshot,
-        local: &super::ModStore,
-        mut apply: impl FnMut(&SettledWeapon, T, crate::calc::hit::ResolvedHit),
+        p: ModView<'_>,
+        mut apply: impl FnMut(&SettledWeapon, T, ResolvedHit),
     ) -> Result<(), VariableDamage> {
         let mut emit = |hand: &SettledWeapon, ctx, mult| {
-            let hit = resolve_5elem_hit(
-                build,
-                actors,
-                snap,
-                hand,
-                (ctx, self.multiplier * mult),
-                Some(local),
-                None,
-            );
+            let hit = p.resolve_hit(build, hand, ctx, self.multiplier * mult, None);
             apply(hand, ctx, hit);
         };
         match self.source {
@@ -214,70 +204,43 @@ impl Hit {
                 crit,
                 consumed,
             } => {
-                if let Some((hand, ctx)) =
-                    self.intrinsic_hand(build, snap, slot, base, crit, consumed)?
-                {
-                    emit(&hand, ctx, 1.);
+                if slot == SlotKind::Shield && !build.has_shield() {
+                    return Ok(());
                 }
+                let mut hand = SettledWeapon {
+                    slot,
+                    base_min: base.min,
+                    base_max: base.max,
+                    base_crit_pct: crit,
+                    ..Default::default()
+                };
+                if let Some(input @ (_, var, factor)) = consumed {
+                    let damage = p.snap.vars.get(&var).filter(|&&n| n > 0.).ok_or(input)? * factor;
+                    if var == ScenarioVar::EnemyBloodLoss {
+                        hand.unscalable_phys = damage / 100.;
+                    } else {
+                        hand.base_min[4] += damage;
+                        hand.base_max[4] += damage;
+                    }
+                }
+                let mut ctx = self.tags;
+                if !ctx.contains(T::SECONDARY) {
+                    ctx |= weapon_context(build, slot);
+                }
+                emit(&hand, ctx, 1.);
             }
             Source::Weapon(per_stage) => {
-                self.project_weapon_hands(build, actors, snap, per_stage, &mut emit);
+                let stages = p.snap.var(ScenarioVar::WindDancerStacks).floor().max(0.);
+                let mult = 1. + per_stage * stages / 100.;
+                for hand in &actors.settled_weapons {
+                    let weapon = weapon_context(build, hand.slot);
+                    if weapon.contains(T::MARTIAL_WEAPON) {
+                        emit(hand, self.tags | weapon, mult);
+                    }
+                }
             }
         }
         Ok(())
-    }
-
-    fn intrinsic_hand(
-        &self,
-        build: &BuildSpec,
-        snap: &StatSnapshot,
-        slot: SlotKind,
-        base: BaseRange,
-        crit: f64,
-        consumed: Option<VariableDamage>,
-    ) -> Result<Option<(SettledWeapon, T)>, VariableDamage> {
-        if slot == SlotKind::Shield && !build.has_shield() {
-            return Ok(None);
-        }
-        let mut hand = SettledWeapon {
-            slot,
-            base_min: base.min,
-            base_max: base.max,
-            base_crit_pct: crit,
-            ..Default::default()
-        };
-        if let Some(input @ (_, var, factor)) = consumed {
-            let damage = snap.vars.get(&var).filter(|&&n| n > 0.).ok_or(input)? * factor;
-            if var == ScenarioVar::EnemyBloodLoss {
-                hand.unscalable_phys = damage / 100.;
-            } else {
-                hand.base_min[4] += damage;
-                hand.base_max[4] += damage;
-            }
-        }
-        let mut ctx = self.tags;
-        if !ctx.matches(T::SECONDARY, T::NONE) {
-            ctx |= weapon_context(build, slot);
-        }
-        Ok(Some((hand, ctx)))
-    }
-
-    fn project_weapon_hands(
-        &self,
-        build: &BuildSpec,
-        actors: &ActorInputs,
-        snap: &StatSnapshot,
-        per_stage: f64,
-        emit: &mut impl FnMut(&SettledWeapon, T, f64),
-    ) {
-        let stages = snap.var(ScenarioVar::WindDancerStacks).floor().max(0.);
-        let mult = 1. + per_stage * stages / 100.;
-        for hand in &actors.settled_weapons {
-            let weapon = weapon_context(build, hand.slot);
-            if weapon.matches(T::MARTIAL_WEAPON, T::NONE) {
-                emit(hand, self.tags | weapon, mult);
-            }
-        }
     }
 
     // A ground or overkill ignite uses the same Fire basis for eligibility and reporting.
@@ -307,7 +270,7 @@ impl Hit {
         }
         let mut events = T::NONE;
         // Missing variable damage is reported once, during final hit settlement.
-        let _ = self.project(build, actors, snap, local, |_, ctx, result| {
+        let _ = self.project(build, actors, p, |_, ctx, result| {
             events |= hit_ailment_events(p, ctx, &result);
         });
         events
@@ -435,7 +398,7 @@ impl BuffInput {
             return dps > 0.;
         }
         let mut ok = false;
-        let _ = hit.project(build, actors, snap, &self.local.mods, |_, ctx, h| {
+        let _ = hit.project(build, actors, p, |_, ctx, h| {
             ok |= p.hit_can_ignite(ctx, &h);
         });
         ok
@@ -483,7 +446,7 @@ impl BuffInput {
         let mut hands = Vec::new();
         let mut can_ignite = false;
         let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
-        let result = hit.project(build, actors, snap, local, |hand, ctx, resolved| {
+        let result = hit.project(build, actors, p, |hand, ctx, resolved| {
             p.on_damage(ctx, hand, &resolved, row);
             let (damage, speed) = if hand.slot == SlotKind::WeaponOff {
                 ("off_hand_avg_hit", "off_hand_attack_speed_mult")

@@ -2,6 +2,8 @@
 //! non-recursive gain-as-extra, Lucky damage expectation, PoE2 accuracy hit chance, and
 //! zero-floored resistance penetration.
 
+mod player;
+
 use serde::{Deserialize, Serialize};
 
 use super::{DamageType, FlagId as F, ModKey as K, TagMask as T, TargetSel};
@@ -37,15 +39,7 @@ impl super::ActorInputs {
             base_max: base,
             ..Default::default()
         };
-        let hit = super::resolve_5elem_hit(
-            build,
-            self,
-            snap,
-            &source,
-            (T::THORNS, 1.),
-            Some(&super::mod_store::NO_LINKS),
-            None,
-        );
+        let hit = p.resolve_hit(build, &source, T::THORNS, 1., None);
         row.insert("thorns_crit_chance".into(), hit.crit_chance);
         p.on_damage(T::THORNS, &source, &hit, row);
         hit.avg_hit
@@ -689,9 +683,7 @@ impl super::ModView<'_> {
         if self.flag(F::AvatarOfFire, ctx) {
             blocked |= T::PHYS | T::COLD | T::LIGHTNING | T::CHAOS;
         }
-        if self.target == TargetSel::Player
-            && self.snap.elemental_archon
-            && ctx.matches(T::SPELL, T::NONE)
+        if self.target == TargetSel::Player && self.snap.elemental_archon && ctx.contains(T::SPELL)
         {
             blocked |= T::PHYS | T::CHAOS;
         }
@@ -783,7 +775,7 @@ impl super::ModView<'_> {
         rating * (1. - 0.9 * penalty * t).max(0.)
     }
 
-    pub(super) fn accuracy_and_crit(
+    fn accuracy_and_crit(
         self,
         build: &super::BuildSpec,
         hand: &super::LocalWeaponMods,

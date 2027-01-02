@@ -73,10 +73,10 @@ pub(crate) struct Impact {
 }
 
 impl ModView<'_> {
-    pub(super) fn projectile_damage(self, ctx: T, primary: bool) -> (f64, f64) {
+    pub(super) fn projectile_damage(self, ctx: T) -> (f64, f64) {
         use crate::FlagId as F;
-        let mut inc = if ctx.matches(T::PROJECTILE, T::NONE) && self.flag(F::ProjSpeedToDamage, ctx)
-            || ctx.matches(T::ATTACK | T::BOW, T::NONE) && self.flag(F::ArrowSpeedToBowDamage, ctx)
+        let mut inc = if ctx.contains(T::PROJECTILE) && self.flag(F::ProjSpeedToDamage, ctx)
+            || ctx.contains(T::ATTACK | T::BOW) && self.flag(F::ArrowSpeedToBowDamage, ctx)
         {
             self.projectile_speed_inc(ctx)
         } else {
@@ -84,7 +84,7 @@ impl ModView<'_> {
         };
         let mut more = 1.;
         // Linked secondary hits do not travel along the main projectile's path.
-        if let Some(path) = self.snap.impact.path.filter(|_| primary) {
+        if let Some(path) = self.snap.impact.path.filter(|_| self.uses_main_skill()) {
             for (event, occurred) in [
                 (P::AfterPierce, path.pierced > 0),
                 (P::AfterFork, path.forked),
@@ -109,7 +109,7 @@ impl ModView<'_> {
     ) -> Impact {
         let stat = |s| self.base(K::Projectile(s), ctx);
         let mut impact = Impact::default();
-        if ctx.matches(T::PROJECTILE, T::NONE) && self.flag(crate::FlagId::ProjectileNova, ctx) {
+        if ctx.contains(T::PROJECTILE) && self.flag(crate::FlagId::ProjectileNova, ctx) {
             out.insert("projectiles_fire_in_nova".into(), 1.);
         }
         if ctx.matches(T::PROJECTILE_SPEED, T::NONE) {
@@ -134,7 +134,7 @@ impl ModView<'_> {
             }
         }
         let lightning = self.flag(crate::FlagId::ChainingLightning, ctx);
-        let bonus = if lightning && !ctx.matches(T::PROJECTILE, T::NONE) {
+        let bonus = if lightning && !ctx.contains(T::PROJECTILE) {
             self.base(K::NonProjectileLightningChains, ctx)
         } else {
             0.
@@ -149,7 +149,7 @@ impl ModView<'_> {
         if lightning && impact.chains > 0. {
             out.insert("lightning_rod_chain_budget".into(), impact.chains);
         }
-        if !ctx.matches(T::PROJECTILE, T::NONE) {
+        if !ctx.contains(T::PROJECTILE) {
             return impact;
         }
         self.settle_collision(

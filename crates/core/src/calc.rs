@@ -1560,191 +1560,6 @@ pub(super) fn build_skill_ctx(build: &BuildSpec, hand_slot: Option<SlotKind>) ->
     ctx
 }
 
-fn resolve_5elem_hit(
-    build: &BuildSpec,
-    actors: &ActorInputs,
-    snap: &StatSnapshot,
-    hand: &SettledWeapon,
-    (skill_ctx, skill_base_mult): (TagMask, f64),
-    local: Option<&ModStore>,
-    mut trace: Option<&mut HitStageTrace>,
-) -> hit::ResolvedHit {
-    let attack = skill_ctx.matches(TagMask::ATTACK, TagMask::SPELL | TagMask::SECONDARY);
-    let player = actors.mods.view(TargetSel::Player, snap);
-    let p = local.map_or(player, |own| player.for_skill(own));
-    let (mut base_min, mut base_max) = (hand.base_min, hand.base_max);
-
-    // Add global flat damage ranges + Base Damage/DamageMax mods (`% of max life/mana as added`).
-    for (dt, lo, hi) in p.added_ranges(skill_ctx) {
-        base_min[dt.idx()] += lo;
-        base_max[dt.idx()] += hi;
-    }
-    for dt in DamageType::ALL {
-        let dt_req = skill_ctx | TagMask::element_req(dt);
-        let (flat, flat_max) = (
-            p.base(ModKey::Damage, dt_req),
-            p.base(ModKey::DamageMax, dt_req),
-        );
-        base_min[dt.idx()] += flat;
-        base_max[dt.idx()] += flat + flat_max;
-    }
-    // Amazon Penetrate adds flat Physical damage from the attacking weapon's own Accuracy Rating.
-    if attack && hand.lw.accuracy > 0.0 && skill_ctx.contains(TagMask::WEAPON) {
-        let added = hand.lw.accuracy
-            * p.base(ModKey::WeaponItemAccuracyToPhysPct, skill_ctx)
-                .max(0.0)
-            / 100.0;
-        base_min[0] += added;
-        base_max[0] += added;
-    }
-
-    let mut conv = p
-        .conversions(
-            p.mana_context(skill_ctx),
-            local.is_some() || build.can_hit(),
-        )
-        .unwrap_or_default();
-    conv.gain_as_cold_instead = p.flag(FlagId::GainAllAsColdInstead, skill_ctx);
-    for (pct, extra) in conv.gain_all_as.iter_mut().zip(snap.gain_all_as) {
-        *pct += extra;
-    }
-
-    if local.is_none() && snap.flame_breath_gain_pct > 0. {
-        conv.skill_gains
-            .push((None, DamageType::Lightning, snap.flame_breath_gain_pct));
-    }
-    let life_cost = snap.var(ScenarioVar::SkillLifeCost).max(0.0);
-    if local.is_none() && life_cost > 0.0 {
-        let add_p = life_cost * p.base(ModKey::LifeCostDamagePct, skill_ctx).max(0.0) / 100.0;
-        base_min[0] += add_p;
-        base_max[0] += add_p;
-        let gain_p =
-            (life_cost / 20.0).floor() * p.inc(ModKey::LifeCostDamagePct, skill_ctx).max(0.0);
-        if gain_p > 0.0 {
-            conv.gain_all_as[0] += gain_p.min(40.0);
-        }
-    }
-    let (lo, hi) = match trace.as_deref_mut() {
-        Some(t) => {
-            t.min.entry = hand.base_min;
-            t.max.entry = hand.base_max;
-            (Some(&mut t.min), Some(&mut t.max))
-        }
-        None => (None, None),
-    };
-    let post_min = hit::apply_conversion_and_gain(base_min, &conv, lo);
-    let post_max = hit::apply_conversion_and_gain(base_max, &conv, hi);
-    let blocked = p.prohibited_damage(skill_ctx);
-
-    let rage_eff = p.mult(ModKey::BuffEffect, TagMask::RAGE);
-    let rage_more = if attack {
-        1.0 + snap.var(ScenarioVar::Rage) * rage_eff / 100.0
-    } else {
-        1.0
-    };
-    let (projectile_inc, projectile_more) = p.projectile_damage(skill_ctx, local.is_none());
-    // A shockwave can inherit Warcry damage without becoming a Warcry.
-    let damage_tags = if local.is_none() {
-        skill_ctx | (build.skill_hit_tags.unwrap_or_default() & TagMask::WARCRY)
-    } else {
-        skill_ctx
-    };
-
-    // A non-hitting poison cloud borrows attack damage without an accuracy check.
-    let guaranteed = !attack || local.is_none() && build.deals_no_hit_damage;
-    let (hit_chance, excess_crit_pct, crit_mult) =
-        p.accuracy_and_crit(build, &hand.lw, skill_ctx, guaranteed);
-    let reroll = !p.flag(FlagId::CannotRerollCrit, skill_ctx);
-    let pre_crit = if p.flag(FlagId::CannotCrit, skill_ctx) {
-        0.0
-    } else if p.flag(FlagId::AlwaysCrit, skill_ctx) {
-        1.0
-    } else {
-        let (bc_add, _, _, bc_ov, ..) = p.agg(ModKey::BaseCritChance, skill_ctx);
-        let base_c = bc_ov.unwrap_or(hand.base_crit_pct) + bc_add + excess_crit_pct;
-        let cw = snap.var(ScenarioVar::CriticalWeaknessStacks);
-        ((base_c * p.mult(ModKey::CritChance, skill_ctx) + cw) / 100.0).clamp(0., 1.)
-    };
-    let loss = if reroll {
-        p.entries(ModKey::RerollCritLoss, skill_ctx)
-            .map(|m| m.val)
-            .reduce(f64::min)
-            .unwrap_or_default()
-    } else {
-        0.
-    };
-    let average = build.scenario.apply_crit_average;
-    let (mut dealt, crit_chance, crit_mult) =
-        hit::DamageTaken::new(pre_crit, crit_mult, loss, average);
-    let crit_factor = hit::crit_factor(average, crit_chance, crit_mult);
-    let mut damaging_hit = [0.; 5];
-    for dt in DamageType::ALL {
-        let i = dt.idx();
-        let fixed = if dt == DamageType::Physical {
-            hand.unscalable_phys
-        } else {
-            0.
-        };
-        if TagMask::damage_ctx(dt) & blocked != TagMask::NONE
-            || post_min[i] <= 0. && post_max[i] <= 0. && fixed <= 0.
-        {
-            continue;
-        }
-        let dt_ctx = skill_ctx | TagMask::damage_ctx(dt);
-        let own_attack = attack
-            && !skill_ctx
-                .intersects(TagMask::TOTEM | TagMask::TRAP | TagMask::MINION | TagMask::TRIGGERED);
-        let luck_frac =
-            if (own_attack && hand.lw.lucky_damage) || p.flag(FlagId::LuckyDamage, dt_ctx) {
-                1.0
-            } else {
-                (p.eval(ModKey::ExtraDamageRollChance, dt_ctx, 0.0) / 100.0).clamp(0.0, 1.0)
-            };
-        let common = p.hit_damage_mult(damage_tags | TagMask::damage_ctx(dt), projectile_inc)
-            * rage_more
-            * skill_base_mult
-            * projectile_more;
-        let min = (post_min[i] * common).max(0.);
-        let max = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(min);
-        let endpoints = hand.lw.min_or_max[i] || p.flag(FlagId::MinOrMaxDamage, dt_ctx);
-        if let Some(t) = trace.as_deref_mut() {
-            t.min.after_scaling[i] = min;
-            t.max.after_scaling[i] = max;
-        }
-        damaging_hit[i] = dealt.draw(dt, min, max, luck_frac, endpoints);
-
-        if local.is_none() && build.deals_no_hit_damage {
-            continue;
-        }
-        dealt.mitigate(p, build, skill_ctx, dt, hand.lw.pen[i], fixed);
-    }
-
-    if let Some(t) = &mut trace {
-        t.pre_crit_roll = damaging_hit;
-    }
-    damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
-    if blocked & TagMask::PHYS == TagMask::NONE {
-        damaging_hit[0] += hand.unscalable_phys;
-        if let Some(t) = trace {
-            t.unscalable_phys = hand.unscalable_phys;
-        }
-    }
-    let local_stun_inc = if attack { hand.lw.stun_buildup_inc } else { 0. };
-    let normal_stun = p.buildup_with_inc(skill_ctx, TagMask::STUN, local_stun_inc);
-    let crit_stun =
-        p.buildup_with_inc(skill_ctx | TagMask::CRITICAL, TagMask::STUN, local_stun_inc);
-    let stun_buildup = (1. - crit_chance) * normal_stun + crit_chance * crit_stun;
-    hit::ResolvedHit {
-        avg_hit: dealt.expected(|v| v.iter().sum()) * hit_chance,
-        dealt,
-        damaging_hit,
-        hit_chance,
-        crit_chance: crit_chance * hit_chance,
-        crit_mult,
-        stun_buildup,
-    }
-}
-
 fn spell_base_weapon(sp: &SpellSpec) -> SettledWeapon {
     let m = [
         sp.base_phys,
@@ -1797,7 +1612,7 @@ pub(super) fn main_skill_can_ignite(
     }
     let check = |hand: &SettledWeapon, hand_ctx: TagMask| {
         let damage = build.hit_context(hand_ctx);
-        let hit = resolve_5elem_hit(build, actors, snap, hand, (damage, 1.0), None, None);
+        let hit = p.resolve_hit(build, hand, damage, 1., None);
         p.hit_can_ignite(damage, &hit)
     };
     if let Some(sp) = &build.spell_base {
@@ -1849,9 +1664,7 @@ fn stage3_hand_hits(
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
         let damage = build.hit_context(ctx);
-        let resolve = |scale, trace| {
-            resolve_5elem_hit(build, actors, snap, w, (damage, mult * scale), None, trace)
-        };
+        let resolve = |scale, trace| p.resolve_hit(build, w, damage, mult * scale, trace);
         let mut stages = trace_hits.then(HitStageTrace::default);
         let hit = resolve(1., stages.as_mut());
         // Armour mitigates each smaller hit separately.
