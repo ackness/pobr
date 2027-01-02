@@ -79,7 +79,7 @@ impl Grant {
 
 pub(in crate::calc) fn apply(
     buffs: &[BuffInput],
-    reports: &mut BTreeMap<String, BTreeMap<String, f64>>,
+    reports: &mut crate::calc::BuffStats,
     mods: &ModStore,
     snap: &mut StatSnapshot,
     ctx: T,

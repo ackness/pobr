@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::StatSlot;
-use crate::calc::{ModView, ResolvedBuild, StatSnapshot, Survival};
+use crate::calc::{ModView, ResolvedBuild, Survival};
 use crate::rules::{
     BindingRegistry, ConditionKey, EffectOp, ModKey as K, PluginId as P, ScenarioVar as V, StageId,
     TagMask as T,
@@ -408,11 +408,11 @@ impl SkillUse {
         build: &crate::BuildSpec,
         resolved: &ResolvedBuild,
         p: ModView<'_>,
-        s: &StatSnapshot,
         ctx: T,
         ward_cost: Option<f64>,
         survival: &Survival,
     ) -> Self {
+        let s = p.snap;
         let types = &build.active_skill_types;
         let ailment_threshold = build.scenario.enemy_ailment_threshold;
         let params = &resolved.active_skill_stats;

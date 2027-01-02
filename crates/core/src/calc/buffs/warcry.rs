@@ -61,7 +61,7 @@ impl Warcry {
 
 pub(in crate::calc) fn empower(
     buffs: &[BuffInput],
-    reports: &mut BTreeMap<String, BTreeMap<String, f64>>,
+    reports: &mut crate::calc::BuffStats,
     mods: &ModStore,
     snap: &mut StatSnapshot,
     ctx: T,

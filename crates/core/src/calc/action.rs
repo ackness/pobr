@@ -1,12 +1,14 @@
 //! One use of a direct attack in the selected scenario. No rotation is implied.
+mod prepare;
+
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use super::{
-    ActorInputs, ConditionKey, DualWieldMode, FlagId, FlaskReport, HandHits, PipelineCtx, Rates,
-    ResolvedBuild, SkillUse, StatSnapshot, Survival, TagMask, TargetSel, settle_pre_hit_state,
-    skill::Cooldown, stage3_hand_hits, stage4_rates,
+    ActorInputs, BuffStats, ConditionKey, DualWieldMode, FlagId, FlaskReport, HandHits, ModView,
+    PipelineCtx, Rates, ResolvedBuild, SkillUse, StatSnapshot, Survival, TagMask, TargetSel,
+    buffs::BuffInput, skill::Cooldown, stage3_hand_hits, stage4_rates,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -33,7 +35,7 @@ pub struct BarrageComparison {
     pub recharge_per_second: f64,
 }
 
-pub(super) enum ActionMode {
+enum ActionMode {
     Selected,
     Trace,
     WithoutBarrage,
@@ -43,6 +45,7 @@ pub(super) struct ActionPass<'a> {
     pub pctx: PipelineCtx<'a>,
     pub actors: &'a ActorInputs,
     pub survival: &'a Survival,
+    pub buffs: &'a [BuffInput],
 }
 
 pub(super) struct PlayerAction {
@@ -54,7 +57,55 @@ pub(super) struct PlayerAction {
 }
 
 impl ActionPass<'_> {
-    pub(super) fn run(
+    pub(super) fn evaluate(
+        &self,
+        resolved: &mut ResolvedBuild,
+        snap: &mut StatSnapshot,
+        flasks: &mut [FlaskReport],
+        skill_use: &mut BTreeMap<String, f64>,
+        buff_stats: &mut BuffStats,
+        trace_hits: bool,
+    ) -> (PlayerAction, Option<BarrageComparison>) {
+        // Compare the same socketed setup before Barrage empowers this use. The
+        // other sources of EmpoweredAttack and the selected scenario stay intact.
+        let build = self.pctx.build;
+        let ordinary = if trace_hits
+            && self.pctx.barrageable()
+            && self.buffs.iter().filter(|b| b.is_barrage()).count() == 1
+            && build.can_hit()
+            && build.hit_rate_override.is_none()
+            && !snap.inhibited
+        {
+            let mut plain = snap.clone();
+            let mut alternate = resolved.clone();
+            let action = self.run(
+                &mut alternate,
+                &mut plain,
+                &mut flasks.to_vec(),
+                &mut skill_use.clone(),
+                ActionMode::WithoutBarrage,
+            );
+            action.sample(&plain, &alternate)
+        } else {
+            None
+        };
+        let action = self.run(
+            resolved,
+            snap,
+            flasks,
+            skill_use,
+            if trace_hits {
+                ActionMode::Trace
+            } else {
+                ActionMode::Selected
+            },
+        );
+        let player = self.actors.mods.view(TargetSel::Player, snap);
+        let comparison = action.settle_timing(player, resolved, self.buffs, buff_stats, ordinary);
+        (action, comparison)
+    }
+
+    fn run(
         &self,
         resolved: &mut ResolvedBuild,
         snap: &mut StatSnapshot,
@@ -64,10 +115,8 @@ impl ActionPass<'_> {
     ) -> PlayerAction {
         let Self { pctx, actors, .. } = *self;
         let build = pctx.build;
-        let rage_left = settle_pre_hit_state(
-            pctx,
+        let rage_left = self.prepare(
             resolved,
-            actors,
             snap,
             flasks,
             skill_use,
@@ -78,7 +127,6 @@ impl ActionPass<'_> {
             build,
             resolved,
             actors.mods.view(TargetSel::Player, snap),
-            snap,
             pctx.skill_tags(),
             skill_use.get("ward_cost").copied(),
             self.survival,
@@ -129,11 +177,30 @@ impl ActionPass<'_> {
 }
 
 impl PlayerAction {
-    pub(super) fn sample(
+    fn settle_timing(
         &self,
-        snap: &StatSnapshot,
+        player: ModView<'_>,
         resolved: &ResolvedBuild,
-    ) -> Option<AttackSample> {
+        buffs: &[BuffInput],
+        buff_stats: &mut BuffStats,
+        ordinary: Option<AttackSample>,
+    ) -> Option<BarrageComparison> {
+        let mut barrage_comparison = None;
+        for buff in buffs {
+            let row = buff_stats.get_mut(&buff.id).expect("settled buff");
+            let cooldown = buff.timing(player, self.rates.empowered_attack_ms, row);
+            if let Some(without) = ordinary
+                && buff.is_barrage()
+                && player.inhibited_life_cost(row).is_none()
+            {
+                barrage_comparison =
+                    self.barrage(player.snap, resolved, without, &buff.id, cooldown);
+            }
+        }
+        barrage_comparison
+    }
+
+    fn sample(&self, snap: &StatSnapshot, resolved: &ResolvedBuild) -> Option<AttackSample> {
         let hits = &self.hits;
         // A periodic pulse, a channel or an external trigger does not give a
         // known number of hits per direct attack. Never multiply by volley size.
@@ -170,7 +237,7 @@ impl PlayerAction {
             })
     }
 
-    pub(super) fn barrage(
+    fn barrage(
         &self,
         snap: &StatSnapshot,
         resolved: &ResolvedBuild,

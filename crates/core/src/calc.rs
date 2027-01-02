@@ -16,7 +16,7 @@ pub use spirit::{
     ReservationResource, ReservationWaiver, SpiritBudget, SpiritCost, SpiritStatus,
 };
 mod action;
-use action::{ActionMode, ActionPass, PlayerAction};
+use action::{ActionPass, PlayerAction};
 pub use action::{AttackSample, BarrageComparison};
 mod actors;
 mod ailments;
@@ -932,6 +932,8 @@ pub(crate) struct AilmentsDot {
 pub(crate) use minions::MinionSummary;
 pub(crate) use survival::Survival;
 
+type BuffStats = BTreeMap<String, BTreeMap<String, f64>>;
+
 #[derive(Debug, Clone)]
 pub(crate) struct StageOutputs {
     pub reservation_owner: Option<crate::resolve::reservation::ReservationOwner>,
@@ -939,7 +941,7 @@ pub(crate) struct StageOutputs {
     pub skill_use: BTreeMap<String, f64>,
     pub resolved: ResolvedBuild,
     pub flasks: Vec<FlaskReport>,
-    pub buff_stats: BTreeMap<String, BTreeMap<String, f64>>,
+    pub buff_stats: BuffStats,
     pub actors: ActorInputs,
     pub snapshot: StatSnapshot,
     pub hits: HandHits,
@@ -1121,194 +1123,6 @@ fn settle_post_survival_bonuses(
             skill_use.insert(name.into(), v);
         },
     );
-}
-
-fn settle_combo_spent(
-    actors: &ActorInputs,
-    snap: &mut StatSnapshot,
-    ctx: TagMask,
-    skill_use: &mut BTreeMap<String, f64>,
-) {
-    if !ctx.matches(TagMask::COMBO, TagMask::NONE) {
-        return;
-    }
-    let p = actors.mods.view(TargetSel::Player, snap);
-    let cost = p.base(ModKey::UseThreshold, TagMask::COMBO);
-    let cap = p.base(ModKey::ComboLimit, TagMask::COMBO);
-    // A successful finisher always pays its requirement. Variable spenders
-    // reset only the Combo actually available, up to their own maximum.
-    let spent = if cost > 0. {
-        cost
-    } else {
-        snap.var(ScenarioVar::Combo).floor().clamp(0., cap)
-    };
-    snap.vars.insert(ScenarioVar::Combo, spent);
-    if cost > 0. || cap > 0. {
-        skill_use.insert("combo_consumed".into(), spent);
-    }
-}
-
-fn barrageable(build: &BuildSpec, ctx: TagMask) -> bool {
-    let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
-    has("Barrageable")
-        && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
-        && (ctx.matches(TagMask::BOW, TagMask::NONE) || (has("Spear") && has("Projectile")))
-}
-
-fn settle_barrage_and_ash(
-    build: &BuildSpec,
-    actors: &ActorInputs,
-    snap: &mut StatSnapshot,
-    ctx: TagMask,
-    apply_barrage: bool,
-) {
-    snap.barrage_repeats = if apply_barrage && barrageable(build, ctx) {
-        let p = actors.mods.view(TargetSel::Player, snap);
-        (p.base(ModKey::BarrageRepeats, ctx) + snap.barrage_repeats).max(0.)
-    } else {
-        0.
-    };
-    let all_exerted = ctx.matches(TagMask::ATTACK, TagMask::NONE)
-        && actors
-            .mods
-            .view(TargetSel::Player, snap)
-            .flag(FlagId::AllAttacksExerted, TagMask::NONE);
-    if snap.barrage_repeats > 0. || all_exerted {
-        snap.conditions.insert(ConditionKey::EmpoweredAttack);
-    }
-    if build.can_hit()
-        && !snap.inhibited
-        && let Some(duration) = actors.mods.view(TargetSel::Player, snap).ash_duration(ctx)
-        && snap.after_hit(duration)
-    {
-        snap.conditions.insert(ConditionKey::EnemyCoveredInAsh);
-    }
-}
-
-fn settle_impact(
-    build: &BuildSpec,
-    actors: &ActorInputs,
-    snap: &StatSnapshot,
-    ctx: TagMask,
-    skill_use: &mut BTreeMap<String, f64>,
-    gate: &mut CoverageGate,
-) -> projectiles::Impact {
-    let player = actors.mods.view(TargetSel::Player, snap);
-    let hands = actors.attack_hands();
-    let has_local_chain = build.spell_base.is_none()
-        && build.attack_base.is_none()
-        && ctx.matches(TagMask::ATTACK | TagMask::PROJECTILE, TagMask::NONE)
-        && hands.iter().any(|w| w.lw.attack_chain_chance != 0.);
-    if !has_local_chain {
-        return player.impact(ctx, &build.scenario, skill_use, gate);
-    }
-    let mut primary = None;
-    let mut impossible = false;
-    for w in hands {
-        let hand_ctx = build_skill_ctx(build, Some(w.slot));
-        let mut row = BTreeMap::new();
-        let mut hand_gate = CoverageGate::default();
-        let impact = player
-            .with_local_chain_chance(w.lw.attack_chain_chance)
-            .impact(hand_ctx, &build.scenario, &mut row, &mut hand_gate);
-        impossible |= !hand_gate.unsupported.is_empty();
-        if w.slot == SlotKind::WeaponOff && hands.len() > 1 {
-            if let Some(chain) = row.get("chain_chance_pct").copied() {
-                skill_use.insert("off_hand_chain_chance_pct".into(), chain);
-            }
-        } else {
-            skill_use.extend(row);
-            primary = Some(impact);
-        }
-    }
-    if impossible {
-        gate.unsupported
-            .log0("scenario", "projectile", "impossible_projectile_path");
-    }
-    primary.unwrap_or_default()
-}
-
-fn settle_pre_hit_state(
-    pctx: PipelineCtx<'_>,
-    resolved: &mut ResolvedBuild,
-    actors: &ActorInputs,
-    snap: &mut StatSnapshot,
-    flasks: &mut [FlaskReport],
-    skill_use: &mut BTreeMap<String, f64>,
-    apply_barrage: bool,
-) -> Option<f64> {
-    let (build, ctx) = (pctx.build, pctx.ctx);
-    if let Some(Action::Flame(_)) = resolved.action {
-        let n = snap.var(ScenarioVar::SacrificialFlames);
-        snap.vars.insert(ScenarioVar::SacrificialFlames, n + 1.);
-    }
-    settle_combo_spent(actors, snap, ctx, skill_use);
-    snap.consume_charges(
-        &actors.mods,
-        ctx,
-        &build.active_skill_types,
-        resolved,
-        skill_use,
-    );
-    snap.settle_boosts(pctx, actors, skill_use);
-    settle_barrage_and_ash(build, actors, snap, ctx, apply_barrage);
-
-    let player = actors.mods.view(TargetSel::Player, snap);
-    player.event_rewards(pctx, skill_use);
-    if let Some((id, _)) = &build.skill_level {
-        player.kill_charges(id, flasks, skill_use);
-    }
-    snap.impact = settle_impact(
-        build,
-        actors,
-        snap,
-        ctx,
-        skill_use,
-        &mut resolved.coverage_gate,
-    );
-
-    let stage_limit = match resolved.action {
-        Some(Action::StagedProjectile([base, per, _])) => {
-            // Only deterministic projectile modifiers change a known stage ceiling.
-            let p = actors.mods.view(TargetSel::Player, snap);
-            Some(
-                (p.eval(ModKey::ExtraProjectiles, ctx, base / per) * per)
-                    .floor()
-                    .max(0.),
-            )
-        }
-        Some(Action::Flameblast([max_stages, _])) => Some(max_stages),
-        _ => None,
-    };
-    if let Some(limit) = stage_limit {
-        skill_use.insert("channel_stage_limit".into(), limit);
-        if let Some(count) = snap.count(ScenarioVar::ChannelStages) {
-            let stages = count.min(limit);
-            snap.vars.insert(ScenarioVar::ChannelStages, stages);
-            skill_use.insert("channel_stages".into(), stages);
-        }
-    }
-    let rage_left = snap.check_requirements(&actors.mods);
-    let player = actors.mods.view(TargetSel::Player, snap);
-    if let Some(limit) = resolved.limit
-        && ctx.matches(TagMask::SLAM | TagMask::FISSURE, TagMask::NONE)
-        && let Some(&raw) = snap.vars.get(&ScenarioVar::EarthenPillars)
-    {
-        let max_pillars = player.skill_limit(pctx.skill_tags(), limit);
-        snap.vars.insert(
-            ScenarioVar::EarthenPillars,
-            raw.floor().clamp(0., max_pillars),
-        );
-    }
-    let player = actors.mods.view(TargetSel::Player, snap);
-    let det_base = player.base(ModKey::DetonationTime, ctx);
-    if det_base > 0. {
-        snap.detonation_time = det_base * player.mult(ModKey::DetonationTime, ctx);
-        if snap.detonation_time > 0. {
-            skill_use.insert("detonation_time_seconds".into(), snap.detonation_time);
-        }
-    }
-    rage_left
 }
 
 fn compute_melee_range(
@@ -1519,52 +1333,18 @@ pub(crate) fn evaluate_pipeline(
         pctx,
         actors: &actors,
         survival: &survival,
+        buffs: &buffs,
     };
-    // Compare the same socketed setup before Barrage empowers this use. The
-    // other sources of EmpoweredAttack and the selected scenario stay intact.
-    let ordinary = (trace_hits
-        && barrageable(build, ctx)
-        && buffs.iter().filter(|b| b.is_barrage()).count() == 1
-        && build.can_hit()
-        && build.hit_rate_override.is_none()
-        && !snap.inhibited)
-        .then(|| {
-            let mut plain = snap.clone();
-            let mut alternate = resolved.clone();
-            let action = pass.run(
-                &mut alternate,
-                &mut plain,
-                &mut flasks.clone(),
-                &mut skill_use.clone(),
-                ActionMode::WithoutBarrage,
-            );
-            action.sample(&plain, &alternate)
-        })
-        .flatten();
-    let action = pass.run(
+    let (action, barrage_comparison) = pass.evaluate(
         &mut resolved,
         &mut snap,
         &mut flasks,
         &mut skill_use,
-        if trace_hits {
-            ActionMode::Trace
-        } else {
-            ActionMode::Selected
-        },
+        &mut buff_stats,
+        trace_hits,
     );
     let player = actors.mods.view(TargetSel::Player, &snap);
     let hands_per_use = action.hands_per_use;
-    let mut barrage_comparison = None;
-    for buff in &buffs {
-        let row = buff_stats.get_mut(&buff.id).expect("settled buff");
-        let cooldown = buff.timing(player, action.rates.empowered_attack_ms, row);
-        if let Some(without) = ordinary
-            && buff.is_barrage()
-            && player.inhibited_life_cost(row).is_none()
-        {
-            barrage_comparison = action.barrage(&snap, &resolved, without, &buff.id, cooldown);
-        }
-    }
     let PlayerAction {
         hits,
         rates,
