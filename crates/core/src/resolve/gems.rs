@@ -494,8 +494,7 @@ pub(super) fn granted_child_claims(
     pack: &GamePack,
     b: &BuildSpec,
     all_sets: &[&Skill],
-    (pm, pc): (&[bool], &[bool]),
-    (mm, mc): (&[bool], &[bool]),
+    claimed: Vec<bool>,
 ) -> (Vec<bool>, Vec<bool>) {
     if all_sets.is_empty() {
         return (Vec::new(), Vec::new());
@@ -504,9 +503,6 @@ pub(super) fn granted_child_claims(
         .selected_skill_id()
         .and_then(|id| pack.primary_skill_set(id))
         .filter(|s| !s.is_support);
-    let claimed = (0..all_sets.len())
-        .map(|i| (pm[i] || mm[i]) && !pc[i] && !mc[i])
-        .collect();
     walk_grants(
         pack,
         all_sets,
