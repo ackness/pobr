@@ -28,11 +28,7 @@ impl SkillGroup {
         pack: &GamePack,
         bases: &[(crate::SlotKind, String)],
     ) -> bool {
-        if !self
-            .source
-            .as_deref()
-            .is_some_and(|s| s.starts_with("Item:"))
-        {
+        if !self.granted_by_item() {
             return false;
         }
         let Some(owner) = self.enabled(false).next() else {
