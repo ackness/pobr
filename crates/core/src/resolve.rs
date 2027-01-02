@@ -270,6 +270,10 @@ pub(crate) fn has_unresolved_pack_refs(build: &BuildSpec) -> bool {
         || !build.buff_group_actives.is_empty()
         || !build.duplicate_buff_groups.is_empty()
         || !build.life_reserved_groups.is_empty()
+        || build
+            .reservation_groups
+            .as_ref()
+            .is_some_and(|g| !g.is_empty())
         || build.active_minion.is_some()
         || build.scenario.enemy_level.is_some()
 }
@@ -865,7 +869,9 @@ pub(crate) struct SkillInputs {
     pub buffs: Vec<BuffInput>,
     pub aura_eff: f64,
     pub tactician_buff: Option<String>,
-    pub reservations: Vec<Option<reservation::LifeReservation>>,
+    pub reservations: Vec<reservation::ReservationGroup>,
+    pub reservation_owner: Option<reservation::ReservationOwner>,
+    pub unknown_equipment_spirit: bool,
     pub other_companions: usize,
     pub active_companion: Option<(f64, f64)>,
     pub is_detonation_hit: bool,
@@ -1025,6 +1031,27 @@ pub(crate) fn resolve_build_with_pack(
         }
         ctx.out.active_skill_types = shot.unwrap_or(set).skill_types.clone();
         ctx.out.active_minion_skill_types = set.minion_skill_types.clone();
+        if ctx.out.skill_executor.is_some()
+            && let Some(host) = ctx.out.linked_group_actives.first()
+            && let Some(target) =
+                pack.primary_skill_set(ctx.out.skill_parent.as_ref().unwrap_or(&eid))
+            && let Some(link) = gems::embedded_rule(pack, host, target)
+        {
+            if link.accepts(target) {
+                ctx.out
+                    .active_skill_types
+                    .extend_from_slice(&link.rule.added_skill_types);
+            } else {
+                // A rejected socket does not turn its child into a player action.
+                let reason = if ctx.out.proxy_skill() {
+                    "invalid_proxy_skill"
+                } else {
+                    "invalid_trigger_group"
+                };
+                ctx.unsup.log0(host, &target.effect_id, reason);
+                ctx.out.deals_no_damage = true;
+            }
+        }
         if set
             .implicit_stats
             .iter()
@@ -1063,33 +1090,27 @@ pub(crate) fn resolve_build_with_pack(
         ctx.out.active_minion_skill_types = m.skill_types.clone();
     }
     let mut global_supports = BTreeMap::new();
-    let gems = ctx.resolve_linked_supports(&mut global_supports);
-    // Resolve `use{Power,Frenzy,Endurance}Charges` flags to actual max charge counts
-    // (3 + max_*_charges from passives/items) before Eviscerate/Barrage consume them.
-    for (ci, (stat, var)) in [
-        "max_power_charges",
-        "max_frenzy_charges",
-        "max_endurance_charges",
-    ]
-    .into_iter()
-    .zip(crate::rules::ScenarioVar::CHARGES)
-    .enumerate()
-    {
-        if ctx.out.use_max_charges[ci] {
-            let bonus = packet_sum(&ctx.out.packets, stat);
-            ctx.out.scenario.vars.insert(var, (3.0 + bonus).max(0.0));
-        }
+    // A flat list is only an input for legacy builds. Buff link validation
+    // and quality checks must see the same owners as the reservation pass.
+    if let Some(groups) = &ctx.out.reservation_groups {
+        ctx.out.life_reserved_groups = groups
+            .iter()
+            .filter(|g| g.active_in_projection(ctx.out.reservation_sets))
+            .filter_map(|g| g.life_reservation(pack))
+            .collect();
     }
+    let gems = ctx.resolve_linked_supports(&mut global_supports);
     ctx.out.life_reservations.clear();
-    let reservations = ctx
-        .out
-        .life_reserved_groups
-        .iter()
-        .map(|group| ctx.life_reservation(group, gems.for_group(&group.0)))
-        .collect();
+    let reservations = ctx.reservations(&gems);
     let mut is_detonation_hit = false;
     if let Some((eid, lv)) = ctx.out.skill_level.clone() {
         is_detonation_hit = ctx.resolve_skill_level(&eid, lv, gems.active, shot);
+        // Preserve resolved utility such as exposure. The proxy has its own
+        // damage and action timing, and its payer may depend on the host.
+        if ctx.out.proxy_skill() {
+            ctx.out.deals_no_damage = true;
+            ctx.out.skill_costs = None;
+        }
     } else {
         for (v, k, r) in [
             (
@@ -1162,6 +1183,13 @@ pub(crate) fn resolve_build_with_pack(
         aura_eff,
         tactician_buff,
         reservations,
+        reservation_owner: ctx.selected_reserver(),
+        unknown_equipment_spirit: ctx.unsup.iter().any(|e| {
+            matches!(
+                e.reason.as_str(),
+                "missing_sceptre_spirit" | "invalid_sceptre_spirit"
+            )
+        }),
         other_companions,
         active_companion,
         is_detonation_hit,
@@ -1344,17 +1372,19 @@ fn projected_grant<'a>(
 fn grant_rpn_links(
     set: &crate::SkillStatSetRecord,
     sets: &[&crate::SkillStatSetRecord],
+    delivery: gems::Delivery<'_>,
 ) -> Vec<bool> {
     let n = sets.len();
-    let (pm, pc) = if set.skill_types.is_empty() {
+    let types = delivery.types(set);
+    let (pm, pc) = if types.is_empty() {
         (vec![false; n], vec![false; n])
     } else {
-        eval_actor_rpn(&set.skill_types, sets, false)
+        eval_actor_rpn(&types, sets, false)
     };
     if set.minion_skill_types.is_empty() {
         return pm;
     }
-    let minion_types = minion_rpn_types(&set.skill_types, &set.minion_skill_types);
+    let minion_types = minion_rpn_types(&types, &set.minion_skill_types);
     let (mm, mc) = eval_actor_rpn(&minion_types, sets, true);
     (0..n)
         .map(|i| (pm[i] || mm[i]) && !pc[i] && !mc[i])
@@ -1391,6 +1421,7 @@ fn damaging_grant_links<'a>(
     sets: &[&'a crate::SkillStatSetRecord],
     initial_claimed: &[bool],
     selected_grant: Option<&str>,
+    delivery: gems::Delivery<'_>,
 ) -> Vec<Vec<bool>> {
     if sets.is_empty() {
         return Vec::new();
@@ -1425,7 +1456,7 @@ fn damaging_grant_links<'a>(
             break;
         };
         head += 1;
-        let links = grant_rpn_links(grant, sets);
+        let links = grant_rpn_links(grant, sets, delivery);
         for (dst, &ok) in claimed.iter_mut().zip(&links) {
             *dst |= ok;
         }
@@ -3346,6 +3377,7 @@ impl<'a> ResolveCtx<'a> {
             .filter(|_| out.skill_parent.is_none())
             .and_then(|g| g.resolve(pack, out.skill_level.as_ref()?));
         let host = if let Some((owner, link, energy)) = trigger {
+            out.skill_executor = Some(crate::SkillExecutor::Trigger);
             out.trigger_energy = Some(energy);
             out.active_skill_types
                 .extend_from_slice(&link.added_skill_types);
@@ -3648,32 +3680,45 @@ impl<'a> ResolveCtx<'a> {
             .map(|a| a.host)
             .or(meta_host)
             .map(|h| eval_actor_rpn(&h.skill_types, &sets, false).0);
-        let (mut eligible, _) = eval_actor_rpn(&buff.skill_types, &sets, false);
+        let delivery = if sets.is_empty() {
+            gems::Delivery::default()
+        } else if let Some(delivery) = gems::Delivery::for_buff(pack, self.out, owner) {
+            delivery
+        } else {
+            self.unsup
+                .log0("buff_support", bf, "ambiguous_skill_executor");
+            return BuffBonus {
+                herald_mult: 1.,
+                ..Default::default()
+            };
+        };
+        let buff_types = delivery.types(buff);
+        let (mut eligible, _) = eval_actor_rpn(&buff_types, &sets, false);
         let minion = buff.pack_member.is_some();
         let granted_mark = owner.effect_id != buff.effect_id && buff.supported_mark();
         if minion || owner.effect_id != buff.effect_id && !granted_mark {
-            let minion_types;
             let types = if minion {
-                minion_types = minion_rpn_types(&buff.skill_types, &buff.minion_skill_types);
-                &minion_types
+                std::borrow::Cow::Owned(minion_rpn_types(&buff_types, &buff.minion_skill_types))
             } else {
-                &owner.skill_types
+                delivery.types(owner)
             };
-            let (other, _) = eval_actor_rpn(types, &sets, minion);
+            let (other, _) = eval_actor_rpn(&types, &sets, minion);
             for (active, child) in eligible.iter_mut().zip(other) {
                 *active |= child;
             }
         }
         let count = eligible.iter().filter(|&&ok| ok).count();
         let child = projected_grant(pack, buff);
-        let child_links = child.map_or_default(|s| eval_actor_rpn(&s.skill_types, &sets, false).0);
+        let child_links =
+            child.map_or_default(|s| eval_actor_rpn(&delivery.types(s), &sets, false).0);
         let selected_grant = self
             .out
             .skill_level
             .as_ref()
             .filter(|_| self.out.skill_parent.as_deref() == Some(bf))
             .map(|(id, _)| id.as_str());
-        let damaging_grants = damaging_grant_links(pack, buff, &sets, &eligible, selected_grant);
+        let damaging_grants =
+            damaging_grant_links(pack, buff, &sets, &eligible, selected_grant, delivery);
         let buff_part_damages = has_damaging_part(pack, buff);
         let child_part_damages = child.is_some_and(|c| has_damaging_part(pack, c));
         let lv_rec = self
@@ -3738,6 +3783,16 @@ impl<'a> ResolveCtx<'a> {
             }
             let sup = set.effect_id.as_str();
             let instance = format!("buff_support:{bf}:{sup}");
+            if delivery != gems::Delivery::default()
+                && !eligible
+                && !child_links.get(i).copied().unwrap_or(false)
+                && !damaging_grants.iter().any(|claims| claims[i])
+                && !host.as_ref().is_some_and(|ok| ok[i])
+                && !charged_ok.get(i).copied().unwrap_or(false)
+            {
+                self.unsup.log0(instance, sup, "inapplicable_support");
+                continue;
+            }
             let level = pack.skill_level_slice(sup, 0).first();
             let mut slots = collect_skill_slots(set, level);
             if slots.is_empty() {

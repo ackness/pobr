@@ -255,20 +255,170 @@ export interface FlaskReport {
 
 export type ScenarioSource = "explicit" | "derived" | "assumed" | "missing";
 
-/** Successful player hit, ordered physical, fire, cold, lightning, chaos. */
+/** Physical, fire, cold, lightning, chaos, in that order. */
+export type HitDamage = [number, number, number, number, number];
+
+export interface HitStageBound {
+  entry: HitDamage;
+  after_flat: HitDamage;
+  after_skill_conversion: HitDamage;
+  after_global_conversion: HitDamage;
+  /** Inherent extra damage after global conversion, excluding the converted base. */
+  inherent_gains: HitDamage;
+  /** Extra damage from the converted base, excluding inherent gains. */
+  global_gains: HitDamage;
+  after_all_gains: HitDamage;
+  after_scaling: HitDamage;
+}
+
+export interface HitStageTrace {
+  min: HitStageBound;
+  max: HitStageBound;
+  /** Expected roll including luck and endpoint selection, before critical scaling. */
+  pre_crit_roll: HitDamage;
+  unscalable_phys: number;
+}
+
 export interface HitBreakdown {
   slot: SlotKind;
-  before_mitigation: [number, number, number, number, number];
-  after_mitigation: [number, number, number, number, number];
+  /** Primary hit only. Omitted on older reports or if any stage is non-finite. */
+  first_hit_stages?: HitStageTrace;
+  before_mitigation: HitDamage;
+  after_mitigation: HitDamage;
   hit_chance: number;
   /** Includes misses, before repeats. */
   average_hit: number;
   sequence_damage: number;
 }
 
+/** One direct attack under the selected conditions, excluding damage over time. */
+export interface AttackSample {
+  empowered: boolean;
+  first_hit: number;
+  expected_repeats: number;
+  damage_per_use: number;
+  uses_per_second: number;
+}
+
+export interface BarrageComparison {
+  /** Activation time and upfront costs are in buff_stats[buff_id]. */
+  buff_id: string;
+  without_barrage: AttackSample;
+  with_barrage: AttackSample;
+  stored_uses: number;
+  cooldown_seconds?: number;
+  /** Single-use recharge after server tick rounding, independent of stored uses. */
+  recharge_per_second: number;
+}
+
+export type SpiritStatus = "within_budget" | "over_budget" | "unknown";
+
+export type SkillExecutor = "trigger" | "clone" | "companion";
+
+export interface WeaponSetSelection {
+  saved: 1 | 2 | 3;
+  effective: 1 | 2 | 3;
+}
+
+export type ReservationIssue = { group_id: string; skill_id: string } & (
+  | { reason: "missing_group" | "ambiguous_group" | "too_many_gems" | "unknown_owner" |
+      "missing_level" | "missing_count" | "missing_monster" | "unknown_monster" |
+      "unknown_monster_cost" | "invalid_conversion" | "invalid_modifier" }
+  | { reason: "invalid_gem" | "duplicate_link" | "inapplicable_support" | "inapplicable_skill"; link_id: string }
+  | { reason: "conflicting_support"; link_id: string; other_id: string }
+);
+
+export type ReservationLink = { skill_id: string; added_spirit: number } & (
+  | { kind: "active"; executor?: SkillExecutor }
+  | { kind: "support"; owner_eligible: boolean; claims: string[]; multiplier: number; life_percent_per_spirit: number }
+);
+
+/** The player pays the group cost once, even when several effects claim a link. */
+export interface ReservationBreakdown {
+  group_id: string;
+  skill_id: string;
+  resource: "spirit" | "life";
+  level: number;
+  quality: number;
+  count: number;
+  paid_count: number;
+  base_spirit: number;
+  added_spirit: number;
+  base_percent: number;
+  support_multiplier: number;
+  amount_multiplier: number;
+  efficiency_multiplier: number;
+  life_percent_per_spirit: number;
+  unrounded_per_paid: number;
+  unrounded_per_free: number;
+  fixed: number;
+  unrounded_percent: number;
+  percent: number;
+  all_weapon_sets: boolean;
+  sets?: [boolean, boolean, boolean];
+  waiver?: "item" | "passive";
+  monster?: string;
+  monster_name?: string;
+  links: ReservationLink[];
+}
+
+export interface SpiritBudget {
+  weapon_sets?: WeaponSetSelection;
+  /** A lower bound, even if a different group has an unknown price. */
+  known_reserved?: number;
+  known_fixed?: number;
+  known_percent?: number;
+  percent_cost?: number;
+  minimum_shortfall?: number;
+  issues?: ReservationIssue[];
+  /** Only present on detailed evaluations. Includes waived and Life-converted costs. */
+  breakdown?: ReservationBreakdown[];
+  status: SpiritStatus;
+  total: number | null;
+  reserved: number | null;
+  remaining: number | null;
+  /** Fixed points and optional percent of the total pool. Percentages round together. */
+  groups: Array<{ group_id: string; skill_id: string; count: number; spirit: number; percent?: number }>;
+  unknown_groups: string[];
+}
+
+export interface ScenarioRequirement {
+  field: string;
+  sources: UnsupportedEntry[];
+  /** Only metrics explicitly blocked by this field. Other changes require a second evaluation. */
+  blocked: MetricId[];
+}
+
+/** Group the engine's evidence without inferring numeric dependencies from stat names. */
+export function scenarioRequirements(report: Pick<EvalReport, "coverage_gate" | "unavailable_metrics">) {
+  const groups = new Map<string, ScenarioRequirement>();
+  const prefix = "missing_scenario_input:";
+  function group(reason: string) {
+    if (!reason.startsWith(prefix) || reason.length === prefix.length) return;
+    const field = reason.slice(prefix.length);
+    let entry = groups.get(field);
+    if (!entry) {
+      entry = { field, sources: [], blocked: [] };
+      groups.set(field, entry);
+    }
+    return entry;
+  }
+  for (const source of report.coverage_gate.unsupported) group(source.reason)?.sources.push(source);
+  for (const [id, reason] of Object.entries(report.unavailable_metrics ?? {})) {
+    if (reason) group(reason)?.blocked.push(id as MetricId);
+  }
+  return [...groups.values()];
+}
+
 export interface EvalReport {
+  /** Absent when the build has no active group projection. */
+  spirit_budget?: SpiritBudget;
   /** These numeric cells are compatibility placeholders. */
   unavailable_metrics?: Partial<Record<MetricId, string>>;
+  /** Hosted action context. Check coverage for invalid links. */
+  skill_executor?: SkillExecutor;
+  /** Optional reserving socket when the selected action has a separate owner. */
+  reservation_owner?: string;
   trigger_status?: "observed" | "scheduled" | "energy" | "missing" | "inhibited" | "insufficient_capacity" | "invalid_group";
   scenario_sources?: Record<string, ScenarioSource>;
   condition_sources?: Record<string, ScenarioSource>;
@@ -288,6 +438,7 @@ export interface EvalReport {
   source_stats?: Record<string, SourceSlot[]>;
   source_routes?: Record<string, SourceRoute[]>;
   hit_breakdown?: HitBreakdown[];
+  barrage_comparison?: BarrageComparison;
   active_skill_stats: Record<string, [number, string]>;
   trigger_rates: Record<string, number>;
 }
@@ -344,6 +495,7 @@ export type TreeResult =
     };
 
 export interface RankedCandidate {
+  spirit_status?: SpiritStatus;
   id: string;
   before: number;
   after: number;
@@ -355,6 +507,7 @@ export interface RankedCandidate {
 }
 
 export interface CandidatePlanReport {
+  baseline_spirit_status?: SpiritStatus;
   metric: MetricId;
   baseline: number;
   baseline_complete: boolean;
@@ -383,6 +536,7 @@ export interface ImportSummary {
 }
 
 export interface ParsedGemMeta {
+  count?: number;
   skillId: string;
   corrupted?: boolean;
   gemId?: string;
@@ -437,7 +591,8 @@ export interface WhatIfReport {
   coverage_gate: CoverageGate;
 }
 
-export type CatalogKind = "skills" | "supports" | "passives" | "bases";
+export const CATALOG_KINDS = ["skills", "supports", "passives", "bases", "monsters"] as const;
+export type CatalogKind = typeof CATALOG_KINDS[number];
 
 export interface CatalogQuery {
   kind?: CatalogKind;
@@ -458,9 +613,11 @@ export interface CatalogItem {
   kind: CatalogKind;
   tags?: string[];
   detail:
+    | { kind: "monster" }
     | {
         kind: "skill";
         base_id?: string;
+        base_skill_effect?: string;
         colour?: number;
         allowed?: string[];
         gem_families?: string[];

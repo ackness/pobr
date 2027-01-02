@@ -48,6 +48,7 @@ pub(crate) struct Survival {
     pub chaos_es_absorbed: f64,
     pub chaos_life_taken: f64,
     pub spirit: f64,
+    pub spirit_budget: Option<super::SpiritBudget>,
     pub movement_speed: f64,
     pub es_recharge_delay: f64,
     pub stun_threshold: f64,
@@ -258,7 +259,9 @@ impl IncomingHitModel {
         let hit = self
             .enemy_conv
             .as_ref()
-            .map_or(base, |t| super::hit::apply_conversion_and_gain(base, t))
+            .map_or(base, |t| {
+                super::hit::apply_conversion_and_gain(base, t, None)
+            })
             .map(|amount| amount * self.dealt);
         self.shifts
             .as_ref()
@@ -767,15 +770,14 @@ impl<'a> SurvivalPass<'a> {
         self.snap.max_life = max_life;
         self.out.max_life = max_life;
 
-        let reserved = if self.s.keys.ci {
-            0.
-        } else {
-            self.mods.view(TargetSel::Player, &self.snap).reserved_life(
-                self.build,
-                &skills.reservations,
-                self.gate,
-            )
-        };
+        let mut reservations = super::spirit::Reservations::default();
+        let reserved = reservations.reserved_life(
+            self.mods.view(TargetSel::Player, &self.snap),
+            self.build,
+            self.s.keys.ci,
+            &skills.reservations,
+            self.gate,
+        );
         if reserved >= max_life {
             self.gate.unsupported.log(
                 "reservation",
@@ -822,21 +824,32 @@ impl<'a> SurvivalPass<'a> {
         self.snap.max_mana = max_mana;
         self.out.max_mana = max_mana;
         self.snap.settle_mana(self.gate);
+        // Life and mana thresholds are now known, before charge-dependent actions.
+        self.snap
+            .select_max_charges(self.mods, self.build.use_max_charges);
 
         self.settle_surge_and_archon(&skills.buffs, max_mana);
         self.refresh_uncapped_resists();
 
-        self.out.spirit = if self.player().flag(F::SpiritDoesNotExist, none) {
-            0.0
+        let disabled = self.player().flag(F::SpiritDoesNotExist, none);
+        let gear = !disabled && !self.player().flag(F::CannotGainEquipmentSpirit, none);
+        self.out.spirit = if disabled {
+            0.
         } else {
-            let sources = if self.player().flag(F::CannotGainEquipmentSpirit, none) {
-                none
-            } else {
-                TM::EQUIPMENT
-            };
-            self.player().eval(K::Spirit, sources, 0.0).max(0.0)
+            let sources = if gear { TM::EQUIPMENT } else { none };
+            self.player().eval(K::Spirit, sources, 0.).max(0.)
         };
         self.snap.spirit = self.out.spirit;
+        if self.build.reservation_groups.is_some() {
+            let known = self.out.spirit.is_finite() && !(gear && skills.unknown_equipment_spirit);
+            let total = known.then(|| (self.out.spirit + 1e-9).floor());
+            self.out.spirit_budget = Some(reservations.spirit_budget(
+                self.player(),
+                total,
+                self.build.reservation_sets,
+                &skills.reservations,
+            ));
+        }
 
         let max_ward = self
             .player()
@@ -1089,26 +1102,11 @@ impl<'a> SurvivalPass<'a> {
         if let Some(&life) = self.snap.skill_use.get("life_cost") {
             self.snap.vars.insert(var, life);
         }
-        let life_cost = self
-            .snap
-            .skill_use
-            .get("life_cost")
-            .copied()
-            .unwrap_or_default();
-        let life_ps = self
-            .snap
-            .skill_use
-            .get("life_cost_per_second")
-            .copied()
-            .unwrap_or_default();
-        if self.player().flag(F::EternalLife, TM::NONE) && (life_cost > 0. || life_ps > 0.) {
+        if let Some(cost) = self.player().inhibited_life_cost(&self.snap.skill_use) {
             self.snap.inhibited = true;
-            self.gate.unsupported.log(
-                "active_skill",
-                "life_cost",
-                if life_cost > 0. { life_cost } else { life_ps },
-                "inhibited_life_cost",
-            );
+            self.gate
+                .unsupported
+                .log("active_skill", "life_cost", cost, "inhibited_life_cost");
         }
     }
 
@@ -1767,6 +1765,9 @@ pub(super) fn evaluate_survival(
 ) -> (Survival, StatSnapshot, Vec<FlaskReport>) {
     let mut pass = SurvivalPass::new(build, actors, snap, gate);
     pass.stage1_equipment_and_flags(&mut items, &skills.buffs);
+    // Equipment, charm and attribute conditions can change limits used by defences.
+    pass.snap
+        .select_max_charges(pass.mods, build.use_max_charges);
     pass.stage2_pools_and_defences(skills);
     let reports = pass.stage3_costs_ward_and_flasks(items, &skills.buffs);
     pass.stage4_mitigation_and_recovery(skills, active_shade);

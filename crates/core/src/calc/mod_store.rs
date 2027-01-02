@@ -25,7 +25,7 @@ pub(crate) struct StatSnapshot {
     pub base_evasion: f64,
     pub max_life: f64,
     pub base_life_regen: f64,
-    pub main_hand_damage: [f64; 5],
+    pub main_hand_damage: [[f64; 5]; 2],
     pub max_mana: f64,
     pub max_es: f64,
     pub ward: f64,
@@ -339,7 +339,9 @@ impl StatSnapshot {
             S::BaseEvasion => self.base_evasion,
             S::MaxLife => self.max_life,
             S::BaseLifeRegen => self.base_life_regen,
-            S::MainHandDamage(dt) => self.main_hand_damage[dt.idx()],
+            S::MainHandDamage(dt) => {
+                (self.main_hand_damage[0][dt.idx()] + self.main_hand_damage[1][dt.idx()]) * 0.5
+            }
             S::MaxRage => self.max_rage,
             S::MaxMana => self.max_mana,
             S::CurrentMana => self.var(ScenarioVar::CurrentMana),
@@ -820,13 +822,13 @@ fn tags_active_without_current_es(
     }
     tags.iter()
         .filter(|t| !tag_reads_current_es(t))
-        .all(|t| eval_with_links(val, std::slice::from_ref(t), snap, links).is_some())
+        .all(|t| eval_with_links(val, std::slice::from_ref(t), snap, links, None).is_some())
 }
 
 /// Evaluates a composable tag chain against a modifier value and immutable snapshot.
 /// Returns `None` if any gating predicate fails.
 pub(crate) fn eval_tags(val: f64, tags: &[ModTag], snap: &StatSnapshot) -> Option<f64> {
-    eval_with_links(val, tags, snap, [0; 3])
+    eval_with_links(val, tags, snap, [0; 3], None)
 }
 
 #[inline]
@@ -854,6 +856,7 @@ fn eval_with_links(
     tags: &[ModTag],
     snap: &StatSnapshot,
     links: [u32; 3],
+    bound: Option<usize>,
 ) -> Option<f64> {
     for tag in tags {
         if snap.has_ambiguous_low_es() && tag_reads_current_es(tag) {
@@ -876,7 +879,11 @@ fn eval_with_links(
             ModTag::InvPerStat { .. } if val <= 0.0 => return None,
             ModTag::InvPerStat { stat } => val = (snap.stat(stat) / val).floor().max(0.0),
             ModTag::PercentStat { stat, cap } => {
-                let raw = snap.stat(stat) * (val / 100.0);
+                let base = match (stat, bound) {
+                    (StatRef::MainHandDamage(dt), Some(i)) => snap.main_hand_damage[i][dt.idx()],
+                    _ => snap.stat(stat),
+                };
+                let raw = base * (val / 100.0);
                 val = cap.map_or(raw, |c| raw.min(c));
             }
             ModTag::During(since) if !snap.within_or_recent(since, val) => return None,
@@ -930,7 +937,14 @@ pub(crate) struct ModStore {
 }
 
 impl ModStore {
-    pub(super) fn add_range(&mut self, op: &crate::EffectOp, min: f64, max: f64, skill_only: bool) {
+    pub(super) fn add_range(
+        &mut self,
+        actor: TargetSel,
+        op: &crate::EffectOp,
+        min: f64,
+        max: f64,
+        skill_only: bool,
+    ) {
         let crate::EffectOp::AddDamageRange {
             req,
             exc,
@@ -942,6 +956,7 @@ impl ModStore {
             unreachable!()
         };
         self.ranges.push(super::AddedRangeEntry {
+            actor,
             skill_only,
             req: *req,
             exc: *exc,
@@ -1087,13 +1102,24 @@ impl<'a> ModView<'a> {
     }
 
     pub(crate) fn entry_value(self, e: &ModEntry) -> Option<f64> {
+        self.tagged_value(e.val, &e.tags, e.skill_only, None)
+    }
+
+    fn tagged_value(
+        self,
+        value: f64,
+        tags: &[ModTag],
+        skill_only: bool,
+        bound: Option<usize>,
+    ) -> Option<f64> {
         let mut v = eval_with_links(
-            e.val,
-            &e.tags,
+            value,
+            tags,
             self.snap,
             self.local.unwrap_or(self.store).connected,
+            bound,
         )?;
-        if e.skill_only && self.snap.frenzy_double > 0. && uses_frenzy_on_use(&e.tags) {
+        if skill_only && self.snap.frenzy_double > 0. && uses_frenzy_on_use(tags) {
             v *= 1. + self.snap.frenzy_double;
         }
         Some(v)
@@ -1101,6 +1127,51 @@ impl<'a> ModView<'a> {
 
     pub(crate) fn receives_presence(self) -> bool {
         self.target == TargetSel::Minion && self.snap.has_cond(ConditionKey::HasAllyInPresence)
+    }
+
+    pub(super) fn added_ranges(
+        self,
+        ctx: TagMask,
+    ) -> impl Iterator<Item = (crate::DamageType, f64, f64)> {
+        self.store
+            .ranges
+            .iter()
+            .filter(move |r| self.local.is_none() || !r.skill_only)
+            .chain(self.local.into_iter().flat_map(|m| &m.ranges))
+            .filter(move |r| {
+                r.actor == self.target
+                    || r.actor == TargetSel::AlliesInPresence && self.receives_presence()
+            })
+            .filter(move |r| ctx.matches(r.req, r.exc))
+            .filter_map(move |r| {
+                Some((
+                    r.element,
+                    self.tagged_value(r.min, &r.tags, r.skill_only, Some(0))?,
+                    self.tagged_value(r.max, &r.tags, r.skill_only, Some(1))?,
+                ))
+            })
+    }
+
+    /// Keep both bounds until the recipient has converted and scaled the hit.
+    pub(crate) fn granted_damage(self, ctx: TagMask) -> [[f64; 5]; 2] {
+        let mut added = [[0.; 5]; 2];
+        for (dt, lo, hi) in self.added_ranges(ctx) {
+            added[0][dt.idx()] += lo;
+            added[1][dt.idx()] += hi;
+        }
+        for dt in crate::DamageType::ALL {
+            for e in self.entries(ModKey::Damage, ctx | TagMask::damage_ctx(dt)) {
+                if !matches!(e.mode, AggMode::Base | AggMode::Cap) {
+                    continue;
+                }
+                for (i, row) in added.iter_mut().enumerate() {
+                    if let Some(value) = self.tagged_value(e.val, &e.tags, e.skill_only, Some(i)) {
+                        row[dt.idx()] += value;
+                    }
+                }
+            }
+        }
+        added
     }
 
     pub(crate) fn entries(self, k: ModKey, c: TagMask) -> impl Iterator<Item = &'a ModEntry> {
@@ -1522,40 +1593,7 @@ impl<'a> ModView<'a> {
         };
         (raw * self.mult(ModKey::WarcryPower, tags)).max(min)
     }
-    pub(super) fn reserved_life(
-        self,
-        build: &BuildSpec,
-        resolved: &[Option<crate::resolve::reservation::LifeReservation>],
-        gate: &mut crate::CoverageGate,
-    ) -> f64 {
-        use crate::resolve::UnsupLog;
-        let global = self.global();
-        let groups = build.life_reserved_groups.iter().zip(resolved);
-        let reservations = groups.filter_map(|((id, level, _), group)| {
-            if let Some(g) = group {
-                let eff = global.mult_with_inc(ModKey::ReservationEfficiency, g.tags, g.efficiency);
-                if eff > 0. {
-                    return Some(g.percent * global.mult(ModKey::ReservationAmount, g.tags) / eff);
-                }
-            }
-            gate.unsupported.log(
-                "reservation",
-                id,
-                f64::from(*level),
-                "invalid_life_reservation_group",
-            );
-            None
-        });
-        // Each reservation costs whole life, rounded up separately.
-        self.entries(ModKey::LifeReservedPct, TagMask::NONE)
-            .filter_map(|e| self.entry_value(e))
-            .chain(build.life_reservations.iter().copied())
-            .chain(reservations)
-            .map(|pct| (self.snap.max_life * pct / 100. - 1e-9).ceil().max(0.))
-            .sum()
-    }
-
-    pub(super) fn global(self) -> Self {
+    pub(crate) fn global(self) -> Self {
         self.for_skill(&NO_LINKS)
     }
 

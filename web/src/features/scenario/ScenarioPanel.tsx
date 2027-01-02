@@ -6,10 +6,11 @@ import { Input, NativeSelect, Textarea } from "../../components/ui/Field";
 import { PanelChoices, PanelHeader, PanelSearch } from "../../components/ui/Panel";
 import { Switch } from "../../components/ui/Switch";
 import { ENEMY_TIERS, useBuild } from "../../engine/BuildProvider";
+import { CHARGE_VARS, selectedVariables } from "../../engine/presets";
 import { useManualAnalysis } from "../../engine/useAnalysis";
 import type { ConditionKey, ScenarioPatch } from "../../engine/types";
 import {
-  CONDITION_GROUPS, CONDITION_KEYS, SCENARIO_VARS, variableIsSet, variableOptions,
+  CONDITION_GROUPS, CONDITION_KEYS, SCENARIO_VARS, variableOptions,
 } from "../../lib/scenarioFields";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { WhatIfDeltaTable } from "../shared/WhatIfDeltaTable";
@@ -23,6 +24,7 @@ import {
 } from "./fields";
 import { EncounterEvents } from "./EncounterEvents";
 import { QuestRewards } from "./QuestRewards";
+import { ScenarioTrial, useScenarioTrial } from "./ScenarioTrial";
 
 const patchOps = ["set_condition", "set_scenario_var", "allocate_passive", "deallocate_passive"] as const;
 
@@ -31,14 +33,7 @@ export function ScenarioPanel() {
   const {
     routeIntent,
     consumeRouteIntent,
-    build,
-    evalReport,
     configField,
-    enemyTier,
-    setEnemyTier,
-    updateScenario,
-    setCondition,
-    setScenarioVar,
     activeBuildId,
     activeStageId,
     customModsText,
@@ -56,6 +51,8 @@ export function ScenarioPanel() {
     developerMode,
   } = useBuild();
 
+  const trial = useScenarioTrial();
+  const { build, evalReport, enemyTier, setEnemyTier, updateScenario, setCondition, setScenarioVar, setChargeMaximum } = trial.controls;
   const tabs: readonly (readonly ["options" | "rewards" | "custom" | "whatif", string])[] =
     developerMode
       ? [
@@ -80,17 +77,18 @@ export function ScenarioPanel() {
     bucket: "relevant" | "primary" | "extra";
   } | null>(null);
   const [focusField, setFocusField] = useState<string | null>(null);
-  useEffect(() => {
-    if (routeIntent.route !== "config") return;
-    if (!consumeRouteIntent(routeIntent.seq)) return;
-    if (!configField || !scenarioFieldLabel(configField)) return;
+  const showField = useCallback((field: string) => {
     setTab("options");
     setSearch("");
     setOnlyActive(false);
-    if ([...ENEMY_FIELDS, ...ENEMY_DAMAGE].some(([key]) => key === configField)) setShowEnemyDetails(true);
+    if ([...ENEMY_FIELDS, ...ENEMY_DAMAGE].some(([key]) => key === field)) setShowEnemyDetails(true);
     setShowMoreOptions(true);
-    setFocusField(configField);
-  }, [configField, routeIntent, consumeRouteIntent]);
+    setFocusField(field);
+  }, []);
+  useEffect(() => {
+    if (routeIntent.route !== "config" || !consumeRouteIntent(routeIntent.seq)) return;
+    if (configField && scenarioFieldLabel(configField)) showField(configField);
+  }, [configField, routeIntent, consumeRouteIntent, showField]);
 
   function focusInput(input: HTMLElement | null) {
     if (!input) return;
@@ -167,7 +165,8 @@ export function ScenarioPanel() {
     [evalReport?.relevant_vars],
   );
   const vars = sc.vars ?? {};
-  const isSet = (key: string) => variableIsSet(key, vars[key]);
+  const selected = selectedVariables(build);
+  const isSet = (key: string) => selected.has(key);
   const manaDerived = (key: ConditionKey) => (key === "high_mana" || key === "on_low_mana") &&
     evalReport?.condition_sources?.[key] === "derived";
   const isCondActive = (key: ConditionKey) => derivedConds.has(key) || (!manaDerived(key) && activeConds.has(key));
@@ -216,9 +215,12 @@ export function ScenarioPanel() {
     bucket: "relevant" | "primary" | "extra",
   ) => {
     const { optional, max, step } = variableOptions(key);
-    const source = evalReport?.scenario_sources?.[key];
+    const charge = CHARGE_VARS.find((id) => id === key);
+    const maximum = selected.get(key) === "maximum";
+    const limit = charge && maximum ? evalReport?.metrics[`max_${charge}`] : undefined;
+    const source = maximum ? (limit == null ? undefined : "derived") : evalReport?.scenario_sources?.[key];
     return (
-      <label
+      <div
         key={key}
         className={`flex items-center justify-between gap-3 min-h-[3.25rem] px-3 py-2 rounded-app-sm border text-xs transition-colors ${
           isSet(key)
@@ -226,38 +228,51 @@ export function ScenarioPanel() {
             : "border-border/70 bg-transparent hover:border-border-strong/80"
         }`}
       >
-        <span className="flex-1 min-w-0 leading-snug">
-          <span className="block text-fg line-clamp-2" title={t(`var.${key}`)}>
-            {t(`var.${key}`)}
-          </span>
-          {source && (
-            <span
-              className={`block text-[0.6875rem] leading-tight mt-0.5 truncate ${
-                source === "missing" ? "text-warning font-medium" : "text-muted"
-              }`}
-            >
-              {t(`scenario.source.${source}`)}
+        <label className="flex flex-1 items-center gap-2 min-w-0">
+          <span className="flex-1 min-w-0 leading-snug">
+            <span className="block text-fg line-clamp-2" title={t(`var.${key}`)}>
+              {t(`var.${key}`)}
             </span>
-          )}
-        </span>
-        <Input
-          ref={focus(key)}
-          type="number"
-          min={0}
-          max={max}
-          step={step}
-          placeholder={optional ? "—" : "0"}
-          value={String(vars[key] ?? "")}
-          onFocus={() => setEditingVar({ key, bucket })}
-          onBlur={() => setEditingVar((cur) => (cur?.key === key ? null : cur))}
-          onValueChange={(value) => {
-            setEditingVar((cur) => (cur?.key === key ? cur : { key, bucket }));
-            const n = Math.max(0, Number(value));
-            setScenarioVar(key, value !== "" && Number.isFinite(n) ? Math.min(n, max ?? n) : undefined);
-          }}
-          className="w-20 shrink-0 text-right font-mono tabular-nums"
-        />
-      </label>
+            {source && (
+              <span
+                className={`block text-[0.6875rem] leading-tight mt-0.5 truncate ${
+                  source === "missing" ? "text-warning font-medium" : "text-muted"
+                }`}
+              >
+                {t(`scenario.source.${source}`)}
+              </span>
+            )}
+          </span>
+          <Input
+            ref={focus(key)}
+            type="number"
+            min={0}
+            max={max}
+            step={step}
+            aria-label={t(`var.${key}`)}
+            placeholder={optional ? "—" : "0"}
+            value={String((maximum ? limit : vars[key]) ?? "")}
+            onFocus={(event) => {
+              if (maximum) event.currentTarget.select();
+              setEditingVar({ key, bucket });
+            }}
+            onBlur={() => setEditingVar((cur) => (cur?.key === key ? null : cur))}
+            onValueChange={(value) => {
+              setEditingVar((cur) => (cur?.key === key ? cur : { key, bucket }));
+              const n = Math.max(0, Number(value));
+              setScenarioVar(key, value !== "" && Number.isFinite(n) ? Math.min(n, max ?? n) : undefined);
+            }}
+            className="w-20 shrink-0 text-right font-mono tabular-nums"
+          />
+        </label>
+        {charge && (
+          <label className="inline-flex items-center gap-1.5 cursor-pointer text-fg-subtle">
+            <Switch checked={maximum} aria-label={t("scenario.chargeMaximum", { charge: t(`var.${charge}`) })}
+              onCheckedChange={(enabled) => setChargeMaximum(charge, enabled)} />
+            {t("scenario.useMaximum")}
+          </label>
+        )}
+      </div>
     );
   };
 
@@ -322,6 +337,8 @@ export function ScenarioPanel() {
           />
         </div>
       </PanelHeader>
+
+      {tab === "options" && <ScenarioTrial trial={trial} focus={showField} />}
 
       <section className="surface-card px-[var(--space-panel)] py-3 space-y-3">
         <button
@@ -402,10 +419,13 @@ export function ScenarioPanel() {
         ) : null}
       </section>
 
-      {tab === "options" && <EncounterEvents focus={focus} />}
+      {tab === "options" && <EncounterEvents focus={focus} trial={trial} />}
 
       <div className="flex flex-wrap items-center gap-1 border-b border-border pb-2">
-        <PanelChoices options={tabs} value={tab} onValueChange={setTab} />
+        <PanelChoices options={tabs} value={tab} onValueChange={(next) => {
+          if (next !== "options") trial.discard();
+          setTab(next);
+        }} />
       </div>
 
       {tab === "rewards" ? <QuestRewards /> : null}

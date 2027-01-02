@@ -93,6 +93,7 @@ fn sample_pack() -> Arc<GamePack> {
         constants: Default::default(),
         extra_constants: Default::default(),
         gem_effects: Default::default(),
+        base_skill_effects: Default::default(),
         specific_gems: Default::default(),
         passive_skills: Default::default(),
         item_granted_skills: Default::default(),
@@ -423,6 +424,40 @@ mod tree {
             assert_eq!(paths[&910], [910]);
             assert!(!paths.contains_key(&902));
         }
+    }
+
+    #[test]
+    fn tree_suggestions_must_keep_the_selected_chain_reachable() {
+        let s = session(&[10, 11, 20], |nodes| {
+            node(nodes, 11).stats = vec![("number_of_chains".into(), 1)];
+            node(nodes, 22).stats = vec![("projectiles_fork".into(), 1), ("damage_+%".into(), 100)];
+        });
+        let mut b = s.build().clone();
+        b.active_skill_types = vec!["Projectile".into(), "Attack".into()];
+        b.scenario.projectile = Some(pobr_core::ProjectilePath {
+            chained: 1,
+            ..Default::default()
+        });
+        let s = Session::open_with_pack(b, s.pack().unwrap().clone()).unwrap();
+        let metric = MetricId::CombinedDps;
+        assert!(s.eval(&[metric]).complete);
+        let TreeResult::Refund { rows } = run(&s, scope(), TreeAction::Refund { metric }) else {
+            panic!()
+        };
+        assert!(rows.iter().any(|r| r.ids == [20]));
+        assert!(rows.iter().all(|r| !r.ids.contains(&11)));
+        let TreeResult::Power { rows } = run(
+            &s,
+            scope(),
+            TreeAction::Power {
+                metric,
+                include_small: false,
+            },
+        ) else {
+            panic!()
+        };
+        assert!(rows.iter().any(|r| r.ids.contains(&23)));
+        assert!(rows.iter().all(|r| !r.ids.contains(&22)));
     }
 
     #[test]
@@ -1324,6 +1359,23 @@ mod tree {
         assert!(det.is_lineage);
         assert!(det.uncraftable_gem);
 
+        // The socket editor also needs capture provenance on inactive and zero-count groups.
+        let captured = search_catalog(
+            &pack,
+            None,
+            CatalogKind::Skills,
+            &CatalogQuery {
+                query: "SummonSpectrePlayer".into(),
+                limit: Some(1),
+                ..Default::default()
+            },
+        );
+        assert!(matches!(
+            &captured.items[0].detail,
+            CatalogItemDetail::Skill { base_skill_effect: Some(parent), .. }
+                if parent == "BindSpectrePlayer"
+        ));
+
         // Passives catalog exposes anoint_only / free tags, unlock_constraint, and point grants.
         let anoint_page = search_catalog(
             &pack,
@@ -1499,6 +1551,7 @@ mod tree {
         // With BuildMeta skill_groups present, duplicate_support_family preserves each group_id
         // and reports conflicts independently across multiple groups.
         let gem = |skill_id: &str, is_support: bool| pobr_core::build_document::Gem {
+            count: None,
             skill_id: skill_id.into(),
             gem_id: None,
             name_spec: skill_id.into(),

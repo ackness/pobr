@@ -26,12 +26,15 @@ pub mod wegame;
 pub use build_code::{
     DecodedBuildCode, ImportSummary, ImportedBuild, decode_build_code, import_build_code,
 };
-pub use build_document::{BuildDocument, BuildMeta};
+pub use build_document::{BuildDocument, BuildMeta, WeaponSetSelection};
 pub use build_export::export_build_code;
 pub use calc::{
-    ArmourOverride, Arrow, BuildSpec, CharmEvent, DualWieldMode, FlaskReport, HitBreakdown,
-    MinionSpec, ProjectilePath, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec,
-    StandaloneBanner, SupportSpec, TriggerGroup, TriggerSpec, TriggerStatus, WeaponSpec,
+    ArmourOverride, Arrow, AttackSample, BarrageComparison, BuildSpec, CharmEvent, DualWieldMode,
+    FlaskReport, HitBreakdown, HitStageBound, HitStageTrace, MinionSpec, ProjectilePath,
+    ReservationBreakdown, ReservationIssue, ReservationLink, ReservationProblem,
+    ReservationResource, ReservationWaiver, SERVER_TICK_S, ScenarioInput, SkillSetInput, SpellSpec,
+    SpiritBudget, SpiritCost, SpiritStatus, StandaloneBanner, SupportSpec, TriggerGroup,
+    TriggerSpec, TriggerStatus, WeaponSpec,
 };
 pub use clipboard::{ClipboardDecoder, DecodeCandidate, LineDecode};
 pub use locale::{LOCALE_SCHEMA_VERSION, LocaleMeta, LocalePack};
@@ -41,6 +44,7 @@ pub use pack::{
     PassiveNodeRecord, SkillLevelRecord, SkillStatSetRecord, StatRecord, WeaponProps,
 };
 pub use planner_file::{export_planner_file, import_planner_file};
+pub use resolve::gems::SkillExecutor;
 pub use resolve::{
     SourceRoute, base_fits_slot, is_class_start_passive, is_decorative_mastery_passive,
 };

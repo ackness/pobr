@@ -38,6 +38,8 @@ function CandidateRows({
         <tbody className="divide-y divide-border bg-surface">
           {report[group].map((row, idx) => {
             const complete = group === "ranked" && report.baseline_complete && row.complete;
+            const budgetIssue = row.spirit_status === "over_budget" ? "plan.insufficientSpirit"
+              : row.spirit_status === "unknown" ? "plan.unknownSpirit" : null;
             const positive = row.delta > 0;
             const negative = row.delta < 0;
             const displayName = formatCandidate
@@ -79,7 +81,7 @@ function CandidateRows({
                   ) : (
                     <Badge variant="warning">
                       <AlertTriangleIcon className="size-3" aria-hidden="true" />
-                      {row.added_unsupported_count > 0
+                      {budgetIssue ? t(budgetIssue) : row.added_unsupported_count > 0
                         ? t("tree.addsUnsupported", { count: row.added_unsupported_count })
                         : t("plan.incomplete")}
                     </Badge>
@@ -118,7 +120,11 @@ export function PlanReportTable(props: PlanReportTableProps) {
           {t("plan.baseline", {
             value: formatMetricValue(report.metric, report.baseline),
           })}
-          {developerMode && !report.baseline_complete && (
+          {report.baseline_spirit_status === "over_budget" ? (
+            <span className="text-warning"> · {t("plan.insufficientSpirit")}</span>
+          ) : report.baseline_spirit_status === "unknown" ? (
+            <span className="text-warning"> · {t("plan.unknownSpirit")}</span>
+          ) : developerMode && !report.baseline_complete && (
             <span className="text-warning"> · {t("plan.incomplete")}</span>
           )}
         </span>

@@ -8,15 +8,17 @@ import { coverageCounts, coverageEntries, coverageTone, formatCoverageLabel, typ
 import { metricCalcTarget, sourceToRoute, type CalcsTab, type CoverageFilter } from "../../engine/routes";
 import { formatMetricValue } from "../../engine/format";
 import { isRawLineReason } from "../../engine/statDescriptions";
-import { METRIC_GROUPS, type MetricId } from "../../engine/types";
+import { METRIC_GROUPS, scenarioRequirements, type MetricId } from "../../engine/types";
 import { useI18n } from "../../i18n";
 import { RawBuildPanel } from "../json/RawBuildPanel";
+import { projectileIssue, scenarioFieldLabel } from "../scenario/fields";
 import { MetricPin } from "../results/ResultsRail";
+import { BarrageView } from "./BarrageView";
 import { FullDpsView } from "./FullDpsView";
 import { AttributionView } from "./AttributionView";
 import { LocalStats } from "./LocalStats";
 import { ScalingLabView } from "./ScalingLabView";
-import { inspectSustainedDps, SCALING_SORT_METRICS } from "./scalingLab";
+import { inspectSustainedDps, SCALING_SORT_METRICS, unavailableBadgeKey } from "./scalingLab";
 import { useSourceLabels } from "./sourceLabels";
 
 const filters = {
@@ -49,12 +51,6 @@ function category({ reason, stat_id, bucket }: LedgerEntry): CoverageFilter {
 }
 
 const SCALABLE_SET = new Set<MetricId>(SCALING_SORT_METRICS);
-
-function unavailableBadgeKey(reason: string, triggerMissing: boolean, triggerBlocked: boolean) {
-  if (reason.includes("trigger_rate") || triggerMissing) return "calcs.metricTriggerMissing" as const;
-  if (triggerBlocked) return "calcs.metricTriggerBlocked" as const;
-  return "calcs.metricUnavailable" as const;
-}
 
 export function CalcsPanel() {
   const { t } = useI18n();
@@ -93,6 +89,12 @@ export function CalcsPanel() {
     () => Object.entries(evalReport?.trigger_rates ?? {}).filter(([, rate]) => Number.isFinite(rate)),
     [evalReport?.trigger_rates],
   );
+  const pathIssue = projectileIssue(evalReport);
+  const missing = useMemo(() => evalReport ? scenarioRequirements(evalReport).flatMap(({ field }) => {
+    if (field === "projectile" || field === "trigger_rate" && dpsState.triggerMissing) return [];
+    const key = scenarioFieldLabel(field);
+    return key ? [{ field, key } as const] : [];
+  }) : [], [evalReport, dpsState.triggerMissing]);
   const gate = evalReport?.coverage_gate;
   const counts = coverageCounts(gate);
   const complete = evalReport?.complete && counts.total === 0;
@@ -188,6 +190,27 @@ export function CalcsPanel() {
       {tab === "scaling" && <ScalingLabView query={q} />}
       {tab === "metrics" ? (
         <div className="space-y-4">
+          {missing.length > 0 && (
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-warning">
+              {missing.map(({ field, key }) => (
+                <a key={field} className="underline" href={`#/config?field=${field}`}>
+                  {t("calcs.requiredInput", { field: t(key) })}
+                </a>
+              ))}
+            </div>
+          )}
+          {pathIssue && <a className="block text-xs text-warning underline" href="#/config?field=projectile">{t(pathIssue)}</a>}
+          {evalReport?.reservation_owner && (
+            <p className="text-xs text-muted">
+              {t("calcs.reservationOwner", { name: localizeSkill(evalReport.reservation_owner) })}
+            </p>
+          )}
+          {(evalReport?.skill_executor === "clone" || evalReport?.skill_executor === "companion") && (
+            <p className="text-xs text-warning">
+              {t(evalReport.skill_executor === "clone" ? "calcs.cloneAction" : "calcs.companionAction")}
+            </p>
+          )}
+          {evalReport?.barrage_comparison && <BarrageView report={evalReport} />}
           {evalReport && (dpsState.triggerMissing || dpsState.triggerBlocked || triggerEntries.length > 0) && (
             <div className="flex flex-wrap items-center gap-2 rounded-app-sm border border-border bg-surface-raised px-3 py-2 text-xs">
               {dpsState.triggerMissing ? (
@@ -200,11 +223,14 @@ export function CalcsPanel() {
               ) : dpsState.triggerBlocked ? (
                 <>
                   <Badge variant="warning">{t("calcs.metricTriggerBlocked")}</Badge>
-                  <span className="text-warning">{t("results.blockedTrigger")}</span>
+                  <span className="text-warning">{t(dpsState.triggerLabel ?? "results.blockedTrigger")}</span>
                 </>
               ) : (
                 <>
-                  <span className="text-muted font-medium">{t("calcs.triggerRatesHeading")}:</span>
+                  <span className="text-muted font-medium">{t("calcs.triggerRatesHeading")}</span>
+                  {dpsState.triggerLabel && (
+                    <a href="#/config?field=trigger_rate" className="text-fg-subtle underline">{t(dpsState.triggerLabel)}</a>
+                  )}
                   {triggerEntries.map(([skillId, rate]) => (
                     <Badge key={skillId} variant="neutral">
                       {localizeSkill(skillId)} {rate.toFixed(2)}/s
@@ -250,7 +276,7 @@ export function CalcsPanel() {
                     const dest = metricCalcTarget(id, "metrics");
                     const label = t(`metric.${id}`);
                     const knownHit =
-                      reason && (id === "combined_dps" || id === "minion_dps")
+                      reason && id === dpsState.hero
                         ? dpsState.knownHit
                         : undefined;
                     return (
@@ -266,7 +292,7 @@ export function CalcsPanel() {
                           {reason ? (
                             <span className="inline-flex items-center gap-1.5 shrink-0">
                               <Badge variant="warning">
-                                {t(unavailableBadgeKey(reason, dpsState.triggerMissing, dpsState.triggerBlocked))}
+                                {t(unavailableBadgeKey(reason))}
                               </Badge>
                               {knownHit && (
                                 <span className="font-mono text-[0.6875rem] text-fg tabular-nums">

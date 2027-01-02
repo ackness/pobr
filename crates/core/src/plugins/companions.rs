@@ -314,7 +314,7 @@ impl CompanionPack {
         let bonus = order.map_or(1., |o| o.damage);
         let base_dmgs = [1., 0., 0., 0., 0.];
         let post_dmgs = mv.conversions(attack_ctx, true).map_or(base_dmgs, |table| {
-            crate::calc::apply_conversion_and_gain(base_dmgs, &table)
+            crate::calc::apply_conversion_and_gain(base_dmgs, &table, None)
         });
         let blocked = mv.prohibited_damage(attack_ctx);
         let mut hit_dmgs = [0.; 5];

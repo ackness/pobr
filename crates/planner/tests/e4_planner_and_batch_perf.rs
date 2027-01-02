@@ -161,6 +161,50 @@ fn assert_unsupported(report: &EvalReport, reason: &str, input: impl Debug) {
 }
 
 #[test]
+fn a_support_that_blocks_the_selected_chain_cannot_be_ranked() {
+    let mut build = BuildSpec {
+        active_skill_types: vec!["Projectile".into(), "Attack".into()],
+        ..Default::default()
+    };
+    build.scenario.projectile = Some(pobr_core::ProjectilePath {
+        chained: 1,
+        ..Default::default()
+    });
+    build
+        .supports
+        .push(support("chain", &[("number_of_chains", 1.)]));
+    let session = Session::open(build).unwrap();
+    let fork = support(
+        "fork",
+        &[("projectiles_fork", 1.), ("support_damage_+%_final", 100.)],
+    );
+    let invalid = session.eval_patched(
+        &[BuildPatch::AddSupport {
+            support: fork.clone(),
+        }],
+        &[CombinedDps],
+    );
+    assert_unsupported(&invalid, "impossible_projectile_path", &fork);
+    let report = rank_one(&session, &fork, CombinedDps);
+    assert!(report.baseline_complete);
+    assert_rejected(&report, 1);
+
+    let mut partial = session.build().clone();
+    partial
+        .supports
+        .push(support("unknown", &[("unmodeled_support_stat", 1.)]));
+    let report = rank_supports(
+        &Session::open(partial).unwrap(),
+        &[fork, support("safe", &[("support_damage_+%_final", 10.)])],
+        CombinedDps,
+        2,
+    );
+    assert!(!report.baseline_complete);
+    assert_rejected(&report, 2);
+    assert_eq!(ids(&report.incomplete), ["safe", "fork"]);
+}
+
+#[test]
 fn e4_support_planner_segregates_incomplete_candidates_and_ranks_deterministically() {
     let sess = Session::open(BuildSpec::default()).unwrap();
     let candidates = [
@@ -1092,6 +1136,54 @@ fn multi_active_group_rpn_support_routing_and_stale_hints() {
         full_dps.metrics[&CombinedDps],
         1e-6,
     );
+}
+
+#[test]
+fn ranking_separates_spirit_shortfalls_from_calculation_coverage() {
+    use pobr_core::SpiritStatus::{OverBudget, WithinBudget};
+    let pack = load_pack();
+    let xml = r#"<PathOfBuilding2><Build level="80" className="Witch" mainSocketGroup="1"/>
+        <Skills><Skill><Gem skillId="GhostDancePlayer" level="20"/></Skill></Skills></PathOfBuilding2>"#;
+    let code = pobr_core::build_export::encode_pob_xml(xml).unwrap();
+    let mut build = pobr_core::import_build_code(&code, Some(pack), None)
+        .unwrap()
+        .build;
+    build.packets.push(packet(
+        "pool",
+        SourceDomain::Passive,
+        &[("base_spirit", 30.)],
+    ));
+    let session = open(pack, build);
+    let link = BuildPatch::LinkSupport {
+        id: "SupportClarityPlayer".into(),
+        buffs: vec!["GhostDancePlayer".into()],
+    };
+    let plan = pobr_planner::rank_candidates(
+        &session,
+        &[("original".into(), vec![]), ("costly".into(), vec![link])],
+        MaxLife,
+        2,
+    );
+    assert_eq!(plan.baseline_spirit_status, Some(WithinBudget));
+    assert_eq!(only_ranked(&plan).id, "original");
+    assert_eq!(plan.incomplete.len(), 1);
+    assert_eq!(plan.incomplete[0].spirit_status, Some(OverBudget));
+    assert_eq!(plan.incomplete[0].unsupported_count, 0);
+
+    let mut short = session.build().clone();
+    short.packets.last_mut().unwrap().slots[0].value = 20.;
+    let repair = BuildPatch::AddPacket {
+        packet: packet("extra", SourceDomain::Passive, &[("base_spirit", 10.)]),
+    };
+    let repaired = pobr_planner::rank_candidates(
+        &open(pack, short),
+        &[("repair".into(), vec![repair])],
+        MaxLife,
+        1,
+    );
+    assert!(repaired.baseline_complete);
+    assert_eq!(repaired.baseline_spirit_status, Some(OverBudget));
+    assert_eq!(only_ranked(&repaired).spirit_status, Some(WithinBudget));
 }
 
 #[test]

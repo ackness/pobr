@@ -173,6 +173,12 @@ pub struct EvalReport {
     pub unavailable_metrics: BTreeMap<MetricId, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trigger_status: Option<crate::TriggerStatus>,
+    /// Execution context of a hosted action. Check coverage for rejected links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skill_executor: Option<crate::SkillExecutor>,
+    /// The socket owner when the selected action reserves through another skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservation_owner: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scenario_sources: BTreeMap<ScenarioVar, ScenarioSource>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -196,6 +202,12 @@ pub struct EvalReport {
     pub source_routes: BTreeMap<String, Vec<crate::SourceRoute>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hit_breakdown: Vec<crate::HitBreakdown>,
+    /// Conditional direct attacks, only in detailed evaluations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub barrage_comparison: Option<crate::BarrageComparison>,
+    /// Absent when a legacy build has no active group projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spirit_budget: Option<crate::SpiritBudget>,
     pub active_skill_stats: BTreeMap<String, (f64, StatOrigin)>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skill_use: BTreeMap<String, f64>,
@@ -355,11 +367,19 @@ impl Session {
         {
             return Err("invalid base_pool_level".into());
         }
+        if build.reservation_sets.is_some_and(|s| !s.valid()) {
+            return Err("invalid reservation weapon sets".into());
+        }
+        if let Some(groups) = &build.reservation_groups
+            && (groups.len() > 512 || groups.iter().any(|g| g.gems.len() > 64))
+        {
+            return Err("too many reservation groups or gems".into());
+        }
         let tracks_socketed_supports = !build.socketed_supports.is_empty();
         let group_context = pack.as_deref().and_then(|pack| {
             // Resolve multi-active grant hosts and normalize buff groups first, then hydrate
             // pack-minion fallback links before capturing multi-active group context.
-            crate::resolve::gems::normalize_grant_host(&mut build, pack);
+            crate::resolve::gems::normalize_socket_host(&mut build, pack);
             build.normalize_buff_group_links(pack);
             hydrate_projected_pack_minion_links(&mut build, pack);
             let ctx = GroupLinkContext::capture(&build, pack);
@@ -462,7 +482,13 @@ impl Session {
         if let Err(reason) = build.scenario.remaining_armour() {
             extra.log0("scenario", "enemy_armour_removed", reason);
         }
-        let mut out = evaluate_pipeline(build, self.registry, self.pack.as_deref(), skills);
+        let mut out = evaluate_pipeline(
+            build,
+            self.registry,
+            self.pack.as_deref(),
+            skills,
+            trace.0.is_some(),
+        );
         out.resolved.coverage_gate.unsupported.append(&mut extra);
         out.resolved.coverage_gate.partition_excluded();
         out
@@ -560,7 +586,13 @@ impl Session {
     ) -> EvalReport {
         let mut build = self.apply_patches(patches);
         let mut explicit = build.scenario.conditions.clone();
-        let explicit_vars: BTreeSet<_> = build.scenario.vars.keys().copied().collect();
+        let mut explicit_vars: BTreeSet<_> = build.scenario.vars.keys().copied().collect();
+        // Older imports stored 3 as a placeholder for a selected maximum.
+        for (var, selected) in ScenarioVar::CHARGES.into_iter().zip(build.use_max_charges) {
+            if selected {
+                explicit_vars.remove(&var);
+            }
+        }
         // Capture normalized active-group supports before `eval_core` drains `projects_buff` links.
         let linked_supports = build.linked_supports.clone();
         let mut trace = SourceTrace(include_sources.then(BTreeMap::new));
@@ -615,7 +647,7 @@ impl Session {
                     .is_some_and(|(resolved, saved)| resolved < saved);
                 let source = if missing.contains(&v) {
                     ScenarioSource::Missing
-                } else if explicit_vars.contains(&v) && !newer_event {
+                } else if explicit_vars.contains(&v) && !newer_event && !derived_rate {
                     ScenarioSource::Explicit
                 } else if derived_rate || out.snapshot.vars.contains_key(&v) {
                     ScenarioSource::Derived
@@ -658,21 +690,17 @@ impl Session {
             relevant_vars,
             source_stats,
             source_routes: trace.0.unwrap_or_default(),
-            hit_breakdown: if include_sources && build.can_hit() {
-                out.hits
-                    .hands
-                    .iter()
-                    .map(crate::HitBreakdown::from)
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            hit_breakdown: out.hits.breakdown,
+            barrage_comparison: out.barrage_comparison,
+            spirit_budget: out.survival.spirit_budget,
             linked_supports,
             skill_level,
             active_skill_effect,
             complete: unavailable_metrics.is_empty() && out.resolved.coverage_gate.is_complete(),
             metrics: map,
             trigger_status,
+            skill_executor: build.skill_executor,
+            reservation_owner: out.reservation_owner.map(|o| o.id),
             unavailable_metrics,
             scenario_sources,
             condition_sources,
@@ -968,8 +996,45 @@ fn apply_patch_with_pack(
             if !build.linked_supports.contains(id)
                 && group_ctx.as_ref().is_some_and(|ctx| ctx.has_support(id))
     );
+    if let Some(pack) = pack
+        && build.reservation_groups.is_some()
+    {
+        build.patch_reservations(
+            pack,
+            patch,
+            group_ctx.as_ref().map(|ctx| ctx.actives.as_slice()),
+        );
+    }
     let socketed_len_before = build.socketed_supports.len();
+    let grants = pack
+        .filter(|_| {
+            matches!(
+                patch,
+                BuildPatch::EquipBase { .. }
+                    | BuildPatch::UnequipBase { .. }
+                    | BuildPatch::UnequipBaseAt { .. }
+            )
+        })
+        .map(|pack| {
+            build
+                .reservation_groups
+                .iter()
+                .flatten()
+                .enumerate()
+                .filter_map(|(i, g)| {
+                    g.waived_item_grant(pack, &build.equipped_bases)
+                        .then_some(i)
+                })
+                .collect::<Vec<_>>()
+        });
     apply_patch_to_build(build, patch, tracks_socketed_supports);
+    if let (Some(pack), Some(grants)) = (pack, grants)
+        && !grants.is_empty()
+        && build.drop_lost_grants(pack, grants)
+    {
+        *group_ctx = GroupLinkContext::capture(build, pack);
+        build.normalize_linked_group_links(pack);
+    }
     if (was_in_group_only || already_linked_only_main)
         && build.socketed_supports.len() > socketed_len_before
     {
@@ -986,7 +1051,7 @@ fn apply_patch_with_pack(
     } = patch
     {
         if let Some(pack) = pack {
-            crate::resolve::gems::normalize_grant_host(build, pack);
+            crate::resolve::gems::normalize_socket_host(build, pack);
         }
         if *edit_active_group
             && let Some(parent) = build.skill_parent.as_deref()
@@ -1124,6 +1189,7 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
                 .clone_from(linked_group_active_gems);
             build.linked_group_supports.clear();
             build.meta_totem_host = None;
+            build.skill_executor = None;
             build.active_minion.clone_from(active_minion);
             build.has_squire = *has_squire;
         }
@@ -1323,6 +1389,16 @@ fn unavailable_reason(
     use crate::TriggerStatus;
     use MetricId::*;
     match metric {
+        // The player has no hands or use schedule for this action. Their
+        // fallback crit, on-hit chances and one default use are placeholders.
+        CombinedDps | HitDps | CombinedAps | MainHandAps | OffHandAps | MainHandAvgHit
+        | OffHandAvgHit | IgniteDps | BleedDps | PoisonDps | CritChance | CritMult
+        | CooldownUses | IgniteChance | BleedChance | PoisonChance | ShockChance | MaimChance
+        | BlindChance | KnockbackChance | LifeGainOnHit | RageOnHit
+            if build.proxy_skill() =>
+        {
+            Some("unmodeled_proxy_damage")
+        }
         CombinedDps | HitDps | CombinedAps | MainHandAps | OffHandAps | TotalTriggerRate
         | IgniteDps | BleedDps | PoisonDps => match out.rates.trigger_status {
             Some(TriggerStatus::Missing) => Some("missing_scenario_input:trigger_rate"),
@@ -1351,7 +1427,6 @@ define_metrics!(
         let skill = out.hits.skill_ctx;
         let amount = |key, tags| player.eval(key, tags, 0.).max(0.);
         let pct = |key, tags| player.eval(key, tags, 0.).clamp(0., 100.);
-        let max_charges = |kind| player.eval(K::MaxCharges, kind, 3.).max(0.);
         let max_infusions = |element| player.eval(K::MaxInfusions, element, 3.).max(0.);
         let charm = || {
             if player.flag(crate::FlagId::CannotUseCharms, T::NONE) {
@@ -1435,14 +1510,13 @@ define_metrics!(
     BlockChance = out.survival.block_chance,
     ChaosEsAbsorbed = out.survival.chaos_es_absorbed,
     ChaosLifeTaken = out.survival.chaos_life_taken,
-    AllyInPresenceBonusDamage = crate::DamageType::ALL
-        .into_iter()
-        .map(|dt| {
-            player
-                .for_target(TargetSel::AlliesInPresence)
-                .base(K::Damage, T::ATTACK | T::damage_ctx(dt))
-        })
-        .sum(),
+    AllyInPresenceBonusDamage = player
+        .for_target(TargetSel::AlliesInPresence)
+        .granted_damage(T::ATTACK)
+        .iter()
+        .flatten()
+        .sum::<f64>()
+        * 0.5,
     AllyOutOfPresenceBonusDamage = 0.0,
     MinionDps = out.minion.avg_hit * out.minion.aps,
     MinionAvgHit = out.minion.avg_hit,
@@ -1527,10 +1601,16 @@ define_metrics!(
     CurseDelayMult = mult(K::CurseDelay, skill | T::CURSE),
     MaxWard = out.survival.max_ward,
     ThornsDamage = out.thorns_damage,
-    ReservationEfficiency = mult(
-        K::ReservationEfficiency,
-        crate::resolve::reservation::tags(&build.active_skill_types) | T::SPIRIT
-    ),
+    ReservationEfficiency = if let Some(owner) = &out.reservation_owner {
+        100. * player
+            .global()
+            .mult(K::ReservationEfficiency, owner.tags | T::SPIRIT)
+    } else {
+        mult(
+            K::ReservationEfficiency,
+            crate::resolve::reservation::tags(&build.active_skill_types) | T::SPIRIT,
+        )
+    },
     FlaskRecoveryMult = player.flask_recovery(life_flask) * 100.,
     FlaskManaRecoveryMult = player.flask_recovery(mana_flask) * 100.,
     FlaskLifeRecoveryRateMult = mult(K::FlaskRecoveryRate, life_flask),
@@ -1600,9 +1680,9 @@ define_metrics!(
     ArchonEffectMult = mult(K::BuffEffect, T::ARCHON),
     ParryDebuffMult = mult(K::ParryEffect, T::NONE),
     FissureChance = amount(K::FissureChance, skill),
-    MaxFrenzyCharges = max_charges(T::FRENZY),
-    MaxPowerCharges = max_charges(T::POWER),
-    MaxEnduranceCharges = max_charges(T::ENDURANCE),
+    MaxFrenzyCharges = player.max_charges(T::FRENZY),
+    MaxPowerCharges = player.max_charges(T::POWER),
+    MaxEnduranceCharges = player.max_charges(T::ENDURANCE),
     ChargeGenChance = player
         .base(K::Charge(crate::rules::Charge::Extra), T::NONE)
         .clamp(0., 100.),

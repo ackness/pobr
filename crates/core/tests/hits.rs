@@ -695,11 +695,24 @@ fn repeats_count_full_applications_but_mitigate_their_own_damage() {
         10.,
     );
     add_stat(&mut b, "poison", "base_chance_to_poison_on_hit_%", 100.);
-    let run = |b| checked(pack_eval(b, &[MainHandAvgHit, HitDps, PoisonDps]));
+    let run = |b| {
+        let session = pobr_core::Session::open_with_pack(b, load_pack()).unwrap();
+        checked(session.eval_with_sources(&[MainHandAvgHit, HitDps, PoisonDps]))
+    };
     let r = run(b.clone());
+    let hand = &r.hit_breakdown[0];
+    approx(
+        hand.first_hit_stages.as_ref().unwrap().pre_crit_roll[0],
+        100.,
+    );
+    approx(hand.sequence_damage, 50. + 2. * 50. / 3.);
     approx(r.metrics[&MainHandAvgHit], 50.);
     approx(r.metrics[&HitDps], 50. + 2. * 50. / 3.);
     approx(r.buff_stats["BarragePlayer"]["interval_seconds"], 6.1);
+    let comparison = r.barrage_comparison.as_ref().unwrap();
+    approx(comparison.without_barrage.damage_per_use, 50.);
+    approx(comparison.with_barrage.first_hit, 50.);
+    approx(comparison.with_barrage.damage_per_use, hand.sequence_damage);
     approx(r.skill_use["decay_per_second"], 30.);
     approx(r.metrics[&PoisonDps], 20.);
     add_stat(&mut b, "stacks", common::EXTRA_POISON_STACKS, 15.);
@@ -1011,6 +1024,10 @@ fn avatar_of_fire_converts_all_hit_types_once_before_prohibiting_non_fire_damage
             .eval_with_sources(&[MainHandAvgHit]),
     );
     // The existing 100 Fire stays Fire. The other four pools each contribute 75.
+    let t = r.hit_breakdown[0].first_hit_stages.as_ref().unwrap();
+    assert_eq!(t.min.entry, [100.; 5]);
+    assert_eq!(t.min.after_all_gains, [25., 400., 25., 25., 25.]);
+    assert_eq!(t.min.after_scaling, [0., 600., 0., 0., 0.]);
     assert_eq!(r.hit_breakdown[0].before_mitigation, [0., 600., 0., 0., 0.]);
     approx(r.metrics[&MainHandAvgHit], 450.);
 
@@ -1029,6 +1046,65 @@ fn avatar_of_fire_converts_all_hit_types_once_before_prohibiting_non_fire_damage
 }
 
 #[test]
+fn first_hit_trace_includes_late_flat_damage_without_changing_evaluation() {
+    let mut b = physical_with(
+        100.,
+        "cost",
+        &[("attack_added_physical_damage_%_of_life_cost", 50.)],
+    );
+    set_var(&mut b, ScenarioVar::SkillLifeCost, 40.);
+    b.weapons[0].base_phys_max = 200.;
+    b.weapons[0].base_crit_pct = 100.;
+    b.scenario.apply_crit_average = true;
+    let s = pobr_core::Session::open(b).unwrap();
+    let metrics = [MainHandAvgHit, CombinedDps, Ehp];
+    let plain = s.eval(&metrics);
+    let rich = s.eval_with_sources(&metrics);
+    assert_eq!(rich.metrics, plain.metrics);
+    assert_eq!(rich.coverage_gate, plain.coverage_gate);
+    assert_eq!(rich.unavailable_metrics, plain.unavailable_metrics);
+    assert_eq!(rich.complete, plain.complete);
+    assert_eq!(s.eval_patched(&[], &metrics), plain);
+    let batch = s.eval_batch(&[vec![]], &metrics).unwrap();
+    assert_eq!(batch.values, metrics.map(|k| plain.metrics[&k]));
+    assert_eq!(batch.unavailable_indices, [2]);
+    assert_eq!(batch.complete, [plain.complete]);
+    let hand = &rich.hit_breakdown[0];
+    let t = hand.first_hit_stages.as_ref().unwrap();
+    assert_eq!([t.min.entry[0], t.max.entry[0]], [100., 200.]);
+    assert_eq!([t.min.after_flat[0], t.max.after_flat[0]], [120., 220.]);
+    approx(t.pre_crit_roll[0], 170.);
+    approx(hand.before_mitigation[0], 340.);
+
+    let mut json = serde_json::to_value(hand).unwrap();
+    assert_eq!(
+        serde_json::from_value::<pobr_core::HitBreakdown>(json.clone()).unwrap(),
+        *hand
+    );
+    json.as_object_mut().unwrap().remove("first_hit_stages");
+    let old: pobr_core::HitBreakdown = serde_json::from_value(json.clone()).unwrap();
+    assert!(old.first_hit_stages.is_none());
+    assert_eq!(serde_json::to_value(old).unwrap(), json);
+}
+
+#[test]
+fn non_finite_first_hit_stages_are_omitted_even_when_damage_is_blocked() {
+    // The gain overflows before the damage prohibition leaves a finite physical hit.
+    let stats = [
+        ("base_deal_no_chaos_damage", 1.),
+        ("non_skill_base_all_damage_%_to_gain_as_chaos", f64::MAX),
+    ];
+    let session = pobr_core::Session::open(physical_with(1000., "blocked", &stats)).unwrap();
+    let r = checked(session.eval_with_sources(&[MainHandAvgHit]));
+    assert_eq!(r.metrics[&MainHandAvgHit], 1000.);
+    assert_eq!(
+        r.coverage_gate,
+        session.eval(&[MainHandAvgHit]).coverage_gate
+    );
+    assert!(r.hit_breakdown[0].first_hit_stages.is_none());
+}
+
+#[test]
 fn inherent_gains_read_the_original_hit_and_undergo_global_conversion_once() {
     // 20 Physical + 80 converted Cold + 10 gained Cold. Global conversion
     // redirects both Cold amounts, and the 50% global gain reads only the base.
@@ -1043,6 +1119,15 @@ fn inherent_gains_read_the_original_hit_and_undergo_global_conversion_once() {
     let session = pobr_core::Session::open(physical_with(100., "gain", &stats)).unwrap();
     let report = session.eval_with_sources(&[MainHandAvgHit]);
     assert_complete(&report);
+    let t = report.hit_breakdown[0].first_hit_stages.as_ref().unwrap();
+    assert_eq!(t.min, t.max);
+    assert_eq!(t.min.after_flat, [100., 0., 0., 0., 0.]);
+    assert_eq!(t.min.after_skill_conversion, [20., 0., 80., 0., 0.]);
+    assert_eq!(t.min.after_global_conversion, [20., 0., 0., 80., 0.]);
+    assert_eq!(t.min.inherent_gains, [0., 0., 0., 10., 0.]);
+    assert_eq!(t.min.global_gains, [0., 50., 0., 0., 0.]);
+    assert_eq!(t.min.after_all_gains, [20., 50., 0., 90., 0.]);
+    assert_eq!(t.min.after_scaling, [20., 50., 0., 180., 0.]);
     let damage = report.hit_breakdown[0].before_mitigation;
     for (actual, expected) in damage.into_iter().zip([20., 50., 0., 180., 0.]) {
         approx(actual, expected);
@@ -1059,6 +1144,101 @@ fn inherent_gains_read_the_original_hit_and_undergo_global_conversion_once() {
             pack_metric(wolf.clone(), MainHandAvgHit),
             base * (1. + f64::from(quality) / 100.),
         );
+    }
+}
+
+fn first_hit_min(b: BuildSpec) -> pobr_core::HitStageBound {
+    let session = pobr_core::Session::open_with_pack(b, load_pack()).unwrap();
+    let report = checked(session.eval_with_sources(&[MainHandAvgHit]));
+    let [hand] = report.hit_breakdown.as_slice() else {
+        panic!("expected one player hit")
+    };
+    hand.first_hit_stages.as_ref().unwrap().min.clone()
+}
+
+#[test]
+fn embitter_redirects_inherent_and_global_gains_at_their_own_stages() {
+    // Converting all Cold to Lightning distinguishes a redirected skill gain
+    // from a global gain. Neither gain may feed the other's base.
+    for (skill, global) in [(0., 0.), (10., 0.), (0., 50.), (10., 50.)] {
+        let mut b = physical(100.);
+        b.skill_level = Some(level_20("IceShotPlayer"));
+        add_stat(
+            &mut b,
+            "convert",
+            "non_skill_base_cold_damage_%_to_convert_to_lightning",
+            100.,
+        );
+        if skill > 0. {
+            add_stat(
+                &mut b,
+                "skill",
+                "active_skill_base_physical_damage_%_to_gain_as_fire",
+                skill,
+            );
+        }
+        if global > 0. {
+            add_stat(
+                &mut b,
+                "global",
+                "non_skill_base_all_damage_%_to_gain_as_fire",
+                global,
+            );
+        }
+        let plain = first_hit_min(b.clone());
+        let cold = first_hit_min(with_support(b, "SupportEmbitterPlayer"));
+        assert_eq!(cold.after_flat, [100., 0., 0., 0., 0.]);
+        assert_eq!(cold.after_skill_conversion, plain.after_skill_conversion);
+        assert_eq!(cold.after_global_conversion, plain.after_global_conversion);
+        assert_eq!(plain.inherent_gains, [0., skill, 0., 0., 0.]);
+        assert_eq!(plain.global_gains, [0., global, 0., 0., 0.]);
+        assert_eq!(cold.inherent_gains, [0., 0., 0., skill, 0.]);
+        assert_eq!(cold.global_gains, [0., 0., global, 0., 0.]);
+        let mut expected = plain.after_global_conversion;
+        expected[DamageType::Lightning.idx()] += skill;
+        expected[DamageType::Cold.idx()] += global;
+        assert_eq!(cold.after_all_gains, expected);
+    }
+}
+
+#[test]
+fn embitter_redirects_only_the_extra_damage_from_active_buffs() {
+    use DamageType::{Chaos, Cold, Lightning};
+    use ScenarioVar::{PurpleFlames, SecondsSinceInsideManaTempest};
+    // Two 10% flames on 100 physical, or 78% of Spark's minimum 11 lightning.
+    for (skill_id, buff, var, active, inactive, element, extra) in [
+        (
+            "IceShotPlayer",
+            "IntoTheBreachPlayer",
+            PurpleFlames,
+            2.,
+            0.,
+            Chaos,
+            20.,
+        ),
+        (
+            "SparkPlayer",
+            "ManaTempestPlayer",
+            SecondsSinceInsideManaTempest,
+            0.,
+            4.,
+            Lightning,
+            8.58,
+        ),
+    ] {
+        let mut b = physical(100.);
+        b.skill_level = Some(level_20(skill_id));
+        b.active_buffs.push(level_20(buff));
+        set_var(&mut b, var, active);
+        let plain = first_hit_min(b.clone());
+        approx(plain.global_gains[element.idx()], extra);
+        let mut linked = with_support(b, "SupportEmbitterPlayer");
+        let cold = first_hit_min(linked.clone());
+        assert_eq!(cold.after_global_conversion, plain.after_global_conversion);
+        approx(cold.global_gains[Cold.idx()], extra);
+        approx(cold.global_gains[element.idx()], 0.);
+        set_var(&mut linked, var, inactive);
+        assert_eq!(first_hit_min(linked).global_gains, [0.; 5]);
     }
 }
 
@@ -1507,7 +1687,16 @@ fn intrinsic_attack_bases_belong_to_the_use_and_each_part_has_its_own_multiplier
         let mut b = level_20_part(id, index);
         for weapons in [vec![], vec![main_hand(2000., 3., 25.)]] {
             b.weapons = weapons;
-            let r = pack_eval(b.clone(), &[MainHandAvgHit, MainHandAps, CritChance]);
+            let r = pobr_core::Session::open_with_pack(b.clone(), load_pack())
+                .unwrap()
+                .eval_with_sources(&[MainHandAvgHit, MainHandAps, CritChance]);
+            let t = r.hit_breakdown[0].first_hit_stages.as_ref().unwrap();
+            assert_eq!(t.min.entry, [0.; 5]);
+            assert_eq!(t.max.entry, [0.; 5]);
+            approx(
+                (t.min.after_flat.iter().sum::<f64>() + t.max.after_flat.iter().sum::<f64>()) / 2.,
+                base,
+            );
             approx(r.metrics[&MainHandAvgHit], base * scale);
             approx(r.metrics[&MainHandAps], 0.85 * 1000. / 714.);
             approx(r.metrics[&CritChance], crit);
@@ -1639,6 +1828,14 @@ fn lucky_damage_hit_chance_culling_strike_and_per_stat_tags() {
         (MainHandAvgHit, 0.25 * 50. + 0.75 * 320.),
         (OffHandAvgHit, 225.),
     ];
+    let session = pobr_core::Session::open(lucky.clone()).unwrap();
+    let r = session.eval_with_sources(&[MainHandAvgHit, OffHandAvgHit]);
+    for (hand, roll) in r.hit_breakdown.iter().zip([325., 300.]) {
+        let t = hand.first_hit_stages.as_ref().unwrap();
+        approx(t.min.after_scaling[0], 100.);
+        approx(t.max.after_scaling[0], 400.);
+        approx(t.pre_crit_roll[0], roll);
+    }
     assert_values(lucky, expected);
 
     // PoE2 hit chance: base accuracy at level 90 (no class) = -6 + 6*90 = 534.
@@ -1924,6 +2121,48 @@ fn strongest_active_exposure_applies_to_the_enemy_once() {
         let enemy = with_condition(&armoured, rarity, true);
         approx(run(enemy).metrics[&MainHandAvgHit], hit);
     }
+}
+
+#[test]
+fn pinnacle_uses_the_limit_after_equipment_and_pool_conditions_settle() {
+    use ScenarioVar::{PowerCharges, SecondsSincePinnacleOfPower};
+    let power = "PinnacleOfPowerPlayer";
+    let mut b = skill("ArcPlayer", 20);
+    b.active_buffs.push(level_20(power));
+    set_var(&mut b, SecondsSincePinnacleOfPower, 0.);
+    b.use_max_charges[0] = true;
+    add_passives(
+        &mut b,
+        "limits",
+        &[
+            ("body_armour_grants_max_power_charges", 1.),
+            ("max_power_charges_while_on_low_life", 2.),
+        ],
+    );
+    let run = |b| pack_eval(b, &[MaxPowerCharges, MainHandAvgHit]);
+    for expected in [3., 4., 6.] {
+        if expected == 4. {
+            b.item_armour_overrides.push(armour_override(
+                SlotKind::Armour,
+                "/BodyArmours/test",
+                0.,
+                0.,
+            ));
+        }
+        if expected == 6. {
+            set_var(&mut b, ScenarioVar::MissingLifePct, 80.);
+        }
+        let r = checked(run(b.clone()));
+        approx(r.metrics[&MaxPowerCharges], expected);
+        approx(r.buff_stats[power]["more_elemental_pct"], 15. * expected);
+        assert_eq!(
+            r.scenario_sources[&PowerCharges],
+            pobr_core::ScenarioSource::Derived
+        );
+    }
+    b.use_max_charges[0] = false;
+    set_var(&mut b, PowerCharges, 3.);
+    assert_reason(&run(b), "requires_max_power_charges");
 }
 
 #[test]
@@ -2278,6 +2517,114 @@ fn secondary_debuffs_require_an_eligible_target_and_their_own_event() {
     approx(hit(b.clone()), 100.);
     b.active_buffs.clear();
     assert_reason(&pack_eval(b, &[MainHandAvgHit]), "missing_debuff_source");
+}
+
+#[test]
+fn barrage_comparison_keeps_independent_empowerment_and_recovery() {
+    let barrage = "BarragePlayer";
+    let metrics = [MainHandAvgHit, CombinedDps, CombinedAps];
+    let run = |build| {
+        let session = pobr_core::Session::open_with_pack(build, load_pack()).unwrap();
+        let plain = session.eval(&metrics);
+        assert!(plain.barrage_comparison.is_none());
+        let report = session.eval_with_sources(&metrics);
+        assert_eq!(report.metrics, plain.metrics);
+        assert_eq!(report.complete, plain.complete);
+        report
+    };
+    let mut shot = physical_with(100., "bonus", &[("empowered_attack_damage_+%", 100.)]);
+    shot.skill_level = Some(level_20("IceShotPlayer"));
+    let ordinary = checked(run(shot.clone()));
+    assert!(ordinary.barrage_comparison.is_none());
+    shot.active_buffs.push(level_20(barrage));
+    let selected = checked(run(shot.clone()));
+    let pair = selected.barrage_comparison.unwrap();
+    assert_eq!(pair.buff_id, barrage);
+    assert!(!pair.without_barrage.empowered);
+    assert!(pair.with_barrage.empowered);
+    approx(
+        pair.without_barrage.first_hit,
+        ordinary.metrics[&MainHandAvgHit],
+    );
+    approx(pair.without_barrage.damage_per_use, 344.);
+    approx(pair.with_barrage.first_hit, 688.);
+    approx(pair.with_barrage.expected_repeats, 2.);
+    approx(pair.with_barrage.damage_per_use, 1376.);
+    approx(pair.with_barrage.uses_per_second, 0.9);
+    let cooldown = 2. + 4.1 / 0.9;
+    approx(pair.cooldown_seconds.unwrap(), cooldown);
+    approx(pair.recharge_per_second, 1. / (199. * 0.033));
+    approx(pair.stored_uses, 1.);
+    approx(selected.skill_use["mana_cost"], 40.);
+    approx(selected.buff_stats[barrage]["mana_cost"], 51.);
+
+    for (support, recovery, capacity, mana) in [
+        ("SupportCooldownRecoveryPlayerTwo", 1.4, 1., 66.),
+        ("SupportUhtredsConstellation", 0.5, 3., 76.),
+    ] {
+        let mut linked = shot.clone();
+        link_buff(&mut linked, barrage, support);
+        let r = checked(run(linked));
+        let p = r.barrage_comparison.unwrap();
+        assert_eq!(p.without_barrage, pair.without_barrage);
+        assert_eq!(p.with_barrage, pair.with_barrage);
+        approx(p.stored_uses, capacity);
+        approx(p.cooldown_seconds.unwrap(), cooldown / recovery);
+        approx(
+            p.recharge_per_second,
+            1. / ((cooldown / recovery / 0.033).ceil() * 0.033),
+        );
+        approx(r.buff_stats[barrage]["mana_cost"], mana);
+        approx(r.skill_use["mana_cost"], 40.);
+    }
+    let mut cast = shot.clone();
+    link_buff(&mut cast, barrage, "SupportRapidCastingPlayerTwo");
+    let r = checked(run(cast));
+    approx(r.buff_stats[barrage]["cast_time_seconds"], 0.7 / 1.2);
+    assert_eq!(r.barrage_comparison.unwrap(), pair);
+
+    for manual in [true, false] {
+        let mut active = shot.clone();
+        if manual {
+            activate(&mut active, ConditionKey::EmpoweredAttack);
+        } else {
+            add_stat(&mut active, "all", "all_attacks_count_as_exerted", 1.);
+        }
+        let p = checked(run(active)).barrage_comparison.unwrap();
+        assert!(p.without_barrage.empowered);
+        approx(p.without_barrage.damage_per_use, 688.);
+        assert_eq!(p.with_barrage, pair.with_barrage);
+    }
+    let mut locked = shot.clone();
+    locked.base_es = 500.;
+    locked.allocated_passives.push(28431);
+    link_buff(&mut locked, barrage, "SupportBloodMagicPlayer");
+    let r = run(locked.clone());
+    approx(r.buff_stats[barrage]["life_cost"], 51.);
+    assert!(r.barrage_comparison.is_none());
+    set_var(&mut locked, ScenarioVar::MissingEnergyShieldPct, 100.);
+    assert!(run(locked).barrage_comparison.is_some());
+
+    let mut stalled = shot.clone();
+    add_stat(&mut stalled, "timer", "base_cooldown_speed_+%", -100.);
+    let p = checked(run(stalled)).barrage_comparison.unwrap();
+    assert_eq!(p.cooldown_seconds, None);
+    approx(p.recharge_per_second, 0.);
+    approx(p.stored_uses, 1.);
+    let mut triggered = shot.clone();
+    triggered.fixed_trigger_rate = Some(2.);
+    assert!(run(triggered).barrage_comparison.is_none());
+
+    shot.scenario.projectile = Some(pobr_core::ProjectilePath {
+        chained: 1,
+        ..Default::default()
+    });
+    let invalid = run(shot);
+    assert_reason(&invalid, "impossible_projectile_path");
+    assert!(invalid.barrage_comparison.is_none());
+    let mut spark = skill("SparkPlayer", 20);
+    spark.active_buffs.push(level_20(barrage));
+    assert!(run(spark).barrage_comparison.is_none());
 }
 
 #[test]
@@ -2848,7 +3195,10 @@ fn periodic_hits_count_one_instance_even_when_the_skill_repeats() {
     let mut twister = physical(100.);
     twister.skill_level = Some(level_20("TwisterPlayer"));
     twister.active_buffs.push(level_20("BarragePlayer"));
-    let tw = pack_eval(twister, &metrics);
+    let tw = pobr_core::Session::open_with_pack(twister, load_pack())
+        .unwrap()
+        .eval_with_sources(&metrics);
+    assert!(tw.barrage_comparison.is_none());
     approx(tw.skill_use["expected_repeats"], 2.);
     approx(tw.skill_use["hit_rate"], 1.);
     approx(tw.metrics[&HitDps], tw.metrics[&MainHandAvgHit]);
@@ -3271,7 +3621,10 @@ fn infusion_pickup_does_not_consume_or_change_skill_duration() {
         approx(r.skill_use["expected_infusions_removed"], 0.75);
         for link in [blocked, "SupportInfusionInhibitionPlayer"] {
             let metrics = [CombinedDps, ProjectileCount];
-            let r = pack_eval(with_support(b.clone(), link), &metrics);
+            let r = pobr_core::Session::open_with_pack(with_support(b.clone(), link), load_pack())
+                .unwrap()
+                .eval_with_sources(&metrics);
+            assert!(r.hit_breakdown.is_empty());
             assert_rejected_stat(&r, "inhibited_infusion", "skill_set_index");
             approx(r.metrics[&CombinedDps], 0.);
             approx(r.metrics[&ProjectileCount], 0.);
@@ -4657,6 +5010,10 @@ fn triggered_hits_keep_their_own_damage_and_share_an_observed_rate() {
     let r = pack_eval(scheduled, &metrics);
     assert_eq!(r.trigger_status, Some(pobr_core::TriggerStatus::Scheduled));
     approx(r.metrics[&CombinedDps], 113.5 * 2.);
+    assert_eq!(
+        r.scenario_sources[&ScenarioVar::TriggerRate],
+        pobr_core::ScenarioSource::Derived
+    );
     for (id, hand_rate, scale) in [
         ("FireTrapPlayer", 1., 4.49),
         ("BloodstalkerProjectilePlayer", 2., 10.82 * 0.65),
@@ -5218,6 +5575,9 @@ fn penetrate_adds_only_the_attacking_weapons_accuracy_before_conversion() {
             .find(|h| h.slot == slot)
             .unwrap();
         assert!(hit.hit_chance > 0. && hit.hit_chance < 1.);
+        let t = hit.first_hit_stages.as_ref().unwrap();
+        approx(t.min.after_flat[0], phys * 5.);
+        approx(t.min.after_scaling[3], lightning);
         approx(hit.before_mitigation[0], phys);
         approx(hit.before_mitigation[3], lightning);
         approx(hit.after_mitigation.iter().sum(), phys + lightning);
@@ -6436,6 +6796,53 @@ fn projectile_parts_keep_their_own_count_kind_and_collision_rules() {
     let field = run(b);
     approx(field.metrics[&ProjectileCount], 3.);
     approx(field.metrics[&MainHandAvgHit], 0.);
+}
+
+#[test]
+fn ice_shot_damage_is_conditional_on_one_reachable_impact() {
+    use pobr_core::ProjectilePath;
+    let mut b = physical_with(
+        100.,
+        "delivery",
+        &[
+            ("number_of_additional_arrows", 2.),
+            (FORK, 1.),
+            (FORK_DAMAGE, -30.),
+            ("number_of_chains", 1.),
+            ("support_chain_hit_damage_+%_final_after_chaining", -50.),
+        ],
+    );
+    b.skill_level = Some(level_20("IceShotPlayer"));
+    let pack = load_pack();
+    let run = |path| {
+        let mut shot = b.clone();
+        shot.scenario.projectile = path;
+        eval_pack(&pack, shot, &[MainHandAvgHit, CombinedDps, ProjectileCount])
+    };
+    let unknown = run(None);
+    assert_reason(&unknown, "missing_scenario_input:projectile");
+    let impact = |forked, chained| {
+        Some(ProjectilePath {
+            forked,
+            chained,
+            ..Default::default()
+        })
+    };
+    let first = checked(run(impact(false, 0)));
+    approx(first.metrics[&ProjectileCount], 3.);
+    approx(first.metrics[&MainHandAvgHit], 344.);
+    for (forked, chained, factor) in [(true, 0, 0.7), (true, 1, 0.35)] {
+        let r = checked(run(impact(forked, chained)));
+        for metric in [MainHandAvgHit, CombinedDps] {
+            approx(r.metrics[&metric], first.metrics[&metric] * factor);
+        }
+    }
+    // Guaranteed fork precedes chaining. One chain cannot pay for two.
+    for path in [impact(false, 1), impact(true, 2)] {
+        let invalid = run(path);
+        assert_reason(&invalid, "impossible_projectile_path");
+        assert!(!invalid.complete);
+    }
 }
 
 #[test]

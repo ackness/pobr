@@ -1,8 +1,7 @@
-import { variableIsSet } from "../../lib/scenarioFields";
 import { parseEquipmentText } from "../../engine/equipment";
 import { jewelSocketLabel } from "../../engine/jewelRadius";
 import type { ParsedGemMeta, ParsedItemMeta, ParsedSkillGroup } from "../../engine/pobXmlMeta";
-import { assignBasesToPaperSlots, PAPER_SLOTS, type PaperSlotId } from "../../engine/presets";
+import { assignBasesToPaperSlots, PAPER_SLOTS, selectedVariables, type ScenarioSettings, type PaperSlotId } from "../../engine/presets";
 import type {
   BuildSpec,
   ConditionKey,
@@ -11,6 +10,7 @@ import type {
   UiBaseItem,
   UiPassiveKind,
   UiPassiveNode,
+  UiSkillEntry,
 } from "../../engine/types";
 import type { BuildStageEntry } from "../../engine/workspaceStore";
 
@@ -50,7 +50,7 @@ export type ScenarioDiffRow =
   | { kind: "charm"; field: "charm_event"; current: ScenarioSpec["charm_event"] | null; target: ScenarioSpec["charm_event"] | null }
   | { kind: "projectile"; field: "projectile"; current: ProjectilePath | null; target: ProjectilePath | null }
   | { kind: "condition"; field: ConditionKey; current: boolean; target: boolean }
-  | { kind: "var"; field: string; current: number | null; target: number | null };
+  | { kind: "var"; field: string; current: number | "maximum" | null; target: number | "maximum" | null };
 
 const KIND_ORDER: Record<PassiveDiffKind, number> = {
   keystone: 0,
@@ -189,11 +189,11 @@ function projectilesEqual(
 }
 
 export function diffScenario(
-  current: ScenarioSpec | undefined,
-  target: ScenarioSpec | undefined,
+  current: ScenarioSettings,
+  target: ScenarioSettings,
 ): ScenarioDiffRow[] {
-  const cur = current ?? {};
-  const ref = target ?? {};
+  const cur = current.scenario ?? {};
+  const ref = target.scenario ?? {};
   const rows: ScenarioDiffRow[] = [];
 
   for (const field of SCALAR_FIELDS) {
@@ -237,12 +237,12 @@ export function diffScenario(
     }
   }
 
-  const curVars = cur.vars ?? {};
-  const refVars = ref.vars ?? {};
-  const allVars = [...new Set([...Object.keys(curVars), ...Object.keys(refVars)])].sort();
+  const curVars = selectedVariables(current);
+  const refVars = selectedVariables(target);
+  const allVars = [...new Set([...curVars.keys(), ...refVars.keys()])].sort();
   for (const key of allVars) {
-    const a = variableIsSet(key, curVars[key]) ? curVars[key]! : null;
-    const b = variableIsSet(key, refVars[key]) ? refVars[key]! : null;
+    const a = curVars.get(key) ?? null;
+    const b = refVars.get(key) ?? null;
     if (a !== b) rows.push({ kind: "var", field: key, current: a, target: b });
   }
 
@@ -486,6 +486,8 @@ export interface SkillGroupDiff {
   refLevel: number | null;
   curQuality: number | null;
   refQuality: number | null;
+  curCount: number | null;
+  refCount: number | null;
   curWeaponSets: [boolean, boolean, boolean] | null;
   refWeaponSets: [boolean, boolean, boolean] | null;
   weaponSetsChanged: boolean;
@@ -505,6 +507,7 @@ export interface SkillStageSlice {
     | "linked_support_levels"
     | "active_buffs"
     | "active_buff_qualities"
+    | "reservation_groups"
     | "active_buff_supports"
   >;
   skillGroups?: readonly ParsedSkillGroup[];
@@ -604,11 +607,14 @@ interface NormalizedSkillGroup {
   enabled: boolean;
   level: number | null;
   quality: number | null;
+  count: number | null;
   weaponSets: [boolean, boolean, boolean];
   supports: SkillGemRef[];
 }
 
-function normalizeSkillGroup(group: ParsedSkillGroup): NormalizedSkillGroup {
+type SkillTypes = ReadonlyMap<string, Pick<UiSkillEntry, "types">>;
+
+function normalizeSkillGroup(group: ParsedSkillGroup, skills?: SkillTypes): NormalizedSkillGroup {
   const actives = group.gems.filter((g) => !g.isSupport && (g.skillId || g.nameSpec));
   const enabledActives = actives.filter((g) => g.enabled);
   const pickIndex = Math.max(0, (group.mainActiveSkill || 1) - 1);
@@ -639,17 +645,19 @@ function normalizeSkillGroup(group: ParsedSkillGroup): NormalizedSkillGroup {
     enabled: group.enabled,
     level: primary ? primary.level : null,
     quality: primary ? primary.quality : null,
+    count: primary && (!skills || skills.get(primary.skillId)?.types?.includes("MultipleReservation"))
+      ? primary.count ?? null : null,
     weaponSets: normalizeWeaponSets(group.sets),
     supports,
   };
 }
 
-function keyGroups(groups: readonly ParsedSkillGroup[]): Map<string, NormalizedSkillGroup> {
+function keyGroups(groups: readonly ParsedSkillGroup[], skills?: SkillTypes): Map<string, NormalizedSkillGroup> {
   const counts = new Map<string, number>();
   const out = new Map<string, NormalizedSkillGroup>();
   for (const group of groups) {
     if (!group.gems.length && !group.label.trim()) continue;
-    const norm = normalizeSkillGroup(group);
+    const norm = normalizeSkillGroup(group, skills);
     const idx = counts.get(norm.baseKey) ?? 0;
     counts.set(norm.baseKey, idx + 1);
     const key = idx === 0 ? norm.baseKey : `${norm.baseKey}#${idx}`;
@@ -667,16 +675,12 @@ const SKILL_STATUS_ORDER: Record<SkillGroupDiffStatus, number> = {
 export function diffSkillGroups(
   current: SkillStageSlice,
   reference: SkillStageSlice,
+  skills?: SkillTypes,
 ): SkillGroupDiff[] {
-  const curRaw = current.skillGroups?.length
-    ? current.skillGroups
-    : synthesizeSkillGroups(current.build);
-  const refRaw = reference.skillGroups?.length
-    ? reference.skillGroups
-    : synthesizeSkillGroups(reference.build);
-
-  const curMap = keyGroups(curRaw);
-  const refMap = keyGroups(refRaw);
+  const groups = ({ build, skillGroups }: SkillStageSlice) =>
+    skillGroups?.length ? skillGroups : build.reservation_groups?.length ? build.reservation_groups : synthesizeSkillGroups(build);
+  const curMap = keyGroups(groups(current), skills);
+  const refMap = keyGroups(groups(reference), skills);
   const allKeys = new Set([...curMap.keys(), ...refMap.keys()]);
   const mainSkillId = current.build.skill_level?.[0] ?? reference.build.skill_level?.[0] ?? null;
 
@@ -696,6 +700,8 @@ export function diffSkillGroups(
         refLevel: null,
         curQuality: cur.quality,
         refQuality: null,
+        curCount: cur.count,
+        refCount: null,
         curWeaponSets: cur.weaponSets,
         refWeaponSets: null,
         weaponSetsChanged: false,
@@ -719,6 +725,8 @@ export function diffSkillGroups(
         refLevel: ref.level,
         curQuality: null,
         refQuality: ref.quality,
+        curCount: null,
+        refCount: ref.count,
         curWeaponSets: null,
         refWeaponSets: ref.weaponSets,
         weaponSetsChanged: false,
@@ -762,6 +770,7 @@ export function diffSkillGroups(
       cur.enabled !== ref.enabled ||
       cur.level !== ref.level ||
       cur.quality !== ref.quality ||
+      cur.count !== ref.count ||
       weaponSetsChanged ||
       addedSupports.length > 0 ||
       removedSupports.length > 0 ||
@@ -780,6 +789,8 @@ export function diffSkillGroups(
       refLevel: ref.level,
       curQuality: cur.quality,
       refQuality: ref.quality,
+      curCount: cur.count,
+      refCount: ref.count,
       curWeaponSets: cur.weaponSets,
       refWeaponSets: ref.weaponSets,
       weaponSetsChanged,
@@ -805,6 +816,7 @@ export function diffSkillGroups(
 /* ── Refresh preview diff summary ── */
 
 export interface StageRefreshDiffOptions extends JewelDiffOptions {
+  skillById?: SkillTypes;
   baseById?: ReadonlyMap<string, UiBaseItem>;
 }
 
@@ -839,9 +851,9 @@ export function diffStageRefresh(
     options.passiveById,
     options.localizePassive,
   );
-  const skills = diffSkillGroups(incomingStage, currentStage);
+  const skills = diffSkillGroups(incomingStage, currentStage, options.skillById);
   const jewels = diffSocketedJewels(incomingStage, currentStage, options);
-  const scenario = diffScenario(incomingStage.build.scenario, currentStage.build.scenario);
+  const scenario = diffScenario(incomingStage.build, currentStage.build);
 
   return {
     gear,

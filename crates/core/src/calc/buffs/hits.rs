@@ -136,7 +136,9 @@ impl Hit {
                 for (id, upper, op, lo, hi) in ranges {
                     stats.remove(id);
                     stats.remove(upper.as_str());
-                    local.mods.add_range(&op, lo, hi, true);
+                    local
+                        .mods
+                        .add_range(crate::TargetSel::Player, &op, lo, hi, true);
                 }
                 Source::Intrinsic {
                     slot: hand
@@ -197,9 +199,9 @@ impl Hit {
                 actors,
                 snap,
                 hand,
-                ctx,
-                self.multiplier * mult,
+                (ctx, self.multiplier * mult),
                 Some(local),
+                None,
             );
             apply(hand, ctx, hit);
         };

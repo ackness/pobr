@@ -454,6 +454,17 @@ function compareBuffSources(
   });
 }
 
+// Switching a set or main skill adds no information about the socket
+// inventory. Imported display groups alone cannot establish a budget.
+export function syncGroupSelection(...args: Parameters<typeof syncSkillGroups>): BuildSpec {
+  const build = syncSkillGroups(...args);
+  if (!args[0].reservation_groups) {
+    delete build.reservation_groups;
+    delete build.reservation_sets;
+  }
+  return build;
+}
+
 // Update only changed group projections in place while preserving manual buff order and removals.
 export function syncSkillGroups(
   prev: BuildSpec, groups: readonly ParsedSkillGroup[], changed: readonly Group[],
@@ -514,7 +525,33 @@ export function syncSkillGroups(
       }
     }
   }
-  const build: BuildSpec = { ...prev, socketed_skills, socketed_supports };
+  // ReserveInAllSets only extends payment. Combat and equipment grants
+  // still belong to the selected set.
+  const reservation_groups = groups.filter((group) => {
+    if (isGroupActiveInSet(group, set)) return true;
+    if (!group.enabled || group.source || !group.sets?.some(Boolean)) return false;
+    const owner = group.gems.find((g) => g.enabled && !g.isSupport);
+    return owner && catalog?.skillById.get(owner.skillId)?.types?.includes("ReserveInAllSets");
+  }).map((group) => {
+    if (!suppressed.size) return group;
+    const gems = group.gems.map((gem) =>
+      isGroupBuffSuppressed(suppressed, group.id, gem.skillId) ? { ...gem, enabled: false } : gem,
+    );
+    return { ...group, gems };
+  });
+  // Explicit manual buffs have no editor group. Keep only the ones that
+  // have not since been replaced by an enabled socket group.
+  for (const manual of prev.reservation_groups ?? []) {
+    if (manual.id.startsWith("manual:") &&
+        !reservation_groups.some((group) => groupHasSkill(group, manual.gems[0]?.skillId ?? ""))) {
+      reservation_groups.push(manual);
+    }
+  }
+  if (set !== 1 && set !== 2 && set !== 3) throw new RangeError("Invalid weapon set");
+  const build: BuildSpec = {
+    ...prev, socketed_skills, socketed_supports, reservation_groups,
+    reservation_sets: { saved: prev.reservation_sets?.saved ?? set, effective: set },
+  };
   const allTreeCandidates = new Set(
     [...groups, ...changed.filter((g): g is ParsedSkillGroup => !!g)]
       .filter((g) => g.source?.startsWith("Tree:"))
@@ -621,7 +658,8 @@ export function syncSkillGroups(
       if (isPrimaryOwner || isStandaloneOwner) {
         canonicalReserveOrder.push(owner.skillId);
         if (changedIds.has(owner.skillId)) {
-          groupReservations.push(reservation);
+          groupReservations.push([reservation[0], reservation[1],
+            reservation[2].filter((id) => !isGroupBuffSuppressed(suppressed, group.id, id))]);
           if (isPrimaryOwner) record(owner);
         }
       }
@@ -664,11 +702,6 @@ type SelectedGem = ParsedGemMeta & {
   sourceGem?: ParsedGemMeta;
 };
 
-// The UI catalog omits hidden supports. These Meta links do not add Triggered in the locked pack.
-const NON_TRIGGER_LINKS = new Set([
-  "SupportMetaDeadeyeMarksPlayer", "SupportFeralInvocationPlayer", "SupportWeaverTrapPlayer",
-]);
-
 export function enabledActiveGem(
   group: ParsedSkillGroup,
   catalog: CatalogIndex | null,
@@ -679,11 +712,10 @@ export function enabledActiveGem(
   if (index < active.length) {
     const owner = active[0];
     const host = catalog?.skillById.get(owner.skillId);
-    const links = host?.additional_granted_effects;
-    if (
-      !host?.types?.includes("Meta") || !host.types.includes("TriggersOtherSkill") ||
-      links?.length !== 1 || !links[0].startsWith("Support") || NON_TRIGGER_LINKS.has(links[0])
-    ) return active[index];
+    // Forward a candidate with its socket context. Core verifies the hidden
+    // support's delivery types before constructing a trigger schedule.
+    if (!host?.types?.includes("Meta") || !host.types.includes("TriggersOtherSkill") ||
+        !host.additional_granted_effects?.length) return active[index];
     const pair = (g: ParsedGemMeta): [string, number] => [g.skillId, g.level];
     return { ...active[index], sourceGem: active[index], trigger: {
       owner: pair(owner), quality: owner.quality, others: active.filter((_, i) => i && i !== index).map(pair),
@@ -827,7 +859,7 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
       updateStage((stage) => {
         const groups = stage.skillGroups ?? [];
         const grp = groups.find((g) => g.id === groupId);
-        if (!grp?.enabled || !enabledActiveGem(grp, catalog)) return stage;
+        if (!grp || !isGroupActiveInSet(grp, stage.activeWeaponSet) || !enabledActiveGem(grp, catalog)) return stage;
         const prevGrp = stage.activeSkillGroupId
           ? groups.find((g) => g.id === stage.activeSkillGroupId)
           : undefined;
@@ -842,14 +874,24 @@ export function useSkillGroups(updateStage: UpdateStage, catalog: CatalogIndex |
         };
         if (prevGrp?.id !== grp.id && (skipAffected(prevGrp) || skipAffected(grp))) {
           const prevOrder = recordBuffOrder(stage.buffOrder, stage.build.active_buffs, groups);
-          build = syncSkillGroups(
+          build = syncGroupSelection(
             stage.build, groups, [prevGrp, grp], catalog, stage.activeWeaponSet ?? 1,
             prevOrder, stage.suppressedBuffs, grp.id,
           );
           buffOrder = recordBuffOrder(prevOrder, build.active_buffs, groups);
         }
+        // An explicit choice supersedes remembered mains on compatible sets.
+        // Automatic fallback during a swap must never do this.
+        const slots = stage.weaponSetSlotIds;
+        const weaponSetSlotIds: typeof slots = slots && [...slots];
+        weaponSetSlotIds?.forEach((row, i) => {
+          if (row.mainSkillGroupId !== undefined && isGroupActiveInSet(grp, i + 1)) {
+            weaponSetSlotIds[i] = { ...row, mainSkillGroupId: grp.id };
+          }
+        });
         return withBuffMeta({
           ...stage,
+          weaponSetSlotIds,
           activeSkillGroupId: grp.id,
           build: applySkillGroupToBuild(build, grp, catalog),
         }, buffOrder, stage.suppressedBuffs);

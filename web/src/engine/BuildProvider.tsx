@@ -11,7 +11,7 @@ import {
 import { useI18n } from "../i18n";
 import { buildDocument } from "./buildExchange";
 import { type WeaponSetHandSlots } from "./pobXmlMeta";
-import { cloneBuildSpec, detectEnemyTier } from "./presets";
+import { cloneBuildSpec, detectEnemyTier, withScenarioOf } from "./presets";
 import { type EngineAdapter, type MetricId } from "./types";
 import {
   createEntryId,
@@ -74,10 +74,7 @@ function mergeRefreshedStage(
 ): BuildStageEntry {
   const base = preserveStageRealm(incoming, current);
   const nextBuild = opts.preserveScenario
-    ? {
-        ...base.build,
-        scenario: current.build.scenario ? structuredClone(current.build.scenario) : undefined,
-      }
+    ? withScenarioOf(base.build, current.build)
     : base.build;
 
   let nextVault = base.vaultItems;
@@ -343,15 +340,7 @@ function useBuildState(adapterOverride?: EngineAdapter) {
         const current = activeStageRef.current;
         const base = preserveStageRealm(nextStage, current);
         const readyStage: BuildStageEntry = opts.preserveScenario
-          ? {
-              ...base,
-              build: {
-                ...base.build,
-                scenario: current.build.scenario
-                  ? structuredClone(current.build.scenario)
-                  : undefined,
-              },
-            }
+          ? { ...base, build: withScenarioOf(base.build, current.build) }
           : base;
         insertStage(readyStage, opts.stageName);
       } else {

@@ -119,7 +119,8 @@ export function buildDocument(stage: BuildStageEntry, name: string) {
     build: stage.build,
     meta: {
       name, items, slotItemIds, skillGroups, activeWeaponSet: stage.activeWeaponSet ?? 1,
-      mainSocketGroup: Math.max(1, skillGroups.findIndex((g) => g.id === stage.activeSkillGroupId) + 1),
+      mainSocketGroup: !stage.activeSkillGroupId && !stage.build.skill_level ? 0
+        : Math.max(1, skillGroups.findIndex((g) => g.id === stage.activeSkillGroupId) + 1),
       ascendancyName: stage.ascendancyName,
       notes: stage.notes,
       weaponSetNodes: stage.weaponSetNodes,

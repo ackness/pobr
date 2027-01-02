@@ -32,9 +32,9 @@
     }
   },
   "data": {
-    "facts_sha256": "86364893a581a5f1bca71d3fce73dae78d64767f23d160883686263c72a39821",
+    "facts_sha256": "1cb24fcd6800f8efa72ef27c3d44f403354754ea6a40d74f917f19e10c935035",
     "game_patch": "1.0.1.2.2",
-    "tag": "data/1.0.1.2.2-9"
+    "tag": "data/1.0.1.2.2-10"
   },
   "domains": {
     "active_skills": {

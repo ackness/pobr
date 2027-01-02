@@ -1,4 +1,5 @@
 //! Active stage shared by PoB2, WeGame and Build Planner exchange.
+mod reservations;
 mod skills;
 
 use crate::build_code::{SLOTS, base_matches_pat};
@@ -28,6 +29,19 @@ pub struct BuildDocument {
     pub build: BuildSpec,
     #[serde(default)]
     pub meta: BuildMeta,
+}
+
+/// Original equipment selection and the set used to project the current skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct WeaponSetSelection {
+    pub saved: u8,
+    pub effective: u8,
+}
+
+impl WeaponSetSelection {
+    pub(crate) fn valid(self) -> bool {
+        (1..=3).contains(&self.saved) && (1..=3).contains(&self.effective)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
@@ -88,6 +102,9 @@ pub struct Gem {
     pub pob_minion_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub skill_minion_skill: Option<u8>,
+    /// Explicit number of reserved minions for MultipleReservation gems.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u16>,
 }
 
 impl Gem {
@@ -105,6 +122,7 @@ impl Gem {
             skill_minion: None,
             pob_minion_key: None,
             skill_minion_skill: None,
+            count: None,
         }
     }
 
@@ -205,6 +223,12 @@ impl BuildMeta {
     }
 
     pub(crate) fn prepare(&mut self, b: &BuildSpec, pack: &GamePack) -> Result<(), String> {
+        if let Some(sets) = b.reservation_sets {
+            sets.valid().ok_or("invalid reservation weapon sets")?;
+            if self.active_weapon_set == 0 {
+                self.active_weapon_set = sets.effective;
+            }
+        }
         if self.active_weapon_set == 0 {
             self.active_weapon_set = if b.scenario.conditions.contains(&C::WeaponSetTwo) {
                 2
@@ -229,7 +253,9 @@ impl BuildMeta {
                 self.items.push((slot.clone(), raw.clone()));
             }
         }
-        self.main_socket_group = self.main_socket_group.max(1);
+        if b.skill_level.is_some() || b.reservation_groups.is_none() {
+            self.main_socket_group = self.main_socket_group.max(1);
+        }
         let lookup = |pairs: &[(String, u16)], id: &str, fallback| {
             pairs
                 .iter()

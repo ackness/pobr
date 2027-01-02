@@ -2420,6 +2420,33 @@ fn current_mana_round_trips_without_promoting_a_placeholder_or_clamping_overflow
 }
 
 #[test]
+fn legacy_automatic_charge_counts_do_not_create_native_overrides() {
+    let data = imports();
+    let xml = build_xml(
+        90,
+        "Witch",
+        &[
+            EMPTY_TREE,
+            r#"<Config><Input name="useFrenzyCharges" boolean="true"/>
+        <Input name="usePowerCharges" boolean="true"/><Input name="overridePowerCharges" number="0"/></Config>"#,
+        ],
+    );
+    let input = data.xml(&xml);
+    let mut doc = BuildDocument {
+        build: input.build,
+        meta: input.meta.unwrap(),
+    };
+    let expected = data.export(doc.clone());
+    set_var(&mut doc.build, ScenarioVar::FrenzyCharges, 3.);
+    let exported = data.export(doc);
+    assert_eq!(exported, expected);
+    let b = data.code(&exported).build;
+    assert_eq!(b.use_max_charges, [false, true, false]);
+    assert!(!b.scenario.vars.contains_key(&ScenarioVar::FrenzyCharges));
+    approx(b.scenario.vars[&ScenarioVar::PowerCharges], 0.);
+}
+
+#[test]
 fn export_reimports_active_stage_and_evaluates_equivalently() {
     use pobr_core::{BuildMeta, decode_build_code};
     let data = imports();
@@ -2501,6 +2528,7 @@ Implicits: 0
                 .contains(&ConditionKey::OpenWeaknessInPresence)
         );
         assert_eq!(b.use_max_charges, [false, false, true]);
+        assert!(!b.scenario.vars.contains_key(&ScenarioVar::EnduranceCharges));
         assert!(
             b.scenario
                 .conditions
@@ -2518,7 +2546,6 @@ Implicits: 0
             (ScenarioVar::StoicismSeconds, 0.),
             (ScenarioVar::PowerCharges, 2.),
             (ScenarioVar::FrenzyCharges, 0.),
-            (ScenarioVar::EnduranceCharges, 3.),
             (ScenarioVar::ElementalSkillsUsedLastEightSeconds, 2.),
         ] {
             approx(b.scenario.vars[&k], v);
@@ -3079,6 +3106,9 @@ Upgrades Radius to Medium
     if has_v4_pack {
         let mut no_atziri = build.clone();
         no_atziri.life_reserved_groups.clear();
+        for group in no_atziri.reservation_groups.iter_mut().flatten() {
+            group.gems.retain(|gem| gem.skill_id != COMMUNION);
+        }
         let mut no_atd = build.clone();
         no_atd.radius_jewel_grants.clear();
         let eval_hit = |b| data.eval(b, &[MainHandAvgHit]).metrics[&MainHandAvgHit];
@@ -4455,9 +4485,14 @@ fn sceptre_spirit_includes_local_rolls_once_on_either_hand() {
     let raw = "Rarity: NORMAL\nOmen Sceptre\nImplicits: 0\n50% increased Spirit";
     let check = |mut b: BuildSpec, reason| {
         add_stat(&mut b, "other", "base_spirit", 100.);
+        b.reservation_groups = Some(vec![]);
         let r = data.eval(b, &[Spirit]);
         assert_reason(&r, reason);
         approx(r.metrics[&Spirit], 100.);
+        let budget = r.spirit_budget.unwrap();
+        assert_eq!(budget.total, None);
+        assert_eq!(budget.remaining, None);
+        assert_eq!(budget.reserved, Some(0.));
     };
     let mut b = data.gear(&[("Weapon 2", raw)]);
     let trace = data.session(b.clone()).eval_with_sources(&[Spirit]);
@@ -4979,6 +5014,836 @@ fn selected_reservation_efficiency_uses_only_the_owners_skill_types() {
 }
 
 #[test]
+fn projected_reservations_control_life_and_meta_curse_removal() {
+    let data = imports();
+    let group = |gems: &str| {
+        data.build(&build_xml(
+            80,
+            "Witch",
+            &[EMPTY_TREE, &skill_set_xml(1, &[gems])],
+        ))
+    };
+    let mut ghost = BuildSpec {
+        base_life: 1000.,
+        reservation_groups: group(&supported_gems("GhostDancePlayer", None, COMMUNION))
+            .reservation_groups,
+        ..Default::default()
+    };
+    let report = checked(data.eval(ghost.clone(), &[LifeBeforeHit, Spirit]));
+    approx(report.metrics[&LifeBeforeHit], 802.);
+    assert_eq!(report.spirit_budget.unwrap().reserved, Some(0.));
+    ghost
+        .life_reserved_groups
+        .push(("GhostDancePlayer".into(), 20, vec![COMMUNION.into()]));
+    approx(
+        checked(data.eval(ghost.clone(), &[LifeBeforeHit])).metrics[&LifeBeforeHit],
+        802.,
+    );
+    let mut ci = ghost.clone();
+    add_stat(&mut ci, "ci", "keystone_chaos_inoculation", 1.);
+    let r = data.eval(ci.clone(), &[LifeBeforeHit]);
+    assert!(
+        r.coverage_gate
+            .unsupported
+            .iter()
+            .any(|e| e.reason == "insufficient_life_to_reserve")
+    );
+    assert_eq!(r.metrics[&LifeBeforeHit], 1.);
+    let g = &mut ci.reservation_groups.as_mut().unwrap()[0];
+    g.gems.push(g.gems[1].clone());
+    let invalid = data.eval(ci, &[LifeBeforeHit]);
+    assert_eq!(invalid.spirit_budget.unwrap().reserved, None);
+    assert!(
+        invalid
+            .coverage_gate
+            .unsupported
+            .iter()
+            .any(|e| e.reason == "invalid_life_reservation_group")
+    );
+    ghost.reservation_groups.as_mut().unwrap()[0].enabled = false;
+    approx(
+        checked(data.eval(ghost, &[LifeBeforeHit])).metrics[&LifeBeforeHit],
+        1000.,
+    );
+
+    let one = gem_xml("BlasphemyPlayer", 20)
+        + &gem_xml("TemporalChainsPlayer", 20)
+        + &gem_xml(COMMUNION, 1);
+    let both = group(&(one.clone() + &gem_xml("EnfeeblePlayer", 20)));
+    let expected = checked(data.eval(group(&one), &[LifeBeforeHit])).metrics[&LifeBeforeHit];
+    for legacy in [false, true] {
+        let mut b = both.clone();
+        if legacy {
+            b.reservation_groups = None;
+        }
+        let mut session = data.session(b);
+        assert!(checked(session.eval(&[LifeBeforeHit])).metrics[&LifeBeforeHit] < expected);
+        session.apply_patch(&BuildPatch::RemoveBuff {
+            id: "EnfeeblePlayer".into(),
+        });
+        approx(
+            checked(session.eval(&[LifeBeforeHit])).metrics[&LifeBeforeHit],
+            expected,
+        );
+    }
+}
+
+#[test]
+fn legacy_xml_display_groups_do_not_establish_a_reservation_inventory() {
+    let data = imports();
+    let mut build = BuildSpec {
+        level: 80,
+        class_name: "Witch".into(),
+        skill_level: Some(level_20("GhostDancePlayer")),
+        active_buffs: vec![level_20("GhostDancePlayer")],
+        ..Default::default()
+    };
+    add_stat(&mut build, "pool", "base_spirit", 30.);
+    for projected in [None, Some(vec![])] {
+        build.reservation_groups = projected;
+        let code = data.export(BuildDocument {
+            build: build.clone(),
+            meta: Default::default(),
+        });
+        let after = data.code(&code);
+        assert_eq!(after.build.reservation_groups, build.reservation_groups);
+        assert_eq!(
+            data.eval(after.build, &[Spirit]).spirit_budget,
+            data.eval(build.clone(), &[Spirit]).spirit_budget
+        );
+    }
+}
+
+#[test]
+fn removing_a_granting_amulet_releases_only_its_skill_group() {
+    let data = imports();
+    let xml = r#"<PathOfBuilding2><Build className="Witch" level="80" mainSocketGroup="1"/>
+        <Items><Item id="1">Rarity: NORMAL
+Lament Amulet
+Implicits: 0</Item><Slot name="Amulet" itemId="1"/></Items>
+        <Skills><Skill><Gem skillId="IceShotPlayer" level="20"/></Skill>
+        <Skill source="Item:1" slot="Amulet"><Gem skillId="GhostDancePlayer" level="20"/></Skill></Skills></PathOfBuilding2>"#;
+    let build = data.build(xml);
+    assert_eq!(build.active_buffs, [level_20("GhostDancePlayer")]);
+    let slot = build.equipped_bases[0].0;
+    for patch in [
+        BuildPatch::UnequipBaseAt { index: 0 },
+        BuildPatch::UnequipBase { slot },
+        BuildPatch::EquipBase {
+            slot,
+            base_id: "Metadata/Items/Amulets/FourAmuletB1b".into(),
+        },
+    ] {
+        let mut session = data.session(build.clone());
+        session.apply_patch(&patch);
+        assert!(session.build().active_buffs.is_empty());
+        assert_eq!(
+            session.eval(&[Spirit]).spirit_budget.unwrap().reserved,
+            Some(0.)
+        );
+    }
+    let main = xml.replace(r#"mainSocketGroup="1""#, r#"mainSocketGroup="2""#);
+    let mut selected = data.session(data.build(&main));
+    selected.apply_patch(&BuildPatch::UnequipBaseAt { index: 0 });
+    assert!(selected.build().skill_level.is_none());
+    let copy = xml.replace(
+        "</Skills>",
+        r#"<Skill><Gem skillId="GhostDancePlayer" level="20"/></Skill></Skills>"#,
+    );
+    let mut session = data.session(data.build(&copy));
+    session.apply_patch(&BuildPatch::UnequipBaseAt { index: 0 });
+    assert_eq!(session.build().active_buffs, [level_20("GhostDancePlayer")]);
+    assert_eq!(
+        session.eval(&[Spirit]).spirit_budget.unwrap().reserved,
+        Some(30.)
+    );
+}
+
+#[test]
+fn bound_monster_reservations_follow_the_socket_and_round_the_pool_once() {
+    let data = imports();
+    let plague = "Metadata/Monsters/PlagueBringer/PlagueBringer";
+    let spider = "Metadata/Monsters/DemonSpiders/SpiderSabre";
+    let gem = |skill: &str, monster: &str, n: u16| {
+        format!(r#"<Gem skillId="{skill}" level="20" count="{n}" skillMinion="{monster}"/>"#)
+    };
+    let beast = gem("SummonBeastPlayer", plague, 1);
+    let second = gem("SummonBeastPlayer", spider, 1);
+    let ghost = gem_xml("GhostDancePlayer", 20);
+    let xml = |groups: &[&str]| build_xml(80, "Witch", &[EMPTY_TREE, &skill_set_xml(1, groups)]);
+    let price = |mut b: BuildSpec, pool: f64| {
+        add_stat(&mut b, "pool", "base_spirit", pool);
+        data.eval(b, &[Spirit]).spirit_budget.unwrap()
+    };
+    // Two independent percentages of 101. Rounding each would cost 43 + 29.
+    let (b, rt) = data.round_trip(&encode_pob_xml(&xml(&[&beast, &second, &ghost])));
+    let cost = price(b.clone(), 101.);
+    assert_eq!(cost, price(rt.build, 101.));
+    assert_eq!(cost.reserved, Some(102.));
+    assert_eq!(
+        (cost.known_percent, cost.percent_cost, cost.known_reserved),
+        (70.5, Some(72.), 102.)
+    );
+    assert_eq!(cost.remaining, Some(-1.));
+    assert_eq!(
+        cost.groups
+            .iter()
+            .filter_map(|g| g.percent)
+            .collect::<Vec<_>>(),
+        [42.3, 28.2]
+    );
+    assert_eq!(price(b.clone(), 200.).reserved, Some(171.));
+    let mut efficient = b;
+    add_stat(
+        &mut efficient,
+        "eff",
+        "reservation_efficiency_+%_of_companion_skills",
+        50.,
+    );
+    assert_eq!(price(efficient, 100.).reserved, Some(77.));
+    let quality = beast.replace("level=", r#"quality="20" level="#);
+    assert_eq!(
+        price(data.build(&xml(&[&quality])), 100.).groups[0].percent,
+        Some(38.45)
+    );
+
+    // The same monster on a different reservation owner uses a flat cost per instance.
+    let inactive = data.build(&xml(&[&gem("SummonSpectrePlayer", plague, 0)]));
+    let idle = data
+        .session(inactive)
+        .eval_with_sources(&[Spirit])
+        .spirit_budget
+        .unwrap();
+    assert_eq!(idle.reserved, Some(0.));
+    assert_eq!(idle.breakdown[0].monster.as_deref(), Some(plague));
+    assert_eq!(
+        idle.breakdown[0].monster_name.as_deref(),
+        Some("Plague Harvester")
+    );
+    let spectre = gem("SummonSpectrePlayer", plague, 2);
+    let mut flat = data.build(&xml(&[&spectre, &gem("SummonSpectrePlayer", spider, 1)]));
+    assert_eq!(price(flat.clone(), 100.).reserved, Some(214.));
+    add_stat(
+        &mut flat,
+        "eff",
+        "reservation_efficiency_+%_of_minion_skills",
+        50.,
+    );
+    assert_eq!(price(flat, 100.).reserved, Some(143.));
+    for missing in [
+        gem("SummonBeastPlayer", "Unknown", 1),
+        gem("SoulCrystalPlayer", plague, 1),
+        gem("SummonSpectrePlayer", "PlagueBringerE", 1),
+    ] {
+        let cost = price(data.build(&xml(&[&missing])), 200.);
+        assert_eq!(cost.reserved, None);
+        assert_eq!(cost.unknown_groups, ["grp_1"]);
+    }
+
+    let mut b = data.build(&xml(&[&beast]));
+    add_stat(&mut b, "pool", "base_spirit", 100.);
+    let session = data.session(b);
+    let patch = |monster: &str| BuildPatch::SetSkillGroup {
+        skill_level: level_20("SummonBeastPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec![],
+        linked_group_active_gems: vec![],
+        edit_active_group: true,
+        active_minion: Some((monster.into(), 20, 1)),
+        has_squire: false,
+    };
+    assert_eq!(
+        session
+            .eval_patched(&[patch(spider)], &[Spirit])
+            .spirit_budget
+            .unwrap()
+            .reserved,
+        Some(29.)
+    );
+    assert_eq!(
+        session.eval(&[Spirit]).spirit_budget.unwrap().reserved,
+        Some(43.)
+    );
+}
+
+#[test]
+fn spirit_budget_uses_native_costs_and_per_socket_gem_bonuses() {
+    let data = imports();
+    let counted = |id: &str, count| format!(r#"<Gem skillId="{id}" level="20" count="{count}"/>"#);
+    let groups = |gems: &[&str]| {
+        data.build(&build_xml(
+            80,
+            "Witch",
+            &[EMPTY_TREE, &skill_set_xml(1, gems)],
+        ))
+    };
+    let reserve = |b| data.eval(b, &[Spirit]).spirit_budget.unwrap().reserved;
+    for id in [
+        "SummonBeastPlayer",
+        "SoulCrystalPlayer",
+        "SummonSpectrePlayer",
+    ] {
+        assert_eq!(reserve(groups(&[&counted(id, 2)])), None, "{id}");
+    }
+    assert_eq!(
+        reserve(groups(&[&counted("SummonSpectrePlayer", 0)])),
+        Some(0.)
+    );
+    assert_eq!(
+        reserve(groups(&[&counted("SummonAncestralWarriorPlayer", 2)])),
+        Some(120.)
+    );
+    let archer = counted("SummonSkeletalSnipersPlayer", 10);
+    let corrupted = archer.replace("count=", r#"corrupted="true" count="#);
+    let mut both = groups(&[&gem_xml("BoneCagePlayer", 20), &archer, &corrupted]);
+    add_stat(&mut both, "corruption", "corrupted_skill_gem_level_+", 1.);
+    assert_eq!(reserve(both), Some(300. + 290.));
+    let family =
+        archer + &gem_xml("SupportClarityPlayer", 1) + &gem_xml("SupportClarityPlayerTwo", 1);
+    assert_eq!(reserve(groups(&[&family])), None);
+    let meta = gem_xml("MetaCastOnCritPlayer", 20)
+        + &gem_xml("UnearthPlayer", 20)
+        + &gem_xml("SupportMeleePhysicalDamagePlayer", 1);
+    assert_eq!(reserve(groups(&[&meta])), Some(100.));
+}
+
+#[test]
+fn minion_supports_count_towards_the_reserving_gems_level_condition() {
+    use pobr_core::ReservationLink;
+
+    let data = imports();
+    let owner = "SummonSkeletalSnipersPlayer";
+    let single = format!(r#"<Gem skillId="{owner}" level="20" count="1"/>"#)
+        + &gem_xml("SupportUhtredExodusPlayer", 1);
+    let linked = single.clone() + &gem_xml("SupportHeftPlayer", 1);
+    // Cadence excludes the minion half even though its action is an attack.
+    let ignored = single.clone() + &gem_xml("SupportCadencePlayer", 1);
+    let invalid = data.build(&build_xml(
+        80,
+        "Witch",
+        &[EMPTY_TREE, &skill_set_xml(1, &[&ignored])],
+    ));
+    let budget = data.eval(invalid, &[Spirit]).spirit_budget.unwrap();
+    assert!(matches!(
+        &budget.issues[0].problem,
+        pobr_core::ReservationProblem::InapplicableSupport { link_id }
+            if link_id == "SupportCadencePlayer"
+    ));
+    for (gems, level, spirit, links) in [(single, 23, 29., 1), (linked, 20, 30., 2)] {
+        let build = data.build(&build_xml(
+            80,
+            "Witch",
+            &[EMPTY_TREE, &skill_set_xml(1, &[&gems])],
+        ));
+        let session = data.session(build);
+        let budget = session.eval_with_sources(&[Spirit]).spirit_budget.unwrap();
+        assert_eq!(budget.reserved, Some(spirit));
+        assert_eq!(
+            session.eval(&[Spirit]).spirit_budget.unwrap().reserved,
+            Some(spirit)
+        );
+        let row = &budget.breakdown[0];
+        assert_eq!(row.level, level);
+        assert_eq!(row.links.len(), links);
+        assert!(row.links.iter().all(|link| matches!(
+            link, ReservationLink::Support { owner_eligible: true, claims, .. }
+                if claims.iter().any(|id| id == owner)
+        )));
+    }
+}
+
+#[test]
+fn reservation_edits_keep_actor_identity_and_do_not_create_coverage_gaps() {
+    let data = imports();
+    let groups = |main, gems: &[&str]| {
+        data.build(&build_xml(
+            80,
+            "Witch",
+            &[EMPTY_TREE, &skill_set_xml(main, gems)],
+        ))
+    };
+    let main_link = |id: &str| BuildPatch::LinkSupport {
+        id: id.into(),
+        buffs: vec![],
+    };
+    let ice = gem_xml("IceShotPlayer", 20);
+    let duplicate = data.session(groups(1, &[&ice, &ice]));
+    let r = duplicate.eval_patched(&[main_link("SupportPiercePlayer")], &[Spirit]);
+    assert_eq!(r.spirit_budget.unwrap().reserved, Some(0.));
+    assert!(
+        !r.coverage_gate
+            .unsupported
+            .iter()
+            .any(|e| e.instance_id.0.starts_with("grp_"))
+    );
+    let ghost = gem_xml("GhostDancePlayer", 20);
+    let duplicate = data.session(groups(1, &[&ghost, &ghost]));
+    let r = duplicate.eval_patched(
+        &[BuildPatch::LinkSupport {
+            id: "SupportClarityPlayer".into(),
+            buffs: vec!["GhostDancePlayer".into()],
+        }],
+        &[Spirit],
+    );
+    assert_eq!(r.spirit_budget.unwrap().unknown_groups, ["grp_1", "grp_2"]);
+    assert!(
+        !r.coverage_gate
+            .unsupported
+            .iter()
+            .any(|e| e.instance_id.0.starts_with("grp_"))
+    );
+
+    let arc = gem_xml("ArcPlayer", 20);
+    let meta = gem_xml("MetaCastOnCritPlayer", 20) + &arc + &gem_xml("SupportVitalityPlayer", 1);
+    let mut build = groups(2, &[&meta, &arc]);
+    build.trigger_group = Some(pobr_core::TriggerGroup {
+        owner: level_20("MetaCastOnCritPlayer"),
+        quality: 0,
+        others: vec![],
+    });
+    let mut session = data.session(build);
+    let before = session.eval(&[Spirit]).spirit_budget.unwrap();
+    assert!(before.reserved.unwrap() > 100.);
+    let edit = |id: &str| BuildPatch::SetSkillGroup {
+        skill_level: level_20(id),
+        skill_parent: None,
+        trigger_group: session.build().trigger_group.clone(),
+        skill_quality: 10,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec![],
+        linked_group_active_gems: vec![],
+        edit_active_group: true,
+        active_minion: None,
+        has_squire: false,
+    };
+    let change = edit("SparkPlayer");
+    session.apply_patch(&change);
+    assert_eq!(session.eval(&[Spirit]).spirit_budget.unwrap(), before);
+    let projected = session.build().reservation_groups.as_ref().unwrap();
+    assert_eq!(projected[0].gems[1].skill_id, "SparkPlayer");
+    assert_eq!(projected[1].gems[0].skill_id, "ArcPlayer");
+    let mut second = data.session(groups(2, &[&meta, &arc]));
+    second.apply_patch(&main_link("SupportClarityPlayer"));
+    let projected = second.build().reservation_groups.as_ref().unwrap();
+    assert_eq!(projected[1].gems.len(), 1);
+    assert!(
+        projected[0]
+            .gems
+            .iter()
+            .any(|g| g.skill_id == "SupportClarityPlayer")
+    );
+}
+
+#[test]
+fn reservation_export_realigns_web_ids_and_masks_with_xml() {
+    let data = imports();
+    let xml = build_xml(
+        80,
+        "Witch",
+        &[
+            EMPTY_TREE,
+            &skill_set_xml(1, &[&gem_xml("GhostDancePlayer", 20)]),
+        ],
+    );
+    let imported = data.xml(&xml);
+    let mut doc = BuildDocument {
+        build: imported.build,
+        meta: imported.meta.unwrap(),
+    };
+    for group in [
+        &mut doc.meta.skill_groups[0],
+        &mut doc.build.reservation_groups.as_mut().unwrap()[0],
+    ] {
+        group.id = "web-group".into();
+        group.sets = None;
+    }
+    doc.build.scenario.conditions.extend([
+        ConditionKey::NotHitRecently,
+        ConditionKey::NotCritRecently,
+        ConditionKey::NotDodgeRolledRecently,
+    ]);
+    let exported = data.export(doc);
+    let after = data.code(&exported);
+    let id = &after.meta.as_ref().unwrap().skill_groups[0].id;
+    let budget = data.eval(after.build, &[Spirit]).spirit_budget.unwrap();
+    assert_eq!(&budget.groups[0].group_id, id);
+    assert!(!after.meta.unwrap().has_native_inputs);
+}
+
+#[test]
+fn spirit_budget_explains_partial_totals_without_allowing_unknown_groups() {
+    use pobr_core::{ReservationProblem as Why, SpiritStatus};
+    let data = imports();
+    let skills = skill_set_xml(
+        1,
+        &[
+            &supported_gems("GhostDancePlayer", None, "SupportClarityPlayer"),
+            r#"<Gem skillId="SummonSpectrePlayer" level="20" count="1"/>"#,
+            &gem_xml("SummonSkeletalSnipersPlayer", 20),
+            &format!(
+                "{}{}{}",
+                gem_xml("MetaCastOnElementalAilmentPlayer", 20),
+                gem_xml("ContagionPlayer", 20),
+                gem_xml("ContagionPlayer", 20)
+            ),
+            &supported_gems("GhostDancePlayer", None, "SupportOpeningMovePlayer"),
+        ],
+    );
+    let mut b = data.build(&build_xml(80, "Witch", &[EMPTY_TREE, &skills]));
+    add_stat(&mut b, "pool", "base_spirit", 18.);
+    let session = data.session(b);
+    let mut full = session.eval_with_sources(&[Spirit]).spirit_budget.unwrap();
+    let light = session.eval(&[Spirit]).spirit_budget.unwrap();
+    assert_eq!(full.status, SpiritStatus::Unknown);
+    assert_eq!(full.remaining, None);
+    assert_eq!(full.reserved, None);
+    assert_eq!(
+        (full.known_reserved, full.minimum_shortfall),
+        (40., Some(22.))
+    );
+    assert_eq!(full.unknown_groups, ["grp_2", "grp_3", "grp_4", "grp_5"]);
+    assert_eq!(full.issues[0].problem, Why::MissingMonster);
+    assert_eq!(full.issues[1].problem, Why::MissingCount);
+    assert_eq!(
+        full.issues[2].problem,
+        Why::DuplicateLink {
+            link_id: "ContagionPlayer".into()
+        }
+    );
+    assert_eq!(
+        full.issues[3].problem,
+        Why::InapplicableSupport {
+            link_id: "SupportOpeningMovePlayer".into()
+        }
+    );
+    let json = serde_json::to_value(&full).unwrap();
+    assert_eq!(json["issues"][0]["reason"], "missing_monster");
+    assert_eq!(
+        serde_json::from_value::<pobr_core::SpiritBudget>(json).unwrap(),
+        full
+    );
+    assert_eq!(full.breakdown.len(), 1);
+    full.breakdown.clear();
+    assert_eq!(full, light);
+}
+
+#[test]
+fn reservation_breakdown_keeps_one_payer_for_grants_and_converted_groups() {
+    use pobr_core::{ReservationLink, ReservationResource};
+    let data = imports();
+    let skills = skill_set_xml(
+        1,
+        &[
+            &supported_gems("WindDancerPlayer", None, "SupportAmbushPlayer"),
+            &supported_gems("GhostDancePlayer", None, COMMUNION),
+            &format!(
+                "{}{}{}",
+                gem_xml("BlasphemyPlayer", 20),
+                gem_xml("EnfeeblePlayer", 20),
+                gem_xml("TemporalChainsPlayer", 20)
+            ),
+        ],
+    );
+    let mut b = BuildSpec {
+        base_life: 1000.,
+        reservation_groups: data
+            .build(&build_xml(80, "Witch", &[EMPTY_TREE, &skills]))
+            .reservation_groups,
+        ..Default::default()
+    };
+    add_stat(&mut b, "eff", "base_spirit_reservation_efficiency_+%", 10.);
+    let r = data.session(b).eval_with_sources(&[Spirit, LifeBeforeHit]);
+    let budget = r.spirit_budget.unwrap();
+    assert_eq!(budget.reserved, Some(143.)); // 36 / 1.1 and 120 / 1.1, rounded per group.
+    let row = |id: &str| {
+        budget
+            .breakdown
+            .iter()
+            .find(|row| row.skill_id == id)
+            .unwrap()
+    };
+    let wind = row("WindDancerPlayer");
+    assert_eq!(
+        (wind.base_spirit, wind.added_spirit, wind.fixed),
+        (30., 0., 33.)
+    );
+    approx(wind.unrounded_per_paid, 36. / 1.1);
+    approx(wind.support_multiplier, 1.2);
+    approx(wind.efficiency_multiplier, 1.1);
+    assert!(matches!(
+        &wind.links[..],
+        [ReservationLink::Support { owner_eligible: false, claims, .. }]
+            if claims.iter().any(|id| id == "TriggeredWindDancerPlayer")
+    ));
+    let curses = row("BlasphemyPlayer");
+    assert_eq!(curses.links.len(), 2);
+    assert_eq!((curses.added_spirit, curses.fixed), (120., 110.));
+    let life = row("GhostDancePlayer");
+    assert_eq!(life.resource, ReservationResource::Life);
+    approx(life.fixed, 198.);
+    approx(life.fixed + r.metrics[&LifeBeforeHit], 1000.);
+}
+
+#[test]
+fn spirit_budget_uses_active_group_owners_and_distinguishes_missing_inputs() {
+    use pobr_core::SpiritStatus::*;
+    let data = imports();
+    let ghost = "GhostDancePlayer";
+    let groups = |gems: &[&str]| {
+        data.build(&build_xml(
+            80,
+            "Witch",
+            &[EMPTY_TREE, &skill_set_xml(1, gems)],
+        ))
+    };
+    let budget = |mut b: BuildSpec, total| {
+        add_stat(&mut b, "pool", "base_spirit", total);
+        data.eval(b, &[Spirit]).spirit_budget.unwrap()
+    };
+    let single = groups(&[&gem_xml(ghost, 20)]);
+    let fits = budget(single.clone(), 30.);
+    assert_eq!(fits.status, WithinBudget);
+    assert_eq!(fits.remaining, Some(0.));
+    let mut fractional = single.clone();
+    add_stat(&mut fractional, "penalty", "spirit_+%", -50.);
+    let edge = budget(fractional, 59.);
+    assert_eq!(edge.total, Some(29.));
+    assert_eq!(edge.status, OverBudget);
+    let short = budget(single.clone(), 29.);
+    assert_eq!(short.status, OverBudget);
+    assert_eq!(short.remaining, Some(-1.));
+    let mut legacy = single.clone();
+    legacy.reservation_groups = None;
+    assert!(data.eval(legacy, &[Spirit]).spirit_budget.is_none());
+    let mut duplicate = groups(&[&gem_xml(ghost, 20), &gem_xml(ghost, 20)]);
+    add_stat(
+        &mut duplicate,
+        "eff",
+        "base_spirit_reservation_efficiency_+%",
+        50.,
+    );
+    let two = budget(duplicate, 40.);
+    assert_eq!(two.groups.len(), 2);
+    assert_ne!(two.groups[0].group_id, two.groups[1].group_id);
+    assert_eq!(two.reserved, Some(40.));
+
+    let mut manual = single.clone();
+    manual.active_buffs.push(level_20("WindDancerPlayer"));
+    assert_eq!(budget(manual, 100.).status, Unknown);
+
+    let mut invalid = groups(&[&supported_gems(ghost, None, "SupportClarityPlayer")]);
+    invalid.reservation_groups.as_mut().unwrap()[0].gems[1].skill_id = "MissingSkill".into();
+    let unknown = budget(invalid, 100.);
+    assert_eq!(unknown.status, Unknown);
+    assert_eq!(unknown.total, Some(100.));
+    assert_eq!(unknown.reserved, None);
+    assert_eq!(unknown.remaining, None);
+    assert_eq!(unknown.unknown_groups, ["grp_1"]);
+
+    let curse = format!(
+        "{}{}{}",
+        gem_xml("BlasphemyPlayer", 20),
+        gem_xml("EnfeeblePlayer", 20),
+        gem_xml("TemporalChainsPlayer", 20)
+    );
+    let meta = budget(groups(&[&curse]), 120.);
+    assert_eq!(meta.groups.len(), 1);
+    assert_eq!(meta.reserved, Some(120.));
+    let converted = groups(&[&supported_gems(ghost, None, COMMUNION)]);
+    let life = data.eval(converted, &[MaxLife, LifeBeforeHit]);
+    assert!(life.metrics[&LifeBeforeHit] < life.metrics[&MaxLife]);
+    assert_eq!(life.spirit_budget.unwrap().reserved, Some(0.));
+
+    let mut free = groups(&[&supported_gems(
+        "AscendancyLeylinesPlayer",
+        None,
+        "SupportClarityPlayer",
+    )]);
+    free.allocated_passives.push(15622);
+    free.passive_variant_overrides.push((15622, 53147));
+    assert_eq!(budget(free, 10.).reserved, Some(10.));
+    let mut item = groups(&[&supported_gems(ghost, None, "SupportClarityPlayer")]);
+    item.equipped_bases.push((
+        SlotKind::Jewellery,
+        "Metadata/Items/Amulets/FourAmuletB1a".into(),
+    ));
+    assert_eq!(budget(item.clone(), 50.).reserved, Some(40.));
+    let granted = &mut item.reservation_groups.as_mut().unwrap()[0];
+    granted.slot = Some("Amulet".into());
+    granted.source = Some("Item:1".into());
+    let detail = data
+        .session(item.clone())
+        .eval_with_sources(&[Spirit])
+        .spirit_budget
+        .unwrap();
+    let granted = &detail.breakdown[0];
+    assert_eq!(granted.waiver, Some(pobr_core::ReservationWaiver::Item));
+    assert_eq!(
+        (
+            granted.paid_count,
+            granted.unrounded_per_free,
+            granted.fixed
+        ),
+        (0., 10., 10.)
+    );
+    assert_eq!(budget(item, 50.).reserved, Some(10.));
+
+    let session = data.session(single);
+    let linked = session.eval_patched(
+        &[BuildPatch::LinkSupport {
+            id: "SupportClarityPlayer".into(),
+            buffs: vec![ghost.into()],
+        }],
+        &[Spirit],
+    );
+    assert_eq!(linked.spirit_budget.unwrap().reserved, Some(40.));
+    assert_eq!(
+        session.eval(&[Spirit]).spirit_budget.unwrap().reserved,
+        Some(30.)
+    );
+    let removed = session.eval_patched(&[BuildPatch::RemoveBuff { id: ghost.into() }], &[Spirit]);
+    assert_eq!(removed.spirit_budget.unwrap().reserved, Some(0.));
+}
+
+#[test]
+fn cross_set_reservations_do_not_activate_the_skill_or_its_links() {
+    use pobr_core::WeaponSetSelection;
+    let data = imports();
+    let skills = r#"<Skills>
+      <Skill set1="false" set2="true" set3="false"><Gem skillId="SparkPlayer" level="20"/></Skill>
+      <Skill set1="true" set2="false" set3="false"><Gem skillId="ConvalescencePlayer" level="20"/>
+        <Gem skillId="SupportClarityPlayer" level="1"/></Skill>
+      <Skill set1="true" set2="false" set3="false"><Gem skillId="GhostDancePlayer" level="20"/></Skill>
+      <Skill set1="true" set2="false" set3="false" source="Item:2"><Gem skillId="BlinkReservationPlayer" level="20"/></Skill>
+      <Skill set1="false" set2="false" set3="false"><Gem skillId="EternalRagePlayer" level="20"/></Skill>
+      <Skill enabled="false"><Gem skillId="SacrificePlayer" level="20"/></Skill>
+    </Skills>"#;
+    let xml = build_xml(
+        80,
+        "Witch",
+        &[EMPTY_TREE, r#"<Items weaponSet="3"/>"#, skills],
+    );
+    let (b, after) = data.round_trip(&encode_pob_xml(&xml));
+    let sets = Some(WeaponSetSelection {
+        saved: 3,
+        effective: 2,
+    });
+    assert_eq!(b.reservation_sets, sets);
+    assert_eq!(after.meta.unwrap().active_weapon_set, 2);
+    assert_eq!(after.build.reservation_sets, sets);
+    assert_eq!(b.socketed_skills, ["SparkPlayer"]);
+    assert!(b.socketed_supports.is_empty());
+    assert!(b.active_buffs.is_empty());
+    assert_eq!(b.reservation_groups.as_ref().unwrap().len(), 2);
+    let mut session = data.session(b);
+    let budget = session.eval_with_sources(&[Spirit]).spirit_budget.unwrap();
+    assert_eq!(budget.weapon_sets, sets);
+    assert_eq!(budget.reserved, Some(40.));
+    assert_eq!(budget.breakdown[0].sets, Some([true, false, false]));
+    assert!(budget.breakdown[0].all_weapon_sets);
+    assert_eq!(
+        budget,
+        data.session(after.build)
+            .eval_with_sources(&[Spirit])
+            .spirit_budget
+            .unwrap()
+    );
+    session.apply_patch(&BuildPatch::RemoveBuff {
+        id: "ConvalescencePlayer".into(),
+    });
+    assert_eq!(
+        session.eval(&[Spirit]).spirit_budget.unwrap().reserved,
+        Some(40.)
+    );
+}
+
+#[test]
+fn exporting_a_set_with_no_available_action_does_not_restore_another_sets_main() {
+    use pobr_core::WeaponSetSelection;
+    let data = imports();
+    let xml = build_xml(
+        80,
+        "Witch",
+        &[
+            EMPTY_TREE,
+            r#"<Skills><Skill set1="true" set2="false" set3="false"><Gem skillId="SparkPlayer" level="20"/></Skill></Skills>"#,
+        ],
+    );
+    let input = data.xml(&xml);
+    let mut meta = input.meta.unwrap();
+    meta.active_weapon_set = 3;
+    meta.main_socket_group = 0;
+    let selection = Some(WeaponSetSelection {
+        saved: 1,
+        effective: 3,
+    });
+    let code = data.export(BuildDocument {
+        meta,
+        build: BuildSpec {
+            level: 80,
+            class_name: "Witch".into(),
+            reservation_groups: Some(vec![]),
+            reservation_sets: selection,
+            ..Default::default()
+        },
+    });
+    let after = data.code(&code);
+    assert_eq!(after.build.reservation_sets, selection);
+    assert_eq!(after.meta.unwrap().active_weapon_set, 3);
+    assert!(after.build.skill_level.is_none());
+    assert!(after.build.socketed_skills.is_empty());
+    assert_eq!(after.build.reservation_groups, Some(vec![]));
+}
+
+#[test]
+fn spirit_budget_preserves_counts_sets_and_support_multipliers_through_export() {
+    let data = imports();
+    let xml = |count: &str, set: u8| {
+        let skills = format!(
+            r#"<Skills><Skill set1="true" set2="false">
+            <Gem skillId="SummonSkeletalSnipersPlayer" level="20" {count}/>
+            <Gem skillId="SupportHulkingMinionsPlayer" level="1"/>
+            <Gem skillId="SupportClarityPlayer" level="1" enabled="false"/>
+            </Skill><Skill set1="false" set2="true">
+            <Gem skillId="SummonSkeletalWarriorsPlayer" level="20" count="3"/>
+            </Skill><Skill enabled="false"><Gem skillId="GhostDancePlayer" level="20"/></Skill></Skills>"#
+        );
+        build_xml(80, "Witch", &[EMPTY_TREE, &skills]).replace(
+            "mainSocketGroup=\"1\"",
+            &format!("mainSocketGroup=\"{set}\""),
+        )
+    };
+    let budget = |b| data.eval(b, &[Spirit]).spirit_budget.unwrap();
+    for (set, amount) in [(1, 117.), (2, 20.)] {
+        let (before, after) = data.round_trip(&encode_pob_xml(&xml(r#"count="3""#, set)));
+        let v = budget(before);
+        assert_eq!(v.groups.len(), 1);
+        assert_eq!(v.groups[0].count, 3);
+        assert_eq!(v.reserved, Some(amount));
+        assert_eq!(v, budget(after.build));
+        assert_eq!(after.meta.unwrap().skill_groups[0].gems[0].count, Some(3));
+    }
+    let unknown = budget(data.build(&xml("", 1)));
+    assert_eq!(unknown.reserved, None);
+    assert_eq!(unknown.unknown_groups, ["grp_1"]);
+    assert_eq!(
+        budget(data.build(&xml(r#"count="0""#, 1))).reserved,
+        Some(0.)
+    );
+}
+
+#[test]
 fn persistent_buff_reservation_is_separate_from_efficiency_and_rounds_per_group() {
     let mut b = BuildSpec {
         base_life: 1001.,
@@ -5246,6 +6111,409 @@ fn trinity_uses_whole_affinity_steps_and_a_separate_quality_threshold() {
 }
 
 #[test]
+fn socket_rules_do_not_depend_on_effect_names_or_grant_order() {
+    let mut pack = (*imports().pack).clone();
+    let host = "UnrelatedContainer";
+    let rule = "EmbeddedRule";
+    let action = "MetaNamedOrdinaryAttack";
+    let spawn = "IndependentActor";
+    let rename = |id: &mut String| {
+        let new = match id.as_str() {
+            "MetaMirageArcherPlayer" => host,
+            "SupportMirageArcherPlayer" => rule,
+            "MirageArcherSpawnPlayer" => spawn,
+            "IceShotPlayer" => action,
+            _ => return,
+        };
+        *id = new.into();
+    };
+    for set in &mut pack.skill_sets {
+        rename(&mut set.effect_id);
+        for id in &mut set.additional_granted_effects {
+            rename(id);
+        }
+        if set.effect_id == host {
+            set.additional_granted_effects.reverse();
+        }
+    }
+    for level in &mut pack.skill_levels {
+        rename(&mut level.effect_id);
+    }
+    pack.skill_sets
+        .sort_by(|a, b| a.effect_id.cmp(&b.effect_id));
+    pack.skill_levels
+        .sort_by(|a, b| a.effect_id.cmp(&b.effect_id));
+    let gems =
+        gem_xml(host, 20) + &gem_xml(action, 20) + &gem_xml("SupportCooldownRecoveryPlayerTwo", 1);
+    let load = |pack: &GamePack, main| {
+        let xml = build_xml(90, "Ranger", &[EMPTY_TREE, &skill_set_xml(main, &[&gems])]);
+        import_build_code(&encode_pob_xml(&xml), Some(pack), Some(imports().decoder))
+            .unwrap()
+            .build
+    };
+    let mut pack = Arc::new(pack);
+    let b = load(&pack, 1);
+    assert_eq!(b.skill_level, Some(level_20(action)));
+    let report = eval_pack(&pack, b, &[Spirit]);
+    assert_eq!(report.skill_executor, Some(pobr_core::SkillExecutor::Clone));
+    assert_eq!(report.spirit_budget.unwrap().reserved, Some(60.));
+    let owner = Arc::make_mut(&mut pack)
+        .skill_sets
+        .iter_mut()
+        .find(|s| s.effect_id == host)
+        .unwrap();
+    owner
+        .additional_granted_effects
+        .push("SupportRapidAttacksPlayerTwo".into());
+    let report = eval_pack(&pack, load(&pack, 2), &[Spirit]);
+    assert_eq!(report.spirit_budget.unwrap().reserved, None);
+}
+
+fn socket_group_input(main: u8, ids: &[&str]) -> BuildSpec {
+    let data = imports();
+    let group: String = ids
+        .iter()
+        .map(|id| {
+            gem_xml(
+                id,
+                if data.pack.primary_skill_set(id).unwrap().is_support {
+                    1
+                } else {
+                    20
+                },
+            )
+        })
+        .collect();
+    data.build(&build_xml(
+        90,
+        "Ranger",
+        &[EMPTY_TREE, &skill_set_xml(main, &[&group])],
+    ))
+}
+
+#[test]
+fn reservation_efficiency_follows_the_socket_owner_across_delivery_modes() {
+    let data = imports();
+    for (host, child, stat) in [
+        ("MetaMirageArcherPlayer", "IceShotPlayer", "meta"),
+        ("MetaCastOnCritPlayer", "CometPlayer", "meta"),
+        ("DemonMagusPlayer", "FrostBombPlayer", "companion"),
+        ("BlasphemyPlayer", "EnfeeblePlayer", "aura"),
+    ] {
+        let run = |mut b: BuildSpec| {
+            add_stat(
+                &mut b,
+                "efficiency",
+                &format!("reservation_efficiency_+%_of_{stat}_skills"),
+                50.,
+            );
+            data.session(b)
+                .eval_with_sources(&[Spirit, ReservationEfficiency])
+        };
+        let report = run(socket_group_input(2, &[host, child]));
+        assert_eq!(report.reservation_owner.as_deref(), Some(host));
+        let budget = report.spirit_budget.as_ref().unwrap();
+        let row = budget
+            .breakdown
+            .iter()
+            .find(|r| r.skill_id == host)
+            .unwrap();
+        approx(row.efficiency_multiplier, 1.5);
+        assert_eq!(
+            report.metrics[&ReservationEfficiency], 150.,
+            "{host} → {child}"
+        );
+        let single = run(socket_group_input(1, &[child]));
+        assert_eq!(single.reservation_owner, None);
+        assert_eq!(
+            single.metrics[&ReservationEfficiency], 100.,
+            "standalone {child}"
+        );
+    }
+}
+
+#[test]
+fn execution_types_follow_ammo_and_support_grants() {
+    let data = imports();
+    let archer = "MetaMirageArcherPlayer";
+    let ice = "IceShotPlayer";
+    let volt = "SupportVoltPlayer";
+    let ammo = "ExplosiveShotAmmoPlayer";
+    let shot = data.eval(socket_group_input(2, &[archer, ammo, volt]), &[Spirit]);
+    assert_rejected_stat(&shot, "inapplicable_support", volt);
+    assert_eq!(shot.spirit_budget.unwrap().reserved, None);
+
+    let grant = "SupportBoneShrapnelPlayer";
+    let b = socket_group_input(3, &[archer, ice, grant]);
+    assert_eq!(b.skill_parent.as_deref(), Some(ice));
+    assert_eq!(b.linked_group_actives, [archer, ice]);
+    let mut web = b.clone();
+    web.skill_parent = Some(archer.into());
+    web.linked_group_active_gems = vec![(archer.into(), 20, false), (ice.into(), 20, false)];
+    for input in [b, web] {
+        let r = data.eval(input, &[CombinedDps, MainHandAvgHit]);
+        assert_eq!(r.skill_executor, Some(pobr_core::SkillExecutor::Clone));
+        assert_eq!(
+            r.unavailable_metrics[&CombinedDps],
+            "unmodeled_proxy_damage"
+        );
+        assert!(
+            !r.coverage_gate
+                .unsupported
+                .iter()
+                .any(|e| e.reason == "invalid_skill_grant")
+        );
+    }
+    let mut rejected = socket_group_input(3, &[archer, ice, "SupportDismemberPlayer"]);
+    rejected.skill_parent = Some(ice.into());
+    assert_reason(&data.eval(rejected, &[CombinedDps]), "invalid_skill_grant");
+}
+
+#[test]
+fn hosted_curse_keeps_its_support_exclusions_when_another_group_is_selected() {
+    let data = imports();
+    let surge = "SupportArcaneSurgePlayer";
+    let group = gem_xml("DemonMagusPlayer", 20)
+        + &gem_xml("ElementalWeaknessPlayer", 20)
+        + &gem_xml(surge, 1);
+    let spark = gem_xml("SparkPlayer", 20);
+    let xml = build_xml(
+        90,
+        "Witch",
+        &[EMPTY_TREE, &skill_set_xml(1, &[&spark, &group])],
+    );
+    let b = data.build(&xml);
+    let mut plain = b.clone();
+    plain.active_buff_supports.clear();
+    let bg = data.eval(b, &[CombinedDps]);
+    assert_reason(&bg, "inapplicable_support");
+    approx(
+        bg.metrics[&CombinedDps],
+        data.eval(plain, &[CombinedDps]).metrics[&CombinedDps],
+    );
+    let selected = socket_group_input(2, &["DemonMagusPlayer", "ElementalWeaknessPlayer", surge]);
+    assert_reason(&data.eval(selected, &[CombinedDps]), "inapplicable_support");
+}
+
+#[test]
+fn socket_rules_do_not_require_a_cast_time_trigger_or_override_a_usable_host() {
+    let data = imports();
+    let marks = "MetaDeadeyeMarksPlayer";
+    for candidate in [false, true] {
+        let mut b = socket_group_input(1, &[marks, "CometPlayer"]);
+        if candidate {
+            b.trigger_group = Some(pobr_core::TriggerGroup {
+                owner: level_20(marks),
+                quality: 0,
+                others: vec![],
+            });
+        }
+        let r = data.eval(b, &[CombinedDps, MainHandAvgHit]);
+        assert_reason(&r, "invalid_trigger_group");
+        approx(r.metrics[&CombinedDps], 0.);
+        approx(r.metrics[&MainHandAvgHit], 0.);
+    }
+    for host in ["MetaArcaneArcheryPlayer", "MetaRangedAttackOnShockPlayer"] {
+        let mut b = socket_group_input(2, &[host, "IceShotPlayer"]);
+        b.weapons = vec![main_hand(100., 1., 0.)];
+        let r = data.eval(b, &[CombinedDps, MainHandAvgHit]);
+        assert_eq!(r.skill_executor, Some(pobr_core::SkillExecutor::Trigger));
+        assert_eq!(r.trigger_status, Some(pobr_core::TriggerStatus::Missing));
+        assert!(r.metrics[&MainHandAvgHit] > 0.);
+        assert!(r.unavailable_metrics.contains_key(&CombinedDps));
+    }
+    let roar = "FerociousRoarMetaPlayer";
+    let gems = gem_xml(roar, 20) + &gem_xml("InfernalCryPlayer", 20);
+    let xml = build_xml(90, "Witch", &[EMPTY_TREE, &skill_set_xml(1, &[&gems])]);
+    let (b, copy) = data.round_trip(&encode_pob_xml(&xml));
+    assert_eq!(b.skill_level, Some(level_20(roar)));
+    assert_eq!(copy.build.skill_level, b.skill_level);
+}
+
+#[test]
+fn proxy_groups_reserve_once_and_keep_supports_on_their_actors() {
+    let data = imports();
+    let load = socket_group_input;
+    let archer = "MetaMirageArcherPlayer";
+    let ice = "IceShotPlayer";
+    let recovery = "SupportCooldownRecoveryPlayerTwo";
+    let attacks = "SupportRapidAttacksPlayerTwo";
+    let ids = [archer, ice, recovery, attacks];
+    // Switching to a standalone copy must not retain the hosted selection.
+    let hosted = gem_xml(archer, 20) + &gem_xml(ice, 20);
+    let groups = skill_set_xml(2, &[&hosted]).replace(
+        "</SkillSet>",
+        &format!("<Skill>{}</Skill></SkillSet>", gem_xml(ice, 20)),
+    );
+    let xml = build_xml(90, "Ranger", &[EMPTY_TREE, &groups]);
+    let (mut dual, copy) = data.round_trip(&encode_pob_xml(&xml));
+    assert_eq!(
+        data.eval(copy.build, &[CombinedDps]).skill_executor,
+        Some(pobr_core::SkillExecutor::Clone)
+    );
+    dual.weapons = vec![main_hand(100., 1., 0.)];
+    let direct = BuildPatch::SetSkillGroup {
+        skill_level: level_20(ice),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec![],
+        linked_group_active_gems: vec![],
+        edit_active_group: false,
+        active_minion: None,
+        has_squire: false,
+    };
+    let mut session = data.session(dual);
+    let batch = session
+        .eval_batch(&[vec![], vec![direct.clone()], vec![]], &[MainHandAvgHit])
+        .unwrap();
+    assert_eq!(batch.unavailable_indices, [0, 2]);
+    assert!(batch.values[1] > 0.);
+    session.apply_patch(&direct);
+    let player = session.eval(&[MainHandAvgHit, CritChance, CritMult, CooldownUses]);
+    assert!(player.unavailable_metrics.is_empty());
+    assert_eq!(player.reservation_owner, None);
+    assert_eq!(player.skill_executor, None);
+    assert_eq!(player.spirit_budget.unwrap().reserved, Some(60.));
+    for main in [1, 2] {
+        let b = load(main, &ids);
+        assert!(b.trigger_group.is_none());
+        let session = data.session(b);
+        let budget = session.eval(&[Spirit]).spirit_budget.unwrap();
+        assert_eq!(budget.reserved, Some(60.));
+        assert_eq!(budget.groups.len(), 1);
+        assert_eq!(budget.groups[0].skill_id, archer);
+        // The XML importer selects the embedded attack when the Meta gem is selected.
+        assert_eq!(session.build().skill_level, Some(level_20(ice)));
+        assert_eq!(session.build().linked_supports, [attacks]);
+        let report = session.eval_with_sources(&[
+            CombinedDps,
+            MainHandAvgHit,
+            CritChance,
+            CritMult,
+            CooldownUses,
+            IgniteChance,
+            LifeGainOnHit,
+            RageOnHit,
+            MaxLife,
+        ]);
+        assert_eq!(report.skill_executor, Some(pobr_core::SkillExecutor::Clone));
+        assert_eq!(report.reservation_owner.as_deref(), Some(archer));
+        for id in [
+            CritChance,
+            CritMult,
+            CooldownUses,
+            IgniteChance,
+            LifeGainOnHit,
+            RageOnHit,
+        ] {
+            assert_eq!(report.unavailable_metrics[&id], "unmodeled_proxy_damage");
+        }
+        assert!(!report.unavailable_metrics.contains_key(&MaxLife));
+        assert_eq!(
+            report.unavailable_metrics[&CombinedDps],
+            "unmodeled_proxy_damage"
+        );
+        assert!(report.hit_breakdown.is_empty());
+        assert!(report.trigger_status.is_none());
+        assert!(!report.skill_use.contains_key("mana_cost"));
+        let edited = session.eval_patched(
+            &[BuildPatch::RemoveLinkedSupport { id: attacks.into() }],
+            &[Spirit],
+        );
+        assert_eq!(edited.spirit_budget.unwrap().reserved, Some(60.));
+    }
+    let reserve = |ids: &[&str]| {
+        data.eval(load(1, ids), &[Spirit])
+            .spirit_budget
+            .unwrap()
+            .reserved
+    };
+    assert_eq!(
+        reserve(&["MetaMirageDeadeyePlayer", ice, recovery, attacks]),
+        Some(0.)
+    );
+    assert_eq!(
+        reserve(&[
+            archer,
+            "ExplosiveShotAmmoPlayer",
+            recovery,
+            "ProlongedDurationSupportPlayerTwo"
+        ]),
+        Some(60.)
+    );
+    assert_eq!(
+        reserve(&[
+            "SquireCompanionPlayer",
+            "WhirlingAssaultPlayer",
+            "AncestralCryPlayer",
+            attacks
+        ]),
+        Some(0.)
+    );
+    assert_eq!(
+        reserve(&[
+            "DemonMagusPlayer",
+            "FrostBombPlayer",
+            "ElementalWeaknessPlayer",
+            "SupportPotentExposurePlayer"
+        ]),
+        Some(0.)
+    );
+    assert_eq!(
+        reserve(&[
+            "SpiritVesselPlayer",
+            "WolfLunarBlessingPlayer",
+            "WalkingCalamityPlayer"
+        ]),
+        Some(0.)
+    );
+    let invalid = data.eval(load(2, &[archer, "SparkPlayer"]), &[MainHandAvgHit, Spirit]);
+    assert_reason(&invalid, "invalid_proxy_skill");
+    assert_eq!(invalid.spirit_budget.unwrap().reserved, None);
+    assert!(invalid.unavailable_metrics.contains_key(&MainHandAvgHit));
+    let wall = data.eval(
+        load(2, &["DemonMagusPlayer", "FlameWallPlayer"]),
+        &[CombinedDps, CombinedAps],
+    );
+    assert!(!wall.skill_use.contains_key("fire_dot_dps"));
+    assert_eq!(wall.metrics[&CombinedAps], 0.);
+    assert_eq!(
+        wall.unavailable_metrics[&CombinedAps],
+        "unmodeled_proxy_damage"
+    );
+
+    // A native socket rule can validate a child without scheduling energy.
+    let marks = "MetaDeadeyeMarksPlayer";
+    let mut mark = load(2, &[marks, "SnipersMarkPlayer"]);
+    mark.trigger_group = Some(pobr_core::TriggerGroup {
+        owner: level_20(marks),
+        quality: 0,
+        others: vec![],
+    });
+    let mark = data.session(mark);
+    assert!(mark.build().trigger_group.is_none());
+    let report = mark.eval(&[Spirit]);
+    assert!(report.spirit_budget.unwrap().reserved.is_some());
+    assert!(report.trigger_status.is_none());
+    assert_eq!(
+        reserve(&[
+            "SquireCompanionPlayer",
+            "EngagePlayer",
+            "SnipersMarkPlayer",
+            "SupportOpeningMovePlayer"
+        ]),
+        None
+    );
+    assert_eq!(reserve(&[archer, ice, "SupportMeatShieldPlayerTwo"]), None);
+}
+
+#[test]
 fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
     let data = imports();
     let comet = gem_xml("CometPlayer", 20);
@@ -5270,12 +6538,24 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
         &gem_xml("SupportBoundlessEnergyPlayerTwo", 1),
     );
     let r = run(b.clone());
+    assert_eq!(r.skill_executor, Some(pobr_core::SkillExecutor::Trigger));
     approx(r.metrics[&MainHandAvgHit], 984.);
     approx(r.metrics[&HitDps], 0.);
     for key in ["chill_magnitude_hit", "freeze_buildup_hit"] {
         approx(r.skill_use[key], 984.);
     }
     assert_reason(&r, "missing_scenario_input:trigger_rate");
+    assert_eq!(
+        r.scenario_sources[&ScenarioVar::TriggerRate],
+        pobr_core::ScenarioSource::Missing
+    );
+    assert!(!r.unavailable_metrics.contains_key(&MainHandAvgHit));
+    for metric in [HitDps, CombinedAps, TotalTriggerRate] {
+        assert_eq!(
+            r.unavailable_metrics[&metric],
+            "missing_scenario_input:trigger_rate"
+        );
+    }
     approx(r.metrics[&MetaEnergyGenMult], 202.);
     approx(r.skill_use["max_trigger_energy"], 240.);
     let batch = data
@@ -5313,6 +6593,20 @@ fn trigger_hosts_keep_the_child_hit_separate_from_cast_speed() {
                 .contains(&ScenarioVar::TriggerEnergyPerEvent)
         );
     }
+    // An observed zero supersedes even a calculable energy rate.
+    set_var(&mut b, ScenarioVar::TriggerRate, 0.);
+    let observed = run(b);
+    assert_eq!(
+        observed.trigger_status,
+        Some(pobr_core::TriggerStatus::Observed)
+    );
+    assert_eq!(
+        observed.scenario_sources[&ScenarioVar::TriggerRate],
+        pobr_core::ScenarioSource::Explicit
+    );
+    assert!(observed.unavailable_metrics.is_empty());
+    approx(observed.metrics[&HitDps], 0.);
+    approx(observed.metrics[&MainHandAvgHit], 984.);
     let mut two = load("MetaCastOnCritPlayer", &gem_xml("ArcPlayer", 20));
     set_var(&mut two, ScenarioVar::TriggerRate, 0.);
     let r = run(two);
@@ -5450,6 +6744,12 @@ fn trigger_groups_preserve_cooldowns_energy_caps_selection_and_inhibited_state()
 
     set_var(&mut inv_low, ScenarioVar::TriggerRate, 2.);
     let rlow = data.eval(inv_low.clone(), &metrics);
+    assert_eq!(
+        rlow.trigger_status,
+        Some(pobr_core::TriggerStatus::InsufficientCapacity)
+    );
+    assert!(rlow.unavailable_metrics.is_empty());
+    approx(rlow.metrics[&MainHandAvgHit], 984.);
     approx(rlow.metrics[&CombinedAps], 0.);
     approx(rlow.metrics[&HitDps], 0.);
     // Ritual Cadence halves cost to 120 <= 200, allowing the Invocation to trigger again.
@@ -5603,14 +6903,10 @@ fn enduring_legacy_sustains_socketed_banners_with_reduced_aura_effect_and_area()
 
     // Linking a life-reservation support to Enduring Legacy reserves life for its socketed banner's 60 Spirit.
     let mut reserved = b.clone();
-    reserved.life_reserved_groups.push((
-        "EnduringLegacyReservationPlayer".into(),
-        20,
-        vec![
-            "SupportAtzirisCommunionPlayer".into(),
-            "WarBannerReservationPlayer".into(),
-        ],
-    ));
+    let converted = supported_gems("EnduringLegacyReservationPlayer", None, COMMUNION) + &war;
+    reserved.reservation_groups = imp
+        .build(&xml.replace(&legacy, &converted))
+        .reservation_groups;
     let r_res = eval_pack(pack, reserved, &[MaxLife, LifeBeforeHit]);
     assert_complete(&r_res);
     assert!(
@@ -11435,7 +12731,16 @@ fn wave3a1_multi_active_semantic_routing_and_support_granted_children() {
     );
     b_magus_fb.scenario.enemy_level = Some(70);
     set_var(&mut b_magus_fb, ScenarioVar::FrostBombPulses, 0.);
-    let r_magus_fb = checked(imp.eval(b_magus_fb, &[CombinedDps]));
+    let r_magus_fb = imp.eval(b_magus_fb, &[CombinedDps]);
+    assert!(r_magus_fb.coverage_gate.is_complete());
+    assert_eq!(
+        r_magus_fb.skill_executor,
+        Some(pobr_core::SkillExecutor::Companion)
+    );
+    assert_eq!(
+        r_magus_fb.unavailable_metrics[&CombinedDps],
+        "unmodeled_proxy_damage"
+    );
     approx(r_magus_fb.skill_use["pulse_exposure_pct"], 30.);
 
     // 3. Ineligible fail-closed controls:
@@ -12416,6 +13721,8 @@ fn passive_grant_stub_preserves_links_selection_and_full_dps() {
         assert_eq!(meta.skill_groups.len(), 2);
         assert_eq!(meta.main_socket_group, 2);
         assert_eq!(meta.skill_groups[0].source.as_deref(), Some("Tree:36189"));
+        assert_eq!(b.reservation_groups, reimported.build.reservation_groups);
+        assert_eq!(b.reservation_groups.as_ref().unwrap()[1].id, "grp_2");
         assert!(meta.skill_groups[0].include_in_full_dps);
         assert_eq!(reimported.build.socketed_skills, ["SunderPlayer"]);
         assert_eq!(reimported.build.import_unsupported, b.import_unsupported);

@@ -9,7 +9,7 @@ import {
 } from "./jewels";
 import { equippedItems } from "./buildExchange";
 import { type CatalogIndex } from "./catalog";
-import { findItemBase, fitsSlot, parseEquipmentText, sourceLineCount } from "./equipment";
+import { findItemBase, fitsSlot, parseEquipmentText, reconcileItemGrants, sourceLineCount } from "./equipment";
 import { equipmentRolls, type ParsedItemMeta } from "./pobXmlMeta";
 import {
   playerSlotFamily,
@@ -166,7 +166,7 @@ export function useEquipment(
           slotItemIds,
           slotItemTexts,
           weaponSetSlotIds: syncActiveWeaponSetHand(stage, paperSlot, undefined),
-          build: setHandWeaponQuality(build, paperSlot, 0),
+          ...reconcileItemGrants(stage, setHandWeaponQuality(build, paperSlot, 0), paperSlot, catalog),
         };
       });
     },
@@ -230,7 +230,7 @@ export function useEquipment(
 
         return {
           ...stage,
-          build: next,
+          ...reconcileItemGrants(stage, next, paperSlot, catalog),
           vaultItems: nextVault,
           slotItemIds: nextSlots,
           weaponSetSlotIds: nextWsSlotIds,

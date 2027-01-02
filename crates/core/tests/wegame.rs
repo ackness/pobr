@@ -14,6 +14,26 @@ static DATA: LazyLock<Fixture> = LazyLock::new(|| {
 });
 
 #[test]
+fn transformed_gems_use_their_own_localized_template() {
+    let (pack, zh, dec) = &*DATA;
+    let share = serde_json::json!({"format":"wegame","version":1,"role":{"level":80},
+        "skills":[{"baseType":"伙伴：甲"},{"baseType":"灵体: 乙"},{"baseType":"灵魂水晶：丙"}]});
+    let doc = import_wegame_json(&share.to_string(), pack, Some(zh), dec).unwrap();
+    let groups = doc.build.reservation_groups.unwrap();
+    assert_eq!(
+        groups
+            .iter()
+            .map(|g| g.gems[0].skill_id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "SummonBeastPlayer",
+            "SummonSpectrePlayer",
+            "SoulCrystalPlayer"
+        ]
+    );
+}
+
+#[test]
 fn wegame_ascendancies_resolve_to_exportable_base_classes() {
     let (pack, zh, dec) = &*DATA;
     for (name, class) in [("Spirit Walker", "Huntress"), ("Assassin", "Shadow")] {
@@ -330,6 +350,21 @@ fn wegame_uses_active_grants_and_keeps_mixed_mod_lines_aligned() {
             .iter()
             .any(|s| s.stat_id == "base_maximum_life" && s.value == 17.)
     );
+}
+
+#[test]
+fn wegame_amulet_waiver_belongs_to_the_matching_socket_only() {
+    let (pack, zh, dec) = &*DATA;
+    let input = r#"{"format":"wegame","version":1,"role":{"level":90},
+        "equipments":[{"inventoryId":"Amulet","baseType":"Lament Amulet","socketedItems":[
+            {"frameType":4,"baseType":"Ghost Dance"}]}],
+        "skills":[{"frameType":4,"baseType":"Ghost Dance"},{"frameType":4,"baseType":"Ghost Dance"}]}"#;
+    let imported = import_wegame_json(input, pack, Some(zh), dec).unwrap();
+    let groups = imported.build.reservation_groups.as_ref().unwrap();
+    assert_eq!(groups[0].slot.as_deref(), Some("Amulet"));
+    assert!(groups[1].source.is_none());
+    let report = common::pack_eval(imported.build, &[pobr_core::MetricId::Spirit]);
+    assert_eq!(report.spirit_budget.unwrap().reserved, Some(30.));
 }
 
 #[test]

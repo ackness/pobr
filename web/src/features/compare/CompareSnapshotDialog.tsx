@@ -109,7 +109,7 @@ function SnapshotPreview({
   const { t } = useI18n();
   const patchMismatch = detectPatchMismatch(loadedPatch, snapshot.gamePatch);
   const scenarioDiffCount = useMemo(
-    () => diffScenario(snapshot.current.build.scenario, snapshot.target.build.scenario).length,
+    () => diffScenario(snapshot.current.build, snapshot.target.build).length,
     [snapshot],
   );
 

@@ -9,10 +9,12 @@ import {
   replaceSlotItem,
 } from "./presets";
 import {
+  applySkillGroupToBuild,
+  enabledActiveGem,
   isGroupActiveInSet,
   recordBuffOrder,
   syncDetachedMeta,
-  syncSkillGroups,
+  syncGroupSelection,
   withBuffMeta,
 } from "./skillGroups";
 import type { EngineAdapter } from "./types";
@@ -99,6 +101,13 @@ function applyWeaponSwitch(
   catalog: CatalogIndex | null,
 ): BuildStageEntry {
   const saved = captureWeapons(stage, catalog);
+  const groups = stage.skillGroups;
+  const eligibleOn = (set: number) => groups?.filter((g) =>
+    isGroupActiveInSet(g, set) && enabledActiveGem(g, catalog)) ?? [];
+  // A third set can displace an action shared by the first two. Remember
+  // the choice on every set it leaves, including a deliberate buff-only set.
+  if (stage.activeSkillGroupId) saved.mainSkillGroupId = stage.activeSkillGroupId;
+  else if (!stage.build.skill_level && eligibleOn(previousSet).length) saved.mainSkillGroupId = null;
   const weaponSetSlotIds = copyWeaponSets(stage);
   weaponSetSlotIds[previousSet - 1] = saved;
   const slotItemIds = { ...stage.slotItemIds };
@@ -130,18 +139,27 @@ function applyWeaponSwitch(
     ];
   }
 
-  let buffOrder = stage.buffOrder;
-  if (stage.skillGroups?.length) {
-    const prevOrder = recordBuffOrder(stage.buffOrder, build.active_buffs, stage.skillGroups);
-    const changed = stage.skillGroups.filter(
-      (g) => isGroupActiveInSet(g, previousSet) !== isGroupActiveInSet(g, targetSet),
-    );
-    build = syncSkillGroups(
-      build, stage.skillGroups, changed, catalog, targetSet, prevOrder, stage.suppressedBuffs,
-      stage.activeSkillGroupId,
-    );
-    build = syncDetachedMeta(build, stage.skillGroups, stage.activeSkillGroupId, catalog);
-    buffOrder = recordBuffOrder(prevOrder, build.active_buffs, stage.skillGroups);
+  let { buffOrder, activeSkillGroupId } = stage;
+  if (groups?.length) {
+    const prevOrder = recordBuffOrder(buffOrder, build.active_buffs, groups);
+    const eligible = eligibleOn(targetSet);
+    const remembered = eligible.find((g) => g.id === incoming.mainSkillGroupId);
+    const shared = eligible.find((g) => g.id === activeSkillGroupId);
+    const selected = incoming.mainSkillGroupId === null ? undefined : remembered ?? shared ?? eligible[0];
+    // A flat, manually selected action has no socket group to switch.
+    if (activeSkillGroupId || !build.skill_level) {
+      activeSkillGroupId = selected?.id ?? null;
+    }
+    const switched = activeSkillGroupId !== stage.activeSkillGroupId;
+    const changed = groups.filter((g) =>
+      isGroupActiveInSet(g, previousSet) !== isGroupActiveInSet(g, targetSet) ||
+      (switched && (g.id === stage.activeSkillGroupId || g === selected)));
+    build = syncGroupSelection(build, groups, changed, catalog, targetSet, prevOrder,
+      stage.suppressedBuffs, activeSkillGroupId);
+    build = switched
+      ? applySkillGroupToBuild(build, selected, catalog)
+      : syncDetachedMeta(build, groups, activeSkillGroupId, catalog);
+    buffOrder = recordBuffOrder(prevOrder, build.active_buffs, groups);
   }
   const scenario = (build.scenario ??= {});
   scenario.conditions = (scenario.conditions ?? []).filter(
@@ -160,6 +178,7 @@ function applyWeaponSwitch(
     {
       ...stage,
       activeWeaponSet: targetSet,
+      activeSkillGroupId,
       weaponSetSlotIds,
       slotItemIds,
       slotItemTexts,

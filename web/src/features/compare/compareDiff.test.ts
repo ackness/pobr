@@ -72,27 +72,39 @@ describe("compareDiff", () => {
   test("returns empty scenario diff for identical or equivalent configs", () => {
     expect(
       diffScenario(
-        {
+        { scenario: {
           enemy_level: 82,
           enemy_resists: [0, 50, 50, 50, 30],
           conditions: ["enemy_shocked", "onslaught"],
-          vars: { power_charges: 3, frenzy_charges: 0 },
+          vars: { power_charges: 3, withered_stacks: 0 },
           projectile: { pierced: 0, chained: 2, forked: false },
-        },
-        {
+        } },
+        { scenario: {
           enemy_level: 82,
           enemy_resists: [0, 50, 50, 50, 30],
           conditions: ["onslaught", "enemy_shocked"],
           vars: { power_charges: 3 },
           projectile: { chained: 2 },
-        },
+        } },
       ),
     ).toEqual([]);
   });
 
+  test("distinguishes charge limits from counts and ignores stale counts under the limit flag", () => {
+    const maximum = { use_max_charges: [false, true, false] as [boolean, boolean, boolean] };
+    const manual = { scenario: { vars: { frenzy_charges: 3 } } };
+    expect(diffScenario({ ...maximum, ...manual }, maximum)).toEqual([]);
+    expect(diffScenario(maximum, manual)).toEqual([
+      { kind: "var", field: "frenzy_charges", current: "maximum", target: 3 },
+    ]);
+    expect(diffScenario({ scenario: { vars: { frenzy_charges: 0 } } }, {})).toEqual([
+      { kind: "var", field: "frenzy_charges", current: 0, target: null },
+    ]);
+  });
+
   test("detects scalar, tuple, mark, charm, projectile, condition, and var differences", () => {
     const rows = diffScenario(
-      {
+      { scenario: {
         enemy_level: 84,
         enemy_resists: [0, 75, 50, 50, 30],
         enemy_exposures: [0, -20, 0, 0, 0],
@@ -102,8 +114,8 @@ describe("compareDiff", () => {
         projectile: { pierced: 2, forked: true },
         conditions: ["onslaught", "enemy_shocked"],
         vars: { power_charges: 4, rage: 0 },
-      },
-      {
+      } },
+      { scenario: {
         enemy_level: 82,
         enemy_resists: [0, 50, 50, 50, 30],
         enemy_distance: 10,
@@ -111,7 +123,7 @@ describe("compareDiff", () => {
         projectile: null,
         conditions: ["onslaught", "enemy_cursed"],
         vars: { power_charges: 3 },
-      },
+      } },
     );
 
     const byKey = new Map(rows.map((r) => [`${r.kind}:${r.field}`, r]));
@@ -417,4 +429,23 @@ describe("compareDiff", () => {
     });
     expect(summary.scenario.length).toBeGreaterThan(0);
   });
+});
+
+test("skill comparisons retain zero, unknown and changed reservation counts", () => {
+  const stage = (count?: number) => ({
+    build: { reservation_groups: [{
+      id: "one", label: "", enabled: true, mainActiveSkill: 1,
+      gems: [{ skillId: "SummonSkeletalSnipersPlayer", nameSpec: "", level: 20, quality: 0,
+        enabled: true, statSetIndex: 0, isSupport: false, count }],
+    }] },
+  });
+  const a = stage(3).build.reservation_groups;
+  const b = stage(1).build.reservation_groups;
+  expect(diffSkillGroups({ build: {}, skillGroups: a }, { build: {}, skillGroups: b })[0])
+    .toMatchObject({ status: "changed", refCount: 1, curCount: 3 });
+  expect(diffSkillGroups(stage(1), stage(), new Map([["SummonSkeletalSnipersPlayer", { types: ["Spell"] }]]))).toEqual([]);
+  expect(diffSkillGroups(stage(0), stage())[0])
+    .toMatchObject({ status: "changed", refCount: null, curCount: 0 });
+  expect(diffSkillGroups(stage(3), { build: {} })[0]).toMatchObject({ status: "added", curCount: 3 });
+  expect(diffSkillGroups({ build: {} }, stage(0))[0]).toMatchObject({ status: "removed", refCount: 0 });
 });

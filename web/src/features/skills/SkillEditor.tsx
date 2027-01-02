@@ -2,12 +2,13 @@ import { useMemo, useState } from "react";
 import { AlertTriangleIcon, ArrowUpRightIcon, ChevronDownIcon, InfoIcon, LoaderCircleIcon, SparklesIcon, StarIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
-import { NativeSelect } from "../../components/ui/Field";
+import { Input, NativeSelect } from "../../components/ui/Field";
 import { Switch } from "../../components/ui/Switch";
 import { cn } from "../../components/ui/cn";
 import { useBuild } from "../../engine/BuildProvider";
 import type { RouteTarget } from "../../engine/routes";
 import { GemDetailCard } from "./GemDetailCard";
+import { BoundMonster } from "./BoundMonster";
 import {
   isSupportCompatibleWithSkill,
   type CatalogIndex,
@@ -18,6 +19,7 @@ import { heroDamageMetric } from "../../engine/presets";
 import {
   applySkillGroupToBuild,
   enabledActiveGem,
+  isGroupActiveInSet,
   isBuffLikeSkill,
 } from "../../engine/skillGroups";
 import type { BuildSpec, MetricId, UiSkillEntry } from "../../engine/types";
@@ -148,6 +150,7 @@ export function SkillEditor({
     translateSupport,
     skillGroups,
     activeSkillGroupId,
+    activeWeaponSet,
     selectSkillGroup,
     updateSkillGroup,
     setMainSkill,
@@ -189,6 +192,12 @@ export function SkillEditor({
     return out;
   }, [duplicateLineage, view.supports, group]);
   const { id, entry, displayed, primary, socketed, supports } = view;
+  // A disabled or suppressed leading gem can make a later socket the payer.
+  const projected = group && build.reservation_groups?.find((g) => g.id === group.id);
+  const enabledOwner = (projected ?? group)?.gems.findIndex((g) => !g.isSupport && g.enabled) ?? -1;
+  const payerIndex = enabledOwner >= 0 ? enabledOwner : primary?.index ?? -1;
+  const payer = group?.gems[payerIndex];
+  const multiple = payer && catalog?.skillById.get(payer.skillId)?.types?.includes("MultipleReservation");
   const main = !group || group.id === activeSkillGroupId;
   const activeId = build.skill_level?.[0];
   const metrics = evalReport?.metrics;
@@ -450,11 +459,11 @@ export function SkillEditor({
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={!group.enabled}
+                    disabled={!isGroupActiveInSet(group, activeWeaponSet)}
                     onClick={() => selectSkillGroup(group.id)}
                   >
                     <StarIcon className="size-3" />
-                    {t("skills.setAsMain")}
+                    {t(group.enabled && !isGroupActiveInSet(group, activeWeaponSet) ? "skills.offSet" : "skills.setAsMain")}
                   </Button>
                 )}
                 {source &&
@@ -511,6 +520,21 @@ export function SkillEditor({
                   />
                 ))}
                 {statSetInput(primary, entry)}
+                {payer && multiple && (
+                  <label className="flex flex-col gap-1 text-xs text-muted">
+                    {t("skills.reservationCount")}
+                    <Input
+                      type="number" min={0} max={65535} step={1}
+                      value={payer.count == null ? "" : String(payer.count)}
+                      placeholder="—"
+                      onValueChange={(raw) => {
+                        const count = Number(raw);
+                        if (Number.isInteger(count) && count >= 0 && count <= 65535)
+                          editGem(payerIndex, { count: raw === "" ? undefined : count });
+                      }}
+                    />
+                  </label>
+                )}
               </div>
               <Button
                 size="sm"
@@ -526,6 +550,16 @@ export function SkillEditor({
                 />
               </Button>
             </div>
+            {group && payer && (
+              <BoundMonster key={`${group.id}:${payerIndex}:${payer.skillId}`}
+                groupId={group.id} skillId={payer.skillId} monster={payer.skillMinion}
+                onChange={(skillMinion) => {
+                  if (skillMinion === payer.skillMinion) return;
+                  editGem(payerIndex, {
+                    skillMinion, skillMinionSkill: skillMinion ? 1 : undefined, pobMinionKey: undefined,
+                  });
+                }} />
+            )}
             {showMainDetails && (
               <GemDetailCard
                 effectId={id}

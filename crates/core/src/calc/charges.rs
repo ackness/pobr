@@ -1,4 +1,4 @@
-//! Charge events are forecasts. Only observed charges affect the current hit.
+//! Charge events are forecasts. Only the selected starting counts affect the current hit.
 use super::{ModStore, ModView, ResolvedBuild, StatSnapshot, eval_tags};
 use crate::rules::{Charge as Q, ConditionKey as C, FlagId as F, ModKey as K, TagMask as T};
 use crate::{GamePack, ScenarioVar as V, SkillStatSetRecord, TargetSel};
@@ -54,6 +54,17 @@ pub(super) fn double_effect_kinds(
 }
 
 impl StatSnapshot {
+    /// Resolve after routing so the selected counts and the displayed limits
+    /// use the same player modifiers, including in sessions without a pack.
+    pub(super) fn select_max_charges(&mut self, mods: &ModStore, selected: [bool; 3]) {
+        for ((var, (kind, _)), enabled) in V::CHARGES.into_iter().zip(KINDS).zip(selected) {
+            if enabled {
+                let limit = mods.view(TargetSel::Player, self).max_charges(kind);
+                self.vars.insert(var, limit);
+            }
+        }
+    }
+
     // Record this use only after secondary skills settle. Retained charges still count.
     pub(super) fn consume_charges(
         &mut self,
@@ -127,6 +138,10 @@ impl StatSnapshot {
 }
 
 impl ModView<'_> {
+    pub(crate) fn max_charges(self, kind: T) -> f64 {
+        self.eval(K::MaxCharges, kind, 3.).max(0.)
+    }
+
     // Resonance replaces the granted charge once. The original type owns extra rolls.
     fn granted_name(self, tag: T) -> &'static str {
         let result = if self.flag(F::ChargeCycle, T::NONE) {

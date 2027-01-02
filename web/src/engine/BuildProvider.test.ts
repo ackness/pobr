@@ -18,7 +18,7 @@ import { formatMessage, I18nProvider, MESSAGES, type TranslationKey } from "../i
 import { BuildProvider, useBuild } from "./BuildProvider";
 import { coverageTone, formatCoverageLabel } from "./coverage";
 import { parseRawItemText, type ParsedSkillGroup } from "./pobXmlMeta";
-import { createBlankBuild } from "./presets";
+import { createBlankBuild, hasBuildContent } from "./presets";
 import {
   applySkillGroupToBuild,
   enabledActiveGem,
@@ -102,6 +102,8 @@ function createWorkbench(overrides: Partial<EngineAdapter> = {}) {
               { index: 7, set_id: "LastHit" },
             ] },
             { id: "Single", name: "Single", stat_sets: [{ index: 0, set_id: "Only" }] },
+            { id: "Captured", name: "Captured", types: ["CreatesMinion", "MultipleReservation"] },
+            { id: "Ordinary", name: "Ordinary", types: ["CreatesMinion"] },
             { id: "ArcPlayer", name: "Arc", stat_sets: [{ index: 0, set_id: "Arc" }] },
             { id: "EnfeeblePlayer", name: "Enfeeble", is_curse: true, types: ["AppliesCurse", "Spell"] },
             { id: "TemporalChainsPlayer", name: "Temporal Chains", is_curse: true, types: ["AppliesCurse", "Spell"] },
@@ -595,6 +597,122 @@ const pobGroups: ParsedSkillGroup[] = [
   { id: "grp_2", ...groupDefaults,
     gems: [{ ...gem("Second", 20, 17), corrupted: true }, gem("SupportTest", 3, 0, true)] },
 ];
+test("weapon swaps retire off-set actions and remember each set's last enabled main", async () => {
+  await using app = createWorkbench();
+  const ws = createBlankWorkspace("Sets");
+  const groups: ParsedSkillGroup[] = [
+    { ...pobGroups[0], sets: [true, false, false] },
+    { ...pobGroups[1], sets: [false, true, false] },
+    { ...pobGroups[0], id: "another", sets: [false, true, false], gems: [gem("Single", 19)] },
+  ];
+  const initial = applySkillGroupToBuild(createBlankBuild(), groups[0], null);
+  initial.reservation_sets = { saved: 2, effective: 1 };
+  initial.reservation_groups = [groups[0]];
+  Object.assign(ws.builds[0].stages[0], { build: initial, skillGroups: groups, activeSkillGroupId: groups[0].id });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(null);
+  await edit(tabs.a.selectSkillGroup, groups[1].id);
+  expect(tabs.a.activeSkillGroupId).toBe(groups[0].id);
+  await edit(tabs.a.switchWeaponSet, 2);
+  expect(tabs.a.build.skill_level).toEqual(["Second", 20]);
+  expect(tabs.a.build.linked_supports).toEqual(["SupportTest"]);
+  await edit(tabs.a.selectSkillGroup, "another");
+  await edit(tabs.a.switchWeaponSet, 3);
+  expect(tabs.a.activeSkillGroupId).toBeNull();
+  expect(tabs.a.build.skill_level).toBeNull();
+  expect(tabs.a.build.linked_supports).toEqual([]);
+  expect(tabs.a.build.reservation_groups).toEqual([]);
+  expect(tabs.a.build.reservation_sets).toEqual({ saved: 2, effective: 3 });
+  await edit(tabs.a.switchWeaponSet, 1);
+  expect(tabs.a.build.skill_level).toEqual(["First", 1]);
+  await edit(tabs.a.switchWeaponSet, 2);
+  expect(tabs.a.build.skill_level).toEqual(["Single", 19]);
+  await edit(tabs.a.undo);
+  expect(tabs.a.build.reservation_sets).toEqual({ saved: 2, effective: 1 });
+  expect(tabs.a.build.skill_level).toEqual(["First", 1]);
+});
+
+test("leaving an empty set selects an eligible action without inventing a reservation inventory", async () => {
+  const group: ParsedSkillGroup = { ...pobGroups[0], sets: [true, false, false] };
+  for (const projected of [true, false]) {
+    const build: BuildSpec = projected ? { reservation_groups: [], reservation_sets: { saved: 3, effective: 3 } } : {};
+    let stage = createBlankStage(build);
+    stage.activeWeaponSet = 3;
+    stage.skillGroups = [group];
+    await switchWeapons(stage, 1, null, String, "en", async () => [], (apply) => { stage = apply(stage); });
+    expect(stage.activeSkillGroupId).toBe(group.id);
+    expect(stage.build.skill_level).toEqual(["First", 1]);
+    expect(stage.build.reservation_groups).toEqual(projected ? [group] : undefined);
+  }
+});
+
+test("disabling a buff in an older stage changes only its effective set", async () => {
+  await using app = createWorkbench();
+  const ws = createBlankWorkspace("Sets");
+  const buff = "HeraldOfIcePlayer";
+  const groups: ParsedSkillGroup[] = [
+    { ...pobGroups[0], sets: [true, false, false], gems: [gem(buff, 20)] },
+    { ...pobGroups[1], sets: [false, true, false], gems: [gem(buff, 19)] },
+  ];
+  Object.assign(ws.builds[0].stages[0], {
+    activeWeaponSet: 2, skillGroups: groups,
+    build: { ...createBlankBuild(), active_buffs: [[buff, 19]], reservation_groups: groups },
+  });
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(null);
+  await edit(tabs.a.toggleActiveBuff, buff);
+  expect(tabs.a.build.active_buffs).toEqual([]);
+  expect(tabs.a.build.reservation_groups?.map((g) => g.gems[0].enabled)).toEqual([true, false]);
+});
+
+test("a third set cannot replace the original choice on the two sets that share it", async () => {
+  const groups: ParsedSkillGroup[] = [
+    { ...pobGroups[0], sets: [true, true, true] },
+    { ...pobGroups[1], sets: [true, true, false] },
+  ];
+  let stage = createBlankStage(applySkillGroupToBuild(createBlankBuild(), groups[1], null));
+  stage.skillGroups = groups;
+  stage.activeSkillGroupId = groups[1].id;
+  for (const set of [2, 3, 1, 3, 2, 1] as const) {
+    await switchWeapons(stage, set, null, String, "en", async () => [], (apply) => { stage = apply(stage); });
+    expect(stage.activeSkillGroupId).toBe(groups[set === 3 ? 0 : 1].id);
+  }
+  expect(stage.build.linked_supports).toEqual(["SupportTest"]);
+});
+
+test("cross-set groups stay in the budget without granting off-set skills or supports", () => {
+  const index = buildCatalogIndex({
+    meta: { schema_version: 1, game_patch: "", realm: "", facts_sha256: "" },
+    classes: [], bases: [], passives: [], minions: [], skills: [
+      { id: "Cross", name: "Cross", color: 3, is_buff: true, types: ["ReserveInAllSets"] },
+      { id: "Single", name: "Single", color: 2, is_buff: true },
+    ],
+  });
+  const cross: ParsedSkillGroup = { ...groupDefaults, id: "cross", sets: [true, false, false],
+    gems: [gem("Cross", 19), gem("Linked", 1, 0, true)] };
+  const groups: ParsedSkillGroup[] = [
+    cross, { ...cross, id: "off", enabled: false }, { ...cross, id: "none", sets: [false, false, false] },
+    { ...cross, id: "two", sets: [false, true, false], gems: [gem("Single", 20)] },
+    { ...cross, id: "item", source: "Item:1" },
+  ];
+  let b: BuildSpec = { reservation_sets: { saved: 3, effective: 1 } };
+  for (const set of [1, 2, 3, 1]) {
+    b = syncSkillGroups(b, groups, groups, index, set);
+    expect(b.reservation_sets).toEqual({ saved: 3, effective: set });
+    expect(b.reservation_groups?.map((g) => g.id)).toEqual(
+      set === 1 ? ["cross", "item"] : set === 2 ? ["cross", "two"] : ["cross"]);
+    expect(b.active_buffs).toEqual(set === 1 ? [["Cross", 19]] : set === 2 ? [["Single", 20]] : []);
+    if (set === 3) {
+      expect(hasBuildContent(b)).toBe(true);
+      expect(hasBuildContent({ ...b, reservation_groups: [] })).toBe(false);
+    }
+    if (set !== 1) {
+      expect(b.socketed_skills).not.toContain("Cross");
+      expect(b.socketed_supports).not.toContain("Linked");
+    }
+  }
+});
+
 test("a socketed curse keeps its own links until the aura leaves the weapon set", async () => {
   const curse = gem("Curse", 20);
   const hand = { ...pobGroups[0], gems: [curse, gem("Direct", 1, 0, true)] };
@@ -648,10 +766,13 @@ test("a socketed curse keeps its own links until the aura leaves the weapon set"
   const enabled = applySkillGroupToBuild(next, cast, index);
   expect(enabled.trigger_group).toEqual({ owner: ["Cast", 19], quality: 10, others: [["First", 12]] });
   expect(applySkillGroupToBuild(enabled, hand, index).trigger_group).toBeUndefined();
-  for (const owner of ["AncestralCryPlayer", "MetaFeralInvocationPlayer"]) {
-    const group = { ...host, mainActiveSkill: 2, gems: [gem(owner, 20), gem("CometPlayer", 20)] };
-    expect(applySkillGroupToBuild(enabled, group, index).trigger_group).toBeUndefined();
-  }
+  const child = (owner: string) => applySkillGroupToBuild(enabled, {
+    ...host, mainActiveSkill: 2, gems: [gem(owner, 20), gem("CometPlayer", 20)],
+  }, index);
+  expect(child("AncestralCryPlayer").trigger_group).toBeUndefined();
+  const candidate = child("MetaFeralInvocationPlayer");
+  expect(candidate.trigger_group?.owner).toEqual(["MetaFeralInvocationPlayer", 20]);
+  expect(candidate.linked_group_actives).toEqual(["MetaFeralInvocationPlayer", "CometPlayer"]);
   const wolf = { ...host, gems: [gem("Pounce", 18, 20)] };
   const buff = (group: ParsedSkillGroup, set = 1) => syncSkillGroups({}, [group], [wolf, group], index, set);
   expect(buff(wolf).active_buff_qualities).toEqual([["Pounce", 20]]);
@@ -1768,6 +1889,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   });
   expect(tabs.a.build).toBe(restored);
   expect(tabs.a.skillGroups.every((g) => g.includeInFullDps)).toBe(true);
+  expect(app.query("tfoot th")?.textContent).toContain(en["calcs.independentSum"]);
   expect(app.query("tfoot td")?.textContent).toBe("200.0");
   await edit(tabs.a.undo);
   expect(tabs.a.skillGroups[1].includeInFullDps).toBeFalsy();
@@ -1787,7 +1909,7 @@ test.each(["PoB2", "WeGame"])("%s import → weapon swap → skill → evaluatio
   expect(tabs.a.build.life_reserved_groups).toEqual([]);
   await edit(tabs.a.setScenarioVar, "frenzy_charges", 0);
   expect(tabs.a.build.use_max_charges).toEqual([true, false, true]);
-  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
+  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBe(0);
 });
 
 test("toggling and removing skill groups updates socketed projections, reservations, and main skill selection", async () => {
@@ -1860,6 +1982,39 @@ test("file imports trim build codes, create named builds, and discard superseded
     await expect(importing).rejects.toThrow(en["library.importSuperseded"]);
   });
   expect(tabs.a.notes).toBe("keep");
+});
+
+test("charge selections show the resolved limit and a manual zero disables only that limit", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(1),
+      metrics: { max_frenzy_charges: 5 },
+      relevant_vars: ["frenzy_charges"],
+      scenario_sources: { frenzy_charges: "derived" },
+    }),
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.replaceBuild, {
+    ...tabs.a.build, use_max_charges: [true, true, false],
+    scenario: { vars: { frenzy_charges: 3 } },
+  });
+  await edit(tabs.a.runEval);
+  const input = () => app.query<HTMLInputElement>(`input[aria-label="${en["var.frenzy_charges"]}"]`)!;
+  expect(input().value).toBe("5");
+  expect(input().closest("label")?.textContent).toContain(en["scenario.source.derived"]);
+  await edit(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input(), "0");
+    input().dispatchEvent(new window.InputEvent("input", { bubbles: true }));
+  });
+  expect(tabs.a.build.use_max_charges).toEqual([true, false, false]);
+  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBe(0);
+  const label = formatMessage("en", "scenario.chargeMaximum", { charge: en["var.frenzy_charges"] });
+  await edit(() => app.query<HTMLElement>(`[aria-label="${label}"]`)!.click());
+  expect(tabs.a.build.use_max_charges).toEqual([true, true, false]);
+  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBeUndefined();
+  await edit(tabs.a.undo);
+  expect(tabs.a.build.scenario?.vars?.frenzy_charges).toBe(0);
 });
 
 test("optional scenario values keep an explicit zero until cleared", async () => {
@@ -2041,9 +2196,119 @@ test("ScenarioPanel opens enemy details by default and displays auto-derived con
   expect(trinityInput()).not.toBe(initialInput);
 });
 
+test("projectile path notices follow core diagnostics and distinguish the first impact", async () => {
+  await using app = createWorkbench({
+    eval: async (build) => {
+      const path = build.scenario?.projectile;
+      const reason = !path ? "missing_scenario_input:projectile" : path.forked ? "impossible_projectile_path" : "";
+      const report = evaluation(100);
+      if (reason) {
+        report.complete = false;
+        report.coverage_gate.unsupported.push({ instance_id: "scenario", stat_id: "projectile", value: 0, reason });
+      }
+      return report;
+    },
+  });
+  const tabs = await app.render(h("div", null, h(ResultsRail), h(ScenarioPanel)));
+  await edit(tabs.a.setMainSkill, "First");
+  const notice = () => app.container.querySelector('a[href="#/config?field=projectile"]');
+  await edit(tabs.a.runEval);
+  expect(notice()?.textContent).toBe(en["shot.missing"]);
+  await edit(tabs.a.updateScenario, { projectile: {} });
+  await edit(tabs.a.runEval);
+  expect(notice()).toBeNull();
+  expect(app.container.textContent).toContain(en["shot.first"]);
+  await edit(tabs.a.updateScenario, { projectile: { forked: true } });
+  await edit(tabs.a.runEval);
+  expect(notice()?.textContent).toBe(en["shot.invalid"]);
+  expect(app.container.textContent).not.toContain(en["shot.first"]);
+});
+
+test("Calcs distinguishes Barrage recharge, attack damage and each skill's cost", async () => {
+  const attack = { empowered: true, first_hit: 120, expected_repeats: 0, damage_per_use: 120, uses_per_second: 2 };
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(480),
+      skill_use: { mana_cost: 40 },
+      buff_stats: { BarragePlayer: { life_cost: 51, cast_time_seconds: 0.7 } },
+      barrage_comparison: {
+        buff_id: "BarragePlayer",
+        without_barrage: attack,
+        with_barrage: { ...attack, expected_repeats: 2, damage_per_use: 240 },
+        stored_uses: 3, cooldown_seconds: 5, recharge_per_second: 0.199,
+      },
+    }),
+  });
+  const tabs = await app.render(h(CalcsPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  const section = app.query(`section[aria-label="${en["calcs.attackComparison"]}"]`)!;
+  const rows = [...section.querySelectorAll("tbody tr")];
+  expect(rows.map((row) => row.querySelector("th")?.textContent)).toEqual([
+    expect.stringContaining(en["calcs.empowered"]), expect.stringContaining(en["calcs.empowered"]),
+  ]);
+  expect(rows.map((row) => row.querySelectorAll("td")[2].textContent)).toEqual(["120", "240"]);
+  const details = section.querySelectorAll("dl");
+  expect(details[0].textContent).toContain(en["local.mana_cost"]);
+  expect(details[0].textContent).not.toContain(en["local.life_cost"]);
+  expect(details[1].textContent).toContain(en["local.life_cost"]);
+  expect(details[1].textContent).toContain("0.199");
+  expect(section.textContent).toContain(en["calcs.barrageHint"]);
+});
+
+test("Calcs identifies the executor without prompting for a trigger rate", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(0), complete: false,
+      skill_executor: "clone", reservation_owner: "Multi",
+      coverage_gate: {
+        ...coverageGate([]), unsupported: ["first", "second"].map((id) => ({
+          instance_id: id, stat_id: "effect", value: 1, reason: "missing_scenario_input:missing_life_pct",
+        })),
+      },
+      unavailable_metrics: { combined_dps: "unmodeled_proxy_damage" },
+    }),
+  });
+  const tabs = await app.render(h(CalcsPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  expect([...app.queryAll("p")].some((p) => p.textContent?.includes(en["calcs.cloneAction"]))).toBe(true);
+  expect(app.container.textContent).toContain(formatMessage("en", "calcs.reservationOwner", { name: "Multi" }));
+  expect(app.queryAll('a[href="#/config?field=missing_life_pct"]')).toHaveLength(1);
+  expect(app.query('a[href="#/config?field=trigger_rate"]')).toBeNull();
+});
+
+test("unrelated unavailable metrics keep their own badge during a missing trigger", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({
+      ...evaluation(0), complete: false,
+      metrics: { combined_dps: 0, main_hand_avg_hit: 500, minion_dps: 0, armour: 0 },
+      unavailable_metrics: {
+        combined_dps: "missing_scenario_input:trigger_rate", minion_dps: "unresolved_minion",
+        armour: "non_finite_metric",
+      },
+      trigger_status: "missing",
+    }),
+  });
+  const tabs = await app.render(h("div", null, h(ResultsRail), h(CalcsPanel)));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  const rows = [...app.queryAll("button")].filter((b) => b.textContent?.includes(en["metric.armour"]));
+  expect(rows.length).toBeGreaterThan(0);
+  for (const row of rows) {
+    expect(row.closest(".group")?.textContent).toContain(en["calcs.metricUnavailable"]);
+  }
+  const minion = [...app.queryAll("button")].find((b) => b.textContent?.includes(en["metric.minion_dps"]));
+  expect(minion?.textContent).toContain(en["calcs.metricUnavailable"]);
+  expect(minion?.textContent).not.toContain(en["metric.main_hand_avg_hit"]);
+});
+
 test("missing trigger DPS is distinct from an observed zero and keeps per-hit damage", async () => {
   await using app = createWorkbench({
-    eval: async (build) => build.scenario?.vars?.trigger_rate === 0 ? evaluation(0) : {
+    eval: async (build) => build.scenario?.vars?.trigger_rate === 0 ? {
+      ...evaluation(0), trigger_status: "observed", trigger_rates: { First: 0 },
+      scenario_sources: { trigger_rate: "explicit" },
+    } : {
       ...evaluation(0), complete: false,
       metrics: { combined_dps: 0, main_hand_avg_hit: 500 },
       unavailable_metrics: { combined_dps: "missing_scenario_input:trigger_rate" },
@@ -2059,7 +2324,117 @@ test("missing trigger DPS is distinct from an observed zero and keeps per-hit da
   await edit(tabs.a.setScenarioVar, "trigger_rate", 0);
   await edit(tabs.a.runEval);
   expect(tabs.a.evalReport?.metrics.combined_dps).toBe(0);
-  expect(app.container.querySelector('a[href="#/config?field=trigger_rate"]')).toBeNull();
+  const rate = app.container.querySelector('a[href="#/config?field=trigger_rate"]');
+  expect(rate?.textContent).toContain(en["results.trigger.observed"]);
+  expect(rate?.textContent).toContain("0.00/s");
+  expect(app.container.textContent).not.toContain(en["results.missingTrigger"]);
+});
+
+test("scenario trials explain missing sources, compare observed zero and apply only the current result", async () => {
+  const reason = "missing_scenario_input:trigger_rate";
+  await using app = createWorkbench({
+    eval: async (build) => {
+      const rate = build.scenario?.vars?.trigger_rate;
+      const report = evaluation(100);
+      report.metrics = { combined_dps: (rate ?? 0) * 100, main_hand_avg_hit: 100 };
+      if (rate === 0) report.buff_stats = { Multi: { mana_cost: 20 } };
+      const fixed = rate === 2 ? 218 : 198;
+      report.spirit_budget = {
+        status: "within_budget", total: 60, reserved: 0, remaining: 60, groups: [], unknown_groups: [],
+        breakdown: [{
+          group_id: "g1", skill_id: "Converted", resource: "life", level: 20, quality: 0,
+          count: 1, paid_count: 1, base_spirit: 30, added_spirit: 0, base_percent: 0,
+          support_multiplier: 1, amount_multiplier: 1, efficiency_multiplier: 1,
+          life_percent_per_spirit: 0.66, unrounded_per_paid: fixed, unrounded_per_free: 0,
+          fixed, unrounded_percent: 0, percent: 0, all_weapon_sets: false, links: [],
+        }],
+      };
+      report.relevant_vars = ["trigger_rate"];
+      report.scenario_sources = { trigger_rate: rate == null ? "missing" : "explicit" };
+      if (rate == null) {
+        report.complete = false;
+        report.unavailable_metrics = { combined_dps: reason };
+        report.coverage_gate.unsupported.push({ reason, instance_id: "rate_source", stat_id: "rate_stat", value: 1 });
+      }
+      return report;
+    },
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  const section = () => app.query(`section[aria-label="${en["scenario.trialTitle"]}"]`)!;
+  expect(section().textContent).toContain("rate_source");
+  expect(section().textContent).toContain(en["metric.combined_dps"]);
+  expect(section().textContent).not.toContain(en["metric.main_hand_avg_hit"]);
+  const typeRate = (value: string) => edit(() => {
+    const input = app.query<HTMLInputElement>(`input[aria-label="${en["var.trigger_rate"]}"]`)!;
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await app.click("scenario.trialStart");
+  expect(app.button("scenario.trialCompare").disabled).toBe(true);
+  await typeRate("0");
+  await app.click("scenario.trialCompare");
+  expect(tabs.a.build.scenario?.vars?.trigger_rate).toBeUndefined();
+  const cells = [...section().querySelectorAll("tbody td")].map((c) => c.textContent);
+  expect(cells[0]).toBe("—");
+  expect(Number(cells[1])).toBe(0);
+  expect(cells[2]).toBe("—");
+  expect(section().querySelector("tbody")?.textContent).toContain(en["local.mana_cost"]);
+  expect(cells[4]).toBe("20");
+  await typeRate("2");
+  expect(section().querySelector("table")).toBeNull();
+  expect(app.button("scenario.trialApply").disabled).toBe(true);
+  await app.click("scenario.trialCompare");
+  const converted = [...section().querySelectorAll("tbody tr")].find((r) =>
+    r.querySelector("th")?.textContent?.includes("Converted"));
+  expect([...converted!.querySelectorAll("td")].map((c) => c.textContent)).toEqual(["198", "218", "+20"]);
+  await app.click("scenario.trialApply");
+  expect(tabs.a.build.scenario?.vars?.trigger_rate).toBe(2);
+  await edit(tabs.a.undo);
+  await edit(tabs.a.runEval);
+  expect(tabs.a.build.scenario?.vars?.trigger_rate).toBeUndefined();
+  await app.click("scenario.trialStart");
+  await typeRate("1");
+  await app.click("scenario.trialDiscard");
+  expect(tabs.a.build.scenario?.vars?.trigger_rate).toBeUndefined();
+});
+
+test("projectile trials keep invalid paths out of the build and clear a preview on a stage edit", async () => {
+  await using app = createWorkbench({
+    eval: async (build) => {
+      const r = evaluation(100);
+      const path = build.scenario?.projectile;
+      if (!path || path.forked) {
+        r.complete = false;
+        r.coverage_gate.unsupported.push({
+          reason: path ? "impossible_projectile_path" : "missing_scenario_input:projectile",
+          instance_id: "shot", stat_id: "pierce", value: 1,
+        });
+      }
+      return r;
+    },
+  });
+  const tabs = await app.render(h(ScenarioPanel));
+  await edit(tabs.a.setMainSkill, "First");
+  await edit(tabs.a.runEval);
+  await app.click("scenario.trialStart");
+  const path = app.query<HTMLOptionElement>('option[value="set"]')!.parentElement as HTMLSelectElement;
+  await edit(() => {
+    path.value = "set";
+    path.dispatchEvent(new window.Event("change", { bubbles: true }));
+  });
+  await app.click("scenario.trialCompare");
+  expect(app.button("scenario.trialApply").disabled).toBe(false);
+  const fork = [...app.queryAll("label")].find((label) => label.textContent?.includes(en["shot.forked"]))!;
+  await edit(() => fork.querySelector<HTMLElement>('[role="switch"]')!.click());
+  await app.click("scenario.trialCompare");
+  expect(app.button("scenario.trialApply").disabled).toBe(true);
+  expect(tabs.a.build.scenario?.projectile).toBeUndefined();
+  await edit(tabs.a.setLevel, 90);
+  await edit(tabs.a.runEval);
+  expect(app.button("scenario.trialApply")).toBeUndefined();
+  expect(tabs.a.build.scenario?.projectile).toBeUndefined();
 });
 
 test("ScenarioPanel surfaces build-referenced conditions and vars at the top without auto-enabling them", async () => {
@@ -2538,10 +2913,12 @@ test("group changes use the resolved actor and never transfer it to an unrelated
   expect(applySkillGroupToBuild(selected, other, null).active_minion).toBeUndefined();
   await using app = createWorkbench();
   const ws = createBlankWorkspace("Companions");
-  Object.assign(ws.builds[0].stages[0], { build: selected, skillGroups: [wolf, other], activeSkillGroupId: wolf.id });
+  Object.assign(ws.builds[0].stages[0], { build: { ...selected, reservation_groups: [wolf, other] }, skillGroups: [wolf, other], activeSkillGroupId: wolf.id });
   window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
   const tabs = await app.render(null);
   await edit(tabs.a.setActiveMinion, [skillMinion, 20, 1]);
+  expect(tabs.a.build.reservation_groups?.[0].gems[0].skillMinionSkill).toBe(1);
+  expect(tabs.a.build.reservation_groups?.[1].gems[0].skillMinion).toBeUndefined();
   await edit(tabs.a.selectSkillGroup, other.id);
   expect(tabs.a.build.active_minion).toBeUndefined();
   await edit(tabs.a.selectSkillGroup, wolf.id);
@@ -2549,6 +2926,7 @@ test("group changes use the resolved actor and never transfer it to an unrelated
   expect(tabs.a.skillGroups[0].gems[0].pobMinionKey).toBe("WolfMinion");
   await edit(tabs.a.setActiveMinion, null);
   expect(tabs.a.skillGroups[0].gems[0].skillMinion).toBeUndefined();
+  expect(tabs.a.build.reservation_groups?.[0].gems[0].skillMinion).toBeUndefined();
 });
 
 test("multi-active support-granted groups delegate host selection to Core via linked_group_active_gems", () => {
@@ -2975,6 +3353,160 @@ test("ComparePanel resolves explicit deep-link target synchronously without spur
   expect(app.alert()).toBeNull();
 });
 
+test("buff edits survive group projection and manual toggles", async () => {
+  await using app = createWorkbench();
+  const tabs = await app.render(null);
+  await edit(tabs.a.toggleActiveBuff, "GhostDancePlayer", 20);
+  expect(tabs.a.build.reservation_groups?.[0].gems[0].skillId).toBe("GhostDancePlayer");
+  await edit(tabs.a.addSkillGroup, "Multi", "Multi");
+  await edit(tabs.a.setActiveBuffLevel, "Multi", 16);
+  await edit(tabs.a.setActiveBuffQuality, "Multi", 8);
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  expect(tabs.a.skillGroups[0].gems[0]).toMatchObject({ level: 16, quality: 8 });
+  expect(tabs.a.build.reservation_groups?.[0].gems[0]).toMatchObject({ level: 16, quality: 8 });
+  expect(tabs.a.build.reservation_groups).toHaveLength(3);
+  await edit(tabs.a.toggleActiveBuff, "GhostDancePlayer");
+  expect(tabs.a.build.reservation_groups).toHaveLength(2);
+});
+
+test("a standalone reservation projection shows its budget even with no editor or active skill", async () => {
+  await using app = createWorkbench({
+    eval: async () => ({ ...evaluation(0), spirit_budget: {
+      status: "over_budget", total: 0, reserved: 30, remaining: -30,
+      groups: [{ group_id: "cross", skill_id: "Cross", count: 1, spirit: 30 }], unknown_groups: [],
+    } }),
+  });
+  const ws = createBlankWorkspace("Projection");
+  ws.builds[0].stages[0].build.reservation_groups = [
+    { ...pobGroups[0], id: "cross", sets: [false, true, false], gems: [gem("Cross", 20)] },
+  ];
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(SkillsPanel));
+  await edit(tabs.a.runEval);
+  expect(app.query(`section[aria-label="${en["skills.spiritTitle"]}"]`)?.textContent).toContain("30 / 0");
+});
+
+test("SkillsPanel renders the active set budget from core and preserves unknown costs", async () => {
+  let known = true;
+  await using app = createWorkbench({
+    eval: async (build) => ({
+      ...evaluation(1),
+      spirit_budget: {
+        status: known ? "over_budget" : "unknown", total: 70,
+        reserved: known ? 80 : null, remaining: known ? -10 : null,
+        groups: [{ group_id: build.reservation_groups![0].id, skill_id: "Multi", count: 1, spirit: 10, percent: 100 }],
+        unknown_groups: known ? [] : build.reservation_groups!.slice(1).map((g) => g.id),
+      },
+    }),
+  });
+  const tabs = await app.render(h(SkillsPanel));
+  await edit(tabs.a.addSkillGroup, "Multi", "Multi");
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  await edit(tabs.a.runEval);
+  const section = () => app.query(`section[aria-label="${en["skills.spiritTitle"]}"]`)!;
+  expect(section().textContent).toContain("80 / 70");
+  expect(section().textContent).toContain("Over by 10");
+  expect(section().textContent).toContain("10 + 100%");
+  expect(section().querySelector("progress")?.max).toBe(70);
+  known = false;
+  await edit(tabs.a.runEval);
+  expect(section().textContent).toContain(en["skills.spiritUnknown"]);
+  expect(section().querySelector("progress")).toBeNull();
+  expect(section().querySelectorAll("button")).toHaveLength(2);
+  const second = tabs.a.skillGroups[1];
+  await edit(tabs.a.toggleSkillGroupEnabled, second.id);
+  expect(tabs.a.build.reservation_groups?.map((g) => g.id)).toEqual([tabs.a.skillGroups[0].id]);
+});
+
+test("an inactive capture stays editable at zero count without offering monster selection to ordinary summons", async () => {
+  await using app = createWorkbench({
+    eval: async () => evaluation(1),
+    searchCatalog: async (kind, query) => {
+      const id = query?.query ?? "";
+      return { kind, total: 1, items: [{ id, name: id, kind, detail: {
+        kind: "skill", base_skill_effect: id === "Captured" ? "Capture" : undefined,
+      } }] };
+    },
+  });
+  const ws = createBlankWorkspace("Inactive");
+  const owner = { ...gem("Captured", 20), count: 0, skillMinion: "Original", skillMinionSkill: 2 };
+  const group: ParsedSkillGroup = { ...pobGroups[0], enabled: false, gems: [owner] };
+  ws.builds[0].stages[0].skillGroups = [group];
+  window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
+  const tabs = await app.render(h(SkillsPanel));
+  const picker = () => app.query(`section[aria-label="${en["reservation.bound"]}"]`);
+  expect(picker()?.querySelector("[title=Original]")).toBeTruthy();
+  await edit(() => picker()!.querySelector("button[aria-label]")!.dispatchEvent(
+    new window.MouseEvent("click", { bubbles: true }),
+  ));
+  expect(tabs.a.skillGroups[0].gems[0].skillMinion).toBeUndefined();
+  expect(tabs.a.skillGroups[0].enabled).toBe(false);
+  expect(picker()?.querySelector("input")).toBeTruthy();
+  await edit(tabs.a.updateSkillGroup, group.id, (g) => ({ ...g, enabled: true }));
+  await edit(tabs.a.runEval);
+  expect(picker()?.querySelector("input")).toBeTruthy();
+  await edit(tabs.a.updateSkillGroup, group.id, (g) => ({
+    ...g, gems: [{ ...gem("Ordinary", 20), skillMinion: "BuiltIn" }],
+  }));
+  expect(picker()).toBeNull();
+});
+
+test("resolving a missing monster edits only the inspected socket and keeps the selected action", async () => {
+  const match = { id: "Metadata/Monsters/Bound", name: "Bound", kind: "monsters", detail: { kind: "monster" } } as const;
+  const search = mock(async () => ({ kind: "monsters" as const, total: 1, items: [match] }));
+  await using app = createWorkbench({
+    searchCatalog: search,
+    eval: async (build) => {
+      const row = build.reservation_groups?.[1];
+      if (!row) return evaluation(1);
+      const monster = row.gems.find((g) => g.enabled && !g.isSupport)?.skillMinion;
+      const owner = { group_id: row.id, skill_id: "Single" };
+      return { ...evaluation(1), spirit_budget: {
+        status: "unknown", total: 335, reserved: null, remaining: null, groups: [],
+        known_reserved: 357, minimum_shortfall: 22, weapon_sets: { saved: 1, effective: 2 },
+        unknown_groups: monster ? [] : [row.id],
+        issues: monster ? [] : [{ ...owner, reason: "missing_monster" }],
+        breakdown: monster ? [{
+          ...owner, resource: "spirit", level: 20, quality: 0, count: 2, paid_count: 2, base_spirit: 30,
+          added_spirit: 0, base_percent: 0, support_multiplier: 1.2, amount_multiplier: 1,
+          efficiency_multiplier: 1, life_percent_per_spirit: 0, unrounded_per_paid: 36,
+          unrounded_per_free: 0, fixed: 72, unrounded_percent: 0, percent: 0, all_weapon_sets: false,
+          monster, monster_name: "Bound", links: [{ kind: "support", skill_id: "SupportTest", added_spirit: 0,
+            owner_eligible: false, claims: ["First"], multiplier: 1.2, life_percent_per_spirit: 0 }],
+        }] : [],
+      } };
+    },
+  });
+  const tabs = await app.render(h(SkillsPanel));
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  await edit(tabs.a.addSkillGroup, "Single", "Single");
+  await edit(tabs.a.updateSkillGroup, tabs.a.skillGroups[1].id, (group) => ({
+    ...group, gems: [{ ...gem("First", 1), enabled: false }, ...group.gems],
+  }));
+  await edit(tabs.a.runEval);
+  const section = () => app.query(`section[aria-label="${en["skills.spiritTitle"]}"]`)!;
+  expect(section().textContent).toContain(formatMessage("en", "reservation.shortfall", { amount: 22 }));
+  expect(section().textContent).toContain(en["reservation.issue.missing_monster"]);
+  await edit(() => section().querySelector("button")!.click());
+  const editor = () => app.query(`section[aria-label="${en["reservation.bound"]}"]`)!;
+  const input = editor().querySelector("input")!;
+  await edit(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "Bound");
+    input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  await edit(() => editor().querySelector("form")!.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })));
+  expect(search).toHaveBeenCalledTimes(1);
+  await edit(() => editor().querySelector("li button")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  await edit(tabs.a.runEval);
+  expect(tabs.a.activeSkillGroupId).toBe(tabs.a.skillGroups[0].id);
+  expect(tabs.a.build.active_minion).toBeUndefined();
+  expect(tabs.a.skillGroups.flatMap((g) => g.gems.map((gem) => gem.skillMinion))).toEqual([undefined, undefined, match.id]);
+  expect(tabs.a.build.reservation_groups?.[1].gems[1]).toMatchObject({ skillMinion: match.id, skillMinionSkill: 1 });
+  expect(section().querySelector("details")!.textContent).toContain(en["reservation.childOnly"]);
+  await edit(() => editor().querySelector("button[aria-label]")!.dispatchEvent(new window.MouseEvent("click", { bubbles: true })));
+  expect(tabs.a.build.reservation_groups?.[1].gems[1].skillMinion).toBeUndefined();
+});
+
 test("SkillsPanel deep-link inspects target group once without reverting later edits", async () => {
   await using app = createWorkbench();
   const tabs = await app.render(h(SkillsPanel));
@@ -3392,6 +3924,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
       ...tabs.a.build,
       level: 82,
       scenario: { enemy_level: 84, conditions: ["onslaught"] },
+      use_max_charges: [false, true, false],
       radius_jewel_grants: [[4, 840, false, "max_life", 15]],
     });
   });
@@ -3406,6 +3939,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
       ...createBlankBuild("Warrior"),
       level: 95,
       scenario: { enemy_level: 82, conditions: [] },
+      use_max_charges: [true, false, false],
     },
     "Stage 1",
   );
@@ -3423,6 +3957,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
   expect(tabs.a.build.level).toBe(95);
   expect(tabs.a.notes).toBe("Boss swap notes");
   expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.build.use_max_charges).toEqual([false, true, false]);
   expect(tabs.a.vaultItems.some((v) => v.title === "Jewel #4" && v.storedJewel?.grants?.length === 1)).toBe(true);
   expect(tabs.a.vaultItems.some((v) => v.id === "in_1")).toBe(true);
 
@@ -3430,6 +3965,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
   await edit(tabs.a.undo);
   expect(tabs.a.build.level).toBe(82);
   expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.build.use_max_charges).toEqual([false, true, false]);
   expect(tabs.a.vaultItems.some((v) => v.id === "in_1")).toBe(false);
 
   // Saving as a new stage inserts it atomically with scenario preserved.
@@ -3443,6 +3979,7 @@ test("applyImportedStage preserves detached jewels/notes/scenario and reverts in
   expect(tabs.a.activeStageName).toBe("Stage 2");
   expect(tabs.a.build.level).toBe(95);
   expect(tabs.a.build.scenario).toEqual({ enemy_level: 84, conditions: ["onslaught"] });
+  expect(tabs.a.build.use_max_charges).toEqual([false, true, false]);
 });
 
 test("contextual 3-layer notes stay untracked in combat undo, duplicate cleanly, and navigate from NotesPanel", async () => {

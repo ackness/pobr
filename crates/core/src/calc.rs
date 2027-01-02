@@ -10,6 +10,14 @@ use serde::{Deserialize, Serialize};
 const WITHER_LIMIT: f64 = 10.;
 pub(crate) const CRITICAL_WEAKNESS_LIMIT: f64 = 10.;
 
+mod spirit;
+pub use spirit::{
+    ReservationBreakdown, ReservationIssue, ReservationLink, ReservationProblem,
+    ReservationResource, ReservationWaiver, SpiritBudget, SpiritCost, SpiritStatus,
+};
+mod action;
+use action::{ActionMode, ActionPass, PlayerAction};
+pub use action::{AttackSample, BarrageComparison};
 mod actors;
 mod ailments;
 pub(crate) mod buffs;
@@ -18,6 +26,7 @@ mod flasks;
 mod hit;
 pub use flasks::{CharmEvent, FlaskReport};
 pub(crate) use hit::apply_conversion_and_gain;
+pub use hit::{HitStageBound, HitStageTrace};
 mod minions;
 mod mod_store;
 mod projectiles;
@@ -388,8 +397,11 @@ pub struct BuildSpec {
     pub skill_set_index: u8,
     pub linked_supports: Vec<String>,
     pub linked_support_levels: Vec<(String, u16)>,
-    /// Enabled active skill IDs in the main socket group when it has > 1 active skill.
-    /// Normalized and cleared by Core (`GroupRpn`) before evaluation or export.
+    /// Resolved from the selected socket group, never from other copies of the skill.
+    #[serde(skip)]
+    pub skill_executor: Option<crate::SkillExecutor>,
+    /// GroupRpn consumes these IDs except where an embedded action needs
+    /// its ordered socket context for subsequent session evaluations.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_group_actives: Vec<String>,
     /// Enabled active gems `(skill_id, level, corrupted)` in the main socket group in group order.
@@ -478,6 +490,17 @@ pub struct BuildSpec {
     pub hit_rate_override: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub life_reserved_groups: Vec<(String, u16, Vec<String>)>,
+    /// Diagnostic context for the projected groups. Switching sets requires
+    /// reprojection of equipment, passives and skills together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservation_sets: Option<crate::WeaponSetSelection>,
+    /// Active groups and socketed owners that reserve across weapon sets.
+    /// Older flat builds have no such projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservation_groups: Option<Vec<crate::build_document::SkillGroup>>,
+    /// An unindexed session patch matched several copies of a reserving owner.
+    #[serde(skip)]
+    pub ambiguous_reservations: BTreeSet<String>,
     /// Radius jewel grants `(socket_graph_id, radius, notable_only, stat_id, value)`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub radius_jewel_grants: Vec<(u32, u16, bool, String, f64)>,
@@ -488,6 +511,7 @@ pub struct BuildSpec {
     pub is_sand_disk: bool,
     #[serde(skip)]
     pub is_parry_skill: bool,
+    /// Power, Frenzy, Endurance. A selected limit supersedes any legacy count.
     #[serde(default)]
     pub use_max_charges: [bool; 3],
     #[serde(skip)]
@@ -518,6 +542,13 @@ impl BuildSpec {
                 && crate::resolve::equipment::item_category(id)
                     == Some(crate::resolve::equipment::ItemCategory::Shield)
         })
+    }
+
+    pub(crate) fn proxy_skill(&self) -> bool {
+        matches!(
+            self.skill_executor,
+            Some(crate::SkillExecutor::Clone | crate::SkillExecutor::Companion)
+        )
     }
 
     pub(crate) fn can_hit(&self) -> bool {
@@ -620,6 +651,7 @@ impl Default for BuildSpec {
             skill_set_index: 0,
             linked_supports: Vec::new(),
             linked_support_levels: Vec::new(),
+            skill_executor: None,
             linked_group_actives: Vec::new(),
             linked_group_active_gems: Vec::new(),
             linked_group_supports: Vec::new(),
@@ -659,6 +691,9 @@ impl Default for BuildSpec {
             trigger_energy: None,
             hit_rate_override: None,
             life_reserved_groups: Vec::new(),
+            reservation_groups: None,
+            reservation_sets: None,
+            ambiguous_reservations: BTreeSet::new(),
             radius_jewel_grants: Vec::new(),
             unique_radius_jewel_sockets: BTreeSet::new(),
             is_sand_disk: false,
@@ -765,6 +800,7 @@ impl ResolvedBuild {
 
 #[derive(Debug, Clone)]
 pub(crate) struct AddedRangeEntry {
+    pub actor: TargetSel,
     pub skill_only: bool,
     pub req: TagMask,
     pub exc: TagMask,
@@ -778,6 +814,7 @@ pub(crate) struct AddedRangeEntry {
 pub(crate) struct HandHits {
     pub skill_ctx: TagMask,
     pub hands: Vec<HandHit>,
+    pub breakdown: Vec<HitBreakdown>,
     pub projectile_count: f64,
     // Full-strength hits per use. Repeats can have a different damage multiplier.
     pub primary_hits: f64,
@@ -813,6 +850,9 @@ pub(crate) struct HandHit {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HitBreakdown {
     pub slot: SlotKind,
+    /// Primary hit only. Omitted on older reports or if any stage is non-finite.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_hit_stages: Option<HitStageTrace>,
     /// Both arrays include the selected critical averaging policy and exclude misses.
     pub before_mitigation: [f64; 5],
     pub after_mitigation: [f64; 5],
@@ -822,10 +862,11 @@ pub struct HitBreakdown {
     pub sequence_damage: f64,
 }
 
-impl From<&HandHit> for HitBreakdown {
-    fn from(hand: &HandHit) -> Self {
+impl HitBreakdown {
+    fn new(hand: &HandHit, stages: HitStageTrace) -> Self {
         Self {
             slot: hand.slot,
+            first_hit_stages: stages.is_finite().then_some(stages),
             before_mitigation: hand.hit.damaging_hit,
             after_mitigation: hand.hit.dealt.by_type(),
             hit_chance: hand.hit.hit_chance,
@@ -848,7 +889,7 @@ pub enum TriggerStatus {
     InvalidGroup,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Rates {
     pub trigger_status: Option<TriggerStatus>,
     empowered_attack_ms: Option<f64>,
@@ -888,6 +929,8 @@ pub(crate) use survival::Survival;
 
 #[derive(Debug, Clone)]
 pub(crate) struct StageOutputs {
+    pub reservation_owner: Option<crate::resolve::reservation::ReservationOwner>,
+    pub barrage_comparison: Option<BarrageComparison>,
     pub skill_use: BTreeMap<String, f64>,
     pub resolved: ResolvedBuild,
     pub flasks: Vec<FlaskReport>,
@@ -1047,17 +1090,21 @@ fn settle_combo_spent(
     }
 }
 
+fn barrageable(build: &BuildSpec, ctx: TagMask) -> bool {
+    let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
+    has("Barrageable")
+        && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
+        && (ctx.matches(TagMask::BOW, TagMask::NONE) || (has("Spear") && has("Projectile")))
+}
+
 fn settle_barrage_and_ash(
     build: &BuildSpec,
     actors: &ActorInputs,
     snap: &mut StatSnapshot,
     ctx: TagMask,
+    apply_barrage: bool,
 ) {
-    let has = |name| crate::resolve::has_ci(&build.active_skill_types, name);
-    let barrageable = has("Barrageable")
-        && ctx.matches(TagMask::ATTACK, TagMask::INDIRECT)
-        && (ctx.matches(TagMask::BOW, TagMask::NONE) || (has("Spear") && has("Projectile")));
-    snap.barrage_repeats = if barrageable {
+    snap.barrage_repeats = if apply_barrage && barrageable(build, ctx) {
         let p = actors.mods.view(TargetSel::Player, snap);
         (p.base(ModKey::BarrageRepeats, ctx) + snap.barrage_repeats).max(0.)
     } else {
@@ -1132,6 +1179,7 @@ fn settle_pre_hit_state(
     snap: &mut StatSnapshot,
     flasks: &mut [FlaskReport],
     skill_use: &mut BTreeMap<String, f64>,
+    apply_barrage: bool,
 ) -> Option<f64> {
     let (build, ctx) = (pctx.build, pctx.ctx);
     if let Some(Action::Flame(_)) = resolved.action {
@@ -1161,7 +1209,7 @@ fn settle_pre_hit_state(
         &build.active_skill_types,
         skill_use,
     );
-    settle_barrage_and_ash(build, actors, snap, ctx);
+    settle_barrage_and_ash(build, actors, snap, ctx, apply_barrage);
 
     let player = actors.mods.view(TargetSel::Player, snap);
     player.event_rewards(ctx, build, skill_use);
@@ -1275,16 +1323,8 @@ fn report_melee_splash(
         hit_dps
     } else {
         rates.damage_per_second(actors.attack_hands().iter().map(|w| {
-            resolve_5elem_hit(
-                build,
-                actors,
-                snap,
-                w,
-                build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA,
-                scale,
-                None,
-            )
-            .avg_hit
+            let damage = build.hit_context(build_skill_ctx(build, Some(w.slot))) | TagMask::AREA;
+            resolve_5elem_hit(build, actors, snap, w, (damage, scale), None, None).avg_hit
         }))
     };
     skill_use.insert("splash_secondary_dps".into(), dps * targets);
@@ -1338,6 +1378,7 @@ pub(crate) fn evaluate_pipeline(
     registry: &BindingRegistry,
     pack: Option<&crate::GamePack>,
     mut skills: crate::resolve::SkillInputs,
+    trace_hits: bool,
 ) -> StageOutputs {
     let (mut flasks, conflicts) = flasks::equipped(build, pack);
     let mut resolved = stage1_resolve(build, registry, pack, &mut flasks, &mut skills.buffs);
@@ -1377,13 +1418,13 @@ pub(crate) fn evaluate_pipeline(
         skills.aura_eff,
         skills.tactician_buff.as_deref(),
     );
+    initial.select_max_charges(&actors.mods, build.use_max_charges);
     if let Some(hand) = actors
         .settled_weapons
         .iter()
         .find(|w| w.slot == SlotKind::WeaponMain)
     {
-        initial.main_hand_damage =
-            std::array::from_fn(|i| (hand.base_min[i] + hand.base_max[i]) * 0.5);
+        initial.main_hand_damage = [hand.base_min, hand.base_max];
     }
 
     let (mut survival, mut snap, mut flasks) = survival::evaluate_survival(
@@ -1475,65 +1516,67 @@ pub(crate) fn evaluate_pipeline(
         &mut resolved.coverage_gate,
     );
 
-    let rage_left = settle_pre_hit_state(
+    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
+    let pass = ActionPass {
         pctx,
+        actors: &actors,
+        survival: &survival,
+        skill_tags,
+    };
+    // Compare the same socketed setup before Barrage empowers this use. The
+    // other sources of EmpoweredAttack and the selected scenario stay intact.
+    let ordinary = (trace_hits
+        && barrageable(build, ctx)
+        && buffs.iter().filter(|b| b.is_barrage()).count() == 1
+        && build.can_hit()
+        && build.hit_rate_override.is_none()
+        && !snap.inhibited)
+        .then(|| {
+            let mut plain = snap.clone();
+            let mut alternate = resolved.clone();
+            let action = pass.run(
+                &mut alternate,
+                &mut plain,
+                &mut flasks.clone(),
+                &mut skill_use.clone(),
+                ActionMode::WithoutBarrage,
+            );
+            action.sample(&plain, &alternate)
+        })
+        .flatten();
+    let action = pass.run(
         &mut resolved,
-        &actors,
         &mut snap,
         &mut flasks,
         &mut skill_use,
-    );
-
-    let skill_tags = ctx | skill_elem_mask(&build.active_skill_types);
-    let usage = SkillUse::new(
-        build,
-        &resolved,
-        actors.mods.view(TargetSel::Player, &snap),
-        &snap,
-        skill_tags,
-        skill_use.get("ward_cost").copied(),
-        &survival,
-    );
-    let hits = stage3_hand_hits(
-        build,
-        &resolved,
-        &actors,
-        &snap,
-        &usage,
-        ctx,
-        &mut skill_use,
+        if trace_hits {
+            ActionMode::Trace
+        } else {
+            ActionMode::Selected
+        },
     );
     let player = actors.mods.view(TargetSel::Player, &snap);
-    let dual_wield_mode = if build.dual_wield_mode == DualWieldMode::Simultaneous
-        || (snap.dual_wielding
-            && snap.has_cond(ConditionKey::Ambushing)
-            && player.flag(FlagId::SimultaneousWhenAmbushing, hits.skill_ctx))
-    {
-        DualWieldMode::Simultaneous
-    } else {
-        DualWieldMode::Alternating
-    };
-    let rates = stage4_rates(
-        build,
-        &actors,
-        &snap,
-        &hits,
-        dual_wield_mode,
-        &mut skill_use,
-        &mut resolved,
-    );
-
-    // A single use has a known hit even when its trigger frequency is unknown.
-    let hands_per_use = match dual_wield_mode {
-        DualWieldMode::Alternating => 1.,
-        DualWieldMode::Simultaneous => hits.hands.len() as f64,
-    };
-    let average =
-        std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
+    let hands_per_use = action.hands_per_use;
+    let mut barrage_comparison = None;
     for buff in &buffs {
         let row = buff_stats.get_mut(&buff.id).expect("settled buff");
-        buff.timing(player, rates.empowered_attack_ms, row);
+        let cooldown = buff.timing(player, action.rates.empowered_attack_ms, row);
+        if let Some(without) = ordinary
+            && buff.is_barrage()
+            && player.inhibited_life_cost(row).is_none()
+        {
+            barrage_comparison = action.barrage(&snap, &resolved, without, &buff.id, cooldown);
+        }
     }
+    let PlayerAction {
+        hits,
+        rates,
+        usage,
+        rage_left,
+        ..
+    } = action;
+    let average =
+        std::array::from_fn(|i| hands_per_use * hits.mean(|h| h.dealt.expected(|hit| hit[i]), 0.));
     let thorns_damage = actors.thorns(build, &snap, ctx, &mut skill_use);
     // Chilling fields supply a magnitude without a hit or Freeze buildup.
     player.chill(ctx, build.chill_basis, "", &mut skill_use);
@@ -1642,6 +1685,8 @@ pub(crate) fn evaluate_pipeline(
     resolved.coverage_gate.partition_excluded();
 
     StageOutputs {
+        reservation_owner: skills.reservation_owner,
+        barrage_comparison,
         skill_use,
         freeze_buildup,
         melee_range,
@@ -2231,9 +2276,9 @@ fn resolve_5elem_hit(
     actors: &ActorInputs,
     snap: &StatSnapshot,
     hand: &SettledWeapon,
-    skill_ctx: TagMask,
-    skill_base_mult: f64,
+    (skill_ctx, skill_base_mult): (TagMask, f64),
     local: Option<&ModStore>,
+    mut trace: Option<&mut HitStageTrace>,
 ) -> hit::ResolvedHit {
     let attack = skill_ctx.matches(TagMask::ATTACK, TagMask::SPELL | TagMask::SECONDARY);
     let player = actors.mods.view(TargetSel::Player, snap);
@@ -2241,22 +2286,9 @@ fn resolve_5elem_hit(
     let (mut base_min, mut base_max) = (hand.base_min, hand.base_max);
 
     // Add global flat damage ranges + Base Damage/DamageMax mods (`% of max life/mana as added`).
-    for e in actors
-        .mods
-        .ranges
-        .iter()
-        .filter(|e| local.is_none() || !e.skill_only)
-        .chain(local.into_iter().flat_map(|m| &m.ranges))
-        .filter(|e| skill_ctx.matches(e.req, e.exc))
-    {
-        if let (Some(lo), Some(hi)) = (
-            eval_tags(e.min, &e.tags, snap),
-            eval_tags(e.max, &e.tags, snap),
-        ) {
-            let i = e.element.idx();
-            base_min[i] += lo;
-            base_max[i] += hi;
-        }
+    for (dt, lo, hi) in p.added_ranges(skill_ctx) {
+        base_min[dt.idx()] += lo;
+        base_max[dt.idx()] += hi;
     }
     for dt in DamageType::ALL {
         let dt_req = skill_ctx | TagMask::element_req(dt);
@@ -2303,10 +2335,16 @@ fn resolve_5elem_hit(
             conv.gain_all_as[0] += gain_p.min(40.0);
         }
     }
-    let (post_min, post_max) = (
-        hit::apply_conversion_and_gain(base_min, &conv),
-        hit::apply_conversion_and_gain(base_max, &conv),
-    );
+    let (lo, hi) = match trace.as_deref_mut() {
+        Some(t) => {
+            t.min.entry = hand.base_min;
+            t.max.entry = hand.base_max;
+            (Some(&mut t.min), Some(&mut t.max))
+        }
+        None => (None, None),
+    };
+    let post_min = hit::apply_conversion_and_gain(base_min, &conv, lo);
+    let post_max = hit::apply_conversion_and_gain(base_max, &conv, hi);
     let blocked = p.prohibited_damage(skill_ctx);
 
     let rage_eff = p.mult(ModKey::BuffEffect, TagMask::RAGE);
@@ -2380,6 +2418,10 @@ fn resolve_5elem_hit(
         let min = (post_min[i] * common).max(0.);
         let max = (post_max[i] * common * p.more(ModKey::DamageMax, dt_ctx)).max(min);
         let endpoints = hand.lw.min_or_max[i] || p.flag(FlagId::MinOrMaxDamage, dt_ctx);
+        if let Some(t) = trace.as_deref_mut() {
+            t.min.after_scaling[i] = min;
+            t.max.after_scaling[i] = max;
+        }
         damaging_hit[i] = dealt.draw(dt, min, max, luck_frac, endpoints);
 
         if local.is_none() && build.deals_no_hit_damage {
@@ -2388,9 +2430,15 @@ fn resolve_5elem_hit(
         dealt.mitigate(p, build, skill_ctx, dt, hand.lw.pen[i], fixed);
     }
 
+    if let Some(t) = &mut trace {
+        t.pre_crit_roll = damaging_hit;
+    }
     damaging_hit.iter_mut().for_each(|v| *v *= crit_factor);
     if blocked & TagMask::PHYS == TagMask::NONE {
         damaging_hit[0] += hand.unscalable_phys;
+        if let Some(t) = trace {
+            t.unscalable_phys = hand.unscalable_phys;
+        }
     }
     let local_stun_inc = if attack { hand.lw.stun_buildup_inc } else { 0. };
     let normal_stun = p.buildup_with_inc(skill_ctx, TagMask::STUN, local_stun_inc);
@@ -2460,7 +2508,7 @@ pub(super) fn main_skill_can_ignite(
     }
     let check = |hand: &SettledWeapon, hand_ctx: TagMask| {
         let damage = build.hit_context(hand_ctx);
-        let hit = resolve_5elem_hit(build, actors, snap, hand, damage, 1.0, None);
+        let hit = resolve_5elem_hit(build, actors, snap, hand, (damage, 1.0), None, None);
         let h_ign = damage | TagMask::IGNITE.ailment_ctx();
         !p.flag(FlagId::CannotBuild, h_ign)
             && p.mult(ModKey::AilmentChance, h_ign) > 0.
@@ -2478,14 +2526,15 @@ pub(super) fn main_skill_can_ignite(
 }
 
 fn stage3_hand_hits(
-    build: &BuildSpec,
+    pctx: PipelineCtx<'_>,
     resolved: &ResolvedBuild,
     actors: &ActorInputs,
     snap: &StatSnapshot,
     usage: &SkillUse,
-    default_ctx: TagMask,
+    trace_hits: bool,
     row: &mut BTreeMap<String, f64>,
 ) -> HandHits {
+    let (build, default_ctx) = (pctx.build, pctx.ctx);
     if snap.inhibited {
         return HandHits {
             skill_ctx: default_ctx,
@@ -2510,21 +2559,25 @@ fn stage3_hand_hits(
     } else {
         raw_repeats
     };
+    let mut breakdown = Vec::new();
     let mut eval_hand = |w: &SettledWeapon, mult: f64, aps: f64| {
         let ctx = build_skill_ctx(build, build.spell_base.is_none().then_some(w.slot));
         let damage = build.hit_context(ctx);
-        let resolve = |scale| resolve_5elem_hit(build, actors, snap, w, damage, mult * scale, None);
-        let hit = resolve(1.);
+        let resolve = |scale, trace| {
+            resolve_5elem_hit(build, actors, snap, w, (damage, mult * scale), None, trace)
+        };
+        let mut stages = trace_hits.then(HitStageTrace::default);
+        let hit = resolve(1., stages.as_mut());
         // Armour mitigates each smaller hit separately.
         let repeat = if repeat_count > 0. && repeat_damage != 1. {
-            resolve(repeat_damage).avg_hit
+            resolve(repeat_damage, None).avg_hit
         } else {
             hit.avg_hit
         };
         if build.can_hit() {
             p.on_damage(damage, w, &hit, row);
         }
-        HandHit {
+        let hand = HandHit {
             slot: w.slot,
             sequence_damage: hit.avg_hit + repeat_count * repeat,
             hit,
@@ -2535,7 +2588,11 @@ fn stage3_hand_hits(
             always_ignite: w.lw.always_ignite,
             ignore_poison_cap: w.ignore_poison_cap,
             base_poison_dps: w.base_poison_dps,
+        };
+        if let Some(stages) = stages {
+            breakdown.push(HitBreakdown::new(&hand, stages));
         }
+        hand
     };
     // Non-hitting fields can still launch a known number of projectiles.
     let hands = if build.deals_no_damage {
@@ -2607,6 +2664,7 @@ fn stage3_hand_hits(
     HandHits {
         skill_ctx: default_ctx,
         hands,
+        breakdown,
         projectile_count,
         primary_hits: base_proj,
         repeat_count,
@@ -2703,6 +2761,13 @@ fn stage4_rates(
         |ctx: TagMask| p.action_speed(ctx | elements, ctx.matches(TagMask::SPELL, TagMask::NONE));
 
     let mut trigger_rates = trigger_budget(&build.triggers);
+    if build.proxy_skill() {
+        return Rates {
+            total_trigger_rate: trigger_rates.values().sum(),
+            trigger_rates,
+            ..Default::default()
+        };
+    }
     let skill_id = build.skill_level.as_ref().map(|(id, _)| id);
     let scheduled = skill_id
         .and_then(|id| trigger_rates.get(id))
@@ -2714,7 +2779,9 @@ fn stage4_rates(
         && (skill_ctx.matches(TagMask::TRIGGERED, TagMask::NONE)
             || (skill_ctx.matches(TagMask::SECONDARY, TagMask::NONE)
                 && crate::resolve::has_ci(&build.active_skill_types, "Persistent")));
-    let needs_trigger = build.trigger_group.is_some() || event_hit;
+    let needs_trigger = build.trigger_group.is_some()
+        || event_hit
+        || (build.skill_executor == Some(crate::SkillExecutor::Trigger) && !hits.hands.is_empty());
     let triggered = if snap.inhibited {
         (needs_trigger || scheduled.is_some()).then_some((0., TriggerStatus::Inhibited))
     } else if needs_trigger {
@@ -2901,7 +2968,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let empty = evaluate_pipeline(&build, &reg, None, crate::resolve::SkillInputs::default());
+        let empty = evaluate_pipeline(&build, &reg, None, Default::default(), false);
         assert_eq!(empty.resolved.coverage_gate.unsupported.len(), 2);
         assert!(
             empty
@@ -2916,7 +2983,7 @@ mod tests {
             base_evasion: 100.,
             ..Default::default()
         });
-        let active = evaluate_pipeline(&build, &reg, None, crate::resolve::SkillInputs::default());
+        let active = evaluate_pipeline(&build, &reg, None, Default::default(), false);
         assert!(active.resolved.coverage_gate.unsupported.is_empty());
         assert!((active.skill_use["minion_armour"] - 150.).abs() < 1e-9);
         assert!((active.skill_use["minion_evasion"] - 140.).abs() < 1e-9);

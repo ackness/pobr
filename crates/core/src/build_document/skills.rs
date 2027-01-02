@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 impl SkillGroup {
     pub(crate) fn active_on(&self, ws: usize) -> bool {
-        self.enabled && self.sets.is_none_or(|s| s[ws])
+        self.enabled && self.sets.is_none_or(|s| s.get(ws) == Some(&true))
     }
 
-    fn enabled(&self, support: bool) -> impl Iterator<Item = &Gem> {
+    pub(crate) fn enabled(&self, support: bool) -> impl Iterator<Item = &Gem> + Clone {
         self.gems
             .iter()
             .filter(move |g| g.enabled && g.is_support == support)
@@ -60,19 +60,40 @@ impl SkillGroup {
         Some((self.grant_owner(pack, id)?, &self.gems[source], Some(id)))
     }
 
-    fn normalize_selection(&mut self) {
-        if self
+    fn normalize_selection(&mut self, pack: &GamePack) {
+        // Trigger, clone and totem containers display their socketed action. Companion
+        // owners remain selectable for their own stats and equipment.
+        if self.main_active_skill != 1 {
+            return;
+        }
+        let Some(host) = self
             .enabled(false)
-            .nth(self.main_active_skill.saturating_sub(1))
-            .is_some_and(|g| g.skill_id.starts_with("Meta"))
-            && self.main_active_skill > 0
-        {
-            let other = self
-                .enabled(false)
-                .position(|g| !g.skill_id.starts_with("Meta") && !g.skill_id.is_empty());
-            if let Some(i) = other {
-                self.main_active_skill = i + 1;
+            .next()
+            .and_then(|g| pack.primary_skill_set(&g.skill_id))
+        else {
+            return;
+        };
+        let selects_action = crate::resolve::gems::execution_rule(pack, host).is_some_and(|link| {
+            match link.executor {
+                crate::SkillExecutor::Clone => true,
+                crate::SkillExecutor::Trigger => {
+                    crate::resolve::has_ci(&host.skill_types, "TriggersOtherSkill")
+                }
+                crate::SkillExecutor::Companion => false,
             }
+        }) || (crate::resolve::has_ci(&host.skill_types, "SummonsTotem")
+            && crate::resolve::gems::meta_support(pack, host).is_some_and(|link| {
+                crate::resolve::has_ci(&link.added_skill_types, "UsedByTotem")
+            }));
+        if !selects_action {
+            return;
+        }
+        let first = self.enabled(false).skip(1).position(|g| {
+            pack.primary_skill_set(&g.skill_id)
+                .is_some_and(|s| !s.is_support && !crate::resolve::has_ci(&s.skill_types, "Meta"))
+        });
+        if let Some(index) = first {
+            self.main_active_skill = index + 2;
         }
     }
 }
@@ -109,7 +130,105 @@ impl BuildSpec {
         pack.passive_skills.get(&id)
     }
 
+    // Only retire grants confirmed on the previous equipment. Imported item
+    // modifiers without a matching base grant have independent provenance.
+    pub(crate) fn drop_lost_grants(&mut self, pack: &GamePack, indices: Vec<usize>) -> bool {
+        let Some(mut groups) = self.reservation_groups.take() else {
+            return false;
+        };
+        let mut affected = BTreeSet::new();
+        for index in indices.into_iter().rev() {
+            if groups[index].waived_item_grant(pack, &self.equipped_bases) {
+                continue;
+            }
+            let lost = groups.remove(index);
+            self.ambiguous_reservations.remove(&lost.id);
+            for support in lost.enabled(true) {
+                if let Some(i) = self
+                    .socketed_supports
+                    .iter()
+                    .position(|s| *s == support.skill_id)
+                {
+                    self.socketed_supports.remove(i);
+                }
+            }
+            affected.extend(lost.enabled(false).map(|g| g.skill_id.clone()));
+        }
+        let lost_main = self
+            .skill_parent
+            .as_ref()
+            .or_else(|| self.skill_level.as_ref().map(|g| &g.0))
+            .is_some_and(|s| affected.contains(s));
+        for id in &affected {
+            let was_active = self.active_buffs.iter().any(|(s, _)| s == id);
+            self.remove_buff(id);
+            if !was_active {
+                continue;
+            }
+            if let Some((i, group, gem)) = groups
+                .iter()
+                .enumerate()
+                .filter(|(_, g)| g.active_in_projection(self.reservation_sets))
+                .find_map(|(i, g)| {
+                    g.enabled(false)
+                        .find(|gem| gem.skill_id == *id)
+                        .map(|gem| (i, g, gem))
+                })
+            {
+                self.active_buffs.push((id.clone(), gem.level));
+                if gem.corrupted {
+                    self.corrupted_buffs.insert(id.clone());
+                }
+                if gem.quality > 0 {
+                    self.active_buff_qualities.push((id.clone(), gem.quality));
+                }
+                let rpn = GroupRpn::new(pack, &self.meta_links, group);
+                attach_group_buff_supports(self, i, group, &[id], &rpn, false);
+            }
+        }
+        if lost_main {
+            let previous = self.skill_level.take();
+            self.skill_parent = None;
+            self.trigger_group = None;
+            self.active_minion = None;
+            self.skill_quality = 0;
+            self.skill_set_index = 0;
+            self.skill_corrupted = false;
+            self.skill_detached_from_meta = false;
+            self.linked_supports.clear();
+            self.linked_support_levels.clear();
+            self.linked_group_actives.clear();
+            self.linked_group_active_gems.clear();
+            self.linked_group_supports.clear();
+            self.meta_totem_host = None;
+            self.skill_executor = None;
+            if let Some((i, group)) = groups.iter().enumerate().find(|(_, g)| {
+                g.active_in_projection(self.reservation_sets)
+                    && g.main(Some(pack)).is_some_and(|(gem, _, grant)| {
+                        previous
+                            .as_ref()
+                            .is_some_and(|(id, _)| id == grant.unwrap_or(&gem.skill_id))
+                    })
+            }) {
+                let rpn = GroupRpn::new(pack, &self.meta_links, group);
+                project_main_group(self, Some(pack), i, group, Some(&rpn), &mut String::new());
+            }
+        }
+        self.reservation_groups = Some(groups);
+        lost_main
+    }
+
     pub(crate) fn remove_buff(&mut self, id: &str) {
+        for group in self.reservation_groups.iter_mut().flatten() {
+            if !group.active_in_projection(self.reservation_sets) {
+                continue;
+            }
+            for gem in &mut group.gems {
+                if !gem.is_support && gem.skill_id == id {
+                    gem.enabled = false;
+                }
+            }
+        }
         self.meta_links.remove(id);
         self.standalone_banners.remove(id);
         self.active_buffs.retain(|(s, _)| s != id);
@@ -118,6 +237,9 @@ impl BuildSpec {
         self.buff_group_actives.remove(id);
         self.duplicate_buff_groups.remove(id);
         self.life_reserved_groups.retain(|(s, ..)| s != id);
+        for (_, _, links) in &mut self.life_reserved_groups {
+            links.retain(|s| s != id);
+        }
         self.corrupted_buffs.remove(id);
         self.import_unsupported.retain(|u| {
             !(u.reason == "conflicting_duplicate_buff"
@@ -178,7 +300,7 @@ impl BuildSpec {
     /// Resolve multi-active grant host, filter multi-active main-group supports using Core
     /// `GroupRpn`, and clear the hints.
     pub(crate) fn normalize_linked_group_links(&mut self, pack: &GamePack) {
-        crate::resolve::gems::normalize_grant_host(self, pack);
+        crate::resolve::gems::normalize_socket_host(self, pack);
         let linked_actives = std::mem::take(&mut self.linked_group_actives);
         if !linked_actives.is_empty() {
             self.meta_totem_host = if self.skill_parent.is_none()
@@ -203,7 +325,21 @@ impl BuildSpec {
             };
         }
         self.linked_group_supports.clear();
-        normalize_linked_group(self, pack, linked_actives);
+        normalize_linked_group(self, pack, &linked_actives);
+        self.skill_executor = None;
+        if self.trigger_group.is_none()
+            && let Some(host) = linked_actives.first()
+            && let Some(main) = self
+                .skill_parent
+                .as_ref()
+                .or_else(|| self.skill_level.as_ref().map(|g| &g.0))
+            && linked_actives.contains(main)
+            && let Some(target) = pack.primary_skill_set(main)
+            && let Some(link) = crate::resolve::gems::embedded_rule(pack, host, target)
+        {
+            self.skill_executor = Some(link.executor);
+            self.linked_group_actives = linked_actives;
+        }
     }
 
     /// Filter multi-active group supports using Core `GroupRpn` and clear the group hints.
@@ -411,34 +547,45 @@ impl BuildSpec {
     }
 }
 
+// Import and export must choose the same set when the saved main is unavailable.
+fn select_group(
+    groups: &[SkillGroup],
+    raw: usize,
+    requested: Option<usize>,
+) -> (Option<usize>, usize) {
+    let available = |g: &SkillGroup| {
+        g.enabled
+            && g.sets.is_none_or(|s| s.contains(&true))
+            && (g.main_active_skill != 1
+                || g.enabled(false)
+                    .next()
+                    .is_some_and(|gem| !gem.skill_id.is_empty() || !gem.name_spec.is_empty()))
+    };
+    let selected = match requested {
+        Some(0) => None,
+        Some(i) if i > groups.len() => None,
+        Some(i) if available(&groups[i - 1]) => Some(i - 1),
+        _ => groups
+            .iter()
+            .position(|g| g.active_on(raw) && available(g))
+            .or_else(|| groups.iter().position(available)),
+    };
+    let ws = selected
+        .and_then(|i| groups[i].sets)
+        .filter(|sets| !sets[raw])
+        .and_then(|sets| sets.iter().position(|&b| b))
+        .unwrap_or(raw);
+    (selected, ws)
+}
+
 impl BuildMeta {
-    /// Effective 0-based weapon set after applying the selected main skill group's weapon-set fallback.
     pub(crate) fn effective_weapon_set(&self) -> usize {
-        let raw = usize::from(self.active_weapon_set.saturating_sub(1));
-        let groups = &self.skill_groups;
-        let available = |g: &SkillGroup| {
-            g.enabled
-                && g.sets.is_none_or(|s| s.contains(&true))
-                && (g.main_active_skill != 1
-                    || g.enabled(false)
-                        .next()
-                        .is_some_and(|gem| !gem.skill_id.is_empty() || !gem.name_spec.is_empty()))
-        };
-        let requested = (self.main_socket_group > 0).then_some(self.main_socket_group);
-        let selected = match requested {
-            Some(0) => None,
-            Some(i) if i > groups.len() => None,
-            Some(i) if available(&groups[i - 1]) => Some(i - 1),
-            _ => groups
-                .iter()
-                .position(|g| g.active_on(raw) && available(g))
-                .or_else(|| groups.iter().position(available)),
-        };
-        selected
-            .and_then(|i| groups[i].sets)
-            .filter(|sets| !sets[raw])
-            .and_then(|sets| sets.iter().position(|&b| b))
-            .unwrap_or(raw)
+        select_group(
+            &self.skill_groups,
+            usize::from(self.active_weapon_set.saturating_sub(1)),
+            Some(self.main_socket_group),
+        )
+        .1
     }
 
     pub(crate) fn has_active_companion_skill(&self, pack: &GamePack, ws: usize) -> bool {
@@ -459,16 +606,27 @@ impl BuildMeta {
         requested: Option<usize>,
         in_demon_form: bool,
     ) -> (String, usize) {
-        let raw = usize::from(self.active_weapon_set - 1);
+        let requested = self.normalize_skill_groups(b, pack, requested);
+        self.project_normalized(b, pack, requested, in_demon_form)
+    }
+
+    pub(crate) fn normalize_skill_groups(
+        &mut self,
+        b: &BuildSpec,
+        pack: Option<&GamePack>,
+        requested: Option<usize>,
+    ) -> Option<usize> {
+        let Some(pack) = pack else {
+            return requested;
+        };
         let groups = &mut self.skill_groups;
         for g in groups.iter_mut() {
-            g.normalize_selection();
-            if let Some(pack) = pack
-                && let Some(Ok(node)) = g
-                    .source
-                    .as_deref()
-                    .and_then(|s| s.strip_prefix("Tree:"))
-                    .map(str::parse::<u32>)
+            g.normalize_selection(pack);
+            if let Some(Ok(node)) = g
+                .source
+                .as_deref()
+                .and_then(|s| s.strip_prefix("Tree:"))
+                .map(str::parse::<u32>)
                 && let Some(gem) = g.gems.first_mut()
                 && !gem.is_support
                 && let Some((id, alias)) = b.tree_skill(pack, node)
@@ -479,61 +637,56 @@ impl BuildMeta {
             }
             for gem in &mut g.gems {
                 if let Some(key) = gem.skill_minion.as_deref()
-                    && let Some(id) = pack.and_then(|p| pob_minion_id(p, &gem.skill_id, key))
-                {
-                    gem.pob_minion_key = gem.skill_minion.replace(id.to_owned());
-                }
-            }
-            for gem in &mut g.gems {
-                if let Some(key) = gem.skill_minion.as_deref()
-                    && let Some(id) = pack.and_then(|p| pob_minion_id(p, &gem.skill_id, key))
+                    && let Some(id) = pob_minion_id(pack, &gem.skill_id, key)
                 {
                     gem.pob_minion_key = gem.skill_minion.replace(id.to_owned());
                 }
             }
         }
-        let requested = if let Some(pack) = pack {
-            coalesce_redundant_passive_grants(groups, b, pack, requested)
-        } else {
-            requested
-        };
-        let available = |g: &SkillGroup| {
-            g.enabled
-                && g.sets.is_none_or(|s| s.contains(&true))
-                && (g.main_active_skill != 1
-                    || g.enabled(false)
-                        .next()
-                        .is_some_and(|gem| !gem.skill_id.is_empty() || !gem.name_spec.is_empty()))
-        };
-        let issues = &mut b.import_unsupported;
-        let selected = match requested {
-            Some(0) => None,
-            Some(i) if i > groups.len() => {
-                issues.log0(
-                    "build:mainSocketGroup",
-                    i.to_string(),
-                    "invalid_main_socket_group",
-                );
-                None
-            }
-            Some(i) if available(&groups[i - 1]) => Some(i - 1),
-            _ => groups
-                .iter()
-                .position(|g| g.active_on(raw) && available(g))
-                .or_else(|| groups.iter().position(available)),
-        };
+        coalesce_redundant_passive_grants(groups, b, pack, requested)
+    }
+
+    pub(crate) fn project_normalized(
+        &mut self,
+        b: &mut BuildSpec,
+        pack: Option<&GamePack>,
+        requested: Option<usize>,
+        in_demon_form: bool,
+    ) -> (String, usize) {
+        let raw = usize::from(self.active_weapon_set - 1);
+        let groups = &self.skill_groups;
+        if let Some(i) = requested
+            && i > groups.len()
+        {
+            b.import_unsupported.log0(
+                "build:mainSocketGroup",
+                i.to_string(),
+                "invalid_main_socket_group",
+            );
+        }
+        let (selected, ws) = select_group(groups, raw, requested);
         self.main_socket_group = selected.map_or(0, |i| i + 1);
-        let ws = selected
-            .and_then(|i| groups[i].sets)
-            .filter(|sets| !sets[raw])
-            .and_then(|sets| sets.iter().position(|&b| b))
-            .unwrap_or(raw);
         self.active_weapon_set = (ws + 1) as u8;
         if let Some(&key) = [ConditionKey::WeaponSetOne, ConditionKey::WeaponSetTwo].get(ws) {
             b.scenario.conditions.insert(key);
         }
         // A curse or banner sustained by a meta aura owns its links even if a manual copy appears first.
         let enabled = || groups.iter().enumerate().filter(|(_, g)| g.active_on(ws));
+        b.reservation_sets = (!groups.is_empty()).then_some(crate::WeaponSetSelection {
+            saved: raw as u8 + 1,
+            effective: self.active_weapon_set,
+        });
+        b.reservation_groups = (!groups.is_empty()).then(|| {
+            groups
+                .iter()
+                .filter(|g| g.reserves_on(pack, ws))
+                .map(|g| {
+                    let mut group = g.clone();
+                    group.normalize_reservation();
+                    group
+                })
+                .collect()
+        });
         for (_, g) in enabled() {
             if let Some(raw_node) = g.source.as_deref().and_then(|s| s.strip_prefix("Tree:"))
                 && let Some(gem) = g.gems.first()
@@ -580,12 +733,8 @@ impl BuildMeta {
                 b.socketed_skills
                     .extend(active().map(|g| g.skill_id.clone()));
             }
-            let owner = active().next().filter(|_| {
-                group.enabled(true).any(|s| {
-                    pack.and_then(|p| p.primary_skill_set(&s.skill_id))
-                        .is_some_and(|s| s.life_reservation_per_spirit() > 0.)
-                })
-            });
+            let reservation = pack.and_then(|p| group.life_reservation(p));
+            let owner = reservation.as_ref().and_then(|_| active().next());
 
             // A socketed skill replaces a meta gem's default secondary effect.
             let secondary = group_has_secondary_effect(pack, group);
@@ -603,16 +752,8 @@ impl BuildMeta {
                 &mut seen,
                 &mut seen_standalone,
             );
-            if let Some(gem) = owner
-                && owner_accepted
-            {
-                let others = group
-                    .enabled(true)
-                    .chain(active().skip(1))
-                    .map(|g| g.skill_id.clone())
-                    .collect();
-                b.life_reserved_groups
-                    .push((gem.skill_id.clone(), gem.level, others));
+            if owner_accepted && let Some(reservation) = reservation {
+                b.life_reserved_groups.push(reservation);
             }
             if (skip.is_none() || secondary || !buffs.is_empty())
                 && let Some(rpn) = rpn.as_ref()
@@ -804,7 +945,7 @@ fn project_main_group<'a>(
     let is_meta_host = granted.is_none() && b.meta_links.values().any(|(h, _)| h == id);
     let trigger_host = b.trigger_group.as_ref().map(|tg| tg.owner.0.as_str());
     let group_actives = filter_active_ids(group.enabled(false).map(|g| g.skill_id.as_str()));
-    if group_actives.len() > 1 && granted.is_none() && b.trigger_group.is_none() {
+    if group_actives.len() > 1 && b.trigger_group.is_none() {
         b.linked_group_actives = group_actives.into_iter().map(str::to_owned).collect();
         b.linked_group_supports = group
             .enabled(true)
@@ -814,7 +955,7 @@ fn project_main_group<'a>(
     let granted_claims = granted
         .zip(pack)
         .zip(rpn)
-        .and_then(|((gid, p), r)| r.granted_claims(p, &b.meta_links, gid));
+        .and_then(|((gid, p), r)| r.granted_claims(p, &b.meta_links, gid, &gem.skill_id));
     for (link_idx, link) in group.enabled(true).enumerate() {
         if let Some(r) = rpn
             && let Some(si) = r.link_to_valid[link_idx]
@@ -1477,12 +1618,14 @@ fn merge_rpn_set_and_grants(
     sup_sets: &[&crate::SkillStatSetRecord],
     set: &crate::SkillStatSetRecord,
     multi: bool,
+    delivery: crate::resolve::gems::Delivery<'_>,
 ) {
     crate::resolve::gems::expand_grant_closure_with(
         pack,
         set,
         sup_sets,
-        |actor_set, types, matched, conflict| {
+        delivery,
+        |actor_set, types, matched, conflict, _| {
             mark_rpn_claims(
                 pack,
                 ok,
@@ -1507,6 +1650,7 @@ fn actor_rpn_claims(
     meta_links: &BTreeMap<String, (String, u16)>,
     group_actives: &[&str],
     act_id: &str,
+    socket_id: &str,
     sup_sets: &[&crate::SkillStatSetRecord],
 ) -> Vec<bool> {
     let mut ok = vec![false; sup_sets.len()];
@@ -1514,11 +1658,14 @@ fn actor_rpn_claims(
         return ok;
     };
     let multi = group_actives.len() > 1;
-    merge_rpn_set_and_grants(pack, &mut ok, sup_sets, primary, multi);
+    let delivery = pack.primary_skill_set(socket_id).map_or_default(|socket| {
+        crate::resolve::gems::Delivery::for_child(pack, group_actives.first().copied(), socket)
+    });
+    merge_rpn_set_and_grants(pack, &mut ok, sup_sets, primary, multi, delivery);
     if let Some((_, ss)) = pack.buff_set(act_id)
         && ss.effect_id != primary.effect_id
     {
-        merge_rpn_set_and_grants(pack, &mut ok, sup_sets, ss, multi);
+        merge_rpn_set_and_grants(pack, &mut ok, sup_sets, ss, multi, delivery);
     }
     if let Some((host, _)) = meta_links.get(act_id)
         && group_actives.first() == Some(&host.as_str())
@@ -1560,7 +1707,7 @@ impl<'a> GroupRpn<'a> {
                 .map(|&id| {
                     (
                         id,
-                        actor_rpn_claims(pack, meta_links, &active_ids, id, &sup_sets),
+                        actor_rpn_claims(pack, meta_links, &active_ids, id, id, &sup_sets),
                     )
                 })
                 .collect()
@@ -1592,6 +1739,7 @@ impl<'a> GroupRpn<'a> {
         pack: &GamePack,
         meta_links: &BTreeMap<String, (String, u16)>,
         gid: &str,
+        socket_id: &str,
     ) -> Option<Vec<bool>> {
         self.multi_rpn.as_ref()?;
         let sup_sets: Vec<_> = self.valid_sups.iter().map(|(_, s)| *s).collect();
@@ -1600,6 +1748,7 @@ impl<'a> GroupRpn<'a> {
             meta_links,
             &self.active_ids,
             gid,
+            socket_id,
             &sup_sets,
         ))
     }
@@ -1766,7 +1915,7 @@ fn should_skip_group_support(
     })
 }
 
-fn normalize_linked_group(build: &mut BuildSpec, pack: &GamePack, actives: Vec<String>) {
+fn normalize_linked_group(build: &mut BuildSpec, pack: &GamePack, actives: &[String]) {
     let Some((main_id, _)) = build.skill_level.as_ref() else {
         return;
     };
@@ -1811,7 +1960,8 @@ fn normalize_linked_group(build: &mut BuildSpec, pack: &GamePack, actives: Vec<S
             .meta_links
             .get(target_id)
             .is_some_and(|(h, _)| rpn.active_ids.first() == Some(&h.as_str()));
-    let granted_claims = granted.and_then(|gid| rpn.granted_claims(pack, &build.meta_links, gid));
+    let granted_claims =
+        granted.and_then(|gid| rpn.granted_claims(pack, &build.meta_links, gid, target_id));
     let mut kept = Vec::with_capacity(build.linked_supports.len());
     let mut removed = BTreeSet::new();
     for (link_idx, sid) in build.linked_supports.iter().enumerate() {

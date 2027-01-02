@@ -82,6 +82,8 @@ export interface ParsedItemMeta {
 }
 
 export interface WeaponSetHandSlots {
+  /** Null preserves a set with available groups and no selected main. */
+  mainSkillGroupId?: string | null;
   weapon1?: string;
   weapon2?: string;
   /** Stashed lossless engine bases, quality, defence overrides & packets captured when switching away. */

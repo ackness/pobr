@@ -852,6 +852,7 @@ fn codex_minion_and_pack_validation_regressions() {
             leech_resistance: [0; 2],
         }],
         monster_varieties: vec![MonsterVarietyRecord {
+            experience_mult: None,
             id: OVERFLOW.into(),
             name: "Test".into(),
             life_mult: 100,
@@ -2563,6 +2564,83 @@ fn minion_and_buff_melee_rage_and_armour_break_respect_recipient_and_scope() {
 }
 
 #[test]
+fn minion_maximum_damage_scales_only_the_upper_end_of_nearby_attack_grants() {
+    // Synthetic attack with known endpoints. An average-only native attack
+    // must still reject maximum damage modifiers.
+    let mut b = BuildSpec {
+        minion: Some(MinionSpec {
+            native_damage_range: Some([[100., 0., 0., 0., 0.], [200., 0., 0., 0., 0.]]),
+            ..explicit_minion(150., 1.)
+        }),
+        ..physical(50.)
+    };
+    add_passives(
+        &mut b,
+        "nearby",
+        &[
+            (
+                "allies_in_presence_attack_minimum_added_physical_damage",
+                10.,
+            ),
+            (
+                "allies_in_presence_attack_maximum_added_physical_damage",
+                30.,
+            ),
+        ],
+    );
+    let check = |b: BuildSpec, expected| {
+        let weapon = &b.weapons[0];
+        let player = (weapon.base_phys_min + weapon.base_phys_max) / 2.;
+        let r = checked(eval_build(
+            b,
+            &[MainHandAvgHit, MinionAvgHit, AllyInPresenceBonusDamage],
+        ));
+        approx(r.metrics[&MainHandAvgHit], player);
+        approx(r.metrics[&AllyInPresenceBonusDamage], 20.);
+        approx(r.metrics[&MinionAvgHit], expected);
+    };
+    let mut linked = b.clone();
+    linked.packets.push(skill_pkt(
+        "max",
+        "SupportHeftPlayer",
+        &[("support_heft_maximum_physical_damage_+%_final", 30.)],
+    ));
+    linked.packet_targets.insert("max".into(), 6); // Minion skill only.
+    check(linked.clone(), (100. + 200. * 1.3) / 2.);
+    b.scenario.conditions.insert(HasAllyInPresence);
+    check(b, (110. + 230.) / 2.);
+    linked.scenario.conditions.insert(HasAllyInPresence);
+    check(linked.clone(), (110. + 230. * 1.3) / 2.);
+    linked.minion.as_mut().unwrap().is_spell = true;
+    check(linked.clone(), (100. + 200. * 1.3) / 2.);
+
+    // Both a settled local aura and a main-hand share grant 25% of 40–120.
+    linked.minion.as_mut().unwrap().is_spell = false;
+    linked.weapons[0].base_phys_min = 40.;
+    linked.weapons[0].base_phys_max = 120.;
+    linked.packets.remove(0);
+    for grant in [
+        common::local_roll(
+            "local",
+            pobr_core::SlotKind::WeaponMain,
+            "local_aura_grant_%_base_attack_damage_to_nearby_allies",
+            25.,
+        ),
+        passive_pkt(
+            "share",
+            &[(
+                "rally_allies_in_presence_gain_%_of_main_hand_weapon_damage",
+                25.,
+            )],
+        ),
+    ] {
+        let mut weapon = linked.clone();
+        weapon.packets.push(grant);
+        check(weapon, (110. + 230. * 1.3) / 2.);
+    }
+}
+
+#[test]
 fn selected_minion_grants_use_native_damage_level_and_timing() {
     use pobr_core::{
         GamePack, MonsterLevelRecord, MonsterVarietyRecord, SkillLevelRecord, SkillStatSetRecord,
@@ -2647,7 +2725,7 @@ fn selected_minion_grants_use_native_damage_level_and_timing() {
     assert!(storm.metrics[&MinionAvgHit] > 0.);
 
     // 4. Synthetic attack_time_ms, added_attack_time_ms (unscaled by increased speed), and attack_crit_chance.
-    let synth = std::sync::Arc::new(GamePack {
+    let mut synth = std::sync::Arc::new(GamePack {
         monster_levels: vec![MonsterLevelRecord {
             level: 2,
             life: 100,
@@ -2661,11 +2739,12 @@ fn selected_minion_grants_use_native_damage_level_and_timing() {
             leech_resistance: [0; 2],
         }],
         monster_varieties: vec![MonsterVarietyRecord {
+            experience_mult: None,
             id: "Metadata/Monsters/Test/AttackTimings".into(),
             name: "Test".into(),
             life_mult: 100,
             damage_mult: 100,
-            attack_speed_ms: 1000,
+            attack_speed_ms: 800,
             base_damage_ignores_attack_speed: true,
             attack_crit_bp: 500,
             resists: [0; 4],
@@ -2694,7 +2773,7 @@ fn selected_minion_grants_use_native_damage_level_and_timing() {
             other_costs: vec![],
             spirit_reservation: 0,
             reservation_multiplier: 100,
-            base_multiplier: Some(0),
+            base_multiplier: Some(5000),
             attack_crit_chance: Some(1000),
             spell_crit_chance: None,
             level_stats: vec![],
@@ -2713,12 +2792,22 @@ fn selected_minion_grants_use_native_damage_level_and_timing() {
     let mut b = monster("Metadata/Monsters/Test/AttackTimings", 1, 1);
     b.scenario.apply_crit_average = true;
     add_stat(&mut b, "spd", "minion_attack_and_cast_speed_+%", 100.);
-    let r = complete_metrics(eval_pack(&synth, b, &[MinionAvgHit, MinionAps, MinionDps]));
-    // base_aps = (1000 / 500) * 1.25 = 2.5; * 2.0 (100% inc) = 5.0 -> 0.2s + 0.2s added = 0.4s -> 2.5 APS.
-    approx(r[&MinionAps], 2.5);
-    // 100 base damage * (1 + 10% crit * 100% crit bonus) = 110.
-    approx(r[&MinionAvgHit], 110.);
-    approx(r[&MinionDps], 275.);
+    // The monster supplies either a hit or DPS at its native 800 ms period.
+    // The skill then multiplies damage by 1.5 and overrides the action period.
+    for (ignores_speed, base_hit) in [(true, 100.), (false, 80.)] {
+        std::sync::Arc::make_mut(&mut synth).monster_varieties[0]
+            .base_damage_ignores_attack_speed = ignores_speed;
+        let r = complete_metrics(eval_pack(
+            &synth,
+            b.clone(),
+            &[MinionAvgHit, MinionAps, MinionDps],
+        ));
+        // 500 ms / 1.25 / 2 + 200 ms unscaled = 400 ms.
+        approx(r[&MinionAps], 2.5);
+        let hit = base_hit * 1.5 * 1.1; // 10% critical chance, double damage.
+        approx(r[&MinionAvgHit], hit);
+        approx(r[&MinionDps], hit * 2.5);
+    }
 }
 
 #[test]

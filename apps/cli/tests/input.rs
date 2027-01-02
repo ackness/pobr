@@ -260,6 +260,83 @@ fn projected_reports_keep_incomplete_verdicts_and_sources() {
 }
 
 #[test]
+fn source_projections_and_stdio_trace_only_the_requested_hits() {
+    let pack = std::env::var("POBR_NEXT_PACK").unwrap_or_else(|_| {
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../web/public/data/game-pack.json"
+        )
+        .into()
+    });
+    let monster = "Metadata/Monsters/PlagueBringer/PlagueBringer";
+    let search = |q: &str| {
+        parse(stdout(&[
+            "catalog", "monsters", "--pack", &pack, "--q", q, "--top", "1", "--json",
+        ]))
+    };
+    let found = search(monster);
+    assert_eq!(found["items"][0]["id"], monster);
+    assert_eq!(found["items"][0]["detail"]["kind"], "monster");
+    assert_eq!(
+        search("plague harvester")["items"][0]["name"],
+        "Plague Harvester"
+    );
+    let damage = "barrage_comparison.with_barrage.damage_per_use";
+    let comparison = parse(stdout(&[
+        "calc",
+        "--pack",
+        &pack,
+        "-b",
+        r#"{"skill_level":["IceShotPlayer",20],"active_buffs":[["BarragePlayer",20]]}"#,
+        "--fields",
+        damage,
+        "--compact",
+    ]));
+    assert_eq!(comparison[damage], 1032.);
+    let budget = parse(stdout(&[
+        "calc",
+        "--pack",
+        &pack,
+        "-b",
+        r#"{"reservation_groups":[{"id":"a","label":"","enabled":true,"mainActiveSkill":1,"gems":[{"skillId":"GhostDancePlayer","nameSpec":"","level":20,"quality":0,"statSetIndex":0,"enabled":true,"isSupport":false}]}]}"#,
+        "--fields",
+        "spirit_budget.status,spirit_budget.remaining,spirit_budget.breakdown.0.fixed,spirit_budget.minimum_shortfall",
+        "--compact",
+    ]));
+    assert_eq!(budget["spirit_budget.status"], "over_budget");
+    assert_eq!(budget["spirit_budget.remaining"], -30.);
+    assert_eq!(budget["spirit_budget.breakdown.0.fixed"], 30.);
+    assert_eq!(budget["spirit_budget.minimum_shortfall"], 30.);
+    let field = "hit_breakdown.0.first_hit_stages.min.entry.0";
+    let hit = parse(stdout(&["calc", "--fields", field, "--compact"]));
+    assert_eq!(hit[field], 100.);
+    let empty = parse(stdout(&[
+        "calc",
+        "-b",
+        r#"{"weapons":[]}"#,
+        "--fields",
+        "metrics,hit_breakdown",
+        "--compact",
+    ]));
+    assert!(empty.get("hit_breakdown").is_none());
+    assert_eq!(empty["metrics"]["combined_dps"], 0.);
+
+    let replies = session(
+        br#"{"op":"open_session","build":{}}
+{"op":"eval","session_id":1,"metrics":["main_hand_avg_hit"]}
+{"op":"eval","session_id":1,"metrics":["main_hand_avg_hit"],"sources":true}"#,
+    );
+    let plain = &replies[1]["result"];
+    let detailed = &replies[2]["result"];
+    assert_eq!(plain["metrics"], detailed["metrics"]);
+    assert!(plain.get("hit_breakdown").is_none());
+    assert_eq!(
+        detailed["hit_breakdown"][0]["first_hit_stages"]["max"]["entry"][0],
+        200.
+    );
+}
+
+#[test]
 fn stdio_plans_accept_typed_candidates_in_flat_requests() {
     let replies = session(
         br#"{"op":"open_session","build":{}}
@@ -394,6 +471,7 @@ fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
         constants: Default::default(),
         extra_constants: Default::default(),
         gem_effects: Default::default(),
+        base_skill_effects: Default::default(),
         specific_gems: Default::default(),
         passive_skills: Default::default(),
         item_granted_skills: Default::default(),
@@ -401,6 +479,21 @@ fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
     };
     std::fs::write(&pack_path, serde_json::to_string(&minimal_pack).unwrap()).unwrap();
     let pack_str = pack_path.to_str().unwrap();
+
+    // Ring 3 has a resolution route even when the passive grant is missing.
+    let third_ring = r#"{"packets":[{"instance_id":"ring","domain":{"kind":"clipboard","slot":"jewellery","locale":"en"},"provenance":{"entity_id":"test-ring","ring":3},"slots":[]}]}"#;
+    let routes = parse(stdout(&[
+        "calc",
+        "-b",
+        third_ring,
+        "--pack",
+        pack_str,
+        "--fields",
+        "source_routes",
+        "--compact",
+    ]));
+    assert_eq!(routes["source_routes"]["ring"][0]["kind"], "requires_grant");
+
     let input_doc = r#"{"build":{"class_name":"Witch","level":20},"meta":{"name":"Arc Test","notes":"Keep fire res capped"}}"#;
     let exported_raw = stdout(&["export-planner", input_doc, "--pack", pack_str]);
     let roundtrip = parse(stdout(&[
@@ -476,6 +569,7 @@ fn inspect_diagnose_diff_apply_and_document_flag_work_offline() {
             tags: vec!["Spell".into()],
             detail: pobr_planner::CatalogItemDetail::Skill {
                 base_id: None,
+                base_skill_effect: None,
                 colour: 0,
                 allowed: vec![],
                 gem_families: vec![],

@@ -31,7 +31,7 @@ import {
 import { coverageCounts } from "../../engine/coverage";
 import { withAscendancyEffects } from "../../engine/passiveGraph";
 import { formatDelta, formatMetricValue, formatPct } from "../../engine/format";
-import { heroDamageMetric } from "../../engine/presets";
+import { heroDamageMetric, withScenarioOf } from "../../engine/presets";
 import type { BuildSpec, EvalReport, MetricId } from "../../engine/types";
 import type { BuildStageEntry } from "../../engine/workspaceStore";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -257,19 +257,16 @@ export function ComparePanel() {
     ? undefined
     : (explicitMatch ?? options.find((o) => o.id === selectedId) ?? options[0]);
   const scenarioRows = useMemo(
-    () => (selected ? diffScenario(build.scenario, selected.build.scenario) : []),
-    [build.scenario, selected],
+    () => (selected ? diffScenario(build, selected.build) : []),
+    [build, selected],
   );
   const commonEncounterDiffers = useCommonEncounter && scenarioRows.length > 0;
   const target = useMemo(() => {
     if (!selected) return null;
     if (selected.cached && !commonEncounterDiffers) return null;
     if (!commonEncounterDiffers) return selected.build;
-    return {
-      ...selected.build,
-      scenario: build.scenario ? structuredClone(build.scenario) : undefined,
-    };
-  }, [selected, commonEncounterDiffers, build.scenario]);
+    return withScenarioOf(selected.build, build);
+  }, [selected, commonEncounterDiffers, build]);
   const analysis = useAnalysis(
     useMemo(
       () => (target ? (signal: AbortSignal) => evalSpec(target, signal) : null),
@@ -383,6 +380,7 @@ export function ComparePanel() {
   const skillDiffs = diffSkillGroups(
     { build, skillGroups },
     { build: selected.build, skillGroups: selected.stage?.skillGroups },
+    catalog?.skillById,
   );
 
   const slotDiffs = selected.stage

@@ -1,7 +1,7 @@
 import { ArrowUpRightIcon } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
 import { useBuild } from "../../engine/BuildProvider";
-import type { ProjectilePath } from "../../engine/types";
+import { formatProjectile } from "../scenario/fields";
 import { MESSAGES, useI18n, type TranslationKey } from "../../i18n";
 import { ItemPreview, RARITY_TEXT } from "../items/ItemPreview";
 import type {
@@ -74,16 +74,6 @@ const SKILL_STATUS_KEY: Record<SkillGroupDiffStatus, TranslationKey> = {
   removed: "compare.skillRemoved",
   changed: "compare.skillChanged",
 };
-
-function formatProjectile(path: ProjectilePath | null, t: (key: TranslationKey) => string): string {
-  if (!path) return "—";
-  const parts: string[] = [];
-  if (path.pierced) parts.push(`${t("shot.pierced")}: ${path.pierced}`);
-  if (path.chained) parts.push(`${t("shot.chained")}: ${path.chained}`);
-  if (path.forked) parts.push(t("shot.forked"));
-  if (path.terrain_chain) parts.push(t("shot.terrain_chain"));
-  return parts.length ? parts.join(" · ") : t("shot.specify");
-}
 
 function formatWeaponSets(
   sets: [boolean, boolean, boolean] | null,
@@ -158,6 +148,11 @@ export function CompareSkillsSection({ skillDiffs }: { skillDiffs: readonly Skil
                   {qualityChanged && (
                     <span className="font-mono">
                       Q {diff.refQuality ?? 0}% → <strong className="text-fg">{diff.curQuality ?? 0}%</strong>
+                    </span>
+                  )}
+                  {diff.curCount !== diff.refCount && (
+                    <span className="font-mono">
+                      {t("skills.reservationCount")} {diff.refCount ?? "—"} → <strong className="text-fg">{diff.curCount ?? "—"}</strong>
                     </span>
                   )}
                   {diff.weaponSetsChanged && (
@@ -360,6 +355,7 @@ export function CompareScenarioSection({ scenarioRows }: { scenarioRows: readonl
   const formatScenarioValue = (row: ScenarioDiffRow, side: "current" | "target"): string => {
     if (row.kind === "scalar" || row.kind === "var") {
       const val = row[side];
+      if (val === "maximum") return t("scenario.useMaximum");
       return val != null ? String(val) : "—";
     }
     if (row.kind === "tuple") {

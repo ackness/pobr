@@ -544,6 +544,8 @@ const PASSTHROUGH_BUILD_KEYS = [
   "active_minion",
   "passive_variant_overrides",
   "life_reserved_groups",
+  "reservation_groups",
+  "reservation_sets",
   "radius_jewel_grants",
   "unique_radius_jewel_sockets",
   "use_max_charges",
@@ -652,6 +654,15 @@ function sanitizeSnapshotBuild(raw: unknown): BuildSpec | null {
   if (scenarioRes.value) out.scenario = scenarioRes.value;
 
   if (!validStage(createBlankStage(out, "snapshot"))) return null;
+  for (const group of out.reservation_groups ?? []) {
+    group.label = "";
+    delete group.includeInFullDps;
+    for (const gem of group.gems) {
+      gem.nameSpec = "";
+      delete gem.gemId;
+      delete gem.pobMinionKey;
+    }
+  }
 
   return out;
 }

@@ -223,7 +223,17 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
         .fields
         .iter()
         .filter_map(|path| path.split('.').next())
-        .any(|field| field.eq_ignore_ascii_case("source_stats"));
+        .any(|field| {
+            [
+                "source_stats",
+                "source_routes",
+                "hit_breakdown",
+                "barrage_comparison",
+                "spirit_budget",
+            ]
+            .iter()
+            .any(|key| field.eq_ignore_ascii_case(key))
+        });
     let rep = eval(&load_session(g)?, metrics, sources);
     g.emit(&rep, || {
         let gate = &rep.coverage_gate;
