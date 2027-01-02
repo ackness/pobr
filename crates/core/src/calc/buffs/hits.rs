@@ -2,8 +2,9 @@
 use std::collections::BTreeMap;
 
 use super::{BuffInput, K, LocalBonuses, has_ci};
+use crate::calc::hit::ResolvedHit;
 use crate::calc::{
-    ActorInputs, BuildSpec, FlaskReport, SettledWeapon, StatSnapshot, resolve_5elem_hit,
+    ActorInputs, BuildSpec, FlaskReport, ModView, SettledWeapon, StatSnapshot, resolve_5elem_hit,
     weapon_context,
 };
 use crate::resolve::{BaseRange, UnsupLog, damage_row, is_no_dmg_set};
@@ -279,6 +280,20 @@ impl Hit {
         }
     }
 
+    // A ground or overkill ignite uses the same Fire basis for eligibility and reporting.
+    fn ignite(&self, build: &BuildSpec, p: ModView<'_>) -> Option<(f64, f64)> {
+        let fire = match self.source {
+            Source::Overkill(_, fire) => fire,
+            // Flamewalker's scalable secondary range takes Fire, Area and generic modifiers.
+            Source::IgnitedGround { min, max, .. } => {
+                let tags = self.tags | T::damage_ctx(crate::DamageType::Fire);
+                (min + max) * 0.5 * p.mult(K::Damage, tags)
+            }
+            _ => return None,
+        };
+        Some(p.unscaled_ignite(build, self.tags, fire))
+    }
+
     fn exposure_events(
         &self,
         build: &BuildSpec,
@@ -287,25 +302,8 @@ impl Hit {
         local: &super::ModStore,
     ) -> T {
         let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
-        if let Source::Overkill(_, fire) = self.source {
-            return if p.unscaled_ignite(build, self.tags, fire).0 > 0. {
-                T::IGNITE
-            } else {
-                T::NONE
-            };
-        }
-        if let Source::IgnitedGround { min, max, .. } = self.source {
-            let fire = (min + max)
-                * 0.5
-                * p.mult(
-                    K::Damage,
-                    self.tags | T::damage_ctx(crate::DamageType::Fire),
-                );
-            return if p.unscaled_ignite(build, self.tags, fire).0 > 0. {
-                T::IGNITE
-            } else {
-                T::NONE
-            };
+        if let Some((dps, _)) = self.ignite(build, p) {
+            return if dps > 0. { T::IGNITE } else { T::NONE };
         }
         let mut events = T::NONE;
         // Missing variable damage is reported once, during final hit settlement.
@@ -320,31 +318,33 @@ struct ProjectedHand {
     ctx: T,
     local_bleed: f64,
     local_ignite_spread_dm: f64,
-    hit: crate::calc::hit::ResolvedHit,
+    hit: ResolvedHit,
 }
 
-fn ailment_mult(p: crate::calc::ModView<'_>, ctx: T, kind: T) -> f64 {
+fn ailment_mult(p: ModView<'_>, ctx: T, kind: T) -> f64 {
     let tags = ctx | kind.ailment_ctx();
     p.scale_ailment_chance(kind, tags, p.mult(K::AilmentChance, tags))
 }
 
-fn hand_ailment_base(p: crate::calc::ModView<'_>, h: &ProjectedHand, kind: T) -> f64 {
-    let bleed_ctx = h.ctx | T::BLEED.ailment_ctx();
-    let poison_ctx = h.ctx | T::POISON.ailment_ctx();
+fn swapped_source(p: ModView<'_>, ctx: T, kind: T) -> Option<T> {
     match kind {
-        T::BLEED if p.flag(crate::FlagId::BleedBecomesPoison, h.ctx) => {
-            p.base(K::AilmentChance, poison_ctx)
-        }
-        T::BLEED => p.base(K::AilmentChance, bleed_ctx) + h.local_bleed,
-        T::POISON if p.flag(crate::FlagId::PoisonBecomesBleed, h.ctx) => {
-            p.base(K::AilmentChance, bleed_ctx) + h.local_bleed
-        }
-        T::POISON => p.base(K::AilmentChance, poison_ctx),
-        _ => p.base(K::AilmentChance, h.ctx | kind.ailment_ctx()),
+        T::BLEED if p.flag(crate::FlagId::BleedBecomesPoison, ctx) => Some(T::POISON),
+        T::POISON if p.flag(crate::FlagId::PoisonBecomesBleed, ctx) => Some(T::BLEED),
+        _ => None,
     }
 }
 
-fn hand_ailment_pct(p: crate::calc::ModView<'_>, h: &ProjectedHand, kind: T) -> f64 {
+fn hand_ailment_base(p: ModView<'_>, h: &ProjectedHand, kind: T) -> f64 {
+    let source = swapped_source(p, h.ctx, kind).unwrap_or(kind);
+    let base = p.base(K::AilmentChance, h.ctx | source.ailment_ctx());
+    if source == T::BLEED {
+        base + h.local_bleed
+    } else {
+        base
+    }
+}
+
+fn hand_ailment_pct(p: ModView<'_>, h: &ProjectedHand, kind: T) -> f64 {
     if !p.can_inflict_ailment(h.ctx, kind, &h.hit) {
         return 0.;
     }
@@ -358,22 +358,7 @@ fn hand_ailment_pct(p: crate::calc::ModView<'_>, h: &ProjectedHand, kind: T) -> 
     }
 }
 
-fn has_explicit_ailment_base(
-    p: crate::calc::ModView<'_>,
-    own: crate::calc::ModView<'_>,
-    tags: T,
-    kind: T,
-    hands: &[ProjectedHand],
-) -> bool {
-    own.base(K::AilmentChance, tags | kind.ailment_ctx()) > 0.
-        || hands.iter().any(|h| hand_ailment_base(p, h, kind) > 0.)
-}
-
-fn hit_ailment_events(
-    p: crate::calc::ModView<'_>,
-    ctx: T,
-    result: &crate::calc::hit::ResolvedHit,
-) -> T {
+fn hit_ailment_events(p: ModView<'_>, ctx: T, result: &crate::calc::hit::ResolvedHit) -> T {
     if result.hit_chance <= 0. {
         return T::NONE;
     }
@@ -408,26 +393,24 @@ impl BuffInput {
         gate: &mut CoverageGate,
     ) -> T {
         let local = &self.local.mods;
-        let mut events = if local.contains(K::ExposureDuration)
-            && let Some(hit) = &self.hit
-        {
-            hit.exposure_events(build, actors, snap, local)
-        } else {
-            T::NONE
-        };
-        if local.contains(K::ExposureDuration)
-            && self
+        let mut events = T::NONE;
+        if local.contains(K::ExposureDuration) {
+            if let Some(hit) = &self.hit {
+                events |= hit.exposure_events(build, actors, snap, local);
+            }
+            if self
                 .activation
                 .as_ref()
                 .is_some_and(|a| a.has_shocked_ground())
-        {
-            events |= T::SHOCK;
+            {
+                events |= T::SHOCK;
+            }
         }
         let links = &self.local.exposure_links;
         let source = matches!(self.debuff, Some(super::debuff::Debuff::Pulses(_)))
-            || links.iter().any(|(tag, ..)| events & *tag != T::NONE);
+            || links.iter().any(|(tag, ..)| events.intersects(*tag));
         for (tag, id, slot) in links {
-            if source && events.matches(*tag, T::NONE) {
+            if source && events.contains(*tag) {
                 gate.modeled_slots += 1;
             } else {
                 gate.unsupported
@@ -456,25 +439,14 @@ impl BuffInput {
             .mods
             .view(TargetSel::Player, snap)
             .for_skill(&self.local.mods);
-        let tags = hit.tags;
-        match hit.source {
-            Source::Overkill(_, fire) => p.unscaled_ignite(build, tags, fire).0 > 0.,
-            Source::IgnitedGround { min, max, .. } => {
-                let fire = (min + max)
-                    * 0.5
-                    * p.mult(K::Damage, tags | T::damage_ctx(crate::DamageType::Fire));
-                p.unscaled_ignite(build, tags, fire).0 > 0.
-            }
-            Source::Intrinsic { .. } | Source::Weapon(_) => {
-                let mut ok = false;
-                let _ = hit.project(build, actors, snap, &self.local.mods, |_hand, ctx, h| {
-                    if p.hit_can_ignite(ctx, &h) {
-                        ok = true;
-                    }
-                });
-                ok
-            }
+        if let Some((dps, _)) = hit.ignite(build, p) {
+            return dps > 0.;
         }
+        let mut ok = false;
+        let _ = hit.project(build, actors, snap, &self.local.mods, |_, ctx, h| {
+            ok |= p.hit_can_ignite(ctx, &h);
+        });
+        ok
     }
 
     pub(in crate::calc) fn settle_hits(
@@ -491,9 +463,14 @@ impl BuffInput {
         local
             .view(TargetSel::Player, snap)
             .kill_charges(&self.id, flasks, row);
+        let reject = |gate: &mut CoverageGate, reason: &str| {
+            for (id, slot, _) in &self.local.hit_links {
+                gate.unsupported.log(id, &slot.stat_id, slot.value, reason);
+            }
+            T::NONE
+        };
         let Some(hit) = &self.hit else {
-            self.record_hit_links(false, false, false, false, None, gate);
-            return T::NONE;
+            return reject(gate, "unmodeled_buff_support");
         };
         // Both costs and detonation bonuses belong to the hit being settled.
         let life_cost = row.get("life_cost").copied().unwrap_or_default();
@@ -510,33 +487,25 @@ impl BuffInput {
             snap
         };
         let tags = hit.tags;
-        let variable_attack_time = hit.variable_attack_time;
         let mut eligible = [0.; 5];
         let mut hands = Vec::new();
-        let mut applied = false;
         let mut can_ignite = false;
-        let mut reason = None;
         let p = actors.mods.view(TargetSel::Player, snap).for_skill(local);
-        let result = hit.project(build, actors, snap, local, |hand, ctx, hit| {
-            p.on_damage(ctx, hand, &hit, row);
-            let name = if hand.slot == SlotKind::WeaponOff {
-                "off_hand_avg_hit"
+        let result = hit.project(build, actors, snap, local, |hand, ctx, resolved| {
+            p.on_damage(ctx, hand, &resolved, row);
+            let (damage, speed) = if hand.slot == SlotKind::WeaponOff {
+                ("off_hand_avg_hit", "off_hand_attack_speed_mult")
             } else {
-                "main_hand_avg_hit"
+                ("main_hand_avg_hit", "attack_speed_mult")
             };
-            row.insert(name.into(), hit.avg_hit);
-            if variable_attack_time && ctx.intersects(T::ATTACK) {
-                let key = if hand.slot == SlotKind::WeaponOff {
-                    "off_hand_attack_speed_mult"
-                } else {
-                    "attack_speed_mult"
-                };
-                row.insert(key.into(), 100. * p.action_speed(ctx, false));
+            row.insert(damage.into(), resolved.avg_hit);
+            if hit.variable_attack_time && ctx.intersects(T::ATTACK) {
+                row.insert(speed.into(), 100. * p.action_speed(ctx, false));
             }
-            for (sum, damage) in eligible.iter_mut().zip(hit.dealt.by_type()) {
+            for (sum, damage) in eligible.iter_mut().zip(resolved.dealt.by_type()) {
                 *sum += damage;
             }
-            let hand_can_ignite = p.hit_can_ignite(ctx, &hit);
+            let hand_can_ignite = p.hit_can_ignite(ctx, &resolved);
             can_ignite |= hand_can_ignite;
             hands.push(ProjectedHand {
                 ctx,
@@ -546,144 +515,89 @@ impl BuffInput {
                 } else {
                     0.
                 },
-                hit,
+                hit: resolved,
             });
-            applied = true;
         });
         if let Err((id, var, factor)) = result {
             let missing = var.missing();
             gate.unsupported.log(&self.id, id, factor, &missing);
-            reason = Some(missing);
+            return reject(gate, &missing);
         } else if let Source::Intrinsic {
             consumed: Some(_), ..
         } = hit.source
         {
             gate.modeled_slots += 1;
-        } else if let Source::Overkill(threshold, fire) = hit.source {
-            let (dps, duration) = p.unscaled_ignite(build, tags, fire);
-            row.insert("overkill_threshold_pct".into(), threshold);
-            row.insert("ignite_dps_per_100_overkill".into(), dps);
+        }
+        if let Some((dps, duration)) = hit.ignite(build, p) {
             row.insert("ignite_duration_seconds".into(), duration);
             can_ignite = dps > 0.;
-            applied = true;
-        } else if let Source::IgnitedGround {
-            min,
-            max,
-            spread_radius,
-        } = hit.source
-        {
-            // `Stats.datc64` marks `secondary_{minimum,maximum}_base_fire_damage` `IsScalable = true`,
-            // and `SS[9804]` (`FlamewalkerPlayer`) carries `Area`, `Fire`, `Hit`, `is_area_damage`,
-            // and `display_skill_deals_secondary_damage`. Scale the virtual Fire hit basis by
-            // applicable non-hit-only Damage modifiers (Fire/Elemental/Area/generic), then settle
-            // Ignite via `unscaled_ignite` (Magnitude, Faster, Duration, enemy Fire/Chaos res & DoT taken).
-            let fire = (min + max)
-                * 0.5
-                * p.mult(K::Damage, tags | T::damage_ctx(crate::DamageType::Fire));
-            let (dps, duration) = p.unscaled_ignite(build, tags, fire);
-            row.insert("ground_ignite_dps".into(), dps);
-            row.insert("ignite_duration_seconds".into(), duration);
-            can_ignite = dps > 0.;
-            if can_ignite && spread_radius > 0. {
-                let area = p.mult(K::AreaOfEffect, tags | T::AREA);
-                row.insert(
-                    "ignite_spread_radius_m".into(),
-                    crate::calc::area_radius(spread_radius, area),
-                );
-                if let Some(delay) = p.ignite_spread_delay(tags) {
-                    row.insert("ignite_spread_delay_seconds".into(), delay);
+            if let Source::Overkill(threshold, _) = hit.source {
+                row.insert("overkill_threshold_pct".into(), threshold);
+                row.insert("ignite_dps_per_100_overkill".into(), dps);
+            } else if let Source::IgnitedGround { spread_radius, .. } = hit.source {
+                row.insert("ground_ignite_dps".into(), dps);
+                if can_ignite && spread_radius > 0. {
+                    let area = p.mult(K::AreaOfEffect, tags | T::AREA);
+                    row.insert(
+                        "ignite_spread_radius_m".into(),
+                        crate::calc::area_radius(spread_radius, area),
+                    );
+                    if let Some(delay) = p.ignite_spread_delay(tags) {
+                        row.insert("ignite_spread_delay_seconds".into(), delay);
+                    }
                 }
             }
-            applied = true;
+        } else if hands.is_empty() {
+            return reject(gate, "unmodeled_buff_support");
         }
-        let (sources, reject_spread, missing_wither_threshold) = if applied {
-            let own = local.view(TargetSel::Player, snap);
-            let pin_damage = hands
-                .iter()
-                .map(|hand| p.pin_damage(hand.ctx, &hand.hit.dealt))
-                .sum();
-            let sources = p.controls(tags, eligible, pin_damage, true, row);
-            if let Some(aura_pct) = self.local.aura_chill_pct {
-                // `skill_chill_magnitude_is_aura_magnitude` replaces player Chill Magnitude
-                // with Aura Magnitude while preserving skill-local `More` chill scaling (e.g. quality).
-                let chill = tags | T::CHILL.ailment_ctx();
-                let allowed = f64::from(!p.flag(crate::FlagId::CannotBuild, chill));
-                let normal = aura_pct * own.more(K::AilmentEffect, chill) * allowed;
-                let critical = aura_pct * own.more(K::AilmentEffect, chill | T::CRITICAL) * allowed;
-                row.insert("chill_effect_mult".into(), normal);
-                if critical != normal {
-                    row.insert("critical_chill_effect_mult".into(), critical);
-                } else {
-                    row.remove("critical_chill_effect_mult");
-                }
+        let own = local.view(TargetSel::Player, snap);
+        let pin_damage = hands
+            .iter()
+            .map(|hand| p.pin_damage(hand.ctx, &hand.hit.dealt))
+            .sum();
+        let sources = p.controls(tags, eligible, pin_damage, true, row);
+        if let Some(aura_pct) = self.local.aura_chill_pct {
+            // `skill_chill_magnitude_is_aura_magnitude` replaces player Chill Magnitude
+            // with Aura Magnitude while preserving skill-local `More` chill scaling (e.g. quality).
+            let chill = tags | T::CHILL.ailment_ctx();
+            let allowed = f64::from(!p.flag(crate::FlagId::CannotBuild, chill));
+            let normal = aura_pct * own.more(K::AilmentEffect, chill) * allowed;
+            let critical = aura_pct * own.more(K::AilmentEffect, chill | T::CRITICAL) * allowed;
+            row.insert("chill_effect_mult".into(), normal);
+            if critical != normal {
+                row.insert("critical_chill_effect_mult".into(), critical);
+            } else {
+                row.remove("critical_chill_effect_mult");
             }
-            let (reject_spread, missing_wither_threshold) =
-                report_settled_buff_hit(build, p, own, tags, &hands, can_ignite, row);
-            (sources, reject_spread, missing_wither_threshold)
-        } else {
-            (T::NONE, false, false)
-        };
-        self.record_hit_links(
-            applied,
-            reject_spread,
-            missing_wither_threshold,
-            build.scenario.enemy_distance.is_none(),
-            reason.as_deref(),
-            gate,
-        );
-        sources
-    }
-
-    fn record_hit_links(
-        &self,
-        applied: bool,
-        reject_spread: bool,
-        missing_wither_threshold: bool,
-        missing_distance: bool,
-        reason: Option<&str>,
-        gate: &mut CoverageGate,
-    ) {
-        if !applied {
-            let fallback = reason.unwrap_or("unmodeled_buff_support");
-            for (id, slot, _) in &self.local.hit_links {
-                gate.unsupported
-                    .log(id, &slot.stat_id, slot.value, fallback);
-            }
-            return;
         }
+        let (reject_spread, missing_wither_threshold) =
+            report_settled_buff_hit(build, p, own, tags, &hands, can_ignite, row);
+        let missing_distance = build.scenario.enemy_distance.is_none();
         gate.modeled_slots += 2 * self.local.mods.ranges.len();
         for (id, slot, needs_distance) in &self.local.hit_links {
-            if reject_spread && slot.stat_id == "support_ignite_proliferation_radius" {
-                gate.unsupported
-                    .log(id, &slot.stat_id, slot.value, "unmodeled_buff_support");
-            } else if *needs_distance && missing_distance {
-                gate.unsupported.log(
-                    id,
-                    &slot.stat_id,
-                    slot.value,
-                    "missing_scenario_input:enemy_distance",
-                );
-            } else if missing_wither_threshold
-                && slot.stat_id
-                    == "withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage"
-            {
-                gate.unsupported.log(
-                    id,
-                    &slot.stat_id,
-                    slot.value,
-                    "missing_scenario_input:enemy_ailment_threshold",
-                );
-            } else {
-                gate.modeled_slots += 1;
-            }
+            let reason = match slot.stat_id.as_str() {
+                "support_ignite_proliferation_radius" if reject_spread => "unmodeled_buff_support",
+                _ if *needs_distance && missing_distance => "missing_scenario_input:enemy_distance",
+                "withered_on_hit_chance_%_for_every_100%_target_ailment_threshold_dealt_as_chaos_damage"
+                    if missing_wither_threshold =>
+                {
+                    "missing_scenario_input:enemy_ailment_threshold"
+                }
+                _ => {
+                    gate.modeled_slots += 1;
+                    continue;
+                }
+            };
+            gate.unsupported.log(id, &slot.stat_id, slot.value, reason);
         }
+        sources
     }
 }
 
 fn report_settled_buff_hit(
     build: &BuildSpec,
-    p: crate::calc::ModView<'_>,
-    own: crate::calc::ModView<'_>,
+    p: ModView<'_>,
+    own: ModView<'_>,
     tags: T,
     hands: &[ProjectedHand],
     can_ignite: bool,
@@ -776,23 +690,6 @@ fn report_settled_buff_hit(
         let stun = hands.iter().map(|h| h.hit.stun_buildup).fold(0., f64::max);
         row.insert("stun_buildup_mult".into(), stun);
     }
-    let swapped_source = |kind: T| match kind {
-        T::BLEED
-            if hands
-                .iter()
-                .any(|h| p.flag(crate::FlagId::BleedBecomesPoison, h.ctx)) =>
-        {
-            Some(T::POISON)
-        }
-        T::POISON
-            if hands
-                .iter()
-                .any(|h| p.flag(crate::FlagId::PoisonBecomesBleed, h.ctx)) =>
-        {
-            Some(T::BLEED)
-        }
-        _ => None,
-    };
     for (name, kind) in [
         ("ignite", T::IGNITE),
         ("shock", T::SHOCK),
@@ -800,19 +697,20 @@ fn report_settled_buff_hit(
         ("poison", T::POISON),
     ] {
         let kind_ctx = kind.ailment_ctx();
-        let affected = affects(K::AilmentChance, kind_ctx)
-            || swapped_source(kind).is_some_and(|src| affects(K::AilmentChance, src.ailment_ctx()));
-        let explicit = has_explicit_ailment_base(p, own, tags, kind, hands);
-        if !affected && !explicit {
-            continue;
-        }
+        let explicit = own.base(K::AilmentChance, tags | kind_ctx) > 0.
+            || hands.iter().any(|h| hand_ailment_base(p, h, kind) > 0.);
         if explicit {
             let pct = hands
                 .iter()
                 .map(|h| hand_ailment_pct(p, h, kind))
                 .fold(0., f64::max);
             row.insert(format!("{name}_chance_pct"), pct);
-        } else {
+        } else if affects(K::AilmentChance, kind_ctx)
+            || hands
+                .iter()
+                .filter_map(|h| swapped_source(p, h.ctx, kind))
+                .any(|src| affects(K::AilmentChance, src.ailment_ctx()))
+        {
             let mult = hands
                 .iter()
                 .filter(|h| p.can_inflict_ailment(h.ctx, kind, &h.hit))
