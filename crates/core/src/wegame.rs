@@ -328,14 +328,23 @@ impl<'a> WeGameImport<'a> {
         if name.is_empty() {
             return None;
         }
+        let effects = &self.pack.gem_effects;
         if !support && let Some((prefix, _)) = name.split_once(['：', ':']) {
-            match prefix {
-                "伙伴" => return matching("SummonBeastPlayer"),
-                "灵体" | "灵魂水晶" => return matching("SummonSpectrePlayer"),
-                _ => {}
+            let template = format!("{}：{{0}}", prefix.trim());
+            let mut ids = self
+                .localized_ids
+                .get(template.as_str())
+                .into_iter()
+                .flatten()
+                .filter_map(|k| effects.get(*k))
+                .filter(|id| self.pack.base_skill_effects.contains_key(*id))
+                .filter_map(|id| matching(id));
+            if let Some(id) = ids.next()
+                && ids.all(|other| other == id)
+            {
+                return Some(id);
             }
         }
-        let effects = &self.pack.gem_effects;
         let mut candidates: Vec<_> = self
             .localized_ids
             .get(name)

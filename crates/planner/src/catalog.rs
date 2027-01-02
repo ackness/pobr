@@ -517,7 +517,12 @@ pub fn skill_detail(
             base_mana_cost: row.base_mana_cost,
             cost_multiplier: row.cost_multiplier,
             reservation_multiplier: row.reservation_multiplier,
-            spirit_reservation: row.spirit_reservation,
+            // The unbound template is not the price of a captured monster.
+            spirit_reservation: if pack.base_skill_effects.contains_key(effect_id) {
+                0
+            } else {
+                row.spirit_reservation
+            },
             cast_time_ms: row.cast_time_ms,
             attack_time_ms: row.attack_time_ms,
             attack_speed_multiplier_pct: (100 + row.attack_speed_multiplier).max(0),

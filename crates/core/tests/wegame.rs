@@ -14,6 +14,26 @@ static DATA: LazyLock<Fixture> = LazyLock::new(|| {
 });
 
 #[test]
+fn transformed_gems_use_their_own_localized_template() {
+    let (pack, zh, dec) = &*DATA;
+    let share = serde_json::json!({"format":"wegame","version":1,"role":{"level":80},
+        "skills":[{"baseType":"伙伴：甲"},{"baseType":"灵体: 乙"},{"baseType":"灵魂水晶：丙"}]});
+    let doc = import_wegame_json(&share.to_string(), pack, Some(zh), dec).unwrap();
+    let groups = doc.build.reservation_groups.unwrap();
+    assert_eq!(
+        groups
+            .iter()
+            .map(|g| g.gems[0].skill_id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "SummonBeastPlayer",
+            "SummonSpectrePlayer",
+            "SoulCrystalPlayer"
+        ]
+    );
+}
+
+#[test]
 fn wegame_ascendancies_resolve_to_exportable_base_classes() {
     let (pack, zh, dec) = &*DATA;
     for (name, class) in [("Spirit Walker", "Huntress"), ("Assassin", "Shadow")] {

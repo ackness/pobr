@@ -168,6 +168,7 @@ impl BuildSpec {
                     skill_quality,
                     skill_corrupted,
                     linked_supports,
+                    active_minion,
                     ..
                 } => {
                     let main_links = group.main_supports(pack, main);
@@ -181,6 +182,11 @@ impl BuildSpec {
                         gem.level = skill_level.1;
                         gem.quality = *skill_quality;
                         gem.corrupted = *skill_corrupted;
+                        if pack.base_skill_effects.contains_key(&gem.skill_id) {
+                            gem.skill_minion = active_minion.as_ref().map(|m| m.0.clone());
+                            gem.skill_minion_skill = active_minion.as_ref().map(|m| m.2);
+                            gem.pob_minion_key = None;
+                        }
                     }
                     // linked_supports is the main actor's view. Preserve links
                     // that belong only to the meta owner or a sibling.

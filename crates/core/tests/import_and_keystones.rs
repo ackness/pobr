@@ -5139,6 +5139,104 @@ Implicits: 0</Item><Slot name="Amulet" itemId="1"/></Items>
 }
 
 #[test]
+fn bound_monster_reservations_follow_the_socket_and_round_the_pool_once() {
+    let data = imports();
+    let plague = "Metadata/Monsters/PlagueBringer/PlagueBringer";
+    let spider = "Metadata/Monsters/DemonSpiders/SpiderSabre";
+    let gem = |skill: &str, monster: &str, n: u16| {
+        format!(r#"<Gem skillId="{skill}" level="20" count="{n}" skillMinion="{monster}"/>"#)
+    };
+    let beast = gem("SummonBeastPlayer", plague, 1);
+    let second = gem("SummonBeastPlayer", spider, 1);
+    let ghost = gem_xml("GhostDancePlayer", 20);
+    let xml = |groups: &[&str]| build_xml(80, "Witch", &[EMPTY_TREE, &skill_set_xml(1, groups)]);
+    let price = |mut b: BuildSpec, pool: f64| {
+        add_stat(&mut b, "pool", "base_spirit", pool);
+        data.eval(b, &[Spirit]).spirit_budget.unwrap()
+    };
+    // Two independent percentages of 101. Rounding each would cost 43 + 29.
+    let (b, rt) = data.round_trip(&encode_pob_xml(&xml(&[&beast, &second, &ghost])));
+    let cost = price(b.clone(), 101.);
+    assert_eq!(cost, price(rt.build, 101.));
+    assert_eq!(cost.reserved, Some(102.));
+    assert_eq!(cost.remaining, Some(-1.));
+    assert_eq!(
+        cost.groups
+            .iter()
+            .filter_map(|g| g.percent)
+            .collect::<Vec<_>>(),
+        [42.3, 28.2]
+    );
+    assert_eq!(price(b.clone(), 200.).reserved, Some(171.));
+    let mut efficient = b;
+    add_stat(
+        &mut efficient,
+        "eff",
+        "reservation_efficiency_+%_of_companion_skills",
+        50.,
+    );
+    assert_eq!(price(efficient, 100.).reserved, Some(77.));
+    let quality = beast.replace("level=", r#"quality="20" level="#);
+    assert_eq!(
+        price(data.build(&xml(&[&quality])), 100.).groups[0].percent,
+        Some(38.45)
+    );
+
+    // The same monster on a different reservation owner uses a flat cost per instance.
+    let spectre = gem("SummonSpectrePlayer", plague, 2);
+    let mut flat = data.build(&xml(&[&spectre, &gem("SummonSpectrePlayer", spider, 1)]));
+    assert_eq!(price(flat.clone(), 100.).reserved, Some(214.));
+    add_stat(
+        &mut flat,
+        "eff",
+        "reservation_efficiency_+%_of_minion_skills",
+        50.,
+    );
+    assert_eq!(price(flat, 100.).reserved, Some(143.));
+    for missing in [
+        gem("SummonBeastPlayer", "Unknown", 1),
+        gem("SoulCrystalPlayer", plague, 1),
+        gem("SummonSpectrePlayer", "PlagueBringerE", 1),
+    ] {
+        let cost = price(data.build(&xml(&[&missing])), 200.);
+        assert_eq!(cost.reserved, None);
+        assert_eq!(cost.unknown_groups, ["grp_1"]);
+    }
+
+    let mut b = data.build(&xml(&[&beast]));
+    add_stat(&mut b, "pool", "base_spirit", 100.);
+    let session = data.session(b);
+    let patch = |monster: &str| BuildPatch::SetSkillGroup {
+        skill_level: level_20("SummonBeastPlayer"),
+        skill_parent: None,
+        trigger_group: None,
+        skill_quality: 0,
+        skill_corrupted: false,
+        skill_detached_from_meta: false,
+        skill_set_index: 0,
+        linked_supports: vec![],
+        linked_support_levels: vec![],
+        linked_group_actives: vec![],
+        linked_group_active_gems: vec![],
+        edit_active_group: true,
+        active_minion: Some((monster.into(), 20, 1)),
+        has_squire: false,
+    };
+    assert_eq!(
+        session
+            .eval_patched(&[patch(spider)], &[Spirit])
+            .spirit_budget
+            .unwrap()
+            .reserved,
+        Some(29.)
+    );
+    assert_eq!(
+        session.eval(&[Spirit]).spirit_budget.unwrap().reserved,
+        Some(43.)
+    );
+}
+
+#[test]
 fn spirit_budget_uses_native_costs_and_per_socket_gem_bonuses() {
     let data = imports();
     let counted = |id: &str, count| format!(r#"<Gem skillId="{id}" level="20" count="{count}"/>"#);

@@ -318,7 +318,8 @@ export interface SpiritBudget {
   total: number | null;
   reserved: number | null;
   remaining: number | null;
-  groups: Array<{ group_id: string; skill_id: string; count: number; spirit: number }>;
+  /** Fixed points and optional percent of the total pool. Percentages round together. */
+  groups: Array<{ group_id: string; skill_id: string; count: number; spirit: number; percent?: number }>;
   unknown_groups: string[];
 }
 

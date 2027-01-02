@@ -2681,10 +2681,12 @@ test("group changes use the resolved actor and never transfer it to an unrelated
   expect(applySkillGroupToBuild(selected, other, null).active_minion).toBeUndefined();
   await using app = createWorkbench();
   const ws = createBlankWorkspace("Companions");
-  Object.assign(ws.builds[0].stages[0], { build: selected, skillGroups: [wolf, other], activeSkillGroupId: wolf.id });
+  Object.assign(ws.builds[0].stages[0], { build: { ...selected, reservation_groups: [wolf, other] }, skillGroups: [wolf, other], activeSkillGroupId: wolf.id });
   window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(ws));
   const tabs = await app.render(null);
   await edit(tabs.a.setActiveMinion, [skillMinion, 20, 1]);
+  expect(tabs.a.build.reservation_groups?.[0].gems[0].skillMinionSkill).toBe(1);
+  expect(tabs.a.build.reservation_groups?.[1].gems[0].skillMinion).toBeUndefined();
   await edit(tabs.a.selectSkillGroup, other.id);
   expect(tabs.a.build.active_minion).toBeUndefined();
   await edit(tabs.a.selectSkillGroup, wolf.id);
@@ -2692,6 +2694,7 @@ test("group changes use the resolved actor and never transfer it to an unrelated
   expect(tabs.a.skillGroups[0].gems[0].pobMinionKey).toBe("WolfMinion");
   await edit(tabs.a.setActiveMinion, null);
   expect(tabs.a.skillGroups[0].gems[0].skillMinion).toBeUndefined();
+  expect(tabs.a.build.reservation_groups?.[0].gems[0].skillMinion).toBeUndefined();
 });
 
 test("multi-active support-granted groups delegate host selection to Core via linked_group_active_gems", () => {
@@ -3142,7 +3145,7 @@ test("SkillsPanel renders the active set budget from core and preserves unknown 
       spirit_budget: {
         status: known ? "over_budget" : "unknown", total: 70,
         reserved: known ? 80 : null, remaining: known ? -10 : null,
-        groups: [{ group_id: build.reservation_groups![0].id, skill_id: "Multi", count: 1, spirit: 80 }],
+        groups: [{ group_id: build.reservation_groups![0].id, skill_id: "Multi", count: 1, spirit: 10, percent: 100 }],
         unknown_groups: known ? [] : build.reservation_groups!.slice(1).map((g) => g.id),
       },
     }),
@@ -3154,6 +3157,7 @@ test("SkillsPanel renders the active set budget from core and preserves unknown 
   const section = () => app.query(`section[aria-label="${en["skills.spiritTitle"]}"]`)!;
   expect(section().textContent).toContain("80 / 70");
   expect(section().textContent).toContain("Over by 10");
+  expect(section().textContent).toContain("10 + 100%");
   expect(section().querySelector("progress")?.max).toBe(70);
   known = false;
   await edit(tabs.a.runEval);

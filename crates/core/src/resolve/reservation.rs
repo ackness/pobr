@@ -30,6 +30,7 @@ pub(crate) fn tags(types: &[String]) -> T {
 pub(crate) struct Reservation {
     pub tags: T,
     base: f64,
+    pub percent_bp: f64,
     extra: f64,
     paid: f64,
     pub count: u16,
@@ -44,6 +45,35 @@ impl Reservation {
         self.paid * cost(self.base + self.extra)
             + (f64::from(self.count) - self.paid) * cost(self.extra)
     }
+}
+
+// Only the monster on the reserving socket can price a transformed gem.
+fn monster_cost(
+    pack: &crate::GamePack,
+    owner: &crate::SkillStatSetRecord,
+    parent: &str,
+    monster: &str,
+    template: i32,
+) -> Option<(f64, f64)> {
+    let capture = pack.primary_skill_set(parent)?;
+    let variety = pack.monster_varieties.iter().find(|m| m.id == monster)?;
+    let xp = u128::from(variety.experience_mult?.get());
+    let companion = has_ci(&capture.skill_types, "Companion");
+    let undead = has_ci(&owner.skill_types, "CreatesUndeadMinion");
+    if has_ci(&owner.skill_types, "CreatesCompanion") {
+        // Each whole point of sqrt(100 * XP) costs 0.30% of total Spirit.
+        // Captured undead companions have no verified rate.
+        return (companion && !undead).then(|| (0., (100 * xp).isqrt() as f64 * 30.));
+    }
+    if companion || !undead || !has_ci(&owner.skill_types, "MultipleReservation") || template <= 0 {
+        return None;
+    }
+    // Floor template * (XP / 100)^(3/4) exactly at fourth-power boundaries.
+    let power = u128::try_from(template)
+        .ok()?
+        .checked_pow(4)?
+        .checked_mul(xp.pow(3))?;
+    Some(((power / 1_000_000).isqrt().isqrt() as f64, 0.))
 }
 
 impl ResolveCtx<'_> {
@@ -166,7 +196,7 @@ impl ResolveCtx<'_> {
             }
         }
         let row = bonus.record(pack, id, 0, level)?;
-        let base = if row.spirit_reservation == 0 {
+        let mut base = if row.spirit_reservation == 0 {
             set.constant("base_spirit_reservation")
         } else {
             f64::from(row.spirit_reservation)
@@ -179,16 +209,6 @@ impl ResolveCtx<'_> {
         } else {
             1
         };
-        // The pack lacks the bound monster's reservation. A template value
-        // or a missing level cost cannot establish a captured creature's cost.
-        if count > 0
-            && matches!(
-                id,
-                "SummonBeastPlayer" | "SoulCrystalPlayer" | "SummonSpectrePlayer"
-            )
-        {
-            return None;
-        }
         let free = if group.is_some() {
             set.constant("first_X_minions_have_0_base_spirit_reservation")
         } else {
@@ -199,6 +219,24 @@ impl ResolveCtx<'_> {
         } else {
             (f64::from(count) - free).max(0.)
         };
+        let mut percent_bp = 0.;
+        if paid > 0. && has_ci(&set.skill_types, "CreatesMinion") {
+            if let Some(parent) = pack.base_skill_effects.get(id) {
+                let monster = group?.enabled(false).next()?.skill_minion.as_deref()?;
+                (base, percent_bp) =
+                    monster_cost(pack, set, parent, monster, row.spirit_reservation)?;
+                if percent_bp > 0. && convert > 0. {
+                    return None;
+                }
+            } else if pack.base_skill_effects.is_empty()
+                && set.uncraftable_gem
+                && has_ci(&set.skill_types, "Triggerable")
+                && has_ci(&set.implicit_stats, "is_resummoning_minion")
+            {
+                // Older packs lack capture links. Do not price these gems from placeholders.
+                return None;
+            }
+        }
         let spirit = added_spirit * f64::from(count) + base * paid;
         let efficiency = set
             .quality(i64::from(bonus.quality(quality)))
@@ -213,6 +251,7 @@ impl ResolveCtx<'_> {
         (spirit >= 0. && mult.is_finite()).then(|| Reservation {
             tags: tags(&set.skill_types) | resource,
             base: base * scale * mult,
+            percent_bp: percent_bp * paid * mult,
             extra: added_spirit * scale * mult,
             paid,
             count,

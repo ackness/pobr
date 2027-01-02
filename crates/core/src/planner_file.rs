@@ -124,9 +124,21 @@ fn alternate_gem_id(id: &str) -> String {
 
 const HINT_SEPARATOR: &str = "\nPoBR: ";
 
-fn gem_hint(text: &str) -> Option<(u16, u16, Option<u16>)> {
+#[derive(Default)]
+struct GemHint<'a> {
+    level: u16,
+    quality: u16,
+    count: Option<u16>,
+    monster: Option<&'a str>,
+}
+
+fn gem_hint(text: &str) -> Option<GemHint<'_>> {
     let hint = text.rsplit_once(HINT_SEPARATOR).map_or(text, |(_, h)| h);
     let s = hint.strip_prefix("Level ")?;
+    let (s, monster) = match s.split_once(", Monster ") {
+        Some((s, value)) => (s, Some(value)),
+        None => (s, None),
+    };
     let (s, count) = match s.split_once(", Count ") {
         Some((s, value)) => (s, Some(value.parse().ok()?)),
         None => (s, None),
@@ -135,7 +147,12 @@ fn gem_hint(text: &str) -> Option<(u16, u16, Option<u16>)> {
         Some((l, q)) => (l, q.strip_suffix("% Quality")?.parse().ok()?),
         None => (s, 0),
     };
-    Some((level.parse().ok().filter(|l| *l > 0)?, q, count))
+    Some(GemHint {
+        level: level.parse().ok().filter(|l| *l > 0)?,
+        quality: q,
+        count,
+        monster,
+    })
 }
 
 fn multiple_reservation(pack: &GamePack, id: &str) -> bool {
@@ -221,14 +238,25 @@ pub fn import_planner_file(
         pack.primary_skill_set(sid)
             .is_some_and(|s| s.is_support == support)
             .ok_or("invalid planner support or active gem")?;
-        let (l, q, count) = d
+        let hint = d
             .additional_text
             .as_deref()
             .and_then(gem_hint)
-            .unwrap_or((1, 0, None));
-        let mut g = Gem::new(sid, l, q, support);
+            .unwrap_or(GemHint {
+                level: 1,
+                ..Default::default()
+            });
+        let mut g = Gem::new(sid, hint.level, hint.quality, support);
         if multiple_reservation(pack, sid) {
-            g.count = count;
+            g.count = hint.count;
+        }
+        if pack.base_skill_effects.contains_key(sid)
+            && let Some(id) = hint.monster
+        {
+            if !pack.monster_varieties.iter().any(|m| m.id == id) {
+                return Err("unknown bound monster in planner gem".into());
+            }
+            g.skill_minion = Some(id.to_owned());
         }
         g.gem_id = Some(id.clone());
         g.resolve(pack);
@@ -309,13 +337,20 @@ fn gem_entry(pack: &GamePack, g: &Gem, previous: &mut BTreeMap<String, Detail>) 
     if let Some(n) = count {
         hint.push_str(&format!(", Count {n}"));
     }
+    let monster = g
+        .skill_minion
+        .as_deref()
+        .filter(|_| pack.base_skill_effects.contains_key(&g.skill_id));
+    if let Some(id) = monster {
+        hint.push_str(&format!(", Monster {id}"));
+    }
     let text = d.additional_text.as_deref().unwrap_or_default();
     if text.is_empty() || gem_hint(text).is_some() {
         if let Some((note, _)) = text.rsplit_once(HINT_SEPARATOR) {
             hint = format!("{note}{HINT_SEPARATOR}{hint}");
         }
         d.additional_text = Some(hint);
-    } else if count.is_some() {
+    } else if count.is_some() || monster.is_some() {
         d.additional_text = Some(format!("{text}{HINT_SEPARATOR}{hint}"));
     }
     d

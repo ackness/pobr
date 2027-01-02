@@ -334,19 +334,23 @@ export function useBuildEdits(
       setActiveMinion: (minion: [string, number, number] | null) => {
         updateStage((stage) => {
           const build = { ...stage.build, active_minion: minion };
-          const skillGroups = stage.skillGroups?.map((group) => {
-            if (group.id !== stage.activeSkillGroupId) return group;
-            const selected = enabledActiveGem(group, catalog);
-            if (!selected || selected.skillId !== build.skill_level?.[0]) return group;
-            const owner = selected.sourceGem ?? selected;
-            const gems = group.gems.map((gem) => gem !== owner ? gem : {
+          const group = stage.skillGroups?.find((g) => g.id === stage.activeSkillGroupId);
+          const selected = group && enabledActiveGem(group, catalog);
+          if (!group || !selected || selected.skillId !== build.skill_level?.[0]) return { ...stage, build };
+          const owner = selected.sourceGem ?? selected;
+          const index = group.gems.indexOf(owner);
+          const sync = (groups: typeof stage.skillGroups) => groups?.map((row) => {
+            if (row.id !== group.id || row.gems[index]?.skillId !== owner.skillId) return row;
+            const gems = row.gems.map((gem, i) => i !== index ? gem : {
               ...gem,
               skillMinion: minion?.[0],
               skillMinionSkill: minion?.[2],
               pobMinionKey: minion && gem.skillMinion === minion[0] ? gem.pobMinionKey : undefined,
             });
-            return { ...group, gems };
+            return { ...row, gems };
           });
+          const skillGroups = sync(stage.skillGroups);
+          build.reservation_groups = sync(build.reservation_groups);
           return { ...stage, build, skillGroups };
         });
       },

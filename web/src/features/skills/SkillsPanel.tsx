@@ -391,11 +391,14 @@ export function SkillsPanel() {
             <div className="flex flex-wrap items-center gap-1.5">
               {[...budget.groups, ...budget.unknown_groups.map((group_id) => ({
                 group_id, skill_id: skillGroups.find((g) => g.id === group_id)?.gems
-                  .find((gem) => gem.enabled && !gem.isSupport)?.skillId, spirit: null,
+                  .find((gem) => gem.enabled && !gem.isSupport)?.skillId, spirit: null, percent: undefined,
               }))].map((item) => {
+                const cost = item.percent == null
+                  ? item.spirit ?? "—"
+                  : [item.spirit || null, item.percent + "%"].filter(Boolean).join(" + ");
                 const label = item.skill_id ? localizeSkill(item.skill_id) : item.group_id;
                 if (!skillGroups.some((g) => g.id === item.group_id)) {
-                  return <span key={item.group_id}>{label} · {item.spirit ?? "—"}</span>;
+                  return <span key={item.group_id}>{label} · {cost}</span>;
                 }
                 const active = inspected?.id === item.group_id;
                 return (
@@ -411,7 +414,7 @@ export function SkillsPanel() {
                     )}
                   >
                     <span className="truncate max-w-[12rem]">{label}</span>
-                    <span className="font-mono text-muted">· {item.spirit ?? "—"}</span>
+                    <span className="font-mono text-muted">· {cost}</span>
                   </button>
                 );
               })}

@@ -446,6 +446,30 @@ fn planner_preserves_multiple_reservation_counts() {
         let gem = &after.imported.build.reservation_groups.unwrap()[0].gems[0];
         assert_eq!((gem.level, gem.count), (20, count));
     }
+    let monster = "Metadata/Monsters/PlagueBringer/PlagueBringer";
+    let bound = source
+        .replace("SkillGemSkeletalSniper", "SkillGemSummonSpectre")
+        .replace(
+            "0% Quality",
+            &format!("0% Quality, Count 2, Monster {monster}"),
+        );
+    let first = import_planner_file(&bound, &pack, None).unwrap();
+    let out = export_planner_file(
+        BuildDocument {
+            build: first.imported.build,
+            meta: first.meta,
+        },
+        &pack,
+        None,
+    )
+    .unwrap();
+    let after = import_planner_file(&out.json, &pack, None).unwrap();
+    let gem = &after.imported.build.reservation_groups.unwrap()[0].gems[0];
+    assert_eq!(
+        (gem.count, gem.skill_minion.as_deref()),
+        (Some(2), Some(monster))
+    );
+    assert!(import_planner_file(&bound.replace(monster, "unknown"), &pack, None).is_err());
     let note = source.replace("Level 20, 0% Quality", "Keep this note");
     let mut first = import_planner_file(&note, &pack, None).unwrap();
     let gem = &mut first.imported.build.reservation_groups.as_mut().unwrap()[0].gems[0];

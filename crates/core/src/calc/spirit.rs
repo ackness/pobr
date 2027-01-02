@@ -15,7 +15,10 @@ pub enum SpiritStatus {
 pub struct SpiritCost {
     pub group_id: String,
     pub skill_id: String,
+    /// Fixed points only. All percentage shares draw on the same pool.
     pub spirit: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<f64>,
     pub count: u16,
 }
 
@@ -46,6 +49,7 @@ impl ModView<'_> {
         let mut groups = Vec::new();
         let mut unknown_groups = Vec::new();
         let mut sum = 0.;
+        let mut basis_points = 0.;
         for group in inputs {
             let Some((r, factor)) = group
                 .reservation
@@ -59,14 +63,17 @@ impl ModView<'_> {
                 continue;
             }
             let spirit = r.whole_units(factor);
-            if !spirit.is_finite() {
+            let bp = (r.percent_bp * factor).round();
+            if !spirit.is_finite() || !bp.is_finite() {
                 unknown_groups.push(group.id.clone());
-            } else if spirit > 0. {
+            } else if spirit > 0. || bp > 0. {
                 sum += spirit;
+                basis_points += bp;
                 groups.push(SpiritCost {
                     group_id: group.id.clone(),
                     skill_id: group.skill.clone(),
                     spirit,
+                    percent: (bp > 0.).then_some(bp / 100.),
                     count: r.count,
                 });
             }
@@ -76,7 +83,16 @@ impl ModView<'_> {
                 .total_cmp(&a.spirit)
                 .then(a.group_id.cmp(&b.group_id))
         });
-        let reserved = (unknown_groups.is_empty() && sum.is_finite()).then_some(sum);
+        // Round the combined percentage once. A missing pool prevents
+        // evaluating this part, but never hides a known percentage.
+        let percentage_cost = if basis_points == 0. {
+            Some(0.)
+        } else {
+            total.map(|pool| (pool * basis_points / 10_000.).ceil())
+        };
+        let reserved = percentage_cost
+            .map(|cost| cost + sum)
+            .filter(|cost| unknown_groups.is_empty() && cost.is_finite());
         let remaining = total.zip(reserved).map(|(pool, cost)| pool - cost);
         let status = match remaining {
             Some(v) if v < 0. => SpiritStatus::OverBudget,
