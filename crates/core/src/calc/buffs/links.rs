@@ -3,6 +3,7 @@ use super::{
     CompanionPack, LocalBonuses, SLOW, can_cast, has_ci, skill_elem_mask, skill_types_to_mask,
 };
 use crate::calc::mod_store::ModEntry;
+use crate::resolve::gems::has_any_cost;
 use crate::{
     AggMode as M, BindingRegistry, EffectOp, FlagId as F, GamePack, ModKey as K, ModTag,
     SkillStatSetRecord, StatSlot, TagMask, TargetSel as T, ValueExpr,
@@ -117,11 +118,30 @@ impl SupportBindings {
         if !self.bound() {
             return false;
         }
-        if !damaging && local.bind_companion_inert(slot, set, registry, pack) {
+        let Some(ops) = registry
+            .single_ops(&slot.stat_id)
+            .filter(|ops| !ops.is_empty())
+        else {
+            return false;
+        };
+        if !damaging && local.inert_without_hit(set, pack, slot.value, &ops) {
+            local.count += 1;
             return true;
         }
-        let hit_only = self.hit && !self.direct && !self.cost;
-        local.bind_zero_cost_companion_inert(slot, set, registry, pack, hit_only.then_some(source))
+        // Free triggers and reservations can ignore cost and efficiency modifiers.
+        // Mana conversion and extra costs still require an actual payer.
+        let has = |ty| has_ci(&set.skill_types, ty);
+        let fixed_cost =
+            has("Triggered") && has("InbuiltTrigger") || has("Persistent") && has("HasReservation");
+        if !fixed_cost || has_any_cost(pack, set) || !ops.iter().all(is_cost_adjustment) {
+            return false;
+        }
+        if self.hit && !self.direct && !self.cost {
+            local.hit_links.push((source.into(), slot.clone(), false));
+        } else {
+            local.count += 1;
+        }
+        true
     }
 }
 
@@ -134,15 +154,27 @@ fn has_distance_ramp(ops: &[EffectOp]) -> bool {
     })
 }
 
-fn is_cost_mod(op: &EffectOp) -> bool {
+fn is_cost_adjustment(op: &EffectOp) -> bool {
     matches!(
         op,
         EffectOp::Mod {
             target: T::SupportedSkill | T::Player,
-            key: K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife,
+            key: K::Cost | K::CostEfficiency,
             ..
         }
     )
+}
+
+fn is_cost_mod(op: &EffectOp) -> bool {
+    is_cost_adjustment(op)
+        || matches!(
+            op,
+            EffectOp::Mod {
+                target: T::SupportedSkill | T::Player,
+                key: K::ExtraCost | K::ManaCostToLife,
+                ..
+            }
+        )
 }
 
 pub(super) fn is_ignited_ground_set(set: &SkillStatSetRecord) -> bool {
@@ -470,18 +502,21 @@ impl LocalBonuses {
         if self.charged_mark.is_none() {
             return false;
         }
+        let Some(ops) = registry.single_ops(&slot.stat_id) else {
+            return false;
+        };
         let is_charged_exposure = matches!(
-            registry.single_ops(&slot.stat_id).as_deref(),
-            Some([EffectOp::Mod {
+            ops.as_ref(),
+            [EffectOp::Mod {
                 key: K::ExposureDuration,
                 req: TagMask::SHOCK,
                 ..
             } | EffectOp::Mod {
                 key: K::ExposureEffect,
                 ..
-            }])
+            }]
         );
-        is_charged_exposure && self.bind_registered(slot, set, registry, pack, Some(link))
+        is_charged_exposure && self.bind_registered(slot, set, &ops, pack, Some(link))
     }
 
     pub fn bind_charged_mark_shock_inert(&mut self, slot: &StatSlot) -> bool {
@@ -491,19 +526,13 @@ impl LocalBonuses {
         ok
     }
 
-    fn bind_companion_inert(
-        &mut self,
-        slot: &StatSlot,
+    fn inert_without_hit(
+        &self,
         set: &SkillStatSetRecord,
-        registry: &BindingRegistry,
         pack: &GamePack,
+        value: f64,
+        ops: &[EffectOp],
     ) -> bool {
-        let Some(ops) = registry.single_ops(&slot.stat_id) else {
-            return false;
-        };
-        if ops.is_empty() {
-            return false;
-        }
         let has = |ty: &str| has_ci(&set.skill_types, ty);
         let no_dmg = crate::resolve::is_strictly_non_damaging_set(set);
         let no_duration = !has("Duration")
@@ -523,7 +552,7 @@ impl LocalBonuses {
                 let base = crate::resolve::base_values(Some(set), lv);
                 crate::resolve::instance_limit(&["Limit".into()], base).is_none()
             };
-        let inert = ops.iter().all(|op| match op {
+        ops.iter().all(|op| match op {
             EffectOp::Mod {
                 target: T::SupportedSkill | T::Player,
                 key,
@@ -535,75 +564,22 @@ impl LocalBonuses {
                 (K::SkillDuration, M::Inc | M::More) => no_duration && *req == TagMask::NONE,
                 (K::AreaOfEffect, M::Inc | M::More) => fixed_area,
                 (K::ExtraLimit, M::Base) => {
-                    fixed_storm && *req == TagMask::STORM && slot.value.fract() == 0.
+                    fixed_storm && *req == TagMask::STORM && value.fract() == 0.
                 }
                 _ => false,
             },
             _ => false,
-        });
-        self.count += usize::from(inert);
-        inert
+        })
     }
 
     pub fn is_cost_only_slots(registry: &BindingRegistry, slots: &[StatSlot]) -> bool {
-        let mut any = false;
-        for slot in slots {
-            if slot.value == 0.0 {
-                continue;
-            }
-            let Some(ops) = registry.single_ops(&slot.stat_id) else {
-                return false;
-            };
-            if ops.is_empty() || !ops.iter().all(is_cost_mod) {
-                return false;
-            }
-            any = true;
-        }
-        any
-    }
-
-    fn bind_zero_cost_companion_inert(
-        &mut self,
-        slot: &StatSlot,
-        set: &SkillStatSetRecord,
-        registry: &BindingRegistry,
-        pack: &GamePack,
-        hit_link: Option<&str>,
-    ) -> bool {
-        let zero_cost_kind = (has_ci(&set.skill_types, "Triggered")
-            && has_ci(&set.skill_types, "InbuiltTrigger"))
-            || (has_ci(&set.skill_types, "Persistent")
-                && has_ci(&set.skill_types, "HasReservation"));
-        if !zero_cost_kind
-            || pack
-                .skill_level_slice(&set.effect_id, 0)
-                .iter()
-                .any(crate::SkillLevelRecord::has_cost)
-        {
-            return false;
-        }
-        let Some(ops) = registry.single_ops(&slot.stat_id) else {
-            return false;
-        };
-        let inert = !ops.is_empty()
-            && ops.iter().all(|op| {
-                matches!(
-                    op,
-                    EffectOp::Mod {
-                        target: T::SupportedSkill | T::Player,
-                        key: K::Cost | K::CostEfficiency,
-                        ..
-                    }
-                )
-            });
-        if inert {
-            if let Some(source) = hit_link {
-                self.hit_links.push((source.into(), slot.clone(), false));
-            } else {
-                self.count += 1;
-            }
-        }
-        inert
+        let mut rolls = slots.iter().filter(|s| s.value != 0.).peekable();
+        rolls.peek().is_some()
+            && rolls.all(|s| {
+                registry
+                    .single_ops(&s.stat_id)
+                    .is_some_and(|ops| !ops.is_empty() && ops.iter().all(is_cost_mod))
+            })
     }
 
     pub fn bind(
@@ -642,7 +618,11 @@ impl LocalBonuses {
                 self.shared = true;
                 return false;
             }
-            _ => return self.bind_registered(slot, set, registry, pack, link),
+            _ => {
+                return registry
+                    .single_ops(id)
+                    .is_some_and(|ops| self.bind_registered(slot, set, &ops, pack, link));
+            }
         }
         self.count += 1;
         true
@@ -652,20 +632,17 @@ impl LocalBonuses {
         &mut self,
         slot: &StatSlot,
         set: &SkillStatSetRecord,
-        registry: &BindingRegistry,
+        ops: &[EffectOp],
         pack: &GamePack,
         link: Option<(&str, bool)>,
     ) -> bool {
-        let Some(ops) = registry.single_ops(&slot.stat_id) else {
-            return false;
-        };
-        if matches!(ops.as_ref(), [EffectOp::NoCombatEffect]) {
+        if matches!(ops, [EffectOp::NoCombatEffect]) {
             self.cosmetic += 1;
             return true;
         }
         let distance = link.is_some_and(|(_, known)| known);
-        let has_ramp = has_distance_ramp(&ops);
-        if !self.bind_ops(set, pack, &ops, slot.value, distance, false) {
+        let has_ramp = has_distance_ramp(ops);
+        if !self.bind_ops(set, pack, ops, slot.value, distance, false) {
             // A support roll is covered only when its owner has a real hit source.
             // Defer missing enemy_distance checks on DistanceRamp hit links until settle_hits
             // so non-settling skills still fail closed as unmodeled_buff_support.
@@ -673,7 +650,7 @@ impl LocalBonuses {
                 return false;
             };
             if !has_ci(&set.skill_types, "Hit")
-                || !self.bind_ops(set, pack, &ops, slot.value, distance || has_ramp, true)
+                || !self.bind_ops(set, pack, ops, slot.value, distance || has_ramp, true)
             {
                 return false;
             }
@@ -682,7 +659,7 @@ impl LocalBonuses {
             return true;
         }
         if let Some((source, _)) = link
-            && self.record_deferred_link(source, slot, set, pack, &ops)
+            && self.record_deferred_link(source, slot, set, pack, ops)
         {
             return true;
         }
@@ -710,13 +687,7 @@ impl LocalBonuses {
                 .push((*req, source.into(), slot.clone()));
             return true;
         }
-        let is_cost = ops.iter().all(is_cost_mod);
-        if is_cost
-            && !pack
-                .skill_level_slice(&set.effect_id, 0)
-                .iter()
-                .any(crate::SkillLevelRecord::has_cost)
-        {
+        if ops.iter().all(is_cost_mod) && !has_any_cost(pack, set) {
             self.cost_links.push((source.into(), slot.clone(), false));
             return true;
         }
@@ -1018,20 +989,9 @@ fn local_mod_player(
     let ctx = skill_types_to_mask(&set.skill_types) | skill_elem_mask(&set.skill_types);
     let allowed = match (key, mode) {
         (K::Cost | K::CostEfficiency | K::ExtraCost | K::ManaCostToLife, _) => {
-            manual
-                && (pack
-                    .skill_level_slice(&set.effect_id, 0)
-                    .iter()
-                    .any(crate::SkillLevelRecord::has_cost)
-                    || !has("Persistent") && !has("HasReservation") && !has("Triggered"))
+            manual && (has_any_cost(pack, set) || super::has_manual_use(set))
         }
-        (K::OnUseResourceLoss, M::Base) => {
-            manual
-                && !has("Persistent")
-                && !has("HasReservation")
-                && !has("Triggered")
-                && value > 0.
-        }
+        (K::OnUseResourceLoss, M::Base) => manual && super::has_manual_use(set) && value > 0.,
         (K::RearmChance, M::Base) => (has("Hazard") || has("Trap") || has("Grenade")) && value > 0.,
         (K::DetonationTime, M::Base | M::Inc | M::More) => {
             has("DetonatesAfterTime")

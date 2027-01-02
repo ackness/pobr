@@ -26,6 +26,12 @@ fn variable_attack_time(set: &SkillStatSetRecord) -> bool {
         .any(|ty| has_ci(&set.skill_types, ty))
 }
 
+fn has_manual_use(set: &SkillStatSetRecord) -> bool {
+    !["Persistent", "HasReservation", "Triggered"]
+        .iter()
+        .any(|ty| has_ci(&set.skill_types, ty))
+}
+
 fn can_cast(set: &SkillStatSetRecord) -> bool {
     (has_ci(&set.skill_types, "Spell") || set.empowering_cry() || set.supported_mark())
         && ![
@@ -315,10 +321,7 @@ impl BuffInput {
                 .remove("demon_transformation_cooldown_does_not_tick")
                 .is_some();
         let manual = local.aura_curse.is_none();
-        let manual_use = manual
-            && !has_ci(&set.skill_types, "Persistent")
-            && !has_ci(&set.skill_types, "HasReservation")
-            && !has_ci(&set.skill_types, "Triggered");
+        let manual_use = manual && has_manual_use(set);
         let can_pay_cost = manual && (level.has_cost() || manual_use);
         let costs = can_pay_cost.then(|| {
             let mut costs = super::SkillCosts::from(level);

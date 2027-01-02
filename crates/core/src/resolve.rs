@@ -2312,8 +2312,7 @@ impl<'a> ResolveCtx<'a> {
             .detect_charged_mark(buff, &sets, &eligible, pack)
             .map_or_default(|cm| eval_actor_rpn(&cm.skill_types, &sets, false).0);
         let has_martial = self.out.weapons.iter().any(|w| {
-            crate::calc::weapon_context(self.out, w.slot)
-                .matches(TagMask::MARTIAL_WEAPON, TagMask::NONE)
+            crate::calc::weapon_context(self.out, w.slot).contains(TagMask::MARTIAL_WEAPON)
         });
         let can_hit = |s: &crate::SkillStatSetRecord| {
             has_ci(&s.skill_types, "Hit")
@@ -2323,16 +2322,11 @@ impl<'a> ResolveCtx<'a> {
                     || has_ci(&s.skill_types, "NonWeaponAttack")
                     || has_martial)
         };
-        let has_any_cost = |s: &crate::SkillStatSetRecord| {
-            pack.skill_level_slice(&s.effect_id, 0)
-                .iter()
-                .any(crate::SkillLevelRecord::has_cost)
-        };
         let parent_mark_cost_only = granted_mark
             && has_ci(&buff.skill_types, "Triggered")
             && has_ci(&buff.skill_types, "InbuiltTrigger")
-            && !has_any_cost(buff)
-            && has_any_cost(owner);
+            && !gems::has_any_cost(pack, buff)
+            && gems::has_any_cost(pack, owner);
         for (i, (set, mut slots, eligible, child_ok)) in links.into_iter().enumerate() {
             let sup = set.effect_id.as_str();
             let instance = format!("buff_support:{bf}:{sup}");
@@ -2386,7 +2380,7 @@ impl<'a> ResolveCtx<'a> {
                         if has_ci(&set.allowed_skill_types, "Hit") {
                             can_hit(s)
                         } else {
-                            sup != "SupportArcaneSurgePlayer" || has_any_cost(s)
+                            sup != "SupportArcaneSurgePlayer" || gems::has_any_cost(pack, s)
                         }
                     })
             };

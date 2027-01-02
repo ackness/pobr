@@ -21,6 +21,13 @@ fn named_skill<'a>(pack: &'a GamePack, packet: &SourcePacket) -> Option<&'a str>
     pack.gem_effects.get(id).map(String::as_str)
 }
 
+/// A companion cost can be inert only if the entire primary progression has no cost.
+pub(crate) fn has_any_cost(pack: &GamePack, set: &Skill) -> bool {
+    pack.skill_level_slice(&set.effect_id, 0)
+        .iter()
+        .any(SkillLevelRecord::has_cost)
+}
+
 pub(super) fn parts<'a>(pack: &'a GamePack, owner: &'a Skill) -> impl Iterator<Item = &'a Skill> {
     (1..=u8::MAX).map_while(|i| pack.skill_set(&owner.effect_id, i))
 }
