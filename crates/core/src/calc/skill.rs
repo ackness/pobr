@@ -757,13 +757,8 @@ impl ModView<'_> {
                 );
             }
         }
-        if let Some(poise) = self
-            .entries(K::ImmobiliseThreshold, T::NONE)
-            .filter_map(|e| self.entry_value(e))
-            .filter(|&v| v > 0. && v <= 100.)
-            .reduce(f64::min)
-            && poise < 100.
-        {
+        let poise = self.immobilise_threshold();
+        if poise < 100. {
             row.insert("immobilise_buildup_threshold_pct".into(), poise);
         }
         let stealth_darkness = self.base(K::StealthDarknessGain, ctx);

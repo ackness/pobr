@@ -1,6 +1,8 @@
 //! Stage 5: per-hit Ignite, Bleed, Poison, Shock, Wither, and skill DoT calculations
 //! using the orthogonal `ModStore`.
 
+mod on_hit;
+
 use std::collections::BTreeMap;
 
 use super::hit::Roll;
@@ -155,11 +157,7 @@ impl ModView<'_> {
         let poise = if self.target == TargetSel::Player
             && matches!(kind, T::FREEZE | T::PIN | T::STUN | T::ELECTROCUTE)
         {
-            self.entries(K::ImmobiliseThreshold, T::NONE)
-                .filter_map(|e| self.entry_value(e))
-                .filter(|&v| v > 0. && v <= 100.)
-                .reduce(f64::min)
-                .unwrap_or(100.)
+            self.immobilise_threshold()
         } else {
             100.
         };
@@ -887,9 +885,9 @@ fn settle_shock(acx: &AilmentCtx<'_>, shk_ctx: TagMask) -> (f64, f64, f64) {
     let c = &acx.snap.constants;
     let shock = acx.effect_pair(shk_ctx);
     let mut shock_terms = acx.chance_terms(shk_ctx);
-    if acx.snap.drenched_shock > 0. {
-        shock_terms.2 *= 1. + acx.snap.drenched_shock / 100.;
-    }
+    shock_terms.2 = acx
+        .p
+        .scale_ailment_chance(TagMask::SHOCK, shk_ctx, shock_terms.2);
     let cannot_shock = acx.blocked(shk_ctx);
     // Against monsters, chill and shock last 8s. The shorter player durations apply to us.
     let shock_duration = acx.duration(TagMask::SHOCK, c.base_shock_duration);
@@ -922,91 +920,6 @@ fn settle_shock(acx: &AilmentCtx<'_>, shk_ctx: TagMask) -> (f64, f64, f64) {
     (shk_eff, shk_ch, shock_duration)
 }
 
-pub(super) fn hit_wither(
-    p: ModView<'_>,
-    ctx: TagMask,
-    dealt: &super::hit::DamageTaken,
-    threshold: Option<f64>,
-    flat_wither: f64,
-    thresh_pct: f64,
-    surpassing: bool,
-) -> (f64, f64) {
-    let on_hit_pct = p.base(ModKey::OnHitChance, ctx | TagMask::WITHER).max(0.);
-    let (mut h_ch, mut h_exp) = (0., 0.);
-    for r in dealt.rolls() {
-        let chaos_hit = r.hit[DamageType::Chaos.idx()];
-        let from_thresh = threshold
-            .filter(|&t| t > 0. && chaos_hit > 0.)
-            .map_or(0., |t| chaos_hit / t * thresh_pct);
-        let raw = (on_hit_pct + from_thresh) / 100.;
-        let prob = if flat_wither >= 1. {
-            1.
-        } else {
-            raw.clamp(0., 1.)
-        };
-        let stacks = flat_wither + if surpassing { raw } else { raw.clamp(0., 1.) };
-        h_ch += r.weight * prob;
-        h_exp += r.weight * stacks;
-    }
-    (h_ch, h_exp)
-}
-
-fn hand_wither(
-    acx: &AilmentCtx<'_>,
-    h: &HandHit,
-    flat_wither: f64,
-    thresh_pct: f64,
-    surpassing: bool,
-) -> (f64, f64) {
-    hit_wither(
-        acx.p,
-        h.ctx,
-        &h.hit.dealt,
-        acx.threshold,
-        flat_wither,
-        thresh_pct,
-        surpassing,
-    )
-}
-
-fn settle_wither(acx: &AilmentCtx<'_>, report: &mut BTreeMap<String, f64>) {
-    let wither_ctx = acx.skill_ctx | TagMask::WITHER;
-    let wither_never_expires = acx.p.flag(FlagId::WitherNeverExpires, wither_ctx);
-    let (_, _, _, wither_base_ov, ..) = acx.p.agg(ModKey::BuffDuration, wither_ctx);
-    let wither_dur = wither_base_ov.unwrap_or(4.)
-        * acx.p.mult(ModKey::BuffDuration, wither_ctx)
-        * acx.snap.debuff_duration;
-    if !acx.build.can_hit() || acx.hits.hands.is_empty() {
-        if wither_never_expires {
-            report.insert("wither_infinite_duration".into(), 1.);
-        }
-        return;
-    }
-    let flat_wither = acx.p.base(ModKey::WitherStacksOnHit, acx.skill_ctx).max(0.);
-    let thresh_pct = acx
-        .p
-        .base(ModKey::WitherThresholdChance, acx.skill_ctx)
-        .max(0.);
-    let surpassing = acx.p.flag(FlagId::SurpassingWither, acx.skill_ctx);
-    let (ch_sum, exp_sum) = acx.hits.hands.iter().fold((0., 0.), |(cs, es), h| {
-        let (hc, he) = hand_wither(acx, h, flat_wither, thresh_pct, surpassing);
-        (cs + hc, es + he)
-    });
-    let n_hands = acx.hits.hands.len() as f64;
-    let (wither_ch, wither_exp) = (ch_sum / n_hands, exp_sum / n_hands);
-    if wither_ch > 0. {
-        report.insert("wither_on_hit_pct".into(), 100. * wither_ch);
-    }
-    if wither_exp > 0. {
-        report.insert("expected_wither_per_hit".into(), wither_exp);
-    }
-    if wither_never_expires {
-        report.insert("wither_infinite_duration".into(), 1.);
-    } else if wither_exp > 0. || wither_base_ov.is_some() {
-        report.insert("wither_duration_seconds".into(), wither_dur);
-    }
-}
-
 struct IgniteOutcome {
     application: (DamageType, f64, f64),
     dps: f64,
@@ -1026,13 +939,9 @@ fn settle_ignite(
     let ign_m = ignite[0];
     let ign_f = acx.faster(ign_ctx);
     let mut ignite_terms = acx.chance_terms(ign_ctx);
-    if acx.p.flag(FlagId::DoubleFlammability, ign_ctx) {
-        ignite_terms.2 *= 2.;
-    }
-    if acx.snap.has_cond(crate::ConditionKey::EnemyCoveredInAsh) {
-        // BuffDefinitions::cover_in_ash grants only flammability_magnitude_+%_inflicted_on_self = 100 (no fire damage taken in PoE2 1.0).
-        ignite_terms.2 *= 2.;
-    }
+    ignite_terms.2 = acx
+        .p
+        .scale_ailment_chance(TagMask::IGNITE, ign_ctx, ignite_terms.2);
     let ignite_dt = if acx.flag(FlagId::IgniteDealsChaos) {
         DamageType::Chaos
     } else {
@@ -1261,7 +1170,17 @@ pub(super) fn compute_ailments_dot(
     let poison = settle_poison(&acx, psn_ctx, bp, report);
     let (shock_effect, shock_chance, shock_duration) = settle_shock(&acx, shk_ctx);
     let freeze_duration = acx.duration(TagMask::FREEZE, snap.constants.freeze_duration);
-    settle_wither(&acx, report);
+    let hands = if build.can_hit() {
+        hits.hands.as_slice()
+    } else {
+        &[]
+    };
+    acx.p.report_wither(
+        acx.skill_ctx,
+        acx.threshold,
+        hands.iter().map(|h| (h.ctx, &h.hit.dealt)),
+        report,
+    );
     let ignite = settle_ignite(&acx, ign_ctx, report);
     let skill_dot_dps = if build.proxy_skill() {
         0.

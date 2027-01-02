@@ -2507,10 +2507,7 @@ pub(super) fn main_skill_can_ignite(
     let check = |hand: &SettledWeapon, hand_ctx: TagMask| {
         let damage = build.hit_context(hand_ctx);
         let hit = resolve_5elem_hit(build, actors, snap, hand, (damage, 1.0), None, None);
-        let h_ign = damage | TagMask::IGNITE.ailment_ctx();
-        !p.flag(FlagId::CannotBuild, h_ign)
-            && p.mult(ModKey::AilmentChance, h_ign) > 0.
-            && buffs::hits::can_inflict_ailment(p, damage, TagMask::IGNITE, &hit)
+        p.hit_can_ignite(damage, &hit)
     };
     if let Some(sp) = &build.spell_base {
         let sw = spell_base_weapon(sp);
@@ -2625,10 +2622,7 @@ fn stage3_hand_hits(
     }
     if p.flag(FlagId::ChillingGroundOnFreeze, TagMask::NONE)
         && build.can_hit()
-        && hands.iter().any(|h| {
-            p.contribution(h.ctx, TagMask::FREEZE, h.hit.dealt.by_type()) > 0.
-                && p.buildup(h.ctx, TagMask::FREEZE) > 0.
-        })
+        && hands.iter().any(|h| p.builds_freeze(h.ctx, &h.hit))
     {
         row.insert("creates_chilling_ground_on_freeze".into(), 1.);
     }

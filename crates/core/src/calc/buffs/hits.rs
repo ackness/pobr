@@ -323,44 +323,9 @@ struct ProjectedHand {
     hit: crate::calc::hit::ResolvedHit,
 }
 
-pub(in crate::calc) fn can_inflict_ailment(
-    p: crate::calc::ModView<'_>,
-    ctx: T,
-    kind: T,
-    hit: &crate::calc::hit::ResolvedHit,
-) -> bool {
-    if hit.hit_chance <= 0.
-        || p.flag(crate::FlagId::CannotBuild, ctx | kind.ailment_ctx())
-        || p.contribution(ctx, kind, hit.damaging_hit) <= 0.
-    {
-        return false;
-    }
-    let dot_dt = match kind {
-        T::IGNITE if p.flag(crate::FlagId::IgniteDealsChaos, ctx) => Some(crate::DamageType::Chaos),
-        T::IGNITE => Some(crate::DamageType::Fire),
-        T::BLEED => Some(crate::DamageType::Physical),
-        T::POISON => Some(crate::DamageType::Chaos),
-        _ => None,
-    };
-    dot_dt.is_none_or(|dt| {
-        !p.flag(crate::FlagId::DealNoDot, ctx)
-            && !p.prohibited_damage(ctx).intersects(T::damage_ctx(dt))
-    })
-}
-
-fn ailment_mult(p: crate::calc::ModView<'_>, snap: &StatSnapshot, ctx: T, kind: T) -> f64 {
-    let kind_ctx = ctx | kind.ailment_ctx();
-    let mut mult = p.mult(K::AilmentChance, kind_ctx);
-    if kind == T::IGNITE && p.flag(crate::FlagId::DoubleFlammability, kind_ctx) {
-        mult *= 2.;
-    }
-    if kind == T::IGNITE && snap.has_cond(crate::ConditionKey::EnemyCoveredInAsh) {
-        mult *= 2.;
-    }
-    if kind == T::SHOCK && snap.drenched_shock > 0. {
-        mult *= 1. + snap.drenched_shock / 100.;
-    }
-    mult
+fn ailment_mult(p: crate::calc::ModView<'_>, ctx: T, kind: T) -> f64 {
+    let tags = ctx | kind.ailment_ctx();
+    p.scale_ailment_chance(kind, tags, p.mult(K::AilmentChance, tags))
 }
 
 fn hand_ailment_base(p: crate::calc::ModView<'_>, h: &ProjectedHand, kind: T) -> f64 {
@@ -379,17 +344,12 @@ fn hand_ailment_base(p: crate::calc::ModView<'_>, h: &ProjectedHand, kind: T) ->
     }
 }
 
-fn hand_ailment_pct(
-    p: crate::calc::ModView<'_>,
-    snap: &StatSnapshot,
-    h: &ProjectedHand,
-    kind: T,
-) -> f64 {
-    if !can_inflict_ailment(p, h.ctx, kind, &h.hit) {
+fn hand_ailment_pct(p: crate::calc::ModView<'_>, h: &ProjectedHand, kind: T) -> f64 {
+    if !p.can_inflict_ailment(h.ctx, kind, &h.hit) {
         return 0.;
     }
     let base = hand_ailment_base(p, h, kind).max(0.);
-    let pct = (base * ailment_mult(p, snap, h.ctx, kind)).clamp(0., 100.);
+    let pct = (base * ailment_mult(p, h.ctx, kind)).clamp(0., 100.);
     if kind == T::POISON && p.flag(crate::FlagId::PoisonOnCrit, h.ctx) && h.hit.hit_chance > 0. {
         let crit = (h.hit.crit_chance / h.hit.hit_chance).clamp(0., 1.);
         (pct + crit * (100. - pct)).clamp(0., 100.)
@@ -421,7 +381,7 @@ fn hit_ailment_events(
     for kind in [T::IGNITE, T::SHOCK, T::FREEZE] {
         let kind_ctx = ctx | kind.ailment_ctx();
         let chance_ok = kind == T::FREEZE || p.mult(K::AilmentChance, kind_ctx) > 0.;
-        if chance_ok && can_inflict_ailment(p, ctx, kind, result) && p.buildup(ctx, kind) > 0. {
+        if chance_ok && p.can_inflict_ailment(ctx, kind, result) && p.buildup(ctx, kind) > 0. {
             events |= kind;
         }
     }
@@ -508,10 +468,7 @@ impl BuffInput {
             Source::Intrinsic { .. } | Source::Weapon(_) => {
                 let mut ok = false;
                 let _ = hit.project(build, actors, snap, &self.local.mods, |_hand, ctx, h| {
-                    let ign_ctx = ctx | T::IGNITE.ailment_ctx();
-                    if can_inflict_ailment(p, ctx, T::IGNITE, &h)
-                        && p.mult(K::AilmentChance, ign_ctx) > 0.
-                    {
+                    if p.hit_can_ignite(ctx, &h) {
                         ok = true;
                     }
                 });
@@ -579,9 +536,7 @@ impl BuffInput {
             for (sum, damage) in eligible.iter_mut().zip(hit.dealt.by_type()) {
                 *sum += damage;
             }
-            let ign_ctx = ctx | T::IGNITE.ailment_ctx();
-            let hand_can_ignite = can_inflict_ailment(p, ctx, T::IGNITE, &hit)
-                && p.mult(K::AilmentChance, ign_ctx) > 0.;
+            let hand_can_ignite = p.hit_can_ignite(ctx, &hit);
             can_ignite |= hand_can_ignite;
             hands.push(ProjectedHand {
                 ctx,
@@ -763,10 +718,7 @@ fn report_settled_buff_hit(
         row.insert("archon_on_ignite_chance_pct".into(), pct);
     }
     if p.flag(crate::FlagId::ChillingGroundOnFreeze, T::NONE)
-        && hands.iter().any(|h| {
-            p.contribution(h.ctx, T::FREEZE, h.hit.dealt.by_type()) > 0.
-                && p.buildup(h.ctx, T::FREEZE) > 0.
-        })
+        && hands.iter().any(|h| p.builds_freeze(h.ctx, &h.hit))
     {
         row.insert("creates_chilling_ground_on_freeze".into(), 1.);
     }
@@ -789,44 +741,13 @@ fn report_settled_buff_hit(
         || affects(K::Flag(crate::FlagId::SurpassingWither), T::NONE)
         || affects(K::BuffDuration, T::WITHER)
     {
-        let wither_ctx = tags | T::WITHER;
-        let wither_never_expires = p.flag(crate::FlagId::WitherNeverExpires, wither_ctx);
-        let (_, _, _, wither_base_ov, ..) = p.agg(K::BuffDuration, wither_ctx);
-        let wither_dur = wither_base_ov.unwrap_or(4.)
-            * p.mult(K::BuffDuration, wither_ctx)
-            * snap.debuff_duration;
-        if !missing_wither_threshold {
-            let flat_wither = p.base(K::WitherStacksOnHit, tags).max(0.);
-            let thresh_pct = p.base(K::WitherThresholdChance, tags).max(0.);
-            let surpassing = p.flag(crate::FlagId::SurpassingWither, tags);
-            let (ch_sum, exp_sum) = hands.iter().fold((0., 0.), |(cs, es), h| {
-                let (hc, he) = crate::calc::ailments::hit_wither(
-                    p,
-                    h.ctx,
-                    &h.hit.dealt,
-                    threshold,
-                    flat_wither,
-                    thresh_pct,
-                    surpassing,
-                );
-                (cs + hc, es + he)
-            });
-            let n = hands.len() as f64;
-            let (wither_ch, wither_exp) = (ch_sum / n, exp_sum / n);
-            if wither_ch > 0. {
-                row.insert("wither_on_hit_pct".into(), 100. * wither_ch);
-            }
-            if wither_exp > 0. {
-                row.insert("expected_wither_per_hit".into(), wither_exp);
-            }
-            if wither_never_expires {
-                row.insert("wither_infinite_duration".into(), 1.);
-            } else if wither_exp > 0. || wither_base_ov.is_some() {
-                row.insert("wither_duration_seconds".into(), wither_dur);
-            }
-        } else if wither_never_expires {
-            row.insert("wither_infinite_duration".into(), 1.);
-        }
+        let hands = if missing_wither_threshold { &[] } else { hands };
+        p.report_wither(
+            tags,
+            threshold,
+            hands.iter().map(|h| (h.ctx, &h.hit.dealt)),
+            row,
+        );
     }
     if affects(K::ArmourBreakAmount, T::NONE)
         || affects(K::Flag(crate::FlagId::CannotBreakArmour), T::NONE)
@@ -888,14 +809,14 @@ fn report_settled_buff_hit(
         if explicit {
             let pct = hands
                 .iter()
-                .map(|h| hand_ailment_pct(p, snap, h, kind))
+                .map(|h| hand_ailment_pct(p, h, kind))
                 .fold(0., f64::max);
             row.insert(format!("{name}_chance_pct"), pct);
         } else {
             let mult = hands
                 .iter()
-                .filter(|h| can_inflict_ailment(p, h.ctx, kind, &h.hit))
-                .map(|h| 100. * ailment_mult(p, snap, h.ctx, kind))
+                .filter(|h| p.can_inflict_ailment(h.ctx, kind, &h.hit))
+                .map(|h| 100. * ailment_mult(p, h.ctx, kind))
                 .fold(0., f64::max);
             row.insert(format!("{name}_chance_mult"), mult);
         }

@@ -107,7 +107,7 @@ impl LocalBonuses {
 }
 
 pub(super) mod debuff;
-pub(super) mod hits;
+mod hits;
 mod links;
 pub(crate) use debuff::{debuff, debuff_input};
 pub(crate) use links::{SupportBindings, curse_ground};
