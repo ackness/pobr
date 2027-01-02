@@ -128,7 +128,7 @@ impl ResolveCtx<'_> {
         bonuses: &gems::Bonuses<'_>,
     ) -> Result<Reservation, Problem> {
         let build = &self.out;
-        let quality = if build.skill_level.as_ref().is_some_and(|(k, _)| k == id)
+        let quality = if build.selected_skill_id() == Some(id)
             && (!build.meta_links.contains_key(id) || build.is_detached_from_meta())
         {
             build.skill_quality

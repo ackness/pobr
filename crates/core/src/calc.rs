@@ -561,24 +561,28 @@ impl BuildSpec {
         !self.deals_no_hit_damage && !self.deals_no_damage
     }
 
-    /// True when the selected main skill is directly hosted by its `meta_links` owner.
-    pub(crate) fn is_main_meta_child(&self) -> bool {
-        self.skill_parent.is_none()
-            && !self.skill_detached_from_meta
-            && self
-                .skill_level
-                .as_ref()
-                .is_some_and(|(id, _)| self.meta_links.contains_key(id))
+    pub(crate) fn selected_skill_id(&self) -> Option<&str> {
+        self.skill_level.as_ref().map(|(id, _)| id.as_str())
     }
 
-    /// True when the selected main skill is explicitly detached from an active `meta_links` owner.
+    /// A granted skill uses its parent's socket group, even when the grant is selected.
+    pub(crate) fn selected_gem_id(&self) -> Option<&str> {
+        self.skill_parent
+            .as_deref()
+            .or_else(|| self.selected_skill_id())
+    }
+
+    fn has_main_meta_link(&self) -> bool {
+        self.selected_skill_id()
+            .is_some_and(|id| self.meta_links.contains_key(id))
+    }
+
+    pub(crate) fn is_main_meta_child(&self) -> bool {
+        self.skill_parent.is_none() && !self.skill_detached_from_meta && self.has_main_meta_link()
+    }
+
     pub(crate) fn is_detached_from_meta(&self) -> bool {
-        self.skill_detached_from_meta
-            && self.skill_parent.is_none()
-            && self
-                .skill_level
-                .as_ref()
-                .is_some_and(|(id, _)| self.meta_links.contains_key(id))
+        self.skill_parent.is_none() && self.skill_detached_from_meta && self.has_main_meta_link()
     }
 
     fn hit_context(&self, skill: TagMask) -> TagMask {
@@ -2042,7 +2046,7 @@ fn stage4_rates(
             ..Default::default()
         };
     }
-    let skill_id = build.skill_level.as_ref().map(|(id, _)| id);
+    let skill_id = build.selected_skill_id();
     let scheduled = skill_id
         .and_then(|id| trigger_rates.get(id))
         .copied()
@@ -2133,7 +2137,7 @@ fn stage4_rates(
         && !unknown
         && let Some(id) = skill_id
     {
-        trigger_rates.insert(id.clone(), combined_aps);
+        trigger_rates.insert(id.to_owned(), combined_aps);
     }
     let echoes = p.echoes(skill_ctx, |k, v| {
         row.insert(k.into(), v);

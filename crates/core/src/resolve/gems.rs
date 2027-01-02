@@ -291,9 +291,8 @@ pub(crate) fn normalize_socket_host(build: &mut BuildSpec, pack: &GamePack) {
     if let Some(group) = &build.trigger_group
         && build.linked_group_actives.first() == Some(&group.owner.0)
         && build
-            .skill_level
-            .as_ref()
-            .is_some_and(|(id, _)| build.linked_group_actives.iter().skip(1).any(|s| s == id))
+            .selected_skill_id()
+            .is_some_and(|id| build.linked_group_actives.iter().skip(1).any(|s| s == id))
         && let Some(owner) = pack.primary_skill_set(&group.owner.0)
         && has_ci(&owner.skill_types, "TriggersOtherSkill")
         && let Some(rule) = meta_support(pack, owner)
@@ -477,9 +476,8 @@ pub(super) fn granted_child_claims(
     let mut visited = BTreeSet::new();
     let mut queue = Vec::new();
     if let Some(owner) = b
-        .skill_level
-        .as_ref()
-        .and_then(|(id, _)| pack.primary_skill_set(id))
+        .selected_skill_id()
+        .and_then(|id| pack.primary_skill_set(id))
         .filter(|s| !s.is_support)
     {
         visited.insert(owner.effect_id.as_str());
@@ -762,10 +760,7 @@ impl<'a> Delivery<'a> {
     }
 
     fn selected(pack: &'a GamePack, build: &BuildSpec) -> Self {
-        let id = build
-            .skill_parent
-            .as_ref()
-            .or_else(|| build.skill_level.as_ref().map(|g| &g.0));
+        let id = build.selected_gem_id();
         let Some(target) = id.and_then(|id| pack.primary_skill_set(id)) else {
             return Self::default();
         };
@@ -1075,9 +1070,7 @@ impl<'a> ResolveCtx<'a> {
     pub(super) fn gem_bonuses(&mut self) -> Bonuses<'a> {
         let (b, pack) = (&mut *self.out, self.pack);
         let active = b
-            .skill_parent
-            .as_ref()
-            .or_else(|| b.skill_level.as_ref().map(|g| &g.0))
+            .selected_gem_id()
             .and_then(|id| pack.primary_skill_set(id))
             .filter(|s| !s.is_support);
         let minion = b.active_minion.is_some() && b.minion.is_none();

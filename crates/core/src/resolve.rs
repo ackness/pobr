@@ -844,7 +844,7 @@ pub(crate) fn resolve_build_with_pack(
         {
             continue;
         }
-        let main = b.skill_level.as_ref().is_some_and(|(s, _)| s == &id);
+        let main = b.selected_skill_id() == Some(&id);
         if main || allocated && b.active_buffs.iter().any(|(s, _)| s == &id) {
             ctx.unsup
                 .log0(format!("passive:{node}"), &id, "invalid_skill_grant");
@@ -993,7 +993,7 @@ pub(crate) fn resolve_build_with_pack(
         .active_buffs
         .iter()
         .map(|(id, _)| id.as_str())
-        .chain(ctx.out.skill_level.as_ref().map(|(id, _)| id.as_str()))
+        .chain(ctx.out.selected_skill_id())
         .chain(ctx.out.has_squire.then_some("SquireCompanionPlayer"))
     {
         if pack.primary_skill_set(id).is_some_and(|s| {
@@ -1006,10 +1006,9 @@ pub(crate) fn resolve_build_with_pack(
     }
     let active_companion = ctx
         .out
-        .skill_level
-        .as_ref()
+        .selected_skill_id()
         .filter(|_| ctx.out.active_minion.is_some())
-        .and_then(|(id, _)| pack.primary_skill_set(id))
+        .and_then(|id| pack.primary_skill_set(id))
         .filter(|s| is_single_companion(s))
         .map(|_| ctx.companion_share);
     let other_companions = other_companions.len();
@@ -2336,11 +2335,7 @@ impl<'a> ResolveCtx<'a> {
             return self.unsup.log0("squire", id, "unknown_active_skill");
         };
         let base_life = (f64::from(ml.ally_life) * f64::from(var.life_mult) / 100.).floor();
-        let is_main = self
-            .out
-            .skill_level
-            .as_ref()
-            .is_some_and(|(eid, _)| eid == "SquireCompanionPlayer");
+        let is_main = self.out.selected_skill_id() == Some("SquireCompanionPlayer");
         self.out.minion = Some(crate::calc::MinionSpec {
             // Unarmed Squire baseline (overridden by `squire_weapons` whenever Squire Weapon 1/2 is equipped).
             base_damage: 4.0,
@@ -2400,12 +2395,8 @@ impl<'a> ResolveCtx<'a> {
                 continue;
             };
             *buff_lv = level;
-            let is_main = self.out.skill_parent.is_none()
-                && self
-                    .out
-                    .skill_level
-                    .as_ref()
-                    .is_some_and(|(main_id, _)| main_id == id);
+            let is_main =
+                self.out.skill_parent.is_none() && self.out.selected_skill_id() == Some(id);
             let was_main_meta_child = is_main && self.out.is_main_meta_child();
             let was_detached_main = is_main && self.out.is_detached_from_meta();
             self.out.meta_links.remove(id);
@@ -2661,9 +2652,8 @@ impl<'a> ResolveCtx<'a> {
         let active_companion = self.out.active_minion.is_some()
             && self
                 .out
-                .skill_level
-                .as_ref()
-                .and_then(|(id, _)| pack.primary_skill_set(id))
+                .selected_skill_id()
+                .and_then(|id| pack.primary_skill_set(id))
                 .is_some_and(|s| s.pack_member.is_some() || is_single_companion(s));
         let mut scaled = Vec::new();
         for (i, (idx, sid, set, level)) in resolved_sets.into_iter().enumerate() {
@@ -3138,7 +3128,7 @@ impl<'a> ResolveCtx<'a> {
 
     fn resolve_tactician_totem_buff(&self) -> Option<&'a str> {
         let pack = self.pack;
-        let main = self.out.skill_level.as_ref().map(|(id, _)| id.as_str());
+        let main = self.out.selected_skill_id();
         if let Some(buff) = [
             main,
             self.out.skill_parent.as_deref(),
@@ -3343,12 +3333,7 @@ impl<'a> ResolveCtx<'a> {
             };
             // The selected attack uses its main links. Other attacks need an observed window.
             if let Some(var) = crate::calc::buffs::debuff_input(owner) {
-                if self
-                    .out
-                    .skill_level
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == &owner.effect_id)
-                {
+                if self.out.selected_skill_id() == Some(&owner.effect_id) {
                     continue;
                 }
                 if !self.out.scenario.vars.contains_key(&var) {
@@ -3393,11 +3378,7 @@ impl<'a> ResolveCtx<'a> {
                 && !self.superseded_main_banner
                 && self.out.skill_parent.is_none()
                 && (projects_buff(owner) || self.out.meta_links.contains_key(&eff))
-                && self
-                    .out
-                    .skill_level
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == &eff);
+                && self.out.selected_skill_id() == Some(&eff);
             let group_gem = (!projected).then(|| gems.for_group(&eff));
             let bonus = self.buff_bonus(owner, ss, base_lvl, group_gem, sups, meta);
             let u = &mut *self.unsup;
@@ -3568,12 +3549,8 @@ impl<'a> ResolveCtx<'a> {
                     || !local.bind(&global_slot(*id, *v), ss, self.registry, pack, None)
             });
             if ss.pack_member.is_some() {
-                let is_active_pack = self.out.active_minion.is_some()
-                    && self
-                        .out
-                        .skill_level
-                        .as_ref()
-                        .is_some_and(|(id, _)| id == &eff);
+                let is_active_pack =
+                    self.out.active_minion.is_some() && self.out.selected_skill_id() == Some(&eff);
                 if is_active_pack && self.companion_share.0 > 0. && local.share == 0. {
                     local.share = self.companion_share.0;
                     local.recoup = self.companion_share.1;
@@ -3717,9 +3694,8 @@ impl<'a> ResolveCtx<'a> {
         let pack = self.pack;
         let Some(main_set) = self
             .out
-            .skill_level
-            .as_ref()
-            .and_then(|(id, _)| pack.primary_skill_set(id))
+            .selected_skill_id()
+            .and_then(|id| pack.primary_skill_set(id))
             .filter(|s| has_ci(&s.skill_types, "Banner"))
         else {
             return Vec::new();

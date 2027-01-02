@@ -269,13 +269,9 @@ impl<'a> ActorBuildCtx<'a> {
             || (crate::resolve::has_ci(&build.active_skill_types, "CreatesBuriedBlades")
                 && crate::resolve::has_ci(&build.active_skill_types, "Limit"));
         let has_main_minion_or_pack = build.minion.is_some()
-            || buffs.iter().any(|b| {
-                b.pack.is_some()
-                    && build
-                        .skill_level
-                        .as_ref()
-                        .is_some_and(|(id, _)| id == &b.id)
-            });
+            || buffs
+                .iter()
+                .any(|b| b.pack.is_some() && build.selected_skill_id() == Some(&b.id));
         let main_has_infernal_legion = has_main_minion_or_pack
             && resolved.effects.iter().any(|(_, _, _, e)| {
                 matches!(
@@ -324,13 +320,7 @@ impl<'a> ActorBuildCtx<'a> {
             });
         active_minion
             || self.buffs.iter().any(|b| {
-                b.pack.is_some()
-                    && (!is_src
-                        || self
-                            .build
-                            .skill_level
-                            .as_ref()
-                            .is_some_and(|(id, _)| id == &b.id))
+                b.pack.is_some() && (!is_src || self.build.selected_skill_id() == Some(&b.id))
             })
     }
 
@@ -508,12 +498,7 @@ impl<'a> ActorBuildCtx<'a> {
                 });
                 let pack_ok = self.buffs.iter().any(|b| {
                     b.pack.is_some()
-                        && (!scope.is_src
-                            || self
-                                .build
-                                .skill_level
-                                .as_ref()
-                                .is_some_and(|(id, _)| id == &b.id))
+                        && (!scope.is_src || self.build.selected_skill_id() == Some(&b.id))
                         && crate::plugins::companions::CompanionPack::ATTACK
                             .matches(scope_req, TagMask::NONE)
                 });
@@ -1206,11 +1191,7 @@ impl<'a> ActorBuildCtx<'a> {
                 scope.is_src
                     && v0 == 1.
                     && has_type("Area")
-                    && self
-                        .build
-                        .skill_level
-                        .as_ref()
-                        .is_some_and(|(id, _)| id == "RadiancePlayer")
+                    && self.build.selected_skill_id() == Some("RadiancePlayer")
             }
             ModKey::ImmobiliseThreshold => !scope.is_src && roll > 0. && roll <= 100.,
             ModKey::FreeCharmChance => !scope.is_src && is_pos_finite(roll),
@@ -1320,9 +1301,8 @@ impl<'a> ActorBuildCtx<'a> {
 
     fn active_skill_revives(&self) -> bool {
         self.build
-            .skill_level
-            .as_ref()
-            .and_then(|(id, _)| self.pack?.primary_skill_set(id))
+            .selected_skill_id()
+            .and_then(|id| self.pack?.primary_skill_set(id))
             .is_some_and(|s| crate::resolve::has_ci(&s.implicit_stats, "is_resummoning_minion"))
     }
 
@@ -2153,13 +2133,10 @@ fn skill_support_mod_applicable(
 pub(super) fn is_aura_skill(build: &BuildSpec, pack: Option<&crate::GamePack>) -> bool {
     crate::resolve::has_ci(&build.active_skill_types, "Aura")
         || build.skill_tags.matches(TagMask::AURA, TagMask::NONE)
+        || build.has_main_meta_link()
         || build
-            .skill_level
-            .as_ref()
-            .is_some_and(|(id, _)| build.meta_links.contains_key(id))
-        || pack
-            .zip(build.skill_level.as_ref())
-            .and_then(|(p, (id, _))| p.primary_skill_set(id))
+            .selected_skill_id()
+            .and_then(|id| pack?.primary_skill_set(id))
             .is_some_and(|s| s.implicit_stats.iter().any(|i| i == "curse_apply_as_aura"))
 }
 

@@ -162,11 +162,7 @@ impl BuildSpec {
             }
             affected.extend(lost.enabled(false).map(|g| g.skill_id.clone()));
         }
-        let lost_main = self
-            .skill_parent
-            .as_ref()
-            .or_else(|| self.skill_level.as_ref().map(|g| &g.0))
-            .is_some_and(|s| affected.contains(s));
+        let lost_main = self.selected_gem_id().is_some_and(|s| affected.contains(s));
         for id in &affected {
             let was_active = self.active_buffs.iter().any(|(s, _)| s == id);
             self.remove_buff(id);
@@ -288,11 +284,8 @@ impl BuildSpec {
         self.skill_executor = None;
         if self.trigger_group.is_none()
             && let Some(host) = linked_actives.first()
-            && let Some(main) = self
-                .skill_parent
-                .as_ref()
-                .or_else(|| self.skill_level.as_ref().map(|g| &g.0))
-            && linked_actives.contains(main)
+            && let Some(main) = self.selected_gem_id()
+            && linked_actives.iter().any(|id| id == main)
             && let Some(target) = pack.primary_skill_set(main)
             && let Some(link) = crate::resolve::gems::embedded_rule(pack, host, target)
         {

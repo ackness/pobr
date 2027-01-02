@@ -715,10 +715,7 @@ impl BuffInput {
     pub(crate) fn is_active_pack(&self, build: &crate::BuildSpec) -> bool {
         self.pack.is_some()
             && build.active_minion.is_some()
-            && build
-                .skill_level
-                .as_ref()
-                .is_some_and(|(id, _)| id == &self.id)
+            && build.selected_skill_id() == Some(&self.id)
     }
 
     pub(crate) fn pack_minion_view<'a>(

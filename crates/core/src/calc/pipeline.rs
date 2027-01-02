@@ -216,10 +216,7 @@ impl PipelineCtx<'_> {
         let (build, ctx) = (self.build, self.ctx);
         if let Some((_, recoup)) = skills.active_companion
             && let Some(redirect) = &survival.companion_redirect
-            && build
-                .skill_level
-                .as_ref()
-                .is_some_and(|(id, _)| id == &redirect.skill_id)
+            && build.selected_skill_id() == Some(&redirect.skill_id)
         {
             resolved
                 .buff_vars
