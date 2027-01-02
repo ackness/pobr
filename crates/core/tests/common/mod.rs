@@ -1,4 +1,6 @@
 //! Shared fixtures and one-shot evaluation for integration tests.
+mod items;
+pub use items::*;
 use pobr_core::{
     BuildSpec, ClipboardDecoder, ConditionKey, DamageType, EvalReport, GamePack, MetricId,
     Provenance, ScenarioVar, Session, SlotKind, SourceDomain, SourceInstanceId, SourcePacket,
@@ -116,6 +118,24 @@ pub fn with_condition(base: &BuildSpec, condition: ConditionKey, active: bool) -
 
 pub fn level_20(id: &str) -> (String, u16) {
     (id.into(), 20)
+}
+
+#[track_caller]
+pub fn assert_clean_import(build: &BuildSpec) {
+    assert!(
+        build.import_unsupported.is_empty(),
+        "{:?}",
+        build.import_unsupported
+    );
+}
+
+#[track_caller]
+pub fn assert_import_issue(build: &BuildSpec, reason: &str) {
+    assert!(
+        build.import_unsupported.iter().any(|u| u.reason == reason),
+        "missing {reason}: {:?}",
+        build.import_unsupported
+    );
 }
 
 #[track_caller]
@@ -411,6 +431,12 @@ pub fn approx(actual: f64, expected: f64) {
     approx_eps(actual, expected, EPS);
 }
 
+pub const GREATER_AFFINITY: &str = "unique_jewel_conquerors_demand_greater_affinity_selection";
+
+pub fn affinity_jewel(id: &str, choice: f64) -> SourcePacket {
+    item_pkt(id, SlotKind::Jewel, &[(GREATER_AFFINITY, choice, false)])
+}
+
 pub fn item_pkt(id: &str, slot: SlotKind, stats: &[(&str, f64, bool)]) -> SourcePacket {
     let slots = stats
         .iter()
@@ -435,7 +461,6 @@ pub fn item_with_slots(id: &str, slot: SlotKind, slots: Vec<StatSlot>) -> Source
     }
 }
 
-#[allow(dead_code)]
 pub fn entity_item_pkt(
     id: &str,
     slot: SlotKind,
