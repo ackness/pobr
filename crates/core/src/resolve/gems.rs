@@ -979,7 +979,7 @@ impl Bonuses<'_> {
     }
 
     pub fn for_group(&self, id: &str) -> Bonus {
-        self.other.get(id).map(|p| p.1).unwrap_or_default()
+        self.other.get(id).map_or_default(|p| p.1)
     }
 }
 
@@ -1101,39 +1101,35 @@ impl<'a> ResolveCtx<'a> {
             .filter(|s| !s.is_support);
         let minion = b.active_minion.is_some() && b.minion.is_none();
         let summoner = active.filter(|s| matches("minion", s, false));
-        let other = b
-            .active_buffs
-            .iter()
-            .map(|g| &g.0)
-            .chain(b.life_reserved_groups.iter().map(|g| &g.0))
-            .chain(b.reservation_groups.iter().flatten().filter_map(|group| {
-                let gem = group.enabled(false).next()?;
-                let set = pack.primary_skill_set(&gem.skill_id)?;
-                has_ci(&set.skill_types, "HasReservation").then_some(&gem.skill_id)
-            }))
-            .chain(b.meta_links.values().map(|g| &g.0))
-            .chain(b.trigger_group.iter().map(|g| &g.owner.0))
-            .filter_map(|id| pack.primary_skill_set(id))
-            .map(|set| (set.effect_id.as_str(), (set, Bonus::default())))
-            .collect();
-        let reservation_bonus = b
+        let mut bonuses = Bonuses::default();
+        for set in b
             .reservation_groups
             .iter()
             .flatten()
             .filter_map(|g| pack.primary_skill_set(&g.enabled(false).next()?.skill_id))
             .filter(|s| has_ci(&s.skill_types, "HasReservation"))
-            .map(|s| (s.effect_id.as_str(), [Bonus::default(); 2]))
-            .collect();
-        let mut bonuses = Bonuses {
-            reservation_bonus,
-            other,
-            ..Default::default()
-        };
+        {
+            let id = set.effect_id.as_str();
+            bonuses.other.insert(id, (set, Bonus::default()));
+            bonuses.reservation_bonus.insert(id, [Bonus::default(); 2]);
+        }
+        let groups = b
+            .active_buffs
+            .iter()
+            .map(|g| &g.0)
+            .chain(b.life_reserved_groups.iter().map(|g| &g.0))
+            .chain(b.meta_links.values().map(|g| &g.0))
+            .chain(b.trigger_group.iter().map(|g| &g.owner.0));
+        for set in groups.filter_map(|id| pack.primary_skill_set(id)) {
+            bonuses
+                .other
+                .insert(&set.effect_id, (set, Bonus::default()));
+        }
         if active.is_none() && !minion && bonuses.other.is_empty() {
             return bonuses;
         }
-        let active_owns_buff_corruption =
-            !b.is_detached_from_meta() && !self.superseded_main_banner;
+        let projected =
+            active.filter(|_| !b.is_detached_from_meta() && !self.superseded_main_banner);
         let mut apply = |packet: &mut SourcePacket, link: bool| {
             let id = &packet.instance_id.0;
             let target = b.packet_targets.get(id).copied().unwrap_or_default();
@@ -1191,9 +1187,7 @@ impl<'a> ResolveCtx<'a> {
                             plain.add(kind, delta, set, false);
                             corrupted.add(kind, delta, set, true);
                         }
-                        let corrupted = if active_owns_buff_corruption
-                            && active.is_some_and(|s| s.effect_id == *id)
-                        {
+                        let corrupted = if projected.is_some_and(|s| s.effect_id == *id) {
                             b.skill_corrupted
                         } else {
                             b.corrupted_buffs.contains(*id)
