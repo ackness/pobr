@@ -135,31 +135,44 @@ pub fn complete_metrics(report: EvalReport) -> BTreeMap<MetricId, f64> {
 }
 
 #[track_caller]
-pub fn assert_rejected_stat(report: &EvalReport, reason: &str, stat_id: &str) {
+fn assert_issue(report: &EvalReport, reason: &str, stat_id: Option<&str>) {
     let gate = &report.coverage_gate;
-    assert!(!report.complete, "expected incomplete coverage");
-    if pobr_core::is_excluded_reason(reason) {
-        assert!(
-            gate.excluded
-                .iter()
-                .any(|u| u.reason == reason && u.stat_id == stat_id),
-            "{gate:?}"
-        );
-        assert!(
-            !gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == reason && u.stat_id == stat_id),
-            "excluded reason leaked into unsupported: {gate:?}"
-        );
+    let matches = |u: &pobr_core::UnsupportedEntry| {
+        u.reason == reason && stat_id.is_none_or(|id| u.stat_id == id)
+    };
+    let (expected, other) = if pobr_core::is_excluded_reason(reason) {
+        (&gate.excluded, &gate.unsupported)
     } else {
-        assert!(
-            gate.unsupported
-                .iter()
-                .any(|u| u.reason == reason && u.stat_id == stat_id),
-            "{gate:?}"
-        );
-    }
+        (&gate.unsupported, &gate.excluded)
+    };
+    assert!(!report.complete, "expected incomplete coverage");
+    assert!(
+        expected.iter().any(matches),
+        "missing {reason} for {stat_id:?}: {gate:?}"
+    );
+    assert!(
+        !other.iter().any(matches),
+        "misclassified {reason} for {stat_id:?}: {gate:?}"
+    );
+}
+
+#[track_caller]
+pub fn assert_rejected_stat(report: &EvalReport, reason: &str, stat_id: &str) {
+    assert_issue(report, reason, Some(stat_id));
+}
+
+#[track_caller]
+pub fn assert_reason(report: &EvalReport, reason: &str) {
+    assert_issue(report, reason, None);
+}
+
+#[track_caller]
+pub fn assert_no_reason(report: &EvalReport, reason: &str) {
+    let gate = &report.coverage_gate;
+    assert!(
+        !gate.all_entries().any(|u| u.reason == reason),
+        "unexpected {reason}: {gate:?}"
+    );
 }
 
 #[track_caller]
@@ -183,18 +196,9 @@ pub fn assert_same_unsupported(after: &EvalReport, before: &EvalReport) {
 #[track_caller]
 pub fn assert_only_reason(report: &EvalReport, reason: &str, count: usize) {
     let gate = &report.coverage_gate;
-    if pobr_core::is_excluded_reason(reason) {
-        assert!(gate.unsupported.is_empty(), "{gate:?}");
-        assert_eq!(gate.excluded.len(), count, "{gate:?}");
-        assert!(gate.excluded.iter().all(|u| u.reason == reason), "{gate:?}");
-    } else {
-        assert!(gate.excluded.is_empty(), "{gate:?}");
-        assert_eq!(gate.unsupported.len(), count, "{gate:?}");
-        assert!(
-            gate.unsupported.iter().all(|u| u.reason == reason),
-            "{gate:?}"
-        );
-    }
+    assert_reason(report, reason);
+    assert_eq!(gate.issue_count(), count, "{gate:?}");
+    assert!(gate.all_entries().all(|u| u.reason == reason), "{gate:?}");
 }
 
 #[track_caller]
@@ -345,24 +349,6 @@ pub fn assert_rejected(
     let gate = &report.coverage_gate;
     assert!(!report.complete, "expected incomplete coverage");
     assert!(gate.unsupported.iter().any(matches), "{gate:?}");
-}
-
-#[track_caller]
-pub fn assert_reason(report: &EvalReport, reason: &str) {
-    let gate = &report.coverage_gate;
-    assert!(!report.complete, "expected incomplete coverage");
-    if pobr_core::is_excluded_reason(reason) {
-        assert!(gate.excluded.iter().any(|u| u.reason == reason), "{gate:?}");
-        assert!(
-            !gate.unsupported.iter().any(|u| u.reason == reason),
-            "excluded reason leaked into unsupported: {gate:?}"
-        );
-    } else {
-        assert!(
-            gate.unsupported.iter().any(|u| u.reason == reason),
-            "{gate:?}"
-        );
-    }
 }
 
 pub fn passive_pkt(id: &str, stats: &[(&str, f64)]) -> SourcePacket {

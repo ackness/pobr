@@ -628,16 +628,7 @@ fn wegame_charge_wording_uses_local_flask_rolls_only() {
     "talent_tree":{"hashes":[]},"skills":[]}"#;
     let armour_imp = import_wegame_json(armour_sample, pack, Some(zh), dec).unwrap();
     let armour_rep = common::eval_pack(pack, armour_imp.build, &[]);
-    assert!(!armour_rep.complete);
-    assert!(
-        armour_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_max_charges_+%"),
-        "{:?}",
-        armour_rep.coverage_gate.unsupported
-    );
+    common::assert_rejected(&armour_rep, |u| u.stat_id == "local_max_charges_+%");
 }
 
 #[test]
@@ -1137,7 +1128,6 @@ fn wegame_fox_idol_unscaled_validation_roundtrip_and_forged_provenance_rejection
         ..common::item_pkt("ui_slot:bodyarmour", pobr_core::SlotKind::Armour, &[])
     });
     let r_mixed_wg_ui = common::eval_pack(pack, mixed_wg_ui, &[ColdRes]);
-    assert!(!r_mixed_wg_ui.complete);
     common::assert_reason(&r_mixed_wg_ui, "unverified_socket_grants");
     common::approx(r_mixed_wg_ui.metrics[&ColdRes], -60.);
 
@@ -1188,7 +1178,6 @@ fn wegame_fox_idol_unscaled_validation_roundtrip_and_forged_provenance_rejection
         .expect("missing-frameType rune slot preserved unmutated");
     common::approx(unmutated_gold.value, 10.);
     let r_missing_ft = common::eval_pack(pack, missing_ft_imp.build, &[MaxEs]);
-    assert!(!r_missing_ft.complete);
     common::assert_reason(&r_missing_ft, "unverified_socket_grants");
 
     let unique_ft_imp = import_wegame_json(
@@ -1259,7 +1248,6 @@ fn wegame_fox_idol_unscaled_validation_roundtrip_and_forged_provenance_rejection
         bor_none_wg.build.import_unsupported
     );
     let r_bor_none = common::eval_pack(pack, bor_none_wg.build, &[ColdRes]);
-    assert!(!r_bor_none.complete);
     common::assert_reason(&r_bor_none, "unverified_socket_grants");
     common::approx(r_bor_none.metrics[&ColdRes], -60.);
 
@@ -1710,7 +1698,6 @@ fn wegame_1_0_tree_jewel_sinister_rarity_radius_grants_and_noncombat_lines() {
 
     let unique_sinister = import_wegame_json(&make_sinister(3), pack, Some(zh), decoder).unwrap();
     let rep_unique = common::eval_pack(pack, unique_sinister.build, &[FireRes]);
-    assert!(!rep_unique.complete);
     common::assert_reason(&rep_unique, "invalid_sinister_jewel");
     common::approx(rep_unique.metrics[&FireRes], -60.);
 
@@ -2188,14 +2175,7 @@ fn jewel_limits_enforce_unique_name_and_shared_historic_caps_fail_closed() {
         .socketed_jewels
         .push((sockets[1], vec![undying_base_only]));
     let two_hist = common::eval_pack(pack, b_hist, &[MaxLife]);
-    common::assert_reason(&two_hist, "jewel_limit_exceeded");
-    assert!(
-        two_hist
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "jewel_limit_exceeded" && u.stat_id == "Historic")
-    );
+    common::assert_rejected_stat(&two_hist, "jewel_limit_exceeded", "Historic");
     common::approx(two_hist.metrics[&MaxLife], one_hist.metrics[&MaxLife]);
 
     // 4. WeGame import stacking two Timeless Jewels without `"Limited to: 1 Historic"` line.
@@ -2599,15 +2579,7 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
             },
         });
         let r = common::eval_pack(pack, b, &[MaxLife]);
-        assert!(!r.complete);
-        assert!(
-            r.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.stat_id == stat_id),
-            "expected {stat_id} to fail closed: {:?}",
-            r.coverage_gate.unsupported
-        );
+        common::assert_rejected(&r, |u| u.stat_id == stat_id);
     }
 
     // 2. Headhunter string-parameterized corruption mods, Passion of Aldur crafting marker, and
@@ -2711,7 +2683,6 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
             provenance: Default::default(),
         });
         let rep = common::eval_pack(pack, doc.build, &[MaxLife]);
-        assert!(!rep.complete);
         common::assert_reason(&rep, "ambiguous_affinity_tags");
     }
 
@@ -2735,7 +2706,6 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
     }));
     assert_eq!(gear_jewel_rune.summary.unmatched_item_lines, 0);
     let rep_gj = common::eval_pack(pack, gear_jewel_rune.build, &[MaxLife]);
-    assert!(!rep_gj.complete);
     common::assert_reason(&rep_gj, "unexecuted_mod_key");
 
     let (slot_idx, slot_gid) = pack.jewel_slots[0];
@@ -2756,7 +2726,6 @@ fn track1_wegame_affinity_disambiguation_item_lines_and_preapplied_magnitudes() 
     }));
     assert_eq!(tree_jewel_rune.summary.unmatched_item_lines, 0);
     let rep_tj = common::eval_pack(pack, tree_jewel_rune.build, &[MaxLife]);
-    assert!(!rep_tj.complete);
     common::assert_reason(&rep_tj, "unexecuted_mod_key");
 
     // 5. Historic notable override validation & 2-slot jewel cap must hold across multiline entries
@@ -2912,17 +2881,8 @@ fn rev8_unique_affinity_disambiguation_and_localized_jewel_limits() {
         common::eval_pack(pack, doc.build, &[MaxLife, ColdRes])
     };
     let clean = eval_unique_gloves(vec!["[Resistances|冰霜抗性] +45%"]);
-    assert!(
-        clean
-            .coverage_gate
-            .unsupported
-            .iter()
-            .all(|u| u.reason != "ambiguous_affinity_tags"),
-        "expected unique cold res without cannot-be-chilled to disambiguate: {:?}",
-        clean.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&clean, "ambiguous_affinity_tags");
     let colliding = eval_unique_gloves(vec!["[Resistances|冰霜抗性] +35%", "无法被[Chill|冰缓]"]);
-    assert!(!colliding.complete);
     common::assert_reason(&colliding, "ambiguous_affinity_tags");
 
     // 1b. Base implicit packets emitted from `pack.mods` (e.g. Charged Dirk's hidden lightning
@@ -2963,15 +2923,7 @@ fn rev8_unique_affinity_disambiguation_and_localized_jewel_limits() {
         provenance: Default::default(),
     });
     let dirk_rep = common::eval_pack(pack, dirk.build, &[MaxLife]);
-    assert!(
-        dirk_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .all(|u| u.reason != "ambiguous_affinity_tags"),
-        "expected Charged Dirk hidden base implicit to resolve exact affinity_tags: {:?}",
-        dirk_rep.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&dirk_rep, "ambiguous_affinity_tags");
 
     // 2. Chinese WeGame localized unique jewel names (`可控变形` -> `Controlled Metamorphosis`)
     //    enforce `pack.jewel_limits` both via `decoder` and via direct `zh_cn` fallback.
@@ -3008,7 +2960,6 @@ fn rev8_unique_affinity_disambiguation_and_localized_jewel_limits() {
     for decoder in [dec, &en_only_dec] {
         let imp = import_wegame_json(&dup_cn_jewels, pack, Some(zh), decoder).unwrap();
         let rep = common::eval_pack(pack, imp.build, &[MaxLife]);
-        assert!(!rep.complete);
         common::assert_reason(&rep, "jewel_limit_exceeded");
     }
 
@@ -3034,7 +2985,6 @@ Diamond</Item>
     let code = pobr_core::build_export::encode_pob_xml(&xml).unwrap();
     let imp_xml = pobr_core::import_build_code(&code, Some(pack), Some(&multi_dec)).unwrap();
     let rep_xml = common::eval_pack(pack, imp_xml.build, &[MaxLife]);
-    assert!(!rep_xml.complete);
     common::assert_reason(&rep_xml, "jewel_limit_exceeded");
 }
 

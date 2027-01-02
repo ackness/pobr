@@ -1893,7 +1893,6 @@ fn track1c_minions_allies_and_presence_mechanics() {
         ..Default::default()
     };
     let nms_r = eval_pack(&pack, no_minion_squire, &[MaxLife]);
-    assert!(!nms_r.complete);
     assert_rejected_stat(&nms_r, "unexecuted_mod_key", "damage_taken_+%");
     assert_rejected_stat(&nms_r, "unexecuted_mod_key", "maim_on_hit_%");
 
@@ -1953,7 +1952,6 @@ fn track1c_minions_allies_and_presence_mechanics() {
         ..Default::default()
     };
     let r_no_dmg = eval_pack(&pack, squire_no_dmg, &[MaxLife]);
-    assert!(!r_no_dmg.complete);
     assert_rejected_stat(
         &r_no_dmg,
         "unexecuted_mod_key",
@@ -3315,12 +3313,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
     let z_base = run(zombie.clone()).skill_use["skill_limit"];
     add_passives(&mut zombie, "z_lim", &[("temporary_minion_limit_+", 2.)]);
     let r_z = run(zombie);
-    assert!(
-        !r_z.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "temporary_minion_limit_+")
-    );
+    assert_no_unsupported_stat(&r_z, "temporary_minion_limit_+");
     approx(r_z.skill_use["skill_limit"], z_base + 2.);
     approx(r_z.buff_stats["BoneOfferingPlayer"]["skill_limit"], 1.);
 
@@ -3336,13 +3329,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
         &[("temporary_minion_limit_+", 2.)],
     );
     let r_srs = run(srs_buff);
-    assert!(
-        !r_srs
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "temporary_minion_limit_+")
-    );
+    assert_no_unsupported_stat(&r_srs, "temporary_minion_limit_+");
     approx(
         r_srs.buff_stats["RagingSpiritsPlayer"]["skill_limit"],
         srs_base + 2.,
@@ -3421,13 +3408,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
         &[("minion_resummon_speed_+%", 25.)],
     );
     let r_unearth = run(unearth_rev);
-    assert!(
-        !r_unearth
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "minion_resummon_speed_+%")
-    );
+    assert_no_unsupported_stat(&r_unearth, "minion_resummon_speed_+%");
     approx(r_unearth.skill_use["minion_first_revive"], 8. / 1.25);
 
     let mut swarm_squire = BuildSpec {
@@ -3441,13 +3422,7 @@ fn track3_minion_pdr_extra_es_and_surpassing_projectile_chance() {
         &[("minion_resummon_speed_+%", 60.)],
     );
     let r_swarm = run(swarm_squire);
-    assert!(
-        !r_swarm
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "minion_resummon_speed_+%")
-    );
+    assert_no_unsupported_stat(&r_swarm, "minion_resummon_speed_+%");
     approx(r_swarm.skill_use["minion_first_revive"], 5.);
 
     let mut wolf_mana = BuildSpec {

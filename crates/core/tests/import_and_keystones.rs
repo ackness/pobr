@@ -917,26 +917,14 @@ Allocates Cooked</Item>
     let unique = raw.replace("Rarity: RARE", "Rarity: UNIQUE");
     let disambiguated_unique = data.eval(data.build(&unique), &[FireRes]);
     approx(disambiguated_unique.metrics[&FireRes], 8.);
-    assert!(
-        disambiguated_unique
-            .coverage_gate
-            .unsupported
-            .iter()
-            .all(|u| u.reason != "ambiguous_affinity_tags")
-    );
+    common::assert_no_reason(&disambiguated_unique, "ambiguous_affinity_tags");
     let colliding_unique = unique.replace(
         "+12% to Lightning Resistance\n+16% to Cold Resistance",
         "+12% to Lightning Resistance\nCannot be Shocked\n+16% to Cold Resistance\nCannot be Chilled",
     );
     let unknown = data.eval(data.build(&colliding_unique), &[FireRes]);
     approx(unknown.metrics[&FireRes], 0.);
-    assert!(
-        unknown
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "ambiguous_affinity_tags")
-    );
+    assert_reason(&unknown, "ambiguous_affinity_tags");
 
     // The jewel already grants Cooked, so allocating it again adds nothing.
     let cooked_gid = data
@@ -3091,29 +3079,15 @@ Upgrades Radius to Medium
         4.,
     );
     let r_invalid = data.eval(invalid_radius, &[MainHandAvgHit]);
-    assert!(
-        r_invalid
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_jewel_display_radius_change" && u.value == 4.),
-        "expected unrecognized local_jewel_display_radius_change=4 to fail closed: {:?}",
-        r_invalid.coverage_gate.unsupported
-    );
+    assert_rejected(&r_invalid, |u| {
+        u.stat_id == "local_jewel_display_radius_change" && u.value == 4.
+    });
     let dup_upgrade = xml.replace(
         radius,
         &format!("{radius}\nUpgrades Radius to Medium\nUpgrades Radius to Large"),
     );
     let r_dup = data.eval(data.build(&dup_upgrade), &[MainHandAvgHit]);
-    assert!(
-        r_dup
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_jewel_display_radius_change"),
-        "expected duplicate radius upgrade to fail closed: {:?}",
-        r_dup.coverage_gate.unsupported
-    );
+    assert_rejected(&r_dup, |u| u.stat_id == "local_jewel_display_radius_change");
     for condition in [
         ConditionKey::DuringFlask,
         ConditionKey::UsedLifeFlaskRecently,
@@ -4302,7 +4276,6 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
         );
         match count {
             2 => {
-                assert!(!r.complete);
                 assert_only_reason(&r, "invalid_flask_parameters", 2);
                 approx(r.metrics[&GuardPool], 0.);
                 assert!(!flask.on_use.contains_key("guard_on_expiry"));
@@ -4315,7 +4288,6 @@ fn flask_expiry_and_expended_charms_do_not_change_full_charge_previews() {
                 approx(flask.on_use["guard_duration_seconds"], 10.);
             }
             _ => {
-                assert!(!r.complete);
                 assert_only_reason(&r, "complex_mechanic", 1);
                 approx(r.metrics[&GuardPool], 600.);
             }
@@ -5116,24 +5088,13 @@ fn projected_reservations_control_life_and_meta_curse_removal() {
     let mut ci = ghost.clone();
     add_stat(&mut ci, "ci", "keystone_chaos_inoculation", 1.);
     let r = data.eval(ci.clone(), &[LifeBeforeHit]);
-    assert!(
-        r.coverage_gate
-            .unsupported
-            .iter()
-            .any(|e| e.reason == "insufficient_life_to_reserve")
-    );
+    assert_reason(&r, "insufficient_life_to_reserve");
     assert_eq!(r.metrics[&LifeBeforeHit], 1.);
     let g = &mut ci.reservation_groups.as_mut().unwrap()[0];
     g.gems.push(g.gems[1].clone());
     let invalid = data.eval(ci, &[LifeBeforeHit]);
+    assert_reason(&invalid, "invalid_life_reservation_group");
     assert_eq!(invalid.spirit_budget.unwrap().reserved, None);
-    assert!(
-        invalid
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|e| e.reason == "invalid_life_reservation_group")
-    );
     ghost.reservation_groups.as_mut().unwrap()[0].enabled = false;
     approx(
         checked(data.eval(ghost, &[LifeBeforeHit])).metrics[&LifeBeforeHit],
@@ -6331,12 +6292,7 @@ fn execution_types_follow_ammo_and_support_grants() {
             r.unavailable_metrics[&CombinedDps],
             "unmodeled_proxy_damage"
         );
-        assert!(
-            !r.coverage_gate
-                .unsupported
-                .iter()
-                .any(|e| e.reason == "invalid_skill_grant")
-        );
+        common::assert_no_reason(&r, "invalid_skill_grant");
     }
     let mut rejected = socket_group_input(3, &[archer, ice, "SupportDismemberPlayer"]);
     rejected.skill_parent = Some(ice.into());
@@ -6733,12 +6689,7 @@ fn trigger_groups_preserve_cooldowns_energy_caps_selection_and_inhibited_state()
     let r = data.eval(non_meta, &metrics);
     approx(r.metrics[&MainHandAvgHit], 984.);
     assert_no_unsupported_stat(&r, "trigger_rate");
-    assert!(
-        !r.coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "invalid_trigger_group")
-    );
+    common::assert_no_reason(&r, "invalid_trigger_group");
 
     // A trigger link's shorter cooldown (200ms) must not overwrite a spell's longer cooldown (6000ms).
     let mut frost =
@@ -7289,14 +7240,7 @@ fn standalone_banner_switch_preserves_source_and_session_state() {
         },
     );
     let r_malformed = imp.eval(malformed, &[FireRes]);
-    assert!(!r_malformed.complete);
-    assert!(
-        r_malformed
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "invalid_standalone_banner")
-    );
+    assert_reason(&r_malformed, "invalid_standalone_banner");
 }
 
 #[test]
@@ -9242,17 +9186,11 @@ fn track1c_socketed_augments_fox_idol_and_affinity_isolation() {
     // Buckler + 60% socketed effect + Idol of Silk must NOT silently drop companions_gain_onslaught_when_you_parry.
     let buckler_raw = "Rarity: RARE\nTest Buckler\nLeather Buckler\nEvasion: 100\nSockets: S\nRune: Idol of Silk\nImplicits: 1\n{enchant}{rune}15% increased Block chance while your Companion is in your Presence\n60% increased effect of Socketed Augment Items";
     let buckler_r = data.eval(data.gear(&[("Weapon 2", buckler_raw)]), &[BlockChance]);
-    assert!(!buckler_r.complete);
-    assert_rejected_stat(
-        &buckler_r,
-        "unverified_socket_grants",
-        "companions_gain_onslaught_when_you_parry",
-    );
-    assert!(buckler_r.coverage_gate.unsupported.iter().any(|u| {
+    assert_rejected(&buckler_r, |u| {
         u.reason == "unverified_socket_grants"
             && u.stat_id == "companions_gain_onslaught_when_you_parry"
             && u.instance_id.0 == "import_item_1_augments"
-    }));
+    });
 
     // 3. 2x Fox Idol on a +60% socketed effect chest normalizes cleanly, preserves augment
     //    provenance even when every line is consumed, counts both Idols, and applies Shaman Bonded.
@@ -9271,15 +9209,7 @@ fn track1c_socketed_augments_fox_idol_and_affinity_isolation() {
             .any(|p| p.provenance.augments.is_some())
     );
     let df_no_pack = Session::open(df_imp.build.clone()).unwrap().eval(&[MaxEs]);
-    assert!(
-        !df_no_pack
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "empty_packet"),
-        "{:?}",
-        df_no_pack.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&df_no_pack, "empty_packet");
     let mut df_spirit = df_imp.build.clone();
     add_stat(
         &mut df_spirit,
@@ -9458,17 +9388,8 @@ fn track1c_socketed_augments_fox_idol_and_affinity_isolation() {
         "pack: None import must preserve provenance.augments"
     );
     let no_pack_r = Session::open(no_pack_imp.build).unwrap().eval(&[MaxEs]);
-    assert!(!no_pack_r.complete);
     assert_reason(&no_pack_r, "missing_game_pack");
-    assert!(
-        !no_pack_r
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "empty_packet"),
-        "{:?}",
-        no_pack_r.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&no_pack_r, "empty_packet");
 }
 
 #[test]
@@ -10184,21 +10105,21 @@ fn multi_active_skill_group_routes_rpn_exclusive_supports_and_roundtrips_half_ex
     //    without a duplicate `secondary_support:*` entry from `attach_group_buff_supports`.
     let bd42_unk = bd42 + &gem_xml("SupportNonexistentFooPlayer", 1);
     let r_bd42_unk_sel = eval_group(&xml_main(2, &[(1, &spark), (1, &bd42_unk)]));
-    assert!(r_bd42_unk_sel.coverage_gate.unsupported.iter().any(|u| {
+    assert_rejected(&r_bd42_unk_sel, |u| {
         u.instance_id.0.starts_with("linked_support:")
             && u.stat_id == "SupportNonexistentFooPlayer"
             && u.reason == "unknown_linked_support"
-    }));
+    });
     assert!(!r_bd42_unk_sel.coverage_gate.unsupported.iter().any(|u| {
         u.instance_id.0.starts_with("secondary_support:")
             && u.stat_id == "SupportNonexistentFooPlayer"
     }));
     let r_bd42_unk_other = eval_group(&xml_main(1, &[(1, &spark), (1, &bd42_unk)]));
-    assert!(r_bd42_unk_other.coverage_gate.unsupported.iter().any(|u| {
+    assert_rejected(&r_bd42_unk_other, |u| {
         u.instance_id.0.starts_with("secondary_support:")
             && u.stat_id == "SupportNonexistentFooPlayer"
             && u.reason == "unknown_linked_support"
-    }));
+    });
 
     // 6. Manual `BuildSpec` attaching the same `grants_player_buff` support on both `linked_supports`
     //    and `active_buff_supports` deduplicates via shared `global_supports` (never doubles LifeRegen).
@@ -11083,7 +11004,6 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         let rep =
             sess_wind_buff.eval_patched(&[link_buff(bad, &["WindDancerPlayer"])], &[LifeRegen]);
         let rep_empty = sess_wind_buff.eval_patched(&[link_buff(bad, &[])], &[LifeRegen]);
-        assert!(!rep.complete);
         assert_reason(&rep, "unmodeled_buff_support");
         assert_eq!(
             rep.coverage_gate.unsupported,
@@ -11149,7 +11069,6 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
         let rep =
             sess_ww.eval_patched(&[link_buff(bad, &["WerewolfPackPlayer"])], &[MinionMaxLife]);
-        assert!(!rep.complete);
         assert_reason(&rep, "inapplicable_support");
     }
     let mut sess_ww_dup = sess_ww.clone();
@@ -11193,7 +11112,6 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
         let rep =
             sess_ww_plain.eval_patched(&[link_buff(bad, &["WerewolfPackPlayer"])], &[CombinedDps]);
         let rep_empty = sess_ww_plain.eval_patched(&[link_buff(bad, &[])], &[CombinedDps]);
-        assert!(!rep.complete);
         assert_reason(&rep, "unmodeled_buff_support");
         assert_eq!(
             rep.coverage_gate.unsupported,
@@ -11223,7 +11141,6 @@ fn set_skill_group_preserves_buff_supports_reports_normalized_links_and_isolates
     for bad in ["SupportAncestralAidPlayer", "SupportHexBloomPlayer"] {
         let rep =
             sess_wolf_one.eval_patched(&[link_buff(bad, &["WolfPackPlayer"])], &[MinionMaxLife]);
-        assert!(!rep.complete);
         assert_reason(&rep, "inapplicable_support");
     }
     sess_wolf_one.apply_patch(&link_buff(
@@ -12087,27 +12004,11 @@ fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_
         .push((SlotKind::WeaponOff, shield_id.clone()));
     link_main_support(&mut sw_base, "SupportSkitteringStonePlayerTwo");
     let r_sw_base = imp.eval(sw_base.clone(), &[CombinedDps]);
-    assert!(
-        !r_sw_base
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "inapplicable_support"),
-        "{:?}",
-        r_sw_base.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_sw_base, "inapplicable_support");
     let mut sw_child = sw_base.clone();
     link_main_support(&mut sw_child, "SupportMinionInstabilityPlayer");
     let r_sw_child = imp.eval(sw_child.clone(), &[CombinedDps]);
-    assert!(
-        !r_sw_child
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "inapplicable_support"),
-        "{:?}",
-        r_sw_child.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_sw_child, "inapplicable_support");
     approx(
         r_sw_child.metrics[&CombinedDps],
         r_sw_base.metrics[&CombinedDps],
@@ -12145,15 +12046,7 @@ fn granted_child_supports_resolve_when_parent_skill_is_selected_and_fail_closed_
         ),
     });
     let r_sw_pack_sup = imp.eval(sw_pack_sup, &[CombinedDps]);
-    assert!(
-        !r_sw_pack_sup
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "inapplicable_support"),
-        "{:?}",
-        r_sw_pack_sup.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_sw_pack_sup, "inapplicable_support");
     approx(
         r_sw_pack_sup.metrics[&CombinedDps],
         r_sw_base.metrics[&CombinedDps],
@@ -12542,7 +12435,6 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
             "skill-gem-only item must not attach provenance.augments"
         );
         let r_plain = imp.eval(bad_bonded_imp.build.clone(), &[MaxLife]);
-        assert!(!r_plain.complete);
         assert_reason(&r_plain, "unverified_socket_grants");
         assert_reason(&r_plain, "unmatched_item_line");
         approx(r_plain.metrics[&MaxLife], base_life);
@@ -12554,7 +12446,6 @@ fn singular_gem_socket_names_are_stripped_while_unknown_runes_and_unverified_lin
             1.,
         );
         let r_shaman = imp.eval(with_shaman, &[MaxLife]);
-        assert!(!r_shaman.complete);
         assert_reason(&r_shaman, "unverified_socket_grants");
         assert_reason(&r_shaman, "unmatched_item_line");
         approx(r_shaman.metrics[&MaxLife], base_life);
@@ -13341,7 +13232,6 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         b_fb_conv.active_buff_supports
     );
     let r_fb_conv = imp.eval(b_fb_conv, &[CombinedDps]);
-    assert!(!r_fb_conv.complete);
     assert_reason(&r_fb_conv, "unmodeled_buff_support");
 
     // 2. `route_grant` expands native grants (`ConvalescencePlayer`, `ScapegoatPlayer`,
@@ -13368,15 +13258,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         assert_eq!(b_grant.skill_parent.as_deref(), Some(owner));
         assert_eq!(b_grant.skill_level, Some((granted.into(), 20)));
         let r_grant = imp.eval(b_grant, &[CombinedDps]);
-        assert!(
-            !r_grant
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.reason == "invalid_skill_grant"),
-            "{owner} + {support} -> {granted} must not report invalid_skill_grant: {:?}",
-            r_grant.coverage_gate.unsupported
-        );
+        common::assert_no_reason(&r_grant, "invalid_skill_grant");
     }
 
     // 3. 2-hop grant closure: `ShockwaveTotemPlayer -> SupportTotemicAegisPlayer ->
@@ -13388,15 +13270,7 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
     link_main_support(&mut b_2hop, "SupportSkitteringStonePlayer");
     link_main_support(&mut b_2hop, "SupportMinionInstabilityPlayer");
     let r_2hop = imp.eval(b_2hop, &[CombinedDps]);
-    assert!(
-        !r_2hop
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "inapplicable_support"),
-        "2-hop grant chain must claim SupportMinionInstabilityPlayer cleanly: {:?}",
-        r_2hop.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_2hop, "inapplicable_support");
 
     // 4a. Multi-active non-first grant host: `[BlasphemyPlayer (Lv14), DespairPlayer (Lv20),
     //     SupportDoedresUndoingPlayer, SupportVitalityPlayer]` selecting `ChaosFrogExplosionPlayer`
@@ -13607,22 +13481,10 @@ fn wave3_polish_grant_closure_host_matching_and_session_init() {
         Some(("TriggeredBoneShrapnelPlayer".into(), 10))
     );
     let r_xml_bone = imp.eval(b_xml_bone.clone(), &[CombinedDps]);
-    assert!(
-        !r_xml_bone
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "invalid_skill_grant"),
-        "WolfPackPlayer + SupportBoneShrapnelPlayer must not fail grant validation: {:?}",
-        r_xml_bone.coverage_gate.unsupported
-    );
-    assert!(
-        r_xml_bone
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.instance_id.0 == "active_skill:TriggeredBoneShrapnelPlayer:10")
-    );
+    common::assert_no_reason(&r_xml_bone, "invalid_skill_grant");
+    assert_rejected(&r_xml_bone, |u| {
+        u.instance_id.0 == "active_skill:TriggeredBoneShrapnelPlayer:10"
+    });
 
     // Web-shaped `BuildSpec` with wrong placeholder host (`ArcPlayer` Lv20) + `linked_group_active_gems`.
     let mut b_web_bone = b_xml_bone.clone();
@@ -13835,15 +13697,11 @@ fn passive_grant_stub_preserves_links_selection_and_full_dps() {
         "conflicting_duplicate_buff",
         "CulturalBannerVaalPlayer",
     );
-    assert!(
-        rep_passive_conflict.coverage_gate.unsupported.iter().any(|u| {
-            u.reason == "conflicting_duplicate_buff"
-                && u.instance_id.0
-                    == "duplicate_buff:CulturalBannerVaalPlayer:#2[socket lv=20 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Tree:36189 lv=18 q=0 sup=none]"
-        }),
-        "unexpected duplicate diagnostic: {:?}",
-        rep_passive_conflict.coverage_gate.unsupported
-    );
+    assert_rejected(&rep_passive_conflict, |u| {
+        u.reason == "conflicting_duplicate_buff"
+            && u.instance_id.0
+                == "duplicate_buff:CulturalBannerVaalPlayer:#2[socket lv=20 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Tree:36189 lv=18 q=0 sup=none]"
+    });
 }
 
 #[test]
@@ -13981,16 +13839,12 @@ fn duplicate_buffs_preserve_conflict_sources_across_weapon_sets_and_export() {
         r#"<Gem skillId="SupportMagnifiedAreaPlayerTwo" level="1"/>"#,
     )));
     let rep_dual = sess_dual.eval(&[CombinedDps]);
-    assert!(
-        rep_dual.coverage_gate.unsupported.iter().any(|u| {
-            u.reason == "conflicting_duplicate_buff"
-                && u.stat_id == "BloodHarvestReservationPlayer"
-                && u.instance_id.0
-                    == "duplicate_buff:BloodHarvestReservationPlayer:#2[Weapon 1(Item:7:Sable Edge, Covetous Blade) lv=19 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Weapon 2(Item:11:Sable Edge, Covetous Blade) lv=18 q=0 sup=SupportMagnifiedAreaPlayerTwo]"
-        }),
-        "unexpected dual-weapon conflict diagnostic: {:?}",
-        rep_dual.coverage_gate.unsupported
-    );
+    assert_rejected(&rep_dual, |u| {
+        u.reason == "conflicting_duplicate_buff"
+            && u.stat_id == "BloodHarvestReservationPlayer"
+            && u.instance_id.0
+                == "duplicate_buff:BloodHarvestReservationPlayer:#2[Weapon 1(Item:7:Sable Edge, Covetous Blade) lv=19 q=0 sup=ProlongedDurationSupportPlayerTwo] vs #3[Weapon 2(Item:11:Sable Edge, Covetous Blade) lv=18 q=0 sup=SupportMagnifiedAreaPlayerTwo]"
+    });
     // `RemoveBuff` clears the group duplicate-buff diagnostic for that buff.
     sess_dual.apply_patch(&BuildPatch::RemoveBuff {
         id: "BloodHarvestReservationPlayer".into(),

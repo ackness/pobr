@@ -4273,13 +4273,7 @@ fn current_mana_and_high_mana_scale_their_own_spell_effects() {
 }
 
 fn assert_no_missing_mana(report: &EvalReport) {
-    assert!(
-        !report
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "missing_scenario_input:missing_mana_pct")
-    );
+    common::assert_no_reason(report, "missing_scenario_input:missing_mana_pct");
 }
 
 #[test]
@@ -9858,13 +9852,7 @@ fn wave2b_sand_disks_and_blade_plunge() {
         &[("sand_disk_final_area_of_effect_+%_final", -200.)],
     ));
     let r_sd1_shrink = pack_eval(sd1_shrink, &[MainHandAvgHit]);
-    assert!(
-        !r_sd1_shrink
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "sand_disk_final_area_of_effect_+%_final")
-    );
+    common::assert_no_unsupported_stat(&r_sd1_shrink, "sand_disk_final_area_of_effect_+%_final");
     assert!(
         r_sd1_shrink.skill_use["sand_disk_final_radius_m"]
             < r_sd1_shrink.skill_use["sand_disk_radius_m"]
@@ -10289,13 +10277,7 @@ fn wave2b_main_supports_cascade_vampirism_sharpened_blazing_nova() {
         "Metadata/Items/Weapons/OneHandWeapons/OneHandSwords/FourOneHandSword14Endgame".into(),
     ));
     let cast = pack_eval(caster, &[MainHandAvgHit]);
-    assert!(
-        !cast
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == timer)
-    );
+    common::assert_no_unsupported_stat(&cast, timer);
     assert!(
         !cast
             .relevant_vars
@@ -10829,15 +10811,7 @@ fn wave2b_charges_bear_stance_dual_wield_ambush_and_flags() {
     // Sanguimancy (8415): life_remnants_gain_per_globe=1 is resolved cleanly as skill-grant marker.
     inf.allocated_passives.push(8415);
     let r_sang = pack_eval(inf, &[MainHandAvgHit]);
-    assert!(
-        !r_sang
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "life_remnants_gain_per_globe"),
-        "Sanguimancy marker should resolve cleanly: {:?}",
-        r_sang.coverage_gate.unsupported
-    );
+    common::assert_no_unsupported_stat(&r_sang, "life_remnants_gain_per_globe");
 
     // Honest classifications: As the Whispers Demand, Gemling Thaumaturgy, Historic Abyss jewels.
     let mut whispers = physical(100.);
@@ -13742,15 +13716,7 @@ fn crossbow_ammo_and_reload_counts_keep_their_own_windows() {
         }
         let supported = with_support(loaded, "SupportFreshClipPlayerTwo");
         let r_sup = eval_pack(&pack, supported, &[MainHandAvgHit]);
-        assert!(
-            !r_sup
-                .coverage_gate
-                .unsupported
-                .iter()
-                .any(|e| e.reason == "inapplicable_support"),
-            "nonzero ammo stat set must keep granted attack support eligibility: {:?}",
-            r_sup.coverage_gate.unsupported
-        );
+        common::assert_no_reason(&r_sup, "inapplicable_support");
     }
 
     // Invalid stat set indices and invalid levels on crossbow ammo fail closed.
@@ -14043,14 +14009,7 @@ fn local_weapon_ancestral_boost_applies_only_to_actual_strike_and_owning_hand() 
         let mut non_strike = skill(skill_id, 20);
         non_strike.equipped_bases = vec![(WeaponMain, AKOYAN_SPEAR.into())];
         let r = pack_eval(non_strike.clone(), &[MainHandAvgHit]);
-        assert!(
-            !r.coverage_gate
-                .unsupported
-                .iter()
-                .any(|u| u.stat_id == TIMER),
-            "unexpected unsupported {TIMER} on {skill_id}: {:?}",
-            r.coverage_gate.unsupported
-        );
+        common::assert_no_unsupported_stat(&r, TIMER);
         assert!(!r.skill_use.contains_key("ancestral_interval_seconds"));
         assert!(!r.skill_use.contains_key("ancestral_echoes"));
         assert!(!r.skill_use.contains_key("ancestral_effect_mult"));
@@ -14242,13 +14201,7 @@ fn ambushing_lucky_damage_and_corrupted_blood_scope_to_ambushing_attack_and_owni
     sandblast.skip_base_implicits = true;
     sandblast.allocated_passives.push(8478); // Weapon Mastery: Malice (30% Ambushing CB)
     let r_sb_off = pack_eval(sandblast.clone(), &[MainHandAvgHit]);
-    assert!(
-        !r_sb_off
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == GLOBAL_CB)
-    );
+    common::assert_no_unsupported_stat(&r_sb_off, GLOBAL_CB);
     assert!(
         !r_sb_off
             .skill_use
@@ -15053,15 +15006,7 @@ fn track3_buff_support_atziri_radiance_distance_and_wither() {
         .insert("DespairPlayer".into(), ("BlasphemyPlayer".into(), 20));
     link_main_support(&mut detached_curse, "SupportAtzirisAllurePlayer");
     let r_detached = run(detached_curse);
-    assert!(
-        !r_detached
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "curse_ignores_curse_limit"),
-        "unexpected unsupported on detached curse: {:?}",
-        r_detached.coverage_gate.unsupported
-    );
+    common::assert_no_unsupported_stat(&r_detached, "curse_ignores_curse_limit");
     assert_rejected_stat(&r_detached, "complex_mechanic", "curses_reflected_to_self");
 
     // 2. RadiancePlayer settles secondary Fire Ignite and supports Swift Affliction II + Ignite III.
@@ -15073,13 +15018,7 @@ fn track3_buff_support_atziri_radiance_distance_and_wither() {
     let r_rad = run(b_rad);
     assert!(r_rad.buff_stats[rad]["ground_ignite_dps"] > 0.);
     assert!(r_rad.buff_stats[rad]["ignite_duration_seconds"] > 0.);
-    assert!(
-        !r_rad
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unmodeled_buff_support")
-    );
+    common::assert_no_reason(&r_rad, "unmodeled_buff_support");
 
     // 3. DistanceRamp on hit-capable buffs (HeraldOfIce + FarCombat II) emits
     //    missing_scenario_input:enemy_distance when unset, whereas non-hitting buffs stay unmodeled_buff_support.
@@ -15347,15 +15286,7 @@ fn track3_unmapped_combat_rules_details_and_exclusions() {
     approx(r_oil.skill_use["oil_exposure_pct"], 30.0);
     approx(r_oil.skill_use["oil_slow_pct"], -40.0);
     // All crossbow barrage stats route to excluded (complex_mechanic), zero unmapped_stat_id.
-    assert!(
-        !r_oil
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.reason == "unmapped_stat_id"),
-        "unexpected unmapped stats on OilGrenadePlayer: {:?}",
-        r_oil.coverage_gate.unsupported
-    );
+    common::assert_no_reason(&r_oil, "unmapped_stat_id");
     assert_rejected_stat(&r_oil, "complex_mechanic", "projectiles_crossbow_barrage");
 
     // 2. Zerphi's Legacy (`allowed: [Attack, Warcry]`): +50% AoE and +50% more Damage execute
@@ -16355,13 +16286,7 @@ fn wave4_archon_ignite_sand_disk_poise_light_radius_and_buff_mechanics() {
     let mut dusk = skill("UniqueDuskVigilTriggeredBlazingClusterPlayer", 20);
     dusk.skill_set_index = 2;
     let r_dusk = eval_pack(&pack, dusk, &[MainHandAvgHit]);
-    assert!(
-        !r_dusk
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "active_skill_consumes_a_lightning_infusion")
-    );
+    common::assert_no_unsupported_stat(&r_dusk, "active_skill_consumes_a_lightning_infusion");
 
     // 2. Sand Disk travel distance + armour break (rarity scaling & CannotBreakArmour guard).
     let mut sd = skill("SandblastPlayer", 20);

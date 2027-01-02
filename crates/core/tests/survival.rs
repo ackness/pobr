@@ -2491,7 +2491,6 @@ fn on_use_resource_loss_and_eternal_life_suppression_isolate_pools() {
     // Give the skill an upfront mana cost so Blood Magic converts it to life cost.
     amb_el.skill_level = Some(("ArcPlayer".into(), 20));
     let r_amb_el = pack_eval(amb_el, &[MainHandAvgHit, CombinedDps]);
-    assert!(!r_amb_el.complete);
     common::assert_reason(&r_amb_el, "inhibited_life_cost");
     assert!(!r_amb_el.skill_use.contains_key("ambrosia_charges_consumed"));
     assert!(
@@ -2886,7 +2885,6 @@ fn low_es_and_not_on_low_es_defences_are_mutually_exclusive_across_inputs() {
     per_missing_es.base_es = 1000.;
     activate(&mut per_missing_es, ConditionKey::OnLowEs);
     let r_per_ambig = eval_build(per_missing_es.clone(), &[PhysMaxHit, EsRechargeRateMult]);
-    assert!(!r_per_ambig.complete);
     assert_only_reason(
         &r_per_ambig,
         "missing_scenario_input:missing_energy_shield_pct",
@@ -5466,13 +5464,7 @@ fn shapeshift_inherent_form_bonuses_and_effect_scaling() {
         20.,
     );
     let wolf_scaled_rep = pack_eval(wolf_scaled, &[MovementSpeed]);
-    assert!(
-        !wolf_scaled_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "shapeshift_form_stats_effect_+%")
-    );
+    common::assert_no_unsupported_stat(&wolf_scaled_rep, "shapeshift_form_stats_effect_+%");
     approx(wolf_scaled_rep.metrics[&MovementSpeed], 136.);
 
     let mut wyvern_scaled = make("WyvernFlameBreathPlayer");
@@ -5486,13 +5478,7 @@ fn shapeshift_inherent_form_bonuses_and_effect_scaling() {
         wyvern_scaled,
         &[EsRechargeDelay, StunThreshold, AilmentThreshold],
     );
-    assert!(
-        !wyvern_scaled_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "shapeshift_form_stats_effect_+%")
-    );
+    common::assert_no_unsupported_stat(&wyvern_scaled_rep, "shapeshift_form_stats_effect_+%");
     approx(wyvern_scaled_rep.metrics[&EsRechargeDelay], 4.0 / 1.6);
     approx(wyvern_scaled_rep.metrics[&StunThreshold], life * 1.6);
     approx(
@@ -5868,13 +5854,9 @@ fn wave3_sacrosanctum_recoup_defensive_flags_spirit_scaling_and_low_ward() {
         )],
     ));
     let r_req_fail = eval_pack(&pack, req_b, &[Armour]);
-    assert!(
-        r_req_fail
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_requirements_%_to_convert_to_dexterity")
-    );
+    common::assert_rejected(&r_req_fail, |u| {
+        u.stat_id == "local_requirements_%_to_convert_to_dexterity"
+    });
     assert!(
         !r_cross
             .skill_use
@@ -6512,13 +6494,7 @@ fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
         set_id: "SupportMortarCannonPlayer".into(),
     };
     let r_conflict_sup = eval_pack(&pack, direct_sup, &[CritChance]);
-    assert!(
-        r_conflict_sup
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|e| e.reason == "conflicting_support_id")
-    );
+    assert_reason(&r_conflict_sup, "conflicting_support_id");
     assert!(
         r_conflict_sup
             .coverage_gate
@@ -6537,13 +6513,7 @@ fn rev9_tactician_embankment_auras_and_buff_template_consistency() {
         ..Default::default()
     };
     let r_bad_lv = eval_pack(&pack, bad_lv_sup, &[CritChance]);
-    assert!(
-        r_bad_lv
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|e| e.reason == "unknown_support_level")
-    );
+    assert_reason(&r_bad_lv, "unknown_support_level");
     assert!(
         r_bad_lv
             .coverage_gate

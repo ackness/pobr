@@ -723,7 +723,6 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
     let mut dup_norm_web = single_norm_web;
     dup_norm_web.packets[1].provenance.augments = Some(Box::new(norm_fox_hawk));
     let r_dup_norm = common::eval_pack(&pack, dup_norm_web, &[ColdRes]);
-    assert!(!r_dup_norm.complete);
     common::assert_reason(&r_dup_norm, "unverified_socket_grants");
     common::approx(r_dup_norm.metrics[&ColdRes], 0.);
 
@@ -758,7 +757,6 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
             ..Default::default()
         };
         let r_sceptre_forged = common::eval_pack(&pack, sceptre_forged, &[ColdRes]);
-        assert!(!r_sceptre_forged.complete);
         common::assert_reason(&r_sceptre_forged, "unverified_socket_grants");
         common::approx(r_sceptre_forged.metrics[&ColdRes], 0.);
     }
@@ -831,7 +829,6 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         ..common::item_pkt("ui_slot:bodyarmour", SlotKind::Armour, &[])
     });
     let r_mixed_chest = common::eval_pack(&pack, mixed_chest_build, &[ColdRes]);
-    assert!(!r_mixed_chest.complete);
     common::assert_reason(&r_mixed_chest, "unverified_socket_grants");
     common::approx(r_mixed_chest.metrics[&ColdRes], -60.);
 
@@ -859,7 +856,6 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         bor_no_rarity_imp.build.import_unsupported
     );
     let r_bor_no_rarity = common::eval_pack(&pack, bor_no_rarity_imp.build, &[ColdRes]);
-    assert!(!r_bor_no_rarity.complete);
     common::assert_reason(&r_bor_no_rarity, "unverified_socket_grants");
     common::approx(r_bor_no_rarity.metrics[&ColdRes], -60.);
 
@@ -870,7 +866,6 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         }
     }
     let r_bor_stripped = common::eval_pack(&pack, bor_stripped_unique, &[ColdRes]);
-    assert!(!r_bor_stripped.complete);
     common::assert_reason(&r_bor_stripped, "unverified_socket_grants");
     common::approx(r_bor_stripped.metrics[&ColdRes], -60.);
 
@@ -933,7 +928,6 @@ fn fox_idol_pob_and_web_paths_reject_forged_idol_bonded_and_excess_markers() {
         .unwrap();
     one_ring_base.equipped_bases.remove(ring_pos);
     let r_one_ring = common::eval_pack(&pack, one_ring_base, &[ColdRes]);
-    assert!(!r_one_ring.complete);
     common::assert_reason(&r_one_ring, "unverified_socket_grants");
 }
 
@@ -1224,12 +1218,7 @@ Only Runes can be Socketed in this item
         if displayed_fire == 238 {
             let r = common::eval_pack(&pack, imp.build, &[MaxMana]);
             common::assert_reason(&r, "unverified_socket_grants");
-            assert!(
-                r.coverage_gate
-                    .unsupported
-                    .iter()
-                    .any(|u| u.stat_id == "local_rune_effect_+%")
-            );
+            common::assert_rejected(&r, |u| u.stat_id == "local_rune_effect_+%");
             continue;
         }
         assert!(
@@ -1382,24 +1371,8 @@ Maximum Quality is 50%
         "Metadata/Items/Weapons/TwoHandWeapons/Bows/FourBow12".into(),
     ));
     let greatbow_rep = common::eval_pack(&pack, greatbow, &[MaxLife]);
-    assert!(
-        !greatbow_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "local_maximum_quality_+"),
-        "local_maximum_quality_+ should not fail closed: {:?}",
-        greatbow_rep.coverage_gate.unsupported
-    );
-    assert!(
-        greatbow_rep
-            .coverage_gate
-            .unsupported
-            .iter()
-            .any(|u| u.stat_id == "projectile_attack_range_+%"),
-        "Greatbow range penalty must remain honestly unsupported: {:?}",
-        greatbow_rep.coverage_gate.unsupported
-    );
+    common::assert_no_unsupported_stat(&greatbow_rep, "local_maximum_quality_+");
+    common::assert_rejected(&greatbow_rep, |u| u.stat_id == "projectile_attack_range_+%");
 
     // Both stats record strictly as NoCombatEffect without altering combat metrics.
     let baseline = common::checked(common::eval_pack(&pack, BuildSpec::default(), &[MaxLife]));
