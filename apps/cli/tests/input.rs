@@ -300,11 +300,13 @@ fn source_projections_and_stdio_trace_only_the_requested_hits() {
         "-b",
         r#"{"reservation_groups":[{"id":"a","label":"","enabled":true,"mainActiveSkill":1,"gems":[{"skillId":"GhostDancePlayer","nameSpec":"","level":20,"quality":0,"statSetIndex":0,"enabled":true,"isSupport":false}]}]}"#,
         "--fields",
-        "spirit_budget.status,spirit_budget.remaining",
+        "spirit_budget.status,spirit_budget.remaining,spirit_budget.breakdown.0.fixed,spirit_budget.minimum_shortfall",
         "--compact",
     ]));
     assert_eq!(budget["spirit_budget.status"], "over_budget");
     assert_eq!(budget["spirit_budget.remaining"], -30.);
+    assert_eq!(budget["spirit_budget.breakdown.0.fixed"], 30.);
+    assert_eq!(budget["spirit_budget.minimum_shortfall"], 30.);
     let field = "hit_breakdown.0.first_hit_stages.min.entry.0";
     let hit = parse(stdout(&["calc", "--fields", field, "--compact"]));
     assert_eq!(hit[field], 100.);

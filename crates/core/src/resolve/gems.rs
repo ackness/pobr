@@ -145,7 +145,7 @@ fn eval_closure_queue<'a>(
     mut visited: BTreeSet<&'a str>,
     mut expanded_sups: Vec<bool>,
     delivery: Delivery<'_>,
-    mut on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool]),
+    mut on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool], &[bool]),
 ) -> (Vec<bool>, Vec<bool>) {
     let n = supports.len();
     let mut claimed = vec![false; n];
@@ -164,18 +164,21 @@ fn eval_closure_queue<'a>(
         let (pm, pc) = if types.is_empty() {
             (vec![false; n], vec![false; n])
         } else {
-            let res = eval_actor_rpn(&types, supports, false);
-            on_eval(actor, &types, &res.0, &res.1);
-            res
+            eval_actor_rpn(&types, supports, false)
         };
-        let (mm, mc) = if actor.minion_skill_types.is_empty() {
-            (vec![false; n], vec![false; n])
-        } else {
-            let types = minion_rpn_types(&types, &actor.minion_skill_types);
-            let res = eval_actor_rpn(&types, supports, true);
-            on_eval(actor, &types, &res.0, &res.1);
-            res
-        };
+        let minion = (!actor.minion_skill_types.is_empty())
+            .then(|| minion_rpn_types(&types, &actor.minion_skill_types));
+        let (mm, mc) = minion.as_ref().map_or_else(
+            || (vec![false; n], vec![false; n]),
+            |types| eval_actor_rpn(types, supports, true),
+        );
+        // A conflict on either half invalidates a claim on this effect.
+        if !types.is_empty() {
+            on_eval(actor, &types, &pm, &pc, &mc);
+        }
+        if let Some(minion) = &minion {
+            on_eval(actor, minion, &mm, &mc, &pc);
+        }
         for i in 0..n {
             let c = pc[i] || mc[i];
             let applied = (pm[i] || mm[i]) && !c;
@@ -203,7 +206,7 @@ pub(crate) fn expand_grant_closure_with<'a>(
     owner: &'a Skill,
     supports: &[&'a Skill],
     delivery: Delivery<'_>,
-    on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool]),
+    on_eval: impl FnMut(&Skill, &[String], &[bool], &[bool], &[bool]),
 ) -> (Vec<bool>, Vec<bool>) {
     let n = supports.len();
     if n == 0 {
@@ -232,7 +235,7 @@ pub(crate) fn expand_grant_closure<'a>(
     supports: &[&'a Skill],
     delivery: Delivery<'_>,
 ) -> (Vec<bool>, Vec<bool>) {
-    expand_grant_closure_with(pack, owner, supports, delivery, |_, _, _, _| {})
+    expand_grant_closure_with(pack, owner, supports, delivery, |_, _, _, _, _| {})
 }
 
 /// Index of the owning active gem in `active_ids` for support-granted effect `grant_id`,
@@ -380,7 +383,7 @@ pub(super) fn route_grant(
             visited,
             vec![false; links.len()],
             delivery,
-            |_, _, _, _| {},
+            |_, _, _, _, _| {},
         );
         let i = links
             .iter()
@@ -506,7 +509,7 @@ pub(super) fn granted_child_claims(
         visited,
         expanded,
         Delivery::selected(pack, b),
-        |_, _, _, _| {},
+        |_, _, _, _, _| {},
     )
 }
 
@@ -729,7 +732,7 @@ impl<'a> Delivery<'a> {
             .reservation_groups
             .iter()
             .flatten()
-            .filter(|g| g.enabled)
+            .filter(|g| g.active_in_projection(build.reservation_sets))
             .filter(|g| g.enabled(false).any(|gem| gem.skill_id == owner.effect_id))
             .map(|g| {
                 Self::for_child(

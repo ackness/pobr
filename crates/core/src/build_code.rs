@@ -2040,13 +2040,33 @@ fn parse_skills(
         }
     }
 
-    let (name, ws) = meta.project_skills(build, pack, main_grp, in_demon_form);
+    // A selected weapon set may have only cross-set costs and no usable action.
+    let main_grp = main_grp.or_else(|| (skill_set.attr("pobrNoMain") == Some("true")).then_some(0));
+    let main_grp = meta.normalize_skill_groups(build, pack, main_grp);
+    // Skill IDs in XML are positional. Coalescing a grant moves later groups.
+    // Keep source positions for parse errors and omitted support levels only.
+    let original_ids: Vec<_> = meta
+        .skill_groups
+        .iter_mut()
+        .enumerate()
+        .map(|(i, g)| std::mem::replace(&mut g.id, format!("grp_{}", i + 1)))
+        .collect();
+    let (name, ws) = meta.project_normalized(build, pack, main_grp, in_demon_form);
     // Flat legacy builds synthesize display groups that cannot prove a complete inventory.
     if skill_set.attr("pobrReservationGroups") == Some("unknown") {
         build.reservation_groups = None;
+        build.reservation_sets = None;
+    } else if let Some(sets) = &mut build.reservation_sets
+        && let Some(raw) = skill_set.attr("pobrSavedWeaponSet")
+    {
+        sets.saved = raw
+            .parse::<u8>()
+            .ok()
+            .filter(|s| (1..=3).contains(s))
+            .ok_or("invalid saved weapon set")?;
     }
     for (gid, errors) in issues {
-        if let Some(i) = meta.skill_groups.iter().position(|g| g.id == gid)
+        if let Some(i) = original_ids.iter().position(|id| *id == gid)
             && meta.skill_groups[i].active_on(ws)
         {
             for (mi, (name, r)) in errors.into_iter().enumerate() {
@@ -2060,8 +2080,8 @@ fn parse_skills(
     if let Some(implicit) = meta
         .main_socket_group
         .checked_sub(1)
-        .and_then(|i| meta.skill_groups.get(i))
-        .and_then(|g| implicit_levels.get(&g.id))
+        .and_then(|i| original_ids.get(i))
+        .and_then(|id| implicit_levels.get(id))
     {
         build
             .linked_support_levels

@@ -31,6 +31,19 @@ pub struct BuildDocument {
     pub meta: BuildMeta,
 }
 
+/// Original equipment selection and the set used to project the current skill.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct WeaponSetSelection {
+    pub saved: u8,
+    pub effective: u8,
+}
+
+impl WeaponSetSelection {
+    pub(crate) fn valid(self) -> bool {
+        (1..=3).contains(&self.saved) && (1..=3).contains(&self.effective)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BuildMeta {
@@ -210,6 +223,12 @@ impl BuildMeta {
     }
 
     pub(crate) fn prepare(&mut self, b: &BuildSpec, pack: &GamePack) -> Result<(), String> {
+        if let Some(sets) = b.reservation_sets {
+            sets.valid().ok_or("invalid reservation weapon sets")?;
+            if self.active_weapon_set == 0 {
+                self.active_weapon_set = sets.effective;
+            }
+        }
         if self.active_weapon_set == 0 {
             self.active_weapon_set = if b.scenario.conditions.contains(&C::WeaponSetTwo) {
                 2
@@ -234,7 +253,9 @@ impl BuildMeta {
                 self.items.push((slot.clone(), raw.clone()));
             }
         }
-        self.main_socket_group = self.main_socket_group.max(1);
+        if b.skill_level.is_some() || b.reservation_groups.is_none() {
+            self.main_socket_group = self.main_socket_group.max(1);
+        }
         let lookup = |pairs: &[(String, u16)], id: &str, fallback| {
             pairs
                 .iter()

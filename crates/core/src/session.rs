@@ -176,6 +176,9 @@ pub struct EvalReport {
     /// Execution context of a hosted action. Check coverage for rejected links.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skill_executor: Option<crate::SkillExecutor>,
+    /// The socket owner when the selected action reserves through another skill.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservation_owner: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub scenario_sources: BTreeMap<ScenarioVar, ScenarioSource>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -363,6 +366,9 @@ impl Session {
             .is_some_and(|v| !(1..=100).contains(&v))
         {
             return Err("invalid base_pool_level".into());
+        }
+        if build.reservation_sets.is_some_and(|s| !s.valid()) {
+            return Err("invalid reservation weapon sets".into());
         }
         if let Some(groups) = &build.reservation_groups
             && (groups.len() > 512 || groups.iter().any(|g| g.gems.len() > 64))
@@ -694,6 +700,7 @@ impl Session {
             metrics: map,
             trigger_status,
             skill_executor: build.skill_executor,
+            reservation_owner: out.reservation_owner.map(|o| o.id),
             unavailable_metrics,
             scenario_sources,
             condition_sources,
@@ -1382,8 +1389,12 @@ fn unavailable_reason(
     use crate::TriggerStatus;
     use MetricId::*;
     match metric {
+        // The player has no hands or use schedule for this action. Their
+        // fallback crit, on-hit chances and one default use are placeholders.
         CombinedDps | HitDps | CombinedAps | MainHandAps | OffHandAps | MainHandAvgHit
-        | OffHandAvgHit | IgniteDps | BleedDps | PoisonDps
+        | OffHandAvgHit | IgniteDps | BleedDps | PoisonDps | CritChance | CritMult
+        | CooldownUses | IgniteChance | BleedChance | PoisonChance | ShockChance | MaimChance
+        | BlindChance | KnockbackChance | LifeGainOnHit | RageOnHit
             if build.proxy_skill() =>
         {
             Some("unmodeled_proxy_damage")
@@ -1590,10 +1601,16 @@ define_metrics!(
     CurseDelayMult = mult(K::CurseDelay, skill | T::CURSE),
     MaxWard = out.survival.max_ward,
     ThornsDamage = out.thorns_damage,
-    ReservationEfficiency = mult(
-        K::ReservationEfficiency,
-        crate::resolve::reservation::tags(&build.active_skill_types) | T::SPIRIT
-    ),
+    ReservationEfficiency = if let Some(owner) = &out.reservation_owner {
+        100. * player
+            .global()
+            .mult(K::ReservationEfficiency, owner.tags | T::SPIRIT)
+    } else {
+        mult(
+            K::ReservationEfficiency,
+            crate::resolve::reservation::tags(&build.active_skill_types) | T::SPIRIT,
+        )
+    },
     FlaskRecoveryMult = player.flask_recovery(life_flask) * 100.,
     FlaskManaRecoveryMult = player.flask_recovery(mana_flask) * 100.,
     FlaskLifeRecoveryRateMult = mult(K::FlaskRecoveryRate, life_flask),

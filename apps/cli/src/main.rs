@@ -229,6 +229,7 @@ fn cmd_calc(g: &Options) -> Result<(), CliErr> {
                 "source_routes",
                 "hit_breakdown",
                 "barrage_comparison",
+                "spirit_budget",
             ]
             .iter()
             .any(|key| field.eq_ignore_ascii_case(key))

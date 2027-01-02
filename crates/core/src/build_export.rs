@@ -37,9 +37,17 @@ fn csv(ids: impl Iterator<Item = u32>) -> String {
     ids.map(|id| id.to_string()).collect::<Vec<_>>().join(",")
 }
 
-fn write_skills(xml: &mut String, m: &BuildMeta, pack: &GamePack, projected: bool) {
+fn write_skills(xml: &mut String, m: &BuildMeta, pack: &GamePack, build: &BuildSpec) {
     xml.push_str(r#"<Skills activeSkillSet="1"><SkillSet id="1""#);
-    if !projected && !m.skill_groups.is_empty() {
+    if m.main_socket_group == 0 && !m.skill_groups.is_empty() {
+        xml.push_str(r#" pobrNoMain="true""#);
+    }
+    if let Some(sets) = build.reservation_sets
+        && sets.saved != m.active_weapon_set
+    {
+        write!(xml, r#" pobrSavedWeaponSet="{}""#, sets.saved).unwrap();
+    }
+    if build.reservation_groups.is_none() && !m.skill_groups.is_empty() {
         xml.push_str(r#" pobrReservationGroups="unknown""#);
     }
     xml.push('>');
@@ -373,6 +381,7 @@ const NATIVE_FIELDS: &[&str] = &[
     "active_buff_supports",
     "life_reserved_groups",
     "reservation_groups",
+    "reservation_sets",
     "radius_jewel_grants",
     "unique_radius_jewel_sockets",
     "use_max_charges",
@@ -435,12 +444,12 @@ pub fn export_build_code(
         esc(&b.class_name),
         esc(&m.ascendancy_name)
     );
-    if !m.skill_groups.is_empty() {
+    if !m.skill_groups.is_empty() && m.main_socket_group != 0 {
         write!(xml, r#" mainSocketGroup="{}""#, m.main_socket_group).unwrap();
     }
     xml.push_str("/>");
     write_tree_items(&mut xml, b, m, m.ascendancy_id(pack, en)?, pack)?;
-    write_skills(&mut xml, m, pack, b.reservation_groups.is_some());
+    write_skills(&mut xml, m, pack, b);
     let has_companion = m.has_active_companion_skill(pack, m.effective_weapon_set());
     write_config(&mut xml, b, has_companion);
     write!(xml, "<Notes>{}</Notes>", text(&m.notes)).unwrap();
@@ -459,6 +468,10 @@ pub fn export_build_code(
             let (b_val, a_val) = (&before[k], &after[k]);
             if b_val == a_val {
                 return None;
+            }
+            // Synthesized display groups cannot establish missing set provenance.
+            if k == "reservation_sets" {
+                return b.reservation_groups.is_some().then(|| (k, b_val.clone()));
             }
             if k == "reservation_groups" {
                 return (!b_val.is_null()).then(|| (k, b_val.clone()));

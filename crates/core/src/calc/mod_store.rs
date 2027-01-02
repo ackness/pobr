@@ -1593,37 +1593,7 @@ impl<'a> ModView<'a> {
         };
         (raw * self.mult(ModKey::WarcryPower, tags)).max(min)
     }
-    pub(super) fn reserved_life(
-        self,
-        build: &BuildSpec,
-        resolved: &[crate::resolve::reservation::ReservationGroup],
-        gate: &mut crate::CoverageGate,
-    ) -> f64 {
-        use crate::resolve::UnsupLog;
-        let reservations = resolved.iter().filter(|g| g.life).filter_map(|group| {
-            if let Some(g) = &group.reservation
-                && let Some(factor) = self.reservation_factor(g)
-            {
-                return Some(g.whole_units(self.snap.max_life * factor / 100.));
-            }
-            gate.unsupported.log(
-                "reservation",
-                &group.skill,
-                f64::from(group.level),
-                "invalid_life_reservation_group",
-            );
-            None
-        });
-        // Each reservation costs whole life, rounded up separately.
-        self.entries(ModKey::LifeReservedPct, TagMask::NONE)
-            .filter_map(|e| self.entry_value(e))
-            .chain(build.life_reservations.iter().copied())
-            .map(|pct| (self.snap.max_life * pct / 100. - 1e-9).ceil().max(0.))
-            .chain(reservations)
-            .sum()
-    }
-
-    pub(super) fn global(self) -> Self {
+    pub(crate) fn global(self) -> Self {
         self.for_skill(&NO_LINKS)
     }
 

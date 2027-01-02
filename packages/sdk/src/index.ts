@@ -313,7 +313,66 @@ export interface BarrageComparison {
 
 export type SpiritStatus = "within_budget" | "over_budget" | "unknown";
 
+export type SkillExecutor = "trigger" | "clone" | "companion";
+
+export interface WeaponSetSelection {
+  saved: 1 | 2 | 3;
+  effective: 1 | 2 | 3;
+}
+
+export type ReservationIssue = { group_id: string; skill_id: string } & (
+  | { reason: "missing_group" | "ambiguous_group" | "too_many_gems" | "unknown_owner" |
+      "missing_level" | "missing_count" | "missing_monster" | "unknown_monster" |
+      "unknown_monster_cost" | "invalid_conversion" | "invalid_modifier" }
+  | { reason: "invalid_gem" | "duplicate_link" | "inapplicable_support" | "inapplicable_skill"; link_id: string }
+  | { reason: "conflicting_support"; link_id: string; other_id: string }
+);
+
+export type ReservationLink = { skill_id: string; added_spirit: number } & (
+  | { kind: "active"; executor?: SkillExecutor }
+  | { kind: "support"; owner_eligible: boolean; claims: string[]; multiplier: number; life_percent_per_spirit: number }
+);
+
+/** The player pays the group cost once, even when several effects claim a link. */
+export interface ReservationBreakdown {
+  group_id: string;
+  skill_id: string;
+  resource: "spirit" | "life";
+  level: number;
+  quality: number;
+  count: number;
+  paid_count: number;
+  base_spirit: number;
+  added_spirit: number;
+  base_percent: number;
+  support_multiplier: number;
+  amount_multiplier: number;
+  efficiency_multiplier: number;
+  life_percent_per_spirit: number;
+  unrounded_per_paid: number;
+  unrounded_per_free: number;
+  fixed: number;
+  unrounded_percent: number;
+  percent: number;
+  all_weapon_sets: boolean;
+  sets?: [boolean, boolean, boolean];
+  waiver?: "item" | "passive";
+  monster?: string;
+  monster_name?: string;
+  links: ReservationLink[];
+}
+
 export interface SpiritBudget {
+  weapon_sets?: WeaponSetSelection;
+  /** A lower bound, even if a different group has an unknown price. */
+  known_reserved?: number;
+  known_fixed?: number;
+  known_percent?: number;
+  percent_cost?: number;
+  minimum_shortfall?: number;
+  issues?: ReservationIssue[];
+  /** Only present on detailed evaluations. Includes waived and Life-converted costs. */
+  breakdown?: ReservationBreakdown[];
   status: SpiritStatus;
   total: number | null;
   reserved: number | null;
@@ -329,7 +388,9 @@ export interface EvalReport {
   /** These numeric cells are compatibility placeholders. */
   unavailable_metrics?: Partial<Record<MetricId, string>>;
   /** Hosted action context. Check coverage for invalid links. */
-  skill_executor?: "trigger" | "clone" | "companion";
+  skill_executor?: SkillExecutor;
+  /** Optional reserving socket when the selected action has a separate owner. */
+  reservation_owner?: string;
   trigger_status?: "observed" | "scheduled" | "energy" | "missing" | "inhibited" | "insufficient_capacity" | "invalid_group";
   scenario_sources?: Record<string, ScenarioSource>;
   condition_sources?: Record<string, ScenarioSource>;

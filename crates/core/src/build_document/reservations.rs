@@ -4,6 +4,25 @@ use crate::{BuildSpec, GamePack};
 use std::collections::BTreeSet;
 
 impl SkillGroup {
+    pub(crate) fn active_in_projection(&self, sets: Option<crate::WeaponSetSelection>) -> bool {
+        self.enabled
+            && sets.is_none_or(|s| self.active_on(usize::from(s.effective.saturating_sub(1))))
+    }
+
+    pub(crate) fn reserves_on(&self, pack: Option<&GamePack>, set: usize) -> bool {
+        if self.active_on(set) {
+            return true;
+        }
+        // An unequipped item or an unavailable tree grant cannot supply the skill.
+        self.enabled
+            && self.source.as_deref().is_none_or(str::is_empty)
+            && self.sets.is_some_and(|s| s.contains(&true))
+            && self
+                .enabled(false)
+                .next()
+                .and_then(|owner| pack?.primary_skill_set(&owner.skill_id))
+                .is_some_and(|owner| crate::resolve::has_ci(&owner.skill_types, "ReserveInAllSets"))
+    }
     pub(crate) fn waived_item_grant(
         &self,
         pack: &GamePack,
@@ -119,7 +138,9 @@ impl BuildSpec {
                 .enumerate()
                 .filter(|(_, group)| {
                     let active = || group.enabled(false).map(|g| &g.skill_id);
-                    if !group.enabled || !active().any(|id| id == target) {
+                    if !group.active_in_projection(self.reservation_sets)
+                        || !active().any(|id| id == target)
+                    {
                         return false;
                     }
                     if buffs.is_some() {

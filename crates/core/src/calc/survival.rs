@@ -770,15 +770,14 @@ impl<'a> SurvivalPass<'a> {
         self.snap.max_life = max_life;
         self.out.max_life = max_life;
 
-        let reserved = if self.s.keys.ci {
-            0.
-        } else {
-            self.mods.view(TargetSel::Player, &self.snap).reserved_life(
-                self.build,
-                &skills.reservations,
-                self.gate,
-            )
-        };
+        let mut reservations = super::spirit::Reservations::default();
+        let reserved = reservations.reserved_life(
+            self.mods.view(TargetSel::Player, &self.snap),
+            self.build,
+            self.s.keys.ci,
+            &skills.reservations,
+            self.gate,
+        );
         if reserved >= max_life {
             self.gate.unsupported.log(
                 "reservation",
@@ -844,7 +843,12 @@ impl<'a> SurvivalPass<'a> {
         if self.build.reservation_groups.is_some() {
             let known = self.out.spirit.is_finite() && !(gear && skills.unknown_equipment_spirit);
             let total = known.then(|| (self.out.spirit + 1e-9).floor());
-            self.out.spirit_budget = Some(self.player().spirit_budget(total, &skills.reservations));
+            self.out.spirit_budget = Some(reservations.spirit_budget(
+                self.player(),
+                total,
+                self.build.reservation_sets,
+                &skills.reservations,
+            ));
         }
 
         let max_ward = self

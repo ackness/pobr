@@ -870,6 +870,7 @@ pub(crate) struct SkillInputs {
     pub aura_eff: f64,
     pub tactician_buff: Option<String>,
     pub reservations: Vec<reservation::ReservationGroup>,
+    pub reservation_owner: Option<reservation::ReservationOwner>,
     pub unknown_equipment_spirit: bool,
     pub other_companions: usize,
     pub active_companion: Option<(f64, f64)>,
@@ -1094,7 +1095,7 @@ pub(crate) fn resolve_build_with_pack(
     if let Some(groups) = &ctx.out.reservation_groups {
         ctx.out.life_reserved_groups = groups
             .iter()
-            .filter(|g| g.enabled)
+            .filter(|g| g.active_in_projection(ctx.out.reservation_sets))
             .filter_map(|g| g.life_reservation(pack))
             .collect();
     }
@@ -1182,6 +1183,7 @@ pub(crate) fn resolve_build_with_pack(
         aura_eff,
         tactician_buff,
         reservations,
+        reservation_owner: ctx.selected_reserver(),
         unknown_equipment_spirit: ctx.unsup.iter().any(|e| {
             matches!(
                 e.reason.as_str(),

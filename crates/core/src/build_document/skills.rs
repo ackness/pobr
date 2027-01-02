@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 impl SkillGroup {
     pub(crate) fn active_on(&self, ws: usize) -> bool {
-        self.enabled && self.sets.is_none_or(|s| s[ws])
+        self.enabled && self.sets.is_none_or(|s| s.get(ws) == Some(&true))
     }
 
     pub(crate) fn enabled(&self, support: bool) -> impl Iterator<Item = &Gem> + Clone {
@@ -168,7 +168,7 @@ impl BuildSpec {
             if let Some((i, group, gem)) = groups
                 .iter()
                 .enumerate()
-                .filter(|(_, g)| g.enabled)
+                .filter(|(_, g)| g.active_in_projection(self.reservation_sets))
                 .find_map(|(i, g)| {
                     g.enabled(false)
                         .find(|gem| gem.skill_id == *id)
@@ -203,7 +203,7 @@ impl BuildSpec {
             self.meta_totem_host = None;
             self.skill_executor = None;
             if let Some((i, group)) = groups.iter().enumerate().find(|(_, g)| {
-                g.enabled
+                g.active_in_projection(self.reservation_sets)
                     && g.main(Some(pack)).is_some_and(|(gem, _, grant)| {
                         previous
                             .as_ref()
@@ -220,6 +220,9 @@ impl BuildSpec {
 
     pub(crate) fn remove_buff(&mut self, id: &str) {
         for group in self.reservation_groups.iter_mut().flatten() {
+            if !group.active_in_projection(self.reservation_sets) {
+                continue;
+            }
             for gem in &mut group.gems {
                 if !gem.is_support && gem.skill_id == id {
                     gem.enabled = false;
@@ -544,34 +547,45 @@ impl BuildSpec {
     }
 }
 
+// Import and export must choose the same set when the saved main is unavailable.
+fn select_group(
+    groups: &[SkillGroup],
+    raw: usize,
+    requested: Option<usize>,
+) -> (Option<usize>, usize) {
+    let available = |g: &SkillGroup| {
+        g.enabled
+            && g.sets.is_none_or(|s| s.contains(&true))
+            && (g.main_active_skill != 1
+                || g.enabled(false)
+                    .next()
+                    .is_some_and(|gem| !gem.skill_id.is_empty() || !gem.name_spec.is_empty()))
+    };
+    let selected = match requested {
+        Some(0) => None,
+        Some(i) if i > groups.len() => None,
+        Some(i) if available(&groups[i - 1]) => Some(i - 1),
+        _ => groups
+            .iter()
+            .position(|g| g.active_on(raw) && available(g))
+            .or_else(|| groups.iter().position(available)),
+    };
+    let ws = selected
+        .and_then(|i| groups[i].sets)
+        .filter(|sets| !sets[raw])
+        .and_then(|sets| sets.iter().position(|&b| b))
+        .unwrap_or(raw);
+    (selected, ws)
+}
+
 impl BuildMeta {
-    /// Effective 0-based weapon set after applying the selected main skill group's weapon-set fallback.
     pub(crate) fn effective_weapon_set(&self) -> usize {
-        let raw = usize::from(self.active_weapon_set.saturating_sub(1));
-        let groups = &self.skill_groups;
-        let available = |g: &SkillGroup| {
-            g.enabled
-                && g.sets.is_none_or(|s| s.contains(&true))
-                && (g.main_active_skill != 1
-                    || g.enabled(false)
-                        .next()
-                        .is_some_and(|gem| !gem.skill_id.is_empty() || !gem.name_spec.is_empty()))
-        };
-        let requested = (self.main_socket_group > 0).then_some(self.main_socket_group);
-        let selected = match requested {
-            Some(0) => None,
-            Some(i) if i > groups.len() => None,
-            Some(i) if available(&groups[i - 1]) => Some(i - 1),
-            _ => groups
-                .iter()
-                .position(|g| g.active_on(raw) && available(g))
-                .or_else(|| groups.iter().position(available)),
-        };
-        selected
-            .and_then(|i| groups[i].sets)
-            .filter(|sets| !sets[raw])
-            .and_then(|sets| sets.iter().position(|&b| b))
-            .unwrap_or(raw)
+        select_group(
+            &self.skill_groups,
+            usize::from(self.active_weapon_set.saturating_sub(1)),
+            Some(self.main_socket_group),
+        )
+        .1
     }
 
     pub(crate) fn has_active_companion_skill(&self, pack: &GamePack, ws: usize) -> bool {
@@ -592,18 +606,27 @@ impl BuildMeta {
         requested: Option<usize>,
         in_demon_form: bool,
     ) -> (String, usize) {
-        let raw = usize::from(self.active_weapon_set - 1);
+        let requested = self.normalize_skill_groups(b, pack, requested);
+        self.project_normalized(b, pack, requested, in_demon_form)
+    }
+
+    pub(crate) fn normalize_skill_groups(
+        &mut self,
+        b: &BuildSpec,
+        pack: Option<&GamePack>,
+        requested: Option<usize>,
+    ) -> Option<usize> {
+        let Some(pack) = pack else {
+            return requested;
+        };
         let groups = &mut self.skill_groups;
         for g in groups.iter_mut() {
-            if let Some(pack) = pack {
-                g.normalize_selection(pack);
-            }
-            if let Some(pack) = pack
-                && let Some(Ok(node)) = g
-                    .source
-                    .as_deref()
-                    .and_then(|s| s.strip_prefix("Tree:"))
-                    .map(str::parse::<u32>)
+            g.normalize_selection(pack);
+            if let Some(Ok(node)) = g
+                .source
+                .as_deref()
+                .and_then(|s| s.strip_prefix("Tree:"))
+                .map(str::parse::<u32>)
                 && let Some(gem) = g.gems.first_mut()
                 && !gem.is_support
                 && let Some((id, alias)) = b.tree_skill(pack, node)
@@ -614,64 +637,50 @@ impl BuildMeta {
             }
             for gem in &mut g.gems {
                 if let Some(key) = gem.skill_minion.as_deref()
-                    && let Some(id) = pack.and_then(|p| pob_minion_id(p, &gem.skill_id, key))
-                {
-                    gem.pob_minion_key = gem.skill_minion.replace(id.to_owned());
-                }
-            }
-            for gem in &mut g.gems {
-                if let Some(key) = gem.skill_minion.as_deref()
-                    && let Some(id) = pack.and_then(|p| pob_minion_id(p, &gem.skill_id, key))
+                    && let Some(id) = pob_minion_id(pack, &gem.skill_id, key)
                 {
                     gem.pob_minion_key = gem.skill_minion.replace(id.to_owned());
                 }
             }
         }
-        let requested = if let Some(pack) = pack {
-            coalesce_redundant_passive_grants(groups, b, pack, requested)
-        } else {
-            requested
-        };
-        let available = |g: &SkillGroup| {
-            g.enabled
-                && g.sets.is_none_or(|s| s.contains(&true))
-                && (g.main_active_skill != 1
-                    || g.enabled(false)
-                        .next()
-                        .is_some_and(|gem| !gem.skill_id.is_empty() || !gem.name_spec.is_empty()))
-        };
-        let issues = &mut b.import_unsupported;
-        let selected = match requested {
-            Some(0) => None,
-            Some(i) if i > groups.len() => {
-                issues.log0(
-                    "build:mainSocketGroup",
-                    i.to_string(),
-                    "invalid_main_socket_group",
-                );
-                None
-            }
-            Some(i) if available(&groups[i - 1]) => Some(i - 1),
-            _ => groups
-                .iter()
-                .position(|g| g.active_on(raw) && available(g))
-                .or_else(|| groups.iter().position(available)),
-        };
+        coalesce_redundant_passive_grants(groups, b, pack, requested)
+    }
+
+    pub(crate) fn project_normalized(
+        &mut self,
+        b: &mut BuildSpec,
+        pack: Option<&GamePack>,
+        requested: Option<usize>,
+        in_demon_form: bool,
+    ) -> (String, usize) {
+        let raw = usize::from(self.active_weapon_set - 1);
+        let groups = &self.skill_groups;
+        if let Some(i) = requested
+            && i > groups.len()
+        {
+            b.import_unsupported.log0(
+                "build:mainSocketGroup",
+                i.to_string(),
+                "invalid_main_socket_group",
+            );
+        }
+        let (selected, ws) = select_group(groups, raw, requested);
         self.main_socket_group = selected.map_or(0, |i| i + 1);
-        let ws = selected
-            .and_then(|i| groups[i].sets)
-            .filter(|sets| !sets[raw])
-            .and_then(|sets| sets.iter().position(|&b| b))
-            .unwrap_or(raw);
         self.active_weapon_set = (ws + 1) as u8;
         if let Some(&key) = [ConditionKey::WeaponSetOne, ConditionKey::WeaponSetTwo].get(ws) {
             b.scenario.conditions.insert(key);
         }
         // A curse or banner sustained by a meta aura owns its links even if a manual copy appears first.
         let enabled = || groups.iter().enumerate().filter(|(_, g)| g.active_on(ws));
+        b.reservation_sets = (!groups.is_empty()).then_some(crate::WeaponSetSelection {
+            saved: raw as u8 + 1,
+            effective: self.active_weapon_set,
+        });
         b.reservation_groups = (!groups.is_empty()).then(|| {
-            enabled()
-                .map(|(_, g)| {
+            groups
+                .iter()
+                .filter(|g| g.reserves_on(pack, ws))
+                .map(|g| {
                     let mut group = g.clone();
                     group.normalize_reservation();
                     group
@@ -1616,7 +1625,7 @@ fn merge_rpn_set_and_grants(
         set,
         sup_sets,
         delivery,
-        |actor_set, types, matched, conflict| {
+        |actor_set, types, matched, conflict, _| {
             mark_rpn_claims(
                 pack,
                 ok,

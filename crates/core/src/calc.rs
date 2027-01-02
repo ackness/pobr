@@ -11,7 +11,10 @@ const WITHER_LIMIT: f64 = 10.;
 pub(crate) const CRITICAL_WEAKNESS_LIMIT: f64 = 10.;
 
 mod spirit;
-pub use spirit::{SpiritBudget, SpiritCost, SpiritStatus};
+pub use spirit::{
+    ReservationBreakdown, ReservationIssue, ReservationLink, ReservationProblem,
+    ReservationResource, ReservationWaiver, SpiritBudget, SpiritCost, SpiritStatus,
+};
 mod action;
 use action::{ActionMode, ActionPass, PlayerAction};
 pub use action::{AttackSample, BarrageComparison};
@@ -487,7 +490,11 @@ pub struct BuildSpec {
     pub hit_rate_override: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub life_reserved_groups: Vec<(String, u16, Vec<String>)>,
-    /// All active groups on the selected set, including non-buffs and repeated owners.
+    /// Diagnostic context for the projected groups. Switching sets requires
+    /// reprojection of equipment, passives and skills together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservation_sets: Option<crate::WeaponSetSelection>,
+    /// Active groups and socketed owners that reserve across weapon sets.
     /// Older flat builds have no such projection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reservation_groups: Option<Vec<crate::build_document::SkillGroup>>,
@@ -685,6 +692,7 @@ impl Default for BuildSpec {
             hit_rate_override: None,
             life_reserved_groups: Vec::new(),
             reservation_groups: None,
+            reservation_sets: None,
             ambiguous_reservations: BTreeSet::new(),
             radius_jewel_grants: Vec::new(),
             unique_radius_jewel_sockets: BTreeSet::new(),
@@ -921,6 +929,7 @@ pub(crate) use survival::Survival;
 
 #[derive(Debug, Clone)]
 pub(crate) struct StageOutputs {
+    pub reservation_owner: Option<crate::resolve::reservation::ReservationOwner>,
     pub barrage_comparison: Option<BarrageComparison>,
     pub skill_use: BTreeMap<String, f64>,
     pub resolved: ResolvedBuild,
@@ -1676,6 +1685,7 @@ pub(crate) fn evaluate_pipeline(
     resolved.coverage_gate.partition_excluded();
 
     StageOutputs {
+        reservation_owner: skills.reservation_owner,
         barrage_comparison,
         skill_use,
         freeze_buildup,
