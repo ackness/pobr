@@ -1226,10 +1226,14 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
         }
         P::RemoveBuff { id } => build.remove_buff(id),
         P::RemoveJewel { graph_id } => {
+            let before = build.socketed_jewels.len();
             build.socketed_jewels.retain(|(g, _)| g != graph_id);
             build.socketed_jewel_anoints.retain(|(g, _)| g != graph_id);
             build.radius_jewel_grants.retain(|(g, ..)| g != graph_id);
             build.unique_radius_jewel_sockets.remove(graph_id);
+            if before != build.socketed_jewels.len() {
+                build.refresh_jewel_colours();
+            }
         }
         P::RemoveSquireWeapon { slot } => build.squire_weapons.retain(|w| w.slot != *slot),
         P::UnequipBaseAt { index } => {
@@ -1247,8 +1251,23 @@ fn apply_patch_to_build(build: &mut BuildSpec, patch: &BuildPatch, tracks_socket
                 }
             }
         }
-        P::AddPacket { packet } => build.packets.push(packet.clone()),
-        P::RemovePacket { instance_id } => build.packets.retain(|p| &p.instance_id != instance_id),
+        P::AddPacket { packet } => {
+            build.packets.push(packet.clone());
+            if crate::resolve::is_player_jewel(packet) {
+                build.refresh_jewel_colours();
+            }
+        }
+        P::RemovePacket { instance_id } => {
+            let mut removed_jewel = false;
+            build.packets.retain(|p| {
+                let remove = &p.instance_id == instance_id;
+                removed_jewel |= remove && crate::resolve::is_player_jewel(p);
+                !remove
+            });
+            if removed_jewel {
+                build.refresh_jewel_colours();
+            }
+        }
         P::AddSupport { support } => build.supports.push(support.clone()),
         P::RemoveSupport { id } => build.supports.retain(|s| s.id != *id),
         P::SetCondition { condition, active } => {

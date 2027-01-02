@@ -747,6 +747,13 @@ fn voices_follows_the_parent_socket_and_native_slot_order() {
     let xml = build_xml(50, "Witch", &[&tree, &items]);
     let build = data.build(&xml);
     assert_eq!(build.allocated_passives, [344]);
+    // The Ruby in the granted socket has no allocation of its own.
+    assert!(
+        build
+            .scenario
+            .conditions
+            .contains(&ConditionKey::HasRubySapphire)
+    );
     let grant = &build.socketed_jewels[0].1[0].slots[0];
     assert_eq!(grant.stat_id, "unique_jewel_grants_x_voices_jewel_sockets");
     approx(grant.value, 2.);
@@ -2902,6 +2909,73 @@ fn wave4_stat_set_index_child_support_granted_skill_and_fake_hit_poison() {
         Some(level_20("FrostBombPlayer"))
     );
     assert_eq!(fallback.meta.unwrap().skill_groups[0].main_active_skill, 2);
+}
+
+#[test]
+fn jewel_exposure_tracks_the_last_active_ruby_across_edits() {
+    let data = imports();
+    let emerald = item_roll(
+        "RARE",
+        &["Green", "Emerald"],
+        &[
+            "Inflict Elemental Exposure on Hit while you have a Ruby and an Emerald socketed in your tree",
+        ],
+    );
+    let items = item_set_xml(
+        &[
+            &emerald,
+            &life_roll("Red", "Ruby", 10),
+            &item_roll("NORMAL", &["Time-Lost Ruby"], &[]),
+        ],
+        &equipped_slots(&[]),
+    );
+    let build = |rubies: &str| {
+        let tree = format!(
+            r#"<Tree activeSpec="1"><Spec nodes="2491,32763,344"><Sockets>
+            <Socket nodeId="2491" itemId="1"/>{rubies}</Sockets></Spec></Tree>"#
+        );
+        let mut b = data.build(&build_xml(90, "Witch", &[&tree, &items]));
+        b.spell_base = Some(spell(&[pobr_core::DamageType::Fire], 100.));
+        b.scenario.enemy_resists[1] = 20.;
+        set_var(&mut b, ScenarioVar::SecondsSinceHitOnTarget, 0.);
+        b
+    };
+    let red = r#"<Socket nodeId="32763" itemId="2"/>"#;
+    let extra = r#"<Socket nodeId="344" itemId="3"/>"#;
+    let metrics = [MainHandAvgHit, MaxLife];
+    let fresh = data.session(build(""));
+    let expected = checked(fresh.eval(&metrics)).metrics;
+    approx(expected[&MainHandAvgHit], 80.);
+    let remove = BuildPatch::RemoveJewel { graph_id: 32763 };
+    let refund = BuildPatch::DeallocatePassive { graph_id: 32763 };
+    let mut session = data.session(build(red));
+    let batch = session
+        .eval_batch(
+            &[vec![], vec![remove.clone()], vec![refund.clone()]],
+            &metrics,
+        )
+        .unwrap();
+    assert_eq!(batch.complete, [true; 3]);
+    let life = expected[&MaxLife];
+    approx(batch.values[0], 110.);
+    assert_eq!(batch.values[1..], [life + 10., 80., life, 80., life]);
+    session.apply_patch(&refund);
+    session.apply_patch(&BuildPatch::AllocatePassive { graph_id: 32763 });
+    approx(
+        checked(session.eval(&metrics)).metrics[&MainHandAvgHit],
+        110.,
+    );
+    session.apply_patch(&remove);
+    assert_eq!(
+        session.build().scenario.conditions,
+        fresh.build().scenario.conditions
+    );
+    assert_eq!(checked(session.eval(&metrics)).metrics, expected);
+
+    let two = data.session(build(&format!("{red}{extra}")));
+    let one = checked(two.eval_patched(&[remove], &metrics));
+    approx(one.metrics[&MainHandAvgHit], 110.);
+    approx(one.metrics[&MaxLife], life);
 }
 
 #[test]

@@ -10,6 +10,7 @@ import { createEntryId } from "../../engine/workspaceStore";
 import { resolveItemSprite, useArtManifest } from "../../lib/artAtlas";
 import { ItemPreview, RARITY_TEXT } from "../items/ItemPreview";
 import { Poe2ItemFrame } from "../items/Poe2ItemFrame";
+import { jewelPacket } from "./jewelEval";
 
 const JEWEL_RARITY_BORDER = {
   UNIQUE: "border-[var(--rarity-unique)]/45",
@@ -158,17 +159,7 @@ export function JewelEditor({ socketId, jewel, filledSockets, draft, setDraft, s
     }
     if (controller.signal.aborted) return;
     const { slots, resolved, omitted } = resolveEquipmentLines(parsed, lines);
-    const packet = {
-      instance_id: `ui_jewel:${parsed.id}`,
-      domain: { kind: "clipboard" as const, slot: "jewel" as const, locale: language },
-      slots,
-      provenance: {
-        entity_id: parsed.title || `jewel_${socketId}`,
-        origin: "authored" as const,
-        unique: parsed.rarity === "NORMAL" && !base ? undefined : parsed.rarity === "UNIQUE",
-        raw_text: raw,
-      },
-    };
+    const packet = jewelPacket(parsed, base, slots, language, socketId);
     try {
       if (!(await verifyJewelEquip(socketId, parsed, packet, omitted, controller.signal))) {
         if (!controller.signal.aborted) notify(t("tree.notJewel"), "warning");

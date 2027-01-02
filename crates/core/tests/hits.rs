@@ -6050,6 +6050,8 @@ fn wave4_mainline_b_tricolor_stone_skin_tailwind_soulless_indomitable_doryani_an
         approx(r[&PhysMaxHit], t0[&PhysMaxHit] / taken);
         assert_eq!(r[&EvadeChance] > t0[&EvadeChance], time < 4.);
     }
+    // Custom inputs without a socket inventory can provide the pair explicitly.
+    assert_pack(tri.clone(), [(MainHandAvgHit, 110.)]);
     let t1 = run(tri);
     approx(t0[&MainHandAvgHit], 80.0); // 20% fire res
     approx(t1[&MainHandAvgHit], 110.0); // 20% fire resistance minus 30% Exposure

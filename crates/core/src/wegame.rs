@@ -21,6 +21,7 @@ use crate::clipboard::{
 };
 use crate::locale::LocalePack;
 use crate::pack::{BaseItemRecord, GamePack};
+use crate::resolve::jewels::Colour;
 use crate::resolve::{PktLog, UnsupLog, equipment, has_ci};
 use crate::rules::{ConditionKey, UnsupportedEntry};
 use crate::types::{SlotKind, SourceDomain, SourcePacket};
@@ -998,8 +999,9 @@ pub fn import_wegame_json(
                         packet.provenance.unique_name = Some(name.clone().into_boxed_str());
                     }
                 }
-                let sub_base_limited =
-                    socket.is_some_and(|b| pack.jewel_limits.contains_key(&b.id));
+                let sub_base_limited = socket.is_some_and(|b| {
+                    pack.jewel_limits.contains_key(&b.id) || Colour::from_base(&b.id).is_some()
+                });
                 if build.packets[sub_start..].is_empty()
                     && (sub_unique_name.is_some() || sub_base_limited)
                 {
@@ -1209,7 +1211,6 @@ pub fn import_wegame_json(
         _ => Vec::new(),
     };
     let mut jewels = BTreeMap::new();
-    let (mut ruby, mut emerald, mut sapphire) = (false, false, false);
     for (ji, entry) in jewel_arr.iter().enumerate() {
         let sock_id = str_field(entry, "socket_id");
         let slot_idx = sock_id
@@ -1242,7 +1243,7 @@ pub fn import_wegame_json(
             .as_object()
             .and_then(|m| m.get(&idx.to_string()));
         let base_name = jewel_base_name(jewel);
-        let jewel_base = (!base_name.is_empty())
+        let named_base = (!base_name.is_empty())
             .then(|| {
                 import
                     .base_candidates(&base_name, "/Jewels/")
@@ -1250,21 +1251,6 @@ pub fn import_wegame_json(
                     .copied()
             })
             .flatten();
-        match tt_entry.and_then(|e| e.get("type")).and_then(Value::as_str) {
-            Some("JewelStr" | "JewelRadiusStr") => ruby = true,
-            Some("JewelDex" | "JewelRadiusDex") => emerald = true,
-            Some("JewelInt" | "JewelRadiusInt") => sapphire = true,
-            _ => match jewel_base
-                .map_or(base_name.as_str(), |b| b.name.as_str())
-                .rsplit(' ')
-                .next()
-            {
-                Some("Ruby" | "红玉" | "紅寶石") => ruby = true,
-                Some("Emerald" | "绿宝石" | "綠寶石") => emerald = true,
-                Some("Sapphire" | "蓝宝石" | "藍寶石") => sapphire = true,
-                _ => {}
-            },
-        }
         let is_ring = tt_entry.is_some_and(|e| e.get("radiusMin").is_some());
         let jewel_unique = item_unique(jewel);
         // An explicit radius wins. Only a verified implicit can supply an omitted Small radius.
@@ -1273,7 +1259,7 @@ pub fn import_wegame_json(
                 .as_u64()
                 .and_then(|n| u16::try_from(n).ok())
                 .filter(|&n| n > 0),
-            None => jewel_base
+            None => named_base
                 .filter(|base| {
                     base.id.contains("/Jewels/")
                         && base
@@ -1284,6 +1270,22 @@ pub fn import_wegame_json(
                 .and_then(|_| pack.jewel_radii.get("Small").map(|r| r[0])),
         }
         .filter(|_| !is_ring && jewel_unique.is_some());
+        // A tree type establishes colour even when the item has no display name.
+        // It cannot supply an implicit radius for an unidentified item.
+        let jewel_base = tt_entry
+            .and_then(|e| e.get("type")?.as_str())
+            .and_then(|kind| pack.base_item(&format!("Metadata/Items/Jewels/{kind}")))
+            .filter(|b| Colour::from_base(&b.id).is_some())
+            .or(named_base)
+            .or_else(|| {
+                let kind = match base_name.rsplit(' ').next()? {
+                    "Ruby" | "红玉" | "紅寶石" => "JewelStr",
+                    "Emerald" | "绿宝石" | "翡翠" | "綠寶石" => "JewelDex",
+                    "Sapphire" | "蓝宝石" | "蓝玉" | "藍寶石" => "JewelInt",
+                    _ => return None,
+                };
+                pack.base_item(&format!("Metadata/Items/Jewels/{kind}"))
+            });
         let grant_start = build.radius_jewel_grants.len();
 
         let (packets, anoints) = socket.insert((Vec::new(), Vec::new()));
@@ -1371,8 +1373,10 @@ pub fn import_wegame_json(
             packets.retain(|p| !p.slots.is_empty());
             import.decoded -= before - packets.len();
         }
-        let base_limited = jewel_base.is_some_and(|b| pack.jewel_limits.contains_key(&b.id));
-        if packets.is_empty() && (jewel_unique_name.is_some() || base_limited) {
+        let needs_base = jewel_base.is_some_and(|b| {
+            pack.jewel_limits.contains_key(&b.id) || Colour::from_base(&b.id).is_some()
+        });
+        if packets.is_empty() && (jewel_unique_name.is_some() || needs_base) {
             packets.push(SourcePacket {
                 instance_id: crate::types::SourceInstanceId(format!("wg_tree_jewel:{gid}:meta")),
                 domain: SourceDomain::Item {
@@ -1397,15 +1401,7 @@ pub fn import_wegame_json(
             build.socketed_jewel_anoints.push((gid, anoints));
         }
     }
-    for (active, condition) in [
-        (ruby && emerald, ConditionKey::HasRubyEmerald),
-        (emerald && sapphire, ConditionKey::HasEmeraldSapphire),
-        (ruby && sapphire, ConditionKey::HasRubySapphire),
-    ] {
-        if active {
-            build.scenario.conditions.insert(condition);
-        }
-    }
+    build.refresh_jewel_colours();
 
     // WeGame reports the displayed level, including any bonus from linked supports.
     for (si, mut skill) in share.skills.into_iter().enumerate() {

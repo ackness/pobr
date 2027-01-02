@@ -6,6 +6,7 @@
 pub(crate) mod affinity;
 pub(crate) mod equipment;
 pub(crate) mod gems;
+pub(crate) mod jewels;
 pub(crate) mod reservation;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -933,6 +934,7 @@ pub(crate) fn resolve_build_with_pack(
     // Enforce unique/Historic jewel limits on gear-socketed jewels first, then pass the shared
     // bucket counts into `resolve_passives` so gear + tree jewels share one limit pool.
     let mut jewel_counts = BTreeMap::<&str, usize>::new();
+    let mut colours = jewels::Colours::default();
     let mut gear_jewel_owners = BTreeMap::<String, Vec<usize>>::new();
     for (idx, p) in ctx.out.packets.iter().enumerate() {
         if is_player_jewel(p) {
@@ -942,6 +944,7 @@ pub(crate) fn resolve_build_with_pack(
             gear_jewel_owners.entry(owner).or_default().push(idx);
         }
     }
+    let has_jewels = !gear_jewel_owners.is_empty() || !ctx.out.socketed_jewels.is_empty();
     if !gear_jewel_owners.is_empty() {
         let mut drop_indices = BTreeSet::new();
         for (owner, indices) in gear_jewel_owners {
@@ -973,9 +976,10 @@ pub(crate) fn resolve_build_with_pack(
                 keep
             });
         }
-        ctx.out
-            .packets
-            .retain(|p| !is_player_jewel(p) || !p.slots.is_empty());
+        ctx.out.packets.retain(|p| {
+            colours.include(p);
+            !is_player_jewel(p) || !p.slots.is_empty()
+        });
     }
     // Gear jewels are already active. Tree jewels count only after socket validation.
     let mut spectra = ctx
@@ -987,7 +991,10 @@ pub(crate) fn resolve_build_with_pack(
         .collect::<BTreeSet<_>>()
         .len();
     if has_tree_refs(ctx.out) {
-        spectra += ctx.resolve_passives(&mut jewel_counts);
+        spectra += ctx.resolve_passives(&mut jewel_counts, &mut colours);
+    }
+    if has_jewels {
+        colours.apply(ctx.out);
     }
     if spectra > 0 {
         ctx.out
@@ -1514,7 +1521,7 @@ pub(crate) fn jewel_effect(stat: &str) -> Option<bool> {
 const VOICES: &str = "unique_jewel_grants_x_voices_jewel_sockets";
 const ZAROKH: &str = "dummy_stat_zarokhs_gift_jewel_slot";
 
-fn is_player_jewel(p: &SourcePacket) -> bool {
+pub(crate) fn is_player_jewel(p: &SourcePacket) -> bool {
     p.domain.slot() == SlotKind::Jewel && !p.instance_id.is_squire()
 }
 
@@ -1864,7 +1871,11 @@ impl<'a> ResolveCtx<'a> {
         BTreeSet::new()
     }
 
-    fn resolve_passives(&mut self, jewel_counts: &mut BTreeMap<&'a str, usize>) -> usize {
+    fn resolve_passives(
+        &mut self,
+        jewel_counts: &mut BTreeMap<&'a str, usize>,
+        colours: &mut jewels::Colours,
+    ) -> usize {
         let pack = self.pack;
         let mut overrides = dedup_node_overrides(
             self.out.passive_variant_overrides.iter().copied(),
@@ -2288,6 +2299,9 @@ impl<'a> ResolveCtx<'a> {
                         false
                     }
                 });
+            }
+            for p in &pkts {
+                colours.include(p);
             }
             if !sinister(gid) {
                 let (_, n) = strip_stat_sum(&mut pkts, VOICES);

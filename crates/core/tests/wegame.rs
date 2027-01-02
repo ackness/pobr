@@ -477,6 +477,45 @@ fn wegame_disambiguates_armour_by_local_rolls_and_quality() {
 }
 
 #[test]
+fn wegame_jewel_pairs_follow_native_types_and_localized_bases() {
+    let (pack, zh, dec) = &*DATA;
+    let share = serde_json::json!({
+        "format": "wegame", "version": 1, "role": {"level": 90},
+        "talent_tree": {"hashes": [41263, 28475, 32763], "jewel_data": {"3": {"type": "JewelRadiusInt"}}},
+        "jewel_data": [
+            {"socket_id": "PassiveJewel_3", "jewel": {"rarity": 2}},
+            {"socket_id": "PassiveJewel_7", "jewel": {"name": "红玉", "explicitMods": [
+                "Blind Enemies on Hit while you have a Ruby and a Sapphire socketed in your tree"
+            ]}},
+            {"socket_id": "PassiveJewel_17", "jewel": {"name": "翡翠", "explicitMods": [
+                "Debilitate Enemies on Hit while you have an Emerald and a Sapphire socketed in your tree"
+            ]}}
+        ]
+    });
+    let mut b = import_wegame_json(&share.to_string(), pack, Some(zh), dec)
+        .unwrap()
+        .build;
+    b.spell_base = Some(common::spell(&[pobr_core::DamageType::Fire], 100.));
+    common::set_var(&mut b, pobr_core::ScenarioVar::SecondsSinceHitOnTarget, 0.);
+    let session = Session::open_with_pack(b, pack.clone()).unwrap();
+    let metrics = [BlindChance, PhysMaxHit];
+    let both = common::checked(session.eval(&metrics));
+    let remove = |graph_id| {
+        common::checked(
+            session.eval_patched(&[pobr_core::BuildPatch::RemoveJewel { graph_id }], &metrics),
+        )
+    };
+    let no_blue = remove(41263);
+    common::approx(both.metrics[&BlindChance], 1.);
+    common::approx(no_blue.metrics[&BlindChance], 0.);
+    common::approx(
+        both.metrics[&PhysMaxHit],
+        no_blue.metrics[&PhysMaxHit] / 0.9,
+    );
+    common::approx(remove(32763).metrics[&BlindChance], 1.);
+}
+
+#[test]
 fn wegame_tree_jewels_keep_localized_gem_selectors_and_unknown_sockets() {
     let (pack, cn, tw) = (
         common::load_pack(),

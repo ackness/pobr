@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { buildCatalogIndex } from "./catalog";
 import { replaceJewel, swapJewels } from "./jewels";
 import { createBlankBuild } from "./presets";
 import { createBlankStage } from "./workspaceStore";
@@ -400,12 +401,17 @@ test("decodeRadiusJewelPaste does not count resolved radius grants as omitted an
   expect(decoded.omitted).toBe(0);
 
   // Time-Lost effect stats move into grants and display radius change is stripped.
+  const sapphire = "Metadata/Items/Jewels/JewelRadiusInt";
   const effectDecoded = await decodeRadiusJewelPaste(
-    "Rarity: RARE\nTime-Lost Sapphire\nRadius: Small\nImplicits: 0\nUpgrades Radius to Medium\nNotable Passive Skills in Radius have 12% increased Effect",
+    "Rarity: RARE\nStorm Heart\nTime-Lost Sapphire\nRadius: Small\nImplicits: 0\nUpgrades Radius to Medium\nNotable Passive Skills in Radius have 12% increased Effect",
     10,
     840,
     "en",
-    null,
+    buildCatalogIndex({
+      meta: { schema_version: 1, game_patch: "test", realm: "international", facts_sha256: "" },
+      bases: [{ name: "Time-Lost Sapphire", id: sapphire, slot_group: "jewel", drop_level: 1 }],
+      classes: [], skills: [], minions: [], passives: [],
+    }),
     () => "",
     async () => [
       { line: "Upgrades Radius to Medium", status: "resolved", slots: [{ stat_id: "local_jewel_display_radius_change", value: 1 }] },
@@ -413,6 +419,7 @@ test("decodeRadiusJewelPaste does not count resolved radius grants as omitted an
     ],
   );
   expect(effectDecoded.packet.slots).toEqual([]);
+  expect(effectDecoded.packet.provenance.entity_id).toBe(sapphire);
   expect(effectDecoded.grants).toEqual([[840, true, "local_jewel_notable_passive_in_radius_effect_+%", 12]]);
 
   // If a radius jewel has a genuinely unresolved line and empty packet slots, unequipping cleans import_unsupported.

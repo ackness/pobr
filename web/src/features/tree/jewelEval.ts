@@ -33,6 +33,27 @@ export interface DecodedPasteJewel {
   omitted: number;
 }
 
+export function jewelPacket(
+  item: ParsedItemMeta,
+  base: ReturnType<typeof findItemBase>,
+  slots: SourcePacket["slots"],
+  locale: Locale,
+  socket: number,
+): SourcePacket {
+  return {
+    instance_id: `ui_jewel:${item.id}`,
+    domain: { kind: "clipboard", slot: "jewel", locale },
+    slots,
+    provenance: {
+      entity_id: base?.id ?? (item.title || `jewel_${socket}`),
+      origin: "authored",
+      unique: item.rarity === "NORMAL" && !base ? undefined : item.rarity === "UNIQUE",
+      unique_name: item.rarity === "UNIQUE" ? item.title : undefined,
+      raw_text: item.rawText.trim(),
+    },
+  };
+}
+
 type DecodeFn = (
   text: string,
   locale: Locale,
@@ -99,17 +120,7 @@ export async function decodeRadiusJewelPaste(
     omitted += radiusLines.length;
   }
   const base = findItemBase(parsed, catalog, localeNames);
-  const packet: SourcePacket = {
-    instance_id: `ui_jewel:${parsed.id}`,
-    domain: { kind: "clipboard", slot: "jewel", locale: language },
-    slots,
-    provenance: {
-      entity_id: parsed.title || `jewel_${targetSocket}`,
-      origin: "authored",
-      unique: parsed.rarity === "NORMAL" && !base ? undefined : parsed.rarity === "UNIQUE",
-      raw_text: raw.trim(),
-    },
-  };
+  const packet = jewelPacket(parsed, base, slots, language, targetSocket);
   return { parsed, packet, grants, resolved, omitted };
 }
 
